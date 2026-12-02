@@ -362,3 +362,112 @@ fn sqlite_key(os: Os, dir: Str, adapter: Str, tgoos: Str, tgoarch: Str) -> Str {
   }
   crypto.sha256(b).to_hex()
 }
+
+/// srcs with each `use c` adapter (cffi/xo_c_*.c) replaced by a copy in
+/// dir/cffi/cgc holding only the functions the program's assembly (.s)
+/// or objects (.obj, .o: Xo's COFF writer, the default; a COFF string
+/// table holds each long name) name (task #736): lld-link, windows/amd64's linker, reports a symbol
+/// that an adapter imports and the import libraries lack before its
+/// /OPT:REF drops the adapter, so the adapters of windows.h's every
+/// function failed the link for every DLL not linked. A function the
+/// program calls keeps its link error. Xo's PE linker drops them by
+/// section (pestrip.xo coff_cgc).
+fn cgc_srcs(os: Os, srcs: List[Str], dir: Str) -> List[Str] {
+  if !srcs.any(fn(s) { cgc_adapter(s) }) {
+    return srcs
+  }
+  var used: Set[Str] = #{}
+  for s in srcs {
+    if s.ends_with(".s") || s.ends_with(".obj") || s.ends_with(".o") {
+      // xo:allow XO0903 a file that cannot be read names nothing; its assemble or link fails
+      asm_c_syms(os.fs.read(s).ok() ?? b"", used)
+    }
+  }
+  var out: List[Str] = []
+  for s in srcs {
+    if !cgc_adapter(s) {
+      out.push(s)
+      continue
+    }
+    let data = match os.fs.read(s) {
+      Ok(d) => d.to_str() ?? ""
+      Err(_) => {
+        // c_objects reports the read
+        out.push(s)
+        continue
+      }
+    }
+    if !data.contains("\n// xo:cgc ") {
+      out.push(s)
+      continue
+    }
+    let cdir = "${dir.trim_suffix("/")}/cffi/cgc"
+    match os.fs.create_dir_all(cdir) {
+      Ok(_) => {}
+      Err(_) => {
+        out.push(s)
+        continue
+      }
+    }
+    let p = "${cdir}/${base_name(s)}"
+    write_if_changed(os, p, cgc_trim(data, used).bytes())
+    out.push(p)
+  }
+  out
+}
+
+/// Whether s is a `use c` adapter (c_inputs writes them as
+/// cffi/xo_c_<name>.c).
+fn cgc_adapter(s: Str) -> Bool {
+  base_name(s).starts_with("xo_c_") && s.ends_with(".c")
+}
+
+/// Adds to out each adapter symbol (xo_c_...) the assembly text or
+/// object data names. No boundary before the name: windows/amd64 calls
+/// an adapter through its Win64 thunk xo_w64_<adapter symbol>, and a
+/// COFF string table is tail merged (coff.xo coff_strtab); a false match
+/// only keeps an adapter.
+fn asm_c_syms(data: Bytes, var out: Set[Str]) {
+  let n = data.len()
+  var i = 0
+  while i + 5 <= n {
+    if data[i] == 'x' && data[i..i + 5] == b"xo_c_" {
+      var j = i + 5
+      while j < n && cgc_ident(data[j]) {
+        j += 1
+      }
+      out.add(data[i..j].to_str() ?? "")
+      i = j
+    } else {
+      i += 1
+    }
+  }
+}
+
+fn cgc_ident(c: UInt8) -> Bool {
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// The adapter text data with each function between `// xo:cgc SYM` and
+/// `// xo:cgc end` (bind gen.xo adapter_file) kept only when used holds
+/// SYM; the rest (the prelude, the struct accessors) kept as it is.
+fn cgc_trim(data: Str, used: Set[Str]) -> Str {
+  var sb = StrBuilder.new()
+  var keep = true
+  var i = 0
+  while i < data.len() {
+    let e = match data[i..].find("\n") {
+      Some(k) => i + k + 1
+      None => data.len()
+    }
+    let l = data[i..e]
+    if l.starts_with("// xo:cgc ") {
+      let sym = l.trim_prefix("// xo:cgc ").trim_suffix("\n")
+      keep = sym == "end" || used.contains(sym)
+    } else if keep {
+      sb.write(l)
+    }
+    i = e
+  }
+  sb.freeze()
+}

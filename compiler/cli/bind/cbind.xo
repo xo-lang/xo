@@ -41,6 +41,9 @@ pub struct Options {
   pub fails: List[FailRule] = []
   /// The `in` clauses (decision 0748 part 7).
   pub ins: List[InRule] = []
+  /// The `nullable` clauses (xw decision #575 on ADR 0748): positions of
+  /// flat struct pointers that take `S?`, None passing NULL.
+  pub nulls: List[InRule] = []
   /// clang's flags for a cross build's target (decision 0748 part 8):
   /// --target and its sysroot, so the header is read as the target sees
   /// it (windows.h, a 32-bit long); empty for the host
@@ -81,6 +84,13 @@ pub fn ins_key(rs: List[InRule]) -> Str {
     parts.push("${r.names.join(",")}:${r.positions.map(fn(i: Int) -> Str { "${i}" }).join(",")}")
   }
   "#in=${parts.join(";")}"
+}
+
+/// The part of a binding's key the `nullable` clauses add ("" for
+/// none), after ins_key's (xw decision #575 on ADR 0748).
+pub fn nulls_key(rs: List[InRule]) -> Str {
+  let k = ins_key(rs)
+  if k.is_empty() { "" } else { "#null=${k.trim_prefix("#in=")}" }
 }
 
 /// A `fails "F"... on COND SOURCE` clause of `use c` (decision 0748
@@ -252,6 +262,9 @@ struct Binder {
   fail_errors: List[(Str, Str)] = []
   /// the `in` names and positions that do not apply, and why (XO1110)
   in_errors: List[(Str, Str)] = []
+  /// the `nullable` names and positions that do not apply, and why
+  /// (XO1112, xw decision #575)
+  null_errors: List[(Str, Str)] = []
 }
 
 /// filepath.Abs against the working directory.
@@ -307,15 +320,15 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
     Some(us) => us.join(",")
     None => "ffi"
   }
-  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${target_key(o.cflags)}"
+  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${nulls_key(o.nulls)}${target_key(o.cflags)}"
   if b.bnd.local {
-    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${target_key(o.cflags)}"
+    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${nulls_key(o.nulls)}${target_key(o.cflags)}"
   }
   var pkey = b.bnd.key
   if b.bnd.local && !o.std_dir.is_empty() {
     // xo:allow XO0903 an unreadable header is reported by clang below
     let hb = os.fs.read(b.bnd.header_path).ok() ?? b""
-    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, "${effs}${fails_key(o.fails)}${ins_key(o.ins)}", hb) {
+    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, "${effs}${fails_key(o.fails)}${ins_key(o.ins)}${nulls_key(o.nulls)}", hb) {
       pkey = k
       b.bnd.std_pinned = true
     }
@@ -369,7 +382,7 @@ fn included_header(ds: List[Decl], header: Str) -> Str {
 fn umbrella_files(ds: List[Decl], lib: Set[Str]) -> Set[Str] {
   var out: Set[Str] = #{}
   for d in ds {
-    if d.file.is_empty() || d.file.ends_with("xo_cbind_in.c") || lib.contains(dir_of(d.file)) {
+    if d.file.is_empty() || d.file.ends_with("xo_cbind_in.c") || lib.contains(decl_dir(d.file)) {
       continue
     }
     out.add(d.file)
@@ -385,10 +398,25 @@ fn clib_dirs(os: Os, clang: Str, cflags: List[Str]) -> Set[Str] uses (fs, proc, 
   let ds = dump_ast(os, clang, "#include <stddef.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>", [], cflags).ok() ?? []
   for d in ds {
     if !d.file.is_empty() {
-      out.add(dir_of(d.file))
+      out.add(decl_dir(d.file))
     }
   }
   out
+}
+
+/// The directory of a file clang names in its AST dump, as written:
+/// clang for a Windows target spells the Windows SDK's and MSVC's
+/// headers with backslashes (C:\Program Files (x86)\Windows Kits\...),
+/// which dir_of does not split, so every such file had the one
+/// directory "." and an umbrella w.h of <windows.h> bound nothing on
+/// Windows (task #736).
+fn decl_dir(p: Str) -> Str {
+  var i = p.len()
+  let bs = p.bytes()
+  while i > 0 && bs[i - 1] != '/' && bs[i - 1] != '\\' {
+    i -= 1
+  }
+  p[0..i]
 }
 
 /// isLibName: a `link` value that names a library (-l): no path
@@ -627,6 +655,9 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     for why in b.in_check(n) {
       b.in_errors.push((name, why))
     }
+    for why in b.null_check(n) {
+      b.null_errors.push((name, why))
+    }
     match b.function(n) {
       Ok(f) => {
         var g = f
@@ -641,6 +672,19 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
             }
           }
         }
+        if g.fail_on.is_empty() && has_nul(g) {
+          // the raw call of a `nullable` function (xw decision #575)
+          if b.used.contains("null_raw_${g.xo}") {
+            b.null_errors.push((name, "its Xo name null_raw_${g.xo} is taken"))
+            g.params = g.params.map(fn(p: CParam) -> CParam {
+              var q = p
+              q.nul = false
+              q
+            })
+          } else {
+            b.used.add("null_raw_${g.xo}")
+          }
+        }
         fns.push(g)
       }
       Err(e) => b.bnd.skipped[xo_name(snake(name))] = "${e} (${c_signature(n)})"
@@ -650,6 +694,13 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     for nm in r.names {
       if !seen.contains(nm) {
         b.in_errors.push((nm, "${b.opts.header} declares no function `${nm}`"))
+      }
+    }
+  }
+  for r in b.opts.nulls {
+    for nm in r.names {
+      if !seen.contains(nm) {
+        b.null_errors.push((nm, "${b.opts.header} declares no function `${nm}`"))
       }
     }
   }

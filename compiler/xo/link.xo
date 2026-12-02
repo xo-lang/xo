@@ -858,7 +858,10 @@ fn win_amd64_link(os: Os, srcs: List[Str], bin: Str, flags: List[Str], dir: Str,
   if !sysroot.is_empty() {
     args = args + ["-Xmicrosoft-windows-sys-root", sysroot]
   }
-  let (objs, cwhy) = c_objects(os, clang, args + asm_cflags(flags), srcs, dir, trim)
+  // the adapters of `use c` with only the functions the program calls:
+  // lld-link reports an adapter's undefined import before /OPT:REF drops
+  // it, so windows.h's adapter needed every DLL (task #736)
+  let (objs, cwhy) = c_objects(os, clang, args + asm_cflags(flags), cgc_srcs(os, srcs, dir), dir, trim)
   if !cwhy.is_empty() {
     return cwhy
   }

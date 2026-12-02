@@ -657,11 +657,12 @@ fn (var p: Printer) use_decl(u: parser.UseDecl) {
       p.w(parts.join(" "))
       p.indent -= 1
     }
-    for ci in u.ins {
-      // `in` clauses (decision 0748 part 7), a line each
+    for (kw, ci) in u.ins.map(fn(c: parser.CIn) -> (Str, parser.CIn) { ("in", c) }) + u.nulls.map(fn(c: parser.CIn) -> (Str, parser.CIn) { ("nullable", c) }) {
+      // `in` clauses (decision 0748 part 7) and `nullable` clauses (xw
+      // decision #575), a line each
       p.nl()
       p.indent += 1
-      var parts: List[Str] = ["in"]
+      var parts: List[Str] = [kw]
       for n in ci.names {
         parts.push(go_quote(text_of(n)))
       }

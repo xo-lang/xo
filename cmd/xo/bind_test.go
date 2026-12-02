@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestBindGoRemoved: `xo bind` without --c bound Go packages for `use
@@ -187,6 +189,77 @@ func TestUseCInErrors(t *testing.T) {
 	errOut.Reset()
 	if code := run(t, []string{"fmt", "--check", filepath.Join(dir, "main.xo")}, &out, &errOut); code != 0 {
 		t.Errorf("fmt --check: exit %d (the in clauses do not round trip)\n%s%s", code, out.String(), errOut.String())
+	}
+}
+
+// TestUseCNullable: a `nullable` clause (xw decision #575 on ADR 0748)
+// makes a flat struct pointer `S?`: Some passes a pointer to a copy,
+// None passes NULL, for a const pointer, a pointer copied back (inout)
+// and a function under `fails` too. Without the clause there was no way
+// to pass NULL (SetConsoleCursorInfo's, CreateProcessW's
+// lpProcessAttributes). A lone number pointer an `in` clause names takes
+// `N?` the same way (xw decision #577: UpdateProcThreadAttribute's
+// lpReturnSize must be NULL).
+func TestUseCNullable(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"np.h":   "struct np_pt { int x; int y; };\nstruct np_pt np_make(int x, int y);\nint np_sum(const struct np_pt *p, int d);\nint np_bump(struct np_pt *p);\nint np_fail(const struct np_pt *p);\nlong long np_num(unsigned long long *n);\n",
+		"np.c": "#include <stddef.h>\n#include \"np.h\"\nstruct np_pt np_make(int x, int y) { struct np_pt p = {x, y}; return p; }\n" +
+			"int np_sum(const struct np_pt *p, int d) { return p == NULL ? -d : p->x + p->y + d; }\n" +
+			"int np_bump(struct np_pt *p) { if (p == NULL) return -1; p->x += 10; return 0; }\n" +
+			"int np_fail(const struct np_pt *p) { return p == NULL ? -5 : p->x; }\n" +
+			"long long np_num(unsigned long long *n) { return n == NULL ? -1 : (long long)*n; }\n",
+		"main.xo": "use c \"np.h\" link \"np.c\"\n  fails \"np_fail\" on negative result\n  in \"np_num\" 1\n  nullable \"np_sum\" \"np_bump\" 1\n  nullable \"np_fail\" 1\n  nullable \"np_num\" 1\n\n" +
+			"fn main(os: Os) {\n  let p = np.np_make(3, 4)\n  let (r, q) = np.np_bump(Some(p))\n  let (rn, _) = np.np_bump(None)\n" +
+			"  let f = match np.np_fail(None) {\n    Ok(v) => \"ok ${v}\"\n    Err(_) => \"err\"\n  }\n" +
+			"  let g = match np.np_fail(Some(p)) {\n    Ok(v) => \"ok ${v}\"\n    Err(_) => \"err\"\n  }\n" +
+			"  os.stdio.println(\"${np.np_sum(Some(p), 1)} ${np.np_sum(None, 7)} ${r} ${q.x} ${rn} ${f} ${g} ${np.np_num(Some(UInt64(9)))} ${np.np_num(None)}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "8 -7 0 13 -1 err ok 3 9 -1\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run(t, []string{"fmt", "--check", filepath.Join(dir, "main.xo")}, &out, &errOut); code != 0 {
+		t.Errorf("fmt --check: exit %d (the nullable clauses do not round trip)\n%s%s", code, out.String(), errOut.String())
+	}
+}
+
+// TestUseCNullableErrors: a `nullable` clause naming a function the
+// header lacks, a position past its parameters or a parameter that is
+// not a pointer to a flat struct is XO1112 at the clause, one per name;
+// a clause that applies is accepted.
+func TestUseCNullableErrors(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	src := "use c \"f.h\" link \"f.c\"\n  nullable \"f_none\" 1\n  nullable \"f_two\" 3\n  nullable \"f_int\" 1\n  nullable \"f_ok\" 1\n\nfn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n"
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module ex\n",
+		"f.h":     "struct f_pt { int x; };\nint f_two(const struct f_pt *p, int n);\nint f_int(const int *p);\nint f_ok(const struct f_pt *p);\n",
+		"f.c":     "#include \"f.h\"\nint f_two(const struct f_pt *p, int n) { return n; }\nint f_int(const int *p) { return *p; }\nint f_ok(const struct f_pt *p) { return p ? p->x : 0; }\n",
+		"main.xo": src,
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"check", dir}, &out, &errOut); code != 1 {
+		t.Fatalf("check: exit %d, want 1\n%s%s", code, out.String(), errOut.String())
+	}
+	all := out.String() + errOut.String()
+	for _, want := range []string{
+		"main.xo:2:3: error XO1112: `nullable` names `f_none`: f.h declares no function `f_none`",
+		"main.xo:3:3: error XO1112: `nullable` names `f_two`: position 3 is past its 2 parameters",
+		"main.xo:4:3: error XO1112: `nullable` names `f_int`: parameter 1 is not a pointer to a flat struct",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	if n := strings.Count(all, "XO1112"); n != 3 {
+		t.Errorf("%d XO1112, want 3 (f_ok applies)\n%s", n, all)
 	}
 }
 
@@ -380,7 +453,8 @@ func TestUseCAllocator(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
 		"xo.mod": "module ex\n",
 		"al.h": "typedef struct _ALIST *PALIST;\ntypedef unsigned long long SIZE_T, *PSIZE_T;\n" +
-			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nlong long al_heap(void);\nPALIST al_raw(void);\ntypedef void *HPC;\nHPC hpc_new(int n);\nint al_put(PALIST l, void *lpValue, SIZE_T cbSize);\n",
+			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nlong long al_heap(void);\nPALIST al_raw(void);\ntypedef void *HPC;\nHPC hpc_new(int n);\nint al_put(PALIST l, void *lpValue, SIZE_T cbSize);\n" +
+			"int al_upd(PALIST l, void *lpValue, SIZE_T cbSize, void *lpPreviousValue, PSIZE_T lpReturnSize);\nint al_env(void *lpEnvironment);\n",
 		"al.c": "#include <stdlib.h>\n#include <string.h>\n#ifdef __APPLE__\n#include <malloc/malloc.h>\n#else\n#include <malloc.h>\n#endif\n#include \"al.h\"\n" +
 			"int al_init(PALIST l, int count, PSIZE_T lpSize) { SIZE_T need = (SIZE_T)count * sizeof(int); if (!l || *lpSize < need) { *lpSize = need; return 0; } memset(l, 0, need); ((int *)l)[0] = count; return 1; }\n" +
 			"int al_get(PALIST l, int i) { return l ? ((int *)l)[i] : -1; }\n" +
@@ -388,15 +462,18 @@ func TestUseCAllocator(t *testing.T) {
 			"long long al_heap(void) {\n#ifdef __APPLE__\n\tmalloc_statistics_t st;\n\tmalloc_zone_statistics(NULL, &st);\n\treturn (long long)st.size_in_use;\n#else\n\tstruct mallinfo2 m = mallinfo2();\n\treturn (long long)(m.uordblks + m.hblkhd);\n#endif\n}\n" +
 			"PALIST al_raw(void) { return 0; }\n" +
 			"HPC hpc_new(int n) { int *p = malloc(sizeof *p); *p = n; return p; }\n" +
-			"int al_put(PALIST l, void *lpValue, SIZE_T cbSize) { (void)l; return (int)cbSize + (lpValue ? *(unsigned char *)lpValue : -1); }\n",
-		"main.xo": "use c \"al.h\" link \"al.c\"\n  in \"al_put\" 2\n\nfn main(os: Os) {\n  let keep = al.al_init(3)\n  match keep {\n    Some(l) => al.al_set(l, 1, 42)\n    None => {}\n  }\n" +
+			"int al_put(PALIST l, void *lpValue, SIZE_T cbSize) { (void)l; return (int)cbSize + (lpValue ? *(unsigned char *)lpValue : -1); }\n" +
+			"int al_upd(PALIST l, void *lpValue, SIZE_T cbSize, void *lpPreviousValue, PSIZE_T lpReturnSize) { (void)l; (void)lpValue; return (int)cbSize + (lpPreviousValue ? 100 : 0) + (lpReturnSize ? (int)*lpReturnSize : -1000); }\n" +
+			"int al_env(void *lpEnvironment) { return lpEnvironment ? *(unsigned char *)lpEnvironment : -1; }\n",
+		"main.xo": "use c \"al.h\" link \"al.c\"\n  in \"al_put\" 2\n  in \"al_upd\" 2 4 5\n  in \"al_env\" 1\n\nfn main(os: Os) {\n  let keep = al.al_init(3)\n  match keep {\n    Some(l) => al.al_set(l, 1, 42)\n    None => {}\n  }\n" +
 			"  let before = al.al_heap()\n  var i = 0\n  while i < 200 {\n    match al.al_init(262144) {\n      Some(l) => al.al_set(l, 1, 7)\n      None => {}\n    }\n    i += 1\n  }\n  let grown = al.al_heap() - before\n" +
 			"  let got = match keep {\n    Some(l) => \"${al.al_get(l, 0)} ${al.al_get(l, 1)}\"\n    None => \"none\"\n  }\n  let empty = match al.al_init(0) {\n    Some(_) => \"some\"\n    None => \"none\"\n  }\n" +
 			"  os.stdio.println(\"${got} ${empty} ${grown < 50000000}\")\n" +
-			"  let h = al.hpc_new(5)\n  match keep {\n    Some(l) => os.stdio.println(\"${al.al_put_hpc(l, h, 8)} ${al.al_put_hpc(l, None, 8)} ${al.al_put_alist(l, keep, 4)} ${al.al_put(l, \"A\".bytes())}\")\n    None => {}\n  }\n}\n",
+			"  let h = al.hpc_new(5)\n  match keep {\n    Some(l) => os.stdio.println(\"${al.al_put_hpc(l, h, 8)} ${al.al_put_hpc(l, None, 8)} ${al.al_put_alist(l, keep, 4)} ${al.al_put(l, \"A\".bytes())}\")\n    None => {}\n  }\n" +
+			"  match keep {\n    Some(l) => os.stdio.println(\"${al.al_upd_hpc(l, h, 8, \"\".bytes(), 3)} ${al.al_upd_hpc(l, h, 8, \"x\".bytes(), 3)} ${al.al_env(\"Z\".bytes())} ${al.al_env(\"\".bytes())}\")\n    None => {}\n  }\n}\n",
 	})
 	var out, errOut bytes.Buffer
-	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 42 none true\n13 7 7 66\n" {
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 42 none true\n13 7 7 66\n11 111 90 -1\n" {
 		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
 	}
 	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_al_*.xo"))
@@ -404,12 +481,210 @@ func TestUseCAllocator(t *testing.T) {
 		t.Fatalf("binding: %v", ms)
 	}
 	b, _ := os.ReadFile(ms[0])
-	for _, want := range []string{"/// @c_owned", "fn al_init(count: Int32) -> ALIST?", "fn al_set(l: ALIST, i: Int32, v: Int32)", "// skip: al_raw: result: ALIST, a block an allocator", "fn al_put_hpc(l: ALIST, lp_value: Hpc?, cb_size: UInt64)", "fn al_put_alist(l: ALIST, lp_value: ALIST?, cb_size: UInt64)", "functions 6/7"} {
+	for _, want := range []string{"/// @c_owned", "fn al_init(count: Int32) -> ALIST?", "fn al_set(l: ALIST, i: Int32, v: Int32)", "// skip: al_raw: result: ALIST, a block an allocator", "fn al_put_hpc(l: ALIST, lp_value: Hpc?, cb_size: UInt64)", "fn al_put_alist(l: ALIST, lp_value: ALIST?, cb_size: UInt64)", "fn al_env(lp_environment: Bytes) -> Int32", "fn al_upd(l: ALIST, lp_value: Bytes, lp_previous_value: Bytes, lp_return_size: UInt64) -> Int32", "functions 8/9"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("binding lacks %q:\n%s", want, b)
 		}
 	}
 }
+
+// TestUseCWideField: a wide char array field (PROCESSENTRY32W's WCHAR
+// szExeFile[260], task #736) reads and sets as a Str in an owned block
+// and over Bytes, cut to leave a NUL; and Win32's nNumberOfBytesToRead
+// is a length, so ReadFile's buffer binds (rd).
+func TestUseCWideField(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"wf.h": "#include <wchar.h>\ntypedef wchar_t WCHAR;\ntypedef struct tagPE { unsigned int dwSize; WCHAR szExe[8]; } PE;\ntypedef struct tagPO { int k; WCHAR szName[8]; } PO, *LPPO;\n" +
+			"int po_fill(LPPO p);\nint po_len(LPPO p);\nint rd(void *lpBuffer, unsigned nNumberOfBytesToRead, unsigned *lpNumberOfBytesRead);\n",
+		"wf.c": "#include <string.h>\n#include \"wf.h\"\n" +
+			"int po_fill(LPPO p) { const wchar_t *s = L\"h\\u00e9llo\"; int i = 0; for (; s[i]; i++) p->szName[i] = s[i]; p->szName[i] = 0; return i; }\n" +
+			"int po_len(LPPO p) { int i = 0; while (p->szName[i]) i++; return i * 1000 + (int)p->szName[0]; }\n" +
+			"int rd(void *lpBuffer, unsigned nNumberOfBytesToRead, unsigned *lpNumberOfBytesRead) { memcpy(lpBuffer, \"abc\", 3); *lpNumberOfBytesRead = 3; return (int)nNumberOfBytesToRead; }\n",
+		"main.xo": "use c \"wf.h\" link \"wf.c\"\n\nfn main(os: Os) {\n  let p = wf.tag_po_new()\n  let n = wf.po_fill(Some(p))\n  os.stdio.println(\"${n} ${wf.tag_po_sz_name(p)}\")\n" +
+			"  wf.tag_po_set_sz_name(p, \"xyz\")\n  os.stdio.println(\"${wf.po_len(Some(p))} ${wf.tag_po_sz_name(p)}\")\n" +
+			"  wf.tag_po_set_sz_name(p, \"abcdefghij\")\n  os.stdio.println(\"${wf.po_len(Some(p))} ${wf.tag_po_sz_name(p)}\")\n" +
+			"  let b = wf.tag_pe_set_sz_exe(\"\".bytes(), \"é\U0001F600z\")\n  os.stdio.println(\"${wf.tag_pe_sz_exe(b)} ${wf.tag_pe_sz_exe(\"\".bytes())}|\")\n" +
+			"  let (r, buf, got) = wf.rd(5, 0)\n  os.stdio.println(\"${r} ${buf.len()} ${got} ${buf[0..Int(got)].to_str_lossy()}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "5 héllo\n3120 xyz\n7097 abcdefg\né\U0001F600z |\n5 5 3 abc\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+}
+
+// TestUseCWin32: the Win32 process API Crosswalk needs, through use c
+// alone (task #736, ADR 0748 part 8): a Job with KILL_ON_JOB_CLOSE
+// (SetInformationJobObject over the extended limit accessors), a
+// CREATE_SUSPENDED child found by Toolhelp32 (PROCESSENTRY32W's szExeFile
+// and parent pid) and assigned to the job, its exit code after
+// ResumeThread, a second child killed by closing the job, and ConPTY
+// (CreatePseudoConsole, an attribute list in STARTUPINFOEXW,
+// UpdateProcThreadAttribute with the HPCON, ReadFile of the console's
+// output). It runs on Windows (windows/amd64 and windows/arm64, with
+// clang there); elsewhere, with XO_WINSYSROOT set, it cross-builds for
+// windows/arm64 only.
+func TestUseCWin32(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	cross := runtime.GOOS != "windows"
+	if cross && os.Getenv("XO_WINSYSROOT") == "" {
+		t.Skip("needs Windows, or XO_WINSYSROOT to cross-build")
+	}
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module ex\n",
+		"w.h":     "#include <windows.h>\n#include <tlhelp32.h>\n",
+		"main.xo": usecWin32Main,
+	})
+	var out, errOut bytes.Buffer
+	if cross {
+		if code := run(t, []string{"build", "--target=windows/arm64", "-o", filepath.Join(dir, "a.exe"), dir}, &out, &errOut); code != 0 {
+			t.Fatalf("build: exit %d\n%s", code, errOut.String())
+		}
+		return
+	}
+	want := "job true true\nchild true true cmd.exe true\nexit 0 7\nkill true 258 0\npty true true 0 true\nspawn true true\nread true\n"
+	exe := filepath.Join(dir, "a.exe")
+	if code := run(t, []string{"build", "-o", exe, dir}, &out, &errOut); code != 0 {
+		t.Fatalf("build: exit %d\n%s", code, errOut.String())
+	}
+	// a deadline of its own: a wait that never ends (a ConPTY read) shows
+	// the lines printed before it, not the package's 10 minute timeout
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var got, gotErr bytes.Buffer
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Stdout, cmd.Stderr = &got, &gotErr
+	err := cmd.Run()
+	if err != nil || got.String() != want {
+		t.Fatalf("run: %v (deadline: %v) stdout %q, want %q\n%s", err, ctx.Err(), got.String(), want, gotErr.String())
+	}
+}
+
+// usecWin32Main mirrors each line on stderr: stdout is buffered until exit
+// (gotchas/native-stdout-buffer-waits.md), so a hang shows its place there.
+const usecWin32Main = `use c "w.h" link "kernel32"
+  in "CreateProcessW" 2 7
+  in "UpdateProcThreadAttribute" 4 6 7
+  nullable "UpdateProcThreadAttribute" 7
+  in "SetInformationJobObject" 3
+
+/// "true", or "false(" GetLastError ")".
+fn e(ok: Bool) -> Str {
+  if ok {
+    return "true"
+  }
+  "false(${w.get_last_error()})"
+}
+
+fn zero_pi() -> w.PROCESSINFORMATION {
+  w.PROCESSINFORMATION{h_process: None, h_thread: None, dw_process_id: 0, dw_thread_id: 0}
+}
+
+/// The executable name Toolhelp32 lists for pid, and its parent pid.
+fn find_proc(pid: UInt32) -> (Str, UInt32) {
+  let snap = w.create_toolhelp32_snapshot(UInt32(w.TH32CS_SNAPPROCESS), 0)
+  let pe = w.tag_processentry32_w_new()
+  w.tag_processentry32_w_set_dw_size(pe, UInt32(w.tag_processentry32_w_size()))
+  var more = w.process32_first_w(snap, Some(pe))
+  var out = ("", UInt32(0))
+  while more != 0 {
+    if w.tag_processentry32_w_th32_process_id(pe) == pid {
+      out = (w.tag_processentry32_w_sz_exe_file(pe), w.tag_processentry32_w_th32_parent_process_id(pe))
+      break
+    }
+    more = w.process32_next_w(snap, Some(pe))
+  }
+  w.close_handle(snap)
+  out
+}
+
+fn main(os: Os) {
+  let root = os.env.get("SystemRoot") ?? "C:\\Windows"
+  let cmd = "${root}\\System32\\cmd.exe"
+
+  // a job that kills its processes when its last handle closes
+  let job = w.create_job_object_w(None, "")
+  let info = w.jobobject_extended_limit_information_set_basic_limit_information_limit_flags("".bytes(), UInt32(w.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE))
+  let set = w.set_information_job_object(job, 9, info)
+  os.stdio.println("job ${job.is_some()} ${e(set != 0)}")
+  os.stdio.eprintln("job ${job.is_some()} ${e(set != 0)}")
+
+  // a suspended child in the job, found by Toolhelp32, then resumed
+  let si = w.startupinfow_new()
+  w.startupinfow_set_cb(si, UInt32(w.startupinfow_size()))
+  let (ok1, pi1) = w.create_process_w(cmd, "cmd.exe /c exit 7", None, None, 0, UInt32(w.CREATE_SUSPENDED), "".bytes(), root, Some(si), zero_pi())
+  let asg = w.assign_process_to_job_object(job, pi1.h_process)
+  let (name, parent) = find_proc(pi1.dw_process_id)
+  os.stdio.println("child ${e(ok1 != 0)} ${e(asg != 0)} ${name.to_lower()} ${parent == w.get_current_process_id()}")
+  os.stdio.eprintln("child ${e(ok1 != 0)} ${e(asg != 0)} ${name.to_lower()} ${parent == w.get_current_process_id()}")
+  w.resume_thread(pi1.h_thread)
+  let wt1 = w.wait_for_single_object(pi1.h_process, UInt32(w.INFINITE))
+  let (_, code1) = w.get_exit_code_process(pi1.h_process, 0)
+  os.stdio.println("exit ${wt1} ${code1}")
+  os.stdio.eprintln("exit ${wt1} ${code1}")
+  w.close_handle(pi1.h_thread)
+  w.close_handle(pi1.h_process)
+
+  // a long child in the job dies when the job's handle closes
+  let (ok2, pi2) = w.create_process_w(cmd, "cmd.exe /c ping -n 60 127.0.0.1 >nul", None, None, 0, UInt32(w.CREATE_SUSPENDED), "".bytes(), root, Some(si), zero_pi())
+  w.assign_process_to_job_object(job, pi2.h_process)
+  w.resume_thread(pi2.h_thread)
+  let alive = w.wait_for_single_object(pi2.h_process, 200)
+  w.close_handle(job)
+  let wt2 = w.wait_for_single_object(pi2.h_process, 20000)
+  os.stdio.println("kill ${e(ok2 != 0)} ${alive} ${wt2}")
+  os.stdio.eprintln("kill ${e(ok2 != 0)} ${alive} ${wt2}")
+  w.close_handle(pi2.h_thread)
+  w.close_handle(pi2.h_process)
+
+  // ConPTY through STARTUPINFOEXW's attribute list
+  let (p1, in_read, in_write) = w.create_pipe(None, 0)
+  let (p2, out_read, out_write) = w.create_pipe(None, 0)
+  let (hr, hpc) = w.create_pseudo_console(w.COORD{x: 80, y: 25}, in_read, out_write, 0)
+  os.stdio.println("pty ${e(p1 != 0)} ${e(p2 != 0)} ${hr} ${hpc.is_some()}")
+  os.stdio.eprintln("pty ${e(p1 != 0)} ${e(p2 != 0)} ${hr} ${hpc.is_some()}")
+  match w.initialize_proc_thread_attribute_list(1, 0) {
+    Some(list) => {
+      let up = w.update_proc_thread_attribute_hpcon(list, 0, UInt64(w.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE), hpc, 8, "".bytes(), None)
+      let six = w.startupinfoexw_new()
+      w.startupinfoexw_set_startup_info_cb(six, UInt32(w.startupinfoexw_size()))
+      // null standard handles, or the child writes on this program's
+      // stdout and the read below waits forever (gotchas/conpty-null-handles-and-end.md)
+      w.startupinfoexw_set_startup_info_dw_flags(six, UInt32(w.STARTF_USESTDHANDLES))
+      w.startupinfoexw_set_lp_attribute_list(six, Some(list))
+      let (ok3, pi3) = w.create_process_w_startupinfoexw(cmd, "cmd.exe /c echo hi-from-conpty", None, None, 0, UInt32(w.EXTENDED_STARTUPINFO_PRESENT), "".bytes(), root, Some(six), zero_pi())
+      os.stdio.println("spawn ${e(up != 0)} ${e(ok3 != 0)}")
+      os.stdio.eprintln("spawn ${e(up != 0)} ${e(ok3 != 0)}")
+      w.close_handle(in_read)
+      w.close_handle(out_write)
+      var got = ""
+      var tries = 0
+      while !got.contains("hi-from-conpty") && tries < 64 {
+        let (r, buf, n) = w.read_file(out_read, 4096, 0, None)
+        if r == 0 {
+          break
+        }
+        got = got + buf[0..Int(n)].to_str_lossy()
+        tries += 1
+      }
+      os.stdio.println("read ${got.contains("hi-from-conpty")}")
+      os.stdio.eprintln("read ${got.contains("hi-from-conpty")}")
+      w.wait_for_single_object(pi3.h_process, 20000)
+      w.close_pseudo_console(hpc)
+      w.close_handle(pi3.h_thread)
+      w.close_handle(pi3.h_process)
+    }
+    None => os.stdio.println("no attribute list")
+  }
+  w.close_handle(in_write)
+  w.close_handle(out_read)
+}
+`
 
 // TestUseCOwnedStruct: a pointer to a struct the header defines that is
 // not flat (decision #574 on ADR 0748: STARTUPINFOEXW, SECURITY_ATTRIBUTES)

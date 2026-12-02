@@ -12,3 +12,17 @@ test "length_name: counts, not names" {
   expect(!length_name("filename_len"))
   expect(!length_name("flags"))
 }
+
+// An umbrella header's files on a Windows target, whose paths clang
+// spells with backslashes (task #736: every file had the directory "."
+// and w.h of <windows.h> bound nothing on Windows).
+test "umbrella_files: backslash paths keep the SDK, drop the C library" {
+  let sdk = "C:\\Kits\\10\\Include\\um\\processthreadsapi.h"
+  let ucrt = "C:\\Kits\\10\\Include\\ucrt\\stdlib.h"
+  let ds = [Decl{n: JN.Null, file: sdk}, Decl{n: JN.Null, file: ucrt}, Decl{n: JN.Null, file: "/usr/include/unistd.h"}]
+  let lib: Set[Str] = #{"C:\\Kits\\10\\Include\\ucrt\\", "/usr/include/"}
+  let got = umbrella_files(ds, lib)
+  expect(got.contains(sdk))
+  expect(!got.contains(ucrt))
+  expect(!got.contains("/usr/include/unistd.h"))
+}

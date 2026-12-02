@@ -9,7 +9,7 @@
 use github.com/xo-lang/xo/compiler/lexer
 
 /// The version of the form: a change to the AST or this file changes it.
-pub const AST_CODEC_VERSION = "xo ast codec v15"
+pub const AST_CODEC_VERSION = "xo ast codec v16"
 
 struct Enc {
   b: BytesBuilder = BytesBuilder.new()
@@ -939,16 +939,18 @@ pub fn encode_parse(r: ParseResult) -> Bytes {
       e.bytes(cf.value)
       e.bytes(cf.source)
     }
-    e.int(u.ins.len())
-    for ci in u.ins {
-      e.span(ci.span)
-      e.int(ci.names.len())
-      for n in ci.names {
-        e.bytes(n)
-      }
-      e.int(ci.positions.len())
-      for n in ci.positions {
-        e.bytes(n)
+    for cs in [u.ins, u.nulls] {
+      e.int(cs.len())
+      for ci in cs {
+        e.span(ci.span)
+        e.int(ci.names.len())
+        for n in ci.names {
+          e.bytes(n)
+        }
+        e.int(ci.positions.len())
+        for n in ci.positions {
+          e.bytes(n)
+        }
       }
     }
   }
@@ -1085,6 +1087,35 @@ fn (var r: Dec) pos() -> Pos {
   let l = r.int()
   let c = r.int()
   Pos{offset: o, line: l, col: c}
+}
+
+/// The `in` or `nullable` clauses of a `use c` (decision 0748 part 7,
+/// xw decision #575).
+fn (var r: Dec) c_ins() -> List[CIn] {
+  let ni = r.count()
+  var ins: List[CIn] = []
+  for _ in 0..ni {
+    if r.bad {
+      break
+    }
+    var ci = CIn{span: r.span()}
+    let nn = r.count()
+    for _ in 0..nn {
+      if r.bad {
+        break
+      }
+      ci.names.push(r.bytes())
+    }
+    let np = r.count()
+    for _ in 0..np {
+      if r.bad {
+        break
+      }
+      ci.positions.push(r.bytes())
+    }
+    ins.push(ci)
+  }
+  ins
 }
 
 fn (var r: Dec) span() -> Span {
@@ -2063,30 +2094,9 @@ pub fn decode_parse(d: Bytes) -> ParseResult? {
       cf.source = r.bytes()
       fails.push(cf)
     }
-    let ni = r.count()
-    var ins: List[CIn] = []
-    for _ in 0..ni {
-      if r.bad {
-        break
-      }
-      var ci = CIn{span: r.span()}
-      let nn = r.count()
-      for _ in 0..nn {
-        if r.bad {
-          break
-        }
-        ci.names.push(r.bytes())
-      }
-      let np = r.count()
-      for _ in 0..np {
-        if r.bad {
-          break
-        }
-        ci.positions.push(r.bytes())
-      }
-      ins.push(ci)
-    }
-    imports.push(UseDecl{span: s, path: p, alias: a, go: g, c: c, links: links, effects: fx, fails: fails, ins: ins})
+    let ins = r.c_ins()
+    let nulls = r.c_ins()
+    imports.push(UseDecl{span: s, path: p, alias: a, go: g, c: c, links: links, effects: fx, fails: fails, ins: ins, nulls: nulls})
   }
   let nd = r.count()
   var decls: List[Decl] = []

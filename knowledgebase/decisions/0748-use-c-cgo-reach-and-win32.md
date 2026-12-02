@@ -202,6 +202,29 @@ safe, instead of raw pointers.
     the form `f_<handle>` takes `H?` there and the length after it as a
     number; the Bytes form keeps the plain name. cmd/xo
     TestUseCAllocator.
+  - Nullable flat struct pointers (owner, 2026-12-01, xw decision
+    #575): `nullable "F"... N...`, repeated like `in` and `fails`, names
+    1-based positions of pointers to flat structs (structp and inout)
+    that take `S?`; None passes NULL, others stay `S` (copied). The
+    declaration is a raw call `null_raw_F` (or `fails_raw_F`) taking a
+    presence word and the struct; a wrapper after the bodies mark
+    matches the option, and the adapter passes `some ? &s : NULL`. Key
+    `#null=names:positions;...` after `#in=`, AST codec v16. A name the
+    header lacks, a position past the parameters or a parameter that is
+    not a flat struct pointer is XO1112 through `// nullable-error:`
+    lines (a position that is not a struct pointer is the `in` clause's).
+    cmd/xo TestUseCNullable, TestUseCNullableErrors.
+  - Nullable number pointers (lead overnight call 2026-12-02, xw
+    decision #577, extending #575; the owner may reverse it): a lone
+    number pointer (scalarp: no length after it) that an `in` clause
+    names may also be a `nullable` position and takes `N?`; Some(n)
+    passes a pointer to a copy of n, None passes NULL, through the same
+    presence word and wrapper as the struct case. Found by TestUseCWin32
+    on Windows amd64: UpdateProcThreadAttribute's lpReturnSize is
+    "reserved and must be NULL", `in` passed &0, the attribute was
+    refused and cmd.exe started without the pseudo console, so the
+    ConPTY read never ended. ~/xo-lead/notes/xo-lang-1/736-null-scalar.md
+    (private notes). cmd/xo TestUseCNullable's np_num.
   - Owned struct blocks (owner, 2026-12-01, xw decision #574; not
     Bytes, xo-lang-1 note 736-struct-bytes.md): a pointer parameter to
     a struct the header defines that is not flat (SECURITY_ATTRIBUTES,
@@ -225,6 +248,16 @@ safe, instead of raw pointers.
     them. Functions returning a pointer to a defined struct stay
     skipped. Flat structs keep #572 item 2 (copied). cmd/xo
     TestUseCOwnedStruct, which fails without the kept reference.
+  - Win32 inputs (task #736, 2026-12-01): an `in` `void *` with no
+    length after it (CreateProcessW's lpEnvironment) is `Bytes`, NULL
+    when empty, and takes no handle forms; an `in` size pointer is never
+    an allocator's size (UpdateProcThreadAttribute's lpReturnSize stays
+    a number); a parameter named `nNumberOf...` is a length (ReadFile's
+    nNumberOfBytesToRead, so its buffer binds); and a `WCHAR` or
+    `wchar_t` array field (PROCESSENTRY32W's szExeFile) reads and sets
+    as a Str, converted from and to UTF-8 and cut to leave a NUL, in
+    owned blocks and over Bytes. cmd/xo TestUseCAllocator,
+    TestUseCWideField.
   - Left: nullable flat struct pointers (#572 item 2's `S?`: clang
     gives no nullability, so a const flat struct pointer stays `S`),
     and the Win32 proof goldens on windows/amd64 and arm64 (Job

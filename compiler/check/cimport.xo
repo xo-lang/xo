@@ -122,19 +122,10 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     rules.push(bind.FailRule{names: names, on: cf.on.to_str() ?? "", value: cf.value.to_str() ?? "", source: cf.source.to_str() ?? ""})
   }
   // and the `in` clauses (decision 0748 part 7)
-  var in_rules: List[bind.InRule] = []
-  for ci in u.ins {
-    var names: List[Str] = []
-    for n in ci.names {
-      names.push(n.to_str() ?? "")
-    }
-    var pos: List[Int] = []
-    for n in ci.positions {
-      pos.push(Int.parse(n.to_str() ?? "") ?? 0)
-    }
-    in_rules.push(bind.InRule{names: names, positions: pos})
-  }
-  let fkey = "${bind.fails_key(rules)}${bind.ins_key(in_rules)}"
+  // and the `nullable` clauses (xw decision #575 on ADR 0748)
+  let in_rules = in_rules_of(u.ins)
+  let null_rules = in_rules_of(u.nulls)
+  let fkey = "${bind.fails_key(rules)}${bind.ins_key(in_rules)}${bind.nulls_key(null_rules)}"
   // a cross build's target (decision 0748 part 8) keys its own binding;
   // a std binding's name (bind.std_key) does not change with it
   let tkey = bind.target_key(c.cbind_flags)
@@ -180,7 +171,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
       None => ""
     }
     if !(pinned && src != None) {
-      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules, ins: in_rules, cflags: c.cbind_flags})
+      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules, ins: in_rules, nulls: null_rules, cflags: c.cbind_flags})
     }
     let data = match src {
       Some(b) => b
@@ -216,6 +207,16 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
       }
       let d = c.error_at(f, "XO1110", sp, "`in` names `${nm}`: ${why}")
       c.note(d, "an `in` clause names C functions of the header and the 1-based positions of their pointer parameters that C only reads (decision 0748 part 7); the binding lists these at the top of ${decl_path}")
+    }
+    for (nm, why) in c_marked_errors(data, "// nullable-error: ") {
+      var sp = u.span
+      for ci in u.nulls {
+        if ci.names.any(fn(n: Bytes) -> Bool { n == nm.bytes() }) {
+          sp = ci.span
+        }
+      }
+      let d = c.error_at(f, "XO1112", sp, "`nullable` names `${nm}`: ${why}")
+      c.note(d, "a `nullable` clause names C functions of the header and the 1-based positions of their pointers to flat structs, which then take `S?` with None passing NULL (xw decision #575 on ADR 0748); another pointer takes NULL through an `in` clause (an empty Bytes or View) or is a handle `H?` already; the binding lists these at the top of ${decl_path}")
     }
     for (nm, why) in c_marked_errors(data, "// fails-error: ") {
       var sp = u.span
@@ -378,4 +379,22 @@ fn c_xo_name(s: Str) -> Str {
     return "${s}_"
   }
   s
+}
+
+/// The bind rules of `in` or `nullable` clauses (decision 0748 part 7,
+/// xw decision #575): names and 1-based positions.
+fn in_rules_of(cs: List[parser.CIn]) -> List[bind.InRule] {
+  var out: List[bind.InRule] = []
+  for ci in cs {
+    var names: List[Str] = []
+    for n in ci.names {
+      names.push(n.to_str() ?? "")
+    }
+    var pos: List[Int] = []
+    for n in ci.positions {
+      pos.push(Int.parse(n.to_str() ?? "") ?? 0)
+    }
+    out.push(bind.InRule{names: names, positions: pos})
+  }
+  out
 }

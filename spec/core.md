@@ -14,6 +14,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 - 10.7: deprecation markers (decision 0775, task #1106): `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]` above a public declaration, field or variant, `// xo:deprecated module`, and `// xo:removed` tombstones; each use from another module is the checker warning `XO0925` (JSON fields `deprecated_since` and `use`; `xo fix` rewrites `use =` and `use inline` marks), a malformed marker `XO0926` (10.6).
 - 4.5: `use c` struct accessors (decision 0748 part 2, task #736): each struct a header defines gets `TAG_size()` and, for each number, Bool or char array field it reaches through nested structs, unions and fixed arrays, a getter and a setter over a `Bytes` buffer, for structures C fills in a buffer (sysctl's `kinfo_proc`, Win32's variable sized infos).
+- 4.5: `nullable "F"... N...` clauses on a `use c` line (xw decision #575 on ADR 0748) make pointers to flat structs at those positions `S?`, None passing NULL; a name or position the clause cannot apply to is `XO1112` (10.6).
 - 4.5: `in "F"... N...` clauses on a `use c` line (decision 0748 part 7, xw decision #570) name the 1-based positions of pointer parameters that C only reads; such a pointer binds as if it were const. A name or position the clause cannot apply to is `XO1110` (10.6).
 - 8, 11.5: `--opt=O0` on the native backends (ADR 0777): each named variable's last binding stays live to its function's returns, so a debugger shows it after its last use; `xo debug DIR` (or FILE.xo) builds the program with it. Elsewhere a variable past its last use reads `<optimized out: last used at LINE>`.
 
@@ -2404,7 +2405,8 @@ fn main(os: Os) {
   member is such a struct (`STARTUPINFOEXW`) has its own `TAG_new()`
   and passes where C takes the inner pointer through the form
   `f_<outer>`. `TAG_FIELD(s)` and `TAG_set_FIELD(s, v)` read and set a
-  number, Bool, char array (`Str`), array element (index arguments) or
+  number, Bool, char or wide char array (`Str`; a `WCHAR` or `wchar_t`
+  array converted from and to UTF-8), array element (index arguments) or
   handle field (`H?`) in the block; setting a field that holds an owned
   handle keeps a reference to it until the field is set again or the
   block is freed, and such a field has no getter. An `in` position of C
@@ -2498,6 +2500,8 @@ fn main(os: Os) {
   `in "F"... N...`: each named function's parameters at those positions
   bind as if they were const: a number pointer before a count is a
   `View[T]`, a `void` or byte pointer before a length is `Bytes` (an
+  empty one passes NULL), a lone `void` pointer is `Bytes` with no
+  length (C finds the end itself, CreateProcessW's lpEnvironment; an
   empty one passes NULL), a lone number pointer is the number, copied in
   with no extra result, and a struct pointer is the struct, copied in
   only. `int sysctl(int *, u_int, void *, size_t *, void *, size_t)`
@@ -2506,15 +2510,34 @@ fn main(os: Os) {
   declare, a position past the function's parameters, or one that is
   not a pointer is `XO1110` at the clause. The clauses are part of the
   binding, and `xo fmt` puts each on a line of its own.
+
+  `nullable "F"... N...` (xw decision #575 on ADR 0748), repeated like
+  `in`: each named function's parameters at those positions, pointers to
+  flat structs, take `S?`: `Some(s)` passes a pointer to a copy of s (a
+  non-const pointer's struct is still copied back and returned), `None`
+  passes NULL. `int np_sum(const struct np_pt *p, int d)` with
+  `nullable "np_sum" 1` is `fn np_sum(p: NpPt?, d: Int32) -> Int32`;
+  under `fails` too the result is `T ! CErr`. A lone number pointer
+  (no length after it) that an `in` clause also names takes `N?` the same
+  way (xw decision #577): `Some(n)` passes a pointer to a copy of n,
+  `None` passes NULL (UpdateProcThreadAttribute's lpReturnSize). A name
+  the header does not declare, a position past the function's
+  parameters, or a parameter that is neither a pointer to a flat struct
+  the header defines nor such a number pointer is `XO1112`
+  at the clause (another pointer C only reads takes NULL through `in`,
+  and a pointer to a struct that is not flat is a handle `H?` already).
+  `xo fmt` writes `fails`, then `in`, then `nullable` clauses.
 - Struct accessors (decision 0748 part 2): for each struct the header
   defines (not one only an included header defines), the binding
   declares `TAG_size() -> Int` (its C `sizeof`) and, for each field of a
-  number type, `_Bool`, or a `char` array, reached through nested
+  number type, `_Bool`, or a `char` or wide char array, reached through nested
   structs, named unions and fixed arrays, a getter `TAG_PATH(b: Bytes,
   i0: Int...) -> T` and, unless the field is const, a setter
   `TAG_set_PATH(b: Bytes, i0: Int..., v: T) -> Bytes` (TAG and PATH in
   snake_case, the path's fields joined by `_`, one index per array
-  dimension; a `char` array is a `Str` up to its first NUL). The adapter
+  dimension; a `char` array is a `Str` up to its first NUL, and a
+  `WCHAR` or `wchar_t` array one converted from UTF-16 or UTF-32, a
+  setter cutting the value to leave a NUL). The adapter
   reads and writes the field in C, so offsets, padding and bit fields
   are the target's. A buffer shorter than the field reads it as zero
   (`""`), an index out of bounds reads zero and sets nothing, and a
@@ -4336,6 +4359,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1108` | error | checker | `use go`, removed in 0.56 (decision 0746 stage 2): port the package to Xo, run it as a separate program or a service, or use a C library with `use c` (4.4) |
 | `XO1109` | error | checker | a `fails` clause of `use c` names a function the header does not declare, or one whose result it cannot test (void, floating point, or unsigned or a pointer for `on negative`) (decision 0748 part 4) |
+| `XO1112` | error | checker | a `nullable` clause of `use c` names a function the header does not declare, a position past its parameters, or a parameter that is not a pointer to a flat struct (xw decision #575 on ADR 0748) |
 | `XO1110` | error | checker | an `in` clause of `use c` names a function the header does not declare, a position past its parameters, or a parameter that is not a pointer (decision 0748 part 7) |
 | `XO1201` | error | no GC check | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |

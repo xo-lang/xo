@@ -20,6 +20,10 @@ struct Leaf {
   dims: List[Int] = []
   sc: Scalar = Scalar{}
   str: Bool = false
+  /// a wide char array's unit in bytes (2 for WCHAR szExeFile[260], 4
+  /// for a 32-bit wchar_t; task #736): a Str converted from and to
+  /// UTF-8; 0 for a char array
+  wide: Int = 0
   /// a const field: a getter only
   ro: Bool = false
   /// a handle field of an owned struct's accessors (decision #574 on ADR
@@ -192,6 +196,17 @@ fn (var b: Binder) leaves(r: Record, cp: Str, xp: Str, dims: List[Int], depth: I
       out.push(Leaf{c: c, xo: x, dims: ds, str: true, ro: ct.const_base})
       continue
     }
+    if is_array && adims.len() == 1 && ct.ptr == 0 && b.wide_name(elem, 0) {
+      let u = match ct.base {
+        "short" | "unsigned short" => 2
+        "int" | "unsigned int" => 4
+        _ => 0
+      }
+      if u > 0 {
+        out.push(Leaf{c: c, xo: x, dims: ds, str: true, wide: u, ro: ct.const_base})
+        continue
+      }
+    }
     for d in adims {
       c = "${c}[xo_i${ds.len()}]"
       ds.push(d)
@@ -298,7 +313,10 @@ fn (b: Binder) access_adapter(acc: List[Access]) -> Str {
       let load = "\t${a.cty} xo_v;\n\tmemset(&xo_v, 0, sizeof xo_v);\n\tif (xo_n > 0) {\n\t\tmemcpy(&xo_v, xo_p, (size_t)(xo_n < (int64_t)sizeof xo_v ? xo_n : (int64_t)sizeof xo_v));\n\t}\n"
       let ok = leaf_in_range(l)
       sb.write("\n// (${a.cty}).${l.c}\n")
-      if l.str {
+      if l.str && l.wide > 0 {
+        sb.write("void *${p}${a.xo}_${l.xo}(const char *xo_p, int64_t xo_n${idx}, int64_t *xo_len) {\n${load}")
+        sb.write(wide_get("xo_v.${l.c}", ok, l.wide))
+      } else if l.str {
         sb.write("void *${p}${a.xo}_${l.xo}(const char *xo_p, int64_t xo_n${idx}, int64_t *xo_len) {\n${load}")
         sb.write("\tconst char *xo_c = \"\";\n\tint64_t xo_k = 0;\n\tif (${ok}) {\n\t\txo_c = xo_v.${l.c};\n\t\twhile (xo_k < (int64_t)sizeof xo_v.${l.c} && xo_c[xo_k]) {\n\t\t\txo_k++;\n\t\t}\n\t}\n")
         sb.write("\treturn (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_c, xo_k, (int64_t)(intptr_t)xo_len);\n}\n")
@@ -314,7 +332,9 @@ fn (b: Binder) access_adapter(acc: List[Access]) -> Str {
       sb.write("void *${p}${a.xo}_set_${l.xo}(const char *xo_p, int64_t xo_n${idx}, ${vparam}, int64_t *xo_len) {\n")
       sb.write("\tint64_t xo_m = xo_n > (int64_t)sizeof(${a.cty}) ? xo_n : (int64_t)sizeof(${a.cty});\n\tchar *xo_b = calloc((size_t)xo_m, 1);\n\tif (!xo_b) {\n\t\tabort();\n\t}\n\tif (xo_n > 0) {\n\t\tmemcpy(xo_b, xo_p, (size_t)xo_n);\n\t}\n")
       sb.write("\tif (${ok}) {\n\t\t${a.cty} xo_v;\n\t\tmemcpy(&xo_v, xo_b, sizeof xo_v);\n")
-      if l.str {
+      if l.str && l.wide > 0 {
+        sb.write(wide_set("xo_v.${l.c}", l.wide, "\t\t"))
+      } else if l.str {
         sb.write("\t\tint64_t xo_k = xo_sn < (int64_t)sizeof xo_v.${l.c} - 1 ? xo_sn : (int64_t)sizeof xo_v.${l.c} - 1;\n\t\tmemset(xo_v.${l.c}, 0, sizeof xo_v.${l.c});\n\t\tif (xo_k > 0) {\n\t\t\tmemcpy(xo_v.${l.c}, xo_s, (size_t)xo_k);\n\t\t}\n")
       } else {
         sb.write("\t\txo_v.${l.c} = ${conv_in(l.sc, "xo_x")};\n")
@@ -394,7 +414,10 @@ fn (b: Binder) owned_access_adapter(a: Access) -> Str {
       }
       continue
     }
-    if l.str {
+    if l.str && l.wide > 0 {
+      sb.write("void *${p}${a.xo}_${l.xo}(int64_t xo_o${idx}, int64_t *xo_len) {\n${load}")
+      sb.write(wide_get(fv, ok, l.wide))
+    } else if l.str {
       sb.write("void *${p}${a.xo}_${l.xo}(int64_t xo_o${idx}, int64_t *xo_len) {\n${load}")
       sb.write("\tconst char *xo_c = \"\";\n\tint64_t xo_k = 0;\n\tif (${ok}) {\n\t\txo_c = ${fv};\n\t\twhile (xo_k < (int64_t)sizeof ${fv} && xo_c[xo_k]) {\n\t\t\txo_k++;\n\t\t}\n\t}\n")
       sb.write("\treturn (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_c, xo_k, (int64_t)(intptr_t)xo_len);\n}\n")
@@ -407,11 +430,30 @@ fn (b: Binder) owned_access_adapter(a: Access) -> Str {
     }
     let vparam = if l.str { "const char *xo_s, int64_t xo_sn" } else { "${word_type(l.sc)} xo_x" }
     sb.write("void ${p}${a.xo}_set_${l.xo}(int64_t xo_o${idx}, ${vparam}) {\n${load}\tif (!(${ok})) {\n\t\treturn;\n\t}\n")
-    if l.str {
+    if l.str && l.wide > 0 {
+      sb.write(wide_set(fv, l.wide, "\t"))
+      sb.write("}\n")
+    } else if l.str {
       sb.write("\tint64_t xo_k = xo_sn < (int64_t)sizeof ${fv} - 1 ? xo_sn : (int64_t)sizeof ${fv} - 1;\n\tmemset(${fv}, 0, sizeof ${fv});\n\tif (xo_k > 0) {\n\t\tmemcpy(${fv}, xo_s, (size_t)xo_k);\n\t}\n}\n")
     } else {
       sb.write("\t${fv} = ${conv_in(l.sc, "xo_x")};\n}\n")
     }
+  }
+  sb.freeze()
+}
+
+/// The body of a wide char array getter (task #736): the field fv's
+/// units up to its first NUL, as UTF-8; "" when ok fails.
+fn wide_get(fv: Str, ok: Str, u: Int) -> Str {
+  "\tconst void *xo_c = NULL;\n\tif (${ok}) {\n\t\txo_c = ${fv};\n\t}\n\treturn (void *)(intptr_t)xo_cffi_unwide(xo_c, (int64_t)(sizeof ${fv} / ${u}), ${u}, (int64_t)(intptr_t)xo_len);\n}\n"
+}
+
+/// The statements of a wide char array setter (task #736), indented by
+/// ind: xo_s's UTF-8 as units into fv, cut to leave a NUL.
+fn wide_set(fv: Str, u: Int, ind: Str) -> Str {
+  var sb = StrBuilder.new()
+  for line in ["int64_t xo_wn = 0;", "void *xo_w = xo_cffi_wide(xo_s, xo_sn, ${u}, &xo_wn);", "int64_t xo_cap = (int64_t)(sizeof ${fv} / ${u}) - 1;", "int64_t xo_k = xo_wn < xo_cap ? xo_wn : xo_cap;", "memset(${fv}, 0, sizeof ${fv});", "if (xo_k > 0) {", "\tmemcpy(${fv}, xo_w, (size_t)xo_k * ${u});", "}", "free(xo_w);"] {
+    sb.write("${ind}${line}\n")
   }
   sb.freeze()
 }

@@ -152,8 +152,9 @@ fn dump_use(var out: StrBuilder, depth: Int, label: Str, u: UseDecl) {
     attr(out, "source", cf.source)
     out.write("\n")
   }
-  for (i, ci) in u.ins.indexed() {
-    head(out, depth + 1, "ins[${i}]", "CIn", ci.span)
+  for (i, ci) in (u.ins + u.nulls).indexed() {
+    let label = if i < u.ins.len() { "ins[${i}]" } else { "nulls[${i - u.ins.len()}]" }
+    head(out, depth + 1, label, "CIn", ci.span)
     out.write(" names=[")
     for (k, n) in ci.names.indexed() {
       if k > 0 {

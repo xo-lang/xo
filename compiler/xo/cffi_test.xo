@@ -74,3 +74,43 @@ test "a cached C object is keyed by the compiler that built it (task #855)" {
   }, os)
   expect(os.proc.runs().filter(fn(r) { r.contains(" -c /w/a.c") }).len()) == 1
 }
+
+test "windows/amd64 compiles only the adapters the program calls (task #736)" {
+  // lld-link failed a Win32 program on AbortDoc, AcceptEx and every
+  // other function windows.h declares from a DLL the link lacks: the
+  // adapter of each was compiled in, and lld-link reports an undefined
+  // import before /OPT:REF drops it
+  os.fs.create_dir_all("/w/build/cffi")?
+  let adapter = "#include <windows.h>\n\n// xo:cgc xo_c_w_1_abort_doc\nint64_t xo_c_w_1_abort_doc(int64_t xo_a0) {\n\treturn AbortDoc((HDC)xo_a0);\n}\n// xo:cgc end\n\n// xo:cgc xo_c_w_1_get_tick_count\nint64_t xo_c_w_1_get_tick_count(void) {\n\treturn GetTickCount();\n}\n// xo:cgc end\nint64_t xo_c_w_1_acc(void) {\n\treturn 0;\n}\n"
+  os.fs.write("/w/build/cffi/xo_c_w_1.c", adapter.bytes())?
+  os.fs.write("/w/a.s", b"main:\n\tmovq xo_c_w_1_abort_docs(%rip), %rax\n")?
+  // the call in an object of Xo's COFF writer (the default assembler):
+  // its string table holds the call's Win64 thunk, xo_w64_ before the
+  // adapter's name
+  os.fs.write("/w/b.obj", b"\x64\x86\x00\x00xo_w64_xo_c_w_1_get_tick_count\x00xo_c_w_1_get_tick_count_o1\x00")?
+  os.proc.on_run("clang", ProcOutput{code: 0, stdout: b"", stderr: b""})
+  testing.run_main(fn(o: Os) -> () ! Error {
+    let _ = win_amd64_link(o, ["/w/a.s", "/w/b.obj", "/w/build/cffi/xo_c_w_1.c"], "/w/out/a.exe", ["-lkernel32"], "/w/build", false)
+  }, os)
+  let runs = os.proc.runs()
+  expect(runs.filter(fn(r) { r.contains(" -c /w/build/cffi/cgc/xo_c_w_1.c") }).len()) == 1
+  expect(runs.filter(fn(r) { r.contains(" -c /w/build/cffi/xo_c_w_1.c") }).len()) == 0
+  let got = os.fs.read("/w/build/cffi/cgc/xo_c_w_1.c")?.to_str() ?? ""
+  expect(got.contains("GetTickCount")) == true
+  // a longer name that starts with the symbol is not a use of it
+  expect(got.contains("AbortDoc")) == false
+  // the accessors and the prelude stay
+  expect(got.contains("xo_c_w_1_acc")) == true
+  expect(got.contains("#include <windows.h>")) == true
+}
+
+test "a windows build reads use c headers for its own triple (task #736)" {
+  // an amd64 xo on a windows/arm64 machine ran the machine's clang with
+  // no --target: windows.h was read for aarch64, and the adapter compiled
+  // for x86_64 failed on CONTEXT's Cpsr
+  expect(cbind_cross_flags("windows/amd64", ["windows/amd64"], "", "")) == ["--target=x86_64-pc-windows-msvc"]
+  expect(cbind_cross_flags("windows/arm64", ["windows/arm64"], "", "")) == ["--target=aarch64-pc-windows-msvc"]
+  // another host's own build still reads its headers as clang's default
+  expect(cbind_cross_flags("darwin/arm64", ["darwin/arm64"], "", "")) == []
+  expect(cbind_cross_flags("linux/amd64", ["linux/amd64", "linux/arm64"], "", "")) == []
+}

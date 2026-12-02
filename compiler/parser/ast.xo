@@ -72,6 +72,10 @@ pub struct UseDecl {
   pub fails: List[CFail] = []
   /// The `in` clauses of `use c` (decision 0748 part 7).
   pub ins: List[CIn] = []
+  /// The `nullable` clauses of `use c` (xw decision #575 on ADR 0748):
+  /// the same shape as `in`, the positions of flat struct pointers that
+  /// take `S?`.
+  pub nulls: List[CIn] = []
 }
 
 /// `in "F"... N...` of `use c` (decision 0748 part 7): the 1-based

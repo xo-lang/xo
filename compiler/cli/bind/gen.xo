@@ -62,6 +62,13 @@ struct CParam {
   /// handle: an owned struct's (decision #574), taken as `H?` (None
   /// passes NULL)
   opt: Bool = false
+  /// bytes: an `in` void * with no length after it (CreateProcessW's
+  /// lpEnvironment, task #736): C finds the end itself; empty passes NULL
+  nolen: Bool = false
+  /// structp, inout, scalarp: a `nullable` position (xw decisions #575
+  /// and #577 on ADR 0748), taken as `S?` or `N?` by the wrapper; None
+  /// passes NULL
+  nul: Bool = false
 }
 
 /// The 0-based parameter positions `in` clauses give the C function
@@ -100,6 +107,61 @@ fn (b: Binder) in_check(n: JN) -> List[Str] {
     let ct = b.parse_type(type_spelling(ps[k])).ok() ?? CType{}
     if ct.ptr == 0 {
       out.push("parameter ${k + 1} is not a pointer (${type_spelling(ps[k])})")
+    }
+  }
+  out
+}
+
+/// The 0-based parameter positions `nullable` clauses give the C
+/// function cname (xw decision #575 on ADR 0748).
+fn (b: Binder) null_set(cname: Str) -> Set[Int] {
+  var out: Set[Int] = #{}
+  for r in b.opts.nulls {
+    if r.names.contains(cname) {
+      for i in r.positions {
+        out.add(i - 1)
+      }
+    }
+  }
+  out
+}
+
+/// Why the `nullable` positions for function n do not apply (none when
+/// they do): a position past its parameters, or one that is neither a
+/// pointer to a flat struct the header defines nor a lone number pointer
+/// an `in` clause names (xw decision #577).
+fn (var b: Binder) null_check(n: JN) -> List[Str] {
+  let nulls = b.null_set(jstr(n, "name"))
+  if nulls.is_empty() {
+    return []
+  }
+  var ps: List[JN] = []
+  for e in jlist(n, "inner") {
+    if is_obj(e) && jstr(e, "kind") == "ParmVarDecl" {
+      ps.push(e)
+    }
+  }
+  let ins = b.in_set(jstr(n, "name"))
+  var out: List[Str] = []
+  for k in nulls.to_list().sort() {
+    if k >= ps.len() {
+      out.push("position ${k + 1} is past its ${ps.len()} parameters")
+      continue
+    }
+    let sp = type_spelling(ps[k])
+    let ct = b.parse_type(sp).ok() ?? CType{}
+    if ct.ptr == 1 && ct.base.starts_with("struct ") && b.flat_defined(ct.base) {
+      continue
+    }
+    if ins.contains(k) && ct.ptr == 1 && !view_elem(ct).is_empty() && !b.in_len_after(ps, k) && !(is_byte_base(ct.base) && ct.const_base) {
+      // a lone number pointer an `in` clause names (xw decision #577:
+      // UpdateProcThreadAttribute's lpReturnSize must be NULL)
+      continue
+    }
+    if ct.ptr == 1 && ct.base.starts_with("struct ") && b.defined_struct(ct.base) {
+      out.push("parameter ${k + 1} points at a struct that is not flat (${sp}): it is a handle `H?` already, None passing NULL")
+    } else {
+      out.push("parameter ${k + 1} is not a pointer to a flat struct the header defines (${sp}) nor a lone number pointer an `in` clause names; a pointer C only reads with a length takes NULL through an `in` clause")
     }
   }
   out
@@ -190,9 +252,22 @@ fn fail_code(f: CFunc, v: Str) -> Str {
   }
 }
 
-/// The Xo name of f's declaration: the raw call of a `fails` function.
+/// The Xo name of f's declaration: the raw call of a `fails` function,
+/// or of one with a `nullable` parameter (xw decision #575).
 fn decl_name(f: CFunc) -> Str {
-  if f.fail_on.is_empty() { f.xo } else { "fails_raw_${f.xo}" }
+  if !f.fail_on.is_empty() {
+    "fails_raw_${f.xo}"
+  } else if has_nul(f) {
+    "null_raw_${f.xo}"
+  } else {
+    f.xo
+  }
+}
+
+/// Whether a `nullable` clause names a parameter of f (xw decision
+/// #575): its declaration is a raw call, the Xo function a wrapper.
+fn has_nul(f: CFunc) -> Bool {
+  f.params.any(fn(p: CParam) -> Bool { p.nul })
 }
 
 /// lengthName: a parameter name that reads as a buffer length.
@@ -200,6 +275,11 @@ fn length_name(n: Str) -> Bool {
   let l = to_lower(n)
   if l.starts_with("cch") || l.starts_with("lpcch") || l.starts_with("cb") || l.starts_with("lpcb") {
     // a count of a name's characters (lpcchName) is still a count
+    return true
+  }
+  if l.starts_with("nnumberof") {
+    // Win32's nNumberOfBytesToRead, nNumberOfBytesToWrite (ReadFile,
+    // WriteFile; task #736)
     return true
   }
   if l.contains("name") {
@@ -261,6 +341,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
   }
   var names: Set[Str] = #{}
   let ins = b.in_set(cname)
+  let nulls = b.null_set(cname)
   // the size parameter of an allocator (decision #573 on ADR 0748): -1
   // for none
   var alloc_j = -1
@@ -353,6 +434,12 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
         k += 1
       } else if ct.base == "char" {
         cp.kind = "str"
+      } else if inp && ct.base == "void" {
+        // an `in` void * with no length after it (CreateProcessW's
+        // lpEnvironment, UpdateProcThreadAttribute's lpPreviousValue):
+        // Bytes passed in place, NULL when empty; C knows the end
+        cp.kind = "bytes"
+        cp.nolen = true
       } else {
         return Err("parameter ${pn}: ${ctype_str(ct)} without a length parameter after it")
       }
@@ -360,6 +447,8 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       // a lone number pointer named by `in`: the number copied in
       cp.kind = "scalarp"
       cp.sc = scalar_of(CType{base: ct.base, llp64: ct.llp64}) ?? Scalar{}
+      // a `nullable` position (xw decision #577 on ADR 0748): `N?`
+      cp.nul = nulls.contains(k)
     } else if ct.ptr == 1 && ct.const_base && !view_elem(ct).is_empty() {
       // `const float *p, int n`: a View[Float32], its bytes in place for
       // the length of the call and n its count
@@ -399,6 +488,8 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       // pointer stays an opaque handle
       cp.kind = if ct.const_base { "structp" } else { "inout" }
       cp.st = b.flat_struct(CType{base: ct.base, llp64: ct.llp64}).ok() ?? Flat{}
+      // a `nullable` position (xw decision #575 on ADR 0748): `S?`
+      cp.nul = nulls.contains(k)
     } else if ct.ptr == 1 && ct.base.starts_with("struct ") && b.defined_struct(ct.base) {
       // a pointer to a struct the header defines that is not flat
       // (decision #574 on ADR 0748): an Xo owned block of C memory, `H?`
@@ -415,7 +506,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       cp.kind = "handle"
       cp.handle = h
       f.replay = "handle"
-      let sz = b.alloc_size_after(ps, k)
+      let sz = b.alloc_size_after(ps, k, ins)
       if f.alloc.is_empty() && !ct.const_base && sz > k {
         // an incomplete struct pointer followed by a size pointer
         // (decision #573 on ADR 0748: InitializeProcThreadAttributeList's
@@ -482,7 +573,7 @@ fn (var b: Binder) in_handle_forms(fns: List[CFunc]) -> List[CFunc] {
   for f in fns {
     var at = -1
     for (i, p) in f.params.indexed() {
-      if at < 0 && p.kind == "bytes" && p.inp && p.ct.ptr == 1 && p.ct.base == "void" {
+      if at < 0 && p.kind == "bytes" && p.inp && !p.nolen && p.ct.ptr == 1 && p.ct.base == "void" {
         at = i
       }
     }
@@ -492,13 +583,13 @@ fn (var b: Binder) in_handle_forms(fns: List[CFunc]) -> List[CFunc] {
     for (h, td) in hs {
       var g = f
       g.xo = "${f.xo}_${snake(h)}"
-      if b.used.contains(g.xo) || (!g.fail_on.is_empty() && b.used.contains("fails_raw_${g.xo}")) {
+      if b.used.contains(g.xo) || (decl_name(g) != g.xo && b.used.contains(decl_name(g))) {
         b.bnd.skipped[g.xo] = "the name is taken (the ${h} form of ${f.xo}, decision #573)"
         continue
       }
       b.used.add(g.xo)
-      if !g.fail_on.is_empty() {
-        b.used.add("fails_raw_${g.xo}")
+      if decl_name(g) != g.xo {
+        b.used.add(decl_name(g))
       }
       var ps: List[CParam] = []
       for (i, p) in f.params.indexed() {
@@ -600,13 +691,13 @@ fn (var b: Binder) first_member_forms(fns: List[CFunc], outers: List[(Str, Str)]
       }
       var g = f
       g.xo = "${f.xo}_${snake(oh)}"
-      if b.used.contains(g.xo) || (!g.fail_on.is_empty() && b.used.contains("fails_raw_${g.xo}")) {
+      if b.used.contains(g.xo) || (decl_name(g) != g.xo && b.used.contains(decl_name(g))) {
         b.bnd.skipped[g.xo] = "the name is taken (the ${oh} form of ${f.xo}, decision #574)"
         continue
       }
       b.used.add(g.xo)
-      if !g.fail_on.is_empty() {
-        b.used.add("fails_raw_${g.xo}")
+      if decl_name(g) != g.xo {
+        b.used.add(decl_name(g))
       }
       var ps: List[CParam] = []
       for (i, p) in f.params.indexed() {
@@ -652,9 +743,15 @@ fn (b: Binder) length_after(ps: List[JN], k: Int) -> Bool {
 /// (decision #573 on ADR 0748): the first later parameter that is a
 /// pointer to an integer C sets with a name that reads as a length
 /// (PSIZE_T lpSize); -1 for none.
-fn (b: Binder) alloc_size_after(ps: List[JN], k: Int) -> Int {
+fn (b: Binder) alloc_size_after(ps: List[JN], k: Int, ins: Set[Int]) -> Int {
   var j = k + 1
   while j < ps.len() {
+    // an `in` position C only reads: never the size C sets
+    // (UpdateProcThreadAttribute's reserved lpReturnSize, task #736)
+    if ins.contains(j) {
+      j += 1
+      continue
+    }
     match b.parse_type(type_spelling(ps[j])) {
       Ok(t) => {
         if t.ptr == 1 && !t.const_base && t.base != "char" && is_int_base(CType{base: t.base, llp64: t.llp64}) && length_name(jstr(ps[j], "name")) {
@@ -973,6 +1070,12 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       sb.write("// in-error: ${nm}: ${why}\n")
     }
   }
+  if !b.null_errors.is_empty() {
+    sb.write("//\n// nullable clauses that do not apply (XO1112):\n")
+    for (nm, why) in b.null_errors {
+      sb.write("// nullable-error: ${nm}: ${why}\n")
+    }
+  }
   if !b.bnd.skipped.is_empty() {
     sb.write("//\n// Skipped (signatures that do not map):\n")
     for k in sorted_keys(b.bnd.skipped) {
@@ -1056,6 +1159,11 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       if p.kind is "buf" | "outh" | "alloc" | "allocsz" {
         continue
       }
+      if p.nul {
+        // the raw call of a `nullable` position (xw decision #575): 1
+        // and the struct, or 0 for NULL
+        ps.push("${p.xo}_some: Int")
+      }
       ps.push("${p.xo}: ${param_xo_type(p)}")
     }
     var rs = result_types(f)
@@ -1074,23 +1182,50 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
   }
   sb.write(b.access_decls(b.access))
   let failing = fns.filter(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() })
-  if !failing.is_empty() {
-    // the functions of `fails` clauses, with bodies (decision 0748 part
-    // 4): the checker reads what follows the mark as a file of its own
+  let wrapped = fns.filter(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() || has_nul(f) })
+  if !wrapped.is_empty() {
+    // the functions of `fails` and `nullable` clauses, with bodies
+    // (decision 0748 part 4, xw decision #575): the checker reads what
+    // follows the mark as a file of its own
     sb.write("\n${BODIES_MARK}\n")
+  }
+  if !failing.is_empty() {
     sb.write("\n/// The failure of a C function a `fails` clause names (decision 0748\n/// part 4): code is errno, GetLastError's value or the C result, and\n/// message the C function's name and the system's text for the code.\npub struct CErr {\n  pub code: Int\n  pub message: Str\n}\n")
     sb.write("\npub fn (e: CErr) display() -> Str {\n  e.message\n}\n")
-    for f in failing {
-      var ps: List[Str] = []
-      var args: List[Str] = []
-      for p in f.params {
-        if p.kind is "buf" | "outh" | "alloc" | "allocsz" {
-          continue
-        }
-        ps.push("${p.xo}: ${param_xo_type(p)}")
-        args.push(p.xo)
+  }
+  for f in wrapped {
+    var ps: List[Str] = []
+    var args: List[Str] = []
+    var pre = ""
+    for (i, p) in f.params.indexed() {
+      if p.kind is "buf" | "outh" | "alloc" | "allocsz" {
+        continue
       }
-      let rs = result_types(f)
+      if p.nul {
+        // `S?` or `N?` (xw decisions #575 and #577 on ADR 0748): None is
+        // 0 and a zero value, which the adapter passes as NULL
+        ps.push("${p.xo}: ${param_xo_type(p)}?")
+        let zero = if p.kind == "scalarp" { zero_scalar(p.sc) } else { zero_struct(p.st) }
+        pre = "${pre}  let (xo_s${i}, xo_v${i}) = match ${p.xo} {\n    Some(xo_x) => (1, xo_x)\n    None => (0, ${zero})\n  }\n"
+        args.push("xo_s${i}")
+        args.push("xo_v${i}")
+        continue
+      }
+      ps.push("${p.xo}: ${param_xo_type(p)}")
+      args.push(p.xo)
+    }
+    let rs = result_types(f)
+    if f.fail_on.is_empty() {
+      let res = match rs.len() {
+        0 => ""
+        1 => " -> ${rs[0]}"
+        _ => " -> (${rs.join(", ")})"
+      }
+      sb.write("\n/// C: ${f.sig}\n/// None passes NULL at a `nullable` position (xw decision #575 on ADR 0748)\n")
+      sb.write("pub fn ${f.xo}(${ps.join(", ")})${res}${b.effects()} {\n${pre}  ${decl_name(f)}(${args.join(", ")})\n}\n")
+      continue
+    }
+    {
       var names: List[Str] = []
       for i in 0..rs.len() {
         names.push("xo_r${i}")
@@ -1099,8 +1234,8 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       let tail = if names.len() == 1 { names[0] } else { "(${names.join(", ")})" }
       let cond = if f.fail_on == "value" { "value ${f.fail_value}" } else { f.fail_on }
       sb.write("\n/// C: ${f.sig}\n/// Fails on ${cond}, the code from ${f.fail_source} (decision 0748 part 4)\n")
-      sb.write("pub fn ${f.xo}(${ps.join(", ")}) -> ${ty} ! CErr${b.effects()} {\n")
-      sb.write("  let (${names.join(", ")}, xo_failed, xo_code, xo_message) = fails_raw_${f.xo}(${args.join(", ")})\n")
+      sb.write("pub fn ${f.xo}(${ps.join(", ")}) -> ${ty} ! CErr${b.effects()} {\n${pre}")
+      sb.write("  let (${names.join(", ")}, xo_failed, xo_code, xo_message) = ${decl_name(f)}(${args.join(", ")})\n")
       sb.write("  if xo_failed != 0 {\n    return Err(CErr{code: xo_code, message: xo_message})\n  }\n  ${tail}\n}\n")
     }
   }
@@ -1201,6 +1336,8 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   for f in fns {
     wide = wide || f.ret.wide > 0 || f.params.any(fn(p) { p.wide > 0 })
   }
+  // a wide char array field's accessors (task #736)
+  wide = wide || b.access.any(fn(a) { a.leaves.any(fn(l) { l.wide > 0 }) })
   if fails {
     sb.write("static void xo_cffi_errmsg(char *m, size_t cap, const char *fn, int src, int64_t code) {\n#ifdef _WIN32\n\tif (src == 1) {\n\t\twchar_t w[512];\n\t\tDWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)code, 0, w, 512, NULL);\n\t\twhile (n > 0 && (w[n - 1] == L'\\n' || w[n - 1] == L'\\r' || w[n - 1] == L' ')) {\n\t\t\tn--;\n\t\t}\n\t\tint k = snprintf(m, cap, \"%s: \", fn);\n\t\tif (n > 0 && k > 0 && (size_t)k + 1 < cap) {\n\t\t\tint u = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, m + k, (int)(cap - (size_t)k - 1), NULL, NULL);\n\t\t\tif (u > 0) {\n\t\t\t\tm[k + u] = 0;\n\t\t\t\treturn;\n\t\t\t}\n\t\t}\n\t\tsnprintf(m, cap, \"%s: error %lld\", fn, (long long)code);\n\t\treturn;\n\t}\n#endif\n\tif (src == 2) {\n\t\tsnprintf(m, cap, \"%s: result %lld\", fn, (long long)code);\n\t\treturn;\n\t}\n\tsnprintf(m, cap, \"%s: %s\", fn, strerror((int)code));\n}\n")
   }
@@ -1209,6 +1346,10 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   }
   for f in fns {
     let sym = "xo_${bnd.prefix}${decl_name(f)}"
+    // each function's adapter between marks: a windows/amd64 link drops
+    // the ones the program does not call before lld-link reads them
+    // (compiler/xo cffi.xo cgc_trim, task #736)
+    sb.write("\n// xo:cgc ${sym}\n")
     var params: List[Str] = []
     var args: List[Str] = []
     var pre: List[Str] = []
@@ -1263,7 +1404,9 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           } else {
             args.push("(${ptr_t})${a}_p")
           }
-          args.push("(${len_c})${a}_n")
+          if !p.nolen {
+            args.push("(${len_c})${a}_n")
+          }
         }
         "view" => {
           // a View is its bytes (pointer and byte length) and its count
@@ -1283,9 +1426,14 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         }
         "scalarp" => {
           // a number C only reads (decision 0748 part 7): in a local
+          if p.nul {
+            // a `nullable` position (xw decision #577): its presence
+            // word first
+            params.push("int64_t ${a}_some")
+          }
           params.push("${word_type(p.sc)} ${a}")
           pre.push("${p.sc.c} ${a}_v = ${conv_in(p.sc, a)};")
-          args.push("&${a}_v")
+          args.push(if p.nul { "${a}_some ? &${a}_v : NULL" } else { "&${a}_v" })
         }
         "alloc" => {
           // the block: NULL for the size query, then the adapter's
@@ -1332,14 +1480,22 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           } else {
             // a defined struct (decision 0748 part 3): its fields in a
             // local C points at, the local kept after the call
+            if p.nul {
+              params.push("int64_t ${a}_some")
+            }
             b.struct_local(p, a, params, pre)
-            args.push("&${a}")
+            args.push(if p.nul { "${a}_some ? &${a} : NULL" } else { "&${a}" })
             outs.push(("", a, pi))
           }
         }
         "structp" => {
+          if p.nul {
+            // a `nullable` position (xw decision #575 on ADR 0748): its
+            // presence word first
+            params.push("int64_t ${a}_some")
+          }
           b.struct_local(p, a, params, pre)
-          args.push("&${a}")
+          args.push(if p.nul { "${a}_some ? &${a} : NULL" } else { "&${a}" })
         }
         "buf" => {
           // the capacity is the length parameter's value on the way in
@@ -1629,6 +1785,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         sb.write("\n${w} ${sym}_r${i}(void) {\n\treturn (${w})${conv_out(fd.sc, "${sym}_ret.${fd.c}")};\n}\n")
       }
     }
+    sb.write("// xo:cgc end\n")
   }
   sb.write(b.access_adapter(b.access))
   sb.freeze()
@@ -1689,4 +1846,27 @@ fn c_mark_prelude() -> Str {
     "XO_C_MARK void xo_c_enter(void) {\n\t${w}\n\tif (w) {\n\t\tXO_C_STORE(&w[${CSEQ_WORD}], XO_C_LOAD(&w[${CSEQ_WORD}]) + 1);\n\t}\n}\n" +
     "XO_C_MARK void xo_c_leave(void) {\n\t${w}\n\tif (w) {\n\t\tint64_t s = XO_C_LOAD(&w[${CSEQ_WORD}]);\n\t\tif (s & 1) {\n\t\t\tXO_C_STORE(&w[${CSEQ_WORD}], s + 1);\n\t\t}\n\t}\n}\n" +
     "#endif\n\n"
+}
+
+/// An Xo literal of the number sc's zero (a `nullable` number
+/// pointer's None, xw decision #577).
+fn zero_scalar(sc: Scalar) -> Str {
+  if sc.float {
+    "${sc.xo}(0.0)"
+  } else if sc.xo == "Bool" {
+    "false"
+  } else {
+    "${sc.xo}(0)"
+  }
+}
+
+/// An Xo literal of the flat struct st with every field zero (a
+/// `nullable` position's None, xw decision #575).
+fn zero_struct(st: Flat) -> Str {
+  var fs: List[Str] = []
+  for fd in st.fields {
+    let z = if fd.sc.float { "0.0" } else if fd.sc.xo == "Bool" { "false" } else { "0" }
+    fs.push("${fd.xo}: ${z}")
+  }
+  "${st.xo}{${fs.join(", ")}}"
 }

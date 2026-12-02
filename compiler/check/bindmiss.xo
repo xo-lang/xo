@@ -23,6 +23,8 @@ pub struct BindMiss {
   pub fails: List[bind.FailRule] = []
   /// The `in` clauses (decision 0748 part 7).
   pub ins: List[bind.InRule] = []
+  /// The `nullable` clauses (xw decision #575 on ADR 0748).
+  pub nulls: List[bind.InRule] = []
   /// clang's flags for a cross build's target (decision 0748 part 8).
   pub cflags: List[Str] = []
 }
@@ -70,7 +72,7 @@ pub fn (var c: Checker) check_dirs_bound(os: Os, dirs: List[Str]) -> () ! Str us
         continue
       }
       tried.add(m.key)
-      match bind.bind_c(os, bind.Options{header: m.header, mod_dir: m.mod_dir, links: m.links, effects: m.effects, dir: m.cache, wd: wd, std_dir: c.std_dir, fails: m.fails, ins: m.ins, cflags: m.cflags}) {
+      match bind.bind_c(os, bind.Options{header: m.header, mod_dir: m.mod_dir, links: m.links, effects: m.effects, dir: m.cache, wd: wd, std_dir: c.std_dir, fails: m.fails, ins: m.ins, nulls: m.nulls, cflags: m.cflags}) {
         Ok(b) => {
           if b.decl != m.read {
             again = true
