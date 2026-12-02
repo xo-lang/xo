@@ -2449,7 +2449,27 @@ fn (var b: Builder) native_part(fo: Int) -> Bool {
     return false
   }
   let fd = b.c.objs[fo].fn_decl
+  if fd.is_empty() && b.c.tree_pending.contains(fo) {
+    // a std function whose tree std's record left pending (trees_lazy,
+    // decision 0388) has no declaration to read here: std/task's
+    // concurrency functions are bodyless and lowered by conc_call, so the
+    // call is not built from a body (task #299: a body calling
+    // task.stopping declared it, its tree was missing, and every such
+    // build ran its front end twice, phase std_trees_rebuild)
+    return b.task_intrinsic(fo)
+  }
   !fd.is_empty() && fd[0].body == None && fd[0].lazy == None
+}
+
+/// Whether fo is one of std/task's bodyless functions that conc_call
+/// lowers itself (its key list), known by name without the function's
+/// tree.
+fn (var b: Builder) task_intrinsic(fo: Int) -> Bool {
+  let m = b.obj_mod(fo)
+  if m < 0 || b.c.mods[m].path != "std/task" || b.c.objs[fo].recv >= 0 {
+    return false
+  }
+  b.obj_name(fo) is "is_canceled" | "with_timeout" | "with_budget" | "stop_requested" | "stopping" | "isolate"
 }
 
 /// Whether checker type t is one of the prelude types names

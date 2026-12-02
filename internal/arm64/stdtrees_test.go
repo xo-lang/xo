@@ -507,3 +507,81 @@ fn main(os: Os) {
 		t.Fatalf("outputs differ: %q against %q", got, want)
 	}
 }
+
+// TestStdTaskNoTreesRebuild: a program calling std/task's concurrency
+// functions (task.stop_requested, task.stopping) builds from std's record
+// without phase std_trees_rebuild. std/task is merged (std/merged.txt),
+// and the record leaves the tree of each of its functions pending, so
+// the SSA builder's native_part read the empty declaration as a body:
+// the call declared task.stopping as a function to build from source,
+// its tree was missing, and the whole front end ran twice on every build
+// that lowered such a body afresh (task #299: each one-file edit of the
+// compiler, whose watch and link code call task.stopping, paid about
+// 1.4 s for it).
+func TestStdTaskNoTreesRebuild(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-stdtask-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	cache := filepath.Join(work, "cache")
+	cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc=1"))
+	cmd.Env = append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache)
+	paths, err := stdRun(cmd.Output)
+	if err != nil {
+		t.Fatalf("xo dev stdcache: %v", err)
+	}
+	lines := strings.Fields(string(paths))
+	if len(lines) != 2 {
+		t.Fatalf("xo dev stdcache printed %q, want the store and the facts", paths)
+	}
+	store, facts := lines[0], lines[1]
+	src := `use std/task
+
+fn main(os: Os) {
+  if task.stop_requested() {
+    os.stdio.println("stopping")
+  }
+  let c = task.stopping()
+  let w = os.tasks.spawn(fn() -> Int { task.stopping().len() })
+  os.stdio.println("${c.len()} ${w.await} edit 0")
+}
+`
+	prog := filepath.Join(work, progExe)
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache, "XO_STD_EXPORT=1", "XO_CACHE_STATS=1",
+		"XO_SEPCOMP=1", "XO_SEPCOMP_FACTS="+facts, "XO_SEPCOMP_STORE="+store)
+	for edit := 0; edit < 2; edit++ {
+		if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(strings.Replace(src, "edit 0", "edit "+string(rune('0'+edit)), 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(work, "prog"+string(rune('0'+edit)))
+		b := testtmp.Guard(exec.Command(xo, "build", "--phase-times", "-o", out, "."))
+		b.Dir = prog
+		b.Env = env
+		msgs, err := b.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build %d: %v\n%s", edit, err, msgs)
+		}
+		if strings.Contains(string(msgs), "std_trees_rebuild") {
+			t.Fatalf("build %d ran the front end again:\n%s", edit, msgs)
+		}
+		got, err := testtmp.Guard(exec.Command(out)).Output()
+		if err != nil {
+			t.Fatalf("run %d: %v", edit, err)
+		}
+		if want := "0 0 edit " + string(rune('0'+edit)) + "\n"; string(got) != want {
+			t.Fatalf("run %d printed %q, want %q", edit, got, want)
+		}
+	}
+}
