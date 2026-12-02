@@ -128,6 +128,47 @@ not.
   offsets, so the plan builds both and may ship amd64 first if arm64's
   VM lane lags.
 
+## Addendum 2026-12-02: --race links FreeBSD's C library
+
+Status: Accepted (owner, 2026-12-02, xw decision #584, answer to ask
+#580, on the lead's recommendation; task #641).
+
+Context: native `--race` (decision 0273) links compiler-rt's
+ThreadSanitizer runtime, which is built on the C library: its
+interceptors (pthread_create, malloc, free, the mutexes), its start
+(`__tsan_init` from .preinit_array) and sanitizer_common's own libc
+calls. Linux `--race` always links glibc for this reason (compiler/xo
+link.xo nolibc: `o.race` forces the C library). FreeBSD programs have no
+C library at all (this ADR's stage 1), so `--race` on FreeBSD falls back
+to the LLVM backend today. Upstream supports it: compiler-rt builds
+TSan for FreeBSD (config-ix.cmake COMPILER_RT_HAS_TSAN), clang's driver
+allows `-fsanitize=thread` on FreeBSD aarch64 and x86_64, and
+tsan_platform.h's x86_64 mapping names FreeBSD (aarch64 picks its
+mapping by address space size, not OS, so freebsd/arm64 is unverified).
+
+Decision: a `--race` build for FreeBSD links FreeBSD's C library
+dynamically: PT_INTERP /libexec/ld-elf.so.1, DT_NEEDED libc.so.7 and
+libthr.so.3 (and libm.so.5 if a name needs it), as Linux `--race` links
+glibc. Only `--race` builds: every other FreeBSD program stays static
+with no C library, as above. Under `--race` the runtime makes its
+threads with pthread_create (TSan does not see a thr_new thread) and its
+C heap through malloc and free, as Linux `--race` does; its other
+system calls stay raw. The TSan archive for freebsd-amd64 and
+freebsd-arm64 is built by scripts/race-runtime.sh, ships in
+lib/xo/race/ beside the others, and race_files (compiler/xo ld.xo) names
+it. amd64 first; arm64 when the archive starts in the arm64 VM.
+
+Consequences: a FreeBSD `--race` binary needs the C library of the
+FreeBSD it runs on (base, always present), as a Linux one needs glibc.
+Xo's ELF linker gains a FreeBSD dynamic mode (its interpreter, libraries
+and symbol versions). Nothing changes for a build without `--race`.
+
+Alternatives: keep `--race` on FreeBSD on the LLVM backend (needs clang
+on the machine; it stays the fallback while the native route lands);
+Go's flavor of TSan (lib/tsan/go, the Windows route, decision 0273): it
+still calls the C library on FreeBSD, where Go's race detector needs
+cgo, so it saves nothing here.
+
 ## Progress
 
 - **2026-11-08, stage 1, cross build (Xo Lang 1; the lead: cross build
