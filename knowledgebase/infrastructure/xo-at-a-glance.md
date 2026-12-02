@@ -163,7 +163,8 @@ lists the rest.
   warning, `xo vet`) `time.format` or `time.parse` with a compile time
   string layout: use a `const Layout` (decision 0464).
 - `xo debug PROG`: xo's own debugger on a live native program, macOS
-  arm64 (decision 0253 stages 2 to 4; spec 11.5): break, run,
+  arm64 (decision 0253 stages 2 to 4; spec 11.5; Linux, Windows and,
+  since 2026-12-02, FreeBSD arm64 and amd64 at stage 6): break, run,
   continue, step, next, finish, locals, print, backtrace, frame,
   tasks, task N [bt] (the runtime's task tree, as xo dump), threads;
   `-p PID` attaches to a running (hung) process; `--batch -c CMD`,

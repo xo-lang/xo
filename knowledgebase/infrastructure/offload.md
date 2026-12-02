@@ -1166,6 +1166,17 @@ run directory).
   base64 encoded (the amd64 serial console changed 4-byte UTF-8), so the
   compare with want.txt is exact. 2026-11-10: 642 of 642 on both arches.
 
+`scripts/lead/freebsd-debug.sh XO_DIR amd64|arm64 OUT` (task #640,
+decision 0253) boots the same VM on the same hosts to check `xo debug`:
+the VM has no Go, so it runs `xo debug --batch` on cmd/xo/debug_test.go's
+programs (the cases, commands and wanted lines are in
+`scripts/lead/freebsd-debug-cases.py`), then attaches to a running
+program. The console goes to OUT/console.txt and the result line is
+`freebsd-debug: N passed, M failed` (exit 1 on a failure, 5 when the VM
+run did not finish). A new debugger case adds a row there with lines its
+output must contain, never addresses or thread ids.
+2026-12-02: 13 of 13 on both arches (FreeBSD 14.5).
+
 ## A failed tier step's detail file (task #596, 2026-11-21)
 
 tier.sh copies a failed step's detail file into

@@ -118,12 +118,12 @@ func wantAll(t *testing.T, got string, wants ...string) {
 // loop's values, then the program's exit.
 // debugLaunches: whether xo debug starts programs on this machine
 // (decision 0253: macOS arm64 at stage 2, Linux arm64 and amd64 at
-// stage 6).
+// stage 6, FreeBSD arm64 and amd64 with task #640).
 func debugLaunches() bool {
 	if runtime.GOOS == "linux" {
 		return runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64"
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "freebsd" {
 		return runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
 	}
 	return runtime.GOOS == "darwin" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64")
@@ -140,7 +140,7 @@ func debugBackend() string {
 
 func TestDebugBatch(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -234,7 +234,7 @@ func TestTracebackConstStr(t *testing.T) {
 // <optimized out>, the literal having no DWARF location.
 func TestDebugConstStr(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -260,7 +260,7 @@ func TestDebugConstStr(t *testing.T) {
 // 0330's len | off << 32).
 func TestDebugStr(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -302,7 +302,7 @@ fn main(os: Os) {
 // then lets it exit as it would have.
 func TestDebugFault(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -339,7 +339,7 @@ fn main(os: Os) {
 // stop the program (task #245): the raise trap runs past it.
 func TestDebugFaultCaught(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -372,7 +372,7 @@ fn main(os: Os) {
 // debugger read only the general registers).
 func TestDebugFloatLocals(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -425,7 +425,7 @@ fn main(os: Os) {
 // zero-extended copy after Str.len, so it showed len: <optimized out>).
 func TestDebugSplitInline(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -451,7 +451,7 @@ func TestDebugSplitInline(t *testing.T) {
 // gotchas/ptrace-leader-reaped-last.md).
 func TestDebugTimeout(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -494,7 +494,7 @@ func TestDebugTimeout(t *testing.T) {
 // apart.
 func TestDebugStep(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs native programs")
@@ -557,7 +557,7 @@ const debugTasks = `fn main(os: Os) {
 // stack), and locals and print read it there.
 func TestDebugTasks(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -599,7 +599,7 @@ const debugScopes = `fn main(os: Os) {
 // h2 pump) needed gdb.
 func TestDebugTaskInScope(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -654,7 +654,7 @@ const debugHung = `fn main(os: Os) {
 // poll.pd_wait_ctx (#917) needed /proc and gdb for.
 func TestDebugPoller(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -675,7 +675,7 @@ func TestDebugPoller(t *testing.T) {
 // the session the program runs on (detached, not killed).
 func TestDebugAttach(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug attaches on macOS, Linux and Windows (decision 0253 stages 4 and 6)")
+		t.Skip("xo debug attaches on macOS, Linux, FreeBSD and Windows (decision 0253 stages 4 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -768,7 +768,7 @@ func TestDebugWindowsUnwindData(t *testing.T) {
 // value.
 func TestDebugAssignedVarNotStale(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
@@ -838,7 +838,7 @@ fn main(os: Os) {
 // builds the program with O0 itself.
 func TestDebugKeepLive(t *testing.T) {
 	if !debugLaunches() {
-		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
 	}
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")

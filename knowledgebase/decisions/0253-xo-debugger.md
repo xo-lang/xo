@@ -560,6 +560,20 @@ asked for as the stages found them):
   now includes darwin/amd64) and a hand session (break, run, bt through
   the fiber frames, step, next, continue) that matches arm64's line for
   line.
+- 2026-12-02 (Xo Lang 1, task #640) stage 6, FreeBSD arm64 and amd64:
+  std/native/llrt dbgfreebsd.xo. ptrace stops the whole process, and any
+  thread of the debugger may call it, so there is no tracer thread (as
+  Linux needs). PT_LWPINFO names the stopped thread and its siginfo (a
+  step is SIGTRAP with TRAP_TRACE); PT_GETLWPLIST lists the threads
+  (no /proc); a step alone suspends the other threads with PT_SUSPEND
+  and resumes them before the next continue. amd64 moves the pc back
+  past int3. Registers: struct reg (arm64 x0 to x30, sp, elr; amd64 in
+  its own order, mapped to DWARF's) and struct fpreg for vectors.
+  No FreeBSD test host: a VM run cross-builds xo and
+  cmd/xo TestDebug*'s programs and runs their commands in FreeBSD 14.5
+  (arm64: QEMU on the Mac; amd64: KVM on the amd64 host). arm64: 12
+  cases and attach as on Linux and the Mac. amd64: the same, but for the last finish of TestDebugStep's debugFact, whose return address starts an inlined prelude call there, so finish names that call (task #1133).
+  The calls are the rule 7b list of 2026-12-02 (owner additions).
 - 2026-11-21 and 22 (Xo Lang 1, task #634) stage 6, Windows arm64.
   Run on the windows/arm64 VM on 2026-11-22 with an xo cross-built on
   the Mac: cmd/xo TestDebug*, 13 pass and TestDebugSchedFdsOpen skips

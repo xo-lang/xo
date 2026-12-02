@@ -1,0 +1,599 @@
+// owner: internal
+// `xo debug`'s process control on FreeBSD arm64 and amd64 (decision 0253
+// stage 6, task #640), the interface of dbglinux.xo: a program started
+// stopped (fork; the child asks PT_TRACE_ME, then execve stops it with
+// SIGTRAP before its first instruction), memory read and written with
+// PT_IO (a write to text goes through the kernel's private copy of the
+// page and its instruction cache flush), a thread's registers with
+// PT_GETREGS/PT_SETREGS (and PT_GETFPREGS) on its lwp id, its single step
+// with PT_STEP, and every stop and exit seen by wait4.
+//
+// FreeBSD's ptrace works on the whole process: a stop stops every thread,
+// PT_LWPINFO tells which lwp stopped and why, PT_GETLWPLIST lists them,
+// and PT_CONTINUE runs them all on (but those PT_SUSPEND holds). The
+// tracer is the process, so any of xo's threads may call ptrace and no
+// tracer thread (dbgtrace.xo) is needed. Xo's linker makes ET_EXEC files,
+// so the program runs at its file's addresses.
+//
+// A debuggee is a record (heap_large) at h:
+//   0 pid, 8 the signal to deliver when it runs on, 16 the selected
+//   thread (the last stop's lwp), 24 a stop was reported (resume answers
+//   it), 32 attached (quit detaches), 40 the lwp whose next resume is a
+//   single step (0: none), 48 the lwp being stepped (its SIGTRAP is the
+//   step's), 56 it ended.
+use native/llrt/heapblk
+use native/llrt/linux
+use native/llrt/pool
+use native/llrt/process
+use native/llrt/raw
+use native/rt
+
+const PID = 0
+const SIG = 8
+const HTHREAD = 16
+const PENDING = 24
+const ATTACHED = 32
+const STEP = 40
+const STEPPING = 48
+const GONE = 56
+const SIZE = 64
+
+const PT_TRACE_ME = 0
+const PT_CONTINUE = 7
+const PT_STEP = 9
+const PT_ATTACH = 10
+const PT_DETACH = 11
+const PT_IO = 12
+const PT_LWPINFO = 13
+const PT_GETNUMLWPS = 14
+const PT_GETLWPLIST = 15
+const PT_SUSPEND = 18
+const PT_RESUME = 19
+const PT_GETREGS = 33
+const PT_SETREGS = 34
+const PT_GETFPREGS = 35
+const PIOD_READ_D = 1
+const PIOD_WRITE_I = 4
+/// struct ptrace_lwpinfo's start: pl_lwpid 0, pl_event 4, pl_flags 8,
+/// pl_sigmask 12, pl_siglist 28, pl_siginfo 48 (si_signo 0, si_code 8);
+/// PT_LWPINFO copies out the first LWPINFO bytes asked for
+const LWPINFO = 80
+const PL_FLAG_SI = 0x20
+const SI_CODE = 56
+const TRAP_TRACE = 2
+/// wait4's WNOHANG
+const WNOHANG = 1
+const ECHILD = 10
+const SIGTRAP = 5
+const SIGSTOP = 17
+const SIGKILL = 9
+const SIGSEGV = 11
+const SIGBUS = 10
+const SIGILL = 4
+const SIGFPE = 8
+/// dbgmac.xo's exception numbers
+const EXC_BAD_ACCESS = 1
+const EXC_BAD_INSTRUCTION = 2
+const EXC_ARITHMETIC = 3
+const EXC_BREAKPOINT = 6
+
+/// FreeBSD's system calls (the same numbers on arm64 and amd64).
+const NR_PTRACE = 26
+const NR_WAIT4 = 7
+const NR_KILL = 37
+
+fn ptrace(req: Int, id: Int, a: Int, d: Int) -> Int { rt.sys6(NR_PTRACE, req, id, a, d, 0, 0) }
+
+fn wait4(pid: Int, st: Int, options: Int) -> Int { rt.sys6(NR_WAIT4, pid, st, options, 0, 0, 0) }
+
+/// Starts path with args stopped before its first instruction (out not
+/// "": its standard output and error written to the file out, created or
+/// truncated, and its standard input /dev/null): the debuggee's record
+/// and "", or 0 and why it could not.
+pub fn launch(path: Str, args: List[Str], out: Str) -> (Int, Str) {
+  var all = [path]
+  for a in args {
+    all.push(a)
+  }
+  let argv = c_strs(all)
+  let zpath = path + "\u{0}"
+  let zout = out + "\u{0}"
+  let devnull = "/dev/null\u{0}"
+  let h = new_record()
+  let st = raw.bytes_buf(8)
+  let sa = raw.bytes_addr(st)
+  let cpath = raw.data(zpath)
+  let cenv = process.environ_addr()
+  let cout = if out.is_empty() { 0 } else { raw.data(zout) }
+  let cnull = raw.data(devnull)
+  // fork(2): 0 in the child (linux.fork reads FreeBSD's second value)
+  let pid = linux.fork()
+  if pid == 0 {
+    child(cpath, argv, cenv, cout, cnull)
+  }
+  let _z = zpath.len() + zout.len() + devnull.len()
+  heapblk.release(argv)
+  if pid < 0 {
+    raw.alive(st)
+    close(h)
+    return (0, "fork: errno ${-pid}")
+  }
+  rt.mem_store(h, PID, pid, 8)
+  // the exec's SIGTRAP stop (a traced child stops without WUNTRACED)
+  let w = wait4(pid, sa, 0)
+  let v = rt.mem_load(sa, 0, 4)
+  raw.alive(st)
+  if w != pid {
+    close(h)
+    return (0, "${path}: wait4 ${w} before the exec")
+  }
+  if v & 0xff != 0x7f {
+    close(h)
+    // the exec failed (the child exited 127), or PT_TRACE_ME did
+    return (0, "${path}: the program could not be started (status ${v}: is it an executable file?)")
+  }
+  rt.mem_store(h, HTHREAD, first_lwp(h), 8)
+  (h, "")
+}
+
+/// The child of launch: standard input from /dev/null and output to out
+/// (when not 0), traced by its parent, then execve; exits 127 when the
+/// exec fails. System calls only (the parent has other threads).
+fn child(path: Int, argv: Int, envp: Int, out: Int, devnull: Int) {
+  if out != 0 {
+    // openat(AT_FDCWD, ...) 499: O_RDONLY; O_WRONLY 1 | O_CREAT 0x200 |
+    // O_TRUNC 0x400; dup2 90
+    let i = rt.sys6(499, -100, devnull, 0, 0, 0, 0)
+    if i >= 0 {
+      let _d = rt.sys6(90, i, 0, 0, 0, 0, 0)
+    }
+    let o = rt.sys6(499, -100, out, 1 | 0x200 | 0x400, 0x1a4, 0, 0)
+    if o >= 0 {
+      let _a = rt.sys6(90, o, 1, 0, 0, 0, 0)
+      let _b = rt.sys6(90, o, 2, 0, 0, 0, 0)
+    }
+  }
+  let t = ptrace(PT_TRACE_ME, 0, 0, 0)
+  if t == 0 {
+    let _e = rt.sys6(59, path, argv, envp, 0, 0, 0)
+  }
+  let _x = rt.sys6(1, 127, 0, 0, 0, 0, 0)
+}
+
+/// Attaches to process pid (PT_ATTACH stops it with SIGSTOP, every thread
+/// with it); its first lwp selected.
+pub fn attach(pid: Int) -> (Int, Str) {
+  let h = new_record()
+  rt.mem_store(h, PID, pid, 8)
+  let s = ptrace(PT_ATTACH, pid, 0, 0)
+  if s != 0 {
+    close(h)
+    return (0, "ptrace(PT_ATTACH) ${pid}: errno ${-s} (no such process, another debugger, or security.bsd.unprivileged_proc_debug=0)")
+  }
+  rt.mem_store(h, ATTACHED, 1, 8)
+  let st = raw.bytes_buf(8)
+  let sa = raw.bytes_addr(st)
+  while true {
+    let w = wait4(pid, sa, 0)
+    let v = rt.mem_load(sa, 0, 4)
+    if w != pid || v & 0xff != 0x7f {
+      raw.alive(st)
+      rt.mem_store(h, ATTACHED, 0, 8)
+      close(h)
+      return (0, "process ${pid}: no stop after PT_ATTACH (wait4 ${w}, status ${v})")
+    }
+    let sig = (v >> 8) & 0xff
+    if sig == SIGSTOP {
+      break
+    }
+    // a signal it was getting first: delivered when it runs on
+    rt.mem_store(h, SIG, sig, 8)
+    let _c = ptrace(PT_CONTINUE, pid, 1, sig)
+    rt.mem_store(h, SIG, 0, 8)
+  }
+  raw.alive(st)
+  rt.mem_store(h, HTHREAD, first_lwp(h), 8)
+  rt.mem_store(h, PENDING, 1, 8)
+  (h, "")
+}
+
+/// The lwp ids of the stopped program (PT_GETLWPLIST).
+fn lwps(h: Int) -> List[Int] {
+  let pid = rt.mem_load(h, PID, 8)
+  var out: List[Int] = []
+  let n = ptrace(PT_GETNUMLWPS, pid, 0, 0)
+  if n <= 0 {
+    return out
+  }
+  let buf = raw.bytes_buf(4 * n)
+  let b = raw.bytes_addr(buf)
+  let got = ptrace(PT_GETLWPLIST, pid, b, n)
+  for i in 0..got {
+    out.push(rt.mem_load(b, 4 * i, 4))
+  }
+  raw.alive(buf)
+  out
+}
+
+/// The stopping lwp (PT_LWPINFO), else the first of the list, else pid.
+fn first_lwp(h: Int) -> Int {
+  let (lwp, _f, _c) = lwp_info(h)
+  if lwp > 0 {
+    return lwp
+  }
+  let ls = lwps(h)
+  if ls.is_empty() { rt.mem_load(h, PID, 8) } else { ls[0] }
+}
+
+/// PT_LWPINFO of the stop: the lwp that stopped, pl_flags, and si_code
+/// (-1 without siginfo); lwp 0 when it fails.
+fn lwp_info(h: Int) -> (Int, Int, Int) {
+  let buf = raw.bytes_buf(LWPINFO)
+  let b = raw.bytes_addr(buf)
+  rt.mem_set(b, 0, LWPINFO)
+  var out = (0, 0, -1)
+  if ptrace(PT_LWPINFO, rt.mem_load(h, PID, 8), b, LWPINFO) == 0 {
+    let flags = rt.mem_load(b, 8, 4)
+    out = (rt.mem_load(b, 0, 4), flags, if flags & PL_FLAG_SI != 0 { rt.mem_load(b, SI_CODE, 4) } else { -1 })
+  }
+  raw.alive(buf)
+  out
+}
+
+/// The threads of the stopped program (their lwp ids), the selected one
+/// first.
+pub fn threads(h: Int) -> List[Int] {
+  let th = rt.mem_load(h, HTHREAD, 8)
+  var out = [th]
+  for l in lwps(h) {
+    if l != th {
+      out.push(l)
+    }
+  }
+  out
+}
+
+/// Leaves an attached program running as it was.
+pub fn detach(h: Int) {
+  if rt.mem_load(h, GONE, 8) != 0 {
+    return
+  }
+  resume_all(h)
+  let _d = ptrace(PT_DETACH, rt.mem_load(h, PID, 8), 1, rt.mem_load(h, SIG, 8))
+  rt.mem_store(h, GONE, 1, 8)
+}
+
+pub fn pid(h: Int) -> Int { rt.mem_load(h, PID, 8) }
+
+/// PT_IO of n bytes between address a of the program and buf (op
+/// PIOD_READ_D or PIOD_WRITE_I): whether all of them moved.
+fn pio(h: Int, op: Int, a: Int, buf: Int, n: Int) -> Bool {
+  let d = raw.bytes_buf(32)
+  let p = raw.bytes_addr(d)
+  // struct ptrace_io_desc: piod_op 0, piod_offs 8, piod_addr 16, piod_len 24
+  rt.mem_store(p, 0, op, 8)
+  rt.mem_store(p, 8, a, 8)
+  rt.mem_store(p, 16, buf, 8)
+  rt.mem_store(p, 24, n, 8)
+  let r = ptrace(PT_IO, rt.mem_load(h, PID, 8), p, 0)
+  let ok = r == 0 && rt.mem_load(p, 24, 8) == n
+  raw.alive(d)
+  ok
+}
+
+/// n bytes at address a, None when they cannot be read.
+pub fn read(h: Int, a: Int, n: Int) -> Bytes? {
+  if n <= 0 {
+    return Some(b"")
+  }
+  let out = raw.bytes_buf(n)
+  if !pio(h, PIOD_READ_D, a, raw.bytes_addr(out), n) {
+    return None
+  }
+  Some(out)
+}
+
+/// Writes data at address a of the program's text or data (PIOD_WRITE_I:
+/// the kernel copies a text page and flushes the instruction cache).
+pub fn write(h: Int, a: Int, data: Bytes) -> Bool {
+  if data.is_empty() {
+    return true
+  }
+  let ok = pio(h, PIOD_WRITE_I, a, raw.bytes_addr(data), data.len())
+  raw.alive(data)
+  ok
+}
+
+/// struct reg's size: arm64's x[30], lr, sp, elr, spsr; amd64's 22 words.
+fn regs_size() -> Int { if target.arch == TargetArch.Amd64 { 22 * 8 } else { 34 * 8 } }
+
+/// The pc's word in struct reg: amd64's r_rip, arm64's elr.
+fn pc_word() -> Int { if target.arch == TargetArch.Amd64 { 17 } else { 32 } }
+
+/// Where amd64's struct reg keeps DWARF register k (rax, rdx, rcx, rbx,
+/// rsi, rdi, rbp, rsp, r8 to r15): r_r15 first, down to r_r8, then rdi,
+/// rsi, rbp, rbx, rdx, rcx, rax, and r_rsp at word 20.
+fn amd64_word(k: Int) -> Int {
+  match k {
+    0 => 14
+    1 => 12
+    2 => 13
+    3 => 11
+    4 => 9
+    5 => 8
+    6 => 10
+    7 => 20
+    _ => 15 - k
+  }
+}
+
+/// Thread th's registers in DWARF numbering, 34 words as dbgmac.xo's:
+/// arm64's x0 to x29, lr, sp, pc, pstate (struct reg's own order);
+/// amd64's 16 registers at 0 to 15 (the rest 0), rip at 32 and rflags at
+/// 33; then the 32 vector registers' low 64 bits when they can be read.
+/// Empty when they cannot be read.
+pub fn regs(h: Int, th: Int) -> List[Int] {
+  let n = regs_size()
+  let st = raw.bytes_buf(n)
+  let a = raw.bytes_addr(st)
+  var out: List[Int] = []
+  if ptrace(PT_GETREGS, th, a, 0) == 0 {
+    if target.arch == TargetArch.Amd64 {
+      for k in 0..32 {
+        out.push(if k < 16 { rt.mem_load(a, 8 * amd64_word(k), 8) } else { 0 })
+      }
+      out.push(rt.mem_load(a, 8 * 17, 8))
+      out.push(rt.mem_load(a, 8 * 19, 8))
+    } else {
+      for i in 0..34 {
+        out.push(rt.mem_load(a, 8 * i, 8))
+      }
+    }
+    out = out + vregs(th)
+  }
+  raw.alive(st)
+  out
+}
+
+/// Thread th's vector registers' low 64 bits (struct fpreg: arm64's
+/// fp_q[32] from byte 0; amd64's fpr_xacc, xmm0 to xmm15 from byte 160,
+/// the rest 0); empty when they cannot be read.
+fn vregs(th: Int) -> List[Int] {
+  let amd = target.arch == TargetArch.Amd64
+  let st = raw.bytes_buf(528)
+  let a = raw.bytes_addr(st)
+  var out: List[Int] = []
+  if ptrace(PT_GETFPREGS, th, a, 0) == 0 {
+    for i in 0..32 {
+      out.push(if !amd { rt.mem_load(a, 16 * i, 8) } else if i < 16 { rt.mem_load(a, 160 + 16 * i, 8) } else { 0 })
+    }
+  }
+  raw.alive(st)
+  out
+}
+
+/// Sets thread th's pc.
+pub fn set_pc(h: Int, th: Int, pc: Int) -> Bool {
+  let st = raw.bytes_buf(regs_size())
+  let a = raw.bytes_addr(st)
+  var ok = ptrace(PT_GETREGS, th, a, 0) == 0
+  if ok {
+    rt.mem_store(a, 8 * pc_word(), pc, 8)
+    ok = ptrace(PT_SETREGS, th, a, 0) == 0
+  }
+  raw.alive(st)
+  ok
+}
+
+/// Turns thread th's single step on or off: on, the next resume is its
+/// PT_STEP, whose SIGTRAP wait reports with subcode 0.
+pub fn set_step(h: Int, th: Int, on: Bool) -> Bool {
+  if on {
+    rt.mem_store(h, STEP, th, 8)
+  } else if rt.mem_load(h, STEP, 8) == th {
+    rt.mem_store(h, STEP, 0, 8)
+  }
+  true
+}
+
+/// Lets the program run: every thread (alone: only the selected one, the
+/// others held by PT_SUSPEND until the next resume), with the signal it
+/// stopped on when it is to be delivered.
+pub fn resume(h: Int, alone: Bool) -> Bool {
+  rt.mem_store(h, PENDING, 0, 8)
+  let pid = rt.mem_load(h, PID, 8)
+  let th = rt.mem_load(h, HTHREAD, 8)
+  for l in lwps(h) {
+    if l != th {
+      let _s = ptrace(if alone { PT_SUSPEND } else { PT_RESUME }, l, 0, 0)
+    }
+  }
+  let sig = rt.mem_load(h, SIG, 8)
+  let step = rt.mem_load(h, STEP, 8)
+  rt.mem_store(h, STEP, 0, 8)
+  rt.mem_store(h, STEPPING, step, 8)
+  // addr 1: on from where it stopped
+  let r = if step != 0 { ptrace(PT_STEP, step, 1, sig) } else { ptrace(PT_CONTINUE, pid, 1, sig) }
+  if r != 0 {
+    return false
+  }
+  rt.mem_store(h, SIG, 0, 8)
+  true
+}
+
+/// Lifts every PT_SUSPEND (detach and kill leave no thread held).
+fn resume_all(h: Int) {
+  for l in lwps(h) {
+    let _r = ptrace(PT_RESUME, l, 0, 0)
+  }
+}
+
+/// Waits up to ms milliseconds (0: until something happens) for the
+/// program to stop: [1, thread, exception, code, subcode] as dbgmac.xo's
+/// (EXC_BREAKPOINT 6 for a SIGTRAP, subcode the trap's address, 0 for a
+/// single step; a fault's signal as code), [2, status] when it exited,
+/// [3, signal] when a signal ended it, [0] when the time passed. Signals
+/// the program handles itself (SIGURG's preemption, SIGCHLD, SIGPIPE) are
+/// passed on without a stop.
+pub fn wait(h: Int, ms: Int) -> List[Int] {
+  let pid = rt.mem_load(h, PID, 8)
+  let st = raw.bytes_buf(8)
+  let sa = raw.bytes_addr(st)
+  let tick = raw.bytes_buf(8)
+  var left = ms
+  while true {
+    rt.mem_store(sa, 0, 0, 4)
+    let r = wait4(pid, sa, if ms > 0 { WNOHANG } else { 0 })
+    if r == 0 {
+      // WNOHANG and nothing yet: 10 ms
+      pool.futex_wait_us(raw.bytes_addr(tick), 0, 10000)
+      left -= 10
+      if left <= 0 {
+        break
+      }
+      continue
+    }
+    if r == -ECHILD {
+      rt.mem_store(h, GONE, 1, 8)
+      raw.alive(st)
+      raw.alive(tick)
+      return [2, 0]
+    }
+    if r < 0 {
+      continue
+    }
+    let v = rt.mem_load(sa, 0, 4)
+    if v & 0xff != 0x7f {
+      rt.mem_store(h, GONE, 1, 8)
+      raw.alive(st)
+      raw.alive(tick)
+      if v & 0x7f == 0 {
+        return [2, (v >> 8) & 0xff]
+      }
+      return [3, v & 0x7f]
+    }
+    let sig = (v >> 8) & 0xff
+    let (lwp0, _flags, code) = lwp_info(h)
+    let lwp = if lwp0 > 0 { lwp0 } else { first_lwp(h) }
+    let stepping = rt.mem_load(h, STEPPING, 8)
+    rt.mem_store(h, STEPPING, 0, 8)
+    var exc = 0
+    var sub = 0
+    if sig == SIGTRAP {
+      exc = EXC_BREAKPOINT
+      let step = code == TRAP_TRACE || (code == -1 && stepping == lwp)
+      if !step {
+        let rs = regs(h, lwp)
+        sub = if rs.len() > 32 { rs[32] } else { 0 }
+        if target.arch == TargetArch.Amd64 && sub != 0 {
+          // int3 has run: the pc back on the trap, as arm64's brk leaves it
+          sub -= 1
+          let _p = set_pc(h, lwp, sub)
+        }
+      }
+    } else if sig == SIGSEGV || sig == SIGBUS {
+      exc = EXC_BAD_ACCESS
+    } else if sig == SIGILL {
+      exc = EXC_BAD_INSTRUCTION
+    } else if sig == SIGFPE {
+      exc = EXC_ARITHMETIC
+    }
+    if exc == 0 {
+      // the program's own signal (or attach's SIGSTOP): delivered, on
+      let _c = ptrace(PT_CONTINUE, pid, 1, if sig == SIGSTOP { 0 } else { sig })
+      continue
+    }
+    if exc != EXC_BREAKPOINT {
+      // a fault: delivered when it runs on (its handler, or its end)
+      rt.mem_store(h, SIG, sig, 8)
+    }
+    rt.mem_store(h, HTHREAD, lwp, 8)
+    rt.mem_store(h, PENDING, 1, 8)
+    raw.alive(st)
+    raw.alive(tick)
+    return [1, lwp, exc, if exc == EXC_BREAKPOINT { 1 } else { sig }, sub]
+  }
+  raw.alive(st)
+  raw.alive(tick)
+  [0]
+}
+
+/// Ends the program (SIGKILL) and waits for it; an attached one is left
+/// running instead.
+pub fn kill(h: Int) {
+  if rt.mem_load(h, ATTACHED, 8) != 0 {
+    detach(h)
+    return
+  }
+  let pid = rt.mem_load(h, PID, 8)
+  if pid > 0 && rt.mem_load(h, GONE, 8) == 0 {
+    let _k = rt.sys6(NR_KILL, pid, SIGKILL, 0, 0, 0, 0)
+    reap(h)
+  }
+}
+
+/// Frees the record (after kill, or the exit).
+pub fn close(h: Int) {
+  heapblk.release(h)
+}
+
+/// Waits for the killed program, at most 5 s (a session's end never hangs
+/// on it); a stop on the way out runs on.
+fn reap(h: Int) {
+  let st = raw.bytes_buf(8)
+  let sa = raw.bytes_addr(st)
+  let tick = raw.bytes_buf(8)
+  let pid = rt.mem_load(h, PID, 8)
+  var left = 5000
+  while true {
+    let r = wait4(pid, sa, WNOHANG)
+    if r == 0 {
+      pool.futex_wait_us(raw.bytes_addr(tick), 0, 10000)
+      left -= 10
+      if left <= 0 {
+        break
+      }
+      continue
+    }
+    if r < 0 {
+      break
+    }
+    if rt.mem_load(sa, 0, 4) & 0xff == 0x7f {
+      let _c = ptrace(PT_CONTINUE, pid, 1, 0)
+    } else {
+      break
+    }
+  }
+  raw.alive(st)
+  raw.alive(tick)
+  rt.mem_store(h, GONE, 1, 8)
+}
+
+/// A zeroed record.
+fn new_record() -> Int {
+  let h = rt.heap_large(SIZE)
+  rt.mem_set(h, 0, SIZE)
+  h
+}
+
+/// A heap_large block (released at its address - 8) holding the NULL
+/// ended array of C strings of ss, then their zero terminated bytes
+/// (dbgmac.xo's).
+fn c_strs(ss: List[Str]) -> Int {
+  let head = 8 * (ss.len() + 1)
+  var size = head
+  for s in ss {
+    size += s.len() + 1
+  }
+  let m = rt.heap_large(size)
+  var p = m + head
+  for k in 0..ss.len() {
+    let s = ss[k]
+    rt.mem_store(m, 8 * k, p, 8)
+    rt.mem_copy(p, raw.data(s), s.len())
+    rt.mem_store(p, s.len(), 0, 1)
+    p += s.len() + 1
+  }
+  rt.mem_store(m, 8 * ss.len(), 0, 8)
+  m
+}
