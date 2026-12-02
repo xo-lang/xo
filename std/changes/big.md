@@ -1,5 +1,16 @@
 # std/big changes
 
+## 2026-12-02: perf: BigInt add, sub, a one word multiply and a small shift of positive values work on the key directly
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1183 (bench/perf/clbg pidigits 4.32x of Go, task #1180)
+- Go reference: Go 1.26 math/big (arith.go addVV, subVV, mulAddVWW, shlVU; bits.Add64, Sub64)
+- Test: std/big_test.xo "positive add, sub, word multiply and small shift paths carry, borrow and trim as math/big" (17 cases of 1 to 10 words, expected values from Python's integers)
+- Shipped in: not yet released
+
+Adding two positive BigInts, subtracting a smaller positive one, multiplying a positive one by a one word positive one and shifting a positive one left by under 64 bits now write the result's key directly, instead of copying both keys into limb lists and back. The add and multiply loops take four words a round through one carry chain (cpu.adc). The word helpers add_ww and sub_ww use cpu.adc and cpu.borrow, not compares. Lists that are filled completely are no longer zeroed first. bench/perf/clbg pidigits 10000: `xo bench --ab` on linux/arm64 host 1 gives 0.337 of the time before (4120 to 1387 ms, 95% interval 0.335 to 0.339). On the Mac it is 1.37x of Go, down from 4.32x.
+
 ## 2026-11-24: fix: BigFloat.sqrt of a long mantissa at a small precision no longer faults
 
 - Kind: fix

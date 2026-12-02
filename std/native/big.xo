@@ -8,6 +8,7 @@
 use std/big
 use std/json
 use native/llrt/bigmod
+use native/llrt/cpu
 use native/llrt/raw
 use native/rt
 
@@ -27,7 +28,9 @@ fn parts(x: big.BigInt) -> (Bool, List[Int]) {
   }
   let neg = k[0] < 0
   let n = if neg { -k[0] } else { k[0] }
-  var ws = raw.zero_ints(n)
+  // every limb is stored below (task #1183: zeroing first was most of
+  // pidigits' time)
+  var ws = raw.ints_unset(n)
   for i in 0..n {
     let v = k[1 + i]
     ws[n - 1 - i] = if neg { v ^ MAX } else { v ^ MIN }
@@ -46,7 +49,7 @@ fn make(neg: Bool, ws: List[Int]) -> big.BigInt {
   if n == 0 {
     return big.BigInt{key: [0]}
   }
-  var k = raw.zero_ints(1 + n)
+  var k = raw.ints_unset(1 + n)
   k[0] = if neg { -n } else { n }
   for i in 0..n {
     let v = ws[n - 1 - i]
@@ -60,20 +63,14 @@ fn make(neg: Bool, ws: List[Int]) -> big.BigInt {
 
 /// x + y + c and the carry out (bits.Add64).
 fn add_ww(x: Int, y: Int, c: Int) -> (Int, Int) {
-  let s = x.wrapping_add(y)
-  let s2 = s.wrapping_add(c)
-  let c1 = if s.lt_unsigned(x) { 1 } else { 0 }
-  let c2 = if s2.lt_unsigned(s) { 1 } else { 0 }
-  (s2, c1 + c2)
+  // one adcs on arm64 (task #1183: the compares took 17% of pidigits)
+  (cpu.adc(x, y, c), cpu.adc_carry(x, y, c))
 }
 
 /// x - y - b and the borrow out (bits.Sub64).
 fn sub_ww(x: Int, y: Int, b: Int) -> (Int, Int) {
   let d = x.wrapping_sub(y)
-  let d2 = d.wrapping_sub(b)
-  let b1 = if x.lt_unsigned(y) { 1 } else { 0 }
-  let b2 = if d.lt_unsigned(b) { 1 } else { 0 }
-  (d2, b1 + b2)
+  (d.wrapping_sub(b), cpu.borrow(x, y) | cpu.borrow(d, b))
 }
 
 /// n / d and n % d as unsigned words; d != 0.
@@ -207,7 +204,8 @@ fn nat_cmp(x: List[Int], y: List[Int]) -> Int {
 
 fn nat_add(x0: List[Int], y0: List[Int]) -> List[Int] {
   let (x, y) = if x0.len() < y0.len() { (y0, x0) } else { (x0, y0) }
-  var z = raw.zero_ints(x.len() + 1)
+  // every word is stored below (task #1183)
+  var z = raw.ints_unset(x.len() + 1)
   var c = 0
   for i in 0..x.len() {
     let yi = if i < y.len() { y[i] } else { 0 }
@@ -222,7 +220,11 @@ fn nat_add(x0: List[Int], y0: List[Int]) -> List[Int] {
 
 /// x - y for x >= y.
 fn nat_sub(x: List[Int], y: List[Int]) -> List[Int] {
-  var z = raw.zero_ints(x.len())
+  if x.is_empty() {
+    return []
+  }
+  // every word is stored below (task #1183)
+  var z = raw.ints_unset(x.len())
   var b = 0
   for i in 0..x.len() {
     let yi = if i < y.len() { y[i] } else { 0 }
@@ -747,11 +749,12 @@ fn nat_divmod_basic(u: List[Int], v: List[Int]) -> (List[Int], List[Int]) {
   let s = v[n - 1].leading_zeros()
   // v and u shifted left by s straight into their buffers (natdiv.go's
   // shlVU into vIn and u): no shifted copy, no trim of it
-  var vn = raw.zero_ints(n)
+  // every word of vn, un, q and r is written below
+  var vn = raw.ints_unset(n)
   let _vc = shl_into(vn, v, s)
-  var un = raw.zero_ints(u.len() + 1)
+  var un = raw.ints_unset(u.len() + 1)
   un[u.len()] = shl_into(un, u, s)
-  var q = raw.zero_ints(m + 1)
+  var q = raw.ints_unset(m + 1)
   let vtop = vn[n - 1]
   let vsec = vn[n - 2]
   let rec = reciprocal_word(vtop)
@@ -804,7 +807,7 @@ fn nat_divmod_basic(u: List[Int], v: List[Int]) -> (List[Int], List[Int]) {
   bigmod.keep(vn)
   // the remainder is un[0..n] shifted back, written into a list of its
   // own; both results trimmed in place (a slice of a List copies it)
-  var r = raw.zero_ints(n)
+  var r = raw.ints_unset(n)
   for i in 0..n {
     r[i] = if s == 0 { un[i] } else { un[i].shr_logical(s) | un[i + 1].wrapping_shl(64 - s) }
   }
@@ -1070,21 +1073,224 @@ fn s_add(an: Bool, a: List[Int], bn: Bool, b: List[Int]) -> big.BigInt {
 }
 
 fn bigint_add(x: big.BigInt, y: big.BigInt) -> big.BigInt {
+  if key_pos(x.key) && key_pos(y.key) {
+    return big.BigInt{key: if x.key[0] >= y.key[0] { key_add_pos(x.key, y.key) } else { key_add_pos(y.key, x.key) }}
+  }
   let (xn, xa) = parts(x)
   let (yn, ya) = parts(y)
   s_add(xn, xa, yn, ya)
 }
 
 fn bigint_sub(x: big.BigInt, y: big.BigInt) -> big.BigInt {
+  if key_pos(x.key) && key_pos(y.key) && x >= y {
+    return big.BigInt{key: key_sub_pos(x.key, y.key)}
+  }
   let (xn, xa) = parts(x)
   let (yn, ya) = parts(y)
   s_add(xn, xa, !yn, ya)
 }
 
 fn bigint_mul(x: big.BigInt, y: big.BigInt) -> big.BigInt {
+  if key_pos(x.key) && key_pos(y.key) {
+    if y.key[0] == 1 {
+      return big.BigInt{key: key_mul_word(x.key, y.key[1] ^ MIN)}
+    }
+    if x.key[0] == 1 {
+      return big.BigInt{key: key_mul_word(y.key, x.key[1] ^ MIN)}
+    }
+  }
   let (xn, xa) = parts(x)
   let (yn, ya) = parts(y)
   make(xn != yn, nat_mul(xa, ya))
+}
+
+// Positive keys worked on as keys (task #1183): pidigits' add, sub, lsh
+// and one word multiplies decoded both keys into limb lists (parts) and
+// encoded the result again (make), 36% of its time on the Mac (XO_PROF),
+// more than the arithmetic. A positive key is [n, limb n-1 ^ MIN, ...,
+// limb 0 ^ MIN]: limb i at index n - i.
+
+/// Whether key k holds a positive BigInt.
+fn key_pos(k: List[Int]) -> Bool { !k.is_empty() && k[0] > 0 }
+
+/// The key of a result whose limbs 0..n are at pz's indices n + 1 down to
+/// 2 (encoded), with top the limb n: index 1 holds top when it is not
+/// zero, or the limbs move down a word. z has 2 + n words.
+fn key_top(z: List[Int], top: Int, n: Int) -> List[Int] {
+  let pz = bigmod.addr(z)
+  if top != 0 {
+    rt.mem_store(pz, 0, n + 1, 8)
+    rt.mem_store(pz, 8, top ^ MIN, 8)
+    return z
+  }
+  rt.mem_move(pz.wrapping_add(8), pz.wrapping_add(16), 8 * n)
+  rt.mem_store(pz, 0, n, 8)
+  ints_cut(z, n + 1)
+  z
+}
+
+/// x + y of positive keys, x's limbs at least y's.
+fn key_add_pos(kx: List[Int], ky: List[Int]) -> List[Int] {
+  let nx = kx[0]
+  let ny = ky[0]
+  let z = raw.ints_unset(2 + nx)
+  let px = bigmod.addr(kx)
+  let py = bigmod.addr(ky)
+  let pz = bigmod.addr(z)
+  var c = 0
+  // four words a round, one adcs chain on arm64 (cpu.adc and adc_carry
+  // of the same operands)
+  let n4 = ny & -4
+  var i = 0
+  while i < n4 {
+    let ox = 8 * (nx - i)
+    let oy = 8 * (ny - i)
+    let x0 = rt.mem_load(px, ox, 8) ^ MIN
+    let x1 = rt.mem_load(px, ox - 8, 8) ^ MIN
+    let x2 = rt.mem_load(px, ox - 16, 8) ^ MIN
+    let x3 = rt.mem_load(px, ox - 24, 8) ^ MIN
+    let y0 = rt.mem_load(py, oy, 8) ^ MIN
+    let y1 = rt.mem_load(py, oy - 8, 8) ^ MIN
+    let y2 = rt.mem_load(py, oy - 16, 8) ^ MIN
+    let y3 = rt.mem_load(py, oy - 24, 8) ^ MIN
+    let z0 = cpu.adc(x0, y0, c)
+    let c0 = cpu.adc_carry(x0, y0, c)
+    let z1 = cpu.adc(x1, y1, c0)
+    let c1 = cpu.adc_carry(x1, y1, c0)
+    let z2 = cpu.adc(x2, y2, c1)
+    let c2 = cpu.adc_carry(x2, y2, c1)
+    let z3 = cpu.adc(x3, y3, c2)
+    c = cpu.adc_carry(x3, y3, c2)
+    rt.mem_store(pz, ox + 8, z0 ^ MIN, 8)
+    rt.mem_store(pz, ox, z1 ^ MIN, 8)
+    rt.mem_store(pz, ox - 8, z2 ^ MIN, 8)
+    rt.mem_store(pz, ox - 16, z3 ^ MIN, 8)
+    i += 4
+  }
+  while i < ny {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    let yi = rt.mem_load(py, 8 * (ny - i), 8) ^ MIN
+    rt.mem_store(pz, 8 * (1 + nx - i), cpu.adc(xi, yi, c) ^ MIN, 8)
+    c = cpu.adc_carry(xi, yi, c)
+    i += 1
+  }
+  for i in ny..nx {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    let s = xi.wrapping_add(c)
+    c = cpu.carry(xi, c)
+    rt.mem_store(pz, 8 * (1 + nx - i), s ^ MIN, 8)
+  }
+  bigmod.keep(kx)
+  bigmod.keep(ky)
+  key_top(z, c, nx)
+}
+
+/// x - y of positive keys with x >= y: the zero top limbs dropped.
+fn key_sub_pos(kx: List[Int], ky: List[Int]) -> List[Int] {
+  let nx = kx[0]
+  let ny = ky[0]
+  let z = raw.ints_unset(1 + nx)
+  let px = bigmod.addr(kx)
+  let py = bigmod.addr(ky)
+  let pz = bigmod.addr(z)
+  var b = 0
+  for i in 0..ny {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    let yi = rt.mem_load(py, 8 * (ny - i), 8) ^ MIN
+    let d1 = xi.wrapping_sub(yi)
+    rt.mem_store(pz, 8 * (nx - i), d1.wrapping_sub(b) ^ MIN, 8)
+    b = cpu.borrow(xi, yi) | cpu.borrow(d1, b)
+  }
+  for i in ny..nx {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    let d = xi.wrapping_sub(b)
+    b = cpu.borrow(xi, b)
+    rt.mem_store(pz, 8 * (nx - i), d ^ MIN, 8)
+  }
+  bigmod.keep(kx)
+  bigmod.keep(ky)
+  // the zero top limbs (MIN encoded) at indices 1.. dropped
+  var m = 0
+  while m < nx && rt.mem_load(pz, 8 * (1 + m), 8) == MIN {
+    m += 1
+  }
+  if m == nx {
+    return [0]
+  }
+  if m > 0 {
+    rt.mem_move(pz.wrapping_add(8), pz.wrapping_add(8 * (1 + m)), 8 * (nx - m))
+    ints_cut(z, 1 + nx - m)
+  }
+  rt.mem_store(pz, 0, nx - m, 8)
+  z
+}
+
+/// x * w of a positive key and a nonzero unsigned word.
+fn key_mul_word(kx: List[Int], w: Int) -> List[Int] {
+  let nx = kx[0]
+  let z = raw.ints_unset(2 + nx)
+  let px = bigmod.addr(kx)
+  let pz = bigmod.addr(z)
+  var c = 0
+  // four words a round as Go's mulAddVWW on arm64: the products first,
+  // then one carry chain (lo + the previous hi) through adcs
+  let n4 = nx & -4
+  var i = 0
+  while i < n4 {
+    let o = 8 * (nx - i)
+    let x0 = rt.mem_load(px, o, 8) ^ MIN
+    let x1 = rt.mem_load(px, o - 8, 8) ^ MIN
+    let x2 = rt.mem_load(px, o - 16, 8) ^ MIN
+    let x3 = rt.mem_load(px, o - 24, 8) ^ MIN
+    let l0 = x0.wrapping_mul(w)
+    let h0 = x0.mul_hi_unsigned(w)
+    let l1 = x1.wrapping_mul(w)
+    let h1 = x1.mul_hi_unsigned(w)
+    let l2 = x2.wrapping_mul(w)
+    let h2 = x2.mul_hi_unsigned(w)
+    let l3 = x3.wrapping_mul(w)
+    let h3 = x3.mul_hi_unsigned(w)
+    let z0 = cpu.adc(l0, c, 0)
+    let c0 = cpu.adc_carry(l0, c, 0)
+    let z1 = cpu.adc(l1, h0, c0)
+    let c1 = cpu.adc_carry(l1, h0, c0)
+    let z2 = cpu.adc(l2, h1, c1)
+    let c2 = cpu.adc_carry(l2, h1, c1)
+    let z3 = cpu.adc(l3, h2, c2)
+    let c3 = cpu.adc_carry(l3, h2, c2)
+    rt.mem_store(pz, o + 8, z0 ^ MIN, 8)
+    rt.mem_store(pz, o, z1 ^ MIN, 8)
+    rt.mem_store(pz, o - 8, z2 ^ MIN, 8)
+    rt.mem_store(pz, o - 16, z3 ^ MIN, 8)
+    c = h3.wrapping_add(c3)
+    i += 4
+  }
+  while i < nx {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    let lo0 = xi.wrapping_mul(w)
+    let lo = lo0.wrapping_add(c)
+    c = xi.mul_hi_unsigned(w).wrapping_add(cpu.carry(lo0, c))
+    rt.mem_store(pz, 8 * (1 + nx - i), lo ^ MIN, 8)
+    i += 1
+  }
+  bigmod.keep(kx)
+  key_top(z, c, nx)
+}
+
+/// x << s of a positive key, 0 < s < 64.
+fn key_shl_small(kx: List[Int], s: Int) -> List[Int] {
+  let nx = kx[0]
+  let z = raw.ints_unset(2 + nx)
+  let px = bigmod.addr(kx)
+  let pz = bigmod.addr(z)
+  var c = 0
+  for i in 0..nx {
+    let xi = rt.mem_load(px, 8 * (nx - i), 8) ^ MIN
+    rt.mem_store(pz, 8 * (1 + nx - i), (xi.wrapping_shl(s) | c) ^ MIN, 8)
+    c = xi.shr_logical(64 - s)
+  }
+  bigmod.keep(kx)
+  key_top(z, c, nx)
 }
 
 fn nonzero(ya: List[Int]) {
@@ -1238,6 +1444,9 @@ fn shift_ok(n: Int) {
 
 fn bigint_lsh(x: big.BigInt, n: Int) -> big.BigInt {
   shift_ok(n)
+  if n > 0 && n < 64 && key_pos(x.key) {
+    return big.BigInt{key: key_shl_small(x.key, n)}
+  }
   let (xn, xa) = parts(x)
   make(xn, nat_shl(xa, n))
 }

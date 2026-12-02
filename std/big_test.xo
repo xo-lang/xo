@@ -85,3 +85,43 @@ test "sqrt of a long mantissa at 53 bits answers as Go's math/big" {
   let x = r.mul(r).to_big_float().with_prec(1000)
   expect(x.sqrt(prec: 53).text('p', 0)) == "0x.feac31e1f58238p+317"
 }
+
+fn hx(s: Str) -> BigInt { parse(s, 16).or_fault(s) }
+
+fn op(o: Str, a: Str, b: Str) -> Str {
+  let x = hx(a)
+  let r = match o {
+    "add" => x.add(hx(b))
+    "sub" => x.sub(hx(b))
+    "mul" => x.mul(hx(b))
+    _ => x.lsh(parse(b).or_fault(b).to_int() ?? 0)
+  }
+  r.text(16)
+}
+
+test "positive add, sub, word multiply and small shift paths carry, borrow and trim as math/big (task #1183)" {
+  // operands of 1 to 10 words: the four-word rounds, the tails, a carry
+  // out of the top word, a borrow down to zero and to fewer words, x < y
+  // (the general path), a zero and a one word multiplier
+  expect(op("add", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) == "10000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe"
+  expect(op("add", "1", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) == "100000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  expect(op("add", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "1")) == "10000000000000000000000000000000000000000000000000000000000000000"
+  expect(op("add", "100000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000", "80000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")) == "180000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000"
+  expect(op("sub", "100000000000000000000000000000000000000000000000000000000000000000000000000000000", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) == "ffffffffffffffff0000000000000000000000000000000000000000000000000000000000000001"
+  expect(op("sub", "10000000000000000000000000000000000000000000000000000000000000000", "1")) == "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  expect(op("sub", "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007", "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007")) == "0"
+  expect(op("sub", "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005", "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")) == "5"
+  expect(op("sub", "3", "100000000000000000000000000000000000000000000000000")) == "-fffffffffffffffffffffffffffffffffffffffffffffffffd"
+  expect(op("mul", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "ffffffffffffffff")) == "fffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000001"
+  expect(op("mul", "ffffffffffffffff", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) == "fffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000001"
+  expect(op("mul", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "0")) == "0"
+  expect(op("mul", "10000000000000000", "1")) == "10000000000000000"
+  expect(op("mul", "400000000000000000000000000000003", "8000000000000000")) == "2000000000000000000000000000000018000000000000000"
+  expect(op("lsh", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "63")) == "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff8000000000000000"
+  expect(op("lsh", "8000000000000000", "1")) == "10000000000000000"
+  expect(op("lsh", "800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "62")) == "2000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000"
+  // the swapped operands give the same sums and products
+  expect(op("add", "1", "ffffffffffffffff")) == op("add", "ffffffffffffffff", "1")
+  expect(hx("-5").add(hx("5")).text(16)) == "0"
+  expect(hx("-10000000000000000").sub(hx("1")).text(16)) == "-10000000000000001"
+}
