@@ -133,6 +133,33 @@ func TestGoldensJobsFitMemory(t *testing.T) {
 
 // devGoldens runs `xo dev goldens --json` with args from the repository
 // root and fails t with each failing program.
+// loadScaled is args with --timeout=N multiplied by scale, a load factor
+// in thousandths (XO_GATE_LOAD_SCALE, offload-gate.sh: heavyd's lease
+// limit scaled for the Mac's load over the unscaled one), at most 4
+// times. A container on the Mac reads the Docker VM's load, not the
+// Mac's, so --timeout-load alone left 24 of ctier 16187d9d98's LLVM
+// builds at 480 s on host 4 (task #1158). An empty, bad or at most 1000
+// scale leaves args as they are.
+func loadScaled(args []string, scale string) []string {
+	k, err := strconv.Atoi(scale)
+	if err != nil || k <= 1000 {
+		return args
+	}
+	if k > 4000 {
+		k = 4000
+	}
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = a
+		if v, ok := strings.CutPrefix(a, "--timeout="); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				out[i] = "--timeout=" + strconv.Itoa((n*k+999)/1000)
+			}
+		}
+	}
+	return out
+}
+
 func devGoldens(t *testing.T, args ...string) {
 	t.Helper()
 	devGoldensSkip(t, nil, args...)
@@ -151,6 +178,7 @@ func devGoldensSkip(t *testing.T, skip func(xo, root, dir string) string, args .
 	if err != nil {
 		t.Fatal(err)
 	}
+	args = loadScaled(args, os.Getenv("XO_GATE_LOAD_SCALE"))
 	full := []string{"dev", "goldens", "--json", "-j", goldensJobs(args)}
 	if testing.Short() {
 		full = append(full, "--sample=25")
@@ -367,5 +395,23 @@ func TestUsesC(t *testing.T) {
 	}
 	if why := usesC(xo, root, filepath.Join(root, "internal/llvm/testdata/golden/arith")); why != "" {
 		t.Errorf("arith: usesC = %q, want none", why)
+	}
+}
+
+// TestLoadScaled: XO_GATE_LOAD_SCALE stretches --timeout (task #1158).
+func TestLoadScaled(t *testing.T) {
+	for _, c := range []struct {
+		scale, want string
+	}{
+		{"", "--timeout=480"},
+		{"x", "--timeout=480"},
+		{"1000", "--timeout=480"},
+		{"1355", "--timeout=651"},
+		{"9000", "--timeout=1920"},
+	} {
+		got := loadScaled([]string{"--backend=llvm", "--timeout=480", "--timeout-load=4"}, c.scale)
+		if got[1] != c.want || got[0] != "--backend=llvm" || got[2] != "--timeout-load=4" {
+			t.Errorf("scale %q: %v, want %s", c.scale, got, c.want)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # LLVM golden builds timed out at 480 s on a loaded host, with nothing slower than before
 
-Status: Observed (2026-11-20 and 2026-11-21, task #583)
+Status: Observed (2026-11-20 and 2026-11-21, task #583; 2026-12-02, task #1158)
 
 Symptom: the main tier's devllvm step (internal/devgoldens
 TestDevGoldensLLVM, `xo dev goldens --backend=llvm --timeout=480 -j 8`)
@@ -37,3 +37,25 @@ fails, after at most 4 times the timeout. Unit tests: goldens_test.xo
 Avoid: before reading a list of timed out builds as slow programs,
 build two of them alone with `--phase-times` and compare with the last
 release's xo; and look at what else ran on the Mac in that hour.
+
+## A container on the Mac reads the Docker VM's load (2026-12-02, task #1158)
+
+Symptom: ctier 84d90b6007's devllvm on host 4 (Mac load 27 at the
+preflight, 38% memory free) failed 26 of 1032 programs: 24 builds timed
+out, 13 of them at the plain 480 s and others at 690 to 795 s, and 2
+were SIGKILLed for memory, while heavyd had scaled the gate's own lease
+for the Mac's load (90 to 122 minutes).
+
+Cause: `--timeout-load` reads the load where xo runs, once as each child
+starts. In a container on the Mac (hosts 3 and 4) that is the Docker
+VM's load over its 20 CPUs, which says nothing of the Mac's other work,
+so a build that started in a quiet moment of the VM kept 480 s.
+
+Fix: offload-gate.sh sends heavyd's scale (HEAVY_LEASE_MAX_MIN over
+OFF_MAX_MIN, in thousandths) to the host as XO_GATE_LOAD_SCALE, and
+devgoldens_test.go's loadScaled multiplies `--timeout` by it (at most 4
+times) before `--timeout-load` applies the VM's own load. Tests:
+offload_gate_test.sh "a lease scaled for the Mac's load sends
+XO_GATE_LOAD_SCALE" and TestLoadScaled. The memory kills are not a
+timeout: they need the Mac's headroom (heavyd admission), not a longer
+limit.
