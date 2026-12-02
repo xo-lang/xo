@@ -1,6 +1,6 @@
 # Xo Standard Library and Prelude
 
-Status: draft 0.57 (2026-12-01; the same draft number as `spec/core.md`, decision 0089)
+Status: draft 0.58 (2026-12-02; the same draft number as `spec/core.md`, decision 0089)
 Companion to `spec/core.md`.
 
 Signatures are written in Xo syntax. `[var]` before a receiver means the method
