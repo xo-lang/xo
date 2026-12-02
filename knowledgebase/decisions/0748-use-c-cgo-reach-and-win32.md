@@ -98,12 +98,23 @@ safe, instead of raw pointers.
     `cch...`, `lpcch...`, `cb...`, `lpcb...`. Variable sized structures
     (Toolhelp32 entries, JOBOBJECT_* infos) come back as these Bytes;
     their typed field accessors are still to come.
+  - UTF-16 Str: a pointer whose type as written reaches wchar_t,
+    char16_t or char32_t through its typedefs (clang's qualType, kept
+    beside the desugared typedef map) is a wide string, its unit size
+    from the resolved base (2 or 4). Const parameters are Str (NUL added,
+    or a unit count for a length after), const results are Str, and
+    non-const buffers come back as Str up to the first NUL. The adapter
+    carries UTF-8 to UTF-16/32 and back (U+FFFD for malformed input) only
+    when a function needs it.
   - Goldens: use_c_outparams, use_c_structp, use_c_consts,
-    use_c_buffers (arm64 and LLVM backends on the Mac). The shipped
-    sqlite binding does not change.
+    use_c_buffers, use_c_wide (arm64 and LLVM backends on the Mac). The
+    shipped sqlite binding does not change.
+  - Part 4 syntax (owner, 2026-12-01, xw decision #567): a repeated
+    `fails "F"... on zero|negative|nonzero|value N errno|last_error|result`
+    clause on the `use c` line; the named functions return `T ! CErr`.
   - Left: typed accessors for variable sized structures, nested structs
     and arrays, error annotations
-    (part 4), UTF-16 Str, the windows.h umbrella (a binding of every
+    (part 4), the windows.h umbrella (a binding of every
     header it includes), and the Win32 and darwin proof goldens (part 7).
 
 ## Consequences

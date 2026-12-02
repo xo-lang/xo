@@ -204,3 +204,35 @@ fn is_int_base(t: CType) -> Bool {
     None => false
   }
 }
+
+/// The size of a wide character unit (2 for UTF-16, 4 for UTF-32) when q,
+/// a type as written, is a pointer to wchar_t, char16_t or char32_t or to
+/// a typedef of one (Win32's WCHAR, LPCWSTR, LPWSTR), else 0 (decision
+/// 0748). ct is q resolved: its base gives the unit's size.
+fn (b: Binder) wide_unit(q: Str, ct: CType) -> Int {
+  if ct.ptr != 1 || !b.wide_name(q, 0) {
+    return 0
+  }
+  match ct.base {
+    "short" | "unsigned short" => 2
+    "int" | "unsigned int" => 4
+    _ => 0
+  }
+}
+
+fn (b: Binder) wide_name(q: Str, depth: Int) -> Bool {
+  if depth > 20 {
+    return false
+  }
+  for w in fields(q.split("*").join(" ")) {
+    if w is "wchar_t" | "char16_t" | "char32_t" | "__wchar_t" {
+      return true
+    }
+    if let Some(u) = b.sugar.get(w) {
+      if u != w && b.wide_name(u, depth + 1) {
+        return true
+      }
+    }
+  }
+  false
+}

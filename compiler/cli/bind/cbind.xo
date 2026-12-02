@@ -132,6 +132,9 @@ struct Binder {
   bnd: Binding = Binding{}
   clang: Str = ""
   typedefs: Map[Str, Str] = {}
+  /// each typedef's type as written (clang's qualType): wchar_t, char16_t
+  /// and char32_t survive here under WCHAR and LPCWSTR (decision 0748)
+  sugar: Map[Str, Str] = {}
   records: Map[Str, Record] = {}
   /// the records with no tag of their own, kept in records under the
   /// name of the typedef that declares them (`typedef struct { ... } T;`,
@@ -270,6 +273,14 @@ fn module_name(base: Str) -> Str {
   xo_name(s)
 }
 
+/// The type of n as the source wrote it (typedef names kept).
+fn type_written(n: JN) -> Str {
+  match jobj(n, "type") {
+    Some(t) => jstr(t, "qualType")
+    None => ""
+  }
+}
+
 fn type_spelling(n: JN) -> Str {
   match jobj(n, "type") {
     Some(t) => {
@@ -328,6 +339,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     let kind = jstr(n, "kind")
     if kind == "TypedefDecl" {
       if let Some(t) = jobj(n, "type") {
+        b.sugar[jstr(n, "name")] = jstr(t, "qualType")
         var q = jstr(t, "desugaredQualType")
         if q.is_empty() {
           q = jstr(t, "qualType")

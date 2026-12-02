@@ -1,0 +1,16 @@
+use c "wide.h" link "wide.c"
+
+fn main(os: Os) {
+  os.stdio.println("units ${wide.wide_units("héllo 🌍")} ${wide.wide_units("")}")
+  os.stdio.println("sum ${wide.wide_sum("AB")}")
+  os.stdio.println("len32 ${wide.wide_len32("héllo 🌍")}")
+  let (need, empty) = wide.wide_fill(4)
+  os.stdio.println("fill small ${need} ${empty.len()}")
+  let (n, s) = wide.wide_fill(need)
+  os.stdio.println("fill ${n} ${s} ${s.len()}")
+  let (ok, small, want) = wide.wide_name(2)
+  os.stdio.println("name small ${ok} ${small.len()} ${want}")
+  let (ok2, name, got) = wide.wide_name(want)
+  os.stdio.println("name ${ok2} ${name} ${got}")
+  os.stdio.println("hello ${wide.wide_hello()} | ${wide.wide_hello32()}")
+}

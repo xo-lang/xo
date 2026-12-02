@@ -2400,6 +2400,17 @@ fn main(os: Os) {
   `long rd(void *buf, size_t cap)` is `fn rd(cap: UInt64) -> (Int,
   Bytes)`; `BOOL name(char *buf, DWORD *len)` is `fn name(len: UInt32)
   -> (Int32, Bytes, UInt32)`.
+- Wide strings (decision 0748): a pointer to `wchar_t`, `char16_t` or
+  `char32_t`, or to a typedef of one (Win32's `WCHAR`, `LPCWSTR`,
+  `LPWSTR`), is text in UTF-16 (a 2 byte unit) or UTF-32 (4 bytes, as
+  `wchar_t` is on macOS and Linux). A const one is a `Str` parameter,
+  passed with a NUL after it (with a length parameter after it, the
+  length is its count of units); a const one as the result is a `Str`
+  read up to the NUL; a non-const one before a length is a buffer as
+  above, returned as a `Str` up to its first NUL within the length.
+  Malformed UTF-8 or UTF-16 becomes U+FFFD. `UINT GetSystemDirectoryW(
+  LPWSTR lpBuffer, UINT uSize)` is `fn get_system_directory_w(u_size:
+  UInt32) -> (UInt32, Str)`.
 - A `#define` whose body is an integer constant expression (literals,
   other macros, enumerators, casts to integer types, `sizeof`) binds as
   `const NAME: Int` with the value clang computes (decision 0748 part 5);

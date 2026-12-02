@@ -48,6 +48,9 @@ struct CParam {
   len_ct: CType = CType{}
   handle: Str = ""
   st: Flat = Flat{}
+  /// wstr, wstrn, buf: the wide character unit's size (2 or 4), 0 for
+  /// narrow characters and numbers
+  wide: Int = 0
 }
 
 struct CRet {
@@ -56,6 +59,8 @@ struct CRet {
   sc: Scalar = Scalar{}
   handle: Str = ""
   st: Flat = Flat{}
+  /// kind "wstr": the wide character unit's size
+  wide: Int = 0
   /// kind "bytes": the C names of the pointer and length fields of the
   /// struct returned by value
   bp: Str = ""
@@ -104,9 +109,15 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
     Ok(t) => t
     Err(e) => return Err("result: ${e}")
   }
-  f.ret = match b.result(rt) {
-    Ok(r) => r
-    Err(e) => return Err("result: ${e}")
+  let ru = b.wide_unit(q[0..i], rt)
+  if ru > 0 && rt.const_base {
+    // `const wchar_t *` (LPCWSTR): a Str decoded up to the NUL
+    f.ret = CRet{kind: "wstr", ct: rt, wide: ru}
+  } else {
+    f.ret = match b.result(rt) {
+      Ok(r) => r
+      Err(e) => return Err("result: ${e}")
+    }
   }
   var ps: List[JN] = []
   for e in jlist(n, "inner") {
@@ -124,7 +135,28 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       Err(e) => return Err("parameter ${pn}: ${e}")
     }
     var cp = CParam{cname: pn, ct: ct}
-    if ct.ptr == 0 {
+    let wu = b.wide_unit(type_written(p), ct)
+    var wlen = false
+    if wu > 0 && ct.const_base && b.length_after(ps, k) {
+      wlen = (b.parse_type(type_spelling(ps[k + 1])).ok() ?? CType{ptr: 1}).ptr == 0
+    }
+    if wu > 0 && ct.const_base {
+      // `const wchar_t *s` (WCHAR, LPCWSTR; decision 0748): a Str passed
+      // as UTF-16 (UTF-32 where wchar_t is 4 bytes) with a NUL after it;
+      // with a length parameter after it, that many units
+      cp.wide = wu
+      cp.kind = "wstr"
+      if wlen {
+        cp.kind = "wstrn"
+        cp.len_ct = b.parse_type(type_spelling(ps[k + 1])).ok() ?? CType{}
+        k += 1
+      }
+    } else if wu > 0 && !ct.const_base && b.length_after(ps, k) {
+      // `wchar_t *buf, DWORD n`: a buffer C fills (part 2), returned as
+      // a Str decoded up to its first NUL within the length
+      cp.wide = wu
+      cp.kind = "buf"
+    } else if ct.ptr == 0 {
       match scalar_of(ct) {
         Some(sc) => {
           cp.kind = "scalar"
@@ -223,7 +255,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
   if f.ret.kind == "handle" {
     f.replay = "handle"
   }
-  if f.params.any(fn(p) { p.kind is "inout" | "buf" }) && !(f.ret.kind is "void" | "scalar" | "str" | "bytes" | "struct") {
+  if f.params.any(fn(p) { p.kind is "inout" | "buf" }) && !(f.ret.kind is "void" | "scalar" | "str" | "wstr" | "bytes" | "struct") {
     return Err("result: a ${f.ret.kind} result beside pointer parameters (out parameters bind beside a number, Str, Bytes or no result)")
   }
   b.used.add(f.xo)
@@ -257,7 +289,7 @@ fn result_types(f: CFunc) -> List[Str] {
   var rs: List[Str] = []
   match f.ret.kind {
     "scalar" => rs.push(f.ret.sc.xo)
-    "str" => rs.push("Str")
+    "str" | "wstr" => rs.push("Str")
     "bytes" => rs.push("Bytes")
     "mutbytes" => rs.push("MutBytes")
     "handle" => rs.push("${f.ret.handle}?")
@@ -268,7 +300,7 @@ fn result_types(f: CFunc) -> List[Str] {
     if p.kind == "inout" {
       rs.push(param_xo_type(p))
     } else if p.kind == "buf" {
-      rs.push("Bytes")
+      rs.push(if p.wide > 0 { "Str" } else { "Bytes" })
     }
   }
   rs
@@ -536,7 +568,7 @@ fn param_xo_type(p: CParam) -> Str {
   match p.kind {
     "scalar" => p.sc.xo
     "inout" => if p.st.xo.is_empty() { p.sc.xo } else { p.st.xo }
-    "str" | "strn" => "Str"
+    "str" | "strn" | "wstr" | "wstrn" => "Str"
     "bytes" => "Bytes"
     "view" => "View[${p.handle}]"
     "handle" => p.handle
@@ -595,6 +627,16 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   sb.write("int64_t xo_x_cffi_str(int64_t p, int64_t n, int64_t lenp);\n")
   sb.write(c_mark_prelude())
   sb.write("static char *xo_cffi_cstr(const char *p, int64_t n) {\n\tchar *s = malloc((size_t)n + 1);\n\tif (!s) {\n\t\tabort();\n\t}\n\tif (n > 0) {\n\t\tmemcpy(s, p, (size_t)n);\n\t}\n\ts[n] = 0;\n\treturn s;\n}\n")
+  // wide strings (decision 0748): UTF-8 to UTF-16 or UTF-32 and back,
+  // only in an adapter that has them (the shipped bindings stay as they
+  // were)
+  var wide = false
+  for f in fns {
+    wide = wide || f.ret.wide > 0 || f.params.any(fn(p) { p.wide > 0 })
+  }
+  if wide {
+    sb.write("static void *xo_cffi_wide(const char *p, int64_t n, int unit, int64_t *wn) {\n\tvoid *w = calloc((size_t)(n > 0 ? n : 0) + 1, (size_t)unit);\n\tif (!w) {\n\t\tabort();\n\t}\n\tint64_t i = 0, k = 0;\n\twhile (i < n) {\n\t\tuint32_t c = (unsigned char)p[i];\n\t\tint64_t l = 1;\n\t\tif (c >= 0xC2 && c < 0xE0 && i + 1 < n && (p[i + 1] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x1F) << 6) | (uint32_t)(p[i + 1] & 0x3F);\n\t\t\tl = 2;\n\t\t} else if (c >= 0xE0 && c < 0xF0 && i + 2 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x0F) << 12) | ((uint32_t)(p[i + 1] & 0x3F) << 6) | (uint32_t)(p[i + 2] & 0x3F);\n\t\t\tl = 3;\n\t\t} else if (c >= 0xF0 && c < 0xF5 && i + 3 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80 && (p[i + 3] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x07) << 18) | ((uint32_t)(p[i + 1] & 0x3F) << 12) | ((uint32_t)(p[i + 2] & 0x3F) << 6) | (uint32_t)(p[i + 3] & 0x3F);\n\t\t\tl = 4;\n\t\t} else if (c >= 0x80) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif ((l == 3 && (c < 0x800 || (c >= 0xD800 && c < 0xE000))) || (l == 4 && (c < 0x10000 || c > 0x10FFFF))) {\n\t\t\tc = 0xFFFD;\n\t\t\tl = 1;\n\t\t}\n\t\ti += l;\n\t\tif (unit == 4) {\n\t\t\t((uint32_t *)w)[k++] = c;\n\t\t} else if (c >= 0x10000) {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xDC00 + ((c - 0x10000) & 0x3FF));\n\t\t} else {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)c;\n\t\t}\n\t}\n\t*wn = k;\n\treturn w;\n}\nstatic int64_t xo_cffi_unwide(const void *w, int64_t n, int unit, int64_t lenp) {\n\tint64_t m = 0;\n\tif (w) {\n\t\twhile (m < n && (unit == 4 ? ((const uint32_t *)w)[m] : ((const uint16_t *)w)[m]) != 0) {\n\t\t\tm++;\n\t\t}\n\t}\n\tchar *s = malloc((size_t)m * 4 + 1);\n\tif (!s) {\n\t\tabort();\n\t}\n\tint64_t k = 0;\n\tfor (int64_t i = 0; i < m; i++) {\n\t\tuint32_t c = unit == 4 ? ((const uint32_t *)w)[i] : ((const uint16_t *)w)[i];\n\t\tif (unit == 2 && c >= 0xD800 && c < 0xDC00 && i + 1 < m && ((const uint16_t *)w)[i + 1] >= 0xDC00 && ((const uint16_t *)w)[i + 1] < 0xE000) {\n\t\t\tc = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(((const uint16_t *)w)[i + 1] - 0xDC00);\n\t\t\ti++;\n\t\t} else if ((c >= 0xD800 && c < 0xE000) || c > 0x10FFFF) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif (c < 0x80) {\n\t\t\ts[k++] = (char)c;\n\t\t} else if (c < 0x800) {\n\t\t\ts[k++] = (char)(0xC0 | (c >> 6));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else if (c < 0x10000) {\n\t\t\ts[k++] = (char)(0xE0 | (c >> 12));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else {\n\t\t\ts[k++] = (char)(0xF0 | (c >> 18));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 12) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t}\n\t}\n\tint64_t r = xo_x_cffi_str((int64_t)(intptr_t)s, k, lenp);\n\tfree(s);\n\treturn r;\n}\n")
+  }
   for f in fns {
     let sym = "xo_${bnd.prefix}${f.xo}"
     var params: List[Str] = []
@@ -622,6 +664,21 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           pre.push("char *${a} = xo_cffi_cstr(${a}_p, ${a}_n);")
           post.push("free(${a});")
           args.push(a)
+        }
+        "wstr" | "wstrn" => {
+          params.push("const char *${a}_p")
+          params.push("int64_t ${a}_n")
+          pre.push("int64_t ${a}_wn = 0;")
+          pre.push("${p.ct.base} *${a} = xo_cffi_wide(${a}_p, ${a}_n, ${p.wide}, &${a}_wn);")
+          post.push("free(${a});")
+          args.push(a)
+          if p.kind == "wstrn" {
+            let len_c = match scalar_of(p.len_ct) {
+              Some(s) => s.c
+              None => ""
+            }
+            args.push("(${len_c})${a}_wn")
+          }
         }
         "strn" | "bytes" => {
           params.push("const char *${a}_p")
@@ -722,7 +779,13 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         // ERROR_MORE_DATA, ERROR_INSUFFICIENT_BUFFER): no bytes, the
         // length result says how many to ask for
         stores.push("if (${a}_n < 0 || ${a}_n > ${a}_cap) {\n\t\t${a}_n = 0;\n\t}")
-        stores.push("${sym}_os${k} = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)${a}, ${a}_n * (int64_t)sizeof *${a}, (int64_t)(intptr_t)&${sym}_osn${k});")
+        let wu = f.params[o.2].wide
+        if wu > 0 {
+          // wide characters: a Str, up to the first NUL in the length
+          stores.push("${sym}_os${k} = (void *)(intptr_t)xo_cffi_unwide(${a}, ${a}_n, ${wu}, (int64_t)(intptr_t)&${sym}_osn${k});")
+        } else {
+          stores.push("${sym}_os${k} = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)${a}, ${a}_n * (int64_t)sizeof *${a}, (int64_t)(intptr_t)&${sym}_osn${k});")
+        }
         stores.push("free(${a});")
         continue
       }
@@ -782,6 +845,18 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         body.push("\txo_c = \"\";")
         body.push("}")
         body.push("void *xo_r = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_c, (int64_t)strlen(xo_c), (int64_t)(intptr_t)xo_len);")
+        for l in post {
+          body.push(l)
+        }
+        body.push("return xo_r;")
+      }
+      "wstr" => {
+        ret = "void *"
+        params.push("int64_t *xo_len")
+        body.push("xo_c_enter();")
+        body.push("const ${f.ret.ct.base} *xo_c = ${call};")
+        body.push("xo_c_leave();")
+        body.push("void *xo_r = (void *)(intptr_t)xo_cffi_unwide(xo_c, INT64_MAX, ${f.ret.wide}, (int64_t)(intptr_t)xo_len);")
         for l in post {
           body.push(l)
         }

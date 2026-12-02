@@ -135,6 +135,7 @@ udp_no_tasks # wasip1 # network: std/udp reaches netconn's name resolution, a pl
 unix_kill # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
 use_c_add # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_buffers # wasip1 wasip2 # c: use c: no C calls on wasm
+use_c_wide # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_bytes # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_consts # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_enum # wasip1 wasip2 # c: use c: no C calls on wasm
