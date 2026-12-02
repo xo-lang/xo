@@ -68,6 +68,22 @@ pub struct UseDecl {
   pub links: List[Bytes] = []
   /// The effect ceiling of `use c`; `uses none` is Some([]).
   pub effects: List[Effect]? = None
+  /// The `fails` clauses of `use c` (decision 0748 part 4).
+  pub fails: List[CFail] = []
+}
+
+/// `fails "F"... on COND SOURCE` of `use c` (decision 0748 part 4): the
+/// named C functions fail when their result meets on (`zero`,
+/// `negative`, `nonzero`, `value`), with the code from source (`errno`,
+/// `last_error`, `result`).
+pub struct CFail {
+  pub span: Span
+  pub names: List[Bytes] = []
+  pub on: Bytes = b""
+  /// on `value`: the value as written (`0xFFFFFFFF`, `-1`), and in decimal
+  pub raw: Bytes = b""
+  pub value: Bytes = b""
+  pub source: Bytes = b""
 }
 
 /// A function or method declaration; body is None in interfaces and in

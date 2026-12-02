@@ -134,6 +134,24 @@ fn dump_use(var out: StrBuilder, depth: Int, label: Str, u: UseDecl) {
     }
     dump_effects(out, depth + 1, "uses", effs)
   }
+  for (i, cf) in u.fails.indexed() {
+    head(out, depth + 1, "fails[${i}]", "CFail", cf.span)
+    out.write(" names=[")
+    for (k, n) in cf.names.indexed() {
+      if k > 0 {
+        out.write(",")
+      }
+      out.write(lexer.quote(n))
+    }
+    out.write("]")
+    attr(out, "on", cf.on)
+    if !cf.raw.is_empty() {
+      attr(out, "raw", cf.raw)
+      attr(out, "value", cf.value)
+    }
+    attr(out, "source", cf.source)
+    out.write("\n")
+  }
 }
 
 fn dump_effects(var out: StrBuilder, depth: Int, label: Str, effs: List[Effect]) {

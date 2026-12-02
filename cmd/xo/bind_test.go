@@ -39,8 +39,8 @@ func TestBindC(t *testing.T) {
 	setenv(t, "XO_CBIND_DIR", "")
 	dir := writeFiles(t, map[string]string{
 		"xo.mod":      "module ex\n",
-		"app/two.h":   "int two_add(int a, int b);\nvoid two_out(int *p);\n",
-		"app/two.c":   "#include \"two.h\"\nint two_add(int a, int b) { return a + b; }\nvoid two_out(int *p) { *p = 2; }\n",
+		"app/two.h":   "int two_add(int a, int b);\nint two_va(int n, ...);\n",
+		"app/two.c":   "#include \"two.h\"\nint two_add(int a, int b) { return a + b; }\nint two_va(int n, ...) { return n; }\n",
 		"app/main.xo": "use c \"two.h\" link \"two.c\"\n\nfn main(os: Os) {\n  os.stdio.println(\"${two.two_add(1, 2)}\")\n}\n",
 	})
 	app := filepath.Join(dir, "app")
@@ -60,7 +60,7 @@ func TestBindC(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	var res []cBindResult
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res) != 1 || res[0].Bound != 1 || res[0].Skipped["two_out"] == "" {
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res) != 1 || res[0].Bound != 1 || res[0].Skipped["two_va"] == "" {
 		t.Fatalf("json %s: %v", out.String(), err)
 	}
 	out.Reset()
@@ -74,6 +74,46 @@ func TestBindC(t *testing.T) {
 	errOut.Reset()
 	if code := run(t, []string{"check", "--no-gc", app}, &out, &errOut); code != 0 {
 		t.Fatalf("check --no-gc exit %d: %s%s", code, out.String(), errOut.String())
+	}
+}
+
+// TestUseCFailsErrors: a `fails` clause (decision 0748 part 4) that
+// names a function the header lacks, a void function, a floating point
+// result or an unsigned one under `on negative` is XO1109 at the clause,
+// one per name; `xo fmt` keeps each clause on a line of its own.
+func TestUseCFailsErrors(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	src := "use c \"f.h\" link \"f.c\"\n  fails \"f_none\" \"f_void\" on nonzero errno\n  fails \"f_float\" on zero result\n  fails \"f_unsigned\" on negative errno\n  fails \"f_ok\" on value -1 errno\n\nfn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n"
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module ex\n",
+		"f.h":     "void f_void(int a);\ndouble f_float(int a);\nunsigned f_unsigned(int a);\nint f_ok(int a);\n",
+		"f.c":     "#include \"f.h\"\nvoid f_void(int a) {}\ndouble f_float(int a) { return a; }\nunsigned f_unsigned(int a) { return a; }\nint f_ok(int a) { return a; }\n",
+		"main.xo": src,
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"check", dir}, &out, &errOut); code != 1 {
+		t.Fatalf("check: exit %d, want 1\n%s%s", code, out.String(), errOut.String())
+	}
+	all := out.String() + errOut.String()
+	for _, want := range []string{
+		"main.xo:2:3: error XO1109: `fails` names `f_none`: f.h declares no function `f_none`",
+		"main.xo:2:3: error XO1109: `fails` names `f_void`: it returns void",
+		"main.xo:3:3: error XO1109: `fails` names `f_float`: `fails` needs an integer or pointer result, not double",
+		"main.xo:4:3: error XO1109: `fails` names `f_unsigned`: `on negative` needs a signed result",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	if n := strings.Count(all, "XO1109"); n != 4 {
+		t.Errorf("%d XO1109, want 4 (f_ok applies)\n%s", n, all)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run(t, []string{"fmt", "--check", filepath.Join(dir, "main.xo")}, &out, &errOut); code != 0 {
+		t.Errorf("fmt --check: exit %d (the fails clauses do not round trip)\n%s%s", code, out.String(), errOut.String())
 	}
 }
 

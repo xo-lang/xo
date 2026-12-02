@@ -1791,6 +1791,23 @@ pub fn (c: Checker) source_path(path: Str) -> Str {
 
 /// The diagnostics of the parse of the file at path, as the checker
 /// reports them.
+/// The functions with bodies of a `use c` binding (its `fails` wrappers,
+/// decision 0748 part 4) as a generated file of module m, `PATH#fails`:
+/// ordinary Xo functions, not C externs (ssa derived_in_c).
+fn (var c: Checker) add_bodies_file(m: Int, path: Str, src: Bytes) {
+  let gpath = "${path}#fails"
+  let g = parser.parse_file(gpath.bytes(), src, false)
+  c.gen_origin[gpath] = path
+  c.diags = c.diags + parse_diags(gpath, g.diags)
+  if !g.diags.is_empty() {
+    c.parse_failed[gpath] = true
+  }
+  let gf = c.files.len()
+  c.files.push(SrcFile{path: gpath, module: m, ast: g.file, iface: g.iface, generated: true, src: src})
+  c.give_base(gf)
+  c.mods[m].files.push(gf)
+}
+
 pub fn parse_diags(path: Str, ds: List[parser.Diag]) -> List[Diag] {
   var out: List[Diag] = []
   for d in ds {

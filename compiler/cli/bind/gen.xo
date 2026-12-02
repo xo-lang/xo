@@ -74,6 +74,70 @@ struct CFunc {
   params: List[CParam] = []
   ret: CRet = CRet{}
   replay: Str = "value"
+  /// a `fails` clause names it (decision 0748 part 4): its condition,
+  /// value (decimal, for `value`) and code source; "" for none
+  fail_on: Str = ""
+  fail_value: Str = ""
+  fail_source: Str = ""
+}
+
+/// Why `fails` cannot apply to f, or None: it needs an integer or pointer
+/// result, signed for `on negative`, and the name of its raw call free.
+fn (b: Binder) fail_check(f: CFunc, r: FailRule) -> Str? {
+  if b.used.contains("fails_raw_${f.xo}") {
+    return Some("its Xo name fails_raw_${f.xo} is taken")
+  }
+  match f.ret.kind {
+    "scalar" => {
+      if f.ret.sc.float {
+        return Some("`fails` needs an integer or pointer result, not ${ctype_str(f.ret.ct)}")
+      }
+      if r.on == "negative" && !f.ret.sc.xo.starts_with("Int") {
+        return Some("`on negative` needs a signed result, not ${ctype_str(f.ret.ct)}")
+      }
+      None
+    }
+    "handle" => {
+      if r.on == "negative" {
+        return Some("`on negative` needs a signed integer result, not a pointer")
+      }
+      None
+    }
+    "void" => Some("it returns void: `fails` needs a result to test")
+    _ => Some("`fails` needs an integer or pointer result, not ${ctype_str(f.ret.ct)}")
+  }
+}
+
+/// The C test of a `fails` condition on the result v (the C value of a
+/// scalar, the pointer as an int64_t of a handle).
+fn fail_cond(f: CFunc, v: Str) -> Str {
+  match f.fail_on {
+    "zero" => "${v} == 0"
+    "nonzero" => "${v} != 0"
+    "negative" => "${v} < 0"
+    _ => {
+      let lit = if f.fail_value.starts_with("-") { "(${f.fail_value}LL)" } else { "${f.fail_value}ULL" }
+      if f.ret.kind == "handle" {
+        "${v} == (int64_t)${lit}"
+      } else {
+        "${v} == (${f.ret.sc.c})${lit}"
+      }
+    }
+  }
+}
+
+/// The C expression of a failed call's code.
+fn fail_code(f: CFunc, v: Str) -> Str {
+  match f.fail_source {
+    "errno" => "(int64_t)errno"
+    "last_error" => "XO_CFFI_LAST_ERROR()"
+    _ => "(int64_t)${v}"
+  }
+}
+
+/// The Xo name of f's declaration: the raw call of a `fails` function.
+fn decl_name(f: CFunc) -> Str {
+  if f.fail_on.is_empty() { f.xo } else { "fails_raw_${f.xo}" }
 }
 
 /// lengthName: a parameter name that reads as a buffer length.
@@ -483,6 +547,12 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
   sb.write("// never frees (call the library's own free function).\n")
   sb.write("// Replay (decision 0093): native builds do not record yet; each\n")
   sb.write("// declaration's `Replay:` line says how a recording will treat it.\n")
+  if !b.fail_errors.is_empty() {
+    sb.write("//\n// fails clauses that do not apply (XO1109):\n")
+    for (nm, why) in b.fail_errors {
+      sb.write("// fails-error: ${nm}: ${why}\n")
+    }
+  }
   if !b.bnd.skipped.is_empty() {
     sb.write("//\n// Skipped (signatures that do not map):\n")
     for k in sorted_keys(b.bnd.skipped) {
@@ -553,13 +623,50 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       }
       ps.push("${p.xo}: ${param_xo_type(p)}")
     }
-    let rs = result_types(f)
+    var rs = result_types(f)
+    if !f.fail_on.is_empty() {
+      // the raw call: its results, then failed (0 or 1), the code and
+      // the message (decision 0748 part 4)
+      sb.write("/// The call of ${f.xo} with its failure: the results, then failed, code, message\n")
+      rs = rs + ["Int", "Int", "Str"]
+    }
     let res = match rs.len() {
       0 => ""
       1 => " -> ${rs[0]}"
       _ => " -> (${rs.join(", ")})"
     }
-    sb.write("fn ${f.xo}(${ps.join(", ")})${res}${b.effects()}\n")
+    sb.write("fn ${decl_name(f)}(${ps.join(", ")})${res}${b.effects()}\n")
+  }
+  let failing = fns.filter(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() })
+  if !failing.is_empty() {
+    // the functions of `fails` clauses, with bodies (decision 0748 part
+    // 4): the checker reads what follows the mark as a file of its own
+    sb.write("\n${BODIES_MARK}\n")
+    sb.write("\n/// The failure of a C function a `fails` clause names (decision 0748\n/// part 4): code is errno, GetLastError's value or the C result, and\n/// message the C function's name and the system's text for the code.\npub struct CErr {\n  pub code: Int\n  pub message: Str\n}\n")
+    sb.write("\npub fn (e: CErr) display() -> Str {\n  e.message\n}\n")
+    for f in failing {
+      var ps: List[Str] = []
+      var args: List[Str] = []
+      for p in f.params {
+        if p.kind == "buf" {
+          continue
+        }
+        ps.push("${p.xo}: ${param_xo_type(p)}")
+        args.push(p.xo)
+      }
+      let rs = result_types(f)
+      var names: List[Str] = []
+      for i in 0..rs.len() {
+        names.push("xo_r${i}")
+      }
+      let ty = if rs.len() == 1 { rs[0] } else { "(${rs.join(", ")})" }
+      let tail = if names.len() == 1 { names[0] } else { "(${names.join(", ")})" }
+      let cond = if f.fail_on == "value" { "value ${f.fail_value}" } else { f.fail_on }
+      sb.write("\n/// C: ${f.sig}\n/// Fails on ${cond}, the code from ${f.fail_source} (decision 0748 part 4)\n")
+      sb.write("pub fn ${f.xo}(${ps.join(", ")}) -> ${ty} ! CErr${b.effects()} {\n")
+      sb.write("  let (${names.join(", ")}, xo_failed, xo_code, xo_message) = fails_raw_${f.xo}(${args.join(", ")})\n")
+      sb.write("  if xo_failed != 0 {\n    return Err(CErr{code: xo_code, message: xo_message})\n  }\n  ${tail}\n}\n")
+    }
   }
   sb.freeze()
 }
@@ -609,6 +716,12 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   sb.write("// Code generated by xo bind --c from C header ${bnd.header}. DO NOT EDIT.\n")
   sb.write("// Adapters with the calling convention of the native runtime (decision 0116).\n\n")
   sb.write("#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n")
+  let fails = fns.any(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() })
+  if fails {
+    // `fails` (decision 0748 part 4): errno, GetLastError and the text
+    // of a code; last_error is errno off Windows
+    sb.write("#include <errno.h>\n#include <stdio.h>\n#ifdef _WIN32\n#include <windows.h>\n#define XO_CFFI_LAST_ERROR() ((int64_t)GetLastError())\n#else\n#define XO_CFFI_LAST_ERROR() ((int64_t)errno)\n#endif\n")
+  }
   if bnd.std_pinned {
     // relative to its module directory: the build's copy of the adapter
     // names the header's path on its machine (compiler/xo cffi.xo)
@@ -634,11 +747,14 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   for f in fns {
     wide = wide || f.ret.wide > 0 || f.params.any(fn(p) { p.wide > 0 })
   }
+  if fails {
+    sb.write("static void xo_cffi_errmsg(char *m, size_t cap, const char *fn, int src, int64_t code) {\n#ifdef _WIN32\n\tif (src == 1) {\n\t\twchar_t w[512];\n\t\tDWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)code, 0, w, 512, NULL);\n\t\twhile (n > 0 && (w[n - 1] == L'\\n' || w[n - 1] == L'\\r' || w[n - 1] == L' ')) {\n\t\t\tn--;\n\t\t}\n\t\tint k = snprintf(m, cap, \"%s: \", fn);\n\t\tif (n > 0 && k > 0 && (size_t)k + 1 < cap) {\n\t\t\tint u = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, m + k, (int)(cap - (size_t)k - 1), NULL, NULL);\n\t\t\tif (u > 0) {\n\t\t\t\tm[k + u] = 0;\n\t\t\t\treturn;\n\t\t\t}\n\t\t}\n\t\tsnprintf(m, cap, \"%s: error %lld\", fn, (long long)code);\n\t\treturn;\n\t}\n#endif\n\tif (src == 2) {\n\t\tsnprintf(m, cap, \"%s: result %lld\", fn, (long long)code);\n\t\treturn;\n\t}\n\tsnprintf(m, cap, \"%s: %s\", fn, strerror((int)code));\n}\n")
+  }
   if wide {
     sb.write("static void *xo_cffi_wide(const char *p, int64_t n, int unit, int64_t *wn) {\n\tvoid *w = calloc((size_t)(n > 0 ? n : 0) + 1, (size_t)unit);\n\tif (!w) {\n\t\tabort();\n\t}\n\tint64_t i = 0, k = 0;\n\twhile (i < n) {\n\t\tuint32_t c = (unsigned char)p[i];\n\t\tint64_t l = 1;\n\t\tif (c >= 0xC2 && c < 0xE0 && i + 1 < n && (p[i + 1] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x1F) << 6) | (uint32_t)(p[i + 1] & 0x3F);\n\t\t\tl = 2;\n\t\t} else if (c >= 0xE0 && c < 0xF0 && i + 2 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x0F) << 12) | ((uint32_t)(p[i + 1] & 0x3F) << 6) | (uint32_t)(p[i + 2] & 0x3F);\n\t\t\tl = 3;\n\t\t} else if (c >= 0xF0 && c < 0xF5 && i + 3 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80 && (p[i + 3] & 0xC0) == 0x80) {\n\t\t\tc = ((c & 0x07) << 18) | ((uint32_t)(p[i + 1] & 0x3F) << 12) | ((uint32_t)(p[i + 2] & 0x3F) << 6) | (uint32_t)(p[i + 3] & 0x3F);\n\t\t\tl = 4;\n\t\t} else if (c >= 0x80) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif ((l == 3 && (c < 0x800 || (c >= 0xD800 && c < 0xE000))) || (l == 4 && (c < 0x10000 || c > 0x10FFFF))) {\n\t\t\tc = 0xFFFD;\n\t\t\tl = 1;\n\t\t}\n\t\ti += l;\n\t\tif (unit == 4) {\n\t\t\t((uint32_t *)w)[k++] = c;\n\t\t} else if (c >= 0x10000) {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)(0xDC00 + ((c - 0x10000) & 0x3FF));\n\t\t} else {\n\t\t\t((uint16_t *)w)[k++] = (uint16_t)c;\n\t\t}\n\t}\n\t*wn = k;\n\treturn w;\n}\nstatic int64_t xo_cffi_unwide(const void *w, int64_t n, int unit, int64_t lenp) {\n\tint64_t m = 0;\n\tif (w) {\n\t\twhile (m < n && (unit == 4 ? ((const uint32_t *)w)[m] : ((const uint16_t *)w)[m]) != 0) {\n\t\t\tm++;\n\t\t}\n\t}\n\tchar *s = malloc((size_t)m * 4 + 1);\n\tif (!s) {\n\t\tabort();\n\t}\n\tint64_t k = 0;\n\tfor (int64_t i = 0; i < m; i++) {\n\t\tuint32_t c = unit == 4 ? ((const uint32_t *)w)[i] : ((const uint16_t *)w)[i];\n\t\tif (unit == 2 && c >= 0xD800 && c < 0xDC00 && i + 1 < m && ((const uint16_t *)w)[i + 1] >= 0xDC00 && ((const uint16_t *)w)[i + 1] < 0xE000) {\n\t\t\tc = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(((const uint16_t *)w)[i + 1] - 0xDC00);\n\t\t\ti++;\n\t\t} else if ((c >= 0xD800 && c < 0xE000) || c > 0x10FFFF) {\n\t\t\tc = 0xFFFD;\n\t\t}\n\t\tif (c < 0x80) {\n\t\t\ts[k++] = (char)c;\n\t\t} else if (c < 0x800) {\n\t\t\ts[k++] = (char)(0xC0 | (c >> 6));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else if (c < 0x10000) {\n\t\t\ts[k++] = (char)(0xE0 | (c >> 12));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t} else {\n\t\t\ts[k++] = (char)(0xF0 | (c >> 18));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 12) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | ((c >> 6) & 0x3F));\n\t\t\ts[k++] = (char)(0x80 | (c & 0x3F));\n\t\t}\n\t}\n\tint64_t r = xo_x_cffi_str((int64_t)(intptr_t)s, k, lenp);\n\tfree(s);\n\treturn r;\n}\n")
   }
   for f in fns {
-    let sym = "xo_${bnd.prefix}${f.xo}"
+    let sym = "xo_${bnd.prefix}${decl_name(f)}"
     var params: List[Str] = []
     var args: List[Str] = []
     var pre: List[Str] = []
@@ -803,6 +919,23 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       sb.write("\nstatic _Thread_local ${o.0} ${sym}_os${k};\n")
       stores.push("${sym}_os${k} = (${o.0})${o.1};")
     }
+    // `fails` (decision 0748 part 4): after the results, failed, the
+    // code and the message, read by xo_<sym>_o<k>
+    let fk = outs.len() + first
+    if !f.fail_on.is_empty() {
+      sb.write("\nstatic _Thread_local int64_t ${sym}_os${fk};\nstatic _Thread_local int64_t ${sym}_os${fk + 1};\nstatic _Thread_local void *${sym}_os${fk + 2};\nstatic _Thread_local int64_t ${sym}_osn${fk + 2};\n")
+      let src = match f.fail_source {
+        "errno" => 0
+        "last_error" => 1
+        _ => 2
+      }
+      stores.push("${sym}_os${fk} = xo_failed;")
+      stores.push("${sym}_os${fk + 1} = xo_ec;")
+      stores.push("char xo_m[640];")
+      stores.push("xo_m[0] = 0;")
+      stores.push("if (xo_failed) {\n\t\txo_cffi_errmsg(xo_m, sizeof xo_m, ${go_quote(f.c)}, ${src}, xo_ec);\n\t}")
+      stores.push("${sym}_os${fk + 2} = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_m, (int64_t)strlen(xo_m), (int64_t)(intptr_t)&${sym}_osn${fk + 2});")
+    }
     for l in post {
       stores.push(l)
     }
@@ -828,8 +961,17 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       "scalar" => {
         ret = word_type(f.ret.sc)
         body.push("xo_c_enter();")
-        body.push("${ret} xo_r = (${ret})${conv_out(f.ret.sc, call)};")
-        body.push("xo_c_leave();")
+        if f.fail_on.is_empty() {
+          body.push("${ret} xo_r = (${ret})${conv_out(f.ret.sc, call)};")
+          body.push("xo_c_leave();")
+        } else {
+          // the code is read before anything else can set it
+          body.push("${f.ret.sc.c} xo_cr = ${call};")
+          body.push("int64_t xo_failed = (${fail_cond(f, "xo_cr")}) ? 1 : 0;")
+          body.push("int64_t xo_ec = xo_failed ? ${fail_code(f, "xo_cr")} : 0;")
+          body.push("xo_c_leave();")
+          body.push("${ret} xo_r = (${ret})${conv_out(f.ret.sc, "xo_cr")};")
+        }
         for l in post {
           body.push(l)
         }
@@ -884,6 +1026,10 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         ret = "int64_t"
         body.push("xo_c_enter();")
         body.push("int64_t xo_r = (int64_t)(intptr_t)${call};")
+        if !f.fail_on.is_empty() {
+          body.push("int64_t xo_failed = (${fail_cond(f, "xo_r")}) ? 1 : 0;")
+          body.push("int64_t xo_ec = xo_failed ? ${fail_code(f, "xo_r")} : 0;")
+        }
         body.push("xo_c_leave();")
         for l in post {
           body.push(l)
@@ -939,6 +1085,11 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       } else if k > 0 {
         sb.write("\n${o.0} ${sym}_o${k}(void) {\n\treturn ${sym}_os${k};\n}\n")
       }
+    }
+    if !f.fail_on.is_empty() {
+      sb.write("\nint64_t ${sym}_o${fk}(void) {\n\treturn ${sym}_os${fk};\n}\n")
+      sb.write("\nint64_t ${sym}_o${fk + 1}(void) {\n\treturn ${sym}_os${fk + 1};\n}\n")
+      sb.write("\nvoid *${sym}_o${fk + 2}(int64_t *xo_len) {\n\t*xo_len = ${sym}_osn${fk + 2};\n\treturn ${sym}_os${fk + 2};\n}\n")
     }
     if f.ret.kind == "mutbytes" {
       sb.write("\nint64_t ${sym}_r0(void) {\n\treturn (int64_t)(intptr_t)${sym}_ret.${f.ret.bp};\n}\n")

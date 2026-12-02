@@ -1,0 +1,56 @@
+use c "fails.h" link "fails.c"
+  fails "fails_open" "fails_div" on negative errno
+  fails "fails_status" on nonzero result
+  fails "fails_flags" on value 0xFFFFFFFF errno
+  fails "fails_alloc" on zero errno
+
+fn show(os: Os, what: Str, r: Result[Int32, fails.CErr]) {
+  match r {
+    Ok(v) => os.stdio.println("${what} ok ${v}")
+    Err(e) => os.stdio.println("${what} err ${e.code} ${e.message}")
+  }
+}
+
+fn twice(path: Str) -> Int ! Error {
+  let fd = fails.fails_open(path)?
+  Int(fd) * 2
+}
+
+fn main(os: Os) {
+  show(os, "open", fails.fails_open("present"))
+  show(os, "open", fails.fails_open("missing"))
+  show(os, "status", fails.fails_status(0))
+  show(os, "status", fails.fails_status(42))
+  match fails.fails_flags(1) {
+    Ok(v) => os.stdio.println("flags ok ${v}")
+    Err(e) => os.stdio.println("flags err ${e.message}")
+  }
+  match fails.fails_flags(0) {
+    Ok(v) => os.stdio.println("flags ok ${v}")
+    Err(e) => os.stdio.println("flags err ${e.message}")
+  }
+  match fails.fails_div(7, 2, 0) {
+    Ok((r, q)) => os.stdio.println("div ok ${r} ${q}")
+    Err(e) => os.stdio.println("div err ${e.message}")
+  }
+  match fails.fails_div(7, 0, 0) {
+    Ok((r, q)) => os.stdio.println("div ok ${r} ${q}")
+    Err(e) => os.stdio.println("div err ${e.message}")
+  }
+  match fails.fails_alloc(1) {
+    Ok(_) => os.stdio.println("alloc ok")
+    Err(e) => os.stdio.println("alloc err ${e.message}")
+  }
+  match fails.fails_alloc(-1) {
+    Ok(_) => os.stdio.println("alloc ok")
+    Err(e) => os.stdio.println("alloc err ${e.message}")
+  }
+  match twice("present") {
+    Ok(v) => os.stdio.println("twice ok ${v}")
+    Err(e) => os.stdio.println("twice err ${e}")
+  }
+  match twice("missing") {
+    Ok(v) => os.stdio.println("twice ok ${v}")
+    Err(e) => os.stdio.println("twice err ${e}")
+  }
+}

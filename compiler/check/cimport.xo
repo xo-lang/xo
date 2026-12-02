@@ -112,9 +112,19 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
   if has_uses {
     effs = eff_names.join(",")
   }
-  var key = "c:${header}|${links.join(",")}|${effs}"
+  // the `fails` clauses (decision 0748 part 4) are part of the key
+  var rules: List[bind.FailRule] = []
+  for cf in u.fails {
+    var names: List[Str] = []
+    for n in cf.names {
+      names.push(n.to_str() ?? "")
+    }
+    rules.push(bind.FailRule{names: names, on: cf.on.to_str() ?? "", value: cf.value.to_str() ?? "", source: cf.source.to_str() ?? ""})
+  }
+  let fkey = bind.fails_key(rules)
+  var key = "c:${header}|${links.join(",")}|${effs}${fkey}"
   if !header_path.is_empty() {
-    key = "c:${header_path}|${link_files.join(",")}|${link_libs.join(",")}|${effs}"
+    key = "c:${header_path}|${link_files.join(",")}|${link_libs.join(",")}|${effs}${fkey}"
   }
   // a std header's binding is named by bind.std_key (decision 0534
   // stage 2): the same files on every machine, shipped with std
@@ -123,7 +133,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
   if !header_path.is_empty() && !c.std_dir.is_empty() {
     // xo:allow XO0903 an unreadable header keys as empty and binds again
     let hb = (c.fs.read(header_path).ok() ?? None) ?? b""
-    if let Some(k) = bind.std_key(c.abs(c.std_dir), header_path, link_files, link_libs, effs, hb) {
+    if let Some(k) = bind.std_key(c.abs(c.std_dir), header_path, link_files, link_libs, "${effs}${fkey}", hb) {
       pkey = k
       pinned = true
     }
@@ -154,7 +164,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
       None => ""
     }
     if !(pinned && src != None) {
-      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read})
+      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules})
     }
     let data = match src {
       Some(b) => b
@@ -174,7 +184,23 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     // a std module's binding is part of std's tree: declared with std,
     // before std's signatures name its handle types (decision 0534)
     c.mods[dep].std_tree = c.mods[m].std_tree
-    c.parse_into(dep, decl_path, data, true)
+    // the `fails` wrappers after bind.BODIES_MARK have bodies: a file of
+    // their own, its lines numbered as in the declaration file
+    let (sigs, bodies) = split_bodies(data)
+    c.parse_into(dep, decl_path, sigs, true)
+    if !bodies.is_empty() {
+      c.add_bodies_file(dep, decl_path, bodies)
+    }
+    for (nm, why) in c_fail_errors(data) {
+      var sp = u.span
+      for cf in u.fails {
+        if cf.names.any(fn(n: Bytes) -> Bool { n == nm.bytes() }) {
+          sp = cf.span
+        }
+      }
+      let d = c.error_at(f, "XO1109", sp, "`fails` names `${nm}`: ${why}")
+      c.note(d, "a `fails` clause names C functions of the header with an integer or pointer result (decision 0748 part 4); the binding lists these at the top of ${decl_path}")
+    }
     c.mods[dep].state = 1
     c.load_imports(dep)
     c.mods[dep].state = 2
@@ -197,6 +223,38 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     return
   }
   c.files[f].imports[k] = Import{module: dep, path: u.path, used: false, span: u.span}
+}
+
+/// The declaration file's signatures, and the functions with bodies
+/// after bind.BODIES_MARK (empty when it has none), preceded by blank
+/// lines so their lines are the file's.
+fn split_bodies(data: Bytes) -> (Bytes, Bytes) {
+  let src = data.to_str() ?? ""
+  let mark = "\n${bind.BODIES_MARK}\n"
+  let i = match src.find(mark) {
+    Some(x) => x
+    None => return (data, b"")
+  }
+  let head = src[0..i + 1]
+  let pad = "\n".repeat(head.count("\n") + 1)
+  (head.bytes(), "${pad}${src[i + mark.len()..src.len()]}".bytes())
+}
+
+/// The `fails` names the binding could not apply and why, from its
+/// `// fails-error: name: why` lines (decision 0748 part 4).
+fn c_fail_errors(data: Bytes) -> List[(Str, Str)] {
+  var out: List[(Str, Str)] = []
+  let src = data.to_str() ?? ""
+  for line in src.split("\n") {
+    if !line.starts_with("// fails-error: ") {
+      continue
+    }
+    let rest = line.trim_prefix("// fails-error: ")
+    if let Some(i) = rest.find(": ") {
+      out.push((rest[0..i], rest[i + 2..rest.len()]))
+    }
+  }
+  out
 }
 
 /// The names the binding skipped and why, from the `// skip: name: why`

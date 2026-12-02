@@ -9,7 +9,7 @@
 use github.com/xo-lang/xo/compiler/lexer
 
 /// The version of the form: a change to the AST or this file changes it.
-pub const AST_CODEC_VERSION = "xo ast codec v13"
+pub const AST_CODEC_VERSION = "xo ast codec v14"
 
 struct Enc {
   b: BytesBuilder = BytesBuilder.new()
@@ -926,6 +926,18 @@ pub fn encode_parse(r: ParseResult) -> Bytes {
         e.effects(fx)
       }
       None => e.bool(false)
+    }
+    e.int(u.fails.len())
+    for cf in u.fails {
+      e.span(cf.span)
+      e.int(cf.names.len())
+      for n in cf.names {
+        e.bytes(n)
+      }
+      e.bytes(cf.on)
+      e.bytes(cf.raw)
+      e.bytes(cf.value)
+      e.bytes(cf.source)
     }
   }
   e.int(f.decls.len())
@@ -2019,7 +2031,27 @@ pub fn decode_parse(d: Bytes) -> ParseResult? {
     if r.bool() {
       fx = Some(r.effects())
     }
-    imports.push(UseDecl{span: s, path: p, alias: a, go: g, c: c, links: links, effects: fx})
+    let nf = r.count()
+    var fails: List[CFail] = []
+    for _ in 0..nf {
+      if r.bad {
+        break
+      }
+      var cf = CFail{span: r.span()}
+      let nn = r.count()
+      for _ in 0..nn {
+        if r.bad {
+          break
+        }
+        cf.names.push(r.bytes())
+      }
+      cf.on = r.bytes()
+      cf.raw = r.bytes()
+      cf.value = r.bytes()
+      cf.source = r.bytes()
+      fails.push(cf)
+    }
+    imports.push(UseDecl{span: s, path: p, alias: a, go: g, c: c, links: links, effects: fx, fails: fails})
   }
   let nd = r.count()
   var decls: List[Decl] = []

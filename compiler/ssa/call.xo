@@ -3210,10 +3210,11 @@ fn (var b: Builder) user_cap_call(x: Expr, ci: check.CallInfo) -> Int? {
 }
 
 /// Whether fo is a function generated into a `use c` binding module (the
-/// methods of a bound enum, derive.xo valued_enum_methods): it has a body
-/// of its own, so it is an ordinary call, not a C extern or a std function.
+/// methods of a bound enum, derive.xo valued_enum_methods, and the
+/// wrappers of `fails` clauses, decision 0748 part 4): it has a body of
+/// its own, so it is an ordinary call, not a C extern or a std function.
 fn (var b: Builder) derived_in_c(fm: Int, fo: Int) -> Bool {
-  fm >= 0 && !b.c.mods[fm].c_prefix.is_empty() && b.c.objs[fo].file.ends_with("#derive")
+  fm >= 0 && !b.c.mods[fm].c_prefix.is_empty() && (b.c.objs[fo].file.ends_with("#derive") || b.c.objs[fo].file.ends_with("#fails"))
 }
 
 /// UInt64(f): f truncated, in range from 0 up to 2^64 (core 3: faults on

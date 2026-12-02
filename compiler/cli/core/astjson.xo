@@ -86,6 +86,16 @@ fn use_json(u: parser.UseDecl) -> Str {
   o.flag("c", u.c)
   o.list("links", u.links.map(fn(l: Bytes) -> Str { jstr(text_of(l)) }))
   o.list("uses", effects_json(u.effects ?? []))
+  if !u.fails.is_empty() {
+    o.list("fails", u.fails.map(fn(cf: parser.CFail) -> Str {
+      var x = node("CFail", cf.span)
+      x.list("names", cf.names.map(fn(l: Bytes) -> Str { jstr(text_of(l)) }))
+      x.str("on", cf.on)
+      x.str("value", cf.raw)
+      x.str("source", cf.source)
+      x.done()
+    }))
+  }
   o.done()
 }
 

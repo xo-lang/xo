@@ -266,6 +266,34 @@ test "a doubled optional type parses (`??` in a type is two `?`)" {
   expect(r.file.decls.len()) == 1
 }
 
+test "use c fails clauses parse, on the line and on lines of their own (decision 0748 part 4)" {
+  let src = "use c \"f.h\" link \"f.c\" fails \"a\" on zero errno\n  fails \"b\" \"c\" on value 0xFF last_error\n  fails \"d\" on value -1 result\n  uses ffi\n\nfn main() {}\n"
+  let r = parse(src)
+  expect(r.diags.len()) == 0
+  let u = r.file.imports[0]
+  expect(u.fails.len()) == 3
+  expect(u.fails[0].names) == [b"a"]
+  expect(u.fails[0].on) == b"zero"
+  expect(u.fails[0].source) == b"errno"
+  expect(u.fails[1].names) == [b"b", b"c"]
+  expect(u.fails[1].raw) == b"0xFF"
+  expect(u.fails[1].value) == b"255"
+  expect(u.fails[1].source) == b"last_error"
+  expect(u.fails[2].value) == b"-1"
+  expect(u.fails[2].source) == b"result"
+  expect(u.effects.is_some()) == true
+  expect(round_trip("f.xo", src.bytes(), false)) == ""
+  expect(round_trip("f.xo", src.bytes(), true)) == ""
+}
+
+test "a malformed fails clause is an error" {
+  expect(accepts("use c \"f.h\" fails on zero errno\n")) == false
+  expect(accepts("use c \"f.h\" fails \"a\" zero errno\n")) == false
+  expect(accepts("use c \"f.h\" fails \"a\" on less errno\n")) == false
+  expect(accepts("use c \"f.h\" fails \"a\" on zero\n")) == false
+  expect(accepts("use c \"f.h\" fails \"a|b\" on zero errno\n")) == false
+}
+
 test "after with a parenthesized duration is a select timeout" {
   // core: SelectArm = ... | "after" Expr; `after (d * 2)` is not a call
   let src = "fn f(c: Chan[Int], d: Duration) {\n  select {\n    v = c.recv() => {}\n    after (d * 2) => {}\n  }\n}\n"

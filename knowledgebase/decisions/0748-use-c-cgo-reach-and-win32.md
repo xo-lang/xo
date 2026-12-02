@@ -112,9 +112,23 @@ safe, instead of raw pointers.
   - Part 4 syntax (owner, 2026-12-01, xw decision #567): a repeated
     `fails "F"... on zero|negative|nonzero|value N errno|last_error|result`
     clause on the `use c` line; the named functions return `T ! CErr`.
+  - Errors (part 4, xw decision #567): the parser reads each `fails`
+    clause into the UseDecl (AST codec v14), and the checker passes them
+    to the binder in the binding's key (after the effects, as
+    `#fails=...`, since the build splits the key at `|`). The binder
+    checks each name (XO1109 through `// fails-error:` lines of the
+    declaration file), declares the C call as `fails_raw_F` with three
+    more results (failed, code, message), and writes `CErr` and a
+    wrapper `pub fn F(...) -> T ! CErr` after a `// xo-bind-c: bodies`
+    mark; the checker parses the part after the mark as a file of its
+    own (`PATH#fails`, ordinary Xo functions for ssa). The adapter tests
+    the result, reads errno or GetLastError before `xo_c_leave`, and
+    formats the message (strerror, FormatMessageW in UTF-8 on Windows).
+    A handle result among a tuple's results now lowers to `H?` as a lone
+    one did. Golden use_c_fails (arm64, LLVM); cmd/xo
+    TestUseCFailsErrors.
   - Left: typed accessors for variable sized structures, nested structs
-    and arrays, error annotations
-    (part 4), the windows.h umbrella (a binding of every
+    and arrays, the windows.h umbrella (a binding of every
     header it includes), and the Win32 and darwin proof goldens (part 7).
 
 ## Consequences

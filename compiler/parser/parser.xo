@@ -871,6 +871,15 @@ fn (var p: Parser) parse_use() -> UseDecl {
         }
         u.links.push(l)
       }
+      // `fails "F"... on COND SOURCE` (decision 0748 part 4), on the
+      // line or on lines of their own after it
+      while p.at_ident(b"fails") || (p.at(Kind.Newline) && is_word(p.peek_past_newlines(), b"fails")) {
+        p.skip_newlines()
+        u.fails.push(p.c_fail())
+      }
+      if !u.fails.is_empty() && p.at(Kind.Newline) && (p.peek_past_newlines().kind == Kind.As || p.peek_past_newlines().kind == Kind.Uses) {
+        p.skip_newlines()
+      }
     }
   } else {
     p.fail(MALFORMED_IMPORT_PATH, p.tok.span, "expected an import path after `use`, found ${describe(p.tok)}")
@@ -895,6 +904,62 @@ fn (var p: Parser) parse_use() -> UseDecl {
   }
   u.span = p.span_from(start)
   u
+}
+
+/// One `fails "F"... on COND SOURCE` clause of `use c`, at `fails`.
+fn (var p: Parser) c_fail() -> CFail {
+  let start = p.tok.span.start
+  p.next()
+  var cf = CFail{span: p.tok.span}
+  while p.at(Kind.String) || p.at(Kind.RawString) {
+    let (n, nsp, ok) = p.plain_string()
+    if !ok || n.is_empty() || has_any(n, b" \t\n\\\"|,;:#") {
+      p.fail(MALFORMED_IMPORT_PATH, nsp, "malformed C function name ${n.quote()} after `fails`")
+    }
+    cf.names.push(n)
+  }
+  if cf.names.is_empty() {
+    p.error_expected("the name of a C function after `fails`")
+    cf.span = p.span_from(start)
+    return cf
+  }
+  if !p.at_ident(b"on") {
+    p.error_expected("`on` after the names of `fails`")
+    cf.span = p.span_from(start)
+    return cf
+  }
+  p.next()
+  if p.at_ident(b"zero") || p.at_ident(b"negative") || p.at_ident(b"nonzero") {
+    cf.on = p.tok.text
+    p.next()
+  } else if p.at_ident(b"value") {
+    p.next()
+    var neg = false
+    if p.at(Kind.Minus) {
+      neg = true
+      p.next()
+    }
+    if p.at(Kind.Int) {
+      cf.on = b"value"
+      cf.raw = if neg { b"-" + p.tok.text } else { p.tok.text }
+      cf.value = if neg { b"-" + p.tok.value } else { p.tok.value }
+      p.next()
+    } else {
+      p.error_expected("an integer after `value`")
+    }
+  } else {
+    p.error_expected("`zero`, `negative`, `nonzero` or `value N` after `on`")
+  }
+  if !cf.on.is_empty() {
+    if p.at_ident(b"errno") || p.at_ident(b"last_error") || p.at_ident(b"result") {
+      cf.source = p.tok.text
+      p.next()
+    } else {
+      p.error_expected("`errno`, `last_error` or `result` after the condition of `fails`")
+    }
+  }
+  cf.span = p.span_from(start)
+  cf
 }
 
 /// Consumes a string literal; its text, span, and false when it

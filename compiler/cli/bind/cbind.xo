@@ -37,6 +37,38 @@ pub struct Options {
   pub wd: Str = ""
   /// The std directory: a header under it binds under std_key's prefix.
   pub std_dir: Str = ""
+  /// The `fails` clauses (decision 0748 part 4).
+  pub fails: List[FailRule] = []
+}
+
+/// A `fails "F"... on COND SOURCE` clause of `use c` (decision 0748
+/// part 4): on is zero, negative, nonzero or value (value in decimal),
+/// source errno, last_error or result.
+pub struct FailRule {
+  pub names: List[Str] = []
+  pub on: Str = ""
+  pub value: Str = ""
+  pub source: Str = ""
+}
+
+/// The line of a binding's declaration file after which its functions
+/// with bodies follow (the `fails` wrappers): the checker reads the part
+/// before it as signatures and the rest as a file of its own.
+pub const BODIES_MARK = "// xo-bind-c: bodies"
+
+/// The part of a binding's key the `fails` clauses add ("" for none, so
+/// a binding without them keeps its key and prefix). It extends the
+/// effects field: the build splits the key at `|` (xo/cffi.xo), and the
+/// parser refuses `|` in a name.
+pub fn fails_key(fs: List[FailRule]) -> Str {
+  if fs.is_empty() {
+    return ""
+  }
+  var parts: List[Str] = []
+  for r in fs {
+    parts.push("${r.names.join(",")}:${r.on}:${r.value}:${r.source}")
+  }
+  "#fails=${parts.join(";")}"
 }
 
 /// One bound header (cbind.Binding).
@@ -152,6 +184,9 @@ struct Binder {
   consts: List[(Str, Int)] = []
   /// Xo names in use
   used: Set[Str] = #{}
+  /// the `fails` names that cannot fail as written: (C name, why), the
+  /// checker's XO1109
+  fail_errors: List[(Str, Str)] = []
 }
 
 /// filepath.Abs against the working directory.
@@ -207,15 +242,15 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
     Some(us) => us.join(",")
     None => "ffi"
   }
-  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}"
+  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}"
   if b.bnd.local {
-    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}"
+    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}"
   }
   var pkey = b.bnd.key
   if b.bnd.local && !o.std_dir.is_empty() {
     // xo:allow XO0903 an unreadable header is reported by clang below
     let hb = os.fs.read(b.bnd.header_path).ok() ?? b""
-    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, effs, hb) {
+    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, "${effs}${fails_key(o.fails)}", hb) {
       pkey = k
       b.bnd.std_pinned = true
     }
@@ -415,6 +450,12 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
   }
   var fns: List[CFunc] = []
   var seen: Set[Str] = #{}
+  var rules: Map[Str, FailRule] = {}
+  for r in b.opts.fails {
+    for nm in r.names {
+      rules[nm] = r
+    }
+  }
   for d in b.decls {
     let n = d.n
     if jstr(n, "kind") != "FunctionDecl" || !b.in_header(d.file) || jflag(n, "isImplicit") {
@@ -427,8 +468,29 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     seen.add(name)
     b.bnd.total += 1
     match b.function(n) {
-      Ok(f) => fns.push(f)
+      Ok(f) => {
+        var g = f
+        if let Some(r) = rules.get(name) {
+          match b.fail_check(g, r) {
+            Some(why) => b.fail_errors.push((name, why))
+            None => {
+              g.fail_on = r.on
+              g.fail_value = r.value
+              g.fail_source = r.source
+              b.used.add("fails_raw_${g.xo}")
+            }
+          }
+        }
+        fns.push(g)
+      }
       Err(e) => b.bnd.skipped[xo_name(snake(name))] = "${e} (${c_signature(n)})"
+    }
+  }
+  for r in b.opts.fails {
+    for nm in r.names {
+      if !seen.contains(nm) {
+        b.fail_errors.push((nm, "${b.opts.header} declares no function `${nm}`"))
+      }
     }
   }
   fns = fns.sort_by(fn(f: CFunc) -> Str { f.xo })

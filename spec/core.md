@@ -287,12 +287,14 @@ handles, the native backends reported XO1201). Native support grew
   speak HTTP/2 when ALPN agrees on `h2` (decision 0121; the Go backend's
   server spoke HTTP/1.1 only before, its client already used HTTP/2);
   plain `http` stays HTTP/1.1.
-- `use c "<header>" [link "<lib>"]... [as name] [uses ...]` calls C from
+- `use c "<header>" [link "<lib>"]... [fails ...]... [as name] [uses ...]` calls C from
   native builds (4.5, decisions 0093 and 0116): bindings generated from
   the header (`xo bind --c`), scalars, Str, Bytes, flat structs, and
   opaque handles at the boundary, the effect `ffi` (6.1) unless the line
   narrows it, `XO1104` and `XO1105` for headers and names that do not
-  bind, and `XO1201` on the Go backend.
+  bind, `fails` clauses that make named functions return `T ! CErr`
+  (`XO1109` for a name they cannot apply to), and `XO1201` on the Go
+  backend.
 
 ## Changes in 0.8
 
@@ -2421,6 +2423,33 @@ fn main(os: Os) {
   functions) is skipped and
   listed with the reason at the top of the binding; using a skipped name
   is `XO1105`. A header that cannot be bound is `XO1104`.
+- Errors (decision 0748 part 4): a `fails` clause after the links, on
+  the `use c` line or on lines of their own after it, makes the C
+  functions it names fail:
+
+  ```
+  use c "proc.h" link "proc.c"
+    fails "proc_open" "proc_kill" on negative errno
+    fails "CreateJobObjectW" on zero last_error
+    fails "proc_status" on nonzero result
+    fails "proc_flags" on value 0xFFFFFFFF errno
+  ```
+
+  `fails "F"... on COND SOURCE`: COND tests the C result, `zero`,
+  `negative`, `nonzero` or `value N` (an integer literal, `-` allowed,
+  compared after a cast to the result's C type); SOURCE is where the
+  code comes from: `errno`, `last_error` (GetLastError on Windows, errno
+  elsewhere), or `result` (the C result itself). The adapter reads the
+  code right after the call, before anything else can change it. Each
+  named function returns `T ! CErr` where T is its results as above (a
+  handle result is still `H?`), and the binding module declares
+  `pub struct CErr { pub code: Int  pub message: Str }` with `display()`
+  (so `?` carries it into `! Error`): message is the C function's name,
+  `: `, and the system's text for the code (strerror, or FormatMessageW
+  for `last_error` on Windows) or `result N` for `result`. A name must
+  be a function the header declares, with an integer or pointer result,
+  a signed integer for `on negative`; anything else is `XO1109` at the
+  clause. `xo fmt` puts each clause on a line of its own.
 - Every call performs the effect `ffi` (6.1), which `pub` functions
   declare. A `use c` line may replace it with the effects a human vouches
   for, `uses none` or `uses fs.read, clock`, as an effect ceiling of
@@ -4229,6 +4258,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1106` | error | checker | a value with no Go value passed to Go as `any`: `go.any(x)`'s argument or an element of a list literal for a `...any` parameter (decision 0412) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1108` | error | checker | `use go`, removed in 0.56 (decision 0746 stage 2): port the package to Xo, run it as a separate program or a service, or use a C library with `use c` (4.4) |
+| `XO1109` | error | checker | a `fails` clause of `use c` names a function the header does not declare, or one whose result it cannot test (void, floating point, or unsigned or a pointer for `on negative`) (decision 0748 part 4) |
 | `XO1201` | error | no GC check | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |
 | `XO1302` | error | modules | module version cannot be fetched from git or a module proxy (XO_PROXY): repository, tag, or version missing, or its xo.mod declares another path |

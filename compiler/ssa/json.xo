@@ -2530,17 +2530,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         b.unsupported("the result of `${mname}.${fname}`")
         return b.undef(rt)
       }
-      let p = b.rt(sym, b.int_t(), args)
-      let join = b.new_block()
-      let res = b.s.f.add_param(join, rt)
-      let (null, ok) = b.branch(b.add(Op.Eq, b.bool_t(), Aux.None, [p, b.cint(0)]))
-      b.s.cur = null
-      b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: none), [])])
-      b.s.cur = ok
-      b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: some), [p])])
-      b.seal(join)
-      b.s.cur = join
-      return res
+      return b.c_handle_opt(b.rt(sym, b.int_t(), args), rt, some, none)
     }
     Tuple => {
       // out parameters (decision 0748 part 1): the adapter returns the
@@ -2556,6 +2546,16 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
           fs.push(b.rt("${sym}_r${i}", f.ty, []))
         }
         vs.push(b.add(Op.Struct, es[0], Aux.None, fs))
+      } else if b.tkind(es[0]) == Kind.Enum {
+        // `H?` of a handle before a `fails` clause's results (decision
+        // 0748 part 4) or out parameters
+        let some = b.m.variant_index(es[0], "Some")
+        let none = b.m.variant_index(es[0], "None")
+        if some < 0 || none < 0 {
+          b.unsupported("the result of `${mname}.${fname}`")
+          return b.undef(rt)
+        }
+        vs.push(b.c_handle_opt(b.rt(sym, b.int_t(), args), es[0], some, none))
       } else {
         vs.push(b.rt(sym, es[0], args))
       }
@@ -2577,6 +2577,20 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     _ => {}
   }
   b.rt(sym, rt, args)
+}
+
+/// The `H?` of a C handle p: None for a NULL pointer.
+fn (var b: Builder) c_handle_opt(p: Int, rt: Int, some: Int, none: Int) -> Int {
+  let join = b.new_block()
+  let res = b.s.f.add_param(join, rt)
+  let (null, ok) = b.branch(b.add(Op.Eq, b.bool_t(), Aux.None, [p, b.cint(0)]))
+  b.s.cur = null
+  b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: none), [])])
+  b.s.cur = ok
+  b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: some), [p])])
+  b.seal(join)
+  b.s.cur = join
+  res
 }
 
 /// Whether the checker's type t is a C handle of a `use c` binding (an

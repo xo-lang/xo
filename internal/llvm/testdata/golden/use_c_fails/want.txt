@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+open ok 3
+open err 2 fails_open: No such file or directory
+status ok 0
+status err 42 fails_status: result 42
+flags ok 7
+flags err fails_flags: Permission denied
+div ok 0 3
+div err fails_div: Invalid argument
+alloc ok
+alloc err fails_alloc: Invalid argument
+twice ok 6
+twice err CErr{code: 2, message: "fails_open: No such file or directory"}
+--- stderr

@@ -640,6 +640,23 @@ fn (var p: Printer) use_decl(u: parser.UseDecl) {
     for l in u.links {
       p.w(" link ${go_quote(text_of(l))}")
     }
+    for cf in u.fails {
+      // each clause on a line of its own (decision 0748 part 4)
+      p.nl()
+      p.indent += 1
+      var parts: List[Str] = ["fails"]
+      for n in cf.names {
+        parts.push(go_quote(text_of(n)))
+      }
+      parts.push("on")
+      parts.push(text_of(cf.on))
+      if !cf.raw.is_empty() {
+        parts.push(text_of(cf.raw))
+      }
+      parts.push(text_of(cf.source))
+      p.w(parts.join(" "))
+      p.indent -= 1
+    }
   } else {
     p.w(text_of(u.path))
   }

@@ -19,6 +19,8 @@ pub struct BindMiss {
   pub cache: Str = ""
   /// The C declaration file as the run read it ("" when missing).
   pub read: Str = ""
+  /// The `fails` clauses (decision 0748 part 4).
+  pub fails: List[bind.FailRule] = []
 }
 
 fn (var c: Checker) add_miss(m: BindMiss) {
@@ -64,7 +66,7 @@ pub fn (var c: Checker) check_dirs_bound(os: Os, dirs: List[Str]) -> () ! Str us
         continue
       }
       tried.add(m.key)
-      match bind.bind_c(os, bind.Options{header: m.header, mod_dir: m.mod_dir, links: m.links, effects: m.effects, dir: m.cache, wd: wd, std_dir: c.std_dir}) {
+      match bind.bind_c(os, bind.Options{header: m.header, mod_dir: m.mod_dir, links: m.links, effects: m.effects, dir: m.cache, wd: wd, std_dir: c.std_dir, fails: m.fails}) {
         Ok(b) => {
           if b.decl != m.read {
             again = true
