@@ -7,6 +7,7 @@ use native/llrt/atexit
 use native/llrt/cabi_log
 use native/llrt/loghand
 use native/llrt/logstate
+use native/llrt/stdio as stdiort
 use native/llrt/text
 use native/llrt/testworld
 use native/rt
@@ -479,7 +480,10 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) {
       Some(l) => l
       None => format_json(level, msg, expand_values(fields), from)
     }
-    rt.eprintln(go_html(line))
+    // the newline appended in the line's spare capacity (format_json_fields
+    // reserves 128 bytes past the message): eprintln copied each line into
+    // a new buffer to add it (task #300)
+    stdiort.eprint(go_html(line) + "\n", false)
     return
   }
   let (fs, vs) = expand(fields)

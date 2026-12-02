@@ -1,5 +1,19 @@
 # std/log changes
 
+## 2026-12-02: perf: a JSON record is written without a copy for its newline
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #300 (host 1 linux/arm64 rows: bench/perf/log json 1.13 of Go with standard error to /dev/null)
+- Go reference: log/slog json_handler.go (the handler appends the newline to its buffer and writes once)
+- Measured: linux/arm64 host 1, 9 interleaved rounds, json 1.061 of Go before and 1.019 after (to a file 1.072 and 1.018); xo bench --ab json 3: wall 0.981 of before (0.94 to 1.04, within noise, n=4)
+- Test: log module tests; bench/perf/log json output unchanged (time masked)
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
+rt.eprintln copied each JSON line into a new buffer to add the newline;
+the line is now written with the newline appended in its spare capacity.
+
 ## 2026-11-18: perf: a JSON record writes its fields from the pair list
 
 - Kind: perf
