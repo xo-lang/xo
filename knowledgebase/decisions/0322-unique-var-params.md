@@ -152,3 +152,21 @@ and LLVM, plain and XO_RC_CHECK=1; compiler/ssa's xo tests (13/13, no
 post-inline verification warning); internal/arm64 TestGoldenRun;
 internal/llvm TestGolden with XO_RC_CHECK=1 (every golden: no checked
 reuse found a shared list).
+
+## Addendum (2026-12-02, task #1160): a handed back list entering a loop
+
+A List a call hands back unique, passed into a loop header from a block
+that only jumps, gets a Reuse marked proved on that edge (rc.xo
+mark_handed_entries, run first in hoist_reuse). The loop's parameter is
+then unique by insert_rc's block parameter fixpoint (a Reuse result is),
+so neither hoist_reuse nor reuse puts a check in the loop. Before, uniq
+knew only list.new, list.set and list.push as origins, so sieve's
+`[false].repeat(n)` carried by the outer loop was checked (count load,
+compare, length and base reloaded) at the inner loop's entry on every
+outer iteration. The mark is a Reuse, not uniq answering true, for the
+reason above: the verifier after inlining reads the mark once the call
+is inlined (a first try that made the fixpoint accept the call failed
+prelude.pdq_heap's post-inline verification). Test:
+test/codegen/reploop (sieve and bump_evens without `rl_copy_n`, failed
+at 94a1b1fd5c; bump_shared, whose callee returns its parameter, keeps
+it).

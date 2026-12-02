@@ -3429,6 +3429,7 @@ fn (var r: Rc) handed_unique(f: Func, u: Uniq, l: Leaf, at: Int) -> Bool {
 /// reused (`field k`, `reuse`, `setfield k`, the shape of the update in
 /// the loop).
 fn (var r: Rc) hoist_reuse(var f: Func) {
+  r.mark_handed_entries(f)
   let u = r.unique(f)
   var idom: List[Int] = []
   for h in 1..f.blocks.len() {
@@ -3567,6 +3568,73 @@ fn (var r: Rc) hoist_reuse(var f: Func) {
           f.blocks[pb].instrs = ins
           f.edges[e].args[i] = w
         }
+      }
+    }
+  }
+}
+
+/// Marks a List a call hands back unique (decision 0322, handed_unique)
+/// where it enters a loop: on each edge into a loop header from a block
+/// that only jumps, a List argument that is such a call's result gets a
+/// Reuse marked proved (r.uq_mark), which the backends lower to nothing.
+/// The loop's parameter is then unique by the fixpoint (a Reuse result
+/// is), so neither hoist_reuse nor reuse checks it inside the loop, and
+/// the mark stays for the verifier after inlining, as reuse's marks do
+/// (task #1160: sieve's `[false].repeat(n)`, carried by the outer loop,
+/// was checked and its length and base reloaded at the inner loop's entry
+/// on every outer iteration; uniq knows only list.new, set and push).
+fn (var r: Rc) mark_handed_entries(var f: Func) {
+  if r.uq_mark == 0 {
+    return
+  }
+  var u = Uniq{}
+  for h in 1..f.blocks.len() {
+    for e in f.blocks[h].preds {
+      let from = f.edges[e].from
+      if from < 0 {
+        continue
+      }
+      let ins = f.blocks[from].instrs
+      if ins.is_empty() || f.values[ins[ins.len() - 1]].op != Op.Jump {
+        continue
+      }
+      for (i, a) in f.edges[e].args.indexed() {
+        if !r.is_list(ty_of(f.values[a].tb)) || f.values[a].op != Op.Call {
+          continue
+        }
+        let ci = r.fidx.get(f.name_of(f.values[a])) ?? -1
+        if ci < 0 || ci >= r.uq.len() || r.uq[ci].is_empty() {
+          continue
+        }
+        var twice = false
+        for (j, b) in f.edges[e].args.indexed() {
+          twice = twice || (j != i && b == a)
+        }
+        if twice {
+          continue
+        }
+        if u.idom.is_empty() {
+          u = r.unique(f)
+          if u.idom.is_empty() {
+            return
+          }
+        }
+        // a loop header: some edge into h comes from a block h dominates
+        var header = false
+        for e2 in f.blocks[h].preds {
+          let b2 = f.edges[e2].from
+          header = header || (b2 >= 0 && u.idom[b2] >= 0 && dominates(u.idom, h, b2))
+        }
+        if !header || dominates(u.idom, h, from) || !r.handed_unique(f, u, r.leaf(a, ""), from) {
+          continue
+        }
+        var bi = f.blocks[from].instrs
+        let t = bi.pop() ?? -1
+        let w = new_value(f, from, Op.Reuse, ty_of(f.values[a].tb), Aux.I(n: r.uq_mark), [a])
+        bi.push(w)
+        bi.push(t)
+        f.blocks[from].instrs = bi
+        f.edges[e].args[i] = w
       }
     }
   }

@@ -1,0 +1,82 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a list a call
+// hands back unique (decision 0322), `[x].repeat(n)` or a function
+// returning a list it made, carried into a loop is unique there: the
+// edge into the loop gets a proved reuse (compiler/ssa rc.xo
+// mark_handed_entries), so an update in an inner loop has no
+// copy-on-write check at the inner loop's entry, which ran (a count
+// load, a compare and the list's length and base reloaded) on every
+// outer iteration (task #1160, bench/perf/kernels sieve).
+
+/// The sieve kernel's shape.
+fn sieve(n: Int) -> Int {
+  // arm64: -"bl _?xo_x_obj_rl_copy_n\n"
+  var comp = [false].repeat(n)
+  var count = 0
+  var i = 2
+  while i < n {
+    if !comp[i] {
+      count += 1
+      var j = i * i
+      while j < n {
+        comp[j] = true
+        j += i
+      }
+    }
+    i += 1
+  }
+  count
+}
+
+fn fresh(n: Int) -> List[Int] {
+  var out: List[Int] = []
+  for k in 0..n {
+    out.push(k)
+  }
+  out
+}
+
+/// A list a function made, updated only on some iterations.
+fn bump_evens(n: Int) -> Int {
+  // arm64: -"bl _?xo_x_obj_rl_copy_n\n"
+  var xs = fresh(n)
+  var i = 0
+  while i < n {
+    if i % 2 == 0 {
+      var j = i
+      while j < n {
+        xs[j] = xs[j] + 1
+        j += 4
+      }
+    }
+    i += 1
+  }
+  xs[n - 1]
+}
+
+fn same(xs: List[Int]) -> List[Int] {
+  xs
+}
+
+/// A list a call hands back shared (its parameter): the check stays,
+/// and the caller's list keeps its values.
+fn bump_shared(keep: List[Int]) -> Int {
+  // arm64: "bl _?xo_x_obj_rl_copy_n\n"
+  var xs = same(keep)
+  var i = 0
+  while i < xs.len() {
+    if i % 2 == 0 {
+      var j = i
+      while j < xs.len() {
+        xs[j] = xs[j] + 1
+        j += 4
+      }
+    }
+    i += 1
+  }
+  xs[0] + keep[0]
+}
+
+fn main(os: Os) {
+  let keep = fresh(9)
+  os.stdio.println("${sieve(100)} ${bump_evens(9)} ${bump_shared(keep)} ${keep}")
+}
