@@ -1,0 +1,17 @@
+// rc_tasks: insert_rc's task count is not held to emit_jobs' 16 and
+// memory / 3 GB caps (task #1103: a cold self build of xo on the Mac's 30
+// cores spent 3206 ms in insert_rc.apply with 16 tasks, 2599 ms with 28).
+
+test "a large module on 30 cores counts references with more than 16 tasks" {
+  // the self build: about 25000 functions, 96 GB
+  expect(rc_tasks(30, 25000, 96)) == 26
+}
+
+test "a small module keeps module_jobs' cap" {
+  expect(rc_tasks(30, 100, 96)) == 2
+}
+
+test "at most one task per GB of memory, and at least one" {
+  expect(rc_tasks(30, 25000, 8)) == 8
+  expect(rc_tasks(1, 25000, 0)) == 1
+}

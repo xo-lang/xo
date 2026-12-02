@@ -3353,6 +3353,27 @@ const MODULE_JOB_FUNCS = 1024
 /// "a small module's tasks").
 fn module_jobs(os: Os, funcs: Int) -> Int { small_jobs(os, 2 + funcs / MODULE_JOB_FUNCS) }
 
+/// insert_rc's tasks for a module of funcs functions: module_jobs
+/// without emit_jobs' 16 and memory / 3 GB caps, which are for the code
+/// generator's tasks of about 1.2 GB each. An insert_rc task holds only
+/// the functions it counts: a cold self build of xo on the Mac (30
+/// cores) with 28 tasks spent 2599 ms in insert_rc.apply instead of
+/// 3206 ms with 16, its heap after the step 2760 MB instead of 2616 MB
+/// and its peak 3648 MB instead of 3621 MB (task #1103). At most one
+/// task per GB of memory.
+fn rc_jobs(os: Os, funcs: Int) -> Int {
+  if (Int.parse(os.env.get("XO_EMIT_JOBS") ?? "") ?? 0) > 0 {
+    return emit_jobs(os)
+  }
+  rc_tasks(ncores(os), funcs, mem_gb(os))
+}
+
+/// rc_jobs for cores physical cores, funcs functions and mem GB of
+/// memory.
+fn rc_tasks(cores: Int, funcs: Int, mem: Int) -> Int {
+  cores.min(2 + funcs / MODULE_JOB_FUNCS).min(mem).max(1)
+}
+
 /// emit_jobs, at most cap unless $XO_EMIT_JOBS sets the count.
 fn small_jobs(os: Os, cap: Int) -> Int {
   if (Int.parse(os.env.get("XO_EMIT_JOBS") ?? "") ?? 0) > 0 {
@@ -3591,7 +3612,7 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     // closures made and called once (task #211)
     b.devirt_once()
     t = lap(os, o.phases, "devirt_once", t)
-    let rk = rc_cached(os, b, release, module_jobs(os, b.m.funcs.len()), o.phases, lazy)
+    let rk = rc_cached(os, b, release, rc_jobs(os, b.m.funcs.len()), o.phases, lazy)
     t = lap(os, o.phases, "insert_rc", t)
     Lowered{b: b, tu: tu, t: t, rc_keys: rk}
   }
