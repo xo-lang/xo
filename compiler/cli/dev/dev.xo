@@ -46,7 +46,7 @@ pub struct Host {
 }
 
 pub fn usage() -> Str {
-  "usage: xo dev goldens|errorcheck|codegen|bisect-pass|dwarf|unwind|symbolize|debug|compare|new-code|new-golden|stdfacts|size|repeat|dump|edges|record [flags] ..."
+  "usage: xo dev goldens|errorcheck|codegen|bisect-pass|dwarf|unwind|symbolize|debug|compare|new-code|new-golden|stdfacts|size|repeat|dump|edges|record|deprecations [flags] ..."
 }
 
 /// run runs `xo dev <args>` for the commands of this module and returns

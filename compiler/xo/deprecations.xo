@@ -1,0 +1,199 @@
+// `xo dev deprecations [--check REV]` (decision 0775 section 4, task
+// #1106): std's `// xo:deprecated` markers, and decision 0567 rule 3
+// checked: a `pub` std declaration is removed only after a release that
+// had it marked.
+
+use github.com/xo-lang/xo/compiler/parser
+
+/// One std module's marked declarations, or its module marker (name "").
+struct DepEntry {
+  module: Str
+  name: Str
+  since: Str
+}
+
+/// The std modules (std/M.xo) at rev ("" for the work tree), sorted.
+fn dep_std_modules(os: Os, top: Str, rev: Str) -> List[Str] {
+  var names: List[Str] = []
+  if rev.is_empty() {
+    for e in os.fs.read_dir("${top}/std").ok() ?? [] {
+      names.push(e.name)
+    }
+  } else {
+    names = (git_out(os, top, ["ls-tree", "--name-only", rev, "std/"]) ?? "").split("\n").map(fn(l) { l.trim_prefix("std/") })
+  }
+  var out: List[Str] = []
+  for n in names {
+    if n.ends_with(".xo") && !n.ends_with("_test.xo") && n != "prelude.xo" {
+      out.push("std/${n.trim_suffix(".xo")}")
+    }
+  }
+  out.sort()
+}
+
+/// The SINCE of module rel's `// xo:deprecated module` marker at rev,
+/// "" when it has none.
+fn dep_module_since(os: Os, top: Str, rev: Str, rel: Str) -> Str {
+  for f in api_files(os, top, rev, rel, true) {
+    if f.starts_with("std/native/") {
+      continue
+    }
+    let src = if rev.is_empty() { os.fs.read("${top}/${f}").ok() ?? b"" } else { (git_out(os, top, ["show", "${rev}:${f}"]) ?? "").bytes() }
+    for dl in parser.dep_lines(src) {
+      if dl.text.starts_with("xo:deprecated module ") {
+        return api_since_word(dl.text.trim_prefix("xo:deprecated module "))
+      }
+    }
+  }
+  ""
+}
+
+/// MAJOR.MINOR of a version (0.57, 0.57.1, v0.56.0), None when it is none.
+fn dep_minor(v: Str) -> (Int, Int)? {
+  let ps = v.trim().trim_prefix("v").split(".")
+  if ps.len() < 2 {
+    return None
+  }
+  let a = Int.parse(ps[0]) ?? return None
+  let b = Int.parse(ps[1]) ?? return None
+  Some((a, b))
+}
+
+/// `xo dev deprecations`: its exit status (0 fine, 1 a removal that was
+/// not deprecated first, 2 a usage error, 3 git or std unreadable).
+fn deprecations_cmd(os: Os, args: List[Str]) -> Int {
+  var rev = ""
+  var i = 0
+  while i < args.len() {
+    let a = args[i]
+    if a == "--check" && i + 1 < args.len() {
+      rev = args[i + 1]
+      i += 2
+    } else if a.starts_with("--check=") {
+      rev = a.trim_prefix("--check=")
+      i += 1
+    } else {
+      os.stdio.eprintln("usage: xo dev deprecations [--check REV]\n\nWithout --check: each `// xo:deprecated` marker of the std in the current git work tree, `due` when its SINCE is two or more minors before the one in development (the minor after std/VERSION). With --check REV (the last release tag): each `pub` std declaration of REV that the work tree removes and REV did not mark, which decision 0567 rule 3 forbids; exit 1 when there is one.")
+      return 2
+    }
+  }
+  // xo:allow XO0903 the working directory from $PWD when getcwd fails
+  let wd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? "."
+  let top = match git_out(os, wd, ["rev-parse", "--show-toplevel"]) {
+    Some(t) => t.trim()
+    None => {
+      os.stdio.eprintln("xo dev deprecations: ${wd} is not in a git work tree")
+      return 3
+    }
+  }
+  if !rev.is_empty() && git_out(os, top, ["rev-parse", "--verify", "--quiet", "${rev}^{commit}"]) is None {
+    os.stdio.eprintln("xo dev deprecations: no revision ${rev}")
+    return 3
+  }
+  if rev.is_empty() { dep_list(os, top) } else { dep_check(os, top, rev) }
+}
+
+/// Every std marker of the work tree, one line each: MODULE NAME SINCE,
+/// then ` due` when the next minor may remove it.
+fn dep_list(os: Os, top: Str) -> Int {
+  let ver = (os.fs.read_text("${top}/std/VERSION").ok() ?? "").trim()
+  let (ta, tb) = match dep_minor(ver) {
+    Some(v) => v
+    None => {
+      os.stdio.eprintln("xo dev deprecations: no version in ${top}/std/VERSION")
+      return 3
+    }
+  }
+  var es: List[DepEntry] = []
+  for rel in dep_std_modules(os, top, "") {
+    let ms = dep_module_since(os, top, "", rel)
+    if !ms.is_empty() {
+      es.push(DepEntry{module: rel, name: "", since: ms})
+    }
+    let ds = match api_side(os, top, "", rel, true) {
+      Ok(d) => d
+      Err(e) => {
+        os.stdio.eprintln("xo dev deprecations: ${e}")
+        return 3
+      }
+    }
+    for d in ds {
+      if !d.dep.is_empty() && !d.impl {
+        es.push(DepEntry{module: rel, name: d.name, since: d.dep})
+      }
+    }
+  }
+  for e in es {
+    // due: SINCE at least two minors before the one in development
+    // (decision 0775 section 4), the minor after std/VERSION
+    let due = match dep_minor(e.since) {
+      Some((sa, sb)) => sa == ta && tb + 1 - sb >= 2
+      None => false
+    }
+    let what = if e.name.is_empty() { "(module)" } else { e.name }
+    os.stdio.println("${e.module} ${what} ${e.since}${if due { " due" } else { "" }}")
+  }
+  0
+}
+
+/// Each `pub` std declaration of rev that the work tree removes (or makes
+/// not pub) while rev had it unmarked; 1 when there is one.
+fn dep_check(os: Os, top: Str, rev: Str) -> Int {
+  var bad = 0
+  // only a module with a file that differs from rev can have lost a
+  // declaration (one git diff instead of a git show per file of std)
+  var changed: Set[Str] = #{}
+  for l in (git_out(os, top, ["diff", "--name-only", rev, "--", "std"]) ?? "").split("\n") {
+    if !l.trim().is_empty() {
+      changed.add(l.trim())
+    }
+  }
+  let merged = changed.contains("std/merged.txt")
+  for rel in dep_std_modules(os, top, rev) {
+    if !merged && !api_files(os, top, rev, rel, true).any(fn(f) { changed.contains(f) }) {
+      continue
+    }
+    let old = match api_side(os, top, rev, rel, true) {
+      Ok(d) => d
+      Err(e) => {
+        os.stdio.eprintln("xo dev deprecations: at ${rev}: ${e}")
+        return 3
+      }
+    }
+    let new = match api_side(os, top, "", rel, true) {
+      Ok(d) => d
+      Err(e) => {
+        os.stdio.eprintln("xo dev deprecations: ${e}")
+        return 3
+      }
+    }
+    if !dep_module_since(os, top, rev, rel).is_empty() {
+      // the whole module was marked: any of it may go
+      continue
+    }
+    var marked: Set[Str] = #{}
+    for d in old {
+      if !d.dep.is_empty() {
+        marked.add(d.name)
+      }
+    }
+    for c in api_compare(old, new) {
+      if !c.surface || !(c.what is "removed" | "no longer pub") {
+        continue
+      }
+      if marked.contains(c.name) {
+        continue
+      }
+      // a method goes with its marked receiver type
+      if c.name.contains(".") {
+        let recv = (c.name.cut(".") ?? (c.name, "")).0
+        if marked.contains((recv.cut("[") ?? (recv, "")).0) {
+          continue
+        }
+      }
+      os.stdio.println("${c.file}: ${c.kind} ${c.name} ${c.what} with no `// xo:deprecated` marker at ${rev}: mark it one minor before removing it (decision 0567 rule 3, decision 0775)")
+      bad += 1
+    }
+  }
+  if bad > 0 { 1 } else { 0 }
+}

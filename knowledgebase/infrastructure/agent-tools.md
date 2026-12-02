@@ -162,6 +162,11 @@ lane's `-max`) says why in its report.
   2026-10-26), measured on the linux/arm64 host; the output is byte for
   byte the uncached one (ten programs checked all four ways). Last
   verified: 2026-10-30.
+- `xo dev deprecations [--check REV]` (decision 0775): std's
+  `// xo:deprecated` markers, `due` ones may be removed this minor;
+  `--check v0.N.0` fails on a pub std declaration removed without a
+  marker at that release (TestStdChecks runs it). Last verified:
+  2026-12-01.
 - `xo edit [--dry-run] rename OLD NEW` renames functions, methods,
   constants, types, fields and enum variants (`Type.member`), and
   interface methods (`Iface.m`, with every implementing type's method),

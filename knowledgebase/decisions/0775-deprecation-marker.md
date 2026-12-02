@@ -227,5 +227,19 @@ CHANGELOG still records each deprecation and its removal (0567 rule
   (XO0925) from the checker's name records, and makes the `use =` and
   `use inline` fixes and the tombstone notes.
 - compiler/xo/diag.xo caps a build's XO0925 lines (cap_deprecated).
-- Stage 2: the TestStdChecks deprecate-before-remove step and `xo dev
-  deprecations` (section 4).
+- `xo dev deprecations` (compiler/xo/deprecations.xo) lists std's
+  markers, `due` on one whose SINCE is two or more minors before the
+  minor in development (the minor after std/VERSION); `--check REV`
+  compares each std module that differs from REV (apidiff's `api_side`,
+  which now records each declaration's marker SINCE) and exits 1 on a
+  `pub` declaration removed or made not `pub` with no marker at REV (a
+  method of a marked type and any part of a module with a module marker
+  may go).
+- TestStdChecks runs `--check` against the last release, the tag `v`
+  plus std/VERSION (pushq runs it on each std push; about 10 s against
+  v0.56.0), and skips with a log line in a checkout without that tag (an
+  offload host's bundle may hold only an old tag such as v0.37.0, whose
+  removals since were never marked).
+- XO0924 moved onto the marker (std/png, std/jpeg) and is retired
+  unreleased; while main holds the last release's std/VERSION, a std
+  marker may name the minor after it.

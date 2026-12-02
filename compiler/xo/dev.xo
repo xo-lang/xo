@@ -28,6 +28,9 @@ fn dev_cmd(os: Os, args: List[Str]) -> Int {
     "build-each" => build_each_cmd(os, args[1..])
     "stdobj" => stdobj_cmd(os, args[1..])
     "stdcache" => stdcache_cmd(os, args[1..])
+    // std's deprecation markers and the deprecate-before-remove check
+    // (deprecations.xo, decision 0775 section 4)
+    "deprecations" => deprecations_cmd(os, args[1..])
     // parser.iface_text_lex against iface_text on every file under the
     // directories, and the files, named and mutations of it
     // (TestIfaceLexMatchesParse, which shards std and compiler by file)

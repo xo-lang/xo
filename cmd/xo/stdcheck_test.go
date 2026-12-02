@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -105,6 +106,7 @@ func TestStdChecks(t *testing.T) {
 		t.Errorf("%s:%d: %s %s", d.Span.File, d.Span.Line, d.Code, d.Message)
 	}
 	stdDecodedInt(t, root)
+	stdDeprecateBeforeRemove(t, root)
 	if t.Failed() {
 		return
 	}
@@ -156,6 +158,38 @@ func TestStdChecks(t *testing.T) {
 	t.Logf("%d runtime files with bodies, %d reported", len(want), len(want)-len(missed))
 	if len(missed) > 0 {
 		t.Errorf("the probe program does not reach %d runtime file(s), so their bodies are never checked in full: %v", len(missed), missed)
+	}
+}
+
+// stdDeprecateBeforeRemove is decision 0567 rule 3 checked (decision
+// 0775 section 4, task #1106): `xo dev deprecations --check TAG` against
+// the last release (the tag v + std/VERSION) fails when a `pub` std
+// declaration of that release is gone from the work tree without a
+// `// xo:deprecated` marker there. A checkout without that tag (a
+// shallow clone, an offload host's bundle) logs and skips: the newest
+// tag it does have may be releases old (v0.37.0 on host 2, 2026-12-01).
+func stdDeprecateBeforeRemove(t *testing.T, root string) {
+	t.Helper()
+	ver, err := os.ReadFile(filepath.Join(root, "std", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := "v" + strings.TrimSpace(string(ver))
+	c := exec.Command("git", "rev-parse", "--verify", "--quiet", tag+"^{commit}")
+	c.Dir = root
+	if err := c.Run(); err != nil {
+		t.Logf("no tag %s (the release std/VERSION names) in this checkout (%v): the deprecate-before-remove check is skipped", tag, err)
+		return
+	}
+	cli, err := xoCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(cli[0], append(append([]string{}, cli[1:]...), "dev", "deprecations", "--check", tag)...)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Errorf("xo dev deprecations --check %s: %v: a pub std declaration of %s is removed without a deprecation marker first (decision 0567 rule 3):\n%s", tag, err, tag, out)
 	}
 }
 

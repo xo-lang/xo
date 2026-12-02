@@ -26,6 +26,9 @@ struct ApiDecl {
   impl: Bool = false
   head: Str = ""
   variants: List[Str] = []
+  /// The SINCE of its `// xo:deprecated` marker, "" when unmarked
+  /// (decision 0775; `xo dev deprecations`).
+  dep: Str = ""
 }
 
 /// One changed declaration: surface (a `pub` one whose surface changed)
@@ -146,8 +149,19 @@ fn api_decls(file: Str, src: Bytes) -> List[ApiDecl] ! Str {
     return Err("${file}: a syntax error (xo parse shows it)")
   }
   let toks = lexer.lex(src).tokens
+  let marks = api_dep_marks(src)
   var out: List[ApiDecl] = []
   for d in r.file.decls {
+    let n = out.len()
+    let line = match d {
+      FnDecl(d: x) => x.name.span.start.line
+      StructDecl(d: x) => x.name.span.start.line
+      EnumDecl(d: x) => x.name.span.start.line
+      InterfaceDecl(d: x) => x.name.span.start.line
+      TypeDecl(d: x) => x.name.span.start.line
+      ConstDecl(d: x) => x.name.span.start.line
+      _ => 0
+    }
     match d {
       FnDecl(d: x) => out.push(api_fn(file, toks, x))
       StructDecl(d: x) => out.push(api_struct(file, toks, x))
@@ -158,8 +172,32 @@ fn api_decls(file: Str, src: Bytes) -> List[ApiDecl] ! Str {
       TestDecl(_) => {}
       BadDecl(_) => {}
     }
+    if out.len() > n && !marks.is_empty() {
+      var e = out[n]
+      e.dep = marks.get(line) ?? ""
+      out[n] = e
+    }
   }
   Ok(out)
+}
+
+/// The SINCE of each `// xo:deprecated` declaration marker of src by the
+/// line it marks (module markers are api_module_dep's).
+fn api_dep_marks(src: Bytes) -> Map[Int, Str] {
+  var m: Map[Int, Str] = {}
+  for dl in parser.dep_lines(src) {
+    let head = (dl.text.cut("\n") ?? (dl.text, "")).0
+    if dl.target > 0 && head.starts_with("xo:deprecated ") && !head.starts_with("xo:deprecated module ") {
+      m[dl.target] = api_since_word(head.trim_prefix("xo:deprecated "))
+    }
+  }
+  m
+}
+
+/// The first word of a marker's text after its keyword, without a `:`.
+fn api_since_word(rest: Str) -> Str {
+  let w = (rest.trim().cut(" ") ?? (rest.trim(), "")).0
+  (w.cut(":") ?? (w, "")).0
 }
 
 /// Each declaration by KIND NAME; a second one of the same key (one per
