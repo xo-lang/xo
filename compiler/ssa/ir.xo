@@ -742,6 +742,10 @@ pub struct Module {
   /// (index below fe_nf), each noted as an event 3 at its first read,
   /// where a build that had not made it would make it (fidx)
   pub fe_hreads: Map[Int, Bool] = {}
+  /// the file the body's state had at each such first read (S.file):
+  /// where a build that had not made the helper makes it (fe_entry
+  /// records a read helper with no lines in this file, task #299)
+  pub fe_hfile: Map[Int, Int] = {}
   pub fe_nf: Int = 0
   pub fe_ev: List[(Int, Int)] = []
   /// Named struct and enum types in creation order.

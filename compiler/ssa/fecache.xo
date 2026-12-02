@@ -326,6 +326,7 @@ fn (var b: Builder) fe_begin(fi: Int) -> FeRec {
   b.m.fe_freads = {}
   b.m.fe_fabsent = {}
   b.m.fe_hreads = {}
+  b.m.fe_hfile = {}
   b.m.fe_nf = b.m.funcs.len()
   b.fe_flagbits = 0
   b.m.fe_ev = []
@@ -608,7 +609,16 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
   // file's, which a closure without layout (iface_closures) does not
   // cover; in the body's file the entry is pinned, elsewhere not kept
   for (k, x) in b.m.fe_ev {
-    if k == 3 && !b.m.funcs[x].file.is_empty() {
+    // one with no lines (a Map helper, made from types alone) is kept: its
+    // file is only which state made it first. One this body made keeps
+    // its file (the state that made it, a generic instance's file when
+    // one of those made it); one it read takes the file of the state that
+    // read it (fidx, fe_hfile), where a build without the cache makes it
+    // when nothing made it before (below). The made.file skip kept 1,762 of
+    // compiler/xo's 9,513 bodies out of the cache on every build, each
+    // reading xo.map.scan and the like that a body of another file made
+    // first (task #299, 2026-12-02; TestFrontCacheLinelessHelperFile)
+    if k == 3 && !b.m.funcs[x].file.is_empty() && !fe_lineless(b.m.funcs[x]) {
       if b.m.funcs[x].file != body.file {
         b.fe_skip("made.file")
         return None
@@ -697,6 +707,9 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
   var fread: Map[Int, Bool] = {}
   var helper: Map[Int, Bool] = {}
   var after: Map[Int, List[Int]] = {}
+  // the file a build that had not made a read helper gives it: the
+  // reading state's (fidx), and a helper its body calls the same
+  var hfile: Map[Int, Str] = {}
   for (i, _) in b.m.fe_freads {
     if i < r.nf && !fe_named_fn(b.m.funcs[i].name) {
       fread[i] = true
@@ -707,6 +720,9 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
       continue
     }
     helper[x] = true
+    let rf = b.m.fe_hfile.get(x) ?? -1
+    let rfile = if rf >= 0 { b.file_name(rf) } else { "" }
+    hfile[x] = rfile
     var extra: List[Int] = []
     var st: List[Int] = [x]
     while let Some(i) = st.pop() {
@@ -726,6 +742,7 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
           }
           if fe_named_fn(n) {
             helper[w] = true
+            hfile[w] = rfile
             extra.push(w)
             st.push(w)
           } else {
@@ -949,7 +966,13 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
   }
   // the functions made whole (helpers such as xo.hash[T])
   for i in made_f {
-    let hb = encode_func(b.m, b.m.funcs[i])
+    var hf = b.m.funcs[i]
+    if let Some(rfile) = hfile.get(i) {
+      if !hf.file.is_empty() && fe_lineless(hf) {
+        hf.file = rfile
+      }
+    }
+    let hb = encode_func(b.m, hf)
     if hb == None {
       return None
     }
@@ -2185,6 +2208,18 @@ fn fe_map_helper(n: Str) -> Bool {
 /// 2026-11-20; internal/arm64 TestFrontCacheClosureReadDropList).
 fn fe_named_fn(n: Str) -> Bool {
   fe_map_helper(n) || n.starts_with("xo.droplist[")
+}
+
+/// Whether f carries no source position: no value line, position,
+/// debug variable, binding or inline site (a helper made from types
+/// alone, such as xo.map.scan[T]), so its file is only who made it.
+fn fe_lineless(f: Func) -> Bool {
+  for v in f.values {
+    if line_of(v.lp) > 0 {
+      return false
+    }
+  }
+  f.poss.is_empty() && f.dvars.is_empty() && f.dbinds.is_empty() && f.inl_sites.is_empty()
 }
 
 fn fe_const_fn(n: Str) -> Bool {
