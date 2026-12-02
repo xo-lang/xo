@@ -430,6 +430,10 @@ fn rc_cached(os: Os, var b: ssa.Builder, release: Bool, jobs: Int, phases: Bool,
   // write for the same std and flags)
   let sfd = os.env.get("XO_STD_FACTS_DUMP") ?? ""
   if !sfd.is_empty() {
+    // a reference counting cache hit is a shell with no body facts until
+    // decoded: decode them first, or a warm facts build writes empty body
+    // facts for every hit (a kept std build cache, task #299)
+    ssa.force_lazy_unfacted(b.m, jobs)
     let fs = ssa.std_facts_of_std(b.m, b, plan)
     match os.fs.write(sfd, ssa.encode_std_facts(fs)) {
       Ok(_) => {}

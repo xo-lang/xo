@@ -119,6 +119,10 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   var tmode = false
   var llvmb = false
   var facts = ""
+  // the backend caches the two builds keep between misses (task #299):
+  // DIR/obj and DIR/facts; empty, each build's own (the objects build
+  // the caller's XO_BACKEND_CACHE_DIR, the facts build a fresh one)
+  var cache = ""
   // a target other than the host's (`--target=os/arch`, passed on)
   var target = ""
   var out = ""
@@ -129,6 +133,8 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
       tmode = true
     } else if a.starts_with("--facts=") {
       facts = a.trim_prefix("--facts=")
+    } else if a.starts_with("--cache=") {
+      cache = a.trim_prefix("--cache=")
     } else if a.starts_with("--target=") {
       target = a
     } else if a == "--backend=llvm" {
@@ -142,7 +148,7 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
     }
   }
   if out.is_empty() || !(conc is "0" | "1") {
-    os.stdio.eprintln("usage: xo dev stdobj [--conc=0|1] [--test] [--facts=FILE] [--target=OS/ARCH] [--backend=llvm] OUT")
+    os.stdio.eprintln("usage: xo dev stdobj [--conc=0|1] [--test] [--facts=FILE] [--cache=DIR] [--target=OS/ARCH] [--backend=llvm] OUT")
     return 2
   }
   let wd = os.env.get("PWD") ?? "."
@@ -154,7 +160,30 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   if !facts.is_empty() && !check.is_rooted(facts) {
     facts = "${wd}/${facts}"
   }
-  let prog = "${out}/.stdobj-prog"
+  if !cache.is_empty() && !check.is_rooted(cache) {
+    cache = "${wd}/${cache}"
+  }
+  // the program's directory is in the builds' cache keys: with --cache,
+  // one directory per cache (under a lock; a build of the same variant
+  // that finds it held uses its own, as without --cache, task #299)
+  // the output's and the facts' directories (the program's under OUT
+  // made them before --cache moved it)
+  os.fs.create_dir_all(out).ignore_err("the build's write reports it")
+  if let Some(i) = facts.rfind("/") {
+    os.fs.create_dir_all(facts[0..i]).ignore_err("the facts write reports it")
+  }
+  var prog = "${out}/.stdobj-prog"
+  var held: FileLock? = None
+  if !cache.is_empty() {
+    os.fs.create_dir_all(cache).ignore_err("the lock's open reports it")
+    match os.fs.try_lock("${cache}/prog.lock") {
+      Ok(Some(l)) => {
+        held = Some(l)
+        prog = "${cache}/prog"
+      }
+      _ => {}
+    }
+  }
   write_or_fail(os, prog, "${prog}/xo.mod", "module stdobj\nedition preview\n".bytes())
   write_or_fail(os, prog, "${prog}/main.xo", "fn main(os: Os) {\n}\n${if tmode { "\ntest \"std test variant\" {\n  expect(1) == 1\n}\n" } else { "" }}".bytes())
   let xo = check.executable(os.env, os.fs)
@@ -169,8 +198,15 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   // (decision 0569): std's object and facts are the arm64 backend's
   let tg: List[Str] = if llvmb { (if target.is_empty() { [] } else { [target] }) + ["--backend=llvm"] } else if target.is_empty() { [] } else if target == "--target=windows/arm64" { [target, "--backend=arm64"] } else { [target] }
   let cmd = if tmode { "test" } else { "build" }
-  let obj_args = base + ["XO_STD_OBJ=${out}", "XO_PASSES=-hollow", xo, cmd] + tg + ["-o", "${prog}/x", prog]
-  let facts_args = base + ["XO_STD_ROOTS=1", "XO_STD_FACTS_DUMP=${facts}", "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${prog}/cache", "XO_BUILD_DIR=${prog}/build", xo, cmd] + tg + ["-o", "${prog}/xf", prog]
+  let obj_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${cache}/obj"] }
+  let obj_args = base + obj_cache + ["XO_STD_OBJ=${out}", "XO_PASSES=-hollow", xo, cmd] + tg + ["-o", "${prog}/x", prog]
+  // a kept cache's facts build runs its front end afresh: a front end
+  // cache replay marked 46 more std functions as needing concurrency than
+  // a cold build (the conc fact, more conservative but not the same
+  // bytes), and a variant's facts are the same whether its cache was kept
+  // or not (task #299)
+  let fe_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_FE_CACHE=off"] }
+  let facts_args = base + fe_cache + ["XO_STD_ROOTS=1", "XO_STD_FACTS_DUMP=${facts}", "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${if cache.is_empty() { "${prog}/cache" } else { "${cache}/facts" }}", "XO_BUILD_DIR=${prog}/build", xo, cmd] + tg + ["-o", "${prog}/xf", prog]
   // the object and the facts at once: two builds of std whole, each
   // most of the time (about 8 s each on the Mac, 2026-10-28)
   let results = scope s {
@@ -185,7 +221,12 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
       code = c
     }
   }
-  os.fs.remove_all(prog).ignore_err("only disk: a leftover empty program")
+  if let Some(l) = held {
+    // kept for the next miss (its build directory and outputs stay put)
+    l.unlock()
+  } else {
+    os.fs.remove_all(prog).ignore_err("only disk: a leftover empty program")
+  }
   code
 }
 

@@ -291,6 +291,17 @@ const LLVM_STD_BUSY = "another build is making them"
 /// into the cache when missing; None when the cache is off or the build
 /// failed (the caller builds the whole program). phases: one line on
 /// standard error saying which.
+/// The backend caches a variant's std builds keep between misses (task
+/// #299): a std edit misses the variant, and its two whole-std builds
+/// (xo dev stdobj) reuse each function the edit left alone instead of
+/// compiling all of std again (9.0 s to about 5.6 s on the Mac,
+/// 2026-12-02). One directory per variant, under the backend cache, so
+/// the prune takes its files as any entry; concurrent misses share it as
+/// builds share the backend cache.
+fn std_build_cache(dir: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> Str {
+  "${dir}/stdbuild/${tgoos}-${tgoarch}-c${if conc { "1" } else { "0" }}${if tmode { "t" } else { "" }}"
+}
+
 fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, phases: Bool) -> (Str, Str)? {
   // a release's own (lib/xo/stdstore beside its std, which never
   // changes): this xo's, by its identity
@@ -356,7 +367,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
   let t0 = os.clock.now()
   let xo = check.executable(os.env, os.fs)
   let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
-  let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + ["--facts=${tmp}/std.stdf", "${tmp}/obj"]).output() {
+  let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + ["--facts=${tmp}/std.stdf", "--cache=${std_build_cache(dir, tgoos, tgoarch, conc, tmode)}", "${tmp}/obj"]).output() {
     Ok(r) => (r.code == 0, if r.code == 0 { "" } else { "xo dev stdobj exit ${r.code}: ${stdobj_said(r.stderr.to_str() ?? "")}" })
     Err(e) => (false, "starting ${xo}: ${e}")
   }
