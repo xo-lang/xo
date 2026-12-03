@@ -1,0 +1,105 @@
+// Client.with_idle_pings answers an idle PING only with its own ack: a
+// late ack of a PING a request sent (send_ping_timeout of read silence
+// while a response is out) does not pass for it. Both PINGs carried
+// "keepaliv" before task #1198, so a server that never acked the idle
+// PING but sent the request PING's ack after it kept the connection
+// pooled, and the pinger took it again: two idle PINGs before the close,
+// where Go's healthCheck (which matches its own random data) closes it
+// after one. A server by hand holds its response until the request's
+// PING, acks no PING but answers the first idle PING with the request
+// PING's ack, and counts the client's PINGs until the client closes.
+use std/http
+
+// the client's PINGs (not acks) in b, after its preface
+fn pings(b: Bytes) -> List[Bytes] {
+  var out: List[Bytes] = []
+  var i = 24
+  while i + 9 <= b.len() {
+    let len = (Int(b[i]) << 16) | (Int(b[i + 1]) << 8) | Int(b[i + 2])
+    if i + 9 + len > b.len() {
+      break
+    }
+    if Int(b[i + 3]) == 6 && (Int(b[i + 4]) & 1) == 0 && len == 8 {
+      out.push(b[i + 9..i + 17])
+    }
+    i = i + 9 + len
+  }
+  out
+}
+
+// whether b (the client's bytes after its preface) holds a HEADERS frame
+fn has_headers(b: Bytes) -> Bool {
+  var i = 24
+  while i + 9 <= b.len() {
+    let len = (Int(b[i]) << 16) | (Int(b[i + 1]) << 8) | Int(b[i + 2])
+    if Int(b[i + 3]) == 1 {
+      return true
+    }
+    i = i + 9 + len
+  }
+  false
+}
+
+fn frame(typ: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
+  let n = payload.len()
+  Bytes.from_list([UInt8(n >> 16), UInt8((n >> 8) & 255), UInt8(n & 255), UInt8(typ), UInt8(flags), UInt8(sid >> 24), UInt8((sid >> 16) & 255), UInt8((sid >> 8) & 255), UInt8(sid & 255)]) + payload
+}
+
+fn main(os: Os) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  // the client's PINGs on the connection, and whether it closed it
+  let n = Atomic[Int].new(0)
+  let closed = Atomic[Bool].new(false)
+  scope m {
+    var hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{send_ping_timeout: 50ms, ping_timeout: 300ms})
+    hc = hc.with_idle_pings(m.group(), os.clock)
+    scope s {
+      s.spawn_background(fn() uses (net, sync) {
+        if let Ok(c) = l.accept() {
+          var got = b""
+          var stale = b""
+          var acked = false
+          var answered = false
+          var reading = true
+          while reading {
+            let ps = pings(got)
+            n.set(ps.len())
+            if !answered && has_headers(got) && ps.len() >= 1 {
+              // the request's PING came: the response, its PING unacked
+              stale = ps[0]
+              c.write(frame(1, 5, 1, b"\x88")).ignore_err("the client reads it")
+              answered = true
+            }
+            if answered && !acked && ps.len() >= 2 {
+              // the first idle PING: the request PING's ack, not its own
+              c.write(frame(6, 1, 0, stale)).ignore_err("the client may have closed")
+              acked = true
+            }
+            match c.read(65536) {
+              Ok(Some(x)) => {
+                if got.is_empty() {
+                  c.write(frame(4, 0, 0, b"") + frame(4, 1, 0, b"")).ignore_err("the client reads it")
+                }
+                got = got + x
+              }
+              _ => reading = false
+            }
+          }
+          n.set(pings(got).len())
+          closed.set(true)
+        }
+      })
+      let r = hc.get("http://${l.addr()}/").or_fault("get")
+      os.stdio.println("the response: ${r.status}")
+      // the idle PING goes 50 ms after the response and gets 300 ms
+      var tries = 0
+      while !closed.get() && tries < 300 {
+        os.clock.sleep(10ms)
+        tries += 1
+      }
+    }
+  }
+  let idle = n.get() - 1
+  os.stdio.println("the connection closed: ${if closed.get() { "yes" } else { "no" }}")
+  os.stdio.println("idle PINGs before it closed: ${if idle == 1 { "1" } else if idle > 1 { "more than 1" } else { "${idle}" }}")
+}

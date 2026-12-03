@@ -8,6 +8,11 @@
 // proxy stops forwarding the server's bytes after the first request.
 use std/http
 
+// the idle pinger's PINGs in b (their data is "idleping"): a PING a
+// request sends after send_ping_timeout of read silence carries
+// "keepaliv", and a first response that came more than 50 ms late on a
+// loaded host printed "without idle pings: ... idle pings yes" (ctier
+// 17a62da166 on host 3, task #1198)
 fn pings(b: Bytes) -> Int {
   var n = 0
   var i = 24
@@ -16,7 +21,7 @@ fn pings(b: Bytes) -> Int {
     if i + 9 + len > b.len() {
       break
     }
-    if Int(b[i + 3]) == 6 && (Int(b[i + 4]) & 1) == 0 {
+    if Int(b[i + 3]) == 6 && (Int(b[i + 4]) & 1) == 0 && len == 8 && b[i + 9..i + 17] == b"idleping" {
       n = n + 1
     }
     i = i + 9 + len

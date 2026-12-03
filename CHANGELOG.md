@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http, native; task #1198): `Client.with_idle_pings` takes only its own PING's ack as the answer to its idle PING; a late ack of a PING a request sent kept a connection whose peer never answered in the pool.
 - New: std/proctree (decision 0784, task #740): start a command as the root of a process tree (a process group or session on Unix, a kill-on-close job object on Windows) and kill the whole tree, descendants that left the group included; `list` and `descendants` read the system's process table on Linux, macOS, FreeBSD and Windows.
 - Fix (linux, freebsd; task #1191): `xo test --std-module=M` for a module with C ABI exports (log, native/sys_c) no longer fails to link with "xo_x_log_free is defined in prog-linux.N.o and in ..." after another std module's test filled the build cache: std's test variant kept its exports weak.
 - Changed (`xo test`, decision 0782, task #1188): each test process runs under a memory budget, 4 GiB by default, so a test that allocates without end fails with `fatal error: memory budget exceeded` instead of taking the machine's memory. `--max-mem=SIZE` or XO_MAX_MEM sets it (`off` for none); a test that needs more sets one of them. The budget's report and `fault: out of memory` now reach the test's failure text (they were lost in the test world's standard error).

@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+the response: 200
+the connection closed: yes
+idle PINGs before it closed: 1
+--- stderr

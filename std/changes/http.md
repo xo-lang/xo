@@ -1,5 +1,20 @@
 # std/http changes
 
+## 2026-12-03: fix: an idle PING is answered only by its own ack
+
+- Kind: fix
+- Commit: this commit
+- Found by: ctier facdd65c3a on host 3 (task #1198): golden http_idle_pings printed "without idle pings: ... idle pings yes"
+- Go reference: net/http2 ClientConn.Ping (healthCheck) matches the ack by its random data
+- Test: golden http_idle_ping_stale_ack (new): a server that answers the idle PING with the ack of the request's PING; 2 idle PINGs before the close at the base, 1 after
+- Shipped in: not yet released
+
+`Client.with_idle_pings` sent its PING with the same data ("keepaliv") as the PING a request sends after
+`send_ping_timeout` of read silence, and took any ack with that data as its own. A late ack of a request's PING
+kept a connection whose peer never answered the idle PING in the pool. The idle PING now carries "idleping".
+The golden http_idle_pings counted the request's PINGs as idle ones when a loaded host was slow to answer; it
+now counts only "idleping".
+
 ## 2026-12-01: feature: Client.with_proxy_func, a proxy chooser that can fail (decision 0685)
 
 - Kind: feature

@@ -2811,6 +2811,9 @@ const H2T_HEADERS: Int = 1
 const H2T_RST: Int = 3
 const H2T_SETTINGS: Int = 4
 const H2T_PING: Int = 6
+/// the idle pinger's PING data (h2_idle_ping), not the request keepalive's
+/// "keepaliv", so only its own ack answers it
+const H2_IDLE_PING: Str = "idleping"
 const H2T_GOAWAY: Int = 7
 const H2T_WINUP: Int = 8
 const H2T_CONT: Int = 9
@@ -3019,7 +3022,7 @@ fn (var x: H2X) frame(r: rthttp.CResp, f: Str) -> (Bool, Str) {
   } else if ty == H2T_PING {
     if (flags & H2F_ACK) == 0 && len == 8 {
       x.out = push_frame(x.out, 8, H2T_PING, H2F_ACK, 0) + rawb.str_slice(f, 9, 17)
-    } else if x.ping_only && len == 8 && rawb.str_slice(f, 9, 17) == "keepaliv" {
+    } else if x.ping_only && len == 8 && rawb.str_slice(f, 9, 17) == H2_IDLE_PING {
       // the ack of this exchange's PING (its data, as Go's healthCheck
       // matches), not another stream's
       x.ended = true
@@ -3349,9 +3352,12 @@ pub fn h2_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names0: Li
   x.tnames = tnames
   x.tfn = tfn
   if ping_only {
-    // the idle pinger's: no stream, its PING waits ping_timeout for the ack
+    // the idle pinger's: no stream, its PING waits ping_timeout for the ack.
+    // Its data is its own (Go's healthCheck sends random data): with the
+    // request keepalive's "keepaliv", a late ack of a request's PING
+    // passed for this one's and kept a dead connection pooled (task #1198)
     x.ping_only = true
-    x.out = push_frame(x.out, 8, H2T_PING, 0, 0) + "keepaliv"
+    x.out = push_frame(x.out, 8, H2T_PING, 0, 0) + H2_IDLE_PING
     x.ping_sent = true
     let _ok = x.flush(r)
     return x
