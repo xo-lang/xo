@@ -104,6 +104,14 @@ so this ADR also sets the pattern for one.
    of #643 at both levels (host 2, not the timing host; instructions,
    not time) in a bench/results file. Spec and toolchain.md updated;
    CHANGELOG line.
+   Step 3 done (task #1178, 2026-12-03,
+   bench/results/riscv64-rva22u64-2026-12-03.md): over the 71 bench/perf
+   workloads rva22u64 runs 0.957 of rva20u64's instructions (sha256_big
+   0.574, text rune_count 0.696), with .text 1 to 4% smaller; portable
+   u64 (1.190), arith8 (1.130) and digest pbkdf2 (1.076) run more, not
+   yet explained. 993 of 1008 LLVM goldens pass at rva22u64, 992 at
+   rva20u64; the 15 failing at both are environment or target gaps. Run
+   on host 4, not host 2 (the lead's), since counts do not depend on load.
 
 ## Consequences
 
