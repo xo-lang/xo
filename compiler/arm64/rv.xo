@@ -513,6 +513,44 @@ fn rv_fp_mem(op: Str, fp: Bool) -> Str {
   }
 }
 
+/// The RV width suffix of float operand tok: s for a single (an arm64 s
+/// register, written as a w placeholder), d for a double. RV reads a
+/// single that is not NaN-boxed as NaN, so a single's op must be the .s
+/// form (task #1231).
+/// d = u with a signaling NaN quieted and its sign and payload kept, as
+/// arm64's fmax d, u, u (RV's fmax.d gives the canonical NaN; task #1231).
+fn rv_quiet(d: Str, u: Str) -> List[Str] {
+  [
+    "fmv.x.d ${RV_T5}, ${u}", "feq.d ${RV_T6}, ${u}, ${u}", "fmv.d ${d}, ${u}", "bnez ${RV_T6}, 1f",
+    "li ${RV_T6}, 2251799813685248", "or ${RV_T5}, ${RV_T5}, ${RV_T6}", "fmv.d.x ${d}, ${RV_T5}", "1:",
+  ]
+}
+
+fn rv_fw(tok: Str) -> Str { if is_w(tok) { "s" } else { "d" } }
+
+/// Single s widened to double d as arm64's fcvt does: a NaN keeps its
+/// sign and payload, quieted (RV's fcvt.d.s gives the canonical NaN).
+/// The single is read through its bits, so a source written by fmv.d.x
+/// (not NaN-boxed) widens too. t5, t6 and ft11 are scratch (task #1231).
+fn rv_widen(d: Str, s: Str) -> List[Str] {
+  [
+    "fmv.x.w ${RV_T5}, ${s}", "fmv.w.x ft11, ${RV_T5}", "feq.s ${RV_T6}, ft11, ft11", "fcvt.d.s ${d}, ft11", "bnez ${RV_T6}, 1f",
+    "slli ${RV_T6}, ${RV_T5}, 41", "srli ${RV_T6}, ${RV_T6}, 12", "srli ${RV_T5}, ${RV_T5}, 63", "slli ${RV_T5}, ${RV_T5}, 63",
+    "or ${RV_T6}, ${RV_T6}, ${RV_T5}", "li ${RV_T5}, ${0x7ff8000000000000}", "or ${RV_T6}, ${RV_T6}, ${RV_T5}", "fmv.d.x ${d}, ${RV_T6}", "1:",
+  ]
+}
+
+/// Double u rounded to single s as arm64's fcvt does: a NaN keeps its
+/// sign and the top of its payload, quieted (RV's fcvt.s.d gives the
+/// canonical NaN; task #1231).
+fn rv_narrow(s: Str, u: Str) -> List[Str] {
+  [
+    "fmv.x.d ${RV_T5}, ${u}", "feq.d ${RV_T6}, ${u}, ${u}", "fcvt.s.d ${s}, ${u}", "bnez ${RV_T6}, 1f",
+    "slli ${RV_T6}, ${RV_T5}, 12", "srli ${RV_T6}, ${RV_T6}, 41", "srli ${RV_T5}, ${RV_T5}, 63", "slli ${RV_T5}, ${RV_T5}, 31",
+    "or ${RV_T6}, ${RV_T6}, ${RV_T5}", "li ${RV_T5}, ${0x7fc00000}", "or ${RV_T6}, ${RV_T6}, ${RV_T5}", "fmv.w.x ${s}, ${RV_T6}", "1:",
+  ]
+}
+
 /// Whether arm64 operand tok is a floating point register: a placeholder
 /// x.fpk names, or d30 and d31 (the templates' scratch).
 fn rv_isfp(x: RT, tok: Str) -> Bool {
@@ -577,14 +615,21 @@ fn rv_fline(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool? {
       if n != 3 || bad {
         return Some(false)
       }
-      x.lines.push("${m}.d ${rs[0]}, ${rs[1]}, ${rs[2]}")
+      if (m == "fmax" || m == "fmin") && ops[1] == ops[2] && !is_w(ops[0]) {
+        // arm64's quieting of a double (calls.xo, Float(x) of a Float32):
+        // RV's fmax of a NaN gives the canonical NaN, arm64's keeps its
+        // sign and payload (task #1231)
+        x.lines = x.lines + rv_quiet(rs[0], rs[1])
+        return Some(true)
+      }
+      x.lines.push("${m}.${rv_fw(ops[0])} ${rs[0]}, ${rs[1]}, ${rs[2]}")
       Some(true)
     }
     "fneg" | "fabs" | "fsqrt" => {
       if n != 2 || bad {
         return Some(false)
       }
-      x.lines.push("${m}.d ${rs[0]}, ${rs[1]}")
+      x.lines.push("${m}.${rv_fw(ops[0])} ${rs[0]}, ${rs[1]}")
       Some(true)
     }
     "fmadd" | "fmsub" | "fnmadd" | "fnmsub" => {
@@ -599,7 +644,7 @@ fn rv_fline(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool? {
         "fnmadd" => "fnmadd"
         _ => "fmsub"
       }
-      x.lines.push("${rm}.d ${rs[0]}, ${rs[1]}, ${rs[2]}, ${rs[3]}")
+      x.lines.push("${rm}.${rv_fw(ops[0])} ${rs[0]}, ${rs[1]}, ${rs[2]}, ${rs[3]}")
       Some(true)
     }
     "scvtf" | "ucvtf" => {
@@ -608,7 +653,7 @@ fn rv_fline(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool? {
       }
       let w = is_w(ops[1])
       let u = if m == "ucvtf" { "u" } else { "" }
-      x.lines.push("fcvt.d.${if w { "w" } else { "l" }}${u} ${rs[0]}, ${rs[1]}")
+      x.lines.push("fcvt.${rv_fw(ops[0])}.${if w { "w" } else { "l" }}${u} ${rs[0]}, ${rs[1]}")
       Some(true)
     }
     "fcvtzs" | "fcvtzu" => {
@@ -657,7 +702,7 @@ fn rv_fline(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool? {
       if n != 2 || bad || is_w(ops[0]) == is_w(ops[1]) {
         return Some(false)
       }
-      x.lines.push(if is_w(ops[0]) { "fcvt.s.d ${rs[0]}, ${rs[1]}" } else { "fcvt.d.s ${rs[0]}, ${rs[1]}" })
+      x.lines = x.lines + if is_w(ops[0]) { rv_narrow(rs[0], rs[1]) } else { rv_widen(rs[0], rs[1]) }
       Some(true)
     }
     "fmov" => {

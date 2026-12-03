@@ -260,10 +260,30 @@ test "rv_tpl translates carry chains and in-template branches" {
 test "rv_tpl rounds a double to a single and moves a single's bits" {
   let x = rv_tpl("fcvt $wd0, $u0\nfcvt $d0, $wd0", ["d0", "u0"])
   expect(x.err) == ""
-  expect(x.lines.join("; ")) == "fcvt.s.d $d0, $u0; fcvt.d.s $d0, $d0"
+  let narrow = "fmv.x.d t5, $u0; feq.d t6, $u0, $u0; fcvt.s.d $d0, $u0; bnez t6, 1f; slli t6, t5, 12; srli t6, t6, 41; srli t5, t5, 63; slli t5, t5, 31; or t6, t6, t5; li t5, 2143289344; or t6, t6, t5; fmv.w.x $d0, t6; 1:"
+  let widen = "fmv.x.w t5, $d0; fmv.w.x ft11, t5; feq.s t6, ft11, ft11; fcvt.d.s $d0, ft11; bnez t6, 1f; slli t6, t5, 41; srli t6, t6, 12; srli t5, t5, 63; slli t5, t5, 63; or t6, t6, t5; li t5, 9221120237041090560; or t6, t6, t5; fmv.d.x $d0, t6; 1:"
+  expect(x.lines.join("; ")) == "${narrow}; ${widen}"
   let b = rv_tpl("fmov $wd0, $wu0", ["u0"])
   expect(b.lines.join("; ")) == "fmv.x.w $d0, $u0; slli $d0, $d0, 32; srli $d0, $d0, 32"
   expect(rv_tpl("fmov $wd0, $wu0", ["d0"]).lines.join("; ")) == "fmv.w.x $d0, $u0"
+}
+
+test "rv_tpl makes a Float32 operation in single precision (task #1231)" {
+  // fadd.d on two singles reads each as NaN (RV NaN-boxes a single)
+  expect(rv_fp_of("fadd $wd0, $wu0, $wu1", ["d0", "u0", "u1"])) == "fadd.s $d0, $u0, $u1"
+  expect(rv_fp_of("fmul $wd0, $wu0, $wu1", ["d0", "u0", "u1"])) == "fmul.s $d0, $u0, $u1"
+  expect(rv_fp_of("fneg $wd0, $wu0", ["d0", "u0"])) == "fneg.s $d0, $u0"
+  expect(rv_fp_of("scvtf $wd0, $u0", ["d0"])) == "fcvt.s.l $d0, $u0"
+  expect(rv_fp_of("ucvtf $wd0, $wu0", ["d0"])) == "fcvt.s.wu $d0, $u0"
+}
+
+test "rv_tpl quiets a NaN with fmax of itself and keeps its payload (task #1231)" {
+  // RV's fmax.d of a NaN gives the canonical NaN; Float(x) of a Float32
+  // (calls.xo) keeps the NaN's sign and payload on arm64
+  let x = rv_tpl("fmax $d0, $u0, $u0", ["d0", "u0"])
+  expect(x.err) == ""
+  expect(x.lines.join("; ")) == "fmv.x.d t5, $u0; feq.d t6, $u0, $u0; fmv.d $d0, $u0; bnez t6, 1f; li t6, 2251799813685248; or t5, t5, t6; fmv.d.x $d0, t5; 1:"
+  expect(rv_tpl("fmax $d0, $u0, $u1", ["d0", "u0", "u1"]).lines.join("; ")) == "fmax.d $d0, $u0, $u1"
 }
 
 test "rv_tpl rounds a double to an integral value through a 64 bit integer" {
