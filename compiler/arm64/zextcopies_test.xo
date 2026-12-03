@@ -1,0 +1,30 @@
+// dv_zext_copies (freshstr.xo) finds str_len's zero-extended copy of a
+// fresh Str's length word, which dv_plan describes the word by (task
+// #1149). x86_64's isel rewrites the copy to `movl $wu0, $wd0` before
+// dv_plan runs, so on linux/amd64 the copy was missed and a debugger
+// printed the length as optimized out (task #1187).
+
+use github.com/xo-lang/xo/compiler/ssa
+
+fn zext_g(x86: Bool, text: Str) -> G {
+  var g = G{m: ssa.Module{}, os: "linux", x86: x86}
+  g.fp = [false, false, false, false]
+  g.blocks.push(MBlock{id: 0, insts: [Inst{kind: K_PLAIN, text: text, defs: [3], us: [2]}]})
+  g
+}
+
+test "the arm64 copy of a length word is found" {
+  let z = zext_g(false, "mov $wd0, $wu0").dv_zext_copies()
+  expect(z.get(2) ?? []) == [3]
+}
+
+test "the x86_64 copy of a length word is found (task #1187)" {
+  let z = zext_g(true, "movl $wu0, $wd0").dv_zext_copies()
+  expect(z.get(2) ?? []) == [3]
+}
+
+test "a copy whose register is defined twice is not the word" {
+  var g = zext_g(true, "movl $wu0, $wd0")
+  g.blocks[0].insts.push(Inst{kind: K_PLAIN, text: "movq $u0, $d0", defs: [3], us: [1]})
+  expect(g.dv_zext_copies().get(2) ?? []) == []
+}

@@ -117,8 +117,8 @@ fn (g: G) join_src(v: Int, var seen: Map[Int, Bool]) -> Int {
 }
 
 /// The registers each register's zero-extended copy (str_len's `mov
-/// $wd0, $wu0`) went to, each defined only there (dv_plan's copies of a
-/// fresh Str's length word).
+/// $wd0, $wu0`, x86_64's `movl $wu0, $wd0`) went to, each defined only
+/// there (dv_plan's copies of a fresh Str's length word).
 fn (g: G) dv_zext_copies() -> Map[Int, List[Int]] {
   let nr = g.fp.len()
   var ndefs: List[Int] = List.with_capacity(nr)
@@ -133,7 +133,9 @@ fn (g: G) dv_zext_copies() -> Map[Int, List[Int]] {
           ndefs[d] += 1
         }
       }
-      if ins.text == "mov $wd0, $wu0" && ins.defs.len() == 1 && ins.us.len() == 1 && ins.us[0] > 0 {
+      // x86_64's isel rewrote it to `movl $wu0, $wd0` before this runs
+      // (task #1187)
+      if (ins.text == "mov $wd0, $wu0" || ins.text == "movl $wu0, $wd0") && ins.defs.len() == 1 && ins.us.len() == 1 && ins.us[0] > 0 {
         of.push((ins.defs[0], ins.us[0]))
       }
     }
