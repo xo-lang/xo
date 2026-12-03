@@ -2293,6 +2293,17 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
   let id = cache_id(os)
   let ast = (os.env.get("XO_IFC_CACHE") ?? "") != "0" && !id.is_empty() && backend_cache_mode(os) != "verify"
   let next = Atomic[Int].new(0)
+  // the awaits below park when a task is still running elsewhere, and a
+  // fiber must not switch away in the caller's heap region window
+  // (check_program; decision 0633): the window counts as a runtime lock,
+  // and the fiber may resume on another thread, whose region_off would
+  // leave this one in region mode (gotchas/region-mode-preempted.md,
+  // task #1182). Leave the mode across the scope and enter it again after,
+  // on whatever thread runs the rest of the window.
+  let rgw = internal.heap_region(4) == 1
+  if rgw {
+    let _o = internal.heap_region(2)
+  }
   let parsed = scope s {
     var ts = []
     // two tasks and one per 64 files more (small_jobs: each task's worker
@@ -2326,6 +2337,9 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
       all = all + t.await
     }
     all
+  }
+  if rgw {
+    let _r = internal.heap_region(1)
   }
   var stored = 0
   for (path, e, n) in parsed {

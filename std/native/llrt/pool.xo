@@ -1787,6 +1787,24 @@ fn run_fiber(p: Int, w: Int, f0: Int) {
   }
 }
 
+/// With XO_LOCKCHECK=1, an await started while this thread's worker
+/// counts a runtime lock or a heap region window (held) is fatal at once
+/// (cabi.xo lock_held_await): the await parks whenever the task is still
+/// running elsewhere, so a window around one switches fibers only now and
+/// then, and the check after the switch (run_fiber) caught it on 1 build
+/// in 12 (task #1182: xo's parse prefetch awaited in check_program's
+/// region window). Two loads when no lock is held.
+pub fn await_check() {
+  let w = rt.tlocal_get(TLS_W)
+  if w == 0 || rt.mem_load(w, W_LOCKS, 8) == 0 {
+    return
+  }
+  let p = rt.mem_load(w, W_POOL, 8)
+  if p != 0 && rt.slot_load(rt.mem_load(p, P_DLK, 8), DLK_LOCKCHECK, RELAXED) != 0 {
+    let _r = rt.call_c2(rt.fn_addr("lock_held_await"), 0, 0)
+  }
+}
+
 /// A runtime lock taken (d 1) or released (d -1) by this thread: its
 /// worker's count (W_LOCKS; a thread without a worker record counts
 /// nothing, and it runs no fiber to preempt). Every spin lock of the

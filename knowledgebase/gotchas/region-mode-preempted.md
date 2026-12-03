@@ -42,3 +42,20 @@ when a thread enters or leaves the mode, so it is the number of threads in
 region mode, and the release runs only at 0; the stale thread's later
 allocations go to region chunks (freed by address as any region block)
 and stay out of the pool.
+
+## A window that awaits (task #1182, Observed 2026-12-02)
+
+`XO_LOCKCHECK=1 xo dev build-each --backend=llvm` stopped after 1 to 9
+of 12 builds with "a fiber switched away holding a runtime lock": the
+parse prefetch (compiler/xo/bcache.xo) awaited its parse tasks inside
+check_program's region window, and the await parks only when a task is
+still running on another worker, so the check after the switch
+(pool.xo run_fiber) fired now and then and the selfbuild step never saw
+it. The prefetch now leaves region mode across its scope and enters it
+again after. Under XO_LOCKCHECK=1 an await started while a runtime lock
+or a region window is counted is now fatal at once ("an await inside a
+runtime lock or heap region window", pool.xo await_check), parked or
+not, so a new window that awaits fails its first lockcheck run
+(cmd/xo TestLockcheckBuild). To find which call switches, a temporary
+fault in sched.xo fiber_park when W_LOCKS is not 0, run with
+XO_TRACEBACK=1, gives the parking stack.

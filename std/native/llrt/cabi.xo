@@ -1360,6 +1360,16 @@ fn lock_held_switch() {
   process.os_exit(70)
 }
 
+/// An await started inside a runtime lock or a heap region window (pool.xo
+/// await_check, under XO_LOCKCHECK=1; task #1182).
+fn lock_held_await() {
+  stdio.flush()
+  let m = "xo: lock held: an await inside a runtime lock or heap region window (std/native/llrt/pool.xo held)\n"
+  stdio.write_all(2, raw.data(m), m.len())
+  raw.alive_str(m)
+  process.os_exit(70)
+}
+
 /// A fiber switched away with Arm's DIT bit set (decision 0619, under
 /// XO_LOCKCHECK=1): a constant time section (ct.dit_on) parked or
 /// yielded, so its bit stayed on this thread and left the fiber.

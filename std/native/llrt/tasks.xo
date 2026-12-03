@@ -407,6 +407,7 @@ pub fn fault_rethrow(s: Int) {
 /// point that unwinds) and returns its result list (a reference). The
 /// location is the ln bytes at lp.
 pub fn task_await(t: Int, lp: Int, ln: Int) -> Int {
+  pool.await_check()
   // a scheduling point of a deterministic run (core 7.4, decision 0350)
   if det.built() {
     pool.det_point()
