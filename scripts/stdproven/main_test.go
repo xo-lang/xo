@@ -960,7 +960,7 @@ func TestHarnessModulesQualified(t *testing.T) {
 			}
 			a := stdModuleArg(root, m)
 			rel := strings.TrimPrefix(a, "std/")
-			if a == m || (!strings.HasPrefix(a, "std/") && !strings.HasPrefix(a, "native/")) {
+			if strings.HasPrefix(a, "std/native/") || (!strings.HasPrefix(a, "std/") && !strings.HasPrefix(a, "native/")) {
 				t.Errorf("%s: --std-module=%s is not qualified (std/NAME or native/NAME)", name, a)
 				continue
 			}
@@ -971,5 +971,11 @@ func TestHarnessModulesQualified(t *testing.T) {
 	}
 	if a := stdModuleArg(root, "archive"); a != "std/archive" {
 		t.Errorf("archive goes to xo test as %q, want std/archive", a)
+	}
+	// std/native/crypto_test.xo's harness: module native/crypto, not
+	// std/native/crypto (task #1201: the rotation's crypto run failed at
+	// seed 202 with XO0601 for every native/llrt import)
+	if a := stdModuleArg(root, "native/crypto"); a != "native/crypto" {
+		t.Errorf("native/crypto goes to xo test as %q, want native/crypto", a)
 	}
 }

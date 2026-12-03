@@ -683,7 +683,13 @@ var xoCLI = sync.OnceValues(func() (string, error) {
 // root has it: std/M when std/M_test.xo exists, else native/M. A bare M
 // with tests in both places is ambiguous to xo test (archive: the fuzz
 // rotation's run failed at seed 202 without running a case, task #1113).
+// A module already qualified (a harness of std/native/M_test.xo has
+// module native/M) goes as it is: std/native/M is no module, and its
+// native/llrt imports were XO0601 "not found" (task #1201).
 func stdModuleArg(root, m string) string {
+	if strings.HasPrefix(m, "native/") || strings.HasPrefix(m, "std/") {
+		return m
+	}
 	if _, err := os.Stat(filepath.Join(root, "std", m+"_test.xo")); err == nil {
 		return "std/" + m
 	}
