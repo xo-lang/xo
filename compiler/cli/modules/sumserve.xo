@@ -343,6 +343,37 @@ fn (var c: ModCtx) retry_pending(conf: LogConf, fb: Bucket) uses (fs, net, proc,
   }
 }
 
+/// The most versions one module's refresh adds to the log, so a module
+/// with many unlogged tags cannot hold up the loop; the rest wait for the
+/// next tick.
+const REFRESH_ADD_MAX: Int = 16
+
+/// Adds to the log (and so to the proxy bucket) each version in path's
+/// last written @v/list that the log does not hold, up to
+/// REFRESH_ADD_MAX: a list names a version only when its files are
+/// filled, or a proxy client asks for a .mod the bucket lacks (task
+/// #1242: aws/service/s3's list named v0.3.0 to v0.5.0 for weeks while
+/// nobody looked them up). The number added, and the failures.
+fn (var c: ModCtx) log_listed(state: Mutex[LogState], conf: LogConf, path: Str) -> (Int, List[Str]) uses (fs, proc, rand, net, clock, stdio) {
+  let body = conf.lists.with_read(fn(m) { m.get(path) ?? "" })
+  var added = 0
+  var errs: List[Str] = []
+  for v in body.split("\n") {
+    if v.is_empty() || added >= REFRESH_ADD_MAX {
+      continue
+    }
+    let key = "${path}@${v}"
+    if state.with_read(fn(st) { st.index.contains(key) }) {
+      continue
+    }
+    match c.add_version(state, conf, path, v) {
+      Ok(_) => added += 1
+      Err((_, e)) => errs.push(e)
+    }
+  }
+  (added, errs)
+}
+
 /// The bucket object holding a copy of record id: "<time>\n<record>".
 fn record_object(id: Int) -> Str {
   var s = "${id}"
@@ -556,6 +587,10 @@ fn (var c: ModCtx) run_mod_sumdb(args: List[Str]) -> Int uses (fs, net, proc, st
             let failed = match rc.refresh_list(fb, "${data}/cache", p, conf.lists) {
               Ok((_, git_err)) => git_err
               Err(e) => e
+            }
+            let (_, add_errs) = rc.log_listed(state, conf, p)
+            for e in add_errs {
+              rc.os.stdio.eprintln("xo mod sumdb serve: refresh ${p}: ${e}")
             }
             if !failed.is_empty() {
               let e = failed
@@ -882,6 +917,15 @@ fn (c: ModCtx) sumdb_answer(req: http.Request, state: Mutex[LogState], limits: M
     }
     return match cc.refresh_list(fb, "${conf.data}/cache", path, conf.lists) {
       Ok((wrote, git_err)) => {
+        // the listed versions the log lacks are added after the answer
+        // (each may clone the repository, past Cloudflare's 100 s)
+        cc.os.tasks.spawn_background(fn() {
+          var ac = cc
+          let (_, errs) = ac.log_listed(state, conf, path)
+          for e in errs {
+            ac.os.stdio.eprintln("xo mod sumdb serve: refresh ${path}: ${e}")
+          }
+        })
         let note = if git_err.is_empty() { "" } else { " (from the log's cache: git: ${git_err})" }
         plain(if wrote { "refreshed${note}\n" } else { "unchanged${note}\n" }).with_header("Cache-Control", NO_STORE)
       }

@@ -227,7 +227,15 @@ host.
     inside the unit's one core) and an R2 write only per new tag. A
     module whose repository cannot be read waits 2^n ticks (at most 64)
     before its next try, so dead repositories do not hold up the
-    sequential loop (2026-11-08, cmd/xo TestChecksumLogRefreshBackoff);
+    sequential loop. Since 2026-12-03 (task #1242) the refresh also adds
+    each listed version the log does not hold (up to 16 a module a
+    tick; `/refresh/<path>` adds them after its answer), which records
+    and fills it: before, the list named tags whose `.mod` and `.zip`
+    were never written (the log's last record was 2026-11-15, and
+    aws/service/s3 listed v0.3.0 to v0.5.0 with no files), so a proxy
+    client that took `@latest` got a 404. cmd/xo
+    TestChecksumLogRefresh checks the files; scripts/modservices/check-proxy.sh
+    checks the live proxy (2026-11-08, cmd/xo TestChecksumLogRefreshBackoff);
     `GET /healthz` (no-store) shows the record count, the uploads still
     pending, the loop's ticks and the failing modules with their last
     error, for the owner's monitor through the tunnel;

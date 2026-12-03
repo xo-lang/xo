@@ -40,6 +40,16 @@ curl -s -o /dev/null -w '%{http_code}\n' https://index.xolang.org/              
 xo vuln .                                                                        # exit 0 clean, 3 with findings, 1 (XO1323) when unreachable
 ```
 
+Every listed version serves its files:
+`scripts/modservices/check-proxy.sh MODULE...` (exit 1 names each
+version whose `.mod` is missing). On 2026-12-03 aws/service/s3 and
+s3tables listed v0.3.0 to v0.5.0 with no `.mod` (404): the refresh
+wrote tags to `@v/list` but only a lookup filled a version, and none
+came after 2026-11-15 (`/healthz` LastRecord). The refresh adds listed
+versions since task #1242; until a host runs that xo,
+`scripts/modservices/warm.sh github.com/xo-lang/aws` fills them.
+Last verified: 2026-12-03
+
 State, 2026-11-15 (Xo Lang 2): vuln.xolang.org `/`, `/index.txt`,
 `/index/db.json` and `/index/modules.json` answer 200 (std 64 entries,
 toolchain 2); `xo vuln` against a byte copy of it reports XO1321 for

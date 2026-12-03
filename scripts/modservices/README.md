@@ -31,6 +31,11 @@ owner runs every step below by hand.
   before any client asks (with xo's default `XO_SUMDB=off` no client
   does). A 429 waits for the next minute; a 524 (Cloudflare's 100 s
   limit while the log clones a large repository) is tried again.
+- `check-proxy.sh [--proxy=URL] MODULE...`: every version a module's
+  `@v/list` names must serve its `.mod`; prints each one that does not
+  and exits 1 (task #1242). The refresh adds listed versions the log
+  lacks (up to 16 a module a tick), so a miss that outlives an hour
+  after a tag is a fill failure: see `/healthz` and the journal.
 - `cloudflared-config.yml`: the tunnel's ingress: sum.xolang.org to the
   log, index.xolang.org's `/index` to the same port, anything else 404.
 

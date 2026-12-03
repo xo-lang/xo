@@ -427,6 +427,23 @@ func TestChecksumLogRefresh(t *testing.T) {
 		}
 	}
 	waitList("v1.3.0\n")
+	// a listed version's files are written though nobody looked it up
+	// (task #1242: a listed version with no .mod is a 404 for a proxy
+	// client)
+	waitMod := func(v string) {
+		t.Helper()
+		mod := "/modules/github.com/acme/money/@v/" + v + ".mod"
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			if _, ok := s3.object(mod); ok {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("money %s is listed but %s was never written", v, mod)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	tag := func(version string) {
 		dir := t.TempDir()
 		modtest.WriteFiles(t, dir, map[string]string{"xo.mod": "module github.com/acme/money\nedition preview\n", "money.xo": "pub fn cents(n: Int) -> Int { n * 100 }\n"})
@@ -441,6 +458,7 @@ func TestChecksumLogRefresh(t *testing.T) {
 	if o, _ := s3.object(list); !strings.HasSuffix(string(o.body), "v1.3.0\nv1.4.0\n") || o.caching != "public, max-age=60" {
 		t.Errorf("money's list after /refresh: %q, Cache-Control %q", o.body, o.caching)
 	}
+	waitMod("v1.4.0")
 	n := s3.puts
 	if code, _, body := get(t, logURL+"/refresh/github.com/acme/money", nil); code != 200 || body != "unchanged\n" || s3.puts != n {
 		t.Errorf("/refresh with no new tag: %d %q, %d puts", code, body, s3.puts-n)
@@ -457,6 +475,7 @@ func TestChecksumLogRefresh(t *testing.T) {
 	if code, _, _ := get(t, logURL+"/latest", nil); code != 200 {
 		t.Errorf("/latest beside the refresh: %d", code)
 	}
+	waitMod("v1.5.0")
 }
 
 // TestChecksumLogFillRetry: an upload to the proxy bucket that fails (an
