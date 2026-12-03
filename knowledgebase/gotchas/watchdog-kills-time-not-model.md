@@ -42,6 +42,18 @@ output line. The scratch scripts with a watchdog of their own were made to exit 
 A peak footprint is not read from `/usr/bin/time` any more: the guard prints the lowest free memory, the swap
 growth and the process's rss (which leaves out a Metal program's GPU buffers and mapped files).
 
+## heavy's side (task #951, 2026-12-02)
+
+heavy counted a job by its parent chain from the group leader, so a process reparented to launchd left the job:
+its memory was outside `max_gb` and nothing stopped it when the job ended. heavyd's `Tree` (probe.go) now also
+takes every member of the job's process group (heavy starts each job with Setpgid; `ps -o pgid`) and their
+descendants, so a double-forked or orphaned run still counts toward the cap, and when the job's leader exits
+heavy stops what is left of its group (`=== ... the job left N process(es) in group G: stopping them`; TERM,
+KILL 5 s later). A group ID is not reused while a member lives, so the match cannot take another program.
+Still outside: a process that leaves the group as well (setsid, or a lifeline-led group whose parent died).
+Test: scripts/lead/heavyd straggler_test.go (TestHeavyStopsDoubleForkedHolder: a 1 GB holder started as
+`( holder & )` shows in the peak and is gone after the job; it outlived the job before).
+
 ## Also learned
 
 - A copy of a system binary (`cp /bin/sleep stand-in`) is killed at exec (status 137): its signature is no longer
