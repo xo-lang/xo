@@ -320,25 +320,58 @@ test "damaged IDAT chunks give Go's first error: the stream's, then what stopped
 // the fixed Huffman codes again for every block: an empty fixed block is
 // 10 bits, so 1.25 MB of them took 3.3 s on the Mac Studio (task #1072,
 // std/evidence/png/review.md F-p1). 200,000 empty blocks (250 KB) took
-// about 660 ms before; the budget is 100 ms, and the answer is unchanged.
-test "a stream of empty deflate blocks past the image is walked in linear time" uses clock {
+// about 660 ms before. Decision 0769's scaling guard (task #1226: a wall
+// clock bound of 100 ms failed under --race --backend=llvm on host 3,
+// gotchas/fixed-time-bound-under-race.md): the baseline is the same
+// stream whose image ends exactly (no extra byte), which inflates the
+// same blocks twice but never calls go_clean_flush; the walk may add at
+// most 3 times the baseline plus 20 ms. The pair is timed in turn, five
+// rounds, the least of each. Mac Studio: 10.7 against 6.8 ms, --race
+// --backend=llvm 184 against 110 ms; the per-block rebuild planted back
+// 234 against 6.6 ms and 3.7 s against 109 ms (fails).
+fn pt_empty_blocks(extra: Bool) -> Bytes {
   var z = BytesBuilder.new()
-  // zlib header, a stored block of 3 bytes (the 1x1 gray image's 2 and
+  // zlib header, a stored block of the 1x1 gray image's 2 bytes (3 with
   // one past), then empty non-final fixed blocks, 4 per 5 bytes
-  z.write(b"\x78\x01\x00\x03\x00\xfc\xff\x00\x00\x00")
+  if extra {
+    z.write(b"\x78\x01\x00\x03\x00\xfc\xff\x00\x00\x00")
+  } else {
+    z.write(b"\x78\x01\x00\x02\x00\xfd\xff\x00\x00")
+  }
   for _ in 0..50000 {
     z.write(b"\x02\x08\x20\x80\x00")
   }
   // a final empty fixed block and a wrong Adler-32
   z.write(b"\x03\x00\x00\x00\x00\x00")
   let hdr = binary.u32_be(1) + binary.u32_be(1) + b"\x08\x00\x00\x00\x00"
-  let f = b"\x89PNG\r\n\x1a\n" + pt_chunk("IHDR", hdr) + pt_chunk("IDAT", z.freeze()) + pt_chunk("IEND", b"")
-  let t0 = os.clock.now()
-  let got = decode(f)
-  let took = os.clock.now() - t0
-  match got {
-    Ok(_) => fault("decoded")
-    Err(e) => expect("${e}") == "png: invalid format: too much pixel data"
+  b"\x89PNG\r\n\x1a\n" + pt_chunk("IHDR", hdr) + pt_chunk("IDAT", z.freeze()) + pt_chunk("IEND", b"")
+}
+
+test "a stream of empty deflate blocks past the image is walked in linear time" uses clock {
+  let past = pt_empty_blocks(true)
+  let exact = pt_empty_blocks(false)
+  var walk = 1000s
+  var base = 1000s
+  for _ in 0..5 {
+    let t0 = os.clock.now()
+    let got = decode(past)
+    let t1 = os.clock.now()
+    let got0 = decode(exact)
+    let t2 = os.clock.now()
+    match got {
+      Ok(_) => fault("decoded")
+      Err(e) => expect("${e}") == "png: invalid format: too much pixel data"
+    }
+    match got0 {
+      Ok(_) => fault("decoded")
+      Err(e) => expect("${e}") == "png: invalid format: zlib: invalid checksum"
+    }
+    if t1 - t0 < walk {
+      walk = t1 - t0
+    }
+    if t2 - t1 < base {
+      base = t2 - t1
+    }
   }
-  expect(took < 100ms) == true
+  expect(walk < base * 3 + 20ms) == true
 }

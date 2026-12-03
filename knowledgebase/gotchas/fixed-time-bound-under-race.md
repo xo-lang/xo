@@ -34,3 +34,14 @@ the pair in turn, five rounds, the least of each (measured one after the
 other, the module's other tests beside them pushed one past the bound).
 Mac Studio: 1.1 to 2.2 and 1.3 to 1.5 times; `--race` 1.5 and 1.1; a
 planted n^2 pass fails it.
+
+**Again, std/png (task #1226, 2026-12-03).** "a stream of empty deflate
+blocks past the image is walked in linear time" bounded one decode by
+100 ms; racelong run 8 on host 3 (`--race --backend=llvm`) failed it.
+The bug it guards is a constant cost per deflate block (the fixed
+Huffman codes rebuilt per block), not a worse growth rate, so a two-size
+ratio would not catch it. The baseline is the same stream whose image
+ends exactly, which inflates the same blocks but skips the walk under
+test: `walk < base * 3 + 20ms`, five rounds in turn, the least of each.
+Mac Studio: 10.7 against 6.8 ms, `--race` 184 against 110 ms; the
+rebuild planted back 234 against 6.6 ms, `--race` 3.7 s against 109 ms.
