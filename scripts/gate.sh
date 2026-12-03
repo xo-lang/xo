@@ -815,9 +815,11 @@ golden_trace_select() {
 # scripts/lead/gate_devllvm_select_test.sh holds the cases.
 # devllvm_sep_on DIR: a push's gate (XO_GATE_GOLDEN_TRACE, not a shard or
 # XO_GATE_LLVM=all) builds the LLVM goldens against std's LLVM objects
-# (decision 0738's opt in; lead 2026-12-03, task #1207: on host 2, 468 s
-# cold and 156 s warm against 1,638 s for the whole program); the tier's
-# shards keep the whole program, what a release builds.
+# (decision 0738's opt in, task #1207; on host 2 with XO_DEV_FORCE=1, all
+# 1,040 programs: 1,997 s cold and 1,685 s warm against 1,987 s for the
+# whole program, n=1, notes l1207-ab-report.md run 3; earlier figures
+# replayed the pass cache, gotchas/dev-goldens-timing-needs-force.md);
+# the tier's shards keep the whole program, what a release builds.
 # XO_GATE_DEVLLVM_SEPCOMP=1 or 0 overrides, and a caller's XO_SEPCOMP_LLVM
 # other than 1 keeps the whole program. The objects live in the backend
 # cache, which the gate turns off (XO_BACKEND_CACHE=off made every build
