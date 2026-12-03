@@ -33,6 +33,20 @@ fn rv_mem_at(op: Str, r: Str, l: MLoc) -> Str {
   "\tli t6, ${l.off}\n\tadd t6, ${base}, t6\n\t${op} ${r}, 0(t6)\n"
 }
 
+/// An integer load of register name r from l that leaves t5 and t6 alone:
+/// past 12 bits the address is computed in r itself. A branch's spilled
+/// operand is loaded after its compare's lines, which may hold an operand
+/// in t5 or t6 (task #1230: `li t6, 2` then rv_mem_at's `li t6, 2112` for
+/// a slot made x509 verify compare kind with the slot's address, so its
+/// root pool was never searched on riscv64).
+fn rv_load_self(r: Str, l: MLoc) -> Str {
+  let base = rv_base(l.base)
+  if rv_imm12(l.off) {
+    return "\tld ${r}, ${l.off}(${base})\n"
+  }
+  "\tli ${r}, ${l.off}\n\tadd ${r}, ${base}, ${r}\n\tld ${r}, 0(${r})\n"
+}
+
 /// A template's text with the $OUT slot's offset written in: an access
 /// `OP R, $OUT(BASE)` past 12 bits (a frame over 2 KiB) takes its address
 /// in t5, as rv_mem's other wide offsets do (task #1175: `ld a2,
@@ -597,7 +611,7 @@ fn (var g: G) rv_emit_condbr(var b: List[Str], inst: Inst, next: Int) {
         g.fail("internal: riscv64: ${g.f.name}: no register for a branch's spilled operand")
         return
       }
-      b.push(rv_mem_at("ld", rv_reg(r), l))
+      b.push(rv_load_self(rv_reg(r), l))
       taken.push(r)
       uregs[k] = r
     }
