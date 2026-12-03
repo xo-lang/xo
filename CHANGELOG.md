@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (riscv64 backend, task #1230): a branch whose spilled operand sits more than 2047 bytes into the frame compared the wrong value (the reload's address overwrote the compare's constant in t6), so on linux/riscv64 x509 chain verification never searched the root pool and TLS, websocket and certificate goldens failed; all 57 of #1230's goldens now pass under qemu.
 - Breaking (std/png, std/jpeg, std/image; decision 0775, task #1234): the 0.58 image bridges are removed. Write `image.blank` for `png.image` and `image.Subsample` for `jpeg.Subsample`; drop `image.from_png`, `image.from_jpeg`, `.to_png()` and `.to_jpeg()` (png and jpeg decode to and encode `image.Image`). A use now fails with XO0601 and a note naming what to write.
 - Fix (diagnostics, task #1213): XO0601 on Rust's `s.strip_prefix(p)` and `s.strip_suffix(p)` suggests `cut_prefix` and `cut_suffix` (both return an Option, as Rust's do), not `trim_prefix`, and `xs.sum()` on a List (Kotlin, Rust) notes and fixes it to `xs.fold(0, fn(a, b) { a + b })` (`0.0` for a `List[Float]`), not "did you mean `set`?".
 - Fix (diagnostics, task #1216): XO0601 on a capability method that only its test fake has (`Clock.sleeps` in a helper that takes `Clock`) cites the fake's own section of spec/std.md (8.2 for FakeClock, was 8.1 for every fake) and no longer offers a nearest-name fix (`sleeps` to `sleep`) that `xo fix` would apply as a different call.
