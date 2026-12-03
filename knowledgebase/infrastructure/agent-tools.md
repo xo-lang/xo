@@ -2121,6 +2121,15 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   is refused, exit 2 (#170): split it into leases of `OFF_MAX_MIN=30` or
   less so queued --ab runs interleave (ab-host.sh's own run, inside its
   lease, passes; `OFF_LONG_EXCLUSIVE_OK=1` for an approved long run).
+  Short runs go first after an exclusive (task #1199, decision #610):
+  when an exclusive lease ends on a host lane, waiting leases with
+  `OFF_MAX_MIN` (heavyd `-max`) of 15 or less start before the next
+  exclusive one, at most 3 in a row, then the exclusive starts once the
+  lane is empty; longer plain leases wait behind it as before. The
+  exclusive's wait line says so (`... start first, N started (#1199)`).
+  heavyd's `HEAVYD_SHORT_FIRST_MAX_MIN` (15; 0 turns the rule off) and
+  `HEAVYD_SHORT_FIRST_RUN` (3) set the bounds. So a 10 minute job
+  queued behind two --ab runs waits for one, not both.
   A change's arm64 tests gate on arm64 (the Mac or that host); the
   linux/amd64 host skips them and is an addition, not a substitute
   (lead, 2026-10-30; gotchas/amd64-gate-skips-arm64-tests.md).
