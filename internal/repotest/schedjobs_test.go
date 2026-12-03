@@ -42,4 +42,17 @@ func TestSchedJobScripts(t *testing.T) {
 			t.Errorf("went on after the failed setup:\n%s", out)
 		}
 	})
+	// #931: a clone that fails once is retried, its first error printed,
+	// and the test passes
+	t.Run("golden_freecheck_test.sh clone retry", func(t *testing.T) {
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "lead", "golden_freecheck_test.sh"))
+		cmd.Env = append(os.Environ(), "FREECHECK_TEST_FAILONCE=checkout clone")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("one failed clone failed the test (%v):\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "RETRY setup checkout clone (exit 1): injected failure") {
+			t.Errorf("no RETRY line for the failed clone:\n%s", out)
+		}
+	})
 }
