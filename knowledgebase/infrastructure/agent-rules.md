@@ -153,6 +153,16 @@ schedule-missed (its row, or a row whose Waits on is `beat:NAME`), no
 loop-stale, and its alerts are left out of rule-gap's count; a paused
 xw schedule job does not start. Mainwatch and ctier, paused by the owner
 on 2026-11-17 until std is Proven, are paused this way.
+A pause whose `--until` is a duration (`30m`, `2h`) ends by itself at that
+time: the next alert pass clears it (task #1084, 2026-12-02); a pause
+with no duration (`--until "std Proven"`) holds until `xw schedule
+resume` and raises pause-open after a day. `xw schedule show NAME`
+prints one job's last start, last end and rc, output file, next start
+and pause (task #1085), and `xw version` the CLI's build, the installed
+build (bin/xw.version, written by install.sh) and the server's. Since task #1086 the due jobs are started by `xw runner`
+(launchd org.xolang.xw-runner, logs ~/xo-lead/xw/logs/runner.log), which
+claims them from xw serve over XW_URL; while no runner has claimed for
+90 s, xw serve starts them itself as before.
 
 | Schedule | Runs | Every (min) | Evidence | Waits on |
 |---|---|---|---|---|
