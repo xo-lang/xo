@@ -1,0 +1,77 @@
+# gate.yml: the push gate on public CI (ADR 0774 item 5; drafted in task
+# #1109, landed alone by the owner's decision on ask #565, task #1229,
+# 2026-12-03: gate only, measured for a week). It runs on a pull request,
+# on each push to main (the mirror's sync: the pushed range), and by hand
+# (workflow_dispatch, against BASE or the parent). It runs
+# what `pushq.sh WT --needs` would ask of the same change: the steps
+# scripts/lead/gatelib.sh gate_required_steps derives from the changed
+# paths (the closure rule, gate-needs.txt's table), plus internal/repotest,
+# through scripts/gate.sh, with xo built from the public release's seed.
+name: gate
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured from (default HEAD^)
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  needs:
+    # the public mirror only: the private repository's Actions are billed
+    # and pushq.sh already gates its pushes
+    if: github.repository == 'xo-lang/xo'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      steps: ${{ steps.n.outputs.steps }}
+      base: ${{ steps.n.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: n
+        name: checks this change needs (pushq --needs)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.inputs.base || github.event.before }}
+        run: |
+          set -o pipefail
+          # a new branch's push has no before (all zeros): use the parent
+          case "$BASE" in ""|0000000000000000000000000000000000000000) BASE=$(git rev-parse HEAD^) ;; esac
+          BASE=$(git rev-parse "$BASE")
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          git diff --name-only "$BASE"...HEAD > "$RUNNER_TEMP/changed"
+          s=$(. scripts/lead/gatelib.sh && gate_required_steps < "$RUNNER_TEMP/changed")
+          echo "needs: ${s:-none}"
+          echo "steps=$s" >> "$GITHUB_OUTPUT"
+  gate:
+    needs: needs
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/xo-setup
+      - name: origin/main for gate.sh's diffs
+        run: git update-ref refs/remotes/origin/main "${{ needs.needs.outputs.base }}"
+      - name: gate
+        env:
+          STEPS: ${{ needs.needs.outputs.steps }}
+        run: |
+          set -o pipefail
+          # repo (internal/repotest) always; the needed steps after it
+          # (gate.sh exits 1 when a step failed, after GATE-DONE)
+          bash scripts/gate.sh "$GITHUB_WORKSPACE" repo $STEPS 2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: gate-logs
+          path: ${{ runner.temp }}/gate.log
+          retention-days: 7

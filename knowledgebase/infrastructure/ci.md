@@ -8,6 +8,9 @@ security group `xo-ci-ssh`, the key pair `xo-ci`, and the role and
 instance profile `xo-ci-seed-read`; the xo-lang-ci GitHub App and its
 SSM parameters (`/xo-ci/github-app/*`) stay. The rest of this page is
 history, as are the EC2 sections of toolchain.md.
+`.github/workflows/ci.yml` itself was removed on 2026-12-03 (task #1229);
+public CI on GitHub-hosted runners (ADR 0774 item 5) is
+[public-ci-draft.md](public-ci-draft.md).
 
 Decision 0225 (owner, 2026-10-14). Heavy verification (full package
 tests, the selfhost merge tier, the fixed point, the full tier) runs on

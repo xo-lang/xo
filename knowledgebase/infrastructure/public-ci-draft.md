@@ -1,0 +1,151 @@
+# Public CI draft (ADR 0774 item 5)
+
+Status: the gate landed (owner, 2026-12-03, decision #628 on ask #565,
+task #1229): `.github/workflows/gate.yml` and the `xo-setup` action it
+uses are on main, `.github/workflows/ci.yml` is removed, and the gate is
+measured for a week (runs, minutes, flakes) once the owner turns Actions
+on for xo-lang/xo (they were off on 2026-12-03); the week's results go to
+the lead on 2026-12-10. postsubmit, racelong and fuzzrot below stay on
+branch l1109 (b179139ba7), not landed. ADR 0774 item 5: public CI
+(GitHub Actions on the public repository, xo-lang/xo) carries item 2's
+scheduled checks; that record supersedes 0423 (CI retired).
+
+Triggers (lead, 2026-12-03, #1229): xo-lang/xo is a mirror of the private
+main with no pull requests, so gate.yml runs on a pull request, on each
+push to main (the mirror's sync; the change is the pushed range,
+`github.event.before` to the head, or the parent for a new branch) and by
+`workflow_dispatch` (input `base`, default the parent). The jobs run
+only on xo-lang/xo (`if: github.repository == 'xo-lang/xo'`): the private
+repository, where agents push, has Actions on and billed, and pushq.sh
+already gates those pushes.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `.github/actions/xo-setup/action.yml` | Go from go.mod, clang 19 and lld on linux, the seed xo from the public release, optionally xo's race runtime (cached) |
+| `.github/workflows/gate.yml` | a pull request's gate: the `pushq.sh WT --needs` steps through `scripts/gate.sh` |
+| `.github/workflows/postsubmit.yml` (l1109 only) | mainsmall, mainwatch's -short half, mainwasm and maindarwin on main every 12 hours |
+| `.github/workflows/racelong.yml` (l1109 only) | the race and long test rotation, one slice a platform every 6 hours |
+| `.github/workflows/fuzzrot.yml` (l1109 only) | the std fuzz rotation, 4 modules a platform every 6 hours |
+
+All four passed `actionlint` (2026-12-01); gate.yml with its triggers
+again on 2026-12-03. The old `.github/workflows/ci.yml` (self-hosted EC2
+runners, no runners since 0423) is removed (#1229).
+
+## How it works without our hosts
+
+- **Seed, no bucket, no secret.** Seeds live in a private S3 bucket
+  (decision 0249) that public CI must not reach. A job downloads the
+  public release named by xo-setup's `seed` input (default v0.58.0, the
+  current seed, 0.58.0-59c8b0d5, on 2026-12-03), checks it against the release's SHA256SUMS, and sets
+  `XO_SEED` to its `bin/xo` (the tarball holds `xo-vV-OS-ARCH/bin/xo`,
+  checked 2026-12-01). The seed and the newest public release are the
+  same version today; a seed cut without a release would leave CI one
+  minor behind, so `seed-cut.sh` would bump the input, or seed cuts and
+  releases stay paired.
+- **The push gate's steps.** `gate_required_steps` in
+  `scripts/lead/gatelib.sh` reads only the changed paths and the tree
+  (checked 2026-12-01 with an empty HOME: `compiler/ssa/opt.xo` and
+  `std/json.xo` gave `selfbuild seedbuild`, README.md gave nothing), so the
+  `needs` job runs the same rule pushq.sh uses, against the PR's base.
+- **Rotations without a state file.** racelong.sh and fuzzrot.sh keep
+  their place in `~/xo-lead/xw/sched/*.state`. A workflow has no state, so
+  the run number picks the slice: units `[(run-1)*N, run*N)` modulo the
+  list, and fuzz seeds from `1000000 + run*10000`. Two differences from
+  the host scripts: a unit the budget skipped waits a full turn, and a
+  fuzz run over 10000 seeds would overlap the next run's range.
+- **Failures.** A failed job keeps its log as an artifact (7 to 14 days)
+  and writes the failing units to the job summary. Nothing files an xw
+  task yet (see Next steps).
+
+## Runner minutes per run
+
+Measured figures come from our hosts; runner figures are estimates
+(unverified until a workflow runs). Host 2 has 18 CPUs (`stdproven
+racelong-r1: 1f097d40b75, Linux aarch64, 18 CPUs`); a standard runner has
+4 vCPUs (3 on macos-15), so CPU-bound parallel work is estimated at 3 to
+4.5 times host 2's time, serial work at about the same. Each job also pays
+about 6 minutes of setup (checkout, setup-go, apt clang, the seed, a cold
+`xobuild`), estimated.
+
+| Workflow job | Measured on our hosts | Estimate a run on a runner |
+|---|---|---|
+| gate: needs | under 1 s (gatelib) | 1 min |
+| gate: repo only (scripts, docs) | repo 68 to 71 s (l1092, l1099, l1100 gate logs) | 8 to 12 min |
+| gate: closure change | repo 70 s, selfbuild 31 to 44 s, smoke 12 to 15 s, seedbuild 45 to 57 s (same logs) | 15 to 25 min |
+| postsubmit: small | mainsmall lease median 29.4 min, max 45.5 (xw jobs, 21 leases, 7 days to 2026-12-01) | 100 to 140 min |
+| postsubmit: short | hourly lease median 50.9 min, max 72.9 (xw jobs, 17 leases, 7 days) | 160 to 240 min |
+| postsubmit: wasm | not measured here (mainwasm, daily on host 2) | unmeasured; timeouts 80 + 60 min |
+| postsubmit: darwin | maindarwin job median 2.4 min (xw jobs, 7 runs) | 8 to 12 min (macOS) |
+| racelong: one slice | budget 40 min on host 2 (racelong.sh) | up to 186 min (180 min budget), plus 20 to 40 min for a race runtime build on a cache miss |
+| fuzzrot: one platform | 15 min a module (fuzzrot.sh) | about 66 min (4 x 15 plus setup) |
+
+Per day, at main's push rate (commits a day for the 7 days to 2026-12-01:
+114, 14, 11, 26, 82, 101, 33; median 33):
+
+| Workflow | Runs a day | Runner minutes a day (estimate) |
+|---|---|---|
+| gate | one a pull request: 11 to 114 | 300 to 2,900 (at 20 min a closure gate, 10 for the rest) |
+| postsubmit | 2 | about 600 to 800, of which 16 to 24 macOS |
+| racelong | 4 x 4 platforms | up to 3,000, of which up to 750 macOS |
+| fuzzrot | 4 x 2 platforms | about 530 |
+| total | | about 4,400 to 7,200 |
+
+Cost: standard GitHub-hosted runners (including ubuntu-24.04-arm and
+macos-15) are free for public repositories, with a concurrency limit per
+plan (about 20 jobs, 5 of them macOS, on the free organization plan) and a
+6 hour job limit. Unverified: from GitHub's documentation as last read,
+not checked against the xo-lang organization's plan; check
+https://docs.github.com/en/actions/concepts/runners/github-hosted-runners
+before this lands. The busiest moment (4 racelong slices, 2 fuzz jobs and
+a few gates) stays under 20 jobs; macOS is 1 job at a time.
+
+## What stays on our hosts
+
+- **Timing.** `xo bench --ab` on host 1, callgrind instruction counts,
+  identity checks, the amd64 sample: shared runners vary too much for a
+  speed claim (decision 0340).
+- **The full suites.** internal/llvm and internal/arm64 in full, cmd/xo,
+  corpora-all, the full fixed point (hourly.sh's second half, about 3 GB
+  of outputs a run) and the 12 hour full tier: a 4 CPU, 16 GB runner
+  would need 2 to 4 hours a suite and OOM risk on the llvm goldens (#1094:
+  clang peaks at 0.95 to 1.44 GB a golden).
+- **Seeds and releases.** seed-cut.sh and seed-upload.sh (the private
+  bucket), release builds, Windows code signing (Azure keys in the Mac's
+  keychain), darwin signing.
+- **The agents' push queue.** pushq.sh and offload-gate.sh stay the gate
+  for direct pushes to main; gate.yml adds the same check for outside pull
+  requests. Whether gate.yml becomes required for agents' pushes is the
+  owner's call.
+- **windows/arm64, FreeBSD, riscv64** (the VM and hosts), xo-ai model runs,
+  stress runs and Proven evidence commits, the IR manifest cache, and xw
+  (private repository).
+
+## Open questions for the owner
+
+1. Answered 2026-12-03 (#628): gate only, measured a week.
+2. Answered 2026-12-03 (#628): ci.yml removed.
+3. Do racelong and fuzzrot keep running on hosts 2 and 3 too, or move to
+   the runners (the runners would then carry their own state, see Next
+   steps)?
+4. Seed pin: seed-cut.sh bumps xo-setup's `seed` input, or each seed cut
+   comes with a public release?
+
+## Next steps
+
+1. With the owner's OK to push the branch to xo-lang/xo: run each
+   workflow once by `workflow_dispatch` (`gh workflow run racelong.yml
+   --ref l1109`), record the measured minutes here in place of the
+   estimates.
+2. Failures into xw: an xw schedule job that reads `gh run list
+   --workflow racelong.yml --json conclusion,url` once a day and files a
+   bug task per failed run (an xw-1 task).
+3. Rotation state on the runners: keep the place in a small file in the
+   Actions cache (`actions/cache` keyed by run number, restored by
+   prefix) so a skipped unit goes first next time, as racelong.sh does.
+4. Windows race units: a linux job that builds the windows-amd64 race
+   runtime with MinGW-w64 (race-runtime.sh windows-amd64) and passes it to
+   the windows job as an artifact.
+
+Last verified: 2026-12-03.

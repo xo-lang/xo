@@ -192,7 +192,9 @@ tasks to a current agent. Retired: Xo Lang 2, Xo Lang 3, Azure 1.
   (`offload-winarm.env`, Xo Lang 2's lane). Any test, build, or
   measurement may run there without asking. A failure seen on one host
   only is observed on that host first.
-- CI is retired (decision 0423); `gh workflow run ci.yml` has no runner.
+- The EC2 CI is retired (decision 0423; ci.yml removed 2026-12-03). Public
+  CI (ADR 0774 item 5) is only gate.yml on xo-lang/xo, under a week's
+  measure (task #1229); pushq.sh stays the push gate.
 
 ## Tests and pushes (current rules)
 

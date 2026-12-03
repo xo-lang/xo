@@ -61,6 +61,11 @@ Measured 2026-12-01 on the Mac (default caches, five std modules),
 5. **Public CI** (GitHub Actions on the public repository) carries item
    2 once the repository question is settled (owner, 2026-12-01: the
    public repository as the main one); that record supersedes 0423.
+   Addendum 2026-12-03 (owner, xw decision #628 on ask #565, task
+   #1229): only the gate workflow lands (gate.yml and the xo-setup
+   action), run on xo-lang/xo on pull requests, pushes to main and by
+   hand, measured for a week; ci.yml is removed. The scheduled
+   workflows wait on the measure (infrastructure/public-ci-draft.md).
 
 ## Consequences
 

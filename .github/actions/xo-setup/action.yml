@@ -1,0 +1,70 @@
+# xo-setup: the toolchain every public CI job needs (ADR 0774 item 5, task
+# #1109, landed with gate.yml in #1229): Go from go.mod, clang and lld, and the seed xo
+# from the public GitHub release (no S3 bucket and no secret: XO_SEED names
+# the release's bin/xo, internal/xotool's FetchSeed is never asked).
+name: xo-setup
+description: Go, clang and lld, and the seed xo from the public release
+inputs:
+  seed:
+    description: the release tag the seed comes from (release N builds with N-1, decision 0216)
+    default: v0.58.0
+  race-runtime:
+    description: "1: restore (or build once) the race runtime scripts/race-runtime.sh makes"
+    default: "0"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+        cache: true
+    - name: clang and lld (linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q clang-19 lld-19 llvm-19
+        echo "XO_CLANG=$(command -v clang-19)" >> "$GITHUB_ENV"
+        echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+    - name: clang (windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      # the runner image carries LLVM; the version is checked, not assumed
+      run: clang --version | head -1
+    - name: seed xo
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SEED: ${{ inputs.seed }}
+      run: |
+        os=$(uname -s | tr A-Z a-z); arch=$(uname -m)
+        case $os in mingw*|msys*) os=windows ;; esac
+        case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+        name=xo-$SEED-$os-$arch
+        d=$RUNNER_TEMP/seed
+        mkdir -p "$d"
+        gh release download "$SEED" -R xo-lang/xo -p "$name.tar.gz" -p SHA256SUMS -D "$d"
+        (cd "$d" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c -)
+        tar xzf "$d/$name.tar.gz" -C "$d"
+        x=$d/$name/bin/xo; [ "$os" = windows ] && x=$x.exe
+        "$x" version
+        echo "XO_SEED=$x" >> "$GITHUB_ENV"
+    # xo's ThreadSanitizer runtime (decision 0273 part 3), keyed like
+    # race-rt.sh by race-runtime.sh's hash: built once per runner kind on a
+    # cache miss (compiler-rt at the pinned LLVM release), then installed in
+    # the checkout's lib/xo/race/, as race-rt.sh --local does on the Mac
+    - id: rtc
+      name: race runtime cache
+      if: inputs.race-runtime == '1'
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/race-out
+        key: race-rt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/race-runtime.sh') }}
+    - name: race runtime build (cache miss)
+      if: inputs.race-runtime == '1' && steps.rtc.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash scripts/race-runtime.sh "$RUNNER_TEMP/race-work" "$RUNNER_TEMP/race-out"
+    - name: race runtime install
+      if: inputs.race-runtime == '1'
+      shell: bash
+      run: mkdir -p lib/xo && cp -R "$RUNNER_TEMP/race-out/lib/xo/race" lib/xo/
