@@ -445,8 +445,33 @@ the stage 1 encoder and the branch stay for later.
   The other 22 used `use c`: 306822bbb5 links such a program against glibc
   dynamically (elflink's dynamic mode: libc.so.6, libm.so.6, libpthread.so.0
   by symbol table), its C files compiled by clang for linux/riscv64 with
-  `-mno-relax -fno-pic` against `XO_LINUXSYSROOT`; a `-l` flag other than
+  `-mno-relax -fPIE` against `XO_LINUXSYSROOT`; a `-l` flag other than
   libc's own libraries is refused with a pointer to `--backend=llvm`. Time
   zones: the zone table goes into the executable as the LLVM build's does
-  (1b22a4656a). Next: the census again, the goldens under qemu-riscv64 on
-  host 4, and the identity check against the LLVM build's output.
+  (1b22a4656a). Census nb6 (host 3, at 16bf76dbdc): 987 of 1,010 built;
+  22 of the 23 others are the `use c` goldens, which host 3 cannot build
+  (no riscv64 sysroot). On host 4 (sysroot set) the `use c` goldens first
+  all failed to link: the runtime's weak sanitizer hooks became libc.so.6
+  imports needing copy relocations (the link now reaches a weak symbol no
+  library defines as 0, as the static link does; then 8 of 22 passed),
+  then the C's `-fno-pic` code used absolute HI20 relocations and a copy
+  relocation for glibc's `stderr` (the C is now compiled `-fPIE`, so
+  glibc's data is reached through the GOT; 17 passed), then clang's jump
+  tables held label differences as R_RISCV_ADD32 and SUB32 pairs (the
+  linker sums R_RISCV_ADD8 to SUB64 per address; 18 passed, all 22
+  built), then sqlite's `log` asked libm.so.6 for arm64's GLIBC_2.29
+  version, which riscv64's libm lacks (exp, exp2, log, log2 and pow are
+  GLIBC_2.27 there; the table's other 59 entries past 2.27 match a
+  riscv64 sysroot's libraries). nb6's 23rd failure, big_struct, had a `j`
+  past jal's 1 MiB: a far j or jal is now relaxed to auipc and jalr.
+  Then the sqlite goldens bound stat64 at GLIBC_2.27, which riscv64's
+  glibc lacks (stat and the rest are 2.33 only): the link defines them as
+  calls of __xstat and the rest (2.27), as libc_nonshared.a does.
+  use_c_read_ranges ran with wrong sums: riscv64 builds kept a
+  List[UInt8] at 8 bytes an element while std/native reads it packed on
+  every native target (Bytes.from_list), so riscv64 now packs lists like
+  the other native backends, and a packed Float32 load is flw. On host 4
+  at 2026-12-03 all 22 `use c` goldens build and print want.txt under
+  qemu-riscv64 (t1175 uc1, rva22u64 qemu cpu). Next: the full golden
+  run under qemu-riscv64 on host 4 and the identity check against the
+  LLVM build's output.

@@ -283,6 +283,111 @@ test "a static riscv64 link takes a weak undefined symbol's address as 0" {
   expect(entry + hs * 4096 + lo) == 0
 }
 
+// a weak undefined symbol glibc does not define, in a link with glibc
+// (a `use c` program's runtime: the sanitizer hooks' `lla` and calls,
+// task #1175): reached as 0 and called as nops, as in a static link, not
+// an import from libc.so.6 that would need a copy relocation
+const RV_DYN_WEAK = r#"	.text
+	.globl	main
+	.p2align	2
+	.type	main,@function
+main:
+	.weak	hook
+.Lw0:
+	auipc	a0, %pcrel_hi(hook)
+	addi	a0, a0, %pcrel_lo(.Lw0)
+	beqz	a0, .Lw1
+	call	hook
+.Lw1:
+	call	puts
+	li	a0, 0
+	ret
+"#
+
+test "a riscv64 link with glibc takes a weak symbol glibc lacks as 0" {
+  let obj = match assemble_elf_rv64(RV_DYN_WEAK.bytes()) {
+    Ok(x) => x
+    Err(e) => fault("assemble: ${e}")
+  }
+  let exe = match link_elf([LinkInput{path: "rv.o", data: obj}], ElfLinkOpts{static: false}) {
+    Ok(x) => x
+    Err(e) => fault("link: ${e}")
+  }
+  expect(Int(exe[18]) + Int(exe[19]) * 256) == 243
+  expect(rv_has(exe, "GLIBC_2.27")) == true
+}
+
+// a label difference in .rodata, as clang leaves a C switch's jump
+// table (.word .LBB - .LJTI) to the linker: R_RISCV_ADD32 of one label and
+// R_RISCV_SUB32 of the other at the same word (task #1175). Xo's
+// assembler writes R_RISCV_64 for each .quad; the test turns the first
+// into the ADD32 and the second into the SUB32 at the first's offset.
+const RV_ADDSUB = r#"	.text
+	.globl	_start
+	.p2align	2
+_start:
+	nop
+.Lx:
+	nop
+.Ly:
+	li	a7, 93
+	ecall
+	.section .rodata
+	.p2align	3
+	.quad	.Ly
+	.quad	.Lx
+	.ascii	"XOADDSUB"
+"#
+
+test "riscv64 links an ADD32 and SUB32 pair as the difference of their labels" {
+  let obj = match assemble_elf_rv64(RV_ADDSUB.bytes()) {
+    Ok(x) => x
+    Err(e) => fault("assemble: ${e}")
+  }
+  var b = BytesBuilder.new()
+  b.write(obj)
+  let shoff = rd64(obj, 0x28)
+  let shnum = Int(obj[0x3c]) + Int(obj[0x3d]) * 256
+  var r32: List[Int] = []
+  for k in 0..shnum {
+    let sh = shoff + 64 * k
+    if rd32(obj, sh + 4) != 4 {
+      continue
+    }
+    let off = rd64(obj, sh + 0x18)
+    let size = rd64(obj, sh + 0x20)
+    for e in 0..size / 24 {
+      let at = off + 24 * e
+      if (rd64(obj, at + 8) & 0xffffffff) == R_RISCV_64 {
+        r32.push(at)
+      }
+    }
+  }
+  expect(r32.len()) == 2
+  let info0 = rd64(obj, r32[0] + 8)
+  let info1 = rd64(obj, r32[1] + 8)
+  b.put_le(r32[0] + 8, (info0 - R_RISCV_64) + 35, 8)
+  b.put_le(r32[1] + 8, (info1 - R_RISCV_64) + 39, 8)
+  b.put_le(r32[1], rd64(obj, r32[0]), 8)
+  let exe = match link_elf([LinkInput{path: "rv.o", data: b.freeze()}], ElfLinkOpts{static: true}) {
+    Ok(x) => x
+    Err(e) => fault("link: ${e}")
+  }
+  let m = "XOADDSUB".bytes()
+  var at = -1
+  for i in 8..exe.len() - m.len() + 1 {
+    if exe[i..i + m.len()] == m {
+      at = i
+      break
+    }
+  }
+  expect(at > 0) == true
+  // .Ly - .Lx (one nop) in the first word, the rest untouched
+  expect(rd32(exe, at - 16)) == 4
+  expect(rd32(exe, at - 12)) == 0
+  expect(rd64(exe, at - 8)) == 0
+}
+
 // the zone data object compiler/xo/ld.xo's tz_object_elf writes for the
 // native riscv64 backend (task #1175): a `//` comment, .rodata, the
 // .data.rel.ro table of absolute addresses, and xo_tz_table's pc
@@ -382,5 +487,76 @@ test "a riscv64 branch past 4 KiB is relaxed to the inverted branch over a jal" 
   match assemble_elf_rv64(s2.freeze().bytes()) {
     Ok(o) => expect(o.len() > 4400) == true
     Err(e) => expect(e) == ""
+  }
+}
+
+// a jump past jal's 1 MiB (big_struct's one function, task #1175): j
+// becomes auipc t6 and jalr x0 through t6, jal a call through ra
+test "a riscv64 jump past 1 MiB is relaxed to auipc and jalr" {
+  for (m, rd) in [("j", 31), ("jal", 1)] {
+    var b = StrBuilder.new()
+    b.write("\t.text\nf:\n\t${m} far\n")
+    for _ in 0..262200 {
+      b.write("\tnop\n")
+    }
+    b.write("far:\n\tret\n")
+    let src = b.freeze()
+    let relaxed = bstr(rv_relax(src.bytes(), [3], 0))
+    expect(relaxed.contains(if m == "j" { "\tjump far, t6\n" } else { "\tcall far\n" })) == true
+    match assemble_elf_rv64(src.bytes()) {
+      Ok(o) => {
+        // .text first, after the 64 byte header: auipc rd, then jalr
+        // with rs1 = rd and the link register x0 (j) or ra (jal)
+        let w0 = rd32(o, 64)
+        let w1 = rd32(o, 68)
+        expect(w0 & 0xfff) == (rd << 7) | 0x17
+        expect(w1 & 0xfffff) == (rd << 15) | ((if m == "j" { 0 } else { 1 }) << 7) | 0x67
+        // together the distance from the auipc to far: the 8 byte pair and
+        // 262200 nops
+        var lo = w1 >> 20
+        if lo >= 2048 {
+          lo -= 4096
+        }
+        expect((w0 >> 12) * 4096 + lo) == 8 + 262200 * 4
+      }
+      Err(e) => fault("assemble ${m}: ${e}")
+    }
+  }
+}
+
+// riscv64's libm defines exp, exp2, log, log2 and pow at GLIBC_2.27 only
+// (native_sqlite's log@GLIBC_2.29 failed to load, task #1175)
+test "the riscv64 glibc table versions libm's exp and log at 2.27" {
+  let m = glibc_versions_rv64()
+  for f in ["exp", "exp2", "log", "log2", "pow"] {
+    expect(m.get(f.bytes())) == Some(("libm.so.6", "GLIBC_2.27"))
+  }
+  expect(m.get("sin".bytes())) == Some(("libm.so.6", "GLIBC_2.27"))
+}
+
+// riscv64's glibc has stat64 at GLIBC_2.33 only: a dynamic link reaches
+// it through __xstat (GLIBC_2.27), as libc_nonshared.a does (task #1175)
+test "a riscv64 link with glibc calls stat through __xstat" {
+  expect(nonshared_rv64("stat64")) == Some("\t.globl stat64\n\t.p2align 2\n\t.type stat64, %function\nstat64:\n\tmv a2, a1\n\tmv a1, a0\n\tli a0, 0\n\ttail __xstat\n")
+  expect(nonshared_rv64("puts")) == None
+  match nonshared_rv64("fstatat") {
+    Some(src) => {
+      match assemble_elf_rv64(("\t.text\n" + src).bytes()) {
+        Ok(_) => {}
+        Err(e) => fault("assemble: ${e}")
+      }
+    }
+    None => fault("no fstatat body")
+  }
+}
+
+// The start code is followed by the link's shims in one source: without
+// its last newline, "ebreak" and stat64's ".globl" shared a line and the
+// native_sqlite goldens did not link (task #1175)
+test "the riscv64 start code ends with a newline" {
+  expect(RV_START.ends_with("\n")) == true
+  match assemble_elf_rv64(("\t.text\n" + RV_START + (nonshared_rv64("stat64") ?? "")).bytes()) {
+    Ok(_) => {}
+    Err(e) => fault("assemble: ${e}")
   }
 }

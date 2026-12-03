@@ -56,7 +56,9 @@ fn rv_inv_br(m: Str) -> Str {
 }
 
 /// src with the branches on lines far (1-based) relaxed: `b<c> ops, L`
-/// as `b<!c> ops, next` and `j L` (a label of round's).
+/// as `b<!c> ops, next` and `j L` (a label of round's), and a jump past
+/// jal's 1 MiB as auipc and jalr (`jump L, t6`, or `call L` for a jal
+/// that links ra).
 fn rv_relax(src: Bytes, far: List[Int], round: Int) -> Bytes {
   var want: Map[Int, Bool] = {}
   for l in far {
@@ -90,6 +92,21 @@ fn rv_relax(src: Bytes, far: List[Int], round: Int) -> Bytes {
         }
         o.bytes("\t${inv} ${args.join(", ")}, ${lab}\n\tj ${bstr(ops[ops.len() - 1])}\n${lab}:".bytes())
         done = true
+      }
+      let m = bstr(t[0..k])
+      if !done && (m == "j" || m == "jal") && ops.len() >= 1 {
+        // j L (or jal x0, L) as jump L, t6; jal L (or jal ra, L) as call L.
+        // t6 is a template's own register (arm64's x17), live within one
+        // template only, never across its jump
+        let target = bstr(ops[ops.len() - 1])
+        let rd = if m == "j" { "zero" } else if ops.len() == 1 { "ra" } else { bstr(ops[0]) }
+        if rd == "zero" || rd == "x0" {
+          o.bytes("\tjump ${target}, t6".bytes())
+          done = true
+        } else if rd == "ra" || rd == "x1" {
+          o.bytes("\tcall ${target}".bytes())
+          done = true
+        }
       }
     }
     if !done {
@@ -189,9 +206,14 @@ fn (var a: Asm) rv_elf_fix(f: Fix) -> Bool {
       }
       a.sects[f.sect].words[f.at] = w | rv_b_imm(d)
     } else {
-      if d % 2 != 0 || d < -1048576 || d >= 1048576 {
-        a.err = "line ${f.line}: jump out of range"
+      if d % 2 != 0 {
+        a.err = "line ${f.line}: jump to an odd offset"
         return false
+      }
+      if d < -1048576 || d >= 1048576 {
+        // a jump past 1 MiB: relaxed by the next round to auipc and jalr
+        a.rv_far.push(f.line)
+        return true
       }
       a.sects[f.sect].words[f.at] = w | rv_j_imm(d)
     }

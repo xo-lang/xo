@@ -114,3 +114,11 @@ test "a windows build reads use c headers for its own triple (task #736)" {
   expect(cbind_cross_flags("darwin/arm64", ["darwin/arm64"], "", "")) == []
   expect(cbind_cross_flags("linux/amd64", ["linux/amd64", "linux/arm64"], "", "")) == []
 }
+
+test "a riscv64 use c compile is position independent, without linker relaxation" {
+  let f = rv_c_flags(["--target=riscv64-linux-gnu", "-fuse-ld=lld", "-fno-pic"])
+  expect(f.contains("-fPIE")) == true
+  expect(f.contains("-fno-pic")) == false
+  expect(f.contains("-mno-relax")) == true
+  expect(f.any(fn(x) { x.starts_with("-fuse-ld=") })) == false
+}

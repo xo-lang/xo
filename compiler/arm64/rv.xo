@@ -487,7 +487,9 @@ fn rv_fp_mem(op: Str, fp: Bool) -> Str {
   match op {
     "ld" => "fld"
     "sd" => "fsd"
-    "lw" => "flw"
+    // a 32-bit ldr is lwu on an integer register (zero extended); a
+    // packed List[Float32]'s element is a single (task #1175)
+    "lw" | "lwu" => "flw"
     "sw" => "fsw"
     _ => ""
   }

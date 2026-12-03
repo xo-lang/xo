@@ -926,8 +926,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   c.set_trace = o.trace_support
   // dwline.built(): the DWARF readers are in a program that has DWARF
   // (xo asm prints assembly and keeps them)
-  // the native and LLVM backends; wasm keeps its own
-  c.pack_lists = o.pack_lists && (o.backend.is_empty() || o.backend == "arm64" || o.backend == "amd64" || o.backend == "llvm")
+  c.pack_lists = o.pack_lists && backend_packs_lists(o.backend)
   // the prototype is arm64's only (decision 0370)
   c.inline_str = o.inline_str && (o.backend == "arm64" || (o.backend.is_empty() && host_arch() == "arm64"))
   if o.inline_str && !c.inline_str && (o.cmd is "build" | "run" | "test") {
@@ -4794,6 +4793,16 @@ fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput
 /// binding's -l flag for one of them needs no library file.
 const RV_GLIBC_LIBS = ["-lc", "-lm", "-lpthread", "-ldl", "-lrt"]
 
+/// The clang flags of a riscv64 `use c` compile: the LLVM cross build's
+/// without its linker, no linker relaxation (Xo's ELF linker relaxes
+/// nothing), and position independent code for an executable: a global
+/// of glibc's (stderr) is reached through the GOT, not an absolute
+/// HI20 address the dynamic link could give only by a copy relocation,
+/// which a linker that reads no shared library cannot make (task #1175).
+fn rv_c_flags(cross: List[Str]) -> List[Str] {
+  cross.filter(fn(f) { !f.starts_with("-fuse-ld=") && f != "-fno-pic" && f != "-fno-pie" }) + ["-mno-relax", "-fPIE"]
+}
+
 /// The objects of a riscv64 program's `use c` bindings (task #1175,
 /// decision 0645 plan item 4): each binding's C compiled by clang for
 /// riscv64 against the glibc sysroot XO_LINUXSYSROOT names, with no
@@ -4818,7 +4827,7 @@ fn rv_c_objects(os: Os, o: Opts, c: check.Checker, dir: Str, host: Str, rvlevel:
     }
     let clang = os.env.get("XO_CLANG") ?? "clang"
     // the compile's flags: the LLVM cross build's, but the linker's
-    let cf = llvm_cross_flags(host, "riscv64-linux-gnu", sysroot, rvlevel).filter(fn(f) { !f.starts_with("-fuse-ld=") }) + ["-mno-relax", "-fno-pic"]
+    let cf = rv_c_flags(llvm_cross_flags(host, "riscv64-linux-gnu", sysroot, rvlevel))
     let (objs, cerr) = c_objects(os, clang, cf, srcs, dir, trimpath_eff(o))
     if !cerr.is_empty() {
       os.stdio.eprint(cerr)

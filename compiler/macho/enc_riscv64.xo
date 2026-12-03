@@ -583,6 +583,18 @@ pub fn rv_encode(m: Str, ops: List[Bytes]) -> RvEnc {
       let rd = if m == "call" { 1 } else { 0 }
       return RvEnc{words: [(link << 7) | RV_AUIPC, rv_i(0, link, 0, rd, RV_JALR)], fx: FX_RV_CALL, name: ops[0]}
     }
+    "jump" => {
+      // jump L, rt: auipc rt, 0; jalr x0, 0(rt), R_RISCV_CALL_PLT on the
+      // auipc (llvm-mc's pseudo: a jump past jal's 1 MiB)
+      if n != 2 {
+        return rv_bad()
+      }
+      let rt = rv_xreg(ops[1])
+      if rt <= 0 {
+        return rv_bad()
+      }
+      return RvEnc{words: [(rt << 7) | RV_AUIPC, rv_i(0, rt, 0, 0, RV_JALR)], fx: FX_RV_CALL, name: ops[0]}
+    }
     "nop" => return if n == 0 { rv_one(RV_OP_IMM) } else { rv_bad() }
     "mv" | "not" | "neg" | "negw" | "sext.w" | "seqz" | "snez" | "sltz" | "sgtz" => {
       if n != 2 {

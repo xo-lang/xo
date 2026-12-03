@@ -48,3 +48,12 @@ test "a bare --since leaves the next argument to the directories" {
   expect(takes_next_arg(value_flags(), "backend")) == true
   expect(takes_next_arg(value_flags(), "race")) == false
 }
+
+// Task #1175: std/native reads a List[UInt8]'s bytes packed on every
+// native target (Bytes.from_list), so every native backend packs lists;
+// riscv64 did not, and Bytes.from_list of 0..100 summed to 78, not 4950.
+test "every native backend packs lists" {
+  for be in ["", "arm64", "amd64", "llvm", "riscv64"] {
+    expect(backend_packs_lists(be)) == true
+  }
+}

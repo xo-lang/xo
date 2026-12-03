@@ -26,6 +26,17 @@ fn host_os_name() -> Str {
 /// linux/amd64 release's xo1 is an amd64 binary, decision 0178 switch
 /// point B; built by the LLVM backend on an x86-64 host, where xo1's
 /// LLVM builds target the host and --no-gc defaults to LLVM).
+/// Whether a build with backend be stores a List of a sized integer in its
+/// width (--pack-lists, decision 0369): every native backend and LLVM;
+/// wasm keeps its own layout. std/native reads a List[UInt8]'s packed
+/// bytes by address on every target but wasm (Bytes.from_list,
+/// BytesBuilder.write_list), so a native backend left out of this list
+/// miscompiles them: riscv64 was, and its Bytes.from_list copied the
+/// first bytes of 8-byte elements (task #1175).
+fn backend_packs_lists(be: Str) -> Bool {
+  be.is_empty() || be == "arm64" || be == "amd64" || be == "llvm" || be == "riscv64"
+}
+
 fn host_arch() -> Str {
   match target.arch {
     Amd64 => "amd64"

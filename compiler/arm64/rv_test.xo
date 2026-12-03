@@ -389,3 +389,11 @@ test "rv_li_lines builds constants as LLVM's RISCVMatInt" {
 test "rv_expand writes lla as an auipc and addi pair" {
   expect(rv_expand("\tlla a1, sym\n")) == ".Lxo_rvpc1:\n\tauipc a1, %pcrel_hi(sym)\n\taddi a1, a1, %pcrel_lo(.Lxo_rvpc1)\n\n"
 }
+
+// A packed List[Float32]'s element is loaded by a 32-bit ldr into an s
+// register: flw, not the integer lwu (use_c_views' packed_bytes[Float32]
+// was left untranslated, task #1175)
+test "rv_tpl loads a single into a float register" {
+  expect(rv_fp_of("ldr $wd0, [$u0, $u1, lsl #2]", ["d0"])) == "slli t5, $u1, 2; add t5, $u0, t5; flw $d0, 0(t5)"
+  expect(rv_fp_of("str $wu1, [$u0, #4]", ["u1"])) == "fsw $u1, 4($u0)"
+}

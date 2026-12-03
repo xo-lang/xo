@@ -5,10 +5,20 @@
 // /lib/ld-linux-riscv64-lp64d.so.1.
 
 const R_RISCV_RELAX = 51
+// a label difference clang leaves to the linker (a C switch's jump table
+// in .rodata: .word .LBB - .LJTI): the word plus the one symbol, less
+// the other (task #1175)
+const R_RISCV_ADD8 = 33
+const R_RISCV_ADD64 = 36
+const R_RISCV_SUB8 = 37
+const R_RISCV_SUB64 = 40
 
 /// glibc's crt1 for riscv64 (sysdeps/riscv/start.S): a0 the loader's
 /// fini, the stack holds argc and argv; the stack aligned for
 /// __libc_start_main. gp stays unset: an unrelaxed link never uses it.
+/// It ends with a newline (the blank line before the closing quotes): the
+/// link's shims follow it in the same source, and "ebreak" with stat64's
+/// ".globl" on its line did not assemble (task #1175).
 const RV_START = """	.globl _start
 	.p2align 2
 	.type _start,@function
@@ -25,16 +35,20 @@ _start:
 	mv a6, sp
 	call __libc_start_main
 	ebreak
+
 """
 
 /// glibc's symbol versions on riscv64: the port starts at 2.27, so every
-/// version before it is GLIBC_2.27 (the table's later ones stand).
+/// version before it is GLIBC_2.27, and so are libm's exp, exp2, log, log2
+/// and pow, whose GLIBC_2.29 versions (no SVID error handling) only the
+/// ports older than 2.29's change have; the table's other later versions
+/// stand (checked against a riscv64 glibc sysroot's libraries, 2026-12-03).
 fn glibc_versions_rv64() -> Map[Bytes, (Str, Str)] {
   var m = glibc_versions(false)
   for (k, (lib, ver)) in m.entries() {
     if ver.starts_with("GLIBC_2.") {
       let minor = parse_int(ver.trim_prefix("GLIBC_2.").split(".")[0].bytes()) ?? 99
-      if minor < 27 {
+      if minor < 27 || (lib == "libm.so.6" && ver == "GLIBC_2.29") {
         m.put(k, (lib, "GLIBC_2.27"))
       }
     }
@@ -65,6 +79,12 @@ fn rv_split(x: Int) -> (Int, Int) {
   (hi, lo)
 }
 
+/// Whether import i is reached as address 0: every import of a static
+/// link (all weak), and a dynamic link's weak import no library defines.
+fn (l: ELinker) zero_import(i: Int) -> Bool {
+  l.opts.static || (l.imports[i].weak && l.imports[i].lib.is_empty())
+}
+
 /// scan's riscv64 case: the GOT slots and the PLT stubs a relocation
 /// needs. False after an error.
 fn (var l: ELinker) scan_rv(o: Int, d: Int, i: Int, r: ERel) -> Bool {
@@ -76,7 +96,7 @@ fn (var l: ELinker) scan_rv(o: Int, d: Int, i: Int, r: ERel) -> Bool {
     return true
   }
   if r.typ == R_RISCV_CALL_PLT {
-    if l.opts.static {
+    if l.zero_import(i) {
       // a weak undefined callee: a nop or a ret (reloc_rv), no stub
       return true
     }
@@ -88,7 +108,7 @@ fn (var l: ELinker) scan_rv(o: Int, d: Int, i: Int, r: ERel) -> Bool {
     }
     return true
   }
-  if r.typ == R_RISCV_PCREL_HI20 && l.opts.static {
+  if r.typ == R_RISCV_PCREL_HI20 && l.zero_import(i) {
     // a weak undefined symbol's address (lla of a sanitizer hook, tested
     // against 0): static imports are all weak, at 0, which the text's
     // auipc reaches pc relative (reloc_rv, rv_hi_value), no copy
@@ -128,8 +148,21 @@ fn (var l: ELinker) reloc_rv(o: Int, s: ESect, base: Int, r: ERel) {
   if t == R_RISCV_RELAX {
     return
   }
+  if t >= R_RISCV_ADD8 && t <= R_RISCV_SUB64 {
+    let n = 1 << ((t - R_RISCV_ADD8) % 4)
+    if r.off + n > s.data.len() {
+      return l.fail("${path}: relocation ${t} past the end of ${s.name}")
+    }
+    var cur = 0
+    for b in 0..n {
+      cur = cur | (Int(s.data[r.off + b]) << (8 * b))
+    }
+    let (_, sum) = l.rv_sums.get(p) ?? (n, cur)
+    l.rv_sums.put(p, (n, if t < R_RISCV_SUB8 { sum + v } else { sum - v }))
+    return
+  }
   if t == R_RISCV_64 {
-    if imp && l.opts.static {
+    if imp && l.zero_import(i) {
       l.patches.push(Patch{addr: p, size: 8, value: r.addend})
     } else if imp {
       l.dynrels.push(EDynRel{addr: p, typ: R_RISCV_64, sym: i + 1, addend: r.addend})
@@ -162,7 +195,7 @@ fn (var l: ELinker) reloc_rv(o: Int, s: ESect, base: Int, r: ERel) {
     l.patches.push(Patch{addr: p, size: 4, value: (ins & 0xfff) | rv_j_imm(x)})
   } else if t == R_RISCV_CALL_PLT {
     let jalr = if r.off + 8 <= s.data.len() { rd32(s.data, r.off + 4) } else { 0 }
-    if imp && l.opts.static {
+    if imp && l.zero_import(i) {
       // a weak undefined callee (the sanitizer hooks): a call becomes
       // two nops, a tail call (jalr x0) a nop and a ret, as the arm64
       // link's
@@ -210,5 +243,14 @@ fn (var l: ELinker) reloc_rv(o: Int, s: ESect, base: Int, r: ERel) {
     }
   } else {
     l.fail("${path}: riscv64 relocation type ${t} in ${s.name} is not supported")
+  }
+}
+
+/// The ADDn and SUBn relocations' sums (reloc_rv), each a patch of its
+/// width, wrapped to it.
+fn (var l: ELinker) rv_sums_patch() {
+  for (at, (n, sum)) in l.rv_sums.entries() {
+    let v = if n == 8 { sum } else { sum & ((1 << (8 * n)) - 1) }
+    l.patches.push(Patch{addr: at, size: n, value: v})
   }
 }

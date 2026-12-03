@@ -34,3 +34,12 @@ and lstat call glibc's __xstat family". `mknod`, `atexit`, and
 when an import of one appears (`__xmknod`, `__cxa_atexit` with
 `__dso_handle`, `__register_atfork`). Check a new link's imports
 against libc_nonshared.a's members, not only against glibc.xo.
+
+riscv64 (observed 2026-12-03, task #1175): the riscv64 port's glibc
+starts at 2.27 but still has `__xstat` and the rest at GLIBC_2.27, and
+`stat`, `stat64` and the rest only at GLIBC_2.33. The riscv64 dynamic
+link first skipped the shims and bound `stat64` at the port's base
+version, so native_sqlite stopped at load with "undefined symbol:
+stat64, version GLIBC_2.27". `nonshared_rv64` gives riscv64 the same
+bodies (version 0 in a0, a tail call); test "a riscv64 link with glibc
+calls stat through __xstat".

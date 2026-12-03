@@ -268,6 +268,9 @@ struct ELinker {
   dynrels: List[EDynRel] = []
   osects: List[EOSect] = []
   patches: List[Patch] = []
+  // riscv64's ADDn and SUBn relocations: the running value at an address
+  // (its size, the sum), made patches after relocate's loop (rv_sums)
+  rv_sums: Map[Int, (Int, Int)] = {}
   needed: List[Str] = []
   tls_start: Int = 0
   tls_size: Int = 0
@@ -813,10 +816,11 @@ fn (var l: ELinker) synthesize_start() {
           return
         }
       }
-    } else if !l.opts.static && !l.rv64 && !l.opts.freebsd {
-      // riscv64's glibc starts at 2.27, with no __xstat compatibility
-      // to bridge
-      match nonshared(n, l.amd64) {
+    } else if !l.opts.static && !l.opts.freebsd {
+      // riscv64's glibc exports stat and the rest at GLIBC_2.33 only, and
+      // __xstat and the rest at 2.27 (a use c program's stat64 had no
+      // 2.27 version to bind, task #1175)
+      match if l.rv64 { nonshared_rv64(n) } else { nonshared(n, l.amd64) } {
         Some(body) => src.write_str(body)
         None => {}
       }
@@ -903,6 +907,31 @@ fn nonshared(name: Str, amd64: Bool) -> Str? {
     }
     b.write("\tmov w0, #0\n\tb ${target}\n")
   }
+  Some(b.freeze())
+}
+
+/// nonshared on riscv64: the same bodies, the structure version 0 in a0
+/// (riscv64 takes the generic _STAT_VER, as arm64 does) and the jump a
+/// tail call.
+fn nonshared_rv64(name: Str) -> Str? {
+  if name == "pthread_atfork" {
+    return Some("\t.globl pthread_atfork\n\t.p2align 2\n\t.type pthread_atfork, %function\npthread_atfork:\n\tli a3, 0\n\ttail __register_atfork\n")
+  }
+  let (target, args) = match name {
+    "stat" | "stat64" => ("__xstat", 2)
+    "lstat" | "lstat64" => ("__lxstat", 2)
+    "fstat" | "fstat64" => ("__fxstat", 2)
+    "fstatat" | "fstatat64" => ("__fxstatat", 4)
+    _ => return None
+  }
+  var b = StrBuilder.new()
+  b.write("\t.globl ${name}\n\t.p2align 2\n\t.type ${name}, %function\n${name}:\n")
+  var i = args
+  while i > 0 {
+    b.write("\tmv a${i}, a${i - 1}\n")
+    i -= 1
+  }
+  b.write("\tli a0, 0\n\ttail ${target}\n")
   Some(b.freeze())
 }
 
@@ -1107,7 +1136,11 @@ fn (var l: ELinker) collect_imports() {
       l.fail("${bstr(name)} is not defined${rt_hint(bstr(name))}")
       return
     }
-    let (lib, ver) = vers.get(name) ?? ("libc.so.6", base)
+    // riscv64: a weak reference glibc does not define (the sanitizer
+    // hooks a program without --race leaves undefined) is an unversioned
+    // weak import that the text reaches as 0, as in the static link
+    // (zero_import, task #1175)
+    let (lib, ver) = if l.rv64 && weak && !vers.contains(name) { ("", "") } else { vers.get(name) ?? ("libc.so.6", base) }
     gcc = gcc || lib == "libgcc_s.so.1"
     dl = dl || lib == "libdl.so.2"
     l.import_ix.put(name, l.imports.len())
@@ -1725,6 +1758,9 @@ fn (var l: ELinker) relocate() {
         }
       }
     }
+  }
+  if l.rv64 {
+    l.rv_sums_patch()
   }
   // the GOT: defined symbols' addresses, imports bound by the loader
   for (slot, (imp, d, i)) in l.got.indexed() {
