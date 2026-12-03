@@ -22,3 +22,11 @@ in, after the caches, while /work is still under its target. Idle means
 no file read and nothing modified: a directory's atime moves whenever
 find reads it under relatime, so only files' atimes count. The container
 host's share is the owner's (OWNER-MORNING).
+
+**Again, 2026-12-03 (task #1227).** Host 2's /work fell to 11 GB free
+(12:45pm) and gates moved to host 3, 187 minutes of waits over 14 jobs
+(alert #375766). 27 GB was folders agents' hand written jobs left at
+/work's top level (l2-1155out, l1-*, x4-*), which no pass matched: the
+job pattern was gate*, spl*, tier*. offload-prune.sh's top_dirs pass now
+removes any top-level directory of the job user idle 48 hours, keeping
+those in use, named by a running job, or in OFF_PRUNE_TOP_KEEP.

@@ -112,8 +112,8 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   floor; it logs to /work/offload-prune.log. Why: measured 2026-11-13, the
   caches churn (host 2 wrote 11 GB of gocache and 4.5 GB of testbin in one
   hour, with under 20% of either read back), so an age prune before the
-  job found nothing old while one gate filled the disk. /work job
-  directories are never touched. Tests: scripts/lead/offload-prune_test.sh
+  job found nothing old while one gate filled the disk. Other /work
+  directories: see the #845 and #1227 passes below. Tests: scripts/lead/offload-prune_test.sh
   (a tmpfs tree in a local Linux container). A full walk that leaves /work
   under its target and frees under 1 GB writes `~/.cache/xo/.prune-dry`;
   for the next 60 minutes (OFF_PRUNE_DRY_MIN) jobs skip the walk unless
@@ -124,7 +124,16 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   free, first removes this user's /work/gate* trees and /work/ab*.out
   outputs nothing wrote into for 2 days (OFF_PRUNE_STALE_MIN) that no
   process works in, and /tmp/xo-* and /tmp/go-build* nothing wrote into
-  for a day (OFF_PRUNE_STALE_TMP_MIN); mtimes only. offload.sh writes each
+  for a day (OFF_PRUNE_STALE_TMP_MIN); mtimes only. Since 2026-12-03
+  (#1227) every walk also removes any other top-level /work directory of
+  this user idle 48 hours (OFF_PRUNE_TOP_MIN: no file read or written,
+  nothing changed) unless a process works in it or holds a file of it
+  open, a running job names it (a process's arguments, or a job body
+  `$OFFLOAD_JOB_TMP/off.*`), or it is priv, seed, tools, in, riscv64,
+  offgate-keep, golden-trace, golden-pass, race, sdk-daily, cache,
+  home, tmp (OFF_PRUNE_TOP_KEEP; a new store a lead script keeps across
+  runs at /work's top level goes on that list); logged as
+  `topdir`. Last verified: 2026-12-03. offload.sh writes each
   job's OFFLOAD-FREE-MB to `$LEAD/locks/hostfree/ENV` (gates too), and an
   offload-gate.sh lease carries `-disk=OFFGATE_MIN_FREE_GB` (12): heavyd
   skips a lane whose host's record is under it and at most 60 minutes old
