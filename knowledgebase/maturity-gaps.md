@@ -106,7 +106,8 @@ the date its probes last passed.
   Remaining item 1. Last verified 2026-12-01.
   Probe: `body [Rr]eport https://raw.githubusercontent.com/xo-lang/xo/main/SECURITY.md`
 - **Documentation for newcomers.** A 12-page tour whose examples run in
-  the playground, the book, and browsable API docs: pkg.xolang.org
+  the playground, the book (2 of 7 chapters; 3 to 7 are tasks #1210 to
+  #1214, 2026-12-03), and browsable API docs: pkg.xolang.org
   (decision 0589) for std and published modules, and xolang.dev's std
   reference. Last verified 2026-12-01.
   Probe: `http 200 https://xolang.dev/docs/tour/`
