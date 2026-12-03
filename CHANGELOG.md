@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (diagnostics, task #1213): XO0601 on Rust's `s.strip_prefix(p)` and `s.strip_suffix(p)` suggests `cut_prefix` and `cut_suffix` (both return an Option, as Rust's do), not `trim_prefix`, and `xs.sum()` on a List (Kotlin, Rust) notes and fixes it to `xs.fold(0, fn(a, b) { a + b })` (`0.0` for a `List[Float]`), not "did you mean `set`?".
 - Fix (diagnostics, task #1216): XO0601 on a capability method that only its test fake has (`Clock.sleeps` in a helper that takes `Clock`) cites the fake's own section of spec/std.md (8.2 for FakeClock, was 8.1 for every fake) and no longer offers a nearest-name fix (`sleeps` to `sleep`) that `xo fix` would apply as a different call.
 - Fix (std/http, native; task #1198): `Client.with_idle_pings` takes only its own PING's ack as the answer to its idle PING; a late ack of a PING a request sent kept a connection whose peer never answered in the pool.
 - Performance (LLVM backend, linux/riscv64; task #1181): a misaligned 8-byte read through the runtime's raw memory access is two aligned `ld`s and shifts, and 2 and 4-byte reads have no address test again: the test plus two half reads made byte-offset reads cost more than before it (time zone loading 1.32 times the guest instructions under qemu). Zone loading now takes 0.92 of what it took before the address test.

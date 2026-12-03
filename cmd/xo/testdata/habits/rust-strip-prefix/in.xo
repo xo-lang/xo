@@ -1,0 +1,3 @@
+fn rest(s: Str) -> Str {
+  s.strip_prefix("v") ?? s
+}

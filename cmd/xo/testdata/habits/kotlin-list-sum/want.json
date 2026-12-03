@@ -1,0 +1,36 @@
+[
+  {
+    "code": "XO0601",
+    "severity": "error",
+    "message": "`List[Int]` has no field or method `sum`",
+    "span": {
+      "file": "main.xo",
+      "line": 2,
+      "col": 6,
+      "end_line": 2,
+      "end_col": 9
+    },
+    "notes": [
+      {
+        "message": "`.sum()` is Kotlin and Rust; Xo folds the list, `xs.fold(0, fn(a, b) { a + b })` (spec/std.md 2)"
+      }
+    ],
+    "fixes": [
+      {
+        "title": "write `.fold(...)`",
+        "edits": [
+          {
+            "span": {
+              "file": "main.xo",
+              "line": 2,
+              "col": 6,
+              "end_line": 2,
+              "end_col": 11
+            },
+            "replace": "fold(0, fn(a, b) { a + b })"
+          }
+        ]
+      }
+    ]
+  }
+]

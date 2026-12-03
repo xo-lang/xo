@@ -1,0 +1,36 @@
+[
+  {
+    "code": "XO0601",
+    "severity": "error",
+    "message": "`Str` has no field or method `strip_prefix`",
+    "span": {
+      "file": "main.xo",
+      "line": 2,
+      "col": 5,
+      "end_line": 2,
+      "end_col": 17
+    },
+    "notes": [
+      {
+        "message": "did you mean `cut_prefix`? `.strip_prefix` is the Rust name; Xo's is `.cut_prefix` (spec/std.md 2)"
+      }
+    ],
+    "fixes": [
+      {
+        "title": "write `cut_prefix`",
+        "edits": [
+          {
+            "span": {
+              "file": "main.xo",
+              "line": 2,
+              "col": 5,
+              "end_line": 2,
+              "end_col": 17
+            },
+            "replace": "cut_prefix"
+          }
+        ]
+      }
+    ]
+  }
+]

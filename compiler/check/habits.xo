@@ -630,6 +630,9 @@ fn method_habit(name: Str) -> Str {
     "endswith" | "hasSuffix" | "HasSuffix" | "has_suffix" => "ends_with"
     "trim_start_matches" => "trim_prefix"
     "trim_end_matches" => "trim_suffix"
+    // Rust's strip_prefix returns an Option, as cut_prefix does
+    "strip_prefix" => "cut_prefix"
+    "strip_suffix" => "cut_suffix"
     "chars" => "runes"
     "as_bytes" | "into_bytes" => "bytes"
     "sort_unstable" => "sort"
@@ -799,7 +802,7 @@ fn method_habit_lang(name: Str) -> Str {
     "append" => "Python and Swift"
     "push_back" => "C++"
     "includes" | "has" | "trimStart" | "trimEnd" | "replaceAll" | "set" => "TypeScript"
-    "contains_key" | "to_uppercase" | "to_lowercase" | "trim_start_matches" | "trim_end_matches" | "chars" | "as_bytes" | "into_bytes" | "sort_unstable" | "insert" => "Rust"
+    "contains_key" | "to_uppercase" | "to_lowercase" | "trim_start_matches" | "trim_end_matches" | "strip_prefix" | "strip_suffix" | "chars" | "as_bytes" | "into_bytes" | "sort_unstable" | "insert" => "Rust"
     "TrimSpace" | "trim_space" | "HasPrefix" | "has_prefix" | "HasSuffix" | "has_suffix" | "ToUpper" | "ToLower" | "TrimLeft" | "TrimRight" => "Go"
     "some" | "every" | "trimLeft" | "trimRight" => "TypeScript"
     "has_key" => "Python 2"
@@ -956,6 +959,18 @@ fn (var c: Checker) habit_method(bt: Int, r: Int, sspan: Span, x: Expr, sel: Ide
       c.habit_note(d, "`.push_str(s)` is Rust; an Xo `Str` is immutable: `text += s` on a `var` binding, or a `StrBuilder` for many pieces (spec/std.md 2)")
       c.infer_args(args)
       return (c.unit_ty, true)
+    }
+    "sum" => {
+      // Kotlin's and Rust's `xs.sum()` (task #1213's book example hit
+      // "did you mean `set`?"): a List folds
+      let el = c.list_elem(r)
+      if el >= 0 && args.is_empty() {
+        let zero = if c.is_prelude(el, "Float") { "0.0" } else { "0" }
+        let d = c.error("XO0601", sel.span, report)
+        c.habit_note(d, "`.sum()` is Kotlin and Rust; Xo folds the list, `xs.fold(${zero}, fn(a, b) { a + b })` (spec/std.md 2)")
+        c.fix(d, "write `.fold(...)`", [c.replace_edit(Span{start: sel.span.start, end: span.end}, "fold(${zero}, fn(a, b) { a + b })")])
+        return (el, true)
+      }
     }
     "forEach" | "for_each" => {
       let d = c.error("XO0601", sel.span, report)
