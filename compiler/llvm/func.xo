@@ -486,13 +486,13 @@ fn (var g: Gen) fault_if(cond: Str, call: Str) {
 /// turns an align 1 load into w byte loads, shifts and ors (rv64gc does not
 /// promise fast misaligned access), 22 instructions for a word, so the
 /// load tests the address (task #1173): aligned, one load of alignment w;
-/// else the two halves, each align 1. One align 1 load in both arms is
-/// merged back into the byte sequence (the prototype in task #1173's
-/// notes); the halves keep the arms apart. Other targets: one align 1 load.
+/// else the two aligned words that hold it (load_pair, task #1181). One
+/// align 1 load in both arms is merged back into the byte sequence (the
+/// prototype in task #1173's notes). Other targets: one align 1 load.
 /// The result is the instruction text that gives the value (the phi), for
 /// g.set or g.def.
 fn (var g: Gen) load_any(it: Str, w: Int, p: Str, md: Str) -> Str {
-  if g.arch() != "riscv64" || w == 1 {
+  if g.arch() != "riscv64" || w < 8 {
     return "load ${it}, ptr ${p}, align 1${md}"
   }
   let pi = g.def("ptrtoint ptr ${p} to i64")
@@ -505,14 +505,36 @@ fn (var g: Gen) load_any(it: Str, w: Int, p: Str, md: Str) -> Str {
   let x1 = g.def("load ${it}, ptr ${p}, align ${w}${md}")
   g.emit("br label %${done}")
   g.start(un)
+  let x2 = if g.tsan { g.load_halves(it, w, p, md) } else { g.load_pair(p) }
+  g.emit("br label %${done}")
+  g.start(done)
+  "phi ${it} [ ${x1}, %${al} ], [ ${x2}, %${un} ]"
+}
+
+/// load_any's misaligned arm as two loads of half width, each align 1
+/// (LLVM splits them into bytes): a --race build's, whose ThreadSanitizer
+/// sees only IR loads.
+fn (var g: Gen) load_halves(it: Str, w: Int, p: Str, md: Str) -> Str {
   let ht = "i${4 * w}"
   let lo = g.def("zext ${ht} ${g.def("load ${ht}, ptr ${p}, align 1${md}")} to ${it}")
   let p2 = g.def("getelementptr i8, ptr ${p}, i64 ${w / 2}")
   let hi = g.def("zext ${ht} ${g.def("load ${ht}, ptr ${p2}, align 1${md}")} to ${it}")
-  let x2 = g.def("or ${it} ${g.def("shl ${it} ${hi}, ${4 * w}")}, ${lo}")
-  g.emit("br label %${done}")
-  g.start(done)
-  "phi ${it} [ ${x1}, %${al} ], [ ${x2}, %${un} ]"
+  g.def("or ${it} ${g.def("shl ${it} ${hi}, ${4 * w}")}, ${lo}")
+}
+
+/// load_any's misaligned arm for an 8-byte load on riscv64 (task #1181):
+/// the two aligned words that hold the bytes, shifted together, 9
+/// instructions where the halves took about 25 (zone_load 1.164 of the
+/// byte loads before #1173). A 2 or 4-byte load keeps LLVM's byte loads
+/// with no address test: the test cost more than it saved there
+/// (t1181 rv7, host 4). The second word ends inside the aligned
+/// word that holds p's last byte, so neither load leaves p's pages. LLVM
+/// would take bytes past the value's object as poison, so the loads are
+/// inline asm, marked as reading memory (#22) to keep them after earlier
+/// stores.
+fn (var g: Gen) load_pair(p: Str) -> Str {
+  let r = g.def("call { i64, i64, i64 } asm \"andi $0, $3, -8\\0Ald $1, 8($0)\\0Ald $0, 0($0)\\0Aandi $2, $3, 7\\0Aslli $2, $2, 3\\0Asrl $0, $0, $2\\0Aneg $2, $2\\0Asll $1, $1, $2\\0Aor $0, $0, $1\", \"=&r,=&r,=&r,r\"(ptr ${p}) #22")
+  g.def("extractvalue { i64, i64, i64 } ${r}, 0")
 }
 
 /// A w-byte store of y (type it) at p that may be misaligned (rt.mem_store,

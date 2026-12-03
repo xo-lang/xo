@@ -1,0 +1,38 @@
+// Task #1181: TestRiscv64LoadBudget counts this program's instructions
+// under qemu. Usage: main <zone|pbkdf2> <n>; each workload repeats n
+// times, so the count at n=21 less the count at n=1 is 20 repeats.
+// zone loads time zones (bench/perf/text zone_load) and pbkdf2 checks a
+// password against a PBKDF2-SHA256 hash of 2,000 iterations
+// (bench/perf/digest pbkdf2): both read words at byte offsets. At 200
+// iterations the count did not show the change (rv7: 0.96 of the count
+// before a69a071de5, while bench/perf digest pbkdf2 was 1.125).
+use std/crypto
+use std/time
+
+const HASH = "pbkdf2-sha256$2000$36jtUlKY2Yhch3B2IPw+Ag$XCxoT2tyDjiriwFlom9g9aYS0eNGa3KWiCNJ8bPSFN0"
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let w = args.get(0) ?? "zone"
+  let n = Int.parse(args.get(1) ?? "1") ?? 1
+  var h = 0
+  for _ in 0..n {
+    match w {
+      "zone" => {
+        // bench/perf/text zone_load's names, the missing one too
+        for name in ["Europe/Berlin", "America/New_York", "Australia/Lord_Howe", "Asia/Kathmandu", "America/Sao_Paulo", "Europe/Dublin", "Mars/Olympus"] {
+          match time.zone(name) {
+            Ok(z) => h += z.name().len()
+            Err(_) => h += 1
+          }
+        }
+      }
+      _ => {
+        if crypto.verify_password("correct horse", HASH) {
+          h += 1
+        }
+      }
+    }
+  }
+  os.stdio.println("${w} ${h}")
+}

@@ -327,6 +327,8 @@ fn runtime_decls() -> Str {
     "; a large constant's initializer, run once (func.xo big_const_init)",
     "attributes #20 = { uwtable noinline optnone }",
     "attributes #21 = { \"xo-norace\" uwtable noinline optnone }",
+    "; riscv64's misaligned word load (func.xo load_pair): reads memory, so it stays after earlier stores",
+    "attributes #22 = { nounwind willreturn memory(read) }",
     "",
     "!0 = !{!\"branch_weights\", i32 1, i32 4000}",
     "; TBAA: list headers, list elements, and reference counts never overlap",
