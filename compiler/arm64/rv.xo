@@ -255,7 +255,22 @@ fn rv_carry_tpl(lines: List[Str]) -> RT? {
 /// register with a shift (`$u2, lsl #3`, into t6), or an immediate (into
 /// t6 unless imm12 holds and the caller takes an immediate: then "#n").
 fn rv_src2(var x: RT, ops: List[Str], i: Int, takes_imm: Bool) -> Str {
-  if let Some(n) = imm_of(ops[i]) {
+  if let Some(n0) = imm_of(ops[i]) {
+    // `#hi, lsl #12` (a page offset past 4095): the immediate shifted
+    // (task #1230: the shift was dropped, and a table entry 14360 bytes
+    // in was read at 2075)
+    var n = n0
+    if ops.len() > i + 1 {
+      let sh = ops[i + 1]
+      if !sh.starts_with("lsl ") {
+        return ""
+      }
+      let k = imm_of(sh[4..sh.len()].trim()) ?? -1
+      if k < 0 || k > 63 {
+        return ""
+      }
+      n = n0.wrapping_shl(k)
+    }
     if takes_imm && rv_imm12(n) {
       return "#${n}"
     }

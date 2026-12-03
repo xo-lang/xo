@@ -20,6 +20,9 @@ test "rv_tpl translates integer arithmetic" {
   expect(rv_of("add $d0, $u0, $u1")) == "add $d0, $u0, $u1"
   expect(rv_of("add $d0, $u0, #16")) == "addi $d0, $u0, 16"
   expect(rv_of("add $d0, $u0, #4096")) == "li t6, 4096; add $d0, $u0, t6"
+  // a shifted immediate (task #1230)
+  expect(rv_of("add $d0, $u0, #3, lsl #12")) == "li t6, 12288; add $d0, $u0, t6"
+  expect(rv_of("sub $d0, $u0, #1, lsl #12")) == "li t6, 4096; sub $d0, $u0, t6"
   expect(rv_of("sub $d0, $u0, #8")) == "addi $d0, $u0, -8"
   expect(rv_of("sub $d0, $u0, $u1")) == "sub $d0, $u0, $u1"
   expect(rv_of("add $d0, $u0, $u1, lsl #3")) == "slli t6, $u1, 3; add $d0, $u0, t6"
