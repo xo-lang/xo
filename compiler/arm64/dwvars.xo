@@ -771,7 +771,7 @@ fn dv_int(n: Int) -> List[Int] {
 /// `name|type|param|line|entries`, the entries `start end bytes` joined by
 /// `~`, variables by `;`. labels maps an instruction index to the label
 /// at it (or at the next emitted instruction, or the end).
-fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str]) -> Str {
+fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str], lpos: Map[Str, Int]) -> Str {
   var out: List[Str] = []
   // each variable's bindings, in the plan's order, found in one pass
   // (2026-10-21: a scan of every binding for each variable, and of every
@@ -919,9 +919,9 @@ fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str]) -> Str {
         // the same place as the entry before: extend it
         let prev = entries.pop() ?? ""
         let parts = prev.split(" ")
-        entries.push("${parts[0]} ${lz} ${ops}")
+        entries.push("${parts[0]} ${lz} ${ops} ${parts[3]} ${lpos.get(lz) ?? -1}")
       } else {
-        entries.push("${la} ${lz} ${ops}")
+        entries.push("${la} ${lz} ${ops} ${lpos.get(la) ?? -1} ${lpos.get(lz) ?? -1}")
       }
       last_end = lz
       last_op = ops
@@ -941,6 +941,9 @@ fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str]) -> Str {
     var run_hi = ""
     var run_expr: List[Int] = []
     var run_ops = ""
+    // the run's positions (DV_STUB_BASE: a stub's, past the body)
+    var run_plo = 0
+    var run_phi = 0
     // only the stubs inside the variable's spans, [cs[0], its last cut):
     // the others have no place for it (a stub per variable per check was
     // 28% of a 24,000 line function's debug build, 2026-10-22)
@@ -960,26 +963,30 @@ fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str]) -> Str {
       let next = s.slot >= 0 && s.slot == prev_slot + 1 && run_open
       if next && expr == run_expr {
         run_hi = s.hi
+        run_phi = DV_STUB_BASE + 2 * s.slot + 1
         prev_slot = s.slot
         continue
       }
       let ops = dv_ops_text(expr, p.syms)
       if next && ops == run_ops {
         run_hi = s.hi
+        run_phi = DV_STUB_BASE + 2 * s.slot + 1
       } else {
         if run_open {
-          entries.push("${run_lo} ${run_hi} ${run_ops}")
+          entries.push("${run_lo} ${run_hi} ${run_ops} ${run_plo} ${run_phi}")
         }
         run_open = true
         run_lo = s.lo
         run_hi = s.hi
+        run_plo = DV_STUB_BASE + 2 * s.slot
+        run_phi = DV_STUB_BASE + 2 * s.slot + 1
         run_ops = ops
       }
       run_expr = expr
       prev_slot = s.slot
     }
     if run_open {
-      entries.push("${run_lo} ${run_hi} ${run_ops}")
+      entries.push("${run_lo} ${run_hi} ${run_ops} ${run_plo} ${run_phi}")
     }
     // a bound on the function's entries, so no build writes gigabytes of
     // location lists (about 50 bytes of assembly each; a 24,000 line
@@ -1033,6 +1040,15 @@ fn stub_from(stubs: List[DvStub], k: Int) -> Int {
 /// The most location list entries one function's variables may take
 /// (dv_field).
 const DV_MAX_ENTRIES = 2000000
+
+/// The positions (instruction index times 2, dv_plan's) the debug record
+/// gives its rows' and location entries' labels past the body: the
+/// body's end, fault stub k's start (DV_STUB_BASE + 2k, its location
+/// entries' end one past it), and the function's end. debug.xo cuts each
+/// entry of a split inlined call to its own range by them.
+const DV_STUB_BASE = 1 << 40
+const DV_BODY_END = DV_STUB_BASE - 1
+const DV_FN_END = 1 << 42
 
 /// The offset from sp of a spill slot's location (DW_OP_breg31 and its
 /// SLEB128), or -1 for another location.

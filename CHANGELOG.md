@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (debug info, task #299): the variables of an inlined call split into several runs get one location list per run, cut to that run's range, instead of one list all runs point at. dsymutil copied a shared list once per reference, so a darwin dSYM grew by over a megabyte; the internal/arm64 budget program's dSYM loclists drop from 3,460,336 to 1,545,293 bytes.
 - Faster (std/big, task #1183): adding, subtracting, multiplying by a one word value and shifting left by under 64 bits are faster for positive BigInts. The result's key is written directly, and the carry chains run four words a round. bench/perf/clbg pidigits 10000 runs in 0.337 of the time before (`xo bench --ab`, linux/arm64).
 - Performance (native backends): a function whose every return is a List of one constant length (a table built by `List.filled(256, x)` and filled in place) gives that length to its callers, so an index into the result that is proved below it, such as a `UInt8`, needs no bounds check (task #1184). The benchmarks game revcomp port (fasta 2500000 input) retires 0.59G instructions on the Mac, down from 0.70G (Go: 0.47G); its `xo bench --ab` on linux/arm64 host 1 is within noise (wall 0.983, cpu 0.961 of before, n=4).
 - `xo dev stdfacts` compares the concurrency fact too (a function that needs concurrency in one file and not the other) and takes `--all` to list every differing name rather than the first 8 (task #299).

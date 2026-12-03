@@ -131,12 +131,12 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
     var rows: List[DbgRow] = []
     for r in p[4].split(";") {
       let lr = r.split(" ")
-      if lr.len() == 3 {
+      if lr.len() == 3 || lr.len() == 4 {
         let site = Int.parse(lr[2]) ?? -1
         let in_site = site >= 0 && site < sites.len()
         let rf = if in_site { sites[site].file } else { fi }
         let rr = if in_site { sraw[site] } else { raw }
-        rows.push(DbgRow{label: lr[0], line: g.m.gen_at(rr, Int.parse(lr[1]) ?? 0), file: rf, site: if site < sites.len() { site } else { -1 }})
+        rows.push(DbgRow{label: lr[0], line: g.m.gen_at(rr, Int.parse(lr[1]) ?? 0), file: rf, site: if site < sites.len() { site } else { -1 }, pos: if lr.len() == 4 { Int.parse(lr[3]) ?? -1 } else { -1 }})
       }
     }
     var vars: List[DbgVar] = []
@@ -152,6 +152,8 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
             let t = e.split(" ")
             if t.len() == 3 {
               ents.push(DbgLoc{start: t[0], end: t[1], ops: t[2]})
+            } else if t.len() == 5 {
+              ents.push(DbgLoc{start: t[0], end: t[1], ops: t[2], lo: Int.parse(t[3]) ?? -1, hi: Int.parse(t[4]) ?? -1})
             }
           }
         }
@@ -558,6 +560,10 @@ struct DbgLoc {
   start: Str
   end: Str
   ops: Str
+  /// the labels' positions (dwvars.xo: instruction index times 2; -1
+  /// unknown)
+  lo: Int = -1
+  hi: Int = -1
 }
 
 /// The unit's DWARF types: each entry's unit relative offset by name,
@@ -851,6 +857,8 @@ struct DbgRow {
   line: Int
   file: Int
   site: Int
+  /// its label's position (dwvars.xo; -1 unknown)
+  pos: Int = -1
 }
 
 /// An inline site: the callee, its file, the call's packed line, and the
@@ -904,15 +912,28 @@ fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[S
     // the site: a call whose code is split (other code scheduled between
     // its rows) has one entry per run of rows, and a pc in a later one
     // found no variables (task #245: "no variables" at the second address
-    // of a breakpoint). Each later entry shares the first one's location
-    // lists (done: the site's first list index).
+    // of a breakpoint). Each entry's lists are its variables' entries cut
+    // to its range: one list shared by every entry of the site (5e9fc07bc)
+    // was copied by dsymutil for each reference, and a separately
+    // compiled build's dSYM grew 1.3 MB past TestDebugLoclistsBudget's
+    // bound. Without positions (a record of an older xo) a later entry
+    // shares the first one's lists (done: the site's first list index).
+    let r0 = fr.rows[i].pos
+    let r1 = if j < fr.rows.len() { fr.rows[j].pos } else { DV_FN_END }
+    let l1 = if j < fr.rows.len() { fr.rows[j].label } else { fr.end }
     var li = done.get(s) ?? -1
     if li < 0 {
       done[s] = lists.len()
     }
     for v in fr.vars {
       if v.inl == s {
-        dw_var(die, tys, lists, fr, v, li)
+        if let Some(cut) = cut_locs(v.locs, r0, r1, fr.rows[i].label, l1) {
+          var cv = v
+          cv.locs = cut
+          dw_var(die, tys, lists, fr, cv, -1)
+        } else {
+          dw_var(die, tys, lists, fr, v, li)
+        }
         if li >= 0 {
           li += 1
         }
@@ -921,6 +942,27 @@ fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[S
     die.u8(0)
     i = j
   }
+}
+
+/// The entries of locs over the positions [r0, r1) (labels l0 and l1),
+/// each cut to that range; None when a position is unknown.
+fn cut_locs(locs: List[DbgLoc], r0: Int, r1: Int, l0: Str, l1: Str) -> List[DbgLoc]? {
+  if r0 < 0 || r1 < 0 {
+    return None
+  }
+  var out: List[DbgLoc] = []
+  for e in locs {
+    if e.lo < 0 || e.hi < 0 {
+      return None
+    }
+    if e.hi <= r0 || e.lo >= r1 {
+      continue
+    }
+    let lo_in = e.lo >= r0
+    let hi_in = e.hi <= r1
+    out.push(DbgLoc{start: if lo_in { e.start } else { l0 }, end: if hi_in { e.end } else { l1 }, ops: e.ops, lo: if lo_in { e.lo } else { r0 }, hi: if hi_in { e.hi } else { r1 }})
+  }
+  Some(out)
 }
 
 /// A variable's entry (8, or 9 for a parameter) with a location list,

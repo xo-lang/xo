@@ -278,6 +278,8 @@ fn (var g: G) x86_emit_once() {
   // at the first emitted instruction at or past each boundary
   let dvp = g.dv_plan()
   var dv_labels: Map[Int, Str] = {}
+  // each label's instruction position (debug.xo cuts an inlined call's location lists to its entries' ranges by it)
+  var dv_lpos: Map[Str, Int] = {}
   var dv_next = 0
   // loop heads (a block a later emitted block jumps back to) aligned to
   // 16 or 32 bytes, the opt-in passes x86_loop_align16, 32, 32i and 32c
@@ -350,6 +352,7 @@ fn (var g: G) x86_emit_once() {
       g.pos = g.blocks[mb].start + 4 * k
       if dv_next < dvp.need.len() && dvp.need[dv_next] <= 2 * (g.pos / 4) {
         let lab = g.local("${g.lbl_prefix()}_dv${2 * (g.pos / 4)}")
+        dv_lpos[lab] = 2 * (g.pos / 4)
         b.push("${lab}:\n")
         while dv_next < dvp.need.len() && dvp.need[dv_next] <= 2 * (g.pos / 4) {
           dv_labels[dvp.need[dv_next]] = lab
@@ -363,12 +366,13 @@ fn (var g: G) x86_emit_once() {
       g.dv_ret_used = false
       if inst.kind == K_CALL && dv_next < dvp.need.len() && dvp.need[dv_next] == 2 * (g.pos / 4) + 1 {
         g.dv_ret = g.local("${g.lbl_prefix()}_dv${2 * (g.pos / 4) + 1}")
+        dv_lpos[g.dv_ret] = 2 * (g.pos / 4) + 1
       }
       if g.m.debug_info && inst.line != 0 && (inst.line != g.dl_last || inst.inl != g.dl_last_inl) {
         let lab = g.local("${g.lbl_prefix()}_dl${g.dl_n}")
         g.dl_n += 1
         b.push("${lab}:\n")
-        g.dl_rows.push("${lab} ${inst.line} ${inst.inl}")
+        g.dl_rows.push("${lab} ${inst.line} ${inst.inl} ${2 * (g.pos / 4)}")
         g.dl_last = inst.line
         g.dl_last_inl = inst.inl
       }
@@ -402,6 +406,7 @@ fn (var g: G) x86_emit_once() {
   // the body's end, before the fault stubs (emit.xo)
   if g.m.debug_info && !g.dl_rows.is_empty() && dv_next < dvp.need.len() {
     let body_end = g.local("${g.lbl_prefix()}_dvs0")
+    dv_lpos[body_end] = DV_BODY_END
     b.push("${body_end}:\n")
     while dv_next < dvp.need.len() {
       dv_labels[dvp.need[dv_next]] = body_end
@@ -413,6 +418,7 @@ fn (var g: G) x86_emit_once() {
   b.push(g.leaf_pes.join(""))
   if g.m.debug_info && !g.dl_rows.is_empty() {
     let end = g.local("${g.lbl_prefix()}_dend")
+    dv_lpos[end] = DV_FN_END
     b.push("${end}:\n")
     // the boundaries past the last emitted instruction: the end
     while dv_next < dvp.need.len() {
@@ -426,7 +432,7 @@ fn (var g: G) x86_emit_once() {
     // the source name, as emit.xo's: a devirt_once copy (NAME#once) is
     // NAME to xo debug (501f98f35 did arm64 only; TestDebugTasks failed
     // on linux/amd64 and windows/amd64, task #597, 2026-11-21)
-    g.dbgs.push("${g.f.file}\t${ssa.source_name(g.f.name)}\t${g.func_begin()}\t${end}\t${(g.dl_rows + g.dl_stub_rows).join(";")}\t${sites.join(";")}\t${g.dv_field(dvp, dv_labels)}")
+    g.dbgs.push("${g.f.file}\t${ssa.source_name(g.f.name)}\t${g.func_begin()}\t${end}\t${(g.dl_rows + g.dl_stub_rows).join(";")}\t${sites.join(";")}\t${g.dv_field(dvp, dv_labels, dv_lpos)}")
   }
   let sites = g.sites + g.stub_sites
   if g.os == "windows" {
@@ -1277,7 +1283,7 @@ fn (var g: G) x86_emit_plain(var b: List[Str], inst: Inst) {
       let lab = g.local("${g.lbl_prefix()}_dl${g.dl_n}")
       g.dl_n += 1
       sb.push("${lab}:\n")
-      g.dl_stub_rows.push("${lab} ${inst.line} ${inst.inl}")
+      g.dl_stub_rows.push("${lab} ${inst.line} ${inst.inl} ${DV_STUB_BASE + 2 * g.stubs.len()}")
     }
     let win_leaf = g.fr.leaf && g.os == "windows"
     if win_leaf {
