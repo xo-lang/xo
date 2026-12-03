@@ -290,12 +290,16 @@ fn vet_module(c: check.Checker, m: Int) -> List[Diag] {
   for f in c.mods[m].files {
     let path = c.files[f].path
     var nodes: List[parser.Expr] = []
-    for d in c.files[f].ast.decls {
+    for (i, d) in c.files[f].ast.decls.indexed() {
       let n0 = nodes.len()
       walk_decl(d, nodes)
-      if let FnDecl(_) = d {
+      if let FnDecl(fd) = d {
         out = out + script_json(c, f, path, nodes[n0..nodes.len()])
         out = out + decoded_arith(c, f, path, nodes[n0..nodes.len()])
+        let fo = if i < c.files[f].decl_objs.len() { c.files[f].decl_objs[i] } else { -1 }
+        if let Some(x) = self_recursion(c, f, path, fo, fd) {
+          out.push(x)
+        }
       }
     }
     for e in nodes {
@@ -343,6 +347,7 @@ fn vet_module(c: check.Checker, m: Int) -> List[Diag] {
           out = out + copy_store(c, f, path, b) + elem_copy_store(c, f, path, b) + stale_captures(c, f, path, b)
           out = out + destructure_assign(c, f, path, b)
           out = out + buf_views(c, f, path, b)
+        out = out + stuck_whiles(c, f, path, b)
         }
         StringLit(s) => {
           out = out + debug_interps(c, f, path, s)
@@ -2569,6 +2574,8 @@ fn walk_expr(e: parser.Expr, var out: List[parser.Expr]) {
     }
     ScopeExpr(_, _, body) => walk_block(body, out)
     SelectExpr(_, arms) => {
+      // XO0927 reads its arms' bodies
+      out.push(e)
       for a in arms {
         if let Some(x) = a.op {
           walk_expr(x, out)

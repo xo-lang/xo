@@ -161,7 +161,9 @@ lists the rest.
   `raw.bytes_addr`, `rt.obj_addr`) used after its value was released in
   the same block (gotchas/raw-address-outlives-bytes.md). `XO0916` (a
   warning, `xo vet`) `time.format` or `time.parse` with a compile time
-  string layout: use a `const Layout` (decision 0464).
+  string layout: use a `const Layout` (decision 0464). `XO0927` (vet) a
+  `while` loop whose condition its body never changes and cannot leave;
+  `XO0928` (vet) a function that calls itself on every path (task #1189).
 - `xo debug PROG`: xo's own debugger on a live native program, macOS
   arm64 (decision 0253 stages 2 to 4; spec 11.5; Linux, Windows and,
   since 2026-12-02, FreeBSD arm64 and amd64 at stage 6): break, run,

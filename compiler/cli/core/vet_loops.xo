@@ -1,0 +1,447 @@
+// xo vet's two checks for code that never ends (task #1189): a while loop
+// whose condition nothing in its body changes (XO0927), and a function
+// that calls itself on every path (XO0928).
+
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/lexer
+use github.com/xo-lang/xo/compiler/parser
+
+/// XO0927: in block b, `while cond { body }` whose condition reads at least
+/// one local, calls nothing, and has no `bound`, while the body never
+/// changes any of those locals (no assignment to one or a part of it, no
+/// call of a `var` method on it, no `var` argument of it) and cannot leave
+/// the loop (no break, return, `?`, or call of a function that never
+/// returns): once the condition holds it holds forever.
+fn stuck_whiles(c: check.Checker, f: Int, file: Str, b: parser.Block) -> List[Diag] {
+  var out: List[Diag] = []
+  for s in b.stmts {
+    let (sp, cond, body) = match s {
+      WhileStmt(sp, _, cond, pats, _, bound, body) => {
+        if !pats.is_empty() || !bound.is_empty() {
+          continue
+        }
+        (sp, cond ?? continue, body)
+      }
+      _ => continue
+    }
+    var cn: List[parser.Expr] = []
+    walk_expr(cond, cn)
+    var vars: Map[Int, Bool] = {}
+    var names: List[Str] = []
+    var calls = false
+    for e in cn {
+      match e {
+        Ident(id) => {
+          let v = c.var_of(f, id)
+          if v >= 0 && !vars.contains(v) {
+            vars[v] = true
+            names.push("`${check.text(id.name)}`")
+          }
+        }
+        CallExpr(..) => calls = true
+        _ => {}
+      }
+    }
+    if calls || vars.is_empty() || can_exit_block(c, f, body) {
+      continue
+    }
+    var bn: List[parser.Expr] = []
+    walk_block(body, bn)
+    if writes_any(c, f, bn, vars) || allowed(c, f, sp.start.line, "XO0927") {
+      continue
+    }
+    var d = vdiag("XO0927", false, file, parser.expr_span(cond), "the loop's condition reads ${names.join(", ")}, which its body never changes, and the body has no break or return: once the condition holds the loop never ends")
+    d.notes.push(check.DNote{message: "change the variable in the body, or add a break or return; keep it with `// xo:allow XO0927 REASON` when something the check cannot see changes it"})
+    out.push(d)
+  }
+  out
+}
+
+/// Whether the expressions bn (a walk of a loop body) change one of the
+/// locals vars: an assignment to it or a part of it, a call of a `var`
+/// method on it, or it passed to a `var` parameter.
+fn writes_any(c: check.Checker, f: Int, bn: List[parser.Expr], vars: Map[Int, Bool]) -> Bool {
+  for e in bn {
+    match e {
+      Block(b) => {
+        for s in b.stmts {
+          if stmt_writes(c, f, s, vars) {
+            return true
+          }
+        }
+      }
+      // an arm's body is a statement outside any Block: `_ => done = true`
+      MatchExpr(_, _, arms) => {
+        for a in arms {
+          if let Some(s) = a.body {
+            if stmt_writes(c, f, s, vars) {
+              return true
+            }
+          }
+        }
+      }
+      SelectExpr(_, arms) => {
+        for a in arms {
+          if let Some(s) = a.body {
+            if stmt_writes(c, f, s, vars) {
+              return true
+            }
+          }
+        }
+      }
+      CallExpr(_, fun, _) => {
+        if let Some(ci) = c.call_in(f, e) {
+          if ci.fn_obj >= 0 && c.objs[ci.fn_obj].flags.recv_var() {
+            if let SelectorExpr(_, recv, _) = fun {
+              if root_local_in(c, f, recv, vars) {
+                return true
+              }
+            }
+          }
+          for ap in ci.params {
+            if ap.is_var && root_local_in(c, f, ap.arg, vars) {
+              return true
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  false
+}
+
+/// Whether the statement s (not what it nests) assigns to one of vars:
+/// an assignment, or one a `defer` runs.
+fn stmt_writes(c: check.Checker, f: Int, s: parser.Stmt, vars: Map[Int, Bool]) -> Bool {
+  match s {
+    AssignStmt(_, _, target, _) => root_local_in(c, f, target, vars)
+    DeferStmt(_, body) => stmt_writes(c, f, body, vars)
+    _ => false
+  }
+}
+
+/// Whether x's root identifier (`a` of `a.b[i]`), or for a destructuring
+/// target any identifier in it, is one of the locals vars.
+fn root_local_in(c: check.Checker, f: Int, x: parser.Expr, vars: Map[Int, Bool]) -> Bool {
+  if let Some(id) = root_ident(x) {
+    return vars.contains(c.var_of(f, id))
+  }
+  var ns: List[parser.Expr] = []
+  walk_expr(x, ns)
+  for e in ns {
+    if let Ident(id) = e {
+      if vars.contains(c.var_of(f, id)) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// Whether running s can leave the loop or function it is in: a return,
+/// a break, a `?`, or a call of a function that never returns. A closure's
+/// body is not run here, so its returns do not count.
+fn can_exit(c: check.Checker, f: Int, s: parser.Stmt) -> Bool {
+  match s {
+    ReturnStmt(..) => true
+    BreakStmt(..) => true
+    LetStmt(_, _, _, value, _) => can_exit_expr(c, f, value)
+    VarStmt(_, _, _, value) => can_exit_expr(c, f, value)
+    AssignStmt(_, _, target, value) => can_exit_expr(c, f, target) || can_exit_expr(c, f, value)
+    DeferStmt(_, body) => can_exit(c, f, body)
+    ForStmt(_, _, _, iter, _, body, _, try_next) => try_next || can_exit_expr(c, f, iter) || can_exit_block(c, f, body)
+    WhileStmt(_, _, cond, _, values, _, body) => {
+      if let Some(x) = cond {
+        if can_exit_expr(c, f, x) {
+          return true
+        }
+      }
+      for x in values {
+        if can_exit_expr(c, f, x) {
+          return true
+        }
+      }
+      can_exit_block(c, f, body)
+    }
+    ExprStmt(_, x) => can_exit_expr(c, f, x)
+    _ => false
+  }
+}
+
+fn can_exit_block(c: check.Checker, f: Int, b: parser.Block) -> Bool {
+  for s in b.stmts {
+    if can_exit(c, f, s) {
+      return true
+    }
+  }
+  false
+}
+
+fn can_exit_list(c: check.Checker, f: Int, xs: List[parser.Expr]) -> Bool {
+  for x in xs {
+    if can_exit_expr(c, f, x) {
+      return true
+    }
+  }
+  false
+}
+
+fn can_exit_opt(c: check.Checker, f: Int, x: parser.Expr?) -> Bool {
+  if let Some(e) = x {
+    return can_exit_expr(c, f, e)
+  }
+  false
+}
+
+fn can_exit_expr(c: check.Checker, f: Int, e: parser.Expr) -> Bool {
+  match e {
+    TryExpr(..) => true
+    CallExpr(_, fun, args) => {
+      let t = c.type_in(f, e)
+      if t >= 0 && c.is_never(t) {
+        return true
+      }
+      if can_exit_expr(c, f, fun) {
+        return true
+      }
+      for a in args {
+        if can_exit_expr(c, f, a.value) {
+          return true
+        }
+      }
+      false
+    }
+    BinaryExpr(_, _, x, y) => can_exit_expr(c, f, x) || can_exit_expr(c, f, y)
+    UnaryExpr(_, _, x) => can_exit_expr(c, f, x)
+    ParenExpr(_, x) => can_exit_expr(c, f, x)
+    SelectorExpr(_, x, _) => can_exit_expr(c, f, x)
+    TypeArgsExpr(_, x, _) => can_exit_expr(c, f, x)
+    IsExpr(_, x, _) => can_exit_expr(c, f, x)
+    IndexExpr(_, x, index) => can_exit_expr(c, f, x) || can_exit_expr(c, f, index)
+    RangeExpr(_, lo, hi, _) => can_exit_opt(c, f, lo) || can_exit_opt(c, f, hi)
+    TupleExpr(_, elems) => can_exit_list(c, f, elems)
+    ListLit(_, elems, _) => can_exit_list(c, f, elems)
+    SetLit(_, elems) => can_exit_list(c, f, elems)
+    MapLit(_, entries) => {
+      for en in entries {
+        if can_exit_expr(c, f, en.key) || can_exit_expr(c, f, en.value) {
+          return true
+        }
+      }
+      false
+    }
+    StructLit(_, _, fields, _) => {
+      for fi in fields {
+        if can_exit_expr(c, f, fi.value) {
+          return true
+        }
+      }
+      false
+    }
+    WithExpr(_, x, fields) => {
+      if can_exit_expr(c, f, x) {
+        return true
+      }
+      for fi in fields {
+        if can_exit_expr(c, f, fi.value) {
+          return true
+        }
+      }
+      false
+    }
+    StringLit(s) => {
+      for p in s.parts {
+        if can_exit_opt(c, f, p.expr) {
+          return true
+        }
+      }
+      false
+    }
+    IfExpr(ie) => can_exit_opt(c, f, ie.cond) || can_exit_opt(c, f, ie.value) || can_exit_block(c, f, ie.then) || can_exit_opt(c, f, ie.els)
+    MatchExpr(_, subject, arms) => {
+      if can_exit_expr(c, f, subject) {
+        return true
+      }
+      for a in arms {
+        if can_exit_opt(c, f, a.guard) {
+          return true
+        }
+        if let Some(b) = a.body {
+          if can_exit(c, f, b) {
+            return true
+          }
+        }
+      }
+      false
+    }
+    SelectExpr(_, arms) => {
+      for a in arms {
+        if can_exit_opt(c, f, a.op) || can_exit_opt(c, f, a.after) {
+          return true
+        }
+        if let Some(b) = a.body {
+          if can_exit(c, f, b) {
+            return true
+          }
+        }
+      }
+      false
+    }
+    ScopeExpr(_, _, body) => can_exit_block(c, f, body)
+    Block(b) => can_exit_block(c, f, b)
+    WhileExpr(_, body) => can_exit_block(c, f, body)
+    _ => false
+  }
+}
+
+/// XO0928: the function fo (declared by fd in file f) calls itself on every
+/// path through its body before it can return: each call makes the next,
+/// so none returns and the stack overflows.
+fn self_recursion(c: check.Checker, f: Int, file: Str, fo: Int, fd: parser.FnDecl) -> Diag? {
+  let body = fd.body ?? return None
+  if fo < 0 || !self_calls_block(c, f, fo, body) || allowed(c, f, fd.name.span.start.line, "XO0928") {
+    return None
+  }
+  let name = check.text(fd.name.name)
+  var d = vdiag("XO0928", false, file, fd.name.span, "`${name}` calls itself on every path through its body, so no call ever returns: the recursion runs until the stack overflows")
+  d.notes.push(check.DNote{message: "add a case that returns without the call (the base case), or call the function this one was meant to forward to"})
+  Some(d)
+}
+
+/// Whether running b always reaches a call of fo before it can leave.
+fn self_calls_block(c: check.Checker, f: Int, fo: Int, b: parser.Block) -> Bool {
+  for s in b.stmts {
+    if self_calls_stmt(c, f, fo, s) {
+      return true
+    }
+    if can_exit(c, f, s) {
+      return false
+    }
+  }
+  false
+}
+
+fn self_calls_stmt(c: check.Checker, f: Int, fo: Int, s: parser.Stmt) -> Bool {
+  match s {
+    LetStmt(_, _, _, value, _) => self_calls(c, f, fo, value)
+    VarStmt(_, _, _, value) => self_calls(c, f, fo, value)
+    AssignStmt(_, _, _, value) => self_calls(c, f, fo, value)
+    ReturnStmt(_, value) => {
+      if let Some(x) = value {
+        return self_calls(c, f, fo, x)
+      }
+      false
+    }
+    ExprStmt(_, x) => self_calls(c, f, fo, x)
+    ForStmt(_, _, _, iter, _, _, _, _) => self_calls(c, f, fo, iter)
+    WhileStmt(_, _, cond, _, values, _, _) => {
+      if let Some(x) = cond {
+        return self_calls(c, f, fo, x)
+      }
+      if let Some(x) = values.first() {
+        return self_calls(c, f, fo, x)
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+/// Whether evaluating the expressions xs in order always calls fo before
+/// one of them can leave.
+fn self_calls_seq(c: check.Checker, f: Int, fo: Int, xs: List[parser.Expr]) -> Bool {
+  for x in xs {
+    if self_calls(c, f, fo, x) {
+      return true
+    }
+    if can_exit_expr(c, f, x) {
+      return false
+    }
+  }
+  false
+}
+
+/// Whether evaluating e always calls fo: the call itself, or a part that
+/// is always evaluated, in order, with nothing before it that can leave.
+fn self_calls(c: check.Checker, f: Int, fo: Int, e: parser.Expr) -> Bool {
+  match e {
+    CallExpr(_, fun, args) => {
+      var xs: List[parser.Expr] = [fun]
+      for a in args {
+        xs.push(a.value)
+      }
+      if self_calls_seq(c, f, fo, xs) {
+        return true
+      }
+      if can_exit_list(c, f, xs) {
+        return false
+      }
+      if let Some(ci) = c.call_in(f, e) {
+        return ci.fn_obj == fo
+      }
+      false
+    }
+    BinaryExpr(_, op, x, y) => {
+      if self_calls(c, f, fo, x) {
+        return true
+      }
+      if op == lexer.Kind.AndAnd || op == lexer.Kind.OrOr || op == lexer.Kind.Coalesce || can_exit_expr(c, f, x) {
+        return false
+      }
+      self_calls(c, f, fo, y)
+    }
+    UnaryExpr(_, _, x) => self_calls(c, f, fo, x)
+    ParenExpr(_, x) => self_calls(c, f, fo, x)
+    TryExpr(_, x) => self_calls(c, f, fo, x)
+    SelectorExpr(_, x, _) => self_calls(c, f, fo, x)
+    IsExpr(_, x, _) => self_calls(c, f, fo, x)
+    IndexExpr(_, x, index) => self_calls_seq(c, f, fo, [x, index])
+    TupleExpr(_, elems) => self_calls_seq(c, f, fo, elems)
+    ListLit(_, elems, _) => self_calls_seq(c, f, fo, elems)
+    StructLit(_, _, fields, _) => {
+      var xs: List[parser.Expr] = []
+      for fi in fields {
+        xs.push(fi.value)
+      }
+      self_calls_seq(c, f, fo, xs)
+    }
+    IfExpr(ie) => {
+      var xs: List[parser.Expr] = []
+      if let Some(x) = ie.cond {
+        xs.push(x)
+      }
+      if let Some(x) = ie.value {
+        xs.push(x)
+      }
+      if self_calls_seq(c, f, fo, xs) {
+        return true
+      }
+      if can_exit_list(c, f, xs) {
+        return false
+      }
+      let els = ie.els ?? return false
+      self_calls_block(c, f, fo, ie.then) && self_calls(c, f, fo, els)
+    }
+    MatchExpr(_, subject, arms) => {
+      if self_calls(c, f, fo, subject) {
+        return true
+      }
+      if arms.is_empty() || can_exit_expr(c, f, subject) {
+        return false
+      }
+      for a in arms {
+        if can_exit_opt(c, f, a.guard) {
+          return false
+        }
+        let b = a.body ?? return false
+        if !self_calls_stmt(c, f, fo, b) {
+          return false
+        }
+      }
+      true
+    }
+    Block(b) => self_calls_block(c, f, fo, b)
+    _ => false
+  }
+}
