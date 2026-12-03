@@ -54,6 +54,13 @@ Still outside: a process that leaves the group as well (setsid, or a lifeline-le
 Test: scripts/lead/heavyd straggler_test.go (TestHeavyStopsDoubleForkedHolder: a 1 GB holder started as
 `( holder & )` shows in the peak and is gone after the job; it outlived the job before).
 
+Kept at the job's end (lead, 2026-12-02, so a model server a job forks outlives it): nothing when the job's
+command or `HEAVY_KEEP_GROUP=1` says so, and any straggler whose executable or script is under a prefix of
+`~/xo-lead/runaway-ok.txt` (task #1071's list, xw's matcher; default the llm checkout and ~/xo-ai/), with its
+descendants. The log says `... under runaway-ok.txt: kept (pids ...)`; KILL goes only to PIDs still in the
+job's tree after the 5 s. Test: keep_test.go (TestHeavyKeepsExemptServer: the exempt server lives, the
+holder in the same job is stopped).
+
 ## Also learned
 
 - A copy of a system binary (`cp /bin/sleep stand-in`) is killed at exec (status 137): its signature is no longer

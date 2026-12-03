@@ -2489,6 +2489,15 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     last gate.sh heartbeat and its file, or says none was seen. A long
     job that writes its own log needs nothing more. Last verified:
     2026-11-16.
+  - RUNAWAY (#928): a process over 16 GB is reported unless a running
+    heavy job's tree (its process group too) holds it and it is within
+    that job's max_gb; `heavyd owner PID` answers "NAME CAPGB". A report
+    names the job and its cap, or says unknown. Last verified: 2026-12-02.
+  - Stragglers (#951): when a heavy job's leader exits, heavyd stops what
+    is left of its process group, except processes under a prefix of
+    ~/xo-lead/runaway-ok.txt (the owner's AI programs, #1071's list) and
+    everything of a job run with HEAVY_KEEP_GROUP=1; the job log names
+    what was kept and what was stopped. Last verified: 2026-12-02.
   - `xw std [MODULE] [--since 14d]`: std maturity over time (decision
     0461's axes): each axis's Proven/Solid/Early counts then and now, the
     marks that moved up or DOWN, new modules, the timeline; MODULE gives
