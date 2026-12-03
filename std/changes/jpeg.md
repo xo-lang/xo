@@ -1,5 +1,16 @@
 # std/jpeg changes
 
+## 2026-12-03: breaking: `jpeg.Subsample` is removed (task #1234)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0775 removal of the 0.58 deprecations (task #1234, after #1101)
+- Go reference: none (Xo compatibility names)
+- Test: cmd/xo TestRemovedImageBridges (each use fails with XO0601 and a "removed in 0.59" note naming what to write)
+- Shipped in: not yet released
+
+The `jpeg.Subsample` alias is gone; write `image.Subsample` (the same variants). The name keeps a `// xo:removed 0.59` tombstone, so a use fails with a note naming `image.Subsample`.
+
 ## 2026-12-02: breaking: std/jpeg decodes to and encodes std/image's `Image`; `jpeg.Image`, `jpeg.Model` and `jpeg.Subsample` move to std/image (decision 0578 step 6)
 
 - Kind: breaking

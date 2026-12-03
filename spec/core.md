@@ -12,7 +12,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.59
 
-None yet.
+- 10.6: the 0.58 image bridges are removed (decision 0775, task #1234): `png.image` (write `image.blank`), `jpeg.Subsample` (write `image.Subsample`), `image.from_png`, `Image.to_png`, `image.from_jpeg` and `Image.to_jpeg` (drop the call: png and jpeg decode to and encode `image.Image`). Each name keeps a `// xo:removed 0.59` tombstone, so a use fails with `XO0601` and a note naming what to write.
 
 ## Changes in 0.58
 

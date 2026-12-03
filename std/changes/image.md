@@ -1,5 +1,16 @@
 # std/image changes
 
+## 2026-12-03: breaking: `from_png`, `Image.to_png`, `from_jpeg` and `Image.to_jpeg` are removed (task #1234)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0775 removal of the 0.58 deprecations (task #1234, after #1101)
+- Go reference: none (Xo compatibility names)
+- Test: cmd/xo TestRemovedImageBridges (each use fails with XO0601 and a "removed in 0.59" note naming what to write); the corpus tests of the four bridges are removed with them
+- Shipped in: not yet released
+
+png.decode and jpeg.decode return an `Image` and png.encode and jpeg.encode take any `Image` (since 0.58), so drop the call: `image.from_png(p)` is `p`, and `png.encode(im.to_png()?)` is `png.encode(im)` (encode crops a sub image itself and refuses a model it has no layout for). Each name keeps a `// xo:removed 0.59` tombstone.
+
 ## 2026-12-02: feature: Subsample, blank, bytes_per_pixel and chroma sizes; the png and jpeg bridges are deprecated (decision 0578 step 6)
 
 - Kind: feature

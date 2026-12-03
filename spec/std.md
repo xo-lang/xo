@@ -10184,7 +10184,6 @@ fn (e: PngErr) display() -> Str
 fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! PngErr
 fn decode_config(data: Bytes) -> Config ! PngErr
 fn encode(img: image.Image, level: Compression = Compression.Default) -> Bytes ! PngErr
-fn image(width: Int, height: Int, model: image.Model) -> image.Image   // xo:deprecated 0.58, use image.blank; 0.59 removes it
 ```
 
 - `decode` returns the type Go's `png.Decode` does: gray is Gray (8 bit or
@@ -10226,7 +10225,6 @@ returns. Images are std/image's `Image` (decision 0578 step 6, since
 `to_rgba`). Pure.
 
 ```xo
-type Subsample = image.Subsample   // xo:deprecated 0.58, use image.Subsample; 0.59 removes it
 struct Config { width: Int, height: Int, model: image.Model }
 open enum JpegErr { Format(msg: Str), Unsupported(msg: Str), Truncated, Encode(msg: Str) }
 fn (e: JpegErr) display() -> Str
@@ -11911,10 +11909,6 @@ fn (im: Image) sub_image(r: Rect) -> Image  // Go's SubImage: clipped, shares th
 fn (im: Image) crop(r: Rect) -> Image       // sub_image with the rows packed tightly (stride 0)
 fn (im: Image) to_rgba() -> Image                // every pixel through color.RGBAModel: premultiplied 8 bit, tight rows
 fn (im: Image) to_nrgba() -> Image               // color.NRGBAModel (an NRGBA sample or palette entry is kept as it is)
-fn from_png(p: Image) -> Image                   // xo:deprecated 0.58: the image itself (png.decode returns an Image); 0.59 removes it
-fn (im: Image) to_png() -> Image?                // xo:deprecated 0.58: tight rows; None for CMYK and YCbCr; 0.59 removes it
-fn from_jpeg(j: Image) -> Image                  // xo:deprecated 0.58: the image itself; 0.59 removes it
-fn (im: Image) to_jpeg() -> Image?               // xo:deprecated 0.58: None for models JPEG lacks and a YCbCr sub image; 0.59 removes it
 enum Op { Over, Src }                                    // draw.Op
 fn (var dst: Image) draw(r: Rect, src: Image, sp_x: Int, sp_y: Int, op: Op)  // draw.Draw with a nil mask; Go's results per model pair; a YCbCr destination is left alone
 fn (var dst: Image) draw_mask(r: Rect, src: Image, sp_x: Int, sp_y: Int, mask: Image, mp_x: Int, mp_y: Int, op: Op)  // draw.DrawMask; the mask's alpha scales the source

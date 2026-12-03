@@ -559,45 +559,10 @@ pub fn blank(width: Int, height: Int, model: Model) -> Image {
 /// RGBA 4, NRGBA 4, RGBA64 8, NRGBA64 8, CMYK 4; 0 for YCbCr.
 pub fn (m: Model) bytes_per_pixel() -> Int { model_bpp(m) }
 
-/// The image png.decode returned, as it is (it is an Image since 0.58).
-// xo:deprecated 0.58: png.decode returns an image.Image, drop the call (0.59 removes it)
-pub fn from_png(p: Image) -> Image { p }
-
-/// The image with tight rows from the corner (0, 0) (a sub image is cropped
-/// first), or None for a model PNG has no layout for (CMYK, YCbCr):
-/// png.encode crops itself since 0.58.
-// xo:deprecated 0.58: png.encode takes any image.Image, pass the image itself (0.59 removes it)
-pub fn (im: Image) to_png() -> Image? {
-  if im.model == Model.CMYK || im.model == Model.YCbCr {
-    return None
-  }
-  Some(tight_pix(im))
-}
-
-/// The image jpeg.decode returned, as it is (it is an Image since 0.58).
-// xo:deprecated 0.58: jpeg.decode returns an image.Image, drop the call (0.59 removes it)
-pub fn from_jpeg(j: Image) -> Image { j }
-
-/// The image with tight rows from (0, 0), or None for a model JPEG has no
-/// layout for (everything but Gray, YCbCr, CMYK and RGBA) and for a YCbCr
-/// sub image: jpeg.encode takes the image itself since 0.58.
-// xo:deprecated 0.58: jpeg.encode takes any image.Image, pass the image itself (0.59 removes it)
-pub fn (im: Image) to_jpeg() -> Image? {
-  match im.model {
-    Model.YCbCr => {
-      if im.stride == 0 && im.min_x == 0 && im.min_y == 0 && im.y_stride == 0 && im.c_stride == 0 { Some(im) } else { None }
-    }
-    Model.Gray | Model.CMYK | Model.RGBA => Some(tight_pix(im))
-    Model.Gray16 | Model.Paletted | Model.NRGBA | Model.RGBA64 | Model.NRGBA64 => None
-  }
-}
-
-fn tight_pix(im: Image) -> Image {
-  if im.stride == 0 && im.min_x == 0 && im.min_y == 0 {
-    return im
-  }
-  im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height})
-}
+// xo:removed 0.59 from_png: png.decode returns an image.Image, drop the call
+// xo:removed 0.59 Image.to_png: png.encode takes any image.Image, pass the image itself
+// xo:removed 0.59 from_jpeg: jpeg.decode returns an image.Image, drop the call
+// xo:removed 0.59 Image.to_jpeg: jpeg.encode takes any image.Image, pass the image itself
 
 /// Go's draw.Op: how the source combines with the destination.
 pub enum Op {

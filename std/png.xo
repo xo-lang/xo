@@ -56,10 +56,7 @@ pub fn (e: PngErr) display() -> Str {
   }
 }
 
-/// A zeroed image of the model (pix all 0; a Paletted one has an empty
-/// palette, set it before `encode`). Faults for a width or height under 1.
-// xo:deprecated 0.58 use image.blank: the same arguments (0.59 removes it)
-pub fn image(width: Int, height: Int, model: image.Model) -> image.Image { image.blank(width, height, model) }
+// xo:removed 0.59 image use image.blank: the same arguments
 
 /// Go's png.Decode: the image type depends on the color type (gray and
 /// truecolor with a tRNS chunk, gray with alpha and truecolor with alpha

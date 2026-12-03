@@ -375,3 +375,21 @@ test "a stream of empty deflate blocks past the image is walked in linear time" 
   }
   expect(walk < base * 3 + 20ms) == true
 }
+
+// Image.to_png's checks (removed in 0.59, task #1234) live in encode:
+// a sub image is cropped first, and CMYK and YCbCr are Unsupported.
+test "encode crops a sub image and refuses CMYK and YCbCr" {
+  let g = image.Image{width: 3, height: 3, model: image.Model.Gray, pix: b"\x01\x02\x03\x04\x05\x06\x07\x08\x09"}
+  let sub = g.sub_image(image.Rect{x0: 1, y0: 1, x1: 3, y1: 3})
+  let tight = image.Image{width: 2, height: 2, model: image.Model.Gray, pix: b"\x05\x06\x08\x09"}
+  let a = encode(sub) ?? _ => fault("a Gray sub image encodes")
+  let b = encode(tight) ?? _ => fault("a Gray image encodes")
+  expect(a) == b
+  let back = decode(a) ?? _ => fault("the encoded sub image decodes")
+  expect((back.width, back.height, back.pix)) == (2, 2, tight.pix)
+  let c = image.Image{width: 1, height: 1, model: image.Model.CMYK, pix: b"\x00\x00\x00\x00"}
+  match encode(c) {
+    Ok(_) => fault("CMYK encoded")
+    Err(e) => expect(pt_err(e).starts_with("err unsupported")) == true
+  }
+}

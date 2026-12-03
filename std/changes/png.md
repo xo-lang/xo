@@ -1,5 +1,16 @@
 # std/png changes
 
+## 2026-12-03: breaking: `png.image` is removed (task #1234)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0775 removal of the 0.58 deprecations (task #1234, after #1101)
+- Go reference: none (Xo compatibility names)
+- Test: cmd/xo TestRemovedImageBridges (each use fails with XO0601 and a "removed in 0.59" note naming what to write); png_test.xo "encode crops a sub image and refuses CMYK and YCbCr" (the checks to_png made)
+- Shipped in: not yet released
+
+`png.image(width, height, model)` is gone; write `image.blank(width, height, model)` (the same arguments). The name keeps a `// xo:removed 0.59` tombstone, so a use fails with a note naming `image.blank`.
+
 ## 2026-12-02: breaking: std/png decodes to and encodes std/image's `Image`; `png.Image` and `png.Model` are removed (decision 0578 step 6)
 
 - Kind: breaking

@@ -7,7 +7,6 @@
 //
 //   main [MINUTES (30)] [TASKS (64)]
 use std/image
-use std/jpeg
 
 /// One pass over the cases from offset start: the color conversions, then
 /// draw, fill and scale onto fresh images. The operations done, or the
@@ -38,7 +37,7 @@ fn pass(start: Int) -> Int ! Str {
     let (yp, cbp, crp) = planes
     var src = image.Image{width: 4, height: 3, model: model_of(sn), pix: spix, palette: pal}
     if sn == "YCbCr" {
-      src = image.Image{width: 4, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: jpeg.Subsample.S420}
+      src = image.Image{width: 4, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: image.Subsample.S420}
     }
     let (x0, y0, x1, y1) = rc
     let (spx, spy) = sp

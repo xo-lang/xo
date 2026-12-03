@@ -18,9 +18,7 @@
 
 use std/image
 
-/// Go's image.YCbCrSubsampleRatio: std/image's Subsample under its 0.57 name.
-// xo:deprecated 0.58 use image.Subsample: the same variants (0.59 removes it)
-pub type Subsample = image.Subsample
+// xo:removed 0.59 Subsample use image.Subsample: the same variants
 
 /// The size and image type of a JPEG (Go's image.Config).
 pub struct Config {
