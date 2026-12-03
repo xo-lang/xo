@@ -1961,13 +1961,14 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   records each file in a puts ledger (~/xo-lead/locks/puts/PGID, the
   caller's process group, kept a day), and a run heavyd started on
   another host than OFFLOAD_ENV first puts every recorded file of that
-  caller that still exists to the new host, each git bundle after a
+  caller to the new host (the last put to each host path), each git bundle after a
   top-up bundle of the prerequisite commits that host lacks (fetched
   into /work/priv as xo, `offload.sh --fetch-bundle`); log lines say
   "moved run: put ...". A caller keeps each file it put until its run
-  ends, since a file gone by then is skipped (offload-gate.sh removed
-  its bundle right after the put, so its moved runs failed "the bundle
-  did not fetch", task #798). A job that needs other host 2 state (a commit it
+  ends: a file gone by then stops the moved run with exit 4 naming it
+  (task #1209; it was skipped, and the run failed later with "the bundle
+  did not fetch", as offload-gate.sh's did in task #798); a put no run
+  needs takes OFF_NO_LEDGER=1. A job that needs other host 2 state (a commit it
   checked with --has-commit and sent no bundle for, files a job made
   there) sets OFF_PIN=1. Over the cap, resubmit by hand with
   OFFLOAD_ENV=offload.env OFF_LANE=arm64 (decision #329).
