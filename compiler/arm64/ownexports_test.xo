@@ -1,0 +1,30 @@
+// own_exports in std's weak_all variant (task #1191): on ELF an export's
+// weak definition is a `.weak` line, the same as a weak reference, so
+// drop_own_weak must keep it there; dropping it left the export strong
+// and a program building the export's module from source defined it
+// twice (xo_x_log_free is defined in prog-linux.100.o and in ...).
+
+use github.com/xo-lang/xo/compiler/ssa
+
+fn exports_g(os: Str, weak_all: Bool) -> G {
+  var m = ssa.Module{}
+  m.funcs.push(ssa.Func{name: "log.free", export: "xo_x_log_free"})
+  m.weak_all = weak_all
+  m.weak_shared = weak_all
+  G{m: m, os: os}
+}
+
+test "std's weak_all variant keeps an export's weak definition on ELF" {
+  let text = "\t.weak xo_x_log_free\n\t.globl xo_x_log_free\n\t.type xo_x_log_free, %function\nxo_x_log_free:\n\tb log.free\n"
+  expect(exports_g("linux", true).drop_own_weak(text)) == text
+  expect(exports_g("freebsd", true).drop_own_weak(text)) == text
+  expect(exports_g("linux", true).own_exports().len()) == 0
+}
+
+test "outside the weak_all variant the own exports' weak references go" {
+  let text = "main:\n\t.weak xo_x_log_free\n\tbl xo_x_log_free\n"
+  expect(exports_g("linux", false).drop_own_weak(text)) == "main:\n\tbl xo_x_log_free\n"
+  // darwin's weak definition is .weak_definition, which is never dropped
+  let dt = "\t.weak_definition _xo_x_log_free\n\t.weak_reference _xo_x_log_free\n"
+  expect(exports_g("darwin", true).drop_own_weak(dt)) == "\t.weak_definition _xo_x_log_free\n"
+}

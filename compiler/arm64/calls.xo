@@ -4968,8 +4968,18 @@ fn (var g: G) weak_ref(sym: Str) {
 fn (g: G) drop_own_weak(text: Str) -> Str { drop_weak_in(g.own_exports(), g.os, text) }
 
 /// The symbols of the functions the module exports (drop_own_weak).
+/// None in std's weak_all variant on ELF (linux, freebsd): there an
+/// export's `.weak` line is its weak definition (weak_def), the same
+/// directive as a weak reference, and dropping it left the export
+/// strong, so a program building its importer from source defined it
+/// twice (task #1191: xo_x_log_free in xo test --std-module=log on
+/// linux). The module's references to its exports stay weak, as the
+/// definitions are.
 fn (g: G) own_exports() -> Map[Str, Bool] {
   var own: Map[Str, Bool] = {}
+  if g.m.weak_all && (g.os is "linux" | "freebsd") {
+    return own
+  }
   for f in g.m.funcs {
     if !f.export.is_empty() {
       own[g.sym(f.export)] = true
