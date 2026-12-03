@@ -2119,8 +2119,12 @@ fn (var b: Builder) run_job(j: Job) {
   // test build (2,046 bodies, 0.94 MB of source, 2026-11-14)
   if let Body(fo, ..) = j {
     // decision 0633: the tree was made in the heap region (check_lazy):
-    // its blocks go back to the region's lists, not the builder's
-    let rg = if internal.heap_region(4) == 0 { internal.heap_region(1) } else { 0 }
+    // its blocks go back to the region's lists, not the builder's. Not on
+    // a crawling worker (contract.xo's check_lazy window): its fiber can
+    // switch inside, and a task in region mode must not move threads
+    // (task #1179: a build-each worker's region stayed in the mode and
+    // was never released again; gotchas/region-mode-preempted.md)
+    let rg = if !b.spec_worker && internal.heap_region(4) == 0 { internal.heap_region(1) } else { 0 }
     let gone = b.c.unparse_body(fo)
     if rg == 1 {
       let _r = internal.heap_region(2)

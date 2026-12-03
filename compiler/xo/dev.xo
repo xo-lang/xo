@@ -7,6 +7,7 @@
 //   xo dev edges [--out=FILE] [--impls] DIR (the resolved references of a program; edgecache.xo)
 //   xo dev goldens|errorcheck|codegen [flags] DIR...
 
+use std/internal
 use github.com/xo-lang/xo/compiler/lexer
 use github.com/xo-lang/xo/compiler/parser
 use github.com/xo-lang/xo/compiler/check
@@ -297,17 +298,35 @@ fn build_each_cmd(os: Os, args: List[Str]) -> Int {
     let dir = pairs[i + 1]
     os.stdio.println("== build ${dir}")
     let t0 = os.clock.now()
-    var o = parse_args(os, ["build"] + flags + ["-o", out, dir])
-    o.parse_cache = pc
-    o.reuse_parse = true
-    let ctx = Ctx{goos: goos, std: o.std, xo: dir_name(o.std.trim_suffix("/")), cache: user_cache_dir(os, goos)}
-    let backend = if o.backend.is_empty() { native_backend(o) } else { o.backend }
-    let nb = build_native(os, ctx, o, backend)
-    pc = nb.pc
+    pc = build_each_one(os, goos, flags, out, dir, pc)
+    // decision 0633's region: a build whose checker lives to its end (the
+    // LLVM backend's: lower strips the front end only for arm64 and amd64,
+    // main.xo strip) checked in the region and never released it, so each
+    // build carved new region chunks and the worker kept them all (task
+    // #1179: 1,122 of 1,682 MiB resident after 40 LLVM goldens). The
+    // checker is gone here; its blocks are on the region's lists and
+    // inboxes, and the release gives their whole free units back
+    let rel = internal.heap_region(3)
+    if (os.env.get("XO_HEAP_REGION_STATS") ?? "") == "1" {
+      os.stdio.eprintln("xo heap region: build-each release pooled ${rel} units; ${internal.heap_region(10)} threads in region mode, ctl ${internal.heap_region(27)}, carved ${(internal.heap_region(21) - internal.heap_region(20)) / 1048576} MB, fb ${internal.heap_region(14)} cfb ${internal.heap_region(15)} bump ${internal.heap_region(16)} touched ${internal.heap_region(17)} nrec ${internal.heap_region(19)} taken ${internal.heap_region(35)}")
+    }
     os.stdio.println("== built ${dir} ${os.clock.since(t0).millis()}")
     i += 2
   }
   0
+}
+
+/// One build of build_each_cmd: the parse cache for the next. Its own
+/// function so the build's options and result are gone before the
+/// caller's region release: dropped after it, their blocks went to the
+/// normal lists and their units were never pooled (task #1179).
+fn build_each_one(os: Os, goos: Str, flags: List[Str], out: Str, dir: Str, pc: Map[Str, check.ParseEntry]) -> Map[Str, check.ParseEntry] {
+  var o = parse_args(os, ["build"] + flags + ["-o", out, dir])
+  o.parse_cache = pc
+  o.reuse_parse = true
+  let ctx = Ctx{goos: goos, std: o.std, xo: dir_name(o.std.trim_suffix("/")), cache: user_cache_dir(os, goos)}
+  let backend = if o.backend.is_empty() { native_backend(o) } else { o.backend }
+  build_native(os, ctx, o, backend).pc
 }
 
 /// dump_asm_fn is `xo dev dump asm --fn=NAME DIR` without --ssa: the

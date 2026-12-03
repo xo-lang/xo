@@ -1531,7 +1531,9 @@ pub fn region_rel_mid() -> Int {
   rt.slot_store(cen0, RGN_FB_I, rt.slot_load(ctl, RC_FB0, RELAXED), RELAXED)
   rt.slot_store(cen0, RGN_CFB_I, rt.slot_load(ctl, RC_FB, RELAXED), RELAXED)
   rt.slot_store(cen0, RGN_TOUCH_I, touched, RELAXED)
-  if nw == 0 || !pool_room(cen0, CPOOL, nw) {
+  // the region's own pool (task #1179): its records take these units
+  // before they carve new chunks of the range
+  if nw == 0 || !pool_room(rt.slot_load(ctl, RC_RC, RELAXED), CPOOL, nw) {
     nw = 0
   }
   rt.slot_store(ctl, RC_NW, nw, RELEASE)
@@ -1629,9 +1631,13 @@ pub fn region_rel_finish() -> Int {
       rt.mem_store(r, H_BLIM, 0, 8)
       r = rt.mem_load(r, H_RNEXT, 8)
     }
-    clock(cen0, CPOOL_C)
-    let arr = rt.mem_load(cen0, CPOOL, 8)
-    var k = rt.mem_load(cen0, CPOOL.wrapping_add(8), 8)
+    // into the region's pool, not the main one (task #1179: the main
+    // pool's units went to normal records, and the region's records,
+    // whose central table is rc, carved new chunks every window: 12 to
+    // 1184 MB carved over 40 builds, hs7)
+    clock(rc, CPOOL_C)
+    let arr = rt.mem_load(rc, CPOOL, 8)
+    var k = rt.mem_load(rc, CPOOL.wrapping_add(8), 8)
     let k0 = k
     var run = 0
     var rlen = 0
@@ -1652,8 +1658,8 @@ pub fn region_rel_finish() -> Int {
     advise_run(run, rlen)
     // already in address order: neighbours merged into runs
     k = pool_runs(arr, k0, k)
-    rt.mem_store(cen0, CPOOL.wrapping_add(8), k, 8)
-    cunlock(cen0, CPOOL_C)
+    rt.mem_store(rc, CPOOL.wrapping_add(8), k, 8)
+    cunlock(rc, CPOOL_C)
     let _p = rt.slot_add(cen0, RGN_POOLED_I, nw, RELAXED)
     let _q = rt.slot_add(cen0, POOLED_I, nw, RELAXED)
   }

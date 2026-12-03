@@ -1357,6 +1357,7 @@ fn lock_held_switch() {
   let m = "xo: lock held: a fiber switched away holding a runtime lock (std/native/llrt/pool.xo held)\n"
   stdio.write_all(2, raw.data(m), m.len())
   raw.alive_str(m)
+  dump.write()
   process.os_exit(70)
 }
 

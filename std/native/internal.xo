@@ -252,6 +252,7 @@ fn heap_region(op: Int) -> Int {
       0
     }
     34 => heapos.region_rel_finish()
+    35 => heapos.taken_units()
     6 => {
       heapos.region_resume()
       0

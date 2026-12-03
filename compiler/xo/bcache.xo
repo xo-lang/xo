@@ -2319,9 +2319,16 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
             break
           }
           let (path, src, sig, lazy) = todo[i]
-          if ast && path.starts_with("std/") {
-            let (e, stored) = ast_cached_parse(os, dir, id, path, src, sig, lazy)
+          if path.starts_with("std/") {
+            // a std parse stays in parse_cache past the checker (the keep
+            // below), so it is made outside the region, as check's
+            // parse_cached makes it (task #1179)
+            let paused = internal.heap_region(5)
+            let (e, stored) = if ast { ast_cached_parse(os, dir, id, path, src, sig, lazy) } else { (check.parse_entry(path, src, sig, lazy), 0) }
             mine.push((path, e, stored))
+            if paused == 1 {
+              let _r = internal.heap_region(6)
+            }
             continue
           }
           mine.push((path, check.parse_entry(path, src, sig, lazy), 0))

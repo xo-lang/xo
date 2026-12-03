@@ -70,13 +70,22 @@ func cpuJobs() int {
 // worker. A worker's xo grows with the programs it builds (1.1 to 2.65 GB
 // over 591 programs, the heap it maps, not the live heap, and
 // debug.mem_trim between builds does not return it: task #1177), so a
-// worker is counted at what a whole run reached.
-const llvmJobMB = 4000
+// worker was counted at what a whole run reached, 4,000 MB. That cgroup
+// peak counted page cache (memory.current: #1179's peak4 reached the
+// 24 GB limit 270 s in, with no build yet at its peak). Since task #1179
+// a worker's xo is recycled every 10 builds, and peak5 on host 4 (all
+// 1,037 programs, 6 workers, backend and pass caches off, 5 s samples)
+// measured the summed RSS of the xo workers and their clang and ld
+// children at 12,759 MB (2,126 MB a worker; the cgroup's anon peak
+// 12,036 MB, one xo 1,578 MB at most). A worker is counted at 2,700 MB,
+// 27% above that peak.
+const llvmJobMB = 2700
 
 // llvmWorkerPeakMB is the memory a worker's tree (xo and its clang links)
-// reached over a whole run of the LLVM goldens: #1170 sample 3's cgroup
-// peak over its 6 workers (task #1177).
-const llvmWorkerPeakMB = 23928 / 6
+// reached over a whole run of the LLVM goldens with workers recycled
+// every llvmRecycledAt builds: #1179 peak5's summed RSS over its 6
+// workers.
+const llvmWorkerPeakMB = 12759 / 6
 
 // goldensJobs is jobs for a run of xo dev goldens with args: the LLVM
 // goldens also take no more workers than the memory the host has free
@@ -203,8 +212,8 @@ func TestAvailMBFollowsCgroup(t *testing.T) {
 			t.Errorf("%s: availFrom = %d, want %d", c.name, got, c.want)
 		}
 	}
-	if got := capJobs(8, availFrom(host4, "25769803776", "3862777856", ""), llvmJobMB); got != 5 {
-		t.Errorf("host 4's LLVM goldens take %d workers, want 5", got)
+	if got := capJobs(8, availFrom(host4, "25769803776", "3862777856", ""), llvmJobMB); got != 7 {
+		t.Errorf("host 4's LLVM goldens take %d workers, want 7", got)
 	}
 }
 
@@ -221,8 +230,8 @@ func TestAvailMBLeavesOutPageCache(t *testing.T) {
 	if want := int((limit - (cur - 18*gb)) >> 20); got != want {
 		t.Errorf("availFrom with 18 GB of inactive page cache = %d MB, want %d", got, want)
 	}
-	if n := capJobs(8, got, llvmJobMB); n != 4 {
-		t.Errorf("a cache-filled 24 GB host's LLVM goldens take %d workers, want 4", n)
+	if n := capJobs(8, got, llvmJobMB); n != 7 {
+		t.Errorf("a cache-filled 24 GB host's LLVM goldens take %d workers, want 7", n)
 	}
 	// no memory.stat, or one without inactive_file: memory.current as is
 	if got := availFrom(host4, "25769803776", "3862777856", "anon 1\n"); got != 20892 {
@@ -588,5 +597,37 @@ func TestLLVMWorkersFitMeasuredPeak(t *testing.T) {
 		if avail >= llvmWorkerPeakMB && n*llvmWorkerPeakMB > avail {
 			t.Errorf("%d MB available: %d LLVM workers reach %d MB at their measured peak (%d MB each)", avail, n, n*llvmWorkerPeakMB, llvmWorkerPeakMB)
 		}
+	}
+}
+
+// llvmRecycledAt is the builds a worker's xo made before xo dev goldens
+// started a new one (compiler/cli/dev/goldens.xo WORKER_BUILDS) when
+// llvmJobMB and llvmWorkerPeakMB were measured (task #1179).
+const llvmRecycledAt = 10
+
+var workerBuildsRE = regexp.MustCompile(`(?m)^const WORKER_BUILDS = (\d+)$`)
+
+// TestLLVMWorkerRecycled: xo dev goldens starts a new build-each process
+// at most every llvmRecycledAt builds. A worker's xo grows about 17 MB a
+// build (gotchas/build-each-worker-heap-grows.md), so llvmJobMB, measured
+// with recycled workers, holds only while they are recycled that often:
+// removing or raising the interval needs a new measurement. Task #1186
+// removes the growth, then the interval and this test.
+func TestLLVMWorkerRecycled(t *testing.T) {
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "compiler/cli/dev/goldens.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := workerBuildsRE.FindSubmatch(src)
+	if m == nil {
+		t.Fatalf("compiler/cli/dev/goldens.xo has no `const WORKER_BUILDS = N`: llvmJobMB (%d MB) was measured with workers recycled every %d builds", llvmJobMB, llvmRecycledAt)
+	}
+	n, _ := strconv.Atoi(string(m[1]))
+	if n < 1 || n > llvmRecycledAt {
+		t.Errorf("WORKER_BUILDS = %d: llvmJobMB (%d MB) was measured with workers recycled every %d builds", n, llvmJobMB, llvmRecycledAt)
 	}
 }
