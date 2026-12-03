@@ -1,0 +1,18 @@
+# golden-unreached.txt: compiler files that no golden program's build or
+# run reaches, so a change to one of them selects no LLVM or arm64 golden
+# by itself (task #1195). scripts/gate.sh (drop_unreached: llvm_touch_all,
+# ir_inputs_changed, warmseq_change) and scripts/golden-std-deps.py read
+# this file; scripts/gate-areas.txt's @driver leaves the same paths out
+# (scripts/lead/gate_llvm_touch_test.sh checks that they agree).
+#
+# A path goes here only when `xo refs` shows every function it declares is
+# reached from a subcommand that builds no golden (xo test's module and
+# test lists, xo api, ...), never from xo build, xo run or the link. _test.xo
+# files are left out everywhere already.
+#
+# Background: the #740 gate (std/proctree, 2026-12-03) added one line to
+# compiler/xo/wasmskip.xo, and the llvm step ran every golden and every
+# internal/llvm test: 5,600 s, 24 GB peak on host 3.
+#
+# One repository path a line; `#` starts a comment.
+compiler/xo/wasmskip.xo # xo test --backend=wasm's skip list (main.xo, under `if tests`)

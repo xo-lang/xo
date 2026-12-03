@@ -27,7 +27,10 @@ func TestGateStepsShared(t *testing.T) {
 // TestGateLLVMTouchAll: scripts/gate.sh's llvm_touch_all, the check that
 // makes the llvm step run every golden, answers false under
 // XO_GATE_BIN_SELECT=force, as bin_select's own check does (decision 0657
-// stage 2). scripts/lead/gate_llvm_touch_test.sh holds the cases.
+// stage 2), and leaves out the driver files no golden reaches
+// (scripts/golden-unreached.txt, _test.xo), with a new golden selected by
+// its directory alone (task #1195). scripts/lead/gate_llvm_touch_test.sh
+// holds the cases.
 func TestGateLLVMTouchAll(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")

@@ -80,6 +80,19 @@ def uses_of(path):
     return out
 
 
+def unreached(root):
+    """scripts/golden-unreached.txt's paths: compiler files no golden's
+    build or run reaches (task #1195)"""
+    try:
+        with open(os.path.join(root, "scripts", "golden-unreached.txt")) as f:
+            return {l.split("#", 1)[0].strip() for l in f} - {""}
+    except OSError:
+        return set()
+
+
+UNREACHED = set()
+
+
 def by_inputs(root, d):
     changed = []
     for p in sys.stdin.read().split():
@@ -88,6 +101,8 @@ def by_inputs(root, d):
         if p.startswith("std/changes/") or p.startswith("std/evidence/"):
             continue
         if p.startswith("compiler/wasm/") or p.startswith("compiler/macho/"):
+            continue
+        if p in UNREACHED:
             continue
         if p.startswith("compiler/"):
             print("all"); return
@@ -115,6 +130,7 @@ def by_inputs(root, d):
 
 def main():
     root, depsf = sys.argv[1], sys.argv[2]
+    UNREACHED.update(unreached(root))
     if depsf.startswith("inputs:"):
         return by_inputs(root, depsf[len("inputs:"):])
     std = os.path.join(root, "std")
@@ -157,6 +173,8 @@ def main():
         if p.startswith("std/changes/") or p.startswith("std/evidence/"):
             continue
         if p.startswith("compiler/wasm/") or p.startswith("compiler/macho/"):
+            continue
+        if p in UNREACHED:
             continue
         if p.startswith("compiler/"):
             print("all"); return

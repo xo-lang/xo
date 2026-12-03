@@ -19,8 +19,10 @@
 # on average (bench/results/gate-time-2026-11-14.md).
 
 # the build driver and the test harness: every listed test runs, as
-# llvm_goldens selects every golden for them
-@driver ^compiler/xo/|^internal/xotool/|^scripts/xobuild/|^go\.mod$
+# llvm_goldens selects every golden for them; the driver's _test.xo files
+# and scripts/golden-unreached.txt's files are left out (task #1195;
+# gate_llvm_touch_test.sh checks the two lists agree)
+@driver ^compiler/xo/(?![a-z0-9_]*_test\.xo$|wasmskip\.xo$)|^internal/xotool/|^scripts/xobuild/|^go\.mod$
 @llvmbe ^compiler/llvm/
 @rt ^std/native/llrt/|^std/native/rt[a-z]*\.xo$|^std/prelude\.xo$|^std/native/prelude\.xo$
 @sched ^std/native/llrt/(sched|task|park|pool|fiber|chan|atomic|mutex|preempt|timer|poll|thread|alloc|heap|budget|wake|ctx|entry|concflag|cpu|det|fault|crash|signal|stack|tw|race)[a-z0-9_]*\.xo$|^std/native/rt\.xo$|^std/task\.xo$

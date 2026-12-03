@@ -2334,7 +2334,16 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   `XO_GATE_LLVM=all`, a change to internal/llvm's tests, internal/xotool,
   compiler/xo (what builds and links them past the IR) or compiler/llvm
   debug.xo (the --debug-info IR), or a manifest that could not be made; the log line says which and how many
-  (`llvm goldens: N of T goldens, ...`). The package's other tests (the
+  (`llvm goldens: N of T goldens, ...`). compiler/xo's _test.xo files and
+  the files in `scripts/golden-unreached.txt` (driver code no golden's
+  build or run reaches, such as wasmskip.xo, the xo test skip list) count
+  as no change in llvm_touch_all, the IR scope (golden-std-deps.py),
+  ir_inputs_changed, warmseq_change and gate-areas.txt's `@driver`; a
+  golden the merge base lacks runs by its directory alone, with no base
+  IR built for it (task #1195: the #740 gate, a std module with one new
+  golden and a wasmskip.xo line, ran every golden and every internal/llvm
+  test, 5,600 s; scripts/lead/gate_llvm_touch_test.sh holds the cases).
+  Last verified: 2026-12-03. The package's other tests (the
   diff tests, TestLeakCheck, TestGoldenTasks and TestGoldenASan, which
   build with runtimes of their own, ...) run as before. The IR is hashed
   without the lines and columns of std files and of the debug metadata
@@ -2386,8 +2395,9 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   areas the change does not touch (scripts/gate-areas.py; the log line
   `llvm areas: N scoped tests skipped, M run`). A test not listed always
   runs, one whose own _test.go file the change edits always runs, a
-  `PKG *` line runs them all (internal/llvm's for compiler/xo and
-  internal/xotool, as the golden selection does), and `tier` keeps a
+  `PKG *` line runs them all (internal/llvm's for compiler/xo, but its
+  _test.xo files and scripts/golden-unreached.txt's, and internal/xotool,
+  as the golden selection does), and `tier` keeps a
   test out of the step (TestModuleCheckAuto: the chkcache step runs it).
   The chkcache step's sample leaves native_sqlite (137 of the test's
   139 s alone, cc on sqlite3.c) to `XO_SELFHOST_TIER=full` unless the

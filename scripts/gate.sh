@@ -575,7 +575,7 @@ cache_change() {
 # set (XO_WARMSEQ=modules, about 3 minutes).
 warmseq_change() {
   base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
-  { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -v -E '^compiler/(macho|wasm)/|_test\.xo$' | grep -q -E '^compiler/'
+  { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | drop_unreached | grep -v -E '^compiler/(macho|wasm)/|_test\.xo$' | grep -q -E '^compiler/'
 }
 warmseq_ran=0
 # llvm_goldens: the golden programs the llvm step runs (owner,
@@ -701,7 +701,7 @@ ir_free_gb() {
 # manifest's own code (its key: a manifest made before is not found, so
 # irman.sh makes one)
 ir_inputs_changed() {
-  git diff --name-only "$1" "$2" -- compiler std internal/llvm/golden_select_test.go |
+  git diff --name-only "$1" "$2" -- compiler std internal/llvm/golden_select_test.go | drop_unreached |
     grep -v -E '^compiler/(wasm|macho)/|_test\.xo$|\.md$|^std/(rt|changes|evidence)/' |
     grep -q -E '^compiler/|^std/.*\.xo$|^internal/llvm/golden_select_test\.go$'
 }
@@ -723,15 +723,27 @@ import sys, zlib
 k, n = int(sys.argv[1]), int(sys.argv[2])
 print(",".join(g for g in sys.stdin.read().split() if zlib.crc32(g.encode()) % n == k - 1))' "$1" "$2"
 }
+# drop_unreached: stdin's paths (one a line) less _test.xo files and the
+# compiler files no golden's build or run reaches
+# (scripts/golden-unreached.txt, or XO_GATE_UNREACHED; task #1195: a one
+# line edit of compiler/xo/wasmskip.xo ran every llvm golden and test)
+drop_unreached() {
+  local u=${XO_GATE_UNREACHED:-scripts/golden-unreached.txt}
+  if [ -f "$u" ]; then
+    grep -v -E '_test\.xo$' | grep -v -x -F -f <(sed -e 's/[[:space:]]*#.*//' -e '/^$/d' "$u")
+  else
+    grep -v -E '_test\.xo$'
+  fi
+}
 # llvm_touch_all FILES: true when the changed FILES (one a line) make the
 # llvm step run every golden: internal/llvm's tests, internal/xotool,
-# compiler/xo or the LLVM debug information. XO_GATE_BIN_SELECT=force
+# compiler/xo (but drop_unreached's files) or the LLVM debug information. XO_GATE_BIN_SELECT=force
 # answers false, as bin_select's own check does, so a measure branch that
 # adds internal/llvm's selection test still measures the selection
 # (decision 0657 stage 2; bsE1 on 2026-11-17 ran every golden without it).
 # scripts/lead/gate_llvm_touch_test.sh holds the cases.
 llvm_touch_all() {
-  [ "${XO_GATE_BIN_SELECT:-0}" != force ] && printf '%s\n' "$1" | grep -q -E '^(internal/llvm/[^/]+$|internal/xotool/|compiler/xo/|compiler/llvm/debug\.xo)'
+  [ "${XO_GATE_BIN_SELECT:-0}" != force ] && printf '%s\n' "$1" | drop_unreached | grep -q -E '^(internal/llvm/[^/]+$|internal/xotool/|compiler/xo/|compiler/llvm/debug\.xo)'
 }
 
 # golden_trace_select DIR FILES: the goldens a change can reach by the
@@ -895,6 +907,20 @@ llvm_goldens() {
   fi
   gdirs=$(echo "$files" | sed -n 's|^internal/llvm/testdata/golden/\([^/]*\)/.*|\1|p' | sort -u | grep .)
   ntot=$(ls internal/llvm/testdata/golden | wc -l | tr -d ' ')
+  # a golden the base lacks (a new directory) runs by its directory alone:
+  # it has no base IR to compare, and a scope of only new goldens built
+  # the base's xo and IR for nothing (task #1195: a std module's push with
+  # one new golden)
+  if [ -n "$gdirs" ] && [ -n "$escope" ] && [ "$escope" != all ] && [ "$escope" != none ]; then
+    local g rest=""
+    for g in $(echo "$escope" | tr ',' ' '); do
+      if printf '%s\n' "$gdirs" | grep -q -x -F "$g" && ! git cat-file -e "$base:internal/llvm/testdata/golden/$g" 2>/dev/null; then
+        continue
+      fi
+      rest="$rest${rest:+,}$g"
+    done
+    escope=${rest:-none}
+  fi
   if [ "$escope" = none ]; then
     if [ -z "$gdirs" ]; then
       echo "0 of $ntot goldens (no golden reads a changed file, by xo build --list-inputs: no IR built)" >"$sel_note"; echo none; return
