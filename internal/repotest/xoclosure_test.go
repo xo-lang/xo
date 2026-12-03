@@ -12,9 +12,9 @@ import (
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
-var updateClosure = flag.Bool("update-closure", false, "rewrite scripts/lead/xo-closure.txt from xo build --list-inputs compiler/xo")
+var updateClosure = flag.Bool("update-closure", false, "rewrite scripts/gatelib/xo-closure.txt from xo build --list-inputs compiler/xo")
 
-// TestXoClosureCurrent: scripts/lead/xo-closure.txt lists the std files
+// TestXoClosureCurrent: scripts/gatelib/xo-closure.txt lists the std files
 // compiler/xo reads, as `xo build --list-inputs compiler/xo` gives them,
 // so gate_required_steps asks for selfbuild and seedbuild exactly when a
 // change touches one, and the std fast lane (gate step stdfast) takes the
@@ -45,7 +45,7 @@ func TestXoClosureCurrent(t *testing.T) {
 			want = append(want, l)
 		}
 	}
-	path := filepath.Join(r, "scripts", "lead", "xo-closure.txt")
+	path := filepath.Join(r, "scripts", "gatelib", "xo-closure.txt")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +66,6 @@ func TestXoClosureCurrent(t *testing.T) {
 		return
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("scripts/lead/xo-closure.txt is not compiler/xo's std closure (%d lines, xo build --list-inputs gives %d): run go test ./internal/repotest -run TestXoClosureCurrent -update-closure", len(got), len(want))
+		t.Errorf("scripts/gatelib/xo-closure.txt is not compiler/xo's std closure (%d lines, xo build --list-inputs gives %d): run go test ./internal/repotest -run TestXoClosureCurrent -update-closure", len(got), len(want))
 	}
 }

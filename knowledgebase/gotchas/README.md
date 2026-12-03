@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [public-ci-needs-unpublished-path.md](public-ci-needs-unpublished-path.md): Observed 2026-12-03: the first public gate.yml run failed sourcing scripts/lead/gatelib.sh, which the publish tool leaves out; the gate helpers moved to scripts/gatelib/ and a repotest check refuses a removed path (task #1238)
 - [clang-wrapper-mtime-voids-caches.md](clang-wrapper-mtime-voids-caches.md): Observed 2026-12-03: an XO_CLANG wrapper written again before each A/B run changed clang's tool id (size and mtime), so the warm devllvm run rebuilt std's LLVM objects and every program (1,652 s vs 1,656 s cold); write it only when its text changes (task #1205)
 - [sepcomp-llvm-needs-backend-cache.md](sepcomp-llvm-needs-backend-cache.md): Observed 2026-12-03: gate.sh's XO_BACKEND_CACHE=off left no place for std's LLVM objects, so XO_SEPCOMP_LLVM=1 built every golden whole (2,092 s, all passing); the devllvm step turns the cache on in a new directory (task #1207)
 - [devllvm-long-step-looks-hung.md](devllvm-long-step-looks-hung.md): Observed 2026-12-02: ctier's devllvm step hit its lease three times and its JSON stayed silent, but it was building (1,037 cold programs, about 170 minutes on host 4); now 3 shards, the golden trace on pushes, and a logged worker count (task #1170)

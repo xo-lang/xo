@@ -206,6 +206,7 @@ func leadShellTail(out []byte) string {
 // exists, and each entry's prefixes cover the files its script runs,
 // followed to the end (leadShellInputs). Reads files only.
 func TestLeadShellListed(t *testing.T) {
+	needLeadScripts(t)
 	table := readLeadShellTable(t)
 	listed := map[string]bool{}
 	for _, e := range table {
@@ -306,6 +307,15 @@ func leadShellResolve(dir, m string) string {
 			continue
 		}
 		if st, err := os.Stat(filepath.Join(root, c)); err == nil && st.Mode().IsRegular() {
+			// a link (scripts/lead/gatelib.sh to scripts/gatelib/, #1238)
+			// counts as the file it names, which is what a change edits
+			if real, err := filepath.EvalSymlinks(filepath.Join(root, c)); err == nil {
+				if r, err := filepath.EvalSymlinks(root); err == nil {
+					if rel, err := filepath.Rel(r, real); err == nil && !strings.HasPrefix(rel, "..") {
+						return filepath.ToSlash(rel)
+					}
+				}
+			}
 			return c
 		}
 	}

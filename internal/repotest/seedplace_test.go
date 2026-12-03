@@ -13,6 +13,7 @@ import (
 // scripts/lead/seed_place_test.sh holds the cases, against a fake
 // offload.sh.
 func TestSeedPlace(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -28,6 +29,7 @@ func TestSeedPlace(t *testing.T) {
 // the seed and tag stayed on a commit off main that the hosts' gates
 // never took). scripts/lead/seed_cut_lock_test.sh holds the cases.
 func TestSeedCutNeedsPushLock(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

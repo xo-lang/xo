@@ -8,12 +8,13 @@ import (
 
 // TestGateStepsShared: scripts/gate.sh and scripts/lead/pushq.sh decide
 // pushq's proving checks (codegen, wasm, cross, selfbuild) through one
-// set of functions, scripts/lead/gatelib.sh's gate_required_steps,
+// set of functions, scripts/gatelib/gatelib.sh's gate_required_steps,
 // gate_plan and gate_missing, and a check a gate names runs beside the
 // ones the paths require (lead, 2026-11-08: a gate named `cross codegen`,
 // ran neither, and pushq then refused the push for cross).
 // scripts/lead/gatesteps_test.sh holds the cases.
 func TestGateStepsShared(t *testing.T) {
+	needLeadScripts(t)
 	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -32,6 +33,7 @@ func TestGateStepsShared(t *testing.T) {
 // its directory alone (task #1195). scripts/lead/gate_llvm_touch_test.sh
 // holds the cases.
 func TestGateLLVMTouchAll(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -46,6 +48,7 @@ func TestGateLLVMTouchAll(t *testing.T) {
 // std/sqlite, C build and link, and module check cache changes (task
 // #854). scripts/lead/gate_chkcache_slow_test.sh holds the cases.
 func TestGateChkcacheSlow(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -60,6 +63,7 @@ func TestGateChkcacheSlow(t *testing.T) {
 // selects all whenever the trace cannot answer (decision 0737 step 3,
 // task #678). scripts/lead/gate_golden_trace_test.sh holds the cases.
 func TestGateGoldenTrace(t *testing.T) {
+	needLeadScripts(t)
 	for _, p := range []string{"bash", "git", "python3"} {
 		if _, err := exec.LookPath(p); err != nil {
 			t.Skip("no " + p)
@@ -76,6 +80,7 @@ func TestGateGoldenTrace(t *testing.T) {
 // programs under XO_GATE_GOLDEN_TRACE (task #1170).
 // scripts/lead/gate_devllvm_select_test.sh holds the cases.
 func TestGateDevllvmSelect(t *testing.T) {
+	needLeadScripts(t)
 	for _, p := range []string{"bash", "git"} {
 		if _, err := exec.LookPath(p); err != nil {
 			t.Skip("no " + p)
@@ -92,6 +97,7 @@ func TestGateDevllvmSelect(t *testing.T) {
 // (decision 0737 step 3, task #678). scripts/lead/goldsel_names_test.sh
 // holds the cases.
 func TestGoldselNames(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3")
 	}
@@ -106,6 +112,7 @@ func TestGoldselNames(t *testing.T) {
 // names who made a shared one (decision #87, task #275).
 // scripts/lead/gate_ir_share_test.sh holds the cases.
 func TestGateIRShare(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -115,12 +122,13 @@ func TestGateIRShare(t *testing.T) {
 	}
 }
 
-// TestGateStepCanaries: every gate step of scripts/lead/gate-needs.txt has
+// TestGateStepCanaries: every gate step of scripts/gatelib/gate-needs.txt has
 // a planted bad input that its canary (scripts/lead/gatesteps-canary.sh,
 // scheduled on a host) gives it, and each plant applies to this checkout
 // (task #360: a step that skipped its tests still printed its pass line,
 // b62292196). scripts/lead/gatesteps_canary_test.sh holds the cases.
 func TestGateStepCanaries(t *testing.T) {
+	needLeadScripts(t)
 	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -136,6 +144,7 @@ func TestGateStepCanaries(t *testing.T) {
 // began (task #360; f0f5440f3 reverted 17 files, 55ac2cd33 restored them).
 // scripts/lead/straycheck_test.sh holds the cases.
 func TestPushqStrayCheck(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -149,6 +158,7 @@ func TestPushqStrayCheck(t *testing.T) {
 // check's comparison (+3% regresses) and its base (the last green
 // ancestor run), task #364.
 func TestCgcheck(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

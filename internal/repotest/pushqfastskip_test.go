@@ -14,6 +14,7 @@ import (
 // stale as scripts start calling new ones).
 // scripts/lead/pushq_fast_skip_test.sh holds the cases; about 1 s.
 func TestPushqFastSkip(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

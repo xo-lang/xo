@@ -14,6 +14,7 @@ import (
 // 2026-11-24: 11418 MB free passed `--has-free 12` as "12G", the gate went
 // up, and gate.sh's hostcheck found 9 GB after xobuild).
 func TestOffloadHasFreeExact(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

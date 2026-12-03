@@ -46,6 +46,7 @@ func leadScript(args ...string) *exec.Cmd {
 // failed on GATE_STALE_OK=1, is TestLeadShell's (shelltests.txt), which
 // uses leadScriptEnv too.
 func TestLeadScriptEnv(t *testing.T) {
+	needLeadScripts(t)
 	set := map[string]string{"TIER_XW_PLAN": "1", "TIER_HOST2_STEPS": "", "GATE_STALE_OK": "1", "XO_GATE_FAILFAST": "0", "OFFGATE_AGENT": "x", "OFFLOAD_ENV": "offload-arm64c.env", "OFF_MAX_MIN": "9", "PUSHQ_RAN": "repo"}
 	for k, v := range set {
 		t.Setenv(k, v)

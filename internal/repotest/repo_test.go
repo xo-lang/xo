@@ -459,3 +459,13 @@ func TestSpecDraftFollowsVersion(t *testing.T) {
 		}
 	}
 }
+
+// needLeadScripts skips a test of scripts/lead/ where it is absent: the
+// public mirror leaves it out (publishRemoved), and gate.yml's repo step
+// runs this package there (#1238: 31 tests failed on the published tree).
+func needLeadScripts(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(root, "scripts", "lead")); err != nil {
+		t.Skip("scripts/lead/ is not in this tree (the public mirror leaves it out)")
+	}
+}

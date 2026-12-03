@@ -14,6 +14,7 @@ import (
 // pushed on a misread). scripts/lead/offload_gate_test.sh holds the cases;
 // nothing runs on a host.
 func TestOffloadGateLease(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -46,6 +47,7 @@ func TestOffloadGateLease(t *testing.T) {
 // had run an empty body as success), stops its job once the ssh is gone or
 // past its time limit, and flags orphaned and overdue runs.
 func TestOffloadWslJob(t *testing.T) {
+	needLeadScripts(t)
 	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -61,6 +63,7 @@ func TestOffloadWslJob(t *testing.T) {
 // other OFF_EXCLUSIVE=1 job is a 2-slot memory lease (task #370), also
 // when the caller runs inside a heavyd lane.
 func TestOffloadAmd64Exclusive(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

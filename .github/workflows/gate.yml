@@ -4,7 +4,7 @@
 # on each push to main (the mirror's sync: the pushed range), and by hand
 # (workflow_dispatch, against BASE or the parent). It runs
 # what `pushq.sh WT --needs` would ask of the same change: the steps
-# scripts/lead/gatelib.sh gate_required_steps derives from the changed
+# scripts/gatelib/gatelib.sh gate_required_steps derives from the changed
 # paths (the closure rule, gate-needs.txt's table), plus internal/repotest,
 # through scripts/gate.sh, with xo built from the public release's seed.
 name: gate
@@ -47,7 +47,7 @@ jobs:
           BASE=$(git rev-parse "$BASE")
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           git diff --name-only "$BASE"...HEAD > "$RUNNER_TEMP/changed"
-          s=$(. scripts/lead/gatelib.sh && gate_required_steps < "$RUNNER_TEMP/changed")
+          s=$(. scripts/gatelib/gatelib.sh && gate_required_steps < "$RUNNER_TEMP/changed")
           echo "needs: ${s:-none}"
           echo "steps=$s" >> "$GITHUB_OUTPUT"
   gate:

@@ -1,0 +1,50 @@
+# gate-needs.txt: the path-to-check table (#140). gatelib.sh
+# gate_required_steps reads it, so pushq.sh refuses a --gated push whose
+# PUSHQ_RAN does not name a row's check, and gate.sh runs the check
+# (prove_STEP) when the change matches the row. One row a line, fields
+# separated by one or more tabs:
+#
+#   STEP  SET  PATHS  ADDED  WHY
+#
+# STEP:  a gate.sh proving check (prove_STEP), the word PUSHQ_RAN names.
+# SET:   light (always), or full (only with GATE_FULL_SET=1: the Std
+#        Proven push rule, owner 2026-11-15, moves suites to the tier).
+# PATHS: an extended regular expression a changed path matches
+#        (`_test.xo` files are not code and never match).
+# ADDED: - for any change to a matching path, or an extended regular
+#        expression an added line of a matching path's diff matches.
+# WHY:   the incident or rule the row comes from.
+#
+# Tests: scripts/lead/gatesteps_test.sh (a matching and a non-matching
+# change per row), run by internal/repotest TestGateStepsShared.
+
+clihelp	light	^compiler/xo/[^/]+\.xo$	-	xo help or a flag changed without its goldens: TestCLIHelp red on main (3c7227589, 2026-11-14; 32d150ce7, 2026-10-24)
+goldenasm	light	^compiler/arm64/.*\.xo$	-	an arm64 isel change moved the fib/sieve .s goldens unseen (77cb11940, 2026-10-26)
+tsanmaps	light	^compiler/ssa/(borrow|rc)[^/]*\.xo$	-	a borrow or RC rule change failed TestTSanSharedMaps and the conc goldens on main (0e24e66cb, 2026-10-30)
+codegen	light	^compiler/ssa/(borrow|rc)[^/]*\.xo$	-	turning an RC rule off broke test/codegen/bproj on main (8342fcd35, 2026-11-12)
+codegen	light	^std/native/llrt/(nistec|x25519|mlkem|sha3|aes|p256|ed25519)[^/]*\.xo$	-	a crypto change broke test/codegen/intrinsics' patterns (388c775d, 2026-10-21)
+testheavy	light	^scripts/lead/(heavyd/heavy\.sh|legacy-heavy\.sh|heavy\.sh|quiet\.sh|hangcheck\.sh)$	-	a sed edit disabled heavy.sh's measure drain (06dfe5c42, 2026-10-26)
+stdobj	light	^std/native/[^/]+\.xo$	-	an XO0510 in std/native/http.xo passed the goldens and broke the std store build (4b6058367, 2026-10-29)
+wasmlist	full	^(compiler/wasm/|std/native/netwasi|internal/selfhost/wasm_[^/]*_test\.go$)	-	b3dbdaedb made TestWasmComponentTargets' case stale and no gate ran it (full tier 41, 2026-11-03)
+vetcost	light	^bench/perf/[^/]+/main\.xo$	-	a new bench/perf program reached unvetted std code and TestVetCostStd refused it (2026-11-04)
+targetbr	light	^std/(native|llrt)/.*\.xo$	-	fd298974f fixed Windows File.read_at, a std/native/llrt/fsops.xo branch no Windows lane ran; 6cac2d436 guarded a native-only rt.str_at the wasm build reached (#362)
+stdcov	full	^std/[^/]+\.xo$	^\s*pub\s+(fn|struct|enum|const|trait|type)\b	a new pub std declaration with no corpus or golden call turned TestStdAPICovered red on main (c654f458f, 2026-11-16)
+harness	full	^(internal/(xotool|clangcache|testtmp|lifeline)/|scripts/gate\.sh$)	-	a clang cache key change broke 10 internal/llvm debug-info tests for 9 hours (9dc9f8bc6, 2026-10-26)
+xounit	light	^compiler/[^/]+/[^/]*(cache|entry|stdrec|store)[^/]*\.xo$	-	a front-cache entry head gained fields and compiler/ssa's own test still wrote the old one (872f43a3, 2026-10-21)
+wasm	light	^compiler/wasm/asm\.xo$	-	compiler/wasm is outside xo's closure: l794's gate ran no step and only the tier would run the wasm goldens (#826, 2026-11-23)
+tracebacks	light	^std/native/llrt/(crashbundle|fault)\.xo$	-	4345e67cc5 added a crash bundle line to every fault's stderr and the whole-stderr tests (internal/arm64 TestTraceback*, TestCrashFileFault) failed on main for a day (gotchas/new-stderr-line-breaks-exact-stderr-tests.md, raised 3x by 2026-11-30, #1066)
+tracebacks	light	^std/native/(llrt/(prof|fxrec|entry|stdio|trace|dump|process)|prelude)\.xo$	(eprint|traceback|fault:|crash)	the same, for the files that also write the traceback (prof.xo trace_text) or other stderr lines a fault prints (#1066)
+wasm	light	^std/native/rt\.xo$	^\s*(pub\s+)?fn\s+[a-z_0-9]+\s*\(	a new rt.* intrinsic without its wasm lowering broke 20 wasm goldens (9b03ed4b, 2026-10-17)
+inputs	light	^compiler/xo/[^/]+\.xo$	\b(gm|lm|mi|m)\.[a-z_]+ = |env\.get\("XO_|os\.fs\b|\bfs\.read|uses fs\.	TestCodegenInputsClassified (a module field the driver sets, an XO_* read, a file system read, each classified) ran only in pushq's fast checks: 8f29306c26's ssa.Module keep_live passed its gate and was refused at push time (#1115, 2026-12-01)
+inputs	light	^compiler/[^/]+/[^/]+\.xo$	env\.get\("XO_|os\.fs\b|\bfs\.read|uses fs\.	the same test's XO_* and file system reads in the closure's modules (#1115)
+#
+# Covered elsewhere (no row): all of
+# internal/repotest (decision numbers, conflict markers, the std index,
+# intrinsic gaps) and TestWasmComponentGoldensListed run in pushq.sh's
+# fast checks on every push; the generated-block test is fieldgen
+# (gate_required_steps). Content rules pushq.sh checks itself: a
+# released CHANGELOG section is never edited, a std change log
+# "Breaking" entry has its CHANGELOG line, a cited decision is not
+# Proposed, a corpus change (or a rebase bringing one in) passes
+# stdcorpus -check. A changed default (an XO_* or flag default) has no
+# path signature: its full suites stay the author's call (CLAUDE.md).

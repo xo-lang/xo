@@ -232,7 +232,7 @@ rm -f "$logs/times.tsv" "$logs/golden-sel.txt"
 cd "$wt" || exit 1
 # gate_required_steps and gate_plan: the proving checks, as pushq.sh asks
 # for them (the tree's own copy, so a gate and its pushq agree)
-. scripts/lead/gatelib.sh || exit 1
+. scripts/gatelib/gatelib.sh || exit 1
 # a base that lacks main's test-input commits from over an hour ago fails
 # on diffs main already fixed: refused (GATE_STALE_OK=1 gates anyway)
 gate_stale_check . || exit 2
@@ -2073,7 +2073,7 @@ prove_xounit() {
     failed=1; echo "xounit: FAIL ($logs/xounit.txt: $(grep -m1 -- '--- FAIL' "$logs/xounit.txt"))"
   fi
 }
-# The checks of scripts/lead/gate-needs.txt (#140): each one test run
+# The checks of scripts/gatelib/gate-needs.txt (#140): each one test run
 # that proves the row's kind of change, named in PUSHQ_RAN when it passes.
 # prove_go NAME PKG [go test args]: one such run through full()
 prove_go() {

@@ -45,7 +45,7 @@ runners, no runners since 0423) is removed (#1229).
   minor behind, so `seed-cut.sh` would bump the input, or seed cuts and
   releases stay paired.
 - **The push gate's steps.** `gate_required_steps` in
-  `scripts/lead/gatelib.sh` reads only the changed paths and the tree
+  `scripts/gatelib/gatelib.sh` reads only the changed paths and the tree
   (checked 2026-12-01 with an empty HOME: `compiler/ssa/opt.xo` and
   `std/json.xo` gave `selfbuild seedbuild`, README.md gave nothing), so the
   `needs` job runs the same rule pushq.sh uses, against the PR's base.

@@ -16,6 +16,7 @@ import (
 // freebsdsched.sh's run, goldens, state and trap (task #1116, the Mac only), and
 // winarmsched.sh's run, goldens, state and traps (task #1118).
 func TestSchedJobScripts(t *testing.T) {
+	needLeadScripts(t)
 	root := filepath.Join("..", "..")
 	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh"} {
 		t.Run(s, func(t *testing.T) {

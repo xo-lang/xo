@@ -1,0 +1,34 @@
+# xo-closure.txt: the std files compiler/xo reads (`xo build --list-inputs
+# compiler/xo`, its std/ lines but std/native, std/llrt and std/rt,
+# which are in the closure whole), so a change to one needs selfbuild and
+# seedbuild (gatelib.sh gate_required_steps) and a change to std files off
+# it can take the std fast lane (gate step stdfast; lead, owner direction
+# 2026-11-15). internal/repotest TestXoClosureCurrent keeps it current;
+# `go test ./internal/repotest -run TestXoClosureCurrent -update-closure`
+# rewrites it.
+# --
+std/archive.xo
+std/base64.xo
+std/big.xo
+std/compress.xo
+std/crypto.xo
+std/debug.xo
+std/hpke.xo
+std/http.xo
+std/internal.xo
+std/json.xo
+std/jsonrpc.xo
+std/log.xo
+std/mime.xo
+std/multipart.xo
+std/netip.xo
+std/prelude.xo
+std/protoparse.xo
+std/regexp.xo
+std/task.xo
+std/textproto.xo
+std/time.xo
+std/tls.xo
+std/uniclass.xo
+std/url.xo
+std/x509.xo

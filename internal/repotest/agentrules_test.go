@@ -21,6 +21,7 @@ import (
 // workstream rename (tier 925 on rel-0551: test/pg_test.sh -> db_test.sh)
 // logs them instead of failing.
 func TestAgentRulesRegistry(t *testing.T) {
+	needLeadScripts(t)
 	data, err := os.ReadFile(filepath.Join(root, "knowledgebase", "infrastructure", "agent-rules.md"))
 	if err != nil {
 		t.Fatal(err)

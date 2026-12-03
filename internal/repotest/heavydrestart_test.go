@@ -11,6 +11,7 @@ import (
 // bootstrap after a bootout ended rc 5, Input/output error, and a retry
 // 5 s later worked). scripts/lead/heavyd_restart_test.sh holds the cases.
 func TestHeavydRestartRetry(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -25,6 +26,7 @@ func TestHeavydRestartRetry(t *testing.T) {
 // and need_gb set (decision 0732 step 2, #600); cases in
 // scripts/lead/tier_memwait_test.sh.
 func TestTierMemWait(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

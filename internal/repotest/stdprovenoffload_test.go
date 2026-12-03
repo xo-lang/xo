@@ -13,6 +13,7 @@ import (
 // 2). scripts/lead/stdproven_offload_test.sh holds the cases; nothing runs
 // on a host.
 func TestStdprovenOffloadNoBundle(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

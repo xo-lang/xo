@@ -13,6 +13,7 @@ import (
 // in tier.sh's formats (every step PASS, FAIL or NO-RESULT; a no-result
 // step counts as failing).
 func TestTierCheck(t *testing.T) {
+	needLeadScripts(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3")
 	}
@@ -29,6 +30,7 @@ func TestTierCheck(t *testing.T) {
 // is filed as a gate log with its steps' peaks for xw gates. Nothing ran
 // that script before #582.
 func TestTierMac(t *testing.T) {
+	needLeadScripts(t)
 	s := filepath.Join("..", "..", "scripts", "lead", "tier-mac_test.sh")
 	out, err := leadScript(s).CombinedOutput()
 	if err != nil {
@@ -40,6 +42,7 @@ func TestTierMac(t *testing.T) {
 // (task #592): linux llvm and stdcov on host 3, the rest on host 2, and
 // linux llvm never on host 2 (24 GB OOM-kills clang).
 func TestTierPlan(t *testing.T) {
+	needLeadScripts(t)
 	s := filepath.Join("..", "..", "scripts", "lead", "tier-plan_test.sh")
 	out, err := leadScript(s).CombinedOutput()
 	if err != nil {
@@ -51,6 +54,7 @@ func TestTierPlan(t *testing.T) {
 // tier step's detail file, on the Mac or a host, is kept in
 // notes/lead/tierN-fail.
 func TestTierKeep(t *testing.T) {
+	needLeadScripts(t)
 	s := filepath.Join("..", "..", "scripts", "lead", "tier-keep_test.sh")
 	out, err := leadScript(s).CombinedOutput()
 	if err != nil {
@@ -62,6 +66,7 @@ func TestTierKeep(t *testing.T) {
 // tier step with no slot, or that no host took, runs on another arm64
 // pass host (tier 928 dropped linux llvm and sdk-stress on host 2).
 func TestTierMove(t *testing.T) {
+	needLeadScripts(t)
 	s := filepath.Join("..", "..", "scripts", "lead", "tier-move_test.sh")
 	cmd := leadScript(s)
 	cmd.Env = noGitIdentity(t, cmd.Env)
@@ -92,6 +97,7 @@ func noGitIdentity(t *testing.T, env []string) []string {
 // (task #714): offload-tier.sh refuses a STEP it has no step for, which
 // ran nothing and exited 0 for tier 928's sdk-stress rerun.
 func TestOffloadTierUnknownStep(t *testing.T) {
+	needLeadScripts(t)
 	s := filepath.Join("..", "..", "scripts", "lead", "offload_tier_step_test.sh")
 	out, err := leadScript(s).CombinedOutput()
 	if err != nil {
@@ -104,6 +110,7 @@ func TestOffloadTierUnknownStep(t *testing.T) {
 // the Mac, and the docs step (docs-check.sh, 12+ min in tier 918) ran as
 // gate class, which raised the wrong-class alert (#97144) every tier.
 func TestTierHeavyClass(t *testing.T) {
+	needLeadScripts(t)
 	b, err := os.ReadFile(filepath.Join("..", "..", "scripts", "lead", "tier.sh"))
 	if err != nil {
 		t.Fatal(err)
