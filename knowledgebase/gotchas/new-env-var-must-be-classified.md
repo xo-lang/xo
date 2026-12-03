@@ -20,3 +20,13 @@ Fix: add the variable to codegenEnv in the same change, with its class
 first), and run `go test -run TestCodegenInputsClassified
 ./internal/xotool` before pushq. XO_KEEP_ASM, XO_CACHE_PRUNE_BUDGET,
 XO_BORROW_CHECK and XO_LAZY_INLINE are none.
+
+A keyed or bypass variable also fails TestStdCodeEnvListed (same file)
+unless it is in compiler/xo sepenv.xo's STD_CODE_ENV or exempt there
+(the separate compilation variables, which steer a separate build
+rather than change std's code). The gate's `inputs` step runs only
+TestCodegenInputsClassified, so run both: `go test -run
+'TestCodegenInputsClassified|TestStdCodeEnvListed' ./internal/xotool`.
+Observed 2026-12-02 (task #299): XO_STD_NEAR_CODE, classified keyed in
+6a0a9cca89, passed the gate's `inputs` step and failed
+TestStdCodeEnvListed on main; it is exempt now, like XO_SEP_*.
