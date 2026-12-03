@@ -1,8 +1,8 @@
-# The PE imports of the seed's release (v0.57.0, 0b0d50d637), one name per line:
+# The PE imports of the seed's release (v0.58.0, its version commit), one name per line:
 # TestPEImportsInSeed (internal/repotest) checks compiler/macho/peimports.xo adds none.
 # seed-cut.sh writes it in the version commit (scripts/win-imports-seed.sh VERSION);
 # by hand: scripts/win-imports-seed.sh X.Y.Z vX.Y.Z
-release v0.57.0
+release v0.58.0
 AcquireSRWLockExclusive
 AddVectoredExceptionHandler
 AreFileApisANSI
