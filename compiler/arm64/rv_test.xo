@@ -240,7 +240,7 @@ test "rv_tpl translates byte reverses, word rotates, extended and rotated operan
   expect(rv_of("eor $d0, $u0, $u1, ror #14")) == "srli t6, $u1, 14; slli t5, $u1, 50; or t6, t6, t5; xor $d0, $u0, t6"
   expect(rv_of("add $d0, $u0, $wu1, uxtb")) == "andi t6, $u1, 255; add $d0, $u0, t6"
   expect(rv_of("add $d0, $u0, $wu1, sxtw #3")) == "sext.w t6, $u1; slli t6, t6, 3; add $d0, $u0, t6"
-  expect(rv_of("umull $d0, $wu0, $wu1")) == "mul $d0, $u0, $u1"
+  expect(rv_of("umull $d0, $wu0, $wu1")) == "slli t5, $u0, 32; srli t5, t5, 32; slli t6, $u1, 32; srli t6, t6, 32; mul $d0, t5, t6"
   expect(rv_of("smull $d0, $wu0, $wu1")) == "sext.w t5, $u0; sext.w t6, $u1; mul $d0, t5, t6"
 }
 
@@ -309,7 +309,7 @@ test "rv_helper_frame and rv_load_call reach offsets past 12 bits through t2" {
 test "rv_tpl translates a word product added to a register" {
   let a = rv_tpl("umaddl $d0, $wu0, $wu1, $u2", ["d0", "u0", "u1", "u2"])
   expect(a.err) == ""
-  expect(a.lines.join("; ")) == "mul t5, $u0, $u1; add $d0, t5, $u2"
+  expect(a.lines.join("; ")) == "slli t5, $u0, 32; srli t5, t5, 32; slli t6, $u1, 32; srli t6, t6, 32; mul t5, t5, t6; add $d0, t5, $u2"
   expect(rv_tpl("smaddl $d0, $wu0, $wu1, $u2", ["d0", "u0", "u1", "u2"]).lines.join("; ")) == "sext.w t5, $u0; sext.w t6, $u1; mul t5, t5, t6; add $d0, t5, $u2"
 }
 

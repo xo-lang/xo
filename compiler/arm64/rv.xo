@@ -59,6 +59,9 @@ fn rvop(tok: Str) -> Str {
 /// The lines that zero extend the low 32 bits of r into itself.
 fn rv_zext32(r: Str) -> List[Str] { ["slli ${r}, ${r}, 32", "srli ${r}, ${r}, 32"] }
 
+/// The low 32 bits of s, zero extended, into d.
+fn rv_zext32_to(d: Str, s: Str) -> List[Str] { ["slli ${d}, ${s}, 32", "srli ${d}, ${d}, 32"] }
+
 /// The lines that put the constant n in r.
 fn rv_li(r: Str, n: Int) -> List[Str] { ["li ${r}, ${n}"] }
 
@@ -1152,7 +1155,11 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       true
     }
     "umull" | "smull" => {
-      // a 64 bit product of two words: zero extended already for umull
+      // a 64 bit product of two words, which arm64 reads as the low 32
+      // bits of their registers: isel's mul_long drops a `& 0xFFFFFFFF`
+      // (half32), so the registers can hold 64 bit values, and each word
+      // is extended here (a plain mul of the registers gave argon2id's
+      // BlaMka and rand's Lemire range the wrong products, task #1230)
       if n != 3 {
         return false
       }
@@ -1163,7 +1170,8 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
         return false
       }
       if m == "umull" {
-        x.lines.push("mul ${d}, ${a}, ${b}")
+        x.lines = x.lines + rv_zext32_to(RV_T5, a) + rv_zext32_to(RV_T6, b)
+        x.lines.push("mul ${d}, ${RV_T5}, ${RV_T6}")
       } else {
         x.lines.push("sext.w ${RV_T5}, ${a}")
         x.lines.push("sext.w ${RV_T6}, ${b}")
@@ -1172,7 +1180,8 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       true
     }
     "umaddl" | "smaddl" => {
-      // c + a * b of two words, the product into t5 before d is written
+      // c + a * b of two words (each extended, as for umull), the product
+      // into t5 before d is written
       if n != 4 {
         return false
       }
@@ -1184,7 +1193,8 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
         return false
       }
       if m == "umaddl" {
-        x.lines.push("mul ${RV_T5}, ${a}, ${b}")
+        x.lines = x.lines + rv_zext32_to(RV_T5, a) + rv_zext32_to(RV_T6, b)
+        x.lines.push("mul ${RV_T5}, ${RV_T5}, ${RV_T6}")
       } else {
         x.lines.push("sext.w ${RV_T5}, ${a}")
         x.lines.push("sext.w ${RV_T6}, ${b}")
