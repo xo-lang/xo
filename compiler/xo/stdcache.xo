@@ -859,9 +859,19 @@ fn tree_without(tree: Str, src: Set[Str]) -> Str {
   b.freeze()
 }
 
-/// The module a tree line's file belongs to, as tree_without names it.
+/// The module a tree line's file belongs to, as tree_without names it:
+/// a file of std/native/llrt is a runtime module of its own
+/// (native/llrt/NAME, as std_source_set names it; decision 0596). As one
+/// unit "native/llrt", an edit of one llrt file found no importers in
+/// std_source_set and left every llrt line out of both trees, so
+/// std_variant_near took a stored variant with the old llrt code (task
+/// #1202: an arm64 build kept the h2 idle PING's old data after #1198's
+/// edit).
 fn tree_top(l: Str) -> Str {
   let p = l.split(" ")[0].trim_prefix("/")
+  if p.starts_with("native/llrt/") {
+    return p.trim_suffix(".xo").trim_suffix("_test")
+  }
   let i = p.find("/") ?? -1
   let j = if i < 0 { -1 } else { p[i + 1..].find("/") ?? -1 }
   if i < 0 { "std/${p.trim_suffix(".xo").trim_suffix("_test")}" } else if j < 0 { p.trim_suffix(".xo") } else { p[0..i + 1 + j] }
@@ -994,7 +1004,7 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]
   }
   var set: Set[Str] = #{}
   for m in src {
-    if tops.contains(module_top(m)) {
+    if tops.contains(m) {
       set.add(m)
     }
   }
@@ -1020,12 +1030,6 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]
     return None
   }
   Some(set.to_list().sort())
-}
-
-/// A module path of std_source_set's as tree_top names its files
-/// (std/native/llrt's runtime modules are one tree unit).
-fn module_top(m: Str) -> Str {
-  if m.starts_with("native/llrt/") { "native/llrt" } else { m }
 }
 
 /// The module path of an inline record's source file (std/NAME.xo,

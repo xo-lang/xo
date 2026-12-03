@@ -1,0 +1,31 @@
+// Tests of the std variant cache's near builds (stdcache.xo, task #299).
+
+test "an edited std/native/llrt file is its own module, built from source with its importers (task #1202)" {
+  // each llrt file is a runtime module (decision 0596); as one unit
+  // "native/llrt" an edit found no importers and both trees lost every
+  // llrt line, so a near build linked the stored variant's old llrt code
+  os.fs.create_dir_all("/w/std/native/llrt")?
+  os.fs.write("/w/std/native/llrt/a.xo", b"fn a() -> Int { 2 }\n")?
+  os.fs.write("/w/std/native/llrt/b.xo", b"use native/llrt/a\n\nfn b() -> Int { a.a() }\n")?
+  os.fs.write("/w/std/native/llrt/c.xo", b"fn c() -> Int { 3 }\n")?
+  os.fs.write("/w/std/native/net.xo", b"use native/llrt/b\n\nfn n() -> Int { b.b() }\n")?
+  let then = "/native/llrt/a.xo 20 11111111111111111111111111111111\n/native/llrt/b.xo 50 22222222222222222222222222222222\n/native/llrt/c.xo 20 33333333333333333333333333333333\n/native/net.xo 40 44444444444444444444444444444444\n"
+  let now = then.replace("/native/llrt/a.xo 20 1111", "/native/llrt/a.xo 21 9999")
+  let edited = "/native/llrt/a.xo 21 99991111111111111111111111111111"
+  expect(tree_top(edited)) == "native/llrt/a"
+  expect(tree_top("/native/net.xo 40 44444444444444444444444444444444")) == "native/net"
+  testing.run_main(fn(o: Os) -> () ! Error {
+    let src = std_source_set(o, "/w/std", tree_top(edited))
+    // the edited module and every importer, direct or not; not c
+    expect(src.contains("native/llrt/a")) == true
+    expect(src.contains("native/llrt/b")) == true
+    expect(src.contains("native/net")) == true
+    expect(src.contains("native/llrt/c")) == false
+    // the rest of std matches the stored tree, c's line still compared
+    expect(tree_without(now, src)) == tree_without(then, src)
+    expect(tree_without(now, src)) == "/native/llrt/c.xo 20 33333333333333333333333333333333\n"
+    // an edit of c is not hidden by a src that leaves it out
+    let cnow = now.replace("/native/llrt/c.xo 20 3333", "/native/llrt/c.xo 20 8888")
+    expect(tree_without(cnow, src) == tree_without(then, src)) == false
+  }, os)
+}
