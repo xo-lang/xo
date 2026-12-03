@@ -2578,8 +2578,10 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     steps) as a step.end event (subject NAME, without the line's `moved` or `linux` prefix, which goes in kind; host, batch, ok, secs,
     peak_mb, total_mb; xwhook.sh xw_steps), the per host history `xw
     plan` places a batch from.
-    retry-storm: one lease name (not a .sh default) started over 5 times
-    in 30 min. Last verified: 2026-11-16.
+    retry-storm: one lease name (not a .sh default) started and failed
+    (its offload.end rc not 0) over 5 times in 30 min; starts that pass or
+    have not ended never count (`offload.sh -c` runs share the name "-c",
+    task #1244). Last verified: 2026-12-03.
   - Main check reruns (#193, 2026-11-17): when hourly.sh's `go test
     -short` step fails, scripts/lead/short-rerun.sh reruns each failed
     package alone (`-short -count=1`, 30 minute limit, at most
