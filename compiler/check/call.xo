@@ -871,7 +871,19 @@ fn (var c: Checker) no_member(t: Int, sel: Ident, place: Bool) {
   }
 }
 
-/// The test fake of each capability (std/testing, spec/std.md 8.1).
+/// The section of spec/std.md 8 that documents a test fake: FakeNet 8.1,
+/// FakeClock 8.2, MemFs 8.3, the others 8.4 (task #1216: every fake was
+/// cited as 8.1).
+fn fake_section(fake: Str) -> Str {
+  match fake {
+    "FakeNet" => "8.1"
+    "FakeClock" => "8.2"
+    "MemFs" => "8.3"
+    _ => "8.4"
+  }
+}
+
+/// The test fake of each capability (std/testing, spec/std.md 8.1 to 8.4).
 fn capability_fake(name: Str) -> Str {
   match name {
     "Net" => "FakeNet"
@@ -888,7 +900,7 @@ fn capability_fake(name: Str) -> Str {
 /// it (a control method such as FakeNet's `handle`): the helper must take
 /// the fake (owner, 2026-11-05, from the agents' survey: aws-19's helper
 /// took `n: Net` to register handlers and was told only that `Net` has no
-/// method `handle`).
+/// method `handle`). It replaces unresolved's nearest-name note and fix.
 fn (var c: Checker) fake_method_note(d: Int, t: Int, name: Str) {
   let r = c.resolve(t)
   if c.tys[r].kind != TyKind.Named || !c.is_prelude(r, text(c.objs[c.tys[r].obj].name)) {
@@ -903,7 +915,18 @@ fn (var c: Checker) fake_method_note(d: Int, t: Int, name: Str) {
   if fo < 0 || c.objs[fo].kind != ObjKind.Type || !c.objs[fo].methods.contains(name.bytes()) {
     return
   }
-  c.note(d, "did you mean `testing.${fake}`? `${name}` is a method of the test fake, which a test's `os.${fake_field(fake)}` is; a helper that calls it takes `testing.${fake}`, not `${c.show(t)}` (spec/std.md 8.1)")
+  // the fake's method is the answer: a nearest-name guess (`sleeps` to
+  // the real Clock's `sleep`) and its fix would compile a different call
+  // (task #1216)
+  var kept: List[DNote] = []
+  for n in c.diags[d].notes {
+    if !n.message.starts_with("did you mean `") {
+      kept.push(n)
+    }
+  }
+  c.diags[d].notes = kept
+  c.diags[d].fixes = []
+  c.note(d, "did you mean `testing.${fake}`? `${name}` is a method of the test fake, which a test's `os.${fake_field(fake)}` is; a helper that calls it takes `testing.${fake}`, not `${c.show(t)}` (spec/std.md ${fake_section(fake)})")
 }
 
 /// The prelude number types a method missing on one may be found on.

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (diagnostics, task #1216): XO0601 on a capability method that only its test fake has (`Clock.sleeps` in a helper that takes `Clock`) cites the fake's own section of spec/std.md (8.2 for FakeClock, was 8.1 for every fake) and no longer offers a nearest-name fix (`sleeps` to `sleep`) that `xo fix` would apply as a different call.
 - Fix (std/http, native; task #1198): `Client.with_idle_pings` takes only its own PING's ack as the answer to its idle PING; a late ack of a PING a request sent kept a connection whose peer never answered in the pool.
 - Performance (LLVM backend, linux/riscv64; task #1181): a misaligned 8-byte read through the runtime's raw memory access is two aligned `ld`s and shifts, and 2 and 4-byte reads have no address test again: the test plus two half reads made byte-offset reads cost more than before it (time zone loading 1.32 times the guest instructions under qemu). Zone loading now takes 0.92 of what it took before the address test.
 - Fix (task #1186): a long `xo dev build-each` worker (the LLVM goldens) no longer grows about 17 MB a build: region records reuse the main heap's free blocks, the LLVM emit runs in the heap region, and the backend cache's prune and std parses no longer park inside a region window; `xo dev goldens` stops recycling its workers. Under `XO_LOCKCHECK=1` a fiber that parks or waits for a child holding a runtime lock or heap region window stops with its stack (exit 70).

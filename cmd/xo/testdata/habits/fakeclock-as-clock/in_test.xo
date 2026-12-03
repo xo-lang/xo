@@ -1,0 +1,8 @@
+fn slept(c: Clock) -> List[Duration] {
+  c.sleeps()
+}
+
+test "fake" {
+  os.clock.sleep(1s)
+  expect(slept(os.clock)) == [1s]
+}
