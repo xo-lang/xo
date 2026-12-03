@@ -6,6 +6,4 @@
 
 # wasm lane gaps
 std/native/llrt/proclist.xo list wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
-std/native/proctree.xo spawn wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
-std/native/proctree.xo entries wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
 
