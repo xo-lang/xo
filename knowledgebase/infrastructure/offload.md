@@ -969,6 +969,14 @@ take the free slots, and once the memory lease has waited
 `HEAVYD_EXCL_STARVE_MIN` (20) `heavyd nolane` refuses new no-lane runs on
 that machine, as for a starved exclusive lease, so the no-lane runs end
 and the drain then empties the lane for it (drain_nolane_test.go).
+A partial memory lease (`-mem=N`, 1 < N < the lane's slots) never
+drains the lane, so single-slot leases behind it took each slot as it
+freed (task #1240, alert 377975, 2026-12-03: the tier's -mem=2
+ctier-59c8b0d596-corpora-all waited 2h29m on pass4 behind remote5.sh
+runs). Once it has waited `HEAVYD_PART_HOLD_MIN` (15; 0 off; lanes.go
+PartHold) the lane's free slots are kept for it: no lease behind it starts
+there, and it starts once N are free (TestPartHold). Last verified:
+2026-12-03.
 
 Early moves (heavyd, `HEAVYD_MOVE_IDLE`, default 1m, 0 off; xw-1,
 2026-11-15): a `-move=MIN:SPEC` lease (offload-gate.sh's reroute, MIN 5
