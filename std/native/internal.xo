@@ -17,6 +17,7 @@ use native/llrt/hmac
 use native/llrt/libcstr
 use native/llrt/linux
 use native/llrt/lz4
+use native/llrt/mapsreport
 use native/llrt/mlkem
 use native/llrt/rand
 use native/llrt/raw
@@ -253,6 +254,7 @@ fn heap_region(op: Int) -> Int {
     }
     34 => heapos.region_rel_finish()
     35 => heapos.taken_units()
+    36 => mapsreport.resident_total()
     6 => {
       heapos.region_resume()
       0

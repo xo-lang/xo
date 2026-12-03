@@ -308,7 +308,7 @@ fn build_each_cmd(os: Os, args: List[Str]) -> Int {
     // inboxes, and the release gives their whole free units back
     let rel = internal.heap_region(3)
     if (os.env.get("XO_HEAP_REGION_STATS") ?? "") == "1" {
-      os.stdio.eprintln("xo heap region: build-each release pooled ${rel} units; ${internal.heap_region(10)} threads in region mode, ctl ${internal.heap_region(27)}, carved ${(internal.heap_region(21) - internal.heap_region(20)) / 1048576} MB, fb ${internal.heap_region(14)} cfb ${internal.heap_region(15)} bump ${internal.heap_region(16)} touched ${internal.heap_region(17)} nrec ${internal.heap_region(19)} taken ${internal.heap_region(35)}")
+      os.stdio.eprintln("xo heap region: build-each release pooled ${rel} units; ${internal.heap_region(10)} threads in region mode, ctl ${internal.heap_region(27)}, carved ${(internal.heap_region(21) - internal.heap_region(20)) / 1048576} MB, fb ${internal.heap_region(14)} cfb ${internal.heap_region(15)} bump ${internal.heap_region(16)} touched ${internal.heap_region(17)} nrec ${internal.heap_region(19)} taken ${internal.heap_region(35)} chunks rgn ${internal.heap_region(24)} main ${internal.heap_region(25)} page ${internal.heap_region(26)} resident ${internal.heap_region(36) / 1048576} MB")
     }
     os.stdio.println("== built ${dir} ${os.clock.since(t0).millis()}")
     i += 2

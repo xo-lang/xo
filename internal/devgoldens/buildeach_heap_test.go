@@ -164,3 +164,152 @@ func TestBuildEachRegionCarveFlat(t *testing.T) {
 		t.Errorf("region carved grew %d MB from build 4 to %d, over its budget of %d (task #1179: parse_cache's std parses are made outside the region)", c16-c4, n, regionCarveBudgetMB)
 	}
 }
+
+// heapResidentBudgetMB and heapPageChunkBudget bound a build-each worker's
+// growth from its 10th to its 40th build of 40 different LLVM goldens
+// (task #1186): the process's resident memory at each build's release,
+// and the page chunks it mapped. Region records carved new chunks while
+// the blocks region_give had put on the main central lists sat unused,
+// and the worker grew by each build until xo dev goldens recycled it
+// every 10 builds (task #1179). The budgets' sources: the comments beside
+// them.
+const heapResidentBudgetMB = 0 // set from the measured growth
+
+const heapPageChunkBudget = 0 // set from the measured growth
+
+var releaseRE = regexp.MustCompile(`xo heap region: build-each release .* chunks rgn (\d+) main (\d+) page (\d+) resident (\d+) MB`)
+
+// TestBuildEachHeapFlat builds 40 different LLVM goldens in one
+// build-each worker: from the 10th build to the 40th its resident memory
+// may grow by at most heapResidentBudgetMB and its page chunks by at most
+// heapPageChunkBudget.
+func TestBuildEachHeapFlat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("40 LLVM builds")
+	}
+	if _, err := xotool.Clang(); err != nil {
+		t.Skip(err)
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := filepath.Join(root, "internal", "llvm", "testdata", "golden")
+	ents, err := os.ReadDir(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n, from = 40, 10
+	tmp := t.TempDir()
+	var in strings.Builder
+	k := 0
+	for _, e := range ents {
+		if !e.IsDir() || k == n {
+			continue
+		}
+		fmt.Fprintf(&in, "%s\t%s\n", filepath.Join(tmp, "bin"+strconv.Itoa(k)), filepath.Join(g, e.Name()))
+		k++
+	}
+	cmd := testtmp.Guard(exec.Command(xo, "dev", "build-each", "--stdin", "--backend=llvm"))
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(in.String())
+	cmd.Env = append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "PWD="+root,
+		"XO_HEAP_REGION_STATS=1", "XO_BUILD_DIR="+filepath.Join(tmp, "build"),
+		"XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(t.TempDir(), "bc"))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("build-each: %v\n%s\n%s", err, stdout.String(), stderr.String())
+	}
+	ms := releaseRE.FindAllSubmatch(stderr.Bytes(), -1)
+	if len(ms) != n {
+		t.Fatalf("%d release lines, want %d\n%s", len(ms), n, stderr.String())
+	}
+	at := func(i, f int) int {
+		v, err := strconv.Atoi(string(ms[i-1][f]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var row strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&row, " %d:%d/%d/%d/%d", i, at(i, 4), at(i, 1), at(i, 2), at(i, 3))
+	}
+	t.Logf("build:resident MB/region/main/page chunks:%s", row.String())
+	// the smallest resident in builds 11 to 20 and in 31 to 40: one build's
+	// reading swings by hundreds of MB as the age pass gives units back
+	// (host 2, 2026-12-03: 1,349 MB at build 22, 837 at build 30), so a
+	// window's minimum is what the worker keeps
+	low := func(lo, hi int) int {
+		m := at(lo, 4)
+		for i := lo + 1; i <= hi; i++ {
+			m = min(m, at(i, 4))
+		}
+		return m
+	}
+	r0, r1 := low(from+1, from+10), low(n-9, n)
+	p0, p1 := at(from, 3), at(n, 3)
+	t.Logf("least resident %d MB in builds %d to %d, %d in %d to %d (budget +%d); page chunks %d at build %d, %d at %d (budget +%d)", r0, from+1, from+10, r1, n-9, n, heapResidentBudgetMB, p0, from, p1, n, heapPageChunkBudget)
+	if r1-r0 > heapResidentBudgetMB {
+		t.Errorf("least resident grew %d MB from builds %d to %d to builds %d to %d, over its budget of %d (task #1186: region records borrow the main central's blocks before a new chunk)", r1-r0, from+1, from+10, n-9, n, heapResidentBudgetMB)
+	}
+	if p1-p0 > heapPageChunkBudget {
+		t.Errorf("%d new page chunks from build %d to %d, over the budget of %d (task #1186)", p1-p0, from, n, heapPageChunkBudget)
+	}
+}
+
+// TestBuildPruneOutsideRegion builds a program twice in one back-end
+// cache under XO_LOCKCHECK=1, which stops a wait for a child process
+// inside a heap region window (decision 0633). The second build's parse
+// prefetch stores ast/ entries inside check_program's window, with a
+// prune due (a cap of 8 bytes): the detached prune's spawn waited for
+// /bin/sh there, and a fiber that resumed on another thread left the
+// first in region mode, so the release was refused and a build-each
+// worker's heap grew (task #1186, host 3 2026-12-03).
+func TestBuildPruneOutsideRegion(t *testing.T) {
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "internal", "llvm", "testdata", "golden", "aead_diff")
+	tmp := t.TempDir()
+	bc := filepath.Join(tmp, "bc")
+	if err := os.MkdirAll(bc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// the cache's stamp: the first build's stores prune nothing (the
+	// default cap), the second's first store prunes
+	if err := os.WriteFile(filepath.Join(bc, "prune-stamp"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i, max := range []string{"", "8"} {
+		cmd := testtmp.Guard(exec.Command(xo, "build", "-o", filepath.Join(tmp, "out"+strconv.Itoa(i)), "."))
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "XO_LOCKCHECK=1",
+			"XO_BUILD_DIR="+filepath.Join(tmp, "build"), "XO_CACHE_HOME="+filepath.Join(tmp, "home"), "XO_BACKEND_CACHE=on", "XO_FE_CACHE=", "XO_IFC_CACHE=",
+			"XO_BACKEND_CACHE_DIR="+bc, "XO_BACKEND_CACHE_MAX="+max, "XO_PRUNE_DETACH=", "XO_PRUNE_FORCE=")
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.Contains(string(out), "lockcheck") {
+			t.Fatalf("build %d: %v (task #1186: the prune's child must start outside the region window)\n%s", i+1, err, out)
+		}
+	}
+	// the second build stored ast/ entries and started a prune, or the
+	// test proves nothing
+	ents, _ := os.ReadDir(filepath.Join(bc, "ast"))
+	if len(ents) == 0 {
+		t.Fatal("no ast/ entries: the second build's parse prefetch stored nothing")
+	}
+	if _, err := os.Stat(filepath.Join(bc, "prune-spawned")); err != nil {
+		t.Fatalf("no prune started: %v", err)
+	}
+}

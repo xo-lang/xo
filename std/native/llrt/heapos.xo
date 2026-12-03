@@ -1130,6 +1130,13 @@ pub fn region_on() -> Int {
   1
 }
 
+/// Whether the calling thread is in region mode (pool.park_switch's
+/// check under XO_LOCKCHECK=1, task #1186).
+pub fn region_now() -> Bool {
+  let r = rt.tlocal_get(TLS_HEAP)
+  r != 0 && rt.mem_load(r, H_RFLAG, 8) != 0
+}
+
 /// The calling thread leaves region mode (nothing when it is not in it).
 pub fn region_off() {
   let r = rt.tlocal_get(TLS_HEAP)
@@ -1218,6 +1225,49 @@ fn region_route(tag: Int) {
   }
 }
 
+/// Whether region record h, out of blocks of n bytes' class, took a
+/// magazine of that class from the main central list (task #1186). Before
+/// a new chunk: region_give puts a window's leftover free blocks on the
+/// main central lists, and region records that carved instead of taking
+/// them back left those blocks unused while a long-lived build-each
+/// worker grew by each build (hs25 on host 2, 80 LLVM builds: resident
+/// +446 MB without, +119 MB with small classes borrowed; page classes too
+/// stop new page chunks after the 20th build, hs27: 69 chunks from build
+/// 20 to 80, against 90 to 180).
+pub fn region_borrow(h: Int, n: Int) -> Bool {
+  if h == 0 || rt.mem_load(h, H_RFLAG, 8) == 0 || n <= 0 || n > MID_MAX {
+    return false
+  }
+  let c = alloc.class_of_any(n)
+  if c <= 0 || c >= NCLASS1 {
+    return false
+  }
+  let pg = c >= PAGE_CLASS
+  if pg && !pages_on() {
+    return false
+  }
+  let cen0 = main_central()
+  if cen0 == 0 || cen0 == rt.mem_load(h, H_CENTRAL, 8) {
+    return false
+  }
+  let fl = h.wrapping_add(c.wrapping_shl(3))
+  if rt.mem_load(fl, H_FREE_LISTS, 8) != 0 {
+    return false
+  }
+  clock(cen0, c)
+  let m = rt.slot_load(cen0, c, RELAXED)
+  if m != 0 {
+    rt.slot_store(cen0, c, if pg { rt.mem_load(pword(m, PT_CLINK), 0, 8) } else { rt.mem_load(m, 8, 8) }, RELAXED)
+  }
+  cunlock(cen0, c)
+  if m == 0 {
+    return false
+  }
+  rt.mem_store(fl, H_FREE_LISTS, m, 8)
+  rt.mem_store(fl, H_NFREE, list_len_c(c, m), 8)
+  true
+}
+
 /// A region record's new chunk from the range: whether there was room.
 fn region_chunk(h: Int) -> Bool {
   let cen0 = main_central()
@@ -1231,6 +1281,7 @@ fn region_chunk(h: Int) -> Bool {
   }
   set_prot(c, CHUNK, 3)
   let _n = rt.slot_add(rt.static_word(W_CHUNKS), 0, 1, RELAXED)
+  chk_count(CHK_RGN_I)
   rt.mem_store(h, 24, c, 8)
   rt.mem_store(h, 32, c.wrapping_add(CHUNK), 8)
   rt.mem_store(h, H_BLIM, 1, 8)
@@ -2542,6 +2593,7 @@ pub fn chunk(h: Int) {
   let c = map_aligned(CHUNK)
   thp_filled(prev, c)
   let _n = rt.slot_add(rt.static_word(W_CHUNKS), 0, 1, RELAXED)
+  chk_count(CHK_MAIN_I)
   rt.mem_store(h, 24, c, 8)
   rt.mem_store(h, 32, c.wrapping_add(reserve(h, c, H_BLIM)), 8)
 }
@@ -2677,6 +2729,7 @@ pub fn pchunk(h: Int) {
   thp_filled(prev, c)
   rt.mem_store(c, 0, PAGE_MAGIC, 8)
   let _n = rt.slot_add(rt.static_word(W_CHUNKS), 0, 1, RELAXED)
+  chk_count(CHK_PAGE_I)
   rt.mem_store(h, H_PCUR, c.wrapping_add(PAGE), 8)
   rt.mem_store(h, H_PEND, c.wrapping_add(reserve(h, c, H_PLIM)), 8)
 }
@@ -2768,6 +2821,19 @@ fn pword(p: Int, t: Int) -> Int {
 
 
 /// The chunks mapped so far.
+/// New chunks by kind (region, main heap, page) on the main central
+/// table's slots 166 to 168 (heap_region ops 24 to 26; task #1186's test).
+const CHK_RGN_I = 166
+const CHK_MAIN_I = 167
+const CHK_PAGE_I = 168
+
+fn chk_count(i: Int) {
+  let cen0 = main_central()
+  if cen0 != 0 {
+    let _n = rt.slot_add(cen0, i, 1, RELAXED)
+  }
+}
+
 pub fn chunks() -> Int { rt.slot_load(rt.static_word(W_CHUNKS), 0, RELAXED) }
 
 /// The heap record's per class words this module reads for a cut (alloc.xo

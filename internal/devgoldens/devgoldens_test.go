@@ -78,12 +78,14 @@ func cpuJobs() int {
 // measured the summed RSS of the xo workers and their clang and ld
 // children at 12,759 MB (2,126 MB a worker; the cgroup's anon peak
 // 12,036 MB, one xo 1,578 MB at most). A worker is counted at 2,700 MB,
-// 27% above that peak.
+// 27% above that peak. Task #1186 ended the recycle (region records
+// borrow the main heap's free blocks): one worker over 80 builds reached
+// 1,333 MB maxrss (hs27 on host 2), below peak5's one xo at 1,578 MB.
 const llvmJobMB = 2700
 
 // llvmWorkerPeakMB is the memory a worker's tree (xo and its clang links)
 // reached over a whole run of the LLVM goldens with workers recycled
-// every llvmRecycledAt builds: #1179 peak5's summed RSS over its 6
+// every 10 builds (task #1179, before #1186 ended the recycle): #1179 peak5's summed RSS over its 6
 // workers.
 const llvmWorkerPeakMB = 12759 / 6
 
@@ -597,37 +599,5 @@ func TestLLVMWorkersFitMeasuredPeak(t *testing.T) {
 		if avail >= llvmWorkerPeakMB && n*llvmWorkerPeakMB > avail {
 			t.Errorf("%d MB available: %d LLVM workers reach %d MB at their measured peak (%d MB each)", avail, n, n*llvmWorkerPeakMB, llvmWorkerPeakMB)
 		}
-	}
-}
-
-// llvmRecycledAt is the builds a worker's xo made before xo dev goldens
-// started a new one (compiler/cli/dev/goldens.xo WORKER_BUILDS) when
-// llvmJobMB and llvmWorkerPeakMB were measured (task #1179).
-const llvmRecycledAt = 10
-
-var workerBuildsRE = regexp.MustCompile(`(?m)^const WORKER_BUILDS = (\d+)$`)
-
-// TestLLVMWorkerRecycled: xo dev goldens starts a new build-each process
-// at most every llvmRecycledAt builds. A worker's xo grows about 17 MB a
-// build (gotchas/build-each-worker-heap-grows.md), so llvmJobMB, measured
-// with recycled workers, holds only while they are recycled that often:
-// removing or raising the interval needs a new measurement. Task #1186
-// removes the growth, then the interval and this test.
-func TestLLVMWorkerRecycled(t *testing.T) {
-	root, err := xotool.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := os.ReadFile(filepath.Join(root, "compiler/cli/dev/goldens.xo"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := workerBuildsRE.FindSubmatch(src)
-	if m == nil {
-		t.Fatalf("compiler/cli/dev/goldens.xo has no `const WORKER_BUILDS = N`: llvmJobMB (%d MB) was measured with workers recycled every %d builds", llvmJobMB, llvmRecycledAt)
-	}
-	n, _ := strconv.Atoi(string(m[1]))
-	if n < 1 || n > llvmRecycledAt {
-		t.Errorf("WORKER_BUILDS = %d: llvmJobMB (%d MB) was measured with workers recycled every %d builds", n, llvmJobMB, llvmRecycledAt)
 	}
 }

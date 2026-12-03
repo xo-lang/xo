@@ -1939,6 +1939,12 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
   // (split.xo split_ir_store)
   let lstore = lm.std_store
   let ldebug = lm.debug_info
+  // build-each's LLVM emit runs in region mode, so the worker's region
+  // release at the build's end gives its blocks back: outside the region
+  // they stayed on the main central lists, mixed with live blocks, and a
+  // worker's main heap grew from 125 to 372 chunks over builds 10 to 40
+  // (task #1186; host 3, 2026-12-03: 104 to 118 with the window)
+  let rgl = if o.reuse_parse { internal.heap_region(1) } else { 0 }
   var g = llvm.new_gen(lm)
   g.goarch = tgoarch
   g.goos = tgoos
@@ -1953,6 +1959,9 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
     }
   }
   let ir = g.generate()
+  if rgl == 1 {
+    let _r = internal.heap_region(2)
+  }
   t = lap(os, phases, "emit", t)
   if !g.err.is_empty() {
     fail(os, g.err)

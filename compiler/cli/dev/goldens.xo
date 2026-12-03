@@ -645,17 +645,6 @@ fn remove_stale_runs(os: Os, out: Str) uses (clock, fs.read, fs.write) {
   }
 }
 
-/// The builds one `xo dev build-each` process makes before the worker
-/// starts a new one. A worker's xo maps more heap with each program it
-/// builds while its live heap stays flat (about 17 MB a build over 80
-/// LLVM goldens, gotchas/build-each-worker-heap-grows.md), so a run of
-/// the 1,037 programs held 4 GB a worker; a new process every 10 builds
-/// keeps it near its 10th build's size, about 0.7 GB (task #1179).
-/// internal/devgoldens counts an LLVM worker's memory (llvmJobMB) at this
-/// interval, and TestLLVMWorkerRecycled fails if it is removed or raised
-/// while the growth remains (task #1186 removes both).
-const WORKER_BUILDS = 10
-
 /// worker builds the programs it takes from queue, one after another, in
 /// one `xo dev build-each --stdin` process (std parsed once per worker),
 /// and runs and compares each built one. The process reads `OUT<tab>DIR`
@@ -672,13 +661,10 @@ fn worker(os: Os, cfg: Config, keys: Map[Str, Str], queue: Chan[Prog]) -> List[O
   args.push("--std=${cfg.std}")
   let cmd = with_path(cfg, os.proc.cmd(cfg.xo, args).set_env("XO_BUILD_DIR", "${cfg.out}/build")).merge_stderr()
   var child: Child? = None
-  // builds the current process has made (WORKER_BUILDS)
-  var made = 0
   while let Some(p) = queue.recv() {
     let bin = bin_path(cfg, p)
     os.fs.remove(bin).ok()
     if child.is_none() {
-      made = 0
       child = match cmd.spawn() {
         Ok(c) => Some(c)
         Err(e) => {
@@ -707,13 +693,6 @@ fn worker(os: Os, cfg: Config, keys: Map[Str, Str], queue: Chan[Prog]) -> List[O
     match r {
       Ok((ms, last)) => {
         if ms >= 0 {
-          made += 1
-          if made >= WORKER_BUILDS {
-            // a new process for the next program (WORKER_BUILDS)
-            ch.close_stdin()
-            ch.wait().ok()
-            child = None
-          }
           outs.push(finish(os, cfg, keys.get(p.dir) ?? "", p, ms))
         } else {
           // how the builder ended: a killed one printed nothing

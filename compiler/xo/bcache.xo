@@ -1525,7 +1525,18 @@ fn prune_backend_cache(os: Os, kind: Str, dir: Str, stored: Int) {
   // faulted was invisible (2026-10-21: an overflow faulted every child
   // for two hours while the cache grew to 49 GB)
   let script = "( XO_PROF= XO_PROF_OUT= XO_TRACE= XO_TRACE_OUT= \"$0\" dev prune-backend \"$1\"; echo \"$(date +%s) prune-backend exit $?\" ) </dev/null >>\"$1/prune-child.log\" 2>&1 &"
+  // outside a heap region window (decision 0633): run parks this fiber
+  // until /bin/sh exits, and a park inside the window (parse_prefetch's,
+  // check_program's) left the thread in region mode, so the pool kept
+  // every chunk past the build (task #1186)
+  let rgw = internal.heap_region(4) == 1
+  if rgw {
+    let _o = internal.heap_region(2)
+  }
   os.proc.cmd("/bin/sh", ["-c", script, xo, dir]).run().ignore_err("a prune that does not start runs on a later build")
+  if rgw {
+    let _r = internal.heap_region(1)
+  }
 }
 
 /// Whether the back-end cache in dir may be pruned under p: not the
@@ -2322,13 +2333,18 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
           if path.starts_with("std/") {
             // a std parse stays in parse_cache past the checker (the keep
             // below), so it is made outside the region, as check's
-            // parse_cached makes it (task #1179)
-            let paused = internal.heap_region(5)
-            let (e, stored) = if ast { ast_cached_parse(os, dir, id, path, src, sig, lazy) } else { (check.parse_entry(path, src, sig, lazy), 0) }
-            mine.push((path, e, stored))
-            if paused == 1 {
-              let _r = internal.heap_region(6)
+            // parse_cached makes it (task #1179); left and entered again,
+            // not paused, since the parse can park (a lazy constant another
+            // task builds) and resume on another thread (task #1186)
+            let left = internal.heap_region(4) == 1
+            if left {
+              let _o = internal.heap_region(2)
             }
+            let (e, stored) = if ast { ast_cached_parse(os, dir, id, path, src, sig, lazy) } else { (check.parse_entry(path, src, sig, lazy), 0) }
+            if left {
+              let _r = internal.heap_region(1)
+            }
+            mine.push((path, e, stored))
             continue
           }
           mine.push((path, check.parse_entry(path, src, sig, lazy), 0))

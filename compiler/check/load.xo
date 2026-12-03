@@ -1774,12 +1774,19 @@ fn (var c: Checker) parse_cached(path: Str, src: Bytes, sig: Bool) -> parser.Par
   // a std parse outlives the checker in parse_cache, so it is made outside
   // the heap region (decision 0633): in a build-each worker the parses
   // made in the region pinned its units, which never pooled, and the
-  // worker carved about 30 MB more each build (task #1179)
-  let paused = internal.heap_region(5)
+  // worker carved about 30 MB more each build (task #1179). The window is
+  // left and entered again, not paused: the parse can park (a lazy
+  // constant another task is building, consts.slow), and a fiber that
+  // resumed on another thread left this one counted in region mode, so
+  // the release was refused (task #1186)
+  let left = internal.heap_region(4) == 1
+  if left {
+    let _o = internal.heap_region(2)
+  }
   let r = if lazy { parser.parse_file_lazy(path.bytes(), src, sig) } else { parser.parse_file(path.bytes(), src, sig) }
   c.parse_cache[path] = ParseEntry{src: src, sig: sig, r: r, lazy: lazy}
-  if paused == 1 {
-    let _r = internal.heap_region(6)
+  if left {
+    let _r = internal.heap_region(1)
   }
   r
 }

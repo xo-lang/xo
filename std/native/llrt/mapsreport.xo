@@ -420,6 +420,22 @@ pub fn json(rs: List[Row], full: Int) -> Str {
 
 /// Prints the report on standard error (entry.xo heapstats at exit, and
 /// dump.xo for a SIGQUIT dump): as JSON when as_json.
+/// The process's resident bytes, the report's total (0 where there is no
+/// mapping list). For xo dev build-each's statistics (task #1186).
+pub fn resident_total() -> Int {
+  let self = rt.fn_addr("heapstats_finish")
+  let regs = match target.os {
+    TargetOs.Linux => linux_regions(self)
+    TargetOs.Darwin => darwin_regions(self)
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => []
+  }
+  var res = 0
+  for r in rows(maptab.table(), regs, fn(a: Int, n: Int) -> Int { resident_of(a, n) }) {
+    res = res.wrapping_add(r.resident)
+  }
+  res
+}
+
 pub fn report(as_json: Bool) {
   let t = maptab.table()
   // an address inside the program's own image

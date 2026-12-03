@@ -1794,6 +1794,31 @@ fn run_fiber(p: Int, w: Int, f0: Int) {
 /// then, and the check after the switch (run_fiber) caught it on 1 build
 /// in 12 (task #1182: xo's parse prefetch awaited in check_program's
 /// region window). Two loads when no lock is held.
+/// Whether XO_LOCKCHECK=1 is on for this thread's pool.
+pub fn lockcheck_on() -> Bool {
+  let w = rt.tlocal_get(TLS_W)
+  if w == 0 {
+    return false
+  }
+  let p = rt.mem_load(w, W_POOL, 8)
+  p != 0 && rt.slot_load(rt.mem_load(p, P_DLK, 8), DLK_LOCKCHECK, RELAXED) != 0
+}
+
+/// A park, or a wait that may park, inside a heap region window
+/// (W_LOCKS counts the window): the fiber may resume on another thread
+/// and leave this one in region mode, which refuses the release (task
+/// #1186: xo's backend prune waited for its child inside check_program's
+/// window). Under XO_LOCKCHECK=1 it stops with the stack
+/// (cabi.lock_held_park); one load when no lock is held. park_switch and
+/// proc.wait_exit (whose first wait4 often finds the child gone, so the
+/// park happens on some runs only) call it.
+pub fn park_check() {
+  let w = rt.tlocal_get(TLS_W)
+  if w != 0 && rt.mem_load(w, W_LOCKS, 8) != 0 {
+    let _d = rt.call_c2(rt.fn_addr("lock_held_park"), 0, 0)
+  }
+}
+
 pub fn await_check() {
   let w = rt.tlocal_get(TLS_W)
   if w == 0 || rt.mem_load(w, W_LOCKS, 8) == 0 {
@@ -3444,6 +3469,7 @@ fn main_unclaim(f: Int, p: Int) {
 /// this worker's run-next slot when direct_take allows (decision 0394),
 /// else to the scheduler.
 fn park_switch(f: Int) {
+  park_check()
   if rt.mem_load(f, F_HOOKS, 8) == 0 && !(tracerec.built() && tracerec.on()) {
     let w = rt.tlocal_get(TLS_W)
     if w != 0 && rt.slot_load(rt.mem_load(rt.mem_load(w, W_POOL, 8), P_DLK, 8), DLK_NODIRECT, RELAXED) == 0 {

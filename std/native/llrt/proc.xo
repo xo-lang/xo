@@ -937,6 +937,7 @@ fn wait_exit(l: Int, pid: Int, canceled0: Bool) -> (Int, Bool, List[Int]) {
   if l == 3 {
     return wait_windows(pid, canceled0)
   }
+  pool.park_check()
   var canceled = canceled0
   let st = rt.heap_large(8)
   rt.mem_store(st, 0, 0, 8)

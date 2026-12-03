@@ -322,6 +322,11 @@ fn heap_grow(h: Int, n: Int) -> Int {
   if prof.supported() && n >= SAMPLE {
     return heapprof.sampled(h, rt.mem_load(h, PSAMPLE, 8), n - SAMPLE)
   }
+  // a region record's blocks from the main central list before a new
+  // chunk (task #1186)
+  if heapos.region_borrow(h, n) {
+    return alloc.alloc(h, n)
+  }
   // a page block's class (decision 0425): a new page chunk
   if alloc.page_size(n) && heapos.pages_on() {
     heapos.pchunk(h)
@@ -1358,6 +1363,28 @@ fn lock_held_switch() {
   stdio.write_all(2, raw.data(m), m.len())
   raw.alive_str(m)
   dump.write()
+  process.os_exit(70)
+}
+
+/// A fiber parks, or waits for a child process, while its thread holds a
+/// runtime lock or is in a heap region window (which counts as one), under
+/// XO_LOCKCHECK=1 (pool.park_check, task #1186): its stack, then exit 70.
+/// lock_held_switch sees the same later, from the scheduler, with no stack.
+fn lock_held_park() {
+  if !pool.lockcheck_on() {
+    return
+  }
+  let what = if heapos.region_now() { "inside a heap region window" } else { "holding a runtime lock" }
+  stdio.flush()
+  let b = rt.heap_large(8 * 64)
+  let n = unwind.trace(b, 64)
+  var pcs: List[Int] = []
+  for i in 0..n {
+    pcs.push(rt.mem_load(b, 8 * i, 8))
+  }
+  let s = "xo: lockcheck: a fiber parks or waits for a child " + what + "\n" + prof.trace_text(pcs) + "\n"
+  stdio.write_all(2, raw.data(s), s.len())
+  raw.alive_str(s)
   process.os_exit(70)
 }
 
