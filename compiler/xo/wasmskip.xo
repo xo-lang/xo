@@ -21,6 +21,9 @@ fn wasm_module_skip(m0: Str) -> Str {
     "native/sqlite" | "sqlite" => "wasm: SQLite is C (use c), which a WASI module does not link"
     // std/testing's FakeProc tests run real processes beside the fakes
     "testing" => "wasm: WASI preview 1 has no processes"
+    // proctree.spawn and list return Unsupported on WASI before any
+    // FakeProc is reached (task #740)
+    "proctree" => "wasm: WASI preview 1 has no processes"
     // the native runtimes' allocator: a WASI module's heap is
     // compiler/wasm rt.xo's ($alloc, $heap_large), which its own tests
     // cover (internal/selfhost wasm goldens)

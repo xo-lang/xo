@@ -80,6 +80,7 @@ fs_dir_errors
 proc_cmd
 proc_wait_exit_event
 proc_pid
+proctree
 net_dial_dual_stack
 region_cross_piece
 http_reverse_proxy_ws

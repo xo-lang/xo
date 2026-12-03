@@ -13328,3 +13328,42 @@ fn (f: File) region(t: Tensor) -> region.Region
 fn (f: File) str(key: Str) -> Str?
 fn (f: File) int(key: Str) -> Int?
 ```
+
+## 96. std/proctree
+
+Process trees (decision 0784, task #740): start a command as the root of a tree and stop the tree whole, the child
+and every process it started, and list the processes the system shows. Xo's own API in the shape of what Go programs
+build from os/exec's SysProcAttr (Setpgid, Setsid) and golang.org/x/sys/windows job objects. `uses proc`, as spawning
+a child.
+
+```xo
+struct Tree {}                      // a handle, copies share it
+struct ProcInfo { pid: Int, ppid: Int, pgid: Int, name: Str }
+fn spawn(cmd: Cmd, session: Bool = false) -> (Tree, Child) ! ProcErr uses proc
+fn (t: Tree) kill() -> () ! ProcErr uses proc
+fn (t: Tree) signal(signal: Str) -> () ! ProcErr uses proc
+fn (t: Tree) pids() -> List[Int] ! ProcErr uses proc
+fn (t: Tree) close()
+fn list(p: Proc) -> List[ProcInfo] ! ProcErr uses proc
+fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
+```
+
+- `spawn` starts the child in a new process group on Unix (as `Cmd.new_group`), or with `session` in a new session
+  with no controlling terminal (setsid); on Windows in a new job object with kill-on-close: the child is created
+  suspended, put in the job, then resumed, so none of its processes runs outside it. `session` does nothing on
+  Windows. The Child works as any other, `Child.kill_group` included.
+- `kill` on Unix stops the group (SIGSTOP), then in up to 10 rounds every process descended from a stopped one that
+  left the group, so none forks or is handed to init meanwhile, then sends SIGKILL to the group and to each. On
+  Windows the job ends with status 137, wherever its processes moved. It may follow the root's wait; a tree with no
+  process left is no error.
+- `signal` sends a signal named as in `Child.kill` to the group; on Windows only "KILL" (as `kill`), any other name
+  an `Io` error. `pids` lists the tree's processes now, by pid. `close` on Windows closes the job, which kills what
+  is left in it (the program's exit closes it too); on Unix it does nothing, and a tree outlives the program unless
+  killed.
+- `list` reads /proc on Linux, sysctl kern.proc on macOS and FreeBSD, and a Toolhelp32 snapshot on Windows, by pid;
+  `pgid` is 0 on Windows, and `name` is cut to the system's length (15 bytes on Linux, 16 on macOS, 19 on FreeBSD).
+  A Proc narrowed with `only` lists when it admits "ps", else `ProcErr.Denied("ps")`. `descendants` is the processes
+  whose parent chain reaches pid in one listing.
+- A test's FakeProc records the tree's kill and signals as `Child.kill_group` does ("KILL group") and lists nothing;
+  a recording keeps the listing, the walk's result and the job's answers, and a replay signals nothing. On wasm every
+  call returns `ProcErr.Io` "process trees are not supported on this system".

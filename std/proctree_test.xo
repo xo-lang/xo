@@ -1,0 +1,163 @@
+// std/proctree's tests (decision 0784): real processes (/bin/sh and
+// sleep) on Unix; the FakeProc case on every target. The kill cases
+// follow what Go programs check after Setpgid plus kill(-pgid): the
+// grandchild a shell started in the background is gone too.
+
+/// Whether pid is listed and not a zombie of ours, after up to 3 s: a
+/// killed grandchild is handed to init, which reaps it a moment later.
+fn gone(p: Proc, clock: Clock, pid: Int) -> Bool ! ProcErr uses (proc, clock) {
+  for _ in 0..300 {
+    var seen = false
+    for e in list(p)? {
+      if e.pid == pid {
+        seen = true
+      }
+    }
+    if !seen {
+      return Ok(true)
+    }
+    clock.sleep(10ms)
+  }
+  Ok(false)
+}
+
+/// The first line the child wrote, as an Int (the background pid).
+fn read_pid(c: Child) -> Int ! ProcErr uses proc {
+  let l = c.read_line()? ?? ""
+  Ok(Int.parse(l.trim()) ?? 0)
+}
+
+test "kill ends the child and the grandchild it started" uses (proc, clock) {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  let (t, c) = spawn(os.proc.cmd("/bin/sh", ["-c", "sleep 300 & echo $!; wait"]))?
+  let g = read_pid(c)?
+  expect(g > 0)
+  let ps = t.pids()?
+  expect(ps.contains(c.pid()))
+  expect(ps.contains(g))
+  t.kill()?
+  expect(c.wait()?) != 0
+  expect(gone(os.proc, os.clock, g)?)
+  // after the root's wait, a kill of an empty tree is no error
+  t.kill()?
+  t.close()
+}
+
+test "kill reaches a descendant that left the group" uses (proc, clock) {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  // the inner shell moves itself into a group of its own (set -m: job
+  // control puts the background sleep in a new group) and stays the
+  // outer shell's child
+  let (t, c) = spawn(os.proc.cmd("/bin/sh", ["-c", "/bin/sh -mc 'sleep 300 & echo $!; wait' & wait"]))?
+  let g = read_pid(c)?
+  expect(g > 0)
+  expect(t.pids()?.contains(g))
+  t.kill()?
+  c.wait().ignore_err("the tree was killed")
+  expect(gone(os.proc, os.clock, g)?)
+}
+
+test "the root leads a new group, or with session a new session" uses proc {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  for s in [false, true] {
+    let (t, c) = spawn(os.proc.cmd("/bin/sleep", ["300"]), session: s)?
+    var pgid = -1
+    var ppid = -1
+    for e in list(os.proc)? {
+      if e.pid == c.pid() {
+        pgid = e.pgid
+        ppid = e.ppid
+      }
+    }
+    expect(pgid) == c.pid()
+    expect(ppid) == os.proc.pid()
+    t.kill()?
+    c.wait().ignore_err("the tree was killed")
+  }
+}
+
+test "signal sends a named signal to the group" uses (proc, clock) {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  let (t, c) = spawn(os.proc.cmd("/bin/sh", ["-c", "trap 'echo got-term; exit 3' TERM; echo up; while :; do sleep 0.05; done"]))?
+  expect(c.read_line()?) == Some("up")
+  t.signal("TERM")?
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+  expect(c.read_line()?) == Some("got-term")
+  expect(c.wait()?) == 3
+  expect(t.signal("BOGUS").is_err())
+}
+
+test "list shows this program and descendants its children" uses proc {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  let me = os.proc.pid()
+  let ps = list(os.proc)?
+  var mine = false
+  for (i, e) in ps.indexed() {
+    if e.pid == me {
+      mine = true
+    }
+    if i > 0 {
+      expect(ps[i - 1].pid < e.pid)
+    }
+  }
+  expect(mine)
+  let (t, c) = spawn(os.proc.cmd("/bin/sh", ["-c", "sleep 300 & echo $!; wait"]))?
+  let g = read_pid(c)?
+  let ds = descendants(os.proc, me)?
+  var names: List[Int] = []
+  for d in ds {
+    names.push(d.pid)
+  }
+  expect(names.contains(c.pid()))
+  expect(names.contains(g))
+  expect(!names.contains(me))
+  t.kill()?
+  c.wait().ignore_err("the tree was killed")
+}
+
+test "a Proc narrowed without ps cannot list" uses proc {
+  let narrow = os.proc.only(["sh"])
+  expect(list(narrow).is_err())
+  if target.os != TargetOs.Windows {
+    expect(list(os.proc.only(["ps"])).is_ok())
+  }
+}
+
+test "a FakeProc's tree records its kill and lists nothing" {
+  os.proc.on_run("sh", ProcOutput{code: 0, stdout: b"", stderr: b"", usage: ProcUsage{user: Duration.from_nanos(0), system: Duration.from_nanos(0), max_rss: 0}})
+  let (t, c) = spawn(os.proc.cmd("sh", ["-c", "true"])) ?? e => fault("${e}")
+  t.kill() ?? e => fault("${e}")
+  t.signal("TERM") ?? e => fault("${e}")
+  expect(os.proc.killed()) == ["KILL group", "TERM group"]
+  expect(t.pids()) == Ok([])
+  expect(list(os.proc)) == Ok([])
+  c.wait().ignore_err("the tree was killed")
+  t.close()
+}
+
+test "Windows: kill ends the job, close twice is no error" uses (proc, clock) {
+  if target.os != TargetOs.Windows {
+    return
+  }
+  let (t, c) = spawn(os.proc.cmd("cmd.exe", ["/c", "ping -n 300 127.0.0.1 > NUL"]))?
+  os.clock.sleep(300ms)
+  let ps = t.pids()?
+  expect(ps.contains(c.pid()))
+  expect(ps.len() >= 2)
+  t.kill()?
+  expect(c.wait()?) == 137
+  expect(t.signal("TERM").is_err())
+  t.close()
+  t.close()
+  expect(t.kill().is_err())
+}

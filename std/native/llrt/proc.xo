@@ -290,7 +290,7 @@ pub fn start(name: Int, dir: Int, argv: Int, envp0: Int, inf: Int, outf: Int, er
   let kept = fx_env(envp1)
   let envp = if kept != 0 { kept } else { envp1 }
   let zfile = file + "\u{0}"
-  let (pid, e) = if l == 2 && ctty >= 0 { spawn_darwin_pty(raw.data(zfile), dir, argv, envp, inf, outf, errf, ctty) } else if l == 2 { spawn_darwin(raw.data(zfile), dir, argv, envp, inf, outf, errf, group) } else { spawn_linux(raw.data(zfile), dir, argv, envp, inf, outf, errf, group, ctty) }
+  let (pid, e) = if l == 2 && ctty >= 0 { spawn_darwin_pty(raw.data(zfile), dir, argv, envp, inf, outf, errf, ctty) } else if l == 2 { spawn_darwin(raw.data(zfile), dir, argv, envp, inf, outf, errf, group, ctty == SESSION) } else { spawn_linux(raw.data(zfile), dir, argv, envp, inf, outf, errf, group, ctty) }
   let _k = zfile.len()
   if kept != 0 {
     rt.heap_release(kept)
@@ -309,7 +309,7 @@ pub fn start(name: Int, dir: Int, argv: Int, envp0: Int, inf: Int, outf: Int, er
 
 /// posix_spawn of the zero terminated path at file: the pid and 0, or 0
 /// and the errno.
-fn spawn_darwin(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, errf: Int, group: Bool) -> (Int, Int) {
+fn spawn_darwin(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, errf: Int, group: Bool, session: Bool) -> (Int, Int) {
   // fa and at (a pointer each), the pid (4 bytes), the two sigsets
   let buf = raw.bytes_buf(64)
   let b = raw.bytes_addr(buf)
@@ -343,7 +343,11 @@ fn spawn_darwin(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, 
   // POSIX_SPAWN_SETSIGDEF 4, SETSIGMASK 8, CLOEXEC_DEFAULT 0x4000, and
   // SETPGROUP 2 with group 0 (the child's pid) for new_group
   var fl = 4 | 8 | 16384
-  if group {
+  if session {
+    // POSIX_SPAWN_SETSID 0x400 (macOS 10.15): setsid in the child, so a
+    // new session and process group the child leads (decision 0784)
+    fl = fl | 1024
+  } else if group {
     fl = fl | 2
     let _g = sys_darwin.posix_spawnattr_setpgroup(at, 0)
   }
@@ -360,7 +364,14 @@ fn spawn_darwin(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, 
 
 /// The pty slave a spec gives its child as the controlling terminal
 /// (flag 32, the descriptor from bit 8 on; std/native/pty.xo), or -1.
-fn ctty_of(c: Spec) -> Int { if (c.flags & 32) != 0 { c.flags >> 8 } else { -1 } }
+/// The pty slave of a spec (flag 32), else SESSION for flag 128
+/// (std/proctree's spawn with session: a new session with no
+/// controlling terminal, decision 0784), else -1.
+fn ctty_of(c: Spec) -> Int { if (c.flags & 32) != 0 { c.flags >> 8 } else if (c.flags & 128) != 0 { SESSION } else { -1 } }
+
+/// ctty_of's answer for a new session without a controlling terminal
+/// (setsid alone, Go's SysProcAttr.Setsid).
+pub const SESSION = -9
 
 /// spawn_linux on macOS for a child on a pty (std/pty, decision 0740):
 /// posix_spawn cannot give a child a controlling terminal, so fork(2)
@@ -549,6 +560,8 @@ struct Spec {
   env: List[Str]
   /// the Windows command line (procspec.xo quoted it)
   cmdline: Str = ""
+  /// std/proctree's job object on Windows (decision 0784), else 0
+  job: Int = 0
 }
 
 /// Word i of l, "" past its end.
@@ -713,7 +726,7 @@ fn launch_windows(c: Spec, inf: Int, outf: Int, errf: Int) -> (Str, Int, Str) {
   }
   // a ConPTY's HPCON in the pty slave's place (ptyos.xo)
   let pc = ctty_of(c)
-  let (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 })
+  let (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 }, c.job)
   if e == 0 {
     return ("0", h, "")
   }
@@ -1328,6 +1341,18 @@ pub fn pty_next(fd: Int, all: Bool) { st(ctx.cur(), ctx.C_PTY, 1 + 2 * ((fd << 1
 /// Drops a pty_next no spawn took (cmd_check refused the Cmd).
 pub fn pty_clear() { st(ctx.cur(), ctx.C_PTY, 0) }
 
+// std/proctree's request for the context's next spawn (decision 0784)
+// shares the C_PTY word, as an even value: (arg << 3) | (mode << 1),
+// mode TREE_GROUP, TREE_SESSION or TREE_JOB (arg the job handle). A
+// spawn takes one or the other, never both.
+pub const TREE_GROUP = 1
+pub const TREE_SESSION = 2
+pub const TREE_JOB = 3
+
+/// The next spawn of this context starts a process tree: in a new
+/// process group, a new session, or (Windows) job object arg.
+pub fn tree_next(mode: Int, arg: Int) { st(ctx.cur(), ctx.C_PTY, (arg << 3) | (mode << 1)) }
+
 pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool) -> rt.ProcChild {
   let cur = ctx.cur()
   let pt = ld(cur, ctx.C_PTY)
@@ -1354,7 +1379,14 @@ pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool) -> rt.ProcChild {
     return h
   }
   var c = cs[0]
-  if pt != 0 {
+  if pt != 0 && (pt & 1) == 0 {
+    let mode = (pt >> 1) & 3
+    if mode == TREE_JOB {
+      c.job = pt >> 3
+    } else {
+      c.flags = c.flags | (if mode == TREE_SESSION { 128 } else { 16 })
+    }
+  } else if pt != 0 {
     let all = ((pt >> 1) & 1) != 0
     if all && (has_input || (c.flags & 4) != 0) {
       set_fail(ch, 50, "a pty child's standard streams are the terminal")
@@ -1466,7 +1498,7 @@ pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool) -> rt.ProcChild {
   st(ch, CH_PID, pid)
   st(ch, CH_OSPID, if l == 3 { windows.pid_of(pid) } else { pid })
   // a pty child leads a session, so a process group too
-  st(ch, CH_GROUP, if ((c.flags & 16) != 0 || ctty >= 0) && l != 3 { 1 } else { 0 })
+  st(ch, CH_GROUP, if ((c.flags & 16) != 0 || ctty >= 0 || ctty == SESSION) && l != 3 { 1 } else { 0 })
   if fi1 >= 0 {
     st(ch, CH_FEED, fi1)
     st(ch, CH_FEED_P, block(raw.bytes_addr(input), input.len()))

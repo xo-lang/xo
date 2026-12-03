@@ -1,0 +1,313 @@
+// owner: rt
+// Process listings and signals for std/proctree (decision 0784): every
+// process the system shows, with its parent, process group and name.
+// Linux reads /proc/PID/stat; macOS sysctl kern.proc.all (struct
+// kinfo_proc); FreeBSD sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PROC};
+// Windows a Toolhelp32 snapshot (PROCESSENTRY32W), as procid.xo's
+// windows_ppid. WASI has no processes.
+
+use native/llrt/darwin
+use native/llrt/linux
+use native/llrt/raw
+use native/llrt/windows
+use native/rt
+use native/sys_darwin
+use native/sys_windows
+
+/// One listed process.
+pub struct Entry {
+  pid: Int
+  ppid: Int
+  pgid: Int
+  name: Str
+}
+
+/// Every process the system shows, by pid, and "" ; else [] and the
+/// error's text.
+pub fn list() -> (List[Entry], Str) {
+  let (l, e) = match target.os {
+    TargetOs.Linux => list_linux()
+    TargetOs.Darwin => list_darwin()
+    TargetOs.FreeBSD => list_freebsd()
+    TargetOs.Windows => list_windows()
+    TargetOs.Wasi => ([], "process trees are not supported on this system")
+  }
+  if !e.is_empty() {
+    return ([], e)
+  }
+  (sorted(l), "")
+}
+
+/// Sends signal number sig to pid (a negative pid: its group) on Unix:
+/// 0, or the errno.
+pub fn kill(pid: Int, sig: Int) -> Int {
+  let r = match target.os {
+    TargetOs.Darwin => darwin.kill(pid, sig)
+    TargetOs.Linux | TargetOs.FreeBSD => linux.kill(pid, sig)
+    _ => -38
+  }
+  if r < 0 { -r } else { 0 }
+}
+
+/// SIGKILL's number (9 on every Unix Xo targets).
+pub const SIGKILL = 9
+
+/// SIGSTOP's number: 19 on Linux, 17 on macOS and FreeBSD.
+pub fn sigstop() -> Int { if target.os == TargetOs.Linux { 19 } else { 17 } }
+
+/// l by pid (insertion into a new list: listings are hundreds of entries).
+fn sorted(l: List[Entry]) -> List[Entry] {
+  var out: List[Entry] = []
+  for x in l {
+    var i = out.len()
+    out.push(x)
+    while i > 0 && out[i - 1].pid > x.pid {
+      out[i] = out[i - 1]
+      i -= 1
+    }
+    out[i] = x
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// Linux: /proc
+
+/// The numeric names in /proc (getdents64), each a process.
+fn list_linux() -> (List[Entry], Str) {
+  let dirflag = if target.arch == TargetArch.Amd64 { 65536 } else { 16384 }
+  let fd = linux.open("/proc", dirflag | linux.O_CLOEXEC, 0)
+  if fd < 0 {
+    return ([], "open /proc: errno ${-fd}")
+  }
+  var out: List[Entry] = []
+  let buf = raw.bytes_buf(8192)
+  let b = raw.bytes_addr(buf)
+  let getdents = if target.arch == TargetArch.Amd64 { 217 } else { 61 }
+  while true {
+    let n = rt.sys6(getdents, fd, b, 8192, 0, 0, 0)
+    if n <= 0 {
+      break
+    }
+    // struct linux_dirent64: d_ino 8, d_off 8, d_reclen 2, d_type 1, name
+    var off = 0
+    while off < n {
+      let reclen = rt.mem_load(b, off + 16, 2)
+      var pid = 0
+      var k = off + 19
+      var any = false
+      var digits = true
+      while digits {
+        let c = rt.mem_load(b, k, 1)
+        if c >= 48 && c <= 57 {
+          pid = pid * 10 + (c - 48)
+          any = true
+          k += 1
+        } else {
+          digits = false
+          if c != 0 {
+            any = false
+          }
+        }
+      }
+      if any {
+        match stat_linux(pid) {
+          Some(x) => out.push(x)
+          None => {}
+        }
+      }
+      off += reclen
+    }
+  }
+  raw.alive(buf)
+  let _c = linux.close(fd)
+  (out, "")
+}
+
+/// /proc/pid/stat's pid, comm, ppid and pgrp ("PID (COMM) S PPID PGRP
+/// ..."; COMM may hold spaces and parentheses, so its end is the last
+/// ')'); None when the process ended.
+fn stat_linux(pid: Int) -> Entry? {
+  let fd = linux.open("/proc/${pid}/stat", linux.O_CLOEXEC, 0)
+  if fd < 0 {
+    return None
+  }
+  let buf = raw.bytes_buf(1024)
+  let n = linux.read_at(fd, raw.bytes_addr(buf), 1024)
+  let _c = linux.close(fd)
+  if n <= 0 {
+    return None
+  }
+  stat_fields(pid, buf[0..n])
+}
+
+/// The fields of a /proc/PID/stat text (stat_linux).
+pub fn stat_fields(pid: Int, s: Bytes) -> Entry? {
+  var open = -1
+  var close = -1
+  for i in 0..s.len() {
+    if s[i] == 40 && open < 0 {
+      open = i
+    }
+    if s[i] == 41 {
+      close = i
+    }
+  }
+  if open < 0 || close < open {
+    return None
+  }
+  let name = s[open + 1..close].to_str_lossy()
+  // after ") ": the state, the ppid, the pgrp
+  var nums: List[Int] = []
+  var cur = 0
+  var any = false
+  var i = close + 1
+  var field = 0
+  while i < s.len() && nums.len() < 2 {
+    let c = Int(s[i])
+    if c == 32 {
+      if any {
+        nums.push(cur)
+      }
+      cur = 0
+      any = false
+      field += 1
+    } else if c >= 48 && c <= 57 && field >= 2 {
+      cur = cur * 10 + (c - 48)
+      any = true
+    }
+    i += 1
+  }
+  if any && nums.len() < 2 {
+    nums.push(cur)
+  }
+  if nums.len() < 2 {
+    return None
+  }
+  Some(Entry{pid: pid, ppid: nums[0], pgid: nums[1], name: name})
+}
+
+// ---------------------------------------------------------------------------
+// macOS: sysctl kern.proc.all
+
+/// struct kinfo_proc (648 bytes): p_pid at 40, p_comm (17 bytes) at 243,
+/// e_ppid at 560, e_pgid at 564 (checked with clang's offsetof,
+/// 2026-12-02).
+fn list_darwin() -> (List[Entry], Str) {
+  let name = b"kern.proc.all\u{0}"
+  let lb = raw.bytes_buf(8)
+  let lp = raw.bytes_addr(lb)
+  for _ in 0..8 {
+    rt.mem_store(lp, 0, 0, 8)
+    if Int(sys_darwin.sysctlbyname(name, 0, lp, 0, 0)) != 0 {
+      return ([], "sysctl kern.proc.all failed")
+    }
+    let cap = rt.mem_load(lp, 0, 8) + 32 * 648
+    let buf = raw.bytes_buf(cap)
+    rt.mem_store(lp, 0, cap, 8)
+    if Int(sys_darwin.sysctlbyname(name, raw.bytes_addr(buf), lp, 0, 0)) == 0 {
+      let got = rt.mem_load(lp, 0, 8)
+      let a = raw.bytes_addr(buf)
+      var out: List[Entry] = []
+      var off = 0
+      while off + 648 <= got {
+        let pid = rt.mem_load(a, off + 40, 4)
+        out.push(Entry{pid: pid, ppid: rt.mem_load(a, off + 560, 4), pgid: rt.mem_load(a, off + 564, 4), name: cstr_at(buf, off + 243, 17)})
+        off += 648
+      }
+      raw.alive(buf)
+      raw.alive(lb)
+      return (out, "")
+    }
+    // ENOMEM: the table grew between the calls; again
+  }
+  ([], "sysctl kern.proc.all: the process table kept growing")
+}
+
+/// The NUL terminated text of b from off, at most n bytes.
+fn cstr_at(b: Bytes, off: Int, n: Int) -> Str {
+  var end = off
+  while end < off + n && end < b.len() && b[end] != 0 {
+    end += 1
+  }
+  b[off..end].to_str_lossy()
+}
+
+// ---------------------------------------------------------------------------
+// FreeBSD: sysctl {CTL_KERN 1, KERN_PROC 14, KERN_PROC_PROC 8}
+
+/// struct kinfo_proc (ki_structsize at 0, 1088 bytes on amd64 and arm64):
+/// ki_pid at 72, ki_ppid at 76, ki_pgid at 80, ki_comm (20 bytes) at 447
+/// (golang.org/x/sys/unix ztypes_freebsd_*.go KinfoProc).
+fn list_freebsd() -> (List[Entry], Str) {
+  let mb = raw.bytes_buf(16)
+  let mib = raw.bytes_addr(mb)
+  rt.mem_store(mib, 0, 1, 4)
+  rt.mem_store(mib, 4, 14, 4)
+  rt.mem_store(mib, 8, 8, 4)
+  let lb = raw.bytes_buf(8)
+  let lp = raw.bytes_addr(lb)
+  for _ in 0..8 {
+    rt.mem_store(lp, 0, 0, 8)
+    if rt.sys6(202, mib, 3, 0, lp, 0, 0) < 0 {
+      return ([], "sysctl kern.proc.proc failed")
+    }
+    let cap = rt.mem_load(lp, 0, 8) + 32 * 1088
+    let buf = raw.bytes_buf(cap)
+    rt.mem_store(lp, 0, cap, 8)
+    let r = rt.sys6(202, mib, 3, raw.bytes_addr(buf), lp, 0, 0)
+    if r == 0 {
+      let got = rt.mem_load(lp, 0, 8)
+      let a = raw.bytes_addr(buf)
+      var out: List[Entry] = []
+      var off = 0
+      while off + 4 <= got {
+        let sz = rt.mem_load(a, off, 4)
+        if sz < 451 || off + sz > got {
+          break
+        }
+        out.push(Entry{pid: rt.mem_load(a, off + 72, 4), ppid: rt.mem_load(a, off + 76, 4), pgid: rt.mem_load(a, off + 80, 4), name: cstr_at(buf, off + 447, 20)})
+        off += sz
+      }
+      raw.alive(buf)
+      raw.alive(mb)
+      raw.alive(lb)
+      return (out, "")
+    }
+    if r != -12 {
+      return ([], "sysctl kern.proc.proc failed: errno ${-r}")
+    }
+  }
+  ([], "sysctl kern.proc.proc: the process table kept growing")
+}
+
+// ---------------------------------------------------------------------------
+// Windows: Toolhelp32
+
+/// PROCESSENTRY32W on 64-bit Windows: dwSize at 0, th32ProcessID at 8,
+/// th32ParentProcessID at 32, szExeFile's 260 UTF-16 units from 44; 568
+/// bytes.
+fn list_windows() -> (List[Entry], Str) {
+  // TH32CS_SNAPPROCESS 2
+  let snap = sys_windows.CreateToolhelp32Snapshot(2, 0)
+  if snap == -1 || snap == 0 {
+    return ([], "CreateToolhelp32Snapshot: " + windows.win_text(Int(sys_windows.GetLastError())))
+  }
+  let buf = raw.bytes_buf(568)
+  let e = raw.bytes_addr(buf)
+  rt.mem_set(e, 0, 568)
+  rt.mem_store(e, 0, 568, 4)
+  var out: List[Entry] = []
+  var ok = Int(sys_windows.Process32FirstW(snap, e)) != 0
+  while ok {
+    var n = 0
+    while n < 260 && rt.mem_load(e, 44 + 2 * n, 2) != 0 {
+      n += 1
+    }
+    out.push(Entry{pid: rt.mem_load(e, 8, 4) & 4294967295, ppid: rt.mem_load(e, 32, 4) & 4294967295, pgid: 0, name: windows.wide_str(buf, 44, n)})
+    ok = Int(sys_windows.Process32NextW(snap, e)) != 0
+  }
+  let _c = sys_windows.CloseHandle(snap)
+  raw.alive(buf)
+  (out, "")
+}

@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+grandchild started true
+pids hold root true grandchild true
+descendants hold root true grandchild true
+listed self true
+root ended true
+grandchild gone true
+kill again ok
+narrowed true
+--- stderr

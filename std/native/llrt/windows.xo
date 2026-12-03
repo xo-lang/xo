@@ -16,6 +16,7 @@
 // SSA builders make its platform calls faults on another OS.
 use native/llrt/heapblk
 use native/llrt/obj
+use native/llrt/winexport
 use native/llrt/raw
 use native/rt
 use native/sys_windows
@@ -2035,15 +2036,17 @@ fn env_block(env: List[Str]) -> Bytes {
 /// Win32 error. A pseudo console hpcon (not 0, ptyos.xo) is given in
 /// PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE; a stream given as FD_NONE -4
 /// then has no handle, so the child's console (the ConPTY) serves it.
-pub fn spawn(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], hpcon: Int = 0) -> (Int, Int) {
-  spawn_via(file, cmdline, dir, env, has_env, fds, 0, fn(a) { create_at(a) }, hpcon)
+/// A job (not 0, std/proctree, decision 0784) gets the child before it
+/// runs: created suspended, assigned, then resumed.
+pub fn spawn(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], hpcon: Int = 0, job: Int = 0) -> (Int, Int) {
+  spawn_via(file, cmdline, dir, env, has_env, fds, 0, fn(a) { create_at(a) }, hpcon, job)
 }
 
 /// spawn with flags added to CreateProcessW's creation flags, the call
 /// itself made by create with the address of its ten arguments (a word
 /// each), which answers create_at's result: `xo debug` (dbgwin.xo) makes
 /// it on its debugger thread, with DEBUG_ONLY_THIS_PROCESS.
-pub fn spawn_via(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], flags: Int, create: fn(Int) -> Int, hpcon: Int = 0) -> (Int, Int) {
+pub fn spawn_via(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Bool, fds: List[Int], flags: Int, create: fn(Int) -> Int, hpcon: Int = 0, job: Int = 0) -> (Int, Int) {
   var hs = [0, 0, 0]
   for k in 0..3 {
     let fd = fds[k]
@@ -2113,7 +2116,7 @@ pub fn spawn_via(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Boo
   if ok {
     let ab = raw.bytes_buf(80)
     let args = raw.bytes_addr(ab)
-    let ws = [raw.bytes_addr(wfile), raw.bytes_addr(wcl), 0, 0, if nl > 0 { 1 } else { 0 }, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | flags, if has_env { raw.bytes_addr(wenv) } else { 0 }, if wdir.is_empty() { 0 } else { raw.bytes_addr(wdir) }, si, pi]
+    let ws = [raw.bytes_addr(wfile), raw.bytes_addr(wcl), 0, 0, if nl > 0 { 1 } else { 0 }, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | flags | (if job != 0 { CREATE_SUSPENDED } else { 0 }), if has_env { raw.bytes_addr(wenv) } else { 0 }, if wdir.is_empty() { 0 } else { raw.bytes_addr(wdir) }, si, pi]
     for k in 0..10 {
       rt.mem_store(args, 8 * k, ws[k], 8)
     }
@@ -2137,8 +2140,134 @@ pub fn spawn_via(file: Str, cmdline: Str, dir: Str, env: List[Str], has_env: Boo
     // ERROR_INVALID_PARAMETER when the call gave no error
     return (0, if e == 0 { 87 } else { e })
   }
+  if job != 0 {
+    // into the job before its first instruction, so nothing it starts
+    // is outside the job (decision 0784)
+    let (_ok, ae) = job_call2("AssignProcessToJobObject", job, proc, true)
+    if ae != 0 {
+      let _x = sys_windows.TerminateProcess(proc, 1)
+      let _w = sys_windows.WaitForSingleObject(proc, 0xFFFFFFFF)
+      let _c1 = sys_windows.CloseHandle(thread)
+      let _c2 = sys_windows.CloseHandle(proc)
+      return (0, if ae == 0 { 87 } else { ae })
+    }
+    let _r = sys_windows.ResumeThread(thread)
+  }
   let _t = sys_windows.CloseHandle(thread)
   (proc, 0)
+}
+
+/// CreateProcessW's CREATE_SUSPENDED: the primary thread waits for
+/// ResumeThread.
+const CREATE_SUSPENDED: Int = 4
+
+/// The address of kernel32's export name, found at run time, or 0. The
+/// job object functions are not declared in sys_windows.xo: a function
+/// declared there is a static import, and an xo whose PE import table
+/// lacks it (the 0.56 seed) cannot link xo on Windows
+/// (gotchas/windows-std-no-new-static-imports.md; prof.xo, task #689).
+fn k32(name: Str) -> Int {
+  let b = raw.bytes_buf(160)
+  let f = winexport.win_proc(raw.bytes_addr(b), "kernel32.dll", name)
+  raw.alive(b)
+  f
+}
+
+/// kernel32's name called with a and b: its result (a BOOL's low 32 bits
+/// when bool32) and 0, or 0 and the Win32 error (ERROR_PROC_NOT_FOUND,
+/// 127, when it is not exported).
+fn job_call2(name: Str, a: Int, b: Int, bool32: Bool) -> (Int, Int) {
+  let f = k32(name)
+  if f == 0 {
+    return (0, 127)
+  }
+  var r = rt.call_c2(f, a, b)
+  if bool32 {
+    r = r & 4294967295
+  }
+  if r == 0 { (0, Int(sys_windows.GetLastError())) } else { (r, 0) }
+}
+
+/// A job (std/proctree, decision 0784) whose processes are all killed
+/// when its last handle closes (JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+/// 144 bytes, LimitFlags at 16: KILL_ON_JOB_CLOSE 0x2000, class 9). The
+/// handle, or 0 and the Win32 error.
+pub fn job_new() -> (Int, Int) {
+  let (j, je) = job_call2("CreateJobObjectW", 0, 0, false)
+  if je != 0 {
+    return (0, je)
+  }
+  let b = raw.bytes_buf(144)
+  let a = raw.bytes_addr(b)
+  rt.mem_set(a, 0, 144)
+  rt.mem_store(a, 16, 0x2000, 4)
+  let set = k32("SetInformationJobObject")
+  if set == 0 || rt.call_c4(set, j, 9, a, 144) & 4294967295 == 0 {
+    let e = if set == 0 { 127 } else { Int(sys_windows.GetLastError()) }
+    let _c = sys_windows.CloseHandle(j)
+    return (0, e)
+  }
+  raw.alive(b)
+  (j, 0)
+}
+
+/// Ends every process in job j with code; 0 or the Win32 error.
+pub fn job_kill(j: Int, code: Int) -> Int {
+  let (_ok, e) = job_call2("TerminateJobObject", j, code, true)
+  e
+}
+
+/// The ids of the processes in job j now
+/// (JOBOBJECT_BASIC_PROCESS_ID_LIST, class 3: the count assigned at 0,
+/// the count listed at 4, the ids from 8), and 0, or [] and the Win32
+/// error.
+pub fn job_pids(j: Int) -> (List[Int], Int) {
+  // five arguments: through winexport.call6 (rt.call_c4 passes four)
+  let q = k32("QueryInformationJobObject")
+  let c6 = winexport.call6_make()
+  if q == 0 || c6 == 0 {
+    if c6 != 0 {
+      let _f = sys_windows.VirtualFree(c6, 0, 32768)
+    }
+    return ([], 127)
+  }
+  let ab = raw.bytes_buf(56)
+  let args = raw.bytes_addr(ab)
+  var cap = 64
+  while true {
+    let b = raw.bytes_buf(8 + 8 * cap)
+    let a = raw.bytes_addr(b)
+    rt.mem_set(a, 0, 8 + 8 * cap)
+    for (i, x) in [q, j, 3, a, 8 + 8 * cap, 0, 0].indexed() {
+      rt.mem_store(args, 8 * i, x, 8)
+    }
+    if rt.call_c2(c6, args, 0) & 4294967295 == 0 {
+      let e = Int(sys_windows.GetLastError())
+      // ERROR_MORE_DATA 234: a larger list
+      if e != 234 || cap >= 65536 {
+        let _f = sys_windows.VirtualFree(c6, 0, 32768)
+        raw.alive(ab)
+        return ([], e)
+      }
+      cap = cap * 4
+      continue
+    }
+    let n = rt.mem_load(a, 4, 4)
+    var out: List[Int] = []
+    for i in 0..n {
+      out.push(rt.mem_load(a, 8 + 8 * i, 8))
+    }
+    raw.alive(b)
+    raw.alive(ab)
+    let _f = sys_windows.VirtualFree(c6, 0, 32768)
+    return (out, 0)
+  }
+  ([], 0)
+}
+
+/// Closes job j: KILL_ON_JOB_CLOSE ends what is left in it.
+pub fn job_close(j: Int) {
+  let _c = sys_windows.CloseHandle(j)
 }
 
 /// CreateProcessW with the ten arguments at a: 0 on success, else the

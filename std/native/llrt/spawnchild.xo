@@ -103,9 +103,11 @@ pub fn child(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, err
     let _m = linux.rt_sigprocmask(2, b + 40, 0)
   }
   var e = 0
-  if ctty >= 0 {
+  if ctty >= 0 || ctty == -9 {
+    // -9: a new session with no controlling terminal (proc.xo SESSION,
+    // std/proctree, decision 0784)
     var r = linux.setsid()
-    if r >= 0 {
+    if r >= 0 && ctty >= 0 {
       r = linux.ioctl(ctty, if target.os == TargetOs.FreeBSD { 536900705 } else { 21518 }, 0)
     }
     if r < 0 {

@@ -1,0 +1,331 @@
+// std/proctree on the native backends (decision 0784). spawn asks
+// std/native/llrt/proc.xo's next spawn for a process tree (tree_next,
+// in the C_PTY word std/pty uses): a new process group or session on
+// Unix (spec flags 16 and 128), a job object on Windows (the Spec's job,
+// windows.xo's spawn creates the child suspended and assigns it). The
+// listing is std/native/llrt/proclist.xo. Signals go through the
+// prelude's Child.kill_group, so a test's FakeProc records them ("KILL
+// group") and a replay sends none; the descendant walk and the job's
+// operations are recorded and replayed here (fxrec.xo).
+use native/llrt/fxrec
+use native/llrt/proc
+use native/llrt/proclist
+use native/llrt/testworld
+use native/llrt/windows
+use native/rt
+
+struct Tree {
+  child: Child
+  /// The root's process ID (the group's ID on Unix), 0 for a FakeProc
+  /// child or a replay.
+  pid: Int
+  /// The Windows job's handle, 0 when there is none or it was closed.
+  job: Atomic[Int]
+}
+
+struct ProcInfo {
+  pid: Int
+  ppid: Int
+  pgid: Int
+  name: Str
+}
+
+/// The rounds of the descendant walk after the group's SIGKILL.
+const KILL_ROUNDS = 10
+
+fn unsupported() -> ProcErr { ProcErr.Io("process trees are not supported on this system") }
+
+fn fake() -> Bool { testworld.fake(testworld.REAL_PROC) }
+
+pub fn spawn(cmd: Cmd, session: Bool = false) -> (Tree, Child) ! ProcErr uses proc {
+  if target.os == TargetOs.Wasi {
+    return Err(unsupported())
+  }
+  var job = 0
+  if target.os == TargetOs.Windows && !fake() && !fxrec.replaying() {
+    let (j, e) = windows.job_new()
+    if j == 0 {
+      return Err(ProcErr.Io("CreateJobObject: " + windows.win_text(e)))
+    }
+    job = j
+    proc.tree_next(proc.TREE_JOB, j)
+  } else {
+    proc.tree_next(if session { proc.TREE_SESSION } else { proc.TREE_GROUP }, 0)
+  }
+  let r = cmd.spawn()
+  proc.pty_clear()
+  match r {
+    Ok(c) => {
+      let pid = if fake() { 0 } else { c.pid() }
+      (Tree{child: c, pid: pid, job: Atomic[Int].new(job)}, c)
+    }
+    Err(e) => {
+      if job != 0 {
+        windows.job_close(job)
+      }
+      Err(e)
+    }
+  }
+}
+
+pub fn (t: Tree) kill() -> () ! ProcErr uses proc {
+  if t.pid == 0 {
+    // a FakeProc's child: recorded as "KILL group"
+    return t.child.kill_group("KILL")
+  }
+  if target.os == TargetOs.Windows {
+    return job_op(t, "kill")
+  }
+  walk_kill(t.pid)
+}
+
+/// Stops root's group (SIGSTOP), then in rounds every process descended
+/// from a stopped one, until a listing shows none new, so none forks or
+/// is handed to init meanwhile; then SIGKILL to the group and to each
+/// stopped process. Recorded and replayed: a replay sends none.
+fn walk_kill(root: Int) -> () ! ProcErr uses proc {
+  if fxrec.replaying() {
+    let l = fxrec.r_texts(fxrec.next("proctree.walk", "", ""))
+    return match l.get(0) {
+      Some(m) => Err(ProcErr.Io(m))
+      None => Ok(())
+    }
+  }
+  let ge = proclist.kill(-root, proclist.sigstop())
+  var sent: List[Int] = []
+  var err = ""
+  for _ in 0..KILL_ROUNDS {
+    let (es, le) = proclist.list()
+    if !le.is_empty() {
+      err = le
+      break
+    }
+    var fresh = 0
+    for p in members(es, root) {
+      if !sent.contains(p) {
+        let _r = proclist.kill(p, proclist.sigstop())
+        sent.push(p)
+        fresh += 1
+      }
+    }
+    if fresh == 0 {
+      break
+    }
+  }
+  let _k = proclist.kill(-root, proclist.SIGKILL)
+  for p in sent {
+    let _r = proclist.kill(p, proclist.SIGKILL)
+  }
+  // ESRCH (3): the group is empty, as after the root's wait with no
+  // process left in it
+  if err.is_empty() && ge != 0 && ge != 3 && sent.is_empty() {
+    err = "kill: errno ${ge}"
+  }
+  if fxrec.keeping() {
+    fxrec.add("proctree.walk", "", fxrec.j_texts(if err.is_empty() { [] } else { [err] }), "")
+  }
+  if !err.is_empty() {
+    return Err(ProcErr.Io(err))
+  }
+  Ok(())
+}
+
+/// The pids in es in root's group or descended from root (root among
+/// them while listed), by pid.
+fn members(es: List[proclist.Entry], root: Int) -> List[Int] {
+  var inside: List[Int] = [root]
+  var grew = true
+  while grew {
+    grew = false
+    for e in es {
+      if !inside.contains(e.pid) && (e.pgid == root || inside.contains(e.ppid)) {
+        inside.push(e.pid)
+        grew = true
+      }
+    }
+  }
+  var out: List[Int] = []
+  for e in es {
+    if inside.contains(e.pid) {
+      out.push(e.pid)
+    }
+  }
+  out
+}
+
+/// The job's kill or pids on Windows, recorded and replayed: the error's
+/// text first ("" on success), then the pids.
+fn job_op(t: Tree, op: Str) -> () ! ProcErr uses proc {
+  let l = job_call(t, op)
+  let m = l.get(0) ?? ""
+  if m.is_empty() { Ok(()) } else { Err(ProcErr.Io(m)) }
+}
+
+fn job_call(t: Tree, op: Str) -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_texts(fxrec.next("proctree.${op}", "", ""))
+  }
+  var out: List[Str] = []
+  let j = t.job.get()
+  if j == 0 {
+    out = ["the process tree was closed"]
+  } else if op == "kill" {
+    let e = windows.job_kill(j, 137)
+    out = [if e == 0 { "" } else { "TerminateJobObject: " + windows.win_text(e) }]
+  } else {
+    let (ps, e) = windows.job_pids(j)
+    out = [if e == 0 { "" } else { "QueryInformationJobObject: " + windows.win_text(e) }]
+    for p in ps {
+      out.push("${p}")
+    }
+  }
+  if fxrec.keeping() {
+    fxrec.add("proctree.${op}", "", fxrec.j_texts(out), "")
+  }
+  out
+}
+
+pub fn (t: Tree) signal(signal: Str) -> () ! ProcErr uses proc {
+  if target.os == TargetOs.Windows && t.pid != 0 {
+    if signal != "KILL" {
+      return Err(ProcErr.Io("signals other than KILL are not supported on this system"))
+    }
+    return job_op(t, "kill")
+  }
+  t.child.kill_group(signal)
+}
+
+pub fn (t: Tree) pids() -> List[Int] ! ProcErr uses proc {
+  if t.pid == 0 {
+    return Ok([])
+  }
+  if target.os == TargetOs.Windows {
+    let l = job_call(t, "pids")
+    let m = l.get(0) ?? ""
+    if !m.is_empty() {
+      return Err(ProcErr.Io(m))
+    }
+    var out: List[Int] = []
+    for s in l[1..] {
+      out.push(Int.parse(s) ?? 0)
+    }
+    return Ok(out.sort())
+  }
+  let es = entries()?
+  var out: List[Int] = []
+  for e in es {
+    if e.pid == t.pid || e.pgid == t.pid {
+      out.push(e.pid)
+    }
+  }
+  // descendants that left the group
+  for p in members(to_entries(es), t.pid) {
+    if !out.contains(p) {
+      out.push(p)
+    }
+  }
+  Ok(out.sort())
+}
+
+pub fn (t: Tree) close() {
+  if target.os != TargetOs.Windows {
+    return
+  }
+  let j = t.job.swap(0)
+  if j != 0 {
+    windows.job_close(j)
+  }
+}
+
+/// A Proc narrowed with only() lists processes when it admits "ps".
+fn admits_list(p: Proc) -> Bool {
+  let lists = rt.proc_lists(p)
+  if lists == "" {
+    return true
+  }
+  var first = true
+  for l in lists.split("\u{1}") {
+    if first {
+      first = false
+      continue
+    }
+    if !("\u{0}" + l).contains("\u{0}ps\u{0}") {
+      return false
+    }
+  }
+  true
+}
+
+pub fn list(p: Proc) -> List[ProcInfo] ! ProcErr uses proc {
+  if !admits_list(p) {
+    return Err(ProcErr.Denied("ps"))
+  }
+  entries()
+}
+
+/// The listing, recorded and replayed (one text per process: pid, ppid,
+/// pgid and name, tab separated, after the error's text); a FakeProc
+/// lists none.
+fn entries() -> List[ProcInfo] ! ProcErr uses proc {
+  if target.os == TargetOs.Wasi {
+    return Err(unsupported())
+  }
+  if fake() {
+    return Ok([])
+  }
+  var l: List[Str] = []
+  if fxrec.replaying() {
+    l = fxrec.r_texts(fxrec.next("proctree.list", "", ""))
+  } else {
+    let (es, e) = proclist.list()
+    l = [e]
+    for x in es {
+      l.push("${x.pid}\t${x.ppid}\t${x.pgid}\t${x.name}")
+    }
+    if fxrec.keeping() {
+      fxrec.add("proctree.list", "", fxrec.j_texts(l), "")
+    }
+  }
+  let m = l.get(0) ?? ""
+  if !m.is_empty() {
+    return Err(ProcErr.Io(m))
+  }
+  var out: List[ProcInfo] = []
+  for s in l[1..] {
+    let f = s.split_n("\t", 4)
+    if f.len() == 4 {
+      out.push(ProcInfo{pid: Int.parse(f[0]) ?? 0, ppid: Int.parse(f[1]) ?? 0, pgid: Int.parse(f[2]) ?? 0, name: f[3]})
+    }
+  }
+  Ok(out)
+}
+
+fn to_entries(l: List[ProcInfo]) -> List[proclist.Entry] {
+  var out: List[proclist.Entry] = []
+  for x in l {
+    out.push(proclist.Entry{pid: x.pid, ppid: x.ppid, pgid: x.pgid, name: x.name})
+  }
+  out
+}
+
+pub fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc {
+  let es = list(p)?
+  var inside: List[Int] = [pid]
+  var grew = true
+  while grew {
+    grew = false
+    for e in es {
+      if !inside.contains(e.pid) && inside.contains(e.ppid) {
+        inside.push(e.pid)
+        grew = true
+      }
+    }
+  }
+  var out: List[ProcInfo] = []
+  for e in es {
+    if e.pid != pid && inside.contains(e.pid) {
+      out.push(e)
+    }
+  }
+  Ok(out)
+}

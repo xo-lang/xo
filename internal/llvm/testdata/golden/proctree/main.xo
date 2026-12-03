@@ -1,0 +1,63 @@
+// std/proctree (decision 0784): a shell that starts a background
+// grandchild runs as a tree; the tree's pids hold both, kill ends both
+// (the grandchild is no longer listed within 5 s), the listing holds
+// this program with the child under it, and a narrowed Proc without
+// "ps" cannot list. Windows: cmd.exe starting a ping, in a job.
+use std/proctree
+
+fn has(l: List[proctree.ProcInfo], pid: Int) -> Bool {
+  for e in l {
+    if e.pid == pid {
+      return true
+    }
+  }
+  false
+}
+
+fn main(os: Os) ! {
+  let p = os.proc
+  let out = os.stdio
+  let clock = os.clock
+  let win = target.os == TargetOs.Windows
+  let cmd = if win { p.cmd("cmd.exe", ["/c", "ping -n 300 127.0.0.1 > NUL"]) } else { p.cmd("/bin/sh", ["-c", "sleep 300 & echo $!; wait"]) }
+  let (t, c) = proctree.spawn(cmd)?
+  var g = 0
+  if win {
+    // the job lists cmd.exe and ping.exe once ping started
+    for _ in 0..500 {
+      for x in t.pids()? {
+        if x != c.pid() {
+          g = x
+        }
+      }
+      if g != 0 {
+        break
+      }
+      clock.sleep(10ms)
+    }
+  } else {
+    g = Int.parse((c.read_line()? ?? "").trim()) ?? 0
+  }
+  out.println("grandchild started ${g > 0}")
+  let ps = t.pids()?
+  out.println("pids hold root ${ps.contains(c.pid())} grandchild ${ps.contains(g)}")
+  let me = p.pid()
+  let ds = proctree.descendants(p, me)?
+  out.println("descendants hold root ${has(ds, c.pid())} grandchild ${has(ds, g)}")
+  out.println("listed self ${has(proctree.list(p)?, me)}")
+  t.kill()?
+  out.println("root ended ${c.wait()? != 0}")
+  var gone = false
+  for _ in 0..500 {
+    if !has(proctree.list(p)?, g) {
+      gone = true
+      break
+    }
+    clock.sleep(10ms)
+  }
+  out.println("grandchild gone ${gone}")
+  t.kill()?
+  out.println("kill again ok")
+  t.close()
+  out.println("narrowed ${proctree.list(p.only(["sh"])).is_err()}")
+}
