@@ -284,7 +284,7 @@ pub fn oom() {
   // allocation here maps again (a failed map recursed until the stack
   // ran out, FreeBSD 2026-11-09)
   let m = "fault: out of memory\n"
-  stdio.err(raw.data(m), m.len(), false)
+  stdio.err_fatal(raw.data(m), m.len())
   process.os_exit(70)
 }
 

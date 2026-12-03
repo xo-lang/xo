@@ -212,6 +212,10 @@ struct TestOpts {
   /// take before the harness kills its process (std/rt's -timeout,
   /// 60 s); 0 for no limit.
   timeout: Duration = 60s
+  /// --max-mem (task #1188, decision 0349's addendum): the XO_MAX_MEM of
+  /// each test process, "" for XO_MAX_MEM's own value when it is set and
+  /// TEST_MAX_MEM when it is not
+  max_mem: Str = ""
   /// --profile: XO_PROF for the test processes (not a property test's
   /// cases), each writing xo-cpu-<pid>.pprof (and xo-heap-<pid>.pprof)
   /// in the directory xo test ran in (decision 0238).
@@ -358,16 +362,16 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
           os.stdio.eprint(pc.err_out)
         }
       }
-    } else if let Some(co) = corpus_case(os, bin, limit, t, s, o.single, check_words(o.check_free, o.check_leak)) {
+    } else if let Some(co) = corpus_case(os, bin, limit, t, s, o.single, check_words(o.check_free, o.check_leak) + mem_words(o)) {
       // a failing corpus file decides the test before its generated cases
       // (decision 0764)
       out = co
     } else if o.fuzz {
-      out = run_fuzz(os, bin, limit, t, s, o, check_words(o.check_free, o.check_leak))
+      out = run_fuzz(os, bin, limit, t, s, o, check_words(o.check_free, o.check_leak) + mem_words(o))
     } else if let Some(bo) = pre.get(k) {
       out = bo
     } else if t.prop {
-      out = run_property(os, bin, limit, t, s, if o.cases <= 0 { 100 } else { o.cases }, o.single, check_words(o.check_free, o.check_leak))
+      out = run_property(os, bin, limit, t, s, if o.cases <= 0 { 100 } else { o.cases }, o.single, check_words(o.check_free, o.check_leak) + mem_words(o))
     } else if o.explore > 0 && t.seed == 0 {
       // --explore (decision 0350 stage 2): seeds 1 to N on the
       // deterministic scheduler, the first that fails reported with how
@@ -943,7 +947,7 @@ fn run_chunk(os: Os, bin: Str, limit: Duration, runs: List[Run], o: TestOpts) ->
       if r.case < 0 {
         out[r.k] = to
       } else {
-        out[r.k] = prop_failed(os, bin, limit, r.t, r.seed, r.case, to, spc, o.single, check_words(o.check_free, o.check_leak))
+        out[r.k] = prop_failed(os, bin, limit, r.t, r.seed, r.case, to, spc, o.single, check_words(o.check_free, o.check_leak) + mem_words(o))
       }
       n += 1
     } else if n < segs.len() {
@@ -955,7 +959,7 @@ fn run_chunk(os: Os, bin: Str, limit: Duration, runs: List[Run], o: TestOpts) ->
       if r.case < 0 {
         let (oc, _) = run_test_env(os, bin, limit, r.t, r.seed, prof_words(o))
         out[r.k] = oc
-      } else if let Some(po) = prop_case(os, bin, limit, r.t, r.seed, r.case, o.single, check_words(o.check_free, o.check_leak)) {
+      } else if let Some(po) = prop_case(os, bin, limit, r.t, r.seed, r.case, o.single, check_words(o.check_free, o.check_leak) + mem_words(o)) {
         out[r.k] = po
       }
       n += 1
@@ -1266,12 +1270,45 @@ fn prof_words(o: TestOpts) -> List[Str] {
   if !o.trace.is_empty() {
     w.push("XO_TRACE=${trace_path(o)}")
   }
-  w + check_words(o.check_free, o.check_leak)
+  w + check_words(o.check_free, o.check_leak) + mem_words(o)
 }
 
 /// The environment of --check (decision 0638): free and leak are read by
 /// the program at start (guard is a build setting); leak's "fail" makes a
 /// program whose blocks are live at exit end with status 1.
+/// The heap budget of each test process when neither --max-mem nor
+/// XO_MAX_MEM names one (task #1188, decision 0349's addendum): a test
+/// that allocates without end stops at it with the "memory budget
+/// exceeded" line instead of taking the machine's memory. It sits above
+/// the largest peak of any std or compiler test, with margin: regexp's
+/// 766 MB resident on linux/arm64, 2026-12-02 (decision 0782).
+const TEST_MAX_MEM = "4G"
+
+/// The budget a run's test processes get: --max-mem's, else none of xo's
+/// own when XO_MAX_MEM is set (they inherit it), else TEST_MAX_MEM. Both
+/// the built and the run-cache paths take it, so a stored result's key
+/// and a replay's agree (a replay keyed without the default missed every
+/// stored result and ran with no budget; TestXoTestResultCache).
+fn test_max_mem(os: Os, o: TestOpts) -> Str {
+  if !o.max_mem.is_empty() || os.env.get("XO_MAX_MEM") != None { o.max_mem } else { TEST_MAX_MEM }
+}
+
+/// The XO_MAX_MEM word of a test process: max_mem's value, none when it
+/// is "" (XO_MAX_MEM is set, and the process inherits it).
+fn mem_words(o: TestOpts) -> List[Str] {
+  if o.max_mem.is_empty() { [] } else { ["XO_MAX_MEM=${o.max_mem}"] }
+}
+
+/// Whether v is a size XO_MAX_MEM reads (decision 0349): "off", "0", or
+/// a positive whole number with an optional K, M or G.
+fn mem_size_ok(v: Str) -> Bool {
+  if v == "off" || v == "0" {
+    return true
+  }
+  let digits = if v.ends_with("K") || v.ends_with("M") || v.ends_with("G") { v[0..v.len() - 1] } else { v }
+  !digits.is_empty() && (Int.parse(digits) ?? -1) > 0
+}
+
 fn check_words(free: Bool, leak: Bool) -> List[Str] {
   var w: List[Str] = []
   if free {

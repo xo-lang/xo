@@ -1,6 +1,6 @@
 # 0349: A memory budget for xo (XO_MAX_MEM)
 
-Status: Accepted (owner, 2026-10-22).
+Status: Accepted (owner, 2026-10-22). Extended by 0782 (2026-12-02): `xo test` gives each test process a default budget.
 
 ## Context
 

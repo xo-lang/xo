@@ -209,7 +209,7 @@ fn takes_next_arg(vals: List[Str], flag: Str) -> Bool {
 }
 
 fn value_flags() -> List[Str] {
-  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "std", "wd", "cc", "asm", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
+  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "max-mem", "std", "wd", "cc", "asm", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
 }
 
 /// The boolean flags.
@@ -733,6 +733,12 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
       Ok(d) => d
       Err(_) => usage(os, o.cmd, "invalid value \"${v}\" for flag -${name}: parse error")
     }
+  } else if name == "max-mem" {
+    // task #1188: the XO_MAX_MEM of each test process
+    if !mem_size_ok(v) {
+      usage(os, o.cmd, "invalid value \"${v}\" for flag -max-mem: want a size such as 4G, 512M or 65536, or off")
+    }
+    o.topts.max_mem = v
   } else if name == "record" {
     o.record = v
   } else if name == "trace" {

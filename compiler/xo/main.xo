@@ -391,6 +391,7 @@ fn main(os0: Os) ! {
         replay_output(os, hit.output)
         var hto = o.topts
         hto.target = test_target(o)
+        hto.max_mem = test_max_mem(os, hto)
         // a passed run of this binary, seed and flags replayed (decision 0439)
         let code = run_tests_cached(os, ctx, o.run_key, result_key(os, ctx, o.run_key, hto, o.std_module, abs_path(o.wd, o.std), 0, hit.tests), hit.bin, hit.tests, hto)
         prof_tests(os, o.topts)
@@ -535,6 +536,7 @@ fn main(os0: Os) ! {
     var to = o.topts
     to.profile_dir = o.wd
     to.std = o.std
+    to.max_mem = test_max_mem(os, to)
     to.target = test_target(o)
     // a WASI test module runs one test per process (TestOpts.single)
     to.single = backend == "wasm"

@@ -107,22 +107,22 @@ pub fn write_label(p: Int, n0: Int) {
 /// end of the process (status 70, as heapos.xo oom).
 fn over_budget(total: Int, b: Int) {
   let head = "fatal error: memory budget exceeded: "
-  stdio.err(raw_data(head), head.len(), false)
+  stdio.err_fatal(raw_data(head), head.len())
   write_mb(total)
   let mid = " MB mapped, more than XO_MAX_MEM ("
-  stdio.err(raw_data(mid), mid.len(), false)
+  stdio.err_fatal(raw_data(mid), mid.len())
   write_mb(b)
   // nl stays false: stdio.err with a newline copies the line into a
   // buffer it allocates, and the heap may map for it
   let tail = " MB)\n"
-  stdio.err(raw_data(tail), tail.len(), false)
+  stdio.err_fatal(raw_data(tail), tail.len())
   let buf = label_buf()
   if buf != 0 && rt.mem_load(buf, 0, 1) > 0 {
     let w = "  while: "
-    stdio.err(raw_data(w), w.len(), false)
-    stdio.err(buf + 1, rt.mem_load(buf, 0, 1), false)
+    stdio.err_fatal(raw_data(w), w.len())
+    stdio.err_fatal(buf + 1, rt.mem_load(buf, 0, 1))
     let nl = "\n"
-    stdio.err(raw_data(nl), nl.len(), false)
+    stdio.err_fatal(raw_data(nl), nl.len())
   }
   process.os_exit(70)
 }
@@ -141,7 +141,7 @@ fn write_mb(n: Int) {
   let d = rt.static_word(W_DIGIT)
   while div > 0 {
     rt.mem_store(d, 0, 48 + (v / div) % 10, 1)
-    stdio.err(d, 1, false)
+    stdio.err_fatal(d, 1)
     div = div / 10
   }
 }

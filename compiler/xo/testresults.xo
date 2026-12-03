@@ -49,7 +49,7 @@ fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std:
       k.data(os.fs.read("${dir}/${e.name}").ok() ?? b"")
     }
   }
-  k.str("run=${o.run} seed=${o.seed} explore=${o.explore} cases=${o.cases} timeout=${o.timeout.millis()} v=${o.verbose} json=${o.json} fail_empty=${o.fail_empty}")
+  k.str("run=${o.run} seed=${o.seed} explore=${o.explore} cases=${o.cases} timeout=${o.timeout.millis()} max_mem=${o.max_mem} v=${o.verbose} json=${o.json} fail_empty=${o.fail_empty}")
   k.sum()
 }
 

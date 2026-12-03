@@ -247,6 +247,19 @@ pub fn err(p: Int, n: Int, nl: Bool) {
   unlock(w, m)
 }
 
+/// The n bytes at p on the process's real standard error, without an
+/// allocation: a fatal report (the memory budget's stop, out of memory)
+/// that a test binary, whose Stdio is the test world's (FAKE), would
+/// otherwise keep in its world and lose when the process ends (task #1188).
+pub fn err_fatal(p: Int, n: Int) {
+  let w = rt.static_word(WORDS)
+  if mode(w) & FAKE != 0 {
+    write_all(2, p, n)
+    return
+  }
+  err(p, n, false)
+}
+
 /// s on the process's real standard error even in a test binary, whose
 /// Stdio is the test world's (FAKE): the task tree a SIGQUIT asks for
 /// (dump.xo), which the harness reads from the stream (task #363).
