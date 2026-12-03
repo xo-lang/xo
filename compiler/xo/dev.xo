@@ -67,11 +67,14 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
   var goarch = host_arch()
   var peek = false
   var tmode = false
+  var llvm = false
   for a in args {
     if a == "--peek" {
       peek = true
     } else if a == "--test" {
       tmode = true
+    } else if a == "--llvm" {
+      llvm = true
     } else if a == "--conc=1" {
       conc = true
     } else if a == "--conc=0" {
@@ -81,7 +84,7 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
       goos = t[0]
       goarch = t[1]
     } else {
-      os.stdio.eprintln("usage: xo dev stdcache [--conc=0|1] [--test] [--target=OS/ARCH] [--peek]")
+      os.stdio.eprintln("usage: xo dev stdcache [--conc=0|1] [--test] [--llvm] [--target=OS/ARCH] [--peek]")
       return 2
     }
   }
@@ -92,7 +95,10 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
       os.stdio.eprintln("xo dev stdcache: a background build is running (${bg})")
     }
   }
-  let got = if peek { std_variant_peek(os, ctx, goos, goarch, conc, tmode, true) } else { std_variant(os, ctx, goos, goarch, conc, tmode, true) }
+  // --llvm: the variant's LLVM objects too (decision 0738), as an
+  // XO_SEPCOMP_LLVM=1 build makes them, so a goldens run can build them
+  // before its workers start (task #1207)
+  let got = if llvm { std_variant_llvm(os, ctx, goos, goarch, conc, true) } else if peek { std_variant_peek(os, ctx, goos, goarch, conc, tmode, true) } else { std_variant(os, ctx, goos, goarch, conc, tmode, true) }
   match got {
     Some((store, facts)) => {
       os.stdio.println(store)
@@ -326,7 +332,20 @@ fn build_each_one(os: Os, goos: Str, flags: List[Str], out: Str, dir: Str, pc: M
   o.reuse_parse = true
   let ctx = Ctx{goos: goos, std: o.std, xo: dir_name(o.std.trim_suffix("/")), cache: user_cache_dir(os, goos)}
   let backend = if o.backend.is_empty() { native_backend(o) } else { o.backend }
-  build_native(os, ctx, o, backend).pc
+  // as `xo build` (main.xo): std's variant where it applies (decision
+  // 0388; XO_SEPCOMP_LLVM=1, decision 0738), the full code set after a
+  // near build's facts change, and the whole program for a program that
+  // uses C. build_native alone ignored XO_SEPCOMP_LLVM, so the LLVM
+  // goldens never took it (task #1207)
+  let bos = sepcomp_default(os, ctx, o, backend)
+  var nb = build_native(bos, ctx, o, backend)
+  if nb.near_redo {
+    nb = build_native(with_env(bos, {"XO_SEPCOMP_CODE": ""}), ctx, o, backend)
+  }
+  if nb.whole {
+    nb = build_native(os, ctx, o, backend)
+  }
+  nb.pc
 }
 
 /// dump_asm_fn is `xo dev dump asm --fn=NAME DIR` without --ssa: the

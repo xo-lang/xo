@@ -72,6 +72,12 @@ pub struct Config {
   /// of `xo dev goldens` passed a program the Go tests failed that way
   /// (2026-10-21)
   pub inline_strict: Str = "1"
+  /// The caller's settings of the variables that choose how a program is
+  /// built (BUILD_ENV), NAME=VALUE lines: the builds inherit them, and the
+  /// pass cache's key holds them, so a pass built one way is not reused
+  /// for a run built another (task #1207: an XO_SEPCOMP_LLVM=1 gate
+  /// reported 1,039 passes cached from a whole program run in 0.3 s)
+  pub build_env: Str = ""
   /// The PATH of the build command, "" to keep the harness's.
   pub build_path: Str = ""
 }
@@ -538,6 +544,9 @@ pub fn run_goldens(os: Os, cfg0: Config, dirs: List[Str]) -> List[Outcome] uses 
         todo.push(p)
       }
     }
+    if !todo.is_empty() {
+      prebuild_std_llvm(os, cfg)
+    }
     let queue = Chan[Prog].new(cap: todo.len().max(1))
     for p in todo {
       queue.send(p)
@@ -642,6 +651,21 @@ fn remove_stale_runs(os: Os, out: Str) uses (clock, fs.read, fs.write) {
     if fi.is_dir && fi.name.starts_with("run-") && os.clock.since(fi.modified) > 24h {
       os.fs.remove_all("${out}/${fi.name}").ok()
     }
+  }
+}
+
+/// prebuild_std_llvm builds std's LLVM objects (decision 0738), both
+/// concurrency settings one after the other, before an XO_SEPCOMP_LLVM=1
+/// run's workers start. Left to the first build that needs them, they
+/// were built while every worker compiled with clang: a cold LLVM goldens
+/// run peaked at 22.3 GB on a 24 GB host (task #1205). A failure is left
+/// to the builds, which make the objects or build the whole program.
+fn prebuild_std_llvm(os: Os, cfg: Config) uses (env, proc) {
+  if cfg.backend != "llvm" || (os.env.get("XO_SEPCOMP_LLVM") ?? "") != "1" {
+    return
+  }
+  for conc in ["0", "1"] {
+    with_path(cfg, os.proc.cmd(cfg.xo, ["dev", "stdcache", "--llvm", "--conc=${conc}"]).set_env("XO_STD", cfg.std)).output().ignore_err("the builds make the objects or build the whole program")
   }
 }
 

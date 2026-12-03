@@ -471,6 +471,36 @@ a call in the opt in and inlined in the whole program: the other names
 that differ (cabi.fault_continue, obj_rs_push_byte, the drop helpers)
 cost the same number of calls in both.
 
+## The LLVM goldens with the opt in (2026-12-03, tasks #1205 and #1207)
+
+`xo dev build-each`, which builds the LLVM goldens, called build_native
+without sepcomp_default, so `XO_SEPCOMP_LLVM=1` did nothing there: stage
+2's "the LLVM goldens pass both ways" held for `xo build`, not for the
+golden runner. #1207 routes build-each through sepcomp_default with
+main.xo's fallbacks (the full code set after a near build's facts change;
+the whole program for a program that uses C, or 22 use_c and sqlite
+goldens fail), and a goldens run with the opt in builds std's LLVM
+objects first (`xo dev stdcache --llvm`, both concurrency settings).
+
+Host 2 (18 cpus, 24 GB), 1,039 LLVM goldens at e01dcad3e8, all passing
+in every run (task #1205; notes/xo-lang-2/bottlenecks-2026-12-03.md):
+
+| Run | Wall | Tree peak | clang share of CPU |
+|---|---|---|---|
+| whole program, cold | 1,638 s | 10,539 MB | 86.5% |
+| whole program, warm | 1,701 s | 13,694 MB | 87.0% |
+| opt in, cold | 468 s | 22,284 MB | 55.0% |
+| opt in, warm | 156 s | 6,445 MB | 61.4% |
+
+The opt in's cold peak came from std's LLVM objects built while every
+worker ran clang; the prebuild runs them first. Decision (lead,
+2026-12-03): per push LLVM gates use the opt in; the full tier keeps the
+whole program, what a release builds.
+The gate turns the backend cache off for every step, and std's LLVM
+objects live in it, so the devllvm step turns it on in a new directory
+for its run (gate.sh devllvm_sep_on): the first gate without it built
+every program whole in 2,092 s (gotchas/sepcomp-llvm-needs-backend-cache.md).
+
 ## Consequences
 
 - A warm LLVM build of a program that reaches http or crypto compiles

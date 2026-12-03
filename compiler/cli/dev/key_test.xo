@@ -17,3 +17,17 @@ test "an input the cache key cannot read means no key, never the key of other by
   expect(prog_key(os.fs, "base", Prog{dir: "kp", name: "kp", want: "kp/nosuch.txt", size: 1})) == ""
   expect(prog_key(os.fs, "base", Prog{dir: "gone", name: "gone", want: "kp/want.txt", size: 1})) == ""
 }
+
+test "a pass built with other build settings is not reused (task #1207)" {
+  os.fs.write("xo", b"xo binary")?
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/a.xo", b"x")?
+  let whole = Config{xo: "xo", std: "std", out: "out", backend: "llvm"}
+  expect(base_key(os.fs, whole).is_empty()) == false
+  os.env.set("XO_SEPCOMP_LLVM", "1")
+  os.env.set("XO_BACKEND_CACHE", "on")
+  expect(build_env(os.env)) == "XO_SEPCOMP_LLVM=1\nXO_BACKEND_CACHE=on\n"
+  let sep = Config{xo: "xo", std: "std", out: "out", backend: "llvm", build_env: build_env(os.env)}
+  expect(base_key(os.fs, sep) != base_key(os.fs, whole)) == true
+  expect(base_key(os.fs, sep)) == base_key(os.fs, Config{xo: "xo", std: "std", out: "out", backend: "llvm", build_env: build_env(os.env)})
+}

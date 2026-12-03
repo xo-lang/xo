@@ -46,7 +46,9 @@
 #            unseen); the 8-hourly tier runs it, in 3 shards
 #            (XO_GATE_DEVLLVM_SHARD=K/N, devllvm-shards.txt; a push's
 #            gate with XO_GATE_GOLDEN_TRACE runs the traced programs:
-#            devllvm_select, task #1170)
+#            devllvm_select, task #1170); a push's gate builds with
+#            XO_SEPCOMP_LLVM=1 and the backend cache on in a new
+#            directory (devllvm_sep_on, task #1207)
 #   corpora-all
 #            every testdata corpus of internal/stdtest on the native
 #            backends (TestStdCorpora: arm64 and LLVM, the Go backend's
@@ -811,6 +813,37 @@ golden_trace_select() {
 # every program when the change touches what the llvm step's selection
 # cannot see (llvm_touch_all) or xo dev and its driver. Else every program.
 # scripts/lead/gate_devllvm_select_test.sh holds the cases.
+# devllvm_sep_on DIR: a push's gate (XO_GATE_GOLDEN_TRACE, not a shard or
+# XO_GATE_LLVM=all) builds the LLVM goldens against std's LLVM objects
+# (decision 0738's opt in; lead 2026-12-03, task #1207: on host 2, 468 s
+# cold and 156 s warm against 1,638 s for the whole program); the tier's
+# shards keep the whole program, what a release builds.
+# XO_GATE_DEVLLVM_SEPCOMP=1 or 0 overrides, and a caller's XO_SEPCOMP_LLVM
+# other than 1 keeps the whole program. The objects live in the backend
+# cache, which the gate turns off (XO_BACKEND_CACHE=off made every build
+# whole and the first #1207 gate took 2,092 s), so the step gets the cache
+# on in DIR, new and empty: a cold run. rc 0 when it exported XO_SEPCOMP_LLVM=1,
+# XO_BACKEND_CACHE=on and XO_BACKEND_CACHE_DIR=DIR; devllvm_sep_off puts
+# the three back. scripts/lead/gate_devllvm_select_test.sh holds the cases.
+devllvm_sep_on() {
+  local s=${XO_GATE_DEVLLVM_SEPCOMP:-}
+  if [ -z "$s" ]; then
+    s=0
+    if [ -n "${XO_GATE_GOLDEN_TRACE:-}" ] && [ -z "${XO_GATE_DEVLLVM_SHARD:-}" ] && [ "${XO_GATE_LLVM:-}" != all ]; then s=1; fi
+  fi
+  [ "$s" = 1 ] || return 1
+  case "${XO_SEPCOMP_LLVM:-1}" in 1) ;; *) return 1 ;; esac
+  dsv_sep=${XO_SEPCOMP_LLVM-}; dsv_sep_set=${XO_SEPCOMP_LLVM+1}
+  dsv_bc=${XO_BACKEND_CACHE-}; dsv_bc_set=${XO_BACKEND_CACHE+1}
+  dsv_dir=${XO_BACKEND_CACHE_DIR-}; dsv_dir_set=${XO_BACKEND_CACHE_DIR+1}
+  rm -rf "${1:?}"; mkdir -p "$1" || return 1
+  export XO_SEPCOMP_LLVM=1 XO_BACKEND_CACHE=on XO_BACKEND_CACHE_DIR=$1
+}
+devllvm_sep_off() {
+  if [ -n "$dsv_sep_set" ]; then export XO_SEPCOMP_LLVM=$dsv_sep; else unset XO_SEPCOMP_LLVM; fi
+  if [ -n "$dsv_bc_set" ]; then export XO_BACKEND_CACHE=$dsv_bc; else unset XO_BACKEND_CACHE; fi
+  if [ -n "$dsv_dir_set" ]; then export XO_BACKEND_CACHE_DIR=$dsv_dir; else unset XO_BACKEND_CACHE_DIR; fi
+}
 devllvm_select() {
   local note="$logs/devllvm-select.txt" sf=internal/devgoldens/testdata/devllvm-shards.txt
   local k n pats pat base files tsel tg names
@@ -1717,8 +1750,12 @@ run_step_body() {
       echo "devllvm: skipped: $(cat "$logs/devllvm-select.txt")"
     else
       [ -n "$dsel" ] && dr="$dr/$dsel"
-      echo "devllvm: $(cat "$logs/devllvm-select.txt")"
+      # a push's gate builds against std's LLVM objects (devllvm_sep_on)
+      dsep=""
+      devllvm_sep_on "$gt/devllvm-bc" && dsep=1
+      echo "devllvm: $(cat "$logs/devllvm-select.txt"); XO_SEPCOMP_LLVM=${XO_SEPCOMP_LLVM:-0} XO_BACKEND_CACHE=${XO_BACKEND_CACHE:-}"
       full devllvm ./internal/devgoldens -run "$dr"
+      if [ -n "$dsep" ]; then devllvm_sep_off; rm -rf "${gt:?}/devllvm-bc"; fi
     fi ;;
   corpora-all)
     # every corpus of internal/stdtest on every backend, non -short (under
