@@ -3,7 +3,9 @@
 Status: Accepted (owner, 2026-12-01: "move away from the Proven
 idea and do more of what Go does so we can continually test in public
 GitHub"; confirmed "yes" to this record the same morning). Supersedes
-0760. Amends 0616: its evidence kinds no longer gate anything.
+0760. Amends 0616: its evidence kinds no longer gate anything. Item 3
+superseded by 0783 (owner, 2026-12-02: no per-module std stability
+marks; all of Xo is experimental until 1.0).
 
 ## Context
 
@@ -48,7 +50,8 @@ Measured 2026-12-01 on the Mac (default caches, five std modules),
      for a new concurrency-heavy module, not as a fixed 4 x 30 minutes
      per module.
    A release ships when main is green on every target.
-3. **Std stability is about the API, not evidence**: a module is
+3. (Superseded by 0783, 2026-12-02: no per-module marks.) **Std
+   stability is about the API, not evidence**: a module is
    stable or experimental by its API's maturity, decided per module by
    the owner (a later record says where it is shown).
 4. **Existing evidence stays** under `std/evidence/` as history.

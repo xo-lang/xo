@@ -372,9 +372,9 @@ and runs `gh release create`. The order:
    `-minor=v0.(N-1).0` at a 0.N.0 cut (for 0.56.0: `-minor=v0.55.0`):
    exit 1 lists each std module short of Proven (no code of its own
    changed since its evidence, every used module Proven, and with
-   -minor every evidence commit after that tag); get its evidence, or
-   the owner ships it named as experimental in the release notes. Last
-   verified: 2026-11-23. Then
+   -minor every evidence commit after that tag). No module is named
+   stable or experimental in the release notes (decision 0783: all of
+   Xo is experimental until 1.0). Last verified: 2026-12-02. Then
    in `../xo-publish`, `scripts/release.sh`, then release-verify.sh per
    host. The release host sets
    `XO_CLANG=~/xo-tools/winxc/LLVM-23.1.3-macOS-ARM64/bin/clang` (with
