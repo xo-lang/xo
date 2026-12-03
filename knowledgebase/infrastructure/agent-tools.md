@@ -444,7 +444,7 @@ yourself.
   `CTIER_MOVE_MIN` (30; 0 off) minutes for the Mac's memory (the queue's
   "a memory lease waits for" line) is cancelled and run again on host 2's
   lane pass2 (task #1196, 2026-12-03; `CTIER_MOVE_STEPS`: arm64, cmd,
-  corpora-all, devllvm, not llvm), still taking the whole lane there; a
+  corpora-all, not llvm or devllvm, which run host 2 out of memory), still taking the whole lane there; a
   wait for the lane's slots stays. Each step is its own lease, and the llvm step
   is `CTIER_LLVM_SHARDS` + 1 leases (4: shard 0 runs internal/llvm's
   tests that do not follow the golden selection, shards 1 to 4 a CRC-32
