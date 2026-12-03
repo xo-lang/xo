@@ -440,7 +440,12 @@ yourself.
   fail fast; runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
   `failures.txt` with the bad and the last good commit (the lead names
   the bisect owner), and `touch ~/xo-lead/notes/ctier/stop` ends it
-  after the current run. Each step is its own lease, and the llvm step
+  after the current run. A step on host 4 or 3 whose lease heavyd holds
+  `CTIER_MOVE_MIN` (30; 0 off) minutes for the Mac's memory (the queue's
+  "a memory lease waits for" line) is cancelled and run again on host 2's
+  lane pass2 (task #1196, 2026-12-03; `CTIER_MOVE_STEPS`: arm64, cmd,
+  corpora-all, devllvm, not llvm), still taking the whole lane there; a
+  wait for the lane's slots stays. Each step is its own lease, and the llvm step
   is `CTIER_LLVM_SHARDS` + 1 leases (4: shard 0 runs internal/llvm's
   tests that do not follow the golden selection, shards 1 to 4 a CRC-32
   share of the goldens each; gate.sh `XO_GATE_LLVM_SHARD=K/N` with
