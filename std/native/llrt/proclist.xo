@@ -75,8 +75,9 @@ fn sorted(l: List[Entry]) -> List[Entry] {
 
 /// The numeric names in /proc (getdents64), each a process.
 fn list_linux() -> (List[Entry], Str) {
-  let dirflag = if target.arch == TargetArch.Amd64 { 65536 } else { 16384 }
-  let fd = linux.open("/proc", dirflag | linux.O_CLOEXEC, 0)
+  // O_DIRECTORY by arch: arm64 16384 is O_DIRECT on riscv64, which /proc
+  // refuses with EINVAL (task #1233)
+  let fd = linux.open("/proc", linux.o_directory() | linux.O_CLOEXEC, 0)
   if fd < 0 {
     return ([], "open /proc: errno ${-fd}")
   }

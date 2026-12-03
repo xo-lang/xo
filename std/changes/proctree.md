@@ -1,5 +1,19 @@
 # std/proctree changes
 
+## 2026-12-03: fix: listing processes on linux/riscv64
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1233 (riscv64 golden census), bug #1243
+- Go reference: none (Go's os reads /proc with syscall.O_DIRECTORY from its per-arch zerrors files)
+- Measured: no speed claim
+- Test: the golden `proctree` on linux/riscv64 (qemu rva22u64 on host 4): "open /proc: errno 22" before, its want after
+- Shipped in: not yet released
+
+`Tree.pids`, `list` and `descendants` failed on linux/riscv64 with "open /proc: errno 22": /proc was opened with
+arm64's O_DIRECTORY (16384), which is O_DIRECT in riscv64's generic flags, and /proc refuses O_DIRECT. It now takes
+the target's value (riscv64 shares x86-64's 65536).
+
 ## 2026-12-02: feature: process trees and process listings
 
 - Kind: feature

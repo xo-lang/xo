@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/proctree, linux/riscv64; task #1243): `Tree.pids`, `proctree.list` and `descendants` no longer fail with "open /proc: errno 22": /proc was opened with arm64's O_DIRECTORY, which is O_DIRECT on riscv64.
 - Fix (`xo mod sumdb serve`, task #1242): the `--refresh` loop and `GET /refresh/<path>` add each version a module's `@v/list` names that the log does not hold (up to 16 a module a tick), so its files are filled in the proxy bucket; before, a new tag reached the list with no `.mod` or `.zip`, and a proxy client that resolved `@latest` to it got a 404 until someone looked the version up. `scripts/modservices/check-proxy.sh MODULE...` reports listed versions whose `.mod` is missing.
 - Fix (riscv64 backend, task #1230): a branch whose spilled operand sits more than 2047 bytes into the frame compared the wrong value (the reload's address overwrote the compare's constant in t6), so on linux/riscv64 x509 chain verification never searched the root pool and TLS, websocket and certificate goldens failed; all 57 of #1230's goldens now pass under qemu.
 - Breaking (std/png, std/jpeg, std/image; decision 0775, task #1234): the 0.58 image bridges are removed. Write `image.blank` for `png.image` and `image.Subsample` for `jpeg.Subsample`; drop `image.from_png`, `image.from_jpeg`, `.to_png()` and `.to_jpeg()` (png and jpeg decode to and encode `image.Image`). A use now fails with XO0601 and a note naming what to write.

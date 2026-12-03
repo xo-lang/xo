@@ -738,7 +738,7 @@ pub const LOCK_UN: Int = 8
 const AT_REMOVEDIR: Int = 512
 
 /// O_DIRECTORY, which differs between arm64 and x86_64.
-fn o_directory() -> Int {
+pub fn o_directory() -> Int {
   match target.arch {
     TargetArch.Arm64 => 16384
     // riscv64 takes the generic value, as x86_64 does
