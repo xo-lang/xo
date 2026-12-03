@@ -105,9 +105,13 @@ func xoTestGolden(t *testing.T, dir, be string) runResult {
 	cmd.Stdin = progStdin(dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	timedOut, err := testtmp.RunTimed(cmd)
+	// xo test builds the test binary before running it: the limit is the
+	// program's plus a build allowance, or a cold LLVM build on a loaded
+	// host was stopped at 2 minutes (task #1221)
+	limit := testtmp.BuildRunTimeout()
+	timedOut, err := testtmp.RunTimedFor(cmd, limit)
 	if timedOut {
-		t.Fatalf("%s: xo test still running after %v, stopped; stdout so far:\n%s\nstderr so far:\n%s", filepath.Base(dir), testtmp.ProgTimeout(), stdout.String(), stderr.String())
+		t.Fatalf("%s: xo test (build and run) still running after %v, stopped (XO_TEST_PROG_TIMEOUT plus XO_TEST_BUILD_ALLOWANCE set the limit); stdout so far:\n%s\nstderr so far:\n%s", filepath.Base(dir), limit, stdout.String(), stderr.String())
 	}
 	code := 0
 	var ee *exec.ExitError

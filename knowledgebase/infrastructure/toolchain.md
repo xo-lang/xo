@@ -2282,7 +2282,11 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   with its name and output so far; `XO_TEST_PROG_TIMEOUT` (a Go duration,
   such as 10m) changes the limit. Before it, a hung program held the step
   to the package's -timeout (net_close_flush held tier 48's LLVM step
-  about 40 minutes). Last verified: 2026-11-04.
+  about 40 minutes). TestGoldenXoTest's `xo test` builds its test binary
+  before running it, so it gets testtmp.BuildRunTimeout: the program limit
+  plus a build allowance, 6 minutes by default, set by
+  `XO_TEST_BUILD_ALLOWANCE` (task #1221,
+  gotchas/xo-test-golden-limit-counts-build.md). Last verified: 2026-12-03.
 - **Native goldens build separately compiled** (item C fix (c),
   bench/results/suite-fixed-cost-2026-11-06.md): internal/xotool.Build
   builds std's two variants of decision 0388 (`xo dev stdcache --conc=0`
