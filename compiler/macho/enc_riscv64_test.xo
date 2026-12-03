@@ -526,6 +526,9 @@ const RV64_FORMS: List[(Str, List[Int])] = [
   ("frcsr a0", [0x00302573]),
   ("frrm a0", [0x00202573]),
   ("frflags a0", [0x00102573]),
+  ("fscsr a0", [0x00351073]),
+  ("frcsr t0", [0x003022f3]),
+  ("fscsr t0", [0x00329073]),
   ("fadd.s fa0, fa1, fa2", [0x00c5f553]),
   ("fadd.s fs11, ft0, f5, rtz", [0x00501dd3]),
   ("fsub.s fa0, fa1, fa2", [0x08c5f553]),
@@ -598,8 +601,6 @@ const RV64_FORMS: List[(Str, List[Int])] = [
   ("fmv.d.x fa0, a1", [0xf2058553]),
   ("fmv.x.w a0, fa1", [0xe0058553]),
   ("fmv.w.x fa0, a1", [0xf0058553]),
-  ("frcsr t0", [0x003022f3]),
-  ("fscsr t0", [0x00329073]),
 ]
 
 /// The words of form f, a numeric branch or jump target resolved as

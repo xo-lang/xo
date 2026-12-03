@@ -77,7 +77,7 @@ def forms():
                 out.append(f"{a}.{w}{o} a0, a2, (a1)")
     for c in ["csrrw a0, fcsr, a1", "csrrs a0, fflags, zero", "csrrc a0, frm, a1", "csrrwi a0, fcsr, 1",
               "csrrsi a0, fflags, 31", "csrrci a0, frm, 2", "rdtime a0", "rdcycle a0", "rdinstret a0",
-              "frcsr a0", "frrm a0", "frflags a0"]:
+              "frcsr a0", "frrm a0", "frflags a0", "fscsr a0", "frcsr t0", "fscsr t0"]:
         out.append(c)
     for p in ["s", "d"]:
         for m in ["fadd", "fsub", "fmul", "fdiv"]:

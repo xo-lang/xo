@@ -546,7 +546,7 @@ fn freebsd_brand(b: Bytes) -> Bytes {
 /// of the object.
 fn tz_object(os: Os, dir: Str, sel: tzsel.TZSel, goos: Str, goarch: Str) -> Str ! FsErr {
   if elf_os(goos) {
-    return tz_object_elf(os, dir, sel, goarch == "amd64")
+    return tz_object_elf(os, dir, sel, goarch)
   }
   if goos == "windows" {
     return tz_object_coff(os, dir, sel, goarch == "arm64")
@@ -603,7 +603,9 @@ fn tz_object(os: Os, dir: Str, sel: tzsel.TZSel, goos: Str, goarch: Str) -> Str 
 /// tz_object's ELF assembly: the same symbols without the underscore,
 /// `.L` labels, the names in .rodata and the table of pointers in
 /// .data.rel.ro.
-fn tz_object_elf(os: Os, dir: Str, sel: tzsel.TZSel, amd64: Bool) -> Str ! FsErr {
+fn tz_object_elf(os: Os, dir: Str, sel: tzsel.TZSel, goarch: Str) -> Str ! FsErr {
+  let amd64 = goarch == "amd64"
+  let rv = goarch == "riscv64"
   var b = BytesBuilder.new()
   b.write_str("// The zone data of the program (decisions 0094, 0157, 0182).\n")
   b.write_str("\t.section .rodata\n\t.globl xo_tz_mode\n\t.p2align 3\nxo_tz_mode:\n\t.quad ${sel.mode}\n")
@@ -638,11 +640,14 @@ fn tz_object_elf(os: Os, dir: Str, sel: tzsel.TZSel, amd64: Bool) -> Str ! FsErr
   b.write_str("\t.p2align 3\n.Lxo_tzt:\n\t.quad ${sel.mode}\n\t.quad xo_tz_zip\n\t.quad ${zip.len()}\n\t.quad xo_tz_blobs\n")
   if amd64 {
     b.write_str("\t.text\n\t.globl xo_tz_table\n\t.p2align 4\nxo_tz_table:\n\tleaq .Lxo_tzt(%rip), %rax\n\tretq\n")
+  } else if rv {
+    // the native riscv64 backend (decision 0645, task #1175)
+    b.write_str("\t.text\n\t.globl xo_tz_table\n\t.p2align 2\nxo_tz_table:\n.Lxo_tzpc:\n\tauipc a0, %pcrel_hi(.Lxo_tzt)\n\taddi a0, a0, %pcrel_lo(.Lxo_tzpc)\n\tret\n")
   } else {
     b.write_str("\t.text\n\t.globl xo_tz_table\n\t.p2align 2\nxo_tz_table:\n\tadrp x0, .Lxo_tzt\n\tadd x0, x0, :lo12:.Lxo_tzt\n\tret\n")
   }
   let src = b.freeze()
-  let obj = match if amd64 { macho.assemble_elf_amd64(src) } else { macho.assemble_elf(src) } {
+  let obj = match if amd64 { macho.assemble_elf_amd64(src) } else if rv { macho.assemble_elf_rv64(src) } else { macho.assemble_elf(src) } {
     Ok(o) => o
     Err(e) => fault("the zone data does not assemble: ${e}")
   }

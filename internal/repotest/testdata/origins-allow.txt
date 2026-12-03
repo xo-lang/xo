@@ -56,6 +56,12 @@ compiler/macho/elflink.xo	/// later (gotchas/glibc-nonshared-stat.md). None for 
 compiler/macho/elflink.xo	/// The symbol versions of glibc.xo: name to (library, version).
 compiler/macho/elflink.xo	// dlsym and dladdr (ThreadSanitizer's runtime): libdl.so.2 on glibc
 compiler/macho/elflink.xo	// riscv64's glibc starts at 2.27, with no __xstat compatibility
+compiler/xo/main.xo	// bindings' C beside it, linked dynamically against glibc (decision
+compiler/xo/main.xo	/// static: no C library (decision 0243's mode); else glibc, dynamically.
+compiler/xo/main.xo	// with glibc
+compiler/xo/main.xo	/// glibc's own libraries, which Xo's ELF linker links a riscv64 program
+compiler/xo/main.xo	/// riscv64 against the glibc sysroot XO_LINUXSYSROOT names, with no
+compiler/xo/main.xo	/// objects as they are. A binding linking a library other than glibc's
 compiler/macho/elflink_riscv64.xo	// relocations, the PLT stubs, glibc's start code and symbol versions. The
 compiler/macho/elflink_riscv64.xo	/// glibc's crt1 for riscv64 (sysdeps/riscv/start.S): a0 the loader's
 compiler/macho/elflink_riscv64.xo	/// glibc's symbol versions on riscv64: the port starts at 2.27, so every

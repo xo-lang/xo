@@ -33,6 +33,34 @@ fn rv_mem_at(op: Str, r: Str, l: MLoc) -> Str {
   "\tli t6, ${l.off}\n\tadd t6, ${base}, t6\n\t${op} ${r}, 0(t6)\n"
 }
 
+/// A template's text with the $OUT slot's offset written in: an access
+/// `OP R, $OUT(BASE)` past 12 bits (a frame over 2 KiB) takes its address
+/// in t5, as rv_mem's other wide offsets do (task #1175: `ld a2,
+/// 2048(sp)` stopped the assembler in 141 goldens).
+fn rv_out_slot(text: Str, off: Int) -> Str {
+  if rv_imm12(off) || !text.contains("$OUT(") {
+    return text.replace("$OUT", "${off}")
+  }
+  var out: List[Str] = []
+  for ln in text.split("\n") {
+    let i = ln.find("$OUT(") ?? -1
+    if i < 0 {
+      out.push(ln.replace("$OUT", "${off}"))
+      continue
+    }
+    let j = ln[i..ln.len()].find(")") ?? -1
+    if j < 0 {
+      out.push(ln.replace("$OUT", "${off}"))
+      continue
+    }
+    let base = ln[i + 5..i + j]
+    out.push("li t5, ${off}")
+    out.push("add t5, ${base}, t5")
+    out.push("${ln[0..i]}0(t5)${ln[i + j + 1..ln.len()]}")
+  }
+  out.join("\n")
+}
+
 /// d = sp + off (or base + off), through t6 past 12 bits.
 fn rv_add_off(d: Str, base: Str, off: Int) -> Str {
   if rv_imm12(off) {
@@ -340,7 +368,7 @@ fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
       stores.push(rv_mem_at(if g.fp[d] { "fsd" } else { "sd" }, rv_reg(r), l))
     }
   }
-  let text = rv_subst(inst.text.replace("$OUT", "${g.fr.out_off}"), uregs, dregs)
+  let text = rv_subst(rv_out_slot(inst.text, g.fr.out_off), uregs, dregs)
   if inst.has(IF_HAS_FAULT) {
     // the branch to the fault stub: its label, and the stub (the fault
     // call's arguments moved, the call, which does not return)

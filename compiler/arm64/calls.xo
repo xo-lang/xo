@@ -4068,7 +4068,9 @@ const ADC_CHAIN_PAIRS = 8
 /// carry in that is not the constant 0), the rest adcs, and one cset
 /// reads the last carry. Whether it emitted a chain of two or more pairs.
 fn (var g: G) adc_chain(v: Int) -> Bool {
-  if g.cur_sb < 0 {
+  // riscv64 has no carry flag to pass from one instruction to the next:
+  // each pair is its own template (rv_carry_tpl), task #1175
+  if g.cur_sb < 0 || g.rv {
     return false
   }
   let ins = g.f.blocks[g.cur_sb].instrs

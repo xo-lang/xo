@@ -1711,7 +1711,31 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     if march == "riscv64" {
       // decision 0645 stage 2: the code so far, and what it does not
       // translate yet; assembling and linking come next
-      riscv64_report(os, o, p)
+      var extra: List[macho.LinkInput] = []
+      if uses_time && p.skipped.is_empty() && p.err.is_empty() {
+        // the zone data std/time reads (xo_tz_table), as the arm64 link
+        // gives it (task #1175)
+        let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
+        if !sel.err.is_empty() {
+          fail(os, sel.err)
+        }
+        let zp = match tz_object(os, dir, sel, tgoos, tgoarch) {
+          Ok(zp) => zp
+          Err(e) => fail(os, "${e}")
+        }
+        match os.fs.read(zp) {
+          Ok(d) => extra.push(macho.LinkInput{path: "xo_tzdata.o", data: d})
+          Err(e) => fail(os, "${zp}: ${e}")
+        }
+      }
+      // a program with `use c` is in libc mode (nolibc is false): the
+      // bindings' C beside it, linked dynamically against glibc (decision
+      // 0645 plan item 4, task #1175)
+      let dynamic = !nolibc(os, o, c, tgoos)
+      if dynamic && p.skipped.is_empty() && p.err.is_empty() {
+        extra = extra + rv_c_objects(os, o, c, dir, host, rvlevel)
+      }
+      riscv64_report(os, o, p, extra, !dynamic)
     }
     t = after_emit(os, o, phases, t, fdir, fpk, fc, p, dump_want, dump_near)
     // the functions nothing reaches emptied (arm64 hollow.xo): Mach-O
@@ -4692,7 +4716,9 @@ fn embed_build_outputs(os: Os, o: Opts, want: List[check.EmbedBuild]) -> (Map[St
 /// riscv64's progress (decision 0645 stage 2): writes the generated
 /// assembly to --asm=PATH when given, prints the first failure and the
 /// untranslated templates by kind with counts, and stops the build.
-fn riscv64_report(os: Os, o: Opts, p: arm64.Program) {
+/// extra: objects linked with the program (the zone data, `use c`'s).
+/// static: no C library (decision 0243's mode); else glibc, dynamically.
+fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput], static: Bool) {
   if !o.asm_path.is_empty() {
     match os.fs.write(o.asm_path, p.text().bytes()) {
       Ok(_) => {}
@@ -4738,13 +4764,14 @@ fn riscv64_report(os: Os, o: Opts, p: arm64.Program) {
     os.stdio.eprintln("xo: riscv64: the first failure: ${p.err}")
   } else if p.skipped.is_empty() {
     // every template translated: the text through the riscv64 assembler,
-    // then elflink, static with no C library (decision 0243's mode)
+    // then elflink, static with no C library (decision 0243's mode) or
+    // with glibc
     let obj = match macho.assemble_elf_rv64(arm64.rv_expand(p.text()).bytes()) {
       Ok(x) => x
       Err(e) => fail(os, "riscv64: the assembler: ${e}")
     }
     os.stdio.eprintln("xo: riscv64: assembled: ${obj.len()} bytes of object")
-    let exe = match macho.link_elf([macho.LinkInput{path: "prog-riscv64.o", data: obj}], macho.ElfLinkOpts{static: true}) {
+    let exe = match macho.link_elf([macho.LinkInput{path: "prog-riscv64.o", data: obj}] + extra, macho.ElfLinkOpts{static: static}) {
       Ok(x) => x
       Err(e) => fail(os, "riscv64: the link: ${e}")
     }
@@ -4755,8 +4782,56 @@ fn riscv64_report(os: Os, o: Opts, p: arm64.Program) {
     if !werr.is_empty() {
       fail(os, "riscv64: ${werr}")
     }
-    os.stdio.eprintln("xo: riscv64: linked ${o.out} (${exe.len()} bytes, static; decision 0645 stage 2)")
+    let mode = if static { "static" } else { "glibc" }
+    os.stdio.eprintln("xo: riscv64: linked ${o.out} (${exe.len()} bytes, ${mode}; decision 0645 stage 2)")
     os.proc.exit(0)
   }
   fail(os, "riscv64: code generation only so far; assembling and linking are decision 0645 stage 2's next steps")
+}
+
+/// glibc's own libraries, which Xo's ELF linker links a riscv64 program
+/// against by its symbol table (elflink glibc_versions_rv64): a `use c`
+/// binding's -l flag for one of them needs no library file.
+const RV_GLIBC_LIBS = ["-lc", "-lm", "-lpthread", "-ldl", "-lrt"]
+
+/// The objects of a riscv64 program's `use c` bindings (task #1175,
+/// decision 0645 plan item 4): each binding's C compiled by clang for
+/// riscv64 against the glibc sysroot XO_LINUXSYSROOT names, with no
+/// linker relaxation (Xo's ELF linker relaxes nothing), its prebuilt
+/// objects as they are. A binding linking a library other than glibc's
+/// is refused: the linker reads no shared library file.
+fn rv_c_objects(os: Os, o: Opts, c: check.Checker, dir: Str, host: Str, rvlevel: Str) -> List[macho.LinkInput] {
+  let ci = c_inputs(os, c, dir, o.std, "linux", "riscv64")
+  if !ci.err.is_empty() {
+    fail(os, ci.err)
+  }
+  for f in ci.flags {
+    if !RV_GLIBC_LIBS.contains(f) {
+      fail(os, "riscv64: a `use c` binding links ${f}, and the riscv64 backend links only glibc's own libraries (decision 0645): build it with --backend=llvm")
+    }
+  }
+  var srcs = ci.srcs
+  if srcs.any(fn(f) { f.ends_with(".c") }) {
+    let sysroot = os.env.get("XO_LINUXSYSROOT") ?? ""
+    if sysroot.is_empty() {
+      fail(os, "riscv64: `use c` compiles its C with clang against a riscv64 glibc sysroot: set XO_LINUXSYSROOT (toolchain.md \"riscv64\")")
+    }
+    let clang = os.env.get("XO_CLANG") ?? "clang"
+    // the compile's flags: the LLVM cross build's, but the linker's
+    let cf = llvm_cross_flags(host, "riscv64-linux-gnu", sysroot, rvlevel).filter(fn(f) { !f.starts_with("-fuse-ld=") }) + ["-mno-relax", "-fno-pic"]
+    let (objs, cerr) = c_objects(os, clang, cf, srcs, dir, trimpath_eff(o))
+    if !cerr.is_empty() {
+      os.stdio.eprint(cerr)
+      fail(os, "${clang} failed (riscv64 `use c` compiles with clang: set XO_CLANG)")
+    }
+    srcs = objs
+  }
+  var ins: List[macho.LinkInput] = []
+  for s in srcs {
+    match os.fs.read(s) {
+      Ok(d) => ins.push(macho.LinkInput{path: s, data: d})
+      Err(e) => fail(os, "${s}: ${e}")
+    }
+  }
+  ins
 }

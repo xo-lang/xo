@@ -283,6 +283,64 @@ test "a static riscv64 link takes a weak undefined symbol's address as 0" {
   expect(entry + hs * 4096 + lo) == 0
 }
 
+// the zone data object compiler/xo/ld.xo's tz_object_elf writes for the
+// native riscv64 backend (task #1175): a `//` comment, .rodata, the
+// .data.rel.ro table of absolute addresses, and xo_tz_table's pc
+// relative address of it
+const RV_TZ_OBJ = r#"// The zone data of the program (decisions 0094, 0157, 0182).
+	.section .rodata
+	.globl xo_tz_mode
+	.p2align 3
+xo_tz_mode:
+	.quad 0
+	.globl xo_tz_zip
+xo_tz_zip:
+	.byte 0
+	.section .data.rel.ro,"aw",@progbits
+	.globl xo_tz_blobs
+	.p2align 3
+xo_tz_blobs:
+	.quad 0
+	.p2align 3
+.Lxo_tzt:
+	.quad 0
+	.quad xo_tz_zip
+	.quad 0
+	.quad xo_tz_blobs
+	.text
+	.globl xo_tz_table
+	.p2align 2
+xo_tz_table:
+.Lxo_tzpc:
+	auipc a0, %pcrel_hi(.Lxo_tzt)
+	addi a0, a0, %pcrel_lo(.Lxo_tzpc)
+	ret
+"#
+
+const RV_TZ_MAIN = r#"	.text
+	.globl	_start
+	.p2align	2
+_start:
+	call	xo_tz_table
+	li	a7, 93
+	ecall
+"#
+
+test "riscv64 links the zone data object with a program that calls xo_tz_table" {
+  let tz = match assemble_elf_rv64(RV_TZ_OBJ.bytes()) {
+    Ok(x) => x
+    Err(e) => fault("assemble the zone data: ${e}")
+  }
+  let main = match assemble_elf_rv64(RV_TZ_MAIN.bytes()) {
+    Ok(x) => x
+    Err(e) => fault("assemble: ${e}")
+  }
+  match link_elf([LinkInput{path: "main.o", data: main}, LinkInput{path: "tz.o", data: tz}], ElfLinkOpts{static: true}) {
+    Ok(exe) => expect(Int(exe[18]) + Int(exe[19]) * 256) == 243
+    Err(e) => fault("link: ${e}")
+  }
+}
+
 // XO_RV_OUT=DIR xo test --real --run=riscv64: the two programs as files,
 // for qemu-riscv64 on the linux host
 test "riscv64 programs written for qemu" uses fs.write, env {

@@ -49,21 +49,23 @@ fn rv_mark_text(obj: Str, done: Str) -> Str {
 
 /// A frame of size bytes (a multiple of 16) with ra and s0 at its top,
 /// s0 its base (the caller's sp), and s1 saved below them when keep.
+/// A frame past 2 KiB (a value of over 250 leaf words, task #1175) moves
+/// sp and saves through t2.
 fn rv_helper_frame(size: Int, keep: Bool) -> Str {
-  var s = "\taddi sp, sp, -${size}\n\tsd ra, ${size - 8}(sp)\n\tsd s0, ${size - 16}(sp)\n"
+  var s = rv_sp_add(-size) + rv_ld_at("sd", "ra", "sp", size - 8) + rv_ld_at("sd", "s0", "sp", size - 16)
   if keep {
-    s = s + "\tsd s1, ${size - 24}(sp)\n"
+    s = s + rv_ld_at("sd", "s1", "sp", size - 24)
   }
-  s + "\taddi s0, sp, ${size}\n"
+  s + rv_addr_at("s0", "sp", size)
 }
 
 /// rv_helper_frame undone, and the return.
 fn rv_helper_unframe(size: Int, keep: Bool) -> Str {
   var s = ""
   if keep {
-    s = "\tld s1, ${size - 24}(sp)\n"
+    s = rv_ld_at("ld", "s1", "sp", size - 24)
   }
-  s + "\tld ra, ${size - 8}(sp)\n\tld s0, ${size - 16}(sp)\n\taddi sp, sp, ${size}\n\tret\n"
+  s + rv_ld_at("ld", "ra", "sp", size - 8) + rv_ld_at("ld", "s0", "sp", size - 16) + rv_sp_add(size) + "\tret\n"
 }
 
 /// The body of rc_helper's kind helper of t on riscv64.
@@ -163,10 +165,10 @@ fn (var g: G) rv_agg_rc(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int) 
   b.push(rv_helper_frame(frame, false))
   for k in 0..n {
     if k < RV_HELPER_ARGS {
-      b.push("\tsd ${rv_arg(k)}, ${base + 8 * k}(sp)\n")
+      b.push(rv_ld_at("sd", rv_arg(k), "sp", base + 8 * k))
     } else {
       // the caller's stack words, from its sp (s0)
-      b.push("\tld t0, ${8 * (k - RV_HELPER_ARGS)}(s0)\n\tsd t0, ${base + 8 * k}(sp)\n")
+      b.push(rv_ld_at("ld", "t0", "s0", 8 * (k - RV_HELPER_ARGS)) + rv_ld_at("sd", "t0", "sp", base + 8 * k))
     }
   }
   let done = g.local("xo_${g.ns}${kind}${id}_done")
@@ -181,7 +183,7 @@ fn (var g: G) rv_agg_rc(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int) 
         continue
       }
       let next = g.local("xo_${g.ns}${kind}${id}_v${vi}")
-      b.push("\tld t0, ${base}(sp)\n\tli t1, ${vi}\n\tbne t0, t1, ${next}\n")
+      b.push(rv_ld_at("ld", "t0", "sp", base) + "\tli t1, ${vi}\n\tbne t0, t1, ${next}\n")
       for (li, l) in ls.indexed() {
         g.rv_leaf_call(b, kind, l, "sp", base, "${sym}_v${vi}l${li}")
       }
@@ -200,14 +202,14 @@ fn (var g: G) rv_agg_rc(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int) 
 fn (var g: G) rv_leaf_call(var b: List[Str], kind: Str, l: Leaf, reg: Str, base: Int, lbl: Str) {
   let lk = g.kind(l.t)
   if kind == "dup" && (lk is ssa.Kind.Str | ssa.Kind.List | ssa.Kind.Box | ssa.Kind.Handle) {
-    b.push("\tld t3, ${base + 8 * l.off}(${reg})\n")
+    b.push(rv_ld_at("ld", "t3", reg, base + 8 * l.off))
     b.push(rv_inc_text("t3", lbl, false))
     return
   }
   if kind == "share" {
     // out of line (helpers of the leaf types)
   } else if lk == ssa.Kind.Func {
-    b.push("\tld a0, ${base + 8 * (l.off + 1)}(${reg})\n\tbeqz a0, ${lbl}_done\n")
+    b.push(rv_ld_at("ld", "a0", reg, base + 8 * (l.off + 1)) + "\tbeqz a0, ${lbl}_done\n")
     if kind == "dup" {
       b.push(rv_inc_text("a0", lbl, false))
       b.push("${lbl}_done:\n")
@@ -217,7 +219,7 @@ fn (var g: G) rv_leaf_call(var b: List[Str], kind: Str, l: Leaf, reg: Str, base:
     b.push("${lbl}_free:\n\tld a1, 8(a0)\n\tcall ${g.sym("xo_x_obj_rc_defer_n")}\n${lbl}_done:\n")
     return
   } else if lk == ssa.Kind.Box {
-    b.push("\tld a0, ${base + 8 * l.off}(${reg})\n")
+    b.push(rv_ld_at("ld", "a0", reg, base + 8 * l.off))
     b.push(rv_dec_text("a0", lbl, "${lbl}_free", "${lbl}_done"))
     b.push("${lbl}_free:\n\tlla a1, ${g.box_drop(l.t)}\n")
     b.push("\tcall ${g.sym("xo_x_obj_rc_defer_n")}\n${lbl}_done:\n")
@@ -230,12 +232,13 @@ fn (var g: G) rv_leaf_call(var b: List[Str], kind: Str, l: Leaf, reg: Str, base:
 /// past the eighth at 8k from sp (load_call).
 fn rv_load_call(var b: List[Str], sym: Str, base: Str, off: Int, n: Int) {
   for k in RV_HELPER_ARGS..imax(n, RV_HELPER_ARGS) {
-    b.push("\tld t0, ${off + 8 * k}(${base})\n\tsd t0, ${8 * (k - RV_HELPER_ARGS)}(sp)\n")
+    // offsets past imm12 through t2 (a value of over 250 words)
+    b.push(rv_ld_at("ld", "t0", base, off + 8 * k) + rv_ld_at("sd", "t0", "sp", 8 * (k - RV_HELPER_ARGS)))
   }
   // a0 last: it may be the base
   var k = imin(n, RV_HELPER_ARGS) - 1
   while k >= 0 {
-    b.push("\tld ${rv_arg(k)}, ${off + 8 * k}(${base})\n")
+    b.push(rv_ld_at("ld", rv_arg(k), base, off + 8 * k))
     k -= 1
   }
   b.push("\tcall ${sym}\n")
@@ -323,7 +326,7 @@ fn (var g: G) rv_leaves_and_then(var b: List[Str], kind: Str, ls: List[Leaf], hd
     let h = g.rc_helper(kind, l.t)
     rv_load_call(b, h, "s1", hdr + 8 * l.off, g.leaf_words(l.t))
   }
-  b.push("\tmv a0, s1\n\tld s1, ${size - 24}(sp)\n\tld ra, ${size - 8}(sp)\n\tld s0, ${size - 16}(sp)\n\taddi sp, sp, ${size}\n${tail}")
+  b.push("\tmv a0, s1\n" + rv_ld_at("ld", "s1", "sp", size - 24) + rv_ld_at("ld", "ra", "sp", size - 8) + rv_ld_at("ld", "s0", "sp", size - 16) + rv_sp_add(size) + tail)
 }
 
 /// The equality helper body (eq_helper) of t on riscv64: the two values'
@@ -340,7 +343,12 @@ fn (var g: G) rv_eq_body(var b: List[Str], sym: Str, t: Int, yes: Str, no: Str, 
   }
   // ra, s0, s1 to s5 above the values
   let size = vals + 64
-  b.push("\taddi sp, sp, -${size}\n\tsd ra, ${size - 8}(sp)\n\tsd s0, ${size - 16}(sp)\n\tsd s1, ${size - 24}(sp)\n\tsd s2, ${size - 32}(sp)\n\tsd s3, ${size - 40}(sp)\n\tsd s4, ${size - 48}(sp)\n\tsd s5, ${size - 56}(sp)\n\taddi s0, sp, ${size}\n")
+  // a frame past 2 KiB (a struct of over 120 words) through t2 (task #1175)
+  b.push(rv_sp_add(-size))
+  for (k, r) in ["ra", "s0", "s1", "s2", "s3", "s4", "s5"].indexed() {
+    b.push(rv_ld_at("sd", r, "sp", size - 8 - 8 * k))
+  }
+  b.push(rv_addr_at("s0", "sp", size))
   match k {
     Box => {
       let et = g.m.types[t].elems[0]
@@ -378,18 +386,21 @@ fn (var g: G) rv_eq_body(var b: List[Str], sym: Str, t: Int, yes: Str, no: Str, 
     Struct | Tuple | Enum => {
       for w in 0..2 * n {
         if w < RV_HELPER_ARGS {
-          b.push("\tsd ${rv_arg(w)}, ${8 * w}(sp)\n")
+          b.push(rv_ld_at("sd", rv_arg(w), "sp", 8 * w))
         } else {
-          b.push("\tld t0, ${8 * (w - RV_HELPER_ARGS)}(s0)\n\tsd t0, ${8 * w}(sp)\n")
+          b.push(rv_ld_at("ld", "t0", "s0", 8 * (w - RV_HELPER_ARGS)) + rv_ld_at("sd", "t0", "sp", 8 * w))
         }
       }
-      b.push("\tmv s1, sp\n\taddi s2, sp, ${8 * n}\n")
+      b.push("\tmv s1, sp\n" + rv_addr_at("s2", "sp", 8 * n))
       g.rv_eq_at(b, t, "s1", "s2", 0, no, false)
     }
     _ => g.fail("equality of `${g.tname(t)}`")
   }
   b.push("${yes}:\n\tli a0, 1\n\tj ${done}\n${no}:\n\tli a0, 0\n${done}:\n")
-  b.push("\tld s5, ${size - 56}(sp)\n\tld s4, ${size - 48}(sp)\n\tld s3, ${size - 40}(sp)\n\tld s2, ${size - 32}(sp)\n\tld s1, ${size - 24}(sp)\n\tld s0, ${size - 16}(sp)\n\tld ra, ${size - 8}(sp)\n\taddi sp, sp, ${size}\n\tret\n\n")
+  for (k, r) in ["s5", "s4", "s3", "s2", "s1", "s0", "ra"].indexed() {
+    b.push(rv_ld_at("ld", r, "sp", size - 56 + 8 * k))
+  }
+  b.push(rv_sp_add(size) + "\tret\n\n")
 }
 
 /// Loads the word at off from r into t, through t2 when off is past
@@ -399,6 +410,14 @@ fn rv_ld_at(op: Str, t: Str, r: Str, off: Int) -> Str {
     return "\t${op} ${t}, ${off}(${r})\n"
   }
   "\tli t2, ${off}\n\tadd t2, ${r}, t2\n\t${op} ${t}, 0(t2)\n"
+}
+
+/// sp moved by n bytes, through t2 when n is past imm12.
+fn rv_sp_add(n: Int) -> Str {
+  if rv_imm12(n) {
+    return "\taddi sp, sp, ${n}\n"
+  }
+  "\tli t2, ${n}\n\tadd sp, sp, t2\n"
 }
 
 /// The address off from r in register d.

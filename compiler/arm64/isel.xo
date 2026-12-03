@@ -29,7 +29,8 @@ fn (var g: G) function(fi: Int) {
   g.dbound_vals = {}
   // decision 0758 stage 3: vector loops in front of planned loops
   // (vecloop.xo), on the SSA before it is read
-  if pass_on(g.m, "vec_loops") {
+  // (not on riscv64: no vector registers in its native backend, #1175)
+  if pass_on(g.m, "vec_loops") && !g.rv {
     var vf = g.bodies.get(fi) ?? g.m.funcs[fi]
     if vec_loops(vf, g.m.types, g.x86) {
       g.bodies[fi] = vf
@@ -2416,6 +2417,11 @@ fn (g: G) dom_decided(b: Int, c: Int, idom: List[Int]) -> Bool? {
 /// other way (`< 0`, `!=`) hold when it overflows.
 fn (var g: G) overflow_test(c: Int) -> (Str, Int, Int, Bool) {
   let none = ("", -1, -1, false)
+  if g.rv {
+    // riscv64 has no overflow flag: the xors' sign test is the one
+    // rv_branch and rv_tpl translate (decision 0645)
+    return none
+  }
   let o = g.op(c)
   if g.f.values[c].args.len() != 2 {
     return none

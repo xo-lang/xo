@@ -167,7 +167,9 @@ fn (g: G) slp_succs(b: Int) -> List[Int] {
 /// function, its chains' decisions go beside its IR dump (xo-ir-slp-NAME
 /// .txt: each chain's packs, and per group made, or why not).
 fn (var g: G) slp_f64() {
-  if g.x86 {
+  // x86 and riscv64 (no vector registers in the native riscv64 backend,
+  // task #1175) keep scalar code
+  if g.x86 || g.rv {
     return
   }
   // a pack starts from two Float loads of one chain: with fewer in the
@@ -894,7 +896,7 @@ fn (g: G) slp_ord(at: List[SPos], u: SPos) -> Int {
 /// no callee saved register) or without one preheader ending in a jump,
 /// or whose exits are entered from outside it.
 fn (var g: G) slp_carry() {
-  if g.x86 {
+  if g.x86 || g.rv {
     return
   }
   var tr: List[Str] = []

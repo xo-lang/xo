@@ -141,6 +141,9 @@ pub fn rv_tpl(text: Str, fpk: List[Str] = []) -> RT {
       }
     }
   }
+  if let Some(r) = rv_carry_tpl(lines) {
+    return r
+  }
   var k = 0
   while k < lines.len() {
     var l = lines[k].trim()
@@ -151,6 +154,11 @@ pub fn rv_tpl(text: Str, fpk: List[Str] = []) -> RT {
     if l.starts_with(RV_RAW) {
       // the generator's own RV64 line (atomic_inc): kept as written
       x.lines.push(l[RV_RAW.len()..l.len()])
+      continue
+    }
+    if rv_num_label(l) {
+      // a numeric local label (`1:`), a cbz's target in the template
+      x.lines.push(l)
       continue
     }
     let sp = l.find(" ") ?? -1
@@ -169,6 +177,77 @@ pub fn rv_tpl(text: Str, fpk: List[Str] = []) -> RT {
   x
 }
 
+/// Whether l is a numeric local label's definition (`1:`).
+fn rv_num_label(l: Str) -> Bool {
+  if l.len() < 2 || !l.ends_with(":") {
+    return false
+  }
+  for c in l[0..l.len() - 1].bytes() {
+    if c < '0' || c > '9' {
+      return false
+    }
+  }
+  true
+}
+
+/// The carry chains of a wide add or subtract: `cmp c, #1` puts c != 0
+/// in the carry, which adc, adcs, sbc or sbcs reads, and a `cset d1, cs`
+/// after adcs reads the carry out. None for any other text.
+fn rv_carry_tpl(lines: List[Str]) -> RT? {
+  if lines.len() < 2 || lines.len() > 3 || !lines[0].starts_with("cmp ") {
+    return None
+  }
+  let o1 = a64_ops(lines[0][4..lines[0].len()])
+  // `cmp xzr, xzr` sets the carry: a constant carry in of 1
+  let set = o1.len() == 2 && o1[0] == "xzr" && o1[1] == "xzr"
+  if !set && (o1.len() != 2 || o1[1] != "#1" || is_w(o1[0])) {
+    return None
+  }
+  let l2 = lines[1].trim()
+  let sp = l2.find(" ") ?? -1
+  if sp < 0 {
+    return None
+  }
+  let m = l2[0..sp]
+  let o2 = a64_ops(l2[sp + 1..l2.len()])
+  if !(m is "adc" | "adcs" | "sbc" | "sbcs") || o2.len() != 3 || is_w(o2[0]) {
+    return None
+  }
+  let c = if set { "zero" } else { rvop(o1[0]) }
+  let d = rvop(o2[0])
+  let a = rvop(o2[1])
+  let b = rvop(o2[2])
+  if c.is_empty() || d.is_empty() || a.is_empty() || b.is_empty() {
+    return None
+  }
+  var x = RT{}
+  if lines.len() == 2 {
+    // the carry in: c != 0 for an add, the borrow c == 0 for a subtract
+    if m.starts_with("adc") {
+      x.lines = [if set { "li ${RV_T6}, 1" } else { "snez ${RV_T6}, ${c}" }, "add ${RV_T5}, ${a}, ${b}", "add ${d}, ${RV_T5}, ${RV_T6}"]
+    } else {
+      x.lines = [if set { "li ${RV_T6}, 0" } else { "seqz ${RV_T6}, ${c}" }, "sub ${RV_T5}, ${a}, ${b}", "sub ${d}, ${RV_T5}, ${RV_T6}"]
+    }
+    return Some(x)
+  }
+  let l3 = lines[2].trim()
+  if m != "adcs" || !l3.starts_with("cset ") {
+    return None
+  }
+  let o3 = a64_ops(l3[5..l3.len()])
+  if o3.len() != 2 || !(o3[1] is "cs" | "hs") || is_w(o3[0]) {
+    return None
+  }
+  let d1 = rvop(o3[0])
+  if d1.is_empty() {
+    return None
+  }
+  // a + cin carries when it wraps below cin, then + b when below b; the
+  // inputs are all read before d1 and d0 are written
+  x.lines = [if set { "li ${RV_T6}, 1" } else { "snez ${RV_T6}, ${c}" }, "add ${RV_T5}, ${a}, ${RV_T6}", "sltu ${RV_T6}, ${RV_T5}, ${RV_T6}", "add ${RV_T5}, ${RV_T5}, ${b}", "sltu ${d1}, ${RV_T5}, ${b}", "or ${d1}, ${d1}, ${RV_T6}", "mv ${d}, ${RV_T5}"]
+  Some(x)
+}
+
 /// The second source of a three operand arm64 form: a register, a
 /// register with a shift (`$u2, lsl #3`, into t6), or an immediate (into
 /// t6 unless imm12 holds and the caller takes an immediate: then "#n").
@@ -184,15 +263,52 @@ fn rv_src2(var x: RT, ops: List[Str], i: Int, takes_imm: Bool) -> Str {
   if r.is_empty() || ops.len() <= i + 1 {
     return r
   }
-  // a shifted register operand
+  // a shifted, rotated or extended register operand
   let sh = ops[i + 1]
   let ssp = sh.find(" ") ?? -1
-  if ssp < 0 {
+  let kind = if ssp < 0 { sh } else { sh[0..ssp] }
+  let amt = if ssp < 0 { 0 } else { imm_of(sh[ssp + 1..sh.len()].trim()) ?? -1 }
+  if amt < 0 {
     return ""
   }
-  let kind = sh[0..ssp]
-  let amt = imm_of(sh[ssp + 1..sh.len()].trim()) ?? -1
-  if amt < 0 {
+  if kind is "uxtb" | "uxth" | "uxtw" | "sxtb" | "sxth" | "sxtw" {
+    // an extended register, then shifted left by amt (0 to 4)
+    if amt > 4 {
+      return ""
+    }
+    match kind {
+      "uxtb" => x.lines.push("andi ${RV_T6}, ${r}, 255")
+      "sxtw" => x.lines.push("sext.w ${RV_T6}, ${r}")
+      _ => {
+        let bits = match kind {
+          "uxth" | "sxth" => 48
+          "uxtw" => 32
+          _ => 56
+        }
+        x.lines.push("slli ${RV_T6}, ${r}, ${bits}")
+        x.lines.push("${if kind.starts_with("s") { "srai" } else { "srli" }} ${RV_T6}, ${RV_T6}, ${bits}")
+      }
+    }
+    if amt > 0 {
+      x.lines.push("slli ${RV_T6}, ${RV_T6}, ${amt}")
+    }
+    return RV_T6
+  }
+  if kind == "ror" {
+    // a rotated register: 32 bit for a `w` operand (its upper bits are
+    // left for the operation's zero extension)
+    let w = is_w(ops[i])
+    let bits = if w { 32 } else { 64 }
+    if amt < 1 || amt >= bits {
+      return ""
+    }
+    let sfx = if w { "w" } else { "" }
+    x.lines.push("srli${sfx} ${RV_T6}, ${r}, ${amt}")
+    x.lines.push("slli${sfx} ${RV_T5}, ${r}, ${bits - amt}")
+    x.lines.push("or ${RV_T6}, ${RV_T6}, ${RV_T5}")
+    return RV_T6
+  }
+  if ssp < 0 {
     return ""
   }
   let op = match kind {
@@ -487,9 +603,57 @@ fn rv_fline(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool? {
       }
       Some(true)
     }
+    "frintm" | "frintz" | "frintp" | "frinta" | "frintn" => {
+      // without Zfa's fround: through a 64 bit integer when |u| < 2^52
+      // (every larger double, an infinity or a NaN is its own rounding),
+      // the sign kept for -0 and for -0.5 rounded up
+      if n != 2 || bad {
+        return Some(false)
+      }
+      let rm = match m {
+        "frintm" => "rdn"
+        "frintz" => "rtz"
+        "frintp" => "rup"
+        "frinta" => "rmm"
+        _ => "rne"
+      }
+      let (d, u) = (rs[0], rs[1])
+      x.lines = x.lines + rv_li(RV_T5, 0x4330000000000000)
+      x.lines.push("fmv.d.x ft11, ${RV_T5}")
+      x.lines.push("fabs.d ft10, ${u}")
+      x.lines.push("flt.d ${RV_T5}, ft10, ft11")
+      x.lines.push("fmv.d ft10, ${u}")
+      x.lines.push("beqz ${RV_T5}, 1f")
+      x.lines.push("fcvt.l.d ${RV_T5}, ${u}, ${rm}")
+      x.lines.push("fcvt.d.l ft10, ${RV_T5}, ${rm}")
+      x.lines.push("fsgnj.d ft10, ft10, ${u}")
+      x.lines.push("1:")
+      x.lines.push("fmv.d ${d}, ft10")
+      Some(true)
+    }
+    "fcvt" => {
+      // a double rounded to a single (`fcvt $wd0, $u0`, an s register
+      // written as w) or a single widened back
+      if n != 2 || bad || is_w(ops[0]) == is_w(ops[1]) {
+        return Some(false)
+      }
+      x.lines.push(if is_w(ops[0]) { "fcvt.s.d ${rs[0]}, ${rs[1]}" } else { "fcvt.d.s ${rs[0]}, ${rs[1]}" })
+      Some(true)
+    }
     "fmov" => {
       if n != 2 || rs[0].is_empty() {
         return Some(false)
+      }
+      if is_w(ops[0]) && is_w(ops[1]) && rv_isfp(x, ops[0]) != rv_isfp(x, ops[1]) {
+        // a single's bits: fmv.x.w sign extends, zero extended after as
+        // a 32 bit result
+        if rv_isfp(x, ops[0]) {
+          x.lines.push("fmv.w.x ${rs[0]}, ${rs[1]}")
+        } else {
+          x.lines.push("fmv.x.w ${rs[0]}, ${rs[1]}")
+          x.lines = x.lines + rv_zext32(rs[0])
+        }
+        return Some(true)
       }
       let dfp = rv_isfp(x, ops[0])
       if ops[1] is "xzr" | "wzr" {
@@ -724,6 +888,20 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
           }
         }
       }
+      // the carry of a + b read by `cset d, cs` (rt.u64_adc_carry alone)
+      let nops = if next.starts_with("cset ") { a64_ops(next[5..next.len()]) } else { [] }
+      if n == 2 && !w && nops.len() == 2 && (nops[1] is "cs" | "hs") && !is_w(nops[0]) {
+        let a = rvop(ops[0])
+        let b = rvop(ops[1])
+        let d = rvop(nops[0])
+        if a.is_empty() || b.is_empty() || d.is_empty() {
+          return false
+        }
+        x.lines.push("add ${RV_T5}, ${a}, ${b}")
+        x.lines.push("sltu ${d}, ${RV_T5}, ${a}")
+        x.skip = 1
+        return true
+      }
       false
     }
     "ret" => {
@@ -856,12 +1034,47 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       true
     }
     "ror" => {
-      if n != 3 || w {
+      if n != 3 {
         return false
       }
       let d = rvop(ops[0])
       let u = rvop(ops[1])
       let k = imm_of(ops[2]) ?? -1
+      if imm_of(ops[2]) == None {
+        // by a register: the shifts read its low 5 (6) bits, and -s mod
+        // the width is the left shift; s a multiple of the width gives u
+        let s = rvop(ops[2])
+        if d.is_empty() || u.is_empty() || s.is_empty() {
+          return false
+        }
+        let sfx = if w { "w" } else { "" }
+        x.lines.push("sub${sfx} ${RV_T5}, zero, ${s}")
+        x.lines.push("sll${sfx} ${RV_T5}, ${u}, ${RV_T5}")
+        x.lines.push("srl${sfx} ${RV_T6}, ${u}, ${s}")
+        x.lines.push("or ${d}, ${RV_T5}, ${RV_T6}")
+        if w {
+          x.lines = x.lines + rv_zext32(d)
+        }
+        return true
+      }
+      if k == 0 && !d.is_empty() && !u.is_empty() {
+        x.lines.push("mv ${d}, ${u}")
+        if w {
+          x.lines = x.lines + rv_zext32(d)
+        }
+        return true
+      }
+      if w {
+        // a 32 bit rotate: the word forms, then zero extended
+        if d.is_empty() || u.is_empty() || k < 1 || k > 31 {
+          return false
+        }
+        x.lines.push("srliw ${RV_T6}, ${u}, ${k}")
+        x.lines.push("slliw ${RV_T5}, ${u}, ${32 - k}")
+        x.lines.push("or ${d}, ${RV_T5}, ${RV_T6}")
+        x.lines = x.lines + rv_zext32(d)
+        return true
+      }
       if d.is_empty() || u.is_empty() || k < 1 || k > 63 {
         return false
       }
@@ -901,6 +1114,143 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
         return false
       }
       x.lines.push(f)
+      true
+    }
+    "rev" => {
+      // a byte reverse without Zbb's rev8: adjacent bytes swapped, then
+      // half words, then words; a 32 bit rev is the 64 bit one's upper
+      // word (the operand's upper bits are zero)
+      if n != 2 {
+        return false
+      }
+      let d = rvop(ops[0])
+      let u = rvop(ops[1])
+      if d.is_empty() || u.is_empty() {
+        return false
+      }
+      x.lines = x.lines + rv_li(RV_T6, 0x00ff00ff00ff00ff)
+      x.lines.push("srli ${RV_T5}, ${u}, 8")
+      x.lines.push("and ${RV_T5}, ${RV_T5}, ${RV_T6}")
+      x.lines.push("and ${d}, ${u}, ${RV_T6}")
+      x.lines.push("slli ${d}, ${d}, 8")
+      x.lines.push("or ${d}, ${d}, ${RV_T5}")
+      x.lines = x.lines + rv_li(RV_T6, 0x0000ffff0000ffff)
+      x.lines.push("srli ${RV_T5}, ${d}, 16")
+      x.lines.push("and ${RV_T5}, ${RV_T5}, ${RV_T6}")
+      x.lines.push("and ${d}, ${d}, ${RV_T6}")
+      x.lines.push("slli ${d}, ${d}, 16")
+      x.lines.push("or ${d}, ${d}, ${RV_T5}")
+      if w {
+        x.lines.push("srli ${d}, ${d}, 32")
+      } else {
+        x.lines.push("srli ${RV_T5}, ${d}, 32")
+        x.lines.push("slli ${d}, ${d}, 32")
+        x.lines.push("or ${d}, ${d}, ${RV_T5}")
+      }
+      true
+    }
+    "umull" | "smull" => {
+      // a 64 bit product of two words: zero extended already for umull
+      if n != 3 {
+        return false
+      }
+      let d = rvop(ops[0])
+      let a = rvop(ops[1])
+      let b = rvop(ops[2])
+      if d.is_empty() || a.is_empty() || b.is_empty() {
+        return false
+      }
+      if m == "umull" {
+        x.lines.push("mul ${d}, ${a}, ${b}")
+      } else {
+        x.lines.push("sext.w ${RV_T5}, ${a}")
+        x.lines.push("sext.w ${RV_T6}, ${b}")
+        x.lines.push("mul ${d}, ${RV_T5}, ${RV_T6}")
+      }
+      true
+    }
+    "umaddl" | "smaddl" => {
+      // c + a * b of two words, the product into t5 before d is written
+      if n != 4 {
+        return false
+      }
+      let d = rvop(ops[0])
+      let a = rvop(ops[1])
+      let b = rvop(ops[2])
+      let c = rvop(ops[3])
+      if d.is_empty() || a.is_empty() || b.is_empty() || c.is_empty() {
+        return false
+      }
+      if m == "umaddl" {
+        x.lines.push("mul ${RV_T5}, ${a}, ${b}")
+      } else {
+        x.lines.push("sext.w ${RV_T5}, ${a}")
+        x.lines.push("sext.w ${RV_T6}, ${b}")
+        x.lines.push("mul ${RV_T5}, ${RV_T5}, ${RV_T6}")
+      }
+      x.lines.push("add ${d}, ${RV_T5}, ${c}")
+      true
+    }
+    "adds" => {
+      // alone (its flags unread), or with the `cset d1, cs` of its carry
+      if n != 3 || w {
+        return false
+      }
+      if next.is_empty() {
+        return rv_arith(x, ops, "add", "addi", false, false)
+      }
+      let nops = if next.starts_with("cset ") { a64_ops(next[5..next.len()]) } else { [] }
+      if nops.len() != 2 || !(nops[1] is "cs" | "hs") || is_w(nops[0]) {
+        return false
+      }
+      let d = rvop(ops[0])
+      let a = rvop(ops[1])
+      let b = rvop(ops[2])
+      let d1 = rvop(nops[0])
+      if d.is_empty() || a.is_empty() || b.is_empty() || d1.is_empty() {
+        return false
+      }
+      x.lines.push("add ${RV_T5}, ${a}, ${b}")
+      x.lines.push("sltu ${d1}, ${RV_T5}, ${a}")
+      x.lines.push("mv ${d}, ${RV_T5}")
+      x.skip = 1
+      true
+    }
+    "subs" => {
+      // with the `cset d1, cc` of its borrow (a wide subtract's word);
+      // both inputs read before d1 or d is written
+      if n != 3 || w || next.is_empty() {
+        return false
+      }
+      let nops = if next.starts_with("cset ") { a64_ops(next[5..next.len()]) } else { [] }
+      if nops.len() != 2 || !(nops[1] is "cc" | "lo") || is_w(nops[0]) {
+        return false
+      }
+      let d = rvop(ops[0])
+      let a = rvop(ops[1])
+      let b = rvop(ops[2])
+      let d1 = rvop(nops[0])
+      if d.is_empty() || a.is_empty() || b.is_empty() || d1.is_empty() {
+        return false
+      }
+      x.lines.push("sltu ${RV_T6}, ${a}, ${b}")
+      x.lines.push("sub ${RV_T5}, ${a}, ${b}")
+      x.lines.push("mv ${d1}, ${RV_T6}")
+      x.lines.push("mv ${d}, ${RV_T5}")
+      x.skip = 1
+      true
+    }
+    "cbz" | "cbnz" => {
+      // a branch inside the template, to its numeric label (`1f`)
+      if n != 2 {
+        return false
+      }
+      let r = rvop(ops[0])
+      let t = ops[1]
+      if r.is_empty() || t.len() < 2 || !(t.ends_with("f") || t.ends_with("b")) || !rv_num_label("${t[0..t.len() - 1]}:") {
+        return false
+      }
+      x.lines.push("${if m == "cbz" { "beqz" } else { "bnez" }} ${r}, ${t}")
       true
     }
     "prfm" => true
@@ -1010,7 +1360,24 @@ pub fn rv_branch(text: Str, cond: Str, bit: Int) -> RB {
     r.br = if cond == "tbz" { "beq ${RV_T5}, zero" } else { "bne ${RV_T5}, zero" }
     return r
   }
-  let l = text.replace("\n\t", "\n").trim()
+  var l = text.replace("\n\t", "\n").trim()
+  var raw: List[Str] = []
+  while l.starts_with(RV_RAW) {
+    // the generator's own RV64 lines before the compare (atomic_dec's
+    // AMO): kept as written, before the compare's own
+    let nl = l.find("\n") ?? -1
+    if nl < 0 {
+      r.err = "no compare (`${l}`)"
+      return r
+    }
+    raw.push(l[RV_RAW.len()..nl].trim())
+    l = l[nl + 1..l.len()].trim()
+  }
+  if !raw.is_empty() {
+    var r2 = rv_branch(l, cond, bit)
+    r2.pre = raw + r2.pre
+    return r2
+  }
   if l.contains("\n") && (cond is "lt" | "ge") {
     // the Float ordering pair (fcmp a, a; fccmp a, b, #0, vc)
     let ls = l.split("\n")
@@ -1390,7 +1757,12 @@ fn rv_cond_tpl(lines: List[Str]) -> RT? {
   }
   let first = cl[0]
   let ord = cl.len() == 2 && first.starts_with("fcmp ") && cl[1].starts_with("fccmp ")
-  if !(sm == "fcsel" || ord || first.starts_with("tst ") || first.starts_with("cmn ")) {
+  // a cset between the compare and the select, both reading its flags
+  // (`cmp; cset $d, gt; csel $d, $u, $d, eq`)
+  let two = cl.len() == 2 && sm == "csel" && cl[1].starts_with("cset ")
+  // (fcmp then cset is rv_fline's, one line shorter)
+  let lone_f = cl.len() == 1 && first.starts_with("fcmp ") && !(sm is "cset" | "csetm")
+  if !(sm == "fcsel" || ord || two || lone_f || first.starts_with("tst ") || first.starts_with("cmn ")) {
     return None
   }
   let nops = a64_ops(last[nsp + 1..last.len()])
@@ -1402,6 +1774,9 @@ fn rv_cond_tpl(lines: List[Str]) -> RT? {
     return None
   }
   var x = RT{}
+  if two {
+    return rv_cset_csel(cl[0], cl[1], d, nops)
+  }
   if !rv_cond_bit(x, cl, nops[nops.len() - 1]) {
     return None
   }
@@ -1459,6 +1834,46 @@ fn rv_cond_tpl(lines: List[Str]) -> RT? {
     }
   }
   if is_w(nops[0]) && sm != "cset" {
+    x.lines = x.lines + rv_zext32(d)
+  }
+  Some(x)
+}
+
+/// `cmp; cset d2, c2; csel d, v, y, c1` (both conditions of the one
+/// compare): a branch on c1, and on each path c2 computed again from the
+/// compare's registers, which neither destination has written yet, then
+/// d2 and d in arm64's order (v or y may be d2). None when a part does
+/// not translate.
+fn rv_cset_csel(cmp: Str, cset: Str, d: Str, nops: List[Str]) -> RT? {
+  let csp = cset.find(" ") ?? -1
+  let cops = a64_ops(cset[csp + 1..cset.len()])
+  if nops.len() != 4 || cops.len() != 2 {
+    return None
+  }
+  let d2 = rvop(cops[0])
+  let v = rvop(nops[1])
+  let y = rvop(nops[2])
+  if d2.is_empty() || v.is_empty() || y.is_empty() {
+    return None
+  }
+  var x = RT{}
+  if !rv_cond_bit(x, [cmp], nops[3]) {
+    return None
+  }
+  x.lines.push("beqz ${RV_T5}, 1f")
+  for (i, src) in [v, y].indexed() {
+    if i == 1 {
+      x.lines.push("j 2f")
+      x.lines.push("1:")
+    }
+    if !rv_cond_bit(x, [cmp], cops[1]) {
+      return None
+    }
+    x.lines.push("mv ${d2}, ${RV_T5}")
+    x.lines.push("mv ${d}, ${src}")
+  }
+  x.lines.push("2:")
+  if is_w(nops[0]) {
     x.lines = x.lines + rv_zext32(d)
   }
   Some(x)

@@ -298,6 +298,12 @@ cost work are:
   darwin/arm64 build's) and json `small 946556621`, the darwin/arm64 build's
   checksum (the last field is its time). Next: the output goldens under qemu,
   then the frcsr/fscsr words and LLVM's unchanged riscv64 output.
+- Stage 2 follow-up (Xo Lang 1, 2026-12-03, task #1175): the `frcsr` and
+  `fscsr` words are llvm-mc's. Stage 2 had added `frcsr t0` and `fscsr t0`
+  to the encoder's table by hand. scripts/rv64-enc-goldens.py now lists them
+  and `fscsr a0`, and the table was regenerated with llvm-mc 23.1.3 on a
+  linux/arm64 host. The words are unchanged (0x003022f3, 0x00329073), and
+  `fscsr a0` is 0x00351073.
 
 ## Evidence (Xo Lang 1, 2026-12-02, task #643)
 
@@ -429,3 +435,18 @@ the stage 1 encoder and the branch stay for later.
   Linux-capable core, but making it the default before the encoder's
   sizing is proven risks miscompiles). C comes in stage 4, and RVA22
   stays an opt-in level, as Go's GORISCV64 does.
+- Stage 2 census (Xo Lang 1, 2026-12-03, task #1175): the 1,010 LLVM output
+  goldens built with `--backend=riscv64` on host 3 (census nb5, at 39843b86eb):
+  844 built, 166 did not, with 0 untranslated templates left. 144 stopped in
+  the assembler on offsets past 12 bits in the runtime's rc helpers (116 on
+  `addi sp, sp, -N`, 28 on `ld t0, 2048(s1)`: a value of over 250 words or a
+  helper frame past 2 KiB). 16bf76dbdc moves sp and reaches those slots
+  through t2, as 11af6bfe9c did for the `$OUT` slot and the equality helper.
+  The other 22 used `use c`: 306822bbb5 links such a program against glibc
+  dynamically (elflink's dynamic mode: libc.so.6, libm.so.6, libpthread.so.0
+  by symbol table), its C files compiled by clang for linux/riscv64 with
+  `-mno-relax -fno-pic` against `XO_LINUXSYSROOT`; a `-l` flag other than
+  libc's own libraries is refused with a pointer to `--backend=llvm`. Time
+  zones: the zone table goes into the executable as the LLVM build's does
+  (1b22a4656a). Next: the census again, the goldens under qemu-riscv64 on
+  host 4, and the identity check against the LLVM build's output.
