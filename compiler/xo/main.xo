@@ -1735,6 +1735,10 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
         extra = extra + rv_c_objects(os, o, c, dir, host, rvlevel)
       }
       riscv64_report(os, o, p, extra, !dynamic)
+      // linked: back to the caller, so `xo dev build-each` goes on to its
+      // next program (the report exited the process, and build-each
+      // stopped after its first golden)
+      return Native{bin: o.out, bins: [("${tgoos}/riscv64", o.out)], pc: c.parse_cache}
     }
     t = after_emit(os, o, phases, t, fdir, fpk, fc, p, dump_want, dump_near)
     // the functions nothing reaches emptied (arm64 hollow.xo): Mach-O
@@ -4714,7 +4718,8 @@ fn embed_build_outputs(os: Os, o: Opts, want: List[check.EmbedBuild]) -> (Map[St
 
 /// riscv64's progress (decision 0645 stage 2): writes the generated
 /// assembly to --asm=PATH when given, prints the first failure and the
-/// untranslated templates by kind with counts, and stops the build.
+/// untranslated templates by kind with counts; it stops the build
+/// unless the program linked (then the build returns to its caller).
 /// extra: objects linked with the program (the zone data, `use c`'s).
 /// static: no C library (decision 0243's mode); else glibc, dynamically.
 fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput], static: Bool) {
@@ -4783,7 +4788,7 @@ fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput
     }
     let mode = if static { "static" } else { "glibc" }
     os.stdio.eprintln("xo: riscv64: linked ${o.out} (${exe.len()} bytes, ${mode}; decision 0645 stage 2)")
-    os.proc.exit(0)
+    return
   }
   fail(os, "riscv64: code generation only so far; assembling and linking are decision 0645 stage 2's next steps")
 }
