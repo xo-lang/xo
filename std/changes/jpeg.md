@@ -1,5 +1,19 @@
 # std/jpeg changes
 
+## 2026-12-04: test: Go's image/jpeg test images against Go's pixels, and the rest of Go's reader, writer and DCT tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1339 (png and jpeg conformance)
+- Go reference: image/jpeg reader_test.go TestDecodeProgressive, TestTruncatedSOSDataDoesntPanic, TestLargeImageWithShortData, TestPaddedRSTMarker, TestBadRestartMarker; writer_test.go TestZigUnzig, TestUnscaledQuant, TestWriter; dct_test.go TestDCT (go1.26.11)
+- Test: std/jpeg_test.xo "as Go's image/jpeg ..." (ten tests)
+- Shipped in: not yet released
+
+testdata/jpeg/want.txt is Go's Decode and DecodeConfig of all 26 of Go's
+test images and two inputs from Go's tests (the CRC-32 of each plane and of
+the RGBA drawing, or the error), written by want.go; the corpus test
+matches every row. No decode differed from Go's.
+
 ## 2026-12-04: test: Go's image/jpeg named reader and writer cases
 
 - Kind: test

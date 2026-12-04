@@ -1,0 +1,29 @@
+# go run std/testdata/jpeg/want.go (Go's image/jpeg, go1.26.11)
+issue10413.large-short.jpg	err format invalid JPEG format: short Huffman data	ok Gray 8192x8192
+issue28717.padded-rst.jpg	ok YCbCr 320x176 S422 y=3457367522/56320 cb=1529690688 cr=588989722 pix=0/0 rgba=1973550366	ok YCbCr 320x176
+video-001.221212.jpeg	ok YCbCr 150x103 S422 y=2559292319/15450 cb=1713152227 cr=530278846 pix=0/0 rgba=4116275521	ok YCbCr 150x103
+video-001.cmyk.jpeg	ok CMYK 150x103 S444 y=0/0 cb=0 cr=0 pix=2894426076/61800 rgba=1663927271	ok CMYK 150x103
+video-001.jpeg	ok YCbCr 150x103 S444 y=2559292319/15450 cb=2953049883 cr=4019198982 pix=0/0 rgba=696682528	ok YCbCr 150x103
+video-001.progressive.jpeg	ok YCbCr 150x103 S444 y=2559292319/15450 cb=2953049883 cr=4019198982 pix=0/0 rgba=696682528	ok YCbCr 150x103
+video-001.progressive.truncated.jpeg	ok YCbCr 150x103 S444 y=1776143954/15450 cb=701541772 cr=1403945987 pix=0/0 rgba=2262440944	ok YCbCr 150x103
+video-001.q50.410.jpeg	ok YCbCr 150x103 S410 y=820410054/15450 cb=1715378621 cr=847254652 pix=0/0 rgba=3881060220	ok YCbCr 150x103
+video-001.q50.410.progressive.jpeg	ok YCbCr 150x103 S410 y=820410054/15450 cb=1715378621 cr=847254652 pix=0/0 rgba=3881060220	ok YCbCr 150x103
+video-001.q50.411.jpeg	ok YCbCr 150x103 S411 y=820410054/15450 cb=571154365 cr=984784424 pix=0/0 rgba=210315753	ok YCbCr 150x103
+video-001.q50.411.progressive.jpeg	ok YCbCr 150x103 S411 y=820410054/15450 cb=571154365 cr=984784424 pix=0/0 rgba=210315753	ok YCbCr 150x103
+video-001.q50.420.jpeg	ok YCbCr 150x103 S420 y=820410054/15450 cb=2867944219 cr=621967114 pix=0/0 rgba=1665435978	ok YCbCr 150x103
+video-001.q50.420.progressive.jpeg	ok YCbCr 150x103 S420 y=820410054/15450 cb=2867944219 cr=621967114 pix=0/0 rgba=1665435978	ok YCbCr 150x103
+video-001.q50.422.jpeg	ok YCbCr 150x103 S422 y=820410054/15450 cb=2637102961 cr=1068677943 pix=0/0 rgba=3998171827	ok YCbCr 150x103
+video-001.q50.422.progressive.jpeg	ok YCbCr 150x103 S422 y=820410054/15450 cb=2637102961 cr=1068677943 pix=0/0 rgba=3998171827	ok YCbCr 150x103
+video-001.q50.440.jpeg	ok YCbCr 150x103 S440 y=820410054/15450 cb=2307698304 cr=506365868 pix=0/0 rgba=2156771800	ok YCbCr 150x103
+video-001.q50.440.progressive.jpeg	ok YCbCr 150x103 S440 y=820410054/15450 cb=2307698304 cr=506365868 pix=0/0 rgba=2156771800	ok YCbCr 150x103
+video-001.q50.444.jpeg	ok YCbCr 150x103 S444 y=820410054/15450 cb=1413422881 cr=940010162 pix=0/0 rgba=2815464351	ok YCbCr 150x103
+video-001.q50.444.progressive.jpeg	ok YCbCr 150x103 S444 y=820410054/15450 cb=1413422881 cr=940010162 pix=0/0 rgba=2815464351	ok YCbCr 150x103
+video-001.restart2.jpeg	ok YCbCr 150x103 S420 y=1877691809/15450 cb=1329419228 cr=3996507504 pix=0/0 rgba=1777634898	ok YCbCr 150x103
+video-001.rgb.jpeg	ok RGBA 150x103 S444 y=0/0 cb=0 cr=0 pix=2275916327/61800 rgba=2275916327	ok RGBA 150x103
+video-001.separate.dc.progression.jpeg	ok YCbCr 150x103 S420 y=2559292319/15450 cb=668007330 cr=1007312755 pix=0/0 rgba=1316021003	ok YCbCr 150x103
+video-001.separate.dc.progression.progressive.jpeg	ok YCbCr 150x103 S420 y=2559292319/15450 cb=668007330 cr=1007312755 pix=0/0 rgba=1316021003	ok YCbCr 150x103
+video-005.gray.jpeg	ok Gray 150x103 S444 y=0/0 cb=0 cr=0 pix=388853611/15450 rgba=2967570320	ok Gray 150x103
+video-005.gray.q50.2x2.jpeg	ok Gray 150x103 S444 y=0/0 cb=0 cr=0 pix=823613266/15450 rgba=2290206840	ok Gray 150x103
+video-005.gray.q50.2x2.progressive.jpeg	ok Gray 150x103 S444 y=0/0 cb=0 cr=0 pix=823613266/15450 rgba=2290206840	ok Gray 150x103
+video-005.gray.q50.jpeg	ok Gray 150x103 S444 y=0/0 cb=0 cr=0 pix=823613266/15450 rgba=2290206840	ok Gray 150x103
+video-005.gray.q50.progressive.jpeg	ok Gray 150x103 S444 y=0/0 cb=0 cr=0 pix=823613266/15450 rgba=2290206840	ok Gray 150x103

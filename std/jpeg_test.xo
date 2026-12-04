@@ -1,6 +1,7 @@
 use std/crc32
 use std/embed
 use std/image
+use std/png
 use std/testing
 
 // Go's image/jpeg (go1.26.11) on frame headers that ask for a large image
@@ -644,4 +645,268 @@ test "as Go's image/jpeg TestExtraneousData: junk before the EOI marker does not
     expect((got.width, got.height)) == (16, 16)
     expect(got.pix) == base.pix
   }
+}
+
+// Conformance with Go's image/jpeg on its own test images (task #1339).
+// testdata/jpeg/want.txt is Go's Decode and DecodeConfig of every .jpeg
+// (Go's image/testdata) and .jpg (inputs of Go's image/jpeg tests) there,
+// written by want.go in jx_describe and jx_config's form: the CRC-32 of
+// each plane and of the RGBA drawing, or the error's kind and text.
+
+fn jc_read(name: Str) -> Bytes { JX_SEEDS.read("testdata/jpeg/${name}") ?? fault("no ${name}") }
+
+test "as Go's image/jpeg: every test image decodes to Go's planes, and decode_config answers as Go's" {
+  var rows = 0
+  for line in (JX_SEEDS.read_text("testdata/jpeg/want.txt") ?? fault("want.txt")).lines() {
+    if line.is_empty() || line.starts_with("#") {
+      continue
+    }
+    let (name, _) = line.cut("\t") ?? fault("want.txt line ${line}")
+    let data = jc_read(name)
+    expect("${name}\t${jx_describe(data)}\t${jx_config(data)}") == line
+    rows += 1
+  }
+  var files = 0
+  for p in JX_SEEDS.paths() {
+    if p.ends_with(".jpeg") || p.ends_with(".jpg") {
+      files += 1
+    }
+  }
+  expect(rows) == files
+  expect(rows) == 28
+}
+
+test "as Go's image/jpeg TestDecodeProgressive: a progressive file decodes as its baseline twin" {
+  for tc in ["video-001", "video-001.q50.410", "video-001.q50.411", "video-001.q50.420", "video-001.q50.422", "video-001.q50.440", "video-001.q50.444", "video-005.gray.q50", "video-005.gray.q50.2x2", "video-001.separate.dc.progression"] {
+    let m0 = decode(jc_read("${tc}.jpeg")) ?? _ => fault("${tc}.jpeg")
+    let m1 = decode(jc_read("${tc}.progressive.jpeg")) ?? _ => fault("${tc}.progressive.jpeg")
+    expect((tc, m1.width, m1.height)) == (tc, 150, 103)
+    expect((tc, m0.width, m0.height)) == (tc, 150, 103)
+    expect((tc, m1.model, m1.subsample)) == (tc, m0.model, m0.subsample)
+    expect((tc, m1.y == m0.y, m1.cb == m0.cb, m1.cr == m0.cr, m1.pix == m0.pix)) == (tc, true, true, true, true)
+  }
+}
+
+test "as Go's image/jpeg TestTruncatedSOSDataDoesntPanic: a file cut just past its SOS marker is an error" {
+  let b = jc_read("video-005.gray.q50.jpeg")
+  var i = 0
+  while i + 1 < b.len() && !(b[i] == 255 && b[i + 1] == 218) {
+    i += 1
+  }
+  expect(i + 1 < b.len()) == true
+  i += 2
+  for n in i..i + 10 {
+    match decode(b[..n]) {
+      Ok(_) => fault("cut at ${n} decoded")
+      Err(_) => ()
+    }
+  }
+}
+
+test "as Go's image/jpeg TestLargeImageWithShortData: an 8192x8192 frame in 504 bytes fails at once" {
+  // go.dev/issue/10413; its row in want.txt is Go's error. Go's test
+  // panics after 30 s; the module test's own time limit stands in
+  match decode(jc_read("issue10413.large-short.jpg")) {
+    Ok(_) => fault("decoded")
+    Err(e) => expect(jx_kind(e)) == "err format invalid JPEG format: short Huffman data"
+  }
+}
+
+test "as Go's image/jpeg TestPaddedRSTMarker: restart markers padded with 0xff fill bytes decode" {
+  // go.dev/issue/28717
+  let m = decode(jc_read("issue28717.padded-rst.jpg")) ?? e => fault("issue 28717: ${e.display()}")
+  expect((m.width, m.height)) == (320, 176)
+}
+
+test "as Go's image/jpeg TestBadRestartMarker: junk before a restart marker passes, a wrong marker fails" {
+  let b = jc_read("video-001.restart2.jpeg")
+  expect(b.len()) == 4855
+  expect((b[2816], b[2817])) == (UInt8(255), UInt8(209))
+  let prefix = b[..2816]
+  let suffix = b[2816..]
+  let cases = [
+    (true, ""),
+    (true, "00"),
+    (true, "61"),
+    (true, "616263ff0064"),
+    (true, "ff"),
+    (true, "ff00"),
+    (true, "ffffff00ff0000ffffff"),
+    (false, "ff03"),
+    (false, "ffd5"),
+    (false, "ffffd5"),
+  ]
+  for (want, infix) in cases {
+    let got = match decode(prefix + hb(infix) + suffix) {
+      Ok(_) => true
+      Err(_) => false
+    }
+    expect((infix, got)) == (infix, want)
+  }
+}
+
+test "as Go's image/jpeg TestZigUnzig: UNZIG inverts the natural to zig-zag order" {
+  let zigzag = [0, 1, 5, 6, 14, 15, 27, 28, 2, 4, 7, 13, 16, 26, 29, 42, 3, 8, 12, 17, 25, 30, 41, 43, 9, 11, 18, 24, 31, 40, 44, 53, 10, 19, 23, 32, 39, 45, 52, 54, 20, 22, 33, 38, 46, 51, 55, 60, 21, 34, 37, 47, 50, 56, 59, 61, 35, 36, 48, 49, 57, 58, 62, 63]
+  for i in 0..64 {
+    expect((i, UNZIG[zigzag[i]])) == (i, i)
+    expect((i, zigzag[UNZIG[i]])) == (i, i)
+  }
+}
+
+test "as Go's image/jpeg TestUnscaledQuant: the encoder's tables are section K.1's in zig-zag order" {
+  let luma = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+  let chroma = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99]
+  for zig in 0..64 {
+    expect(("luma", zig, ENC_QUANT_LUMA[zig])) == ("luma", zig, luma[UNZIG[zig]])
+    expect(("chroma", zig, ENC_QUANT_CHROMA[zig])) == ("chroma", zig, chroma[UNZIG[zig]])
+  }
+}
+
+test "as Go's image/jpeg TestWriter: video-001.png round trips within Go's average delta at each quality" {
+  let m0 = png.decode(jc_read("video-001.png")) ?? _ => fault("video-001.png")
+  for (q, tolerance) in [(1, 24 << 8), (20, 12 << 8), (60, 8 << 8), (80, 6 << 8), (90, 4 << 8), (100, 2 << 8)] {
+    let m1 = decode(encode(m0, quality: q) ?? _ => fault("q${q} encodes")) ?? _ => fault("q${q} decodes")
+    expect((q, m1.width, m1.height)) == (q, m0.width, m0.height)
+    var sum = 0
+    var n = 0
+    for y in 0..m0.height {
+      for x in 0..m0.width {
+        let c0 = m0.at(m0.min_x + x, m0.min_y + y)
+        let c1 = m1.at(m1.min_x + x, m1.min_y + y)
+        sum += (c0.r - c1.r).abs() + (c0.g - c1.g).abs() + (c0.b - c1.b).abs()
+        n += 3
+      }
+    }
+    expect((q, sum / n <= tolerance)) == (q, true)
+  }
+}
+
+// TestDCT: Go's dct_test slowFDCT and slowIDCT (the float transforms of
+// the definition) against fdct and the decoder's idct_rows and idct_cols,
+// on Go's test blocks, unit impulses, all ones with each one dropped, and
+// sparse random blocks.
+
+const JC_COS: List[Float] = [1.0, 0.9807852804032304, 0.9238795325112867, 0.8314696123025452, 0.7071067811865476, 0.5555702330196022, 0.3826834323650898, 0.19509032201612828, 0.0, -0.19509032201612828, -0.3826834323650898, -0.5555702330196022, -0.7071067811865476, -0.8314696123025452, -0.9238795325112867, -0.9807852804032304, -1.0, -0.9807852804032304, -0.9238795325112867, -0.8314696123025452, -0.7071067811865476, -0.5555702330196022, -0.3826834323650898, -0.19509032201612828, 0.0, 0.19509032201612828, 0.3826834323650898, 0.5555702330196022, 0.7071067811865476, 0.8314696123025452, 0.9238795325112867, 0.9807852804032304]
+
+fn jc_alpha(i: Int) -> Float { if i == 0 { 1.0 } else { 1.4142135623730951 } }
+
+fn jc_slow_fdct(b: List[Int]) -> List[Int] {
+  var dst: List[Int] = []
+  for v in 0..8 {
+    for u in 0..8 {
+      var sum = 0.0
+      for y in 0..8 {
+        for x in 0..8 {
+          sum += jc_alpha(u) * jc_alpha(v) * Float(b[8 * y + x] - 128) * JC_COS[((2 * x + 1) * u) % 32] * JC_COS[((2 * y + 1) * v) % 32]
+        }
+      }
+      dst.push(Int(sum.round()))
+    }
+  }
+  dst
+}
+
+fn jc_slow_idct(b: List[Int]) -> List[Int] {
+  var dst: List[Int] = []
+  for y in 0..8 {
+    for x in 0..8 {
+      var sum = 0.0
+      for v in 0..8 {
+        for u in 0..8 {
+          sum += jc_alpha(u) * jc_alpha(v) * Float(b[8 * v + u]) * JC_COS[((2 * x + 1) * u) % 32] * JC_COS[((2 * y + 1) * v) % 32]
+        }
+      }
+      dst.push(Int((sum / 8.0).round()))
+    }
+  }
+  dst
+}
+
+fn jc_fdct(b: List[Int]) -> List[Int] {
+  var c = b.clone()
+  fdct(c, 0)
+  c
+}
+
+fn jc_idct(b: List[Int]) -> List[Int] {
+  var c = b.clone()
+  idct_rows(c)
+  idct_cols(c)
+  c
+}
+
+/// Go's differ: the first index off by more than ok (or -1), and how many
+/// are off by ok or more.
+fn jc_differ(b0: List[Int], b1: List[Int], ok: Int) -> (Int, Int) {
+  var index = -1
+  var close = 0
+  for i in 0..64 {
+    let d = b0[i] - b1[i]
+    if (d < -ok || ok < d) && index < 0 {
+      index = i
+    }
+    if d <= -ok || ok <= d {
+      close += 1
+    }
+  }
+  (index, close)
+}
+
+/// Go's TestDCT blocks: testdata/jpeg/dct_blocks.txt (Go's testBlocks and
+/// its 100 random ones), all zeros, each unit impulse of 255, all 255, and
+/// all 255 with each one 0.
+fn jc_blocks() -> List[List[Int]] {
+  var out: List[List[Int]] = []
+  for line in (JX_SEEDS.read_text("testdata/jpeg/dct_blocks.txt") ?? fault("dct_blocks.txt")).lines() {
+    if line.is_empty() || line.starts_with("#") {
+      continue
+    }
+    var b: List[Int] = []
+    for f in line.split(" ") {
+      b.push(Int.parse(f) ?? fault("block value ${f}"))
+    }
+    expect(b.len()) == 64
+    out.push(b)
+  }
+  expect(out.len()) == 110
+  var zeros: List[Int] = []
+  var ones: List[Int] = []
+  for _ in 0..64 {
+    zeros.push(0)
+    ones.push(255)
+  }
+  out.push(zeros)
+  out.push(ones)
+  for i in 0..64 {
+    var imp = zeros.clone()
+    imp[i] = 255
+    out.push(imp)
+    var inv = ones.clone()
+    inv[i] = 0
+    out.push(inv)
+  }
+  out
+}
+
+/// Go's testDCT: every block within tolerance of want, with at most
+/// max_close values off by the tolerance.
+fn jc_check(name: Str, blocks: List[List[Int]], have: fn(List[Int]) -> List[Int], want: fn(List[Int]) -> List[Int], tolerance: Int, max_close: Int) {
+  for i in 0..blocks.len() {
+    let (d, n) = jc_differ(have(blocks[i]), want(blocks[i]), tolerance)
+    expect((name, i, d, n <= max_close)) == (name, i, -1, true)
+  }
+}
+
+test "as Go's image/jpeg TestDCT: fdct and the decoder's idct are the slow transforms within 1" {
+  let blocks = jc_blocks()
+  // the slow transforms are inverses after a scale and level shift
+  jc_check("IDCT(FDCT)", blocks, fn(b: List[Int]) -> List[Int] {
+    var r = jc_slow_idct(jc_slow_fdct(b))
+    for j in 0..64 {
+      r[j] = r[j] / 8 + 128
+    }
+    r
+  }, fn(b: List[Int]) -> List[Int] { b }, 1, 8)
+  jc_check("FDCT", blocks, jc_fdct, jc_slow_fdct, 1, 8)
+  jc_check("IDCT", blocks, jc_idct, jc_slow_idct, 1, 8)
 }
