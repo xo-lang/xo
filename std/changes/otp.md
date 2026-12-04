@@ -1,5 +1,25 @@
 # std/otp changes
 
+## 2026-12-04: test: a Go reference property for codes, validation, URIs and parsing (task #1403)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1403 (a Go reference property for std/otp against github.com/pquerna/otp)
+- Go reference: github.com/pquerna/otp v1.5.0 (Copyright 2014 Paul Querna, Apache-2.0): hotp.GenerateCodeCustom, totp.GenerateCodeCustom, totp.ValidateCustom and its ValidateOpts (period, digits, algorithm, encoder, skew), totp.Generate, hotp.Generate, Key.String and NewKeyFromURL
+- Test: std/otp_test.xo, one property test beside the 12 vector tests: `xo test --std-module=otp` 13 passed; `xo test --std-module=otp --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+
+internal/goref/otp answers codes, a validation, a Key's URL text and a
+parsed Key's fields for generated inputs, and the property compares
+hotp and totp over generated secrets, counters and times, periods, digit
+counts (six to eight, or one to eight with Steam) and algorithms;
+verify over a nearby step or a changed code, periods, digits,
+algorithms, Steam and skew; the uri and hotp_uri text; and the fields of
+a parsed Key. No std/otp behavior changed. One reference bug was found
+and fixed while porting: ValidateOpts.Digits was unset, which made
+pquerna refuse every non-empty code, so the verify cases had the wrong
+answer until it was set.
+
 ## 2026-12-03: test: the last of pquerna/otp v1.5.0's hotp and totp cases (task #1301)
 
 - Kind: test

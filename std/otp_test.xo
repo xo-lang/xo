@@ -11,6 +11,7 @@
 
 use std/base32
 use std/crypto
+use std/testing
 
 /// pquerna/otp's secSha1, secSha256 and secSha512.
 const SEC_SHA1: Bytes = b"12345678901234567890"
@@ -113,4 +114,143 @@ test "a 20 byte secret is 32 base32 letters and a given secret is kept (pquerna 
   expect(base32.encode(generate_secret(os.rand, len: 20), base32.Base32.RawStd).len()) == 32
   let u = uri("SnakeOil", "alice@example.com", b"helloworld")
   expect((parse_uri(u)?).secret_bytes()?) == b"helloworld"
+}
+
+// The Go reference property (decision 0764 item 7, task #1403):
+// internal/goref/otp asks pquerna/otp v1.5.0 for a code, for a
+// validation, for a Key's URL text and for a parsed Key's fields;
+// `xo test --fuzz --ref` compares std/otp. The generator keeps to what
+// std/otp promises to match (its doc names the departures: the integer
+// step, no trimming of a code, decoded bounds, a Str's UTF-8).
+
+fn ro_secret(g: testing.Gen, lo: Int) -> Bytes {
+  var b: List[UInt8] = []
+  for _ in 0..g.int_in(lo, 70) {
+    b.push(UInt8(g.int_in(0, 255)))
+  }
+  Bytes.from_list(b)
+}
+
+fn ro_algo(s: Str) -> crypto.Hash {
+  if s == "sha256" {
+    crypto.Hash.Sha256
+  } else if s == "sha512" {
+    crypto.Hash.Sha512
+  } else {
+    crypto.Hash.Sha1
+  }
+}
+
+fn ro_enc(s: Str) -> Encoder {
+  if s == "steam" {
+    Encoder.Steam
+  } else {
+    Encoder.Decimal
+  }
+}
+
+fn ro_algo_name(a: crypto.Hash) -> Str {
+  if a == crypto.Hash.Sha256 {
+    "SHA256"
+  } else if a == crypto.Hash.Sha512 {
+    "SHA512"
+  } else {
+    "SHA1"
+  }
+}
+
+test "std/otp answers as pquerna/otp (reference internal/goref/otp)" for g: testing.Gen {
+  testing.reference("otp")
+  let k = g.int_in(0, 19)
+  let algo = g.pick(["sha1", "sha256", "sha512"])
+  if k < 5 {
+    // a code
+    let is_totp = g.chance(2)
+    let steam = g.chance(8)
+    let digits = if steam { g.int_in(1, 8) } else { g.int_in(6, 8) }
+    let enc = if steam { "steam" } else { "dec" }
+    let n = if is_totp { g.int_in(0, 68719476736) } else { g.int_in(0, 1000000) }
+    let per = g.pick([1, 15, 30, 60, 90])
+    let secret = ro_secret(g, 0)
+    let input = [(if is_totp { "totp" } else { "hotp" }), secret.to_hex(), "${n}", "${digits}", algo, enc, "${per}"].join("\n").bytes()
+    let got = if is_totp {
+      totp(secret, n, period: per, digits: digits, algo: ro_algo(algo), encoder: ro_enc(enc))
+    } else {
+      hotp(secret, n, digits: digits, algo: ro_algo(algo), encoder: ro_enc(enc))
+    }
+    g.expect("code", input, got.bytes().to_hex())
+  } else if k < 10 {
+    // a validation: a code of a nearby step, or that code changed
+    let steam = g.chance(8)
+    let digits = if steam { g.int_in(1, 8) } else { g.int_in(6, 8) }
+    let enc = if steam { "steam" } else { "dec" }
+    let per = g.pick([1, 15, 30, 60, 90])
+    let skew = g.pick([0, 1, 1, 2, 5])
+    let unix = g.int_in(0, 68719476736)
+    let step = unix / per
+    let near = if step > skew + 1 { step + g.int_in(0, 2 * skew + 2) - skew - 1 } else { g.int_in(0, step + 1) }
+    let secret = ro_secret(g, 0)
+    var code = hotp(secret, near, digits: digits, algo: ro_algo(algo), encoder: ro_enc(enc))
+    match g.int_in(0, 4) {
+      0 => {
+        if code.len() > 0 {
+          code = code[1..]
+        }
+      }
+      1 => code = g.pick(["", "1", "12345", "123456789", "abcdefgh"]) + code
+      _ => {}
+    }
+    if g.chance(8) {
+      code = g.pick(["", "12345", "123456789", "abcdefgh", "000000"])
+    }
+    let input = [secret.to_hex(), code, "${unix}", "${per}", "${digits}", algo, "${skew}", enc].join("\n").bytes()
+    let okv = verify(secret, code, unix, period: per, digits: digits, algo: ro_algo(algo), skew: skew, encoder: ro_enc(enc)).is_some()
+    g.expect("verify", input, (if okv { "y" } else { "n" }).bytes().to_hex())
+  } else if k < 15 {
+    // a Key's URL text
+    let kind = g.pick(["totp", "hotp"])
+    let issuer = g.pick(["Example", "ACME Co", "a:b", "x/y", "100%", "a&b=c", "é"])
+    let account = g.pick(["alice@example.com", "bob", "a b", "c:d", "ü", "%41", "x?y"])
+    let secret = ro_secret(g, 1)
+    let per = g.pick([15, 30, 60, 90])
+    let digits = g.int_in(6, 8)
+    let input = [kind, issuer, account, secret.to_hex(), "${per}", "${digits}", algo].join("\n").bytes()
+    let metal = ro_algo(algo)
+    let got = if kind == "totp" {
+      uri(issuer, account, secret, period: per, digits: digits, algo: metal)
+    } else {
+      hotp_uri(issuer, account, secret, digits: digits, algo: metal)
+    }
+    g.expect("uri", input, got.bytes().to_hex())
+  } else {
+    // a parsed Key: the URL text std/otp builds, read back
+    let kind = g.pick(["totp", "hotp"])
+    let issuer = g.pick(["Example", "ACME Co", "a:b", "x/y", "100%", "a&b=c", "é"])
+    let account = g.pick(["alice@example.com", "bob", "a b", "c:d", "ü", "%41", "x?y"])
+    let secret = ro_secret(g, 1)
+    let per = g.pick([15, 30, 60, 90])
+    let digits = g.int_in(6, 8)
+    let metal = ro_algo(algo)
+    var u = if kind == "totp" {
+      uri(issuer, account, secret, period: per, digits: digits, algo: metal)
+    } else {
+      hotp_uri(issuer, account, secret, digits: digits, algo: metal)
+    }
+    let steam = g.chance(6)
+    if steam {
+      u = u + "&encoder=steam"
+    }
+    let got = match parse_uri(u) {
+      Err(_) => "err".bytes().to_hex()
+      Ok(key) => {
+        let sb = match key.secret_bytes() {
+          Ok(b) => b.to_hex()
+          Err(_) => "err"
+        }
+        let enc = if key.encoder is Encoder.Steam { "steam" } else { "dec" }
+        [key.kind, key.issuer, key.account, key.secret, "${key.period}", "${key.digits}", ro_algo_name(key.algo), enc, sb].join("|").bytes().to_hex()
+      }
+    }
+    g.expect("parse", u.bytes(), got)
+  }
 }
