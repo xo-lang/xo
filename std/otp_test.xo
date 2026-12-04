@@ -103,3 +103,14 @@ test "a 10 byte secret is 16 base32 letters and a 17 byte one is not padded (pqu
   expect(e.contains("=")) == false
   expect(uri("Snake Oil", "alice@example.com", s17).contains("issuer=Snake%20Oil")) == true
 }
+
+test "a valid secret with no digits named is six digits (pquerna TestGenerateCodeCustom)" {
+  expect(hotp(SEC_SHA1, 1).len()) == 6
+  expect(totp(SEC_SHA1, 59).len()) == 6
+}
+
+test "a 20 byte secret is 32 base32 letters and a given secret is kept (pquerna TestGenerate)" {
+  expect(base32.encode(generate_secret(os.rand, len: 20), base32.Base32.RawStd).len()) == 32
+  let u = uri("SnakeOil", "alice@example.com", b"helloworld")
+  expect((parse_uri(u)?).secret_bytes()?) == b"helloworld"
+}

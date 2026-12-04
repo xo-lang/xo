@@ -1,5 +1,17 @@
 # std/otp changes
 
+## 2026-12-03: test: the last of pquerna/otp v1.5.0's hotp and totp cases (task #1301)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1301 (DeepSeek trial, owner 2026-12-03)
+- Go reference: github.com/pquerna/otp v1.5.0 hotp/hotp_test.go and totp/totp_test.go (Copyright 2014 Paul Querna, Apache-2.0): TestGenerateCodeCustom's default six digits, TestGenerate's 20 byte secret and its given secret
+- Test: std/otp_test.xo, 2 tests: hotp and totp with no digits named give six digits; a 20 byte secret is 32 base32 letters and a secret given to uri reads back from parse_uri; `xo test --std-module=otp` 12 passed
+- Shipped in: not yet released
+
+No std/otp behavior changed. The corpus (internal/stdtest) already runs
+the same properties on random inputs.
+
 ## 2026-12-03: test: pquerna/otp's own unit test cases as std/otp_test.xo (task #1259)
 
 - Kind: test
