@@ -1,0 +1,158 @@
+// Command random is std/random's reference program (decision 0764 item
+// 7, task #1432): each `ID KIND HEX` line in, Go's math/rand/v2 answers
+// out as `ID ANSWER`, the answer a "|"-joined list of draws from one
+// rand.New(rand.NewChaCha8(seed)). The input lines are the 32-byte seed
+// in hex, then one operation per line: w (Uint64), f (Float64, its bits
+// with to_general(17) text), b (Uint64 & 1), n:N (IntN), e (NormFloat64, bits), x
+// (ExpFloat64, bits), p:N (Perm, joined by -), s:N (Shuffle of 0..N-1,
+// joined by -).
+package main
+
+import (
+	"bufio"
+	"encoding/hex"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// fmtf is strconv.FormatFloat(f, 'g', 17, 64): 17 digits read the
+// double back, and std/random_test compares Float.to_general(17)
+func fmtf(f float64) string { return strconv.FormatFloat(f, 'g', 17, 64) }
+
+func answer(kind, in string) (string, bool) {
+	f := strings.Split(in, "\n")
+	if len(f) < 2 {
+		return "", false
+	}
+	seed, err := hex.DecodeString(f[0])
+	if err != nil || len(seed) != 32 {
+		return "", false
+	}
+	var s [32]byte
+	copy(s[:], seed)
+	r := rand.New(rand.NewChaCha8(s))
+	sr := &stdRand{Rand: r}
+	var out []string
+	for _, op := range f[1:] {
+		switch {
+		case op == "w":
+			out = append(out, strconv.FormatInt(int64(r.Uint64()), 10))
+		case op == "f":
+			out = append(out, fmtf(float64(r.Uint64()>>11)/float64(uint64(1)<<53)))
+		case op == "b":
+			if r.Uint64()&1 == 1 {
+				out = append(out, "true")
+			} else {
+				out = append(out, "false")
+			}
+		case op == "e":
+			out = append(out, fmtf(sr.normStd()))
+		case op == "x":
+			out = append(out, fmtf(sr.expStd()))
+		case strings.HasPrefix(op, "n:"):
+			n, err := strconv.Atoi(op[2:])
+			if err != nil || n <= 0 {
+				return "", false
+			}
+			out = append(out, strconv.Itoa(intN(r, n)))
+		case strings.HasPrefix(op, "p:"):
+			n, err := strconv.Atoi(op[2:])
+			if err != nil || n < 0 {
+				return "", false
+			}
+			p := stdPerm(r, n)
+			var ps []string
+			for _, v := range p {
+				ps = append(ps, strconv.Itoa(v))
+			}
+			out = append(out, strings.Join(ps, "-"))
+		case strings.HasPrefix(op, "s:"):
+			n, err := strconv.Atoi(op[2:])
+			if err != nil || n < 0 {
+				return "", false
+			}
+			xs := make([]int, n)
+			for i := range xs {
+				xs[i] = i
+			}
+			stdShuffle(r, xs)
+			var ss []string
+			for _, v := range xs {
+				ss = append(ss, strconv.Itoa(v))
+			}
+			out = append(out, strings.Join(ss, "-"))
+		default:
+			return "", false
+		}
+	}
+	return hex.EncodeToString([]byte(strings.Join(out, "|"))), true
+}
+
+// intN is std/random's int in [0,n): one word a try, a value below
+// limit = max - max%span (std.md 3.4).
+func intN(r *rand.Rand, n int) int {
+	all := ^uint64(0)
+	span := uint64(n)
+	limit := all - all%span
+	for {
+		v := r.Uint64()
+		if v < limit {
+			return int(v % span)
+		}
+	}
+}
+
+// stdPerm is std/random.perm: Fisher-Yates from the end over intN.
+func stdPerm(r *rand.Rand, n int) []int {
+	p := make([]int, n)
+	for i := range p {
+		p[i] = i
+	}
+	for i := n - 1; i > 0; i-- {
+		j := intN(r, i+1)
+		p[i], p[j] = p[j], p[i]
+	}
+	return p
+}
+
+// stdShuffle is std/random's shuffle over intN(0, i+1).
+func stdShuffle(r *rand.Rand, xs []int) {
+	for i := len(xs) - 1; i > 0; i-- {
+		j := intN(r, i+1)
+		xs[i], xs[j] = xs[j], xs[i]
+	}
+}
+
+// stdRand is a math/rand/v2 Rand whose float draws are std/random's.
+type stdRand struct{ *rand.Rand }
+
+func (r *stdRand) stdFloat() float64 {
+	return float64(r.Uint64()>>11) / float64(uint64(1)<<53)
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		a, ok := answer(f[1], string(b))
+		if err != nil || !ok {
+			fmt.Fprintf(os.Stderr, "random: bad line %q\n", sc.Text())
+			os.Exit(2)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], a)
+	}
+}
