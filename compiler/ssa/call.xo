@@ -291,6 +291,8 @@ fn (var b: Builder) cpu_call(x: Expr, ci: check.CallInfo) -> Int? {
     // two blocks (one pair of x86chacha.xo's rows): amd64 only, where a
     // 64 byte AEAD record's two blocks cost half of chacha_blocks4
     "chacha_blocks2" => if b.goarch == "amd64" { "chacha_blocks2" } else { "" }
+    // the same with AVX-512VL's vprold (task #1090), amd64 only
+    "chacha_blocks2_vl" => if b.goarch == "amd64" { "chacha_blocks2_vl" } else { "" }
     // decision 0669: Go's chacha8rand block, NEON on arm64, SSSE3 on
     // amd64 (ssa x86chacha.xo, task #87), LLVM's vectors on both; wasm
     // runs the body

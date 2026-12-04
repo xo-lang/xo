@@ -73,6 +73,11 @@ pub const HW_KECCAK: Int = 16384
 /// x86-64's ADX and BMI2 (CPUID.7 EBX bits 19 and 8: adcx, adox, mulx;
 /// mac_row_adx's kernel, ssa x86adx.xo), as Go's bigmod supportADX.
 pub const HW_ADX: Int = 32768
+/// x86-64's AVX-512F and AVX-512VL (CPUID.7 EBX bits 16 and 31, XCR0's
+/// opmask, ZMM and SSE/AVX states saved: bits 1, 2, 5, 6, 7), as Go's
+/// X86.HasAVX512VL: the EVEX forms of the xmm and ymm instructions, for
+/// chacha_blocks2_vl's vprold (task #1090).
+pub const HW_AVX512VL: Int = 65536
 /// The bit hw() keeps in its word once it has looked.
 const HW_KNOWN = 4
 /// rt.static_word: hw()'s word (0 until the first call).
@@ -171,7 +176,7 @@ pub fn hw() -> Int {
   let p = rt.static_word(W_HW)
   let k = rt.slot_load[Int](p, 0, 0)
   if k != 0 {
-    return k & (HW_AES | HW_CLMUL | HW_SHA256 | HW_FMA | HW_SSSE3 | HW_AVX2 | HW_CRC32 | HW_SHA3 | HW_CRC32C | HW_VPCLMUL | HW_SHA1 | HW_SHA512 | HW_DIT | HW_KECCAK | HW_ADX)
+    return k & (HW_AES | HW_CLMUL | HW_SHA256 | HW_FMA | HW_SSSE3 | HW_AVX2 | HW_CRC32 | HW_SHA3 | HW_CRC32C | HW_VPCLMUL | HW_SHA1 | HW_SHA512 | HW_DIT | HW_KECCAK | HW_ADX | HW_AVX512VL)
   }
   let d = if lowered() != 0 { detect() } else { 0 }
   // keccak_f1600's kernel: with the SHA3 extension on arm64, on every
@@ -219,7 +224,8 @@ fn detect() -> Int {
       let sse_bits = (1 << 9) | (1 << 19)
       let avx_bits = (1 << 27) | (1 << 28)
       let avx2 = (c & avx_bits) == avx_bits && (xgetbv0() & 6) == 6 && (b.shr_logical(5) & 1) != 0
-      (if (c.shr_logical(25) & 1) != 0 { HW_AES } else { 0 }) | (if (c.shr_logical(1) & 1) != 0 { HW_CLMUL } else { 0 }) | (if (b.shr_logical(29) & 1) != 0 { HW_SHA256 | HW_SHA1 } else { 0 }) | (if fma { HW_FMA } else { 0 }) | (if (c & sse_bits) == sse_bits { HW_SSSE3 } else { 0 }) | (if avx2 { HW_AVX2 } else { 0 }) | (if (c.shr_logical(20) & 1) != 0 { HW_CRC32C } else { 0 }) | (if avx2 && (cpuid7_ecx().shr_logical(10) & 1) != 0 { HW_VPCLMUL } else { 0 }) | (if (b.shr_logical(19) & 1) != 0 && (b.shr_logical(8) & 1) != 0 { HW_ADX } else { 0 })
+      let avx512vl = (c & avx_bits) == avx_bits && (xgetbv0() & 0xe6) == 0xe6 && (b.shr_logical(16) & 1) != 0 && (b.shr_logical(31) & 1) != 0
+      (if (c.shr_logical(25) & 1) != 0 { HW_AES } else { 0 }) | (if (c.shr_logical(1) & 1) != 0 { HW_CLMUL } else { 0 }) | (if (b.shr_logical(29) & 1) != 0 { HW_SHA256 | HW_SHA1 } else { 0 }) | (if fma { HW_FMA } else { 0 }) | (if (c & sse_bits) == sse_bits { HW_SSSE3 } else { 0 }) | (if avx2 { HW_AVX2 } else { 0 }) | (if (c.shr_logical(20) & 1) != 0 { HW_CRC32C } else { 0 }) | (if avx2 && (cpuid7_ecx().shr_logical(10) & 1) != 0 { HW_VPCLMUL } else { 0 }) | (if (b.shr_logical(19) & 1) != 0 && (b.shr_logical(8) & 1) != 0 { HW_ADX } else { 0 }) | (if avx512vl { HW_AVX512VL } else { 0 })
     }
     _ => 0
   }
@@ -2027,6 +2033,14 @@ pub fn chacha_blocks4(dst: Int, src: Int, st: Int) { chacha_blocks4_soft(dst, sr
 /// block in one call). amd64 with SSSE3 runs one pair of
 /// ssa.chacha4_x86_lines' rows; elsewhere this body.
 pub fn chacha_blocks2(dst: Int, src: Int, st: Int) {
+  chacha_block_xor(dst, src, st, 0)
+  chacha_block_xor(dst.wrapping_add(64), src.wrapping_add(64), st, 1)
+}
+
+/// chacha_blocks2 with AVX-512VL's rotations (task #1090): amd64 lowers
+/// it to ssa.chacha2_vl_x86_lines (vprold for each rotation). Call it
+/// only when hw() has HW_AVX512VL; elsewhere this body.
+pub fn chacha_blocks2_vl(dst: Int, src: Int, st: Int) {
   chacha_block_xor(dst, src, st, 0)
   chacha_block_xor(dst.wrapping_add(64), src.wrapping_add(64), st, 1)
 }

@@ -717,7 +717,14 @@ fn small4(key: Bytes, nonce: Bytes, src: Bytes) -> Str {
     rt.mem_store(st, 64 + 4 * b, if b + 1 < lanes { b + 1 } else { 0 }, 4)
   }
   if lanes == 2 {
-    cpu.chacha_blocks2(sp, sp, st)
+    // AVX-512VL's vprold where the CPU has it (task #1090): the two
+    // blocks' rounds are latency bound, and a rotation is one
+    // instruction there, up to four with SSSE3
+    if (cpu.hw() & cpu.HW_AVX512VL) != 0 {
+      cpu.chacha_blocks2_vl(sp, sp, st)
+    } else {
+      cpu.chacha_blocks2(sp, sp, st)
+    }
   } else {
     cpu.chacha_stream4(sp, sp, st, 256)
   }

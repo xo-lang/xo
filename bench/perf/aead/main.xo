@@ -47,15 +47,15 @@ fn main(os: Os) uses stdio, env {
   let small = data(64)
   let big = data(1 << 20)
   var s = 0
-  // [reps] after gcm_small: the workload reps times over (1 when left
-  // out), so a --ab row reaches 100 ms (task #1076)
+  // [reps] after gcm_small or chacha_small: the workload reps times over
+  // (1 when left out), so a --ab row reaches 100 ms (tasks #1076, #1090)
   let reps = Int.parse(os.env.args().get(1) ?? "1") ?? 1
   if w == "gcm_small" {
     s = round(crypto.Aead.AesGcm, small, 200000 * reps)
   } else if w == "gcm_big" {
     s = round(crypto.Aead.AesGcm, big, 40)
   } else if w == "chacha_small" {
-    s = round(crypto.Aead.ChaCha20Poly1305, small, 200000)
+    s = round(crypto.Aead.ChaCha20Poly1305, small, 200000 * reps)
   } else if w == "chacha_big" {
     s = round(crypto.Aead.ChaCha20Poly1305, big, 40)
   } else if w == "cbc_small" {

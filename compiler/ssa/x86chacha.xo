@@ -25,9 +25,12 @@ pub fn chacha4_x86_xmms() -> List[Int] { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 
 
 /// One step of a quarter round on a block's rows (x += y; z ^= x;
 /// z rotated left by r), with t its scratch register.
-fn x86_chacha_step(x: Int, y: Int, z: Int, r: Int, t: Int) -> List[Str] {
+fn x86_chacha_step(x: Int, y: Int, z: Int, r: Int, t: Int, vl: Bool) -> List[Str] {
   var s = ["paddd %xmm${y}, %xmm${x}", "pxor %xmm${x}, %xmm${z}"]
-  if r == 16 {
+  if vl {
+    // AVX-512VL's rotation, one instruction for every r (task #1090)
+    s.push("vprold $${r}, %xmm${z}, %xmm${z}")
+  } else if r == 16 {
     s.push("pshufb %xmm10, %xmm${z}")
   } else if r == 8 {
     s.push("pshufb %xmm11, %xmm${z}")
@@ -39,11 +42,11 @@ fn x86_chacha_step(x: Int, y: Int, z: Int, r: Int, t: Int) -> List[Str] {
 
 /// A half round of both blocks: the quarter round's four steps on the
 /// columns, P's and Q's interleaved.
-fn x86_chacha_half() -> List[Str] {
+fn x86_chacha_half(vl: Bool = false) -> List[Str] {
   var t: List[Str] = []
   // (a, b, d, r): a += b; d ^= a; d <<<= r
   for (a, b, d, r) in [(0, 1, 3, 16), (2, 3, 1, 12), (0, 1, 3, 8), (2, 3, 1, 7)] {
-    t = t + x86_chacha_step(a, b, d, r, 8) + x86_chacha_step(a + 4, b + 4, d + 4, r, 9)
+    t = t + x86_chacha_step(a, b, d, r, 8, vl) + x86_chacha_step(a + 4, b + 4, d + 4, r, 9, vl)
   }
   t
 }
@@ -61,7 +64,7 @@ fn x86_chacha_diag(b: Int, c: Int, d: Int) -> List[Str] {
 /// Blocks k and k + 1 of the group at r8/r9 (their counters at st's
 /// words 16 + k and 17 + k): the rows loaded, 20 rounds, the state added
 /// back, xored with src's 128 bytes into dst's.
-fn x86_chacha_pair(k: Int, st: Str) -> List[Str] {
+fn x86_chacha_pair(k: Int, st: Str, vl: Bool = false) -> List[Str] {
   var t: List[Str] = []
   for (o, b) in [(0, k), (4, k + 1)] {
     t = t + [
@@ -75,7 +78,7 @@ fn x86_chacha_pair(k: Int, st: Str) -> List[Str] {
     ]
   }
   t = t + ["movl $10, %ecx", "2:"]
-  t = t + x86_chacha_half() + x86_chacha_diag(57, 78, 147) + x86_chacha_half() + x86_chacha_diag(147, 78, 57)
+  t = t + x86_chacha_half(vl) + x86_chacha_diag(57, 78, 147) + x86_chacha_half(vl) + x86_chacha_diag(147, 78, 57)
   t = t + ["subl $1, %ecx", "jnz 2b"]
   for (o, b) in [(0, k), (4, k + 1)] {
     let at = 64 * b
@@ -108,6 +111,14 @@ pub fn chacha4_x86_lines(d: Str, s: Str, st: Str, n: Str) -> List[Str] {
 /// rt.chacha_blocks2: chacha4_x86_lines' first pair only (blocks 0 and 1,
 /// 128 bytes), its registers a subset of chacha4_x86_lines'.
 pub fn chacha2_x86_lines(d: Str, s: Str, st: Str) -> List[Str] { x86_chacha_setup(d, s) + x86_chacha_pair(0, st) }
+
+/// rt.chacha_blocks2_vl (task #1090): chacha2_x86_lines with AVX-512VL's
+/// vprold for each rotation, one instruction where SSSE3 takes a pshufb
+/// (16, 8) or four (12, 7): the two block kernel is latency bound, and a
+/// C model of it ran 111.8 ns against 133.5 with SSE's rotations on Zen 5
+/// (task #1076's notes). No pshufb tables; its registers a subset of
+/// chacha4_x86_lines'.
+pub fn chacha2_vl_x86_lines(d: Str, s: Str, st: Str) -> List[Str] { ["movq ${d}, %r8", "movq ${s}, %r9"] + x86_chacha_pair(0, st, true) }
 
 /// pshufb's rotation tables in xmm10 and xmm11, dst in r8 and src in r9.
 fn x86_chacha_setup(d: Str, s: Str) -> List[Str] {

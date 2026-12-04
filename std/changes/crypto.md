@@ -1,5 +1,17 @@
 # std/crypto changes
 
+## 2026-12-04: perf: ChaCha20-Poly1305 rotates with AVX-512VL for a small message, 11% faster on amd64
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1076's ceiling study (a C model of the two block kernel with vprold ran 111.8 ns against 133.5 with SSE's rotations on the linux/amd64 host), task #1090 (owner decision #549)
+- Go reference: none (Go's chacha20 on amd64 has no AVX-512 kernel); OpenSSL's chacha-x86_64.pl uses vprold in its AVX-512VL paths
+- Change: cpu.HW_AVX512VL (CPUID.7 EBX bits 16 and 31, XCR0 0xe6) and cpu.chacha_blocks2_vl, chacha_blocks2 with vprold for every rotation; chacha.xo's two lane path takes it when the CPU has the bit, else the SSSE3 kernel as before.
+- Measured: `xo bench --ab` on the linux/amd64 host (Zen 5, AVX-512VL), bench/perf/aead chacha_small 4 (four times the workload), 6 rounds, 5569b30210 to this change: wall 314.1 to 279.6 ms, 0.89 (95%: 0.883 to 0.891), better; cpu 0.893 (0.884 to 0.894), better
+- Test: cpu_test.xo "chacha_blocks2_vl is chacha_blocks2" (7 states, in place and not) on the linux/amd64 host with the amd64 and LLVM backends; enc_amd64_test.xo's vprold cases (Apple clang 21's bytes)
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
 ## 2026-12-01: perf: AES-GCM hashes a short aad without copying the key's tables, 3% faster for a small message on amd64
 
 - Kind: perf

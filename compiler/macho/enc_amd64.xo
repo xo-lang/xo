@@ -893,6 +893,23 @@ fn (var e: XB) inst(mn: Str, ops: List[XOp]) {
     e.byte(0xb9)
     return e.modrm(ops[2].reg, ops[0])
   }
+  if mn == "vprold" {
+    // AVX-512VL's EVEX.128 or EVEX.256.66.0F.W0 72 /1 ib (task #1090:
+    // ChaCha20's rotations, ssa x86chacha.xo): an immediate, the source,
+    // the destination (EVEX.vvvv); registers 0 to 15 only, no mask, no
+    // broadcast. P0: R, X, R' unused (1, inverted), B the source's high
+    // bit (inverted), map 0F; P1: W0, vvvv, pp 66; P2: L, V' 1
+    if n != 3 || ops[0].kind != XO_IMM || ops[1].kind != XO_REG || ops[2].kind != XO_REG || ops[1].rclass != RC_XMM || ops[2].rclass != RC_XMM || ops[1].size != ops[2].size {
+      return e.fail("vprold takes an immediate, xmm or ymm, a register of the same width")
+    }
+    e.byte(0x62)
+    e.byte(0xd1 | (if ops[1].reg >= 8 { 0 } else { 0x20 }))
+    e.byte(((15 - ops[2].reg) << 3) | 0x05)
+    e.byte(if ops[1].size == 32 { 0x28 } else { 0x08 })
+    e.byte(0x72)
+    e.byte(0xc8 | (ops[1].reg & 7))
+    return e.immn(ops[0], 1)
+  }
   if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpmovmskb" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
     return e.avx2(mn, ops)
   }

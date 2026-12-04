@@ -268,6 +268,33 @@ test "chacha_blocks2 is chacha_blocks4's first two blocks (SSSE3 on amd64), in p
   }
 }
 
+test "chacha_blocks2_vl is chacha_blocks2 (AVX-512VL on amd64, where the CPU has it), in place and not" {
+  if target.arch != TargetArch.Amd64 || (hw() & HW_AVX512VL) != 0 {
+    for seed in 0..6 {
+      var st = test_words(41 + seed, 10)
+      if seed % 2 == 1 {
+        st[8] = (st[8] & 4294967295) | 4294967295.wrapping_shl(32)
+      }
+      let src = test_words(51 + seed, 16)
+      for inplace in [false, true] {
+        var want = List[Int].with_capacity(16)
+        var got = List[Int].with_capacity(16)
+        for w in src {
+          want.push(if inplace { w } else { 0 })
+          got.push(if inplace { w } else { 0 })
+        }
+        let s = if inplace { lanes_addr(got) } else { lanes_addr(src) }
+        let sw = if inplace { lanes_addr(want) } else { lanes_addr(src) }
+        chacha_blocks2(lanes_addr(want), sw, lanes_addr(st))
+        chacha_blocks2_vl(lanes_addr(got), s, lanes_addr(st))
+        for i in 0..16 {
+          expect(got[i]) == want[i]
+        }
+      }
+    }
+  }
+}
+
 test "chacha_stream8 is chacha_stream4's body (AVX2, 512 byte groups and a 256 byte tail, where the CPU has it)" {
   if target.arch != TargetArch.Amd64 || (hw() & HW_AVX2) != 0 {
     for blocks in 0..9 {

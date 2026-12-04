@@ -1185,11 +1185,13 @@ fn (var g: Gen) inline_rt_2(v: Int) -> Bool {
       clob = clob + ",~{memory},~{dirflag},~{fpsr},~{flags}"
       g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))}, ptr ${g.raw_ptr(g.f.arg(x.args, 2))}, i64 ${g.op(g.f.arg(x.args, 3))})")
     }
-    "rt.chacha_blocks2" => {
-      // amd64 only (ssa call.xo): ssa.chacha2_x86_lines as inline asm,
-      // chacha_stream4's registers clobbered
+    "rt.chacha_blocks2" | "rt.chacha_blocks2_vl" => {
+      // amd64 only (ssa call.xo): ssa.chacha2_x86_lines (or its
+      // AVX-512VL form, task #1090) as inline asm, chacha_stream4's
+      // registers clobbered
       var t: List[Str] = []
-      for l in ssa.chacha2_x86_lines("@0@", "@1@", "@2@") {
+      let ls = if g.f.name_is(x, "rt.chacha_blocks2_vl") { ssa.chacha2_vl_x86_lines("@0@", "@1@", "@2@") } else { ssa.chacha2_x86_lines("@0@", "@1@", "@2@") }
+      for l in ls {
         t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2"))
       }
       var clob = "r,r,r"
