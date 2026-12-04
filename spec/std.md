@@ -3080,8 +3080,8 @@ pub fn indent(text: Str, prefix: Str = "", indent: Str = "  ") -> Str ! DecodeEr
 pub fn compact(text: Str) -> Str ! DecodeErr                                            // Go's Compact
 pub fn html_escape(text: Str) -> Str                                                    // Go's HTMLEscape: < > & U+2028 U+2029 as \u escapes
 
-struct DecodeErr { path: Str, msg: Str }    // displays as "at $.user.email: expected string"; a Map key's segment is ["KEY"], quoted (decision 0725): "at $.users[\"ann\"].age: expected integer"
-fn (e: DecodeErr) go_text() -> Str    // encoding/json's text of a syntax error (decision 0553): "unexpected end of JSON input", "invalid character '}' looking for beginning of value"; a text that ends inside a literal or number gives the truncation text (Go names the literal) until DecodeErr gains a field; any other error returns msg
+struct DecodeErr { path: Str, msg: Str, go: Str = "" }    // go: encoding/json's text where go_text cannot derive it from msg, else ""; it displays as "at $.user.email: expected string"; a Map key's segment is ["KEY"], quoted (decision 0725): "at $.users[\"ann\"].age: expected integer"
+fn (e: DecodeErr) go_text() -> Str    // encoding/json's text of a syntax error (decision 0553): "unexpected end of JSON input", "invalid character '}' looking for beginning of value"; a text that ends inside a literal, number or escape gives "invalid character ' ' in literal null (expecting 'l')" (msg keeps "invalid JSON: unexpected EOF", Decoder's text); a number past Float's range outside a struct field gives "json: cannot unmarshal number 1e400 into Go value of type float64" (task #1355); any other error returns msg
 
 enum Patch[T] { Absent, Null, Value(v: T) } derive Json
 fn (p: Patch[T]) apply_to(current: T) -> T    // Value(v) gives v; Absent and Null keep current

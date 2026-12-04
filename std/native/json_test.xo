@@ -3562,27 +3562,10 @@ const JTS: embed.Dir = embed("testdata/jsontestsuite")
 
 fn jts_hex(s: Str) -> Str { s.bytes().to_hex() }
 
-// The files where this module's text differs from Go's Unmarshal, with
-// this module's text; both reject each of them.
-// - i_number_*: a number past Float's range. Go: "json: cannot unmarshal
-//   number 1e+9999 into Go value of type float64" (an UnmarshalTypeError
-//   for the any's float64).
-// - the input ends inside a literal or a \ escape: Go's scanner steps a
-//   space at EOF, "invalid character ' ' in literal null (expecting 'l')";
-//   go_text gives the truncation text there (its doc comment, decision
-//   0553: the literal needs a field on DecodeErr). Decoder.Decode says
-//   "unexpected EOF" for the same inputs.
-const JTS_KNOWN: Map[Str, Str] = {
-  "i_number_huge_exp.json": "number out of range",
-  "i_number_neg_int_huge_exp.json": "number out of range",
-  "i_number_pos_double_huge_exp.json": "number out of range",
-  "i_number_real_neg_overflow.json": "number out of range",
-  "i_number_real_pos_overflow.json": "number out of range",
-  "n_string_start_escape_unclosed.json": "unexpected end of JSON input",
-  "n_structure_unclosed_array_partial_null.json": "unexpected end of JSON input",
-  "n_structure_unclosed_array_unfinished_false.json": "unexpected end of JSON input",
-  "n_structure_unclosed_array_unfinished_true.json": "unexpected end of JSON input",
-}
+// Every file gets Go's text since task #1355 (a number past Float's range,
+// an input that ends inside a literal or escape); a file whose text may
+// differ again goes here, with this module's text.
+const JTS_KNOWN: Map[Str, Str] = {}
 
 test "JSONTestSuite: y_ parses, n_ fails, every file as Go's Unmarshal with its text" {
   var bad: List[Str] = []
@@ -3628,23 +3611,10 @@ test "JSONTestSuite: y_ parses, n_ fails, every file as Go's Unmarshal with its 
 // Rows where this module differs from Go's v1 Unmarshal into an any, by
 // input in hex, with this module's result:
 // - an integer past 2^53 stays an exact Int in a json.Value; Go's any
-//   holds a float64 (Go's Decoder.UseNumber keeps the digits, as here);
-// - at the end of the input inside a number or literal, go_text says
-//   "unexpected end of JSON input" where Unmarshal names the missing
-//   byte (the gap go_text's doc comment records, decision 0553);
-// - a number past Float64's range is "number out of range" here and an
-//   UnmarshalTypeError in Go; both reject it.
+//   holds a float64 (Go's Decoder.UseNumber keeps the digits, as here).
 const GO_ROWS_KNOWN: Map[Str, Str] = {
   "313233343536373839303132333435363738": "ok 123456789012345678",
   "39303037313939323534373430393933": "ok 9007199254740993",
-  "312e": "err unexpected end of JSON input",
-  "3165": "err unexpected end of JSON input",
-  "31652b": "err unexpected end of JSON input",
-  "2d": "err unexpected end of JSON input",
-  "747275": "err unexpected end of JSON input",
-  "6e756c": "err unexpected end of JSON input",
-  "3165343030": "err number out of range",
-  "2d3165343030": "err number out of range",
 }
 
 test "Go's decode, encode and scanner rows: decode then encode as Unmarshal and Marshal" {
@@ -3675,4 +3645,56 @@ test "Go's decode, encode and scanner rows: decode then encode as Unmarshal and 
   }
   expect(n) == 91
   expect(bad) == []
+}
+
+struct ValField1355 {
+  a: json.Value
+} derive Json
+
+// Go 1.26's Unmarshal text where the input ends inside an escape, number
+// or literal (its scanner steps a ' ' there) and for a number past
+// float64's range in an any (an UnmarshalTypeError), task #1355; msg
+// keeps Decoder's "unexpected EOF" and DecodeErr.go holds Unmarshal's text.
+test "go_text at the end of a literal, number or escape and for a number past Float's range (task #1355)" {
+  let rows: List[(Str, Str, Str)] = [
+    ("1.", "invalid character ' ' after decimal point in numeric literal", "invalid JSON: unexpected EOF"),
+    ("1e+", "invalid character ' ' in exponent of numeric literal", "invalid JSON: unexpected EOF"),
+    ("-", "invalid character ' ' in numeric literal", "invalid JSON: unexpected EOF"),
+    ("{\"a\":tr", "invalid character ' ' in literal true (expecting 'u')", "invalid JSON: unexpected EOF"),
+    ("[nul", "invalid character ' ' in literal null (expecting 'l')", "invalid JSON: unexpected EOF"),
+    ("[\"\\", "invalid character ' ' in string escape code", "invalid JSON: unexpected EOF"),
+    ("[\"\\u12", "invalid character ' ' in \\u hexadecimal character escape", "invalid JSON: unexpected EOF"),
+    ("\"abc", "unexpected end of JSON input", "invalid JSON: unexpected EOF"),
+    ("[1", "unexpected end of JSON input", "invalid JSON: EOF"),
+    ("1e400", "json: cannot unmarshal number 1e400 into Go value of type float64", "cannot unmarshal number 1e400 into Float"),
+    ("{\"a\":[1,{\"b\":-1e400}]}", "json: cannot unmarshal number -1e400 into Go value of type float64", "cannot unmarshal number -1e400 into Float"),
+  ]
+  for (src, want_go, want_msg) in rows {
+    match json.decode[json.Value](src.bytes()) {
+      Ok(_) => expect("${src}: ok") == "${src}: ${want_go}"
+      Err(e) => {
+        expect("${src}: ${e.go_text()}") == "${src}: ${want_go}"
+        expect("${src}: ${e.msg}") == "${src}: ${want_msg}"
+      }
+    }
+  }
+  // the path inside the Value names the number, as parse_value does
+  match json.decode[json.Value]("{\"a\":[1,{\"b\":1e400}]}".bytes()) {
+    Ok(_) => fault("accepted")
+    Err(e) => expect(e.path) == "$[\"a\"][1][\"b\"]"
+  }
+  match json.decode[ValField1355]("{\"a\":[1e400]}".bytes()) {
+    Ok(_) => fault("accepted")
+    Err(e) => {
+      expect(e.path) == "$.a[0]"
+      expect(e.msg) == "cannot unmarshal number 1e400 into Float"
+    }
+  }
+  // decode_go: encoding/json's text for the struct's any field
+  match json.decode_go[ValField1355]("{\"a\":[1e400]}".bytes()) {
+    Ok(_) => fault("accepted")
+    Err(e) => expect(e.msg) == "json: cannot unmarshal number 1e400 into Go struct field ValField1355.a of type float64"
+  }
+  // Decoder.Token's text is unchanged: "unexpected EOF"
+  expect(show_tokens("tru")) == "ERR invalid JSON: unexpected EOF"
 }

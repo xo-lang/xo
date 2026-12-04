@@ -1302,9 +1302,22 @@ fn (var b: Builder) json_dec_body(d: Dec, ct: Int) {
     b.if_then_end(nn, jn)
   }
   if b.is_json_value(ct) {
-    // a json.Value field: the node as it is (None only for a number out
-    // of Float's range, parse_value's error)
-    b.dec_opt(d, b.json_native_call("value_at", t, [d.src, d.tape, i]), "number out of range")
+    // a json.Value field: the node as it is; None only for a number out
+    // of Float's range, with parse_value's error: its path inside the
+    // Value and `cannot unmarshal number 1e400 into Float`, or under
+    // decode_go Go's UnmarshalTypeError for the any's float64 (task #1355)
+    let o = b.json_native_call("value_at", t, [d.src, d.tape, i])
+    let ot = b.vty(o)
+    let some = b.m.variant_index(ot, "Some")
+    let (no, join) = b.if_then_begin(b.add(Op.Ne, bt, Aux.None, [b.add(Op.Tag, it, Aux.None, [o]), b.cint(some)]))
+    if b.dec_go {
+      b.retv(b.dec_err(d, b.const_str(""), b.json_native_call("value_bad_go", st, [d.src, d.tape, i])))
+    } else {
+      let p = b.json_native_call("value_bad_path", st, [d.src, d.tape, i])
+      b.retv(b.dec_err(d, p, b.json_native_call("value_bad_msg", st, [d.src, d.tape, i])))
+    }
+    b.if_then_end(no, join)
+    b.dec_ok(d, b.add(Op.Payload, b.m.types[ot].variants[some].fields[0].ty, Aux.P(tag: some, field: 0), [o]))
     return
   }
   if b.is_json_number(ct) {

@@ -111,12 +111,58 @@ fn go_final(e: json.DecodeErr) -> json.DecodeErr {
 /// "at $.user.email: expected string" (std.md 5).
 fn decodeerr_display(e: json.DecodeErr) -> Str { "at ${e.path}: ${e.msg}" }
 
+/// Whether the error path names a field: a `.` segment outside `[...]`
+/// (a Map key or list index is in brackets).
+fn path_has_field(path: Str) -> Bool {
+  let pb = path.bytes()
+  var in_idx = false
+  var in_q = false
+  var j = 1
+  while j < pb.len() {
+    let c = pb[j]
+    if in_q {
+      if c == 92 {
+        j += 1
+      } else if c == 34 {
+        in_q = false
+      }
+    } else if in_idx && c == 34 {
+      in_q = true
+    } else if c == 91 {
+      in_idx = true
+    } else if c == 93 {
+      in_idx = false
+    } else if !in_idx && c == 46 {
+      return true
+    }
+    j += 1
+  }
+  false
+}
+
 /// encoding/json's text of a syntax error (decision 0553): msg without
-/// "invalid JSON: ", the end of a text as "unexpected end of JSON input".
+/// "invalid JSON: ", the end of a text as "unexpected end of JSON input",
+/// and e.go when set (task #1355: an end inside an escape, number or
+/// literal, where Unmarshal names the ' ' its scanner steps there).
 fn decodeerr_go_text(e: json.DecodeErr) -> Str {
+  if !e.go.is_empty() {
+    return e.go
+  }
   if e.msg.starts_with("invalid JSON: ") {
     let m = e.msg[14..]
     return if m == "EOF" || m == "unexpected EOF" { "unexpected end of JSON input" } else { m }
+  }
+  // a number past Float's range outside a struct field (a json.Value, a
+  // List, a Float): Go's UnmarshalTypeError for the float64 it decodes
+  // into; a struct field's error names the struct, which only decode_go
+  // knows
+  if e.msg.starts_with("cannot unmarshal number ") && !path_has_field(e.path) {
+    if e.msg.ends_with(" into Float") {
+      return "json: " + e.msg[..e.msg.len() - 5] + "Go value of type float64"
+    }
+    if e.msg.ends_with(" into Float32") {
+      return "json: " + e.msg[..e.msg.len() - 7] + "Go value of type float32"
+    }
   }
   e.msg
 }
@@ -235,7 +281,13 @@ fn val_number(n: json.Number) -> json.Value {
 
 /// The DecodeErr of a text that is not JSON.
 fn syntax_failed(src: Bytes) -> json.DecodeErr {
-  json.DecodeErr{path: "$", msg: "invalid JSON: ${jsontext.parse_err(src)}"}
+  let m = jsontext.parse_err_end(src)
+  if m.starts_with("unexpected EOF ") {
+    // Decoder's "unexpected EOF"; Unmarshal names the ' ' its scanner
+    // steps at the end (task #1355)
+    return json.DecodeErr{path: "$", msg: "invalid JSON: unexpected EOF", go: "invalid character ' ' " + m[15..]}
+  }
+  json.DecodeErr{path: "$", msg: "invalid JSON: ${m}"}
 }
 
 fn patch_apply_to[T](p: json.Patch[T], current: T) -> T {
@@ -373,6 +425,31 @@ fn path_text(src: Bytes, tape: List[Int], steps: List[Int]) -> Str {
     }
   }
   b.freeze()
+}
+
+/// A json.Value field's error when value_at is None (the compiler's
+/// decoders, task #1355): the path of the first number past Float's range
+/// under node i, as the decoders build it (jsontext.path_push, innermost
+/// first) ...
+fn value_bad_path(src: Bytes, tape: List[Int], i: Int) -> Str {
+  var steps: List[Int] = []
+  let _ = bad_at(src, tape, i, steps)
+  jsontext.path_push("", path_text(src, tape, steps))
+}
+
+/// ... its message, as parse_value words it ...
+fn value_bad_msg(src: Bytes, tape: List[Int], i: Int) -> Str {
+  var steps: List[Int] = []
+  let at = bad_at(src, tape, i, steps) ?? i
+  jsontext.range_msg(src, tape, at, "Float")
+}
+
+/// ... and decode_go's marker for it: encoding/json decodes the number
+/// into the any's float64 and reports an UnmarshalTypeError for that type.
+fn value_bad_go(src: Bytes, tape: List[Int], i: Int) -> Str {
+  var steps: List[Int] = []
+  let at = bad_at(src, tape, i, steps) ?? i
+  "@@go||number|" + jsontext.go_lit(src, tape, at) + "|float64"
 }
 
 fn parse_value(text: Str) -> json.Value ! json.DecodeErr { parse_bytes(text.bytes()) }

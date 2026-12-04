@@ -64,11 +64,18 @@ const S_OBJ_COMMA: Int = 8
 /// The states in which a value may start, as bits.
 const VALUE_STATES: Int = 0x87
 
-// Errors: 0 none, E_UEOF "unexpected EOF", E_EOF "EOF", or (context << 8) |
+// Errors: 0 none, E_UEOF "unexpected EOF", E_EOF "EOF", EOF_AT | (context << 8) | 32, or (context << 8) |
 // byte for "invalid character <byte> <context>" (contexts below; C_LIT + 8 * literal + k is "in
 // literal <true, false, null> (expecting '<its byte k>')").
 const E_UEOF: Int = 1
 const E_EOF: Int = 2
+
+/// With (context << 8) | ' ': the text ended inside an escape, number or
+/// literal. Its text is "unexpected EOF" (Decoder.Token's), and
+/// parse_err_end adds the context: encoding/json's Unmarshal steps a ' '
+/// through the scanner at the end (scanner.eof), so its SyntaxError names
+/// that byte ("invalid character ' ' in literal true (expecting 'e')").
+const EOF_AT: Int = 1 << 40
 
 const C_VALUE: Int = 1
 const C_ARR_ELEM: Int = 2
@@ -179,7 +186,7 @@ fn str_end(b: Bytes, i0: Int, n: Int) -> Int {
       esc = STR_ESC
       i += 1
       if i >= n {
-        return 0 - E_UEOF
+        return 0 - (EOF_AT | (C_ESCAPE << 8) | 32)
       }
       let e = Int(b[i])
       if e == 117 {
@@ -188,7 +195,7 @@ fn str_end(b: Bytes, i0: Int, n: Int) -> Int {
         while k < 4 {
           i += 1
           if i >= n {
-            return 0 - E_UEOF
+            return 0 - (EOF_AT | (C_HEX << 8) | 32)
           }
           let h = Int(b[i])
           if hex_val(h) < 0 {
@@ -242,7 +249,7 @@ fn scalar_end(b: Bytes, i0: Int, n: Int, c: Int) -> Int {
   if c == 45 {
     i += 1
     if i >= n {
-      return 0 - E_UEOF
+      return 0 - (EOF_AT | (C_NUM << 8) | 32)
     }
     let d = Int(b[i])
     if d < 48 || d > 57 {
@@ -261,7 +268,7 @@ fn scalar_end(b: Bytes, i0: Int, n: Int, c: Int) -> Int {
   if i < n && b[i] == 46 {
     i += 1
     if i >= n {
-      return 0 - E_UEOF
+      return 0 - (EOF_AT | (C_DOT << 8) | 32)
     }
     if !digit(b[i]) {
       return 0 - ((C_DOT << 8) | Int(b[i]))
@@ -276,7 +283,7 @@ fn scalar_end(b: Bytes, i0: Int, n: Int, c: Int) -> Int {
       i += 1
     }
     if i >= n {
-      return 0 - E_UEOF
+      return 0 - (EOF_AT | (C_EXP << 8) | 32)
     }
     if !digit(b[i]) {
       return 0 - ((C_EXP << 8) | Int(b[i]))
@@ -308,7 +315,7 @@ fn lit_end(b: Bytes, i: Int, n: Int, c: Int) -> Int {
   var k = 1
   while k < l {
     if i + k >= n {
-      return 0 - E_UEOF
+      return 0 - (EOF_AT | ((C_LIT + 8 * lit + k) << 8) | 32)
     }
     let x = Int(b[i + k])
     if x != ((w >> (8 * k)) & 255) {
@@ -476,12 +483,24 @@ pub fn parse_err(src: Bytes) -> Str {
   err_text(err)
 }
 
+/// parse_err for a whole text: one that ends inside an escape, number or
+/// literal is "unexpected EOF" and where ("unexpected EOF in literal true
+/// (expecting 'e')"), the context encoding/json's Unmarshal names.
+pub fn parse_err_end(src: Bytes) -> Str {
+  let (_, err) = scan(src)
+  if (err & EOF_AT) != 0 {
+    // err_text's "invalid character ' ' CONTEXT" without its first 22 bytes
+    return "unexpected EOF " + err_text(err ^ EOF_AT)[22..]
+  }
+  err_text(err)
+}
+
 /// The text of an error of scan.
 fn err_text(e: Int) -> Str {
   if e == 0 {
     return ""
   }
-  if e == E_UEOF {
+  if e == E_UEOF || (e & EOF_AT) != 0 {
     return "unexpected EOF"
   }
   if e == E_EOF {

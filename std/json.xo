@@ -34,14 +34,18 @@ fn decode_go_str[T: Json](s: Str) -> T ! DecodeErr
 struct DecodeErr {
   path: Str
   msg: Str
+  /// encoding/json's text when go_text cannot derive it from msg (a text
+  /// that ends inside a literal, number or escape), else "" (task #1355)
+  go: Str = ""
 } derive Display
 
 /// encoding/json's text for a syntax error (decision 0553): the text of
-/// Go's SyntaxError, `unexpected end of JSON input` for a truncated text;
-/// any other error returns its msg. A text that ends inside a literal or
-/// a number still gives the truncation text, where Go names the literal
-/// (`in literal null (expecting 'l')`): that needs a field on DecodeErr,
-/// which waits for the next seed (gotchas/std-error-struct-field-needs-compiler-first.md).
+/// Go's SyntaxError, `unexpected end of JSON input` for a truncated text,
+/// `invalid character ' ' in literal null (expecting 'l')` for one that
+/// ends inside a literal, number or escape (Go's scanner steps a ' ' at
+/// the end); a number past Float's range outside a struct field is Go's
+/// `json: cannot unmarshal number 1e400 into Go value of type float64`;
+/// any other error returns its msg.
 fn (e: DecodeErr) go_text() -> Str
 
 fn (p: Patch[T]) apply_to(current: T) -> T

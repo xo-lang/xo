@@ -1,5 +1,16 @@
 # std/json changes
 
+## 2026-12-04: fix: go_text names the byte at the end of a literal, number or escape, and an out of range number has Go's text
+
+- Kind: fix
+- Commit: this commit
+- Found by: JSONTestSuite conformance (task #1350's remaining differences, task #1355)
+- Go reference: encoding/json scanner.eof (it steps a ' ' through the scanner), decode.go convertNumber's UnmarshalTypeError (go1.26.11)
+- Test: std/native/json_test.xo "go_text at the end of a literal, number or escape and for a number past Float's range (task #1355)", and the JSONTestSuite and Go rows tests with their known differences removed (all fail at the base)
+- Shipped in: not yet released
+
+A text that ends inside a literal, number or escape (`tru`, `[1.`, `"\`) gave go_text "unexpected end of JSON input"; Unmarshal steps a ' ' through its scanner at the end, and go_text now gives its text, "invalid character ' ' in literal true (expecting 'e')". msg keeps Decoder's "invalid JSON: unexpected EOF"; the new field `DecodeErr.go` holds the Go text. A number past Float's range in a json.Value gave "number out of range" at `$`; it is "cannot unmarshal number 1e400 into Float" at the number's path, as parse_value, go_text gives "json: cannot unmarshal number 1e400 into Go value of type float64", and decode_go names the struct field.
+
 ## 2026-12-04: fix: an error right after `{` names the object key Go's Unmarshal looks for
 
 - Kind: fix
