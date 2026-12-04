@@ -1,5 +1,22 @@
 # std/cookiejar changes
 
+## 2026-12-04: test: Go's net/http/cookiejar jarTest tables (basics, update/delete, the Chromium tables, domain handling, expiration)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1336 (std test gaps)
+- Go reference: net/http/cookiejar jar_test.go basicsTests, updateAndDeleteTests, chromiumBasicsTests, chromiumDomainTests, chromiumDeletionTests, domainHandlingTests and TestExpiration (go1.26.11)
+- Test: std/cookiejar_test.xo "as Go's net/http/cookiejar TestBasics" and the six others beside it
+- Shipped in: not yet released
+
+The 76 entries of Go's jar tables run as named tests: each sets its cookies
+at t0, checks the stored non-expired entries (a session cookie is kept, as
+Go's), and asks each query 1001 ms later, in order. updateAndDelete,
+chromiumDomain and chromiumDeletion run on one jar, the others on a fresh
+one, as Go's tests do. TestIssue19384 (an empty or dotted host) is left out:
+this module drops a cookie whose host canonicalizes to "", where Go's jar
+keeps it (filed with the owner).
+
 ## 2026-12-04: test: Go's net/http/cookiejar unit tables as named tests
 
 - Kind: test
