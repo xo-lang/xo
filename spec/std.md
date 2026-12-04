@@ -10755,7 +10755,8 @@ is `Malformed`. A call without them writes the header it always did.
   `iat` only with `check_iat`; a missing `exp` is `Claim` unless `require_exp` is false, a missing `nbf` is
   `Claim` with `require_nbf` (WithNotBeforeRequired); `aud` is a string or a list; `audience` must be one of
   its values and each of `all_audiences` must be (WithAllAudiences, 2026-11-15), else `Audience`; `exp`, `nbf`
-  and `iat` are numbers truncated to whole seconds. A claim of the wrong type is `Claim`.
+  and `iat` are numbers truncated to whole seconds. A claim of the wrong type is `Claim`, except a `null`
+  `iss`, `sub` or `iat`, which is absent (task #1373).
 - `sign` writes the header `{"alg":...,"kid":...,"typ":"JWT"}` (keys in that order, as golang-jwt) and the
   claims with `json.encode`; ECDSA signatures are the fixed-width `r || s` of RFC 7518 and RSA-PSS uses a salt
   as long as the hash.

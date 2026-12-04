@@ -1,5 +1,24 @@
 # std/jwt changes
 
+## 2026-12-04: fix: a null iss, sub or iat counts as absent, as golang-jwt's registered claims read it
+
+- Kind: fix
+- Commit: this commit
+- Found by: owner ask #662 via task #1299; the case was left out of the ported tests ("a null one is not the same")
+- Go reference: github.com/golang-jwt/jwt v5.3.1 map_claims.go parseString and parseNumericDate, validator.go verifyIssuer, verifySubject and verifyIssuedAt, and encoding/json's rule that null leaves a string field as it is and a pointer nil (parser_test.go's nilPointerClaim row)
+- Test: std/jwt_test.xo "a null iss, sub or iat claim is absent, as golang-jwt v5's registered claims read it" (fails before: Claim "iss is not a string" where issuer is checked)
+- Shipped in: not yet released
+
+`{"iss":null}` and `{"sub":null}` were Claim errors ("iss is not a string"),
+where golang-jwt v5 with its RegisteredClaims struct decodes a null into an
+unchanged string, so the claim is missing: a required issuer or subject is
+the missing-claim error (Issuer and Subject here). A null `iat` is no `iat`
+too: `max_age` reports "iat is required" and `check_iat` has nothing to
+check, where it was "iat is not a number". An `iss`, `sub` or `iat` of
+another type still is a Claim error. golang-jwt's MapClaims reads a null as
+"iss is invalid"; the module reads the token's JSON object and takes the
+struct's answer.
+
 ## 2026-12-04: test: golang-jwt's malformed tokens, iat and max_age, iss and sub, and every method
 
 - Kind: test

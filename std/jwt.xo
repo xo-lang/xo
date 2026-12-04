@@ -87,7 +87,8 @@ pub open enum JwtErr {
   Subject
   /// a time claim (`exp`, `nbf`, `iat`) of the wrong type or out of range, `exp` or `iat` required and
   /// missing, or an `iss`, `sub` or `aud` that is not a string (`aud`: a string or a list of strings) when it
-  /// is checked; a wrong or missing issuer, audience or subject value is Issuer, Audience or Subject
+  /// is checked; a `null` `iss`, `sub` or `iat` counts as absent instead (task #1373). A wrong or missing
+  /// issuer, audience or subject value is Issuer, Audience or Subject
   Claim(msg: Str)
   /// no key for the token's `kid`
   Key(msg: Str)
@@ -495,9 +496,13 @@ fn before(now: Time, secs: Int, a: Duration, b: Duration) -> Bool {
   total * NS + rem > 0
 }
 
+/// The Str claim name of v, None when the member is missing or null (a
+/// null is absent, as golang-jwt v5's registered claims read it; task
+/// #1373). Another type is a Claim error.
 fn string_claim(v: json.Value, name: Str) -> Str? ! JwtErr {
   match v.get(name) {
     None => Ok(None)
+    Some(Null) => Ok(None)
     Some(Str(s)) => Ok(Some(s))
     Some(_) => Err(JwtErr.Claim(msg: "${name} is not a string"))
   }
@@ -532,6 +537,7 @@ fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
     }
   }
   let iat = match v.get("iat") {
+    Some(Null) => None
     Some(x) => Some(numeric_date(x, "iat")?)
     None => None
   }

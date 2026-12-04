@@ -273,7 +273,7 @@ struct IssBad {
 } derive Json
 
 /// Only exp: a token with no iat, iss or sub member at all (a null one is
-/// not the same; xw ask #662).
+/// absent too, task #1373).
 struct Bare {
   exp: Int?
 } derive Json
@@ -354,6 +354,55 @@ test "as golang-jwt's validator tests: iss and sub missing, wrong, or of the wro
   expect(cat(bare, key, o)) == "issuer"
   let typed = sign(os.rand, Alg.HS256, key, IssBad{exp: Some(2000), iss: 1, sub: 1}, None)?
   expect(cat(typed, key, o)) == "claim"
+}
+
+/// iss and sub written as null (a `Str?` field holding None encodes null).
+/// iat null comes from Times with iat None.
+struct NullIssSub {
+  exp: Int?
+  iss: Str? = None
+  sub: Str? = None
+} derive Json
+
+/// iat as a string: of another type, which stays an error.
+struct TimesBad {
+  exp: Int?
+  iat: Str?
+} derive Json
+
+test "a null iss, sub or iat claim is absent, as golang-jwt v5's registered claims read it (owner ask #662, task #1373)" {
+  // golang-jwt v5's parser_test.go "custom claims with JSON Data Types" has
+  // a null claim decode to a nil pointer, and encoding/json leaves a string
+  // field as it is for null, so its RegisteredClaims see no iss, no sub and
+  // a nil IssuedAt: WithIssuer and WithSubject report the required claim
+  // missing (Issuer and Subject here, JwtErr's doc) and max_age finds no
+  // iat, where a member of another type is an error. MapClaims instead
+  // refuses a null with "iss is invalid"; the module reads the token's JSON
+  // object and takes the struct's answer.
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let tok = sign(os.rand, Alg.HS256, key, NullIssSub{exp: Some(2000)}, None)?
+  var o = opts(1000)
+  o.issuer = Some("me")
+  expect(cat(tok, key, o)) == "issuer"
+  o.issuer = None
+  o.subject = Some("ann")
+  expect(cat(tok, key, o)) == "subject"
+  o.subject = None
+  expect(cat(tok, key, o)) == "ok"
+  // a null iat is no iat: max_age asks for one, check_iat has none to check
+  let dated = sign(os.rand, Alg.HS256, key, Times{exp: Some(2000), iat: None}, None)?
+  var a = opts(1000)
+  a.max_age = Some(Duration.from_secs_int(500))
+  match verify_with[Times](dated, key, a) {
+    Err(JwtErr.Claim(m)) => expect(m) == "iat is required"
+    _ => fault("expected Claim for max_age with a null iat")
+  }
+  a.max_age = None
+  a.check_iat = true
+  expect(cat(dated, key, a)) == "ok"
+  // only null is absent: an iat of another type is still an error
+  let bad = sign(os.rand, Alg.HS256, key, TimesBad{exp: Some(2000), iat: Some("1000")}, None)?
+  expect(cat(bad, key, opts(1000))) == "claim"
 }
 
 test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {

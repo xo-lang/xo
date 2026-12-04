@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/jwt, task #1373): a `null` `iss`, `sub` or `iat` claim counts as absent, as golang-jwt v5's registered claims read it: a required issuer or subject is missing (Issuer, Subject), `max_age` reports "iat is required", and `check_iat` has nothing to check, where they were Claim errors ("iss is not a string", "iat is not a number"). A claim of another type still is a Claim error.
 - Fix (std/amqp, task #1366): `decode_message` refuses a header whose priority is not a ubyte or whose delivery-count is not a uint, and properties whose group-sequence is not a uint, as go-amqp v1.7.0 (it read any unsigned integer).
 - Fix (std/charset, task #1372): `decode(..., lossy: true)` writes one U+FFFD for each maximal subpart of an invalid UTF-8 sequence (the WHATWG Encoding Standard, as x/net/html/charset), where it wrote one per byte; valid input and the non-lossy error offset are unchanged.
 - Fix (std/amqp, task #1369): `encode_message` writes a str key in delivery-annotations, message-annotations or a footer as a sym, as go-amqp v1.7.0 does (AMQP keys annotations by symbol or ulong).
