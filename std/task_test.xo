@@ -1,0 +1,421 @@
+// std/task's own tests (task #1325): scopes and groups, child failure and
+// cancellation, isolate, Semaphore, Once, budgets and timeouts.
+// map_concurrent, Semaphore and Once are also a property test in
+// std/testing_test.xo (std/testing imports std/task, so Gen cannot be used
+// here), and std/evidence/task holds the stress and race runs.
+//
+// The errgroup, semaphore and singleflight rows port tests from
+// golang.org/x/sync v0.9.0 (errgroup_test.go TestZeroGroup, TestWithContext,
+// TestGoLimit; semaphore_test.go TestWeighted, TestLargeAcquireDoesntStarve;
+// singleflight_test.go TestDo, TestDoErr, TestDoDupSuppress), Copyright 2016
+// The Go Authors, BSD-style license (LICENSE in that module). A Go errgroup is
+// a scope here: its first error fails the scope and cancels the rest, as
+// WithContext's context does.
+
+/// Runs one task per entry of errs ("" succeeds, any other text fails with
+/// it) in a scope, as errgroup's Go then Wait.
+fn group_of(errs: List[Str]) -> () ! Str {
+  scope s {
+    for e in errs {
+      s.spawn(fn() -> () ! Str {
+        if e != "" {
+          return Err(e)
+        }
+      })
+    }
+  }
+}
+
+test "a scope's tasks all finish, and its error is a failed task's (errgroup TestZeroGroup)" {
+  let cases: List[(List[Str], List[Str])] = [
+    ([], []),
+    ([""], []),
+    (["errgroup_test: 1"], ["errgroup_test: 1"]),
+    (["errgroup_test: 1", ""], ["errgroup_test: 1"]),
+    // Go waits after each Go, so its first error wins; one scope runs them
+    // together, so either error is the scope's
+    (["errgroup_test: 1", "", "errgroup_test: 2"], ["errgroup_test: 1", "errgroup_test: 2"]),
+  ]
+  for c in cases {
+    let want = c.1
+    match group_of(c.0) {
+      Ok(_) => expect(want) == []
+      Err(e) => expect(want.contains(e)) == true
+    }
+  }
+}
+
+test "a scope waits for every task" {
+  let done = Atomic[Int].new(0)
+  scope s {
+    for i in 0..64 {
+      s.spawn(fn() {
+        os.clock.sleep(1ms * (i % 5))
+        done.add(1)
+      })
+    }
+  }
+  expect(done.get()) == 64
+}
+
+/// A failing task and a sibling blocked on a channel: the failure cancels
+/// the sibling (errgroup TestWithContext's ctx.Done), whose defer records it.
+fn doomed(log: Mutex[List[Str]]) -> () ! Str {
+  let never: Chan[Int] = Chan[Int].new(0)
+  scope s {
+    s.spawn(fn() {
+      defer log.with(fn(var l) { l.push("sibling unwound") })
+      let _v = never.recv()
+      log.with(fn(var l) { l.push("not reached") })
+    })
+    s.spawn(fn() -> () ! Str { Err("group_test: doomed") })
+  }
+}
+
+test "a failed task cancels its siblings and fails the scope (errgroup TestWithContext)" {
+  let log = Mutex[List[Str]].new([])
+  expect(doomed(log)) == Err("group_test: doomed")
+  expect(log.with(fn(l) { l })) == ["sibling unwound"]
+}
+
+test "an awaited error is consumed and does not fail the scope" {
+  let got = scope s {
+    let t = s.spawn(fn() -> Int ! Str { Err("mine") })
+    let u = s.spawn(fn() -> Int ! Str { 41 })
+    let a = match t.await {
+      Ok(v) => "ok ${v}"
+      Err(e) => "err ${e}"
+    }
+    let b = match u.await {
+      Ok(v) => v + 1
+      Err(_) => 0
+    }
+    "${a} ${b}"
+  }
+  expect(got) == "err mine 42"
+}
+
+test "a fault in a task reaches isolate as Faulted, with its message" {
+  let r = isolate(fn() -> Int ! Str {
+    scope s {
+      s.spawn(fn() -> () ! Never { fault("child boom") })
+      1
+    }
+  })
+  match r {
+    Ok(v) => expect("ok ${v}") == "faulted"
+    Err(Isolated.Faulted(info)) => expect(info.msg) == "child boom"
+    Err(Isolated.Failed(e)) => expect("failed ${e}") == "faulted"
+  }
+  expect(isolate(fn() -> Int ! Str { Err("plain") })) == Err(Isolated.Failed("plain"))
+  expect(isolate(fn() -> Int ! Str { 7 })) == Ok(7)
+}
+
+test "a group's tasks belong to the scope that made it, also when spawned from a nested scope" {
+  let log = Mutex[List[Str]].new([])
+  scope outer {
+    let g = outer.group()
+    scope inner {
+      inner.spawn(fn() { log.with(fn(var l) { l.push("inner task") }) })
+      g.spawn(fn() {
+        os.clock.sleep(20ms)
+        log.with(fn(var l) { l.push("group task") })
+      })
+    }
+    // the inner scope ended without waiting for the group's task
+    log.with(fn(var l) { l.push("inner scope done") })
+  }
+  log.with(fn(var l) { l.push("outer scope done") })
+  expect(log.with(fn(l) { l })) == ["inner task", "inner scope done", "group task", "outer scope done"]
+}
+
+test "a background task is canceled when the body ends, so none outlives its scope" {
+  let log = Mutex[List[Str]].new([])
+  let ticks = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      defer log.with(fn(var l) { l.push("background unwound") })
+      while true {
+        ticks.add(1)
+        os.clock.sleep(1ms)
+      }
+    })
+    os.clock.sleep(10ms)
+    log.with(fn(var l) { l.push("body done") })
+  }
+  log.with(fn(var l) { l.push("scope done") })
+  expect(log.with(fn(l) { l })) == ["body done", "background unwound", "scope done"]
+  let seen = ticks.get()
+  os.clock.sleep(10ms)
+  expect(ticks.get()) == seen
+}
+
+test "s.cancel cancels the scope's tasks, which unwind at their next cancellation point" {
+  let log = Mutex[List[Str]].new([])
+  scope s {
+    for i in 0..4 {
+      s.spawn(fn() {
+        defer log.with(fn(var l) { l.push("unwound") })
+        os.clock.sleep(1h)
+        log.with(fn(var l) { l.push("slept ${i}") })
+      })
+    }
+    os.clock.sleep(1ms)
+    s.cancel()
+  }
+  expect(log.with(fn(l) { l })) == ["unwound", "unwound", "unwound", "unwound"]
+}
+
+test "with_timeout cancels children blocked on a channel, a mutex and a sleep" {
+  let log = Mutex[List[Str]].new([])
+  let never: Chan[Int] = Chan[Int].new(0)
+  let held = Mutex[Int].new(0)
+  let release: Chan[()] = Chan[()].new(1)
+  scope outer {
+    // holds held until the timeout below is over
+    outer.spawn(fn() {
+      held.with(fn(var n) {
+        n += 1
+        let _ = release.recv()
+      })
+    })
+    os.clock.sleep(1ms)
+    let r = with_timeout(os.clock, 20ms, fn() {
+      scope s {
+        s.spawn(fn() {
+          defer log.with(fn(var l) { l.push("recv unwound") })
+          let _v = never.recv()
+        })
+        s.spawn(fn() {
+          defer log.with(fn(var l) { l.push("lock unwound") })
+          held.with(fn(var n) { n += 10 })
+        })
+        s.spawn(fn() {
+          defer log.with(fn(var l) { l.push("sleep unwound") })
+          os.clock.sleep(1h)
+        })
+        ()
+      }
+    })
+    expect(r) == Err(Timed.TimedOut)
+    release.send(())
+  }
+  expect(log.with(fn(l) { l }).sort()) == ["lock unwound", "recv unwound", "sleep unwound"]
+  expect(held.with(fn(n) { n })) == 1
+}
+
+test "with_timeout gives the value, the failure, or TimedOut, and deadline is set only inside it" {
+  expect(deadline(os.clock)) == None
+  expect(with_timeout(os.clock, 1s, fn() -> Int ! Str { 5 })) == Ok(5)
+  expect(with_timeout(os.clock, 1s, fn() -> Int ! Str { Err("no") })) == Err(Timed.Failed("no"))
+  expect(with_timeout(os.clock, 5ms, fn() -> Int ! Str {
+    os.clock.sleep(1h)
+    5
+  })) == Err(Timed.TimedOut)
+  let start = os.clock.now()
+  let left = with_timeout(os.clock, 1s, fn() -> Duration ! Never {
+    match deadline(os.clock) {
+      Some(t) => t - start
+      None => 0s
+    }
+  })
+  match left {
+    Ok(d) => expect(d > 0s && d <= 1s) == true
+    Err(_) => expect("timed out") == "a deadline"
+  }
+  // a task keeps the deadline in force where it was spawned
+  let inner = with_timeout(os.clock, 1s, fn() -> Bool ! Never {
+    scope s {
+      let t = s.spawn(fn() -> Bool { deadline(os.clock) != None })
+      t.await
+    }
+  })
+  expect(inner) == Ok(true)
+}
+
+fn sum_to(n: Int) -> Int {
+  var s = 0
+  for i in 0..n {
+    s += i
+  }
+  s
+}
+
+// A budget stops a pure loop only in a program's own modules: the
+// compiler polls the budget there, not in std code (compiler/ssa/budget.xo),
+// and this file is std/task's. internal/llvm's golden task_budget checks
+// the steps, cpu and alloc ceilings and a budgeted call's own tasks.
+
+test "with_budget keeps a call within its budget, or without ceilings, and passes a failure" {
+  expect(with_budget(os.clock, budget(steps: 10000), fn() -> Int ! Str { sum_to(100) })) == Ok(4950)
+  expect(with_budget(os.clock, budget(), fn() -> Int ! Str { sum_to(100000) })) == Ok(4999950000)
+  expect(with_budget(os.clock, budget(steps: 10000), fn() -> Int ! Str { Err("bad") })) == Err(Budgeted.Failed("bad"))
+}
+
+test "a semaphore never lets more than its permits in (errgroup TestGoLimit, semaphore TestWeighted)" {
+  for limit in [1, 3, 10] {
+    let sem = semaphore(limit)
+    let active = Mutex[(Int, Int)].new((0, 0))
+    let done = Atomic[Int].new(0)
+    scope s {
+      for _ in 0..(1 << 10) + 1 {
+        s.spawn(fn() {
+          sem.with(fn() -> () ! Never {
+            active.with(fn(var p: (Int, Int)) { p = (p.0 + 1, p.1.max(p.0 + 1)) })
+            defer active.with(fn(var p: (Int, Int)) { p = (p.0 - 1, p.1) })
+            os.clock.sleep(1us)
+          })
+          done.add(1)
+        })
+      }
+    }
+    let (now, most) = active.with(fn(p) { p })
+    expect((limit, now, most <= limit, done.get())) == (limit, 0, true, 1025)
+  }
+}
+
+test "a semaphore's waiters all get in, and a failure or fault gives the permit back" {
+  let sem = semaphore(2)
+  // a failed and a faulting holder release their permit
+  let failed: Result[Int, Str] = sem.with(fn() -> Int ! Str { Err("held then failed") })
+  expect(failed) == Err("held then failed")
+  let faulted = isolate(fn() -> Int ! Never { sem.with(fn() -> Int ! Never { fault("held then faulted") }) })
+  expect(faulted.is_err()) == true
+  // then 200 contending tasks, each holding a permit briefly, all finish
+  // (semaphore TestLargeAcquireDoesntStarve: no waiter is left behind)
+  let got = Atomic[Int].new(0)
+  scope s {
+    for _ in 0..200 {
+      s.spawn(fn() -> () ! Never {
+        sem.with(fn() -> () ! Never { got.add(1) })
+      })
+    }
+  }
+  expect(got.get()) == 200
+  // both permits are free again
+  let both = scope s {
+    let a = s.spawn(fn() -> Int { sem.with(fn() -> Int ! Never { 1 }) })
+    let b = s.spawn(fn() -> Int { sem.with(fn() -> Int ! Never { 1 }) })
+    a.await + b.await
+  }
+  expect(both) == 2
+}
+
+test "a canceled semaphore waiter holds no permit" {
+  let sem = semaphore(1)
+  let release: Chan[()] = Chan[()].new(1)
+  let order = Mutex[List[Str]].new([])
+  scope s {
+    // the holder
+    s.spawn(fn() -> () ! Never {
+      sem.with(fn() -> () ! Never {
+        let _ = release.recv()
+      })
+    })
+    os.clock.sleep(1ms)
+    // a waiter canceled while it waits
+    let r = with_timeout(os.clock, 5ms, fn() {
+      sem.with(fn() -> () ! Never { order.with(fn(var l) { l.push("canceled waiter ran") }) })
+    })
+    expect(r) == Err(Timed.TimedOut)
+    release.send(())
+  }
+  // the permit is free: a new caller gets it at once
+  sem.with(fn() -> () ! Never { order.with(fn(var l) { l.push("next caller ran") }) })
+  expect(order.with(fn(l) { l })) == ["next caller ran"]
+}
+
+test "a semaphore of no permits faults with its message" {
+  match isolate(fn() -> Semaphore ! Never { semaphore(0) }) {
+    Err(Isolated.Faulted(info)) => expect(info.msg) == "a semaphore needs at least one permit, got 0"
+    _ => expect("no fault") == "a fault"
+  }
+}
+
+test "a Once runs f once for many racers, and all share its value (singleflight TestDo, TestDoDupSuppress)" {
+  let o: Once[Str, Str] = once()
+  let calls = Atomic[Int].new(0)
+  let gate: Chan[()] = Chan[()].new(0)
+  let got = Mutex[List[Str]].new([])
+  scope s {
+    for _ in 0..32 {
+      s.spawn(fn() {
+        let v = o.get(fn() -> Str ! Str {
+          calls.add(1)
+          // hold f until every racer has had time to call get
+          let _ = gate.recv()
+          "bar"
+        })
+        got.with(fn(var l) { l.push(v ?? e => "err ${e}") })
+      })
+    }
+    os.clock.sleep(5ms)
+    gate.send(())
+  }
+  expect(calls.get()) == 1
+  let vs = got.with(fn(l) { l })
+  expect(vs.len()) == 32
+  expect(vs.all(fn(v: Str) -> Bool { v == "bar" })) == true
+  // a done Once never runs f again
+  expect(o.get(fn() -> Str ! Str { "again" })) == Ok("bar")
+  expect(calls.get()) == 1
+}
+
+test "a Once shares a failed result too (singleflight TestDoErr)" {
+  let o: Once[Int, Str] = once()
+  let calls = Atomic[Int].new(0)
+  let errs = scope s {
+    var ts = []
+    for _ in 0..8 {
+      // the error is matched inside the task: a handle kept in a list is
+      // not bound with let, so an error left in it would fail the scope
+      ts.push(s.spawn(fn() -> Bool {
+        let r = o.get(fn() -> Int ! Str {
+          calls.add(1)
+          Err("some error")
+        })
+        r == Err("some error")
+      }))
+    }
+    var n = 0
+    for t in ts {
+      if t.await {
+        n += 1
+      }
+    }
+    n
+  }
+  expect((errs, calls.get())) == (8, 1)
+}
+
+test "a Once whose runner is canceled lets the next caller run f" {
+  let o: Once[Int, Never] = once()
+  let calls = Atomic[Int].new(0)
+  let r = with_timeout(os.clock, 5ms, fn() -> Int ! Never {
+    o.get(fn() -> Int ! Never {
+      calls.add(1)
+      os.clock.sleep(1h)
+      1
+    })
+  })
+  expect(r) == Err(Timed.TimedOut)
+  expect(o.get(fn() -> Int ! Never {
+    calls.add(1)
+    2
+  })) == 2
+  expect(calls.get()) == 2
+}
+
+test "map_concurrent_until keeps finished results in order and times out the rest" {
+  let rs = map_concurrent_until(os.clock, 50ms, [1, 2, 1000, 3, 2000], 5, fn(ms: Int) -> Int ! Str {
+    os.clock.sleep(1ms * ms)
+    ms * 10
+  })
+  expect(rs) == [Ok(10), Ok(20), Err(Timed.TimedOut), Ok(30), Err(Timed.TimedOut)]
+  expect(map_concurrent_until(os.clock, 1s, [1, -1], 2, fn(x: Int) -> Int ! Str {
+    if x < 0 {
+      return Err("negative")
+    }
+    x
+  })) == [Ok(1), Err(Timed.Failed("negative"))]
+}

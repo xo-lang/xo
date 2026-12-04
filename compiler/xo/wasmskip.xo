@@ -42,7 +42,24 @@ fn wasm_test_skip(m0: Str, name: Str) -> Str {
   if m == "native/llrt/ctx" && name == "the root registry is the services record's word at SV_ROOTS" {
     return "wasm: the native runtimes' services record, which a WASI module does not have"
   }
+  if m == "task" && wasm_vclock_tests().contains(name) {
+    return "wasm: a test module's Clock.sleep moves the virtual clock at once and is not a cancellation point (task #1327)"
+  }
   ""
+}
+
+/// std/task's tests that wait for a cancel or a timeout to end a sleep,
+/// which a WASI test module's virtual clock does not do yet (task #1327).
+fn wasm_vclock_tests() -> List[Str] {
+  [
+    "a group's tasks belong to the scope that made it, also when spawned from a nested scope",
+    "a background task is canceled when the body ends, so none outlives its scope",
+    "s.cancel cancels the scope's tasks, which unwind at their next cancellation point",
+    "with_timeout gives the value, the failure, or TimedOut, and deadline is set only inside it",
+    "a canceled semaphore waiter holds no permit",
+    "a Once whose runner is canceled lets the next caller run f",
+    "map_concurrent_until keeps finished results in order and times out the rest",
+  ]
 }
 
 /// ts with the wasm skips of std module m (none outside a std module run)
