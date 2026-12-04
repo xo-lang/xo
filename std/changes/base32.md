@@ -1,5 +1,17 @@
 # std/base32 changes
 
+## 2026-12-04: test: Go's corrupt offsets, newline and padding cases ported (task #1289)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1289 (std test gaps, DeepSeek trial)
+- Go reference: encoding/base32's base32_test.go: TestDecodeCorrupt, TestNewLineCharacters, TestDecodeWithWrongPadding, TestWithCustomPadding and TestWithoutPadding (Copyright 2009 The Go Authors, BSD-style license)
+- Test: std/base32_test.xo: 23 corrupt inputs with Go's byte offsets, 11 newline examples, the wrong-padding refusals and the padding relations over 13 lengths; 17 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+Go's buffering, Reader and Writer tests have no counterpart: std/base32 has no streams.
+
 ## 2026-11-15: feature: custom alphabets and padding (Go's NewEncoding, WithPadding)
 
 - Kind: feature

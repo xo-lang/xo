@@ -2079,3 +2079,98 @@ test "std/base32 encodes and decodes as Go's encoding/base32" for g: testing.Gen
   }
   g.expect("dec${v}", text.bytes(), bx_answer(decode(text, e)))
 }
+
+// Go's encoding/base32 base32_test.go cases std/base32's API supports
+// (Copyright 2009 The Go Authors, BSD-style license): TestDecodeCorrupt's
+// table (Go's CorruptInputError offset), TestNewLineCharacters (CR and LF
+// ignored between characters), TestDecodeWithWrongPadding, and
+// TestWithCustomPadding/TestWithoutPadding as the relations every padded
+// and unpadded encoding has to the standard one (Go's buffering, Reader
+// and Writer tests have no counterpart: std/base32 has no streams).
+const XB_CORRUPT: List[(Str, Int)] = [
+  ("", -1),
+  ("!!!!", 0),
+  ("x===", 0),
+  ("AA=A====", 2),
+  ("AAA=AAAA", 3),
+  ("MMMMMMMMM", 8),
+  ("MMMMMM", 0),
+  ("A=", 1),
+  ("AA=", 3),
+  ("AA==", 4),
+  ("AA===", 5),
+  ("AAAA=", 5),
+  ("AAAA==", 6),
+  ("AAAAA=", 6),
+  ("AAAAA==", 7),
+  ("A=======", 1),
+  ("AA======", -1),
+  ("AAA=====", 3),
+  ("AAAA====", -1),
+  ("AAAAA===", -1),
+  ("AAAAAA==", 6),
+  ("AAAAAAA=", -1),
+  ("AAAAAAAA", -1),
+]
+
+test "Go's corrupt input offsets (TestDecodeCorrupt)" {
+  var bad: List[Str] = []
+  for (s, at) in XB_CORRUPT {
+    match decode(s) {
+      Ok(_) => if at != -1 {
+        bad.push("${s.quote()}: decoded, want offset ${at}")
+      }
+      Err(e) => if at == -1 {
+        bad.push("${s.quote()}: error at ${e.at}, want none")
+      } else if e.at != at {
+        bad.push("${s.quote()}: at ${e.at}, want ${at}")
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "Go's newline examples decode (TestNewLineCharacters)" {
+  for s in ["ON2XEZI=", "ON2XEZI=\r", "ON2XEZI=\n", "ON2XEZI=\r\n", "ON2XEZ\r\nI=", "ON2X\rEZ\nI=", "ON2X\nEZ\rI=", "ON2XEZ\nI=", "ON2XEZI\n="] {
+    expect(decode(s)) == Ok("sure".bytes())
+  }
+  for s in ["MZXW6YTBOI======", "MZXW6YTBOI=\r\n====="] {
+    expect(decode(s)) == Ok("foobar".bytes())
+  }
+}
+
+test "a padded text is refused by another padding (TestDecodeWithWrongPadding)" {
+  let std = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+  let dash = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", padding: "-")
+  let raw = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", padding: "")
+  let enc = std.encode("foobar".bytes())
+  expect(enc) == "MZXW6YTBOI======"
+  expect(dash.decode(enc).is_err()) == true
+  expect(raw.decode(enc).is_err()) == true
+  expect(std.decode("MZXW6YTBOI------").is_err()) == true
+}
+
+test "custom padding writes the standard text with its padding (TestWithCustomPadding, TestWithoutPadding)" {
+  let std = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+  let at = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", padding: "@")
+  let raw = custom("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", padding: "")
+  var n = 0
+  while n <= 12 {
+    var data: List[UInt8] = []
+    for i in 0..n {
+      data.push(UInt8((i * 37 + n) % 256))
+    }
+    let b = Bytes.from_list(data)
+    let want = std.encode(b)
+    expect(at.encode(b)) == want.replace("=", "@")
+    var trimmed = want
+    while trimmed.ends_with("=") {
+      trimmed = trimmed[..trimmed.bytes().len() - 1]
+    }
+    expect(raw.encode(b)) == trimmed
+    expect(std.decode(want)) == Ok(b)
+    expect(at.decode(want.replace("=", "@"))) == Ok(b)
+    expect(raw.decode(trimmed)) == Ok(b)
+    n += 1
+  }
+}
