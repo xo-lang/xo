@@ -1153,8 +1153,8 @@ test "merge_from: scalar replace, nested merge, list append, new map keys and un
   expect(m.mp.get("y") ?? -1) == 3
   expect(m.rest) == b"\x98\x06\x05\x98\x06\x06"
   expect(protobuf.marshal(m)) == b"\x08\x03\x12\x02\x08\x04\x1a\x02\x01\x02\x22\x05\x0a\x01x\x10\x01\x22\x05\x0a\x01y\x10\x03\x98\x06\x05\x98\x06\x06"
-  // a map key in both keeps dst's value where Go's proto.Merge takes src's:
-  // xw ask #673 (the overlapping-key row is left out until it is answered)
+  // a map key in both takes src's value: "merge_from replaces a map entry src
+  // holds, as Go's proto.Merge" (ask #673, task #1334)
 }
 
 test "malformed messages: a truncated varint, a bad wire type, a length past the end, a group mismatch" {
@@ -1174,4 +1174,21 @@ test "malformed messages: a truncated varint, a bad wire type, a length past the
     Err(e) => expect(e) == protobuf.ProtoErr.BadWire(wire: 6)
     Ok(_) => expect("BadWire") == "the error"
   }
+}
+
+// Go's proto.Merge (and merge_from's doc): a map entry in src replaces dst's
+// entry for the same key; dst's other entries stay. Task #1334 (ask #673)
+// reported merge_from keeping dst's value; this row passes at origin/main
+// 81fbc9832a (the #1329 row it came from had no key in both), so it pins the
+// behavior. Parsing a second entry for a key, as unmarshal of the
+// concatenation does, keeps the last too (protobuf-go's map decode).
+test "merge_from replaces a map entry src holds, as Go's proto.Merge" {
+  let dst = R{id: 0, nums: [], tags: [], maybe: None, inner: In{a: 0}, inners: [], mo: None, ds: [], ms: {"x": 1, "w": 9}, mn: {1: In{a: 1}, 2: In{a: 7}}, mb: {true: "a"}}
+  let src = R{id: 0, nums: [], tags: [], maybe: None, inner: In{a: 0}, inners: [], mo: None, ds: [], ms: {"x": 2, "y": 3}, mn: {1: In{a: 5}}, mb: {true: "b", false: "c"}}
+  let m = protobuf.merge_from(dst, src)
+  expect(m.ms) == {"x": 2, "y": 3, "w": 9}
+  expect(m.mn) == {1: In{a: 5}, 2: In{a: 7}}
+  expect(m.mb) == {true: "b", false: "c"}
+  let cat = protobuf.unmarshal[R](protobuf.marshal(dst) + protobuf.marshal(src)).or_fault("unmarshal")
+  expect(cat.ms) == {"x": 2, "y": 3, "w": 9}
 }
