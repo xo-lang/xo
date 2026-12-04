@@ -1,5 +1,18 @@
 # std/proctree changes
 
+## 2026-12-04: test: the Linux listing's /proc/PID/stat parse over fixed lines
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1312 (the listing was only tested through live processes)
+- Go reference: none (the /proc/PID/stat shape is the kernel's; procid.xo parses the same fields)
+- Test: std/native/llrt/proclist_test.xo "stat_fields reads a /proc-style stat line as the listing does"
+- Shipped in: not yet released
+
+Five lines pin names with spaces, parentheses and punctuation and the ppid and pgrp
+fields; five malformed lines (no parentheses, an unclosed name, fewer than a state
+and two numbers) are None. The live listing and descendants tests are unchanged.
+
 ## 2026-12-03: fix: listing processes on linux/riscv64
 
 - Kind: fix

@@ -1,0 +1,28 @@
+// std/native/llrt/proclist's tests: the /proc/PID/stat parse that
+// std/proctree's Linux listing reads, over fixed lines, so no process has
+// to exist; procid.xo parses the same shape.
+
+test "stat_fields reads a /proc-style stat line as the listing does" {
+  // A Linux /proc/PID/stat line is "pid (comm) state ppid pgrp ..."; comm
+  // may hold spaces and parentheses, and the last ')' ends it.
+  let rows: List[(Int, Str, Int, Int, Str)] = [
+    (1234, "1234 (bash) S 1000 1234 1234 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0", 1000, 1234, "bash"),
+    (42, "42 (a b) (c)) R 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0", 1, 42, "a b) (c)"),
+    (7, "7 (x) S 0 7", 0, 7, "x"),
+    (9, "9 (kworker/0:1H) I 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0", 2, 0, "kworker/0:1H"),
+    (5, "5 (a.b-c+d) R 4 5 5", 4, 5, "a.b-c+d"),
+  ]
+  for (pid, text, ppid, pgid, name) in rows {
+    match stat_fields(pid, text.bytes()) {
+      Some(e) => {
+        expect([e.pid, e.ppid, e.pgid]) == [pid, ppid, pgid]
+        expect(e.name) == name
+      }
+      None => expect(text) == "an entry"
+    }
+  }
+  // no parentheses, a name not closed, or fewer than a state, a ppid and a pgrp
+  for (pid, text) in [(1, "1 bash S 0 1"), (2, "2 (bash"), (3, "3 (bash) S"), (4, "4 (bash) S 1"), (6, "6 )bash( S 0 6")] {
+    expect(stat_fields(pid, text.bytes()).is_none()) == true
+  }
+}
