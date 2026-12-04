@@ -75,3 +75,50 @@ test "std/fnv sums and updates as Go's hash/fnv" for g: testing.Gen {
     g.expect("from", fv_be8(start) + st + d, got.bytes().to_hex())
   }
 }
+
+// Go's hash/fnv golden inputs (fnv_test.go golden32 to golden128a, go1.26.11, BSD license): (input, New32, New32a, New64, New64a, New128, New128a), every sum from Go; the 64 bit sums are Go's uint64 bits.
+const GO_GOLDEN: List[(Bytes, Int, Int, Int, Int, Str, Str)] = [
+  (b"", 0x811c9dc5, 0x811c9dc5, -3750763034362895579, -3750763034362895579, "6c62272e07bb014262b821756295c58d", "6c62272e07bb014262b821756295c58d"),
+  (b"a", 0x050c5d7e, 0xe40c292c, -5808590958014384194, -5808556873153909620, "d228cb69101a8caf78912b704e4a141e", "d228cb696f1a8caf78912b704e4a8964"),
+  (b"ab", 0x70772d38, 0x4d2505ca, 590647783936702392, 620445648566982762, "0880945aeeab1be95aa073305526c088", "08809544bbab1be95aa0733055b69a62"),
+  (b"abc", 0x439c2f4b, 0x1a47e90b, -2820157060406071861, -1792535898324117685, "a68bb2a4348b5822836dbc78c6aee73b", "a68d622cec8b5822836dbc7977af7f3b"),
+]
+
+/// The split points of Go's TestGolden misaligned writes (1 to 7 bytes, then
+/// the rest), the middle, and two thirds, each capped at n.
+fn split_points(n: Int) -> List[Int] {
+  var out: List[Int] = [0, n / 2, n / 3, 2 * n / 3, n]
+  for d in 1..8 {
+    out.push(if d < n { d } else { n })
+  }
+  out
+}
+
+test "as Go's hash/fnv TestGolden32 to TestGolden128a and TestIntegrity: every sum, from partial writes too" {
+  for (d, s32, s32a, s64, s64a, s128, s128a) in GO_GOLDEN {
+    expect(sum32(d)) == s32
+    expect(sum32a(d)) == s32a
+    expect(sum64(d)) == s64
+    expect(sum64a(d)) == s64a
+    expect(sum128(d).to_hex()) == s128
+    expect(sum128a(d).to_hex()) == s128a
+    // Reset then Write: an update from the empty input's sum
+    expect(update32(sum32(b""), d)) == s32
+    expect(update64a(sum64a(b""), d)) == s64a
+    for k in split_points(d.len()) {
+      let a = d[0..k]
+      let b = d[k..d.len()]
+      expect(update32(sum32(a), b)) == s32
+      expect(update32a(sum32a(a), b)) == s32a
+      expect(update64(sum64(a), b)) == s64
+      expect(update64a(sum64a(a), b)) == s64a
+      expect(update128(sum128(a), b).to_hex()) == s128
+      expect(update128a(sum128a(a), b).to_hex()) == s128a
+    }
+  }
+  // TestIntegrity's data: one write, two partial writes, and an empty write
+  let data = Bytes.from_list([UInt8(49), UInt8(50), UInt8(3), UInt8(4), UInt8(5)])
+  expect(update32(update32(sum32(data[0..2]), data[2..5]), b"")) == sum32(data)
+  expect(update128a(update128a(sum128a(data[0..2]), data[2..5]), b"").to_hex()) == sum128a(data).to_hex()
+  expect(sum128(data).len()) == 16
+}

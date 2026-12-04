@@ -271,3 +271,126 @@ test "std/cli with single_dash_long and stop_at_positional parses as Go's flag" 
   let args = gen_args(g, flags)
   expect(cli_answer(flags, args, os.env)) == go_answer(flags, args)
 }
+
+// Go's flag_test.go (Go 1.26.11, BSD license) rows that std/cli's API
+// expresses, with single_dash_long and stop_at_positional as Go's
+// FlagSet parses (task #1330): testParse, the bool forms of
+// strconv.ParseBool, TestParseError and TestRangeError, an undefined flag,
+// and TestPrintDefaults' rule that a zero default is left out of the help.
+/// (std/cli's flag names are lowercase, so TestPrintDefaults' -A to -Z
+/// are -a to -z here.)
+fn go_flagset(flags: List[Flag]) -> Command {
+  command("test", "flag_test", flags: flags, args: [rest("args", "the rest")], single_dash_long: true, stop_at_positional: true)
+}
+
+test "as Go's flag testParse: every kind, -- and = forms, then the extra args" {
+  let cmd = go_flagset([
+    bool_flag("bool", "bool value"),
+    bool_flag("bool2", "bool2 value"),
+    int_flag("int", "int value"),
+    int_flag("int64", "int64 value"),
+    str_flag("string", "string value", default: "0"),
+    float_flag("float64", "float64 value"),
+    duration_flag("duration", "time.Duration value"),
+  ])
+  let p = parse(cmd, ["-bool", "-bool2=true", "--int", "22", "--int64", "35", "-string", "hello", "-float64", "2718e28", "-duration", "2m", "one", "-", "two"], os.env) ?? e => fault("parse failed: ${e.display()}")
+  expect(p.bool("bool")) == true
+  expect(p.bool("bool2")) == true
+  expect(p.int("int")) == 22
+  expect(p.int("int64")) == 35
+  expect(p.str("string")) == "hello"
+  expect(p.float("float64")) == 2718e28
+  expect(p.duration("duration")) == 2m
+  expect(p.rest("args")) == ["one", "-", "two"]
+  // nothing given: the defaults
+  let d = parse(cmd, [], os.env) ?? e => fault("parse failed: ${e.display()}")
+  expect(d.bool("bool")) == false
+  expect(d.int("int")) == 0
+  expect(d.str("string")) == "0"
+  expect(d.is_set("string")) == false
+  expect(d.rest("args")) == []
+  // Go's flag.Int reads base 0 (0x23 is 35); std/cli's int values are
+  // decimal (spec/std.md 14: `expected an integer`), so testParse's
+  // `--int64 0x23` is a usage error here
+  expect(parse(cmd, ["--int64", "0x23"], os.env) is Err(CliErr.Usage(_, _))) == true
+  // -- ends the flags; a lone - is an argument
+  let t = parse(cmd, ["-int=1", "--", "-bool", "x"], os.env) ?? e => fault("parse failed: ${e.display()}")
+  expect(t.bool("bool")) == false
+  expect(t.int("int")) == 1
+  expect(t.rest("args")) == ["-bool", "x"]
+}
+
+// std/cli's bool values are true, false, 1 and 0 (spec/std.md 14); Go's
+// flag takes every strconv.ParseBool form, so t, T, TRUE, True, f, F, FALSE
+// and False are usage errors here, a known difference from Go.
+test "a bool flag takes Go's ParseBool forms true, false, 1 and 0, and never takes the next argument" {
+  let cmd = go_flagset([bool_flag("b", "a bool")])
+  for v in ["1", "true"] {
+    expect((parse(cmd, ["-b=" + v], os.env) ?? e => fault("parse failed: ${e.display()}")).bool("b")) == true
+  }
+  for v in ["0", "false"] {
+    let p = parse(cmd, ["-b=" + v], os.env) ?? e => fault("parse failed: ${e.display()}")
+    expect(p.bool("b")) == false
+    expect(p.is_set("b")) == true
+  }
+  for v in ["", "yes", "no", "tRUE", "2", "on", "t", "T", "TRUE", "True", "f", "F", "FALSE", "False"] {
+    expect(parse(cmd, ["-b=" + v], os.env) is Err(CliErr.Usage(_, _))) == true
+  }
+  let p = parse(cmd, ["-b", "false"], os.env) ?? e => fault("parse failed: ${e.display()}")
+  expect(p.bool("b")) == true
+  expect(p.rest("args")) == ["false"]
+}
+
+test "as Go's flag TestParseError, TestRangeError and an undefined flag: each is a usage error naming the flag" {
+  let cmd = go_flagset([
+    bool_flag("bool", "b"),
+    int_flag("int", "i"),
+    float_flag("float64", "f"),
+    duration_flag("duration", "d"),
+  ])
+  let bad = [
+    "-bool=x", "-int=x", "-float64=x", "-duration=x",
+    "-int=123456789012345678901", "-int=-123456789012345678901",
+    "-float64=1e1000", "-float64=-1e1000",
+  ]
+  for a in bad {
+    match parse(cmd, [a], os.env) {
+      Err(CliErr.Usage(msg, _)) => {
+        let name = a[1..].cut("=").map(fn(c: (Str, Str)) -> Str { c.0 }) ?? ""
+        expect("${a}: ${msg.contains(name)}") == "${a}: true"
+      }
+      _ => expect("${a}: parsed") == "${a}: a usage error"
+    }
+  }
+  // flag provided but not defined
+  match parse(cmd, ["-x"], os.env) {
+    Err(CliErr.Usage(msg, _)) => expect(msg.contains("-x")) == true
+    _ => expect("parsed") == "a usage error"
+  }
+  // a value flag at the end has no argument
+  expect(parse(cmd, ["-int"], os.env) is Err(CliErr.Usage(_, _))) == true
+}
+
+test "as Go's flag TestPrintDefaults: a non-zero default is shown, a zero one is not" {
+  let h = help(go_flagset([
+    bool_flag("a", "for bootstrapping, allow 'any' type"),
+    bool_flag("alongflagname", "disable bounds checking"),
+    bool_flag("c", "a boolean defaulting to true", default: true),
+    str_flag("d", "set relative path for local imports"),
+    str_flag("e", "issue 23543", default: "0"),
+    float_flag("f", "a non-zero number", default: 2.7),
+    float_flag("g", "a float that defaults to zero"),
+    int_flag("n", "a non-zero int", default: 27),
+    int_flag("z", "an int that defaults to zero"),
+    duration_flag("max-t", "set timeout for dial"),
+  ]))
+  let shown = ["a boolean defaulting to true [default: true]", "issue 23543 [default: 0]", "a non-zero number [default: 2.7]", "a non-zero int [default: 27]"]
+  for s in shown {
+    expect("${s}: ${h.contains(s)}") == "${s}: true"
+  }
+  for s in ["allow 'any' type", "disable bounds checking", "local imports", "defaults to zero", "for dial"] {
+    let line = h.lines().find(fn(l: Str) { l.contains(s) }) ?? ""
+    expect("${s}: ${line.contains("[default:")} ${line != ""}") == "${s}: false true"
+  }
+}
+

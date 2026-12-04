@@ -172,3 +172,74 @@ test "a 4 MiB input: one-shot, byte-at-a-time and chunked agree, as Go's" {
     expect(update(checksum(d[0..off], Poly.Castagnoli), d[off..d.len()], Poly.Castagnoli)) == 0x9c13636a
   }
 }
+
+// Go's hash/crc32 TestGolden inputs (crc32_test.go, go1.26.11, BSD license): (input, IEEE, Castagnoli, Koopman), each Go's Checksum with MakeTable of the polynomial.
+const GO_GOLDEN: List[(Bytes, Int, Int, Int)] = [
+  (b"", 0x00000000, 0x00000000, 0x00000000),
+  (b"a", 0xe8b7be43, 0xc1d04330, 0x0da2aa8a),
+  (b"ab", 0x9e83486d, 0xe2a22936, 0x31ec935a),
+  (b"abc", 0x352441c2, 0x364b3fb7, 0xba2322ac),
+  (b"abcd", 0xed82cd11, 0x92c80a31, 0xe0a6bcf7),
+  (b"abcde", 0x8587d865, 0xc450d697, 0xac046415),
+  (b"abcdef", 0x4b8e39ef, 0x53bceff1, 0x7589981b),
+  (b"abcdefg", 0x312a6aa6, 0xe627f441, 0x7999acb5),
+  (b"abcdefgh", 0xaeef2a50, 0x0a9421b7, 0xd5cc0e40),
+  (b"abcdefghi", 0x8da988af, 0x2ddc99fc, 0x39080d0d),
+  (b"abcdefghij", 0x3981703a, 0xe6599437, 0xd6205881),
+  (b"Discard medicine more than two years old.", 0x6b9cdfe7, 0xb2cc01fe, 0x418f6bac),
+  (b"He who has a shady past knows that nice guys finish last.", 0xc90ef73f, 0x0e28207f, 0x847e1e04),
+  (b"I wouldn't marry him with a ten foot pole.", 0xb902341f, 0xbe93f964, 0x606bf5a6),
+  (b"Free! Free!/A trip/to Mars/for 900/empty jars/Burma Shave", 0x042080e8, 0x9e3be0c3, 0x1521d7b7),
+  (b"The days of the digital watch are numbered.  -Tom Stoppard", 0x154c6d11, 0xf505ef04, 0xe238d024),
+  (b"Nepal premier won't resign.", 0x4c418325, 0x85d3dc82, 0x5423e28a),
+  (b"For every action there is an equal and opposite government program.", 0x33955150, 0xc5142380, 0x97f7c3a6),
+  (b"His money is twice tainted: 'taint yours and 'taint mine.", 0x26216a4b, 0x75eb77dd, 0xe4543ac6),
+  (b"There is no reason for any individual to have a computer in their home. -Ken Olsen, 1977", 0x1abbe45e, 0x91ebe9f7, 0x48ec4d9a),
+  (b"It's a tiny change to the code and not completely disgusting. - Bob Manchek", 0xc89a94f7, 0xf0b1168e, 0xc75afda4),
+  (b"size:  a.out:  bad magic", 0xab3abe14, 0x572b74e2, 0x6db40154),
+  (b"The major problem is with sendmail.  -Mark Horton", 0xbab102b6, 0x8a58a6d5, 0x4c148ba0),
+  (b"Give me a rock, paper and scissors and I will move the world.  CCFestoon", 0x999149d7, 0x9c426c50, 0x9be6c237),
+  (b"If the enemy is within range, then so are you.", 0x6d52a33c, 0x735400a4, 0x52f8abfc),
+  (b"It's well we cannot hear the screams/That we create in others' dreams.", 0x90631e8d, 0xbec49c95, 0xf98e0b1d),
+  (b"You remind me of a TV show, but that's all right: I watch it anyway.", 0x78309130, 0xa95a2079, 0x6a1d5514),
+  (b"C is as portable as Stonehedge!!", 0x7d0a377f, 0xde2e65c5, 0xd88bc947),
+  (b"Even if I could be Shakespeare, I think I should still choose to be Faraday. - A. Huxley", 0x8c79fd79, 0x297a88ed, 0x5e625378),
+  (b"The fugacity of a constituent in a mixture of gases at a given temperature is proportional to its mole fraction.  Lewis-Randall Rule", 0xa20b7167, 0x66ed1d8b, 0xbd1004ed),
+  (b"How can you write a big system without C++?  -Paul Glick", 0x8e0bb443, 0xdcded527, 0xd4575591),
+  ((b"01234567".repeat(1024)), 0x1010dab0, 0x8a11661f, 0x059faba8),
+  ((b"a".repeat(1089)), 0x772d04d7, 0x5a6f5c45, 0xf5a98a65),
+]
+
+/// The split points of Go's TestGolden misaligned writes (1 to 7 bytes, then
+/// the rest), the middle, and two thirds, each capped at n.
+fn split_points(n: Int) -> List[Int] {
+  var out: List[Int] = [0, n / 2, n / 3, 2 * n / 3, n]
+  for d in 1..8 {
+    out.push(if d < n { d } else { n })
+  }
+  out
+}
+
+test "as Go's hash/crc32 TestGolden: every golden row for IEEE, Castagnoli and Koopman, misaligned writes too" {
+  let ct = table(CASTAGNOLI)
+  let kt = table(KOOPMAN)
+  let it = table(IEEE)
+  for (d, ieee, cast, koop) in GO_GOLDEN {
+    expect(checksum(d)) == ieee
+    expect(checksum(d, Poly.Castagnoli)) == cast
+    expect(checksum_table(d, it)) == ieee
+    expect(checksum_table(d, ct)) == cast
+    expect(checksum_table(d, kt)) == koop
+    expect(update(0, d)) == ieee
+    expect(update(ieee, b"")) == ieee
+    expect(update_table(koop, b"", kt)) == koop
+    for k in split_points(d.len()) {
+      let a = d[0..k]
+      let b = d[k..d.len()]
+      expect(update(checksum(a), b)) == ieee
+      expect(update(checksum(a, Poly.Castagnoli), b, Poly.Castagnoli)) == cast
+      expect(update_table(checksum_table(a, kt), b, kt)) == koop
+      expect(update_table(checksum_table(a, ct), b, ct)) == cast
+    }
+  }
+}

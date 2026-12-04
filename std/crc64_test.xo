@@ -141,3 +141,66 @@ test "a 4 MiB input: one-shot, byte-at-a-time and chunked agree, as Go's" {
     expect(update(checksum(d[0..off], Poly.Ecma), d[off..d.len()], Poly.Ecma)) == -4379201191389288792
   }
 }
+
+// Go's hash/crc64 TestGolden inputs (crc64_test.go, go1.26.11, BSD license): (input, ISO, ECMA, NVME), each Go's Checksum with MakeTable of the polynomial (NVME's 0x9a6c9329ac4bc9b5), as Go's uint64 bits.
+const GO_GOLDEN: List[(Bytes, Int, Int, Int)] = [
+  (b"", 0, 0, 0),
+  (b"a", 3756002089226993664, 3675645893302102789, -8345306149573362628),
+  (b"ab", 3946314357855485952, -4871360840411598778, -1490777157889797070),
+  (b"abc", 3996597361055891456, 3231342946509354535, 424968645433752299),
+  (b"abcd", 3704059803258060800, 4367691578187800762, -6809937161927566314),
+  (b"abcde", 3662384681776578560, 291572174157288946, 771211544947462675),
+  (b"abcdef", 3459559905101619200, -3418619672379588364, 4442570038126535456),
+  (b"abcdefg", 3580364810756736032, -1431964736124023194, 5362900935681627168),
+  (b"abcdefgh", 1018288516945639108, 7472864907675438169, -6569051362797896218),
+  (b"abcdefghi", -8399739215154026634, -7392950396788478066, -6782687140151181487),
+  (b"abcdefghij", 9177049756663468903, 3605476949374759924, 8932172887856578538),
+  (b"Discard medicine more than two years old.", -8160267677714113313, -8500503467651575263, 2945147799126690162),
+  (b"He who has a shady past knows that nice guys finish last.", -4045614165438604620, -8835287673263775731, 5564171050247579625),
+  (b"I wouldn't marry him with a ten foot pole.", -289961693668204512, 4531364065636726964, 1556082094841805346),
+  (b"Free! Free!/A trip/to Mars/for 900/empty jars/Burma Shave", -1514262731122106129, 2260868792642851210, -6538215474877962026),
+  (b"The days of the digital watch are numbered.  -Tom Stoppard", 4469174040615830746, 215442833012957693, 4211299965654637171),
+  (b"Nepal premier won't resign.", 5932795877561149606, 8723176372072372801, -30986372204473852),
+  (b"For every action there is an equal and opposite government program.", -8468586596568284319, 4537640978417044959, -3942682203889738562),
+  (b"His money is twice tainted: 'taint yours and 'taint mine.", -8612969109805774570, 332775656943980653, -3277758338975593723),
+  (b"There is no reason for any individual to have a computer in their home. -Ken Olsen, 1977", -6360818533592549329, 6205046384621890664, 1989037018843580234),
+  (b"It's a tiny change to the code and not completely disgusting. - Bob Manchek", -2636851257110024292, -3098864737758830759, 4549716041664900487),
+  (b"size:  a.out:  bad magic", -912756941312381486, -2038472100169762227, 7160210673751768081),
+  (b"The major problem is with sendmail.  -Mark Horton", -7107239586255440199, -8765500848127958959, 709095213291792489),
+  (b"Give me a rock, paper and scissors and I will move the world.  CCFestoon", -6423490417653095401, 9136133292365672116, -4648269264333416353),
+  (b"If the enemy is within range, then so are you.", 3629339230979234297, -2892136090143455449, -2821071302548916002),
+  (b"It's well we cannot hear the screams/That we create in others' dreams.", -8591073630655683386, 8141157655856190232, -8551888391770820247),
+  (b"You remind me of a TV show, but that's all right: I watch it anyway.", 2937653124101955704, 6325466083379108279, 371644215808743532),
+  (b"C is as portable as Stonehedge!!", -6442219717496201782, -6776673195575447881, 2525153679461355879),
+  (b"Even if I could be Shakespeare, I think I should still choose to be Faraday. - A. Huxley", -666002055429858052, 8850241425668899847, -8828986028742330445),
+  (b"The fugacity of a constituent in a mixture of gases at a given temperature is proportional to its mole fraction.  Lewis-Randall Rule", 954804188941498124, 8344872581589221695, 447145000026233275),
+  (b"How can you write a big system without C++?  -Paul Glick", -2634887315328513722, -5469523928550959614, 4588487784359054795),
+  (b"This is a test of the emergency broadcast system.", -1730243172714398879, 2871916124362751090, 1542501625011401213),
+]
+
+/// The split points of Go's TestGolden misaligned writes (1 to 7 bytes, then
+/// the rest), the middle, and two thirds, each capped at n.
+fn split_points(n: Int) -> List[Int] {
+  var out: List[Int] = [0, n / 2, n / 3, 2 * n / 3, n]
+  for d in 1..8 {
+    out.push(if d < n { d } else { n })
+  }
+  out
+}
+
+test "as Go's hash/crc64 TestGolden: every golden row for ISO, ECMA and NVME, from partial writes too" {
+  for (d, iso, ecma, nvme) in GO_GOLDEN {
+    expect(checksum(d)) == iso
+    expect(checksum(d, Poly.Ecma)) == ecma
+    expect(checksum(d, Poly.Nvme)) == nvme
+    expect(update(0, d, Poly.Ecma)) == ecma
+    expect(update(iso, b"")) == iso
+    for k in split_points(d.len()) {
+      let a = d[0..k]
+      let b = d[k..d.len()]
+      expect(update(checksum(a), b)) == iso
+      expect(update(checksum(a, Poly.Ecma), b, Poly.Ecma)) == ecma
+      expect(update(checksum(a, Poly.Nvme), b, Poly.Nvme)) == nvme
+    }
+  }
+}
