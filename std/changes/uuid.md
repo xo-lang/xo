@@ -1,5 +1,24 @@
 # std/uuid changes
 
+## 2026-12-04: test: a Go-reference property against google/uuid v1.6.0
+
+- Kind: test
+- Commit: this commit
+- Found by: goref-gaps.md rank 20 (task #1389)
+- Go reference: github.com/google/uuid v1.6.0 (uuid.go Parse, String, Version, Variant, FromBytes; hash.go NewMD5 and NewSHA1), internal/goref/uuid
+- Test: std/testing_test.xo "std/uuid parses, writes, versions, variants and hashes as google/uuid v1.6.0", `xo test --fuzz --ref --cases=5000` seeds 1 to 4
+- Shipped in: not yet released
+
+The property test draws a UUID in one of google/uuid's forms (raw hex,
+dashed, urn:uuid:, braces, parentheses, doubled) and mutates it, or draws a
+hostile run of hex or decimal digits, and asks the Go reference program for
+Parse's answer, String, Version and Variant of 16 drawn bytes, FromBytes of
+any length up to 20, and NewMD5 and NewSHA1 of a random namespace and name.
+It lives in std/testing_test.xo, as std/log's slog property does, because
+std/testing imports std/sql and std/sql imports std/uuid, so
+std/uuid_test.xo cannot import std/testing. Tests only: no API or behavior
+change.
+
 ## 2026-12-03: test: RFC 9562's Appendix A vectors and google/uuid's version, variant and coding tests
 
 - Kind: test

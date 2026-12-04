@@ -338,3 +338,6 @@ test "google/uuid TestNew and TestVersion1: generated UUIDs carry their version 
   expect(a6 == b6) == false
 }
 
+
+// The Go-reference property test is in std/testing_test.xo: std/uuid_test.xo
+// cannot import std/testing, which imports std/sql, which imports std/uuid.

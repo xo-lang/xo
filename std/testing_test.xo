@@ -17,6 +17,7 @@ use std/task
 use std/textproto
 use std/time
 use std/url
+use std/uuid
 use std/x509
 use std/xml
 
@@ -4358,4 +4359,124 @@ test "std/textproto answers as Go's net/textproto (reference internal/goref/text
     Err(_) => rq_err()
   }
   g.expect("dot", dt.bytes(), d)
+}
+
+// std/uuid's property test against github.com/google/uuid v1.6.0
+// (internal/goref/uuid, `xo test --fuzz --ref`; task #1389): Parse of
+// generated text, String, Version and Variant of random bytes, FromBytes,
+// and NewMD5 and NewSHA1 of a random namespace and name, as Go's. It is
+// here, as std/log's slog property is, because std/testing imports std/sql
+// and std/sql imports std/uuid, so std/uuid_test.xo cannot import
+// std/testing.
+
+/// google/uuid's hex digits, either case.
+const UU_HEX: Str = "0123456789abcdefABCDEF"
+
+/// The characters a parser meets around a UUID's text.
+const UU_ODD: List[Str] = ["é", "日", "😀", "\u{0}", "\u{7f}", " ", "-", "g", "G", "{", "}", ":", "\t", "\u{a0}"]
+
+/// A UUID in one of google/uuid's forms, or hostile text near one: a
+/// random 32 hex digit run (raw, dashed, urn:uuid:, braces, parentheses,
+/// doubled), then 0 to 3 changes (a byte swapped for a hostile text or for
+/// another hex digit, a cut, a multi-byte character in place of one, the
+/// text in another case), or an eighth of the cases a hostile run of hex or
+/// decimal digits (testing.hostile_hex, hostile_digits).
+fn uu_text(g: testing.Gen) -> Str {
+  if g.chance(8) {
+    let run = g.pick(testing.hostile_hex() + testing.hostile_digits())
+    return g.pick(["", "urn:uuid:", "{"]) + run + g.pick(["", "}"])
+  }
+  var h = ""
+  for _ in 0..32 {
+    let k = g.int_in(0, 21)
+    h = h + UU_HEX[k..k + 1]
+  }
+  let d = h[0..8] + "-" + h[8..12] + "-" + h[12..16] + "-" + h[16..20] + "-" + h[20..32]
+  let s = g.pick([h, d, "urn:uuid:" + d, "{" + d + "}", "(" + d + ")", d + d[0..2]])
+  var bs = s.bytes()
+  var n = 0
+  let changes = g.int_in(0, 3)
+  while n < changes {
+    n += 1
+    let len = bs.len()
+    if len == 0 {
+      break
+    }
+    let i = g.int_in(0, len - 1)
+    match g.int_in(0, 4) {
+      0 => {
+        // a byte replaced by a hostile text of 1 to 4 bytes
+        bs = bs[0..i] + g.pick(UU_ODD).bytes() + bs[i + 1..len]
+      }
+      1 => {
+        // a byte replaced by another hex digit or a separator
+        let c = g.int_in(0, 24)
+        bs = bs[0..i] + ("0123456789abcdefABCDEF-xX"[c..c + 1]).bytes() + bs[i + 1..len]
+      }
+      2 => {
+        // a cut
+        bs = bs[0..i] + bs[i + 1..len]
+      }
+      3 => {
+        // a multi-byte character in place of one byte
+        bs = bs[0..i] + g.pick(UU_ODD[0..3]).bytes() + bs[i + 1..len]
+      }
+      _ => {
+        // the whole text in another case
+        let t = bs.to_str() ?? ""
+        bs = (if g.bool() { t.to_upper() } else { t.to_lower() }).bytes()
+      }
+    }
+  }
+  bs.to_str() ?? bs.to_str_lossy()
+}
+
+/// google/uuid's Variant numbers (Invalid 0, RFC4122 1, Reserved 2,
+/// Microsoft 3, Future 4).
+fn uu_variant(v: uuid.Variant) -> Int {
+  match v {
+    uuid.Variant.Invalid => 0
+    uuid.Variant.Rfc4122 => 1
+    uuid.Variant.Reserved => 2
+    uuid.Variant.Microsoft => 3
+    uuid.Variant.Future => 4
+  }
+}
+
+/// 16 bytes from the generator, zero padded at the end (a [16]byte of a
+/// short slice, as google/uuid's FromBytes refuses).
+fn uu_pad16(g: testing.Gen) -> Bytes {
+  let b = g.bytes(16)
+  b + Bytes.zeroed(16 - b.len())
+}
+
+test "std/uuid parses, writes, versions, variants and hashes as google/uuid v1.6.0 (task #1389)" for g: testing.Gen {
+  testing.reference("uuid")
+  let s = uu_text(g)
+  let got = match uuid.parse(s) {
+    Ok(u) => "ok ${u} ${u.version()} ${uu_variant(u.variant())} ${u.bytes().to_hex()}"
+    Err(_) => "err"
+  }
+  g.expect("parse", s.bytes(), got)
+  // String, Version and Variant of 16 bytes
+  let b = uu_pad16(g)
+  let u = uuid.from_bytes(b).or_fault("from_bytes of 16 bytes")
+  g.expect("string", b, "ok ${u}")
+  g.expect("version", b, "ok ${u.version()}")
+  g.expect("variant", b, "ok ${uu_variant(u.variant())}")
+  // FromBytes of any length up to 20
+  let raw = g.bytes(20)
+  let fb = match uuid.from_bytes(raw) {
+    Ok(x) => "ok ${x} ${x.bytes().to_hex()}"
+    Err(_) => "err"
+  }
+  g.expect("frombytes", raw, fb)
+  // NewMD5 and NewSHA1 of a random namespace and name
+  let ns = uuid.from_bytes(uu_pad16(g)).or_fault("namespace")
+  var name = g.bytes(g.int_in(0, 40))
+  if g.chance(4) {
+    name = g.pick(testing.hostile_utf8())
+  }
+  g.expect("md5", ns.bytes() + name, "ok ${uuid.v3(ns, name)}")
+  g.expect("sha1", ns.bytes() + name, "ok ${uuid.v5(ns, name)}")
 }
