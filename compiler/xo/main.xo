@@ -2097,6 +2097,16 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
     dir = "${dir}-w-${os.rand.bytes(6).to_hex()}"
   }
   write_or_fail(os, dir, "", b"")
+  // removed on a failure past here (fail_work) and by the stop watcher
+  // on a SIGINT or SIGTERM: a failed clang or link, or a killed build,
+  // left its private directory (an 80 MB prog.ll) in the user cache,
+  // 991 of them (23 GB) on an offload host in an hour (task #1303)
+  let wdirs = if work_keep { [] } else { [dir, "${dir}-modules", "${dir}-imports"] }
+  if let Some(ch) = ctx.stages {
+    for d in wdirs {
+      let _ = ch.try_send(d)
+    }
+  }
   var lls: List[Str] = []
   for (i, part) in parts.indexed() {
     let ll = if parts.len() > 1 { "${dir}/prog.${i}.ll" } else { "${dir}/prog.ll" }
@@ -2148,7 +2158,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
   let (cobjs, cobj_err) = c_objects(os, cc, asm_cflags(lk.flags) + (if o.lib == "static" { [] } else if multi { lto_flags(split.lto) } else { single_lto_flags(lto1) }), lk.srcs, dir, trimpath_eff(o))
   if !cobj_err.is_empty() {
     os.stdio.eprint(cobj_err)
-    fail(os, "${cc} failed")
+    fail_work(os, wdirs, "${cc} failed")
   }
   lk.srcs = cobjs
   // the instruction selector (isel_flags): a binary linked from objects
@@ -2245,7 +2255,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
               for bc in bcs {
                 match os.fs.read("${dir}/${bc}") {
                   Ok(d) => write_or_fail(os, lstd_out, "${lstd_out}/${bc}", d)
-                  Err(e) => fail(os, "${dir}/${bc}: ${e}")
+                  Err(e) => fail_work(os, wdirs, "${dir}/${bc}: ${e}")
                 }
               }
             }
@@ -2291,7 +2301,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
           lstd_bcs = []
         }
       }
-      Err(e) => fail(os, "XO_SEPCOMP_STORE=${lstd}: ${e}")
+      Err(e) => fail_work(os, wdirs, "XO_SEPCOMP_STORE=${lstd}: ${e}")
     }
     lk.link_only = lk.link_only + (if lctx.tgoos == "darwin" { ["-Wl,-dead_strip"] } else { ["-Wl,--gc-sections", "-Wl,-z,start-stop-gc"] })
   }
@@ -2313,7 +2323,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
   // does it)
   let lsplit = lm.debug_info && debug_info_eff(o, release) == "split"
   if lsplit && !dsym {
-    fail(os, "--debug-info=split on ${ltarget} needs the native backend's linker; the LLVM backend links with clang (decision 0355)")
+    fail_work(os, wdirs, "--debug-info=split on ${ltarget} needs the native backend's linker; the LLVM backend links with clang (decision 0355)")
   }
   if lsplit {
     mode_flags.push("debug-info=split")
@@ -2386,7 +2396,9 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
     }
     if !msg.is_empty() {
       os.stdio.eprint(msg)
-      fail_stage(os, st, "${cc} failed${ir_failure_sources(os, lm, msg)}")
+      let why = "${cc} failed${ir_failure_sources(os, lm, msg)}"
+      st.abandon(os)
+      fail_work(os, wdirs, why)
     }
     if dsym {
       cc_dsym(os, ctx, st.bin, o.dsym, lsplit, oso_prefix, macho_ents(o, release, true))
@@ -2397,7 +2409,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
   let staged = os.fs.exists("${st.bin}.dSYM").ok() ?? false
   let cerr = st.commit(os)
   if !cerr.is_empty() {
-    fail(os, cerr)
+    fail_work(os, wdirs, cerr)
   }
   if !staged {
     // an earlier --dsym build's bundle, for another UUID (decision 0346)
@@ -2408,7 +2420,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
     // new directory too)
     let rerr = race_rt_beside(os, race_rt, bin)
     if !rerr.is_empty() {
-      fail(os, rerr)
+      fail_work(os, wdirs, rerr)
     }
   }
   if !work_keep {
@@ -4077,6 +4089,16 @@ fn ir_failure_sources(os: Os, m: ssa.Module, msg: Str) -> Str {
 fn fail(os: Os, msg: Str) -> Never {
   os.stdio.eprintln("xo: ${msg}")
   os.proc.exit(1)
+}
+
+/// fail, after removing a build's private work directories dirs (task
+/// #1303: build_llvm's llvm-w-HEX, which a failed clang or link left in
+/// the user cache).
+fn fail_work(os: Os, dirs: List[Str], msg: Str) -> Never {
+  for d in dirs {
+    os.fs.remove_all(d).ignore_err("only disk: the prune takes it after 15 minutes")
+  }
+  fail(os, msg)
 }
 
 /// lap prints the time since t as phase name when on (--phase-times)
