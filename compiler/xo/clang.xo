@@ -158,6 +158,20 @@ fn llvm_cross_flags(host: Str, triple: Str, winsysroot: Str, rvlevel: Str = "rva
   ["--target=${triple}", "-Xmicrosoft-windows-sys-root", winsysroot]
 }
 
+/// The clang flags a `use c` header is read with: a wasm target's
+/// (wasm32, wasi-libc's headers, as wasmc.xo compiles the adapter), else
+/// cbind_cross_flags'. Read with the host's headers, a wasm build bound
+/// int64_t as Linux's `long` (32 bits on wasm32), and the adapter passed
+/// a `long *` to an `int64_t *` parameter, a clang error (task #1251).
+fn cbind_target_flags(host: Str, targets: List[Str], winsysroot: Str, linuxsysroot: Str, std: Str) -> List[Str] {
+  if targets.len() == 1 && targets[0].starts_with("wasip") {
+    // -mcpu=generic past a clang.cfg's CPU, as wasmc.xo: host 2's
+    // -mcpu=native is refused for wasm32 (task #1251)
+    return ["--target=wasm32-wasip1", "-mcpu=generic", "-isystem", "${wasilibc_dir(std)}/include", "-D_Thread_local="]
+  }
+  cbind_cross_flags(host, targets, winsysroot, linuxsysroot)
+}
+
 /// The clang flags a `use c` header is read with for a cross build
 /// (decision 0748 part 8): llvm_cross_flags' --target and sysroot for its
 /// one target, so windows.h is read from the Windows sysroot and `long`

@@ -1,0 +1,13 @@
+// A wasip1 `use c` binding whose C multiplies 128-bit integers: clang
+// lowers the product to a call of compiler-rt's __multi3, which the wasm
+// C runtime file defines (task #1252: std/sqlite's __builtin_mul_overflow
+// failed to link on a linux host's clang).
+use c "m3.h" link "m3.c"
+
+fn main(os: Os) {
+  os.stdio.println("lo ${m3.m3_lo(81985529216486895, 68364924807)} hi ${m3.m3_hi(81985529216486895, 68364924807)}")
+  os.stdio.println("lo ${m3.m3_lo(-3, 7)} hi ${m3.m3_hi(-3, 7)}")
+  os.stdio.println("lo ${m3.m3_lo(9223372036854775807, 9223372036854775807)} hi ${m3.m3_hi(9223372036854775807, 9223372036854775807)}")
+  os.stdio.println("lo ${m3.m3_lo(-9223372036854775807, 2)} hi ${m3.m3_hi(-9223372036854775807, 2)}")
+  os.stdio.println("ovf ${m3.m3_ovf(3037000500, 3037000500)} ${m3.m3_ovf(-5, 9)} ${m3.m3_ovf(3037000499, 3037000499)}")
+}

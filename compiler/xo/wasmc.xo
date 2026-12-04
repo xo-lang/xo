@@ -39,6 +39,29 @@ _Noreturn void abort(void) {
 	__builtin_trap();
 }
 
+// compiler-rt's 128-bit multiply: a clang may lower an int64_t
+// __builtin_mul_overflow (sqlite3MulInt64) to a call of it on wasm32, and
+// the module links no compiler-rt (task #1252). Words by hand: an
+// __int128 multiply here would call itself.
+typedef struct {
+	uint64_t lo, hi;
+} xo_u128w;
+
+__int128 __multi3(__int128 a, __int128 b) {
+	xo_u128w x, y, r;
+	__builtin_memcpy(&x, &a, 16);
+	__builtin_memcpy(&y, &b, 16);
+	uint64_t a0 = x.lo & 0xffffffffu, a1 = x.lo >> 32;
+	uint64_t b0 = y.lo & 0xffffffffu, b1 = y.lo >> 32;
+	uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+	uint64_t mid = (p00 >> 32) + (p01 & 0xffffffffu) + (p10 & 0xffffffffu);
+	r.lo = (mid << 32) | (p00 & 0xffffffffu);
+	r.hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32) + x.lo * y.hi + x.hi * y.lo;
+	__int128 out;
+	__builtin_memcpy(&out, &r, 16);
+	return out;
+}
+
 void *memcpy(void *d, const void *s, size_t n) {
 	__builtin_memcpy(d, s, n);
 	return d;

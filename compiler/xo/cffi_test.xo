@@ -115,6 +115,16 @@ test "a windows build reads use c headers for its own triple (task #736)" {
   expect(cbind_cross_flags("linux/amd64", ["linux/amd64", "linux/arm64"], "", "")) == []
 }
 
+test "a wasm build reads use c headers as wasm32 sees them (task #1251)" {
+  // with the host's headers a linux host bound int64_t as `long`, 32 bits
+  // on wasm32, and the adapter's `long *` met an `int64_t *` parameter
+  expect(cbind_target_flags("linux/arm64", ["wasip1/wasm"], "", "", "/s/std/")[0]) == "--target=wasm32-wasip1"
+  expect(cbind_target_flags("linux/amd64", ["wasip2/wasm"], "", "", "/s/std/").contains("/s/std/native/wasilibc/include")) == true
+  // past a clang.cfg's -mcpu=native, which wasm32 refuses
+  expect(cbind_target_flags("linux/arm64", ["wasip1/wasm"], "", "", "/s/std/").contains("-mcpu=generic")) == true
+  expect(cbind_target_flags("linux/arm64", ["linux/arm64"], "", "", "/s/std/")) == []
+}
+
 test "a riscv64 use c compile is position independent, without linker relaxation" {
   let f = rv_c_flags(["--target=riscv64-linux-gnu", "-fuse-ld=lld", "-fno-pic"])
   expect(f.contains("-fPIE")) == true

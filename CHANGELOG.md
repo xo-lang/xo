@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (wasm C link, task #1252): a `use c` program whose C code multiplies 128-bit values (sqlite's `__builtin_mul_overflow` on linux clang) links on wasm: the wasm C runtime defines compiler-rt's `__multi3`, which was "undefined C function __multi3".
+- Fix (`use c` on wasm, task #1251): a wasip build reads its C headers as wasm32 sees them (wasi-libc's headers, `--target=wasm32-wasip1`), not with the host's: on linux `int64_t` was bound as glibc's `long`, and an adapter passing `long *` to an `int64_t *` parameter did not compile.
 - Fix (--backend=riscv64; task #1245): a loop without a call no longer keeps its worker on linux/riscv64; asynchronous preemption (decision 0571) is turned on for the native riscv64 backend, which was left out of the backends that enable it, so timers and other fibers wait no longer.
 - Fix (std/proctree, linux/riscv64; task #1243): `Tree.pids`, `proctree.list` and `descendants` no longer fail with "open /proc: errno 22": /proc was opened with arm64's O_DIRECTORY, which is O_DIRECT on riscv64.
 - Fix (`xo mod sumdb serve`, task #1242): the `--refresh` loop and `GET /refresh/<path>` add each version a module's `@v/list` names that the log does not hold (up to 16 a module a tick), so its files are filled in the proxy bucket; before, a new tag reached the list with no `.mod` or `.zip`, and a proxy client that resolved `@latest` to it got a 404 until someone looked the version up. `scripts/modservices/check-proxy.sh MODULE...` reports listed versions whose `.mod` is missing.

@@ -75,6 +75,25 @@ func TestWasmWasiLibc(t *testing.T) {
 	}
 }
 
+// TestWasmMulti3: C's 128-bit products call compiler-rt's __multi3 on
+// wasm32, which the wasm C runtime file defines (task #1252: std/sqlite's
+// __builtin_mul_overflow did not link with a linux host's clang).
+func TestWasmMulti3(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	needWasmTools(t, "clang", "wasmtime")
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := repoRoot(t)
+	env := append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "XO_BIN_CACHE=off")
+	if msg := useCWasmGolden(t, xo, env, filepath.Join(root, "internal", "selfhost", "testdata", "wasm_multi3"), false); msg != "" {
+		t.Error(msg)
+	}
+}
+
 // TestWasmSqliteGoldens builds the std/sqlite goldens for wasip1/wasm
 // (decision 0759 step 3: the amalgamation with SQLITE_OS_OTHER, the VFS
 // in compiler/xo/wasmc.xo over WASI's files, no WAL) and runs each under

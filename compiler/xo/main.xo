@@ -1387,7 +1387,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   let tests = o.cmd == "test" || o.asm_tests
   let release = o.release && !tests
   var t = os.clock.now()
-  o.cbind_flags = cbind_cross_flags(host, targets, winsysroot, os.env.get("XO_LINUXSYSROOT") ?? "")
+  o.cbind_flags = cbind_target_flags(host, targets, winsysroot, os.env.get("XO_LINUXSYSROOT") ?? "", o.std)
   var c = check_program(os, o, true)
   if !o.lib.is_empty() {
     o = lib_outputs(os, o, c)
