@@ -706,6 +706,20 @@ pub struct Message {
 }
 
 /// The message as the bytes of a transfer's payload.
+/// An annotations map (delivery-annotations, message-annotations, footer) with each str key written as a
+/// sym: AMQP 3.2.10 keys an annotation by symbol or ulong, and go-amqp's Annotations reads a str key as a
+/// Go string and writes it back as a symbol (task #1369).
+fn sym_keys(p: List[(Value, Value)]) -> List[(Value, Value)] {
+  var out: List[(Value, Value)] = []
+  for (k, v) in p {
+    match k {
+      Str(s) => out.push((Value.Symbol(v: s), v))
+      _ => out.push((k, v))
+    }
+  }
+  out
+}
+
 pub fn encode_message(m: Message) -> Bytes ! AmqpErr {
   var out = BytesBuilder.new()
   match m.header {
@@ -721,11 +735,11 @@ pub fn encode_message(m: Message) -> Bytes ! AmqpErr {
     None => {}
   }
   match m.delivery_annotations {
-    Some(p) => { out = put_section(out, 0x71, Value.Map(pairs: p))? }
+    Some(p) => { out = put_section(out, 0x71, Value.Map(pairs: sym_keys(p)))? }
     None => {}
   }
   match m.annotations {
-    Some(p) => { out = put_section(out, 0x72, Value.Map(pairs: p))? }
+    Some(p) => { out = put_section(out, 0x72, Value.Map(pairs: sym_keys(p)))? }
     None => {}
   }
   match m.properties {
@@ -762,7 +776,7 @@ pub fn encode_message(m: Message) -> Bytes ! AmqpErr {
     }
   }
   match m.footer {
-    Some(p) => { out = put_section(out, 0x78, Value.Map(pairs: p))? }
+    Some(p) => { out = put_section(out, 0x78, Value.Map(pairs: sym_keys(p)))? }
     None => {}
   }
   Ok(out.freeze())

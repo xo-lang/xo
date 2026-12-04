@@ -1199,3 +1199,17 @@ test "interop: Service Bus emulator, CBS put-token then send and receive" uses (
   c.end_session(sess).or_fault("end")
   c.close().or_fault("close")
 }
+
+test "a str key in delivery-annotations, message-annotations or a footer is written as a sym, as go-amqp (task #1369)" {
+  // go-amqp v1.7.0's Annotations reads str and sym keys as Go strings and
+  // writeMap writes each as a symbol (AMQP 3.2.10: symbol or ulong keys)
+  for code in ["71", "72", "78"] {
+    let m = decode_message(hb("0053" + code + "c10702a1016ba10178")).or_fault("str key ${code}")
+    expect(encode_message(m).or_fault("encode ${code}").to_hex()) == "0053" + code + "d10000000a00000002a3016ba10178"
+    let y = decode_message(hb("0053" + code + "c10702a3016ba10178")).or_fault("sym key ${code}")
+    expect(encode_message(y).or_fault("encode sym ${code}").to_hex()) == "0053" + code + "d10000000a00000002a3016ba10178"
+  }
+  // a ulong key stays a ulong
+  let u = decode_message(hb("005372c104025301a10178")).or_fault("ulong key")
+  expect(encode_message(u).or_fault("encode ulong").to_hex()) == "005372d100000009000000025301a10178"
+}

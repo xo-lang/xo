@@ -1,5 +1,18 @@
 # std/amqp changes
 
+## 2026-12-04: fix: encode_message writes a str annotation or footer key as a sym, as go-amqp
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1366 (the Go-reference property, internal/goref/amqp), task #1369
+- Go reference: go-amqp v1.7.0 internal/encoding Annotations.Marshal (writeMap writes each key as a symbol); AMQP 1.0 section 3.2.10 (annotation keys are symbol or ulong)
+- Test: std/amqp_test.xo "a str key in delivery-annotations, message-annotations or a footer is written as a sym, as go-amqp (task #1369)" (failed before)
+- Shipped in: not yet released
+
+A delivery-annotations, message-annotations or footer key given as a `Value.Str` was written as an AMQP str;
+it is now written as a sym, so a decoded message encodes to the bytes go-amqp's MarshalBinary writes. A ulong
+key and every value are written as before.
+
 ## 2026-12-01: fix: a described error, delivery state or lifetime policy with more fields than its type is an error, as go-amqp
 
 - Kind: fix
