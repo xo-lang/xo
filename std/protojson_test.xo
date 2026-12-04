@@ -146,6 +146,47 @@ fn pj_f(name: Str, number: Int, kind: Int) -> protodesc.FieldDesc {
   protodesc.FieldDesc{name: name, number: number, label: protodesc.LABEL_OPTIONAL, kind: kind}
 }
 
+fn pj_wrap(name: Str, kind: Int) -> protodesc.MessageDesc {
+  protodesc.MessageDesc{name: name, field: [pj_f("value", 1, kind)]}
+}
+
+fn pj_wkt_file() -> protodesc.FileDesc {
+  let fields_entry = protodesc.MessageDesc{name: "FieldsEntry", options: b"\x38\x01", options_set: true, field: [
+    pj_f("key", 1, protodesc.TYPE_STRING),
+    protodesc.FieldDesc{name: "value", number: 2, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_MESSAGE, type_name: ".google.protobuf.Value"},
+  ]}
+  let struct_m = protodesc.MessageDesc{name: "Struct", nested_type: [fields_entry], field: [
+    protodesc.FieldDesc{name: "fields", number: 1, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_MESSAGE, type_name: ".google.protobuf.Struct.FieldsEntry"},
+  ]}
+  let value_m = protodesc.MessageDesc{name: "Value", oneof_decl: [protodesc.OneofDesc{name: "kind"}], field: [
+    protodesc.FieldDesc{name: "null_value", number: 1, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_ENUM, type_name: ".google.protobuf.NullValue", oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "number_value", number: 2, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_DOUBLE, oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "string_value", number: 3, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_STRING, oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "bool_value", number: 4, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_BOOL, oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "struct_value", number: 5, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_MESSAGE, type_name: ".google.protobuf.Struct", oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "list_value", number: 6, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_MESSAGE, type_name: ".google.protobuf.ListValue", oneof_index: Some(0)},
+  ]}
+  let list_m = protodesc.MessageDesc{name: "ListValue", field: [
+    protodesc.FieldDesc{name: "values", number: 1, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_MESSAGE, type_name: ".google.protobuf.Value"},
+  ]}
+  let any_m = protodesc.MessageDesc{name: "Any", field: [
+    pj_f("type_url", 1, protodesc.TYPE_STRING),
+    pj_f("value", 2, protodesc.TYPE_BYTES),
+  ]}
+  let mask = protodesc.MessageDesc{name: "FieldMask", field: [
+    protodesc.FieldDesc{name: "paths", number: 1, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_STRING},
+  ]}
+  let nullv = protodesc.EnumDesc{name: "NullValue", value: [protodesc.EnumValueDesc{name: "NULL_VALUE", number: 0}]}
+  protodesc.FileDesc{name: "google/protobuf/wkt.proto", package: "google.protobuf", syntax: "proto3", message_type: [
+    struct_m, value_m, list_m, any_m, mask, protodesc.MessageDesc{name: "Empty"},
+    pj_wrap("DoubleValue", protodesc.TYPE_DOUBLE), pj_wrap("FloatValue", protodesc.TYPE_FLOAT),
+    pj_wrap("Int64Value", protodesc.TYPE_INT64), pj_wrap("UInt64Value", protodesc.TYPE_UINT64),
+    pj_wrap("Int32Value", protodesc.TYPE_INT32), pj_wrap("UInt32Value", protodesc.TYPE_UINT32),
+    pj_wrap("BoolValue", protodesc.TYPE_BOOL), pj_wrap("StringValue", protodesc.TYPE_STRING),
+    pj_wrap("BytesValue", protodesc.TYPE_BYTES),
+  ], enum_type: [nullv]}
+}
+
 fn pj_schema() -> Registry {
   let mentry = protodesc.MessageDesc{name: "MEntry", options: b"\x38\x01", options_set: true, field: [
     pj_f("key", 1, protodesc.TYPE_STRING),
@@ -173,7 +214,7 @@ fn pj_schema() -> Registry {
   let tfile = protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: [s, n], enum_type: [e]}
   let ts = protodesc.FileDesc{name: "google/protobuf/timestamp.proto", package: "google.protobuf", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Timestamp", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]}]}
   let du = protodesc.FileDesc{name: "google/protobuf/duration.proto", package: "google.protobuf", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Duration", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]}]}
-  registry([tfile, ts, du])
+  registry([tfile, ts, du, pj_wkt_file()])
 }
 
 /// (case, message, the input JSON as hex, "ok:" and the marshal as hex, or "err:" and the text)
@@ -259,6 +300,7 @@ fn pj_opts(name: Str) -> Opts {
     "emit_defaults" => Opts{emit_defaults: true}
     "emit_unpopulated" => Opts{emit_unpopulated: true}
     "multiline" => Opts{multiline: true, indent: "  "}
+    "discard_unknown" => Opts{discard_unknown: true}
     _ => fault("unknown opts ${name}")
   }
 }
@@ -273,6 +315,122 @@ test "Go's named marshal option cases (TestMarshal)" {
         Err(_) => "err:error"
       }
       Err(_) => "err:error"
+    }
+    if got != want {
+      bad.push("${case}: ${got} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+// More rows from protobuf-go v1.36.12's encoding/protojson (decode_test.go's
+// scalars and errors, encode_test.go's forms, the well known types' own
+// unmarshalers), generated by a scratch go run of the same library. The JSON
+// is written as text here, not hex, since these rows are small. A malformed
+// row names the error's kind (Go's texts and this module's differ in the
+// prefix and position).
+
+fn pj_kind(e: JsonErr) -> Str {
+  let t = e.display()
+  if t.contains("unexpected EOF") {
+    "eof"
+  } else if t.contains("invalid path") {
+    "invalid path"
+  } else if t.starts_with("invalid value") {
+    "invalid"
+  } else if t.starts_with("duplicate field") {
+    "duplicate"
+  } else if t.starts_with("unknown field") {
+    "unknown"
+  } else if t.contains("syntax") || t.contains("unexpected token") {
+    "syntax"
+  } else {
+    t
+  }
+}
+
+const PJ_MORE: List[(Str, Str, Str, Str, Str)] = [
+  ("bytes url padded", "t.S", "{\"by\":\"-_8=\"}", "plain", "{\"by\":\"+/8=\"}"),
+  ("bytes url unpadded", "t.S", "{\"by\":\"-_8\"}", "plain", "{\"by\":\"+/8=\"}"),
+  ("bytes std unpadded", "t.S", "{\"by\":\"AQI\"}", "plain", "{\"by\":\"AQI=\"}"),
+  ("bytes std one byte", "t.S", "{\"by\":\"AQ\"}", "plain", "{\"by\":\"AQ==\"}"),
+  ("null scalars", "t.S", "{\"i32\":null,\"i64\":null,\"u32\":null,\"u64\":null,\"f\":null,\"d\":null,\"b\":null,\"s\":null,\"by\":null,\"e\":null}", "plain", "{}"),
+  ("null repeated and messages", "t.S", "{\"ri\":null,\"m\":null,\"n\":null}", "plain", "{}"),
+  ("float strings", "t.S", "{\"f\":\"NaN\",\"d\":\"-Infinity\"}", "plain", "{\"f\":\"NaN\",\"d\":\"-Infinity\"}"),
+  ("infinite floats", "t.S", "{\"f\":\"Infinity\",\"d\":\"Infinity\"}", "plain", "{\"f\":\"Infinity\",\"d\":\"Infinity\"}"),
+  ("enum unknown number", "t.S", "{\"e\":99}", "plain", "{\"e\":99}"),
+  ("enum negative unknown number", "t.S", "{\"e\":-1}", "plain", "{\"e\":-1}"),
+  ("uint64 max", "t.S", "{\"u64\":\"18446744073709551615\"}", "plain", "{\"u64\":\"18446744073709551615\"}"),
+  ("int64 min", "t.S", "{\"i64\":\"-9223372036854775808\"}", "plain", "{\"i64\":\"-9223372036854775808\"}"),
+  ("unknown field discarded", "t.S", "{\"nope\":1,\"i32\":2}", "discard_unknown", "{\"i32\":2}"),
+  ("unknown enum name discarded", "t.S", "{\"e\":\"NOPE\"}", "discard_unknown", "{}"),
+  ("bytes bad base64", "t.S", "{\"by\":\"%%%\"}", "plain", "err:invalid"),
+  ("float out of range", "t.S", "{\"f\":1e40}", "plain", "err:invalid"),
+  ("unknown enum name", "t.S", "{\"e\":\"NOPE\"}", "plain", "err:invalid"),
+  ("not a bool", "t.S", "{\"b\":1}", "plain", "err:invalid"),
+  ("not a string", "t.S", "{\"s\":1}", "plain", "err:invalid"),
+  ("bad int32 text", "t.S", "{\"i32\":\"abc\"}", "plain", "err:invalid"),
+  ("bad double text", "t.S", "{\"d\":\"1.2.3\"}", "plain", "err:invalid"),
+  ("duplicate field", "t.S", "{\"i32\":1,\"i32\":2}", "plain", "err:duplicate"),
+  ("trailing token", "t.S", "{} {}", "plain", "err:syntax"),
+  ("unexpected end", "t.S", "{", "plain", "err:eof"),
+  ("not an object", "t.S", "[]", "plain", "err:syntax"),
+  ("NaN is not JSON", "t.S", "{\"d\":NaN}", "plain", "err:syntax"),
+]
+
+const PJ_WKT: List[(Str, Str, Str, Str)] = [
+  ("Struct", "google.protobuf.Struct", "{\"a\":1,\"b\":{\"c\":true},\"d\":\"x\",\"e\":null,\"f\":[1,\"y\"]}", "{\"a\":1,\"b\":{\"c\":true},\"d\":\"x\",\"e\":null,\"f\":[1,\"y\"]}"),
+  ("Value number", "google.protobuf.Value", "1.5", "1.5"),
+  ("Value string", "google.protobuf.Value", "\"x\"", "\"x\""),
+  ("Value bool", "google.protobuf.Value", "true", "true"),
+  ("Value null", "google.protobuf.Value", "null", "null"),
+  ("Value object", "google.protobuf.Value", "{\"k\":\"v\"}", "{\"k\":\"v\"}"),
+  ("Value list", "google.protobuf.Value", "[1,2]", "[1,2]"),
+  ("ListValue", "google.protobuf.ListValue", "[1,\"a\",true,null]", "[1,\"a\",true,null]"),
+  ("DoubleValue", "google.protobuf.DoubleValue", "1.5", "1.5"),
+  ("FloatValue", "google.protobuf.FloatValue", "1.5", "1.5"),
+  ("Int64Value", "google.protobuf.Int64Value", "\"2\"", "\"2\""),
+  ("UInt64Value", "google.protobuf.UInt64Value", "\"3\"", "\"3\""),
+  ("Int32Value", "google.protobuf.Int32Value", "4", "4"),
+  ("UInt32Value", "google.protobuf.UInt32Value", "5", "5"),
+  ("BoolValue", "google.protobuf.BoolValue", "true", "true"),
+  ("StringValue", "google.protobuf.StringValue", "\"x\"", "\"x\""),
+  ("BytesValue", "google.protobuf.BytesValue", "\"AQI=\"", "\"AQI=\""),
+  ("FieldMask", "google.protobuf.FieldMask", "\"fooBar,baz\"", "\"fooBar,baz\""),
+  ("Empty", "google.protobuf.Empty", "{}", "{}"),
+  ("Any of a Duration", "google.protobuf.Any", "{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"1.500s\"}", "{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"1.500s\"}"),
+  ("FieldMask snake case path", "google.protobuf.FieldMask", "\"foo_bar\"", "err:invalid path"),
+  ("Empty unknown field", "google.protobuf.Empty", "{\"x\":1}", "err:unknown"),
+]
+
+test "Go's protojson rows: bytes alphabets, nulls, float strings, enum numbers, unknown fields and error kinds" {
+  let r = pj_schema()
+  var bad: List[Str] = []
+  for (case, msg, text, opt, want) in PJ_MORE {
+    let got = match unmarshal(r, msg, text, pj_opts(opt)) {
+      Ok(wire) => match marshal(r, msg, wire) {
+        Ok(s) => s
+        Err(e) => "err:" + pj_kind(e)
+      }
+      Err(e) => "err:" + pj_kind(e)
+    }
+    if got != want {
+      bad.push("${case}: ${got} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Go's well known types: their JSON forms, from protobuf-go" {
+  let r = pj_schema()
+  var bad: List[Str] = []
+  for (case, msg, text, want) in PJ_WKT {
+    let got = match unmarshal(r, msg, text) {
+      Ok(wire) => match marshal(r, msg, wire) {
+        Ok(s) => s
+        Err(e) => "err:" + pj_kind(e)
+      }
+      Err(e) => "err:" + pj_kind(e)
     }
     if got != want {
       bad.push("${case}: ${got} want ${want}")

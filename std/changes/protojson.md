@@ -1,5 +1,24 @@
 # std/protojson changes
 
+## 2026-12-04: test: Go's protojson rows for bytes alphabets, nulls, float strings, unknown fields and the well known types
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1335 (std test gaps)
+- Go reference: protobuf-go v1.36.12 encoding/protojson (decode_test.go, encode_test.go and the well known types' unmarshalers; a scratch go run)
+- Test: std/protojson_test.xo "Go's protojson rows: bytes alphabets, nulls, float strings, enum numbers, unknown fields and error kinds" and "Go's well known types: their JSON forms, from protobuf-go"
+- Shipped in: not yet released
+
+Two tables pin what the earlier Go tables did not: base64 in the standard and
+URL alphabets and unpadded, null for every scalar kind and for repeated and
+message fields, NaN and the infinities as strings, unknown enum numbers as
+numbers, uint64 max and int64 min, unknown fields and enum names skipped with
+`discard_unknown`, the malformed rows' error kinds, and Struct, Value,
+ListValue, the nine wrappers, FieldMask, Empty and an Any of a Duration in
+their JSON forms. The malformed rows name a kind, not Go's text, because this
+module's messages are shorter ("invalid value for field b" against Go's
+"proto: (line 1:6): invalid value for bool field b: 1").
+
 ## 2026-11-24: fix: marshal refuses a wire nested past the recursion limit, and a map key or Any type_url that is not UTF-8
 
 - Kind: fix
