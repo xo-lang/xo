@@ -452,3 +452,33 @@ test "proto_test.go round trips: proto2 required and group, editions required an
   expect(decode(encode(er)).ok()) == Some(er)
   expect(decode(encode(ed)).ok()) == Some(ed)
 }
+
+// build rejects what protoc 36.2 and protobuf-go v1.36.12's protodesc.NewFile reject (task #1354,
+// found by ds-2's Go comparison in #1348), with NewFile's text; the last rows are shapes both accept.
+
+test "build rejects the files protoc and protodesc.NewFile reject (task #1354)" {
+  let rows: List[(Str, Str, Str)] = [
+    ("field0", "syntax = \"proto3\";\nmessage M { int32 a = 0; }\n", "message field \"M.a\" has an invalid number: 0"),
+    ("field too big", "syntax = \"proto2\";\npackage p;\nmessage M { optional int32 a = 536870912; }\n", "message field \"p.M.a\" has an invalid number: 536870912"),
+    ("p3default", "syntax = \"proto3\";\nmessage M { optional int32 a = 1 [default = 5]; }\n", "message field \"M.a\": explicit default values are not allowed in proto3"),
+    ("p3default implicit", "syntax = \"proto3\";\nmessage M { int32 a = 1 [default = 5]; }\n", "message field \"M.a\" has invalid default: cannot be specified with implicit field presence"),
+    ("eddefault2", "edition = \"2023\";\nmessage M {\n  int32 a = 1 [features.field_presence = IMPLICIT, default = 5];\n}\n", "message field \"M.a\" has invalid default: cannot be specified with implicit field presence"),
+    ("eddefault file IMPLICIT", "edition = \"2023\";\noption features.field_presence = IMPLICIT;\nmessage M { message N { int32 a = 1 [default = 5]; } }\n", "message field \"M.N.a\" has invalid default: cannot be specified with implicit field presence"),
+    ("missingimport", "syntax = \"proto3\";\nimport \"dep.proto\";\nmessage M { }\n", "could not resolve import \"dep.proto\": not found"),
+    ("svcwrong", "syntax = \"proto3\";\nmessage M {}\nenum E { E0 = 0; }\nservice S { rpc M (E) returns (M); }\n", "service method \"S.M\" cannot resolve input: resolved \"E\", but it is not an message"),
+    ("svcwrong output", "syntax = \"proto3\";\npackage p;\nmessage M {}\nenum E { E0 = 0; }\nservice S { rpc M (M) returns (E); }\n", "service method \"p.S.M\" cannot resolve output: resolved \"p.E\", but it is not an message"),
+    ("eddefault", "edition = \"2023\";\nmessage M { int32 a = 1 [default = 5]; }\n", ""),
+    ("proto2 default", "syntax = \"proto2\";\nmessage M { optional int32 a = 1 [default = 5]; }\n", ""),
+    ("jsonconflict", "syntax = \"proto3\";\nmessage M { int32 foo_bar = 1; int32 fooBar = 2; }\n", ""),
+  ]
+  var bad: List[Str] = []
+  for (name, src, want) in rows {
+    let f = protoparse.parse(src) ?? e => fault("${name}: parse: ${e.display()}")
+    let got = match build(f, "${name}.proto") {
+      Ok(_) => ""
+      Err(e) => e.msg
+    }
+    if got != want { bad.push("${name}: got ${got.quote()} want ${want.quote()}") }
+  }
+  expect(bad) == []
+}

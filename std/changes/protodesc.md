@@ -1,5 +1,24 @@
 # std/protodesc changes
 
+## 2026-12-04: fix: build rejects field number 0, defaults without presence, missing imports and non-message rpc types
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1348: ds-2's comparison of build with protoc 36.2 and protobuf-go v1.36.12's
+  protodesc.NewFile (task #1354)
+- Go reference: protobuf-go reflect/protodesc desc_validate.go (invalid number), desc_resolve.go (invalid
+  default, cannot resolve input/output), desc.go (could not resolve import)
+- Test: std/protodesc_test.xo "build rejects the files protoc and protodesc.NewFile reject" (fails before:
+  all 9 error rows built)
+- Shipped in: not yet released
+
+`build` returns an error, with protodesc.NewFile's text, for: a field or extension numbered outside 1 to
+536870911; a default on a field without presence (a proto3 scalar, an editions field whose
+field_presence is IMPLICIT by its own, its message's or the file's features, a repeated field); an import
+not among `deps`; an rpc whose request or response type is an enum. A default on a proto3 `optional`
+field is an error too, as protoc ("explicit default values are not allowed in proto3"; NewFile accepts
+that shape). Before, each built a descriptor. json_name conflicts and editions EXPLICIT defaults are
+still accepted, as NewFile accepts them.
 ## 2026-12-04: test: protobuf-go's TestNewFile rows and proto_test.go round trips
 
 - Kind: test

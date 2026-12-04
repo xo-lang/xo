@@ -606,9 +606,17 @@ fn import_indexes(imports: List[Str], marked: List[Str]) -> List[Int] {
 
 /// The FileDescriptorProto protoc writes (`--descriptor_set_out`, no source info) for `f` parsed from
 /// the file `name`; `deps` are the descriptors of the files it imports (and theirs), for the names it
-/// uses from them. An unknown type is an error at line 0. Options descriptor.proto does not define
+/// uses from them. An unknown type is an error at line 0, as are what protoc and protodesc.NewFile reject
+/// (an import missing from deps, a field number outside 1 to 536870911, a default on a field without
+/// presence or in proto3, an rpc type that is not a message). Options descriptor.proto does not define
 /// (custom options) and aggregate option values are left out.
 pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDesc ! protoparse.ParseErr {
+  for imp in f.imports {
+    // protodesc.NewFile resolves each import in its registry (protoc, on its import path)
+    if !deps.any(fn(d: FileDesc) -> Bool { d.name == imp }) {
+      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "could not resolve import ${imp.quote()}: not found"})
+    }
+  }
   var syms: Map[Str, Int] = {}
   for d in deps {
     let pre = if d.package.is_empty() { "" } else { d.package + "." }
@@ -629,8 +637,10 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
       if kv[0] == "EDITION_${f.edition}" { out.edition = Int.parse(kv[1]) ?? 0 }
     }
   }
+  // an editions file's field_presence (edition 2023: EXPLICIT); "" outside editions
+  let ed_presence = if f.syntax == "editions" { b_feature(f.options, "field_presence") ?? "EXPLICIT" } else { "" }
   for m in f.messages {
-    out.message_type.push(b_message(syms, f.package, m, proto3)?)
+    out.message_type.push(b_message(syms, f.package, m, proto3, ed_presence)?)
   }
   for e in f.enums {
     out.enum_type.push(b_enum(e))
@@ -645,8 +655,11 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     sd.options_set = sset
     for r in sv.rpcs {
       let (mo, mset) = b_opts(r.options, METHOD_OPTS)
-      sd.method.push(MethodDesc{name: r.name, input_type: b_resolve(syms, f.package, r.req)?.0,
-        output_type: b_resolve(syms, f.package, r.resp)?.0, options: mo, options_set: mset || r.body,
+      let mfull = (if f.package.is_empty() { "" } else { f.package + "." }) + sv.name + "." + r.name
+      let in_t = b_method_type(syms, f.package, r.req, mfull, "input")?
+      let out_t = b_method_type(syms, f.package, r.resp, mfull, "output")?
+      sd.method.push(MethodDesc{name: r.name, input_type: in_t,
+        output_type: out_t, options: mo, options_set: mset || r.body,
         client_streaming: r.client_stream, server_streaming: r.server_stream,
         streaming_set: (if r.client_stream { 1 } else { 0 }) | (if r.server_stream { 2 } else { 0 })})
     }
@@ -1250,6 +1263,28 @@ fn b_resolve(syms: Map[Str, Int], scope: Str, t: Str) -> (Str, Int) ! protoparse
   Err(protoparse.ParseErr{line: 0, col: 0, msg: "unknown type `${t}`"})
 }
 
+/// An rpc's request or response type: it resolves to a message (protodesc.NewFile's "cannot resolve
+/// input" or "output" otherwise).
+fn b_method_type(syms: Map[Str, Int], scope: Str, t: Str, method: Str, which: Str) -> Str ! protoparse.ParseErr {
+  let (n, k) = b_resolve(syms, scope, t)?
+  if k != TYPE_MESSAGE {
+    return Err(protoparse.ParseErr{line: 0, col: 0, msg: "service method ${method.quote()} cannot resolve ${which}: resolved ${n[1..].quote()}, but it is not an message"})
+  }
+  Ok(n)
+}
+
+/// The value of the `features.NAME` option in opts (the last one set), None when not set.
+fn b_feature(opts: List[(Str, Bytes)], name: Str) -> Str? {
+  var v: Str? = None
+  for (k, x) in opts {
+    if k == "features.${name}" { v = Some(x.to_str_lossy()) }
+  }
+  v
+}
+
+/// A field number protobuf allows: 1 to 2^29 - 1 (protoreflect.FieldNumber.IsValid).
+fn b_valid_number(n: Int) -> Bool { n >= 1 && n <= 536870911 }
+
 fn b_is_package(syms: Map[Str, Int], name: Str) -> Bool {
   let pre = name + "."
   for (k, _) in syms {
@@ -1295,8 +1330,10 @@ fn b_type(syms: Map[Str, Int], scope: Str, t: Str) -> (Int, Str) ! protoparse.Pa
   Ok((kind, n))
 }
 
-fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Bool) -> MessageDesc ! protoparse.ParseErr {
+/// `presence` is the editions field_presence the message inherits ("" outside editions).
+fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Bool, presence0: Str) -> MessageDesc ! protoparse.ParseErr {
   let full = if scope.is_empty() { m.name } else { scope + "." + m.name }
+  let presence = if presence0.is_empty() { "" } else { b_feature(m.options, "field_presence") ?? presence0 }
   var d = MessageDesc{name: m.name}
   for (k, o) in m.oneofs.indexed() {
     let oo = if k < m.oneof_options.len() { m.oneof_options[k] } else { [] }
@@ -1307,6 +1344,9 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var synthetic: List[Str] = []
   var mi = 0
   for f in m.fields {
+    if !b_valid_number(f.num) {
+      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has an invalid number: ${f.num}"})
+    }
     var fd = FieldDesc{name: f.name, number: f.num, label: b_label(f), json_name: if f.json_name.is_empty() { json_name_of(f.name) } else { f.json_name },
       json_name_set: true}
     if !f.key.is_empty() {
@@ -1328,6 +1368,14 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.kind = k
       fd.type_name = tn
       fd.default_value = b_default(k, f.default_value)
+      if !f.default_value.is_empty() && !b_has_presence(f, k, proto3, presence) {
+        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: cannot be specified with implicit field presence"})
+      }
+      if !f.default_value.is_empty() && proto3 {
+        // a proto3 `optional` field has presence (protodesc.NewFile accepts it); protoc rejects any
+        // default in proto3
+        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()}: explicit default values are not allowed in proto3"})
+      }
     }
     if !f.oneof.is_empty() {
       fd.oneof_index = m.oneofs.index_of(f.oneof)
@@ -1355,7 +1403,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       d.nested_type.push(entries[ei].1)
       ei += 1
     } else {
-      d.nested_type.push(b_message(syms, full, m.nested[ni], proto3)?)
+      d.nested_type.push(b_message(syms, full, m.nested[ni], proto3, presence)?)
       ni += 1
     }
   }
@@ -1443,11 +1491,26 @@ fn c_escape(b: Bytes) -> Str {
   o.freeze().to_str_lossy()
 }
 
+/// Whether a field of kind k has presence (protoreflect's HasPresence): never a repeated field;
+/// always a message, a oneof member or a proto3 `optional`; a proto3 scalar never; in proto2 always;
+/// in editions unless its field_presence (else `presence`, inherited) is IMPLICIT.
+fn b_has_presence(f: protoparse.Field, k: Int, proto3: Bool, presence: Str) -> Bool {
+  if f.repeated { return false }
+  if k == TYPE_MESSAGE || k == TYPE_GROUP || !f.oneof.is_empty() { return true }
+  if proto3 { return f.optional }
+  if presence.is_empty() { return true }
+  (b_feature(f.options, "field_presence") ?? presence) != "IMPLICIT"
+}
+
 /// An `extend` block's fields, the extendee and types resolved in scope.
 fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool) -> List[FieldDesc] ! protoparse.ParseErr {
   let (ext, _) = b_resolve(syms, scope, x.extendee)?
   var out: List[FieldDesc] = []
   for f in x.fields {
+    if !b_valid_number(f.num) {
+      let xn = if scope.is_empty() { f.name } else { scope + "." + f.name }
+      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "extension field ${xn.quote()} has an invalid number: ${f.num}"})
+    }
     let (k0, tn) = b_type(syms, scope, f.typ)?
     let k = if f.group { TYPE_GROUP } else { k0 }
     let (fo, fset) = b_opts(f.options, FIELD_OPTS)

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/protodesc, task #1354): `build` returns an error for a field numbered 0 (or past 536870911), a default on a field without presence (proto3, editions IMPLICIT) or any proto3 default, an import missing from `deps`, and an rpc whose request or response is an enum, as protoc and protobuf-go's protodesc.NewFile; it built a descriptor. A caller that builds a file importing others now passes them as `deps`.
 - Fix (std/image, task #1353): `scale` with Kernel.ApproxBiLinear copies the source when the destination and source rectangles have the same size, as golang.org/x/image/draw's ApproxBiLinear does (it blended, losing an alpha 0 pixel's color and rounding others by one).
 - Fix (std/cookiejar, task #1347; since v0.38.0): a cookie set for a Url whose host is empty or dots (`""`, `"."`, `".."`, `"..."`) is kept and sent back, as in Go's jar (TestIssue19384); it was dropped.
 - Fix (checker, task #1349): a call such as `xml.decode[T]` or `xml.encode_value` of a struct whose `derive Xml` (or Yaml, Cbor, Proto, Asn1) failed no longer adds an "XO0427 DEBUG no generated function" error placed in an unrelated std file; the derive's own XO0425 or XO0426 at the struct is the report. A call that still finds no generated function gets a worded XO0427 at the call.
