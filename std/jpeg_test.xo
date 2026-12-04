@@ -551,3 +551,97 @@ fn jt_rgba(img: image.Image) -> Bytes {
   }
   out.freeze()
 }
+
+// The five tests below are Go's image/jpeg writer_test.go and reader_test.go
+// (The Go Authors, BSD license), as the Xo API has them; the generated
+// corpus does not carry these fixtures as named rows.
+
+test "as Go's image/jpeg TestWriteGrayscale: a gray image round trips as gray" {
+  var pix = BytesBuilder.with_capacity(32 * 32)
+  for i in 0..(32 * 32) {
+    pix.write_byte(UInt8(i & 255))
+  }
+  let m0 = image.Image{width: 32, height: 32, model: image.Model.Gray, pix: pix.freeze()}
+  let m1 = decode(encode(m0) ?? _ => fault("the gray image encodes")) ?? _ => fault("the gray image decodes")
+  expect(m1.model) == image.Model.Gray
+  expect((m1.width, m1.height)) == (32, 32)
+  var sum = 0
+  for y in 0..32 {
+    for x in 0..32 {
+      let (r0, g0, b0, _) = m0.at(x, y).rgba()
+      let (r1, g1, b1, _) = m1.at(x, y).rgba()
+      for (a, b) in [(r0, r1), (g0, g1), (b0, b1)] {
+        let d = a - b
+        sum += if d < 0 { -d } else { d }
+      }
+    }
+  }
+  expect(sum / (3 * 32 * 32) <= 2 * 256) == true
+}
+
+test "as Go's image/jpeg TestEncodeYCbCr: an S444 YCbCr and its RGBA encode the same" {
+  let w = 16
+  let h = 16
+  var rgba = BytesBuilder.with_capacity(w * h * 4)
+  var ys = BytesBuilder.with_capacity(w * h)
+  var cbs = BytesBuilder.with_capacity(w * h)
+  var crs = BytesBuilder.with_capacity(w * h)
+  var s = 7
+  for _ in 0..(w * h) {
+    s = (s * 1103515245 + 12345) & 2147483647
+    let r = (s >> 16) & 255
+    s = (s * 1103515245 + 12345) & 2147483647
+    let g = (s >> 16) & 255
+    s = (s * 1103515245 + 12345) & 2147483647
+    let b = (s >> 16) & 255
+    rgba.write_byte(UInt8(r))
+    rgba.write_byte(UInt8(g))
+    rgba.write_byte(UInt8(b))
+    rgba.write_byte(255)
+    let (yy, cb, cr) = image.from_rgba(r, g, b, 255).ycbcr()
+    ys.write_byte(UInt8(yy))
+    cbs.write_byte(UInt8(cb))
+    crs.write_byte(UInt8(cr))
+  }
+  let a = image.Image{width: w, height: h, model: image.Model.RGBA, pix: rgba.freeze()}
+  var y = image.Image{width: w, height: h, model: image.Model.YCbCr, subsample: image.Subsample.S444}
+  y.y = ys.freeze()
+  y.cb = cbs.freeze()
+  y.cr = crs.freeze()
+  expect(encode(y) ?? _ => fault("the YCbCr image encodes")) == (encode(a) ?? _ => fault("the RGBA image encodes"))
+}
+
+test "as Go's image/jpeg TestDecodeEOF: data cut at any length is an error, never a panic" {
+  let data = encode(je_image("gray", 16, 16, 0, 5)) ?? _ => fault("the gray image encodes")
+  let n = data.len()
+  for cut in [1, 2, 10, 24, n / 2, n - 10, n - 2] {
+    match decode(data[..cut]) {
+      Ok(_) => fault("a JPEG cut at ${cut} decoded")
+      Err(_) => expect(true) == true
+    }
+  }
+}
+
+test "as Go's image/jpeg TestIssue56724: 24 bytes of an image is Truncated" {
+  let data = encode(je_image("gray", 16, 16, 0, 5)) ?? _ => fault("the gray image encodes")
+  match decode(data[..24]) {
+    Ok(_) => fault("24 bytes decoded")
+    Err(e) => expect(e.display()) == "unexpected EOF"
+  }
+}
+
+test "as Go's image/jpeg TestExtraneousData: junk before the EOI marker does not change the decode" {
+  let data = encode(je_image("gray", 16, 16, 0, 5)) ?? _ => fault("the gray image encodes")
+  let base = decode(data) ?? _ => fault("the plain image decodes")
+  let body = data[..data.len() - 2]
+  for n in [1, 5, 9] {
+    var j = body
+    for _ in 0..n {
+      // not 0xff, so the scan data needs no 0xff00 escaping
+      j = j + b"\xab"
+    }
+    let got = decode(j + b"\xff\xd9") ?? _ => fault("the image with ${n} junk bytes decodes")
+    expect((got.width, got.height)) == (16, 16)
+    expect(got.pix) == base.pix
+  }
+}

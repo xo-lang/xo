@@ -1,5 +1,19 @@
 # std/png changes
 
+## 2026-12-04: test: Go's image/png reader fixtures the corpus lacks
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1283 (test gaps; the generated corpus carries the bytes but not these named rows)
+- Go reference: image/png reader_test.go TestTrailingIDATChunks, TestMultipletRNSChunks, TestUnknownChunkLengthUnderflow, TestGray8Transparent, TestDimensionOverflow (go1.26.1)
+- Test: std/png_test.xo "as Go's image/png ..." (five tests)
+- Shipped in: not yet released
+
+A trailing IDAT chunk is ignored (zero length and non-zero); no, one and two
+tRNS chunks read as their palette alphas; a 0xffffffff chunk length is
+refused; a gray8 tRNS reads as NRGBA; and a header whose pixels overflow is
+Go's unsupported dimension error, in decode_config too.
+
 ## 2026-12-03: breaking: `png.image` is removed (task #1234)
 
 - Kind: breaking

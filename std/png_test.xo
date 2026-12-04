@@ -393,3 +393,54 @@ test "encode crops a sub image and refuses CMYK and YCbCr" {
     Err(e) => expect(pt_err(e).starts_with("err unsupported")) == true
   }
 }
+
+// The five tests below are Go's image/png reader_test.go (The Go Authors,
+// BSD license), as the Xo API has them; the generated corpus does not carry
+// these fixtures as named rows.
+
+fn pt_hex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
+
+test "as Go's image/png TestTrailingIDATChunks: a trailing IDAT chunk is ignored" {
+  let white = decode(pt_hex("89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b550000000e49444154789c62fa0f080000ffff010501025add39cd000000004944415435af061e0000000049454e44ae426082")) ?? _ => fault("the white image decodes")
+  expect(white.model) == image.Model.Gray
+  expect((white.width, white.height, Int(white.pix[0]))) == (1, 1, 255)
+  let black = decode(pt_hex("89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b550000000e49444154789c62fa0f080000ffff010501025add39cd0000000e49444154789c626200040000ffff00060003fad059ae0000000049454e44ae426082")) ?? _ => fault("the image with a trailing non-zero IDAT decodes")
+  expect(Int(black.pix[0])) == 255
+}
+
+test "as Go's image/png TestMultipletRNSChunks: none, one and two tRNS chunks" {
+  let none = decode(pt_hex("89504e470d0a1a0a0000000d494844520000000100000001080300000028cb34bb00000003504c5445ff000019e209370000000e49444154789c626200040000ffff00060003fad059ae0000000049454e44ae426082")) ?? _ => fault("the image without tRNS decodes")
+  expect(none.palette) == [0xff0000ff]
+  let one = decode(pt_hex("89504e470d0a1a0a0000000d494844520000000100000001080300000028cb34bb00000003504c5445ff000019e209370000000174524e537f805cb4cb0000000e49444154789c626200040000ffff00060003fad059ae0000000049454e44ae426082")) ?? _ => fault("the image with one tRNS decodes")
+  expect(one.palette) == [0xff00007f]
+  match decode(pt_hex("89504e470d0a1a0a0000000d494844520000000100000001080300000028cb34bb00000003504c5445ff000019e209370000000174524e537f805cb4cb0000000174524e537f805cb4cb0000000e49444154789c626200040000ffff00060003fad059ae0000000049454e44ae426082")) {
+    Ok(_) => fault("two tRNS chunks decoded")
+    Err(_) => expect(true) == true
+  }
+}
+
+test "as Go's image/png TestUnknownChunkLengthUnderflow: a 0xffffffff chunk length is refused" {
+  expect(decode(pt_hex("89504e470d0a1a0affffffffffffffff06f47c55041ad3119a730000f81ef32e00000100ffffffff07f47c55041ad3")).is_err()) == true
+}
+
+test "as Go's image/png TestGray8Transparent: a gray8 tRNS chunk reads as NRGBA" {
+  let im = decode(pt_hex("89504e470d0a1a0a0000000d494844520000000f0000000b0800000000852c88800000000274524e5300ff5b9122b500000002624b474400ff878fccbf000000097048597300000af000000af00142ac34980000000774494d4507d50402121111f7653d8b0000004f4944415408d763f8ffffffb9bd70f08c01c8af6e990205d97bc1fc6bffa1a08730ffd9debdd54bf7eefd0ee3efcd061914f51eceef013192d78241319c3f0702eea1aaffff9fe1d95630f80ee50300a942843ddf8fa68f0000000049454e44ae426082")) ?? _ => fault("the gray8 tRNS image decodes")
+  expect(im.model) == image.Model.NRGBA
+  expect((im.width, im.height)) == (15, 11)
+  expect(im.at(0, 0).rgba()) == (0, 0, 0, 0)
+  expect(im.at(3, 0).rgba()) == (0xce, 0xce, 0xce, 255)
+  expect(im.at(14, 0).rgba()) == (0xe6, 0xe6, 0xe6, 255)
+}
+
+test "as Go's image/png TestDimensionOverflow: a header whose pixels overflow is Go's unsupported feature" {
+  let data = pt_hex("89504e470d0a1a0a0000000d494844527ffffffe7ffffffe08060000003057b3fd0000001549444154789c626220128c2aa4b34240000000ffff133800152def5f0f0000000049454e44ae426082")
+  match decode(data) {
+    Ok(_) => fault("the oversized header decoded")
+    Err(e) => expect(e.display()) == "png: unsupported feature: dimension overflow"
+  }
+  // Go's DecodeConfig refuses it too (Go's UnsupportedError)
+  match decode_config(data) {
+    Ok(_) => fault("the oversized header has a config")
+    Err(e) => expect(e.display()) == "png: unsupported feature: dimension overflow"
+  }
+}

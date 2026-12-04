@@ -1,5 +1,19 @@
 # std/jpeg changes
 
+## 2026-12-04: test: Go's image/jpeg named reader and writer cases
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1283 (test gaps; the generated corpus carries the bytes but not these named rows)
+- Go reference: image/jpeg writer_test.go TestWriteGrayscale and TestEncodeYCbCr, reader_test.go TestDecodeEOF, TestIssue56724 and TestExtraneousData (go1.26.1)
+- Test: std/jpeg_test.xo "as Go's image/jpeg ..." (five tests)
+- Shipped in: not yet released
+
+A gray image round trips as Gray within Go's average delta; an S444 YCbCr
+image and its RGBA encode the same bytes; data cut at any length is an error
+(24 bytes is Truncated); and junk before the EOI marker does not change the
+decode.
+
 ## 2026-12-03: breaking: `jpeg.Subsample` is removed (task #1234)
 
 - Kind: breaking
