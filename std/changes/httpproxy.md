@@ -1,5 +1,22 @@
 # std/httpproxy changes
 
+## 2026-12-04: test: a Go reference property for proxy_func (x/net v0.62.0)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1367 (DeepSeek trial; `~/xo-lead/notes/xo-lang-2/goref-gaps.md` ranks 9 and 10)
+- Go reference: golang.org/x/net/http/httpproxy v0.62.0 Config.ProxyFunc (internal/goref/httpproxy)
+- Test: std/httpproxy_test.xo "proxy_func answers as golang.org/x/net's httpproxy" (`xo test --fuzz --ref --cases=5000 --std-module=httpproxy`, seeds 1 to 4, no mismatch)
+- Shipped in: not yet released
+
+Each case is HTTP_PROXY, HTTPS_PROXY and a 0 to 4 entry NO_PROXY list from
+the shapes the corpus uses (hosts, host:port, user:pass@, IPv6, CIDRs,
+leading dots, wildcards, `*`, spaces, non-ASCII, empty and `:1`), CGI
+either way, and a request URL; `proxy_func` must answer as Go's: None, an
+error, or the proxy URL. Settings whose scheme is not http or https are
+left out: Go accepts them and Xo refuses them by decision 0685, so the
+two do not answer alike there.
+
 ## 2026-12-01: breaking: a proxy setting it cannot use fails the request (decision 0685)
 
 - Kind: breaking (behavior and signatures)

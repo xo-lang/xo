@@ -191,3 +191,70 @@ test "a proxy setting that is set but unusable fails the request, naming the set
   expect("${cgi.proxy_for(url("http://a.test/")):?}".contains("refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy")) == true
   expect("${cgi.proxy_for(url("https://a.test/")):?}".contains("p.test")) == true
 }
+
+// The Go reference property test (decision 0764 item 7, task #1367). Each
+// case is a proxy configuration (HTTP_PROXY, HTTPS_PROXY and NO_PROXY from
+// the shapes golang.org/x/net/http/httpproxy's tests and the corpus use,
+// CGI either way) and a request URL; proxy_func must answer as
+// golang.org/x/net/http/httpproxy v0.62.0's Config.ProxyFunc: None, an
+// error, or the proxy URL. Proxy settings whose scheme is not http or
+// https are left out: Go accepts them and Xo refuses them (decision 0685,
+// the rows above), so the two do not answer the same on them.
+
+const HP_PROXIES: List[Str] = [
+  "", "proxy.test:3128", "http://proxy.test", "https://sproxy.test:8443",
+  "10.0.0.9:8080", "user:pw@proxy.test:3128", "http://[2001:db8::9]:3128", "localhost:3128",
+]
+
+const HP_NO: List[Str] = [
+  "example.com", ".example.org", "*.wild.test", "10.0.0.0/8", "192.168.1.5",
+  "192.168.1.6:8080", "[2001:db8::1]:443", "2001:db8::/32", "fe80::1",
+  "localhost", "a.test:443", "\u{793a}\u{4f8b}.com", " Example.NET ", ":1", "", "[::1]",
+  "b.test:80", "172.16.0.0/12", "*", "xn--bcher-kva.example",
+]
+
+const HP_HOSTS: List[Str] = [
+  "example.com", "www.example.com", "example.org", "a.example.org", "wild.test",
+  "x.wild.test", "10.1.2.3", "11.0.0.1", "192.168.1.5", "192.168.1.6",
+  "[2001:db8::1]", "[2001:db8:5::7]", "[fe80::1]", "[::1]", "127.0.0.1",
+  "localhost", "a.test", "b.test", "www.\u{793a}\u{4f8b}.com", "xn--fsq092h.com",
+  "EXAMPLE.NET", "example.net", "172.20.1.1", "b\u{fc}cher.example", "notexample.com",
+]
+
+const HP_PORTS: List[Str] = ["", "80", "443", "8080"]
+const HP_PATHS: List[Str] = ["/p", "/", "", "/x/y"]
+
+fn hp_url(scheme: Str, host: Str, port: Str, path: Str) -> http.Url {
+  http.Url{scheme: scheme, host: host, port: Int.parse(port), path: path, query: {}}
+}
+
+fn hp_shown(r: Result[http.Url?, Str]) -> Str {
+  match r {
+    Ok(Some(p)) => p.display().trim_suffix("/")
+    Ok(None) => "nil"
+    Err(_) => "err"
+  }
+}
+
+test "proxy_func answers as golang.org/x/net's httpproxy" for g: testing.Gen {
+  testing.reference("httpproxy")
+  let hp = g.pick(HP_PROXIES)
+  let hsp = g.pick(HP_PROXIES)
+  var ns: List[Str] = []
+  for _ in 0..g.int_in(0, 4) {
+    let e = g.pick(HP_NO)
+    if e == "*" && g.chance(3) {
+      continue
+    }
+    ns.push(e)
+  }
+  let no = ns.join(",")
+  let cgi = g.chance(6)
+  let scheme = if g.chance(4) { "https" } else { "http" }
+  let host = g.pick(HP_HOSTS)
+  let port = if host.starts_with("[") { "" } else { g.pick(HP_PORTS) }
+  let path = g.pick(HP_PATHS)
+  let input = [hp, hsp, no, (if cgi { "1" } else { "0" }), scheme, host, port, path].join("\n")
+  let got = hp_shown(Config{http_proxy: hp, https_proxy: hsp, no_proxy: no, cgi: cgi}.proxy_func()(hp_url(scheme, host, port, path)))
+  g.expect("p", input.bytes(), got.bytes().to_hex())
+}

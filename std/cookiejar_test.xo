@@ -512,3 +512,72 @@ test "as Go's net/http/cookiejar TestIssue19384: an empty or dotted host keeps i
     }
   }
 }
+
+// The Go reference property test (decision 0764 item 7, task #1367). Each
+// case sets up to six cookies on a set URL and asks for the query URL's
+// cookies; the jar must answer as net/http/cookiejar with
+// golang.org/x/net v0.62.0's publicsuffix.List (the public_suffix_list.dat
+// revision std/publicsuffix carries). Go's jar reads the clock itself, so
+// the cases keep to what the clock cannot change, as the corpus does:
+// Max-Age 0 and below, Expires in 2000 (deleted) or 2100, Max-Age of an
+// hour. Hosts, paths and domains are the corpus's shapes.
+
+const CJ_HOSTS: List[Str] = ["www.example.com", "example.com", "a.b.example.com", "b.example.com", "sub.example.org", "example.org.", "WWW.Example.COM", "127.0.0.1", "[::1]", "localhost", "foo.co.uk", "xn--bcher-kva.example"]
+const CJ_PATHS: List[Str] = ["", "/", "/a", "/a/", "/a/b", "/a/b/c", "/ab", "a/b", "/a/b/", "/x/y"]
+const CJ_DOMAINS: List[Str] = ["", "", "", ".example.com", "example.com", "b.example.com", "other.com", "com", ".", "..x", "Example.COM", "www.example.com.", "a.b.example.com", "example.org", "127.0.0.1", "uk", "co.uk"]
+const CJ_CPATHS: List[Str] = ["", "", "/", "/a", "/a/b", "x", "/ab", "/a/"]
+const CJ_NAMES: List[Str] = ["n1", "n2", "n3", "n4", "id"]
+
+fn cj_url(scheme: Str, host: Str, port: Str, path: Str) -> http.Url {
+  http.Url{scheme: scheme, host: host, port: Int.parse(port), path: path, query: {}}
+}
+
+fn cj_cookie(enc: Str) -> http.Cookie {
+  let f = enc.split("|")
+  var c = http.Cookie{name: f[0], value: f[1], domain: f[2], path: f[3], secure: f[4] == "1", max_age: Int.parse(f[5]) ?? 0}
+  if f[6] == "past" {
+    c.expires = Some(Time.from_unix(946684800))
+  } else if f[6] == "future" {
+    c.expires = Some(Time.from_unix(4102444800))
+  }
+  c
+}
+
+test "cookies answer as net/http/cookiejar over x/net's publicsuffix.List" for g: testing.Gen {
+  testing.reference("cookiejar")
+  let ssh = if g.chance(4) { "ftp" } else if g.chance(2) { "https" } else { "http" }
+  let shost = g.pick(CJ_HOSTS)
+  let sport = if shost.starts_with("[") { "" } else if g.chance(4) { "8080" } else { "" }
+  let spath = g.pick(CJ_PATHS)
+  let qsh = if g.chance(2) { "https" } else { "http" }
+  let qhost = g.pick(CJ_HOSTS)
+  let qport = if qhost.starts_with("[") { "" } else if g.chance(4) { "8080" } else { "" }
+  let qpath = g.pick(CJ_PATHS)
+  var lines: List[Str] = [ssh, shost, sport, spath, qsh, qhost, qport, qpath]
+  var cs: List[http.Cookie] = []
+  for _ in 0..g.int_in(0, 6) {
+    let name = g.pick(CJ_NAMES)
+    let value = "v${g.int_in(0, 99)}"
+    var max_age = 0
+    var exp = "-"
+    match g.int_in(0, 3) {
+      0 => max_age = -1
+      1 => max_age = 3600
+      2 => exp = "past"
+      _ => exp = "future"
+    }
+    let secure = if g.chance(4) { "1" } else { "0" }
+    let enc = [name, value, g.pick(CJ_DOMAINS), g.pick(CJ_CPATHS), secure, "${max_age}", exp].join("|")
+    lines.push(enc)
+    cs.push(cj_cookie(enc))
+  }
+  let now = Time.from_unix(1700000000)
+  var j = new_with(psl: true)
+  j.set_cookies(cj_url(ssh, shost, sport, spath), cs, now)
+  var got: List[Str] = []
+  for c in j.cookies(cj_url(qsh, qhost, qport, qpath), now) {
+    got.push("${c.name}=${c.value}")
+  }
+  let answer = if got.is_empty() { "none" } else { got.join(",") }
+  g.expect("j", lines.join("\n").bytes(), answer.bytes().to_hex())
+}

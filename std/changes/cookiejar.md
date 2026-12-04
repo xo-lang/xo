@@ -1,5 +1,21 @@
 # std/cookiejar changes
 
+## 2026-12-04: test: a Go reference property for set_cookies and cookies (publicsuffix.List)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1367 (DeepSeek trial; `~/xo-lead/notes/xo-lang-2/goref-gaps.md` ranks 9 and 10)
+- Go reference: net/http/cookiejar (go1.26.11) with golang.org/x/net v0.62.0's publicsuffix.List, the public_suffix_list.dat revision d6c92f1 std/publicsuffix carries (internal/goref/cookiejar)
+- Test: std/cookiejar_test.xo "cookies answer as net/http/cookiejar over x/net's publicsuffix.List" (`xo test --fuzz --ref --cases=5000 --std-module=cookiejar`, seeds 1 to 4, no mismatch); its shrunk case `std/testdata/fuzz/cookies_answer_as_net_http_cookiejar_over_x_net_s_publicsuffix_list/87c325e8b1620db5` pins a Domain=com cookie refused for www.example.com
+- Shipped in: not yet released
+
+Each case sets up to six cookies (the corpus's hosts, paths, domains,
+names, Secure, Max-Age -1, 0 and 3600, Expires 2000 or 2100) on a set URL
+and asks for a query URL's cookies; `new_with(psl: true)` must answer as
+Go's jar with publicsuffix.List. The first run's shrunk case showed a
+Domain=com cookie sent when Go refuses it: the test was on `new()`, whose
+jar has no list, not on the jar; the case is kept as its regression seed.
+
 ## 2026-12-04: fix: a cookie for an empty or dotted host is kept
 
 - Kind: fix
