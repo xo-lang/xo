@@ -1,5 +1,16 @@
 # std/bcrypt changes
 
+## 2026-12-03: test: a std/bcrypt_test.xo ports x/crypto v0.58.0's bcrypt_test.go (task #1315)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1315 (DeepSeek trial, owner 2026-12-03): the module had no `_test.xo`, so `xo test --std-module=bcrypt` ran nothing
+- Go reference: golang.org/x/crypto v0.58.0 bcrypt_test.go (BSD-3-Clause, Copyright 2011 The Go Authors): TestBcryptingIsEasy, TestBcryptingIsCorrect's cost 10 vector, the 2b and 2y spellings of it, TestVeryShortPasswords, TestTooLongPasswordsWork, TestInvalidHashErrors, TestUnpaddedBase64Encoding, TestCost, TestCostValidationInHash, TestCostReturnsWithLeadingZeroes, TestMinorNotRequired, TestNoSideEffectsFromCompare and TestPasswordTooLong
+- Test: std/bcrypt module tests, 14 passed on arm64 and wasm
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-11-15: feature: `BcryptErr` is an open enum (decision 0649)
 
 - Kind: feature
