@@ -1,5 +1,16 @@
 # std/publicsuffix changes
 
+## 2026-12-04: test: a Go reference property for the suffix and eTLD+1 (task #1418)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1418 (std test gaps; the differential was the generated corpus only, no property against the Go library)
+- Go reference: golang.org/x/net v0.60.0 publicsuffix.PublicSuffix and EffectiveTLDPlusOne, over the same list snapshot the module's tables were generated from (git revision d6c92f1, the copy scripts/stdcorpus/psloracle/xnet and the reference's replace use)
+- Test: std/publicsuffix_test.xo "as golang.org/x/net/publicsuffix: PublicSuffix and EffectiveTLDPlusOne" (internal/goref/publicsuffix)
+- Shipped in: not yet released
+
+Each case draws a domain: one of the rules' own rows (ICANN, private, wildcard and exception), labels the list uses joined into a new name, a fixed row with a label added, the upper case form, or an odd input (empty labels, a trailing dot, spaces, a non ASCII label). The public suffix, whether it is an ICANN suffix, and the eTLD+1 or its error text are compared with Go's.
+
 ## 2026-12-04: test: x/net's publicsuffix examples and TestICANN rows ported (task #1279)
 
 - Kind: test

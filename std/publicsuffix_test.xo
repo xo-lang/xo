@@ -222,3 +222,61 @@ test "public_suffix: x/net's TestICANN rows" {
     }
   }
 }
+
+// The property against golang.org/x/net v0.60.0's publicsuffix
+// (internal/goref/publicsuffix, task #1418; the reference's list is the
+// snapshot the module's tables were generated from): PublicSuffix and
+// EffectiveTLDPlusOne on generated domains from the ICANN, private,
+// wildcard and exception rules.
+
+const PS_FIXED: List[Str] = [
+  "", ".", "com", "example.com", "www.example.com", "a.b.c.example.com",
+  "co.uk", "example.co.uk", "www.example.co.uk", "uk", "parliament.uk",
+  "ck", "www.ck", "foo.ck", "a.foo.ck", "kawasaki.jp", "city.kawasaki.jp",
+  "www.city.kawasaki.jp", "foo.kawasaki.jp", "a.foo.kawasaki.jp",
+  "github.io", "user.github.io", "www.user.github.io", "blogspot.com",
+  "foo.blogspot.com", "appspot.com", "x.appspot.com", "s3.amazonaws.com",
+  "bucket.s3.amazonaws.com", "nosuchtld", "a.nosuchtld", "b.a.nosuchtld",
+  "127.0.0.1", "::1", "2001:db8::1", "192.168.0.1", ".example.com",
+  "example.com.", "a..example.com", "xn--fiqs8s", "foo.xn--fiqs8s",
+  "xn--55qx5d.cn", "www.xn--55qx5d.cn", "compute.amazonaws.com",
+  "ec2.compute.amazonaws.com", "a.b.compute.amazonaws.com", "gov.uk",
+  "service.gov.uk", "x.service.gov.uk", "pvt.k12.ma.us", "a.pvt.k12.ma.us",
+  "k12.ma.us", "ma.us", "us", "test.us", "b.c.d.e.f.g.h.example.net",
+]
+
+const PS_LABELS: List[Str] = [
+  "com", "net", "org", "uk", "co", "jp", "ck", "www", "foo", "bar", "example",
+  "github", "io", "blogspot", "appspot", "amazonaws", "s3", "compute",
+  "kawasaki", "city", "gov", "ac", "k12", "ma", "us", "de", "fr", "cn",
+  "xn--55qx5d", "edu", "au", "nz", "br", "a", "b", "zz", "test",
+  "herokuapp", "cloudfront", "azurewebsites", "pages", "dev", "app",
+  "tokyo", "osaka", "nom", "ne", "or", "go", "lg", "ad", "ed", "gr",
+]
+
+fn ps_domain(g: testing.Gen) -> Str {
+  match g.int_in(0, 4) {
+    0 => g.pick(PS_FIXED)
+    1 => {
+      var parts: List[Str] = []
+      for _ in 0..g.int_in(1, 5) {
+        parts.push(g.pick(PS_LABELS))
+      }
+      parts.join(".")
+    }
+    2 => if g.bool() { g.pick(PS_LABELS) + "." + g.pick(PS_FIXED) } else { g.pick(PS_FIXED) + "." + g.pick(PS_LABELS) }
+    3 => g.pick(PS_FIXED).to_upper()
+    _ => g.pick(["", ".", "..", "com.", ".com", "a..b", " example.com", "example .com", "Example.COM", "xn--zz.com"])
+  }
+}
+
+test "as golang.org/x/net/publicsuffix: PublicSuffix and EffectiveTLDPlusOne (task #1418)" for g: testing.Gen {
+  testing.reference("publicsuffix")
+  let d = ps_domain(g)
+  let (ps, icann) = public_suffix(d)
+  let etld = match effective_tld_plus_one(d) {
+    Ok(x) => x
+    Err(e) => "!" + e.display()
+  }
+  g.expect("domain", d.bytes(), ("ok ${ps} ${icann} ${etld}").bytes().to_hex())
+}
