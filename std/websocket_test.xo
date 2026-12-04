@@ -2,6 +2,7 @@ use std/base64
 use std/compress
 use std/crypto
 use std/http
+use std/testing
 
 fn echo(c: WsConn) {
   while true {
@@ -774,5 +775,158 @@ test "a client's frame must be masked and a server's must not (RFC 6455 5.1)" {
       }
     }
     expect(got2) == "websocket: bad MASK"
+  }
+}
+
+// std/websocket's Go reference properties (internal/goref/websocket, task
+// #1407): gorilla/websocket v1.5.3 over a fake net.Conn, its WriteMessage's
+// frames against this module's writer's, and the messages and error its
+// ReadMessage gives for a generated client frame stream against read()'s.
+// A text message that is not UTF-8 is the module's documented 1007 error,
+// which the reference applies too: gorilla leaves that check to the
+// application.
+
+/// A server's frame: no mask, the length in its 7-bit, 16-bit or 64-bit
+/// form.
+fn plain_frame(op: Int, data: Bytes, fin: Bool = true) -> Bytes {
+  var f = 0
+  if fin {
+    f = 128
+  }
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(f | op))
+  if data.len() <= 125 {
+    b.write_byte(UInt8(data.len()))
+  } else if data.len() <= 65535 {
+    b.write_byte(126)
+    b.write_byte(UInt8((data.len() >> 8) & 255))
+    b.write_byte(UInt8(data.len() & 255))
+  } else {
+    b.write_byte(127)
+    var shift = 56
+    while shift >= 0 {
+      b.write_byte(UInt8((data.len() >> shift) & 255))
+      shift -= 8
+    }
+  }
+  b.write(data)
+  b.freeze()
+}
+
+/// A payload length at a frame boundary, or any small one.
+fn ws_size(g: testing.Gen) -> Int {
+  g.pick([0, 1, 125, 126, 127, 4095, 4096, 4097, 65535, 65536, 70000, g.int_in(0, 200)])
+}
+
+/// A text message's data: valid UTF-8 about half the time, so the success
+/// path is hit as often as the 1007 one; random bytes otherwise.
+fn ws_text(g: testing.Gen, n: Int) -> Bytes {
+  if g.chance(2) {
+    return g.str(n).bytes()
+  }
+  g.bytes(n)
+}
+
+/// A client frame stream that ends in a close or a protocol error: a text
+/// or binary message, a fragmented one, a ping between fragments, a close
+/// with a code and reason, a ping or close alone, and the errors bad MASK,
+/// bad opcode, a control frame over 125 bytes and text that is not UTF-8.
+fn ws_frames(g: testing.Gen) -> Bytes {
+  let close = masked(8, close_code(1000))
+  match g.int_in(0, 9) {
+    0 => masked(1, ws_text(g, ws_size(g))) + close
+    1 => masked(2, g.bytes(ws_size(g))) + close
+    2 => {
+      let data = ws_text(g, ws_size(g))
+      let k = if data.is_empty() { 0 } else { g.int_in(0, data.len()) }
+      masked(1, data[0..k], fin: false) + masked(0, data[k..]) + close
+    }
+    3 => masked(1, g.bytes(8), fin: false) + masked(9, g.bytes(g.int_in(0, 20))) + masked(0, g.bytes(8)) + close
+    4 => masked(8, close_code(g.pick([1000, 1001, 1003, 1007, 1008, 1011])) + b"bye")
+    5 => masked(9, g.bytes(g.int_in(0, 125))) + close
+    6 => plain_frame(1, g.bytes(8)) + close
+    7 => masked(g.pick([3, 11, 15]), g.bytes(4))
+    8 => masked(9, g.bytes(126))
+    _ => masked(1, b"\xff" + g.bytes(4))
+  }
+}
+
+test "std/websocket reads frames as gorilla's ReadMessage (task #1407)" for g: testing.Gen {
+  testing.reference("websocket")
+  let frames = ws_frames(g)
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /w", fn(req) {
+    upgrade(req, fn(c) {
+      var parts: List[Str] = []
+      while true {
+        match c.read() {
+          Ok(m) => {
+            let tag = match m.kind {
+              Kind.Text => "t:"
+              Kind.Binary => "b:"
+            }
+            parts.push(tag + m.data.to_hex())
+          }
+          Err(e) => {
+            parts.push("err:${e}")
+            got.send(parts.join(","))
+            return
+          }
+        }
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let (c, _held) = raw_open(os.net, addr, "/w")
+    c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+    // a bad frame may end the server's read while the client is still
+    // writing, and the reset that gives is RFC 6455's right answer; the
+    // test's answer is what read() reported, compared below
+    c.write(frames).ignore_err("the server may close at a bad frame")
+    // the reply, read so the server's write never waits on a client that
+    // has stopped reading (a reset means there is nothing to read)
+    match c.read(4096) {
+      Ok(_) => ()
+      Err(_) => ()
+    }
+    c.close()
+    let text = got.recv() ?? ""
+    g.expect("decode", frames, text.bytes().to_hex())
+  }
+}
+
+test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g: testing.Gen {
+  testing.reference("websocket")
+  let data = g.bytes(ws_size(g))
+  let kind = if g.bool() { b"\x00" } else { b"\x01" }
+  let msg = kind + data
+  let k = if kind == b"\x00" { Kind.Text } else { Kind.Binary }
+  var r = http.router()
+  r.handle("GET /w", fn(req) {
+    upgrade(req, fn(c) {
+      c.write(Message{kind: k, data: data}).ignore_err("write")
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let (c, held) = raw_open(os.net, addr, "/w")
+    c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+    var b = held
+    while true {
+      match c.read(65536).or_fault("raw read") {
+        Some(x) => b = b + x
+        None => break
+      }
+    }
+    c.close()
+    g.expect("encode", msg, b.to_hex())
   }
 }

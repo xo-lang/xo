@@ -1,5 +1,17 @@
 # std/websocket changes
 
+## 2026-12-04: test: the frames and errors of gorilla/websocket v1.5.3 as a property (task #1407)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1407 (the std test gaps; gorilla's WriteMessage and ReadMessage over a fake connection)
+- Go reference: github.com/gorilla/websocket v1.5.3 conn.go (WriteMessage, ReadMessage, the frame validation in advanceFrame) and its CloseError texts
+- Test: std/websocket_test.xo "std/websocket reads frames as gorilla's ReadMessage" and "std/websocket writes frames as gorilla's WriteMessage" (internal/goref/websocket over a fake net.Conn, 5000 cases x seeds 1-4)
+- Shipped in: not yet released
+- Timing: none
+
+The property generates client frame streams (text and binary messages, fragmented ones, a ping between fragments, close frames with codes and reasons, bad MASK, unknown opcodes, a control frame over 125 bytes and text that is not UTF-8) and compares what read() gives against gorilla's ReadMessage, and generates messages at the frame length boundaries (125, 126, 65535, 65536 and 70000 bytes) and compares the bytes written against gorilla's WriteMessage. The reference applies std/websocket's documented rule that a text message is UTF-8: gorilla leaves that check to the application, so the reference makes it too. The connection is a fake net.Conn, not a pipe, so neither side can block on a peer.
+
 ## 2026-12-04: test: RFC 6455's frame rules from a raw peer
 
 - Kind: test
