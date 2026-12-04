@@ -37,7 +37,10 @@ struct XmlErr {
 fn (e: XmlErr) display() -> Str
 
 /// Every token of text (Decoder.Token until EOF). strict: false is Go's
-/// Strict = false with AutoClose = HTMLAutoClose and Entity = HTMLEntity.
+/// Strict = false with AutoClose = HTMLAutoClose and Entity = HTMLEntity:
+/// unquoted values (`a=b`) and valueless attributes (`<p nowrap>`, the
+/// value its name) are read. As in Go, text that ends inside an open
+/// element is "unexpected EOF" either way; `reader` reads token by token.
 fn tokens(text: Str, strict: Bool = true) -> List[Token] ! XmlErr
 /// Decoder.RawToken until EOF: prefixes as written, no start and end
 /// matching.

@@ -256,8 +256,7 @@ test "numeric character references are read in linear time, in text and in attri
 // its doc says, so an unknown reference is not left raw as Go leaves it),
 // and the small cases: trailing space, an entity in CDATA, the error's
 // line and Go's disallowed characters. TestUnquotedAttrs and
-// TestValuelessAttrs are left out: std/xml's strict: false does not read
-// an unquoted or valueless attribute (xw ask #651).
+// TestValuelessAttrs are below, read through reader (task #1284).
 // Reader-only Go tests (InputPos, charset converters, CopyToken) and the
 // encoder ones (EscapeText, marshaling) have no counterpart here.
 
@@ -426,4 +425,38 @@ test "Go's disallowed characters fail with Go's message (TestDisallowedCharacter
     }
   }
   expect(bad) == []
+}
+
+// Go's TestUnquotedAttrs and TestValuelessAttrs (encoding/xml
+// xml_test.go; task #1284, xw ask #651): Strict = false reads an
+// unquoted attribute value and an attribute with no value (its value is
+// its name). Like Go's tests, each reads only the first token.
+test "not strict: unquoted attribute values (Go's TestUnquotedAttrs)" {
+  var rd = reader("<tag attr=azAZ09:-_\t>", strict: false)
+  match rd.next() {
+    Ok(Some(Token.Start(name: n, attrs: a))) => {
+      expect(n.local) == "tag"
+      expect(a.len()) == 1
+      expect(a[0].name.local) == "attr"
+      expect(a[0].value) == "azAZ09:-_"
+    }
+    Err(e) => expect("${e}") == "no error"
+    Ok(_) => expect("another token") == "a start token"
+  }
+}
+
+test "not strict: attributes with no value (Go's TestValuelessAttrs)" {
+  for (doc, tag, attr) in [("<p nowrap>", "p", "nowrap"), ("<p nowrap >", "p", "nowrap"), ("<input checked/>", "input", "checked"), ("<input checked />", "input", "checked")] {
+    var rd = reader(doc, strict: false)
+    match rd.next() {
+      Ok(Some(Token.Start(name: n, attrs: a))) => {
+        expect(n.local) == tag
+        expect(a.len()) == 1
+        expect(a[0].name.local) == attr
+        expect(a[0].value) == attr
+      }
+      Err(e) => expect("${doc}: ${e}") == "no error"
+      Ok(_) => expect("${doc}: another token") == "a start token"
+    }
+  }
 }
