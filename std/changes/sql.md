@@ -1,5 +1,17 @@
 # std/sql changes
 
+## 2026-12-04: test: Go database/sql's conversion, NULL, cursor, Tx and Stmt rows
+
+- Kind: test
+- Commit: this push
+- Found by: task #1360 (test gaps): convert.go, convert_test.go and sql_test.go rows the typed Row model has a form for
+- Go reference: database/sql convert.go and sql.go (go1.26.11, The Go Authors, BSD license): convertAssign, the Null* types, Rows.Close, the Tx done CAS (ErrTxDone) and ErrStmtClosed
+- Test: std/native/sql_test.xo "Row accessors read their column's type" (each accessor on its type, an Integer widening to a Float, Mismatch naming the column for a wrong type or a NULL, NoColumn), "a bound NULL reaches the column as NULL" (the Null* Value and Scan rows), "a Rows cursor gives None past its last row, and close is idempotent", "a transaction committed or rolled back twice is TxDone" and "a prepared statement runs many times, and a closed one is Closed"
+- Shipped in: not yet released
+- Timing: none
+
+Go's text to number conversions (convert_test.go's "1" into an int, or a []byte into a float) have no Xo form: a Row accessor of the wrong type is Mismatch. A second `rollback` and a `rollback` after `commit` assert Ok: spec/std.md 10's Tx says "`rollback` on a finished `Tx` does nothing and succeeds", where Go's sql.go rollback CAS returns ErrTxDone, so the `defer { tx.rollback() }` cleanup pattern is safe. Cancellation and named parameters are already covered by internal/stdtest/testdata/corpus/sql and the existing `named` tests.
+
 ## 2026-11-24: fix: a numeric past Postgres's 147,455 digits is refused before its digits are read
 
 - Kind: fix, security

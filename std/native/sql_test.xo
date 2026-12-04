@@ -3,6 +3,7 @@
 use std/sql
 use std/big
 use std/json
+use std/time
 
 fn ids(rows: List[sql.Row]) -> List[Int] {
   var out: List[Int] = []
@@ -465,4 +466,139 @@ test "count, sum, avg, min and max over the selected rows, as SQLite's (task #39
   db.exec("INSERT INTO t (name, n) VALUES ('big', 9223372036854775807)")?
   expect(db.query("SELECT sum(n) FROM t").is_err()) == true
   expect(db.query_one("SELECT max(n) AS m FROM t")?.int("m")?) == 9223372036854775807
+}
+
+// Go's database/sql tests that std/sql's typed model has a form for:
+// convert.go's convertAssign rows as the Row accessors (std.md 10.4),
+// the Null* types' Scan and Value rows as the Option readers and
+// sql.null, Rows past its last row, Tx done twice (Go's ErrTxDone) and a
+// Stmt after Close (Go's ErrStmtClosed). Go's text to number conversions
+// (convert_test.go's "1" into an int) have no Xo form: an accessor of the
+// wrong type is Mismatch. Cancellation and named parameters are in
+// internal/stdtest/testdata/corpus/sql.
+
+/// A row accessor's outcome as its kind.
+fn errkind[T](r: Result[T, sql.SqlErr]) -> Str {
+  match r {
+    Ok(_) => "ok"
+    Err(sql.SqlErr.Mismatch(col, _)) => "mismatch ${col}"
+    Err(sql.SqlErr.NoColumn(name)) => "no column ${name}"
+    Err(sql.SqlErr.NoRows) => "no rows"
+    Err(_) => "other"
+  }
+}
+
+/// A unit result's outcome: ok, txdone, closed, or the error's text.
+fn done(r: Result[(), sql.SqlErr]) -> Str {
+  match r {
+    Ok(_) => "ok"
+    Err(sql.SqlErr.TxDone) => "txdone"
+    Err(sql.SqlErr.Closed) => "closed"
+    Err(e) => e.display()
+  }
+}
+
+test "Row accessors read their column's type, and a wrong type or a NULL is Mismatch naming the column (Go's convert rows)" {
+  let db = sql.memory("CREATE TABLE c (id SERIAL, i INT, r REAL, s TEXT, b BOOLEAN, bl BLOB, ts TIMESTAMP)")?
+  let t = time.parse("2026-12-03T10:00:00Z", time.RFC3339, time.utc())?
+  db.exec("INSERT INTO c (i, r, s, b, bl, ts) VALUES ($1, $2, $3, $4, $5, $6)", [sql.int(-7), sql.float(2.5), sql.str("hi"), sql.bool(true), sql.bytes(b"\x00\xff"), sql.time(t)])?
+  db.exec("INSERT INTO c (i, r, s, b, bl, ts) VALUES ($1, $2, $3, $4, $5, $6)", [sql.null(), sql.null(), sql.null(), sql.null(), sql.null(), sql.null()])?
+  let rows = db.query("SELECT id, i, r, s, b, bl, ts FROM c ORDER BY id")?
+  let a = rows[0]
+  expect(a.int("i")?) == -7
+  expect(a.float("r")?) == 2.5
+  expect(a.float("i")?) == -7.0
+  expect(a.str("s")?) == "hi"
+  expect(a.bool("b")?) == true
+  expect(a.bytes("bl")?) == b"\x00\xff"
+  expect(a.time("ts")?) == t
+  expect(a.is_null("s")?) == false
+  // a value of another type: Go's convertAssign refuses it, as Mismatch
+  // (an Integer widens to a Float, as Go converts int64 into float64)
+  expect(errkind(a.int("r"))) == "mismatch r"
+  expect(errkind(a.str("i"))) == "mismatch i"
+  expect(errkind(a.bool("s"))) == "mismatch s"
+  expect(errkind(a.bool("i"))) == "mismatch i"
+  expect(errkind(a.bytes("s"))) == "mismatch s"
+  expect(errkind(a.time("s"))) == "mismatch s"
+  // a column the row does not have
+  expect(errkind(a.int("nope"))) == "no column nope"
+  // the second row is NULL throughout: the Option readers give None as
+  // Go's Null* Scans do, the plain ones are Mismatch
+  let n = rows[1]
+  expect(n.int_opt("i")?.is_none()) == true
+  expect(n.float_opt("r")?.is_none()) == true
+  expect(n.str_opt("s")?.is_none()) == true
+  expect(n.bool_opt("b")?.is_none()) == true
+  expect(n.bytes_opt("bl")?.is_none()) == true
+  expect(n.time_opt("ts")?.is_none()) == true
+  expect(n.is_null("i")?) == true
+  expect(errkind(n.int("i"))) == "mismatch i"
+  expect(errkind(n.time("ts"))) == "mismatch ts"
+}
+
+test "a bound NULL reaches the column as NULL and reads back None (Go's NullString.Value and Scan)" {
+  let db = sql.memory("CREATE TABLE nn (id SERIAL, s TEXT, i INT)")?
+  db.exec("INSERT INTO nn (s, i) VALUES ($1, $2)", [sql.null(), sql.int(4)])?
+  let r = db.query_one("SELECT s, i FROM nn")?
+  expect(r.str_opt("s")?.is_none()) == true
+  expect(r.int("i")?) == 4
+}
+
+test "a Rows cursor gives None past its last row, and close is idempotent (Go's Rows.Close)" {
+  let db = sql.memory("CREATE TABLE rc (id SERIAL, n INT)")?
+  db.exec("INSERT INTO rc (n) VALUES (1), (2)")?
+  let rs = db.rows("SELECT n FROM rc ORDER BY n")?
+  expect(rs.columns()) == ["n"]
+  let r1 = (rs.next()?) ?? fault("row 1")
+  expect(r1.int("n")?) == 1
+  let r2 = (rs.next()?) ?? fault("row 2")
+  expect(r2.int("n")?) == 2
+  expect(rs.next()?.is_none()) == true
+  expect(rs.next()?.is_none()) == true
+  rs.close()
+  rs.close()
+  expect(rs.next()?.is_none()) == true
+}
+
+test "a transaction committed or rolled back twice is TxDone (Go's ErrTxDone)" {
+  let db = sql.memory("CREATE TABLE td (id SERIAL, n INT)")?
+  let tx = db.begin()?
+  tx.exec("INSERT INTO td (n) VALUES (1)")?
+  expect(done(tx.commit())) == "ok"
+  expect(done(tx.commit())) == "txdone"
+  // spec/std.md 10's Tx: "`rollback` on a finished `Tx` does nothing and
+  // succeeds" (Go's sql.go rollback CAS returns ErrTxDone; Xo differs on
+  // purpose so `defer { tx.rollback() }` is safe after a commit).
+  expect(done(tx.rollback())) == "ok"
+  let tx2 = db.begin()?
+  tx2.exec("INSERT INTO td (n) VALUES (2)")?
+  expect(done(tx2.rollback())) == "ok"
+  expect(done(tx2.rollback())) == "ok"
+  expect(done(tx2.commit())) == "txdone"
+  let rows = db.query("SELECT n FROM td")?
+  expect(rows.len()) == 1
+  expect(rows[0].int("n")?) == 1
+}
+
+test "a prepared statement runs many times, and a closed one is Closed (Go's stmt reuse after Close)" {
+  let db = sql.memory("CREATE TABLE st (id SERIAL, n INT)")?
+  db.exec("INSERT INTO st (n) VALUES (1), (2), (3)")?
+  let st = db.prepare("SELECT n FROM st WHERE n >= $1 ORDER BY n")?
+  expect(st.text()) == "SELECT n FROM st WHERE n >= $1 ORDER BY n"
+  var first: List[Int] = []
+  for r in st.query([sql.int(2)])? {
+    first.push(r.int("n")?)
+  }
+  expect(first) == [2, 3]
+  var second: List[Int] = []
+  for r in st.query([sql.int(3)])? {
+    second.push(r.int("n")?)
+  }
+  expect(second) == [3]
+  expect(st.query_one([sql.int(3)])?.int("n")?) == 3
+  st.close()
+  expect(done(st.query([sql.int(1)]).map(fn(_: List[sql.Row]) -> () { () }))) == "closed"
+  expect(done(st.exec([sql.int(1)]).map(fn(_: sql.ExecResult) -> () { () }))) == "closed"
+  st.close()
 }
