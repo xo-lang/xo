@@ -373,3 +373,91 @@ test "99 empty reads then data still reads the data" {
     Err(e) => expect(e.display()) == "no error"
   }
 }
+
+// ---- the Go reference property (task #1365) ------------------------------
+// Go's bufio answers through internal/goref/bufio (`xo test --fuzz --ref`):
+// a stream of one chunk read at SIZE with OPS, the reads this module has.
+
+fn bg_ops(g: testing.Gen, size: Int, data_len: Int) -> List[Str] {
+  var ops: List[Str] = []
+  let n = g.int_in(1, 8)
+  for i in 0..n {
+    var k = g.int_in(0, 4)
+    // read's answer is what is buffered, and Go fills only the free part of
+    // its buffer where this module joins a whole chunk: the amounts after a
+    // peek can differ, so a read comes first, on a fresh reader, only
+    if k == 4 && i != 0 {
+      k = 3
+    }
+    if k == 0 {
+      ops.push("L")
+    } else if k == 1 {
+      ops.push("U${g.pick([10, 13, 44, 32, 120, 255])}")
+    } else if k == 2 {
+      ops.push("E${g.int_in(0, data_len + 3)}")
+    } else if k == 3 {
+      // Go's Peek refuses n past the buffer; this module joins chunks, so
+      // the shared range is n at most size
+      ops.push("P${g.int_in(0, size)}")
+    } else {
+      // a read of the buffer's size or more makes Go read past its buffer
+      // (Read's large-read case), where this module takes one chunk: the
+      // shared range is a fresh reader and n under size
+      ops.push("R${g.int_in(0, size - 1)}")
+    }
+  }
+  ops
+}
+
+fn bg_run(data: Bytes, size: Int, ops: List[Str]) -> Str uses net {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: data, sizes: [data.len() + 1]})}, size)
+  var out: List[Str] = []
+  for op in ops {
+    if op == "L" {
+      out.push(match r.read_line() {
+        Ok(Some(s)) => "d" + bf_hex(s.bytes())
+        Ok(None) => "n"
+        Err(_) => "etoolong"
+      })
+    } else if op.starts_with("U") {
+      out.push(match r.read_until(UInt8(Int.parse(op[1..]).or_fault("U"))) {
+        Ok(Some(b)) => "d" + bf_hex(b)
+        Ok(None) => "n"
+        Err(_) => "etoolong"
+      })
+    } else if op.starts_with("E") {
+      out.push(match r.read_exact(Int.parse(op[1..]).or_fault("E")) {
+        Ok(b) => "d" + bf_hex(b)
+        Err(_) => "eeof"
+      })
+    } else if op.starts_with("P") {
+      out.push(match r.peek(Int.parse(op[1..]).or_fault("P")) {
+        Ok(b) => "d" + bf_hex(b)
+        Err(_) => "efull"
+      })
+    } else {
+      out.push(match r.read(Int.parse(op[1..]).or_fault("R")) {
+        Ok(Some(b)) => "d" + bf_hex(b)
+        Ok(None) => "n"
+        Err(_) => "eneterr"
+      })
+    }
+  }
+  "ok " + out.join(";")
+}
+
+test "std/bufio's reads answer as Go's bufio.Reader (task #1365)" for g: testing.Gen {
+  testing.reference("bufio")
+  let alphabet: List[UInt8] = [97, 98, 44, 10, 13, 32, 120, 255, 195, 169, 128]
+  var bs: List[UInt8] = []
+  for _ in 0..g.int_in(0, 48) {
+    bs.push(g.pick(alphabet))
+  }
+  let data = Bytes.from_list(bs)
+  let raw_size = g.pick([1, 15, 16, 17, 24, 64, 100])
+  let size = if raw_size < 16 { 16 } else { raw_size }
+  let ops = bg_ops(g, size, data.len())
+  let input = "${raw_size}:${ops.join(",")}:".bytes() + data
+  let got = bg_run(data, raw_size, ops)
+  g.expect("ops", input, got.bytes().to_hex())
+}

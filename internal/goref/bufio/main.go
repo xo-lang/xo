@@ -1,0 +1,182 @@
+// Command bufio is std/bufio's reference program (decision 0764 item 7,
+// task #1365): each `ID KIND HEX` line in, Go's bufio answer out as `ID
+// ANSWER`, the answer the hex of its text. The input is
+// `SIZE:OPS:DATA`, SIZE a decimal buffer size, OPS a comma list, and DATA
+// the stream's bytes; KIND is "ops". OPS:
+//
+//   - L: ReadString('\n'), "\n" and a preceding "\r" trimmed, invalid
+//     UTF-8 bytes replaced by U+FFFD (std/bufio's read_line), until the
+//     end;
+//   - U<d>: ReadBytes of byte d until the end (a last chunk without the
+//     delimiter is that chunk);
+//   - E<n>: io.ReadFull of n bytes, "eeof" when the stream ends first;
+//   - P<n>: Peek(n), "efull" when n is past the buffer (ErrBufferFull);
+//   - R<n>: Read of n bytes, "n" at the end.
+//
+// The answer is "ok " and each result hexed and joined by ";": "d<hex>"
+// for data ("d" for none), "n" for the end, "eeof" and "efull".
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// lossy is std/bufio's lossy: each invalid UTF-8 byte is U+FFFD.
+func lossy(b []byte) []byte {
+	var out []byte
+	for i := 0; i < len(b); {
+		r, sz := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && sz == 1 {
+			out = append(out, "�"...)
+			i++
+			continue
+		}
+		out = append(out, b[i:i+sz]...)
+		i += sz
+	}
+	return out
+}
+
+func line(s string) string {
+	if strings.HasSuffix(s, "\n") {
+		s = s[:len(s)-1]
+		if strings.HasSuffix(s, "\r") {
+			s = s[:len(s)-1]
+		}
+	}
+	return string(lossy([]byte(s)))
+}
+
+func run(size int, ops []string, data []byte) string {
+	r := bufio.NewReaderSize(bytes.NewReader(data), size)
+	var out []string
+	for _, op := range ops {
+		switch {
+		case op == "L":
+			s, err := r.ReadString('\n')
+			if s == "" && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			if err != nil && err != io.EOF {
+				out = append(out, "eneterr")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString([]byte(line(s))))
+		case strings.HasPrefix(op, "U"):
+			d, err := strconv.Atoi(op[1:])
+			if err != nil || d < 0 || d > 255 {
+				return ""
+			}
+			b, err := r.ReadBytes(byte(d))
+			if len(b) == 0 && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(b))
+		case strings.HasPrefix(op, "E"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			buf := make([]byte, n)
+			_, err = io.ReadFull(r, buf)
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				out = append(out, "eeof")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(buf))
+		case strings.HasPrefix(op, "P"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			if n > r.Size() {
+				out = append(out, "efull")
+				continue
+			}
+			b, err := r.Peek(n)
+			if err == bufio.ErrBufferFull {
+				out = append(out, "efull")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(b))
+		case strings.HasPrefix(op, "R"):
+			n, err := strconv.Atoi(op[1:])
+			if err != nil || n < 0 {
+				return ""
+			}
+			buf := make([]byte, n)
+			m, err := r.Read(buf)
+			if m == 0 && err == io.EOF {
+				out = append(out, "n")
+				continue
+			}
+			out = append(out, "d"+hex.EncodeToString(buf[:m]))
+		default:
+			return ""
+		}
+	}
+	return "ok " + strings.Join(out, ";")
+}
+
+func answer(kind string, in []byte) (string, bool) {
+	if kind != "ops" {
+		return "", false
+	}
+	// SIZE:OPS:DATA: the first two colons split it, DATA may hold colons.
+	i := bytes.IndexByte(in, ':')
+	if i < 0 {
+		return "", false
+	}
+	size, err := strconv.Atoi(string(in[:i]))
+	if err != nil || size < 0 {
+		return "", false
+	}
+	j := bytes.IndexByte(in[i+1:], ':')
+	if j < 0 {
+		return "", false
+	}
+	ops := strings.Split(string(in[i+1:i+1+j]), ",")
+	data := in[i+1+j+1:]
+	if len(ops) == 1 && ops[0] == "" {
+		ops = nil
+	}
+	a := run(size, ops, data)
+	if a == "" {
+		return "", false
+	}
+	return a, true
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		a, ok := answer(f[1], b)
+		if err != nil || !ok {
+			fmt.Fprintf(os.Stderr, "bufio: bad line %q\n", sc.Text())
+			os.Exit(2)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
+	}
+}
