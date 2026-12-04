@@ -14,6 +14,8 @@
 // The pool gives a connection to one task at a time, so the handle is
 // used by one thread at a time (SQLITE_OPEN_NOMUTEX).
 use std/sql
+use std/url
+use native/llrt/tzrules
 use native/rt
 use native/llrt/poll
 use c "sqlite/xo_sqlite.h" link "sqlite/xo_sqlite.c" link "sqlite/sqlite3.c" as c3 uses fs
@@ -79,9 +81,46 @@ fn flag(k: Str, v: Str) -> Bool ! sql.SqlErr {
   }
 }
 
-/// `file:PATH?k=v&...`, `:memory:`, or a plain path. Keys that start with
+/// The driver keys mattn/go-sqlite3 v1.14.53 reads (aliases included).
+const DSN_KEYS: List[Str] = ["_loc", "_txlock", "_auto_vacuum", "_vacuum", "_busy_timeout", "_timeout", "_case_sensitive_like", "_cslike", "_defer_foreign_keys", "_defer_fk", "_foreign_keys", "_fk", "_ignore_check_constraints", "_journal_mode", "_journal", "_locking_mode", "_locking", "_query_only", "_recursive_triggers", "_rt", "_secure_delete", "_synchronous", "_sync", "_writable_schema", "_cache_size"]
+
+/// mattn's read of a key with an alias: the alias when the query has it
+/// (even empty), else the key; its first value, "" for unset.
+fn dsn_get(q: url.Values, k: Str, alias: Str) -> Str { q.get(dsn_key(q, k, alias)) ?? "" }
+
+/// The key dsn_get reads (an error names the key the DSN gave).
+fn dsn_key(q: url.Values, k: Str, alias: Str) -> Str { if !alias.is_empty() && q.has(alias) { alias } else { k } }
+
+/// strconv.ParseInt(s, 10, 64): an optional sign and decimal digits.
+fn parse_i64(s: Str) -> Int? {
+  let b = s.bytes()
+  var i = if b.len() > 0 && (b[0] == 43 || b[0] == 45) { 1 } else { 0 }
+  if i >= b.len() {
+    return None
+  }
+  while i < b.len() {
+    if b[i] < 48 || b[i] > 57 {
+      return None
+    }
+    i += 1
+  }
+  Int.parse(s.trim_prefix("+"))
+}
+
+/// A boolean key's PRAGMA value, None when unset.
+fn flag_of(k: Str, v: Str) -> Str? ! sql.SqlErr {
+  if v.is_empty() { Ok(None) } else { Ok(Some(on_off(flag(k, v)?))) }
+}
+
+/// `file:PATH?k=v&...`, `:memory:`, or a plain path, read as
+/// mattn/go-sqlite3 v1.14.53's Open reads it: the query through
+/// url.ParseQuery (`+` a space, `%XX` a byte, a bad escape or `;` an
+/// error), each key's first value, an alias (`_sync`) over its key when
+/// both are given, an empty value or bare key unset. Keys that start with
 /// `_` are the driver's and leave the name SQLite sees; an unknown one is
 /// an error (mattn ignores it, so a typo there silently does nothing).
+/// The PRAGMAs are mattn's, in its order, with `locking_mode` and
+/// `synchronous` (NORMAL) always set.
 pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   var base = dsn
   var query = ""
@@ -89,95 +128,123 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
     base = dsn[0..i]
     query = dsn[i + 1..dsn.len()]
   }
+  let q = match url.parse_query(query) {
+    Ok(v) => v
+    Err(e) => return Err(param_err(e.msg))
+  }
+  for k in q.keys() {
+    if k.starts_with("_") && !DSN_KEYS.contains(k) {
+      return Err(param_err("unknown key ${k.quote()}"))
+    }
+  }
   var kept: List[Str] = []
-  var busy = 5000
-  var pragmas: List[Str] = []
-  var begin = "BEGIN"
   for kv in query.split("&") {
-    if kv.is_empty() {
-      continue
+    let k = match kv.find("=") {
+      Some(j) => kv[0..j]
+      None => kv
     }
-    let (k, v) = match kv.find("=") {
-      Some(j) => (kv[0..j], kv[j + 1..kv.len()])
-      None => (kv, "")
-    }
-    if !k.starts_with("_") {
+    if !kv.is_empty() && !(url.query_unescape(k).ok() ?? k).starts_with("_") {
       kept.push(kv)
-      continue
     }
-    match k {
-      "_busy_timeout" | "_timeout" => {
-        let n = Int.parse(v).or_err(param_err("${k}: ${v.quote()} is not a number of milliseconds"))?
-        if n < 0 {
-          return Err(param_err("${k}: ${v.quote()} is negative"))
-        }
-        busy = n
-      }
-      "_journal_mode" | "_journal" => {
-        let m = v.to_upper()
-        if !(m is "DELETE" | "TRUNCATE" | "PERSIST" | "MEMORY" | "WAL" | "OFF") {
-          return Err(param_err("${k}: ${v.quote()} is not a journal mode"))
-        }
-        pragmas.push("PRAGMA journal_mode = ${m}")
-      }
-      "_foreign_keys" | "_fk" => {
-        pragmas.push("PRAGMA foreign_keys = ${if flag(k, v)? { "ON" } else { "OFF" }}")
-      }
-      "_synchronous" | "_sync" => {
-        let m = v.to_upper()
-        if !(m is "OFF" | "NORMAL" | "FULL" | "EXTRA" | "0" | "1" | "2" | "3") {
-          return Err(param_err("${k}: ${v.quote()} is not a synchronous mode"))
-        }
-        pragmas.push("PRAGMA synchronous = ${m}")
-      }
-      "_loc" => {
-        // mattn reads a time column in UTC and then labels it with _loc's
-        // zone (Time.In): the instant is the same, and a Time has no zone
-        // (spec/std.md), so the key is accepted and changes nothing
-        if v.is_empty() {
-          return Err(param_err("_loc: empty zone"))
-        }
-      }
-      "_txlock" => {
-        begin = match v.to_lower() {
-          "deferred" => "BEGIN"
-          "immediate" => "BEGIN IMMEDIATE"
-          "exclusive" => "BEGIN EXCLUSIVE"
-          _ => return Err(param_err("${k}: ${v.quote()} is not deferred, immediate or exclusive"))
-        }
-      }
-      "_auto_vacuum" | "_vacuum" => {
-        let n = match v.to_lower() {
-          "0" | "none" => 0
-          "1" | "full" => 1
-          "2" | "incremental" => 2
-          _ => return Err(param_err("${k}: ${v.quote()} is not none, full or incremental"))
-        }
-        pragmas.push("PRAGMA auto_vacuum = ${n}")
-      }
-      "_case_sensitive_like" | "_cslike" => pragmas.push("PRAGMA case_sensitive_like = ${on_off(flag(k, v)?)}")
-      "_defer_foreign_keys" | "_defer_fk" => pragmas.push("PRAGMA defer_foreign_keys = ${on_off(flag(k, v)?)}")
-      "_ignore_check_constraints" => pragmas.push("PRAGMA ignore_check_constraints = ${on_off(flag(k, v)?)}")
-      "_locking_mode" | "_locking" => {
-        let m = v.to_upper()
-        if !(m is "NORMAL" | "EXCLUSIVE") {
-          return Err(param_err("${k}: ${v.quote()} is not a locking mode"))
-        }
-        pragmas.push("PRAGMA locking_mode = ${m}")
-      }
-      "_query_only" => pragmas.push("PRAGMA query_only = ${on_off(flag(k, v)?)}")
-      "_recursive_triggers" | "_rt" => pragmas.push("PRAGMA recursive_triggers = ${on_off(flag(k, v)?)}")
-      "_secure_delete" => {
-        let m = if v.to_lower() == "fast" { "FAST" } else { on_off(flag(k, v)?) }
-        pragmas.push("PRAGMA secure_delete = ${m}")
-      }
-      "_writable_schema" => pragmas.push("PRAGMA writable_schema = ${on_off(flag(k, v)?)}")
-      "_cache_size" => {
-        let n = Int.parse(v).or_err(param_err("${k}: ${v.quote()} is not a number"))?
-        pragmas.push("PRAGMA cache_size = ${n}")
-      }
-      _ => return Err(param_err("unknown key ${k.quote()}"))
+  }
+  // each key checked in mattn's order, so the first error is its
+  let loc = dsn_get(q, "_loc", "")
+  if !loc.is_empty() && loc.to_lower() != "auto" && loc != "UTC" && loc != "Local" && tzrules.host_offset(loc, 0).is_none() {
+    return Err(param_err("_loc: unknown time zone ${loc.quote()}"))
+  }
+  var begin = "BEGIN"
+  let txl = dsn_get(q, "_txlock", "")
+  if !txl.is_empty() {
+    begin = match txl.to_lower() {
+      "deferred" => "BEGIN"
+      "immediate" => "BEGIN IMMEDIATE"
+      "exclusive" => "BEGIN EXCLUSIVE"
+      _ => return Err(param_err("_txlock: ${txl.quote()} is not deferred, immediate or exclusive"))
     }
+  }
+  var vacuum: Int? = None
+  let av = dsn_get(q, "_auto_vacuum", "_vacuum")
+  if !av.is_empty() {
+    vacuum = match av.to_lower() {
+      "0" | "none" => Some(0)
+      "1" | "full" => Some(1)
+      "2" | "incremental" => Some(2)
+      _ => return Err(param_err("${dsn_key(q, "_auto_vacuum", "_vacuum")}: ${av.quote()} is not none, full or incremental"))
+    }
+  }
+  var busy = 5000
+  let bt = dsn_get(q, "_busy_timeout", "_timeout")
+  if !bt.is_empty() {
+    let n = parse_i64(bt).or_err(param_err("${dsn_key(q, "_busy_timeout", "_timeout")}: ${bt.quote()} is not a number of milliseconds"))?
+    // mattn runs PRAGMA busy_timeout = n: SQLite reads a value outside its
+    // 32-bit int as 0 and a negative one as no wait
+    busy = if n < 0 || n > 2147483647 { 0 } else { n }
+  }
+  let cslike = flag_of(dsn_key(q, "_case_sensitive_like", "_cslike"), dsn_get(q, "_case_sensitive_like", "_cslike"))?
+  let dfk = flag_of(dsn_key(q, "_defer_foreign_keys", "_defer_fk"), dsn_get(q, "_defer_foreign_keys", "_defer_fk"))?
+  let fk = flag_of(dsn_key(q, "_foreign_keys", "_fk"), dsn_get(q, "_foreign_keys", "_fk"))?
+  let ick = flag_of("_ignore_check_constraints", dsn_get(q, "_ignore_check_constraints", ""))?
+  let jm = dsn_get(q, "_journal_mode", "_journal").to_upper()
+  if !jm.is_empty() && !(jm is "DELETE" | "TRUNCATE" | "PERSIST" | "MEMORY" | "WAL" | "OFF") {
+    return Err(param_err("${dsn_key(q, "_journal_mode", "_journal")}: ${dsn_get(q, "_journal_mode", "_journal").quote()} is not a journal mode"))
+  }
+  var locking = dsn_get(q, "_locking_mode", "_locking").to_upper()
+  if locking.is_empty() {
+    locking = "NORMAL"
+  } else if !(locking is "NORMAL" | "EXCLUSIVE") {
+    return Err(param_err("${dsn_key(q, "_locking_mode", "_locking")}: ${dsn_get(q, "_locking_mode", "_locking").quote()} is not a locking mode"))
+  }
+  let qo = flag_of("_query_only", dsn_get(q, "_query_only", ""))?
+  let rtrig = flag_of(dsn_key(q, "_recursive_triggers", "_rt"), dsn_get(q, "_recursive_triggers", "_rt"))?
+  let sd = dsn_get(q, "_secure_delete", "")
+  let secure: Str? = if sd.is_empty() { None } else if sd.to_lower() == "fast" { Some("FAST") } else { Some(on_off(flag("_secure_delete", sd)?)) }
+  var sync = dsn_get(q, "_synchronous", "_sync").to_upper()
+  if sync.is_empty() {
+    sync = "NORMAL"
+  } else if !(sync is "OFF" | "NORMAL" | "FULL" | "EXTRA" | "0" | "1" | "2" | "3") {
+    return Err(param_err("${dsn_key(q, "_synchronous", "_sync")}: ${dsn_get(q, "_synchronous", "_sync").quote()} is not a synchronous mode"))
+  }
+  let ws = flag_of("_writable_schema", dsn_get(q, "_writable_schema", ""))?
+  let cs = dsn_get(q, "_cache_size", "")
+  var cache: Int? = None
+  if !cs.is_empty() {
+    cache = Some(parse_i64(cs).or_err(param_err("_cache_size: ${cs.quote()} is not a number"))?)
+  }
+  var pragmas: List[Str] = []
+  if let Some(n) = vacuum {
+    pragmas.push("PRAGMA auto_vacuum = ${n}")
+  }
+  if let Some(v) = cslike {
+    pragmas.push("PRAGMA case_sensitive_like = ${v}")
+  }
+  if let Some(v) = dfk {
+    pragmas.push("PRAGMA defer_foreign_keys = ${v}")
+  }
+  if let Some(v) = fk {
+    pragmas.push("PRAGMA foreign_keys = ${v}")
+  }
+  if let Some(v) = ick {
+    pragmas.push("PRAGMA ignore_check_constraints = ${v}")
+  }
+  if !jm.is_empty() {
+    pragmas.push("PRAGMA journal_mode = ${jm}")
+  }
+  pragmas.push("PRAGMA locking_mode = ${locking}")
+  if let Some(v) = qo {
+    pragmas.push("PRAGMA query_only = ${v}")
+  }
+  if let Some(v) = rtrig {
+    pragmas.push("PRAGMA recursive_triggers = ${v}")
+  }
+  if let Some(v) = secure {
+    pragmas.push("PRAGMA secure_delete = ${v}")
+  }
+  pragmas.push("PRAGMA synchronous = ${sync}")
+  if let Some(v) = ws {
+    pragmas.push("PRAGMA writable_schema = ${v}")
+  }
+  if let Some(n) = cache {
+    pragmas.push("PRAGMA cache_size = ${n}")
   }
   let uri = base.starts_with("file:")
   let path = if uri { base[5..base.len()] } else { base }

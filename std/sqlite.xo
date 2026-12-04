@@ -14,9 +14,16 @@
 //   `_cache_size`, `_case_sensitive_like` (`_cslike`),
 //   `_defer_foreign_keys` (`_defer_fk`), `_ignore_check_constraints`,
 //   `_locking_mode` (`_locking`), `_query_only`, `_recursive_triggers`
-//   (`_rt`), `_secure_delete` and `_writable_schema`; `_loc` is accepted
-//   and changes nothing (a Time is an instant with no zone, and mattn's
-//   _loc only labels the same instant). An unknown `_` key is Param.
+//   (`_rt`), `_secure_delete` and `_writable_schema`; `_loc` (`auto`,
+//   `UTC`, `Local` or a zone in the host's database) is checked and
+//   changes nothing (a Time is an instant with no zone, and mattn's _loc
+//   only labels the same instant). An unknown `_` key is Param (mattn
+//   ignores it). As in mattn's Open: the query is url decoded (`+` a
+//   space, `%XX` a byte; a bad escape, `;` or more than 10000 keys is
+//   Param), a key's first value counts and an alias (`_sync`) wins over
+//   its key, an empty value or bare key is unset, the PRAGMAs run in
+//   mattn's order with `locking_mode` and `synchronous` (NORMAL) always
+//   set, and a busy timeout that is negative or past 32 bits is no wait.
 // - Row.time reads a DATE, DATETIME or TIMESTAMP column as mattn does:
 //   its text formats (`YYYY-MM-DD[ HH:MM[:SS[.f]]][+HH:MM]`, no offset
 //   UTC), and an integer there as Unix seconds, or milliseconds past 1e12.

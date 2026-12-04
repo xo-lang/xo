@@ -1,5 +1,34 @@
 # std/sqlite changes
 
+## 2026-12-04: fix: a DSN is read as mattn/go-sqlite3's Open reads it
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1366's property test against mattn/go-sqlite3 (internal/goref/sqlite), findings SQ_X1 to SQ_X8
+- Go reference: mattn/go-sqlite3 v1.14.53 SQLiteDriver.Open (url.ParseQuery, url.Values.Get, its alias checks and PRAGMA order) over SQLite's PRAGMA busy_timeout
+- Test: std/sqlite module test "an in memory DSN sets the PRAGMAs and begin statement mattn/go-sqlite3 sets, and fails where it fails (task #1366)" with SQ_X1 to SQ_X8 on, failing before (2000 cases pass after), and "config reads keys as mattn's Open"
+- Shipped in: not yet released
+
+`config` and the open now read a DSN's query as mattn does:
+
+- with no `_synchronous` key the connection runs `PRAGMA synchronous =
+  NORMAL` (it was SQLite's FULL), and `locking_mode` is always set;
+- the query is url decoded (`+` a space, `%XX` a byte); a bad escape, a
+  `;` or more than 10000 keys is Param;
+- a key given twice counts its first value, and an alias (`_sync`,
+  `_timeout`, ...) wins over its key when both are given (each was
+  applied in turn);
+- an empty value or a bare key is unset (it was Param);
+- a negative `_busy_timeout`, or one past SQLite's 32-bit int, is no
+  wait (negative was Param, and a large one waited that long);
+- the PRAGMAs run in mattn's order whatever the DSN's, so
+  `_query_only=1&_auto_vacuum=1` opens and `_defer_foreign_keys` is off
+  after the open's later PRAGMAs, as in mattn;
+- `_loc` must be `auto`, `UTC`, `Local` or a zone in the host's database
+  (any text was accepted).
+
+An unknown `_` key stays Param (mattn ignores it).
+
 ## 2026-12-01: fix: Row.time reads date and time text as mattn does through Go's time.Parse
 
 - Kind: fix

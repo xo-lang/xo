@@ -130,6 +130,7 @@ std/native/sqlite.xo	// Syntax displays as "syntax error: MSG": SQLite's own suf
 std/native/sqlite.xo	// or read only: SQLite's transactions are serializable, and read only
 std/native/sqlite.xo	/// A prepared INSERT run per row (SQLite has no COPY), inside the
 std/native/sqlite.xo	/// The SQLite library's version, e.g. "3.54.1".
+std/native/sqlite.xo	// mattn runs PRAGMA busy_timeout = n: SQLite reads a value outside its
 std/sql.xo	//   (`fx`, decision 0534): a driver that opens files (std/sqlite) is a
 std/sqlite.xo	// std/sqlite (decision 0534). Declaration file. A SQLite driver for
 std/sqlite.xo	// std/sql's open_driver, over the SQLite library (public domain) linked
