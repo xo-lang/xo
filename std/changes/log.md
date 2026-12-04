@@ -1,5 +1,20 @@
 # std/log changes
 
+## 2026-12-04: test: text and JSON handler lines for levels, kinds and groups
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1295 (only the JSON escaping case was in the module test)
+- Go reference: log/slog handler_test.go, json_handler_test.go, text_handler_test.go (go1.26.11)
+- Test: std/log_test.xo "as log/slog's handler tests: levels, attrs and groups in text and JSON"
+- Shipped in: not yet released
+
+The text line writes the time, level and msg then the fields in order (k=v n=1 b=true, a
+group as g.k=v), the JSON line sorts its keys and nests a group, and a handler's level
+drops records and sets enabled. slog's quoting of values with spaces or quotes, and its
+msg="" for an empty message, are not ported: std/log writes values as they are and leaves
+an empty msg out (log_handlers' golden).
+
 ## 2026-12-03: fix: JSON records are written again on wasm
 
 - Kind: fix
