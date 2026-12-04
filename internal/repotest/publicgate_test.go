@@ -126,7 +126,11 @@ func TestPublicGateNeedsRuns(t *testing.T) {
 		c := exec.Command("bash", "-c", cmd)
 		c.Dir = dir
 		c.Stdin = strings.NewReader(changed)
-		c.Env = append(os.Environ(), "GATELIB_ROOT=", "GATE_FULL_SET=", "GATELIB_NEEDS=")
+		// GATE_DIFF_BASE=HEAD: staleref's golden scan diffs against the
+		// merge base with origin/main, which the copy lacks, so a branch
+		// changing a std string a golden uses gave staleref only here
+		// (the #1249 gate, 2026-12-03)
+		c.Env = append(os.Environ(), "GATELIB_ROOT=", "GATE_FULL_SET=", "GATELIB_NEEDS=", "GATE_DIFF_BASE=HEAD")
 		out, err := c.CombinedOutput()
 		if err != nil {
 			t.Fatalf("in %s: %s: %v\n%s", dir, cmd, err, out)
