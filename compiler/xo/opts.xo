@@ -226,6 +226,21 @@ fn usage_line() -> Str {
 
 /// usage prints why and the usage of the command cmd on standard error
 /// and exits 2 (a usage error).
+/// The --std-module name the hint for a path in std gives, rel the
+/// path below std: std/native/llrt's files are each a module
+/// (native/llrt/cpu), so the directory itself names none, and
+/// --std-module=native/llrt failed ("std module native/llrt not found",
+/// 2026-12-04).
+fn std_module_hint(rel: Str) -> Str {
+  if rel.is_empty() || rel == "native" {
+    "native/NAME"
+  } else if rel == "native/llrt" {
+    "native/llrt/NAME"
+  } else {
+    rel
+  }
+}
+
 fn usage(os: Os, cmd: Str, why: Str) -> Never {
   if !why.is_empty() {
     os.stdio.eprintln(why)
@@ -637,7 +652,7 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
       let p = abs_of(o.wd, if cmdhelp.is_pattern(a) { cmdhelp.pattern_dir(a) } else { a }).trim_suffix("/")
       if (p + "/").starts_with(root) {
         let rel = p[root.len()..].trim_suffix(".xo").trim_suffix("_test")
-        usage(os, o.cmd, "${a} is in std: test a std module with `xo test --std-module=${if rel.is_empty() { "native/NAME" } else { rel }}`")
+        usage(os, o.cmd, "${a} is in std: test a std module with `xo test --std-module=${std_module_hint(rel)}`")
       }
     }
   }

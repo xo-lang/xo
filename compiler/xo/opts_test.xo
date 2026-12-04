@@ -57,3 +57,12 @@ test "every native backend packs lists" {
     expect(backend_packs_lists(be)) == true
   }
 }
+
+test "the std hint names a module --std-module finds, not std/native/llrt itself" {
+  expect(std_module_hint("native/llrt")) == "native/llrt/NAME"
+  expect(std_module_hint("native/llrt/cpu")) == "native/llrt/cpu"
+  expect(std_module_hint("")) == "native/NAME"
+  expect(std_module_hint("native")) == "native/NAME"
+  expect(std_module_hint("json")) == "json"
+  expect(std_module_hint("native/http")) == "native/http"
+}
