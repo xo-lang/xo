@@ -48,7 +48,8 @@ pub fn (e: CharsetErr) display() -> Str { "charset: ${e.msg} at byte ${e.offset}
 
 /// The text of data in cs. A byte sequence that is not valid in cs is a
 /// CharsetErr at its first byte; with `lossy` it is U+FFFD instead (one for
-/// each invalid UTF-8 byte, as Go ranges over a string; one for each
+/// each maximal subpart of an invalid UTF-8 sequence, as the WHATWG
+/// Encoding Standard and x/net/html/charset decode it; one for each
 /// unpaired UTF-16 surrogate, as unicode/utf16, and one for an odd last
 /// byte, as x/text; x/text itself gives one U+FFFD for a lone low surrogate
 /// and the surrogate after it).
@@ -56,14 +57,15 @@ pub fn (e: CharsetErr) display() -> Str { "charset: ${e.msg} at byte ${e.offset}
 pub fn decode(data: Bytes, cs: Charset, lossy: Bool = false) -> Str ! CharsetErr {
   match cs {
     Charset.Utf8 => {
+      if lossy {
+        return Ok(utf8_lossy(data))
+      }
       var out = BytesBuilder.with_capacity(data.len())
       var i = 0
       while i < data.len() {
         let (r, size) = data.decode_rune(i)
         if size == 1 && Int(r) == 0xFFFD {
-          if !lossy {
-            return Err(bad(i, "invalid UTF-8"))
-          }
+          return Err(bad(i, "invalid UTF-8"))
         }
         out.write_rune(r)
         i += size
@@ -355,6 +357,80 @@ fn name_of(cs: Charset) -> Str {
 /// invalid): no second UTF-8 check (to_str's was 28% of a windows-1252
 /// decode, 2026-11-16).
 fn utf8_str(out: BytesBuilder) -> Str { rt.cast[Bytes, Str](out.freeze()) }
+
+/// data decoded as the WHATWG Encoding Standard's UTF-8 decoder does: each
+/// maximal subpart of an ill-formed sequence is one U+FFFD (`E1 80` then
+/// `u` is one, then `u`), where Go's range over a string and
+/// Bytes.to_str_lossy give one per byte. The algorithm is std/sse's utf8
+/// (ported for its reader) with the standard's lead and continuation
+/// bounds; owner decision 0687.
+fn utf8_lossy(b: Bytes) -> Str {
+  // valid UTF-8 decodes to itself: one validation, no copy
+  if let Some(s) = b.to_str() {
+    return s
+  }
+  var o = BytesBuilder.with_capacity(b.len() + 8)
+  var i = 0
+  while i < b.len() {
+    let c = Int(b[i])
+    if c < 128 {
+      o.write_byte(b[i])
+      i += 1
+      continue
+    }
+    var need = 0
+    var lo = 128
+    var hi = 191
+    if c >= 194 && c <= 223 {
+      need = 1
+    } else if c >= 224 && c <= 239 {
+      need = 2
+      if c == 224 {
+        lo = 160
+      }
+      if c == 237 {
+        hi = 159
+      }
+    } else if c >= 240 && c <= 244 {
+      need = 3
+      if c == 240 {
+        lo = 144
+      }
+      if c == 244 {
+        hi = 143
+      }
+    }
+    if need == 0 {
+      o.write(b"\xEF\xBF\xBD")
+      i += 1
+      continue
+    }
+    var j = i + 1
+    var ok = true
+    while j - i <= need {
+      if j >= b.len() {
+        ok = false
+        break
+      }
+      let d = Int(b[j])
+      if d < lo || d > hi {
+        ok = false
+        break
+      }
+      lo = 128
+      hi = 191
+      j += 1
+    }
+    if ok {
+      o.write(b[i..j])
+    } else {
+      // the bytes so far are one maximal subpart; b[j] starts afresh
+      o.write(b"\xEF\xBF\xBD")
+    }
+    i = j
+  }
+  o.freeze().to_str_lossy()
+}
 
 fn put8(var out: BytesBuilder, cp: Int) {
   if cp < 0x80 {

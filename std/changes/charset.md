@@ -1,5 +1,21 @@
 # std/charset changes
 
+## 2026-12-04: fix: lossy UTF-8 decode writes one U+FFFD per maximal subpart
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.58 evaluation via xw ask #656, and x/net/html/charset's TestDecode row
+- Go reference: golang.org/x/net v0.60.0 html/charset and x/text's UTF-8 decoder (the WHATWG Encoding Standard); Go's range over a string gives one U+FFFD per byte instead
+- Test: std/charset_test.xo "as x/net/html/charset TestDecode: an ill-formed UTF-8 sequence is one U+FFFD per maximal subpart" (fails before: "R\xC3\xA9s\xE1\x80um\xC3\xA9" gave two U+FFFD for E1 80)
+- Shipped in: not yet released
+
+`decode(..., lossy: true)` replaced each invalid UTF-8 byte with U+FFFD, as
+Go ranges over a string. It now replaces each maximal subpart of an
+ill-formed sequence with one U+FFFD, as the WHATWG Encoding Standard and
+x/net/html/charset decode it: E1 80 followed by "u" is one U+FFFD then "u",
+where Go's decoder gives two. Valid input decodes unchanged, and the
+non-lossy error offset is the subpart's first byte.
+
 ## 2026-12-04: test: x/net/html/charset's decode and encode tables as module tests
 
 - Kind: test

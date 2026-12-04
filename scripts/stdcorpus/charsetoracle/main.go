@@ -1,7 +1,8 @@
 // Command charsetoracle prints the std/charset corpus: golang.org/x/text
 // v0.43.0's encoding/unicode UTF-16 and charmap Latin-1 and Windows-1252
-// decoders and encoders, htmlindex's labels, and Go's unicode/utf16, on
-// hand picked and seeded random inputs. scripts/stdcorpus runs it; it is
+// decoders and encoders, the WHATWG Encoding Standard's UTF-8 decoder,
+// htmlindex's labels, and Go's unicode/utf16, on hand picked and seeded
+// random inputs. scripts/stdcorpus runs it; it is
 // its own module so the repository's go.mod has no third-party
 // requirement.
 package main
@@ -42,6 +43,61 @@ func xq(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// whatwgUTF8 is the Encoding Standard's UTF-8 decoder (8.1.1): each
+// maximal subpart of an invalid sequence is one U+FFFD.
+func whatwgUTF8(b []byte) string {
+	var o strings.Builder
+	need, seen, lo, hi := 0, 0, 0x80, 0xBF
+	var cp rune
+	for i := 0; i < len(b); i++ {
+		c := int(b[i])
+		if need == 0 {
+			switch {
+			case c < 0x80:
+				o.WriteByte(b[i])
+			case c >= 0xC2 && c <= 0xDF:
+				need, cp = 1, rune(c&0x1F)
+			case c >= 0xE0 && c <= 0xEF:
+				if c == 0xE0 {
+					lo = 0xA0
+				}
+				if c == 0xED {
+					hi = 0x9F
+				}
+				need, cp = 2, rune(c&0xF)
+			case c >= 0xF0 && c <= 0xF4:
+				if c == 0xF0 {
+					lo = 0x90
+				}
+				if c == 0xF4 {
+					hi = 0x8F
+				}
+				need, cp = 3, rune(c&7)
+			default:
+				o.WriteRune(0xFFFD)
+			}
+			continue
+		}
+		if c < lo || c > hi {
+			need, seen, lo, hi, cp = 0, 0, 0x80, 0xBF, 0
+			o.WriteRune(0xFFFD)
+			i-- // the byte starts afresh
+			continue
+		}
+		lo, hi = 0x80, 0xBF
+		cp = cp<<6 | rune(c&0x3F)
+		seen++
+		if seen == need {
+			o.WriteRune(cp)
+			need, seen, cp = 0, 0, 0
+		}
+	}
+	if need != 0 {
+		o.WriteRune(0xFFFD)
+	}
+	return o.String()
 }
 
 type enc struct {
@@ -163,7 +219,7 @@ func main() {
 		}
 		return out
 	}
-	o.WriteString("/// (charset, input bytes in hex, the decoding of them: x/text's, Go's utf16.Decode for UTF-16)\nconst DECODE: List[(charset.Charset, Str, Str)] = [\n")
+	o.WriteString("/// (charset, input bytes in hex, the decoding of them: x/text's, the Encoding Standard's for UTF-8, Go's utf16.Decode for UTF-16)\nconst DECODE: List[(charset.Charset, Str, Str)] = [\n")
 	for _, e := range encs {
 		for _, in := range inputs {
 			out, err := e.e.NewDecoder().Bytes(in)
@@ -201,13 +257,10 @@ func main() {
 			o.WriteString(fmt.Sprintf("  (charset.Charset.%s, %s, %s),\n", e.name, hx(in), xq(res)))
 		}
 	}
-	// UTF-8: Go's range over the string
+	// UTF-8: the Encoding Standard's decoder, one U+FFFD per maximal subpart
+	// (Go's range over the string gives one per byte; owner decision 0687)
 	for _, in := range inputs {
-		var b strings.Builder
-		for _, r := range string(in) {
-			b.WriteRune(r)
-		}
-		o.WriteString(fmt.Sprintf("  (charset.Charset.Utf8, %s, %s),\n", hx(in), xq(b.String())))
+		o.WriteString(fmt.Sprintf("  (charset.Charset.Utf8, %s, %s),\n", hx(in), xq(whatwgUTF8(in))))
 	}
 	o.WriteString("]\n\n")
 
@@ -401,7 +454,7 @@ fn first12(bad: List[(Str, Str, Str)]) -> List[(Str, Str, Str)] {
   bad[0..(if bad.len() < 12 { bad.len() } else { 12 })]
 }
 
-test "decode with lossy is x/text's decoder (and Go's range over a string for UTF-8)" {
+test "decode with lossy is x/text's decoder (and the Encoding Standard's for UTF-8)" {
   var bad: List[(Str, Str, Str)] = []
   for (cs, h, want) in DECODE {
     let got = charset.decode(bytes_of_hex(h), cs, lossy: true).ok() ?? "<err>"

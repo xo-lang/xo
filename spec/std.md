@@ -10519,7 +10519,8 @@ pub fn utf8_rune_start(b: Int) -> Bool                  // utf8.RuneStart: not a
   U+009D, in both directions (x/text decodes them to U+FFFD and refuses to encode them).
 - `decode` fails with the byte offset of the first invalid input (`invalid UTF-8`, `odd number of
   UTF-16 bytes`, `unpaired UTF-16 surrogate`); `lossy: true` writes U+FFFD for it: one for each
-  invalid UTF-8 byte (Go's range over a string), one for each unpaired UTF-16 surrogate (Go's
+  maximal subpart of an invalid UTF-8 sequence (the WHATWG Encoding Standard, as x/net/html/charset
+  decodes it), one for each unpaired UTF-16 surrogate (Go's
   utf16.Decode; x/text gives one U+FFFD for a lone low surrogate and the surrogate after it) and one
   for an odd last byte. The single byte charsets accept every byte.
 - `encode` fails with the byte offset in `text` of a character the charset cannot hold

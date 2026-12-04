@@ -119,6 +119,40 @@ test "as x/net/html/charset TestEncode: each UTF-8 text encodes to the charset's
   expect(bad) == []
 }
 
+test "as x/net/html/charset TestDecode: an ill-formed UTF-8 sequence is one U+FFFD per maximal subpart (task #1372)" {
+  // x/net's TestDecode row: E1 80 is the maximal subpart of an ill-formed
+  // three byte sequence, ended by 'u' (Go's range over the string, and so
+  // Bytes.to_str_lossy, gives one U+FFFD for each byte)
+  let b = Bytes.from_hex("52c3a973e180756dc3a9").or_fault("hex")
+  expect(decode(b, Charset.Utf8, lossy: true).ok() ?? "<err>") == "Rés\u{fffd}umé"
+  // the same input without lossy is an error at the subpart's first byte
+  // (byte 4: "Rés" is 0 to 3, then E1)
+  match decode(b, Charset.Utf8) {
+    Err(e) => expect((e.offset, e.msg)) == (4, "invalid UTF-8")
+    Ok(_) => expect("an error") == "decoded"
+  }
+  // the Encoding Standard's cases: an overlong, a surrogate, past U+10FFFF,
+  // a sequence cut short at the end, a lone continuation byte, and a
+  // subpart ended by a valid character
+  let cases: List[(Str, Str)] = [
+    ("c080", "\u{fffd}\u{fffd}"),
+    ("eda080", "\u{fffd}\u{fffd}\u{fffd}"),
+    ("f4908080", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+    ("e180", "\u{fffd}"),
+    ("80", "\u{fffd}"),
+    ("e28061", "\u{fffd}a"),
+    ("f09f92a9", "\u{1f4a9}"),
+  ]
+  var bad: List[(Str, Str)] = []
+  for (h, want) in cases {
+    let got = decode(Bytes.from_hex(h).or_fault("hex"), Charset.Utf8, lossy: true).ok() ?? "<err>"
+    if got != want {
+      bad.push((h, got))
+    }
+  }
+  expect(bad) == []
+}
+
 test "as x/net/html/charset TestDecode: every label resolves, in either case, and an unknown one does not" {
   var missing: List[Str] = []
   for (label, _, _) in CHARSET_CASES {

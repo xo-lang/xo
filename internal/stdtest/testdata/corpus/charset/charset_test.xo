@@ -2,7 +2,7 @@
 // Do not edit: regenerate with go run ./scripts/stdcorpus.
 use std/charset
 
-/// (charset, input bytes in hex, the decoding of them: x/text's, Go's utf16.Decode for UTF-16)
+/// (charset, input bytes in hex, the decoding of them: x/text's, the Encoding Standard's for UTF-8, Go's utf16.Decode for UTF-16)
 const DECODE: List[(charset.Charset, Str, Str)] = [
   (charset.Charset.Utf16Le, "", ""),
   (charset.Charset.Utf16Le, "41", "\u{fffd}"),
@@ -2771,8 +2771,8 @@ const DECODE: List[(charset.Charset, Str, Str)] = [
   (charset.Charset.Utf8, "636166c3a920e2809420c3bc20e282ac", "caf\u{e9} \u{2014} \u{fc} \u{20ac}"),
   (charset.Charset.Utf8, "c3", "\u{fffd}"),
   (charset.Charset.Utf8, "c328", "\u{fffd}("),
-  (charset.Charset.Utf8, "e282", "\u{fffd}\u{fffd}"),
-  (charset.Charset.Utf8, "f09f98", "\u{fffd}\u{fffd}\u{fffd}"),
+  (charset.Charset.Utf8, "e282", "\u{fffd}"),
+  (charset.Charset.Utf8, "f09f98", "\u{fffd}"),
   (charset.Charset.Utf8, "efbfbd", "\u{fffd}"),
   (charset.Charset.Utf8, "eda080", "\u{fffd}\u{fffd}\u{fffd}"),
   (charset.Charset.Utf8, "c080", "\u{fffd}\u{fffd}"),
@@ -2849,7 +2849,7 @@ const DECODE: List[(charset.Charset, Str, Str)] = [
   (charset.Charset.Utf8, "0334a6dd629b07db", "\u{3}4\u{fffd}\u{fffd}b\u{fffd}\u{7}\u{fffd}"),
   (charset.Charset.Utf8, "4fd22748d83e155e6cde1cdb00", "O\u{fffd}'H\u{fffd}>\u{15}^l\u{fffd}\u{1c}\u{fffd}\u{0}"),
   (charset.Charset.Utf8, "d86e946a65321f096e", "\u{fffd}n\u{fffd}je2\u{1f}\u{9}n"),
-  (charset.Charset.Utf8, "38f0951978dd6bd925bd5270de586f63176cd355", "8\u{fffd}\u{fffd}\u{19}x\u{fffd}k\u{fffd}%\u{fffd}Rp\u{fffd}Xoc\u{17}l\u{fffd}U"),
+  (charset.Charset.Utf8, "38f0951978dd6bd925bd5270de586f63176cd355", "8\u{fffd}\u{19}x\u{fffd}k\u{fffd}%\u{fffd}Rp\u{fffd}Xoc\u{17}l\u{fffd}U"),
   (charset.Charset.Utf8, "38692d29f7d221f672162bbb60d800", "8i-)\u{fffd}\u{fffd}!\u{fffd}r\u{16}+\u{fffd}`\u{fffd}\u{0}"),
   (charset.Charset.Utf8, "61ded96e0557", "a\u{fffd}\u{fffd}n\u{5}W"),
   (charset.Charset.Utf8, "3f115e71130d76b1dfdc63", "?\u{11}^q\u{13}\u{d}v\u{fffd}\u{fffd}\u{fffd}c"),
@@ -2912,7 +2912,7 @@ const DECODE: List[(charset.Charset, Str, Str)] = [
   (charset.Charset.Utf8, "dedcf1df585d4fdf", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}X]O\u{fffd}"),
   (charset.Charset.Utf8, "73c304afe9de4820454e", "s\u{fffd}\u{4}\u{fffd}\u{fffd}\u{fffd}H EN"),
   (charset.Charset.Utf8, "7c62d9d8a6d930db192531da12a2dcb79add", "|b\u{fffd}\u{626}\u{fffd}0\u{fffd}\u{19}%1\u{fffd}\u{12}\u{fffd}\u{737}\u{fffd}\u{fffd}"),
-  (charset.Charset.Utf8, "de0931dca1dd57ec89dd44d9dfdd", "\u{fffd}\u{9}1\u{721}\u{fffd}W\u{fffd}\u{fffd}\u{fffd}D\u{fffd}\u{fffd}\u{fffd}"),
+  (charset.Charset.Utf8, "de0931dca1dd57ec89dd44d9dfdd", "\u{fffd}\u{9}1\u{721}\u{fffd}W\u{fffd}\u{fffd}D\u{fffd}\u{fffd}\u{fffd}"),
   (charset.Charset.Utf8, "77db00", "w\u{fffd}\u{0}"),
   (charset.Charset.Utf8, "6a6f15a64cbc005e02790ea4bd7f11ed", "jo\u{15}\u{fffd}L\u{fffd}\u{0}^\u{2}y\u{e}\u{fffd}\u{fffd}\u{7f}\u{11}\u{fffd}"),
   (charset.Charset.Utf8, "dc4a70db3ddc3108", "\u{fffd}Jp\u{fffd}=\u{fffd}1\u{8}"),
@@ -2931,7 +2931,7 @@ const DECODE: List[(charset.Charset, Str, Str)] = [
   (charset.Charset.Utf8, "27dade092f039cdf72511b02d80e7f", "'\u{fffd}\u{fffd}\u{9}/\u{3}\u{fffd}\u{fffd}rQ\u{1b}\u{2}\u{fffd}\u{e}\u{7f}"),
   (charset.Charset.Utf8, "762516df3216cedc1ddada45017fdd49dd467bd9f925", "v%\u{16}\u{fffd}2\u{16}\u{fffd}\u{fffd}\u{1d}\u{fffd}\u{fffd}E\u{1}\u{7f}\u{fffd}I\u{fffd}F{\u{fffd}\u{fffd}%"),
   (charset.Charset.Utf8, "67d8120dd86306d975da5edb59d856", "g\u{fffd}\u{12}\u{d}\u{fffd}c\u{6}\u{fffd}u\u{fffd}^\u{fffd}Y\u{fffd}V"),
-  (charset.Charset.Utf8, "2778e2a6725af66b5edcdd014e4c", "'x\u{fffd}\u{fffd}rZ\u{fffd}k^\u{fffd}\u{fffd}\u{1}NL"),
+  (charset.Charset.Utf8, "2778e2a6725af66b5edcdd014e4c", "'x\u{fffd}rZ\u{fffd}k^\u{fffd}\u{fffd}\u{1}NL"),
   (charset.Charset.Utf8, "524bdf720f", "RK\u{fffd}r\u{f}"),
   (charset.Charset.Utf8, "f4593309c34f2726acc47a2941cbd91cd958d6ba6e44", "\u{fffd}Y3\u{9}\u{fffd}O'&\u{fffd}\u{fffd}z)A\u{fffd}\u{fffd}\u{1c}\u{fffd}X\u{5ba}nD"),
   (charset.Charset.Utf8, "5675", "Vu"),
@@ -5134,7 +5134,7 @@ fn first12(bad: List[(Str, Str, Str)]) -> List[(Str, Str, Str)] {
   bad[0..(if bad.len() < 12 { bad.len() } else { 12 })]
 }
 
-test "decode with lossy is x/text's decoder (and Go's range over a string for UTF-8)" {
+test "decode with lossy is x/text's decoder (and the Encoding Standard's for UTF-8)" {
   var bad: List[(Str, Str, Str)] = []
   for (cs, h, want) in DECODE {
     let got = charset.decode(bytes_of_hex(h), cs, lossy: true).ok() ?? "<err>"
