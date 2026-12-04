@@ -348,3 +348,12 @@ test "std/html unescapes text of entity references as Go's html package" for g: 
   g.expect("unesc", s.bytes(), unescape_string(s).bytes().to_hex())
   g.expect("esc", s.bytes(), escape_string(s).bytes().to_hex())
 }
+
+// Go's TestUnescapeEscape (escape_test.go): UnescapeString(EscapeString(s))
+// is s.
+test "escape then unescape gives the same string (escape_test.go TestUnescapeEscape)" {
+  let ss = ["", "abc def", "a & b", "a&amp;b", "a &amp b", "&quot;", "\"", "\"<&>\"", "&quot;&lt;&amp;&gt;&quot;", "3&5==1 && 0<1, \"0&lt;1\", a+acute=&aacute;", "The special characters are: <, >, &, ' and \""]
+  for s in ss {
+    expect(unescape_string(escape_string(s))) == s
+  }
+}

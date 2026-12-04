@@ -1,5 +1,16 @@
 # std/htmltok changes
 
+## 2026-12-03: test: Go's token_test.go tokenTests rows (task #1307)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1307 (DeepSeek trial, owner 2026-12-03)
+- Go reference: golang.org/x/net/html v0.62.0 token_test.go tokenTests (BSD-3-Clause, Copyright 2010 The Go Authors)
+- Test: std/htmltok module tests: 117 rows, each document's tokens rendered as Go's Token.String and joined by "$": tags, malformed tags and attributes, comments, doctypes, raw text in script/style/textarea/title, entities and EOF cases
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-11-20: perf: a tag drops duplicate attributes in linear time
 
 - Kind: perf

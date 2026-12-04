@@ -1,5 +1,16 @@
 # std/html changes
 
+## 2026-12-03: test: Go's escape_test.go TestUnescapeEscape round trips (task #1307)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1307 (DeepSeek trial, owner 2026-12-03)
+- Go reference: golang.org/x/net/html v0.62.0 escape_test.go TestUnescapeEscape (BSD-3-Clause, Copyright 2010 The Go Authors)
+- Test: std/html module tests: unescape_string(escape_string(s)) is s for Go's 11 strings
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-11-16: fix: &bsol; is one backslash, &nLt; and &nGt; are not references
 
 - Kind: fix

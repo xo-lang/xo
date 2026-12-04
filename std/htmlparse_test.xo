@@ -182,3 +182,71 @@ test "a fragment in svg or math after </html> ends with Go's error" {
     }
   }
 }
+
+// render_test.go and parse_test.go (x/net v0.62.0) cases not in the corpus.
+
+test "raw text elements render back unchanged (render_test.go TestRenderTextNodes)" {
+  let elements = ["style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext", "noscript"]
+  for ns in ["", "svg", "math"] {
+    let open = if ns == "" { "" } else { "<" + ns + ">" }
+    let close = if ns == "" { "" } else { "</" + ns + ">" }
+    for e in elements {
+      let text = if ns == "" { "&" } else { "&amp;" }
+      let doc = "<html><head></head><body>" + open + "<" + e + ">" + text + "</" + e + ">" + close + "</body></html>"
+      expect("${ns}/${e}: " + render_of(doc)) == "${ns}/${e}: " + doc
+    }
+  }
+}
+
+test "fostered foreign content renders as Go does (render_test.go TestRenderFosteredForeignContent)" {
+  let rows = [
+    ("<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>", "<html><head></head><body><math><mtext><mglyph><style>&lt;img src=x onerror=alert(1)&gt;</style></mglyph><table></table></mtext></math></body></html>"),
+    ("<math><mtext><table><mglyph><svg><desc><style><img src=x onerror=alert(1)>", "<html><head></head><body><math><mtext><mglyph><svg><desc><style>&lt;img src=x onerror=alert(1)&gt;</style></desc></svg></mglyph><table></table></mtext></math></body></html>"),
+    ("<math><mtext><table><malignmark><svg><desc><style><img src=x onerror=alert(1)>", "<html><head></head><body><math><mtext><malignmark><svg><desc><style>&lt;img src=x onerror=alert(1)&gt;</style></desc></svg></malignmark><table></table></mtext></math></body></html>"),
+  ]
+  for (text, want) in rows {
+    expect(render_of(text)) == want
+  }
+}
+
+test "search closes an open p (parse_test.go TestSearchTagClosesP)" {
+  expect(render_of("<p>Unclosed paragraph<search>Search content</search>")) == "<html><head></head><body><p>Unclosed paragraph</p><search>Search content</search></body></html>"
+}
+
+test "a fragment of foreign content with templates ends (parse_test.go TestParseFragmentForeignContentTemplates)" {
+  for src in ["<math><html><template><mn><template></template></template>", "<math><math><head><mi><template>", "<svg><head><title><select><input>"] {
+    let t = parse_fragment(src, "", "") ?? e => fault("${src}: ${e.display()}")
+    expect("${src}: ${t.nodes.len() > 0}") == "${src}: true"
+  }
+}
+
+test "a table with foreign td and a select parses (parse_test.go TestIssue70179)" {
+  let t = parse("<table><tbody><svg><td><desc><select></select></tbody>") ?? e => fault("${e.display()}")
+  expect(t.nodes.len() > 0) == true
+}
+
+test "the element depth limit is Go's (parse_test.go TestDepthLimit)" {
+  for (text, ok) in [
+    ("<dl>".repeat(511), false),
+    ("<dl>".repeat(510), true),
+    ("<dl><img />".repeat(511), false),
+    ("</dl>".repeat(512), true),
+  ] {
+    let want = if ok { "parsed" } else { "error" }
+    let got = match parse(text) {
+      Ok(_) => "parsed"
+      Err(_) => "error"
+    }
+    expect("${text.len()}: ${got}") == "${text.len()}: ${want}"
+  }
+}
+
+test "text nodes coalesce (parse_test.go TestTextNodeCoalescing)" {
+  let n = 10000
+  for prefix in ["", "<table>"] {
+    let (t, body) = body_of(prefix + "a</x>".repeat(n))
+    let kids = t.child_nodes(body)
+    // Go reads body.FirstChild: the fostered text sits before the table.
+    expect("${prefix}: ${t.nodes[kids[0]].data.len()}") == "${prefix}: ${n}"
+  }
+}

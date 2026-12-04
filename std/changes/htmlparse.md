@@ -1,5 +1,16 @@
 # std/htmlparse changes
 
+## 2026-12-03: test: render_test.go and parse_test.go cases not in the corpus (task #1307)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1307 (DeepSeek trial, owner 2026-12-03)
+- Go reference: golang.org/x/net/html v0.62.0 render_test.go and parse_test.go (BSD-3-Clause, Copyright 2010 The Go Authors)
+- Test: std/htmlparse module tests: TestRenderTextNodes (8 raw text elements in html, svg and math), TestRenderFosteredForeignContent (3), TestSearchTagClosesP, TestParseFragmentForeignContentTemplates (3), TestIssue70179, TestDepthLimit (4) and TestTextNodeCoalescing (2)
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-11-20: fix: a fragment in svg or math after </html> ends with Go's error, not a hang
 
 - Kind: fix
