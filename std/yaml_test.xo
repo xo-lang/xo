@@ -174,3 +174,122 @@ test "a BOM inside a scalar on the last line stays in the text, as yaml.v3's" {
     expect(v.value.bytes().to_hex()) == want
   }
 }
+
+// gopkg.in/yaml.v3 v3.0.1's decode_test.go unmarshalTests rows (task
+// #1302; Copyright (c) 2011-2019 Canonical Ltd., MIT). Static typing has
+// no interface{}, and a struct in std/yaml that derives Yaml re-imports
+// std/yaml (derive names the package: XO0604), so a row is checked on the
+// parser's node (its resolved tag and value) and by to_json, yaml.v3's
+// decode into an any and encoding/json's Marshal. The typed decode of the
+// same rows is covered by internal/stdtest/testdata/corpus/yaml.
+
+/// (scalar text, the tag and value yaml.v3 resolves for `v: <text>`)
+const SCALARS: List[(Str, Str, Str)] = [
+  ("0b10", "!!int", "0b10"),
+  ("0xA", "!!int", "0xA"),
+  ("-10", "!!int", "-10"),
+  ("685230", "!!int", "685230"),
+  ("+685_230", "!!int", "+685_230"),
+  ("02472256", "!!int", "02472256"),
+  ("-02472256", "!!int", "-02472256"),
+  ("0o2472256", "!!int", "0o2472256"),
+  ("-0o2472256", "!!int", "-0o2472256"),
+  ("0x_0A_74_AE", "!!int", "0x_0A_74_AE"),
+  ("0b1010_0111_0100_1010_1110", "!!int", "0b1010_0111_0100_1010_1110"),
+  ("-0b101010", "!!int", "-0b101010"),
+  ("1.0", "!!float", "1.0"),
+  ("9223372036854775807", "!!int", "9223372036854775807"),
+  ("-9223372036854775808", "!!int", "-9223372036854775808"),
+  ("9223372036854775808", "!!int", "9223372036854775808"),
+  ("1e30", "!!float", "1e30"),
+  (".inf", "!!float", ".inf"),
+  ("0.1", "!!float", "0.1"),
+  (".1", "!!float", ".1"),
+  ("-.1", "!!float", "-.1"),
+  ("6.8523e+5", "!!float", "6.8523e+5"),
+  ("685.230_15e+03", "!!float", "685.230_15e+03"),
+  ("685_230.15", "!!float", "685_230.15"),
+  (".Inf", "!!float", ".Inf"),
+  ("-.Inf", "!!float", "-.Inf"),
+  (".NaN", "!!float", ".NaN"),
+  ("true", "!!bool", "true"),
+  ("false", "!!bool", "false"),
+  ("True", "!!bool", "True"),
+  ("False", "!!bool", "False"),
+  ("TRUE", "!!bool", "TRUE"),
+  ("FALSE", "!!bool", "FALSE"),
+  ("on", "!!str", "on"),
+  ("y", "!!str", "y"),
+  ("Off", "!!str", "Off"),
+  ("No", "!!str", "No"),
+  ("YES", "!!str", "YES"),
+  ("yes", "!!str", "yes"),
+  ("hi", "!!str", "hi"),
+  ("null", "!!null", "null"),
+  ("~", "!!null", "~"),
+  ("'null'", "!!str", "null"),
+  ("''", "!!str", ""),
+  ("! test", "!!str", "test"),
+  ("!!float '1.1'", "!!float", "1.1"),
+  ("!!float 0", "!!float", "0"),
+]
+
+test "scalar resolution is yaml.v3's (decode_test.go unmarshalTests)" {
+  var bad: List[Str] = []
+  for (text, tag, value) in SCALARS {
+    match parse("v: " + text + "\n") {
+      Err(e) => bad.push("${text}: parse: ${e}")
+      Ok(d) => {
+        let n = d.content[0].content[1]
+        if n.tag != tag || n.value != value {
+          bad.push("${text}: ${n.tag} ${n.value.quote()} want ${tag} ${value.quote()}")
+        }
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "a document decodes to yaml.v3's any, as to_json (decode_test.go unmarshalTests)" {
+  let rows: List[(Str, Str)] = [
+  ("seq: [A,B]", "OK {\"seq\":[\"A\",\"B\"]}"),
+  ("seq: [A,B,C,]", "OK {\"seq\":[\"A\",\"B\",\"C\"]}"),
+  ("seq: [A,1,C]", "OK {\"seq\":[\"A\",1,\"C\"]}"),
+  ("seq:\n - A\n - B", "OK {\"seq\":[\"A\",\"B\"]}"),
+  ("seq:\n - A\n - 1\n - C", "OK {\"seq\":[\"A\",1,\"C\"]}"),
+  ("scalar: | # Comment\n\n literal\n\n \ttext\n\n", "OK {\"scalar\":\"\\nliteral\\n\\n\\ttext\\n\"}"),
+  ("scalar: > # Comment\n\n folded\n line\n \n next\n line\n  * one\n  * two\n\n last\n line\n\n", "OK {\"scalar\":\"\\nfolded line\\nnext line\\n * one\\n * two\\n\\nlast line\\n\"}"),
+  ("a: {b: c}", "OK {\"a\":{\"b\":\"c\"}}"),
+  // "a: {b: c, 1: d}" is left out: Go's json.Marshal of yaml.v3's
+  // map[interface{}]interface{} fails, std/yaml's to_json stringifies the
+  // key (xw question #663).
+  ("a: &x 1\nb: &y 2\nc: *x\nd: *y\n", "OK {\"a\":1,\"b\":2,\"c\":1,\"d\":2}"),
+  ("a: &a [1, 2]\nb: *a", "OK {\"a\":[1,2],\"b\":[1,2]}"),
+  ("a: &a {c: 1}\nb: *a", "OK {\"a\":{\"c\":1},\"b\":{\"c\":1}}"),
+  ("foo: ''", "OK {\"foo\":\"\"}"),
+  ("foo: null", "OK {\"foo\":null}"),
+  ("foo: ~", "OK {\"foo\":null}"),
+  ("v: 42", "OK {\"v\":42}"),
+  ("v: -42", "OK {\"v\":-42}"),
+  ("v: 4294967296", "OK {\"v\":4294967296}"),
+  ("v: [1, 2]", "OK {\"v\":[1,2]}"),
+  ("v: !!null ''", "OK {\"v\":null}"),
+  ("%TAG !y! tag:yaml.org,2002:\n---\nv: !y!int '1'", "OK {\"v\":1}"),
+  ("v: ! test", "OK {\"v\":\"test\"}"),
+  ("{}", "OK {}"),
+  ("", "OK null"),
+  ("a: 1\nb: x\n", "OK {\"a\":1,\"b\":\"x\"}"),
+  ("v:\n- A\n- 'B\n\n  C'\n", "OK {\"v\":[\"A\",\"B\\nC\"]}"),
+  ]
+  var bad: List[Str] = []
+  for (text, want) in rows {
+    let got = match to_json(text) {
+      Ok(s) => "OK " + s
+      Err(e) => "ERR " + e.display()
+    }
+    if got != want {
+      bad.push("${text.quote()}: ${got}")
+    }
+  }
+  expect(bad) == []
+}

@@ -1,5 +1,21 @@
 # std/yaml changes
 
+## 2026-12-03: test: gopkg.in/yaml.v3 v3.0.1's decode_test.go unmarshalTests rows (task #1302)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1302 (DeepSeek trial, owner 2026-12-03)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 decode_test.go (Copyright (c) 2011-2019 Canonical Ltd., MIT): unmarshalTests, the scalar forms (0b/0o/0x/dec, .inf/-.inf/.nan, the 1.2 and 1.1 bool spellings), block and flow sequences and maps, quoted values, explicit and non-specific tags, anchors, aliases, merge keys and the literal and folded scalars
+- Test: std/yaml_test.xo, 2 tests: 47 scalar rows checked on the parser's node (tag and value) and 24 documents checked through to_json; `xo test --std-module=yaml` 11 passed
+- Shipped in: not yet released
+
+No std/yaml behavior changed. The typed decode of the same rows stays in
+internal/stdtest/testdata/corpus/yaml: a struct in std/yaml that derives
+Yaml re-imports std/yaml (the generated code names the package, XO0604),
+so the module test cannot derive it. One row is left out: yaml.v3's decode
+of `a: {b: c, 1: d}` fails in json.Marshal, std/yaml's to_json writes the
+integer key as a string (xw question #663).
+
 ## 2026-11-24: fix: a Duration field under any tag yaml.v3 does not resolve (b59)
 
 - Kind: fix
