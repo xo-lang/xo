@@ -387,7 +387,8 @@ yourself.
   - a std module outside xo's closure (`scripts/gatelib/xo-closure.txt`,
     the std files `xo build --list-inputs compiler/xo` reads; refresh
     with `go test ./internal/repotest -run TestXoClosureCurrent
-    -update-closure`): `stdfast`, which runs per changed module
+    -update-closure`), and since #1269 (2026-12-04) a closure module's
+    own `.xo` or `_test.xo` too: `stdfast`, which runs per changed module
     `xo test --std-module=M` (when it has `_test.xo` files; most std
     modules have none), then the same tests under `--check=free,guard`
     on arm64 and amd64 hosts (task #350, gatelib `gate_stdfast_check`;

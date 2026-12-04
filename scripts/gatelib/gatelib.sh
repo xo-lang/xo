@@ -441,13 +441,17 @@ gate_stdfast_real() {
 	return 0
 }
 
-# gate_stdfast_mods: the std modules off compiler/xo's closure that the
-# changed files on stdin touch (std/NAME.xo, std/NAME_test.xo,
-# std/NAME/...), one a line, for `xo test --std-module=NAME` (gate step
-# stdfast). A file under std/native or std/native/llrt counts for the
-# modules it serves (gate_stdfast_native_mods): before task #752 a change
-# to std/native/llrt/ptyos.xo alone (#739) ran no std/pty test in any
-# gate. std/llrt, std/rt, the change logs and the evidence count for none.
+# gate_stdfast_mods: the std modules the changed files on stdin touch
+# (std/NAME.xo, std/NAME_test.xo, std/NAME/...), one a line, for `xo test
+# --std-module=NAME` (gate step stdfast), on compiler/xo's closure or off
+# it: before task #1269 a closure module was left out, so a push of
+# std/netip_test.xo alone (#1263, b0c45ba17a) ran no netip test in its
+# gate (a closure file still adds selfbuild and seedbuild). A file under
+# std/native or std/native/llrt counts for the modules it serves
+# (gate_stdfast_native_mods) off the closure only: before task #752 a
+# change to std/native/llrt/ptyos.xo alone (#739) ran no std/pty test in
+# any gate. std/llrt, std/rt, the change logs and the evidence count for
+# none.
 gate_stdfast_mods() {
 	local f root cl
 	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
@@ -455,19 +459,18 @@ gate_stdfast_mods() {
 	while read -r f; do
 		case $f in
 		std/native/*.xo)
-			gate_stdfast_native_mods "$root" "$f"
+			# a module a native file names is skipped on the closure
+			gate_stdfast_native_mods "$root" "$f" | while read -r f; do
+				[ -f "$cl" ] && grep -qxF "std/$f.xo" "$cl" && continue
+				echo "$f"
+			done
 			continue
 			;;
 		std/native/* | std/llrt/* | std/rt/* | std/changes/* | std/evidence/*) continue ;;
 		std/*.xo | std/*/*) ;;
 		*) continue ;;
 		esac
-		[ -f "$cl" ] && grep -qxF "$f" "$cl" && continue
 		f=${f#std/}; f=${f%%/*}; f=${f%.xo}; f=${f%_test}
-		echo "$f"
-	done | while read -r f; do
-		# a module a native file named is still skipped on the closure
-		[ -f "$cl" ] && grep -qxF "std/$f.xo" "$cl" && continue
 		echo "$f"
 	done | sort -u
 }
