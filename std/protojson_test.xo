@@ -133,3 +133,150 @@ test "a well known type in an Any's value does not count against the recursion l
   expect(unmarshal(r, "google.protobuf.Any", aj, Opts{recursion_limit: 2}).is_err()) == true
   expect(unmarshal(r, "google.protobuf.Any", aj, Opts{recursion_limit: 3}).is_ok()) == true
 }
+
+// Go's encoding/protojson named cases (protobuf-go v1.36.12's
+// decode_test.go TestUnmarshal and encode_test.go TestMarshal), over the
+// schema below: names (the proto name, the camelCase name, an explicit
+// json_name), enum names and numbers, integer and float limits, UTF-8,
+// bytes, maps, repeated fields, null and nested messages, duplicate names,
+// unknown fields, and the Timestamp and Duration forms. The expected values
+// and error texts are Go's own (a scratch program built the same
+// descriptors and ran protojson); a wanted JSON text is hex.
+fn pj_f(name: Str, number: Int, kind: Int) -> protodesc.FieldDesc {
+  protodesc.FieldDesc{name: name, number: number, label: protodesc.LABEL_OPTIONAL, kind: kind}
+}
+
+fn pj_schema() -> Registry {
+  let mentry = protodesc.MessageDesc{name: "MEntry", options: b"\x38\x01", options_set: true, field: [
+    pj_f("key", 1, protodesc.TYPE_STRING),
+    pj_f("value", 2, protodesc.TYPE_INT32),
+  ]}
+  let s = protodesc.MessageDesc{name: "S", nested_type: [mentry], field: [
+    pj_f("i32", 1, protodesc.TYPE_INT32),
+    pj_f("i64", 2, protodesc.TYPE_INT64),
+    pj_f("u32", 3, protodesc.TYPE_UINT32),
+    pj_f("u64", 4, protodesc.TYPE_UINT64),
+    pj_f("f", 5, protodesc.TYPE_FLOAT),
+    pj_f("d", 6, protodesc.TYPE_DOUBLE),
+    pj_f("b", 7, protodesc.TYPE_BOOL),
+    pj_f("s", 8, protodesc.TYPE_STRING),
+    pj_f("by", 9, protodesc.TYPE_BYTES),
+    protodesc.FieldDesc{name: "e", number: 10, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_ENUM, type_name: ".t.E"},
+    protodesc.FieldDesc{name: "n", number: 11, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_MESSAGE, type_name: ".t.N"},
+    protodesc.FieldDesc{name: "ri", number: 12, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_INT32},
+    protodesc.FieldDesc{name: "m", number: 13, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_MESSAGE, type_name: ".t.S.MEntry"},
+    pj_f("snake_name", 14, protodesc.TYPE_STRING),
+    protodesc.FieldDesc{name: "fname", number: 15, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_STRING, json_name: "other", json_name_set: true},
+  ]}
+  let n = protodesc.MessageDesc{name: "N", field: [pj_f("x", 1, protodesc.TYPE_INT32)]}
+  let e = protodesc.EnumDesc{name: "E", value: [protodesc.EnumValueDesc{name: "E0", number: 0}, protodesc.EnumValueDesc{name: "E1", number: 1}]}
+  let tfile = protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: [s, n], enum_type: [e]}
+  let ts = protodesc.FileDesc{name: "google/protobuf/timestamp.proto", package: "google.protobuf", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Timestamp", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]}]}
+  let du = protodesc.FileDesc{name: "google/protobuf/duration.proto", package: "google.protobuf", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Duration", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]}]}
+  registry([tfile, ts, du])
+}
+
+/// (case, message, the input JSON as hex, "ok:" and the marshal as hex, or "err:" and the text)
+const PJ_UNMARSHAL: List[(Str, Str, Str, Str)] = [
+  ("proto name", "t.S", "7b22693332223a317d", "ok:7b22693332223a317d"),
+  ("camelCase name", "t.S", "7b22736e616b654e616d65223a2278227d", "ok:7b22736e616b654e616d65223a2278227d"),
+  ("proto name of a camel field", "t.S", "7b22736e616b655f6e616d65223a2278227d", "ok:7b22736e616b654e616d65223a2278227d"),
+  ("explicit json_name", "t.S", "7b226f74686572223a2278227d", "ok:7b226f74686572223a2278227d"),
+  ("proto name of an explicit json_name field", "t.S", "7b22666e616d65223a2278227d", "ok:7b226f74686572223a2278227d"),
+  ("proto3 enum", "t.S", "7b2265223a224531227d", "ok:7b2265223a224531227d"),
+  ("enum numeric value", "t.S", "7b2265223a317d", "ok:7b2265223a224531227d"),
+  ("enum set to number string", "t.S", "7b2265223a2231227d", "err:error"),
+  ("enum set to invalid named", "t.S", "7b2265223a224e4f5045227d", "err:error"),
+  ("integers in string", "t.S", "7b22693332223a222d35222c22693634223a2235222c22753332223a2237222c22753634223a2238227d", "ok:7b22693332223a2d352c22693634223a2235222c22753332223a372c22753634223a2238227d"),
+  ("integers", "t.S", "7b22693332223a2d352c22693634223a352c22753332223a372c22753634223a387d", "ok:7b22693332223a2d352c22693634223a2235222c22753332223a372c22753634223a2238227d"),
+  ("64-bit int exceeds limit", "t.S", "7b22693634223a2239323233333732303336383534373735383038227d", "err:error"),
+  ("32-bit int exceeds limit", "t.S", "7b22693332223a323134373438333634387d", "err:error"),
+  ("not integer", "t.S", "7b22693332223a747275657d", "err:error"),
+  ("partially numeric integer, comma", "t.S", "7b22693332223a22312c32227d", "err:error"),
+  ("integer string with leading space", "t.S", "7b22693332223a222031227d", "err:error"),
+  ("double in string with leading space", "t.S", "7b2264223a222031227d", "err:error"),
+  ("infinites", "t.S", "7b2266223a22496e66696e697479222c2264223a222d496e66696e697479227d", "ok:7b2266223a22496e66696e697479222c2264223a222d496e66696e697479227d"),
+  ("not float", "t.S", "7b2264223a747275657d", "err:error"),
+  ("bytes padded", "t.S", "7b226279223a2241513d3d227d", "ok:7b226279223a2241513d3d227d"),
+  ("not bytes", "t.S", "7b226279223a317d", "err:error"),
+  ("map fields", "t.S", "7b226d223a7b2261223a312c2262223a327d7d", "ok:7b226d223a7b2261223a312c2262223a327d7d"),
+  ("map contains duplicate keys", "t.S", "7b226d223a7b2261223a312c2261223a327d7d", "err:error"),
+  ("map contains invalid value", "t.S", "7b226d223a7b2261223a2278227d7d", "err:error"),
+  ("repeated scalars", "t.S", "7b227269223a5b312c325d7d", "ok:7b227269223a5b312c325d7d"),
+  ("repeated scalars contain invalid type", "t.S", "7b227269223a5b312c747275655d7d", "err:error"),
+  ("null message", "t.S", "7b226e223a6e756c6c7d", "ok:7b7d"),
+  ("nested message", "t.S", "7b226e223a7b2278223a317d7d", "ok:7b226e223a7b2278223a317d7d"),
+  ("nested message set to non-message", "t.S", "7b226e223a317d", "err:error"),
+  ("duplicate field names", "t.S", "7b22736e616b654e616d65223a2278222c22736e616b655f6e616d65223a2279227d", "err:error"),
+  ("unexpected value instead of EOF", "t.S", "7b7d207b7d", "err:error"),
+  ("unknown field", "t.S", "7b226e6f7065223a317d", "err:error"),
+  ("Timestamp zero", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30305a22", "ok:22313937302d30312d30315430303a30303a30305a22"),
+  ("Timestamp with tz adjustment", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302b30313a303022", "ok:22313936392d31322d33315432333a30303a30305a22"),
+  ("Timestamp invalid", "google.protobuf.Timestamp", "22313937302d30312d303122", "err:error"),
+  ("Duration max value", "google.protobuf.Duration", "223331353537363030303030307322", "ok:223331353537363030303030307322"),
+  ("Duration with nanos", "google.protobuf.Duration", "22312e3030303030303030317322", "ok:22312e3030303030303030317322"),
+  ("Duration without suffix s", "google.protobuf.Duration", "223122", "err:error"),
+]
+
+/// (case, message, the input JSON as hex, options, "ok:" and the marshal as hex, or "err:" and the text)
+const PJ_MARSHAL: List[(Str, Str, Str, Str, Str)] = [
+  ("int64 as string", "t.S", "7b22693332223a312c22693634223a322c22753634223a337d", "plain", "ok:7b22693332223a312c22693634223a2232222c22753634223a2233227d"),
+  ("enum as name", "t.S", "7b2265223a317d", "plain", "ok:7b2265223a224531227d"),
+  ("enum as number", "t.S", "7b2265223a317d", "enum_numbers", "ok:7b2265223a317d"),
+  ("proto names", "t.S", "7b22736e616b654e616d65223a2278222c22693332223a317d", "proto_names", "ok:7b22693332223a312c22736e616b655f6e616d65223a2278227d"),
+  ("emit defaults", "t.S", "7b22693332223a317d", "emit_defaults", "ok:7b22693332223a312c22693634223a2230222c22753332223a302c22753634223a2230222c2266223a302c2264223a302c2262223a66616c73652c2273223a22222c226279223a22222c2265223a224530222c227269223a5b5d2c226d223a7b7d2c22736e616b654e616d65223a22222c226f74686572223a22227d"),
+  ("emit unpopulated", "t.S", "7b22693332223a317d", "emit_unpopulated", "ok:7b22693332223a312c22693634223a2230222c22753332223a302c22753634223a2230222c2266223a302c2264223a302c2262223a66616c73652c2273223a22222c226279223a22222c2265223a224530222c226e223a6e756c6c2c227269223a5b5d2c226d223a7b7d2c22736e616b654e616d65223a22222c226f74686572223a22227d"),
+  ("multiline", "t.S", "7b22693332223a312c226e223a7b2278223a327d7d", "multiline", "ok:7b0a202022693332223a20312c0a2020226e223a207b0a202020202278223a20320a20207d0a7d"),
+  ("bytes", "t.S", "7b226279223a2241514944227d", "plain", "ok:7b226279223a2241514944227d"),
+  ("infinites", "t.S", "7b2266223a22496e66696e697479222c2264223a224e614e227d", "plain", "ok:7b2266223a22496e66696e697479222c2264223a224e614e227d"),
+  ("Timestamp", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e3030303030303030315a22", "plain", "ok:22313937302d30312d30315430303a30303a30302e3030303030303030315a22"),
+  ("Duration", "google.protobuf.Duration", "222d312e3530307322", "plain", "ok:222d312e3530307322"),
+]
+
+test "Go's named unmarshal cases (TestUnmarshal)" {
+  let r = pj_schema()
+  var bad: List[Str] = []
+  for (case, msg, in_hex, want) in PJ_UNMARSHAL {
+    let got = match unmarshal(r, msg, Bytes.from_hex(in_hex)?.to_str() ?? fault("input is not UTF-8")) {
+      Ok(wire) => match marshal(r, msg, wire) {
+        Ok(s) => "ok:" + s.bytes().to_hex()
+        Err(_) => "err:error"
+      }
+      Err(_) => "err:error"
+    }
+    if got != want {
+      bad.push("${case}: ${got} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+fn pj_opts(name: Str) -> Opts {
+  match name {
+    "plain" => Opts{}
+    "enum_numbers" => Opts{enum_numbers: true}
+    "proto_names" => Opts{proto_names: true}
+    "emit_defaults" => Opts{emit_defaults: true}
+    "emit_unpopulated" => Opts{emit_unpopulated: true}
+    "multiline" => Opts{multiline: true, indent: "  "}
+    _ => fault("unknown opts ${name}")
+  }
+}
+
+test "Go's named marshal option cases (TestMarshal)" {
+  let r = pj_schema()
+  var bad: List[Str] = []
+  for (case, msg, in_hex, opts, want) in PJ_MARSHAL {
+    let got = match unmarshal(r, msg, Bytes.from_hex(in_hex)?.to_str() ?? fault("input is not UTF-8")) {
+      Ok(wire) => match marshal(r, msg, wire, pj_opts(opts)) {
+        Ok(s) => "ok:" + s.bytes().to_hex()
+        Err(_) => "err:error"
+      }
+      Err(_) => "err:error"
+    }
+    if got != want {
+      bad.push("${case}: ${got} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
