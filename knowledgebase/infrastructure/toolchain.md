@@ -2498,7 +2498,11 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   next tier removes), it skips the concurrent job and that 60 minute
   memory wait and runs the steps one at a time at once (task #591: tiers
   919 to 921 each lost about 1.5 h to the wait, the stop and the rerun).
-  Last verified: 2026-11-21.
+  `TIER_NO_MAC=1` (task #1247, a tier run by an agent on the offload
+  hosts) sends every Mac step to host 3 one at a time, skips the Mac-only
+  steps after them (selfhost, module check, frame audit, docs, browser
+  memory, sepcomp, Docker), and neither reads nor removes the marker.
+  Last verified: 2026-12-03.
 - **TestDebugInfoSameOutputLLVM**: o2Goldens as --release with and without
   --debug-info; the rest -s against a plain -O1 build (TestGolden's,
   from the cache).
