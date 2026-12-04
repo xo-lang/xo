@@ -113,3 +113,168 @@ test "std/csv parses and formats as Go's encoding/csv" for g: testing.Gen {
     Err(e) => g.expect("read", input, "err ${e.display()}".bytes().to_hex())
   }
 }
+
+// Go's encoding/csv tests (Copyright 2011 The Go Authors, BSD-style
+// license), ported to std/csv: reader_test.go's readTests table (inputs,
+// options, records or the first parse error with its line and column) and
+// writer_test.go's writeTests table, expected values computed by Go's
+// encoding/csv. The random differential is the property test above; these
+// are Go's own cases. The reader's FieldPos Positions (needs a file),
+// ReuseRecord and the invalid-delimiter cases (std/csv faults, so
+// valid_sep and valid_comment are checked instead) have no row here, nor
+// does BinaryBlobField: std/csv turns a byte that is not UTF-8 into U+FFFD
+// where Go keeps it (xw ask #644). The
+// writer's one-empty-field row is left out: std/csv quotes it on purpose
+// so it reads back as a record, where Go writes a blank line (the module's
+// documented difference), and so are its two rows holding bytes that are
+// not UTF-8, which an Xo Str literal cannot carry here.
+const GO_CSV_READS: List[(Str, Str, Int, Int, Int, Bool, Bool, Str)] = [
+  ("Simple", "a,b,c\n", 44, 0, -1, false, false, "ok|61,62,63"),
+  ("CRLF", "a,b\r\nc,d\r\n", 44, 0, -1, false, false, "ok|61,62;63,64"),
+  ("BareCR", "a,b\rc,d\r\n", 44, 0, -1, false, false, "ok|61,620d63,64"),
+  ("RFC4180test", "#field1,field2,field3\n\"aaa\",\"bb\nb\",\"ccc\"\n\"a,a\",\"b\"\"bb\",\"ccc\"\nzzz,yyy,xxx\n", 44, 0, 0, false, false, "ok|236669656c6431,6669656c6432,6669656c6433;616161,62620a62,636363;612c61,62226262,636363;7a7a7a,797979,787878"),
+  ("NoEOLTest", "a,b,c", 44, 0, -1, false, false, "ok|61,62,63"),
+  ("Semicolon", "a;b;c\n", 59, 0, -1, false, false, "ok|61,62,63"),
+  ("MultiLine", "\"two\nline\",\"one line\",\"three\nline\nfield\"", 44, 0, -1, false, false, "ok|74776f0a6c696e65,6f6e65206c696e65,74687265650a6c696e650a6669656c64"),
+  ("BlankLine", "a,b,c\n\nd,e,f\n\n", 44, 0, -1, false, false, "ok|61,62,63;64,65,66"),
+  ("BlankLineFieldCount", "a,b,c\n\nd,e,f\n\n", 44, 0, 0, false, false, "ok|61,62,63;64,65,66"),
+  ("TrimSpace", " a,  b,   c\n", 44, 0, -1, false, true, "ok|61,62,63"),
+  ("LeadingSpace", " a,  b,   c\n", 44, 0, -1, false, false, "ok|2061,202062,20202063"),
+  ("Comment", "#1,2,3\na,b,c\n#comment", 44, 35, -1, false, false, "ok|61,62,63"),
+  ("NoComment", "#1,2,3\na,b,c", 44, 0, -1, false, false, "ok|2331,32,33;61,62,63"),
+  ("LazyQuotes", "a \"word\",\"1\"2\",a\",\"b", 44, 0, -1, true, false, "ok|612022776f726422,312232,6122,62"),
+  ("BareQuotes", "a \"word\",\"1\"2\",a\"", 44, 0, -1, true, false, "ok|612022776f726422,312232,6122"),
+  ("BareDoubleQuotes", "a\"\"b,c", 44, 0, -1, true, false, "ok|61222262,63"),
+  ("BadDoubleQuotes", "a\"\"b,c", 44, 0, -1, false, false, "err parse error on line 1, column 2: bare \" in non-quoted-field"),
+  ("TrimQuote", " \"a\",\" b\",c", 44, 0, -1, false, true, "ok|61,2062,63"),
+  ("BadBareQuote", "a \"word\",\"b\"", 44, 0, -1, false, false, "err parse error on line 1, column 3: bare \" in non-quoted-field"),
+  ("BadTrailingQuote", "\"a word\",b\"", 44, 0, -1, false, false, "err parse error on line 1, column 11: bare \" in non-quoted-field"),
+  ("ExtraneousQuote", "\"a \"word\",\"b\"", 44, 0, -1, false, false, "err parse error on line 1, column 4: extraneous or missing \" in quoted-field"),
+  ("BadFieldCount", "a,b,c\nd,e", 44, 0, 0, false, false, "err record on line 2: wrong number of fields"),
+  ("BadFieldCountMultiple", "a,b,c\nd,e\nf", 44, 0, 0, false, false, "err record on line 2: wrong number of fields"),
+  ("BadFieldCount1", "a,b,c", 44, 0, 2, false, false, "err record on line 1: wrong number of fields"),
+  ("FieldCount", "a,b,c\nd,e", 44, 0, -1, false, false, "ok|61,62,63;64,65"),
+  ("TrailingCommaEOF", "a,b,c,", 44, 0, -1, false, false, "ok|61,62,63,"),
+  ("TrailingCommaEOL", "a,b,c,\n", 44, 0, -1, false, false, "ok|61,62,63,"),
+  ("TrailingCommaSpaceEOF", "a,b,c, ", 44, 0, -1, false, true, "ok|61,62,63,"),
+  ("TrailingCommaSpaceEOL", "a,b,c, \n", 44, 0, -1, false, true, "ok|61,62,63,"),
+  ("TrailingCommaLine3", "a,b,c\nd,e,f\ng,hi,", 44, 0, -1, false, true, "ok|61,62,63;64,65,66;67,6869,"),
+  ("NotTrailingComma3", "a,b,c, \n", 44, 0, -1, false, false, "ok|61,62,63,20"),
+  ("CommaFieldTest", "x,y,z,w\nx,y,z,\nx,y,,\nx,,,\n,,,\n\"x\",\"y\",\"z\",\"w\"\n\"x\",\"y\",\"z\",\"\"\n\"x\",\"y\",\"\",\"\"\n\"x\",\"\",\"\",\"\"\n\"\",\"\",\"\",\"\"\n", 44, 0, -1, false, false, "ok|78,79,7a,77;78,79,7a,;78,79,,;78,,,;,,,;78,79,7a,77;78,79,7a,;78,79,,;78,,,;,,,"),
+  ("TrailingCommaIneffective1", "a,b,\nc,d,e", 44, 0, -1, false, true, "ok|61,62,;63,64,65"),
+  ("ReadAllReuseRecord", "a,b\nc,d", 44, 0, -1, false, false, "ok|61,62;63,64"),
+  ("StartLine2", "a,b\n\"d\n\n,e", 44, 0, -1, false, false, "err record on line 2; parse error on line 4, column 3: extraneous or missing \" in quoted-field"),
+  ("StartLine1", "a,\"b\nc\"d,e", 44, 0, -1, false, false, "err record on line 1; parse error on line 2, column 2: extraneous or missing \" in quoted-field"),
+  ("CRLFInQuotedField", "A,\"Hello\r\nHi\",B\r\n", 44, 0, -1, false, false, "ok|41,48656c6c6f0a4869,42"),
+  ("TrailingCR", "field1,field2\r", 44, 0, -1, false, false, "ok|6669656c6431,6669656c6432"),
+  ("QuotedTrailingCR", "\"field\"\r", 44, 0, -1, false, false, "ok|6669656c64"),
+  ("QuotedTrailingCRCR", "\"field\"\r\r", 44, 0, -1, false, false, "err parse error on line 1, column 7: extraneous or missing \" in quoted-field"),
+  ("FieldCR", "field\rfield\r", 44, 0, -1, false, false, "ok|6669656c640d6669656c64"),
+  ("FieldCRCR", "field\r\rfield\r\r", 44, 0, -1, false, false, "ok|6669656c640d0d6669656c640d"),
+  ("FieldCRCRLF", "field\r\r\nfield\r\r\n", 44, 0, -1, false, false, "ok|6669656c640d;6669656c640d"),
+  ("FieldCRCRLFCR", "field\r\r\n\rfield\r\r\n\r", 44, 0, -1, false, false, "ok|6669656c640d;0d6669656c640d"),
+  ("FieldCRCRLFCRCR", "field\r\r\n\r\rfield\r\r\n\r\r", 44, 0, -1, false, false, "ok|6669656c640d;0d0d6669656c640d;0d"),
+  ("MultiFieldCRCRLFCRCR", "field1,field2\r\r\n\r\rfield1,field2\r\r\n\r\r,", 44, 0, -1, false, false, "ok|6669656c6431,6669656c64320d;0d0d6669656c6431,6669656c64320d;0d0d,"),
+  ("NonASCIICommaAndComment", "a\u{a3}b,c\u{a3} \td,e\n\u{20ac} comment\n", 163, 8364, -1, false, true, "ok|61,622c63,642c65"),
+  ("NonASCIICommaAndCommentWithQuotes", "a\u{20ac}\"  b,\"\u{20ac} c\n\u{3bb} comment\n", 8364, 955, -1, false, false, "ok|61,2020622c,2063"),
+  ("NonASCIICommaConfusion", "\"ab\u{3b8}cd\"\u{3bb}ef\u{3b8}gh", 955, 8364, -1, false, false, "ok|6162ceb86364,6566ceb86768"),
+  ("NonASCIICommentConfusion", "\u{3bb}\n\u{3bb}\n\u{3b8}\n\u{3bb}\n", 44, 952, -1, false, false, "ok|cebb;cebb;cebb"),
+  ("QuotedFieldMultipleLF", "\"\n\n\n\n\"", 44, 0, -1, false, false, "ok|0a0a0a0a"),
+  ("MultipleCRLF", "\r\n\r\n\r\n\r\n", 44, 0, -1, false, false, "ok|"),
+  ("QuoteWithTrailingCRLF", "\"foo\"bar\"\r\n", 44, 0, -1, false, false, "err parse error on line 1, column 5: extraneous or missing \" in quoted-field"),
+  ("LazyQuoteWithTrailingCRLF", "\"foo\"bar\"\r\n", 44, 0, -1, true, false, "ok|666f6f22626172"),
+  ("DoubleQuoteWithTrailingCRLF", "\"foo\"\"bar\"\r\n", 44, 0, -1, false, false, "ok|666f6f22626172"),
+  ("EvenQuotes", "\"\"\"\"\"\"\"\"", 44, 0, -1, false, false, "ok|222222"),
+  ("OddQuotes", "\"\"\"\"\"\"\"", 44, 0, -1, false, false, "err parse error on line 1, column 8: extraneous or missing \" in quoted-field"),
+  ("LazyOddQuotes", "\"\"\"\"\"\"\"", 44, 0, -1, true, false, "ok|222222"),
+]
+
+const GO_CSV_WRITES: List[(Str, Int, Bool, Str)] = [
+  ("616263", 44, false, "ok|6162630a"),
+  ("616263", 44, true, "ok|6162630d0a"),
+  ("2261626322", 44, false, "ok|2222226162632222220a"),
+  ("612262", 44, false, "ok|2261222262220a"),
+  ("2261226222", 44, false, "ok|222222612222622222220a"),
+  ("20616263", 44, false, "ok|2220616263220a"),
+  ("6162632c646566", 44, false, "ok|226162632c646566220a"),
+  ("616263,646566", 44, false, "ok|6162632c6465660a"),
+  ("616263;646566", 44, false, "ok|6162630a6465660a"),
+  ("6162630a646566", 44, false, "ok|226162630a646566220a"),
+  ("6162630a646566", 44, true, "ok|226162630d0a646566220d0a"),
+  ("6162630d646566", 44, true, "ok|22616263646566220d0a"),
+  ("6162630d646566", 44, false, "ok|226162630d646566220a"),
+  (",", 44, false, "ok|2c0a"),
+  (",,", 44, false, "ok|2c2c0a"),
+  (",,61", 44, false, "ok|2c2c610a"),
+  (",61,", 44, false, "ok|2c612c0a"),
+  (",61,61", 44, false, "ok|2c612c610a"),
+  ("61,,", 44, false, "ok|612c2c0a"),
+  ("61,,61", 44, false, "ok|612c2c610a"),
+  ("61,61,", 44, false, "ok|612c612c0a"),
+  ("61,61,61", 44, false, "ok|612c612c610a"),
+  ("5c2e", 44, false, "ok|225c2e220a"),
+  ("61,61,", 124, false, "ok|617c617c0a"),
+  ("2c,2c,", 124, false, "ok|2c7c2c7c0a"),
+]
+
+fn cf_show(recs: List[List[Str]]) -> Str {
+  var rs: List[Str] = []
+  for rec in recs {
+    var fs: List[Str] = []
+    for f in rec {
+      fs.push(f.bytes().to_hex())
+    }
+    rs.push(fs.join(","))
+  }
+  "ok|" + rs.join(";")
+}
+
+/// The writer table's input: hex fields joined by ",", records by ";".
+fn cf_unhex(h: Str) -> List[List[Str]] {
+  var out: List[List[Str]] = []
+  for rec in h.split(";") {
+    var fs: List[Str] = []
+    for f in rec.split(",") {
+      fs.push((Bytes.from_hex(f) ?? fault("cf_unhex: ${f}")).to_str() ?? fault("cf_unhex: not text ${f}"))
+    }
+    out.push(fs)
+  }
+  out
+}
+
+test "encoding/csv Reader cases are Go's readTests" {
+  var bad: List[Str] = []
+  for (name, input, sep, comment, fields, lazy, trim, want) in GO_CSV_READS {
+    let got = match parse(input, sep: Rune(sep), comment: Rune(comment), fields: fields, lazy_quotes: lazy, trim_leading_space: trim) {
+      Ok(recs) => cf_show(recs)
+      Err(e) => "err " + e.display()
+    }
+    if got != want {
+      bad.push("${name}: got ${got.quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "encoding/csv Writer cases are Go's writeTests" {
+  var bad: List[Str] = []
+  for (rows, sep, crlf, want) in GO_CSV_WRITES {
+    let got = "ok|" + format(cf_unhex(rows), sep: Rune(sep), crlf: crlf).bytes().to_hex()
+    if got != want {
+      bad.push("rows ${rows}: got ${got}, want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "valid_sep and valid_comment refuse Go's invalid delimiters (readTests' BadComma and BadComment)" {
+  for r in ['\0', '"', '\r', '\n', '\u{fffd}'] {
+    expect(valid_sep(r)) == false
+  }
+  for r in ['\n', '\r', '\u{fffd}'] {
+    expect(valid_comment(r)) == false
+  }
+  expect(valid_comment('\0')) == true
+  expect(valid_sep(';')) == true
+  expect(valid_sep('\u{a3}')) == true
+}

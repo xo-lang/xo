@@ -106,3 +106,145 @@ test "std/heap's order and answers are Go's container/heap" for g: testing.Gen {
   }
   expect(tgot.len()) == got.len()
 }
+
+// Go's container/heap heap_test.go cases (Copyright 2009 The Go Authors,
+// BSD-style license), ported to std/heap: TestInit0, TestInit1, Test,
+// TestRemove0, TestRemove1, TestRemove2 and TestFix's head and Fix(0)
+// part (its random Fix loop is the property test's job). hp_ok is Go's
+// myHeap.verify: every child is not less than its parent.
+
+fn hp_smaller(a: Int, b: Int) -> Bool { a < b }
+
+fn hp_ok(h: Heap[Int]) -> Bool {
+  let xs = h.to_list()
+  var i = 0
+  while i < xs.len() {
+    let j1 = 2 * i + 1
+    let j2 = j1 + 1
+    if j1 < xs.len() && xs[j1] < xs[i] {
+      return false
+    }
+    if j2 < xs.len() && xs[j2] < xs[i] {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+test "Init of 20 equal elements pops 20 zeros (Go's TestInit0)" {
+  var b = new(hp_smaller)
+  for _ in 0..20 {
+    b.push(0)
+  }
+  var h = from_list(b.to_list(), hp_smaller)
+  expect(hp_ok(h)) == true
+  for _ in 0..20 {
+    expect(h.pop()) == Some(0)
+    expect(hp_ok(h)) == true
+  }
+  expect(h.is_empty()) == true
+}
+
+test "Init of 1 to 20 pops 1 to 20 (Go's TestInit1)" {
+  var b = new(hp_smaller)
+  var i = 20
+  while i > 0 {
+    b.push(i)
+    i -= 1
+  }
+  var h = from_list(b.to_list(), hp_smaller)
+  expect(hp_ok(h)) == true
+  i = 1
+  while !h.is_empty() {
+    expect(h.pop()) == Some(i)
+    expect(hp_ok(h)) == true
+    i += 1
+  }
+  expect(i) == 21
+}
+
+test "push and pop while draining pop 1 to 39 in order (Go's Test)" {
+  var b = new(hp_smaller)
+  var i = 20
+  while i > 10 {
+    b.push(i)
+    i -= 1
+  }
+  var h = from_list(b.to_list(), hp_smaller)
+  i = 10
+  while i > 0 {
+    h.push(i)
+    i -= 1
+  }
+  expect(hp_ok(h)) == true
+  i = 1
+  while !h.is_empty() {
+    let x = h.pop() ?? -1
+    if i < 20 {
+      h.push(20 + i)
+    }
+    expect(hp_ok(h)) == true
+    expect(x) == i
+    i += 1
+  }
+  expect(i) == 40
+}
+
+test "removing the last position gives its value (Go's TestRemove0)" {
+  var h = new(hp_smaller)
+  for i in 0..10 {
+    h.push(i)
+  }
+  expect(hp_ok(h)) == true
+  while !h.is_empty() {
+    let i = h.len() - 1
+    expect(h.remove(i)) == Some(i)
+    expect(hp_ok(h)) == true
+  }
+}
+
+test "removing position 0 gives 0 to 9 in order (Go's TestRemove1)" {
+  var h = new(hp_smaller)
+  for i in 0..10 {
+    h.push(i)
+  }
+  expect(hp_ok(h)) == true
+  var i = 0
+  while !h.is_empty() {
+    expect(h.remove(0)) == Some(i)
+    expect(hp_ok(h)) == true
+    i += 1
+  }
+  expect(i) == 10
+}
+
+test "removing the middle position takes each element once (Go's TestRemove2)" {
+  var h = new(hp_smaller)
+  for i in 0..10 {
+    h.push(i)
+  }
+  expect(hp_ok(h)) == true
+  var seen = List.filled(10, false)
+  while !h.is_empty() {
+    let x = h.remove((h.len() - 1) / 2) ?? -1
+    seen[x] = true
+    expect(hp_ok(h)) == true
+  }
+  expect(seen) == List.filled(10, true)
+}
+
+test "Fix(0) after the head grows restores the order (Go's TestFix)" {
+  var h = new(hp_smaller)
+  var i = 200
+  while i > 0 {
+    h.push(i)
+    i -= 10
+  }
+  expect(hp_ok(h)) == true
+  expect(h.peek()) == Some(10)
+  h.fix(0, 210)
+  expect(hp_ok(h)) == true
+  expect(h.len()) == 20
+}
+

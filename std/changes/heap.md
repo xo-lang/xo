@@ -1,5 +1,16 @@
 # std/heap changes
 
+## 2026-12-04: test: Go's container/heap heap_test.go cases (task #1273)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1273 (DeepSeek trial, owner 2026-12-04): csv and heap test gaps
+- Go reference: container/heap heap_test.go TestInit0, TestInit1, Test, TestRemove0, TestRemove1, TestRemove2, TestFix (go1.26.11; Copyright 2009 The Go Authors, BSD-style license)
+- Test: std/heap_test.xo's seven new cases
+- Shipped in: not yet released
+
+No change in std/heap: Go's own cases now run under `xo test --std-module=heap` beside the random property test. TestFix's random Fix loop stays the property test's.
+
 ## 2026-11-15: fix: tracked's moved callback may record positions (decision 0662)
 
 - Kind: fix

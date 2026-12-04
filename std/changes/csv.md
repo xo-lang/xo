@@ -1,5 +1,16 @@
 # std/csv changes
 
+## 2026-12-04: test: Go's encoding/csv readTests and writeTests tables (task #1273)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1273 (DeepSeek trial, owner 2026-12-04): csv and heap test gaps
+- Go reference: encoding/csv reader_test.go readTests and writer_test.go writeTests (go1.26.11; Copyright 2011 The Go Authors, BSD-style license)
+- Test: std/csv_test.xo: the reader table's 58 rows, the writer table's 25 rows, and valid_sep/valid_comment
+- Shipped in: not yet released
+
+No change in std/csv. Four of Go's rows are left out: a byte that is not UTF-8 in a field (std/csv turns it into U+FFFD where Go keeps it; xw ask #644), the writer's one-empty-field row (std/csv quotes it on purpose so it reads back as a record), and the writer's two rows holding bytes that are not UTF-8, which an Xo Str literal cannot carry here. The reader's FieldPos positions and ReuseRecord have no row.
+
 ## 2026-11-15: feature: Reader.field_pos and Reader.input_offset (Go's FieldPos and InputOffset)
 
 - Kind: feature
