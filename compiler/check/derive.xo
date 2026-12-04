@@ -3324,7 +3324,22 @@ fn (var c: Checker) rewrite_xml_calls(from: Int) {
     let want = if cbor { "${dname.to_lower()}_${fname}__${text(c.objs[o].name)}" } else if dname == "Proto" { "proto_${fname}__${text(c.objs[o].name)}" } else { "${dname.to_lower()}_${if fname == "decode" { "decode" } else if fname == "decode_all" { "decode_all" } else if fname == "encode_all" { "encode_all" } else { "encode" }}__${text(c.objs[o].name)}" }
     let g = c.mods[c.objs[o].module].members.get(want.bytes()) ?? -1
     if g < 0 {
-      c.error("XO0427", sp, "DEBUG no generated function ${want}")
+      // the derive made no functions for the struct: one whose derive
+      // failed was reported at its declaration (XO0425, XO0426), so its
+      // calls report nothing more (task #1349: a DEBUG text, at whatever
+      // file was current)
+      let spath = c.files[c.objs[o].decl_file].path
+      var failed = false
+      for d in c.diags {
+        if !d.warning && d.file == spath {
+          failed = true
+          break
+        }
+      }
+      if !failed {
+        let d = c.error_at(file, "XO0427", sp, "`${dname.to_lower()}.${fname}` needs the functions `derive ${dname}` makes for `${text(c.objs[o].name)}`, and there are none")
+        c.note(d, "add `derive ${dname}` to the struct `${text(c.objs[o].name)}` in its own file (decision 0315)")
+      }
       continue
     }
     c.call_infos[key] = CallInfo{fn_obj: g, recv: ci.recv, params: ci.params, subst: {}}

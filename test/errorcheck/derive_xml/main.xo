@@ -31,6 +31,15 @@ fn use_it(os: Os) {
   os.stdio.println(xml.encode_value(p).ok() ?? "") // ERROR XO0404 "does not implement `Xml`"
 }
 
+// a struct whose derive failed above gets no generated functions: its
+// calls report nothing more (task #1349: "DEBUG no generated function",
+// at another file)
+fn use_failed(os: Os) {
+  let b = BadType{m: {}}
+  os.stdio.println(xml.encode_value(b).ok() ?? "")
+  let _d = xml.decode[BadType]("<BadType></BadType>").ok()
+}
+
 fn generic[T: Xml](text: Str) -> T ! xml.XmlErr {
   xml.decode[T](text) // ERROR XO0427 "needs a concrete struct that derives Xml"
 }
