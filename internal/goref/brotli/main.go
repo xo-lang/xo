@@ -1,0 +1,71 @@
+// Command brotli is std/brotli's reference program (decision 0764 item 7,
+// task #1361): each `ID KIND HEX` line in, andybalholm/brotli v1.2.2's
+// answer out as `ID ANSWER`, the answer the hex of its text. KIND is
+//
+//   - dec: io.ReadAll(brotli.NewReader(input)), "ok " and the hex of the
+//     bytes, or "err " and the error's text;
+//   - enc: the input is a quality byte, a window byte and the data;
+//     a Writer with those WriterOptions (LGWin 0 is the default) and one
+//     Close, the hex of the stream.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/andybalholm/brotli"
+)
+
+func answer(kind string, in []byte) (string, bool) {
+	switch kind {
+	case "dec":
+		b, err := io.ReadAll(brotli.NewReader(bytes.NewReader(in)))
+		if err != nil {
+			return "err " + err.Error(), true
+		}
+		return "ok " + hex.EncodeToString(b), true
+	case "enc":
+		if len(in) < 2 {
+			return "", false
+		}
+		var o bytes.Buffer
+		w := brotli.NewWriterOptions(&o, brotli.WriterOptions{Quality: int(in[0]), LGWin: int(in[1])})
+		if _, err := w.Write(in[2:]); err != nil {
+			return "err " + err.Error(), true
+		}
+		if err := w.Close(); err != nil {
+			return "err " + err.Error(), true
+		}
+		return hex.EncodeToString(o.Bytes()), true
+	}
+	return "", false
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		a, ok := answer(f[1], b)
+		if err != nil || !ok {
+			fmt.Fprintf(os.Stderr, "brotli: bad line %q\n", sc.Text())
+			os.Exit(2)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
+	}
+}

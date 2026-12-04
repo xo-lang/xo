@@ -9,6 +9,7 @@
 use std/crypto
 use std/debug
 use std/embed
+use std/testing
 
 fn unhex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
@@ -2593,3 +2594,72 @@ const ENC_ROWS: Int = 2428
 // encodes over 2% larger than the CLI's: andybalholm's own (Xo's are its
 // bytes), small outputs at qualities 0 to 2
 const ENC_OVER: List[(Str, Int, Int)] = [("cp1251-utf16le", 0, 10), ("quickfox_repeated", 0, 22), ("quickfox_repeated", 1, 22), ("quickfox_repeated", 2, 22)]
+
+// Go-reference properties (task #1361): encode is andybalholm/brotli v1.2.2's Writer byte for byte,
+// and decode of a stream (an encode, at times with a bit flipped, a cut or a byte added) gives
+// io.ReadAll(brotli.NewReader)'s bytes or error text (internal/goref/brotli).
+fn bg_data(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  for _ in 0..g.int_in(0, 6) {
+    match g.int_in(0, 3) {
+      0 => b.write(g.bytes(64))
+      1 => {
+        let s = g.str(8)
+        for _ in 0..g.int_in(1, 40) { b.write_str(s) }
+      }
+      2 => {
+        let c = UInt8(g.int_in(0, 255))
+        for _ in 0..g.int_in(1, 300) { b.write_byte(c) }
+      }
+      _ => b.write_str(g.pick(["the quick brown fox ", "<html><body>", "{\"a\": [1, 2, 3]}", "\n", "\u{e9}t\u{e9} "]))
+    }
+  }
+  b.freeze()
+}
+
+fn bg_args(q: Int, w: Int, data: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(q))
+  b.write_byte(UInt8(w))
+  b.write(data)
+  b.freeze()
+}
+
+test "encode is andybalholm/brotli's Writer at every quality and window (task #1361)" for g: testing.Gen {
+  testing.reference("brotli")
+  let data = bg_data(g)
+  let q = g.int_in(0, 11)
+  let w = g.pick([0, 10, 11, 16, 22, 24])
+  g.expect("enc", bg_args(q, w, data), encode(data, q, w).to_hex().bytes().to_hex())
+}
+
+test "decode gives andybalholm/brotli's Reader bytes or error text on changed streams (task #1361)" for g: testing.Gen {
+  testing.reference("brotli")
+  let s = encode(bg_data(g), g.int_in(0, 11), g.pick([0, 10, 16]))
+  var b = BytesBuilder.new()
+  let at = g.int_in(0, s.len())
+  match g.int_in(0, 3) {
+    0 => b.write(s)
+    1 => b.write(s[..at])
+    2 => {
+      b.write(s)
+      b.write(g.bytes(3))
+    }
+    _ => {
+      b.write(s)
+      if s.len() > 0 {
+        let i = g.int_in(0, s.len() - 1)
+        b = BytesBuilder.new()
+        b.write(s[..i])
+        b.write_byte(s[i] ^ (UInt8(1) << UInt8(g.int_in(0, 7))))
+        b.write(s[i + 1..])
+      }
+    }
+  }
+  let data = b.freeze()
+  let a = match decode(data) {
+    Ok(o) => "ok ${o.to_hex()}"
+    Err(e) => "err ${e.msg}"
+  }
+  g.expect("dec", data, a.bytes().to_hex())
+}

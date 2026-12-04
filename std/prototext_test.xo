@@ -1,6 +1,8 @@
 use std/protodesc
 use std/protobuf
 use std/protojson
+use std/protowire as pw
+use std/testing
 test "g_fast gives g_text's answer wherever it gives one" {
   var cases: List[Float] = [0.0, -0.0, 3.0, -3.0, 1.5, 100.0, 123456.0, 999999.0, 999999.5, 1000000.0, 0.1, 0.0001,
     0.00011, 0.00001, 0.000099, -0.001, 1e20, 1e21, 2.5e-7, 123456.789, 0.5]
@@ -323,4 +325,157 @@ test "protobuf-go's encode_test.go rows: numbers, escapes and options" {
     }
   }
   expect(bad) == []
+}
+
+// Go-reference properties (task #1361): unmarshal of generated text (with tokens changed at
+// times) and marshal of the wire bytes it gives, compact and multiline, are protobuf-go
+// v1.36.12's prototext.Unmarshal and Marshal through a dynamicpb message of the same descriptor
+// (internal/goref/prototext). protobuf-go's random extra spaces are normalized there.
+fn tg_file() -> protodesc.FileDesc {
+  let e = protodesc.EnumDesc{name: "E", value: [
+    protodesc.EnumValueDesc{name: "ZERO", number: 0},
+    protodesc.EnumValueDesc{name: "ONE", number: 1},
+    protodesc.EnumValueDesc{name: "NEG", number: -1},
+  ]}
+  let inner = protodesc.MessageDesc{name: "Inner", field: [
+    protodesc.FieldDesc{name: "s", number: 1, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "n", number: 2, label: 3, kind: 17},
+  ]}
+  let entry = protodesc.MessageDesc{name: "MEntry", options: b"\x38\x01", options_set: true, field: [
+    protodesc.FieldDesc{name: "key", number: 1, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "value", number: 2, label: 1, kind: 5},
+  ]}
+  let ientry = protodesc.MessageDesc{name: "ImEntry", options: b"\x38\x01", options_set: true, field: [
+    protodesc.FieldDesc{name: "key", number: 1, label: 1, kind: 18},
+    protodesc.FieldDesc{name: "value", number: 2, label: 1, kind: 11, type_name: ".tg.Inner"},
+  ]}
+  let m = protodesc.MessageDesc{name: "M", nested_type: [entry, ientry], oneof_decl: [protodesc.OneofDesc{name: "o"}], field: [
+    protodesc.FieldDesc{name: "b", number: 1, label: 1, kind: 8},
+    protodesc.FieldDesc{name: "i32", number: 2, label: 1, kind: 5},
+    protodesc.FieldDesc{name: "i64", number: 3, label: 1, kind: 3},
+    protodesc.FieldDesc{name: "u32", number: 4, label: 1, kind: 13},
+    protodesc.FieldDesc{name: "u64", number: 5, label: 1, kind: 4},
+    protodesc.FieldDesc{name: "f", number: 6, label: 1, kind: 2},
+    protodesc.FieldDesc{name: "d", number: 7, label: 1, kind: 1},
+    protodesc.FieldDesc{name: "s", number: 8, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "by", number: 9, label: 1, kind: 12},
+    protodesc.FieldDesc{name: "e", number: 10, label: 1, kind: 14, type_name: ".tg.E"},
+    protodesc.FieldDesc{name: "r", number: 11, label: 3, kind: 5},
+    protodesc.FieldDesc{name: "m", number: 12, label: 3, kind: 11, type_name: ".tg.M.MEntry"},
+    protodesc.FieldDesc{name: "in", number: 13, label: 1, kind: 11, type_name: ".tg.Inner"},
+    protodesc.FieldDesc{name: "s32", number: 14, label: 1, kind: 17},
+    protodesc.FieldDesc{name: "sf64", number: 15, label: 1, kind: 16},
+    protodesc.FieldDesc{name: "fx32", number: 16, label: 1, kind: 7},
+    protodesc.FieldDesc{name: "rs", number: 17, label: 3, kind: 9},
+    protodesc.FieldDesc{name: "re", number: 18, label: 3, kind: 14, type_name: ".tg.E"},
+    protodesc.FieldDesc{name: "rin", number: 19, label: 3, kind: 11, type_name: ".tg.Inner"},
+    protodesc.FieldDesc{name: "im", number: 20, label: 3, kind: 11, type_name: ".tg.M.ImEntry"},
+    protodesc.FieldDesc{name: "os", number: 21, label: 1, kind: 9, oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "oin", number: 22, label: 1, kind: 11, type_name: ".tg.Inner", oneof_index: Some(0)},
+    protodesc.FieldDesc{name: "rd", number: 23, label: 3, kind: 1},
+  ]}
+  protodesc.FileDesc{name: "tg.proto", package: "tg", syntax: "proto3", enum_type: [e], message_type: [inner, m]}
+}
+
+const TG_INTS: List[Str] = ["0", "1", "-1", "-0", "42", "0x1f", "0X1F", "-0x1", "017", "08", "2147483647", "2147483648", "-2147483648",
+  "-2147483649", "4294967295", "4294967296", "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+  "18446744073709551615", "18446744073709551616", "1.0", "1e3", "ONE", "true"]
+const TG_FLOATS: List[Str] = ["0", "-0", "1.5", "-2.25", ".5", "5.", "1e10", "1E-10", "1e400", "-1e400", "3.4028235e38", "3.5e38",
+  "inf", "-inf", "infinity", "-Infinity", "nan", "NaN", "1f", "1.5F", "0x10", "1_0", "1e", "+1"]
+const TG_STRS: List[Str] = ["\"\"", "\"a\"", "'b'", "\"h\\u00e9\"", "\"\\x41\\101\\n\\t\"", "\"\\xff\"", "\"\\U0001F600\"", "\"\\ud800\"",
+  "\"a\" \"b\"", "\"\\q\"", "\"unterminated", "\"\u{e9}t\u{e9}\"", "\"\\0\"", "\"\\777\""]
+const TG_BOOLS: List[Str] = ["true", "false", "True", "f", "t", "1", "0", "2", "TRUE"]
+const TG_ENUMS: List[Str] = ["ZERO", "ONE", "NEG", "1", "-1", "7", "TWO", "zero", "\"ONE\""]
+
+fn tg_sep(g: testing.Gen) -> Str { g.pick([" ", " ", "\n", ", ", "; ", " # c\n", "\t"]) }
+
+fn tg_inner(g: testing.Gen, depth: Int) -> Str {
+  var parts: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    parts.push(match g.int_in(0, 1) {
+      0 => "s: ${g.pick(TG_STRS)}"
+      _ => "n: ${if g.chance(3) { "[${g.pick(TG_INTS)}, ${g.pick(TG_INTS)}]" } else { g.pick(TG_INTS) }}"
+    })
+  }
+  let (o, c) = if g.chance(4) { ("<", ">") } else { ("{", "}") }
+  "${if g.chance(3) { ": " } else { " " }}${o}${parts.join(tg_sep(g))}${c}"
+}
+
+fn tg_field(g: testing.Gen, depth: Int) -> Str {
+  match g.int_in(0, 23) {
+    0 => "b: ${g.pick(TG_BOOLS)}"
+    1 => "i32: ${g.pick(TG_INTS)}"
+    2 => "i64: ${g.pick(TG_INTS)}"
+    3 => "u32: ${g.pick(TG_INTS)}"
+    4 => "u64: ${g.pick(TG_INTS)}"
+    5 => "f: ${g.pick(TG_FLOATS)}"
+    6 => "d: ${g.pick(TG_FLOATS)}"
+    7 => "s: ${g.pick(TG_STRS)}"
+    8 => "by: ${g.pick(TG_STRS)}"
+    9 => "e: ${g.pick(TG_ENUMS)}"
+    10 => if g.chance(2) { "r: [${g.pick(TG_INTS)}, ${g.pick(TG_INTS)}]" } else { "r: ${g.pick(TG_INTS)}" }
+    11 => "m ${g.pick(["{key: ", "<key: ", "{value: 3 key: "])}${g.pick(TG_STRS)}${g.pick(["}", ">", " value: 7}", " value: -1}"])}"
+    12 => if depth < 2 { "in${tg_inner(g, depth + 1)}" } else { "in {}" }
+    13 => "s32: ${g.pick(TG_INTS)}"
+    14 => "sf64: ${g.pick(TG_INTS)}"
+    15 => "fx32: ${g.pick(TG_INTS)}"
+    16 => "rs: [${g.pick(TG_STRS)}, ${g.pick(TG_STRS)}]"
+    17 => "re: [${g.pick(TG_ENUMS)}, ${g.pick(TG_ENUMS)}]"
+    18 => "rin: [${tg_inner(g, depth + 1).trim_prefix(": ").trim()}, {}]"
+    19 => "im {key: ${g.pick(TG_INTS)} value${tg_inner(g, depth + 1)}}"
+    20 => "os: ${g.pick(TG_STRS)}"
+    21 => "oin${tg_inner(g, depth + 1)}"
+    22 => "rd: [${g.pick(TG_FLOATS)}, ${g.pick(TG_FLOATS)}]"
+    _ => g.pick(["unknown: 1", "[tg.x]: 1", "[type.googleapis.com/tg.Inner] {s: \"a\"}", "b: true b: false", "os: \"a\" oin {}", "r []", "r: []"])
+  }
+}
+
+/// Generated text, at times with a token or byte put in at a random byte offset (which may cut a rune).
+fn tg_text(g: testing.Gen) -> Bytes {
+  var parts: List[Str] = []
+  for _ in 0..g.int_in(0, 5) { parts.push(tg_field(g, 0)) }
+  let t = parts.join(tg_sep(g)).bytes()
+  if !g.chance(6) || t.is_empty() { return t }
+  let at = g.int_in(0, t.len())
+  var b = BytesBuilder.new()
+  b.write(t[..at])
+  b.write_str(g.pick(["", "{", "}", ":", ",", "\"", "[", "]", "#", "\u{0}", "\u{e9}", "-", "x"]))
+  b.write(t[at..])
+  b.freeze()
+}
+
+fn tg_input(desc: Bytes, payload: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  pw.wv(b, desc.len())
+  b.write(desc)
+  pw.wv(b, 4)
+  b.write_str("tg.M")
+  b.write(payload)
+  b.freeze()
+}
+
+test "unmarshal and marshal are protobuf-go's prototext on generated text (task #1361)" for g: testing.Gen {
+  testing.reference("prototext")
+  let f = tg_file()
+  let r = protojson.registry([f])
+  let desc = protodesc.encode(f)
+  let text = tg_text(g)
+  let got = unmarshal_bytes(r, "tg.M", text)
+  g.expect("um", tg_input(desc, text), (match got {
+    Ok(w) => "ok ${w.to_hex()}"
+    Err(e) => "err ${e.text}"
+  }).bytes().to_hex())
+  match got {
+    Ok(w) => {
+      g.expect("mt", tg_input(desc, w), (match marshal(r, "tg.M", w) {
+        Ok(s) => "ok ${s}"
+        Err(e) => "err ${e.text}"
+      }).bytes().to_hex())
+      g.expect("mtm", tg_input(desc, w), (match marshal(r, "tg.M", w, Opts{multiline: true}) {
+        Ok(s) => "ok ${s}"
+        Err(e) => "err ${e.text}"
+      }).bytes().to_hex())
+    }
+    Err(_) => {}
+  }
 }
