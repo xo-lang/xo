@@ -28,6 +28,32 @@ const P12_OVER: Str = "308201780201033082013f06092a864886f70d010701a082013004820
 const P12_FITS: Str = "3082012c0201033081f206092a864886f70d010701a081e40481e13081de304806092a864886f70d010706a03b3039020100303406092a864886f70d010701301d060a2a864886f70d010c0103300f040873616c7473616c7402031000008008d6a3c5c5c99e3ab9304806092a864886f70d010706a03b3039020100303406092a864886f70d010701301d060a2a864886f70d010c0103300f040873616c7473616c7402031000008008d6a3c5c5c99e3ab9304806092a864886f70d010706a03b3039020100303406092a864886f70d010701301d060a2a864886f70d010c0103300f040873616c7473616c7402031000008008d6a3c5c5c99e3ab930323021300906052b0e03021a0500041478e6885aa6b76386588160fc49992d4ea269080f04086d616373616c74210203100000"
 
 test "the key derivations of one PKCS #12 file are bounded in all (review F-x1)" {
+  // The budget the two files test, without their derivations: FITS spends
+  // the MAC's count and twice each item's; OVER's fourth item finds too
+  // little left and takes nothing.
+  var fits = fail("")
+  expect(spend(fits, MAX_ITERATIONS))
+  for _ in 0..3 {
+    expect(spend(fits, 2 * MAX_ITERATIONS))
+  }
+  expect(fits.left) == MAX_DERIVE - 7 * MAX_ITERATIONS
+  var over = fail("")
+  expect(spend(over, 1))
+  for _ in 0..3 {
+    expect(spend(over, 2 * MAX_ITERATIONS))
+  }
+  expect(!spend(over, 2 * MAX_ITERATIONS))
+  expect(over.left) == MAX_DERIVE - 1 - 6 * MAX_ITERATIONS
+  // Each file derives about 7 million SHA-1 iterations before its answer:
+  // 3 s for the module natively on linux/arm64, 75 s under qemu-riscv64,
+  // where riscv64 tests run, past xo test's minute (task #1253).
+  let emulated = match target.arch {
+    TargetArch.Riscv64 => true
+    TargetArch.Arm64 | TargetArch.Amd64 | TargetArch.Wasm32 => false
+  }
+  if emulated {
+    return
+  }
   let p12 = fn(h: Str) -> Str {
     match x509.pkcs12_to_pem(Bytes.from_hex(h).or_fault("hex"), "pw") {
       Ok(bs) => "ok, ${bs.len()} blocks"
