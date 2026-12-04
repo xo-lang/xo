@@ -2,6 +2,11 @@
 // failure, and roots' errors.
 
 use native/llrt/tlsio
+use std/base64
+use std/crypto
+use std/netip
+use std/tls
+use std/x509
 
 test "cc_err maps tlsio statuses to NetErr" {
   expect(cc_err(tlsio.CC_TIMEOUT, "read", "")) == NetErr.Timeout
@@ -15,4 +20,189 @@ test "roots refuses a PEM without certificates" {
     Ok(_) => fault("roots took a key")
     Err(e) => expect(e.msg) == "tls: no certificates found in PEM input"
   }
+}
+
+// Loopback handshakes against Go's crypto/tls (task #1321): version and
+// cipher suite negotiation, ALPN, SNI, certificate verification failures
+// with their kinds, resumption and close_notify. Each row is the client's
+// line, then the server's; the answers are Go 1.26's for the same
+// configurations (a scratch go run of crypto/tls 1.26.11 on loopback,
+// 2026-12-04). Go names a peer's alert "remote error" with no AlertError
+// (that type is QUIC's), so those rows are kind other on both sides.
+
+struct Issued {
+  cert: x509.Certificate
+  key: crypto.PrivateKey
+}
+
+fn pair(i: Issued) -> tls.TlsCert {
+  tls.cert(i.cert.pem(), "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(i.key))}\n-----END PRIVATE KEY-----\n".bytes()).or_fault("pair")
+}
+
+fn kind_name(e: tls.TlsErr?) -> Str {
+  match e {
+    None => "none"
+    Some(t) => match t.kind {
+      tls.TlsErrKind.Other => "other"
+      tls.TlsErrKind.RecordHeader(_) => "record header"
+      tls.TlsErrKind.CertificateVerification(_, _) => "certificate verification"
+      tls.TlsErrKind.EchRejection(_) => "ech rejection"
+      tls.TlsErrKind.Alert(c) => "alert ${c}"
+    }
+  }
+}
+
+fn state_line(st: tls.ConnState) -> Str {
+  let cn = if st.peer_certificates.is_empty() { "-" } else { st.peer_certificates[0].subject.common_name }
+  "${tls.version_name(st.version)} ${tls.cipher_suite_name(st.cipher_suite)} alpn=${st.negotiated_protocol} sni=${st.server_name} resumed=${st.did_resume} peer=${cn}"
+}
+
+fn ccfg(roots: tls.Roots, server_name: Str = "localhost", min: Int = 0, max: Int = 0, suites: List[Int] = [], protos: List[Str] = [], cache: tls.SessionCache? = None) -> tls.ClientConfig {
+  tls.ClientConfig{server_name: server_name, roots: Some(roots), min_version: min, max_version: max, cipher_suites: suites, next_protos: protos, session_cache: cache}
+}
+
+fn scfg(certs: List[tls.TlsCert], min: Int = 0, max: Int = 0, suites: List[Int] = [], protos: List[Str] = [], no_tickets: Bool = false) -> tls.ServerConfig {
+  tls.ServerConfig{certificates: certs, min_version: min, max_version: max, cipher_suites: suites, next_protos: protos, session_tickets_disabled: no_tickets}
+}
+
+test "loopback handshakes give Go's versions, suites, ALPN, SNI, verification errors, resumption and close_notify" uses (net, clock, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str], expired: Bool) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let nb = if expired { now - 48h } else { now - 1h }
+    let na = if expired { now - 24h } else { now + 24h }
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: nb, not_after: na, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  // conns handshakes of cc against one listener under sc, each "client
+  // line | server line": the server writes "hi" and closes; the client
+  // reads to the end (so a TLS 1.3 ticket arrives) and reports what it read
+  let run = fn(name: Str, sc: tls.ServerConfig, cc: tls.ClientConfig, conns: Int) -> List[Str] uses net, sync {
+    let l = tls.listen(os.net, "127.0.0.1:0", sc).or_fault("listen")
+    var out: List[Str] = []
+    for _ in 0..conns {
+      let line = scope s {
+        let srv = s.spawn(fn() -> Str uses net, sync {
+          let c = l.accept().or_fault("accept")
+          let r = match c.handshake() {
+            Ok(_) => {
+              c.write(b"hi").ignore_err("gone")
+              "ok ${state_line(c.state())}"
+            }
+            Err(e) => "${e} [${kind_name(c.err())}]"
+          }
+          c.close()
+          r
+        })
+        let raw = os.net.dial(l.addr()).or_fault("dial")
+        let c = tls.client_conn(raw, cc)
+        let cl = match c.handshake() {
+          Ok(_) => {
+            var got = b""
+            while let Ok(Some(b)) = c.read(64) {
+              got = got + b
+            }
+            "ok ${state_line(c.state())} read=${got.to_str_lossy()}"
+          }
+          Err(e) => "${e} [${kind_name(c.err())}]"
+        }
+        c.close()
+        "${name}: ${cl} | ${srv.await}"
+      }
+      out.push(line)
+    }
+    l.close()
+    out
+  }
+  let ca = issue("CA", None, true, [], false)
+  let other_ca = issue("Other CA", None, true, [], false)
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"], false))]
+  let a = pair(issue("a", Some(ca), false, ["a.test"], false))
+  let b = pair(issue("b", Some(ca), false, ["b.test"], false))
+  let old = [pair(issue("old", Some(ca), false, ["localhost"], true))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let other = tls.roots_of([other_ca.cert]).or_fault("other roots")
+  let v12 = tls.VERSION_TLS12
+  let v13 = tls.VERSION_TLS13
+  let ecdsa128 = tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+  let ecdsa256 = tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+  let chacha = tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+  var got: List[Str] = []
+  // versions
+  got = got + run("default", scfg(leaf), ccfg(roots), 1)
+  got = got + run("client max 1.2", scfg(leaf), ccfg(roots, max: v12), 1)
+  got = got + run("server max 1.2", scfg(leaf, max: v12), ccfg(roots), 1)
+  got = got + run("server min 1.3, client max 1.2", scfg(leaf, min: v13), ccfg(roots, max: v12), 1)
+  got = got + run("client min 1.3, server max 1.2", scfg(leaf, max: v12), ccfg(roots, min: v13), 1)
+  // cipher suites (TLS 1.2)
+  got = got + run("client chacha only", scfg(leaf), ccfg(roots, max: v12, suites: [chacha]), 1)
+  got = got + run("client 256 then 128", scfg(leaf), ccfg(roots, max: v12, suites: [ecdsa256, ecdsa128]), 1)
+  got = got + run("server 256 then chacha", scfg(leaf, suites: [ecdsa256, chacha]), ccfg(roots, max: v12, suites: [chacha, ecdsa256]), 1)
+  got = got + run("no common suite", scfg(leaf, suites: [ecdsa256]), ccfg(roots, max: v12, suites: [ecdsa128]), 1)
+  // ALPN
+  got = got + run("alpn server order", scfg(leaf, protos: ["http/1.1", "h2"]), ccfg(roots, protos: ["h2", "http/1.1"]), 1)
+  got = got + run("alpn server none", scfg(leaf), ccfg(roots, protos: ["h2"]), 1)
+  got = got + run("alpn client none", scfg(leaf, protos: ["h2"]), ccfg(roots), 1)
+  got = got + run("alpn mismatch", scfg(leaf, protos: ["h2"]), ccfg(roots, protos: ["foo"]), 1)
+  // SNI: the certificate by the name the client sent
+  let by_name = tls.ServerConfig{certificates: leaf, get_certificate: Some(fn(h: tls.ClientHelloInfo) -> tls.TlsCert? ! Str uses sync {
+    if h.server_name == "a.test" {
+      return Ok(Some(a))
+    }
+    if h.server_name == "b.test" {
+      return Ok(Some(b))
+    }
+    Ok(None)
+  })}
+  got = got + run("sni a", by_name, ccfg(roots, server_name: "a.test"), 1)
+  got = got + run("sni b", by_name, ccfg(roots, server_name: "b.test"), 1)
+  got = got + run("sni ip", by_name, ccfg(roots, server_name: "127.0.0.1"), 1)
+  // verification
+  got = got + run("wrong host", scfg(leaf), ccfg(roots, server_name: "other.test"), 1)
+  got = got + run("unknown authority", scfg(leaf), ccfg(other), 1)
+  // the expiry text names the clock: keep it to the reason
+  let expired = run("expired", scfg(old), ccfg(roots), 1)[0]
+  got.push("${expired.split(": current time")[0]} | ${expired.split(" | ")[1]}")
+  // resumption
+  got = got + run("resume 1.3", scfg(leaf), ccfg(roots, cache: Some(tls.lru_session_cache(0))), 2)
+  got = got + run("resume 1.2", scfg(leaf), ccfg(roots, max: v12, cache: Some(tls.lru_session_cache(0))), 2)
+  got = got + run("no tickets", scfg(leaf, no_tickets: true), ccfg(roots, cache: Some(tls.lru_session_cache(0))), 2)
+  expect(got) == [
+    "default: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "client max 1.2: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "server max 1.2: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "server min 1.3, client max 1.2: remote error: tls: protocol version not supported [other] | tls: client offered only unsupported versions: [303] [other]",
+    "client min 1.3, server max 1.2: remote error: tls: protocol version not supported [other] | tls: client offered only unsupported versions: [304] [other]",
+    "client chacha only: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "client 256 then 128: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "server 256 then chacha: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 alpn= sni=localhost resumed=false peer=-",
+    "no common suite: remote error: tls: handshake failure [other] | tls: no cipher suite supported by both client and server; client offered: [c02b] [other]",
+    "alpn server order: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn=http/1.1 sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn=http/1.1 sni=localhost resumed=false peer=-",
+    "alpn server none: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "alpn client none: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "alpn mismatch: remote error: tls: no application protocol [other] | tls: client requested unsupported application protocols ([\"foo\"]) [other]",
+    "sni a: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=a.test resumed=false peer=a read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=a.test resumed=false peer=-",
+    "sni b: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=b.test resumed=false peer=b read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=b.test resumed=false peer=-",
+    "sni ip: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni= resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni= resumed=false peer=-",
+    "wrong host: tls: failed to verify certificate: x509: certificate is valid for localhost, not other.test [certificate verification] | remote error: tls: bad certificate [other]",
+    "unknown authority: tls: failed to verify certificate: x509: certificate signed by unknown authority [certificate verification] | remote error: tls: bad certificate [other]",
+    "expired: tls: failed to verify certificate: x509: certificate has expired or is not yet valid | remote error: tls: bad certificate [other]",
+    "resume 1.3: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "resume 1.3: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=true peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=true peer=-",
+    "resume 1.2: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "resume 1.2: ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=true peer=leaf read=hi | ok TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 alpn= sni=localhost resumed=true peer=-",
+    "no tickets: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+    "no tickets: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
+  ]
 }
