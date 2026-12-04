@@ -265,3 +265,213 @@ test "std/timego formats and parses as Go's time package" for g: testing.Gen {
   let p = if g.chance(3) { tg_mutate(g, text) } else { text }
   g.expect("parse", "${layout}\t${p}".bytes(), tg_parse(layout, p).bytes().to_hex())
 }
+
+// (layout, result) for Unix(0, 1233810057012345600) in America/Los_Angeles
+const TG_FORMAT: List[(Str, Str)] = [
+  ("Mon Jan _2 15:04:05 2006", "Wed Feb  4 21:00:57 2009"),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Wed Feb 04 21:00:57 -0800 2009"),
+  ("Monday, 02-Jan-06 15:04:05 MST", "Wednesday, 04-Feb-09 21:00:57 PST"),
+  ("Mon, 02 Jan 2006 15:04:05 -0700", "Wed, 04 Feb 2009 21:00:57 -0800"),
+  ("2006-01-02T15:04:05Z07:00", "2009-02-04T21:00:57-08:00"),
+  ("2006-01-02T15:04:05.999999999Z07:00", "2009-02-04T21:00:57.0123456-08:00"),
+  ("3:04PM", "9:00PM"),
+  ("3pm", "9pm"),
+  ("3PM", "9PM"),
+  ("06 01 02", "09 02 04"),
+  ("Hi Janet, the Month is January", "Hi Janet, the Month is February"),
+  ("Jan _2 15:04:05", "Feb  4 21:00:57"),
+  ("Jan _2 15:04:05.000", "Feb  4 21:00:57.012"),
+  ("Jan _2 15:04:05.000000", "Feb  4 21:00:57.012345"),
+  ("Jan _2 15:04:05.000000000", "Feb  4 21:00:57.012345600"),
+  ("2006-01-02 15:04:05", "2009-02-04 21:00:57"),
+  ("2006-01-02", "2009-02-04"),
+  ("15:04:05", "21:00:57"),
+  ("Jan  2 002 __2 2", "Feb  4 035  35 4"),
+  ("2006 6 06 _6 __6 ___6", "2009 6 09 _6 __6 ___6"),
+  ("Jan January 1 01 _1", "Feb February 2 02 _2"),
+  ("2 02 _2 __2", "4 04  4  35"),
+  ("Mon Monday", "Wed Wednesday"),
+  ("15 3 03 _3", "21 9 09 _9"),
+  ("4 04 _4", "0 00 _0"),
+  ("5 05 _5", "57 57 _57"),
+]
+
+// (layout, text, hasTZ, the instant Go's Parse gives, Local as US/Pacific)
+const TG_PARSE: List[(Str, Str, Bool, Int)] = [
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 21:00:57 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 MST 2006", "Thu Feb  4 21:00:57 PST 2010", true, 1265346057000000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57 -0800 2010", true, 1265346057000000000),
+  ("Monday, 02-Jan-06 15:04:05 MST", "Thursday, 04-Feb-10 21:00:57 PST", true, 1265346057000000000),
+  ("Mon, 02 Jan 2006 15:04:05 MST", "Thu, 04 Feb 2010 21:00:57 PST", true, 1265346057000000000),
+  ("Mon, 02 Jan 2006 15:04:05 MST", "Thu, 04 Feb 2010 22:00:57 PDT", true, 1265346057000000000),
+  ("Mon, 02 Jan 2006 15:04:05 -0700", "Thu, 04 Feb 2010 21:00:57 -0800", true, 1265346057000000000),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:57-08:00", true, 1265346057000000000),
+  ("2006-01-02 15:04:05-07", "2010-02-04 21:00:57-08", true, 1265346057000000000),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 21:00:57.0 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 MST 2006", "Thu Feb  4 21:00:57.01 PST 2010", true, 1265346057010000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57.012 -0800 2010", true, 1265346057012000000),
+  ("Monday, 02-Jan-06 15:04:05 MST", "Thursday, 04-Feb-10 21:00:57.0123 PST", true, 1265346057012300000),
+  ("Mon, 02 Jan 2006 15:04:05 MST", "Thu, 04 Feb 2010 21:00:57.01234 PST", true, 1265346057012340000),
+  ("Mon, 02 Jan 2006 15:04:05 -0700", "Thu, 04 Feb 2010 21:00:57.01234 -0800", true, 1265346057012340000),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:57.012345678-08:00", true, 1265346057012345678),
+  ("2006-01-02 15:04:05", "2010-02-04 21:00:57.0", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb 4 21:00:57 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 2006", "Thu      Feb     4     21:00:57     2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 2006", "THU FEB 4 21:00:57 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 2006", "thu feb 4 21:00:57 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05.000 2006", "Thu Feb  4 21:00:57.012 2010", false, 1265317257012000000),
+  ("Mon Jan _2 15:04:05.000000 2006", "Thu Feb  4 21:00:57.012345 2010", false, 1265317257012345000),
+  ("Mon Jan _2 15:04:05.000000000 2006", "Thu Feb  4 21:00:57.012345678 2010", false, 1265317257012345678),
+  ("Mon Jan _2 15:04:05,000 2006", "Thu Feb  4 21:00:57.012 2010", false, 1265317257012000000),
+  ("Mon Jan _2 15:04:05,000000 2006", "Thu Feb  4 21:00:57.012345 2010", false, 1265317257012345000),
+  ("Mon Jan _2 15:04:05,000000000 2006", "Thu Feb  4 21:00:57.012345678 2010", false, 1265317257012345678),
+  ("2006.01.02.15.04.05.0", "2010.02.04.21.00.57.0", false, 1265317257000000000),
+  ("2006.01.02.15.04.05.00", "2010.02.04.21.00.57.01", false, 1265317257010000000),
+  ("Hi Janet, the Month is January: Jan _2 15:04:05 2006", "Hi Janet, the Month is February: Feb  4 21:00:57 2010", false, 1265317257000000000),
+  ("Mon Jan _2 15:04:05 MST 2006", "Fri Feb  5 05:00:57 GMT-8 2010", true, 1265346057000000000),
+  ("2006-01-02 15:04:05.9999 -0700 MST", "2010-02-04 21:00:57 -0800 PST", true, 1265346057000000000),
+  ("2006-01-02 15:04:05.999999999 -0700 MST", "2010-02-04 21:00:57 -0800 PST", true, 1265346057000000000),
+  ("2006-01-02 15:04:05.9999 -0700 MST", "2010-02-04 21:00:57.0123 -0800 PST", true, 1265346057012300000),
+  ("2006-01-02 15:04:05.999999999 -0700 MST", "2010-02-04 21:00:57.0123 -0800 PST", true, 1265346057012300000),
+  ("2006-01-02 15:04:05.9999 -0700 MST", "2010-02-04 21:00:57.012345678 -0800 PST", true, 1265346057012345678),
+  ("2006-01-02 15:04:05.999999999 -0700 MST", "2010-02-04 21:00:57.012345678 -0800 PST", true, 1265346057012345678),
+  ("2006-01-02 15:04:05,9999 -0700 MST", "2010-02-04 21:00:57 -0800 PST", true, 1265346057000000000),
+  ("2006-01-02 15:04:05,999999999 -0700 MST", "2010-02-04 21:00:57 -0800 PST", true, 1265346057000000000),
+  ("2006-01-02 15:04:05,9999 -0700 MST", "2010-02-04 21:00:57.0123 -0800 PST", true, 1265346057012300000),
+  ("2006-01-02 15:04:05,999999999 -0700 MST", "2010-02-04 21:00:57.0123 -0800 PST", true, 1265346057012300000),
+  ("2006-01-02 15:04:05,9999 -0700 MST", "2010-02-04 21:00:57.012345678 -0800 PST", true, 1265346057012345678),
+  ("2006-01-02 15:04:05,999999999 -0700 MST", "2010-02-04 21:00:57.012345678 -0800 PST", true, 1265346057012345678),
+  ("2006-01-02 002 15:04:05", "2010-02-04 035 21:00:57", false, 1265317257000000000),
+  ("2006-01 002 15:04:05", "2010-02 035 21:00:57", false, 1265317257000000000),
+  ("2006-002 15:04:05", "2010-035 21:00:57", false, 1265317257000000000),
+  ("200600201 15:04:05", "201003502 21:00:57", false, 1265317257000000000),
+  ("200600204 15:04:05", "201003504 21:00:57", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z07", "2010-02-04T21:00:57Z", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z07", "2010-02-04T21:00:57+08", false, 1265288457000000000),
+  ("2006-01-02T15:04:05Z07", "2010-02-04T21:00:57-08", true, 1265346057000000000),
+  ("2006-01-02T15:04:05Z0700", "2010-02-04T21:00:57Z", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z0700", "2010-02-04T21:00:57+0800", false, 1265288457000000000),
+  ("2006-01-02T15:04:05Z0700", "2010-02-04T21:00:57-0800", true, 1265346057000000000),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:57Z", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:57+08:00", false, 1265288457000000000),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:57-08:00", true, 1265346057000000000),
+  ("2006-01-02T15:04:05Z070000", "2010-02-04T21:00:57Z", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z070000", "2010-02-04T21:00:57+080000", false, 1265288457000000000),
+  ("2006-01-02T15:04:05Z070000", "2010-02-04T21:00:57-080000", true, 1265346057000000000),
+  ("2006-01-02T15:04:05Z07:00:00", "2010-02-04T21:00:57Z", false, 1265317257000000000),
+  ("2006-01-02T15:04:05Z07:00:00", "2010-02-04T21:00:57+08:00:00", false, 1265288457000000000),
+  ("2006-01-02T15:04:05Z07:00:00", "2010-02-04T21:00:57-08:00:00", true, 1265346057000000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57 -0800 2010", true, 1265346057000000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57 -0000 2010", false, 1265317257000000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57 +0000 2010", false, 1265317257000000000),
+  ("Mon Jan 02 15:04:05 -0700 2006", "Thu Feb 04 21:00:57 +1130 2010", false, 1265275857000000000),
+]
+
+// (layout, value, the text Go's error carries)
+const TG_PERR: List[(Str, Str, Str)] = [
+  ("Mon Jan _2 15:04:05 2006", "Feb  4 21:00:60 2010", "cannot parse \"Feb  4 21:00:60 2010\" as \"Mon\""),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 21:00:57 @2010", "cannot parse \"@2010\" as \"2006\""),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 21:00:60 2010", "second out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 21:61:57 2010", "minute out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb  4 24:00:60 2010", "hour out of range"),
+  ("Mon Jan _2 15:04:05.000 2006", "Thu Feb  4 23:00:59x01 2010", "cannot parse \"x01 2010\" as \".000\""),
+  ("Mon Jan _2 15:04:05.000 2006", "Thu Feb  4 23:00:59.xxx 2010", "cannot parse \".xxx 2010\" as \".000\""),
+  ("Mon Jan _2 15:04:05.000 2006", "Thu Feb  4 23:00:59.-123 2010", "fractional second out of range"),
+  ("Jan _2 15:04:05.000000000", "Dec  7 11:22:01.000000", "cannot parse \".000000\" as \".000000000\""),
+  ("Jan _2 15:04:05.000000000", "Dec  7 11:22:01.0000000000", "extra text: \"0\""),
+  ("2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05Z07:00", "parsing time \"2006-01-02T15:04:05Z07:00\": extra text: \"07:00\""),
+  ("2006-01-02T15:04:05Z07:00", "2006-01-02T15:04_abc", "parsing time \"2006-01-02T15:04_abc\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"_abc\" as \":\""),
+  ("2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05_abc", "parsing time \"2006-01-02T15:04:05_abc\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"_abc\" as \"Z07:00\""),
+  ("2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05Z_abc", "parsing time \"2006-01-02T15:04:05Z_abc\": extra text: \"_abc\""),
+  ("2006-01-02T15:04:05Z07:00", "2010-02-04T21:00:67.012345678-08:00", "second out of range"),
+  ("2006-01-02T15:04:05Z07:00", "0000-01-01T00:00:.0+00:00", "parsing time \"0000-01-01T00:00:.0+00:00\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \".0+00:00\" as \"05\""),
+  ("_2 Jan 06 15:04 MST", "4 --- 00 00:00 GMT", "cannot parse \"--- 00 00:00 GMT\" as \"Jan\""),
+  ("_2 January 06 15:04 MST", "4 --- 00 00:00 GMT", "cannot parse \"--- 00 00:00 GMT\" as \"January\""),
+  ("Jan _2 002 2006", "Feb  4 034 2006", "day-of-year does not match day"),
+  ("Jan _2 002 2006", "Feb  4 004 2006", "day-of-year does not match month"),
+  ("\"2006-01-02T15:04:05Z07:00\"", "0", "parsing time \"0\" as \"\\\"2006-01-02T15:04:05Z07:00\\\"\": cannot parse \"0\" as \"\\\"\""),
+  ("2006-01-02T15:04:05Z07:00", "\"", "parsing time \"\\\"\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"\\\"\" as \"2006\""),
+  ("2006-01-02T15:04:05Z07:00", "0000-01-01T00:00:00+00:+0", "parsing time \"0000-01-01T00:00:00+00:+0\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"+00:+0\" as \"Z07:00\""),
+  ("2006-01-02T15:04:05Z07:00", "0000-01-01T00:00:00+-0:00", "parsing time \"0000-01-01T00:00:00+-0:00\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"+-0:00\" as \"Z07:00\""),
+  ("2006-01-02", "22-10-25", "parsing time \"22-10-25\" as \"2006-01-02\": cannot parse \"22-10-25\" as \"2006\""),
+  ("06-01-02", "a2-10-25", "parsing time \"a2-10-25\" as \"06-01-02\": cannot parse \"a2-10-25\" as \"06\""),
+  ("03:04PM", "12:03pM", "parsing time \"12:03pM\" as \"03:04PM\": cannot parse \"pM\" as \"PM\""),
+  ("03:04pm", "12:03pM", "parsing time \"12:03pM\" as \"03:04pm\": cannot parse \"pM\" as \"pm\""),
+  ("-07", "-25", "time zone offset hour out of range"),
+  ("-07:00", "+25:00", "time zone offset hour out of range"),
+  ("-07:00", "-23:61", "time zone offset minute out of range"),
+  ("-07:00:00", "+23:59:61", "time zone offset second out of range"),
+  ("Z07", "-25", "time zone offset hour out of range"),
+  ("Z07:00", "+25:00", "time zone offset hour out of range"),
+  ("Z07:00", "-23:61", "time zone offset minute out of range"),
+  ("Z07:00:00", "+23:59:61", "time zone offset second out of range"),
+]
+
+// The tests below port Go's time/format_test.go TestFormat, TestParse,
+// TestRubyParse, TestParseErrors, TestNoonIs12PM, TestMidnightIs12AM,
+// Test12PMIsNoon and Test12AMIsMidnight (go1.26.11, with Local forced to
+// America/Los_Angeles, as the time package's own tests do); the tables are
+// generated from Go's own test data and are not edited by hand.
+
+test "format matches Go's formatTests, in America/Los_Angeles" {
+  let z = time.zone("America/Los_Angeles").or_fault("zone")
+  let t = Time.from_unix_nanos(1233810057012345600)
+  var bad: List[(Str, Str)] = []
+  for (layout, want) in TG_FORMAT {
+    let got = format(t, z, layout)
+    if got != want {
+      bad.push((layout, got))
+    }
+  }
+  expect(bad) == []
+}
+
+test "parse matches Go's parseTests and rubyTests, in America/Los_Angeles" {
+  let z = time.zone("America/Los_Angeles").or_fault("zone")
+  let u = time.utc()
+  var bad: List[(Str, Str, Str)] = []
+  for (layout, text, hastz, want) in TG_PARSE {
+    // Go's Parse reads a text without a zone in UTC; with a zone name it
+    // resolves the name at that instant in Local (America/Los_Angeles here).
+    let zone = if hastz { z } else { u }
+    match parse(text, layout, zone) {
+      Err(e) => bad.push((layout, text, go_text(e)))
+      Ok(t) => if t.unix_nanos() != want {
+        bad.push((layout, text, "${t.unix_nanos()} not ${want}"))
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "parse errors carry Go's text, as Go's TestParseErrors" {
+  let z = time.utc()
+  var bad: List[(Str, Str, Str)] = []
+  for (layout, text, want) in TG_PERR {
+    match parse(text, layout, z) {
+      Ok(_) => bad.push((layout, text, "parsed"))
+      Err(e) => {
+        let got = go_text(e)
+        if !got.contains(want) {
+          bad.push((layout, text, got))
+        }
+      }
+    }
+  }
+  expect(bad[0..(if bad.len() < 20 { bad.len() } else { 20 })]) == []
+}
+
+test "noon and midnight are 12PM and 12AM, as Go's tests" {
+  let z = time.utc()
+  let d = time.date(2026, 1, 1).or_fault("date")
+  let noon = time.instant(d, time.ClockTime{hour: 12, minute: 0, second: 0, nanos: 0}, z).or_fault("noon")
+  let midnight = time.instant(d, time.ClockTime{hour: 0, minute: 0, second: 0, nanos: 0}, z).or_fault("midnight")
+  expect([format(noon, z, "3:04PM"), format(noon, z, "03:04PM")]) == ["12:00PM", "12:00PM"]
+  expect([format(midnight, z, "3:04PM"), format(midnight, z, "03:04PM")]) == ["12:00AM", "12:00AM"]
+  let p1 = parse("2026-01-01 12:00PM", "2006-01-02 3:04PM", z).or_fault("p1")
+  let p2 = parse("2026-01-01 12:00PM", "2006-01-02 03:04PM", z).or_fault("p2")
+  let p3 = parse("2026-01-01 12:00AM", "2006-01-02 3:04PM", z).or_fault("p3")
+  let p4 = parse("2026-01-01 12:00AM", "2006-01-02 03:04PM", z).or_fault("p4")
+  expect([time.civil(p1, z).time.hour, time.civil(p2, z).time.hour]) == [12, 12]
+  expect([time.civil(p3, z).time.hour, time.civil(p4, z).time.hour]) == [0, 0]
+}

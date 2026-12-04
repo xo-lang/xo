@@ -1,5 +1,19 @@
 # std/timego changes
 
+## 2026-12-04: test: Go's formatTests, parseTests, rubyTests and parseErrorTests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1312 (the module's own tests pinned a handful of layouts and values; the differential is a fuzz)
+- Go reference: time/format_test.go TestFormat, TestParse, TestRubyParse, TestParseErrors, TestNoonIs12PM, TestMidnightIs12AM, Test12PMIsNoon and Test12AMIsMidnight (go1.26.11; Local forced to America/Los_Angeles, as the time package's own tests do)
+- Test: std/timego_test.xo "format matches Go's formatTests, in America/Los_Angeles", "parse matches Go's parseTests and rubyTests, in America/Los_Angeles", "parse errors carry Go's text, as Go's TestParseErrors", "noon and midnight are 12PM and 12AM, as Go's tests"
+- Shipped in: not yet released
+
+26 format rows (the three the existing test already pinned are left out), 67 parse
+rows checked by instant, 36 error rows, and the noon and midnight boundaries. The
+five parse rows whose layout has no year are left out: they parse to Go's year 0,
+and timego refuses year 0 outside the range a civil time holds.
+
 ## 2026-11-24: fix: a zone offset out of range wins over a bad sign, as in Go
 
 - Kind: fix
