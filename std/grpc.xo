@@ -1199,9 +1199,9 @@ pub enum Balancer {
   RoundRobin
 } derive Eq, Debug
 
-/// grpc-go's registered name of a balancer policy ("pick_first", "round_robin"), None for one std/grpc lacks.
+/// grpc-go's registered name of a balancer policy ("pick_first", "round_robin"; case-sensitive, as balancer.Get), None for one std/grpc lacks.
 fn balancer_named(n: Str) -> Balancer? {
-  match n.to_lower() {
+  match n {
     "pick_first" => Some(Balancer.PickFirst)
     "round_robin" => Some(Balancer.RoundRobin)
     _ => None
@@ -1210,176 +1210,434 @@ fn balancer_named(n: Str) -> Balancer? {
 
 const CODE_NAMES: List[Str] = ["OK", "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND", "ALREADY_EXISTS", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED", "OUT_OF_RANGE", "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS", "UNAUTHENTICATED"]
 
-/// A protobuf JSON Duration ("1.5s", "0.000000001s").
-fn json_duration(v: json.Value) -> Duration ! Str {
-  let t = match v {
-    Str(x) => x
-    _ => return Err("a duration is a string")
+/// An object key as encoding/json matches it to a field of grpc-go's config structs (its foldName): ASCII letters
+/// upper case, U+017F and U+212A as their fold (S, K); a key with another non-ASCII rune matches no field ("").
+fn scj_fold(k: Str) -> Str {
+  let t = k.replace("ſ", "S").replace("K", "K")
+  for b in t.bytes() {
+    if b >= 128 {
+      return ""
+    }
   }
+  t.to_upper()
+}
+
+/// strconv.ParseInt(s, 10, 64): an optional sign and at least one digit; None past Int's range.
+fn scj_parse_int(s: Str) -> Int? {
+  let b = s.bytes()
+  var i = 0
+  var neg = false
+  if b.len() > 0 && (b[0] == 43 || b[0] == 45) {
+    neg = b[0] == 45
+    i = 1
+  }
+  if i >= b.len() {
+    return None
+  }
+  // accumulated as a negative number, which reaches Int's minimum
+  var n = 0
+  for j in i..b.len() {
+    let d = Int(b[j]) - 48
+    if d < 0 || d > 9 {
+      return None
+    }
+    if n < -922337203685477580 || (n == -922337203685477580 && d > 8) {
+      return None
+    }
+    n = n * 10 - d
+  }
+  if neg {
+    return Some(n)
+  }
+  if n == -9223372036854775807 - 1 {
+    return None
+  }
+  Some(-n)
+}
+
+/// grpc-go's Duration.UnmarshalJSON (internal/serviceconfig) of a JSON string: "1.5s", "-1s", ".5s", "1.s", "+1s";
+/// whole seconds at most 315576000000 and at most 9 fraction digits, each part read by ParseInt (a sign allowed);
+/// past Duration's range it saturates.
+fn scj_duration(t: Str) -> Duration ! Str {
+  let bad = "service config: malformed duration ${go_quote(t)}"
   if !t.ends_with("s") {
-    return Err("malformed duration ${go_quote(t)}")
+    return Err(bad)
   }
-  let body = t[0..t.len() - 1]
-  let (whole, frac) = match body.find(".") {
-    Some(i) => (body[0..i], body[i + 1..])
-    None => (body, "")
+  var s = t
+  var neg = false
+  if s.starts_with("-") {
+    neg = true
+    s = s[1..]
   }
-  let secs = match Int.parse(whole) {
-    Some(n) => n
-    None => return Err("malformed duration ${go_quote(t)}")
+  let parts = s[0..s.len() - 1].split(".")
+  if parts.len() > 2 {
+    return Err(bad)
   }
-  if frac.len() > 9 {
-    return Err("malformed duration ${go_quote(t)}")
+  let whole = if parts.len() > 0 { parts[0] } else { "" }
+  var has = false
+  var sec = 0
+  var ns = 0
+  if whole.len() > 0 {
+    sec = scj_parse_int(whole) ?? return Err(bad)
+    if sec > 315576000000 {
+      return Err("service config: out of range: ${go_quote(s)}")
+    }
+    has = true
   }
-  let nanos = if frac.is_empty() { 0 } else { Int.parse(frac + "0".repeat(9 - frac.len())) ?? -1 }
-  if nanos < 0 || secs < 0 {
-    return Err("malformed duration ${go_quote(t)}")
+  if parts.len() == 2 && parts[1].len() > 0 {
+    let f = parts[1]
+    if f.len() > 9 {
+      return Err(bad)
+    }
+    ns = scj_parse_int(f) ?? return Err(bad)
+    for _ in f.len()..9 {
+      ns = ns * 10
+    }
+    has = true
   }
-  Ok(Duration.from_nanos(secs * 1000000000 + nanos))
+  if !has {
+    return Err(bad)
+  }
+  let min = -9223372036854775807 - 1
+  if neg {
+    // Go's sec *= -1 leaves Int's minimum as it is
+    sec = if sec == min { min } else { -sec }
+    ns = -ns
+  }
+  let n = if sec > 9223372036 || (sec == 9223372036 && ns >= 854775807) {
+    9223372036854775807
+  } else if sec < -9223372036 || (sec == -9223372036 && ns <= -854775808) {
+    min
+  } else {
+    sec * 1000000000 + ns
+  }
+  Ok(Duration.from_nanos(n))
 }
 
-fn json_num(v: json.Value) -> Float? {
+/// A Duration field: a JSON string; null is an error too (UnmarshalJSON reads it as "", no seconds unit).
+fn scj_dur(v: json.Value) -> Duration ! Str {
   match v {
-    Int(n) => Some(Float(n))
-    Num(n) => Some(n)
-    _ => None
+    Str(t) => scj_duration(t)
+    _ => Err("service config: a duration is a string")
   }
 }
 
-fn json_int(v: json.Value) -> Int? {
+/// The members of an object, none for null (decoding null into a struct leaves it); else a type error.
+fn scj_fields(v: json.Value) -> List[(Str, json.Value)] ! Str {
   match v {
-    Int(n) => Some(n)
-    Num(n) => if n == Float(Int(n)) { Some(Int(n)) } else { None }
-    Str(x) => Int.parse(x)
-    _ => None
+    Object(fs) => Ok(fs)
+    Null => Ok([])
+    _ => Err("service config: cannot unmarshal into an object")
   }
 }
 
-fn json_code(v: json.Value) -> Code ! Str {
+fn scj_float(v: json.Value, base: Float) -> Float ! Str {
   match v {
+    Null => Ok(base)
+    Int(n) => Ok(Float(n))
+    Num(f) => Ok(f)
+    _ => Err("service config: cannot unmarshal into a number")
+  }
+}
+
+/// An integer field (Go's int64): a number without fraction or exponent in Int's range ("-0" too, which parses as
+/// a Num); 1e3, 2.0 and 2^63 are errors, as ParseInt's.
+fn scj_int(v: json.Value, base: Int) -> Int ! Str {
+  match v {
+    Null => Ok(base)
+    Int(n) => Ok(n)
+    Num(f) => if f == 0.0 && f.to_bits() != 0 { Ok(0) } else { Err("service config: cannot unmarshal number into an integer") }
+    _ => Err("service config: cannot unmarshal into an integer")
+  }
+}
+
+fn scj_bool(v: json.Value, base: Bool) -> Bool ! Str {
+  match v {
+    Null => Ok(base)
+    Bool(b) => Ok(b)
+    _ => Err("service config: cannot unmarshal into a bool")
+  }
+}
+
+fn scj_str(v: json.Value, base: Str) -> Str ! Str {
+  match v {
+    Null => Ok(base)
+    Str(s) => Ok(s)
+    _ => Err("service config: cannot unmarshal into a string")
+  }
+}
+
+/// codes.Code.UnmarshalJSON: a number below 17, or a name exactly as grpc-go spells it ("UNAVAILABLE"); null leaves
+/// the element as it was.
+fn scj_code(v: json.Value, base: Code) -> Code ! Str {
+  match v {
+    Null => Ok(base)
+    Int(n) => code_from(n).or_err("service config: invalid code: ${n}")
     Str(x) => {
-      for (i, n) in CODE_NAMES.indexed() {
-        if n == x.to_upper() {
+      for (i, nm) in CODE_NAMES.indexed() {
+        if nm == x {
           return Ok(code_from(i) ?? Code.Unknown)
         }
       }
-      Err("unknown code ${go_quote(x)}")
+      Err("service config: invalid code: ${go_quote(x)}")
     }
-    Int(n) => code_from(n).or_err("unknown code ${n}")
-    _ => Err("a code is a name or a number")
+    _ => Err("service config: invalid code")
   }
 }
 
-/// grpc-go's service config JSON (WithDefaultServiceConfig): `methodConfig` (`name`, `timeout`, `retryPolicy`,
-/// `maxRequestMessageBytes`, `maxResponseMessageBytes`) and `retryThrottling`; other fields (load balancing, health
-/// checking, hedging) are read past. A retry policy needs maxAttempts above 1, both backoffs and the multiplier
-/// above 0 and a retryable code, as grpc-go's; a name with a method needs its service, and a name may appear once.
+/// A list decoded into an existing one as encoding/json does: element i into the old element i (a struct's members
+/// merge, null leaves it), past the old length into a zero element, the rest cut; null is None.
+fn scj_list[T](v: json.Value, base: List[T]?, zero: T, item: fn(json.Value, T) -> T ! Str) -> List[T]? ! Str {
+  match v {
+    Null => Ok(None)
+    List(xs) => {
+      let cur = base ?? []
+      var out: List[T] = []
+      for (i, x) in xs.indexed() {
+        out.push(item(x, if i < cur.len() { cur[i] } else { zero })?)
+      }
+      Ok(Some(out))
+    }
+    _ => Err("service config: cannot unmarshal into a list")
+  }
+}
+
+fn scj_name(v: json.Value, base: MethodName) -> MethodName ! Str {
+  var n = base
+  for (k, x) in scj_fields(v)? {
+    match scj_fold(k) {
+      "SERVICE" => { n.service = scj_str(x, n.service)? }
+      "METHOD" => { n.method = scj_str(x, n.method)? }
+      _ => ()
+    }
+  }
+  Ok(n)
+}
+
+/// grpc-go's jsonRetryPolicy as decoded, before its checks.
+struct ScRetry {
+  att: Int = 0
+  ib: Duration = 0s
+  mb: Duration = 0s
+  mult: Float = 0.0
+  codes: List[Code] = []
+}
+
+fn scj_retry(v: json.Value, base: ScRetry) -> ScRetry ! Str {
+  var r = base
+  for (k, x) in scj_fields(v)? {
+    match scj_fold(k) {
+      "MAXATTEMPTS" => { r.att = scj_int(x, r.att)? }
+      "INITIALBACKOFF" => { r.ib = scj_dur(x)? }
+      "MAXBACKOFF" => { r.mb = scj_dur(x)? }
+      "BACKOFFMULTIPLIER" => { r.mult = scj_float(x, r.mult)? }
+      "RETRYABLESTATUSCODES" => { r.codes = scj_list(x, Some(r.codes), Code.Ok, scj_code)? ?? [] }
+      _ => ()
+    }
+  }
+  Ok(r)
+}
+
+/// grpc-go's jsonMC as decoded: each field a pointer (None, not given or null).
+struct ScMc {
+  names: List[MethodName]? = None
+  timeout: Duration? = None
+  req: Int? = None
+  resp: Int? = None
+  retry: ScRetry? = None
+}
+
+fn scj_mc(v: json.Value, base: ScMc) -> ScMc ! Str {
+  var m = base
+  for (k, x) in scj_fields(v)? {
+    match scj_fold(k) {
+      "NAME" => { m.names = scj_list(x, m.names, MethodName{}, scj_name)? }
+      "WAITFORREADY" => { let _ = scj_bool(x, false)? }
+      "TIMEOUT" => {
+        m.timeout = match x {
+          Null => None
+          _ => Some(scj_dur(x)?)
+        }
+      }
+      "MAXREQUESTMESSAGEBYTES" => {
+        m.req = match x {
+          Null => None
+          _ => Some(scj_int(x, m.req ?? 0)?)
+        }
+      }
+      "MAXRESPONSEMESSAGEBYTES" => {
+        m.resp = match x {
+          Null => None
+          _ => Some(scj_int(x, m.resp ?? 0)?)
+        }
+      }
+      "RETRYPOLICY" => {
+        m.retry = match x {
+          Null => None
+          _ => Some(scj_retry(x, m.retry ?? ScRetry{})?)
+        }
+      }
+      _ => ()
+    }
+  }
+  Ok(m)
+}
+
+fn scj_throttle(v: json.Value, base: RetryThrottling) -> RetryThrottling ! Str {
+  var t = base
+  for (k, x) in scj_fields(v)? {
+    match scj_fold(k) {
+      "MAXTOKENS" => { t.max_tokens = scj_float(x, t.max_tokens)? }
+      "TOKENRATIO" => { t.token_ratio = scj_float(x, t.token_ratio)? }
+      _ => ()
+    }
+  }
+  Ok(t)
+}
+
+fn scj_health(v: json.Value, base: Str) -> Str ! Str {
+  var s = base
+  for (k, x) in scj_fields(v)? {
+    if scj_fold(k) == "SERVICENAME" {
+      s = scj_str(x, s)?
+    }
+  }
+  Ok(s)
+}
+
+/// gracefulswitch.ParseConfig: a list of objects of one policy each (a key written twice is one entry, its last
+/// value), the first registered name chosen (case-sensitive); pick_first's config must decode (shuffleAddressList a
+/// bool); none registered is an error.
+fn scj_lb(c: json.Value) -> Balancer ! Str {
+  let items = match c {
+    List(xs) => xs
+    _ => return Err("service config: invalid loadBalancingConfig: not a list")
+  }
+  for it in items {
+    match it {
+      Object(_) => ()
+      Null => ()
+      _ => return Err("service config: invalid loadBalancingConfig: an entry is not an object")
+    }
+  }
+  for it in items {
+    let fs = scj_fields(it)?
+    var ks: Set[Str] = #{}
+    for (k, _) in fs {
+      ks.add(k)
+    }
+    if ks.len() != 1 {
+      return Err("service config: invalid loadBalancingConfig: an entry has ${ks.len()} policies, want 1")
+    }
+    let cfg = fs[fs.len() - 1].1
+    match fs[0].0 {
+      "pick_first" => {
+        for (k, x) in scj_fields(cfg).map_err(fn(_) -> Str { "service config: pickfirst: unable to unmarshal LB policy config" })? {
+          if scj_fold(k) == "SHUFFLEADDRESSLIST" {
+            let _ = scj_bool(x, false)?
+          }
+        }
+        return Ok(Balancer.PickFirst)
+      }
+      "round_robin" => return Ok(Balancer.RoundRobin)
+      _ => ()
+    }
+  }
+  Err("service config: invalid loadBalancingConfig: no supported policies found")
+}
+
+/// grpc-go's service config JSON (parseServiceConfig, as WithDefaultServiceConfig and a resolver's config are
+/// parsed), decoded with encoding/json's rules: keys matched by their case fold, unknown keys skipped, null leaving
+/// a value or clearing a pointer, a key written twice decoded into the first's value, a wrong JSON type an error.
+/// `methodConfig` (`name`, `timeout`, `retryPolicy`, `maxRequestMessageBytes`, `maxResponseMessageBytes`),
+/// `retryThrottling`, `loadBalancingConfig` and `loadBalancingPolicy`, and `healthCheckConfig` are read. A method
+/// config without a name is skipped; a retry policy needs maxAttempts above 1, both backoffs and the multiplier
+/// above 0 and a retryable code; a name with a method needs its service, and a name may appear once; retryThrottling
+/// (maxTokens in (0, 1000], tokenRatio above 0) is read only beside a methodConfig, as grpc-go's.
 pub fn service_config_json(text: Str) -> ServiceConfig ! Str {
+  if text.is_empty() {
+    return Err("service config: no JSON service config provided")
+  }
   let root = match json.parse_value(text) {
     Ok(v) => v
     Err(e) => return Err("service config: ${e}")
   }
-  var out = ServiceConfig{}
+  var lbp: Str? = None
+  var lbc: json.Value? = None
+  var mcs: List[ScMc]? = None
+  var thr: RetryThrottling? = None
+  var health: Str? = None
+  for (k, x) in scj_fields(root)? {
+    match scj_fold(k) {
+      "LOADBALANCINGPOLICY" => {
+        lbp = match x {
+          Null => None
+          _ => Some(scj_str(x, lbp ?? "")?)
+        }
+      }
+      "LOADBALANCINGCONFIG" => {
+        lbc = match x {
+          Null => None
+          _ => Some(x)
+        }
+      }
+      "METHODCONFIG" => { mcs = scj_list(x, mcs, ScMc{}, scj_mc)? }
+      "RETRYTHROTTLING" => {
+        thr = match x {
+          Null => None
+          _ => Some(scj_throttle(x, thr ?? RetryThrottling{max_tokens: 0.0, token_ratio: 0.0})?)
+        }
+      }
+      "HEALTHCHECKCONFIG" => {
+        health = match x {
+          Null => None
+          _ => Some(scj_health(x, health ?? "")?)
+        }
+      }
+      _ => ()
+    }
+  }
+  var out = ServiceConfig{health_service: health}
+  out.balancer = match lbc {
+    Some(c) => Some(scj_lb(c)?)
+    None => match lbp {
+      Some(n) => balancer_named(n)
+      None => None
+    }
+  }
+  let list = match mcs {
+    Some(l) => l
+    None => return Ok(out)
+  }
   var seen: Set[Str] = #{}
-  if let Some(List(mcs)) = root.get("methodConfig") {
-    for mc in mcs {
-      var m = MethodConfig{}
-      if let Some(List(names)) = mc.get("name") {
-        for n in names {
-          let svc = match n.get("service") {
-            Some(Str(x)) => x
-            _ => ""
-          }
-          let meth = match n.get("method") {
-            Some(Str(x)) => x
-            _ => ""
-          }
-          if svc.is_empty() && !meth.is_empty() {
-            return Err("service config: invalid method name {service: \"\", method: ${go_quote(meth)}}")
-          }
-          let key = "${svc}/${meth}"
-          if seen.contains(key) {
-            return Err("service config: duplicate method name ${go_quote(key)}")
-          }
-          seen.add(key)
-          m.names.push(MethodName{service: svc, method: meth})
-        }
-      }
-      if let Some(t) = mc.get("timeout") {
-        m.timeout = Some(json_duration(t).map_err(fn(e) -> Str { "service config: timeout: ${e}" })?)
-      }
-      if let Some(n) = mc.get("maxRequestMessageBytes") {
-        m.max_request_bytes = json_int(n)
-      }
-      if let Some(n) = mc.get("maxResponseMessageBytes") {
-        m.max_response_bytes = json_int(n)
-      }
-      if let Some(rp) = mc.get("retryPolicy") {
-        let att = rp.get("maxAttempts").and_then(json_int) ?? 0
-        let ib = match rp.get("initialBackoff") {
-          Some(v) => json_duration(v).map_err(fn(e) -> Str { "service config: retryPolicy: ${e}" })?
-          None => 0s
-        }
-        let mb = match rp.get("maxBackoff") {
-          Some(v) => json_duration(v).map_err(fn(e) -> Str { "service config: retryPolicy: ${e}" })?
-          None => 0s
-        }
-        let mult = rp.get("backoffMultiplier").and_then(json_num) ?? 0.0
-        var codes: List[Code] = []
-        if let Some(List(cs)) = rp.get("retryableStatusCodes") {
-          for c in cs {
-            codes.push(json_code(c).map_err(fn(e) -> Str { "service config: retryPolicy: ${e}" })?)
-          }
-        }
-        if att <= 1 || ib <= 0s || mb <= 0s || mult <= 0.0 || codes.is_empty() {
+  for mc in list {
+    if let Some(names) = mc.names {
+      var m = MethodConfig{timeout: mc.timeout, max_request_bytes: mc.req, max_response_bytes: mc.resp}
+      if let Some(r) = mc.retry {
+        if r.att <= 1 || r.ib <= 0s || r.mb <= 0s || r.mult <= 0.0 || r.codes.is_empty() {
           return Err("service config: invalid retry policy")
         }
-        m.retry = Some(RetryPolicy{max_attempts: att, initial_backoff: ib, max_backoff: mb, backoff_multiplier: mult, retryable_codes: codes})
+        m.retry = Some(RetryPolicy{max_attempts: r.att, initial_backoff: r.ib, max_backoff: r.mb, backoff_multiplier: r.mult, retryable_codes: r.codes})
+      }
+      for n in names {
+        if n.service.is_empty() && !n.method.is_empty() {
+          return Err("service config: invalid method name {service: \"\", method: ${go_quote(n.method)}}")
+        }
+        let path = if n.service.is_empty() { "" } else { "/${n.service}/${n.method}" }
+        if seen.contains(path) {
+          return Err("service config: duplicate method name ${go_quote(path)}")
+        }
+        seen.add(path)
+        m.names.push(n)
       }
       out.methods.push(m)
     }
   }
-  if let Some(thr) = root.get("retryThrottling") {
-    let mt = thr.get("maxTokens").and_then(json_num) ?? 0.0
-    let tr = thr.get("tokenRatio").and_then(json_num) ?? 0.0
-    if mt <= 0.0 || mt > 1000.0 || tr <= 0.0 {
+  if let Some(t) = thr {
+    if t.max_tokens <= 0.0 || t.max_tokens > 1000.0 || t.token_ratio <= 0.0 {
       return Err("service config: invalid retry throttling config")
     }
-    out.retry_throttling = Some(RetryThrottling{max_tokens: mt, token_ratio: tr})
-  }
-  // grpc-go's serviceconfig: loadBalancingConfig is a list of one-key objects, the first known policy chosen (none
-  // known is an error); loadBalancingPolicy, a name, is read only without it and an unknown name is ignored
-  if let Some(lbc) = root.get("loadBalancingConfig") {
-    let items = match lbc {
-      List(xs) => xs
-      _ => return Err("service config: invalid loadBalancingConfig: not a list")
-    }
-    for it in items {
-      let name = match it {
-        Object(m) => if m.len() == 1 { m[0].0 } else { return Err("service config: invalid loadBalancingConfig: an entry has ${m.len()} policies, want 1") }
-        _ => return Err("service config: invalid loadBalancingConfig: an entry is not an object")
-      }
-      if let Some(b) = balancer_named(name) {
-        out.balancer = Some(b)
-        break
-      }
-    }
-    if out.balancer is None {
-      return Err("service config: invalid loadBalancingConfig: no supported policies found")
-    }
-  } else if let Some(Str(n)) = root.get("loadBalancingPolicy") {
-    out.balancer = balancer_named(n)
-  }
-  if let Some(hc) = root.get("healthCheckConfig") {
-    match hc {
-      Object(_) => ()
-      _ => return Err("service config: invalid healthCheckConfig: not an object")
-    }
-    out.health_service = Some(match hc.get("serviceName") {
-      Some(Str(n)) => n
-      None => ""
-      Some(_) => return Err("service config: invalid healthCheckConfig: serviceName is not a string")
-    })
+    out.retry_throttling = Some(t)
   }
   Ok(out)
 }

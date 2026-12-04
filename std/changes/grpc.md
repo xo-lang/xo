@@ -1,5 +1,41 @@
 # std/grpc changes
 
+## 2026-12-04: fix: service_config_json decodes as grpc-go's parser does
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1366's property test against grpc-go (internal/goref/grpc), findings F1 to F10
+- Go reference: grpc-go v1.85.0 parseServiceConfig with Go 1.26's encoding/json (keys matched by case fold, wrong JSON types an error, null leaving a value or clearing a pointer, a key written twice decoded into the first's value), internal/serviceconfig Duration.UnmarshalJSON, codes.Code.UnmarshalJSON, gracefulswitch.ParseConfig and pick_first's ParseConfig
+- Test: std/grpc module test "service_config_json accepts what grpc-go's parser accepts, with the same methods, limits and policies (task #1366)" with its SC_X3, SC_X4, SC_X7, SC_X8 and SC_X9 inputs on and new inputs (2^63, null, upper case policy names, lower case code names), failing before (2000 cases pass after); the rows of "service config JSON parses as grpc-go's" and "a service config's balancer policy" changed to grpc-go's answers
+- Shipped in: not yet released
+
+`service_config_json` now accepts and rejects what grpc-go accepts and
+rejects, with the same methods, limits and policies:
+
+- keys match in any case (`"METHODCONFIG"`, `"maxattempts"`, and the
+  folds U+017F and U+212A), unknown keys are skipped;
+- a wrong JSON type is an error (a string where a number goes, `1.5` or
+  `1e3` or 2^63 for an integer, a non-object method config); before, a
+  string number was read and a wrong type ignored;
+- null leaves a value as it is or clears an optional one; a timeout of
+  null is no timeout, a backoff of null is an error;
+- durations take grpc-go's forms: negative, `.5s`, `1.s`, `+1s`, `01s`,
+  saturating past Duration's range; whole seconds above 315576000000 are
+  out of range;
+- a retryable code is a number below 17 or its exact upper case name
+  (`"unavailable"` is an error);
+- a method config without `name` is skipped, not checked;
+- `retryThrottling` is read and checked only beside a `methodConfig`;
+- policy names are case-sensitive (`"ROUND_ROBIN"` is unknown, so
+  pick_first), a `pick_first` entry's config must decode
+  (`shuffleAddressList` a bool), and a `loadBalancingConfig` of null
+  leaves `loadBalancingPolicy` in force.
+
+Known difference: a code written with JSON escapes (`"\u004fK"`) is
+read by its decoded text (grpc-go compares the raw bytes), and a number
+past Float's range anywhere in the text is an error (grpc-go skips one
+under an unknown key).
+
 ## 2026-12-04: fix: a call with a timeout of 0 or less fails DeadlineExceeded at once
 
 - Kind: fix

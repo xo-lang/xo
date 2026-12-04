@@ -690,7 +690,9 @@ test "service config JSON parses as grpc-go's and rejects what it rejects" {
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{\"method\": \"M\"}]}]}").is_err()) == true
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{\"service\": \"a\"}, {\"service\": \"a\"}]}]}").is_err()) == true
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{}], \"timeout\": \"1m\"}]}").is_err()) == true
-  expect(service_config_json("{\"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}")) == Err("service config: invalid retry throttling config")
+  // retryThrottling is read only beside a methodConfig, as grpc-go's parseServiceConfig (task #1368)
+  expect(service_config_json("{\"methodConfig\": [], \"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}")) == Err("service config: invalid retry throttling config")
+  expect(service_config_json("{\"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}").map(fn(c) -> RetryThrottling? { c.retry_throttling })) == Ok(None)
   expect(service_config_json("not json").is_err()) == true
 }
 
@@ -944,7 +946,9 @@ test "with_addrs spreads calls as grpc-go's pick_first and round_robin" uses (ne
 }
 
 test "a service config's balancer policy, as grpc-go's parser" {
-  expect(service_config_json("{\"loadBalancingPolicy\": \"ROUND_ROBIN\"}").map(fn(c) -> Balancer? { c.balancer })) == Ok(Some(Balancer.RoundRobin))
+  // balancer.Get is case-sensitive: an unknown name is pick_first's, None here (task #1368)
+  expect(service_config_json("{\"loadBalancingPolicy\": \"ROUND_ROBIN\"}").map(fn(c) -> Balancer? { c.balancer })) == Ok(None)
+  expect(service_config_json("{\"loadBalancingPolicy\": \"round_robin\"}").map(fn(c) -> Balancer? { c.balancer })) == Ok(Some(Balancer.RoundRobin))
   expect(service_config_json("{\"loadBalancingPolicy\": \"grpclb\"}").map(fn(c) -> Balancer? { c.balancer })) == Ok(None)
   expect(service_config_json("{\"loadBalancingConfig\": [{\"pick_first\": {}}], \"loadBalancingPolicy\": \"round_robin\"}").map(fn(c) -> Balancer? { c.balancer })) == Ok(Some(Balancer.PickFirst))
   expect(service_config_json("{\"loadBalancingConfig\": [{\"grpclb\": {}}]}")) == Err("service config: invalid loadBalancingConfig: no supported policies found")
@@ -1716,17 +1720,17 @@ fn sc_canon(c: ServiceConfig) -> Str {
   out
 }
 
-const SC_X3: Bool = false
-const SC_X4: Bool = false
-const SC_X7: Bool = false
-const SC_X8: Bool = false
-const SC_X9: Bool = false
+const SC_X3: Bool = true
+const SC_X4: Bool = true
+const SC_X7: Bool = true
+const SC_X8: Bool = true
+const SC_X9: Bool = true
 
 /// A JSON object of the fields given, each key now and then in another case or written twice.
 fn sc_obj(g: testing.Gen, fields: List[(Str, Str)]) -> Str {
   var parts: List[Str] = []
   for (k, v) in fields {
-    let key = if SC_X3 && g.chance(10) { k.to_upper() } else { k }
+    let key = if SC_X3 && g.chance(10) { k.to_upper() } else if SC_X3 && g.chance(15) { k.replace("s", "ſ").replace("k", "K") } else { k }
     parts.push("\"${key}\":${v}")
     if g.chance(20) {
       parts.push("\"${k}\":${v}")
@@ -1739,7 +1743,7 @@ fn sc_obj(g: testing.Gen, fields: List[(Str, Str)]) -> Str {
 }
 
 fn sc_scalar(g: testing.Gen) -> Str {
-  g.pick(["1", "0", "-1", "true", "\"x\"", "[]", "{}", "1.5", "\"5\""])
+  g.pick(["1", "0", "-1", "true", "\"x\"", "[]", "{}", "1.5", "\"5\"", "null"])
 }
 
 /// Some of the fields, each in a random subset.
@@ -1766,7 +1770,7 @@ fn sc_dur(g: testing.Gen) -> Str {
   if !SC_X8 {
     return g.pick(["\"0s\"", "\"1.0000000001s\"", "\"s\"", "\"1e3s\"", "\" 1s\"", "\"1.5S\"", "\"9223372036s\""])
   }
-  g.pick(["\"0s\"", "\"-1s\"", "\"1.0000000001s\"", "\"s\"", "\".5s\"", "\"1.s\"", "\"+1s\"", "\"1e3s\"", "\" 1s\"", "\"9223372036s\"", "\"01s\"", "\"-0.5s\"", "\"1.5S\""])
+  g.pick(["\"0s\"", "\"-1s\"", "\"1.0000000001s\"", "\"s\"", "\".5s\"", "\"1.s\"", "\"+1s\"", "\"1e3s\"", "\" 1s\"", "\"9223372036s\"", "\"01s\"", "\"-0.5s\"", "\"1.5S\"", "null", "\"1.-5s\"", "\"315576000001s\"", "\"-9223372037s\"", "\"1.2.3s\""])
 }
 
 fn sc_num(g: testing.Gen) -> Str {
@@ -1780,11 +1784,11 @@ fn sc_int(g: testing.Gen) -> Str {
   if SC_X7 && g.bool() {
     return sc_num(g)
   }
-  g.pick(["-1", "1000", "1001", "9223372036854775807", "-0", "4294967296", "${g.int_in(0, 10)}"])
+  g.pick(["-1", "1000", "1001", "9223372036854775807", "9223372036854775808", "-0", "4294967296", "null", "${g.int_in(0, 10)}"])
 }
 
 fn sc_code(g: testing.Gen) -> Str {
-  g.pick(["\"UNAVAILABLE\"", "14", "4", "0", "16", "17", "-1", "\"OK\"", "\"X\"", "4.0", "\"DEADLINE_EXCEEDED\""])
+  g.pick(["\"UNAVAILABLE\"", "14", "4", "0", "16", "17", "-1", "\"OK\"", "\"X\"", "4.0", "\"DEADLINE_EXCEEDED\"", "null", "\"unavailable\"", "\"Unavailable\""])
 }
 
 fn sc_list(g: testing.Gen, n: Int, item: fn() -> Str) -> Str {
@@ -1814,12 +1818,12 @@ fn sc_text(g: testing.Gen) -> Str {
     sc_obj(g, sc_some(g, [("name", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_list(g, 3, name) }), ("timeout", sc_dur(g)), ("maxRequestMessageBytes", sc_int(g)), ("maxResponseMessageBytes", sc_int(g)), ("waitForReady", g.pick(["true", "false"])), ("retryPolicy", if SC_X7 && g.chance(10) { sc_scalar(g) } else { retry() })]))
   }
   let lb = fn() -> Str {
-    g.pick(["{\"round_robin\":{}}", "{\"pick_first\":{}}", "{\"x\":{}}", "{}", "{\"x\":{},\"round_robin\":{}}", "{\"pick_first\":{\"shuffleAddressList\":true}}"])
+    g.pick(["{\"round_robin\":{}}", "{\"pick_first\":{}}", "{\"x\":{}}", "{}", "{\"x\":{},\"round_robin\":{}}", "{\"pick_first\":{\"shuffleAddressList\":true}}", "{\"ROUND_ROBIN\":{}}", "null", "{\"pick_first\":{\"shuffleAddressList\":1}}", "{\"pick_first\":null}", "{\"round_robin\":{},\"round_robin\":[]}"])
   }
   let root = sc_some(g, [
     ("methodConfig", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_list(g, 3, mc) }),
     ("retryThrottling", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_obj(g, sc_some(g, [("maxTokens", sc_num(g)), ("tokenRatio", sc_num(g))])) }),
-    ("loadBalancingPolicy", g.pick(["\"round_robin\"", "\"pick_first\"", "\"x\""])),
+    ("loadBalancingPolicy", g.pick(["\"round_robin\"", "\"pick_first\"", "\"x\"", "\"ROUND_ROBIN\"", "null"])),
     ("loadBalancingConfig", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_list(g, 2, lb) }),
     ("healthCheckConfig", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_obj(g, sc_some(g, [("serviceName", g.pick(["\"\"", "\"h\""]))])) }),
   ])
