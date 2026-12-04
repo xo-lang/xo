@@ -1,0 +1,118 @@
+// std/random module tests: a seeded ChaCha8 stream at fixed values, so the
+// distributions and the shuffles can be compared with Go's own output. The
+// draw-for-draw tables on recorded PCG streams are the corpus
+// internal/stdtest/testdata/corpus/random; these rows use random.seeded, the
+// generator std/random ships.
+//
+// The expected numbers are Go's, from go1.26.11: rand.New(rand.NewChaCha8(seed))
+// with seed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456". NormFloat64 and ExpFloat64
+// draw whole words, so those values are math/rand/v2's own; Perm, Shuffle and
+// Zipf go through the module's documented int and float mappings (int_of and
+// float_of), which differ from rand.Rand's IntN and Float64 at the word level,
+// so their rows are Go's algorithms fed those mappings.
+
+/// The 32-byte seed, "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456".
+const SEED: Bytes = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
+
+/// The Float64 bits of Go's first 10 NormFloat64 calls.
+const NORMAL_BITS: List[Int] = [
+  4598489511974372624, -4618124675731582444, 4606946376183072486, -4611524817515637692, 4600004303219248920,
+  4597145033290381220, 4611691467738682478, 4602132171260473762, 4599544589191846614, 4597176148090340424]
+
+/// The Float64 bits of Go's first 10 ExpFloat64 calls.
+const EXP_BITS: List[Int] = [
+  4587496727464092182, 4600919706940565585, 4605906565112497096, 4589567325763250344, 4603902363194865642,
+  4612759280972311692, 4592436443053641428, 4596157952528241632, 4603941536577357628, 4594589966326851826]
+
+/// Go's Perm(10) over the module's int mapping (int_of: the first word
+/// below the largest multiple of the span, as the runtime's Rand.int):
+/// Fisher-Yates from the end; Go's rand.Rand.Perm uses IntN's
+/// multiply-shift mapping instead, so its order differs for the same seed.
+const PERM10: List[Int] = [6, 3, 0, 2, 7, 1, 8, 4, 5, 9]
+
+/// Go's Shuffle on [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] over the module's int
+/// mapping (the same order as Perm(10), as Go's Perm is a Shuffle).
+const SHUFFLE10: List[Int] = [6, 3, 0, 2, 7, 1, 8, 4, 5, 9]
+
+struct ZipfCase {
+  s: Float
+  v: Float
+  imax: Int
+}
+
+const ZIPF_CASES: List[ZipfCase] = [ZipfCase{s: 2.0, v: 1.0, imax: 10}, ZipfCase{s: 1.5, v: 2.0, imax: 100}]
+
+/// Go's NewZipf(s, v, imax).Uint64, 10 values a case, over the module's
+/// float mapping (float_of: the high 53 bits; Go's rand.Rand.Float64 uses
+/// the low 53 bits, so its values differ for the same seed).
+const ZIPF_VALUES: List[List[Int]] = [[0, 4, 0, 0, 0, 5, 1, 0, 0, 1], [1, 44, 2, 3, 0, 51, 12, 2, 0, 14]]
+
+test "normal and exp are Go's NormFloat64 and ExpFloat64 on the seeded stream" {
+  let r = seeded(SEED)
+  var got: List[Int] = []
+  for _ in 0..NORMAL_BITS.len() {
+    got.push(Int(normal(r).to_bits()))
+  }
+  expect(got) == NORMAL_BITS
+  let e = seeded(SEED)
+  var got_exp: List[Int] = []
+  for _ in 0..EXP_BITS.len() {
+    got_exp.push(Int(exp(e).to_bits()))
+  }
+  expect(got_exp) == EXP_BITS
+}
+
+test "perm follows Go's Fisher-Yates over the seeded stream's int mapping" {
+  let r = seeded(SEED)
+  expect(perm(r, 10)) == PERM10
+}
+
+test "shuffle follows Go's Fisher-Yates over the seeded stream's int mapping" {
+  let r = seeded(SEED)
+  expect(r.shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])) == SHUFFLE10
+}
+
+test "zipf is Go's rejection-inversion over the seeded stream's float mapping" {
+  var bad: List[ZipfCase] = []
+  for (k, c) in ZIPF_CASES.indexed() {
+    match zipf(c.s, c.v, c.imax) {
+      Some(z) => {
+        let r = seeded(SEED)
+        var got: List[Int] = []
+        for _ in 0..ZIPF_VALUES[k].len() {
+          got.push(z.draw(r))
+        }
+        if got != ZIPF_VALUES[k] {
+          bad.push(c)
+        }
+      }
+      None => bad.push(c)
+    }
+  }
+  expect(bad.len()) == 0
+}
+
+test "zipf is none for s <= 1 and v < 1, as Go's NewZipf returns nil" {
+  expect(zipf(1.0, 1.0, 10).is_none()) == true
+  expect(zipf(0.5, 2.0, 10).is_none()) == true
+  expect(zipf(2.0, 0.5, 10).is_none()) == true
+  expect(zipf(1.0001, 1.0, 10).is_some()) == true
+}
+
+test "10k seeded draws keep the mean and variance the distributions promise" {
+  let r = seeded(SEED)
+  var s1 = 0.0
+  var s2 = 0.0
+  var e1 = 0.0
+  for _ in 0..10000 {
+    let x = normal(r)
+    s1 += x
+    s2 += x * x
+    e1 += exp(r)
+  }
+  let m = s1 / 10000.0
+  let v = s2 / 10000.0 - m * m
+  expect(m.abs() < 0.05) == true
+  expect((v - 1.0).abs() < 0.1) == true
+  expect((e1 / 10000.0 - 1.0).abs() < 0.05) == true
+}

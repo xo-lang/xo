@@ -1,5 +1,21 @@
 # std/random changes
 
+## 2026-12-04: test: seeded ChaCha8 rows against Go's distributions and shuffles
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1324 (the module had no std/random_test.xo; the draw-for-draw PCG tables are the corpus)
+- Go reference: math/rand/v2 rand.go, normal.go, exp.go, zipf.go (go1.26.11): NormFloat64, ExpFloat64, Perm, Shuffle, NewZipf, and the module's int_of and float_of mappings for the shuffles and Zipf
+- Test: std/random_test.xo "normal and exp are Go's NormFloat64 and ExpFloat64 on the seeded stream", "perm follows Go's Fisher-Yates over the seeded stream's int mapping", "shuffle follows Go's Fisher-Yates over the seeded stream's int mapping", "zipf is Go's rejection-inversion over the seeded stream's float mapping", "zipf is none for s <= 1 and v < 1, as Go's NewZipf returns nil", "10k seeded draws keep the mean and variance the distributions promise"
+- Shipped in: not yet released
+
+A seeded ChaCha8 stream now has pins for the first 10 normal and exponential
+values, Perm(10), Shuffle over ten elements, and two Zipf cases' first 10
+values, plus the Zipf's nil cases and a 10k-draw mean and variance check.
+NormFloat64 and ExpFloat64 are math/rand/v2's own; the shuffles and Zipf pin
+Go's algorithms over the module's documented int and float mappings, which
+differ from rand.Rand's IntN and Float64 at the word level.
+
 ## 2026-11-19: perf: the x86-64 ChaCha8 block in Go's vertical layout
 
 - Kind: perf
