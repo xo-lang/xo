@@ -3830,10 +3830,6 @@ test "an AddrPort orders as Go's Compare (TestAddrPortCompare sort)" {
 
 test "Prefix overlaps answers Go's TestPrefixOverlaps rows" {
   let zero = Prefix{addr: nt_zero(), len: 0}
-  // Go's own invalid-prefix rows (PrefixFrom at 33 and 129 bits, whose
-  // String is "invalid Prefix" and Overlaps false) are left out: Xo
-  // displays such a hand built Prefix as its len and overlaps it
-  // (xw ask 678, task #1351).
   // Go's PrefixFrom(AddrFrom16(mustIP("1.2.0.0").As16()), 16): the 4-in-6
   // form, so not the IPv4 family.
   let mapped = match nt_addr("::ffff:1.2.0.0").prefix(16) {
@@ -3857,6 +3853,10 @@ test "Prefix overlaps answers Go's TestPrefixOverlaps rows" {
     (nt_pfx("1::1/128"), nt_pfx("2::2/128"), false),
     (nt_pfx("0100::0/8"), nt_pfx("::1/128"), false),
     (mapped, nt_pfx("1.2.3.0/24"), false),
+    // Go's PrefixFrom(mustIP("1.2.3.4"), 33) and (mustIP("2000::"), 129):
+    // invalid, so no overlap (task #1357).
+    (Prefix{addr: nt_addr("1.2.3.4"), len: 33}, nt_pfx("1.2.3.0/24"), false),
+    (Prefix{addr: nt_addr("2000::"), len: 129}, nt_pfx("2000::/64"), false),
   ]
   var bad: List[Str] = []
   for (i, (a, b, want)) in rows.indexed() {
@@ -3931,4 +3931,27 @@ test "every address's display parses back to itself (Go's MarshalText round trip
     }
   }
   expect(bad) == []
+}
+
+// A hand built Prefix whose length is past its family's, or negative, is
+// invalid as in go1.26.11's net/netip (task #1357): String "invalid
+// Prefix", Bits -1, Masked the zero Prefix, Contains, Overlaps and
+// IsSingleIP false.
+test "a Prefix past its family's length is invalid, as Go's (task #1357)" {
+  let rows: List[Prefix] = [
+    Prefix{addr: nt_addr("1.2.3.4"), len: 33},
+    Prefix{addr: nt_addr("2000::"), len: 129},
+    Prefix{addr: nt_addr("1.2.3.4"), len: -1},
+    Prefix{addr: nt_zero(), len: 0},
+  ]
+  var bad: List[Str] = []
+  for (i, p) in rows.indexed() {
+    let got = (p.is_valid(), p.display(), p.bits(), p.masked().display(), p.contains(p.addr), p.overlaps(p), p.is_single_ip())
+    if got != (false, "invalid Prefix", -1, "invalid Prefix", false, false, false) {
+      bad.push("${i}: ${p.is_valid()} ${p.display()} ${p.bits()} ${p.masked().display()} ${p.contains(p.addr)} ${p.overlaps(p)} ${p.is_single_ip()}")
+    }
+  }
+  expect(bad) == []
+  expect(Prefix{addr: nt_addr("1.2.3.4"), len: 32}.is_valid()) == true
+  expect(Prefix{addr: nt_addr("1.2.3.4"), len: 32}.is_single_ip()) == true
 }

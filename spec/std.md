@@ -7444,7 +7444,7 @@ fn (a: Addr) prefix(bits: Int) -> Prefix ! ParseErr     // Addr.Prefix: masked, 
 fn (a: Addr) next() -> Addr?                  // also prev(); None past the family's range
 fn (a: Addr) with_zone(zone: Str) -> Addr     // IPv6 only, as Go
 pub fn prefix_from(addr: Addr, bits: Int) -> Prefix?    // PrefixFrom: not masked; None out of range
-fn (p: Prefix) bits() -> Int                  // also is_single_ip(), overlaps(o)
+fn (p: Prefix) bits() -> Int                  // -1 when invalid; also is_valid(), is_single_ip(), overlaps(o)
 pub struct HardwareAddr { pub bytes: Bytes } derive Ord   // Go's net.HardwareAddr
 pub fn parse_mac(s: Str) -> HardwareAddr ! ParseErr       // Go's net.ParseMAC: 6, 8 or 20 bytes
 fn (a: HardwareAddr) display() -> Str         // 00:00:5e:00:53:01 (Go's HardwareAddr.String)

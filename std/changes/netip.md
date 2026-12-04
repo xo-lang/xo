@@ -1,5 +1,16 @@
 # std/netip changes
 
+## 2026-12-04: fix: a Prefix past its family's length is invalid, as Go's
+
+- Kind: fix
+- Commit: this commit
+- Found by: Go's TestPrefixOverlaps rows left out by task #1351 (xw ask 678; task #1357)
+- Go reference: net/netip netip.go (go1.26.11) Prefix.IsValid, Bits, Masked, Contains, Overlaps, IsSingleIP, String; netip_test.go TestPrefixOverlaps
+- Test: std/netip_test.xo "a Prefix past its family's length is invalid, as Go's (task #1357)" and Go's two PrefixFrom(1.2.3.4, 33) and (2000::, 129) rows in "Prefix overlaps answers Go's TestPrefixOverlaps rows" (both fail at the base)
+- Shipped in: not yet released
+
+A hand built `Prefix{addr, len}` whose len is negative or past the address's family (33 on IPv4, 129 on IPv6) displayed as `1.2.3.4/33` and overlapped and contained addresses. It is now invalid as in Go: `display()` is "invalid Prefix", `bits()` -1 (also for the zero Prefix, which gave 0), `masked()` the zero Prefix, and `contains`, `overlaps` and `is_single_ip` false. New `Prefix.is_valid()` (Go's IsValid).
+
 ## 2026-12-04: test: Go's compare, overlaps, AddrPort and Next/Prev tables
 
 - Kind: test

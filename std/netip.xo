@@ -302,8 +302,12 @@ pub fn (a: Addr) display() -> Str {
   string6(a)
 }
 
+/// Go's Prefix.IsValid: an address and a length from 0 to its family's
+/// (a hand built Prefix{addr, len: 33} on IPv4 is not; task #1357).
+pub fn (p: Prefix) is_valid() -> Bool { p.addr.bits != 0 && p.len >= 0 && p.len <= p.addr.bits }
+
 pub fn (p: Prefix) contains(a: Addr) -> Bool {
-  if p.addr.bits == 0 || !a.zone.is_empty() || a.bits == 0 || p.addr.bits != a.bits {
+  if !p.is_valid() || !a.zone.is_empty() || a.bits == 0 || p.addr.bits != a.bits {
     return false
   }
   let k = if a.bits == 32 { p.len + 96 } else { p.len }
@@ -313,15 +317,15 @@ pub fn (p: Prefix) contains(a: Addr) -> Bool {
 }
 
 pub fn (p: Prefix) masked() -> Prefix {
-  if p.addr.bits == 0 {
-    return p
+  if !p.is_valid() {
+    return Prefix{addr: Addr{bits: 0, hi: 0, lo: 0, zone: ""}, len: 0}
   }
   let k = if p.addr.bits == 32 { p.len + 96 } else { p.len }
   Prefix{addr: mk(p.addr.bits, hi_of(p.addr) & bits_mask(k), lo_of(p.addr) & bits_mask(k - 64), ""), len: p.len}
 }
 
 pub fn (p: Prefix) display() -> Str {
-  if p.addr.bits == 0 {
+  if !p.is_valid() {
     return "invalid Prefix"
   }
   "${p.addr.display()}/${p.len}"
@@ -528,12 +532,12 @@ pub fn prefix_from(addr: Addr, bits: Int) -> Prefix? {
   Some(Prefix{addr: mk(addr.bits, hi_of(addr), lo_of(addr), ""), len: bits})
 }
 
-/// Go's Prefix.Bits.
-pub fn (p: Prefix) bits() -> Int { p.len }
+/// Go's Prefix.Bits: -1 for an invalid prefix.
+pub fn (p: Prefix) bits() -> Int { if p.is_valid() { p.len } else { -1 } }
 
 /// Go's Prefix.Overlaps: whether some address is in both.
 pub fn (p: Prefix) overlaps(o: Prefix) -> Bool {
-  if p.addr.bits == 0 || o.addr.bits == 0 {
+  if !p.is_valid() || !o.is_valid() {
     return false
   }
   if p.addr == o.addr && p.len == o.len {
@@ -553,7 +557,7 @@ pub fn (p: Prefix) overlaps(o: Prefix) -> Bool {
 }
 
 /// Go's Prefix.IsSingleIP: the length is the family's.
-pub fn (p: Prefix) is_single_ip() -> Bool { p.addr.bits != 0 && p.len == p.addr.bits }
+pub fn (p: Prefix) is_single_ip() -> Bool { p.is_valid() && p.len == p.addr.bits }
 
 /// at is the input's rest from where parsing stopped, as bytes.
 fn addr_err(input: Str, msg: Str, at: Bytes) -> ParseErr { ParseErr{what: "ParseAddr", input: input, msg: msg, at: at} }
