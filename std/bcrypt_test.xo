@@ -3,6 +3,7 @@
 // The differential against Go's bcrypt on generated input stays in
 // internal/stdtest/testdata/corpus/bcrypt. Costs are the smallest that
 // keep a case's point; the vectors keep the cost 10 they were made with.
+use std/random
 
 test "bcrypting is easy (TestBcryptingIsEasy)" {
   let h = hash(b"mypassword", os.rand, 0) ?? e => fault(e.display())
@@ -124,4 +125,80 @@ test "a password over 72 bytes is refused (TestPasswordTooLong)" {
     Ok(_) => expect("hashed 73") == "an error"
     Err(e) => expect(e.display()) == "bcrypt: password length exceeds 72 bytes"
   }
+}
+
+// The property against golang.org/x/crypto v0.58.0's bcrypt
+// (internal/goref/bcrypt, task #1416): GenerateFromPassword with the same
+// ChaCha8 salt, CompareHashAndPassword and Cost, on generated passwords
+// and costs.
+
+/// A password of at most 72 bytes (hash's limit), from empty to long.
+fn bc_password(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 4) {
+    0 => b""
+    1 => g.pick([b"a", b"password", b"allmine", "pässwörd".bytes(), "日本語のパスワード".bytes(), b"with\x00nul"])
+    2 => g.bytes(g.int_in(0, 40))
+    3 => "x".repeat(g.int_in(60, 72)).bytes()
+    _ => g.bytes(g.int_in(0, 72))
+  }
+}
+
+/// A password for compare, sometimes over 72 bytes.
+fn bc_any_password(g: testing.Gen) -> Bytes {
+  if g.chance(6) {
+    return "y".repeat(g.int_in(72, 80)).bytes()
+  }
+  bc_password(g)
+}
+
+/// 32 bytes of seed for random.seeded, zero padded.
+fn bc_seed(g: testing.Gen) -> Bytes {
+  let b = g.bytes(32)
+  b + Bytes.zeroed(32 - b.len())
+}
+
+/// h with one part broken: the version, the cost, the prefix, the salt,
+/// the hash, or cut short.
+fn bc_broken(g: testing.Gen, h: Str) -> Str {
+  match g.int_in(0, 5) {
+    0 => "$3a$" + h[4..]
+    1 => h[0..4] + g.pick(["03", "32", "99"]) + h[6..]
+    2 => g.pick(["x", "", "$", "$$2a$"]) + h
+    3 => h[0..g.int_in(0, h.len())]
+    4 => h[0..40] + g.pick(["A", ".", "*", ""]) + h[41..]
+    _ => h.to_upper()
+  }
+}
+
+test "as golang.org/x/crypto/bcrypt: the hash of a fixed salt, compare and cost (task #1416)" for g: testing.Gen {
+  testing.reference("bcrypt")
+  let c = g.int_in(4, 6)
+  let seed = bc_seed(g)
+  let pw = bc_password(g)
+  var h = ""
+  let hgot = match hash(pw, random.seeded(seed), c) {
+    Ok(s) => {
+      h = s
+      "ok " + s
+    }
+    Err(e) => "err " + e.display()
+  }
+  // GenerateFromPassword with crypto/rand.Reader over the same ChaCha8
+  // seed makes the same 60 characters
+  g.expect("hash", seed + Bytes.from_list([UInt8(c)]) + pw, hgot.bytes().to_hex())
+  if h.is_empty() {
+    return
+  }
+  let sent = bc_any_password(g)
+  let hm = if g.chance(4) { bc_broken(g, h) } else { h }
+  let cgot = match compare(hm, sent) {
+    Ok(_) => "ok"
+    Err(e) => "err " + e.display()
+  }
+  g.expect("compare", hm.bytes() + b"\n" + sent, cgot.bytes().to_hex())
+  let cg = match cost(hm) {
+    Ok(n) => "ok ${n}"
+    Err(e) => "err " + e.display()
+  }
+  g.expect("cost", hm.bytes(), cg.bytes().to_hex())
 }

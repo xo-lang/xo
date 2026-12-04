@@ -1,5 +1,16 @@
 # std/bcrypt changes
 
+## 2026-12-04: test: a Go reference property for hash, compare and cost (task #1416)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1416 (std test gaps; the differential was the generated corpus only, no property against the Go library)
+- Go reference: golang.org/x/crypto v0.58.0 bcrypt.GenerateFromPassword, CompareHashAndPassword and Cost (bcrypt.go; the salt from crypto/rand.Reader replaced by math/rand/v2's ChaCha8 over the case's 32 seed bytes, the generator Xo's random.seeded uses)
+- Test: std/bcrypt_test.xo "as golang.org/x/crypto/bcrypt: the hash of a fixed salt, compare and cost" (internal/goref/bcrypt)
+- Shipped in: not yet released
+
+`hash` draws its salt from `random.seeded` over a generated 32 byte seed, and Go's GenerateFromPassword over the same ChaCha8 stream makes the same 60 characters, so the property compares the whole hash byte for byte at costs 4 to 6 and on passwords from empty to 72 bytes. `compare` and `cost` are asked of the same hash, of one made with a wrong, over 72 byte or changed prefix, cost or salt; the error texts are Go's.
+
 ## 2026-12-03: test: a std/bcrypt_test.xo ports x/crypto v0.58.0's bcrypt_test.go (task #1315)
 
 - Kind: test
