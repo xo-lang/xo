@@ -41,7 +41,9 @@ pub struct Schedule {
 /// `@daily`, `@midnight`, `@hourly`, `@every DURATION`; optionally led by
 /// `TZ=Name ` or `CRON_TZ=Name ` (the zone of the schedule; `zone` is the
 /// default). Day of month and day of week both restricted: either matches;
-/// either starred: both must.
+/// either starred (`*` or `?`, alone or `/1`): both must. A step over 1
+/// (`*/10`) is restricted, as in robfig/cron v3 (issue #70; v1 counted it
+/// starred).
 /// robfig's time.LoadLocation of a `TZ=` name: the empty name is UTC, and
 /// an unknown one's text is Go's, the name not quoted (b92).
 fn load_location(name: Str) -> time.Zone ! CronErr {

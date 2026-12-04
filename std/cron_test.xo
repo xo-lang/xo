@@ -118,6 +118,12 @@ test "robfig/cron's TestActivation: the schedule fires at the instant it names" 
     (1341792000, "0 * * 1,15 * *", false),
     (1342310400, "0 * * 1,15 * *", true),
     (1342310400, "0 * * */2 * Sun", true),
+    // robfig #70: a stepped day field is restricted (no starBit), so
+    // */10 with Sun matches either one (task #1288)
+    (1342310400, "0 * * */10 * Sun", true),
+    (1341964800, "0 * * */10 * Sun", true),
+    (1341705600, "0 * * */10 * Sun", true),
+    (1342051200, "0 * * */10 * Sun", false),
   ] {
     let s = p.parse(spec).or_fault(spec)
     let got = s.next(Time.UNIX_EPOCH + Duration.from_secs_int(u - 1)).map(fn(x: Time) -> Int { x.unix() }) == Some(u)

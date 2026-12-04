@@ -1,5 +1,15 @@
 # std/cron changes
 
+## 2026-12-04: test: a stepped day field is restricted, as in robfig/cron v3 (task #1288)
+
+- Kind: test
+- Commit: this push
+- Found by: ask #654 (ds-1, task #1279): robfig v1.2.0's TestActivation expects `0 * * */10 * Sun` not to fire on Sunday 2012-07-15; std/cron fires. std/cron follows v3.0.1 (decision 0474), where a step over 1 clears starBit (parser.go getRange, issue #70) and that row expects a firing, so the behavior is kept
+- Go reference: robfig/cron v3.0.1 spec_test.go TestActivation (Copyright 2012 Rob Figueiredo, MIT)
+- Test: std/cron_test.xo: v3's `*/10 * Sun` row, plus a day 11 Wednesday and a day 8 Sunday (either matches) and a day 12 Thursday (neither); the doc comment says which fields count as starred
+- Shipped in: not yet released
+- Timing: none
+
 ## 2026-12-04: test: robfig/cron's parser and activation tables ported (task #1279)
 
 - Kind: test
