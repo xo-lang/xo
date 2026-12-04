@@ -18,12 +18,15 @@ use std/compress
 use std/crc32
 use std/image
 
-/// The size and image type of a PNG (Go's image.Config; the palette is
-/// not read).
+/// The size and image type of a PNG (Go's image.Config). `palette` is
+/// Go's ColorModel for a Paletted image: the PLTE chunk's entries (or as
+/// many as a longer tRNS chunk names), one `0xRRGGBBAA` (not premultiplied)
+/// each with the tRNS chunk's alpha; empty for any other model.
 pub struct Config {
   pub width: Int
   pub height: Int
   pub model: image.Model
+  pub palette: List[Int] = []
 }
 
 /// Go's png.CompressionLevel: Default (std/compress's default level), None,
@@ -72,7 +75,8 @@ pub fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! PngErr 
 /// Go's png.DecodeConfig: the size and image type without the pixels.
 pub fn decode_config(data: Bytes) -> Config ! PngErr {
   let (d, _) = walk(data, true, 4611686018427387904)?
-  Config{width: d.w, height: d.h, model: model_of(d.cb, d.use_t)}
+  let palette = if cb_paletted(d.cb) { palette_of(d, d.npal) } else { [] }
+  Config{width: d.w, height: d.h, model: model_of(d.cb, d.use_t), palette: palette}
 }
 
 /// Go's png.Encoder.Encode: Gray is 8 bit gray, Gray16 16 bit gray, a
@@ -1473,6 +1477,11 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) 
             // the rows (wrapped by decode); a cut is the stream's own
             // unexpected EOF. Rows short of a stream that ended cleanly
             // read nothing more
+            if (stop == 2 || stop == 3) && z.len() < 2 {
+              // the data ran out inside the zlib header: Go's
+              // zlib.NewReader fails, unwrapped, before any row
+              return Err(PngErr.Truncated)
+            }
             let ds = e.display()
             let rows_out = ds == "png: invalid format: not enough pixel data" && stream_ran_out(z, expected_size(d) + 2)
             let tail_out = ds == "png: invalid format: unexpected EOF"

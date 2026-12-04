@@ -4,6 +4,7 @@
 use std/binary
 use std/compress
 use std/crc32
+use std/embed
 use std/image
 use std/testing
 
@@ -442,5 +443,353 @@ test "as Go's image/png TestDimensionOverflow: a header whose pixels overflow is
   match decode_config(data) {
     Ok(_) => fault("the oversized header has a config")
     Err(e) => expect(e.display()) == "png: unsupported feature: dimension overflow"
+  }
+}
+
+// Conformance with Go's image/png on its own test images (task #1339).
+// testdata/png holds Go's image/png testdata (go1.26.11): the PngSuite
+// images its reader and writer tests read (pngsuite/, license in
+// pngsuite/README) and its other fixtures; want.txt is Go's Decode of each,
+// written by want.go.
+
+const PNG_CORPUS: embed.Dir = embed("testdata/png")
+
+/// A corpus file by its path under testdata/png.
+fn pc_read(path: Str) -> Bytes { PNG_CORPUS.read("testdata/png/${path}") ?? fault("no ${path}") }
+
+/// An image as its model, size, the CRC-32 of its pix (Go's layout) and
+/// its palette; an error as its text (want.go's line).
+fn pc_line(data: Bytes) -> Str {
+  match decode(data) {
+    Ok(im) => {
+      var pal = ""
+      for p in im.palette {
+        pal = pal + ",${p}"
+      }
+      "${im.model} ${im.width}x${im.height} ${crc32.checksum(im.pix)} ${im.palette.len()}${pal}"
+    }
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+/// The first pixel where a and b (b's corner at a's) differ, as Go's
+/// writer_test diff; "" when every one is the same.
+fn pc_diff(a: image.Image, b: image.Image) -> Str {
+  if a.width != b.width || a.height != b.height {
+    return "dimensions differ: ${a.width}x${a.height} vs ${b.width}x${b.height}"
+  }
+  for y in 0..a.height {
+    for x in 0..a.width {
+      let c0 = a.at(a.min_x + x, a.min_y + y)
+      let c1 = b.at(b.min_x + x, b.min_y + y)
+      if c0 != c1 {
+        return "colors differ at (${x}, ${y})"
+      }
+    }
+  }
+  ""
+}
+
+fn pc_suite() -> List[Str] {
+  var out: List[Str] = []
+  for p in PNG_CORPUS.paths() {
+    if p.starts_with("testdata/png/pngsuite/") && p.ends_with(".png") {
+      out.push(p["testdata/png/".len()..])
+    }
+  }
+  out
+}
+
+test "as Go's image/png TestReader: every PngSuite image and fixture decodes to Go's pixels, palette and errors" {
+  var rows = 0
+  for line in (PNG_CORPUS.read_text("testdata/png/want.txt") ?? fault("want.txt")).lines() {
+    if line.is_empty() || line.starts_with("#") {
+      continue
+    }
+    let (path, _) = line.cut("\t") ?? fault("want.txt line ${line}")
+    expect("${path}\t${pc_line(pc_read(path))}") == line
+    rows += 1
+  }
+  // every image in the corpus has a row
+  var pngs = 0
+  for p in PNG_CORPUS.paths() {
+    if p.ends_with(".png") {
+      pngs += 1
+    }
+  }
+  expect(rows) == pngs
+  expect(pc_suite().len()) == 35
+}
+
+test "as Go's image/png TestPalettedDecodeConfig and TestDecodePalettedWithTransparency: decode_config gives the palette" {
+  for name in ["basn3p01", "basn3p02", "basn3p04", "basn3p08", "basn3p08-trns"] {
+    let data = pc_read("pngsuite/${name}.png")
+    let c = decode_config(data) ?? _ => fault("${name} config")
+    expect(c.model) == image.Model.Paletted
+    expect(c.palette.is_empty()) == false
+    // Go's DecodeConfig palette is the PLTE chunk's; decode's image may
+    // carry more (indexes past it read as opaque black)
+    let im = decode(data) ?? _ => fault("${name} decode")
+    expect(im.palette[..c.palette.len()]) == c.palette
+  }
+  // go.dev/issue/54325: 16 PLTE entries, one tRNS alpha of 0 for entry 0
+  let src = pt_hex("89504e470d0a1a0a0000000d4948445200000020000000200403000000815467c700000030504c544500000000ffff0e" +
+    "0023277bb12d0a493f19785fcde46969e47159538011148b00a98d95cb992f6bd72991d77bbaffe3d713c6d358000000" +
+    "0174524e530040e6d866000000fd4944415428cf63600083550c68609d029a80de237415ef5094702dd27b87a284ebee" +
+    "bb776f5194e8bd7df7ee12b280d23d540126101f59400fc8d77e84701cd7bab74adada7711f6ac5aa5f4f9bffd3d246b" +
+    "9894f4ff7f524216300ed9ed6a8cec106553976023641d8a2ec62e42083d4cca81c182a6a246083d4aa182c682a14a08" +
+    "3dfaa681a1a2c19f1066d42b870a861a7d57809b99af621a1aecf00d662a7b5abad264634ba6b2b402a812b524a5992e" +
+    "3395d49210eed059b96ad62124b7339d010164bfac59b2caeb149280d69a534a6b4e2d4252a1732854e7906a00929245" +
+    "a140842ce0c4a0b22814c167e9506060ea7040120079540922000030f35287c6e4bd700000000049454e44ae426082")
+  let c = decode_config(src) ?? _ => fault("issue 54325 config")
+  expect(c.palette.len()) == 16
+  expect(c.palette[0] & 255) == 0
+  let im = decode(src) ?? _ => fault("issue 54325 decode")
+  expect(im.palette[0] & 255) == 0
+  // other models have no palette
+  expect((decode_config(pc_read("pngsuite/basn2c08.png")) ?? _ => fault("rgb config")).palette.is_empty()) == true
+}
+
+test "as Go's image/png TestInterlaced: an Adam7 image decodes as its plain twin" {
+  let a = decode(pc_read("gray-gradient.png")) ?? _ => fault("plain")
+  let b = decode(pc_read("gray-gradient.interlaced.png")) ?? _ => fault("interlaced")
+  expect(b.model) == a.model
+  expect(b.width) == a.width
+  expect(b.height) == a.height
+  expect(b.pix) == a.pix
+}
+
+test "as Go's image/png TestIncompleteIDATOnRowBoundary: pixel data one row short is an error" {
+  let ihdr = pt_hex("0000000d49484452000000010000000208000000" + "00bceae9fb")
+  let idat = pt_hex("0000000e49444154789c626200040000ffff00060003fad059ae")
+  let iend = pt_hex("0000000049454e44ae426082")
+  match decode(pt_hex("89504e470d0a1a0a") + ihdr + idat + iend) {
+    Ok(_) => fault("a 1x2 image with one row decoded")
+    Err(_) => ()
+  }
+}
+
+test "as Go's image/png TestPaletted8OutOfRangePixel: an index past the palette reads as opaque black" {
+  let im = decode(pc_read("invalid-palette.png")) ?? _ => fault("invalid-palette.png decodes")
+  expect(im.at(15, 15)) == image.from_rgba(0, 0, 0, 255)
+}
+
+/// Go's paeth_test slowPaeth.
+fn pc_slow_paeth(a: Int, b: Int, c: Int) -> Int {
+  let p = a + b - c
+  let pa = abs_int(p - a)
+  let pb = abs_int(p - b)
+  let pc = abs_int(p - c)
+  if pa <= pb && pa <= pc {
+    a
+  } else if pb <= pc {
+    b
+  } else {
+    c
+  }
+}
+
+test "as Go's image/png TestPaeth: paeth is the spec's predictor" {
+  var a = 0
+  while a < 256 {
+    var b = 0
+    while b < 256 {
+      var c = 0
+      while c < 256 {
+        expect((a, b, c, paeth(a, b, c))) == (a, b, c, pc_slow_paeth(a, b, c))
+        c += 15
+      }
+      b += 15
+    }
+    a += 15
+  }
+}
+
+/// A 2 row PNG of color type ct and depth dep whose rows are `row0`
+/// (filter none) and `row1` under filter f.
+fn pc_two_rows(ct: Int, dep: Int, width: Int, row0: Bytes, f: Int, row1: Bytes) -> Bytes {
+  let ihdr = binary.u32_be(width) + binary.u32_be(2) + Bytes.from_list([UInt8(dep), UInt8(ct), 0, 0, 0])
+  let raw = pt_byte(0) + row0 + pt_byte(f) + row1
+  pt_hex("89504e470d0a1a0a") + pt_chunk("IHDR", ihdr) + pt_chunk("IDAT", compress.zlib(raw)) + pt_chunk("IEND", b"")
+}
+
+test "as Go's image/png TestPaethDecode: a Paeth filtered row decodes as the slow unfilter" for g: testing.Gen {
+  // bytes per pixel 1, 2, 3, 4, 6 and 8 (gray, gray+alpha, RGB, RGBA at 8
+  // bits, RGB and RGBA at 16); Go's filterPaeth test also runs 5 and 7,
+  // which no PNG layout has
+  let (ct, dep, bpp) = g.pick([(0, 8, 1), (4, 8, 2), (2, 8, 3), (6, 8, 4), (2, 16, 6), (6, 16, 8)])
+  let width = 32 / bpp
+  let n = width * bpp
+  let prev = pt_rand(g, n)
+  let cdat = pt_rand(g, n)
+  var want: List[UInt8] = []
+  for i in 0..n {
+    let a = if i >= bpp { Int(want[i - bpp]) } else { 0 }
+    let c = if i >= bpp { Int(prev[i - bpp]) } else { 0 }
+    want.push(UInt8((Int(cdat[i]) + pc_slow_paeth(a, Int(prev[i]), c)) & 255))
+  }
+  let got = decode(pc_two_rows(ct, dep, width, prev, 4, cdat)) ?? _ => fault("paeth rows")
+  let plain = decode(pc_two_rows(ct, dep, width, prev, 0, Bytes.from_list(want))) ?? _ => fault("plain rows")
+  expect(got.pix) == plain.pix
+}
+
+test "as Go's image/png TestWriter: every PngSuite image round trips through encode" {
+  for p in pc_suite() {
+    let m0 = decode(pc_read(p)) ?? _ => fault("${p} decodes")
+    let enc = encode(m0) ?? _ => fault("${p} encodes")
+    let m2 = decode(enc) ?? _ => fault("${p} encoded decodes")
+    expect("${p} ${pc_diff(m0, m2)}") == "${p} "
+  }
+}
+
+test "as Go's image/png TestWriterPaletted: the palette length picks the bit depth and row size" {
+  let width = 32
+  let height = 16
+  for (plen, depth, datalen) in [(256, 8, (1 + width) * height), (128, 8, (1 + width) * height), (16, 4, (1 + width / 2) * height), (4, 2, (1 + width / 4) * height), (2, 1, (1 + width / 8) * height)] {
+    var m0 = image.blank(width, height, image.Model.Paletted)
+    var pal: List[Int] = []
+    for i in 0..plen {
+      pal.push((i << 24) | (i << 16) | (i << 8) | 255)
+    }
+    m0.palette = pal
+    var pix: List[UInt8] = []
+    for i in 0..width * height {
+      pix.push(UInt8(i % plen))
+    }
+    m0.pix = Bytes.from_list(pix)
+    let data = encode(m0) ?? _ => fault("plen ${plen} encodes")
+    var i = 8
+    var idat = b""
+    while i < data.len() - 12 {
+      let length = binary.get_u32_be(data, i)
+      let name = data[i + 4..i + 8].to_str() ?? fault("chunk name")
+      if name == "IHDR" {
+        expect((plen, Int(data[i + 16]))) == (plen, depth)
+      } else if name == "IDAT" {
+        idat = idat + data[i + 8..i + 8 + length]
+      }
+      i += 12 + length
+    }
+    let raw = compress.unzlib(idat) ?? _ => fault("plen ${plen} IDAT inflates")
+    expect((plen, raw.len())) == (plen, datalen)
+    expect(pc_diff(m0, decode(data) ?? _ => fault("plen ${plen} decodes"))) == ""
+  }
+}
+
+test "as Go's image/png TestWriterLevels: None is larger than Default and both decode" {
+  let m = image.blank(100, 100, image.Model.NRGBA)
+  let b1 = encode(m) ?? _ => fault("default")
+  let b2 = encode(m, level: Compression.None) ?? _ => fault("none")
+  expect(b2.len() > b1.len()) == true
+  expect(pc_diff(m, decode(b1) ?? _ => fault("default decodes"))) == ""
+  expect(pc_diff(m, decode(b2) ?? _ => fault("none decodes"))) == ""
+}
+
+test "as Go's image/png TestSubImage: a sub image encodes as its own pixels" {
+  var m = image.blank(256, 256, image.Model.RGBA)
+  for y in 0..256 {
+    for x in 0..256 {
+      m.set(x, y, image.from_rgba(x, y, 0, 255))
+    }
+  }
+  let m0 = m.sub_image(image.Rect{x0: 50, y0: 30, x1: 250, y1: 130})
+  let m1 = decode(encode(m0) ?? _ => fault("sub encodes")) ?? _ => fault("sub decodes")
+  expect(m1.width) == 200
+  expect(m1.height) == 100
+  expect(pc_diff(m0, m1)) == ""
+}
+
+test "as Go's image/png TestWriteRGBA: transparent, opaque, mixed and translucent RGBA round trip as NRGBA" {
+  let width = 640
+  let height = 480
+  var transparent = image.blank(width, height, image.Model.RGBA)
+  var opaque = image.blank(width, height, image.Model.RGBA)
+  var mixed = image.blank(width, height, image.Model.RGBA)
+  var translucent = image.blank(width, height, image.Model.RGBA)
+  for y in 0..height {
+    for x in 0..width {
+      let oc = image.from_rgba(x & 255, y & 255, (y + x) & 255, 255)
+      // Go's color.RGBA{x%128, y%128, (y+x)%128, 128}: premultiplied
+      let tc = image.from_rgba64((x & 255) % 128 * 257, (y & 255) % 128 * 257, ((y + x) & 255) % 128 * 257, 128 * 257)
+      opaque.set(x, y, oc)
+      translucent.set(x, y, tc)
+      if y % 2 == 0 {
+        mixed.set(x, y, oc)
+      }
+    }
+  }
+  for (name, m0) in [("transparent", transparent), ("opaque", opaque), ("mixed", mixed), ("translucent", translucent)] {
+    let m1 = decode(encode(m0) ?? _ => fault("${name} encodes")) ?? _ => fault("${name} decodes")
+    expect("${name} ${pc_diff(m0.to_nrgba(), m1)}") == "${name} "
+  }
+}
+
+/// A chunk's offsets in a PNG: (start, data length, type).
+fn pc_chunks(data: Bytes) -> List[(Int, Int, Str)] {
+  var out: List[(Int, Int, Str)] = []
+  var i = 8
+  while i + 8 <= data.len() {
+    let length = binary.get_u32_be(data, i)
+    out.push((i, length, data[i + 4..i + 8].to_str() ?? "?"))
+    i += 12 + length
+  }
+  out
+}
+
+test "a PngSuite image cut at any length, or with any chunk's checksum broken, is an error, never a panic" {
+  let data = pc_read("pngsuite/basn3p08-trns.png")
+  // every cut before IEND fails with Go's error (go1.26.11): the cut
+  // lengths where the text changes. 1022 and 1023 leave the IDAT chunk
+  // without the 2 bytes of the zlib header, which Go's zlib.NewReader
+  // reports as a bare unexpected EOF (std/png said not enough pixel data)
+  var dist = ""
+  var prev = ""
+  for n in 0..data.len() - 12 {
+    let e = match decode(data[..n]) {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+    if e != prev {
+      dist = dist + "${n}: ${e}; "
+      prev = e
+    }
+  }
+  expect(dist) == "0: unexpected EOF; 1024: png: invalid format: not enough pixel data; 1517: png: invalid format: unexpected EOF; 1522: unexpected EOF; "
+  for (at, length, name) in pc_chunks(data) {
+    let bad = pt_set(data, at + 8 + length, Int(data[at + 8 + length]) ^ 1)
+    match decode(bad) {
+      Ok(_) => fault("${name} with a bad checksum decoded")
+      Err(e) => expect("${name} ${e.display()}") == "${name} png: invalid format: invalid checksum"
+    }
+  }
+}
+
+test "a bad IHDR field is Go's error" {
+  // basn0g08's IHDR (32x32 gray 8 bit) with one field changed; each want is
+  // Go's image/png Decode error (go1.26.11)
+  let data = pc_read("pngsuite/basn0g08.png")
+  // offset of the IHDR data: 8 (signature) + 8 (length and type)
+  let cases = [
+    (16, 0, "png: invalid format: non-positive dimension"),
+    (24, 3, "png: unsupported feature: bit depth 3, color type 0"),
+    (25, 1, "png: unsupported feature: bit depth 8, color type 1"),
+    // a palette image needs its PLTE chunk before IDAT
+    (25, 3, "png: invalid format: chunk out of order"),
+    (26, 1, "png: unsupported feature: compression method"),
+    (27, 1, "png: unsupported feature: filter method"),
+    (28, 2, "png: invalid format: invalid interlace method"),
+  ]
+  for (at, v, want) in cases {
+    var b = pt_set(data, at, v)
+    if at == 16 {
+      b = pt_set(pt_set(pt_set(b, 17, 0), 18, 0), 19, 0)
+    }
+    // the checksum of the changed IHDR
+    let tb = b[12..29]
+    let fixed = b[..29] + binary.u32_be(crc32.checksum(tb)) + b[33..]
+    match decode(fixed) {
+      Ok(_) => fault("IHDR byte ${at} = ${v} decoded")
+      Err(e) => expect(e.display()) == want
+    }
   }
 }

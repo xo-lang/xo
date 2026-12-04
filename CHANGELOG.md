@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- std/png (task #1339): `png.Config` gains `palette`, a Paletted image's colors with tRNS alpha (Go's DecodeConfig ColorModel). A PNG cut inside the zlib header is now `unexpected EOF`, as in Go, not "not enough pixel data".
 - Fix (xo test, task #1337): `xo test --std-module=M` builds in a directory of its own per std tree, so two checkouts testing one std module at once (two gates on one host) no longer run each other's test binary ("no test with this index").
 - Fix (std/grpc, task #1333): a call whose timeout is 0 or less (`timeout: Some(0s)`, a negative duration, a client default or method config timeout of 0) fails at once with DeadlineExceeded "context deadline exceeded", as grpc-go's call on an expired context; it ran with no deadline before (since v0.47.0 or earlier).
 - Fix (wasm, task #1327): in a WASI test module (`xo test --backend=wasm`), `Clock.sleep` now waits on the test world's virtual clock in the task runtime's scheduler: a sleeping task is canceled by its scope, `with_timeout`, or `s.cancel`, and the clock moves to the earliest deadline when every task waits, as on native. It moved the clock at once and returned, so a timeout never cut a sleep. And on wasm a `with_timeout` whose deadline fired no longer leaves `task.deadline` at the passed time for the next `with_timeout`.

@@ -1,5 +1,33 @@
 # std/png changes
 
+## 2026-12-04: fix: data cut inside the zlib header is a bare unexpected EOF, as in Go
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1339 (the new cut table over basn3p08-trns.png)
+- Go reference: image/png reader.go readImagePass (zlib.NewReader's error is returned unwrapped; go1.26.11)
+- Test: std/png_test.xo "a PngSuite image cut at any length, or with any chunk's checksum broken, is an error, never a panic"
+- Shipped in: not yet released
+
+A PNG whose IDAT data ends before the 2 byte zlib header was
+`png: invalid format: not enough pixel data`; it is now `unexpected EOF`
+(`PngErr.Truncated`), Go's error for the same bytes.
+
+## 2026-12-04: feature and test: `Config.palette`, PngSuite and Go's reader and writer tests
+
+- Kind: feature, test
+- Commit: this commit
+- Found by: task #1339 (png and jpeg conformance)
+- Go reference: image/png reader_test.go TestReader, TestPalettedDecodeConfig, TestDecodePalettedWithTransparency, TestInterlaced, TestIncompleteIDATOnRowBoundary, TestPaletted8OutOfRangePixel; paeth_test.go TestPaeth, TestPaethDecode; writer_test.go TestWriter, TestWriterPaletted, TestWriterLevels, TestSubImage, TestWriteRGBA (go1.26.11)
+- Test: std/png_test.xo "as Go's image/png ..." (twelve tests), the cut and checksum table, the bad IHDR table
+- Shipped in: not yet released
+
+`decode_config` gives a Paletted image's palette (Go's DecodeConfig
+ColorModel), with tRNS alpha. std/testdata/png holds Go's image/png test
+images (the 35 PngSuite images, with their license, and Go's fixtures) and
+want.txt, Go's decode of each (model, size, CRC-32 of the pixels, palette,
+or error text), which the corpus test matches.
+
 ## 2026-12-04: test: Go's image/png reader fixtures the corpus lacks
 
 - Kind: test

@@ -10208,7 +10208,7 @@ layout, so the pixel bytes are what Go's decoder returns and what Go's
 encoder takes. Pure; decode and encode go through std/compress.
 
 ```xo
-struct Config { width: Int, height: Int, model: image.Model }
+struct Config { width: Int, height: Int, model: image.Model, palette: List[Int] = [] }  // palette: Paletted only, with tRNS alpha (Go's ColorModel)
 enum Compression { Default, None, Speed, Best } derive Eq
 open enum PngErr { Format(msg: Str), Unsupported(msg: Str), Truncated, Flate(msg: Str) }
 fn (e: PngErr) display() -> Str
