@@ -1,5 +1,17 @@
 # std/gif changes
 
+## 2026-12-04: test: Go's image/gif named reader and writer cases
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1277 (test gaps; the generated corpus carries the bytes but not these named cases)
+- Go reference: image/gif reader_test.go and writer_test.go TestDecodeMemoryConsumption, TestBounds, TestEncodeBadPalettes, TestEncodeAllFramesOutOfBounds, TestEncodeImplicitConfigSize, TestEncodeNonZeroMinPoint, TestLoopCount, TestTransparentIndex (go1.26.1)
+- Test: std/gif_test.xo "as Go's image/gif ..." (six tests)
+
+The max_pixels and frame-bounds decoder refusals, the empty, oversized and
+too-wide encoder refusals, the implicit config size, the origin shift of
+Encode, and loop counts with a transparent palette entry are module tests now.
+
 ## 2026-11-15: fix: the bad version error quotes as Go's %q
 
 - Kind: fix

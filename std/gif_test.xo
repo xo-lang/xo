@@ -257,3 +257,92 @@ test "std/gif decodes written and mutated GIFs as Go's image/gif" for g: testing
   }
   g.expect("gif", d, gt_answer(d).bytes().to_hex())
 }
+
+// The named tests below are Go's image/gif reader_test.go and
+// writer_test.go, as the Xo API has them (The Go Authors, BSD license); the
+// generated corpus does not carry them as named rows.
+
+fn gt_img(w: Int, h: Int, pal: List[Int], min_x: Int = 0, min_y: Int = 0) -> image.Image {
+  image.Image{width: w, height: h, model: image.Model.Paletted, pix: Bytes.zeroed(w * h), stride: w, palette: pal, min_x: min_x, min_y: min_y}
+}
+
+test "as Go's image/gif TestDecodeMemoryConsumption: max_pixels refuses a frame over it" {
+  let pal = [0xff0000ff, 0x00ff00ff]
+  let data = encode(gt_img(4, 4, pal)).or_fault("encode")
+  match decode(data, max_pixels: 15) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "image too large"
+  }
+  expect(decode(data, max_pixels: 16).is_ok()) == true
+  match decode_all(data, max_pixels: 0) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "image too large"
+  }
+}
+
+test "as Go's image/gif TestBounds: a frame outside the logical screen is refused" {
+  let data = encode(gt_img(2, 2, [0xff0000ff, 0x00ff00ff])).or_fault("encode")
+  // the screen's width and height: little endian at bytes 6 and 8, after "GIF89a"
+  let small = gt_set(gt_set(gt_set(gt_set(data, 6, 1), 7, 0), 8, 1), 9, 0)
+  match decode(small) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: frame bounds larger than image bounds"
+  }
+  expect(decode_config(small).or_fault("config").width) == 1
+  expect(decode_config(small).or_fault("config").height) == 1
+}
+
+test "as Go's image/gif TestEncodeBadPalettes: an empty or over 256 entry palette is refused" {
+  match encode_all(Gif{frames: [gt_img(1, 1, [])], delay: [0], disposal: [], loop_count: -1, width: 1, height: 1, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: cannot encode image block with empty palette"
+  }
+  var p257: List[Int] = []
+  for i in 0..257 {
+    p257.push((i << 24) | (i << 16) | (i << 8) | 255)
+  }
+  match encode_all(Gif{frames: [gt_img(1, 1, p257)], delay: [0], disposal: [], loop_count: -1, width: 1, height: 1, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: cannot encode color table with more than 256 entries"
+  }
+  match encode(gt_img(70000, 1, [0xff0000ff])) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: image is too large to encode"
+  }
+}
+
+test "as Go's image/gif TestEncodeAllFramesOutOfBounds and TestEncodeImplicitConfigSize" {
+  let pal = [0xff0000ff, 0x00ff00ff]
+  let f = gt_img(3, 3, pal)
+  match encode_all(Gif{frames: [f], delay: [0], disposal: [], loop_count: -1, width: 2, height: 2, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: image block is out of bounds"
+  }
+  let data = encode_all(Gif{frames: [f], delay: [0], disposal: [], loop_count: -1, width: 0, height: 0, palette: [], background_index: 0}).or_fault("encode_all")
+  let c = decode_config(data).or_fault("config")
+  expect([c.width, c.height]) == [3, 3]
+}
+
+test "as Go's image/gif TestEncodeNonZeroMinPoint: Encode shifts a nonzero origin to 0, 0" {
+  let pal = [0xff0000ff, 0x00ff00ff]
+  for (x, y) in [(-8, -9), (-4, -4), (-3, 3), (0, 0), (2, 2)] {
+    let data = encode(gt_img(2, 2, pal, min_x: x, min_y: y)).or_fault("encode")
+    let im = decode(data).or_fault("decode")
+    expect([im.min_x, im.min_y]) == [0, 0]
+    expect([im.width, im.height]) == [2, 2]
+  }
+}
+
+test "as Go's image/gif TestLoopCount and TestTransparentIndex: loop counts and a transparent entry" {
+  let pal = [0xff0000ff, 0x00000000, 0x00ff00ff]
+  let f1 = gt_img(1, 1, pal)
+  let f2 = gt_img(1, 1, pal)
+  for (loop, want) in [(-1, -1), (0, 0), (3, 3)] {
+    let data = encode_all(Gif{frames: [f1, f2], delay: [5, 6], disposal: [2, 3], loop_count: loop, width: 1, height: 1, palette: pal, background_index: 1}).or_fault("encode_all")
+    let g = decode_all(data).or_fault("decode_all")
+    expect("${g.loop_count} ${g.delay.debug()} ${g.disposal.debug()} ${g.background_index}") == "${want} [5, 6] [2, 3] 1"
+    // the table is padded to a power of two entries, as Go's decoder keeps it
+    expect(g.frames[0].palette[0..pal.len()]) == pal
+    expect(g.frames[0].palette.len()) == 4
+  }
+}
