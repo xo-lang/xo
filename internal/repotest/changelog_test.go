@@ -44,12 +44,32 @@ func changelogSections(text string) map[string]string {
 // changelogEditedBefore pins released sections that already differed from their
 // tag when this test was added (2026-11-13): older merge backs misfiled lines
 // (v0.38.1 and v0.33.1 lost lines; v0.39.0's tag files decision 0488's line
-// under another heading). The value is the SHA-256 of main's section, so any
-// further edit of these fails too.
+// under another heading). The value is changelogPinSum of main's section, so
+// any further edit of these fails too.
 var changelogEditedBefore = map[string]string{
-	"v0.39.0": "f44d13df9e25c2c1ce7117af5fd7677c785d5b36d83663be56695cf3260ed844",
-	"v0.38.1": "e3dc8b83e074165f50b7eb322f6a2edc0f24b05b561dfeed0d108aaf10362bc0",
+	"v0.39.0": "96a06a20fdfeb432b0851d90a2ced711cb51a8d0e7a144aabfbc3f950b473fd8",
+	"v0.38.1": "4ed07f9afee1dbd7b4c93b83e505cfe2d3b9209a0faadd5c213a424b8f566c6d",
 	"v0.33.1": "e9a2df92f29c82d116971ba648d631232109daed9fb8dad1aaaf8bd4c85cf632",
+}
+
+// changelogCommit is a commit hash in CHANGELOG text: 7 to 40 lower case hex
+// digits with at least one digit (changelogPinSum checks the digit).
+var changelogCommit = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+
+// changelogPinSum is the SHA-256 of a section with each commit hash replaced
+// by "<commit>": the public tree's publish rewrite gives every commit a new
+// hash, also inside CHANGELOG text (public v0.38.1 names 3652d1880 where
+// main names 81a0c9284), so a sum of the raw text failed the public gate.yml
+// (task #1258, run 47256615705). Any other edit still changes the sum.
+func changelogPinSum(body string) string {
+	masked := changelogCommit.ReplaceAllStringFunc(body, func(h string) string {
+		if strings.ContainsAny(h, "0123456789") {
+			return "<commit>"
+		}
+		return h
+	})
+	sum := sha256.Sum256([]byte(masked))
+	return hex.EncodeToString(sum[:])
 }
 
 // TestChangelogReleasedSectionsUnchanged: a released `## vX.Y.Z` section of
@@ -75,8 +95,7 @@ func TestChangelogReleasedSectionsUnchanged(t *testing.T) {
 			continue
 		}
 		if want, pinned := changelogEditedBefore[v]; pinned {
-			sum := sha256.Sum256([]byte(body))
-			if got := hex.EncodeToString(sum[:]); got != want {
+			if got := changelogPinSum(body); got != want {
 				t.Errorf("CHANGELOG.md %s: the released section changed (sha256 %s, pinned %s); released sections are the text that shipped, add the change under Unreleased", v, got, want)
 			}
 			continue
@@ -107,5 +126,21 @@ func TestChangelogReleasedSectionsUnchanged(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Skip("no release tags in this checkout")
+	}
+}
+
+// TestChangelogPinSumIgnoresCommits: the publish rewrite's new commit hashes
+// keep a pinned section's sum (task #1258), and a word edit changes it.
+func TestChangelogPinSumIgnoresCommits(t *testing.T) {
+	priv := "- Fix (81a0c9284): the arm64 header names sha3; deadbeef stays."
+	pub := "- Fix (3652d1880): the arm64 header names sha3; deadbeef stays."
+	if changelogPinSum(priv) != changelogPinSum(pub) {
+		t.Errorf("a rewritten commit hash changed the pin sum")
+	}
+	if changelogPinSum(priv) == changelogPinSum(strings.Replace(priv, "names", "drops", 1)) {
+		t.Errorf("a word edit kept the pin sum")
+	}
+	if changelogPinSum(priv) == changelogPinSum(strings.Replace(priv, "deadbeef", "deadbeee", 1)) {
+		t.Errorf("an all-letter hex word is not a commit and must count")
 	}
 }
