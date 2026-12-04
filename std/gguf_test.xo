@@ -41,6 +41,26 @@ test "load reads the metadata and the tensor table" {
   expect(f.region(h).u16_le(0)) == 0x3c00
 }
 
+test "data_start is the table's end rounded up to the alignment, and a tensor's bytes are there in the file (task #942)" {
+  let b = sample(3)
+  os.fs.write("tiny_start.gguf", b) ?? e => fault("${e}")
+  let f = load(os.fs, "tiny_start.gguf") ?? e => fault("${e}")
+  // sample()'s header (24 bytes), metadata (36 + 32) and tensor table
+  // (41 + 33) end at 166; the data starts at the next multiple of 32, and
+  // is the file's last 36 bytes (w's 16, 16 of padding, h's 4)
+  let head = 166
+  expect(f.data_start()) == (head + 31) / 32 * 32
+  expect(f.data_start()) == b.len() - 36
+  expect(f.data_start() % f.alignment) == 0
+  let w = f.get("w") ?? fault("no w")
+  let h = f.get("h") ?? fault("no h")
+  expect(b[f.data_start() + w.offset..f.data_start() + w.offset + w.size]) == f.region(w).bytes(0, w.size)
+  expect(b[f.data_start() + h.offset..f.data_start() + h.offset + h.size]) == f.region(h).bytes(0, h.size)
+  let meta = Bytes.join(["GGUF".bytes(), binary.u32_le(3), binary.u64_le(0), binary.u64_le(1), text("k"), binary.u32_le(4), binary.u32_le(7)], "".bytes())
+  let m = load_bytes(os.fs, "meta_only_start.gguf", meta) ?? e => fault("${e}")
+  expect(m.data_start()) == meta.len()
+}
+
 test "a file that is not GGUF or of another version is an error" {
   os.fs.write("bad.gguf", "GGUX0000000000000000000000000000".bytes()) ?? e => fault("${e}")
   match load(os.fs, "bad.gguf") {

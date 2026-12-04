@@ -1,5 +1,16 @@
 # std/gguf changes
 
+## 2026-12-04: feature: File.data_start gives the byte offset where tensor data starts
+
+- Kind: feature
+- Commit: this commit
+- Found by: xo-ai request (task #934), task #942
+- Go reference: none (Xo's own API; ggml's gguf.cpp computes the same offset)
+- Test: std/gguf_test.xo ("data_start is the table's end rounded up to the alignment, and a tensor's bytes are there in the file (task #942)")
+- Shipped in: not yet released
+
+`data_start()` is the file offset of the tensor data: the end of the tensor table rounded up to the alignment, or the file's length when it has no tensors. A tensor's bytes are at `data_start() + offset`, so a reader can read them with plain file reads (examples/llm's expert tensors) instead of keeping a separate index.
+
 ## 2026-11-23: fix: files ggml refuses are errors, and a table of unknown types loads in linear time
 
 - Kind: fix, security, perf

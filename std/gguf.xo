@@ -62,6 +62,7 @@ pub struct File {
   pub tensors: List[Tensor]
   index: Map[Str, Int]
   data: region.Region
+  start: Int
 }
 
 /// A tensor type's name, the elements in one block and the bytes of one
@@ -302,7 +303,7 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
     want = if loose { t.offset + size } else { (t.offset + size + alignment - 1) / alignment * alignment }
     sized.push(Tensor{name: t.name, kind: t.kind, shape: t.shape, offset: t.offset, size: size})
   }
-  Ok(File{version: version, alignment: alignment, metadata: metadata, tensors: sized, index: index, data: data})
+  Ok(File{version: version, alignment: alignment, metadata: metadata, tensors: sized, index: index, data: data, start: start})
 }
 
 /// The tensor named name, or None.
@@ -310,6 +311,13 @@ pub fn (f: File) get(name: Str) -> Tensor? {
   let i = f.index.get(name)?
   Some(f.tensors[i])
 }
+
+/// The byte offset in the file where the tensor data starts: the end of
+/// the tensor table rounded up to the alignment (the file's length when it
+/// has no tensors). A tensor's bytes are at data_start() + its offset, for
+/// a reader that reads them from the file rather than through region
+/// (task #942).
+pub fn (f: File) data_start() -> Int { f.start }
 
 /// A tensor's bytes, in place.
 pub fn (f: File) region(t: Tensor) -> region.Region { f.data.slice(t.offset, t.size) }

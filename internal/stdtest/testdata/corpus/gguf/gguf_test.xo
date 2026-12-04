@@ -38,3 +38,15 @@ test "kind_info names a type and its block" {
   expect(gguf.kind_info(2)) == Some(("Q4_0", 32, 18))
   expect(gguf.kind_info(9999) == None) == true
 }
+
+test "data_start is where the tensor data begins, and a bad file's error displays (task #942)" {
+  os.fs.write("corpus_tiny2.gguf", sample()) ?? e => fault("${e}")
+  let f = gguf.load(os.fs, "corpus_tiny2.gguf") ?? e => fault("${e}")
+  expect(f.data_start() % 32) == 0
+  expect(f.data_start() + 16) == sample().len()
+  os.fs.write("corpus_bad.gguf", "NOPE".bytes()) ?? e => fault("${e}")
+  match gguf.load(os.fs, "corpus_bad.gguf") {
+    Ok(_) => fault("loaded a file without the GGUF magic")
+    Err(e) => expect(e.display().starts_with("gguf: ")) == true
+  }
+}
