@@ -1,5 +1,19 @@
 # std/jwt changes
 
+## 2026-12-04: test: golang-jwt's malformed tokens, iat and max_age, iss and sub, and every method
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1299 (the corpus carries the generated token and option matrix; these named tables were not ported)
+- Go reference: github.com/golang-jwt/jwt v5.3.1 parser_test.go, validator_test.go and the HS/RS/PS/ES/EdDSA method tests (MIT)
+- Test: std/jwt_test.xo "as golang-jwt's parser tests: text that is not a compact token is Malformed", "as golang-jwt's validator tests: iat, check_iat, max_age and leeway", "as golang-jwt's validator tests: iss and sub missing, wrong, or of the wrong type", "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify"
+- Shipped in: not yet released
+
+Text that is not a compact token (and a token over max_size) is Malformed; check_iat,
+max_age and leeway gate iat; a missing or wrong iss or sub is Issuer or Subject, and one of
+the wrong type is Claim; all thirteen algorithms sign and verify with generated keys, and a
+key of another type is Alg.
+
 ## 2026-11-22: fix: a payload that is not JSON is Malformed before the key and signature checks, as golang-jwt's
 
 - Kind: fix

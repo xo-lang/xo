@@ -1,5 +1,6 @@
 use std/json
 use std/base64
+use std/crypto
 
 struct Claims {
   sub: Str
@@ -246,4 +247,155 @@ test "a payload that is not JSON is Malformed before the key and signature check
       _ => fault("expected Alg with a disallowed alg")
     }
   }
+}
+
+// The tests below port github.com/golang-jwt/jwt v5.3.1's own tests the Xo
+// API supports (parser_test.go's malformed tokens, validator_test.go's iss,
+// sub and iat tables, and the method tests), with fixed claims; the corpus
+// (internal/stdtest/testdata/corpus/jwt) already carries the generated token
+// and option matrix.
+
+struct Times {
+  exp: Int?
+  iat: Int?
+} derive Json
+
+struct IssSub {
+  exp: Int?
+  iss: Str?
+  sub: Str?
+} derive Json
+
+struct IssBad {
+  exp: Int?
+  iss: Int?
+  sub: Int?
+} derive Json
+
+/// Only exp: a token with no iat, iss or sub member at all (a null one is
+/// not the same; xw ask #662).
+struct Bare {
+  exp: Int?
+} derive Json
+
+/// The category of a verification's error, as the tests read it.
+fn cat(tok: Str, key: Key, o: Options) -> Str {
+  match verify_with[Times](tok, key, o) {
+    Ok(_) => "ok"
+    Err(JwtErr.Malformed(_)) => "malformed"
+    Err(JwtErr.Alg(_)) => "alg"
+    Err(JwtErr.Signature) => "signature"
+    Err(JwtErr.Expired(_)) => "expired"
+    Err(JwtErr.NotYetValid(_)) => "notyet"
+    Err(JwtErr.Issuer) => "issuer"
+    Err(JwtErr.Audience) => "audience"
+    Err(JwtErr.Subject) => "subject"
+    Err(JwtErr.Claim(_)) => "claim"
+    Err(JwtErr.Key(_)) => "key"
+    Err(JwtErr.Decrypt) => "decrypt"
+  }
+}
+
+test "as golang-jwt's parser tests: text that is not a compact token is Malformed" {
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let good = sign(os.rand, Alg.HS256, key, Times{exp: Some(2000), iat: None}, None)?
+  // a deflated payload (parser_test.go's "invalid JSON claim")
+  let zcip = "eyJhbGciOiJSUzI1NiIsInppcCI6IkRFRiJ9.eNqqVkqtKFCyMjQ1s7Q0sbA0MtFRyk3NTUot8kxRslIKLbZQggn4JeamAoUcfRz99HxcXRWeze172tr4bFq7Ui0AAAD__w.jBXD4LT4aq4oXTgDoPkiV6n4QdSZPZI1Z4J8MWQC42aHK0oXwcovEU06dVbtB81TF-2byuu0-qi8J0GUttODT67k6gCl6DV_iuCOV7gczwTcvKslotUvXzoJ2wa0QuujnjxLEE50r0p6k0tsv_9OIFSUZzDksJFYNPlJH2eFG55DROx4TsOz98az37SujZi9GGbTc9SLgzFHPrHMrovRZ5qLC_w4JrdtsLzBBI11OQJgRYwV8fQf4O8IsMkHtetjkN7dKgUkJtRarNWOk76rpTPppLypiLU4_J0-wrElLMh1TzUVZW6Fz2cDHDDBACJgMmKQ2pOFEDK_vYZN74dLCF5GiTZV6DbXhNxO7lqT7JUN4a3p2z96G7WNRjblf2qZeuYdQvkIsiK-rCbSIE836XeY5gaBgkOzuEvzl_tMrpRmb5Oox1ibOfVT2KBh9Lvqsb1XbQjCio2CLE2ViCLqoe0AaRqlUyrk3n8BIG-r0IW4dcw96CEryEMIjsjVp9mtPXamJzf391kt8Rf3iRBqwv3zP7Plg1ResXbmsFUgOflAUPcYmfLug4W3W52ntcUlTHAKXrNfaJL9QQiYAaDukG-ZHDytsOWTuuXw7lVxjt-XYi1VbRAIjh1aIYSELEmEpE4Ny74htQtywYXMQNfJpB0nNn8IiWakgcYYMJ0TmKM"
+  var po = opts(1000)
+  po.algs = [Alg.HS256, Alg.RS256] // the zcip token's own alg, so the payload is reached
+  for t in ["thisisnotreallyajwt", "bearer ${good}", "", "a.b", "a.b.c.d", "...", zcip] {
+    expect((t, cat(t, key, po))) == (t, "malformed")
+  }
+  // the token's length is checked before any decoding (Options.max_size)
+  var o = opts(1000)
+  o.max_size = 10
+  expect(cat(good, key, o)) == "malformed"
+}
+
+test "as golang-jwt's validator tests: iat, check_iat, max_age and leeway" {
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let future = sign(os.rand, Alg.HS256, key, Times{exp: Some(3000), iat: Some(1500)}, None)?
+  var o = opts(1000)
+  expect(cat(future, key, o)) == "ok" // iat is not checked by default
+  o.check_iat = true
+  expect(cat(future, key, o)) == "notyet"
+  o.leeway = Duration.from_secs_int(600)
+  expect(cat(future, key, o)) == "ok"
+  let tok = sign(os.rand, Alg.HS256, key, Times{exp: Some(5000), iat: Some(1000)}, None)?
+  var a = opts(2000)
+  a.max_age = Some(Duration.from_secs_int(500))
+  expect(cat(tok, key, a)) == "expired" // now - iat is 1000s
+  a.max_age = Some(Duration.from_secs_int(1001))
+  expect(cat(tok, key, a)) == "ok"
+  a.max_age = Some(Duration.from_secs_int(500))
+  a.leeway = Duration.from_secs_int(600)
+  expect(cat(tok, key, a)) == "ok" // leeway extends the age
+  let no_iat = sign(os.rand, Alg.HS256, key, Bare{exp: Some(5000)}, None)?
+  match verify_with[Times](no_iat, key, a) {
+    Err(JwtErr.Claim(m)) => expect(m) == "iat is required"
+    _ => fault("expected Claim for max_age without iat")
+  }
+}
+
+test "as golang-jwt's validator tests: iss and sub missing, wrong, or of the wrong type" {
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let wrong = sign(os.rand, Alg.HS256, key, IssSub{exp: Some(2000), iss: Some("not_me"), sub: Some("not-me")}, None)?
+  var o = opts(1000)
+  o.issuer = Some("me")
+  expect(cat(wrong, key, o)) == "issuer"
+  o.issuer = None
+  o.subject = Some("me")
+  expect(cat(wrong, key, o)) == "subject"
+  let bare = sign(os.rand, Alg.HS256, key, Bare{exp: Some(2000)}, None)?
+  expect(cat(bare, key, o)) == "subject"
+  o.subject = None
+  o.issuer = Some("me")
+  // golang-jwt's ErrTokenRequiredClaimMissing is Issuer here (JwtErr's doc)
+  expect(cat(bare, key, o)) == "issuer"
+  let typed = sign(os.rand, Alg.HS256, key, IssBad{exp: Some(2000), iss: 1, sub: 1}, None)?
+  expect(cat(typed, key, o)) == "claim"
+}
+
+test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {
+  let claims = Claims{sub: "ann", exp: 2000, role: None}
+  var cases: List[(Str, Alg, Key)] = []
+  for (name, alg, n) in [("HS256", Alg.HS256, 32), ("HS384", Alg.HS384, 48), ("HS512", Alg.HS512, 64)] {
+    var b = BytesBuilder.with_capacity(n)
+    for i in 0..n {
+      b.write_byte(UInt8(i * 3 + 1))
+    }
+    cases.push((name, alg, Key.Hmac(secret: Secret.new(b.freeze()))))
+  }
+  let rsa = crypto.generate_key(os.rand, crypto.KeyAlg.Rsa, 2048)?
+  for alg in [Alg.RS256, Alg.RS384, Alg.RS512, Alg.PS256, Alg.PS384, Alg.PS512] {
+    cases.push(("rsa", alg, Key.Private(key: rsa)))
+  }
+  for (alg, ka) in [(Alg.ES256, crypto.KeyAlg.EcdsaP256), (Alg.ES384, crypto.KeyAlg.EcdsaP384), (Alg.ES512, crypto.KeyAlg.EcdsaP521)] {
+    cases.push(("ec", alg, Key.Private(key: crypto.generate_key(os.rand, ka)?)))
+  }
+  cases.push(("eddsa", Alg.EdDSA, Key.Private(key: crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519)?)))
+  var bad: List[Str] = []
+  for (name, alg, key) in cases {
+    match sign(os.rand, alg, key, claims, None) {
+      Err(e) => bad.push("${name}: sign ${e.display()}")
+      Ok(t) => {
+        var o = opts(1000)
+        o.algs = [alg]
+        match verify_with[Claims](t, key, o) {
+          Ok(_) => ()
+          Err(e) => bad.push("${name}: verify ${e.display()}")
+        }
+      }
+    }
+  }
+  // a key of another type is Alg
+  let ec = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256)?
+  let t = sign(os.rand, Alg.ES256, Key.Private(key: ec), claims, None)?
+  var o = opts(1000)
+  o.algs = [Alg.RS256]
+  match verify_with[Claims](t, Key.Private(key: ec), o) {
+    Err(JwtErr.Alg(_)) => ()
+    _ => bad.push("an ES256 token under RS256")
+  }
+  expect(bad) == []
 }
