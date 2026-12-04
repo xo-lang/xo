@@ -1,5 +1,21 @@
 # std/protobuf changes
 
+## 2026-12-04: test: named Go rows for every field kind, packed repeated, maps, oneof and merge
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1329 (std test gaps)
+- Go reference: google.golang.org/protobuf v1.36.12 (dynamicpb with deterministic marshal, a scratch go run)
+- Test: std/native/protobuf_test.xo "proto3 scalar kinds: every FieldKind's tag and bytes, from Go", "a zero value writes nothing, and a plain message field is always written", "packed and unpacked repeated: Go's bytes in both directions", "oneof: the last member on the wire wins", "maps: Go's deterministic order sorts the keys", "merge_from: scalar replace, nested merge, list append, new map keys and unknown append, as Go", "malformed messages: a truncated varint, a bad wire type, a length past the end, a group mismatch"
+- Shipped in: not yet released
+
+The wire rows the random property test covered now have named cases with Go's
+bytes: every FieldKind's tag and value, the zero omission, a plain nested struct
+always written, packed and unpacked repeated read both ways, the oneof's last
+member, deterministic map key order, and the four malformed inputs with their
+kinds. A merge keeps dst's value for a map key in both where Go's proto.Merge
+takes src's: recorded as xw ask #673, and that row is left out until answered.
+
 ## 2026-11-24: perf: unknown fields are kept in linear time
 
 - Kind: perf

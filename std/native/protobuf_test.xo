@@ -154,6 +154,76 @@ struct M {
   raw proto "6": Bytes
 } derive Proto
 
+// The named Go rows (task #1329): every FieldKind, maps, a oneof and merge,
+// in the shapes google.golang.org/protobuf v1.36.12 deterministically
+// marshals. A scratch go run built each message as a dynamicpb message and
+// printed its bytes; the property test above compares random messages
+// against the same library.
+enum KEnum: Int {
+  Zero = 0
+  One = 1
+}
+
+struct KIn {
+  a proto "1": Int = 0
+} derive Proto
+
+struct KMsg {
+  m proto "17": KIn = KIn{}
+} derive Proto
+
+struct K {
+  b proto "1": Bool = false
+  e proto "2": KEnum = KEnum.Zero
+  i32 proto "3": Int32 = Int32.wrapping_from(0)
+  s32 proto "4,zigzag": Int32 = Int32.wrapping_from(0)
+  u32 proto "5": UInt32 = UInt32.wrapping_from(0)
+  i64 proto "6": Int = 0
+  s64 proto "7,zigzag": Int = 0
+  u64 proto "8": UInt64 = UInt64.from_bits(0)
+  sf32 proto "9,fixed": Int32 = Int32.wrapping_from(0)
+  f32 proto "10,fixed": UInt32 = UInt32.wrapping_from(0)
+  fl proto "11": Float32 = Float32(0)
+  sf64 proto "12,fixed": Int = 0
+  f64 proto "13,fixed": UInt64 = UInt64.from_bits(0)
+  db proto "14": Float = 0.0
+  s proto "15": Str = ""
+  by proto "16": Bytes = b""
+  ri proto "18": List[Int] = []
+  rm proto "19": Map[Str, Int] = {}
+  ru proto "20,unpacked": List[Int] = []
+} derive Proto
+
+struct KMaps {
+  ms proto "1": Map[Str, Int] = {}
+  mn proto "2": Map[Int, KIn] = {}
+  mb proto "3": Map[Bool, Str] = {}
+} derive Proto
+
+enum KOW {
+  Circle as "2"(r: Int)
+  Sq as "3"(side: Float)
+  Lbl as "4"(text: Str)
+  Inn as "5"(v: KIn)
+} derive Proto
+
+struct KOne {
+  id proto "1": Int = 0
+  ch proto "oneof": KOW? = None
+} derive Proto
+
+struct KMerge {
+  a proto "1": Int = 0
+  inner proto "2": KIn = KIn{}
+  list proto "3": List[Int] = []
+  mp proto "4": Map[Str, Int] = {}
+  rest proto "unknown": Bytes = b""
+} derive Proto
+
+fn k_zero() -> K {
+  K{b: false, e: KEnum.Zero, i32: Int32.wrapping_from(0), s32: Int32.wrapping_from(0), u32: UInt32.wrapping_from(0), i64: 0, s64: 0, u64: UInt64.from_bits(0), sf32: Int32.wrapping_from(0), f32: UInt32.wrapping_from(0), fl: Float32(0), sf64: 0, f64: UInt64.from_bits(0), db: 0.0, s: "", by: b"", ri: [], rm: {}, ru: []}
+}
+
 fn err_kind(e: protobuf.ProtoErr) -> Str {
   match e {
     Truncated => "Truncated"
@@ -924,4 +994,184 @@ test "unknown fields keep their order and merge after the message's own" {
   expect(s.rest) == a + c
   let t = protobuf.merge_from(s, protobuf.unmarshal[S](c).or_fault("second"))
   expect(t.rest) == a + c + c
+}
+
+// ---- the named Go rows (task #1329) --------------------------------------
+
+test "proto3 scalar kinds: every FieldKind's tag and bytes, from Go" {
+  var k = k_zero()
+  k.b = true
+  expect(protobuf.marshal(k)) == b"\x08\x01"
+  k.b = false
+  k.e = KEnum.One
+  expect(protobuf.marshal(k)) == b"\x10\x01"
+  k.e = KEnum.Zero
+  k.i32 = Int32.wrapping_from(-2)
+  expect(protobuf.marshal(k)) == b"\x18\xfe\xff\xff\xff\xff\xff\xff\xff\xff\x01"
+  k.i32 = Int32.wrapping_from(0)
+  k.s32 = Int32.wrapping_from(-3)
+  expect(protobuf.marshal(k)) == b"\x20\x05"
+  k.s32 = Int32.wrapping_from(0)
+  k.u32 = UInt32.wrapping_from(4)
+  expect(protobuf.marshal(k)) == b"\x28\x04"
+  k.u32 = UInt32.wrapping_from(0)
+  k.i64 = -5
+  expect(protobuf.marshal(k)) == b"\x30\xfb\xff\xff\xff\xff\xff\xff\xff\xff\x01"
+  k.i64 = 0
+  k.s64 = -6
+  expect(protobuf.marshal(k)) == b"\x38\x0b"
+  k.s64 = 0
+  k.u64 = UInt64.from_bits(7)
+  expect(protobuf.marshal(k)) == b"\x40\x07"
+  k.u64 = UInt64.from_bits(0)
+  k.sf32 = Int32.wrapping_from(-8)
+  expect(protobuf.marshal(k)) == b"\x4d\xf8\xff\xff\xff"
+  k.sf32 = Int32.wrapping_from(0)
+  k.f32 = UInt32.wrapping_from(9)
+  expect(protobuf.marshal(k)) == b"\x55\x09\x00\x00\x00"
+  k.f32 = UInt32.wrapping_from(0)
+  k.fl = Float32(10.5)
+  expect(protobuf.marshal(k)) == b"\x5d\x00\x00\x28\x41"
+  k.fl = Float32(0)
+  k.sf64 = -11
+  expect(protobuf.marshal(k)) == b"\x61\xf5\xff\xff\xff\xff\xff\xff\xff"
+  k.sf64 = 0
+  k.f64 = UInt64.from_bits(12)
+  expect(protobuf.marshal(k)) == b"\x69\x0c\x00\x00\x00\x00\x00\x00\x00"
+  k.f64 = UInt64.from_bits(0)
+  k.db = 13.5
+  expect(protobuf.marshal(k)) == b"\x71\x00\x00\x00\x00\x00\x00\x2b\x40"
+  k.db = 0.0
+  k.s = "hi"
+  expect(protobuf.marshal(k)) == b"\x7a\x02\x68\x69"
+  k.s = ""
+  k.by = b"\x00\xff"
+  expect(protobuf.marshal(k)) == b"\x82\x01\x02\x00\xff"
+  k.by = b""
+  expect(protobuf.marshal(KMsg{m: KIn{a: 14}})) == b"\x8a\x01\x02\x08\x0e"
+  expect(protobuf.marshal(k)) == b""
+  // every scalar read back from Go's bytes, and written again unchanged
+  let all = b"\x08\x01\x10\x01\x18\xfe\xff\xff\xff\xff\xff\xff\xff\xff\x01\x20\x05\x28\x04\x30\xfb\xff\xff\xff\xff\xff\xff\xff\xff\x01\x38\x0b\x40\x07\x4d\xf8\xff\xff\xff\x55\x09\x00\x00\x00\x5d\x00\x00\x28\x41\x61\xf5\xff\xff\xff\xff\xff\xff\xff\x69\x0c\x00\x00\x00\x00\x00\x00\x00\x71\x00\x00\x00\x00\x00\x00\x2b\x40\x7a\x02\x68\x69\x82\x01\x02\x00\xff"
+  match protobuf.unmarshal[K](all) {
+    Ok(r) => {
+      expect((r.b, r.e)) == (true, KEnum.One)
+      expect((r.i32, r.s32, r.u32)) == (Int32.wrapping_from(-2), Int32.wrapping_from(-3), UInt32.wrapping_from(4))
+      expect((r.i64, r.s64, r.u64)) == (-5, -6, UInt64.from_bits(7))
+      expect((r.sf32, r.f32)) == (Int32.wrapping_from(-8), UInt32.wrapping_from(9))
+      expect(r.fl.to_bits()) == Float32(10.5).to_bits()
+      expect((r.sf64, r.f64, r.db)) == (-11, UInt64.from_bits(12), 13.5)
+      expect((r.s, r.by)) == ("hi", b"\x00\xff")
+      expect(protobuf.marshal(r)) == all
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+}
+
+test "a zero value writes nothing, and a plain message field is always written (spec section 65)" {
+  expect(protobuf.marshal(k_zero())) == b""
+  expect(protobuf.size(k_zero())) == 0
+  // a plain nested struct is always written; an Option is the presence form
+  expect(protobuf.marshal(KMsg{m: KIn{}})) == b"\x8a\x01\x00"
+  match protobuf.unmarshal[KMsg](b"\x8a\x01\x00") {
+    Ok(m) => expect(m.m.a) == 0
+    Err(_) => expect("a message") == "decoded"
+  }
+}
+
+test "packed and unpacked repeated: Go's bytes in both directions" {
+  var k = k_zero()
+  k.ri = [1, 2, 3]
+  expect(protobuf.marshal(k)) == b"\x92\x01\x03\x01\x02\x03"
+  // the unpacked form of the same field reads the list and writes it packed
+  match protobuf.unmarshal[K](b"\x90\x01\x01\x90\x01\x02\x90\x01\x03") {
+    Ok(r) => {
+      expect(r.ri) == [1, 2, 3]
+      expect(protobuf.marshal(r)) == b"\x92\x01\x03\x01\x02\x03"
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+  k.ri = []
+  k.ru = [1, 2, 3]
+  expect(protobuf.marshal(k)) == b"\xa0\x01\x01\xa0\x01\x02\xa0\x01\x03"
+  // proto "20,unpacked" writes one element a tag and reads the packed form
+  match protobuf.unmarshal[K](b"\xa2\x01\x03\x01\x02\x03") {
+    Ok(r) => {
+      expect(r.ru) == [1, 2, 3]
+      expect(protobuf.marshal(r)) == b"\xa0\x01\x01\xa0\x01\x02\xa0\x01\x03"
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+}
+
+test "oneof: the last member on the wire wins, and only it is written" {
+  match protobuf.unmarshal[KOne](b"\x10\x05\x22\x02hi") {
+    Ok(o) => {
+      match o.ch {
+        Some(KOW.Lbl(t)) => expect(t) == "hi"
+        _ => expect("Lbl") == "the oneof"
+      }
+      expect(protobuf.marshal(o)) == b"\x22\x02hi"
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+  match protobuf.unmarshal[KOne](b"\x22\x02hi\x10\x05") {
+    Ok(o) => {
+      match o.ch {
+        Some(KOW.Circle(r)) => expect(r) == 5
+        _ => expect("Circle") == "the oneof"
+      }
+      expect(protobuf.marshal(o)) == b"\x10\x05"
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+}
+
+test "maps: Go's deterministic order sorts the keys" {
+  var k = k_zero()
+  k.rm = {"b": 2, "a": 1, "c": 3}
+  expect(protobuf.marshal(k)) == b"\x9a\x01\x05\x0a\x01a\x10\x01\x9a\x01\x05\x0a\x01b\x10\x02\x9a\x01\x05\x0a\x01c\x10\x03"
+  let m = KMaps{ms: {"b": 2, "a": 1}, mn: {2: KIn{a: 20}, 1: KIn{a: 10}}, mb: {true: "t", false: "f"}}
+  expect(protobuf.marshal(m)) == b"\x0a\x05\x0a\x01a\x10\x01\x0a\x05\x0a\x01b\x10\x02\x12\x06\x08\x01\x12\x02\x08\x0a\x12\x06\x08\x02\x12\x02\x08\x14\x1a\x05\x08\x00\x12\x01f\x1a\x05\x08\x01\x12\x01t"
+  match protobuf.unmarshal[KMaps](protobuf.marshal(m)) {
+    Ok(back) => {
+      expect(back.ms.get("a") ?? -1) == 1
+      expect((back.mn.get(2) ?? KIn{}).a) == 20
+      expect(back.mb.get(false) ?? "-") == "f"
+    }
+    Err(_) => expect("a message") == "decoded"
+  }
+}
+
+test "merge_from: scalar replace, nested merge, list append, new map keys and unknown append, as Go" {
+  let dst = protobuf.unmarshal[KMerge](b"\x08\x01\x12\x02\x08\x02\x1a\x01\x01\x22\x05\x0a\x01x\x10\x01\x98\x06\x05").or_fault("dst")
+  let src = protobuf.unmarshal[KMerge](b"\x08\x03\x12\x02\x08\x04\x1a\x01\x02\x22\x05\x0a\x01y\x10\x03\x98\x06\x06").or_fault("src")
+  let m = protobuf.merge_from(dst, src)
+  expect(m.a) == 3
+  expect(m.inner.a) == 4
+  expect(m.list) == [1, 2]
+  expect(m.mp.get("x") ?? -1) == 1
+  expect(m.mp.get("y") ?? -1) == 3
+  expect(m.rest) == b"\x98\x06\x05\x98\x06\x06"
+  expect(protobuf.marshal(m)) == b"\x08\x03\x12\x02\x08\x04\x1a\x02\x01\x02\x22\x05\x0a\x01x\x10\x01\x22\x05\x0a\x01y\x10\x03\x98\x06\x05\x98\x06\x06"
+  // a map key in both keeps dst's value where Go's proto.Merge takes src's:
+  // xw ask #673 (the overlapping-key row is left out until it is answered)
+}
+
+test "malformed messages: a truncated varint, a bad wire type, a length past the end, a group mismatch" {
+  let cases: List[(Bytes, Str)] = [
+    (b"\x08\x80", "Truncated"),
+    (b"\x0e", "BadWire"),
+    (b"\x0a\x05a", "Truncated"),
+    (b"\x0b\x14", "EndGroup"),
+  ]
+  for (data, want) in cases {
+    match protobuf.unmarshal[K](data) {
+      Ok(_) => expect(data.to_hex()) == want
+      Err(e) => expect(err_kind(e)) == want
+    }
+  }
+  match protobuf.unmarshal[K](b"\x0e") {
+    Err(e) => expect(e) == protobuf.ProtoErr.BadWire(wire: 6)
+    Ok(_) => expect("BadWire") == "the error"
+  }
 }
