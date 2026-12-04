@@ -1,5 +1,18 @@
 # std/image changes
 
+## 2026-12-04: fix: nearest palette entry of a color past 16 bits, and a Paletted source's opaque test (task #1342)
+
+- Kind: fix
+- Commit: this push
+- Found by: porting Go's image, color and draw tests (task #1342); Go 1.26 rerun on the same values
+- Go reference: image/color sqDiff and color_test.go TestSqDiff; image Paletted.Opaque and image_test.go TestImage
+- Test: std/image_test.xo "as Go's color TestSqDiff and draw TestSqDiff" (faulted with integer overflow before) and "as Go's TestImage" (a Paletted sub-image of opaque pixels was not opaque before)
+- Shipped in: not yet released (both since v0.49.0)
+
+`palette_index`, `palette_convert` and the Paletted paths of draw and floyd_steinberg square the channel difference wrapping, as Go's uint32 sqDiff does, so a Color whose channels are past 16 bits (any uint32, as a Go Color's RGBA may be) no longer faults with "integer overflow". A Paletted image is opaque when every palette entry its pixels use is opaque (Go's Paletted.Opaque), not only when every entry is; draw's Over to Src shortcut in `scale` uses it, with the same output.
+
+Also ported, tests only: Go's color TestYCbCrRoundtrip, TestCMYKRoundtrip, the YCbCr, NYCbCrA and CMYK gray tables and TestPalette; image TestImage, Test16BitsPerColorChannel and TestYCbCr (every sub-image of 20 rects, 6 subsamplings and 4 offsets); draw TestDraw (the drawTests table over 9 sub-image rects against makeGolden), TestDrawOverlap, TestNonZeroSrcPt, TestFill, TestDrawSrcNonpremultiplied, TestFloydSteinbergCheckerboard and TestClip. Not ported: Alpha and Alpha16 images (no such model), TestNewXxxBadRectangle (`blank` faults for a size under 1 where Go allows 0), TestPaletted (one Paletted type here) and geom_test.go (no Rect or Point methods).
+
 ## 2026-12-03: breaking: `from_png`, `Image.to_png`, `from_jpeg` and `Image.to_jpeg` are removed (task #1234)
 
 - Kind: breaking

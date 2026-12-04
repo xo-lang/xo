@@ -465,3 +465,519 @@ test "Image.scale is golang.org/x/image/draw's Scale" for g: testing.Gen {
   dst.scale(dr, src, sr, op, kernel)
   g.expect("scale", "${ki} ${df} ${sf} ${ir_rect_text(dr)} ${ir_rect_text(sr)} ${opi}".bytes(), dst.pix.to_hex().bytes().to_hex())
 }
+
+// Go's own tests (task #1342), ported from go1.26.11's image/color
+// color_test.go and ycbcr_test.go, image geom_test.go, image_test.go and
+// ycbcr_test.go, and image/draw draw_test.go and clip_test.go (BSD-3-Clause,
+// Copyright The Go Authors), as far as std/image's API reaches.
+
+/// 0, k, 2k, ... below 256 (Go's `for i := 0; i < 256; i += k`).
+fn go_steps(k: Int) -> List[Int] {
+  var l: List[Int] = []
+  var i = 0
+  while i < 256 {
+    l.push(i)
+    i += k
+  }
+  l
+}
+
+fn go_delta(x: Int, y: Int) -> Int { if x >= y { x - y } else { y - x } }
+
+/// Go's canonical sqDiff over uint32s: d*d wraps at 2^32.
+fn go_sq_diff(x: Int, y: Int) -> Int {
+  let d = if x > y { x - y } else { y - x }
+  (d.wrapping_mul(d) & 4294967295) >> 2
+}
+
+test "as Go's color TestSqDiff and draw TestSqDiff: sq_diff is the canonical sqDiff at the boundary values and 10000 more pairs" {
+  let cases = [0, 1, 2, 0x0fffd, 0x0fffe, 0x0ffff, 0x10000, 0x10001, 0x10002, 0xfffffffd, 0xfffffffe, 0xffffffff]
+  for x in cases {
+    for y in cases {
+      expect((x, y, sq_diff(x, y))) == (x, y, go_sq_diff(x, y))
+    }
+  }
+  // quick.CheckEqual: random uint32 pairs (an LCG, so the run repeats)
+  var s = 12345
+  for _ in 0..10000 {
+    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    let x = (s >> 32) & 4294967295
+    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    let y = (s >> 32) & 4294967295
+    expect((x, y, sq_diff(x, y))) == (x, y, go_sq_diff(x, y))
+  }
+}
+
+test "as Go's TestYCbCrRoundtrip and TestCMYKRoundtrip: RGB to YCbCr and back is within 2, to CMYK and back within 1" {
+  var n = 0
+  for r in go_steps(7) {
+    for g in go_steps(5) {
+      for b in go_steps(3) {
+        let (y, cb, cr) = rgb_to_ycbcr(r, g, b)
+        let (r1, g1, b1) = ycbcr_to_rgb(y, cb, cr)
+        expect((r, g, b, go_delta(r, r1) <= 2 && go_delta(g, g1) <= 2 && go_delta(b, b1) <= 2)) == (r, g, b, true)
+        let (c, m, yy, k) = rgb_to_cmyk(r, g, b)
+        let (r2, g2, b2) = cmyk_to_rgb(c, m, yy, k)
+        expect((r, g, b, go_delta(r, r2) <= 1 && go_delta(g, g2) <= 1 && go_delta(b, b2) <= 1)) == (r, g, b, true)
+        n += 1
+      }
+    }
+  }
+  expect(n) == 37 * 52 * 86
+}
+
+test "as Go's TestYCbCrToRGBConsistency and TestCMYKToRGBConsistency: the color's RGBA >> 8 is YCbCrToRGB's and CMYKToRGB's" {
+  for y in go_steps(7) {
+    for cb in go_steps(5) {
+      for cr in go_steps(3) {
+        let (r, g, b, _) = from_ycbcr(y, cb, cr).rgba()
+        expect((y, cb, cr, r, g, b)) == {
+          let (r2, g2, b2) = ycbcr_to_rgb(y, cb, cr)
+          (y, cb, cr, r2, g2, b2)
+        }
+      }
+    }
+  }
+  for c in go_steps(7) {
+    for m in go_steps(5) {
+      for y in go_steps(3) {
+        for k in go_steps(11) {
+          let (r, g, b, _) = from_cmyk(c, m, y, k).rgba()
+          let (r2, g2, b2) = cmyk_to_rgb(c, m, y, k)
+          expect((c, m, y, k, r, g, b)) == (c, m, y, k, r2, g2, b2)
+        }
+      }
+    }
+  }
+}
+
+test "as Go's TestYCbCrGray, TestNYCbCrAAlpha, TestNYCbCrAYCbCr and TestCMYKGray: the same 16 bit RGBA" {
+  for i in 0..256 {
+    expect((i, from_ycbcr(i, 0x80, 0x80))) == (i, from_gray(i))
+    expect((i, from_nycbcra(0xff, 0x80, 0x80, i))) == (i, from_alpha(i))
+    expect((i, from_nycbcra(i, 0x40, 0xc0, 0xff))) == (i, from_ycbcr(i, 0x40, 0xc0))
+    expect((i, from_cmyk(0, 0, 0, 255 - i))) == (i, from_gray(i))
+  }
+}
+
+test "as Go's TestPalette: each entry of a palette with no repeats is its own nearest, and alpha counts" {
+  // Go's color.RGBA entries (premultiplied) as std/image's 0xRRGGBBAA
+  let entries = [from_rgba(0xff, 0xff, 0xff, 0xff), from_rgba(0x80, 0, 0, 0xff), from_rgba(0x7f, 0, 0, 0x7f), from_rgba(0, 0, 0, 0x7f), from_rgba(0, 0, 0, 0), from_rgba(0x40, 0x40, 0x40, 0x40)]
+  let p = entries.map(fn(c) { c.nrgba() })
+  for i in 0..entries.len() {
+    expect((i, palette_index(p, entries[i]))) == (i, i)
+    expect(from_nrgba(p[i])) == entries[i]
+  }
+  expect(palette_convert(p, from_rgba(0x80, 0, 0, 0x80))) == Some(from_rgba(0x7f, 0, 0, 0x7f))
+}
+
+// Go's image_test.go testImages that std/image has a model for (no Alpha
+// or Alpha16 images): blank 10x10 images, Paletted with Transparent and Opaque
+fn go_test_images() -> List[(Str, Image)] {
+  let r = [("rgba", Model.RGBA), ("rgba64", Model.RGBA64), ("nrgba", Model.NRGBA), ("nrgba64", Model.NRGBA64), ("gray", Model.Gray), ("gray16", Model.Gray16)]
+  var out = r.map(fn(p) { (p.0, blank(10, 10, p.1)) })
+  out.push(("paletted", blank(10, 10, Model.Paletted) with {palette: [0, 0xffffffff]}))
+  out
+}
+
+fn go_cmp(m: Image, c0: Color, c1: Color) -> Bool { m.convert(c0) == m.convert(c1) }
+
+test "as Go's TestImage: bounds, set and at, opaque and sub-images of each model" {
+  for (name, m0) in go_test_images() {
+    var m = m0
+    expect((name, m.min_x, m.min_y, m.width, m.height)) == (name, 0, 0, 10, 10)
+    expect((name, go_cmp(m, transparent(), m.at(6, 3)))) == (name, true)
+    m.set(6, 3, opaque())
+    expect((name, go_cmp(m, opaque(), m.at(6, 3)))) == (name, true)
+    expect((name, image_opaque(m.sub_image(Rect{x0: 6, y0: 3, x1: 7, y1: 4})))) == (name, true)
+    var s = m.sub_image(Rect{x0: 3, y0: 2, x1: 9, y1: 8})
+    expect((name, s.min_x, s.min_y, s.width, s.height)) == (name, 3, 2, 6, 6)
+    expect((name, go_cmp(s, opaque(), s.at(6, 3)))) == (name, true)
+    expect((name, go_cmp(s, transparent(), s.at(3, 3)))) == (name, true)
+    s.set(3, 3, opaque())
+    expect((name, go_cmp(s, opaque(), s.at(3, 3)))) == (name, true)
+    // empty sub-images at the corners do not fault
+    for (x, y) in [(0, 0), (10, 0), (0, 10), (10, 10)] {
+      expect((name, s.sub_image(Rect{x0: x, y0: y, x1: x, y1: y}).width)) == (name, 0)
+    }
+  }
+}
+
+test "as Go's Test16BitsPerColorChannel: 16 bit models keep 16 bits" {
+  for model in [Model.RGBA64, Model.NRGBA64, Model.Gray16] {
+    var m = blank(10, 10, model)
+    expect((model, m.convert(from_rgba64(0x1234, 0x1234, 0x1234, 0x1234)).r)) == (model, 0x1234)
+    m.set(1, 2, from_nrgba64(0xffff, 0xffff, 0xffff, 0x1357))
+    expect((model, m.at(1, 2).r)) == (model, 0x1357)
+  }
+}
+
+// Go's NewYCbCr(r, ratio): planes sized as Go's yCbCrSize, strides explicit
+fn go_new_ycbcr(x0: Int, y0: Int, x1: Int, y1: Int, s: Subsample) -> Image {
+  let w = x1 - x0
+  let h = y1 - y0
+  let cw2 = (x1 + 1) / 2 - x0 / 2
+  let cw4 = (x1 + 3) / 4 - x0 / 4
+  let ch2 = (y1 + 1) / 2 - y0 / 2
+  let (cw, ch) = match s {
+    Subsample.S444 => (w, h)
+    Subsample.S422 => (cw2, h)
+    Subsample.S420 => (cw2, ch2)
+    Subsample.S440 => (w, ch2)
+    Subsample.S411 => (cw4, h)
+    Subsample.S410 => (cw4, ch2)
+  }
+  // Go's testYCbCr fill: Y = 16y + x, Cb = Cr = y + 16x (mod 256); later
+  // pixels overwrite shared chroma samples
+  var yp: List[UInt8] = List.filled(w * h, UInt8(0))
+  var cp: List[UInt8] = List.filled(cw * ch, UInt8(0))
+  let m = Image{width: w, height: h, model: Model.YCbCr, min_x: x0, min_y: y0, y_stride: w, c_stride: cw, subsample: s}
+  for y in y0..y1 {
+    for x in x0..x1 {
+      yp[(y - y0) * w + (x - x0)] = UInt8((16 * y + x) & 255)
+      cp[chroma_index(m, x, y)] = UInt8((y + 16 * x) & 255)
+    }
+  }
+  let c = Bytes.from_list(cp)
+  m with {y: Bytes.from_list(yp), cb: c, cr: c}
+}
+
+test "as Go's TestYCbCr: every sub-image of every subsampling sees its parent's colors" {
+  let rects = [(0, 0, 16, 16), (1, 0, 16, 16), (0, 1, 16, 16), (1, 1, 16, 16), (1, 1, 15, 16), (1, 1, 16, 15), (1, 1, 15, 15), (2, 3, 14, 15), (7, 0, 7, 16), (0, 8, 16, 8), (0, 0, 10, 11), (5, 6, 16, 16), (7, 7, 8, 8), (7, 8, 8, 9), (8, 7, 9, 8), (8, 8, 9, 9), (7, 7, 17, 17), (8, 8, 17, 17), (9, 9, 17, 17), (10, 10, 17, 17)]
+  let ratios = [Subsample.S444, Subsample.S422, Subsample.S420, Subsample.S440, Subsample.S411, Subsample.S410]
+  let deltas = [(0, 0), (1000, 1001), (5001, -400), (-701, -801)]
+  var checked = 0
+  for (rx0, ry0, rx1, ry1) in rects {
+    for s in ratios {
+      for (dx, dy) in deltas {
+        let m = go_new_ycbcr(rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy, s)
+        for y0 in (dy + 3)..(dy + 7) {
+          for y1 in (dy + 8)..(dy + 13) {
+            for x0 in (dx + 3)..(dx + 7) {
+              for x1 in (dx + 8)..(dx + 13) {
+                let sub = m.sub_image(Rect{x0: x0, y0: y0, x1: x1, y1: y1})
+                for y in sub.min_y..(sub.min_y + sub.height) {
+                  for x in sub.min_x..(sub.min_x + sub.width) {
+                    if m.at(x, y) != sub.at(x, y) {
+                      expect(((rx0, ry0, rx1, ry1), s, (dx, dy), x, y, sub.at(x, y))) == ((rx0, ry0, rx1, ry1), s, (dx, dy), x, y, m.at(x, y))
+                    }
+                    checked += 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  expect(checked > 0) == true
+}
+
+// Go's draw_test.go images (16x16). An image.Uniform source or mask is a
+// 16x16 image of one color here (its bounds cover every rect drawn), or
+// Image.fill for a uniform source with no mask; an Alpha mask is an RGBA
+// image of from_rgba(a, a, a, a), whose alpha is the mask's.
+fn go_img(model: Model, f: fn(Int, Int) -> Color) -> Image {
+  var m = blank(16, 16, model)
+  for y in 0..16 {
+    for x in 0..16 {
+      m.set(x, y, f(x, y))
+    }
+  }
+  m
+}
+
+fn go_fill_blue(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { from_rgba(0, 0, a, a) }) }
+fn go_fill_alpha(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { from_rgba(a, a, a, a) }) }
+fn go_vgrad_green(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { from_rgba(0, y * a / 15, 0, a) }) }
+fn go_vgrad_alpha(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { let v = y * a / 15; from_rgba(v, v, v, v) }) }
+// Go sets color.RGBA{0, y*0x11, 0, alpha} (green above alpha) on an NRGBA
+fn go_vgrad_green_nrgba(a: Int) -> Image { go_img(Model.NRGBA, fn(x, y) { from_rgba(0, y * 17, 0, a) }) }
+fn go_vgrad_gray() -> Image { go_img(Model.Gray, fn(x, y) { from_gray(y * 17) }) }
+
+fn go_vgrad_cr() -> Image {
+  var cr: List[UInt8] = []
+  for y in 0..16 {
+    for _ in 0..16 {
+      cr.push(UInt8(y * 17))
+    }
+  }
+  Image{width: 16, height: 16, model: Model.YCbCr, y: Bytes.zeroed(256), cb: Bytes.zeroed(256), cr: Bytes.from_list(cr), y_stride: 16, c_stride: 16, subsample: Subsample.S444}
+}
+
+// Go sets color.CMYK{0, y*0x11, 0, 0x3f} on a CMYK image: the samples as is
+fn go_vgrad_magenta() -> Image {
+  var p: List[UInt8] = []
+  for y in 0..16 {
+    for _ in 0..16 {
+      p.push(UInt8(0))
+      p.push(UInt8(y * 17))
+      p.push(UInt8(0))
+      p.push(UInt8(0x3f))
+    }
+  }
+  Image{width: 16, height: 16, model: Model.CMYK, pix: Bytes.from_list(p)}
+}
+
+fn go_hgrad_red(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { from_rgba(x * a / 15, 0, 0, a) }) }
+fn go_grad_yellow(a: Int) -> Image { go_img(Model.RGBA, fn(x, y) { from_rgba(x * a / 15, y * a / 15, 0, a) }) }
+
+// Go's makeGolden for an RGBA dst: the RGBA64 formula, stored through
+// RGBAModel (the 16 bit result >> 8); src_c is the uniform source if any
+fn go_golden(dst: Image, r: Rect, src: Image, src_c: Color?, spx: Int, spy: Int, mask: Image?, mpx: Int, mpy: Int, op: Op) -> Map[(Int, Int), Color] {
+  var out: Map[(Int, Int), Color] = {}
+  for y in r.y0..r.y1 {
+    for x in r.x0..r.x1 {
+      if x < dst.min_x || y < dst.min_y || x >= dst.min_x + dst.width || y >= dst.min_y + dst.height {
+        continue
+      }
+      let sx = x + spx - r.x0
+      let sy = y + spy - r.y0
+      if src_c == None && (sx < src.min_x || sy < src.min_y || sx >= src.min_x + src.width || sy >= src.min_y + src.height) {
+        continue
+      }
+      let mx = x + mpx - r.x0
+      let my = y + mpy - r.y0
+      var ma = 65535
+      if let m = mask {
+        if mx < m.min_x || my < m.min_y || mx >= m.min_x + m.width || my >= m.min_y + m.height {
+          continue
+        }
+        ma = m.at(mx, my).a
+      }
+      let d = if op == Op.Over { dst.at(x, y) } else { transparent() }
+      let s = src_c ?? src.at(sx, sy)
+      let a = 65535 - s.a * ma / 65535
+      let c = Color{r: (d.r * a + s.r * ma) / 65535, g: (d.g * a + s.g * ma) / 65535, b: (d.b * a + s.b * ma) / 65535, a: (d.a * a + s.a * ma) / 65535}
+      out[(x, y)] = from_rgba(c.r >> 8, c.g >> 8, c.b >> 8, c.a >> 8)
+    }
+  }
+  out
+}
+
+struct GoDrawTest {
+  desc: Str
+  src: Image
+  uniform: Color?
+  mask: Image?
+  op: Op
+  want: Color
+}
+
+fn go_draw_tests() -> List[GoDrawTest] {
+  let blue90 = from_rgba(0, 0, 90, 90)
+  let a255 = go_fill_alpha(255)
+  let a192 = go_fill_alpha(192)
+  let none: Color? = None
+  let nomask: Image? = None
+  var t: List[GoDrawTest] = []
+  // uniform mask 0%
+  t.push(GoDrawTest{desc: "nop", src: go_vgrad_green(255), uniform: none, mask: Some(go_fill_alpha(0)), op: Op.Over, want: from_rgba(136, 0, 0, 255)})
+  t.push(GoDrawTest{desc: "clear", src: go_vgrad_green(255), uniform: none, mask: Some(go_fill_alpha(0)), op: Op.Src, want: from_rgba(0, 0, 0, 0)})
+  // uniform mask (100%, 75%, nil) and uniform source
+  t.push(GoDrawTest{desc: "fill", src: go_fill_blue(90), uniform: none, mask: Some(a255), op: Op.Over, want: from_rgba(88, 0, 90, 255)})
+  t.push(GoDrawTest{desc: "fillSrc", src: go_fill_blue(90), uniform: none, mask: Some(a255), op: Op.Src, want: from_rgba(0, 0, 90, 90)})
+  t.push(GoDrawTest{desc: "fillAlpha", src: go_fill_blue(90), uniform: none, mask: Some(a192), op: Op.Over, want: from_rgba(100, 0, 68, 255)})
+  t.push(GoDrawTest{desc: "fillAlphaSrc", src: go_fill_blue(90), uniform: none, mask: Some(a192), op: Op.Src, want: from_rgba(0, 0, 68, 68)})
+  t.push(GoDrawTest{desc: "fillNil", src: go_fill_blue(90), uniform: Some(blue90), mask: nomask, op: Op.Over, want: from_rgba(88, 0, 90, 255)})
+  t.push(GoDrawTest{desc: "fillNilSrc", src: go_fill_blue(90), uniform: Some(blue90), mask: nomask, op: Op.Src, want: from_rgba(0, 0, 90, 90)})
+  // the same, with the uniform source as an image and no mask (draw)
+  t.push(GoDrawTest{desc: "fillNil (image)", src: go_fill_blue(90), uniform: none, mask: nomask, op: Op.Over, want: from_rgba(88, 0, 90, 255)})
+  t.push(GoDrawTest{desc: "fillNilSrc (image)", src: go_fill_blue(90), uniform: none, mask: nomask, op: Op.Src, want: from_rgba(0, 0, 90, 90)})
+  // uniform mask and variable sources: (name, src, src at (8, 8) over
+  // {136, 0, 0, 255} with masks 255, 192 and nil, Over then Src)
+  let rows: List[(Str, Image, List[Color])] = [
+    ("copy", go_vgrad_green(90), [from_rgba(88, 48, 0, 255), from_rgba(0, 48, 0, 90), from_rgba(100, 36, 0, 255), from_rgba(0, 36, 0, 68)]),
+    ("nrgba", go_vgrad_green_nrgba(90), [from_rgba(88, 46, 0, 255), from_rgba(0, 46, 0, 90), from_rgba(100, 34, 0, 255), from_rgba(0, 34, 0, 68)]),
+    ("ycbcr", go_vgrad_cr(), [from_rgba(11, 38, 0, 255), from_rgba(11, 38, 0, 255), from_rgba(42, 28, 0, 255), from_rgba(8, 28, 0, 192)]),
+    ("gray", go_vgrad_gray(), [from_rgba(136, 136, 136, 255), from_rgba(136, 136, 136, 255), from_rgba(136, 102, 102, 255), from_rgba(102, 102, 102, 192)]),
+    // Go's slower and slowest RGBA sources: the gray image drawn onto RGBA
+    ("grayRGBA", go_vgrad_gray().to_rgba(), [from_rgba(136, 136, 136, 255), from_rgba(136, 136, 136, 255), from_rgba(136, 102, 102, 255), from_rgba(102, 102, 102, 192)]),
+    ("cmyk", go_vgrad_magenta(), [from_rgba(192, 89, 192, 255), from_rgba(192, 89, 192, 255), from_rgba(178, 67, 145, 255), from_rgba(145, 67, 145, 192)]),
+  ]
+  for (name, src, w) in rows {
+    t.push(GoDrawTest{desc: name, src: src, uniform: none, mask: Some(a255), op: Op.Over, want: w[0]})
+    t.push(GoDrawTest{desc: "${name}Src", src: src, uniform: none, mask: Some(a255), op: Op.Src, want: w[1]})
+    t.push(GoDrawTest{desc: "${name}Alpha", src: src, uniform: none, mask: Some(a192), op: Op.Over, want: w[2]})
+    t.push(GoDrawTest{desc: "${name}AlphaSrc", src: src, uniform: none, mask: Some(a192), op: Op.Src, want: w[3]})
+    t.push(GoDrawTest{desc: "${name}Nil", src: src, uniform: none, mask: nomask, op: Op.Over, want: w[0]})
+    t.push(GoDrawTest{desc: "${name}NilSrc", src: src, uniform: none, mask: nomask, op: Op.Src, want: w[1]})
+  }
+  // variable mask and uniform source
+  t.push(GoDrawTest{desc: "generic", src: go_fill_blue(255), uniform: none, mask: Some(go_vgrad_alpha(192)), op: Op.Over, want: from_rgba(81, 0, 102, 255)})
+  t.push(GoDrawTest{desc: "genericSrc", src: go_fill_blue(255), uniform: none, mask: Some(go_vgrad_alpha(192)), op: Op.Src, want: from_rgba(0, 0, 102, 102)})
+  t.push(GoDrawTest{desc: "genericGrayMask", src: go_fill_blue(255), uniform: none, mask: Some(go_vgrad_alpha(192).to_nrgba()), op: Op.Over, want: from_rgba(81, 0, 102, 255)})
+  // variable mask and variable source
+  t.push(GoDrawTest{desc: "rgbaVariableMaskOver", src: go_vgrad_green(90), uniform: none, mask: Some(go_vgrad_alpha(192)), op: Op.Over, want: from_rgba(117, 19, 0, 255)})
+  t.push(GoDrawTest{desc: "grayVariableMaskOver", src: go_vgrad_gray(), uniform: none, mask: Some(go_vgrad_alpha(192)), op: Op.Over, want: from_rgba(136, 54, 54, 255)})
+  t
+}
+
+test "as Go's TestDraw: every source, mask and op on sub-images of an RGBA, at (8, 8) and against makeGolden" {
+  let rr = [Rect{x0: 0, y0: 0, x1: 0, y1: 0}, Rect{x0: 0, y0: 0, x1: 16, y1: 16}, Rect{x0: 3, y0: 5, x1: 12, y1: 10}, Rect{x0: 0, y0: 0, x1: 9, y1: 9}, Rect{x0: 8, y0: 8, x1: 16, y1: 16}, Rect{x0: 8, y0: 0, x1: 9, y1: 16}, Rect{x0: 0, y0: 8, x1: 16, y1: 9}, Rect{x0: 8, y0: 8, x1: 9, y1: 9}, Rect{x0: 8, y0: 8, x1: 8, y1: 8}]
+  let all = Rect{x0: 0, y0: 0, x1: 16, y1: 16}
+  let tests = go_draw_tests()
+  var n = 0
+  for r in rr {
+    for t in tests {
+      var dst = go_hgrad_red(255).sub_image(r)
+      let golden = go_golden(dst, all, t.src, t.uniform, 0, 0, t.mask, 0, 0, t.op)
+      if let m = t.mask {
+        dst.draw_mask(all, t.src, 0, 0, m, 0, 0, t.op)
+      } else if let c = t.uniform {
+        dst.fill(all, c, t.op)
+      } else {
+        dst.draw(all, t.src, 0, 0, t.op)
+      }
+      if r.x0 <= 8 && 8 < r.x1 && r.y0 <= 8 && 8 < r.y1 {
+        expect((r, t.desc, dst.at(8, 8))) == (r, t.desc, t.want)
+      }
+      for y in dst.min_y..(dst.min_y + dst.height) {
+        for x in dst.min_x..(dst.min_x + dst.width) {
+          expect((r, t.desc, x, y, dst.at(x, y))) == (r, t.desc, x, y, golden.get((x, y)) ?? transparent())
+          n += 1
+        }
+      }
+    }
+  }
+  expect(n > 0) == true
+}
+
+test "as Go's TestDrawOverlap: a source that is part of the destination's own image" {
+  for op in [Op.Over, Op.Src] {
+    for yoff in -2..3 {
+      for xoff in -2..3 {
+        let m = go_grad_yellow(127)
+        var dst = m.sub_image(Rect{x0: 5, y0: 5, x1: 10, y1: 10})
+        let src = m.sub_image(Rect{x0: 5 + xoff, y0: 5 + yoff, x1: 10 + xoff, y1: 10 + yoff})
+        let b = Rect{x0: 5, y0: 5, x1: 10, y1: 10}
+        let golden = go_golden(dst, b, src, None, src.min_x, src.min_y, None, 0, 0, op)
+        dst.draw(b, src, src.min_x, src.min_y, op)
+        for y in 5..10 {
+          for x in 5..10 {
+            expect((op, xoff, yoff, x, y, dst.at(x, y))) == (op, xoff, yoff, x, y, golden.get((x, y)) ?? transparent())
+          }
+        }
+      }
+    }
+  }
+}
+
+test "as Go's TestNonZeroSrcPt" {
+  var a = blank(1, 1, Model.RGBA)
+  var b = blank(2, 2, Model.RGBA)
+  b.set(0, 0, from_rgba(0, 0, 0, 5))
+  b.set(1, 0, from_rgba(0, 0, 5, 5))
+  b.set(0, 1, from_rgba(0, 5, 0, 5))
+  b.set(1, 1, from_rgba(5, 0, 0, 5))
+  a.draw(Rect{x0: 0, y0: 0, x1: 1, y1: 1}, b, 1, 1, Op.Over)
+  expect(a.at(0, 0)) == from_rgba(5, 0, 0, 5)
+}
+
+test "as Go's TestFill: by pixel, row, column and whole on sub-images" {
+  let rr = [(0, 0, 0, 0), (0, 0, 40, 30), (10, 0, 40, 30), (0, 20, 40, 30), (10, 20, 40, 30), (10, 20, 15, 25), (10, 0, 35, 30), (0, 15, 40, 16), (24, 24, 25, 25), (23, 23, 26, 26), (22, 22, 27, 27), (21, 21, 28, 28), (20, 20, 29, 29)]
+  for (rx0, ry0, rx1, ry1) in rr {
+    var m = blank(40, 30, Model.RGBA).sub_image(Rect{x0: rx0, y0: ry0, x1: rx1, y1: ry1})
+    let bx0 = m.min_x
+    let by0 = m.min_y
+    let bx1 = m.min_x + m.width
+    let by1 = m.min_y + m.height
+    let check = fn(desc: Str, c: Color, m: Image) {
+      for y in by0..by1 {
+        for x in bx0..bx1 {
+          expect((desc, rx0, ry0, rx1, ry1, x, y, m.at(x, y))) == (desc, rx0, ry0, rx1, ry1, x, y, c)
+        }
+      }
+    }
+    var c = from_rgba(11, 0, 0, 255)
+    for y in by0..by1 {
+      for x in bx0..bx1 {
+        m.fill(Rect{x0: x, y0: y, x1: x + 1, y1: y + 1}, c, Op.Src)
+      }
+    }
+    check("pixel", c, m)
+    c = from_rgba(0, 22, 0, 255)
+    for y in by0..by1 {
+      m.fill(Rect{x0: bx0, y0: y, x1: bx1, y1: y + 1}, c, Op.Src)
+    }
+    check("row", c, m)
+    c = from_rgba(0, 0, 33, 255)
+    for x in bx0..bx1 {
+      m.fill(Rect{x0: x, y0: by0, x1: x + 1, y1: by1}, c, Op.Src)
+    }
+    check("column", c, m)
+    c = from_rgba(44, 55, 66, 77)
+    m.fill(Rect{x0: bx0, y0: by0, x1: bx1, y1: by1}, c, Op.Src)
+    check("whole", c, m)
+  }
+}
+
+test "as Go's TestDrawSrcNonpremultiplied: Src between NRGBA images keeps transparent colors" {
+  var dst = blank(3, 1, Model.NRGBA) with {min_y: 10}
+  dst.set(0, 10, from_nrgba(0x999999ff))
+  // src at (1, 20): transparent blue, green and red, NRGBA samples as is
+  let src = Image{width: 3, height: 1, model: Model.NRGBA, min_x: 1, min_y: 20, pix: Bytes.from_hex("0000ff0000ff0000ff000000") ?? b""}
+  dst.draw(Rect{x0: 1, y0: 10, x1: 3, y1: 11}, src, 1, 20, Op.Src)
+  expect([dst.nrgba_at(0, 10), dst.nrgba_at(1, 10), dst.nrgba_at(2, 10)]) == [0x999999ff, 0x0000ff00, 0x00ff0000]
+  var d64 = blank(1, 1, Model.NRGBA64)
+  d64.set(0, 0, from_nrgba64(0x9999, 0x9999, 0x9999, 0xffff))
+  let s64 = Image{width: 1, height: 1, model: Model.NRGBA64, pix: Bytes.from_hex("fedc000076540000") ?? b""}
+  d64.draw(Rect{x0: 0, y0: 0, x1: 1, y1: 1}, s64, 0, 0, Op.Src)
+  expect(d64.pix.to_hex()) == "fedc000076540000"
+}
+
+test "as Go's TestFloydSteinbergCheckerboard: 50% gray over black and white is a checkerboard" {
+  var g = BytesBuilder.with_capacity(640 * 480 * 2)
+  for _ in 0..640 * 480 {
+    g.write(b"\x7f\xff")
+  }
+  let src = Image{width: 640, height: 480, model: Model.Gray16, pix: g.freeze()}
+  var dst = blank(640, 480, Model.Paletted) with {palette: [0x000000ff, 0xffffffff]}
+  dst.floyd_steinberg(Rect{x0: 0, y0: 0, x1: 640, y1: 480}, src, 0, 0)
+  var bad = 0
+  for y in 0..480 {
+    for x in 0..640 {
+      if Int(dst.pix[y * 640 + x]) != (x + y) % 2 {
+        bad += 1
+      }
+    }
+  }
+  expect(bad) == 0
+}
+
+test "as Go's TestClip: the clipped rectangle and source and mask points" {
+  // (desc, r, dr, sr, mr, sp, mp, nil mask, r0, sp0, mp0)
+  let rows = [
+    ("basic", (0, 0, 100, 100), (0, 0, 100, 100), (0, 0, 100, 100), (0, 0, 0, 0), (0, 0), (0, 0), true, (0, 0, 100, 100), (0, 0), (0, 0)),
+    ("clip dr", (0, 0, 100, 100), (40, 40, 60, 60), (0, 0, 100, 100), (0, 0, 0, 0), (0, 0), (0, 0), true, (40, 40, 60, 60), (40, 40), (0, 0)),
+    ("clip sr", (0, 0, 100, 100), (0, 0, 100, 100), (20, 20, 80, 80), (0, 0, 0, 0), (0, 0), (0, 0), true, (20, 20, 80, 80), (20, 20), (0, 0)),
+    ("clip dr and sr", (0, 0, 100, 100), (0, 0, 50, 100), (20, 20, 80, 80), (0, 0, 0, 0), (0, 0), (0, 0), true, (20, 20, 50, 80), (20, 20), (0, 0)),
+    ("sp outside sr (top-left)", (0, 0, 100, 100), (0, 0, 50, 100), (20, 20, 80, 80), (0, 0, 0, 0), (15, 8), (0, 0), true, (5, 12, 50, 72), (20, 20), (0, 0)),
+    ("sp outside sr (middle-left)", (0, 0, 100, 100), (0, 0, 50, 100), (20, 20, 80, 80), (0, 0, 0, 0), (15, 66), (0, 0), true, (5, 0, 50, 14), (20, 66), (0, 0)),
+    ("sp outside sr (bottom-left)", (0, 0, 100, 100), (0, 0, 50, 100), (20, 20, 80, 80), (0, 0, 0, 0), (15, 91), (0, 0), true, (0, 0, 0, 0), (15, 91), (0, 0)),
+    ("sp inside sr", (0, 0, 100, 100), (0, 0, 50, 100), (20, 20, 80, 80), (0, 0, 0, 0), (44, 33), (0, 0), true, (0, 0, 36, 47), (44, 33), (0, 0)),
+    ("basic mask", (0, 0, 80, 80), (20, 0, 100, 80), (0, 0, 50, 49), (0, 0, 46, 47), (0, 0), (0, 0), false, (20, 0, 46, 47), (20, 0), (20, 0)),
+    ("clip sr and mr", (0, 0, 100, 100), (0, 0, 100, 100), (23, 23, 55, 86), (44, 44, 87, 58), (10, 10), (11, 11), false, (33, 33, 45, 47), (43, 43), (44, 44)),
+  ]
+  let full = blank(100, 100, Model.RGBA)
+  let rect = fn(t: (Int, Int, Int, Int)) -> Rect { Rect{x0: t.0, y0: t.1, x1: t.2, y1: t.3} }
+  for (desc, r, dr, sr, mr, sp, mp, nil_mask, r0, sp0, mp0) in rows {
+    let dst = full.sub_image(rect(dr))
+    let src = full.sub_image(rect(sr))
+    let mask: Image? = if nil_mask { None } else { Some(full.sub_image(rect(mr))) }
+    let (x0, y0, x1, y1, spx, spy, mpx, mpy) = draw_clip_mask(dst, rect(r), src, false, sp.0, sp.1, mask, mp.0, mp.1)
+    // Go's empty result is the zero Rectangle and leaves sp as is
+    let got = if x0 >= x1 || y0 >= y1 { (0, 0, 0, 0) } else { (x0, y0, x1, y1) }
+    let gsp = if x0 >= x1 || y0 >= y1 { sp } else { (spx, spy) }
+    expect((desc, got, gsp)) == (desc, r0, sp0)
+    if !nil_mask {
+      expect((desc, (mpx, mpy))) == (desc, mp0)
+    }
+    if nil_mask {
+      let (cx0, cy0, cx1, cy1, _, _) = draw_clip(dst, rect(r), src, sp.0, sp.1)
+      let cgot = if cx0 >= cx1 || cy0 >= cy1 { (0, 0, 0, 0) } else { (cx0, cy0, cx1, cy1) }
+      expect((desc, cgot)) == (desc, r0)
+    }
+  }
+}

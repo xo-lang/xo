@@ -1012,11 +1012,13 @@ const PLAN9_COLORS: List[Int] = [
 ]
 
 /// Go's sqDiff on uint32: ((x - y) mod 2^32 squared mod 2^32) >> 2. The
-/// square of d and of -d agree modulo 2^32, so the absolute difference (at
-/// most 65535 for 16 bit channels) gives the same value without overflow.
+/// square of d and of -d agree modulo 2^32, so the absolute difference
+/// gives the same value; it is squared wrapping, since a Color's channels
+/// can be any uint32 (Go's RGBA() of a custom Color) and the square of one
+/// past 2^31.5 leaves Int (task #1342: Go's own TestSqDiff values faulted).
 fn sq_diff(x: Int, y: Int) -> Int {
   let e = if x > y { x - y } else { y - x }
-  ((e * e) & 4294967295) >> 2
+  (e.wrapping_mul(e) & 4294967295) >> 2
 }
 
 /// Stores c into the pixel (ax, ay) of the pixel buffer b (the samples of im)
@@ -1545,16 +1547,26 @@ fn ftou(f: Float) -> Int {
 }
 
 /// Whether every pixel of the image is opaque (the Opaque method of Go's
-/// image types).
+/// image types; a Paletted image looks only at the entries its pixels use).
 fn image_opaque(im: Image) -> Bool {
   if im.model == Model.Gray || im.model == Model.Gray16 || im.model == Model.CMYK || im.model == Model.YCbCr {
     return true
   }
   if im.model == Model.Paletted {
+    // Go's Paletted.Opaque: only the entries the pixels use
+    let stride = if im.stride > 0 { im.stride } else { im.width }
+    var present = List.filled(256, false)
+    for y in 0..im.height {
+      for x in 0..im.width {
+        present[Int(im.pix[y * stride + x])] = true
+      }
+    }
+    var i = 0
     for v in im.palette {
-      if v & 255 != 255 {
+      if i < 256 && present[i] && v & 255 != 255 {
         return false
       }
+      i += 1
     }
     return true
   }

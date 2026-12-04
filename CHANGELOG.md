@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/image, task #1342; since v0.49.0): `palette_index`, `palette_convert` and Paletted drawing no longer fault with "integer overflow" on a Color whose channels are past 16 bits (the difference is squared wrapping, as Go's uint32 sqDiff); a Paletted image counts as opaque when the palette entries its pixels use are opaque, as Go's Paletted.Opaque.
 - std/png (task #1339): `png.Config` gains `palette`, a Paletted image's colors with tRNS alpha (Go's DecodeConfig ColorModel). A PNG cut inside the zlib header is now `unexpected EOF`, as in Go, not "not enough pixel data".
 - Fix (xo test, task #1337): `xo test --std-module=M` builds in a directory of its own per std tree, so two checkouts testing one std module at once (two gates on one host) no longer run each other's test binary ("no test with this index").
 - Fix (std/grpc, task #1333): a call whose timeout is 0 or less (`timeout: Some(0s)`, a negative duration, a client default or method config timeout of 0) fails at once with DeadlineExceeded "context deadline exceeded", as grpc-go's call on an expired context; it ran with no deadline before (since v0.47.0 or earlier).
