@@ -30,3 +30,279 @@ test "duplicate keys: a NaN key, bare or tagged, is never a duplicate (fuzz seed
   let one = Bytes.from_hex("a2d60160d60101") ?? fault("hex")
   expect(cbor.decode(one, reject_dup_keys: true).is_err()) == true
 }
+
+// RFC 8949 Appendix A (Examples of Encoded CBOR Data Items), every row:
+// (the diagnostic notation, the encoding in hex, the hex cbor.encode
+// gives for the decoded value, "" when it is the input). A non-empty
+// third column is an item the encoder writes another way: a wider float
+// head it shortens, or an indefinite length it writes as definite.
+// Origin: RFC 8949, Appendix A (IETF Trust; code components under the
+// Revised BSD License)
+fn appendix_a() -> List[(Str, Str, Str)] {
+  [
+    ("0", "00", ""),
+    ("1", "01", ""),
+    ("10", "0a", ""),
+    ("23", "17", ""),
+    ("24", "1818", ""),
+    ("25", "1819", ""),
+    ("100", "1864", ""),
+    ("1000", "1903e8", ""),
+    ("1000000", "1a000f4240", ""),
+    ("1000000000000", "1b000000e8d4a51000", ""),
+    ("18446744073709551615", "1bffffffffffffffff", ""),
+    ("18446744073709551616", "c249010000000000000000", ""),
+    ("-18446744073709551616", "3bffffffffffffffff", ""),
+    ("-18446744073709551617", "c349010000000000000000", ""),
+    ("-1", "20", ""),
+    ("-10", "29", ""),
+    ("-100", "3863", ""),
+    ("-1000", "3903e7", ""),
+    ("0.0", "f90000", ""),
+    ("-0.0", "f98000", ""),
+    ("1.0", "f93c00", ""),
+    ("1.1", "fb3ff199999999999a", ""),
+    ("1.5", "f93e00", ""),
+    ("65504.0", "f97bff", ""),
+    ("100000.0", "fa47c35000", ""),
+    ("3.4028234663852886e+38", "fa7f7fffff", ""),
+    ("1.0e+300", "fb7e37e43c8800759c", ""),
+    // the RFC writes 5.960464477539063e-08; fxamacker (Go's strconv) and std/cbor e-8
+    ("5.960464477539063e-8", "f90001", ""),
+    ("0.00006103515625", "f90400", ""),
+    ("-4.0", "f9c400", ""),
+    ("-4.1", "fbc010666666666666", ""),
+    ("Infinity", "f97c00", ""),
+    ("NaN", "f97e00", ""),
+    ("-Infinity", "f9fc00", ""),
+    ("Infinity", "fa7f800000", "f97c00"),
+    ("NaN", "fa7fc00000", "f97e00"),
+    ("-Infinity", "faff800000", "f9fc00"),
+    ("Infinity", "fb7ff0000000000000", "f97c00"),
+    ("NaN", "fb7ff8000000000000", "f97e00"),
+    ("-Infinity", "fbfff0000000000000", "f9fc00"),
+    ("false", "f4", ""),
+    ("true", "f5", ""),
+    ("null", "f6", ""),
+    ("undefined", "f7", ""),
+    ("simple(16)", "f0", ""),
+    ("simple(255)", "f8ff", ""),
+    ("0(\"2013-03-21T20:04:00Z\")", "c074323031332d30332d32315432303a30343a30305a", ""),
+    ("1(1363896240)", "c11a514b67b0", ""),
+    ("1(1363896240.5)", "c1fb41d452d9ec200000", ""),
+    ("23(h'01020304')", "d74401020304", ""),
+    ("24(h'6449455446')", "d818456449455446", ""),
+    ("32(\"http://www.example.com\")", "d82076687474703a2f2f7777772e6578616d706c652e636f6d", ""),
+    ("h''", "40", ""),
+    ("h'01020304'", "4401020304", ""),
+    ("\"\"", "60", ""),
+    ("\"a\"", "6161", ""),
+    ("\"IETF\"", "6449455446", ""),
+    ("\"\\\"\\\\\"", "62225c", ""),
+    ("\"\\u00fc\"", "62c3bc", ""),
+    ("\"\\u6c34\"", "63e6b0b4", ""),
+    ("\"\\ud800\\udd51\"", "64f0908591", ""),
+    ("[]", "80", ""),
+    ("[1, 2, 3]", "83010203", ""),
+    ("[1, [2, 3], [4, 5]]", "8301820203820405", ""),
+    ("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]", "98190102030405060708090a0b0c0d0e0f101112131415161718181819", ""),
+    ("{}", "a0", ""),
+    ("{1: 2, 3: 4}", "a201020304", ""),
+    ("{\"a\": 1, \"b\": [2, 3]}", "a26161016162820203", ""),
+    ("[\"a\", {\"b\": \"c\"}]", "826161a161626163", ""),
+    ("{\"a\": \"A\", \"b\": \"B\", \"c\": \"C\", \"d\": \"D\", \"e\": \"E\"}", "a56161614161626142616361436164614461656145", ""),
+    ("(_ h'0102', h'030405')", "5f42010243030405ff", "450102030405"),
+    ("(_ \"strea\", \"ming\")", "7f657374726561646d696e67ff", "6973747265616d696e67"),
+    ("[_ ]", "9fff", "80"),
+    ("[_ 1, [2, 3], [_ 4, 5]]", "9f018202039f0405ffff", "8301820203820405"),
+    ("[_ 1, [2, 3], [4, 5]]", "9f01820203820405ff", "8301820203820405"),
+    ("[1, [2, 3], [_ 4, 5]]", "83018202039f0405ff", "8301820203820405"),
+    ("[1, [_ 2, 3], [4, 5]]", "83019f0203ff820405", "8301820203820405"),
+    ("[_ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]", "9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff", "98190102030405060708090a0b0c0d0e0f101112131415161718181819"),
+    ("{_ \"a\": 1, \"b\": [_ 2, 3]}", "bf61610161629f0203ffff", "a26161016162820203"),
+    ("[\"a\", {_ \"b\": \"c\"}]", "826161bf61626163ff", "826161a161626163"),
+    ("{_ \"Fun\": true, \"Amt\": -2}", "bf6346756ef563416d7421ff", "a26346756ef563416d7421"),
+  ]
+}
+
+test "RFC 8949 Appendix A: every row decodes, is well formed, and re-encodes" {
+  for r in appendix_a() {
+    let data = Bytes.from_hex(r.1) ?? fault("hex ${r.1}")
+    expect(cbor.well_formed(data)) == true
+    let v = cbor.decode(data) ?? e => fault("${r.1}: ${e.display()}")
+    let want = if r.2 == "" { r.1 } else { r.2 }
+    expect((cbor.encode(v) ?? e => fault("${r.1}: ${e.display()}")).to_hex()) == want
+    // a prefix of the item is truncated, never another item
+    if data.len() > 1 {
+      expect(cbor.decode(data[0..data.len() - 1]) is Err(_)) == true
+    }
+  }
+}
+
+test "RFC 8949 Appendix A: diagnostic notation of every row" {
+  for r in appendix_a() {
+    let data = Bytes.from_hex(r.1) ?? fault("hex ${r.1}")
+    expect(cbor.diagnose(data)) == Ok(r.0)
+  }
+}
+
+// fxamacker/cbor v2.9.0's answers, each taken from its Diagnose and
+// Wellformed (internal/goref/cbor's module, 2026-12-04): simple values,
+// the reserved and invalid heads, tags 0 to 3 and the widest tag numbers,
+// indefinite lengths and their errors, floats of every width, and heads
+// wider than needed. A row is (hex, diagnostic, error): error "" for an
+// item Go accepts, else Go's text ("cbor: unexpected EOF" where Go returns
+// io.ErrUnexpectedEOF; std/cbor names it CborErr.Truncated); a non-empty
+// error with an empty diagnostic is an item that is not well formed.
+// Origin: fxamacker (THIRD_PARTY_NOTICES)
+fn fx_rows() -> List[(Str, Str, Str)] {
+  [
+    ("f0", "simple(16)", ""),
+    ("f3", "simple(19)", ""),
+    ("f4", "false", ""),
+    ("f7", "undefined", ""),
+    ("f820", "simple(32)", ""),
+    ("f8ff", "simple(255)", ""),
+    ("f800", "", "cbor: invalid simple value 0 for type primitives"),
+    ("f818", "", "cbor: invalid simple value 24 for type primitives"),
+    ("f81f", "", "cbor: invalid simple value 31 for type primitives"),
+    ("fc", "", "cbor: invalid additional information 28 for type primitives"),
+    ("fd", "", "cbor: invalid additional information 29 for type primitives"),
+    ("fe", "", "cbor: invalid additional information 30 for type primitives"),
+    ("ff", "", "cbor: unexpected \"break\" code"),
+    ("1c", "", "cbor: invalid additional information 28 for type positive integer"),
+    ("1d", "", "cbor: invalid additional information 29 for type positive integer"),
+    ("1e", "", "cbor: invalid additional information 30 for type positive integer"),
+    ("3c", "", "cbor: invalid additional information 28 for type negative integer"),
+    ("5c", "", "cbor: invalid additional information 28 for type byte string"),
+    ("7c", "", "cbor: invalid additional information 28 for type UTF-8 text string"),
+    ("9c", "", "cbor: invalid additional information 28 for type array"),
+    ("bc", "", "cbor: invalid additional information 28 for type map"),
+    ("dc", "", "cbor: invalid additional information 28 for type tag"),
+    ("18", "", "cbor: unexpected EOF"),
+    ("f8", "", "cbor: unexpected EOF"),
+    ("c001", "0(1)", ""),
+    ("c0f6", "0(null)", ""),
+    ("c1f6", "1(null)", ""),
+    ("c160", "1(\"\")", ""),
+    ("c1f93c00", "1(1.0)", ""),
+    ("c1fa47c35000", "1(100000.0)", ""),
+    ("c240", "0", ""),
+    ("c340", "-1", ""),
+    ("c24101", "1", ""),
+    ("c34101", "-2", ""),
+    ("d9d9f700", "55799(0)", ""),
+    ("d9ffff00", "65535(0)", ""),
+    ("dbffffffffffffffff00", "18446744073709551615(0)", ""),
+    ("1800", "0", ""),
+    ("1817", "23", ""),
+    ("190000", "0", ""),
+    ("1a00000000", "0", ""),
+    ("1b0000000000000000", "0", ""),
+    ("3800", "-1", ""),
+    ("5f01ff", "", "cbor: wrong element type positive integer for indefinite-length byte string"),
+    ("5f5f40ffff", "", "cbor: indefinite-length byte string chunk is not definite-length"),
+    ("7f4100ff", "", "cbor: wrong element type byte string for indefinite-length UTF-8 text string"),
+    ("7f7f60ffff", "", "cbor: indefinite-length UTF-8 text string chunk is not definite-length"),
+    ("bf01ff", "", "cbor: unexpected \"break\" code"),
+    ("81ff", "", "cbor: unexpected \"break\" code"),
+    ("bf0102", "", "cbor: unexpected EOF"),
+    ("9f01", "", "cbor: unexpected EOF"),
+    ("5f", "", "cbor: unexpected EOF"),
+    ("5f40", "", "cbor: unexpected EOF"),
+    ("5f4100", "", "cbor: unexpected EOF"),
+    ("9fffff", "", "cbor: 1 bytes of extraneous data starting at index 2"),
+    ("f97c01", "NaN", ""),
+    ("fa7f800001", "NaN", ""),
+    ("fb7ff0000000000001", "NaN", ""),
+    ("fb8000000000000000", "-0.0", ""),
+    ("fa80000000", "-0.0", ""),
+    ("f90200", "0.000030517578125", ""),
+    ("fa00000001", "1.401298464324817e-45", ""),
+    ("f9fbff", "-65504.0", ""),
+    ("fbffefffffffffffff", "-1.7976931348623157e+308", ""),
+  ]
+}
+
+/// The error text of r, "ok" when r is Ok.
+fn err_text[T](r: Result[T, cbor.CborErr]) -> Str {
+  match r {
+    Ok(_) => "ok"
+    Err(e) => e.display()
+  }
+}
+
+test "fxamacker's Diagnose and Wellformed on simple values, tags, indefinite lengths and floats" {
+  var bad_rows: List[Str] = []
+  for r in fx_rows() {
+    let data = Bytes.from_hex(r.0) ?? fault("hex ${r.0}")
+    let got = match cbor.diagnose(data) {
+      Ok(d) => d
+      Err(e) => e.display()
+    }
+    let want = if r.2 == "" { r.1 } else { r.2 }
+    if got != want {
+      bad_rows.push("${r.0}: got ${got}, want ${want}")
+    }
+    // Go's Wellformed refuses exactly the rows with no diagnostic
+    if cbor.well_formed(data) != (r.1 != "" || r.2 == "") {
+      bad_rows.push("${r.0}: well_formed ${cbor.well_formed(data)}")
+    }
+  }
+  expect(bad_rows) == []
+  // a text chunk that is not UTF-8: well formed, refused by decode
+  for h in ["7f61ffff", "7f61c3ff"] {
+    let data = Bytes.from_hex(h) ?? fault("hex")
+    expect(cbor.well_formed(data)) == true
+    expect(err_text(cbor.decode(data))) == "cbor: invalid UTF-8 string"
+  }
+  // tags 2 and 3 take only a byte string
+  let bad = [
+    ("c260", "cbor: tag number 2 must be followed by byte string, got UTF-8 text string"),
+    ("c3f6", "cbor: tag number 3 must be followed by byte string, got primitives"),
+    ("c2c240", "cbor: tag number 2 must be followed by byte string, got tag"),
+  ]
+  for b in bad {
+    let data = Bytes.from_hex(b.0) ?? fault("hex")
+    expect(cbor.well_formed(data)) == true
+    expect("${b.0}: ${err_text(cbor.diagnose(data))}") == "${b.0}: ${b.1}"
+  }
+}
+
+test "fxamacker's ShortestFloat16 encoder: each float in the narrowest width that keeps it" {
+  // EncOptions{ShortestFloat: ShortestFloat16, NaNConvert: NaNConvert7e00,
+  // InfConvert: InfConvertFloat16}.Marshal(float64)
+  let rows = [
+    (0.1, "fb3fb999999999999a"),
+    (1e-8, "fb3e45798ee2308c3a"),
+    (65505.0, "fa477fe100"),
+    (16777216.0, "fa4b800000"),
+    (16777217.0, "fb4170000010000000"),
+    (1.401298464324817e-45, "fa00000001"),
+    (2.9802322387695312e-08, "fa33000000"),
+    (5.960464477539063e-08, "f90001"),
+    (3.0517578125e-05, "f90200"),
+    (6.097555160522461e-05, "f903ff"),
+    (131008.0, "fa47ffe000"),
+    (1e38, "fb47d2ced32a16a1b1"),
+    (3.4028234663852886e+38, "fa7f7fffff"),
+    (-2.5, "f9c100"),
+    (0.5, "f93800"),
+    (1.0 / 3.0, "fb3fd5555555555555"),
+    (-0.0, "f98000"),
+    (Float.from_bits(0x7ff0000000000000), "f97c00"),
+    (Float.from_bits(0x7ff8000000000000), "f97e00"),
+    (4294967296.0, "fa4f800000"),
+    (-65504.0, "f9fbff"),
+    (65520.0, "fa477ff000"),
+  ]
+  for r in rows {
+    let enc = cbor.encode(cbor.Value.Float(f: r.0)) ?? e => fault(e.display())
+    expect("${r.0}: ${enc.to_hex()}") == "${r.0}: ${r.1}"
+    let back = cbor.decode(enc) ?? e => fault(e.display())
+    match back {
+      cbor.Value.Float(f) => expect(f.to_bits() == r.0.to_bits() || (f.is_nan() && r.0.is_nan())) == true
+      _ => fault("${r.1} decoded to ${back.diagnostic()}")
+    }
+  }
+}

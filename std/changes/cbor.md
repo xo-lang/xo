@@ -1,5 +1,22 @@
 # std/cbor changes
 
+## 2026-12-04: fix: decode errors carry fxamacker's texts
+
+- Kind: fix
+- Commit: this commit
+- Found by: porting RFC 8949 Appendix A and fxamacker's Diagnose and Wellformed rows to the native tests (task #1320)
+- Go reference: fxamacker/cbor v2.9.0 (Diagnose, Wellformed, Unmarshal)
+- Test: std/native/cbor_test.xo "fxamacker's Diagnose and Wellformed on simple values, tags, indefinite lengths and floats", failing before; the std/cbor module tests pass
+- Shipped in: not yet released
+
+Four decode errors now read as fxamacker's: `invalid simple value N for
+type primitives` (was `invalid simple value N`), `unexpected "break" code`
+(was `unexpected break`, and `unexpected break in a map`), `wrong element
+type KIND for indefinite-length KIND` and `indefinite-length KIND chunk is
+not definite-length` (were `wrong chunk type M in an indefinite length
+string of type N` and `indefinite length chunk in an indefinite length
+string`), and `invalid UTF-8 string` (was `invalid UTF-8 in text string`).
+
 ## 2026-11-24: fix: decode_with, to_big and to_time give fxamacker's answers (b84)
 
 - Kind: fix

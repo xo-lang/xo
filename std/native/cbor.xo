@@ -615,7 +615,7 @@ fn read_head(var d: Dec) -> (Int, Int, Int) ! cbor.CborErr {
     let v = Int(d.data[d.pos])
     d.pos += 1
     if major == 7 && v < 32 {
-      return Err(syntax("invalid simple value ${v}"))
+      return Err(syntax("invalid simple value ${v} for type primitives"))
     }
     return (major, ai, v)
   }
@@ -674,16 +674,16 @@ fn read_chunks(var d: Dec, major: Int) -> Bytes ! cbor.CborErr {
     }
     let (m, ai, n) = read_head(d)?
     if m != major {
-      return Err(syntax("wrong chunk type ${m} in an indefinite length string of type ${major}"))
+      return Err(syntax("wrong element type ${major_name(m)} for indefinite-length ${major_name(major)}"))
     }
     if ai == 31 {
-      return Err(syntax("indefinite length chunk in an indefinite length string"))
+      return Err(syntax("indefinite-length ${major_name(major)} chunk is not definite-length"))
     }
     need(d, n)?
     let chunk = d.data[d.pos..(d.pos + n)]
     if major == 3 && d.utf8 {
       if chunk.to_str() == None {
-        return Err(invalid("invalid UTF-8 in text string"))
+        return Err(invalid("invalid UTF-8 string"))
       }
     }
     out.write(chunk)
@@ -704,7 +704,7 @@ fn read_text(var d: Dec, ai: Int, n: Int) -> Str ! cbor.CborErr {
     Some(s) => s
     None => {
       if d.utf8 {
-        return Err(invalid("invalid UTF-8 in text string"))
+        return Err(invalid("invalid UTF-8 string"))
       }
       ""
     }
@@ -805,7 +805,7 @@ fn read_item(var d: Dec, depth: Int) -> cbor.Value ! cbor.CborErr {
         }
       }
       if major == 5 && items.len() % 2 == 1 {
-        return Err(syntax("unexpected break in a map"))
+        return Err(syntax("unexpected \"break\" code"))
       }
     }
     if major == 4 {
@@ -861,7 +861,7 @@ fn read_item(var d: Dec, depth: Int) -> cbor.Value ! cbor.CborErr {
   if ai == 26 { return cbor.Value.Float(f: float_of_single(n)) }
   if ai == 27 { return cbor.Value.Float(f: Float.from_bits(n)) }
   if ai == 31 {
-    return Err(syntax("unexpected break"))
+    return Err(syntax("unexpected \"break\" code"))
   }
   cbor.Value.Simple(n: n)
 }

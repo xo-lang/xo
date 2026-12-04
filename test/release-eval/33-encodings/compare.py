@@ -217,14 +217,14 @@ def cbor_time_round(tag, i, g, x):
     return tag == "CT" and g[0] == x[0] == "O" and abs(int(text(g)) - int(text(x))) == 1
 
 
-CBOR_WF = ("cbor: unexpected EOF", "cbor: invalid UTF-8 in text string")
+CBOR_WF = ("cbor: unexpected EOF", "cbor: invalid UTF-8 string")
 
 
 def cbor_opt_order(tag, i, g, x):
     # decode_with: an item refused by an option, then data that is cut short
     # or not UTF-8 later: fxamacker names the option ("the first refused
     # item in data order", spec std.md 50), std/cbor the later error
-    return fam(tag) == "CO" and g[0] == x[0] == "E" and not text(g).startswith("?") and (text(x) in CBOR_WF or "additional information" in text(x) or "wrong chunk" in text(x))
+    return fam(tag) == "CO" and g[0] == x[0] == "E" and not text(g).startswith("?") and (text(x) in CBOR_WF or "additional information" in text(x) or "wrong element type" in text(x) or "chunk is not definite-length" in text(x))
 
 
 def mime_param_empty(tag, i, g, x):
