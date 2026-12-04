@@ -57,11 +57,13 @@ import (
 )
 
 const (
-	dnfA   = 1
-	dnfPTR = 12
-	dnfMX  = 15
-	dnfTXT = 16
-	dnfSRV = 33
+	dnfA     = 1
+	dnfNS    = 2
+	dnfCNAME = 5
+	dnfPTR   = 12
+	dnfMX    = 15
+	dnfTXT   = 16
+	dnfSRV   = 33
 )
 
 type dnfCase struct {
@@ -76,13 +78,17 @@ type dnfCase struct {
 
 // dnfLookup is case i's lookup line, and its question name and type.
 func dnfLookup(i int) (line, qname string, qtype int) {
-	switch i % 4 {
+	switch i % 6 {
 	case 0:
 		return fmt.Sprintf("mx c%d.example.", i), fmt.Sprintf("c%d.example.", i), dnfMX
 	case 1:
 		return fmt.Sprintf("txt c%d.example.", i), fmt.Sprintf("c%d.example.", i), dnfTXT
 	case 2:
 		return fmt.Sprintf("srv sip tcp c%d.example.", i), fmt.Sprintf("_sip._tcp.c%d.example.", i), dnfSRV
+	case 3:
+		return fmt.Sprintf("cname c%d.example.", i), fmt.Sprintf("c%d.example.", i), dnfCNAME
+	case 4:
+		return fmt.Sprintf("ns c%d.example.", i), fmt.Sprintf("c%d.example.", i), dnfNS
 	}
 	return fmt.Sprintf("addr 10.0.%d.%d", i/256, i%256), fmt.Sprintf("%d.%d.0.10.in-addr.arpa.", i%256, i/256), dnfPTR
 }
@@ -139,6 +145,7 @@ func dnfGen(r *rand.Rand, i int) dnfCase {
 		c.rcode = 4
 	}
 	c.lame = r.Intn(15) == 0
+	chain := ""
 	for k := r.Intn(6); k > 0; k-- {
 		owner := dnfName("@")
 		if r.Intn(4) == 0 {
@@ -160,6 +167,19 @@ func dnfGen(r *rand.Rand, i int) dnfCase {
 				t := dnfTexts[r.Intn(len(dnfTexts))]
 				rd = append(rd, byte(len(t)))
 				rd = append(rd, t...)
+			}
+		case dnfCNAME:
+			// a chain now and then: this owner's target is the next record's owner
+			if r.Intn(3) == 0 {
+				if chain == "" {
+					chain = fmt.Sprintf("cn%d.example.", i)
+				} else {
+					owner = dnfName(chain)
+					chain = fmt.Sprintf("cn%d.example.", i+1)
+				}
+				rd = dnfName(chain)
+			} else {
+				rd = dnfName(host)
 			}
 		case dnfSRV:
 			rd = binary.BigEndian.AppendUint16(nil, uint16(pgfPick(r, 0, 1, 1, 2)))
@@ -467,6 +487,18 @@ func dnfGo(server string, lines []string) string {
 			for _, x := range xs {
 				recs = append(recs, fmt.Sprintf("srv %d %d %d %s", x.Priority, x.Weight, x.Port, x.Target))
 			}
+		case "cname":
+			var x string
+			x, err = r.LookupCNAME(ctx, w[1])
+			if err == nil {
+				recs = append(recs, "cname "+x)
+			}
+		case "ns":
+			var xs []*net.NS
+			xs, err = r.LookupNS(ctx, w[1])
+			for _, x := range xs {
+				recs = append(recs, "ns "+x.Host)
+			}
 		default:
 			recs, err = r.LookupAddr(ctx, w[1])
 			for k := range recs {
@@ -580,8 +612,16 @@ func TestDnsFuzz(t *testing.T) {
 		got := myfBlocksBy(dnfNorm(out.String(), server), "== ", lines)
 		bad := 0
 		refused := map[string]int{}
+		cnameErr := 0
 		for i := 0; i < n; i++ {
 			if got[i] == want[i] {
+				continue
+			}
+			if strings.HasPrefix(lines[i], "cname ") && strings.HasPrefix(got[i], "error ") && strings.HasPrefix(want[i], "error ") {
+				// std/dns keeps the resolver's error text; Go's
+				// LookupCNAME answers no such host for every failure
+				// (xw ask #702)
+				cnameErr++
 				continue
 			}
 			if cases[i].note != "" && strings.HasPrefix(got[i], "error ") && strings.Count(got[i], "\n") == 1 {
@@ -598,7 +638,7 @@ func TestDnsFuzz(t *testing.T) {
 		if bad > 0 {
 			t.Fatalf("%s: %d of %d cases differ (seed %d)", b, bad, n, seed)
 		}
-		t.Logf("%s: %d cases equal Go's net.Resolver or refused by std/dns (seed %d); refused changed cases by change: %v", b, n, seed, refused)
+		t.Logf("%s: %d cases equal Go's net.Resolver or refused by std/dns (seed %d); refused changed cases by change: %v; cname error texts differ (xw ask #702): %d", b, n, seed, refused, cnameErr)
 	}
 }
 

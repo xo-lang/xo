@@ -1,6 +1,6 @@
 // The Xo side of the DNS differential test (internal/stdtest TestDnsFuzz):
 // each lookup on standard input ("mx NAME", "txt NAME", "srv SERVICE
-// PROTO NAME", "addr IP") through std/dns with a Resolver of the server
+// PROTO NAME", "cname NAME", "ns NAME", "addr IP") through std/dns with a Resolver of the server
 // named on the command line, printed as the test prints Go's net.Resolver:
 // the records sorted (Go shuffles equal preferences and weights), or the
 // error.
@@ -19,6 +19,8 @@ fn main(os: Os) ! {
       "mx" => r.lookup_mx(os.net, w[1]).map(fn(xs) { xs.map(fn(x) { "mx ${x.pref} ${x.host}" }) })
       "txt" => r.lookup_txt(os.net, w[1]).map(fn(xs) { xs.map(fn(x) { "txt ${x.bytes().to_hex()}" }) })
       "srv" => r.lookup_srv(os.net, w[1], w[2], w[3]).map(fn(xs) { xs.map(fn(x) { "srv ${x.priority} ${x.weight} ${x.port} ${x.target}" }) })
+      "cname" => r.lookup_cname(os.net, w[1]).map(fn(x) { ["cname ${x}"] })
+      "ns" => r.lookup_ns(os.net, w[1]).map(fn(xs) { xs.map(fn(x) { "ns ${x}" }) })
       _ => r.lookup_addr(os.net, w[1]).map(fn(xs) { xs.map(fn(x) { "ptr ${x}" }) })
     }
     match out {
