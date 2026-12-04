@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/image, task #1353): `scale` with Kernel.ApproxBiLinear copies the source when the destination and source rectangles have the same size, as golang.org/x/image/draw's ApproxBiLinear does (it blended, losing an alpha 0 pixel's color and rounding others by one).
 - Fix (std/cookiejar, task #1347; since v0.38.0): a cookie set for a Url whose host is empty or dots (`""`, `"."`, `".."`, `"..."`) is kept and sent back, as in Go's jar (TestIssue19384); it was dropped.
 - Fix (checker, task #1349): a call such as `xml.decode[T]` or `xml.encode_value` of a struct whose `derive Xml` (or Yaml, Cbor, Proto, Asn1) failed no longer adds an "XO0427 DEBUG no generated function" error placed in an unrelated std file; the derive's own XO0425 or XO0426 at the struct is the report. A call that still finds no generated function gets a worded XO0427 at the call.
 - Fix (std/image, task #1342; since v0.49.0): `palette_index`, `palette_convert` and Paletted drawing no longer fault with "integer overflow" on a Color whose channels are past 16 bits (the difference is squared wrapping, as Go's uint32 sqDiff); a Paletted image counts as opaque when the palette entries its pixels use are opaque, as Go's Paletted.Opaque.

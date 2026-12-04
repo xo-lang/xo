@@ -1,5 +1,16 @@
 # std/image changes
 
+## 2026-12-04: fix: scale with ApproxBiLinear copies when dr and sr have the same size (task #1353)
+
+- Kind: fix
+- Commit: this push
+- Found by: the fuzzrot job (seed 208, case 4267, at f87675f47a): the property "Image.scale is golang.org/x/image/draw's Scale" against x/image v0.46.0
+- Go reference: golang.org/x/image/draw ablInterpolator.Scale (impl.go: equal sizes become Copy, as nnInterpolator; kernelScaler has no such path)
+- Test: the shrunk case std/testdata/fuzz/image_scale_is_golang_org_x_image_draw_s_scale/61f7ffb77d87c46b (fails at the base, passes after); 16 seeds of 5000 cases against Go pass
+- Shipped in: not yet released
+
+`scale` with Kernel.ApproxBiLinear and a destination rectangle the size of the source rectangle blended through premultiplied color, so an NRGBA pixel with alpha 0 lost its color bytes and others rounded by one. x/image's ApproxBiLinear draws those as a Copy, as NearestNeighbor does, and so does `scale` now; BiLinear and CatmullRom still interpolate, as x/image's kernel scalers do.
+
 ## 2026-12-04: fix: nearest palette entry of a color past 16 bits, and a Paletted source's opaque test (task #1342)
 
 - Kind: fix

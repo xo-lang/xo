@@ -678,8 +678,8 @@ pub enum Kernel {
 
 /// golang.org/x/image/draw's Scale: scales the part of src over sr to the
 /// part of the image over dr (clipped to the image), with the Porter-Duff op
-/// and the interpolator. Equal sizes of dr and sr draw without scaling, as
-/// the Go function does. NearestNeighbor picks, for destination pixel
+/// and the interpolator. Equal sizes of dr and sr draw without scaling for
+/// NearestNeighbor and ApproxBiLinear, as the Go functions do. NearestNeighbor picks, for destination pixel
 /// (dx, dy) of dr, the source pixel at ((2 dx + 1) sw / (2 dw), (2 dy + 1) sh /
 /// (2 dh)) from sr's corner; source pixels outside the source image read as
 /// transparent black (or the palette's first entry). ApproxBiLinear blends the
@@ -692,8 +692,9 @@ pub fn (var dst: Image) scale(dr: Rect, src: Image, sr: Rect, op: Op, kernel: Ke
   let dh = dr.y1 - dr.y0
   let sw = sr.x1 - sr.x0
   let sh = sr.y1 - sr.y0
-  if dw == sw && dh == sh && kernel == Kernel.NearestNeighbor {
-    // only the nearest neighbor Scale turns equal sizes into a Copy
+  if dw == sw && dh == sh && (kernel == Kernel.NearestNeighbor || kernel == Kernel.ApproxBiLinear) {
+    // x/image's nnInterpolator and ablInterpolator turn equal sizes into a
+    // Copy; its kernelScaler (BiLinear, CatmullRom) does not
     dst.draw(dr, src, sr.x0, sr.y0, op)
     return
   }
