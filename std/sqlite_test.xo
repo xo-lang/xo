@@ -1,3 +1,4 @@
+use std/testing
 // std/sqlite module tests (decision 0616 section 2: the race evidence
 // runs these under --race). Expected values follow mattn/go-sqlite3 and
 // SQLite's own behavior: the DSN keys config reads (and the ones it
@@ -352,4 +353,146 @@ test "scaling guard: config reads a DSN of 1,000,000 driver keys in linear time"
   expect(os.clock.now() - start < 3000ms) == true
   expect(c.busy_ms) == 999999
   expect(c.keys) == ["mode=rwc"]
+}
+
+// Task #1366: the DSN keys against mattn/go-sqlite3 v1.14.53
+// (internal/goref/sqlite): an in memory database opened with a generated
+// query either fails in both or sets the same PRAGMAs and begin statement.
+const SQ_PRAGMAS: List[Str] = ["busy_timeout", "auto_vacuum", "cache_size", "defer_foreign_keys", "foreign_keys", "ignore_check_constraints", "journal_mode", "locking_mode", "query_only", "recursive_triggers", "secure_delete", "synchronous", "writable_schema"]
+
+fn sq_pair(g: testing.Gen) -> Str {
+  let bools = ["0", "1", "true", "false", "yes", "no", "on", "off", "TRUE", "On", "2", ""]
+  let k = g.pick(["_busy_timeout", "_timeout", "_journal_mode", "_journal", "_foreign_keys", "_fk", "_synchronous", "_sync", "_txlock", "_auto_vacuum", "_vacuum", "_cache_size", "_case_sensitive_like", "_cslike", "_defer_foreign_keys", "_defer_fk", "_ignore_check_constraints", "_locking_mode", "_locking", "_query_only", "_recursive_triggers", "_rt", "_secure_delete", "_writable_schema", "_loc", "cache", "mode"])
+  let v = if k == "_busy_timeout" || k == "_timeout" || k == "_cache_size" {
+    let n = g.pick(["0", "250", "-2000", "x", "", "1.5", "+7", "%31", "9223372036854775807", "99999999999999999999"])
+    if !SQ_X4 && (n.contains("+") || n.contains("%")) { "250" } else if !SQ_X5 && k != "_cache_size" && n.starts_with("-") { "0" } else { n }
+  } else if k == "_journal_mode" || k == "_journal" {
+    g.pick(["wal", "WAL", "delete", "memory", "off", "truncate", "persist", "bogus", ""])
+  } else if k == "_synchronous" || k == "_sync" {
+    g.pick(["0", "1", "2", "3", "off", "normal", "FULL", "extra", "4", ""])
+  } else if k == "_txlock" {
+    g.pick(["immediate", "IMMEDIATE", "exclusive", "deferred", "bogus", ""])
+  } else if k == "_auto_vacuum" || k == "_vacuum" {
+    g.pick(["0", "1", "2", "none", "full", "incremental", "INCREMENTAL", "3", ""])
+  } else if k == "_locking_mode" || k == "_locking" {
+    g.pick(["normal", "exclusive", "EXCLUSIVE", "bogus", ""])
+  } else if k == "_secure_delete" {
+    g.pick(["0", "1", "fast", "FAST", "on", "off", "bogus", ""])
+  } else if k == "_loc" {
+    g.pick(["auto", "UTC", "", "1", "Nowhere/X"])
+  } else if k == "cache" {
+    g.pick(["shared", "private"])
+  } else if k == "mode" {
+    g.pick(["memory", "rwc"])
+  } else {
+    g.pick(bools)
+  }
+  if !SQ_X7 && k == "_loc" {
+    return "_loc=${g.pick(["auto", "UTC", "America/New_York"])}"
+  }
+  if !SQ_X8 && (k == "_busy_timeout" || k == "_timeout") && v.len() > 9 {
+    return "${k}=250"
+  }
+  if SQ_X3 && g.chance(8) { k } else if !SQ_X3 && v.is_empty() { "${k}=1" } else { "${k}=${v}" }
+}
+
+// SQ_X2: a key given twice, or with its alias (_sync and _synchronous):
+// mattn reads one value (url.Values.Get, the first; the alias it checks
+// last wins), Xo applies each in order. Off, each key group appears once.
+const SQ_X2: Bool = false
+// SQ_X3: an empty value or a bare key: mattn treats it as unset, Xo
+// refuses it (Param). Off, every key has a non empty value.
+const SQ_X3: Bool = false
+// SQ_X4: mattn decodes the query (url.ParseQuery: `+` is a space, %XX a
+// byte, a bad escape or `;` an error); Xo reads it raw. Off, no + or %.
+const SQ_X4: Bool = false
+// SQ_X5: a negative _busy_timeout: mattn accepts it (SQLite clamps it to
+// 0), Xo refuses it. Off, none.
+const SQ_X5: Bool = false
+// SQ_X6: mattn runs its PRAGMAs in a fixed order (defer_foreign_keys
+// early, so a later PRAGMA's commit switches it off again); Xo runs them
+// in the DSN's order, so _query_only=1 before _auto_vacuum fails in Xo.
+// Off, no _defer_foreign_keys or _query_only key.
+const SQ_X6: Bool = false
+// SQ_X7: _loc: mattn loads the zone (time.LoadLocation; auto is Local)
+// and refuses an unknown one; Xo accepts any non empty text. Off, known
+// zones only.
+const SQ_X7: Bool = false
+// SQ_X8: a _busy_timeout past SQLite's 32-bit int: mattn's PRAGMA leaves
+// it 0 (no wait), Xo waits that long. Off, at most 9 digits.
+const SQ_X8: Bool = false
+
+fn sq_group(kv: Str) -> Str {
+  let k = match kv.find("=") {
+    Some(j) => kv[0..j]
+    None => kv
+  }
+  match k {
+    "_timeout" => "_busy_timeout"
+    "_journal" => "_journal_mode"
+    "_fk" => "_foreign_keys"
+    "_sync" => "_synchronous"
+    "_vacuum" => "_auto_vacuum"
+    "_cslike" => "_case_sensitive_like"
+    "_defer_fk" => "_defer_foreign_keys"
+    "_locking" => "_locking_mode"
+    "_rt" => "_recursive_triggers"
+    other => other
+  }
+}
+
+// SQ_X1: mattn runs `PRAGMA synchronous = NORMAL` when the DSN has no
+// _synchronous key; Xo leaves SQLite's FULL. Off, every DSN names one.
+const SQ_X1: Bool = false
+
+fn sq_dsn(g: testing.Gen) -> Str {
+  var ps: List[Str] = []
+  if !SQ_X1 {
+    ps.push("_sync=${g.pick(["normal", "full", "off", "1"])}")
+  }
+  for _ in 0..g.int_in(0, 4) {
+    let kv = sq_pair(g)
+    if !SQ_X6 && (sq_group(kv) == "_defer_foreign_keys" || sq_group(kv) == "_query_only") {
+      continue
+    }
+    if !SQ_X2 && ps.any(fn(q) { sq_group(q) == sq_group(kv) }) {
+      continue
+    }
+    ps.push(kv)
+  }
+  let base = g.pick([":memory:", "file::memory:"])
+  if ps.is_empty() && g.bool() { base } else { "${base}?${ps.join("&")}" }
+}
+
+fn sq_answer(n: Net, f: Fs, dsn: Str) -> Str uses (fs, net.dial) {
+  let c = match config(dsn) {
+    Ok(c) => c
+    Err(_) => return "err"
+  }
+  let db = match sql.open_driver(n, driver(f), dsn, max_open: 1) {
+    Ok(d) => d
+    Err(_) => return "err"
+  }
+  var out = "ok\n"
+  for p in SQ_PRAGMAS {
+    let rows = match db.query("PRAGMA ${p}") {
+      Ok(r) => r
+      Err(_) => return "err pragma ${p}"
+    }
+    // Xo sets SQLite's busy timeout to 0 and waits in Xo (std/native/sqlite.xo, task #94): busy_ms is the key's value
+    let v = if p == "busy_timeout" { "${c.busy_ms}" } else { match rows[0].values()[0] {
+      sql.SqlValue.Integer(n) => "${n}"
+      sql.SqlValue.Text(s) => s
+      other => other.debug()
+    } }
+    out = out + "${p}=${v}\n"
+  }
+  db.close() ?? _ => ()
+  out + "begin=${c.begin}\n"
+}
+
+test "an in memory DSN sets the PRAGMAs and begin statement mattn/go-sqlite3 sets, and fails where it fails (task #1366)" for g: testing.Gen {
+  testing.reference("sqlite")
+  let d = sq_dsn(g)
+  g.expect("dsn", d.bytes(), sq_answer(os.net, os.fs, d).bytes().to_hex())
 }

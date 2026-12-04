@@ -1,3 +1,4 @@
+use std/testing
 use std/base64
 use std/crypto
 use std/url
@@ -1212,4 +1213,219 @@ test "a str key in delivery-annotations, message-annotations or a footer is writ
   // a ulong key stays a ulong
   let u = decode_message(hb("005372c104025301a10178")).or_fault("ulong key")
   expect(encode_message(u).or_fault("encode ulong").to_hex()) == "005372d100000009000000025301a10178"
+}
+
+// Go reference property (task #1366): a message's sections decoded and
+// encoded again give what go-amqp v1.7.0's Message.UnmarshalBinary and
+// MarshalBinary give (internal/goref/amqp). Maps hold at most one pair, as
+// go-amqp keeps maps in Go maps, which encode in random order, and symbols
+// only as annotation keys, as go-amqp reads a symbol elsewhere as a string.
+// Array ints stay at -128 and above: go-amqp's arrayInt32.Marshal picks the
+// one byte form when no element is above 127, so -300 is written as -44.
+// Map keys are scalars (decode_message's departures: go-amqp cannot keep a
+// binary, list or map key in a Go map).
+
+fn am_int(g: testing.Gen, lo: Int, hi: Int) -> Int {
+  if g.bool() { g.int_in(lo, hi) } else { g.pick([lo, hi, 0, 1, -1, 127, 128, 255, 256, 65535, 65536, -128, -129]).max(lo).min(hi) }
+}
+
+fn am_val(g: testing.Gen, d: Int) -> Value {
+  let k = g.int_in(0, if d >= 3 { 12 } else if d >= 2 { 15 } else { 18 })
+  match k {
+    0 => Value.Null
+    1 => Value.Bool(v: g.bool())
+    2 => Value.UByte(v: UInt8(am_int(g, 0, 255)))
+    3 => Value.UShort(v: UInt16(am_int(g, 0, 65535)))
+    4 => Value.UInt(v: UInt32(am_int(g, 0, 4294967295)))
+    5 => Value.ULong(v: UInt64(am_int(g, 0, 9223372036854775807)))
+    6 => Value.Byte(v: Int8(am_int(g, -128, 127)))
+    7 => Value.Short(v: Int16(am_int(g, -32768, 32767)))
+    8 => Value.Int(v: Int32(am_int(g, -2147483648, 2147483647)))
+    9 => Value.Long(v: Int64(am_int(g, -9223372036854775807, 9223372036854775807)))
+    10 => Value.Double(v: g.pick([0.0, 1.5, -2.25, 1e300]))
+    11 => Value.Timestamp(ms: am_int(g, -100000, 4102444800000))
+    12 => Value.Uuid(bytes: Bytes.from_hex("0123456789abcdef0123456789abcdef").or_fault("hex"))
+    13 => Value.Binary(v: g.bytes(300))
+    14 => Value.Str(v: g.str(300))
+    15 => Value.Str(v: g.pick(["", "a", "x-opt-key", "com.example:x"]))
+    16 => {
+      var xs: List[Value] = []
+      for _ in 0..g.int_in(0, 3) { xs.push(am_val(g, d + 1)) }
+      Value.List(items: xs)
+    }
+    17 => Value.Map(pairs: am_map(g, d + 1, false))
+    _ => {
+      var xs: List[Value] = []
+      for _ in 0..g.int_in(0, 3) { xs.push(Value.Int(v: Int32(am_int(g, -128, 300)))) }
+      Value.Array(items: xs)
+    }
+  }
+}
+
+fn am_map(g: testing.Gen, d: Int, ann: Bool) -> List[(Value, Value)] {
+  if g.bool() { return [] }
+  let k = if ann { Value.Symbol(v: g.pick(["x-opt-a", "k", ""])) } else { am_val(g, 3) }
+  [(k, am_val(g, d))]
+}
+
+fn am_opt_s(g: testing.Gen) -> Str? {
+  if g.bool() { None } else { Some(g.pick(["", "a", "queue/q1", "text/plain"])) }
+}
+
+fn am_opt_i(g: testing.Gen, hi: Int) -> Int? {
+  if g.bool() { None } else { Some(am_int(g, 0, hi)) }
+}
+
+fn am_id(g: testing.Gen) -> Value {
+  match g.int_in(0, 4) {
+    0 => Value.Null
+    1 => Value.ULong(v: UInt64(am_int(g, 0, 1000)))
+    2 => Value.Uuid(bytes: Bytes.from_hex("00112233445566778899aabbccddeeff").or_fault("hex"))
+    3 => Value.Binary(v: g.bytes(8))
+    _ => Value.Str(v: g.str(8))
+  }
+}
+
+fn am_msg(g: testing.Gen) -> Message {
+  var m = Message{}
+  if g.bool() {
+    m.header = Some(Header{durable: g.bool(), priority: am_int(g, 0, 9), ttl_ms: am_int(g, 0, 4294967295), first_acquirer: g.bool(), delivery_count: am_int(g, 0, 4294967295)})
+  }
+  if g.chance(3) { m.delivery_annotations = Some(am_map(g, 1, true)) }
+  if g.chance(3) { m.annotations = Some(am_map(g, 1, true)) }
+  if g.bool() {
+    m.properties = Some(Properties{message_id: am_id(g), user_id: g.bytes(4), to: am_opt_s(g), subject: am_opt_s(g), reply_to: am_opt_s(g), correlation_id: am_id(g), content_type: am_opt_s(g), content_encoding: am_opt_s(g), absolute_expiry_ms: am_opt_i(g, 4102444800000), creation_ms: am_opt_i(g, 4102444800000), group_id: am_opt_s(g), group_sequence: am_opt_i(g, 4294967295), reply_to_group_id: am_opt_s(g)})
+  }
+  if g.chance(3) {
+    m.app_properties = Some(if g.bool() { [] } else { [(g.pick(["", "k", "content"]), am_val(g, 2))] })
+  }
+  m.body = match g.int_in(0, 3) {
+    0 => Body.Empty
+    1 => {
+      var xs: List[Bytes] = []
+      for _ in 0..g.int_in(1, 3) { xs.push(g.bytes(40)) }
+      Body.Data(sections: xs)
+    }
+    2 => {
+      var xs: List[List[Value]] = []
+      for _ in 0..g.int_in(1, 2) {
+        var s: List[Value] = []
+        for _ in 0..g.int_in(0, 2) { s.push(am_val(g, 1)) }
+        xs.push(s)
+      }
+      Body.Sequence(sections: xs)
+    }
+    _ => Body.Value(v: am_val(g, 0))
+  }
+  if g.chance(4) { m.footer = Some(am_map(g, 1, true)) }
+  m
+}
+
+fn am_wire(g: testing.Gen) -> Bytes {
+  var b = encode_message(am_msg(g)) ?? _ => b""
+  if g.chance(4) && b.len() > 0 {
+    b = b[0..g.int_in(0, b.len() - 1)]
+  }
+  if g.chance(5) && b.len() > 0 {
+    let i = g.int_in(0, b.len() - 1)
+    b = Bytes.join([b[0..i], Bytes.from_list([UInt8(g.int_in(0, 255))]), b[i + 1..]], b"")
+  }
+  if g.chance(6) {
+    b = Bytes.join([b, g.bytes(4)], b"")
+  }
+  b
+}
+
+/// Whether b's sections hold a departure from go-amqp that decode_message documents (a repeated
+/// header, properties or value section, body sections of two kinds, a section descriptor in the
+/// ulong form), as far as its sections decode.
+fn am_departs(b: Bytes) -> Bool {
+  var seen: List[Int] = []
+  var body = 0
+  var pos = 0
+  while pos + 1 < b.len() && b[pos] == UInt8(0) {
+    if b[pos + 1] != UInt8(0x53) { return true }
+    if pos + 2 >= b.len() { return false }
+    let c = Int(b[pos + 2])
+    if (c == 0x70 || c == 0x73 || c == 0x77) && seen.contains(c) { return true }
+    seen.push(c)
+    let k = if c == 0x75 { 1 } else if c == 0x76 { 2 } else if c == 0x77 { 3 } else { 0 }
+    if k != 0 {
+      if body != 0 && body != k { return true }
+      body = k
+    }
+    match decode(b[pos..]) {
+      Ok((_, n)) => { pos = pos + n }
+      Err(_) => return false
+    }
+  }
+  false
+}
+
+/// Whether v holds a map key go-amqp cannot keep (a binary, list, map or array: decode_message's
+/// departure; go-amqp v1.7.0 refuses some and panics on a binary annotation key).
+fn am_badkey(v: Value) -> Bool {
+  match v {
+    List(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) })
+    Array(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) })
+    Map(pairs) => am_badkeys(pairs)
+    Described(d, x) => am_badkey(d) || am_badkey(x)
+    _ => false
+  }
+}
+
+fn am_badkeys(ps: List[(Value, Value)]) -> Bool {
+  for (k, v) in ps {
+    let bad = match k {
+      Binary(_) => true
+      List(_) => true
+      Map(_) => true
+      Array(_) => true
+      _ => am_badkey(k)
+    }
+    if bad || am_badkey(v) { return true }
+  }
+  false
+}
+
+fn am_strkey(ps: List[(Value, Value)]) -> Bool {
+  for (k, _) in ps {
+    match k {
+      Str(_) => return true
+      _ => {}
+    }
+  }
+  false
+}
+
+/// Turns on the str annotation key inputs once std/amqp writes them as go-amqp does.
+const AM_X1: Bool = false
+
+fn am_msg_badkey(m: Message) -> Bool {
+  let maps = [m.delivery_annotations ?? [], m.annotations ?? [], m.footer ?? []]
+  if maps.any(fn(p: List[(Value, Value)]) -> Bool { am_badkeys(p) }) { return true }
+  if !AM_X1 && maps.any(fn(p: List[(Value, Value)]) -> Bool { am_strkey(p) }) { return true }
+  for (_, v) in m.app_properties ?? [] {
+    if am_badkey(v) { return true }
+  }
+  match m.body {
+    Value(v) => am_badkey(v)
+    Sequence(ss) => ss.any(fn(s: List[Value]) -> Bool { s.any(fn(x: Value) -> Bool { am_badkey(x) }) })
+    Empty => false
+    Data(_) => false
+  }
+}
+
+test "decode_message then encode_message give what go-amqp's UnmarshalBinary and MarshalBinary give (task #1366)" for g: testing.Gen {
+  testing.reference("amqp")
+  let b = am_wire(g)
+  if am_departs(b) { return }
+  let a = match decode_message(b) {
+    Ok(m) => if am_msg_badkey(m) { return } else { match encode_message(m) {
+      Ok(o) => "ok " + o.to_hex()
+      Err(_) => "err"
+    } }
+    Err(_) => "err"
+  }
+  g.expect("msg", b, a.bytes().to_hex())
 }
