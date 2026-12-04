@@ -19287,3 +19287,334 @@ test "a script with an underscore is found by any spelling, as Go 1.27 (b66, tas
   }
   expect(got) == ["1", "1", "1", "1", "1"]
 }
+
+const RX_FIND: List[(Str, Str, Str)] = [
+  ("", "", "0-0"),
+  ("^abcdefg", "abcdefg", "0-7"),
+  ("a+", "baaab", "1-4"),
+  ("abcd..", "abcdef", "0-6"),
+  ("a", "a", "0-1"),
+  ("x", "y", "none"),
+  ("b", "abc", "1-2"),
+  (".", "a", "0-1"),
+  (".*", "abcdef", "0-6"),
+  ("^", "abcde", "0-0"),
+  ("$", "abcde", "5-5"),
+  ("^abcd$", "abcd", "0-4"),
+  ("^bcd'", "abcdef", "none"),
+  ("^abcd$", "abcde", "none"),
+  ("a+", "baaab", "1-4"),
+  ("a*", "baaab", "0-0;1-4;5-5"),
+  ("[a-z]+", "abcd", "0-4"),
+  ("[^a-z]+", "ab1234cd", "2-6"),
+  ("[a\\-\\]z]+", "az]-bcz", "0-4;6-7"),
+  ("[^\\n]+", "abcd\n", "0-4"),
+  ("[日本語]+", "日本語日本語", "0-18"),
+  ("日本語+", "日本語", "0-9"),
+  ("日本語+", "日本語語語語", "0-18"),
+  ("()", "", "0-0,0-0"),
+  ("(a)", "a", "0-1,0-1"),
+  ("(.)(.)", "日a", "0-4,0-3,3-4"),
+  ("(.*)", "", "0-0,0-0"),
+  ("(.*)", "abcd", "0-4,0-4"),
+  ("(..)(..)", "abcd", "0-4,0-2,2-4"),
+  ("(([^xyz]*)(d))", "abcd", "0-4,0-4,0-3,3-4"),
+  ("((a|b|c)*(d))", "abcd", "0-4,0-4,2-3,3-4"),
+  ("(((a|b|c)*)(d))", "abcd", "0-4,0-4,0-3,2-3,3-4"),
+  ("\\a\\f\\n\\r\\t\\v", "\u{7}\u{c}\n\r\t\u{b}", "0-6"),
+  ("[\\a\\f\\n\\r\\t\\v]+", "\u{7}\u{c}\n\r\t\u{b}", "0-6"),
+  ("a*(|(b))c*", "aacc", "0-4,2-2,-"),
+  ("(.*).*", "ab", "0-2,0-2"),
+  ("[.]", ".", "0-1"),
+  ("/$", "/abc/", "4-5"),
+  ("/$", "/abc", "none"),
+  (".", "abc", "0-1;1-2;2-3"),
+  ("(.)", "abc", "0-1,0-1;1-2,1-2;2-3,2-3"),
+  (".(.)", "abcd", "0-2,1-2;2-4,3-4"),
+  ("ab*", "abbaab", "0-3;3-4;4-6"),
+  ("a(b*)", "abbaab", "0-3,1-3;3-4,4-4;4-6,5-6"),
+  ("ab$", "cab", "1-3"),
+  ("axxb$", "axxcb", "none"),
+  ("data", "daXY data", "5-9"),
+  ("da(.)a$", "daXY data", "5-9,7-8"),
+  ("zx+", "zzx", "1-3"),
+  ("ab$", "abcab", "3-5"),
+  ("(aa)*$", "a", "1-1,-"),
+  ("(?:.|(?:.a))", "", "none"),
+  ("(?:A(?:A|a))", "Aa", "0-2"),
+  ("(?:A|(?:A|a))", "a", "0-1"),
+  ("(a){0}", "", "0-0,-"),
+  ("(?-s)(?:(?:^).)", "\n", "none"),
+  ("(?s)(?:(?:^).)", "\n", "0-1"),
+  ("(?:(?:^).)", "\n", "none"),
+  ("\\b", "x", "0-0;1-1"),
+  ("\\b", "xx", "0-0;2-2"),
+  ("\\b", "x y", "0-0;1-1;2-2;3-3"),
+  ("\\b", "xx yy", "0-0;2-2;3-3;5-5"),
+  ("\\B", "x", "none"),
+  ("\\B", "xx", "1-1"),
+  ("\\B", "x y", "none"),
+  ("\\B", "xx yy", "1-1;4-4"),
+  ("(|a)*", "aa", "0-0,0-0;1-1,1-1;2-2,2-2"),
+  ("0A|0[aA]", "0a", "0-2"),
+  ("0[aA]|0A", "0a", "0-2"),
+  ("[^\\S\\s]", "abcd", "none"),
+  ("[^\\S[:space:]]", "abcd", "none"),
+  ("[^\\D\\d]", "abcd", "none"),
+  ("[^\\D[:digit:]]", "abcd", "none"),
+  ("(?i)\\W", "x", "none"),
+  ("(?i)\\W", "k", "none"),
+  ("(?i)\\W", "s", "none"),
+  ("\\!\\\"\\#\\$\\%\\&\\'\\(\\)\\*\\+\\,\\-\\.\\/\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\]\\^\\_\\{\\|\\}\\~", "!\"#$%&'()*+,-./:;<=>?@[\\]^_{|}~", "0-31"),
+  ("[\\!\\\"\\#\\$\\%\\&\\'\\(\\)\\*\\+\\,\\-\\.\\/\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\]\\^\\_\\{\\|\\}\\~]+", "!\"#$%&'()*+,-./:;<=>?@[\\]^_{|}~", "0-31"),
+  ("\\`", "`", "0-1"),
+  ("[\\`]+", "`", "0-1"),
+  (".", "qwertyuiopasdfghjklzxcvbnm1234567890", "0-1;1-2;2-3;3-4;4-5;5-6;6-7;7-8;8-9;9-10;10-11;11-12;12-13;13-14;14-15;15-16;16-17;17-18;18-19;19-20;20-21;21-22;22-23;23-24;24-25;25-26;26-27;27-28;28-29;29-30;30-31;31-32;32-33;33-34;34-35;35-36"),
+]
+
+const RX_GOOD: List[Str] = [
+  "",
+  ".",
+  "^.$",
+  "a",
+  "a*",
+  "a+",
+  "a?",
+  "a|b",
+  "a*|b*",
+  "(a*|b)(c*|d)",
+  "[a-z]",
+  "[a-abc-c\\-\\]\\[]",
+  "[a-z]+",
+  "[abc]",
+  "[^1234]",
+  "[^\\n]",
+  "\\!\\\\",
+]
+
+const RX_BADRE: List[(Str, Str)] = [
+  ("*", "missing argument to repetition operator: `*`"),
+  ("+", "missing argument to repetition operator: `+`"),
+  ("?", "missing argument to repetition operator: `?`"),
+  ("(abc", "missing closing ): `(abc`"),
+  ("abc)", "unexpected ): `abc)`"),
+  ("x[a-z", "missing closing ]: `[a-z`"),
+  ("[z-a]", "invalid character class range: `z-a`"),
+  ("abc\\", "trailing backslash at end of expression"),
+  ("a**", "invalid nested repetition operator: `**`"),
+  ("a*+", "invalid nested repetition operator: `*+`"),
+  ("\\x", "invalid escape sequence: `\\x`"),
+  // `\pL` 27000 times is left to the size limit test in this file
+]
+
+const RX_REPLACE: List[(Str, Str, Str, Str)] = [
+  ("", "", "", ""),
+  ("", "x", "", "x"),
+  ("", "", "abc", "abc"),
+  ("", "x", "abc", "xaxbxcx"),
+  ("b", "", "", ""),
+  ("b", "x", "", ""),
+  ("b", "", "abc", "ac"),
+  ("b", "x", "abc", "axc"),
+  ("y", "", "", ""),
+  ("y", "x", "", ""),
+  ("y", "", "abc", "abc"),
+  ("y", "x", "abc", "abc"),
+  ("[a-c]*", "x", "日", "x日x"),
+  ("[^日]", "x", "abc日def", "xxx日xxx"),
+  ("^[a-c]*", "x", "abcdabc", "xdabc"),
+  ("[a-c]*$", "x", "abcdabc", "abcdx"),
+  ("^[a-c]*$", "x", "abcdabc", "abcdabc"),
+  ("^[a-c]*", "x", "abc", "x"),
+  ("[a-c]*$", "x", "abc", "x"),
+  ("^[a-c]*$", "x", "abc", "x"),
+  ("^[a-c]*", "x", "dabce", "xdabce"),
+  ("[a-c]*$", "x", "dabce", "dabcex"),
+  ("^[a-c]*$", "x", "dabce", "dabce"),
+  ("^[a-c]*", "x", "", "x"),
+  ("[a-c]*$", "x", "", "x"),
+  ("^[a-c]*$", "x", "", "x"),
+  ("^[a-c]+", "x", "abcdabc", "xdabc"),
+  ("[a-c]+$", "x", "abcdabc", "abcdx"),
+  ("^[a-c]+$", "x", "abcdabc", "abcdabc"),
+  ("^[a-c]+", "x", "abc", "x"),
+  ("[a-c]+$", "x", "abc", "x"),
+  ("^[a-c]+$", "x", "abc", "x"),
+  ("^[a-c]+", "x", "dabce", "dabce"),
+  ("[a-c]+$", "x", "dabce", "dabce"),
+  ("^[a-c]+$", "x", "dabce", "dabce"),
+  ("^[a-c]+", "x", "", ""),
+  ("[a-c]+$", "x", "", ""),
+  ("^[a-c]+$", "x", "", ""),
+  ("abc", "def", "abcdefg", "defdefg"),
+  ("bc", "BC", "abcbcdcdedef", "aBCBCdcdedef"),
+  ("abc", "", "abcdabc", "d"),
+  ("x", "xXx", "xxxXxxx", "xXxxXxxXxXxXxxXxxXx"),
+  ("abc", "d", "", ""),
+  ("abc", "d", "abc", "d"),
+  (".+", "x", "abc", "x"),
+  ("[a-c]*", "x", "def", "xdxexfx"),
+  ("[a-c]+", "x", "abcbcdcdedef", "xdxdedef"),
+  ("[a-c]*", "x", "abcbcdcdedef", "xdxdxexdxexfx"),
+  ("a+", "($0)", "banana", "b(a)n(a)n(a)"),
+  ("a+", "(\${0})", "banana", "b(a)n(a)n(a)"),
+  ("a+", "(\${0})$0", "banana", "b(a)an(a)an(a)a"),
+  ("a+", "(\${0})$0", "banana", "b(a)an(a)an(a)a"),
+  ("hello, (.+)", "goodbye, \${1}", "hello, world", "goodbye, world"),
+  ("hello, (.+)", "goodbye, $1x", "hello, world", "goodbye, "),
+  ("hello, (.+)", "goodbye, \${1}x", "hello, world", "goodbye, worldx"),
+  ("hello, (.+)", "<$0><$1><$2><$3>", "hello, world", "<hello, world><world><><>"),
+  ("hello, (?P<noun>.+)", "goodbye, $noun!", "hello, world", "goodbye, world!"),
+  ("hello, (?P<noun>.+)", "goodbye, \${noun}", "hello, world", "goodbye, world"),
+  ("(?P<x>hi)|(?P<x>bye)", "$x$x$x", "hi", "hihihi"),
+  ("(?P<x>hi)|(?P<x>bye)", "$x$x$x", "bye", "byebyebye"),
+  ("(?P<x>hi)|(?P<x>bye)", "$xyz", "hi", ""),
+  ("(?P<x>hi)|(?P<x>bye)", "\${x}yz", "hi", "hiyz"),
+  ("(?P<x>hi)|(?P<x>bye)", "hello $$x", "hi", "hello $x"),
+  ("a+", "\${oops", "aaa", "\${oops"),
+  ("a+", "$$", "aaa", "$"),
+  ("a+", "$", "aaa", "$"),
+  ("(x)?", "$1", "123", "123"),
+  ("abc", "$1", "123", "123"),
+  ("(a)(b){0}(c)", ".$1|$3.", "xacxacx", "x.a|c.x.a|c.x"),
+  ("(a)(((b))){0}c", ".$1.", "xacxacx", "x.a.x.a.x"),
+  ("((a(b){0}){3}){5}(h)", "y caramb$2", "say aaaaaaaaaaaaaaaah", "say ay caramba"),
+  ("((a(b){0}){3}){5}h", "y caramb$2", "say aaaaaaaaaaaaaaaah", "say ay caramba"),
+]
+
+const RX_REPLACE_LITERAL: List[(Str, Str, Str, Str)] = [
+  ("a+", "($0)", "banana", "b($0)n($0)n($0)"),
+  ("a+", "(\${0})", "banana", "b(\${0})n(\${0})n(\${0})"),
+  ("a+", "(\${0})$0", "banana", "b(\${0})$0n(\${0})$0n(\${0})$0"),
+  ("a+", "(\${0})$0", "banana", "b(\${0})$0n(\${0})$0n(\${0})$0"),
+  ("hello, (.+)", "goodbye, \${1}", "hello, world", "goodbye, \${1}"),
+  ("hello, (?P<noun>.+)", "goodbye, $noun!", "hello, world", "goodbye, $noun!"),
+  ("hello, (?P<noun>.+)", "goodbye, \${noun}", "hello, world", "goodbye, \${noun}"),
+  ("(?P<x>hi)|(?P<x>bye)", "$x$x$x", "hi", "$x$x$x"),
+  ("(?P<x>hi)|(?P<x>bye)", "$x$x$x", "bye", "$x$x$x"),
+  ("(?P<x>hi)|(?P<x>bye)", "$xyz", "hi", "$xyz"),
+  ("(?P<x>hi)|(?P<x>bye)", "\${x}yz", "hi", "\${x}yz"),
+  ("(?P<x>hi)|(?P<x>bye)", "hello $$x", "hi", "hello $$x"),
+  ("a+", "\${oops", "aaa", "\${oops"),
+  ("a+", "$$", "aaa", "$$"),
+  ("a+", "$", "aaa", "$"),
+]
+
+const RX_REPLACE_FUNC: List[(Str, Str, Str)] = [
+  ("[a-c]", "defabcdef", "defxayxbyxcydef"),
+  ("[a-c]+", "defabcdef", "defxabcydef"),
+  ("[a-c]*", "defabcdef", "xydxyexyfxabcydxyexyfxy"),
+]
+
+const RX_META: List[(Str, Str, Str)] = [
+  ("", "", ""),
+  ("foo", "foo", "foo"),
+  ("日本語+", "日本語\\+", "日本語"),
+  ("foo\\.\\$", "foo\\\\\\.\\\\\\$", "foo.$"),
+  ("foo.\\$", "foo\\.\\\\\\$", "foo"),
+  ("!@#$%^&*()_+-=[{]}\\|,<.>/?~", "!@#\\$%\\^&\\*\\(\\)_\\+-=\\[\\{\\]\\}\\\\\\|,<\\.>/\\?~", "!@#"),
+]
+
+// The tests below port Go's regexp find_test.go findTests and all_test.go's
+// goodRe, badRe, replaceTests, replaceLiteralTests, replaceFuncTests and
+// metaTests (go1.26.11); the tables are generated from Go's own test data
+// (a Go program in the session scratch) and are not edited by hand.
+
+test "as Go's regexp findTests: FindAllStringSubmatchIndex" {
+  var bad: List[(Str, Str, Str, Str)] = []
+  for (pat, text, want) in RX_FIND {
+    let got = match compile(pat) {
+      Err(e) => "err ${e.msg}"
+      Ok(re) => {
+        var rows: List[Str] = []
+        for c in re.captures_all_index(text) {
+          rows.push(c.map(fn(x: (Int, Int)?) -> Str {
+            match x {
+              Some((s, e)) => "${s}-${e}"
+              None => "-"
+            }
+          }).join(","))
+        }
+        if rows.is_empty() { "none" } else { rows.join(";") }
+      }
+    }
+    if got != want {
+      bad.push((pat, text, got, want))
+    }
+  }
+  expect(bad[0..(if bad.len() < 25 { bad.len() } else { 25 })]) == []
+}
+
+test "as Go's regexp TestGoodCompile: every good expression compiles" {
+  var bad: List[Str] = []
+  for p in RX_GOOD {
+    match compile(p) {
+      Ok(_) => ()
+      Err(e) => bad.push("${p.quote()}: ${e.msg}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "as Go's regexp TestBadCompile: every bad expression gives Go's error text" {
+  var bad: List[(Str, Str)] = []
+  for (p, want) in RX_BADRE {
+    match compile(p) {
+      Ok(_) => bad.push((p, "compiled"))
+      Err(e) => if !e.msg.contains(want) {
+        bad.push((p, e.msg))
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "as Go's regexp TestReplaceAll and TestReplaceAllLiteral" {
+  var bad: List[(Str, Str, Str, Str, Str)] = []
+  for (pat, repl, input, want) in RX_REPLACE {
+    let got = must(pat).replace_all(input, repl)
+    if got != want {
+      bad.push((pat, repl, input, got, want))
+    }
+  }
+  for (pat, repl, input, want) in RX_REPLACE_LITERAL {
+    let got = must(pat).replace_all_literal(input, repl)
+    if got != want {
+      bad.push((pat, repl, input, got, want))
+    }
+  }
+  expect(bad) == []
+}
+
+test "as Go's regexp TestReplaceAllFunc" {
+  var bad: List[(Str, Str, Str)] = []
+  for (pat, input, want) in RX_REPLACE_FUNC {
+    let got = must(pat).replace_all_with(input, fn(s: Str) -> Str { "x" + s + "y" })
+    if got != want {
+      bad.push((pat, input, got))
+    }
+  }
+  expect(bad) == []
+}
+
+test "as Go's regexp TestQuoteMeta: the metacharacters, and the quoted pattern matches itself" {
+  var bad: List[(Str, Str)] = []
+  for (p, want, _) in RX_META {
+    let got = quote(p)
+    if got != want {
+      bad.push((p, got))
+    } else if p != "" {
+      match compile(got) {
+        Err(e) => bad.push((p, e.display()))
+        Ok(re) => {
+          let src = "abc" + p + "def"
+          let r = re.replace_all(src, "xyz")
+          if r != "abcxyzdef" {
+            bad.push((p, r))
+          }
+        }
+      }
+    }
+  }
+  expect(bad) == []
+}

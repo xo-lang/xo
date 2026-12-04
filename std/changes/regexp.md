@@ -1,5 +1,20 @@
 # std/regexp changes
 
+## 2026-12-04: test: Go's findTests, compile, replace and QuoteMeta tables
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1304 (GO_CASES carries re2-search.txt and extras; these Go tables were not ported)
+- Go reference: regexp find_test.go findTests and all_test.go goodRe, badRe, replaceTests, replaceLiteralTests, replaceFuncTests and metaTests (go1.26.11)
+- Test: std/regexp_test.xo "as Go's regexp findTests: FindAllStringSubmatchIndex", "as Go's regexp TestGoodCompile: every good expression compiles", "as Go's regexp TestBadCompile: every bad expression gives Go's error text", "as Go's regexp TestReplaceAll and TestReplaceAllLiteral", "as Go's regexp TestReplaceAllFunc", "as Go's regexp TestQuoteMeta: the metacharacters, and the quoted pattern matches itself"
+- Shipped in: not yet released
+
+The find table's 81 rows pin every match's group indexes (the six rows that need
+invalid UTF-8 bytes are left out, as std/regexp takes a Str); the compile tables pin
+17 accepted and 11 rejected expressions with Go's error text; 72 ReplaceAll, 15
+ReplaceAllLiteral and 3 ReplaceAllFunc rows pin `$name`, `$$` and literal replacement;
+and QuoteMeta's six rows pin the escapes and that a quoted pattern matches its own text.
+
 ## 2026-11-24: fix: a script with an underscore is a class again (b66)
 
 - Kind: fix
