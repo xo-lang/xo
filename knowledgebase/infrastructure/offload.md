@@ -975,8 +975,14 @@ freed (task #1240, alert 377975, 2026-12-03: the tier's -mem=2
 ctier-59c8b0d596-corpora-all waited 2h29m on pass4 behind remote5.sh
 runs). Once it has waited `HEAVYD_PART_HOLD_MIN` (15; 0 off; lanes.go
 PartHold) the lane's free slots are kept for it: no lease behind it starts
-there, and it starts once N are free (TestPartHold). Last verified:
-2026-12-03.
+there, and it starts once N are free (TestPartHold). A memory lease on a
+lane on the Mac (hosts 3 and 4) that waits for the Mac's free memory
+(`HEAVY_MAC_MEM_LEASE_MIN_FREE`, 55%) rather than for slots holds the
+same way past `HEAVYD_PART_HOLD_MIN`: no non-priority lease that arrived
+after it starts on that lane, so the running ones end and the memory
+comes back (task #1248: ctier devllvm-1 waited 1h51m on pass4 while
+single-slot leases kept starting; TestMemLeaseHoldsLanePastPartHold).
+Last verified: 2026-12-03.
 
 Early moves (heavyd, `HEAVYD_MOVE_IDLE`, default 1m, 0 off; xw-1,
 2026-11-15): a `-move=MIN:SPEC` lease (offload-gate.sh's reroute, MIN 5
