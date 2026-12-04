@@ -264,3 +264,66 @@ test "std/bufio's Reader answers as Go's bufio.Reader on every chunking" for g: 
   let w1 = if i < want.len() { want[i] } else { "(none)" }
   expect("${at}: ${g1[0..g1.len().min(80)]}") == "${at}: ${w1[0..w1.len().min(80)]}"
 }
+
+// The four cases below are Go's bufio_test.go, which the frozen corpus and
+// the model above do not carry as named rows (The Go Authors, BSD license):
+// TestZeroReader, TestPeek with TestReadEmptyBuffer, TestReadLineNewlines,
+// and TestReadAfterLines with TestLinesAfterRead.
+
+// BfFake's sizes may hold 0, so a stream read of no bytes comes between the
+// data chunks; Go's bufio retries it, and it is not the end.
+test "as Go's bufio TestZeroReader: an empty stream read is not the end" {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"ab\ncd\n", sizes: [0, 4, 0, 2, 0]})})
+  expect(r.read_line().ok()) == Some(Some("ab"))
+  expect(r.read_line().ok()) == Some(Some("cd"))
+  expect(r.read_line().ok()) == Some(None)
+  var r2 = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"x\ny\n", sizes: [0, 1]})})
+  expect(r2.read_line().ok()) == Some(Some("x"))
+  expect(r2.read_line().ok()) == Some(Some("y"))
+  expect(r2.read_line().ok()) == Some(None)
+}
+
+// At the end of the stream a peek or a zero-length read is empty, not an
+// error, and the read after them reports the end.
+test "as Go's bufio TestPeek and TestReadEmptyBuffer: the end reads empty, not an error" {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"ab", sizes: [1]})})
+  expect(r.read_exact(2).ok()) == Some(b"ab")
+  expect(r.peek(3).ok()) == Some(b"")
+  expect(r.read(0).ok()) == Some(Some(b""))
+  expect(r.read_exact(0).ok()) == Some(b"")
+  expect(r.read(1).ok()) == Some(None)
+}
+
+// Go's ReadLine accepts CRLF and an empty line; Xo keeps a "\r" that no
+// "\n" follows, and an empty stream has no line at all.
+test "as Go's bufio TestReadLineNewlines: CRLF, an empty line and a lone CR" {
+  let cases: List[(Bytes, List[Str])] = [
+    (b"a\r\nb", ["a", "b"]),
+    (b"a\n\nb", ["a", "", "b"]),
+    (b"\n", [""]),
+    (b"", []),
+    (b"a\rb", ["a\rb"]),
+  ]
+  for (data, want) in cases {
+    var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: data, sizes: [1]})})
+    var got: List[Str] = []
+    while {
+      match r.read_line() {
+        Ok(Some(s)) => got.push(s)
+        Ok(None) => break
+        Err(_) => got.push("err")
+      }
+    }
+    expect(got) == want
+  }
+}
+
+// Reads after a line and a line after a read; a read returns the buffered
+// chunk, not the count asked for.
+test "as Go's bufio TestReadAfterLines and TestLinesAfterRead: reads and lines mix" {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"ab\ncd\nef", sizes: [3]})})
+  expect(r.read(3).ok()) == Some(Some(b"ab\n"))
+  expect(r.read_line().ok()) == Some(Some("cd"))
+  expect(r.read(2).ok()) == Some(Some(b"ef"))
+  expect(r.read_line().ok()) == Some(None)
+}

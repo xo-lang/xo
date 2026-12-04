@@ -1,5 +1,17 @@
 # std/bufio changes
 
+## 2026-12-04: test: Go's bufio edge cases the corpus lacks
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1276 (test gaps)
+- Go reference: bufio bufio_test.go TestZeroReader, TestPeek, TestReadEmptyBuffer, TestReadLineNewlines, TestReadAfterLines, TestLinesAfterRead (go1.26.1)
+- Test: std/bufio_test.xo "as Go's bufio TestZeroReader...", "...TestPeek and TestReadEmptyBuffer...", "...TestReadLineNewlines...", "...TestReadAfterLines and TestLinesAfterRead..."
+
+An empty stream read between data chunks is not the end; at the end a peek or
+a zero-length read is empty, not an error; a line keeps a lone CR that no LF
+follows; and reads and lines mix.
+
 ## 2026-11-15: feature: `BufErr` is an open enum (decision 0649)
 
 - Kind: feature
