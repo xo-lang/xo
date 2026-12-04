@@ -572,3 +572,24 @@ test "class membership at the first and last code points of range edges" {
     fault("${bad.len()} of ${EDGE_ROWS.len()} edges differ, first: ${bad[0]}")
   }
 }
+
+
+// The Go reference property (decision 0764 item 7, task #1427):
+// internal/goref/uniclass resolves a class name as Go's regexp/syntax
+// does (canonicalName, Any, Assigned as inverted Cn, Ascii, Lc, then
+// unicode.Categories and unicode.Scripts) and answers whether a code
+// point is in the table with the sign applied; std/uniclass's class_of
+// and RANGES must answer the same, or "err" for a name Go does not know.
+// Any and Ascii are regexp-level special cases (std/regexp, not uniclass).
+
+test "std/uniclass answers as Go's regexp class tables (reference internal/goref/uniclass)" for g: testing.Gen {
+  testing.reference("uniclass")
+  let name = g.pick(["Assigned", "C", "Cc", "Cf", "Cn", "Co", "Cs", "L", "Lc", "Ll", "Lm", "Lo", "Lt", "Lu", "M", "Mc", "Me", "Mn", "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps", "S", "Sc", "Sk", "Sm", "So", "Z", "Zl", "Zp", "Zs", "Adlam", "Arabic", "Cyrillic", "Greek", "Hiragana", "Latin", "Emoji", "Math", "strange", "Notaclass", ""])
+  let r = g.pick([0, 1, 65, 127, 0x300, 0x10ffff, 0xffff, 0x1f600, g.int_in(0, 0x10ffff)])
+  let input = [name, "${r}"].join("\n").bytes()
+  let got = match in_class(name, r) {
+    Some(b) => if b { "y" } else { "n" }
+    None => "err"
+  }
+  g.expect("member", input, got.bytes().to_hex())
+}
