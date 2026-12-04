@@ -1,5 +1,16 @@
 # std/htmltok changes
 
+## 2026-12-04: test: a Go-reference property for x/net/html's Tokenizer (task #1392)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1392 (Go-reference gaps, rank 24)
+- Go reference: golang.org/x/net v0.62.0's html Tokenizer
+- Test: std/htmltok_test.xo "std/htmltok token streams answer as x/net/html's Tokenizer (reference internal/goref/htmltok)": 5000 generated documents, seeds 1 to 4, in the plain, AllowCDATA and five fragment modes, a buffer limit on a tenth; the tokenTests rows were already ported (task #1307), verified complete
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-12-03: test: Go's token_test.go tokenTests rows (task #1307)
 
 - Kind: test

@@ -1,5 +1,7 @@
 // Hand written cases for std/htmltok (decision 0548); the differential against Go's Tokenizer is
 // internal/stdtest/testdata/corpus/htmltok.
+use std/testing
+
 fn types(src: Str) -> List[TokenType] {
   var z = tokenizer(src)
   var out: List[TokenType] = []
@@ -293,4 +295,108 @@ test "x/net/html's token_test.go tokenTests rows" {
     }
   }
   expect(bad) == []
+}
+
+// The Go reference property (decision 0764 item 7, task #1392):
+// internal/goref/htmltok runs golang.org/x/net v0.62.0's html Tokenizer on
+// generated markup in every mode (plain, AllowCDATA and the fragment
+// contexts), with a buffer limit at times; `xo test --fuzz --ref` compares
+// the token streams. The tokenTests rows are in the test above (task
+// #1307); the frozen cases stay in internal/stdtest/testdata/corpus/htmltok.
+
+fn ht_type_name(t: TokenType) -> Str {
+  match t {
+    Error => "Error"
+    Text => "Text"
+    StartTag => "StartTag"
+    EndTag => "EndTag"
+    SelfClosingTag => "SelfClosingTag"
+    Comment => "Comment"
+    Doctype => "Doctype"
+  }
+}
+
+/// The escapes of internal/goref/htmltok's q: backslash, quote, dollar, newline, carriage return, tab, controls as \xHH.
+fn ht_q(s: Str) -> Str {
+  var o = BytesBuilder.new()
+  let hex = "0123456789abcdef".bytes()
+  for c in s.bytes() {
+    if c == 92 {
+      o.write_str("\\\\")
+    } else if c == 10 {
+      o.write_str("\\n")
+    } else if c == 13 {
+      o.write_str("\\r")
+    } else if c == 9 {
+      o.write_str("\\t")
+    } else if c == 34 {
+      o.write_str("\\\"")
+    } else if c == 36 {
+      o.write_str("\\$")
+    } else if c < 32 || c == 127 {
+      o.write_str("\\x")
+      o.write_byte(hex[Int(c) / 16])
+      o.write_byte(hex[Int(c) % 16])
+    } else {
+      o.write_byte(c)
+    }
+  }
+  o.freeze().to_str_lossy()
+}
+
+fn ht_render(input: Str, mode: Int, max_buf: Int) -> Str {
+  let ctx = ["", "", "title", "textarea", "script", "plaintext", "style"]
+  var z = tokenizer_fragment(input, ctx[mode])
+  if mode == 1 {
+    z.allow_cdata(true)
+  }
+  if max_buf > 0 {
+    z.set_max_buf(max_buf)
+  }
+  var out = ""
+  while true {
+    let tt = z.next()
+    let raw = z.raw()
+    if tt == TokenType.Error {
+      out += "E ${z.err() ?? "?"}\n"
+      break
+    }
+    let t = z.token()
+    out += "${ht_type_name(tt)} ${ht_q(t.data)}"
+    for a in t.attrs {
+      out += " [${ht_q(a.key)}=${ht_q(a.val)}]"
+    }
+    out += " <${ht_q(raw)}>\n"
+  }
+  out
+}
+
+fn ht_ascii(s: Str) -> Bool {
+  for c in s.bytes() {
+    if c >= 128 {
+      return false
+    }
+  }
+  true
+}
+
+const ht_pieces: List[Str] = ["<a>", "</a>", "<b c=d>", "<p>", "</p>", "<br/>", "<br />", "<img src=x alt='y'>", "<a href=\"u?a=1&b=2\">", "<a href='x'/>", "text", " ", "\n", "\r\n", "\r", "&lt;", "&amp;", "&", "&#65;", "&#x;", "&copy", "&notin;", "<!--", "-->", "--", "-", "!", "<!-- c -->", "<!>", "<!DOCTYPE html>", "<!doctype", "<![CDATA[", "]]>", "]", "<?pi?>", "<?", "<script>", "</script>", "<style>", "</style>", "<title>", "</title>", "<textarea>", "</textarea>", "<iframe>", "</iframe>", "<xmp>", "<plaintext>", "<noscript>", "</noscript>", "<", ">", "/", "=", "'", "\"", "\x00", "é", "日", "<script type=a>", "<!--<script>", "</script >", "</script/>", "<SCRIPT>", "</SCRIPT>", "a=b", "a", "b=\"c d\"", "<a ", "<a b", "<a b=", "<a b='", "</", "</a", "</a ", "<a/", "<a />", "< ", "<1", "<!-", "<!-x"]
+
+test "std/htmltok token streams answer as x/net/html's Tokenizer (reference internal/goref/htmltok)" for g: testing.Gen {
+  testing.reference("htmltok")
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(1, 9) {
+    sb.write(g.pick(ht_pieces))
+  }
+  let src = sb.freeze()
+  var mode = 0
+  if g.chance(4) {
+    mode = g.int_in(0, 6)
+  }
+  var max_buf = 0
+  if g.chance(10) && ht_ascii(src) {
+    max_buf = g.int_in(1, 24)
+  }
+  let input = ["${mode}", "${max_buf}", src].join("\n").bytes()
+  g.expect("tok", input, ht_render(src, mode, max_buf).bytes().to_hex())
 }
