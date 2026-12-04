@@ -829,12 +829,12 @@ fn render(json: Bool, r: log.Record) -> Str {
   let ns = r.time.unix_nanos()
   if json {
     var es: List[(Str, Str)] = [("time", rtjson.json_enc("", text.append_time("", ns))), ("level", rtjson.json_enc("", level_name(level))), ("msg", rtjson.json_enc("", r.msg))]
+    let leaves = flat_values("", r.values)
     for (k, t) in r.fields {
-      if let Some(dot) = k.find(".") {
-        // a group's member: the group's value writes it (decision 0678)
-        if let Some(log.Value.Group(_)) = r.values.get(k[0..dot]) {
-          continue
-        }
+      // a group's member: the group's value writes it (decision 0678),
+      // whatever dots the group's name has (task #1371)
+      if let Some((_, true)) = leaves.get(k) {
+        continue
       }
       let j = match r.values.get(k) {
         Some(log.Value.Int(_)) | Some(log.Value.UInt(_)) | Some(log.Value.Bool(_)) => t
@@ -859,9 +859,60 @@ fn render(json: Bool, r: log.Record) -> Str {
     tag = "[${r.module}] "
   }
   var line = "${text.append_time("", secs)} ${level_name(level)} ${tag}${r.msg}"
+  let leaves = flat_values("", r.values)
   for (k, t) in r.fields {
-    line = line + " ${k}=${t}"
+    // log/slog's TextHandler: a key, and a string value, quoted when
+    // needsQuoting says so (task #1371); numbers, booleans, times and
+    // durations as they are
+    let v = match leaves.get(k) {
+      Some((log.Value.Str(_), _)) | Some((log.Value.Any(_), _)) | None => slog_text(t)
+      // strconv 'g' as slog writes it: a whole number without Xo's .0
+      // (decision #693; configure's text keeps it)
+      Some((log.Value.Float(_), _)) => if t.ends_with(".0") { t[0..t.len() - 2] } else { t }
+      _ => t
+    }
+    line = line + " ${slog_text(k)}=${v}"
   }
   line
 }
+
+/// fs's leaves by dotted key (a group's members under its key, beside the
+/// others for an empty key), each with whether a group holds it.
+fn flat_values(prefix: Str, fs: Map[Str, log.Value]) -> Map[Str, (log.Value, Bool)] {
+  var out: Map[Str, (log.Value, Bool)] = {}
+  for (k, v) in fs {
+    match v {
+      log.Value.Group(m) => {
+        for (k2, (v2, _)) in flat_values(if k.is_empty() { prefix } else { join_key(prefix, k) }, m) {
+          out.put(k2, (v2, true))
+        }
+      }
+      _ => out.put(join_key(prefix, k), (v, !prefix.is_empty()))
+    }
+  }
+  out
+}
+
+/// log/slog's needsQuoting (Go 1.26 text_handler.go): an empty text, an
+/// ASCII byte JSON would escape other than a backslash, a space or `=`,
+/// or a rune that is invalid, a space or not printable.
+fn slog_needs_quote(s: Str) -> Bool {
+  if s.is_empty() {
+    return true
+  }
+  for c in s.runes() {
+    if c < '\u{80}' {
+      if c != '\\' && (c < ' ' || c == ' ' || c == '=' || c == '"') {
+        return true
+      }
+    } else if c == '\u{fffd}' || c.is_space() || !c.is_print() {
+      return true
+    }
+  }
+  false
+}
+
+/// s as log/slog's TextHandler writes a key or string: strconv.Quote when
+/// it needs quoting.
+fn slog_text(s: Str) -> Str { if slog_needs_quote(s) { s.quote() } else { s } }
 

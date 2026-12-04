@@ -557,7 +557,8 @@ fn lg_json_float(f: Float) -> Str {
   t
 }
 
-/// strconv 'g' shortest, with .0 when there is no point or exponent.
+/// strconv 'g' shortest, as log/slog's TextHandler writes a float64 (a
+/// whole number without .0, decision #693).
 fn lg_text_float(f: Float) -> Str {
   let a = f.abs()
   var t = f.to_fixed(-1)
@@ -572,12 +573,25 @@ fn lg_text_float(f: Float) -> Str {
       t = f.to_exp(-1)
     }
   }
-  if t.contains(".") || t.contains("e") { t } else { t + ".0" }
+  t
+}
+
+/// A key or string in a text record: quoted as log/slog's needsQuoting
+/// says (empty, a byte below a space, a space, =, ", or a rune that is
+/// invalid, a space or not printable; task #1371).
+fn lg_q(s: Str) -> Str {
+  var q = s.is_empty()
+  for c in s.runes() {
+    if c < ' ' || c == ' ' || c == '=' || c == '"' || (c >= '\u{80}' && (c == '\u{fffd}' || c.is_space() || !c.is_print())) {
+      q = true
+    }
+  }
+  if q { s.quote() } else { s }
 }
 
 fn lg_value(f: LgF, json: Bool) -> Str {
   if f.kind == 0 {
-    return if json { lg_json_str(f.s) } else { f.s }
+    return if json { lg_json_str(f.s) } else { lg_q(f.s) }
   }
   if f.kind == 1 {
     return "${f.i}"
@@ -607,7 +621,7 @@ fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
   var text = "${names[level]} ${msg}"
   var m: Map[Str, Str] = {"time": "\"T\"", "level": lg_json_str(names[level]), "msg": lg_json_str(msg)}
   for f in order {
-    text = text + " ${f.key}=${lg_value(f, false)}"
+    text = text + " ${lg_q(f.key)}=${lg_value(f, false)}"
     m[f.key] = lg_value(f, true)
   }
   var keys: List[Str] = []
@@ -649,7 +663,7 @@ fn lg_text_t(line: Str) -> Str {
 // TestLogFuzz's cases: a level, a message and 0 to 4 fields, a third of
 // the time with 1 to 3 more on a Logger from with; keys that repeat, that
 // name level, msg or module, empty, with spaces, quotes, < or UTF-8.
-test "std/log's JSON records are Go's encoding/json of the map, its text records the spec's" for g: Gen {
+test "std/log's JSON records are Go's encoding/json of the map, its text records log/slog's quoting" for g: Gen {
   let level = g.int_in(0, 3)
   let msg = lg_str(g)
   var with: List[LgF] = []
@@ -4055,4 +4069,197 @@ test "derive Xml trims element and attribute values, as Go's TestUnmarshalWhites
   let ea = "\n<WhitespaceAttrsParent\n    BFalse=\"  false  \"\n    BTrue=\"  true  \"\n    I=\"  266703  \"\n    INeg=\"  -266703  \"\n    I8=\"  112  \"\n    I8Neg=\"  -112  \"\n    UI64=\"  266703  \"\n    F32=\"  266.703  \"\n    F64=\"  266.703  \"\n    F64Neg=\"  -266.703  \"\n>\n</WhitespaceAttrsParent>\n"
   let a = xml.decode[GxWsAttrs](ea).or_fault("attrs")
   gx_eq("${a.b_false} ${a.b_true} ${a.i} ${a.i_neg} ${a.i8} ${a.i8_neg} ${a.ui64} ${a.f32} ${a.f64} ${a.f64_neg}", "false true 266703 -266703 112 -112 266703 266.703 266.703 -266.703")
+}
+
+// Go-reference property for std/log (task #1366), here because std/testing
+// imports std/log: a generated record through text_handler and
+// json_handler against log/slog's TextHandler and JSONHandler
+// (internal/goref/slog). The input is the record as tokens
+// (internal/goref/slog's main.go); the text answer is the attrs after
+// "<time> LEVEL msg", the JSON answer the record with its keys sorted and
+// time "T".
+enum SlField {
+  S(k: Str, v: Str)
+  I(k: Str, n: Int)
+  F(k: Str, f: Float)
+  B(k: Str, b: Bool)
+  G(k: Str, fs: List[SlField])
+}
+
+// Known differences, each off until its bug task lands (task #1366's
+// findings; on, the property generates the case):
+// SL_X1: a string value slog's text quotes (empty, a space, =, ", a
+// control byte, a rune unicode.IsPrint rejects): Go writes a="x y", Xo
+// a=x y. Off, values drop those runes (and non-ASCII), "e" when empty.
+const SL_X1: Bool = true
+// SL_X2: a key slog's text quotes (empty, a space, =, ", or a rune
+// unicode.IsPrint rejects): Go writes "x y"=v, Xo x y=v. Off, keys are
+// letters, digits, . and _ only.
+const SL_X2: Bool = true
+// SL_X3: an integral Float in text: Go writes 0 (strconv 'g'), as
+// text_handler does since decision #693. Off, a whole Float gets .5 added.
+const SL_X3: Bool = true
+// SL_X4: a group (or with_group) name with a dot: Xo's JSON writes the
+// member twice, nested ({"a.b":{"a":"e"}}) and flat ("a.b.a":"e"); Go
+// only nested. Off, keys have no dot.
+const SL_X4: Bool = true
+// SL_X5: two fields whose dotted keys are equal (a key a.b beside a group
+// a holding b): Go's text writes both, log.Record's fields are a Map and
+// keep one. Off, such a record is not generated (task #1382).
+const SL_X5: Bool = false
+
+fn sl_hex(s: Str) -> Str {
+  if s.is_empty() { "-" } else { s.bytes().to_hex() }
+}
+
+fn sl_str(g: testing.Gen) -> Str {
+  if g.chance(3) {
+    g.pick(["a", "b", "x y", "a=b", "q\"q", "tab\tnl\n", "<&>", "é", "\u{2028}", "#", "1", "true", "null", "\\", "=", " ", "a.b"])
+  } else {
+    g.str(8)
+  }
+}
+
+fn sl_key(g: testing.Gen) -> Str {
+  let k = sl_str(g)
+  if SL_X2 { return k }
+  var out = ""
+  for c in k.runes() {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (SL_X4 && c == '.') || c == '_' { out = "${out}${c}" }
+  }
+  out
+}
+
+fn sl_float(g: testing.Gen) -> Float {
+  let f = g.value[Float]()
+  if !SL_X3 && f == f.floor() && f.abs() < 1e15 { f + 0.5 } else { f }
+}
+
+fn sl_val(g: testing.Gen) -> Str {
+  let v = sl_str(g)
+  if SL_X1 { return v }
+  var out = ""
+  for c in v.runes() {
+    if c > ' ' && c < '\u{7f}' && c != '=' && c != '"' { out = "${out}${c}" }
+  }
+  if out.is_empty() { "e" } else { out }
+}
+
+fn sl_fields(g: testing.Gen, depth: Int) -> List[SlField] {
+  var out: List[SlField] = []
+  var keys: List[Str] = []
+  for _ in 0..g.int_in(0, 4) {
+    let k = sl_key(g)
+    if keys.any(fn(q) { q == k }) || k.is_empty() { continue }
+    keys.push(k)
+    let c = g.int_in(0, if depth < 2 { 4 } else { 3 })
+    out.push(if c == 0 { SlField.S(k: k, v: sl_val(g)) } else if c == 1 { SlField.I(k: k, n: g.int()) } else if c == 2 { SlField.F(k: k, f: sl_float(g)) } else if c == 3 { SlField.B(k: k, b: g.bool()) } else { SlField.G(k: k, fs: sl_fields(g, depth + 1)) })
+  }
+  out
+}
+
+/// The record's leaf keys as text writes them, dotted under their groups
+/// (an empty group name inlined, an empty group left out).
+fn sl_leaves(prefix: Str, fs: List[SlField]) -> List[Str] {
+  var out: List[Str] = []
+  for f in fs {
+    match f {
+      SlField.G(k, gs) => {
+        for x in sl_leaves(if k.is_empty() { prefix } else if prefix.is_empty() { k } else { "${prefix}.${k}" }, gs) { out.push(x) }
+      }
+      SlField.S(k, _) | SlField.I(k, _) | SlField.F(k, _) | SlField.B(k, _) => out.push(if prefix.is_empty() { k } else { "${prefix}.${k}" })
+    }
+  }
+  out
+}
+
+fn sl_tokens(fs: List[SlField]) -> List[Str] {
+  var t: List[Str] = []
+  for f in fs {
+    match f {
+      SlField.S(k, v) => { t.push("s"); t.push(sl_hex(k)); t.push(sl_hex(v)) }
+      SlField.I(k, n) => { t.push("i"); t.push(sl_hex(k)); t.push("${n}") }
+      SlField.F(k, x) => { t.push("f"); t.push(sl_hex(k)); t.push("${x.to_bits()}") }
+      SlField.B(k, b) => { t.push("b"); t.push(sl_hex(k)); t.push(if b { "1" } else { "0" }) }
+      SlField.G(k, gs) => {
+        t.push("g"); t.push(sl_hex(k)); t.push("${gs.len()}")
+        for x in sl_tokens(gs) { t.push(x) }
+      }
+    }
+  }
+  t
+}
+
+fn sl_map(fs: List[SlField]) -> Map[Str, Debug] {
+  var m: Map[Str, Debug] = {}
+  for f in fs {
+    match f {
+      SlField.S(k, v) => m.put(k, v)
+      SlField.I(k, n) => m.put(k, n)
+      SlField.F(k, x) => m.put(k, x)
+      SlField.B(k, b) => m.put(k, b)
+      SlField.G(k, gs) => m.put(k, log.group(sl_map(gs)))
+    }
+  }
+  m
+}
+
+fn sl_log(lv: log.Level, wg: Str, msg: Str, m: Map[Str, Debug]) uses log {
+  let l = if wg.is_empty() { log.with({}) } else { log.with({}).with_group(wg) }
+  match lv {
+    log.Level.Debug => l.debug(msg, m)
+    log.Level.Info => l.info(msg, m)
+    log.Level.Warn => l.warn(msg, m)
+    log.Level.Error => l.error(msg, m)
+  }
+}
+
+fn sl_lines(json: Bool, f: fn() uses log) -> List[Str] uses stdio, log {
+  let c: Chan[Str] = Chan.new(8)
+  let sink = log.func_sink(fn(l: Str) { c.send(l) })
+  log.configure_handler(if json { log.json_handler(sink, level: log.Level.Debug) } else { log.text_handler(sink, level: log.Level.Debug) })
+  f()
+  c.close()
+  var out: List[Str] = []
+  while let Some(l) = c.recv() {
+    out.push(if json {
+      match l.cut("\"time\":\"") {
+        Some((a, rest)) => match rest.cut("\"") {
+          Some((_, b)) => a + "\"time\":\"T\"" + b
+          None => l
+        }
+        None => l
+      }
+    } else {
+      match l.cut(" ") {
+        Some((_, rest)) => "<time> " + rest
+        None => l
+      }
+    })
+  }
+  out
+}
+
+test "a generated record through std/log's text_handler and json_handler is log/slog's TextHandler and JSONHandler output (task #1366)" for g: testing.Gen {
+  testing.reference("slog")
+  let lvs = [(log.Level.Debug, "DEBUG"), (log.Level.Info, "INFO"), (log.Level.Warn, "WARN"), (log.Level.Error, "ERROR")]
+  let (lv, name) = g.pick(lvs)
+  let msg = sl_str(g)
+  let wg = if g.chance(4) { sl_key(g) } else { "" }
+  let fs = sl_fields(g, 0)
+  if !SL_X5 {
+    let ls = sl_leaves(wg, fs)
+    for (i, k) in ls.indexed() {
+      if ls[0..i].any(fn(q) { q == k }) { return }
+    }
+  }
+  let input = "${name} ${sl_hex(msg)} ${if wg.is_empty() { "-" } else { "w ${sl_hex(wg)}" }} ${sl_tokens(fs).join(" ")}".trim()
+  let m = sl_map(fs)
+  let t = sl_lines(false, fn() { sl_log(lv, wg, msg, m) }).join("\n")
+  let attrs = match t.cut_prefix("<time> ${name} ${msg}") {
+    Some(r) => r.trim_prefix(" ")
+    None => t
+  }
+  g.expect("text", input.bytes(), attrs.bytes().to_hex())
+  g.expect("json", input.bytes(), sl_lines(true, fn() { sl_log(lv, wg, msg, m) }).join("\n").bytes().to_hex())
 }

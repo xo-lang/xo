@@ -142,3 +142,16 @@ test "as log/slog's TestJSONAndTextHandlers: attrs, groups, empty and inline gro
   })) == (["<time> INFO message t=true f=2.5 neg=-7 u=18446744073709551615"], ["{\"f\":2.5,\"level\":\"INFO\",\"msg\":\"message\",\"neg\":-7,\"t\":true,\"time\":\"T\",\"u\":18446744073709551615}"])
 }
 
+
+test "text_handler writes as log/slog's TextHandler: quoted keys and strings (task #1371), whole Floats as strconv 'g' (decision #693)" {
+  // Go 1.26: slog.New(slog.NewTextHandler(w, nil)).Info("m", ...) gives
+  // these fields; configure's own text keeps Xo's Float text (1.0)
+  expect(text_lines(fn() {
+    info("m", {"s": "a b", "e": "", "x y": 1, "q": "say \"hi\""})
+  })) == ["<time> INFO m s=\"a b\" e=\"\" \"x y\"=1 q=\"say \\\"hi\\\"\""]
+  expect(text_lines(fn() {
+    info("m", {"one": 1.0, "zero": 0.0, "neg": -0.0, "big": 1e21, "hundred": 100.0, "half": 0.5, "g": group({"f": 3.0})})
+  })) == ["<time> INFO m one=1 zero=0 neg=-0 big=1e+21 hundred=100 half=0.5 g.f=3"]
+  // encoding/json's floatEncoder, as before
+  expect(json_lines(fn() { info("m", {"one": 1.0, "big": 1e21}) })) == ["{\"big\":1e+21,\"level\":\"INFO\",\"msg\":\"m\",\"one\":1,\"time\":\"T\"}"]
+}

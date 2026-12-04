@@ -1,5 +1,29 @@
 # std/log changes
 
+## 2026-12-04: fix: text_handler quotes and writes whole Floats as log/slog's TextHandler, and a dotted group name is written once in JSON
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1366's property test against log/slog (internal/goref/slog), findings SL_X1, SL_X2, SL_X3 (whole Floats, owner decision #693) and SL_X4
+- Go reference: log/slog (go1.26) text_handler.go needsQuoting and appendString, json_handler.go
+- Test: std/testing_test.xo "a generated record through std/log's text_handler and json_handler is log/slog's TextHandler and JSONHandler output (task #1366)" with SL_X1 to SL_X4 on, failing before and passing after against Go; std/log_test.xo "text_handler writes as log/slog's TextHandler: quoted keys and strings (task #1371), whole Floats as strconv 'g' (decision #693)" (fails at the base)
+- Shipped in: not yet released
+
+text_handler quotes a key, and a string or `Any` value, with strconv.Quote when slog
+would: an empty text, a byte below a space, a space, `=`, `"`, or a rune
+that is invalid, a space or not printable. `a=x y` is now `a="x y"`, `a=`
+is `a=""`, `x y=1` is `"x y"=1`. Numbers, booleans, times and durations
+are written as before.
+
+text_handler writes a whole-number Float as slog's strconv `'g'` text:
+`f=1`, `f=0`, `f=-0`, `f=1e+21` (it wrote Xo's `f=1.0`). JSON records
+already wrote `1`. configure's own text format (spec 13.3) is unchanged
+and keeps `1.0`.
+
+json_handler wrote each member of a group whose name has a dot twice,
+nested and flat (`{"a.b":{"a":"e"},"a.b.a":"e"}`); it writes it nested
+only, as slog.
+
 ## 2026-12-04: test: text and JSON handler lines for levels, kinds and groups
 
 - Kind: test

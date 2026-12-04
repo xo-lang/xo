@@ -3390,7 +3390,13 @@ log.configure_handler(log.multi([errs, all]))   // main declares uses stdio, fs.
 
 The installer pays (core 6.3): `configure_handler` performs the
 handler's effects, and code that logs keeps `uses log`. `text_handler`
-and `json_handler` write the lines `configure` writes; a sink's error is
+and `json_handler` write the lines `configure` writes, except that
+`text_handler` quotes a key, or a string or `Any` value, with
+strconv.Quote where log/slog's TextHandler would (empty, a byte below a
+space, a space, `=`, `"`, or a rune that is invalid, a space or not
+printable: `a="x y"`, `"x y"=1`) and writes a whole-number `Float`
+as slog does, strconv's `'g'` without Xo's `.0` (`f=1`, `f=0`,
+`f=1e+21`; decision #693, owner 2026-12-04); a sink's error is
 not raised: the line is dropped and counted (`dropped()`), as Go's slog
 drops a handler's errors. A handled record carries `time` and
 `values`, each field as a `Value` (log/slog's `Value`): `Int`, `UInt`,
