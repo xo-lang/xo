@@ -2260,3 +2260,165 @@ test "file_server lists a directory named index.html, as Go's serveFile (b54)" {
   let links = (resp.body.to_str() ?? "").split("\n").filter(fn(l) { l.starts_with("<a ") })
   expect((resp.status, links)) == (200, ["<a href=\"x\">x</a>"])
 }
+
+// std/http's server reading a request off the wire, against Go's net/http
+// server (go1.26.11) on the same bytes (task #1316). Each row is sent raw
+// over a loopback connection to http.server; the status and body are what
+// Go's http.Serve answered for that row with a handler that echoes the
+// request but its version, which Request does not expose (a probe run 2026-12-04: net.Listen on 127.0.0.1, the row
+// written raw, http.ReadResponse on the reply). Go's server_test.go,
+// readrequest_test.go and transfer_test.go cover the same rules: a Host
+// header on HTTP/1.1, one Content-Length value, the chunked framing, and
+// a 505 for a major version other than 1.
+
+/// Whether a reply holds its whole body (Content-Length bytes after the
+/// head): the server keeps a good connection open.
+fn wire_complete(text: Str) -> Bool {
+  match text.find("\r\n\r\n") {
+    None => false
+    Some(i) => {
+      let head = text[..i].to_lower()
+      match head.find("content-length: ") {
+        None => false
+        Some(j) => {
+          let rest = head[j + 16..]
+          let end = rest.find("\r\n") ?? rest.len()
+          let n = Int.parse(rest[..end]) ?? 0
+          text.len() - (i + 4) >= n
+        }
+      }
+    }
+  }
+}
+
+fn wire_echo_router() -> http.Router {
+  var r = http.router()
+  r.handle("/", fn(req) {
+    http.text(200, "${req.method} ${req.path} host=${req.host()} body=${req.body.to_str_lossy()}")
+  })
+  r
+}
+
+test "the server reads a request line, Host, Content-Length and chunked bodies as Go's net/http" {
+  let rows: List[(Str, Int, Str)] = [
+    ("GET / HTTP/1.1\r\nHost: a\r\n\r\n", 200, "GET / host=a body="),
+    ("GET / HTTP/1.1\r\n\r\n", 400, "400 Bad Request: missing required Host header"),
+    ("GET / HTTP/1.0\r\n\r\n", 200, "GET / host= body="),
+    ("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", 400, "400 Bad Request"),
+    ("GET\r\nHost: a\r\n\r\n", 400, "400 Bad Request"),
+    ("GET / HTTP/3.0\r\nHost: a\r\n\r\n", 505, "505 HTTP Version Not Supported: unsupported protocol version"),
+    ("GET / FOO/1.1\r\nHost: a\r\n\r\n", 400, "400 Bad Request"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd", 400, "400 Bad Request"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc", 200, "POST / host=a body=abc"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: -1\r\n\r\n", 400, "400 Bad Request"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1x\r\n\r\n", 400, "400 Bad Request"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc", 200, "POST / host=a body=abc"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 200, "POST / host=a body=abcde"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n", 501, "Unsupported transfer encoding"),
+    ("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 9\r\n\r\n3\r\nabc\r\n0\r\n\r\n", 200, "POST / host=a body=abc"),
+    ("GET / HTTP/1.1\r\nHost: a\r\nBad Name: x\r\n\r\n", 400, "400 Bad Request: invalid header name"),
+    ("GET / HTTP/1.1\r\nHost: a\r\nX-A: \x01\r\n\r\n", 400, "400 Bad Request"),
+    ("GET / HTTP/1.1\r\nHost: a b\r\n\r\n", 400, "400 Bad Request: malformed Host header"),
+    ("GET /a%zz HTTP/1.1\r\nHost: a\r\n\r\n", 400, "400 Bad Request"),
+    ("GET  / HTTP/1.1\r\nHost: a\r\n\r\n", 400, "400 Bad Request"),
+    ("GET / HTTP/1.1\nHost: a\n\n", 200, "GET / host=a body="),
+  ]
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, wire_echo_router())
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    // the reply to one raw request: its status and body
+    let wire_send = fn(addr: Str, raw: Str) -> (Int, Str) {
+      let c = os.net.dial(addr).or_fault("dial")
+      c.write(raw.bytes()).or_fault("write")
+      var text = ""
+      while !wire_complete(text) {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      let status = text.split(" ").get(1).and_then(fn(x) { Int.parse(x) }) ?? 0
+      let body = match text.find("\r\n\r\n") {
+        Some(i) => text[i + 4..]
+        None => ""
+      }
+      (status, body.trim_end())
+    }
+    var bad: List[Str] = []
+    for (raw, status, body) in rows {
+      let got = wire_send(hs.addr(), raw)
+      if got != (status, body) {
+        bad.push("${raw.quote()}: got ${got.0} ${got.1.quote()}, Go ${status} ${body.quote()}")
+      }
+    }
+    expect(bad) == []
+  }
+}
+
+// The bytes the server writes for a response, against Go's net/http server
+// on the same raw requests (go1.26.11, probe run 2026-12-04, Date lines
+// dropped from both): Content-Length for a whole body, chunked framing for
+// a flushed stream on HTTP/1.1 and a close-delimited body on HTTP/1.0, no
+// body for HEAD or a 204, and two pipelined requests on one connection.
+test "the server frames responses on the wire as Go's net/http" {
+  let rows: List[(Str, Str)] = [
+    ("GET /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"),
+    ("HEAD /text HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"),
+    ("GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n"),
+    ("GET /stream HTTP/1.0\r\n\r\n",
+      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nabcde"),
+    ("GET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+    ("GET /text HTTP/1.0\r\n\r\n",
+      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
+    ("GET /text HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /text HTTP/1.0\r\n\r\n",
+      "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nhelloHTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhello"),
+    ("GET /text HTTP/1.1\r\nHost: a\r\n\r\nGET /empty HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\n\r\nhelloHTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+  ]
+  var r = http.router()
+  r.handle("/text", fn(_req) { http.text(200, "hello") })
+  r.handle("/stream", fn(_req) {
+    http.stream(200, fn(w) {
+      w.write(b"ab")?
+      w.flush()?
+      w.write(b"cde")
+    }).with_header("Content-Type", "text/plain; charset=utf-8")
+  })
+  r.handle("/empty", fn(_req) { http.empty(204) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var bad: List[Str] = []
+    for (raw, want) in rows {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write(raw.bytes()).or_fault("write")
+      var text = ""
+      while true {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      var got = ""
+      var first = true
+      for line in text.split("\r\n") {
+        if !line.starts_with("Date: ") {
+          got = if first { line } else { got + "\r\n" + line }
+          first = false
+        }
+      }
+      if got != want {
+        bad.push("${raw.quote()}: got ${got.quote()}, Go ${want.quote()}")
+      }
+    }
+    expect(bad) == []
+  }
+}
