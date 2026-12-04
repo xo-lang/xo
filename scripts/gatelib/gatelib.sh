@@ -1179,3 +1179,33 @@ import sys, zlib
 k, n = int(sys.argv[1]), int(sys.argv[2])
 print(",".join(g for g in sys.stdin.read().split() if zlib.crc32(g.encode()) % n == k - 1))' "$1" "$2"
 }
+# gate_llvm_other_part J P [FILE]: llvm shard 0 (the package's tests that
+# do not follow the golden selection) split into P parts, packed by the
+# seconds FILE (default scripts/llvm-test-times.txt, "TestName SECONDS"
+# lines, # comments) measured for each top-level test: the longest test
+# first into the part with the least time so far. Prints "run A|B" for
+# part J below P, and "skip A|B" for part P, which runs every test the
+# other parts do not name, so a test missing from FILE (a new one) still
+# runs. Parts 1..P together run each test once (gatelib_test.sh; task
+# #1272: shard 0 alone ran past 50 minutes on host 3, over its lease).
+gate_llvm_other_part() {
+  python3 -c '
+import sys
+j, p = int(sys.argv[1]), int(sys.argv[2])
+t = []
+for l in open(sys.argv[3]):
+    f = l.split("#", 1)[0].split()
+    if len(f) == 2:
+        t.append((float(f[1]), f[0]))
+t.sort(key=lambda x: (-x[0], x[1]))
+bins = [[0.0, []] for _ in range(p)]
+for s, n in t:
+    b = min(range(p), key=lambda i: (bins[i][0], i))
+    bins[b][0] += s
+    bins[b][1].append(n)
+if j < p:
+    print("run " + "|".join(sorted(bins[j - 1][1])))
+else:
+    print("skip " + "|".join(sorted(n for b in bins[:p - 1] for n in b[1])))
+' "$1" "$2" "${3:-scripts/llvm-test-times.txt}"
+}

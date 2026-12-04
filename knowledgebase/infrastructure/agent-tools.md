@@ -453,7 +453,10 @@ yourself.
   `XO_GATE_LLVM=all`), `CTIER_SHARD_MIN` (120) minutes each, so waiting
   leases run between them (2026-11-15: one full llvm step held host 4's
   single slot 78 minutes while a 30 second lease waited 51).
-  `CTIER_LLVM_SHARDS=0` runs it as one lease. A run takes only one of
+  `CTIER_LLVM_SHARDS=0` runs it as one lease. gate.sh `XO_GATE_LLVM_PART=J/P` splits shard 0 into P parts packed by
+  the seconds in `scripts/llvm-test-times.txt` (the last part runs every
+  test the others do not name; task #1272, 2026-12-04); tier-mac.sh's host 3
+  llvm uses 2 (`TIER_HOST3_LLVM_PARTS`). A run takes only one of
   those leases (#716, owner 2026-11-22): shard = the run's number (the
   rows of runs.tsv before it) mod `CTIER_LLVM_SHARDS` + 1, so 12 runs a
   day run every golden at least twice; the 12-hour tier runs them all.

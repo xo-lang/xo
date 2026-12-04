@@ -1168,6 +1168,16 @@ case ${XO_GATE_LLVM_SHARD:-} in
   */*) llvm_shard_k=${XO_GATE_LLVM_SHARD%/*} llvm_shard_n=${XO_GATE_LLVM_SHARD#*/} ;;
   *) echo "gate.sh: XO_GATE_LLVM_SHARD wants K/N, got $XO_GATE_LLVM_SHARD"; exit 2 ;;
 esac
+# XO_GATE_LLVM_PART=J/P (task #1272, 2026-12-04: shard 0 alone ran past
+# 50 minutes on host 3, over its lease): shard 0 in P parts, packed by the
+# seconds scripts/llvm-test-times.txt measured (gatelib.sh
+# gate_llvm_other_part); part P runs every test the others do not name, so
+# a test missing from the file still runs. Only with shard 0.
+case ${XO_GATE_LLVM_PART:-} in
+  "") ;;
+  [1-9]*/[1-9]*) [ "$llvm_shard_k" = 0 ] || { echo "gate.sh: XO_GATE_LLVM_PART needs XO_GATE_LLVM_SHARD=0/N"; exit 2; } ;;
+  *) echo "gate.sh: XO_GATE_LLVM_PART wants J/P, got $XO_GATE_LLVM_PART"; exit 2 ;;
+esac
 llvm_step() {
     if [ -n "$llvm_shard_n" ] && [ "$llvm_shard_k" = 0 ]; then
       sel_tests='TestGolden|TestGoldenSplit|TestGoldenGoParity|TestDebugInfoSameOutputLLVM|TestGoldenTasks|TestGoldenASan'
@@ -1175,7 +1185,32 @@ llvm_step() {
       presk="^($sel_tests)\$"
       [ -n "$sk" ] && presk="^($sel_tests|${sk#^(}"
       echo "llvm: shard 0 of $llvm_shard_n: the tests that do not follow the golden selection"
-      full llvm ./internal/llvm -skip "$presk"
+      # XO_GATE_LLVM_PART=J/P: part J of P of them (above)
+      case ${XO_GATE_LLVM_PART:-} in
+        "") full llvm ./internal/llvm -skip "$presk" ;;
+        *)
+          local part; part=$(gate_llvm_other_part "${XO_GATE_LLVM_PART%/*}" "${XO_GATE_LLVM_PART#*/}")
+          echo "llvm: part $XO_GATE_LLVM_PART of shard 0: ${part%% *} $(echo "${part#* }" | tr '|' '\n' | grep -c .) tests (XO_GATE_LLVM_PART)"
+          case $part in
+            "run "*) full llvm ./internal/llvm -run "^(${part#run })\$" -skip "$presk" ;;
+            *) presk="^($sel_tests|${part#skip })\$"; [ -n "$sk" ] && presk="^($sel_tests|${part#skip }|${sk#^(}"
+              full llvm ./internal/llvm -skip "$presk" ;;
+          esac ;;
+      esac
+      # each top-level test's seconds, in the log the host sends back, so
+      # scripts/llvm-test-times.txt can be refreshed from any shard 0 run:
+      # grep '^llvm-time ' LOG | cut -d' ' -f2- (task #1272)
+      python3 -I - "$logs/llvm.json" <<'PY' || true
+import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    t = e.get("Test")
+    if t and "/" not in t and e.get("Action") in ("pass", "fail") and e.get("Elapsed", 0) >= 1:
+        print(f"llvm-time {t} {round(e['Elapsed'])}")
+PY
       echo none >"$logs/golden-sel.txt"
       return
     fi
