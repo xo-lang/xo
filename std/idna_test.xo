@@ -2,6 +2,8 @@
 // runes mixing ASCII, accented Latin, Cyrillic and CJK (some with many
 // distinct CJK runes): x/net's answers. They go through encode_long, the
 // n log n form of RFC 3492's encode, which must give the same output.
+use std/testing
+
 const LONG: List[(Str, Str, Bool)] = [
   ("語о2語6ö中2字語文оââвêчêûarоhèü漢日字äо文ëañ9字àеz漢7日à8ееöеqü字字sюю字ç日ää文èyñлво漢äоео漢ö文本ààûç漢語лк語1лв文日вö漢оä語овkчjâ語örееëäbч5語ûооüôàl字овmtоhю0о漢è字tв字вüюâ語ävëлôà字вô文ê3本юqwrвurc7üоñqс中本о文ëêxв中語лgокл9сàôa文еüçв字о漢文j1ю文hàëююçоeчккочéсyënhоûê本q漢字中漢о9лsejü中bл字л本еlою語i6ö日éâà文оpо漢е中語леozà3文5àupоо文оñ中日字è字中2äç語中вâàеxü2еâ本еñçë日日üûû96ñссее日üеèю文sлч字û15ô中文日日ê0xë漢本ë文文ю5日лкèñ中о", "xn--262arha9z78qsy1kjrb5lmth0tv3qwrurc7qxg9aj1heynhq9sejbli6poz35up2x296s150x5-74fceaghmendcd5hask7ald5ijabdek9b2qg8ae0afrnu3clg5em1ba8bjq1bryolle8aja68dna0b6bjel43amabr0d8itajee7dw3b1an2cxbafzm0ajqkuzff1247k2ahacogahgkh6b06aeablqa3cyaiaqdbjab06fzbpa7ezbic9avc0afak3bk44beiezbbmbnaedczcgkgdfdlgblaa9b78blau2ea28jwbj7ed3fy0ga9chl9ada5a8cm563301cudaf5bhrobd8al79573goagmad3ckck3b1al5ab9a01800era0alj8cspgd1clg2bjfa987znapz9l0avakpaj9055h7bap5cp6cyb03266cna1aehj8a3d3ac2a0fx6063kcaf5eckgj1a0b9doz", false),
   ("ч中価僊éе堤к妫l本äл嗨ûà刔ñ嘺壵êc奵日юс厎漢вö俷е唈匓ñ日ее咎日唰à中匬堕本垏8匭日日qvлю哲字üе凍倲日嚴漢日匐漢ä中儙ôеs文唱2右7sсю吉à2本內嗞俉咸圸8св語唌5вч語n喞便噉本ôсy偨体ü5ñçèк倷乱ê塜佧cç囀ê妩字ло妍öоч叀е4вsf偞k匎äчвl6юé字omö文埔k听剆卡чñêлbvlèûö厞日日嗞倾w3к奫僶哫兀奜лсèä日üôö中噕с塵中овв咻y並вâ1ч字m中語分âf偊ä字嘎漢俿лc咞語堢86日嘠cовл語語y塧漢x5r語中叶充вкy侚文偢к本л噟文оè字刜ç5劲壇3哪語вx垚文ô字лi嚢е日о啦変語ê", "xn--lc8qvs27s285ny5c4sfkl6omkbvlw3y1mfc86cyx5ry53xi-y0dbh8jc3egqkg4mb6a0apcrg5a2btcl4a15bcqr2rj4av4g0akhf28avb6bn7a9305eqaboewabkef2sjbafcx2d91akb4azbqp2asjpfih51ab7aplk5yuadf7bf13eibshi1a70gmak2b87359tg0auai6ebkp244hho9a2sctulp1a10lhwbt1o6nbk3rgya59al9cp7ecvar2aw58b04g4mg2zh3za99ou3utkjilcc3b54oolvpip4ia4sr2mlfw30b5ni18cy4izzk0tan4iu8i3pv54cz2gktag60a8ds0d60jjyal4tpgs73b39kh4m8b38irwoy1d50gbvdqsdz2c43y4qdfqdb44b57qrmcmzuu8nn1c2h886bcqcjwebz1avrjb0e7sx0gdfxcv9izuh0k0726aybawa5ch5al99894deca5den793ukadiakb3hao9a6b9032e7a0bq2l5267u9ac9lpa07742qea2imjagyo", false),
@@ -6470,4 +6472,39 @@ test "the UTS 46 IdnaTestV2 rows match toUnicode and toAsciiN (Unicode 15.0.0)" 
   if n > 0 {
     fault("${n} of ${UTS46.len()} rows differ: ${bad.join(" | ")}")
   }
+}
+
+// The Go reference property test (decision 0764 item 7, task #1385):
+// x/net/idna v0.60.0 (reference internal/goref/idna, asked by `xo test
+// --fuzz --ref`) answers ToASCII and ToUnicode in the Lookup and Punycode
+// profiles on generated domains; std/idna must give the same text or fail
+// exactly when x/net fails (errors compare as fail or pass). The
+// UTS46 table rows above are the deterministic side of the same port.
+
+const ri_pieces: List[Str] = ["a", "A", "z", "0", "9", "-", ".", "。", "．", "é", "ü", "ß", "İ", "ς", "日本", "語", "中", "пример", "Ελληνικά", "أ", "עברית", "\u{200c}", "\u{200d}", "Ａ", "ｚ", "_", " ", "xn--", "xn--bcher-kva", "XN--BCHER-KVA", "\u{301}", "Ⅷ", "①", "..", ".先", "a.b"]
+
+fn ri_domain(g: testing.Gen) -> Str {
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 4) {
+    sb.write(g.pick(ri_pieces))
+  }
+  sb.freeze()
+}
+
+fn ri_answer(r: Result[Str, IdnaErr]) -> Str {
+  match r {
+    Ok(s) => "ok " + s.bytes().to_hex()
+    Err(_) => "err"
+  }
+}
+
+test "std/idna answers as x/net/idna (reference internal/goref/idna)" for g: testing.Gen {
+  testing.reference("idna")
+  let d = ri_domain(g)
+  let puny = g.chance(2)
+  let prof = if puny { "punycode" } else { "lookup" }
+  let p = if puny { Profile.Punycode } else { Profile.Lookup }
+  let input = [prof, d].join("\n").bytes()
+  g.expect("ascii", input, ri_answer(to_ascii(d, p)))
+  g.expect("unicode", input, ri_answer(to_unicode(d, p)))
 }

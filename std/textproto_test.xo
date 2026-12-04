@@ -1,6 +1,8 @@
 // Go's net/textproto tests (go1.26.1 reader_test.go, header_test.go,
 // writer_test.go) where they fit an in-memory reader, with Go's expected
-// results.
+// results. The Go-reference property test for the reader lives in
+// std/testing_test.xo: this module's test cannot import std/testing, whose
+// tests import std/multipart, which imports std/textproto (XO0604).
 
 fn r(s: Str) -> Reader { reader(s.bytes()) }
 

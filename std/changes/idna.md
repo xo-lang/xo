@@ -1,5 +1,16 @@
 # std/idna changes
 
+## 2026-12-04: test: a Go-reference property for x/net/idna (task #1385)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1385 (Go-reference properties, decision 0764 item 7)
+- Go reference: golang.org/x/net v0.60.0's idna Lookup and Punycode profiles, ToASCII and ToUnicode
+- Test: std/idna_test.xo "std/idna answers as x/net/idna (reference internal/goref/idna)": 5000 generated domains, seeds 1 to 4, in both profiles, both directions; errors compare as fail or pass; all pass
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-12-03: test: the UTS 46 IdnaTestV2 conformance rows (task #1332)
 
 - Kind: test
