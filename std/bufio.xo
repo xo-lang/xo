@@ -186,7 +186,11 @@ pub fn (r: Reader) buffered() -> Int { r.cur.len() - r.pos }
 
 /// The next chunk of the stream as cur (the unread part of the old one
 /// dropped: callers use this only once cur is used up); false at the end.
+/// A stream answering empty bytes 100 times in a row fails with Go's
+/// io.ErrNoProgress text (bufio's maxConsecutiveEmptyReads) instead of
+/// spinning.
 fn (var r: Reader) next_chunk() -> Bool ! NetErr uses net {
+  var empty = 0
   while !r.eof {
     match r.s.read(r.size)? {
       Some(b) => {
@@ -195,12 +199,20 @@ fn (var r: Reader) next_chunk() -> Bool ! NetErr uses net {
           r.pos = 0
           return Ok(true)
         }
+        empty += 1
+        if empty >= MAX_EMPTY_READS {
+          return Err(NetErr.Io(ERR_NO_PROGRESS))
+        }
       }
       None => r.eof = true
     }
   }
   Ok(false)
 }
+
+/// Go's bufio maxConsecutiveEmptyReads and io.ErrNoProgress.
+const MAX_EMPTY_READS = 100
+const ERR_NO_PROGRESS = "multiple Read calls return no data or error"
 
 fn one(delim: UInt8) -> Bytes {
   var d = BytesBuilder.with_capacity(1)

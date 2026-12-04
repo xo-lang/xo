@@ -327,3 +327,49 @@ test "as Go's bufio TestReadAfterLines and TestLinesAfterRead: reads and lines m
   expect(r.read(2).ok()) == Some(Some(b"ef"))
   expect(r.read_line().ok()) == Some(None)
 }
+
+/// A stream answering `empties` empty reads before its data (-1: forever).
+struct BfEmpty {
+  st: Mutex[(Int, Int)]
+  empties: Int
+}
+
+fn (f: BfEmpty) read(max: Int) -> Bytes? ! NetErr uses net {
+  let lim = f.empties
+  f.st.with(fn(var s: (Int, Int)) -> Bytes? ! NetErr {
+    s = (s.0 + 1, s.1)
+    if lim < 0 || s.0 <= lim {
+      return Ok(Some(b""))
+    }
+    if s.1 > 0 {
+      return Ok(None)
+    }
+    s = (s.0, 1)
+    Ok(Some(b"ok"))
+  })
+}
+
+fn (f: BfEmpty) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+
+fn (f: BfEmpty) close() {}
+
+// Go's bufio TestZeroReader and maxConsecutiveEmptyReads: a stream that
+// only ever answers empty bytes fails after 100 reads with
+// io.ErrNoProgress's text instead of spinning (task #1281).
+test "a stream of empty reads fails with no progress after 100 reads" {
+  let st = Mutex[(Int, Int)].new((0, 0))
+  var r = reader(BfEmpty{st: st, empties: -1})
+  match r.read(4) {
+    Ok(b) => expect("read ${b.debug()}") == "an error"
+    Err(e) => expect(e.display()) == "multiple Read calls return no data or error"
+  }
+  expect(st.with(fn(var s: (Int, Int)) -> Int { s.0 })) == 100
+}
+
+test "99 empty reads then data still reads the data" {
+  var r = reader(BfEmpty{st: Mutex[(Int, Int)].new((0, 0)), empties: 99})
+  match r.read(4) {
+    Ok(b) => expect(b.debug()) == Some(b"ok").debug()
+    Err(e) => expect(e.display()) == "no error"
+  }
+}

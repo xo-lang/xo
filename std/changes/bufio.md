@@ -12,6 +12,20 @@ An empty stream read between data chunks is not the end; at the end a peek or
 a zero-length read is empty, not an error; a line keeps a lone CR that no LF
 follows; and reads and lines mix.
 
+## 2026-12-04: fix: a stream of empty reads fails instead of spinning (task #1281)
+
+- Kind: fix
+- Commit: this commit
+- Found by: ds-2 porting Go's bufio TestZeroReader (task #1276, xw ask #646)
+- Go reference: bufio.Reader maxConsecutiveEmptyReads, io.ErrNoProgress
+- Test: bufio_test.xo "a stream of empty reads fails with no progress after 100 reads" (hung before), "99 empty reads then data still reads the data"
+
+A Reader whose stream answered empty bytes forever looped at 100% CPU.
+After 100 empty reads in a row a read now fails with
+`BufErr.Net(NetErr.Io("multiple Read calls return no data or error"))`,
+Go's io.ErrNoProgress text; fewer empty reads before data are skipped as
+before.
+
 ## 2026-11-15: feature: `BufErr` is an open enum (decision 0649)
 
 - Kind: feature
