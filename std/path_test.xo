@@ -801,3 +801,32 @@ test "filepath.Abs: an absolute path is cleaned, a relative one joins the workin
   }
 }
 
+
+// The Go reference property test (decision 0764 item 7, task xws-1380):
+// Go 1.26.11's path (reference internal/goref/path, asked by `xo test
+// --fuzz --ref`) answers Clean, Join, Split, Base, Dir, Ext, IsAbs and
+// Match on the generated paths; std/path must give the same. The model
+// above stays (it also covers filepath's Rel and IsLocal); this asks Go
+// itself.
+
+fn pg_hex(s: Str) -> Str { s.bytes().to_hex() }
+
+test "std/path answers as Go's path (reference internal/goref/path)" for g: testing.Gen {
+  testing.reference("path")
+  let pat = g.chance(3)
+  let a = pt_path(g, pat)
+  let b = pt_path(g, false)
+  let (d, f) = split(a)
+  g.expect("op", ["clean", a].join("\n").bytes(), pg_hex(clean(a)))
+  g.expect("op", ["base", a].join("\n").bytes(), pg_hex(base(a)))
+  g.expect("op", ["dir", a].join("\n").bytes(), pg_hex(dir(a)))
+  g.expect("op", ["ext", a].join("\n").bytes(), pg_hex(ext(a)))
+  g.expect("op", ["split", a].join("\n").bytes(), pg_hex(d) + "," + pg_hex(f))
+  g.expect("op", ["isabs", a].join("\n").bytes(), if is_abs(a) { "y" } else { "n" })
+  g.expect("op", ["join", a, b].join("\n").bytes(), pg_hex(join(a, b)))
+  let m = match is_match(a, b) {
+    Ok(v) => if v { "y" } else { "n" }
+    Err(_) => "err"
+  }
+  g.expect("op", ["match", a, b].join("\n").bytes(), m)
+}

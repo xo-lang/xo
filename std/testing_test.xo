@@ -14,6 +14,7 @@ use std/mime
 use std/multipart
 use std/netip
 use std/task
+use std/textproto
 use std/time
 use std/url
 use std/x509
@@ -4262,4 +4263,99 @@ test "a generated record through std/log's text_handler and json_handler is log/
   }
   g.expect("text", input.bytes(), attrs.bytes().to_hex())
   g.expect("json", input.bytes(), sl_lines(true, fn() { sl_log(lv, wg, msg, m) }).join("\n").bytes().to_hex())
+}
+
+// The Go reference property test (decision 0764 item 7, task xws-1380,
+// #1384): Go 1.26.11's net/textproto (reference internal/goref/textproto,
+// asked by `xo test --fuzz --ref`) answers CanonicalMIMEHeaderKey,
+// TrimString, Reader.ReadMIMEHeader and ReadDotLines on generated input;
+// std/textproto must give the same. It lives here because std/textproto's
+// own test file cannot import std/testing (this module's tests import
+// std/multipart, which imports std/textproto). A header's keys come back
+// sorted, each with its values in order; errors compare as "err" (their
+// texts are std/textproto_test.xo's table tests).
+
+const rq_keys: List[Str] = ["Content-Type", "content-type", "CONTENT-TYPE", "a", "A", "x-y", "x_y", "with space", "k:x", "a.b", "\u{e9}", "0"]
+
+const rq_vals: List[Str] = ["", " ", "v", "a b", "a\tb", "text/plain; charset=utf-8", " leading", "trailing ", "\u{e9}", "x;y=z", "\"q\""]
+
+fn rq_header(g: testing.Gen) -> Str {
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 5) {
+    if g.chance(6) {
+      sb.write(" ")
+      sb.write(g.pick(rq_vals))
+    } else {
+      sb.write(g.pick(rq_keys))
+      sb.write(": ")
+      sb.write(g.pick(rq_vals))
+    }
+    sb.write(if g.chance(2) { "\r\n" } else { "\n" })
+  }
+  if g.chance(2) {
+    sb.write("\n")
+  }
+  sb.freeze()
+}
+
+fn rq_dot(g: testing.Gen) -> Str {
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 5) {
+    match g.int_in(0, 6) {
+      0 => sb.write(".")
+      1 => sb.write("..")
+      2 => sb.write("")
+      _ => sb.write(g.pick(["a", "b c", ".x", "x.", "...", "line"]))
+    }
+    sb.write(if g.chance(2) { "\r\n" } else { "\n" })
+  }
+  sb.freeze()
+}
+
+fn rq_header_answer(h: textproto.Header) -> Str {
+  var out: List[Str] = ["ok"]
+  for k in h.keys().sort() {
+    var line = k.bytes().to_hex()
+    for v in h.values(k) {
+      line = line + " " + v.bytes().to_hex()
+    }
+    out.push(line)
+  }
+  out.join("\n").bytes().to_hex()
+}
+
+fn rq_dot_answer(ls: List[Str]) -> Str {
+  var out: List[Str] = ["ok"]
+  for l in ls {
+    out.push(l.bytes().to_hex())
+  }
+  out.join("\n").bytes().to_hex()
+}
+
+fn rq_err() -> Str { "err".bytes().to_hex() }
+
+test "std/textproto answers as Go's net/textproto (reference internal/goref/textproto)" for g: testing.Gen {
+  testing.reference("textproto")
+  let key = g.pick(rq_keys)
+  g.expect("canon", key.bytes(), textproto.canonical_key(key).bytes().to_hex())
+  var ts = StrBuilder.new()
+  for _ in 0..g.int_in(0, 4) {
+    ts.write(g.pick([" ", "\t", "\r", "\n", "\u{b}", "\u{c}", "\u{a0}", "a", "b", "\u{e9}"]))
+  }
+  let tv = ts.freeze()
+  g.expect("trim", tv.bytes(), textproto.trim(tv).bytes().to_hex())
+  let ht = rq_header(g)
+  var x = textproto.reader(ht.bytes())
+  let m = match x.read_header() {
+    Ok(h) => rq_header_answer(h)
+    Err(_) => rq_err()
+  }
+  g.expect("mime", ht.bytes(), m)
+  let dt = rq_dot(g)
+  var y = textproto.reader(dt.bytes())
+  let d = match y.read_dot_lines() {
+    Ok(ls) => rq_dot_answer(ls)
+    Err(_) => rq_err()
+  }
+  g.expect("dot", dt.bytes(), d)
 }

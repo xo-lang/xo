@@ -1,5 +1,17 @@
 # std/path changes
 
+## 2026-12-04: test: a Go-reference property for path (task #1384)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1384 (Go-reference properties, decision 0764 item 7)
+- Go reference: Go 1.26.11's path (Clean, Join, Split, Base, Dir, Ext, IsAbs, Match)
+- Test: std/path_test.xo "std/path answers as Go's path (reference internal/goref/path)": 5000 cases, seeds 1 to 4, each asking Go (internal/goref/path) about the generated paths; all pass
+- Shipped in: not yet released
+
+No behavior change. The property asks Go itself beside the file's own
+model test, which stays.
+
 ## 2026-12-04: feature: split_list, to_slash, from_slash and abs (Go's filepath)
 
 - Kind: feature

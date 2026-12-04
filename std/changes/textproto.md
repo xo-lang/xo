@@ -1,5 +1,16 @@
 # std/textproto changes
 
+## 2026-12-04: test: a Go-reference property for net/textproto (task #1384)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1384 (Go-reference properties, decision 0764 item 7)
+- Go reference: Go 1.26.11's net/textproto (CanonicalMIMEHeaderKey, TrimString, Reader.ReadMIMEHeader, Reader.ReadDotLines)
+- Test: std/testing_test.xo "std/textproto answers as Go's net/textproto (reference internal/goref/textproto)": 5000 cases, seeds 1 to 4, each asking Go (internal/goref/textproto); all pass. It lives in std/testing_test.xo because std/textproto's own test file cannot import std/testing: this module's tests import std/multipart, which imports std/textproto (XO0604). Go's io.EOF after a field is Xo's Ok with header_truncated, as read_header documents
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-11-19: security: not affected by GO-2026-5039 and GO-2026-6608 (unescaped input in errors, MIME header memory limit)
 
 - Kind: security

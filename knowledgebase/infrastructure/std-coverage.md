@@ -189,7 +189,7 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 | net/http/cgi, net/http/fcgi | none | not planned | Legacy deployment models. |
 | net/smtp | std/smtp | done | SendMail as `smtp.send` (STARTTLS required by default, PLAIN, CRAM-MD5), decision 0290. Not planned: the step by step Client. |
 | net/mail | std/mail | done | ParseAddress, ParseAddressList, Address.String (decision 0282); ReadMessage, Header.Get, ParseDate, and a message builder, compose (decision 0290). Not planned: AddressParser with a custom charset reader. |
-| net/textproto | std/textproto | done | Header, Reader (lines, continued lines, headers, code lines, dot encoding) and canonical_key, on Go's tests; every symbol of net/textproto mapped in scripts/stdaudit/map.txt. Last verified: 2026-11-15. |
+| net/textproto | std/textproto | done | Header, Reader (lines, continued lines, headers, code lines, dot encoding) and canonical_key, on Go's tests; every symbol of net/textproto mapped in scripts/stdaudit/map.txt. Fuzzed: std/testing_test.xo's property test against internal/goref/textproto (task #1384, 2026-12-04). Last verified: 2026-12-04. |
 | net/rpc, net/rpc/jsonrpc | none | not planned | Superseded by HTTP JSON APIs. |
 
 ### Files, processes, and the OS
@@ -202,7 +202,7 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 | os/user | Env.home | partial | Home directory only. |
 | io, io/fs, io/ioutil | File, Conn, Child read and write, Fs.walk | partial | Byte streams exist per handle. Missing: a common reader and writer interface. |
 | bufio | std/bufio | done | Buffered readers over a Conn or Stream (spec/std.md 55, decision 0471); writes go to BytesBuilder or straight to File and Conn. Last verified: 2026-11-15. |
-| path | std/path | done | Clean, Join, Dir, Base, Ext, Split and IsAbs, and Go's Match as `is_match` (ErrBadPattern as `PathErr`, 2026-10-23). |
+| path | std/path | done | Clean, Join, Dir, Base, Ext, Split and IsAbs, and Go's Match as `is_match` (ErrBadPattern as `PathErr`, 2026-10-23). Fuzzed: std/path_test.xo's property test against internal/goref/path (task #1384, 2026-12-04). |
 | path/filepath | prelude Fs paths, std/path | done | Every Fs path uses `/` on every OS (section 3.1). `rel` and `is_local` (Rel, IsLocal, 2026-11-15); EvalSymlinks open. |
 | embed | std/embed (with core 3.1's `embed`) | done | a constant of `Str`, `Bytes`, or `embed.Dir` set to `embed("path or glob")`, decision 0304: one file as text or bytes, or a tree; `Dir.fs()` is a read-only `Fs` over it (decision 0307), as embed.FS is an fs.FS. Not covered: `open` as a stream over an embedded file (read the whole file). |
 | syscall | none | not planned | Capabilities replace raw system calls. |
