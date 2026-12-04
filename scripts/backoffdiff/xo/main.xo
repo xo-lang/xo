@@ -1,0 +1,91 @@
+// The Xo side of the backoff differential test (internal/stdtest
+// TestBackoffFuzz, task #1426): each case on standard input
+// ("ini maxi multbits rfbits maxe k k2 n r...") through std/backoff's
+// delay, with a Rand of the given values, printed as the test prints
+// cenkalti/backoff v4: the intervals in ns, "R" after Reset, "stop" once
+// elapsed plus the next delay would pass max_elapsed (retry's rule, v4's
+// NextBackOff).
+use std/backoff
+
+/// A Rand whose float() answers the given float64 bits in turn (then 0.5).
+struct Seq {
+  rs: List[Float]
+  at: Mutex[Int]
+}
+
+fn seq(bits: List[Int]) -> Seq {
+  Seq{rs: bits.map(fn(x: Int) { Float.from_bits(x) }), at: Mutex[Int].new(0)}
+}
+
+fn (s: Seq) float() -> Float uses rand {
+  let i = s.at.with(fn(var n: Int) { n += 1; n - 1 })
+  s.rs.get(i) ?? 0.5
+}
+fn (s: Seq) int(lo: Int, _hi: Int) -> Int uses rand { lo }
+fn (s: Seq) bool() -> Bool uses rand { false }
+fn (s: Seq) bytes(n: Int) -> Bytes uses rand { Bytes.zeroed(n) }
+fn (s: Seq) shuffle[T](xs: List[T]) -> List[T] uses rand { xs }
+
+/// One run: the delays, then "stop" when the next would pass maxe.
+fn run(b: backoff.Backoff, r: Seq, k: Int, maxe: Int, out: Mutex[List[Str]]) -> () uses rand {
+  var elapsed = 0
+  var i = 0
+  while i < k {
+    let d = b.delay(i, r)
+    let dn = d.nanos()
+    // v4 returns Stop for this call and keeps its state; the caller may
+    // call again, and the next calls stop too (elapsed does not advance).
+    // The sum wraps as Go's int64 does (a hostile length can overflow).
+    if maxe > 0 && elapsed.wrapping_add(dn) > maxe {
+      out.with(fn(var v) { v.push("stop") })
+      i += 1
+      continue
+    }
+    elapsed = elapsed.wrapping_add(dn)
+    out.with(fn(var v) { v.push("${d.nanos()}") })
+    i += 1
+  }
+}
+
+fn main(os: Os) ! {
+  for line in os.stdio.lines()? {
+    let w = line.trim().split(" ")
+    if w.len() < 8 {
+      continue
+    }
+    os.stdio.println("== ${line.trim()}")
+    let ini = Int.parse(w[0]) ?? 0
+    let maxi = Int.parse(w[1]) ?? 0
+    let mult = Float.from_bits(Int.parse(w[2]) ?? 0)
+    let rf = Float.from_bits(Int.parse(w[3]) ?? 0)
+    let maxe = Int.parse(w[4]) ?? 0
+    let k = Int.parse(w[5]) ?? 0
+    let k2 = Int.parse(w[6]) ?? 0
+    let n = Int.parse(w[7]) ?? 0
+    var bits: List[Int] = []
+    for i in 0..n {
+      bits.push(Int.parse(w.get(8 + i) ?? "0") ?? 0)
+    }
+    let b = backoff.Backoff{
+      initial: Duration.from_nanos(ini),
+      max_interval: Duration.from_nanos(maxi),
+      multiplier: mult,
+      randomization: rf,
+      max_elapsed: Duration.from_nanos(maxe),
+    }
+    let r = seq(bits)
+    var parts: List[Str] = []
+    let first = Mutex[List[Str]].new([])
+    run(b, r, k, maxe, first)
+    for s in first.with(fn(v) { v }) {
+      parts.push(s)
+    }
+    parts.push("R")
+    let second = Mutex[List[Str]].new([])
+    run(b, r, k2, maxe, second)
+    for s in second.with(fn(v) { v }) {
+      parts.push(s)
+    }
+    os.stdio.println(parts.join(","))
+  }
+}
