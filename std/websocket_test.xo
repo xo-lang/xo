@@ -94,6 +94,66 @@ fn raw_fill(c: Conn, held: Bytes, n: Int) -> Bytes uses net.dial {
   b
 }
 
+/// A client's frame (RFC 6455 5.2): FIN unless fin is false, a zero mask
+/// key (so the payload is the bytes as written), and the length in its
+/// 7-bit, 16-bit or 64-bit form.
+fn masked(op: Int, data: Bytes, fin: Bool = true) -> Bytes {
+  var f = 0
+  if fin {
+    f = 128
+  }
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(f | op))
+  if data.len() <= 125 {
+    b.write_byte(UInt8(128 | data.len()))
+  } else if data.len() <= 65535 {
+    b.write_byte(UInt8(128 | 126))
+    b.write_byte(UInt8((data.len() >> 8) & 255))
+    b.write_byte(UInt8(data.len() & 255))
+  } else {
+    b.write_byte(UInt8(128 | 127))
+    var shift = 56
+    while shift >= 0 {
+      b.write_byte(UInt8((data.len() >> shift) & 255))
+      shift -= 8
+    }
+  }
+  b.write(b"\x00\x00\x00\x00")
+  b.write(data)
+  b.freeze()
+}
+
+/// A close frame's two-byte payload.
+fn close_code(code: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8((code >> 8) & 255))
+  b.write_byte(UInt8(code & 255))
+  b.freeze()
+}
+
+/// The close frame the server answered, its code and its text.
+fn read_close(c: Conn) -> (Int, Str) uses net.dial {
+  let h = raw_fill(c, b"", 2)
+  if h.len() < 2 {
+    return (0, "")
+  }
+  let n = Int(h[1]) & 127
+  let p = raw_fill(c, h, 2 + n)
+  let code = if p.len() >= 4 { (Int(p[2]) << 8) | Int(p[3]) } else { 0 }
+  let text = if p.len() > 4 { p[4..].to_str_lossy() } else { "" }
+  (code, text)
+}
+
+/// The server's error text and close code for the frames one raw
+/// connection sent.
+fn reject(c: Conn, got: Chan[Str], frames: Bytes) -> (Str, Int) uses net.dial {
+  c.write(frames).or_fault("raw write")
+  let text = got.recv() ?? ""
+  let (code, _) = read_close(c)
+  c.close()
+  (text, code)
+}
+
 test "writer sends a message as frames of 4096 bytes, as gorilla's NextWriter" {
   var r = http.router()
   r.handle("GET /w", fn(req) {
@@ -436,5 +496,256 @@ test "dial refuses a server that keeps context, and takes an answer that lets th
       }
       expect(got) == want
     }
+  }
+}
+
+// ---- RFC 6455's frame rules (task #1362) ---------------------------------
+// The server is this module's upgrade handler; the peer a raw socket that
+// writes frames by hand, so a rule's refusal is seen in its error text and
+// in the close frame it answers (gorilla's texts, RFC 6455's codes).
+
+/// A hand written server's one connection: it answers the handshake, then
+/// sends frames.
+fn raw_answer(l: Listener, frames: Bytes) uses net.listen {
+  let sc = l.accept().or_fault("accept")
+  var got = b""
+  while got.find("\r\n\r\n".bytes()) is None {
+    got = got + (sc.read(4096).or_fault("read") ?? b"")
+  }
+  var key = ""
+  for line in got.to_str_lossy().split("\r\n") {
+    if line.to_lower().starts_with("sec-websocket-key:") {
+      key = line[18..].trim()
+    }
+  }
+  let acc = base64.encode(crypto.digest(crypto.Hash.Sha1, (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").bytes()))
+  sc.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n".bytes()).or_fault("write")
+  sc.write(frames).ignore_err("the client may have closed")
+  sc.read(10).ignore_err("the client closes")
+}
+
+test "the 7-bit, 16-bit and 64-bit lengths at their edges (RFC 6455 5.2)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    for n in [125, 126, 65535, 65536] {
+      let c = raw_open(os.net, addr, "/f").0
+      c.write(masked(1, "a".repeat(n).bytes())).or_fault("raw write")
+      expect(got.recv() ?? "") == "ok ${n}"
+      c.close()
+    }
+  }
+}
+
+test "a control frame over 125 bytes or not final is refused (RFC 6455 5.5)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    for (op, data) in [(9, "a".repeat(126).bytes()), (10, "a".repeat(126).bytes())] {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, code) = reject(c, got, masked(op, data))
+      expect(text) == "websocket: len > 125 for control"
+      expect(code) == 1002
+    }
+    for op in [8, 9, 10] {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, code) = reject(c, got, masked(op, b"", fin: false))
+      expect(text) == "websocket: FIN not set on control"
+      expect(code) == 1002
+    }
+  }
+}
+
+test "an unknown opcode, RSV2 or RSV3 with no extension, and a stray continuation are refused" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let cases: List[(Bytes, Str)] = [
+      (masked(3, b""), "websocket: bad opcode 3"),
+      (masked(11, b""), "websocket: bad opcode 11"),
+      (b"\xa1\x80\x00\x00\x00\x00", "websocket: RSV2 set"),
+      (b"\x91\x80\x00\x00\x00\x00", "websocket: RSV3 set"),
+      (masked(0, b""), "websocket: continuation after FIN"),
+      (masked(1, b"a", fin: false) + masked(1, b"b"), "websocket: data before FIN"),
+    ]
+    for (frames, want) in cases {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, code) = reject(c, got, frames)
+      expect(text) == want
+      expect(code) == 1002
+    }
+  }
+}
+
+test "a ping between a message's fragments is answered and the message completes (RFC 6455 5.4)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.to_str_lossy()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let c = raw_open(os.net, addr, "/f").0
+    c.write(masked(1, "he".bytes(), fin: false)).or_fault("fragment 1")
+    c.write(masked(9, b"p")).or_fault("ping")
+    c.write(masked(0, "llo".bytes())).or_fault("fragment 2")
+    expect(got.recv() ?? "") == "ok hello"
+    expect(raw_fill(c, b"", 3)) == b"\x8a\x01p"
+    c.close()
+  }
+}
+
+test "invalid UTF-8 in a text message closes with 1007, whole or across fragments (Autobahn 6.x)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let cases: List[Bytes] = [
+      masked(1, b"\xff"),
+      masked(1, b"\xc3", fin: false) + masked(0, b"\x28"),
+      masked(1, b"\xed\xa0\x80"),
+    ]
+    for frames in cases {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, code) = reject(c, got, frames)
+      expect(text) == "websocket: invalid UTF-8 in text frame"
+      expect(code) == 1007
+    }
+  }
+}
+
+// A one-byte close payload (RFC 6455 5.5.1: a body's first two bytes MUST be
+// the code) is not refused by this build: it reads as 1005 with no answer
+// (reported with xw ask, task #1362), so its row is left out.
+test "the close codes that may not be sent are refused (RFC 6455 7.4)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    for code in [0, 999, 1004, 1005, 1006, 1015, 2999] {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, got_code) = reject(c, got, masked(8, close_code(code)))
+      expect(text) == "websocket: bad close code ${code}"
+      expect(got_code) == 1002
+    }
+    // the codes that may be sent are answered with the same code
+    for code in [1000, 1003, 1013, 3000, 4999] {
+      let c = raw_open(os.net, addr, "/f").0
+      let (text, got_code) = reject(c, got, masked(8, close_code(code) + "bye".bytes()))
+      expect(text.starts_with("websocket: close ${code}")) == true
+      expect(got_code) == code
+    }
+    // a close whose reason is not UTF-8
+    let c = raw_open(os.net, addr, "/f").0
+    let (text, code) = reject(c, got, masked(8, close_code(1000) + b"\xff"))
+    expect(text) == "websocket: invalid utf8 payload in close frame"
+    expect(code) == 1002
+  }
+}
+
+test "a client's frame must be masked and a server's must not (RFC 6455 5.1)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /f", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send("ok ${m.data.len()}")
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let c = raw_open(os.net, addr, "/f").0
+    let (text, code) = reject(c, got, b"\x81\x01x")
+    expect(text) == "websocket: bad MASK"
+    expect(code) == 1002
+  }
+  // a server that masks the frame it sends
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr2 = l2.addr()
+  scope s2 {
+    s2.spawn_background(fn() { raw_answer(l2, masked(1, b"x")) })
+    let got2 = match dial(os.net, "ws://${addr2}/") {
+      Err(e) => "${e}"
+      Ok(c) => {
+        let m = match c.read() {
+          Ok(_) => "read"
+          Err(e) => "${e}"
+        }
+        c.close().ignore_err("closing")
+        m
+      }
+    }
+    expect(got2) == "websocket: bad MASK"
   }
 }

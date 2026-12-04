@@ -1,5 +1,27 @@
 # std/websocket changes
 
+## 2026-12-04: test: RFC 6455's frame rules from a raw peer
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1362 (std test gaps)
+- Go reference: gorilla/websocket v1.5.3 (conn.go's frame checks and their error texts) and RFC 6455 sections 5.1 to 5.7 and 7.4; the Autobahn case list
+- Test: std/websocket_test.xo "the 7-bit, 16-bit and 64-bit lengths at their edges", "a control frame over 125 bytes or not final is refused", "an unknown opcode, RSV2 or RSV3 with no extension, and a stray continuation are refused", "a ping between a message's fragments is answered", "invalid UTF-8 in a text message closes with 1007", "the close codes that may not be sent are refused", "a client's frame must be masked and a server's must not"
+- Shipped in: not yet released
+
+A raw socket writes frames to this module's own upgrade handler, so each
+rule's refusal is pinned by gorilla's error text and the close code answered
+(1002, or 1007 for text that is not UTF-8): control frames over 125 bytes or
+not final, opcodes outside 0 to 2 and 8 to 10, RSV2 and RSV3 with no
+extension, a continuation with no message, a new data frame before the last
+one's FIN, and an unmasked client frame. A masked frame from a server is
+refused by the client. A ping between two fragments is answered with its
+pong and the message completes, and the 7-bit, 16-bit and 64-bit lengths
+carry 125, 126, 65535 and 65536 bytes. Close codes 0 to 999, 1004 to 1006,
+1015 and 1016 to 2999 are refused and 1000 to 1013, 3000 to 4999 answered,
+and a close reason that is not UTF-8 is refused. A one-byte close payload is
+not refused here (reported with xw ask, task #1362), so its row is left out.
+
 ## 2026-11-24: security: upgrade refuses an Origin on another port of the request's host
 
 - Kind: security
