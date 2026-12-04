@@ -570,6 +570,11 @@ fn (c: WsConn) read_message(var st: ReadState) -> websocket.Message ! websocket.
     if op == OP_CLOSE {
       var code = 1005
       var text = ""
+      if payload.len() == 1 {
+        // RFC 6455 5.5.1: a body starts with a 2-byte code (gorilla v1.5.3
+        // reads one byte as no status; task #1364 follows the RFC)
+        return Err(c.protocol_error(1002, "close frame payload of 1 byte"))
+      }
       if payload.len() >= 2 {
         code = (Int(payload[0]) << 8) | Int(payload[1])
         if !valid_close_code(code) {

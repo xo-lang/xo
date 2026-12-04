@@ -403,6 +403,33 @@ test "a compressed frame has RSV1 and inflates; the RFC 7692 Hello frame reads" 
   }
 }
 
+test "a close frame with a 1-byte payload is a protocol error answered with 1002 (RFC 6455 5.5.1, task #1364)" {
+  var r = http.router()
+  let got = Chan[Str].new(1)
+  r.handle("GET /c", fn(req) {
+    upgrade(req, fn(c) {
+      match c.read() {
+        Ok(m) => got.send(m.data.to_str_lossy())
+        Err(e) => got.send("${e}")
+      }
+    })
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let (c, held) = raw_open(os.net, addr, "/c")
+    // FIN close, masked (zero key), payload one byte 0x03
+    c.write(b"\x88\x81\x00\x00\x00\x00\x03").or_fault("raw write")
+    expect(got.recv() ?? "") == "websocket: close frame payload of 1 byte"
+    let b = raw_fill(c, held, 4)
+    // the reply is a close with code 1002 (0x03ea)
+    expect(b[0..4]) == b"\x88\x1f\x03\xea"
+    c.close()
+  }
+}
+
 test "without the extension agreed, RSV1 is a protocol error" {
   var r = http.router()
   let got = Chan[Str].new(1)

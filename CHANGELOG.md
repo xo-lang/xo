@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/websocket, task #1364): a close frame whose payload is one byte is a protocol error, answered with close 1002 and read as `Protocol("close frame payload of 1 byte")`, as RFC 6455 5.5.1 requires; it was read as `Closed(1005)`. gorilla/websocket v1.5.3 reads it as no status, so this differs from gorilla.
 - Fix (std/protodesc, task #1359): `build` rejects a default on a message or group field (and on such an extension), with protodesc.NewFile's text `message field "M.a" has invalid default: could not parse value for message: "x"`; it was accepted.
 - Fix (std/netip, task #1357): a hand built `Prefix` whose length is negative or past its family's (1.2.3.4/33, 2000::/129) is invalid as in Go: "invalid Prefix", `bits()` -1, no overlaps or contains; new `Prefix.is_valid()`. The zero Prefix's `bits()` is now -1 (was 0).
 - Fix (std/protodesc, task #1354): `build` returns an error for a field numbered 0 (or past 536870911), a default on a field without presence (proto3, editions IMPLICIT) or any proto3 default, an import missing from `deps`, and an rpc whose request or response is an enum, as protoc and protobuf-go's protodesc.NewFile; it built a descriptor. A caller that builds a file importing others now passes them as `deps`.

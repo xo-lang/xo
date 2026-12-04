@@ -22,6 +22,17 @@ carry 125, 126, 65535 and 65536 bytes. Close codes 0 to 999, 1004 to 1006,
 and a close reason that is not UTF-8 is refused. A one-byte close payload is
 not refused here (reported with xw ask, task #1362), so its row is left out.
 
+## 2026-12-04: fix: a close frame with a 1-byte payload is a protocol error
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-2's RFC comparison (task #1362, ask #680; task #1364)
+- Go reference: gorilla/websocket v1.5.3 conn.go advanceFrame reads a 1-byte close body as CloseNoStatusReceived (1005); RFC 6455 5.5.1 requires a present body to start with a 2-byte code, and the lead chose the RFC (ask #680)
+- Behavior difference: such a frame is answered with close 1002 and read() returns `Protocol("close frame payload of 1 byte")`, where it returned `Closed(1005)`; differs from gorilla v1.5.3
+- Test: std/websocket_test.xo "a close frame with a 1-byte payload is a protocol error answered with 1002 (RFC 6455 5.5.1, task #1364)" (Closed 1005 before, the 1002 reply after)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-11-24: security: upgrade refuses an Origin on another port of the request's host
 
 - Kind: security
