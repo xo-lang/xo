@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (std/path, every backend; task #1268): `path.split_list(p)`, `path.to_slash(p)`, `path.from_slash(p)` and `path.abs(fs, p)` (Go's filepath.SplitList, ToSlash, FromSlash and Abs): a path list split on the target's separator (`;` and quotes on Windows), the target's form of a path (`\` on Windows), and an absolute path from the working directory of an Fs.
 - Fix (linux/arm64 and freebsd/arm64 builds through cc, task #1255): the arm64 backend's assembly enables the sha3 extension, so building with gcc's assembler or clang 19 and older no longer fails on the SHA-3 and SHA-512 instructions (`selected processor does not support 'bcax ...'`, `instruction requires: sha3`)
 - Fix (wasm C link, task #1252): a `use c` program whose C code multiplies 128-bit values (sqlite's `__builtin_mul_overflow` on linux clang) links on wasm: the wasm C runtime defines compiler-rt's `__multi3`, which was "undefined C function __multi3".
 - Fix (`use c` on wasm, task #1251): a wasip build reads its C headers as wasm32 sees them (wasi-libc's headers, `--target=wasm32-wasip1`), not with the host's: on linux `int64_t` was bound as glibc's `long`, and an adapter passing `long *` to an `int64_t *` parameter did not compile.

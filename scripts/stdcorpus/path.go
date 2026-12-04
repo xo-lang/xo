@@ -1554,6 +1554,27 @@ func pathCorpus() string {
 	}
 	o.WriteString("]\n")
 
+	// SplitList, ToSlash and FromSlash as the generating host's filepath
+	// reads them (Unix: ':' separates, and the slash conversions are the
+	// identity); the Windows rows are std/path's module tests.
+	o.WriteString("\n/// (p, Go's filepath.SplitList joined by \\u{0}, ToSlash and FromSlash on Unix)\nconst SEP_CASES: List[(Str, Str, Str, Str)] = [\n")
+	for _, s := range []string{"", "a", ":", "a:b", "a::b", "a:b:", "::", "/a/b", "a\\b"} {
+		fmt.Fprintf(&o, "  (%s, %s, %s, %s),\n", xq(s), xq(strings.Join(filepath.SplitList(s), "\x00")), xq(filepath.ToSlash(s)), xq(filepath.FromSlash(s)))
+	}
+	o.WriteString("]\n")
+
+	// Abs of absolute paths only: a relative one reads the working
+	// directory, which the corpus's differ.
+	o.WriteString("\n/// (p, Go's filepath.Abs of an absolute p, the same on every Unix host)\nconst ABS_CASES: List[(Str, Str)] = [\n")
+	for _, s := range []string{"/", "/x", "/a/../b", "/a/./b//c/", "/../x", "//x", "/a/b/../../../c"} {
+		w, err := filepath.Abs(s)
+		if err != nil {
+			w = "err"
+		}
+		fmt.Fprintf(&o, "  (%s, %s),\n", xq(s), xq(w))
+	}
+	o.WriteString("]\n")
+
 	evalSymlinksCorpus(&o)
 	o.WriteString(pathTests)
 	return o.String()
@@ -1770,6 +1791,34 @@ test "a view of a longer text is Go's" {
     }
     if path.is_abs(v) != path.is_abs(p) {
       bad.push(("is_abs", p, "${path.is_abs(v)}", "${path.is_abs(p)}"))
+    }
+  }
+  expect(show(bad)) == []
+}
+
+test "split_list, to_slash and from_slash are Go's filepath on Unix" {
+  var bad: List[(Str, Str, Str, Str)] = []
+  for (p, want, slash, back) in SEP_CASES {
+    let got = path.split_list(p).join("\u{0}")
+    if got != want {
+      bad.push((p, got, want, ""))
+    }
+    if path.to_slash(p) != slash {
+      bad.push(("ToSlash", p, path.to_slash(p), slash))
+    }
+    if path.from_slash(p) != back {
+      bad.push(("FromSlash", p, path.from_slash(p), back))
+    }
+  }
+  expect(show(bad)) == []
+}
+
+test "abs of an absolute path is Go's filepath.Abs" {
+  var bad: List[(Str, Str, Str, Str)] = []
+  for (p, want) in ABS_CASES {
+    let got = path.abs(os.fs, p) ?? e => "err ${e.display()}"
+    if got != want {
+      bad.push((p, got, want, ""))
     }
   }
   expect(show(bad)) == []

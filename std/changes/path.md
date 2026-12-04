@@ -1,5 +1,26 @@
 # std/path changes
 
+## 2026-12-04: feature: split_list, to_slash, from_slash and abs (Go's filepath)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1268, the owner's gap list from #1263
+- Go reference: Go 1.26 path/filepath (SplitList from path_unix.go and path_windows.go; ToSlash and FromSlash from internal/filepathlite/path.go; Abs from path_unix.go and internal/filepathlite's unixAbs; VolumeName and IsAbs from path_windows.go)
+- Test: std/path_test.xo ("filepath.SplitList", "filepath.ToSlash and FromSlash", "the Windows path rules", "filepath.Abs"), the Windows rules on every host and the public functions by the target, and the corpus's Unix rows (internal/stdtest/testdata/corpus/path: SEP_CASES and ABS_CASES, from Go's filepath)
+- Shipped in: not yet released
+
+Four functions, beside the module's `/` path helpers: `split_list` splits
+PATH-style text on the target's list separator (`:` elsewhere, `;` on
+Windows, where a quoted span keeps its `;` and every quote is removed),
+`to_slash` and `from_slash` convert between the `/` form std gives on every
+OS and Windows' `\` form, and `abs(fs, p)` cleans an absolute path or joins
+p with the Fs working directory, reading a Windows drive path, UNC path or
+rooted `/` path as os.fs does. A Windows drive-relative path (`C:foo`) joins
+the Fs working directory when it is on that drive, else that drive's root
+(`C:/foo`): an Fs holds no per-drive working directory. The Windows rules are
+resolved from the
+build's target at compile time, as std/native's own fs helpers do.
+
 ## 2026-12-03: test: Go's path and path/filepath test tables, in the module's own tests (task #1263)
 
 - Kind: test

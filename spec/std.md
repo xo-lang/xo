@@ -3799,6 +3799,10 @@ pub fn clean(p: Str) -> Str          // removes `.`, `..`, repeated `/`
 pub fn is_abs(p: Str) -> Bool        // starts with "/"
 pub fn rel(base: Str, target: Str) -> Str?   // filepath.Rel, lexical
 pub fn is_local(p: Str) -> Bool      // filepath.IsLocal (Unix rules)
+pub fn split_list(p: Str) -> List[Str]   // filepath.SplitList: ":" off Windows, ";" on it
+pub fn to_slash(p: Str) -> Str       // filepath.ToSlash: "\" to "/" on Windows
+pub fn from_slash(p: Str) -> Str     // filepath.FromSlash: "/" to "\" on Windows
+pub fn abs(fs: Fs, p: Str) -> Str ! FsErr uses fs.read   // filepath.Abs
 pub fn eval_symlinks(fs: Fs, p: Str) -> Str ! FsErr uses fs.read   // filepath.EvalSymlinks
 
 struct PathErr { pattern: Str }      // a pattern `match` cannot parse
@@ -3818,6 +3822,22 @@ could resolve. `is_local(p)` is filepath.IsLocal with the Unix rules:
 false for "", an absolute path, or one whose cleaned form is `..` or
 starts with `../`.
 
+`split_list(p)` is filepath.SplitList with the target's separator (2026-12-04):
+`:` elsewhere and `;` on Windows, where a quoted span keeps its `;` and
+every `"` is then removed; `""` is no path, and the other pieces are kept as
+they are (an empty piece included). `to_slash(p)` is filepath.ToSlash: on
+Windows `\` becomes `/`, elsewhere p is returned unchanged (`\` is an
+ordinary byte of a name, section 3.1). `from_slash(p)` is filepath.FromSlash,
+the reverse, for a path an OS level program takes.
+
+`abs(fs, p)` is filepath.Abs through an Fs, which gives the working
+directory: an absolute p is cleaned (on Windows a drive path `C:/x` or a UNC
+path is absolute, and a path rooted at `/` without a drive is on the working
+directory's drive), and a relative p is joined with `fs.cwd_path()`. A
+Windows drive-relative path (`C:foo`, resolved by Go against that drive's
+working directory, which an Fs does not hold) is joined with `fs.cwd_path()`
+when it names wd's drive and with that drive's root otherwise (`C:/foo`).
+
 `eval_symlinks(fs, p)` is filepath.EvalSymlinks through an Fs: each
 component of p is looked up in turn and a symbolic link replaced by its
 target (relative to the link's directory, or absolute), `..` applied to
@@ -3827,7 +3847,7 @@ components `NotDir`, and more than 255 links an `Io` error with Go's
 text `EvalSymlinks: too many links`.
 
 Go's path package's results on every backend. Every backend runs one
-implementation, std/native/path.xo, and `clean` is Go's algorithm.
+implementation, std/path.xo, and `clean` is Go's algorithm.
 
 ---
 

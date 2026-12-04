@@ -218,6 +218,179 @@ pub fn clean(p: Str) -> Str {
 
 pub fn is_abs(p: Str) -> Bool { p.len() > 0 && p.bytes()[0] == 47 }
 
+/// Whether paths follow Windows' rules (std.md 3.1): `\` separates, and a
+/// drive or UNC path is absolute. The build's target, resolved at compile
+/// time.
+fn windows() -> Bool {
+  match target.os {
+    TargetOs.Windows => true
+    TargetOs.Darwin | TargetOs.Linux | TargetOs.Wasi | TargetOs.FreeBSD => false
+  }
+}
+
+// The Windows rules are their own functions so a test on any host runs them
+// (task #1268): the public ones pick them by the target.
+
+/// p with `\` as `/` (Go's filepath.ToSlash on Windows).
+fn to_slash_win(p: Str) -> Str { p.replace("\\", "/") }
+
+/// p with `/` as `\` (Go's filepath.FromSlash on Windows).
+fn from_slash_win(p: Str) -> Str { p.replace("/", "\\") }
+
+/// The volume of a `/` separated Windows path (Go's filepath.VolumeName):
+/// "C:" of "C:/x", "//host/share" of a UNC path; "" for others.
+fn volume_win(p: Str) -> Str {
+  let b = p.bytes()
+  if b.len() >= 2 && b[1] == ':' && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')) {
+    return p[0..2]
+  }
+  if p.starts_with("//") && !p.starts_with("///") {
+    let parts = p[2..].split("/")
+    if parts.len() >= 2 && parts[0] != "" && parts[1] != "" {
+      return "//${parts[0]}/${parts[1]}"
+    }
+  }
+  ""
+}
+
+/// Go's filepath.IsAbs on Windows, where a slash separated path is absolute
+/// when it has a volume and a root: a drive with `/`, or a UNC path.
+fn abs_path_win(p: Str) -> Bool {
+  let q = to_slash_win(p)
+  let v = volume_win(q)
+  if v == "" {
+    return false
+  }
+  v.starts_with("//") || q[v.len()..].starts_with("/")
+}
+
+/// Go's Windows filepath.SplitList: split on `;` outside quotes, then remove
+/// every quote.
+fn split_list_win(p: Str) -> List[Str] {
+  var out: List[Str] = []
+  var start = 0
+  var quo = false
+  let b = p.bytes()
+  for i in 0..b.len() {
+    if b[i] == '"' {
+      quo = !quo
+    } else if b[i] == ';' && !quo {
+      out.push(p[start..i])
+      start = i + 1
+    }
+  }
+  out.push(p[start..p.len()])
+  var unquoted: List[Str] = []
+  for s in out {
+    unquoted.push(s.replace("\"", ""))
+  }
+  unquoted
+}
+
+/// Go's Windows Clean for a `/` separated path: the volume is kept as it is
+/// and the rest is cleaned as `/` (a bare volume is `<volume>.`, a UNC volume
+/// with nothing after it is kept as it is).
+fn clean_win(p: Str) -> Str {
+  let q = to_slash_win(p)
+  let v = volume_win(q)
+  let rest = q[v.len()..]
+  if rest == "" {
+    if v.starts_with("//") {
+      return q
+    }
+    return q + "."
+  }
+  v + clean(rest)
+}
+
+/// filepath.Abs's Windows rule for a path that is not absolute: on the same
+/// volume as wd it joins wd; on another drive it is that drive's root joined
+/// with the rest, as an Fs holds no per-drive working directory to consult.
+fn abs_win(wd: Str, p: Str) -> Str {
+  let q = to_slash_win(p)
+  let v = volume_win(q)
+  if v == "" {
+    return join(wd, q)
+  }
+  let rest = q[v.len()..]
+  if v == volume_win(wd) {
+    return join(wd, rest)
+  }
+  clean_win(v + "/" + rest)
+}
+
+/// The volume of a `/` separated Windows path; "" off Windows.
+fn volume(p: Str) -> Str {
+  if windows() {
+    return volume_win(p)
+  }
+  ""
+}
+
+/// p with `\` as `/` on Windows, p elsewhere (Go's filepath.ToSlash). std
+/// gives paths in the `/` form on every OS; this reads the form the OS
+/// writes (std.md 3.1).
+pub fn to_slash(p: Str) -> Str {
+  if windows() {
+    return to_slash_win(p)
+  }
+  p
+}
+
+/// p with `/` as `\` on Windows, p elsewhere (Go's filepath.FromSlash), for a
+/// path an OS level program takes.
+pub fn from_slash(p: Str) -> Str {
+  if windows() {
+    return from_slash_win(p)
+  }
+  p
+}
+
+/// Go's filepath.IsAbs in the target's form: rooted at `/` off Windows; on
+/// Windows a drive with a root or a UNC path.
+fn abs_path(p: Str) -> Bool {
+  if windows() {
+    return abs_path_win(p)
+  }
+  p.starts_with("/")
+}
+
+/// The paths of a list joined by the target's list separator, as PATH and
+/// GOPATH hold them (Go's filepath.SplitList): empty text is no path; `:` off
+/// Windows, `;` on Windows, where a quoted span keeps its `;` and every quote
+/// is then removed.
+pub fn split_list(p: Str) -> List[Str] {
+  if p == "" {
+    return []
+  }
+  if windows() {
+    return split_list_win(p)
+  }
+  p.split(":")
+}
+
+/// p made absolute (Go's filepath.Abs): cleaned when it is absolute, else the
+/// working directory's path joined with p. On Windows a path rooted at `/` is
+/// on the working directory's drive, and a drive-relative path (`C:foo`) is on
+/// that drive when it is wd's, else on its root, as os.fs reads it (std.md
+/// 3.1).
+pub fn abs(fs: Fs, p: Str) -> Str ! FsErr uses fs.read {
+  if abs_path(p) {
+    if windows() {
+      return clean_win(p)
+    }
+    return clean(to_slash(p))
+  }
+  let wd = fs.cwd_path()?
+  if windows() {
+    if to_slash(p).starts_with("/") {
+      return clean_win(volume(wd) + to_slash(p))
+    }
+    return abs_win(wd, p)
+  }
+  join(wd, p)
+}
+
 /// The path of target relative to base (Go's filepath.Rel, lexical): so
 /// that `join(base, rel(base, target))` cleans to `clean(target)`. None
 /// where Go errors: one path absolute and the other not, or base reaching

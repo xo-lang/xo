@@ -710,3 +710,94 @@ test "Match is Go's path.Match (TestMatch)" {
   }
   expect(bad) == []
 }
+
+// ---- Go's path/filepath SplitList, ToSlash, FromSlash and Abs -----------
+
+// filepath.SplitList: ":" off Windows, ";" on Windows (a quoted span keeps
+// its separator, and every quote is removed), and no path for empty text.
+test "filepath.SplitList: the target's list separator, quoted spans and empty text" {
+  expect(split_list("").is_empty()) == true
+  if target.os == TargetOs.Windows {
+    expect(split_list("a;b")) == ["a", "b"]
+    expect(split_list("a;;b;")) == ["a", "", "b", ""]
+    expect(split_list("a;\"b;c\";d")) == ["a", "b;c", "d"]
+    expect(split_list("\"a;b\"")) == ["a;b"]
+  } else {
+    expect(split_list("a:b")) == ["a", "b"]
+    expect(split_list("a::b:")) == ["a", "", "b", ""]
+  }
+}
+
+// filepath.ToSlash and FromSlash: `\` is the separator only on Windows; off
+// it, `\` is an ordinary byte of a name (std.md 3.1).
+test "filepath.ToSlash and FromSlash: the target's separator" {
+  if target.os == TargetOs.Windows {
+    expect(to_slash("C:\\x\\y")) == "C:/x/y"
+    expect(to_slash("\\\\server\\share\\x")) == "//server/share/x"
+    expect(from_slash("C:/x/y")) == "C:\\x\\y"
+    expect(from_slash("//server/share/x")) == "\\\\server\\share\\x"
+  } else {
+    expect(to_slash("C:\\x\\y")) == "C:\\x\\y"
+    expect(to_slash("a/b")) == "a/b"
+    expect(from_slash("/x/y")) == "/x/y"
+    expect(from_slash("C:\\x")) == "C:\\x"
+  }
+}
+
+// The Windows rules are their own functions, so they run on any host: the
+// public functions pick them by the build's target (task #1268).
+test "the Windows path rules: list separator, quotes, volumes and the absolute test" {
+  expect(split_list_win("a;b")) == ["a", "b"]
+  expect(split_list_win("a;;b;")) == ["a", "", "b", ""]
+  expect(split_list_win("a;\"b;c\";d")) == ["a", "b;c", "d"]
+  expect(split_list_win("\"a;b\"")) == ["a;b"]
+  expect(to_slash_win("C:\\x\\y")) == "C:/x/y"
+  expect(to_slash_win("\\\\server\\share\\x")) == "//server/share/x"
+  expect(from_slash_win("C:/x/y")) == "C:\\x\\y"
+  expect(from_slash_win("//server/share/x")) == "\\\\server\\share\\x"
+  expect(volume_win("C:/x")) == "C:"
+  expect(volume_win("C:\\x")) == "C:"
+  expect(volume_win("//server/share/x")) == "//server/share"
+  expect(volume_win("///x")) == ""
+  expect(volume_win("/x")) == ""
+  expect(abs_path_win("C:/x")) == true
+  expect(abs_path_win("C:\\x")) == true
+  expect(abs_path_win("C:")) == false
+  expect(abs_path_win("C:x")) == false
+  expect(abs_path_win("//server/share/x")) == true
+  expect(abs_path_win("\\\\server\\share")) == true
+  expect(abs_path_win("/x")) == false
+  expect(abs_path_win("x")) == false
+  expect(clean_win("C:/x/../y")) == "C:/y"
+  expect(clean_win("C:")) == "C:."
+  expect(clean_win("C:/")) == "C:/"
+  expect(clean_win("//server/share/x/../y")) == "//server/share/y"
+  expect(clean_win("//server/share")) == "//server/share"
+  expect(abs_win("C:/wd", "C:foo")) == "C:/wd/foo"
+  expect(abs_win("C:/wd", "C:")) == "C:/wd"
+  expect(abs_win("D:/wd", "C:foo")) == "C:/foo"
+  expect(abs_win("D:/wd", "C:")) == "C:/"
+  expect(abs_win("C:/wd", "foo")) == "C:/wd/foo"
+  expect(abs_win("C:/wd", "a\\b")) == "C:/wd/a/b"
+}
+
+// filepath.Abs: an absolute path is cleaned, a relative one joins the
+// working directory. A test's MemFs has "/" as its working directory
+// (decision 0218).
+test "filepath.Abs: an absolute path is cleaned, a relative one joins the working directory" {
+  let wd = os.fs.cwd_path().or_fault("cwd")
+  expect(abs(os.fs, "").or_fault("abs")) == wd
+  expect(abs(os.fs, "a/b").or_fault("abs")) == join(wd, "a/b")
+  expect(abs(os.fs, "a/../b").or_fault("abs")) == join(wd, "a/../b")
+  expect(abs(os.fs, "./x/").or_fault("abs")) == join(wd, "./x/")
+  expect(abs(os.fs, wd + "/a/../b").or_fault("abs")) == clean(wd + "/a/../b")
+  if target.os == TargetOs.Windows {
+    expect(abs(os.fs, "C:/x/../y").or_fault("abs")) == "C:/y"
+    expect(abs(os.fs, "C:\\x\\..\\y").or_fault("abs")) == "C:/y"
+    expect(abs(os.fs, "//server/share/x/../y").or_fault("abs")) == "//server/share/y"
+  } else {
+    expect(abs(os.fs, "/x/../y").or_fault("abs")) == "/y"
+    expect(abs(os.fs, "/").or_fault("abs")) == "/"
+  }
+}
+

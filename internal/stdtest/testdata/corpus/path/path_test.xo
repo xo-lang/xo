@@ -8703,6 +8703,30 @@ const MATCH_CASES: List[(Str, Str, Str)] = [
   ("\\**\\\\", "/", "false"),
 ]
 
+/// (p, Go's filepath.SplitList joined by \u{0}, ToSlash and FromSlash on Unix)
+const SEP_CASES: List[(Str, Str, Str, Str)] = [
+  ("", "", "", ""),
+  ("a", "a", "a", "a"),
+  (":", "\u{0}", ":", ":"),
+  ("a:b", "a\u{0}b", "a:b", "a:b"),
+  ("a::b", "a\u{0}\u{0}b", "a::b", "a::b"),
+  ("a:b:", "a\u{0}b\u{0}", "a:b:", "a:b:"),
+  ("::", "\u{0}\u{0}", "::", "::"),
+  ("/a/b", "/a/b", "/a/b", "/a/b"),
+  ("a\\b", "a\\b", "a\\b", "a\\b"),
+]
+
+/// (p, Go's filepath.Abs of an absolute p, the same on every Unix host)
+const ABS_CASES: List[(Str, Str)] = [
+  ("/", "/"),
+  ("/x", "/x"),
+  ("/a/../b", "/b"),
+  ("/a/./b//c/", "/a/b/c"),
+  ("/../x", "/x"),
+  ("//x", "/x"),
+  ("/a/b/../../../c", "/c"),
+]
+
 /// The tree under es/ (Go's TestEvalSymlinks dirs and links, a loop, a file): path, link target, "" for a directory, or "file"
 const ES_TREE: List[(Str, Str)] = [
   ("test", ""),
@@ -8899,6 +8923,34 @@ test "a view of a longer text is Go's" {
     }
     if path.is_abs(v) != path.is_abs(p) {
       bad.push(("is_abs", p, "${path.is_abs(v)}", "${path.is_abs(p)}"))
+    }
+  }
+  expect(show(bad)) == []
+}
+
+test "split_list, to_slash and from_slash are Go's filepath on Unix" {
+  var bad: List[(Str, Str, Str, Str)] = []
+  for (p, want, slash, back) in SEP_CASES {
+    let got = path.split_list(p).join("\u{0}")
+    if got != want {
+      bad.push((p, got, want, ""))
+    }
+    if path.to_slash(p) != slash {
+      bad.push(("ToSlash", p, path.to_slash(p), slash))
+    }
+    if path.from_slash(p) != back {
+      bad.push(("FromSlash", p, path.from_slash(p), back))
+    }
+  }
+  expect(show(bad)) == []
+}
+
+test "abs of an absolute path is Go's filepath.Abs" {
+  var bad: List[(Str, Str, Str, Str)] = []
+  for (p, want) in ABS_CASES {
+    let got = path.abs(os.fs, p) ?? e => "err ${e.display()}"
+    if got != want {
+      bad.push((p, got, want, ""))
     }
   }
   expect(show(bad)) == []
