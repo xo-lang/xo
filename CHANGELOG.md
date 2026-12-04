@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/grpc, task #1333): a call whose timeout is 0 or less (`timeout: Some(0s)`, a negative duration, a client default or method config timeout of 0) fails at once with DeadlineExceeded "context deadline exceeded", as grpc-go's call on an expired context; it ran with no deadline before (since v0.47.0 or earlier).
 - Fix (wasm, task #1327): in a WASI test module (`xo test --backend=wasm`), `Clock.sleep` now waits on the test world's virtual clock in the task runtime's scheduler: a sleeping task is canceled by its scope, `with_timeout`, or `s.cancel`, and the clock moves to the earliest deadline when every task waits, as on native. It moved the clock at once and returned, so a timeout never cut a sleep. And on wasm a `with_timeout` whose deadline fired no longer leaves `task.deadline` at the passed time for the next `with_timeout`.
 - Fix (std/cbor, task #1320): decode errors use fxamacker/cbor's texts: `invalid simple value N for type primitives`, `unexpected "break" code`, `wrong element type KIND for indefinite-length KIND`, `indefinite-length KIND chunk is not definite-length`, `invalid UTF-8 string`. Code matching the old texts needs the new ones.
 - Fix (--backend=arm64 and amd64, task #1308): a native build that fails writing a file it was asked for (`--asm=PATH`, an object, the program's stage, a Windows resource object) removes its private work directory (`<build dir>/<arch>/w-HEX`) too, as #1305 did for a failed link.

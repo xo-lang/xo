@@ -1,5 +1,20 @@
 # std/grpc changes
 
+## 2026-12-04: fix: a call with a timeout of 0 or less fails DeadlineExceeded at once
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1333's port of grpc-go's health checks (a Check with `timeout: Some(0s)` answered SERVING)
+- Go reference: grpc-go v1.85.0, a call on an expired context (context.WithTimeout of 0 or -1s) fails DeadlineExceeded "context deadline exceeded" before it sends anything (checked with a grpc-go client and health server)
+- Test: std/grpc module test "a call with a timeout of 0 or less is DeadlineExceeded at once, as grpc-go's expired context", failing before (Unavailable from the dial)
+- Shipped in: not yet released (the bug is in v0.47.0 and later)
+
+std/http reads a request timeout of 0 or less as no timeout, so a unary or
+streaming call (`Client.unary`, `Client.call`, a client default or method
+config timeout) given `Some(0s)` or a negative duration ran with no deadline
+at all. Such a call now returns DeadlineExceeded "context deadline exceeded"
+without dialing.
+
 ## 2026-11-24: perf: a large message is read in linear time
 
 - Kind: perf

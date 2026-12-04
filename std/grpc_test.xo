@@ -1635,3 +1635,22 @@ test "one large message is read in linear time (scaling guard: unary_big)" uses 
   let floor = if small < 10ms { 10ms } else { small }
   expect(big < floor * 15) == true
 }
+
+// grpc-go fails a call whose context deadline has already passed with
+// DeadlineExceeded "context deadline exceeded" before it sends anything
+// (checked with grpc-go v1.85.0: Check with context.WithTimeout of 0 and of
+// -1s). std/http reads a timeout of 0 as none, so a 0s call ran unbounded,
+// and a negative one too (task #1333). Port 9 on loopback is closed: a call
+// that dials fails Unavailable instead.
+test "a call with a timeout of 0 or less is DeadlineExceeded at once, as grpc-go's expired context" uses net {
+  let c = client(http.client(os.net, timeout: 10s), "http://127.0.0.1:9")
+  let want: Result[(), Status] = Err(Status{code: Code.DeadlineExceeded, message: "context deadline exceeded"})
+  for d in [0s, -1s] {
+    expect(c.unary("/a.B/C", b"", {}, Some(d)).map(fn(_b: Bytes) {})) == want
+    expect(c.call("/a.B/S", {}, Some(d), fn(_cc) -> () ! Status { Ok(()) })) == want
+  }
+  // a client default and a service config timeout of 0 are passed deadlines too
+  expect(c.with_default_timeout(0s).unary("/a.B/C", b"").map(fn(_b: Bytes) {})) == want
+  // a positive timeout dials, and the closed port answers Unavailable
+  expect(c.unary("/a.B/C", b"", {}, Some(5s)).map_err(fn(e: Status) { e.code })) == Err(Code.Unavailable)
+}

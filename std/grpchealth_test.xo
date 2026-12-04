@@ -133,3 +133,140 @@ test "list shows the default service and each set status, as grpc-go's TestList"
   expect(m.get("1")) == Some(ServingStatus.Serving)
   expect(m.get("2")) == Some(ServingStatus.NotServing)
 }
+
+// grpc-go v1.85.0 health/server_internal_test.go TestShutdown: a
+// SetServingStatus loop racing Shutdown leaves the service NOT_SERVING;
+// Resume makes it SERVING, and a later set takes effect.
+test "a set racing shutdown leaves NOT_SERVING, then resume and set work, as grpc-go's TestShutdown" uses clock {
+  let h = new()
+  h.set_serving_status("tteesstt", ServingStatus.Serving)
+  expect(h.check("tteesstt")) == Ok(ServingStatus.Serving)
+  scope s {
+    s.spawn(fn() uses (clock, sync) {
+      for _i in 0..1000 {
+        h.set_serving_status("tteesstt", ServingStatus.Serving)
+        os.clock.sleep(1us)
+      }
+    })
+    s.spawn(fn() uses (clock, sync) {
+      os.clock.sleep(300us)
+      h.shutdown()
+    })
+  }
+  expect(h.check("tteesstt")) == Ok(ServingStatus.NotServing)
+  h.resume()
+  expect(h.check("tteesstt")) == Ok(ServingStatus.Serving)
+  h.set_serving_status("tteesstt", ServingStatus.NotServing)
+  expect(h.check("tteesstt")) == Ok(ServingStatus.NotServing)
+}
+
+/// Waits up to 2 s for done(), as grpc-go's healthWatchChecker waits on Recv.
+fn wait_for(clk: Clock, done: fn() -> Bool uses sync) -> Bool uses (clock, sync) {
+  var waited = 0
+  while !done() && waited < 200 {
+    clk.sleep(10ms)
+    waited += 1
+  }
+  done()
+}
+
+// grpc-go v1.85.0 test/healthcheck_test.go, the health server rows over a
+// loopback HTTP/2 server: TestHealthCheckServingStatus, TestHealthCheckOff,
+// TestHealthCheckFailure (an expired deadline), TestHealthWatchMultipleClients,
+// TestHealthWatchSameStatus, TestHealthWatchDefaultStatusChange,
+// TestHealthWatchSetServiceStatusBeforeClientCallsWatch,
+// TestHealthWatchServiceStatusSetBeforeStartingServer and
+// TestHealthWatchOverallServerHealthChange (defaultHealthService is
+// "grpc.health.v1.Health").
+test "check and watch transitions over loopback, as grpc-go's healthcheck_test" uses (net, clock) {
+  let svc = "grpc.health.v1.Health"
+  let h = new()
+  // set before the server starts
+  h.set_serving_status("before.Start", ServingStatus.Serving)
+  var srv = grpc.server(os.clock)
+  h.register(srv)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() {
+      hs.serve().ignore_err("the test ends the server")
+    })
+    let c = grpc.client(http.client(os.net, timeout: 10s), "http://${hs.addr()}")
+    // TestHealthCheckServingStatus and TestHealthCheckOff
+    expect(check(c, "")) == Ok(ServingStatus.Serving)
+    expect(check(c, svc).map_err(fn(e: grpc.Status) { e.code })) == Err(grpc.Code.NotFound)
+    // TestHealthCheckFailure: a deadline already past
+    expect(check(c, "", timeout: Some(0s)).map_err(fn(e: grpc.Status) { e.code })) == Err(grpc.Code.DeadlineExceeded)
+    // TestHealthWatchServiceStatusSetBeforeStartingServer
+    let first = Mutex[List[Str]].new([])
+    watch(c, "before.Start", fn(st) -> Bool {
+      first.with(fn(var l) { l.push(st.name()) })
+      false
+    }).or_fault("watch before.Start")
+    expect(first.with_read(fn(l) { l })) == ["SERVING"]
+    // TestHealthWatchMultipleClients: two streams each see SERVICE_UNKNOWN,
+    // then both see NOT_SERVING
+    let a = Mutex[List[Str]].new([])
+    let b = Mutex[List[Str]].new([])
+    for seen in [a, b] {
+      s.spawn_background(fn() uses (net.dial, sync) {
+        watch(c, svc, fn(st) -> Bool {
+          seen.with(fn(var l) {
+            l.push(st.name())
+            l.len() < 2
+          })
+        }).ignore_err("checked through seen")
+      })
+    }
+    expect(wait_for(os.clock, fn() { a.with_read(fn(l) { l.len() }) == 1 && b.with_read(fn(l) { l.len() }) == 1 })) == true
+    h.set_serving_status(svc, ServingStatus.NotServing)
+    expect(wait_for(os.clock, fn() { a.with_read(fn(l) { l.len() }) == 2 && b.with_read(fn(l) { l.len() }) == 2 })) == true
+    expect(a.with_read(fn(l) { l })) == ["SERVICE_UNKNOWN", "NOT_SERVING"]
+    expect(b.with_read(fn(l) { l })) == ["SERVICE_UNKNOWN", "NOT_SERVING"]
+    // TestHealthCheckServingStatus: a set service answers each new status
+    h.set_serving_status(svc, ServingStatus.Serving)
+    expect(check(c, svc)) == Ok(ServingStatus.Serving)
+    h.set_serving_status(svc, ServingStatus.NotServing)
+    expect(check(c, svc)) == Ok(ServingStatus.NotServing)
+    // TestHealthWatchSameStatus and TestHealthWatchDefaultStatusChange: a
+    // repeated status is not sent again
+    let same = Mutex[List[Str]].new([])
+    s.spawn_background(fn() uses (net.dial, sync) {
+      watch(c, "same.S", fn(st) -> Bool {
+        same.with(fn(var l) {
+          l.push(st.name())
+          l.len() < 3
+        })
+      }).ignore_err("checked through same")
+    })
+    expect(wait_for(os.clock, fn() { same.with_read(fn(l) { l.len() }) == 1 })) == true
+    h.set_serving_status("same.S", ServingStatus.Serving)
+    expect(wait_for(os.clock, fn() { same.with_read(fn(l) { l.len() }) == 2 })) == true
+    h.set_serving_status("same.S", ServingStatus.Serving)
+    h.set_serving_status("same.S", ServingStatus.NotServing)
+    expect(wait_for(os.clock, fn() { same.with_read(fn(l) { l.len() }) == 3 })) == true
+    expect(same.with_read(fn(l) { l })) == ["SERVICE_UNKNOWN", "SERVING", "NOT_SERVING"]
+    // TestHealthWatchSetServiceStatusBeforeClientCallsWatch and
+    // TestHealthWatchOverallServerHealthChange: "" starts SERVING; then a
+    // shutdown and a resume reach the watcher too
+    let all = Mutex[List[Str]].new([])
+    s.spawn_background(fn() uses (net.dial, sync) {
+      watch(c, "", fn(st) -> Bool {
+        all.with(fn(var l) {
+          l.push(st.name())
+          l.len() < 4
+        })
+      }).ignore_err("checked through all")
+    })
+    expect(wait_for(os.clock, fn() { all.with_read(fn(l) { l.len() }) == 1 })) == true
+    h.set_serving_status("", ServingStatus.NotServing)
+    expect(wait_for(os.clock, fn() { all.with_read(fn(l) { l.len() }) == 2 })) == true
+    h.shutdown()
+    h.resume()
+    expect(wait_for(os.clock, fn() { all.with_read(fn(l) { l.len() }) == 3 })) == true
+    expect(all.with_read(fn(l) { l })[..2]) == ["SERVING", "NOT_SERVING"]
+    // the watcher keeps only the newest status: SERVING after the resume
+    expect(all.with_read(fn(l) { l.last() })) == Some("SERVING")
+    expect(check(c, "")) == Ok(ServingStatus.Serving)
+  }
+}

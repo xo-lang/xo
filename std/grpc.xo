@@ -1466,6 +1466,20 @@ fn (c: Client) throttle_ok(t: RetryThrottling?) {
   }
 }
 
+/// Whether a call's timeout is already over: 0 or less, a deadline grpc-go's context has passed before the call starts
+/// (std/http reads a timeout of 0 as none, so the call would otherwise run unbounded; task #1333).
+fn past_deadline(timeout: Duration?) -> Bool {
+  match timeout {
+    Some(d) => d <= 0s
+    None => false
+  }
+}
+
+/// The status of a call whose deadline passed before it started, grpc-go's for an expired context.
+fn deadline_passed() -> Status {
+  status_new(Code.DeadlineExceeded, "context deadline exceeded")
+}
+
 /// The shorter of a call's own timeout and its method's.
 fn min_timeout(a: Duration?, b: Duration?) -> Duration? {
   match (a, b) {
@@ -2129,6 +2143,9 @@ fn (c: Client) unary_call(method: Str, req: Bytes, metadata: Map[Str, Str], time
       policy = m.retry
     }
   }
+  if past_deadline(timeout) {
+    return Err(deadline_passed())
+  }
   let thr = match c.svc {
     Some(s) => s.retry_throttling
     None => None
@@ -2303,6 +2320,9 @@ pub fn (c: Client) call[R, fx: Effects](method: Str, metadata: Map[Str, Str], ti
 
 /// One streaming call, after the interceptors.
 fn (c: Client) call_opened[R, fx: Effects](method: Str, metadata0: Map[Str, Str], timeout: Duration?, f: fn(ClientCall) -> R ! Status uses fx) -> R ! Status uses (fx, net.dial) {
+  if past_deadline(timeout) {
+    return Err(deadline_passed())
+  }
   let metadata = creds_metadata(c, method, metadata0)?
   let (pw, pr) = http.pipe()
   var r = http.new_request("POST", "${c.base}${method}", call_headers(metadata, timeout, c.gzip)).with_body_reader(pr)

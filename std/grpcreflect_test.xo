@@ -138,3 +138,43 @@ test "a request that names nothing is not found, and a message with no extension
   expect(r.answer(Request.FileContainingExtension(containing_type: "a.Nope", number: 150), #{}).0) == Answer.Error(code: 5, message: "proto: not found")
 }
 
+
+// grpc-go's TestReflectionEnd2end (serverreflection_test.go): one stream per
+// method (v1 and v1alpha) carries every query in turn, over loopback: a file
+// already sent on the stream is not sent again, extension queries answer by
+// number, and each not-found query is an ErrorResponse with code 5 (NotFound)
+// while the stream goes on.
+test "one stream answers every query in turn, as grpc-go's TestReflectionEnd2end" uses (net, clock) {
+  var srv = grpc.server(os.clock)
+  srv.unary("/a.Svc/Get", fn(_c, req) -> Bytes ! grpc.Status { Ok(req) })
+  register(srv, files())
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let nf = Answer.Error(code: 5, message: "proto: not found")
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = grpc.client(http.client(os.net, timeout: 10s), "http://${hs.addr()}")
+    for m in [METHOD, METHOD_ALPHA] {
+      let got = c.call(m, {}, None, fn(cc) -> List[List[Str]] ! grpc.Status {
+        var out: List[List[Str]] = []
+        for req in [Request.FileByFilename(name: "a.proto"), Request.FileContainingSymbol(symbol: "b.Resp"), Request.FileByFilename(name: "nope.proto"),
+          Request.FileContainingSymbol(symbol: "a.Req.K1"), Request.FileContainingSymbol(symbol: "a.Nope"), Request.FileContainingExtension(containing_type: "b.Resp", number: 120),
+          Request.FileContainingExtension(containing_type: "b.Resp", number: 199), Request.AllExtensionNumbersOfType(type_name: "b.Resp"),
+          Request.AllExtensionNumbersOfType(type_name: "b.Nope"), Request.ListServices] {
+          cc.send(encode_request("h", req))?
+          let a = decode_answer(cc.recv()?.or_fault("an answer per request"))?
+          out.push(match a {
+            Files(_) => names(a)
+            ExtensionNumbers(t, ns) => [t] + ns.map(fn(n) -> Str { "${n}" })
+            Services(ns) => ns
+            Error(code, msg) => if a == nf { ["not found"] } else { ["error ${code} ${msg}"] }
+          })
+        }
+        cc.close_send()
+        Ok(out)
+      })
+      expect(got) == Ok([["a.proto", "b.proto"], ["b.proto"], ["not found"], ["a.proto"], ["not found"], ["a.proto"], ["not found"], ["b.Resp", "120", "150"], ["not found"],
+        ["a.Svc", "grpc.reflection.v1.ServerReflection", "grpc.reflection.v1alpha.ServerReflection"]])
+    }
+  }
+}
