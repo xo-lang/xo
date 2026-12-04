@@ -485,7 +485,7 @@ func TestChecksumLogRefresh(t *testing.T) {
 func TestChecksumLogFillRetry(t *testing.T) {
 	xotool.NeedPorts(t)
 	t.Parallel()
-	modSetup(t, "../../internal/mod/testdata/repos")
+	env := modSetup(t, "../../internal/mod/testdata/repos")
 	ws := t.TempDir()
 	app := filepath.Join(ws, "app")
 	modtest.WriteFiles(t, app, map[string]string{
@@ -543,19 +543,32 @@ func TestChecksumLogFillRetry(t *testing.T) {
 	waitFor("money filled after the outage", has("github.com/acme/money/@v/v1.1.0.mod"))
 	waitFor("fill-pending emptied", func() bool { return pending() == "" })
 
+	// a new tag of money, which no --refresh above listed: since task #1242
+	// the refresh adds every version a module's @v/list names, so the
+	// repository's own v1.0.0 to v1.3.0 are in the log by now and a lookup
+	// of one adds nothing (#1270: "money v1.3.0 pending: never")
+	tag := func(version string) {
+		dir := t.TempDir()
+		modtest.WriteFiles(t, dir, map[string]string{"xo.mod": "module github.com/acme/money\nedition preview\n", "money.xo": "pub fn cents(n: Int) -> Int { n * 100 }\n"})
+		env.Commit(t, "github.com/acme/money", version, dir, false)
+	}
+
 	// a restart: an upload left pending is retried when the log starts,
-	// with no --refresh
+	// with no --refresh. The tags come after the --refresh log stops, and
+	// no later log here refreshes, so nothing lists them before the lookups
 	stopLog()
+	tag("v1.6.0")
+	tag("v1.7.0")
 	s3.setDown(true)
 	logURL, stopLog = startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, logData)
-	if code, _, body := get(t, logURL+"/lookup/github.com/acme/money@v1.3.0", nil); code != 200 {
+	if code, _, body := get(t, logURL+"/lookup/github.com/acme/money@v1.6.0", nil); code != 200 {
 		t.Fatalf("lookup of a new version: %d %s", code, body)
 	}
-	waitFor("money v1.3.0 pending", func() bool { return strings.Contains(pending(), "github.com/acme/money@v1.3.0\n") })
+	waitFor("money v1.6.0 pending", func() bool { return strings.Contains(pending(), "github.com/acme/money@v1.6.0\n") })
 	stopLog()
 	s3.setDown(false)
 	logURL, stopLog = startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", fill, logData)
-	waitFor("money v1.3.0 filled after the restart", has("github.com/acme/money/@v/v1.3.0.mod"))
+	waitFor("money v1.6.0 filled after the restart", has("github.com/acme/money/@v/v1.6.0.mod"))
 	waitFor("fill-pending emptied after the restart", func() bool { return pending() == "" })
 	if h := readHealth(t, logURL); h.LastError != nil || h.LastRecord != 0 {
 		t.Errorf("/healthz of a fresh start with nothing failed or added: %+v %+v", h, h.LastError)
@@ -565,10 +578,10 @@ func TestChecksumLogFillRetry(t *testing.T) {
 	stopLog()
 	s3.setDown(true)
 	logURL, _ = startHTTPServe(t, "mod", "sumdb", "serve", "--key="+key, "--fetch", "--copy-to="+srv.URL+"/logcopy", logData)
-	if code, _, body := get(t, logURL+"/lookup/github.com/acme/money@v1.0.0", nil); code != 500 || !strings.Contains(body, "cannot record github.com/acme/money v1.0.0") {
+	if code, _, body := get(t, logURL+"/lookup/github.com/acme/money@v1.7.0", nil); code != 500 || !strings.Contains(body, "cannot record github.com/acme/money v1.7.0") {
 		t.Fatalf("lookup with the copy bucket down: %d %s", code, body)
 	}
-	if h := readHealth(t, logURL); h.LastRecord != 0 || h.LastError == nil || h.LastError.Op != "record" || !strings.Contains(h.LastError.Error, "github.com/acme/money v1.0.0") || !strings.Contains(h.LastError.Error, "ServiceUnavailable") {
+	if h := readHealth(t, logURL); h.LastRecord != 0 || h.LastError == nil || h.LastError.Op != "record" || !strings.Contains(h.LastError.Error, "github.com/acme/money v1.7.0") || !strings.Contains(h.LastError.Error, "ServiceUnavailable") {
 		t.Errorf("/healthz with the copy bucket down: %+v %+v", h, h.LastError)
 	}
 }
@@ -635,7 +648,9 @@ func TestChecksumLogRefreshBackoff(t *testing.T) {
 		t.Helper()
 		return readHealth(t, logURL)
 	}
-	if h := read(); h.Records != 2 || len(h.Failing) != 0 {
+	// at least billing and money: a refresh tick may have added money's
+	// other listed versions already (task #1242)
+	if h := read(); h.Records < 2 || len(h.Failing) != 0 {
 		t.Fatalf("/healthz before: %+v", h)
 	}
 
