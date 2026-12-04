@@ -1,5 +1,21 @@
 # std/deque changes
 
+## 2026-12-03: test: Go's container/list cases and the ring's growth, index and rotation boundaries
+
+- Kind: test
+- Commit: this commit
+- Found by: the test survey in task #1264 (Go's container/list list_test.go and std/deque's ring model)
+- Go reference: Go 1.26 container/list list_test.go (TestList, TestZeroList); the index, growth and rotation cases are std/deque's own ring
+- Test: std/deque_test.xo ("container/list TestList", "container/list TestZeroList", "growth: the ring doubles", "growth with push_front", "rotation")
+- Shipped in: not yet released
+
+Five deterministic module tests join the fuzz target: push and pop at both
+ends, front, back, Len, the index bounds (including Int.min and Int.max), a
+snapshot from to_list, growth across the 8, 16, 32 ... slot boundaries from
+both ends, and a rotation by moving the front to the back and the back to
+the front. Tests only: no API or behavior change.
+
+
 ## 2026-11-10: refactor: one file with its bodies (decision 0588 stage 2)
 
 - Kind: refactor

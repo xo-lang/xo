@@ -208,3 +208,133 @@ test "unix_time wraps as google/uuid's on a version 6 time near Int.min" {
   expect(u.time()) == -9119672512524621972
   expect(u.unix_time()) == (920487863318, 492964400)
 }
+
+// ---- google/uuid v1.6.0's uuid_test.go and RFC 9562's Appendix A vectors ----
+
+// uuid_test.go TestUUID's table checks a version and a variant for every
+// version nibble (0 to 15, RFC4122) and every variant nibble (0 to 7
+// Reserved, 8 to b RFC4122, c and d Microsoft, e and f Future).
+test "version and variant of every nibble, as google/uuid's TestUUID" {
+  let hex = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+  var versions: List[Int] = []
+  var variants: List[Str] = []
+  for x in hex {
+    let u = parse("f47ac10b-58cc-${x}372-8567-0e02b2c3d479").or_fault("parses")
+    versions.push(u.version())
+    expect(u.variant()) == Variant.Rfc4122
+  }
+  for y in hex {
+    let u = parse("f47ac10b-58cc-4372-${y}567-0e02b2c3d479").or_fault("parses")
+    variants.push(u.variant().display())
+  }
+  expect(versions) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  expect(variants) == ["Reserved", "Reserved", "Reserved", "Reserved", "Reserved", "Reserved", "Reserved", "Reserved", "RFC4122", "RFC4122", "RFC4122", "RFC4122", "Microsoft", "Microsoft", "Future", "Future"]
+}
+
+// RFC 9562 Appendix A.1, A.3, A.5 and A.6. The times are google/uuid
+// v1.6.0's Time and Time.UnixTime, which the module follows: version 6's
+// first 8 bytes are read whole, version bits included, so its unix_time is
+// not the RFC's creation time.
+test "RFC 9562 Appendix A: the v1, v4, v6 and v7 example test vectors" {
+  let a1 = parse("c232ab00-9414-11ec-b3c8-9f6bdeced846").or_fault("parses")
+  expect(a1.version()) == 1
+  expect(a1.variant()) == Variant.Rfc4122
+  expect(a1.time()) == 138648505420000000
+  let (s1, n1) = a1.unix_time()
+  expect([s1, n1]) == [1645557742, 0]
+  expect(a1.clock_sequence()) == 13256
+  expect(a1.node_id()) == b"\x9f\x6b\xde\xce\xd8\x46"
+  let a3 = parse("919108f7-52d1-4320-9bac-f847db4148a8").or_fault("parses")
+  expect(a3.version()) == 4
+  expect(a3.variant()) == Variant.Rfc4122
+  let a5 = parse("1ec9414c-232a-6b00-b3c8-9f6bdeced846").or_fault("parses")
+  expect(a5.version()) == 6
+  expect(a5.variant()) == Variant.Rfc4122
+  expect(a5.time()) == 2218376086719982336
+  let (s5, n5) = a5.unix_time()
+  expect([s5, n5]) == [209618315871, 998233600]
+  expect(a5.clock_sequence()) == 13256
+  expect(a5.node_id()) == b"\x9f\x6b\xde\xce\xd8\x46"
+  let a6 = parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f").or_fault("parses")
+  expect(a6.version()) == 7
+  expect(a6.variant()) == Variant.Rfc4122
+  let (s6, n6) = a6.unix_time()
+  expect([s6, n6]) == [1645557742, 0]
+}
+
+// RFC 9562 Appendix A.2 and A.4 (the DNS namespace and "www.example.com"),
+// and google/uuid's TestMD5 and TestSHA1 ("python.org").
+test "name based UUIDs: RFC 9562 A.2 and A.4, and google/uuid's TestMD5 and TestSHA1" {
+  let www = b"www.example.com"
+  let m = v3(NAMESPACE_DNS, www)
+  let s = v5(NAMESPACE_DNS, www)
+  expect(m.display()) == "5df41881-3aed-3515-88a7-2f4a814cf09e"
+  expect(s.display()) == "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+  expect([m.version(), s.version()]) == [3, 5]
+  expect(m.variant()) == Variant.Rfc4122
+  expect(s.variant()) == Variant.Rfc4122
+  expect(v3(NAMESPACE_DNS, b"python.org").display()) == "6fa459ea-ee8a-3ca4-894e-db77e160355e"
+  expect(v5(NAMESPACE_DNS, b"python.org").display()) == "886313e1-3b8a-5372-9b90-0c9aee199e5d"
+}
+
+// google/uuid TestConstants (nil and max are their texts) and the byte
+// order the type documents: nil below every other, max above.
+test "nil and max: parse, text, variant and the order of the bytes" {
+  expect(nil().display()) == "00000000-0000-0000-0000-000000000000"
+  expect(nil().version()) == 0
+  expect(nil().variant()) == Variant.Reserved
+  expect(max().display()) == "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  expect(max().version()) == 15
+  expect(max().variant()) == Variant.Future
+  expect(parse(nil().display())) == Ok(nil())
+  expect(parse(max().display())) == Ok(max())
+  expect(nil() < max()) == true
+  let one = parse("00000000-0000-0000-0000-000000000001").or_fault("parses")
+  expect(nil() < one) == true
+  expect(one < max()) == true
+  expect([max(), one, nil()].sort()) == [nil(), one, max()]
+  expect(max().max(nil())) == max()
+  expect(max().urn()) == "urn:uuid:ffffffff-ffff-ffff-ffff-ffffffffffff"
+}
+
+// google/uuid TestCoding and TestFromBytes: one UUID's text, urn and bytes.
+test "google/uuid TestCoding and TestFromBytes: the text, the urn and the 16 bytes" {
+  let text = "7d444840-9dc0-11d1-b245-5ffdce74fad2"
+  let b = b"\x7d\x44\x48\x40\x9d\xc0\x11\xd1\xb2\x45\x5f\xfd\xce\x74\xfa\xd2"
+  let u = parse(text).or_fault("parses")
+  expect(u.display()) == text
+  expect(u.urn()) == "urn:uuid:${text}"
+  expect(u.bytes()) == b
+  expect(from_bytes(b)) == Ok(u)
+}
+
+// google/uuid TestWrongLength.
+test "google/uuid TestWrongLength: five characters" {
+  expect(parse("12345").err().map(fn(e) { e.display() })) == Some("invalid UUID length: 5")
+}
+
+// google/uuid TestNew, TestRandomUUID, TestVersion1 and TestVersion6: the
+// generated random and time based UUIDs carry their version and variant,
+// and two never agree.
+test "google/uuid TestNew and TestVersion1: generated UUIDs carry their version and variant and are distinct" {
+  var seen: List[Uuid] = []
+  for _ in 0..100 {
+    let u = v4(os.rand)
+    expect(u.version()) == 4
+    expect(u.variant()) == Variant.Rfc4122
+    expect(seen.contains(u)) == false
+    seen.push(u)
+  }
+  let a1 = v1(os.rand, os.clock)
+  let b1 = v1(os.rand, os.clock)
+  expect(a1.version()) == 1
+  expect(b1.version()) == 1
+  expect(a1.variant()) == Variant.Rfc4122
+  expect(a1 == b1) == false
+  let a6 = v6(os.rand, os.clock)
+  let b6 = v6(os.rand, os.clock)
+  expect(a6.version()) == 6
+  expect(a6.variant()) == Variant.Rfc4122
+  expect(a6 == b6) == false
+}
+

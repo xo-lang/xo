@@ -1,5 +1,21 @@
 # std/uuid changes
 
+## 2026-12-03: test: RFC 9562's Appendix A vectors and google/uuid's version, variant and coding tests
+
+- Kind: test
+- Commit: this commit
+- Found by: the test survey in task #1264 (google/uuid v1.6.0 uuid_test.go and RFC 9562 Appendix A)
+- Go reference: github.com/google/uuid v1.6.0 (uuid_test.go: TestUUID, TestCoding, TestFromBytes, TestMD5, TestSHA1, TestNew, TestVersion1, TestVersion6, TestWrongLength, TestConstants); RFC 9562 Appendix A.1 to A.6
+- Test: std/uuid_test.xo ("version and variant of every nibble", "RFC 9562 Appendix A: the v1, v4, v6 and v7 example test vectors", "name based UUIDs", "nil and max", "google/uuid TestCoding and TestFromBytes", "google/uuid TestWrongLength", "google/uuid TestNew and TestVersion1")
+- Shipped in: not yet released
+
+Seven module tests pin the version and variant of every nibble, the RFC 9562
+example vectors (v1, v3, v4, v5, v6, v7), nil and max with the byte order,
+text, urn and byte round trips, the five-character length error, and the
+version and variant of generated v1, v4 and v6 UUIDs. Tests only: no API or
+behavior change.
+
+
 ## 2026-11-24: fix: unix_time of a version 6 UUID near Int.min wraps as google/uuid's
 
 - Kind: fix

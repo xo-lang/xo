@@ -71,3 +71,124 @@ test "std/deque answers as a List used as a double ended queue" for g: testing.G
   expect(d.to_list()) == q
   expect(d.is_empty()) == q.is_empty()
 }
+
+// ---- Go's container/list list_test.go, and the ring's own boundaries ----
+
+// container/list TestList: push front and back, Len, Front, Back, and the
+// order; the index bounds are std/deque's get.
+test "container/list TestList: push front and back, front, back, index and Len" {
+  var d: Deque[Str] = new()
+  expect(d.pop_front()) == None
+  expect(d.pop_back()) == None
+  expect(d.front()) == None
+  expect(d.back()) == None
+  expect(d.len()) == 0
+  d.push_front("a")
+  expect(d.len()) == 1
+  expect(d.front()) == Some("a")
+  expect(d.back()) == Some("a")
+  d.push_front("1")
+  d.push_back("2")
+  d.push_back("3")
+  expect(d.to_list()) == ["1", "a", "2", "3"]
+  expect(d.front()) == Some("1")
+  expect(d.back()) == Some("3")
+  expect(d.get(0)) == Some("1")
+  expect(d.get(3)) == Some("3")
+  expect(d.get(4)) == None
+  expect(d.get(-1)) == None
+  expect(d.get(Int.min)) == None
+  expect(d.get(Int.max)) == None
+  expect(d.len()) == 4
+  // a list made from the deque is a snapshot: later pushes do not change it
+  let snap = d.to_list()
+  d.push_back("4")
+  expect(snap) == ["1", "a", "2", "3"]
+  expect(d.to_list()) == ["1", "a", "2", "3", "4"]
+}
+
+// container/list TestZeroList: a list is usable with no setup. A Deque's
+// new() is that zero state (an empty ring), and its first push sizes it.
+test "container/list TestZeroList: a new Deque takes pushes before any setup" {
+  var d: Deque[Int] = new()
+  expect(d.len()) == 0
+  expect(d.is_empty()) == true
+  d.push_back(1)
+  d.push_front(0)
+  d.push_back(2)
+  expect(d.to_list()) == [0, 1, 2]
+  expect(d.len()) == 3
+  expect(d.pop_front()) == Some(0)
+  expect(d.pop_back()) == Some(2)
+  expect(d.to_list()) == [1]
+}
+
+// The ring doubles at 8, 16, 32, ... slots; the order must hold across
+// every boundary, from both ends.
+test "growth: the ring doubles and keeps the order across each boundary" {
+  var d: Deque[Int] = new(0)
+  var want: List[Int] = []
+  for i in 0..300 {
+    d.push_back(i)
+    want.push(i)
+    expect(d.len()) == i + 1
+    expect(d.front()) == Some(0)
+    expect(d.back()) == Some(i)
+  }
+  expect(d.to_list()) == want
+  expect(d.get(7)) == Some(7)
+  expect(d.get(8)) == Some(8)
+  expect(d.get(15)) == Some(15)
+  expect(d.get(16)) == Some(16)
+  expect(d.get(31)) == Some(31)
+  expect(d.get(32)) == Some(32)
+  // shrink from both ends to empty, checking each end
+  var lo = 0
+  var hi = 299
+  while !d.is_empty() {
+    expect(d.pop_front()) == Some(lo)
+    lo += 1
+    if !d.is_empty() {
+      expect(d.pop_back()) == Some(hi)
+      hi -= 1
+    }
+  }
+  expect(lo) == 150
+  expect(d.len()) == 0
+}
+
+test "growth with push_front: the head wraps and the order holds past each doubling" {
+  var d: Deque[Int] = new(1)
+  for i in 0..100 {
+    d.push_front(i)
+    expect(d.front()) == Some(i)
+    expect(d.back()) == Some(0)
+    expect(d.len()) == i + 1
+  }
+  for i in 0..100 {
+    expect(d.get(i)) == Some(99 - i)
+  }
+  expect(d.to_list()[0]) == 99
+  expect(d.to_list()[99]) == 0
+}
+
+// A rotation: the front moved to the back, then the back moved to the
+// front.
+test "rotation: moving the front to the back, and the back to the front" {
+  var d: Deque[Int] = new()
+  for i in 0..8 {
+    d.push_back(i)
+  }
+  for _ in 0..3 {
+    let x = d.pop_front() ?? -1
+    d.push_back(x)
+  }
+  expect(d.to_list()) == [3, 4, 5, 6, 7, 0, 1, 2]
+  for _ in 0..2 {
+    let x = d.pop_back() ?? -1
+    d.push_front(x)
+  }
+  expect(d.to_list()) == [1, 2, 3, 4, 5, 6, 7, 0]
+  expect(d.len()) == 8
+}
+
