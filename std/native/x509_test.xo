@@ -601,3 +601,83 @@ test "verify against 5,000 roots and intermediates takes about as long as agains
     fault("5,000 roots: ${big}, 10 roots: ${small}")
   }
 }
+
+// Go's testdata/policy_root.pem and policy_leaf.pem with the fields Go
+// 1.26.11's ParseCertificate reads from them (task #1318).
+const POLICY_ROOT: Str = "-----BEGIN CERTIFICATE-----\nMIIBdTCCARqgAwIBAgIBATAKBggqhkjOPQQDAjAWMRQwEgYDVQQDEwtQb2xpY3kg\nUm9vdDAgFw0wMDAxMDEwMDAwMDBaGA8yMTAwMDEwMTAwMDAwMFowFjEUMBIGA1UE\nAxMLUG9saWN5IFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQmdqXYl1Gv\nY7y3jcTTK6MVXIQr44TqChRYI6IeV9tIB6jIsOY+Qol1bk8x/7A5FGOnUWFVLEAP\nEPSJwPndjolto1cwVTAOBgNVHQ8BAf8EBAMCAgQwEwYDVR0lBAwwCgYIKwYBBQUH\nAwEwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0GnnoB+yeN63WMthnh6Uh1HH\ndRIwCgYIKoZIzj0EAwIDSQAwRgIhAKVxVAaJnmvt+q4SqegGS23QSzKPM9Yakw9e\nbOUU9+52AiEAjXPRBdd90YDey4VFu4f/78yVe0cxMK30lll7lLl7TTA=\n-----END CERTIFICATE-----\n"
+
+const POLICY_LEAF: Str = "-----BEGIN CERTIFICATE-----\nMIIBpzCCAU2gAwIBAgIBAzAKBggqhkjOPQQDAjAeMRwwGgYDVQQDExNQb2xpY3kg\nSW50ZXJtZWRpYXRlMCAXDTAwMDEwMTAwMDAwMFoYDzIxMDAwMTAxMDAwMDAwWjAa\nMRgwFgYDVQQDEw93d3cuZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMB\nBwNCAASRKti8VW2Rkma+Kt9jQkMNitlCs0l5w8u3SSwm7HZREvmcBCJBjVIREacR\nqI0umhzR2V5NLzBBP9yPD/A+Ch5Xo34wfDAOBgNVHQ8BAf8EBAMCAgQwEwYDVR0l\nBAwwCgYIKwYBBQUHAwEwDAYDVR0TAQH/BAIwADAaBgNVHREEEzARgg93d3cuZXhh\nbXBsZS5jb20wKwYDVR0gBCQwIjAPBg0qhkiG9xIEAYS3CQIBMA8GDSqGSIb3EgQB\nhLcJAgIwCgYIKoZIzj0EAwIDSAAwRQIgBEOriD1N3/cqoAofxEtf73M7Wi4UfjFK\njiU9nQhwnnoCIQD1v/XDp2BkWNHxNq7TaPnil3xXTvMX97yUbkUg8IRo0w==\n-----END CERTIFICATE-----\n"
+
+test "a certificate's fields are Go's ParseCertificate's (Go's policy_root.pem and policy_leaf.pem)" {
+  let root = x509.parse_pem(POLICY_ROOT.bytes()) ?? e => fault(e.display())
+  expect(root.len()) == 1
+  let c = root[0]
+  expect(c.version) == 3
+  expect(c.serial.to_hex()) == "01"
+  expect(c.signature_algorithm) == "ECDSA-SHA256"
+  expect(c.public_key_algorithm) == "ECDSA"
+  expect(c.issuer.display()) == "CN=Policy Root"
+  expect(c.subject.display()) == "CN=Policy Root"
+  expect(c.not_before.unix()) == 946684800
+  expect(c.not_after.unix()) == 4102444800
+  expect(c.dns_names) == []
+  expect(c.is_ca) == true
+  expect(c.basic_constraints_valid) == true
+  expect(c.max_path_len) == None
+  expect(c.key_usage) == [x509.KeyUsage.CertSign]
+  expect(c.ext_key_usage) == [x509.ExtKeyUsage.ServerAuth]
+  expect(c.policies) == []
+  let leaf = (x509.parse_pem(POLICY_LEAF.bytes()) ?? e => fault(e.display()))[0]
+  expect(leaf.version) == 3
+  expect(leaf.serial.to_hex()) == "03"
+  expect(leaf.issuer.display()) == "CN=Policy Intermediate"
+  expect(leaf.subject.display()) == "CN=www.example.com"
+  expect(leaf.dns_names) == ["www.example.com"]
+  expect(leaf.is_ca) == false
+  expect(leaf.basic_constraints_valid) == true
+  expect(leaf.key_usage) == [x509.KeyUsage.CertSign]
+  expect(leaf.ext_key_usage) == [x509.ExtKeyUsage.ServerAuth]
+  expect(leaf.policies) == ["1.2.840.113554.4.1.72585.2.1", "1.2.840.113554.4.1.72585.2.2"]
+}
+
+test "malformed DER gives Go's parse errors (task #1318)" {
+  for (der, want) in [
+    ("", "x509: malformed certificate"),
+    ("30", "x509: malformed certificate"),
+    ("3003020101", "x509: malformed tbs certificate"),
+    ("3100", "x509: malformed certificate"),
+    ("3082010002", "x509: malformed certificate"),
+  ] {
+    match x509.parse(Bytes.from_hex(der) ?? b"") {
+      Ok(_) => expect("${der}: parsed") == "${der}: ${want}"
+      Err(e) => expect("${der}: ${e.display()}") == "${der}: ${want}"
+    }
+  }
+}
+
+test "wildcard hostname rules are Go 1.26.11's (verify_test.go's VerifyHostname cases)" {
+  let now = os.clock.now()
+  let k = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+  let t = x509.Template{subject: x509.Name{common_name: "*.example.com"}, not_before: now - 1h, not_after: now + 8760h, dns_names: ["*.example.com"], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let c = x509.create_certificate(os.rand, t, k.public_key(), None, k).or_fault("cert")
+  var bad: List[Str] = []
+  for (host, want) in [
+    ("foo.example.com", "ok"),
+    ("FOO.EXAMPLE.COM", "ok"),
+    ("foo.example.com.", "ok"),
+    ("*.example.com", "ok"),
+    ("example.com", "err"),
+    ("bar.foo.example.com", "err"),
+    ("a.b.example.com", "err"),
+    ("", "err"),
+  ] {
+    let got = match c.verify_hostname(host) {
+      Ok(_) => "ok"
+      Err(_) => "err"
+    }
+    if got != want {
+      bad.push("${host.quote()}: ${got}")
+    }
+  }
+  expect(bad) == []
+}
