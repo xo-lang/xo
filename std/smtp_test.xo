@@ -7,12 +7,15 @@
 // AUTH PLAIN; a refusing reply as SmtpErr; CR or LF in a line; plain text
 // only to a loopback host; and many sends at once.
 use std/base64
+use std/testing
 
 /// How the scripted server answers.
 struct Script {
   greeting: Str = "220 fake ESMTP"
   /// false: EHLO is refused (502), so the client falls back to HELO
   ehlo: Bool = true
+  /// the reply to HELO (Go's TestHELOFailed refuses it)
+  helo: Str = "250 fake"
   /// the extensions EHLO lists
   exts: List[Str] = []
   /// the reply to every RCPT TO
@@ -39,7 +42,7 @@ fn answer(s: Script, line: Str) -> Str {
     }
     return r
   }
-  if line.starts_with("HELO ") { return "250 fake" }
+  if line.starts_with("HELO ") { return s.helo }
   if line.starts_with("AUTH ") { return s.auth }
   if line.starts_with("MAIL FROM:") { return "250 ok" }
   if line.starts_with("RCPT TO:") { return s.rcpt }
@@ -271,7 +274,9 @@ test "many sends at once each get their own session" {
 // tests drive net/smtp's Client, which std/smtp does not export (send's
 // sessions above check the same commands); PlainAuth's identity
 // ("foo\x00bar\x00baz") has no field in Auth.Plain; TestAuthPlain's
-// unencrypted refusal is "plain text only to a loopback host" above.
+// unencrypted refusal is "plain text only to a loopback host" above;
+// TestClientAuthTrimSpace's empty first AUTH response has no analogue
+// (Auth.Plain and CramMd5 always send one). TestHELOFailed is below.
 
 test "as Go's TestSendMail: an injected recipient is refused, then the session is Go's line for line" {
   let msg = b"From: test@example.com\r\nTo: other@example.com\r\nSubject: SendMail test\r\n\r\nSendMail is working for me.\r\n"
@@ -312,4 +317,171 @@ test "as Go's TestAuth: a challenge to PLAIN cancels the exchange" {
     Err(e) => expect(e.display()) == "unexpected server challenge"
   }
   expect(lines) == ["EHLO localhost", "AUTH PLAIN AHVzZXIAcGFzcw==", "*", "QUIT"]
+}
+
+test "as Go's TestHELOFailed: a refused HELO is the error, and no QUIT follows" {
+  let (r, lines) = session(os.net, Script{ehlo: false, helo: "502 EH?"}, "test@example.com", ["other@example.com"], b"x\n")
+  match r {
+    Ok(_) => fault("sent after a refused HELO")
+    Err(e) => expect(e.display()) == "502 \"EH?\""
+  }
+  expect(lines) == ["EHLO localhost", "HELO localhost"]
+}
+
+// The Go reference property (decision 0764 item 7, task #1404):
+// internal/goref/smtp runs net/smtp's SendMail against a scripted server
+// for generated cases and answers the result and the transcript of what
+// the client sent; `xo test --fuzz --ref` compares std/smtp. The server and
+// the transcript are the corpus's (scripts/stdcorpus smtp.go): the
+// client's lines, the DATA payload folded as "== data" and its lines
+// joined by "|". A reply's lines are joined by "\n". STARTTLS is never
+// offered: std/smtp follows Security.None, Go's SendMail follows the
+// extension, and the corpus compares the two without it. Auth.Plain has
+// no identity field, so PlainAuth's identity response (authTests case 2)
+// has no case here, and its unencrypted refusal on a non-localhost
+// server is std/smtp's plain text loopback rule (the test above).
+
+struct PrScript {
+  greet: Str
+  ehlo_ok: Bool
+  ext: Str
+  helo: Str
+  auth: Str
+  auth2: Str
+  mail: Str
+  rcpts: Str
+  data: Str
+  end: Str
+  quit: Str
+}
+
+fn pr_reply(c: ServerConn, r: Str) -> () ! NetErr uses net.listen {
+  for l in r.split("\n") {
+    c.write("${l}\r\n".bytes())?
+  }
+}
+
+/// scripts/stdcorpus smtp.go's smtpServe, for the reference property.
+fn pr_serve(l: Listener, s: PrScript, seen: Mutex[List[Str]]) -> () ! NetErr uses net.listen {
+  let c = l.accept()?
+  let push = fn(x: Str) { seen.with(fn(var v) { v.push(x) }) }
+  pr_reply(c, s.greet)?
+  let rcpts = s.rcpts.split(";")
+  var nrcpt = 0
+  var in_data = false
+  var data = ""
+  var authed = false
+  var buf = b""
+  while true {
+    var i = 0
+    while i < buf.len() && buf[i] != '\n' {
+      i += 1
+    }
+    if i == buf.len() {
+      match c.read(4096)? {
+        Some(b) => {
+          buf = buf + b
+          continue
+        }
+        None => break
+      }
+    }
+    let line = (buf[0..i].to_str() ?? "").trim_suffix("\r")
+    buf = buf[i + 1..]
+    if in_data {
+      if line == "." {
+        in_data = false
+        push("== data")
+        push(data)
+        pr_reply(c, s.end)?
+      } else {
+        data = data + line + "|"
+      }
+      continue
+    }
+    push(line)
+    var r = ""
+    if line.starts_with("EHLO") {
+      if !s.ehlo_ok {
+        r = "502 5.5.1 no EHLO"
+      } else {
+        var lines = ["mail.test"]
+        if !s.ext.is_empty() {
+          lines = lines + s.ext.split(";")
+        }
+        r = lines.indexed().map(fn(p) { "250${if p.0 == lines.len() - 1 { " " } else { "-" }}${p.1}" }).join("\n")
+      }
+    } else if line.starts_with("HELO") {
+      r = s.helo
+    } else if line.starts_with("AUTH") {
+      r = s.auth
+      authed = s.auth.starts_with("334")
+    } else if authed && !line.starts_with("MAIL") && !line.starts_with("QUIT") && !line.starts_with("*") {
+      r = s.auth2
+      authed = false
+    } else if line.starts_with("MAIL") {
+      r = s.mail
+    } else if line.starts_with("RCPT") {
+      r = if nrcpt < rcpts.len() && !rcpts[nrcpt].is_empty() { rcpts[nrcpt] } else { "250 2.1.5 ok" }
+      nrcpt += 1
+    } else if line == "DATA" {
+      r = s.data
+      if s.data.starts_with("354") {
+        in_data = true
+      }
+    } else if line == "QUIT" {
+      pr_reply(c, s.quit)?
+      break
+    } else {
+      r = "500 5.5.2 unknown"
+    }
+    pr_reply(c, r)?
+  }
+  c.close()
+}
+
+fn pr_hex(s: Str) -> Str { s.bytes().to_hex() }
+
+test "std/smtp answers as net/smtp (reference internal/goref/smtp)" for g: testing.Gen {
+  testing.reference("smtp")
+  let greet = g.pick(["220 mail.test ESMTP", "554 5.3.2 no service", "220-mail.test\n220 welcome"])
+  let ehlo_ok = !g.chance(6)
+  let ext = g.pick(["", "8BITMIME", "AUTH PLAIN", "AUTH CRAM-MD5", "8BITMIME;SMTPUTF8", "AUTH PLAIN CRAM-MD5", "SIZE 100;8BITMIME"])
+  let helo = g.pick(["250 mail.test", "550 no", "250-a\n250 b"])
+  let challenge = g.pick(["<123456.1322876914@testserver>", "", "a", "<x>"])
+  let authr = g.pick(["235 2.7.0 ok", "535 5.7.8 bad credentials", "334 ${base64.encode(challenge.bytes())}", "454 4.7.0 later"])
+  let auth2 = g.pick(["235 2.7.0 ok", "535 5.7.8 no"])
+  let mailr = g.pick(["250 2.1.0 ok", "451 4.3.0 later", "550-5.1.0 a\n550 5.1.0 b", "250"])
+  var rcpts: List[Str] = []
+  for _ in 0..g.int_in(0, 2) {
+    rcpts.push(g.pick(["", "550 5.1.1 no such user", "452 4.5.3 too many", "251 2.1.5 forwarded", "250-a\n250 b"]))
+  }
+  let datar = g.pick(["354 go ahead", "554 5.5.1 no valid recipients", "250 not 354"])
+  let endr = g.pick(["250 2.0.0 queued", "552 5.3.4 too big", "250-a\n250 b"])
+  let quitr = g.pick(["221 2.0.0 bye", "250 not 221"])
+  let from = g.pick(["a@x.test", "", "é@x.test", "bad\r\nx@y"])
+  var to: List[Str] = []
+  for _ in 0..g.int_in(1, 3) {
+    to.push(g.pick(["b@y.test", "c@y.test", "d@y.test", "e\n@y.test"]))
+  }
+  let msg = g.pick(["Subject: hi\n\nbody\n", ".leading\n..two\nend", "a\r\nb\r\n", "", "no newline", "x\n.\ny\n"])
+  let kind = g.int_in(0, 2)
+  let s = PrScript{greet: greet, ehlo_ok: ehlo_ok, ext: ext, helo: helo, auth: authr, auth2: auth2, mail: mailr, rcpts: rcpts.join(";"), data: datar, end: endr, quit: quitr}
+  let input = [pr_hex(greet), (if ehlo_ok { "1" } else { "0" }), pr_hex(ext), pr_hex(helo), pr_hex(authr), pr_hex(auth2), pr_hex(mailr), pr_hex(rcpts.join(";")), pr_hex(datar), pr_hex(endr), pr_hex(quitr), pr_hex(from), pr_hex(to.join(";")), pr_hex(msg), "${kind}"].join("\n").bytes()
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen = Mutex[List[Str]].new([])
+  let srv = os.tasks.spawn(fn() ! NetErr { pr_serve(l, s, seen) })
+  let a = match kind {
+    1 => Auth.Plain(user: "user", password: Secret.new("pw"))
+    2 => Auth.CramMd5(user: "user", secret: Secret.new("pass"))
+    _ => Auth.None
+  }
+  let got = match send(os.net, l.addr(), from, to, msg.bytes(), auth: a, security: Security.None) {
+    Ok(_) => "ok"
+    Err(e) => "err ${e.code} ${e.display()}"
+  }
+  l.close()
+  let _ = srv.await.ignore_err("the server ends when the listener closes")
+  let out = got + "\n" + seen.with(fn(v) { v.join("\u{2023}") })
+  g.expect("session", input, out.bytes().to_hex())
 }

@@ -1,5 +1,26 @@
 # std/smtp changes
 
+## 2026-12-04: test: a Go reference property for SendMail sessions, and Go's TestHELOFailed
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1404 (a Go reference property for std/smtp against Go's net/smtp)
+- Go reference: Go 1.26.11 net/smtp (smtp.go SendMail with hello, MAIL, RCPT, Data, Quit; auth.go PlainAuth and CRAMMD5Auth), smtp_test.go's TestHELOFailed (a refused EHLO then a refused HELO is the 502, with no QUIT)
+- Test: std/smtp_test.xo, 21 tests: one reference property plus Go's TestHELOFailed; `xo test --std-module=smtp` 21 passed; `xo test --std-module=smtp --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+
+internal/goref/smtp runs SendMail against a scripted server for
+generated cases and answers the result and the transcript of what the
+client sent (the corpus's server and transcript, scripts/stdcorpus
+smtp.go); the property compares the session line for line and the error
+over generated greetings, EHLO and the HELO fallback, extensions (no
+STARTTLS), AUTH PLAIN and CRAM-MD5 challenges, MAIL, RCPT, DATA and its
+end, QUIT, addresses and messages, including CR or LF in an address.
+TestHELOFailed is the row above the property. Not ported: the Client
+tests (std/smtp exports no Client), PlainAuth's identity (Auth.Plain
+has none), and TestClientAuthTrimSpace (Auth.Plain and CramMd5 always
+send a first response). No std/smtp behavior changed.
+
 ## 2026-12-04: test: Go's SendMail, AuthFailed and CRAM-MD5 sessions
 
 - Kind: test
