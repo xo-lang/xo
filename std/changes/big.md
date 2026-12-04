@@ -1,5 +1,22 @@
 # std/big changes
 
+## 2026-12-03: test: Go's math/big test tables ported to std/big's tests (task #1297)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1297 (DeepSeek trial, owner 2026-12-03)
+- Go reference: go1.26.11 math/big (intconv_test.go stringTests; int_test.go bitLenTests, int64Tests, expTests, bitwiseTests, notTests, tzbTests, lshTests, rshTests, cmpAbsTests, gcdTests, quoTests, divisionSignsTests, bitsetTests, modInverseTests; rat_test.go ratCmpTests, ratBinTests; ratconv_test.go setStringTests, setStringTests2, floatStringTests; floatconv_test.go TestFloatSetFloat64String)
+- Test: std/big_test.xo, 15 tests over 355 Go table rows plus 117 float literal rows; `xo test --std-module=big` 22 passed
+- Shipped in: not yet released
+
+No std/big behavior changed. Two Go rows are left out: Exp with a negative
+exponent and no inverse (Go answers nil, std/big faults, as its doc says)
+and TestZeroRat's division by zero (Go panics). Float.SetString compares
+values and sign bits against `Float.parse(want)`, as Go compares Cmp and
+Signbit against the float64, since a BigFloat's `text('g', -1)` is not
+float64's shortest text for a denormal (`5e-324` parses to a different
+53-bit value than the f64 bits).
+
 ## 2026-12-02: perf: BigInt add, sub, a one word multiply and a small shift of positive values work on the key directly
 
 - Kind: perf
