@@ -419,3 +419,19 @@ test "map_concurrent_until keeps finished results in order and times out the res
     x
   })) == [Ok(1), Err(Timed.Failed("negative"))]
 }
+
+test "a with_timeout after one that timed out works under its own deadline, not the passed one (task #1327)" {
+  expect(with_timeout(os.clock, 5ms, fn() -> Int ! Never {
+    os.clock.sleep(1h)
+    5
+  })) == Err(Timed.TimedOut)
+  let start = os.clock.now()
+  let left = with_timeout(os.clock, 1s, fn() -> Duration ! Never {
+    match deadline(os.clock) {
+      Some(t) => t - start
+      None => 0s
+    }
+  })
+  expect(left) == Ok(1s)
+  expect(deadline(os.clock)) == None
+}

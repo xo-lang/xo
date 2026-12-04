@@ -208,6 +208,14 @@ pub fn start() {
   rt.mem_store(w, TW_REAL, real, 4)
   rt.mem_store(w, TW_VIRT, if (real & TW_REAL_CLOCK) == 0 { 1 } else { 0 }, 4)
   st(w, TW_VNOW, TW_EPOCH)
+  // a WASI test module's task runtime reads the virtual now (task
+  // #1327): sleeps park until it passes their end, and it moves when
+  // every task waits
+  if target.arch == TargetArch.Wasm32 {
+    if (real & TW_REAL_CLOCK) == 0 {
+      rt.wasi_vclock(w + TW_VNOW)
+    }
+  }
   rt.mem_store(w, TW_ON, 1, 4)
   testworld.set_batch(process.env_real_at("XO_TEST_BATCH"))
   testworld.set_serve(process.env_real_at("XO_TEST_SERVE"))
@@ -314,17 +322,13 @@ fn wait_counted(d: Int) {
 }
 
 /// Clock.sleep(d) in a WASI test module (compiler/ssa conc.xo): recorded
-/// for FakeClock.sleeps(), as cabi.xo clock_sleep records it, then the
-/// virtual clock moves by d (wait_counted's wasm arm); with a real clock
-/// (`xo test --real` with clock) the runtime's sleep.
+/// for FakeClock.sleeps(), as cabi.xo clock_sleep records it. The sleep
+/// itself is the task runtime's, on the virtual clock (rt.wasi_vclock in
+/// start): it parks, a cancel ends it, and the clock moves to the
+/// earliest deadline when every task waits (task #1327).
 pub fn wasm_sleep(d: Int) {
   if twflags.on() {
     sleep_record(d)
-  }
-  if twflags.vclock() != 0 {
-    wait_counted(if d < 0 { 0 } else { d })
-  } else if target.arch == TargetArch.Wasm32 {
-    let _c = rt.clock_sleep_or_cancel(d)
   }
 }
 

@@ -1,5 +1,21 @@
 # prelude changes
 
+## 2026-12-04: fix: wasm: Clock.sleep in a test module waits on the virtual clock
+
+- Kind: fix
+- Commit: this commit
+- Found by: std/task's module tests skipped on wasm (task #1327)
+- Go reference: none (Go's testing has no virtual clock)
+- Test: std/task_test.xo "a with_timeout after one that timed out works under its own deadline, not the passed one (task #1327)" and the 7 std/task tests no longer skipped on wasm
+- Shipped in: not yet released
+
+In a WASI test module, `Clock.sleep` and the sleep under `sleep_or_cancel`
+went straight to the test world's clock, which moved at once and never
+yielded, so a sleep was not a cancellation point. They now record the sleep
+for `FakeClock.sleeps` and then sleep on the task runtime's virtual clock,
+where a cancel or a timeout ends them (std/changes/task.md has the
+std/task side).
+
 ## 2026-12-02: perf: List.filled and one-element repeat of Bool and Float fill in bulk
 
 - Kind: perf

@@ -463,6 +463,9 @@ fn wasi_h_release(p: Int)
 /// (the task runtime's $mono, WASI's monotonic clock), sysio.mono_ns's
 /// wasm arm
 fn wasi_mono_ns() -> Int
+/// wasm only (task #1327): the task runtime's clock reads the virtual
+/// now at address p from here on (twrun.start in a WASI test module)
+fn wasi_vclock(p: Int)
 /// wasm only (decision 0447 R2c): a detached task scope for hserve's
 /// server record (native tasks.scope_detached), its group, and its close
 /// (mode: 1 cancels every task, as tasks.scope_close), which waits for its

@@ -1654,7 +1654,9 @@ fn (var g: Gen) find_susp() {
           if rt9_blocking(name) {
             s = true
           }
-        } else if name.starts_with("rt.") && rt3_direct(name.trim_prefix("rt.")) {
+        } else if name.starts_with("rt.") && rt3_direct(name.trim_prefix("rt.")) && name != "rt.wasi_vclock" {
+          // (rt.wasi_vclock alone does not bring the task runtime: a
+          // test module with no task runtime has no scheduler clock)
           g.conc = true
           if rt3_blocking(name) {
             s = true

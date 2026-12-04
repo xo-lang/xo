@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (wasm, task #1327): in a WASI test module (`xo test --backend=wasm`), `Clock.sleep` now waits on the test world's virtual clock in the task runtime's scheduler: a sleeping task is canceled by its scope, `with_timeout`, or `s.cancel`, and the clock moves to the earliest deadline when every task waits, as on native. It moved the clock at once and returned, so a timeout never cut a sleep. And on wasm a `with_timeout` whose deadline fired no longer leaves `task.deadline` at the passed time for the next `with_timeout`.
 - Fix (std/cbor, task #1320): decode errors use fxamacker/cbor's texts: `invalid simple value N for type primitives`, `unexpected "break" code`, `wrong element type KIND for indefinite-length KIND`, `indefinite-length KIND chunk is not definite-length`, `invalid UTF-8 string`. Code matching the old texts needs the new ones.
 - Fix (--backend=arm64 and amd64, task #1308): a native build that fails writing a file it was asked for (`--asm=PATH`, an object, the program's stage, a Windows resource object) removes its private work directory (`<build dir>/<arch>/w-HEX`) too, as #1305 did for a failed link.
 - Fix (--backend=arm64 and amd64, task #1305): a native build whose link fails, or that is stopped by SIGINT or SIGTERM, removes its private work directory (`<build dir>/<arch>/w-HEX`, the program's assembly and objects) instead of leaving it in the user cache until the prune, as LLVM builds do since #1303; `XO_KEEP_ASM=1` still keeps the files.

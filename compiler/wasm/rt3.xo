@@ -55,7 +55,7 @@ fn rt3_blocking(name: Str) -> Bool {
 
 /// The runtime functions of rt3.xo called with the operands' leaves.
 fn rt3_direct(name: Str) -> Bool {
-  name is "wasi_mono_ns" | "wasi_park_wait" | "wasi_park_signal" | "wasi_scope_new" | "wasi_scope_group" | "wasi_scope_close" | "scope_open" | "scope_close" | "scope_cancel" | "scope_group" | "scope_fail_task" | "scope_fail_site" | "task_spawn" | "task_await" | "task_result" | "task_done" | "task_unwound" | "fault_rethrow" | "is_canceled" | "shield_begin" | "shield_end" | "shield_abort" | "chan_new" | "chan_send" | "chan_recv" | "chan_try_send" | "chan_try_recv" | "chan_close" | "chan_len" | "mutex_new" | "mutex_lock" | "mutex_try_lock" | "mutex_unlock" | "mutex_unlock_put" | "mutex_reset" | "mutex_rlock" | "mutex_runlock" | "atomic_new" | "atomic_get" | "atomic_set" | "atomic_swap" | "atomic_cas" | "atomic_add" | "atomic_max" | "atomic_and" | "atomic_or" | "select_new" | "select_recv" | "select_send" | "select_after" | "select_wait" | "select_take" | "prog_group_set" | "prog_group_clear" | "prog_group" | "clock_now" | "task_deadline_left" | "clock_sleep" | "clock_sleep_or_cancel" | "scope_deadline" | "scope_timed_out" | "h_zero" | "tick" | "budget_open" | "budget_end" | "task_stopping"
+  name is "wasi_mono_ns" | "wasi_vclock" | "wasi_park_wait" | "wasi_park_signal" | "wasi_scope_new" | "wasi_scope_group" | "wasi_scope_close" | "scope_open" | "scope_close" | "scope_cancel" | "scope_group" | "scope_fail_task" | "scope_fail_site" | "task_spawn" | "task_await" | "task_result" | "task_done" | "task_unwound" | "fault_rethrow" | "is_canceled" | "shield_begin" | "shield_end" | "shield_abort" | "chan_new" | "chan_send" | "chan_recv" | "chan_try_send" | "chan_try_recv" | "chan_close" | "chan_len" | "mutex_new" | "mutex_lock" | "mutex_try_lock" | "mutex_unlock" | "mutex_unlock_put" | "mutex_reset" | "mutex_rlock" | "mutex_runlock" | "atomic_new" | "atomic_get" | "atomic_set" | "atomic_swap" | "atomic_cas" | "atomic_add" | "atomic_max" | "atomic_and" | "atomic_or" | "select_new" | "select_recv" | "select_send" | "select_after" | "select_wait" | "select_take" | "prog_group_set" | "prog_group_clear" | "prog_group" | "clock_now" | "task_deadline_left" | "clock_sleep" | "clock_sleep_or_cancel" | "scope_deadline" | "scope_timed_out" | "h_zero" | "tick" | "budget_open" | "budget_end" | "task_stopping"
 }
 
 /// The WASI imports of the task runtime: the clocks and waiting for one.
@@ -80,6 +80,9 @@ fn rt3_globals() -> Str {
     (global $stop_ch (mut i32) (i32.const 0))
     (global $stop_grace (mut i64) (i64.const 30000000000))
     (global $stop_at (mut i64) (i64.const 0))
+    ;; a WASI test module's virtual clock (rt.wasi_vclock): the address
+    ;; of the test world's virtual now, 0 for the real clock (task #1327)
+    (global $vclock (mut i32) (i32.const 0))
     (global $stop_root (mut i32) (i32.const 0))
     (global $ssb (mut i32) (i32.const 0))
     (global $ssn (mut i32) (i32.const 0))
@@ -288,7 +291,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     ;; a shield's token: the start time ($mono ns) times 2, plus the
     ;; unwinding flag it hides (llrt ctx.xo's shield_begin)
     (func $shield_begin (result i64) (local $t i64)
-      call $mono
+      call $mono_real
       i64.const 1
       i64.shl
       global.get $unw
@@ -316,7 +319,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.const 1
       i32.and
       global.set $unw
-      call $mono
+      call $mono_real
       local.get $t
       i64.const 1
       i64.shr_u
@@ -682,8 +685,21 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.sub
       global.set $nact)
 
-    ;; the monotonic clock in nanoseconds (WASI clock_time_get)
+    ;; the scheduler's clock in nanoseconds: the test world's virtual
+    ;; now in a test module with a virtual clock (rt.wasi_vclock), else
+    ;; the monotonic one; sleeps, timeouts and selects' timers read it
     (func $mono (result i64)
+      global.get $vclock
+      if
+        global.get $vclock
+        i64.load
+        return
+      end
+      call $mono_real)
+
+    ;; the monotonic clock in nanoseconds (WASI clock_time_get): budgets
+    ;; and shields measure real time
+    (func $mono_real (result i64)
       i32.const 1
       i64.const 1
       i32.const 16
@@ -790,7 +806,16 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     ;; rt.wasi_mono_ns: the monotonic clock for llrt's sysio.mono_ns
     ;; (decision 0447 R2a)
     (func $wasi_mono_ns (result i64)
-      call $mono)
+      call $mono_real)
+
+    ;; rt.wasi_vclock: the scheduler's clock becomes the test world's
+    ;; virtual now at p (twrun.start, task #1327): a sleep parks until the
+    ;; clock reaches its end, and when every task waits the clock moves
+    ;; to the earliest deadline ($sleep_until), as native's tw_kick
+    (func $wasi_vclock (param $p i64)
+      local.get $p
+      i32.wrap_i64
+      global.set $vclock)
 
     ;; rt.clock_now: the wall clock in Unix nanoseconds
     (func $clock_now (result i64)
@@ -953,6 +978,14 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $d
       i64.ge_s
       if
+        return
+      end
+      ;; a virtual clock moves to d at once
+      global.get $vclock
+      if
+        global.get $vclock
+        local.get $d
+        i64.store
         return
       end
       ;; the subscription at 64: userdata, tag 0 (clock), clock id 1,
@@ -1482,6 +1515,18 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
           local.get $s
           i64.load offset=72
           global.set $tdl
+        else
+          ;; a deadline that fired ($timers zeroed its word and set the
+          ;; timed out flag): task.deadline goes back to the one before
+          ;; it too, or the next with_timeout kept the passed one (task
+          ;; #1327)
+          local.get $s
+          i32.load offset=56
+          if
+            local.get $s
+            i64.load offset=72
+            global.set $tdl
+          end
         end
         local.get $mode
         i64.eqz
@@ -3163,7 +3208,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
     ;; its stretch are globals saved with the task
 
     (func $bud_mark
-      call $mono
+      call $mono_real
       global.set $budrun
       global.get $abytes
       global.set $budam)
@@ -3232,7 +3277,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       global.get $budleft
       i64.sub
       local.set $steps
-      call $mono
+      call $mono_real
       local.tee $now
       global.get $budrun
       i64.sub

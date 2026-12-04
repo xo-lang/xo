@@ -1,5 +1,22 @@
 # std/task changes
 
+## 2026-12-04: fix: wasm: a sleep is canceled by a timeout in a test module, and a fired deadline is restored
+
+- Kind: fix
+- Commit: this push
+- Found by: std/task_test.xo on wasm (task #1325's gate: 7 tests failed, skipped until this fix, task #1327)
+- Go reference: none (Go's tests run on a real clock; Xo's test world is decision 0083)
+- Test: std/task module tests with `--backend=wasm`: 7 tests failed before (a sleep was not ended by a cancel or timeout), 20 pass after; "a with_timeout after one that timed out works under its own deadline" fails before (Ok(0s) for Ok(1s)) and passes after
+
+In a WASI test module `Clock.sleep` moved the test world's virtual clock
+by its duration and returned at once, so no cancel or timeout could end
+it. The task runtime's scheduler now reads the virtual now (rt.wasi_vclock),
+a sleep parks there and is a cancellation point, and when every task
+waits the clock moves to the earliest deadline. Separately, when a
+`with_timeout` deadline fired, the scope's close did not restore the
+deadline before it (on any wasm program), so the next `with_timeout`
+ran under the passed one.
+
 ## 2026-11-22: fix: a C call made right after another is not interrupted by the preemption signal
 
 - Kind: fix
