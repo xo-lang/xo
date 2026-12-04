@@ -1,5 +1,16 @@
 # std/brotli changes
 
+## 2026-12-04: test: google/brotli's test streams, changed streams checked by the brotli CLI, and encodes at every quality and window
+
+- Kind: test (no code change)
+- Commit: this push
+- Found by: task #1341 (brotli conformance)
+- Go reference: andybalholm/brotli v1.2.2; google/brotli v1.2.0 tests/testdata and its CLI as the reference
+- Change: std/testdata/brotli holds every google/brotli test stream (45, x and empty's alternate encodings included) and andybalholm's test files (Opticks, issue22) as streams; std/brotli_test.xo decodes each to its original's SHA-256, checks 4245 changed streams (every prefix and bit flip of the small streams, every first byte of x.compressed, trailing bytes, cuts of large streams) against Go's answer, the brotli CLI agreeing on all 4245 whether each is good (truncated, WINDOW_BITS, RESERVED, EXUBERANT_NIBBLE and 13 more error kinds), and encodes 2428 cases (quality 0 to 11, window 10 to 24 on the small files, window 22 or the default on the large) to Go's bytes, each decoded by the CLI
+- Test: std/brotli_test.xo "as google/brotli: ..." (3 tests, 23 s on the Mac)
+- Affected: none. 4 of 2428 encodes are over 2% larger than the CLI's at the same settings, all andybalholm's own output at qualities 0 to 2 on small inputs (quickfox_repeated 213, 92, 68 bytes against 203, 89, 65; cp1251-utf16le q0 w10 991 against 965); listed in ENC_OVER
+- Shipped in: not yet released
+
 ## 2026-12-01: perf: qualities 5 to 9 pass the hash tables to store_range directly again
 
 - Kind: perf (no output change)
