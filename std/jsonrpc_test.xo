@@ -1,5 +1,6 @@
 // std/jsonrpc module tests (the corpus is internal/stdtest/testdata/corpus/jsonrpc).
 use std/json
+use std/testing
 
 test "an error's code must be an integer, and a null message is no message (TestJsonrpcFuzz, task #115)" {
   // the specification: code MUST be an integer; the Go SDK's int64 field
@@ -263,4 +264,155 @@ test "an id that is not a string, a number or null is an invalid request" {
     Ok(Message.Req(r)) => expect(r.is_call()) == false
     _ => expect("a request") == "decoded"
   }
+}
+
+// The Go reference property (decision 0764 item 7, task #1393):
+// internal/goref/jsonrpc decodes a message text with
+// github.com/modelcontextprotocol/go-sdk v1.8.0's jsonrpc package and
+// renders it as scripts/stdcorpus/jsonrpcoracle does; `xo test --fuzz
+// --ref` compares std/jsonrpc's decode. The specification's section 7
+// examples are the tests above.
+
+fn jr_s(s: Str) -> Str { json.Value.Str(s).encode() }
+
+fn jr_kv(g: testing.Gen, k: Str, v: Str) -> Str { jr_s(k) + ":" + g.pick(["", " ", "\t", "\n", " \n "]) + v }
+
+/// The members in a random order, joined with a random separator.
+fn jr_order(g: testing.Gen, parts: List[Str]) -> Str {
+  var out: List[Str] = []
+  for p in parts {
+    let at = g.int_in(0, out.len())
+    out = out[..at] + [p] + out[at..]
+  }
+  out.join(g.pick([",", ", ", " ,", ",\n"]))
+}
+
+fn jr_err(g: testing.Gen) -> Str {
+  var ps: List[Str] = []
+  if g.chance(8) {
+    ps.push(jr_kv(g, "code", g.pick(["-32700", "-32600", "-32601", "-32602", "-32603", "-32000", "0", "-1.5", "\"x\""])))
+  } else {
+    ps.push(jr_kv(g, "code", g.pick(["-32603", "-32601", "-32000"])))
+  }
+  if g.chance(2) {
+    ps.push(jr_kv(g, "message", g.pick(["\"m\"", "null", "1", "{}", "\"Method not found\""])))
+  }
+  if g.chance(3) {
+    ps.push(jr_kv(g, "data", g.pick(JR_VALS)))
+  }
+  jr_order(g, ps)
+}
+
+const JR_METHODS: List[Str] = ["initialize", "tools/call", "notifications/progress", "x", "a/b.c", "é", ""]
+
+const JR_IDS: List[Str] = ["1", "-2", "0", "\"abc\"", "null", "1.5", "-7", "1e3", "true", "{}", "[]", "9223372036854775807", "\"é\""]
+
+const JR_VALS: List[Str] = ["1", "-2", "\"s\"", "true", "null", "[]", "{}", "[1,2]", "{\"a\":1,\"b\":[true,\"x\"]}", "\"<&>\"", "\"tab\\there\"", "{\"k\":{\"n\":\"v\"}}", "0.5", "\"\\u2028\""]
+
+fn jr_field(g: testing.Gen, kind: Int) -> Str {
+  var parts: List[Str] = []
+  let ver = if g.chance(8) { jr_kv(g, "jsonrpc", g.pick(["\"2.0\"", "\"1.0\"", "2", "null", "true"])) } else { jr_kv(g, "jsonrpc", "\"2.0\"") }
+  if kind == 0 || kind == 2 || kind == 3 || kind == 5 {
+    if g.chance(9) {
+      parts.push(ver)
+    }
+    if kind == 3 {
+      parts.push(jr_kv(g, "method", g.pick(["1", "null", "[]", "{}", "true"])))
+    } else {
+      parts.push(jr_kv(g, "method", jr_s(g.pick(JR_METHODS))))
+    }
+    if g.chance(2) || kind != 2 {
+      parts.push(jr_kv(g, "id", g.pick(JR_IDS)))
+    }
+    if g.chance(2) {
+      parts.push(jr_kv(g, "params", g.pick(JR_VALS)))
+    }
+    if g.chance(8) {
+      parts.push(jr_kv(g, g.pick(["extra", "method", "id", "jsonrpc"]), g.pick(JR_VALS)))
+    }
+  } else {
+    parts.push(ver)
+    parts.push(jr_kv(g, "id", g.pick(JR_IDS)))
+    if kind == 4 {
+      parts.push(jr_kv(g, "error", jr_err(g)))
+      if g.chance(4) {
+        parts.push(jr_kv(g, "result", g.pick(JR_VALS)))
+      }
+    } else {
+      parts.push(jr_kv(g, "result", g.pick(JR_VALS)))
+      if kind == 6 && g.chance(2) {
+        parts.push(jr_kv(g, "error", jr_err(g)))
+      }
+    }
+  }
+  jr_order(g, parts)
+}
+
+/// v as the oracle renders JSON: keys sorted, numbers as Go's float64.
+fn jr_canon(v: json.Value?) -> Str {
+  match v {
+    None => "-"
+    Some(x) => jr_canon_value(x)
+  }
+}
+
+fn jr_canon_value(v: json.Value) -> Str {
+  match v {
+    json.Value.Object(fs) => {
+      var ks: List[Str] = []
+      for (k, _) in fs {
+        ks.push(k)
+      }
+      ks = ks.sort()
+      var parts: List[Str] = []
+      for k in ks {
+        parts.push(json.Value.Str(k).encode() + ":" + jr_canon_value(v.get(k) ?? json.Value.Null))
+      }
+      "{" + parts.join(",") + "}"
+    }
+    json.Value.List(xs) => {
+      var parts: List[Str] = []
+      for x in xs {
+        parts.push(jr_canon_value(x))
+      }
+      "[" + parts.join(",") + "]"
+    }
+    _ => v.encode()
+  }
+}
+
+fn jr_show_id(id: Id?) -> Str {
+  match id {
+    None => "none"
+    Some(Id.Int(n)) => "int ${n}"
+    Some(Id.Str(s)) => "str ${s}"
+  }
+}
+
+fn jr_show(text: Str) -> Str {
+  match decode(text) {
+    Err(_) => "error"
+    Ok(Message.Req(r)) => "request id=${jr_show_id(r.id)} method=${r.method} params=${jr_canon(r.params)}"
+    Ok(Message.Resp(r)) => {
+      let s = "response id=${jr_show_id(r.id)}"
+      match r.error {
+        Some(e) => s + " error=${e.code}/${e.message}/${jr_canon(e.data)}"
+        None => s + " result=${jr_canon(Some(r.result))}"
+      }
+    }
+  }
+}
+
+test "std/jsonrpc decodes as go-sdk's jsonrpc package (reference internal/goref/jsonrpc)" for g: testing.Gen {
+  testing.reference("jsonrpc")
+  var text = jr_field(g, g.int_in(0, 6))
+  if g.chance(10) {
+    // a cut, or bytes after the message
+    if g.chance(2) && text.len() > 0 {
+      text = text.bytes()[..g.int_in(0, text.len() - 1)].to_str_lossy()
+    } else {
+      text = text + g.pick(["x", "]", "}", "\x00", " "])
+    }
+  }
+  g.expect("dec", text.bytes(), jr_show(text).bytes().to_hex())
 }

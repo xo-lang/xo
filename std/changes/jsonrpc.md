@@ -1,5 +1,16 @@
 # std/jsonrpc changes
 
+## 2026-12-04: test: a Go-reference property for decoding (task #1393)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1393 (Go-reference gaps, rank 16)
+- Go reference: github.com/modelcontextprotocol/go-sdk v1.8.0's jsonrpc.DecodeMessage
+- Test: std/jsonrpc_test.xo "std/jsonrpc decodes as go-sdk's jsonrpc package (reference internal/goref/jsonrpc)": 5000 generated messages (requests with and without an id or params, responses with a result, an error or both, wrong versions and member types, extra and duplicate members, ids of every type, errors missing a code or message, cut and trailing bytes), seeds 1 to 4; the section 7 examples are the tests above
+- Shipped in: not yet released
+
+No behavior change.
+
 ## 2026-12-03: test: every section 7 example, every error code, and net/rpc/jsonrpc's wire cases
 
 - Kind: test
