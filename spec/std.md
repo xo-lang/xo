@@ -5846,9 +5846,18 @@ Rules, in order:
 
 - `--name value`, `--name=value`, `-n value`, `-nvalue`, `-n=value`. A
   bool flag takes no separate value: `--verbose`, `-v`, or
-  `--verbose=true|false|1|0`. Short bool flags combine (`-vq`); a short
+  `--verbose=true|false|1|0` (only those four; Go's flag also takes `t`,
+  `T`, `TRUE`, `F` and the like). An int flag's value is `Int.parse`:
+  decimal with an optional sign (`-5`, `+5`), no `0x`, `0o`, `0b` or `_`
+  (Go's flag takes `0x23` and `0o7`). Short bool flags combine (`-vq`); a short
   flag that takes a value ends the cluster (`-vn5`). A value may start
-  with `-` (`--name -x`). Given twice, the last value wins, except for a
+  with `-` (`--name -x`).
+- A long flag name is lowercase letters, digits and `-`, not first
+  (`dry-run`, `v2`); a short name is one letter or digit, either case; a
+  command name is letters, digits, `.`, `_` and `-`, not first. Any other
+  name faults when the command is parsed (owner, ask #672: Go's flag
+  allows any name). The bool, int and name rules are kept by design
+  (ADR 0160). Given twice, the last value wins, except for a
   `strs_flag`, which collects every value in order.
 - `--` ends the flags: every later argument is positional. `-` alone is
   positional.
