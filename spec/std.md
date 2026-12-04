@@ -10853,8 +10853,10 @@ fn to_json(text: Str) -> Str ! YamlErr
   included: the head, line and foot comments of a Node are written where yaml.v3 writes them.
 - `to_json` is the first document as JSON text, as yaml.v3 decoded into an `any` and written by encoding/json: keys sorted, aliases
   and merge keys resolved, an empty document `null`, an error for NaN and the infinities. Deviations: `<`, `>` and `&` are
-  written as they are (Go writes `\u003c`, `\u003e`, `\u0026`; both are valid JSON), a timestamp is its text, and compared
-  documents leave out non-string keys, integers above the int64 range and invalid UTF-8.
+  written as they are (Go writes `\u003c`, `\u003e`, `\u0026`; both are valid JSON), a timestamp is its text,
+  a non-string mapping key is its text (`a: {b: c, 1: d}` is `{"a":{"1":"d","b":"c"}}`; yaml.v3 into an
+  `any` makes a map[interface{}]interface{}, which Go's encoding/json refuses, owner question #663), and
+  compared documents leave out integers above the int64 range and invalid UTF-8.
 - Not yet (later stages): Time and Node fields, inline Maps.
 
 ## 64. std/amqp

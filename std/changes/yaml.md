@@ -1,5 +1,17 @@
 # std/yaml changes
 
+## 2026-12-04: docs: to_json writes a non-string mapping key as its text (owner question #663)
+
+- Kind: docs
+- Commit: this push
+- Found by: owner question #663 (kept as is by the owner); task #1374
+- Go reference: gopkg.in/yaml.v3 v3.0.1 and encoding/json: decoding `a: {b: c, 1: d}` into an `any` makes a map[interface{}]interface{}, which json.Marshal refuses
+- Test: std/yaml_test.xo's unmarshalTests row `a: {b: c, 1: d}` pins `{"a":{"1":"d","b":"c"}}`; `xo test --std-module=yaml`
+- Shipped in: not yet released
+
+No behavior changed: `spec/std.md` 63 and `yaml.to_json`'s doc now state
+the rule, and the test row that was left out for it is in.
+
 ## 2026-12-03: test: gopkg.in/yaml.v3 v3.0.1's decode_test.go unmarshalTests rows (task #1302)
 
 - Kind: test

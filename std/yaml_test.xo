@@ -259,9 +259,10 @@ test "a document decodes to yaml.v3's any, as to_json (decode_test.go unmarshalT
   ("scalar: | # Comment\n\n literal\n\n \ttext\n\n", "OK {\"scalar\":\"\\nliteral\\n\\n\\ttext\\n\"}"),
   ("scalar: > # Comment\n\n folded\n line\n \n next\n line\n  * one\n  * two\n\n last\n line\n\n", "OK {\"scalar\":\"\\nfolded line\\nnext line\\n * one\\n * two\\n\\nlast line\\n\"}"),
   ("a: {b: c}", "OK {\"a\":{\"b\":\"c\"}}"),
-  // "a: {b: c, 1: d}" is left out: Go's json.Marshal of yaml.v3's
-  // map[interface{}]interface{} fails, std/yaml's to_json stringifies the
-  // key (xw question #663).
+  // yaml.v3 into an `any` makes a map[interface{}]interface{} here, which
+  // Go's json.Marshal refuses; std/yaml writes a non-string key as its
+  // text (owner question #663).
+  ("a: {b: c, 1: d}", "OK {\"a\":{\"1\":\"d\",\"b\":\"c\"}}"),
   ("a: &x 1\nb: &y 2\nc: *x\nd: *y\n", "OK {\"a\":1,\"b\":2,\"c\":1,\"d\":2}"),
   ("a: &a [1, 2]\nb: *a", "OK {\"a\":[1,2],\"b\":[1,2]}"),
   ("a: &a {c: 1}\nb: *a", "OK {\"a\":{\"c\":1},\"b\":{\"c\":1}}"),
