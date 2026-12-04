@@ -1,5 +1,16 @@
 # std/term changes
 
+## 2026-12-03: test: the module's first test file (task #1323)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1323: std/term had no _test.xo, so `xo test --std-module=term` ran nothing
+- Go reference: the ANSI SGR layout fatih/color writes (ESC[<code>m text ESC[0m), golang.org/x/term v0.48.0's vt100EscapeCodes and MockTerminal answers (terminal_test.go, BSD-3-Clause)
+- Test: std/term_test.xo: 5 tests, 0 skipped; the editor rows are a sample whose answers internal/stdtest/testdata/corpus/term regenerates from x/term
+- Shipped in: not yet released
+
+No behavior change. The coverage: every Painter style's bytes and the off painter, the vt100 codes, color_enabled over NO_COLOR, FORCE_COLOR, CLICOLOR_FORCE, TERM=dumb and the tty (an injected Env and Stdio), strip over SGR, CSI, lone ESC and non-ASCII text, and five line-editor sessions (end of input, a typed line, a right arrow, a bracketed paste with backspace, a 15 column width).
+
 ## 2026-11-18: fix: a byte that is not UTF-8 no longer stalls read_line
 
 - Kind: fix
