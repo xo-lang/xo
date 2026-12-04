@@ -37,7 +37,7 @@ differs from this file, this file is current.
 
 1. Start: read this file, your resume note (the path the lead gave you),
    and agent-tools.md; `XW_AS=NAME ~/xo-lead/xw/bin/xw queue NAME` for
-   your queue (NAME: xo-lang-1, xo-lang-2, xo-4c, ds-1, ds-2; ADR
+   your queue (NAME: xo-lang-1, xo-lang-2, ds-1, ds-2; ADR
    0658). Ack each assigned task and each decision sent to you in the
    same tool round (`xw task ack ID`, `xw ack ID`; `xw decisions --open
    --agent NAME`). Your top task is the next item; a task marked
@@ -168,14 +168,13 @@ only in a note, a chat or a message:
 
 A closed agent is gone for good (owner, 2026-11-20, xw decision #225):
 never assign it work or wait on it; the lead moves its area and open
-tasks to a current agent. Retired: the first Xo Lang 2, Xo Lang 3, Azure 1, xw-1 (2026-12-04,
-xw decision #645: xo-lang-2 took its area and tasks).
+tasks to a current agent. Retired: the first Xo Lang 2, Xo Lang 3, Azure 1, xw-1 and xo-4c (2026-12-04,
+xw decisions #645 and #647: xo-lang-2 took their areas and tasks).
 
 | Session | Area |
 |---|---|
 | Xo Lang 1 | compiler, backends (arm64, x86-64, LLVM), new targets (FreeBSD, riscv64), the language, toolchain, Windows |
-| xo-4c | std/ui, std (ports, std/changes logs), the cloud SDKs, website articles |
-| xo-lang-2 | process and gates, lead tools, and workstream (xw), the agent work system (decisions 0658, 0785; private repo xo-lang/workstream) |
+| xo-lang-2 | process and gates, lead tools, workstream (xw, decisions 0658, 0785; private repo xo-lang/workstream), std/ui, std (ports, std/changes logs), the cloud SDKs, website articles |
 | ds-1, ds-2 | std test gaps (DeepSeek trial, owner 2026-12-03) |
 | Xo Lead | merges, tiers, hosts, owner decisions |
 
