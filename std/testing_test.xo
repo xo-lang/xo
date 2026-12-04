@@ -3747,3 +3747,312 @@ test "std/json decodes, compacts and decodes typed records as Go's encoding/json
     g.expect("fields", s, jf_fields(s).bytes().to_hex())
   }
 }
+
+// Go's encoding/xml marshal_test.go marshalTests rows and read_test.go
+// Unmarshal tests (Copyright 2009 The Go Authors, BSD-style license) for the
+// types derive Xml supports (task #1346). Go names some roots with XMLName
+// (port, book, spaceship, result, casing); derive Xml names the root for the
+// struct, so those rows expect the Xo struct's name where Go's text has
+// XMLName's. Go's float32 rows (Pi) have no counterpart (Float is float64),
+// nor its rows with an Int, Float or Bool ,chardata field (Event, Movie,
+// Universe, Particle): derive Xml takes chardata into a Str only (XO0426),
+// and its empty struct{} presence field is a struct with one omitempty
+// attribute here (an empty struct is an opaque handle, XO0605).
+
+struct GxPassenger {
+  name: List[Str]
+  weight: Float
+} derive Xml
+
+struct GxShip {
+  name xml "name,attr": Str
+  pilot xml "pilot,attr": Str
+  drive: Int
+  age: Int
+  passenger: List[GxPassenger]
+} derive Xml
+
+struct GxPort {
+  kind xml "type,attr,omitempty": Str
+  number xml ",chardata": Str
+} derive Xml
+
+struct GxBook {
+  title xml ",chardata": Str
+} derive Xml
+
+struct GxNestedItems {
+  items xml "Items>item": List[Str]
+  item1 xml "Items>item1": List[Str]
+} derive Xml
+
+struct GxNestedOrder {
+  field1 xml "parent>c": Str
+  field2 xml "parent>b": Str
+  field3 xml "parent>a": Str
+} derive Xml
+
+struct GxMixedNested {
+  a xml "parent1>a": Str
+  b: Str
+  c xml "parent1>parent2>c": Str
+  d xml "parent1>d": Str
+} derive Xml
+
+struct GxNameCasing {
+  xy xml "Xy": Str
+  xy_upper xml "XY": Str
+  xy_attr xml "Xy,attr": Str
+  xy_upper_attr xml "XY,attr": Str
+} derive Xml
+
+struct GxAttrTest {
+  i xml "Int,attr": Int
+  named xml "int,attr": Int
+  f xml "Float,attr": Float
+  u8 xml "Uint8,attr": Int
+  b xml "Bool,attr": Bool
+  s xml "Str,attr": Str
+  bytes xml "Bytes,attr": Str
+} derive Xml
+
+struct GxOmitAttrTest {
+  i xml "Int,attr,omitempty": Int
+  named xml "int,attr,omitempty": Int
+  f xml "Float,attr,omitempty": Float
+  u8 xml "Uint8,attr,omitempty": Int
+  b xml "Bool,attr,omitempty": Bool
+  s xml "Str,attr,omitempty": Str
+  bytes xml "Bytes,attr,omitempty": Str
+  p_str xml "PStr,attr,omitempty": Str?
+} derive Xml
+
+struct GxEmpty {
+  x xml "x,attr,omitempty": Str
+} derive Xml
+
+struct GxPresenceTest {
+  exists xml "Exists": GxEmpty?
+} derive Xml
+
+struct GxOmitFieldTest {
+  i xml "Int,omitempty": Int
+  named xml "int,omitempty": Int
+  f xml "Float,omitempty": Float
+  u8 xml "Uint8,omitempty": Int
+  b xml "Bool,omitempty": Bool
+  s xml "Str,omitempty": Str
+  bytes xml "Bytes,omitempty": Str
+  p_str xml "PStr,omitempty": Str?
+  ptr xml "Ptr,omitempty": GxPresenceTest?
+} derive Xml
+
+struct GxRecurseA {
+  a xml "A": Str
+  b xml "B": GxRecurseB?
+} derive Xml
+
+struct GxRecurseB {
+  a xml "A": GxRecurseA?
+  b xml "B": Str
+} derive Xml
+
+struct GxIgnoreTest {
+  public_secret xml "-": Str
+} derive Xml
+
+struct GxStrings {
+  x xml "A>B,omitempty": List[Str]
+} derive Xml
+
+struct GxNestedAndChardata {
+  ab xml "A>B": List[Str]
+  chardata xml ",chardata": Str
+} derive Xml
+
+fn gx_eq(got: Str, want: Str) {
+  if got != want {
+    fault("got  ${got.quote()}\nwant ${want.quote()}")
+  }
+}
+
+// TestMarshal: each row encodes to Go's text; TestUnmarshal: a row that is
+// not MarshalOnly decodes back to its value (checked by encoding it again)
+test "derive Xml encodes Go's marshalTests rows and decodes them back" {
+  let ship = GxShip{name: "Heart of Gold", pilot: "Computer", drive: 1, age: 1, passenger: [GxPassenger{name: ["Zaphod", "Beeblebrox"], weight: 7.25}, GxPassenger{name: ["Trisha", "McMillen"], weight: 5.5}, GxPassenger{name: ["Ford", "Prefect"], weight: 7.0}, GxPassenger{name: ["Arthur", "Dent"], weight: 6.75}]}
+  let ship_xml = "<GxShip name=\"Heart of Gold\" pilot=\"Computer\"><drive>1</drive><age>1</age><passenger><name>Zaphod</name><name>Beeblebrox</name><weight>7.25</weight></passenger><passenger><name>Trisha</name><name>McMillen</name><weight>5.5</weight></passenger><passenger><name>Ford</name><name>Prefect</name><weight>7</weight></passenger><passenger><name>Arthur</name><name>Dent</name><weight>6.75</weight></passenger></GxShip>"
+  gx_eq((xml.encode_value(ship).ok() ?? "error"), ship_xml)
+  gx_eq((xml.encode_value(xml.decode[GxShip](ship_xml).or_fault("ship")).ok() ?? "error"), ship_xml)
+
+  for (v, want) in [(GxPort{kind: "ssl", number: "443"}, "<GxPort type=\"ssl\">443</GxPort>"), (GxPort{kind: "", number: "443"}, "<GxPort>443</GxPort>"), (GxPort{kind: "<unix>", number: ""}, "<GxPort type=\"&lt;unix&gt;\"></GxPort>")] {
+    gx_eq((xml.encode_value(v).ok() ?? "error"), want)
+    gx_eq((xml.encode_value(xml.decode[GxPort](want).or_fault("port")).ok() ?? "error"), want)
+  }
+  gx_eq((xml.encode_value(GxBook{title: "Pride & Prejudice"}).ok() ?? "error"), "<GxBook>Pride &amp; Prejudice</GxBook>")
+  gx_eq(xml.decode[GxBook]("<GxBook>Pride &amp; Prejudice</GxBook>").or_fault("book").title, "Pride & Prejudice")
+
+  // a>b
+  let items = [
+    (GxNestedItems{items: [], item1: []}, "<GxNestedItems><Items></Items></GxNestedItems>"),
+    (GxNestedItems{items: [], item1: ["A"]}, "<GxNestedItems><Items><item1>A</item1></Items></GxNestedItems>"),
+    (GxNestedItems{items: ["A", "B"], item1: []}, "<GxNestedItems><Items><item>A</item><item>B</item></Items></GxNestedItems>"),
+    (GxNestedItems{items: ["A", "B"], item1: ["C"]}, "<GxNestedItems><Items><item>A</item><item>B</item><item1>C</item1></Items></GxNestedItems>"),
+  ]
+  for (v, want) in items {
+    gx_eq((xml.encode_value(v).ok() ?? "error"), want)
+    gx_eq((xml.encode_value(xml.decode[GxNestedItems](want).or_fault("items")).ok() ?? "error"), want)
+  }
+  let order = "<GxNestedOrder><parent><c>C</c><b>B</b><a>A</a></parent></GxNestedOrder>"
+  gx_eq((xml.encode_value(GxNestedOrder{field1: "C", field2: "B", field3: "A"}).ok() ?? "error"), order)
+  gx_eq((xml.encode_value(xml.decode[GxNestedOrder](order).or_fault("order")).ok() ?? "error"), order)
+  let mixed = "<GxMixedNested><parent1><a>A</a></parent1><b>B</b><parent1><parent2><c>C</c></parent2><d>D</d></parent1></GxMixedNested>"
+  gx_eq((xml.encode_value(GxMixedNested{a: "A", b: "B", c: "C", d: "D"}).ok() ?? "error"), mixed)
+  gx_eq((xml.encode_value(xml.decode[GxMixedNested](mixed).or_fault("mixed")).ok() ?? "error"), mixed)
+
+  let casing = "<GxNameCasing Xy=\"mixedA\" XY=\"upperA\"><Xy>mixed</Xy><XY>upper</XY></GxNameCasing>"
+  gx_eq((xml.encode_value(GxNameCasing{xy: "mixed", xy_upper: "upper", xy_attr: "mixedA", xy_upper_attr: "upperA"}).ok() ?? "error"), casing)
+  gx_eq((xml.encode_value(xml.decode[GxNameCasing](casing).or_fault("casing")).ok() ?? "error"), casing)
+
+  // attributes, with and without omitempty
+  let attrs = "<GxAttrTest Int=\"8\" int=\"9\" Float=\"23.5\" Uint8=\"255\" Bool=\"true\" Str=\"str\" Bytes=\"byt\"></GxAttrTest>"
+  gx_eq((xml.encode_value(GxAttrTest{i: 8, named: 9, f: 23.5, u8: 255, b: true, s: "str", bytes: "byt"}).ok() ?? "error"), attrs)
+  gx_eq((xml.encode_value(xml.decode[GxAttrTest](attrs).or_fault("attrs")).ok() ?? "error"), attrs)
+  let attrs0 = "<GxAttrTest Int=\"0\" int=\"0\" Float=\"0\" Uint8=\"0\" Bool=\"false\" Str=\"\" Bytes=\"\"></GxAttrTest>"
+  gx_eq((xml.encode_value(GxAttrTest{i: 0, named: 0, f: 0.0, u8: 0, b: false, s: "", bytes: ""}).ok() ?? "error"), attrs0)
+  gx_eq((xml.encode_value(xml.decode[GxAttrTest](attrs0).or_fault("attrs0")).ok() ?? "error"), attrs0)
+  let omit_attrs = "<GxOmitAttrTest Int=\"8\" int=\"9\" Float=\"23.5\" Uint8=\"255\" Bool=\"true\" Str=\"str\" Bytes=\"byt\" PStr=\"\"></GxOmitAttrTest>"
+  gx_eq((xml.encode_value(GxOmitAttrTest{i: 8, named: 9, f: 23.5, u8: 255, b: true, s: "str", bytes: "byt", p_str: Some("")}).ok() ?? "error"), omit_attrs)
+  gx_eq((xml.encode_value(xml.decode[GxOmitAttrTest](omit_attrs).or_fault("omit attrs")).ok() ?? "error"), omit_attrs)
+  gx_eq((xml.encode_value(GxOmitAttrTest{i: 0, named: 0, f: 0.0, u8: 0, b: false, s: "", bytes: "", p_str: None}).ok() ?? "error"), "<GxOmitAttrTest></GxOmitAttrTest>")
+  gx_eq((xml.encode_value(xml.decode[GxOmitAttrTest]("<GxOmitAttrTest></GxOmitAttrTest>").or_fault("omit attrs 0")).ok() ?? "error"), "<GxOmitAttrTest></GxOmitAttrTest>")
+
+  // a present empty struct marks an element's presence; None writes nothing
+  let present = "<GxPresenceTest><Exists></Exists></GxPresenceTest>"
+  gx_eq((xml.encode_value(GxPresenceTest{exists: Some(GxEmpty{x: ""})}).ok() ?? "error"), present)
+  gx_eq((xml.encode_value(xml.decode[GxPresenceTest](present).or_fault("presence")).ok() ?? "error"), present)
+  gx_eq((xml.encode_value(GxPresenceTest{exists: None}).ok() ?? "error"), "<GxPresenceTest></GxPresenceTest>")
+  same(xml.decode[GxPresenceTest]("<GxPresenceTest></GxPresenceTest>").or_fault("absent").exists.is_none(), "absent")
+
+  // omitempty on fields
+  let omit_fields = "<GxOmitFieldTest><Int>8</Int><int>9</int><Float>23.5</Float><Uint8>255</Uint8><Bool>true</Bool><Str>str</Str><Bytes>byt</Bytes><PStr></PStr><Ptr></Ptr></GxOmitFieldTest>"
+  gx_eq((xml.encode_value(GxOmitFieldTest{i: 8, named: 9, f: 23.5, u8: 255, b: true, s: "str", bytes: "byt", p_str: Some(""), ptr: Some(GxPresenceTest{exists: None})}).ok() ?? "error"), omit_fields)
+  gx_eq((xml.encode_value(xml.decode[GxOmitFieldTest](omit_fields).or_fault("omit fields")).ok() ?? "error"), omit_fields)
+  gx_eq((xml.encode_value(GxOmitFieldTest{i: 0, named: 0, f: 0.0, u8: 0, b: false, s: "", bytes: "", p_str: None, ptr: None}).ok() ?? "error"), "<GxOmitFieldTest></GxOmitFieldTest>")
+
+  // recursive types through Options
+  let rec = "<GxRecurseA><A>a1</A><B><A><A>a2</A></A><B>b1</B></B></GxRecurseA>"
+  gx_eq((xml.encode_value(GxRecurseA{a: "a1", b: Some(GxRecurseB{a: Some(GxRecurseA{a: "a2", b: None}), b: "b1"})}).ok() ?? "error"), rec)
+  gx_eq((xml.encode_value(xml.decode[GxRecurseA](rec).or_fault("recurse")).ok() ?? "error"), rec)
+
+  // "-" ignores a field both ways
+  gx_eq((xml.encode_value(GxIgnoreTest{public_secret: ""}).ok() ?? "error"), "<GxIgnoreTest></GxIgnoreTest>")
+  gx_eq((xml.encode_value(GxIgnoreTest{public_secret: "can't tell"}).ok() ?? "error"), "<GxIgnoreTest></GxIgnoreTest>")
+  gx_eq(xml.decode[GxIgnoreTest]("<GxIgnoreTest><PublicSecret>ignore me</PublicSecret></GxIgnoreTest>").or_fault("ignore").public_secret, "")
+
+  // omitempty with a parent chain keeps the parent (golang.org/issue/4168)
+  gx_eq((xml.encode_value(GxStrings{x: []}).ok() ?? "error"), "<GxStrings><A></A></GxStrings>")
+  gx_eq((xml.encode_value(xml.decode[GxStrings]("<GxStrings><A></A></GxStrings>").or_fault("strings")).ok() ?? "error"), "<GxStrings><A></A></GxStrings>")
+
+  let nested_chardata = "<GxNestedAndChardata><A><B></B><B></B></A>test</GxNestedAndChardata>"
+  gx_eq((xml.encode_value(GxNestedAndChardata{ab: ["", ""], chardata: "test"}).ok() ?? "error"), nested_chardata)
+  gx_eq((xml.encode_value(xml.decode[GxNestedAndChardata](nested_chardata).or_fault("nested chardata")).ok() ?? "error"), nested_chardata)
+}
+
+struct GxParam {
+  i xml "int,attr": Int
+} derive Xml
+
+struct GxParamPtr {
+  i xml "int,attr": Int?
+} derive Xml
+
+struct GxParamStrPtr {
+  i xml "int,attr": Str?
+} derive Xml
+
+test "derive Xml reads an attribute into Int, Int? and Str? as Go's TestUnmarshalAttr" {
+  let x = "<Param int=\"1\" />"
+  let pv = xml.decode[GxParam](x).or_fault("val").i
+  gx_eq("${pv}", "1")
+  let pp = xml.decode[GxParamPtr](x).or_fault("ptr").i ?? -1
+  gx_eq("${pp}", "1")
+  gx_eq(xml.decode[GxParamStrPtr](x).or_fault("str ptr").i ?? "none", "1")
+}
+
+struct GxG {
+  i xml "I": Int
+} derive Xml
+
+struct GxChild {
+  g xml "G": GxG
+} derive Xml
+
+struct GxParent {
+  i xml "I": Int
+  i_ptr xml "IPtr": Int?
+  is_ xml "Is": List[Int]
+  i_ptrs xml "IPtrs": List[Int]
+  f xml "F": Float
+  f_ptr xml "FPtr": Float?
+  fs xml "Fs": List[Float]
+  b xml "B": Bool
+  b_ptr xml "BPtr": Bool?
+  bs xml "Bs": List[Bool]
+  bytes xml "Bytes": Str
+  bytes_ptr xml "BytesPtr": Str?
+  s xml "S": Str
+  s_ptr xml "SPtr": Str?
+  ss xml "Ss": List[Str]
+  my_i xml "MyI": Int
+  child xml "Child": GxChild
+  children xml "Children": List[GxChild]
+  child_ptr xml "ChildPtr": GxChild?
+  x xml "X": Bool
+} derive Xml
+
+const GX_EMPTY: Str = "\n<Parent>\n    <I></I>\n    <IPtr></IPtr>\n    <Is></Is>\n    <IPtrs></IPtrs>\n    <F></F>\n    <FPtr></FPtr>\n    <Fs></Fs>\n    <FPtrs></FPtrs>\n    <B></B>\n    <BPtr></BPtr>\n    <Bs></Bs>\n    <BPtrs></BPtrs>\n    <Bytes></Bytes>\n    <BytesPtr></BytesPtr>\n    <S></S>\n    <SPtr></SPtr>\n    <Ss></Ss>\n    <SPtrs></SPtrs>\n    <MyI></MyI>\n    <Child></Child>\n    <Children></Children>\n    <ChildPtr></ChildPtr>\n    <X></X>\n</Parent>\n"
+
+// golang.org/issues/13417: an empty element is the zero value, so an Option
+// is Some(zero) and a List gets one zero
+test "derive Xml reads empty elements as zero values, as Go's TestUnmarshalEmptyValues" {
+  let v = xml.decode[GxParent](GX_EMPTY).or_fault("empty")
+  gx_eq("${v.i} ${v.i_ptr ?? -1} ${v.is_} ${v.i_ptrs} ${v.f} ${v.f_ptr ?? -1.0} ${v.fs}", "0 0 [0] [0] 0.0 0.0 [0.0]")
+  gx_eq("${v.b} ${v.b_ptr ?? true} ${v.bs} ${v.bytes.quote()} ${(v.bytes_ptr ?? "none").quote()} ${v.s.quote()} ${(v.s_ptr ?? "none").quote()} ${v.ss.len()} ${v.my_i}", "false false [false] \"\" \"\" \"\" \"\" 1 0")
+  gx_eq("${v.child.g.i} ${v.children.len()} ${v.child_ptr.is_some()} ${v.x}", "0 1 true false")
+}
+
+struct GxWsValues {
+  b_false xml "BFalse": Bool
+  b_true xml "BTrue": Bool
+  i xml "I": Int
+  i_neg xml "INeg": Int
+  i8 xml "I8": Int
+  i8_neg xml "I8Neg": Int
+  ui64 xml "UI64": Int
+  f32 xml "F32": Float
+  f64 xml "F64": Float
+  f64_neg xml "F64Neg": Float
+} derive Xml
+
+struct GxWsAttrs {
+  b_false xml "BFalse,attr": Bool
+  b_true xml "BTrue,attr": Bool
+  i xml "I,attr": Int
+  i_neg xml "INeg,attr": Int
+  i8 xml "I8,attr": Int
+  i8_neg xml "I8Neg,attr": Int
+  ui64 xml "UI64,attr": Int
+  f32 xml "F32,attr": Float
+  f64 xml "F64,attr": Float
+  f64_neg xml "F64Neg,attr": Float
+} derive Xml
+
+// golang.org/issues/22146: numbers and booleans are trimmed before parsing
+test "derive Xml trims element and attribute values, as Go's TestUnmarshalWhitespace" {
+  let ev = "\n<WhitespaceValuesParent>\n    <BFalse>   false   </BFalse>\n    <BTrue>   true   </BTrue>\n    <I>   266703   </I>\n    <INeg>   -266703   </INeg>\n    <I8>  112  </I8>\n    <I8Neg>  -112  </I8Neg>\n    <UI64>  266703  </UI64>\n    <F32>  266.703  </F32>\n    <F64>  266.703  </F64>\n    <F64Neg>  -266.703  </F64Neg>\n</WhitespaceValuesParent>\n"
+  let v = xml.decode[GxWsValues](ev).or_fault("values")
+  gx_eq("${v.b_false} ${v.b_true} ${v.i} ${v.i_neg} ${v.i8} ${v.i8_neg} ${v.ui64} ${v.f32} ${v.f64} ${v.f64_neg}", "false true 266703 -266703 112 -112 266703 266.703 266.703 -266.703")
+  let ea = "\n<WhitespaceAttrsParent\n    BFalse=\"  false  \"\n    BTrue=\"  true  \"\n    I=\"  266703  \"\n    INeg=\"  -266703  \"\n    I8=\"  112  \"\n    I8Neg=\"  -112  \"\n    UI64=\"  266703  \"\n    F32=\"  266.703  \"\n    F64=\"  266.703  \"\n    F64Neg=\"  -266.703  \"\n>\n</WhitespaceAttrsParent>\n"
+  let a = xml.decode[GxWsAttrs](ea).or_fault("attrs")
+  gx_eq("${a.b_false} ${a.b_true} ${a.i} ${a.i_neg} ${a.i8} ${a.i8_neg} ${a.ui64} ${a.f32} ${a.f64} ${a.f64_neg}", "false true 266703 -266703 112 -112 266703 266.703 266.703 -266.703")
+}

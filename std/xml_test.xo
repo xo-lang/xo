@@ -460,3 +460,89 @@ test "not strict: attributes with no value (Go's TestValuelessAttrs)" {
     }
   }
 }
+
+// Go's xml_test.go token tests not above (Copyright 2009 The Go Authors,
+// BSD-style license; task #1346): TestParseErrors, TestIssue11405,
+// TestIssue12417, TestIssue20396, TestIssue20685 (full error texts from Go
+// on the same inputs, not only Go's substrings), TestIssue68387,
+// TestHTMLAutoClose and TestRoundTrip. TestParseErrors' "\xf1" row has no
+// counterpart (a Str is UTF-8), nor TestNonStrictRawToken (raw_tokens has no
+// strict form). Go's encoding/xml has no xmlconf conformance suite.
+
+fn xt_run(s: Str) -> Str {
+  match tokens(s) {
+    Ok(_) => "ok"
+    Err(e) => "${e}"
+  }
+}
+
+test "token errors are Go's (TestParseErrors, TestIssue11405, 12417, 20396, 20685)" {
+  let h = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+  let rows = [
+    (h + "</foo>", "XML syntax error on line 1: unexpected end element </foo>"),
+    (h + "<x:foo></y:foo>", "XML syntax error on line 1: element <foo> in space x closed by </foo> in space y"),
+    (h + "<? not ok ?>", "XML syntax error on line 1: expected target name after <?"),
+    (h + "<!- not ok -->", "XML syntax error on line 1: invalid sequence <!- not part of <!--"),
+    (h + "<!-? not ok -->", "XML syntax error on line 1: invalid sequence <!- not part of <!--"),
+    (h + "<![not ok]>", "XML syntax error on line 1: invalid <![ sequence"),
+    (h + "<zzz:foo xmlns:zzz=\"http://example.com\"><bar>baz</bar></foo>", "XML syntax error on line 1: element <foo> in space zzz closed by </foo> in space \"\""),
+    ("<?xml version=\"1.1\" encoding=\"UTF-8\"?>", "xml: unsupported version \"1.1\"; only version 1.0 is supported"),
+    (h + "<?ok?>", "ok"),
+    (h + "<?ok version=\"ok\"?>", "ok"),
+    ("<root>", "XML syntax error on line 1: unexpected EOF"),
+    ("<root><foo>", "XML syntax error on line 1: unexpected EOF"),
+    ("<root><foo></foo>", "XML syntax error on line 1: unexpected EOF"),
+    ("<x:book xmlns:x=\"abcd\" xmlns:y=\"abcd\"><unclosetag>one</x:book>", "XML syntax error on line 1: element <unclosetag> closed by </book>"),
+    ("<x:book xmlns:x=\"abcd\" xmlns:y=\"abcd\">one</x:book>", "ok"),
+    ("<x:book xmlns:x=\"abcd\" xmlns:y=\"abcd\">one</y:book>", "XML syntax error on line 1: element <book> in space x closed by </book> in space y"),
+    ("<x:book xmlns:y=\"abcd\" xmlns:x=\"abcd\">one</y:book>", "XML syntax error on line 1: element <book> in space x closed by </book> in space y"),
+    ("<x:book xmlns:x=\"abcd\">one</y:book>", "XML syntax error on line 1: element <book> in space x closed by </book> in space y"),
+    ("<x:book>one</y:book>", "XML syntax error on line 1: element <book> in space x closed by </book> in space y"),
+    ("<xbook>one</ybook>", "XML syntax error on line 1: element <xbook> closed by </ybook>"),
+    ("<?xml encoding=\"UtF-8\" version=\"1.0\"?><root/>", "ok"),
+    ("<?xml encoding=\"UTF-8\" version=\"1.0\"?><root/>", "ok"),
+    ("<?xml encoding=\"utf-8\" version=\"1.0\"?><root/>", "ok"),
+    ("<?xml encoding=\"uuu-9\" version=\"1.0\"?><root/>", "xml: encoding \"uuu-9\" declared but Decoder.CharsetReader is nil"),
+    ("<a:te:st xmlns:a=\"abcd\"/>", "XML syntax error on line 1: expected element name after <"),
+    ("<a:te=st xmlns:a=\"abcd\"/>", "XML syntax error on line 1: expected attribute name in element"),
+    ("<a:te&st xmlns:a=\"abcd\"/>", "XML syntax error on line 1: expected attribute name in element"),
+    ("<a:test xmlns:a=\"abcd\"/>", "ok"),
+    ("<a:te:st xmlns:a=\"abcd\">1</a:te:st>", "XML syntax error on line 1: expected element name after <"),
+    ("<a:te=st xmlns:a=\"abcd\">1</a:te=st>", "XML syntax error on line 1: expected attribute name in element"),
+    ("<a:te&st xmlns:a=\"abcd\">1</a:te&st>", "XML syntax error on line 1: expected attribute name in element"),
+    ("<a:test xmlns:a=\"abcd\">1</a:test>", "ok"),
+  ]
+  for (s, want) in rows {
+    expect("${s} => ${xt_run(s)}") == "${s} => ${want}"
+  }
+}
+
+test "raw_tokens reads ]]> in an attribute value (TestIssue68387)" {
+  expect(raw_tokens("<item b=']]>'/>")?) == [Token.Start(name: Name{space: "", local: "item"}, attrs: [Attr{name: Name{space: "", local: "b"}, value: "]]>"}]), Token.End(Name{space: "", local: "item"})]
+}
+
+fn xt_br(n: Str) -> List[Token] {
+  [Token.Start(name: Name{space: "", local: n}, attrs: []), Token.End(Name{space: "", local: n})]
+}
+
+test "not strict: HTML void elements close themselves (TestHTMLAutoClose)" {
+  let input = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<br>\n<br/><br/>\n<br><br>\n<br></br>\n<BR>\n<BR/><BR/>\n<Br></Br>\n<BR><span id=\"test\">abc</span><br/><br/>"
+  let nl = [Token.Text("\n")]
+  var want: List[Token] = [Token.ProcInst(target: "xml", inst: "version=\"1.0\" encoding=\"UTF-8\"")]
+  want = want + nl + xt_br("br") + nl + xt_br("br") + xt_br("br") + nl + xt_br("br") + xt_br("br") + nl + xt_br("br") + nl
+  want = want + xt_br("BR") + nl + xt_br("BR") + xt_br("BR") + nl + xt_br("Br") + nl + xt_br("BR")
+  want = want + [Token.Start(name: Name{space: "", local: "span"}, attrs: [Attr{name: Name{space: "", local: "id"}, value: "test"}]), Token.Text("abc"), Token.End(Name{space: "", local: "span"})] + xt_br("br") + xt_br("br")
+  expect(tokens(input, strict: false)?) == want
+}
+
+test "tokens written by Writer read back the same (TestRoundTrip)" {
+  for input in ["<foo abc:=\"x\"></foo>", "<!ENTITY x<!<!-- c1 [ \" -->--x --> > <e></e> <!DOCTYPE xxx [ x<!-- c2 \" -->--x ]>"] {
+    let toks = tokens(input)?
+    var w = writer()
+    for t in toks {
+      w.token(t)?
+    }
+    let out = w.take()
+    expect(tokens(out)?) == toks
+  }
+}
