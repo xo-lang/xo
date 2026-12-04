@@ -749,3 +749,174 @@ test "whole counter adds past 2^63 wrap as client_golang's uint64 valInt (metric
   // 1.96e19 - 2^64 = 1153255926290448384
   expect(r.text().contains("m 1.1532559262904484e+18\n")) == true
 }
+
+test "an empty summary's quantiles are Go's math.NaN() in the protobuf exposition, as client_golang's (task #1366)" {
+  let r = registry()
+  let _s = r.summary("s", "h", objectives: [(0.5, 0.05)])
+  let pb = r.protobuf().to_hex()
+  // quantile 0.5 (field 1, 0x09) with value (field 2, 0x11) 0x7FF8000000000001
+  expect(pb.contains("09000000000000e03f11010000000000f87f")) == true
+  expect(r.open_metrics().contains("s{quantile=\"0.5\"} NaN")) == true
+}
+
+test "a summary's quantiles over NaN observations are client_golang's: perks' buffer sorted by Go's sort.Sort (task #1366)" {
+  let r = registry()
+  let s = r.summary("s", "h", objectives: [(0.5, 0.05), (0.9, 0.01)])
+  for v in [Float.nan, 9.0, Float.inf, -500.0, Float.nan, Float.nan, Float.nan, Float.nan] {
+    s.observe(v)
+  }
+  // Go's insertion sort with a < b leaves NaN, -500, 9, +Inf, NaN x4
+  let t = r.open_metrics()
+  expect(t.contains("s{quantile=\"0.5\"} +Inf\n")) == true
+  expect(t.contains("s{quantile=\"0.9\"} NaN\n")) == true
+}
+
+test "go_sort_floats is Go's sort.Sort with a < b: NaNs stay where pdqsort leaves them" {
+  var xs = [Float.nan, 9.0, Float.inf, -500.0, Float.nan, 1.0]
+  go_sort_floats(xs)
+  // Go: [NaN -500 9 +Inf NaN 1]
+  expect(xs.map(fn(x: Float) -> Int { x.to_bits() })) == [Float.nan, -500.0, 9.0, Float.inf, Float.nan, 1.0].map(fn(x: Float) -> Int { x.to_bits() })
+  // 300 values, every 17th NaN: pdqsort's partitions, pivots and
+  // pattern breaks; h is Go's h*31 + Float64bits over sort.Sort's result
+  var ys: List[Float] = []
+  for i in 0..300 { ys.push(if i % 17 == 0 { Float.nan } else { Float((i * 7919) % 211) }) }
+  go_sort_floats(ys)
+  var h = 0
+  for v in ys { h = h.wrapping_mul(31).wrapping_add(v.to_bits()) }
+  expect(h) == -1585718735446616962
+}
+
+// The Go-reference property (decision 0764 item 7, task #1366): a
+// generated registry and operations through std/metrics' open_metrics and
+// protobuf, against prometheus/client_golang v1.23.2's OpenMetrics text
+// and delimited protobuf of the same registry (internal/goref/metrics,
+// whose main.go documents the token input). Instruments are made in name
+// order (Go gathers by name), all before xo_metrics_dropped_total.
+
+// MG_X1: a counter add of exactly 2^64. Go converts it with uint64(v),
+// which the Go spec leaves to the implementation: on arm64 it saturates to
+// 2^64-1, whose float64 is 2^64 again, so client_golang adds 2^64-1 to its
+// whole part (valInt) and wraps; on amd64 it is 0 and the add goes to the
+// float part, as std/metrics' does on every target. Off, such an add is
+// 1.5 instead.
+const MG_X1: Bool = false
+// MG_X2: a NaN observed by a summary with objectives. perks sorts its
+// buffer with Go's sort.Sort and Less a < b, which NaN leaves without a
+// total order, so where the NaNs end up is pdqsort's (insertion sort up
+// to 12 values). std/metrics sorts with a port of it (go_sort_floats).
+// Off, such an observation is 1.5 instead.
+const MG_X2: Bool = true
+
+fn mg_hex(s: Str) -> Str {
+  if s.is_empty() { "-" } else { s.bytes().to_hex() }
+}
+
+fn mg_float(g: testing.Gen) -> Float {
+  match g.int_in(0, 11) {
+    0 => Float.nan
+    1 => Float.inf
+    2 => -Float.inf
+    3 => -0.0
+    4 => 9007199254740992.0
+    5 => 9223372036854775808.0
+    6 => 18446744073709551616.0
+    7 => Float(g.int_in(0, 1000))
+    8 => Float(g.int_in(0, 1000)) / 8.0
+    9 => Float(g.int_in(1, 9)) * 10.0.pow(Float(g.int_in(-30, 30)))
+    _ => Float(g.int_in(0, 1000000)) / 1000.0 - 500.0
+  }
+}
+
+fn mg_label_value(g: testing.Gen) -> Str {
+  if g.chance(2) {
+    g.pick(["a", "b", "GET", "/x/y", "q\"q", "back\\slash", "new\nline", "naïve ✓", "", "tab\tsep", "日本"])
+  } else {
+    g.str(6)
+  }
+}
+
+test "a generated registry through std/metrics' open_metrics and protobuf is client_golang's OpenMetrics and protobuf exposition (task #1366)" for g: testing.Gen {
+  testing.reference("metrics")
+  let r = registry()
+  var toks: List[Str] = []
+  var kinds: List[(Str, Int)] = []
+  var cs: List[Counter] = []
+  var gs: List[Gauge] = []
+  var hs: List[Histogram] = []
+  var ss: List[Summary] = []
+  let n = g.int_in(1, 4)
+  var names: List[Str] = []
+  while names.len() < n {
+    let nm = "m${g.int_in(0, 30)}${g.pick(["_total", "_seconds", "_bytes", ""])}"
+    if !names.contains(nm) { names.push(nm) }
+  }
+  names = names.sort()
+  for nm in names {
+    let help = if g.chance(2) { g.pick(["Requests.", "A \\ backslash.", "Two\nlines.", "q\"q", ""]) } else { g.str(8) }
+    var ls: List[Str] = []
+    for i in 0..g.int_in(0, 2) { ls.push("l${i}") }
+    let lt = "${ls.len()} ${ls.map(fn(l: Str) -> Str { mg_hex(l) }).join(" ")}".trim()
+    let k = g.int_in(0, 3)
+    if k == 0 {
+      kinds.push(("c", cs.len()))
+      cs.push(r.counter(nm, help, ls))
+      toks.push("c ${mg_hex(nm)} ${mg_hex(help)} ${lt}")
+    } else if k == 1 {
+      kinds.push(("g", gs.len()))
+      gs.push(r.gauge(nm, help, ls))
+      toks.push("g ${mg_hex(nm)} ${mg_hex(help)} ${lt}")
+    } else if k == 2 {
+      kinds.push(("h", hs.len()))
+      if g.chance(3) {
+        hs.push(r.histogram(nm, help, ls))
+        toks.push("h ${mg_hex(nm)} ${mg_hex(help)} ${lt} -1")
+      } else {
+        var bs: List[Float] = []
+        var at = Float(g.int_in(-3, 3))
+        for _ in 0..g.int_in(1, 5) {
+          bs.push(at)
+          at = at + Float(g.int_in(1, 4)) / 2.0
+        }
+        hs.push(r.histogram(nm, help, ls, buckets: bs))
+        toks.push("h ${mg_hex(nm)} ${mg_hex(help)} ${lt} ${bs.len()} ${bs.map(fn(b: Float) -> Str { "${b.to_bits()}" }).join(" ")}")
+      }
+    } else {
+      kinds.push(("s", ss.len()))
+      let obj: List[(Float, Float)] = if g.chance(2) { [] } else { [(0.5, 0.05), (0.9, 0.01), (0.99, 0.001)] }
+      ss.push(r.summary(nm, help, ls, objectives: obj))
+      toks.push("s ${mg_hex(nm)} ${mg_hex(help)} ${lt} ${obj.len()} ${obj.map(fn(o: (Float, Float)) -> Str { "${o.0.to_bits()} ${o.1.to_bits()}" }).join(" ")}".trim())
+    }
+  }
+  for _ in 0..g.int_in(0, 12) {
+    let i = g.int_in(0, kinds.len() - 1)
+    let (k, j) = kinds[i]
+    var vals: List[Str] = []
+    let nl = match k {
+      "c" => cs[j].f.labels.len()
+      "g" => gs[j].f.labels.len()
+      "h" => hs[j].f.labels.len()
+      _ => ss[j].f.labels.len()
+    }
+    for _ in 0..nl { vals.push(mg_label_value(g)) }
+    var v = mg_float(g)
+    var op = "add"
+    match k {
+      "c" => {
+        if v < 0.0 || v.is_nan() || v.to_bits() == (-0.0).to_bits() { v = v.abs(); if v.is_nan() { v = 1.5 } }
+        if !MG_X1 && v == 18446744073709551616.0 { v = 1.5 }
+        cs[j].add(v, vals)
+      }
+      "g" => if g.bool() { op = "set"; gs[j].set(v, vals) } else { gs[j].add(v, vals) }
+      "h" => { op = "obs"; hs[j].observe(v, vals) }
+      _ => {
+        op = "obs"
+        if !MG_X2 && v.is_nan() && !ss[j].f.objectives.is_empty() { v = 1.5 }
+        ss[j].observe(v, vals)
+      }
+    }
+    toks.push("o ${i} ${op} ${v.to_bits()} ${vals.len()} ${vals.map(fn(x: Str) -> Str { mg_hex(x) }).join(" ")}".trim())
+  }
+  let input = toks.join(" ").bytes()
+  g.expect("om", input, r.open_metrics().bytes().to_hex())
+  g.expect("pb", input, r.protobuf().to_hex())
+}

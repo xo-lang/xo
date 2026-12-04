@@ -1,5 +1,29 @@
 # std/metrics changes
 
+## 2026-12-04: fix: a summary's quantiles over NaN observations are client_golang's
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1366's property test against prometheus/client_golang (internal/goref/metrics)
+- Go reference: beorn7/perks v1.0.1 quantile/stream.go (maybeSort, merge, Query) and Go 1.26 sort.Sort (pdqsort)
+- Test: std/metrics_test.xo "a summary's quantiles over NaN observations are client_golang's: perks' buffer sorted by Go's sort.Sort (task #1366)" and "go_sort_floats is Go's sort.Sort with a < b: NaNs stay where pdqsort leaves them"; the property with MG_X2 on
+- Timing: none
+- Shipped in: not yet released
+
+A summary with objectives sorted its buffer with List.sort, whose order puts NaN after +Inf; client_golang's perks sorts with sort.Sort and Go's IEEE `<`, which leaves a NaN where the sort's swaps put it, and merges with `>`. The buffer is now sorted in place by a port of Go's sort.Sort with IEEE `<` (once per run of inserts, as perks' sorted flag), and the merge inserts before the first sample IEEE greater than the value, so the quantiles over NaN observations are Go's. Without NaN observations nothing changes.
+
+## 2026-12-04: fix: an empty summary's quantiles carry Go's NaN bits
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1366's property test against prometheus/client_golang (internal/goref/metrics)
+- Go reference: prometheus/client_golang Summary.Write (math.NaN() for a quantile with no observations)
+- Test: std/metrics_test.xo "an empty summary's quantiles are Go's math.NaN() in the protobuf exposition, as client_golang's (task #1366)"; the property's shrunk case
+- Timing: none
+- Shipped in: not yet released
+
+A summary quantile with no observations was 0.0 / 0.0 (0x7FF8000000000000), so the protobuf exposition's double differed from client_golang's math.NaN() (0x7FF8000000000001); the text forms were already the same. It is now Float.nan, Go's bits.
+
 ## 2026-11-17: fix: a counter's whole adds wrap as an unsigned 64-bit count
 
 - Kind: fix

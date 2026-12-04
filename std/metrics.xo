@@ -12,6 +12,8 @@
 //
 // Origin: prometheus (curry_with, delete_partial_match and the bucket
 // helpers, from prometheus/vec.go and histogram.go; THIRD_PARTY_NOTICES).
+// Origin: Go's sort (go1.26 sort/zsortinterface.go and sort.go: Sort's
+// pdqsort, go_sort_floats, for perks' buffer).
 
 use std/compress
 use std/debug
@@ -52,6 +54,8 @@ pub struct QStream {
   pub l: List[QSample]
   pub b: List[Float]
   pub n: Float
+  /// b is sorted since its last insert (perks' sorted)
+  pub sorted: Bool = false
 }
 
 /// A summary series' age buckets (client_golang's streams): every
@@ -2191,6 +2195,287 @@ fn qdrain(var st: QState, objs: List[(Float, Float)]) {
   st.hot_n.set(0)
 }
 
+/// perks' maybeSort: s.b sorted in place by Go's sort.Sort, once per
+/// run of inserts.
+fn qsort(var s: QStream) {
+  if !s.sorted {
+    s.sorted = true
+    go_sort_floats(s.b)
+  }
+}
+
+// perks sorts its buffer with Go's sort.Sort and Less a < b. NaN gives
+// `<` no total order, so where NaNs end up is the algorithm's: these are
+// Go's pdqsort (sort/zsortinterface.go of go1.26: insertionSort,
+// heapSort, pdqsort, partition, partitionEqual, partialInsertionSort,
+// breakPatterns, choosePivot, reverseRange; sort.go: Sort, xorshift) on
+// a List[Float], so a summary that observed NaN answers as
+// client_golang's.
+
+fn gs_swap(var xs: List[Float], i: Int, j: Int) {
+  let t = xs[i]
+  xs[i] = xs[j]
+  xs[j] = t
+}
+
+/// Go's IEEE a < b: false when either is NaN (Xo's `<` is the total
+/// order, NaN greatest; core 822).
+fn ieee_lt(a: Float, b: Float) -> Bool { !a.is_nan() && !b.is_nan() && a < b }
+
+fn gs_less(xs: List[Float], i: Int, j: Int) -> Bool { ieee_lt(xs[i], xs[j]) }
+
+/// Go's sort.Sort of xs with Less xs[i] < xs[j].
+fn go_sort_floats(var xs: List[Float]) {
+  let n = xs.len()
+  if n <= 1 {
+    return
+  }
+  gs_pdq(xs, 0, n, n.bit_len())
+}
+
+fn gs_insertion(var xs: List[Float], a: Int, b: Int) {
+  for i in a + 1..b {
+    var j = i
+    while j > a && gs_less(xs, j, j - 1) {
+      gs_swap(xs, j, j - 1)
+      j -= 1
+    }
+  }
+}
+
+fn gs_sift_down(var xs: List[Float], lo: Int, hi: Int, first: Int) {
+  var root = lo
+  while true {
+    var child = 2 * root + 1
+    if child >= hi {
+      return
+    }
+    if child + 1 < hi && gs_less(xs, first + child, first + child + 1) {
+      child += 1
+    }
+    if !gs_less(xs, first + root, first + child) {
+      return
+    }
+    gs_swap(xs, first + root, first + child)
+    root = child
+  }
+}
+
+fn gs_heap(var xs: List[Float], a: Int, b: Int) {
+  let hi = b - a
+  var i = (hi - 1) / 2
+  while i >= 0 {
+    gs_sift_down(xs, i, hi, a)
+    i -= 1
+  }
+  i = hi - 1
+  while i >= 0 {
+    gs_swap(xs, a, a + i)
+    gs_sift_down(xs, 0, i, a)
+    i -= 1
+  }
+}
+
+fn gs_pdq(var xs: List[Float], a0: Int, b0: Int, limit0: Int) {
+  var a = a0
+  var b = b0
+  var limit = limit0
+  var was_balanced = true
+  var was_partitioned = true
+  while true {
+    let length = b - a
+    if length <= 12 {
+      gs_insertion(xs, a, b)
+      return
+    }
+    if limit == 0 {
+      gs_heap(xs, a, b)
+      return
+    }
+    if !was_balanced {
+      gs_break_patterns(xs, a, b)
+      limit -= 1
+    }
+    var (pivot, hint) = gs_choose_pivot(xs, a, b)
+    if hint == 2 {
+      gs_reverse(xs, a, b)
+      pivot = (b - 1) - (pivot - a)
+      hint = 1
+    }
+    if was_balanced && was_partitioned && hint == 1 {
+      if gs_partial_insertion(xs, a, b) {
+        return
+      }
+    }
+    if a > 0 && !gs_less(xs, a - 1, pivot) {
+      a = gs_partition_equal(xs, a, b, pivot)
+      continue
+    }
+    let (mid, already) = gs_partition(xs, a, b, pivot)
+    was_partitioned = already
+    let left = mid - a
+    let right = b - mid
+    let threshold = length / 8
+    if left < right {
+      was_balanced = left >= threshold
+      gs_pdq(xs, a, mid, limit)
+      a = mid + 1
+    } else {
+      was_balanced = right >= threshold
+      gs_pdq(xs, mid + 1, b, limit)
+      b = mid
+    }
+  }
+}
+
+fn gs_partition(var xs: List[Float], a: Int, b: Int, pivot: Int) -> (Int, Bool) {
+  gs_swap(xs, a, pivot)
+  var i = a + 1
+  var j = b - 1
+  while i <= j && gs_less(xs, i, a) { i += 1 }
+  while i <= j && !gs_less(xs, j, a) { j -= 1 }
+  if i > j {
+    gs_swap(xs, j, a)
+    return (j, true)
+  }
+  gs_swap(xs, i, j)
+  i += 1
+  j -= 1
+  while true {
+    while i <= j && gs_less(xs, i, a) { i += 1 }
+    while i <= j && !gs_less(xs, j, a) { j -= 1 }
+    if i > j {
+      break
+    }
+    gs_swap(xs, i, j)
+    i += 1
+    j -= 1
+  }
+  gs_swap(xs, j, a)
+  (j, false)
+}
+
+fn gs_partition_equal(var xs: List[Float], a: Int, b: Int, pivot: Int) -> Int {
+  gs_swap(xs, a, pivot)
+  var i = a + 1
+  var j = b - 1
+  while true {
+    while i <= j && !gs_less(xs, a, i) { i += 1 }
+    while i <= j && gs_less(xs, a, j) { j -= 1 }
+    if i > j {
+      break
+    }
+    gs_swap(xs, i, j)
+    i += 1
+    j -= 1
+  }
+  i
+}
+
+fn gs_partial_insertion(var xs: List[Float], a: Int, b: Int) -> Bool {
+  var i = a + 1
+  for _ in 0..5 {
+    while i < b && !gs_less(xs, i, i - 1) { i += 1 }
+    if i == b {
+      return true
+    }
+    if b - a < 50 {
+      return false
+    }
+    gs_swap(xs, i, i - 1)
+    if i - a >= 2 {
+      var j = i - 1
+      while j >= 1 {
+        if !gs_less(xs, j, j - 1) { break }
+        gs_swap(xs, j, j - 1)
+        j -= 1
+      }
+    }
+    if b - i >= 2 {
+      var j = i + 1
+      while j < b {
+        if !gs_less(xs, j, j - 1) { break }
+        gs_swap(xs, j, j - 1)
+        j += 1
+      }
+    }
+  }
+  false
+}
+
+fn gs_break_patterns(var xs: List[Float], a: Int, b: Int) {
+  let length = b - a
+  if length >= 8 {
+    var r = length
+    let modulus = 1.wrapping_shl(length.bit_len())
+    var idx = a + (length / 4) * 2 - 1
+    while idx <= a + (length / 4) * 2 + 1 {
+      r = r ^ r.wrapping_shl(13)
+      r = r ^ r.shr_logical(7)
+      r = r ^ r.wrapping_shl(17)
+      var other = r & (modulus - 1)
+      if other >= length {
+        other -= length
+      }
+      gs_swap(xs, idx, a + other)
+      idx += 1
+    }
+  }
+}
+
+/// (pivot, hint): hint 0 unknown, 1 increasing, 2 decreasing.
+fn gs_choose_pivot(var xs: List[Float], a: Int, b: Int) -> (Int, Int) {
+  let l = b - a
+  var swaps = 0
+  var i = a + l / 4 * 1
+  var j = a + l / 4 * 2
+  var k = a + l / 4 * 3
+  if l >= 8 {
+    if l >= 50 {
+      let (i2, s1) = gs_median(xs, i - 1, i, i + 1, swaps)
+      i = i2
+      let (j2, s2) = gs_median(xs, j - 1, j, j + 1, s1)
+      j = j2
+      let (k2, s3) = gs_median(xs, k - 1, k, k + 1, s2)
+      k = k2
+      swaps = s3
+    }
+    let (m, s) = gs_median(xs, i, j, k, swaps)
+    j = m
+    swaps = s
+  }
+  if swaps == 0 {
+    (j, 1)
+  } else if swaps == 12 {
+    (j, 2)
+  } else {
+    (j, 0)
+  }
+}
+
+/// order2 then median: the index of the median of xs[a], xs[b], xs[c]
+/// and the swap count after it.
+fn gs_median(xs: List[Float], a0: Int, b0: Int, c0: Int, swaps0: Int) -> (Int, Int) {
+  var a = a0
+  var b = b0
+  var c = c0
+  var swaps = swaps0
+  if gs_less(xs, b, a) { swaps += 1; let t = a; a = b; b = t }
+  if gs_less(xs, c, b) { swaps += 1; let t = b; b = c; c = t }
+  if gs_less(xs, b, a) { swaps += 1; let t = a; a = b; b = t }
+  (b, swaps)
+}
+
+fn gs_reverse(var xs: List[Float], a: Int, b: Int) {
+  var i = a
+  var j = b - 1
+  while i < j {
+    gs_swap(xs, i, j)
+    i += 1
+    j -= 1
+  }
+}
+
 /// NewTargeted's invariant: the allowed rank error at rank r.
 fn qf(objs: List[(Float, Float)], n: Float, r: Float) -> Float {
   var m = 1.7976931348623157e308
@@ -2205,6 +2490,7 @@ fn qf(objs: List[(Float, Float)], n: Float, r: Float) -> Float {
 
 fn qinsert(var s: QStream, v: Float, objs: List[(Float, Float)]) {
   s.b.push(v)
+  s.sorted = false
   if s.b.len() >= QBUF {
     qflush(s, objs)
   }
@@ -2213,9 +2499,10 @@ fn qinsert(var s: QStream, v: Float, objs: List[(Float, Float)]) {
 fn qflush(var s: QStream, objs: List[(Float, Float)]) {
   // both lists taken out of s, so each is the only holder and nothing
   // copies them (gotchas/element-copy-store-back-quadratic.md)
-  var buf = s.b
+  qsort(s)
+  let b = s.b
   s.b = List.with_capacity(QBUF)
-  let b = buf.sort()
+  s.sorted = false
   var old = s.l
   s.l = []
   // perks' merge, in one pass: each sorted value goes before the first
@@ -2225,7 +2512,9 @@ fn qflush(var s: QStream, objs: List[(Float, Float)]) {
   var r = 0.0
   var i = 0
   for v in b {
-    while i < old.len() && old[i].v <= v {
+    // perks inserts before the first kept sample greater than v, Go's
+    // IEEE `>`: never when either is NaN
+    while i < old.len() && !ieee_lt(v, old[i].v) {
       r += old[i].w
       l.push(old[i])
       i += 1
@@ -2280,13 +2569,16 @@ fn qquery(var s: QStream, q: Float, objs: List[(Float, Float)]) -> Float {
     // the fast path over the buffer alone
     let k = s.b.len()
     if k == 0 {
-      return 0.0 / 0.0
+      // Go's math.NaN() (0x7FF8000000000001), the bits client_golang's
+      // protobuf carries
+      return Float.nan
     }
     var i = Int((Float(k) * q).ceil())
     if i > 0 {
       i -= 1
     }
-    return s.b.sort()[i]
+    qsort(s)
+    return s.b[i]
   }
   qflush(s, objs)
   var t = (q * s.n).ceil()
