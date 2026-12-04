@@ -68,6 +68,7 @@ entries yet.
 - [cli.md](cli.md): std/cli (spec/std.md 14)
 - [html.md](html.md): std/html (escape_string, unescape_string)
 - [htmltok.md](htmltok.md): std/htmltok (x/net/html Tokenizer)
+- [htmlent.md](htmlent.md): std/htmlent, the HTML entity tables std/html and std/htmltok share (internal)
 - [htmlparse.md](htmlparse.md): std/htmlparse (x/net/html tree builder and Render)
 - [protodesc.md](protodesc.md): std/protodesc (descriptor.proto as Xo values)
 - [protowire.md](protowire.md): std/protowire (the internal wire writers protodesc, protowkt and protojson share)

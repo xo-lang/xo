@@ -153,3 +153,40 @@ test "std/htmlent's lookups are Go's html entities" for g: testing.Gen {
     expect(got) == ""
   }
 }
+
+// The tests below port Go's html/entity_test.go TestEntityLength (go1.26.11)
+// and its entity tables: the value length rule, the C1 replacement table and
+// the longest name without a semicolon.
+
+test "as Go's html TestEntityLength: every entity's value fits its escaped text" {
+  for (n, v) in ENTITY {
+    let r = v.runes()
+    expect((n, r.len())) == (n, 1)
+    expect(r[0].utf8_len() <= 1 + n.len()) == true
+    if !n.ends_with(";") {
+      expect(n.len() <= LONGEST_ENTITY_WITHOUT_SEMICOLON) == true
+    }
+  }
+  for (n, v) in ENTITY2 {
+    var total = 0
+    for x in v.runes() {
+      total += x.utf8_len()
+    }
+    expect(total <= 1 + n.len()) == true
+  }
+}
+
+test "the C1 replacement table is Go's replacementTable, in order" {
+  expect(REPLACEMENT) == ["\u{20ac}", "\u{81}", "\u{201a}", "\u{192}", "\u{201e}", "\u{2026}", "\u{2020}", "\u{2021}", "\u{2c6}", "\u{2030}", "\u{160}", "\u{2039}", "\u{152}", "\u{8d}", "\u{17d}", "\u{8f}", "\u{90}", "\u{2018}", "\u{2019}", "\u{201c}", "\u{201d}", "\u{2022}", "\u{2013}", "\u{2014}", "\u{2dc}", "\u{2122}", "\u{161}", "\u{203a}", "\u{153}", "\u{9d}", "\u{17e}", "\u{178}"]
+}
+
+test "LONGEST_ENTITY_WITHOUT_SEMICOLON is the longest name without ;" {
+  var longest = 0
+  for (n, _) in ENTITY {
+    if !n.ends_with(";") && n.len() > longest {
+      longest = n.len()
+    }
+  }
+  expect(longest) == LONGEST_ENTITY_WITHOUT_SEMICOLON
+  expect(LONGEST_ENTITY_WITHOUT_SEMICOLON) == 6
+}
