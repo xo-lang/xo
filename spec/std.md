@@ -12629,6 +12629,7 @@ fn (h: Host[M, E, fx, bx, lx, cx]) try_apply(msg: E, scope: Str? = None) -> () !
 fn (h: Host[M, E]) commands_running() -> Int            // commands started and not yet finished
 pub const SERVER_CLIENT = "~server"
 fn (h: Host[M, E]) model(scope: Str? = None) -> M
+fn (h: Host[M, E]) forget(client: Str)                 // Server.forget in each held scope and user state; the store keeps it with the scope's next append (task #919)
 fn (h: Host[M, E]) mount(var r: http.Router, prefix: Str = "")
 fn (h: Host[M, E]) live() -> Int                        // open live connections
 fn (h: Host[M, E, fx, bx]) poll() -> Int uses (sync, fx)  // reads the store for each held scope, wakes those with news; answers how many
@@ -12932,7 +12933,7 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   another principal. `on_user(event, act)` sends a `UA` to it: the
   runtime queues user acts apart from shared Msgs, with their own seqs,
   and sends them in the sync's `user` part (`UserUp{ver, msgs}`); the
-  reply's `user` (`UserDown{ver, acked, state}`) carries the state as
+  reply's `user` (`UserDown{ver, acked, state, forgotten}`) carries the state as
   JSON text. The server applies each act once, in seq order, with
   `update(shared model, state, act)`; an act that does not decode is
   acknowledged and changes nothing. The Msgs it returns are applied to

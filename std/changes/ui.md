@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-12-04: feature: Host.forget reaches the store, and the browser runtime renews a forgotten id
+
+- Kind: feature
+- Commit: this push
+- Found by: task #919 (after #888: Server.forget forgot an id on one copy only, and the browser runtime ignored Down.forgotten)
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "Host.forget reaches the store", "a Scope's forget survives compaction"; internal/uiruntime TestForgottenTabRenews (fails before: the tab kept its id and its old stored queue)
+- Shipped in: not yet released
+
+`Host.forget(client)` calls Server.forget in each scope and principal's user state the instance holds. A forget takes no version of its own: the scope keeps it pending and writes it with its next append, as `Logged.forget` on the batch's first entry, and every copy that replays that entry forgets the id first; a compaction after it writes a snapshot without the id. A Host stopped before its next append leaves the id known, which costs memory, not correctness. The user state answers a forgotten id carrying on past seq 1 with `UserDown.forgotten`. The browser runtime, on `Down.forgotten` or `UserDown.forgotten`, takes a new client id, drops the old id's stored queue, numbers what it still holds from 1 and syncs again.
+
 ## 2026-11-24: feature: Server.forget drops a client id, and a forgotten client starts again under a new id
 
 - Kind: feature

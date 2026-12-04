@@ -334,3 +334,19 @@ test "rooms serve their client, ask who a player is and which room, and frame vi
     s.cancel()
   }
 }
+
+test "a forget reaches the store: another Scope answers forgotten (task #919)" {
+  let st = ui.memory_store()
+  var a = ui.scope(counter(), st, key: "room")
+  a.receive(ui.Up{client: "x", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Inc(by: 2)}]})?
+  a.forget("x")
+  // the forget is stored with a's next append
+  a.apply(Act.Inc(by: 1))?
+  var b = ui.scope(counter(), st, key: "room")
+  let d = b.receive(ui.Up{client: "x", ver: 0, msgs: [ui.Envelope{seq: 2, msg: Act.Inc(by: 5)}]})?
+  expect(d.forgotten) == true
+  expect(b.model().n) == 3
+  let h = ui.host_with(counter(), st, ui.local_bus(), scope: "room")
+  h.forget("y")
+  expect(h.model().n) == 3
+}

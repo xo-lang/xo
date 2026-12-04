@@ -332,3 +332,20 @@ func TestWasmRenderFailureAsksForView(t *testing.T) {
 		t.Errorf("view %q, want the server's <p>1</p>", r.After)
 	}
 }
+
+// A tab whose id the server forgot (Host.forget, task #919) while it held
+// queued Msgs is answered forgotten: it takes a new id, drops the old id's
+// stored queue, and sends what it held again from seq 1, each Msg applied
+// once.
+func TestForgottenTabRenews(t *testing.T) {
+	r := run(t, "forgotten")
+	if !reflect.DeepEqual(r.Applied, r.Sent) {
+		t.Errorf("server applied %q, tab sent %q", r.Applied, r.Sent)
+	}
+	if r.Before != "1" || r.During != "renewed" {
+		t.Errorf("forgotten replies %s, id %s; want 1 and renewed", r.Before, r.During)
+	}
+	if r.Stored != 1 || r.After != "" {
+		t.Errorf("stored queues %d %q, want only the new id's", r.Stored, r.After)
+	}
+}

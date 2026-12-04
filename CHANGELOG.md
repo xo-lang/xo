@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (std/ui; task #919): `Host.forget(client)` forgets a client id in every scope and user state the instance holds; the forget is stored with the scope's next append (`Logged.forget`), so other instances and one started later from the store forget the id too, and `UserDown.forgotten` tells a client its user state forgot it. The browser runtime answers a forgotten reply by taking a new id and sending its queued Msgs and acts again from seq 1.
 - Fix (std/bufio; task #1281): a Reader over a stream that answers only empty bytes fails after 100 such reads with Go's io.ErrNoProgress text (`multiple Read calls return no data or error`) instead of spinning at 100% CPU.
 - Feature (std/csv; task #1280): `csv.parse_bytes(data)` and `Reader.read_bytes()` return each field as the bytes the input holds, keeping a byte that is not UTF-8 as Go's encoding/csv does; `parse` and `read` still give U+FFFD for it (decision 0259).
 - Perf (std/crypto, linux/amd64 and other x86-64 targets, task #1090): ChaCha20-Poly1305 seals and opens a small message about 11% faster on CPUs with AVX-512VL: the two block ChaCha20 kernel rotates with vprold (cpu.HW_AVX512VL, chosen at run time).

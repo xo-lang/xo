@@ -358,6 +358,10 @@ pub struct UserDown {
   pub ver: Int
   pub acked: Int
   pub state: Str
+  /// The principal's state forgot this client id (Host.forget, task
+  /// #919) and the actions carry on past seq 1: none was applied, and the
+  /// client renews as for Down.forgotten.
+  pub forgotten: Bool = false
 } derive Json
 
 /// The model at a log version, sent to a client too far behind for the
@@ -648,6 +652,10 @@ struct Snap[M] {
 struct Logged[E] {
   entry: Entry[E]
   principal: Str
+  // client ids a Scope forgot (Scope.forget, task #919) before this entry:
+  // a forget takes no version of its own, so it rides on the scope's next
+  // append, and every copy that replays the entry forgets them first
+  forget: List[Str] = []
 } derive Json
 
 /// A Server kept in step with one scope of a store: any number of Scopes
@@ -669,6 +677,9 @@ pub struct Scope[M: Json, E: Json, fx: Effects, sx: Effects] {
   // commands plans them from these)
   done: List[Entry[E]] = []
   done_from: M? = None
+  // ids forgotten here and not yet in the store: the next append carries
+  // them (Logged.forget)
+  forgets: List[Str] = []
 }
 
 /// A Scope of store's log key, for app.
@@ -720,6 +731,9 @@ pub fn (var c: Scope[M, E, fx, sx]) catch_up() -> () ! Str uses (sync, fx) uses 
     for l in ls {
       // a batch can start before this copy's version (after a snapshot)
       if l.entry.ver == c.s.version() + 1 {
+        for id in l.forget {
+          c.s.forget(id)
+        }
         c.s.replay(l.entry, l.principal)
       }
     }
@@ -764,6 +778,10 @@ fn (var c: Scope[M, E, fx, sx]) commit_all[T](changes: List[Change[M, E, T, sx]]
       c.catch_up()?
     }
     read = true
+    // a forget not yet appended holds over what catch_up replayed
+    for id in c.forgets {
+      c.s.forget(id)
+    }
     let before = c.s
     let v0 = c.s.version()
     var outs: List[T] = []
@@ -784,9 +802,13 @@ fn (var c: Scope[M, E, fx, sx]) commit_all[T](changes: List[Change[M, E, T, sx]]
       c.s = before
       continue
     }
+    if !c.forgets.is_empty() {
+      logged[0] = logged[0] with {forget: c.forgets}
+    }
     let data = json.encode_str(logged).bytes()
     match (c.store.append)(c.key, Batch{after: v0, count: logged.len(), data: data}) {
       Ok(true) => {
+        c.forgets = []
         c.done = logged.map(fn(l) { l.entry })
         c.done_from = Some(before.model)
         return Ok(outs)
@@ -818,6 +840,22 @@ pub fn (var c: Scope[M, E, fx, sx]) receive_as(up: Up[E], principal: Str, allow:
 /// Server.apply through the store.
 pub fn (var c: Scope[M, E, fx, sx]) apply(msg: E) -> () ! Str uses (sync, fx, sx) {
   c.commit("", fn(var s) { s.apply(msg) })
+}
+
+/// Server.forget on this Scope's copy (task #919). The store keeps the
+/// forget with the scope's next append (or the next snapshot, which no
+/// longer names the id), and every Scope that reads that append forgets
+/// the id too, so a copy started later from the store does not take it
+/// back. Until then only this copy forgot it; a Scope dropped before its
+/// next append leaves the id known, which costs memory, not correctness.
+pub fn (var c: Scope[M, E, fx, sx]) forget(client: Str) {
+  if client == SERVER_CLIENT {
+    return
+  }
+  c.s.forget(client)
+  if !c.forgets.contains(client) {
+    c.forgets.push(client)
+  }
 }
 
 /// Server.reply after catching up.
@@ -2266,6 +2304,34 @@ pub fn (h: Host[M, E]) model(scope: Str? = None) -> M uses sync {
   })
 }
 
+/// Forgets a client id (Server.forget, task #919) in every scope this
+/// instance holds and in each principal's own state it holds
+/// (App.with_user): the host decides when (an idle time, a signed out
+/// session), once the client has nothing in flight. Each scope's store
+/// keeps the forget with that scope's next append, so other instances
+/// and an instance started later from the store forget the id too. The
+/// client's next sync with Msgs gets Down.forgotten (UserDown.forgotten
+/// for its own state), and the browser runtime takes a new id and sends
+/// its queued Msgs again, numbered from 1.
+pub fn (h: Host[M, E]) forget(client: Str) uses sync {
+  for sl in h.slots.with_read(fn(m) { m.values() }) {
+    let latest = sl.latest.get()
+    let again = sl.resync.swap(0) > 0
+    sl.state.with(fn(var c) {
+      let _ok = c.fresh(latest, again: again).is_ok()
+      c.forget(client)
+    })
+  }
+  for sl in h.uslots.with_read(fn(m) { m.values() }) {
+    let latest = sl.latest.get()
+    let again = sl.resync.swap(0) > 0
+    sl.state.with(fn(var c) {
+      let _ok = c.fresh(latest, again: again).is_ok()
+      c.forget(client)
+    })
+  }
+}
+
 // The version of scope key this instance holds.
 fn (h: Host[M, E]) version_of(key: Str) -> Int {
   h.slot(key).state.with_read(fn(c) { c.version() })
@@ -2455,6 +2521,12 @@ fn (h: Host[M, E]) user_sync(p: Str, client: Str, uu: UserUp, shown: M) -> (User
       return (Err(e), b, b)
     }
     let b2 = c.version()
+    // a client id forgotten here (Host.forget) carrying on past seq 1
+    if let Some(e) = uu.msgs.first() {
+      if e.seq > 1 && !c.s.last_seq.contains(client) {
+        return (Ok(Some((UserDown{ver: b2, acked: 0, state: c.model(), forgotten: true}, []))), b2, b2)
+      }
+    }
     if uu.msgs.is_empty() {
       if let Some(o) = c.s.owners.get(client) {
         if o != p {
@@ -2998,7 +3070,8 @@ function boot(){
   if(!client){
     try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf(KEY+"|")===0){var e=ls(k);if(e&&e.client&&(e.free||Date.now()-(e.seen||0)>600000)){client=e.client;e.free=false;e.seen=Date.now();localStorage.setItem(k,JSON.stringify(e));break;}}}}catch(e){}
   }
-  if(!client)client="c"+Math.random().toString(36).slice(2)+Date.now().toString(36);
+  function newId(){return "c"+Math.random().toString(36).slice(2)+Date.now().toString(36);}
+  if(!client)client=newId();
   try{sessionStorage.setItem(KEY,client);}catch(e){}
   var saved=ls(KEY+"|"+client);
   var next=(saved&&saved.next)||1;
@@ -3012,6 +3085,15 @@ function boot(){
   var uqueue=(saved&&saved.uqueue)||[];
   var uacked=(saved&&saved.uacked)||0;
   function waiting(){return queue.length+uqueue.length;}
+  // The server forgot this id (Host.forget, Down.forgotten): the tab takes
+  // a new id and sends what it still holds again, numbered from 1.
+  function renew(){
+    var old=client;client=newId();
+    try{localStorage.removeItem(KEY+"|"+old);sessionStorage.setItem(KEY,client);}catch(e){}
+    queue=queue.map(function(e,i){return {seq:i+1,msg:e.msg};});next=queue.length+1;acked=0;
+    uqueue=uqueue.map(function(e,i){return {seq:i+1,msg:e.msg};});unext=uqueue.length+1;uacked=0;
+    again=true;
+  }
   // the digest of the page shown (Sync.seen): a Host with redact answers
   // `same` while this viewer's page did not change
   var dg=root.getAttribute("data-xo-seen")||"";
@@ -3161,6 +3243,7 @@ function boot(){
       if(s.down.refused>0)H().setAttribute("data-xo-refused",String(s.down.refused));else H().removeAttribute("data-xo-refused");
       queue=queue.filter(function(e){return e.seq>acked;});
       if(s.user){if(s.user.acked>uacked)uacked=s.user.acked;uqueue=uqueue.filter(function(e){return e.seq>uacked;});uver=s.user.ver;uconfirmed=s.user.state;hasUser=true;}
+      if(s.down.forgotten||(s.user&&s.user.forgotten))renew();
       ver=s.ver;dg=s.seen||"";
       if(s.model!=null)confirmed=s.model;
       if(!s.same)keep(nv?"":s.html);

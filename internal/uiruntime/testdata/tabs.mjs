@@ -19,8 +19,14 @@ function storage() {
   };
 }
 const local = storage();
-const server = { acked: new Map(), applied: [], down: false, status: 200, reloads: 0, build: "", syncs: 0, live: null, sockets: [], seen: null, seens: [], search: "", queries: [], sync: "/_xo/sync", urls: [], user: false, uacked: new Map(), uapplied: [], ups: [], wasm: false, wasmFail: false };
+const server = { acked: new Map(), applied: [], down: false, status: 200, reloads: 0, build: "", syncs: 0, live: null, sockets: [], seen: null, seens: [], search: "", queries: [], sync: "/_xo/sync", urls: [], user: false, uacked: new Map(), uapplied: [], ups: [], wasm: false, wasmFail: false, forgot: new Set(), forgottenReplies: 0 };
 function receive(up, url) {
+  // Host.forget (task #919): an id the server forgot, carrying on past
+  // seq 1, is answered forgotten and nothing is applied
+  if (server.forgot.has(up.client) && up.msgs.length && up.msgs[0].seq > 1) {
+    server.forgottenReplies++;
+    return { down: { acked: 0, reset: null, entries: [], forgotten: true }, ver: server.applied.length, html: "<p>" + server.applied.length + "</p>", model: null, build: server.build };
+  }
   let a = server.acked.get(up.client) ?? 0;
   for (const e of up.msgs) {
     if (e.seq <= a) continue;
@@ -180,6 +186,23 @@ if (scenario === "two-tabs") {
   if (scenario === "killed-alive") await click(a, "a2");
 }
 let extra = {};
+if (scenario === "forgotten") {
+  // the server forgets a tab's id while it is offline with two Msgs
+  // queued; its next sync is answered forgotten, and the tab sends both
+  // again under a new id, numbered from 1, each applied once
+  const a = tab(); await settle();
+  await click(a, "a1");
+  const old = a.session.getItem(a.session.key(0));
+  server.down = true;
+  await click(a, "a2");
+  await click(a, "a3");
+  server.forgot.add(old);
+  server.acked.delete(old);
+  server.down = false;
+  await click(a, "a4");
+  const now = a.session.getItem(a.session.key(0));
+  extra = { before: String(server.forgottenReplies), during: now !== old && now ? "renewed" : "same", stored: [...Array(local.length)].map((_, i) => local.key(i)).filter((k) => k.includes("|")).length, after: [...Array(local.length)].map((_, i) => local.key(i)).some((k) => k.endsWith("|" + old)) ? "old key kept" : "" };
+}
 if (scenario === "cold-start" || scenario === "cold-start-build") {
   // A page confirms two Msgs online; the app is started again with no
   // network from a kept copy of the first page (version 0, the initial

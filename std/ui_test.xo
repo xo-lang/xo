@@ -153,7 +153,7 @@ test "with_server: serve runs after update for each Msg the server applies, neve
     calls.add(1)
     match e {
       Msg.Star(id: _) => Model{todos: m.todos, seats: m.seats + 100, holders: m.holders}
-      _ => m
+      Msg.Add(_, _) | Msg.Rename(_, _) | Msg.Toggle(_) | Msg.Remove(_) | Msg.Reserve(_) => m
     }
   })
   let out = predict(app, ClientIn{model: app.init, pending: [Msg.Add(id: "x", title: "a"), Msg.Star(id: "x")]})
@@ -1627,6 +1627,51 @@ test "a forgotten client is told so, applies nothing, and recovers under a new i
   expect(s.applied("a2")) == 2
   // a new client's first sync (seq 1) is never taken for a forgotten one
   expect(s.receive(Up{client: "b", ver: 0, msgs: [Envelope{seq: 1, msg: Msg.Star(id: "x")}]}).forgotten) == false
+}
+
+fn up_c(seq: Int, ver: Int) -> Str {
+  json.encode_str(Up{client: "c", ver: ver, msgs: [Envelope{seq: seq, msg: Msg.Star(id: "1")}]})
+}
+
+test "Host.forget reaches the store: another instance and one started later answer forgotten (task #919)" {
+  // no bus: b and late learn of the forget from the store only
+  let st = memory_store()
+  let a = host_with(todo_app(), st, local_bus())
+  let b = host_with(todo_app(), st, local_bus())
+  a.apply(Msg.Add(id: "1", title: "first"))
+  let s1 = json.decode_str[Sync[Model, Msg]](routes_for(a).call(sync_req(up_c(1, 1))).text() ?? "")?
+  expect(s1.down.forgotten) == false
+  a.forget("c")
+  // this copy answers at once, before anything is appended
+  let s2 = json.decode_str[Sync[Model, Msg]](routes_for(a).call(sync_req(up_c(2, 2))).text() ?? "")?
+  expect(s2.down.forgotten) == true
+  // the forget rides on a's next append
+  a.apply(Msg.Add(id: "2", title: "second"))
+  let s3 = json.decode_str[Sync[Model, Msg]](routes_for(b).call(sync_req(up_c(2, 3))).text() ?? "")?
+  expect(s3.down.forgotten) == true
+  let late = host_with(todo_app(), st, local_bus())
+  let s4 = json.decode_str[Sync[Model, Msg]](routes_for(late).call(sync_req(up_c(2, 3))).text() ?? "")?
+  expect(s4.down.forgotten) == true
+  expect(late.model().todos.get("1")?.stars) == 1
+  // a new id starts over at seq 1
+  let s5 = json.decode_str[Sync[Model, Msg]](routes_for(late).call(sync_req(json.encode_str(Up{client: "c2", ver: 3, msgs: [Envelope{seq: 1, msg: Msg.Star(id: "1")}]}))).text() ?? "")?
+  expect(s5.down.forgotten) == false
+  expect(late.model().todos.get("1")?.stars) == 2
+}
+
+test "a Scope's forget survives compaction: the snapshot no longer names the id (task #919)" {
+  let st = memory_store()
+  let a = host_with(todo_app(), st, local_bus(), keep: 5)
+  a.apply(Msg.Add(id: "1", title: "first"))
+  routes_for(a).call(sync_req(up_c(1, 1)))
+  a.forget("c")
+  for i in 0..30 {
+    a.apply(Msg.Add(id: "t${i}", title: "t"))
+  }
+  expect((st.snapshot)("")?.is_some()) == true
+  let late = host_with(todo_app(), st, local_bus(), keep: 5)
+  let s = json.decode_str[Sync[Model, Msg]](routes_for(late).call(sync_req(up_c(2, 32))).text() ?? "")?
+  expect(s.down.forgotten) == true
 }
 
 test "receive_as answers a forgotten id without binding it to the caller (task #888)" {
