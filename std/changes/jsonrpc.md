@@ -1,5 +1,19 @@
 # std/jsonrpc changes
 
+## 2026-12-03: test: every section 7 example, every error code, and net/rpc/jsonrpc's wire cases
+
+- Kind: test
+- Commit: this commit
+- Found by: a survey of jsonrpc.org/specification section 7 and Go's net/rpc/jsonrpc tests (go1.26, all_test.go)
+- Go reference: the JSON-RPC 2.0 specification's section 7 examples; net/rpc/jsonrpc/all_test.go (BSD-style license), whose 1.0 dialect cases are kept for the wire behavior they test
+- Test: std/jsonrpc_test.xo (21 tests added)
+- Shipped in: not yet released
+
+The module tests now carry every specification example (calls, notifications,
+batches, and each invalid-input shape), the reserved server error range with
+-32602, -32603 and their data, and net/rpc/jsonrpc's cases that apply to a 2.0
+message. No behavior changed.
+
 ## 2026-11-18: fix: a number id past Int's range no longer faults, and a message nested past 1000 levels is a parse error
 
 - Kind: fix

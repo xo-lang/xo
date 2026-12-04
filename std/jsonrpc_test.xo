@@ -47,3 +47,220 @@ test "objects and arrays nested past the go-sdk's 1000 levels (the message itsel
   got.push(answer("[${"[".repeat(1000)}${"]".repeat(1000)}]", fn(r: Request) -> json.Value ! RpcError { Ok(json.Value.Null) }) ?? "none")
   expect(got) == ["999 ok", "1000 -32700", "100000 -32700", "in a string ok", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}"]
 }
+
+// ---- the JSON-RPC 2.0 specification's section 7 examples ----------------
+// jsonrpc.org/specification, section 7 ("Examples"), as self-contained
+// module tests. The generated corpus (internal/stdtest/testdata/corpus/
+// jsonrpc) reads the same text through the Go MCP SDK; this file keeps the
+// examples runnable by `xo test --std-module=jsonrpc`.
+
+fn spec_num(v: json.Value?) -> Int {
+  match v {
+    Some(json.Value.Int(n)) => n
+    _ => 0
+  }
+}
+
+fn spec_int_at(v: json.Value?, i: Int) -> Int {
+  match v {
+    Some(json.Value.List(xs)) => spec_num(xs.get(i))
+    _ => 0
+  }
+}
+
+fn spec_handle(r: Request) -> json.Value ! RpcError {
+  if r.method == "subtract" {
+    let p = r.params ?? json.Value.Null
+    var a = 0
+    var b = 0
+    match p {
+      json.Value.List(_) => {
+        a = spec_int_at(Some(p), 0)
+        b = spec_int_at(Some(p), 1)
+      }
+      _ => {
+        a = spec_num(p.get("minuend"))
+        b = spec_num(p.get("subtrahend"))
+      }
+    }
+    return Ok(json.Value.Int(a - b))
+  }
+  if r.method == "sum" {
+    var t = 0
+    if let Some(json.Value.List(xs)) = r.params {
+      for x in xs {
+        if let json.Value.Int(n) = x {
+          t += n
+        }
+      }
+    }
+    return Ok(json.Value.Int(t))
+  }
+  if r.method == "get_data" {
+    return Ok(json.Value.List([json.Value.Str("hello"), json.Value.Int(5)]))
+  }
+  if r.method == "update" || r.method.starts_with("notify_") {
+    return Ok(json.Value.Null)
+  }
+  Err(error_of(METHOD_NOT_FOUND))
+}
+
+test "specification example 7.1: positional parameters" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [42, 23], \"id\": 1}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":19}")
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [23, 42], \"id\": 2}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":-19}")
+}
+
+test "specification example 7.2: named parameters, in either order" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": {\"subtrahend\": 23, \"minuend\": 42}, \"id\": 3}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":19}")
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": {\"minuend\": 42, \"subtrahend\": 23}, \"id\": 4}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":19}")
+}
+
+test "specification example 7.3: a notification, with params and without, is not answered" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"update\", \"params\": [1,2,3,4,5]}", spec_handle)) == None
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"foobar\"}", spec_handle)) == None
+}
+
+test "specification example 7.4: a non-existent method" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"foobar\", \"id\": \"1\"}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+}
+
+test "specification example 7.7: invalid JSON" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": \"foobar, \"params\": \"bar\", \"baz]", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}")
+}
+
+test "specification example 7.8: an invalid Request object" {
+  expect(answer("{\"jsonrpc\": \"2.0\", \"method\": 1, \"params\": \"bar\"}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}")
+}
+
+test "specification example 7.9: a batch in which one member is invalid JSON" {
+  expect(answer("[\n  {\"jsonrpc\": \"2.0\", \"method\": \"sum\", \"params\": [1,2,4], \"id\": \"1\"},\n  {\"jsonrpc\": \"2.0\", \"method\"\n]", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}")
+}
+
+test "specification example 7.10: an empty array" {
+  expect(answer("[]", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}")
+}
+
+test "specification example 7.11: an invalid batch, but not empty" {
+  expect(answer("[1]", spec_handle)) == Some("[{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}]")
+}
+
+test "specification example 7.12: an invalid batch" {
+  expect(answer("[1,2,3]", spec_handle)) == Some("[{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}},{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}},{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}]")
+}
+
+test "specification example 7.5: a batch, every call answered in order, notifications not" {
+  expect(answer("[\n        {\"jsonrpc\": \"2.0\", \"method\": \"sum\", \"params\": [1,2,4], \"id\": \"1\"},\n        {\"jsonrpc\": \"2.0\", \"method\": \"notify_hello\", \"params\": [7]},\n        {\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [42,23], \"id\": \"2\"},\n        {\"foo\": \"boo\"},\n        {\"jsonrpc\": \"2.0\", \"method\": \"foo.get\", \"params\": {\"name\": \"myself\"}, \"id\": \"5\"},\n        {\"jsonrpc\": \"2.0\", \"method\": \"get_data\", \"id\": \"9\"}\n    ]", spec_handle)) == Some("[{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":7},{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":19},{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}},{\"jsonrpc\":\"2.0\",\"id\":\"5\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}},{\"jsonrpc\":\"2.0\",\"id\":\"9\",\"result\":[\"hello\",5]}]")
+}
+
+test "specification example 7.6: a batch of notifications is not answered" {
+  expect(answer("[\n        {\"jsonrpc\": \"2.0\", \"method\": \"notify_sum\", \"params\": [1,2,4]},\n        {\"jsonrpc\": \"2.0\", \"method\": \"notify_hello\", \"params\": [7]}\n    ]", spec_handle)) == None
+}
+
+test "every standard error code, and the reserved server range, with data" {
+  expect([PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR]) == [-32700, -32600, -32601, -32602, -32603]
+  var texts: List[Str] = []
+  for c in [-32700, -32600, -32601, -32602, -32603, -32000, -32099] {
+    let e = error_of(c, Some(json.Value.Str("d")))
+    texts.push("${e.code} ${e.message} ${e.data.map(fn(x) { x.encode() }) ?? "-"}")
+  }
+  expect(texts) == ["-32700 Parse error \"d\"", "-32600 Invalid Request \"d\"", "-32601 Method not found \"d\"", "-32602 Invalid params \"d\"", "-32603 Internal error \"d\"", "-32000 Server error \"d\"", "-32099 Server error \"d\""]
+  // -32602 and -32603 have no example in section 7; both, with data, round trip
+  let text = encode(Message.Resp(Response{id: Some(Id.Int(7)), error: Some(RpcError{code: INVALID_PARAMS, message: "Invalid params", data: Some(json.Value.List([json.Value.Int(1)]))})}))
+  expect(text) == "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":[1]}}"
+  match decode(text) {
+    Ok(Message.Resp(r)) => {
+      expect(r.result.encode()) == "null"
+      match r.error {
+        Some(x) => expect("${x.code} ${x.message} ${x.data.map(fn(d) { d.encode() }) ?? "-"}") == "-32602 Invalid params [1]"
+        None => expect("an error") == "read"
+      }
+    }
+    _ => expect("a response") == "decoded"
+  }
+}
+
+test "a handler's INVALID_PARAMS and INTERNAL_ERROR reach the peer, their data too" {
+  let h = fn(r: Request) -> json.Value ! RpcError {
+    if r.method == "params" {
+      return Err(error_of(INVALID_PARAMS, Some(json.Value.Str("bad"))))
+    }
+    Err(error_of(INTERNAL_ERROR))
+  }
+  expect(answer("{\"jsonrpc\":\"2.0\",\"method\":\"params\",\"id\":1}", h)) == Some("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":\"bad\"}}")
+  expect(answer("{\"jsonrpc\":\"2.0\",\"method\":\"other\",\"id\":\"x\"}", h)) == Some("{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"}}")
+}
+
+// ---- Go's net/rpc/jsonrpc tests (go1.26, net/rpc/jsonrpc/all_test.go) ----
+// Xo follows the JSON-RPC 2.0 specification and the Go MCP SDK, not
+// net/rpc's 1.0 dialect or its reflection, so each case keeps the wire
+// behavior it tests and drops the Go types.
+
+test "as net/rpc/jsonrpc TestServerNoParams: net/rpc's id-only call is no 2.0 request" {
+  // net/rpc sends {"method": "Arith.Add", "id": "123"}: no jsonrpc member
+  match decode("{\"method\": \"Arith.Add\", \"id\": \"123\"}") {
+    Err(e) => expect(e.code) == INVALID_REQUEST
+    Ok(_) => expect("an error") == "decoded"
+  }
+  // the 2.0 form, without params, has none and is answered
+  match decode("{\"jsonrpc\":\"2.0\",\"method\":\"subtract\",\"id\":\"123\"}") {
+    Ok(Message.Req(r)) => {
+      expect(r.params.is_none()) == true
+      expect(r.is_call()) == true
+    }
+    _ => expect("a request") == "decoded"
+  }
+  expect(answer("{\"jsonrpc\":\"2.0\",\"method\":\"update\",\"id\":\"123\"}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":\"123\",\"result\":null}")
+}
+
+test "as net/rpc/jsonrpc TestServerEmptyMessage: an empty object is an invalid request" {
+  match decode("{}") {
+    Err(e) => expect(e.code) == INVALID_REQUEST
+    Ok(_) => expect("an error") == "decoded"
+  }
+  expect(answer("{}", spec_handle)) == Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}")
+}
+
+test "as net/rpc/jsonrpc TestServer: a string id is echoed, its JSON escapes decoded" {
+  let bs = "\\"
+  var got: List[Str] = []
+  for esc in [bs + "u0041", bs + "u0049", bs + "n", bs + "t"] {
+    got.push(answer("{\"jsonrpc\":\"2.0\",\"method\":\"update\",\"id\":\"${esc}\"}", spec_handle) ?? "none")
+  }
+  expect(got) == ["{\"jsonrpc\":\"2.0\",\"id\":\"A\",\"result\":null}", "{\"jsonrpc\":\"2.0\",\"id\":\"I\",\"result\":null}", "{\"jsonrpc\":\"2.0\",\"id\":\"\\n\",\"result\":null}", "{\"jsonrpc\":\"2.0\",\"id\":\"\\t\",\"result\":null}"]
+}
+
+test "as net/rpc/jsonrpc TestMalformedInput: text that is not JSON is a parse error" {
+  for text in ["{id:1}", "{\"jsonrpc\":\"2.0\",", "{'jsonrpc':'2.0'}"] {
+    match decode(text) {
+      Err(e) => expect(e.code) == PARSE_ERROR
+      Ok(_) => expect(text) == "a parse error"
+    }
+  }
+}
+
+test "as net/rpc/jsonrpc TestMalformedOutput: a null result and a null error is a response with a null result" {
+  // net/rpc's client fails a reply with neither; JSON-RPC 2.0 has no such
+  // rule, and this module reads a null error as the absent one
+  let m = decode("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":null,\"error\":null}").ok() ?? Message.Resp(Response{id: None})
+  expect(encode(m)) == "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":null}"
+}
+
+test "as net/rpc/jsonrpc TestServerErrorHasNullResult: an error response carries no result" {
+  let e = RpcError{code: INTERNAL_ERROR, message: "some error"}
+  let text = encode(Message.Resp(Response{id: Some(Id.Str("123")), result: json.Value.Str("the value we don't want to see"), error: Some(e)}))
+  expect(text) == "{\"jsonrpc\":\"2.0\",\"id\":\"123\",\"error\":{\"code\":-32603,\"message\":\"some error\"}}"
+}
+
+test "an id that is not a string, a number or null is an invalid request" {
+  for id in ["true", "[1]", "{\"a\":1}"] {
+    match decode("{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"m\"}") {
+      Err(e) => expect(e.code) == INVALID_REQUEST
+      Ok(_) => expect(id) == "an invalid request"
+    }
+  }
+  // a null id reads as no id, a notification
+  match decode("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"m\"}") {
+    Ok(Message.Req(r)) => expect(r.is_call()) == false
+    _ => expect("a request") == "decoded"
+  }
+}

@@ -41,18 +41,31 @@ pub fn walk(b: Bytes) -> List[Fld] ! protobuf.ProtoErr {
       at = protobuf.skip_field(b, next, num, wire)?
       if wire == 3 {
         // a group: data is what lies between its start tag and its end tag
-        var end_tag = (num << 3) | 4
-        var tag_len = 1
-        while end_tag >= 128 {
-          end_tag = end_tag >> 7
-          tag_len += 1
-        }
-        data = b[next..at - tag_len]
+        data = b[next..group_end_tag(b, next, at, num)]
       }
     }
     out.push(Fld{num: num, wire: wire, v: v, data: data, raw: b[start..at]})
   }
   Ok(out)
+}
+
+/// The start of a group's END_GROUP tag: the closest tag ending exactly at `at`
+/// that is field `num`'s and wire type 4. Its varint may be longer than the
+/// shortest encoding, so the start is not `at` minus the canonical length
+/// (protobuf-go's ConsumeGroup reads the same body; task #1261). Ten bytes
+/// bound a tag varint.
+fn group_end_tag(b: Bytes, next: Int, at: Int, num: Int) -> Int {
+  var p = at - 1
+  var k = 0
+  while p >= next && k < 10 {
+    let (n2, w2, e2) = protobuf.read_tag(b, p).ok() ?? (-1, -1, -1)
+    if n2 == num && w2 == 4 && e2 == at {
+      return p
+    }
+    p -= 1
+    k += 1
+  }
+  at - 1
 }
 
 /// A message's fields as proto.Unmarshal reads them: walk's, with every number at most 536870911

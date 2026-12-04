@@ -65,6 +65,33 @@ test "wv and wtag write protowire's AppendVarint and AppendTag" {
   expect(bad[0..(if bad.len() < 10 { bad.len() } else { 10 })]) == []
 }
 
+test "wire_test.go: walk reads the boundary fields of protowire's own tests" {
+  var bad: List[(Int, Str, Str)] = []
+  for (i, (b, want)) in WIRE.indexed() {
+    let got = walked(Bytes.from_hex(b).or_fault("hex"))
+    if got != want {
+      bad.push((i, got, want))
+    }
+  }
+  expect(bad[0..(if bad.len() < 10 { bad.len() } else { 10 })]) == []
+}
+
+test "wire_test.go: wv and wtag write the boundaries of protowire's own tests" {
+  var bad: List[(Int, Str, Str)] = []
+  for (i, (n, w, v, want)) in WIREWRITE.indexed() {
+    var o = BytesBuilder.new()
+    wv(o, v)
+    if w >= 0 {
+      wtag(o, n, w)
+    }
+    let got = o.freeze().to_hex()
+    if got != want {
+      bad.push((i, got, want))
+    }
+  }
+  expect(bad[0..(if bad.len() < 10 { bad.len() } else { 10 })]) == []
+}
+
 /// (the message in hex, protowire's walk: num/wire/value/data/raw length per field, or err:Kind)
 const WALK: List[(Str, Str)] = [
   ("deep:1", "ok"),
@@ -2180,4 +2207,119 @@ const WRITE: List[(Int, Int, Str)] = [
   (19000, 267, "8b02c3a309"),
   (271163800, -9223372036854775807, "81808080808080808001c499b48a08"),
   (2048, 177370950745, "d9d887e19405858001"),
+]
+
+/// (hex, walk: num/wire/value/data/raw length per field, or err:Kind) the
+/// cases of protobuf-go v1.36.12's encoding/protowire/wire_test.go (TestTag,
+/// TestVarint, TestFixed32, TestFixed64, TestBytes, TestGroup, TestField),
+/// each a whole message: the case's value behind the tag its Consume reads.
+const WIRE: List[(Str, Str)] = [
+  ("0880", "err:Truncated"),
+  ("088080", "err:Truncated"),
+  ("08808080", "err:Truncated"),
+  ("0880808080", "err:Truncated"),
+  ("088080808080", "err:Truncated"),
+  ("08808080808080", "err:Truncated"),
+  ("0880808080808080", "err:Truncated"),
+  ("088080808080808080", "err:Truncated"),
+  ("08808080808080808080", "err:Truncated"),
+  ("0880808080808080808080", "err:Overflow"),
+  ("08ffffffffffffffffff02", "err:Overflow"),
+  ("0800", "1/0/0//2;"),
+  ("0801", "1/0/1//2;"),
+  ("087f", "1/0/127//2;"),
+  ("088001", "1/0/128//3;"),
+  ("08ff7f", "1/0/16383//3;"),
+  ("08808001", "1/0/16384//4;"),
+  ("08ffff7f", "1/0/2097151//4;"),
+  ("0880808001", "1/0/2097152//5;"),
+  ("08ffffff7f", "1/0/268435455//5;"),
+  ("088080808001", "1/0/268435456//6;"),
+  ("08ffffffff7f", "1/0/34359738367//6;"),
+  ("08808080808001", "1/0/34359738368//7;"),
+  ("08ffffffffff7f", "1/0/4398046511103//7;"),
+  ("0880808080808001", "1/0/4398046511104//8;"),
+  ("08ffffffffffff7f", "1/0/562949953421311//8;"),
+  ("088080808080808001", "1/0/562949953421312//9;"),
+  ("08ffffffffffffff7f", "1/0/72057594037927935//9;"),
+  ("08808080808080808001", "1/0/72057594037927936//10;"),
+  ("08ffffffffffffffff7f", "1/0/9223372036854775807//10;"),
+  ("0880808080808080808001", "1/0/-9223372036854775808//11;"),
+  ("08ffffffffffffffffff01", "1/0/-1//11;"),
+  ("088100", "1/0/1//3;"),
+  ("08818000", "1/0/1//4;"),
+  ("0881808000", "1/0/1//5;"),
+  ("088180808000", "1/0/1//6;"),
+  ("08818080808000", "1/0/1//7;"),
+  ("0881808080808000", "1/0/1//8;"),
+  ("088180808080808000", "1/0/1//9;"),
+  ("08818080808080808000", "1/0/1//10;"),
+  ("0881808080808080808000", "1/0/1//11;"),
+  ("088180808080808080808000", "err:Overflow"),
+  ("0d", "err:Truncated"),
+  ("0d000000", "err:Truncated"),
+  ("0d00000000", "1/5/0//5;"),
+  ("0dffffffff", "1/5/4294967295//5;"),
+  ("0dc3d2e1f0", "1/5/4041331395//5;"),
+  ("09", "err:Truncated"),
+  ("0900000000000000", "err:Truncated"),
+  ("090000000000000000", "1/1/0//9;"),
+  ("09ffffffffffffffff", "1/1/-1//9;"),
+  ("098796a5b4c3d2e1f0", "1/1/-1089357896855742841//9;"),
+  ("0a", "err:Truncated"),
+  ("0a01", "err:Truncated"),
+  ("0a00", "1/2/0//2;"),
+  ("0a0568656c6c6f", "1/2/0/68656c6c6f/7;"),
+  ("0afa0168656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f", "1/2/0/68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f68656c6c6f/253;"),
+  ("0a85800068656c6c6f", "1/2/0/68656c6c6f/9;"),
+  ("0a85800068656c6c", "err:Truncated"),
+  ("2b", "err:Truncated"),
+  ("03", "err:BadTag"),
+  ("14", "err:EndGroup"),
+  ("0c", "err:EndGroup"),
+  ("2b2dc3d2e1f02c", "5/3/0/2dc3d2e1f0/7;"),
+  ("2b2dc3d2e1f0ac8000", "5/3/0/2dc3d2e1f0/9;"),
+  ("0b8c8000", "1/3/0//4;"),
+  ("c3b80208959aef3a6515cd5b07d90715cd5b0700000000924d0568656c6c6fcb830658959aef3ae54b15cd5b07998f3c15cd5b070000000092ff892f07676f6f64627965cc8306c4b802", "5000/3/0/08959aef3a6515cd5b07d90715cd5b0700000000924d0568656c6c6fcb830658959aef3ae54b15cd5b07998f3c15cd5b070000000092ff892f07676f6f64627965cc8306/74;"),
+  ("0bb301eb14e39502e49502ec14b4010c", "1/3/0/b301eb14e39502e49502ec14b401/16;"),
+  ("0bb301eb14e39502ec14b4010c", "err:EndGroup"),
+  ("0bb301eb14e39502e49502ec14b401", "err:Truncated"),
+  ("08b001e814e0950200", "err:BadTag"),
+  ("0bb301eb140eec14b4010c", "err:BadWire"),
+  ("0500000000", "err:BadTag"),
+  ("c2a3090178", "19000/2/0/78/5;"),
+  ("fbe109fce109", "19999/3/0//6;"),
+  ("f8ffffff0f00", "536870911/0/0//6;"),
+  ("8080808040", "err:BadTag"),
+]
+
+/// (field number, wire type or -1 for none, a varint as Int, AppendVarint then AppendTag in hex)
+/// the boundaries of wire_test.go's TestVarint and TestTag
+const WIREWRITE: List[(Int, Int, Int, Str)] = [
+  (0, -1, 0, "00"),
+  (0, -1, 1, "01"),
+  (0, -1, 127, "7f"),
+  (0, -1, 128, "8001"),
+  (0, -1, 16383, "ff7f"),
+  (0, -1, 16384, "808001"),
+  (0, -1, 2097151, "ffff7f"),
+  (0, -1, 2097152, "80808001"),
+  (0, -1, 268435455, "ffffff7f"),
+  (0, -1, 268435456, "8080808001"),
+  (0, -1, 34359738367, "ffffffff7f"),
+  (0, -1, 34359738368, "808080808001"),
+  (0, -1, 4398046511103, "ffffffffff7f"),
+  (0, -1, 4398046511104, "80808080808001"),
+  (0, -1, 562949953421311, "ffffffffffff7f"),
+  (0, -1, 562949953421312, "8080808080808001"),
+  (0, -1, 72057594037927935, "ffffffffffffff7f"),
+  (0, -1, 72057594037927936, "808080808080808001"),
+  (0, -1, 9223372036854775807, "ffffffffffffffff7f"),
+  (0, -1, -9223372036854775808, "80808080808080808001"),
+  (0, -1, -1, "ffffffffffffffffff01"),
+  (0, 5, 0, "0005"),
+  (1, 5, 0, "000d"),
+  (19000, 2, 0, "00c2a309"),
+  (19999, 3, 0, "00fbe109"),
+  (536870911, 0, 0, "00f8ffffff0f"),
 ]
