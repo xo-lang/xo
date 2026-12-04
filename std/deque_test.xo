@@ -192,3 +192,58 @@ test "rotation: moving the front to the back, and the back to the front" {
   expect(d.len()) == 8
 }
 
+// container/list TestRemove and TestExtending, as far as a Deque's ends
+// reach: there is no element handle, so a removal is a pop of an end, and a
+// list is added by pushing its elements.
+test "container/list TestRemove and TestExtending: pop an end, and push a list's elements" {
+  var d: Deque[Int] = new()
+  d.push_back(1)
+  d.push_back(2)
+  expect(d.to_list()) == [1, 2]
+  expect(d.pop_front()) == Some(1)
+  expect(d.to_list()) == [2]
+  // removing the last element empties it; a further pop is None
+  expect(d.pop_back()) == Some(2)
+  expect(d.is_empty()) == true
+  expect(d.pop_front()) == None
+  expect(d.pop_back()) == None
+  expect(d.to_list()) == []
+
+  let l1 = [1, 2, 3]
+  let l2 = [4, 5]
+  var l3: Deque[Int] = new()
+  for x in l1 {
+    l3.push_back(x)
+  }
+  expect(l3.to_list()) == [1, 2, 3]
+  for x in l2 {
+    l3.push_back(x)
+  }
+  expect(l3.to_list()) == [1, 2, 3, 4, 5]
+
+  // PushFrontList keeps the list's order: push its elements back to front
+  var f: Deque[Int] = new()
+  var i = l2.len() - 1
+  while i >= 0 {
+    f.push_front(l2[i])
+    i -= 1
+  }
+  expect(f.to_list()) == [4, 5]
+  i = l1.len() - 1
+  while i >= 0 {
+    f.push_front(l1[i])
+    i -= 1
+  }
+  expect(f.to_list()) == [1, 2, 3, 4, 5]
+
+  // push a deque's own snapshot onto itself
+  var s: Deque[Int] = new()
+  for x in l1 {
+    s.push_back(x)
+  }
+  for x in s.to_list() {
+    s.push_back(x)
+  }
+  expect(s.to_list()) == [1, 2, 3, 1, 2, 3]
+}
+

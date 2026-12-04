@@ -1,5 +1,20 @@
 # std/deque changes
 
+## 2026-12-04: test: Go's container/list TestRemove and TestExtending, as a Deque's ends reach
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1287 (test gaps; the 2026-12-03 entry ported TestList and TestZeroList)
+- Go reference: container/list list_test.go (go1.26.11) TestRemove, TestExtending
+- Test: std/deque_test.xo "container/list TestRemove and TestExtending: pop an end, and push a list's elements"
+- Shipped in: not yet released
+
+A pop of each end removes it, the last element empties the deque and a
+further pop is None; pushing a list's elements back then front keeps the
+list's order, including a deque's own snapshot onto itself. Deque has no
+element handles, so TestList's remove by handle, InsertBefore/After and the
+unknown-mark cases have no API to port.
+
 ## 2026-12-03: test: Go's container/list cases and the ring's growth, index and rotation boundaries
 
 - Kind: test

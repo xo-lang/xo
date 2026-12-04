@@ -67,3 +67,71 @@ test "REPLACEMENT_CHAR is U+FFFD, and utf16_units and from_utf16_units round tri
   expect(from_utf16_units([0xd800, 97])) == "\u{fffd}a"
   expect(from_utf16_units([0xdfff])) == "\u{fffd}"
 }
+
+// Ported from golang.org/x/net v0.60.0's html/charset charset_test.go
+// (Copyright 2013 The Go Authors, BSD-style license): TestDecode and
+// TestEncode's table and the labels TestDecode looks up. The module has no
+// DetermineEncoding, NewReader or fromMetaElement, so TestSniff, TestReader,
+// TestFromMeta and TestXML are not ported.
+
+/// (label, the charset's bytes as hex, the UTF-8 text), x/net's testCases
+/// for the charsets this module supports (UTF-8, UTF-16, latin1 and
+/// windows-1252; the ISO-8859-N, Big5, GBK, SJIS, EUC and KOI8 families are
+/// not in the module's Charset).
+const CHARSET_CASES: List[(Str, Str, Str)] = [
+  ("utf8", "52c3a973756dc3a9", "Résumé"),
+  ("latin1", "52e973756de9", "Résumé"),
+  ("UTF-16LE", "53308c306f30226f575b673059300230", "これは漢字です。"),
+  ("UTF-16BE", "3053308c306f6f225b57306730593002", "これは漢字です。"),
+  ("ASCII", "48656c6c6f2c20776f726c64", "Hello, world"),
+  ("windows-1252", "52e973756de9", "Résumé"),
+]
+
+test "as x/net/html/charset TestDecode: each charset decodes to the UTF-8 text" {
+  var bad: List[(Str, Str, Str)] = []
+  for (label, h, want) in CHARSET_CASES {
+    match lookup(label) {
+      None => bad.push((label, "not found", want))
+      Some(cs) => match decode(Bytes.from_hex(h).or_fault("hex"), cs) {
+        Ok(got) => if got != want {
+          bad.push((label, got, want))
+        }
+        Err(e) => bad.push((label, e.display(), want))
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "as x/net/html/charset TestEncode: each UTF-8 text encodes to the charset's bytes" {
+  var bad: List[(Str, Str, Str)] = []
+  for (label, h, text) in CHARSET_CASES {
+    match lookup(label) {
+      None => bad.push((label, "not found", h))
+      Some(cs) => match encode(text, cs) {
+        Ok(b) => if b.to_hex() != h {
+          bad.push((label, b.to_hex(), h))
+        }
+        Err(e) => bad.push((label, e.display(), h))
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "as x/net/html/charset TestDecode: every label resolves, in either case, and an unknown one does not" {
+  var missing: List[Str] = []
+  for (label, _, _) in CHARSET_CASES {
+    if lookup(label).is_none() {
+      missing.push(label)
+    }
+    if lookup(label.to_lower()).is_none() {
+      missing.push(label.to_lower())
+    }
+    if lookup(label.to_upper()).is_none() {
+      missing.push(label.to_upper())
+    }
+  }
+  expect(missing) == []
+  expect(lookup("no-such-charset")) == None
+}

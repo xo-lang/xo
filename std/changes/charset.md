@@ -1,5 +1,21 @@
 # std/charset changes
 
+## 2026-12-04: test: x/net/html/charset's decode and encode tables as module tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1287 (test gaps; the corpus carries generated decode tables but not x/net's named cases)
+- Go reference: golang.org/x/net v0.60.0 html/charset charset_test.go TestDecode, TestEncode
+- Test: std/charset_test.xo "as x/net/html/charset TestDecode/TestEncode" (three tests)
+- Shipped in: not yet released
+
+The decode and encode tables for the charsets the module supports (UTF-8,
+UTF-16LE and -BE, latin1, ASCII, windows-1252) round trip, every label
+resolves in either case and an unknown one does not. The module has no
+DetermineEncoding or NewReader, so x/net's sniffing, meta and XML tests are
+not ported; an xw ask (#656) reports that lossy UTF-8 decode replaces each
+bad byte instead of Go's maximal subpart, so that case is left out.
+
 ## 2026-11-16: perf: decode builds its Str without a second UTF-8 check
 
 - Kind: perf
