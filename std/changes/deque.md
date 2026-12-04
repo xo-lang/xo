@@ -1,5 +1,17 @@
 # std/deque changes
 
+## 2026-12-04: test: Go's container/list as a double ended queue, as a property (task #1408)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1408 (the std test gaps; generated operations against Go's container/list)
+- Go reference: Go 1.26's container/list (PushBack, PushFront, Remove, Len, Front, Back), used as a double ended queue
+- Test: std/deque_test.xo "std/deque answers as Go's container/list" (internal/goref/deque, 5000 cases x seeds 1-4)
+- Shipped in: not yet released
+- Timing: none
+
+Each case is a generated operation string (pushes at both ends, pops at both ends, get by index, front, back, len, is_empty, to_list, 1 to 41 operations) run by both the reference and the module; every answer and the final list are compared. The existing fuzz target checks the module against a List model; this one checks it against the Go package the module's doc names. There is no `clear` in the API, so that operation is not generated; a removal is a pop of an end.
+
 ## 2026-12-04: test: Go's container/list TestRemove and TestExtending, as a Deque's ends reach
 
 - Kind: test

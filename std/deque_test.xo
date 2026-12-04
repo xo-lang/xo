@@ -247,3 +247,94 @@ test "container/list TestRemove and TestExtending: pop an end, and push a list's
   expect(s.to_list()) == [1, 2, 3, 1, 2, 3]
 }
 
+// std/deque's property against Go's container/list (internal/goref/deque,
+// `xo test --fuzz --ref`; task #1408). A generated operation string is run
+// by both: Go's answers are the reference, this module's must match them
+// operation for operation and in the final list.
+
+/// An operation string (";"-joined): pushes at both ends, pops, get, front,
+/// back, len, is_empty and to_list.
+fn dq_ops(g: testing.Gen) -> Str {
+  var parts: List[Str] = []
+  let n = 1 + g.int_in(0, 40)
+  for _ in 0..n {
+    match g.int_in(0, 9) {
+      0 => parts.push("B${g.int_in(0, 999)}")
+      1 => parts.push("F${g.int_in(0, 999)}")
+      2 => parts.push("P")
+      3 => parts.push("O")
+      4 => {
+        let i = if g.chance(4) { g.int_in(-3, -1) } else { g.int_in(0, 12) }
+        parts.push("G${i}")
+      }
+      5 => parts.push("R")
+      6 => parts.push("K")
+      7 => parts.push("L")
+      8 => parts.push("E")
+      _ => parts.push("T")
+    }
+  }
+  parts.join(";")
+}
+
+/// The model's text: values "."-joined (the empty list is "").
+fn dq_join(q: List[Int]) -> Str {
+  var s = ""
+  var first = true
+  for v in q {
+    if !first {
+      s = s + "."
+    }
+    s = s + "${v}"
+    first = false
+  }
+  s
+}
+
+/// The operations run, each answer as the reference formats it: "n<v>" or
+/// "none" for a pop, get, front or back, the count for len, "t"/"f" for
+/// is_empty, "l:" and the elements for to_list; the last part is "fin:" and
+/// the final elements, and all of them are ","-joined.
+fn dq_run(ops: Str) -> Str {
+  var d: Deque[Int] = new()
+  var parts: List[Str] = []
+  for op in ops.split(";") {
+    match op[0..1] {
+      "B" => d.push_back(Int.parse(op[1..]) ?? 0)
+      "F" => d.push_front(Int.parse(op[1..]) ?? 0)
+      "P" => match d.pop_front() {
+        Some(v) => parts.push("n${v}")
+        None => parts.push("none")
+      }
+      "O" => match d.pop_back() {
+        Some(v) => parts.push("n${v}")
+        None => parts.push("none")
+      }
+      "G" => match d.get(Int.parse(op[1..]) ?? 0) {
+        Some(v) => parts.push("n${v}")
+        None => parts.push("none")
+      }
+      "R" => match d.front() {
+        Some(v) => parts.push("n${v}")
+        None => parts.push("none")
+      }
+      "K" => match d.back() {
+        Some(v) => parts.push("n${v}")
+        None => parts.push("none")
+      }
+      "L" => parts.push("${d.len()}")
+      "E" => parts.push(if d.is_empty() { "t" } else { "f" })
+      "T" => parts.push("l:" + dq_join(d.to_list()))
+      _ => ()
+    }
+  }
+  parts.push("fin:" + dq_join(d.to_list()))
+  parts.join(",")
+}
+
+test "std/deque answers as Go's container/list (task #1408)" for g: testing.Gen {
+  testing.reference("deque")
+  let ops = dq_ops(g)
+  g.expect("run", ops.bytes(), dq_run(ops).bytes().to_hex())
+}
+
