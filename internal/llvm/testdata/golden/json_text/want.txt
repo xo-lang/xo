@@ -19,7 +19,7 @@ err at $: invalid JSON: unexpected EOF
 err at $: invalid JSON: invalid character '1' after top-level value
 err at $: invalid JSON: unexpected EOF
 err at $: invalid JSON: unexpected EOF
-err at $: invalid JSON: invalid character '1'
+err at $: invalid JSON: invalid character '1' looking for beginning of object key string
 err at $: invalid JSON: invalid character '2' after array element
 err at $: invalid JSON: invalid character 'x' after top-level value
 err at $: invalid JSON: invalid character ']' after top-level value

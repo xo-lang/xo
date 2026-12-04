@@ -1,5 +1,16 @@
 # std/json changes
 
+## 2026-12-04: fix: an error right after `{` names the object key Go's Unmarshal looks for
+
+- Kind: fix
+- Commit: this commit
+- Found by: JSONTestSuite conformance (task #1350): the n_object_* files' texts against Go's Unmarshal
+- Go reference: encoding/json scanner stateBeginStringOrEmpty, as Unmarshal and Decoder.Decode report it (go1.26.11)
+- Test: std/native/json_test.xo "JSONTestSuite: y_ parses, n_ fails, every file as Go's Unmarshal with its text" (fails at the base on the n_object_* files) and the Go rows test; golden json_text
+- Shipped in: not yet released
+
+A text with something other than a key or `}` after `{` (`{1:2}`, `{"a":1,}`) gave go_text "invalid character '1'" with no context, the text of Go's Decoder.Token; Unmarshal and Decoder.Decode say "invalid character '1' looking for beginning of object key string", and go_text now does too. The 318 JSONTestSuite parsing files and Go's decode, encode and scanner rows are in std/native/testdata/jsontestsuite, checked against Go's results; the remaining differences (an exact Int past 2^53, end of input texts, out of range numbers) are listed in the tests.
+
 ## 2026-11-19: fix: a duplicate key's replaced value has the quoted path on the Go backend
 
 - Kind: fix

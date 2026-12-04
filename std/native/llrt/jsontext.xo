@@ -89,9 +89,11 @@ const C_DEPTH: Int = 14
 pub const MAX_DEPTH: Int = 10000
 const C_LIT: Int = 16
 
-/// Decoder.tokenError's context per state (0 to 8). encoding/json has
-/// none for tokenObjectStart.
-const STATE_CTX: Bytes = b"\x01\x01\x01\x02\x06\x03\x04\x01\x05"
+/// The scanner's error context per state (0 to 8), as Unmarshal and
+/// Decoder.Decode report it: after `{` a byte that is not `"` or `}` is
+/// "looking for beginning of object key string" (stateBeginStringOrEmpty;
+/// only Decoder.Token, which this does not follow, leaves the context out).
+const STATE_CTX: Bytes = b"\x01\x01\x01\x02\x03\x03\x04\x01\x05"
 
 // Words of eight equal bytes, for the scans eight bytes at a time.
 const ONES: Int = 72340172838076673
