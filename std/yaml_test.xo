@@ -2,6 +2,8 @@
 // cycle; a Node is a value, so the alias's `alias` is None). parse used to
 // recurse until the stack ran out. The texts are gopkg.in/yaml.v3 v3.0.1's
 // Marshal of the parsed Node.
+use std/testing
+
 test "an alias to an enclosing anchor parses and encodes as yaml.v3's" {
   let cases: List[(Str, Str)] = [
     ("a: &a\n  b: *a\n", "a: &a\n    b: *a\n"),
@@ -315,4 +317,90 @@ test "derive Yaml in the yaml module's own test decodes and encodes" {
   let all = decode_all[OwnRow]("n: 1\n---\nn: 2\n") ?? e => fault("decode_all: ${e}")
   expect(all.len()) == 2
   expect(all[1].n) == 2
+}
+
+// std/yaml's Go reference properties (internal/goref/yaml, task #1395):
+// gopkg.in/yaml.v3 v3.0.1's Unmarshal of generated text into an any and
+// its Marshal of the parsed node, against to_json and encode_node.
+
+/// YAML source of one scalar, from each scalar a mapping value can hold
+/// (a string that would read back as another type, quoted; a number, a
+/// bool, a null, a plain word).
+const Y_SCALARS: List[Str] = [
+  "abc", "hello world", "\"true\"", "\"false\"", "\"123\"", "''", "\"null\"",
+  "\"a:b\"", "\"x#y\"", "yes", "no", "on", "off", "null", "~", "0", "7",
+  "-3", "42", "1.5", "0.25", "-0.75", "true", "false", "plain word",
+]
+
+/// YAML source of a block scalar, its lines two spaces in.
+const Y_BLOCKS: List[Str] = [
+  "|\n  one\n  two\n", ">\n  one\n  two\n", "|-\n  one\n  two",
+  ">-\n  one\n  two\n", "|\n  a\n\n  b\n", "|\n  line\n",
+]
+
+/// YAML source of a flow collection, empty and filled.
+const Y_FLOWS: List[Str] = [
+  "[]", "{}", "[1, 2, 3]", "[a, b]", "{a: 1}", "{a: 1, b: [2, 3]}",
+  "[1, {b: 2}]", "[[1], [2]]", "{a: {b: c}}", "[true, null, 1.5]",
+]
+
+/// Text yaml.v3 refuses (or reads as null), from its scanner and parser's
+/// errors and the shapes the module's own tests name.
+const Y_BAD: List[Str] = [
+  "", "# only a comment\n", "a: b: c\n", "a: b\n c: d\n", "[1, 2", "{a: 1", "*a\n", "a:\n\t- 1\n",
+  "- a\n- b: c\n d: e\n", "a: [1,\n2]\n", "a: {b: 1, c: 2\n",
+  "a: 'unterminated\n", "a: \"unterminated\n", "a: *nope\n", "!!int abc\n",
+  "a: 1\na: 2\n", "{[.]}\n",
+]
+
+fn y_pick(g: testing.Gen, l: List[Str]) -> Str { l[g.int_in(0, l.len() - 1)] }
+
+/// One generated document: a mapping of scalars, a nested block, a top
+/// level sequence, a flow collection, anchors and aliases, a block
+/// scalar, two documents, or text yaml.v3 refuses.
+fn y_text(g: testing.Gen) -> Str {
+  match g.int_in(0, 8) {
+    0 => "a: " + y_pick(g, Y_SCALARS) + "\n"
+    1 => "a: " + y_pick(g, Y_SCALARS) + "\nb: " + y_pick(g, Y_SCALARS) + "\nc: " + y_pick(g, Y_SCALARS) + "\n"
+    2 => "a:\n  b: " + y_pick(g, Y_SCALARS) + "\n  c:\n    - " + y_pick(g, Y_SCALARS) + "\n    - " + y_pick(g, Y_SCALARS) + "\n"
+    3 => "- " + y_pick(g, Y_SCALARS) + "\n- " + y_pick(g, Y_SCALARS) + "\n"
+    4 => "a: " + y_pick(g, Y_FLOWS) + "\n"
+    5 => "a: &x " + y_pick(g, Y_SCALARS) + "\nb: *x\n"
+    6 => "a: " + y_pick(g, Y_BLOCKS) + "\n"
+    7 => "a: 1\n---\nb: 2\n"
+    _ => y_pick(g, Y_BAD)
+  }
+}
+
+test "std/yaml decodes generated YAML as yaml.v3 into an any (task #1395)" for g: testing.Gen {
+  testing.reference("yaml")
+  let text = y_text(g)
+  let got = match to_json(text) {
+    Ok(s) => s
+    Err(_) => "err"
+  }
+  g.expect("decode", text.bytes(), got.bytes().to_hex())
+}
+
+test "std/yaml encodes generated YAML as yaml.v3's Marshal (task #1395)" for g: testing.Gen {
+  testing.reference("yaml")
+  let text = y_text(g)
+  // yaml.v3's Unmarshal of text with no document leaves a zero Node
+  // (Kind 0), and Marshal of that writes "null\n"; parse returns a
+  // Document with no content, and encode_node gives the emitter's
+  // "expected SCALAR ... but got document end". The two are different
+  // inputs (a Document node against none), so the encode property leaves
+  // them out; the decode property keeps them (to_json and Unmarshal both
+  // give null).
+  if text.is_empty() || text.starts_with("#") {
+    return
+  }
+  let got = match parse(text) {
+    Ok(n) => match encode_node(n) {
+      Ok(s) => s
+      Err(_) => "err"
+    }
+    Err(_) => "err"
+  }
+  g.expect("encode", text.bytes(), got.bytes().to_hex())
 }

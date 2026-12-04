@@ -1,5 +1,22 @@
 # std/yaml changes
 
+## 2026-12-04: test: Go-reference properties of to_json and encode_node (task #1395)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1395 (the std test gaps: the corpus carries yaml.v3's answers for generated texts but no property test asks the reference live)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 Unmarshal into an any and json.Marshal of it, and Unmarshal into a yaml.Node and Marshal of it
+- Test: std/yaml_test.xo "std/yaml decodes generated YAML as yaml.v3 into an any" and "std/yaml encodes generated YAML as yaml.v3's Marshal": internal/goref/yaml answers for generated texts (a mapping of scalars, a nested block, a top level sequence, flow collections, anchors and aliases, block scalars, two documents, and text yaml.v3 refuses, empty and comment-only included); 5000 cases on each of seeds 1 to 4
+- Shipped in: not yet released
+- Timing: none
+
+The encode property leaves empty and comment-only texts out: yaml.v3's
+Unmarshal leaves a zero Node (Kind 0) for them and Marshal writes "null\n"
+or "\n", while parse gives a Document with no content, whose encode_node is
+the emitter's "expected SCALAR, SEQUENCE-START, MAPPING-START, or ALIAS, but
+got document end". The decode property keeps them, where to_json and Go's
+Unmarshal agree on null.
+
 ## 2026-12-04: docs: to_json writes a non-string mapping key as its text (owner question #663)
 
 - Kind: docs
