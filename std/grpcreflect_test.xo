@@ -124,3 +124,17 @@ test "repeated answers merge and every string is checked, as protobuf-go reads t
   expect(decode_request(b"\xfa\xff\xff\xff\x0f\x00\x3a\x00").map(fn(r) -> Request { r.1 })) == Ok(Request.ListServices)
   expect(decode_answer(b"\x12\x03\x0a\x01\xff\x32\x00").is_err()) == true
 }
+
+// serverreflection_test.go's requests that name nothing: an empty file name
+// or symbol, a package name that is not a symbol, an extension of an unknown
+// containing type, and a message with no extensions (an empty list, no error)
+test "a request that names nothing is not found, and a message with no extensions has none" {
+  let r = new(files(), [])
+  expect(r.answer(Request.FileByFilename(name: ""), #{}).0) == Answer.Error(code: 5, message: "proto: not found")
+  expect(r.answer(Request.FileContainingSymbol(symbol: ""), #{}).0) == Answer.Error(code: 5, message: "proto: not found")
+  expect(r.answer(Request.FileContainingSymbol(symbol: "a"), #{}).0) == Answer.Error(code: 5, message: "proto: not found")
+  expect(names(r.answer(Request.FileContainingSymbol(symbol: "b.Resp.r"), #{}).0)) == ["b.proto"]
+  expect(r.answer(Request.AllExtensionNumbersOfType(type_name: "a.Req"), #{}).0) == Answer.ExtensionNumbers(base_type: "a.Req", numbers: [])
+  expect(r.answer(Request.FileContainingExtension(containing_type: "a.Nope", number: 150), #{}).0) == Answer.Error(code: 5, message: "proto: not found")
+}
+
