@@ -1,8 +1,8 @@
 # 0785: Workstream splits into a hosted server (xws) and a client daemon (xw)
 
-Status: Proposed (lead, 2026-12-04, from the owner's directions of
-2026-12-03 and 2026-12-04; the open questions at the end are the
-owner's). Builds on [0658](0658-agent-work-system.md) (xw),
+Status: Accepted (owner, 2026-12-04, xw decision #643; proposed by the
+lead the same day from the owner's directions of 2026-12-03 and
+2026-12-04). Builds on [0658](0658-agent-work-system.md) (xw),
 [0734](0734-workstream-sqlite.md) (SQLite) and
 [0735](0735-workstream-control-plane.md) (xw serve under launchd).
 
@@ -173,12 +173,14 @@ The host name of the Workstream site is kept out of this repository
 - **Password typed into the CLI.** Puts the password in the terminal
   and the client; rejected for the browser and device code flows.
 
-## Open questions for the owner
+## Owner answers (2026-12-04, xw decision #643)
 
-1. Single user (the owner) first, or accounts for others from the
-   start (signup, roles)?
-2. Is the site public, or behind an IP allowlist plus the login?
-3. Rename `xw serve` to `xws` on the Mac first, or with the move to AWS?
-4. Who may publish a new xw version: the owner each time, or the lead
-   to the canary channel under a standing rule?
-5. EC2 as recommended above, or another host?
+1. Accounts: other users will come; the owner's account is the only one
+   at first. The schema still carries users and `org_id` from the first
+   version.
+2. The site is public: no IP allowlist; login, rate limits and argon2id
+   protect it, with TOTP soon after the first version.
+3. `xw serve` is renamed `xws` with the move to AWS, not before.
+4. The lead may publish new xw versions, canary and stable, without
+   asking each time.
+5. Host: AWS EC2 (Graviton), as above.
