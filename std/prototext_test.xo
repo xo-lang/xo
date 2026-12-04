@@ -122,3 +122,96 @@ test "a wire nested past 10,000 messages is refused by protojson as by prototext
     }
   }
 }
+
+// The five tests below are google.golang.org/protobuf v1.36.12's
+// encoding/prototext encode_test.go TestMarshal and decode_test.go
+// TestUnmarshal cases (The Go Authors, BSD license), as the Xo API has
+// them: the same descriptors built with protodesc, and the expected text
+// and errors printed by protobuf-go itself. protobuf-go adds a random extra
+// space between fields in compact and multiline output
+// (internal/encoding/text prepareNext's detrand), so the expected text
+// pins Xo's one space; the values, order and escapes are protobuf-go's.
+
+/// A registry of t.M (the scalars, an enum, a repeated and a map field, a
+/// nested message) and t.Inner.
+fn pt_reg() -> protojson.Registry {
+  let e = protodesc.EnumDesc{name: "E", value: [
+    protodesc.EnumValueDesc{name: "ZERO", number: 0},
+    protodesc.EnumValueDesc{name: "ONE", number: 1},
+  ]}
+  let inner = protodesc.MessageDesc{name: "Inner", field: [
+    protodesc.FieldDesc{name: "s", number: 1, label: 1, kind: 9},
+  ]}
+  let entry = protodesc.MessageDesc{name: "MEntry", options: b"\x38\x01", options_set: true, field: [
+    protodesc.FieldDesc{name: "key", number: 1, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "value", number: 2, label: 1, kind: 5},
+  ]}
+  let m = protodesc.MessageDesc{name: "M", nested_type: [entry], field: [
+    protodesc.FieldDesc{name: "b", number: 1, label: 1, kind: 8},
+    protodesc.FieldDesc{name: "i32", number: 2, label: 1, kind: 5},
+    protodesc.FieldDesc{name: "i64", number: 3, label: 1, kind: 3},
+    protodesc.FieldDesc{name: "u32", number: 4, label: 1, kind: 13},
+    protodesc.FieldDesc{name: "u64", number: 5, label: 1, kind: 4},
+    protodesc.FieldDesc{name: "f", number: 6, label: 1, kind: 2},
+    protodesc.FieldDesc{name: "d", number: 7, label: 1, kind: 1},
+    protodesc.FieldDesc{name: "s", number: 8, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "by", number: 9, label: 1, kind: 12},
+    protodesc.FieldDesc{name: "e", number: 10, label: 1, kind: 14, type_name: ".t.E"},
+    protodesc.FieldDesc{name: "r", number: 11, label: 3, kind: 5},
+    protodesc.FieldDesc{name: "m", number: 12, label: 3, kind: 11, type_name: ".t.M.MEntry"},
+    protodesc.FieldDesc{name: "in", number: 13, label: 1, kind: 11, type_name: ".t.Inner"},
+  ]}
+  protojson.registry([
+    protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", enum_type: [e], message_type: [inner, m]},
+  ])
+}
+
+test "as protobuf-go's prototext TestMarshal: scalars, an enum and escapes" {
+  let r = pt_reg()
+  let text = "b: true i32: -1 i64: -2 u32: 3 u64: 4 f: 1.5 d: 2.5 s: \"hé\\n\" by: \"\\x00\\xff\" e: ONE"
+  let wire = unmarshal(r, "t.M", text).or_fault("unmarshal")
+  expect(marshal(r, "t.M", wire).or_fault("marshal")) == "b:true i32:-1 i64:-2 u32:3 u64:4 f:1.5 d:2.5 s:\"hé\\n\" by:\"\\x00\\xff\" e:ONE"
+  // proto3 defaults are omitted
+  let zero = unmarshal(r, "t.M", "b: false i32: 0 s: \"\"").or_fault("zero")
+  expect(marshal(r, "t.M", zero).or_fault("marshal")) == ""
+  // EmitASCII escapes a rune past ASCII
+  let nonascii = unmarshal(r, "t.M", "s: \"hé\"").or_fault("nonascii")
+  expect(marshal(r, "t.M", nonascii, Opts{emit_ascii: true}).or_fault("marshal")) == "s:\"h\\u00e9\""
+}
+
+test "as protobuf-go's prototext TestMarshal: repeated order and sorted map keys" {
+  let r = pt_reg()
+  let wire = unmarshal(r, "t.M", "r: [3, 1, 2] m: {key: \"b\" value: 2} m: {key: \"a\" value: 1} in: {s: \"x\"}").or_fault("unmarshal")
+  expect(marshal(r, "t.M", wire).or_fault("marshal")) == "r:3 r:1 r:2 m:{key:\"a\" value:1} m:{key:\"b\" value:2} in:{s:\"x\"}"
+}
+
+test "as protobuf-go's prototext TestMarshal: multiline and indent" {
+  let r = pt_reg()
+  let wire = unmarshal(r, "t.M", "b: true r: [1, 2] in: {s: \"x\"}").or_fault("unmarshal")
+  expect(marshal(r, "t.M", wire, Opts{multiline: true}).or_fault("multiline")) == "b: true\nr: 1\nr: 2\nin: {\n  s: \"x\"\n}\n"
+  expect(marshal(r, "t.M", wire, Opts{indent: "\t"}).or_fault("indent")) == "b: true\nr: 1\nr: 2\nin: {\n\ts: \"x\"\n}\n"
+}
+
+test "as protobuf-go's prototext TestMarshal: unknown fields are skipped unless EmitUnknown" {
+  let r = pt_reg()
+  let wire = protobuf.append_varint(protobuf.append_tag(b"", 99, 0), UInt64(7))
+  expect(marshal(r, "t.M", wire).or_fault("marshal")) == ""
+  expect(marshal(r, "t.M", wire, Opts{emit_unknown: true}).or_fault("marshal")) == "99:7"
+}
+
+test "as protobuf-go's prototext TestUnmarshal: unknown, syntax, repeat and enum errors" {
+  let r = pt_reg()
+  for (text, want) in [
+    ("bad: 1", "proto: (line 1:1): unknown field: bad"),
+    ("f: [", "proto: syntax error (line 1:4): unexpected token: ["),
+    ("s: \"a\" s: \"b\"", "proto: (line 1:8): non-repeated field \"s\" is repeated"),
+    ("e: TWO", "proto: (line 1:4): invalid value for enum type: TWO"),
+  ] {
+    match unmarshal(r, "t.M", text) {
+      Ok(_) => expect(text) == "an error"
+      Err(e) => expect("${text} ${e.display()}") == "${text} ${want}"
+    }
+  }
+  // DiscardUnknown skips the unknown field, so the wire is empty
+  expect(unmarshal(r, "t.M", "bad: 1", UnmarshalOpts{discard_unknown: true}).or_fault("discard").len()) == 0
+}

@@ -58,3 +58,108 @@ test "a punycode label decodes to at most 1024 runes, as x/net's" {
     Err(e) => expect(e.display().starts_with("idna: invalid label \"9caaaa")) == true
   }
 }
+
+// The four tests below are golang.org/x/net v0.60.0's idna_test.go and
+// punycode_test.go tables (The Go Authors, BSD license), as the Xo API has
+// them; the tests above do not carry these tables. x/net's ToASCII and
+// ToUnicode are its Punycode profile (no mapping or validation), the
+// profile each test names.
+
+test "as x/net/idna TestIDNA: the labels and domains, both ways" {
+  for (ascii, unicode) in [
+    ("books", "books"),
+    ("xn--bcher-kva", "bücher"),
+    ("foo--xn--bar.org", "foo--xn--bar.org"),
+    ("golang.org", "golang.org"),
+    ("example.xn--p1ai", "example.рф"),
+    ("xn--czrw28b.tw", "商業.tw"),
+    ("www.xn--mller-kva.de", "www.müller.de"),
+  ] {
+    let a = match to_ascii(unicode, Profile.Punycode) {
+      Ok(s) => s
+      Err(e) => "error ${e.display()}"
+    }
+    expect("${unicode} ${a}") == "${unicode} ${ascii}"
+    let u = match to_unicode(ascii, Profile.Punycode) {
+      Ok(s) => s
+      Err(e) => "error ${e.display()}"
+    }
+    expect("${ascii} ${u}") == "${ascii} ${unicode}"
+  }
+}
+
+test "as x/net/idna TestIDNASeparators: the Unicode separators by profile" {
+  for (uni, lookup, puny) in [
+    ("example\u{3002}jp", "example.jp", "xn--examplejp-ck3h"),
+    ("東京\u{FF0E}jp", "xn--1lqs71d.jp", "xn--jp-l92cn98g071o"),
+    ("大阪\u{FF61}jp", "xn--pssu33l.jp", "xn--jp-ku9cz72u463f"),
+  ] {
+    for (p, want) in [(Profile.Punycode, puny), (Profile.Lookup, lookup), (Profile.Display, lookup)] {
+      let got = match to_ascii(uni, p) {
+        Ok(s) => s
+        Err(e) => "error ${e.display()}"
+      }
+      expect("${uni} ${got}") == "${uni} ${want}"
+    }
+    // Registration neither maps a separator nor accepts it
+    match to_ascii(uni, Profile.Registration) {
+      Ok(s) => expect("${uni} ${s}") == "${uni} an error"
+      Err(_) => {}
+    }
+  }
+}
+
+test "as x/net/idna TestPunycode: the RFC 3492 vectors, both ways" {
+  for (s, a) in [
+    ("bücher", "xn--bcher-kva"),
+    ("Hello世界", "xn--Hello-ck1hg65u"),
+    ("ü", "xn--tda"),
+    ("üý", "xn--tdac"),
+    ("ليهمابتكلموشعربي؟", "xn--egbpdaj6bu4bxfgehfvwxn"),
+    ("他们为什么不说中文", "xn--ihqwcrb4cv8a8dqg056pqjye"),
+    ("他們爲什麽不說中文", "xn--ihqwctvzc91f659drss3x8bo0yb"),
+    ("Pročprostěnemluvíčesky", "xn--Proprostnemluvesky-uyb24dma41a"),
+    ("למההםפשוטלאמדבריםעברית", "xn--4dbcagdahymbxekheh6e0a7fei0b"),
+    ("यहलोगहिन्दीक्योंनहींबोलसकतेहैं", "xn--i1baa7eci9glrd9b2ae1bj0hfcgg6iyaf8o0a1dig0cd"),
+    ("なぜみんな日本語を話してくれないのか", "xn--n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa"),
+    ("세계의모든사람들이한국어를이해한다면얼마나좋을까", "xn--989aomsvi5e83db1d2a355cv1e0vak1dwrv93d5xbh15a0dt30a5jpsd879ccm6fea98c"),
+    ("почемужеонинеговорятпорусски", "xn--b1abfaaepdrnnbgefbadotcwatmq2g4l"),
+    ("PorquénopuedensimplementehablarenEspañol", "xn--PorqunopuedensimplementehablarenEspaol-fmd56a"),
+    ("TạisaohọkhôngthểchỉnóitiếngViệt", "xn--TisaohkhngthchnitingVit-kjcr8268qyxafd2f1b9g"),
+    ("3年B組金八先生", "xn--3B-ww4c5e180e575a65lsy2b"),
+    ("安室奈美恵-with-SUPER-MONKEYS", "xn---with-SUPER-MONKEYS-pc58ag80a8qai00g7n9n"),
+    ("Hello-Another-Way-それぞれの場所", "xn--Hello-Another-Way--fc4qua05auwb3674vfr0b"),
+    ("ひとつ屋根の下2", "xn--2-u9tlzr9756bt3uc0v"),
+    ("MajiでKoiする5秒前", "xn--MajiKoi5-783gue6qz075azm5e"),
+    ("パフィーdeルンバ", "xn--de-jg4avhby1noc0d"),
+    ("そのスピードで", "xn--d9juau41awczczp"),
+  ] {
+    let got = match to_ascii(s, Profile.Punycode) {
+      Ok(x) => x
+      Err(e) => "error ${e.display()}"
+    }
+    expect("${s} ${got}") == "${s} ${a}"
+    let back = match to_unicode(a, Profile.Punycode) {
+      Ok(x) => x
+      Err(e) => "error ${e.display()}"
+    }
+    expect("${a} ${back}") == "${a} ${s}"
+  }
+}
+
+test "as x/net/idna TestPunycodeErrors: bad punycode is an error" {
+  for bad in ["xn---", "xn--foo\u{0}bar", "xn--foo#bar", "xn--foo£bar", "xn--9", "xn--99999a", "xn--9999999999a"] {
+    let got = match to_unicode(bad) {
+      Ok(s) => "ok ${s}"
+      Err(_) => "error"
+    }
+    expect("${bad} ${got}") == "${bad} error"
+  }
+  // Go's encode vector (65536 x's then U+FF00, an int32 overflow) is a
+  // label past the length limit here, an error either way
+  let got = match to_ascii("x".repeat(65536) + "\u{FF00}", Profile.Punycode) {
+    Ok(_) => "ok"
+    Err(_) => "error"
+  }
+  expect(got) == "error"
+}

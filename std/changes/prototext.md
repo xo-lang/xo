@@ -1,5 +1,21 @@
 # std/prototext changes
 
+## 2026-12-04: test: protobuf-go's prototext Marshal and Unmarshal cases as named tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1286 (test gaps; the corpus compares generated tables but these named cases were missing)
+- Go reference: google.golang.org/protobuf v1.36.12 encoding/prototext encode_test.go TestMarshal, decode_test.go TestUnmarshal
+- Test: std/prototext_test.xo "as protobuf-go's prototext ..." (five tests)
+- Shipped in: not yet released
+
+Scalars, an enum and escaped strings and bytes write in field order with
+defaults omitted; repeated fields keep their order and map entries sort by
+key; multiline and indent put each field on its own line; unknown fields
+are skipped unless EmitUnknown writes them; and unmarshal's unknown field,
+syntax, repeated and enum errors carry protobuf-go's text, with
+DiscardUnknown dropping the unknown field.
+
 ## 2026-11-30: fix: the deep-nesting test fits wasm's memory
 
 - Kind: fix (test only; prototext and protojson are unchanged)

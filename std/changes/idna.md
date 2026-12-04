@@ -1,5 +1,19 @@
 # std/idna changes
 
+## 2026-12-04: test: x/net/idna's test tables as named module tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1286 (test gaps; the module test and corpus carry long labels and the GO-2026-5026 cases but not these tables)
+- Go reference: golang.org/x/net v0.60.0 idna_test.go TestIDNA, TestIDNASeparators; punycode_test.go TestPunycode, TestPunycodeErrors
+- Test: std/idna_test.xo "as x/net/idna ..." (four tests)
+- Shipped in: not yet released
+
+The label and domain pairs round trip both ways; the three Unicode
+separators are handled as each profile says (Punycode keeps them, Lookup
+and Display map them, Registration refuses them); the RFC 3492 vectors
+encode and decode, a leading hyphen included; and bad punycode is an error.
+
 ## 2026-11-19: security: not affected by GO-2026-5026 (a punycode label that decodes to ASCII)
 
 - Kind: security
