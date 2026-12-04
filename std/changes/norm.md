@@ -1,5 +1,17 @@
 # std/norm changes
 
+## 2026-12-04: test: Unicode 15's NormalizationTest.txt rows ported (task #1279)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1279 (std test gaps, DeepSeek trial)
+- Go reference: Unicode 15.0.0's NormalizationTest.txt (www.unicode.org/Public/15.0.0/ucd/), the conformance data golang.org/x/text/unicode/norm's tests read
+- Test: std/norm_test.xo: Part 0's specific cases, Part 3 (PRI #29) and every twentieth row of Part 2's canonical ordering (293 rows) under the conformance clauses for NFC, NFD, NFKC and NFKD, and is_normalized; 6 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+The official conformance data beside the generated corpus, which draws its rows at random.
+
 ## 2026-11-14: fix: a rune of class 0 that combines backward counts in the stream-safe count
 
 - Kind: fix
