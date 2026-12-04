@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (--backend=arm64 and amd64, task #1308): a native build that fails writing a file it was asked for (`--asm=PATH`, an object, the program's stage, a Windows resource object) removes its private work directory (`<build dir>/<arch>/w-HEX`) too, as #1305 did for a failed link.
 - Fix (--backend=arm64 and amd64, task #1305): a native build whose link fails, or that is stopped by SIGINT or SIGTERM, removes its private work directory (`<build dir>/<arch>/w-HEX`, the program's assembly and objects) instead of leaving it in the user cache until the prune, as LLVM builds do since #1303; `XO_KEEP_ASM=1` still keeps the files.
 - Fix (derive, task #1306): a struct deriving Yaml, Xml, Proto, Cbor or Asn1 inside that codec's own module (std/yaml's test file deriving Yaml) compiles: the generated code no longer imports the module into itself (XO0604, "import cycle") and names its members unqualified there.
 - Fix (--backend=llvm, task #1303): a build whose clang or link fails, or that is stopped by SIGINT or SIGTERM, removes its private work directory (`<build dir>/llvm-w-HEX`, holding the program's IR, about 80 MB for a large program) instead of leaving it in the user cache until the prune; `XO_KEEP_ASM=1` still keeps the files.

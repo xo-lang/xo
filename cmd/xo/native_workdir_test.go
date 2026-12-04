@@ -76,3 +76,50 @@ func TestNativeFailedLinkRemovesWorkDir(t *testing.T) {
 		t.Fatalf("a failed link left its work directories: %q\n%s", left, out.String())
 	}
 }
+
+// TestNativeFailedWriteRemovesWorkDir: a native backend build that cannot
+// write a file it was asked for (--asm=PATH under a regular file, so
+// write_or_fail exits) leaves no private work directory either. Before
+// task #1308 write_or_fail, stage and win_rsrc_object exited without the
+// cleanup #1305 gave build_native's own failures.
+func TestNativeFailedWriteRemovesWorkDir(t *testing.T) {
+	backend := map[string]string{"arm64": "arm64", "amd64": "amd64"}[runtime.GOARCH]
+	if backend == "" {
+		t.Skipf("no native backend for %s", runtime.GOARCH)
+	}
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "p")
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte("fn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// a regular file where the assembly's directory should be
+	block := filepath.Join(dir, "block")
+	if err := os.WriteFile(block, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bdir := filepath.Join(dir, "build")
+	setenv(t, "XO_BUILD_DIR", bdir)
+	setenv(t, "XO_BIN_CACHE", "off")
+	setenv(t, "XO_BACKEND_CACHE", "off")
+	setenv(t, "XO_KEEP_ASM", "")
+	var out bytes.Buffer
+	if code := run(t, []string{"build", "--backend=" + backend, "--asm=" + filepath.Join(block, "sub", "x.s"), "-o", filepath.Join(dir, "out"), prog}, &out, &out); code == 0 {
+		t.Fatalf("xo build with an unwritable --asm path exited 0:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "x.s") {
+		t.Fatalf("the build failed before the assembly write, so the case is not covered:\n%s", out.String())
+	}
+	var left []string
+	filepath.WalkDir(bdir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && strings.HasPrefix(d.Name(), "w-") {
+			left = append(left, p)
+		}
+		return nil
+	})
+	if len(left) > 0 {
+		t.Fatalf("a failed write left its work directories: %q\n%s", left, out.String())
+	}
+}

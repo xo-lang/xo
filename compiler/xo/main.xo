@@ -1819,7 +1819,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     // (2.2 GB a build; 24.7 GB of the cache in 40 minutes, 2026-10-21)
     let keep_asm = (os.env.get("XO_KEEP_ASM") ?? "") == "1"
     if !o.asm_path.is_empty() {
-      write_or_fail(os, dir, o.asm_path, dw_real(gdw, p.text()).bytes())
+      write_or_fail(os, dir, o.asm_path, dw_real(gdw, p.text()).bytes(), work: native_work(sdir, dir))
     }
     // --ld=macho links arm64 programs without cc, linux/arm64 ones from
     // any host (decision 0182); with no --ld, the host's darwin/arm64
@@ -1864,7 +1864,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       t = lap(os, phases, "hollow", t)
     }
     if keep_asm || asm_only || (cc_reads && p.parts.len() <= 1) {
-      write_or_fail(os, dir, s, dw_real(gdw, p.text()).bytes())
+      write_or_fail(os, dir, s, dw_real(gdw, p.text()).bytes(), work: native_work(sdir, dir))
     }
     t = lap(os, phases, "write", t)
     if march == "amd64" && tgoos == "windows" {
@@ -2470,7 +2470,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       for (i, part) in p.parts.indexed() {
         let ps = "${dir}/prog-${tgoos}.${i}.s"
         if keep_asm || o.assembler == "cc" {
-          write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
+          write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes(), work: native_work(sdir, dir))
         }
         wsrcs.push(ps)
       }
@@ -2506,7 +2506,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       for (i, r) in assembled.indexed() {
         let obj = if texts.len() > 1 { "${dir}/prog-${tgoos}.${i}.obj" } else { "${dir}/prog-${tgoos}.obj" }
         match r {
-          Ok(b) => write_or_fail(os, dir, obj, if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b })
+          Ok(b) => write_or_fail(os, dir, obj, if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b }, work: native_work(sdir, dir))
           Err(e) => fail_work(os, native_work(sdir, dir), "assembler: ${e}")
         }
         objs.push(obj)
@@ -2524,7 +2524,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         return TargetOut{t: t}
       }
     }
-    write_or_fail(os, dir_name(wbin), "", b"")
+    write_or_fail(os, dir_name(wbin), "", b"", work: native_work(sdir, dir))
     if nolibc(os, o, c, tgoos) {
       // Xo's PE linker, no C runtime (decision 0254 6b step 4): the
       // objects, the zone data's, imports by the table
@@ -2575,7 +2575,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         zsrcs.push(rp)
         tl = lap(os, phases, "link.race_runtime", tl)
       }
-      let wst = stage(os, ctx, wbin)
+      let wst = stage(os, ctx, wbin, work: native_work(sdir, dir))
       tl = lap(os, phases, "link.stage", tl)
       // the manifest and version information, and --versioninfo's,
       // --icon's and --manifest's resources (decision 0560)
@@ -2612,9 +2612,9 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       }
       fail_work(os, native_work(sdir, dir), nsr)
     }
-    let wst = stage(os, ctx, wbin)
+    let wst = stage(os, ctx, wbin, work: native_work(sdir, dir))
     var rsrc: List[Str] = []
-    let ro = win_rsrc_object(os, o, wst.bin, dir, march)
+    let ro = win_rsrc_object(os, o, wst.bin, dir, march, work: native_work(sdir, dir))
     if !ro.is_empty() {
       rsrc.push(ro)
     }
@@ -2661,7 +2661,7 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
     for (i, part) in texts.indexed() {
       let ps = "${dir}/prog-${tgoos}.${i}.s"
       let txt = dw_real(gdw, arm64.part_read(part))
-      write_or_fail(os, dir, ps, txt.bytes())
+      write_or_fail(os, dir, ps, txt.bytes(), work: native_work(sdir, dir))
       asrcs.push(ps)
     }
     if uses_time || !sepcomp_facts_path(os).is_empty() {
@@ -2768,7 +2768,7 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       for (i, r) in assembled.indexed() {
         let obj = asrcs[i].trim_suffix(".s") + ".obj"
         match r {
-          Ok(b) => write_or_fail(os, dir, obj, b)
+          Ok(b) => write_or_fail(os, dir, obj, b, work: native_work(sdir, dir))
           Err(e) => fail_work(os, native_work(sdir, dir), "assembler: ${base_name(asrcs[i])}: ${e}")
         }
         wobjs.push(obj)
@@ -2794,8 +2794,8 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       lap(os, phases, "std_obj", t)
       return TargetOut{t: t}
     }
-    write_or_fail(os, dir_name(wbin), "", b"")
-    let wst = stage(os, ctx, wbin)
+    write_or_fail(os, dir_name(wbin), "", b"", work: native_work(sdir, dir))
+    let wst = stage(os, ctx, wbin, work: native_work(sdir, dir))
     let (wres, wwarn, rerr) = win_resources(os, o, wst.bin)
     for w in wwarn {
       os.stdio.eprintln("xo: --versioninfo: ${w}")
@@ -2943,9 +2943,9 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     for (i, part) in p.parts.indexed() {
       let ps = "${dir}/prog-${tgoos}.${i}.s"
       if lean && i < cc_keys.len() && cc_obj_held(os, ctx, cc_keys[i]) {
-        write_or_fail(os, dir, ps, "${CC_OBJ_STUB}${cc_keys[i]}\n".bytes())
+        write_or_fail(os, dir, ps, "${CC_OBJ_STUB}${cc_keys[i]}\n".bytes(), work: native_work(sdir, dir))
       } else if keep_asm || !macho_as {
-        write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
+        write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes(), work: native_work(sdir, dir))
       }
       progs.push(ps)
     }
@@ -2984,7 +2984,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
           if in_mem && i < okeys.len() && !okeys[i].is_empty() {
             mem_objs[obj] = ob
           } else {
-            write_or_fail(os, dir, obj, ob)
+            write_or_fail(os, dir, obj, ob, work: native_work(sdir, dir))
           }
           // the link's key names the object by its cache key and what
           // the slots took, not by hashing its bytes again (about 5 ms
@@ -3038,7 +3038,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     }
     let mkey = macho_bin_key(os, mctx, dir, tgoos, flags + (if split_dbg { ["debug-info=split"] } else { [] }) + (if sep_key.is_empty() { [] } else { [sep_key] }) + (if ship_build(o, release) { ["debug-map=off"] } else { [] }) + ekey, srcs, o.strip, nl, race_rt, o.dsym, release, obj_keys)
     tl = lap(os, phases, "link.key", tl)
-    let mst = stage(os, ctx, bin)
+    let mst = stage(os, ctx, bin, work: native_work(sdir, dir))
     let (mhit, mentry) = fetch_bin(os, ctx, mkey, mst.bin)
     tl = lap(os, phases, "link.fetch", tl)
     if !mhit {
@@ -3105,7 +3105,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
   // constructor and weak symbol members, ar_static), which a change to
   // them would otherwise find cached from the earlier xo
   let key = if macho_as { "" } else { native_bin_key(os, ctx, dir, cc, [march] + flags + pad + lk.link_only + (if o.lib == "static" { ["lib=static"] } else { [] }) + (if o.lib.is_empty() { [] } else { ["xo ${self_id(os)}"] }), srcs) }
-  let cst = stage(os, ctx, bin)
+  let cst = stage(os, ctx, bin, work: native_work(sdir, dir))
   let (hit, entry) = fetch_bin(os, ctx, key, cst.bin)
   if !hit {
     var lsrcs = srcs
@@ -3979,10 +3979,10 @@ fn link_inputs(os: Os, ctx: Ctx, o: Opts, c: check.Checker, dir: Str, code: Str,
 }
 
 /// Writes data to path (path "" only creates dir), or fails.
-fn write_or_fail(os: Os, dir: Str, path: Str, data: Bytes) {
+fn write_or_fail(os: Os, dir: Str, path: Str, data: Bytes, work: List[Str] = []) {
   match os.fs.create_dir_all(dir) {
     Ok(_) => {}
-    Err(e) => fail(os, "${e}")
+    Err(e) => fail_work(os, work, "${e}")
   }
   if path.is_empty() {
     return
@@ -3993,7 +3993,7 @@ fn write_or_fail(os: Os, dir: Str, path: Str, data: Bytes) {
   }
   match os.fs.write(path, data) {
     Ok(_) => {}
-    Err(e) => fail(os, "${e}")
+    Err(e) => fail_work(os, work, "${e}")
   }
 }
 

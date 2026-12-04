@@ -1271,7 +1271,7 @@ fn win_resources(os: Os, o: Opts, bin: Str) -> (List[macho.PERes], List[Str], St
 /// .rsrc section in dir, for arch (amd64 or arm64), so both linkers write
 /// the same resources; "" without them (those links carry none, as
 /// before). An unusable input stops the build with XO1517.
-fn win_rsrc_object(os: Os, o: Opts, bin: Str, dir: Str, arch: Str) -> Str {
+fn win_rsrc_object(os: Os, o: Opts, bin: Str, dir: Str, arch: Str, work: List[Str] = []) -> Str {
   if o.versioninfo.is_empty() && o.icons.is_empty() && o.manifest.is_empty() {
     return ""
   }
@@ -1280,11 +1280,12 @@ fn win_rsrc_object(os: Os, o: Opts, bin: Str, dir: Str, arch: Str) -> Str {
     os.stdio.eprintln("xo: --versioninfo: ${w}")
   }
   if !err.is_empty() {
+    remove_work(os, work)
     fail_code(os, "XO1517", err)
   }
   var c = match winres.new_rsrc(arch) {
     Ok(c) => c
-    Err(e) => fail(os, "${e}")
+    Err(e) => fail_work(os, work, "${e}")
   }
   for r in res {
     c.add_resource(r.typ, r.id, r.data)
@@ -1292,7 +1293,7 @@ fn win_rsrc_object(os: Os, o: Opts, bin: Str, dir: Str, arch: Str) -> Str {
   let p = "${dir}/xo-rsrc.obj"
   match os.fs.write(p, c.bytes()) {
     Ok(_) => p
-    Err(e) => fail(os, "${p}: ${e}")
+    Err(e) => fail_work(os, work, "${p}: ${e}")
   }
 }
 
@@ -1418,7 +1419,7 @@ struct Stage {
 
 /// The stage of final output out, its directory created and announced
 /// to the stop watcher.
-fn stage(os: Os, ctx: Ctx, out: Str) -> Stage {
+fn stage(os: Os, ctx: Ctx, out: Str, work: List[Str] = []) -> Stage {
   let tag = if ctx.tmp_tag.is_empty() { "0" } else { ctx.tmp_tag }
   let d = "${dir_name(out)}/.${base_name(out)}.tmp-${tag}-${os.rand.bytes(4).to_hex()}"
   if let Some(ch) = ctx.stages {
@@ -1438,7 +1439,7 @@ fn stage(os: Os, ctx: Ctx, out: Str) -> Stage {
         }
         return Stage{dir: away, out: out, bin: "${away}/${base_name(out)}", copy: true, stop: ctx.stage_stop}
       }
-      fail(os, "cannot write the program to ${out}: ${fs_reason(e)}")
+      fail_work(os, work, "cannot write the program to ${out}: ${fs_reason(e)}")
     }
   }
 }
