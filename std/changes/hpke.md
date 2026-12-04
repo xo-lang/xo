@@ -1,5 +1,19 @@
 # std/hpke changes
 
+## 2026-12-03: test: the RFC 9180 base mode vectors in std/hpke_test.xo (task #1259)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1259 (std/hpke's test gaps against Go's crypto/hpke)
+- Go reference: Go 1.26 crypto/hpke hpke_test.go TestVectors and testdata/rfc9180.json (Copyright 2024 The Go Authors, BSD-style license)
+- Test: std/hpke_test.xo, the 24 base mode vectors (KEMs P-256, P-521 and X25519 with HKDF-SHA256 and HKDF-SHA512, AEADs AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 and export only, the accumulated encryptions and exports, DeriveKeyPair of the vector's ikmR)
+- Shipped in: not yet released
+
+No std/hpke change: the vectors pass with the module's own Rand, which
+answers the ephemeral bytes the vector gives. The property test beside
+them (Go's crypto/hpke through internal/goref) keeps the random cases,
+and the seeded corpus runs every vector too.
+
 ## 2026-11-16: feature: new_sender and seal perform only what their Rand performs
 
 - Kind: feature

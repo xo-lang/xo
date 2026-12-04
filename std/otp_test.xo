@@ -1,0 +1,105 @@
+// Cases from github.com/pquerna/otp v1.5.0, the package the seeded corpus
+// internal/stdtest/testdata/corpus/otp is measured against (Copyright 2014
+// Paul Querna, Apache-2.0): hotp/hotp_test.go (RFC 4226 appendix D, the
+// padded and lowercase secrets of issue #10, the invalid lengths) and
+// totp/totp_test.go (RFC 6238 appendix B, the skew window, a Google Key's
+// lowercase secret, a Steam Key). A case is written for the API std/otp
+// has: pquerna's ValidateCustom(code, counter, secret) is verify at
+// counter * period, and Generate's secret sizes are generate_secret and
+// uri. The random corpus runs the same properties; these are pquerna's own
+// vectors.
+
+use std/base32
+use std/crypto
+
+/// pquerna/otp's secSha1, secSha256 and secSha512.
+const SEC_SHA1: Bytes = b"12345678901234567890"
+const SEC_SHA256: Bytes = b"12345678901234567890123456789012"
+const SEC_SHA512: Bytes = b"1234567890123456789012345678901234567890123456789012345678901234"
+
+test "RFC 4226 appendix D: the ten codes generated and validated (pquerna TestGenerateRFCMatrix, TestValidateRFCMatrix)" {
+  let want = ["755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"]
+  for (counter, code) in want.indexed() {
+    expect(hotp(SEC_SHA1, counter)) == code
+    expect(verify(SEC_SHA1, code, counter * 30)) == Some(counter)
+  }
+}
+
+test "RFC 6238 appendix B: six times, three algorithms, eight digits (pquerna TestGenerateRFCTCs, TestValidateRFCMatrix)" {
+  let times = [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000]
+  let s1 = ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"]
+  let s256 = ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"]
+  let s512 = ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"]
+  for (i, t) in times.indexed() {
+    expect(totp(SEC_SHA1, t, digits: 8)) == s1[i]
+    expect(totp(SEC_SHA256, t, digits: 8, algo: crypto.Hash.Sha256)) == s256[i]
+    expect(totp(SEC_SHA512, t, digits: 8, algo: crypto.Hash.Sha512)) == s512[i]
+    expect(verify(SEC_SHA1, s1[i], t, digits: 8)) == Some(t / 30)
+    expect(verify(SEC_SHA256, s256[i], t, digits: 8, algo: crypto.Hash.Sha256)) == Some(t / 30)
+    expect(verify(SEC_SHA512, s512[i], t, digits: 8, algo: crypto.Hash.Sha512)) == Some(t / 30)
+  }
+}
+
+test "a code one step either side is accepted (pquerna TestValidateSkew)" {
+  // 94287082 is the step of unix 59; 29 is the step before it, 61 the one after.
+  for t in [29, 59, 61] {
+    expect(verify(SEC_SHA1, "94287082", t, digits: 8, skew: 1)) == Some(1)
+  }
+}
+
+test "a code of the wrong length, a letter or the wrong code is refused (pquerna TestValidateInvalid)" {
+  expect(verify(SEC_SHA1, "foo", 11 * 30, digits: 6)) == None
+  expect(verify(SEC_SHA1, "foo", 11 * 30, digits: 8)) == None
+  expect(verify(SEC_SHA1, "000000", 11 * 30)) == None
+}
+
+test "a secret without base32 padding decodes (pquerna TestValidatePadding, issue #10)" {
+  let key = (parse_uri("otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PX")?).secret_bytes()?
+  expect(key) == b"\x48\x65\x6c\x6c\x6f\x21\xde\xad\xbe"
+  expect(verify(key, "831097", 0)) == Some(0)
+}
+
+test "a lowercase secret decodes (pquerna TestValidateLowerCaseSecret)" {
+  let key = (parse_uri("otpauth://totp/Example:alice?secret=jbswy3dpehpk3px")?).secret_bytes()?
+  expect(key) == b"\x48\x65\x6c\x6c\x6f\x21\xde\xad\xbe"
+  expect(verify(key, "831097", 0)) == Some(0)
+}
+
+test "a secret that is not base32 is pquerna's decode error (pquerna TestGenerateCodeCustom)" {
+  let e = (parse_uri("otpauth://totp/Example:alice?secret=foo")?).secret_bytes().err() ?? fault("decoded")
+  expect(e.display()) == "otp: Decoding of secret as base32 failed."
+}
+
+test "a Google Key's lowercase secret generates and validates (pquerna TestGoogleLowerCaseSecret)" {
+  let k = parse_uri("otpauth://totp/Google%3Afoo%40example.com?secret=qlt6vmy6svfx4bt4rpmisaiyol6hihca&issuer=Google")?
+  expect(k.secret) == "qlt6vmy6svfx4bt4rpmisaiyol6hihca"
+  expect(k.issuer) == "Google"
+  expect(k.account) == "foo@example.com"
+  let key = k.secret_bytes()?
+  let t = 1234567890
+  let code = totp(key, t)
+  expect(verify(key, code, t)) == Some(t / 30)
+}
+
+test "a Steam Key: five letters, generated and validated (pquerna TestSteamSecret)" {
+  let k = parse_uri("otpauth://totp/username%20steam:username?secret=qlt6vmy6svfx4bt4rpmisaiyol6hihca&period=30&digits=5&issuer=username%20steam&encoder=steam")?
+  expect(k.secret) == "qlt6vmy6svfx4bt4rpmisaiyol6hihca"
+  expect(k.encoder is Steam) == true
+  expect(k.period) == 30
+  expect(k.digits) == 5
+  let key = k.secret_bytes()?
+  let t = 1234567890
+  let code = totp(key, t, digits: 5, encoder: Encoder.Steam)
+  expect(code.len()) == 5
+  expect(verify(key, code, t, digits: 5, encoder: Encoder.Steam)) == Some(t / 30)
+}
+
+test "a 10 byte secret is 16 base32 letters and a 17 byte one is not padded (pquerna TestGenerate)" {
+  let s10 = generate_secret(os.rand, len: 10)
+  expect(base32.encode(s10, base32.Base32.RawStd).len()) == 16
+  let s17 = generate_secret(os.rand, len: 17)
+  let e = base32.encode(s17, base32.Base32.RawStd)
+  expect(e.len()) == 28
+  expect(e.contains("=")) == false
+  expect(uri("Snake Oil", "alice@example.com", s17).contains("issuer=Snake%20Oil")) == true
+}

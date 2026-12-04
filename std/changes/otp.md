@@ -1,5 +1,20 @@
 # std/otp changes
 
+## 2026-12-03: test: pquerna/otp's own unit test cases as std/otp_test.xo (task #1259)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1259 (std/otp's test gaps against pquerna/otp v1.5.0)
+- Go reference: github.com/pquerna/otp v1.5.0 hotp/hotp_test.go and totp/totp_test.go (Copyright 2014 Paul Querna, Apache-2.0)
+- Test: std/otp_test.xo, 10 tests (RFC 4226 appendix D, RFC 6238 appendix B over three algorithms, pquerna's skew window, invalid lengths, the padded and lowercase secrets of issue #10, a Google Key, a Steam Key, the secret sizes of Generate)
+- Shipped in: not yet released
+
+No std/otp change: the cases pass on the module as it is. `xo test
+--std-module=otp` runs them; the seeded corpus
+(internal/stdtest/testdata/corpus/otp) keeps the random cases over the
+same properties. pquerna's Generate has no std/otp counterpart, so its
+cases are written against `generate_secret` and `uri`.
+
 ## 2026-12-02: breaking: `Key.image` returns an `image.Image` (decision 0578 step 6)
 
 - Kind: breaking
