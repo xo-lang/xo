@@ -1,5 +1,23 @@
 # std/rate changes
 
+## 2026-12-04: test: a Go-reference property against golang.org/x/time/rate v0.16.0
+
+- Kind: test
+- Commit: this commit
+- Found by: goref-gaps.md rank 22 (task #1390)
+- Go reference: golang.org/x/time/rate v0.16.0 (TokensAt, AllowN, ReserveN, DelayFrom, CancelAt, SetLimitAt, SetBurstAt), internal/goref/rate
+- Test: std/rate_test.xo "a drawn limit, burst and operation sequence gets x/time/rate's answers", `xo test --fuzz --ref --cases=5000` seeds 1 to 4
+- Shipped in: not yet released
+
+The property test draws a limit (INF, zero, an interval's rate, finite,
+tiny and huge rates), a burst (0 to 10, or a hostile Int), and up to 41
+operations on the fake clock (time moves, tokens, AllowN, ReserveN,
+reservation delays and cancels, SetLimit and SetBurst), and asks the Go
+reference program for the answers of the same operations at explicit
+times; the module must give the same. It reuses std/rate_test.xo's
+replay_ops and internal/stdtest/ratefuzz_test.go's operation form. Tests
+only: no API or behavior change.
+
 ## 2026-12-04: test: the limiter tables from x/time/rate's rate_test.go
 
 - Kind: test

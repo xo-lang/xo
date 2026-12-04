@@ -246,3 +246,96 @@ test "as x/time/rate TestTinyLimit: a tiny rate still allows only the burst" {
   expect(l.allow()) == true
   expect(l.allow()) == false
 }
+
+// std/rate's Go-reference property against golang.org/x/time/rate v0.16.0
+// (internal/goref/rate, `xo test --fuzz --ref`; task #1390): a drawn
+// limit, burst and operation sequence at explicit times, and the answers
+// (tokens, allow decisions, reservation ok and delays) must be the ones
+// x/time/rate gives.
+
+/// The steps a drawn sequence's clock moves by, in nanoseconds.
+const RP_STEPS: List[Int] = [1, 1000000, 100000000, 1000000000]
+
+/// The limits drawn: INF, zero, an interval's rate, finite rates, tiny
+/// and huge ones.
+fn rp_limit(g: testing.Gen) -> Float {
+  match g.int_in(0, 6) {
+    0 => INF
+    1 => 0.0
+    2 => every(Duration.from_millis(g.int_in(1, 3000)))
+    3 => every(Duration.from_nanos(g.int_in(1, 1000000)))
+    4 => Float(g.int_in(1, 100)) + 0.5
+    5 => g.pick([0.1, 1.0 / 3.0, 0.7692307692307693, 1e-9, 1e9])
+    _ => Float(g.int_in(0, 1000))
+  }
+}
+
+/// A drawn burst: 0 to 10, and hostile Ints (a negative one, a huge one)
+/// a twentieth of the time.
+fn rp_burst(g: testing.Gen) -> Int {
+  if g.chance(20) {
+    return g.pick(testing.hostile_ints())
+  }
+  g.int_in(0, 10)
+}
+
+/// A drawn operation count: up to the burst plus two, and a hostile Int a
+/// tenth of the time.
+fn rp_count(g: testing.Gen, burst: Int) -> Int {
+  if g.chance(10) {
+    return g.pick(testing.hostile_ints())
+  }
+  g.int_in(0, (if burst < 0 { 0 } else { burst }).min(1000) + 2)
+}
+
+/// A drawn sequence of operations, in internal/stdtest/ratefuzz_test.go's
+/// form (t:NS is the clock at t0 + NS nanoseconds, cumulative; k tokens;
+/// a:N AllowN; r:N ReserveN; d:J and c:J reservation J's delay and
+/// cancel; l:BITS SetLimit; b:N SetBurst).
+fn rp_ops(g: testing.Gen, burst: Int) -> Str {
+  var ops = ""
+  var nrs = 0
+  var at = 0
+  let steps = 1 + g.int_in(0, 40)
+  var k = 0
+  while k < steps {
+    k += 1
+    match g.int_in(0, 13) {
+      0 | 1 | 2 | 3 => {
+        var d = g.int_in(0, 20) * g.pick(RP_STEPS)
+        if g.chance(12) {
+          d = 0 - g.int_in(0, 5) * g.pick(RP_STEPS)
+        }
+        at += d
+        ops = ops + "t:${at} "
+      }
+      4 => ops = ops + "k "
+      5 | 6 | 7 => ops = ops + "a:${rp_count(g, burst)} "
+      8 | 9 => {
+        ops = ops + "r:${rp_count(g, burst)} "
+        nrs += 1
+      }
+      10 => if nrs > 0 {
+        ops = ops + "d:${g.int_in(0, nrs - 1)} "
+      }
+      11 => if nrs > 0 {
+        ops = ops + "c:${g.int_in(0, nrs - 1)} "
+      }
+      12 => ops = ops + "l:${rp_limit(g).to_bits()} "
+      _ => ops = ops + "b:${rp_burst(g)} "
+    }
+  }
+  let s = ops.trim()
+  // at least one operation: a d or c with no reservation yet draws nothing
+  if s.is_empty() { "k" } else { s }
+}
+
+test "a drawn limit, burst and operation sequence gets x/time/rate's answers (task #1390)" for g: testing.Gen {
+  testing.reference("rate")
+  let lim = rp_limit(g)
+  let burst = rp_burst(g)
+  let ops = rp_ops(g, burst)
+  let got = replay_ops(os.clock, lim, burst, ops)
+  g.expect("seq", "${lim.to_bits()} ${burst} ${ops}".bytes(), got.bytes().to_hex())
+}
+
