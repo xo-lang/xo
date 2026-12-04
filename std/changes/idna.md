@@ -1,5 +1,16 @@
 # std/idna changes
 
+## 2026-12-03: test: the UTS 46 IdnaTestV2 conformance rows (task #1332)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1332: the module test carried x/net's tables but not the UTS 46 conformance file
+- Go reference: https://www.unicode.org/Public/idna/15.0.0/IdnaTestV2.txt (the 2022-05-26 file, Unicode 15.0.0)
+- Test: std/idna_test.xo: 6,235 rows, each checked as toUnicode and toAsciiN (Transitional false); 29 toUnicode and 65 toAsciiN rows are the answers of Profile.Registration (empty labels, the DNS length rule), the rest Profile.Lookup
+- Shipped in: not yet released
+
+No behavior change. The file's transitional column (toAsciiT, which differs from the non transitional one in 531 rows) has no profile, as the API is non transitional only.
+
 ## 2026-12-04: test: x/net/idna's test tables as named module tests
 
 - Kind: test
