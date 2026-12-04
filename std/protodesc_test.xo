@@ -364,3 +364,91 @@ test "build: a name declared twice is an error, as protobuf-go's NewFile (desc_i
 test "decode fails a field number over 536870911, as proto.Unmarshal" {
   expect(decode(b"\xca\xc7\xa3\xe8\x22\x00").is_ok()) == false
 }
+
+// ---- protobuf-go v1.36.12 reflect/protodesc file_test.go and proto_test.go
+// TestNewFile's descriptor rows as .proto sources through build, and the
+// round trips. Go's verdict for each source was run with protodesc.NewFile
+// (and protoc 36.2) on the same text (task #1348): where Go rejects and build
+// accepts, the row is left out and filed as a bug, not asserted here.
+
+/// build's verdict for src: whether it passed, and the error text.
+fn pv(src: Str) -> (Bool, Str) {
+  match protoparse.parse(src) {
+    Ok(f) => match build(f, "a.proto") {
+      Ok(_) => (true, "")
+      Err(e) => (false, e.msg)
+    }
+    Err(e) => (false, e.msg)
+  }
+}
+
+test "descriptor rows Go's NewFile accepts build here: resolution, json names, defaults, maps, aliases" {
+  let ok = [
+    // relative, fully qualified and nested references resolve as protoc's
+    "syntax = \"proto3\";\nmessage A { message B { message C {} } B.C f = 1; }\n",
+    "syntax = \"proto3\";\npackage p;\nmessage A { message B {} }\nmessage X { p.A.B f = 1; }\n",
+    // a json_name conflict is a compiler check, not NewFile's: NewFile accepts both
+    "syntax = \"proto3\";\nmessage M { int32 foo_bar = 1; int32 fooBar = 2; }\n",
+    "syntax = \"proto3\";\nmessage M { int32 _b_a_z_ = 1; int32 baz = 2; }\n",
+    // editions 2023's explicit presence allows a default (TestNewFile's row needs IMPLICIT)
+    "edition = \"2023\";\nmessage M { int32 a = 1 [default = 5]; }\n",
+    // a map field's entry message, and enum aliases, are valid
+    "syntax = \"proto3\";\nmessage M { map<string, int32> m = 1; }\n",
+    "syntax = \"proto3\";\nmessage M { enum E { option allow_alias = true; E0 = 0; A = 1; B = 1; } }\n",
+  ]
+  for src in ok {
+    let (passed, msg) = pv(src)
+    expect(passed) == true
+    expect(msg) == ""
+  }
+}
+
+test "descriptor rows Go's NewFile rejects are rejected here, with the same kind" {
+  let cases: List[(Str, Str)] = [
+    // (source, the kind both errors name)
+    ("syntax = \"proto3\";\nmessage M {}\nmessage M {}\n", "already declared"),
+    ("syntax = \"proto3\";\nmessage M { int32 a = 1; int32 a = 2; }\n", "already declared"),
+    ("syntax = \"proto3\";\nmessage M { int32 a = 1; int32 b = 1; }\n", "same tag"),
+    ("syntax = \"proto3\";\nmessage M { reserved 2 to 1; }\n", "invalid"),
+    ("syntax = \"proto3\";\nmessage M { reserved 1 to 9, 2 to 8; }\n", "overlap"),
+    ("syntax = \"proto3\";\nmessage M { reserved 30; int32 baz = 30; }\n", "reserved"),
+    ("syntax = \"proto2\";\nmessage M { reserved 7 to 9; extensions 8 to 10; }\n", "overlap"),
+    ("syntax = \"proto3\";\nmessage M { extensions 1 to 10; }\n", "extension ranges are not allowed in proto3"),
+    ("syntax = \"proto3\";\nmessage M { enum E { E0 = 0; } int32 foo = 1; message foo { } }\n", "already declared"),
+    ("syntax = \"proto3\";\nmessage M { enum E { } }\n", "at least one value"),
+    ("syntax = \"proto3\";\nmessage M { enum E { A = 1; } }\n", "zero"),
+    ("syntax = \"proto3\";\nmessage M { enum E { E0 = 0; A = 1; B = 1; } }\n", "same numeric value"),
+    ("syntax = \"proto3\";\nmessage M { enum E { reserved 500; E0 = 0; baz = 500; } }\n", "reserved"),
+    ("syntax = \"proto3\";\nmessage M { message MEntry { } map<string, int32> m = 1; }\n", "already declared"),
+  ]
+  for (src, kind) in cases {
+    let (passed, msg) = pv(src)
+    expect(passed) == false
+    expect(msg.contains(kind)) == true
+  }
+}
+
+test "proto_test.go round trips: proto2 required and group, editions required and delimited, edition 2024" {
+  // TestProto2Required: a proto2 required field keeps LABEL_REQUIRED
+  let d = build(protoparse.parse("syntax = \"proto2\";\nmessage M { required bytes b = 1; }\n").or_fault("parse"), "a.proto").or_fault("build")
+  expect(d.message_type[0].field[0].label) == LABEL_REQUIRED
+  // TestProto2Group: a group is TYPE_GROUP, its type_name the group's message
+  let g = build(protoparse.parse("syntax = \"proto2\";\nmessage M { optional group G = 1 { optional int32 a = 2; } }\n").or_fault("parse"), "a.proto").or_fault("build")
+  expect(g.message_type[0].field[0].kind) == TYPE_GROUP
+  expect(g.message_type[0].field[0].type_name) == ".M.G"
+  // TestEditionsRequired: editions writes required as a feature, the label OPTIONAL
+  let er = build(protoparse.parse("edition = \"2023\";\nmessage M { bytes b = 1 [features.field_presence = LEGACY_REQUIRED]; }\n").or_fault("parse"), "a.proto").or_fault("build")
+  expect(er.message_type[0].field[0].label) == LABEL_OPTIONAL
+  expect(er.message_type[0].field[0].options.len() > 0) == true
+  // TestEditionsDelimited: a delimited field is TYPE_MESSAGE, its type_name the message
+  let ed = build(protoparse.parse("edition = \"2023\";\nmessage M { message N {} N n = 1 [features.message_encoding = DELIMITED]; }\n").or_fault("parse"), "a.proto").or_fault("build")
+  expect(ed.message_type[0].field[0].kind) == TYPE_MESSAGE
+  expect(ed.message_type[0].field[0].type_name) == ".M.N"
+  // TestEdition2024Attributes: a 2024 feature survives encode and decode
+  let e24 = build(protoparse.parse("edition = \"2024\";\nmessage M { string s = 1 [features.utf8_validation = NONE]; }\n").or_fault("parse"), "a.proto").or_fault("build")
+  expect(decode(encode(e24)).ok()) == Some(e24)
+  // every descriptor above survives encode and decode unchanged
+  expect(decode(encode(d)).ok()) == Some(d)
+  expect(decode(encode(er)).ok()) == Some(er)
+  expect(decode(encode(ed)).ok()) == Some(ed)
+}

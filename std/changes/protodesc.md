@@ -1,5 +1,23 @@
 # std/protodesc changes
 
+## 2026-12-04: test: protobuf-go's TestNewFile rows and proto_test.go round trips
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1348 (test gaps)
+- Go reference: protobuf-go v1.36.12 reflect/protodesc file_test.go TestNewFile and proto_test.go (TestProto2Required, TestProto2Group, TestEditionsRequired, TestEditionsDelimited, TestEdition2024Attributes), verdicts rerun with protodesc.NewFile and protoc 36.2
+- Test: std/protodesc_test.xo "descriptor rows Go's NewFile accepts build here", "descriptor rows Go's NewFile rejects are rejected here", "proto_test.go round trips"
+- Shipped in: not yet released
+
+The name resolution (relative, fully qualified, nested), json_name, editions
+explicit default, map and enum alias rows build as Go's NewFile builds them,
+and duplicate names, duplicate tags, reserved and extension range checks
+and the enum rules are rejected with the same kind. The proto2 required and
+group, editions required and delimited and edition 2024 descriptors encode
+and decode back unchanged. Five shapes Go rejects and build accepts (field
+number 0, proto3 and editions implicit defaults, a missing import, an rpc
+input that is an enum) are left out and filed as bug #1354.
+
 ## 2026-11-17: fix: a field number over 536870911 fails to decode
 
 - Kind: fix
