@@ -1,5 +1,22 @@
 # std/tls changes
 
+## 2026-12-04: fix: the client's ClientHello is Go's, extension by extension (task #1399)
+
+- Kind: fix
+- Commit: this commit
+- Found by: goref-gaps.md rank 39 (task #1399), a byte comparison with Go's ClientHello for 16 client configurations
+- Go reference: Go 1.26.11 crypto/tls handshake_client.go (makeClientHello), handshake_messages.go (clientHelloMsg.marshal), common.go (supportedVersions, curvePreferences, supportedSignatureAlgorithms)
+- Test: std/tls_test.xo "the client's ClientHello is Go's makeClientHello and marshal, extension by extension (task #1399)" against std/testdata/tlshello/want.txt (gen/main.go), failing before in 7 of 16 cases
+- Shipped in: not yet released
+
+A client offering only TLS 1.3 now sends the extensions Go sends in
+every hello (ec_point_formats, renegotiation_info,
+extended_master_secret, signed_certificate_timestamp, status_request,
+signature_algorithms_cert) and Go's TLS 1.3 signature list in Go's order
+(no PKCS #1 v1.5). A client offering only TLS 1.2 no longer offers the
+ML-KEM groups or a key_share. session_ticket comes right after
+ec_point_formats, as in Go.
+
 ## 2026-11-24: fix: an ECH client with max_version TLS 1.2 gives Go's text (b103)
 
 - Kind: fix

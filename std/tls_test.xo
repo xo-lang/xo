@@ -3,6 +3,7 @@
 
 use std/base64
 use std/crypto
+use std/embed
 use std/netip
 use std/x509
 
@@ -172,4 +173,141 @@ test "an ECH client's version limits give Go's makeClientHello texts (b103)" use
   // Go 1.26.11: with ECH a client offers TLS 1.3 alone, so a max of 1.2
   // leaves no version (its MaxVersion text cannot be reached)
   expect(got) == ["tls: no supported versions satisfy MinVersion and MaxVersion", "tls: MinVersion must be >= VersionTLS13 if EncryptedClientHelloConfigList is populated"]
+}
+
+const HELLO_DIR: embed.Dir = embed("testdata/tlshello")
+
+test "the client's ClientHello is Go's makeClientHello and marshal, extension by extension (task #1399)" uses (net, clock) {
+  // Go 1.26.11 crypto/tls's ClientHello per client configuration
+  // (testdata/tlshello/gen: go run ./gen > want.txt), the random, the
+  // session ID and the key shares masked to their lengths
+  let be = fn(b: Bytes, i: Int) -> Int { Int(b[i]) * 256 + Int(b[i + 1]) }
+  let row = fn(m: Bytes) -> Str {
+    var p = m[4..m.len()]
+    let ver = p[0..2].to_hex()
+    p = p[34..p.len()]
+    let sl = Int(p[0])
+    p = p[1 + sl..p.len()]
+    let cl = be(p, 0)
+    var suites: List[Str] = []
+    var i = 0
+    while i < cl {
+      suites.push(p[2 + i..4 + i].to_hex())
+      i += 2
+    }
+    p = p[2 + cl..p.len()]
+    let compl = Int(p[0])
+    let comp = p[1..1 + compl].to_hex()
+    p = p[1 + compl..p.len()]
+    let el = be(p, 0)
+    p = p[2..2 + el]
+    var exts: List[Str] = []
+    while !p.is_empty() {
+      let t = be(p, 0)
+      let l = be(p, 2)
+      let d = p[4..4 + l]
+      p = p[4 + l..p.len()]
+      if t == 51 {
+        var ks: List[Str] = []
+        var q = d[2..d.len()]
+        while !q.is_empty() {
+          let kl = be(q, 2)
+          ks.push("${be(q, 0)}/${kl}")
+          q = q[4 + kl..q.len()]
+        }
+        exts.push("51:${ks.join("+")}")
+      } else if l == 0 {
+        exts.push("${t}")
+      } else {
+        exts.push("${t}:${d.to_hex()}")
+      }
+    }
+    "ver=${ver} sid=${sl} suites=${suites.join(",")} comp=${comp} exts=${exts.join(",")}"
+  }
+  let cache = lru_session_cache(4)
+  let cases: Map[Str, ClientConfig] = {
+    "default": ClientConfig{server_name: "example.com"},
+    "ip_host": ClientConfig{server_name: "127.0.0.1"},
+    "alpn": ClientConfig{server_name: "example.com", next_protos: ["h2", "http/1.1"]},
+    "min13": ClientConfig{server_name: "example.com", min_version: VERSION_TLS13},
+    "min13_alpn": ClientConfig{server_name: "example.com", min_version: VERSION_TLS13, next_protos: ["h2"]},
+    "max12": ClientConfig{server_name: "example.com", max_version: VERSION_TLS12},
+    "no_tickets": ClientConfig{server_name: "example.com", session_tickets_disabled: true},
+    "min13_no_tickets": ClientConfig{server_name: "example.com", min_version: VERSION_TLS13, session_tickets_disabled: true},
+    "curves_x25519": ClientConfig{server_name: "example.com", curve_preferences: [X25519]},
+    "curves_p256_x25519": ClientConfig{server_name: "example.com", curve_preferences: [CURVE_P256, X25519]},
+    "suites": ClientConfig{server_name: "example.com", cipher_suites: [TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256]},
+    "trailing_dot": ClientConfig{server_name: "example.com."},
+    "cache": ClientConfig{server_name: "example.com", session_cache: Some(cache)},
+    "min13_cache": ClientConfig{server_name: "example.com", min_version: VERSION_TLS13, session_cache: Some(cache)},
+    "max12_cache": ClientConfig{server_name: "example.com", max_version: VERSION_TLS12, session_cache: Some(cache)},
+    "cache_no_tickets": ClientConfig{server_name: "example.com", session_cache: Some(cache), session_tickets_disabled: true},
+  }
+  var bad: List[Str] = []
+  var n = 0
+  for line in (HELLO_DIR.read_text("testdata/tlshello/want.txt") ?? fault("want.txt")).lines() {
+    if line.is_empty() {
+      continue
+    }
+    let name = line.split(" ")[0]
+    let want = line[name.len() + 1..line.len()]
+    let cfg = cases.get(name) ?? fault("no case ${name}")
+    n += 1
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    var got = ""
+    scope s {
+      s.group().spawn(fn() uses (net, clock) {
+        let c = os.net.dial(l.addr()).or_fault("dial")
+        client_config(c, cfg).ignore_err("the server closes after the ClientHello")
+      })
+      let c = l.accept().or_fault("accept")
+      c.set_deadline(os.clock, Some(os.clock.now() + 5s))
+      var buf = b""
+      while buf.len() < 5 || buf.len() < 5 + be(buf, 3) {
+        let b = c.read(65536).or_fault("read") ?? break
+        buf = buf + b
+      }
+      got = row(buf[5..5 + be(buf, 3)])
+      c.close()
+    }
+    l.close()
+    if got != want {
+      // the extension order, then each field or extension that differs
+      let fields = fn(r: Str) -> Map[Str, Str] {
+        var m: Map[Str, Str] = {}
+        for f in r.split(" ") {
+          let kv = f.split("=")
+          m[kv[0]] = kv[1]
+        }
+        var order: List[Str] = []
+        for e in (m.get("exts") ?? "").split(",") {
+          let t = e.split(":")[0]
+          order.push(t)
+          m["ext ${t}"] = e
+        }
+        m["exts"] = order.join(" ")
+        m
+      }
+      let g = fields(want)
+      let x = fields(got)
+      var keys: List[Str] = []
+      for (k, _) in g {
+        keys.push(k)
+      }
+      for (k, _) in x {
+        if !g.contains(k) {
+          keys.push(k)
+        }
+      }
+      for k in keys {
+        let gv = g.get(k) ?? "-"
+        let xv = x.get(k) ?? "-"
+        if gv != xv {
+          bad.push("${name} ${k}: go ${gv} xo ${xv}")
+        }
+      }
+    }
+  }
+  expect(n) == 16
+  expect(bad.join("\n")) == ""
 }
