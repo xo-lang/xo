@@ -558,3 +558,266 @@ test "std/asn1 reads and writes DER as Go's encoding/asn1" for g: testing.Gen {
     }
   }
 }
+
+// Go's encoding/asn1 tables (asn1_test.go and marshal_test.go, Copyright
+// 2018 The Go Authors, BSD-3-Clause) for the parse helpers and Value.der:
+// the rows the Xo API has. Go's struct tables need reflection and stay in
+// the corpus internal/stdtest/testdata/corpus/asn1; a Time is an instant,
+// so a time row compares its unix seconds and nanoseconds rather than the
+// wall clock and offset Go formats.
+
+fn asn_hx(s: Str) -> Bytes { Bytes.from_hex(s) ?? fault("hex") }
+
+fn asn_cls(c: Class) -> Int {
+  match c {
+    Class.Universal => 0
+    Class.Application => 1
+    Class.ContextSpecific => 2
+    Class.Private => 3
+  }
+}
+
+test "parse_bool reads Go's boolTestData" {
+  for (i, (hex, ok, out)) in [("00", true, false), ("ff", true, true), ("0000", false, false), ("ffff", false, false), ("01", false, false)].indexed() {
+    match parse_bool(asn_hx(hex)) {
+      Ok(v) => {
+        expect("${i} ${ok} ${v}") == "${i} true ${out}"
+      }
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "parse_int64 reads Go's int64TestData" {
+  let rows = [
+    ("00", true, 0), ("7f", true, 127), ("0080", true, 128), ("0100", true, 256),
+    ("80", true, -128), ("ff7f", true, -129), ("ff", true, -1),
+    ("8000000000000000", true, -9223372036854775808),
+    ("800000000000000000", false, 0), ("", false, 0), ("007f", false, 0), ("fff0", false, 0),
+  ]
+  for (i, (hex, ok, out)) in rows.indexed() {
+    match parse_int64(asn_hx(hex)) {
+      Ok(v) => expect("${i} ${ok} ${v}") == "${i} true ${out}"
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "parse_big reads Go's bigIntTests and re-encodes minimally" {
+  let rows = [
+    ("ff", true, "-1"), ("00", true, "0"), ("01", true, "1"), ("00ff", true, "255"),
+    ("ff00", true, "-256"), ("0100", true, "256"), ("", false, ""), ("007f", false, ""), ("fff0", false, ""),
+  ]
+  for (i, (hex, ok, dec)) in rows.indexed() {
+    match parse_big(asn_hx(hex)) {
+      Ok(v) => {
+        expect("${i} ${ok} ${v}") == "${i} true ${dec}"
+        let d = Value.Int(v: v).der() ?? e => fault("${e}")
+        expect("${i} ${d[2..].to_hex()}") == "${i} ${hex}"
+      }
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "parse_bit_string reads Go's bitStringTestData" {
+  let rows = [
+    ("", false, "", 0), ("00", true, "", 0), ("0700", true, "00", 1),
+    ("0701", false, "", 0), ("0740", false, "", 0), ("0800", false, "", 0),
+  ]
+  for (i, (hex, ok, out, n)) in rows.indexed() {
+    match parse_bit_string(asn_hx(hex)) {
+      Ok((bytes, bit_len)) => expect("${i} ${ok} ${bytes.to_hex()} ${bit_len}") == "${i} true ${out} ${n}"
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "parse_oid reads Go's objectIdentifierTestData" {
+  let rows = [
+    ("", false, ""), ("55", true, "2.5"), ("5502", true, "2.5.2"),
+    ("5502c000", true, "2.5.2.8192"), ("813403", true, "2.100.3"),
+    ("5502c080808080", false, ""),
+  ]
+  for (i, (hex, ok, want)) in rows.indexed() {
+    match parse_oid(asn_hx(hex)) {
+      Ok(o) => expect("${i} ${ok} ${o}") == "${i} true ${want}"
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+  expect("${oid("1.2.3.4") ?? e => fault("${e}")}") == "1.2.3.4"
+}
+
+test "the UTCTime strings Go's utcTestData parses" {
+  let rows = [
+    ("910506164540-0700", true, 673573540, 0),
+    ("910506164540+0730", true, 673521340, 0),
+    ("910506234540Z", true, 673573540, 0),
+    ("9105062345Z", true, 673573500, 0),
+    ("5105062345Z", true, -588730500, 0),
+    ("a10506234540Z", false, 0, 0),
+    ("91a506234540Z", false, 0, 0),
+    ("9105a6234540Z", false, 0, 0),
+    ("910506a34540Z", false, 0, 0),
+    ("910506334a40Z", false, 0, 0),
+    ("91050633444aZ", false, 0, 0),
+    ("910506334461Z", false, 0, 0),
+    ("910506334400Za", false, 0, 0),
+    ("000100000000Z", false, 0, 0),
+    ("101302030405Z", false, 0, 0),
+    ("100002030405Z", false, 0, 0),
+    ("100100030405Z", false, 0, 0),
+    ("100132030405Z", false, 0, 0),
+    ("100231030405Z", false, 0, 0),
+    ("100102240405Z", false, 0, 0),
+    ("100102036005Z", false, 0, 0),
+    ("100102030460Z", false, 0, 0),
+    ("-100102030410Z", false, 0, 0),
+    ("10-0102030410Z", false, 0, 0),
+    ("10-0002030410Z", false, 0, 0),
+    ("1001-02030410Z", false, 0, 0),
+    ("100102-030410Z", false, 0, 0),
+    ("10010203-0410Z", false, 0, 0),
+    ("1001020304-10Z", false, 0, 0),
+  ]
+  for (i, (hex, ok, unix, ns)) in rows.indexed() {
+    match parse_utc_time(hex.bytes()) {
+      Ok(Value.UtcTime(t)) => expect("${i} ${ok} ${t.unix()} ${t.nanosecond()}") == "${i} true ${unix} ${ns}"
+      _ => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "the GeneralizedTime strings Go's generalizedTimeTestData parses" {
+  let rows = [
+    ("20100102030405Z", true, 1262401445, 0),
+    ("20100102030405.123456Z", true, 1262401445, 123456000),
+    ("20100102030405+0607", true, 1262379425, 0),
+    ("20100102030405-0607", true, 1262423465, 0),
+    ("20100102030405", false, 0, 0),
+    ("20100102030405.123456", false, 0, 0),
+    ("20100102030405.Z", false, 0, 0),
+    ("20100102030405.", false, 0, 0),
+    ("00000100000000Z", false, 0, 0),
+    ("20101302030405Z", false, 0, 0),
+    ("20100002030405Z", false, 0, 0),
+    ("20100100030405Z", false, 0, 0),
+    ("20100132030405Z", false, 0, 0),
+    ("20100231030405Z", false, 0, 0),
+    ("20100102240405Z", false, 0, 0),
+    ("20100102036005Z", false, 0, 0),
+    ("20100102030460Z", false, 0, 0),
+    ("-20100102030410Z", false, 0, 0),
+    ("2010-0102030410Z", false, 0, 0),
+    ("2010-0002030410Z", false, 0, 0),
+    ("201001-02030410Z", false, 0, 0),
+    ("20100102-030410Z", false, 0, 0),
+    ("2010010203-0410Z", false, 0, 0),
+    ("201001020304-10Z", false, 0, 0),
+  ]
+  for (i, (hex, ok, unix, ns)) in rows.indexed() {
+    match parse_generalized_time(hex.bytes()) {
+      Ok(Value.GeneralizedTime(t)) => expect("${i} ${ok} ${t.unix()} ${t.nanosecond()}") == "${i} true ${unix} ${ns}"
+      _ => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "header reads Go's tagAndLengthData" {
+  let rows = [
+    ("8001", true, 2, 0, false, 1),
+    ("a001", true, 2, 0, true, 1),
+    ("0200", true, 0, 2, false, 0),
+    ("fe00", true, 3, 30, true, 0),
+    ("1f1f00", true, 0, 31, false, 0),
+    ("1f810000", true, 0, 128, false, 0),
+    ("1f81800100", true, 0, 16385, false, 0),
+    ("008180", true, 0, 0, false, 128),
+    ("00820100", true, 0, 0, false, 256),
+    ("00830100", false, 0, 0, false, 0),
+    ("1f85", false, 0, 0, false, 0),
+    ("3080", false, 0, 0, false, 0),
+    ("a08200ff", false, 0, 0, false, 0),
+    ("a0847fffffff", true, 2, 0, true, 2147483647),
+    ("a08480000000", false, 0, 0, false, 0),
+    ("a0817f", false, 0, 0, false, 0),
+    ("1f888080800000", false, 0, 0, false, 0),
+    ("1f87ffffff7f00", true, 0, 2147483647, false, 0),
+    ("1f1e00", false, 0, 0, false, 0),
+  ]
+  for (i, (hex, ok, cls, tag, cons, len)) in rows.indexed() {
+    match header(asn_hx(hex), 0) {
+      Ok(h) => expect("${i} ${ok} ${asn_cls(h.class)} ${h.tag} ${h.constructed} ${h.len}") == "${i} true ${cls} ${tag} ${cons} ${len}"
+      Err(_) => expect("${i} ${ok}") == "${i} false"
+    }
+  }
+}
+
+test "Value.der writes Go's marshalTests rows the API has" {
+  let x127 = "x".repeat(127)
+  let x128 = "x".repeat(128)
+  let rows: List[(Value, Str)] = [
+    (Value.Int(v: big.from_int(10)), "02010a"),
+    (Value.Int(v: big.from_int(127)), "02017f"),
+    (Value.Int(v: big.from_int(128)), "02020080"),
+    (Value.Int(v: big.from_int(-128)), "020180"),
+    (Value.Int(v: big.from_int(-129)), "0202ff7f"),
+    (Value.OctetString(v: b"\x01\x02\x03"), "0403010203"),
+    (Value.UtcTime(t: Time.from_unix(0)), "170d3730303130313030303030305a"),
+    (Value.UtcTime(t: Time.from_unix(1258325776)), "170d3039313131353232353631365a"),
+    (Value.GeneralizedTime(t: Time.from_unix(4110609661)), "180f32313030303430353132303130315a"),
+    (Value.BitString(bytes: b"\x80", bit_len: 1), "03020780"),
+    (Value.BitString(bytes: b"\x81\xf0", bit_len: 12), "03030481f0"),
+    (Value.Oid(v: oid("1.2.3.4") ?? e => fault("${e}")), "06032a0304"),
+    (Value.Oid(v: oid("1.2.840.133549.1.1.5") ?? e => fault("${e}")), "06092a864888932d010105"),
+    (Value.Oid(v: oid("2.100.3") ?? e => fault("${e}")), "0603813403"),
+    (str_value("test"), "130474657374"),
+    (str_value(x127), "137f"),
+    (str_value(x128), "138180"),
+    (str_value("\u{3a3}"), "0c02cea3"),
+    (Value.Set(items: [int_value(10)]), "310302010a"),
+    (Value.Raw(class: Class.ContextSpecific, tag: 1, constructed: false, bytes: b"\x01\x02\x03"), "8103010203"),
+  ]
+  for (i, (v, want)) in rows.indexed() {
+    let got = (v.der() ?? e => fault("${i}: ${e}")).to_hex()
+    if i == 15 {
+      expect("${i} ${got[0..4]} ${got.len()}") == "${i} 137f 258"
+    } else if i == 16 {
+      expect("${i} ${got[0..6]} ${got.len()}") == "${i} 138180 262"
+    } else {
+      expect("${i} ${got}") == "${i} ${want}"
+    }
+  }
+}
+
+test "parse_bmp reads Go's bmpStringTests" {
+  let rows = [
+    ("empty string", "", "0000", false),
+    ("rfc7292 example", "Beavis", "0042006500610076006900730000", false),
+    ("letterlike symbols", "\u{2115} - Double-struck N", "21150020002d00200044006f00750062006c0065002d00730074007200750063006b0020004e0000", false),
+    ("invalid length", "", "ff", true),
+    ("invalid surrogate", "", "5051d801", true),
+    ("invalid noncharacter 0xfdd1", "", "5051fdd1", true),
+    ("invalid noncharacter 0xffff", "", "5051ffff", true),
+    ("invalid noncharacter 0xfffe", "", "5051fffe", true),
+  ]
+  for (i, (name, want, hex, invalid)) in rows.indexed() {
+    match parse_bmp(asn_hx(hex)) {
+      Ok(s) => expect("${i} ${name} ${invalid} ${s}") == "${i} ${name} false ${want}"
+      Err(_) => expect("${i} ${name} ${invalid}") == "${i} ${name} true"
+    }
+  }
+}
+
+test "a non-minimal OID and an invalid UTF-8 string are refused (Go's TestNonMinimalEncodedOID, TestUnmarshalInvalidUTF8)" {
+  expect(parse(asn_hx("060a2a80864886f70d01010b")).is_err()) == true
+  match parse(asn_hx("0c0361c963")) {
+    Ok(_) => expect("parsed") == "an error"
+    Err(e) => expect(e.display()) == "asn1: invalid UTF-8 string"
+  }
+}
+
+test "a SET's elements are in the order of their encodings (Go's set sorting)" {
+  let v = Value.Set(items: [int_value(2), int_value(1)])
+  expect((v.der() ?? e => fault("${e}")).to_hex()) == "3106020101020102"
+}

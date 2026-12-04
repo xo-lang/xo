@@ -1,5 +1,16 @@
 # std/asn1 changes
 
+## 2026-12-03: test: Go's parse tables and marshal rows as module tests (task #1338)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1338: the module test carried the corpus and the schema tests but not Go's tables for the parse helpers
+- Go reference: encoding/asn1 asn1_test.go boolTestData, int64TestData, bigIntTests, bitStringTestData, objectIdentifierTestData, utcTestData, generalizedTimeTestData, tagAndLengthData, and marshal_test.go marshalTests' value rows (go1.26, The Go Authors, BSD-3-Clause)
+- Test: std/asn1_test.xo: nine tests over the private parse_bool, parse_int64, parse_big, parse_bit_string, parse_oid, parse_utc_time, parse_generalized_time and header, and Value.der for the 20 marshal rows the API has
+- Shipped in: not yet released
+
+No behavior change. A time row compares the parsed instant's unix seconds and nanoseconds, since a Time is an instant; Go's struct tables need reflection and stay in the corpus internal/stdtest/testdata/corpus/asn1.
+
 ## 2026-11-15: feature: derive Asn1, marshal and unmarshal (decision 0661)
 
 - Kind: feature
