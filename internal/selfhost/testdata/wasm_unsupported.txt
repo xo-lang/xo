@@ -198,7 +198,6 @@ http_request_guards # wasip1 # network: the network (`rt.net_status`): WASI prev
 http_max_idle # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 http_router_escaped_serve # wasip1 # network: WASI preview1 has no sockets
 proc_group # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
-proctree # wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn); on wasip1 it runs and reports Unsupported (want_wasm.txt)
 arena_escape # wasip1 # network: WASI preview1 has no sockets
 arena_frames # wasip1 # network: WASI preview1 has no sockets
 arena_holes # wasip1 # network: WASI preview1 has no sockets
