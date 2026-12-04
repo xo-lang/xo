@@ -417,3 +417,61 @@ test "NormalizationTest is_normalized answers for c2 to c5" {
   }
   expect(bad) == []
 }
+
+// The property against golang.org/x/text v0.43.0's unicode/norm
+// (internal/goref/norm, task #1417): NFC, NFD, NFKC and NFKD on generated
+// text, combining marks, Hangul and compatibility characters, and bytes
+// that are not UTF-8. A Str is valid UTF-8, so a case's bytes are first
+// taken as Bytes.to_str_lossy takes them (one U+FFFD for each byte that
+// does not begin a valid sequence, as Go's range), which the reference
+// does the same way.
+
+const NM_MARKS: List[Str] = ["\u{300}", "\u{301}", "\u{308}", "\u{30a}", "\u{323}", "\u{327}"]
+const NM_BASES: List[Str] = ["a", "e", "o", "u", "n", "c", "A", "\u{a}", "q"]
+
+fn nm_text(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 7) {
+    0 => g.pick(["é", "e\u{301}", "A\u{30a}", "가", "\u{ac00}\u{11a8}", "ﬁ", "①", "ｶ", "㎡", "Ⅷ"]).bytes()
+    1 => {
+      var s = g.pick(NM_BASES)
+      for _ in 0..g.int_in(1, 3) {
+        s = s + g.pick(NM_MARKS)
+      }
+      s.bytes()
+    }
+    2 => {
+      var s = ""
+      for _ in 0..g.int_in(1, 4) {
+        s = s + g.pick(["가", "각", "\u{1100}", "\u{1161}", "\u{11a8}", "힣"])
+      }
+      s.bytes()
+    }
+    3 => {
+      var s = ""
+      for _ in 0..g.int_in(1, 4) {
+        s = s + g.pick(["①", "②", "ﬁ", "ﬂ", "ｱ", "ｶ", "㎡", "㍿", "Ⅷ", "Å"])
+      }
+      s.bytes()
+    }
+    4 => g.bytes(g.int_in(0, 24))
+    5 => g.pick(testing.hostile_utf8())
+    6 => g.pick(testing.hostile_cut_utf8("e\u{301}é가ﬁ"))
+    _ => (g.pick(NM_BASES) + g.pick(NM_MARKS).repeat(g.int_in(1, 8))).bytes()
+  }
+}
+
+test "as golang.org/x/text/unicode/norm: NFC, NFD, NFKC and NFKD (task #1417)" for g: testing.Gen {
+  testing.reference("norm")
+  let fi = g.int_in(0, 3)
+  let f = match fi {
+    0 => Form.Nfc
+    1 => Form.Nfd
+    2 => Form.Nfkc
+    _ => Form.Nfkd
+  }
+  let b = nm_text(g)
+  let s = b.to_str() ?? b.to_str_lossy()
+  let out = normalize(s, f)
+  let got = "ok ${out.bytes().to_hex()} ${is_normalized(out, f)} ${is_normalized(s, f)}"
+  g.expect("form", Bytes.from_list([UInt8(fi)]) + b, got.bytes().to_hex())
+}

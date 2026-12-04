@@ -1,5 +1,16 @@
 # std/norm changes
 
+## 2026-12-04: test: a Go reference property for the four forms (task #1417)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1417 (std test gaps; the differential was the generated corpus only, no property against the Go library)
+- Go reference: golang.org/x/text v0.43.0 unicode/norm (Form.String and Form.IsNormalString, Unicode 15.0.0, which is also the tables' version)
+- Test: std/norm_test.xo "as golang.org/x/text/unicode/norm: NFC, NFD, NFKC and NFKD" (internal/goref/norm)
+- Shipped in: not yet released
+
+Each case draws a form and a text: combining marks over a base, Hangul syllables and jamo, compatibility characters, random bytes and bytes cut from a valid string. A Str is valid UTF-8, so the bytes are taken as Bytes.to_str_lossy takes them (the reference does the same), then the form's output, and whether the output and the input are normalized, are compared with Go's.
+
 ## 2026-12-04: test: Unicode 15's NormalizationTest.txt rows ported (task #1279)
 
 - Kind: test
