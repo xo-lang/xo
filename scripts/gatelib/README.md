@@ -13,6 +13,9 @@ scripts/lead/install.sh (whose cp follows the links into
   the function list).
 - `gate-needs.txt` (#140): the path-to-check table gatelib.sh's
   gate_required_steps reads.
+- `beatrun.sh` (#147, moved here by #1262): runs a command with a
+  heartbeat line every N seconds; gatelib.sh's gate_corpus_run runs it
+  from beside itself.
 - `xo-closure.txt`: the std files in xo's closure (`xo build
   --list-inputs compiler/xo`), kept current by internal/repotest's
   TestXoClosureCurrent.

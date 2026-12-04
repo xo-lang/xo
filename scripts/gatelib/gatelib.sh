@@ -883,6 +883,8 @@ gate_corpus_run() {
 	shift
 	h=${GATE_HEAVY:-${XO_LEAD_DIR:-$HOME/xo-lead}/agents/heavy.sh}
 	b=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/beatrun.sh
+	# a missing helper says so, not "a corpus differs" (#1262)
+	[ -x "$b" ] || { echo "gate_corpus_run: $b is missing, so stdcorpus -check did not run" >"$log"; return 2; }
 	if [ "${GATE_OS:-$(uname -s)}" != Darwin ] || [ ! -x "$h" ] || { [ "${HEAVY_CLASS:-}" = bulk ] && [ -n "${XO_HEAVY_SLOT:-}" ]; }; then
 		"$b" "${GATE_BEAT_S:-60}" ${GATE_RUN_ENV:+"$GATE_RUN_ENV"} go run ./scripts/stdcorpus -check "$@" >"$log" 2>&1
 		return

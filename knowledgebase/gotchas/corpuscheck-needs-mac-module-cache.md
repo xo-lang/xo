@@ -10,6 +10,10 @@ Status: Observed (Xo Lang 3, 2026-11-16, three gate rounds of l3apicov)
 Mac passes on the same commit. The host deletes the step's log when the
 gate ends, so it cannot be read afterwards.
 
+From 17e1e4d07c (2026-12-03) to the #1262 fix the same message, in 0 s
+with an empty log, had a second cause on every host and the Mac:
+[gatelib-beatrun-missing-after-move.md](gatelib-beatrun-missing-after-move.md).
+
 ## Cause
 
 The oracles (scripts/stdcorpus/*oracle, their own modules) read their Go
