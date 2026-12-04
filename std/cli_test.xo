@@ -211,6 +211,50 @@ test "the model is Go's flag on hand cases" {
   expect(go_answer(f, ["-nope"])) == "usage"
   expect(go_answer(f, ["---x"])) == "usage"
   expect(go_answer(f, ["-", "-count=1"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=\u{1f}rest=-\u{1e}-count=1"
+  expect(go_answer(f, ["-verbose=false"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["-verbose=true"])) == "ok\u{1f}count=0\u{1f}verbose=true\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["--verbose"])) == "ok\u{1f}count=0\u{1f}verbose=true\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["-count=-3"])) == "ok\u{1f}count=-3\u{1f}verbose=false\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["-count=9999999999999999999"])) == "usage"
+  expect(go_answer(f, ["-count=5", "-count=123456789"])) == "ok\u{1f}count=123456789\u{1f}verbose=false\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["--count", "5"])) == "ok\u{1f}count=5\u{1f}verbose=false\u{1f}tag=\u{1f}rest="
+  expect(go_answer(f, ["-tag=a=b"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=a=b\u{1f}rest="
+  expect(go_answer(f, ["-h"])) == "help"
+  expect(go_answer(f, ["x", "--verbose"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=\u{1f}rest=x\u{1e}--verbose"
+}
+
+test "std/cli answers as the model on the hand cases" {
+  let f = [("count", "int"), ("verbose", "bool"), ("tag", "strs")]
+  let cases: List[List[Str]] = [
+    ["-count", "5", "--verbose", "file", "-tag=a"],
+    ["-tag", "", "-tag=b", "--", "-x"],
+    ["-count"],
+    ["-count=two"],
+    ["-verbose=yes"],
+    ["--help"],
+    ["-nope"],
+    ["---x"],
+    ["-", "-count=1"],
+    ["-verbose=false"],
+    ["-verbose=true"],
+    ["--verbose"],
+    ["-count=-3"],
+    ["-count=9999999999999999999"],
+    ["-count=5", "-count=123456789"],
+    ["--count", "5"],
+    ["-tag=a=b"],
+    ["-h"],
+    ["x", "--verbose"],
+  ]
+  var bad: List[Str] = []
+  for args in cases {
+    let want = go_answer(f, args)
+    let got = cli_answer(f, args, os.env)
+    if got != want {
+      bad.push("${args.join(" ")}: ${got} want ${want}")
+    }
+  }
+  expect(bad) == []
 }
 
 test "std/cli with single_dash_long and stop_at_positional parses as Go's flag" for g: testing.Gen {

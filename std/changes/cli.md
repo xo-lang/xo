@@ -1,5 +1,17 @@
 # std/cli changes
 
+## 2026-12-04: test: the Go flag model's hand cases widened (task #1289)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1289 (std test gaps, DeepSeek trial)
+- Go reference: flag/flag_test.go's canonical cases as std/cli supports them (go1.26.11)
+- Test: std/cli_test.xo: 10 more hand cases for the Go model (bool `=true`/`=false`, the double dash form, `-count=-3`, a repeated flag keeping the last value, a value containing `=`, `-h`, stop_at_positional, an integer outside the pool), and a test that std/cli's answer matches the model's on every hand case; 3 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+These extend the model the property test compares std/cli against, and the fixed cases now run through cli_answer too; no std source changed. A value outside the generator's pools is a usage error in the model, so only pooled values (and Go's answers for them) are asserted.
+
 ## 2026-11-15: perf: parse and the readers without copies of each flag
 
 - Kind: perf
