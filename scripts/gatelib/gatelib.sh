@@ -1165,3 +1165,14 @@ for l in open(sys.argv[1], errors="replace"):
 sys.exit(bad)
 ' "$1"
 }
+# gate_llvm_shard_goldens K N [DIR]: the comma list of DIR's goldens
+# (default internal/llvm/testdata/golden) in llvm shard K of N, split by
+# CRC-32 of the name; shard 0 has none (gate.sh XO_GATE_LLVM_SHARD: it
+# runs the package's other tests). Shards 1..N together name every golden
+# exactly once (gatelib_test.sh; task #1265, the tier's host 3 llvm).
+gate_llvm_shard_goldens() {
+  ls "${3:-internal/llvm/testdata/golden}" | python3 -c '
+import sys, zlib
+k, n = int(sys.argv[1]), int(sys.argv[2])
+print(",".join(g for g in sys.stdin.read().split() if zlib.crc32(g.encode()) % n == k - 1))' "$1" "$2"
+}

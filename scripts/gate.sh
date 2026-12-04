@@ -719,12 +719,7 @@ golden_inputs() {
 }
 # llvm_shard_goldens K N: the goldens of shard K (1..N), by CRC-32 of the
 # golden's name mod N, a stable split that a new golden does not reshuffle
-llvm_shard_goldens() {
-  ls internal/llvm/testdata/golden | python3 -c '
-import sys, zlib
-k, n = int(sys.argv[1]), int(sys.argv[2])
-print(",".join(g for g in sys.stdin.read().split() if zlib.crc32(g.encode()) % n == k - 1))' "$1" "$2"
-}
+llvm_shard_goldens() { gate_llvm_shard_goldens "$1" "$2"; }
 # drop_unreached: stdin's paths (one a line) less _test.xo files and the
 # compiler files no golden's build or run reaches
 # (scripts/golden-unreached.txt, or XO_GATE_UNREACHED; task #1195: a one
