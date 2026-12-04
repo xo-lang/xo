@@ -1,5 +1,19 @@
 # std/log changes
 
+## 2026-12-03: fix: JSON records are written again on wasm
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1249 (tier 5902, #1247: TestWasmCommandGoldens and TestSelfhostWasm log goldens lost every JSON line)
+- Go reference: none (a write path of Xo's runtime)
+- Test: the wasm log goldens (logging, log_state, log_handlers, log_group, log_json_keys) fail at 4c228b8fb4 and pass after
+- Affected: wasm builds since 2026-12-02 (4c228b8fb4); native unchanged
+- Shipped in: not yet released
+
+The 2026-12-02 change wrote a JSON record through llrt's stdio.eprint,
+which writes nothing in a WASI module; a wasm build writes it through the
+runtime's eprintln again, chosen at compile time.
+
 ## 2026-12-02: perf: a JSON record is written without a copy for its newline
 
 - Kind: perf

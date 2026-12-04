@@ -482,8 +482,13 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) {
     }
     // the newline appended in the line's spare capacity (format_json_fields
     // reserves 128 bytes past the message): eprintln copied each line into
-    // a new buffer to add it (task #300)
-    stdiort.eprint(go_html(line) + "\n", false)
+    // a new buffer to add it (task #300). On wasm llrt's stdio.eprint
+    // writes nothing (task #1249): the runtime's eprintln does
+    if target.arch == TargetArch.Wasm32 {
+      rt.eprintln(go_html(line))
+    } else {
+      stdiort.eprint(go_html(line) + "\n", false)
+    }
     return
   }
   let (fs, vs) = expand(fields)
