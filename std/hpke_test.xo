@@ -306,3 +306,76 @@ test "the RFC 9180 base mode vectors (Go's crypto/hpke TestVectors)" {
   }
   expect(show(bad)) == []
 }
+
+// Go's crypto/hpke TestRoundTrip (go1.26.11) re-serializes each KEM's keys
+// through their bytes and back; the RFC vectors above check the wire
+// format, this checks every KEM's key bytes and their errors.
+test "as Go's crypto/hpke TestRoundTrip: every KEM's keys re-serialize through their bytes" {
+  var seed = BytesBuilder.with_capacity(128)
+  for i in 0..128 {
+    seed.write_byte(UInt8((i * 7 + 3) % 256))
+  }
+  let ikm = seed.freeze()
+  var bad: List[Str] = []
+  for k in KEMS {
+    let name = "KEM ${k.id()}"
+    match k.derive_key_pair(ikm) {
+      Err(e) => bad.push("${name}: derive ${e.msg}")
+      Ok(key) => {
+        match key.bytes() {
+          Err(e) => bad.push("${name}: private bytes ${e.msg}")
+          Ok(kb) => match k.private_key(kb) {
+            Err(e) => bad.push("${name}: private_key ${e.msg}")
+            Ok(again) => match again.bytes() {
+              Ok(rb) => if rb != kb { bad.push("${name}: private bytes differ") }
+              Err(e) => bad.push("${name}: re-read ${e.msg}")
+            }
+          }
+        }
+        let pk = key.public_key().bytes()
+        match k.public_key(pk) {
+          Err(e) => bad.push("${name}: public_key ${e.msg}")
+          Ok(p) => if p.bytes() != pk { bad.push("${name}: public bytes differ") }
+        }
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+// Go's crypto/hpke TestSingletons (go1.26.11): every identifier names one
+// value, and an unknown one is Go's error text.
+test "as Go's crypto/hpke TestSingletons: every identifier maps to its one value" {
+  var bad: List[Str] = []
+  for k in KEMS {
+    match new_kem(k.id()) {
+      Ok(x) => if x != k { bad.push("KEM ${k.id()} mapped to another value") }
+      Err(e) => bad.push("KEM ${k.id()}: ${e.msg}")
+    }
+  }
+  for k in KDFS {
+    match new_kdf(k.id()) {
+      Ok(x) => if x != k { bad.push("KDF ${k.id()} mapped to another value") }
+      Err(e) => bad.push("KDF ${k.id()}: ${e.msg}")
+    }
+  }
+  for a in AEADS {
+    match new_aead(a.id()) {
+      Ok(x) => if x != a { bad.push("AEAD ${a.id()} mapped to another value") }
+      Err(e) => bad.push("AEAD ${a.id()}: ${e.msg}")
+    }
+  }
+  match new_kem(0x0013) {
+    Ok(_) => bad.push("an unknown KEM was accepted")
+    Err(e) => if e.msg != "unsupported KEM" { bad.push("KEM error ${e.msg}") }
+  }
+  match new_kdf(0x0012) {
+    Ok(_) => bad.push("an unknown KDF was accepted")
+    Err(e) => if e.msg != "unsupported KDF 0012" { bad.push("KDF error ${e.msg}") }
+  }
+  match new_aead(0x0004) {
+    Ok(_) => bad.push("an unknown AEAD was accepted")
+    Err(e) => if e.msg != "unsupported AEAD 0004" { bad.push("AEAD error ${e.msg}") }
+  }
+  expect(bad) == []
+}

@@ -1,5 +1,18 @@
 # std/hpke changes
 
+## 2026-12-04: test: every KEM's key bytes re-serialize, and every identifier maps to one value
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1295 (the RFC vectors cover the wire format; Go's TestRoundTrip and TestSingletons were not ported)
+- Go reference: crypto/hpke hpke_test.go TestRoundTrip, TestSingletons (go1.26.11)
+- Test: std/hpke_test.xo "as Go's crypto/hpke TestRoundTrip: every KEM's keys re-serialize through their bytes" and "as Go's crypto/hpke TestSingletons: every identifier maps to its one value"
+- Shipped in: not yet released
+
+The property and RFC vector tests pin the wire format; these pin every KEM's key bytes
+through private_key and public_key, and the identifier errors ("unsupported KEM",
+"unsupported KDF 0012", "unsupported AEAD 0004").
+
 ## 2026-12-03: test: the RFC 9180 base mode vectors in std/hpke_test.xo (task #1259)
 
 - Kind: test
