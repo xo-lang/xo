@@ -53,3 +53,76 @@ test "a TZ= prefix loads its zone as robfig's time.LoadLocation: empty is UTC, a
     }
   }
 }
+
+// robfig/cron v1.2.0's parser_test.go and spec_test.go tables
+// (Copyright 2016 Rob Figueiredo, MIT), read through std/cron: Parse
+// (Second|Minute|Hour|Dom|Month|DowOptional|Descriptor), ParseStandard
+// (std/cron's parse) and TestActivation's schedule firings (fixed UTC
+// instants).
+
+fn rc_err[T](r: Result[T, CronErr]) -> Str {
+  match r {
+    Ok(_) => "ok"
+    Err(e) => e.msg
+  }
+}
+
+test "robfig/cron's Parse table: 6 fields with an optional day of week" {
+  let p = parser(SECOND | MINUTE | HOUR | DOM | MONTH | DOW_OPTIONAL | DESCRIPTOR)
+  expect(p.parse("* 5 * * * *").is_ok()) == true
+  expect(rc_err(p.parse("* 5 j * * *")) == "failed to parse int from j: strconv.Atoi: parsing \"j\": invalid syntax")
+  expect(p.parse("@every 5m").is_ok()) == true
+  expect(rc_err(p.parse("@every Xm")) == "failed to parse duration @every Xm: time: invalid duration \"Xm\"")
+  expect(p.parse("@yearly").is_ok()) == true
+  expect(p.parse("@annually").is_ok()) == true
+  expect(rc_err(p.parse("@unrecognized")) == "unrecognized descriptor: @unrecognized")
+  expect(rc_err(p.parse("* * * *")) == "expected 5 to 6 fields, found 4: [* * * *]")
+  expect(rc_err(p.parse("")) == "empty spec string")
+}
+
+test "robfig/cron's ParseStandard table: 5 fields" {
+  expect(parse("5 * * * *").is_ok()) == true
+  expect(parse("@every 5m").is_ok()) == true
+  expect(rc_err(parse("5 j * * *")) == "failed to parse int from j: strconv.Atoi: parsing \"j\": invalid syntax")
+  expect(rc_err(parse("* * * *")) == "expected exactly 5 fields, found 4: [* * * *]")
+}
+
+test "robfig/cron's TestActivation: the schedule fires at the instant it names" {
+  let p = parser(SECOND | MINUTE | HOUR | DOM | MONTH | DOW_OPTIONAL | DESCRIPTOR)
+  for (u, spec, want) in [
+    (1341846000, "0 0/15 * * *", true),
+    (1341848700, "0 0/15 * * *", true),
+    (1341848400, "0 0/15 * * *", false),
+    (1341846300, "0 5/15 * * *", true),
+    (1341847200, "0 5/15 * * *", true),
+    (1341849000, "0 5/15 * * *", true),
+    (1342364400, "0 0/15 * * Jul", true),
+    (1342364400, "0 0/15 * * Jun", false),
+    (1342341000, "0 30 08 ? Jul Sun", true),
+    (1342341000, "0 30 08 15 Jul ?", true),
+    (1342427400, "0 30 08 ? Jul Sun", false),
+    (1342427400, "0 30 08 15 Jul ?", false),
+    (1341846000, "@hourly", true),
+    (1341846240, "@hourly", false),
+    (1341846000, "@daily", false),
+    (1341792000, "@daily", true),
+    (1341792000, "@weekly", false),
+    (1341705600, "@weekly", true),
+    (1341709200, "@weekly", false),
+    (1341705600, "@monthly", false),
+    (1341100800, "@monthly", true),
+    (1342310400, "0 * * 1,15 * Sun", true),
+    (1339718400, "0 * * 1,15 * Sun", true),
+    (1343779200, "0 * * 1,15 * Sun", true),
+    (1342310400, "0 * * * * Mon", false),
+    (1341792000, "0 * * 1,15 * *", false),
+    (1342310400, "0 * * 1,15 * *", true),
+    (1342310400, "0 * * */2 * Sun", true),
+  ] {
+    let s = p.parse(spec).or_fault(spec)
+    let got = s.next(Time.UNIX_EPOCH + Duration.from_secs_int(u - 1)).map(fn(x: Time) -> Int { x.unix() }) == Some(u)
+    if got != want {
+      fault("${spec} at ${u}: ${got}, want ${want}")
+    }
+  }
+}

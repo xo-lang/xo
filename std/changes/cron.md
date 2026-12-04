@@ -1,5 +1,17 @@
 # std/cron changes
 
+## 2026-12-04: test: robfig/cron's parser and activation tables ported (task #1279)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1279 (std test gaps, DeepSeek trial)
+- Go reference: robfig/cron v1.2.0's parser_test.go and spec_test.go (Copyright 2016 Rob Figueiredo, MIT)
+- Test: std/cron_test.xo: the Parse and ParseStandard tables (descriptors, `@every`, malformed specs) and TestActivation's firings; 6 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+One TestActivation row is left out and filed as a bug (ask #654): a stepped day field (`*/10`) is not treated as starred; robfig keeps the star bit for `*/n`, so with a restricted day of week both fields must match.
+
 ## 2026-11-24: fix: `TZ=` with an empty name is UTC, and an unknown zone's text is Go's (b92)
 
 - Kind: fix
