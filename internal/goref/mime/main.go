@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func parse(v string) string {
@@ -107,6 +108,57 @@ func builtin() map[string]string {
 	return out
 }
 
+// wordEncode: the input is "q" or "b", the charset, then s, each line
+// ended; mime.WordEncoder's Encode of s.
+func wordEncode(b []byte) string {
+	f := strings.SplitN(string(b), "\n", 3)
+	for len(f) < 3 {
+		f = append(f, "")
+	}
+	var enc mime.WordEncoder
+	if f[0] == "b" {
+		enc = mime.WordEncoder('b')
+	} else {
+		enc = mime.WordEncoder('q')
+	}
+	return "ok " + enc.Encode(f[1], f[2])
+}
+
+// xoText is s as a Str holds it: each byte that does not start a valid
+// rune is one U+FFFD (std/mime's to_text, std/prelude's decode_rune; Go's
+// strings.ToValidUTF8 replaces a whole run instead, so it is not used).
+func xoText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		b.WriteRune(r)
+		i += n
+	}
+	return b.String()
+}
+
+// wordDecode: WordDecoder.Decode of the input, its text as a Str holds it.
+func wordDecode(b []byte) string {
+	s, err := new(mime.WordDecoder).Decode(string(b))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + xoText(s)
+}
+
+// headerDecode: WordDecoder.DecodeHeader of the input, its text as a Str
+// holds it.
+func headerDecode(b []byte) string {
+	s, err := new(mime.WordDecoder).DecodeHeader(string(b))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + xoText(s)
+}
+
 func main() {
 	table := builtin()
 	sc := bufio.NewScanner(os.Stdin)
@@ -140,6 +192,12 @@ func main() {
 			if t, ok := table[strings.ToLower(string(b))]; ok {
 				a = "some " + t
 			}
+		case "wenc":
+			a = wordEncode(b)
+		case "wdec":
+			a = wordDecode(b)
+		case "hdec":
+			a = headerDecode(b)
 		default:
 			fmt.Fprintf(os.Stderr, "mime: bad kind %q\n", f[1])
 			os.Exit(2)

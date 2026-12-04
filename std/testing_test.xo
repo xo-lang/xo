@@ -1861,6 +1861,81 @@ fn mz_data(g: Gen) -> Bytes {
 
 fn mz_hexs(s: Str) -> Str { s.bytes().to_hex() }
 
+/// Text to encode: printable ASCII, a tab, non-ASCII, and long enough to
+/// split into several words.
+fn mz_etext(g: Gen) -> Str {
+  match g.int_in(0, 5) {
+    0 => g.pick(["hello", "a b", "a\tb", "plain ascii", ""])
+    1 => g.pick(["héllo", "café au lait", "日本語", "€ 5", "😀 smile"])
+    2 => "long " + "text ".repeat(g.int_in(1, 30))
+    3 => g.str(40)
+    _ => g.pick(["a?b", "a=b", "a_b", "100%", "a\nb"])
+  }
+}
+
+/// An encoded word (or text near one): the valid forms of RFC 2047 and
+/// the broken ones, one in three with a byte changed. A change inside a Q
+/// escape or a base64 body can decode to bytes that are not UTF-8: the
+/// reference maps Go's text through Xo's to_text (one U+FFFD a byte), so
+/// those compare too (decision 0259).
+fn mz_word(g: Gen) -> Str {
+  let w = g.pick([
+    "=?utf-8?q?hello?=", "=?utf-8?q?a_b?=", "=?UTF-8?B?aMOpbGxv?=",
+    "=?iso-8859-1?q?caf=E9?=", "=?us-ascii?q?plain?=",
+    "=?utf-8?b?4pel5pys6Kqe?=", "=?utf-8?q?=E2=82=AC?=",
+    "=?utf-8?q?=3F=5F=3D?=", " =?utf-8?q?a?= ",
+    "=?utf-8?x?hello?=", "=?utf-8?q?=zz?=", "=?utf-8?b?!!!?=",
+    "=?koi8-r?q?abc?=", "hello", "", "=?utf-8?q?a?= =?utf-8?q?b?=",
+    "=?utf-8?q?", "=??q?a?=", "=?utf-8??a?=", "=?utf-8?q?a?=junk",
+  ])
+  mz_change_text(g, w, "?=x A")
+}
+
+/// A header with encoded words: adjacent words, text between them, white
+/// space only between two words, and the broken forms (mz_word's rule and
+/// reason for a byte change).
+fn mz_hword(g: Gen) -> Str {
+  let h = g.pick([
+    "Subject: =?utf-8?q?a?= =?utf-8?q?b?=", "=?utf-8?q?a?= text",
+    "text =?utf-8?q?caf=C3=A9?= end", "=?utf-8?q?a?=  =?utf-8?q?b?=",
+    "a=?utf-8?q?b?=c", "=?utf-8?q?a?=",
+    "=?koi8-r?b?abc?=", "=?utf-8?q?=E2=82=AC?= =?us-ascii?b?Zm9v?=",
+    "line =?utf-8?b?4pel5pys6Kqe?= tail", "=?utf-8?q?=zz?= keeps",
+    "no words here", "=?utf-8?q?=E2=82=AC?",
+  ])
+  mz_change_text(g, h, "?=x A")
+}
+
+/// One byte of s changed, or s cut, one in three.
+fn mz_change_text(g: Gen, s: Str, alphabet: Str) -> Str {
+  if !g.chance(3) || s.is_empty() {
+    return s
+  }
+  let b = s.bytes()
+  let i = g.int_in(0, b.len() - 1)
+  match g.int_in(0, 1) {
+    0 => {
+      let j = g.int_in(0, alphabet.len() - 1)
+      (b[..i] + alphabet[j..j + 1].bytes() + b[i + 1..]).to_str() ?? s
+    }
+    _ => b[..i].to_str() ?? s
+  }
+}
+
+fn mz_word_decode(w: Str) -> Str {
+  match mime.decode_word(w) {
+    Ok(s) => "ok " + s
+    Err(e) => "err " + e.display()
+  }
+}
+
+fn mz_hdecode(h: Str) -> Str {
+  match mime.decode_header(h) {
+    Ok(s) => "ok " + s
+    Err(e) => "err " + e.display()
+  }
+}
+
 test "std/mime parses, formats, sniffs and looks up types as Go's mime and net/http" for g: Gen {
   reference("mime")
   let h = mz_header(g)
@@ -1899,6 +1974,17 @@ test "std/mime parses, formats, sniffs and looks up types as Go's mime and net/h
     None => "none"
   }
   g.expect("ext", e.bytes(), mz_hexs(t))
+  // RFC 2047 encoded words: WordEncoder's Encode with Q and B, then
+  // WordDecoder's Decode and DecodeHeader (task #1415)
+  let enc = g.pick(["q", "b"])
+  let cs = g.pick(["utf-8", "UTF-8", "us-ascii", "iso-8859-1", "koi8-r"])
+  let et = mz_etext(g)
+  let we = if enc == "b" { mime.WordEncoding.B } else { mime.WordEncoding.Q }
+  g.expect("wenc", (enc + "\n" + cs + "\n" + et).bytes(), mz_hexs("ok " + mime.encode_word(et, cs, we)))
+  let word = mz_word(g)
+  g.expect("wdec", word.bytes(), mz_hexs(mz_word_decode(word)))
+  let hdr = mz_hword(g)
+  g.expect("hdec", hdr.bytes(), mz_hexs(mz_hdecode(hdr)))
 }
 
 // std/netip's property test (decision 0764 stage F, task #816), here

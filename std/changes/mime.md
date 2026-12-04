@@ -1,5 +1,16 @@
 # std/mime changes
 
+## 2026-12-04: test: encoded words in the Go reference property (task #1415)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1415, after its media type, format, sniff and extension items were found covered by the property of task #816
+- Go reference: mime/encodedword.go (go1.26) WordEncoder.Encode, WordDecoder.Decode and DecodeHeader
+- Test: std/testing_test.xo "std/mime parses, formats, sniffs and looks up types as Go's mime and net/http" (internal/goref/mime kinds wenc, wdec and hdec; 300 and 2000 cases with --ref pass)
+- Shipped in: not yet released
+
+The property asked Go's mime for ParseMediaType, FormatMediaType, DetectContentType and the builtin type table; the RFC 2047 encoded words were only in module tests. It now also asks WordEncoder.Encode (Q and B, five charsets, text with a tab, non-ASCII and long enough to split), WordDecoder.Decode and DecodeHeader (adjacent words, text between them, white space, an unhandled charset, broken base64 and Q escapes), one word or header in three with a byte changed or cut. A change inside a Q escape or a base64 body can decode to bytes that are not UTF-8; Go keeps them and a Str cannot (decision 0259), so the reference maps its decoded text through Xo's rule, one U+FFFD for each byte that does not start a valid rune (std/mime's to_text; Go's strings.ToValidUTF8 replaces a whole run, which would not match).
+
 ## 2026-12-04: test: Go's encoded word and media type tables, row for row
 
 - Kind: test
