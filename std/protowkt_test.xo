@@ -376,3 +376,50 @@ test "Value, Struct and ListValue stop at the recursion limit and merge as proto
   expect(proto_desc__Value().full_name) == "google.protobuf.Value"
   expect(proto_desc__Struct().fields[0].cardinality == protobuf.Cardinality.Map) == true
 }
+
+// structpb's TestFromValue rows for the numbers JSON cannot carry, and
+// wrapperspb's round trips (protobuf-go v1.36.12, types/known; task #1356).
+// Go's AsInterface gives NaN and the infinities as their strings and keeps
+// -0's sign; NewValue takes NaN (verdicts from a scratch Go program).
+
+test "to_json and value_from_json carry NaN, the infinities and -0 as structpb's AsInterface does" {
+  expect(Value.Number(0.0 / 0.0).to_json().encode()) == "\"NaN\""
+  expect(Value.Number(1.0 / 0.0).to_json().encode()) == "\"Infinity\""
+  expect(Value.Number(-1.0 / 0.0).to_json().encode()) == "\"-Infinity\""
+  expect(Value.Number(-0.0).to_json().encode()) == "-0"
+  // a Number past 2^53 is the nearest Float, as Go's float64 conversion is
+  expect(Value.Number(9007199254740993.0).to_json().encode()) == "9007199254740992"
+  // a JSON number cannot hold NaN, and a JSON string is text
+  expect(value_from_json(json.Value.Num(0.0 / 0.0)).or_fault("nan").to_json().encode()) == "\"NaN\""
+  expect(value_from_json(json.Value.Str("NaN")).or_fault("text") is Value.Text("NaN")) == true
+}
+
+test "struct_from_json and list_from_json are structpb's NewStruct and NewList" {
+  expect(struct_from_json(json.Value.List([])) is Err(_)) == true
+  expect(struct_from_json(json.Value.Str("x")) is Err(_)) == true
+  let l = list_from_json([json.Value.Null, json.Value.Bool(true), json.Value.Int(3), json.Value.Str("s")]).or_fault("list")
+  expect(l.values.len()) == 4
+  expect((l.values.get(2) ?? Value.Unset) is Value.Number(3.0)) == true
+  // a value JSON cannot carry (a trusted string) fails the member's conversion
+  expect(value_from_json(json.Value.Trusted(kind: "js", s: "x")) is Err(_)) == true
+  let o = struct_from_json(json.Value.Object([("a", json.Value.Int(1)), ("b", json.Value.Null)])).or_fault("struct")
+  expect(o.fields.len()) == 2
+  expect((o.fields.get("a") ?? Value.Unset) is Value.Number(1.0)) == true
+}
+
+test "every wrapper round trips, and its zero is written empty" {
+  expect(decode_double_value(encode_double_value(DoubleValue{value: 1.5})).or_fault("d").value) == 1.5
+  expect(decode_float_value(encode_float_value(FloatValue{value: -2.5})).or_fault("f").value) == -2.5
+  expect(decode_int64_value(encode_int64_value(Int64Value{value: Int.min})).or_fault("i64").value) == Int.min
+  expect(decode_uint64_value(encode_uint64_value(UInt64Value{value: UInt64.max})).or_fault("u64").value) == UInt64.max
+  expect(decode_int32_value(encode_int32_value(Int32Value{value: Int32.min})).or_fault("i32").value) == Int32.min
+  expect(decode_uint32_value(encode_uint32_value(UInt32Value{value: UInt32.max})).or_fault("u32").value) == UInt32.max
+  expect(decode_bool_value(encode_bool_value(BoolValue{value: true})).or_fault("b").value) == true
+  expect(decode_string_value(encode_string_value(StringValue{value: ""})).or_fault("s").value) == ""
+  expect(decode_bytes_value(encode_bytes_value(BytesValue{value: b"\x00\xff"})).or_fault("by").value) == b"\x00\xff"
+  expect(encode_double_value(DoubleValue{}).len()) == 0
+  expect(encode_float_value(FloatValue{}).len()) == 0
+  expect(encode_int64_value(Int64Value{}).len()) == 0
+  expect(encode_uint64_value(UInt64Value{}).len()) == 0
+  expect(encode_uint32_value(UInt32Value{}).len()) == 0
+}

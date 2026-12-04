@@ -257,6 +257,32 @@ const PJ_UNMARSHAL: List[(Str, Str, Str, Str)] = [
   ("Duration max value", "google.protobuf.Duration", "223331353537363030303030307322", "ok:223331353537363030303030307322"),
   ("Duration with nanos", "google.protobuf.Duration", "22312e3030303030303030317322", "ok:22312e3030303030303030317322"),
   ("Duration without suffix s", "google.protobuf.Duration", "223122", "err:error"),
+  // The nanosecond forms and negative fractions (task #1356): Go v1.36.12
+  // protojson.Unmarshal then Marshal on each text; a short fraction is
+  // written with three digits, a nine-digit one kept, and an empty or
+  // zero fraction dropped.
+  ("Timestamp nanoseconds", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e3030303030303030315a22", "ok:22313937302d30312d30315430303a30303a30302e3030303030303030315a22"),
+  ("Timestamp milliseconds", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e3130305a22", "ok:22313937302d30312d30315430303a30303a30302e3130305a22"),
+  ("Timestamp microseconds", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e3030303030315a22", "ok:22313937302d30312d30315430303a30303a30302e3030303030315a22"),
+  ("Timestamp two-digit fraction", "google.protobuf.Timestamp", "22313938352d30342d31325432333a32303a35302e35325a22", "ok:22313938352d30342d31325432333a32303a35302e3532305a22"),
+  ("Timestamp min", "google.protobuf.Timestamp", "22303030312d30312d30315430303a30303a30305a22", "ok:22303030312d30312d30315430303a30303a30305a22"),
+  ("Timestamp max", "google.protobuf.Timestamp", "22393939392d31322d33315432333a35393a35392e3939393939393939395a22", "ok:22393939392d31322d33315432333a35393a35392e3939393939393939395a22"),
+  ("Timestamp fraction over nine digits", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e313233343536373839315a22", "err:error"),
+  ("Timestamp fraction with tz", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e352b30313a303022", "ok:22313936392d31322d33315432333a30303a30302e3530305a22"),
+  ("Timestamp zero fraction", "google.protobuf.Timestamp", "22313937302d30312d30315430303a30303a30302e3030303030303030305a22", "ok:22313937302d30312d30315430303a30303a30305a22"),
+  ("Duration zero", "google.protobuf.Duration", "22307322", "ok:22307322"),
+  ("Duration one second", "google.protobuf.Duration", "22317322", "ok:22317322"),
+  ("Duration short fraction", "google.protobuf.Duration", "22312e357322", "ok:22312e3530307322"),
+  ("Duration negative short fraction", "google.protobuf.Duration", "222d312e357322", "ok:222d312e3530307322"),
+  ("Duration negative three-digit fraction", "google.protobuf.Duration", "222d312e3530307322", "ok:222d312e3530307322"),
+  ("Duration no integer part", "google.protobuf.Duration", "222e357322", "ok:22302e3530307322"),
+  ("Duration negative no integer part", "google.protobuf.Duration", "222d2e357322", "ok:222d302e3530307322"),
+  ("Duration negative nanoseconds", "google.protobuf.Duration", "222d312e3030303030303030317322", "ok:222d312e3030303030303030317322"),
+  ("Duration six-digit fraction", "google.protobuf.Duration", "22332e3030303030317322", "ok:22332e3030303030317322"),
+  ("Duration over max", "google.protobuf.Duration", "223331353537363030303030317322", "err:error"),
+  ("Duration under min", "google.protobuf.Duration", "222d333135353736303030303030317322", "err:error"),
+  ("Duration exponent", "google.protobuf.Duration", "223165337322", "err:error"),
+  ("Duration trailing dot", "google.protobuf.Duration", "22312e7322", "ok:22317322"),
 ]
 
 /// (case, message, the input JSON as hex, options, "ok:" and the marshal as hex, or "err:" and the text)

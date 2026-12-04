@@ -1,5 +1,21 @@
 # std/protojson changes
 
+## 2026-12-04: test: the well known types' nanosecond timestamps and negative durations
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1356 (std test gaps)
+- Go reference: protobuf-go v1.36.12 encoding/protojson on timestamppb and durationpb (a scratch go run wrote each row's input and output hex)
+- Test: std/protojson_test.xo "Go's well known types: their JSON forms, from protobuf-go" (22 new rows)
+- Shipped in: not yet released
+
+RFC 3339 Timestamps carry 3, 6 and 9-digit fractions, a 2-digit one padded
+to 3, the minimum and maximum dates, a fraction over nine digits refused and
+a zero fraction dropped; a fraction with a timezone offset is converted to
+UTC. Durations take a short or three-digit fraction, a negative one, no
+integer part (with or without the minus), a nanosecond fraction, and the
+maximum; one past the range, an exponent and a missing suffix are refused.
+
 ## 2026-12-04: test: Go's protojson rows for bytes alphabets, nulls, float strings, unknown fields and the well known types
 
 - Kind: test

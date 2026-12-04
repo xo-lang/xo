@@ -1,5 +1,21 @@
 # std/protowkt changes
 
+## 2026-12-04: test: structpb's NaN and infinity strings, NewStruct and NewList, and every wrapper
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1356 (std test gaps)
+- Go reference: protobuf-go v1.36.12 types/known/structpb (struct_test.go TestFromValue and TestToValue) and wrapperspb (no tests of its own; the round trips); verdicts from a scratch go run
+- Test: std/protowkt_test.xo "to_json and value_from_json carry NaN, the infinities and -0", "struct_from_json and list_from_json", "every wrapper round trips"
+- Shipped in: not yet released
+
+AsInterface gives NaN and the infinities as the strings "NaN" and
+"Infinity", keeps -0's sign and rounds a Number past 2^53 as Go's float64
+does; NewValue takes NaN as a number (Go accepts it too, checked with a
+scratch program), so no row asserts a rejection. NewStruct refuses a value
+that is not an object and NewList a member JSON cannot carry. All nine
+wrappers round trip, and each zero is written empty.
+
 ## 2026-11-24: fix: Struct, Value and ListValue as fields of a derive Proto struct; a recursion limit
 
 - Kind: fix
