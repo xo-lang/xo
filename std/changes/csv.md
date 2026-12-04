@@ -1,5 +1,20 @@
 # std/csv changes
 
+## 2026-12-04: feature: parse_bytes and Reader.read_bytes keep a field's bytes (task #1280)
+
+- Kind: feature
+- Commit: this commit
+- Found by: ds-1 porting Go's reader_test.go BinaryBlobField (task #1273, xw ask #644; owner answer decision #650, option A)
+- Go reference: encoding/csv Reader.Read and ReadAll (fields are byte strings; a byte that is not UTF-8 stays)
+- Test: std/csv_test.xo "parse_bytes keeps a field byte that is not UTF-8 (Go's BinaryBlobField)", "Reader.read_bytes keeps the bytes; read on the same file has U+FFFD"
+- Shipped in: not yet released
+
+`parse` and `Reader.read` return Str fields, so a byte that is not UTF-8
+reads as U+FFFD (decision 0259). `parse_bytes(data)` and
+`Reader.read_bytes()` run the same scanner and return each field as the
+bytes the input holds: `x09\x41\xb4\x1c,aktau` gives `x09\x41\xb4\x1c`,
+as Go's ReadAll does.
+
 ## 2026-12-04: test: Go's encoding/csv readTests and writeTests tables (task #1273)
 
 - Kind: test

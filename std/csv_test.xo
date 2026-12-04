@@ -121,9 +121,9 @@ test "std/csv parses and formats as Go's encoding/csv" for g: testing.Gen {
 // encoding/csv. The random differential is the property test above; these
 // are Go's own cases. The reader's FieldPos Positions (needs a file),
 // ReuseRecord and the invalid-delimiter cases (std/csv faults, so
-// valid_sep and valid_comment are checked instead) have no row here, nor
-// does BinaryBlobField: std/csv turns a byte that is not UTF-8 into U+FFFD
-// where Go keeps it (xw ask #644). The
+// valid_sep and valid_comment are checked instead) have no row here, and
+// BinaryBlobField is the parse_bytes test below: parse turns a byte that
+// is not UTF-8 into U+FFFD where Go keeps it (xw ask #644, task #1280). The
 // writer's one-empty-field row is left out: std/csv quotes it on purpose
 // so it reads back as a record, where Go writes a blank line (the module's
 // documented difference), and so are its two rows holding bytes that are
@@ -277,4 +277,27 @@ test "valid_sep and valid_comment refuse Go's invalid delimiters (readTests' Bad
   expect(valid_comment('\0')) == true
   expect(valid_sep(';')) == true
   expect(valid_sep('\u{a3}')) == true
+}
+
+// Go's reader_test.go BinaryBlobField (task #1280, ask #644, decision
+// #650): a byte that is not UTF-8 stays in the field read as bytes, as
+// Go keeps it; parse, whose fields are Str, has U+FFFD (decision 0259).
+test "parse_bytes keeps a field byte that is not UTF-8 (Go's BinaryBlobField)" {
+  let got = parse_bytes(b"x09\x41\xb4\x1c,aktau").or_fault("parse_bytes")
+  expect(got.debug()) == [[b"x09\x41\xb4\x1c", b"aktau"]].debug()
+  let multi = parse_bytes(b"a,\"b\xff\nc\"\r\n\xfe;x,y\n", fields: 2).or_fault("quoted")
+  expect(multi.debug()) == [[b"a", b"b\xff\nc"], [b"\xfe;x", b"y"]].debug()
+}
+
+test "Reader.read_bytes keeps the bytes; read on the same file has U+FFFD" uses (fs, env) {
+  let dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xocsv").or_fault("temp dir")
+  let p = "${dir}/blob.csv"
+  os.fs.write(p, b"x09\x41\xb4\x1c,aktau\n\xb4,ok\n").or_fault("write")
+  var r = reader(os.fs.open(p).or_fault("open"))
+  let first = r.read_bytes().or_fault("read_bytes")
+  expect(first.debug()) == Some([b"x09\x41\xb4\x1c", b"aktau"]).debug()
+  let second = r.read().or_fault("read")
+  expect(second.debug()) == Some(["\u{FFFD}", "ok"]).debug()
+  expect(r.read_bytes().or_fault("end") is None) == true
+  os.fs.remove_all(dir).or_fault("remove")
 }

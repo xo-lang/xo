@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fix (std/bufio; task #1281): a Reader over a stream that answers only empty bytes fails after 100 such reads with Go's io.ErrNoProgress text (`multiple Read calls return no data or error`) instead of spinning at 100% CPU.
+- Feature (std/csv; task #1280): `csv.parse_bytes(data)` and `Reader.read_bytes()` return each field as the bytes the input holds, keeping a byte that is not UTF-8 as Go's encoding/csv does; `parse` and `read` still give U+FFFD for it (decision 0259).
 - Feature (std/path, every backend; task #1268): `path.split_list(p)`, `path.to_slash(p)`, `path.from_slash(p)` and `path.abs(fs, p)` (Go's filepath.SplitList, ToSlash, FromSlash and Abs): a path list split on the target's separator (`;` and quotes on Windows), the target's form of a path (`\` on Windows), and an absolute path from the working directory of an Fs.
 - Feature (std/netip, task #1267): `Addr.is_global_unicast`, `is_interface_local_multicast` and `is_link_local_multicast`, Go's net/netip predicates, beside the other `is_*` methods.
 

@@ -6130,12 +6130,15 @@ pub fn parse(text: Str, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1,
              lazy_quotes: Bool = false, trim_leading_space: Bool = false) -> List[List[Str]] ! CsvErr
 pub fn parse_maps(text: Str, sep: Rune = ',', comment: Rune = '\0', lazy_quotes: Bool = false,
                   trim_leading_space: Bool = false) -> List[Map[Str, Str]] ! CsvErr
+pub fn parse_bytes(data: Bytes, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1,
+                   lazy_quotes: Bool = false, trim_leading_space: Bool = false) -> List[List[Bytes]] ! CsvErr
 pub fn format(rows: List[List[Str]], sep: Rune = ',', crlf: Bool = false) -> Str
 pub fn valid_sep(r: Rune) -> Bool           // a usable `sep`: Go's validDelim
 struct Reader {}                            // records read from a File as they are asked for
 pub fn reader(f: File, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1,
               lazy_quotes: Bool = false, trim_leading_space: Bool = false) -> Reader
 pub fn (var r: Reader) read() -> List[Str]? ! CsvErr uses fs.read   // None at the end of the file
+pub fn (var r: Reader) read_bytes() -> List[Bytes]? ! CsvErr uses fs.read   // fields as the file's bytes
 pub fn (r: Reader) field_pos(i: Int) -> (Int, Int)   // FieldPos: line, 1-based byte column
 pub fn (r: Reader) input_offset() -> Int             // InputOffset: bytes of the file read
 pub fn valid_comment(r: Rune) -> Bool       // a usable `comment`, `'\0'` (none) included
@@ -6152,6 +6155,12 @@ pub fn valid_comment(r: Rune) -> Bool       // a usable `comment`, `'\0'` (none)
   faults on an `i` outside the record. `input_offset()` is InputOffset:
   the byte offset of the end of the last record read, counting skipped
   lines and `\r\n` as two bytes (2026-11-15).
+- `parse_bytes(data)` and `Reader.read_bytes()` read as `parse` and
+  `read` do, each field the bytes the input holds: a byte that is not
+  UTF-8 is kept, as Go's csv.Reader keeps it, where the Str fields of
+  `parse` and `read` have U+FFFD for it (decision 0259, which names a
+  Bytes API as the way to exact bytes; task #1280, 2026-12-04). `read`
+  and `read_bytes` calls may be mixed on one Reader.
 - Go's csv.Reader: `sep` is Comma, `comment` Comment (`'\0'` for none:
   lines starting with it are skipped), `fields` FieldsPerRecord (-1 any
   number, the default here where Go's is 0; 0 the first record's; N

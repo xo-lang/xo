@@ -187,6 +187,10 @@ struct Opts {
   comment: Rune
   lazy: Bool
   trim: Bool
+  /// parse_bytes and read_bytes (task #1280, decision 0259's Bytes API):
+  /// fields keep the input's bytes, no U+FFFD; the Str read_record builds
+  /// is only a carrier cast back to Bytes before the caller sees it
+  raw: Bool = false
 }
 
 /// reader.go readRecord: the next record and the line it starts on (None
@@ -215,7 +219,7 @@ fn read_record(var r: Rd, o: Opts) -> (List[Str], Int)? ! csv.CsvErr uses fs.rea
   // checked once, and only a record holding a line that is not UTF-8
   // checks its fields one by one (a field cut at an ASCII separator,
   // quote or line end from valid lines is valid)
-  var bad = r.f is Some(_) && !scan.utf8_valid(line)
+  var bad = !o.raw && r.f is Some(_) && !scan.utf8_valid(line)
   let sep_len = unicode.utf8_len(Int(o.sep))
   let rec_line = r.num_line
   var fields: List[Str] = if r.nf > 0 { List.with_capacity(r.nf) } else { [] }
@@ -320,7 +324,7 @@ fn read_record(var r: Rd, o: Opts) -> (List[Str], Int)? ! csv.CsvErr uses fs.rea
         col += line.len()
         let (l, _) = r.read_line()
         line = l
-        if !bad && r.f is Some(_) && !scan.utf8_valid(line) {
+        if !bad && !o.raw && r.f is Some(_) && !scan.utf8_valid(line) {
           bad = true
         }
         if line.len() > 0 {
@@ -353,8 +357,8 @@ fn check_delims(sep: Rune, comment: Rune, at: rt.Loc) {
 }
 
 /// csv.Reader.ReadAll with FieldsPerRecord fields.
-fn read_all(text: Str, o: Opts, fields0: Int) -> List[List[Str]] ! csv.CsvErr uses fs.read {
-  var r = Rd{b: text.bytes()}
+fn read_all(text: Bytes, o: Opts, fields0: Int) -> List[List[Str]] ! csv.CsvErr uses fs.read {
+  var r = Rd{b: text}
   var fields = fields0
   var out: List[List[Str]] = []
   while true {
@@ -390,8 +394,28 @@ fn reader(f: File, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1, lazy
 
 /// Reader.Read: the next record, None at the end of the file; a failure
 /// of the file is a CsvErr with line 0 and the file's error as its text.
-fn (var r: Reader) read() -> List[Str]? ! csv.CsvErr uses fs.read {
-  let got = read_record(r.rd, r.o)
+fn (var r: Reader) read() -> List[Str]? ! csv.CsvErr uses fs.read { r.next(r.o) }
+
+/// The next record with its fields' bytes as the file holds them.
+fn (var r: Reader) read_bytes() -> List[Bytes]? ! csv.CsvErr uses fs.read {
+  let o = Opts{sep: r.o.sep, comment: r.o.comment, lazy: r.o.lazy, trim: r.o.trim, raw: true}
+  match r.next(o)? {
+    Some(rec) => Ok(Some(to_bytes(rec)))
+    None => Ok(None)
+  }
+}
+
+/// A raw record's fields as Bytes (views of the same bytes).
+fn to_bytes(rec: List[Str]) -> List[Bytes] {
+  var out: List[Bytes] = List.with_capacity(rec.len())
+  for f in rec {
+    out.push(f.bytes())
+  }
+  out
+}
+
+fn (var r: Reader) next(o: Opts) -> List[Str]? ! csv.CsvErr uses fs.read {
+  let got = read_record(r.rd, o)
   if r.rd.io_err != "" {
     return Err(csv.CsvErr{start_line: 0, line: 0, column: 0, msg: r.rd.io_err})
   }
@@ -424,12 +448,22 @@ fn (r: Reader) input_offset() -> Int { r.rd.off }
 
 fn parse(text: Str, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1, lazy_quotes: Bool = false, trim_leading_space: Bool = false, at: rt.Loc) -> List[List[Str]] ! csv.CsvErr {
   check_delims(sep, comment, at)
-  read_all(text, Opts{sep: sep, comment: comment, lazy: lazy_quotes, trim: trim_leading_space}, fields)
+  read_all(text.bytes(), Opts{sep: sep, comment: comment, lazy: lazy_quotes, trim: trim_leading_space}, fields)
+}
+
+fn parse_bytes(data: Bytes, sep: Rune = ',', comment: Rune = '\0', fields: Int = -1, lazy_quotes: Bool = false, trim_leading_space: Bool = false, at: rt.Loc) -> List[List[Bytes]] ! csv.CsvErr {
+  check_delims(sep, comment, at)
+  let recs = read_all(data, Opts{sep: sep, comment: comment, lazy: lazy_quotes, trim: trim_leading_space, raw: true}, fields)?
+  var out: List[List[Bytes]] = List.with_capacity(recs.len())
+  for rec in recs {
+    out.push(to_bytes(rec))
+  }
+  Ok(out)
 }
 
 fn parse_maps(text: Str, sep: Rune = ',', comment: Rune = '\0', lazy_quotes: Bool = false, trim_leading_space: Bool = false, at: rt.Loc) -> List[Map[Str, Str]] ! csv.CsvErr {
   check_delims(sep, comment, at)
-  let recs = read_all(text, Opts{sep: sep, comment: comment, lazy: lazy_quotes, trim: trim_leading_space}, 0)?
+  let recs = read_all(text.bytes(), Opts{sep: sep, comment: comment, lazy: lazy_quotes, trim: trim_leading_space}, 0)?
   var out: List[Map[Str, Str]] = []
   if recs.is_empty() {
     return out
