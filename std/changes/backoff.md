@@ -1,5 +1,18 @@
 # std/backoff changes
 
+## 2026-12-03: test: cenkalti/backoff v4's exponential_test.go cases (task #1301)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1301 (DeepSeek trial, owner 2026-12-03)
+- Go reference: cenkalti/backoff v4.3.0 exponential_test.go (Copyright (c) 2014 Cenk Altı, MIT license): TestBackOff, TestGetRandomizedInterval, TestBackOffOverflow
+- Test: std/backoff_test.xo, 3 tests: each delay within the randomization of its interval (10 attempts, 500ms to 5s), the six [1, 3] draws of TestGetRandomizedInterval, and the overflow cap at Int.max nanoseconds; `xo test --std-module=backoff` 12 passed
+- Shipped in: not yet released
+
+No std/backoff behavior changed. TestMaxElapsedTime, TestCustomStop and
+TestNewExponentialBackOff assert the Go struct's fields and clock, which
+std/backoff passes per call instead; the ticker tests were already ported.
+
 ## 2026-11-18: fix: an interval near Int's largest is Int's largest after jitter, not a fault
 
 - Kind: fix
