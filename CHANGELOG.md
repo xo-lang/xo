@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/cookiejar, task #1347; since v0.38.0): a cookie set for a Url whose host is empty or dots (`""`, `"."`, `".."`, `"..."`) is kept and sent back, as in Go's jar (TestIssue19384); it was dropped.
 - Fix (std/image, task #1342; since v0.49.0): `palette_index`, `palette_convert` and Paletted drawing no longer fault with "integer overflow" on a Color whose channels are past 16 bits (the difference is squared wrapping, as Go's uint32 sqDiff); a Paletted image counts as opaque when the palette entries its pixels use are opaque, as Go's Paletted.Opaque.
 - std/png (task #1339): `png.Config` gains `palette`, a Paletted image's colors with tRNS alpha (Go's DecodeConfig ColorModel). A PNG cut inside the zlib header is now `unexpected EOF`, as in Go, not "not enough pixel data".
 - Fix (xo test, task #1337): `xo test --std-module=M` builds in a directory of its own per std tree, so two checkouts testing one std module at once (two gates on one host) no longer run each other's test binary ("no test with this index").

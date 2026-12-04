@@ -78,10 +78,8 @@ pub fn (j: Jar) set_cookies(url: http.Url, cookies: List[http.Cookie], now: Time
   if cookies.is_empty() {
     return
   }
-  let host = url_host(url) ?? ""
-  if host.is_empty() {
-    return
-  }
+  // an empty host ("", ".") is a host as in Go's jar (TestIssue19384)
+  let host = url_host(url) ?? return
   let key = jar_key(host, j.psl)
   let def_path = default_path(url.path)
   j.st.with(fn(var s: JarState) {
@@ -125,10 +123,7 @@ pub fn (j: Jar) set_cookies(url: http.Url, cookies: List[http.Cookie], now: Time
 /// and quoted only, the longest path first, then the earliest created.
 /// Expired cookies are dropped.
 pub fn (j: Jar) cookies(url: http.Url, now: Time) -> List[http.Cookie] {
-  let host = url_host(url) ?? ""
-  if host.is_empty() {
-    return []
-  }
+  let host = url_host(url) ?? return []
   let key = jar_key(host, j.psl)
   let https = url.scheme == "https"
   let path = if url.path.is_empty() { "/" } else { url.path }

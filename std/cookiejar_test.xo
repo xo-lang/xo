@@ -300,8 +300,8 @@ fn u_of(s: Str) -> http.Url {
   match http.parse_url(s) {
     Ok(u) => u
     // Go's url.Parse takes any scheme (the ftp rows) and an empty host;
-    // this module's parser takes http and https only. A cookie for an
-    // empty host is dropped here, so TestIssue19384 is not ported.
+    // this module's parser takes http and https only (TestIssue19384, an
+    // empty host, is its own test below).
     Err(_) => {
       let parts = s.split("://")
       let rest = if parts.len() > 1 { parts[1] } else { "" }
@@ -498,4 +498,17 @@ test "as Go's net/http/cookiejar TestDomainHandling (domainHandlingTests)" {
 
 test "as Go's net/http/cookiejar TestExpiration (expiration)" {
   run_fresh(EXPIRATION)
+}
+
+test "as Go's net/http/cookiejar TestIssue19384: an empty or dotted host keeps its cookie" {
+  for host in ["", ".", "..", "..."] {
+    for psl in [false, true] {
+      let j = new_with(psl: psl)
+      let u = http.Url{scheme: "http", host: host, port: None, path: "/", query: {}}
+      expect("${host} ${psl} before ${j.cookies(u, t0()).len()}") == "${host} ${psl} before 0"
+      j.set_cookies(u, [http.parse_set_cookie("name=value").ok() ?? fault("cookie")], t0())
+      let got = j.cookies(u, t0())
+      expect("${host} ${psl} after ${got.len()} ${if got.is_empty() { "" } else { got[0].value }}") == "${host} ${psl} after 1 value"
+    }
+  }
 }

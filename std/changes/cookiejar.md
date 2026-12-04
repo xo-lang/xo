@@ -1,5 +1,19 @@
 # std/cookiejar changes
 
+## 2026-12-04: fix: a cookie for an empty or dotted host is kept
+
+- Kind: fix
+- Commit: this commit
+- Found by: ds-2 in task #1336 (ask #675); fixed in task #1347
+- Go reference: net/http/cookiejar jar.go SetCookies and Cookies (no empty host check), jar_test.go TestIssue19384 (go1.26.1)
+- Test: std/cookiejar_test.xo "as Go's net/http/cookiejar TestIssue19384: an empty or dotted host keeps its cookie"
+- Shipped in: not yet released (the bug since v0.38.0)
+
+`set_cookies` and `cookies` returned at once for a Url whose host is
+empty after canonicalization ("", "."), so the cookie was dropped. Go's
+jar keys it under the empty host and sends it back; so does this one now,
+with and without the public suffix list.
+
 ## 2026-12-04: test: Go's net/http/cookiejar jarTest tables (basics, update/delete, the Chromium tables, domain handling, expiration)
 
 - Kind: test
@@ -13,9 +27,8 @@ The 76 entries of Go's jar tables run as named tests: each sets its cookies
 at t0, checks the stored non-expired entries (a session cookie is kept, as
 Go's), and asks each query 1001 ms later, in order. updateAndDelete,
 chromiumDomain and chromiumDeletion run on one jar, the others on a fresh
-one, as Go's tests do. TestIssue19384 (an empty or dotted host) is left out:
-this module drops a cookie whose host canonicalizes to "", where Go's jar
-keeps it (filed with the owner).
+one, as Go's tests do. TestIssue19384 (an empty or dotted host) is the
+fix entry above (task #1347).
 
 ## 2026-12-04: test: Go's net/http/cookiejar unit tables as named tests
 
