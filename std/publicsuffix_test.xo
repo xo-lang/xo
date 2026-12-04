@@ -178,3 +178,47 @@ test "the errors' texts are Go's" {
   expect(effective_tld_plus_one(".com").err()?.msg) == "publicsuffix: empty label in domain \".com\""
   expect(effective_tld_plus_one("co.uk").err()?.msg) == "publicsuffix: cannot derive eTLD+1 for domain \"co.uk\""
 }
+
+// x/net's publicsuffix example_test.go (its documented output, Copyright
+// 2019 The Go Authors, BSD-style license) and list_test.go's TestICANN:
+// the eTLD and whether the public suffix list manages it (icann true), a
+// privately managed suffix (a "*" rule, so several labels) or an unmanaged
+// one (the rule "*").
+test "public_suffix: x/net's documented example suites" {
+  var bad: List[Str] = []
+  for (d, want, icann) in [
+    ("amazon.co.uk", "co.uk", true),
+    ("books.amazon.co.uk", "co.uk", true),
+    ("www.books.amazon.co.uk", "co.uk", true),
+    ("amazon.com", "com", true),
+    ("example0.debian.net", "debian.net", false),
+    ("example1.debian.org", "org", true),
+    ("golang.dev", "dev", true),
+    ("golang.net", "net", true),
+    ("play.golang.org", "org", true),
+    ("gophers.in.space.museum", "museum", true),
+    ("0emm.com", "com", true),
+    ("a.0emm.com", "a.0emm.com", false),
+    ("b.c.d.0emm.com", "d.0emm.com", false),
+    ("there.is.no.such-tld", "such-tld", false),
+    ("foo.org", "org", true),
+    ("foo.co.uk", "co.uk", true),
+    ("foo.dyndns.org", "dyndns.org", false),
+    ("cromulent", "cromulent", false),
+  ] {
+    let (got, gi) = public_suffix(d)
+    if got != want || gi != icann {
+      bad.push("${d}: got (${got}, ${gi}), want (${want}, ${icann})")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "public_suffix: x/net's TestICANN rows" {
+  for (d, want) in [("foo.org", true), ("foo.co.uk", true), ("foo.dyndns.org", false), ("foo.go.dyndns.org", false), ("foo.intranet", false)] {
+    let (_, got) = public_suffix(d)
+    if got != want {
+      fault("${d}: icann ${got}, want ${want}")
+    }
+  }
+}

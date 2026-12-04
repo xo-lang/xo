@@ -1,5 +1,17 @@
 # std/publicsuffix changes
 
+## 2026-12-04: test: x/net's publicsuffix examples and TestICANN rows ported (task #1279)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1279 (std test gaps, DeepSeek trial)
+- Go reference: golang.org/x/net/publicsuffix's example_test.go (its documented output) and list_test.go's TestICANN (v0.62.0; Copyright 2019 The Go Authors, BSD-style license)
+- Test: std/publicsuffix_test.xo: 18 documented example domains with their eTLD and ICANN flag, and TestICANN's 5; 5 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+The tables already carried list_test.go's publicSuffixTestCases and eTLDPlusOneTestCases; these add the documented manager examples and the ICANN flag cases.
+
 ## 2026-11-15: perf: no address parse for a host name
 
 - Kind: perf
