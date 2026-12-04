@@ -388,7 +388,11 @@ yourself.
     the std files `xo build --list-inputs compiler/xo` reads; refresh
     with `go test ./internal/repotest -run TestXoClosureCurrent
     -update-closure`), and since #1269 (2026-12-04) a closure module's
-    own `.xo` or `_test.xo` too: `stdfast`, which runs per changed module
+    own `.xo` or `_test.xo` too, and since #1317 (2026-12-04) a closure
+    module's `std/native/M_test.xo` (http, json, time, tls, x509, crypto,
+    archive): `stdfast`, which runs per changed module
+    (and, since #1317, `xo test --std-module=native/M` when
+    `std/native/M_test.xo` exists: `std/M` does not run those)
     `xo test --std-module=M` (when it has `_test.xo` files; most std
     modules have none), then the same tests under `--check=free,guard`
     on arm64 and amd64 hosts (task #350, gatelib `gate_stdfast_check`;

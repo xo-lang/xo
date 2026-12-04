@@ -377,6 +377,16 @@ gate_stdfast_test_mod() {
 	echo "std/$1"
 }
 
+# gate_stdfast_native_test M: "native/M" when std/native/M_test.xo exists
+# (in the work tree at GATELIB_ROOT or the current directory). Those tests
+# are module native/M's, which `xo test --std-module=std/M` does not run:
+# before task #1317 stdfast ran std/http's (none) for a change to
+# std/native/http_test.xo, and std/cbor's 16 but never native/cbor's 3.
+gate_stdfast_native_test() {
+	[ -f "${GATELIB_ROOT:-.}/std/native/$1_test.xo" ] && echo "native/$1"
+	return 0
+}
+
 # gate_stdfast_check OS ARCH: the --check flag of stdfast's second pass
 # (task #350, class guard 1 of notes/lead/class-guards-2026-11-18.md:
 # about 30 past fixes were a use after free, an early release or an
@@ -406,7 +416,9 @@ gate_stdfast_check() {
 # survives faults there.
 gate_stdfast_tests() {
 	local m=$1 sfb=$2 logs=$3 tm r t
-	tm=$(gate_stdfast_test_mod "$m")
+	tm=${4:-$(gate_stdfast_test_mod "$m")}
+	# a native pass (TM native/M) logs and prints under its own name
+	[ -n "${4:-}" ] && m=$(echo "$tm" | tr / -)
 	if "$XO_CLI" test --since="$sfb" --std-module="$tm" >"$logs/stdfast-$m.txt" 2>&1; then
 		echo "stdfast $m: $(tail -1 "$logs/stdfast-$m.txt")"
 	else
@@ -460,10 +472,18 @@ gate_stdfast_mods() {
 		case $f in
 		std/native/*.xo)
 			# a module a native file names is skipped on the closure
-			gate_stdfast_native_mods "$root" "$f" | while read -r f; do
-				[ -f "$cl" ] && grep -qxF "std/$f.xo" "$cl" && continue
-				echo "$f"
-			done
+			# (selfbuild covers it), but not for a test file: before
+			# task #1317 a change to std/native/http_test.xo alone
+			# (#1316, 2437841fa5) ran no http test in any gate
+			case $f in
+			*_test.xo) gate_stdfast_native_mods "$root" "$f" ;;
+			*)
+				gate_stdfast_native_mods "$root" "$f" | while read -r f; do
+					[ -f "$cl" ] && grep -qxF "std/$f.xo" "$cl" && continue
+					echo "$f"
+				done
+				;;
+			esac
 			continue
 			;;
 		std/native/* | std/llrt/* | std/rt/* | std/changes/* | std/evidence/*) continue ;;

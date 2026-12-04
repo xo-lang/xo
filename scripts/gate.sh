@@ -2297,6 +2297,11 @@ prove_stdfast() {
     elif ! gate_stdfast_tests "$m" "$sfb" "$logs"; then
       bad=1
     fi
+    # its native side's own tests, std/native/M_test.xo (task #1317)
+    t=$(gate_stdfast_native_test "$m")
+    if [ -n "$t" ] && ! gate_stdfast_tests "$m" "$sfb" "$logs" "$t"; then
+      bad=1
+    fi
     # its cost notes against cmd/xo/testdata/vetcost-std-allow.txt
     # (TestVetCostStd's rule, which the tier runs over bench/perf)
     # (std/tzdata holds data, no .xo file: nothing to vet)
