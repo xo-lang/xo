@@ -1,0 +1,626 @@
+// Table rows from Go 1.26.11's own compress tests, run through Go by a
+// scratch generator (task #1326) with Go's result in each row:
+// compress/flate flate_test.go (TestStreams, TestTruncatedStreams),
+// reader_test.go (TestNlitOutOfRange), inflate_test.go and deflate_test.go
+// (TestReaderDict, TestWriterDict, levels -2 to 9), compress/gzip
+// gunzip_test.go (TestTruncatedStreams, TestNilStream, multistream) and
+// gzip_test.go (TestEmpty, TestRoundTrip, TestLatin1, TestLatin1RoundTrip,
+// TestWriterFlush, TestConcat), compress/zlib writer_test.go
+// (TestWriterDict, TestWriterDictIsUsed) and reader_test.go (dictionary
+// and checksum errors). Copyright 2009 The Go Authors. All rights
+// reserved. Use of this source code is governed by a BSD-style license
+// that can be found in Go's LICENSE file.
+//
+// Inputs are specs (gen): t:TEXT, r:N:TEXT repeated, x:HEX, p:SEED:N bytes
+// of an LCG, w:SEED:N words picked by it. Outputs past 256 bytes are their
+// length and FNV-1a 64 (enc). The tables of std/evidence/compress/gotests
+// (zlibTests, gunzipTests, deflateTests, TestReaderTruncated, lzwTests)
+// run there; std/testing_test.xo has the round trip properties.
+
+use std/fnv
+
+fn lcg(seed: Int, n: Int, words: Bool) -> Bytes {
+  let vocab = ["the ", "quick ", "brown ", "fox ", "jumps ", "over ", "lazy ", "dog ", "and ", "runs ", "\n"]
+  var s = seed
+  var b = BytesBuilder.new()
+  var len = 0
+  while len < n {
+    s = (s * 1103515245 + 12345) % 2147483648
+    let v = s >> 16
+    if words {
+      let w = vocab[v % vocab.len()]
+      b.write_str(w)
+      len += w.len()
+    } else {
+      b.write_byte(UInt8.wrapping_from(v))
+      len += 1
+    }
+  }
+  b.freeze()[0..n]
+}
+
+fn gen(spec: Str) -> Bytes {
+  let p = spec.split(":")
+  match p[0] {
+    "t" => spec.trim_prefix("t:").bytes()
+    "r" => {
+      let text = spec.trim_prefix("r:${p[1]}:")
+      var b = BytesBuilder.new()
+      for _ in 0..(Int.parse(p[1]) ?? 0) {
+        b.write_str(text)
+      }
+      b.freeze()
+    }
+    "x" => unhex(p[1])
+    "p" => lcg(Int.parse(p[1]) ?? 0, Int.parse(p[2]) ?? 0, false)
+    "w" => lcg(Int.parse(p[1]) ?? 0, Int.parse(p[2]) ?? 0, true)
+    _ => fault("spec ${spec}")
+  }
+}
+
+fn unhex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
+
+fn enc(b: Bytes) -> Str {
+  if b.len() <= 256 { b.to_hex() } else { "len ${b.len()} fnv ${fnv.sum64a(b)}" }
+}
+
+fn res(r: Result[Bytes, CompressErr]) -> Str {
+  match r {
+    Ok(b) => "ok ${enc(b)}"
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+fn cat(parts: List[Bytes]) -> Bytes {
+  var b = BytesBuilder.new()
+  for p in parts {
+    b.write(p)
+  }
+  b.freeze()
+}
+
+fn level(s: Str) -> Level { Level.Of(Int.parse(s) ?? 0) }
+
+fn spec_bytes(s: Str) -> Bytes { if s.is_empty() { b"" } else { gen(s) } }
+
+// inflate: [kind, name, stream hex, dict spec, Go's result]
+const INFLATE_ROWS: List[List[Str]] = [
+  ["streams", "degenerate HCLenTree", "05e001000000000010000000000000000000000000000000000000000000000000000000000000000004", "", "err flate: corrupt input before offset 42"],
+  ["streams", "complete HCLenTree, empty HLitTree, empty HDistTree", "05e001040000000000000000000000000000000000000000000000000000000000000000000000000010", "", "err flate: corrupt input before offset 42"],
+  ["streams", "empty HCLenTree", "05e001000000000000000000000000000000000000000000000000000000000000000000000000000010", "", "err flate: corrupt input before offset 10"],
+  ["streams", "complete HCLenTree, complete HLitTree, empty HDistTree, use missing HDist symbol", "000100feff000de00104000000001000000000000000000000000000000000000000000000000000000000000000002c", "", "err flate: corrupt input before offset 48"],
+  ["streams", "complete HCLenTree, complete HLitTree, degenerate HDistTree, use missing HDist symbol", "000100feff000de001000000000000000000000000000000000000000000000000000000000000000610000000004070", "", "err flate: corrupt input before offset 16"],
+  ["streams", "complete HCLenTree, empty HLitTree, empty HDistTree", "05e00104000000001004000000000000000000000000000000000000000000000000000000000000000000000008", "", "err flate: corrupt input before offset 46"],
+  ["streams", "complete HCLenTree, empty HLitTree, degenerate HDistTree", "05e00104000000001004000000000000000000000000000000000000000000000000000000000000000800000008", "", "err flate: corrupt input before offset 46"],
+  ["streams", "complete HCLenTree, degenerate HLitTree, degenerate HDistTree, use missing HLit symbol", "05e00104000000001000000000000000000000000000000000000000000000000000000000000000001c", "", "err flate: corrupt input before offset 42"],
+  ["streams", "complete HCLenTree, complete HLitTree, too large HDistTree", "edff870500000000200400000000000000000000000000000000000000000000000000000000000000080000000000000004", "", "err flate: corrupt input before offset 3"],
+  ["streams", "complete HCLenTree, complete HLitTree, empty HDistTree, excessive repeater code", "edfd870500000000200400000000000000000000000000000000000000000000000000000000000000e8b100", "", "err flate: corrupt input before offset 43"],
+  ["streams", "complete HCLenTree, complete HLitTree, empty HDistTree of normal length 30", "05fd01240000000000f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff07000000fe01", "", "ok "],
+  ["streams", "complete HCLenTree, complete HLitTree, empty HDistTree of excessive length 31", "05fe01240000000000f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff07000000fc03", "", "err flate: corrupt input before offset 3"],
+  ["streams", "complete HCLenTree, over-subscribed HLitTree, empty HDistTree", "05e001240000000000fcffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff07f00f", "", "err flate: corrupt input before offset 42"],
+  ["streams", "complete HCLenTree, under-subscribed HLitTree, empty HDistTree", "05e001240000000000fcfffffffffffffffffffffffffffffffffffffffffffffffffffffcffffffff07f00f", "", "err flate: corrupt input before offset 42"],
+  ["streams", "complete HCLenTree, complete HLitTree with single code, empty HDistTree", "05e001240000000000f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff07f00f", "", "ok 01"],
+  ["streams", "complete HCLenTree, complete HLitTree with multiple codes, empty HDistTree", "05e301240000000000f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff07807f", "", "ok 01"],
+  ["streams", "complete HCLenTree, complete HLitTree, degenerate HDistTree, use valid HDist symbol", "000100feff000de00104000000001000000000000000000000000000000000000000000000000000000000000000003c", "", "ok 00000000"],
+  ["streams", "complete HCLenTree, degenerate HLitTree, degenerate HDistTree", "05e00104000000001000000000000000000000000000000000000000000000000000000000000000000c", "", "ok "],
+  ["streams", "complete HCLenTree, degenerate HLitTree, empty HDistTree", "05e001040000000010000000000000000000000000000000000000000000000000000000000000000004", "", "ok "],
+  ["streams", "complete HCLenTree, complete HLitTree, empty HDistTree, spanning repeater code", "edfd870500000000200400000000000000000000000000000000000000000000000000000000000000e8b000", "", "ok "],
+  ["streams", "complete HCLenTree with length codes, complete HLitTree, empty HDistTree", "ede00104000000001000000000000000000000000000000000000000000000000000000000000000000400004000", "", "ok "],
+  ["streams", "complete HCLenTree, complete HLitTree, degenerate HDistTree, use valid HLit symbol 284 with count 31", "000100feff00ede0010400000000100000000000000000000000000000000000000000000000000000000000000000040000407f00", "", "ok len 259 fnv 3172745980580531127"],
+  ["streams", "complete HCLenTree, complete HLitTree, degenerate HDistTree, use valid HLit and HDist symbols", "0cc2010d00000082b0ac4aff0eb07d27060000ffff", "", "ok 616263616263"],
+  ["streams", "fixed block, use reserved symbol 287", "33180700", "", "err flate: corrupt input before offset 3"],
+  ["streams", "raw block", "010100feff11", "", "ok 11"],
+  ["streams", "issue 10426 - over-subscribed HCLenTree causes a hang", "344c4a4e494d4b070000ff2e2eff2e2e2e2e2eff", "", "err flate: corrupt input before offset 5"],
+  ["streams", "issue 11030 - empty HDistTree unexpectedly leads to error", "05c0070600000080400fff37a0ca", "", "ok "],
+  ["streams", "issue 11033 - empty HDistTree unexpectedly leads to error", "050fb109c020cca5d017dcbca044881ee1034ec149c8980bbc413c2ab35be9dcb1473449922449922411202306ee97b0383a521b4ffdcf3217f9f7d3adb701", "", "ok 3130303634342068652e706870005d05355f7ed957ff084a90925d19e3ebc6d0c6d7"],
+  ["nlit", "TestNlitOutOfRange", "fcfe36e75e1cefb3555877b656b543f46ff2d2e63d99a0858c48ebf8da83042a75c4f80f1211b9b44b09a0be8b914c", "", "err flate: corrupt input before offset 3"],
+  ["truncated", "prefix 0", "", "", "err unexpected EOF"],
+  ["truncated", "prefix 1", "00", "", "err unexpected EOF"],
+  ["truncated", "prefix 2", "000c", "", "err unexpected EOF"],
+  ["truncated", "prefix 3", "000c00", "", "err unexpected EOF"],
+  ["truncated", "prefix 4", "000c00f3", "", "err unexpected EOF"],
+  ["truncated", "prefix 5", "000c00f3ff", "", "err unexpected EOF"],
+  ["truncated", "prefix 6", "000c00f3ff68", "", "err unexpected EOF"],
+  ["truncated", "prefix 7", "000c00f3ff6865", "", "err unexpected EOF"],
+  ["truncated", "prefix 8", "000c00f3ff68656c", "", "err unexpected EOF"],
+  ["truncated", "prefix 9", "000c00f3ff68656c6c", "", "err unexpected EOF"],
+  ["truncated", "prefix 10", "000c00f3ff68656c6c6f", "", "err unexpected EOF"],
+  ["truncated", "prefix 11", "000c00f3ff68656c6c6f2c", "", "err unexpected EOF"],
+  ["truncated", "prefix 12", "000c00f3ff68656c6c6f2c20", "", "err unexpected EOF"],
+  ["truncated", "prefix 13", "000c00f3ff68656c6c6f2c2077", "", "err unexpected EOF"],
+  ["truncated", "prefix 14", "000c00f3ff68656c6c6f2c20776f", "", "err unexpected EOF"],
+  ["truncated", "prefix 15", "000c00f3ff68656c6c6f2c20776f72", "", "err unexpected EOF"],
+  ["truncated", "prefix 16", "000c00f3ff68656c6c6f2c20776f726c", "", "err unexpected EOF"],
+  ["truncated", "prefix 17", "000c00f3ff68656c6c6f2c20776f726c64", "", "err unexpected EOF"],
+  ["truncated", "prefix 18", "000c00f3ff68656c6c6f2c20776f726c6401", "", "err unexpected EOF"],
+  ["truncated", "prefix 19", "000c00f3ff68656c6c6f2c20776f726c640100", "", "err unexpected EOF"],
+  ["truncated", "prefix 20", "000c00f3ff68656c6c6f2c20776f726c64010000", "", "err unexpected EOF"],
+  ["truncated", "prefix 21", "000c00f3ff68656c6c6f2c20776f726c64010000ff", "", "err unexpected EOF"],
+  ["dict", "TestReaderDict", "823013d31333f3200280000000ffff", "t:hello world", "ok 68656c6c6f20616761696e20776f726c64"],
+]
+
+// writers: [format, level, data spec, dict spec, Go's bytes hex]
+const WRITE_ROWS: List[List[Str]] = [
+  ["deflate", "-2", "t:", "", "010000ffff"],
+  ["deflate", "-1", "t:", "", "010000ffff"],
+  ["deflate", "0", "t:", "", "010000ffff"],
+  ["deflate", "1", "t:", "", "010000ffff"],
+  ["deflate", "2", "t:", "", "010000ffff"],
+  ["deflate", "3", "t:", "", "010000ffff"],
+  ["deflate", "4", "t:", "", "010000ffff"],
+  ["deflate", "5", "t:", "", "010000ffff"],
+  ["deflate", "6", "t:", "", "010000ffff"],
+  ["deflate", "7", "t:", "", "010000ffff"],
+  ["deflate", "8", "t:", "", "010000ffff"],
+  ["deflate", "9", "t:", "", "010000ffff"],
+  ["deflate", "-2", "t:a", "", "000100feff61010000ffff"],
+  ["deflate", "-1", "t:a", "", "4a04040000ffff"],
+  ["deflate", "0", "t:a", "", "000100feff61010000ffff"],
+  ["deflate", "1", "t:a", "", "000100feff61010000ffff"],
+  ["deflate", "2", "t:a", "", "4a04040000ffff"],
+  ["deflate", "3", "t:a", "", "4a04040000ffff"],
+  ["deflate", "4", "t:a", "", "4a04040000ffff"],
+  ["deflate", "5", "t:a", "", "4a04040000ffff"],
+  ["deflate", "6", "t:a", "", "4a04040000ffff"],
+  ["deflate", "7", "t:a", "", "4a04040000ffff"],
+  ["deflate", "8", "t:a", "", "4a04040000ffff"],
+  ["deflate", "9", "t:a", "", "4a04040000ffff"],
+  ["deflate", "-2", "t:hello, world", "", "000c00f3ff68656c6c6f2c20776f726c64010000ffff"],
+  ["deflate", "-1", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "0", "t:hello, world", "", "000c00f3ff68656c6c6f2c20776f726c64010000ffff"],
+  ["deflate", "1", "t:hello, world", "", "000c00f3ff68656c6c6f2c20776f726c64010000ffff"],
+  ["deflate", "2", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "3", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "4", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "5", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "6", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "7", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "8", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "9", "t:hello, world", "", "ca48cdc9c9d75128cf2fca4901040000ffff"],
+  ["deflate", "-2", "r:100:abc", "", "04c0010100000040a0adf8ff41188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661188661070000ffff"],
+  ["deflate", "-1", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "0", "r:100:abc", "", "len 310 fnv 8933715173342230954"],
+  ["deflate", "1", "r:100:abc", "", "ecd08110000000c240d6cadf218501ecee093e9de0c0030000ffff"],
+  ["deflate", "2", "r:100:abc", "", "4a4c4a1e45448600200000ffff"],
+  ["deflate", "3", "r:100:abc", "", "4a4c4a1e45448600200000ffff"],
+  ["deflate", "4", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "5", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "6", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "7", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "8", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "9", "r:100:abc", "", "4a4c4a1e45442240000000ffff"],
+  ["deflate", "-2", "r:40:hello world ", "", "04c0b109000008c4c0557e38058b40c0c6f5bd6930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e956930e7529906732e950f0000ffff"],
+  ["deflate", "-1", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "0", "r:40:hello world ", "", "len 490 fnv -1351909273837674534"],
+  ["deflate", "1", "r:40:hello world ", "", "ecd0b10900000803c155329c82c543c0c6f5dd43ecaebe4ab0c64de87def61030000ffff"],
+  ["deflate", "2", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650fbf7000040000ffff"],
+  ["deflate", "3", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650fbf7000040000ffff"],
+  ["deflate", "4", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "5", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "6", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "7", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "8", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "9", "r:40:hello world ", "", "ca48cdc9c95728cf2fca495118650f3f36200000ffff"],
+  ["deflate", "-2", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "-1", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "0", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "1", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "2", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "3", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "4", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "5", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "6", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "7", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "8", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "9", "p:1:300", "", "len 310 fnv 8697307783013965118"],
+  ["deflate", "-2", "w:7:1500", "", "len 852 fnv -5325625655742703577"],
+  ["deflate", "-1", "w:7:1500", "", "len 358 fnv -7625940392895517592"],
+  ["deflate", "0", "w:7:1500", "", "len 1510 fnv -4397169503134947595"],
+  ["deflate", "1", "w:7:1500", "", "len 425 fnv -2069602477715026544"],
+  ["deflate", "2", "w:7:1500", "", "len 390 fnv -124807253028585536"],
+  ["deflate", "3", "w:7:1500", "", "len 388 fnv 4379400040608458888"],
+  ["deflate", "4", "w:7:1500", "", "len 364 fnv 8621562885843210276"],
+  ["deflate", "5", "w:7:1500", "", "len 360 fnv -1267063202700261233"],
+  ["deflate", "6", "w:7:1500", "", "len 358 fnv -7625940392895517592"],
+  ["deflate", "7", "w:7:1500", "", "len 358 fnv -7625940392895517592"],
+  ["deflate", "8", "w:7:1500", "", "len 358 fnv -7625940392895517592"],
+  ["deflate", "9", "w:7:1500", "", "len 358 fnv -7625940392895517592"],
+  ["deflate", "-2", "p:3:70000", "", "len 70015 fnv 8365670750834897127"],
+  ["deflate", "-1", "p:3:70000", "", "len 70030 fnv -8929551122523678449"],
+  ["deflate", "0", "p:3:70000", "", "len 70015 fnv 8365670750834897127"],
+  ["deflate", "1", "p:3:70000", "", "len 70015 fnv 8365670750834897127"],
+  ["deflate", "-2", "x:00ff00ff", "", "000400fbff00ff00ff010000ffff"],
+  ["deflate", "-1", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "0", "x:00ff00ff", "", "000400fbff00ff00ff010000ffff"],
+  ["deflate", "1", "x:00ff00ff", "", "000400fbff00ff00ff010000ffff"],
+  ["deflate", "2", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "3", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "4", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "5", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "6", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "7", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "8", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["deflate", "9", "x:00ff00ff", "", "62f8cff01f100000ffff"],
+  ["zlib", "-1", "t:", "", "789c010000ffff00000001"],
+  ["gzip", "-1", "t:", "", "1f8b08000000000000ff010000ffff0000000000000000"],
+  ["zlib", "0", "t:", "", "7801010000ffff00000001"],
+  ["gzip", "0", "t:", "", "1f8b08000000000000ff010000ffff0000000000000000"],
+  ["zlib", "1", "t:", "", "7801010000ffff00000001"],
+  ["gzip", "1", "t:", "", "1f8b08000000000004ff010000ffff0000000000000000"],
+  ["zlib", "9", "t:", "", "78da010000ffff00000001"],
+  ["gzip", "9", "t:", "", "1f8b08000000000002ff010000ffff0000000000000000"],
+  ["zlib", "-1", "t:hello, world", "", "789cca48cdc9c9d75128cf2fca4901040000ffff1d540489"],
+  ["gzip", "-1", "t:hello, world", "", "1f8b08000000000000ffca48cdc9c9d75128cf2fca4901040000ffff3a72abff0c000000"],
+  ["zlib", "0", "t:hello, world", "", "7801000c00f3ff68656c6c6f2c20776f726c64010000ffff1d540489"],
+  ["gzip", "0", "t:hello, world", "", "1f8b08000000000000ff000c00f3ff68656c6c6f2c20776f726c64010000ffff3a72abff0c000000"],
+  ["zlib", "1", "t:hello, world", "", "7801000c00f3ff68656c6c6f2c20776f726c64010000ffff1d540489"],
+  ["gzip", "1", "t:hello, world", "", "1f8b08000000000004ff000c00f3ff68656c6c6f2c20776f726c64010000ffff3a72abff0c000000"],
+  ["zlib", "9", "t:hello, world", "", "78daca48cdc9c9d75128cf2fca4901040000ffff1d540489"],
+  ["gzip", "9", "t:hello, world", "", "1f8b08000000000002ffca48cdc9c9d75128cf2fca4901040000ffff3a72abff0c000000"],
+  ["zlib", "-1", "w:7:1500", "", "len 364 fnv 4808731337776278113"],
+  ["gzip", "-1", "w:7:1500", "", "len 376 fnv -8937237296461936171"],
+  ["zlib", "0", "w:7:1500", "", "len 1516 fnv 5375277161972325967"],
+  ["gzip", "0", "w:7:1500", "", "len 1528 fnv -4004649832586871596"],
+  ["zlib", "1", "w:7:1500", "", "len 431 fnv 6431402241518949536"],
+  ["gzip", "1", "w:7:1500", "", "len 443 fnv 4228270923766262923"],
+  ["zlib", "9", "w:7:1500", "", "len 364 fnv -7802443887225232937"],
+  ["gzip", "9", "w:7:1500", "", "len 376 fnv 6461579194268876259"],
+  ["deflate", "-2", "t:hello again world", "t:hello world", "001100eeff68656c6c6f20616761696e20776f726c64010000ffff"],
+  ["deflate", "0", "t:hello again world", "t:hello world", "001100eeff68656c6c6f20616761696e20776f726c64010000ffff"],
+  ["deflate", "1", "t:hello again world", "t:hello world", "001100eeff68656c6c6f20616761696e20776f726c64010000ffff"],
+  ["deflate", "2", "t:hello again world", "t:hello world", "823013d31333f3200280000000ffff"],
+  ["deflate", "5", "t:hello again world", "t:hello world", "823013d31333f3200280000000ffff"],
+  ["deflate", "9", "t:hello again world", "t:hello world", "823013d31333f3200280000000ffff"],
+  ["zlib", "-1", "t:hello again world", "t:hello world", "78bb1a0b045d823013d31333f3200280000000ffff39ed067d"],
+  ["zlib", "-1", "r:10:Lorem ipsum dolor sit amet", "t:Lorem ipsum dolor sit amet", "78bb83d509c51a95492d01040000ffffcaf961a9"],
+  ["zlib", "9", "t:hello again world", "t:hello world", "78f91a0b045d823013d31333f3200280000000ffff39ed067d"],
+  ["zlib", "9", "r:10:Lorem ipsum dolor sit amet", "t:Lorem ipsum dolor sit amet", "78f983d509c51a95492d01040000ffffcaf961a9"],
+]
+
+// flush: [format, level, ops (w:SPEC or f, joined by |), Go's output so far at each f and at the end, joined by |]
+const FLUSH_ROWS: List[List[Str]] = [
+  ["deflate", "-1", "f", "000000ffff|000000ffff010000ffff"],
+  ["deflate", "0", "f", "000000ffff|000000ffff010000ffff"],
+  ["deflate", "1", "f", "000000ffff|000000ffff010000ffff"],
+  ["deflate", "9", "f", "000000ffff|000000ffff010000ffff"],
+  ["zlib", "-1", "f", "789c000000ffff|789c000000ffff010000ffff00000001"],
+  ["zlib", "0", "f", "7801000000ffff|7801000000ffff010000ffff00000001"],
+  ["zlib", "1", "f", "7801000000ffff|7801000000ffff010000ffff00000001"],
+  ["zlib", "9", "f", "78da000000ffff|78da000000ffff010000ffff00000001"],
+  ["gzip", "-1", "f", "1f8b08000000000000ff000000ffff|1f8b08000000000000ff000000ffff010000ffff0000000000000000"],
+  ["gzip", "0", "f", "1f8b08000000000000ff000000ffff|1f8b08000000000000ff000000ffff010000ffff0000000000000000"],
+  ["gzip", "1", "f", "1f8b08000000000004ff000000ffff|1f8b08000000000004ff000000ffff010000ffff0000000000000000"],
+  ["gzip", "9", "f", "1f8b08000000000002ff000000ffff|1f8b08000000000002ff000000ffff010000ffff0000000000000000"],
+  ["deflate", "-1", "f|f", "000000ffff|000000ffff000000ffff|000000ffff000000ffff010000ffff"],
+  ["deflate", "0", "f|f", "000000ffff|000000ffff000000ffff|000000ffff000000ffff010000ffff"],
+  ["deflate", "1", "f|f", "000000ffff|000000ffff000000ffff|000000ffff000000ffff010000ffff"],
+  ["deflate", "9", "f|f", "000000ffff|000000ffff000000ffff|000000ffff000000ffff010000ffff"],
+  ["zlib", "-1", "f|f", "789c000000ffff|789c000000ffff000000ffff|789c000000ffff000000ffff010000ffff00000001"],
+  ["zlib", "0", "f|f", "7801000000ffff|7801000000ffff000000ffff|7801000000ffff000000ffff010000ffff00000001"],
+  ["zlib", "1", "f|f", "7801000000ffff|7801000000ffff000000ffff|7801000000ffff000000ffff010000ffff00000001"],
+  ["zlib", "9", "f|f", "78da000000ffff|78da000000ffff000000ffff|78da000000ffff000000ffff010000ffff00000001"],
+  ["gzip", "-1", "f|f", "1f8b08000000000000ff000000ffff|1f8b08000000000000ff000000ffff000000ffff|1f8b08000000000000ff000000ffff000000ffff010000ffff0000000000000000"],
+  ["gzip", "0", "f|f", "1f8b08000000000000ff000000ffff|1f8b08000000000000ff000000ffff000000ffff|1f8b08000000000000ff000000ffff000000ffff010000ffff0000000000000000"],
+  ["gzip", "1", "f|f", "1f8b08000000000004ff000000ffff|1f8b08000000000004ff000000ffff000000ffff|1f8b08000000000004ff000000ffff000000ffff010000ffff0000000000000000"],
+  ["gzip", "9", "f|f", "1f8b08000000000002ff000000ffff|1f8b08000000000002ff000000ffff000000ffff|1f8b08000000000002ff000000ffff000000ffff010000ffff0000000000000000"],
+  ["deflate", "-1", "w:t:hello|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff010000ffff"],
+  ["deflate", "0", "w:t:hello|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff010000ffff"],
+  ["deflate", "1", "w:t:hello|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff010000ffff"],
+  ["deflate", "9", "w:t:hello|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff010000ffff"],
+  ["zlib", "-1", "w:t:hello|f", "789cca48cdc9c907000000ffff|789cca48cdc9c907000000ffff010000ffff062c0215"],
+  ["zlib", "0", "w:t:hello|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff010000ffff062c0215"],
+  ["zlib", "1", "w:t:hello|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff010000ffff062c0215"],
+  ["zlib", "9", "w:t:hello|f", "78daca48cdc9c907000000ffff|78daca48cdc9c907000000ffff010000ffff062c0215"],
+  ["gzip", "-1", "w:t:hello|f", "1f8b08000000000000ffca48cdc9c907000000ffff|1f8b08000000000000ffca48cdc9c907000000ffff010000ffff86a6103605000000"],
+  ["gzip", "0", "w:t:hello|f", "1f8b08000000000000ff000500faff68656c6c6f000000ffff|1f8b08000000000000ff000500faff68656c6c6f000000ffff010000ffff86a6103605000000"],
+  ["gzip", "1", "w:t:hello|f", "1f8b08000000000004ff000500faff68656c6c6f000000ffff|1f8b08000000000004ff000500faff68656c6c6f000000ffff010000ffff86a6103605000000"],
+  ["gzip", "9", "w:t:hello|f", "1f8b08000000000002ffca48cdc9c907000000ffff|1f8b08000000000002ffca48cdc9c907000000ffff010000ffff86a6103605000000"],
+  ["deflate", "-1", "w:t:hello|f|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff000000ffff|ca48cdc9c907000000ffff000000ffff010000ffff"],
+  ["deflate", "0", "w:t:hello|f|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff000000ffff|000500faff68656c6c6f000000ffff000000ffff010000ffff"],
+  ["deflate", "1", "w:t:hello|f|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff000000ffff|000500faff68656c6c6f000000ffff000000ffff010000ffff"],
+  ["deflate", "9", "w:t:hello|f|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff000000ffff|ca48cdc9c907000000ffff000000ffff010000ffff"],
+  ["zlib", "-1", "w:t:hello|f|f", "789cca48cdc9c907000000ffff|789cca48cdc9c907000000ffff000000ffff|789cca48cdc9c907000000ffff000000ffff010000ffff062c0215"],
+  ["zlib", "0", "w:t:hello|f|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff000000ffff|7801000500faff68656c6c6f000000ffff000000ffff010000ffff062c0215"],
+  ["zlib", "1", "w:t:hello|f|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff000000ffff|7801000500faff68656c6c6f000000ffff000000ffff010000ffff062c0215"],
+  ["zlib", "9", "w:t:hello|f|f", "78daca48cdc9c907000000ffff|78daca48cdc9c907000000ffff000000ffff|78daca48cdc9c907000000ffff000000ffff010000ffff062c0215"],
+  ["gzip", "-1", "w:t:hello|f|f", "1f8b08000000000000ffca48cdc9c907000000ffff|1f8b08000000000000ffca48cdc9c907000000ffff000000ffff|1f8b08000000000000ffca48cdc9c907000000ffff000000ffff010000ffff86a6103605000000"],
+  ["gzip", "0", "w:t:hello|f|f", "1f8b08000000000000ff000500faff68656c6c6f000000ffff|1f8b08000000000000ff000500faff68656c6c6f000000ffff000000ffff|1f8b08000000000000ff000500faff68656c6c6f000000ffff000000ffff010000ffff86a6103605000000"],
+  ["gzip", "1", "w:t:hello|f|f", "1f8b08000000000004ff000500faff68656c6c6f000000ffff|1f8b08000000000004ff000500faff68656c6c6f000000ffff000000ffff|1f8b08000000000004ff000500faff68656c6c6f000000ffff000000ffff010000ffff86a6103605000000"],
+  ["gzip", "9", "w:t:hello|f|f", "1f8b08000000000002ffca48cdc9c907000000ffff|1f8b08000000000002ffca48cdc9c907000000ffff000000ffff|1f8b08000000000002ffca48cdc9c907000000ffff000000ffff010000ffff86a6103605000000"],
+  ["deflate", "-1", "w:t:hello|f|w:t: world|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff5228cf2fca4901000000ffff|ca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff"],
+  ["deflate", "0", "w:t:hello|f|w:t: world|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff"],
+  ["deflate", "1", "w:t:hello|f|w:t: world|f", "000500faff68656c6c6f000000ffff|000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff"],
+  ["deflate", "9", "w:t:hello|f|w:t: world|f", "ca48cdc9c907000000ffff|ca48cdc9c907000000ffff5228cf2fca4901000000ffff|ca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff"],
+  ["zlib", "-1", "w:t:hello|f|w:t: world|f", "789cca48cdc9c907000000ffff|789cca48cdc9c907000000ffff5228cf2fca4901000000ffff|789cca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff1a0b045d"],
+  ["zlib", "0", "w:t:hello|f|w:t: world|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|7801000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff1a0b045d"],
+  ["zlib", "1", "w:t:hello|f|w:t: world|f", "7801000500faff68656c6c6f000000ffff|7801000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|7801000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff1a0b045d"],
+  ["zlib", "9", "w:t:hello|f|w:t: world|f", "78daca48cdc9c907000000ffff|78daca48cdc9c907000000ffff5228cf2fca4901000000ffff|78daca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff1a0b045d"],
+  ["gzip", "-1", "w:t:hello|f|w:t: world|f", "1f8b08000000000000ffca48cdc9c907000000ffff|1f8b08000000000000ffca48cdc9c907000000ffff5228cf2fca4901000000ffff|1f8b08000000000000ffca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff85114a0d0b000000"],
+  ["gzip", "0", "w:t:hello|f|w:t: world|f", "1f8b08000000000000ff000500faff68656c6c6f000000ffff|1f8b08000000000000ff000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|1f8b08000000000000ff000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff85114a0d0b000000"],
+  ["gzip", "1", "w:t:hello|f|w:t: world|f", "1f8b08000000000004ff000500faff68656c6c6f000000ffff|1f8b08000000000004ff000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff|1f8b08000000000004ff000500faff68656c6c6f000000ffff000600f9ff20776f726c64000000ffff010000ffff85114a0d0b000000"],
+  ["gzip", "9", "w:t:hello|f|w:t: world|f", "1f8b08000000000002ffca48cdc9c907000000ffff|1f8b08000000000002ffca48cdc9c907000000ffff5228cf2fca4901000000ffff|1f8b08000000000002ffca48cdc9c907000000ffff5228cf2fca4901000000ffff010000ffff85114a0d0b000000"],
+  ["deflate", "-1", "w:w:7:1500|f|w:w:8:700", "len 358 fnv 9157424741969707938|len 512 fnv -8435264609186112135"],
+  ["deflate", "0", "w:w:7:1500|f|w:w:8:700", "len 1510 fnv -5474023677320644974|len 2220 fnv 3870590423448975213"],
+  ["deflate", "1", "w:w:7:1500|f|w:w:8:700", "len 425 fnv -992748303529329165|len 639 fnv -3377965314776427707"],
+  ["deflate", "9", "w:w:7:1500|f|w:w:8:700", "len 358 fnv 9157424741969707938|len 512 fnv -8435264609186112135"],
+  ["zlib", "-1", "w:w:7:1500|f|w:w:8:700", "len 360 fnv -1159253150965500122|len 518 fnv -1591745855100457934"],
+  ["zlib", "0", "w:w:7:1500|f|w:w:8:700", "len 1512 fnv -2523003714036384675|len 2226 fnv -880047464885811183"],
+  ["zlib", "1", "w:w:7:1500|f|w:w:8:700", "len 427 fnv 1447475870472417678|len 645 fnv 7730017990325022911"],
+  ["zlib", "9", "w:w:7:1500|f|w:w:8:700", "len 360 fnv -3367878336558148696|len 518 fnv 9162250771745337780"],
+  ["gzip", "-1", "w:w:7:1500|f|w:w:8:700", "len 368 fnv -2062194202563026503|len 530 fnv 3920329341864182863"],
+  ["gzip", "0", "w:w:7:1500|f|w:w:8:700", "len 1520 fnv -4104126376795807975|len 2238 fnv -8971292524396009761"],
+  ["gzip", "1", "w:w:7:1500|f|w:w:8:700", "len 435 fnv -434174300329127434|len 657 fnv -9209029166506910871"],
+  ["gzip", "9", "w:w:7:1500|f|w:w:8:700", "len 368 fnv -4913068421827015305|len 530 fnv -8331718103599836459"],
+  ["deflate", "-1", "w:r:100:abc|f|w:r:100:abc", "4a4c4a1e45442200000000ffff|4a4c4a1e45442200000000ffff1a25894780000000ffff"],
+  ["deflate", "0", "w:r:100:abc|f|w:r:100:abc", "len 310 fnv -8926504135708691955|len 620 fnv 375813860740204210"],
+  ["deflate", "1", "w:r:100:abc|f|w:r:100:abc", "ecd08110000000c240d6cadf218501ecee093e9de0c0010000ffff|ecd08110000000c240d6cadf218501ecee093e9de0c0010000ffffecd0b100000000c0207feb290ca0bf2bec0f140000ffff"],
+  ["deflate", "9", "w:r:100:abc|f|w:r:100:abc", "4a4c4a1e45442200000000ffff|4a4c4a1e45442200000000ffff1a25894780000000ffff"],
+  ["zlib", "-1", "w:r:100:abc|f|w:r:100:abc", "789c4a4c4a1e45442200000000ffff|789c4a4c4a1e45442200000000ffff1a25894780000000ffffada3e5b1"],
+  ["zlib", "0", "w:r:100:abc|f|w:r:100:abc", "len 312 fnv 2112556646837108618|len 626 fnv -1458112755155772889"],
+  ["zlib", "1", "w:r:100:abc|f|w:r:100:abc", "7801ecd08110000000c240d6cadf218501ecee093e9de0c0010000ffff|7801ecd08110000000c240d6cadf218501ecee093e9de0c0010000ffffecd0b100000000c0207feb290ca0bf2bec0f140000ffffada3e5b1"],
+  ["zlib", "9", "w:r:100:abc|f|w:r:100:abc", "78da4a4c4a1e45442200000000ffff|78da4a4c4a1e45442200000000ffff1a25894780000000ffffada3e5b1"],
+  ["gzip", "-1", "w:r:100:abc|f|w:r:100:abc", "1f8b08000000000000ff4a4c4a1e45442200000000ffff|1f8b08000000000000ff4a4c4a1e45442200000000ffff1a25894780000000ffff6ddf35ca58020000"],
+  ["gzip", "0", "w:r:100:abc|f|w:r:100:abc", "len 320 fnv 5532531308056099214|len 638 fnv -4284001401087787636"],
+  ["gzip", "1", "w:r:100:abc|f|w:r:100:abc", "1f8b08000000000004ffecd08110000000c240d6cadf218501ecee093e9de0c0010000ffff|1f8b08000000000004ffecd08110000000c240d6cadf218501ecee093e9de0c0010000ffffecd0b100000000c0207feb290ca0bf2bec0f140000ffff6ddf35ca58020000"],
+  ["gzip", "9", "w:r:100:abc|f|w:r:100:abc", "1f8b08000000000002ff4a4c4a1e45442200000000ffff|1f8b08000000000002ff4a4c4a1e45442200000000ffff1a25894780000000ffff6ddf35ca58020000"],
+  ["deflate", "-1", "w:p:1:300|f|f|w:t:x", "len 310 fnv -8673145066463533151|len 315 fnv -7373450431403088199|len 322 fnv 5352278845026118979"],
+  ["deflate", "0", "w:p:1:300|f|f|w:t:x", "len 310 fnv -8673145066463533151|len 315 fnv -7373450431403088199|len 326 fnv -3855863802526586836"],
+  ["deflate", "1", "w:p:1:300|f|f|w:t:x", "len 310 fnv -8673145066463533151|len 315 fnv -7373450431403088199|len 326 fnv -3855863802526586836"],
+  ["deflate", "9", "w:p:1:300|f|f|w:t:x", "len 310 fnv -8673145066463533151|len 315 fnv -7373450431403088199|len 322 fnv 5352278845026118979"],
+  ["zlib", "-1", "w:p:1:300|f|f|w:t:x", "len 312 fnv 7685491655530815205|len 317 fnv -7184794214928163323|len 328 fnv -1969440766644849476"],
+  ["zlib", "0", "w:p:1:300|f|f|w:t:x", "len 312 fnv -5973640313068898706|len 317 fnv 2875936071601334784|len 332 fnv -5548274416961860980"],
+  ["zlib", "1", "w:p:1:300|f|f|w:t:x", "len 312 fnv -5973640313068898706|len 317 fnv 2875936071601334784|len 332 fnv -5548274416961860980"],
+  ["zlib", "9", "w:p:1:300|f|f|w:t:x", "len 312 fnv 459846762280385043|len 317 fnv 7540978185841317583|len 328 fnv -265501304450077946"],
+  ["gzip", "-1", "w:p:1:300|f|f|w:t:x", "len 320 fnv -4672626218014919910|len 325 fnv 5084393329786140804|len 340 fnv -1848098978448389552"],
+  ["gzip", "0", "w:p:1:300|f|f|w:t:x", "len 320 fnv -4672626218014919910|len 325 fnv 5084393329786140804|len 344 fnv 4726036858331348263"],
+  ["gzip", "1", "w:p:1:300|f|f|w:t:x", "len 320 fnv -1222814932894828602|len 325 fnv 7972340909429972744|len 344 fnv 9167896293589080499"],
+  ["gzip", "9", "w:p:1:300|f|f|w:t:x", "len 320 fnv -147925615406545020|len 325 fnv -3863186122764542078|len 340 fnv -8067872569799152002"],
+]
+
+// readers: [format, name, stream hex, dict spec, Go's result]
+const READ_ROWS: List[List[Str]] = [
+  ["gunzip", "original 0", "", "", "err EOF"],
+  ["gunzip", "original 1", "1f", "", "err unexpected EOF"],
+  ["gunzip", "original 2", "1f8b", "", "err unexpected EOF"],
+  ["gunzip", "original 3", "1f8b08", "", "err unexpected EOF"],
+  ["gunzip", "original 4", "1f8b0804", "", "err unexpected EOF"],
+  ["gunzip", "original 5", "1f8b080400", "", "err unexpected EOF"],
+  ["gunzip", "original 6", "1f8b08040009", "", "err unexpected EOF"],
+  ["gunzip", "original 7", "1f8b080400096e", "", "err unexpected EOF"],
+  ["gunzip", "original 8", "1f8b080400096e88", "", "err unexpected EOF"],
+  ["gunzip", "original 9", "1f8b080400096e8800", "", "err unexpected EOF"],
+  ["gunzip", "original 10", "1f8b080400096e8800ff", "", "err unexpected EOF"],
+  ["gunzip", "original 11", "1f8b080400096e8800ff07", "", "err unexpected EOF"],
+  ["gunzip", "original 12", "1f8b080400096e8800ff0700", "", "err unexpected EOF"],
+  ["gunzip", "original 13", "1f8b080400096e8800ff070066", "", "err unexpected EOF"],
+  ["gunzip", "original 14", "1f8b080400096e8800ff0700666f", "", "err unexpected EOF"],
+  ["gunzip", "original 15", "1f8b080400096e8800ff0700666f6f", "", "err unexpected EOF"],
+  ["gunzip", "original 16", "1f8b080400096e8800ff0700666f6f20", "", "err unexpected EOF"],
+  ["gunzip", "original 17", "1f8b080400096e8800ff0700666f6f2062", "", "err unexpected EOF"],
+  ["gunzip", "original 18", "1f8b080400096e8800ff0700666f6f206261", "", "err unexpected EOF"],
+  ["gunzip", "original 19", "1f8b080400096e8800ff0700666f6f20626172", "", "err unexpected EOF"],
+  ["gunzip", "original 20", "1f8b080400096e8800ff0700666f6f20626172cb", "", "err unexpected EOF"],
+  ["gunzip", "original 21", "1f8b080400096e8800ff0700666f6f20626172cb48", "", "err unexpected EOF"],
+  ["gunzip", "original 22", "1f8b080400096e8800ff0700666f6f20626172cb48cd", "", "err unexpected EOF"],
+  ["gunzip", "original 23", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9", "", "err unexpected EOF"],
+  ["gunzip", "original 24", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9", "", "err unexpected EOF"],
+  ["gunzip", "original 25", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d7", "", "err unexpected EOF"],
+  ["gunzip", "original 26", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d751", "", "err unexpected EOF"],
+  ["gunzip", "original 27", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128", "", "err unexpected EOF"],
+  ["gunzip", "original 28", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf", "", "err unexpected EOF"],
+  ["gunzip", "original 29", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2f", "", "err unexpected EOF"],
+  ["gunzip", "original 30", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca", "", "err unexpected EOF"],
+  ["gunzip", "original 31", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca49", "", "err unexpected EOF"],
+  ["gunzip", "original 32", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901", "", "err unexpected EOF"],
+  ["gunzip", "original 33", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca490104", "", "err unexpected EOF"],
+  ["gunzip", "original 34", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a", "", "err unexpected EOF"],
+  ["gunzip", "original 35", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72", "", "err unexpected EOF"],
+  ["gunzip", "original 36", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72ab", "", "err unexpected EOF"],
+  ["gunzip", "original 37", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72abff", "", "err unexpected EOF"],
+  ["gunzip", "original 38", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72abff0c", "", "err unexpected EOF"],
+  ["gunzip", "original 39", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72abff0c00", "", "err unexpected EOF"],
+  ["gunzip", "original 40", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72abff0c0000", "", "err unexpected EOF"],
+  ["gunzip", "original 41", "1f8b080400096e8800ff0700666f6f20626172cb48cdc9c9d75128cf2fca4901043a72abff0c000000", "", "ok 68656c6c6f2c20776f726c64"],
+  ["gunzip", "truncated name 0", "", "", "err EOF"],
+  ["gunzip", "truncated name 1", "1f", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 2", "1f8b", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 3", "1f8b08", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 4", "1f8b0810", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 5", "1f8b081000", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 6", "1f8b08100000", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 7", "1f8b0810000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 8", "1f8b081000000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 9", "1f8b08100000000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 10", "1f8b08100000000000ff", "", "err unexpected EOF"],
+  ["gunzip", "truncated name 11", "1f8b08100000000000ff01", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 0", "", "", "err EOF"],
+  ["gunzip", "truncated comment 1", "1f", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 2", "1f8b", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 3", "1f8b08", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 4", "1f8b0808", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 5", "1f8b080800", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 6", "1f8b08080000", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 7", "1f8b0808000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 8", "1f8b080800000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 9", "1f8b08080000000000", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 10", "1f8b08080000000000ff", "", "err unexpected EOF"],
+  ["gunzip", "truncated comment 11", "1f8b08080000000000ff01", "", "err unexpected EOF"],
+  ["gunzip", "concat", "1f8b08000000000000ffca48cdc9c95700040000fffff6f981ed060000001f8b08000000000000ff010000ffff00000000000000001f8b08000000000000ff2acf2fca4901040000ffff4311773a05000000", "", "ok 68656c6c6f20776f726c64"],
+  ["gunzip", "trailing zero byte", "1f8b08000000000000ffca48cdc9c95700040000fffff6f981ed0600000000", "", "err unexpected EOF"],
+  ["gunzip", "trailing partial magic", "1f8b08000000000000ffca48cdc9c95700040000fffff6f981ed060000001f", "", "err unexpected EOF"],
+  ["gunzip", "TestNilStream", "", "", "err EOF"],
+  ["gunzip", "bad crc", "1f8b08000000000000ffca48cdc9c95700040000fffff6f981ec06000000", "", "err gzip: invalid checksum"],
+  ["gunzip", "bad size", "1f8b08000000000000ffca48cdc9c95700040000fffff6f981ed06000001", "", "err gzip: invalid checksum"],
+  ["unzlib", "right dict", "78bb1a0b045d823013d31333f3200280000000ffff39ed067d", "t:hello world", "ok 68656c6c6f20616761696e20776f726c64"],
+  ["unzlib", "wrong dict", "78bb1a0b045d823013d31333f3200280000000ffff39ed067d", "t:hello wurld", "err zlib: invalid dictionary"],
+  ["unzlib", "no dict", "78bb1a0b045d823013d31333f3200280000000ffff39ed067d", "", "err zlib: invalid dictionary"],
+  ["unzlib", "dict ignored", "789cca48cdc9c907040000ffff062c0215", "t:hello world", "ok 68656c6c6f"],
+  ["unzlib", "bad adler", "789cca48cdc9c907040000ffff062c0214", "", "err zlib: invalid checksum"],
+  ["unzlib", "bad header check", "789dca48cdc9c907040000ffff062c0215", "", "err zlib: invalid header"],
+  ["unzlib", "prefix 0", "", "", "err unexpected EOF"],
+  ["unzlib", "prefix 1", "78", "", "err unexpected EOF"],
+  ["unzlib", "prefix 2", "789c", "", "err unexpected EOF"],
+  ["unzlib", "prefix 3", "789cca", "", "err unexpected EOF"],
+  ["unzlib", "prefix 4", "789cca48", "", "err unexpected EOF"],
+  ["unzlib", "prefix 5", "789cca48cd", "", "err unexpected EOF"],
+  ["unzlib", "prefix 6", "789cca48cdc9", "", "err unexpected EOF"],
+  ["unzlib", "prefix 7", "789cca48cdc9c9", "", "err unexpected EOF"],
+  ["unzlib", "prefix 8", "789cca48cdc9c907", "", "err unexpected EOF"],
+  ["unzlib", "prefix 9", "789cca48cdc9c90704", "", "err unexpected EOF"],
+  ["unzlib", "prefix 10", "789cca48cdc9c9070400", "", "err unexpected EOF"],
+  ["unzlib", "prefix 11", "789cca48cdc9c907040000", "", "err unexpected EOF"],
+  ["unzlib", "prefix 12", "789cca48cdc9c907040000ff", "", "err unexpected EOF"],
+  ["unzlib", "prefix 13", "789cca48cdc9c907040000ffff", "", "err unexpected EOF"],
+  ["unzlib", "prefix 14", "789cca48cdc9c907040000ffff06", "", "err unexpected EOF"],
+  ["unzlib", "prefix 15", "789cca48cdc9c907040000ffff062c", "", "err unexpected EOF"],
+  ["unzlib", "prefix 16", "789cca48cdc9c907040000ffff062c02", "", "err unexpected EOF"],
+]
+
+// headers: [name, comment, extra spec, mtime, os, data spec, Go's bytes hex or err]
+const HEADER_ROWS: List[List[Str]] = [
+  ["", "", "", "0", "255", "t:", "ok 1f8b08000000000000ff010000ffff0000000000000000"],
+  ["name", "comment", "x:6578747261", "100000000", "255", "t:payload", "ok 1f8b081c00e1f50500ff050065787472616e616d6500636f6d6d656e74002a48acccc94f4c01040000ffff156a2c4207000000"],
+  ["Äußerung", "", "", "0", "3", "t:x", "ok 1f8b0808000000000003c475df6572756e6700aa00040000ffff8316dc8c01000000"],
+  ["", "comment ÿ", "", "1", "0", "t:x", "ok 1f8b0810010000000000636f6d6d656e7420ff00aa00040000ffff8316dc8c01000000"],
+  ["\x00", "", "", "0", "255", "t:x", "err gzip.Write: non-Latin-1 header string"],
+  ["€", "", "", "0", "255", "t:x", "err gzip.Write: non-Latin-1 header string"],
+  ["", "Ā", "", "0", "255", "t:x", "err gzip.Write: non-Latin-1 header string"],
+  ["a", "", "r:65535:e", "0", "255", "t:x", "len 65564"],
+  ["a", "", "r:65536:e", "0", "255", "t:x", "err gzip.Write: Extra data is too large"],
+]
+
+// header reads: [stream hex, Go's name|comment|extra hex|mtime|os or err]
+const HEADER_READ_ROWS: List[List[Str]] = [
+  ["1f8b081840420f000003c475df6572756e670063ff0003000000000000000000", "Äußerung|cÿ||1000000|3"],
+  ["1f8b080c070000000001020061626e00aa00040000ffff8316dc8c01000000", "n||6162|7|1"],
+  ["1f8b08000000000000ffca48cdc9c95700040000fffff6f981ed06000000", "|||0|255"],
+  ["", "err EOF"],
+  ["1f", "err unexpected EOF"],
+  ["1f8b0900000000000000", "err gzip: invalid header"],
+  ["1f8c0800000000000000", "err gzip: invalid header"],
+]
+
+test "inflate reads Go's flate test streams, truncated streams and a dictionary as Go's flate reader" {
+  for r in INFLATE_ROWS {
+    expect((r[0], r[1], res(inflate(unhex(r[2]), dict: spec_bytes(r[3]))))) == (r[0], r[1], r[4])
+  }
+}
+
+test "deflate, zlib and gzip write Go's bytes at every level, with and without a dictionary" {
+  for r in WRITE_ROWS {
+    let data = gen(r[2])
+    let dict = spec_bytes(r[3])
+    let got = match r[0] {
+      "deflate" => deflate(data, level: level(r[1]), dict: dict)
+      "zlib" => zlib(data, level: level(r[1]), dict: dict)
+      _ => gzip(data, level: level(r[1]))
+    }
+    expect((r[0], r[1], r[2], r[3], enc(got))) == (r[0], r[1], r[2], r[3], r[4])
+    let back = match r[0] {
+      "deflate" => inflate(got, dict: dict)
+      "zlib" => unzlib(got, dict: dict)
+      _ => gunzip(got)
+    }
+    expect((r[0], r[1], r[2], back.map(fn(b) { b == data }))) == (r[0], r[1], r[2], Ok(true))
+  }
+}
+
+test "a dictionary makes zlib's output smaller (TestWriterDictIsUsed)" {
+  let data = gen("r:10:Lorem ipsum dolor sit amet")
+  let dict = gen("t:Lorem ipsum dolor sit amet")
+  expect(zlib(data, dict: dict).len() < zlib(data).len()) == true
+}
+
+test "a Compressor's flush gives everything written so far, as Go's Writer.Flush, and finish the trailer" {
+  for r in FLUSH_ROWS {
+    let format = match r[0] {
+      "deflate" => Format.Deflate
+      "zlib" => Format.Zlib
+      _ => Format.Gzip
+    }
+    var c = compressor(format, level: level(r[1]))
+    var acc: List[Bytes] = []
+    var outs: List[Str] = []
+    for op in r[2].split("|") {
+      if op == "f" {
+        acc.push(c.flush())
+        outs.push(enc(cat(acc)))
+      } else {
+        acc.push(c.write(gen(op.trim_prefix("w:"))))
+      }
+    }
+    acc.push(c.finish())
+    outs.push(enc(cat(acc)))
+    expect((r[0], r[1], r[2], outs.join("|"))) == (r[0], r[1], r[2], r[3])
+  }
+}
+
+test "gunzip and unzlib read truncated, concatenated and corrupt streams and dictionaries as Go's readers" {
+  for r in READ_ROWS {
+    let data = unhex(r[2])
+    let got = match r[0] {
+      "gunzip" => gunzip(data)
+      _ => unzlib(data, dict: spec_bytes(r[3]))
+    }
+    expect((r[0], r[1], res(got))) == (r[0], r[1], r[4])
+  }
+}
+
+test "gzip_with writes Go's header fields and rejects what Go's gzip.Writer rejects" {
+  for r in HEADER_ROWS {
+    let h = GzipHeader{name: r[0], comment: r[1], extra: spec_bytes(r[2]), mtime: Int.parse(r[3]) ?? 0, os: Int.parse(r[4]) ?? 0}
+    let got = match gzip_with(gen(r[5]), h) {
+      Ok(b) => if b.len() > 400 { "len ${b.len()}" } else { "ok ${enc(b)}" }
+      Err(e) => "err ${e.display()}"
+    }
+    expect((r[0], r[1], r[2], got)) == (r[0], r[1], r[2], r[6])
+  }
+}
+
+test "gzip_header reads Go's header fields, Latin-1 names included" {
+  for r in HEADER_READ_ROWS {
+    let got = match gzip_header(unhex(r[0])) {
+      Ok(h) => "${h.name}|${h.comment}|${h.extra.to_hex()}|${h.mtime}|${h.os}"
+      Err(e) => "err ${e.display()}"
+    }
+    expect((r[0], got)) == (r[0], r[1])
+  }
+}
+
+test "gunzip reads many empty members without growing the stack (TestCVE202230631)" {
+  let empty = unhex("1f8b0800a78f4362000303000000000000000000")
+  var b = BytesBuilder.new()
+  for _ in 0..100000 {
+    b.write(empty)
+  }
+  expect(gunzip(b.freeze())) == Ok(b"")
+}
+
+test "a Decompressor fed one byte at a time gives the stream's bytes, and finish names a cut stream" {
+  let data = gen("w:7:1500")
+  for f in [Format.Deflate, Format.Zlib, Format.Gzip] {
+    let z = match f {
+      Format.Deflate => deflate(data)
+      Format.Zlib => zlib(data)
+      Format.Gzip => gzip(data)
+    }
+    var d = decompressor(f)
+    var acc = BytesBuilder.new()
+    for i in 0..z.len() {
+      acc.write(d.write(z[i..i + 1]).or_fault("write"))
+    }
+    acc.write(d.finish().or_fault("finish"))
+    expect(acc.freeze() == data) == true
+    var cut = decompressor(f)
+    let _part = cut.write(z[0..z.len() - 1]).ignore_err("the cut stream's error is finish's")
+    expect(res(cut.finish())) == "err unexpected EOF"
+  }
+}
+
+test "max_size stops gunzip, inflate and unzlib with Go's style of error" {
+  let data = gen("r:100:abc")
+  expect(res(gunzip(gzip(data), max_size: 299))) == "err gzip: output exceeds max_size (299 bytes)"
+  expect(res(inflate(deflate(data), max_size: 299))) == "err flate: output exceeds max_size (299 bytes)"
+  expect(res(unzlib(zlib(data), max_size: 299))) == "err zlib: output exceeds max_size (299 bytes)"
+  expect(gunzip(gzip(data), max_size: 300).map(fn(b) { b.len() })) == Ok(300)
+}
