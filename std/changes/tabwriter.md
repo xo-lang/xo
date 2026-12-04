@@ -1,5 +1,18 @@
 # std/tabwriter changes
 
+## 2026-12-04: test: Flush's state between blocks as Go's Writer
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1292 (the corpus carries Go's tests table, but not what Flush does between writes)
+- Go reference: text/tabwriter tabwriter_test.go Writer.Flush (go1.26.11)
+- Test: std/tabwriter_test.xo "flush writes nothing when empty, and each block formats alone, as Go's Writer"
+- Shipped in: not yet released
+
+An empty flush writes nothing, a flushed block formats alone, a second block
+after a flush does not align with the first, a flush in the middle of a line
+ends the cell, and FilterHTML's tags take no width.
+
 ## 2026-11-17: perf: a cell's width is counted from the written bytes
 
 - Kind: perf

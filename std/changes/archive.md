@@ -1,5 +1,18 @@
 # std/archive changes
 
+## 2026-12-04: test: corrupt archives are errors, as Go's readers' tables
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1292 (the corpus carries Go's written archives; the named invalid-input rows were only in the property test)
+- Go reference: archive/zip reader_test.go TestInvalidFiles, archive/tar reader_test.go Reader's end cases (go1.26.11)
+- Test: std/archive_test.xo "as Go's archive readers: corrupt input is an error, and zero blocks end a tar"
+- Shipped in: not yet released
+
+Zeroes and a repeated end of central directory signature are not a zip
+archive, one or two full zero blocks end a tar with no entries, and a bad
+header is an error.
+
 ## 2026-11-23: fix: a zip64 directory size and offset past Int together are an error, not a fault
 
 - Kind: fix

@@ -77,3 +77,27 @@ test "std/tabwriter formats as Go's text/tabwriter" for g: testing.Gen {
   }
   g.expect("fmt", (head + "\n").bytes() + text, w.flush().to_hex())
 }
+
+// Go's text/tabwriter Writer.Flush state (tabwriter_test.go, go1.26.11):
+// an empty flush writes nothing, a flushed block formats alone, and after
+// a flush the next write starts a new block. The corpus carries Go's tests
+// table; this pins what happens between flushes.
+test "flush writes nothing when empty, and each block formats alone, as Go's Writer" {
+  var w = writer(0, 8, 1, 46, flags: 4) // AlignRight
+  expect(w.flush()) == b""
+  w.write("a\tb\nccc\td\n".bytes())
+  expect(w.flush()) == "...ab\n.cccd\n".bytes()
+  w.write("abc\tdefg\nx\ty\n".bytes())
+  expect(w.flush()) == ".abcdefg\n...xy\n".bytes()
+  // a flush in the middle of a line ends the cell; the next write starts a
+  // new block
+  var v = writer(0, 8, 1, 46, flags: 0)
+  v.write("a\tb".bytes())
+  expect(v.flush()) == "a.b".bytes()
+  v.write("\tc\n".bytes())
+  expect(v.flush()) == ".c\n".bytes()
+  // FilterHTML's tags take no width
+  var f = writer(0, 8, 1, 46, flags: 1)
+  f.write("<b>x</b>\t&amp;\n".bytes())
+  expect(f.flush()) == "<b>x</b>.&amp;\n".bytes()
+}

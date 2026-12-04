@@ -468,3 +468,22 @@ test "std/archive untar and unzip read archives as Go's archive/tar and archive/
     g.expect("unzip", b, ar_unzip(b).bytes().to_hex())
   }
 }
+
+// Go's archive/zip TestInvalidFiles and archive/tar's Reader end cases
+// (go1.26.11): zeroes and a repeated end of central directory signature are
+// not a zip archive, a tar archive ends with one or two full zero blocks
+// (0 entries; Go's readHeader returns io.EOF after one full block, and
+// io.ErrUnexpectedEOF for a partial one), and a bad header is an error.
+test "as Go's archive readers: corrupt input is an error, and zero blocks end a tar" {
+  expect(unzip(Bytes.zeroed(70 * 1024)).is_err()) == true
+  expect(unzip(b"PK\x05\x06".repeat(17500)).is_err()) == true
+  match untar(Bytes.zeroed(512)) {
+    Ok(es) => expect(es.len()) == 0
+    Err(e) => expect("entries") == "err ${e.display()}"
+  }
+  match untar(Bytes.zeroed(1024)) {
+    Ok(es) => expect(es.len()) == 0
+    Err(e) => expect("entries") == "err ${e.display()}"
+  }
+  expect(untar(b"x".repeat(512)).is_err()) == true
+}
