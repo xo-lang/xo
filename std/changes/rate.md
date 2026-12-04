@@ -1,5 +1,19 @@
 # std/rate changes
 
+## 2026-12-04: test: the limiter tables from x/time/rate's rate_test.go
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1298 (the Sometimes examples and the fuzz replay were the only tests)
+- Go reference: golang.org/x/time/rate v0.16.0 rate_test.go TestEvery, TestLimit, TestLimiterBurst1, TestLimiterBurst3, TestLimiterJumpBackwards, TestSimpleReserve, TestMix, TestReserveSetLimit, TestZeroLimit, TestSetAfterZeroLimit, TestTinyLimit (BSD)
+- Test: std/rate_test.xo "as x/time/rate ..." (9 tests)
+- Shipped in: not yet released
+
+On the fake clock: Every's interval-to-limit table, bursts of one and three refilling a
+token each 100ms, a clock set back keeping its tokens, reservation act times, reservations
+and allows sharing one bucket, a raised limit moving a pending reservation, zero and tiny
+limits allowing only the first burst, and setting a limit after a zero one.
+
 ## 2026-11-16: fix: reservations past 2262 act, delay and cancel as in Go
 
 - Kind: fix

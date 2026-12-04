@@ -102,3 +102,147 @@ test "reservations past Xo's last Time act, delay and cancel as in Go's x/time/r
     expect(replay_ops(os.clock, Float.from_bits(lim), burst, ops)) == want
   }
 }
+
+// The tests below port golang.org/x/time/rate v0.16.0's rate_test.go
+// (Copyright 2015 The Go Authors, BSD-style license), with the fake clock
+// in place of time.Now and the *At calls.
+
+fn rbase() -> Time { Time.from_unix(1000000000) }
+
+fn rt_at(ns: Int) -> Time { rbase() + Duration.from_nanos(ns) }
+
+fn at_ns(t: At) -> Int { (t.sec - 1000000000) * 1000000000 + t.ns }
+
+/// Go's run helper: the tokens and allow_n at each step's time.
+fn rate_allows(c: testing.FakeClock, l: Limiter, steps: List[(Int, Float, Int, Bool)]) -> List[Str] uses clock {
+  var bad: List[Str] = []
+  for (ns, toks, n, ok) in steps {
+    c.set(rt_at(ns))
+    if l.tokens() != toks {
+      bad.push("tokens at ${ns}")
+    }
+    if l.allow_n(n) != ok {
+      bad.push("allow ${n} at ${ns}")
+    }
+  }
+  bad
+}
+
+/// Go's runReserve helper: each reserve's answer, and its act time in
+/// nanoseconds from rbase.
+fn rate_reserves(c: testing.FakeClock, l: Limiter, steps: List[(Int, Int, Bool, Int)]) -> List[Str] uses clock {
+  var bad: List[Str] = []
+  for (ns, n, ok, act) in steps {
+    c.set(rt_at(ns))
+    let r = l.reserve_n(n)
+    if r.ok() != ok {
+      bad.push("ok ${n} at ${ns}")
+    } else if ok && at_ns(r.act) != act {
+      bad.push("act ${n} at ${ns} is ${at_ns(r.act)}")
+    }
+  }
+  bad
+}
+
+test "as x/time/rate TestEvery and TestLimit: an interval's limit, and a finite limit" {
+  for (ns, want) in [
+    (0, INF), (-1, INF), (1, 1e9), (1000, 1e6), (1000000, 1e3), (10000000, 100.0), (100000000, 10.0), (1000000000, 1.0), (2000000000, 0.5), (2500000000, 0.4), (4000000000, 0.25), (10000000000, 0.1), (9223372036854775807, 1e9 / 9.223372036854776e18),
+  ] {
+    let got = every(Duration.from_nanos(ns))
+    if want == INF {
+      expect(got) == INF
+    } else {
+      let d = got - want
+      expect((if d < 0.0 { -d } else { d }) / want <= 1e-9) == true
+    }
+  }
+  expect(new(10.0, 1, os.clock).limit() == INF) == false
+}
+
+test "as x/time/rate TestLimiterBurst1: a burst of one refills one token every 100ms" {
+  let l = new(10.0, 1, os.clock)
+  expect(rate_allows(os.clock, l, [
+    (0, 1.0, 1, true), (0, 0.0, 1, false), (0, 0.0, 1, false),
+    (100000000, 1.0, 1, true), (100000000, 0.0, 1, false), (100000000, 0.0, 1, false),
+    (200000000, 1.0, 2, false), (200000000, 1.0, 1, true), (200000000, 0.0, 1, false),
+  ])) == []
+}
+
+test "as x/time/rate TestLimiterBurst3: a burst of three, and n over the burst always fails" {
+  let l = new(10.0, 3, os.clock)
+  expect(rate_allows(os.clock, l, [
+    (0, 3.0, 2, true), (0, 1.0, 2, false), (0, 1.0, 1, true), (0, 0.0, 1, false),
+    (100000000, 1.0, 4, false), (200000000, 2.0, 1, true), (300000000, 2.0, 1, true),
+    (400000000, 2.0, 1, true), (400000000, 1.0, 1, true), (400000000, 0.0, 1, false),
+    (400000000, 0.0, 1, false), (900000000, 3.0, 3, true), (900000000, 0.0, 0, true),
+  ])) == []
+}
+
+test "as x/time/rate TestLimiterJumpBackwards: a clock set back keeps the tokens it had" {
+  let l = new(10.0, 3, os.clock)
+  expect(rate_allows(os.clock, l, [
+    (100000000, 3.0, 1, true), (0, 2.0, 1, true), (0, 1.0, 1, true), (0, 0.0, 1, false), (0, 0.0, 1, false),
+    (100000000, 1.0, 1, true), (100000000, 0.0, 1, false), (100000000, 0.0, 1, false),
+    (200000000, 1.0, 1, true), (200000000, 0.0, 1, false), (200000000, 0.0, 1, false),
+  ])) == []
+}
+
+test "as x/time/rate TestSimpleReserve: each reservation's act time" {
+  let l = new(10.0, 2, os.clock)
+  expect(rate_reserves(os.clock, l, [
+    (0, 2, true, 0), (0, 2, true, 200000000), (300000000, 2, true, 400000000),
+  ])) == []
+}
+
+test "as x/time/rate TestMix: reservations and allows share one bucket" {
+  let l = new(10.0, 2, os.clock)
+  var bad: List[Str] = []
+  os.clock.set(rbase())
+  if l.reserve_n(3).ok() {
+    bad.push("n over the burst reserved")
+  }
+  let r = l.reserve_n(2)
+  if !r.ok() || at_ns(r.act) != 0 {
+    bad.push("first reserve")
+  }
+  os.clock.set(rt_at(100000000))
+  if l.tokens() != 1.0 || l.allow_n(2) {
+    bad.push("tokens at t1")
+  }
+  if !l.reserve_n(2).ok() {
+    bad.push("reserve at t1")
+  }
+  if l.allow_n(1) {
+    bad.push("a negative bucket allowed")
+  }
+  os.clock.set(rt_at(300000000))
+  if !l.allow_n(1) {
+    bad.push("allow at t3")
+  }
+  expect(bad) == []
+}
+
+test "as x/time/rate TestReserveSetLimit: a limit raised before the reservation's act moves it" {
+  let l = new(5.0, 2, os.clock)
+  expect(rate_reserves(os.clock, l, [(0, 2, true, 0), (0, 2, true, 400000000)])) == []
+  os.clock.set(rt_at(200000000))
+  l.set_limit(10.0)
+  expect(rate_reserves(os.clock, l, [(200000000, 1, true, 400000000)])) == []
+}
+
+test "as x/time/rate TestZeroLimit and TestSetAfterZeroLimit: a zero rate still starts full" {
+  let l = new(0.0, 1, os.clock)
+  os.clock.set(rbase())
+  expect(l.allow()) == true
+  expect(l.allow()) == false
+  l.set_limit(10.0)
+  let r = l.reserve()
+  expect((r.ok(), at_ns(r.act))) == (true, 100000000)
+}
+
+test "as x/time/rate TestTinyLimit: a tiny rate still allows only the burst" {
+  let l = new(1e-10, 1, os.clock)
+  os.clock.set(rbase())
+  expect(l.allow()) == true
+  expect(l.allow()) == false
+}
