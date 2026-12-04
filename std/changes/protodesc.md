@@ -1,5 +1,16 @@
 # std/protodesc changes
 
+## 2026-12-04: fix: decode keeps unknown fields, zero values that were set, merged options and int32 values as protobuf-go
+
+- Kind: fix
+- Commit: this commit
+- Found by: the Go-reference property of task #1361 (internal/goref/protodesc; task #1363)
+- Go reference: protobuf-go v1.36.12 proto.Unmarshal and deterministic proto.Marshal of descriptorpb.FileDescriptorProto
+- Test: std/protodesc_test.xo "decode then encode keeps what protobuf-go's Unmarshal and Marshal keep (task #1363)" (fails at the base: 4200 for 42000800), and the #1361 property with every mutation (seeds 1 to 7, 5000 cases each)
+- Shipped in: not yet released
+
+On wire forms protoc does not write, decode then encode differed from protobuf-go's Unmarshal then Marshal. Every descriptor message now keeps unknown fields and known fields with another wire type in `unknown` (only FieldDesc did), written after the known fields. A new `presence` bitmask on each keeps a proto2 field set to its zero value (written back) and an always written field that was absent (left out); it is 0 for what protoc writes, so such descriptors compare as before. A repeated options or source_code_info message is merged (its bytes joined) and must parse as wire fields. A packed weak_dependency is read. An int32 field keeps its varint's low 32 bits, sign extended.
+
 ## 2026-12-04: fix: build rejects a default on a message or group field
 
 - Kind: fix

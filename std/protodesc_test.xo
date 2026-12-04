@@ -591,16 +591,13 @@ fn pg_file(g: testing.Gen) -> FileDesc {
   f
 }
 
-/// Whether pg_mutate makes every kind of change; while false only cuts (task #1363: the other
-/// changes find where decode and encode differ from protobuf-go).
-const PG_FULL: Bool = false
 
 /// data with one change: a byte replaced, the text cut, random bytes spliced in, or a field of a
 /// random number and wire type (and an empty or random body) appended.
 fn pg_mutate(g: testing.Gen, data: Bytes) -> Bytes {
   var b = BytesBuilder.new()
   let at = if data.is_empty() { 0 } else { g.int_in(0, data.len()) }
-  match if PG_FULL { g.int_in(0, 3) } else { 1 } {
+  match g.int_in(0, 3) {
     0 => {
       if at < data.len() {
         b.write(data[..at])
@@ -650,4 +647,29 @@ test "decode and encode are protobuf-go's Unmarshal and deterministic Marshal of
     Ok(f) => "ok ${encode(f).to_hex()}"
     Err(_) => "err"
   }).bytes().to_hex())
+}
+
+test "decode then encode keeps what protobuf-go's Unmarshal and Marshal keep (task #1363)" {
+  // (input, protobuf-go v1.36.12's deterministic Marshal of its Unmarshal), from internal/goref/protodesc
+  let rows = [
+    ("42000800", "42000800"), // field 1 as a varint: unknown, after the known fields
+    ("4200090102030405060708", "4200090102030405060708"), // field 1 as fixed64
+    ("12004d3a090a01", "12004d3a090a01"), // package set to "" is kept; field 9 as fixed32
+    ("1a00614202080150005800", "1a00614202080150005800"), // an empty dependency; deps set to 0
+    ("4202080142021001", "420408011001"), // options twice merge
+    ("5a0101", "5801"), // packed weak_dependency, written unpacked
+    ("50ffffffffffffffceff01", "50ffffffffffffffffff01"), // an int32 keeps its low 32 bits
+    ("220d0a014d2a08080110021a020800", "220d0a014d2a08080110021a020800"), // extension range options
+  ]
+  for (i, w) in rows {
+    let d = decode(Bytes.from_hex(i).or_fault("hex")).or_fault("decode ${i}")
+    expect(encode(d).to_hex()) == w
+  }
+  // options bytes that are not wire fields are refused, as protobuf-go's Unmarshal refuses them
+  expect(decode(Bytes.from_hex("420208ff").or_fault("hex")).is_err()) == true
+  // so is a truncated field inside a nested message
+  expect(decode(Bytes.from_hex("220a0a014d2a050801100212").or_fault("hex")).is_err()) == true
+  // a descriptor protoc writes still compares equal after a round trip (presence 0, no unknown)
+  let f = FileDesc{name: "a.proto", package: "p", message_type: [MessageDesc{name: "M"}]}
+  expect(decode(encode(f)).ok()) == Some(f)
 }

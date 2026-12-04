@@ -63,6 +63,14 @@ pub const TYPE_SINT64: Int = 18
 pub struct ReservedRange {
   pub start: Int
   pub end: Int
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct ExtensionRange {
@@ -71,6 +79,14 @@ pub struct ExtensionRange {
   pub options: Bytes = b""
   /// The options message was on the wire, also when empty.
   pub options_set: Bool = false
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct OneofDesc {
@@ -78,6 +94,14 @@ pub struct OneofDesc {
   pub options: Bytes = b""
   /// The options message was on the wire, also when empty.
   pub options_set: Bool = false
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 /// FieldDescriptorProto. `kind` is the proto `type` (TYPE_*), `type_name` the fully qualified name with
@@ -100,6 +124,13 @@ pub struct FieldDesc {
   pub proto3_optional: Bool = false
   /// proto3_optional was on the wire, also when false (protobuf-go writes it back).
   pub proto3_optional_set: Bool = false
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
   pub unknown: Bytes = b""
 } derive Eq
 
@@ -109,6 +140,14 @@ pub struct EnumValueDesc {
   pub options: Bytes = b""
   /// The options message was on the wire, also when empty.
   pub options_set: Bool = false
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct EnumDesc {
@@ -119,6 +158,14 @@ pub struct EnumDesc {
   pub options_set: Bool = false
   pub reserved_range: List[ReservedRange] = []
   pub reserved_name: List[Str] = []
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct MessageDesc {
@@ -134,6 +181,14 @@ pub struct MessageDesc {
   pub options_set: Bool = false
   pub reserved_range: List[ReservedRange] = []
   pub reserved_name: List[Str] = []
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct MethodDesc {
@@ -148,6 +203,14 @@ pub struct MethodDesc {
   /// Bit 1: `client_streaming` and bit 2: `server_streaming` were present on the wire, also when false (a proto2
   /// optional field written as false), so the descriptor encodes back to the same bytes.
   pub streaming_set: Int = 0
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 pub struct ServiceDesc {
@@ -156,6 +219,14 @@ pub struct ServiceDesc {
   pub options: Bytes = b""
   /// The options message was on the wire, also when empty.
   pub options_set: Bool = false
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 /// FileDescriptorProto. `syntax` is `proto2` (written as empty), `proto3` or `editions`.
@@ -175,13 +246,22 @@ pub struct FileDesc {
   pub source_code_info: Bytes = b""
   pub syntax: Str = ""
   pub edition: Int = 0
+  /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
+  /// field set to its zero value, written back; a field `encode` always writes that was absent, left
+  /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
+  /// descriptor protoc writes.
+  pub presence: Int = 0
+  /// Fields this version does not know, and known fields with another wire type, as their wire bytes
+  /// (written after the known ones, as protobuf-go does).
+  pub unknown: Bytes = b""
 } derive Eq
 
 /// The wire bytes of `f` (a serialized FileDescriptorProto), fields in field number order.
 pub fn encode(f: FileDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, f.name)
-  pw.ws(o, 2, f.package)
+  let p = f.presence
+  ps(o, p, 1, f.name)
+  ps(o, p, 2, f.package)
   for d in f.dependency {
     pw.wsa(o, 3, d)
   }
@@ -198,16 +278,60 @@ pub fn encode(f: FileDesc) -> Bytes {
     pw.wm(o, 7, enc_field(x))
   }
   pw.wop(o, 8, f.options, f.options_set)
-  pw.wo(o, 9, f.source_code_info)
+  if f.source_code_info.len() > 0 || p & (1 << 9) != 0 {
+    pw.wm(o, 9, f.source_code_info)
+  }
   for i in f.public_dependency {
     pw.wia(o, 10, i)
   }
   for i in f.weak_dependency {
     pw.wia(o, 11, i)
   }
-  pw.ws(o, 12, f.syntax)
-  pw.wi(o, 14, f.edition)
+  ps(o, p, 12, f.syntax)
+  pi(o, p, 14, f.edition)
+  o.write(f.unknown)
   o.freeze()
+}
+
+/// The int32 protobuf-go keeps of a varint: its low 32 bits, sign extended.
+fn i32(v: Int) -> Int { Int(Int32.wrapping_from(v)) }
+
+/// A singular string field written when non empty or when bit n of p (`presence`) is set.
+fn ps(var o: BytesBuilder, p: Int, n: Int, s: Str) {
+  if p & (1 << n) != 0 { pw.wsa(o, n, s) } else { pw.ws(o, n, s) }
+}
+
+/// A singular int field written when non zero or when bit n of p is set.
+fn pi(var o: BytesBuilder, p: Int, n: Int, v: Int) {
+  if p & (1 << n) != 0 { pw.wia(o, n, v) } else { pw.wi(o, n, v) }
+}
+
+/// A singular int field `encode` always writes, left out when bit n of p is set (it was absent).
+fn pa(var o: BytesBuilder, p: Int, n: Int, v: Int) {
+  if p & (1 << n) == 0 { pw.wia(o, n, v) }
+}
+
+/// The presence bit of string field n: set when it was on the wire (`seen`) but is empty.
+fn zs(seen: Int, n: Int, s: Str) -> Int {
+  if seen & (1 << n) != 0 && s.is_empty() { 1 << n } else { 0 }
+}
+
+/// The presence bit of int field n: set when it was on the wire but is 0.
+fn zi(seen: Int, n: Int, v: Int) -> Int {
+  if seen & (1 << n) != 0 && v == 0 { 1 << n } else { 0 }
+}
+
+/// The presence bit of an always written int field n: set when it was not on the wire.
+fn za(seen: Int, n: Int) -> Int {
+  if seen & (1 << n) == 0 { 1 << n } else { 0 }
+}
+
+/// An options (or source info) message seen again: protobuf-go merges a repeated singular message
+/// field, which for kept wire bytes is their concatenation, and parses it, so bytes that are not
+/// wire fields are refused.
+fn merge_opts(had: Bytes, data: Bytes) -> Bytes ! protobuf.ProtoErr {
+  let _ = pw.fields(data)?
+  Ok(pw.cat(had, data))
 }
 
 /// A singular string field's text and `bad` with the field's bit set when its bytes are not UTF-8,
@@ -225,7 +349,10 @@ fn last_text(f: pw.Fld, bad: Int) -> (Str, Int) {
 pub fn decode(data: Bytes) -> FileDesc ! protobuf.ProtoErr {
   var d = FileDesc{name: "", package: "", dependency: [], public_dependency: [], weak_dependency: [], message_type: [], enum_type: [], service: [], extension: [], options: b"", source_code_info: b"", syntax: "", edition: 0}
   var bad = 0
+  var seen = 0
   for f in pw.fields(data)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
@@ -241,59 +368,72 @@ pub fn decode(data: Bytes) -> FileDesc ! protobuf.ProtoErr {
     } else if f.num == 7 && pw.is_s(f) {
       d.extension.push(dec_field(f.data)?)
     } else if f.num == 8 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
     } else if f.num == 9 && pw.is_s(f) {
-      d.source_code_info = f.data
+      d.source_code_info = merge_opts(d.source_code_info, f.data)?
     } else if f.num == 10 && pw.is_v(f) {
-      d.public_dependency.push(f.v)
+      d.public_dependency.push(i32(f.v))
     } else if f.num == 10 && pw.is_s(f) {
       for v in packed(f.data)? {
-        d.public_dependency.push(v)
+        d.public_dependency.push(i32(v))
       }
     } else if f.num == 11 && pw.is_v(f) {
-      d.weak_dependency.push(f.v)
+      d.weak_dependency.push(i32(f.v))
+    } else if f.num == 11 && pw.is_s(f) {
+      for v in packed(f.data)? {
+        d.weak_dependency.push(i32(v))
+      }
     } else if f.num == 12 && pw.is_s(f) {
       (d.syntax, bad) = last_text(f, bad)
     } else if f.num == 14 && pw.is_v(f) {
-      d.edition = f.v
+      d.edition = i32(f.v)
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name) | zs(seen, 2, d.package) | zs(seen, 12, d.syntax) | zi(seen, 14, d.edition) |
+    (if seen & (1 << 9) != 0 && d.source_code_info.is_empty() { 1 << 9 } else { 0 })
   Ok(d)
 }
 
 fn enc_range(r: ReservedRange) -> Bytes {
   var o = BytesBuilder.new()
-  pw.wia(o, 1, r.start)
-  pw.wia(o, 2, r.end)
+  pa(o, r.presence, 1, r.start)
+  pa(o, r.presence, 2, r.end)
+  o.write(r.unknown)
   o.freeze()
 }
 
 fn enc_ext_range(r: ExtensionRange) -> Bytes {
   var o = BytesBuilder.new()
-  pw.wia(o, 1, r.start)
-  pw.wia(o, 2, r.end)
+  pa(o, r.presence, 1, r.start)
+  pa(o, r.presence, 2, r.end)
   pw.wop(o, 3, r.options, r.options_set)
+  o.write(r.unknown)
   o.freeze()
 }
 
 fn enc_oneof(d: OneofDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, d.name)
+  ps(o, d.presence, 1, d.name)
   pw.wop(o, 2, d.options, d.options_set)
+  o.write(d.unknown)
   o.freeze()
 }
 
 fn enc_field(f: FieldDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, f.name)
-  pw.ws(o, 2, f.extendee)
-  pw.wi(o, 3, f.number)
-  pw.wi(o, 4, f.label)
-  pw.wi(o, 5, f.kind)
-  pw.ws(o, 6, f.type_name)
-  pw.ws(o, 7, f.default_value)
+  let p = f.presence
+  ps(o, p, 1, f.name)
+  ps(o, p, 2, f.extendee)
+  pi(o, p, 3, f.number)
+  pi(o, p, 4, f.label)
+  pi(o, p, 5, f.kind)
+  ps(o, p, 6, f.type_name)
+  ps(o, p, 7, f.default_value)
   pw.wop(o, 8, f.options, f.options_set)
   match f.oneof_index {
     Some(i) => pw.wia(o, 9, i)
@@ -312,15 +452,16 @@ fn enc_field(f: FieldDesc) -> Bytes {
 
 fn enc_value(v: EnumValueDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, v.name)
-  pw.wia(o, 2, v.number)
+  ps(o, v.presence, 1, v.name)
+  pa(o, v.presence, 2, v.number)
   pw.wop(o, 3, v.options, v.options_set)
+  o.write(v.unknown)
   o.freeze()
 }
 
 fn enc_enum(e: EnumDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, e.name)
+  ps(o, e.presence, 1, e.name)
   for v in e.value {
     pw.wm(o, 2, enc_value(v))
   }
@@ -331,12 +472,13 @@ fn enc_enum(e: EnumDesc) -> Bytes {
   for n in e.reserved_name {
     pw.wsa(o, 5, n)
   }
+  o.write(e.unknown)
   o.freeze()
 }
 
 fn enc_message(m: MessageDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, m.name)
+  ps(o, m.presence, 1, m.name)
   for f in m.field {
     pw.wm(o, 2, enc_field(f))
   }
@@ -362,95 +504,122 @@ fn enc_message(m: MessageDesc) -> Bytes {
   for n in m.reserved_name {
     pw.wsa(o, 10, n)
   }
+  o.write(m.unknown)
   o.freeze()
 }
 
 fn enc_method(m: MethodDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, m.name)
-  pw.ws(o, 2, m.input_type)
-  pw.ws(o, 3, m.output_type)
+  ps(o, m.presence, 1, m.name)
+  ps(o, m.presence, 2, m.input_type)
+  ps(o, m.presence, 3, m.output_type)
   pw.wop(o, 4, m.options, m.options_set)
   pw.wbp(o, 5, m.client_streaming, (m.streaming_set & 1) != 0)
   pw.wbp(o, 6, m.server_streaming, (m.streaming_set & 2) != 0)
+  o.write(m.unknown)
   o.freeze()
 }
 
 fn enc_service(s: ServiceDesc) -> Bytes {
   var o = BytesBuilder.new()
-  pw.ws(o, 1, s.name)
+  ps(o, s.presence, 1, s.name)
   for m in s.method {
     pw.wm(o, 2, enc_method(m))
   }
   pw.wop(o, 3, s.options, s.options_set)
+  o.write(s.unknown)
   o.freeze()
 }
 
 fn dec_range(b: Bytes) -> ReservedRange ! protobuf.ProtoErr {
   var r = ReservedRange{start: 0, end: 0}
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_v(f) {
-      r.start = f.v
+      r.start = i32(f.v)
     } else if f.num == 2 && pw.is_v(f) {
-      r.end = f.v
+      r.end = i32(f.v)
+    } else {
+      seen = was
+      r.unknown = pw.cat(r.unknown, f.raw)
     }
   }
+  r.presence = za(seen, 1) | za(seen, 2)
   Ok(r)
 }
 
 fn dec_ext_range(b: Bytes) -> ExtensionRange ! protobuf.ProtoErr {
   var r = ExtensionRange{start: 0, end: 0, options: b""}
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_v(f) {
-      r.start = f.v
+      r.start = i32(f.v)
     } else if f.num == 2 && pw.is_v(f) {
-      r.end = f.v
+      r.end = i32(f.v)
     } else if f.num == 3 && pw.is_s(f) {
-      r.options = f.data
+      r.options = merge_opts(r.options, f.data)?
       r.options_set = true
+    } else {
+      seen = was
+      r.unknown = pw.cat(r.unknown, f.raw)
     }
   }
+  r.presence = za(seen, 1) | za(seen, 2)
   Ok(r)
 }
 
 fn dec_oneof(b: Bytes) -> OneofDesc ! protobuf.ProtoErr {
   var d = OneofDesc{name: "", options: b""}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name)
   Ok(d)
 }
 
 fn dec_field(b: Bytes) -> FieldDesc ! protobuf.ProtoErr {
   var d = FieldDesc{name: "", extendee: "", number: 0, label: 0, kind: 0, type_name: "", default_value: "", options: b"", oneof_index: None, json_name: "", proto3_optional: false, unknown: b""}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
       (d.extendee, bad) = last_text(f, bad)
     } else if f.num == 3 && pw.is_v(f) {
-      d.number = f.v
+      d.number = i32(f.v)
     } else if f.num == 4 && pw.is_v(f) {
-      d.label = f.v
+      d.label = i32(f.v)
     } else if f.num == 5 && pw.is_v(f) {
-      d.kind = f.v
+      d.kind = i32(f.v)
     } else if f.num == 6 && pw.is_s(f) {
       (d.type_name, bad) = last_text(f, bad)
     } else if f.num == 7 && pw.is_s(f) {
       (d.default_value, bad) = last_text(f, bad)
     } else if f.num == 8 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
     } else if f.num == 9 && pw.is_v(f) {
-      d.oneof_index = Some(f.v)
+      d.oneof_index = Some(i32(f.v))
     } else if f.num == 10 && pw.is_s(f) {
       (d.json_name, bad) = last_text(f, bad)
       d.json_name_set = true
@@ -458,55 +627,75 @@ fn dec_field(b: Bytes) -> FieldDesc ! protobuf.ProtoErr {
       d.proto3_optional = f.v != 0
       d.proto3_optional_set = true
     } else {
+      seen = was
       d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name) | zs(seen, 2, d.extendee) | zi(seen, 3, d.number) | zi(seen, 4, d.label) |
+    zi(seen, 5, d.kind) | zs(seen, 6, d.type_name) | zs(seen, 7, d.default_value)
   Ok(d)
 }
 
 fn dec_value(b: Bytes) -> EnumValueDesc ! protobuf.ProtoErr {
   var d = EnumValueDesc{name: "", number: 0, options: b""}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_v(f) {
-      d.number = f.v
+      d.number = i32(f.v)
     } else if f.num == 3 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name) | za(seen, 2)
   Ok(d)
 }
 
 fn dec_enum(b: Bytes) -> EnumDesc ! protobuf.ProtoErr {
   var d = EnumDesc{name: "", value: [], options: b"", reserved_range: [], reserved_name: []}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
       d.value.push(dec_value(f.data)?)
     } else if f.num == 3 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
     } else if f.num == 4 && pw.is_s(f) {
       d.reserved_range.push(dec_range(f.data)?)
     } else if f.num == 5 && pw.is_s(f) {
       d.reserved_name.push(pw.text(f)?)
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name)
   Ok(d)
 }
 
 fn dec_message(b: Bytes) -> MessageDesc ! protobuf.ProtoErr {
   var d = MessageDesc{name: "", field: [], extension: [], nested_type: [], enum_type: [], extension_range: [], oneof_decl: [], options: b"", reserved_range: [], reserved_name: []}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
@@ -520,7 +709,7 @@ fn dec_message(b: Bytes) -> MessageDesc ! protobuf.ProtoErr {
     } else if f.num == 6 && pw.is_s(f) {
       d.extension.push(dec_field(f.data)?)
     } else if f.num == 7 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
     } else if f.num == 8 && pw.is_s(f) {
       d.oneof_decl.push(dec_oneof(f.data)?)
@@ -528,16 +717,23 @@ fn dec_message(b: Bytes) -> MessageDesc ! protobuf.ProtoErr {
       d.reserved_range.push(dec_range(f.data)?)
     } else if f.num == 10 && pw.is_s(f) {
       d.reserved_name.push(pw.text(f)?)
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name)
   Ok(d)
 }
 
 fn dec_method(b: Bytes) -> MethodDesc ! protobuf.ProtoErr {
   var d = MethodDesc{name: "", input_type: "", output_type: "", options: b"", client_streaming: false, server_streaming: false, streaming_set: 0}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
@@ -545,7 +741,7 @@ fn dec_method(b: Bytes) -> MethodDesc ! protobuf.ProtoErr {
     } else if f.num == 3 && pw.is_s(f) {
       (d.output_type, bad) = last_text(f, bad)
     } else if f.num == 4 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
     } else if f.num == 5 && pw.is_v(f) {
       d.client_streaming = f.v != 0
@@ -553,26 +749,37 @@ fn dec_method(b: Bytes) -> MethodDesc ! protobuf.ProtoErr {
     } else if f.num == 6 && pw.is_v(f) {
       d.server_streaming = f.v != 0
       d.streaming_set = d.streaming_set | 2
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name) | zs(seen, 2, d.input_type) | zs(seen, 3, d.output_type)
   Ok(d)
 }
 
 fn dec_service(b: Bytes) -> ServiceDesc ! protobuf.ProtoErr {
   var d = ServiceDesc{name: "", method: [], options: b""}
   var bad = 0
+  var seen = 0
   for f in pw.fields(b)? {
+    let was = seen
+    if f.num < 63 { seen = seen | (1 << f.num) }
     if f.num == 1 && pw.is_s(f) {
       (d.name, bad) = last_text(f, bad)
     } else if f.num == 2 && pw.is_s(f) {
       d.method.push(dec_method(f.data)?)
     } else if f.num == 3 && pw.is_s(f) {
-      d.options = f.data
+      d.options = merge_opts(d.options, f.data)?
       d.options_set = true
+    } else {
+      seen = was
+      d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
+  d.presence = zs(seen, 1, d.name)
   Ok(d)
 }
 
