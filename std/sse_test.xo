@@ -531,3 +531,89 @@ test "std/sse's encode reads back as the event it was given" for g: testing.Gen 
   }
   expect("${text.quote()}: ${ss_events(m.evs)}retry ${m.retry} last ${ss_hex(m.last)}") == "${text.quote()}: ${ss_events([want])}retry ${wr} last ${ss_hex(want.id)}"
 }
+
+// The cases below are eventsource-parser's (rexxars/eventsource-parser,
+// test/parse.test.ts and test/fixtures.ts, MIT license) and the WHATWG
+// rules they exercise beyond the wpt files above: its fixtures' chunks and
+// the events it expects, fed chunk by chunk and joined.
+
+/// (event, data, id) of the events of chunks, fed one chunk at a time and joined whole, or "split differs".
+fn esp_events(chunks: List[Str]) -> List[(Str, Str, Str)] {
+  var p = parser()
+  var evs: List[(Str, Str, Str)] = []
+  for c in chunks {
+    evs = evs + (p.feed(c.bytes()).ok() ?? []).map(fn(e) { (e.event, e.data, e.id) })
+  }
+  let whole = events_of(chunks.join("").bytes())
+  if whole != evs {
+    return [("split differs", "", "")]
+  }
+  evs
+}
+
+test "eventsource-parser basic stream: five unnamed events, then a named done" {
+  let chunks = ["data: 0\n\n", "data: 1\n\n", "data: 2\n\n", "data: 3\n\n", "data: 4\n\n", "event: done\ndata: \u{2714}\n\n"]
+  expect(esp_events(chunks)) == [("message", "0", ""), ("message", "1", ""), ("message", "2", ""), ("message", "3", ""), ("message", "4", ""), ("done", "\u{2714}", "")]
+}
+
+test "eventsource-parser heartbeats: comment lines between events are ignored" {
+  let chunks = [": \u{2665}\n", "data: A\n\n", ": \u{2665}\n", "data: B\n\n", ": \u{2665}\n", "data: C\n\n", ": \u{2665}\n", "data: D\n\n", ": \u{2665}\n", "data: E\n\n", "event: done\ndata: \u{2714}\n\n"]
+  expect(esp_events(chunks)) == [("message", "A", ""), ("message", "B", ""), ("message", "C", ""), ("message", "D", ""), ("message", "E", ""), ("done", "\u{2714}", "")]
+}
+
+test "eventsource-parser multiline stock events: data lines joined by LF" {
+  let chunks = ["event: stock\n", "data: YHOO\n", "data: +2\n", "data: 10\n\n", "event: stock\n", "data: GOOG\n", "data: -8\n", "data: 1881\n\n", "event: done\ndata: \u{2714}\n\n"]
+  expect(esp_events(chunks)) == [("stock", "YHOO\n+2\n10", ""), ("stock", "GOOG\n-8\n1881", ""), ("done", "\u{2714}", "")]
+}
+
+test "eventsource-parser identified events: the id chains and retry sets the reconnection time" {
+  var p = parser()
+  let a = p.feed("retry: 50\nid: 1337\nevent: tick\ndata: 1337\n\n".bytes())?
+  expect(a.map(fn(e) { (e.event, e.data, e.id) })) == [("tick", "1337", "1337")]
+  let b = p.feed("retry: 50\nid: 1338\nevent: tick\ndata: 1338\n\n".bytes())?
+  expect(b.map(fn(e) { (e.event, e.data, e.id) })) == [("tick", "1338", "1338")]
+  expect(p.retry()) == Some(50)
+  expect(p.last_event_id()) == "1338"
+  expect(p.dispatched_id()) == "1338"
+}
+
+test "eventsource-parser multi-byte data after empty lines keeps the id" {
+  let body = "\n\n\n\nid: 1\ndata: 我現在都看實況不玩遊戲\n\nevent: done\ndata: \u{2714}\n\n"
+  expect(events_of(body.bytes())) == [("message", "我現在都看實況不玩遊戲", "1"), ("done", "\u{2714}", "1")]
+}
+
+test "eventsource-parser carriage return, line feed and CRLF streams" {
+  let cr = "data: dog\rdata: bark\r\rdata: cat\rdata: meow\r\revent: done\rdata: \u{2714}\r\r"
+  let lf = "data: cow\ndata: moo\n\ndata: horse\ndata: neigh\n\nevent: done\ndata: \u{2714}\n\n"
+  let crlf = "data: sheep\r\ndata: bleat\r\n\r\ndata: pig\r\ndata: oink\r\n\r\nevent: done\r\ndata: \u{2714}\r\n\r\n"
+  expect(events_of(cr.bytes())) == [("message", "dog\nbark", ""), ("message", "cat\nmeow", ""), ("done", "\u{2714}", "")]
+  expect(events_of(lf.bytes())) == [("message", "cow\nmoo", ""), ("message", "horse\nneigh", ""), ("done", "\u{2714}", "")]
+  expect(events_of(crlf.bytes())) == [("message", "sheep\nbleat", ""), ("message", "pig\noink", ""), ("done", "\u{2714}", "")]
+}
+
+test "eventsource-parser: an empty chunk does not make a later BOM a leading one" {
+  var p = parser()
+  let a = p.feed("data: first\n\n".bytes()).ok() ?? []
+  let b = p.feed(b"").ok() ?? []
+  let c = p.feed("\u{feff}data: ignored\n\ndata: last\n\n".bytes()).ok() ?? []
+  expect((a + b + c).map(fn(e) { (e.event, e.data, e.id) })) == [("message", "first", ""), ("message", "last", "")]
+}
+
+test "an id field with U+0000 is ignored (the WHATWG step eventsource-parser cites)" {
+  var p = parser()
+  let evs = p.feed("id: a\u{0}b\ndata: x\n\n".bytes())?
+  expect(evs.map(fn(e) { (e.event, e.data, e.id) })) == [("message", "x", "")]
+  expect(p.last_event_id()) == ""
+  expect(evs.map(fn(e) { e.id })) == [""]
+}
+
+test "the event type is reset after dispatch, the id is not" {
+  var p = parser()
+  let evs = p.feed("event: foo\ndata: 1\n\ndata: 2\n\n".bytes())?
+  expect(evs.map(fn(e) { (e.event, e.data) })) == [("foo", "1"), ("message", "2")]
+}
+
+test "a stream that ends inside an event dispatches neither the event nor its id" {
+  var p = parser()
+  expect((p.feed("retry: 9\ndata: kept\n\nid: x\ndata: lost".bytes()).ok() ?? []).map(fn(e) { (e.event, e.data, e.id) })) == [("message", "kept", "")]
+}

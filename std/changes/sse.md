@@ -1,5 +1,16 @@
 # std/sse changes
 
+## 2026-12-04: test: eventsource-parser's cases and the WHATWG steps beyond the wpt files
+
+- Kind: test
+- Commit: this push
+- Found by: task #1358 (test gaps; Go has no SSE package)
+- Go reference: none (the WHATWG HTML spec 9.2.6 and rexxars/eventsource-parser's test/parse.test.ts and test/fixtures.ts, MIT license)
+- Test: std/sse_test.xo "eventsource-parser basic stream", "heartbeats", "multiline stock events", "identified events" (retry 50, id chaining, dispatched_id), "multi-byte data after empty lines keeps the id", "carriage return, line feed and CRLF streams", "an empty chunk does not make a later BOM a leading one", "an id field with U+0000 is ignored", "the event type is reset after dispatch, the id is not", and "a stream that ends inside an event dispatches neither the event nor its id"
+- Shipped in: not yet released
+
+Each case feeds its chunks one at a time and joined. eventsource-parser's comment count (five " ♥" heartbeats) is not assertable: std/sse's parser does not surface comments as events, they are skipped as the spec says. One eventsource-parser expectation is not ported: it dispatches an event with only an event name and no data (`event: done` with no data line), where the WHATWG algorithm aborts dispatch when the data buffer is empty and the wpt rows `format-field-event-empty` and `format-data-before-final-empty-line` pin that; its fixtures here all carry data.
+
 ## 2026-11-16: fix: a reconnection sends the last event ID as of the last blank line, not an id line of an event the break cut off
 
 - Kind: fix
