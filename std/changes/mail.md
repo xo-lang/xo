@@ -1,5 +1,19 @@
 # std/mail changes
 
+## 2026-12-04: test: the address round trips, empty address and date CFWS tables from Go's message_test.go
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1298 (the ONE, LIST, DATE_CASES and MSG_CASES tables carry Go's parsing rows; its formatting, empty address and CFWS tests were not ported)
+- Go reference: net/mail message_test.go TestAddressParsingAndFormatting, TestAddressFormattingAndParsing, TestEmptyAddress, TestDateParsingCFWS (go1.26.11)
+- Test: std/mail_test.xo "as Go's net/mail TestAddressParsingAndFormatting: every good form round trips, every bad form errors", "as Go's net/mail TestAddressFormattingAndParsing: a name and address survive display and parse", "as Go's net/mail TestEmptyAddress: the empty string, a lone comma and two bare addresses are errors", "as Go's net/mail TestDateParsingCFWS: folding whitespace, comments and HTAB"
+- Shipped in: not yet released
+
+27 good address forms parse, display, parse and display as the same text, 17 bad forms
+error, 8 name and address pairs survive display and parse, the empty string, a lone comma
+and two bare addresses are errors, and date strings with folding whitespace, comments and
+HTAB parse or fail as Go's.
+
 ## 2026-11-24: fix: a non-ASCII character after a date's zone sign is an error, not a fault
 
 - Kind: fix

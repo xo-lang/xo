@@ -4629,3 +4629,151 @@ test "a non-ASCII character after the zone sign is an error, as Go's ParseDate" 
     expect(parse_date_civil(s).is_err()) == true
   }
 }
+
+// The tests below port Go's net/mail message_test.go (go1.26.11): the
+// formatting round trips, TestEmptyAddress and TestDateParsingCFWS. The
+// ONE, LIST, DATE_CASES and MSG_CASES tables above already carry Go's
+// parsing tables.
+
+/// TestAddressParsingAndFormatting's good forms: parse, display, parse
+/// again, and the second display is the input.
+const FMT_GOOD: List[Str] = [
+  r#"<Bob@example.com>"#,
+  r#"<bob.bob@example.com>"#,
+  r#"<".bob"@example.com>"#,
+  r#"<" "@example.com>"#,
+  r#"<some.mail-with-dash@example.com>"#,
+  r#"<"dot.and space"@example.com>"#,
+  r#"<"very.unusual.@.unusual.com"@example.com>"#,
+  r#"<admin@mailserver1>"#,
+  r#"<postmaster@localhost>"#,
+  r#"<#!$%&'*+-/=?^_`{}|~@example.org>"#,
+  r#"<"very.(),:;<>[]\".VERY.\"very@\\ \"very\".unusual"@strange.example.com>"#,
+  r#"<"()<>[]:,;@\\\"!#$%&'*+-/=?^_{}| ~.a"@example.org>"#,
+  r#"<"Abc\\@def"@example.com>"#,
+  r#"<"Joe\\Blow"@example.com>"#,
+  r#"<test1/test2=test3@example.com>"#,
+  r#"<def!xyz%abc@example.com>"#,
+  r#"<_somename@example.com>"#,
+  r#"<joe@uk>"#,
+  r#"<~@example.com>"#,
+  r#"<"..."@test.com>"#,
+  r#"<"john..doe"@example.com>"#,
+  r#"<"john.doe."@example.com>"#,
+  r#"<".john.doe"@example.com>"#,
+  r#"<"."@example.com>"#,
+  r#"<".."@example.com>"#,
+  r#"<"0:"@0>"#,
+  r#"<Bob@[192.168.0.1]>"#,
+]
+
+/// TestAddressParsingAndFormatting's bad forms.
+const FMT_BAD: List[Str] = [
+  r#"<Abc.example.com>"#,
+  r#"<A@b@c@example.com>"#,
+  r#"<a"b(c)d,e:f;g<h>i[j\k]l@example.com>"#,
+  r#"<just"not"right@example.com>"#,
+  r#"<this is"not\allowed@example.com>"#,
+  r#"<this\ still\"not\\allowed@example.com>"#,
+  r#"<john..doe@example.com>"#,
+  r#"<john.doe@example..com>"#,
+  r#"<john.doe.@example.com>"#,
+  r#"<john.doe.@.example.com>"#,
+  r#"<.john.doe@example.com>"#,
+  r#"<@example.com>"#,
+  r#"<.@example.com>"#,
+  r#"<test@.>"#,
+  r#"< @example.com>"#,
+  r#"<""test""blah""@example.com>"#,
+  r#"<""@0>"#,
+]
+
+test "as Go's net/mail TestAddressParsingAndFormatting: every good form round trips, every bad form errors" {
+  for s in FMT_GOOD {
+    match parse_address(s) {
+      Err(e) => expect((s, e.msg)) == (s, "")
+      Ok(a) => match parse_address(a.display()) {
+        Err(e) => expect((s, e.msg)) == (s, "")
+        Ok(b) => expect((s, b.display())) == (s, s)
+      }
+    }
+  }
+  for s in FMT_BAD {
+    expect((s, parse_address(s).is_err())) == (s, true)
+  }
+}
+
+// Go's TestAddressFormattingAndParsing: a name and address survive display
+// and parse.
+const FMT_PAIRS: List[(Str, Str)] = [
+  ("@lïce", "alice@example.com"),
+  ("Böb O'Connor", "bob@example.com"),
+  ("???", "bob@example.com"),
+  ("Böb ???", "bob@example.com"),
+  ("Böb (Jacöb)", "bob@example.com"),
+  ("à#$%&'(),.:;<>@[]^`{|}~'", "bob@example.com"),
+  ("\"\\\u{1f},\"", "0@0"),
+  ("naé, mée", "test.mail@gmail.com"),
+]
+
+test "as Go's net/mail TestAddressFormattingAndParsing: a name and address survive display and parse" {
+  for (name, address) in FMT_PAIRS {
+    match parse_address(Address{name: name, address: address}.display()) {
+      Err(e) => expect((name, e.msg)) == (name, "")
+      Ok(a) => expect((name, a.name, a.address)) == (name, name, address)
+    }
+  }
+}
+
+test "as Go's net/mail TestEmptyAddress: the empty string, a lone comma and two bare addresses are errors" {
+  expect(parse_address("").is_err()) == true
+  for s in ["", ",", "a@b c@d"] {
+    expect((s, parse_address_list(s).is_err())) == (s, true)
+  }
+}
+
+/// TestDateParsingCFWS's inputs and Go's answers: unix seconds, "none"
+/// (valid, but Go's own test does not compare the time), or "err".
+const CFWS_DATES: List[(Str, Str)] = [
+  ("   ", "err"),
+  ("   Fri, 21 Nov 1997 09:55:06 -0600", "880127706"),
+  ("21 Nov 1997 09:55:06 -0600", "880127706"),
+  ("Fri 21 Nov 1997 09:55:06 -0600", "err"),
+  ("Fri,        21 Nov 1997 09:55:06 -0600", "880127706"),
+  ("Fri, 21 Nov       1997     09:55:06 -0600", "880127706"),
+  ("Fri, 21 Nov 1997 09:55:06           CST", "none"),
+  ("Fri, 21 Nov 1997 09:55:06           CST (no leading FWS and a trailing CRLF) \r\n", "none"),
+  ("Fri, 21    Nov 1997    09:55:06 -0600 (MDT and non-US-ASCII signs éèç )", "880127706"),
+  ("Fri, 21 Nov 1997 09:55:06 -0600    \r\n (thisisa(valid)cfws)   \t ", "880127706"),
+  ("Fri, 21 Nov 1997 \r 09:55:06 -0600    \r\n (thisisa(valid)cfws)   \t ", "err"),
+  ("Fri, 21 Nov 199\r\n7  09:55:06 -0600    \r\n (thisisa(valid)cfws)   \t ", "880127706"),
+  ("Fri, 21 Nov 1997 ù 09:55:06 -0600    \r\n (thisisa(valid)cfws)   \t ", "err"),
+  ("Fri, 21 Nov () 1997 09:55:06 -0600    \r\n (thisisa(valid)cfws)   \t ", "err"),
+  ("Fri, 21 Nov 1997 09:55:06 -060    \r\n (Thisisa(valid)cfws)   \t ", "err"),
+  ("Fri, 21  1997 09:55:06 -0600", "err"),
+  ("Fri, 21 OCT 1997 09:55:06 CST", "err"),
+  ("Fri, 21 Nov 1997 09:55:06 -060", "err"),
+  ("Fri, 21  1997 09:55:06 GT", "err"),
+  ("Tue, 26 May 2020 14:04:40 GMT", "1590501880"),
+  ("Tue, 26 May 2020 14:04:40 UT", "1590501880"),
+  ("Thu, 21 May 2020 14:04:40 UT", "1590069880"),
+  ("Tue, 26 May 2020 14:04:40 XT", "err"),
+  ("Thu, 21 May 2020 14:04:40 XT", "err"),
+  ("Thu, 21 May 2020 14:04:40 UTC", "1590069880"),
+  ("Fri, 21 Nov 1997 09:55:06 GMT (GMT)", "880106106"),
+]
+
+test "as Go's net/mail TestDateParsingCFWS: folding whitespace, comments and HTAB" {
+  for (s, want) in CFWS_DATES {
+    match parse_date(s) {
+      Ok(t) => {
+        if want == "err" {
+          expect((s, "parsed")) == (s, "an error")
+        } else if want != "none" {
+          expect((s, "${t.unix()}")) == (s, want)
+        }
+      }
+      Err(_) => expect((s, want)) == (s, "err")
+    }
+  }
+}
