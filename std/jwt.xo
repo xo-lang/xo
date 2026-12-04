@@ -63,8 +63,9 @@ pub struct Options {
   /// every one of these must be in `aud` (golang-jwt's WithAllAudiences); checked with `audience`
   pub all_audiences: List[Str] = []
   pub subject: Str? = None
+  /// `exp` must be present, a `null` one counting as absent (golang-jwt's WithExpirationRequired)
   pub require_exp: Bool = true
-  /// `nbf` must be present (golang-jwt's WithNotBeforeRequired)
+  /// `nbf` must be present, a `null` one counting as absent (golang-jwt's WithNotBeforeRequired)
   pub require_nbf: Bool = false
   /// `iat` in the future (past the leeway) is NotYetValid
   pub check_iat: Bool = false
@@ -87,7 +88,8 @@ pub open enum JwtErr {
   Subject
   /// a time claim (`exp`, `nbf`, `iat`) of the wrong type or out of range, `exp` or `iat` required and
   /// missing, or an `iss`, `sub` or `aud` that is not a string (`aud`: a string or a list of strings) when it
-  /// is checked; a `null` `iss`, `sub` or `iat` counts as absent instead (task #1373). A wrong or missing
+  /// is checked; a `null` `exp`, `nbf`, `iat`, `iss`, `sub` or `aud` counts as absent instead (tasks
+  /// #1373 and #1391). A wrong or missing
   /// issuer, audience or subject value is Issuer, Audience or Subject
   Claim(msg: Str)
   /// no key for the token's `kid`
@@ -510,7 +512,13 @@ fn string_claim(v: json.Value, name: Str) -> Str? ! JwtErr {
 
 fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
   let now = opts.now
-  match v.get("exp") {
+  // a null exp or nbf is absent, as a null iss, sub or iat is (task
+  // #1391): golang-jwt v5's registered claims decode a null into no date
+  let exp_v = match v.get("exp") {
+    Some(Null) => None
+    x => x
+  }
+  match exp_v {
     None => {
       if opts.require_exp {
         return Err(JwtErr.Claim(msg: "exp is required"))
@@ -523,7 +531,11 @@ fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
       }
     }
   }
-  match v.get("nbf") {
+  let nbf_v = match v.get("nbf") {
+    Some(Null) => None
+    x => x
+  }
+  match nbf_v {
     None => {
       if opts.require_nbf {
         return Err(JwtErr.Claim(msg: "nbf is required"))

@@ -405,6 +405,47 @@ test "a null iss, sub or iat claim is absent, as golang-jwt v5's registered clai
   expect(cat(bad, key, opts(1000))) == "claim"
 }
 
+/// exp and nbf written as null (a `Int?` field holding None encodes null).
+struct NullDates {
+  exp: Int? = None
+  nbf: Int? = None
+} derive Json
+
+/// exp as a string: of another type, which stays an error.
+struct ExpBad {
+  exp: Str?
+  nbf: Int? = None
+} derive Json
+
+test "a null exp or nbf claim is absent, as golang-jwt v5's registered claims read it (task #1391)" {
+  // the same rule as the null iss, sub and iat test above: encoding/json
+  // leaves a RegisteredClaims' *NumericDate nil for a null, so exp is a
+  // missing required claim with WithExpirationRequired and there is no
+  // not-before to check; a member of another type is still an error.
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let tok = sign(os.rand, Alg.HS256, key, NullDates{}, None)?
+  match verify_with[NullDates](tok, key, opts(1000)) {
+    Err(JwtErr.Claim(m)) => expect(m) == "exp is required"
+    _ => fault("expected Claim for a null exp")
+  }
+  var o = opts(1000)
+  o.require_exp = false
+  expect(cat(tok, key, o)) == "ok"
+  // a null nbf is no not-before: fine with require_nbf false, missing with true
+  o.require_nbf = true
+  match verify_with[NullDates](tok, key, o) {
+    Err(JwtErr.Claim(m)) => expect(m) == "nbf is required"
+    _ => fault("expected Claim for a null nbf")
+  }
+  o.require_nbf = false
+  var late = opts(9000)
+  late.require_exp = false
+  expect(cat(tok, key, late)) == "ok"
+  // only null is absent: an exp of another type is still an error
+  let bad = sign(os.rand, Alg.HS256, key, ExpBad{exp: Some("2000")}, None)?
+  expect(cat(bad, key, opts(1000))) == "claim"
+}
+
 test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {
   let claims = Claims{sub: "ann", exp: 2000, role: None}
   var cases: List[(Str, Alg, Key)] = []

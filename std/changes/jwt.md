@@ -1,5 +1,21 @@
 # std/jwt changes
 
+## 2026-12-04: fix: a null exp or nbf counts as absent, as golang-jwt's registered claims read it
+
+- Kind: fix
+- Commit: this commit
+- Found by: bug report #1391 (the same rule as task #1373, which did iss, sub and iat)
+- Go reference: github.com/golang-jwt/jwt v5.3.1 validator.go verifyExpiresAt and verifyNotBefore, and encoding/json's rule that a null leaves a *NumericDate nil
+- Test: std/jwt_test.xo "a null exp or nbf claim is absent, as golang-jwt v5's registered claims read it" (fails before: Claim "exp is not a number")
+- Shipped in: not yet released
+
+`{"exp":null}` and `{"nbf":null}` were Claim errors ("exp is not a number"),
+where golang-jwt v5 with its RegisteredClaims struct decodes a null into a
+nil date, so the claim is missing: with `require_exp` (the default) or
+`require_nbf` it is the missing-claim error ("exp is required", "nbf is
+required"), and without them the token has no expiry or not-before. An
+`exp` or `nbf` of another type still is a Claim error.
+
 ## 2026-12-04: fix: a null iss, sub or iat counts as absent, as golang-jwt's registered claims read it
 
 - Kind: fix
