@@ -155,3 +155,18 @@ test "text_handler writes as log/slog's TextHandler: quoted keys and strings (ta
   // encoding/json's floatEncoder, as before
   expect(json_lines(fn() { info("m", {"one": 1.0, "big": 1e21}) })) == ["{\"big\":1e+21,\"level\":\"INFO\",\"msg\":\"m\",\"one\":1,\"time\":\"T\"}"]
 }
+
+test "text_handler and json_handler write both fields whose dotted keys are equal, as log/slog's handlers (task #1382)" {
+  // Go 1.26: slog.Info("m", "a.b", "x", slog.Group("a", "b", "y")) gives
+  // a.b=x a.b=y; Record.fields, a Map by dotted key, kept one (a.b=y)
+  expect(text_lines(fn() {
+    info("m", {"a.b": "x", "a": group({"b": "y"})})
+  })) == ["<time> INFO m a.b=x a.b=y"]
+  expect(text_lines(fn() {
+    info("m", {"a": group({"b": 1}), "a.b": 2, "c": 3})
+  })) == ["<time> INFO m a.b=1 a.b=2 c=3"]
+  // JSONHandler writes both too: "a":{"b":"y"} and "a.b":"x"
+  expect(json_lines(fn() {
+    info("m", {"a.b": "x", "a": group({"b": "y"})})
+  })) == ["{\"a\":{\"b\":\"y\"},\"a.b\":\"x\",\"level\":\"INFO\",\"msg\":\"m\",\"time\":\"T\"}"]
+}

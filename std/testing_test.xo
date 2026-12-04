@@ -4106,9 +4106,10 @@ const SL_X3: Bool = true
 // only nested. Off, keys have no dot.
 const SL_X4: Bool = true
 // SL_X5: two fields whose dotted keys are equal (a key a.b beside a group
-// a holding b): Go's text writes both, log.Record's fields are a Map and
-// keep one. Off, such a record is not generated (task #1382).
-const SL_X5: Bool = false
+// a holding b): Go's text writes both, and so does text_handler since task
+// #1382 (it writes from Record.values). Off, such a record is not
+// generated.
+const SL_X5: Bool = true
 
 fn sl_hex(s: Str) -> Str {
   if s.is_empty() { "-" } else { s.bytes().to_hex() }

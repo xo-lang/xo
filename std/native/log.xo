@@ -831,15 +831,29 @@ fn render(json: Bool, r: log.Record) -> Str {
     var es: List[(Str, Str)] = [("time", rtjson.json_enc("", text.append_time("", ns))), ("level", rtjson.json_enc("", level_name(level))), ("msg", rtjson.json_enc("", r.msg))]
     let leaves = flat_values("", r.values)
     for (k, t) in r.fields {
+      // a top-level field writes its own value even when a group holds a
+      // member of the same dotted key (task #1382: log/slog's JSONHandler
+      // writes both "a":{"b":..} and "a.b"; fields, a Map, holds the
+      // group's text for that key)
+      let top: log.Value? = match r.values.get(k) {
+        Some(log.Value.Group(_)) | None => None
+        Some(v) => Some(v)
+      }
       // a group's member: the group's value writes it (decision 0678),
       // whatever dots the group's name has (task #1371)
-      if let Some((_, true)) = leaves.get(k) {
-        continue
+      if top == None {
+        if let Some((_, true)) = leaves.get(k) {
+          continue
+        }
       }
-      let j = match r.values.get(k) {
-        Some(log.Value.Int(_)) | Some(log.Value.UInt(_)) | Some(log.Value.Bool(_)) => t
+      let tt = match top {
+        Some(v) => value_text(v)
+        None => t
+      }
+      let j = match top {
+        Some(log.Value.Int(_)) | Some(log.Value.UInt(_)) | Some(log.Value.Bool(_)) => tt
         Some(log.Value.Float(f)) => rtjson.json_enc("", f)
-        _ => rtjson.json_enc("", t)
+        _ => rtjson.json_enc("", tt)
       }
       es.push((k, j))
     }
@@ -859,21 +873,63 @@ fn render(json: Bool, r: log.Record) -> Str {
     tag = "[${r.module}] "
   }
   var line = "${text.append_time("", secs)} ${level_name(level)} ${tag}${r.msg}"
-  let leaves = flat_values("", r.values)
-  for (k, t) in r.fields {
+  for (k, t, val) in text_fields(r) {
     // log/slog's TextHandler: a key, and a string value, quoted when
     // needsQuoting says so (task #1371); numbers, booleans, times and
     // durations as they are
-    let v = match leaves.get(k) {
-      Some((log.Value.Str(_), _)) | Some((log.Value.Any(_), _)) | None => slog_text(t)
+    let v = match val {
+      Some(log.Value.Str(_)) | Some(log.Value.Any(_)) | None => slog_text(t)
       // strconv 'g' as slog writes it: a whole number without Xo's .0
       // (decision #693; configure's text keeps it)
-      Some((log.Value.Float(_), _)) => if t.ends_with(".0") { t[0..t.len() - 2] } else { t }
+      Some(log.Value.Float(_)) => if t.ends_with(".0") { t[0..t.len() - 2] } else { t }
       _ => t
     }
     line = line + " ${slog_text(k)}=${v}"
   }
   line
+}
+
+/// The text format's fields in order, each (dotted key, text, value):
+/// the leaves of r.values (a group's members under its key), so a key
+/// a.b beside a group a holding b writes both, as log/slog's TextHandler
+/// does (task #1382); r.fields, a Map by dotted key, holds one of them.
+/// A key of r.fields no value gives (a record a test made with fields
+/// alone) follows with its text.
+fn text_fields(r: log.Record) -> List[(Str, Str, log.Value?)] {
+  var out: List[(Str, Str, log.Value?)] = []
+  var seen: Set[Str] = #{}
+  for (k, v) in r.values {
+    match v {
+      log.Value.Group(m) => {
+        for (k2, v2) in flat_list(k, m) {
+          out.push((k2, value_text(v2), Some(v2)))
+          seen.add(k2)
+        }
+      }
+      _ => {
+        out.push((k, value_text(v), Some(v)))
+        seen.add(k)
+      }
+    }
+  }
+  for (k, t) in r.fields {
+    if !seen.contains(k) {
+      out.push((k, t, None))
+    }
+  }
+  out
+}
+
+/// fs's leaves under prefix as (dotted key, value), in order.
+fn flat_list(prefix: Str, fs: Map[Str, log.Value]) -> List[(Str, log.Value)] {
+  var out: List[(Str, log.Value)] = []
+  for (k, v) in fs {
+    match v {
+      log.Value.Group(m) => out = out + flat_list(if k.is_empty() { prefix } else { join_key(prefix, k) }, m)
+      _ => out.push((join_key(prefix, k), v))
+    }
+  }
+  out
 }
 
 /// fs's leaves by dotted key (a group's members under its key, beside the

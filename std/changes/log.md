@@ -1,5 +1,21 @@
 # std/log changes
 
+## 2026-12-04: fix: text_handler and json_handler write both fields whose dotted keys are equal, as log/slog's handlers
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1371's run of task #1366's slog property (a --fuzz --ref case), finding SL_X5 (task #1382)
+- Go reference: log/slog (go1.26) text_handler.go, json_handler.go, handler.go appendAttr
+- Test: std/log_test.xo "text_handler and json_handler write both fields whose dotted keys are equal, as log/slog's handlers (task #1382)" (fails at the base); std/testing_test.xo's slog property with SL_X5 on (300 s --fuzz --ref clean)
+- Shipped in: not yet released
+
+A field `a.b` beside a group `a` holding `b` wrote one `a.b=` in text
+and dropped `"a.b"` in JSON; log/slog writes both (`a.b=x a.b=y`, and
+`"a":{"b":"y"},"a.b":"x"`), and so do text_handler and json_handler
+now. They take a top-level field's value from the record's values rather
+than `Record.fields`, a Map by dotted key, which still holds one of them.
+No API change.
+
 ## 2026-12-04: fix: text_handler quotes and writes whole Floats as log/slog's TextHandler, and a dotted group name is written once in JSON
 
 - Kind: fix
