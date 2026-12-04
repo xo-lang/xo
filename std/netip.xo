@@ -226,6 +226,50 @@ pub fn (a: Addr) is_multicast() -> Bool {
   false
 }
 
+/// Go's IsInterfaceLocalMulticast: an IPv6 address in ff01::/16 (RFC 4291
+/// 2.7.1), never an IPv4 one nor an IPv4 in IPv6.
+pub fn (a: Addr) is_interface_local_multicast() -> Bool {
+  if a.bits == 128 && !a.is_4in6() {
+    return (((hi_of(a) >> 48) & 65535) & 65295) == 65281
+  }
+  false
+}
+
+/// Go's IsLinkLocalMulticast: 224.0.0.0/24 (RFC 5771 4) or an IPv6 address
+/// in ff02::/16 (RFC 4291 2.7.1).
+pub fn (a: Addr) is_link_local_multicast() -> Bool {
+  let a1 = a.unmap()
+  if a1.bits == 32 {
+    let v = v4_of(a1)
+    return (v >> 24) == 224 && ((v >> 16) & 255) == 0 && ((v >> 8) & 255) == 0
+  }
+  if a1.bits == 128 {
+    return (((hi_of(a1) >> 48) & 65535) & 65295) == 65282
+  }
+  false
+}
+
+/// Go's IsGlobalUnicast: not the zero address, the unspecified address,
+/// a loopback, a multicast or a link-local unicast address; a private
+/// address and an IPv6 one outside 2000::/3 are still global unicast, as
+/// Go's net.IsGlobalUnicast has them.
+pub fn (a: Addr) is_global_unicast() -> Bool {
+  if a.bits == 0 {
+    return false
+  }
+  let a1 = a.unmap()
+  if a1.bits == 32 {
+    let v = v4_of(a1)
+    if v == 0 || v == 4294967295 {
+      return false
+    }
+  } else if a1.zone.is_empty() && hi_of(a1) == 0 && lo_of(a1) == 0 {
+    // the IPv6 unspecified address; `::%zone` is another address to Go
+    return false
+  }
+  !a1.is_loopback() && !a1.is_multicast() && !a1.is_link_local_unicast()
+}
+
 /// 4 bytes for IPv4, 16 for IPv6 (Go's AsSlice).
 pub fn (a: Addr) bytes() -> Bytes {
   if a.bits == 32 {

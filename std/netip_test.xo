@@ -3450,9 +3450,9 @@ test "parse_mac takes go1.26's form with no separator (b91)" {
 // Go's net/netip netip_test.go tables (Go 1.26.11; Copyright 2009 The Go
 // Authors, BSD-style license), their answers computed with Go's net/netip:
 // TestParseAddr (validIPs and invalidIPs), TestIs4AndIs6, TestIs4In6,
-// TestPrefixIsSingleIP, TestParsePrefixError, TestIPProperties (only the
-// predicates std/netip has: IsGlobalUnicast, IsInterfaceLocalMulticast and
-// IsLinkLocalMulticast have no Xo method), TestAddrWellKnown, TestPrefix,
+// TestPrefixIsSingleIP, TestParsePrefixError, TestIPProperties (all eight
+// predicates: is_global_unicast, is_interface_local_multicast and
+// is_link_local_multicast were added in task #1267), TestAddrWellKnown, TestPrefix,
 // TestPrefixMasked, TestPrefixFromInvalidBits and TestAddrFromSlice. The
 // random differential is internal/stdtest/testdata/corpus/netip.
 
@@ -3565,37 +3565,38 @@ const GO_PREFIX_ERR: List[(Str, Str)] = [
 /// The zero Addr, Go's Addr{}: no bits.
 const INVALID_ADDR: Addr = Addr{bits: 0, hi: 0, lo: 0, zone: ""}
 
-/// Go's TestIPProperties, the predicates std/netip has: (addr, link local
-/// unicast, loopback, multicast, private, unspecified).
-const GO_PROPERTIES: List[(Str, Bool, Bool, Bool, Bool, Bool)] = [
-  ("", false, false, false, false, false),
-  ("192.0.2.1", false, false, false, false, false),
-  ("::ffff:192.0.2.1", false, false, false, false, false),
-  ("2001:db8::1", false, false, false, false, false),
-  ("2001:db8::1%eth0", false, false, false, false, false),
-  ("4000::1", false, false, false, false, false),
-  ("224.0.0.1", false, false, true, false, false),
-  ("::ffff:224.0.0.1", false, false, true, false, false),
-  ("ff02::1", false, false, true, false, false),
-  ("ff02::1%eth0", false, false, true, false, false),
-  ("169.254.0.1", true, false, false, false, false),
-  ("::ffff:169.254.0.1", true, false, false, false, false),
-  ("fe80::1", true, false, false, false, false),
-  ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true, false, false, false, false),
-  ("fe80::1%eth0", true, false, false, false, false),
-  ("127.0.0.1", false, true, false, false, false),
-  ("::1", false, true, false, false, false),
-  ("ff01::1", false, false, true, false, false),
-  ("ff01::1%eth0", false, false, true, false, false),
-  ("10.0.0.1", false, false, false, true, false),
-  ("172.16.0.1", false, false, false, true, false),
-  ("192.168.1.1", false, false, false, true, false),
-  ("fd00::1", false, false, false, true, false),
-  ("::ffff:10.0.0.1", false, false, false, true, false),
-  ("::ffff:172.16.0.1", false, false, false, true, false),
-  ("::ffff:192.168.1.1", false, false, false, true, false),
-  ("0.0.0.0", false, false, false, false, true),
-  ("::", false, false, false, false, true),
+/// Go's TestIPProperties, all eight predicates: (addr, global unicast,
+/// interface-local multicast, link-local multicast, link-local unicast,
+/// loopback, multicast, private, unspecified).
+const GO_IP_PROPERTIES: List[(Str, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool)] = [
+  ("", false, false, false, false, false, false, false, false),
+  ("192.0.2.1", true, false, false, false, false, false, false, false),
+  ("::ffff:192.0.2.1", true, false, false, false, false, false, false, false),
+  ("2001:db8::1", true, false, false, false, false, false, false, false),
+  ("2001:db8::1%eth0", true, false, false, false, false, false, false, false),
+  ("4000::1", true, false, false, false, false, false, false, false),
+  ("224.0.0.1", false, false, true, false, false, true, false, false),
+  ("::ffff:224.0.0.1", false, false, true, false, false, true, false, false),
+  ("ff02::1", false, false, true, false, false, true, false, false),
+  ("ff02::1%eth0", false, false, true, false, false, true, false, false),
+  ("169.254.0.1", false, false, false, true, false, false, false, false),
+  ("::ffff:169.254.0.1", false, false, false, true, false, false, false, false),
+  ("fe80::1", false, false, false, true, false, false, false, false),
+  ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false, false, false, true, false, false, false, false),
+  ("fe80::1%eth0", false, false, false, true, false, false, false, false),
+  ("127.0.0.1", false, false, false, false, true, false, false, false),
+  ("::1", false, false, false, false, true, false, false, false),
+  ("ff01::1", false, true, false, false, false, true, false, false),
+  ("ff01::1%eth0", false, true, false, false, false, true, false, false),
+  ("10.0.0.1", true, false, false, false, false, false, true, false),
+  ("172.16.0.1", true, false, false, false, false, false, true, false),
+  ("192.168.1.1", true, false, false, false, false, false, true, false),
+  ("fd00::1", true, false, false, false, false, false, true, false),
+  ("::ffff:10.0.0.1", true, false, false, false, false, false, true, false),
+  ("::ffff:172.16.0.1", true, false, false, false, false, false, true, false),
+  ("::ffff:192.168.1.1", true, false, false, false, false, false, true, false),
+  ("0.0.0.0", false, false, false, false, false, false, false, true),
+  ("::", false, false, false, false, false, false, false, true),
 ]
 
 /// Go's TestPrefix: (prefix, Masked, Bits, contains, does not contain).
@@ -3674,10 +3675,10 @@ test "Is4In6 and Unmap follow Go (TestIs4In6)" {
 
 test "the predicates follow Go (TestIPProperties)" {
   var bad: List[Str] = []
-  for (s, llu, lo, multi, priv, unspec) in GO_PROPERTIES {
+  for (s, gu, ilm, llm, llu, lo, multi, priv, unspec) in GO_IP_PROPERTIES {
     let a = if s == "" { INVALID_ADDR } else { nt_addr(s) }
-    let got = (a.is_link_local_unicast(), a.is_loopback(), a.is_multicast(), a.is_private(), a.is_unspecified())
-    if got != (llu, lo, multi, priv, unspec) {
+    let got = (a.is_global_unicast(), a.is_interface_local_multicast(), a.is_link_local_multicast(), a.is_link_local_unicast(), a.is_loopback(), a.is_multicast(), a.is_private(), a.is_unspecified())
+    if got != (gu, ilm, llm, llu, lo, multi, priv, unspec) {
       bad.push("${s.quote()}: ${got.debug()}")
     }
   }

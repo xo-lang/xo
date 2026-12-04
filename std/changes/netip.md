@@ -1,9 +1,24 @@
 # std/netip changes
 
+## 2026-12-04: feature: is_global_unicast, is_interface_local_multicast and is_link_local_multicast (task #1267)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1263 (the three predicates Go's netip_test.go TestIPProperties has and std/netip lacked)
+- Go reference: net/netip netip.go (go1.26.11; Copyright 2009 The Go Authors, BSD-style license): IsGlobalUnicast, IsInterfaceLocalMulticast, IsLinkLocalMulticast, and netip_test.go's TestIPProperties rows
+- Test: std/netip_test.xo "the predicates follow Go (TestIPProperties)", Go's 29 rows against all eight predicates; the netip corpus's predicate string carries the three (scripts/stdcorpus netip, internal/stdtest/testdata/corpus/netip), and a resolved call from it in stdcoverage -since=origin/main
+- Shipped in: not yet released
+
+`Addr.is_global_unicast` is not the zero, unspecified, loopback, multicast
+or link-local unicast address (a private address and an IPv6 one outside
+2000::/3 are still global unicast, as Go's net.IsGlobalUnicast has them);
+`is_interface_local_multicast` is an IPv6 address in ff01::/16;
+`is_link_local_multicast` is 224.0.0.0/24 or an IPv6 address in ff02::/16.
+
 ## 2026-12-03: test: Go's net/netip test tables, in the module's own tests (task #1263)
 
 - Kind: test
-- Commit: this commit
+- Commit: this push
 - Found by: task #1263 (test gaps against Go's own tests)
 - Go reference: net/netip netip_test.go (go1.26.11; Copyright 2009 The Go Authors, BSD-style license): TestParseAddr (validIPs and invalidIPs), TestIs4AndIs6, TestIs4In6, TestPrefixIsSingleIP, TestParsePrefixError, TestIPProperties, TestAddrWellKnown, TestPrefix, TestPrefixMasked, TestPrefixFromInvalidBits, TestAddrFromSlice
 - Test: std/netip_test.xo, 10 new tests (xo test --std-module=netip: 17 passed); every case equal
@@ -11,9 +26,8 @@
 
 No difference found. The tables' answers were computed with Go's net/netip;
 internal/stdtest/testdata/corpus/netip keeps the wider seeded differential.
-std/netip has no IsGlobalUnicast, IsInterfaceLocalMulticast or
-IsLinkLocalMulticast method, so Go's rows for those predicates are not
-ported (their flags are Go's, not checked here).
+TestIPProperties checks all eight predicates, the three added in the same
+push (task #1267) included.
 
 ## 2026-11-24: fix: parse_mac takes a MAC address with no separator (b91)
 

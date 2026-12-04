@@ -20,8 +20,9 @@ func netipAddrText(a netip.Addr) string {
 		}
 		return "0"
 	}
-	return fmt.Sprintf("%d|%s|%s|%s|%s%s%s%s%s%s%s%s|%s|%s", a.BitLen(), hex.EncodeToString(ip[:]), textOf(a.Zone()), textOf(a.String()),
+	return fmt.Sprintf("%d|%s|%s|%s|%s%s%s%s%s%s%s%s%s%s%s|%s|%s", a.BitLen(), hex.EncodeToString(ip[:]), textOf(a.Zone()), textOf(a.String()),
 		b(a.Is4()), b(a.Is6()), b(a.Is4In6()), b(a.IsLoopback()), b(a.IsPrivate()), b(a.IsUnspecified()), b(a.IsLinkLocalUnicast()), b(a.IsMulticast()),
+		b(a.IsGlobalUnicast()), b(a.IsInterfaceLocalMulticast()), b(a.IsLinkLocalMulticast()),
 		textOf(a.Unmap().String()), hex.EncodeToString(a.AsSlice()))
 }
 
@@ -292,7 +293,7 @@ fn ip16(a: netip.Addr) -> Str {
 }
 
 fn addr_text(a: netip.Addr) -> Str {
-  "${a.bits}|${ip16(a)}|${a.zone}|${a}|${bit(a.is_4())}${bit(a.is_6())}${bit(a.is_4in6())}${bit(a.is_loopback())}${bit(a.is_private())}${bit(a.is_unspecified())}${bit(a.is_link_local_unicast())}${bit(a.is_multicast())}|${a.unmap()}|${a.bytes().to_hex()}"
+  "${a.bits}|${ip16(a)}|${a.zone}|${a}|${bit(a.is_4())}${bit(a.is_6())}${bit(a.is_4in6())}${bit(a.is_loopback())}${bit(a.is_private())}${bit(a.is_unspecified())}${bit(a.is_link_local_unicast())}${bit(a.is_multicast())}${bit(a.is_global_unicast())}${bit(a.is_interface_local_multicast())}${bit(a.is_link_local_multicast())}|${a.unmap()}|${a.bytes().to_hex()}"
 }
 
 /// The addresses that parse, in order: the probes of PREFIXES.

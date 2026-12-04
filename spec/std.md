@@ -7417,7 +7417,9 @@ pub fn parse_prefix(s: Str) -> Prefix ! ParseErr
 pub fn addr_from_bytes(b: Bytes) -> Addr?      // 4 or 16 bytes
 pub fn lookup(n: Net, host: Str) -> List[Addr] ! NetErr uses net.dial   // decision 0406
 fn (a: Addr) is_4() -> Bool                   // also is_6, is_4in6, is_loopback, is_private,
-                                              // is_unspecified, is_link_local_unicast, is_multicast
+                                              // is_unspecified, is_link_local_unicast, is_multicast,
+                                              // is_global_unicast, is_interface_local_multicast,
+                                              // is_link_local_multicast
 fn (a: Addr) unmap() -> Addr
 fn (a: Addr) bytes() -> Bytes                 // 4 or 16 bytes (AsSlice)
 fn (a: Addr) display() -> Str                 // 1.2.3.4, 2001:db8::1, ::ffff:1.2.3.4, fe80::1%eth0
