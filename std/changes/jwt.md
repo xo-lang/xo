@@ -1,5 +1,30 @@
 # std/jwt changes
 
+## 2026-12-04: test: a Go reference property for signing and parsing
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1420 (a Go reference property for std/jwt against github.com/golang-jwt/jwt/v5)
+- Go reference: github.com/golang-jwt/jwt/v5 v5.3.1 (SigningMethodHS/RS/PS/ES/EdDSA, SignedString, NewParser with WithValidMethods, WithLeeway, WithTimeFunc, WithExpirationRequired, WithNotBeforeRequired, WithIssuedAt, WithIssuer, WithAudience, WithSubject), with scripts/stdcorpus/jwtoracle's fixed keys and category names
+- Test: std/jwt_test.xo, 16 tests: one reference property; `xo test --std-module=jwt` 16 passed; `xo test --std-module=jwt --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass, each case also asking both sides to reject an unsigned none, a signed none, the alg confusion attack (an HS256 token whose HMAC secret is the RSA public key's PEM, verified with the RSA key), a truncated token, a segment too many and a signature segment from another token
+- Shipped in: not yet released
+
+internal/goref/jwt signs claims with the oracle's keys and signs or
+parses for the property: Xo signs every token and Go parses it (changed
+as an attacker could, expired, not before, a wrong alg, none, malformed,
+one wrong expected claim at most), and for the deterministic algorithms
+(HS*, RS* and EdDSA) Go signs the same claims and the tokens are compared
+byte for byte. PS* and ES* signatures are randomized, so only their
+categories are compared. The other direction, Go's tokens under Xo's
+parser, is the committed corpus and the jwtfuzz kind. Two mapping
+choices, both accepted by the lead: a future iat is golang-jwt's
+ErrTokenUsedBeforeIssued (an invalid claim) but std/jwt documents it as
+NotYetValid, so the reference maps it so; and multi-error tokens are not
+generated, because golang-jwt reports every claim error and jwtoracle
+names the first of expired, notyet, issuer, audience, subject and claim,
+while std/jwt returns the first error of its own check order. No std/jwt
+behavior changed.
+
 ## 2026-12-04: fix: a null exp or nbf counts as absent, as golang-jwt's registered claims read it
 
 - Kind: fix

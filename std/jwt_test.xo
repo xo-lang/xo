@@ -489,3 +489,265 @@ test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {
   }
   expect(bad) == []
 }
+
+
+// The Go reference property (decision 0764 item 7, task #1420):
+// internal/goref/jwt signs with golang-jwt/jwt/v5 v5.3.1 and parses, with
+// the oracle's (scripts/stdcorpus/jwtoracle) fixed keys and category
+// names; `xo test --fuzz --ref` compares std/jwt. Xo signs every token
+// here and Go parses it; the other direction (Go's tokens under Xo's
+// parser) is the committed corpus (internal/stdtest/testdata/corpus/jwt)
+// and the jwtfuzz kind. For the deterministic algorithms (HS*, RS* and
+// EdDSA) the property compares the token Go signs with Xo's byte for
+// byte; PS* and ES* signatures are randomized, so their categories are.
+
+const HMAC_SECRET: Str = "secret-for-jwt-tests-0123456789abcdef"
+
+/// (name, private key PEM, public key PEM)
+const KEYS: List[(Str, Str, Str)] = [
+  ("rsa", "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDB4VbTYTHERXZ/\n9ObD76o0l4GPFoyb+5KOqnGnhlq3t7e8s09gdi6sGOGrVHbQK7FBrHt9Z0l2XY5A\npoVMq+q2LW81n7fdRaHtpkTuetISI4xkC1/Px3Akgqr4btBs1ZvA+uUiJfkB6p2i\nrnz8TzZleAuLaKezvGQOkSIiDkTnfQJR72VCPDAC+iL7QblYkDRXRp6PQKr/KD5/\nW9swaUFopFPDQFkVeAxSjVqlZtdQJtdpmrmn3EZbuEUb6i8YoUdOLhDuJ9NnCOOE\nPvbyIwl4Fv4bM8a3Wrbw1Sgj9bWQ+qG3aO/CLB+63b4SmJ/D10R6dPapchK56wfL\n1TUf90yLAgMBAAECggEAFTl8flaBEroB/38JdkC58tj1K3tt+DOBt1GMcKkCLGOV\n3zgIBAjcEiYFKnLsMNzfok9mE3PntGgIhyZTqHGXl8sAhi/OepBBallN6YeTkL3I\nhDlEi2QLcEvHuLu04H0/+E/fHq5mhKGxERql/x8S1ufd56yU01XX5EpaIL1MKMUz\nTEVCuuYaQ1ckXwSEL1bVehGXiayqkiPwa0Sqf7Cxt3doTUnrZPKJnZjOXS/ZtuM3\nZj0JreMA0iEIxto2R4iATsuj4MsXGuA31COnfDHY1nFQFmZTaV3BHWgE7ry+xd//\nJIvd/MkLQRG5+qeFn7504bdm+kKa0dR4ymulCOIycQKBgQDSTlaUlNbMG/wB04Jt\nv7uNTfKz+mYiqGKBHzDYhGiUaJJXxC043AZIZstPPsNQ0fmc0d15kasbLEf3pHFA\nqX429xxwD87x/ARBgr9PKBRbyH7aZkSdTOtXWRecdpbCh6QCTw/U6CGk0f0rHRgT\nEPZl56MJ5BHYLe4r+cIKqNyCOwKBgQDsAV1eeLxJrZoIvj1jVKRPXpHI9abEZgat\nweXU3IXu6rpgKplIjLp7m1Dc48kViIJR7inDE+bjrItxK6YQd0fAImd5EVZ5w2QF\na7lwGF4Irq3VQKHPYiai78fhm6YCcmBYarh2sQqRYp/qq192Z+hk0hLuMUZthVKZ\nGWfE8vvp8QKBgGb0CLiWII0tSfJO6/P0P8mOFjl7ZJKk4gwaC9yC/XthsfqbRBQo\nyj6ZbAAwVodzM4JMzuJbqGsWA2k9LGAeWXZpBJfrdUDLQf4cFrGWiljgTxF1rTNg\nW3mYWNG00FsM8gJbWAG/XfEFB64agRWcYTND8XG/H+k3mvgWPaLgRYrPAoGBANhr\nP/Xb/b4Kxk/yNFUcTzjBXirMqcs8TC+WuW4Dc4ZuFc8OAVZ4RqIHAZYuBD4M2oTL\nQ9yyKW7q0UxMXJKI73EPm5d4ALbUKKqX6IsUrVaE6L+/7yI/vXJ5M/B9TTS9MgCi\njNm67Bf6Ou91i6sHCiM6SUXIRe807VOb6n6+26fhAoGBAKoVJLW4AE6RUm/AnCdA\n1nf6UF5mwhQ3ZfxLkw8nHUP3X5QOJ1GcCAR8oIshARBb6Grf96vO4QFQxi9YNOjq\n10309Htd0Ejcc3usUj+MFsswG6AtkXKTE0x6gjoIQRoSX+FJqvKzeh2p35KsZeXC\nZComAH7nKEXIAUHFDCTh1yku\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAweFW02ExxEV2f/Tmw++q\nNJeBjxaMm/uSjqpxp4Zat7e3vLNPYHYurBjhq1R20CuxQax7fWdJdl2OQKaFTKvq\nti1vNZ+33UWh7aZE7nrSEiOMZAtfz8dwJIKq+G7QbNWbwPrlIiX5Aeqdoq58/E82\nZXgLi2ins7xkDpEiIg5E530CUe9lQjwwAvoi+0G5WJA0V0aej0Cq/yg+f1vbMGlB\naKRTw0BZFXgMUo1apWbXUCbXaZq5p9xGW7hFG+ovGKFHTi4Q7ifTZwjjhD728iMJ\neBb+GzPGt1q28NUoI/W1kPqht2jvwiwfut2+Epifw9dEenT2qXISuesHy9U1H/dM\niwIDAQAB\n-----END PUBLIC KEY-----\n"),
+  ("rsa2", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDaX5Xlv2rbmwqM\nVaX8kS8HHFi0h0aC5H1NeHA51bBz0Ip+G7MebEHAtfik1SY0A5XH+xXd/clHNywu\noHXuVNQ8ZvPJHAcvmLN5MpwPE2Yh7ykieNErqt1D8Zf49M6EfofUbDz2z7NZ2aY+\nkunPexN6hO2yU2D71m9bTRrLu/2Q8i2WedD3n0mfev6xLd/VjYUAtniPSxMSiULV\niVEmmVyyCBc5+a0EqMJhbblf3FtdG1LZe4R7jy38w8D3kSxBdRekFMll4ccyb5Y1\nDfeLmemr8u4Y+2pnivH22DjzmY5q4wKgYnwkK4xyHNx/4FY8/8wIDVS+dKWa+6m8\nAfgu/BS/AgMBAAECggEAFJXiKZBL4HvTGLuSNCbzifYQHqSJ7xje/wiVe747Lg/A\nnna6AeouoJ4G3HMDcO/NlNaEjzK3YLFAxvx1YYw5naAO5yxvOPtqH8i3kWxAun4z\nIH7HKRioVxlVPDDHrxHGeC3j6VhXDedIlql+xQJTKb+SMLdPcy4ZvT+dgQstshYV\nvVrZ4v1E5AIix5fnIqEoRy2+2jzO55PYoU2XjYTIq4+ifJcc5/8Chh3+W1OA6TRF\nA2YJ2Nsa1yetg9FQd0dwgj2uLUj4caoK/gBDzT+gooQCedTWcB3eZqaTeqfRGgTe\noPqwLg9TPECICiPg2XDk43E52DvQChEg96RMxdsCkQKBgQD17HHd4YUQl6FJoUvq\n8/pefkYgf46pz5zJIxifugtfdJvIsl6635ie1Nj3mtvxaZN+dkYLT0SXiFp9haW7\nICMjj8hAbWXgAg3eXMce79MNM8tFxAbvl0NjdmgePTkw8DtI/r5eyJRMB4e2MHn2\n5U2GWGqy/OKocOybUzsicG1phQKBgQDjUijMo5rENQ625YFgmKIHv8PhYrUnXCte\nYjVRvZeYSMOnnFcs22QRxGrNe6nMyp/asyOvwBm0R2OEcI8wy3dBf12BzaxQKjqS\n9rj5CF3H6RYhQK3b/HBkdnPUDVdXhNmWv1apYpKjzPbuAqlLUKmjvCUF+Vvxe+QA\nXxxYLsdWcwKBgErChV8RVtVTcymiCiUz5DHjq0fn3yPKRHx02eB8u0ZaeZ1KdDfV\nD12BkS+8eQ5rrPXt2J9Jiq2SOwgbn+VCAMynwhWr7CNsHHEzvSiveXZy/2GHFSCy\n2D6dWUuQCxnQfgVTw+WmjkaKp3wAQqOG08l6iX0+GV1hbtxNMhXnHavNAoGAQGiC\nCOF+M4O5BJdonf8BQeLS1GSMYXebDiYTZ3KppktPrIj+pkYPR314qXoVdWIgAu5o\n+R4b6lmj192wpKmxw4wb6XBmF1yvtf5UELOPJtpjG87gtAkFq2FoljelfLW2lSDn\npBy64dBsUqnMX/ud5Tek4dlydKyewIAyXsX6UwMCgYEAxQ0Z02/0vmOfN2PFkdr+\nUdVE8gJmsWypC8LFqJmlywK2yr6Yw0MntMfFakrv7mEXk6wzdLeYBHcDr4JvO/r7\nOjo/SkUjoxntGBvG2su8oeiYZqGKhV/AlYdFxPu4PoSiPGORLT0jNnGXoX6Jj1HD\nYS0GygF82QrQefewur05mKo=\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2l+V5b9q25sKjFWl/JEv\nBxxYtIdGguR9TXhwOdWwc9CKfhuzHmxBwLX4pNUmNAOVx/sV3f3JRzcsLqB17lTU\nPGbzyRwHL5izeTKcDxNmIe8pInjRK6rdQ/GX+PTOhH6H1Gw89s+zWdmmPpLpz3sT\neoTtslNg+9ZvW00ay7v9kPItlnnQ959Jn3r+sS3f1Y2FALZ4j0sTEolC1YlRJplc\nsggXOfmtBKjCYW25X9xbXRtS2XuEe48t/MPA95EsQXUXpBTJZeHHMm+WNQ33i5np\nq/LuGPtqZ4rx9tg485mOauMCoGJ8JCuMchzcf+BWPP/MCA1UvnSlmvupvAH4LvwU\nvwIDAQAB\n-----END PUBLIC KEY-----\n"),
+  ("p256", "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgdZudbn82KK6ToN5K\nhguL9VxnTS6RI6YWkiFZsZDOmwShRANCAAQTdSfQcmyCEGbTxpGvMCpqt7+og3xZ\nj8bNz2+LdeS5RASHtjcVTY6annrHSO15nje7cjPweljkgbI1nk1+Clc9\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEE3Un0HJsghBm08aRrzAqare/qIN8\nWY/Gzc9vi3XkuUQEh7Y3FU2Omp56x0jteZ43u3Iz8HpY5IGyNZ5NfgpXPQ==\n-----END PUBLIC KEY-----\n"),
+  ("p384", "-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDBPQhxZjLS6WFt9TZlD\nxuyqHzRFm6sviHubQrLKIsieoJQLiUHmAMTacr2zf1SnVAKhZANiAAQMPN4G63Ek\nIrDNpcLT1Acg84StnU33I5tOYSp+NmFj6lu52RE5uLfwO3ry3bWnNmHwd2BoqwxB\ni3FVFn8GEuKtGMVy31oOaycAni1P6z4RWzQxQfVEWGaLTumcjO15Qcg=\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEDDzeButxJCKwzaXC09QHIPOErZ1N9yOb\nTmEqfjZhY+pbudkRObi38Dt68t21pzZh8HdgaKsMQYtxVRZ/BhLirRjFct9aDmsn\nAJ4tT+s+EVs0MUH1RFhmi07pnIzteUHI\n-----END PUBLIC KEY-----\n"),
+  ("p521", "-----BEGIN PRIVATE KEY-----\nMIHuAgEAMBAGByqGSM49AgEGBSuBBAAjBIHWMIHTAgEBBEIB3c2vMofya6ZZrTXp\n+5HAiuxs7TInCz80d0s5t4qL0hsW5dxdAG/Kv4F0ZrEdXozDev0oKKcD9uqEZfJd\ncJw1M9OhgYkDgYYABAFACIHpuD0DSNkETYADd4AYFil0XLpNJlVISKNua8lT6q5R\n2/vjdeHXikg7YgsIOFti13HTnHov/8CRO2an0/Bx9AGZL4jE5spdSnpb/QdVoL/K\nzgJp07IOT0jVMqSHutT0WWfYOa2ZxqZnF1lbqKa0LSnWr1x8qqiTx2LrI0bAxyEm\nHA==\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBQAiB6bg9A0jZBE2AA3eAGBYpdFy6\nTSZVSEijbmvJU+quUdv743Xh14pIO2ILCDhbYtdx05x6L//AkTtmp9PwcfQBmS+I\nxObKXUp6W/0HVaC/ys4CadOyDk9I1TKkh7rU9Fln2DmtmcamZxdZW6imtC0p1q9c\nfKqok8di6yNGwMchJhw=\n-----END PUBLIC KEY-----\n"),
+  ("ed25519", "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC7Z8Ua7ufdSALkYsD/akRduAGTeVMHobs5KcOahwkRv\n-----END PRIVATE KEY-----\n", "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAmtD1+qnxS5ac/r6NLnoHFt+7PAraxfLpVr3bdVEfSwc=\n-----END PUBLIC KEY-----\n"),
+]
+
+
+fn jr_der(text: Str) -> Bytes {
+  crypto.pem_decode(text)[0].bytes
+}
+
+fn jr_pem(name: Str) -> Bytes {
+  for (n, _priv, pubpem) in KEYS {
+    if n == name {
+      return pubpem.bytes()
+    }
+  }
+  fault("no key ${name}")
+}
+
+fn jr_pub(name: Str) -> Key {
+  if name == "hmac" {
+    return Key.Hmac(secret: Secret.new(HMAC_SECRET.bytes()))
+  }
+  for (n, _priv, pubpem) in KEYS {
+    if n == name {
+      return Key.Public(key: crypto.parse_public_key(jr_der(pubpem)).ok() ?? fault("public key"))
+    }
+  }
+  fault("no key ${name}")
+}
+
+fn jr_priv(name: Str) -> Key {
+  if name == "hmac" {
+    return Key.Hmac(secret: Secret.new(HMAC_SECRET.bytes()))
+  }
+  for (n, priv, _pub) in KEYS {
+    if n == name {
+      return Key.Private(key: crypto.parse_private_key(jr_der(priv)).ok() ?? fault("private key"))
+    }
+  }
+  fault("no key ${name}")
+}
+
+fn jr_alg(s: Str) -> Alg {
+  match s {
+    "HS256" => Alg.HS256
+    "HS384" => Alg.HS384
+    "HS512" => Alg.HS512
+    "RS256" => Alg.RS256
+    "RS384" => Alg.RS384
+    "RS512" => Alg.RS512
+    "PS256" => Alg.PS256
+    "PS384" => Alg.PS384
+    "PS512" => Alg.PS512
+    "ES256" => Alg.ES256
+    "ES384" => Alg.ES384
+    "ES512" => Alg.ES512
+    "EdDSA" => Alg.EdDSA
+    _ => fault("no alg ${s}")
+  }
+}
+
+fn jr_key_name(a: Alg) -> Str {
+  match a {
+    HS256 | HS384 | HS512 => "hmac"
+    RS256 | RS384 | RS512 | PS256 | PS384 | PS512 => "rsa"
+    ES256 => "p256"
+    ES384 => "p384"
+    ES512 => "p521"
+    EdDSA => "ed25519"
+  }
+}
+
+/// Whether the signature is the same on every run (golang-jwt's
+/// signatures are; PS* and ES* read crypto/rand).
+fn jr_det(a: Alg) -> Bool {
+  match a {
+    HS256 | HS384 | HS512 | RS256 | RS384 | RS512 | EdDSA => true
+    PS256 | PS384 | PS512 | ES256 | ES384 | ES512 => false
+  }
+}
+
+/// The category of a verification, named as scripts/stdcorpus/jwtoracle
+/// names it.
+fn jr_cat(tok: Str, key: Key, o: Options) -> Str {
+  match verify_with[json.Value](tok, key, o) {
+    Ok(_) => "ok"
+    Err(JwtErr.Malformed(_)) => "malformed"
+    Err(JwtErr.Alg(_)) => "alg"
+    Err(JwtErr.Signature) => "signature"
+    Err(JwtErr.Expired(_)) => "expired"
+    Err(JwtErr.NotYetValid(_)) => "notyet"
+    Err(JwtErr.Issuer) => "issuer"
+    Err(JwtErr.Audience) => "audience"
+    Err(JwtErr.Subject) => "subject"
+    Err(JwtErr.Claim(_)) => "claim"
+    Err(_) => "other"
+  }
+}
+
+/// The segment with its first character replaced by another base64url
+/// one (jwtoracle's flip).
+fn jr_flip(seg: Str) -> Str {
+  if seg.is_empty() {
+    return seg
+  }
+  let b = seg.bytes()
+  let c = if b[0] == 'A' { "B" } else { "A" }
+  "${c}${seg[1..]}"
+}
+
+fn jr_b64(s: Str) -> Str {
+  base64.encode(s.bytes(), base64.Base64.RawUrl)
+}
+
+test "std/jwt answers as golang-jwt/jwt v5 (reference internal/goref/jwt)" for g: testing.Gen {
+  testing.reference("jwt")
+  let algname = g.pick(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"])
+  let alg = jr_alg(algname)
+  let keyname = jr_key_name(alg)
+  let kid = g.pick(["", "", "k1", "rot-2"])
+  let with_aud = g.chance(2)
+  let with_iss = g.chance(2)
+  let with_sub = g.chance(2)
+  let aud = g.pick(["x", "y"])
+  let iss = g.pick(["me", "you"])
+  let sub = g.pick(["ann", "bob"])
+  // a sorted object, as Go's MapClaims encodes on its own: at most one
+  // claim error (a claim of the wrong type is the only error then), as
+  // golang-jwt reports every claim error and jwtoracle names the first
+  // of expired, notyet, issuer, audience, subject, claim
+  let bad_exp = g.chance(8)
+  let has_nbf = !bad_exp && g.chance(2)
+  let req_nbf = !bad_exp && g.chance(8)
+  var fields: List[(Str, json.Value)] = []
+  if with_aud {
+    fields.push(("aud", json.Value.List(items: [json.Value.Str(s: aud)])))
+  }
+  if bad_exp {
+    fields.push(("exp", json.Value.Str(s: "soon")))
+  } else {
+    fields.push(("exp", json.Value.Int(n: g.pick([1500, 2000, 3000]))))
+    if g.chance(3) {
+      fields.push(("iat", json.Value.Int(n: g.pick([500, 1500, 2500]))))
+    }
+  }
+  if with_iss {
+    fields.push(("iss", json.Value.Str(s: iss)))
+  }
+  if has_nbf {
+    fields.push(("nbf", json.Value.Int(n: g.pick([400, 1500, 2500]))))
+  }
+  if with_sub {
+    fields.push(("sub", json.Value.Str(s: sub)))
+  }
+  let claims = json.Value.Object(fields: fields)
+  let kidopt = if kid == "" { None } else { Some(kid) }
+  if jr_det(alg) && g.int_in(0, 2) == 0 {
+    // Go signs the same claims with the same key: the token must be the same
+    let tok = sign(os.rand, alg, jr_priv(keyname), claims, kidopt)?
+    let input = [algname, claims.encode().bytes().to_hex(), kid.bytes().to_hex(), keyname].join("\n").bytes()
+    g.expect("sign", input, tok.bytes().to_hex())
+  } else {
+    // Xo signs, Go parses: the category of the token, changed as an
+    // attacker could; a claim is only expected when the token has it, so
+    // Go's required-claim-missing (Issuer, Audience or Subject here) is
+    // not reached, and one expected claim at most
+    var tok = sign(os.rand, alg, jr_priv(keyname), claims, kidopt)?
+    let parts = tok.split(".")
+    match g.int_in(0, 6) {
+      1 => tok = "${parts[0]}.${jr_flip(parts[1])}.${parts[2]}"
+      2 => tok = "${parts[0]}.${parts[1]}.${jr_flip(parts[2])}"
+      3 => tok = "${parts[0]}.${parts[1]}."
+      4 => tok = "${jr_b64("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.${parts[1]}."
+      5 => tok = g.pick(["abc", "a.b.c", "a.b.c.d", ""])
+      _ => {}
+    }
+    let now = g.pick([1000, 1999, 2000, 2500])
+    let leeway = g.pick([0, 0, 5, 600])
+    var o = Options{algs: [alg], now: Time.UNIX_EPOCH + Duration.from_secs_int(now), leeway: Duration.from_secs_int(leeway)}
+    // a required missing nbf is itself a claim error: nothing else may
+    // fail then (golang-jwt names a claim only after the other categories)
+    let missing_nbf = req_nbf && !has_nbf
+    if !bad_exp && !missing_nbf {
+      let meta = g.int_in(0, 3)
+      if meta == 1 && with_iss {
+        o.issuer = Some(g.pick([iss, "you"]))
+      } else if meta == 2 && with_aud {
+        o.audience = Some(g.pick([aud, "z"]))
+      } else if meta == 3 && with_sub {
+        o.subject = Some(g.pick([sub, "bob"]))
+      }
+    }
+    o.require_exp = !g.chance(4)
+    o.require_nbf = req_nbf
+    o.check_iat = !bad_exp && !missing_nbf && g.chance(4)
+    let allowed = if g.chance(4) { g.pick(["HS256", "RS256", "ES256", "EdDSA", "PS256"]) } else { algname }
+    o.algs = [jr_alg(allowed)]
+    let issv = o.issuer ?? ""
+    let audv = o.audience ?? ""
+    let subv = o.subject ?? ""
+    let input = [tok.bytes().to_hex(), keyname, allowed, "${now}", "${leeway}", issv.bytes().to_hex(), audv.bytes().to_hex(), subv.bytes().to_hex(), (if o.require_exp { "1" } else { "0" }), (if o.require_nbf { "1" } else { "0" }), (if o.check_iat { "1" } else { "0" })].join("\n").bytes()
+    g.expect("verify", input, jr_cat(tok, jr_pub(keyname), o).bytes().to_hex())
+  }
+
+  // the attacks a token must not pass, compared with Go's verdict (kind
+  // reject): an unsigned and a signed none, the alg confusion attack (an
+  // HS256 token whose HMAC secret is the RSA public key's PEM, verified
+  // with the RSA key), a truncated token, one segment too many, and a
+  // signature segment swapped in from another token; tampered payloads
+  // and signatures are the mutations above
+  let attack = g.int_in(0, 5)
+  var atok = ""
+  if attack == 0 {
+    atok = "${jr_b64("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.${jr_b64(claims.encode())}."
+  } else if attack == 1 {
+    atok = "${jr_b64("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.${jr_b64(claims.encode())}.${jr_b64("sig")}"
+  } else if attack == 2 {
+    let h = jr_b64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")
+    let p = jr_b64(claims.encode())
+    let sig = crypto.hmac(crypto.Hash.Sha256, jr_pem("rsa"), "${h}.${p}".bytes())
+    atok = "${h}.${p}.${base64.encode(sig, base64.Base64.RawUrl)}"
+  } else if attack == 3 {
+    atok = "a.b"
+  } else if attack == 4 {
+    atok = "a.b.c.d"
+  } else {
+    let mine = sign(os.rand, alg, jr_priv(keyname), claims, kidopt)?
+    let other = sign(os.rand, alg, jr_priv(keyname), json.Value.Object(fields: [("exp", json.Value.Int(n: 3000))]), kidopt)?
+    let m = mine.split(".")
+    let o = other.split(".")
+    atok = "${m[0]}.${m[1]}.${o[2]}"
+  }
+  let akeyn = if attack == 2 { "rsa" } else { keyname }
+  let aalgn = if attack == 2 { "HS256" } else { algname }
+  let ao = Options{algs: [jr_alg(aalgn)], now: Time.UNIX_EPOCH + Duration.from_secs_int(1000)}
+  let rej = match verify_with[json.Value](atok, jr_pub(akeyn), ao) {
+    Ok(_) => "n"
+    Err(_) => "y"
+  }
+  let ainput = [atok.bytes().to_hex(), akeyn, aalgn].join("\n").bytes()
+  g.expect("reject", ainput, rej.bytes().to_hex())
+}
