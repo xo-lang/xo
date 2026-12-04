@@ -543,16 +543,22 @@ pub fn (im: Image) chroma_height() -> Int {
 }
 
 /// A zeroed image of the model with tight rows from (0, 0) (pix all 0; a
-/// Paletted one has an empty palette, set it before png.encode). Faults for
-/// a width or height under 1 and for YCbCr (planes, not pix).
+/// Paletted one has an empty palette, set it before png.encode). A width or
+/// height of 0 gives an empty image (no pixels), as Go's NewRGBA(Rectangle{})
+/// does. Faults for a negative size, a size whose pixel bytes pass Int.max
+/// (Go's "huge or negative dimensions") and for YCbCr (planes, not pix).
 pub fn blank(width: Int, height: Int, model: Model) -> Image {
-  if width < 1 || height < 1 {
+  if width < 0 || height < 0 {
+    fault("image: bad size ${width}x${height}")
+  }
+  let bpp = model_bpp(model)
+  if width > 0 && bpp > 0 && height > Int.max / width / bpp {
     fault("image: bad size ${width}x${height}")
   }
   if model == Model.YCbCr {
     fault("image: blank YCbCr image (it has planes, not pix)")
   }
-  Image{width: width, height: height, model: model, pix: Bytes.zeroed(width * height * model_bpp(model))}
+  Image{width: width, height: height, model: model, pix: Bytes.zeroed(width * height * bpp)}
 }
 
 /// The bytes of one pixel of a pix model: Gray 1, Gray16 2, Paletted 1,

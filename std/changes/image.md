@@ -1,5 +1,17 @@
 # std/image changes
 
+## 2026-12-04: behavior: blank at width or height 0 gives an empty image, as Go's NewRGBA(Rectangle{}) (task #1345)
+
+- Kind: behavior
+- Commit: this push
+- Found by: task #1345 (owner ask #677, xw decision #685: match Go)
+- Go reference: image.NewRGBA and the other New* constructors (image.go pixelBufferLength: a zero area is an empty Pix, negative or huge dimensions panic)
+- Test: std/image_test.xo "blank at width or height 0 is an empty image, as Go's NewRGBA(Rectangle{}) (task #1345, owner ask #677)" (faulted before)
+- Shipped in: not yet released
+
+`blank(width, height, model)` faulted for a width or height under 1. A width or height of 0 now gives an image with
+no pixels; a negative size, or one whose pixel bytes pass `Int.max`, still faults, as Go's constructors panic.
+
 ## 2026-12-04: fix: scale with ApproxBiLinear copies when dr and sr have the same size (task #1353)
 
 - Kind: fix

@@ -11932,7 +11932,7 @@ enum Model { Gray, Gray16, Paletted, RGBA, NRGBA, RGBA64, NRGBA64, CMYK, YCbCr }
 struct Image { width: Int, height: Int, model: Model, pix: Bytes, stride: Int = 0, palette: List[Int] = [], min_x: Int = 0, min_y: Int = 0,
                y: Bytes = b"", cb: Bytes = b"", cr: Bytes = b"", y_stride: Int = 0, c_stride: Int = 0, subsample: Subsample = S444 }
 enum Subsample { S444, S440, S422, S420, S411, S410 } derive Eq, Display  // Go's YCbCrSubsampleRatio
-fn blank(width: Int, height: Int, model: Model) -> Image   // zeroed tight pixels; faults for a size under 1 or YCbCr
+fn blank(width: Int, height: Int, model: Model) -> Image   // zeroed tight pixels; size 0 is empty; faults for a negative or overflowing size or YCbCr
 fn (m: Model) bytes_per_pixel() -> Int           // 1 Gray, Paletted; 2 Gray16; 4 RGBA, NRGBA, CMYK; 8 RGBA64, NRGBA64; 0 YCbCr
 fn (im: Image) chroma_width() -> Int             // a YCbCr chroma plane's width (the width for other models)
 fn (im: Image) chroma_height() -> Int

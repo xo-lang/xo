@@ -981,3 +981,13 @@ test "as Go's TestClip: the clipped rectangle and source and mask points" {
     }
   }
 }
+
+test "blank at width or height 0 is an empty image, as Go's NewRGBA(Rectangle{}) (task #1345, owner ask #677)" {
+  // Go 1.26: NewRGBA(Rectangle{}), NewGray(Rect(0, 0, 5, 0)) and
+  // NewNRGBA64(Rect(0, 0, 0, 3)) give len(Pix) 0 and an empty Bounds
+  for (w, h, m) in [(0, 0, Model.RGBA), (5, 0, Model.Gray), (0, 3, Model.NRGBA64), (0, 0, Model.Paletted)] {
+    let im = blank(w, h, m)
+    expect(im.pix.len()) == 0
+    expect((im.width, im.height)) == (w, h)
+  }
+}
