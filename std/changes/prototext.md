@@ -1,5 +1,16 @@
 # std/prototext changes
 
+## 2026-12-04: test: protobuf-go's decode and encode rows over every scalar form
+
+- Kind: test
+- Commit: this push
+- Found by: task #1343: the named cases of #1286 left the scalar, escape, separator and list forms of decode_test.go unswept
+- Go reference: google.golang.org/protobuf v1.36.12 encoding/prototext decode_test.go TestUnmarshal and encode_test.go TestMarshal (The Go Authors, BSD license)
+- Test: std/prototext_test.xo "protobuf-go's decode_test.go rows" and "protobuf-go's encode_test.go rows": 51 decode rows (bools in every accepted spelling, int32/int64/uint32/uint64 incl. their limits, hex and octal integers, floats and doubles incl. inf, nan, -0 and 3.4028235e38, enums by name and number and past the enum, octal and hex string and byte escapes, every simple escape, separators, comments, empty and nested lists, braces and angle brackets, duplicate map keys, unknown field, field by number, repeated scalar, invalid UTF-8 and syntax errors) and 8 encode rows (large unsigned and negative int64, inf, nan and -0, exponents, open enum numbers, escapes with and without EmitASCII, multiline with a one space indent)
+- Shipped in: not yet released
+
+Each row's expected text or error is protobuf-go's own answer over the same t.M descriptor, hex encoded, with the random extra space its writer adds collapsed and its non-breaking space after `proto:` written as a space, as the Xo API writes them.
+
 ## 2026-12-04: test: protobuf-go's prototext Marshal and Unmarshal cases as named tests
 
 - Kind: test
