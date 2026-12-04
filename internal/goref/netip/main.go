@@ -85,11 +85,14 @@ func want(kind string, in []byte) (string, bool) {
 			fmt.Fprintf(&b, "overlaps %s %s\n", q, b01(p.Overlaps(q)))
 		}
 	case "addrport":
-		ap, err := netip.ParseAddrPort(string(in))
+		ap, err := netip.ParseAddrPort(arg(w, 0))
 		if err != nil {
 			return "error " + err.Error() + "\n", true
 		}
 		fmt.Fprintf(&b, "%s addr %s port %d\n", ap, ap.Addr(), ap.Port())
+		if b2, err := netip.ParseAddrPort(arg(w, 1)); err == nil {
+			fmt.Fprintf(&b, "cmp %d\n", ap.Compare(b2))
+		}
 	case "split":
 		h, p, err := net.SplitHostPort(string(in))
 		if err != nil {

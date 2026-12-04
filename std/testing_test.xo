@@ -2064,6 +2064,19 @@ fn nf_port(g: Gen) -> Str {
   g.pick(["80", "0", "65535", "65536", "", "08", "-1", "http", "70000", "1000000", "443", "0x10", " 22"])
 }
 
+/// An address and port: one that parses half the time (the Compare case),
+/// else the generated address and port text.
+fn nf_addrport(g: Gen) -> Str {
+  if g.chance(2) {
+    return g.pick(["1.2.3.4:80", "0.0.0.0:0", "255.255.255.255:65535", "[::1]:443", "[2001:db8::1]:8080", "[::]:0", "[::ffff:1.2.3.4]:1", "[fe80::1%eth0]:9"])
+  }
+  var h = nf_addr(g)
+  if h.contains(":") && !g.chance(5) || g.chance(10) {
+    h = "[" + h + "]"
+  }
+  h + ":" + nf_port(g)
+}
+
 fn nf_b01(x: Bool) -> Str { if x { "1" } else { "0" } }
 
 fn nf_opt(a: netip.Addr?) -> Str {
@@ -2108,7 +2121,13 @@ fn nf_answer(kind: Str, w: List[Str], raw: Bytes) -> Str {
       Err(e) => "error ${e}\n"
     }
     "addrport" => match netip.parse_addr_port(w[0]) {
-      Ok(ap) => "${ap} addr ${ap.addr} port ${ap.port}\n"
+      Ok(ap) => {
+        var s = "${ap} addr ${ap.addr} port ${ap.port}\n"
+        if let Ok(b) = netip.parse_addr_port(w[1]) {
+          s = s + "cmp ${if ap < b { -1 } else if ap > b { 1 } else { 0 }}\n"
+        }
+        s
+      }
       Err(e) => "error ${e}\n"
     }
     "split" => match netip.split_host_port(w[0]) {
@@ -2140,11 +2159,8 @@ test "std/netip parses and answers as Go's net/netip and net" for g: Gen {
     w = [nf_change(g, nf_addr(g) + "/" + nf_bits(g)), nf_addr(g), nf_addr(g) + "/${g.int_in(0, 128)}"]
   } else if k < 8 {
     kind = "addrport"
-    var h = nf_addr(g)
-    if h.contains(":") && !g.chance(5) || g.chance(10) {
-      h = "[" + h + "]"
-    }
-    w = [nf_change(g, h + ":" + nf_port(g))]
+    // often two that parse, so AddrPort's Compare is checked too
+    w = [nf_change(g, nf_addrport(g)), nf_addrport(g)]
   } else if k < 10 {
     kind = "split"
     w = [nf_change(g, nf_host(g) + g.pick([":", ":", "", "::", "]:"]) + nf_port(g))]

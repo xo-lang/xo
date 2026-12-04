@@ -1,5 +1,16 @@
 # std/netip changes
 
+## 2026-12-04: test: AddrPort's Compare in the Go reference property (task #1413)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1413, after its other items were found covered by the property of task #816
+- Go reference: net/netip netip.go (go1.26.11) AddrPort.Compare
+- Test: std/testing_test.xo "std/netip parses and answers as Go's net/netip and net" (internal/goref/netip; both AddrPorts' Compare is asked when the second parses)
+- Shipped in: not yet released
+
+The property already ran ParseAddr, ParsePrefix, ParseAddrPort, the predicates, Unmap, Zone, Addr's Compare, Contains, Masked, Overlaps, Next and Prev against net/netip, with errors compared by Go's full text; AddrPort's Compare was the one item of the task left. The addrport case now draws a second text (often one that parses) and compares the ports' order as Go does.
+
 ## 2026-12-04: fix: a Prefix past its family's length is invalid, as Go's
 
 - Kind: fix
