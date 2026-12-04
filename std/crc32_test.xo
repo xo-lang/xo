@@ -77,3 +77,42 @@ test "std/crc32 checksums and updates as Go's hash/crc32" for g: testing.Gen {
     g.expect("scast", input, "${update(start, d, Poly.Castagnoli)}")
   }
 }
+
+// Go's hash/crc32 TestGolden rows the corpus does not carry (crc32_test.go,
+// BSD license): its IEEE and Castagnoli values of the golden strings, each
+// also through the Castagnoli table and an update from the first half.
+const GOLDEN_MORE: List[(Bytes, Int, Int)] = [
+  (b"abcde", 0x8587d865, 0xc450d697),
+  (b"abcdef", 0x4b8e39ef, 0x53bceff1),
+  (b"abcdefg", 0x312a6aa6, 0xe627f441),
+  (b"abcdefghij", 0x3981703a, 0xe6599437),
+  (b"I wouldn't marry him with a ten foot pole.", 0xb902341f, 0xbe93f964),
+  (b"Free! Free!/A trip/to Mars/for 900/empty jars/Burma Shave", 0x042080e8, 0x9e3be0c3),
+  (b"The days of the digital watch are numbered.  -Tom Stoppard", 0x154c6d11, 0xf505ef04),
+  (b"Nepal premier won't resign.", 0x4c418325, 0x85d3dc82),
+  (b"For every action there is an equal and opposite government program.", 0x33955150, 0xc5142380),
+  (b"His money is twice tainted: 'taint yours and 'taint mine.", 0x26216a4b, 0x75eb77dd),
+  (b"There is no reason for any individual to have a computer in their home. -Ken Olsen, 1977", 0x1abbe45e, 0x91ebe9f7),
+  (b"It's a tiny change to the code and not completely disgusting. - Bob Manchek", 0xc89a94f7, 0xf0b1168e),
+  (b"size:  a.out:  bad magic", 0xab3abe14, 0x572b74e2),
+  (b"The major problem is with sendmail.  -Mark Horton", 0xbab102b6, 0x8a58a6d5),
+  (b"Give me a rock, paper and scissors and I will move the world.  CCFestoon", 0x999149d7, 0x9c426c50),
+  (b"If the enemy is within range, then so are you.", 0x6d52a33c, 0x735400a4),
+  (b"It's well we cannot hear the screams/That we create in others' dreams.", 0x90631e8d, 0xbec49c95),
+  (b"You remind me of a TV show, but that's all right: I watch it anyway.", 0x78309130, 0xa95a2079),
+  (b"C is as portable as Stonehedge!!", 0x7d0a377f, 0xde2e65c5),
+  (b"Even if I could be Shakespeare, I think I should still choose to be Faraday. - A. Huxley", 0x8c79fd79, 0x297a88ed),
+  (b"The fugacity of a constituent in a mixture of gases at a given temperature is proportional to its mole fraction.  Lewis-Randall Rule", 0xa20b7167, 0x66ed1d8b),
+]
+
+test "as Go's hash/crc32 TestGolden: the golden rows the corpus does not carry" {
+  let cast = table(CASTAGNOLI)
+  for (data, ieee, c) in GOLDEN_MORE {
+    expect(checksum(data)) == ieee
+    expect(checksum(data, Poly.Castagnoli)) == c
+    expect(checksum_table(data, cast)) == c
+    let half = data.len() / 2
+    expect(update(checksum(data[0..half]), data[half..data.len()])) == ieee
+    expect(update(checksum(data[0..half], Poly.Castagnoli), data[half..data.len()], Poly.Castagnoli)) == c
+  }
+}

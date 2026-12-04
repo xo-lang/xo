@@ -1,5 +1,17 @@
 # std/adler32 changes
 
+## 2026-12-04: test: Go's hash/adler32 TestGolden block boundary rows
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1271 (test gaps; the corpus carries Go's golden strings but not these long rows)
+- Go reference: hash/adler32 adler32_test.go golden (go1.26.1)
+- Test: std/adler32_test.xo "as Go's hash/adler32 TestGolden: the 5,552 byte block boundary and the long runs"
+
+The rows of a run of 0xff bytes of 5,548 to 5,555 bytes and a digit, and the
+three long runs, are module tests now: the checksums at the block boundary,
+and update from 1 and from a split.
+
 ## 2026-11-11: refactor: std/adler32's checksum is Xo on every backend (decision 0597 part 2)
 
 - Kind: refactor

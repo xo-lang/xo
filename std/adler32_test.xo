@@ -62,3 +62,32 @@ test "std/adler32 checksums and updates as Go's hash/adler32" for g: testing.Gen
     g.expect("update", state(start) + d, "${update(start, d)}")
   }
 }
+
+// Go's hash/adler32 TestGolden rows the corpus lacks (adler32_test.go, BSD
+// license): the 5,552 byte block boundary, a run of that many 0xff bytes and
+// then a digit for each length 5548 to 5555, and three long runs. (0xff
+// bytes, the text after them, Go's checksum)
+const GOLDEN_EDGES: List[(Int, Str, Int)] = [
+  (5548, "8", 0x211297c8),
+  (5549, "9", 0xbaa198c8),
+  (5550, "0", 0x553499be),
+  (5551, "1", 0xf0c19abe),
+  (5552, "2", 0x8d5c9bbe),
+  (5553, "3", 0x2af69cbe),
+  (5554, "4", 0xc9809dbe),
+  (5555, "5", 0x69189ebe),
+]
+
+test "as Go's hash/adler32 TestGolden: the 5,552 byte block boundary and the long runs" {
+  for (n, tail, sum) in GOLDEN_EDGES {
+    let run = Bytes.from_hex("ff".repeat(n)) ?? b""
+    let d = run + tail.bytes()
+    expect(checksum(d)) == sum
+    expect(update(1, d)) == sum
+    let half = n / 2
+    expect(update(checksum(d[0..half]), d[half..d.len()])) == sum
+  }
+  expect(checksum(Bytes.from_hex("00".repeat(100000)) ?? b"")) == 0x86af0001
+  expect(checksum("a".repeat(100000).bytes())) == 0x79660b4d
+  expect(checksum("ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(10000).bytes())) == 0x110588ee
+}

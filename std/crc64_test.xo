@@ -73,3 +73,17 @@ test "std/crc64 checksums and updates as Go's hash/crc64" for g: testing.Gen {
     }
   }
 }
+
+// Go's hash/crc64 TestGolden's last string, which the corpus does not carry
+// (crc64_test.go, BSD license; the NVME value from
+// MakeTable(0x9a6c9329ac4bc9b5)).
+test "as Go's hash/crc64 TestGolden: the emergency broadcast string" {
+  let d = "This is a test of the emergency broadcast system.".bytes()
+  expect(checksum(d)) == -1730243172714398879
+  expect(checksum(d, Poly.Ecma)) == 2871916124362751090
+  expect(checksum(d, Poly.Nvme)) == 1542501625011401213
+  let half = d.len() / 2
+  expect(update(checksum(d[0..half]), d[half..d.len()])) == -1730243172714398879
+  expect(update(checksum(d[0..half], Poly.Ecma), d[half..d.len()], Poly.Ecma)) == 2871916124362751090
+  expect(update(checksum(d[0..half], Poly.Nvme), d[half..d.len()], Poly.Nvme)) == 1542501625011401213
+}

@@ -1,5 +1,16 @@
 # std/crc64 changes
 
+## 2026-12-04: test: Go's hash/crc64 TestGolden last string
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1271 (test gaps; the corpus carries 31 of Go's 32 golden rows)
+- Go reference: hash/crc64 crc64_test.go golden (go1.26.1)
+- Test: std/crc64_test.xo "as Go's hash/crc64 TestGolden: the emergency broadcast string"
+
+"This is a test of the emergency broadcast system." now pins its ISO, ECMA and
+NVME checksums and an update from the first half.
+
 ## 2026-11-11: refactor: std/crc64 is one file with a native fast path (decisions 0588, 0597)
 
 - Kind: refactor

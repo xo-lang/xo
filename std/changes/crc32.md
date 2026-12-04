@@ -1,5 +1,17 @@
 # std/crc32 changes
 
+## 2026-12-04: test: the rest of Go's hash/crc32 TestGolden strings
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1271 (test gaps; the corpus carries 12 of Go's 33 golden rows)
+- Go reference: hash/crc32 crc32_test.go golden (go1.26.1)
+- Test: std/crc32_test.xo "as Go's hash/crc32 TestGolden: the golden rows the corpus does not carry"
+
+The 21 golden strings the corpus lacks now pin their IEEE and Castagnoli
+values through checksum, the Castagnoli table and an update from the first
+half.
+
 ## 2026-11-15: feature: tables of any polynomial, Koopman (Go's MakeTable, Checksum, Update)
 
 - Kind: feature
