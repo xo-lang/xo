@@ -3,6 +3,8 @@
 // TestEncodeRune, TestDecodeRune, TestIsSurrogate, and Encode and Decode
 // on the same tables.
 
+use std/testing
+
 /// encodeTests: code points and their UTF-16 units.
 const ENCODE_TESTS: List[(List[Int], List[Int])] = [
   ([1, 2, 3, 4], [1, 2, 3, 4]),
@@ -168,4 +170,78 @@ test "as x/net/html/charset TestDecode: every label resolves, in either case, an
   }
   expect(missing) == []
   expect(lookup("no-such-charset")) == None
+}
+
+// The Go reference property (decision 0764 item 7, task #1421):
+// internal/goref/charset decodes and encodes with golang.org/x/text
+// v0.43.0 as the committed corpus's oracle does (scripts/stdcorpus
+// charsetoracle): the Encoding Standard's UTF-8 decoder, Go's
+// utf16.Decode (x/text merges a lone low surrogate with the following
+// surrogate), and the Encoding Standard's windows-1252 index (x/text
+// refuses the five bytes Microsoft left unassigned). The module's
+// Charset has no Shift JIS, EUC-KR or GBK, so those are not here; a
+// decode is compared with lossy, as x/text and the Encoding Standard
+// replace and never refuse.
+
+fn ro_bytes(g: testing.Gen, max: Int) -> Bytes {
+  var b: List[UInt8] = []
+  for _ in 0..g.int_in(0, max) {
+    b.push(UInt8(g.int_in(0, 255)))
+  }
+  Bytes.from_list(b)
+}
+
+fn ro_text(g: testing.Gen) -> Str {
+  var b = BytesBuilder.with_capacity(16)
+  for _ in 0..g.int_in(0, 8) {
+    let k = g.int_in(0, 4)
+    let cp = if k == 0 {
+      g.int_in(32, 126)
+    } else if k == 1 {
+      g.int_in(0x80, 0xFF)
+    } else if k == 2 {
+      g.int_in(0x100, 0x7FF)
+    } else if k == 3 {
+      if g.chance(2) { g.int_in(0x800, 0xD7FF) } else { g.int_in(0xE000, 0xFFFF) }
+    } else {
+      g.int_in(0x10000, 0x10FFFF)
+    }
+    b.write_rune(Rune(cp))
+  }
+  b.freeze().to_str() ?? ""
+}
+
+fn cs_of(name: Str) -> Charset {
+  match name {
+    "Utf8" => Charset.Utf8
+    "Utf16Le" => Charset.Utf16Le
+    "Utf16Be" => Charset.Utf16Be
+    "Utf16Bom" => Charset.Utf16Bom
+    "Latin1" => Charset.Latin1
+    "Windows1252" => Charset.Windows1252
+    _ => fault("no charset ${name}")
+  }
+}
+
+test "std/charset answers as golang.org/x/text (reference internal/goref/charset)" for g: testing.Gen {
+  testing.reference("charset")
+  let name = g.pick(["Utf8", "Utf16Le", "Utf16Be", "Utf16Bom", "Latin1", "Windows1252"])
+  let cs = cs_of(name)
+  if g.chance(2) {
+    let data = ro_bytes(g, 16)
+    let input = [name, data.to_hex()].join("\n").bytes()
+    let got = match decode(data, cs, lossy: true) {
+      Ok(s) => s.bytes().to_hex()
+      Err(_) => "err".bytes().to_hex()
+    }
+    g.expect("decode", input, got)
+  } else {
+    let text = ro_text(g)
+    let input = [name, text.bytes().to_hex()].join("\n").bytes()
+    let got = match encode(text, cs) {
+      Ok(b) => b.to_hex()
+      Err(_) => "err".bytes().to_hex()
+    }
+    g.expect("encode", input, got)
+  }
 }

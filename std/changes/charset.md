@@ -1,5 +1,21 @@
 # std/charset changes
 
+## 2026-12-04: test: a Go reference property for decoding and encoding
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1421 (a Go reference property for std/charset against golang.org/x/text/encoding)
+- Go reference: golang.org/x/text v0.43.0 encoding/unicode (UTF-16 with IgnoreBOM and UseBOM), encoding/charmap (ISO8859_1, Windows1252), and the WHATWG Encoding Standard's UTF-8 decoder, as scripts/stdcorpus/charsetoracle applies them (the same rules the committed corpus is measured against: Go's utf16.Decode for UTF-16, and the Encoding Standard's five windows-1252 bytes Microsoft left unassigned)
+- Test: std/charset_test.xo, 11 tests: one reference property; `xo test --std-module=charset` 11 passed; `xo test --std-module=charset --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+
+internal/goref/charset decodes random bytes and encodes random texts in
+the module's six charsets both ways: a decode is compared with lossy
+(x/text and the Encoding Standard replace, they never refuse), an encode
+either matches the bytes or both refuse a character the charset cannot
+hold. The module's Charset has no Shift JIS, EUC-KR or GBK, so they are
+not part of the property. No std/charset behavior changed.
+
 ## 2026-12-04: fix: lossy UTF-8 decode writes one U+FFFD per maximal subpart
 
 - Kind: fix
