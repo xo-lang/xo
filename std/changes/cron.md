@@ -1,5 +1,20 @@
 # std/cron changes
 
+## 2026-12-04: test: a Go-reference property of ParseStandard and Next (task #1394)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1394 (the std test gaps: the corpus carries robfig's seeded answers but no property test asks the reference live)
+- Go reference: github.com/robfig/cron/v3 v3.0.1 ParseStandard (parser.go) and Next (spec.go), the version the module follows (decision 0474)
+- Test: std/cron_test.xo "std/cron parses and computes Next as robfig/cron v3.0.1": internal/goref/cron answers robfig for generated specs (TZ= or CRON_TZ= prefix, five fields from every form, descriptors, malformed specs) and a generated start, the module answers its own parse and next 5 fire times; 5000 cases on each of seeds 1 to 4
+- Shipped in: not yet released
+- Timing: none
+
+Each spec carries a zone prefix because ParseStandard reads time.Local when
+there is none and `parse` reads its zone argument; with the prefix both load
+the same zone. The reference answers "err" or the next five fire times in
+unix seconds, "none" where Next finds none in its five years.
+
 ## 2026-12-04: test: a stepped day field is restricted, as in robfig/cron v3 (task #1288)
 
 - Kind: test

@@ -1,3 +1,5 @@
+use std/testing
+
 fn atoi_text(s: Str) -> Str {
   match atoi(s) {
     Ok(n) => "${n}"
@@ -131,4 +133,69 @@ test "robfig/cron's TestActivation: the schedule fires at the instant it names" 
       fault("${spec} at ${u}: ${got}, want ${want}")
     }
   }
+}
+
+// std/cron's Go reference property (internal/goref/cron, task #1394):
+// robfig/cron v3.0.1's ParseStandard for generated specs and its Next for
+// the next five fire times from a generated start. Every spec carries a
+// TZ= or CRON_TZ= prefix: without one robfig reads time.Local, which the
+// reference process does not pin, and `parse` reads its zone argument.
+
+const CRON_ZONES: List[Str] = ["", "UTC", "America/New_York", "Europe/London", "America/Sao_Paulo", "Australia/Lord_Howe", "Asia/Kolkata", "Pacific/Auckland", "Europe/Berlin"]
+const CRON_MINS: List[Str] = ["*", "0", "5", "30", "59", "*/15", "0-30/10", "1,2,3", "10-20", "*/7", "?", "15/20", "0,30", "45-50"]
+const CRON_HOURS: List[Str] = ["*", "0", "1", "2", "3", "9", "12", "23", "*/6", "1-5", "2,14", "9-17", "0-23/2", "22/1"]
+const CRON_DOMS: List[Str] = ["*", "1", "15", "28", "29", "30", "31", "*/10", "1,15", "10-20", "?", "5", "2/9"]
+const CRON_MONTHS: List[Str] = ["*", "1", "2", "3", "6", "10", "11", "12", "jan", "JUN", "mar-oct", "*/3", "1,7", "feb,nov"]
+const CRON_DOWS: List[Str] = ["*", "0", "1", "6", "mon", "SAT", "mon-fri", "sun,wed", "?", "1-5", "*/2", "tue/2"]
+const CRON_DESCS: List[Str] = ["@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly", "@every 1h30m", "@every 90s", "@every 10m", "@every 500ms", "@every 1h"]
+const CRON_BAD: List[Str] = ["", "* * * *", "* * * * * *", "* * * * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * 32 * *", "* * * 0 *", "* * * 13 *", "* * * * 7", "a * * * *", "5-1 * * * *", "*/0 * * * *", "1-2-3 * * * *", "1/2/3 * * * *", "-1 * * * *", "+5 * * * *", "99999999999999999999 * * * *", "1.5 * * * *", "* * * foo *", "* * * * foo", "@bogus", "@every", "@reboot", "* * * * *x", "5- * * * *", "-5 * * * *", "0-60 * * * *", "*/ * * * *", "1,,2 * * * *", ", * * * *", "feb-jan * * * *", "* * * jan-feb *", "* * * feb-jan *", "@every 1x", "@every ", "@every 5", "@every 1.h"]
+
+fn cron_pick(g: testing.Gen, l: List[Str]) -> Str { l[g.int_in(0, l.len() - 1)] }
+
+/// A spec with a zone prefix: a descriptor, one of robfig's malformed
+/// specs, or five fields drawn from every form, and a zone name (empty
+/// for UTC) that ParseStandard loads itself.
+fn cron_spec(g: testing.Gen) -> Str {
+  let prefix = (if g.chance(8) { "CRON_TZ=" } else { "TZ=" }) + cron_pick(g, CRON_ZONES) + " "
+  match g.int_in(0, 5) {
+    0 => prefix + cron_pick(g, CRON_DESCS)
+    1 => prefix + cron_pick(g, CRON_BAD)
+    _ => prefix + cron_pick(g, CRON_MINS) + " " + cron_pick(g, CRON_HOURS) + " " + cron_pick(g, CRON_DOMS) + " " + cron_pick(g, CRON_MONTHS) + " " + cron_pick(g, CRON_DOWS)
+  }
+}
+
+/// The reference's answer: "ok" and the next five fire times, "none"
+/// where Next finds none in its five years, and a comma between them.
+fn cron_next5(s: Schedule, start: Time) -> Str {
+  var out = ""
+  var t = start
+  var i = 0
+  var done = false
+  while i < 5 && !done {
+    let sep = if i > 0 { "," } else { "" }
+    match s.next(t) {
+      None => {
+        out = out + sep + "none"
+        done = true
+      }
+      Some(x) => {
+        out = out + sep + "${x.unix()}"
+        t = x
+      }
+    }
+    i += 1
+  }
+  "ok " + out
+}
+
+test "std/cron parses and computes Next as robfig/cron v3.0.1 (task #1394)" for g: testing.Gen {
+  testing.reference("cron")
+  let spec = cron_spec(g)
+  let start = Time.UNIX_EPOCH + Duration.from_secs_int(g.int_in(1600000000, 2000000000))
+  let got = match parse(spec) {
+    Err(_) => "err"
+    Ok(s) => cron_next5(s, start)
+  }
+  let req = "{\"spec\":\"${spec}\",\"start\":${start.unix()},\"n\":5}"
+  g.expect("next", req.bytes(), got.bytes().to_hex())
 }
