@@ -1,5 +1,18 @@
 # std/smtp changes
 
+## 2026-12-04: test: Go's SendMail, AuthFailed and CRAM-MD5 sessions
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1340 (std conformance with Go's own tests)
+- Go reference: net/smtp smtp_test.go TestSendMail (injection refused, sendMailClient line for line), TestAuthFailed (authFailedClient, the quoted 535 error), TestAuth (CRAM-MD5 digest; a challenge to PLAIN) (go1.26.11)
+- Test: std/smtp_test.xo "as Go's ..." (four tests, fake server)
+- Shipped in: not yet released
+
+The scripted server answers a 334 challenge's reply and "*". Not ported:
+the Client tests (std/smtp exports no Client) and PlainAuth's identity
+(Auth.Plain has none). No behavior change.
+
 ## 2026-11-16: fix: replies are read as Go's textproto reads them (bytes that are not UTF-8, a last line without CRLF)
 
 - Kind: fix

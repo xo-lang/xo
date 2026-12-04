@@ -1,5 +1,18 @@
 # std/multipart changes
 
+## 2026-12-04: test: Go's multipart test bodies, part for part
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1340 (std conformance with Go's own tests)
+- Go reference: mime/multipart multipart_test.go (parseTests and the round trip, TestMultipart with the 1 MiB longLine, TestMultipartOnlyNewlines, TestVariousTextLineEndings, TestMultipartTruncated, TestLineContinuation, TestQuotedPrintableEncoding, TestNested, TestNoBoundary), formdata_test.go's ReadForm messages (go1.26.11)
+- Test: std/multipart_test.xo "as Go's mime/multipart tests ..." with testdata/multipart/go_bodies.txt
+- Shipped in: not yet released
+
+All 41 bodies give Go's parts (name, filename, headers, data) or Go's
+error, parsed whole and streamed 1, 7 and 4096 bytes at a time, and the
+4 ReadForm messages give Go's values and files. No behavior change.
+
 ## 2026-11-16: feature: a streaming Writer
 
 - Kind: feature

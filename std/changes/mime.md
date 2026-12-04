@@ -1,5 +1,21 @@
 # std/mime changes
 
+## 2026-12-04: test: Go's encoded word and media type tables, row for row
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1340 (std conformance with Go's own tests)
+- Go reference: mime encodedword_test.go (encodeTests, lengthTests, decodeWordTests, decodeHeaderTests), mediatype_test.go (parseMediaTypeTests with RFC 2231, badMediaTypeTests, formatTests) (go1.26.11)
+- Test: std/mime_test.xo "as Go's mime tests ..." with testdata/mime/go_tables.txt
+- Shipped in: not yet released
+
+Every row a Str can hold matches Go: 10 encodings, 5 length rows, 13
+words, 28 headers, 83 media types, 13 bad media types (error text) and
+19 formats that also parse back. Not compared: 5 encode rows whose source
+is raw bytes (Latin-1, 0x80 runs), since encode_word takes a Str, and the
+type Go returns beside a bad parameter's error, which MimeErr does not
+carry. No behavior change.
+
 ## 2026-12-04: test: Go's TestExtensionsByType2 table as a module test
 
 - Kind: test

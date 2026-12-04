@@ -1,3 +1,6 @@
+use std/crc32
+use std/embed
+
 // Go's mime/multipart (go1.26.1) on random bodies: NextPart with each part read
 // whole, and ReadForm(32 MB); bodies and data in hex (decision 0282).
 const PARSE: List[(Str, Str, List[(Str, Str, Str, Str)], Str)] = [
@@ -1633,4 +1636,90 @@ test "Writer: a multipart/mixed body written part by part equals write's" {
   b.write(w.close())
   expect(b.freeze()) == write(parts, "mixedb")
   expect("multipart/mixed; boundary=" + w.boundary()) == "multipart/mixed; boundary=mixedb"
+}
+
+// Go's own mime/multipart test bodies (task #1340):
+// testdata/multipart/go_bodies.txt holds every body of multipart_test.go's
+// parseTests (TestParse, TestParseAllSizes) and its round trip, the bodies
+// of TestMultipart and TestMultipartOnlyNewlines (Go's 1 MiB longLine put
+// back in), TestVariousTextLineEndings, TestMultipartTruncated,
+// TestLineContinuation, TestQuotedPrintableEncoding, TestNested (outer and
+// inner) and TestNoBoundary, and formdata_test.go's ReadForm messages, with
+// Go's NextPart and ReadForm answers (go1.26.11).
+
+const GO_BODIES: embed.Dir = embed("testdata/multipart")
+
+fn gb_long_line() -> Bytes {
+  var parts: List[Bytes] = []
+  for _ in 0..(1 << 20) / 8 {
+    parts.push(b"\n\n\r\r\r\n\r\x00")
+  }
+  Bytes.join(parts, b"")
+}
+
+fn gb_body(f: Str) -> Bytes {
+  let raw = hx(f)
+  let mark = b"[longline]"
+  match raw.find(mark) {
+    Some(i) => raw[..i] + gb_long_line() + raw[i + mark.len()..]
+    None => raw
+  }
+}
+
+/// Data as the generator wrote it: hex, or crc=N/LEN past 4096 bytes.
+fn gb_data(d: Bytes) -> Str {
+  if d.len() > 4096 { "crc=${crc32.checksum(d)}/${d.len()}" } else { d.to_hex() }
+}
+
+fn gb_text(f: Str) -> Str { hx(f).to_str() ?? fault("text ${f}") }
+
+test "as Go's mime/multipart tests: Go's test bodies part for part, read whole and streamed, and its ReadForm messages" {
+  var n: Map[Str, Int] = {}
+  for line in (GO_BODIES.read_text("testdata/multipart/go_bodies.txt") ?? fault("go_bodies.txt")).lines() {
+    if line.is_empty() || line.starts_with("#") {
+      continue
+    }
+    let f = line.split("\t")
+    let name = gb_text(f[1])
+    let sep = gb_text(f[2])
+    let body = gb_body(f[3])
+    n.put("${f[0]} ${f[4]}", (n.get("${f[0]} ${f[4]}") ?? 0) + 1)
+    if f[0] == "parse" {
+      var want: List[(Str, Str, Str, Str)] = []
+      if f[4] == "ok" {
+        for p in f[6..] {
+          let q = p.split(",")
+          want.push((gb_text(q[0]), gb_text(q[1]), gb_text(q[2]), q[3]))
+        }
+        expect((name, want.len())) == (name, Int.parse(f[5]) ?? -1)
+      }
+      let got = parse(body, sep).map(fn(ps) { ps.map(fn(p) { (p.name, p.filename ?? "", header_text(p.headers), gb_data(p.data)) }) })
+      match got {
+        Ok(ps) => expect((name, f[4], ps)) == (name, "ok", want)
+        Err(e) => expect((name, f[4], e.msg)) == (name, "err", gb_text(f[5]))
+      }
+      for size in [1, 7, 4096] {
+        match stream_parts(body, sep, size) {
+          Ok(ps) => expect((name, size, f[4], ps.map(fn(p) { (p.0, p.1, p.2, gb_data(hx(p.3))) }))) == (name, size, "ok", want)
+          Err(e) => expect((name, size, f[4], e.msg)) == (name, size, "err", gb_text(f[5]))
+        }
+      }
+    } else {
+      let form = parse_form(body, sep) ?? e => fault("${name}: ${e.msg}")
+      expect(f[4]) == "ok"
+      var values: List[Str] = []
+      for k in form.values.keys().sort() {
+        values.push("${k.bytes().to_hex()}=${form.values.all(k).map(fn(v) { v.bytes().to_hex() }).join("|")}")
+      }
+      var files: List[Str] = []
+      for k in form.files.keys().sort() {
+        for p in form.files.get(k) ?? [] {
+          files.push("${k.bytes().to_hex()},${(p.filename ?? "").bytes().to_hex()},${gb_data(p.data)}")
+        }
+      }
+      let show = fn(l: List[Str]) -> Str { if l.is_empty() { "-" } else { l.join(";") } }
+      expect((name, show(values), show(files))) == (name, f[5], f[6])
+    }
+  }
+  expect(n.entries().sort()) == [("form ok", 4), ("parse err", 3), ("parse ok", 34)]
 }

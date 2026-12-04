@@ -19,6 +19,8 @@ struct Script {
   rcpt: Str = "250 ok"
   /// the reply to AUTH
   auth: Str = "235 ok"
+  /// the reply to an answer to a 334 challenge ("" for none)
+  auth_next: Str = ""
 }
 
 /// The reply to one command line.
@@ -43,6 +45,8 @@ fn answer(s: Script, line: Str) -> Str {
   if line.starts_with("RCPT TO:") { return s.rcpt }
   if line == "DATA" { return "354 go ahead" }
   if line == "QUIT" { return "221 bye" }
+  if line == "*" { return "501 cancelled" }
+  if !s.auth_next.is_empty() { return s.auth_next }
   "500 unknown command"
 }
 
@@ -260,4 +264,52 @@ test "many sends at once each get their own session" {
     total
   }
   expect(total) == 80
+}
+
+// Go's smtp_test.go cases the tests above did not have (task #1340).
+// Not ported: TestBasic, TestExtensions, TestNewClient and the Client
+// tests drive net/smtp's Client, which std/smtp does not export (send's
+// sessions above check the same commands); PlainAuth's identity
+// ("foo\x00bar\x00baz") has no field in Auth.Plain; TestAuthPlain's
+// unencrypted refusal is "plain text only to a loopback host" above.
+
+test "as Go's TestSendMail: an injected recipient is refused, then the session is Go's line for line" {
+  let msg = b"From: test@example.com\r\nTo: other@example.com\r\nSubject: SendMail test\r\n\r\nSendMail is working for me.\r\n"
+  match send(os.net, "127.0.0.1:1", "test@example.com", ["other@example.com>\n\rDATA\r\nInjected message body\r\n.\r\nQUIT\r\n"], msg, security: Security.None) {
+    Ok(_) => fault("sent an injected recipient")
+    Err(e) => expect(e.display()) == "smtp: A line must not contain CR or LF"
+  }
+  let (r, lines) = session(os.net, Script{greeting: "220 hello world", ehlo: false}, "test@example.com", ["other@example.com"], msg)
+  r.or_fault("send")
+  // sendMailClient
+  expect(lines) == ["EHLO localhost", "HELO localhost", "MAIL FROM:<test@example.com>", "RCPT TO:<other@example.com>", "DATA", "From: test@example.com", "To: other@example.com", "Subject: SendMail test", "", "SendMail is working for me.", ".", "QUIT"]
+}
+
+test "as Go's TestAuthFailed: a multi-line 535 is the error, quoted as Go's, after *, then QUIT" {
+  let pw: Secret[Str] = Secret.new("pass")
+  let (r, lines) = session(os.net, Script{exts: ["AUTH LOGIN PLAIN"], auth: "535-Invalid credentials\r\n535 please see www.example.com"}, "a@x.test", ["b@y.test"], b"x\n", auth: Auth.Plain(user: "user", password: pw))
+  match r {
+    Ok(_) => fault("sent after a refused AUTH")
+    Err(e) => expect(e.display()) == "535 \"Invalid credentials\\nplease see www.example.com\""
+  }
+  // authFailedClient
+  expect(lines) == ["EHLO localhost", "AUTH PLAIN AHVzZXIAcGFzcw==", "*", "QUIT"]
+}
+
+test "as Go's TestAuth: CRAM-MD5 answers Go's challenge with Go's digest" {
+  let pw: Secret[Str] = Secret.new("pass")
+  let challenge = base64.encode(b"<123456.1322876914@testserver>")
+  let (r, lines) = session(os.net, Script{exts: ["AUTH CRAM-MD5"], auth: "334 ${challenge}", auth_next: "235 ok"}, "a@x.test", ["b@y.test"], b"x\n", auth: Auth.CramMd5(user: "user", secret: pw))
+  r.or_fault("send")
+  expect(lines[1..4]) == ["AUTH CRAM-MD5", base64.encode(b"user 287eb355114cf5c471c26a875f1ca4ae"), "MAIL FROM:<a@x.test>"]
+}
+
+test "as Go's TestAuth: a challenge to PLAIN cancels the exchange" {
+  let pw: Secret[Str] = Secret.new("pass")
+  let (r, lines) = session(os.net, Script{exts: ["AUTH PLAIN"], auth: "334 ${base64.encode(b"more?")}"}, "a@x.test", ["b@y.test"], b"x\n", auth: Auth.Plain(user: "user", password: pw))
+  match r {
+    Ok(_) => fault("sent after an unexpected challenge")
+    Err(e) => expect(e.display()) == "unexpected server challenge"
+  }
+  expect(lines) == ["EHLO localhost", "AUTH PLAIN AHVzZXIAcGFzcw==", "*", "QUIT"]
 }
