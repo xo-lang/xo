@@ -1,5 +1,17 @@
 # std/xmlcodec changes
 
+## 2026-12-04: test: Go's encoding/xml path and escaping cases ported (task #1278)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1278 (std test gaps, DeepSeek trial)
+- Go reference: Go 1.26.11's encoding/xml/read_test.go (pathTestString) and marshal_test.go (the printer's escaping; Copyright 2009 The Go Authors, BSD-3-Clause)
+- Test: std/xmlcodec_test.xo: TestUnmarshalPaths read through events and direct_text (Before, After, Items>Item1, Items>Item1>Value, Items>Item2>Value, Items>_>Value) and build's escaping (newline as &#xA;, tab as &#x9;, quotes, and U+FFFD for a character outside XML's range); 12 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+The path cases of Go's TestUnmarshalPaths, as events with paths, and the escaping Go's Marshal applies in text and attribute values. Namespace-matched Unmarshal cases (TestUnmarshalNS) have no counterpart: attr_of and events match on the local name.
+
 ## 2026-11-24: fix: derive Xml's decode skips text before the root element (b86)
 
 - Kind: fix

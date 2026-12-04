@@ -1,5 +1,17 @@
 # std/embed changes
 
+## 2026-12-04: test: the Dir and its Fs read as io/fs (task #1278)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1278 (std test gaps, DeepSeek trial)
+- Go reference: Go 1.26.11's embed package and io/fs (embed.FS implements fs.FS; BSD-3-Clause)
+- Test: std/embed_test.xo: len, paths, contains, read, read_text (None for invalid UTF-8), sub, and the fs() read, read_text, exists, glob, read_dir and a refused write; 5 tests pass on arm64 and llvm
+- Shipped in: not yet released
+- Timing: none
+
+Static cases beside the corpus embedfuzz, which compares the rest against Go's io/fs: a directory is not a file for contains, sub shares the files it took off, and every write is FsErr.Denied.
+
 ## 2026-11-17: fix: Dir.sub(".") is the whole Dir, and fs().glob(".") the root
 
 - Kind: fix (behavior change)

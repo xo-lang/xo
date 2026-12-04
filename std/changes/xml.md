@@ -1,5 +1,17 @@
 # std/xml changes
 
+## 2026-12-04: test: Go's encoding/xml token tables ported (task #1278)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1278 (std test gaps, DeepSeek trial)
+- Go reference: Go 1.26.11's encoding/xml/xml_test.go (Copyright 2009 The Go Authors, BSD-3-Clause)
+- Test: std/xml_test.xo: tokens and raw_tokens on Go's testInput (namespaces, CDATA, a comment), its 40 syntax error inputs, nested directives, directives with comments, 9 disallowed characters with Go's messages, the error's line, trailing space and an entity in CDATA; 8 tests pass (the clock test runs with --real)
+- Shipped in: not yet released
+- Timing: none
+
+The static tables of Go's TestToken, TestRawToken, TestSyntax, TestNestedDirectives, TestDirectivesWithComments, TestSyntaxErrorLineNum, TestDisallowedCharacters, TestTrailingToken and TestEntityInsideCDATA, read through tokens and raw_tokens. testInput drops its <query> element, whose entities come from a custom map std/xml has no argument for. TestUnquotedAttrs and TestValuelessAttrs are left out: strict: false does not read an unquoted or valueless attribute yet (xw ask #651). Go's reader-only tests (InputPos, charset converters, CopyToken) and its encoder tests have no counterpart here.
+
 ## 2026-11-24: fix: numeric character references are read in linear time
 
 - Kind: fix (security: CPU denial of service on peer input)

@@ -20,3 +20,42 @@ test "fs().glob(\".\") is the root, as the real Fs's glob (embedfuzz, task #233)
   expect(tree().fs().glob(".")?) == ["."]
   expect(tree().sub("css").fs().glob(".")?) == ["."]
 }
+
+// Go's embed cases the Xo API supports, beside the goldens: the Dir and
+// the Fs it serves follow io/fs's rules (Go's embed.FS; embedtest's tree
+// shape has no assertions of its own beyond its examples). The corpus
+// embedfuzz compares the rest against Go's io/fs.
+test "Dir reads, lists, counts and answers contains for its files (as embed.FS)" {
+  let d = tree()
+  expect(d.len()) == 3
+  expect(d.paths()) == ["a.txt", "css/site.css", "js/lib/x.js"]
+  expect(d.contains("a.txt")) == true
+  expect(d.contains("js/lib/x.js")) == true
+  expect(d.contains("css")) == false
+  expect(d.contains("nope")) == false
+  expect(d.read("a.txt")) == Some(b"a.txt")
+  expect(d.read("nope")) == None
+  expect(d.read_text("a.txt")) == Some("a.txt")
+  expect(d.read_text("nope")) == None
+  expect(Dir{files: {"bad": b"\xff"}}.read_text("bad")) == None
+}
+
+test "sub takes a directory off and keeps the rest (as fs.Sub)" {
+  let d = tree()
+  expect(d.sub("css").paths()) == ["site.css"]
+  expect(d.sub("css").read("site.css")) == Some(b"css/site.css")
+  expect(d.sub("css").len()) == 1
+  expect(d.sub("css/site.css").paths()) == []
+}
+
+test "fs() serves the files and refuses a write (embed.FS's io/fs rules) uses fs.write" {
+  let f = tree().fs()
+  expect(f.read("css/site.css")?) == b"css/site.css"
+  expect(f.read_text("a.txt")?) == "a.txt"
+  expect(f.exists("js/lib/x.js")?) == true
+  expect(f.exists("js/lib/nope.js")?) == false
+  expect(f.glob("*.txt")?) == ["a.txt"]
+  expect(f.glob("js/lib/*.js")?) == ["js/lib/x.js"]
+  expect(f.read_dir("css")?.len()) == 1
+  expect(f.write("a.txt", b"x").is_err()) == true
+}

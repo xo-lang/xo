@@ -246,3 +246,184 @@ test "numeric character references are read in linear time, in text and in attri
     }
   }
 }
+
+// Go's encoding/xml xml_test.go tables (Copyright 2009 The Go Authors,
+// BSD-style license), ported to std/xml's tokens and raw_tokens. The big
+// testInput drops its <query> element: Go gives the decoder a custom
+// entity map there (何, is-it), which std/xml has no argument for. The
+// rest are Go's syntax error inputs, its nested directive tables, the
+// non-strict table (std/xml's strict: false also reads HTML entities, as
+// its doc says, so an unknown reference is not left raw as Go leaves it),
+// and the small cases: trailing space, an entity in CDATA, the error's
+// line and Go's disallowed characters. TestUnquotedAttrs and
+// TestValuelessAttrs are left out: std/xml's strict: false does not read
+// an unquoted or valueless attribute (xw ask #651).
+// Reader-only Go tests (InputPos, charset converters, CopyToken) and the
+// encoder ones (EscapeText, marshaling) have no counterpart here.
+
+const XT_INPUT: Str = "\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\n  \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<body xmlns:foo=\"ns1\" xmlns=\"ns2\" xmlns:tag=\"ns3\" \r\n\t  >\n  <hello lang=\"en\">World &lt;&gt;&apos;&quot; &#x767d;&#40300;翔</hello>\n  <goodbye />\n  <outer foo:attr=\"value\" xmlns:tag=\"ns4\">\n    <inner/>\n  </outer>\n  <tag:name>\n    <![CDATA[Some text here.]]>\n  </tag:name>\n</body><!-- missing final newline -->"
+
+const XT_RAW: List[Token] = [
+  Text("\n"),
+  ProcInst(target: "xml", inst: "version=\"1.0\" encoding=\"UTF-8\""),
+  Text("\n"),
+  Directive("DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\n  \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\""),
+  Text("\n"),
+  Start(name: Name{space: "", local: "body"}, attrs: [Attr{name: Name{space: "xmlns", local: "foo"}, value: "ns1"}, Attr{name: Name{space: "", local: "xmlns"}, value: "ns2"}, Attr{name: Name{space: "xmlns", local: "tag"}, value: "ns3"}]),
+  Text("\n  "),
+  Start(name: Name{space: "", local: "hello"}, attrs: [Attr{name: Name{space: "", local: "lang"}, value: "en"}]),
+  Text("World <>'\" 白鵬翔"),
+  End(Name{space: "", local: "hello"}),
+  Text("\n  "),
+  Start(name: Name{space: "", local: "goodbye"}, attrs: []),
+  End(Name{space: "", local: "goodbye"}),
+  Text("\n  "),
+  Start(name: Name{space: "", local: "outer"}, attrs: [Attr{name: Name{space: "foo", local: "attr"}, value: "value"}, Attr{name: Name{space: "xmlns", local: "tag"}, value: "ns4"}]),
+  Text("\n    "),
+  Start(name: Name{space: "", local: "inner"}, attrs: []),
+  End(Name{space: "", local: "inner"}),
+  Text("\n  "),
+  End(Name{space: "", local: "outer"}),
+  Text("\n  "),
+  Start(name: Name{space: "tag", local: "name"}, attrs: []),
+  Text("\n    "),
+  Text("Some text here."),
+  Text("\n  "),
+  End(Name{space: "tag", local: "name"}),
+  Text("\n"),
+  End(Name{space: "", local: "body"}),
+  Comment(" missing final newline "),
+]
+
+const XT_COOKED: List[Token] = [
+  Text("\n"),
+  ProcInst(target: "xml", inst: "version=\"1.0\" encoding=\"UTF-8\""),
+  Text("\n"),
+  Directive("DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\n  \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\""),
+  Text("\n"),
+  Start(name: Name{space: "ns2", local: "body"}, attrs: [Attr{name: Name{space: "xmlns", local: "foo"}, value: "ns1"}, Attr{name: Name{space: "", local: "xmlns"}, value: "ns2"}, Attr{name: Name{space: "xmlns", local: "tag"}, value: "ns3"}]),
+  Text("\n  "),
+  Start(name: Name{space: "ns2", local: "hello"}, attrs: [Attr{name: Name{space: "", local: "lang"}, value: "en"}]),
+  Text("World <>'\" 白鵬翔"),
+  End(Name{space: "ns2", local: "hello"}),
+  Text("\n  "),
+  Start(name: Name{space: "ns2", local: "goodbye"}, attrs: []),
+  End(Name{space: "ns2", local: "goodbye"}),
+  Text("\n  "),
+  Start(name: Name{space: "ns2", local: "outer"}, attrs: [Attr{name: Name{space: "ns1", local: "attr"}, value: "value"}, Attr{name: Name{space: "xmlns", local: "tag"}, value: "ns4"}]),
+  Text("\n    "),
+  Start(name: Name{space: "ns2", local: "inner"}, attrs: []),
+  End(Name{space: "ns2", local: "inner"}),
+  Text("\n  "),
+  End(Name{space: "ns2", local: "outer"}),
+  Text("\n  "),
+  Start(name: Name{space: "ns3", local: "name"}, attrs: []),
+  Text("\n    "),
+  Text("Some text here."),
+  Text("\n  "),
+  End(Name{space: "ns3", local: "name"}),
+  Text("\n"),
+  End(Name{space: "ns2", local: "body"}),
+  Comment(" missing final newline "),
+]
+
+test "tokens and raw_tokens on Go's testInput are Go's token tables (TestToken, TestRawToken)" {
+  expect(tokens(XT_INPUT)?) == XT_COOKED
+  expect(raw_tokens(XT_INPUT)?) == XT_RAW
+}
+
+/// Go's xmlInput: every one is a syntax error, unexpected EOF or otherwise.
+const XT_BAD: List[Str] = [
+  "<", "<t", "<t ", "<t/", "<!", "<!-", "<!--", "<!--c-", "<!--c--",
+  "<!d", "<t></", "<t></t", "<?", "<?p", "<t a", "<t a=", "<t a='",
+  "<t a=''", "<t/><![", "<t/><![C", "<t/><![CDATA[d", "<t/><![CDATA[d]",
+  "<t/><![CDATA[d]]",
+  "<>", "<t/a", "<0 />", "<?0 >", "</0>", "<t 0=''>", "<t a='&'>",
+  "<t a='<'>", "<t>&nbspc;</t>", "<t a>", "<t a=>", "<t a=v>",
+  "<t></e>", "<t></>", "<t></t!", "<t>cdata]]></t>",
+]
+
+test "Go's syntax error inputs fail (TestSyntax)" {
+  var bad: List[Int] = []
+  for (i, s) in XT_BAD.indexed() {
+    if tokens(s).is_ok() {
+      bad.push(i)
+    }
+  }
+  expect(bad) == []
+}
+
+const XT_NESTED: Str = "\n<!DOCTYPE [<!ENTITY rdf \"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">]>\n<!DOCTYPE [<!ENTITY xlt \">\">]>\n<!DOCTYPE [<!ENTITY xlt \"<\">]>\n<!DOCTYPE [<!ENTITY xlt '>'>]>\n<!DOCTYPE [<!ENTITY xlt '<'>]>\n<!DOCTYPE [<!ENTITY xlt '\">'>]>\n<!DOCTYPE [<!ENTITY xlt \"'<\">]>\n"
+
+const XT_NESTED_TOKENS: List[Token] = [
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY rdf \"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt \">\">]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt \"<\">]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt '>'>]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt '<'>]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt '\">'>]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY xlt \"'<\">]"),
+  Text("\n"),
+]
+
+const XT_DIRCOMMENTS: Str = "\n<!DOCTYPE [<!-- a comment --><!ENTITY rdf \"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">]>\n<!DOCTYPE [<!ENTITY go \"Golang\"><!-- a comment-->]>\n<!DOCTYPE <!-> <!> <!----> <!-->--> <!--->--> [<!ENTITY go \"Golang\"><!-- a comment-->]>\n"
+
+const XT_DIRCOMMENTS_TOKENS: List[Token] = [
+  Text("\n"),
+  Directive("DOCTYPE [ <!ENTITY rdf \"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">]"),
+  Text("\n"),
+  Directive("DOCTYPE [<!ENTITY go \"Golang\"> ]"),
+  Text("\n"),
+  Directive("DOCTYPE <!-> <!>       [<!ENTITY go \"Golang\"> ]"),
+  Text("\n"),
+]
+
+test "nested directives and directives with comments keep their text (TestNestedDirectives, TestDirectivesWithComments)" {
+  expect(tokens(XT_NESTED)?) == XT_NESTED_TOKENS
+  expect(tokens(XT_DIRCOMMENTS)?) == XT_DIRCOMMENTS_TOKENS
+}
+
+test "a syntax error carries Go's line (TestSyntaxErrorLineNum)" {
+  let e = tokens("<P>Foo<P>\n\n<P>Bar</>\n").err() ?? fault("no error")
+  expect(e.line) == 3
+  expect(e.display().starts_with("XML syntax error on line 3: ")) == true
+}
+
+test "trailing space and an entity inside CDATA are not errors (TestTrailingToken, TestEntityInsideCDATA)" {
+  expect(tokens("<FOO></FOO>  ").is_ok()) == true
+  expect(raw_tokens("<FOO></FOO>  ").is_ok()) == true
+  expect(tokens("<test><![CDATA[ &val=foo ]]></test>").is_ok()) == true
+}
+
+const XT_CHARS: List[(Str, Str)] = [
+  ("\u{12}<doc/>", "illegal character code U+0012"),
+  ("<?xml version=\"1.0\"?>\u{b}<doc/>", "illegal character code U+000B"),
+  ("\u{fffe}<doc/>", "illegal character code U+FFFE"),
+  ("<?xml version=\"1.0\"?><doc>\r\n<hiya/>\u{7}<toots/></doc>", "illegal character code U+0007"),
+  ("<?xml version=\"1.0\"?><doc \u{12}='value'>what's up</doc>", "expected attribute name in element"),
+  ("<doc>&abc\u{1};</doc>", "invalid character entity &abc (no semicolon)"),
+  ("<doc>&\u{1};</doc>", "invalid character entity & (no semicolon)"),
+  ("<doc>&\u{fffe};</doc>", "invalid character entity &\u{fffe};"),
+  ("<doc>&hello;</doc>", "invalid character entity &hello;"),
+]
+
+test "Go's disallowed characters fail with Go's message (TestDisallowedCharacters)" {
+  var bad: List[Str] = []
+  for (i, (s, msg)) in XT_CHARS.indexed() {
+    let got = match tokens(s) {
+      Ok(_) => "ok"
+      Err(e) => e.msg
+    }
+    if got != msg {
+      bad.push("${i}: got ${got.quote()}, want ${msg.quote()}")
+    }
+  }
+  expect(bad) == []
+}

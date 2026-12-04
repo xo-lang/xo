@@ -549,3 +549,36 @@ test "parse_root skips text before the root element, as Go's Unmarshal (b86)" {
     Err(e) => expect(e.msg) == "xml: text outside the root element"
   }
 }
+
+// Go's encoding/xml read_test.go and xml_test.go cases std/xmlcodec's API
+// supports (Copyright 2009 The Go Authors, BSD-style license): the
+// TestUnmarshalPaths document read through events (pathTestString), and
+// Marshal's escaping in build's output (its printer: newline as &#xA;),
+// and EscapeText's invalid character becoming U+FFFD. The namespace-matched Unmarshal cases (TestUnmarshalNS) have no
+// counterpart here: attr_of and events match on the local name.
+
+const GO_PATHS: Str = "\n<Result>\n    <Before>1</Before>\n    <Items>\n        <Item1>\n            <Value>A</Value>\n        </Item1>\n        <Item2>\n            <Value>B</Value>\n        </Item2>\n        <Item1>\n            <Value>C</Value>\n            <Value>D</Value>\n        </Item1>\n        <_>\n            <Value>E</Value>\n        </_>\n    </Items>\n    <After>2</After>\n</Result>\n"
+
+fn xc_texts(e: xml.Element, path: List[List[Str]]) -> List[Str] {
+  var out: List[Str] = []
+  for ev in events(e, path) {
+    out.push(direct_text(ev.el))
+  }
+  out
+}
+
+test "Unmarshal paths read as Go's TestUnmarshalPaths" {
+  let r = parse_root(GO_PATHS).or_fault("parse")
+  expect(xc_texts(r, [["Before"]])) == ["1"]
+  expect(xc_texts(r, [["After"]])) == ["2"]
+  expect(events(r, [["Items", "Item1"]]).len()) == 2
+  expect(xc_texts(r, [["Items", "Item1", "Value"]])) == ["A", "C", "D"]
+  expect(xc_texts(r, [["Items", "Item2", "Value"]])) == ["B"]
+  expect(xc_texts(r, [["Items", "_", "Value"]])) == ["E"]
+}
+
+test "build escapes as Go's Marshal does (encoding/xml's printer)" {
+  expect(build("t", [], [leaf([], "v", "A \u{0} terminated string.")]).encode().or_fault("encode")) == "<t><v>A \u{fffd} terminated string.</v></t>"
+  expect(build("t", [], [leaf([], "v", "a<b&c\"d'e>f\tg\nh\ri")]).encode().or_fault("encode")) == "<t><v>a&lt;b&amp;c&#34;d&#39;e&gt;f&#x9;g&#xA;h&#xD;i</v></t>"
+  expect(build("t", [attr("k", "a<b&c\"d'e>f\tg\nh")], []).encode().or_fault("encode")) == "<t k=\"a&lt;b&amp;c&#34;d&#39;e&gt;f&#x9;g&#xA;h\"></t>"
+}
