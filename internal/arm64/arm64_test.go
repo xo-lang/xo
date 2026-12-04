@@ -163,7 +163,10 @@ func ownFuncs(text string) string {
 }
 
 // assembleELF assembles a Linux assembly file with clang's integrated
-// assembler, when clang is installed.
+// assembler, when clang is installed, for generic ARMv8.0
+// (-march=armv8-a), as a stock cc assumes: a recent clang's default CPU
+// takes the SHA-3 instructions without the file's .arch_extension sha3,
+// which clang 19 and GNU as reject (task #1255).
 func assembleELF(t *testing.T, path string) {
 	t.Helper()
 	clang, err := exec.LookPath("clang")
@@ -171,7 +174,7 @@ func assembleELF(t *testing.T, path string) {
 		return
 	}
 	obj := filepath.Join(t.TempDir(), "prog.o")
-	out, err := exec.Command(clang, "-target", "aarch64-unknown-linux-gnu", "-c", "-o", obj, path).CombinedOutput()
+	out, err := exec.Command(clang, "-target", "aarch64-unknown-linux-gnu", "-march=armv8-a", "-c", "-o", obj, path).CombinedOutput()
 	if err != nil {
 		t.Errorf("assembling %s as ELF: %v\n%s", path, err, out)
 	}
@@ -507,6 +510,30 @@ func TestLinuxEmitCRC(t *testing.T) {
 		t.Fatal(err)
 	}
 	assembleELF(t, path)
+}
+
+// TestLinuxEmitSHA3 emits programs that use the SHA-3 and SHA-512
+// instructions (goldens sha3_vectors: bcax, eor3; cpu_sha512: sha512h) for
+// linux/arm64 and assembles them for generic ARMv8.0: the file header must
+// enable sha3 (task #1255: the public CI's seed build of compiler/xo failed
+// in GNU as, "selected processor does not support `bcax ...'", and in
+// clang 19, "instruction requires: sha3"; clang 23 took it).
+func TestLinuxEmitSHA3(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ golden, insn string }{
+		{"sha3_vectors", "bcax"},
+		{"cpu_sha512", "sha512h"},
+	} {
+		text := asm(t, filepath.Join("..", "llvm", "testdata", "golden", c.golden), "linux")
+		if !strings.Contains(text, c.insn) {
+			t.Fatalf("%s: the emitted assembly has no %s: the test no longer covers it", c.golden, c.insn)
+		}
+		path := filepath.Join(t.TempDir(), c.golden+".s")
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		assembleELF(t, path)
+	}
 }
 
 // TestLinuxEmitDecidedExit emits golden loop_exit_decided for linux/arm64:

@@ -976,6 +976,15 @@ gate_tree_kill() {
 # nothing (lead, 2026-11-15, gate-failures-2026-11.md: 18 gates hit the
 # offload ceiling with no xobuild line, where every finished xobuild took
 # 302 s or less).
+# gate_xobuild_fail FILE: the XOBUILD-FAIL line and the end of xobuild's
+# output, so a log that only the job's own output reaches (the public
+# gate.yml, whose artifact holds gate.log alone) shows why the build
+# failed (task #1255: run 47249558773 said only "XOBUILD-FAIL (PATH)")
+gate_xobuild_fail() {
+	echo "XOBUILD-FAIL ($1; it ends:)"
+	tail -n "${XO_GATE_XOBUILD_TAIL:-30}" "$1" 2>/dev/null | cut -c1-300 | sed 's/^/  /'
+}
+
 gate_wait_progress() {
 	local pid=$1 f=$2 secs=$3 last=-1 size t
 	t=$(date +%s)

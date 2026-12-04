@@ -26,6 +26,16 @@ runs:
         sudo apt-get install -y -q clang-19 lld-19 llvm-19
         echo "XO_CLANG=$(command -v clang-19)" >> "$GITHUB_ENV"
         echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+        # a seed cut before task #1255 (v0.58.0) emits arm64 assembly
+        # without .arch_extension sha3, which GNU as and clang 19 reject
+        # (gotchas/arm64-sha3-extension-old-assemblers.md): cc with the
+        # sha3 extension for the assembler only, until the seed has it
+        if [ "$(uname -m)" = aarch64 ]; then
+          w="$RUNNER_TEMP/xo-cc"
+          printf '#!/bin/sh\nexec /usr/bin/cc -Wa,-march=armv8.2-a+sha3 "$@"\n' > "$w"
+          chmod +x "$w"
+          echo "XO_CC=$w" >> "$GITHUB_ENV"
+        fi
     - name: clang (windows)
       if: runner.os == 'Windows'
       shell: bash

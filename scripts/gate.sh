@@ -251,7 +251,7 @@ if [ "$xbrc" = 124 ]; then
   tail -5 "$logs/xobuild.txt" | cut -c1-300 | sed 's/^/  /'
   exit 3
 fi
-[ "$xbrc" = 0 ] || { echo "XOBUILD-FAIL ($logs/xobuild.txt)"; exit 1; }
+[ "$xbrc" = 0 ] || { gate_xobuild_fail "$logs/xobuild.txt"; exit 1; }
 echo "xobuild $(($(date +%s) - t0)) s"
 # darwin: xo's own race runtime in lib/xo/race, so the race tests link
 # the runtime xo ships, not clang's dylib (scripts/lead/race-rt.sh
