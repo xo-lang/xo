@@ -37,7 +37,7 @@ differs from this file, this file is current.
 
 1. Start: read this file, your resume note (the path the lead gave you),
    and agent-tools.md; `XW_AS=NAME ~/xo-lead/xw/bin/xw queue NAME` for
-   your queue (NAME: xo-lang-1, xo-4c, xw-1; ADR
+   your queue (NAME: xo-lang-1, xo-lang-2, xo-4c, ds-1, ds-2; ADR
    0658). Ack each assigned task and each decision sent to you in the
    same tool round (`xw task ack ID`, `xw ack ID`; `xw decisions --open
    --agent NAME`). Your top task is the next item; a task marked
@@ -130,7 +130,7 @@ only in a note, a chat or a message:
   shows the agent; no duplicate SendMessage (only for something urgent
   or an idle agent).
 - Measures: usage, calls and job time come from `xw activity`, `xw jobs`
-  and `xw gates`; a measure xw lacks becomes an xw-1 task, not a
+  and `xw gates`; a measure xw lacks becomes an xo-lang-2 task, not a
   private script. Recurring checks become xw alerts (cost review, #252).
 - Remove, don't tune (xw decision 58): a step, script or rule costing
   more than a few minutes is first asked whether Xo or xw can remove it.
@@ -164,17 +164,19 @@ only in a note, a chat or a message:
 - Commands written for the owner (OWNER-*.md kits, notes) are one line
   each, with no `\` continuations (`grep -c '\\$' FILE` gives 0).
 
-## Agents (as of 2026-11-20)
+## Agents (as of 2026-12-04)
 
 A closed agent is gone for good (owner, 2026-11-20, xw decision #225):
 never assign it work or wait on it; the lead moves its area and open
-tasks to a current agent. Retired: Xo Lang 2, Xo Lang 3, Azure 1.
+tasks to a current agent. Retired: the first Xo Lang 2, Xo Lang 3, Azure 1, xw-1 (2026-12-04,
+xw decision #645: xo-lang-2 took its area and tasks).
 
 | Session | Area |
 |---|---|
 | Xo Lang 1 | compiler, backends (arm64, x86-64, LLVM), new targets (FreeBSD, riscv64), the language, toolchain, Windows |
 | xo-4c | std/ui, std (ports, std/changes logs), the cloud SDKs, website articles |
-| xw-1 | workstream (xw), the agent work system (decision 0658; private repo xo-lang/workstream) |
+| xo-lang-2 | process and gates, lead tools, and workstream (xw), the agent work system (decisions 0658, 0785; private repo xo-lang/workstream) |
+| ds-1, ds-2 | std test gaps (DeepSeek trial, owner 2026-12-03) |
 | Xo Lead | merges, tiers, hosts, owner decisions |
 
 ## Where things run
