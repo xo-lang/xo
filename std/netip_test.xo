@@ -3768,3 +3768,167 @@ test "addr_from_bytes is Go's AddrFromSlice table (TestAddrFromSlice)" {
   expect(addr_from_bytes(b"\x00\x01\x02").is_none()) == true
   expect(addr_from_bytes(b"").is_none()) == true
 }
+
+// The rows below are Go net/netip's own tables (netip_test.go:
+// TestAddrLessCompare, TestAddrPortCompare, TestPrefixOverlaps,
+// TestAddrPortString; The Go Authors, BSD license) and go1.26.11's
+// net/netip answers for ParseAddrPort and Next/Prev at the edges.
+
+const ADDRPORT_ROWS: List[(Str, Str)] = [
+  ("127.0.0.1:80", "ok:127.0.0.1:80"),
+  ("[0000::0]:8080", "ok:[::]:8080"),
+  ("[FFFF::1]:8080", "ok:[ffff::1]:8080"),
+  ("[fe80::1%eth0]:53", "ok:[fe80::1%eth0]:53"),
+  ("[::1]:65535", "ok:[::1]:65535"),
+  ("1.2.3.4", "err:not an ip:port"),
+  ("1.2.3.4:", "err:no port"),
+  ("1.2.3.4:70000", "err:invalid port \"70000\" parsing \"1.2.3.4:70000\""),
+  ("::1:80", "err:invalid ip:port \"::1:80\", IPv6 addresses must be surrounded by square brackets"),
+  ("[::1]", "err:missing ]"),
+  ("1.2.3.4:80x", "err:invalid port \"80x\" parsing \"1.2.3.4:80x\""),
+  (":80", "err:no IP"),
+  ("1.2.3.4:-1", "err:invalid port \"-1\" parsing \"1.2.3.4:-1\""),
+]
+
+const NEXT_PREV: List[(Str, Str, Str)] = [
+  ("0.0.0.0", "0.0.0.1", "nil"),
+  ("255.255.255.255", "nil", "255.255.255.254"),
+  ("1.2.3.4", "1.2.3.5", "1.2.3.3"),
+  ("::", "::1", "nil"),
+  ("::1", "::2", "::"),
+  ("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "nil", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe"),
+  ("::ffff:1.2.3.4", "::ffff:1.2.3.5", "::ffff:1.2.3.3"),
+  ("fe80::1%eth0", "fe80::2%eth0", "fe80::%eth0"),
+  ("0102:0304::0", "102:304::1", "102:303:ffff:ffff:ffff:ffff:ffff:ffff"),
+]
+
+fn nt_ap(s: Str) -> AddrPort {
+  match parse_addr_port(s) {
+    Ok(p) => p
+    Err(e) => fault("${s.quote()}: ${e.display()}")
+  }
+}
+
+fn nt_pfx(s: Str) -> Prefix {
+  match parse_prefix(s) {
+    Ok(p) => p
+    Err(e) => fault("${s.quote()}: ${e.display()}")
+  }
+}
+
+fn nt_zero() -> Addr { Addr{bits: 0, hi: 0, lo: 0, zone: ""} }
+
+test "addresses order as Go's Less table (TestAddrLessCompare sort)" {
+  let xs = [nt_zero(), nt_addr("::1"), nt_addr("::2"), nt_addr("1.2.3.4"), nt_addr("8.8.8.8"), nt_addr("::1%foo")]
+  expect(xs.sort().map(fn(a) { a.display() })) == ["invalid IP", "1.2.3.4", "8.8.8.8", "::1", "::1%foo", "::2"]
+}
+
+test "an AddrPort orders as Go's Compare (TestAddrPortCompare sort)" {
+  let xs = [AddrPort{addr: nt_zero(), port: 0}, nt_ap("[::1]:80"), nt_ap("[::2]:80"), nt_ap("1.2.3.4:443"), nt_ap("8.8.8.8:8080"), nt_ap("[::1%foo]:1024")]
+  expect(xs.sort().map(fn(a) { a.display() })) == ["invalid AddrPort", "1.2.3.4:443", "8.8.8.8:8080", "[::1]:80", "[::1%foo]:1024", "[::2]:80"]
+}
+
+test "Prefix overlaps answers Go's TestPrefixOverlaps rows" {
+  let zero = Prefix{addr: nt_zero(), len: 0}
+  // Go's own invalid-prefix rows (PrefixFrom at 33 and 129 bits, whose
+  // String is "invalid Prefix" and Overlaps false) are left out: Xo
+  // displays such a hand built Prefix as its len and overlaps it
+  // (xw ask 678, task #1351).
+  // Go's PrefixFrom(AddrFrom16(mustIP("1.2.0.0").As16()), 16): the 4-in-6
+  // form, so not the IPv4 family.
+  let mapped = match nt_addr("::ffff:1.2.0.0").prefix(16) {
+    Ok(p) => p
+    Err(e) => fault("mapped: ${e.display()}")
+  }
+  let rows: List[(Prefix, Prefix, Bool)] = [
+    (zero, nt_pfx("1.2.0.0/16"), false),
+    (nt_pfx("1.2.0.0/16"), zero, false),
+    (nt_pfx("::0/3"), nt_pfx("0.0.0.0/3"), false),
+    (nt_pfx("1.2.0.0/16"), nt_pfx("1.2.0.0/16"), true),
+    (nt_pfx("1.2.0.0/16"), nt_pfx("1.2.3.0/24"), true),
+    (nt_pfx("1.2.3.0/24"), nt_pfx("1.2.0.0/16"), true),
+    (nt_pfx("1.2.0.0/16"), nt_pfx("1.2.3.0/32"), true),
+    (nt_pfx("1.2.3.0/32"), nt_pfx("1.2.0.0/16"), true),
+    (nt_pfx("1.2.3.0/32"), nt_pfx("0.0.0.0/0"), true),
+    (nt_pfx("0.0.0.0/0"), nt_pfx("1.2.3.0/32"), true),
+    (nt_pfx("1.2.3.0/32"), nt_pfx("5.5.5.5/0"), true),
+    (nt_pfx("5::1/128"), nt_pfx("5::0/8"), true),
+    (nt_pfx("5::0/8"), nt_pfx("5::1/128"), true),
+    (nt_pfx("1::1/128"), nt_pfx("2::2/128"), false),
+    (nt_pfx("0100::0/8"), nt_pfx("::1/128"), false),
+    (mapped, nt_pfx("1.2.3.0/24"), false),
+  ]
+  var bad: List[Str] = []
+  for (i, (a, b, want)) in rows.indexed() {
+    if a.overlaps(b) != want || b.overlaps(a) != want {
+      bad.push("${i}: ${a.display()} ${b.display()} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "AddrPort displays as Go's TestAddrPortString rows" {
+  let rows: List[(AddrPort, Str)] = [
+    (nt_ap("127.0.0.1:80"), "127.0.0.1:80"),
+    (nt_ap("[0000::0]:8080"), "[::]:8080"),
+    (nt_ap("[FFFF::1]:8080"), "[ffff::1]:8080"),
+    (AddrPort{addr: nt_zero(), port: 0}, "invalid AddrPort"),
+    (AddrPort{addr: nt_zero(), port: 80}, "invalid AddrPort"),
+  ]
+  var bad: List[Str] = []
+  for (i, (p, want)) in rows.indexed() {
+    if p.display() != want {
+      bad.push("${i}: ${p.display()} want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "ParseAddrPort answers go1.26.11's net/netip" {
+  var bad: List[Str] = []
+  for (i, (s, want)) in ADDRPORT_ROWS.indexed() {
+    let got = match parse_addr_port(s) {
+      Ok(p) => "ok:" + p.display()
+      Err(e) => "err:" + e.display()
+    }
+    if got != want {
+      bad.push("${i} ${s.quote()}: ${got.quote()} want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Next and Prev at the edges follow go1.26.11's net/netip" {
+  var bad: List[Str] = []
+  for (i, (s, next, prev)) in NEXT_PREV.indexed() {
+    let a = nt_addr(s)
+    let got_next = match a.next() {
+      Some(x) => x.display()
+      None => "nil"
+    }
+    let got_prev = match a.prev() {
+      Some(x) => x.display()
+      None => "nil"
+    }
+    if got_next != next || got_prev != prev {
+      bad.push("${i} ${s.quote()}: next ${got_next.quote()} prev ${got_prev.quote()} want ${next.quote()} ${prev.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "every address's display parses back to itself (Go's MarshalText round trip)" {
+  var bad: List[Str] = []
+  for (s, want) in GO_PARSE_ADDRS {
+    match want {
+      Ok(_) => {
+        let a = nt_addr(s)
+        if parse_addr(a.display()).map(fn(x) { x.display() }).ok() != Some(a.display()) {
+          bad.push("${s.quote()} -> ${a.display().quote()}")
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  expect(bad) == []
+}

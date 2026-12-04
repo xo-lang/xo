@@ -1,5 +1,16 @@
 # std/netip changes
 
+## 2026-12-04: test: Go's compare, overlaps, AddrPort and Next/Prev tables
+
+- Kind: test
+- Commit: this push
+- Found by: task #1351 (test gaps after #1267): the Order, Overlaps, AddrPort and edge-walk tables of netip_test.go were unswept
+- Go reference: net/netip's netip_test.go (go1.26.11, The Go Authors, BSD license): TestAddrLessCompare and TestAddrPortCompare sort cases, TestPrefixOverlaps, TestAddrPortString, and net/netip's own ParseAddrPort and Next/Prev answers
+- Test: std/netip_test.xo "addresses order as Go's Less table", "an AddrPort orders as Go's Compare", "Prefix overlaps answers Go's TestPrefixOverlaps rows" (16 rows, twice each for commutativity), "AddrPort displays as Go's TestAddrPortString rows", "ParseAddrPort answers go1.26.11's net/netip" (13 rows, valid and each error), "Next and Prev at the edges" (9 rows incl. 0.0.0.0, 255.255.255.255, ::, the IPv6 maximum, a 4-in-6 form and a zone) and "every address's display parses back to itself" (the GO_PARSE_ADDRS rows)
+- Shipped in: not yet released
+
+Two of Go's rows are left out: a hand built Prefix past its family (33 bits on IPv4, 129 on IPv6) reads as "invalid Prefix" with Bits -1 and no overlaps in Go, where Xo displays the length and overlaps it (xw ask 678). Prefix has no ordering in std/netip, so Go's TestPrefixCompare table has no Xo form; and there is no StringExpanded, so TestIPStringExpanded does not either.
+
 ## 2026-12-04: feature: is_global_unicast, is_interface_local_multicast and is_link_local_multicast (task #1267)
 
 - Kind: feature
