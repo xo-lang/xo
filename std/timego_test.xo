@@ -475,3 +475,70 @@ test "noon and midnight are 12PM and 12AM, as Go's tests" {
   expect([time.civil(p1, z).time.hour, time.civil(p2, z).time.hour]) == [12, 12]
   expect([time.civil(p3, z).time.hour, time.civil(p4, z).time.hour]) == [0, 0]
 }
+
+// Go's range and offset tables (task #1322; #1312 above ports formatTests,
+// parseTests and parseErrorTests): every row of format_test.go's
+// dayOutOfRangeTests (ANSIC), secondsTimeZoneOffsetTests and
+// monthOutOfRangeTests ("01-02"), each with Go 1.26.11's answer in
+// America/Los_Angeles: the parse's UnixNano, Go's whole error text, or
+// "year 0" where the text has no year (Go reads year 0, which a Time cannot
+// hold: an error in Xo, spec/std.md std/timego). A scratch go run of Go's own
+// tables printed these rows.
+
+const GO_PARSE_ROWS: List[(Str, Str, Str)] = [
+  ("Mon Jan _2 15:04:05 2006", "Thu Jan 99 21:00:57 2010", "parsing time \"Thu Jan 99 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jan 31 21:00:57 2010", "1265000457000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jan 32 21:00:57 2010", "parsing time \"Thu Jan 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb 28 21:00:57 2012", "1330491657000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb 29 21:00:57 2012", "1330578057000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Feb 29 21:00:57 2010", "parsing time \"Thu Feb 29 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Mar 31 21:00:57 2010", "1270094457000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Mar 32 21:00:57 2010", "parsing time \"Thu Mar 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Apr 30 21:00:57 2010", "1272686457000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Apr 31 21:00:57 2010", "parsing time \"Thu Apr 31 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu May 31 21:00:57 2010", "1275364857000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu May 32 21:00:57 2010", "parsing time \"Thu May 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jun 30 21:00:57 2010", "1277956857000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jun 31 21:00:57 2010", "parsing time \"Thu Jun 31 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jul 31 21:00:57 2010", "1280635257000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Jul 32 21:00:57 2010", "parsing time \"Thu Jul 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Aug 31 21:00:57 2010", "1283313657000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Aug 32 21:00:57 2010", "parsing time \"Thu Aug 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Sep 30 21:00:57 2010", "1285905657000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Sep 31 21:00:57 2010", "parsing time \"Thu Sep 31 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Oct 31 21:00:57 2010", "1288584057000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Oct 32 21:00:57 2010", "parsing time \"Thu Oct 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Nov 30 21:00:57 2010", "1291179657000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Nov 31 21:00:57 2010", "parsing time \"Thu Nov 31 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Dec 31 21:00:57 2010", "1293858057000000000"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Dec 32 21:00:57 2010", "parsing time \"Thu Dec 32 21:00:57 2010\": day out of range"),
+  ("Mon Jan _2 15:04:05 2006", "Thu Dec 00 21:00:57 2010", "parsing time \"Thu Dec 00 21:00:57 2010\": day out of range"),
+  ("2006-01-02T15:04:05-070000", "1871-01-01T05:33:02-003408", "-3124115570000000000"),
+  ("2006-01-02T15:04:05-07:00:00", "1871-01-01T05:33:02-00:34:08", "-3124115570000000000"),
+  ("2006-01-02T15:04:05-070000", "1871-01-01T05:33:02+003408", "-3124119666000000000"),
+  ("2006-01-02T15:04:05-07:00:00", "1871-01-01T05:33:02+00:34:08", "-3124119666000000000"),
+  ("2006-01-02T15:04:05Z070000", "1871-01-01T05:33:02-003408", "-3124115570000000000"),
+  ("2006-01-02T15:04:05Z07:00:00", "1871-01-01T05:33:02+00:34:08", "-3124119666000000000"),
+  ("2006-01-02T15:04:05-07", "1871-01-01T05:33:02+01", "-3124121218000000000"),
+  ("2006-01-02T15:04:05-07", "1871-01-01T05:33:02-02", "-3124110418000000000"),
+  ("2006-01-02T15:04:05Z07", "1871-01-01T05:33:02-02", "-3124110418000000000"),
+  ("01-02", "00-01", "parsing time \"00-01\": month out of range"),
+  ("01-02", "13-01", "parsing time \"13-01\": month out of range"),
+  ("01-02", "01-01", "year 0"),
+]
+
+test "Go's day, month and seconds offset tables give Go's instant or Go's error text (Go 1.26.11, America/Los_Angeles)" {
+  let la = time.zone("America/Los_Angeles").or_fault("zone")
+  var bad: List[Str] = []
+  for (l, v, want) in GO_PARSE_ROWS {
+    let got = match parse(v, l, la) {
+      Ok(t) => "${t.unix_nanos()}"
+      // a text without a year: Go reads year 0, which a Time cannot hold
+      Err(e) => if "${e}".contains("year 0 out of range") { "year 0" } else { go_text(e) }
+    }
+    if got != want {
+      bad.push("${l.quote()} ${v.quote()}: ${got.quote()}, Go ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}

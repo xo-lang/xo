@@ -1604,3 +1604,123 @@ test "a Date's JSON is its text, as pgx's pgtype.Date and Go's 2006-01-02 write 
   }
   expect(json.decode_str[time.Date]("\"2024-13-01\"").err().map(fn(e) { e.display() })) == Some("at $: invalid civil time: month 13 out of range 1 to 12")
 }
+
+// Go's Duration tables (task #1322): time_test.go's durationTests (String),
+// parseDurationTests and parseDurationErrorTests (ParseDuration), as Go
+// 1.26.11 answers them (a scratch go run of Go's own tables). Three of Go's
+// refused texts are not UTF-8 ("\x85\x85", "\xffff", "hello \xffff world"), which a Str cannot hold: left out.
+
+const GO_DURATION_TEXTS: List[(Int, Str)] = [
+  (0, "0s"),
+  (1, "1ns"),
+  (1100, "1.1µs"),
+  (2200000, "2.2ms"),
+  (3300000000, "3.3s"),
+  (245000000000, "4m5s"),
+  (245001000000, "4m5.001s"),
+  (18367001000000, "5h6m7.001s"),
+  (480000000001, "8m0.000000001s"),
+  (9223372036854775807, "2562047h47m16.854775807s"),
+  (-9223372036854775808, "-2562047h47m16.854775808s"),
+]
+
+const GO_DURATION_PARSES: List[(Str, Int)] = [
+  ("0", 0),
+  ("5s", 5000000000),
+  ("30s", 30000000000),
+  ("1478s", 1478000000000),
+  ("-5s", -5000000000),
+  ("+5s", 5000000000),
+  ("-0", 0),
+  ("+0", 0),
+  ("5.0s", 5000000000),
+  ("5.6s", 5600000000),
+  ("5.s", 5000000000),
+  (".5s", 500000000),
+  ("1.0s", 1000000000),
+  ("1.00s", 1000000000),
+  ("1.004s", 1004000000),
+  ("1.0040s", 1004000000),
+  ("100.00100s", 100001000000),
+  ("10ns", 10),
+  ("11us", 11000),
+  ("12µs", 12000),
+  ("12μs", 12000),
+  ("13ms", 13000000),
+  ("14s", 14000000000),
+  ("15m", 900000000000),
+  ("16h", 57600000000000),
+  ("3h30m", 12600000000000),
+  ("10.5s4m", 250500000000),
+  ("-2m3.4s", -123400000000),
+  ("1h2m3s4ms5us6ns", 3723004005006),
+  ("39h9m14.425s", 140954425000000),
+  ("52763797000ns", 52763797000),
+  ("0.3333333333333333333h", 1200000000000),
+  ("9007199254740993ns", 9007199254740993),
+  ("9223372036854775807ns", 9223372036854775807),
+  ("9223372036854775.807us", 9223372036854775807),
+  ("9223372036s854ms775us807ns", 9223372036854775807),
+  ("-9223372036854775808ns", -9223372036854775808),
+  ("-9223372036854775.808us", -9223372036854775808),
+  ("-9223372036s854ms775us808ns", -9223372036854775808),
+  ("-9223372036854775808ns", -9223372036854775808),
+  ("-2562047h47m16.854775808s", -9223372036854775808),
+  ("0.100000000000000000000h", 360000000000),
+  ("0.830103483285477580700h", 2988372539827),
+]
+
+const GO_DURATION_REFUSED: List[Str] = [
+  "",
+  "3",
+  "-",
+  "s",
+  ".",
+  "-.",
+  ".s",
+  "+.s",
+  "1d",
+  "�",
+  "� hello � world",
+  "9223372036854775810ns",
+  "9223372036854775808ns",
+  "-9223372036854775809ns",
+  "9223372036854776us",
+  "3000000h",
+  "9223372036854775.808us",
+  "9223372036854ms775us808ns",
+]
+
+test "Duration texts and parses are Go's String and ParseDuration (Go's durationTests and parseDurationTests)" {
+  var bad: List[Str] = []
+  for (n, want) in GO_DURATION_TEXTS {
+    let got = "${Duration.from_nanos(n)}"
+    if got != want {
+      bad.push("text ${n}: ${got.quote()}, Go ${want.quote()}")
+    }
+    match Duration.parse(want) {
+      Ok(d) => if d.nanos() != n {
+        bad.push("round trip ${want.quote()}: ${d.nanos()}, Go ${n}")
+      }
+      Err(e) => bad.push("round trip ${want.quote()}: ${e}")
+    }
+  }
+  for (s, n) in GO_DURATION_PARSES {
+    match Duration.parse(s) {
+      Ok(d) => if d.nanos() != n {
+        bad.push("parse ${s.quote()}: ${d.nanos()}, Go ${n}")
+      }
+      Err(e) => bad.push("parse ${s.quote()}: ${e}, Go ${n}")
+    }
+  }
+  // Go's error names the input quoted; so does Xo's
+  for s in GO_DURATION_REFUSED {
+    match Duration.parse(s) {
+      Ok(d) => bad.push("refused ${s.quote()}: parsed as ${d.nanos()}")
+      Err(e) => if !"${e}".contains(s.quote()) {
+        bad.push("refused ${s.quote()}: ${e}")
+      }
+    }
+  }
+  expect(bad) == []
+}
