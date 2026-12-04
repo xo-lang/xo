@@ -1,5 +1,19 @@
 # std/crc64 changes
 
+## 2026-12-04: test: a 4 MiB input checks the slicing-by-8 path against the simple loop
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1291 (Go's large-input arch checks; the module's update is the slicing-by-8 fast path)
+- Go reference: hash/crc64 (go1.26.11), checksums of the 4 MiB buffer
+- Test: std/crc64_test.xo "a 4 MiB input: one-shot, byte-at-a-time and chunked agree, as Go's"
+- Shipped in: not yet released
+
+A 4 MiB buffer with an odd pattern period: the one-shot ISO and ECMA
+checksums are Go's, and byte-at-a-time over every length 0 to 512, odd
+chunk sizes over the whole buffer and odd offsets all reach the same
+value, so slicing-by-8 is checked against the simple loop.
+
 ## 2026-12-04: test: Go's hash/crc64 TestGolden last string
 
 - Kind: test

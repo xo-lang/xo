@@ -87,3 +87,57 @@ test "as Go's hash/crc64 TestGolden: the emergency broadcast string" {
   expect(update(checksum(d[0..half], Poly.Ecma), d[half..d.len()], Poly.Ecma)) == 2871916124362751090
   expect(update(checksum(d[0..half], Poly.Nvme), d[half..d.len()], Poly.Nvme)) == 1542501625011401213
 }
+
+/// 4 MiB with byte i equal to i mod 251: an odd pattern length, so the
+/// slicing-by-8 words never align with its period.
+fn crc64_large() -> Bytes {
+  var pat = BytesBuilder.with_capacity(251)
+  for i in 0..251 {
+    pat.write_byte(UInt8(i))
+  }
+  let p = pat.freeze()
+  let n = 4194304
+  p.repeat(n / 251) + p[0..(n % 251)]
+}
+
+// Go's hash/crc64 on a large input (go1.26.11): one-shot, byte-at-a-time
+// and chunked updates over odd offsets all reach Go's checksum, so the
+// slicing-by-8 fast path is checked against the simple loop.
+test "a 4 MiB input: one-shot, byte-at-a-time and chunked agree, as Go's" {
+  let d = crc64_large()
+  expect(d.len()) == 4194304
+  expect(checksum(d)) == -7433099811771760692
+  expect(checksum(d, Poly.Ecma)) == -4379201191389288792
+  // byte at a time: every length 0 to 512
+  for n in 0..513 {
+    var c = 0
+    var ce = 0
+    var k = 0
+    while k < n {
+      c = update(c, d[k..k + 1])
+      ce = update(ce, d[k..k + 1], Poly.Ecma)
+      k += 1
+    }
+    expect(c) == checksum(d[0..n])
+    expect(ce) == checksum(d[0..n], Poly.Ecma)
+  }
+  // odd chunk sizes over the whole buffer
+  for chunk in [251, 4093, 65537, 524287] {
+    var c = 0
+    var ce = 0
+    var k = 0
+    while k < d.len() {
+      let e = if k + chunk < d.len() { k + chunk } else { d.len() }
+      c = update(c, d[k..e])
+      ce = update(ce, d[k..e], Poly.Ecma)
+      k = e
+    }
+    expect(c) == -7433099811771760692
+    expect(ce) == -4379201191389288792
+  }
+  // odd offsets, continuing from the prefix's checksum
+  for off in [1, 3, 251, 524287, 4194303] {
+    expect(update(checksum(d[0..off]), d[off..d.len()])) == -7433099811771760692
+    expect(update(checksum(d[0..off], Poly.Ecma), d[off..d.len()], Poly.Ecma)) == -4379201191389288792
+  }
+}

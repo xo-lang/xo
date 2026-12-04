@@ -1,5 +1,19 @@
 # std/crc32 changes
 
+## 2026-12-04: test: a 4 MiB input checks the fast paths against the simple loop
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1291 (Go's TestArchIEEE and TestArchCastagnoli compare the arch paths on a large buffer)
+- Go reference: hash/crc32 crc32_test.go TestArchIEEE, TestArchCastagnoli (go1.26.11)
+- Test: std/crc32_test.xo "a 4 MiB input: one-shot, byte-at-a-time and chunked agree, as Go's"
+- Shipped in: not yet released
+
+A 4 MiB buffer with an odd pattern period: the one-shot IEEE and
+Castagnoli checksums are Go's, and byte-at-a-time over every length 0 to
+512, odd chunk sizes over the whole buffer and odd offsets all reach the
+same value, so the table fast paths are checked against the simple loop.
+
 ## 2026-12-04: test: the rest of Go's hash/crc32 TestGolden strings
 
 - Kind: test
