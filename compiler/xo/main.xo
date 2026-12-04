@@ -1577,6 +1577,14 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   let work_keep = (os.env.get("XO_KEEP_ASM") ?? "") == "1"
   let dir = if work_keep { sdir } else { "${sdir}/w-${os.rand.bytes(6).to_hex()}" }
   write_or_fail(os, dir, "", b"")
+  // removed on a failure past here (fail_work, native_work) and by the stop
+  // watcher on a SIGINT or SIGTERM: a failed link or a killed build left
+  // it in the user cache, as build_llvm's llvm-w-HEX did (task #1305)
+  if dir != sdir {
+    if let Some(ch) = ctx.stages {
+      let _ = ch.try_send(dir)
+    }
+  }
   // decision 0352: a build for one target OS reads only the modules, the
   // diagnostics and (xo dev's reuse) the parse cache of the checker from
   // here on; the rest, held by c, the builder and lo, goes before
@@ -1705,7 +1713,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       // gives a frame list a use that keeps it)
       let bad = arm64.frame_list_audit(gm)
       if !bad.is_empty() {
-        fail(os, "XO_DEBUG_VERIFY: ${bad.len()} frame lists escape before code generation (decision 0554), the first ${bad[0]}")
+        fail_work(os, native_work(sdir, dir), "XO_DEBUG_VERIFY: ${bad.len()} frame lists escape before code generation (decision 0554), the first ${bad[0]}")
       }
     }
     var p = arm64.generate_cached(gm, if march == "amd64" { "${tgoos}-amd64" } else if march == "riscv64" { "${tgoos}-riscv64" } else { tgoos }, jobs, fc, emit_mem_limit(os))
@@ -1719,15 +1727,15 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
         // gives it (task #1175)
         let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
         if !sel.err.is_empty() {
-          fail(os, sel.err)
+          fail_work(os, native_work(sdir, dir), sel.err)
         }
         let zp = match tz_object(os, dir, sel, tgoos, tgoarch) {
           Ok(zp) => zp
-          Err(e) => fail(os, "${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
         }
         match os.fs.read(zp) {
           Ok(d) => extra.push(macho.LinkInput{path: "xo_tzdata.o", data: d})
-          Err(e) => fail(os, "${zp}: ${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "${zp}: ${e}")
         }
       }
       // a program with `use c` is in libc mode (nolibc is false): the
@@ -1828,10 +1836,10 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       no_cc = default_ld(os, ctx, o, c, tgoos, code, uses_time)
     }
     if o.race && tgoos == "windows" && !nolibc(os, o, c, tgoos) {
-      fail(os, "--race on windows links with Xo's PE linker and no C runtime (decision 0273's Windows addendum): not with XO_WIN_NOCRT=0")
+      fail_work(os, native_work(sdir, dir), "--race on windows links with Xo's PE linker and no C runtime (decision 0273's Windows addendum): not with XO_WIN_NOCRT=0")
     }
     if o.race && !no_cc && tgoos != "windows" {
-      fail(os, "--race on the ${march} backend links with Xo's linker (not --ld=cc, decision 0273): darwin and linux")
+      fail_work(os, native_work(sdir, dir), "--race on the ${march} backend links with Xo's linker (not --ld=cc, decision 0273): darwin and linux")
     }
     let macho_as = if mac_x86 { o.assembler != "cc" } else { o.assembler == "macho" || (no_cc && o.assembler.is_empty()) }
     // a darwin/amd64 program that needs cc (a `use c` source, a std
@@ -1862,6 +1870,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     if march == "amd64" && tgoos == "windows" {
       let w = win_amd64_target(os, ctx, o, c, p, code, s, tg, tgoos, tgoarch, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, cc_host)
       if !w.skipped.is_empty() {
+        remove_work(os, native_work(sdir, dir))
         return Native{skipped: w.skipped}
       }
       t = w.t
@@ -1873,6 +1882,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     if march == "arm64" && tgoos == "windows" {
       let w = win_arm64_target(os, ctx, o, c, p, code, tg, tgoos, tgoarch, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, hollow_late, macho_as, inc)
       if !w.skipped.is_empty() {
+        remove_work(os, native_work(sdir, dir))
         return Native{skipped: w.skipped}
       }
       t = w.t
@@ -1883,9 +1893,11 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
     let lt = link_target(os, ctx, o, c, p, code, s, tg, tgoos, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, cc, cc_host, no_cc, mac_x86_links, macho_as, hollow_now, hollow_late, inc, fc.part_keys, sep_objs, sep_key)
     if lt.near_redo {
+      remove_work(os, native_work(sdir, dir))
       return Native{near_redo: true}
     }
     if !lt.skipped.is_empty() {
+      remove_work(os, native_work(sdir, dir))
       return Native{skipped: lt.skipped}
     }
     t = lt.t
@@ -2495,7 +2507,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         let obj = if texts.len() > 1 { "${dir}/prog-${tgoos}.${i}.obj" } else { "${dir}/prog-${tgoos}.obj" }
         match r {
           Ok(b) => write_or_fail(os, dir, obj, if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b })
-          Err(e) => fail(os, "assembler: ${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "assembler: ${e}")
         }
         objs.push(obj)
       }
@@ -2525,7 +2537,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       if uses_time || !sepcomp_facts_path(os).is_empty() {
         let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
         if !sel.err.is_empty() {
-          fail(os, sel.err)
+          fail_work(os, native_work(sdir, dir), sel.err)
         }
         if !(o.json && o.cmd == "build") {
           for n in sel.notes {
@@ -2534,21 +2546,21 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         }
         match tz_object(os, dir, sel, tgoos, tgoarch) {
           Ok(p) => zsrcs.push(p)
-          Err(e) => fail(os, "${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
         }
         tl = lap(os, phases, "link.tz", tl)
       }
       // the build information (decision 0354 stage 2)
       match binfo_object(os, dir, native_build_info(os, ctx, o, "amd64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
         Ok(p) => zsrcs.push(p)
-        Err(e) => fail(os, "${e}")
+        Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
       }
       tl = lap(os, phases, "link.binfo", tl)
       // std/sqlite's prebuilt object (decision 0534 stage 2): the only
       // `use c` a link with no C runtime takes (nolibc)
       let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
       if !ci.err.is_empty() {
-        fail(os, ci.err)
+        fail_work(os, native_work(sdir, dir), ci.err)
       }
       for s in ci.srcs {
         zsrcs.push(s)
@@ -2558,7 +2570,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         // addendum)
         let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
         if !rwhy.is_empty() {
-          fail(os, rwhy)
+          fail_work(os, native_work(sdir, dir), rwhy)
         }
         zsrcs.push(rp)
         tl = lap(os, phases, "link.race_runtime", tl)
@@ -2578,11 +2590,11 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       let why = pe_link(os, wsrcs + zsrcs, wst.bin, wbin, wres, o.race, phases, trimpath_eff(o), backend_cache_dir(os, ctx), wkeys, !o.strip && debug_info_eff(o, release) != "off", if wst.copy { None } else { ctx.pdb_later }, win_dll(o), conc)
       tl = lap(os, phases, "link.pe_link", tl)
       if !why.is_empty() {
-        fail_stage(os, wst, why)
+        fail_stage_work(os, wst, native_work(sdir, dir), why)
       }
       let werr = wst.commit(os)
       if !werr.is_empty() {
-        fail(os, werr)
+        fail_work(os, native_work(sdir, dir), werr)
       }
       tl = lap(os, phases, "link.commit", tl)
       t = lap(os, phases, "link", t)
@@ -2598,7 +2610,7 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       if o.json {
         os.stdio.print(build_json(false, [], []))
       }
-      fail(os, nsr)
+      fail_work(os, native_work(sdir, dir), nsr)
     }
     let wst = stage(os, ctx, wbin)
     var rsrc: List[Str] = []
@@ -2608,11 +2620,11 @@ fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
     }
     let why = win_amd64_link(os, wsrcs + wlk.srcs + rsrc, wst.bin, wlk.flags + wlk.link_only, dir, trimpath_eff(o))
     if !why.is_empty() {
-      fail_stage(os, wst, why)
+      fail_stage_work(os, wst, native_work(sdir, dir), why)
     }
     let werr = wst.commit(os)
     if !werr.is_empty() {
-      fail(os, werr)
+      fail_work(os, native_work(sdir, dir), werr)
     }
     t = lap(os, phases, "link", t)
     return TargetOut{t: t, bin: wbin}
@@ -2630,12 +2642,12 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
     // XO_WINSYSROOT's headers, its libraries' import libraries read by
     // the linker); no --race or PDB yet
     if o.race {
-      fail(os, "--race: windows/arm64 has no race runtime: ThreadSanitizer has no windows/aarch64 platform (decision 0569)")
+      fail_work(os, native_work(sdir, dir), "--race: windows/arm64 has no race runtime: ThreadSanitizer has no windows/aarch64 platform (decision 0569)")
     }
     let xo_as = o.assembler != "cc"
     let clang = find_clang(os)
     if clang.is_empty() && !xo_as {
-      fail(os, "windows/arm64 --as=cc needs clang to assemble (decision 0569): install LLVM's clang or set XO_CLANG")
+      fail_work(os, native_work(sdir, dir), "windows/arm64 --as=cc needs clang to assemble (decision 0569): install LLVM's clang or set XO_CLANG")
     }
     let wbin = bin_path(sdir, out, name, tg, o.many_targets)
     if hollow_late && !(keep_asm || !macho_as) {
@@ -2655,7 +2667,7 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
     if uses_time || !sepcomp_facts_path(os).is_empty() {
       let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
       if !sel.err.is_empty() {
-        fail(os, sel.err)
+        fail_work(os, native_work(sdir, dir), sel.err)
       }
       if !(o.json && o.cmd == "build") {
         for n in sel.notes {
@@ -2664,23 +2676,23 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       }
       match tz_object(os, dir, sel, tgoos, tgoarch) {
         Ok(zp) => asrcs.push(zp)
-        Err(e) => fail(os, "${e}")
+        Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
       }
     }
     match binfo_object(os, dir, native_build_info(os, ctx, o, "arm64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
       Ok(bp) => asrcs.push(bp)
-      Err(e) => fail(os, "${e}")
+      Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
     }
     match win_arm64_atomics(os, dir) {
       Ok(ap) => asrcs.push(ap)
-      Err(e) => fail(os, "${e}")
+      Err(e) => fail_work(os, native_work(sdir, dir), "${e}")
     }
     // `use c`: the adapters and link files compiled for
     // aarch64-windows-msvc (the C library functions they call are
     // cabi_wincrt.xo's), `link "NAME"` the sysroot's NAME.lib
     let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
     if !ci.err.is_empty() {
-      fail(os, ci.err)
+      fail_work(os, native_work(sdir, dir), ci.err)
     }
     var cobjs: List[Str] = []
     if ci.prebuilt && ci.flags.is_empty() {
@@ -2693,10 +2705,10 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       // XO_WINSYSROOT's SDK, else (on a Windows host) the installed one
       let (incs, libdirs, wroot, swhy) = win_sdk(os, "arm64")
       if !swhy.is_empty() {
-        fail(os, "windows/arm64 compiles a `use c` source with clang against the Windows SDK's headers and links its libraries' import libraries: ${swhy}")
+        fail_work(os, native_work(sdir, dir), "windows/arm64 compiles a `use c` source with clang against the Windows SDK's headers and links its libraries' import libraries: ${swhy}")
       }
       if clang.is_empty() {
-        fail(os, "windows/arm64 compiles a `use c` source with clang (decision 0569): install LLVM's clang or set XO_CLANG")
+        fail_work(os, native_work(sdir, dir), "windows/arm64 compiles a `use c` source with clang (decision 0569): install LLVM's clang or set XO_CLANG")
       }
       var cflags = ["--target=aarch64-pc-windows-msvc", "-fno-stack-protector"]
       // std/sqlite's amalgamation with the defines of its windows/amd64
@@ -2711,14 +2723,14 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       }
       let (objs, cwhy) = c_objects(os, clang, cflags, ci.srcs, dir, trimpath_eff(o))
       if !cwhy.is_empty() {
-        fail(os, cwhy)
+        fail_work(os, native_work(sdir, dir), cwhy)
       }
       cobjs = objs
       for f in ci.flags {
         let lname = f.trim_prefix("-l")
         let lp = win_find_lib(os, libdirs, lname)
         if lp.is_empty() {
-          fail(os, "`link \"${lname}\"`: no ${lname}.lib for arm64 in ${wroot} (${libdirs.join(", ")})")
+          fail_work(os, native_work(sdir, dir), "`link \"${lname}\"`: no ${lname}.lib for arm64 in ${wroot} (${libdirs.join(", ")})")
         }
         cobjs.push(lp)
       }
@@ -2749,7 +2761,7 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
       for a in asrcs {
         match os.fs.read_text(a) {
           Ok(x) => atexts.push(x)
-          Err(e) => fail(os, "${a}: ${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "${a}: ${e}")
         }
       }
       let (assembled, _, _) = cached_macho_objects(os, ctx, atexts.map(fn(t) { arm64.part_mem(t) }), false, false, true, jobs)
@@ -2757,14 +2769,14 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
         let obj = asrcs[i].trim_suffix(".s") + ".obj"
         match r {
           Ok(b) => write_or_fail(os, dir, obj, b)
-          Err(e) => fail(os, "assembler: ${base_name(asrcs[i])}: ${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "assembler: ${base_name(asrcs[i])}: ${e}")
         }
         wobjs.push(obj)
       }
     } else {
       let (cobjs2, awhy) = cc_assemble(os, clang, ["--target=aarch64-pc-windows-msvc"], asrcs, jobs)
       if !awhy.is_empty() {
-        fail(os, "assembler: ${awhy}")
+        fail_work(os, native_work(sdir, dir), "assembler: ${awhy}")
       }
       wobjs = cobjs2
     }
@@ -2794,11 +2806,11 @@ fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Pr
     }
     let why = pe_link(os, wobjs + cobjs, wst.bin, wbin, wres, false, phases, trimpath_eff(o), backend_cache_dir(os, ctx), [], !o.strip && debug_info_eff(o, release) != "off", None, win_dll(o), conc)
     if !why.is_empty() {
-      fail_stage(os, wst, why)
+      fail_stage_work(os, wst, native_work(sdir, dir), why)
     }
     let werr = wst.commit(os)
     if !werr.is_empty() {
-      fail(os, werr)
+      fail_work(os, native_work(sdir, dir), werr)
     }
     t = lap(os, phases, "link", t)
     return TargetOut{t: t, bin: wbin}
@@ -2822,12 +2834,12 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     if o.json {
       os.stdio.print(build_json(false, [], []))
     }
-    fail(os, why)
+    fail_work(os, native_work(sdir, dir), why)
   }
   if cc.is_empty() && !no_cc {
     cc = find_cc(os)
     if cc.is_empty() {
-      fail(os, "the arm64 backend needs a C compiler to assemble and link: install one (macOS: xcode-select --install; Debian or Ubuntu: apt-get install gcc, or clang) or set XO_CC")
+      fail_work(os, native_work(sdir, dir), "the arm64 backend needs a C compiler to assemble and link: install one (macOS: xcode-select --install; Debian or Ubuntu: apt-get install gcc, or clang) or set XO_CC")
     }
   }
   let bin = bin_path(sdir, out, name, tg, o.many_targets)
@@ -2840,7 +2852,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     let (csrcs, cerr) = c_objects(os, cc, asm_cflags(lk.flags), lk.srcs, dir, trimpath_eff(o))
     if !cerr.is_empty() {
       os.stdio.eprint(cerr)
-      fail(os, "${cc} failed")
+      fail_work(os, native_work(sdir, dir), "${cc} failed")
     }
     lk.srcs = csrcs
   } else if tgoos == "freebsd" && lk.srcs.any(fn(f) { f.ends_with(".c") }) {
@@ -2850,7 +2862,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     let clang = os.env.get("XO_CLANG") ?? "clang"
     let sysroot = os.env.get("XO_FREEBSDSYSROOT") ?? ""
     if sysroot.is_empty() {
-      fail(os, "freebsd: `use c` needs FreeBSD's headers: set XO_FREEBSDSYSROOT to an unpacked base.txz of FreeBSD 14.5 for ${march} (toolchain.md \"FreeBSD\")")
+      fail_work(os, native_work(sdir, dir), "freebsd: `use c` needs FreeBSD's headers: set XO_FREEBSDSYSROOT to an unpacked base.txz of FreeBSD 14.5 for ${march} (toolchain.md \"FreeBSD\")")
     }
     // printf's family and <ctype.h>'s tables (fbsdstdio.xo): written
     // once per build directory, compiled beside the binding's C. A --race
@@ -2864,7 +2876,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
       if (os.fs.read(shim).ok() ?? b"") != FBSD_STDIO_C.bytes() {
         match os.fs.write(shim, FBSD_STDIO_C.bytes()) {
           Ok(_) => {}
-          Err(e) => fail(os, "freebsd `use c`: ${e}")
+          Err(e) => fail_work(os, native_work(sdir, dir), "freebsd `use c`: ${e}")
         }
       }
       csrc_in.push(shim)
@@ -2872,7 +2884,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     let (csrcs, cerr) = c_objects(os, clang, freebsd_cflags(march, sysroot) + ["-ffunction-sections", "-fdata-sections"], csrc_in, dir, trimpath_eff(o))
     if !cerr.is_empty() {
       os.stdio.eprint(cerr)
-      fail(os, "${clang} failed (freebsd `use c` compiles with clang: set XO_CLANG)")
+      fail_work(os, native_work(sdir, dir), "${clang} failed (freebsd `use c` compiles with clang: set XO_CLANG)")
     }
     lk.srcs = csrcs
   }
@@ -2981,7 +2993,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
             obj_keys[obj.trim_prefix("${dir}/")] = "obj ${okeys[i]} dw=${gdw.0} ${gdw.1} ${gdw.2}"
           }
         }
-        Err(e) => fail(os, "assembler: ${e}")
+        Err(e) => fail_work(os, native_work(sdir, dir), "assembler: ${e}")
       }
       objs.push(obj)
     }
@@ -3007,7 +3019,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     if o.race {
       let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
       if !rwhy.is_empty() {
-        fail(os, rwhy)
+        fail_work(os, native_work(sdir, dir), rwhy)
       }
       race_rt = rp
     }
@@ -3046,7 +3058,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
         return TargetOut{t: tl, near_redo: true}
       }
       if !why.is_empty() {
-        fail_stage(os, mst, why)
+        fail_stage_work(os, mst, native_work(sdir, dir), why)
       }
       tl = os.clock.now()
       store_bin(os, ctx, mentry, mst.bin)
@@ -3054,7 +3066,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     }
     let merr = mst.commit(os)
     if !merr.is_empty() {
-      fail(os, merr)
+      fail_work(os, native_work(sdir, dir), merr)
     }
     let _tc = lap(os, phases, "link.commit", tl)
     if !race_rt.is_empty() && tgoos == "darwin" {
@@ -3062,7 +3074,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
       // this output too
       let rerr = race_rt_beside(os, race_rt, bin)
       if !rerr.is_empty() {
-        fail(os, rerr)
+        fail_work(os, native_work(sdir, dir), rerr)
       }
     }
     if !o.dsym && !split_dbg {
@@ -3081,7 +3093,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
   // darwin; cc's linux link has no split (Xo's ELF linker does it)
   let csplit = gdw.0 && debug_info_eff(o, release) == "split"
   if csplit && tgoos != "darwin" {
-    fail(os, "--debug-info=split on ${tg} needs Xo's ELF linker, and this program links with cc (a `use c` source or --ld=cc) (decision 0355)")
+    fail_work(os, native_work(sdir, dir), "--debug-info=split on ${tg} needs Xo's ELF linker, and this program links with cc (a `use c` source or --ld=cc) (decision 0355)")
   }
   // the header room for the embedded DWARF in every darwin cc link,
   // -s too, so debug information changes no code address
@@ -3104,7 +3116,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
       let (objs, why, nasm) = cached_cc_assemble(os, ctx, cc, flags + memo_sysroot(os, ctx), progs, fn(i: Int) -> Str { parts[i] }, cc_keys, jobs)
       if !why.is_empty() {
         os.stdio.eprint(why)
-        fail_stage(os, cst, "${cc} failed")
+        fail_stage_work(os, cst, native_work(sdir, dir), "${cc} failed")
       }
       lsrcs = objs + lk.srcs
       t = lap(os, phases, "assemble", t)
@@ -3120,7 +3132,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     let msg = if o.lib == "static" { ar_static(os, tgoos, cc, flags + memo_sysroot(os, ctx), [], lsrcs, cst.bin) } else { cc_build(os, ctx, cc, flags + cpad + opad + lk.link_only, lsrcs, cst.bin) }
     if !msg.is_empty() {
       os.stdio.eprint(msg)
-      fail_stage(os, cst, "${cc} failed")
+      fail_stage_work(os, cst, native_work(sdir, dir), "${cc} failed")
     }
     if cdsym {
       cc_dsym(os, ctx, cst.bin, o.dsym, csplit, oso_prefix, macho_ents(o, release, true))
@@ -3131,7 +3143,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
   let cstaged = os.fs.exists("${cst.bin}.dSYM").ok() ?? false
   let cerr = cst.commit(os)
   if !cerr.is_empty() {
-    fail(os, cerr)
+    fail_work(os, native_work(sdir, dir), cerr)
   }
   if !cstaged {
     // an earlier --dsym build's bundle, for another UUID (decision 0346)
@@ -4095,10 +4107,27 @@ fn fail(os: Os, msg: Str) -> Never {
 /// #1303: build_llvm's llvm-w-HEX, which a failed clang or link left in
 /// the user cache).
 fn fail_work(os: Os, dirs: List[Str], msg: Str) -> Never {
+  remove_work(os, dirs)
+  fail(os, msg)
+}
+
+/// fail_stage, after removing a build's private work directories dirs.
+fn fail_stage_work(os: Os, s: Stage, dirs: List[Str], msg: Str) -> Never {
+  s.abandon(os)
+  fail_work(os, dirs, msg)
+}
+
+/// Removes a build's private work directories dirs.
+fn remove_work(os: Os, dirs: List[Str]) {
   for d in dirs {
     os.fs.remove_all(d).ignore_err("only disk: the prune takes it after 15 minutes")
   }
-  fail(os, msg)
+}
+
+/// The native backends' private work directory (task #1305): dir, unless
+/// XO_KEEP_ASM=1 made it sdir itself, which is kept.
+fn native_work(sdir: Str, dir: Str) -> List[Str] {
+  if dir == sdir { [] } else { [dir] }
 }
 
 /// lap prints the time since t as phase name when on (--phase-times)
