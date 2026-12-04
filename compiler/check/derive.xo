@@ -3181,27 +3181,36 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
   }
   var head: List[Str] = []
   var seen: Map[Str, Bool] = {}
+  // a derive inside the codec's own module (std/yaml's test file deriving
+  // Yaml, task #1306): no `use` of the module itself (XO0604, a cycle),
+  // and the generated code names its members unqualified
+  let self_path = c.mods[c.files[file].module].path
+  var lines = em.lines
+  var codecs: List[Str] = []
   if any_xml {
-    head.push("use std/xml")
-    head.push("use std/xmlcodec")
-    seen["std/xml"] = true
-    seen["std/xmlcodec"] = true
+    codecs.push("std/xml")
+    codecs.push("std/xmlcodec")
   }
   if any_yaml {
-    head.push("use std/yaml")
-    seen["std/yaml"] = true
+    codecs.push("std/yaml")
   }
   if any_proto {
-    head.push("use std/protobuf")
-    seen["std/protobuf"] = true
+    codecs.push("std/protobuf")
   }
   if any_cbor {
-    head.push("use std/cbor")
-    seen["std/cbor"] = true
+    codecs.push("std/cbor")
   }
   if any_asn1 {
-    head.push("use std/asn1")
-    seen["std/asn1"] = true
+    codecs.push("std/asn1")
+  }
+  for cp in codecs {
+    seen[cp] = true
+    if cp == self_path {
+      let q = "${cp.trim_prefix("std/")}."
+      lines = lines.map(fn(l: Str) -> Str { unqualify(l, q) })
+    } else {
+      head.push("use ${cp}")
+    }
   }
   for u in f.imports {
     let p = text(u.path)
@@ -3219,7 +3228,54 @@ fn (var c: Checker) expand_derives(file: Int, f: parser.File) -> (Str, List[Span
   for _ in head {
     spans.push(no_span())
   }
-  (head.join("\n") + "\n" + em.lines.join("\n") + "\n", spans + em.spans)
+  (head.join("\n") + "\n" + lines.join("\n") + "\n", spans + em.spans)
+}
+
+/// line with each qualifier q (`yaml.`) dropped where it starts a name:
+/// not after a letter, digit, `_` or `.` (a field `x.yaml.y` keeps it),
+/// and not inside a string literal.
+fn unqualify(line: Str, q: Str) -> Str {
+  let b = line.bytes()
+  let qb = q.bytes()
+  if !line.contains(q) {
+    return line
+  }
+  var out = BytesBuilder.new()
+  var i = 0
+  var in_str = false
+  while i < b.len() {
+    let ch = b[i]
+    if in_str {
+      out.write_byte(ch)
+      if ch == UInt8(92) && i + 1 < b.len() {
+        out.write_byte(b[i + 1])
+        i += 2
+        continue
+      }
+      if ch == UInt8(34) {
+        in_str = false
+      }
+      i += 1
+      continue
+    }
+    if ch == UInt8(34) {
+      in_str = true
+      out.write_byte(ch)
+      i += 1
+      continue
+    }
+    if i + qb.len() <= b.len() && b[i..(i + qb.len())] == qb {
+      let prev = if i == 0 { UInt8(32) } else { b[i - 1] }
+      let word = (prev >= UInt8(97) && prev <= UInt8(122)) || (prev >= UInt8(65) && prev <= UInt8(90)) || (prev >= UInt8(48) && prev <= UInt8(57)) || prev == UInt8(95) || prev == UInt8(46)
+      if !word {
+        i += qb.len()
+        continue
+      }
+    }
+    out.write_byte(ch)
+    i += 1
+  }
+  out.freeze().to_str() ?? line
 }
 
 /// Points each call of xml.encode_value[T] and xml.decode[T] at the

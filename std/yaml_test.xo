@@ -177,8 +177,7 @@ test "a BOM inside a scalar on the last line stays in the text, as yaml.v3's" {
 
 // gopkg.in/yaml.v3 v3.0.1's decode_test.go unmarshalTests rows (task
 // #1302; Copyright (c) 2011-2019 Canonical Ltd., MIT). Static typing has
-// no interface{}, and a struct in std/yaml that derives Yaml re-imports
-// std/yaml (derive names the package: XO0604), so a row is checked on the
+// no interface{}, so a row is checked on the
 // parser's node (its resolved tag and value) and by to_json, yaml.v3's
 // decode into an any and encoding/json's Marshal. The typed decode of the
 // same rows is covered by internal/stdtest/testdata/corpus/yaml.
@@ -292,4 +291,27 @@ test "a document decodes to yaml.v3's any, as to_json (decode_test.go unmarshalT
     }
   }
   expect(bad) == []
+}
+
+// A struct deriving Yaml inside the module's own test file (task #1306):
+// the derived code named the module's members as `yaml.X` under a `use
+// std/yaml`, which inside std/yaml is an import of itself (XO0604).
+struct OwnRow {
+  n: Int
+  name: Str
+  tags: List[Str]
+} derive Yaml
+
+test "derive Yaml in the yaml module's own test decodes and encodes" {
+  let r = decode[OwnRow]("n: 7\nname: x\ntags: [a, b]\n") ?? e => fault("decode: ${e}")
+  expect(r.n) == 7
+  expect(r.name) == "x"
+  expect(r.tags) == ["a", "b"]
+  let text = encode_value(r) ?? e => fault("encode: ${e}")
+  let back = decode[OwnRow](text) ?? e => fault("decode ${text.quote()}: ${e}")
+  expect(back.n) == 7
+  expect(back.tags) == ["a", "b"]
+  let all = decode_all[OwnRow]("n: 1\n---\nn: 2\n") ?? e => fault("decode_all: ${e}")
+  expect(all.len()) == 2
+  expect(all[1].n) == 2
 }
