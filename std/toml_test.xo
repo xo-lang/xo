@@ -624,3 +624,132 @@ test "an error names go-toml's line: a key defined twice its key's, the end of t
     "toml: line 2: key \"a\" is already defined",
   ]
 }
+
+// std/toml's Go reference properties (internal/goref/toml, task #1396):
+// pelletier/go-toml/v2 v2.4.3's Unmarshal of generated text into an any
+// and json.Marshal of it (to_json), the error's row when the text is
+// invalid, Marshal of a generated JSON value, and the strict decode's
+// unknown field positions (go-toml's DecodeError.Position).
+
+/// TOML source of a string, basic and literal, an empty one.
+const T_STR: List[Str] = ["\"abc\"", "\"hello world\"", "''", "\"a b\""]
+/// TOML source of a number, integer and float.
+const T_NUM: List[Str] = ["0", "7", "-3", "42", "1.5", "0.25", "-0.75"]
+const T_BOOL: List[Str] = ["true", "false"]
+/// TOML source of each date and time kind.
+const T_DATE: List[Str] = ["1979-05-27T07:32:00Z", "1979-05-27T00:32:00-07:00", "1979-05-27", "07:32:00", "1979-05-27T07:32:00"]
+/// TOML source of an array, mixed and nested.
+const T_ARR: List[Str] = ["[1, 2]", "[a, \"b\"]", "[[1, 2], [3]]", "[1.5, true]"]
+/// TOML source of an inline table.
+const T_INLINE: List[Str] = ["{x = 1}", "{a = \"b\", c = 2}"]
+
+/// Text go-toml refuses: no value, a duplicate key, an unclosed table or
+/// array or string, two keys on a line, no key, a table defined twice.
+const T_BAD: List[Str] = [
+  "a = \n", "a = 1\na = 2\n", "[a\n", "a = [1,\n", "a = 'x\n",
+  "a = 1 b = 2\n", "= 1\n", "a = 1\n[a]\n", "a = 1\n\n[a]\n",
+]
+
+fn t_pick(g: testing.Gen, l: List[Str]) -> Str { l[g.int_in(0, l.len() - 1)] }
+
+fn t_val(g: testing.Gen) -> Str {
+  match g.int_in(0, 5) {
+    0 => t_pick(g, T_STR)
+    1 => t_pick(g, T_NUM)
+    2 => t_pick(g, T_BOOL)
+    3 => t_pick(g, T_DATE)
+    4 => t_pick(g, T_ARR)
+    _ => t_pick(g, T_INLINE)
+  }
+}
+
+/// One generated document: a key of each value kind, a table, a nested
+/// table, arrays of tables, dotted and quoted keys, a mixed document, or
+/// text go-toml refuses.
+fn t_doc(g: testing.Gen) -> Str {
+  match g.int_in(0, 9) {
+    0 => "a = " + t_val(g) + "\n"
+    1 => "a = " + t_val(g) + "\nb = " + t_val(g) + "\n"
+    2 => "[server]\nhost = " + t_pick(g, T_STR) + "\nport = " + t_pick(g, T_NUM) + "\n"
+    3 => "[a]\nb = " + t_val(g) + "\n[a.c]\nd = " + t_val(g) + "\n"
+    4 => "[[items]]\nx = " + t_val(g) + "\n[[items]]\nx = " + t_val(g) + "\n"
+    5 => "a.b.c = " + t_val(g) + "\n"
+    6 => "\"a b\" = " + t_val(g) + "\n'a.b' = " + t_val(g) + "\n"
+    7 => "name = \"n\"\na = " + t_val(g) + "\n[a.b]\nc = " + t_val(g) + "\n"
+    _ => t_pick(g, T_BAD)
+  }
+}
+
+test "std/toml decodes generated TOML as go-toml into an any (task #1396)" for g: testing.Gen {
+  testing.reference("toml")
+  let text = t_doc(g)
+  let got = match to_json(text) {
+    Ok(s) => s
+    Err(e) => "err ${e.line}"
+  }
+  g.expect("decode", text.bytes(), got.bytes().to_hex())
+}
+
+/// A JSON value, its keys in sorted order (go-toml sorts a map's).
+const T_JSON: List[Str] = [
+  "{}", "{\"a\": 1}", "{\"a\": 1, \"b\": \"x\"}", "{\"a\": [1, 2]}",
+  "{\"a\": {\"b\": 1, \"c\": \"x\"}}", "{\"a\": [{\"x\": 1}, {\"x\": 2}]}",
+  "{\"a\": {\"b\": {\"c\": true}}, \"d\": 1.5}",
+  "{\"a\": [], \"b\": {}, \"c\": \"\"}",
+]
+
+test "std/toml encodes generated JSON as go-toml's Marshal (task #1396)" for g: testing.Gen {
+  testing.reference("toml")
+  let text = t_pick(g, T_JSON)
+  let got = match json.decode[json.Value](text.bytes()) {
+    Ok(v) => match encode[json.Value](v) {
+      Ok(s) => s
+      Err(_) => "err"
+    }
+    Err(_) => "err"
+  }
+  g.expect("encode", text.bytes(), got.bytes().to_hex())
+}
+
+// The strict decode's target: name and server.host, server.port, as the
+// reference program's schema.
+struct RServer {
+  host: Str
+  port: Int
+} derive Json
+
+struct RApp {
+  name: Str
+  server: RServer
+} derive Json
+
+/// TOML for RApp, valid and with a key no field takes (a table's, a dotted
+/// key's, an inline table's, a top level table's), or text go-toml refuses.
+fn t_strict(g: testing.Gen) -> Str {
+  match g.int_in(0, 6) {
+    0 => "name = \"n\"\nserver.host = \"h\"\nserver.port = 1\n"
+    1 => "name = \"n\"\n[server]\nhost = \"h\"\nport = 1\n"
+    2 => "name = \"n\"\n[server]\nhost = \"h\"\nport = 1\nextra = 1\n"
+    3 => "name = \"n\"\n[server]\nhost = \"h\"\nport = 1\n[other]\nx = 1\n"
+    4 => "name = \"n\"\nserver = {host = \"h\", port = 1}\nunknown = true\n"
+    5 => "name = \"n\"\n[server]\nhost = \"h\"\nport = 1\nunknown.key = 1\n"
+    _ => t_pick(g, T_BAD)
+  }
+}
+
+test "std/toml's strict decode reports go-toml's unknown field positions (task #1396)" for g: testing.Gen {
+  testing.reference("toml")
+  let text = t_strict(g)
+  let got = match decode[RApp](text, strict: true) {
+    Ok(_) => "ok"
+    Err(DecodeErr.Strict(errs)) => {
+      var parts: List[Str] = []
+      for e in errs {
+        parts.push("${e.line}:${e.column}")
+      }
+      "err " + parts.join(",")
+    }
+    Err(_) => "err other"
+  }
+  g.expect("strict", text.bytes(), got.bytes().to_hex())
+}

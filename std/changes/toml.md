@@ -1,5 +1,23 @@
 # std/toml changes
 
+## 2026-12-04: test: Go-reference properties of to_json, encode and strict decode (task #1396)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1396 (the std test gaps; goref-gaps.md rank 48, go-toml's DecodeError.Position)
+- Go reference: github.com/pelletier/go-toml/v2 v2.4.3 Unmarshal into an any and json.Marshal of it, Marshal of a value from JSON, and a Decoder with DisallowUnknownFields' StrictMissingError positions
+- Test: std/toml_test.xo "std/toml decodes generated TOML as go-toml into an any", "std/toml encodes generated JSON as go-toml's Marshal" and "std/toml's strict decode reports go-toml's unknown field positions": internal/goref/toml answers for generated documents (each value kind, tables, nested tables, arrays of tables, dotted and quoted keys, inline tables, unknown keys, refused text); 5000 cases on each of seeds 1 to 4
+- Shipped in: not yet released
+- Timing: none
+
+The decode property compares the line of an invalid document: TomlErr
+carries the line only, so go-toml's column (DecodeError.Position) is not
+observable there, and the reference answer's row is what xo must give. The
+strict property compares go-toml's (row, column) pairs through StrictErr,
+which carries both. The encode reference converts a JSON number that is an
+integer to an int64, as xo's json.Value keeps it: Go's json.Unmarshal into
+an any makes every number a float64, and toml.Marshal writes "1.0" for it.
+
 ## 2026-11-24: fix: a TOML error names go-toml's line (b83)
 
 - Kind: fix
