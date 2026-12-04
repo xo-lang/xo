@@ -1380,6 +1380,16 @@ test "with_health_watch sends calls only to addresses whose health is SERVING, a
     let a = settle(rr, 6, fn(l) -> Bool { !l.contains("two") })
     expect(a.filter(fn(x) -> Bool { x == "one" }).len()) == 3
     expect(a.filter(fn(x) -> Bool { x == "three" }).len()) == 3
+    // under load two's first Watch can fail before it reaches the server:
+    // two reads unhealthy, so "no two" holds while seen has one request,
+    // and the watch tries again after grpc-go's 1 s backoff (2 of 40 runs
+    // on host 2, task #1383's runs); wait (bounded) for both requests
+    for _w in 0..2000 {
+      if seen.with(fn(var l: List[Str]) -> Int { l.len() }) >= 2 {
+        break
+      }
+      os.clock.sleep(5ms)
+    }
     expect(seen.with(fn(var l: List[Str]) -> List[Str] { l.sort() })) == ["svc", "svc"]
     // two reads SERVING: back in turn
     c2.send(1)
