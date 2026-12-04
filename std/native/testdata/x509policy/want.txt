@@ -1,0 +1,1647 @@
+parse policy_intermediate ok
+parse policy_intermediate_any ok
+parse policy_intermediate_duplicate x509: invalid certificate policies
+parse policy_intermediate_invalid x509: invalid certificate policies
+parse policy_intermediate_mapped ok
+parse policy_intermediate_mapped_any ok
+parse policy_intermediate_mapped_oid3 ok
+parse policy_intermediate_require ok
+parse policy_intermediate_require1 ok
+parse policy_intermediate_require2 ok
+parse policy_intermediate_require_duplicate x509: invalid certificate policies
+parse policy_intermediate_require_no_policies ok
+parse policy_leaf ok
+parse policy_leaf_any ok
+parse policy_leaf_duplicate x509: invalid certificate policies
+parse policy_leaf_invalid x509: invalid certificate policies
+parse policy_leaf_none ok
+parse policy_leaf_oid1 ok
+parse policy_leaf_oid2 ok
+parse policy_leaf_oid3 ok
+parse policy_leaf_oid4 ok
+parse policy_leaf_oid5 ok
+parse policy_leaf_require ok
+parse policy_leaf_require1 ok
+parse policy_root ok
+parse policy_root2 ok
+parse policy_root_cross_inhibit_mapping ok
+verify policy_leaf policy_intermediate - policy_root - ok 1
+verify policy_leaf policy_intermediate - policy_root 1 ok 1
+verify policy_leaf policy_intermediate - policy_root 2 ok 1
+verify policy_leaf policy_intermediate - policy_root 3 ok 1
+verify policy_leaf policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_any - policy_root - ok 1
+verify policy_leaf policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_require - policy_root - ok 1
+verify policy_leaf policy_intermediate_require - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf policy_intermediate_require1 - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require1 - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate - policy_root - ok 1
+verify policy_leaf_any policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_require - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require1 - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require1 - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_any policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_any policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate - policy_root - ok 1
+verify policy_leaf_none policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_require - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_none policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_none policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_none policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_require - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_require - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid2 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid2 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_require - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid3 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid3 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_require - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid4 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid4 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_require - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_oid5 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_oid5 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate - policy_root - ok 1
+verify policy_leaf_require policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_any - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_any - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require1 - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require1 - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require2 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require2 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_any - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_any policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_mapped_oid3 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_require - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require1 policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 - policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 - ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root2 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root - ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 2 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 1,3 ok 1
+verify policy_leaf_require1 policy_intermediate_require2 policy_root_cross_inhibit_mapping policy_root 4,5 ok 1
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies - policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root2 4,5 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root - x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 2 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 1,3 x509: no valid chains built: 1 candidate chains with invalid policies
+verify policy_leaf_require1 policy_intermediate_require_no_policies policy_root_cross_inhibit_mapping policy_root 4,5 x509: no valid chains built: 1 candidate chains with invalid policies

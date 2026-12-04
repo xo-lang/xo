@@ -1,4 +1,5 @@
 use std/crypto
+use std/embed
 use std/netip
 use std/x509
 
@@ -680,4 +681,96 @@ test "wildcard hostname rules are Go 1.26.11's (verify_test.go's VerifyHostname 
     }
   }
   expect(bad) == []
+}
+
+// Go's policy certificates (crypto/x509/testdata/policy_*.pem, from
+// BoringSSL, BSD license as Go's) in testdata/x509policy, and Go's verdicts
+// in its want.txt (gen/main.go, go1.26.11): every file parsed or refused
+// with Go's text, and every leaf, intermediate and root (with or without
+// the cross-signed root) verified for six policy sets with Go's public
+// options (CertificatePolicies), Go's TestParsePolicies and the default
+// option rows of TestPoliciesValid among them (task #1397).
+const POLICY_DIR: embed.Dir = embed("testdata/x509policy")
+
+fn policy_cert(name: Str) -> x509.Certificate {
+  let pem = POLICY_DIR.read("testdata/x509policy/${name}.pem") ?? fault(name)
+  (x509.parse_pem(pem) ?? e => fault("${name}: ${e.display()}"))[0]
+}
+
+test "policy chains parse and verify as Go's crypto/x509 (BoringSSL's policy certificates, task #1397)" {
+  var bad: List[Str] = []
+  var n = 0
+  for line in (POLICY_DIR.read_text("testdata/x509policy/want.txt") ?? fault("want.txt")).lines() {
+    if line.is_empty() {
+      continue
+    }
+    let f = line.split(" ")
+    n += 1
+    if f[0] == "parse" {
+      let want = f[2..f.len()].join(" ")
+      let pem = POLICY_DIR.read("testdata/x509policy/${f[1]}.pem") ?? fault(f[1])
+      let got = match x509.parse_pem(pem) {
+        Ok(cs) => if cs.len() == 1 { "ok" } else { "${cs.len()} certificates" }
+        Err(e) => e.display()
+      }
+      if got != want {
+        bad.push("${line}: got ${got}")
+      }
+      continue
+    }
+    let want = f[6..f.len()].join(" ")
+    var inters = [policy_cert(f[2])]
+    if f[3] != "-" {
+      inters.push(policy_cert(f[3]))
+    }
+    var pols: List[x509.Oid] = []
+    if f[5] != "-" {
+      for a in f[5].split(",") {
+        pols.push(x509.parse_oid("1.2.840.113554.4.1.72585.2.${a}") ?? _ => fault(a))
+      }
+    }
+    let got = match policy_cert(f[1]).verify(x509.VerifyOptions{roots: [policy_cert(f[4])], intermediates: inters, at: Time.from_unix(1767225600), certificate_policies: pols}) {
+      Ok(chains) => "ok ${chains.len()}"
+      Err(e) => e.display()
+    }
+    if got != want {
+      bad.push("${line}: got ${got}")
+    }
+  }
+  expect(n) == 1647
+  expect(bad[0..bad.len().min(10)]) == []
+  expect(bad.len()) == 0
+}
+
+test "a certificate with 9 policies, 9 mappings and zero policy constraints parses as Go's TestPolicyParse" {
+  let c = policy_cert_text(GO_POLICY_PEM)
+  expect(c.policies.len()) == 9
+  expect(c.policy_mappings.len()) == 9
+  expect(c.require_explicit_policy) == Some(0)
+  expect(c.inhibit_policy_mapping) == Some(0)
+  expect(c.inhibit_any_policy) == Some(0)
+}
+
+fn policy_cert_text(s: Str) -> x509.Certificate {
+  (x509.parse_pem(s.bytes()) ?? e => fault(e.display()))[0]
+}
+
+// Go's parser_test.go policyPEM (a Federal Bridge CA G4 certificate).
+const GO_POLICY_PEM: Str = "-----BEGIN CERTIFICATE-----\nMIIGeDCCBWCgAwIBAgIUED9KQBi0ScBDoufB2mgAJ63G5uIwDQYJKoZIhvcNAQEL\nBQAwVTELMAkGA1UEBhMCVVMxGDAWBgNVBAoTD1UuUy4gR292ZXJubWVudDENMAsG\nA1UECxMERlBLSTEdMBsGA1UEAxMURmVkZXJhbCBCcmlkZ2UgQ0EgRzQwHhcNMjAx\nMDIyMTcwNDE5WhcNMjMxMDIyMTcwNDE5WjCBgTELMAkGA1UEBhMCVVMxHTAbBgNV\nBAoTFFN5bWFudGVjIENvcnBvcmF0aW9uMR8wHQYDVQQLExZTeW1hbnRlYyBUcnVz\ndCBOZXR3b3JrMTIwMAYDVQQDEylTeW1hbnRlYyBDbGFzcyAzIFNTUCBJbnRlcm1l\nZGlhdGUgQ0EgLSBHMzCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAL2p\n75cMpx86sS2aH4r+0o8r+m/KTrPrknWP0RA9Kp6sewAzkNa7BVwg0jOhyamiv1iP\nCns10usoH93nxYbXLWF54vOLRdYU/53KEPNmgkj2ipMaTLuaReBghNibikWSnAmy\nS8RItaDMs8tdF2goKPI4xWiamNwqe92VC+pic2tq0Nva3Y4kvMDJjtyje3uduTtL\noyoaaHkrX7i7gE67psnMKj1THUtre1JV1ohl9+oOuyot4p3eSxVlrMWiiwb11bnk\nCakecOz/mP2DHMGg6pZ/BeJ+ThaLUylAXECARIqHc9UwRPKC9BfLaCX4edIoeYiB\nloRs4KdqLdg/I9eTwKkCAwEAAaOCAxEwggMNMB0GA1UdDgQWBBQ1Jn1QleGhwb0F\n1cOdd0LHDBOWjDAfBgNVHSMEGDAWgBR58ABJ6393wl1BAmU0ipAjmx4HbzAOBgNV\nHQ8BAf8EBAMCAQYwDwYDVR0TAQH/BAUwAwEB/zCBiAYDVR0gBIGAMH4wDAYKYIZI\nAWUDAgEDAzAMBgpghkgBZQMCAQMMMAwGCmCGSAFlAwIBAw4wDAYKYIZIAWUDAgED\nDzAMBgpghkgBZQMCAQMSMAwGCmCGSAFlAwIBAxMwDAYKYIZIAWUDAgEDFDAMBgpg\nhkgBZQMCAQMlMAwGCmCGSAFlAwIBAyYwggESBgNVHSEEggEJMIIBBTAbBgpghkgB\nZQMCAQMDBg1ghkgBhvhFAQcXAwEGMBsGCmCGSAFlAwIBAwwGDWCGSAGG+EUBBxcD\nAQcwGwYKYIZIAWUDAgEDDgYNYIZIAYb4RQEHFwMBDjAbBgpghkgBZQMCAQMPBg1g\nhkgBhvhFAQcXAwEPMBsGCmCGSAFlAwIBAxIGDWCGSAGG+EUBBxcDARIwGwYKYIZI\nAWUDAgEDEwYNYIZIAYb4RQEHFwMBETAbBgpghkgBZQMCAQMUBg1ghkgBhvhFAQcX\nAwEUMBsGCmCGSAFlAwIBAyUGDWCGSAGG+EUBBxcDAQgwGwYKYIZIAWUDAgEDJgYN\nYIZIAYb4RQEHFwMBJDBgBggrBgEFBQcBCwRUMFIwUAYIKwYBBQUHMAWGRGh0dHA6\nLy9zc3Atc2lhLnN5bWF1dGguY29tL1NUTlNTUC9DZXJ0c19Jc3N1ZWRfYnlfQ2xh\nc3MzU1NQQ0EtRzMucDdjMA8GA1UdJAQIMAaAAQCBAQAwCgYDVR02BAMCAQAwUQYI\nKwYBBQUHAQEERTBDMEEGCCsGAQUFBzAChjVodHRwOi8vcmVwby5mcGtpLmdvdi9i\ncmlkZ2UvY2FDZXJ0c0lzc3VlZFRvZmJjYWc0LnA3YzA3BgNVHR8EMDAuMCygKqAo\nhiZodHRwOi8vcmVwby5mcGtpLmdvdi9icmlkZ2UvZmJjYWc0LmNybDANBgkqhkiG\n9w0BAQsFAAOCAQEAA751TycC1f/WTkHmedF9ZWxP58Jstmwvkyo8bKueJ0eF7LTG\nBgQlzE2B9vke4sFhd4V+BdgOPGE1dsGzllYKCWg0BhkCBs5kIJ7F6Ay6G1TBuGU1\nIe8247GL+P9pcC5TVvXHC/62R2w3DuD/vAPLbYEbSQjobXlsqt8Kmtd6yK/jVuDV\nBTZMdZmvoNtjemqmgcBXHsf0ctVm0m6tH5uYqyVxu8tfyUis6Cf303PHj+spWP1k\ngc5PYnVF0ot7qAmNFENIpbKg3BdusBkF9rGxLaDSUBvSc7+s9iQz9d/iRuAebrYu\n+eqUlJ2lsjS1U8qyPmlH+spfPNbAEQEsuP32Aw==\n-----END CERTIFICATE-----\n"
+
+// Go's TestParseCertificateNegativeMaxPathLength: a basic constraints
+// pathLenConstraint of -1 and of -2 is refused.
+const GO_NEG_PATHLEN: List[Str] = [
+  "-----BEGIN CERTIFICATE-----\nMIIByTCCATKgAwIBAgIBATANBgkqhkiG9w0BAQsFADAPMQ0wCwYDVQQDEwRURVNU\nMB4XDTcwMDEwMTAwMTY0MFoXDTcwMDEwMjAzNDY0MFowDzENMAsGA1UEAxMEVEVT\nVDCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEAsaHglFuSicTT8TKfipgsSi3N\nWb/TcvuAhanFF1VGB+vS95kO7yFqyfRgX3GgOwT0KlJVsVjPjghEGR9RGTSLqkTD\nUFbiBgm8+VEPMOrUtIHIHXhl+ye44AkOEStxfz7gjN/EAS2h8ffPKhvDTHOlShKw\nY3LQlxR0LdeJXq3eSqUCAwEAAaM1MDMwEgYDVR0TAQH/BAgwBgEB/wIB/zAdBgNV\nHQ4EFgQUrbrk0tqQAEsce8uYifP0BIVhuFAwDQYJKoZIhvcNAQELBQADgYEAIkhV\nZBj1ThT+eyh50XsoU570NUysTg3Nj/3lbkEolzdcE+wu0CPXvgxLRM6Y62u1ey82\n8d5VQHstzF4dXgc3W+O9UySa+CKdcHx/q7o7seOGXdysT0IJtAY3w66mFkuF7PIn\ny9b7M5t6pmWjb7N0QqGuWeNqi4ZvS8gLKmVEgGY=\n-----END CERTIFICATE-----\n",
+  "-----BEGIN CERTIFICATE-----\nMIIByTCCATKgAwIBAgIBATANBgkqhkiG9w0BAQsFADAPMQ0wCwYDVQQDEwRURVNU\nMB4XDTcwMDEwMTAwMTY0MFoXDTcwMDEwMjAzNDY0MFowDzENMAsGA1UEAxMEVEVT\nVDCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEAsaHglFuSicTT8TKfipgsSi3N\nWb/TcvuAhanFF1VGB+vS95kO7yFqyfRgX3GgOwT0KlJVsVjPjghEGR9RGTSLqkTD\nUFbiBgm8+VEPMOrUtIHIHXhl+ye44AkOEStxfz7gjN/EAS2h8ffPKhvDTHOlShKw\nY3LQlxR0LdeJXq3eSqUCAwEAAaM1MDMwEgYDVR0TAQH/BAgwBgEB/wIB/jAdBgNV\nHQ4EFgQUrbrk0tqQAEsce8uYifP0BIVhuFAwDQYJKoZIhvcNAQELBQADgYEAGjIr\nYGQc7Ods+BuKck7p+vpAMONM8SLEuUtKorCP3ecsO51MoA4/niLbgMHaOGNHwzMp\najg0zLbY0Dj6Ml0VZ+lS3rjgTEhYXc626eZkoQqgUzL1jhe3S0ZbSxxmHMBKjJFl\nd5l1tRhScKu2NBgm74nYmJxJYgvuTA38wGhRrGU=\n-----END CERTIFICATE-----\n",
+]
+
+test "a negative max path length is refused with Go's text (TestParseCertificateNegativeMaxPathLength)" {
+  for pem in GO_NEG_PATHLEN {
+    let got = match x509.parse_pem(pem.bytes()) {
+      Ok(_) => "parsed"
+      Err(e) => e.display()
+    }
+    expect(got) == "x509: invalid basic constraints"
+  }
 }
