@@ -1,5 +1,20 @@
 # std/float16 changes
 
+## 2026-12-04: test: a Go reference property for narrowing and widening
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1423 (a Go reference property for std/float16 against github.com/x448/float16)
+- Go reference: github.com/x448/float16 v0.8.4 Fromfloat32 and Float32 for binary16, plus the rule std/float16 documents for a Float that is not a binary32 and for bfloat16 (nearest, ties to even, a NaN quiet with its top payload bits)
+- Test: std/float16_test.xo, 10 tests: one reference property; `xo test --std-module=float16` 10 passed; `xo test --std-module=float16 --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+
+internal/goref/float16 narrows and widens the generated values, and
+checks that x448's Fromfloat32 agrees with its own single-rounding
+narrow64 whenever the value is exactly a binary32 (a Float that is not
+one loses bits in a binary32, so x448 would double round it). No
+std/float16 behavior changed.
+
 ## 2026-11-23: perf: bf16_bits rounds a normal value with integer steps
 
 - Kind: perf

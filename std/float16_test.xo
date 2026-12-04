@@ -244,3 +244,31 @@ test "std/float16's lists give what its scalars give" for g: testing.Gen {
   }
   expect("${xs.debug()} ${ps.debug()}: ${got.debug()}") == "${xs.debug()} ${ps.debug()}: ${want.debug()}"
 }
+
+// The Go reference property (decision 0764 item 7, task #1423):
+// internal/goref/float16 narrows with github.com/x448/float16 v0.8.4's
+// Fromfloat32 (agreeing with narrow64, which rounds a Float once, as the
+// module documents) and widens with its Float32; bfloat16 follows the
+// module's documented rule. f16m_pick_float and f16m_pattern generate
+// the values (ties, the ends of each range, subnormals, NaNs, hostile
+// bits).
+
+fn f16m_hex_bits(v: Int, n: Int) -> Str {
+  var b: List[UInt8] = []
+  for i in 0..n {
+    b.push(UInt8((v >> (8 * (n - 1 - i))) & 255))
+  }
+  Bytes.from_list(b).to_hex()
+}
+
+test "std/float16 answers as x448/float16 and the documented rule (reference internal/goref/float16)" for g: testing.Gen {
+  testing.reference("float16")
+  let x = f16m_pick_float(g)
+  let p = f16m_pattern(g)
+  let xh = f16m_hex_bits(x.to_bits(), 8)
+  let ph = f16m_hex_bits(p, 2)
+  g.expect("half", xh.bytes(), f16m_hex_bits(Int(half_bits(x)), 2).bytes().to_hex())
+  g.expect("bf16", xh.bytes(), f16m_hex_bits(Int(bf16_bits(x)), 2).bytes().to_hex())
+  g.expect("widen_half", ph.bytes(), f16m_hex_bits(Int(half_value(UInt16(p)).to_bits()), 4).bytes().to_hex())
+  g.expect("widen_bf16", ph.bytes(), f16m_hex_bits(Int(bf16_value(UInt16(p)).to_bits()), 4).bytes().to_hex())
+}
