@@ -1,5 +1,20 @@
 # std/netip changes
 
+## 2026-12-03: test: Go's net/netip test tables, in the module's own tests (task #1263)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1263 (test gaps against Go's own tests)
+- Go reference: net/netip netip_test.go (go1.26.11; Copyright 2009 The Go Authors, BSD-style license): TestParseAddr (validIPs and invalidIPs), TestIs4AndIs6, TestIs4In6, TestPrefixIsSingleIP, TestParsePrefixError, TestIPProperties, TestAddrWellKnown, TestPrefix, TestPrefixMasked, TestPrefixFromInvalidBits, TestAddrFromSlice
+- Test: std/netip_test.xo, 10 new tests (xo test --std-module=netip: 17 passed); every case equal
+- Shipped in: not yet released
+
+No difference found. The tables' answers were computed with Go's net/netip;
+internal/stdtest/testdata/corpus/netip keeps the wider seeded differential.
+std/netip has no IsGlobalUnicast, IsInterfaceLocalMulticast or
+IsLinkLocalMulticast method, so Go's rows for those predicates are not
+ported (their flags are Go's, not checked here).
+
 ## 2026-11-24: fix: parse_mac takes a MAC address with no separator (b91)
 
 - Kind: fix

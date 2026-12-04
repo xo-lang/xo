@@ -1,5 +1,20 @@
 # std/path changes
 
+## 2026-12-03: test: Go's path and path/filepath test tables, in the module's own tests (task #1263)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1263 (test gaps against Go's own tests)
+- Go reference: path/path_test.go and path/filepath/path_test.go (go1.26.11; Copyright 2009 The Go Authors, BSD-style license): cleantests, splittests, jointests, exttests, basetests, dirtests, isAbsTests, reltests and islocaltests, and path/match_test.go's matchTests, Unix rows
+- Test: std/path_test.xo, 10 new tests (xo test --std-module=path: 12 passed); every case equal
+- Shipped in: not yet released
+
+No difference found. Clean is also checked to be a fixed point of itself,
+as Go's TestClean does. Join ports only two element rows (Xo's join takes
+two elements). Go's SplitList, FromSlash, ToSlash and Abs have no
+std/path function, and the Windows volume and separator tables are Go's
+other platform, so no case for them is ported.
+
 ## 2026-11-17: perf: is_match reads an ASCII byte of a class or `?` without a rune decode
 
 - Kind: perf

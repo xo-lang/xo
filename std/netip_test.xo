@@ -3446,3 +3446,324 @@ test "parse_mac takes go1.26's form with no separator (b91)" {
     }
   }
 }
+
+// Go's net/netip netip_test.go tables (Go 1.26.11; Copyright 2009 The Go
+// Authors, BSD-style license), their answers computed with Go's net/netip:
+// TestParseAddr (validIPs and invalidIPs), TestIs4AndIs6, TestIs4In6,
+// TestPrefixIsSingleIP, TestParsePrefixError, TestIPProperties (only the
+// predicates std/netip has: IsGlobalUnicast, IsInterfaceLocalMulticast and
+// IsLinkLocalMulticast have no Xo method), TestAddrWellKnown, TestPrefix,
+// TestPrefixMasked, TestPrefixFromInvalidBits and TestAddrFromSlice. The
+// random differential is internal/stdtest/testdata/corpus/netip.
+
+/// Go's net/netip netip_test.go TestParseAddr rows (validIPs and invalidIPs): (in, ParseAddr's result as above)
+const GO_PARSE_ADDRS: List[(Str, Result[(Int, Str, Str, Str, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Str), Str])] = [
+  ("0.0.0.0", Ok((32, "00000000000000000000ffff00000000", "", "0.0.0.0", false, false, false, true, false, false, true, "00000000"))),
+  ("192.168.140.255", Ok((32, "00000000000000000000ffffc0a88cff", "", "192.168.140.255", false, false, true, false, false, false, true, "c0a88cff"))),
+  ("010.000.015.001", Err("ParseAddr(\"010.000.015.001\"): IPv4 field has octet with leading zero")),
+  ("000001.00000002.00000003.000000004", Err("ParseAddr(\"000001.00000002.00000003.000000004\"): IPv4 field has octet with leading zero")),
+  ("::ffff:1.2.03.4", Err("ParseAddr(\"::ffff:1.2.03.4\"): IPv4 field has octet with leading zero")),
+  ("::ffff:1.2.3.z", Err("ParseAddr(\"::ffff:1.2.3.z\"): unexpected character (at \"z\")")),
+  ("::", Ok((128, "00000000000000000000000000000000", "", "::", false, false, false, true, false, false, false, "00000000000000000000000000000000"))),
+  ("::1", Ok((128, "00000000000000000000000000000001", "", "::1", false, true, false, false, false, false, false, "00000000000000000000000000000001"))),
+  ("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b", Ok((128, "fd7a115ca1e0ab124843cd96626b430b", "", "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b", false, false, true, false, false, false, false, "fd7a115ca1e0ab124843cd96626b430b"))),
+  ("fd7a:115c::626b:430b", Ok((128, "fd7a115c0000000000000000626b430b", "", "fd7a:115c::626b:430b", false, false, true, false, false, false, false, "fd7a115c0000000000000000626b430b"))),
+  ("fd7a:115c:a1e0:ab12:4843:cd96::", Ok((128, "fd7a115ca1e0ab124843cd9600000000", "", "fd7a:115c:a1e0:ab12:4843:cd96::", false, false, true, false, false, false, false, "fd7a115ca1e0ab124843cd9600000000"))),
+  ("fd7a:115c:a1e0:ab12:4843:cd96:626b::", Ok((128, "fd7a115ca1e0ab124843cd96626b0000", "", "fd7a:115c:a1e0:ab12:4843:cd96:626b:0", false, false, true, false, false, false, false, "fd7a115ca1e0ab124843cd96626b0000"))),
+  ("fd7a:115c:a1e0::4843:cd96:626b:430b", Ok((128, "fd7a115ca1e000004843cd96626b430b", "", "fd7a:115c:a1e0:0:4843:cd96:626b:430b", false, false, true, false, false, false, false, "fd7a115ca1e000004843cd96626b430b"))),
+  ("::ffff:192.168.140.255", Ok((128, "00000000000000000000ffffc0a88cff", "", "::ffff:192.168.140.255", true, false, true, false, false, false, true, "00000000000000000000ffffc0a88cff"))),
+  ("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b%eth0", Ok((128, "fd7a115ca1e0ab124843cd96626b430b", "eth0", "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b%eth0", false, false, true, false, false, false, false, "fd7a115ca1e0ab124843cd96626b430b"))),
+  ("1:2::ffff:192.168.140.255%eth1", Ok((128, "00010002000000000000ffffc0a88cff", "eth1", "1:2::ffff:c0a8:8cff%eth1", false, false, false, false, false, false, false, "00010002000000000000ffffc0a88cff"))),
+  ("::ffff:192.168.140.255%eth1", Ok((128, "00000000000000000000ffffc0a88cff", "eth1", "::ffff:192.168.140.255%eth1", true, false, true, false, false, false, true, "00000000000000000000ffffc0a88cff"))),
+  ("FD9E:1A04:F01D::1", Ok((128, "fd9e1a04f01d00000000000000000001", "", "fd9e:1a04:f01d::1", false, false, true, false, false, false, false, "fd9e1a04f01d00000000000000000001"))),
+  ("", Err("ParseAddr(\"\"): unable to parse IP")),
+  ("bad", Err("ParseAddr(\"bad\"): unable to parse IP")),
+  ("1234", Err("ParseAddr(\"1234\"): unable to parse IP")),
+  ("1.2.3.4%eth0", Err("ParseAddr(\"1.2.3.4%eth0\"): unexpected character (at \"%eth0\")")),
+  (".1.2.3", Err("ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")")),
+  ("1.2.3.", Err("ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")")),
+  ("1..2.3", Err("ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")")),
+  ("1.2.3.4.5", Err("ParseAddr(\"1.2.3.4.5\"): IPv4 address too long")),
+  ("0300.0250.0214.0377", Err("ParseAddr(\"0300.0250.0214.0377\"): IPv4 field has octet with leading zero")),
+  ("0xc0.0xa8.0x8c.0xff", Err("ParseAddr(\"0xc0.0xa8.0x8c.0xff\"): unexpected character (at \"xc0.0xa8.0x8c.0xff\")")),
+  ("192.168.12345", Err("ParseAddr(\"192.168.12345\"): IPv4 field has value >255")),
+  ("127.0.1", Err("ParseAddr(\"127.0.1\"): IPv4 address too short")),
+  ("192.1234567", Err("ParseAddr(\"192.1234567\"): IPv4 field has value >255")),
+  ("127.1", Err("ParseAddr(\"127.1\"): IPv4 address too short")),
+  ("192.168.300.1", Err("ParseAddr(\"192.168.300.1\"): IPv4 field has value >255")),
+  ("192.168.0.1.5.6", Err("ParseAddr(\"192.168.0.1.5.6\"): IPv4 address too long")),
+  ("1:2:3:4:5:6:7", Err("ParseAddr(\"1:2:3:4:5:6:7\"): address string too short")),
+  ("1:2:3:4:5:6:7:8:9", Err("ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")")),
+  ("1:2:3:4::5:6:7:8", Err("ParseAddr(\"1:2:3:4::5:6:7:8\"): the :: must expand to at least one field of zeros")),
+  ("fe801::1", Err("ParseAddr(\"fe801::1\"): each group must have 4 or less digits (at \"fe801::1\")")),
+  ("fe80:tail:scal:e::", Err("ParseAddr(\"fe80:tail:scal:e::\"): each colon-separated field must have at least one digit (at \"tail:scal:e::\")")),
+  ("fe80::1%", Err("ParseAddr(\"fe80::1%\"): zone must be a non-empty string")),
+  ("ffff:ffff:ffff:ffff:ffff:ffff:ffff:192.168.140.255", Err("ParseAddr(\"ffff:ffff:ffff:ffff:ffff:ffff:ffff:192.168.140.255\"): embedded IPv4 address must replace the final 2 fields of the address (at \"192.168.140.255\")")),
+  ("ffff::ffff:ffff:ffff:ffff:ffff:ffff:192.168.140.255", Err("ParseAddr(\"ffff::ffff:ffff:ffff:ffff:ffff:ffff:192.168.140.255\"): too many hex fields to fit an embedded IPv4 at the end of the address (at \"192.168.140.255\")")),
+  ("::ffff:192.168.140.bad", Err("ParseAddr(\"::ffff:192.168.140.bad\"): unexpected character (at \"bad\")")),
+  ("fe80::1::1", Err("ParseAddr(\"fe80::1::1\"): multiple :: in address (at \":1\")")),
+  ("fe80:1?:1", Err("ParseAddr(\"fe80:1?:1\"): unexpected character, want colon (at \"?:1\")")),
+  ("fe80:", Err("ParseAddr(\"fe80:\"): colon must be followed by more characters (at \":\")")),
+  ("0:0:0:0:0:ffff:0:00000", Err("ParseAddr(\"0:0:0:0:0:ffff:0:00000\"): each group must have 4 or less digits (at \"00000\")")),
+  ("0:0:0:0:00000:ffff:127.1.2.3", Err("ParseAddr(\"0:0:0:0:00000:ffff:127.1.2.3\"): each group must have 4 or less digits (at \"00000:ffff:127.1.2.3\")")),
+]
+
+/// Go's net/netip TestIs4AndIs6: (addr, Is4, Is6)
+const GO_IS_4_6: List[(Str, Bool, Bool)] = [
+  ("", false, false),
+  ("1.2.3.4", true, false),
+  ("127.0.0.2", true, false),
+  ("::1", false, true),
+  ("::ffff:192.0.2.128", false, true),
+  ("::fffe:c000:0280", false, true),
+  ("::1%eth0", false, true),
+]
+
+/// Go's net/netip TestIs4In6: (addr, Is4In6, Unmap's text)
+const GO_IS_4IN6: List[(Str, Bool, Str)] = [
+  ("", false, "invalid IP"),
+  ("::ffff:c000:0280", true, "192.0.2.128"),
+  ("::ffff:192.0.2.128", true, "192.0.2.128"),
+  ("::ffff:192.0.2.128%eth0", true, "192.0.2.128"),
+  ("::fffe:c000:0280", false, "::fffe:c000:280"),
+  ("::ffff:127.1.2.3", true, "127.1.2.3"),
+  ("::ffff:7f01:0203", true, "127.1.2.3"),
+  ("0:0:0:0:0000:ffff:127.1.2.3", true, "127.1.2.3"),
+  ("0:0:0:0::ffff:127.1.2.3", true, "127.1.2.3"),
+  ("::1", false, "::1"),
+  ("1.2.3.4", false, "1.2.3.4"),
+]
+
+/// Go's net/netip TestPrefixIsSingleIP: (prefix, IsSingleIP)
+const GO_IS_SINGLE_IP: List[(Str, Bool)] = [
+  ("127.0.0.1/32", true),
+  ("127.0.0.1/31", false),
+  ("127.0.0.1/0", false),
+  ("::1/128", true),
+  ("::1/127", false),
+  ("::1/0", false),
+  ("", false),
+]
+
+/// Go's net/netip TestParsePrefixError: (prefix, the substring of its error)
+const GO_PREFIX_ERR: List[(Str, Str)] = [
+  ("192.168.0.0", "no '/'"),
+  ("1.257.1.1/24", "value >255"),
+  ("1.1.1.0/q", "bad bits"),
+  ("1.1.1.0/-1", "bad bits"),
+  ("1.1.1.0/33", "out of range"),
+  ("2001::/129", "out of range"),
+  ("1.1.1.0%a/24", "unexpected character"),
+  ("2001:db8::%a/32", "zones cannot be present"),
+  ("1.1.1.0/+32", "bad bits"),
+  ("1.1.1.0/-32", "bad bits"),
+  ("1.1.1.0/032", "bad bits"),
+  ("1.1.1.0/0032", "bad bits"),
+]
+
+
+/// The zero Addr, Go's Addr{}: no bits.
+const INVALID_ADDR: Addr = Addr{bits: 0, hi: 0, lo: 0, zone: ""}
+
+/// Go's TestIPProperties, the predicates std/netip has: (addr, link local
+/// unicast, loopback, multicast, private, unspecified).
+const GO_PROPERTIES: List[(Str, Bool, Bool, Bool, Bool, Bool)] = [
+  ("", false, false, false, false, false),
+  ("192.0.2.1", false, false, false, false, false),
+  ("::ffff:192.0.2.1", false, false, false, false, false),
+  ("2001:db8::1", false, false, false, false, false),
+  ("2001:db8::1%eth0", false, false, false, false, false),
+  ("4000::1", false, false, false, false, false),
+  ("224.0.0.1", false, false, true, false, false),
+  ("::ffff:224.0.0.1", false, false, true, false, false),
+  ("ff02::1", false, false, true, false, false),
+  ("ff02::1%eth0", false, false, true, false, false),
+  ("169.254.0.1", true, false, false, false, false),
+  ("::ffff:169.254.0.1", true, false, false, false, false),
+  ("fe80::1", true, false, false, false, false),
+  ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true, false, false, false, false),
+  ("fe80::1%eth0", true, false, false, false, false),
+  ("127.0.0.1", false, true, false, false, false),
+  ("::1", false, true, false, false, false),
+  ("ff01::1", false, false, true, false, false),
+  ("ff01::1%eth0", false, false, true, false, false),
+  ("10.0.0.1", false, false, false, true, false),
+  ("172.16.0.1", false, false, false, true, false),
+  ("192.168.1.1", false, false, false, true, false),
+  ("fd00::1", false, false, false, true, false),
+  ("::ffff:10.0.0.1", false, false, false, true, false),
+  ("::ffff:172.16.0.1", false, false, false, true, false),
+  ("::ffff:192.168.1.1", false, false, false, true, false),
+  ("0.0.0.0", false, false, false, false, true),
+  ("::", false, false, false, false, true),
+]
+
+/// Go's TestPrefix: (prefix, Masked, Bits, contains, does not contain).
+const GO_PREFIX: List[(Str, Str, Int, List[Str], List[Str])] = [
+  ("192.168.0.0/24", "192.168.0.0/24", 24, ["192.168.0.1", "192.168.0.55"], ["192.168.1.1", "1.1.1.1"]),
+  ("192.168.1.1/32", "192.168.1.1/32", 32, ["192.168.1.1"], ["192.168.1.2"]),
+  ("100.64.0.0/10", "100.64.0.0/10", 10, ["100.64.0.0", "100.64.0.1", "100.81.251.94", "100.100.100.100", "100.127.255.254", "100.127.255.255"], ["100.63.255.255", "100.128.0.0"]),
+  ("2001:db8::/96", "2001:db8::/96", 96, ["2001:db8::aaaa:bbbb", "2001:db8::1"], ["2001:db8::1:aaaa:bbbb", "2001:db9::"]),
+  ("0.0.0.0/0", "0.0.0.0/0", 0, ["192.168.0.1", "1.1.1.1"], ["2001:db8::1"]),
+  ("::/0", "::/0", 0, ["::1", "2001:db8::1"], ["192.0.2.1"]),
+  ("2000::/3", "2000::/3", 3, ["2001:db8::1"], ["fe80::1"]),
+]
+
+/// Go's TestPrefixFromInvalidBits: (the family, the bits, whether Go's
+/// Prefix has that length).
+const GO_BAD_BITS: List[(Str, Int, Bool)] = [
+  ("v4", 0, true),
+  ("v6", 0, true),
+  ("v4", 1, true),
+  ("v4", 33, false),
+  ("v6", 33, true),
+  ("v6", 127, true),
+  ("v6", 128, true),
+  ("v4", 254, false),
+  ("v4", 255, false),
+  ("v4", -1, false),
+  ("v6", -1, false),
+  ("v4", -5, false),
+  ("v6", -5, false),
+]
+
+fn nt_addr(s: Str) -> Addr {
+  match parse_addr(s) {
+    Ok(a) => a
+    Err(e) => fault("${s.quote()}: ${e.display()}")
+  }
+}
+
+/// The tuple the ADDRS table above records for an address.
+fn nt_text(a: Addr) -> (Int, Str, Str, Str, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Str) {
+  (a.bits, words_bytes(hi_of(a), lo_of(a)).to_hex(), a.zone, a.display(), a.is_4in6(), a.is_loopback(), a.is_private(), a.is_unspecified(), a.is_link_local_unicast(), a.is_multicast(), a.unmap().is_4(), a.bytes().to_hex())
+}
+
+test "ParseAddr answers Go's own netip_test.go rows (TestParseAddr)" {
+  var bad: List[Str] = []
+  for (s, want) in GO_PARSE_ADDRS {
+    let got = parse_addr(s).map(fn(a) { nt_text(a) }).map_err(fn(e) { e.display() })
+    if got != want {
+      bad.push("${s.quote()}: got ${got.debug()} want ${want.debug()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Is4 and Is6 follow Go (TestIs4AndIs6)" {
+  var bad: List[Str] = []
+  for (s, is4, is6) in GO_IS_4_6 {
+    let a = if s == "" { INVALID_ADDR } else { nt_addr(s) }
+    if (a.is_4(), a.is_6()) != (is4, is6) {
+      bad.push("${s.quote()}: (Is4, Is6) = (${a.is_4()}, ${a.is_6()})")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Is4In6 and Unmap follow Go (TestIs4In6)" {
+  var bad: List[Str] = []
+  for (s, want, unmap) in GO_IS_4IN6 {
+    let a = if s == "" { INVALID_ADDR } else { nt_addr(s) }
+    if (a.is_4in6(), a.unmap().display()) != (want, unmap) {
+      bad.push("${s.quote()}: (Is4In6, Unmap) = (${a.is_4in6()}, ${a.unmap().display().quote()})")
+    }
+  }
+  expect(bad) == []
+}
+
+test "the predicates follow Go (TestIPProperties)" {
+  var bad: List[Str] = []
+  for (s, llu, lo, multi, priv, unspec) in GO_PROPERTIES {
+    let a = if s == "" { INVALID_ADDR } else { nt_addr(s) }
+    let got = (a.is_link_local_unicast(), a.is_loopback(), a.is_multicast(), a.is_private(), a.is_unspecified())
+    if got != (llu, lo, multi, priv, unspec) {
+      bad.push("${s.quote()}: ${got.debug()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "the well known addresses display as Go's (TestAddrWellKnown)" {
+  expect(["0.0.0.0", "ff02::1", "ff02::2", "::1", "::"].map(fn(s) { nt_addr(s).display() })) == ["0.0.0.0", "ff02::1", "ff02::2", "::1", "::"]
+}
+
+test "Prefix answers Go's TestPrefix rows" {
+  var bad: List[Str] = []
+  for (s, masked, bits, contains, not_contains) in GO_PREFIX {
+    let p = parse_prefix(s) ?? e => fault("${s.quote()}: ${e.display()}")
+    if (p.display(), p.masked().display(), p.bits()) != (s, masked, bits) {
+      bad.push("${s.quote()}: ${p.display()} masked ${p.masked().display()} bits ${p.bits()}")
+    }
+    for c in contains {
+      if !p.contains(nt_addr(c)) {
+        bad.push("${s.quote()} does not contain ${c}")
+      }
+    }
+    for c in not_contains {
+      if p.contains(nt_addr(c)) {
+        bad.push("${s.quote()} contains ${c}")
+      }
+    }
+  }
+  expect(bad) == []
+  expect((parse_prefix("0.0.0.0/0")?).contains(INVALID_ADDR)) == false
+  expect((parse_prefix("::/0")?).contains(INVALID_ADDR)) == false
+}
+
+test "Prefix.masked answers Go's TestPrefixMasked" {
+  expect((parse_prefix("192.168.0.255/24")?).masked().display()) == "192.168.0.0/24"
+  expect((parse_prefix("2100::/3")?).masked().display()) == "2000::/3"
+  expect(Prefix{addr: INVALID_ADDR, len: 0}.masked().display()) == "invalid Prefix"
+  expect(prefix_from(nt_addr("2000::"), 129)) == None
+  expect(prefix_from(nt_addr("1.2.3.4"), 33)) == None
+}
+
+test "prefix_from refuses bits past the family (TestPrefixFromInvalidBits)" {
+  let v4 = nt_addr("1.2.3.4")
+  let v6 = nt_addr("66::66")
+  var bad: List[Str] = []
+  for (fam, bits, want) in GO_BAD_BITS {
+    let a = if fam == "v4" { v4 } else { v6 }
+    let p = prefix_from(a, bits)
+    if p.is_some() != want {
+      bad.push("${fam} ${bits}: some ${p.is_some()}, want ${want}")
+    }
+    match p {
+      Some(x) => if x.bits() != bits { bad.push("${fam} ${bits}: kept ${x.bits()}") }
+      None => {}
+    }
+  }
+  expect(bad) == []
+}
+
+test "is_single_ip follows Go (TestPrefixIsSingleIP)" {
+  var bad: List[Str] = []
+  for (s, want) in GO_IS_SINGLE_IP {
+    let p = if s == "" { Prefix{addr: INVALID_ADDR, len: 0} } else { parse_prefix(s) ?? e => fault("${s}: ${e.display()}") }
+    if p.is_single_ip() != want {
+      bad.push("${s.quote()}: ${p.is_single_ip()}, want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "ParsePrefix errors carry Go's text (TestParsePrefixError)" {
+  var bad: List[Str] = []
+  for (s, part) in GO_PREFIX_ERR {
+    match parse_prefix(s) {
+      Ok(p) => bad.push("${s.quote()} parsed as ${p.display()}")
+      Err(e) => if !e.display().contains(part) {
+        bad.push("${s.quote()}: ${e.display().quote()} lacks ${part.quote()}")
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+test "addr_from_bytes is Go's AddrFromSlice table (TestAddrFromSlice)" {
+  expect(addr_from_bytes(b"\x0a\x00\x00\x01").map(fn(a) { a.display() })) == Some("10.0.0.1")
+  expect(addr_from_bytes(b"\xfe\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01").map(fn(a) { a.display() })) == Some("fe80::1")
+  expect(addr_from_bytes(b"\x00\x01\x02").is_none()) == true
+  expect(addr_from_bytes(b"").is_none()) == true
+}

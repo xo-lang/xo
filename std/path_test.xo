@@ -351,3 +351,362 @@ test "std/path answers as Go's path and path/filepath on Unix" for g: testing.Ge
   }
   expect("${a.quote()} ${b.quote()}: ${pt_got(a, b)}") == "${a.quote()} ${b.quote()}: ${pt_want(a, b)}"
 }
+
+// Go's own tables from path/path_test.go and path/filepath/path_test.go
+// (Go 1.26.11; Copyright 2009 The Go Authors, BSD-style license), their
+// answers computed with Go's path and path/filepath: the deterministic
+// cases behind the corpus's wider seeded run
+// (internal/stdtest/testdata/corpus/path). Unix rows only: the Windows
+// volume and separator tables are Go's other platform.
+
+/// Go's path/path_test.go and path/filepath/path_test.go clean inputs: (p, Clean's result)
+const GO_CLEAN: List[(Str, Str)] = [
+  ("", "."),
+  ("abc", "abc"),
+  ("abc/def", "abc/def"),
+  ("a/b/c", "a/b/c"),
+  (".", "."),
+  ("..", ".."),
+  ("../..", "../.."),
+  ("../../abc", "../../abc"),
+  ("/abc", "/abc"),
+  ("/", "/"),
+  ("abc/", "abc"),
+  ("abc/def/", "abc/def"),
+  ("a/b/c/", "a/b/c"),
+  ("./", "."),
+  ("../", ".."),
+  ("../../", "../.."),
+  ("/abc/", "/abc"),
+  ("abc//def//ghi", "abc/def/ghi"),
+  ("//abc", "/abc"),
+  ("///abc", "/abc"),
+  ("//abc//", "/abc"),
+  ("abc//", "abc"),
+  ("abc/./def", "abc/def"),
+  ("/./abc/def", "/abc/def"),
+  ("abc/.", "abc"),
+  ("abc/def/ghi/../jkl", "abc/def/jkl"),
+  ("abc/def/../ghi/../jkl", "abc/jkl"),
+  ("abc/def/..", "abc"),
+  ("abc/def/../..", "."),
+  ("/abc/def/../..", "/"),
+  ("abc/def/../../..", ".."),
+  ("/abc/def/../../..", "/"),
+  ("abc/def/../../../ghi/jkl/../../../mno", "../../mno"),
+  ("abc/./../def", "def"),
+  ("abc//./../def", "def"),
+  ("abc/../../././../def", "../../def"),
+  ("/../abc", "/abc"),
+  ("a/../b:/../../c", "../c"),
+]
+
+/// Go's splittests and path/filepath's unixsplittests: (p, Split's dir and file)
+const GO_SPLIT: List[(Str, Str, Str)] = [
+  ("a/b", "a/", "b"),
+  ("a/b/", "a/b/", ""),
+  ("a/", "a/", ""),
+  ("a", "", "a"),
+  ("/", "/", ""),
+]
+
+/// Go's jointests and path/filepath's jointests and nonwinjointests (two element rows; Xo's join takes two): (a, b, Join's result)
+const GO_JOIN: List[(Str, Str, Str)] = [
+  ("a", "b", "a/b"),
+  ("a", "", "a"),
+  ("", "b", "b"),
+  ("/", "a", "/a"),
+  ("/", "", "/"),
+  ("a/", "b", "a/b"),
+  ("a/", "", "a"),
+  ("", "", ""),
+  ("/", "a/b", "/a/b"),
+  ("/a", "b", "/a/b"),
+  ("a", "/b", "a/b"),
+  ("/a", "/b", "/a/b"),
+  ("//", "a", "/a"),
+]
+
+/// Go's exttests and path/filepath's exttests: (p, Ext's result)
+const GO_EXT: List[(Str, Str)] = [
+  ("path.go", ".go"),
+  ("path.pb.go", ".go"),
+  ("a.dir/b", ""),
+  ("a.dir/b.go", ".go"),
+  ("a.dir/", ""),
+]
+
+/// Go's basetests and path/filepath's basetests: (p, Base's result)
+const GO_BASE: List[(Str, Str)] = [
+  ("", "."),
+  (".", "."),
+  ("/.", "."),
+  ("/", "/"),
+  ("////", "/"),
+  ("x/", "x"),
+  ("abc", "abc"),
+  ("abc/def", "def"),
+  ("a/b/.x", ".x"),
+  ("a/b/c.", "c."),
+  ("a/b/c.x", "c.x"),
+]
+
+/// Go's dirtests and path/filepath's dirtests and nonwindirtests: (p, Dir's result)
+const GO_DIR: List[(Str, Str)] = [
+  ("", "."),
+  (".", "."),
+  ("/.", "/"),
+  ("/", "/"),
+  ("////", "/"),
+  ("/foo", "/"),
+  ("x/", "x"),
+  ("abc", "."),
+  ("abc/def", "abc"),
+  ("abc////def", "abc"),
+  ("a/b/.x", "a/b"),
+  ("a/b/c.", "a/b"),
+  ("a/b/c.x", "a/b"),
+]
+
+/// Go's isAbsTests and path/filepath's isabstests: (p, IsAbs)
+const GO_IS_ABS: List[(Str, Bool)] = [
+  ("", false),
+  ("/", true),
+  ("/usr/bin/gcc", true),
+  ("..", false),
+  ("/a/../bb", true),
+  (".", false),
+  ("./", false),
+  ("lala", false),
+]
+
+/// Go's path/filepath islocaltests on Unix: (p, IsLocal)
+const GO_IS_LOCAL: List[(Str, Bool)] = [
+  ("", false),
+  (".", true),
+  ("..", false),
+  ("../a", false),
+  ("/", false),
+  ("/a", false),
+  ("/a/../..", false),
+  ("a", true),
+  ("a/../a", true),
+  ("a/", true),
+  ("a/.", true),
+  ("a/./b/./c", true),
+  ("a/../b:/../../c", false),
+]
+
+/// Go's path/filepath reltests on Unix: (base, target, Rel's result; "err" where it errors)
+const GO_REL: List[(Str, Str, Str)] = [
+  ("a/b", "a/b", "."),
+  ("a/b/.", "a/b", "."),
+  ("a/b", "a/b/.", "."),
+  ("./a/b", "a/b", "."),
+  ("a/b", "./a/b", "."),
+  ("ab/cd", "ab/cde", "../cde"),
+  ("ab/cd", "ab/c", "../c"),
+  ("a/b", "a/b/c/d", "c/d"),
+  ("a/b", "a/b/../c", "../c"),
+  ("a/b/../c", "a/b", "../b"),
+  ("a/b/c", "a/c/d", "../../c/d"),
+  ("a/b", "c/d", "../../c/d"),
+  ("a/b/c/d", "a/b", "../.."),
+  ("a/b/c/d", "a/b/", "../.."),
+  ("a/b/c/d/", "a/b", "../.."),
+  ("a/b/c/d/", "a/b/", "../.."),
+  ("../../a/b", "../../a/b/c/d", "c/d"),
+  ("/a/b", "/a/b", "."),
+  ("/a/b/.", "/a/b", "."),
+  ("/a/b", "/a/b/.", "."),
+  ("/ab/cd", "/ab/cde", "../cde"),
+  ("/ab/cd", "/ab/c", "../c"),
+  ("/a/b", "/a/b/c/d", "c/d"),
+  ("/a/b", "/a/b/../c", "../c"),
+  ("/a/b/../c", "/a/b", "../b"),
+  ("/a/b/c", "/a/c/d", "../../c/d"),
+  ("/a/b", "/c/d", "../../c/d"),
+  ("/a/b/c/d", "/a/b", "../.."),
+  ("/a/b/c/d", "/a/b/", "../.."),
+  ("/a/b/c/d/", "/a/b", "../.."),
+  ("/a/b/c/d/", "/a/b/", "../.."),
+  ("/../../a/b", "/../../a/b/c/d", "c/d"),
+  (".", "a/b", "a/b"),
+  (".", "..", ".."),
+  ("", "../../.", "../.."),
+  ("..", ".", "err"),
+  ("..", "a", "err"),
+  ("../..", "..", "err"),
+  ("a", "/a", "err"),
+  ("/a", "a", "err"),
+]
+
+/// Go's path/match_test.go matchTests: (pattern, name, Match; "err" when it reports ErrBadPattern)
+const GO_MATCH: List[(Str, Str, Str)] = [
+  ("abc", "abc", "true"),
+  ("*", "abc", "true"),
+  ("*c", "abc", "true"),
+  ("a*", "a", "true"),
+  ("a*", "abc", "true"),
+  ("a*", "ab/c", "false"),
+  ("a*/b", "abc/b", "true"),
+  ("a*/b", "a/c/b", "false"),
+  ("a*b*c*d*e*/f", "axbxcxdxe/f", "true"),
+  ("a*b*c*d*e*/f", "axbxcxdxexxx/f", "true"),
+  ("a*b*c*d*e*/f", "axbxcxdxe/xxx/f", "false"),
+  ("a*b*c*d*e*/f", "axbxcxdxexxx/fff", "false"),
+  ("a*b?c*x", "abxbbxdbxebxczzx", "true"),
+  ("a*b?c*x", "abxbbxdbxebxczzy", "false"),
+  ("ab[c]", "abc", "true"),
+  ("ab[b-d]", "abc", "true"),
+  ("ab[e-g]", "abc", "false"),
+  ("ab[^c]", "abc", "false"),
+  ("ab[^b-d]", "abc", "false"),
+  ("ab[^e-g]", "abc", "true"),
+  ("a\\*b", "a*b", "true"),
+  ("a\\*b", "ab", "false"),
+  ("a?b", "a\u{263a}b", "true"),
+  ("a[^a]b", "a\u{263a}b", "true"),
+  ("a???b", "a\u{263a}b", "false"),
+  ("a[^a][^a][^a]b", "a\u{263a}b", "false"),
+  ("[a-\u{3b6}]*", "\u{3b1}", "true"),
+  ("*[a-\u{3b6}]", "A", "false"),
+  ("a?b", "a/b", "false"),
+  ("a*b", "a/b", "false"),
+  ("[\\]a]", "]", "true"),
+  ("[\\-]", "-", "true"),
+  ("[x\\-]", "x", "true"),
+  ("[x\\-]", "-", "true"),
+  ("[x\\-]", "z", "false"),
+  ("[\\-x]", "x", "true"),
+  ("[\\-x]", "-", "true"),
+  ("[\\-x]", "a", "false"),
+  ("[]a]", "]", "err"),
+  ("[-]", "-", "err"),
+  ("[x-]", "x", "err"),
+  ("[x-]", "-", "err"),
+  ("[x-]", "z", "err"),
+  ("[-x]", "x", "err"),
+  ("[-x]", "-", "err"),
+  ("[-x]", "a", "err"),
+  ("\\", "a", "err"),
+  ("[a-b-c]", "a", "err"),
+  ("[", "a", "err"),
+  ("[^", "a", "err"),
+  ("[^bc", "a", "err"),
+  ("a[", "a", "err"),
+  ("a[", "ab", "err"),
+  ("a[", "x", "err"),
+  ("a/b[", "x", "err"),
+  ("*x", "xxx", "true"),
+]
+
+
+test "Clean is Go's and its result is already clean (TestClean)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_CLEAN {
+    if clean(p) != want {
+      bad.push("clean(${p.quote()}) = ${clean(p).quote()}, want ${want.quote()}")
+    }
+    if clean(want) != want {
+      bad.push("clean(${want.quote()}) = ${clean(want).quote()}, want a fixed point")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Split is Go's (TestSplit)" {
+  var bad: List[Str] = []
+  for (p, d, f) in GO_SPLIT {
+    let (gd, gf) = split(p)
+    if gd != d || gf != f {
+      bad.push("split(${p.quote()}) = (${gd.quote()}, ${gf.quote()}), want (${d.quote()}, ${f.quote()})")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Join is Go's, over two elements (TestJoin)" {
+  var bad: List[Str] = []
+  for (a, b, want) in GO_JOIN {
+    if join(a, b) != want {
+      bad.push("join(${a.quote()}, ${b.quote()}) = ${join(a, b).quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Ext is Go's (TestExt)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_EXT {
+    if ext(p) != want {
+      bad.push("ext(${p.quote()}) = ${ext(p).quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Base is Go's (TestBase)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_BASE {
+    if base(p) != want {
+      bad.push("base(${p.quote()}) = ${base(p).quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Dir is Go's (TestDir)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_DIR {
+    if dir(p) != want {
+      bad.push("dir(${p.quote()}) = ${dir(p).quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "IsAbs is Go's (TestIsAbs)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_IS_ABS {
+    if is_abs(p) != want {
+      bad.push("is_abs(${p.quote()}) = ${is_abs(p)}, want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "IsLocal is Go's filepath.IsLocal on Unix (TestIsLocal)" {
+  var bad: List[Str] = []
+  for (p, want) in GO_IS_LOCAL {
+    if is_local(p) != want {
+      bad.push("is_local(${p.quote()}) = ${is_local(p)}, want ${want}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Rel is Go's filepath.Rel on Unix (TestRel)" {
+  var bad: List[Str] = []
+  for (a, b, want) in GO_REL {
+    let got = rel(a, b) ?? "err"
+    if got != want {
+      bad.push("rel(${a.quote()}, ${b.quote()}) = ${got.quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "Match is Go's path.Match (TestMatch)" {
+  var bad: List[Str] = []
+  for (pat, name, want) in GO_MATCH {
+    let got = match is_match(pat, name) {
+      Ok(v) => "${v}"
+      Err(_) => "err"
+    }
+    if got != want {
+      bad.push("is_match(${pat.quote()}, ${name.quote()}) = ${got.quote()}, want ${want.quote()}")
+    }
+  }
+  expect(bad) == []
+}
