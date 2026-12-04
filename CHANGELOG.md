@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/amqp, task #1366): `decode_message` refuses a header whose priority is not a ubyte or whose delivery-count is not a uint, and properties whose group-sequence is not a uint, as go-amqp v1.7.0 (it read any unsigned integer).
 - Fix (std/amqp, task #1369): `encode_message` writes a str key in delivery-annotations, message-annotations or a footer as a sym, as go-amqp v1.7.0 does (AMQP keys annotations by symbol or ulong).
 - Change (std/image, task #1345): `blank(width, height, model)` at a width or height of 0 gives an empty image instead of faulting, as Go's `NewRGBA(Rectangle{})`; a negative or overflowing size still faults.
 - Fix (std/grpc, task #1368): `service_config_json` decodes as grpc-go's parser: keys match in any case, a wrong JSON type is an error, null keeps or clears, grpc-go's duration forms (negative, `.5s`, `+1s`, saturating), exact upper case code names, a method config without `name` skipped, `retryThrottling` read only beside a `methodConfig`, case-sensitive policy names (`"ROUND_ROBIN"` is pick_first). A config it took before may now be an error; std/changes/grpc.md lists each.

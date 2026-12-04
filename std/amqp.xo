@@ -834,10 +834,18 @@ pub fn decode_message(b: Bytes) -> Message ! AmqpErr {
       var pri = 4
       match at(items, 1) {
         Null => {}
-        x => { pri = want_int(x, 4)? }
+        UByte(x) => { pri = Int(x) }
+        // go-amqp's ReadUbyte: a priority is a ubyte
+        _ => return Err(dec_err("invalid type for ubyte: the header's priority must be a ubyte"))
+      }
+      // go-amqp's readUint32: a delivery-count is a uint
+      let dc = match at(items, 4) {
+        Null => 0
+        UInt(x) => Int(x)
+        _ => return Err(dec_err("invalid type for uint32: the header's delivery-count must be a uint"))
       }
       header = Some(Header{durable: want_bool(at(items, 0))?, priority: pri, ttl_ms: want_int(at(items, 2), 0)?,
-        first_acquirer: want_bool(at(items, 3))?, delivery_count: want_int(at(items, 4), 0)?})
+        first_acquirer: want_bool(at(items, 3))?, delivery_count: dc})
     } else if c == 0x71 {
       dann = Some(want_pairs(f)?)
     } else if c == 0x72 {
@@ -858,7 +866,8 @@ pub fn decode_message(b: Bytes) -> Message ! AmqpErr {
       var gs: Int? = None
       match at(items, 11) {
         Null => {}
-        x => { gs = Some(want_int(x, 0)?) }
+        UInt(x) => { gs = Some(Int(x)) }
+        _ => return Err(dec_err("invalid type for uint32: the properties' group-sequence must be a uint"))
       }
       props = Some(Properties{message_id: at(items, 0), user_id: ub, to: want_strv(at(items, 2))?,
         subject: want_strv(at(items, 3))?, reply_to: want_strv(at(items, 4))?, correlation_id: at(items, 5),

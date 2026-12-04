@@ -52,6 +52,27 @@ test "bad input is an error, never a fault" {
   }
 }
 
+test "a header's priority is a ubyte and its delivery-count a uint, as go-amqp (task #1366)" {
+  // go-amqp v1.7.0's ReadUbyte and readUint32: "invalid type for uint32
+  // 80" for a ulong delivery-count (the Go property's case 14105)
+  expect(decode_message(hb("005370d00000000f00000005425000527f408000000100005373d0")).is_err()) == true
+  expect(decode_message(hb("005370c006054040404044")).is_err()) == true
+  expect(decode_message(hb("005370c00402405201")).is_err()) == true
+  expect(decode_message(hb("005370c0050240600001")).is_err()) == true
+  let h = decode_message(hb("005370c008054050094040520b")).or_fault("ubyte priority, uint delivery-count").header ?? Header{}
+  expect((h.priority, h.delivery_count)) == (9, 11)
+  let z = decode_message(hb("005370c006054040404043")).or_fault("uint0 delivery-count").header ?? Header{}
+  expect(z.delivery_count) == 0
+}
+
+test "a properties group-sequence is a uint, as go-amqp (task #1366)" {
+  // go-amqp v1.7.0's readUint32 refuses a ulong (the Go property's case
+  // 1130444: smallulong 0x53 read back as a uint)
+  expect(decode_message(hb("005373c00e0c40404040404040404040405307")).is_err()) == true
+  let p = decode_message(hb("005373c00e0c40404040404040404040405207")).or_fault("smalluint group-sequence").properties ?? Properties{}
+  expect(p.group_sequence) == Some(7)
+}
+
 test "an application-properties key is a str or sym, never null, as go-amqp (TestAmqpFuzz seed 9, task #152)" {
   // go-amqp's readString refuses 0x40 ("type code 0x40 is not a
   // recognized string type"); std/amqp read a null key as ""
@@ -1367,9 +1388,57 @@ fn am_departs(b: Bytes) -> Bool {
 fn am_badkey(v: Value) -> Bool {
   match v {
     List(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) })
-    Array(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) })
-    Map(pairs) => am_badkeys(pairs)
-    Described(d, x) => am_badkey(d) || am_badkey(x)
+    Array(items) => items.any(fn(x: Value) -> Bool { am_badkey(x) || am_go_narrow(x) })
+    // a map read by ReadAny (a body or a value inside one): go-amqp reads
+    // each key with ReadAny too (readAnyMap, internal/encoding/decode.go:639),
+    // so a sym key comes back a str, and a binary, list, map, array or
+    // described key is unhashable in its map[any]any (a panic)
+    Map(pairs) => pairs.any(fn(p: (Value, Value)) -> Bool { am_anykey_bad(p.0) || am_badkey(p.1) })
+    Described(d, x) => am_go_unread(d) || am_badkey(d) || am_badkey(x)
+    // go-amqp v1.7.0's ReadAny reads a symbol as a string by design
+    // (internal/encoding/decode.go:578), so MarshalBinary writes a sym
+    // value back as a str; std/amqp keeps the sym
+    Symbol(_) => true
+    // go-amqp v1.7.0's ReadAny refuses the decimal types ("decimal64 not
+    // implemented", internal/encoding/decode.go); std/amqp reads them
+    Decimal32(_) | Decimal64(_) | Decimal128(_) => true
+    // and refuses a char (decode_message's doc: std/amqp reads it)
+    Char(_) => true
+    _ => false
+  }
+}
+
+/// A key of a map go-amqp v1.7.0 reads with ReadAny that it does not give
+/// back as std/amqp does (am_badkey's Map case).
+fn am_anykey_bad(k: Value) -> Bool {
+  match k {
+    Symbol(_) | Binary(_) | List(_) | Map(_) | Array(_) | Described(_, _) => true
+    _ => am_badkey(k)
+  }
+}
+
+/// A nested described value's descriptor go-amqp v1.7.0's readComposite
+/// refuses ("readComposite unmarshal not implemented", internal/encoding/
+/// decode.go:860): a performative, source, target, message section or SASL
+/// frame code; std/amqp reads a described value in any place.
+fn am_go_unread(d: Value) -> Bool {
+  match d {
+    ULong(v) => {
+      let c = v.to_bits()
+      (c >= 0x10 && c <= 0x18) || c == 0x28 || c == 0x29 || (c >= 0x70 && c <= 0x78) || (c >= 0x40 && c <= 0x44)
+    }
+    _ => false
+  }
+}
+
+/// An int or long array element below -128: go-amqp v1.7.0's arrayInt32
+/// and arrayInt64 Marshal (internal/encoding/types.go:695 and 872) choose
+/// the one byte form when no element is above 127, so -2147483348 is
+/// written as smallint 0x2c; std/amqp writes the int.
+fn am_go_narrow(x: Value) -> Bool {
+  match x {
+    Int(v) => Int(v) < -128
+    Long(v) => Int(v) < -128
     _ => false
   }
 }
@@ -1377,36 +1446,28 @@ fn am_badkey(v: Value) -> Bool {
 fn am_badkeys(ps: List[(Value, Value)]) -> Bool {
   for (k, v) in ps {
     let bad = match k {
-      Binary(_) => true
-      List(_) => true
-      Map(_) => true
-      Array(_) => true
-      _ => am_badkey(k)
+      // an annotation key: go-amqp v1.7.0's Annotations Marshal writes a
+      // string, a Symbol (#1369) or an int64 key and refuses any other
+      // ("unsupported Annotations key type", internal/encoding/encode.go:504)
+      Str(_) | Symbol(_) => false
+      Long(_) => false
+      _ => true
     }
     if bad || am_badkey(v) { return true }
   }
   false
 }
 
-fn am_strkey(ps: List[(Value, Value)]) -> Bool {
-  for (k, _) in ps {
-    match k {
-      Str(_) => return true
-      _ => {}
-    }
-  }
-  false
-}
-
-/// Turns on the str annotation key inputs once std/amqp writes them as go-amqp does.
-const AM_X1: Bool = false
-
 fn am_msg_badkey(m: Message) -> Bool {
   let maps = [m.delivery_annotations ?? [], m.annotations ?? [], m.footer ?? []]
   if maps.any(fn(p: List[(Value, Value)]) -> Bool { am_badkeys(p) }) { return true }
-  if !AM_X1 && maps.any(fn(p: List[(Value, Value)]) -> Bool { am_strkey(p) }) { return true }
   for (_, v) in m.app_properties ?? [] {
     if am_badkey(v) { return true }
+  }
+  // a message-id or correlation-id is go-amqp's any, read by ReadAny: a sym
+  // comes back a string (Properties.Unmarshal, message.go)
+  if let Some(p) = m.properties {
+    if am_badkey(p.message_id) || am_badkey(p.correlation_id) { return true }
   }
   match m.body {
     Value(v) => am_badkey(v)

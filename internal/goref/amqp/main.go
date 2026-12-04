@@ -48,6 +48,12 @@ func answer(in []byte) (a string) {
 	defer func() {
 		if r := recover(); r != nil {
 			a = "panic"
+			// go-amqp v1.7.0's Annotations.Unmarshal (exported_types.go:272)
+			// panics on a binary key ([]byte is not a map key): it reads no
+			// message from such input, as std/amqp's err says
+			if e, ok := r.(error); ok && strings.Contains(e.Error(), "unhashable type []uint8") {
+				a = "err"
+			}
 		}
 	}()
 	var m amqp.Message

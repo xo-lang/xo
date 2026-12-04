@@ -1,5 +1,19 @@
 # std/amqp changes
 
+## 2026-12-04: fix: a header's priority must be a ubyte, its delivery-count and the properties' group-sequence a uint, as go-amqp
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1366 (the Go-reference property, internal/goref/amqp, 120 s --fuzz --ref, cases 14105 and 1130444)
+- Go reference: go-amqp v1.7.0 MessageHeader.Unmarshal (message.go:351) reads priority with ReadUbyte and delivery-count with readUint32 (internal/encoding/decode.go), and Properties.GroupSequence (*uint32) with readUint32; AMQP 1.0 sections 3.2.1 (priority ubyte, delivery-count uint) and 3.2.4 (group-sequence sequence-no, a uint)
+- Test: std/amqp_test.xo "a header's priority is a ubyte and its delivery-count a uint, as go-amqp (task #1366)" and "a properties group-sequence is a uint, as go-amqp (task #1366)" (both failed before)
+- Shipped in: not yet released
+
+decode_message read a header's priority and delivery-count as any unsigned integer (ubyte, ushort, uint or
+ulong). A priority of another type or a delivery-count other than a uint (0x43, 0x52, 0x70) is now a decode
+error, as go-amqp's "invalid type for ubyte" and "invalid type for uint32"; so is a properties group-sequence other
+than a uint. A null field still takes its default.
+
 ## 2026-12-04: fix: encode_message writes a str annotation or footer key as a sym, as go-amqp
 
 - Kind: fix
