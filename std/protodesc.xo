@@ -1363,10 +1363,16 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
     } else if f.group {
       fd.kind = TYPE_GROUP
       fd.type_name = ".${full}.${f.typ}"
+      if let Some(why) = b_composite_default(f, TYPE_GROUP) {
+        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"})
+      }
     } else {
       let (k, tn) = b_type(syms, full, f.typ)?
       fd.kind = k
       fd.type_name = tn
+      if let Some(why) = b_composite_default(f, k) {
+        return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: ${why}"})
+      }
       fd.default_value = b_default(k, f.default_value)
       if !f.default_value.is_empty() && !b_has_presence(f, k, proto3, presence) {
         return Err(protoparse.ParseErr{line: 0, col: 0, msg: "message field ${(full + "." + f.name).quote()} has invalid default: cannot be specified with implicit field presence"})
@@ -1491,6 +1497,18 @@ fn c_escape(b: Bytes) -> Str {
   o.freeze().to_str_lossy()
 }
 
+/// Why a default on a field of kind k is refused before its presence is asked (task #1359):
+/// protodesc.NewFile parses the default for the kind first (defval.Unmarshal), and a message or
+/// group has no default text, so "could not parse value for message: \"x\"" (its "cannot be
+/// specified on composite types" is never reached for them); None for any other kind.
+fn b_composite_default(f: protoparse.Field, k: Int) -> Str? {
+  if f.default_value.is_empty() || (k != TYPE_MESSAGE && k != TYPE_GROUP) {
+    return None
+  }
+  let kind = if k == TYPE_GROUP { "group" } else { "message" }
+  Some("could not parse value for ${kind}: ${f.default_value.quote()}")
+}
+
 /// Whether a field of kind k has presence (protoreflect's HasPresence): never a repeated field;
 /// always a message, a oneof member or a proto3 `optional`; a proto3 scalar never; in proto2 always;
 /// in editions unless its field_presence (else `presence`, inherited) is IMPLICIT.
@@ -1513,6 +1531,10 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
     }
     let (k0, tn) = b_type(syms, scope, f.typ)?
     let k = if f.group { TYPE_GROUP } else { k0 }
+    if let Some(why) = b_composite_default(f, k) {
+      let xn = if scope.is_empty() { f.name } else { scope + "." + f.name }
+      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "extension field ${xn.quote()} has invalid default: ${why}"})
+    }
     let (fo, fset) = b_opts(f.options, FIELD_OPTS)
     out.push(FieldDesc{name: f.name, extendee: ext, number: f.num, label: b_label(f), kind: k, type_name: tn,
       default_value: b_default(k, f.default_value), options: fo, options_set: fset, json_name_set: true,

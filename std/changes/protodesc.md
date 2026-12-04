@@ -1,5 +1,16 @@
 # std/protodesc changes
 
+## 2026-12-04: fix: build rejects a default on a message or group field
+
+- Kind: fix
+- Commit: this commit
+- Found by: the #1354 review (task #1359)
+- Go reference: protobuf-go v1.36.12 reflect/protodesc desc_resolve.go unmarshalDefault, internal/encoding/defval Unmarshal
+- Test: std/protodesc_test.xo "build rejects a default on a message or group field, with NewFile's text (task #1359)" (fails at the base: accepted)
+- Shipped in: not yet released
+
+`[default = x]` on a message or group field (also a repeated one, or an extension) was accepted; protoc refuses it, and protodesc.NewFile says `message field "M.a" has invalid default: could not parse value for message: "x"` (it parses the default for the kind before its "cannot be specified on composite types" check, which these fields never reach). build now returns NewFile's text.
+
 ## 2026-12-04: fix: build rejects field number 0, defaults without presence, missing imports and non-message rpc types
 
 - Kind: fix

@@ -482,3 +482,23 @@ test "build rejects the files protoc and protodesc.NewFile reject (task #1354)" 
   }
   expect(bad) == []
 }
+
+// A default on a message or group field (task #1359): protobuf-go v1.36.12's protodesc.NewFile
+// parses the default for the field's kind first and refuses it there (protoc refuses it too).
+test "build rejects a default on a message or group field, with NewFile's text (task #1359)" {
+  let rows: List[(Str, Str, Str)] = [
+    ("message proto2", "syntax = \"proto2\";\nmessage M { optional M a = 1 [default = x]; }\n", "message field \"M.a\" has invalid default: could not parse value for message: \"x\""),
+    ("message editions", "edition = \"2023\";\nmessage M { M a = 1 [default = x]; }\n", "message field \"M.a\" has invalid default: could not parse value for message: \"x\""),
+    ("repeated message", "syntax = \"proto2\";\nmessage M { repeated M a = 1 [default = x]; }\n", "message field \"M.a\" has invalid default: could not parse value for message: \"x\""),
+    ("group", "syntax = \"proto2\";\nmessage M { optional group G = 1 [default = x] { optional int32 b = 2; } }\n", "message field \"M.g\" has invalid default: could not parse value for group: \"x\""),
+    ("extension", "syntax = \"proto2\";\nmessage M { extensions 100 to 199; }\nextend M { optional M x = 100 [default = x]; }\n", "extension field \"x\" has invalid default: could not parse value for message: \"x\""),
+  ]
+  for (name, src, want) in rows {
+    let f = protoparse.parse(src).or_fault("parse ${name}")
+    let got = match build(f, "a.proto") {
+      Ok(_) => "accepted"
+      Err(e) => e.msg
+    }
+    expect("${name}: ${got}") == "${name}: ${want}"
+  }
+}
