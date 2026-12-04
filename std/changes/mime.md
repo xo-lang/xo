@@ -1,5 +1,19 @@
 # std/mime changes
 
+## 2026-12-04: test: Go's TestExtensionsByType2 table as a module test
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1290 (test gaps; the PARSE and FORMAT tables already carried mediatype_test.go)
+- Go reference: mime/type_test.go TestExtensionsByType2 (go1.26.11)
+- Test: std/mime_test.xo "go extensions_by_type: the builtin types and their extensions (TestExtensionsByType2)"
+- Shipped in: not yet released
+
+The 45 builtin types and their sorted extensions answer as Go's, and an
+unknown type has no extensions and no error. TestTypeByExtension's and
+TestExtensionsByType's local and system mime.types setup has no counterpart
+(the module's table is builtin), and TestExtensionsByTypeCase is local data.
+
 ## 2026-11-24: fix: split UTF-8 sequences join, and a continued value that is not UTF-8 is dropped (b85)
 
 - Kind: fix

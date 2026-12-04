@@ -1574,3 +1574,68 @@ test "a UTF-8 sequence split across encoded words or RFC 2231 sections joins, an
   // a bad escape adds nothing, as Go's
   expect(m.params.get("name") ?? "none") == "ab"
 }
+
+// Go's mime type_test.go TestExtensionsByType2 (go1.26.11): the builtin
+// types and their extensions, sorted.
+const EXTENSIONS_BY_TYPE: List[(Str, List[Str])] = [
+  ("application/postscript", [".ai", ".eps", ".ps"]),
+  ("application/vnd.android.package-archive", [".apk"]),
+  ("image/apng", [".apng"]),
+  ("image/avif", [".avif"]),
+  ("application/octet-stream", [".bin", ".com", ".exe"]),
+  ("image/bmp", [".bmp"]),
+  ("text/css; charset=utf-8", [".css"]),
+  ("text/csv; charset=utf-8", [".csv"]),
+  ("application/msword", [".doc"]),
+  ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", [".docx"]),
+  ("text/html; charset=utf-8", [".ehtml", ".htm", ".html", ".shtml"]),
+  ("message/rfc822", [".eml"]),
+  ("audio/flac", [".flac"]),
+  ("image/gif", [".gif"]),
+  ("application/gzip", [".gz"]),
+  ("image/vnd.microsoft.icon", [".ico"]),
+  ("text/calendar; charset=utf-8", [".ics"]),
+  ("image/jpeg", [".jfif", ".jpeg", ".jpg", ".pjp", ".pjpeg"]),
+  ("text/javascript; charset=utf-8", [".js", ".mjs"]),
+  ("application/json", [".json"]),
+  ("audio/mp4", [".m4a"]),
+  ("audio/mpeg", [".mp3"]),
+  ("video/mp4", [".mp4"]),
+  ("audio/ogg", [".oga", ".ogg", ".opus"]),
+  ("video/ogg", [".ogv"]),
+  ("application/pdf", [".pdf"]),
+  ("image/png", [".png"]),
+  ("application/vnd.ms-powerpoint", [".ppt"]),
+  ("application/vnd.openxmlformats-officedocument.presentationml.presentation", [".pptx"]),
+  ("application/rdf+xml", [".rdf"]),
+  ("application/rtf", [".rtf"]),
+  ("image/svg+xml", [".svg"]),
+  ("text/plain; charset=utf-8", [".text", ".txt"]),
+  ("image/tiff", [".tif", ".tiff"]),
+  ("text/vtt; charset=utf-8", [".vtt"]),
+  ("application/wasm", [".wasm"]),
+  ("audio/wav", [".wav"]),
+  ("audio/webm", [".webm"]),
+  ("image/webp", [".webp"]),
+  ("text/xml; charset=utf-8", [".xbl", ".xml", ".xsl"]),
+  ("image/x-xbitmap", [".xbm"]),
+  ("application/xhtml+xml", [".xht", ".xhtml"]),
+  ("application/vnd.ms-excel", [".xls"]),
+  ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", [".xlsx"]),
+  ("application/zip", [".zip"]),
+]
+
+test "go extensions_by_type: the builtin types and their extensions (TestExtensionsByType2)" {
+  var bad: List[(Str, List[Str], List[Str])] = []
+  for (typ, want) in EXTENSIONS_BY_TYPE {
+    match extensions_by_type(typ) {
+      Ok(got) => if got != want {
+        bad.push((typ, got, want))
+      }
+      Err(_) => bad.push((typ, [], want))
+    }
+  }
+  expect(bad) == []
+  // an unknown type has no extensions, and no error (TestExtensionsByType)
+  expect(extensions_by_type("x/unknown")) == Ok([])
+}

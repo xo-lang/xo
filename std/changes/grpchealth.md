@@ -1,5 +1,19 @@
 # std/grpchealth changes
 
+## 2026-12-04: test: grpc-go's TestList status map as a module test
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1290 (test gaps; the module test had check/set/shutdown/resume and the list cap)
+- Go reference: google.golang.org/grpc v1.83.2 health/server_internal_test.go TestList
+- Test: std/grpchealth_test.xo "list shows the default service and each set status, as grpc-go's TestList"
+- Shipped in: not yet released
+
+List answers the default "" service as SERVING and each set name with its
+status (UNKNOWN, SERVING, NOT_SERVING), four entries. server_test.go's
+TestRegister has no API to port (the HTTP/2 test registers), and TestShutdown's
+concurrent race is covered by the existing shutdown/resume test's ordering.
+
 ## 2026-11-18: fix: a canceled Watch is removed at once
 
 - Kind: fix

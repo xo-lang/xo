@@ -118,3 +118,18 @@ test "list refuses a status whose name is not UTF-8" uses (net, clock) {
   }
   expect(list(answer(b"\x0a\x07\x0a\x01a\x12\x02\x08\x01")).or_fault("valid").get("a")) == Some(ServingStatus.Serving)
 }
+
+// grpc-go v1.83.2 health/server_internal_test.go TestList: the default ""
+// service is SERVING, and each set status shows under its name.
+test "list shows the default service and each set status, as grpc-go's TestList" {
+  let h = new()
+  h.set_serving_status("0", status_of(0))
+  h.set_serving_status("1", status_of(1))
+  h.set_serving_status("2", status_of(2))
+  let m = h.list().or_fault("list")
+  expect(m.len()) == 4
+  expect(m.get("")) == Some(ServingStatus.Serving)
+  expect(m.get("0")) == Some(ServingStatus.Unknown)
+  expect(m.get("1")) == Some(ServingStatus.Serving)
+  expect(m.get("2")) == Some(ServingStatus.NotServing)
+}
