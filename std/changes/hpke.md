@@ -1,5 +1,16 @@
 # std/hpke changes
 
+## 2026-12-03: test: the RFC 9180 Appendix A encryptions and exports, and the hpke-pq vectors (task #1331)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1331: the module test had Go's TestVectors, whose rfc9180.json replaces each suite's listed encryptions and exports with accumulated hashes, so the Appendix A values themselves were unchecked
+- Go reference: RFC 9180 Appendix A.1.1 to A.7.1 (the base mode setup information, encryptions for sequence numbers 0 to 2, and the three exported values) and crypto/hpke's testdata/hpke-pq.json (the ML-KEM KEMs and SHAKE KDFs)
+- Test: std/hpke_test.xo: 6 tests, 0 skipped; the 7 base suites' enc, ciphertexts and exports from both ends, and the 9 hpke-pq rows
+- Shipped in: not yet released
+
+No behavior change. PSK, Auth and AuthPSK (A.x.2 to A.x.4) are modes the API does not have; the RFC's sequence numbers 4, 255 and 256 are past a sequential sender's reach, so rows 0 to 2 are checked.
+
 ## 2026-12-04: test: every KEM's key bytes re-serialize, and every identifier maps to one value
 
 - Kind: test
