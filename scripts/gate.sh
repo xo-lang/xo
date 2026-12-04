@@ -236,6 +236,26 @@ cd "$wt" || exit 1
 # a base that lacks main's test-input commits from over an hour ago fails
 # on diffs main already fixed: refused (GATE_STALE_OK=1 gates anyway)
 gate_stale_check . || exit 2
+# XO_GATE_SELFTEST_NOBUILD=1 (task #1266): gate_failfast_test.sh's cases
+# run only selftest steps, which run no xo, so they skip the xo build,
+# the race runtime and the check below (one case still builds). Each case
+# rebuilt xo before: in a tree with an uncommitted change to xo's inputs
+# xobuild reuses no cached xo, so ds-1's 15 cases with a dirty
+# std/netip.xo took about 40 s each and go test ./internal/repotest
+# passed its 10 minutes (2026-12-03). Only with XO_GATE_SELFTEST=1,
+# XO_GATE_BASE=HEAD (no proving checks from the diff) and selftest steps.
+# It skips the checks by path too (after_steps), which an uncommitted
+# change still names under XO_GATE_BASE=HEAD.
+gate_nobuild=0
+if [ "${XO_GATE_SELFTEST_NOBUILD:-0}" = 1 ]; then
+  for s in "$@"; do
+    case $s in selftest-*) ;; *) [ -n "$s" ] && { echo "gate.sh: XO_GATE_SELFTEST_NOBUILD=1 runs selftest steps only, not $s"; exit 2; } ;; esac
+  done
+  [ "${XO_GATE_SELFTEST:-0}" = 1 ] && [ "${XO_GATE_BASE:-}" = HEAD ] || { echo "gate.sh: XO_GATE_SELFTEST_NOBUILD=1 needs XO_GATE_SELFTEST=1 and XO_GATE_BASE=HEAD"; exit 2; }
+  gate_nobuild=1
+  echo "xobuild skipped (XO_GATE_SELFTEST_NOBUILD=1)"
+fi
+if [ "$gate_nobuild" = 0 ]; then
 t0=$(date +%s)
 rm -f bin/xo
 # a build that prints nothing for XO_GATE_XOBUILD_IDLE_MIN minutes
@@ -268,6 +288,7 @@ fi
 # 2026-11-08): xobuild serves a cached build by key, so this confirms the
 # cache entry, in a second or two
 go run ./scripts/xoclicheck "$wt/bin/xo" || { echo "XOBUILD-STALE: $wt/bin/xo is not built from this tree's sources"; exit 1; }
+fi # gate_nobuild
 # XO_INLINE_STRICT=1: an inlined module that does not verify fails the
 # step instead of building slower with a warning (decision 0342)
 export XO_CLI=$wt/bin/xo XO_BACKEND_CACHE=off XO_INLINE_STRICT=1
@@ -1854,6 +1875,10 @@ run_step_body() {
 # in the 8-hourly tier, never by path.
 # the checks after the named steps, by path
 after_steps() {
+  # a selftest case runs no xo, so none of the checks by path either: in
+  # a tree with an uncommitted std change each case ran stdstore and
+  # stdmods for real, about 60 s a case (task #1266, 2026-12-04)
+  if [ "$gate_nobuild" = 1 ]; then echo "checks by path skipped (XO_GATE_SELFTEST_NOBUILD=1)"; return 0; fi
   ir_first_wait after
   if [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && check_change; then
     XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones|Kernel|KernelUnknown)?$'

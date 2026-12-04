@@ -1,10 +1,14 @@
 package repotest
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestOffloadGateLease: offload-gate.sh sizes its lease from pushq.sh
@@ -30,9 +34,11 @@ func TestOffloadGateLease(t *testing.T) {
 	for i, e := range [][]string{os.Environ(), env} {
 		t.Run([]string{"plain", "in a lane"}[i], func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command("bash", filepath.Join(root, "scripts", "lead", "offload_gate_test.sh"))
-			cmd.Env = e
-			out, err := cmd.CombinedOutput()
+			// bounded by the test binary's deadline less 30 s, as
+			// TestLeadShell's scripts (task #1266: with no bound it ended in
+			// go test's unnamed 10-minute panic, 2026-12-03)
+			dl, hasDL := t.Deadline()
+			out, err := leadScriptRun(leadScriptLimit(time.Now(), dl, hasDL), e, filepath.Join(root, "scripts", "lead", "offload_gate_test.sh"))
 			if err != nil {
 				t.Fatalf("offload_gate_test.sh: %v\n%s", err, out)
 			}
@@ -79,5 +85,72 @@ func TestOffloadAmd64Exclusive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("offload_amd64_excl_test.sh: %v\n%s", err, out)
 		}
+	}
+}
+
+// leadScriptLimit is the test binary's deadline less 30 s, at most 10
+// minutes and at least 5 s (leadShellLimit's rule, kept in this file: a
+// //pushq:owner file serves only its owner's files).
+func leadScriptLimit(now, deadline time.Time, hasDeadline bool) time.Duration {
+	d := 10 * time.Minute
+	if hasDeadline {
+		if r := deadline.Sub(now) - 30*time.Second; r < d {
+			d = r
+		}
+	}
+	if d < 5*time.Second {
+		d = 5 * time.Second
+	}
+	return d
+}
+
+// leadScriptRun runs bash SCRIPT with env, its output to a file (a child it
+// leaves cannot hold a pipe open), and stops its process group after limit
+// with an error naming the script and the limit (task #1266).
+func leadScriptRun(limit time.Duration, env []string, script string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	cmd.Env = env
+	cmd.Stdin = nil
+	offloadGateGroup(cmd)
+	cmd.WaitDelay = 10 * time.Second
+	of, err := os.CreateTemp("", "leadscript")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(of.Name())
+	cmd.Stdout, cmd.Stderr = of, of
+	err = cmd.Run()
+	offloadGateReap(cmd)
+	of.Close()
+	out, _ := os.ReadFile(of.Name())
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%s stopped at its %v limit: %v", filepath.Base(script), limit, err)
+	}
+	return out, err
+}
+
+// TestLeadScriptRunLimit: a script that hangs is stopped at its limit and
+// fails by its name, well before go test's own timeout (task #1266).
+func TestLeadScriptRunLimit(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	t.Parallel()
+	sh := filepath.Join(t.TempDir(), "hang_test.sh")
+	if err := os.WriteFile(sh, []byte("echo started\nsleep 600\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	out, err := leadScriptRun(2*time.Second, os.Environ(), sh)
+	if took := time.Since(t0); took > 30*time.Second {
+		t.Errorf("stopped after %v, want about 2 s", took)
+	}
+	if err == nil || !strings.Contains(err.Error(), "hang_test.sh stopped at its 2s limit") {
+		t.Errorf("error %v, want one naming hang_test.sh and its limit", err)
+	}
+	if !strings.Contains(string(out), "started") {
+		t.Errorf("output %q, want the script's output so far", out)
 	}
 }
