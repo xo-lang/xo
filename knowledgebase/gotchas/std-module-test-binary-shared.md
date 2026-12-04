@@ -18,3 +18,21 @@ name, and one run executed another module's binary.
 Fix: build_native passes `std-module=M` as a build directory variant.
 TestFrontCacheAcrossPrograms runs the std modules' tests in parallel and
 covers it.
+
+## Two trees, one module (Observed 2026-12-04, task #1337)
+
+Symptom: a gate on host 2 failed `xo test --real --std-module=std/grpc`
+with "no test with this index" on its last 5 tests: the binary it ran
+had 41 tests (grpc_test.xo as of 2026-11-24) where the tree had 46. The
+run cache entry that build stored held the right binary (the same
+SHA-256 as the passing rerun's), and a rerun passed.
+
+Cause: the variant named the module but not the std tree, and a
+`--std-module` build names no directory, so every checkout on a host
+(each gate's tree under /work) testing one std module linked
+`<user cache>/xo/build/<hash>/bin/xoprog.test`. Another tree's build
+replaced it between this build's link and its run.
+
+Fix: main.xo std_module_variant adds the absolute std root to the
+variant (native and wasm test builds). Test: compiler/xo
+builddir_test.xo (fails with the module-only variant).

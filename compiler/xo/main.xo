@@ -1540,9 +1540,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // the build directory (buildDir, then the backend's subdirectory)
   let mode = if tests { 1 } else { 0 }
   let variant = if release { "release" } else { "" }
-  // --std-module names no directory: the module keeps two std modules'
-  // test binaries apart (gotchas/std-module-test-binary-shared.md)
-  let smod = if o.std_module.is_empty() { "" } else { "std-module=${o.std_module}" }
+  // --std-module names no directory: the module and its std tree keep
+  // test binaries apart (std_module_variant)
+  let smod = std_module_variant(o, c.std_root())
   let bdir = match build_dir(os, ctx, o.wd, o.dirs, mode, false, false, false, [variant, smod]) {
     Ok(d) => d
     Err(e) => fail(os, "${e}")
@@ -3193,8 +3193,8 @@ fn build_wasm_native(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder
   }
   if tests && wout.is_empty() {
     // the test module in the build directory, as a native test binary
-    // (its std module apart: gotchas/std-module-test-binary-shared.md)
-    let smod = if o.std_module.is_empty() { "" } else { "std-module=${o.std_module}" }
+    // (its std module and tree apart: std_module_variant)
+    let smod = std_module_variant(o, c.std_root())
     let wdir = match build_dir(os, ctx, o.wd, o.dirs, 1, false, false, false, ["wasm", smod]) {
       Ok(d) => d
       Err(e) => fail(os, "${e}")
@@ -3767,6 +3767,22 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     Lowered{b: b, tu: tu, t: t, rc_keys: rk, near_redo: b.near_redo}
   }
   lo
+}
+
+/// The build directory variant of a `--std-module` test ("" for any other
+/// build): the module and the absolute std tree it is built from. A
+/// --std-module test names no directory, so without the module two std
+/// modules' runs in one directory shared a binary
+/// (gotchas/std-module-test-binary-shared.md), and without the tree two
+/// checkouts testing one module did: on 2026-12-04 a gate's `xo test
+/// --real --std-module=std/grpc` ran a binary another tree linked between
+/// its link and its run (41 tests of its 46, "no test with this index",
+/// task #1337).
+fn std_module_variant(o: Opts, std_root: Str) -> Str {
+  if o.std_module.is_empty() {
+    return ""
+  }
+  "std-module=${o.std_module} std=${clean_path(abs_of(o.wd, std_root))}"
 }
 
 /// The end of a native build: the test list of a test binary, or the

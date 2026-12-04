@@ -1,0 +1,28 @@
+// Tests of the native build directory a test build uses (cache.xo
+// build_dir, main.xo std_module_variant).
+
+test "two std trees testing one std module build in two directories (task #1337)" {
+  // a --std-module test names no directory, so the build directory was
+  // keyed by the module alone: two checkouts (two gates on one host)
+  // testing std/grpc linked one binary path, and one ran the other's
+  // older binary ("no test with this index", 2026-12-04)
+  os.env.set("XO_BUILD_DIR", "/b")
+  os.fs.create_dir_all("/b")?
+  testing.run_main(fn(h: Os) -> () ! Error {
+    let ctx = Ctx{goos: "linux", std: "/s", xo: "/x", cache: "/c"}
+    let a = Opts{cmd: "test", wd: "/work/gate-a", std_module: "std/grpc"}
+    let b = Opts{cmd: "test", wd: "/work/gate-b", std_module: "std/grpc"}
+    let da = build_dir(h, ctx, a.wd, a.dirs, 1, false, false, false, ["", std_module_variant(a, "/work/gate-a/std")])?
+    let db = build_dir(h, ctx, b.wd, b.dirs, 1, false, false, false, ["", std_module_variant(b, "/work/gate-b/std")])?
+    expect(da != db) == true
+    // one tree, a relative std root: one directory
+    let a2 = build_dir(h, ctx, a.wd, a.dirs, 1, false, false, false, ["", std_module_variant(a, "std")])?
+    expect(a2) == da
+    // two modules of one tree stay apart (gotchas/std-module-test-binary-shared.md)
+    let c = Opts{cmd: "test", wd: "/work/gate-a", std_module: "std/grpchealth"}
+    let dc = build_dir(h, ctx, c.wd, c.dirs, 1, false, false, false, ["", std_module_variant(c, "/work/gate-a/std")])?
+    expect(dc != da) == true
+    // a build that is not a --std-module test has no variant
+    expect(std_module_variant(Opts{cmd: "test", wd: "/w"}, "/w/std")) == ""
+  }, os)
+}
