@@ -1084,7 +1084,7 @@ pub fn h2_cwin(r: rthttp.CResp, def: Int) -> Int {
   if v > 0 { v } else { def }
 }
 
-/// The keepalive's idle time before a PING and its wait for any frame
+/// The keepalive's idle time before a PING and its wait for the PING's ack
 /// (ns; 0 none for the idle time).
 pub fn h2_ping_idle(r: rthttp.CResp) -> Int { ld(ld(ld(rec(r), R_H2), X_PC), P_CFG_PI) }
 

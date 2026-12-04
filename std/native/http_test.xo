@@ -1896,10 +1896,23 @@ test "a chunked body of many small chunks in one buffer is read without copying 
   }
   let n = 50000
   let body = "1\r\nx\r\n".repeat(n) + "0\r\n\r\n"
-  let (got, took) = timed_read(800000, body)
-  expect(got) == n
-  let (small_got, small) = timed_read(1, body)
-  expect(small_got) == n
+  // the best of 3 interleaved reads per size: one read slowed by a
+  // parallel gate's load (host 2 stdfast, 2026-12-04, task #1398) is not
+  // the per chunk copy this bounds
+  var took = 1000s
+  var small = 1000s
+  for _ in 0..3 {
+    let (got, t) = timed_read(800000, body)
+    expect(got) == n
+    let (small_got, ts) = timed_read(1, body)
+    expect(small_got) == n
+    if t < took {
+      took = t
+    }
+    if ts < small {
+      small = ts
+    }
+  }
   // on the Mac Studio: 18.5 ms against 15.3 ms (--race: 136 against
   // 134 ms); 505 ms against 22 ms copying the buffer per chunk
   expect(took < small * 3 + 20ms) == true
@@ -2421,4 +2434,83 @@ test "the server frames responses on the wire as Go's net/http" {
     }
     expect(bad) == []
   }
+}
+
+// Go's http2 healthCheck (transport.go: cc.Ping with PingTimeout after
+// ReadIdleTimeout) waits for the ack of its own PING, matched by its
+// data (ClientConn.Ping's random payload; TestTransportCloseAfterLostPing
+// for a lost one): an ack with other data is ignored and the connection is
+// lost when PingTimeout ends. A server by hand takes the request, sends
+// nothing until the client's PING, and acks each PING with ack_data (the
+// PING's own data when empty), then sends the response (when respond).
+fn h2_ping_frames(b: Bytes) -> List[Bytes] {
+  var out: List[Bytes] = []
+  var i = 24
+  while i + 9 <= b.len() {
+    let len = (Int(b[i]) << 16) | (Int(b[i + 1]) << 8) | Int(b[i + 2])
+    if i + 9 + len > b.len() {
+      break
+    }
+    if Int(b[i + 3]) == 6 && (Int(b[i + 4]) & 1) == 0 && len == 8 {
+      out.push(b[i + 9..i + 17])
+    }
+    i = i + 9 + len
+  }
+  out
+}
+
+fn h2_test_frame(typ: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
+  let n = payload.len()
+  Bytes.from_list([UInt8(n >> 16), UInt8((n >> 8) & 255), UInt8(n & 255), UInt8(typ), UInt8(flags), UInt8(sid >> 24), UInt8((sid >> 16) & 255), UInt8((sid >> 8) & 255), UInt8(sid & 255)]) + payload
+}
+
+fn h2_ping_run(net: Net, ack_data: Bytes, respond: Bool) -> (Str, Int) uses (net, clock) {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let pings = Atomic[Int].new(0)
+  var out = ""
+  scope s {
+    s.spawn_background(fn() uses (net, sync) {
+      if let Ok(c) = l.accept() {
+        var got = b""
+        var acked = 0
+        var reading = true
+        while reading {
+          let ps = h2_ping_frames(got)
+          pings.set(ps.len())
+          while acked < ps.len() {
+            let data = if ack_data.is_empty() { ps[acked] } else { ack_data }
+            c.write(h2_test_frame(6, 1, 0, data)).ignore_err("the client may have closed")
+            acked += 1
+            if respond {
+              c.write(h2_test_frame(1, 5, 1, b"\x88")).ignore_err("the client may have closed")
+            }
+          }
+          match c.read(65536) {
+            Ok(Some(x)) => {
+              if got.is_empty() {
+                c.write(h2_test_frame(4, 0, 0, b"") + h2_test_frame(4, 1, 0, b"")).ignore_err("the client reads it")
+              }
+              got = got + x
+            }
+            _ => reading = false
+          }
+        }
+        pings.set(h2_ping_frames(got).len())
+      }
+    })
+    let hc = http.client(net, timeout: 3s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{send_ping_timeout: 50ms, ping_timeout: 300ms})
+    out = match hc.get("http://${l.addr()}/") {
+      Ok(r) => "status ${r.status}"
+      Err(e) => if e.display().contains("http2: client connection lost") { "connection lost" } else { e.display() }
+    }
+    l.close()
+  }
+  (out, pings.get())
+}
+
+test "a PING ack with other data does not answer the client's PING: the connection is lost after ping_timeout, as Go's http2 healthCheck (task #1398)" uses (net, clock) {
+  // the PING's own ack keeps the request going
+  expect(h2_ping_run(os.net, b"", true)) == ("status 200", 1)
+  // an ack with other data is ignored: one PING, then the connection is lost
+  expect(h2_ping_run(os.net, b"wrongack", false)) == ("connection lost", 1)
 }

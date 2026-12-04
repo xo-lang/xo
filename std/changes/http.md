@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-04: fix: a request's keepalive PING is answered only by its own ack, within ping_timeout of its send
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1398 (goref-gaps rank 2, Go's ping tests ported)
+- Go reference: net/http2 Transport healthCheck (ClientConn.Ping with PingTimeout, matched by its data), TestTransportCloseAfterLostPing (x/net v0.63.0)
+- Test: std/native/http_test.xo "a PING ack with other data does not answer the client's PING: the connection is lost after ping_timeout, as Go's http2 healthCheck (task #1398)": at the base the client sent 58 PINGs and failed "request timed out" after 3 s; after, 1 PING and "http2: client connection lost"
+- Shipped in: not yet released
+
+With `H2Config.send_ping_timeout` set, a request whose read went silent sent a PING and then took any frame as the answer, a PING ack with other data included, and waited `ping_timeout` again from each frame. A server that acked with the wrong data (or kept sending frames without the ack) kept the request pinging until its own timeout. Now only the ack with the PING's data answers it, and the connection is lost `ping_timeout` after the PING went, as Go's healthCheck.
+
 ## 2026-12-03: fix: an idle PING is answered only by its own ack
 
 - Kind: fix

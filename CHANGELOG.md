@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http, task #1398): with `H2Config.send_ping_timeout`, a request's keepalive PING is answered only by the ack carrying its data, and the request fails "http2: client connection lost" `ping_timeout` after the PING went, as Go's http2 healthCheck; any frame (a PING ack with other data too) used to answer it, so a request kept pinging until its own timeout.
 - Fix (std/metrics, task #1366): a summary's quantiles over NaN observations are client_golang's (perks' buffer sorted as Go's sort.Sort with IEEE `<`, so NaNs stay where Go leaves them), and an empty summary's quantile is Go's NaN bits; `QStream` gains a `sorted` field (set by the stream itself).
 - Fix (std/jwt, bug #1391): a `null` `exp` or `nbf` claim counts as absent, as golang-jwt v5's registered claims read it: with `require_exp` (the default) or `require_nbf` it is the missing-claim error ("exp is required", "nbf is required"), and without them the token has no expiry or not-before, where they were Claim errors ("exp is not a number"). A claim of another type still is a Claim error.
 - Fix (std/log, task #1382): `text_handler` and `json_handler` write both fields when a key with dots equals a group member's dotted key (`{"a.b": "x", "a": group({"b": "y"})}` gives `a.b=x a.b=y`, and JSON `"a":{"b":"y"},"a.b":"x"`), as log/slog's TextHandler and JSONHandler do; one of them was dropped.

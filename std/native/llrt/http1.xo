@@ -2814,6 +2814,8 @@ const H2T_PING: Int = 6
 /// the idle pinger's PING data (h2_idle_ping), not the request keepalive's
 /// "keepaliv", so only its own ack answers it
 const H2_IDLE_PING: Str = "idleping"
+/// the request keepalive's PING data, which only its own ack answers
+const H2_KEEPALIVE_PING: Str = "keepaliv"
 const H2T_GOAWAY: Int = 7
 const H2T_WINUP: Int = 8
 const H2T_CONT: Int = 9
@@ -2933,6 +2935,10 @@ pub struct H2X {
   ping_idle: Int = 0
   ping_wait: Int = 0
   ping_sent: Bool = false
+  /// when the keepalive PING's ack is due (hclient.cl_deadline's clock):
+  /// fixed when it is sent, as Go's healthCheck gives cc.Ping one
+  /// PingTimeout however many other frames come
+  ping_dl: Int = 0
   /// the idle pinger's exchange (h2_idle_ping): no stream, it ends at its
   /// PING's ack, and only the ack answers the PING
   ping_only: Bool = false
@@ -3022,6 +3028,12 @@ fn (var x: H2X) frame(r: rthttp.CResp, f: Str) -> (Bool, Str) {
   } else if ty == H2T_PING {
     if (flags & H2F_ACK) == 0 && len == 8 {
       x.out = push_frame(x.out, 8, H2T_PING, H2F_ACK, 0) + rawb.str_slice(f, 9, 17)
+    } else if !x.ping_only && len == 8 && rawb.str_slice(f, 9, 17) == H2_KEEPALIVE_PING {
+      // the ack of the request keepalive's PING: only its own data answers
+      // it (Go's healthCheck matches cc.Ping's random data; task #1398: any
+      // frame did, so an ack with other data kept a request on a dead
+      // connection pinging until its timeout)
+      x.ping_sent = false
     } else if x.ping_only && len == 8 && rawb.str_slice(f, 9, 17) == H2_IDLE_PING {
       // the ack of this exchange's PING (its data, as Go's healthCheck
       // matches), not another stream's
@@ -3359,6 +3371,10 @@ pub fn h2_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names0: Li
     x.ping_only = true
     x.out = push_frame(x.out, 8, H2T_PING, 0, 0) + H2_IDLE_PING
     x.ping_sent = true
+    // its ack is due ping_timeout from now (h2_pump reads ping_dl once a
+    // PING is out; left 0, a dead connection's idle PING never timed out
+    // and the next request waited, task #1398's wasm gate)
+    x.ping_dl = hclient.cl_deadline(x.ping_wait)
     let _ok = x.flush(r)
     return x
   }
@@ -3548,12 +3564,12 @@ pub fn h2_pump(r: rthttp.CResp, var x: H2X, stop: Int) {
       }
     }
     // the keepalive: a read idle for send_ping_timeout sends a PING, and
-    // one more silent ping_timeout fails the request
+    // ping_timeout from then with no ack of that PING fails the request
     var kd = 0
     var kick = false
     if x.ping_idle > 0 && !tick {
       orig = hclient.get_deadline(r)
-      kd = hclient.cl_deadline(if x.ping_sent { x.ping_wait } else { x.ping_idle })
+      kd = if x.ping_sent { x.ping_dl } else { hclient.cl_deadline(x.ping_idle) }
       if orig == 0 || kd < orig {
         hclient.put_deadline(r, kd)
         kick = true
@@ -3579,13 +3595,11 @@ pub fn h2_pump(r: rthttp.CResp, var x: H2X, stop: Int) {
         x.fail(x.headers, "http2: client connection lost")
         break
       }
-      x.out = push_frame(x.out, 8, H2T_PING, 0, 0) + "keepaliv"
+      x.out = push_frame(x.out, 8, H2T_PING, 0, 0) + H2_KEEPALIVE_PING
       x.ping_sent = true
+      x.ping_dl = hclient.cl_deadline(x.ping_wait)
       let _ok = x.flush(r)
       continue
-    }
-    if !f.is_empty() && !x.ping_only {
-      x.ping_sent = false
     }
     if f.is_empty() && tick && hclient.h2_rres(r) == hclient.CC_TIMEOUT && (orig == 0 || hclient.cl_deadline(0) < orig) {
       x.src_wait = false
