@@ -1,5 +1,30 @@
 # std/htmlparse changes
 
+## 2026-12-04: test: a Go reference property for parsing and rendering
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1422 (a Go reference property for std/htmlparse against golang.org/x/net/html)
+- Go reference: golang.org/x/net v0.62.0 html.Parse, ParseFragment and Render, with the oracle's (scripts/stdcorpus/htmlparseoracle) html5lib dump and scripting flag
+- Test: std/htmlparse_test.xo, 27 tests: one reference property; `xo test --std-module=htmlparse` 27 passed; `xo test --std-module=htmlparse --fuzz --ref` 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+
+internal/goref/htmlparse parses a generated document (misnested and
+unclosed tags, tables and foster parenting, svg and math elements,
+comments, doctype, entities), or an HTML fragment in a chosen context,
+and compares std/htmlparse's tree dump, or its render of the document,
+with x/net/html's. Fragments in svg and math contexts are left out:
+x/net/html v0.62.0 recovers an internal nil pointer dereference there and
+returns it as an error (ParseFragment with the context node template in
+the svg namespace and the text "<html>" six times panics in
+(*parser).parseCurrentToken, parse.go:2228, its inlined foreign-content
+path; the package's recover in parse.go:2240 turns it into the error
+"runtime error: invalid memory address or nil pointer dereference"),
+while std/htmlparse parses a tree, and a generated case cannot know to
+skip what would only compare a bug. The reproduction is in
+~/xo-lead/notes/ds-1/htmlparse-xnet-panic.md. No std/htmlparse behavior
+changed.
+
 ## 2026-12-03: test: render_test.go and parse_test.go cases not in the corpus (task #1307)
 
 - Kind: test

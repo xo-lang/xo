@@ -1,6 +1,9 @@
 // Tests of std/htmlparse (decision 0570). The cases follow golang.org/x/net/html's parse_test.go and render_test.go
 // (BSD license, Copyright 2010 The Go Authors); the html5lib tree-construction files and a differential against Go
 // are internal/stdtest/testdata/corpus/htmlparse.
+
+use std/testing
+
 fn dump_of(text: Str) -> Str {
   let t = parse(text) ?? e => fault("parse: ${e.display()}")
   t.dump()
@@ -248,5 +251,55 @@ test "text nodes coalesce (parse_test.go TestTextNodeCoalescing)" {
     let kids = t.child_nodes(body)
     // Go reads body.FirstChild: the fostered text sits before the table.
     expect("${prefix}: ${t.nodes[kids[0]].data.len()}") == "${prefix}: ${n}"
+  }
+}
+
+// The Go reference property (decision 0764 item 7, task #1422):
+// internal/goref/htmlparse parses and renders with golang.org/x/net
+// v0.62.0, the version std/htmlparse ports, as the committed corpus's
+// oracle does (scripts/stdcorpus htmlparseoracle); `xo test --fuzz
+// --ref` compares the tree dump and the render.
+
+const PIECES: List[Str] = ["<html>", "</html>", "<head>", "</head>", "<body>", "</body>", "<p>", "</p>", "<div>", "</div>", "<span>", "</span>", "<a href=x>", "</a>", "<b>", "</b>", "<i>", "</i>", "<em>", "</em>", "<font color=r>", "</font>", "<nobr>", "</nobr>", "<u>", "</u>", "<table>", "</table>", "<tbody>", "</tbody>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "</th>", "<caption>", "</caption>", "<colgroup>", "<col>", "</colgroup>", "<select>", "</select>", "<option>", "<optgroup>", "<form>", "</form>", "<input>", "<input type=hidden>", "<button>", "</button>", "<ul>", "</ul>", "<ol>", "</ol>", "<li>", "</li>", "<dl>", "<dt>", "<dd>", "<h1>", "</h1>", "<h2>", "<pre>", "</pre>", "<textarea>", "</textarea>", "<script>", "</script>", "<style>", "</style>", "<title>", "</title>", "<template>", "</template>", "<svg>", "</svg>", "<math>", "</math>", "<foreignObject>", "</foreignObject>", "<desc>", "<mi>", "<mtext>", "<annotation-xml encoding=text/html>", "<circle r=1/>", "<path d=x>", "<frameset>", "</frameset>", "<frame>", "<noscript>", "</noscript>", "<iframe>", "</iframe>", "<plaintext>", "<xmp>", "<br>", "<hr>", "<img src=a>", "<object>", "</object>", "<marquee>", "<applet>", "<ruby>", "<rt>", "text", " ", "\n", "&amp;", "&lt;", "&", "\u{0}", "é", "<!-- c -->", "<!--", "-->", "<!DOCTYPE html>", "<!DOCTYPE>", "<![CDATA[x]]>", "<?pi?>", "<", ">", "/>", "<x-y>", "</x-y>", "<main>", "<center>", "<big>", "<table><tr><td>"]
+
+test "std/htmlparse answers as golang.org/x/net/html (reference internal/goref/htmlparse)" for g: testing.Gen {
+  testing.reference("htmlparse")
+  var b = StrBuilder.new()
+  for _ in 0..g.int_in(0, 8) {
+    b.write(g.pick(PIECES))
+  }
+  let text = b.freeze()
+  let scripting = !g.chance(5)
+  if g.chance(3) {
+    // the render of the parsed document
+    let input = text.bytes().to_hex()
+    var got = ""
+    match parse(text) {
+      Ok(t) => match t.render() {
+        Ok(s) => got = s
+        Err(e) => got = "ERR ${e.display()}"
+      }
+      Err(e) => got = "ERR ${e.display()}"
+    }
+    g.expect("render", input.bytes(), got.bytes().to_hex())
+  } else {
+    // a document, or a fragment with a context
+    let frag = g.chance(5)
+    let ns = ""
+    let tag = if frag { g.pick(["div", "table", "tr", "select", "template", "body", "html", "colgroup", "title", "textarea", "script", "form"]) } else { "" }
+    var got = ""
+    if frag {
+      match parse_fragment_with(text, ns, tag, scripting) {
+        Ok(t) => got = t.dump()
+        Err(e) => got = "ERR ${e.display()}"
+      }
+    } else {
+      match parse_with(text, scripting) {
+        Ok(t) => got = t.dump()
+        Err(e) => got = "ERR ${e.display()}"
+      }
+    }
+    let input = [(if scripting { "1" } else { "0" }), ns, tag, text.bytes().to_hex()].join("\n").bytes()
+    g.expect("parse", input, got.bytes().to_hex())
   }
 }
