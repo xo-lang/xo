@@ -160,3 +160,117 @@ test "an IPv6 host keeps its brackets without a port, as Go's URL.Host and canon
     expect("${url} ${names(j, url)}") == "${url} ${want}"
   }
 }
+
+// The five tests below are Go's net/http/cookiejar jar_test.go unit tables
+// (The Go Authors, BSD license), as the Xo API has them; the corpus and the
+// tests above do not carry these tables.
+
+test "as Go's net/http/cookiejar TestHasDotSuffix: s ends in .suffix" {
+  let pairs = [
+    ("", ""), ("", "."), ("", "x"),
+    (".", ""), (".", "."), (".", ".."), (".", "x"), (".", "x."), (".", ".x"), (".", ".x."),
+    ("x", ""), ("x", "."), ("x", ".."), ("x", "x"), ("x", "x."), ("x", ".x"), ("x", ".x."),
+    (".x", ""), (".x", "."), (".x", ".."), (".x", "x"), (".x", "x."), (".x", ".x"), (".x", ".x."),
+    ("x.", ""), ("x.", "."), ("x.", ".."), ("x.", "x"), ("x.", "x."), ("x.", ".x"), ("x.", ".x."),
+    ("com", ""), ("com", "m"), ("com", "om"), ("com", "com"), ("com", ".com"), ("com", "x.com"), ("com", "xcom"), ("com", "xorg"), ("com", "org"), ("com", "rg"),
+    ("foo.com", ""), ("foo.com", "m"), ("foo.com", "om"), ("foo.com", "com"), ("foo.com", ".com"), ("foo.com", "o.com"), ("foo.com", "oo.com"), ("foo.com", "foo.com"), ("foo.com", ".foo.com"), ("foo.com", "x.foo.com"), ("foo.com", "xfoo.com"), ("foo.com", "xfoo.org"), ("foo.com", "foo.org"), ("foo.com", "oo.org"), ("foo.com", "o.org"), ("foo.com", ".org"), ("foo.com", "org"), ("foo.com", "rg"),
+  ]
+  for (s, suffix) in pairs {
+    expect(has_dot_suffix(s, suffix)) == s.ends_with("." + suffix)
+  }
+}
+
+test "as Go's net/http/cookiejar TestDefaultPath: the path before the last slash" {
+  for (path, want) in [
+    ("/", "/"), ("/abc", "/"), ("/abc/", "/abc"), ("/abc/xyz", "/abc"),
+    ("/abc/xyz/", "/abc/xyz"), ("/a/b/c.html", "/a/b"), ("", "/"), ("strange", "/"),
+    ("//", "/"), ("/a//b", "/a/"), ("/a/./b", "/a/."), ("/a/../b", "/a/.."),
+  ] {
+    expect("${path} ${default_path(path)}") == "${path} ${want}"
+  }
+}
+
+test "as Go's net/http/cookiejar TestDomainAndType: the domain and whether it is host only" {
+  for (host, domain, want) in [
+    ("www.example.com", "", "www.example.com;true"),
+    ("127.0.0.1", "", "127.0.0.1;true"),
+    ("2001:4860:0:2001::68", "", "2001:4860:0:2001::68;true"),
+    ("www.example.com", "example.com", "example.com;false"),
+    ("www.example.com", ".example.com", "example.com;false"),
+    ("www.example.com", "www.example.com", "www.example.com;false"),
+    ("www.example.com", ".www.example.com", "www.example.com;false"),
+    ("foo.sso.example.com", "sso.example.com", "sso.example.com;false"),
+    ("bar.co.uk", "bar.co.uk", "bar.co.uk;false"),
+    ("foo.bar.co.uk", ".bar.co.uk", "bar.co.uk;false"),
+    ("127.0.0.1", "127.0.0.1", "127.0.0.1;true"),
+    ("2001:4860:0:2001::68", "2001:4860:0:2001::68", "2001:4860:0:2001::68;true"),
+    ("www.example.com", ".", ""),
+    ("www.example.com", "..", ""),
+    ("www.example.com", "other.com", ""),
+    ("www.example.com", "com", ""),
+    ("www.example.com", ".com", ""),
+    ("foo.bar.co.uk", ".co.uk", ""),
+    ("127.www.0.0.1", "127.0.0.1", ""),
+    ("com", "", "com;true"),
+    ("com", "com", "com;true"),
+    ("com", ".com", "com;true"),
+    ("co.uk", "", "co.uk;true"),
+    ("co.uk", "co.uk", "co.uk;true"),
+    ("co.uk", ".co.uk", "co.uk;true"),
+  ] {
+    let got = match domain_and_type(host, domain, true) {
+      Some((d, host_only)) => "${d};${host_only}"
+      None => ""
+    }
+    expect("${host} ${domain} ${got}") == "${host} ${domain} ${want}"
+  }
+}
+
+test "as Go's net/http/cookiejar TestCanonicalHost: lower case, no trailing dot, no brackets" {
+  for (host, has_port, want) in [
+    ("www.example.com", false, "www.example.com"),
+    ("WWW.EXAMPLE.COM", false, "www.example.com"),
+    ("wWw.eXAmple.CoM", false, "www.example.com"),
+    ("www.example.com", true, "www.example.com"),
+    ("192.168.0.10", false, "192.168.0.10"),
+    ("192.168.0.5", true, "192.168.0.5"),
+    ("2001:4860:0:2001::68", false, "2001:4860:0:2001::68"),
+    ("[2001:4860:0:::68]", true, "2001:4860:0:::68"),
+    ("www.bücher.de", false, "www.xn--bcher-kva.de"),
+    ("www.example.com.", false, "www.example.com"),
+    (".", false, ""),
+    ("..", false, "."),
+    ("...", false, ".."),
+    (".net", false, ".net"),
+    (".net.", false, ".net"),
+    ("a..", false, "a."),
+    ("b.a..", false, "b.a."),
+    ("weird.stuff...", false, "weird.stuff.."),
+  ] {
+    expect("${host} ${canonical_host(host, has_port) ?? "error"}") == "${host} ${want}"
+  }
+}
+
+test "as Go's net/http/cookiejar TestJarKeyNilPSL: the last two labels without a suffix list" {
+  for (host, want) in [
+    ("foo.www.example.com", "example.com"),
+    ("www.example.com", "example.com"),
+    ("example.com", "example.com"),
+    ("com", "com"),
+    ("foo.www.bbc.co.uk", "co.uk"),
+    ("www.bbc.co.uk", "co.uk"),
+    ("bbc.co.uk", "co.uk"),
+    ("co.uk", "co.uk"),
+    ("uk", "uk"),
+    ("192.168.0.5", "192.168.0.5"),
+    ("", ""),
+    (".", "."),
+    ("..", ".."),
+    (".net", ".net"),
+    ("a.", "a."),
+    ("b.a.", "a."),
+    ("weird.stuff..", "stuff.."),
+  ] {
+    expect("${host} ${jar_key(host, false)}") == "${host} ${want}"
+  }
+}

@@ -1,5 +1,18 @@
 # std/cookiejar changes
 
+## 2026-12-04: test: Go's net/http/cookiejar unit tables as named tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1285 (test gaps; the corpus covers the jar through lookups but not these unit tables)
+- Go reference: net/http/cookiejar jar_test.go TestHasDotSuffix, TestDefaultPath, TestDomainAndType, TestCanonicalHost, TestJarKeyNilPSL (go1.26.1)
+- Test: std/cookiejar_test.xo "as Go's net/http/cookiejar ..." (five tests)
+- Shipped in: not yet released
+
+The dot suffix, default path, domain and host-only, canonical host and
+no-suffix-list jar key tables are module tests now, with Go's expected
+values; the public suffix cases use the real std/publicsuffix list.
+
 ## 2026-11-24: fix: an IPv6 host without a port keeps its brackets (b89)
 
 - Kind: fix

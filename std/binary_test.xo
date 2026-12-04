@@ -367,3 +367,78 @@ test "std/binary puts, reads and varints as Go's encoding/binary" for g: testing
   w.push(bn_var(get_varint(b, at)))
   g.expect("get", "${at}:".bytes() + b, w.join(" ").bytes().to_hex())
 }
+
+// The five tests below are Go's encoding/binary varint_test.go and
+// binary_test.go (The Go Authors, BSD license), as the Xo API has them; the
+// tables above and the corpus do not carry these named cases.
+
+const BN_VALUES: List[Int] = [-9223372036854775807 - 1, -9223372036854775807, -1, 0, 1, 2, 10, 20, 63, 64, 65, 127, 128, 129, 255, 256, 257, 9223372036854775807]
+
+test "as Go's encoding/binary TestVarint: the vector round trips, both signs" {
+  for x in BN_VALUES {
+    for v in [x, (0).wrapping_sub(x)] {
+      let b = varint(v)
+      expect(get_varint(b, 0)) == Some((v, b.len()))
+    }
+  }
+  var x = 7
+  while x != 0 {
+    for v in [x, (0).wrapping_sub(x)] {
+      let b = varint(v)
+      expect(get_varint(b, 0)) == Some((v, b.len()))
+    }
+    x = x.wrapping_shl(1)
+  }
+  expect(varint(0).len()) == 1
+  expect(varint(-1).len()) == 1
+  expect(varint(63).len()) == 1
+  expect(varint(64).len()) == 2
+  expect(varint(9223372036854775807).len()) == 10
+}
+
+test "as Go's encoding/binary TestUvarint: the vector round trips as words" {
+  for x in BN_VALUES {
+    let b = uvarint(x)
+    expect(get_uvarint(b, 0)) == Some((x, b.len()))
+  }
+  var x = 7
+  while x != 0 {
+    let b = uvarint(x)
+    expect(get_uvarint(b, 0)) == Some((x, b.len()))
+    x = x.wrapping_shl(1)
+  }
+  expect(uvarint(0).len()) == 1
+  expect(uvarint(127).len()) == 1
+  expect(uvarint(128).len()) == 2
+  expect(uvarint(9223372036854775807).len()) == 9
+  expect(uvarint(-1).len()) == 10
+}
+
+test "as Go's encoding/binary TestBufferTooSmall: a cut varint is none" {
+  let full = b"\x80\x80\x80\x80"
+  for i in 0..(full.len() + 1) {
+    expect(get_uvarint(full[..i], 0)) == None
+  }
+  expect(get_varint(b"\x80\x80", 0)) == None
+  // TestNonCanonicalZero: a zero with more bytes than it needs still reads
+  expect(get_uvarint(b"\x80\x80\x80\x00", 0)) == Some((0, 4))
+}
+
+test "as Go's encoding/binary TestBufferTooBigWithOverflow: past ten bytes is none" {
+  // d7 ff ff ff ff ff ff ff ff 01 is MaxUint64 - 40, ten bytes
+  expect(get_uvarint(b"\xd7\xff\xff\xff\xff\xff\xff\xff\xff\x01", 0)) == Some((-41, 10))
+  expect(get_uvarint(b"\xd7\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01", 0)) == None
+  expect(get_uvarint(b"\xd7\xff\xff\xff\xff\xff\xff\xff\xff\x7f", 0)) == None
+  var big = BytesBuilder.with_capacity(1000)
+  for _ in 0..999 {
+    big.write_byte(255)
+  }
+  big.write_byte(0)
+  expect(get_uvarint(big.freeze(), 0)) == None
+}
+
+test "as Go's encoding/binary TestOverflow: eleven bytes is none" {
+  expect(get_uvarint(b"\x80\x80\x80\x80\x80\x80\x80\x80\x80\x02", 0)) == None
+  expect(get_uvarint(b"\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01\x00\x00", 0)) == None
+  expect(get_uvarint(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", 0)) == None
+}

@@ -1,5 +1,19 @@
 # std/binary changes
 
+## 2026-12-04: test: Go's encoding/binary varint vectors as named tests
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1285 (test gaps; the generated corpus and the tables carry the bytes but not these named cases)
+- Go reference: encoding/binary varint_test.go TestVarint, TestUvarint, TestBufferTooSmall, TestBufferTooBigWithOverflow, TestOverflow, TestNonCanonicalZero (go1.26.1)
+- Test: std/binary_test.xo "as Go's encoding/binary ..." (five tests)
+- Shipped in: not yet released
+
+Go's varint vectors round trip in both signs and as unsigned words; a varint
+cut short is none; ten bytes with the last above one, eleven bytes and a
+thousand bytes overflow to none; MaxUint64 - 40 reads its value and length;
+and a non-canonical zero still reads.
+
 ## 2026-11-19: perf: get_u64_le is one Or of its eight bytes
 
 - Kind: perf
