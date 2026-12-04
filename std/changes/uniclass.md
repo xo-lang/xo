@@ -1,5 +1,16 @@
 # std/uniclass changes
 
+## 2026-12-03: test: the module's first test file (task #1328)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1328: std/uniclass had no _test.xo, so `xo test --std-module=uniclass` ran nothing
+- Go reference: Go 1.26.11's unicode tables (Unicode 15.0.0) through internal/llvm/unicode_test.go's registry, and go/src/unicode/letter_test.go's upperTest, notupperTest, letterTest and notletterTest (BSD-3-Clause)
+- Test: std/uniclass_test.xo: 4 tests, 0 skipped: 244 class names with their range count and CRC-32 (fold tables too), Go's letter_test code points read through Lu and L, and the first and last code point of the first and last range of 10 categories and 10 scripts with the code point just outside each
+- Shipped in: not yet released
+
+No behavior change. The case mapping and SimpleFold rows of Go's letter_test have no API here (class_of only names a table), so they are not ported.
+
 ## 2026-11-24: fix: a script is found by its canonical name, as Go 1.27 (b66)
 
 - Kind: fix
