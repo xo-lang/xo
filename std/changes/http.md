@@ -1,5 +1,27 @@
 # std/http changes
 
+## 2026-12-05: fix: a HEAD response has no body, whatever Content-Length it carries
+
+- Kind: fix
+- Commit: this commit
+- Found by: main's http_gzip golden (task #1529): its `head:` step printed
+  Timeout on arm64, llvm and wasm after task #1489
+- Go reference: net/http readTransfer (`RequestMethod == "HEAD"`: Body =
+  NoBody; the Content-Length field is still ContentLength)
+- Test: std/native/http_test.xo "a HEAD response with Content-Length has
+  no body and does not wait for one" (fails at the base), and
+  TestGolden/http_gzip and TestWasmCommandGoldens/http_gzip
+- Timing: none
+- Shipped in: unreleased
+
+A HEAD response reports the Content-Length field it carried (the task
+#1489 fix, matching readTransfer's parseContentLength), but the shared
+client read the body by that length: a server that sends the field and no
+body (Go's server does for a HEAD) left the client waiting for bytes that
+never come, and it reported Timeout. read_response now returns at once for
+a HEAD request, with the headers and no body, as readTransfer sets Body =
+NoBody; the reported Content-Length stays the field's.
+
 ## 2026-12-05: security: a frame in the middle of a header block after a bad HEADERS is refused
 
 - Kind: security

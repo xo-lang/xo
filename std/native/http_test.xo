@@ -1837,6 +1837,25 @@ test "a client request in a test reaches a bare Listener's accept loop" {
   }
 }
 
+test "a HEAD response with Content-Length has no body and does not wait for one" {
+  // the server announces the body a GET would have and sends none
+  // (net/http's server does the same; task #1529: the client waited for
+  // the 61 bytes and gave Timeout in the http_gzip wasm golden)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.read(4096).ignore_err("the request bytes are not inspected")
+      c.write(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 61\r\nConnection: close\r\n\r\n").or_fault("write")
+      c.close()
+    })
+    let r = http.client(os.net).send(http.new_request("HEAD", "http://${l.addr()}/always")).or_fault("head")
+    expect(r.status) == 200
+    expect(r.body.len()) == 0
+    expect(r.header("Content-Length")) == Some("61")
+  }
+}
+
 test "a bare Listener's chunked and close delimited responses, and the request it receives" {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   let seen: Chan[Str] = Chan.new(2)

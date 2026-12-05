@@ -4206,6 +4206,13 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
       continue
     }
     let headers = h.headers
+    // a HEAD response has no body, whatever Content-Length it carries
+    // (net/http's readTransfer: Body = NoBody; the field is still
+    // reported, task #1529: the client waited for a body the server
+    // never sends and gave Timeout)
+    if method == "HEAD" {
+      return Exchange{s: CC_OK, why: "", status: code, headers: headers, body: b"", keep: open && hclient.avail(r) == 0, none: false}
+    }
     if h.chunked && h.clen != 0 {
       while true {
         let eof = hclient.eof(r)
