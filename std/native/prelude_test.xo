@@ -4888,3 +4888,10 @@ test "Float.nan and Float.parse(\"nan\") are Go's math.NaN() bits" {
   expect(fm_hex(Float.nan.to_bits())) == "7ff8000000000001"
   expect(Float.parse("NaN").map(fn(f) { fm_hex(f.to_bits()) })) == Some("7ff8000000000001")
 }
+
+test "Float.exp is Go's pure exp.go where the arm64 assembly differs (task #1439)" {
+  // Go's math.Exp on arm64 runs exp_arm64.s and returns ...279; Go's
+  // pure exp.go (and std) returns the correctly rounded ...27a.
+  let x = Float.from_bits(0x3feecd6627e5b567)
+  expect(fm_hex(x.exp().to_bits())) == "4004f288fd75527a"
+}
