@@ -1,0 +1,112 @@
+// std/otlp's property against protobuf-go v1.36.12 marshaling
+// go.opentelemetry.io/proto/otlp v1.11.1 (internal/goref/otlp, task
+// #1448): generated resources and std/trace spans, the
+// ExportTraceServiceRequest bytes compared. The build rules the reference
+// copies are std/otlp's own, as scripts/stdcorpus/otlporacle documents
+// them (trace and span ids from SHA-256 of the request id, the root span,
+// the HTTP status attribute and status).
+
+use std/json
+use std/testing
+use std/trace
+
+/// A resource in std/otlp.Resource's form, JSON encoded as the reference
+/// decodes it.
+struct OtRes {
+  service: Str
+  attributes: List[(Str, Str)]
+  scope: Str
+  version: Str
+} derive Json
+
+const OT_STRS: List[Str] = ["", "a", "GET /users/{id}", "\u{fc}", "<&>", "\"q\"\\", "line\nbreak\ttab", "\u{4f8b}", "\u{1f600}", "a\u{7f}b"]
+const OT_IDS: List[Str] = ["req-1", "req-2", "0af7651916cd43dd8448eb211c80319c", "0AF7651916CD43DD8448EB211C80319C", "zz7651916cd43dd8448eb211c80319c0", "", "\u{fc}", "x/y"]
+const OT_NAMES: List[Str] = ["request", "request", "db.query", "GET /a", "", "\u{fc}<&>"]
+const OT_TRACE_IDS: List[Str] = ["4bf92f3577b34da6a3ce929d0e0e4736", "4BF92F3577B34DA6A3CE929D0E0E4736", "abc", "zz", "00000000000000000000000000000000", "0102", "0102030405060708090a0b0c0d0e0f1011"]
+const OT_SPAN_IDS: List[Str] = ["00f067aa0ba902b7", "00F067AA0BA902B7", "0102", "xyz1", "0000000000000000", "010203040506070809"]
+const OT_PARENT_IDS: List[Str] = ["root", "root", "00f067aa0ba902b7", "53995c3f42cd8ad8", "q", "0000000000000000", "01"]
+const OT_KINDS: List[trace.SpanKind] = [trace.SpanKind.Unspecified, trace.SpanKind.Internal, trace.SpanKind.Server, trace.SpanKind.Client, trace.SpanKind.Producer, trace.SpanKind.Consumer]
+const OT_CODES: List[trace.StatusCode] = [trace.StatusCode.Unset, trace.StatusCode.Ok, trace.StatusCode.Error]
+const OT_FLOATS: List[Float] = [0.0, -0.0, 1.5, -2.25, 0.1, 1e300, 5e-324, 1e21, 1e-7, 123456789.125, -3.75]
+const OT_INTS: List[Int] = [0, 1, -1, 42, 9007199254740992, -2147483648, 9223372036854775807, -9223372036854775808]
+
+fn ot_str(g: testing.Gen) -> Str {
+  if g.chance(4) {
+    return g.pick(OT_STRS) + g.pick(OT_STRS)
+  }
+  g.pick(OT_STRS)
+}
+
+fn ot_attr(g: testing.Gen) -> trace.Attr {
+  let key = g.pick(["k", "k", "http.method", "", "\u{fc}", "a.b"])
+  match g.int_in(0, 3) {
+    0 => trace.Attr{key: key, value: trace.AttrValue.Str(v: ot_str(g))}
+    1 => trace.Attr{key: key, value: trace.AttrValue.Int(v: g.pick(OT_INTS))}
+    2 => trace.Attr{key: key, value: trace.AttrValue.Float(v: g.pick(OT_FLOATS))}
+    _ => trace.Attr{key: key, value: trace.AttrValue.Bool(v: g.bool())}
+  }
+}
+
+fn ot_attrs(g: testing.Gen) -> List[trace.Attr] {
+  var out: List[trace.Attr] = []
+  for _ in 0..g.int_in(0, 3) {
+    out.push(ot_attr(g))
+  }
+  out
+}
+
+fn ot_span(g: testing.Gen) -> trace.Span {
+  var s = trace.Span{id: g.pick(OT_IDS), name: g.pick(OT_NAMES), start_ms: g.pick([0, 1700000000000, 1234567890123]), micros: g.pick([0, 1, 1500, 9999999]), status: g.pick([0, 0, 200, 404, 499, 500, 503])}
+  if g.chance(2) {
+    s.trace_id = g.pick(OT_TRACE_IDS)
+  }
+  if g.chance(2) {
+    s.span_id = g.pick(OT_SPAN_IDS)
+  }
+  if g.chance(2) {
+    s.parent_id = g.pick(OT_PARENT_IDS)
+  }
+  if g.chance(2) {
+    s.kind = Some(g.pick(OT_KINDS))
+  }
+  s.attributes = ot_attrs(g)
+  for _ in 0..g.int_in(0, 2) {
+    s.events.push(trace.Event{name: ot_str(g), time_ns: g.pick([0, 1700000000123456789, 4503599627370496]), attributes: ot_attrs(g)})
+  }
+  if g.chance(2) {
+    s.status_code = Some(g.pick(OT_CODES))
+  }
+  if g.chance(2) {
+    s.status_message = ot_str(g)
+  }
+  if g.chance(2) {
+    s.start_ns = g.pick([1700000000123456789, 4503599627370496])
+  }
+  if g.chance(2) {
+    s.end_ns = g.pick([1700000000999999999, 4503599627370496, 1])
+  }
+  if g.chance(2) {
+    s.scope = g.pick(["lib", "lib", "other", "std/trace"])
+    s.scope_version = g.pick(["", "", "1.0"])
+  }
+  if g.chance(3) {
+    s.schema_url = g.pick(["https://opentelemetry.io/schemas/1.26.0", "x"])
+  }
+  s
+}
+
+test "std/otlp encodes generated traces as protobuf-go marshals them (task #1448)" for g: testing.Gen {
+  testing.reference("otlp")
+  var attrs: List[(Str, Str)] = []
+  for _ in 0..g.int_in(0, 2) {
+    attrs.push((g.pick(["host.name", "env", ""]), ot_str(g)))
+  }
+  let res = OtRes{service: ot_str(g), attributes: attrs, scope: g.pick(["std/trace", "std/trace", "app", ""]), version: g.pick(["", "", "0.1"])}
+  var spans: List[trace.Span] = []
+  for _ in 0..g.int_in(0, 4) {
+    spans.push(ot_span(g))
+  }
+  let input = json.encode(res) + "\t".bytes() + json.encode(spans)
+  let got = "ok:" + encode_traces(Resource{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version}, spans).to_hex()
+  g.expect("traces", input, got)
+}
