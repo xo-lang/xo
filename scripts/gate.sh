@@ -317,8 +317,12 @@ for el, act, t in sorted(rows, reverse=True)[:40]:
     print(f"{el:9.2f} {act:4} {t}")
 PY
 }
-# gate_times NAME JSON (the sum of each parent's direct subtests too, as
-# kind "subtests"): each top-level test of a go test -json log that
+# gate_times NAME JSON (each parent's subtests too, as kind "subtests":
+# the span from the first subtest's start to the last one's end, the wall
+# time they took. Until #1520 it was the sum of their Elapsed, which
+# counts every wait for a parallel slot: TestStdModules' 4 jobs read as
+# 922 s of subtests in a 99 s package, and ranked stdmods the second
+# gate cost at 6 times its wall time): each top-level test of a go test -json log that
 # took a second or more, as "NAME<TAB>TEST<TAB>SECONDS<TAB>ACTION" lines
 # in $logs/times.tsv, and the package's own wall time as TEST "-"
 # (lead, 2026-11-14, owner's test-time plan: the daily check
@@ -327,26 +331,36 @@ PY
 gate_times() {
   python3 - "$1" "$2" >>"$logs/times.tsv" 2>/dev/null <<'PY'
 import json, sys
-n, rows, pk, sub = sys.argv[1], [], None, {}
+from datetime import datetime
+n, rows, pk, span = sys.argv[1], [], None, {}
+def at(e):
+    try:
+        return datetime.fromisoformat(e["Time"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError):
+        return None
 for line in open(sys.argv[2], errors="replace"):
     try:
         e = json.loads(line)
     except ValueError:
         continue
     t, a = e.get("Test"), e.get("Action")
+    if t and "/" in t and a in ("run", "pass", "fail", "skip"):
+        # a parent's Elapsed leaves out its parallel subtests' time: their
+        # span (first run to last end) at each depth, the longest kept
+        w = at(e)
+        if w is not None:
+            k = (t.split("/")[0], t.count("/"))
+            lo, hi = span.get(k, (w, w))
+            span[k] = (min(lo, w), max(hi, w))
+        continue
     if a in ("pass", "fail", "skip"):
         if t and "/" not in t and e.get("Elapsed", 0) >= 1:
             rows.append(f"{n}\t{t}\t{e.get('Elapsed', 0):.1f}\t{a}")
-        elif t and "/" in t:
-            # a parent's Elapsed leaves out its parallel subtests' time (a
-            # subtest's leaves out its own): sum each depth, keep the most
-            k = (t.split("/")[0], t.count("/"))
-            sub[k] = sub.get(k, 0) + e.get("Elapsed", 0)
         elif not t:
             pk = e.get("Elapsed")
 most = {}
-for (p, _), v in sub.items():
-    most[p] = max(most.get(p, 0), v)
+for (p, _), (lo, hi) in span.items():
+    most[p] = max(most.get(p, 0), hi - lo)
 for p, v in sorted(most.items()):
     if v >= 10:
         rows.append(f"{n}\t{p}\t{v:.1f}\tsubtests")
