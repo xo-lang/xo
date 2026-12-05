@@ -230,3 +230,15 @@ test "an interval that would overflow is the max interval (cenkalti TestBackOffO
   let b = Backoff{initial: Duration.from_nanos(Int.max / 2), multiplier: 2.1, randomization: 0.0, max_interval: Duration.from_nanos(Int.max)}
   expect(b.delay(1, FixedFloat{f: 0.0}).nanos()) == Int.max
 }
+
+// Decision 0786 (task #1428): a property declaring rand is fuzzed by
+// `xo test --fuzz` with os.rand drawing from the case's generator, so
+// each case randomizes with other words and a failure shrinks them.
+test "delay with os.rand stays within the randomization of its interval" for g: testing.Gen uses rand {
+  let ci = g.int_in(1, 1000000000)
+  let rf = fuzz_unit(g)
+  let b = Backoff{initial: Duration.from_nanos(ci), multiplier: 1.0, randomization: rf, max_interval: Duration.from_nanos(ci)}
+  let got = Float(b.delay(g.int_in(0, 5), os.rand).nanos())
+  let delta = rf * Float(ci)
+  expect(got >= Float(ci) - delta - 1.0 && got <= Float(ci) + delta + 1.0)
+}

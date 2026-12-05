@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-12-04: behavior: os.rand in a property case draws from the case's generator
+
+- Kind: behavior
+- Commit: this push
+- Found by: task #1428 (owner decision #705, decision 0786): every case of a property drew the same os.rand values, seeded from the test's seed
+- Go reference: none (testing/quick and Go's fuzzing pass randomness as inputs)
+- Test: cmd/xo TestPropertyFuzzFakes (fails before: the uses rand property is not fuzzed; passes after, its failure shrunk and replayed from its corpus file)
+- Shipped in: not yet released
+
+In a property test's case, `os.rand`'s `int`, `float`, `bool` and
+`bytes` draw from the case's generator: the values are choices like the
+inputs', differ by case seed, replay from a corpus file and shrink. Other
+draws of the test world keep its seeded generator.
+
 ## 2026-12-04: fix: wasm: Clock.sleep in a test module waits on the virtual clock
 
 - Kind: fix

@@ -51,3 +51,39 @@ func TestPropertyFuzz(t *testing.T) {
 		}
 	}
 }
+
+// TestPropertyFuzzFakes checks owner decision #705 (task #1428) on
+// testdata/propfuzzfx: `xo test --fuzz` runs a property test that
+// declares rand or clock on the fakes. os.rand draws from the case's
+// generator, so the cases differ, the failure shrinks and its corpus file
+// replays it; the clock is virtual. A property that declares net is not
+// fuzzed.
+func TestPropertyFuzzFakes(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds and runs test binaries")
+	}
+	for _, be := range nativeBackends(t) {
+		dir := filepath.Join(t.TempDir(), "propfuzzfx")
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "propfuzzfx"))); err != nil {
+			t.Fatal(err)
+		}
+		code, out := xoTest(t, "--backend="+be, "--fuzz=fuzz", "--cases=20000", dir)
+		if code != 1 {
+			t.Errorf("%s: exit %d, want 1\n%s", be, code, out)
+		}
+		for _, w := range []string{"--- FAIL: fuzz rand (main.xo:5:1, seed 1)\n    property failed on case ", "    x = 0\n    (os.rand drew 1 choices)\n    fault: rand 999", "    saved to testdata/fuzz/fuzz_rand/", "FAIL: 1 passed, 1 failed, 0 skipped\n"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: no %q in\n%s", be, w, out)
+			}
+		}
+		if strings.Contains(out, "net ran") || strings.Contains(out, "FAIL: fuzz clock") {
+			t.Errorf("%s: fuzz net ran or fuzz clock failed\n%s", be, out)
+		}
+		// the saved case replays first, from its choices alone
+		code, out = xoTest(t, "--backend="+be, "--fuzz=rand", "--cases=1", dir)
+		if w := "property failed on testdata/fuzz/fuzz_rand/"; code != 1 || !strings.Contains(out, w) || !strings.Contains(out, "fault: rand 999") {
+			t.Errorf("%s: replay: exit %d, no %q in\n%s", be, code, w, out)
+		}
+	}
+}

@@ -252,10 +252,27 @@ struct TestOpts {
 
 /// Whether the run takes test t: --run's text and the --watch selection.
 fn selected(o: TestOpts, t: TestInfo) -> Bool {
-  if o.fuzz && !(t.prop && t.skip.is_empty() && t.effects.is_empty() && run_matches(o.fuzz_pat, t.name)) {
+  if o.fuzz && !(t.prop && t.skip.is_empty() && (t.effects.is_empty() || fuzz_fakes(t)) && run_matches(o.fuzz_pat, t.name)) {
     return false
   }
   run_matches(o.run, t.name) && (o.only.is_empty() || o.only.contains(t.name))
+}
+
+/// Whether `xo test --fuzz` runs property test t on the fakes though it
+/// declares effects: only rand and clock (owner decision #705, task
+/// #1428). os.rand is the case's generator and the clock the virtual
+/// one, so a failing case replays from its seed or corpus file and
+/// shrinks; net, fs, proc, env and stdio stay with `--real`.
+fn fuzz_fakes(t: TestInfo) -> Bool {
+  if !t.prop || t.effects.is_empty() {
+    return false
+  }
+  for e in t.effects {
+    if e != "rand" && e != "clock" {
+      return false
+    }
+  }
+  true
 }
 
 /// Whether name contains one of run's `|` separated texts (every name
@@ -346,9 +363,9 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
     var out = Outcome{status: "pass"}
     if !t.skip.is_empty() {
       out = Outcome{status: "skip", msg: t.skip}
-    } else if !t.effects.is_empty() && !o.real {
+    } else if !t.effects.is_empty() && !o.real && !(o.fuzz && fuzz_fakes(t)) {
       out = Outcome{status: "skip", msg: "uses ${t.effects.join(", ")}: run with `xo test --real` for real capabilities"}
-    } else if !t.effects.is_empty() {
+    } else if !t.effects.is_empty() && !(o.fuzz && fuzz_fakes(t)) {
       // real capabilities for the declared effects (decision 0120); what
       // a test with real stdio printed goes where the Go backend's test
       // binary prints it

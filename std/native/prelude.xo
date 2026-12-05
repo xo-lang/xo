@@ -8602,11 +8602,18 @@ fn llrt_str_hash(s: Str) -> Int { ints.str_hash(s) }
 // system's generator and the test world's seeded draws; a WASI module
 // keeps the wasm runtime's rand.
 
+// In a property case (twflags.prop_gen) os.rand draws from the case's
+// generator, so its values are choices: they differ by case seed, replay
+// from a corpus file and shrink like the inputs (decision 0786, task
+// #1428). Only os.rand's methods: the runtime's other draws (temporary
+// names, map seeds) keep the test world's seeded generator.
+
 fn llrt_rand_int(lo: Int, hi: Int, at: Str) -> Int {
   if fxrec.replaying() {
     return fxrec.r_int(fxrec.next("rand.int", "[${lo},${hi}]", at))
   }
-  let n = rand.next_int(lo, hi, at)
+  let g = twflags.prop_gen()
+  let n = if g != 0 && hi > lo { lo.wrapping_add(testworld.gen_draw(g, hi.wrapping_sub(lo))) } else { rand.next_int(lo, hi, at) }
   if fxrec.keeping() {
     fxrec.add("rand.int", "[${lo},${hi}]", "${n}", at)
   }
@@ -8617,7 +8624,8 @@ fn llrt_rand_float() -> Float {
   if fxrec.replaying() {
     return fxrec.r_float(fxrec.next("rand.float", "", ""))
   }
-  let f = rand.next_float()
+  let g = twflags.prop_gen()
+  let f = if g != 0 { Float(testworld.gen_draw(g, 0).shr_logical(11)) / 9007199254740992.0 } else { rand.next_float() }
   if fxrec.keeping() {
     fxrec.add("rand.float", "", fxrec.j_float(f), "")
   }
@@ -8628,7 +8636,8 @@ fn llrt_rand_bool() -> Bool {
   if fxrec.replaying() {
     return fxrec.next("rand.bool", "", "") == "true"
   }
-  let b = rand.next_bool()
+  let g = twflags.prop_gen()
+  let b = if g != 0 { testworld.gen_draw(g, 2) == 1 } else { rand.next_bool() }
   if fxrec.keeping() {
     fxrec.add("rand.bool", "", if b { "true" } else { "false" }, "")
   }
@@ -8639,11 +8648,21 @@ fn llrt_rand_bytes(n: Int) -> Bytes {
   if fxrec.replaying() {
     return fxrec.r_b64(fxrec.next("rand.bytes", "[${n}]", ""))
   }
-  let b = rand.next_bytes(n)
+  let g = twflags.prop_gen()
+  let b = if g != 0 { gen_bytes(g, n) } else { rand.next_bytes(n) }
   if fxrec.keeping() {
     fxrec.add("rand.bytes", "[${n}]", fxrec.j_b64(b), "")
   }
   b
+}
+
+/// llrt_rand_bytes's n bytes from property case generator g, a choice each.
+fn gen_bytes(g: Int, n: Int) -> Bytes {
+  var s = rt.rs_with_cap(n.max(0))
+  for _ in 0..n {
+    s = rt.rs_push_byte(s, testworld.gen_draw(g, 256))
+  }
+  s.bytes()
 }
 
 // The scalar values of property tests and testing.gen (decision 0195):

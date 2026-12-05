@@ -21,8 +21,17 @@ const MIN_INT: Int = Int.min
 
 /// Reports the choices of the generator g and the input text (`name =
 /// value` lines) of a property test's case to the harness; exits 3 when
-/// shrinking and the choices are not smaller than the best so far.
+/// shrinking and the choices are not smaller than the best so far. The
+/// body's os.rand draws come from g too (task #1428), so a failure or a
+/// fault reports the choices again when the body drew any (prop_late).
 pub fn prop_report(g: Int, input: Str) {
+  let n = report_choices(g, input)
+  testworld.gen_set_typed(g, n)
+  twflags.set_prop_gen(g)
+}
+
+/// prop_report's report: the choices drawn so far, their count.
+fn report_choices(g: Int, input: Str) -> Int {
   let rec = testworld.gen_choices(g)
   var o = choices_line(rt.rs_with_cap(32 + 20 * rec.len() + input.len()), rec)
   // a line per input line; a newline at the end starts no line
@@ -41,6 +50,7 @@ pub fn prop_report(g: Int, input: Str) {
   // a prefix not smaller than the best is not either once the case draws
   // more (a testing.Gen input's draws in the body): shortlex
   not_smaller_exit(rec)
+  rec.len()
 }
 
 /// o and the XO-PROP-CHOICES line of the choices rec.
@@ -75,18 +85,27 @@ fn not_smaller_exit(rec: List[Int]) {
 /// body draws more, so a failure or a fault reports the choices again
 /// (twflags.prop_end, prop_late).
 pub fn prop_report_gen(g: Int, input: Str) {
-  prop_report(g, input)
+  let _n = report_choices(g, input)
   twflags.set_prop_gen(g)
 }
 
 /// The end of a case with a testing.Gen input: every choice it drew, in
 /// a second XO-PROP-CHOICES line the harness reads in place of the
 /// first, with their count as an input line; exits 3 while shrinking
-/// when they are not smaller than the best.
+/// when they are not smaller than the best. A case with typed inputs
+/// reports again only when its body drew from os.rand (task #1428).
 pub fn prop_late(g: Int) {
   let rec = testworld.gen_choices(g)
+  let typed = testworld.gen_typed(g)
+  if typed > 0 && rec.len() <= typed - 1 {
+    return
+  }
   var o = choices_line(rt.rs_with_cap(64 + 20 * rec.len()), rec)
-  o = rt.rs_append(o, "XO-PROP-INPUT (${rec.len()} choices drawn)\n")
+  o = if typed > 0 {
+    rt.rs_append(o, "XO-PROP-INPUT (os.rand drew ${rec.len() - (typed - 1)} choices)\n")
+  } else {
+    rt.rs_append(o, "XO-PROP-INPUT (${rec.len()} choices drawn)\n")
+  }
   testworld.write_real(o)
   not_smaller_exit(rec)
 }

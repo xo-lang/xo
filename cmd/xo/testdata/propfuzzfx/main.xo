@@ -1,0 +1,20 @@
+// Property tests that declare rand or clock (task #1428): `xo test
+// --fuzz` runs them on the fakes, os.rand drawing from the case's
+// generator and the clock virtual (TestPropertyFuzzFakes).
+
+test "fuzz rand" for x: Int uses rand {
+  let r = os.rand.int(0, 999999)
+  if r >= 999000 {
+    fault("rand ${r}")
+  }
+}
+
+test "fuzz clock" for n: Int uses clock {
+  let t0 = os.clock.now()
+  os.clock.sleep(1h)
+  expect(os.clock.since(t0)) == 1h
+}
+
+test "fuzz net" for n: Int uses net {
+  fault("net ran")
+}

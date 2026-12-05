@@ -713,7 +713,11 @@ const G_RECORDS = 80
 const G_SMALL = 88
 /// the draws a replay may make (gen_prop): past them it ends (gen_over)
 const G_LIMIT = 96
-const G_SIZE = 104
+/// a property case with typed inputs (`for v: T`): 1 + the choices its
+/// inputs drew, which prop_report sent; os.rand's draws in the body come
+/// after them (task #1428). 0 for a testing.Gen input or testing.gen
+const G_TYPED = 104
+const G_SIZE = 112
 /// the draws a replay with no best so far may make past its recording
 const REPLAY_PAST = 65536
 
@@ -744,6 +748,13 @@ pub fn gen_new(seed: Int) -> Int {
 /// Keeps generator g's numbers small (std/rt's GenRand.Small: contract
 /// fuzzing, where a generated Int may bound a loop; decision 0250).
 pub fn gen_set_small(g: Int) { rt.mem_store(g, G_SMALL, 1, 8) }
+
+/// Marks generator g as a typed property case's whose inputs drew n
+/// choices (report.xo prop_report).
+pub fn gen_set_typed(g: Int, n: Int) { rt.mem_store(g, G_TYPED, n.wrapping_add(1), 8) }
+
+/// gen_set_typed's n plus 1, 0 for a generator it did not mark.
+pub fn gen_typed(g: Int) -> Int { rt.mem_load(g, G_TYPED, 8) }
 
 /// Whether generator g keeps its numbers small.
 pub fn gen_small(g: Int) -> Bool { rt.mem_load(g, G_SMALL, 8) != 0 }

@@ -84,7 +84,7 @@ fn (var b: Builder) build_tests() {
       b.unsupported("a property test (`test ... for`) whose inputs are not checked")
       continue
     }
-    if !tr.td.effects.is_empty() && !b.real_tests {
+    if !tr.td.effects.is_empty() && !b.real_tests && !fuzz_fakes(tr.td) {
       // skipped without --real (cmd/xo reports them as skipped)
       continue
     }
@@ -589,6 +589,25 @@ fn (var b: Builder) test_call(x: Expr, ci: check.CallInfo) -> Int? {
     return Some(b.testing_gen(x, ci))
   }
   None
+}
+
+/// Whether property test td declares only rand and clock: `xo test
+/// --fuzz` runs it on the fakes without --real (decision 0786), so the
+/// binary has it either way (compiler/xo test.xo fuzz_fakes).
+fn fuzz_fakes(td: parser.TestDecl) -> Bool {
+  if td.params.is_empty() || td.effects.is_empty() {
+    return false
+  }
+  for e in td.effects {
+    if let Some(_s) = e.sub {
+      return false
+    }
+    let n = e.name.name.to_str() ?? ""
+    if n != "rand" && n != "clock" {
+      return false
+    }
+  }
+  true
 }
 
 /// `testing.gen[T](seed)`: a value of T from a generator seeded with seed

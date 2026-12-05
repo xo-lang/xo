@@ -3838,6 +3838,15 @@ test "retries after 503" {
   Without `--real` such a test is skipped, and the summary line names every
   skip's reason (`ok: 1 passed, 0 failed, 1 skipped (1 uses net: run with
   --real)`; decision 0437).
+- `xo test --fuzz` fuzzes a property test whose declared effects are only
+  `rand` and `clock` (`test "x" for v: T uses rand { ... }`) on the fakes,
+  with or without `--real`; one declaring another effect is not fuzzed
+  (decision 0786). In every property case `os.rand`'s methods draw from the
+  case's generator, as choices like the inputs': they differ by case
+  seed, replay from the case's seed or corpus file, and shrink. The clock
+  is virtual, at the same start in each case. A failing case with typed
+  inputs whose body drew from `os.rand` reports `(os.rand drew N
+  choices)` after its inputs.
 - The summary line counts the written tests (test blocks and property
   tests); the generated contract checks (`contract fuzz: MODULE.F`) are
   counted apart, in a note on the same line, with or without `-v`:

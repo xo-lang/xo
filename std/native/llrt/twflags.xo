@@ -68,6 +68,12 @@ pub fn prop_end() {
   let _r = rt.call_c2(f, g, 0)
 }
 
+/// The running property case's generator (set_prop_gen), 0 outside one.
+pub fn prop_gen() -> Int {
+  let w = rec()
+  if w == 0 { 0 } else { rt.mem_load(w, TW_PROP_GEN, 8) }
+}
+
 /// Sets the generator prop_end reports (0: none).
 pub fn set_prop_gen(g: Int) {
   let w = rec()
