@@ -73,3 +73,7 @@ CLAUDE.local.md
 
 # a `go build ./scripts/stdproven` at the root (17e51c39fc committed one, task #1539)
 /stdproven
+# build outputs committed by mistake, removed by task #1539: heavyd (install.sh builds it
+# from source) and the bench/perf/llvm/go module's binary
+/scripts/lead/heavyd/heavyd
+/bench/perf/llvm/go/llperfgo

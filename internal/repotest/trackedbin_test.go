@@ -11,12 +11,10 @@ import (
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
-// knownBinaries are executables committed before this check (task #1539);
-// each is the lead's call to remove. No new one joins the list.
-var knownBinaries = map[string]bool{
-	"bench/perf/llvm/go/llperfgo": true, // 0fe34c9f6d, 2026-10-08
-	"scripts/lead/heavyd/heavyd":  true, // 67c7bc84e5, 2026-11-13
-}
+// knownBinaries are tracked executables the check allows. Empty: the two
+// older ones (bench/perf/llvm/go/llperfgo, scripts/lead/heavyd/heavyd)
+// were build outputs, removed by task #1539 (lead, 2026-12-05).
+var knownBinaries = map[string]bool{}
 
 // TestNoTrackedBinaries fails when a tracked file outside testdata is a
 // Mach-O, ELF or PE executable: a `go build` at the root committed with

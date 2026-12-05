@@ -9,6 +9,7 @@ Status: Observed (2026-12-05)
 - Fix: build Go tools with `go run`, or `go build -o` a path outside the
   worktree; check `git status --short` before `git add -A`.
   internal/repotest TestNoTrackedBinaries (task #1539) now fails on a
-  tracked Mach-O, ELF or PE file outside testdata; two older binaries
-  (bench/perf/llvm/go/llperfgo, scripts/lead/heavyd/heavyd) are listed as
-  known, the lead's call to remove.
+  tracked Mach-O, ELF or PE file outside testdata. Two older build
+  outputs, bench/perf/llvm/go/llperfgo (2026-10-08) and
+  scripts/lead/heavyd/heavyd (2026-11-13, install.sh builds it from
+  source), were removed in the same task; .gitignore lists all three.

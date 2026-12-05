@@ -15,7 +15,7 @@ import (
 var publishRemoved = []string{
 	"output/",
 	"scripts/lead/",
-	"bench/perf/llvm/go/llperfgo",
+	"bench/perf/llvm/go/llperfgo", // untracked since task #1539; history still holds it
 	"internal/stdtest/grpcref/grpcref",
 	"stability/harness/harness",
 }
