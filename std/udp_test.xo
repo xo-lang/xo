@@ -220,6 +220,16 @@ test "a port with one sign before its digits is Go's parsePort" uses (net, clock
     ("+-0", "listen udp: lookup udp/+-0: unknown port"),
     ("-+0", "listen udp: lookup udp/-+0: unknown port"),
     ("0x10", "listen udp: lookup udp/0x10: unknown port"),
+    // Go's uint32 saturation (task #1450): a value at 2^30 when a digit
+    // starts, or one past 2^32 - 1, ends the scan; the bytes after it are
+    // not read, so a sign among them is no service lookup
+    ("17426353483+9", "listen udp: address 17426353483+9: invalid port"),
+    ("4294967296+9", "listen udp: address 4294967296+9: invalid port"),
+    ("1073741824+9", "listen udp: lookup udp/1073741824+9: unknown port"),
+    ("1073741823+9", "listen udp: lookup udp/1073741823+9: unknown port"),
+    // the uint32 wrap nn < n catches only part of an overflow: this value
+    // wraps unnoticed and its - is a service lookup
+    ("47169766080-9", "listen udp: lookup udp/47169766080-9: unknown port"),
   ]
   var bad: List[Str] = []
   for (p, want) in rows {

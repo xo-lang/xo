@@ -283,15 +283,28 @@ pub fn go_port(port: Str) -> (Int, Int) {
     if d < 0 || d > 9 {
       return (0, 1)
     }
-    if !big {
-      v = v * 10 + d
-      if v > 65535 {
-        big = true
-      }
+    // Go reads the digits in a uint32: one at 2^30 when a digit starts
+    // saturates and ends the scan, so a sign after it is never read (task
+    // #1450 found "17426353483+9": Go says "invalid port"). n *= 10 and
+    // nn := n + d wrap, and nn < n catches only a part of that wrap, so
+    // "47169766080-9" keeps a wrapped value and its - is a lookup
+    if v >= 1073741824 {
+      big = true
+      break
     }
+    let w = (v * 10) % 4294967296
+    var nn = w + d
+    if nn >= 4294967296 {
+      nn -= 4294967296
+    }
+    if nn < w || nn > 4294967295 {
+      big = true
+      break
+    }
+    v = nn
     i += 1
   }
-  if big || (neg && v > 0) {
+  if big || v > 65535 || (neg && v > 0) {
     return (0, 2)
   }
   (v, 0)

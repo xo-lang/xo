@@ -10,8 +10,15 @@ package stdtest
 //     are IP literals, bracketed or not, "localhost", empty, or malformed
 //     around a literal (never a name that needs DNS); ports are 0 for a
 //     listen, any number for a dial, or malformed (signs, leading zeros,
-//     past 65535, hex, empty; no spaces, which split a step). Only ok or error is compared: the error
-//     texts differ by design.
+//     past 65535, hex, empty; no spaces, which split a step). Only ok or error is compared: the
+//     error texts of the address part differ by design.
+//   - port TEXT: listen "127.0.0.1:"+TEXT, its "ok" or its exact error
+//     text, which for the port part is Go's net/port.go parsePort's: one
+//     + or - before the digits, a value at or past 0 and 65535, a name
+//     Go resolves from the system's services file and no network (task
+//     #1450). A text that parses but binds a port this process may not
+//     (below 1024) is left out: that failure is the system's, with its
+//     own text.
 //   - send VIA LEN MAX SEED: a datagram of 0 to 9,000 bytes (under
 //     macOS's 9,216 byte net.inet.udp.maxdgram) from a dialed or a bound
 //     socket to a bound one, read with a buffer of MAX bytes (a longer
@@ -67,12 +74,46 @@ func udfAddr(r *rand.Rand, listen bool) string {
 	return h + ":" + p
 }
 
+// udfPortTexts are port texts near Go's parsePort (task #1450): one sign
+// before the digits, digit runs at and past the 16-bit and 32-bit ends,
+// two signs, hex, empty, and the service names Go resolves from the
+// system's services file without a network.
+var udfPortTexts = []string{
+	"", "0", "+0", "-0", "+", "-", "00", "+00", "-00", "12345", "+12345", "-12345",
+	"65535", "+65535", "-65535", "65536", "+65536", "-65536", "4294967296",
+	"99999999999", "-99999999999", "99999999999999999999", "++0", "+-0", "-+0",
+	"--0", "0x10", "1e3", "1+2", "domain", "ntp", "٣٠",
+}
+
+// udfPort is a port text: one of udfPortTexts, or 0 to 12 digits with a
+// junk byte put in sometimes and one sign before them.
+func udfPort(r *rand.Rand) string {
+	if r.Intn(4) != 0 {
+		return udfPortTexts[r.Intn(len(udfPortTexts))]
+	}
+	var b strings.Builder
+	for n := r.Intn(13); n > 0; n-- {
+		b.WriteByte(byte('0' + r.Intn(10)))
+	}
+	s := b.String()
+	if r.Intn(3) == 0 && s != "" {
+		i := r.Intn(len(s) + 1)
+		s = s[:i] + string("-+x1"[r.Intn(4)]) + s[i:]
+	}
+	if r.Intn(4) == 0 {
+		s = string("-+"[r.Intn(2)]) + s
+	}
+	return s
+}
+
 func udfGen(r *rand.Rand) string {
 	switch k := r.Intn(10); {
 	case k < 3:
 		return "listen " + udfAddr(r, true)
 	case k < 5:
 		return "dial " + udfAddr(r, false)
+	case k < 7:
+		return "port " + udfPort(r)
 	}
 	via := "to"
 	if r.Intn(2) == 0 {
@@ -178,6 +219,12 @@ func udfSend(w []string) (string, error) {
 	return first + "\n" + second, nil
 }
 
+// udfOne is Go's answer to one step.
+func udfOne(line string) string {
+	out := udfGo([]string{line})
+	return strings.TrimSuffix(strings.TrimPrefix(out, "== "+line+"\n"), "\n")
+}
+
 // udfGo answers the steps with Go's net package, as scripts/udpdiff/xo
 // prints std/udp's.
 func udfGo(lines []string) string {
@@ -200,6 +247,15 @@ func udfGo(lines []string) string {
 				c.Close()
 				s = "ok"
 			}
+		case "port":
+			// the port's own text, as std/udp's listen gives it
+			c, perr := net.ListenPacket("udp", "127.0.0.1:"+w[1])
+			if perr == nil {
+				c.Close()
+				s = "ok"
+			} else {
+				s = perr.Error()
+			}
 		default:
 			s, err = udfSend(w)
 		}
@@ -219,10 +275,17 @@ func TestUdpFuzz(t *testing.T) {
 	n := envInt(t, "XO_UDPFUZZ_N", 300)
 	backends := envBackends("XO_UDPFUZZ_BACKENDS", []string{"arm64", "llvm"})
 	r := rand.New(rand.NewSource(seed))
-	lines := make([]string, n)
-	for i := range lines {
-		lines[i] = udfGen(r)
+	var lines []string
+	for len(lines) < n {
+		line := udfGen(r)
+		// a parsed port this process may not bind fails in the system,
+		// with a text that is the system's, not parsePort's
+		if strings.HasPrefix(line, "port ") && strings.Contains(udfOne(line), "bind:") {
+			continue
+		}
+		lines = append(lines, line)
 	}
+	n = len(lines)
 	want := myfBlocksBy(udfGo(lines), "== ", lines)
 	root, err := xotool.Root()
 	if err != nil {

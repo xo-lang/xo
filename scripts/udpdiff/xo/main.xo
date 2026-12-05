@@ -4,6 +4,8 @@
 //
 //   listen ADDR            "ok" or "error" (the socket closed at once)
 //   dial ADDR              "ok" or "error"
+//   port TEXT              listen "127.0.0.1:"+TEXT: "ok" or the error's
+//                          text (task #1450)
 //   send VIA LEN MAX SEED  a datagram of LEN bytes (byte k is
 //                          (SEED + 7 k) % 256) from a second socket on
 //                          127.0.0.1 (VIA "dial": a dialed socket's write;
@@ -41,6 +43,13 @@ fn step(os: Os, w: List[Str]) -> Str ! NetErr {
       let c = udp.dial(os.net, w[1])?
       c.close()
       Ok("ok")
+    }
+    "port" => match udp.listen(os.net, "127.0.0.1:" + w[1]) {
+      Ok(c) => {
+        c.close()
+        Ok("ok")
+      }
+      Err(e) => Ok("${e}")
     }
     _ => {
       let n = Int.parse(w[2]) ?? 0

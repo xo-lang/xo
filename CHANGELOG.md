@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/udp, task #1450): a port whose digits reach 2^30 or pass 2^32 - 1 ends the scan as Go's net/port.go parsePort does, so a sign after them is no service name (`17426353483+9` is `invalid port`, as Go says, not `lookup udp/17426353483+9: unknown port`).
 - Feature (std/charset, every backend; task #1457): Shift JIS, EUC-KR and GBK (`Charset.Sjis`, `EucKr`, `Gbk`) with their WHATWG labels, after golang.org/x/text v0.42.0's japanese, korean and simplifiedchinese encodings (BSD-3-Clause, tables probed from those encoders by scripts/charsettables); `decode` and `encode` follow x/text's invalid byte and unmappable character rules. GB18030 is not included.
 - Fix (std/gguf, task #1443): a Q8_1 tensor is 36 bytes a block, as ggml's block_q8_1 (it was 40), so its size and the offsets of the tensors after it were wrong; found by the new reference property.
 - Change (std/protoparse, task #1436): `Extend` gains `tag_at` (each field's number token), and `parse` rejects what protocompile v0.14.1 rejects: packed on a singular or non-numeric field, an extension tag outside the extended type's ranges, a duplicate custom JSON name, and a bytes default written as a number; a file that parsed before with one of those shapes is now a ParseErr with protocompile's text.

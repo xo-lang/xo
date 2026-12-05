@@ -1,5 +1,23 @@
 # std/udp changes
 
+## 2026-12-04: fix: a port's digits saturate at 2^30 as Go's uint32 parsePort does
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1450's udp differential (the port step of internal/stdtest TestUdpFuzz)
+- Go reference: Go 1.26.11 net/port.go parsePort (cutoff 1 << 30, max 1<<32 - 1)
+- Test: std/udp_test.xo "a port with one sign before its digits is Go's parsePort" (the four saturation rows fail at the base), and the port step of the differential over seeds 1 to 4
+- Timing: none
+
+Go reads a port's digits in a uint32: when the value is at 2^30 as a
+digit starts, or the next value would pass 2^32 - 1, it saturates and
+stops, so the bytes after it are never read. A sign after those digits
+is therefore no service name: Go says `address 17426353483+9: invalid
+port` where the native net kept scanning and said `lookup
+udp/17426353483+9: unknown port`. A value the scan does read that is
+above 65535 is still "invalid port", and 1073741824+9 is a lookup in
+both, the saturating digit never starting.
+
 ## 2026-12-04: fix: a listen's port and error texts are Go's parsePort and ListenPacket's
 
 - Kind: fix
