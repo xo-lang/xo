@@ -197,9 +197,11 @@ const heapPageChunkBudget = 28 // base +32, +42, +43, +49; fixed +2 to +23
 // On 2026-12-05 every run was over it, before f2b2137fa8 and after (task
 // #1491's A/B on host 3: 245, 239, 233 at its parent, 241, 249, 240 with
 // it, and 241 in the proof run), the region's chunks at build 40 up from
-// 73 (hb71) to 89 to 108: 260 keeps the test passing while task #1491's
-// follow-up finds that growth.
-const heapPass1ChunkBudget = 260
+// 73 (hb71) to 89 to 108. Task #1509 found the growth: std/charset's
+// tables as 90,000 (Int, Int) tuples (ca6a406da5; 188 at its parent, 217
+// with it, host 3), which std/asn1's goldens parse; packed as Bytes since
+// task #1521, so the budget is 220 again.
+const heapPass1ChunkBudget = 220
 
 // heapMainChunkBudget bounds the main chunks the worker maps while it
 // builds the same 40 goldens a second time (builds 41 to 80), every class
@@ -303,7 +305,9 @@ func TestBuildEachHeapFlat(t *testing.T) {
 	if p1-p0 > heapPageChunkBudget {
 		t.Errorf("%d new page chunks from build %d to %d (the same goldens again), over the budget of %d (task #1186)", p1-p0, n, 2*n, heapPageChunkBudget)
 	}
-	if tot := at(n, 1) + at(n, 2) + at(n, 3); tot > heapPass1ChunkBudget {
+	tot := at(n, 1) + at(n, 2) + at(n, 3)
+	t.Logf("first pass: %d region, main and page chunks at build %d (budget %d)", tot, n, heapPass1ChunkBudget)
+	if tot > heapPass1ChunkBudget {
 		t.Errorf("%d region, main and page chunks at build %d, over the budget of %d (task #1311: the first pass mapped no more than before the fixes)", tot, n, heapPass1ChunkBudget)
 	}
 	if m := at(2*n, 2) - at(n, 2); m > heapMainChunkBudget {

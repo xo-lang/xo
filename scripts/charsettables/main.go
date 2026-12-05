@@ -9,7 +9,11 @@
 //
 // Pairs are (code, rune) sorted by code, and (rune, bytes) sorted by
 // rune; a code is the bytes packed big endian, a byte length 1, 2 or 4
-// as the value's top bits (len<<32 | bytes).
+// as the value's top bits (len<<32 | bytes). Each table is one Bytes
+// literal (task #1521: 140,000 (Int, Int) tuples took 454 MB to parse):
+// an encode or range table six bytes a pair, key then value, three bytes
+// each big endian, the length tag at bit 16 (len<<16 | bytes); a decode
+// table direct, 128 rows of 256 two byte runes (emitDirect).
 package main
 
 import (
@@ -101,7 +105,7 @@ func table(name string, e encoding.Encoding, fourByte bool) {
 		}
 	}
 	sort.Slice(encs, func(i, j int) bool { return encs[i][0] < encs[j][0] })
-	emit(name+"_DEC", decs)
+	emitDirect(name+"_DEC", decs)
 	emit(name+"_ENC", encs)
 }
 
@@ -123,8 +127,18 @@ func gbTable(name string, e encoding.Encoding) {
 			}
 		}
 	}
-	sort.Slice(decs, func(i, j int) bool { return decs[i][0] < decs[j][0] })
-	emit(name+"_DEC", decs)
+	// std/charset decodes GB18030's one and two byte codes with GBK_DEC
+	for l := 0; l < 256; l++ {
+		for t := 0; t < 256; t++ {
+			b := []byte{byte(l), byte(t)}
+			r1, ok1 := dec(e, b)
+			r2, ok2 := dec(simplifiedchinese.GBK, b)
+			if ok1 != ok2 || r1 != r2 {
+				panic(fmt.Sprintf("GB18030 and GBK decode % x differently", b))
+			}
+		}
+	}
+	fmt.Printf("// %s_DEC: GBK_DEC (the same one and two byte codes)\n\n", name)
 
 	// pointers below 39420 are the range table; above, p - 189000 + 0x10000
 	var dr [][2]int64
@@ -179,40 +193,12 @@ func emitRanges(name string, pairs [][2]int64) {
 			starts = append(starts, p)
 		}
 	}
-	fmt.Printf("const %s: List[(Int, Int)] = [\n", name)
-	for i, p := range starts {
-		if i%6 == 0 {
-			fmt.Print("  ")
-		}
-		fmt.Printf("(0x%X, 0x%X), ", p[0], p[1])
-		if i%6 == 5 {
-			fmt.Println()
-		}
-	}
-	if len(starts)%6 != 0 {
-		fmt.Println()
-	}
-	fmt.Println("]")
+	fmt.Printf("const %s: Bytes = b\"%s\"\n", name, packed(starts))
 	fmt.Printf("// %s: %d ranges\n\n", name, len(starts))
 }
 
 func emit(name string, pairs [][2]int64) {
-	fmt.Printf("const %s: List[(Int, Int)] = [\n", name)
-	var sb strings.Builder
-	for i, p := range pairs {
-		if i%6 == 0 {
-			sb.WriteString("  ")
-		}
-		fmt.Fprintf(&sb, "(0x%X, 0x%X), ", p[0], p[1])
-		if i%6 == 5 {
-			sb.WriteString("\n")
-		}
-	}
-	fmt.Print(sb.String())
-	if len(pairs)%6 != 0 {
-		fmt.Println()
-	}
-	fmt.Println("]")
+	fmt.Printf("const %s: Bytes = b\"%s\"\n", name, packed(pairs))
 	fmt.Printf("// %s: %d decode codes\n\n", name, len(pairs))
 }
 
@@ -232,4 +218,88 @@ func main() {
 		fmt.Fprintln(os.Stderr, "unknown codec")
 		os.Exit(2)
 	}
+}
+
+// retag moves a code's length tag from bit 32 to bit 16 (len<<16 | bytes).
+func retag(n int64) int64 {
+	if n >= 1<<32 {
+		tag, low := n>>32, n&0xFFFFFFFF
+		if low >= 1<<16 {
+			panic(fmt.Sprintf("code %#x has more than two bytes", n))
+		}
+		return tag<<16 | low
+	}
+	return n
+}
+
+// packed is pairs as the body of a Bytes literal: six bytes a pair, the
+// key then the value, three bytes each big endian; printable ASCII as it
+// is (but `"` and `\`), other bytes as \xHH.
+func packed(pairs [][2]int64) string {
+	var sb strings.Builder
+	put := func(c byte) {
+		if c >= 0x20 && c < 0x7F && c != '"' && c != '\\' {
+			sb.WriteByte(c)
+		} else {
+			fmt.Fprintf(&sb, "\\x%02X", c)
+		}
+	}
+	for _, p := range pairs {
+		for _, n := range [2]int64{retag(p[0]), retag(p[1])} {
+			if n < 0 || n >= 1<<24 {
+				panic(fmt.Sprintf("value %#x does not fit three bytes", n))
+			}
+			put(byte(n >> 16))
+			put(byte(n >> 8))
+			put(byte(n))
+		}
+	}
+	return sb.String()
+}
+
+// emitDirect writes a decode table as std/charset's dir_get reads it: 128
+// rows of 256 two byte big endian runes, a one byte code b (0x80 and up)
+// at b, a two byte code (lead, trail) at (lead - 0x80) * 256 + trail, 0
+// for none; one byte codes below 0x80 (themselves) are left out.
+func emitDirect(name string, pairs [][2]int64) {
+	t := make([]byte, 128*256*2)
+	n := 0
+	for _, p := range pairs {
+		code, r := p[0], p[1]
+		var i int64
+		switch code >> 32 {
+		case 1:
+			b := code & 0xFF
+			if b < 0x80 {
+				if r != b {
+					panic(fmt.Sprintf("%s: byte %#x decodes to %#x", name, b, r))
+				}
+				continue
+			}
+			i = b
+		case 2:
+			lead, trail := (code>>8)&0xFF, code&0xFF
+			if lead < 0x81 || lead > 0xFE {
+				panic(fmt.Sprintf("%s: lead %#x", name, lead))
+			}
+			i = (lead-0x80)*256 + trail
+		default:
+			panic(fmt.Sprintf("%s: code %#x", name, code))
+		}
+		if r <= 0 || r >= 0x10000 || t[2*i] != 0 || t[2*i+1] != 0 {
+			panic(fmt.Sprintf("%s: code %#x rune %#x", name, code, r))
+		}
+		t[2*i], t[2*i+1] = byte(r>>8), byte(r)
+		n++
+	}
+	var sb strings.Builder
+	for _, c := range t {
+		if c >= 0x20 && c < 0x7F && c != '"' && c != '\\' {
+			sb.WriteByte(c)
+		} else {
+			fmt.Fprintf(&sb, "\\x%02X", c)
+		}
+	}
+	fmt.Printf("const %s: Bytes = b\"%s\"\n", name, sb.String())
+	fmt.Printf("// %s: direct, 128 rows of 256 two byte runes\n\n", name)
 }

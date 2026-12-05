@@ -1,4 +1,13 @@
 # std/charset changes
+## 2026-12-05: speed: the multibyte tables are Bytes literals
+
+- Kind: change (speed and build memory; no API or behavior change)
+- Commit: this commit
+- Found by: task #1521 (task #1509 traced the growth of the build-each heap test's first pass to 6e26dfbdd6, whose 140,000 (Int, Int) table tuples every program importing std/charset parsed: 454 MB at check.dirs for a std/asn1 program against 75 MB for std/base64)
+- Change: the decode tables of Shift JIS, EUC-KR and GBK are direct Bytes tables (128 rows of 256 two byte runes, read by `dir_get`, no search); GB18030 decodes its one and two byte codes with GBK's table (scripts/charsettables checks they agree); the encode and four byte range tables are Bytes of six bytes a pair, searched as before. scripts/charsettables writes the new layout and reproduces every table
+- Measure: ab-host origin/main (42abbeee3f) vs 85c7828e9a, name charsetdecode: wall 68.37 ms to 42.29 ms (B/A 0.619, 95% interval 0.51 to 0.636, 6 rounds); a packed table searched for decode instead measured B/A 1.497 and was dropped. check.dirs heap of a program importing std/charset over one importing std/base64: 176 MB to 8 MB (Mac)
+- Test: cmd/xo TestCharsetParseHeap (budget 40 MB over std/base64; fails with the tuple tables at 176 MB); the x/text reference property and every charset test pass unchanged
+- Shipped in: not yet released
 ## 2026-12-05: speed: multibyte decode and encode copy ASCII runs
 
 - Kind: change (speed; no API or behavior change)
