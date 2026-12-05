@@ -830,3 +830,22 @@ test "an option's bool value is the identifier true or false, and an enum value 
   let p = protoparse.parse("syntax = \"proto2\";\nmessage M {\n  optional int32 a = 1 [deprecated = false];\n  optional string b = 2 [ctype = CORD];\n}\n").or_fault("parse")
   expect(build(p, "a.proto").is_ok()) == true
 }
+
+test "an option's name is a field of its options message, an extension, or a field's default or json_name (task #1544)" {
+  let bad = [
+    "option stream = true;\nmessage M {}\n",
+    "message M {\n  optional int32 a = 1 [message = true];\n}\n",
+    "message M {\n  option java_package = \"x\";\n}\n",
+    "enum E {\n  option map_entry = true;\n  A = 0;\n}\n",
+    "service S {\n  option idempotency_level = NO_SIDE_EFFECTS;\n}\n",
+  ]
+  for f in bad {
+    let p = protoparse.parse("syntax = \"proto2\";\n" + f).or_fault("parse")
+    match build(p, "a.proto") {
+      Ok(_) => fault("built: ${f}")
+      Err(e) => expect(e.msg.contains("does not exist")) == true
+    }
+  }
+  let good = "syntax = \"proto2\";\noption java_package = \"x\";\nmessage M {\n  option deprecated_legacy_json_field_conflicts = true;\n  optional int32 a = 1 [default = 5, json_name = \"b\", deprecated = true];\n}\nenum E {\n  option allow_alias = true;\n  A = 0;\n  B = 0 [debug_redact = true];\n}\nservice S {\n  option deprecated = true;\n}\n"
+  expect(build(protoparse.parse(good).or_fault("parse"), "a.proto").is_ok()) == true
+}

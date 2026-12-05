@@ -1,5 +1,21 @@
 # std/protodesc changes
 
+## 2026-12-05: fix: an option whose name is no field of its options message is an error (task #1544)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1539's protoparse property with token mutations (protocompile refused `option stream = true;`, protodesc built it and left the option out)
+- Go reference: bufbuild/protocompile, descriptorpb v1.36.10's options messages
+- Test: std/protodesc_test.xo "an option's name is a field of its options message, an extension, or a field's default or json_name (task #1544)" fails before the fix and passes; protodesc's Go reference properties pass 2000 cases on each of seeds 1 to 4
+- Timing: none
+- Shipped in: not yet released
+
+build refuses an option whose name (or its first part, before a `.`) is
+not a field of the options message it sets, as protocompile does:
+"option K: field K of google.protobuf.FileOptions does not exist". An
+extension in parentheses, and a field's `default` and `json_name`, are
+taken as before.
+
 ## 2026-12-05: fix: an option's bool value must be true or false, and an enum value one of its names, as protocompile
 
 - Kind: fix

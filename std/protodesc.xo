@@ -857,11 +857,11 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
   }
   for sv in f.services {
     var sd = ServiceDesc{name: sv.name}
-    let (so, sset) = b_opts(sv.options, SERVICE_OPTS)?
+    let (so, sset) = b_opts(opt_names_ok(sv.options, "ServiceOptions")?, SERVICE_OPTS)?
     sd.options = so
     sd.options_set = sset
     for r in sv.rpcs {
-      let (mo, mset) = b_opts(r.options, METHOD_OPTS)?
+      let (mo, mset) = b_opts(opt_names_ok(r.options, "MethodOptions")?, METHOD_OPTS)?
       let mfull = (if f.package.is_empty() { "" } else { f.package + "." }) + sv.name + "." + r.name
       let in_t = b_method_type(syms, f.package, r.req, mfull, "input")?
       let out_t = b_method_type(syms, f.package, r.resp, mfull, "output")?
@@ -872,7 +872,7 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     }
     out.service.push(sd)
   }
-  let (fo, fset) = b_opts(f.options, FILE_OPTS)?
+  let (fo, fset) = b_opts(opt_names_ok(f.options, "FileOptions")?, FILE_OPTS)?
   out.options = fo
   out.options_set = fset
   b_unique(out)?
@@ -1544,7 +1544,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var d = MessageDesc{name: m.name}
   for (k, o) in m.oneofs.indexed() {
     let oo = if k < m.oneof_options.len() { m.oneof_options[k] } else { [] }
-    let (ob, oset) = b_opts(oo, ONEOF_OPTS)?
+    let (ob, oset) = b_opts(opt_names_ok(oo, "OneofOptions")?, ONEOF_OPTS)?
     d.oneof_decl.push(OneofDesc{name: o, options: ob, options_set: oset})
   }
   var entries: List[(Int, MessageDesc)] = []
@@ -1602,7 +1602,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.proto3_optional = true
       fd.oneof_index = Some(m.oneofs.len() + synthetic.len() - 1)
     }
-    let (fo, fset) = b_opts(f.options, FIELD_OPTS)?
+    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS)?
     fd.options = fo
     fd.options_set = fset
     d.field.push(fd)
@@ -1627,13 +1627,13 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var ri = 0
   for (a, b) in m.extensions {
     let ro = if ri < m.extension_options.len() { m.extension_options[ri] } else { [] }
-    let (eo, eset) = b_opts(ro, EXT_RANGE_OPTS)?
+    let (eo, eset) = b_opts(opt_names_ok(ro, "ExtensionRangeOptions")?, EXT_RANGE_OPTS)?
     d.extension_range.push(ExtensionRange{start: a, end: b + 1, options: eo, options_set: eset})
     ri += 1
   }
   for (a, b) in m.reserved { d.reserved_range.push(ReservedRange{start: a, end: b + 1}) }
   d.reserved_name = m.reserved_names
-  let (mo, mset) = b_opts(m.options, MESSAGE_OPTS)?
+  let (mo, mset) = b_opts(opt_names_ok(m.options, "MessageOptions")?, MESSAGE_OPTS)?
   d.options = mo
   d.options_set = mset
   Ok(d)
@@ -1742,7 +1742,7 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
       let xn = if scope.is_empty() { f.name } else { scope + "." + f.name }
       return Err(protoparse.ParseErr{line: 0, col: 0, msg: "extension field ${xn.quote()} has invalid default: ${why}"})
     }
-    let (fo, fset) = b_opts(f.options, FIELD_OPTS)?
+    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS)?
     out.push(FieldDesc{name: f.name, extendee: ext, number: f.num, label: b_label(f), kind: k, type_name: tn,
       default_value: b_default(k, f.default_value), options: fo, options_set: fset, json_name_set: true,
       proto3_optional: proto3 && f.optional,
@@ -1754,12 +1754,12 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
 fn b_enum(e: protoparse.Enum) -> EnumDesc ! protoparse.ParseErr {
   var d = EnumDesc{name: e.name}
   for v in e.values {
-    let (vo, vset) = b_opts(v.options, ENUM_VALUE_OPTS)?
+    let (vo, vset) = b_opts(opt_names_ok(v.options, "EnumValueOptions")?, ENUM_VALUE_OPTS)?
     d.value.push(EnumValueDesc{name: v.name, number: v.num, options: vo, options_set: vset})
   }
   for (a, b) in e.reserved { d.reserved_range.push(ReservedRange{start: a, end: b}) }
   d.reserved_name = e.reserved_names
-  let (eo, eset) = b_opts(e.options, ENUM_OPTS)?
+  let (eo, eset) = b_opts(opt_names_ok(e.options, "EnumOptions")?, ENUM_OPTS)?
   d.options = eo
   d.options_set = eset
   d
@@ -1818,6 +1818,44 @@ const FEATURE_FIELDS: List[(Str, Int, Int, Str)] = [
   ("message_encoding", 5, 2, "MESSAGE_ENCODING_UNKNOWN:0,LENGTH_PREFIXED:1,DELIMITED:2"),
   ("json_format", 6, 2, "JSON_FORMAT_UNKNOWN:0,ALLOW:1,LEGACY_BEST_EFFORT:2"),
 ]
+
+/// The fields of each options message (descriptor.proto as
+/// google.golang.org/protobuf v1.36.10's descriptorpb has it), the names an
+/// option may start with: protocompile refuses any other (task #1544:
+/// `option stream = true;` and `[message = true]` were taken and left out).
+const OPT_NAMES: List[(Str, List[Str])] = [
+  ("FileOptions", ["java_package", "java_outer_classname", "java_multiple_files", "java_generate_equals_and_hash", "java_string_check_utf8", "optimize_for", "go_package", "cc_generic_services", "java_generic_services", "py_generic_services", "deprecated", "cc_enable_arenas", "objc_class_prefix", "csharp_namespace", "swift_prefix", "php_class_prefix", "php_namespace", "php_metadata_namespace", "ruby_package", "features"]),
+  ("MessageOptions", ["message_set_wire_format", "no_standard_descriptor_accessor", "deprecated", "map_entry", "deprecated_legacy_json_field_conflicts", "features"]),
+  ("FieldOptions", ["ctype", "packed", "jstype", "lazy", "unverified_lazy", "deprecated", "weak", "debug_redact", "retention", "targets", "edition_defaults", "features", "feature_support"]),
+  ("OneofOptions", ["features"]),
+  ("EnumOptions", ["allow_alias", "deprecated", "deprecated_legacy_json_field_conflicts", "features"]),
+  ("EnumValueOptions", ["deprecated", "features", "debug_redact", "feature_support"]),
+  ("ServiceOptions", ["features", "deprecated"]),
+  ("MethodOptions", ["deprecated", "idempotency_level", "features"]),
+  ("ExtensionRangeOptions", ["declaration", "features", "verification"]),
+]
+
+/// opts when every option's name is a field of the options message what
+/// (or an extension in parentheses, or a field's `default` and
+/// `json_name`), else protocompile's error.
+fn opt_names_ok(opts: List[(Str, Bytes)], what: Str) -> List[(Str, Bytes)] ! protoparse.ParseErr {
+  var valid: List[Str] = []
+  for (w, ns) in OPT_NAMES {
+    if w == what { valid = ns }
+  }
+  for (k, _) in opts {
+    if k.starts_with("(") { continue }
+    if what == "FieldOptions" && (k == "default" || k == "json_name") { continue }
+    let head = match k.find(".") {
+      Some(i) => k[0..i]
+      None => k
+    }
+    if !valid.contains(head) {
+      return Err(protoparse.ParseErr{line: 0, col: 0, msg: "option ${k}: field ${head} of google.protobuf.${what} does not exist"})
+    }
+  }
+  Ok(opts)
+}
 
 /// The options message of the known options in `opts`, fields in number order (protoc serializes the
 /// options message), and whether any was given.
