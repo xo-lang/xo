@@ -1,5 +1,23 @@
 # std/safetensors changes
 
+## 2026-12-04: test: the reference reader as a Go-reference property
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1442 (the format's rules property gained the reference reader)
+- Go reference: github.com/nlpodyssey/safetensors v0.0.0-20250209183917, in internal/goref/safetensors
+- Test: std/safetensors_test.xo "std/safetensors loads a file as the format's rules say, and a hostile one without a fault" (`xo test --fuzz --ref`, 5000 cases on seeds 1 to 4)
+- Shipped in: not yet released
+
+Each generated file is loaded by the reference reader too: when the module
+accepts it, every tensor in the file's header order (name, dtype, shape,
+offset, size, data) and the metadata must be the reference's. The
+reference's dtype table is the 13 classic ones, so a file naming F4, F6 or
+F8 (the format spec's newer dtypes, which the module supports) is not
+compared, and a file the module refuses is not compared either: the
+reference's element count wraps in uint64 and its json replaces a name's
+invalid bytes, so it accepts some headers the format's rules refuse.
+
 ## 2026-11-23: fix: every dtype of the reference loads
 
 - Kind: fix

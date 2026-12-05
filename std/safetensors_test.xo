@@ -384,6 +384,24 @@ fn st_summary(fs: Fs, f: File) -> Str uses fs.read {
   s
 }
 
+/// Whether the file's header slice is UTF-8 (Go's json replaces an invalid
+/// byte in a name with U+FFFD; the module refuses the file, so a header
+/// that is not UTF-8 is not compared with the reference).
+fn st_header_utf8(b: Bytes) -> Bool {
+  if b.len() < 8 {
+    return true
+  }
+  let n = binary.get_u64_le(b, 0)
+  if n < 0 || n > b.len() - 8 {
+    return true
+  }
+  b[8..8 + n].to_str().is_some()
+}
+
+/// The dtypes github.com/nlpodyssey/safetensors v0.0.0-20250209183917 knows
+/// (its type table predates F4, F6 and F8).
+const ST_GO_DTYPES: List[Str] = ["BOOL", "U8", "I8", "I16", "U16", "F16", "BF16", "I32", "U32", "F32", "F64", "I64", "U64"]
+
 /// A loaded file's invariants, whatever its bytes.
 fn st_check(f: File) -> Str {
   for t in f.tensors {
@@ -574,6 +592,7 @@ fn st_mutate(g: testing.Gen, f: StF) -> Bytes {
 }
 
 test "std/safetensors loads a file as the format's rules say, and a hostile one without a fault" for g: testing.Gen {
+  testing.reference("safetensors")
   let f = st_valid(g)
   let k = g.int_in(0, 9)
   var b = b""
@@ -594,4 +613,28 @@ test "std/safetensors loads a file as the format's rules say, and a hostile one 
     Err(_) => if want == "any" { "any" } else { "err" }
   }
   expect("${b.to_hex()}: ${got}") == "${b.to_hex()}: ${want}"
+  // nlpodyssey/safetensors on the same bytes: refused, or the same tensors,
+  // offsets, data and metadata. Its dtype table is the 13 classic ones; the
+  // module's F4, F6 and F8 are the format spec's newer names, which that
+  // reader refuses, so a file naming one is not compared here.
+  if st_header_utf8(b) {
+  match load(os.fs, "st.safetensors") {
+    Ok(x) => {
+      var go_dt = true
+      for t in x.tensors {
+        if !ST_GO_DTYPES.contains(t.dtype) {
+          go_dt = false
+        }
+      }
+      if go_dt {
+        g.expect("load", b, st_summary(os.fs, x).bytes().to_hex())
+      }
+    }
+    // a file the module refuses is not compared: the reference's uint64
+    // product wraps (a huge dimension times a zero one is 0) and its json
+    // replaces a name's invalid bytes, so it accepts files the format's
+    // rules refuse; the model above covers the refusals
+    Err(_) => {}
+  }
+  }
 }
