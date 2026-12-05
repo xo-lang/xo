@@ -1,5 +1,19 @@
 # std/migrate changes
 
+## 2026-12-04: test: goose's sqlparser as a Go-reference property
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1441 (the corpus fuzz became a property test)
+- Go reference: pressly/goose v3.27.3 internal/sqlparser and NumericComponent (copied, MIT), in internal/goref/migrate
+- Test: std/migrate_test.xo "std/migrate.parse agrees with goose's sqlparser on generated files" and "std/migrate.version_of agrees with goose's NumericComponent on generated names" (`xo test --fuzz --ref`, 5000 cases on seeds 1 to 4)
+- Shipped in: not yet released
+
+The generated migration files (Up and Down sections, StatementBegin blocks,
+NO TRANSACTION, ENVSUB, semicolons in strings and comments, line-level
+changes) and names are parsed on both sides and their statements,
+transaction mode, version and errors compared.
+
 ## 2026-11-24: fix: up with a target checks has_pending first, as goose's UpTo (b97)
 
 - Kind: fix
