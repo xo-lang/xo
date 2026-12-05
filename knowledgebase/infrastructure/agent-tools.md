@@ -2105,6 +2105,10 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   (linux/arm64), `OFFLOAD_ENV=offload-amd64.env offload.sh` (linux/amd64),
   `ab-host.sh` for `--ab` (offload.md). A slot run older than 30 minutes no
   longer holds every other run for a waiting measurement.
+  A refusal (this one, exit 64, or a script's `# heavy: max_gb=N` over
+  the slot limit, exit 2) is the last line of NAME-cmd.log, "heavy.sh: not
+  queued (exit N): ...", and the job.end event's `reason=` (task #1493).
+  Last verified: 2026-12-05.
   The linux/arm64 host runs 2 jobs at once (owner, 2026-10-30): a job
   that measures time or memory sets `OFF_EXCLUSIVE=1` so it runs alone
   (ab-host.sh does), every job stops after `OFF_MAX_MIN` (default 180),
