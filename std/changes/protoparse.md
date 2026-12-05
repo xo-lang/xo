@@ -1,5 +1,24 @@
 # std/protoparse changes
 
+## 2026-12-04: test: a Go-reference property of parse through the descriptor (task #1433)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1433 (the std test gaps: the parse AST is pinned by hand written cases and the protoparsefuzz corpus, but no property asks protoc's compiler live)
+- Go reference: github.com/bufbuild/protocompile v0.14.1 compiling a generated source into its FileDescriptorProto (protodesc.ToFileDescriptorProto, deterministic marshal), or an error
+- Test: std/protodesc_test.xo "std/protoparse's descriptors answer as bufbuild/protocompile (reference internal/goref/protoparse)": generated proto2, proto3 and editions 2023 sources with package, file options, enums with aliases and reserved ranges, messages with fields, defaults, json_name, packed, reserved, extension ranges, oneofs, nested messages, services and extend blocks; the parse plus protodesc.build and encode bytes must be protocompile's, or both sides reject the source; 5000 cases on each of seeds 1 to 4
+- Shipped in: not yet released
+- Timing: none
+
+The property lives in std/protodesc_test.xo because std/protodesc imports
+std/protoparse, so std/protoparse_test.xo cannot import protodesc without a
+cycle. The generator keeps to sources whose acceptance both sides agree on:
+protocompile v0.14.1 does not compile editions 2024, and it rejects option
+combinations the parser keeps (packed on a singular or non-numeric field,
+unranged extend numbers, duplicate json_name, a bytes default written as a
+number); those were found by the property and are left out rather than
+reported as parser bugs.
+
 ## 2026-11-24: fix: gen renames a field named with an Xo keyword
 
 - Kind: fix

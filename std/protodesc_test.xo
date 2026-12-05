@@ -673,3 +673,128 @@ test "decode then encode keeps what protobuf-go's Unmarshal and Marshal keep (ta
   let f = FileDesc{name: "a.proto", package: "p", message_type: [MessageDesc{name: "M"}]}
   expect(decode(encode(f)).ok()) == Some(f)
 }
+
+
+// The Go reference property for std/protoparse's parse through the
+// descriptor (decision 0764 item 7, task #1433): it lives here because
+// std/protodesc imports std/protoparse, so its test cannot import
+// protodesc. internal/goref/protoparse compiles a generated source with
+// github.com/bufbuild/protocompile v0.14.1 and answers the hex of the
+// FileDescriptorProto's deterministic marshaling; build and encode here
+// must be the same bytes, or "err" when the source does not compile
+// (both sides reject it). The generator writes options, nested types, an
+// enum with aliases, reserved ranges, extensions, editions and comments.
+
+fn pp_field(g: testing.Gen, proto2: Bool, editions: Bool, allow_json: Bool) -> Str {
+  let label = if proto2 {
+    g.pick(["optional ", "required ", "repeated "])
+  } else if g.chance(4) {
+    "repeated "
+  } else {
+    ""
+  }
+  let typ = g.pick(["int32", "string", "bool", "double", "bytes"])
+  let name = g.pick(["a", "b", "c", "d"])
+  let num = g.int_in(1, 20)
+  var opt = if allow_json { g.pick(["", " [deprecated = true]", " [json_name = \"jj\"]"]) } else { g.pick(["", " [deprecated = true]"]) }
+  if label == "repeated " && !editions {
+    opt = if typ == "string" || typ == "bytes" {
+      g.pick(["", " [deprecated = true]"])
+    } else {
+      g.pick(["", " [packed = true]", " [deprecated = true]"])
+    }
+  }
+  if proto2 && g.chance(3) {
+    "${label}${typ} ${name} = ${num} [default = ${if typ == "string" || typ == "bytes" { "\"x\"" } else if typ == "bool" { "true" } else { "0" }}];"
+  } else {
+    "${label}${typ} ${name} = ${num}${opt};"
+  }
+}
+
+fn pp_source(g: testing.Gen) -> Str {
+  let syn = g.pick(["proto3", "proto2", "editions"])
+  let proto2 = syn == "proto2"
+  var lines: List[Str] = []
+  if syn == "editions" {
+    lines.push("edition = \"2023\";")
+  } else {
+    lines.push("syntax = \"${syn}\";")
+  }
+  if g.chance(2) {
+    lines.push("package ${g.pick(["a", "a.b", "x_y"])};")
+  }
+  if g.chance(2) {
+    lines.push("option java_package = \"com.${g.pick(["a", "b"])}\";")
+  }
+  if g.chance(2) {
+    lines.push("enum E {")
+    let alias = g.chance(2)
+    if alias {
+      lines.push("  option allow_alias = true;")
+    }
+    lines.push("  E0 = 0;")
+    if g.chance(2) {
+      lines.push("  E1 = 1;")
+    }
+    if g.chance(2) && alias {
+      lines.push("  E1B = 1;")
+    }
+    if g.chance(2) {
+      lines.push("  reserved 10 to 12;")
+    }
+    if g.chance(3) {
+      lines.push("  reserved \"E9\";")
+    }
+    lines.push("}")
+  }
+  lines.push("message M {")
+  lines.push("  " + pp_field(g, proto2, syn == "editions", true))
+  if g.chance(2) {
+    lines.push("  " + pp_field(g, proto2, syn == "editions", false))
+  }
+  if g.chance(2) {
+    lines.push("  reserved ${g.pick(["100", "105 to 107", "100, 105 to 107"])};")
+  }
+  let ext = proto2 && g.chance(2)
+  if ext {
+    lines.push("  extensions 500 to 599;")
+  }
+  if g.chance(2) {
+    lines.push("  oneof o {")
+    lines.push("    int32 p = ${g.int_in(30, 40)};")
+    lines.push("  }")
+  }
+  if g.chance(2) {
+    lines.push("  message Inner {")
+    lines.push("    ${g.pick(["int32", "bool", "double"])} z = 1;")
+    lines.push("  }")
+  }
+  lines.push("}")
+  if g.chance(2) {
+    lines.push("service S {")
+    lines.push("  rpc F (M) returns (${g.pick(["M", "E"])});")
+    lines.push("}")
+  }
+  if ext && g.chance(3) {
+    lines.push("extend M {")
+    lines.push("  optional int32 x = ${g.int_in(510, 590)};")
+    lines.push("}")
+  }
+  if g.chance(3) {
+    lines[0] = "// a generated file\n" + lines[0]
+  }
+  lines.join("\n") + "\n"
+}
+
+test "std/protoparse's descriptors answer as bufbuild/protocompile (reference internal/goref/protoparse)" for g: testing.Gen {
+  testing.reference("protoparse")
+  let src = pp_source(g)
+  let got: Bytes = match protoparse.parse(src) {
+    Err(_) => b"err"
+    Ok(f) => match build(f, "a.proto") {
+      Err(_) => b"err"
+      Ok(d) => encode(d)
+    }
+  }
+  g.expect("desc", src.bytes(), got.to_hex())
+}
