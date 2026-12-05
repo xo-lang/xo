@@ -6,6 +6,8 @@
 // license), a sample of the ones internal/stdtest/testdata/corpus/term
 // runs in full.
 
+use std/testing
+
 test "every style wraps with its SGR code and resets (fatih/color's layout)" {
   let p = Painter{on: true}
   expect(p.bold("x")) == "\u{1b}[1mx\u{1b}[0m"
@@ -150,6 +152,15 @@ fn port_of(m: Mock) -> Port[sync] {
   )
 }
 
+/// The sessions' autocomplete (termoracle's complete): Tab puts "!" at
+/// the cursor and moves past it; any other key is left to the editor.
+fn complete_bang(line: Str, pos: Int, key: Int) -> (Str, Int)? {
+  if key != 9 {
+    return None
+  }
+  Some((line.bytes()[0..pos].to_str_lossy() + "!" + line.bytes()[pos..line.len()].to_str_lossy(), pos + 1))
+}
+
 fn unhex(h: Str) -> Bytes { Bytes.from_hex(h).or_fault("hex") }
 
 fn outcome(r: Result[Line, TermErr]) -> Str {
@@ -166,6 +177,9 @@ fn run(spec: Str) -> Str uses sync {
   let f = spec.split(" ")
   let m = Mock{st: Mutex.new((unhex(f[5]), [])), per: Int.parse(f[2]) ?? 0}
   let t = new_terminal(port_of(m), unhex(f[3]).to_str_lossy())
+  if f[4] == "true" {
+    t.set_autocomplete(Some(complete_bang))
+  }
   let w = Int.parse(f[0]) ?? 80
   let h = Int.parse(f[1]) ?? 24
   if w != 80 || h != 24 {
@@ -211,4 +225,87 @@ test "the line editor reads, echoes and edits as x/term's MockTerminal rows do" 
       fault("${spec}\n got ${got}\nwant ${want}")
     }
   }
+}
+
+// The editor against golang.org/x/term v0.48.0's Terminal (task #1539,
+// decision 0764 stage F): the port of the term corpus fuzz's random and
+// harsh sessions (scripts/stdcorpus/termoracle), answered by
+// internal/goref/term, which runs the spec run() above runs.
+const TM_KEYS: List[Str] = [
+  "a", "b", "c", " ", " ", "x y", "0", "~", "é", "日", "£", "😀",
+  "\u{01}", "\u{02}", "\u{05}", "\u{06}", "\u{08}", "\u{0b}", "\u{0c}", "\u{0e}", "\u{10}", "\u{14}", "\u{15}", "\u{17}", "\u{7f}", "\u{04}", "\t",
+  "\u{1b}[A", "\u{1b}[B", "\u{1b}[C", "\u{1b}[D", "\u{1b}[H", "\u{1b}[F", "\u{1b}[3~", "\u{1b}[1;3C", "\u{1b}[1;3D", "\u{1b}[5~", "\u{1b}OA",
+  "\u{1b}[200~", "\u{1b}[201~", "\r", "\n", "\r\n",
+]
+const TM_PROMPTS: List[Str] = ["> ", "", "$ ", "\u{1b}[32mgo\u{1b}[0m> ", "π: ", "a long prompt here: "]
+/// harsh's extra pieces as hex: runes of two to four bytes, wide ones,
+/// bytes that are not UTF-8, escape sequences cut short or unknown, Ctrl-D
+const TM_EXTRA: List[Str] = [
+  "c3a9", "e4b896", "f09f9880", "cc81", "efbca1", "80", "c3", "e4b8", "f09f98", "ff", "fe",
+  "1b", "1b5b", "1b5b313b", "1b5b313b33", "1b5b323030", "1b5b32307e", "1b5b323b3543", "1b5b5a", "1b4f", "1b62", "1b66",
+  "00", "04", "1b1b", "1b5b3230317e1b5b3230307e",
+]
+
+fn tm_spec(g: testing.Gen) -> Str {
+  let per = g.pick([0, 1, 2, 3, 7])
+  let prompt = g.pick(TM_PROMPTS)
+  let auto = g.chance(3)
+  var w = 80
+  var h = 24
+  if g.chance(2) {
+    w = g.int_in(1, 24)
+    h = g.int_in(1, 10)
+  }
+  let harsh = g.chance(2)
+  var inp: List[UInt8] = []
+  for _ in 0..g.int_in(0, 59) {
+    if harsh && g.chance(4) {
+      for b in Bytes.from_hex(g.pick(TM_EXTRA)).or_fault("hex") {
+        inp.push(b)
+      }
+    }
+    for b in g.pick(TM_KEYS).bytes() {
+      inp.push(b)
+    }
+  }
+  if harsh && g.chance(4) {
+    let at = g.int_in(0, inp.len())
+    let c = UInt8.wrapping_from(97 + g.int_in(0, 25))
+    var run: List[UInt8] = []
+    for _ in 0..g.int_in(20, 319) {
+      run.push(c)
+    }
+    var out: List[UInt8] = []
+    for i in 0..at {
+      out.push(inp[i])
+    }
+    for b in run {
+      out.push(b)
+    }
+    for i in at..inp.len() {
+      out.push(inp[i])
+    }
+    inp = out
+  }
+  if !g.chance(4) {
+    inp.push(13)
+  }
+  var ops: List[Str] = []
+  for _ in 0..g.int_in(1, 5) {
+    match g.int_in(0, 9) {
+      0 => ops.push("S${g.int_in(1, 30)}x${g.int_in(1, 10)}")
+      1 => ops.push("W" + g.pick(["note\n", "two\nlines\n", "no newline", "\u{1b}[31mred\u{1b}[0m\n"]).bytes().to_hex())
+      2 => ops.push("P" + "Password: ".bytes().to_hex())
+      3 => ops.push("B${g.int_in(0, 1)}")
+      _ => ops.push("R")
+    }
+  }
+  ops.push("R")
+  "${w} ${h} ${per} ${prompt.bytes().to_hex()} ${auto} ${Bytes.from_list(inp).to_hex()} ${ops.join(",")}"
+}
+
+test "std/term's line editor answers and writes what x/term's Terminal does (task #1539)" for g: testing.Gen {
+  testing.reference("term")
+  let spec = tm_spec(g)
+  g.expect("session", spec.bytes(), run(spec).bytes().to_hex())
 }

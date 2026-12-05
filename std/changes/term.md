@@ -1,5 +1,22 @@
 # std/term changes
 
+## 2026-12-05: test: the line editor in a Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the term corpus fuzz retired)
+- Go reference: golang.org/x/term v0.48.0's Terminal over terminal_test.go's MockTerminal (internal/goref/term, new)
+- Test: std/term_test.xo "std/term's line editor answers and writes what x/term's Terminal does (task #1539)": 3000 cases on each of seeds 1 to 4 pass; Ctrl-T needing three runes to transpose fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The property draws termoracle's random and harsh sessions (keys, runes,
+bytes that are not UTF-8, escape sequences cut short, long runs at small
+widths, SetSize, Write, ReadPassword, bracketed paste and the Tab
+autocomplete). The test file's session runner now sets that autocomplete
+when the session asks for it (it ignored the flag). TestTermFuzz and its
+stdproven line are removed.
+
 ## 2026-12-03: test: the module's first test file (task #1323)
 
 - Kind: test

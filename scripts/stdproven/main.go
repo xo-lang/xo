@@ -167,7 +167,6 @@ var harnesses = map[string][]harness{
 	"amqptest":    {{"std/amqptest_test.xo", ""}},
 	"protobuf":    {{"std/native/protobuf_test.xo", ""}},
 	"udp":         {{"TestUdpFuzz", "XO_UDPFUZZ"}},
-	"term":        {{"TestTermFuzz", "XO_TERMFUZZ"}},
 	"debug":       {{"std/debug_test.xo", ""}},
 	"ui":          {{"std/ui_test.xo", ""}},
 	"sqlite":      {{"TestSqliteFuzz", "XO_SQLITEFUZZ"}},

@@ -208,7 +208,9 @@ func random(r *rand.Rand) session {
 }
 
 // fuzzSeed is XO_TERMFUZZ_SEED (default 0, the committed corpus):
-// internal/stdtest/corpusfuzz_test.go's fresh seeds (task #152). A seed
+// internal/stdtest/corpusfuzz_test.go's fresh seeds (task #152) until
+// task #1539 moved them to std/term_test.xo's Go-reference property
+// (internal/goref/term, which runs run() below). A seed
 // other than 0 writes only random sessions, 2000 of them, from harsh.
 func fuzzSeed() int64 {
 	seed, _ := strconv.ParseInt(os.Getenv("XO_TERMFUZZ_SEED"), 10, 64)

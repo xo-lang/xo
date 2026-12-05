@@ -8,7 +8,7 @@
 //
 //   - (brotli, charset, embed, htmlparse, htmltok, publicsuffix, protodesc,
 //     migrate, metrics, prototext, protowkt, random, the prelude and
-//     testing's FakeNet are Go-reference
+//     testing's FakeNet and term are Go-reference
 //     properties in their modules' tests since task #1539; their corpora
 //     stay, and TestBrotliFuzzSeed182 and TestRandomFuzzSeed4, 17 and 87
 //     stay as pinned replays);
@@ -19,10 +19,6 @@
 //   - sqlite: sqliteoracle (mattn/go-sqlite3 over the same SQLite),
 //     random tables of mixed values and queries over them: the same rows,
 //     storage classes, counts and errors;
-//   - term: termoracle (golang.org/x/term's Terminal), random sessions of
-//     keys mixed with runes, bytes that are not UTF-8 and escape sequences
-//     cut short, at random widths and read sizes, with SetSize, Write,
-//     ReadPassword and bracketed paste: the same lines and bytes written;
 package stdtest
 
 import (
@@ -63,7 +59,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 }
 
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
-func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
 func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }
 
 // Seeds that found a bug in a generator, kept as tests of their own (#116).
