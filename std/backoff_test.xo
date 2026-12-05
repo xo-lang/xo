@@ -294,9 +294,7 @@ test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (referenc
   let initial = fuzz_nanos(g, 10000000000)
   let max = fuzz_nanos(g, 3600000000000)
   let mult = if g.chance(5) { g.pick([0.0, 0.5, 1.0, 1.5, 2.0, 1.0000001, 0.999]) } else { fuzz_unit(g) * 5.0 }
-  // randomization factor 0 for now: v4 itself answers the sequence, and
-  // the randomized path differs by 1 ns on some values (ask #718)
-  let rf = 0.0
+  let rf = if g.chance(4) { g.pick([0.0, 0.5, 1.0, 0.1]) } else { fuzz_unit(g) }
   let maxe = g.pick([0, 1000, 1000000000, 100000000000])
   let k = g.int_in(0, 8)
   let k2 = g.int_in(0, 5)

@@ -1,21 +1,21 @@
 # std/backoff changes
 
-## 2026-12-05: test: the NextBackOff sequence (Reset and Stop) against cenkalti v4 (task #1505)
+## 2026-12-05: the NextBackOff sequence (Reset and Stop) against cenkalti v4; the harness retires (task #1505)
 
 - Kind: test
 - Commit: this push
-- Found by: task #1505 (decision 0764 stage F: the Go harnesses a property can cover)
-- Go reference: cenkalti/backoff v4.3.0 ExponentialBackOff with a clock advanced by each returned interval, Reset in the middle and Stop at max_elapsed; internal/goref/backoff's seq kind
-- Test: std/backoff_test.xo "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (reference internal/goref/backoff)": 5000 cases on each of seeds 1 to 4 pass, with the randomization factor 0
+- Found by: task #1505 (decision 0764 stage F)
+- Go reference: cenkalti/backoff v4.3.0 ExponentialBackOff with a clock advanced by each returned interval, Reset in the middle and Stop at max_elapsed; internal/goref/backoff's seq kind, its randomized formula rounded per decision 0719 so Go does not contract to an FMA (Xo never does)
+- Test: std/backoff_test.xo "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (reference internal/goref/backoff)": 5000 cases on each of seeds 1 to 4 pass
 - Timing: none
 - Shipped in: not yet released
 
-The new property runs v4 itself where the factor is 0 (v4 draws its random
-value from math/rand's global, so only that path is deterministic) and
-covers Reset and the Stop at max_elapsed, which the existing delay property
-did not. The randomized path is left out: std/backoff differs from v4 by 1
-ns on some values (ask #718), so internal/stdtest/backofffuzz_test.go stays
-until that is decided.
+The property runs v4 itself where the randomization factor is 0 and v4's
+formula with the generated draws otherwise, including Reset and the Stop
+at max_elapsed, which the earlier delay property did not cover. With the
+reference's FMA barrier both paths agree to the nanosecond, so
+internal/stdtest/backofffuzz_test.go is removed; the committed corpus
+and its generator stay.
 
 ## 2026-05-29: the backoff module
 

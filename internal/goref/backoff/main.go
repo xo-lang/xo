@@ -32,19 +32,26 @@ type clock struct{ cur time.Time }
 func (c *clock) Now() time.Time { return c.cur }
 
 type sim struct {
-	cur, base, current      time.Duration
-	ini, maxI, maxE         time.Duration
-	mult, rf                float64
+	cur, base, current time.Duration
+	ini, maxI, maxE    time.Duration
+	mult, rf           float64
 }
 
+//go:noinline
 func randv(rf, r float64, ci time.Duration) time.Duration {
 	if rf == 0 {
 		return ci
 	}
-	delta := rf * float64(ci)
+	// Go contracts a multiply and add to an FMA on arm64; Xo does not, and
+	// std/backoff follows Xo (decision 0719). Round the product before the
+	// subtraction so both compute the same.
+	delta := math.Float64frombits(math.Float64bits(rf * float64(ci)))
 	lo := float64(ci) - delta
 	hi := float64(ci) + delta
-	return time.Duration(lo + r*(hi-lo+1))
+	// the product is rounded before the addition: Go would fuse them into
+	// an FMA on arm64, Xo does not (decision 0719)
+	t := math.Float64frombits(math.Float64bits(r * (hi - lo + 1)))
+	return time.Duration(lo + t)
 }
 
 func (s *sim) next(r float64) time.Duration {
