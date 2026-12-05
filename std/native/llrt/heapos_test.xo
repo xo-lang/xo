@@ -397,3 +397,41 @@ test "a page block given back in an advised half leaves no huge page advice" {
   rt.heap_release(cw - 8)
   expect(test_hg(p, p + HALF)) == false
 }
+
+test "a pooled run long enough below 64 one unit runs is picked" {
+  // pool_pick looked among the last 64 entries only: a two or three unit
+  // need (classes 73 to 76) missed a longer run below them, and heap_grow
+  // mapped a new chunk; a build-each worker grew a main chunk a build with
+  // 400 MB pooled (task #1208)
+  let arr = map_os(102 * 8)
+  let cnt = map_os(8)
+  rt.mem_store(arr, 0, (7 * CHUNK) | 3, 8)
+  for i in 1..101 {
+    rt.mem_store(arr, i * 8, (9 * CHUNK + i * 2 * PUNIT) | 1, 8)
+  }
+  rt.mem_store(cnt, 0, 101, 8)
+  expect(pool_pick(arr, cnt, 2)) == (7 * CHUNK) | 3
+  expect(rt.mem_load(cnt, 0, 8)) == 100
+  // the last entry took the picked one's place
+  expect(rt.mem_load(arr, 0, 8)) == (9 * CHUNK + 100 * 2 * PUNIT) | 1
+  expect(pool_pick(arr, cnt, 2)) == 0
+  expect(pool_pick(arr, cnt, 1) & RUN_MAX) == 1
+  unmap_os(arr, 102 * 8)
+  unmap_os(cnt, 8)
+}
+
+test "a one unit need takes a one unit run before a longer one" {
+  // the last entry a long run: taking it left the one unit runs no class
+  // over 4 KiB can use, and a two unit need missed later (task #1208)
+  let arr = map_os(3 * 8)
+  let cnt = map_os(8)
+  rt.mem_store(arr, 0, (7 * CHUNK) | 1, 8)
+  rt.mem_store(arr, 8, (8 * CHUNK) | 1, 8)
+  rt.mem_store(arr, 16, (9 * CHUNK) | 5, 8)
+  rt.mem_store(cnt, 0, 3, 8)
+  expect(pool_pick(arr, cnt, 1)) == (8 * CHUNK) | 1
+  expect(pool_pick(arr, cnt, 1)) == (7 * CHUNK) | 1
+  expect(pool_pick(arr, cnt, 2)) == (9 * CHUNK) | 5
+  unmap_os(arr, 3 * 8)
+  unmap_os(cnt, 8)
+}

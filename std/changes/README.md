@@ -108,3 +108,4 @@ entries yet.
 - [safetensors.md](safetensors.md): std/safetensors (spec/std.md 94)
 - [gguf.md](gguf.md): std/gguf (spec/std.md 95)
 - [proctree.md](proctree.md): std/proctree (spec/std.md 96)
+- [internal.md](internal.md): std/internal (internal.heap_region and the other runtime hooks)

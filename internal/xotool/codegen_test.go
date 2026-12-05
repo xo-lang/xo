@@ -152,6 +152,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_FE_BREAK":             {"none", ""},
 	"XO_FE_KEEP_DIR":          {"none", ""},
 	"XO_BUILD_DIR":            {"none", ""},
+	"XO_BUILD_EACH_SWEEP":     {"none", ""}, // task #1208: 0 skips xo dev build-each's main heap sweep after each build
 	"XO_INLINE_REPORT":        {"none", ""},
 	"XO_DEBUG_INLINE_WAVES":   {"none", ""}, // the parallel inliner's waves on standard error; order walks them one at a time: the same module
 	"XO_SSA_CENSUS":           {"none", ""},

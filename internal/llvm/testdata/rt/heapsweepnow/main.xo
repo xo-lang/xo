@@ -1,0 +1,50 @@
+// heapsweepnow (task #1208): twelve rounds, one per prefixed class from
+// 1,272 to 8,184 bytes (classes 65 to 76), each making and freeing 8 MiB
+// of that class's blocks on this thread, a larger class each round. A
+// class's free blocks serve only that class (a cut makes smaller ones
+// alone), so without a sweep each round mapped new chunks while the last
+// rounds' blocks sat on their lists: xo dev build-each's worker grew about
+// a chunk a build. internal.heap_region(37) after each round gives the
+// whole free units to the central pool, where the next round carves them.
+// XO_SWEEP_NOW=0 skips the sweep. Prints `chunks N` (mapped from the
+// second round on) and `swept N` (units); TestRuntimeHeapSweepNow judges
+// them.
+
+use std/internal
+
+/// The block size of prefixed class c (65 to 76), as alloc.class_size.
+fn class_bytes(c: Int) -> Int {
+  let k = c - 65
+  let e = 10 + k / 4
+  (1 << e) + ((k % 4 + 1) << (e - 2)) - 8
+}
+
+fn main(os: Os) {
+  // the scheduler's first use: the single threaded heap record is set
+  // until other threads run, and the sweep skips it
+  scope s {
+    let _t = s.spawn(fn() { 1 })
+  }
+  let sweep = (os.env.get("XO_SWEEP_NOW") ?? "") != "0"
+  var before = 0
+  var swept = 0
+  for c in 65..77 {
+    if c == 66 {
+      before = internal.rt_probe("chunks", 0, 0, 0, 0)
+    }
+    let size = class_bytes(c)
+    let n = 8388608 / (size + 8)
+    var bs: List[Int] = List.with_capacity(n)
+    for _ in 0..n {
+      bs.push(internal.rt_probe("alloc", size, 0, 0, 0))
+    }
+    for b in bs {
+      let _f = internal.rt_probe("free", b, 0, 0, 0)
+    }
+    if sweep {
+      swept += internal.heap_region(37)
+    }
+  }
+  os.stdio.println("chunks ${internal.rt_probe("chunks", 0, 0, 0, 0) - before}")
+  os.stdio.println("swept ${swept}")
+}

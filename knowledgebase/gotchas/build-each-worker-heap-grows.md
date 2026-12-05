@@ -115,6 +115,52 @@ lock_held_switch had printed no stack. TestBuildPruneOutsideRegion
 builds twice in one cache with a prune due under XO_LOCKCHECK=1: it
 failed 3 of 3 runs at the base (the prune's wait) and passes 3 of 3.
 
+The main heap's creep (task #1208, 2026-12-03): the central lists keep
+each prefixed class's free blocks for that class alone (heapos cut_for
+cuts a larger class's magazine into a smaller one, never the other way),
+and the sweep that gives whole free units to the pool (decision 0676)
+runs on the age pass, which waits a pass before it gives a unit back. A
+build that needed more of a class than any before carved new chunks while
+the classes the last builds needed held their stock, about a chunk a
+build. `xo dev build-each` now calls `internal.heap_region(37)`
+(heapos.sweep_now) after each build's region release: the sweep of the
+central lists and the thread's own, every whole free unit pooled at once,
+where heap_grow carves any class from it (pool_take). Linux only, as the
+sweep; XO_BUILD_EACH_SWEEP=0 turns it off.
+The sweep alone did not stop it with the backend cache on: heap_grow
+takes a pooled run of free units before it maps a chunk, but pool_pick
+looked only at the pool's last 64 entries, and a one unit need took the
+last entry whatever its length, splitting the long runs that the two
+unit classes (73 to 76, 5 to 8 KiB) then missed: every new main chunk
+from build 10 on was such a miss (hb50 in the agent's notes, 13,491
+pool entries and 409 MB pooled at build 80). pool_pick now scans the
+whole pool and gives a one unit need a one unit run first. Neither
+change works alone: without the sweep the pool stays small (pool_pick
+alone grew +78 main chunks over builds 40 to 80 where the base grew
++52, hb55), and without pool_pick the sweep's units are missed.
+TestBuildEachHeapFlat builds the same 40 LLVM goldens twice in one
+worker and bounds the main chunks mapped in the second pass at
+heapMainChunkBudget. Those two still left +52 to +71 (hb58, hb66) with
+the backend cache on (task #1311): build-each carries the std parse
+cache from one build to the next, and parse_prefetch put each program's
+own parses into it, then rebuilt it as a new map of the std entries at
+the end of every build, and decoded all of std again each build even
+when the cache held it (about 130 MB allocated a build, hb68c). The
+program's parses now go to a field of that check only
+(Checker.prog_parses), the map is no longer rebuilt, and the prefetch
+skips a std file the cache holds with the same source, sig and lazy
+mode. Second pass main chunks: +25, +0, +31 (host 3, hb70). The region
+then carved its own chunks up to the first pass's high-water instead of
+borrowing the main heap's surplus (42 to 73, flat in the second pass,
+hb71), so the test measures region and page growth over the second pass
+too, and bounds the three together at build 40 (heapPass1ChunkBudget,
+220, the base's count). Still open under #1208: resident grows about
++100 MB in the second pass while chunks grow +12, as the main pool's
+units are taken and not pooled again (hb71: 30,924 to 2,295).
+TestRuntimeHeapSweepNow (internal/llvm) makes and frees 8 MiB of a larger
+class in each of 12 rounds: without the sweep the rounds map new chunks,
+with it they carve the pool.
+
 General rule: anything a cache keeps past the region's release (the
 parse cache, interned strings) must be allocated outside the region:
 paused (`internal.heap_region(5)` and `(6)`) only when nothing between

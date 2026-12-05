@@ -166,30 +166,52 @@ func TestBuildEachRegionCarveFlat(t *testing.T) {
 }
 
 // heapRegionChunkBudget and heapPageChunkBudget bound a build-each
-// worker's growth from its 10th to its 40th build of 40 different LLVM
-// goldens (task #1186): the region chunks and the page chunks it mapped.
+// worker's growth while it builds the same 40 LLVM goldens a second time
+// (builds 41 to 80), as heapMainChunkBudget does (task #1311): the region
+// chunks and the page chunks it mapped (task #1186). They were measured
+// over builds 10 to 40, the first pass; once the main heap stopped
+// growing (task #1311) the region no longer borrowed its surplus central
+// blocks and carved its own chunks up to the first pass's high-water (host
+// 3, hb71: 42 at build 10, 73 at 30, then 73 to 79 in the second pass), so
+// the first pass's region count measured where memory sat, not growth;
+// heapPass1ChunkBudget bounds the first pass instead.
 // Region records carved new chunks while the blocks region_give had put on
 // the main central lists sat unused, and the worker grew by each build
 // until xo dev goldens recycled it every 10 builds (task #1179). The
 // budgets' sources: the comments beside them (2026-12-03, flat1-base,
 // flat4-base, flat1-fix, flat3, flat4-fix in task #1186's notes). Resident
-// memory and main chunks are logged, not checked: at c34f7ce248 they still
-// grow in some runs (least resident -29 to +468 MB, main chunks +7 to
-// +144), not apart from the base (+203 and +386 MB, +51 to +121), which
-// task #1208 measures and fixes, then gives them a budget.
+// memory is logged, not checked: one build's reading swings by hundreds of
+// MB as the age pass gives units back.
 const heapRegionChunkBudget = 20 // base +42, +65, +66, +71; fixed +0 to +6
 
 const heapPageChunkBudget = 28 // base +32, +42, +43, +49; fixed +2 to +23
 
+// heapPass1ChunkBudget bounds the region, main and page chunks together at
+// the 40th build, the end of the first pass (task #1311): no more than
+// before the task's fixes (host 3, hb58: 30 + 118 + 72 = 220; with them
+// hb70 194, 205, 180 and hb71 201), so a first pass regression still fails.
+const heapPass1ChunkBudget = 220
+
+// heapMainChunkBudget bounds the main chunks the worker maps while it
+// builds the same 40 goldens a second time (builds 41 to 80), every class
+// it needs carved in the first pass (task #1208). pool_pick looked for a
+// pooled run among the pool's last 64 entries only, and a one unit need
+// took the last entry whatever its length: classes 73 to 76 (5 to 8 KiB,
+// two units) missed with hundreds of MB pooled in one unit runs, and
+// heap_grow mapped about a main chunk a build. Sources: task #1208's notes
+// (hb50 base, hb52, hb53).
+const heapMainChunkBudget = 45 // base +64; fixed +30, +30
+
 var releaseRE = regexp.MustCompile(`xo heap region: build-each release .* chunks rgn (\d+) main (\d+) page (\d+) resident (\d+) MB`)
 
 // TestBuildEachHeapFlat builds 40 different LLVM goldens in one
-// build-each worker: from the 10th build to the 40th its resident memory
-// region chunks may grow by at most heapRegionChunkBudget and its page
-// chunks by at most heapPageChunkBudget.
+// build-each worker, then the same 40 again: from the 40th build to the
+// 80th its region, main and page chunks may grow by at most
+// heapRegionChunkBudget, heapMainChunkBudget and heapPageChunkBudget, and
+// at the 40th all three together may be at most heapPass1ChunkBudget.
 func TestBuildEachHeapFlat(t *testing.T) {
 	if testing.Short() {
-		t.Skip("40 LLVM builds")
+		t.Skip("80 LLVM builds")
 	}
 	if _, err := xotool.Clang(); err != nil {
 		t.Skip(err)
@@ -218,6 +240,8 @@ func TestBuildEachHeapFlat(t *testing.T) {
 		fmt.Fprintf(&in, "%s\t%s\n", filepath.Join(tmp, "bin"+strconv.Itoa(k)), filepath.Join(g, e.Name()))
 		k++
 	}
+	list := in.String()
+	in.WriteString(list)
 	cmd := testtmp.Guard(exec.Command(xo, "dev", "build-each", "--stdin", "--backend=llvm"))
 	cmd.Dir = root
 	cmd.Stdin = strings.NewReader(in.String())
@@ -231,8 +255,8 @@ func TestBuildEachHeapFlat(t *testing.T) {
 		t.Fatalf("build-each: %v\n%s\n%s", err, stdout.String(), stderr.String())
 	}
 	ms := releaseRE.FindAllSubmatch(stderr.Bytes(), -1)
-	if len(ms) != n {
-		t.Fatalf("%d release lines, want %d\n%s", len(ms), n, stderr.String())
+	if len(ms) != 2*n {
+		t.Fatalf("%d release lines, want %d\n%s", len(ms), 2*n, stderr.String())
 	}
 	at := func(i, f int) int {
 		v, err := strconv.Atoi(string(ms[i-1][f]))
@@ -242,7 +266,7 @@ func TestBuildEachHeapFlat(t *testing.T) {
 		return v
 	}
 	var row strings.Builder
-	for i := 1; i <= n; i++ {
+	for i := 1; i <= 2*n; i++ {
 		fmt.Fprintf(&row, " %d:%d/%d/%d/%d", i, at(i, 4), at(i, 1), at(i, 2), at(i, 3))
 	}
 	t.Logf("build:resident MB/region/main/page chunks:%s", row.String())
@@ -258,14 +282,20 @@ func TestBuildEachHeapFlat(t *testing.T) {
 		return m
 	}
 	r0, r1 := low(from+1, from+10), low(n-9, n)
-	p0, p1 := at(from, 3), at(n, 3)
-	g0, g1 := at(from, 1), at(n, 1)
-	t.Logf("least resident %d MB in builds %d to %d, %d in %d to %d; main chunks %d at build %d, %d at %d (not checked, task #1208); region chunks %d, %d (budget +%d); page chunks %d, %d (budget +%d)", r0, from+1, from+10, r1, n-9, n, at(from, 2), from, at(n, 2), n, g0, g1, heapRegionChunkBudget, p0, p1, heapPageChunkBudget)
+	p0, p1 := at(n, 3), at(2*n, 3)
+	g0, g1 := at(n, 1), at(2*n, 1)
+	t.Logf("least resident %d MB in builds %d to %d, %d in %d to %d; main chunks %d at build %d, %d at %d, %d at %d (budget +%d from build %d); region chunks %d, %d (budget +%d); page chunks %d, %d (budget +%d)", r0, from+1, from+10, r1, n-9, n, at(from, 2), from, at(n, 2), n, at(2*n, 2), 2*n, heapMainChunkBudget, n, g0, g1, heapRegionChunkBudget, p0, p1, heapPageChunkBudget)
 	if g1-g0 > heapRegionChunkBudget {
-		t.Errorf("%d new region chunks from build %d to %d, over the budget of %d (task #1186: region records borrow the main central's blocks before a new chunk)", g1-g0, from, n, heapRegionChunkBudget)
+		t.Errorf("%d new region chunks from build %d to %d (the same goldens again), over the budget of %d (task #1186: region records borrow the main central's blocks before a new chunk)", g1-g0, n, 2*n, heapRegionChunkBudget)
 	}
 	if p1-p0 > heapPageChunkBudget {
-		t.Errorf("%d new page chunks from build %d to %d, over the budget of %d (task #1186)", p1-p0, from, n, heapPageChunkBudget)
+		t.Errorf("%d new page chunks from build %d to %d (the same goldens again), over the budget of %d (task #1186)", p1-p0, n, 2*n, heapPageChunkBudget)
+	}
+	if tot := at(n, 1) + at(n, 2) + at(n, 3); tot > heapPass1ChunkBudget {
+		t.Errorf("%d region, main and page chunks at build %d, over the budget of %d (task #1311: the first pass mapped no more than before the fixes)", tot, n, heapPass1ChunkBudget)
+	}
+	if m := at(2*n, 2) - at(n, 2); m > heapMainChunkBudget {
+		t.Errorf("%d new main chunks from build %d to %d (the same goldens again), over the budget of %d (task #1208: pool_pick finds a pooled run of the units a class needs)", m, n, 2*n, heapMainChunkBudget)
 	}
 }
 

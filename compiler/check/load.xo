@@ -707,6 +707,12 @@ pub struct Checker {
   /// The parses of std files to reuse (parse_cached): empty in a fresh
   /// checker; a caller checking several programs passes it on.
   pub parse_cache: Map[Str, ParseEntry] = {}
+  /// The parses of the program's own files the driver made ahead (its
+  /// prefetch), for this check only: kept apart from parse_cache, which a
+  /// build-each worker carries to the next build. In it, each program's
+  /// main.xo replaced the last one's, so the shared map was copied and the
+  /// parse outlived its build, pinning main heap units (task #1311)
+  pub prog_parses: Map[Str, ParseEntry] = {}
   /// parse_cached's reuses, and the paths it parsed itself (--phase-times
   /// prints them: the parses the prefetch did not cover, on the check's
   /// critical path)
@@ -1762,6 +1768,12 @@ fn (var c: Checker) parse_cached(path: Str, src: Bytes, sig: Bool) -> parser.Par
       return e.r
     }
   }
+  if let Some(e) = c.prog_parses.get(path) {
+    if e.sig == sig && e.src == src && e.lazy == lazy {
+      c.parse_hits += 1
+      return e.r
+    }
+  }
   c.parse_misses.push(if sig { "s ${path}" } else { path })
   if !path.starts_with("std/") {
     // a program file's parse is in the cache only when the driver
@@ -1808,6 +1820,13 @@ pub fn (c: Checker) parse_lazy_path(path: Str) -> Bool {
 /// cache of std's parses, decision 0380).
 pub fn parse_entry_of(src: Bytes, sig: Bool, lazy: Bool, r: parser.ParseResult) -> ParseEntry {
   ParseEntry{src: src, sig: sig, r: r, lazy: lazy}
+}
+
+/// Whether the entry is the parse of src in this mode (parse_cached's
+/// reuse test): the driver's prefetch skips a file whose parse the cache
+/// holds already.
+pub fn (e: ParseEntry) matches(src: Bytes, sig: Bool, lazy: Bool) -> Bool {
+  e.sig == sig && e.src == src && e.lazy == lazy
 }
 
 /// The parse of a parse_cache entry.

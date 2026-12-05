@@ -138,8 +138,9 @@ fn preempt_held_in_drop() -> Int
 /// the region cannot run here), 2 leaves it, 3 releases the region (the
 /// units pooled; -1 when a thread is still in region mode), 4 whether
 /// the calling thread is in region mode (1 or 0), 5 pauses region mode for
-/// allocations that outlive it (1 when it was on: then 6 resumes it), 10
-/// and up a counter
+/// allocations that outlive it (1 when it was on: then 6 resumes it), 37
+/// gives the central lists' whole free units to the pool now (the units;
+/// Linux, task #1208), 10 and up a counter
 /// (10 threads in region mode, 11 units pooled, 12 blocks given back,
 /// 13 releases). 0 on the Go and wasm backends. For xo's front end
 /// (compiler/xo), whose allocations die together.

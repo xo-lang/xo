@@ -2289,7 +2289,19 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
       continue
     }
     match os.fs.read(c.source_path(path)) {
-      Ok(b) => todo.push((path, b, sig, !sig && c.parse_lazy_path(path)))
+      Ok(b) => {
+        let lazy = !sig && c.parse_lazy_path(path)
+        // a parse the cache holds (a build-each worker's std, carried from
+        // the last build) is not made again: each build of a worker decoded
+        // all of std's parses from the back-end cache and dropped them, about
+        // 130 MB a build on the main heap (task #1311)
+        if let Some(e) = c.parse_cache.get(path) {
+          if e.matches(b, sig, lazy) {
+            continue
+          }
+        }
+        todo.push((path, b, sig, lazy))
+      }
       // xo:allow XO0903 the parse prefetch only saves time; the check reads every file itself
       Err(_) => {}
     }
@@ -2367,7 +2379,10 @@ fn parse_prefetch(os: Os, var c: check.Checker, dir: Str, shape: Str) -> Int {
   var stored = 0
   for (path, e, n) in parsed {
     stored += n
-    if !c.parse_cache.contains(path) {
+    if !path.starts_with("std/") {
+      // the program's own files: this check's alone (task #1311)
+      c.prog_parses[path] = e
+    } else if !c.parse_cache.contains(path) {
       c.parse_cache[path] = e
     }
   }
@@ -2423,6 +2438,19 @@ fn parse_list_store(os: Os, var c: check.Checker, dir: Str, shape: Str) {
     // (2026-10-21: 0 of 185 parses reused in an edit build of
     // `xo test --std-module=native/path`); a list is a few KB
     Err(_) => cache_put(os, p, list)
+  }
+  // only std's parses stay; rebuilt only when another path is in it: a
+  // new map every build, kept to the next, pinned the main heap units
+  // around it in a build-each worker (task #1311)
+  var other = false
+  for (path, _) in c.parse_cache {
+    if !path.starts_with("std/") {
+      other = true
+      break
+    }
+  }
+  if !other {
+    return
   }
   var keep: Map[Str, check.ParseEntry] = {}
   for (path, e) in c.parse_cache {

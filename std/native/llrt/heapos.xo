@@ -885,12 +885,35 @@ fn pool_runs(arr: Int, n0: Int, n: Int) -> Int {
 }
 
 /// The entry of pool arr (count at cnt) with a run of need units or more,
-/// looked for among the last 64, removed: the entry, or 0.
+/// looked for from the end, removed: the entry, or 0. The whole pool
+/// (task #1208): looking among the last 64 only, a pool ending in one unit
+/// runs missed a two or three unit need (classes 73 to 76, 4 to 8 KiB)
+/// while longer runs sat below, and heap_grow mapped a new chunk. A
+/// build-each worker grew a main chunk a build with 400 MB pooled (hb50 on
+/// host 4, builds 40 to 80: 13,491 entries, 6,639 of one unit, the longest
+/// 1,848 units; all 64 new main chunks after misses of classes 73 to 76).
 fn pool_pick(arr: Int, cnt: Int, need: Int) -> Int {
   let k = rt.mem_load(cnt, 0, 8)
+  // a one unit need takes a one unit run among the last 64 first: taking
+  // the last entry whatever its length used up the longer runs a two unit
+  // need wants and left one unit runs no class over 4 KiB can use (task
+  // #1208: 2,598 of 2,879 entries after 80 builds, misses of classes 73 to
+  // 76 with the pool drained of longer runs)
+  if need == 1 {
+    var j = k
+    let lo = if k > 64 { k.wrapping_sub(64) } else { 0 }
+    while j > lo {
+      j = j.wrapping_sub(1)
+      let e = rt.mem_load(arr, j.wrapping_shl(3), 8)
+      if e & RUN_MAX == 1 {
+        rt.mem_store(arr, j.wrapping_shl(3), rt.mem_load(arr, k.wrapping_sub(1).wrapping_shl(3), 8), 8)
+        rt.mem_store(cnt, 0, k.wrapping_sub(1), 8)
+        return e
+      }
+    }
+  }
   var i = k
-  let lo = if k > 64 { k.wrapping_sub(64) } else { 0 }
-  while i > lo {
+  while i > 0 {
     i = i.wrapping_sub(1)
     let e = rt.mem_load(arr, i.wrapping_shl(3), 8)
     if e & RUN_MAX >= need {
@@ -2141,6 +2164,22 @@ fn age_sparse(p: Int) -> Bool {
 // ---------------------------------------------------------------------------
 // The page sweep of the prefixed classes (decision 0676 stage 2)
 
+/// The sweep of the central lists now (internal.heap_region(37)), every
+/// whole free unit given back without waiting a pass: xo dev build-each
+/// after each build's region release (task #1208). The lists keep a
+/// class's blocks for that class alone (a cut makes only smaller ones), so
+/// a build that needs more of a larger class carved new chunks while the
+/// classes the last builds needed held their stock: the worker's main heap
+/// grew about a chunk a build. Pooled, the units serve any class
+/// (pool_take). Linux only, as the sweep; the units given back.
+pub fn sweep_now() -> Int {
+  if !pages_on() || sanhook.sanitized() || sanhook.gorace() || obj.solo_heap() != 0 {
+    return 0
+  }
+  // the calling thread's own lists too (build-each's thread)
+  sweep(rt.tlocal_get(TLS_HEAP), true).shr_logical(32)
+}
+
 /// The central table's words of the sweep: the previous pass's whole free
 /// units (an array of unit addresses, ascending, mapped by map_os), their
 /// count, the array's capacity in units, and the busy flag.
@@ -2169,7 +2208,8 @@ const SW_GIVE = 8192
 /// it before mapping a chunk (pool_take). Units found whole free for the
 /// first time wait a pass (as 0533's PSEEN). The units given back above
 /// bit 32, and the units waiting below it (the worker's W_AGE_MORE).
-fn sweep(h: Int) -> Int {
+/// now: every whole free unit is given back on this pass (sweep_now).
+fn sweep(h: Int, now: Bool = false) -> Int {
   let pg = match target.os {
     TargetOs.Linux => linux.auxval(linux.AT_PAGESZ)
     _ => 0
@@ -2349,6 +2389,13 @@ fn sweep(h: Int) -> Int {
       var x = 0
       var y = 0
       var give = 0
+      if now {
+        for j in 0..nc {
+          rt.mem_store(sw_unit(tab, arr, rt.mem_load(cur, j.wrapping_shl(3), 8)), 0, SW_GIVE, 8)
+        }
+        give = nc
+        x = nc
+      }
       while x < nc && y < np {
         let ua = rt.mem_load(cur, x.wrapping_shl(3), 8)
         let ub = rt.mem_load(prev, y.wrapping_shl(3), 8)
