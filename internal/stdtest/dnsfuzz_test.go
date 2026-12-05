@@ -702,28 +702,48 @@ func TestDnsAnswerErrors(t *testing.T) {
 	// RDLENGTH 6 to 255: the record runs past the end of the message
 	cut := dnfRR(dnfName("@"), dnfTXT, append([]byte{5}, "hello"...))
 	cut[len(cut)-8], cut[len(cut)-7] = 0, 255
+	// the cases follow dnfLookup's cycle by index (MX, TXT, SRV, CNAME,
+	// NS, PTR; task #1424 added CNAME and NS, task #1533): a CNAME slot is
+	// an answer with no records, "no such host" (Go's LookupCNAME falls
+	// back to the address lookups, so even a REFUSED one is that); an NS
+	// slot is a REFUSED answer, "server misbehaving"
+	mis := func(q int) dnfCase {
+		if q == dnfCNAME {
+			return dnfCase{qtype: q}
+		}
+		return dnfCase{qtype: q, rcode: 5}
+	}
 	cases := []dnfCase{
 		{qtype: dnfMX, rcode: 5},
 		{qtype: dnfTXT, rcode: 4},
 		{qtype: dnfSRV, lame: true},
+		mis(dnfCNAME), mis(dnfNS),
 		{qtype: dnfPTR, rcode: 2},
 		{qtype: dnfMX},
 		{qtype: dnfTXT, answers: [][]byte{good, short}},
 		{qtype: dnfSRV, rcode: 5, answers: [][]byte{cut}},
-		// 7 to 9 keep the questions' cycle (MX, TXT, SRV, PTR by index)
+		mis(dnfCNAME), mis(dnfNS),
 		{qtype: dnfPTR, rcode: 5},
 		{qtype: dnfMX, rcode: 5},
 		{qtype: dnfTXT, rcode: 5},
 		{qtype: dnfSRV, answers: [][]byte{dnfRR([]byte("\x08bad\x07name\x00"), dnfSRV, append([]byte{0, 1, 0, 60, 255, 255}, dnfName("a-b.example.")...))}},
+		mis(dnfCNAME), mis(dnfNS),
 		{qtype: dnfPTR, rcode: 5},
 		{qtype: dnfMX, rcode: 5},
 		{qtype: dnfTXT, rcode: 5},
 		// a byte that is not UTF-8 in the owner name (seed 6 case 1998)
 		{qtype: dnfSRV, answers: [][]byte{dnfRR([]byte("\x04bad\xec\x00"), dnfSRV, append([]byte{0, 1, 0, 60, 255, 255}, dnfName("a-b.example.")...))}},
+		mis(dnfCNAME), mis(dnfNS),
 		// a "." byte inside a label: Go's dnsmessage refuses the name, and
 		// so the message (golang/go#56246; seed 11 case 1440, task #115)
 		{qtype: dnfPTR, answers: [][]byte{dnfRR(dnfName("@"), dnfPTR, []byte("\x08bad_.ame\x07example\x00"))}},
 		{qtype: dnfMX, answers: [][]byte{dnfRR(dnfName("@"), dnfMX, append([]byte{0, 10}, "\x08bad_.ame\x07example\x00"...))}},
+	}
+	// every case's qtype is the one dnfLookup asks for at its index
+	for i, c := range cases {
+		if _, _, q := dnfLookup(i); q != c.qtype {
+			t.Fatalf("case %d: qtype %d, but dnfLookup(%d) asks for %d", i, c.qtype, i, q)
+		}
 	}
 	server, stop := dnfServe(t, cases)
 	defer stop()
@@ -759,7 +779,16 @@ func TestDnsAnswerErrors(t *testing.T) {
 	}
 	got := myfBlocksBy(dnfNorm(string(out), server), "== ", lines)
 	want := myfBlocksBy(dnfNorm(dnfGo(server, lines), server), "== ", lines)
-	for i, w := range []string{"error server misbehaving\n", "error server misbehaving\n", "error lame referral\n", "error server misbehaving\n", "error no such host\n", "error cannot unmarshal DNS message\n", "error server misbehaving\n", "error server misbehaving\n", "error server misbehaving\n", "error server misbehaving\n", "error SRV header name is invalid\n", "error server misbehaving\n", "error server misbehaving\n", "error server misbehaving\n", "error SRV header name is invalid\n", "error cannot unmarshal DNS message\n", "error cannot unmarshal DNS message\n"} {
+	const misb = "error server misbehaving\n"
+	wants := map[int]string{2: "error lame referral\n", 6: "error no such host\n", 7: "error cannot unmarshal DNS message\n", 14: "error SRV header name is invalid\n", 20: "error SRV header name is invalid\n", 23: "error cannot unmarshal DNS message\n", 24: "error cannot unmarshal DNS message\n"}
+	for i := range cases {
+		w := misb
+		if cases[i].qtype == dnfCNAME {
+			w = "error no such host\n"
+		}
+		if x, ok := wants[i]; ok {
+			w = x
+		}
 		if want[i] != w {
 			t.Fatalf("case %d: Go's net.Resolver says %q, the test expects %q", i, want[i], w)
 		}
