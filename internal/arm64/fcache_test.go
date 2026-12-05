@@ -748,9 +748,14 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 	buildWith := func(bin string, pass string, i int, dir string, env ...string) ([]byte, error) {
 		if m, ok := strings.CutPrefix(dir, "std:"); ok {
 			// a std module's tests, on that xo's own std (bin/../std): they
-			// must pass (no binary to compare)
+			// must pass (no binary to compare). --timeout=10m: the first
+			// pass runs 8 of these at once beside the other tests, and a
+			// slow std test passed 60 s of real time there (task #1466,
+			// ctier b965fea273 on host 3: brotli's quality sweep and png's
+			// TestWriteRGBA "did not finish within 1m0s", so the parent
+			// failed while its three orders passed); 10m still ends a hang
 			std := filepath.Join(filepath.Dir(filepath.Dir(bin)), "std")
-			cmd := testtmp.Guard(exec.Command(bin, "test", "--std-module="+m, "--backend=arm64"))
+			cmd := testtmp.Guard(exec.Command(bin, "test", "--std-module="+m, "--backend=arm64", "--timeout=10m"))
 			cmd.Dir = root
 			cmd.Env = append(append(os.Environ(), "XO_STD="+std, "PWD="+root, "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache")), env...)
 			if log, err := cmd.CombinedOutput(); err != nil {
