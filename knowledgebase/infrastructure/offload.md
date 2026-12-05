@@ -1460,3 +1460,17 @@ the probe; the pin again when none does.
 Tests: lanepick_test.sh (gate_env_fallback), hourly_noslot_test.sh,
 racelong_test.sh.
 Last verified: 2026-12-05.
+
+## A gate whose host is lost mid-run is rerun once (task #1464, 2026-12-05)
+
+From 7:30pm on 2026-12-04 host 2 flapped: 10 gates ended with no
+OFFLOAD-RC (offload.sh "no exit status from the host (unreachable?)", rc
+4), 12 of 17 gates in the 6 h to 1am, and their owners had to notice and
+rerun. offload-gate.sh now treats rc 4 with that line as a lost host, not a
+verdict: inside a lease-first lease the gate names the host in
+offload-gate-hostlost and exits 7, and the lease is asked again once
+without that host; a gate outside a lease moves to the next host once
+(og_move, OFFGATE_LOST, no --rm on the lost host). A second loss is not
+rerun: the gate ends rc 7 or 4 and says to rerun it. A real failure (rc 1)
+is never rerun. Tests: offload_gate_test.sh (9 rows fail at the base).
+Last verified: 2026-12-05.
