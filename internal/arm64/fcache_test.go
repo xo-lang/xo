@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1042,6 +1043,13 @@ func chkautoSampled(i int, name string, fixed map[string]bool, tier, slow string
 	return i%8 == 0 || fixed[name]
 }
 
+// chkautoLong: a program whose build compiles sqlite's C source (its
+// main.xo names sqlite), the longest of TestModuleCheckAuto's chains.
+func chkautoLong(dir string) bool {
+	b, _ := os.ReadFile(filepath.Join(dir, "main.xo"))
+	return bytes.Contains(b, []byte("sqlite"))
+}
+
 // TestModuleCheckAuto: XO_CHK_CACHE=auto skips a module's check only when
 // every body of it has a front end cache entry, so no pass misses a body
 // built from source (gotchas/module-check-cache-skips-whole-program-
@@ -1095,6 +1103,12 @@ func TestModuleCheckAuto(t *testing.T) {
 	for n := range fixed {
 		t.Errorf("the fixed case %s is not a golden with a main.xo", n)
 	}
+	// the longest chains start first (task #1492): native_sqlite_file
+	// (compiles sqlite's C source: a 22 s cache-off build, then three
+	// dependent 15 s builds) started last of 132 and ran alone for the
+	// run's last 35 of 245 s on host 4 (8 builds at once, GOMAXPROCS from
+	// its memory); first, it overlaps the rest: 215 s
+	sort.SliceStable(dirs, func(a, b int) bool { return chkautoLong(dirs[a]) && !chkautoLong(dirs[b]) })
 	build := func(t *testing.T, out, dir, cache string, env ...string) ([]byte, string) {
 		t.Helper()
 		os.Remove(out)
@@ -1124,7 +1138,12 @@ func TestModuleCheckAuto(t *testing.T) {
 				out := filepath.Join(work, "out", strconv.Itoa(i), progExe)
 				off, _ := build(t, out, d, cache, "XO_BACKEND_CACHE=off")
 				auto := []string{"XO_BACKEND_CACHE=on", "XO_CHK_CACHE=auto"}
-				build(t, out, d, cache, auto...)
+				// the cold build is checked too (task #1492: it was built and
+				// thrown away; equal to the cache-off build in all 132
+				// programs on host 4, 2026-12-05)
+				if cold, _ := build(t, out, d, cache, auto...); !bytes.Equal(cold, off) {
+					t.Errorf("%s: the cold build with XO_CHK_CACHE=auto differs from the cache-off build: %s", filepath.Base(d), warmDiff(cold, off))
+				}
 				warm, log := build(t, out, d, cache, auto...)
 				if strings.Contains(log, "module check cache skipped") {
 					t.Errorf("%s: the warm build fell back:\n%s", filepath.Base(d), log)
