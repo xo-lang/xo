@@ -105,6 +105,97 @@ func table(name string, e encoding.Encoding, fourByte bool) {
 	emit(name+"_ENC", encs)
 }
 
+// gbTable is GB18030's tables: the one and two byte pairs as the other
+// codecs, and the four byte plane as ranges (task #1468). A range start
+// (pointer, rune) or (rune, pointer) stands for every later value with
+// the same difference, which is x/text's own range table plus arithmetic.
+func gbTable(name string, e encoding.Encoding) {
+	var decs [][2]int64
+	for b := 0; b < 256; b++ {
+		if r, ok := dec(e, []byte{byte(b)}); ok {
+			decs = append(decs, [2]int64{pack([]byte{byte(b)}), int64(r)})
+		}
+	}
+	for l := 0; l < 256; l++ {
+		for t := 0; t < 256; t++ {
+			if r, ok := dec(e, []byte{byte(l), byte(t)}); ok {
+				decs = append(decs, [2]int64{pack([]byte{byte(l), byte(t)}), int64(r)})
+			}
+		}
+	}
+	sort.Slice(decs, func(i, j int) bool { return decs[i][0] < decs[j][0] })
+	emit(name+"_DEC", decs)
+
+	// pointers below 39420 are the range table; above, p - 189000 + 0x10000
+	var dr [][2]int64
+	for a := 0x81; a <= 0xFE; a++ {
+		for b := 0x30; b <= 0x39; b++ {
+			for c := 0x81; c <= 0xFE; c++ {
+				for d := 0x30; d <= 0x39; d++ {
+					p := int64(((a-0x81)*10+(b-0x30))*126+(c-0x81))*10 + int64(d-0x30)
+					if p >= 39420 {
+						continue
+					}
+					if r, ok := dec(e, []byte{byte(a), byte(b), byte(c), byte(d)}); ok {
+						dr = append(dr, [2]int64{p, int64(r)})
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(dr, func(i, j int) bool { return dr[i][0] < dr[j][0] })
+	emitRanges(name+"_DEC_R4", dr)
+
+	var encs [][2]int64
+	seen := map[int64]bool{}
+	var er [][2]int64
+	for r := rune(0); r <= 0x10FFFF; r++ {
+		if b, ok := encOK(e, r); ok {
+			if len(b) == 4 {
+				if r < 0x10000 {
+					p := ((int64(b[0]-0x81)*10+int64(b[1]-0x30))*126+int64(b[2]-0x81))*10 + int64(b[3]-0x30)
+					er = append(er, [2]int64{int64(r), p})
+				}
+				continue
+			}
+			v := pack(b)
+			if !seen[v] {
+				seen[v] = true
+				encs = append(encs, [2]int64{int64(r), v})
+			}
+		}
+	}
+	sort.Slice(encs, func(i, j int) bool { return encs[i][0] < encs[j][0] })
+	emit(name+"_ENC", encs)
+	sort.Slice(er, func(i, j int) bool { return er[i][0] < er[j][0] })
+	emitRanges(name+"_ENC_R4", er)
+}
+
+// emitRanges writes the starts of the runs where both values rise by one.
+func emitRanges(name string, pairs [][2]int64) {
+	var starts [][2]int64
+	for i, p := range pairs {
+		if i == 0 || p[0] != pairs[i-1][0]+1 || p[1] != pairs[i-1][1]+1 {
+			starts = append(starts, p)
+		}
+	}
+	fmt.Printf("const %s: List[(Int, Int)] = [\n", name)
+	for i, p := range starts {
+		if i%6 == 0 {
+			fmt.Print("  ")
+		}
+		fmt.Printf("(0x%X, 0x%X), ", p[0], p[1])
+		if i%6 == 5 {
+			fmt.Println()
+		}
+	}
+	if len(starts)%6 != 0 {
+		fmt.Println()
+	}
+	fmt.Println("]")
+	fmt.Printf("// %s: %d ranges\n\n", name, len(starts))
+}
+
 func emit(name string, pairs [][2]int64) {
 	fmt.Printf("const %s: List[(Int, Int)] = [\n", name)
 	var sb strings.Builder
@@ -136,7 +227,7 @@ func main() {
 	case "gbk":
 		table("GBK", simplifiedchinese.GBK, false)
 	case "gb18030":
-		table("GB18030", simplifiedchinese.GB18030, true)
+		gbTable("GB18030", simplifiedchinese.GB18030)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown codec")
 		os.Exit(2)

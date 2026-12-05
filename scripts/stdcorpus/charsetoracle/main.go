@@ -361,13 +361,13 @@ func main() {
 
 	// labels: the ones this module supports, by x/text's htmlindex, and others
 	o.WriteString("/// (label, htmlindex's name for it when this module supports that encoding, else \"\")\nconst LABELS: List[(Str, Str)] = [\n")
-	labels := []string{"utf-8", "UTF-8", " utf8 ", "unicode-1-1-utf-8", "x-unicode20utf8", "utf-16le", "UTF-16LE", "ucs-2", "unicode", "csunicode", "iso-10646-ucs-2", "unicodefeff", "utf-16be", "unicodefffe", "windows-1252", "WINDOWS-1252", "cp1252", "x-cp1252", "iso-8859-1", "latin1", "l1", "ascii", "us-ascii", "iso_8859-1:1987", "ansi_x3.4-1968", "\tlatin1\n", "shift_jis", "gbk", "iso-8859-2", "windows-1251", "koi8-r", "euc-kr", "big5", "latin2", "utf-7", "utf-32", "", "nope", "utf8 x", "utf-16 le"}
+	labels := []string{"utf-8", "UTF-8", " utf8 ", "unicode-1-1-utf-8", "x-unicode20utf8", "utf-16le", "UTF-16LE", "ucs-2", "unicode", "csunicode", "iso-10646-ucs-2", "unicodefeff", "utf-16be", "unicodefffe", "windows-1252", "WINDOWS-1252", "cp1252", "x-cp1252", "iso-8859-1", "latin1", "l1", "ascii", "us-ascii", "iso_8859-1:1987", "ansi_x3.4-1968", "\tlatin1\n", "shift_jis", "gbk", "gb18030", "iso-8859-2", "windows-1251", "koi8-r", "euc-kr", "big5", "latin2", "utf-7", "utf-32", "", "nope", "utf8 x", "utf-16 le"}
 	for _, l := range labels {
 		name := ""
 		if e, err := htmlindex.Get(strings.TrimSpace(l)); err == nil {
 			n, _ := htmlindex.Name(e)
 			switch n {
-			case "utf-8", "utf-16le", "utf-16be", "windows-1252", "shift_jis", "euc-kr", "gbk":
+			case "utf-8", "utf-16le", "utf-16be", "windows-1252", "shift_jis", "euc-kr", "gbk", "gb18030":
 				name = n
 			}
 		}
@@ -561,6 +561,7 @@ test "lookup is the Encoding Standard's labels for the supported charsets" {
       "shift_jis" => expect(got) == Some(charset.Charset.Sjis)
       "euc-kr" => expect(got) == Some(charset.Charset.EucKr)
       "gbk" => expect(got) == Some(charset.Charset.Gbk)
+      "gb18030" => expect(got) == Some(charset.Charset.Gb18030)
       _ => expect(got) == None
     }
   }

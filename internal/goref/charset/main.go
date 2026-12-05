@@ -147,6 +147,8 @@ func decodeWith(cs string, in []byte) (string, bool) {
 		e = korean.EUCKR
 	case "gbk":
 		e = simplifiedchinese.GBK
+	case "gb18030":
+		e = simplifiedchinese.GB18030
 	default:
 		return "", false
 	}
@@ -208,6 +210,12 @@ func encodeWith(cs, text string) (string, bool) {
 		return string(out), true
 	case "euckr":
 		out, err := korean.EUCKR.NewEncoder().Bytes([]byte(text))
+		if err != nil {
+			return "err", true
+		}
+		return string(out), true
+	case "gb18030":
+		out, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(text))
 		if err != nil {
 			return "err", true
 		}

@@ -4307,6 +4307,7 @@ const LABELS: List[(Str, Str)] = [
   ("\u{9}latin1\u{a}", "windows-1252"),
   ("shift_jis", "shift_jis"),
   ("gbk", "gbk"),
+  ("gb18030", "gb18030"),
   ("iso-8859-2", ""),
   ("windows-1251", ""),
   ("koi8-r", ""),
@@ -5241,6 +5242,7 @@ test "lookup is the Encoding Standard's labels for the supported charsets" {
       "shift_jis" => expect(got) == Some(charset.Charset.Sjis)
       "euc-kr" => expect(got) == Some(charset.Charset.EucKr)
       "gbk" => expect(got) == Some(charset.Charset.Gbk)
+      "gb18030" => expect(got) == Some(charset.Charset.Gb18030)
       _ => expect(got) == None
     }
   }

@@ -336,7 +336,30 @@ test "the multibyte encodings' labels (the WHATWG labels x/text accepts)" {
   expect(lookup("ks_c_5601-1987")) == Some(Charset.EucKr)
   expect(lookup("GB2312")) == Some(Charset.Gbk)
   expect(lookup("x-gbk")) == Some(Charset.Gbk)
-  expect(lookup("gb18030")) == None
+  expect(lookup("GB18030")) == Some(Charset.Gb18030)
+}
+
+test "GB18030 is x/text's gb18030 (its all_test.go and gbk.go cases)" {
+  let cs = Charset.Gb18030
+  let dec: List[(Bytes, Str)] = [
+    (b"\x80", "€"),
+    (b"\x81", "\u{FFFD}"),
+    (b"\x81\x20", "\u{FFFD} "),
+    (b"\xfe\xfe", "\u{FFFD}"),
+    (b"\xfe\xff", "\u{FFFD}\u{FFFD}"),
+    (b"\xfe\x30", "\u{FFFD}0"),
+    (b"\xfe\x30\x30 ", "\u{FFFD}00 "),
+    (b"\xfe\x30\xff ", "\u{FFFD}0\u{FFFD} "),
+    (b"\xfe\x30\x81\x21", "\u{FFFD}0\u{FFFD}!"),
+  ]
+  for (b, want) in dec {
+    expect(decode(b, cs, lossy: true)?) == want
+  }
+  // the encodable planes: U+0081 and the others below are four byte
+  let s = "\u{81}\u{de}\u{df}\u{e0}\u{e1}\u{e2}\u{e3}\u{ffff}\u{10000}"
+  expect((encode(s, cs)?).to_hex()) == "813081318130893781308938a8a4a8a28130893981308a308431a43990 308130".replace(" ", "")
+  expect((encode("花间一壶酒，独酌无相亲。", cs)?).to_hex()) == "bba8bce4d2bbbaf8bec6a3acb6c0d7c3cedecfe0c7d7a1a3"
+  expect((encode("€", cs)?).to_hex()) == "a2e3"
 }
 
 test "the multibyte encodings round trip their own text" {
@@ -350,14 +373,15 @@ test "the multibyte encodings round trip their own text" {
 // internal/goref/charset asks golang.org/x/text v0.42.0's japanese,
 // korean and simplifiedchinese encodings for the decode (its
 // replacement rune decides strict refusal) and the encode; `xo test
-// --fuzz --ref` compares std/charset. GB18030 is not in this change
-// (its four byte plane does not fit a table here).
+// --fuzz --ref` compares std/charset, GB18030's four byte planes
+// included (task #1468).
 
 fn cs_name(cs: Charset) -> Str {
   match cs {
     Charset.Sjis => "sjis"
     Charset.EucKr => "euckr"
     Charset.Gbk => "gbk"
+    Charset.Gb18030 => "gb18030"
     Charset.Utf8 | Charset.Utf16Le | Charset.Utf16Be | Charset.Utf16Bom | Charset.Latin1 | Charset.Windows1252 => fault("not a multibyte charset")
   }
 }
@@ -367,8 +391,10 @@ fn cs_of_name(s: Str) -> Charset {
     Charset.Sjis
   } else if s == "euckr" {
     Charset.EucKr
-  } else {
+  } else if s == "gbk" {
     Charset.Gbk
+  } else {
+    Charset.Gb18030
   }
 }
 
@@ -382,7 +408,7 @@ fn runes_to_str(rs: List[Rune]) -> Str {
 
 test "the multibyte encodings answer as x/text (reference internal/goref/charset)" for g: testing.Gen {
   testing.reference("charset")
-  let name = g.pick(["sjis", "euckr", "gbk"])
+  let name = g.pick(["sjis", "euckr", "gbk", "gb18030"])
   let cs = cs_of_name(name)
   if g.chance(2) {
     // a decode: bytes near the lead and trail windows, so pairs, invalid
@@ -424,9 +450,9 @@ test "the multibyte encodings answer as x/text (reference internal/goref/charset
       } else if k == 3 {
         rs.push(Rune(g.int_in(0xAC00, 0xD7A3)))
       } else if k == 4 {
-        rs.push(Rune(g.pick([0x20AC, 0x2190, 0x1F600, 0xFFFD, 0xA5])))
+        rs.push(Rune(g.pick([0x20AC, 0x2190, 0x1F600, 0xFFFD, 0xA5, 0x10000, 0x10FFFF])))
       } else {
-        rs.push(Rune(g.int_in(0x80, 0x2FFF)))
+        rs.push(Rune(if g.chance(4) { g.int_in(0x80, 0x2FFF) } else { g.int_in(0x10000, 0x10FFFF) }))
       }
     }
     let text = runes_to_str(rs)
