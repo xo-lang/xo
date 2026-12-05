@@ -1,5 +1,15 @@
 # std/protoparse changes
 
+## 2026-12-04: fix: reject packed on a singular or non-numeric field, an extension tag outside the ranges, a duplicate custom JSON name, and a bytes default written as a number (task #1436)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1433's property, which left these shapes out because protocompile v0.14.1 rejected them and the parser did not
+- Go reference: github.com/bufbuild/protocompile v0.14.1 linker/validate.go (validatePacked: "packed option is only allowed on repeated fields", "packed option is only allowed on numeric, boolean, and enum fields"; validateFieldJSONNames: "%s: %s JSON name %q conflicts with %s JSON name of field %s, defined at %v"), linker/resolve.go ("%s %s: tag %d is not in valid range for extended type %s"), options/options.go ("%vexpecting bytes, got %s")
+- Test: std/protoparse_test.xo "protocompile rejects packed, an unranged extension tag, a duplicate JSON name and a numeric bytes default (task #1436)" (six rows with protocompile's line:col and text) and the widened generator of "std/protoparse's descriptors answer as bufbuild/protocompile": packed on any field, duplicate custom JSON names, extension tags outside the ranges, numeric bytes defaults; 5000 cases on each of seeds 1 to 4 pass
+- Shipped in: not yet released
+- Timing: none
+
 ## 2026-12-04: test: a Go-reference property of parse through the descriptor (task #1433)
 
 - Kind: test

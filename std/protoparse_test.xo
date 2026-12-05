@@ -544,3 +544,15 @@ test "service stub names" {
   expect(src.contains("pub fn handle_greeter_watch[fx: Effects](var s: grpc.Server, f: fn(grpc.Call, A, GreeterWatchSend)")) == true
 }
 
+
+// protocompile v0.14.1 rejects these; the parser kept them (task #1436,
+// found by the #1433 property: linker/validate.go and resolve.go texts,
+// with the position rendered without a file name)
+test "protocompile rejects packed, an unranged extension tag, a duplicate JSON name and a numeric bytes default (task #1436)" {
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional int32 a = 1 [packed = true]; }\n")) == "2:13: packed option is only allowed on repeated fields"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { repeated string a = 1 [packed = true]; }\n")) == "2:22: packed option is only allowed on numeric, boolean, and enum fields"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { extensions 10 to 20; }\nextend M { optional int32 x = 5; }\n")) == "3:31: extension x: tag 5 is not in valid range for extended type M"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional int32 a = 1 [json_name = \"x\"]; optional int32 b = 2 [json_name = \"x\"]; }\n")) == "2:53: field M.b: custom JSON name \"x\" conflicts with custom JSON name of field a, defined at 2:13"
+  expect(parse_err("syntax = \"proto3\";\nmessage M { int32 a = 1; int32 b = 2 [json_name = \"a\"]; }\n")) == "2:26: field M.b: custom JSON name \"a\" conflicts with default JSON name of field a, defined at 2:13"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional bytes a = 1 [default = 5]; }\n")) == "2:45: field M.a: option default: expecting bytes, got integer"
+}

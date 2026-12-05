@@ -334,6 +334,8 @@ pub struct Field {
 pub struct Extend {
   pub extendee: Str
   pub fields: List[Field]
+  /// each field's number token, parallel to fields
+  pub tag_at: List[Int] = []
 }
 
 pub struct EnumValue {
@@ -407,6 +409,30 @@ pub struct File {
   pub extends: List[Extend] = []
   /// An editions file's edition (`edition = "2023"`; syntax is then `editions`), else "".
   pub edition: Str = ""
+}
+
+/// protocompile's link check for an extension whose tag is outside the
+/// extended type's ranges (resolve.go), for an extended type in this file.
+fn check_extend_ranges(var p: P, f: File) ! ParseErr {
+  for x in f.extends {
+    let name = if f.package.is_empty() || !x.extendee.starts_with(f.package + ".") { x.extendee } else { x.extendee[f.package.len() + 1..] }
+    for m in f.messages {
+      if m.name == name {
+        for k in 0..x.fields.len() {
+          let n = x.fields[k].num
+          var ok = false
+          for (a, b) in m.extensions {
+            if a <= n && n <= b { ok = true }
+          }
+          if !ok {
+            p.at = if k < x.tag_at.len() { x.tag_at[k] } else { 0 }
+            return Err(p_err(p, "extension ${x.fields[k].name}: tag ${n} is not in valid range for extended type ${x.extendee}"))
+          }
+        }
+      }
+    }
+  }
+  Ok(())
 }
 
 /// Parses a proto3 or proto2 file. Options are kept as (name, value) pairs on the file, messages,
@@ -489,6 +515,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
       return Err(p_err(p, "unexpected `${p_peek(p)}`"))
     }
   }
+  check_extend_ranges(p, f)?
   Ok(f)
 }
 
@@ -577,10 +604,17 @@ struct P {
   proto2: Bool
   /// an editions file: no `optional`, `required` or `group`; reserved names are identifiers
   editions: Bool = false
-  /// the message being read: each field's name and number tokens, parallel to its fields
-  fat: List[(Int, Int)] = []
+  /// the message being read: each field's name, number, label and type
+  /// tokens, parallel to its fields (label and type fall back to the name
+  /// when the field has none to point at)
+  fat: List[(Int, Int, Int, Int)] = []
   /// the last p_ranges_opts call: each reserved name's token
   names_at: List[Int] = []
+  /// each field's default value token and its kind ("string", "integer",
+  /// "float", "boolean", "identifier"; empty when the field has none),
+  /// parallel to fat and the message's fields
+  def_at: List[Int] = []
+  def_kind: List[Str] = []
 }
 
 fn p_err(p: P, msg: Str) -> ParseErr {
@@ -720,8 +754,11 @@ fn p_extend(var p: P) -> (Extend, List[Message]) ! ParseErr {
   let name = p_type(p)?
   p_expect(p, "{")?
   var m = Message{name: name, fields: [], oneofs: [], nested: [], enums: []}
+  var tags: List[Int] = []
   // an extend's fields are not the enclosing message's
   let outer_fat = p.fat
+  let outer_def_at = p.def_at
+  let outer_def_kind = p.def_kind
   while !p_is(p, "}") {
     if p.at >= p.ts.len() { return Err(p_err(p, "unterminated `extend` block")) }
     // protoc's grammar has no empty statement in an extend block
@@ -731,6 +768,7 @@ fn p_extend(var p: P) -> (Extend, List[Message]) ! ParseErr {
     }
     let lab = p.at
     m = p_field(p, "", m)?
+    tags.push(p.fat[p.fat.len() - 1].1)
     // protocompile's validateField: a proto2 extension is optional or repeated, the error at its label
     let x = m.fields[m.fields.len() - 1]
     if x.required {
@@ -744,7 +782,9 @@ fn p_extend(var p: P) -> (Extend, List[Message]) ! ParseErr {
   }
   p.at += 1
   p.fat = outer_fat
-  Ok((Extend{extendee: name, fields: m.fields}, m.nested))
+  p.def_at = outer_def_at
+  p.def_kind = outer_def_kind
+  Ok((Extend{extendee: name, fields: m.fields, tag_at: tags}, m.nested))
 }
 
 /// `option NAME = VALUE;`: (NAME, VALUE as written; an aggregate `{ ... }` is `{}`).
@@ -1034,9 +1074,61 @@ fn p_ranges_opts(var p: P, max: Int, signed: Bool = false, names: Bool = false) 
   Ok((rs, ns, opts))
 }
 
+/// protobuf's default JSON name: `_` is dropped and the next letter is
+/// uppercased, the first letter keeps its case (protocompile's JSONName).
+fn json_name_of(s: Str) -> Str {
+  var out: List[UInt8] = []
+  var up = false
+  for x in s.bytes() {
+    if x == 95 {
+      up = true
+      continue
+    }
+    if up && x >= 97 && x <= 122 {
+      out.push(x - 32)
+    } else {
+      out.push(x)
+    }
+    up = false
+  }
+  Bytes.from_list(out).to_str_lossy()
+}
+
+/// protocompile's options.valueKind for a default's first token.
+fn const_kind(t: Token) -> Str {
+  match t.kind {
+    Kind.Str => "string"
+    Kind.Int => "integer"
+    Kind.Float => "float"
+    Kind.Ident => if t.text == "true" || t.text == "false" { "boolean" } else { "identifier" }
+    Kind.Sym => "unknown"
+  }
+}
+
+/// The default option's value token in the option list starting at `from`
+/// (the `[`), and its kind; (-1, "") when there is none.
+fn default_tok(p: P, from: Int) -> (Int, Str) {
+  if from >= p.ts.len() || p.ts[from].text != "[" { return (-1, "") }
+  var i = from + 1
+  var depth = 0
+  while i + 2 < p.ts.len() {
+    let t = p.ts[i].text
+    if t == "]" && depth == 0 { break }
+    if t == "{" || t == "<" {
+      depth += 1
+    } else if t == "}" || t == ">" {
+      if depth > 0 { depth -= 1 }
+    } else if depth == 0 && t == "default" && p.ts[i + 1].text == "=" {
+      return (i + 2, const_kind(p.ts[i + 2]))
+    }
+    i += 1
+  }
+  (-1, "")
+}
+
 /// protocompile's validateMessage, its field loop: reserved names are identifiers, then each field in order
 /// (a reserved name, a number another field has, a number in a reserved range, then in an extension range).
-fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int)], rn_at: List[Int]) ! ParseErr {
+fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int, Int, Int)], rn_at: List[Int], def_at: List[Int], def_kind: List[Str]) ! ParseErr {
   for k in 0..m.reserved_names.len() {
     if !is_identifier(m.reserved_names[k]) && k < rn_at.len() {
       p.at = rn_at[k]
@@ -1066,6 +1158,42 @@ fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int)], rn_at: 
       if a <= fl.num && fl.num <= b {
         p.at = fat[i].1
         return Err(p_err(p, "${scope}: field ${fl.name} is using tag ${fl.num} which is in extension range ${a} to ${b}"))
+      }
+    }
+    // protocompile's validatePacked: packed only on repeated, and only on
+    // numeric, boolean and enum fields (string, bytes and groups are not)
+    var packed = false
+    for (k, v) in fl.options {
+      if k == "packed" && v == b"true" { packed = true }
+    }
+    if packed {
+      if !fl.repeated {
+        p.at = fat[i].2
+        return Err(p_err(p, "packed option is only allowed on repeated fields"))
+      }
+      if fl.group || fl.typ == "string" || fl.typ == "bytes" {
+        p.at = fat[i].3
+        return Err(p_err(p, "packed option is only allowed on numeric, boolean, and enum fields"))
+      }
+    }
+    // protocompile's options: a bytes default written as a number
+    if fl.typ == "bytes" && i < def_kind.len() && !def_kind[i].is_empty() && def_kind[i] != "string" {
+      p.at = def_at[i]
+      return Err(p_err(p, "field ${m.name}.${fl.name}: option default: expecting bytes, got ${def_kind[i]}"))
+    }
+    // protocompile's validateFieldJSONNames: a custom JSON name in
+    // conflict is an error (a default against a default is only a warning,
+    // which the parser does not carry)
+    let jn = if fl.json_name.is_empty() { json_name_of(fl.name) } else { fl.json_name }
+    for j in 0..i {
+      let fj = m.fields[j]
+      let jj = if fj.json_name.is_empty() { json_name_of(fj.name) } else { fj.json_name }
+      if jj == jn && (!fl.json_name.is_empty() || !fj.json_name.is_empty()) {
+        let mine = if fl.json_name.is_empty() { "default" } else { "custom" }
+        let theirs = if fj.json_name.is_empty() { "default" } else { "custom" }
+        let was = p.ts[fat[j].2]
+        p.at = fat[i].2
+        return Err(p_err(p, "field ${m.name}.${fl.name}: ${mine} JSON name ${jn.quote()} conflicts with ${theirs} JSON name of field ${fj.name}, defined at ${was.line}:${was.col}"))
       }
     }
   }
@@ -1247,6 +1375,9 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
 }
 
 fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
+  // the label (or the type when unlabeled) and the type's token, for
+  // protocompile's packed spans
+  let label_at = p.at
   var repeated = false
   var optional = false
   var required = false
@@ -1298,14 +1429,19 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
     if p_is(p, "-") { return Err(p_unexpected(p, "int literal")) }
     let gn_at = p.at
     let gn = p_int(p)?
+    let opts_at = p.at
     let (opts, dv, jn) = field_opts(p_opts(p)?)
+    let (da, dk) = if dv.is_empty() { (-1, "") } else { default_tok(p, opts_at) }
     m.nested.push(p_message_body(p, gname)?)
     m.fields.push(Field{name: gname.to_lower(), num: gn, typ: gname, key: "", repeated: repeated, optional: optional, required: required, oneof: oneof, group: true, default_value: dv, json_name: jn, options: opts})
-    p.fat.push((gname_at, gn_at))
+    p.fat.push((gname_at, gn_at, label_at, gname_at))
+    p.def_at.push(da)
+    p.def_kind.push(dk)
     return Ok(m)
   }
   var key = ""
   var typ = ""
+  let typ_at = p.at
   if p_is(p, "map") && p.at + 1 < p.ts.len() && p.ts[p.at + 1].text == "<" {
     p.at += 2
     if !(p_ident_tok(p) && MAP_KEYS.contains(p.ts[p.at].text)) {
@@ -1325,13 +1461,17 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
   if p_is(p, "-") { return Err(p_unexpected(p, "int literal")) }
   let n_at = p.at
   let n = p_int(p)?
+  let opts_at = p.at
   let (opts, dv, jn) = field_opts(p_opts(p)?)
+  let (da, dk) = if dv.is_empty() { (-1, "") } else { default_tok(p, opts_at) }
   p_expect(p, ";")?
   if !key.is_empty() {
     m.map_at.push(m.nested.len())
   }
   m.fields.push(Field{name: name, num: n, typ: typ, key: key, repeated: repeated, optional: optional, required: required, oneof: oneof, default_value: dv, json_name: jn, options: opts})
-  p.fat.push((name_at, n_at))
+  p.fat.push((name_at, n_at, label_at, typ_at))
+  p.def_at.push(da)
+  p.def_kind.push(dk)
   Ok(m)
 }
 
@@ -1362,6 +1502,10 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
   var m = Message{name: name, fields: [], oneofs: [], nested: [], enums: []}
   let outer_fat = p.fat
   p.fat = []
+  let outer_def_at = p.def_at
+  let outer_def_kind = p.def_kind
+  p.def_at = []
+  p.def_kind = []
   // each reserved name's token
   var rn_at: List[Int] = []
   // each reserved and extensions range's statement (token index)
@@ -1440,7 +1584,11 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
   let end = p.at
   let scope = "message ${name}"
   let fat = p.fat
+  let def_at = p.def_at
+  let def_kind = p.def_kind
   p.fat = outer_fat
+  p.def_at = outer_def_at
+  p.def_kind = outer_def_kind
   if !p.proto2 && !p.editions && m.extensions.len() > 0 {
     p.at = ext_at[0] + 1
     return Err(p_err(p, "${scope}: extension ranges are not allowed in proto3"))
@@ -1452,7 +1600,7 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
   check_overlap(p, scope, "reserved", m.reserved, rsv_at)?
   check_overlap(p, scope, "extension", m.extensions, ext_at)?
   check_ext_reserved(p, scope, m.reserved, rsv_at, m.extensions, ext_at)?
-  check_fields(p, scope, m, fat, rn_at)?
+  check_fields(p, scope, m, fat, rn_at, def_at, def_kind)?
   p.at = end + 1
   Ok(m)
 }

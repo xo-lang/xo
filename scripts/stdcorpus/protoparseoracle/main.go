@@ -6,7 +6,10 @@
 // values, services with streaming rpcs), and half of them changed at the
 // token level (a token dropped, doubled or replaced, the file cut short).
 // The reference is bufbuild/protocompile v0.14.1's parser with its
-// validation (parser.Parse, then parser.ResultFromAST(validate=true)): a
+// validation (parser.Parse, then parser.ResultFromAST(validate=true)),
+// and for the link rules std/protoparse enforces (an extension tag
+// outside its ranges, a duplicate JSON name, packed on a non-numeric
+// field, a numeric bytes default) its compiler: a
 // file it accepts must parse in std/protoparse to the same outline (its
 // messages, fields, enums, services and rpcs), and a file it rejects must be
 // rejected (rejectChecked). XO_PROTOPARSEFUZZ_WHY=1
@@ -19,6 +22,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand"
 	"os"
@@ -26,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bufbuild/protocompile"
 	"github.com/bufbuild/protocompile/parser"
 	"github.com/bufbuild/protocompile/reporter"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -395,6 +400,47 @@ func reference(src string) (string, bool) {
 			fmt.Fprintf(os.Stderr, "why: %v\n", err)
 		}
 		return "", false
+	}
+	// and, for a file without imports, the compiler must accept it too: the
+	// parser alone does not check the link rules (an extension tag outside
+	// its ranges, a duplicate JSON name, packed on a non-numeric field),
+	// which std/protoparse rejects (task #1436). An import the source map
+	// does not hold would fail to resolve, and std/protoparse parses without
+	// resolving imports, so those files keep the parser's answer.
+	files := map[string]string{"f.proto": src}
+	// the generator's imports (dep/f1.proto ...): stubs, so the compiler
+	// reaches its link checks instead of stopping at a missing import
+	for i := 1; i <= 50; i++ {
+		files[fmt.Sprintf("dep/f%d.proto", i)] = "syntax = \"proto3\";\n"
+	}
+	m := &protocompile.SourceResolver{Accessor: protocompile.SourceAccessorFromMap(files)}
+	c := protocompile.Compiler{Resolver: protocompile.WithStandardImports(m)}
+	// Only the link rules std/protoparse itself enforces count here; other
+	// link errors (an unresolved type name, a missing import) stay
+	// differences, since std/protoparse parses without resolving.
+	fs, err := c.Compile(context.Background(), "f.proto")
+	if err == nil && len(fs) == 1 {
+		return outline(res.FileDescriptorProto()), true
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	for _, rule := range []string{
+		"is not in valid range for extended type",
+		"JSON name",
+		"packed option is only allowed",
+		"expecting bytes, got",
+	} {
+		if strings.Contains(msg, rule) {
+			if os.Getenv("XO_PROTOPARSEFUZZ_WHY") == "1" {
+				fmt.Fprintf(os.Stderr, "why (link): %v\n", err)
+			}
+			return "", false
+		}
+	}
+	if os.Getenv("XO_PROTOPARSEFUZZ_WHY") == "1" && err != nil {
+		fmt.Fprintf(os.Stderr, "why (not enforced): %v\n", err)
 	}
 	return outline(res.FileDescriptorProto()), true
 }

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Change (std/protoparse, task #1436): `Extend` gains `tag_at` (each field's number token), and `parse` rejects what protocompile v0.14.1 rejects: packed on a singular or non-numeric field, an extension tag outside the extended type's ranges, a duplicate custom JSON name, and a bytes default written as a number; a file that parsed before with one of those shapes is now a ParseErr with protocompile's text.
 - Fix (std/debug, bug #1440): `heap_start()` samples the allocations after it; a heap profile started while the program ran (then `GET /heap`) held no samples, as only `XO_PROF=heap` at start turned sampling on.
 - Fix (std/udp, task #1400): `listen` reads a port as Go's parsePort: `+` or `-` alone is port 0, a port past range keeps its sign in "invalid port", and a second sign or other characters (`++0`, `0x10`) is "lookup udp/PORT: unknown port"; the errors no longer repeat the address after "udp" ("listen udp: address A: invalid port", Go's ListenPacket text). Code matching the old text updates its match.
 - Fix (xo test, darwin, task #1438): a fault in a `--std-module` test linked through std's store could loop forever in the unwinder: the store link left the compact unwind entries of every function after a replaced weak definition out of `__unwind_info` when that definition ended its section.

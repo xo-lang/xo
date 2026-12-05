@@ -697,6 +697,10 @@ fn pp_field(g: testing.Gen, proto2: Bool, editions: Bool, allow_json: Bool) -> S
   let name = g.pick(["a", "b", "c", "d"])
   let num = g.int_in(1, 20)
   var opt = if allow_json { g.pick(["", " [deprecated = true]", " [json_name = \"jj\"]"]) } else { g.pick(["", " [deprecated = true]"]) }
+  // task #1436: packed on a singular or non-numeric field is rejected by both
+  if !editions && g.chance(12) {
+    opt = g.pick([" [packed = true]", " [packed = false]"])
+  }
   if label == "repeated " && !editions {
     opt = if typ == "string" || typ == "bytes" {
       g.pick(["", " [deprecated = true]"])
@@ -704,8 +708,10 @@ fn pp_field(g: testing.Gen, proto2: Bool, editions: Bool, allow_json: Bool) -> S
       g.pick(["", " [packed = true]", " [deprecated = true]"])
     }
   }
+  // task #1436: a bytes default written as a number is rejected by both
+  let dflt = if typ == "string" || typ == "bytes" { if typ == "bytes" && g.chance(8) { "5" } else { "\"x\"" } } else if typ == "bool" { "true" } else { "0" }
   if proto2 && g.chance(3) {
-    "${label}${typ} ${name} = ${num} [default = ${if typ == "string" || typ == "bytes" { "\"x\"" } else if typ == "bool" { "true" } else { "0" }}];"
+    "${label}${typ} ${name} = ${num} [default = ${dflt}];"
   } else {
     "${label}${typ} ${name} = ${num}${opt};"
   }
@@ -752,6 +758,11 @@ fn pp_source(g: testing.Gen) -> Str {
   if g.chance(2) {
     lines.push("  " + pp_field(g, proto2, syn == "editions", false))
   }
+  if g.chance(10) {
+    // task #1436: two fields with one custom JSON name are rejected by both
+    lines.push("  ${if proto2 { "optional " } else { "" }}int32 dup1 = 91 [json_name = \"same\"];")
+    lines.push("  ${if proto2 { "optional " } else { "" }}int32 dup2 = 92 [json_name = \"same\"];")
+  }
   if g.chance(2) {
     lines.push("  reserved ${g.pick(["100", "105 to 107", "100, 105 to 107"])};")
   }
@@ -777,7 +788,9 @@ fn pp_source(g: testing.Gen) -> Str {
   }
   if ext && g.chance(3) {
     lines.push("extend M {")
-    lines.push("  optional int32 x = ${g.int_in(510, 590)};")
+    // task #1436: a tag outside M's extension range is rejected by both
+    let xn = if g.chance(8) { g.pick([100, 400, 600, 700]) } else { g.int_in(510, 590) }
+    lines.push("  optional int32 x = ${xn};")
     lines.push("}")
   }
   if g.chance(3) {
