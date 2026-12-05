@@ -16,3 +16,14 @@ test "target attributes go to the attribute group lines, not to a string constan
   expect(lines.contains("attributes #9 = { uwtable noinline }")) == true
   expect(got.len()) == ir.len() + 2 * " \"target-cpu\"=\"apple-m1\"".len()
 }
+
+test "a race build's attribute group 1 gets the target attributes too" {
+  // task #1526: --race emits "{ uwtable sanitize_thread }" for group #1,
+  // which a match of "{ uwtable }" left without the target CPU and
+  // features; #10 starts with "attributes #1" too and stays as it is
+  let ir = "attributes #1 = { uwtable sanitize_thread }\nattributes #10 = { uwtable sanitize_thread noinline cold }\nattributes #4 = { nounwind alwaysinline }\n"
+  let lines = with_target_attrs(ir, "\"target-cpu\"=\"apple-m1\"").split("\n")
+  expect(lines[0]) == "attributes #1 = { uwtable sanitize_thread \"target-cpu\"=\"apple-m1\" }"
+  expect(lines[1]) == "attributes #10 = { uwtable sanitize_thread noinline cold }"
+  expect(lines[2]) == "attributes #4 = { nounwind alwaysinline \"target-cpu\"=\"apple-m1\" }"
+}

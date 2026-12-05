@@ -24,3 +24,9 @@ The rewrite compares whole lines (a constant is one line beginning with
 `@`, its newlines written `\0A`), as the riscv64 path already did. Test:
 compiler/xo clang_test.xo. Any rewrite of IR text matches whole lines or
 anchored prefixes, never a substring of the module.
+
+Why only `--race` failed: a race build's group #1 is `{ uwtable
+sanitize_thread }`, so the literal was the only exact match; in a plain
+build the real group line came first. The exact match also meant race
+builds never got the target CPU and features; since task #1526 the
+groups are matched by number, whatever they hold.

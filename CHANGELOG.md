@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo build --race, LLVM backend; task #1526): a race build's functions now get the target CPU and features (on arm64 the Mac's apple-m1 and its +v8.5a, +lse and others) like a plain build's; before, `--race` changed attribute group #1's text and the rewrite that adds them missed it.
 - Fix (xo build, LLVM backend; task #1525): a program with a string literal holding the text `attributes #1 = { uwtable }` (or the #4 group's) no longer fails in clang with a constant length mismatch; the target attributes now go only to the attribute group lines.
 - Perf (compiler; task #1509): the parser's expression nodes are 128 bytes (184 before, 360 before 2026-12-05): a const table's tuple entry takes 1,150 bytes of front end heap (1,325 before).
 - Fix (xo build, xo check; task #1518): a build checks the effects of a dependency's function body it reaches (decision 0517), so a reached body's XO0701 (a `Rand` stored in a `Rand[rand]` field, as aws sts v0.3.0's `new`) fails the build as `xo check` of the dependency and `XO_DEP_LAZY=0` did; and `xo check` of a program no longer checks a fetched dependency's `_test.xo` files (credentials v0.3.0's stscreds_test.xo failed the program's check).
