@@ -18,7 +18,9 @@
 //
 // XO_EMBEDFUZZ_SEED (default 0, the committed corpus) moves the seed and
 // XO_EMBEDFUZZ_N (default 400) sets how many queries of each kind are
-// drawn; internal/stdtest's TestEmbedFuzz runs a fresh seed.
+// drawn; internal/stdtest's TestEmbedFuzz ran a fresh seed until task #1539
+// moved the fresh draws to std/embed_test.xo's Go-reference properties
+// (internal/goref/embed).
 package main
 
 import (

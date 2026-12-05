@@ -2,6 +2,8 @@
 // constant (the goldens embed_dir, embed_dir_fs and embed_files embed
 // real directories).
 
+use std/testing
+
 fn tree() -> Dir {
   var m: Map[Str, Bytes] = {}
   for p in ["a.txt", "css/site.css", "js/lib/x.js"] {
@@ -58,4 +60,165 @@ test "fs() serves the files and refuses a write (embed.FS's io/fs rules) uses fs
   expect(f.glob("js/lib/*.js")?) == ["js/lib/x.js"]
   expect(f.read_dir("css")?.len()) == 1
   expect(f.write("a.txt", b"x").is_err()) == true
+}
+
+// Dir and its Fs against Go's io/fs over an fstest.MapFS of the same paths
+// (task #1539, decision 0764 stage F): the port of the embed corpus fuzz's
+// generator (scripts/stdcorpus/embedoracle), answered by
+// internal/goref/embed, on random trees as well as the stress tree's
+// shapes. Directory and file names are disjoint, and none starts with `.`
+// or `_` (names embed leaves out).
+const EM_DIRS: List[Str] = ["css", "js", "lib", "deep", "a", "b", "c", "img", "z", "A"]
+const EM_FILES: List[Str] = ["a.txt", "b.bin", "app.js", "site.css", "x", "empty", "A.TXT", "notes.md", "s p.txt", "c.txt"]
+
+fn em_tree(g: testing.Gen) -> List[Str] {
+  var out: List[Str] = []
+  for _ in 0..g.int_in(0, 14) {
+    var segs: List[Str] = []
+    for _ in 0..g.int_in(0, 4) {
+      segs.push(g.pick(EM_DIRS))
+    }
+    segs.push(g.pick(EM_FILES))
+    let f = segs.join("/")
+    if !out.contains(f) {
+      out.push(f)
+    }
+  }
+  out
+}
+
+fn em_parent_dirs(files: List[Str]) -> List[Str] {
+  var out: List[Str] = []
+  for f in files {
+    let segs = f.split("/")
+    for i in 1..segs.len() {
+      let d = segs[0..i].join("/")
+      if !out.contains(d) {
+        out.push(d)
+      }
+    }
+  }
+  out
+}
+
+fn em_path(g: testing.Gen, files: List[Str]) -> Str {
+  let dirs = em_parent_dirs(files)
+  var parts: List[Str] = []
+  for f in files {
+    for x in f.split("/") {
+      parts.push(x)
+    }
+  }
+  let any_file = if files.is_empty() { "a.txt" } else { g.pick(files) }
+  let any_dir = if dirs.is_empty() { "css" } else { g.pick(dirs) }
+  let any_part = if parts.is_empty() { "x" } else { g.pick(parts) }
+  match g.int_in(0, 5) {
+    0 => any_file
+    1 => any_dir
+    2 => any_part
+    3 => any_dir + "/" + any_part
+    4 => {
+      let i = g.int_in(0, any_file.len())
+      any_file[0..i] + g.pick(["", "/", "//", "/./", "/../", ".", "x", " "]) + any_file[i..any_file.len()]
+    }
+    _ => g.pick(["", ".", "..", "/", "./", "a.txt/", "x.txt", "deep/a/b/c", "css//site.css", "../a.txt", "js/./app.js", "js/lib/../app.js", "A.TXT"])
+  }
+}
+
+fn em_pattern(g: testing.Gen, files: List[Str]) -> Str {
+  if g.chance(5) {
+    return g.pick(["*", "*/*", "*/*/*", "*.txt", "js/*/*.js", "[", "deep/*/*/*/*", "z/*", "*/", "a*b", "*s/*"])
+  }
+  var b: List[Str] = []
+  for c in em_path(g, files).runes() {
+    match g.int_in(0, 8) {
+      0 => b.push("*")
+      1 => b.push("?")
+      2 => b.push(g.pick(["[a-z]", "[^a]", "[!x]", "[a-]", "[]a]", "[", "[a", "]", "[]"]))
+      _ => b.push("${c}")
+    }
+  }
+  b.join("")
+}
+
+/// What Fs is not asked: Go's fs.ValidPath refuses the path, or it holds a
+/// `\` or a `**` segment, which Fs reads as the OS does (decision 0304).
+fn em_os_only(p: Str) -> Bool {
+  if p.contains("\\") || p.contains("**") {
+    return true
+  }
+  if p == "." {
+    return false
+  }
+  p.is_empty() || p.split("/").any(fn(e: Str) -> Bool { e.is_empty() || e == "." || e == ".." })
+}
+
+fn em_in(files: List[Str], p: Str) -> Bytes {
+  "${files.join("\n").bytes().to_hex()},${p.bytes().to_hex()}".bytes()
+}
+
+fn em_dir(files: List[Str]) -> Dir {
+  var m: Map[Str, Bytes] = {}
+  for p in files {
+    m[p] = p.bytes()
+  }
+  Dir{files: m}
+}
+
+fn em_lines(head: Str, l: List[Str]) -> Str {
+  var all = [head]
+  for x in l {
+    all.push(x)
+  }
+  all.join("\n")
+}
+
+test "Dir.read and contains agree with Go's fs.ReadFile (task #1539)" for g: testing.Gen {
+  testing.reference("embed")
+  let files = em_tree(g)
+  let d = em_dir(files)
+  let p = em_path(g, files)
+  let r = if d.read(p).is_some() { "1" } else { "0" }
+  let c = if d.contains(p) { "1" } else { "0" }
+  g.expect("read", em_in(files, p), r.bytes().to_hex())
+  g.expect("read", em_in(files, p), c.bytes().to_hex())
+}
+
+test "Dir.sub(..).paths() agrees with Go's fs.Sub (task #1539)" for g: testing.Gen {
+  testing.reference("embed")
+  let files = em_tree(g)
+  let d = em_dir(files)
+  let p = em_path(g, files)
+  // a file's Sub is the file named "."; Dir.sub is of directories, and a
+  // path fs.Sub refuses has no Dir answer to compare
+  let got = if files.contains(p) { "file" } else if em_os_only(p) { "no" } else { em_lines("ok", d.sub(p).paths().sort()) }
+  g.expect("sub", em_in(files, p), got.bytes().to_hex())
+}
+
+test "Dir.fs().glob agrees with Go's fs.Glob (task #1539)" for g: testing.Gen {
+  testing.reference("embed")
+  let files = em_tree(g)
+  var p = em_pattern(g, files)
+  if em_os_only(p) {
+    p = "*"
+  }
+  let got = match em_dir(files).fs().glob(p) {
+    Ok(m) => em_lines("ok", m.sort())
+    Err(_) => "bad"
+  }
+  g.expect("glob", em_in(files, p), got.bytes().to_hex())
+}
+
+test "Dir.fs().read_dir agrees with Go's fs.ReadDir (task #1539)" for g: testing.Gen {
+  testing.reference("embed")
+  let files = em_tree(g)
+  var p = em_path(g, files)
+  if em_os_only(p) {
+    p = "."
+  }
+  let got = match em_dir(files).fs().read_dir(p) {
+    Ok(es) => em_lines("ok", es.map(fn(e) { if e.is_dir { "${e.name}/" } else { e.name } }))
+    Err(_) => "bad"
+  }
+  g.expect("dir", em_in(files, p), got.bytes().to_hex())
 }

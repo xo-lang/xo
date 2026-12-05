@@ -1,5 +1,20 @@
 # std/embed changes
 
+## 2026-12-05: Dir and its Fs in Go reference properties (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the embed corpus fuzz retired)
+- Go reference: io/fs over testing/fstest's MapFS (internal/goref/embed, new)
+- Test: std/embed_test.xo, four properties named "(task #1539)": 3000 cases on each of seeds 1 to 4 pass; read finding "a.txt/" as "a.txt" fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The properties port the corpus generator's paths and patterns, now on
+random trees as well: Dir.read and contains against fs.ReadFile, sub's
+paths against fs.Sub, and fs().glob and read_dir against fs.Glob and
+fs.ReadDir. TestEmbedFuzz and its stdproven line are removed.
+
 ## 2026-12-04: test: the Dir and its Fs read as io/fs (task #1278)
 
 - Kind: test

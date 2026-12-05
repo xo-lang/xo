@@ -6,7 +6,7 @@
 // runs XO_<MOD>FUZZ_SEED (default 2) on XO_<MOD>FUZZ_BACKENDS (default arm64
 // and llvm); its case count is the generated table rows.
 //
-//   - (brotli, charset, htmlparse, htmltok, publicsuffix, protodesc,
+//   - (brotli, charset, embed, htmlparse, htmltok, publicsuffix, protodesc,
 //     migrate, metrics, prototext, protowkt, random, the prelude and
 //     testing's FakeNet are Go-reference
 //     properties in their modules' tests since task #1539; their corpora
@@ -16,10 +16,6 @@
 //     validation), random proto2 and proto3 files, half changed at the
 //     token level: the same outline when protocompile accepts, an error
 //     when it rejects;
-//   - embed: embedoracle (Go's io/fs over std/evidence/embed's stress
-//     tree), random paths, directories and glob patterns: Dir.read,
-//     contains and sub, and fs().glob and read_dir, as fs.ReadFile, Sub,
-//     Glob and ReadDir answer;
 //   - sqlite: sqliteoracle (mattn/go-sqlite3 over the same SQLite),
 //     random tables of mixed values and queries over them: the same rows,
 //     storage classes, counts and errors;
@@ -67,7 +63,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 }
 
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
-func TestEmbedFuzz(t *testing.T)      { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
 func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
 func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }
 
