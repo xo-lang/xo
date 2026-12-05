@@ -7,6 +7,8 @@
 //     PRAGMA the driver may set (PRAGMAS, read back from the connection,
 //     `name=value`) and `begin=` the statement a transaction starts with
 //     (the connection's txlock).
+//   - case: a statement on a fresh in-memory database after its setup
+//     statements (cases.go, task #1539).
 package main
 
 import (
@@ -42,11 +44,26 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		if err != nil || f[1] != "dsn" {
+		ok := err == nil && (f[1] == "dsn" || f[1] == "case")
+		var a string
+		if ok && f[1] == "dsn" {
+			a = answer(string(in))
+		} else if ok {
+			var v []string
+			for _, x := range strings.Split(string(in), ",") {
+				b, err := hex.DecodeString(x)
+				ok = ok && err == nil
+				v = append(v, string(b))
+			}
+			if ok {
+				a, ok = caseAnswer(v)
+			}
+		}
+		if !ok {
 			fmt.Fprintf(os.Stderr, "sqlite: bad line %q\n", sc.Text())
 			os.Exit(2)
 		}
-		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(answer(string(in)))))
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}
 }
 

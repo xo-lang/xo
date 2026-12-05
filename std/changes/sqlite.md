@@ -1,5 +1,21 @@
 # std/sqlite changes
 
+## 2026-12-05: test: statements in a Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the sqlite corpus fuzz retired)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 through database/sql (internal/goref/sqlite's new case kind, sqliteoracle's runner)
+- Test: std/sqlite_test.xo "statements give mattn/go-sqlite3's rows, counts and errors (task #1539)": 3000 cases on each of seeds 1 to 4 pass; REAL columns read as their absolute value fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The property draws sqliteoracle's random cases: a table of two columns of
+random declared types, one to four rows of mixed values, and a select of
+two expressions or two aggregates, or the insert itself with bound
+arguments; the rows with their storage classes, the counts and the errors
+must match. TestSqliteFuzz and its stdproven line are removed.
+
 ## 2026-12-04: fix: a DSN is read as mattn/go-sqlite3's Open reads it
 
 - Kind: fix

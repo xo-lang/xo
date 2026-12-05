@@ -533,3 +533,158 @@ test "an in memory DSN sets the PRAGMAs and begin statement mattn/go-sqlite3 set
   let d = sq_dsn(g)
   g.expect("dsn", d.bytes(), sq_answer(os.net, os.fs, d).bytes().to_hex())
 }
+
+// Statements against mattn/go-sqlite3 (task #1539, decision 0764 stage
+// F): the port of the sqlite corpus fuzz's random cases
+// (scripts/stdcorpus/sqliteoracle's random): a table of two columns of
+// random declared types, one to four rows of random values, and a select
+// of two expressions or two aggregates, or the insert itself with bound
+// arguments. Answered by internal/goref/sqlite's case kind.
+const SQC_TYPES: List[Str] = ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC", "", "INT", "VARCHAR(5)", "DOUBLE"]
+const SQC_EXPRS: List[Str] = ["a", "b", "a + b", "a * 2", "a || b", "typeof(a)", "typeof(b)", "length(a)", "a = b", "a < b",
+  "coalesce(a, b)", "abs(a)", "round(a, 1)", "upper(a)", "hex(a)", "CAST(a AS INTEGER)", "CAST(b AS REAL)",
+  "CAST(a AS TEXT)", "a IS NULL", "max(a, b)", "min(a, b)", "substr(a, 2)", "a / b", "a % b", "-a", "nullif(a, b)"]
+const SQC_AGGS: List[Str] = ["count(*)", "count(a)", "sum(a)", "total(a)", "avg(b)", "max(a)", "min(b)", "group_concat(a)"]
+
+/// A random value as the corpus spells it (i:N, r:BITS, t:TEXT, b:HEX, n).
+fn sqc_val(g: testing.Gen) -> Str {
+  match g.int_in(0, 8) {
+    0 => "n"
+    1 => "i:${g.pick([0, 1, -1, Int.max, Int.min, 1 << 53, -(1 << 31)])}"
+    2 => "i:${g.int_in(-1000, 999)}"
+    3 => "r:${g.pick([0.0, -0.0, 0.5, -2.25, 1e300, -1e-300, 1.7976931348623157e308, 3.141592653589793]).to_bits()}"
+    4 => "r:${(Float(g.int_in(-3000000, 3000000)) / 1000.0).to_bits()}"
+    5 => "t:" + g.pick(["", "a", "héllo", "日本", "x'y", "1", "2.5", " 3 ", "\t\n", "NULL"])
+    6 => {
+      var b: List[UInt8] = []
+      for _ in 0..g.int_in(0, 5) {
+        b.push(UInt8.wrapping_from(g.int_in(0, 255)))
+      }
+      "b:" + Bytes.from_list(b).to_hex()
+    }
+    7 => "t:${g.int_in(0, 99)}"
+    _ => "i:${g.int_in(0, 9)}"
+  }
+}
+
+fn sqc_arg(a: Str) -> sql.SqlValue {
+  if a == "n" {
+    return sql.null()
+  }
+  let v = a[2..a.len()]
+  match a[0..2] {
+    "i:" => sql.int(Int.parse(v).or_fault(a))
+    "r:" => sql.float(Float.from_bits(Int.parse(v).or_fault(a)))
+    "t:" => sql.str(v)
+    _ => sql.bytes(Bytes.from_hex(v).or_fault(a))
+  }
+}
+
+/// A value as an SQL literal (the setup rows; a float in its shortest
+/// exponent form, which reads back as the same bits, as the oracle's
+/// FormatFloat 'e' -1 does).
+fn sqc_lit(a: Str) -> Str {
+  if a == "n" {
+    return "NULL"
+  }
+  let v = a[2..a.len()]
+  match a[0..2] {
+    "i:" => v
+    "r:" => Float.from_bits(Int.parse(v).or_fault(a)).to_exp(-1)
+    "t:" => "'" + v.replace("'", "''") + "'"
+    _ => "x'${v}'"
+  }
+}
+
+fn sqc_show(v: sql.SqlValue) -> Str {
+  match v {
+    Null => "N"
+    Integer(n) => "I:${n}"
+    Real(f) => "R:${f.to_bits()}"
+    Text(s) => "T:${s.quote()}"
+    Blob(b) => "B:${b.to_hex()}"
+    _ => "?"
+  }
+}
+
+fn sqc_err(e: sql.SqlErr) -> Str {
+  match e {
+    Constraint(msg, code, _) => "err constraint ${code} ${msg}"
+    NoTable(name) => "err notable ${name}"
+    Syntax(msg) => "err syntax ${msg}"
+    Server(code, msg) => "err server ${code} ${msg}"
+    _ => "err other ${e.display()}"
+  }
+}
+
+fn sqc_run(db: sql.Db, query: Bool, stmt: Str, args: List[sql.SqlValue]) -> Str ! sql.SqlErr uses net.dial {
+  if !query {
+    let r = db.exec(stmt, args)?
+    return "exec ${r.rows_affected} ${r.last_insert_id}"
+  }
+  let rows = db.query(stmt, args)?
+  "rows " + rows.map(fn(r) { "(" + r.values().map(sqc_show).join(",") + ")" }).join(" ")
+}
+
+fn sqc_answer(n: Net, f: Fs, setup: List[Str], query: Bool, stmt: Str, args: List[Str]) -> Str uses (fs, net.dial) {
+  let db = sql.open_driver(n, driver(f), ":memory:", max_open: 1).or_fault("open")
+  var got = ""
+  for s in setup {
+    if got == "" {
+      match db.exec(s, []) {
+        Err(e) => got = "setup " + sqc_err(e)
+        _ => {}
+      }
+    }
+  }
+  if got == "" {
+    got = match sqc_run(db, query, stmt, args.map(sqc_arg)) {
+      Ok(s) => s
+      Err(e) => sqc_err(e)
+    }
+  }
+  db.close().or_fault("close")
+  got
+}
+
+test "statements give mattn/go-sqlite3's rows, counts and errors (task #1539)" for g: testing.Gen {
+  testing.reference("sqlite")
+  let create = "CREATE TABLE u (k INTEGER PRIMARY KEY, a ${g.pick(SQC_TYPES)}, b ${g.pick(SQC_TYPES)})"
+  var vals: List[Str] = []
+  var ph: List[Str] = []
+  let rows = g.int_in(1, 4)
+  for j in 0..rows {
+    ph.push("(\$${2 * j + 1}, \$${2 * j + 2})")
+    vals.push(sqc_val(g))
+    vals.push(sqc_val(g))
+  }
+  var setup = [create]
+  var query = true
+  var stmt = ""
+  var args: List[Str] = []
+  match g.int_in(0, 3) {
+    0 => {
+      query = false
+      stmt = "INSERT INTO u (a, b) VALUES " + ph.join(", ")
+      args = vals
+    }
+    1 => stmt = "SELECT ${g.pick(SQC_AGGS)}, ${g.pick(SQC_AGGS)} FROM u"
+    _ => stmt = "SELECT ${g.pick(SQC_EXPRS)}, ${g.pick(SQC_EXPRS)} FROM u ORDER BY k"
+  }
+  if query {
+    var lits: List[Str] = []
+    for j in 0..rows {
+      lits.push("(${sqc_lit(vals[2 * j])}, ${sqc_lit(vals[2 * j + 1])})")
+    }
+    setup.push("INSERT INTO u (a, b) VALUES " + lits.join(", "))
+  }
+  var fields = [if query { "q" } else { "e" }, stmt, "${setup.len()}"]
+  for s in setup {
+    fields.push(s)
+  }
+  for a in args {
+    fields.push(a)
+  }
+  let input = fields.map(fn(x: Str) -> Str { x.bytes().to_hex() }).join(",").bytes()
+  g.expect("case", input, sqc_answer(os.net, os.fs, setup, query, stmt, args).bytes().to_hex())
+}

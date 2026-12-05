@@ -312,7 +312,9 @@ func random(r *rand.Rand, n int) []kase {
 }
 
 // fuzzSeed is XO_SQLITEFUZZ_SEED (default 0, the committed corpus):
-// internal/stdtest/corpusfuzz_test.go's fresh seeds (task #90). A seed
+// internal/stdtest/corpusfuzz_test.go's fresh seeds (task #90) until task
+// #1539 moved them to std/sqlite_test.xo's Go-reference property
+// (internal/goref/sqlite's case kind). A seed
 // other than 0 writes only random cases, XO_SQLITEFUZZ_N of them
 // (default 2000; scripts/stdproven sets it to its -batch).
 func fuzzSeed() int64 {
