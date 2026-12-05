@@ -13043,6 +13043,26 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   `with_user_path_view` is `with_user` whose view also gets the path
   (task #1508): per-user state on an App with detail pages, every path
   served; a plain `with_user` view gets the query only.
+  An App with detail pages and a draft per user (`with_user_path_view`,
+  task #1508):
+
+  ```
+  fn page(m: Model, d: Draft, path: Str, q: url.Values) -> ui.Html {
+    if path == "/" {
+      return ui.el("main", [], [list(m), ui.el("p", [], [ui.text("draft: ${d.text}")])])
+    }
+    let id = Int.parse(path.trim_prefix("/item/")) ?? -1
+    match m.items.find(fn(i) { i.id == id }) {
+      Some(i) => ui.el("main", [], [ui.el("h1", [], [ui.text(i.title)]), ui.el("a", [ui.attr("href", "/")], [ui.text("Back")])])
+      None => ui.not_found(ui.el("main", [], [ui.el("h1", [], [ui.text("Not found")])]))
+    }
+  }
+
+  ui.app(initial(), update, view).with_user_path_view(Draft{text: ""}, draft_update, page)
+  ```
+
+  `/item/3` shows item 3 to every principal; each principal sees its own
+  draft on `/`; `/item/99` is answered 404.
 - `flag(name, on)` (decision 0787) is a boolean attribute (checked,
   disabled, selected, required, hidden, open): `name=""` when on, left out
   when not. The runtime's morph keeps a checkbox's, radio's and (outside
