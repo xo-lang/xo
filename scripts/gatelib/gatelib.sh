@@ -156,7 +156,7 @@ gate_required_steps() {
 	# a std change removing a string a golden expects (#435), or
 	# changing a module a few goldens use (#562, gate_module_hits)
 	if echo "$ch" | grep -qE '^std/(.*\.xo|rt/[^/]+\.go)$' &&
-		{ gate_stale_goldens; gate_module_hits; } | grep -q '^\./'; then
+		{ gate_stale_goldens; gate_module_hits; } | grep -c '^\./' >/dev/null; then
 		out="$out staleref"
 	fi
 	# the path-to-check table (#140, scripts/gatelib/gate-needs.txt)
@@ -222,7 +222,7 @@ gate_table_steps() {
 			continue
 		fi
 		for f in $(echo "$files" | grep -E "$paths"); do
-			if gate_added "$f" | grep -qE "$added"; then
+			if gate_added "$f" | grep -cE "$added" >/dev/null; then
 				echo "$step"
 				break
 			fi
@@ -729,7 +729,7 @@ EOF
 # entry). One std/changes path a line.
 gate_breaking_unlogged() {
 	local f
-	git diff -U0 "$1" "$2" -- CHANGELOG.md | grep '^+' | grep -v '^+++' | grep -q 'Breaking' && return 0
+	git diff -U0 "$1" "$2" -- CHANGELOG.md | grep '^+' | grep -v '^+++' | grep -c 'Breaking' >/dev/null && return 0
 	git diff --name-only "$1" "$2" -- 'std/changes/*.md' | while read -r f; do
 		git diff -U0 "$1" "$2" -- "$f" | grep '^+' | grep -v '^+++' | grep -q 'Breaking' && echo "$f"
 	done
@@ -749,7 +749,7 @@ gate_breaking_unlogged() {
 # Prints "std/changes/M.md" or "CHANGELOG.md std/M: WHAT", one a line.
 gate_std_unlogged() {
 	local base=$1 rev=$2 xo=${GATE_XO:-bin/xo} m out rc cl
-	git diff -U0 "$base" "$rev" -- CHANGELOG.md | grep '^+' | grep -qv '^+++' && cl=1 || cl=
+	git diff -U0 "$base" "$rev" -- CHANGELOG.md | grep '^+' | grep -cv '^+++' >/dev/null && cl=1 || cl=
 	git diff --name-only "$base" "$rev" -- std | while read -r f; do
 		case $f in
 		std/changes/* | std/evidence/* | std/rt/* | std/llrt/* | std/native/llrt/* | *_test.xo | */testdata/*) continue ;;
@@ -761,7 +761,7 @@ gate_std_unlogged() {
 	done | sort -u | while read -r m; do
 		# std/native/rt*.xo, sys_*.xo and the prelude serve no one module
 		git cat-file -e "$rev:std/$m.xo" 2>/dev/null || git cat-file -e "$base:std/$m.xo" 2>/dev/null || continue
-		git diff -U0 "$base" "$rev" -- "std/changes/$m.md" | grep '^+' | grep -qv '^+++' && logged=1 || logged=
+		git diff -U0 "$base" "$rev" -- "std/changes/$m.md" | grep '^+' | grep -cv '^+++' >/dev/null && logged=1 || logged=
 		if ! git cat-file -e "$base:std/$m.xo" 2>/dev/null; then
 			[ -n "$logged" ] || echo "std/changes/$m.md"
 			continue
@@ -948,7 +948,7 @@ gate_stale_check() {
 	# a release or respin gate is off main on purpose (lead, 2026-11-13:
 	# rel-0510r at d039e43ba): HEAD on (or contained in) a rel-* or
 	# release-* branch, or carrying a version commit main lacks
-	if git -C "$d" for-each-ref --contains HEAD --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null | grep -qE '(^|/)(rel|release)-' ||
+	if git -C "$d" for-each-ref --contains HEAD --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null | grep -cE '(^|/)(rel|release)-' >/dev/null ||
 		[ -n "$(git -C "$d" log --format=%h --grep='^Version [0-9]' "$base..HEAD" -- std/VERSION 2>/dev/null)" ]; then
 		echo "release branch: stale check skipped"
 		return 0
@@ -1174,11 +1174,16 @@ gate_short() {
 # starting `pub ` to a std source file (std/**/*.xo, not a _test.xo, not
 # std/rt or testdata): a new or changed public declaration, which
 # TestStdAPICovered wants a program to call (#269; the full sweep runs in
-# the tier only since (private commit))
+# the tier only since (private commit)). The awk reads the whole diff: an exit
+# at the first match closed the pipe under git, whose SIGPIPE (141) made
+# the pipeline fail under pushq's pipefail, and b6bc59ce71's four new
+# std/ui functions skipped stdcoverage (#1510; 4 of 5 runs on its diff).
+# A pipeline here or a caller's under pipefail never ends its reader early
+# (grep -c, not grep -q, after a producer that can fill the pipe).
 gate_adds_pub_std() {
 	git diff -U0 "$1" HEAD -- std 2>/dev/null | awk '
 		/^\+\+\+ / { f = substr($0, 7); ok = (f ~ /^std\/.*\.xo$/ && f !~ /_test\.xo$/ && f !~ /^std\/rt\// && f !~ /\/testdata\//); next }
-		ok && /^\+[ \t]*pub[ \t]/ { found = 1; exit }
+		ok && /^\+[ \t]*pub[ \t]/ { found = 1 }
 		END { exit !found }'
 }
 
