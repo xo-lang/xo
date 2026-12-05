@@ -270,3 +270,53 @@ test "check and watch transitions over loopback, as grpc-go's healthcheck_test" 
     expect(check(c, "")) == Ok(ServingStatus.Serving)
   }
 }
+
+// A property against grpc-go v1.83.2's health.Server (internal/goref/
+// grpchealth, task #1449): a drawn sequence of set, check, list, shutdown
+// and resume operations, every check and list answer compared.
+
+const GH_SVCS: List[Str] = ["", "a", "b", "x.y", "svc-1"]
+
+fn gh_ops(g: testing.Gen) -> List[Str] {
+  var ops: List[Str] = []
+  for _ in 0..(1 + g.int_in(0, 30)) {
+    match g.int_in(0, 9) {
+      0 | 1 | 2 | 3 => ops.push("s:${g.pick(GH_SVCS)}:${g.int_in(0, 3)}")
+      4 | 5 => ops.push("c:${g.pick(GH_SVCS)}")
+      6 | 7 => ops.push("l")
+      8 => ops.push("d")
+      _ => ops.push("r")
+    }
+  }
+  ops
+}
+
+test "a drawn sequence of health operations answers as grpc-go's server (task #1449)" for g: testing.Gen {
+  testing.reference("grpchealth")
+  let ops = gh_ops(g)
+  let h = new()
+  var parts: List[Str] = []
+  for op in ops {
+    let f = op.split(":")
+    match f[0] {
+      "s" => h.set_serving_status(f[1], status_of(Int.parse(f[2]) ?? 0))
+      "c" => match h.check(f[1]) {
+        Ok(st) => parts.push("st:${st.number()}")
+        Err(e) => parts.push("err:${e.display()}")
+      }
+      "l" => match h.list() {
+        Ok(m) => {
+          var ss: List[Str] = []
+          for k in m.keys().sort() {
+            ss.push("${k}=${m.get_or_fault(k, "a listed service").number()}")
+          }
+          parts.push("ok:" + ss.join(","))
+        }
+        Err(e) => parts.push("err:${e.display()}")
+      }
+      "d" => h.shutdown()
+      _ => h.resume()
+    }
+  }
+  g.expect("health", ops.join(" ").bytes(), "ok:" + parts.join(" "))
+}

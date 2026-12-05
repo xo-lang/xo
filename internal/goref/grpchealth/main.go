@@ -1,0 +1,103 @@
+// Command grpchealth is std/grpchealth's reference program (task #1449):
+// each request `ID ops HEX` in, where HEX is the hex of a space separated
+// operation sequence, answered `ID ok:<answers>`:
+//
+//	s:NAME:N   SetServingStatus(NAME, N)
+//	d          Shutdown
+//	r          Resume
+//	c:NAME     Check(NAME), answered st:<N> or err:<grpc-go's status text>
+//	l          List, answered ok:<NAME=N,...> in name order, or err:<...>
+//
+// The server is google.golang.org/grpc v1.83.2's health.Server.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+)
+
+func answer(ops string) string {
+	s := health.NewServer()
+	ctx := context.Background()
+	var parts []string
+	for _, op := range strings.Fields(ops) {
+		f := strings.SplitN(op, ":", 3)
+		switch f[0] {
+		case "s":
+			if len(f) != 3 {
+				return "err:bad op " + op
+			}
+			n, err := strconv.Atoi(f[2])
+			if err != nil {
+				return "err:bad status " + op
+			}
+			s.SetServingStatus(f[1], healthpb.HealthCheckResponse_ServingStatus(n))
+		case "d":
+			s.Shutdown()
+		case "r":
+			s.Resume()
+		case "c":
+			name := ""
+			if len(f) > 1 {
+				name = f[1]
+			}
+			resp, err := s.Check(ctx, &healthpb.HealthCheckRequest{Service: name})
+			if err != nil {
+				parts = append(parts, "err:"+err.Error())
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("st:%d", resp.Status))
+		case "l":
+			resp, err := s.List(ctx, &healthpb.HealthListRequest{})
+			if err != nil {
+				parts = append(parts, "err:"+err.Error())
+				continue
+			}
+			var names []string
+			for k := range resp.Statuses {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			var ss []string
+			for _, k := range names {
+				ss = append(ss, fmt.Sprintf("%s=%d", k, resp.Statuses[k].Status))
+			}
+			parts = append(parts, "ok:"+strings.Join(ss, ","))
+		default:
+			return "err:bad op " + op
+		}
+	}
+	return "ok:" + strings.Join(parts, " ")
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "grpchealth: bad hex %q\n", sc.Text())
+			os.Exit(2)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], answer(string(b)))
+	}
+}

@@ -1,5 +1,20 @@
 # std/grpchealth changes
 
+## 2026-12-04: test: a Go-reference property against grpc-go v1.83.2's health.Server
+
+- Kind: test
+- Commit: this commit
+- Found by: goref-gaps.md rank 21 (task #1449)
+- Go reference: google.golang.org/grpc v1.83.2 health/server.go (Check, List, SetServingStatus, Shutdown, Resume), internal/goref/grpchealth
+- Test: std/grpchealth_test.xo "a drawn sequence of health operations answers as grpc-go's server", `xo test --fuzz --ref --cases=5000` seeds 1 to 4
+- Shipped in: not yet released
+
+The property draws 1 to 31 operations on a fresh health server (set a
+service's status, check, list, shutdown, resume) and compares every check
+and list answer with the Go reference program's: the status numbers, the
+sorted service list, and the not-found text. Tests only: no API or
+behavior change.
+
 ## 2026-12-04: test: grpc-go's TestList status map as a module test
 
 - Kind: test
