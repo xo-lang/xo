@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+ok 1684234849
+--- stderr
+fault: Region: 8 bytes at 4 are outside a region of 8 at std/region.xo:228:5

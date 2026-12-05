@@ -1,0 +1,4 @@
+exit 70
+--- stdout
+--- stderr
+fault: the wasm backend does not support the call `rt.fs_set_err` at sysio.set_err

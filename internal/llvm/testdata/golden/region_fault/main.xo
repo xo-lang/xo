@@ -1,0 +1,19 @@
+// std/region faults a read past the end of the region (task #1445): a
+// good read, then a read outside the region, on a file in a temp dir
+// (the run's cwd is the golden's directory).
+use std/region
+
+fn main(os: Os) ! {
+  // bytes at 4 of an 8 byte region asked for 8
+
+  let base = os.fs.sub(os.env.get("TMPDIR") ?? "/tmp")
+  let name = "xo-region_fault-${os.rand.int(0, 1000000000)}"
+  base.create_dir_all(name)?
+  let root = base.sub(name)
+  let f = root.create("data.bin")?
+  f.write_at(0, b"abcdefgh")?
+  f.close()?
+  let r = region.map(root, "data.bin")?
+  os.stdio.println("ok ${r.u32_le(0)}")
+  os.stdio.println("${r.bytes(4, 8).len()}")
+}
