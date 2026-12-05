@@ -2192,6 +2192,11 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   tests; repotest's 8 slow tests, pushq.sh's `pq_fast_slow`, are skipped
   unless the push changes their inputs, task #539, 2026-11-20: 98 s at
   Mac load 30 to 42 instead of 814 s; the 2 hour main tier runs them;
+  gate.sh's `repo` step skips the same tests by the same table and
+  function, read from the worktree's pushq.sh, task #1540, 2026-12-05:
+  the repo step was the top gate cost in #1538, 72 s mean over 120
+  gates, serial before every concurrent job; a gate with no change
+  against its base, or `XO_GATE_REPO_ALL=1`, runs them all;
   a changed internal/repotest file runs only the tests it defines, or
   the test its `//pushq:owner TestX` line names, and the whole package
   only for a shared helper file listed in internal/repotest/shared.txt,

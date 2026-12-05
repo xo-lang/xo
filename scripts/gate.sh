@@ -8,7 +8,9 @@
 #
 # Steps:
 #   repo     internal/repotest, which runs first in every gate anyway (named:
-#            also with XO_GATE_REPO=0)
+#            also with XO_GATE_REPO=0); its slow tests only when the change
+#            reaches their inputs, by pushq's table (repo_skip, task #1540;
+#            XO_GATE_REPO_ALL=1 runs them all)
 #   short    go test -short over the repository (runs/ excluded)
 #   arm64    the full tests of internal/arm64
 #   llvm     the full tests of internal/llvm, skipped when every file
@@ -1372,8 +1374,30 @@ done
 # (not before an irmanifest alone: it checks nothing, it makes main's
 # manifest)
 [ "$#" -gt 0 ] && [ "$only_irman" = 1 ] && [ "$has_repo" = 0 ] && has_short=1
+# repo_skip (task #1540, #1538: the repo step was the top gate cost, 8660 s
+# over 120 gates in a day, 72 s mean, serial before every concurrent job):
+# go test's -skip pattern for internal/repotest's slow tests (and
+# TestLeadShell's scripts) that no changed path reaches, by pushq.sh's
+# own table and function (pq_fast_slow, pq_fast_skip, read from the
+# worktree's scripts/lead/pushq.sh as pushq_fast_skip_test.sh reads them),
+# so a gate gives the verdicts pushq's fast checks give for the same
+# paths. Nothing to skip (every test runs) when nothing changed against
+# the base (a tier or main check on main's own commit), when
+# XO_GATE_REPO_ALL=1, or when the table cannot be read.
+repo_skip() {
+  local ch
+  [ "${XO_GATE_REPO_ALL:-0}" = 1 ] && return 0
+  ch=$({ git diff --name-only "${XO_GATE_BASE:-$(git merge-base HEAD origin/main 2>/dev/null)}" HEAD 2>/dev/null; git status --porcelain -uall | cut -c4-; } | sort -u)
+  [ -n "$ch" ] || return 0
+  [ -f scripts/lead/pushq.sh ] || return 0
+  ( eval "$(sed -n "/^pq_fast_slow='/,/'\$/p; /^pq_fast_skip() {\$/,/^}\$/p" scripts/lead/pushq.sh)" 2>/dev/null &&
+    [ -n "${pq_fast_slow:-}" ] && command -v pq_fast_skip >/dev/null 2>&1 &&
+    printf '%s\n' "$ch" | pq_fast_skip )
+}
 if { [ "${XO_GATE_REPO:-1}" != 0 ] || [ "$has_repo" = 1 ]; } && [ "$has_short" = 0 ]; then
-  full repo ./internal/repotest
+  rskip=$(repo_skip)
+  [ -n "$rskip" ] && echo "gate.sh: repo: skipping $rskip (the change reaches none of their inputs; pushq's table; the main tier runs them)"
+  full repo ./internal/repotest ${rskip:+-skip "$rskip"}
 fi
 # The pre-check (lead, owner approved 2026-11-15, gate-failures-2026-11.md
 # (F): 11 of 28 failed gates in 2026-11 failed a check of seconds, then
