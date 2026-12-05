@@ -850,18 +850,18 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     out.message_type.push(b_message(syms, f.package, m, proto3, ed_presence)?)
   }
   for e in f.enums {
-    out.enum_type.push(b_enum(e))
+    out.enum_type.push(b_enum(e)?)
   }
   for x in f.extends {
     for fd in b_extend(syms, f.package, x, f.syntax == "proto3")? { out.extension.push(fd) }
   }
   for sv in f.services {
     var sd = ServiceDesc{name: sv.name}
-    let (so, sset) = b_opts(sv.options, SERVICE_OPTS)
+    let (so, sset) = b_opts(sv.options, SERVICE_OPTS)?
     sd.options = so
     sd.options_set = sset
     for r in sv.rpcs {
-      let (mo, mset) = b_opts(r.options, METHOD_OPTS)
+      let (mo, mset) = b_opts(r.options, METHOD_OPTS)?
       let mfull = (if f.package.is_empty() { "" } else { f.package + "." }) + sv.name + "." + r.name
       let in_t = b_method_type(syms, f.package, r.req, mfull, "input")?
       let out_t = b_method_type(syms, f.package, r.resp, mfull, "output")?
@@ -872,7 +872,7 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     }
     out.service.push(sd)
   }
-  let (fo, fset) = b_opts(f.options, FILE_OPTS)
+  let (fo, fset) = b_opts(f.options, FILE_OPTS)?
   out.options = fo
   out.options_set = fset
   b_unique(out)?
@@ -1544,7 +1544,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var d = MessageDesc{name: m.name}
   for (k, o) in m.oneofs.indexed() {
     let oo = if k < m.oneof_options.len() { m.oneof_options[k] } else { [] }
-    let (ob, oset) = b_opts(oo, ONEOF_OPTS)
+    let (ob, oset) = b_opts(oo, ONEOF_OPTS)?
     d.oneof_decl.push(OneofDesc{name: o, options: ob, options_set: oset})
   }
   var entries: List[(Int, MessageDesc)] = []
@@ -1602,7 +1602,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.proto3_optional = true
       fd.oneof_index = Some(m.oneofs.len() + synthetic.len() - 1)
     }
-    let (fo, fset) = b_opts(f.options, FIELD_OPTS)
+    let (fo, fset) = b_opts(f.options, FIELD_OPTS)?
     fd.options = fo
     fd.options_set = fset
     d.field.push(fd)
@@ -1620,20 +1620,20 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       ni += 1
     }
   }
-  for e in m.enums { d.enum_type.push(b_enum(e)) }
+  for e in m.enums { d.enum_type.push(b_enum(e)?) }
   for x in m.extends {
     for fd in b_extend(syms, full, x, proto3)? { d.extension.push(fd) }
   }
   var ri = 0
   for (a, b) in m.extensions {
     let ro = if ri < m.extension_options.len() { m.extension_options[ri] } else { [] }
-    let (eo, eset) = b_opts(ro, EXT_RANGE_OPTS)
+    let (eo, eset) = b_opts(ro, EXT_RANGE_OPTS)?
     d.extension_range.push(ExtensionRange{start: a, end: b + 1, options: eo, options_set: eset})
     ri += 1
   }
   for (a, b) in m.reserved { d.reserved_range.push(ReservedRange{start: a, end: b + 1}) }
   d.reserved_name = m.reserved_names
-  let (mo, mset) = b_opts(m.options, MESSAGE_OPTS)
+  let (mo, mset) = b_opts(m.options, MESSAGE_OPTS)?
   d.options = mo
   d.options_set = mset
   Ok(d)
@@ -1742,7 +1742,7 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
       let xn = if scope.is_empty() { f.name } else { scope + "." + f.name }
       return Err(protoparse.ParseErr{line: 0, col: 0, msg: "extension field ${xn.quote()} has invalid default: ${why}"})
     }
-    let (fo, fset) = b_opts(f.options, FIELD_OPTS)
+    let (fo, fset) = b_opts(f.options, FIELD_OPTS)?
     out.push(FieldDesc{name: f.name, extendee: ext, number: f.num, label: b_label(f), kind: k, type_name: tn,
       default_value: b_default(k, f.default_value), options: fo, options_set: fset, json_name_set: true,
       proto3_optional: proto3 && f.optional,
@@ -1751,15 +1751,15 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
   Ok(out)
 }
 
-fn b_enum(e: protoparse.Enum) -> EnumDesc {
+fn b_enum(e: protoparse.Enum) -> EnumDesc ! protoparse.ParseErr {
   var d = EnumDesc{name: e.name}
   for v in e.values {
-    let (vo, vset) = b_opts(v.options, ENUM_VALUE_OPTS)
+    let (vo, vset) = b_opts(v.options, ENUM_VALUE_OPTS)?
     d.value.push(EnumValueDesc{name: v.name, number: v.num, options: vo, options_set: vset})
   }
   for (a, b) in e.reserved { d.reserved_range.push(ReservedRange{start: a, end: b}) }
   d.reserved_name = e.reserved_names
-  let (eo, eset) = b_opts(e.options, ENUM_OPTS)
+  let (eo, eset) = b_opts(e.options, ENUM_OPTS)?
   d.options = eo
   d.options_set = eset
   d
@@ -1821,7 +1821,7 @@ const FEATURE_FIELDS: List[(Str, Int, Int, Str)] = [
 
 /// The options message of the known options in `opts`, fields in number order (protoc serializes the
 /// options message), and whether any was given.
-fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes, Bool) {
+fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes, Bool) ! protoparse.ParseErr {
   var parts: List[(Int, Bytes)] = []
   for (k, raw) in opts {
     let v = raw.to_str_lossy()
@@ -1829,6 +1829,11 @@ fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes
       if n != k { continue }
       var o = BytesBuilder.new()
       if kind == 0 {
+        // protocompile takes only the identifiers true and false (task #1539:
+        // `deprecated = true1` was read as false)
+        if v != "true" && v != "false" {
+          return Err(protoparse.ParseErr{line: 0, col: 0, msg: "option ${k}: expecting bool, got ${v.quote()}"})
+        }
         pw.wtag(o, num, 0)
         pw.wv(o, if v == "true" { 1 } else { 0 })
       } else if kind == 1 {
@@ -1836,10 +1841,14 @@ fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes
         pw.wv(o, raw.len())
         o.write(raw)
       } else if kind == 2 {
-        var ev = Int.parse(v) ?? 0
+        var found: Int? = Int.parse(v)
         for pair in enums.split(",") {
           let kv = pair.split(":")
-          if kv[0] == v { ev = Int.parse(kv[1]) ?? 0 }
+          if kv[0] == v { found = Int.parse(kv[1]) }
+        }
+        let ev = match found {
+          Some(x) => x
+          None => return Err(protoparse.ParseErr{line: 0, col: 0, msg: "option ${k}: ${v.quote()} is not a value of its enum"})
         }
         pw.wtag(o, num, 0)
         pw.wv(o, ev)
@@ -1848,7 +1857,7 @@ fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes
       } else if kind == 4 {
         let pairs = protoparse.aggregate_pairs(raw)
         if pairs.is_empty() { continue }
-        let (body, _) = b_opts(pairs, aggregate_fields(enums))
+        let (body, _) = b_opts(pairs, aggregate_fields(enums))?
         pw.wtag(o, num, 2)
         pw.wv(o, body.len())
         o.write(body)
@@ -1867,7 +1876,7 @@ fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes
   if !feats.is_empty() {
     for (_, num, kind, _) in known {
       if kind != 5 { continue }
-      let (body, _) = b_opts(feats, FEATURE_FIELDS)
+      let (body, _) = b_opts(feats, FEATURE_FIELDS)?
       var o = BytesBuilder.new()
       pw.wtag(o, num, 2)
       pw.wv(o, body.len())

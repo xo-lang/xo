@@ -1,5 +1,21 @@
 # std/protodesc changes
 
+## 2026-12-05: fix: an option's bool value must be true or false, and an enum value one of its names, as protocompile
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1539 (porting the corpus fuzz's token mutation into the protoparse property: `[deprecated = true1]` built where protocompile refuses it)
+- Go reference: bufbuild/protocompile (internal/goref/protoparse)
+- Test: std/protodesc_test.xo "an option's bool value is the identifier true or false ..." (fails before, passes after); the protoparse property, now with map fields, proto2 groups and streaming rpcs, passes 3000 cases on each of seeds 1 to 4
+- Timing: none
+- Shipped in: not yet released
+
+build read any bool option value other than `true` as false (`deprecated
+= true1` was a false deprecated) and an enum option value that named no
+value of its enum as 0; both are now an error, as protocompile gives one.
+Two gaps the mutation also found are task #1544: an unknown option name
+is still dropped, and a string option given a number is still taken.
+
 ## 2026-12-04: fix: decode keeps unknown fields, zero values that were set, merged options and int32 values as protobuf-go
 
 - Kind: fix

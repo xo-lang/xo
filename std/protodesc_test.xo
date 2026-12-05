@@ -775,6 +775,14 @@ fn pp_source(g: testing.Gen) -> Str {
     lines.push("    int32 p = ${g.int_in(30, 40)};")
     lines.push("  }")
   }
+  if g.chance(3) {
+    lines.push("  map<${g.pick(["string", "int32", "bool"])}, ${g.pick(["int32", "string", "M"])}> mp = 50;")
+  }
+  if proto2 && g.chance(4) {
+    lines.push("  optional group G = 60 {")
+    lines.push("    optional int32 g = 1;")
+    lines.push("  }")
+  }
   if g.chance(2) {
     lines.push("  message Inner {")
     lines.push("    ${g.pick(["int32", "bool", "double"])} z = 1;")
@@ -783,7 +791,7 @@ fn pp_source(g: testing.Gen) -> Str {
   lines.push("}")
   if g.chance(2) {
     lines.push("service S {")
-    lines.push("  rpc F (M) returns (${g.pick(["M", "E"])});")
+    lines.push("  rpc F (${g.pick(["", "stream "])}M) returns (${g.pick(["", "stream "])}${g.pick(["M", "E"])});")
     lines.push("}")
   }
   if ext && g.chance(3) {
@@ -810,4 +818,15 @@ test "std/protoparse's descriptors answer as bufbuild/protocompile (reference in
     }
   }
   g.expect("desc", src.bytes(), got.to_hex())
+}
+
+test "an option's bool value is the identifier true or false, and an enum value one of its names (task #1539)" {
+  let bad = ["int32 a = 1 [deprecated = true1];", "int32 a = 1 [deprecated = 1];", "string a = 1 [ctype = CORD2];"]
+  for f in bad {
+    let src = "syntax = \"proto2\";\nmessage M {\n  optional ${f}\n}\n"
+    let p = protoparse.parse(src).or_fault("parse")
+    expect(build(p, "a.proto").is_err()) == true
+  }
+  let p = protoparse.parse("syntax = \"proto2\";\nmessage M {\n  optional int32 a = 1 [deprecated = false];\n  optional string b = 2 [ctype = CORD];\n}\n").or_fault("parse")
+  expect(build(p, "a.proto").is_ok()) == true
 }
