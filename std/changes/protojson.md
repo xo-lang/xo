@@ -1,5 +1,22 @@
 # std/protojson changes
 
+## 2026-12-04: test: a property against protobuf-go's protojson for the well known types
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1430 (std test gaps)
+- Go reference: protobuf-go v1.36.12 encoding/protojson on dynamicpb of the well known types' descriptors (internal/goref/protojson; the WKT packages are linked for Any's resolver); an error is compared by kind, since this module's texts differ from Go's in their prefix and position
+- Test: std/protojson_test.xo "std/protojson's well known types read and write as protobuf-go's protojson" (5000 cases at seeds 1 to 4)
+- Shipped in: not yet released
+
+Timestamp and Duration (seconds and nanos at their edges and out of range,
+fractions, offsets), Struct, Value and ListValue trees, the nine wrappers,
+FieldMask paths, Empty with unknown fields, and Any of a WKT or of an unknown
+type: each is written as wire bytes and as JSON text, then read back through
+`marshal` and `unmarshal` and compared with protojson's bytes and text. The
+input carries the descriptor as a FileDescriptorProto and the value after
+it, as std/prototext's property does.
+
 ## 2026-12-04: test: the well known types' nanosecond timestamps and negative durations
 
 - Kind: test

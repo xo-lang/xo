@@ -2,7 +2,10 @@
 // encoding/protojson writes (internal/encoding/json/encode.go appendString),
 // runs written as they are.
 
+use std/json
 use std/protodesc
+use std/protowire as pw
+use std/protowkt
 
 test "jstr escapes quotes, backslashes and controls, keeps the rest" {
   expect(jstr("")) == "\"\""
@@ -463,4 +466,202 @@ test "Go's well known types: their JSON forms, from protobuf-go" {
     }
   }
   expect(bad) == []
+}
+
+// The property against protobuf-go v1.36.12's encoding/protojson
+// (internal/goref/protojson, task #1430): the well known types' JSON forms,
+// generated values formatted and parsed on both sides. An error is compared
+// by pj_kind: this module's texts differ from Go's in their prefix and
+// position.
+
+fn pj_wkt_all_file() -> protodesc.FileDesc {
+  var f = pj_wkt_file()
+  f.message_type.push(protodesc.MessageDesc{name: "Timestamp", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]})
+  f.message_type.push(protodesc.MessageDesc{name: "Duration", field: [pj_f("seconds", 1, protodesc.TYPE_INT64), pj_f("nanos", 2, protodesc.TYPE_INT32)]})
+  f
+}
+
+/// The goref's input: a uvarint length and the descriptor's bytes, the
+/// name's length and bytes, then the payload.
+fn pj_input(desc: Bytes, name: Str, payload: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  pw.wv(b, desc.len())
+  b.write(desc)
+  pw.wv(b, name.bytes().len())
+  b.write_str(name)
+  b.write(payload)
+  b.freeze()
+}
+
+const PJ_TS_SECS: List[Int] = [0, 1, -1, 5, 946684800, 1700000000, 253402300799, 253402300800, -62135596800, -62135596801]
+const PJ_NANOS: List[Int] = [0, 1, -1, 5, 999999999, -999999999, 500000000, 123456789, -500000000]
+
+fn pj_ts(g: testing.Gen) -> protowkt.Timestamp {
+  protowkt.Timestamp{seconds: g.pick(PJ_TS_SECS), nanos: Int32.wrapping_from(g.pick(PJ_NANOS))}
+}
+
+fn pj_du(g: testing.Gen) -> protowkt.Duration {
+  protowkt.Duration{seconds: g.pick(PJ_TS_SECS), nanos: Int32.wrapping_from(g.pick(PJ_NANOS))}
+}
+
+fn pj_strs(g: testing.Gen) -> List[Str] {
+  var xs: List[Str] = []
+  for _ in 0..g.int_in(0, 4) {
+    xs.push(g.pick(["", "a", "fooBar", "a.b.c", "foo_bar", "x1", "\u{e9}", "a..b", "-"]))
+  }
+  xs
+}
+
+fn pj_jval(g: testing.Gen, depth: Int) -> json.Value {
+  if depth <= 0 {
+    return g.pick([json.Value.Null, json.Value.Bool(b: true), json.Value.Bool(b: false),
+      json.Value.Int(n: g.int_in(-5, 5)), json.Value.Num(n: g.pick([0.5, -1.5, 1e300])),
+      json.Value.Str(s: g.pick(["", "x", "héllo", "\u{1}", "a b"]) )])
+  }
+  match g.int_in(0, 3) {
+    0 => {
+      var items: List[json.Value] = []
+      for _ in 0..g.int_in(0, 3) {
+        items.push(pj_jval(g, depth - 1))
+      }
+      json.Value.List(items: items)
+    }
+    1 => {
+      var fields: List[(Str, json.Value)] = []
+      for _ in 0..g.int_in(0, 3) {
+        fields.push((g.pick(["a", "b", "c", ""]), pj_jval(g, depth - 1)))
+      }
+      json.Value.Object(fields: fields)
+    }
+    _ => pj_jval(g, 0)
+  }
+}
+
+/// An object value (a Struct is always an object, so its wire builder
+/// cannot draw another kind).
+fn pj_jobj(g: testing.Gen) -> json.Value {
+  var fields: List[(Str, json.Value)] = []
+  for _ in 0..g.int_in(0, 3) {
+    fields.push((g.pick(["a", "b", "c", ""]), pj_jval(g, 1)))
+  }
+  json.Value.Object(fields: fields)
+}
+
+/// A generated value of msg as wire bytes (the marshal direction).
+fn pj_wire(g: testing.Gen, msg: Str) -> Bytes {
+  match msg {
+    "google.protobuf.Timestamp" => protowkt.encode_timestamp(pj_ts(g))
+    "google.protobuf.Duration" => protowkt.encode_duration(pj_du(g))
+    "google.protobuf.Struct" => protowkt.encode_struct(protowkt.struct_from_json(pj_jobj(g)).or_fault("struct"))
+    "google.protobuf.Value" => protowkt.encode_value(protowkt.value_from_json(pj_jval(g, 2)).or_fault("value"))
+    "google.protobuf.ListValue" => {
+      var items: List[json.Value] = []
+      for _ in 0..g.int_in(0, 3) {
+        items.push(pj_jval(g, 1))
+      }
+      protowkt.encode_list_value(protowkt.list_from_json(items).or_fault("list"))
+    }
+    "google.protobuf.DoubleValue" => protowkt.encode_double_value(protowkt.DoubleValue{value: g.pick([0.0, -0.0, 1.5, 1e300, -2.5])})
+    "google.protobuf.FloatValue" => protowkt.encode_float_value(protowkt.FloatValue{value: Float32(Float(g.pick([0, 1, -1, 16777217])))})
+    "google.protobuf.Int64Value" => protowkt.encode_int64_value(protowkt.Int64Value{value: g.pick([0, 1, -1, Int.min + 1, Int.max])})
+    "google.protobuf.UInt64Value" => protowkt.encode_uint64_value(protowkt.UInt64Value{value: UInt64.from_bits(g.pick([0, 1, -1]))})
+    "google.protobuf.Int32Value" => protowkt.encode_int32_value(protowkt.Int32Value{value: Int32.wrapping_from(g.pick([0, 1, -1, -2147483648, 2147483647]))})
+    "google.protobuf.UInt32Value" => protowkt.encode_uint32_value(protowkt.UInt32Value{value: UInt32.wrapping_from(g.pick([0, 1, 4294967295]))})
+    "google.protobuf.BoolValue" => protowkt.encode_bool_value(protowkt.BoolValue{value: g.pick([true, false])})
+    "google.protobuf.StringValue" => protowkt.encode_string_value(protowkt.StringValue{value: g.pick(["", "x", "héllo", "a\"b"])})
+    "google.protobuf.BytesValue" => protowkt.encode_bytes_value(protowkt.BytesValue{value: g.pick([b"", b"\x00\x01", b"abc"])})
+    "google.protobuf.FieldMask" => protowkt.encode_field_mask(protowkt.FieldMask{paths: pj_strs(g)})
+    "google.protobuf.Empty" => protowkt.encode_empty(protowkt.Empty{unknown: g.pick([b"", b"\x08\x01"])})
+    _ => {
+      let inner = pj_wire(g, "google.protobuf.Duration")
+      let url = g.pick(["type.googleapis.com/google.protobuf.Duration", "type.googleapis.com/google.protobuf.Timestamp", "type.googleapis.com/no.Such", ""])
+      protowkt.encode_any(protowkt.Any{type_url: url, value: if g.chance(4) { b"\xff" } else { inner }})
+    }
+  }
+}
+
+/// A generated JSON text of msg (the unmarshal direction), as bytes.
+fn pj_json(g: testing.Gen, msg: Str) -> Bytes {
+  let text = match msg {
+    "google.protobuf.Timestamp" => {
+      let date = g.pick(["1970-01-01T00:00:00", "2000-01-01T00:00:00", "0001-01-01T00:00:00", "9999-12-31T23:59:59", "2024-02-29T12:34:56", "10000-01-01T00:00:00", "2000-13-01T00:00:00", "1977-01-01T00:00:00"])
+      let frac = g.pick(["", ".5", ".123456789", ".1234567891", ",5", ".000000000", "."])
+      let suffix = g.pick(["Z", "+01:00", "-08:00", ""])
+      "\"${date}${frac}${suffix}\""
+    }
+    "google.protobuf.Duration" => "\"${g.pick(["0s", "1s", "1.5s", "-1.5s", "0.000000001s", "10000000000s", "1", "1.s", "-0.5s", "315576000000s", "315576000001s"])}\""
+    "google.protobuf.Struct" => json.encode(pj_jval(g, 2)).to_str() ?? ""
+    "google.protobuf.Value" => json.encode(pj_jval(g, 2)).to_str() ?? ""
+    "google.protobuf.ListValue" => {
+      var items: List[json.Value] = []
+      for _ in 0..g.int_in(0, 3) {
+        items.push(pj_jval(g, 1))
+      }
+      json.encode(json.Value.List(items: items)).to_str() ?? ""
+    }
+    "google.protobuf.DoubleValue" => g.pick(["0", "1.5", "1e400", "\"NaN\"", "\"Infinity\"", "true"])
+    "google.protobuf.FloatValue" => g.pick(["0", "1.5", "1e40", "\"-Infinity\""])
+    "google.protobuf.Int64Value" => g.pick(["0", "2", "\"2\"", "9223372036854775808", "\"abc\""])
+    "google.protobuf.UInt64Value" => g.pick(["0", "\"3\"", "-1", "18446744073709551616"])
+    "google.protobuf.Int32Value" => g.pick(["0", "4", "2147483648", "\"x\""])
+    "google.protobuf.UInt32Value" => g.pick(["0", "5", "-1", "4294967296"])
+    "google.protobuf.BoolValue" => g.pick(["true", "false", "1", "\"true\""])
+    "google.protobuf.StringValue" => g.pick(["\"\"", "\"x\"", "1", "null"])
+    "google.protobuf.BytesValue" => g.pick(["\"\"", "\"AQI=\"", "\"AQI\"", "1", "\"%%%\""])
+    "google.protobuf.FieldMask" => "\"${g.pick(["fooBar,baz", "a", "foo_bar", "", "a.b.c", "x,,y"])}\""
+    "google.protobuf.Empty" => g.pick(["{}", "{\"x\":1}", "[]", "1"])
+    _ => {
+      let kind = g.pick(["google.protobuf.Duration", "google.protobuf.Timestamp", "no.Such"])
+      match kind {
+        "google.protobuf.Duration" => "{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"${g.pick(["1.500s", "0s", "bad"])}\"}"
+        "google.protobuf.Timestamp" => "{\"@type\":\"type.googleapis.com/google.protobuf.Timestamp\",\"value\":\"${g.pick(["1970-01-01T00:00:00Z", "bad"])}\"}"
+        _ => "{\"@type\":\"type.googleapis.com/no.Such\",\"x\":1}"
+      }
+    }
+  }
+  text.bytes()
+}
+
+fn pj_kind2(e: JsonErr) -> Str {
+  let t = e.display()
+  if t.contains("unexpected EOF") {
+    "eof"
+  } else if t.contains("invalid path") {
+    "invalid path"
+  } else if t.contains("invalid value") {
+    "invalid"
+  } else if t.contains("duplicate field") {
+    "duplicate"
+  } else if t.contains("unknown field") {
+    "unknown"
+  } else if t.contains("syntax") || t.contains("unexpected token") {
+    "syntax"
+  } else {
+    "other"
+  }
+}
+
+test "std/protojson's well known types read and write as protobuf-go's protojson (task #1430)" for g: testing.Gen {
+  testing.reference("protojson")
+  let f = pj_wkt_all_file()
+  let r = registry([f])
+  let desc = protodesc.encode(f)
+  let msg = g.pick(["google.protobuf.Timestamp", "google.protobuf.Duration", "google.protobuf.Struct", "google.protobuf.Value", "google.protobuf.ListValue", "google.protobuf.DoubleValue", "google.protobuf.FloatValue", "google.protobuf.Int64Value", "google.protobuf.UInt64Value", "google.protobuf.Int32Value", "google.protobuf.UInt32Value", "google.protobuf.BoolValue", "google.protobuf.StringValue", "google.protobuf.BytesValue", "google.protobuf.FieldMask", "google.protobuf.Empty", "google.protobuf.Any"])
+  if g.bool() {
+    let text = pj_json(g, msg)
+    let got = match unmarshal(r, msg, text.to_str_lossy()) {
+      Ok(w) => "ok ${w.to_hex()}"
+      Err(e) => "err ${pj_kind2(e)}"
+    }
+    g.expect("umj", pj_input(desc, msg, text), got.bytes().to_hex())
+  } else {
+    let wire = pj_wire(g, msg)
+    let got = match marshal(r, msg, wire) {
+      Ok(s) => "ok ${s}"
+      // a marshal error's text has no Go counterpart (a packed Any's
+      // value that does not parse, say), so only that it failed
+      Err(_) => "err"
+    }
+    g.expect("mj", pj_input(desc, msg, wire), got.bytes().to_hex())
+  }
 }
