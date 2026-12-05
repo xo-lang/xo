@@ -1,5 +1,28 @@
 # std/http changes
 
+## 2026-12-05: fix: a response with no length and no chunked encoding closes, as net/http's readTransfer
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1489's HTTP/1.1 property (the Go swap): a 099 or a bare 200 response head
+- Go reference: Go 1.26.11 net/http transfer.go readTransfer and fixLength, response.go ReadResponse, request.go readRequest (isH2Upgrade)
+- Test: std/native/llrt/http1_test.xo "std/http's HTTP/1.1 response parsing agrees with Go's net/http on generated and mutated messages (task #1489)" (5,000 cases on seeds 1 to 4), and the fixed rows for the close, HEAD's Content-Length and the preface
+- Timing: none
+- Shipped in: not yet released
+
+A response framed neither by Content-Length nor by Transfer-Encoding ends at
+the connection's close, and readTransfer sets Close for it. parse_response
+left close false for an HTTP/1.1 response with no length, so the client kept
+a connection whose body had ended (a bare `HTTP/1.1 200 OK\r\n\r\n`, or a
+99 status line). A HEAD response now reports the Content-Length field it
+carried (readTransfer's parseContentLength) where it reported 0, and the
+HTTP/2 preface's request reports ContentLength -1 as readRequest's
+isH2Upgrade does. The request and response parsers are now checked against
+net/http's ReadRequest and ReadResponse (with the server's readRequest
+checks) and Go's textproto over 5,000 generated and mutated messages on
+seeds 1 to 4, and over Go's readrequest_test.go vectors.
+
+
 ## 2026-12-04: fix: a request's keepalive PING is answered only by its own ack, within ping_timeout of its send
 
 - Kind: fix

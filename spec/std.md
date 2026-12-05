@@ -2460,6 +2460,11 @@ enum HttpErr { Io(msg: Str), Canceled }
   connects and sends nothing, or a slow one, cannot hold an HTTPS
   connection past them; a handshake past its deadline closes the
   connection without a reply.
+- A field line with whitespace between the field name and its colon
+  (`X-A : v`) is refused (400), where net/http's `ReadRequest` accepts it
+  and stores the name with the space. RFC 9112 section 5.1 makes the
+  refusal what a server MUST do (task #1489: a deliberate divergence from
+  Go, kept as the safe side for a proxy).
 - A body over the cap (`with_max_body`'s, else the default: 64 MB, or
   `XO_HTTP_MAX_BODY` bytes) is `413` with MaxBytesReader's text and the
   connection closes, before the handler runs, whether the body has a

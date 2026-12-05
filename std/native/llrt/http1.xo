@@ -1314,7 +1314,10 @@ fn head_of(method: Str, target: Str, major: Int, minor: Int, url: neturl.Url, qu
   } else if have_ev && !ev.is_empty() {
     expect_other = true
   }
-  let head = Head{method: method, target: target, major: major, minor: minor, headers: headers, host: rhost, url: url, query: query, clen: clen, chunked: chunked, close: close, wants10ka: wants10ka, wantsclose: wantsclose, expect100: expect100, expect_other: expect_other, h2up: h2up, fields: fields, trailer: trailer}
+  // the HTTP/2 client preface: net/http's readRequest sets its
+  // ContentLength -1 after readTransfer (isH2Upgrade, request.go)
+  let hclen = if h2up { -1 } else { clen }
+  let head = Head{method: method, target: target, major: major, minor: minor, headers: headers, host: rhost, url: url, query: query, clen: hclen, chunked: chunked, close: close, wants10ka: wants10ka, wantsclose: wantsclose, expect100: expect100, expect_other: expect_other, h2up: h2up, fields: fields, trailer: trailer}
   Parse{res: OK, used: used, head: head, status: 0, reason: ""}
 }
 
@@ -4002,7 +4005,7 @@ pub fn parse_response(s: Str, eof: Bool, method: Str) -> RespHead {
       }
     }
   }
-  let close = major < 1 || closing || (major == 1 && minor == 0 && !keep_alive)
+  var close = major < 1 || closing || (major == 1 && minor == 0 && !keep_alive)
   var drop: List[Str] = []
   if closing && at11 {
     drop.push("Connection")
@@ -4047,12 +4050,21 @@ pub fn parse_response(s: Str, eof: Bool, method: Str) -> RespHead {
     }
     clen = v
   }
-  var length = clen
+  var real = clen
   if method == "HEAD" || code / 100 == 1 || code == 204 || code == 304 {
-    length = 0
+    real = 0
   } else if chunked {
-    length = -1
+    real = -1
     drop.push("Content-Length")
+  }
+  // readTransfer reports a HEAD response's Content-Length field as it was
+  // carried; any other response reports the body's real length
+  let length = if method == "HEAD" { clen } else { real }
+  // readTransfer: a response with no Content-Length and no chunked
+  // encoding ends at the connection's close, so the connection closes
+  // (task #1489: found by the Go swap; a 099 or a bare 200 head)
+  if real == -1 && !chunked && !(code / 100 == 1 || code == 204 || code == 304) {
+    close = true
   }
   // fixTrailer
   if chunked {

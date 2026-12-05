@@ -7,6 +7,7 @@
 
 use native/llrt/raw
 use native/rt
+use std/testing
 
 const CN_NAMES: List[Str] = ["Host", "Accept", "Cookie", "User-Agent", "Connection", "Content-Type", "Authorization", "Content-Length", "Accept-Encoding", "Accept-Language", "X-Request-Id", "Etag", "Hostname", "Accept-Charset", "Content-Types", "Te", "a", "x-a-b-c"]
 
@@ -170,4 +171,591 @@ test "a CANCEL reset read once the request's deadline passed is the deadline" {
   expect(reset_is_deadline(rst, 0, 2000)) == false
   expect(reset_is_deadline("stream error: stream ID 3; PROTOCOL_ERROR; received from peer", 1000, 2000)) == false
   expect(reset_is_deadline("stream error: stream ID 3; CANCEL", 1000, 2000)) == false
+}
+
+// ---------------------------------------------------------------------------
+// HTTP/1.1 message parsing against Go's net/http (task #1489): the same
+// bytes through parse_head, parse_response and chunked, and through
+// internal/goref/http's net/http.ReadRequest, ReadResponse and
+// textproto.ReadMIMEHeader. The answers are the canonical text
+// internal/goref/http/main.go writes ("bad", or "ok ...").
+
+/// The hex of s's bytes, as internal/goref/http writes a value or a body.
+fn h1_hex(s: Str) -> Str { s.bytes().to_hex() }
+
+fn h1_bit(v: Bool) -> Str { if v { "1" } else { "0" } }
+
+/// The name=hex pairs of a [name, value, ...] list merged as net/http's
+/// Header map merges a repeated name (values joined with ", " in the
+/// order received), sorted and joined with "|", as internal/goref/http
+/// writes a header or a trailer.
+fn h1_pairs_text(pairs: List[Str]) -> Str {
+  var names: List[Str] = []
+  var vals: List[Str] = []
+  var i = 0
+  while i < pairs.len() {
+    let k = pairs[i]
+    match names.index_of(k) {
+      Some(j) => vals[j] = vals[j] + ", " + pairs[i + 1]
+      None => {
+        names.push(k)
+        vals.push(pairs[i + 1])
+      }
+    }
+    i += 2
+  }
+  var parts: List[Str] = []
+  for k in names.sort() {
+    let j = names.index_of(k) ?? 0
+    parts.push(k + "=" + h1_hex(vals[j]))
+  }
+  parts.join("|")
+}
+
+/// net/http's ReadRequest answer for msg, rendered as the goref's
+/// renderReq: "bad", or "ok m=... t=... p=M.m host=... clen=...
+/// chunked=0|1 close=0|1 h=NAME=HEX|... body=HEX tr=NAME=HEX|...".
+fn h1_request_answer(msg: Bytes) -> Str {
+  let s = match msg.to_str() {
+    Some(v) => v
+    None => return "bad"
+  }
+  let p = parse_head(s, true)
+  if p.res != OK {
+    return "bad"
+  }
+  let h = p.head
+  var body = ""
+  var tr = ""
+  if h.chunked {
+    let c = chunked(raw.str_slice(s, p.used, s.len()), true)
+    if c.res != HB_OK {
+      return "bad"
+    }
+    body = c.body
+    tr = h1_pairs_text(c.trailers)
+  } else if h.clen > 0 {
+    let b = s.bytes()
+    if p.used + h.clen > b.len() {
+      return "bad"
+    }
+    body = raw.str_slice(s, p.used, p.used + h.clen)
+  }
+  "ok m=${h.method} t=${h.target} p=${h.major}.${h.minor} host=${h.host} clen=${h.clen} chunked=${h1_bit(h.chunked)} close=${h1_bit(h.close)} h=${h1_pairs_text(h.headers)} body=${h1_hex(body)} tr=${tr}"
+}
+
+// The fixed messages the probe and the unit rows use: accepted and
+// rejected requests, bodies by Content-Length and chunked, trailers,
+// duplicated Content-Length, Content-Length with Transfer-Encoding, a
+// close, and cuts.
+fn h1_request_cases() -> List[Str] {
+  [
+    "GET /a?b=1 HTTP/1.1\r\nHost: h\r\nAccept: */*\r\n\r\n",
+    "POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello",
+    "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n5\r\nhello\r\n0\r\nX-T: v\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\nX-A: 1\r\n\r\n",
+    "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+    "POST /d HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!",
+    "POST /s HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    "HEAD / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+    "POST /t HTTP/1.1\r\nHost: h\r\nTorrent: x\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
+    "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello",
+    "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\nxx",
+    "GET / HTTP/1.1\r\nHost: h\r\nTrailer: X-T\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: h\r\nX-Fold: a\r\n b\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: h\r\nX-A : v\r\n\r\n",
+    "GET / HTTP/1.1\nHost: h\n\n",
+    "GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nab",
+    "GET /a b HTTP/1.1\r\nHost: h\r\n\r\n",
+    "GET  HTTP/1.1\r\nHost: h\r\n\r\n",
+    "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n",
+    "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nX-U: v\r\n\r\n",
+    "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+    "CONNECT h:443 HTTP/1.1\r\nHost: h:443\r\n\r\n",
+    "GET http://h/p?q HTTP/1.1\r\nHost: h\r\n\r\n",
+  ]
+}
+
+test "http1's HTTP/1.1 request parsing: the net/http answers on fixed messages (task #1489)" {
+  let want = [
+    "ok m=GET t=/a?b=1 p=1.1 host=h clen=0 chunked=0 close=0 h=Accept=2a2f2a body= tr=",
+    "ok m=POST t=/p p=1.1 host=h clen=5 chunked=0 close=0 h=Content-Length=35 body=68656c6c6f tr=",
+    "ok m=POST t=/c p=1.1 host=h clen=-1 chunked=1 close=0 h= body=68656c6c6f tr=X-T=76",
+    "ok m=GET t=/ p=1.1 host=h clen=0 chunked=0 close=1 h=Connection=636c6f7365|X-A=31 body= tr=",
+    "ok m=GET t=/ p=1.0 host= clen=0 chunked=0 close=0 h=Connection=6b6565702d616c697665 body= tr=",
+    "bad",
+    "ok m=POST t=/s p=1.1 host=h clen=-1 chunked=1 close=0 h= body=68656c6c6f tr=",
+    "ok m=HEAD t=/ p=1.1 host=h clen=0 chunked=0 close=0 h=Connection=6b6565702d616c697665 body= tr=",
+    "ok m=POST t=/t p=1.1 host=h clen=0 chunked=0 close=0 h=Torrent=78 body= tr=",
+    "bad",
+    "ok m=POST t=/ p=1.1 host=h clen=5 chunked=0 close=0 h=Content-Length=35 body=68656c6c6f tr=",
+    "bad",
+    "ok m=GET t=/ p=1.1 host=h clen=0 chunked=0 close=0 h=Trailer=582d54 body= tr=",
+    "ok m=GET t=/ p=1.1 host=h clen=0 chunked=0 close=0 h=X-Fold=612062 body= tr=",
+    "bad",
+    "ok m=GET t=/ p=1.1 host=h clen=0 chunked=0 close=0 h= body= tr=",
+    "bad",
+    "bad",
+    "bad",
+    "bad",
+    "ok m=POST t=/c p=1.1 host=h clen=-1 chunked=1 close=0 h= body=68656c6c6f tr=X-U=76",
+    "ok m=PRI t=* p=2.0 host= clen=-1 chunked=0 close=1 h= body= tr=",
+    "ok m=CONNECT t=h:443 p=1.1 host=h:443 clen=0 chunked=0 close=0 h= body= tr=",
+    "ok m=GET t=http://h/p?q p=1.1 host=h clen=0 chunked=0 close=0 h= body= tr=",
+  ]
+  let cases = h1_request_cases()
+  expect(cases.len()) == want.len()
+  for i in 0..cases.len() {
+    expect(h1_request_answer(cases[i].bytes()) == want[i])
+  }
+}
+
+fn h1_pick(g: testing.Gen, xs: List[Str]) -> Str { xs[g.int_in(0, xs.len() - 1)] }
+
+/// n characters from a set that any field or body may hold.
+fn h1_rand_text(g: testing.Gen, n: Int) -> Str {
+  let cs = ["a", "b", "Z", "0", "1", " ", "-", "\t"]
+  var s = ""
+  var i = 0
+  while i < n {
+    s = s + h1_pick(g, cs)
+    i += 1
+  }
+  s
+}
+
+fn h1_gen_field(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 13)
+  if k == 0 {
+    "Accept: */*"
+  } else if k == 1 {
+    "X-A: " + h1_pick(g, ["1", "v", "a b", "x=y"])
+  } else if k == 2 {
+    "Connection: " + h1_pick(g, ["close", "keep-alive", "close, keep-alive", "upgrade"])
+  } else if k == 3 {
+    "Expect: " + h1_pick(g, ["100-continue", "x", "100-Continue"])
+  } else if k == 4 {
+    "Pragma: no-cache"
+  } else if k == 5 {
+    "Cookie: a=1; b=2"
+  } else if k == 6 {
+    "Content-Type: text/plain"
+  } else if k == 7 {
+    "User-Agent: x"
+  } else if k == 8 {
+    "Te: trailers"
+  } else if k == 9 {
+    "Upgrade: websocket"
+  } else if k == 10 {
+    "X-Dup: " + h1_pick(g, ["1", "2"])
+  } else if k == 11 {
+    "X-Dup: " + h1_pick(g, ["3", "1"])
+  } else if k == 12 {
+    "Authorization: Basic eA=="
+  } else {
+    "x-lower: y"
+  }
+}
+
+/// A chunked body: 0 to 3 chunks, an optional trailer field, ending with
+/// the empty chunk; the sizes are a hex digit, sometimes in another case
+/// or with a chunk extension.
+fn h1_gen_chunked(g: testing.Gen) -> Str {
+  let sizes = ["0", "1", "2", "3", "4", "5", "6", "7", "8"]
+  let n = g.int_in(0, 3)
+  var out = ""
+  var i = 0
+  while i < n {
+    let len = g.int_in(0, 8)
+    let data = h1_rand_text(g, len)
+    let size = if g.chance(12) { h1_pick(g, ["A", "5;ext=1", " 5", "5 ", "05"]) } else { sizes[len] }
+    out = out + size + "\r\n" + data + "\r\n"
+    i += 1
+  }
+  out = out + "0\r\n"
+  if g.chance(2) {
+    out = out + "X-T: " + h1_pick(g, ["v", "1", "a b"]) + "\r\n"
+  }
+  if g.chance(3) {
+    out = out + "X-U: v\r\n"
+  }
+  out + "\r\n"
+}
+
+/// A chunked body that may be malformed: a bad size, a cut line, a chunk
+/// longer than the input.
+fn h1_gen_chunked_bad(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 3)
+  if k == 0 {
+    h1_pick(g, ["z", "-1", "", "99999999999999999999", "5x", " 5", "5 "]) + "\r\nhello\r\n0\r\n\r\n"
+  } else if k == 1 {
+    "5\r\nhel"
+  } else if k == 2 {
+    "5\r\nhello"
+  } else {
+    "5\r\nhello\r\n0\r\nX-T"
+  }
+}
+
+// The mutations: a flipped case, a cut, a duplicated line, a bare LF, an
+// extra CR, a deleted byte, an inserted continuation line, a bad token
+// byte. A field line with whitespace before its colon (X-A : v) is never
+// made: RFC 9112 section 5.1 makes refusing it what a server MUST do, and
+// http1 refuses it (a fixed row asserts it) where net/http's ReadRequest
+// accepts it and keeps the name with the space. A deliberate divergence
+// from Go, spec/std.md 4.4 (task #1489).
+fn h1_splice(t: Str, at: Int, del: Int, ins: Str) -> Str {
+  let b = t.bytes()
+  (b[..at] + ins.bytes() + b[at + del..]).to_str() ?? t
+}
+
+fn h1_mutate(g: testing.Gen, s: Str) -> Str {
+  var t = s
+  let n = g.int_in(0, 4)
+  var i = 0
+  while i < n {
+    let b = t.bytes()
+    let k = g.int_in(0, 7)
+    if b.is_empty() {
+      break
+    }
+    if k == 0 {
+      let at = g.int_in(0, t.len() - 1)
+      let c = Int(b[at])
+      let d = if c >= 97 && c <= 122 { c - 32 } else if c >= 65 && c <= 90 { c + 32 } else { c }
+      t = (b[..at] + Bytes.from_list([UInt8(d)]) + b[at + 1..]).to_str() ?? t
+    } else if k == 1 {
+      t = t.bytes()[..g.int_in(0, t.len())].to_str() ?? t
+    } else if k == 2 {
+      // duplicate a line
+      let lines = t.split("\r\n")
+      if !lines.is_empty() {
+        let pick = lines[g.int_in(0, lines.len() - 1)]
+        var out: List[Str] = []
+        var done = false
+        for l in lines {
+          out.push(l)
+          if !done && l == pick {
+            out.push(pick)
+            done = true
+          }
+        }
+        t = out.join("\r\n")
+      }
+    } else if k == 3 {
+      // one CRLF becomes a bare LF
+      let at = g.int_in(0, t.len() - 1)
+      t = (b[..at] + b"\n" + b[at + 1..]).to_str() ?? t
+    } else if k == 4 {
+      // an extra CR before a line's LF
+      let at = g.int_in(0, t.len())
+      t = h1_splice(t, at, 0, "\r")
+    } else if k == 5 {
+      let at = g.int_in(0, t.len() - 1)
+      t = (b[..at] + b[at + 1..]).to_str() ?? t
+    } else if k == 6 {
+      // a continuation line after a field
+      let lines = t.split("\r\n")
+      if !lines.is_empty() {
+        let pick = g.int_in(0, lines.len() - 1)
+        var out: List[Str] = []
+        for (j, l) in lines.indexed() {
+          out.push(l)
+          if j == pick && !l.is_empty() {
+            out.push(" X-Fold: v")
+          }
+        }
+        t = out.join("\r\n")
+      }
+    } else {
+      // a byte that is no token
+      let at = g.int_in(0, t.len() - 1)
+      let c = h1_pick(g, ["\x01", "\x7f", "\"", "(", "\\"])
+      t = (b[..at] + c.bytes() + b[at + 1..]).to_str() ?? t
+    }
+    i += 1
+  }
+  t
+}
+
+/// A generated request: a method, target and version, 0 to 2 Host fields,
+/// 0 to 4 other fields, one framing (none, Content-Length, chunked,
+/// Content-Length with Transfer-Encoding, duplicate Content-Length, or a
+/// malformed chunked body), then 0 to 4 mutations. ASCII with CRLF only.
+fn h1_request_gen(g: testing.Gen) -> Bytes {
+  let methods = ["GET", "POST", "PUT", "HEAD", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT", "get", "FOO"]
+  let targets = ["/", "/a", "/a/b?x=1&y=2", "http://h/p?q", "*", "/%41", "/a..%2f", "h:443", "/x%20y"]
+  let vers = ["HTTP/1.1", "HTTP/1.0", "HTTP/0.9", "HTTP/2.0"]
+  var s = h1_pick(g, methods) + " " + h1_pick(g, targets) + " " + h1_pick(g, vers) + "\r\n"
+  let nh = g.int_in(0, 3)
+  if nh >= 1 {
+    s = s + "Host: " + h1_pick(g, ["h", "h:8080", "example.com", "[::1]:80", ""]) + "\r\n"
+  }
+  if nh >= 2 {
+    s = s + "Host: " + h1_pick(g, ["h", "a"]) + "\r\n"
+  }
+  let nf = g.int_in(0, 4)
+  var i = 0
+  while i < nf {
+    s = s + h1_gen_field(g) + "\r\n"
+    i += 1
+  }
+  var body = ""
+  let mode = g.int_in(0, 6)
+  if mode == 1 {
+    s = s + "Content-Length: 0\r\n"
+  } else if mode == 2 {
+    let n = g.int_in(1, 12)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    body = h1_rand_text(g, n)
+  } else if mode == 3 {
+    s = s + "Transfer-Encoding: " + h1_pick(g, ["chunked", "Chunked", "chunked, gzip", "identity"]) + "\r\n"
+    if g.chance(2) {
+      s = s + "Trailer: " + h1_pick(g, ["X-T", "X-T, X-U"]) + "\r\n"
+    }
+    body = h1_gen_chunked(g)
+  } else if mode == 4 {
+    let n = g.int_in(1, 8)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    s = s + "Transfer-Encoding: chunked\r\n"
+    body = h1_gen_chunked(g)
+  } else if mode == 5 {
+    let n = g.int_in(0, 8)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    s = s + "Content-Length: " + (if g.chance(2) { "${n}" } else { "${n + 1}" }) + "\r\n"
+    body = h1_rand_text(g, n)
+  } else if mode == 6 {
+    s = s + "Transfer-Encoding: chunked\r\n"
+    if g.chance(2) {
+      s = s + "Trailer: X-T\r\n"
+    }
+    body = h1_gen_chunked_bad(g)
+  }
+  h1_mutate(g, s + "\r\n" + body).bytes()
+}
+
+// Go's own readrequest_test.go vectors (Go 1.26.11), with the answers
+// internal/goref/http gives from net/http (reqTests' first three, and
+// badRequestTests): the absolute form with many fields, the plain host,
+// a scheme-relative path kept a path, a bogus path, CONNECT's bad host,
+// two Content-Lengths, a HEAD with two, and a field line leading space or
+// tab. Task #1489.
+test "http1's parsing of Go's net/http readrequest_test.go vectors (task #1489)" {
+  let cases = [
+    "GET http://www.techcrunch.com/ HTTP/1.1\r\nHost: www.techcrunch.com\r\nUser-Agent: Fake\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-us,en;q=0.5\r\nAccept-Encoding: gzip,deflate\r\nAccept-Charset: ISO-8859-1,utf-8;q=0.7,*;q=0.7\r\nKeep-Alive: 300\r\nContent-Length: 7\r\nProxy-Connection: keep-alive\r\n\r\nabcdef\n???",
+    "GET / HTTP/1.1\r\nHost: foo.com\r\n\r\n",
+    "GET //user@host/is/actually/a/path/ HTTP/1.1\r\nHost: test\r\n\r\n",
+    "GET ../../../../etc/passwd HTTP/1.1\r\nHost: test\r\n\r\n",
+    "CONNECT []%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a HTTP/1.0\r\n\r\n",
+    "POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc",
+    "HEAD / HTTP/1.1\r\nHost: foo\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n1234",
+    "GET / HTTP/1.1\r\n Host: foo\r\n\r\n",
+    "GET / HTTP/1.1\r\n\tHost: foo\r\n\r\n",
+  ]
+  let want = [
+    "ok m=GET t=http://www.techcrunch.com/ p=1.1 host=www.techcrunch.com clen=7 chunked=0 close=0 h=Accept=746578742f68746d6c2c6170706c69636174696f6e2f7868746d6c2b786d6c2c6170706c69636174696f6e2f786d6c3b713d302e392c2a2f2a3b713d302e38|Accept-Charset=49534f2d383835392d312c7574662d383b713d302e372c2a3b713d302e37|Accept-Encoding=677a69702c6465666c617465|Accept-Language=656e2d75732c656e3b713d302e35|Content-Length=37|Keep-Alive=333030|Proxy-Connection=6b6565702d616c697665|User-Agent=46616b65 body=6162636465660a tr=",
+    "ok m=GET t=/ p=1.1 host=foo.com clen=0 chunked=0 close=0 h= body= tr=",
+    "ok m=GET t=//user@host/is/actually/a/path/ p=1.1 host=test clen=0 chunked=0 close=0 h= body= tr=",
+    "bad",
+    "bad",
+    "bad",
+    "bad",
+    "bad",
+    "bad",
+  ]
+  expect(cases.len()) == want.len()
+  for i in 0..cases.len() {
+    expect(h1_request_answer(cases[i].bytes()) == want[i])
+  }
+}
+
+test "std/http's HTTP/1.1 request parsing agrees with Go's net/http on generated and mutated messages (task #1489)" for g: testing.Gen {
+  testing.reference("http")
+  let msg = h1_request_gen(g)
+  g.expect("request", msg, h1_request_answer(msg))
+}
+
+/// Whether Go reads a body for a response of this status: every status but
+/// 1xx, 204 and 304 (net/http's bodyAllowedForStatus).
+fn h1_body_allowed(status: Int) -> Bool {
+  if status >= 100 && status <= 199 {
+    return false
+  }
+  status != 204 && status != 304
+}
+
+/// net/http's ReadResponse answer for a response to method, rendered as
+/// the goref's renderResp: "bad", or "ok s=... clen=... chunked=0|1
+/// close=0|1 h=... body=HEX tr=...". The request method is the two byte
+/// big endian length and then its bytes, as the goref reads it.
+fn h1_response_answer(method: Str, msg: Bytes) -> Str {
+  let s = match msg.to_str() {
+    Some(v) => v
+    None => return "bad"
+  }
+  let p = parse_response(s, true, method)
+  if p.res != OK {
+    return "bad"
+  }
+  var body = ""
+  var tr = ""
+  if method != "HEAD" && h1_body_allowed(p.status) {
+    if p.chunked {
+      let c = chunked(raw.str_slice(s, p.used, s.len()), true)
+      if c.res != HB_OK {
+        return "bad"
+      }
+      body = c.body
+      tr = h1_pairs_text(c.trailers)
+    } else if p.clen >= 0 {
+      if p.used + p.clen > s.len() {
+        return "bad"
+      }
+      body = raw.str_slice(s, p.used, p.used + p.clen)
+    } else {
+      body = raw.str_slice(s, p.used, s.len())
+    }
+  }
+  "ok s=${p.status} clen=${p.clen} chunked=${h1_bit(p.chunked)} close=${h1_bit(p.close)} h=${h1_pairs_text(p.headers)} body=${h1_hex(body)} tr=${tr}"
+}
+
+/// The method prefix the goref's response kind reads: a two byte big
+/// endian length, then the method.
+fn h1_response_input(method: Str, msg: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_be(method.len(), 2)
+  b.write(method.bytes())
+  b.write(msg)
+  b.freeze()
+}
+
+fn h1_response_cases() -> List[Str] {
+  [
+    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nX-A: 1\r\n\r\nabc",
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n5\r\nhello\r\n0\r\nX-T: v\r\n\r\n",
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nhi",
+    "HTTP/1.1 204 No Content\r\nContent-Length: 3\r\n\r\nabc",
+    "HTTP/1.1 304 Not Modified\r\nContent-Length: 3\r\n\r\nabc",
+    "HTTP/1.1 100 Continue\r\nX-A: 1\r\n\r\nHTTP/1.1 200 OK\r\n\r\n",
+    "HTTP/1.0 200 OK\r\nX-A: 1\r\n\r\nbody",
+    "HTTP/1.1 099 Odd\r\nStatus: 99\r\nX-A: 1\r\n\r\nabc",
+    "HTTP/1.1 2000 Too Long\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 abc Bad\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 200 two words here\r\nContent-Length: 3\r\n\r\nabc",
+    "HTTP/1.1 200 OK\r\nX-Fold: a\r\n b\r\nContent-Length: 3\r\n\r\nabc",
+    "HTTP/1.1 200 OK\r\nX-A : 1\r\nContent-Length: 3\r\n\r\nabc",
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nxx",
+    "HTTP/1.1 200 OK\r\n\r\n",
+    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello",
+    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello",
+    "HTTP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 200 OK\nX-A: 1\n\nabc",
+    "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab",
+    "\r\n",
+  ]
+}
+
+test "http1's HTTP/1.1 response parsing: the net/http answers on fixed messages (task #1489)" {
+  let want = [
+    "ok s=200 clen=3 chunked=0 close=0 h=Content-Length=33|X-A=31 body=616263 tr=",
+    "ok s=200 clen=-1 chunked=1 close=0 h= body=68656c6c6f tr=X-T=76",
+    "ok s=200 clen=-1 chunked=1 close=0 h= body=68656c6c6f tr=",
+    "ok s=200 clen=2 chunked=0 close=1 h=Content-Length=32 body=6869 tr=",
+    "ok s=204 clen=0 chunked=0 close=0 h=Content-Length=33 body= tr=",
+    "ok s=304 clen=0 chunked=0 close=0 h=Content-Length=33 body= tr=",
+    "ok s=100 clen=0 chunked=0 close=0 h=X-A=31 body= tr=",
+    "ok s=200 clen=-1 chunked=0 close=1 h=X-A=31 body=626f6479 tr=",
+    "ok s=99 clen=-1 chunked=0 close=1 h=Status=3939|X-A=31 body=616263 tr=",
+    "bad",
+    "bad",
+    "ok s=200 clen=0 chunked=0 close=0 h=Content-Length=30 body= tr=",
+    "ok s=200 clen=3 chunked=0 close=0 h=Content-Length=33 body=616263 tr=",
+    "ok s=200 clen=3 chunked=0 close=0 h=Content-Length=33|X-Fold=612062 body=616263 tr=",
+    "ok s=200 clen=3 chunked=0 close=0 h=Content-Length=33|X-A =31 body=616263 tr=",
+    "bad",
+    "ok s=200 clen=-1 chunked=0 close=1 h= body= tr=",
+    "bad",
+    "ok s=200 clen=5 chunked=0 close=0 h=Content-Length=35 body=68656c6c6f tr=",
+    "ok s=200 clen=0 chunked=0 close=0 h=Content-Length=30 body= tr=",
+    "ok s=200 clen=-1 chunked=0 close=1 h=X-A=31 body=616263 tr=",
+    "bad",
+    "bad",
+  ]
+  let cases = h1_response_cases()
+  expect(cases.len()) == want.len()
+  for i in 0..cases.len() {
+    expect(h1_response_answer("GET", cases[i].bytes()) == want[i])
+  }
+  // a response to HEAD keeps the Content-Length it carried and reads no
+  // body; an unknown length is -1 and does not close
+  expect(h1_response_answer("HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".bytes()) == "ok s=200 clen=3 chunked=0 close=0 h=Content-Length=33 body= tr=")
+  expect(h1_response_answer("HEAD", "HTTP/1.1 200 OK\r\n\r\n".bytes()) == "ok s=200 clen=-1 chunked=0 close=0 h= body= tr=")
+  expect(h1_response_answer("HEAD", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".bytes()) == "ok s=200 clen=-1 chunked=1 close=0 h= body= tr=")
+  expect(h1_response_answer("HEAD", "HTTP/1.1 204 No Content\r\nContent-Length: 3\r\n\r\n".bytes()) == "ok s=204 clen=3 chunked=0 close=0 h=Content-Length=33 body= tr=")
+  expect(h1_response_answer("HEAD", "HTTP/1.1 304 Not Modified\r\n\r\n".bytes()) == "ok s=304 clen=-1 chunked=0 close=0 h= body= tr=")
+}
+
+fn h1_gen_status(g: testing.Gen) -> Str {
+  h1_pick(g, [
+    "HTTP/1.1 200 OK", "HTTP/1.1 204 No Content", "HTTP/1.1 304 Not Modified",
+    "HTTP/1.0 200 OK", "HTTP/1.1 100 Continue", "HTTP/1.1 404 Not Found",
+    "HTTP/1.1 500 Internal Server Error", "HTTP/1.1 200", "HTTP/1.1 200 two words",
+    "HTTP/1.1 099 Odd", "HTTP/1.1 999 Odd", "HTTP/2.0 200 OK", "HTTP/0.9 200 OK",
+    "HTTP/1.1 2000 Long", "HTTP/1.1 abc Bad",
+  ])
+}
+
+/// A generated response: a status line, 0 to 4 fields (no Set-Cookie: a
+/// response's Header view keeps its first value where this render joins
+/// them, decision 0288, tested in std/http), one framing (none, a body to
+/// the end of the stream, Content-Length, chunked, Content-Length with
+/// Transfer-Encoding, duplicate Content-Length), then 0 to 4 mutations.
+fn h1_response_gen(g: testing.Gen) -> Bytes {
+  var s = h1_gen_status(g) + "\r\n"
+  let nf = g.int_in(0, 4)
+  var i = 0
+  while i < nf {
+    s = s + h1_gen_field(g) + "\r\n"
+    i += 1
+  }
+  var body = ""
+  let mode = g.int_in(0, 6)
+  if mode == 1 {
+    let n = g.int_in(1, 12)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    body = h1_rand_text(g, n)
+  } else if mode == 2 {
+    let n = g.int_in(1, 12)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    body = h1_rand_text(g, n) + h1_rand_text(g, g.int_in(0, 4))
+  } else if mode == 3 {
+    s = s + "Transfer-Encoding: " + h1_pick(g, ["chunked", "Chunked", "chunked, gzip", "identity"]) + "\r\n"
+    if g.chance(2) {
+      s = s + "Trailer: " + h1_pick(g, ["X-T", "X-T, X-U"]) + "\r\n"
+    }
+    body = h1_gen_chunked(g)
+  } else if mode == 4 {
+    let n = g.int_in(1, 8)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    s = s + "Transfer-Encoding: chunked\r\n"
+    body = h1_gen_chunked(g)
+  } else if mode == 5 {
+    let n = g.int_in(0, 8)
+    s = s + "Content-Length: " + "${n}" + "\r\n"
+    s = s + "Content-Length: " + (if g.chance(2) { "${n}" } else { "${n + 1}" }) + "\r\n"
+    body = h1_rand_text(g, n)
+  } else if mode == 6 {
+    body = h1_rand_text(g, g.int_in(0, 12))
+  }
+  h1_mutate(g, s + "\r\n" + body).bytes()
+}
+
+test "std/http's HTTP/1.1 response parsing agrees with Go's net/http on generated and mutated messages (task #1489)" for g: testing.Gen {
+  testing.reference("http")
+  let method = if g.chance(5) { "HEAD" } else { "GET" }
+  let msg = h1_response_gen(g)
+  g.expect("response", h1_response_input(method, msg), h1_response_answer(method, msg))
 }
