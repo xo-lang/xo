@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [pushq-xostale-rebuild-seed-failures.md](pushq-xostale-rebuild-seed-failures.md): Observed 2026-12-05: a pushq xostale rebuild failed on its seeds (an older checkout xo, then the release seed's SmokeXo) and a retry with the same shared cache passed; rerun once before chasing the tree (task #1450).
 - [exclusive-pass-lease-holds-whole-host.md](exclusive-pass-lease-holds-whole-host.md): Observed 2026-12-04: OFF_EXCLUSIVE on hosts 2 to 4 held every gate slot; offload.sh now makes non-timing exclusive jobs 2-slot memory jobs (#1446)
 - [store-link-unwind-span-open-end.md](store-link-unwind-span-open-end.md): Observed 2026-12-04: a --std-module test's fault never ended: the store link dropped the compact unwind entries of every function after a replaced weak definition that ended its section (task #1438).
 - [std-copied-corpus-helper-needs-uses-rand.md](std-copied-corpus-helper-needs-uses-rand.md): Observed 2026-12-03: a helper copied from internal/stdtest/testdata/corpus into std/M_test.xo failed XO0701 "is pure, but performs rand" until it said `uses rand`, though the corpus copy compiles (task #1259)
