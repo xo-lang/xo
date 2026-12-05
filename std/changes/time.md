@@ -1,5 +1,27 @@
 # std/time changes
 
+## 2026-12-04: test: a Go reference property for formats, zones, durations and rounding
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1431 (test gaps; std/timego's property covers Go layouts and fixed offsets only, not std/time's own layout text in real zones)
+- Go reference: Go 1.26's time package (Format, ParseInLocation, Duration.String, ParseDuration, Truncate, Round and Zone)
+- Test: std/testing_test.xo "std/time formats, parses, adds and rounds as Go's time package", "std/time prints and parses durations as Go's time package" and "std/time truncates and rounds as Go's time package" (5000 cases on each of seeds 1 to 4)
+- Shipped in: not yet released
+
+The property lives in std/testing_test.xo: std/testing imports std/time, so a
+std/time_test.xo property would make an import cycle. It compares Format,
+the parse of the formatted text back, offset_at and abbreviation_at, Add and
+Sub, Duration.display and Duration.parse, truncate and round against Go for
+1970 to 2037 in eight zones with letter abbreviations. Left out as
+documented differences: Go's Parse leniencies (one digit numeric field,
+extra spaces) where std/time's parse is strict; a text without a year (1970
+here, year 0 in Go); a civil time in a gap or overlap with no {offset}
+(std/time refuses it); a numeric zone abbreviation ("+1030" in the tz data
+for Australia/Lord_Howe), which Go's MST layout formats but cannot parse;
+Duration.parse trims its text; and parse error texts, which are std/time's
+own.
+
 ## 2026-11-19: fix: Civil.format of years -1 to -999 and of offsets under a minute
 
 - Kind: fix

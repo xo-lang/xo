@@ -4635,3 +4635,128 @@ test "Float.log, log2 and log1p answer Go's no-FMA math (reference internal/gore
   }
   g.expect(kind, fl_bytes(bits), fl_bytes(got.to_bits()).to_hex())
 }
+// std/time's property lives here, not in a std/time_test.xo: std/testing
+// imports std/time, so one there would make an import cycle (task #1431).
+// Against Go's time package (internal/goref/time, `xo test --fuzz --ref`): Format, Parse, Duration.String and
+// ParseDuration, Add and Sub across zones from the embedded zone data, and
+// Truncate and Round. The layouts are the module's constants, which the
+// reference program holds in Go's form.
+//
+// std/timego's property already covers Go layouts and fixed offsets; this
+// one is std/time's own layout text in real zones.
+
+/// Zones with letter abbreviations only: Go's "MST" layout element cannot
+/// read a numeric one, and Australia/Lord_Howe ("+1030") and
+/// Pacific/Chatham ("+1245") have those in the tz data, so a {zone} text
+/// in them parses here and not in Go (std/time matches the abbreviation,
+/// as its spec says).
+const TIME_ZONES: List[Str] = [
+  "UTC", "America/New_York", "Europe/Berlin", "Asia/Kolkata",
+  "Australia/Sydney", "America/Sao_Paulo", "Europe/London", "Africa/Cairo",
+]
+
+/// The module's layouts, in the order the reference program holds their
+/// Go form.
+const TIME_LAYOUTS: List[Str] = [time.RFC3339, time.DATE, time.TIME, time.DATE_TIME, time.RFC1123, time.RFC1123Z]
+
+const TIME_MUTATE_CHARS: List[Str] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "x", "X", ":", ".", "/", "-", "+", ",", " ", "T", "Z"]
+
+/// The zone of a name, each constant so only the eight are embedded (a
+/// run time name embeds the whole database).
+fn time_zone(name: Str) -> time.Zone ! time.ZoneErr {
+  match name {
+    "UTC" => Ok(time.utc())
+    "America/New_York" => time.zone("America/New_York")
+    "Europe/Berlin" => time.zone("Europe/Berlin")
+    "Asia/Kolkata" => time.zone("Asia/Kolkata")
+    "Australia/Sydney" => time.zone("Australia/Sydney")
+    "America/Sao_Paulo" => time.zone("America/Sao_Paulo")
+    "Europe/London" => time.zone("Europe/London")
+    "Africa/Cairo" => time.zone("Africa/Cairo")
+    _ => Err(time.ZoneErr.Unknown(name: name))
+  }
+}
+
+fn time_nanos(t: Time) -> Int { (t - Time.UNIX_EPOCH).nanos() }
+
+fn time_at(ns: Int) -> Time { Time.UNIX_EPOCH + Duration.from_nanos(ns) }
+
+/// text with one character swapped for one of another set (never a width
+/// change: Go's Parse reads a numeric field of one or two digits where
+/// std/time's is strict, so a cut or an added digit compares the two
+/// parsers' widths, not their results).
+fn time_mutate(g: testing.Gen, text: Str) -> Str {
+  let b = text.bytes()
+  if b.is_empty() {
+    return text
+  }
+  let i = g.int_in(0, b.len() - 1)
+  let c = g.pick(TIME_MUTATE_CHARS)
+  (b[0..i] + c.bytes() + b[i + 1..]).to_str() ?? text
+}
+
+test "std/time formats, parses, adds and rounds as Go's time package (task #1431)" for g: testing.Gen {
+  testing.reference("time")
+  let zone_name = TIME_ZONES[g.int_in(0, TIME_ZONES.len() - 1)]
+  let z = time_zone(zone_name).or_fault(zone_name)
+  // 1970 to 2037: before 1970 many zones have a numeric abbreviation in the
+  // tz data ("+0630" for Asia/Kolkata in 1945), which Go's "MST" Format
+  // writes and its Parse cannot read back
+  let ns = g.int_in(0, 67 * 365 * 86400) * 1000000000 + g.int_in(0, 999999999)
+  let t = time_at(ns)
+  let li = g.int_in(0, TIME_LAYOUTS.len() - 1)
+  let text = time.format(t, z, TIME_LAYOUTS[li])
+  g.expect("fmt", "${li}\t${ns}\t${zone_name}".bytes(), text.bytes().to_hex())
+  // the text parsed back in the zone (not mutated: Go's Parse reads a one
+  // digit field, skips extra spaces and is lenient where std/time's parse is
+  // strict by its spec, so a changed text compares the two parsers' rules,
+  // not their results)
+  let p = text
+  // only a parse that both take is compared: std/time refuses a civil time
+  // in a gap or overlap with no {offset} or {zone} by its spec, where Go's
+  // Parse silently chooses one, and its error text is its own (Xo layouts)
+  match time.parse(p, TIME_LAYOUTS[li], z) {
+    Ok(x) => g.expect("parse", "${li}\t${p}\t${zone_name}".bytes(), "ok ${time_nanos(x)}".bytes().to_hex())
+    Err(_) => ()
+  }
+  // the time.zone's offset and abbreviation at that instant
+  let off = z.offset_at(t).nanos() / 1000000000
+  g.expect("zone", "${ns}\t${zone_name}".bytes(), "${off} ${z.abbreviation_at(t)}".bytes().to_hex())
+  // Add, and Sub
+  let add = g.int_in(0 - 3 * 86400, 3 * 86400) * 1000000000 + g.int_in(0, 999999999)
+  let sub = ns + g.int_in(0 - 60, 60 * 86400) * 1000000000
+  let sum = time_nanos(t + Duration.from_nanos(add))
+  let diff = time_nanos(t) - sub
+  g.expect("add", "${ns}\t${add}\t${sub}".bytes(), "${sum} ${diff}".bytes().to_hex())
+}
+
+test "std/time prints and parses durations as Go's time package (task #1431)" for g: testing.Gen {
+  testing.reference("time")
+  var ns = g.int_in(0, 3000000000) * 1000000000 + g.int_in(0, 999999999)
+  if g.chance(2) {
+    ns = 0 - ns
+  }
+  g.expect("dur", "${ns}".bytes(), Duration.from_nanos(ns).display().bytes().to_hex())
+  // a duration text parsed back, one in three changed first
+  var dt = g.pick(["0s", "1h30m", "300ms", "2h45m10.5s", "1ns", "1000ns", "1us", "1ms", "-1.5s", "1m0s", "24h", "1.000000001s", "999999999h"])
+  if g.chance(3) {
+    dt = time_mutate(g, dt)
+  }
+  let got = match Duration.parse(dt) {
+    Ok(d) => "ok ${d.nanos()}"
+    Err(_) => "err"
+  }
+  g.expect("pdur", dt.bytes(), got.bytes().to_hex())
+}
+
+test "std/time truncates and rounds as Go's time package (task #1431)" for g: testing.Gen {
+  testing.reference("time")
+  var ns = g.int_in(0, 130 * 365 * 86400) * 1000000000 + g.int_in(0, 999999999)
+  if g.chance(2) {
+    ns = 0 - ns
+  }
+  let d = g.pick([1, 1000, 1000000, 1000000000, 60000000000, 3600000000000, 86400000000000, 604800000000000])
+  let t = time_at(ns)
+  g.expect("round", "trunc\t${ns}\t${d}".bytes(), "${time_nanos(time.truncate(t, Duration.from_nanos(d)))}".bytes().to_hex())
+  g.expect("round", "round\t${ns}\t${d}".bytes(), "${time_nanos(time.round(t, Duration.from_nanos(d)))}".bytes().to_hex())
+}
