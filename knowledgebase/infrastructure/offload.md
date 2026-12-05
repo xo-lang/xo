@@ -1474,3 +1474,15 @@ without that host; a gate outside a lease moves to the next host once
 rerun: the gate ends rc 7 or 4 and says to rerun it. A real failure (rc 1)
 is never rerun. Tests: offload_gate_test.sh (9 rows fail at the base).
 Last verified: 2026-12-05.
+
+Since task #1497 (2026-12-05, from #1492: the rerun was refused as a stale
+base, and a fresh gate was placed on host 2 again while its ssh still timed
+out): the gate reports the lost host with `heavyd hostlost ENV`, and heavyd
+grants that host's lanes no new lease until a probe that does real work
+passes (offload.sh --has-free 12 over ssh, at most every
+HEAVYD_LOST_PROBE_SEC, 60; heavyd lost.go), where the TCP reach probe
+alone (#693) had a cached "up". A gate inside its lease gates the commit
+and base the outer run checked (OFFGATE_HEAD, OFFGATE_MAIN) and skips the
+stale check the outer run made, so a rerun an hour later is not refused.
+Tests: heavyd TestLostHostDownUntilProbe; offload_gate_test.sh "lost host"
+rows (4 fail at the base). Last verified: 2026-12-05.
