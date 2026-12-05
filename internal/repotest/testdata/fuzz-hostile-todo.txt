@@ -8,4 +8,3 @@ grpcfuzz_test.go
 otlpfuzz_test.go
 tlsfuzz_test.go
 udpfuzz_test.go
-x509fuzz_test.go
