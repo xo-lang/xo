@@ -1182,7 +1182,9 @@ concurrency goldens for the scheduler or race), and every one only for a
 runtime, LLVM backend or driver change; ctier's rotating llvm shards run
 every one (toolchain.md, decision 0657's 2026-12-05 addendum). A failure
 in an untouched area's sanitizer golden therefore shows on ctier, not in
-the gate. Last verified: 2026-12-05.
+the gate. Each ctier run adds one sanitizer-only quarter lease
+(`ctier-SHA-llvmsan-K`, about 220 s of step on host 4), so ctier covers
+all 339 in 4 runs (task #1452). Last verified: 2026-12-05.
 
 ## Exclusive jobs on the pass lanes (task #1446, lead 2026-12-04)
 

@@ -1179,6 +1179,18 @@ case ${XO_GATE_LLVM_PART:-} in
   *) echo "gate.sh: XO_GATE_LLVM_PART wants J/P, got $XO_GATE_LLVM_PART"; exit 2 ;;
 esac
 llvm_step() {
+    # XO_GATE_LLVM_SAN_SHARD=K/N (ctier's llvmsan unit, task #1452): only
+    # the sanitizer goldens (TestGoldenTasks, TestGoldenASan) of golden
+    # shard K of N, every one of them (no area scope), so ctier covers all
+    # of them in N runs while gates run only the touched area's (#1451)
+    if [ -n "${XO_GATE_LLVM_SAN_SHARD:-}" ]; then
+      case $XO_GATE_LLVM_SAN_SHARD in [1-9]*/[1-9]*) ;; *) echo "gate.sh: XO_GATE_LLVM_SAN_SHARD wants K/N, got $XO_GATE_LLVM_SAN_SHARD"; return 2 ;; esac
+      unset XO_LLVM_SAN_ALL XO_LLVM_SAN_AREA
+      XO_LLVM_GOLDENS=$(llvm_shard_goldens "${XO_GATE_LLVM_SAN_SHARD%/*}" "${XO_GATE_LLVM_SAN_SHARD#*/}"); export XO_LLVM_GOLDENS
+      echo "llvm: sanitizer shard $XO_GATE_LLVM_SAN_SHARD: TestGoldenTasks and TestGoldenASan on $(echo "$XO_LLVM_GOLDENS" | tr ',' '\n' | grep -c .) goldens"
+      full llvm ./internal/llvm -run '^(TestGoldenTasks|TestGoldenASan)$'
+      return
+    fi
     if [ -n "$llvm_shard_n" ] && [ "$llvm_shard_k" = 0 ]; then
       sel_tests='TestGolden|TestGoldenSplit|TestGoldenGoParity|TestDebugInfoSameOutputLLVM|TestGoldenTasks|TestGoldenASan'
       sk=$(gate_skip internal/llvm)

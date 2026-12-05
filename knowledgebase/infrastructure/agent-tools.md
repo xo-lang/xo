@@ -382,6 +382,8 @@ yourself.
   goldens, a scheduler or race change the concurrency goldens), every one
   for a runtime core, other runtime, LLVM backend or driver change
   (`gate-areas.py --san`, log line `llvm sanitizer goldens:`; task #1451).
+  ctier runs every sanitizer golden within 4 runs: a sanitizer-only
+  quarter each run (`llvmsan:K/4`, `XO_GATE_LLVM_SAN_SHARD`; task #1452).
   A gate that builds its base's whole manifest (a compiler change, or no
   manifest for the base) shares it into the host's `/work/in` under
   irman's name with a `.gate` mark (gate.sh `ir_share`, decision #87 of

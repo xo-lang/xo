@@ -2464,7 +2464,11 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   other @rt path, @llvmbe or @driver sets `XO_LLVM_SAN_ALL=1` (every
   one). ctier's llvm shards 1 to 4 set no scope and run every sanitizer
   golden of their CRC-32 share, so a full rotation (5 runs) runs all 339.
-  Last verified: 2026-12-05.
+  Each ctier run also adds a sanitizer-only quarter (unit `llvmsan:K/4`,
+  K = run mod 4 + 1, gate.sh `XO_GATE_LLVM_SAN_SHARD=K/N`: TestGoldenTasks
+  and TestGoldenASan on that quarter, about 220 s on host 4; task #1452),
+  so 4 runs (about 2 days) cover all 339; `CTIER_SAN_SHARDS=0` turns it
+  off. Last verified: 2026-12-05.
   The arm64 step's tests that build every golden (TestGoldenRun,
   TestGoldenRunSpill, TestGoldenRunHeapGuard, TestGoldenPassesOff,
   TestDebugInfoSameCode) follow the llvm step's selection
