@@ -161,3 +161,66 @@ test "Windows: kill ends the job, close twice is no error" uses (proc, clock) {
   t.close()
   expect(t.kill().is_err())
 }
+
+// task #1479: the argument and environment encoding, fuzzed. The child
+// prints its arguments NUL separated through od (any byte survives,
+// newlines too) and then its environment through od, so the bytes the
+// child sees are compared with the bytes the Cmd was given.
+const ARGENV_SCRIPT: Str = "printf '%s\\0' \"$@\" | od -An -tx1; echo ARGEND; env | od -An -tx1"
+
+fn argenv_hex(s: Str) -> Str {
+  s.bytes().to_hex()
+}
+
+fn od_hex(s: Str) -> Str {
+  var out = ""
+  for ch in s.runes() {
+    let t = "${ch}"
+    if ("0123456789abcdef" + "ABCDEF").contains(t) {
+      out += t
+    }
+  }
+  out
+}
+
+test "spawn carries generated argument and environment bytes" for g: testing.Gen uses proc {
+  testing.reference("proctree")
+  if target.os == TargetOs.Windows {
+    return
+  }
+  var args: List[Str] = []
+  for _ in 0..g.int_in(0, 5) {
+    var s = ""
+    for _ in 0..g.int_in(0, 6) {
+      s += g.pick(["a", "b", " ", "\\t", "\"", "'", "$", "\\\\", "\\n", "é", "-", "=", "@"])
+    }
+    args.push(s)
+  }
+  var envs: List[(Str, Str)] = []
+  for _ in 0..g.int_in(0, 3) {
+    var name = ""
+    for _ in 0..g.int_in(1, 6) {
+      name += g.pick(["A", "B", "C", "_", "1"])
+    }
+    var v = ""
+    for _ in 0..g.int_in(0, 6) {
+      v += g.pick(["a", " ", "$", "'", "é", "-", "="])
+    }
+    envs.push((name, v))
+  }
+  var cmd = os.proc.cmd("/bin/sh", ["-c", ARGENV_SCRIPT, "x"] + args).env(os.env.only([]))
+  for (name, v) in envs {
+    cmd = cmd.set_env(name, v)
+  }
+  let out = cmd.output() ?? e => fault("${e.display()}")
+  var lines: List[Str] = ["${args.len()}"]
+  for a in args {
+    lines.push(argenv_hex(a))
+  }
+  lines.push("${envs.len()}")
+  for (name, v) in envs {
+    lines.push(argenv_hex(name))
+    lines.push(argenv_hex(v))
+  }
+  g.expect("argenv", lines.join("\n").bytes(), out.stdout.to_hex())
+}

@@ -1,0 +1,117 @@
+// proctree stress program (decision 0616 section 2, task #1479): every
+// task starts process trees (a shell with a background grandchild, a
+// grandchild that moved to a group of its own, two grandchildren, a
+// session) and stops each tree with that tree's own kill; a fresh
+// listing must then show the tree's root and grandchildren gone. No
+// process is signalled by name: the program only stops the trees it
+// started. Linux and macOS; a Windows build stops at once.
+//
+//   main [MINUTES (30)] [TASKS (8)]
+use std/proctree
+
+/// The resident set in KiB (VmRSS), or 0 where /proc is not there.
+fn rss_kib(os: Os) -> Int {
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+/// The first line the child wrote, as an Int (the background pid).
+fn read_pid(c: Child) -> Int ! ProcErr uses proc {
+  let l = c.read_line()? ?? ""
+  Ok(Int.parse(l.trim()) ?? 0)
+}
+
+/// Whether pid is listed, after up to 3 s (a killed grandchild is handed
+/// to init, which reaps it a moment later).
+fn listed(os: Os, clock: Clock, pid: Int) -> Bool ! ProcErr uses (proc, clock) {
+  for _ in 0..300 {
+    for e in proctree.list(os.proc)? {
+      if e.pid == pid {
+        return Ok(true)
+      }
+    }
+    clock.sleep(10ms)
+  }
+  Ok(false)
+}
+
+/// One tree started and stopped: how many processes it had, or the fault.
+fn round(os: Os, clock: Clock, i: Int) -> Int ! Str uses (proc, clock) {
+  let v = i % 4
+  var (t, c, g) = if v == 0 {
+    let (t, c) = proctree.spawn(os.proc.cmd("/bin/sh", ["-c", "sleep 300 & echo $!; wait"])) ?? e => return Err("${e}")
+    (t, c, read_pid(c).map_err(fn(e) { "${e}" })?)
+  } else if v == 1 {
+    let (t, c) = proctree.spawn(os.proc.cmd("/bin/sh", ["-c", "/bin/sh -mc 'sleep 300 & echo $!; wait' & wait"])) ?? e => return Err("${e}")
+    (t, c, read_pid(c).map_err(fn(e) { "${e}" })?)
+  } else if v == 2 {
+    let (t, c) = proctree.spawn(os.proc.cmd("/bin/sleep", ["300"]), session: true) ?? e => return Err("${e}")
+    (t, c, 0)
+  } else {
+    let (t, c) = proctree.spawn(os.proc.cmd("/bin/sh", ["-c", "sleep 300 & sleep 300 & echo $!; wait"])) ?? e => return Err("${e}")
+    (t, c, read_pid(c).map_err(fn(e) { "${e}" })?)
+  }
+  let ps = t.pids() ?? e => return Err("${e}")
+  if ps.len() == 0 {
+    return Err("round ${i}: no process listed before the kill")
+  }
+  if g > 0 && !ps.contains(g) {
+    return Err("round ${i}: the grandchild ${g} not among ${ps}")
+  }
+  t.kill() ?? e => return Err("round ${i}: kill: ${e}")
+  c.wait().ignore_err("the tree was killed")
+  if listed(os, clock, c.pid()).map_err(fn(e) { "${e}" })? {
+    return Err("round ${i}: the root ${c.pid()} outlived its tree")
+  }
+  if g > 0 && listed(os, clock, g).map_err(fn(e) { "${e}" })? {
+    return Err("round ${i}: the grandchild ${g} outlived its tree")
+  }
+  t.close()
+  Ok(ps.len())
+}
+
+fn main(os: Os) ! {
+  if target.os == TargetOs.Windows {
+    os.stdio.println("proctree stress: not supported on Windows")
+    return
+  }
+  let args = os.env.args()
+  let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
+  let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 8 } else { 8 }
+  let clock = os.clock
+  let end = clock.now() + Duration.from_secs(Float(minutes * 60))
+  let samples = Mutex.new(0)   // peak rss, KiB
+  let ops = scope s {
+    s.spawn_background(fn() {
+      while true {
+        clock.sleep(10s)
+        let r = rss_kib(os)
+        samples.with(fn(var p) { if r > p { p = r } })
+      }
+    })
+    var hs: List[Task[Int, Str]] = []
+    for t in 0..tasks {
+      hs.push(s.spawn(fn() -> Int ! Str {
+        var n = 0
+        var i = t
+        while clock.now() < end {
+          n += round(os, clock, i)?
+          i += tasks
+        }
+        n
+      }))
+    }
+    var total = 0
+    for h in hs {
+      total += h.await.map_err(fn(e) { "a task: ${e}" })?
+    }
+    total
+  }
+  let peak = samples.with_read(fn(p) { p })
+  os.stdio.println("proctree stress: ${ops} trees spawned and stopped by ${tasks} tasks in ${minutes} min, 0 faults, 0 leaked processes, peak rss ${peak / 1024} MB, pass")
+}
