@@ -1,5 +1,33 @@
 # prelude changes
 
+## 2026-12-05: perf: split with an absent separator builds one list sized once (task #1553)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1553 (perf-gaps-2026-12-05.md: bench/perf/strsplit split_absent 1.367 of Go on linux/arm64 host 1; 1.16 on host 2, 0.89 on the Mac)
+- Go reference: strings.Split (genSplit counts first and makes a slice of one)
+- Test: internal/arm64 TestSplitAbsentCost (683,604,373 instructions with the base xo, over its 650M ceiling; passes after)
+- Timing: ab-host on host 1, bench/perf/strsplit split_absent 20: wall 0.861 (0.811 to 0.94); callgrind 334 to 276 instructions a call
+- Shipped in: not yet released
+
+A separator of two or more bytes that s does not hold now gives a list of
+capacity one holding a view of s, where an empty list grew on its push.
+
+## 2026-12-05: perf: trim_start_chars and trim_end_chars shaped as trim_chars (task #1552)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1552 (perf-gaps-2026-12-05.md: bench/perf/trimchars trim_end 1.365 and trim_start 1.298 of Go on linux/arm64 host 1, 1.37 on the Mac)
+- Go reference: strings.TrimLeft and strings.TrimRight (the same fast paths: one ASCII byte, an ASCII set, runes)
+- Test: std/native/llrt scan tests and std/testing_test.xo's Go reference properties (task #1539) unchanged and passing; no time guard (4% of the instructions is inside a ceiling's noise)
+- Timing: ab-host on host 1, bench/perf/trimchars trim_end 6: wall 0.961 (0.951 to 0.971); on the Mac 1.449 to 1.308 of Go's cycles for trim_end, 1.498 to 1.350 for trim_start
+- Shipped in: not yet released
+
+The one byte scan now runs inline and the set path is a tail call to a
+function that builds the set and scans in one frame, as trim_chars has
+since task #302; before, the set path's call needed a frame in the entry
+function and the byte path was a call of its own.
+
 ## 2026-12-05: perf: an Int's text alone is one string sized once (task #1546)
 
 - Kind: perf

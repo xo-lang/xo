@@ -67,23 +67,28 @@ fn index_all() -> Int {
 fn main(os: Os) {
   let args = os.env.args()
   let w = if args.len() > 0 { args[0] } else { "none" }
+  // reps (optional, default 1) repeats the workload, summing the checksums,
+  // so an A/B run passes xo bench's 100 ms floor (task #1552)
+  let reps = if args.len() > 1 { Int.parse(args[1]) ?? 1 } else { 1 }
   var n = 0
-  if w == "trim" {
-    n = trim_all()
-  } else if w == "trim_start" {
-    n = trim_start_all()
-  } else if w == "trim_end" {
-    n = trim_end_all()
-  } else if w == "one" {
-    n = trim_with(" ")
-  } else if w == "pair" {
-    n = trim_with(" \t")
-  } else if w == "abc" {
-    n = trim_with("abc")
-  } else if w == "uni" {
-    n = trim_with("é✓")
-  } else if w == "index" {
-    n = index_all()
+  for _ in 0..reps {
+    if w == "trim" {
+      n += trim_all()
+    } else if w == "trim_start" {
+      n += trim_start_all()
+    } else if w == "trim_end" {
+      n += trim_end_all()
+    } else if w == "one" {
+      n += trim_with(" ")
+    } else if w == "pair" {
+      n += trim_with(" \t")
+    } else if w == "abc" {
+      n += trim_with("abc")
+    } else if w == "uni" {
+      n += trim_with("é✓")
+    } else if w == "index" {
+      n += index_all()
+    }
   }
   os.stdio.println("${w} ${n}")
 }
