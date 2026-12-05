@@ -360,12 +360,20 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
       }
       if idx <= 61 {
         let (off, kn, vn) = static_at(idx)
+        // maxstr bounds the name and the value of a field taken from the
+        // table too: net/http2/hpack's callEmit checks both (task #1494)
+        if maxstr > 0 && (kn > maxstr || vn > maxstr) {
+          return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        }
         data = rt.rs_append_bytes(data, st, off, off + kn + vn, 0)
         lens.push(kn | (vn << 32))
       } else if idx - 62 < d.t.count() {
         let e = d.t.nv.len() - 1 - (idx - 62)
         let nv = d.t.nv[e]
         let nl = d.t.nl[e]
+        if maxstr > 0 && (nl > maxstr || nv.len() - nl > maxstr) {
+          return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        }
         data = rt.rs_append(data, nv)
         lens.push(nl | ((nv.len() - nl) << 32))
       } else {
@@ -434,9 +442,17 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
       j = j2
     } else if idx <= 61 {
       let (off, kn, _) = static_at(idx)
+      // the literal's name comes from the table: maxstr bounds it too
+      // (net/http2/hpack's callEmit; task #1494)
+      if maxstr > 0 && kn > maxstr {
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      }
       data = rt.rs_append_bytes(data, st, off, off + kn, 0)
     } else if idx - 62 < d.t.count() {
       let e = d.t.nv.len() - 1 - (idx - 62)
+      if maxstr > 0 && d.t.nl[e] > maxstr {
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      }
       data = rt.rs_append_bytes(data, d.t.nv[e].bytes(), 0, d.t.nl[e], 0)
     } else {
       return Fields{ok: 0, used: used, data: data, lens: lens, first: first}

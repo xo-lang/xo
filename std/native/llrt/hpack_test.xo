@@ -4,6 +4,7 @@
 // fed one cut at a time are those of the whole block.
 
 use native/llrt/raw
+use std/testing
 
 fn block() -> Str {
   var e = encoder()
@@ -24,6 +25,26 @@ fn fields_of(f: Fields) -> List[Str] {
     at += nl + vl
   }
   out
+}
+
+test "an indexed field longer than maxstr is a decoding error, as x/net/http2/hpack's callEmit" {
+  // task #1494: the bound applies to a field taken from the static or
+  // dynamic table, not only to a literal's string
+  let idx82 = raw.str_at(raw.bytes_addr(b"\x82"), 1)
+  var d = decoder(4096)
+  let f = d.decode_part(idx82, true, 5)
+  expect(f.ok) == 0
+  var d2 = decoder(4096)
+  let g = d2.decode_part(idx82, true, 7)
+  expect(g.ok) == 1
+  expect(fields_of(g)) == [":method: GET"]
+  // and a literal whose name comes from the table (0x7a: index 58,
+  // "user-agent"; then a Huffman "xo/1") is bounded too
+  let lit = raw.str_at(raw.bytes_addr(b"\x7a\x83\xf2\x76\x03"), 5)
+  var d3 = decoder(4096)
+  expect(d3.decode_part(lit, true, 5).ok) == 0
+  var d4 = decoder(4096)
+  expect(d4.decode_part(lit, true, 10).ok) == 1
 }
 
 test "a block fed in two fragments at every cut decodes as the whole block" {
@@ -57,4 +78,231 @@ test "a literal cut before its value ends decodes nothing of it yet" {
   expect(p.lens.len()) == 2
   expect(p.used < n - 1) == true
   expect(whole.lens.len()) == 3
+}
+
+// The Go-reference property against golang.org/x/net/http2/hpack (task
+// #1494): the decoder over generated encodings and mutated ones (cuts,
+// flipped, deleted and inserted bytes, invalid indices, table size
+// updates, a maximum string length), blocks sharing one dynamic table;
+// and the encoder's bytes for generated field lists, table size updates
+// included. The payload layouts follow internal/goref/hpack.
+
+/// A block of the encoder property: the peer's table size updates applied
+/// before it, and its fields.
+struct HpJob {
+  upd: List[Int] = []
+  fields: List[(Str, Str)] = []
+}
+
+fn hp_rand_text(g: testing.Gen, n: Int) -> Str {
+  let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./: ;=,"
+  let cb = chars.bytes()
+  var b = BytesBuilder.new()
+  var i = 0
+  while i < n {
+    b.write_byte(cb[g.int_in(0, cb.len() - 1)])
+    i += 1
+  }
+  b.freeze().to_str() ?? ""
+}
+
+fn hp_gen_pair(g: testing.Gen) -> (Str, Str) {
+  let pairs = [
+    (":method", "GET"), (":method", "POST"), (":path", "/"), (":path", "/index.html"),
+    (":scheme", "https"), (":scheme", "http"), (":status", "200"), (":status", "204"),
+    (":authority", "www.example.com"), ("content-type", "text/html; charset=utf-8"),
+    ("content-encoding", "gzip"), ("accept-encoding", "gzip, deflate"), ("user-agent", "xo/1"),
+    ("cookie", "a=b; c=d"), ("if-match", "\"abc\""), ("x-custom", "v"),
+  ]
+  if g.chance(3) {
+    (hp_rand_text(g, g.int_in(0, 12)), hp_rand_text(g, g.int_in(0, 48)))
+  } else {
+    g.pick(pairs)
+  }
+}
+
+fn hp_gen_jobs(g: testing.Gen) -> List[HpJob] {
+  var jobs: List[HpJob] = []
+  let nb = g.int_in(1, 3)
+  var i = 0
+  while i < nb {
+    var upd: List[Int] = []
+    if g.chance(4) {
+      let nu = g.int_in(1, 2)
+      var j = 0
+      while j < nu {
+        upd.push(g.pick([0, 1, 100, 4096, 8192, 12345, g.int_in(0, 9000)]))
+        j += 1
+      }
+    }
+    var fs: List[(Str, Str)] = []
+    let nf = g.int_in(0, 6)
+    var k = 0
+    while k < nf {
+      fs.push(hp_gen_pair(g))
+      k += 1
+    }
+    jobs.push(HpJob{upd: upd, fields: fs})
+    i += 1
+  }
+  jobs
+}
+
+fn hp_encode_input(cap: Int, jobs: List[HpJob]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_le(cap, 4)
+  b.write_le(jobs.len(), 4)
+  for j in jobs {
+    b.write_le(j.upd.len(), 4)
+    for u in j.upd {
+      b.write_le(u, 4)
+    }
+    b.write_le(j.fields.len(), 4)
+    for (n, v) in j.fields {
+      b.write_le(n.bytes().len(), 4)
+      b.write_le(v.bytes().len(), 4)
+      b.write_str(n)
+      b.write_str(v)
+    }
+  }
+  b.freeze()
+}
+
+fn hp_encode_answer(cap: Int, jobs: List[HpJob]) -> Str {
+  var e = encoder_cap(cap)
+  var out = BytesBuilder.new()
+  for j in jobs {
+    for u in j.upd {
+      e.set_max(u)
+    }
+    var blk = ""
+    for (n, v) in j.fields {
+      blk = e.field(blk, n, v)
+    }
+    out.write_le(blk.bytes().len(), 4)
+    out.write_str(blk)
+  }
+  out.freeze().to_hex()
+}
+
+/// b as a Str without a UTF-8 check: HPACK bytes need not be text.
+fn hp_str(b: Bytes) -> Str {
+  raw.str_at(raw.bytes_addr(b), b.len())
+}
+
+fn hp_flip(blk: Str, at: Int, x: Int) -> Str {
+  let b = blk.bytes()
+  hp_str(b[..at] + Bytes.from_list([UInt8(x)]) + b[at + 1..])
+}
+
+fn hp_insert(blk: Str, at: Int, x: Int) -> Str {
+  let b = blk.bytes()
+  hp_str(b[..at] + Bytes.from_list([UInt8(x)]) + b[at..])
+}
+
+fn hp_delete(blk: Str, at: Int) -> Str {
+  let b = blk.bytes()
+  hp_str(b[..at] + b[at + 1..])
+}
+
+fn hp_mutate(g: testing.Gen, blk: Str) -> Str {
+  var s = blk
+  let n = g.int_in(0, 2)
+  var i = 0
+  while i < n {
+    let b = s.bytes()
+    if b.is_empty() {
+      s = hp_rand_text(g, g.int_in(0, 8))
+    } else {
+      let at = g.int_in(0, b.len() - 1)
+      let k = g.int_in(0, 4)
+      if k == 0 {
+        s = hp_flip(s, at, g.int_in(0, 255))
+      } else if k == 1 {
+        s = hp_insert(s, at, g.int_in(0, 255))
+      } else if k == 2 {
+        s = hp_delete(s, at)
+      } else if k == 3 {
+        s = raw.str_slice(s, 0, at)
+      } else {
+        s = raw.str_slice(s, at, b.len())
+      }
+    }
+    i += 1
+  }
+  s
+}
+
+fn hp_gen_blocks(g: testing.Gen) -> List[Str] {
+  let jobs = hp_gen_jobs(g)
+  var e = encoder_cap(g.pick([0, 0, 4096, 100]))
+  var blks: List[Str] = []
+  for j in jobs {
+    for u in j.upd {
+      e.set_max(u)
+    }
+    var blk = ""
+    for (n, v) in j.fields {
+      blk = e.field(blk, n, v)
+    }
+    blks.push(hp_mutate(g, blk))
+  }
+  blks
+}
+
+fn hp_decode_input(limit: Int, maxstr: Int, blks: List[Str]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_le(limit, 4)
+  b.write_le(maxstr, 4)
+  b.write_le(blks.len(), 4)
+  for blk in blks {
+    b.write_le(blk.bytes().len(), 4)
+    b.write_str(blk)
+  }
+  b.freeze()
+}
+
+fn hp_decode_answer(limit: Int, maxstr: Int, blks: List[Str]) -> Str {
+  var d = decoder(limit)
+  var parts: List[Str] = []
+  var stopped = false
+  var k = 0
+  for blk in blks {
+    if stopped {
+      parts.push("b${k}=skip")
+    } else {
+      let f = d.decode_part(blk, true, maxstr)
+      if f.ok == 1 && f.used == blk.bytes().len() {
+        var ps: List[Str] = []
+        var at = 0
+        for l in f.lens {
+          let nl = l & 0xffffffff
+          let vl = l >> 32
+          ps.push(raw.str_slice(f.data, at, at + nl).bytes().to_hex() + ":" + raw.str_slice(f.data, at + nl, at + nl + vl).bytes().to_hex())
+          at += nl + vl
+        }
+        parts.push("b${k}=ok ${ps.join(",")}")
+      } else {
+        parts.push("b${k}=err")
+        stopped = true
+      }
+    }
+    k += 1
+  }
+  parts.join(" ")
+}
+
+test "an HPACK block decodes as x/net/http2/hpack decodes it (task #1494)" for g: testing.Gen {
+  testing.reference("hpack")
+  let limit = g.pick([4096, 4096, 8192, 100])
+  let maxstr = g.pick([4096, 4096, 16, 5])
+  let blks = hp_gen_blocks(g)
+  g.expect("decode", hp_decode_input(limit, maxstr, blks), hp_decode_answer(limit, maxstr, blks))
+}
+
+test "the HPACK encoder writes what x/net/http2/hpack writes (task #1494)" for g: testing.Gen {
+  testing.reference("hpack")
+  let cap = g.pick([0, 0, 4096, 100, 8192, 31])
+  let jobs = hp_gen_jobs(g)
+  g.expect("encode", hp_encode_input(cap, jobs), hp_encode_answer(cap, jobs))
 }

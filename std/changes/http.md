@@ -1,5 +1,21 @@
 # std/http changes
 
+## 2026-12-05: fix: an HPACK field taken from the table is bounded by maxstr too
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1494's HPACK property (case: block 82, maxstr 5; Go answered `hpack: string too long`)
+- Go reference: x/net/http2/hpack v0.58.0 hpack.go callEmit (a field's name or value over the decoder's maximum string length is an error, whether it came from a literal or from the static/dynamic table)
+- Test: std/native/llrt/hpack_test.xo "an indexed field longer than maxstr is a decoding error, as x/net/http2/hpack's callEmit" (fails at the base), and the two properties over 5,000 cases on seeds 1 to 4
+- Timing: none
+- Shipped in: not yet released
+
+decode_part bounded a literal's string by maxstr, but a field served from
+the static or dynamic table was emitted whatever its name's or value's
+length, so a peer that set a short maximum string length could still
+receive a long indexed field. The bound now stops an indexed field too, as
+x/net/http2/hpack's callEmit does (a COMPRESSION_ERROR).
+
 ## 2026-12-05: fix: a response with no length and no chunked encoding closes, as net/http's readTransfer
 
 - Kind: fix
