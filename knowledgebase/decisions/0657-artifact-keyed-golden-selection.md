@@ -91,6 +91,19 @@ The sanitizer goldens run in full either way (TestGoldenASan 5,160 s and
 TestGoldenTasks 13,024 s of subtest time on host 3), so they, not the
 selection, are where the llvm step's time is.
 
+Addendum 2026-12-05 (xo-lang-2, task #1451, lead approved): the
+sanitizer goldens already followed the IR selection since 6d0371f43d
+(2026-11-14) except under gate.sh's area trigger, which ran all 339 in
+19 of 41 recent llvm gates (about 1,000 to 2,400 s of step wall there; a
+selected gate spends a median 19%, about 230 s, of a 1,204 s step on
+them; ~/xo-lead/notes/xo-lang-2/l1451-sanitizer-goldens-20261205.md).
+The trigger now runs the touched area's goldens: an HTTP path the network
+goldens, a scheduler or race path the concurrency goldens; every one only
+for the runtime's core, other runtime paths, the LLVM backend and the
+driver. ctier's rotating llvm shards still run every one (each golden in
+exactly one of shards 1 to 4; a rotation is 5 runs, about 60 hours at
+ctier's two runs a day since 2026-12-02).
+
 ## Consequences
 
 - A compiler change no longer runs every arm64 golden: E's gate runs its

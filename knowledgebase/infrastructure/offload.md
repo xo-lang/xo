@@ -1174,6 +1174,16 @@ failed at seed 2 for want of it); hosts 1 and 4 and the amd64 host lack it.
 Last verified: 2026-11-18 (hosts 1 to 4: both x/crypto versions, pgx v5.11.0,
 gorilla/websocket v1.5.3, the mysql and x/net references build offline); hosts 2 and 3: the sqlite oracle builds offline with CGO_ENABLED=1
 
+## Sanitizer goldens in the llvm step (task #1451, lead 2026-12-05)
+
+A gate's llvm step runs the sanitizer goldens of the IR selection plus
+those of the area a change touches (network goldens for HTTP,
+concurrency goldens for the scheduler or race), and every one only for a
+runtime, LLVM backend or driver change; ctier's rotating llvm shards run
+every one (toolchain.md, decision 0657's 2026-12-05 addendum). A failure
+in an untouched area's sanitizer golden therefore shows on ctier, not in
+the gate. Last verified: 2026-12-05.
+
 ## Exclusive jobs on the pass lanes (task #1446, lead 2026-12-04)
 
 On a pass lane (hosts 2 to 4, `pass*` in heavyd-lanes.conf), offload.sh

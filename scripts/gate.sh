@@ -1252,11 +1252,22 @@ PY
       # the sanitizer goldens (TestGoldenTasks, TestGoldenASan) follow the
       # selection too, except for a change in an area whose sanitizer
       # behavior the plain IR may not show (internal/llvm skipUnselectedSan)
-      unset XO_LLVM_SAN_ALL
-      if { git diff --name-only "${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}" HEAD; git status --porcelain | cut -c4-; } |
-        python3 scripts/gate-areas.py --touches scripts/gate-areas.txt @rt @sched @race @http @llvmbe @driver &&
-        [ -z "$llvm_shard_n" ]; then
-        export XO_LLVM_SAN_ALL=1; echo "llvm sanitizer goldens: every one (the change touches the runtime, scheduler, race, HTTP or LLVM backend areas)"
+      # Beyond the selection, by the most specific area each changed path
+      # is in (task #1451, lead 2026-12-05: 19 of 41 llvm gates ran all of
+      # them, about 1,000 to 2,400 s of the step): an HTTP path runs the
+      # network goldens, a scheduler or race path the concurrency goldens
+      # (XO_LLVM_SAN_AREA, name prefixes), the runtime's core, any other
+      # runtime path, the LLVM backend or the driver every one; ctier's
+      # llvm shards run every one in rotation (they set no scope here).
+      unset XO_LLVM_SAN_ALL XO_LLVM_SAN_AREA
+      if [ -z "$llvm_shard_n" ]; then
+        san=$({ git diff --name-only "${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}" HEAD; git status --porcelain | cut -c4-; } |
+          python3 scripts/gate-areas.py --san scripts/gate-areas.txt)
+        case $san in
+          all) export XO_LLVM_SAN_ALL=1; echo "llvm sanitizer goldens: every one (the change touches the runtime, LLVM backend or driver areas)" ;;
+          none | "") ;;
+          *) export XO_LLVM_SAN_AREA=$san; echo "llvm sanitizer goldens: the selection plus the touched area's ($san)" ;;
+        esac
       fi
       # with the overlap, the tests after the selection are only those
       # that read it

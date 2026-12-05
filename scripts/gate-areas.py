@@ -7,10 +7,45 @@
 # test exists in its package, every area is defined, every regex compiles)
 # and exits 1 on a problem: internal/repotest TestGateAreasValid runs it.
 # With --touches AREAS AREA... it exits 0 when a changed path on stdin is
-# in one of the AREAs.
+# in one of the AREAs. With --san AREAS it prints which sanitizer goldens
+# (internal/llvm TestGoldenTasks, TestGoldenASan) a gate runs beyond the IR
+# selection: "all", "none", or the golden name prefixes of the touched
+# areas (task #1451; san_scope below).
 import os
 import re
 import sys
+
+
+# The sanitizer goldens a gate runs beyond the IR selection, by the most
+# specific area each changed path is in (task #1451, lead 2026-12-05: 19
+# of 41 llvm gates ran all 339 for about 1,000 to 2,400 s of step wall):
+# an HTTP path, its network goldens; a scheduler or race path, its
+# concurrency goldens; any other runtime, LLVM backend or driver path,
+# every one. ctier's llvm shards run every one in rotation.
+SAN_HTTP = "http_ tls_ grpc websocket_ net_ conn_ multipart_ url_ otlp_ udp_ unix_"
+SAN_SCHED = "conc_ task_ mutex_ chan_ select_ scope_ async_ atomic_ race_ fault_ stop_ lazy_ map_ list_ arena_"
+
+
+def san_scope(areas, changed):
+    def rx(a):
+        return area_regexes(areas, [a], "--san")[0]
+    http, sched, race = rx("@http"), rx("@sched"), rx("@race")
+    whole = [rx(a) for a in ("@rt", "@llvmbe", "@driver")]
+    out = []
+    # the runtime's core files (also in @sched) stay every one
+    core = re.compile(r"^std/native/rt[a-z]*\.xo$|^std/(native/)?prelude\.xo$")
+    for c in changed:
+        if core.search(c):
+            return "all"
+        if http.search(c):
+            out.append(SAN_HTTP)
+        elif sched.search(c) or race.search(c):
+            out.append(SAN_SCHED)
+        elif any(r.search(c) for r in whole):
+            return "all"
+    if not out:
+        return "none"
+    return " ".join(sorted(set(" ".join(out).split())))
 
 
 def parse(path):
@@ -80,6 +115,11 @@ def check(path):
 def main():
     if sys.argv[1] == "--check":
         sys.exit(check(sys.argv[2]))
+    if sys.argv[1] == "--san":
+        areas, _ = parse(sys.argv[2])
+        changed = [l.strip() for l in sys.stdin if l.strip()]
+        print(san_scope(areas, changed))
+        sys.exit(0)
     if sys.argv[1] == "--touches":
         # --touches AREAS AREA... < changed paths: exit 0 when a changed
         # path is in one of the AREAs (gate.sh's XO_LLVM_SAN_ALL)

@@ -377,6 +377,11 @@ yourself.
   without it). `XO_GATE_IR_INPUTS=0` turns it off; the continuous
   tier (ctier.sh, below) runs every golden (LLVM: a fifth a run, all five
   in 5 runs).
+  The sanitizer goldens (TestGoldenTasks, TestGoldenASan) in a gate:
+  the selection plus the touched area's (an HTTP change the network
+  goldens, a scheduler or race change the concurrency goldens), every one
+  for a runtime core, other runtime, LLVM backend or driver change
+  (`gate-areas.py --san`, log line `llvm sanitizer goldens:`; task #1451).
   A gate that builds its base's whole manifest (a compiler change, or no
   manifest for the base) shares it into the host's `/work/in` under
   irman's name with a `.gate` mark (gate.sh `ir_share`, decision #87 of

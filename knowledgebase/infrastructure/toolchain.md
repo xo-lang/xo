@@ -2456,8 +2456,15 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   TestDebugInfoSameOutputLLVM, TestGoldenTasks, TestGoldenASan) while the
   selection is made (log `llvmpre.*`; `XO_GATE_LLVM_OVERLAP=0` turns it
   off). The sanitizer goldens (TestGoldenTasks, TestGoldenASan) follow
-  the selection unless the change touches @rt, @sched, @race, @http,
-  @llvmbe or @driver, when gate.sh sets `XO_LLVM_SAN_ALL=1` (every one).
+  the selection, and beyond it by the most specific area each changed
+  path is in (task #1451, `gate-areas.py --san`): an @http path adds the
+  network goldens and an @sched or @race path the concurrency goldens
+  (`XO_LLVM_SAN_AREA`, golden name prefixes; log line `llvm sanitizer
+  goldens:`); the runtime's core (std/native/rt*.xo, the prelude), any
+  other @rt path, @llvmbe or @driver sets `XO_LLVM_SAN_ALL=1` (every
+  one). ctier's llvm shards 1 to 4 set no scope and run every sanitizer
+  golden of their CRC-32 share, so a full rotation (5 runs) runs all 339.
+  Last verified: 2026-12-05.
   The arm64 step's tests that build every golden (TestGoldenRun,
   TestGoldenRunSpill, TestGoldenRunHeapGuard, TestGoldenPassesOff,
   TestDebugInfoSameCode) follow the llvm step's selection

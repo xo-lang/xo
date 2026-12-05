@@ -49,10 +49,22 @@ func goldenSelected(name string) bool {
 // gate that selected none (bench/results/gate-time-2026-11-14.md).
 func skipUnselectedSan(t *testing.T, dir string) {
 	t.Helper()
-	if os.Getenv("XO_LLVM_SAN_ALL") == "1" {
+	if os.Getenv("XO_LLVM_SAN_ALL") == "1" || sanAreaSelected(filepath.Base(dir)) {
 		return
 	}
 	skipUnselected(t, dir)
+}
+
+// sanAreaSelected reports whether golden name starts with one of
+// XO_LLVM_SAN_AREA's prefixes (gate.sh: the sanitizer goldens of the areas
+// a change touches, beyond the IR selection; task #1451).
+func sanAreaSelected(name string) bool {
+	for _, p := range strings.Fields(os.Getenv("XO_LLVM_SAN_AREA")) {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // skipUnselected skips a golden's subtest that XO_LLVM_GOLDENS leaves out.
@@ -215,5 +227,42 @@ func TestIRStdFiles(t *testing.T) {
 	got := strings.Join(irStdFiles(ir, "/r"), " ")
 	if got != "std/csv.xo std/native/crypto.xo" {
 		t.Errorf("irStdFiles: %q", got)
+	}
+}
+
+// TestSanitizerGoldenScope (task #1451): on a gate's path an out-of-area
+// sanitizer golden the IR selection leaves out is skipped and an in-area
+// one runs; on ctier's shard path (XO_LLVM_GOLDENS = the shard's goldens,
+// no scope) the out-of-area golden runs, as it does with XO_LLVM_SAN_ALL.
+func TestSanitizerGoldenScope(t *testing.T) {
+	ran := func(name string) bool {
+		var skipped bool
+		t.Run(name, func(t *testing.T) {
+			defer func() { skipped = t.Skipped() }()
+			skipUnselectedSan(t, filepath.Join("testdata", "golden", name))
+		})
+		return !skipped
+	}
+	// a gate for an HTTP change whose IR selection is one other golden
+	t.Setenv("XO_LLVM_GOLDENS", "abs_fault")
+	t.Setenv("XO_LLVM_SAN_ALL", "")
+	t.Setenv("XO_LLVM_SAN_AREA", "http_ tls_")
+	if !ran("http_server_limits") {
+		t.Errorf("gate path: an in-area sanitizer golden was skipped")
+	}
+	if ran("conc_scope_bg_outlive") {
+		t.Errorf("gate path: an out-of-area sanitizer golden the selection leaves out ran")
+	}
+	// ctier's shard that holds it: no scope, its shard's goldens
+	t.Setenv("XO_LLVM_SAN_AREA", "")
+	t.Setenv("XO_LLVM_GOLDENS", "conc_scope_bg_outlive,http_server_limits")
+	if !ran("conc_scope_bg_outlive") {
+		t.Errorf("ctier shard path: the out-of-area golden was skipped")
+	}
+	// a runtime change: every one
+	t.Setenv("XO_LLVM_GOLDENS", "abs_fault")
+	t.Setenv("XO_LLVM_SAN_ALL", "1")
+	if !ran("conc_scope_bg_outlive") {
+		t.Errorf("XO_LLVM_SAN_ALL: the golden was skipped")
 	}
 }

@@ -59,4 +59,38 @@ func TestGateAreasValid(t *testing.T) {
 	if !touches("std/native/llrt/sched.xo") || touches("compiler/ssa/inline.xo") {
 		t.Errorf("--touches: want std/native/llrt/sched.xo in the areas and compiler/ssa/inline.xo not")
 	}
+	// gate.sh's sanitizer scope (task #1451): an HTTP path its network
+	// goldens, a scheduler path its concurrency goldens, the runtime core,
+	// another runtime path, the LLVM backend or the driver every one
+	san := func(changed ...string) string {
+		c := exec.Command("python3", "scripts/gate-areas.py", "--san", "scripts/gate-areas.txt")
+		c.Dir = root
+		c.Stdin = strings.NewReader(strings.Join(changed, "\n") + "\n")
+		out, err := c.Output()
+		if err != nil {
+			t.Fatalf("--san %v: %v", changed, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, c := range []struct {
+		paths       []string
+		want, notin string
+	}{
+		{[]string{"std/native/http/server.xo"}, "http_", "conc_"},
+		{[]string{"std/native/llrt/h2.xo"}, "http_", "conc_"},
+		{[]string{"std/native/llrt/sched.xo"}, "conc_", "http_"},
+		{[]string{"std/task.xo"}, "task_", "http_"},
+		{[]string{"std/native/http/server.xo", "std/task.xo"}, "conc_", ""},
+		{[]string{"std/native/rt.xo"}, "all", ""},
+		{[]string{"std/native/llrt/gc.xo"}, "all", ""},
+		{[]string{"compiler/llvm/emit.xo"}, "all", ""},
+		{[]string{"compiler/xo/link.xo"}, "all", ""},
+		{[]string{"compiler/ssa/inline.xo"}, "none", ""},
+		{[]string{"std/json.xo"}, "none", ""},
+	} {
+		got := " " + san(c.paths...) + " "
+		if !strings.Contains(got, " "+c.want) || c.notin != "" && strings.Contains(got, " "+c.notin) {
+			t.Errorf("--san %v = %q, want %s and not %q", c.paths, got, c.want, c.notin)
+		}
+	}
 }
