@@ -475,6 +475,22 @@ test "unmarshal and marshal are protobuf-go's prototext on generated text (task 
         Ok(s) => "ok ${s}"
         Err(e) => "err ${e.text}"
       }).bytes().to_hex())
+      g.expect("mta", tg_input(desc, w), (match marshal(r, "tg.M", w, Opts{emit_ascii: true}) {
+        Ok(s) => "ok ${s}"
+        Err(e) => "err ${e.text}"
+      }).bytes().to_hex())
+      // fields the schema lacks, of each wire type (task #1539: the corpus
+      // fuzz's unknown fields), printed with emit_unknown
+      var u = BytesBuilder.new()
+      u.write(w)
+      for _ in 0..g.int_in(1, 3) {
+        u.write(g.pick([b"\xf8\x06\x07", b"\x81\x07\x01\x02\x03\x04\x05\x06\x07\x08", b"\x8a\x07\x02hi", b"\x95\x07\x01\x02\x03\x04", b"\x98\x07\xff\xff\xff\xff\x0f"]))
+      }
+      let wu = u.freeze()
+      g.expect("mtu", tg_input(desc, wu), (match marshal(r, "tg.M", wu, Opts{emit_unknown: true}) {
+        Ok(s) => "ok ${s}"
+        Err(e) => "err ${e.text}"
+      }).bytes().to_hex())
     }
     Err(_) => {}
   }

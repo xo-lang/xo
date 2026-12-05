@@ -1,5 +1,17 @@
 # std/metrics changes
 
+## 2026-12-05: the classic text exposition in the Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness retired)
+- Go reference: client_golang's expfmt.MetricFamilyToText (internal/goref/metrics' new text kind)
+- Test: std/metrics_test.xo "a generated registry through std/metrics' open_metrics and protobuf ...": 3000 cases on each of seeds 1 to 4 pass; a changed text answer fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The property compared OpenMetrics and protobuf; the retired TestMetricsFuzz compared the text exposition, which it now compares too. TestMetricsFuzz and its stdproven line are removed; the committed corpus stays.
+
 ## 2026-12-04: fix: a summary's quantiles over NaN observations are client_golang's
 
 - Kind: fix

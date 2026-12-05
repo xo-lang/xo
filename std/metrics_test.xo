@@ -919,4 +919,5 @@ test "a generated registry through std/metrics' open_metrics and protobuf is cli
   let input = toks.join(" ").bytes()
   g.expect("om", input, r.open_metrics().bytes().to_hex())
   g.expect("pb", input, r.protobuf().to_hex())
+  g.expect("text", input, r.text().bytes().to_hex())
 }

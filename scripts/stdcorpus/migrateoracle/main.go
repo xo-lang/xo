@@ -13,7 +13,8 @@
 //
 // XO_MIGRATEFUZZ_SEED (default 0, the committed corpus) moves the seed and
 // XO_MIGRATEFUZZ_N (default 300) sets how many files are drawn;
-// internal/stdtest's TestMigrateFuzz runs a fresh seed.
+// internal/stdtest's TestMigrateFuzz ran a fresh seed until task #1539 moved the
+// fresh draws to the module's Go-reference property.
 package main
 
 import (

@@ -1,5 +1,17 @@
 # std/prototext changes
 
+## 2026-12-05: EmitASCII and EmitUnknown in the Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness retired)
+- Go reference: protobuf-go's prototext MarshalOptions EmitASCII and EmitUnknown (internal/goref/prototext's new mta and mtu kinds)
+- Test: std/prototext_test.xo "unmarshal and marshal are protobuf-go's prototext on generated text": 3000 cases on each of seeds 1 to 4 pass; emit_unknown turned off fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The retired corpus fuzz printed messages with these options and with unknown fields; the property now appends unknown fields of each wire type to the wire and prints them with emit_unknown. TestPrototextFuzz and its stdproven line are removed; the committed corpus stays.
+
 ## 2026-12-04: test: protobuf-go's decode and encode rows over every scalar form
 
 - Kind: test

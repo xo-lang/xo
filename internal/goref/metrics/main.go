@@ -19,7 +19,10 @@
 //     it with EnableOpenMetrics;
 //   - pb: the delimited protobuf exposition (expfmt's FmtProtoDelim), with
 //     each created_timestamp cleared: client_golang stamps a vec's series
-//     with the time it was made, std/metrics' instruments carry none.
+//     with the time it was made, std/metrics' instruments carry none;
+//   - text: the classic text exposition (expfmt.MetricFamilyToText of each
+//     family), as promhttp writes it without OpenMetrics (the retired
+//     corpus fuzz compared this one, task #1539).
 package main
 
 import (
@@ -209,6 +212,12 @@ func answer(kind, in string) (out []byte) {
 		}
 		if _, err := expfmt.FinalizeOpenMetrics(&b); err != nil {
 			return []byte("err " + err.Error())
+		}
+	case "text":
+		for _, mf := range mfs {
+			if _, err := expfmt.MetricFamilyToText(&b, mf); err != nil {
+				return []byte("err " + err.Error())
+			}
 		}
 	case "pb":
 		enc := expfmt.NewEncoder(&b, expfmt.NewFormat(expfmt.TypeProtoDelim))

@@ -1,5 +1,17 @@
 # std/migrate changes
 
+## 2026-12-05: the corpus fuzz retired: the Go reference property covers it (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness retired)
+- Go reference: pressly/goose v3.27.3's sqlparser (internal/goref/migrate), unchanged
+- Test: std/migrate_test.xo's #1441 properties, unchanged
+- Timing: none
+- Shipped in: not yet released
+
+They already draw the corpus generator's files and line level changes. TestMigrateFuzz and its stdproven line are removed; the committed corpus stays.
+
 ## 2026-12-04: test: goose's sqlparser as a Go-reference property
 
 - Kind: test

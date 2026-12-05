@@ -16,6 +16,18 @@ value of its enum as 0; both are now an error, as protocompile gives one.
 Two gaps the mutation also found are task #1544: an unknown option name
 is still dropped, and a string option given a number is still taken.
 
+## 2026-12-05: the corpus fuzz retired: the Go reference property covers it (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness retired)
+- Go reference: protobuf-go's Unmarshal and deterministic Marshal (internal/goref/protodesc), unchanged
+- Test: std/protodesc_test.xo's #1361 property, unchanged
+- Timing: none
+- Shipped in: not yet released
+
+It already draws random descriptors and changed bytes. TestProtodescFuzz and its stdproven line are removed; TestProtoparseFuzz stays until task #1544; the committed corpus stays.
+
 ## 2026-12-04: fix: decode keeps unknown fields, zero values that were set, merged options and int32 values as protobuf-go
 
 - Kind: fix

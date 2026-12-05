@@ -6,24 +6,16 @@
 // runs XO_<MOD>FUZZ_SEED (default 2) on XO_<MOD>FUZZ_BACKENDS (default arm64
 // and llvm); its case count is the generated table rows.
 //
-//   - (brotli, charset, htmlparse, htmltok and publicsuffix are Go-reference
-//     properties in their modules' tests since task #1539; their corpora
-//     stay, and TestBrotliFuzzSeed182 stays as a pinned replay);
-//   - protodesc: protodescoracle (google.golang.org/protobuf's descriptorpb),
-//     random FileDescriptorProtos round tripped byte for byte, and changed
-//     bytes decoded whenever protobuf-go accepts them with UTF-8 strings;
+//   - (brotli, charset, htmlparse, htmltok, publicsuffix, protodesc,
+//     migrate, metrics and prototext are Go-reference properties in their
+//     modules' tests since task #1539; their corpora stay, and
+//     TestBrotliFuzzSeed182 stays as a pinned replay);
 //   - protoparse: protoparseoracle (bufbuild/protocompile's parser and its
 //     validation), random proto2 and proto3 files, half changed at the
 //     token level: the same outline when protocompile accepts, an error
 //     when it rejects;
-//   - migrate: migrateoracle (pressly/goose v3.27.3's sqlparser, copied,
-//     and NumericComponent), random migration files, most changed at the
-//     line level: the same Up, Down and transaction mode, or an error,
-//     and the same version for a file name;
 //   - testing: fakenetoracle (net/http's ServeMux), random sets of FakeNet
 //     patterns and requests: the pattern ServeMux picks and its wildcards;
-//   - metrics: metricsoracle (prometheus/client_golang v1.23.2), random
-//     registries and operations: the same text exposition;
 //   - protowkt: protowktoracle (protobuf-go's well known types), random
 //     Struct, Value, ListValue, Duration and Timestamp values;
 //   - embed: embedoracle (Go's io/fs over std/evidence/embed's stress
@@ -37,8 +29,6 @@
 //     keys mixed with runes, bytes that are not UTF-8 and escape sequences
 //     cut short, at random widths and read sizes, with SetSize, Write,
 //     ReadPassword and bracketed paste: the same lines and bytes written;
-//   - prototext: prototextoracle (protobuf-go's encoding/prototext), random
-//     messages of every field kind written as text.
 package stdtest
 
 import (
@@ -80,13 +70,9 @@ func corpusFuzz(t *testing.T, gen, env string) {
 
 func TestRandomFuzz(t *testing.T)     { corpusFuzz(t, "random", "RANDOMFUZZ") }
 func TestPreludeFuzz(t *testing.T)    { corpusFuzz(t, "preludefuzz", "PRELUDEFUZZ") }
-func TestProtodescFuzz(t *testing.T)  { corpusFuzz(t, "protodesc", "PROTODESCFUZZ") }
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
-func TestMigrateFuzz(t *testing.T)    { corpusFuzz(t, "migratefuzz", "MIGRATEFUZZ") }
 func TestFakenetFuzz(t *testing.T)    { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
 func TestProtowktFuzz(t *testing.T)   { corpusFuzz(t, "protowkt", "PROTOWKTFUZZ") }
-func TestPrototextFuzz(t *testing.T)  { corpusFuzz(t, "prototext", "PROTOTEXTFUZZ") }
-func TestMetricsFuzz(t *testing.T)    { corpusFuzz(t, "metricsfuzz", "METRICSFUZZ") }
 func TestEmbedFuzz(t *testing.T)      { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
 func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
 func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }

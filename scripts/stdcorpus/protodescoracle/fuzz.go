@@ -14,7 +14,8 @@ package main
 //
 // XO_PROTODESCFUZZ_SEED (default 0, the committed corpus) moves the seed and
 // XO_PROTODESCFUZZ_N (default 120) sets how many descriptors are drawn;
-// internal/stdtest's TestProtodescFuzz runs a fresh seed.
+// internal/stdtest's TestProtodescFuzz ran a fresh seed until task #1539 moved the
+// fresh draws to the module's Go-reference property.
 
 import (
 	"fmt"

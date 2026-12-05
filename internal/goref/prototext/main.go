@@ -8,7 +8,9 @@
 //     "ok " and the hex of proto.MarshalOptions{Deterministic: true}, or
 //     "err " and the error's text;
 //   - mt, mtm: proto.Unmarshal of the payload (wire bytes), then
-//     prototext.Marshal (mtm: Multiline), "ok " and the text, or "err ".
+//     prototext.Marshal (mtm: Multiline), "ok " and the text, or "err ";
+//     mta with EmitASCII, mtu with EmitUnknown (the retired corpus fuzz's
+//     options, task #1539).
 //
 // protobuf-go adds a random second space between tokens and a random
 // U+00A0 after "proto:" in its errors (internal/detrand), so runs of
@@ -130,11 +132,11 @@ func answer(kind string, in []byte) (string, bool) {
 			return norm("err marshal " + err.Error()), true
 		}
 		return "ok " + hex.EncodeToString(b), true
-	case "mt", "mtm":
+	case "mt", "mtm", "mta", "mtu":
 		if err := proto.Unmarshal(payload, m); err != nil {
 			return "err", true
 		}
-		b, err := prototext.MarshalOptions{Multiline: kind == "mtm"}.Marshal(m)
+		b, err := prototext.MarshalOptions{Multiline: kind == "mtm", EmitASCII: kind == "mta", EmitUnknown: kind == "mtu"}.Marshal(m)
 		if err != nil {
 			return norm("err " + err.Error()), true
 		}

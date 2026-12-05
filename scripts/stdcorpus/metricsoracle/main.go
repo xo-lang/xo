@@ -12,7 +12,8 @@
 //
 // XO_METRICSFUZZ_SEED (default 0, the committed corpus) moves the seed and
 // XO_METRICSFUZZ_N (default 60) sets how many registries are drawn;
-// internal/stdtest's TestMetricsFuzz runs a fresh seed.
+// internal/stdtest's TestMetricsFuzz ran a fresh seed until task #1539 moved the
+// fresh draws to the module's Go-reference property.
 package main
 
 import (
