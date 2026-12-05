@@ -1,5 +1,27 @@
 # std/crypto changes
 
+## 2026-12-05: test: a Go-reference property against Go's crypto and x/crypto
+
+- Kind: test
+- Commit: this commit
+- Found by: the std test gap queue (task #1483): the suite of Go-reference properties the queue adds module by module
+- Go reference: go1.26.11's crypto/{md5,sha1,sha256,sha512,sha3,hmac,ed25519,ecdh,subtle,hkdf} and golang.org/x/crypto/{blake2b,chacha20poly1305,pbkdf2,sha3}, internal/goref/crypto
+- Test: std/testing_test.xo "std/crypto's digests, HMACs, hashers and constant time helpers are Go's (task #1483)", "std/crypto's Ed25519 signatures and options are Go's (task #1483)", "std/crypto's AEADs, ECDH and KDFs are Go's (task #1483)"; `xo test --std-module=crypto --fuzz --ref` runs them with std/native/crypto_test.xo's RSA property (4 passed); `xo test --std-module=testing --fuzz=std/crypto --cases=5000` passes on each of seeds 1 to 4
+- Shipped in: not yet released
+
+The property tests live in std/testing_test.xo because std/testing imports
+std/crypto (through std/tls and std/x509), so std/crypto_test.xo cannot
+reference testing (XO0604). compiler/xo/stdprops.xo sends a --fuzz run of
+--std-module=crypto to that file with the "std/crypto" pattern (task
+#1125's mechanism), so crypto's own name still runs crypto's properties
+and builds internal/goref/crypto. They draw every Hash in std/crypto's
+enum, a key and message, a random chunk split of one hash's input, the
+constant time helpers in Go's ranges, Ed25519 seeds and messages (plain,
+Ed25519ph, Ed25519ctx, wrong hash and context lengths, mutated
+signatures), each AEAD's key and nonce sizes (with a changed tag refused),
+ECDH on every curve (both sides agree and Go's public key and shared
+secret match), and HKDF and PBKDF2 over each hash.
+
 ## 2026-12-04: perf: ChaCha20-Poly1305 rotates with AVX-512VL for a small message, 11% faster on amd64
 
 - Kind: perf

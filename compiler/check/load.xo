@@ -446,6 +446,13 @@ pub struct Checker {
   /// That module's _test.xo file, beside its source, is loaded with it,
   /// and it is the run's root module in place of any directory.
   pub std_test: Str = ""
+  /// A second std module whose _test.xo file is loaded beside the module
+  /// under test's (compiler/xo/stdprops.xo: a property that cannot live in
+  /// its own module's test file for an import cycle), or "". Both
+  /// modules' tests run, and --fuzz selects among them (task #1483:
+  /// --std-module=crypto --fuzz runs std/native/crypto_test.xo's RSA
+  /// property and std/testing_test.xo's three crypto properties).
+  pub std_test_extra: Str = ""
   /// `xo build` and `xo run` (decision 0348): `_test.xo` files are
   /// neither listed nor parsed, so their declarations, errors, and
   /// imports do not exist for the build.
@@ -989,6 +996,26 @@ fn (var c: Checker) check_std_test() -> () ! Str uses fs.read {
   }
   c.mods[m].root = true
   c.root_mods.push(m)
+  // a property that cannot live in this module's own test file (an
+  // import cycle) has a declared second module whose tests join this
+  // run's: stdprops' holder, loaded the same way and kept as a root
+  // after the module under test, so its tests are enumerated too
+  if !c.std_test_extra.is_empty() {
+    let e = c.std_test_extra
+    if e.starts_with("native/llrt/") {
+      c.load_runtime_module(e)
+    } else if e.starts_with("native/") {
+      c.load_std(e.trim_prefix("native/"))
+    } else {
+      c.load_std(e.trim_prefix("std/"))
+    }
+    let em = match c.mod_index.get(e) {
+      Some(m) => m
+      None => return Err("std module ${e} not found in ${c.std_dir}")
+    }
+    c.mods[em].root = true
+    c.root_mods.push(em)
+  }
   if c.unsupported.is_empty() {
     c.run()?
   }
@@ -1001,7 +1028,11 @@ fn (var c: Checker) check_std_test() -> () ! Str uses fs.read {
 /// constants (testdata beside it, decision 0304) become literals here, as
 /// a user module's do when it loads; std's sources embed nothing.
 fn (var c: Checker) load_std_tests(m: Int, file: Str) uses fs.read {
-  if c.std_test.is_empty() || c.mods[m].path != c.std_test {
+  if c.std_test.is_empty() {
+    return
+  }
+  let mp = c.mods[m].path
+  if mp != c.std_test && mp != c.std_test_extra {
     return
   }
   let name = "${file.trim_suffix(".xo").trim_suffix("_c")}_test.xo"

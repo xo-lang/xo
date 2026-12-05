@@ -91,7 +91,7 @@ func fuzzMods() []string {
 // input gets a harness first, its Solid requirement).
 var harnesses = map[string][]harness{
 	"compress":     {{"std/testing_test.xo", ""}},
-	"crypto":       {{"std/native/crypto_test.xo", ""}},
+	"crypto":       {{"std/native/crypto_test.xo", ""}, {"std/testing_test.xo", ""}},
 	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"TestHttpproxyFuzz", "XO_HTTPPROXYFUZZ"}},
 	"mail":         {{"std/mail_test.xo", ""}},

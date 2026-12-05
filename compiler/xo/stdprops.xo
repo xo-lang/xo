@@ -7,6 +7,16 @@
 // decision 0764 places it. `xo test --std-module=big --fuzz` loads that
 // module's test file and runs only the test the pattern names, so big's
 // own name still runs big's property and builds internal/goref/big.
+//
+// crypto is the same shape (task #1483): std/crypto_test.xo importing
+// std/testing is XO0604 too (std/testing imports std/tls, std/x509 and
+// std/crypto), so its three properties are std/testing_test.xo's tests
+// named "std/crypto's ...", and --std-module=crypto --fuzz runs them and
+// builds internal/goref/crypto. crypto's tested name is native/crypto
+// (its own tests are std/native/crypto_test.xo, beside the merged
+// implementation), so that form matches too; the native file's RSA
+// property still runs in a plain --std-module=crypto run and in
+// scripts/stdproven's native crypto harness.
 
 /// The module holding std module m's property tests, in the form
 /// resolve_std_module returns, and the --fuzz pattern that selects them;
@@ -15,6 +25,7 @@ fn std_prop_tests(m0: Str) -> (Str, Str) {
   let m = m0.trim_prefix("std/")
   match m {
     "big" => ("std/testing", "std/big")
+    "crypto" | "native/crypto" => ("std/testing", "std/crypto")
     _ => ("", "")
   }
 }

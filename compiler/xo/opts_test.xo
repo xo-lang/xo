@@ -77,10 +77,44 @@ test "a fuzz run finds a module's property test in the file that holds it" {
   expect(bp) == "std/big"
   let (sb, _) = std_prop_tests("big")
   expect(sb) == "std/testing"
+  // crypto's properties are there too (task #1483: std/crypto_test.xo
+  // importing std/testing is XO0604, as std/testing imports std/crypto);
+  // its tested name is native/crypto, the form resolve_std_module keeps
+  let (ch, cp) = std_prop_tests("native/crypto")
+  expect(ch) == "std/testing"
+  expect(cp) == "std/crypto"
+  let (c2h, c2p) = std_prop_tests("crypto")
+  expect(c2h) == "std/testing"
+  expect(c2p) == "std/crypto"
   let (jh, jp) = std_prop_tests("std/json")
   expect(jh) == ""
   expect(jp) == ""
   // native modules name themselves, as resolve_std_module keeps them
   let (nh, _) = std_prop_tests("native/http")
   expect(nh) == ""
+}
+
+// Task #1483 (lead, 2026-12-05): stdprops adds the holder's tests to the
+// module's own, never replaces them, so --std-module=crypto --fuzz runs 4
+// properties: the native file's RSA one and testing_test.xo's three.
+test "a fuzz run of a stdprops module selects its own and the holder's properties" {
+  let (holder, pat) = std_prop_tests("native/crypto")
+  expect(holder) == "std/testing"
+  expect(pat) == "std/crypto"
+  let o = TestOpts{fuzz: true, fuzz_pat: pat}
+  var ts: List[TestInfo] = [
+    TestInfo{index: 0, name: "std/crypto's RSA decryption is Go's crypto/rsa", module: "native/crypto", dir: "", loc: "", prop: true},
+    TestInfo{index: 1, name: "std/crypto's digests, HMACs, hashers and constant time helpers are Go's (task #1483)", module: holder, dir: "", loc: "", prop: true},
+    TestInfo{index: 2, name: "std/crypto's Ed25519 signatures and options are Go's (task #1483)", module: holder, dir: "", loc: "", prop: true},
+    TestInfo{index: 3, name: "std/crypto's AEADs, ECDH and KDFs are Go's (task #1483)", module: holder, dir: "", loc: "", prop: true},
+    TestInfo{index: 4, name: "another module's property", module: holder, dir: "", loc: "", prop: true},
+    TestInfo{index: 5, name: "std/crypto's ordinary test", module: "native/crypto", dir: "", loc: ""},
+  ]
+  var n = 0
+  for t in ts {
+    if selected(o, t) {
+      n += 1
+    }
+  }
+  expect(n) == 4
 }

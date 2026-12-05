@@ -168,9 +168,14 @@ struct Opts {
   /// _test.xo tests run, as `use` names it below std (`json`,
   /// `native/http`, `native/llrt/scan`); "" for none. A --fuzz run of a
   /// module whose property tests live in another module's test file
-  /// (std_prop_tests) names that module here, so the tests it compiles
-  /// are the ones loaded.
+  /// (std_prop_tests) names that module's own tests here, and the holder
+  /// in std_module_extra, so both files' tests are loaded.
   std_module: Str = ""
+  /// std_prop_tests' holder for a --fuzz run: a second std module whose
+  /// _test.xo joins std_module's (check.Checker.std_test_extra), its
+  /// tests added, not replaced, or "" (task #1483: crypto's native RSA
+  /// property stays with the three testing_test.xo properties).
+  std_module_extra: Str = ""
   /// --std-module's name for messages (test_target): the module as
   /// resolved, before std_prop_tests sends a --fuzz run elsewhere
   /// (std/big stays std/big); "" reads as std_module.
@@ -646,14 +651,17 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
     }
     o.std_module_arg = o.std_module
     // a --fuzz run of a module whose property tests live in another
-    // module's test file (std_prop_tests) loads that module and runs only
-    // the property the pattern names (task #1125: std/big's test is in
-    // std/testing_test.xo, since std/big_test.xo importing std/testing
-    // is XO0604); its name still reports the module asked for
+    // module's test file (std_prop_tests) loads that module's tests too,
+    // beside the module's own, and runs the properties the pattern names
+    // (task #1125: std/big's test is in std/testing_test.xo, since
+    // std/big_test.xo importing std/testing is XO0604); its name still
+    // reports the module asked for. The holder's tests are added, not
+    // substituted (lead, 2026-12-05: replacing them dropped
+    // std/crypto's native RSA property, task #1483)
     if o.topts.fuzz {
       let (holder, pat) = std_prop_tests(o.std_module)
       if !holder.is_empty() {
-        o.std_module = holder
+        o.std_module_extra = holder
         if o.topts.fuzz_pat.is_empty() {
           o.topts.fuzz_pat = pat
         }

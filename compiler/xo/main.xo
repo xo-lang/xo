@@ -952,6 +952,8 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   // the C paths of ported runtime modules (decisions 0193, 0206)
   c.llrt_c = llrt_c_names(os, o.std)
   c.std_test = std_test_path(o.std_module)
+  // stdprops' holder joins the module under test's tests (task #1483)
+  c.std_test_extra = if o.std_module_extra.is_empty() { "" } else { std_test_path(o.std_module_extra) }
   // decision 0348: a build reads no _test.xo file
   c.skip_tests = o.cmd == "build" || o.cmd == "run"
   // the build target's parse list (parse_prefetch, parse_list_store):
@@ -982,7 +984,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
       // dep_lazy (decision 0517): a dependency checked lazily has no
       // diagnostics for its unreached bodies, so its entry never answers
       // an eager build
-      c.mod_flags = "${id}\nstd=${o.std} lazy=${c.lazy} dep_lazy=${c.dep_lazy} llrt_c=${c.llrt_c.join(",")} std_test=${c.std_test}"
+      c.mod_flags = "${id}\nstd=${o.std} lazy=${c.lazy} dep_lazy=${c.dep_lazy} llrt_c=${c.llrt_c.join(",")} std_test=${c.std_test} std_test_extra=${c.std_test_extra}"
       // XO_CHK_CACHE=auto (one target): a skipped module is one whose
       // every body the front end cache replays, so the whole-program
       // passes see them (a body checked lazily after them built wrong
@@ -3782,7 +3784,8 @@ fn std_module_variant(o: Opts, std_root: Str) -> Str {
   if o.std_module.is_empty() {
     return ""
   }
-  "std-module=${o.std_module} std=${clean_path(abs_of(o.wd, std_root))}"
+  let extra = if o.std_module_extra.is_empty() { "" } else { " extra=${o.std_module_extra}" }
+  "std-module=${o.std_module}${extra} std=${clean_path(abs_of(o.wd, std_root))}"
 }
 
 /// The end of a native build: the test list of a test binary, or the

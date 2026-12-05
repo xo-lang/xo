@@ -8,6 +8,7 @@ use std/base64
 use std/big
 use std/compress
 use std/crc32
+use std/crypto
 use std/json
 use std/log
 use std/mime
@@ -4768,4 +4769,375 @@ test "std/time truncates and rounds as Go's time package (task #1431)" for g: te
   let t = time_at(ns)
   g.expect("round", "trunc\t${ns}\t${d}".bytes(), "${time_nanos(time.truncate(t, Duration.from_nanos(d)))}".bytes().to_hex())
   g.expect("round", "round\t${ns}\t${d}".bytes(), "${time_nanos(time.round(t, Duration.from_nanos(d)))}".bytes().to_hex())
+}
+
+// std/crypto against Go (task #1483): the hashes, HMAC and Hashers, the
+// constant time helpers, Ed25519, the AEAD ciphers, ECDH and the KDFs, for
+// generated cases. The property tests live here because std/testing
+// imports std/crypto (through std/tls and std/x509), so std/crypto's own
+// test file cannot reference testing (XO0604).
+
+/// Exactly n drawn bytes.
+fn crypto_bytes(g: Gen, n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  var i = 0
+  while i < n {
+    b.write_byte(UInt8(g.int_in(0, 255)))
+    i += 1
+  }
+  b.freeze()
+}
+
+/// std/crypto's Hash enum, in the order internal/goref/crypto reads.
+fn crypto_hashes() -> List[crypto.Hash] {
+  [
+    crypto.Hash.Md5, crypto.Hash.Sha1, crypto.Hash.Sha224, crypto.Hash.Sha256,
+    crypto.Hash.Sha384, crypto.Hash.Sha512, crypto.Hash.Sha3_256, crypto.Hash.Sha3_512,
+    crypto.Hash.Sha3_224, crypto.Hash.Sha3_384, crypto.Hash.Sha512_224, crypto.Hash.Sha512_256,
+    crypto.Hash.Blake2b_256, crypto.Hash.Blake2b_384, crypto.Hash.Blake2b_512,
+    crypto.Hash.Keccak256, crypto.Hash.Keccak512,
+  ]
+}
+
+fn crypto_hash_case(g: Gen) {
+  let hs = crypto_hashes()
+  let hi = g.int_in(0, hs.len() - 1)
+  let h = hs[hi]
+  let mode = g.int_in(0, 2)
+  if mode == 0 {
+    let data = g.bytes(80)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8(hi))
+    b.write(data)
+    g.expect("digest", b.freeze(), crypto.digest(h, data).to_hex())
+  } else if mode == 1 {
+    let key = g.bytes(32)
+    let msg = g.bytes(80)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8(hi))
+    b.write_be(key.len(), 2)
+    b.write(key)
+    b.write(msg)
+    g.expect("hmac", b.freeze(), crypto.hmac(h, key, msg).to_hex())
+  } else {
+    let data = g.bytes(96)
+    let n = g.int_in(1, 5)
+    var cuts: List[Int] = []
+    var i = 0
+    while i < n - 1 {
+      cuts.push(g.int_in(0, data.len()))
+      i += 1
+    }
+    cuts = cuts.sort()
+    var lens: List[Int] = []
+    var prev = 0
+    for c in cuts {
+      lens.push(c - prev)
+      prev = c
+    }
+    lens.push(data.len() - prev)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8(hi))
+    b.write_byte(UInt8(n))
+    var off = 0
+    var x = crypto.hasher(h)
+    for l in lens {
+      b.write_be(l, 2)
+      x.write(data[off..off + l])
+      off += l
+    }
+    b.write(data)
+    g.expect("chunks", b.freeze(), x.sum().to_hex())
+    if x.sum() != crypto.digest(h, data) {
+      fault("the chunked hash differs from the one-shot digest")
+    }
+  }
+}
+
+fn crypto_ct_case(g: Gen) {
+  let op = g.int_in(0, 5)
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(op))
+  if op == 0 {
+    let x = g.int()
+    let y = g.int()
+    b.write_be(x, 8)
+    b.write_be(y, 8)
+    g.expect("ct", b.freeze(), "${crypto.ct_byte_eq(x, y)}")
+  } else if op == 1 {
+    let x = g.int_in(-2147483648, 2147483647)
+    let y = g.int_in(-2147483648, 2147483647)
+    b.write_be(x, 8)
+    b.write_be(y, 8)
+    g.expect("ct", b.freeze(), "${crypto.ct_eq(x, y)}")
+  } else if op == 2 {
+    let v = g.int_in(0, 1)
+    let x = g.int()
+    let y = g.int()
+    b.write_be(v, 8)
+    b.write_be(x, 8)
+    b.write_be(y, 8)
+    g.expect("ct", b.freeze(), "${crypto.ct_select(v, x, y)}")
+  } else if op == 3 {
+    let v = g.int_in(0, 1)
+    let n = g.int_in(0, 24)
+    let x = crypto_bytes(g, n)
+    let y = crypto_bytes(g, n)
+    b.write_be(v, 8)
+    b.write_be(n, 2)
+    b.write(x)
+    b.write(y)
+    g.expect("ct", b.freeze(), crypto.ct_copy(v, x, y).to_hex())
+  } else if op == 4 {
+    let x = g.int_in(0, 2147483647)
+    let y = g.int_in(0, 2147483647)
+    b.write_be(x, 8)
+    b.write_be(y, 8)
+    g.expect("ct", b.freeze(), "${crypto.ct_less_or_eq(x, y)}")
+  } else {
+    let xn = g.int_in(0, 20)
+    let yn = g.int_in(0, 20)
+    let x = crypto_bytes(g, xn)
+    let y = crypto_bytes(g, yn)
+    b.write_be(xn, 2)
+    b.write(x)
+    b.write_be(yn, 2)
+    b.write(y)
+    g.expect("ct", b.freeze(), crypto.xor(x, y).to_hex())
+  }
+}
+
+/// s with one bit of one byte changed, the byte and bit drawn.
+fn crypto_flip(g: Gen, s: Bytes) -> Bytes {
+  if s.is_empty() {
+    return s
+  }
+  let at = g.int_in(0, s.len() - 1)
+  var mb = BytesBuilder.new()
+  mb.write(s[..at])
+  mb.write_byte(UInt8(Int(s[at]) ^ (1 << g.int_in(0, 7))))
+  mb.write(s[at + 1..])
+  mb.freeze()
+}
+
+fn crypto_ed_case(g: Gen) {
+  let seed = crypto_bytes(g, 32)
+  let mode = g.int_in(0, 2)
+  if mode == 0 {
+    let msg = g.bytes(48)
+    var b = BytesBuilder.new()
+    b.write(seed)
+    b.write(msg)
+    let pk = crypto.ed25519_public_key(seed)
+    let sig = crypto.ed25519_sign(seed, msg)
+    g.expect("ed_sign", b.freeze(), sig.to_hex())
+    var v = BytesBuilder.new()
+    v.write_byte(0)
+    v.write_be(0, 2)
+    v.write(seed)
+    v.write(msg)
+    v.write(sig)
+    g.expect("ed_verify", v.freeze(), "true")
+    let bad = crypto_flip(g, sig)
+    var mv = BytesBuilder.new()
+    mv.write_byte(0)
+    mv.write_be(0, 2)
+    mv.write(seed)
+    mv.write(msg)
+    mv.write(bad)
+    g.expect("ed_verify", mv.freeze(), "false")
+    if crypto.ed25519_verify(pk, msg, bad) {
+      fault("a changed signature verified")
+    }
+  } else if mode == 1 {
+    let prehashed = g.chance(2)
+    let ctx = crypto_bytes(g, g.pick([0, 0, 1, 7, 255, 256]))
+    let mlen = if prehashed { g.pick([64, 64, 64, 63, 65]) } else { g.int_in(0, 48) }
+    let msg = crypto_bytes(g, mlen)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8((if prehashed { 1 } else { 0 }) | (if ctx.len() > 0 { 2 } else { 0 })))
+    b.write_be(ctx.len(), 2)
+    b.write(ctx)
+    b.write(seed)
+    b.write(msg)
+    let want = match crypto.ed25519_sign_with(seed, msg, prehashed: prehashed, context: ctx) {
+      Ok(sig) => sig.to_hex()
+      Err(e) => "err " + e.display()
+    }
+    g.expect("ed_sign_with", b.freeze(), want)
+  } else {
+    let prehashed = g.chance(2)
+    let ctx = if g.chance(2) { crypto_bytes(g, g.pick([1, 4, 32])) } else { b"" }
+    let msg = if prehashed { crypto_bytes(g, 64) } else { crypto_bytes(g, g.int_in(0, 48)) }
+    let signed = crypto.ed25519_sign_with(seed, msg, prehashed: prehashed, context: ctx)
+    let sig = match signed {
+      Ok(s) => if g.chance(2) { crypto_flip(g, s) } else { s }
+      // a signature of the right length, so only its bytes are wrong
+      Err(_) => crypto_bytes(g, 64)
+    }
+    let pk = crypto.ed25519_public_key(seed)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8((if prehashed { 1 } else { 0 }) | (if ctx.len() > 0 { 2 } else { 0 })))
+    b.write_be(ctx.len(), 2)
+    b.write(ctx)
+    b.write(seed)
+    b.write(msg)
+    b.write(sig)
+    let want = match crypto.ed25519_verify_with(pk, msg, sig, prehashed: prehashed, context: ctx) {
+      Ok(ok) => "${ok}"
+      Err(e) => "err " + e.display()
+    }
+    g.expect("ed_verify", b.freeze(), want)
+  }
+}
+
+fn crypto_aead(alg: Int) -> crypto.Aead {
+  if alg == 0 { crypto.Aead.AesGcm } else if alg == 1 { crypto.Aead.ChaCha20Poly1305 } else if alg == 2 { crypto.Aead.Aes128CbcHmacSha256 } else { crypto.Aead.XChaCha20Poly1305 }
+}
+
+fn crypto_aead_case(g: Gen) {
+  let alg = g.int_in(0, 3)
+  let klen = if alg == 0 { g.pick([16, 24, 32]) } else { 32 }
+  let key = crypto_bytes(g, klen)
+  let nlen = if alg == 2 { 16 } else if alg == 3 { 24 } else { 12 }
+  let nonce = crypto_bytes(g, nlen)
+  let pt = g.bytes(64)
+  let aad = g.bytes(24)
+  let k = crypto.aead_key(crypto_aead(alg), key).or_fault("aead key")
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(alg))
+  b.write_be(klen, 2)
+  b.write(key)
+  b.write_be(nlen, 2)
+  b.write(nonce)
+  b.write_be(aad.len(), 2)
+  b.write(aad)
+  b.write(pt)
+  let sealed = k.seal(nonce, pt, aad)
+  g.expect("aead_seal", b.freeze(), sealed.to_hex())
+  match k.open(nonce, sealed, aad) {
+    Ok(opened) => {
+      if opened != pt {
+        fault("a sealed message opened as other bytes")
+      }
+    }
+    Err(_) => fault("a sealed message did not open")
+  }
+  let bad = crypto_flip(g, sealed)
+  match k.open(nonce, bad, aad) {
+    Ok(_) => fault("a changed sealed message opened")
+    Err(_) => {}
+  }
+}
+
+fn crypto_curve(c: Int) -> crypto.EcdhCurve {
+  if c == 0 { crypto.EcdhCurve.X25519 } else if c == 1 { crypto.EcdhCurve.P256 } else if c == 2 { crypto.EcdhCurve.P384 } else { crypto.EcdhCurve.P521 }
+}
+
+/// A scalar for curve c whose bytes were drawn from the case: the first
+/// byte is zero, so the value is below every curve's n, and the last byte
+/// is odd, so it is never zero. A plain random scalar is below P-521's n
+/// only about once in 256, and shrinking drives bytes to zero, so this
+/// form keeps every case's key valid.
+fn crypto_ecdh_scalar(g: Gen, n: Int) -> Bytes {
+  let raw = crypto_bytes(g, n)
+  var b = BytesBuilder.new()
+  b.write_byte(UInt8(0))
+  b.write(raw[1..n - 1])
+  b.write_byte(UInt8(Int(raw[n - 1]) | 1))
+  b.freeze()
+}
+
+/// A private key of curve c from a scalar drawn from the case, so the
+/// case's key replays and shrinks like its other inputs.
+fn crypto_ecdh_key(g: Gen, c: Int) -> crypto.EcdhPrivateKey {
+  let n = if c == 1 { 32 } else if c == 2 { 48 } else if c == 3 { 66 } else { 32 }
+  crypto.ecdh_private_key(crypto_curve(c), crypto_ecdh_scalar(g, n)).or_fault("ecdh private key")
+}
+
+fn crypto_ecdh_case(g: Gen) {
+  let c = g.int_in(0, 3)
+  let a = crypto_ecdh_key(g, c)
+  let b = crypto_ecdh_key(g, c)
+  let ab = a.ecdh(b.public_key()).or_fault("ecdh")
+  let ba = b.ecdh(a.public_key()).or_fault("ecdh")
+  if ab != ba {
+    fault("the two sides of an ECDH agreement differ")
+  }
+  var pb = BytesBuilder.new()
+  pb.write_byte(UInt8(c))
+  pb.write_be(a.bytes().len(), 2)
+  pb.write(a.bytes())
+  g.expect("ecdh_public", pb.freeze(), a.public_key().bytes().to_hex())
+  var sb = BytesBuilder.new()
+  sb.write_byte(UInt8(c))
+  sb.write_be(a.bytes().len(), 2)
+  sb.write(a.bytes())
+  sb.write_be(b.bytes().len(), 2)
+  sb.write(b.bytes())
+  g.expect("ecdh_shared", sb.freeze(), ab.to_hex())
+}
+
+fn crypto_kdf_case(g: Gen) {
+  let hs = crypto_hashes()
+  let hi = g.int_in(0, hs.len() - 1)
+  let h = hs[hi]
+  if g.chance(2) {
+    let secret = g.bytes(48)
+    let salt = g.bytes(16)
+    let info = g.bytes(12)
+    let n = g.int_in(1, 64)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8(hi))
+    b.write_be(salt.len(), 2)
+    b.write(salt)
+    b.write_be(info.len(), 2)
+    b.write(info)
+    b.write_be(n, 2)
+    b.write(secret)
+    g.expect("hkdf", b.freeze(), crypto.hkdf(h, secret, salt, info, n).to_hex())
+  } else {
+    let iter = g.int_in(1, 64)
+    let klen = g.int_in(1, 64)
+    let salt = g.bytes(16)
+    let password = g.bytes(24)
+    var b = BytesBuilder.new()
+    b.write_byte(UInt8(hi))
+    b.write_be(iter, 4)
+    b.write_be(klen, 2)
+    b.write_be(salt.len(), 2)
+    b.write(salt)
+    b.write(password)
+    let want = match crypto.pbkdf2(h, password, salt, iter, klen) {
+      Ok(k) => k.to_hex()
+      Err(e) => "err " + e.display()
+    }
+    g.expect("pbkdf2", b.freeze(), want)
+  }
+}
+
+test "std/crypto's digests, HMACs, hashers and constant time helpers are Go's (task #1483)" for g: testing.Gen {
+  testing.reference("crypto")
+  if g.int_in(0, 3) == 3 {
+    crypto_ct_case(g)
+  } else {
+    crypto_hash_case(g)
+  }
+}
+
+test "std/crypto's Ed25519 signatures and options are Go's (task #1483)" for g: testing.Gen {
+  testing.reference("crypto")
+  crypto_ed_case(g)
+}
+
+test "std/crypto's AEADs, ECDH and KDFs are Go's (task #1483)" for g: testing.Gen {
+  testing.reference("crypto")
+  let k = g.int_in(0, 2)
+  if k == 0 {
+    crypto_aead_case(g)
+  } else if k == 1 {
+    crypto_ecdh_case(g)
+  } else {
+    crypto_kdf_case(g)
+  }
 }
