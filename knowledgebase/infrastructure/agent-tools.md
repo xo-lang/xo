@@ -2445,6 +2445,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     (the lead's switch), ccguard refuses a command that only waits for a
     job (a `--wait` of heavy.sh, pushq.sh or offload-gate.sh, or a sleep);
     a chain that waits and then gates or pushes still runs.
+  - ccguard refuses a read (tail, cat, head or grep, alone or piped to
+    cut, grep, sed and the like) of a heavy.sh job's
+    ~/xo-lead/agents/NAME-cmd.log before the job ended (its last `=== `
+    line is not `exit N`): its end comes as an xw message; read its tail
+    once then (#1465, 2026-12-05: 70 of 146 job-log reads in 24 h came
+    before the job ended; cost:polls 2.47 a commit). Last verified:
+    2026-12-05.
   - `xw ack ID` for each decision sent to you (`xw decisions --open
     --agent NAME`), in the tool round you read it.
     The Claude Code hook (scripts/lead/xw-cc-hook.sh, `xw cc-inbox`)
