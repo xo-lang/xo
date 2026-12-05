@@ -66,3 +66,21 @@ test "the std hint names a module --std-module finds, not std/native/llrt itself
   expect(std_module_hint("json")) == "json"
   expect(std_module_hint("native/http")) == "native/http"
 }
+
+// Task #1125: std/big's property test is in std/testing_test.xo (a
+// std/big_test.xo importing std/testing is XO0604), so --std-module=big
+// --fuzz loads std/testing and names the test; a module whose own test
+// file holds its properties is not sent elsewhere.
+test "a fuzz run finds a module's property test in the file that holds it" {
+  let (bh, bp) = std_prop_tests("std/big")
+  expect(bh) == "std/testing"
+  expect(bp) == "std/big"
+  let (sb, _) = std_prop_tests("big")
+  expect(sb) == "std/testing"
+  let (jh, jp) = std_prop_tests("std/json")
+  expect(jh) == ""
+  expect(jp) == ""
+  // native modules name themselves, as resolve_std_module keeps them
+  let (nh, _) = std_prop_tests("native/http")
+  expect(nh) == ""
+}

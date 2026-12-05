@@ -548,10 +548,13 @@ fn contract_summary(pass: Int, fail: Int, skip: Int) -> Str {
   " (contract fuzz: ${n} ${fns}: ${parts.join(", ")})"
 }
 
-/// What a run of o tests, for the line a run of no tests prints.
+/// What a run of o tests, for the line a run of no tests prints: the
+/// module asked for (std_module_arg), not the file's module a --fuzz run
+/// may be sent to (std_prop_tests).
 fn test_target(o: Opts) -> Str {
   if !o.std_module.is_empty() {
-    return "the std module ${o.std_module}"
+    let m = if o.std_module_arg.is_empty() { o.std_module } else { o.std_module_arg }
+    return "the std module ${m}"
   }
   o.dirs.join(" ")
 }

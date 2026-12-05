@@ -1,0 +1,20 @@
+// The std modules whose property tests live in another module's test file,
+// and the --fuzz pattern that names them (task #1125). A property test
+// needs std/testing's Gen, and a module that std/testing imports cannot
+// have one in its own _test.xo: std/big_test.xo importing std/testing is
+// XO0604 (std/testing imports std/big), so big's property test is the one
+// test "std/big's BigInt is Go's math/big" of std/testing_test.xo, as
+// decision 0764 places it. `xo test --std-module=big --fuzz` loads that
+// module's test file and runs only the test the pattern names, so big's
+// own name still runs big's property and builds internal/goref/big.
+
+/// The module holding std module m's property tests, in the form
+/// resolve_std_module returns, and the --fuzz pattern that selects them;
+/// ("", "") when m's own test file holds them.
+fn std_prop_tests(m0: Str) -> (Str, Str) {
+  let m = m0.trim_prefix("std/")
+  match m {
+    "big" => ("std/testing", "std/big")
+    _ => ("", "")
+  }
+}

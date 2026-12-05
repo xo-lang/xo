@@ -166,8 +166,15 @@ struct Opts {
   topts: TestOpts = TestOpts{}
   /// --std-module=MODULE (test, decision 0262): the std module whose
   /// _test.xo tests run, as `use` names it below std (`json`,
-  /// `native/http`, `native/llrt/scan`); "" for none.
+  /// `native/http`, `native/llrt/scan`); "" for none. A --fuzz run of a
+  /// module whose property tests live in another module's test file
+  /// (std_prop_tests) names that module here, so the tests it compiles
+  /// are the ones loaded.
   std_module: Str = ""
+  /// --std-module's name for messages (test_target): the module as
+  /// resolved, before std_prop_tests sends a --fuzz run elsewhere
+  /// (std/big stays std/big); "" reads as std_module.
+  std_module_arg: Str = ""
   /// --since=BASE (test, decision 0701): run only the tests a change
   /// since the git revision BASE reaches.
   since: Str = ""
@@ -635,6 +642,21 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
         os.stdio.eprintln("xo test: ${e}")
         os.proc.exit(2)
         ""
+      }
+    }
+    o.std_module_arg = o.std_module
+    // a --fuzz run of a module whose property tests live in another
+    // module's test file (std_prop_tests) loads that module and runs only
+    // the property the pattern names (task #1125: std/big's test is in
+    // std/testing_test.xo, since std/big_test.xo importing std/testing
+    // is XO0604); its name still reports the module asked for
+    if o.topts.fuzz {
+      let (holder, pat) = std_prop_tests(o.std_module)
+      if !holder.is_empty() {
+        o.std_module = holder
+        if o.topts.fuzz_pat.is_empty() {
+          o.topts.fuzz_pat = pat
+        }
       }
     }
     // a run that tests nothing fails (decision 0437)
