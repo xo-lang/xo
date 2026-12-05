@@ -10897,7 +10897,7 @@ fn to_json(text: Str) -> Str ! YamlErr
   int or a float there (`cannot unmarshal !!int `5` into time.Duration`), and so does Xo. Bytes is, as yaml.v3's `[]byte`, a
   sequence of ints 0 to 255 (a string or `!!binary` value is an error, `into []uint8`), written as such (`[]` when empty).
 - `parse` and `parse_all` give yaml.v3's Node trees (a Document node holds the root, and an empty, whitespace-only or
-  comment-only document's holds the null node, which `encode_node` writes as `null`; a scalar's `tag` is the resolved tag such
+  comment-only document is a Document with no content, as yaml.v3's zero Node, which `encode_node` writes as `null`; a scalar's `tag` is the resolved tag such
   as `!!int`; `style` has yaml.v3's bits `TAGGED`, `DOUBLE_QUOTED`, `SINGLE_QUOTED`, `LITERAL`, `FOLDED`, `FLOW`; `line` and
   `column` count from 1); the trees equal yaml.v3's on 466 documents. A Node carries its head, line and foot
   comments (`head_comment`, `line_comment`, `foot_comment`) as yaml.v3 associates them (the scanner's comment folding, the parser's
@@ -10907,7 +10907,8 @@ fn to_json(text: Str) -> Str ! YamlErr
 - `encode_node` writes a Node as yaml.v3's Marshal of a `yaml.Node` does (a Document node as is, another node as a document
   of its own; a tag is left out when the text resolves to it, except `!!merge`; styles and anchors are kept); equal to yaml.v3 on
   all 466 documents, and a text with no document (empty, whitespace-only or comment-only, which yaml.v3 writes as null for a
-  zero Node) is a Document holding the null node too, comments
+  zero Node) is a Document with no content, written as `null` (a Document holding a Document is yaml.v3's
+  emitter error, "but got document start"); comments
   included: the head, line and foot comments of a Node are written where yaml.v3 writes them.
 - `to_json` is the first document as JSON text, as yaml.v3 decoded into an `any` and written by encoding/json: keys sorted, aliases
   and merge keys resolved, an empty document `null`, an error for NaN and the infinities. Deviations: `<`, `>` and `&` are

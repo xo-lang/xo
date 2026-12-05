@@ -1,5 +1,24 @@
 # std/yaml changes
 
+## 2026-12-05: fix: an empty document is a Document with no content, as yaml.v3's zero Node; encode_node writes it as null (task #1550)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1549's rerun of every module's stdproven gotests: unmarshalTests[0] ("") gave a null scalar child under the Document, which yaml.v3's Unmarshal does not make (bug #1481's fix, aa57895fd1)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 Unmarshal("", &Node) (a zero Node, no content) and Marshal of it ("null\n")
+- Test: std/yaml_test.xo "an empty or comment-only document is a null node that encodes as null" (content 0, encode "null\n") and "a Document node inside a Document ends the emitter with yaml.v3's error" ("but got document start"); `stdproven gotests -check yaml` has 1 mismatch at the base on each backend and 0 after (532 cases); the yaml Go-reference properties pass 2000 cases on seeds 1 to 4
+- Shipped in: not yet released
+
+parse of an empty, whitespace-only or comment-only text gives a Document
+with no content, as yaml.v3's zero Node has none, and encode_node writes a
+Document with no content as "null\n", as yaml.v3's Marshal of that node
+does. A hand built empty Document is the same value, so it is null too,
+where yaml.v3's Marshal of an explicit DocumentNode with no content is the
+emitter's "document end" error: std/yaml has no zero node kind. The
+gotests adapter's reenc now marshals the node Unmarshal left (it marshalled
+a DocumentNode in its place), and the json adapter gives Go's own text for
+a text ending inside a literal (it kept the text Xo gave before #1355).
+
 ## 2026-12-05: test: a typed decode property in std/testing_test.xo (task #1495)
 
 - Kind: test

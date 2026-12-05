@@ -6315,11 +6315,11 @@ fn to_node(d: yaml.Doc, i: Int, var memo: Map[Int, yaml.Node], var building: Lis
 
 fn doc_node(d: yaml.Doc) -> yaml.Node {
   if d.root < 0 || d.nodes.len() == 0 {
-    // An empty document is null: yaml.v3's Unmarshal("", &Node) leaves a
-    // zero Node and Marshal writes "null\n", so the Document holds a null
-    // scalar rather than no content (task #1481; a hand built Document
-    // with no content is still the emitter's "document end" error).
-    return yaml.Node{kind: yaml.NodeKind.Document, style: 0, tag: "", value: "", anchor: "", alias: None, content: [yaml.Node{kind: yaml.NodeKind.Scalar, style: 0, tag: "!!null", value: "null", anchor: "", alias: None, content: [], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}
+    // An empty document is yaml.v3's zero Node: Unmarshal("", &Node)
+    // leaves no content, and Marshal writes "null\n", which encode_node
+    // does for a Document with no content (task #1481; task #1550: the
+    // null scalar #1481 put here was a child yaml.v3's node does not have)
+    return yaml.Node{kind: yaml.NodeKind.Document, style: 0, tag: "", value: "", anchor: "", alias: None, content: [], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}
   }
   var memo: Map[Int, yaml.Node] = {}
   var building: List[Int] = []
@@ -6466,6 +6466,13 @@ fn emit_tree(var em: Emitter, n: yaml.Node, tail_in: Str) -> Bool {
 }
 
 fn encode_node(n: yaml.Node, indent: Int) -> Str ! yaml.YamlErr {
+  // a Document with no content stands for yaml.v3's zero Node (what parse
+  // gives for an empty text), which Marshal writes as null (task #1550;
+  // yaml.v3's Marshal of a DocumentNode with no content is the emitter's
+  // "document end" error, a node Xo's parse never makes)
+  if n.kind == yaml.NodeKind.Document && n.content.is_empty() && n.head_comment.is_empty() && n.line_comment.is_empty() && n.foot_comment.is_empty() {
+    return Ok("null\n")
+  }
   var em = new_emitter(indent)
   var ok = emit(em, ev(E_STREAM_START, mark0(), mark0()))
   if n.kind == yaml.NodeKind.Document {

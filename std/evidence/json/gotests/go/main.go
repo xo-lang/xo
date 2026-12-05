@@ -33,14 +33,10 @@ func jrun(kind string, in []string) string {
 	case "syntax":
 		var v any
 		if err := json.Unmarshal(b, &v); err != nil {
-			// A text that ends inside a literal or a number: Go names the
-			// literal ("invalid character ' ' in literal true"); Xo's
-			// go_text gives the truncation text until DecodeErr gets a field,
-			// which waits for a seed with the compiler's padding (std/json.xo
-			// go_text, gotchas/std-error-struct-field-needs-compiler-first.md).
-			if strings.HasPrefix(err.Error(), "invalid character ' ' in ") {
-				return "err unexpected end of JSON input"
-			}
+			// Go's own text: a text ending inside a literal or a number is
+			// "invalid character ' ' in literal true", which go_text gives
+			// since task #1355 (this adapter rewrote it to the older
+			// truncation text until task #1550)
 			return "err " + err.Error()
 		}
 		return "ok"

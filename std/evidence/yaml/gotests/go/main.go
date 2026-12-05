@@ -48,12 +48,15 @@ func node(text string) string {
 	return strings.Join(out, "\n")
 }
 
+// reenc is Marshal of the Node Unmarshal left: the zero Node for a text
+// with no document, which yaml.v3 writes as null (parse's DocumentNode
+// would be the emitter's "document end" error; task #1550)
 func reenc(text string) string {
-	n, err := parse(text)
-	if err != nil {
+	var n yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &n); err != nil {
 		return "err " + err.Error()
 	}
-	b, err := yaml.Marshal(n)
+	b, err := yaml.Marshal(&n)
 	if err != nil {
 		return "err " + err.Error()
 	}
