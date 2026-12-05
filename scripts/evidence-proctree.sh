@@ -15,8 +15,10 @@ case "$1" in
     first=${2:-2}; last=${3:-21}
     s=$first
     while [ "$s" -le "$last" ]; do
-      echo "seed $s"
-      bin/xo test --std-module=proctree --real --cases=5000 --seed="$s" --run='spawn carries'
+      for b in arm64 llvm; do
+        echo "seed $s $b"
+        bin/xo test --std-module=proctree --real --cases=5000 --seed="$s" --backend="$b" --run='spawn carries'
+      done
       s=$((s + 1))
     done
     ;;
