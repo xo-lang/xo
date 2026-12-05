@@ -1969,15 +1969,24 @@ fn udp_open_real(lists: Str, addr0: Str, dial: Bool) -> Int {
     fail(c, 4, "${op} udp ${addr}: the fake network has no UDP (xo test --real)")
     return 0
   }
-  let (has, host, port) = netpolicy.split_hostport(addr)
-  if !has || host.len() >= 256 || port.len() >= 32 {
-    fail(c, 4, "${op} udp ${addr}: address ${addr}: missing port in address")
+  // Go's texts for an address that does not resolve: the op and network
+  // alone (its OpError has no Addr), then the AddrError (task #1400)
+  let (has, host, _) = netpolicy.split_hostport(addr)
+  let port0 = netpolicy.raw_port(addr)
+  if !has || host.len() >= 256 || port0.len() >= 32 {
+    fail(c, 4, "${op} udp: address ${addr}: missing port in address")
     return 0
   }
-  if netpolicy.port_out_of_range(port) {
-    fail(c, 4, "${op} udp ${addr}: address ${port}: invalid port")
+  let (pn, pst) = netpolicy.go_port(port0)
+  if pst == 2 {
+    fail(c, 4, "${op} udp: address ${port0}: invalid port")
     return 0
   }
+  if pst == 1 {
+    fail(c, 4, "${op} udp: lookup udp/${port0}: unknown port")
+    return 0
+  }
+  let port = "${pn}"
   ok(c)
   let out = rt.heap_large(NADDR * SA).wrapping_sub(8)
   let rhost = if dial && host.is_empty() { "localhost" } else { host }

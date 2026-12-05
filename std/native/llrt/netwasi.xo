@@ -591,18 +591,20 @@ pub fn udp_open(lists: Str, addr0: Str, dial: Bool) -> Conn {
     fail(6, addr)
     return dead()
   }
-  let (has, host, port) = netpolicy.split_hostport(addr)
+  let (has, host, _) = netpolicy.split_hostport(addr)
+  // Go's parsePort and texts (task #1400, netconn.udp_open_real)
+  let port = netpolicy.raw_port(addr)
   if !has || host.len() >= 256 || port.len() >= 32 {
-    fail(4, "${op} udp ${addr}: address ${addr}: missing port in address")
+    fail(4, "${op} udp: address ${addr}: missing port in address")
     return dead()
   }
-  if netpolicy.port_out_of_range(port) {
-    fail(4, "${op} udp ${addr}: address ${port}: invalid port")
+  let (p, pst) = netpolicy.go_port(port)
+  if pst == 2 {
+    fail(4, "${op} udp: address ${port}: invalid port")
     return dead()
   }
-  let p = port_of(port)
-  if p < 0 {
-    fail(4, "${op} udp ${addr}: unknown port")
+  if pst == 1 {
+    fail(4, "${op} udp: lookup udp/${port}: unknown port")
     return dead()
   }
   var ips: List[Bytes] = []

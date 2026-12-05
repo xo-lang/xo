@@ -250,6 +250,53 @@ fn unsign_port(port: Str) -> Str {
 /// (gotchas/glibc-getaddrinfo-port-truncation.md).
 /// A negative one ("-53", which split_hostport keeps; Go's parsePort
 /// reads it as below 0) is out of range too.
+/// The port of a "host:port" address as written, its sign kept (the text
+/// after the last colon; split_hostport's port has no sign): Go's texts
+/// name it so ("address +65536: invalid port").
+pub fn raw_port(a: Str) -> Str {
+  let b = a.bytes()
+  var i = b.len()
+  while i > 0 && b[i - 1] != 58 {
+    i -= 1
+  }
+  raw.str_slice(a, i, b.len())
+}
+
+/// Go 1.26.11 net/port.go parsePort and LookupPort's range check (task
+/// #1400): one + or - before the digits, an empty port 0, -0 0. Answers
+/// (port, 0) for a number in 0..65535, (0, 1) for a service name (a
+/// character other than a digit after the sign: Go looks it up; std's
+/// resolver is numeric only, so its caller says Go's "unknown port"), and
+/// (0, 2) for a number out of range (Go's "invalid port").
+pub fn go_port(port: Str) -> (Int, Int) {
+  let b = port.bytes()
+  var i = 0
+  var neg = false
+  if b.len() > 0 && (b[0] == 43 || b[0] == 45) {
+    neg = b[0] == 45
+    i = 1
+  }
+  var v = 0
+  var big = false
+  while i < b.len() {
+    let d = Int(b[i]) - 48
+    if d < 0 || d > 9 {
+      return (0, 1)
+    }
+    if !big {
+      v = v * 10 + d
+      if v > 65535 {
+        big = true
+      }
+    }
+    i += 1
+  }
+  if big || (neg && v > 0) {
+    return (0, 2)
+  }
+  (v, 0)
+}
+
 pub fn port_out_of_range(port: Str) -> Bool {
   let b = port.bytes()
   let neg = b.len() > 1 && b[0] == 45

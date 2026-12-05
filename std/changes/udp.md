@@ -1,5 +1,24 @@
 # std/udp changes
 
+## 2026-12-04: fix: a listen's port and error texts are Go's parsePort and ListenPacket's
+
+- Kind: fix
+- Commit: this commit
+- Found by: Xo Lang 2, Go comparison of net.ListenPacket (task #1400)
+- Go reference: Go 1.26.11 net/port.go parsePort, net.ListenPacket's
+  OpError texts
+- Test: std/udp_test.xo "a port with one sign before its digits is Go's
+  parsePort" (16 rows; fails at the base, passes after)
+- Timing: none
+
+A port of + or - alone is 0 as in Go, and a port past Int's range,
++65536 among them, is "invalid port" with the port as written (the sign
+was dropped before). A port with a second sign or other characters
+(++0, 0x10) is "lookup udp/PORT: unknown port", Go's failed service
+lookup, not an invalid port. The texts no longer repeat the address
+after "udp" ("listen udp: address A: ...", as Go's OpError writes an
+address error). wasm's udp listen reads ports the same way.
+
 ## 2026-11-20: fix: a port with a sign reads as Go's net reads it
 
 - Kind: fix

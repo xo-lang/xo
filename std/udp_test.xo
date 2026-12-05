@@ -194,3 +194,53 @@ test "a port with a sign reads as Go's net reads it" uses (net, clock) {
     expect(listen(os.net, a).is_err()) == true
   }
 }
+
+// Go 1.26.11 net/port.go parsePort (task #1400): one + or - before the
+// digits, an empty port meaning 0, -0 being 0, a value past 65535 (or
+// below 0) "invalid port", any other character a service name to look up.
+// Each row's want is net.ListenPacket("udp", "127.0.0.1:"+PORT)'s result
+// on darwin/arm64: "ok", or the error's text. Ports below 1024, a leading
+// space and service names (the system's resolver and services file) are
+// left out: their results differ by platform.
+test "a port with one sign before its digits is Go's parsePort" uses (net, clock) {
+  let rows = [
+    ("+0", "ok"),
+    ("-0", "ok"),
+    ("+", "ok"),
+    ("-", "ok"),
+    ("00", "ok"),
+    ("+00", "ok"),
+    ("-1", "listen udp: address -1: invalid port"),
+    ("+65536", "listen udp: address +65536: invalid port"),
+    ("-65536", "listen udp: address -65536: invalid port"),
+    ("99999999999", "listen udp: address 99999999999: invalid port"),
+    ("-99999999999", "listen udp: address -99999999999: invalid port"),
+    ("4294967296", "listen udp: address 4294967296: invalid port"),
+    ("++0", "listen udp: lookup udp/++0: unknown port"),
+    ("+-0", "listen udp: lookup udp/+-0: unknown port"),
+    ("-+0", "listen udp: lookup udp/-+0: unknown port"),
+    ("0x10", "listen udp: lookup udp/0x10: unknown port"),
+  ]
+  var bad: List[Str] = []
+  for (p, want) in rows {
+    let got = match listen(os.net, "127.0.0.1:${p}") {
+      Ok(s) => {
+        s.close()
+        "ok"
+      }
+      Err(e) => "${e}"
+    }
+    if got != want {
+      bad.push("${p}: got ${got}, want ${want}")
+    }
+  }
+  // no port at all: Go's SplitHostPort text, with no address after the op
+  let np = match listen(os.net, "no-port") {
+    Ok(_) => "ok"
+    Err(e) => "${e}"
+  }
+  if np != "listen udp: address no-port: missing port in address" {
+    bad.push("no-port: got ${np}")
+  }
+  expect(bad.join("\n")) == ""
+}
