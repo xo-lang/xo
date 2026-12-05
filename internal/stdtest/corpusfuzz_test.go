@@ -17,8 +17,6 @@
 //     when it rejects;
 //   - testing: fakenetoracle (net/http's ServeMux), random sets of FakeNet
 //     patterns and requests: the pattern ServeMux picks and its wildcards;
-//   - protowkt: protowktoracle (protobuf-go's well known types), random
-//     Struct, Value, ListValue, Duration and Timestamp values;
 //   - embed: embedoracle (Go's io/fs over std/evidence/embed's stress
 //     tree), random paths, directories and glob patterns: Dir.read,
 //     contains and sub, and fs().glob and read_dir, as fs.ReadFile, Sub,
@@ -71,7 +69,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
 func TestFakenetFuzz(t *testing.T)    { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
-func TestProtowktFuzz(t *testing.T)   { corpusFuzz(t, "protowkt", "PROTOWKTFUZZ") }
 func TestEmbedFuzz(t *testing.T)      { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
 func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
 func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }

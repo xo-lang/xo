@@ -1,5 +1,22 @@
 # std/protowkt changes
 
+## 2026-12-05: the well known types in Go reference properties (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the protowkt corpus fuzz retired)
+- Go reference: protobuf-go v1.36.12's structpb, timestamppb, durationpb, anypb and fieldmaskpb (internal/goref/protowkt, new)
+- Test: std/protowkt_test.xo, eight properties named "(task #1539)": 3000 cases on each of seeds 1 to 4 pass; union_masks answered with intersect_masks fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The properties port the corpus generator's random sections: Value, Struct
+and ListValue wire decoded and encoded back, timestamp_of and
+duration_from_nanos, pack_any, union_masks and intersect_masks,
+value_from_json, is_valid, check_valid, as_time and as_nanos, normalize,
+and to_json. TestProtowktFuzz and its stdproven line are removed; the
+committed corpus (with the fixed Any type URL table) stays.
+
 ## 2026-12-04: test: structpb's NaN and infinity strings, NewStruct and NewList, and every wrapper
 
 - Kind: test

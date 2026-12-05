@@ -147,8 +147,9 @@ func rval(r *rand.Rand, depth int) *structpb.Value {
 }
 
 // fuzzSeed is XO_PROTOWKTFUZZ_SEED (default 0, the committed corpus):
-// internal/stdtest's TestProtowktFuzz moves every random source by it, so a
-// fresh seed draws new cases from the same generators.
+// internal/stdtest's TestProtowktFuzz moved every random source by it until
+// task #1539 moved the fresh draws to std/protowkt_test.xo's Go-reference
+// properties (internal/goref/protowkt).
 func fuzzSeed() int64 {
 	n, _ := strconv.ParseInt(os.Getenv("XO_PROTOWKTFUZZ_SEED"), 10, 64)
 	return n

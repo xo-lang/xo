@@ -1,6 +1,7 @@
 // Hand written cases for std/protowkt (decision 0546); the differential against protobuf-go's well known types is
 // internal/stdtest/testdata/corpus/protowkt.
 use std/json
+use std/testing
 use std/protobuf
 use std/protodesc
 use std/protowire as pw
@@ -422,4 +423,208 @@ test "every wrapper round trips, and its zero is written empty" {
   expect(encode_int64_value(Int64Value{}).len()) == 0
   expect(encode_uint64_value(UInt64Value{}).len()) == 0
   expect(encode_uint32_value(UInt32Value{}).len()) == 0
+}
+
+// The protowkt corpus fuzz's random sections as Go-reference properties
+// (task #1539, decision 0764 stage F; internal/goref/protowkt): Value,
+// Struct and ListValue wire, timestamp_of and duration_from_nanos,
+// pack_any, union_masks and intersect_masks, and value_from_json.
+const WK_WORDS: List[Str] = ["", "a", "kay", "h\u{e9}llo", "\u{65e5}\u{672c}", "x y", "with\ttab", "0", "type.googleapis.com/pkg.Msg"]
+
+fn wk_in(fields: List[Str]) -> Bytes {
+  fields.map(fn(f) { f.bytes().to_hex() }).join(",").bytes()
+}
+
+fn wk_hexint(x: Int) -> Str {
+  if x == 0 {
+    return "0"
+  }
+  let digits = "0123456789abcdef"
+  var out = ""
+  var v = x
+  while v != 0 {
+    out = digits[(v & 15)..(v & 15) + 1] + out
+    v = v.shr_logical(4)
+  }
+  out
+}
+
+fn wk_val(v: Value) -> Str {
+  match v {
+    Unset => "u"
+    Null => "z"
+    Number(x) => "n" + wk_hexint(x.to_bits())
+    Text(s) => "s${s.len()}:${s}"
+    Flag(b) => if b { "b1" } else { "b0" }
+    Object(s) => wk_struct(s)
+    Array(l) => "[" + l.values.map(fn(e) { wk_val(e) }).join(",") + "]"
+  }
+}
+
+fn wk_struct(s: Struct) -> Str {
+  var parts: List[Str] = []
+  for k in s.fields.keys().sort_by(fn(k: Str) -> Str { k }) {
+    parts.push("${k.len()}:${k}=${wk_val(s.fields.get(k) ?? Value.Unset)}")
+  }
+  "{" + parts.join(",") + "}"
+}
+
+fn wk_rval(g: testing.Gen, depth: Int) -> Value {
+  match g.int_in(0, if depth >= 3 { 4 } else { 6 }) {
+    0 => Value.Null
+    1 => Value.Number(g.pick([0.0, 1.0, -1.0, 1.5, 1.0e300, Float.inf, -Float.inf, 0.1, Float(g.int_in(0, 1 << 62))]))
+    2 => Value.Text(g.pick(WK_WORDS))
+    3 => Value.Flag(g.bool())
+    4 => Value.Unset
+    5 => {
+      var m: Map[Str, Value] = {}
+      for _ in 0..g.int_in(0, 3) {
+        m.put(g.pick(WK_WORDS), wk_rval(g, depth + 1))
+      }
+      Value.Object(Struct{fields: m})
+    }
+    _ => {
+      var l: List[Value] = []
+      for _ in 0..g.int_in(0, 3) {
+        l.push(wk_rval(g, depth + 1))
+      }
+      Value.Array(ListValue{values: l})
+    }
+  }
+}
+
+test "Value wire decodes and encodes as protobuf-go's structpb (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let w = encode_value(wk_rval(g, 0))
+  let got = match decode_value(w) {
+    Ok(v) => wk_val(v) + "|" + w.to_hex()
+    Err(_) => "err"
+  }
+  g.expect("val", w.to_hex().bytes(), got.bytes().to_hex())
+}
+
+test "timestamp_of and duration_from_nanos are timestamppb.New and durationpb.New (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let n = if g.chance(4) { g.pick(testing.hostile_ints()) } else { g.int_in(-(1 << 62), 1 << 62) }
+  g.expect("tof", wk_in(["${n}"]), encode_timestamp(timestamp_of(Time.from_unix_nanos(n))).to_hex().bytes().to_hex())
+  g.expect("dof", wk_in(["${n}"]), encode_duration(duration_from_nanos(n)).to_hex().bytes().to_hex())
+}
+
+test "pack_any is anypb.New of a wrapper (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let (k, v, a) = match g.int_in(0, 2) {
+    0 => {
+      let s = g.pick(WK_WORDS)
+      ("s", s, pack_any("google.protobuf.StringValue", encode_string_value(StringValue{value: s})))
+    }
+    1 => {
+      let n = g.int_in(-(1 << 62), 1 << 62)
+      ("i", "${n}", pack_any("google.protobuf.Int64Value", encode_int64_value(Int64Value{value: n})))
+    }
+    _ => {
+      let b = g.bool()
+      ("b", "${b}", pack_any("google.protobuf.BoolValue", encode_bool_value(BoolValue{value: b})))
+    }
+  }
+  g.expect("pack", wk_in([k, v]), encode_any(a).to_hex().bytes().to_hex())
+}
+
+const WK_PATHS: List[Str] = ["a", "a.b", "a.b.c", "a.c", "b", "b.a", "c.d", "foo_bar", "foo_bar.x"]
+
+test "union_masks and intersect_masks are fieldmaskpb's Union and Intersect (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  var ms: List[FieldMask] = []
+  var texts: List[Str] = []
+  for _ in 0..g.int_in(2, 3) {
+    var ps: List[Str] = []
+    for _ in 0..g.int_in(0, 4) {
+      ps.push(g.pick(WK_PATHS))
+    }
+    ms.push(FieldMask{paths: ps})
+    texts.push(ps.join("|"))
+  }
+  g.expect("union", wk_in(texts), union_masks(ms).paths.join("|").bytes().to_hex())
+  g.expect("inter", wk_in(texts), intersect_masks(ms).paths.join("|").bytes().to_hex())
+}
+
+const WK_JSON_STRS: List[Str] = ["\"\"", "\"a\"", "\"kay\"", "\"h\u{e9}llo\"", "\"\u{65e5}\u{672c}\"", "\"x y\"", "\"0\"", "\"a\\\"b\"", "\"\\u00e9\""]
+
+fn wk_json(g: testing.Gen, depth: Int) -> Str {
+  match g.int_in(0, if depth >= 3 { 4 } else { 6 }) {
+    0 => "null"
+    1 => if g.bool() { "true" } else { "false" }
+    2 => "${g.int_in(-1000, 1000)}"
+    3 => g.pick(["1.5e6", "-0.25", "1e300", "123456.789", "-1e-7", "0.1"])
+    4 => g.pick(WK_JSON_STRS)
+    5 => {
+      var p: List[Str] = []
+      for _ in 0..g.int_in(0, 3) { p.push(wk_json(g, depth + 1)) }
+      "[" + p.join(",") + "]"
+    }
+    _ => {
+      var p: List[Str] = []
+      for _ in 0..g.int_in(0, 3) { p.push(g.pick(WK_JSON_STRS) + ":" + wk_json(g, depth + 1)) }
+      "{" + p.join(",") + "}"
+    }
+  }
+}
+
+test "value_from_json is structpb.NewValue of what encoding/json decodes (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let text = wk_json(g, 0)
+  let got = match json.parse_value(text) {
+    Ok(j) => match value_from_json(j) {
+      Ok(v) => wk_val(v)
+      Err(_) => "err"
+    }
+    Err(_) => "err"
+  }
+  g.expect("json", wk_in([text]), got.bytes().to_hex())
+}
+
+fn wk_jr(v: json.Value) -> Str {
+  match v {
+    Null => "z"
+    Bool(b) => if b { "b1" } else { "b0" }
+    Num(n) => "n" + wk_hexint(n.to_bits())
+    Int(n) => "i${n}"
+    Str(s) => "s${s.len()}:${s}"
+    List(items) => "[" + items.map(fn(x: json.Value) -> Str { wk_jr(x) }).join(",") + "]"
+    Object(fields) => "{" + fields.map(fn(f: (Str, json.Value)) -> Str { "${f.0.len()}:${f.0}=${wk_jr(f.1)}" }).join(",") + "}"
+    Trusted(_, s) => "t${s}"
+  }
+}
+
+test "Timestamp and Duration is_valid, check_valid, as_time and as_nanos are timestamppb's and durationpb's (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let s = if g.chance(4) { g.pick([0, 1, -1, -62135596800, 253402300799, 253402300800, -62135596801, 9223372036, -9223372037]) } else { g.int_in(-350000000000, 350000000000) }
+  let n = if g.chance(3) { g.pick([0, 1, -1, 999999999, -999999999, 1000000000, -1000000000, 854775807, -854775808, 854775808, -854775809, 2147483647, -2147483648]) } else { g.int_in(-1200000000, 1200000000) }
+  let ts = Timestamp{seconds: s, nanos: Int32.wrapping_from(n)}
+  let at = match ts.as_time() {
+    Some(t) => "${t.unix_nanos()}"
+    None => "none"
+  }
+  let n32 = "${Int32.wrapping_from(n)}"
+  g.expect("tsc", wk_in(["${s}", n32]), "${ts.is_valid()},${ts.check_valid().is_ok()},${at}".bytes().to_hex())
+  let du = Duration{seconds: s, nanos: Int32.wrapping_from(n)}
+  g.expect("duc", wk_in(["${s}", n32]), "${du.is_valid()},${du.check_valid().is_ok()},${du.as_nanos()}".bytes().to_hex())
+}
+
+test "FieldMask.normalize is fieldmaskpb's Normalize (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  var ps: List[Str] = []
+  for _ in 0..g.int_in(0, 6) {
+    ps.push(g.pick(["a", "a.b", "a.b.c", "a.c", "b", "b.a", "c.d", "foo_bar", "foo_bar.x", "a.b.c.d"]))
+  }
+  g.expect("norm", wk_in([ps.join("|")]), FieldMask{paths: ps}.normalize().paths.join("|").bytes().to_hex())
+}
+
+test "Value.to_json is structpb's AsInterface (task #1539)" for g: testing.Gen {
+  testing.reference("protowkt")
+  let w = encode_value(wk_rval(g, 0))
+  let got = match decode_value(w) {
+    Ok(v) => wk_jr(v.to_json())
+    Err(_) => "err"
+  }
+  g.expect("ai", w.to_hex().bytes(), got.bytes().to_hex())
 }

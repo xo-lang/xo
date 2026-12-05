@@ -159,7 +159,6 @@ var harnesses = map[string][]harness{
 	"cbor":        {{"std/cbor_test.xo", ""}},
 	"protoparse":  {{"TestProtoparseFuzz", "XO_PROTOPARSEFUZZ"}},
 	"testing":     {{"TestFakenetFuzz", "XO_FAKENETFUZZ"}},
-	"protowkt":    {{"TestProtowktFuzz", "XO_PROTOWKTFUZZ"}},
 	"embed":       {{"TestEmbedFuzz", "XO_EMBEDFUZZ"}},
 	"backoff":     {{"std/backoff_test.xo", ""}},
 	"task":        {{"std/testing_test.xo", ""}},
