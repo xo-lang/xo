@@ -41,6 +41,21 @@ test "load reads the metadata and the tensor table" {
   expect(f.region(h).u16_le(0)) == 0x3c00
 }
 
+// Task #1443's reference property: ggml's block_q8_1 is two 2 byte halves
+// (d and s), then 32 quants, 36 bytes in all (it was 40).
+test "a Q8_1 tensor is 36 bytes a block, as ggml's block_q8_1 (task #1443)" {
+  let head = Bytes.join([
+    "GGUF".bytes(), binary.u32_le(3), binary.u64_le(1), binary.u64_le(0),
+    text("w"), binary.u32_le(1), binary.u64_le(64), binary.u32_le(9), binary.u64_le(0),
+  ], "".bytes())
+  let pad = (32 - head.len() % 32) % 32
+  let b = Bytes.join([head, Bytes.zeroed(pad), Bytes.zeroed(72)], "".bytes())
+  os.fs.write("q8_1.gguf", b) ?? e => fault("${e}")
+  let f = load(os.fs, "q8_1.gguf") ?? e => fault("${e}")
+  let w = f.get("w") ?? fault("no w")
+  expect((w.kind, w.shape, w.size)) == (9, [64], 72)
+}
+
 test "data_start is the table's end rounded up to the alignment, and a tensor's bytes are there in the file (task #942)" {
   let b = sample(3)
   os.fs.write("tiny_start.gguf", b) ?? e => fault("${e}")
@@ -242,7 +257,7 @@ test "a file of metadata only needs no padding, and an unknown type ends at the 
 
 /// gguf.cpp's type table: type number, block, bytes per block.
 const GG_KINDS: List[(Int, Int, Int)] = [
-  (0, 1, 4), (1, 1, 2), (2, 32, 18), (3, 32, 20), (6, 32, 22), (7, 32, 24), (8, 32, 34), (9, 32, 40),
+  (0, 1, 4), (1, 1, 2), (2, 32, 18), (3, 32, 20), (6, 32, 22), (7, 32, 24), (8, 32, 34), (9, 32, 36),
   (10, 256, 84), (11, 256, 110), (12, 256, 144), (13, 256, 176), (14, 256, 210), (15, 256, 292),
   (16, 256, 66), (17, 256, 74), (18, 256, 98), (19, 256, 50), (20, 32, 18), (21, 256, 110),
   (22, 256, 82), (23, 256, 136), (24, 1, 1), (25, 1, 2), (26, 1, 4), (27, 1, 8), (28, 1, 8),
@@ -798,6 +813,7 @@ fn gg_mutate(g: testing.Gen, b: Bytes) -> Bytes {
 }
 
 test "std/gguf loads a file as the format's rules say, and a hostile one without a fault" for g: testing.Gen {
+  testing.reference("gguf")
   let k = g.int_in(0, 9)
   var f = b""
   var want = "any"
@@ -816,4 +832,31 @@ test "std/gguf loads a file as the format's rules say, and a hostile one without
     Err(_) => if want == "any" { "any" } else { "err" }
   }
   expect("${f.to_hex()}: ${got}") == "${f.to_hex()}: ${want}"
+  // gguf-parser-go on the same bytes: every tensor, its data and the
+  // metadata must agree. A file the module refuses is not compared: its
+  // layout checks (an offset at the previous tensor's aligned end) are
+  // stricter than the reference's.
+  match load(os.fs, "gg.gguf") {
+    Ok(x) => {
+      // a tensor of no dimensions is one element to the module and none to
+      // the reference, which refuses the file; those are not compared, nor
+      // is a file without tensors whose metadata is under the reference's
+      // count check (20 bytes a key-value pair): it refuses a short file
+      var skip = false
+      for t in x.tensors {
+        // no dimensions, or a kind kind_info does not size: the
+        // reference refuses those files
+        if t.shape.is_empty() || kind_info(t.kind).is_none() {
+          skip = true
+        }
+      }
+      if x.tensors.is_empty() && f.len() < 24 + 20 * x.metadata.len() {
+        skip = true
+      }
+      if !skip {
+        g.expect("load", f, gg_summary(x).bytes().to_hex())
+      }
+    }
+    Err(_) => {}
+  }
 }

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/gguf, task #1443): a Q8_1 tensor is 36 bytes a block, as ggml's block_q8_1 (it was 40), so its size and the offsets of the tensors after it were wrong; found by the new reference property.
 - Change (std/protoparse, task #1436): `Extend` gains `tag_at` (each field's number token), and `parse` rejects what protocompile v0.14.1 rejects: packed on a singular or non-numeric field, an extension tag outside the extended type's ranges, a duplicate custom JSON name, and a bytes default written as a number; a file that parsed before with one of those shapes is now a ParseErr with protocompile's text.
 - Breaking (std/log, task #1437, owner decision #709): a Time or Duration attr is written as log/slog writes it. JSON (json_handler and configure's JSON format): a Duration is an integer of nanoseconds (`"d":1500000000`, was `"d":"1.5s"`) and a Time an RFC 3339 string with nanoseconds; text_handler: a Time is RFC 3339 with milliseconds in UTC. A reader of the JSON that expected the duration text reads the number as nanoseconds (or logs `"${d}"` to keep the text).
 - Fix (std/debug, bug #1440): `heap_start()` samples the allocations after it; a heap profile started while the program ran (then `GET /heap`) held no samples, as only `XO_PROF=heap` at start turned sampling on.

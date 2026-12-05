@@ -1,5 +1,25 @@
 # std/gguf changes
 
+## 2026-12-04: fix: a Q8_1 tensor is 36 bytes a block, as ggml's block_q8_1
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1443's reference property (a tensor the module sized 80
+  bytes was 72 to github.com/gpustack/gguf-parser-go v0.28.4)
+- Go reference: ggml's block_q8_1 (two 2 byte halves, d and s, then 32
+  quants) and gguf-parser-go's GGMLTypeQ8_1 trait (BlockSize 32, TypeSize
+  36)
+- Test: std/gguf_test.xo "a Q8_1 tensor is 36 bytes a block, as ggml's
+  block_q8_1" (fails before: "gguf: w: 80 bytes at 0 outside the data's
+  72"), the property's reference comparison now covers the kind, and the
+  frozen gguffuzz corpus's three Q8_1 cases carry the corrected sizes
+- Shipped in: not yet released
+
+`kind_info` sized Q8_1 as 40 bytes a block, where a block is 36: a Q8_1
+tensor was 4 bytes a block too large, so a file whose next tensor starts
+where ggml puts it was refused as short, and a tensor's reported size was
+wrong. Every other kind's size matched the reference's table.
+
 ## 2026-12-04: feature: File.data_start gives the byte offset where tensor data starts
 
 - Kind: feature
