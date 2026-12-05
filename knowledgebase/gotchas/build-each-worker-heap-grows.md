@@ -161,6 +161,22 @@ TestRuntimeHeapSweepNow (internal/llvm) makes and frees 8 MiB of a larger
 class in each of 12 rounds: without the sweep the rounds map new chunks,
 with it they carve the pool.
 
+The units taken and not pooled again (task #1208, 2026-12-05, hb84 to
+hb93): the parse cache was ruled out (flat in the second pass: 266
+entries, none added or replaced, hb84). A census of the gaps (memory on
+no free list) in units 90 to 99% free, against build 40's, found 16,561
+of build 80's 23,170 new gaps all zero: never carved memory right after
+a free block. pool_take and chunk moved a record's bump to a new run or
+chunk and left the old bump's tail on no list, so its unit was never
+whole free and the sweep never pooled it again; every run taken left one
+more. heapos.bump_retire now puts the tail on the record's lists as free
+blocks of classes 1 to 64 first (normal records only: a region's chunks
+go back whole). TestRuntimeHeapBumpTail (internal/llvm) frees one run's
+blocks after the bump left it: the sweep gave back 0 of its 1 unit, now
+1. Build-each with it on every record (census on): main chunks 56 to 56
+over the second pass where they went 57 to 73, resident +59 MB where
++224 (hb85, hb86); single runs without the census vary widely (hb93).
+
 General rule: anything a cache keeps past the region's release (the
 parse cache, interned strings) must be allocated outside the region:
 paused (`internal.heap_region(5)` and `(6)`) only when nothing between

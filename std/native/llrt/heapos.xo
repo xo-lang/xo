@@ -1008,6 +1008,7 @@ pub fn pool_take(h: Int, n: Int) -> Bool {
     }
     TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
   }
+  bump_retire(h)
   rt.mem_store(h, 24, a, 8)
   rt.mem_store(h, 32, a.wrapping_add(len.wrapping_shl(PUNIT_SH)), 8)
   let _t = rt.slot_add(rt.mem_load(heaps_head(), H_CENTRAL, 8), 141, len, RELAXED)
@@ -1018,6 +1019,42 @@ pub fn pool_take(h: Int, n: Int) -> Bool {
 /// H_BLIM's value while the record bumps in a pooled run (pool_take): no
 /// reservation, as 1, and the bump end is the run's, not a chunk's.
 const BLIM_RUN = 2
+
+/// Before heap record h's bump moves to a pooled run (pool_take) or a
+/// new chunk (chunk): the old bump's tail as free blocks of classes 1 to
+/// 64 on h's lists. Never carved, the tail sat on no list, so its 4 KiB
+/// unit was never whole free again and the sweep never pooled it; each
+/// run the bump took left one more such unit (task #1208: about 16.5K of
+/// them by build 80 of xo dev build-each, held by no live block; test
+/// internal/llvm TestRuntimeHeapBumpTail). Every stride is 16 c + 8, so a
+/// tail that is a multiple of 16 takes a class 1 block (24 bytes) first;
+/// a tail of 8 or 16 bytes stays. A region record's tail stays too: the
+/// region's release takes its chunks back whole.
+fn bump_retire(h: Int) {
+  if rt.mem_load(h, H_RFLAG, 8) != 0 {
+    return
+  }
+  var cur = rt.mem_load(h, 24, 8)
+  let end = rt.mem_load(h, 32, 8)
+  if cur == 0 || end <= cur {
+    return
+  }
+  while end.wrapping_sub(cur) >= 24 {
+    let t = end.wrapping_sub(cur)
+    var c = if (t & 15) == 0 && t >= 48 { 1 } else { t.wrapping_sub(8).shr_logical(4) }
+    if c > 64 {
+      c = 64
+    }
+    rt.mem_store(cur, 0, c, 8)
+    let p = cur.wrapping_add(8)
+    let fl = h.wrapping_add(c.wrapping_shl(3))
+    rt.mem_store(p, 0, rt.mem_load(fl, H_FREE_LISTS, 8), 8)
+    rt.mem_store(fl, H_FREE_LISTS, p, 8)
+    rt.mem_store(fl, H_NFREE, rt.mem_load(fl, H_NFREE, 8).wrapping_add(1), 8)
+    cur = cur.wrapping_add(c.wrapping_shl(4).wrapping_add(8))
+  }
+  rt.mem_store(h, 24, cur, 8)
+}
 
 /// The units taken from the pool so far (XO_HEAPSTATS).
 pub fn taken_units() -> Int {
@@ -2627,6 +2664,7 @@ pub fn chunk(h: Int) {
   if extend(h, 32, H_BLIM) {
     return
   }
+  bump_retire(h)
   if rt.mem_load(h, H_RFLAG, 8) != 0 && region_chunk(h) {
     return
   }

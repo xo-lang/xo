@@ -1,0 +1,71 @@
+// heapbumptail (task #1208): a heap record's bump moved to a pooled run
+// (heapos.pool_take) or a new chunk with no use for the old bump's tail:
+// never carved, it sat on no list, so its 4 KiB unit was never whole free
+// again and the sweep (internal.heap_region(37)) never pooled it; each
+// run the bump took left one more such unit, and xo dev build-each's
+// worker mapped new chunks build after build. The program fills 32 MiB
+// with 1,272-byte blocks and frees all but those inside even units, so
+// the sweep pools runs of one unit. Then it carves 960-byte blocks
+// (stride 968: four to a unit and a 224-byte tail) until the bump takes
+// a pooled run (internal.heap_region(35), the units taken, grows) and on
+// until it takes the next one, frees the blocks of the run it left and
+// sweeps (after a sweep with them live, so the second counts the run's
+// units alone): the sweep gives back the whole run only when the tail
+// went to a list. Prints `run N` (the run's units) and `swept N`;
+// TestRuntimeHeapBumpTail judges them.
+
+use std/internal
+
+fn main(os: Os) {
+  // the scheduler's first use: the single threaded heap record is set
+  // until other threads run, and the sweep skips it
+  scope s {
+    let _t = s.spawn(fn() { 1 })
+  }
+  let n0 = 33554432 / 1280
+  var keep: List[Int] = []
+  var drop: List[Int] = List.with_capacity(n0)
+  for _ in 0..n0 {
+    let b = internal.rt_probe("alloc", 1272, 0, 0, 0)
+    // kept: the blocks wholly inside an even unit, so every odd unit is
+    // whole free and pools as a run of one unit
+    if ((b - 8) >> 12) % 2 == 0 && ((b - 8) >> 12) == ((b + 1271) >> 12) { keep.push(b) } else { drop.push(b) }
+  }
+  for b in drop {
+    let _f = internal.rt_probe("free", b, 0, 0, 0)
+  }
+  let _s0 = internal.heap_region(37)
+  // carve until the bump takes a pooled run, then on to the next take;
+  // the blocks in between are the first run's
+  var pre: List[Int] = []
+  var run: List[Int] = []
+  var takes = 0
+  var units = 0
+  var t = internal.heap_region(35)
+  var guard = 0
+  while takes < 2 && guard < 1000000 {
+    let b = internal.rt_probe("alloc", 960, 0, 0, 0)
+    let t1 = internal.heap_region(35)
+    if t1 != t {
+      takes += 1
+      if takes == 1 {
+        units = t1 - t
+      }
+      t = t1
+    }
+    if takes == 1 { run.push(b) } else { pre.push(b) }
+    guard += 1
+  }
+  // first what the sweep finds with the run's blocks still live (units
+  // the moves made whole free elsewhere), then with them freed: the
+  // second sweep gives back the run's own units alone
+  let other = internal.heap_region(37)
+  for b in run {
+    let _f = internal.rt_probe("free", b, 0, 0, 0)
+  }
+  let swept = internal.heap_region(37)
+  os.stdio.println("run ${units}")
+  os.stdio.println("other ${other}")
+  os.stdio.println("swept ${swept}")
+  os.stdio.println("blocks ${run.len()} kept ${keep.len() + pre.len()}")
+}
