@@ -124,6 +124,11 @@ func TestLeadShell(t *testing.T) {
 			cmd := exec.CommandContext(ctx, "bash", args...)
 			cmd.Dir = abs
 			cmd.Env = leadScriptEnv() // not the caller's gate or tier settings (#655)
+			if leadShellImage[e.name] != "" {
+				// its own throwaway container: the docker guard lets its
+				// `docker run --rm` through (task #1488)
+				cmd.Env = append(cmd.Env, "XO_TEST_DOCKER_RUN_OK=1")
+			}
 			cmd.Stdin = nil
 			// its own process group, stopped whole on the timeout: a killed
 			// bash left alone orphans what it started (2026-11-21:

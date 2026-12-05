@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [lead-test-reaches-real-docker.md](lead-test-reaches-real-docker.md): Observed 2026-12-05: hangcheck tests retried the Mac's live Docker (253 s of a push); repotest's docker guard fails a test that reaches docker without a stand-in
 - [pushq-xostale-rebuild-seed-failures.md](pushq-xostale-rebuild-seed-failures.md): Observed 2026-12-05: a pushq xostale rebuild failed on its seeds (an older checkout xo, then the release seed's SmokeXo) and a retry with the same shared cache passed; rerun once before chasing the tree (task #1450).
 - [worktree-bin-xo-reads-its-own-std.md](worktree-bin-xo-reads-its-own-std.md): Observed 2026-12-05: another worktree's bin/xo reads std from `../std` beside itself, not the cwd's; edits to this worktree's std were ignored until it built its own bin/xo or got `--std=$PWD/std` (task #1473).
 - [exclusive-pass-lease-holds-whole-host.md](exclusive-pass-lease-holds-whole-host.md): Observed 2026-12-04: OFF_EXCLUSIVE on hosts 2 to 4 held every gate slot; offload.sh now makes non-timing exclusive jobs 2-slot memory jobs (#1446)
