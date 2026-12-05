@@ -165,18 +165,13 @@ test "std/random draws as math/rand/v2's ChaCha8 with std's mappings (reference 
         ops.push("n:${n}")
         out.push("${s.int(0, n)}")
       }
-      // normal and exp are left out of the generated ops: a seed whose
-      // base-strip tail draws floats (fc4e1666..., the case in the
-      // handoff note) gives a value one ulp from Go's algorithm fed the
-      // module's float; the fixed rows above still check them. See the
-      // task note random-1432-plan.md and the lead.
       4 => {
-        ops.push("w")
-        out.push("${s.word()}")
+        ops.push("e")
+        out.push(normal(s).to_general(17))
       }
       5 => {
-        ops.push("w")
-        out.push("${s.word()}")
+        ops.push("x")
+        out.push(exp(s).to_general(17))
       }
       6 => {
         let n = g.int_in(0, 12)

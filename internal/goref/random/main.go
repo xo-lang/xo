@@ -14,6 +14,9 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -133,7 +136,44 @@ func (r *stdRand) stdFloat() float64 {
 	return float64(r.Uint64()>>11) / float64(uint64(1)<<53)
 }
 
+// noFMA runs this program built with fusion off, once per process tree
+// (decision 0287: Go's pure algorithms, every operation rounded, are the
+// reference; the compiler fuses x*y + z on arm64).
+func noFMA() {
+	if os.Getenv("XO_GOREF_RANDOM_NOFMA") == "1" {
+		return
+	}
+	_, file, _, _ := runtime.Caller(0)
+	dir, err := os.MkdirTemp("", "xo-goref-random")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "random:", err)
+		os.Exit(2)
+	}
+	defer os.RemoveAll(dir)
+	bin := filepath.Join(dir, "random")
+	b := exec.Command("go", "build", "-gcflags=all=-d=fmahash=n", "-o", bin, ".")
+	b.Dir = filepath.Dir(file)
+	if out, err := b.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "random: go build with fusion off: %v\n%.2000s\n", err, out)
+		os.Exit(2)
+	}
+	c := exec.Command(bin)
+	c.Env = append(os.Environ(), "XO_GOREF_RANDOM_NOFMA=1")
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err = c.Run()
+	code := 0
+	if err != nil {
+		code = 2
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+	}
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func main() {
+	noFMA()
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
 	w := bufio.NewWriter(os.Stdout)
