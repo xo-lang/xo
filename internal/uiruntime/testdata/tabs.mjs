@@ -28,9 +28,12 @@ function receive(up, url) {
     return { down: { acked: 0, reset: null, entries: [], forgotten: true }, ver: server.applied.length, html: "<p>" + server.applied.length + "</p>", model: null, build: server.build };
   }
   let a = server.acked.get(up.client) ?? 0;
+  // decision 0787: a title "bad" is refused with a reason
+  const refusals = [];
   for (const e of up.msgs) {
     if (e.seq <= a) continue;
     a = e.seq;
+    if (e.msg.Add && e.msg.Add.title === "bad") { refusals.push({ seq: e.seq, reason: "no bad titles" }); continue; }
     server.applied.push(e.msg);
   }
   server.acked.set(up.client, a);
@@ -52,7 +55,7 @@ function receive(up, url) {
   // ?model=1 adds the model; with ?view=0 the view is left out (task #451)
   const model = url.includes("model=1") ? { n: server.applied.length } : null;
   const html = model && url.includes("view=0") ? "" : "<p>" + server.applied.length + (user ? " u" + user.ver : "") + "</p>";
-  return { down: { acked: a, reset: null, entries: [] }, ver: server.applied.length, html, model, user, build: server.build, seen: server.seen === null ? undefined : "d" + server.applied.length };
+  return { down: { acked: a, reset: null, entries: [], refused: refusals.length, refusals }, ver: server.applied.length, html, model, user, build: server.build, seen: server.seen === null ? undefined : "d" + server.applied.length };
 }
 
 // A fake wasm client (data-xo-wasm): its _start reads the runtime's input
@@ -115,7 +118,7 @@ function tab() {
     window: { addEventListener: (n, f) => { listeners[n] = f; }, WebSocket: WS, WebAssembly: server.wasm ? FakeWasm : undefined },
     WebAssembly: FakeWasm,
     TextEncoder, TextDecoder, DataView, Uint8Array, Proxy, BigInt, performance,
-    location: { pathname: "/", search: server.search, protocol: "http:", host: "test", reload: () => { server.reloads++; } },
+    location: { pathname: server.path ?? "/", search: server.search, protocol: "http:", host: "test", reload: () => { server.reloads++; } },
     localStorage: local,
     sessionStorage: storage(),
     fetch: async (url, init) => {
@@ -131,7 +134,11 @@ function tab() {
     WebSocket: WS,
     setTimeout: (f) => { timers.push(f); return timers.length; },
     JSON, Math, Date, Error, Promise, Array, Object, String,
+    FormData: class { get() { return null; } },
   };
+  // with_path_view's data-xo-base (decision 0787)
+  const ga = root.getAttribute;
+  root.getAttribute = (k) => (k === "data-xo-base" ? server.base ?? null : ga(k));
   vm.runInNewContext(src, ctx);
   return {
     click(msg) {
@@ -141,6 +148,11 @@ function tab() {
     uclick(act) {
       const t = { getAttribute: (k) => (k === "data-xo-uclick" ? JSON.stringify(act) : null), closest(sel) { return sel === "[data-xo-uclick]" ? t : null; }, name: "", form: null };
       handlers.click({ target: t, preventDefault() {} });
+    },
+    // a form's submit; form.resets counts its resets (decision 0787)
+    submit(msg, form) {
+      const t = { getAttribute: (k) => (k === "data-xo-submit" ? JSON.stringify(msg) : null), closest(sel) { return sel === "[data-xo-submit]" ? t : null; }, name: "", form: null, reset() { form.resets++; } };
+      handlers.submit({ target: t, preventDefault() {} });
     },
     pagehide() { listeners.pagehide?.(); },
     pointer(kind) { docHandlers["pointer" + kind]?.({}); },
@@ -350,5 +362,22 @@ if (scenario === "wasm" || scenario === "wasm-fail") {
   const a = tab(); await settle();
   await click(a, "a1");
   extra = { before: server.urls.join(","), after: a.view() };
+}
+if (scenario === "path") {
+  // a page under data-xo-base sends its path as xo-path before its query
+  server.base = "/app"; server.path = "/app/item/1"; server.search = "?show=x";
+  const a = tab(); await settle();
+  await click(a, "a1");
+  extra = { before: server.queries.join(",") };
+}
+if (scenario === "refused-form") {
+  // a refused submit keeps the form's input and shows why; an accepted
+  // one resets it and clears the reason (decision 0787)
+  const a = tab(); await settle();
+  const form = { resets: 0 };
+  sent.push("bad"); a.submit({ Add: { title: "bad" } }, form); await settle();
+  const before = form.resets + "|" + (a.attrs["data-xo-refused-reason"] ?? "");
+  sent.push("ok"); a.submit({ Add: { title: "ok" } }, form); await settle();
+  extra = { before, after: form.resets + "|" + (a.attrs["data-xo-refused-reason"] ?? "") };
 }
 console.log(JSON.stringify({ sent, applied: server.applied.map((m) => m.Add.title), clients: server.acked.size, ...extra }));

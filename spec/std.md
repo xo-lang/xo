@@ -12638,14 +12638,18 @@ pub struct App[M, E] { pub init: M, pub update: fn(M, E) -> M, pub view: fn(M) -
 pub fn app[M, E](init: M, update: fn(M, E) -> M, view: fn(M) -> Html) -> App[M, E]   // confirm says false
 fn (a: App[M, E]) confirming(confirm: fn(E) -> Bool) -> App[M, E]
 fn (a: App[M, E]) with_url_view(view: fn(M, url.Values) -> Html) -> App[M, E]   // tab state: the view reads the page's query
+fn (a: App[M, E]) with_path_view(view: fn(M, Str, url.Values) -> Html) -> App[M, E]   // the view reads the path under the Host's prefix too (0787)
+pub const PATH_KEY = "xo-path"   // the query key the path rides in; a view never sees it
 fn (a: App[M, E]) with_user[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, url.Values) -> Html) -> App[M, E]   // user state (needs auth)
 fn (a: App[M, E, ()]) with_server[sx: Effects](serve: fn(M, E) -> M uses sx) -> App[M, E, sx]   // server fields: runs on the server only
 
 pub enum Html { Text(s: Str), El(tag: Str, attrs: List[Attr], kids: List[Html]) }
-pub struct Attr { pub name: Str, pub value: Str }
+pub struct Attr { pub name: Str, pub value: Str, pub off: Bool = false }   // off: not rendered
 pub fn text(s: Str) -> Html
 pub fn el(tag: Str, attrs: List[Attr] = [], kids: List[Html] = []) -> Html
 pub fn attr(name: Str, value: Str) -> Attr
+pub fn flag(name: Str, on: Bool) -> Attr   // a boolean attribute: name="" when on, left out when not (0787)
+pub fn refusal(attrs: List[Attr] = []) -> Html   // <p data-xo-reason role="alert">: the runtime shows a refusal's reason here (0787)
 pub fn on[E: Json](event: Str, msg: E) -> Attr       // data-xo-EVENT holding msg as JSON
 pub fn on_user[UA: Json](event: Str, act: UA) -> Attr  // data-xo-uEVENT: an act on the principal's own state
 pub fn render(h: Html) -> Str
@@ -12653,10 +12657,11 @@ pub fn page[M: Json, E](app: App[M, E], model: M, ver: Int, title: Str = "", run
 pub fn field(name: Str) -> Str                         // a form value placeholder for a Msg's Str field
 
 pub struct Envelope[E] { pub seq: Int, pub msg: E }                        // derive Json
-pub struct Entry[E] { pub ver: Int, pub client: Str, pub seq: Int, pub msg: E, pub refused: Bool = false }
+pub struct Entry[E] { pub ver: Int, pub client: Str, pub seq: Int, pub msg: E, pub refused: Bool = false, pub reason: Str = "" }
+pub struct Refusal { pub seq: Int, pub reason: Str }   // derive Eq, Json
 pub struct Up[E] { pub client: Str, pub ver: Int, pub msgs: List[Envelope[E]], pub seen: Str = "", pub query: Str = "" }
 pub struct Snapshot[M] { pub ver: Int, pub model: M, pub applied: Int }
-pub struct Down[M, E] { pub acked: Int, pub reset: Snapshot[M]?, pub entries: List[Entry[E]], pub refused: Int = 0, pub forgotten: Bool = false }
+pub struct Down[M, E] { pub acked: Int, pub reset: Snapshot[M]?, pub entries: List[Entry[E]], pub refused: Int = 0, pub refusals: List[Refusal] = [], pub forgotten: Bool = false }
 pub struct PageState[M] { pub ver: Int, pub model: M }
 
 pub fn server[M, E](app: App[M, E], max_batch: Int = 256) -> Server[M, E]
@@ -12666,6 +12671,7 @@ fn (s: Server[M, E]) applied(client: Str) -> Int
 fn (var s: Server[M, E]) receive(up: Up[E]) -> Down[M, E]
 fn (var s: Server[M, E]) apply(msg: E)
 fn (var s: Server[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]?   // None: another principal's client
+fn (var s: Server[M, E]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]?   // Some(reason) refuses (0787)
 fn (s: Server[M, E]) reply(client: Str, ver: Int) -> Down[M, E]
 fn (var s: Server[M, E]) compact(keep: Int)
 fn (var s: Server[M, E]) forget(client: Str)   // drops the id's seq, principal and base seq; never SERVER_CLIENT (task #888)
@@ -12686,7 +12692,8 @@ fn (var r: Replica[M, E]) renew(client: Str) // a new id, pending Msgs numbered 
 pub struct Sync[M, E] { pub down: Down[M, E], pub ver: Int, pub html: Str, pub model: M? = None, pub same: Bool = false, pub build: Str = "", pub seen: Str = "" }   // derive Json
 pub fn host[M: Json, E: Json, cx: Effects](app: App[M, E], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"",
     auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, subset: (fn(M, url.Values) -> M)? = None, signin_url: Str = "", keep: Int = 10000,
-    scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None) -> Host[M, E, sync, sync, sync, cx]
+    scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None,
+    refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, sync, sync, sync, cx]
 pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects](app: App[M, E], store: Store[fx], bus: Bus[bx], scope: Str = "",
     ...same options as host, lease: Lease[lx]? = None) -> Host[M, E, fx, bx, lx, cx] uses bx
 pub struct Lease[fx: Effects] { pub me: Str, pub forward: fn(Str, http.Request) -> http.Response ! Str uses fx, pub now_ms: fn() -> Int uses fx, pub term_ms: Int = 10000 }
@@ -12725,6 +12732,7 @@ pub fn scope[M: Json, E: Json, fx: Effects](app: App[M, E], store: Store[fx], ke
 fn (var c: Scope[M, E]) catch_up() -> () ! Str uses sync
 fn (var c: Scope[M, E]) receive(up: Up[E]) -> Down[M, E] ! Str uses sync
 fn (var c: Scope[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? ! Str uses sync
+fn (var c: Scope[M, E]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses sync
 fn (var c: Scope[M, E]) apply(msg: E) -> () ! Str uses sync
 fn (var c: Scope[M, E]) reply(client: Str, ver: Int) -> Down[M, E] ! Str uses sync
 fn (c: Scope[M, E]) model() -> M
@@ -12773,7 +12781,13 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   `allow` works without `auth` (the principal is then ""): a Msg it
   refuses is logged as refused and counted in the reply, so it is also
   the place for server-side validation that should show
-  (`data-xo-refused`).
+  (`data-xo-refused`). `refuse` (decision 0787) is `allow` with a
+  reason: None applies the Msg, Some(reason) refuses it; with both, a
+  Msg must pass `allow` and then `refuse`. The reply's `refusals` name
+  each refused seq and its reason (`allow`'s is ""), the log entry keeps
+  it, and the runtime shows the latest reason in each `ui.refusal()`
+  element of the page (and as `data-xo-refused-reason` on the root
+  element) until a later Msg of the page is accepted.
 - `update` and `view` are fn types without `uses`, so the checker
   refuses a clock, randomness or I/O in them; an invalid Msg should leave
   the model as it is, which is also the server's validation.
@@ -12814,8 +12828,10 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
 - The runtime sends the Msg of an `on` event for `click`, `submit` and
   `change` (a `field` placeholder filled from the form's field, or the
   element's own value; "" when absent; a checkbox's is "on" or ""; a
-  `submit` then resets the form, whether or not the server takes the
-  Msg), keeps its client id in
+  `submit` resets the form once the server acknowledges its Msg and did
+  not refuse it, so a refused submit keeps what was typed (decision
+  0787; a form whose Msg waits offline keeps its input until the sync;
+  an `on_user` submit resets at once), keeps its client id in
   sessionStorage and its next seq and unacknowledged Msgs in localStorage
   under that id (so they survive going offline and reloads; each tab is
   its own client, and a new tab adopts the queue of a tab that closed,
@@ -13008,6 +13024,22 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   the page's `location.search` without the "?") and each prediction
   (`ClientIn.query`) render with that query; a query that does not parse
   reads as empty, and an App without `url_view` ignores it.
+- Paths (decision 0787). `with_path_view` gives the App a view of the
+  page's path under the Host's prefix ("/" at the prefix itself,
+  "/item/1" at prefix/item/1) and its query. The Host then serves the
+  page at every path under its prefix (routes registered before `mount`
+  match first), and the page's root carries `data-xo-base` (the prefix).
+  The path rides in the query as `PATH_KEY` (`xo-path=%2Fitem%2F1&...`):
+  the runtime adds it to each sync, live socket and prediction, and the
+  view, `subset` and a `with_user` view never see the key. A link to
+  another path is fetched and morphed by the page layer (0670); a link to
+  the same path with another query renders locally as with
+  `with_url_view`. A view answers its own page for a path it does not
+  know (the status stays 200).
+- `flag(name, on)` (decision 0787) is a boolean attribute (checked,
+  disabled, selected, required, hidden, open): `name=""` when on, left out
+  when not. The runtime's morph keeps a checkbox's, radio's and (outside
+  a focused select) an option's live state in step with the attribute.
 - Server fields (decision 0659 point 5, decision 0719; task #200). A
   model field marked `server` never reaches a client: pages, syncs,
   live pushes, replayed Msgs, event attributes and predict carry the

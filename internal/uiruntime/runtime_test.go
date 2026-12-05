@@ -277,6 +277,31 @@ func TestSyncSendsPageQuery(t *testing.T) {
 // sync's user part with their own seqs, each once, never as shared Msgs;
 // the page's view and state follow the reply; a "u<n>" on the live socket
 // syncs only a page whose state is older.
+// Decision 0787: a form whose Msg the server refuses keeps its input and
+// the page shows the reason; the runtime used to reset every form at
+// submit, so an invalid entry was lost with no message.
+func TestRefusedFormKeepsInput(t *testing.T) {
+	r := run(t, "refused-form")
+	if r.Before != "0|no bad titles" {
+		t.Errorf("after the refused submit: resets|reason %q, want 0|no bad titles", r.Before)
+	}
+	if r.After != "1|" {
+		t.Errorf("after the accepted submit: resets|reason %q, want 1|", r.After)
+	}
+	if strings.Join(r.Applied, ",") != "ok" {
+		t.Errorf("applied %v, want [ok]", r.Applied)
+	}
+}
+
+// Decision 0787: with_path_view's page sends its path under data-xo-base
+// in the sync's query, so the server renders that path's view.
+func TestPathSentInQuery(t *testing.T) {
+	r := run(t, "path")
+	if r.Before != "xo-path=%2Fitem%2F1&show=x" {
+		t.Errorf("sync queries %q, want xo-path=%%2Fitem%%2F1&show=x", r.Before)
+	}
+}
+
 func TestUserActsSyncApart(t *testing.T) {
 	r := run(t, "user")
 	if r.Before != `{"Type":{"s":"hi"}}|"Post"` {

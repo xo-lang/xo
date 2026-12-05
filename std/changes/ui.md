@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-12-05: feature: refusal reasons, a form kept until accepted, path views and boolean attributes (decision 0787)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-lang-2's std/ui evaluation app (task #1498, readlist); owner xw ask #713 answered 1A 2A 3A; tasks #1500, #1501, #1502
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "receive_why refuses with a reason", "a Host's refuse answers each refused seq and its reason over HTTP", "with_path_view serves every path under the prefix", "flag renders a boolean attribute", "refusal renders the element"; internal/uiruntime TestRefusedFormKeepsInput (fails before: the form was reset at submit and no reason shown), TestPathSentInQuery; readlist driven over HTTP (notes/xo-lang-2/t1500.md)
+- Shipped in: not yet released
+
+`host(..., refuse: Some(f))` asks `f(model, principal, msg)` of each Msg: None applies it, Some(reason) refuses it. `Down.refusals` names each refused seq with its reason (`Server.receive_why`, `Scope.receive_why`; `Entry.reason` keeps it in the log). The runtime resets a submitting form only once the server accepts its Msg, keeps a refused form's input, and shows the reason in every `ui.refusal()` element and as `data-xo-refused-reason` on the root element. `App.with_path_view(fn(model, path, query))` serves every path under the Host's prefix and gives the view the path ("/item/1"); the path rides in the query as `ui.PATH_KEY`. `ui.flag(name, on)` renders a boolean attribute only when on; the morph now also keeps an option's selection in step with `selected`.
+
 ## 2026-12-04: feature: Host.forget reaches the store, and the browser runtime renews a forgotten id
 
 - Kind: feature

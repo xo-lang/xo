@@ -86,6 +86,12 @@ test "render escapes text and attribute values" {
   expect(render(h)) == "<p title=\"a &#34;q&#34; &lt;b&gt;\">1 &lt; 2 &amp; &lt;script&gt;x&lt;/script&gt;</p>"
 }
 
+test "flag renders a boolean attribute when on and leaves it out when off (decision 0787)" {
+  let h = el("input", [attr("type", "checkbox"), flag("checked", true), flag("disabled", false)])
+  expect(render(h)) == "<input type=\"checkbox\" checked=\"\">"
+  expect(render(el("option", [flag("selected", false)], [text("a")]))) == "<option>a</option>"
+}
+
 test "void elements have no closing tag" {
   expect(render(el("div", [], [el("br"), el("input", [attr("name", "q")])]))) == "<div><br><input name=\"q\"></div>"
 }
@@ -1569,6 +1575,75 @@ test "receive_as binds a client to its principal and refuses others" {
   let stolen = Up{client: "c1", ver: 1, msgs: [Envelope{seq: 2, msg: Msg.Remove(id: "x")}]}
   expect(s.receive_as(stolen, "bob", all)) == None
   expect(s.model().todos.len()) == 1
+}
+
+test "receive_why refuses with a reason, kept in the log and the reply (decision 0787)" {
+  var s = server(todo_app())
+  let why = fn(m: Model, p: Str, e: Msg) -> Str? {
+    match e {
+      Add(_, title) => if title == "" { Some("a title is needed") } else { None }
+      Rename(_, _) | Toggle(_) | Star(_) | Remove(_) | Reserve(_) => None
+    }
+  }
+  let up = Up{client: "c1", ver: 0, msgs: [Envelope{seq: 1, msg: Msg.Add(id: "x", title: "")}, Envelope{seq: 2, msg: Msg.Add(id: "y", title: "milk")}]}
+  let d = s.receive_why(up, "", why) ?? return Err("no reply")
+  expect(d.acked) == 2
+  expect(d.refused) == 1
+  expect(d.refusals) == [Refusal{seq: 1, reason: "a title is needed"}]
+  expect(d.entries[0].reason) == "a title is needed"
+  expect(s.model().todos.len()) == 1
+}
+
+test "a Host's refuse answers each refused seq and its reason over HTTP, without auth (decision 0787)" {
+  let refuse = fn(m: Model, p: Str, e: Msg) -> Str? {
+    match e {
+      Add(_, title) => if title.len() > 5 { Some("at most 5 letters") } else { None }
+      Rename(_, _) | Toggle(_) | Star(_) | Remove(_) | Reserve(_) => None
+    }
+  }
+  let r = routes_for(host(todo_app(), refuse: Some(refuse)))
+  let up = Up{client: "c1", ver: 0, msgs: [Envelope{seq: 1, msg: Msg.Add(id: "a", title: "milk")}, Envelope{seq: 2, msg: Msg.Add(id: "b", title: "chocolate")}]}
+  let resp = r.call(http.new_request("POST", "/_xo/sync?thin=1", headers: {"Content-Type": "application/json"}, body: json.encode_str(up).bytes()))
+  expect(resp.status) == 200
+  let sy = json.decode_str[Sync[Model, Msg]](resp.text() ?? "").map_err(fn(e) { "${e}" })?
+  expect(sy.down.acked) == 2
+  expect(sy.down.refusals) == [Refusal{seq: 2, reason: "at most 5 letters"}]
+  expect(sy.html.contains("milk")) == true
+  expect(sy.html.contains("chocolate")) == false
+  // the runtime keeps a refused form's input (reset once acknowledged)
+  let js = r.call(http.new_request("GET", "/_xo/ui.js")).text() ?? ""
+  expect(js.contains("resets.push({seq:next-1,form:t})")) == true
+}
+
+fn path_app() -> App[Model, Msg] {
+  todo_app().with_path_view(fn(m: Model, path: Str, q: url.Values) -> Html {
+    el("p", [], [text("path ${path} show ${q.get("show") ?? "-"} key ${q.has(PATH_KEY)} n ${m.todos.len()}")])
+  })
+}
+
+test "with_path_view serves every path under the prefix and gives the view the path (decision 0787)" {
+  var h = host(path_app())
+  h.apply(Msg.Add(id: "a", title: "milk"))
+  let r = routes_for(h)
+  expect(r.call(http.new_request("GET", "/")).text()?.contains("path / show - key false n 1")) == true
+  expect(r.call(http.new_request("GET", "/item/1?show=done")).text()?.contains("path /item/1 show done key false n 1")) == true
+  // the runtime sends the path in the query; the reply renders it
+  let up = Up[Msg]{client: "c1", ver: 0, msgs: [], query: "xo-path=%2Fitem%2F2&show=x"}
+  let resp = r.call(http.new_request("POST", "/_xo/sync", headers: {"Content-Type": "application/json"}, body: json.encode_str(up).bytes()))
+  expect(resp.text()?.contains("path /item/2 show x key false n 1")) == true
+  // under a prefix the path is relative to it, and the page names the base
+  var r2 = http.router()
+  host(path_app()).mount(r2, prefix: "/app")
+  let pg = r2.call(http.new_request("GET", "/app/item/7")).text() ?? ""
+  expect(pg.contains("path /item/7 show - key false n 0")) == true
+  expect(pg.contains("data-xo-base=\"/app\"")) == true
+  expect(r2.call(http.new_request("GET", "/app/")).text()?.contains("path / show")) == true
+  // an App without it still answers 404 for another path
+  expect(routes_for(host(todo_app())).call(http.new_request("GET", "/item/1")).status) == 404
+}
+
+test "refusal renders the element the runtime fills with the reason (decision 0787)" {
+  expect(render(refusal())) == "<p data-xo-reason=\"\" role=\"alert\" aria-live=\"polite\"></p>"
 }
 
 test "forget drops what the server keeps per client id: 10,000 forgotten ids leave it as it was (task #888)" {

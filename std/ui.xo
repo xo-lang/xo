@@ -50,6 +50,22 @@ pub struct App[M, E, sx: Effects] {
   user: UserPart[M, E]? = None
   // The server-only step (with_server), None without one.
   serve: (fn(M, E) -> M uses sx)? = None
+  // with_path_view (decision 0787): every path under the Host's prefix
+  // serves the page, and url_view reads the path from PATH_KEY.
+  paths: Bool = false
+}
+
+/// The query key that carries the page's path under the Host's prefix
+/// for with_path_view (decision 0787); the runtime and the Host add it,
+/// and a view never sees it.
+pub const PATH_KEY = "xo-path"
+
+// q without PATH_KEY, and the path it held ("/" when none).
+fn split_path(q: url.Values) -> (Str, url.Values) {
+  let p = q.get(PATH_KEY) ?? "/"
+  var out = q
+  out.remove(PATH_KEY)
+  (if p == "" { "/" } else { p }, out)
 }
 
 // A user state part (decision 0672) with its types erased to JSON text,
@@ -86,7 +102,7 @@ fn (a: App[M, E, sx]) public_user(u: Str) -> Str {
 /// serve may read and write the model's `server` fields, which update and
 /// view cannot (decision 0659 point 5, task #200).
 pub fn (a: App[M, E, ()]) with_server[sx: Effects](serve: fn(M, E) -> M uses sx) -> App[M, E, sx] {
-  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: a.user, serve: Some(serve)}
+  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: a.user, serve: Some(serve), paths: a.paths}
 }
 
 // One Msg on the server: update, then serve when the App has one.
@@ -105,7 +121,7 @@ pub fn app[M, E](init: M, update: fn(M, E) -> M, view: fn(M) -> Html) -> App[M, 
 
 /// The same App with confirm deciding which Msgs wait for the server.
 pub fn (a: App[M, E, sx]) confirming(confirm: fn(E) -> Bool) -> App[M, E, sx] {
-  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: confirm, user: a.user, serve: a.serve}
+  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: confirm, user: a.user, serve: a.serve, paths: a.paths}
 }
 
 /// The same App whose view also reads the page's query: tab state (a
@@ -114,8 +130,23 @@ pub fn (a: App[M, E, sx]) confirming(confirm: fn(E) -> Bool) -> App[M, E, sx] {
 /// on a first load (decision 0672). A link or a GET form changes it (the
 /// page layer of decision 0670 fetches the new URL and morphs the page);
 /// the shared model is not touched, and other viewers see nothing.
+/// The same App whose view reads the page's path under the Host's prefix
+/// and its query (decision 0787): "/" for the prefix itself, "/item/1" for
+/// prefix/item/1. A Host serves the page at every path under its prefix
+/// (its routes before mount's, such as an API, still match first), and a
+/// link to another path is followed in place by the page layer (decision
+/// 0670), as a query change is. A view answers its own "not found" page
+/// for a path it does not know.
+pub fn (a: App[M, E, sx]) with_path_view(view: fn(M, Str, url.Values) -> Html) -> App[M, E, sx] {
+  let v = fn(m: M, q: url.Values) -> Html {
+    let (p, rest) = split_path(q)
+    view(m, p, rest)
+  }
+  App{init: a.init, update: a.update, view: a.view, url_view: Some(v), confirm: a.confirm, user: a.user, serve: a.serve, paths: true}
+}
+
 pub fn (a: App[M, E, sx]) with_url_view(view: fn(M, url.Values) -> Html) -> App[M, E, sx] {
-  App{init: a.init, update: a.update, view: a.view, url_view: Some(view), confirm: a.confirm, user: a.user, serve: a.serve}
+  App{init: a.init, update: a.update, view: a.view, url_view: Some(view), confirm: a.confirm, user: a.user, serve: a.serve, paths: a.paths}
 }
 
 /// The same App with state of each signed in user (decision 0672): a
@@ -141,14 +172,14 @@ pub fn (a: App[M, E, sx]) with_user[U: Json, UA: Json](init: U, update: fn(M, U,
       json.encode_str(json.decode_str[U](u).ok() ?? init, public: true)
     },
   }
-  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: Some(part), serve: a.serve}
+  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: Some(part), serve: a.serve, paths: a.paths}
 }
 
 // The page for m at a page whose query is query (without the "?"); a
 // query that does not parse reads as empty.
 fn (a: App[M, E, sx]) show(m: M, query: Str, user: Str? = None) -> Html {
   if let Some(up) = a.user {
-    let q = url.parse_query(query).ok() ?? url.values()
+    let (_, q) = split_path(url.parse_query(query).ok() ?? url.values())
     return (up.view)(m, user ?? up.init, q)
   }
   match a.url_view {
@@ -166,10 +197,12 @@ pub enum Html {
   El(tag: Str, attrs: List[Attr], kids: List[Html])
 }
 
-/// An attribute; build one with `attr` or `on`.
+/// An attribute; build one with `attr`, `flag` or `on`.
 pub struct Attr {
   pub name: Str
   pub value: Str
+  /// Not rendered (`flag` with on false, decision 0787).
+  pub off: Bool = false
 }
 
 /// A text node.
@@ -191,6 +224,22 @@ pub fn el(tag: Str, attrs: List[Attr] = [], kids: List[Html] = []) -> Html {
 /// as `about:invalid#xo-unsafe` (html/template's rule).
 pub fn attr(name: Str, value: Str) -> Attr {
   Attr{name: name, value: value}
+}
+
+/// A boolean attribute (checked, disabled, selected, required, hidden,
+/// open): rendered as `name=""` when on, left out when not (decision
+/// 0787). `ui.flag("checked", item.done)`. The client runtime keeps a
+/// checkbox's, radio's and option's live state in step with it.
+pub fn flag(name: Str, on: Bool) -> Attr {
+  Attr{name: name, value: "", off: !on}
+}
+
+/// Where the client runtime shows why the server refused this page's last
+/// Msg (`refuse`, decision 0787): a `<p role="alert">` the runtime fills,
+/// empty again after the next accepted Msg. The root element carries
+/// `data-xo-refused-reason` too, for CSS.
+pub fn refusal(attrs: List[Attr] = []) -> Html {
+  el("p", [attr("data-xo-reason", ""), attr("role", "alert"), attr("aria-live", "polite")] + attrs)
 }
 
 // What a client gets: the public encoding, every `server` field left out
@@ -287,6 +336,9 @@ fn write_html(var b: BytesBuilder, h: Html) {
         if !name_ok(a.name) || a.name.starts_with("on") {
           fault("std/ui: bad attribute name ${a.name:?}")
         }
+        if a.off {
+          continue
+        }
         let v = if url_attr(a.name) && !safe_url(a.value) { "about:invalid#xo-unsafe" } else { a.value }
         b.write_byte(32)
         b.write_str(a.name)
@@ -325,7 +377,17 @@ pub struct Entry[E] {
   /// The server refused msg (`allow`, decision 0664): it takes a version
   /// and leaves the model as it was, so the sender drops it from pending.
   pub refused: Bool = false
+  /// Why (`refuse`'s answer, decision 0787); "" when none was given.
+  pub reason: Str = ""
 } derive Json
+
+/// A Msg of this sync the server refused, and why (decision 0787): the
+/// client runtime keeps the submitting form's input and shows reason in
+/// the view's `ui.refusal()` element.
+pub struct Refusal {
+  pub seq: Int
+  pub reason: Str
+} derive Eq, Json
 
 /// A client's sync: its Msgs the server has not acknowledged, and the log
 /// version it has.
@@ -383,6 +445,8 @@ pub struct Down[M, E] {
   /// Msgs of this sync the server refused (`allow`, decision 0664):
   /// acknowledged, so the client stops sending them, and not applied.
   pub refused: Int = 0
+  /// Each of them, by seq, with its reason (decision 0787).
+  pub refusals: List[Refusal] = []
   /// The server does not know this client id (Server.forget, task #888)
   /// and the sync's Msgs carry on a seq it did not see: none was applied.
   /// The client takes a new id and sends its pending Msgs again, numbered
@@ -453,6 +517,13 @@ pub fn (var s: Server[M, E, sx]) receive(up: Up[E]) -> Down[M, E] uses sx {
 /// principal using it. Each next Msg that allow refuses is acknowledged,
 /// counted in the reply's refused and logged as refused, not applied.
 pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? uses sx {
+  s.receive_why(up, principal, fn(m: M, p: Str, e: E) -> Str? { if allow(m, p, e) { None } else { Some("") } })
+}
+
+/// receive_as with a reason (decision 0787): why answers None to apply a
+/// Msg, or Some(reason) to refuse it; the reply's refusals carry each
+/// refused seq and its reason, and the log entry keeps the reason.
+pub fn (var s: Server[M, E, sx]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? uses sx {
   if s.is_forgotten(up) {
     return Some(s.reply(up.client, up.ver) with {forgotten: true})
   }
@@ -460,22 +531,25 @@ pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn
     Some(o) => if o != principal { return None }
     None => s.owners.put(up.client, principal)
   }
-  var refused = 0
+  var refusals: List[Refusal] = []
   for e in up.msgs {
     let last = s.last_seq.get(up.client) ?? 0
     if e.seq == last + 1 {
       s.last_seq.put(up.client, e.seq)
-      if allow(s.model, principal, e.msg) {
-        s.model = s.app.step(s.model, e.msg)
-        s.log.push(Entry{ver: s.version() + 1, client: up.client, seq: e.seq, msg: e.msg})
-      } else {
-        // logged, so a replica whose reply was lost still learns of it
-        s.log.push(Entry{ver: s.version() + 1, client: up.client, seq: e.seq, msg: e.msg, refused: true})
-        refused += 1
+      match why(s.model, principal, e.msg) {
+        None => {
+          s.model = s.app.step(s.model, e.msg)
+          s.log.push(Entry{ver: s.version() + 1, client: up.client, seq: e.seq, msg: e.msg})
+        }
+        Some(r) => {
+          // logged, so a replica whose reply was lost still learns of it
+          s.log.push(Entry{ver: s.version() + 1, client: up.client, seq: e.seq, msg: e.msg, refused: true, reason: r})
+          refusals.push(Refusal{seq: e.seq, reason: r})
+        }
       }
     }
   }
-  Some(s.reply(up.client, up.ver) with {refused: refused})
+  Some(s.reply(up.client, up.ver) with {refused: refusals.len(), refusals: refusals})
 }
 
 /// Whether up comes from a client id the server forgot (or never knew)
@@ -835,6 +909,11 @@ pub fn (var c: Scope[M, E, fx, sx]) receive(up: Up[E]) -> Down[M, E] ! Str uses 
 /// Server.receive_as through the store.
 pub fn (var c: Scope[M, E, fx, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? ! Str uses (sync, fx, sx) {
   c.commit(principal, fn(var s) { s.receive_as(up, principal, allow) })
+}
+
+/// Server.receive_why through the store.
+pub fn (var c: Scope[M, E, fx, sx]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses (sync, fx, sx) {
+  c.commit(principal, fn(var s) { s.receive_why(up, principal, why) })
 }
 
 /// Server.apply through the store.
@@ -1562,7 +1641,7 @@ pub struct PageState[M] {
 /// for the client runtime at runtime_src, which syncs with sync_url and,
 /// when live_url is not "", listens there for new versions. css,
 /// if any, goes in a `<style>` element in the head.
-pub fn page[M: Json, E, sx: Effects](app: App[M, E, sx], model: M, ver: Int, title: Str = "", runtime_src: Str = "/_xo/ui.js", sync_url: Str = "/_xo/sync", css: Str = "", live_url: Str = "", wasm_url: Str = "", build: Str = "", seen: Str = "", query: Str = "", user: Str = "", uver: Int = 0, subset: Bool = false) -> Str {
+pub fn page[M: Json, E, sx: Effects](app: App[M, E, sx], model: M, ver: Int, title: Str = "", runtime_src: Str = "/_xo/ui.js", sync_url: Str = "/_xo/sync", css: Str = "", live_url: Str = "", wasm_url: Str = "", build: Str = "", seen: Str = "", query: Str = "", user: Str = "", uver: Int = 0, subset: Bool = false, base: Str = "") -> Str {
   var b = BytesBuilder.new()
   b.write_str("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>")
   b.write_str(html.escape_string(title))
@@ -1597,6 +1676,11 @@ pub fn page[M: Json, E, sx: Effects](app: App[M, E, sx], model: M, ver: Int, tit
   if seen != "" {
     b.write_str("\" data-xo-seen=\"")
     b.write_str(html.escape_string(seen))
+  }
+  if app.paths {
+    // with_path_view: the runtime sends the path under base (0787)
+    b.write_str("\" data-xo-base=\"")
+    b.write_str(html.escape_string(base))
   }
   if subset {
     // the model is the part this query subscribes to: another query is
@@ -1910,6 +1994,9 @@ pub struct Host[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Eff
   // which Msg, and what each principal sees.
   auth: (fn(http.Request) -> Str? uses sync)?
   allow: (fn(M, Str, E) -> Bool)?
+  // Decision 0787: allow with a reason (None applies the Msg, Some(why)
+  // refuses it and the client shows why).
+  refuse: (fn(M, Str, E) -> Str?)? = None
   redact: (fn(M, Str) -> M)?
   // Decision 0659 point 5 (query subscriptions): the part of the model a
   // page with this query replicates, after redact; None for all of it.
@@ -1983,12 +2070,12 @@ struct Waiting[M: Json, E: Json, sx: Effects] {
 /// A host for app starting at app.init: one instance, its log in memory.
 /// scope_of puts each page in a scope of its own (a room, a tenant, a
 /// user), of which the instance keeps at most max_scopes.
-pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None) -> Host[M, E, sync, sync, sync, cx, sx] {
+pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None, refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, sync, sync, sync, cx, sx] {
   let subs = Mutex[Map[Int, Sub]].new({})
   let slots = Mutex[Map[Str, Slot[M, E, sync, sx]]].new({})
   let uslots = Mutex[Map[Str, Slot[Str, Str, sync, ()]]].new({})
   let bus = local_bus_of([waker(slots, uslots, subs)])
-  host_core(app, memory_store(), bus, "", scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {commands: commands}
+  host_core(app, memory_store(), bus, "", scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {commands: commands, refuse: refuse}
 }
 
 /// A host whose scopes live in store, hearing other instances' appends on
@@ -1996,12 +2083,12 @@ pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], titl
 /// behind a load balancer. `scope` is the scope of every page without
 /// scope_of. The Host performs what the store and bus perform (a memory
 /// store: sync; a networked one: net).
-pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], store: Store[fx], bus: Bus[bx], scope: Str = "", title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, lease: Lease[lx]? = None, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None) -> Host[M, E, fx, bx, lx, cx, sx] uses bx {
+pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], store: Store[fx], bus: Bus[bx], scope: Str = "", title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, lease: Lease[lx]? = None, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None, refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, fx, bx, lx, cx, sx] uses bx {
   let subs = Mutex[Map[Int, Sub]].new({})
   let slots = Mutex[Map[Str, Slot[M, E, fx, sx]]].new({})
   let uslots = Mutex[Map[Str, Slot[Str, Str, fx, ()]]].new({})
   (bus.subscribe)(waker(slots, uslots, subs))
-  host_core(app, store, bus, scope, scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {lease: lease, commands: commands}
+  host_core(app, store, bus, scope, scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {lease: lease, commands: commands, refuse: refuse}
 }
 
 // What a Host hears from its bus: each instance's append (this one's
@@ -2145,7 +2232,7 @@ fn (h: Host[M, E]) shown(m: M, p: Str, q: Str = "") -> M {
     None => m
   }
   match h.subset {
-    Some(f) => f(r, url.parse_query(q).ok() ?? url.values())
+    Some(f) => f(r, split_path(url.parse_query(q).ok() ?? url.values()).1)
     None => r
   }
 }
@@ -2677,6 +2764,7 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
   let hh = h
   let auth = h.auth
   let allow = h.allow
+  let refuse = h.refuse
   let shaped = h.shaped()
   let signin = h.signin_url
   // The principal of req: "" without auth, None when auth refuses it.
@@ -2716,13 +2804,16 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
     if err != "" {
       return http.text(503, "std/ui: ${err}")
     }
-    let rq = req.url.to_url().raw_query
+    let rq0 = req.url.to_url().raw_query
+    // with_path_view: the path under prefix rides in the query (0787)
+    let rel = "/" + at.trim_prefix(prefix).trim_prefix("/")
+    let rq = if app.paths { PATH_KEY + "=" + url.query_escape(rel) + (if rq0 == "" { "" } else { "&" + rq0 }) } else { rq0 }
     let m = shown(m0, p, rq)
     let (us, uv) = if app.user.is_some() { hh.user_state(p) } else { ("", 0) }
-    http.text(200, page(app, m, v, title: title, runtime_src: js, sync_url: sync + named, css: css, live_url: live + named, wasm_url: wasm, build: build, seen: hh.digest(m0, p, q: rq), query: rq, user: us, uver: uv, subset: hh.subset.is_some())).with_header("Content-Type", "text/html; charset=utf-8")
+    http.text(200, page(app, m, v, title: title, runtime_src: js, sync_url: sync + named, css: css, live_url: live + named, wasm_url: wasm, build: build, seen: hh.digest(m0, p, q: rq), query: rq, user: us, uver: uv, subset: hh.subset.is_some(), base: prefix)).with_header("Content-Type", "text/html; charset=utf-8")
   }
   r.handle("GET ${prefix}/{$}", show_page)
-  if h.scope_of.is_some() {
+  if h.scope_of.is_some() || app.paths {
     // a page under prefix is in the scope its path gives (a room, /room/5)
     r.handle("GET ${prefix}/{rest...}", show_page)
   }
@@ -2745,8 +2836,18 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
       return http.text(400, "std/ui: ${SERVER_CLIENT} is the server's own client id")
     }
     let p = who(req) ?? return http.text(401, "std/ui: sign in first")
-    let checked = auth.is_some() || allow.is_some()
-    let ok = allow ?? fn(m: M, q: Str, e: E) -> Bool { true }
+    let checked = auth.is_some() || allow.is_some() || refuse.is_some()
+    let why = fn(m: M, q: Str, e: E) -> Str? {
+      if let Some(a) = allow {
+        if !a(m, q, e) {
+          return Some("")
+        }
+      }
+      match refuse {
+        Some(r) => r(m, q, e)
+        None => None
+      }
+    }
     let key = hh.scope_for(req.query("page") ?? "", p) ?? return http.text(404, "std/ui: no such page")
     if !up.msgs.is_empty() && hh.lease.is_some() {
       // leader also renews this instance's own lease while it serves,
@@ -2783,7 +2884,7 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
         let done = Chan[Result[Down[M, E]?, Str]].new(cap: 1)
         let emit = fn(var s: Server[M, E, sx]) -> Down[M, E]? uses sx {
           for e in es {
-            if ok(s.model, p, e) {
+            if why(s.model, p, e).is_none() {
               s.apply(e)
             }
           }
@@ -2806,14 +2907,14 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
         if let Err(e) = c.fresh(latest, again: again) {
           return Err(e)
         }
-        Ok(if checked { c.s.receive_as(up, p, ok) } else { Some(c.s.receive(up)) })
+        Ok(if checked { c.s.receive_why(up, p, why) } else { Some(c.s.receive(up)) })
       })
     } else {
       // group commit: the sync waits in the scope's queue, and the request
       // that finds no writer appends everything queued, round after round
       let mine = Chan[Result[Down[M, E]?, Str]].new(cap: 1)
       let run = fn(var s: Server[M, E, sx]) -> Down[M, E]? uses sx {
-        if checked { s.receive_as(up, p, ok) } else { Some(s.receive(up)) }
+        if checked { s.receive_why(up, p, why) } else { Some(s.receive(up)) }
       }
       sl.queue.with(fn(var q) { q.push(Waiting{change: Change{principal: p, run: run}, out: mine}) })
       hh.write_queued(key, sl)
@@ -2831,7 +2932,7 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
     let m = shown(m0, p, up.query)
     // with redact a log entry may hold what this principal must not see,
     // and with a subset what this page did not subscribe to
-    let down = if req.query("thin") == Some("1") || shaped { Down{acked: d.acked, reset: None, entries: [], refused: d.refused, forgotten: d.forgotten} } else { d }
+    let down = if req.query("thin") == Some("1") || shaped { Down{acked: d.acked, reset: None, entries: [], refused: d.refused, refusals: d.refusals, forgotten: d.forgotten} } else { d }
     let with_model = if req.query("model") == Some("1") { Some(m) } else { None }
     let seen = hh.digest(m0, p, q: up.query)
     let user_same = match ud {
@@ -3020,6 +3121,8 @@ function xoPatch(x,y,focus){
     }
     if(t==="TEXTAREA")return;
   }
+  // an option's live selection follows its selected attribute (0787)
+  if(t==="OPTION"&&!(focus&&focus.tagName==="SELECT"&&focus.contains(x)))x.selected=y.hasAttribute("selected");
   xoMorph(x,y,focus);
 }
 function xoMorph(cur,next,focus){
@@ -3037,6 +3140,9 @@ function xoMorph(cur,next,focus){
 var drainers={},mods={};
 function boot(){
   var root=document.getElementById("xo-ui");
+  // the page's query; with_path_view adds its path under data-xo-base
+  // as xo-path (decision 0787), so every sync, frame and render has it
+  function pq(){var s=location.search.slice(1),b=root&&root.getAttribute?root.getAttribute("data-xo-base"):null;if(b==null)return s;var p=location.pathname;if(p.indexOf(b)===0)p=p.slice(b.length);if(p.charAt(0)!=="/")p="/"+p;var k="xo-path="+encodeURIComponent(p);return s?k+"&"+s:k;}
   var stEl=document.getElementById("xo-state");
   if(!root||!stEl)return null;
   var url=root.getAttribute("data-xo-sync")||"/_xo/sync";
@@ -3090,6 +3196,8 @@ function boot(){
   function renew(){
     var old=client;client=newId();
     try{localStorage.removeItem(KEY+"|"+old);sessionStorage.setItem(KEY,client);}catch(e){}
+    var ren={};queue.forEach(function(e,i){ren[e.seq]=i+1;});
+    if(typeof resets!=="undefined")resets=resets.filter(function(f){return ren[f.seq]!=null;}).map(function(f){return {seq:ren[f.seq],form:f.form};});
     queue=queue.map(function(e,i){return {seq:i+1,msg:e.msg};});next=queue.length+1;acked=0;
     uqueue=uqueue.map(function(e,i){return {seq:i+1,msg:e.msg};});unext=uqueue.length+1;uacked=0;
     again=true;
@@ -3101,6 +3209,21 @@ function boot(){
   var last=root.innerHTML;
   var busy=false,again=false,heard=0,uheard=0;
   function save(free){try{localStorage.setItem(KEY+"|"+client,JSON.stringify({client:client,next:next,queue:queue,acked:acked,unext:unext,uqueue:uqueue,uacked:uacked,seen:Date.now(),free:!!free}));}catch(e){}}
+  // decision 0787: a submitting form is reset once the server accepts its
+  // Msg; a refused one keeps its input, and the reason shows in every
+  // [data-xo-reason] element of the view (ui.refusal) until the next
+  // accepted Msg
+  var resets=[],reason="";
+  function showReason(){var h=H();if(reason)h.setAttribute("data-xo-refused-reason",reason);else h.removeAttribute("data-xo-refused-reason");if(!root.querySelectorAll)return;var r=root.querySelectorAll("[data-xo-reason]");for(var i=0;i<r.length;i++){if(r[i].textContent!==reason)r[i].textContent=reason;}}
+  function settle(down){
+    var bad={},i;var rs=down.refusals||[];
+    for(i=0;i<rs.length;i++)bad[rs[i].seq]=rs[i].reason||"refused";
+    var keep=[],took=false;
+    for(i=0;i<resets.length;i++){var f=resets[i];if(f.seq>acked){keep.push(f);continue;}if(bad[f.seq]!=null)reason=bad[f.seq];else{took=true;if(f.form.reset)f.form.reset();}}
+    resets=keep;
+    if(rs.length)reason=bad[rs[rs.length-1].seq];else if(took)reason="";
+    showReason();
+  }
   function mark(){var h=H();if(waiting())h.setAttribute("data-xo-pending","");else h.removeAttribute("data-xo-pending");}
   // Other tabs' queues of this page: a tab killed without pagehide (an iOS
   // app kill, a tab crash) leaves its entry looking live, so no tab adopts
@@ -3118,7 +3241,7 @@ function boot(){
       var us=(e.uqueue||[]).filter(function(m){return m.seq>(e.uacked||0);});
       if(!ms.length&&!us.length)return;
       draining[k]=true;
-      var up={client:e.client,ver:ver,msgs:ms,seen:"",query:location.search.slice(1)};
+      var up={client:e.client,ver:ver,msgs:ms,seen:"",query:pq()};
       if(us.length)up.user={ver:uver,msgs:us};
       fetch(url+(url.indexOf("?")<0?"?":"&")+"thin=1",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(up),credentials:"same-origin"})
       .then(function(r){if(r.status===403){try{localStorage.removeItem(k);}catch(x){}return null;}return r.ok?r.json():null;})
@@ -3143,7 +3266,7 @@ function boot(){
   // principal's state and the server's view ("" when the wasm client
   // renders). One per page and query, shared by tabs (the newest wins),
   // used only by the same build; dropped on 401 and 403.
-  var CKEY=KEY+"#confirmed:"+location.search.slice(1);
+  var CKEY=KEY+"#confirmed:"+pq();
   function keep(html){
     var o=ls(CKEY);
     if(o&&o.build===build&&(o.ver>ver||(o.ver===ver&&(o.uver||0)>uver)))return;
@@ -3208,11 +3331,12 @@ function boot(){
       xoMorph(root,t.content,document.activeElement);
     }else root.innerHTML=html;
     last=html;
+    if(reason)showReason();
   }
   function predict(q){
     if(!mod||stopped)return false;
     var r;
-    try{r=JSON.parse(run(JSON.stringify({model:confirmed,user:uconfirmed,pending:queue.map(function(e){return e.msg;}),upending:uqueue.map(function(e){return e.msg;}),query:q==null?location.search.slice(1):q})));}catch(e){return false;}
+    try{r=JSON.parse(run(JSON.stringify({model:confirmed,user:uconfirmed,pending:queue.map(function(e){return e.msg;}),upending:uqueue.map(function(e){return e.msg;}),query:q==null?pq():q})));}catch(e){return false;}
     show(r.html);
     var h=H();if(r.awaiting>0)h.setAttribute("data-xo-awaiting",String(r.awaiting));else h.removeAttribute("data-xo-awaiting");
     return true;
@@ -3224,7 +3348,7 @@ function boot(){
     if(busy){again=true;return;}
     busy=true;
     var msgs=queue.filter(function(e){return e.seq>acked;});
-    var up={client:client,ver:ver,msgs:msgs,seen:dg,query:location.search.slice(1)};
+    var up={client:client,ver:ver,msgs:msgs,seen:dg,query:pq()};
     if(hasUser||uqueue.length)up.user={ver:uver,msgs:uqueue.filter(function(e){return e.seq>uacked;})};
     // with its module a wasm client renders the reply's model itself (view=0);
     // after a render that failed it asks for the server's view (full)
@@ -3241,6 +3365,7 @@ function boot(){
       if(dead)return;
       if(s.down.acked>acked)acked=s.down.acked;
       if(s.down.refused>0)H().setAttribute("data-xo-refused",String(s.down.refused));else H().removeAttribute("data-xo-refused");
+      settle(s.down);
       queue=queue.filter(function(e){return e.seq>acked;});
       if(s.user){if(s.user.acked>uacked)uacked=s.user.acked;uqueue=uqueue.filter(function(e){return e.seq>uacked;});uver=s.user.ver;uconfirmed=s.user.state;hasUser=true;}
       if(s.down.forgotten||(s.user&&s.user.forgotten))renew();
@@ -3273,13 +3398,14 @@ function boot(){
     if(name==="submit"){ev.preventDefault();var fd=new FormData(t);get=function(k){return fd.get(k);};}
     else{if(name==="click")ev.preventDefault();get=function(k){if(t.name===k)return t.type==="checkbox"?(t.checked?"on":""):t.value;var f=t.form;var e=f&&f.elements[k];return e?e.value:null;};}
     if(u)usend(fill(msg,get));else send(fill(msg,get));
-    if(name==="submit"&&t.reset)t.reset();
+    // a user act is not asked of allow: its form resets at once (0787)
+    if(name==="submit"&&t.reset){if(u)t.reset();else resets.push({seq:next-1,form:t});}
   }
   ["click","submit","change"].forEach(function(n){on(root,n,function(ev){handler(ev,n,false);handler(ev,n,true);});});
   function connect(){
     if(!live||!window.WebSocket)return;
     // a thin page is sent each new view (decision 0689)
-    var lu=live+(live.indexOf("?")<0?"?":"&")+(wasmUrl?"":"push=1&")+"q="+encodeURIComponent(location.search.slice(1));
+    var lu=live+(live.indexOf("?")<0?"?":"&")+(wasmUrl?"":"push=1&")+"q="+encodeURIComponent(pq());
     try{ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+lu);}catch(e){return;}
     ws.onopen=function(){wsUp=true;backoff=1000;sync();};// catch up on what changed while the socket was down
     ws.onmessage=function(ev){
@@ -3290,7 +3416,7 @@ function boot(){
       // a page with Msgs to send, a sync in flight, a predicting client or
       // another query syncs instead
       if(busy){heardWhileBusy(f.ver,f.uver||0);return;}
-      if(waiting()||mod||f.q!==location.search.slice(1)){if(f.ver>ver||(f.uver||0)!==uver||waiting())sync();return;}
+      if(waiting()||mod||f.q!==pq()){if(f.ver>ver||(f.uver||0)!==uver||waiting())sync();return;}
       if(f.ver<ver||(f.ver===ver&&(f.uver||0)===uver))return;
       ver=f.ver;uver=f.uver||0;dg=f.seen||"";show(f.html);
       if(f.build&&build&&f.build!==build&&!stopped){stale=true;H().setAttribute("data-xo-stale","");}
@@ -3328,7 +3454,9 @@ function boot(){
   // client loaded, the view for it is rendered here, without a fetch; the
   // server would render the same from the same model
   stop.path=location.pathname;
-  stop.local=function(search){return !subset&&predict(search.replace(/^\?/,""));};
+  // the same path (the page layer checks), so with_path_view's xo-path
+  // goes first as pq() gives it (0787)
+  stop.local=function(search){var s=search.replace(/^\?/,""),k=pq();if(k.indexOf("xo-path=")===0){var e=k.indexOf("&");if(e>=0)k=k.slice(0,e);s=s?k+"&"+s:k;}return !subset&&predict(s);};
   return stop;
 }
 var cur=boot();
