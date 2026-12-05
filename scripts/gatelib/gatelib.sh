@@ -1180,10 +1180,24 @@ gate_short() {
 # std/ui functions skipped stdcoverage (#1510; 4 of 5 runs on its diff).
 # A pipeline here or a caller's under pipefail never ends its reader early
 # (grep -c, not grep -q, after a producer that can fill the pipe).
+# An interface file (std/M.xo of a module std/merged.txt does not list)
+# makes every top level declaration public with or without `pub`, as
+# stdcoverage reads it: an added top level fn there counts too (4fce2696fe
+# added csv.parse_bytes and Reader.read_bytes so, #1510). The awk runs
+# in the C locale: macOS awk stops with rc 2 at a byte that is not UTF-8
+# (4fce2696fe's diff carries \xff in a csv test), which read as no pub.
 gate_adds_pub_std() {
-	git diff -U0 "$1" HEAD -- std 2>/dev/null | awk '
-		/^\+\+\+ / { f = substr($0, 7); ok = (f ~ /^std\/.*\.xo$/ && f !~ /_test\.xo$/ && f !~ /^std\/rt\// && f !~ /\/testdata\//); next }
+	local merged
+	merged=$(git show HEAD:std/merged.txt 2>/dev/null | sed -n 's|^[[:space:]]*std/\([^[:space:]]*\).*|\1|p' | tr '\n' ' ')
+	git diff -U0 "$1" HEAD -- std 2>/dev/null | LC_ALL=C awk -v merged=" $merged " '
+		/^\+\+\+ / {
+			f = substr($0, 7); ok = (f ~ /^std\/.*\.xo$/ && f !~ /_test\.xo$/ && f !~ /^std\/rt\// && f !~ /\/testdata\//)
+			iface = 0
+			if (ok && f ~ /^std\/[^\/]+\.xo$/) { m = substr(f, 5, length(f) - 7); iface = index(merged, " " m " ") == 0 }
+			next
+		}
 		ok && /^\+[ \t]*pub[ \t]/ { found = 1 }
+		iface && /^\+fn[ \t(]/ { found = 1 }
 		END { exit !found }'
 }
 

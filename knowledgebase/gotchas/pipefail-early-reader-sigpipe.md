@@ -26,3 +26,13 @@ A reader after a pipe reads to the end: awk sets a flag instead of
 pipefail on a large diff and lints gatelib.sh for an early reader after a
 pipe (echo, printf, ls and here-strings are exempt: they write all at
 once).
+
+## Two more ways the same check read false (2026-12-05, #1510)
+
+- macOS awk stops with rc 2 ("towc: multibyte conversion failure") at a
+  byte that is not UTF-8 in its input. b2a4a2479e's diff had `\xff` in a
+  csv test, so gate_adds_pub_std failed whatever the diff added. An awk
+  over a git diff runs under `LC_ALL=C`.
+- The check keyed on a literal `pub `, but an interface file (std/M.xo of
+  a module not listed in std/merged.txt) makes every top-level `fn`
+  public. It now counts those too.
