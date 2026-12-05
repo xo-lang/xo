@@ -529,6 +529,63 @@ func TestProfHeapRecycle(t *testing.T) {
 	}
 }
 
+// TestProfHeapAggFull (task #1504): four threads free 600,000 samples of
+// 150,000 (stack, size) pairs, more than the runtime's aggregate of freed
+// samples holds, then main exits holding 1,000 strings of about 1,000
+// bytes (testdata/prof/heapaggfull, rate 1). A freed sample the full
+// aggregate could not take kept its table slot, the table filled, and the
+// samples after it were lost: in use read 0 bytes (278,528 samples, as a
+// long xo dev build-each run's profile). Now its slot goes back, the
+// strings are in use, nothing is lost, and the dropped samples are noted.
+func TestProfHeapAggFull(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a program per native backend")
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("the heap profile needs the unwind tables' walk (darwin, linux)")
+	}
+	backends := []string{xotool.BackendLLVM}
+	if runtime.GOARCH == "arm64" {
+		backends = append(backends, xotool.BackendArm64)
+	}
+	for _, be := range backends {
+		t.Run(be, func(t *testing.T) {
+			if be == xotool.BackendLLVM {
+				if _, err := xotool.Clang(); err != nil {
+					t.Skip("clang not found")
+				}
+			}
+			res, err := xotool.Build([]string{filepath.Join("testdata", "prof", "heapaggfull")}, xotool.Options{Backend: be})
+			if err != nil || res.Failed {
+				t.Fatalf("build: %v %v", err, res)
+			}
+			bin := res.Binaries[xotool.Host()]
+			dir := t.TempDir()
+			cmd := testtmp.Guard(exec.Command(bin))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "XO_PROF=heap", "XO_PROF_HEAP_RATE=1")
+			got, err := runCombined(cmd, 2*time.Minute)
+			if err != nil || !strings.Contains(got, "churned true held 1000") {
+				t.Fatalf("run: %v\n%s", err, got)
+			}
+			xoProf(t, dir, filepath.Join(dir, "xo-prof.xoraw"))
+			txt, err := os.ReadFile(filepath.Join(dir, "xo-prof.heap.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inuse, objs := heapTotal(string(txt), "in use: "); inuse < 1000000 || inuse > 1300000 || objs < 1000 || objs > 1100 {
+				t.Fatalf("in use %d bytes in %d objects, want about 1 MB in 1,000 (task #1504: freed samples the full aggregate could not take filled the table):\n%s", inuse, objs, txt)
+			}
+			if strings.Contains(string(txt), "lost") {
+				t.Fatalf("samples lost:\n%s", txt)
+			}
+			if !strings.Contains(string(txt), "had no room in the freed samples' aggregate") {
+				t.Fatalf("no dropped samples noted: the program no longer fills the aggregate:\n%s", txt)
+			}
+		})
+	}
+}
+
 // TestProfOldHeapRaw: a heap profile written before decision 0458 (section
 // type 17, no per record count; testdata/prof/heap-v17.xoraw, TestProfHeap's
 // program at the default rate, so an estimate) still converts, with its 2000

@@ -1,0 +1,54 @@
+// The heap profile's test of a long run (internal/llvm prof_test.go
+// TestProfHeapAggFull, task #1504): four threads allocate and free 600,000
+// blocks at XO_PROF_HEAP_RATE=1 from 60 call depths and 2,500 sizes,
+// 150,000 (stack, size) pairs, more than the freed samples' aggregate
+// holds (16,384) and more samples than the table's slots (262,144); then a
+// task allocates 1,000 strings of about 1,000 bytes and holds them while
+// main exits, so they are in use when the profile is written. A freed
+// sample the full aggregate could not take kept its slot, the table filled
+// with them, and the samples after were lost: a long build-each run's
+// profile read 0 bytes in use.
+fn deep(d: Int, n: Int) -> Int {
+  if d > 0 {
+    return deep(d - 1, n) + 1
+  }
+  let b = Bytes.zeroed(n)
+  b.len()
+}
+
+fn churn(t: Int, n: Int) -> Int {
+  var s = 0
+  for i in 0..n {
+    s += deep(i % 60, 1 + (i / 60 + t) % 2500)
+  }
+  s
+}
+
+fn keep(n: Int) -> List[Str] {
+  var xs: List[Str] = []
+  for i in 0..n {
+    xs.push("k".repeat(1000) + "${i}")
+  }
+  xs
+}
+
+fn main(os: Os) {
+  let ready = Chan[Int].new()
+  let hold = Chan[Int].new()
+  scope s {
+    var total = 0
+    let hs = [s.spawn(fn() { churn(0, 150000) }), s.spawn(fn() { churn(1, 150000) }), s.spawn(fn() { churn(2, 150000) }), s.spawn(fn() { churn(3, 150000) })]
+    for h in hs {
+      total += h.await
+    }
+    s.spawn(fn() {
+      let k = keep(1000)
+      ready.send(k.len())
+      let _x = hold.recv()
+      os.stdio.println(k[999])
+    })
+    let n = ready.recv() ?? 0
+    os.stdio.println("churned ${total > 0} held ${n}")
+    os.proc.exit(0)
+  }
+}

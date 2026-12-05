@@ -60,7 +60,11 @@ const R_PAUSE = 96
 /// 1; 0 empty).
 const R_AGG = 104
 const R_FREE = 112
-const R_SIZE = 128
+/// The freed samples the aggregate had no room for (atomic) and their
+/// bytes: their slots go back all the same (fold, task #1504).
+const R_DROP = 120
+const R_DROP_B = 128
+const R_SIZE = 136
 
 /// The deepest stack a sample keeps; a slot: the frame count (0 until the
 /// slot is written), the pcs, the block's address, its size, and whether
@@ -232,15 +236,23 @@ pub fn freed(a: Int) {
 /// Slot k, whose block was freed, goes into the aggregate (its stack and
 /// size, one more sample) and the slot to the stack of free slots, so a
 /// program that allocates past the table's size is still counted whole.
-/// A full aggregate keeps the slot as a freed sample (the table's end then
-/// loses samples as before).
+/// A freed sample the full aggregate has no room for (or one with no
+/// stack) is counted as dropped, with its bytes, and its slot goes back all
+/// the same: kept as a freed sample, it filled the table, and every sample
+/// after was lost, the blocks in use too (task #1504: a long build-each
+/// run's profile read 0 bytes in use, the table 262,144 freed samples and
+/// the aggregate 16,384 stacks).
 fn fold(r: Int, k: Int) {
   let p = ld(r, R_SLOTS).wrapping_add(k.wrapping_mul(SLOT))
   let d = ld(p, 0)
-  if d <= 0 {
+  if d == 0 {
     return
   }
   let size = ld(p, S_SIZE)
+  if d < 0 {
+    drop_sample(r, k, p, size)
+    return
+  }
   var h = size.wrapping_mul(-7046029254386353131)
   for j in 0..d {
     h = (h ^ ld(p, 8 + 8 * j)).wrapping_mul(1099511628211)
@@ -282,6 +294,15 @@ fn fold(r: Int, k: Int) {
     }
     i = i.wrapping_add(1) & (AGG_N - 1)
   }
+  drop_sample(r, k, p, size)
+}
+
+/// Freed sample k (at p, of size bytes) left out of the aggregate: counted
+/// as dropped, its slot free again.
+fn drop_sample(r: Int, k: Int, p: Int, size: Int) {
+  let _n = rt.slot_add(r, R_DROP / 8, 1, RELAXED)
+  let _b = rt.slot_add(r, R_DROP_B / 8, size, RELAXED)
+  recycle(r, k, p)
 }
 
 /// Slot k (at p) is free again: skipped by the writer (frame count 0) and
@@ -519,6 +540,10 @@ pub fn count(r: Int) -> Int {
 
 /// The samples lost: a full table, threads past the pool.
 pub fn lost(r: Int) -> Int { ld(r, R_LOST) }
+
+/// The freed samples left out of the aggregate (fold), and their bytes.
+pub fn dropped(r: Int) -> Int { ld(r, R_DROP) }
+pub fn dropped_bytes(r: Int) -> Int { ld(r, R_DROP_B) }
 
 /// The samples the full address set could not keep (allocated only).
 pub fn unset(r: Int) -> Int { ld(r, R_UNSET) }

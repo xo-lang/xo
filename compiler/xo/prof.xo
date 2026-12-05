@@ -55,6 +55,10 @@ struct ProfHeap {
   /// record folds the freed samples of one stack and size)
   counts: List[Int] = []
   tab: ProfTable = ProfTable{}
+  /// the freed samples the runtime's aggregate had no room for, and their
+  /// sampled bytes (after the table; 0 in an older profile, task #1504)
+  dropped: Int = 0
+  dropped_bytes: Int = 0
 }
 
 /// A cursor over a raw profile's bytes.
@@ -183,6 +187,10 @@ fn prof_parse(b: Bytes) -> (ProfCpu?, ProfHeap?) ! Str {
       h.tab = r.table()
       if r.bad {
         return Err("a truncated heap profile section")
+      }
+      if r.at + 16 <= r.b.len() {
+        h.dropped = r.word()
+        h.dropped_bytes = r.word()
       }
       heap = Some(h)
     }
@@ -590,7 +598,7 @@ fn prof_heap_out(os: Os, h0: ProfHeap, out: Str, replace: Bool) -> () ! Str uses
   fbytes(b, 11, value_type(7, 4))
   fint(b, 12, h.rate)
   let txt = text_path(out)
-  let ok = prof_write(os, out, gzip(b.freeze()), replace) && prof_write(os, txt, heap_text(h.samples, vals, t, h.rate, h.lost, h.unset).bytes(), replace)
+  let ok = prof_write(os, out, gzip(b.freeze()), replace) && prof_write(os, txt, heap_text(h.samples, vals, t, h.rate, h.lost, h.unset, h.dropped, h.dropped_bytes).bytes(), replace)
   if !ok {
     return Err("could not write ${out} (it must not exist: a profile never overwrites a file)")
   }
@@ -1045,7 +1053,7 @@ fn bytes_text(n: Int) -> Str {
 /// The heap summary: the totals (estimated, as the profile's values),
 /// then the top 30 functions by inuse_space and by alloc_space, flat (the
 /// stack's leaf, the allocating code) and cumulative.
-fn heap_text(stacks: List[List[Int]], vals: List[List[Int]], t: ProfTable, rate: Int, lost: Int, unset: Int) -> Str {
+fn heap_text(stacks: List[List[Int]], vals: List[List[Int]], t: ProfTable, rate: Int, lost: Int, unset: Int, dropped: Int = 0, dropped_bytes: Int = 0) -> Str {
   let names = t.names
   var tot = [0, 0, 0, 0]
   for v in vals {
@@ -1076,6 +1084,12 @@ fn heap_text(stacks: List[List[Int]], vals: List[List[Int]], t: ProfTable, rate:
       r = r * 2
     }
     b.write("warning: ${lost} samples were lost (the table was full), so these totals undercount and in use is unreliable; rerun with XO_PROF_HEAP_RATE=${r}\n")
+  }
+  if dropped > 0 {
+    // freed samples of more stacks than the runtime's aggregate holds:
+    // their slots went back, so in use is whole (task #1504), but the
+    // allocated totals leave them out
+    b.write("note: ${dropped} freed samples (${bytes_text(dropped_bytes)} sampled) had no room in the freed samples' aggregate, so allocated and alloc_space leave them out; in use is complete\n")
   }
   for (vi, title) in [(3, "inuse_space"), (1, "alloc_space")] {
     var flat: List[Int] = []

@@ -1823,6 +1823,10 @@ fn heap_section(var b: BytesBuilder, r: Int) -> Int {
   o.write(body.freeze())
   let (lo, hi) = heapprof.text(r)
   put_table(o, table_of(samples, lo, hi))
+  // after the table, so an older xo prof reads the section as before: the
+  // freed samples the aggregate had no room for, and their bytes
+  put(o, heapprof.dropped(r))
+  put(o, heapprof.dropped_bytes(r))
   put_section(b, PS_HEAP2, o.freeze())
   samples.len()
 }
