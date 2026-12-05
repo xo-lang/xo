@@ -1,0 +1,25 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): Float32(f) of a
+// Float pushed to a List[Float32] is one narrowing fcvt, its single
+// stored as it is (task #1536). The conversion was one template, narrow
+// then widen, and the store narrowed the widened double again: three
+// fcvt an element (bench/perf/float16's setup, 2.08 of Go's time on
+// host 1's Graviton).
+
+fn fill(n: Int) -> List[Float32] {
+  // arm64: "fcvt s[0-9]+, d[0-9]+" "str s[0-9]+" -"fcvt d[0-9]+, s[0-9]+"
+  var xs: List[Float32] = List.with_capacity(n)
+  for i in 0..n {
+    xs.push(Float32(Float(i % 1001 - 500) * 0.0137))
+  }
+  xs
+}
+
+fn main(os: Os) {
+  let n = Int.parse(os.env.args().get(0) ?? "8") ?? 8
+  let xs = fill(n)
+  var s = 0.0
+  for x in xs {
+    s += Float(x)
+  }
+  os.stdio.println("${xs.len()} ${s}")
+}

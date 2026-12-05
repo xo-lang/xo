@@ -2834,8 +2834,18 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
         // (FPCR.DN and FZ are clear: a NaN keeps its payload, a subnormal
         // and -0 stay; task #1155, found by #1154)
         g.set(v, [g.def1(true, "fmax $d0, $u0, $u0", [g.word(g.f.arg(x.args, 0))])])
-      } else {
+      } else if g.x86 {
         g.set(v, [g.def1(true, "fcvt $wd0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
+      } else {
+        // the narrow and the widen apart, the single kept in f32w as
+        // rt.i64_to_f32 keeps its own: a Float32 store of the value writes
+        // the single (one fcvt, where Float32(f) pushed to a List[Float32]
+        // was narrow, widen and narrow again; task #1536, bench/perf/float16
+        // setup 2.08 of Go on host 1's Graviton)
+        let s = g.def1(true, "fcvt $wd0, $u0", [g.word(g.f.arg(x.args, 0))])
+        let d = g.def1(true, "fcvt $d0, $wu0", [s])
+        g.f32w[d] = s
+        g.set(v, [d])
       }
     }
     "rt.i64_to_f32" | "rt.u64_to_f32" => {

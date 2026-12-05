@@ -116,6 +116,26 @@ fn map_os(size: Int) -> Int {
         return libc_map(size)
       }
       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS
+      if size >= 4194304 && thp_mode() != 1 {
+        // a large block starts on a 2 MiB boundary (map HALF over, unmap
+        // the unaligned head and the rest of the tail), so huge pages
+        // back all of it where the kernel gives them (THP always), not
+        // only its aligned middle (task #1536: float16's 24 MB of lists
+        // took 1,480 faults on linux/arm64 against Go's 345)
+        let r = linux.mmap(0, size.wrapping_add(HALF), 3, 34, -1, 0)
+        if r < 0 && r > -4096 {
+          return 0
+        }
+        let a = r.wrapping_add(HALF - 1) & (0 - HALF)
+        let head = a.wrapping_sub(r)
+        if head > 0 {
+          let _u = linux.munmap(r, head)
+        }
+        if HALF - head > 0 {
+          let _t = linux.munmap(a.wrapping_add(size), HALF - head)
+        }
+        return a
+      }
       m = linux.mmap(0, size, 3, 34, -1, 0)
       if m < 0 && m > -4096 {
         m = 0
