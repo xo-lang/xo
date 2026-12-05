@@ -1,5 +1,19 @@
 # std/float16 changes
 
+## 2026-12-04: test: bfloat16 rounding of every binary32 class against bench/perf/float16's Go twin
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1401 (goref-gaps.md rank 32)
+- Go reference: bench/perf/float16/twin.go.txt bf16 (go1.26.11), which rounds the binary32 bits
+- Test: std/float16_test.xo "bfloat16 rounding of every binary32 class is Go's twin's (task #1401)", 792 rows (each sign; exponents 0, 1, 2, 63, 126, 127, 128, 200, 253, 254, 255; the kept fraction and the dropped half on both sides of the tie; quiet and signalling NaN payloads) through bf16_bits and bf16_list; `xo test --std-module=std/float16` 11 passed
+- Shipped in: not yet released
+- Timing: none
+
+No difference: bf16_bits, which rounds a Float, gives Go's bits for
+every binary32 value, overflow to the infinity and NaN payloads
+included.
+
 ## 2026-12-04: test: a Go reference property for narrowing and widening
 
 - Kind: test
