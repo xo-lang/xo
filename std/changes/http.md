@@ -1,5 +1,25 @@
 # std/http changes
 
+## 2026-12-05: security: a frame in the middle of a header block after a bad HEADERS is refused
+
+- Kind: security
+- Commit: this commit
+- Found by: task #1494's frame property against Go's http2.Framer (a HEADERS frame with invalid padding, then a DATA frame where Go expects CONTINUATION)
+- Go reference: x/net http2 Framer checkFrameOrder (lastHeaderStream is set before the frame's parser), server.go processSettings/processSetting
+- Test: std/native/llrt/hpack_test.xo "H2 frames read as x/net/http2's Framer reads them (task #1494)" (5,000 cases on seeds 1 to 4), and "H2 frame checks give net/http2's errors (task #1494)"
+- Timing: none
+- Shipped in: unreleased
+
+A HEADERS frame whose padding or priority is invalid is a stream error, but
+Go's connection still expects the rest of its header block: the next frame
+must be that block's CONTINUATION. std's server returned at the stream
+error without entering the state, so a DATA frame (or any other) in the
+middle of the block was accepted where Go closes the connection with
+PROTOCOL_ERROR: the block's state was confused and a frame a peer could not
+send after a valid HEADERS was processed. The state is now set as
+checkFrameOrder does, and the checks are compared against http2.Framer on
+generated and mutated frames.
+
 ## 2026-12-05: fix: an HPACK field taken from the table is bounded by maxstr too
 
 - Kind: fix

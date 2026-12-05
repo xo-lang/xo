@@ -3,7 +3,9 @@
 // waits whole for the next fragment, and the fields decoded from a block
 // fed one cut at a time are those of the whole block.
 
+use native/llrt/h2w
 use native/llrt/raw
+use native/rt
 use std/testing
 
 fn block() -> Str {
@@ -305,4 +307,248 @@ test "the HPACK encoder writes what x/net/http2/hpack writes (task #1494)" for g
   let cap = g.pick([0, 0, 4096, 100, 8192, 31])
   let jobs = hp_gen_jobs(g)
   g.expect("encode", hp_encode_input(cap, jobs), hp_encode_answer(cap, jobs))
+}
+
+// The frames half (task #1494): h2w.frame_check and settings_check, the
+// checks the server's reader makes before it acts on a frame, against
+// http2.Framer.ReadFrame (and the server's processSetting value rules) on
+// the same bytes. The answer is "ok TYPE FLAGS SID DATALEN DEP" when both
+// accept a frame, "bad" when both refuse; a refused frame is a connection
+// error and the rest answer "skip".
+
+fn hp_bytes(g: testing.Gen, n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  var i = 0
+  while i < n {
+    b.write_byte(UInt8(g.int_in(0, 255)))
+    i += 1
+  }
+  b.freeze()
+}
+
+fn hpf_flip(b: Bytes, at: Int, x: Int) -> Bytes {
+  b[..at] + Bytes.from_list([UInt8(x)]) + b[at + 1..]
+}
+
+/// The 9 byte frame header of ty, flags and sid with a payload of n bytes.
+fn hpf_header(ty: Int, flags: Int, sid: Int, n: Int) -> Bytes {
+  var f = BytesBuilder.new()
+  f.write_be((n >> 16) & 255, 1)
+  f.write_be((n >> 8) & 255, 1)
+  f.write_be(n & 255, 1)
+  f.write_byte(UInt8(ty))
+  f.write_byte(UInt8(flags))
+  f.write_be(sid, 4)
+  f.freeze()
+}
+
+fn hpf_input(frames: List[(Int, Int, Int, Bytes)]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_le(frames.len(), 4)
+  for (ty, flags, sid, payload) in frames {
+    let f = hpf_header(ty, flags, sid, payload.len()) + payload
+    b.write_le(f.len(), 4)
+    b.write_str(hp_str(f))
+  }
+  b.freeze()
+}
+
+fn hpf_gen_payload(g: testing.Gen, ty: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  if ty == 4 {
+    let k = g.int_in(0, 3)
+    var i = 0
+    while i < k {
+      let id = g.pick([1, 2, 3, 4, 5, 6, 7, 999])
+      var v = g.int_in(0, 100)
+      if id == 2 {
+        v = g.pick([0, 1, 2])
+      } else if id == 4 {
+        v = g.pick([0, 65535, 2147483647, 2147483648])
+      } else if id == 5 {
+        v = g.pick([16383, 16384, 16777215, 16777216])
+      }
+      b.write_be(id, 2)
+      b.write_be(v, 4)
+      i += 1
+    }
+  } else if ty == 6 {
+    var i = 0
+    while i < 8 {
+      b.write_byte(UInt8(g.int_in(0, 255)))
+      i += 1
+    }
+  } else if ty == 2 {
+    var i = 0
+    while i < 5 {
+      b.write_byte(UInt8(g.int_in(0, 255)))
+      i += 1
+    }
+  } else if ty == 3 {
+    var i = 0
+    while i < 4 {
+      b.write_byte(UInt8(g.int_in(0, 255)))
+      i += 1
+    }
+  } else if ty == 7 {
+    let v = if g.chance(4) { 0 } else { g.int_in(1, 2147483647) }
+    b.write_be(v, 4)
+  } else if ty == 8 {
+    let n = 8 + g.int_in(0, 8)
+    var i = 0
+    while i < n {
+      b.write_byte(UInt8(g.int_in(0, 255)))
+      i += 1
+    }
+  } else {
+    return hp_bytes(g, g.int_in(0, 24))
+  }
+  b.freeze()
+}
+
+fn hpf_gen(g: testing.Gen) -> List[(Int, Int, Int, Bytes)] {
+  var frames: List[(Int, Int, Int, Bytes)] = []
+  let n = g.int_in(1, 3)
+  var i = 0
+  while i < n {
+    let ty = g.pick([0, 0, 1, 1, 2, 3, 4, 4, 6, 7, 8, 9, 200])
+    var flags = g.int_in(0, 255)
+    if g.chance(3) {
+      flags = 0
+      if g.chance(2) { flags = flags | 8 }
+      if g.chance(2) { flags = flags | 0x20 }
+      if g.chance(2) { flags = flags | 4 }
+      if g.chance(2) { flags = flags | 1 }
+    }
+    var sid = g.pick([0, 1, 1, 2, 3, 7, 2147483647])
+    var payload = hpf_gen_payload(g, ty)
+    let m = g.int_in(0, 2)
+    var j = 0
+    while j < m {
+      let k = g.int_in(0, 2)
+      if k == 0 && payload.len() > 0 {
+        payload = hpf_flip(payload, g.int_in(0, payload.len() - 1), g.int_in(0, 255))
+      } else if k == 1 {
+        flags = flags ^ (1 << g.int_in(0, 7))
+      } else {
+        sid = g.pick([0, 1, 2, 3, 2147483647])
+      }
+      j += 1
+    }
+    frames.push((ty, flags, sid, payload))
+    i += 1
+  }
+  frames
+}
+
+fn hpf_answer(frames: List[(Int, Int, Int, Bytes)]) -> Str {
+  var parts: List[Str] = []
+  var hb_on = false
+  var hb_sid = 0
+  var stopped = false
+  var k = 0
+  for (ty, flags, sid, payload) in frames {
+    if stopped {
+      parts.push("f${k}=skip")
+    } else {
+      let hb = hpf_header(ty, flags, sid, payload.len())
+      let res = raw.bytes_buf(24)
+      let ra = raw.bytes_addr(res)
+      let chk = h2w.frame_check(raw.bytes_addr(hb), raw.bytes_addr(payload), hb_on, hb_sid, ra)
+      if chk == h2w.FC_IGNORE {
+        parts.push("f${k}=ok ${ty} ${flags} ${sid} ${payload.len()} 0")
+      } else if chk == h2w.FC_OK {
+        let dn = rt.mem_load(ra, 8, 8)
+        let dep = rt.mem_load(ra, 16, 8)
+        var ans = "ok ${ty} ${flags} ${sid} ${dn} ${dep}"
+        if ty == 4 {
+          if (flags & 1) != 0 && payload.len() > 0 {
+            // the server's on_settings: an ACK carries no payload
+            ans = "bad"
+            stopped = true
+          } else if (flags & 1) == 0 {
+            let sc = h2w.settings_check(raw.bytes_addr(payload), payload.len())
+            if (sc & 15) != 0 {
+              ans = "bad"
+              stopped = true
+            }
+          }
+        }
+        parts.push("f${k}=${ans}")
+        if ty == 1 || ty == 9 {
+          if (flags & 4) != 0 {
+            hb_on = false
+          } else {
+            hb_on = true
+            hb_sid = sid
+          }
+        }
+      } else if chk == h2w.FC_CONN {
+        parts.push("f${k}=bad")
+        stopped = true
+      } else {
+        // a stream error: the connection goes on, and (as h2srv.frame
+        // now does, after Go's checkFrameOrder) a HEADERS or
+        // CONTINUATION frame left its continuation expected
+        parts.push("f${k}=bad")
+        if ty == 1 || ty == 9 {
+          if (flags & 4) == 0 {
+            hb_on = true
+            hb_sid = sid
+          } else {
+            hb_on = false
+          }
+        }
+      }
+    }
+    k += 1
+  }
+  parts.join(" ")
+}
+
+test "H2 frames read as x/net/http2's Framer reads them (task #1494)" for g: testing.Gen {
+  testing.reference("hpack")
+  let fs = hpf_gen(g)
+  g.expect("frame", hpf_input(fs), hpf_answer(fs))
+}
+
+/// The result of h2w.frame_check of one frame: its kind and error code.
+fn hpf_check(ty: Int, flags: Int, sid: Int, payload: Bytes) -> (Int, Int) {
+  let hb = hpf_header(ty, flags, sid, payload.len())
+  let res = raw.bytes_buf(24)
+  let ra = raw.bytes_addr(res)
+  let chk = h2w.frame_check(raw.bytes_addr(hb), raw.bytes_addr(payload), false, 0, ra)
+  (chk, rt.mem_load(ra, 0, 8))
+}
+
+test "H2 frame checks give net/http2's errors (task #1494)" {
+  // a WINDOW_UPDATE of 0: a connection PROTOCOL_ERROR on stream 0, a
+  // stream error on a stream (RFC 9113 6.9; the Framer's parseWindowUpdate)
+  let (w0, wc0) = hpf_check(8, 0, 0, b"\x00\x00\x00\x00")
+  expect(w0) == h2w.FC_CONN
+  expect(wc0) == 1
+  let (w1, wc1) = hpf_check(8, 0, 1, b"\x00\x00\x00\x00")
+  expect(w1) == h2w.FC_STREAM
+  expect(wc1) == 1
+  // PRIORITY is 5 bytes (FRAME_SIZE_ERROR) and needs a stream
+  let (p0, pc0) = hpf_check(2, 0, 2, b"\x00\x00\x00\x00")
+  expect(p0) == h2w.FC_CONN
+  expect(pc0) == 6
+  // PING is 8 bytes on stream 0
+  let (g0, gc0) = hpf_check(6, 0, 1, b"\x00\x00\x00\x00\x00\x00\x00\x00")
+  expect(g0) == h2w.FC_CONN
+  expect(gc0) == 1
+  // an unknown type is ignored
+  let (u0, _) = hpf_check(200, 0, 1, b"abc")
+  expect(u0) == h2w.FC_IGNORE
+  // SETTINGS values: ENABLE_PUSH is 0 or 1, INITIAL_WINDOW_SIZE at most
+  // 2^31-1, MAX_FRAME_SIZE in 16384..16777215 (processSetting)
+  let ep = raw.str_at(raw.bytes_addr(b"\x00\x02\x00\x00\x00\x02"), 6)
+  expect(h2w.settings_check(raw.data(ep), 6) & 15) == 1
+  let iw = raw.str_at(raw.bytes_addr(b"\x00\x04\x80\x00\x00\x00"), 6)
+  expect(h2w.settings_check(raw.data(iw), 6) & 15) == 3
+  let mf = raw.str_at(raw.bytes_addr(b"\x00\x05\x00\x00\x3f\xff"), 6)
+  expect(h2w.settings_check(raw.data(mf), 6) & 15) == 1
+  let ok = raw.str_at(raw.bytes_addr(b"\x00\x05\x00\x00\x40\x00"), 6)
+  expect(h2w.settings_check(raw.data(ok), 6) & 15) == 0
 }

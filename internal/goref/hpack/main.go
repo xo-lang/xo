@@ -14,6 +14,14 @@
 //	encode: [cap][nblk] then per block [nupd] u32 sizes [nf] fields,
 //	  each [nlen][vlen][name][value]; answers the hex of every block,
 //	  each after its u32 length, as hpack.Encoder writes them.
+//	frame: [nfr] then per frame [len][bytes]; one http2.Framer over the
+//	  frames, as a connection reads them. Each answers
+//	  "f<i>=ok TYPE FLAGS SID DATALEN DEP" (DATALEN a DATA or HEADERS
+//	  frame's payload without padding and priority, the header's length
+//	  for the others; DEP a HEADERS frame's priority dependency) or
+//	  "f<i>=bad" (any error, including the server's processSetting
+//	  value rules; a bad frame ends the connection, the rest answer
+//	  "skip").
 package main
 
 import (
@@ -21,10 +29,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
+	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 )
 
@@ -49,6 +60,8 @@ func main() {
 				fmt.Fprintf(bw, "%s %s\n", f[0], encode(b))
 			} else if kind == "decode" {
 				fmt.Fprintf(bw, "%s %s\n", f[0], decode(b))
+			} else if kind == "frame" {
+				fmt.Fprintf(bw, "%s %s\n", f[0], frames(b))
 			} else {
 				fmt.Fprintf(bw, "%s err kind\n", f[0])
 			}
@@ -167,4 +180,106 @@ func encode(b []byte) string {
 		return "err layout"
 	}
 	return hex.EncodeToString([]byte(out.String()))
+}
+
+// frames reads the frames of one connection with one http2.Framer and
+// answers each: "ok TYPE FLAGS SID DATALEN DEP" when ReadFrame (and the
+// server's processSetting value rules) accepts it, "bad" otherwise. A
+// bad frame is a connection error: the rest answer "skip".
+func frames(b []byte) string {
+	if len(b) < 4 {
+		return "err layout"
+	}
+	n := int(le32(b, 0))
+	i := 4
+	var all []byte
+	for k := 0; k < n; k++ {
+		if i+4 > len(b) {
+			return "err layout"
+		}
+		m := int(le32(b, i))
+		i += 4
+		if m < 0 || i+m > len(b) {
+			return "err layout"
+		}
+		all = append(all, b[i:i+m]...)
+		i += m
+	}
+	fr := http2.NewFramer(io.Discard, bytes.NewReader(all))
+	var sb strings.Builder
+	stopped := false
+	for k := 0; k < n; k++ {
+		if k > 0 {
+			sb.WriteByte(' ')
+		}
+		if stopped {
+			fmt.Fprintf(&sb, "f%d=skip", k)
+			continue
+		}
+		f, err := fr.ReadFrame()
+		if err != nil {
+			var se http2.StreamError
+			if errors.As(err, &se) {
+				// a stream error: the connection goes on (the Framer's
+				// checkFrameOrder state was already updated)
+				fmt.Fprintf(&sb, "f%d=bad", k)
+				continue
+			}
+			fmt.Fprintf(&sb, "f%d=bad", k)
+			stopped = true
+			continue
+		}
+		if sf, ok := f.(*http2.SettingsFrame); ok && !sf.IsAck() {
+			// net/http2 server.go's processSettings: dup or over 100
+			// settings are a connection error; processSetting's values
+			if sf.HasDuplicates() || sf.NumSettings() > 100 || settingsValueBad(sf) {
+				fmt.Fprintf(&sb, "f%d=bad", k)
+				stopped = true
+				continue
+			}
+		}
+		fmt.Fprintf(&sb, "f%d=%s", k, frameOK(f))
+	}
+	return sb.String()
+}
+
+func frameOK(f http2.Frame) string {
+	h := f.Header()
+	dl := int(h.Length)
+	var dep uint32
+	switch g := f.(type) {
+	case *http2.DataFrame:
+		dl = len(g.Data())
+	case *http2.HeadersFrame:
+		dl = len(g.HeaderBlockFragment())
+		if g.Priority.StreamDep != 0 {
+			dep = g.Priority.StreamDep
+		}
+	}
+	return fmt.Sprintf("ok %d %d %d %d %d", uint8(h.Type), uint8(h.Flags), h.StreamID, dl, dep)
+}
+
+// settingsValueBad: the checks net/http2's server makes of a SETTINGS
+// frame's values (processSetting): ENABLE_PUSH is 0 or 1, INITIAL_WINDOW_SIZE
+// is at most 2^31-1, MAX_FRAME_SIZE is in 16384..16777215.
+func settingsValueBad(sf *http2.SettingsFrame) bool {
+	bad := false
+	sf.ForeachSetting(func(s http2.Setting) error {
+		switch s.ID {
+		case http2.SettingEnablePush:
+			if s.Val != 0 && s.Val != 1 {
+				bad = true
+			}
+		case http2.SettingInitialWindowSize:
+			if s.Val > 1<<31-1 {
+				bad = true
+			}
+		case http2.SettingMaxFrameSize:
+			if s.Val < 16384 || s.Val > 1<<24-1 {
+				bad = true
+			}
+		}
+		return nil
+	})
+	return bad
 }

@@ -1909,6 +1909,21 @@ fn (var h: H2Conn) frame(hp: Int, p: Int) {
     return
   }
   if chk == h2w.FC_STREAM {
+    // Go's checkFrameOrder runs before the frame's parser, so a HEADERS
+    // frame that fails its payload check (a stream error: bad padding or
+    // priority) still leaves the connection expecting its CONTINUATION.
+    // Without this a frame in the middle of the block (Go's connection
+    // PROTOCOL_ERROR) was accepted: the header block's state confused
+    // (task #1494's frame property, a security fix)
+    if ty == T_HEADERS || ty == T_CONT {
+      if (flags & F_END_HEADERS) == 0 {
+        sto(c, C_HB_ON, 1)
+        sto(c, C_HB_SID, sid)
+        sto(c, C_HB_FLAGS, flags)
+      } else {
+        sto(c, C_HB_ON, 0)
+      }
+    }
     stream_err(c, sid, ld(c, C_FR))
     return
   }
