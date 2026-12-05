@@ -1186,6 +1186,20 @@ the gate. Each ctier run adds one sanitizer-only quarter lease
 (`ctier-SHA-llvmsan-K`, about 220 s of step on host 4), so ctier covers
 all 339 in 4 runs (task #1452). Last verified: 2026-12-05.
 
+## No long pass behind a whole-lane waiter (task #1454, lead 2026-12-05)
+
+While a memory or exclusive lease waits for a lane (also while heavyd
+holds it for the Mac's memory on hosts 3 and 4), a plain lease that
+arrived after it starts there only with `-max` HEAVYD_PASS_MAX_MIN (15)
+or less, or one that ends before the earliest running limit; backfill
+beside a long run keeps its rule. An agent's gate (offload-gate.sh sets
+OFF_GATE=1, heavyd `-gate`) is never held back by a background waiter
+(OFF_BG=1 or a tier step's OFF_CONT, heavyd `-bg`, or a lease with no
+agent session: ctier, tiers, main checks, soaks). Measured before: 37
+whole-lane waits, 30.4 h in 48 h, half of it behind leases that started
+after the waiter (~/xo-lead/notes/xo-lang-2/l1454-whole-lane-waiters-20261205.md).
+HEAVYD_PASS_MAX_MIN=0 turns it off. Last verified: 2026-12-05.
+
 ## Exclusive jobs on the pass lanes (task #1446, lead 2026-12-04)
 
 On a pass lane (hosts 2 to 4, `pass*` in heavyd-lanes.conf), offload.sh
