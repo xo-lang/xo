@@ -1055,6 +1055,30 @@ gate_lane_pick() {
 	done
 	return 0
 }
+# gate_env_fallback ENV [ALT...] < STATUS (task #1461, 2026-12-04: the
+# scheduled jobs pinned to host 2 failed while it was down from 7:30pm):
+# ENV, a job's pinned host, unless STATUS (heavy.sh --status) marks its
+# lane DOWN (or a VM lane stopped); then the first ALT (default the arm64
+# pass hosts 2, 4 and 3) that is not ENV, not DOWN and answers
+# GATE_LANE_PROBE; ENV again when none does (the job fails as before).
+gate_env_fallback() {
+	local pin=$1 st down e
+	shift
+	st=$(cat)
+	down=" $(printf '%s\n' "$st" | gate_lanes_down | tr '\n' ' ') "
+	case $down in *" $pin "*) ;; *)
+		echo "$pin"
+		return 0
+		;;
+	esac
+	[ $# -gt 0 ] || set -- offload-arm64b.env offload-arm64d.env offload-arm64c.env
+	for e in "$@"; do
+		[ "$e" = "$pin" ] && continue
+		case $down in *" $e "*) continue ;; esac
+		"${GATE_LANE_PROBE:-gate_lane_probe}" "$e" && { echo "$e"; return 0; }
+	done
+	echo "$pin"
+}
 # gate_lane_rank ENV... < STATUS: gate_lane_pick's order, best first, one
 # host file per line (no probe).
 gate_lane_rank() {

@@ -1439,3 +1439,24 @@ ADR 0712's commit (b4def461e, 2026-11-18T01:52:22Z; the evidence file's
 commit time, since its date line is UTC: task #304); a row from any other
 host is listed as missing performance.
 Last verified: 2026-11-17.
+
+## Scheduled jobs pinned to host 2 fall back when its lane is DOWN (task #1461, 2026-12-05)
+
+From 7:30pm on 2026-12-04 host 2 was down (flapping); the jobs pinned to it
+failed (hourly.sh's -short step at 11:48pm: "offload-gate: the bundle did
+not copy"). Each keeps its pin unless heavyd marks the pin's lane DOWN
+(`heavy.sh --status`), then takes gatelib.sh `gate_env_fallback`'s host:
+the first other arm64 pass host (2, 4, 3) that is not DOWN and answers
+the probe; the pin again when none does.
+
+- hourly.sh -short: the pin is HOURLY_SHORT_LANE (pass2), checked each
+  try; a try that lost its host (the bundle did not copy, lost connection,
+  refused, timed out) is tried again within HOURLY_SHORT_TRIES (3).
+- golden-freecheck.sh: its OFFLOAD_ENV.
+- racelong.sh: the rotation's host; the rotation's list first.
+- golden-trace.sh: a DOWN host is skipped with a note, not a failure;
+  each host's trace stays its own (no other host builds it).
+
+Tests: lanepick_test.sh (gate_env_fallback), hourly_noslot_test.sh,
+racelong_test.sh.
+Last verified: 2026-12-05.
