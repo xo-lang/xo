@@ -139,7 +139,6 @@ var generators = map[string]func() string{
 	"htmlparse":    htmlparseCorpus,
 	"protodesc":    protodescCorpus,
 	"protowkt":     protowktCorpus,
-	"protojson":    protojsonCorpus,
 	"prototext":    prototextCorpus,
 	"yaml":         yamlCorpus,
 	"yamlfuzz":     yamlfuzzCorpus,
