@@ -19,9 +19,8 @@ carried (readTransfer's parseContentLength) where it reported 0, and the
 HTTP/2 preface's request reports ContentLength -1 as readRequest's
 isH2Upgrade does. The request and response parsers are now checked against
 net/http's ReadRequest and ReadResponse (with the server's readRequest
-checks) and Go's textproto over 5,000 generated and mutated messages on
+checks) over 5,000 generated and mutated messages on
 seeds 1 to 4, and over Go's readrequest_test.go vectors.
-
 
 ## 2026-12-04: fix: a request's keepalive PING is answered only by its own ack, within ping_timeout of its send
 
