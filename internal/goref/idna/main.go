@@ -1,12 +1,14 @@
 // Command idna is std/idna's reference program (decision 0764 item 7,
 // task #1385): each `ID KIND HEX` line in, x/net/idna v0.60.0's answer out
-// as `ID ANSWER`: "ok HEX", the hex of its text, or "err". KIND is
+// as `ID ANSWER`: "ok HEX", the hex of its text, or "err CODE", the
+// error's RFC 5891 code (its unexported code_ field, read by reflection).
+// KIND is
 //
 //   - ascii: ToASCII;
 //   - unicode: ToUnicode.
 //
-// The input is lines: the profile, lookup or punycode (idna.Lookup,
-// idna.Punycode), then the domain (a line, so it may be empty).
+// The input is lines: the profile (lookup, registration, display or
+// punycode), then the domain (a line, so it may be empty).
 package main
 
 import (
@@ -14,6 +16,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"golang.org/x/net/idna"
@@ -27,6 +30,10 @@ func answer(kind, in string) (string, bool) {
 	p := idna.Lookup
 	switch f[0] {
 	case "lookup":
+	case "registration":
+		p = idna.Registration
+	case "display":
+		p = idna.Display
 	case "punycode":
 		p = idna.Punycode
 	default:
@@ -43,7 +50,17 @@ func answer(kind, in string) (string, bool) {
 		return "", false
 	}
 	if err != nil {
-		return "err", true
+		code := ""
+		v := reflect.ValueOf(err)
+		if v.Kind() == reflect.Pointer {
+			v = v.Elem()
+		}
+		if v.Kind() == reflect.Struct {
+			if c := v.FieldByName("code_"); c.IsValid() {
+				code = c.String()
+			}
+		}
+		return "err " + code, true
 	}
 	return "ok " + hex.EncodeToString([]byte(s)), true
 }

@@ -6476,10 +6476,10 @@ test "the UTS 46 IdnaTestV2 rows match toUnicode and toAsciiN (Unicode 15.0.0)" 
 
 // The Go reference property test (decision 0764 item 7, task #1385):
 // x/net/idna v0.60.0 (reference internal/goref/idna, asked by `xo test
-// --fuzz --ref`) answers ToASCII and ToUnicode in the Lookup and Punycode
-// profiles on generated domains; std/idna must give the same text or fail
-// exactly when x/net fails (errors compare as fail or pass). The
-// UTS46 table rows above are the deterministic side of the same port.
+// --fuzz --ref`) answers ToASCII and ToUnicode in the Lookup,
+// Registration, Display and Punycode profiles on generated domains;
+// std/idna must give the same text, or fail with the same RFC 5891 code.
+// The UTS46 table rows above are the deterministic side of the same port.
 
 const ri_pieces: List[Str] = ["a", "A", "z", "0", "9", "-", ".", "。", "．", "é", "ü", "ß", "İ", "ς", "日本", "語", "中", "пример", "Ελληνικά", "أ", "עברית", "\u{200c}", "\u{200d}", "Ａ", "ｚ", "_", " ", "xn--", "xn--bcher-kva", "XN--BCHER-KVA", "\u{301}", "Ⅷ", "①", "..", ".先", "a.b"]
 
@@ -6494,16 +6494,26 @@ fn ri_domain(g: testing.Gen) -> Str {
 fn ri_answer(r: Result[Str, IdnaErr]) -> Str {
   match r {
     Ok(s) => "ok " + s.bytes().to_hex()
-    Err(_) => "err"
+    Err(e) => "err " + e.code
   }
 }
 
 test "std/idna answers as x/net/idna (reference internal/goref/idna)" for g: testing.Gen {
   testing.reference("idna")
   let d = ri_domain(g)
-  let puny = g.chance(2)
-  let prof = if puny { "punycode" } else { "lookup" }
-  let p = if puny { Profile.Punycode } else { Profile.Lookup }
+  let fi = g.int_in(0, 4)
+  let prof = match fi {
+    0 => "lookup"
+    1 => "registration"
+    2 => "display"
+    _ => "punycode"
+  }
+  let p = match fi {
+    0 => Profile.Lookup
+    1 => Profile.Registration
+    2 => Profile.Display
+    _ => Profile.Punycode
+  }
   let input = [prof, d].join("\n").bytes()
   g.expect("ascii", input, ri_answer(to_ascii(d, p)))
   g.expect("unicode", input, ri_answer(to_unicode(d, p)))

@@ -133,7 +133,6 @@ var generators = map[string]func() string{
 	"brotli":       brotliCorpus,
 	"heapops":      heapopsCorpus,
 	"otp":          otpCorpus,
-	"idna":         idnaCorpus,
 	"xcrypto":      xcryptoCorpus,
 	"htmltok":      htmltokCorpus,
 	"htmlparse":    htmlparseCorpus,

@@ -123,7 +123,7 @@ var harnesses = map[string][]harness{
 	"fnv":          {{"std/fnv_test.xo", ""}},
 	"uuid":         {{"std/testing_test.xo", ""}},
 	"norm":         {{"std/norm_test.xo", ""}},
-	"idna":         {{"TestIdnaFuzz", "XO_IDNAFUZZ"}},
+	"idna":         {{"std/idna_test.xo", ""}},
 	"yaml":         {{"TestYamlFuzz", "XO_YAMLFUZZ"}},
 	"jpeg":         {{"std/jpeg_test.xo", ""}},
 	"base32":       {{"std/base32_test.xo", ""}},
