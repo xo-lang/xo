@@ -9,7 +9,10 @@ case "$1" in
     bin/xo run --race std/evidence/proctree/stress/main.xo 5 4
     ;;
   stress)
-    bin/xo run std/evidence/proctree/stress/main.xo "${2:-30}" "${3:-8}"
+    for b in arm64 llvm; do
+      echo "== stress $b"
+      bin/xo run --backend="$b" std/evidence/proctree/stress/main.xo "${2:-30}" "${3:-8}"
+    done
     ;;
   fuzz)
     first=${2:-2}; last=${3:-21}
