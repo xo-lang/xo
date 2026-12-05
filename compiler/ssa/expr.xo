@@ -425,7 +425,7 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
       return b.call_expr(e)
     }
     TryExpr(..) => return b.try_expr(e)
-    FnLit(f) => return b.closure(e, f)
+    FnLit(fs) => return b.closure(e, fs[0])
     MapLit(entries: entries, ..) => {
       // `{}` whose value is discarded parses as an empty Map literal of
       // unresolved type: it is an empty block

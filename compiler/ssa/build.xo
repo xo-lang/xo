@@ -4329,7 +4329,7 @@ fn (var b: Builder) tasks_expr(f: Int, e0: Expr) -> Bool {
         false
       }
       Block(bl) => b.tasks_block(f, bl)
-      FnLit(lit) => b.tasks_block(f, lit.body)
+      FnLit(lits) => b.tasks_block(f, lits[0].body)
       WhileExpr(body: body, ..) => b.tasks_block(f, body)
       _ => false
     }

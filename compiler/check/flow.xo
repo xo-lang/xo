@@ -410,7 +410,7 @@ fn children(n: Node) -> List[Node] {
             out.push(Node.NStmt(s))
           }
         }
-        FnLit(f) => out.push(Node.NBlock(f.body))
+        FnLit(fs) => out.push(Node.NBlock(fs[0].body))
         WhileExpr(body: body, ..) => out.push(Node.NBlock(body))
         Ident(..) | IntLit(..) | FloatLit(..) | DurationLit(..) | RuneLit(..) | BytesLit(..) | HoleExpr(..) | UnitExpr(..) | BadExpr(..) => {}
       }
@@ -531,7 +531,7 @@ fn pre_expr(e0: Expr, idents: Bool, var out: List[Node]) {
       }
       ScopeExpr(body: body, ..) | WhileExpr(body: body, ..) => pre_block(body, idents, out)
       Block(b) => pre_block(b, idents, out)
-      FnLit(f) => pre_block(f.body, idents, out)
+      FnLit(fs) => pre_block(fs[0].body, idents, out)
       Ident(..) | IntLit(..) | FloatLit(..) | DurationLit(..) | RuneLit(..) | BytesLit(..) | HoleExpr(..) | UnitExpr(..) | BadExpr(..) => {}
     }
     return
@@ -735,7 +735,7 @@ fn fw_expr(e0: Expr, in_defer: Bool, in_fn: Int, var w: FlowWalk) {
         w.loops.pop()
       }
       Block(b) => fw_block(b, in_defer, in_fn, w)
-      FnLit(f) => fw_block(f.body, in_defer, in_fn + 1, w)
+      FnLit(fs) => fw_block(fs[0].body, in_defer, in_fn + 1, w)
       IntLit(..) | FloatLit(..) | DurationLit(..) | RuneLit(..) | BytesLit(..) | HoleExpr(..) | UnitExpr(..) | BadExpr(..) => {}
     }
     return
@@ -1279,7 +1279,8 @@ fn (var c: Checker) mv_expr(e: Expr, mv: Bool, var moved: Moved) {
         c.mv_expr(a.value, !var_args.contains(k), moved)
       }
     }
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       // captured move only values move into the closure
       var ids: List[Node] = []
       pre_block(f.body, true, ids)

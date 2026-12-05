@@ -756,7 +756,7 @@ fn (var b: Builder) capture_expr(e: Expr, var caps: List[Int]) {
       }
     }
     Block(bl) => b.capture_block(bl, caps)
-    FnLit(f) => b.capture_block(f.body, caps)
+    FnLit(fs) => b.capture_block(fs[0].body, caps)
     WhileExpr(body: body, ..) => b.capture_block(body, caps)
     _ => {}
   }
@@ -895,7 +895,7 @@ fn expr_has_try(e: Expr) -> Bool {
       false
     }
     Block(bl) => block_has_try(bl)
-    FnLit(f) => block_has_try(f.body)
+    FnLit(fs) => block_has_try(fs[0].body)
     WhileExpr(body: body, ..) => block_has_try(body)
     _ => false
   }

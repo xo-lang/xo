@@ -461,7 +461,10 @@ fn (var p: Parser) parse_paren_or_tuple() -> Expr {
     p.next()
     return Expr.UnitExpr(p.span_from(start))
   }
-  var elems: List[Expr] = []
+  // room for a pair: an Expr is over 256 bytes, so a list of them starts
+  // with one slot and grows to four, and a pair kept four (task #1509:
+  // std/charset's 90,000 (Int, Int) table entries held 189 MB)
+  var elems: List[Expr] = List.with_capacity(2)
   var trailing = false
   let st = p.list_open(Kind.LParen)
   while p.list_more(Kind.RParen) {
@@ -866,7 +869,7 @@ fn (var p: Parser) parse_fn_lit() -> Expr {
     effects = effs
   }
   let body = p.parse_block()
-  Expr.FnLit(FnLit{span: p.span_from(start), params: params, result: result, err: err, effects: effects, body: body})
+  Expr.FnLit([FnLit{span: p.span_from(start), params: params, result: result, err: err, effects: effects, body: body}])
 }
 
 fn (var p: Parser) parse_postfix(x0: Expr) -> Expr {
@@ -1253,7 +1256,7 @@ fn (var p: Parser) finish_comprehension(c: Comprehension, sp: Span) -> Expr {
   var x = c.iter
   if let Some(cond) = c.cond {
     text = text + ".filter(fn(${txt(name)}) { ${p.span_text(expr_span(cond))} })"
-    x = method_call(x, b"filter", sp, [Expr.FnLit(FnLit{span: expr_span(cond), params: params, body: expr_block(cond)})])
+    x = method_call(x, b"filter", sp, [Expr.FnLit([FnLit{span: expr_span(cond), params: params, body: expr_block(cond)}])])
   }
   var same = false
   if let Ident(id) = c.elem {
@@ -1261,7 +1264,7 @@ fn (var p: Parser) finish_comprehension(c: Comprehension, sp: Span) -> Expr {
   }
   if !same {
     text = text + ".map(fn(${txt(name)}) { ${p.span_text(expr_span(c.elem))} })"
-    x = method_call(x, b"map", sp, [Expr.FnLit(FnLit{span: expr_span(c.elem), params: params, body: expr_block(c.elem)})])
+    x = method_call(x, b"map", sp, [Expr.FnLit([FnLit{span: expr_span(c.elem), params: params, body: expr_block(c.elem)}])])
   }
   p.add_fix(d, "write `.filter(...).map(...)`", [replace_span(sp, text)])
   x

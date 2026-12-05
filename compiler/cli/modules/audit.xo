@@ -519,7 +519,7 @@ fn walk_expr(e: parser.Expr, var out: List[Seen]) {
       }
     }
     parser.Expr.Block(b: b) => walk_block(b, out)
-    parser.Expr.FnLit(f: fl) => walk_block(fl.body, out)
+    parser.Expr.FnLit(f: fls) => walk_block(fls[0].body, out)
     parser.Expr.WhileExpr(body: b, ..) => walk_block(b, out)
     _ => {}
   }

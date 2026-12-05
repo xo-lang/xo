@@ -183,7 +183,7 @@ fn walk_expr(var out: List[Node], e: Expr) {
         walk_stmt(out, s)
       }
     }
-    FnLit(f) => walk_expr(out, Expr.Block(f.body))
+    FnLit(fs) => walk_expr(out, Expr.Block(fs[0].body))
     WhileExpr(_, body) => walk_expr(out, Expr.Block(body))
     _ => {}
   }

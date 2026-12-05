@@ -675,7 +675,8 @@ fn expr_json(e: parser.Expr) -> Str {
       o.done()
     }
     Block(b) => block_json(b)
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       var o = node("FnLit", f.span)
       o.list("params", params_json(f.params))
       o.opt("result", otype(f.result))

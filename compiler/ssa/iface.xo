@@ -1207,7 +1207,7 @@ fn (var b: Builder) method_value(e: Expr) -> Int {
   b.c.call_infos[b.c.expr_key_in(f, call)] = check.CallInfo{fn_obj: fo, recv: [Expr.Ident(id: rid)], subst: sm}
   let body = parser.Block{span: sp, stmts: [Stmt.ExprStmt(span: sp, x: call)]}
   let lit = parser.FnLit{span: syn_span(sp, base + 3), params: lparams, body: body}
-  let le = Expr.FnLit(f: lit)
+  let le = Expr.FnLit(f: [lit])
   b.syn_type(f, le, ft)
   b.c.closure_vars[b.c.key_in(f, lit.span, 30)] = pvars
   b.write_var(recv, b.expr(x))

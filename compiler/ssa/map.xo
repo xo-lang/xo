@@ -1158,7 +1158,7 @@ fn (var b: Builder) with_closure(e: Expr, et: Int, keep: Bool = true) -> (Int, B
     return (b.value_as(e, ft), false)
   }
   match e {
-    FnLit(lit) => return (b.closure_with(lit, ct, et, keep), true)
+    FnLit(lits) => return (b.closure_with(lits[0], ct, et, keep), true)
     _ => {}
   }
   if !keep {
@@ -1458,7 +1458,7 @@ fn (var b: Builder) map_values_hof(x: Expr, ci: check.CallInfo) -> Int? {
     return None
   }
   let lit = match args[0].value {
-    FnLit(f) => f
+    FnLit(fs) => fs[0]
     _ => return None
   }
   if lit.params.len() != 1 || ci.recv.is_empty() {

@@ -12,7 +12,8 @@ use github.com/xo-lang/xo/compiler/parser
 fn esc_expr(e: Expr, into_fn: Bool, var out: List[Node]) {
   match e {
     CallExpr(..) => out.push(Node.NExpr(e))
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       out.push(Node.NExpr(e))
       if into_fn {
         esc_block(f.body, into_fn, out)

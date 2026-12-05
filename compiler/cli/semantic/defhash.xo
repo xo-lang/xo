@@ -1136,7 +1136,8 @@ fn (var c: Enc) expr(var b: BytesBuilder, e: Expr) {
       }
     }
     Block(bl) => c.block(b, bl)
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       let saved = c.named
       c.named = false
       open(b, "FnLit")

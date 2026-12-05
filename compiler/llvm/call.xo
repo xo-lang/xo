@@ -84,10 +84,10 @@ fn (var g: Gen) call(v: Int) {
       let et = g.m.types[vt].elems[0]
       if args.len() >= 1 {
         // with room for a number of elements; a second argument is
-        // List.with_capacity's (obj.rl_new_cap: exactly n >= 1 for word
-        // sized elements, decision 0448)
+        // List.with_capacity's (obj.rl_new_cap: exactly n >= 1, decision
+        // 0448, for every element size since task #1509)
         let a0 = g.op(args[0])
-        let exact = args.len() == 2 && g.esize(et) <= 8
+        let exact = args.len() == 2
         let fname = if args.len() == 2 { "xo_x_obj_rl_new_cap" } else { "xo_x_obj_rl_new_n" }
         // obj.xo's export, with no C level
         let r = g.def("call i64 @${fname}(i64 ${a0}, i64 ${g.esize(et)}) #6")

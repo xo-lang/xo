@@ -1551,3 +1551,15 @@ The kept-live variant measured on linux/arm64 host 1 against the pool
 where emit's allocations land. Two allocator probes to get it without
 the memory (a free list stash around each function's emit; address
 sorted small free lists) did not pay: decision 0627 (Rejected).
+
+## Addendum: with_capacity exact for every element size (Xo Lang 1, 2026-12-05)
+
+Task #1509: std/charset's const tables (90,000 `(Int, Int)` pairs) held
+189 MB in the parser's pair lists, four slots of 360 byte Exprs each.
+`List.with_capacity(n)` with `n` of 1 or more now has room for exactly
+`n` elements of any size (obj.xo rl_new_cap, compiler/llvm/call.xo and
+compiler/wasm/rt.xo state the same rule; a literal keeps min_cap), and
+the parser sizes a tuple's elements with `with_capacity(2)`. With
+`Expr.FnLit` boxed (gotchas/enum-largest-variant-sizes-all.md) a pair
+costs 1,325 bytes at check.dirs against 2,650 (cmd/xo
+TestConstTupleTableHeap, budget 1,800).

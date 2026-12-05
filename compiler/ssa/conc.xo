@@ -224,7 +224,7 @@ fn (var b: Builder) scoped_spawn_lit(vo: Int, e: Expr) -> parser.FnLit? {
     return None
   }
   let lit = match strip_parens(args[0].value) {
-    FnLit(l) => l
+    FnLit(ls) => ls[0]
     _ => return None
   }
   let ci = match b.c.call_in(b.s.file, e) {
@@ -601,7 +601,8 @@ fn (var b: Builder) walk_expr(e: Expr, var out: List[Walk]) {
       }
     }
     Block(bl) => b.walk_block(bl, out)
-    FnLit(lit) => {
+    FnLit(lits) => {
+      let lit = lits[0]
       out.push(Walk.Fn(enter: true))
       b.walk_block(lit.body, out)
       out.push(Walk.Fn(enter: false))
@@ -696,7 +697,7 @@ fn (var b: Builder) spawn(x: Expr, h: Int, background: Bool, ret: Bool) -> Int {
 /// makes to other functions are not followed. Flags bit 2.
 fn (var b: Builder) lockish(f: Expr) -> Bool {
   let lit = match f {
-    FnLit(l) => l
+    FnLit(ls) => ls[0]
     _ => return false
   }
   var items: List[Walk] = []
@@ -1491,7 +1492,7 @@ fn (var b: Builder) isolate(x: Expr) -> Int {
 /// call would move it out of the isolation. Empty when it does not apply.
 fn (var b: Builder) isolate_direct(arg: Expr, rt: Int) -> List[Int] {
   let lit = match arg {
-    FnLit(f: f) => f
+    FnLit(f: fs) => fs[0]
     _ => return []
   }
   if !lit.params.is_empty() || lit.body.stmts.len() != 1 {

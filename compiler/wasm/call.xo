@@ -166,7 +166,7 @@ fn (var g: Gen) call(v: Int) {
       let es = g.size(g.m.types[ssa.ty_of(x.tb)].elems[0])
       if x.args.len() >= 1 {
         // a second argument is List.with_capacity's: exactly n >= 1 for
-        // word sized elements ($rl_new_cap, decision 0448)
+        // any element size ($rl_new_cap, decision 0448)
         g.push(g.f.arg(x.args, 0))
         g.e("i32.wrap_i64")
         g.e("i32.const ${es}")

@@ -523,7 +523,7 @@ fn (var b: Builder) each_child(e: Expr, v: Visit) {
       }
     }
     Block(bl) => b.visit_block(bl, v)
-    FnLit(f) => b.visit_block(f.body, v)
+    FnLit(fs) => b.visit_block(fs[0].body, v)
     WhileExpr(body: body, ..) => b.visit_block(body, v)
     _ => {}
   }

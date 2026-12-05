@@ -595,7 +595,7 @@ fn (var c: Checker) infer0(e: Expr, hint: Int) -> Int {
     Block(b) => c.block(b, no_want())
     ScopeExpr(span: span, name: name, body: body) => c.scope_expr(span, name, body, no_want())
     SelectExpr(arms: arms, ..) => c.select_expr(arms, no_want())
-    FnLit(f) => c.fn_lit(f, hint)
+    FnLit(fs) => c.fn_lit(fs[0], hint)
     WhileExpr(body: body, ..) => {
       let has_break = c.loop_body(b"", true, body, [], -1, false)
       if has_break {

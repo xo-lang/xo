@@ -403,7 +403,7 @@ fn fz_walk_expr_kids(var out: List[FzNE], e: parser.Expr) {
         }
       }
     }
-    FnLit(f) => fz_walk_into(out, FzNode.E(parser.Expr.Block(f.body)))
+    FnLit(fs) => fz_walk_into(out, FzNode.E(parser.Expr.Block(fs[0].body)))
     WhileExpr(body: body, ..) => fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
     _ => {}
   }

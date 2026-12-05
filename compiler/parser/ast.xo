@@ -545,7 +545,9 @@ pub enum Expr {
   ScopeExpr(span: Span, name: Ident, body: Block)
   SelectExpr(span: Span, arms: List[SelectArm])
   Block(b: Block)
-  FnLit(f: FnLit)
+  /// a box (a one-element list): FnLit's inline Type? and ErrSpec? made
+  /// every Expr 45 words (task #1509)
+  FnLit(f: List[FnLit])
   WhileExpr(span: Span, body: Block)
   BadExpr(span: Span)
 }
@@ -611,7 +613,7 @@ pub fn expr_span(e: Expr) -> Span {
     ScopeExpr(span, ..) => span
     SelectExpr(span, ..) => span
     Block(b) => b.span
-    FnLit(f) => f.span
+    FnLit(fs) => fs[0].span
     WhileExpr(span, ..) => span
     BadExpr(span) => span
   }

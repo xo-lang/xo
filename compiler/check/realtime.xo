@@ -253,7 +253,8 @@ fn (var c: Checker) rt_for(var w: RtWalk, span: Span, iter: Expr, bound: List[Ex
 
 fn (var c: Checker) rt_expr(var w: RtWalk, e: Expr) {
   match e {
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       c.rt_report(w, "XO1401", f.span, "a closure allocates its environment in a real-time function")
       return
     }

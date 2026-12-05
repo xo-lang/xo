@@ -774,7 +774,8 @@ fn dump_expr(var out: StrBuilder, depth: Int, label: Str, e: Expr) {
       }
     }
     Block(b) => dump_block(out, depth, label, b)
-    FnLit(f) => {
+    FnLit(fs) => {
+      let f = fs[0]
       head(out, depth, label, "FnLit", f.span)
       out.write("\n")
       dump_params(out, d, "params", f.params)

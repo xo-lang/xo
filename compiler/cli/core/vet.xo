@@ -563,7 +563,7 @@ fn stale_captures(c: check.Checker, f: Int, file: Str, b: parser.Block) -> List[
   var out: List[Diag] = []
   for (i, s) in b.stmts.indexed() {
     let (nm, fl) = match s {
-      LetStmt(_, BindPat(_, n), _, FnLit(x), _) => (n, x)
+      LetStmt(_, BindPat(_, n), _, FnLit(xs), _) => (n, xs[0])
       _ => continue
     }
     let cid = c.var_of(f, nm)
@@ -1803,7 +1803,7 @@ fn task_captures(c: check.Checker, f: Int, file: Str, call: parser.Expr, args: L
     return []
   }
   let fl = match args[0].value {
-    FnLit(x) => x
+    FnLit(xs) => xs[0]
     _ => return []
   }
   var nodes: List[parser.Expr] = []
@@ -2589,7 +2589,8 @@ fn walk_expr(e: parser.Expr, var out: List[parser.Expr]) {
       }
     }
     Block(b) => walk_block(b, out)
-    FnLit(fl) => {
+    FnLit(fls) => {
+      let fl = fls[0]
       for p in fl.params {
         if let Some(x) = p.default {
           walk_expr(x, out)

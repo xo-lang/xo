@@ -41,7 +41,8 @@ fn (var c: Checker) undone_writes(nodes: List[Node]) {
       if args.len() != 1 {
         continue
       }
-      if let FnLit(f) = args[0].value {
+      if let FnLit(fs) = args[0].value {
+        let f = fs[0]
         // a closure that cannot fail (its type has no error) keeps every
         // write: its Err values are its success (core 5.4's outcome
         // pattern, `-> Result[T, E]` with no `!`)

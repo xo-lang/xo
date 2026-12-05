@@ -1361,8 +1361,8 @@ fn (var g: G) call_op(v: Int) {
       if x.args.len() >= 1 {
         // with room for a number of elements: std/native/llrt/obj.xo
         // rl_new_n through its export, with no C level; a second argument
-        // is List.with_capacity's, rl_new_cap (exactly n >= 1 for word
-        // sized elements, decision 0448)
+        // is List.with_capacity's, rl_new_cap (exactly n >= 1, decision
+        // 0448, for every element size since task #1509)
         let n = g.word(g.f.arg(x.args, 0))
         let fname = if x.args.len() == 2 { "xo_x_obj_rl_new_cap" } else { "xo_x_obj_rl_new_n" }
         g.set(v, g.rt(fname, [rsrc(n), isrc(es)], [false]))

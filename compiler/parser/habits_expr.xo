@@ -387,7 +387,7 @@ fn (var p: Parser) rust_closure() -> Expr {
     body = expr_block(x)
     p.add_fix(d, "write `fn(...) { ... }`", [replace_range(open.span.start, expr_span(x).start, "${head} { "), insert_at(expr_span(x).end, " }")])
   }
-  Expr.FnLit(FnLit{span: p.span_from(start), params: params, body: body})
+  Expr.FnLit([FnLit{span: p.span_from(start), params: params, body: body}])
 }
 
 /// `(a, b) => body` (close is the index of `)`) or, with close < 0,
@@ -418,7 +418,7 @@ fn (var p: Parser) arrow_fn(close: Int) -> Expr {
     body = expr_block(x)
     p.add_fix(d, "write `fn(...) { ... }`", [replace_range(start, expr_span(x).start, "${head} { "), insert_at(expr_span(x).end, " }")])
   }
-  Expr.FnLit(FnLit{span: p.span_from(start), params: params, body: body})
+  Expr.FnLit([FnLit{span: p.span_from(start), params: params, body: body}])
 }
 
 /// `lambda a, b: body`.
@@ -442,7 +442,7 @@ fn (var p: Parser) py_lambda() -> Expr {
   }
   let d = p.foreign(t.span, "`lambda x: body` is Python syntax; Xo writes `fn(x) { body }` (core 3.3)")
   p.add_fix(d, "write `fn(...) { ... }`", [replace_range(start, expr_span(x).start, "fn(${names.join(", ")}) { "), insert_at(expr_span(x).end, " }")])
-  Expr.FnLit(FnLit{span: p.span_from(start), params: params, body: expr_block(x)})
+  Expr.FnLit([FnLit{span: p.span_from(start), params: params, body: expr_block(x)}])
 }
 
 /// Python's `f"..{x}.."`, recovered as an interpolated string.

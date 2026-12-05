@@ -47,7 +47,8 @@ fn (var c: Checker) dit_arg(call_span: Span, arg: Expr) {
       }
     }
   }
-  if let FnLit(f) = unparen(arg) {
+  if let FnLit(fs) = unparen(arg) {
+    let f = fs[0]
     if let Some((sp, what)) = c.park_in_block(f.body) {
       let d = c.error("XO0704", sp, "${what} inside `crypto.with_data_independent_timing` can park or yield; DIT is the thread's and a task switch does not carry it (decision 0656)")
       c.note(d, "move the waiting out of the section; the section runs only computation over values it was given")
@@ -205,7 +206,7 @@ fn (c: Checker) park_in_expr(e: Expr) -> (Span, Str)? {
     Block(b) => c.park_in_block(b)
     WhileExpr(body: body, ..) => c.park_in_block(body)
     // a closure inside the section is likely called there (List.map)
-    FnLit(f) => c.park_in_block(f.body)
+    FnLit(fs) => c.park_in_block(fs[0].body)
     _ => None
   }
 }

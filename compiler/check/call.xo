@@ -1267,7 +1267,8 @@ fn (var c: Checker) call_method(bt: Int, sspan: Span, x: Expr, sel: Ident, targs
   // comparator; one error naming the key form, not an arity error plus
   // the closure's own (owner tester, 2026-11-10)
   if is_named && (name == b"sort" || name == b"sort_in_place") && args.len() == 1 && c.list_elem(r) >= 0 {
-    if let FnLit(fl) = args[0].value {
+    if let FnLit(fls) = args[0].value {
+      let fl = fls[0]
       if fl.params.len() == 2 {
         // decision 0586: name the comparator form, `sort_with`, with the
         // body's comparison rewritten to an Ordering (`a > b` to
