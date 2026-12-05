@@ -2528,8 +2528,16 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     2026-11-16.
   - RUNAWAY (#928): a process over 16 GB is reported unless a running
     heavy job's tree (its process group too) holds it and it is within
-    that job's max_gb; `heavyd owner PID` answers "NAME CAPGB". A report
-    names the job and its cap, or says unknown. Last verified: 2026-12-02.
+    that job's max_gb; `heavyd owner PID` answers "NAME CAPGB LIMITMIN
+    AGEMIN" (the job's time limit, 0 for none, and minutes since it
+    started; #1484). A report names the job and its cap, or says unknown.
+    Last verified: 2026-12-05.
+  - SPIN (#1484): a process at over half a core past its time (20 min,
+    45 for xo test temp binaries, 3 h for .test) is passed while a live
+    heavy job's tree holds it and the job is within its time limit (or
+    has none): a stress run under heavy.sh spins by design. Past the
+    limit the line names the job, its age and its limit. Last verified:
+    2026-12-05.
   - Stragglers (#951): when a heavy job's leader exits, heavyd stops what
     is left of its process group, except processes under a prefix of
     ~/xo-lead/runaway-ok.txt (the owner's AI programs, #1071's list) and
