@@ -21,6 +21,7 @@ use std/url
 use std/uuid
 use std/x509
 use std/xml
+use std/yaml
 
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
@@ -5332,4 +5333,71 @@ test "std/x509 answers as Go's crypto/x509 (reference internal/goref/x509)" for 
     Err(e) => "err${xp_kind(e.kind)}: ${e.display()}"
   }
   g.expect("verify", vin.join("\n").bytes(), vgot.bytes().to_hex())
+}
+
+// std/yaml's typed decode (task #1495): a struct deriving Yaml cannot be
+// declared in std/yaml_test.xo (std/yaml importing std/testing is
+// XO0604), so compiler/xo/stdprops.xo maps std/yaml here for
+// --std-module=yaml --fuzz. This replaces internal/stdtest/
+// yamlfuzz_test.go's typed decode cases against yaml.v3.
+
+struct YSub {
+  a: Str
+} derive Yaml, Json
+
+struct YDoc {
+  s: Str
+  i: Int
+  f: Float
+  b: Bool
+  l: List[Str]
+  m: Map[Str, Int]
+  sub: YSub
+} derive Yaml, Json
+
+fn yd_render(d: YDoc) -> Str {
+  let ls = d.l.map(fn(v) { v.bytes().to_hex() })
+  let fv = if d.f == d.f.floor() { d.f.to_fixed(prec: 0) } else { "${d.f}" }
+  "s=${d.s.bytes().to_hex()}|i=${d.i}|f=${fv}|b=${d.b}|l=${ls.join(",")}|m=(${d.m.get("a") ?? 0},${d.m.get("b") ?? 0})|sub=${d.sub.a.bytes().to_hex()}"
+}
+
+// Well typed documents only: a type mismatch's text says the field's
+// type, and std/yaml names it with Xo's spelling ("into Int") where
+// yaml.v3 says "into int" (ask #715, left out until that is decided).
+fn yd_doc(g: testing.Gen) -> Str {
+  var f: List[Str] = []
+  if g.chance(3) {
+    f.push("s: " + g.pick(["a", "x y", "\"q\"", "5", "true"]))
+  }
+  if g.chance(3) {
+    f.push("i: " + g.pick(["3", "-4", "0"]))
+  }
+  if g.chance(3) {
+    f.push("f: " + g.pick(["1.5", "0", "2.5", "-0.5"]))
+  }
+  if g.chance(3) {
+    f.push("b: " + g.pick(["true", "false"]))
+  }
+  if g.chance(3) {
+    f.push("l: " + g.pick(["[x, y]", "[]", "[q]"]))
+  }
+  if g.chance(3) {
+    f.push("m: " + g.pick(["{a: 1, b: 2}", "{}", "{a: 9}"]))
+  }
+  if g.chance(3) {
+    f.push("sub: " + g.pick(["{a: q}", "{}"]))
+  }
+  "{${f.join(", ")}}"
+}
+
+test "std/yaml's typed decode is yaml.v3's (task #1495)" for g: testing.Gen {
+  testing.reference("yaml")
+  let doc = yd_doc(g)
+  let strict = g.chance(4)
+  let input = [(if strict { "1" } else { "0" }), doc].join("\n").bytes()
+  let got = match yaml.decode[YDoc](doc, strict: strict) {
+    Ok(d) => yd_render(d)
+    Err(e) => "err ${e.display()}"
+  }
+  g.expect("typed", input, got.bytes().to_hex())
 }

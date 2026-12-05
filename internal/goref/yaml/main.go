@@ -12,14 +12,58 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+// yDoc is the struct std/testing_test.xo's YDoc decodes into: one field
+// of every kind std/yaml supports (task #1495's typed property).
+type yDoc struct {
+	Str  string         `yaml:"s"`
+	Int  int            `yaml:"i"`
+	Flt  float64        `yaml:"f"`
+	Bool bool           `yaml:"b"`
+	List []string       `yaml:"l"`
+	Map  map[string]int `yaml:"m"`
+	Sub  ySub           `yaml:"sub"`
+}
+
+type ySub struct {
+	A string `yaml:"a"`
+}
+
+// renderFloat is the float as an integer when it is one (std/otp style
+// rendering both sides share), else Go's shortest text.
+func renderFloat(f float64) string {
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return strconv.FormatFloat(f, 'g', -1, 64)
+}
+
+// renderDoc is the answer: each field as bytes in hex, the float as
+// Go's shortest text, the map by sorted key.
+func renderDoc(d yDoc) string {
+	var ls []string
+	for _, v := range d.List {
+		ls = append(ls, hex.EncodeToString([]byte(v)))
+	}
+	return "s=" + hex.EncodeToString([]byte(d.Str)) +
+		"|i=" + strconv.Itoa(d.Int) +
+		"|f=" + renderFloat(d.Flt) +
+		"|b=" + strconv.FormatBool(d.Bool) +
+		"|l=" + strings.Join(ls, ",") +
+		"|m=(" + strconv.Itoa(d.Map["a"]) + "," + strconv.Itoa(d.Map["b"]) + ")" +
+		"|sub=" + hex.EncodeToString([]byte(d.Sub.A))
+}
 
 // answer is the answer for kind on the input bytes.
 func answer(kind string, in []byte) string {
@@ -34,6 +78,19 @@ func answer(kind string, in []byte) string {
 			return "jsonerr"
 		}
 		return string(j)
+	case "typed":
+		strict := len(in) > 0 && in[0] == '1'
+		body := in
+		if i := bytes.IndexByte(in, '\n'); i >= 0 {
+			body = in[i+1:]
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(body))
+		dec.KnownFields(strict)
+		var d yDoc
+		if err := dec.Decode(&d); err != nil {
+			return "err " + err.Error()
+		}
+		return renderDoc(d)
 	case "encode":
 		var n yaml.Node
 		if err := yaml.Unmarshal(in, &n); err != nil {

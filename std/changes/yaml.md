@@ -1,5 +1,23 @@
 # std/yaml changes
 
+## 2026-12-05: test: a typed decode property in std/testing_test.xo (task #1495)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1495 (decision 0764 stage F: the Go harnesses a property can cover)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 Unmarshal into a struct with one field of every kind (string, int, float, bool, slice, map, nested struct), strict and not; internal/goref/yaml's typed kind answers the fields or yaml.v3's error text
+- Test: std/testing_test.xo "std/yaml's typed decode is yaml.v3's (task #1495)": 5000 cases on each of seeds 1 to 4 pass; `--std-module=testing --fuzz --ref --run="std/yaml's typed"`
+
+A struct deriving Yaml cannot be declared in std/yaml_test.xo (XO0604),
+and std/yaml's own test file imports std/testing for its two properties
+(whose parse and to_json are not public), so compiler/xo/stdprops.xo
+cannot map yaml to the holder (the two test files would cycle). The test
+therefore runs under --std-module=testing. Type-mismatch cases are left
+out for now: std/yaml says "cannot unmarshal !!str `abc` into Int" where
+yaml.v3 says "into int" (ask #715), so the typed cases avoid wrong-typed
+values and error texts; internal/stdtest/yamlfuzz_test.go stays until
+that is decided.
+
 ## 2026-12-05: fix: an empty document is a null node and encodes as null (bug #1481)
 
 - Kind: fix
