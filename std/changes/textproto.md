@@ -1,5 +1,25 @@
 # std/textproto changes
 
+## 2026-12-05: the full reader API in the Go reference property (task #1505)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1505 (decision 0764 stage F)
+- Go reference: net/textproto's ReadLine, ReadContinuedLine, ReadCodeLine, ReadResponse, ReadDotBytes, a DotWriter, and a MIMEHeader's Add, Set, Del, Get and Values, added to internal/goref/textproto's kinds
+- Test: std/testing_test.xo "std/textproto answers as Go's net/textproto": 5000 cases on each of seeds 1 to 4 pass
+- Timing: none
+- Shipped in: not yet released
+
+The reference now covers every check the retired harness made: each
+reader op on generated line protocol text, the dot-encoded writer, and
+header edits with Get and Values read at each step. Errors compare as
+"err" (their texts are the table tests' concern); input is UTF-8, so the
+harness's non-UTF-8 bytes remain in the committed corpus only. The
+committed corpora and their generators stay. internal/stdtest/
+textprotofuzz_test.go is removed.
+
+## 2026-07-16: the textproto module
+
 ## 2026-12-04: test: a Go-reference property for net/textproto (task #1384)
 
 - Kind: test

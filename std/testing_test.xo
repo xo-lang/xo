@@ -4479,7 +4479,104 @@ test "std/textproto answers as Go's net/textproto (reference internal/goref/text
     Err(_) => rq_err()
   }
   g.expect("dot", dt.bytes(), d)
+  // The rest of the reader API (task #1505): ReadLine and
+  // ReadContinuedLine, ReadCodeLine and ReadResponse, ReadDotBytes, a
+  // DotWriter and a MIMEHeader's Add, Set, Del, Get and Values.
+  let ln = rq_lines(g)
+  var z = textproto.reader(ln.bytes())
+  g.expect("line", ln.bytes(), match z.read_line() {
+    Ok(v) => ("ok " + v.bytes().to_hex()).bytes().to_hex()
+    Err(_) => rq_err()
+  })
+  var z2 = textproto.reader(ln.bytes())
+  g.expect("cont", ln.bytes(), match z2.read_continued_line() {
+    Ok(v) => ("ok " + v.bytes().to_hex()).bytes().to_hex()
+    Err(_) => rq_err()
+  })
+  let want = g.pick([200, 250, 354, 220, 0])
+  let rp = "${want}\n" + rq_lines(g)
+  var z3 = textproto.reader(rp.bytes())
+  g.expect("code", rp.bytes(), match z3.read_code_line(want) {
+    Ok(x) => ("ok ${x.0} " + x.1.bytes().to_hex()).bytes().to_hex()
+    Err(_) => rq_err()
+  })
+  var z4 = textproto.reader(rp.bytes())
+  g.expect("resp", rp.bytes(), match z4.read_response(want) {
+    Ok(x) => ("ok ${x.0} " + x.1.bytes().to_hex()).bytes().to_hex()
+    Err(_) => rq_err()
+  })
+  var z5 = textproto.reader(dt.bytes())
+  g.expect("dotb", dt.bytes(), match z5.read_dot_bytes() {
+    Ok(b) => ("ok " + b.to_hex()).bytes().to_hex()
+    Err(_) => rq_err()
+  })
+  g.expect("dotenc", ln.bytes(), ("enc " + textproto.dot_encode(ln.bytes()).to_hex()).bytes().to_hex())
+  let hs = rq_hops(g)
+  var hh = textproto.header()
+  var hout: List[Str] = []
+  for op in hs {
+    let f = op.split(":")
+    let k = (Bytes.from_hex(f[1]) ?? b"").to_str() ?? ""
+    match f[0] {
+      "a" => hh = hh.add(k, (Bytes.from_hex(f[2]) ?? b"").to_str() ?? "")
+      "s" => hh = hh.set(k, (Bytes.from_hex(f[2]) ?? b"").to_str() ?? "")
+      "d" => hh = hh.del(k)
+      _ => {
+        let gv = match hh.get(k) {
+          Some(v) => v.bytes().to_hex()
+          None => "none"
+        }
+        var line = "get " + f[1] + " " + gv
+        for v in hh.values(k) {
+          line = line + " " + v.bytes().to_hex()
+        }
+        hout.push(line)
+      }
+    }
+  }
+  var parts: List[Str] = []
+  for k in hh.keys().sort() {
+    var vs: List[Str] = []
+    for v in hh.values(k) {
+      vs.push(v.bytes().to_hex())
+    }
+    parts.push(k.bytes().to_hex() + "=" + vs.join(","))
+  }
+  hout.push("all " + parts.join(";"))
+  g.expect("hops", hs.join("\n").bytes(), hout.join("\n").bytes().to_hex())
 }
+
+/// Line protocol text for the reader kinds: lines of UTF-8 text with
+/// their endings, the last one possibly cut.
+fn rq_lines(g: testing.Gen) -> Str {
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 5) {
+    sb.write(g.pick(["a", "b c", "x:y", "é", " leading", "trailing ", "..", "."]))
+    sb.write(g.pick(["\r\n", "\n", "\r\n\r\n"]))
+  }
+  if g.chance(4) {
+    sb.write(g.pick(["partial", "x", "-"]))
+  }
+  sb.freeze()
+}
+
+/// MIMEHeader operations, one per line: a:K:V (Add), s:K:V (Set), d:K
+/// (Del), g:K (Get and Values), K and V hex.
+fn rq_hops(g: testing.Gen) -> List[Str] {
+  var ops: List[Str] = []
+  for _ in 0..g.int_in(1, 6) {
+    let k = g.pick(rq_keys)
+    let v = g.pick(rq_vals)
+    match g.int_in(0, 4) {
+      0 => ops.push("a:" + k.bytes().to_hex() + ":" + v.bytes().to_hex())
+      1 => ops.push("s:" + k.bytes().to_hex() + ":" + v.bytes().to_hex())
+      2 => ops.push("d:" + k.bytes().to_hex())
+      _ => ops.push("g:" + k.bytes().to_hex())
+    }
+  }
+  ops
+}
+
 
 // std/uuid's property test against github.com/google/uuid v1.6.0
 // (internal/goref/uuid, `xo test --fuzz --ref`; task #1389): Parse of
