@@ -253,4 +253,22 @@ test "std/otp answers as pquerna/otp (reference internal/goref/otp)" for g: test
     }
     g.expect("parse", u.bytes(), got)
   }
+  // pquerna's Key.Image: the QR of the URI, scaled, by its gray pixels
+  let iissuer = g.pick(["Example", "ACME Co", "é"])
+  let iaccount = g.pick(["alice@example.com", "bob"])
+  let isecret = ro_secret(g, 1)
+  let iper = g.pick([15, 30])
+  let idig = g.int_in(6, 8)
+  let iuri = uri(iissuer, iaccount, isecret, period: iper, digits: idig, algo: ro_algo(algo))
+  let iw = g.int_in(0, 400)
+  let ih = g.int_in(0, 400)
+  let iinput = [iuri.bytes().to_hex(), "${iw}", "${ih}"].join("\n").bytes()
+  let igot = match parse_uri(iuri) {
+    Err(_) => "err"
+    Ok(key) => match key.image(iw, ih) {
+      Ok(img) => "${img.width}x${img.height} ${crypto.sha256(img.pix).to_hex()}"
+      Err(_) => "err"
+    }
+  }
+  g.expect("image", iinput, igot.bytes().to_hex())
 }

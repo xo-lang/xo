@@ -11,7 +11,10 @@
 //   - uri: kind, issuer, account, secret hex, period, digits, algorithm;
 //     pquerna's Key.String(), or "err";
 //   - parse: a URI; kind, issuer, account, secret text, period, digits,
-//     algorithm, encoder and the secret's bytes in hex, or "err".
+//     algorithm, encoder and the secret's bytes in hex, or "err";
+//   - image: a URI, a width and a height; pquerna's Key.Image body on the
+//     trimmed text (qr.Encode, barcode.Scale), the size and the sha256 of
+//     its gray pixels, or "err".
 //
 // The generator keeps to what std/otp promises to match (its doc lists
 // the departures: the integer step, no trimming of a code, a decoded
@@ -20,14 +23,18 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
 	"fmt"
+	"image/color"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/boombuler/barcode"
+	"github.com/boombuler/barcode/qr"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
@@ -59,6 +66,11 @@ func encName(e otp.Encoder) string {
 	return "dec"
 }
 
+func hx(s string) (string, bool) {
+	b, err := hex.DecodeString(s)
+	return string(b), err == nil
+}
+
 func intAt(f []string, i int) (int64, bool) {
 	if i >= len(f) {
 		return 0, false
@@ -69,16 +81,12 @@ func intAt(f []string, i int) (int64, bool) {
 
 func answer(kind, in string) (string, bool) {
 	f := strings.Split(in, "\n")
-	hk := func(s string) (string, bool) {
-		b, err := hex.DecodeString(s)
-		return string(b), err == nil
-	}
 	switch kind {
 	case "code":
 		if len(f) != 7 {
 			return "", false
 		}
-		sec, ok := hk(f[1])
+		sec, ok := hx(f[1])
 		if !ok {
 			return "", false
 		}
@@ -111,7 +119,7 @@ func answer(kind, in string) (string, bool) {
 		if len(f) != 8 {
 			return "", false
 		}
-		sec, ok := hk(f[0])
+		sec, ok := hx(f[0])
 		if !ok {
 			return "", false
 		}
@@ -144,7 +152,7 @@ func answer(kind, in string) (string, bool) {
 		if len(f) != 7 {
 			return "", false
 		}
-		sec, ok := hk(f[3])
+		sec, ok := hx(f[3])
 		if !ok {
 			return "", false
 		}
@@ -167,6 +175,37 @@ func answer(kind, in string) (string, bool) {
 			return hex.EncodeToString([]byte("err")), true
 		}
 		return hex.EncodeToString([]byte(key.String())), true
+	case "image":
+		if len(f) != 3 {
+			return "", false
+		}
+		u, ok := hx(f[0])
+		if !ok {
+			return "", false
+		}
+		w, ok := intAt(f, 1)
+		if !ok {
+			return "", false
+		}
+		h, ok := intAt(f, 2)
+		if !ok {
+			return "", false
+		}
+		b, err := qr.Encode(strings.TrimSpace(u), qr.M, qr.Auto)
+		if err == nil {
+			b, err = barcode.Scale(b, int(w), int(h))
+		}
+		if err != nil {
+			return hex.EncodeToString([]byte("err")), true
+		}
+		r := b.Bounds()
+		px := make([]byte, 0, r.Dx()*r.Dy())
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				px = append(px, color.GrayModel.Convert(b.At(x, y)).(color.Gray).Y)
+			}
+		}
+		return hex.EncodeToString([]byte(fmt.Sprintf("%dx%d %x", r.Dx(), r.Dy(), sha256.Sum256(px)))), true
 	case "parse":
 		if len(f) != 1 {
 			return "", false

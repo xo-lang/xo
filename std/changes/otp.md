@@ -1,5 +1,21 @@
 # std/otp changes
 
+## 2026-12-05: test: Key.image in the Go reference property; the differential harness goes (task #1495)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1495 (decision 0764 stage F: retire a Go harness the property covers)
+- Go reference: github.com/pquerna/otp v1.5.0 Key.Image and github.com/boombuler/barcode (qr.Encode at level M in Auto mode, barcode.Scale, MIT)
+- Test: std/otp_test.xo, the property's new image kind (a generated URI, width and height 0 to 400, the size and the sha256 of the gray pixels); 5000 cases on each of seeds 1 to 4 pass
+
+internal/goref/otp answers the image's size and the sha256 of its gray
+pixels as pquerna's Key.Image does. The property now covers every case
+TestOtpFuzz made (codes, validation, URIs, parsing and the image), so
+the harness (internal/stdtest/otpfuzz_test.go), its oracle
+(scripts/stdcorpus/otporacle) and the Xo side (scripts/otpdiff/xo) are
+removed; the fixed corpus and its qrref generator stay. No std/otp
+behavior changed.
+
 ## 2026-12-04: test: a Go reference property for codes, validation, URIs and parsing (task #1403)
 
 - Kind: test
