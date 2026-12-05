@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [exclusive-pass-lease-holds-whole-host.md](exclusive-pass-lease-holds-whole-host.md): Observed 2026-12-04: OFF_EXCLUSIVE on hosts 2 to 4 held every gate slot; offload.sh now makes non-timing exclusive jobs 2-slot memory jobs (#1446)
 - [store-link-unwind-span-open-end.md](store-link-unwind-span-open-end.md): Observed 2026-12-04: a --std-module test's fault never ended: the store link dropped the compact unwind entries of every function after a replaced weak definition that ended its section (task #1438).
 - [std-copied-corpus-helper-needs-uses-rand.md](std-copied-corpus-helper-needs-uses-rand.md): Observed 2026-12-03: a helper copied from internal/stdtest/testdata/corpus into std/M_test.xo failed XO0701 "is pure, but performs rand" until it said `uses rand`, though the corpus copy compiles (task #1259)
 - [protobuf-end-group-tag-non-minimal.md](protobuf-end-group-tag-non-minimal.md): Observed 2026-12-03: walk cut a group's data at the end tag's canonical length, so a non-minimal END_GROUP varint (ac 80 00) left its extra bytes in the body; find the end tag's actual start (task #1261)

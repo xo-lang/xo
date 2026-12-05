@@ -1174,6 +1174,23 @@ failed at seed 2 for want of it); hosts 1 and 4 and the amd64 host lack it.
 Last verified: 2026-11-18 (hosts 1 to 4: both x/crypto versions, pgx v5.11.0,
 gorilla/websocket v1.5.3, the mysql and x/net references build offline); hosts 2 and 3: the sqlite oracle builds offline with CGO_ENABLED=1
 
+## Exclusive jobs on the pass lanes (task #1446, lead 2026-12-04)
+
+On a pass lane (hosts 2 to 4, `pass*` in heavyd-lanes.conf), offload.sh
+turns `OFF_EXCLUSIVE=1` into a memory job of `OFF_PASS_MEM_SLOTS` (2)
+slots, so one slot stays free for gates, and says so. It keeps the
+whole lane for a timing (`OFF_TIMING=1`, with a warning that timings
+belong on host 1, ab-host.sh), for an LLVM or clang heavy job (llvm in
+OFF_NAME, OFF_STEP or the script's name, `OFF_LLVM=1`, or a script that
+runs internal/llvm, TestGolden, clang or `--backend=...llvm`; host 2's
+24 GB OOM-killed clang beside other leases, #474), and for a job with its
+own memory claim (`OFF_MEM`, `OFF_MEM_SLOTS`). Tiers are unchanged.
+Why: in the 48 h to 2026-12-05 02:32Z, 67 whole-lane leases held 23 h
+and plain gates waited about 26 h behind them, 7.1 h of it exclusive
+runs that were not timings
+(~/xo-lead/notes/xo-lang-2/l1446-wait-causes-20261204.md).
+Last verified: 2026-12-04.
+
 ## The Windows arm64 VM (owner, 2026-11-09)
 
 Who starts and stops it (owner, 2026-12-04, xw decision #700, task

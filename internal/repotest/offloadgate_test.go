@@ -88,6 +88,27 @@ func TestOffloadAmd64Exclusive(t *testing.T) {
 	}
 }
 
+// TestOffloadPassExclusive runs scripts/lead/offload_pass_excl_test.sh:
+// on a pass lane an OFF_EXCLUSIVE=1 job that is not a timing, an LLVM job
+// or its own memory claim is a 2-slot memory lease (task #1446), also when
+// the caller runs inside a heavyd lane.
+func TestOffloadPassExclusive(t *testing.T) {
+	needLeadScripts(t)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	env := append(os.Environ(), "HEAVY_LANE=merge", "HEAVY_LANE_SLOT=1",
+		"HEAVY_LANE_ENV=offload-arm64b.env", "OFF_NO_LANE=1")
+	for _, e := range [][]string{os.Environ(), env} {
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "lead", "offload_pass_excl_test.sh"))
+		cmd.Env = e
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("offload_pass_excl_test.sh: %v\n%s", err, out)
+		}
+	}
+}
+
 // leadScriptLimit is the test binary's deadline less 30 s, at most 10
 // minutes and at least 5 s (leadShellLimit's rule, kept in this file: a
 // //pushq:owner file serves only its owner's files).
