@@ -1827,10 +1827,11 @@ run_step_body() {
     [ -s "$logs/cmd-xo-areas.txt" ] && echo "cmd areas: $(cat "$logs/cmd-xo-areas.txt")"
     full cmd ./cmd/xo ${sk:+-skip "$sk"} ;;
   fuzz)
-    # the private-module probes only (the http parsers and neturl), at
-    # their default counts, non -short: they skip under -short. 20 s alone,
-    # 42 s while corpora-all ran (both measured 2026-10-26).
-    full fuzz ./internal/stdtest -run '^(TestHttpHeadFuzz|TestHttpResponseFuzz|TestHttpSmuggle|TestHttpUrlFuzz)$' ;;
+    # the private-module probes only, at their default counts, non -short:
+    # they skip under -short. The head, response and URL harnesses are
+    # Go-reference properties in std/native/llrt since task #1539 (their
+    # module's tests run them); the smuggling probe stays.
+    full fuzz ./internal/stdtest -run '^TestHttpSmuggle$' ;;
   devllvm)
     # the LLVM dev goldens (#154); TestDevGoldensLLVM skips without clang,
     # which every linux host has

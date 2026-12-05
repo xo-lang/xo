@@ -783,32 +783,20 @@ yourself.
   protoc (Homebrew's on the Mac; none on the offload hosts), so it is not a
   stdcorpus generator, whose `-check` runs in gates: run it by hand after a
   change to those .proto files.
-- The request head parser has its own differential (2026-10-26):
-  `go test ./internal/stdtest -run TestHttpHeadFuzz` generates seeded raw
-  header blocks (obs-fold lines, tabs, control bytes, repeated names, LF
-  endings, an empty line mid-block) and compares `http1.parse_head` with
-  `net/http.ReadRequest`, one `xo test` case per draw, so a failure names
-  the case. The parser is a private runtime module, so no corpus can reach
-  it: the test copies std into a temp dir and writes a generated
-  `http1_test.xo` there (the `stdprobe_test.go` shape). `XO_HEADFUZZ_N`
-  sets the case count (default 300) and `XO_HEADFUZZ_BACKENDS` the
-  backends (default arm64); 2000 cases run both arm64 and LLVM in about
-  10 s. The oracle applies the server's own name rule
-  (`ValidHeaderFieldName`) and keeps `Host` valid: `ReadRequest` is not the
-  server layer (gotchas/readrequest-not-the-server-layer.md). The bytes are
-  the Str the parser sees, so invalid UTF-8 arrives as U+FFFD (decision
-  0259); the byte-to-text step has its own tests.
-- The response head parser has the same shape (2026-10-26):
-  `go test ./internal/stdtest -run TestHttpResponseFuzz` generates seeded
-  raw response heads (bad status codes and versions, Content-Length and
-  Transfer-Encoding shapes, Trailer, Connection, Pragma, obs-folds,
-  control bytes, LF endings) and compares `http1.parse_response` with
-  `net/http.ReadResponse`; `XO_RESPFUZZ_N` and `XO_RESPFUZZ_BACKENDS`
-  work as for the request fuzz, 2000 cases on arm64 and LLVM take about
-  11 s. Two `RespHead` fields are deliberately not Go's public ones
-  (`clen` is readTransfer's realLength, `close` is shouldClose): the
-  oracle derives them from the head, see the gotcha. The field order and
-  a refused head's error text are not compared yet.
+- The request and response head parsers and the runtime URL parser are
+  Go-reference properties since task #1539 (2026-12-05; decision 0764
+  stage F): std/native/llrt/http1_test.xo "std/http's request head
+  fields ..." and "... response head fields ..." (obs-fold lines, tabs,
+  control bytes, odd separators, repeated names, LF endings, an empty line
+  mid-block; with #1489's request and response properties for status
+  lines, Content-Length and Transfer-Encoding shapes and trailers) and
+  std/native/llrt/neturl_test.xo (url_parse through Parse and
+  ParseRequestURI). Run them with `xo test --std-module=native/llrt/http1
+  --fuzz --ref --seed=N --cases=5000` (neturl the same); Go answers through
+  internal/goref/http and internal/goref/neturl. ReadRequest is still not
+  the server layer (gotchas/readrequest-not-the-server-layer.md). The
+  internal/stdtest harnesses TestHttpHeadFuzz, TestHttpResponseFuzz and
+  TestHttpUrlFuzz are gone.
 - `go run ./scripts/stdsync [-check]` after changing std/prelude.xo: one
   command for every file a prelude change derives, spec/std.md's Appendix A
   index (every prelude function and method by type, internal/stdindex), the
@@ -1045,16 +1033,8 @@ yourself.
   (2026-10-24).
 - The private-module probes compare what only a std module can reach,
   against Go, on a seeded or hand written table (2026-10-26):
-  TestHttpHeadFuzz and TestHttpResponseFuzz (internal/stdtest) generate
-  seeded raw request or response heads, write one xo test per case over
-  `native/llrt/http1`'s parse_head or parse_response into a temp std copy,
-  and compare with net/http's own parse. `XO_HEADFUZZ_N`/`XO_RESPFUZZ_N`
-  and `XO_HEADFUZZ_BACKENDS`/`XO_RESPFUZZ_BACKENDS` size and target a run
-  (defaults 300, arm64; the corpora's backends are arm64, llvm and go, but
-  llrt is native only, so the Go backend is not one of these). The harness
-  parses `xo test`'s "N passed, M failed" line and fails unless it equals
-  the generated case count, so a file that is not picked up cannot pass a
-  comparison of nothing; the count is logged per backend. TestHttpSmuggle
+  (The head, response and URL probes became properties, task #1539; see
+  above.) TestHttpSmuggle
   is the smuggling table: 41 hand rows (Content-Length duplicates and
   conflicts, CL with Transfer-Encoding, short bodies and a CL that
   swallows pipelined bytes, TE lists, folds, casing, bad chunk framing,
@@ -1077,26 +1057,9 @@ yourself.
   is readTransfer's realLength, close is shouldClose) and the folded
   Connection trap are in gotchas/readrequest-not-the-server-layer.md. A
   divergence is reported to the lead before std changes, never fixed in
-  the probe. TestHttpUrlFuzz is the same shape over `native/llrt/neturl`:
-  2000 seeded URLs (a structured shape, an absolute shape with an
-  authority, and random bytes; a sixth cut short or byte changed) against
-  net/url's Parse and ParseRequestURI, `XO_URLFUZZ_N`/`XO_URLFUZZ_BACKENDS`
-  sized (defaults 2000, arm64 and llvm). Three rules make it faithful: a
-  Parse input is cut at the first '#' (every caller cuts the fragment, and
-  Go's Parse would otherwise validate escapes in a fragment nobody reads),
-  ParseRequestURI gets the target as it is (a request target has no
-  fragment) and an empty target is "empty url" (http1's own error), and the
-  whole answer line is compared as hex, because the fields can hold bytes
-  that are not UTF-8; each component is rendered the way neturl keeps it,
-  an invalid byte staying its %XX escape (decision 0259). It exercises
-  scheme, userinfo (validated only: neturl returns no user), host with
-  IPv4, IPv6 with a zone and a port, a port that is not a number, escaped
-  and empty hosts, multi-byte and invalid bytes, path escapes, and query
-  text, and it fails if the answers stop covering errors, schemes, hosts,
-  paths and queries. scripts/gate.sh has two steps for them (lead,
-  2026-10-26): `fuzz` runs these four probes, non -short, at their
-  defaults, 20 s alone and 42 s while corpora-all ran, both measured
-  2026-10-26, and every tier runs it; `corpora-all`
+  the probe. scripts/gate.sh has two steps for them (lead, 2026-10-26):
+  `fuzz` runs TestHttpSmuggle, non -short (the other three probes were
+  retired into properties, task #1539), and every tier runs it; `corpora-all`
   runs every corpus on every backend (TestStdCorpora with no /go/ suffix),
   10 min 32 s measured 2026-10-26 mostly in the LLVM corpora's clang
   links, and the 12-hourly full tier runs it every time. Both are where

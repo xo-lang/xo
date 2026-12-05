@@ -1,0 +1,143 @@
+// The runtime's URL parser (url_parse, which std/http's request targets
+// and std/x509's name checks use) against Go's net/url (decision 0764
+// stage F, task #1539): this property replaces
+// internal/stdtest/httpurlfuzz_test.go, its generator ported as is, and
+// its seed corpus internal/stdtest/testdata/corpus/httpurl stays frozen.
+// A case is a structured URL (scheme, separator, authority, path, query,
+// fragment from the pieces below), an absolute one (a scheme, a host from
+// every host rule, a hostile port or a host cut inside a rune), or 0 to
+// 12 random alphabet pieces; one in six is then cut short or has a byte
+// changed. Both parse shapes are asked: Parse (the fragment cut first, as
+// every caller does) and ParseRequestURI (an empty target is http1's
+// "empty url"). The input is Bytes: a URL off the wire can hold bytes that
+// are not UTF-8, and the parser is bytes based, so the Str is a cast as
+// the callers make it. Go's answer (internal/goref/neturl, kinds lparse
+// and lpreq) is "err TEXT" or "ok SCHEME|HOST|PATH|RAWQUERY", a byte that is
+// not UTF-8 kept as its %XX escape (decision 0259).
+use native/rt
+use std/testing
+
+const NU_SCHEMES: List[Bytes] = [b"", b"http", b"https", b"HTTP", b"ftp", b"a", b"x+y", b"1a", b"mailto", b"postgres", b"\xff"]
+const NU_SEPS: List[Bytes] = [b"://", b":", b""]
+const NU_SLASHES: List[Bytes] = [b"//", b"/", b"", b"///"]
+const NU_USERS: List[Bytes] = [b"", b"user", b"us:er", b"%41", b"a b", b"u:p:q", b"\xff", b"u%zz"]
+const NU_HOSTS: List[Bytes] = [b"example.com", b"127.0.0.1", b"[::1]", b"[fe80::1%25eth0]", b"h:80", b"h:x", b"[::1]:8080", b"a..b", b"\xc3\xa9", b"\xff", b"", b"h:", b"h:999999999999999999999"]
+const NU_PATHS: List[Bytes] = [b"/", b"/a/b", b"/a%20b", b"/%zz", b"/a b", b"/\xcf\x80", b"/%2F", b"/a%2", b"/%ff", b""]
+const NU_QUERIES: List[Bytes] = [b"?a=1", b"?", b"?a=%zz", b"?\xc3\xa9=1", b"?x", b"?a=1&b=2", b""]
+const NU_FRAGS: List[Bytes] = [b"#f", b"#", b""]
+
+/// URL syntax and the bytes that break it (a random case's alphabet).
+const NU_ALPHABET: List[Bytes] = [
+  b"a", b"Z", b"0", b"/", b":", b"?", b"#", b"@", b"[", b"]", b"%", b"2", b"F", b"z",
+  b".", b"-", b"~", b"+", b"&", b"=", b";", b" ", b"(", b")", b"\t", b"\x00", b"\x7f",
+  b"\xc3\xa9", b"\xe6\x97\xa5", b"\xff", b"\xc3", b"%41", b"%zz", b"//", b"http://", b"https://", b"mailto:",
+]
+
+const NU_ABS_SCHEMES: List[Bytes] = [b"http", b"https", b"HTTP", b"ftp", b"a"]
+
+/// Every host rule, valid and not: IPv4, IPv6 with and without a port and
+/// a zone, ports that are and are not numbers, an empty label, multi-byte
+/// text, a byte that is not UTF-8, an empty host, an escape, userinfo.
+const NU_ABS_HOSTS: List[Bytes] = [
+  b"example.com", b"127.0.0.1", b"[::1]", b"[fe80::1%25eth0]", b"h", b"h:80", b"h:x",
+  b"a..b", b"\xc3\xa9", b"\xff", b"", b"h:", b"h:999999999999999999999", b"%41",
+  b"us:er@h", b"u%41@h", b"@h", b"u@", b"u@h:80", b"u@[::1]:8080",
+]
+
+/// Bytes the one-byte mutation writes.
+const NU_MUTATE: Bytes = b"/:?#@[]%a \xff"
+
+fn nu_structured(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(g.pick(NU_SCHEMES))
+  b.write(g.pick(NU_SEPS))
+  if !g.chance(4) {
+    b.write(g.pick(NU_SLASHES))
+    if g.chance(3) {
+      b.write(g.pick(NU_USERS))
+      b.write(b"@")
+    }
+    b.write(g.pick(NU_HOSTS))
+  }
+  b.write(g.pick(NU_PATHS))
+  b.write(g.pick(NU_QUERIES))
+  b.write(g.pick(NU_FRAGS))
+  b.freeze()
+}
+
+fn nu_random(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  for _ in 0..g.int_in(0, 12) {
+    b.write(g.pick(NU_ALPHABET))
+  }
+  b.freeze()
+}
+
+fn nu_absolute(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(g.pick(NU_ABS_SCHEMES))
+  b.write(b"://")
+  b.write(g.pick(NU_ABS_HOSTS))
+  // the hostile dictionary (task #352): a port of a digit run past Int,
+  // or a host ending in UTF-8 cut inside a rune
+  match g.int_in(0, 5) {
+    0 => {
+      b.write(b":")
+      b.write_str(g.pick(testing.hostile_digits()))
+    }
+    1 => b.write(g.pick(testing.hostile_cut_utf8("\u{e9}\u{65e5}\u{1f600}")))
+    _ => {}
+  }
+  b.write(g.pick(NU_PATHS))
+  b.write(g.pick(NU_QUERIES))
+  b.write(g.pick(NU_FRAGS))
+  b.freeze()
+}
+
+/// One case's raw bytes: structured, absolute or random, then one in six
+/// cut short and one in six with a byte changed.
+fn nu_raw(g: testing.Gen) -> Bytes {
+  let raw = match g.int_in(0, 2) {
+    0 => nu_structured(g)
+    1 => nu_absolute(g)
+    _ => nu_random(g)
+  }
+  if raw.len() == 0 {
+    return raw
+  }
+  match g.int_in(0, 5) {
+    0 => raw[0..g.int_in(0, raw.len() - 1)]
+    1 => {
+      let at = g.int_in(0, raw.len() - 1)
+      var b = BytesBuilder.with_capacity(raw.len())
+      b.write(raw[0..at])
+      b.write_byte(NU_MUTATE[g.int_in(0, NU_MUTATE.len() - 1)])
+      b.write(raw[at + 1..])
+      b.freeze()
+    }
+    _ => raw
+  }
+}
+
+/// url_parse's answer in the reference's shape, as hex (a field can hold
+/// any byte).
+fn nu_answer(raw: Bytes, via: Bool) -> Str {
+  var n = raw.len()
+  if !via {
+    var i = 0
+    while i < n && Int(raw[i]) != 35 {
+      i += 1
+    }
+    n = i
+  }
+  let u = url_parse(rt.cast[Bytes, Str](raw[0..n]), via)
+  let line = if u.ok { "ok ${u.scheme}|${u.host}|${u.path}|${u.rawquery}" } else { "err ${u.err}" }
+  line.bytes().to_hex()
+}
+
+test "the runtime's url_parse answers as Go's net/url Parse and ParseRequestURI (task #1539)" for g: testing.Gen {
+  testing.reference("neturl")
+  let raw = nu_raw(g)
+  g.expect("lparse", raw, nu_answer(raw, false))
+  g.expect("lpreq", raw, nu_answer(raw, true))
+}

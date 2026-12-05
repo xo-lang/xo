@@ -759,3 +759,91 @@ test "std/http's HTTP/1.1 response parsing agrees with Go's net/http on generate
   let msg = h1_response_gen(g)
   g.expect("response", h1_response_input(method, msg), h1_response_answer(method, msg))
 }
+
+// The request head's field block (decision 0764 stage F, task #1539):
+// this property replaces internal/stdtest/httpheadfuzz_test.go, its
+// generator ported as is; its seed corpus stays frozen. The request line
+// and Host are fixed, an X-Lead field takes any leading fold or empty
+// line, and 0 to 5 fields follow from names with no semantics of their
+// own in head_of and values holding tabs, NUL, DEL, ESC and U+FFFD (the
+// value scanner rejects every control byte but a tab): no colon, an empty
+// name, a space or tab before the colon, a name with a space, obs-fold
+// continuations (one to three, spaces or a tab), a fold with nothing
+// before it, a repeated name in another case, a bare LF line end, an
+// empty line mid-block, and the hostile digit runs and Int edges as
+// values. Go's net/http ReadRequest answers (the goref's request kind).
+
+const HF_NAMES: List[Str] = [
+  "X-Out", "X-In", "X-A", "X-B", "Accept", "Accept-Encoding",
+  "User-Agent", "Content-Type", "Cookie", "X-Fold", "X-Empty", "X-Utf",
+  "x-case", "X-0", "X-Hyphen-Name",
+]
+
+const HF_VALUES: List[Str] = [
+  "v", "", " ", "  spaced  ", "\tval", "val\t", "one, two", "a=b; c",
+  "\"q\"", "h\u{e9}llo", "\u{65e5}\u{672c}", "lo\u{fffd}ng", "\u{7f}", "\u{0}",
+  "\u{1b}", "a\tb", "a b c", "x", "*/*", "gzip, deflate", "a\"b",
+]
+
+fn hf_field(g: testing.Gen) -> Str {
+  var name = g.pick(HF_NAMES)
+  if g.chance(6) {
+    name = name[0..1].to_upper() + name[1..].to_lower()
+  }
+  var value = g.pick(HF_VALUES)
+  if g.chance(8) {
+    value = if g.bool() { g.pick(testing.hostile_digits()) } else { "${g.pick(testing.hostile_ints())}" }
+  }
+  let eol = if g.chance(8) { "\n" } else { "\r\n" }
+  match g.int_in(0, 11) {
+    0 => "${name}:${value}${eol}"
+    1 => "${name}: ${value} \t${eol}"
+    2 => "${name} : ${value}${eol}"
+    3 => "${name}\t: ${value}${eol}"
+    4 => ": ${value}${eol}"
+    5 => "NoColon ${value}${eol}"
+    6 => "X Y: ${value}${eol}"
+    7 => {
+      var s = "${name}: ${value}${eol}"
+      for _ in 0..g.int_in(1, 3) {
+        let lead = if g.bool() { "\t" } else { "  " }
+        s = s + lead + g.pick(HF_VALUES) + eol
+      }
+      s
+    }
+    8 => "  ${value}${eol}"
+    9 => "${name}: ${value}\r\n${name}: ${g.pick(HF_VALUES)}" + (if g.bool() { "\r\n" } else { "" })
+    10 => "\r\n"
+    _ => "${name}: ${value}, ${g.pick(HF_VALUES)}${eol}"
+  }
+}
+
+test "std/http's request head fields (obs-fold, control bytes, odd separators) parse as Go's net/http ReadRequest (task #1539)" for g: testing.Gen {
+  testing.reference("http")
+  var s = "GET /x HTTP/1.1\r\nHost: example.com\r\nX-Lead: lead\r\n"
+  for _ in 0..g.int_in(0, 5) {
+    s = s + hf_field(g)
+  }
+  let msg = (s + "\r\n").bytes()
+  g.expect("request", msg, h1_request_answer(msg))
+}
+
+// The response head's field block, the same fields (task #1539: with the
+// #1489 response property, which draws the status lines, Content-Length
+// conflicts, Transfer-Encoding spellings and trailers, it replaces
+// internal/stdtest/httprespfuzz_test.go; its seed corpus stays frozen).
+// GET or HEAD reads it; Go's net/http ReadResponse answers (the goref's
+// response kind).
+test "std/http's response head fields (obs-fold, control bytes, odd separators) parse as Go's net/http ReadResponse (task #1539)" for g: testing.Gen {
+  testing.reference("http")
+  let method = if g.bool() { "GET" } else { "HEAD" }
+  var s = "HTTP/1.1 " + g.pick(["200 OK", "204 No Content", "404 Not Found"]) + "\r\nX-Lead: lead\r\n"
+  for _ in 0..g.int_in(0, 5) {
+    s = s + hf_field(g)
+  }
+  if g.bool() {
+    s = s + "Content-Length: 0\r\n"
+  }
+  let msg = (s + "\r\n").bytes()
+  g.expect("response", h1_response_input(method, msg), h1_response_answer(method, msg))
+}

@@ -71,23 +71,24 @@ func TestOutsideBytesValidated(t *testing.T) {
 	// rt.cast[Bytes, Str] in std/native: the current uses, each internal
 	// or already validated
 	casts := map[string]int{
-		"std/native/path.xo":         3, // cut and clean: ranges of the Str path cut at `/` and `.` bytes, and `/` and `.`, valid as the path is
-		"std/native/csv.xo":          1, // field_str: a slice of the Str text at a field boundary, valid as the text is
-		"std/native/idna.xo":         1, // encode: the Punycode prefix, the ASCII runes and the digits of a valid Str label, valid by construction
-		"std/native/norm.xo":         1, // normalize: normalized runes and copied runs of a valid Str, valid by construction
-		"std/native/url_native.xo":   2, // escape and its word-at-a-time path: ASCII only buffers (every byte outside the kept set is escaped)
-		"std/native/html_native.xo":  1, // escape_string: the Str text with ASCII replacements between its own runs, valid as the text is
-		"std/native/archive.xo":      1, // parse_pax: records parsed on raw bytes, keys and values validated
-		"std/native/testing.xo":      3, // test fakes: the program's own text
-		"std/native/time.xo":         3, // format_items and format_stream: ASCII digits and names and the layout's own text; format_rfc3339: ASCII digits and the zone offset
-		"std/native/netip.xo":        2, // string4 and string6: digits, dots, colons, hex and a valid zone Str
-		"std/native/llrt/netconn.xo": 1,
-		"std/native/llrt/netwasi.xo": 1, // conn_read on wasm: a read's bytes are the program's data, as netconn's read_list
-		"std/native/llrt/raw.xo":     2, // the conversion helpers themselves
-		"std/native/llrt/scan.xo":    1, // text_of: validates
-		"std/native/big.xo":          1, // bigint_text: ASCII digits and '-' it wrote itself
-		"std/native/internal.xo":     1, // uuid_text_words: 36 ASCII bytes it wrote itself (hex digits and dashes)
-		"std/native/prelude.xo":      2, // bytebuffer_read_until: an unchecked view of Bytes, cast back to Bytes in the same expression (no Str escapes); bytes_into_builder: the Bytes's own buffer handed to rs_append and cast to BytesBuilder (decision 0722; no Str escapes)
+		"std/native/path.xo":             3, // cut and clean: ranges of the Str path cut at `/` and `.` bytes, and `/` and `.`, valid as the path is
+		"std/native/csv.xo":              1, // field_str: a slice of the Str text at a field boundary, valid as the text is
+		"std/native/idna.xo":             1, // encode: the Punycode prefix, the ASCII runes and the digits of a valid Str label, valid by construction
+		"std/native/norm.xo":             1, // normalize: normalized runes and copied runs of a valid Str, valid by construction
+		"std/native/url_native.xo":       2, // escape and its word-at-a-time path: ASCII only buffers (every byte outside the kept set is escaped)
+		"std/native/html_native.xo":      1, // escape_string: the Str text with ASCII replacements between its own runs, valid as the text is
+		"std/native/archive.xo":          1, // parse_pax: records parsed on raw bytes, keys and values validated
+		"std/native/testing.xo":          3, // test fakes: the program's own text
+		"std/native/time.xo":             3, // format_items and format_stream: ASCII digits and names and the layout's own text; format_rfc3339: ASCII digits and the zone offset
+		"std/native/netip.xo":            2, // string4 and string6: digits, dots, colons, hex and a valid zone Str
+		"std/native/llrt/netconn.xo":     1,
+		"std/native/llrt/netwasi.xo":     1, // conn_read on wasm: a read's bytes are the program's data, as netconn's read_list
+		"std/native/llrt/raw.xo":         2, // the conversion helpers themselves
+		"std/native/llrt/scan.xo":        1, // text_of: validates
+		"std/native/llrt/neturl_test.xo": 1, // the url_parse property (task #1539): the generator's bytes, invalid UTF-8 included, as the retired httpurl harness gave the parser
+		"std/native/big.xo":              1, // bigint_text: ASCII digits and '-' it wrote itself
+		"std/native/internal.xo":         1, // uuid_text_words: 36 ASCII bytes it wrote itself (hex digits and dashes)
+		"std/native/prelude.xo":          2, // bytebuffer_read_until: an unchecked view of Bytes, cast back to Bytes in the same expression (no Str escapes); bytes_into_builder: the Bytes's own buffer handed to rs_append and cast to BytesBuilder (decision 0722; no Str escapes)
 	}
 	files, _ := filepath.Glob(filepath.Join(root, "std/native/*.xo"))
 	more, _ := filepath.Glob(filepath.Join(root, "std/native/llrt/*.xo"))

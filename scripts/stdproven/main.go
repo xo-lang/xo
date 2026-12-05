@@ -114,7 +114,6 @@ var harnesses = map[string][]harness{
 	"amqp":         {{"TestAmqpFuzz", "XO_AMQPFUZZ"}},
 	"time":         {{"std/testing_test.xo", ""}},
 	"multipart":    {{"std/testing_test.xo", ""}},
-	"http":         {{"TestHttpHeadFuzz", "XO_HEADFUZZ"}, {"TestHttpResponseFuzz", "XO_RESPFUZZ"}, {"TestHttpUrlFuzz", "XO_URLFUZZ"}},
 	"url":          {{"std/testing_test.xo", ""}},
 	"html":         {{"std/html_test.xo", ""}},
 	"grpcreflect":  {{"TestGrpcReflectFuzz", "XO_GRPCREFLECTFUZZ"}},

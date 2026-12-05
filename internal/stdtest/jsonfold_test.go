@@ -208,3 +208,20 @@ func TestJsonFoldDiff(t *testing.T) {
 	}
 	runFuzzDir(t, "jsonfold_test.xo", content, envBackends("XO_JSONFOLD_BACKENDS", []string{"arm64", "llvm"}), n)
 }
+
+// ufBytes is raw as an Xo Bytes literal, so a byte that is not UTF-8 reaches
+// the code under test unchanged (from httpurlfuzz_test.go, retired by task
+// #1539).
+func ufBytes(raw []byte) string {
+	var o strings.Builder
+	o.WriteString(`b"`)
+	for _, c := range raw {
+		if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' && c != '$' {
+			o.WriteByte(c)
+		} else {
+			fmt.Fprintf(&o, `\x%02x`, c)
+		}
+	}
+	o.WriteByte('"')
+	return o.String()
+}

@@ -1,5 +1,26 @@
 # std/http changes
 
+## 2026-12-05: the request and response head fields and the runtime URL parser in Go reference properties (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, #1505's harnesses while ds-1 was blocked)
+- Go reference: net/http ReadRequest and ReadResponse (internal/goref/http's request and response kinds); net/url Parse and ParseRequestURI as the runtime's url_parse answers them (internal/goref/neturl, new, kinds lparse and lpreq)
+- Test: std/native/llrt/http1_test.xo "std/http's request head fields ..." and "std/http's response head fields ...", std/native/llrt/neturl_test.xo "the runtime's url_parse answers as Go's net/url ...": 5000 cases on each of seeds 1 to 4 pass; a planted bug in each (a wrong answer for a tab, host and path swapped) fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The properties port the retired harnesses' generators as they were: field
+blocks with obs-fold continuations, control bytes, odd separators, bare
+LF line ends and hostile digit runs in a request and a response head
+(with #1489's request and response properties, which draw the status
+lines, Content-Length conflicts, Transfer-Encoding spellings and
+trailers), and structured, absolute and random URLs, one in six cut or
+with a byte changed, through both parse shapes. internal/stdtest/
+httpheadfuzz_test.go, httprespfuzz_test.go and httpurlfuzz_test.go are
+removed with their stdproven harness line; the committed corpora stay
+frozen.
+
 ## 2026-12-05: fix: a HEAD response has no body, whatever Content-Length it carries
 
 - Kind: fix
