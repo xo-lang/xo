@@ -413,16 +413,22 @@ fn (l: Linker) uncoalesced_unwind(o: Int, s: ISect) -> ISect {
   }
   var spans: List[(Int, Int)] = []
   for (sect, at) in gone {
-    var end = -1
+    // the last symbol of its section runs to the section's end, not
+    // past it: an open end dropped the entry of every function after it
+    // in the object, other sections' too, and a fault raised in one of
+    // them unwound with the entry before it (task #1438: task.semaphore
+    // under the frameless pool.unlock's, a fault that never ended)
+    let sx = l.objs[o].sects[sect - 1]
+    var end = sx.addr + sx.size
     for v in starts.get(sect) ?? [] {
-      if v > at && (end < 0 || v < end) {
+      if v > at && v < end {
         end = v
       }
     }
     spans.push((at, end))
   }
   let in_gone = fn(f: Int) -> Bool {
-    spans.any(fn(sp: (Int, Int)) -> Bool { f >= sp.0 && (sp.1 < 0 || f < sp.1) })
+    spans.any(fn(sp: (Int, Int)) -> Bool { f >= sp.0 && f < sp.1 })
   }
   var keep: List[Int] = []
   for r in s.relocs {

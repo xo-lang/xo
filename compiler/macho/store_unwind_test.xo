@@ -1,0 +1,84 @@
+// uncoalesced_unwind (store.xo): a store object's compact unwind entries
+// for the weak definitions another object's definition replaced are
+// dropped, and only those (task #1438).
+
+fn su_zeros(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  for _ in 0..n {
+    b.write_byte(UInt8(0))
+  }
+  b.freeze()
+}
+
+/// A compact unwind section with one 32 byte entry per function address,
+/// each naming its function by a section relative relocation of
+/// section ordinal ords[i].
+fn su_cu(funcs: List[Int], ords: List[Int]) -> ISect {
+  var b = BytesBuilder.new()
+  var rs: List[IReloc] = []
+  for (i, f) in funcs.indexed() {
+    rs.push(new_ireloc(32 * i, ords[i], false, 3, false, R_UNSIGNED))
+    for k in 0..8 {
+      b.write_byte(UInt8((f >> (8 * k)) & 0xff))
+    }
+    for _ in 0..24 {
+      b.write_byte(UInt8(0))
+    }
+  }
+  ISect{seg: "__LD", name: "__compact_unwind", addr: 0x1000, size: 32 * funcs.len(), align: 3, flags: 0, data: b.freeze(), relocs: rs}
+}
+
+fn su_funcs(s: ISect) -> List[Int] {
+  var out: List[Int] = []
+  var at = 0
+  while at + 32 <= s.size {
+    out.push(rd64(s.data, at))
+    at += 32
+  }
+  out
+}
+
+test "a replaced weak definition that ends its section drops only its own compact unwind entry" {
+  // object 0 (the store's): __text at 0 to 0x40 holds a (weak, kept) and
+  // b (weak, the last symbol of __text, replaced by object 1's b);
+  // __text2 at 0x40 holds c. Before the fix b's span had no end and c's
+  // entry went too.
+  let weak = 0x80
+  let t1 = ISect{seg: "__TEXT", name: "__text", addr: 0, size: 0x40, align: 2, flags: 0, data: su_zeros(0x40)}
+  let t2 = ISect{seg: "__TEXT", name: "__text2", addr: 0x40, size: 0x20, align: 2, flags: 0, data: su_zeros(0x20)}
+  let syms = [
+    ISym{name: "_a".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: weak, value: 0},
+    ISym{name: "_b".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: weak, value: 0x20},
+    ISym{name: "_c".bytes(), typ: N_SECT | N_EXT, sect: 2, desc: 0, value: 0x40},
+  ]
+  let cu = su_cu([0, 0x20, 0x40], [1, 1, 2])
+  let o0 = IObj{path: "std.store", sects: [t1, t2, cu], syms: syms}
+  let o1 = IObj{path: "prog.o", sects: [], syms: [ISym{name: "_b".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: 0, value: 0}]}
+  var l = Linker{opts: LinkOpts{name: "a.out"}, objs: [o0, o1]}
+  l.globals.put("_a".bytes(), (0, 0))
+  l.globals.put("_b".bytes(), (1, 0))
+  l.globals.put("_c".bytes(), (0, 2))
+  let out = l.uncoalesced_unwind(0, cu)
+  expect(su_funcs(out)) == [0, 0x40]
+  expect(out.relocs.len()) == 2
+  expect(out.relocs[1].addr) == 32
+}
+
+test "a replaced weak definition inside its section drops only the entries up to the next symbol" {
+  let weak = 0x80
+  let t1 = ISect{seg: "__TEXT", name: "__text", addr: 0, size: 0x60, align: 2, flags: 0, data: su_zeros(0x60)}
+  let syms = [
+    ISym{name: "_a".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: weak, value: 0},
+    ISym{name: "_b".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: weak, value: 0x20},
+    ISym{name: "_c".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: weak, value: 0x40},
+  ]
+  // a's fault stub region (an entry inside a, at 0x10) goes with a
+  let cu = su_cu([0, 0x10, 0x20, 0x40], [1, 1, 1, 1])
+  let o0 = IObj{path: "std.store", sects: [t1, cu], syms: syms}
+  let o1 = IObj{path: "prog.o", sects: [], syms: [ISym{name: "_a".bytes(), typ: N_SECT | N_EXT, sect: 1, desc: 0, value: 0}]}
+  var l = Linker{opts: LinkOpts{name: "a.out"}, objs: [o0, o1]}
+  l.globals.put("_a".bytes(), (1, 0))
+  l.globals.put("_b".bytes(), (0, 1))
+  l.globals.put("_c".bytes(), (0, 2))
+  expect(su_funcs(l.uncoalesced_unwind(0, cu))) == [0x20, 0x40]
+}
