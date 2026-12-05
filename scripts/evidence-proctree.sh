@@ -1,0 +1,27 @@
+#!/bin/sh
+# Evidence runs for std/proctree (decision 0616, task #1479), meant for a
+# Linux runner: sh scripts/evidence-proctree.sh race|stress MINUTES TASKS|fuzz FIRST LAST
+# Every tree the stress program starts is stopped by that program itself.
+set -e
+case "$1" in
+  race)
+    bin/xo test --std-module=proctree --real --race --backend=llvm
+    bin/xo run --race std/evidence/proctree/stress/main.xo 5 4
+    ;;
+  stress)
+    bin/xo run std/evidence/proctree/stress/main.xo "${2:-30}" "${3:-8}"
+    ;;
+  fuzz)
+    first=${2:-2}; last=${3:-21}
+    s=$first
+    while [ "$s" -le "$last" ]; do
+      echo "seed $s"
+      bin/xo test --std-module=proctree --real --cases=5000 --seed="$s" --run='spawn carries'
+      s=$((s + 1))
+    done
+    ;;
+  *)
+    echo "usage: $0 race|stress MINUTES TASKS|fuzz FIRST LAST" >&2
+    exit 2
+    ;;
+esac
