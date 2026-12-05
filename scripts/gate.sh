@@ -2272,7 +2272,10 @@ stdwasm_one() {
   local m=$1 a out sum
   # std/NAME when std/native has NAME too (a bare cbor is ambiguous)
   a=$m; [ -f "std/native/$m.xo" ] && a=$(gate_stdfast_test_mod "$m")
-  out=$(XO_TEST_EXEC="node --no-warnings $PWD/compiler/wasm/run.mjs" timeout 900 bin/xo test --backend=wasm --count=1 --std-module="$a" 2>&1)
+  # --timeout=10m: a test runs several times slower under Node than
+  # native; std/brotli's quality and window sweep takes 3+ minutes and
+  # failed on the 60 s default (#1517, as #1466 for the warm pass)
+  out=$(XO_TEST_EXEC="node --no-warnings $PWD/compiler/wasm/run.mjs" timeout 900 bin/xo test --backend=wasm --count=1 --timeout=10m --std-module="$a" 2>&1)
   sum=$(printf '%s\n' "$out" | grep -E '^(ok|FAIL): [0-9]+ passed' | tail -1)
   echo "$m: ${sum:-no summary}" >>"$2"
   case $sum in ok:*) return 0 ;; esac

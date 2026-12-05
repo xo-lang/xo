@@ -24,3 +24,9 @@ though they take seconds on an idle host.
 A Go test that runs `xo test` as one of many concurrent jobs passes
 `--timeout=10m`. That is long enough under load and still ends a real
 hang. TestFrontCacheAcrossPrograms does this since task #1466.
+
+The gate's stdwasm step had the same 60 s limit under Node, several
+times slower than native: std/brotli's quality and window sweep took 3+
+minutes and failed stdwasm on host 3 (2026-12-05, task #1517). gate.sh's
+stdwasm_one now passes `--timeout=10m` (test:
+scripts/lead/gate_stdwasm_timeout_test.sh).
