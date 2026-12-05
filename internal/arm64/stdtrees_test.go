@@ -201,6 +201,7 @@ func TestStdRecordJsonDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("xo dev stdcache: %v", err)
 	}
+	stdPeakCheck(t, cmd)
 	lines := strings.Fields(string(paths))
 	if len(lines) != 2 {
 		t.Fatalf("xo dev stdcache printed %q, want the store and the facts", paths)

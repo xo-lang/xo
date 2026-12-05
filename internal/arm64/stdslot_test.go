@@ -9,15 +9,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"testing"
 )
 
 // stdBuildPeak is one std build's peak memory with headroom: `xo dev
-// stdcache --conc=0` peaked at 1.39 GB on linux/arm64 (2026-11-06, three
-// cold runs; its `xo dev stdobj` child compiles std), and a std build
-// runs two such builds at once (its .stdobj-prog/x and .stdobj-prog/xf:
-// the full suite's peak on linux/arm64 held ten of
-// 1.1 to 1.3 GB for five slots of 2 GiB, 14,976 MB; 2026-11-07).
-const stdBuildPeak = 3 << 30
+// stdcache --conc=0` runs two `xo build`s of std at once (its
+// stdbuild/.../prog/x and prog/xf). It was 3 GiB from 1.39 GB measured on
+// 2026-11-06; by 2026-12-05 each of the two peaked at 2.7 to 2.9 GB and
+// the run at 5.4 GB on linux/arm64 host 4 (3.3 GB each at f581e85f8d),
+// and the 0.59.0 ctier's nine slots on that 54 GB host had the kernel
+// kill std's object build (exit 137, task #1532). On the Mac one compile
+// peaked at 3.2 to 3.3 GB. TestStdRecordJsonDefaults checks one compile's
+// peak against half of this (stdPeakCheck): 4 GiB.
+const stdBuildPeak = 8 << 30
 
 var stdSlots struct {
 	once sync.Once
@@ -91,4 +96,30 @@ func memLimit() int64 {
 		}
 	}
 	return 16 << 30
+}
+
+// stdPeakCheck fails t when the largest process of a finished std build
+// (cmd, an `xo dev stdcache`; wait4's rusage holds the most any of its
+// reaped descendants used) passed half of stdBuildPeak, the room each of
+// a build's two concurrent compiles has in stdBuildSlots' count (task
+// #1532: the slots assumed 1.5 GiB a compile while they used 3.3 GB, and
+// a ctier was killed for memory). Raise stdBuildPeak with the new figure.
+func stdPeakCheck(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if cmd.ProcessState == nil {
+		return
+	}
+	ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
+	if !ok {
+		return
+	}
+	peak := int64(ru.Maxrss)
+	if runtime.GOOS != "darwin" {
+		peak <<= 10 // Linux reports kilobytes, darwin bytes
+	}
+	if peak > stdBuildPeak/2 {
+		t.Errorf("a std build's compile peaked at %d MB, over half of stdBuildPeak (%d MB): stdBuildSlots would start more std builds than the memory holds (task #1532); raise stdBuildPeak", peak>>20, (stdBuildPeak/2)>>20)
+	} else {
+		t.Logf("a std build's compile peaked at %d MB (budget %d MB)", peak>>20, (stdBuildPeak/2)>>20)
+	}
 }
