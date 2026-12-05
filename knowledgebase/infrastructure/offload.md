@@ -437,6 +437,72 @@ file. Test: scripts/lead/offload_wsl_job_test.sh. Gotcha:
 wsl-job-outlives-its-ssh.md.
   Last verified: 2026-11-19.
 
+## Host keys and moving addresses (task #1409, 2026-12-04)
+
+Host 2 is a laptop that moves between a dock's Ethernet and another
+link, with a MAC address that may rotate, so its DHCP address changes.
+offload.sh sources offload-resolve.sh after it reads the host's env file:
+
+- Every ssh and scp checks the key pinned under the env file's name
+  (`-o HostKeyAlias=offload-arm64b -o UserKnownHostsFile=$L/offload-known_hosts
+  -o StrictHostKeyChecking=yes`): never a new key. The pin file
+  (`~/xo-lead/offload-known_hosts`, mode 600, outside any repository) is
+  written once per host from `~/.ssh/known_hosts` (where accept-new put
+  the keys), else from the keys the host shows at its first resolve.
+- An address verified in the last OFF_RESOLVE_TTL_S (900 s) is used with
+  no probe; otherwise one `ssh-keyscan -t TYPE` of a pinned key type
+  checks it (one unauthenticated connection: OpenSSH 10's
+  PerSourcePenalties counts them against the Mac, see
+  gotchas/sshd-penalties-mac-one-source.md).
+- When OFF_HOST does not answer, or answers with keys that are not
+  pinned, it tries the env file's `OFF_HOSTS` (known addresses,
+  spaces or commas), then `OFF_MDNS` (NAME.local), then, only for a host
+  whose env file sets `OFF_MOVES=1` (host 2), a /24 scan of the
+  Mac's IPv4 networks on OFF_PORT (64 probes at once, 3 s each; macOS's
+  nc needs `-G` for that bound: with `-w` alone one scan took 11 min, 27 s
+  after). It takes only an address whose ssh-keyscan shows a pinned key,
+  rewrites OFF_HOST in the env file (mode 600; the old address kept in
+  OFF_HOSTS) and sends a `host.addr` event to xw (how=known, mdns, scan or
+  mismatch). xw alerts the lead on how=scan (host-moved) and how=mismatch
+  (host-key-mismatch); known and mDNS finds raise nothing.
+- Nothing found: offload.sh exits 4, "unreachable: no address answers
+  with its pinned ssh key". A container host (OFF_DOCKER) is never
+  searched for: when its probe fails, offload.sh starts its sshd through
+  `docker exec` if it is not running, then probes once more (this
+  replaced the banner read before every call).
+- Reattach (OFF_REATTACH_MIN, default 10, 0 turns it off): on the arm64
+  hosts the wrapper writes all the job prints to
+  /work/offload.runs/RUNID.out and a tail streams it to the ssh. When the
+  ssh drops after the job started, the job runs on for OFF_REATTACH_MIN
+  minutes. offload.sh finds the host again (one forced probe) and
+  reattaches every 15 s, the stream resuming after the last line it had.
+  The verdict is the job's own status. A job not reattached in time is
+  stopped as before ("ssh went"). The .out and .rc files stay after the
+  run for a late reattach, and the next wrapper prunes those an hour
+  old. An ssh that never started the job ends at once with exit 4, as
+  before.
+- heavyd's reach probe (#693) starts the same search in the background
+  when a host with `OFF_MOVES=1` is DOWN (never for a fixed host or the
+  stopped winarm VM), at most once in HEAVYD_RESOLVE_SEC (300 s) per host
+  file; the next probe reads the rewritten file.
+- offload-gate.sh, ab-host.sh and amd64-run.sh reach hosts only through
+  offload.sh, so each of their calls resolves the address.
+- Addresses never go to tracked files or the scripts' output (the host's
+  env name only); they are in the env file and xw's host.addr events.
+- A host whose key really changed (a rebuilt container): check the new
+  key out of band, then remove its lines from offload-known_hosts; the
+  next run pins again from known_hosts.
+
+Observed 2026-12-04 (evening): host 2 did not answer at its recorded
+address; the scan found it by its pinned key elsewhere on the LAN, and
+less than an hour later it answered at the recorded address again.
+Tests: scripts/lead/offload_resolve_test.sh (fake nc, ssh-keyscan,
+ssh-keygen and xw), offload_probe_test.sh (probe connections per call,
+fake tools), heavyd TestUnreachableLaneResolves, and offload_test.sh's
+reattach cases on host 2 (`OFFTEST_ONLY=reattach`; OFF_TEST_DROP_S
+closes the first ssh mid-job).
+Last verified: 2026-12-04.
+
 ## The host's setup
 
 A plain `golang:1.26.1-trixie` container (Go 1.26.1, since 2026-11-13 go1.26.11 in
