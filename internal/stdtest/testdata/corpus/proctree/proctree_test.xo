@@ -1,0 +1,14 @@
+// std/proctree from outside the module (ADR 0784; corpus caller added by
+// task #1510). Starting processes needs proc, so these are compiled here
+// and run by std/proctree_test.xo's --real tests.
+use std/proctree
+
+fn stop(t: proctree.Tree) -> () ! ProcErr uses proc {
+  t.signal("TERM")?
+  t.kill()
+}
+
+test "a tree's signal and kill are reachable from outside the module" {
+  let _f = stop
+  expect(1) == 1
+}

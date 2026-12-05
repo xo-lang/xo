@@ -1,0 +1,17 @@
+// std/csv's Bytes API from outside the module (task #1280's parse_bytes
+// and Reader.read_bytes; corpus caller added by task #1510).
+use std/csv
+
+test "parse_bytes keeps a field's bytes as given" {
+  let rows = csv.parse_bytes(b"a,\"b,c\"\n\xff,d\n")?
+  expect(rows.len()) == 2
+  expect(rows[0][1]) == b"b,c"
+  expect(rows[1][0]) == b"\xff"
+}
+
+// a reader of a file reads its records as bytes (needs fs.read, so it is
+// only compiled here, not run)
+fn first_record(f: File) -> List[Bytes]? ! csv.CsvErr uses fs.read {
+  var r = csv.reader(f)
+  r.read_bytes()
+}

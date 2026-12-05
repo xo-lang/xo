@@ -1,0 +1,10 @@
+// std/protowire's writers from outside the module (corpus caller added by
+// task #1510).
+use std/protowire
+
+test "wo writes a non empty options message and skips an empty one" {
+  var o = BytesBuilder.new()
+  protowire.wo(o, 1, b"x")
+  protowire.wo(o, 2, b"")
+  expect(o.freeze()) == b"\x0a\x01x"
+}
