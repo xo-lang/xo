@@ -4589,3 +4589,49 @@ test "std/uuid parses, writes, versions, variants and hashes as google/uuid v1.6
   g.expect("md5", ns.bytes() + name, "ok ${uuid.v3(ns, name)}")
   g.expect("sha1", ns.bytes() + name, "ok ${uuid.v5(ns, name)}")
 }
+
+// Go-reference property for Float.log and its neighbours (task #1435,
+// from #1432's normal tail): Float.log, log2 and log1p against Go's
+// algorithms built with fusion off (internal/goref/math, decision
+// 0287), over subnormals, values near 1, powers of 2, huge values and
+// any positive f64. It lives here because the property needs
+// std/testing. Float.exp is left out until #1439: it differs from Go's
+// no-FMA math.Exp by one ulp at 0x3feecd6627e5b567.
+
+fn fl_bytes(bits: Int) -> Bytes {
+  var b: List[UInt8] = []
+  for i in 0..8 {
+    b.push(UInt8((bits >> (56 - 8 * i)) & 0xFF))
+  }
+  Bytes.from_list(b)
+}
+
+fn fl_bits(g: testing.Gen) -> Int {
+  let c = g.int_in(0, 5)
+  let exp = if c == 0 {
+    g.int_in(0, 3)
+  } else if c == 1 {
+    g.pick([0x3fe, 0x3ff, 0x400])
+  } else if c == 2 {
+    g.int_in(0x380, 0x420)
+  } else if c == 3 {
+    g.int_in(0x7f0, 0x7fe)
+  } else {
+    g.int_in(0x001, 0x7fe)
+  }
+  let man = if c == 2 && g.chance(4) { 0 } else { g.int() }
+  (exp << 52) | (man & ((1 << 52) - 1))
+}
+
+test "Float.log, log2 and log1p answer Go's no-FMA math (reference internal/goref/math, task #1435)" for g: testing.Gen {
+  testing.reference("math")
+  let bits = fl_bits(g)
+  let x = Float.from_bits(bits)
+  let kind = g.pick(["log", "log2", "log1p"])
+  let got = match kind {
+    "log" => x.log()
+    "log2" => x.log2()
+    _ => x.log1p()
+  }
+  g.expect(kind, fl_bytes(bits), fl_bytes(got.to_bits()).to_hex())
+}
