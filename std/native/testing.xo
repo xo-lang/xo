@@ -1782,3 +1782,20 @@ fn memfs_files(f: Fs) -> Map[Str, Bytes] {
   }
   out
 }
+
+// The hostile peer's helpers (decision 0764 item 9, task #1519): the
+// declarations and their docs are in std/testing.xo.
+
+fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
+  net.listen("127.0.0.1:0")
+}
+
+fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (net.listen, sync)) -> () ! NetErr uses net.listen {
+  var i = 0
+  while i < n {
+    let c = l.accept()?
+    let _got = script(c, i)
+    c.close()
+    i += 1
+  }
+}

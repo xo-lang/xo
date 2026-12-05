@@ -30,6 +30,33 @@ the test) is answered "refused", and a request ServeMux redirects to its
 trailing-slash path is "none", as the corpus left both out.
 TestFakenetFuzz and its stdproven line are removed.
 
+## 2026-12-05: feature: peer_listen and peer_serve, a loopback server for peer-reference properties
+
+- Kind: feature (decision 0764 item 9, task #1519)
+- Commit: this push
+- Found by: the ported harness work (decision 0764): a property that
+  compares a module's client with Go's needs the same server both connect
+  to, and nothing in std offered one
+- Go reference: none (the reference client is each module's goref, decided
+  by the lead 2026-12-05)
+- Test: std/testing_test.xo "the peer helpers answer each connection and
+  the script keeps what it sent"; the first user is std/websocket's
+  "std/websocket's client reads the message gorilla's does from one
+  hostile server"
+- Timing: none
+- Shipped in: not yet released
+
+`peer_listen(net)` listens on a loopback port and `peer_serve(n, l,
+script)` answers each of n connections in turn through the script, which
+reads the client's request, writes the answer and returns what the test
+keeps (the property closes over its own Mutex). The property runs its
+client against it, then hands the served bytes to `g.expect`: xo serves
+the reference only after the test process exits, so the reference's KIND
+`client` replays those bytes on a listener of its own (decision 0764's
+addendum) and both clients' results are compared. The script shape lets
+a server-first protocol and one whose client speaks first share the
+helper.
+
 ## 2026-11-26: fix: read_ranges, start_ranges and open_direct read a test's MemFs
 
 - Kind: fix (decision 0771 "Test worlds", task #980)

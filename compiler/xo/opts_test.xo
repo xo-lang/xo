@@ -118,3 +118,17 @@ test "a fuzz run of a stdprops module selects its own and the holder's propertie
   }
   expect(n) == 4
 }
+
+// Task #1519 (lead, 2026-12-05): --fuzz --real admits a peer property's
+// net.listen, net.dial and sync (the loopback listener, the dialer and the
+// Mutex its serve script shares), each named exactly; without --real, and
+// for any other effect, the property stays out.
+test "a fuzz run --real admits a peer property's net and sync, and no other effect" {
+  let peer = TestInfo{index: 0, name: "a peer property", module: "", dir: "", loc: "", prop: true, effects: ["net.listen", "net.dial", "sync"]}
+  expect(selected(TestOpts{fuzz: true, real: true}, peer)) == true
+  expect(selected(TestOpts{fuzz: true}, peer)) == false
+  let fsy = TestInfo{index: 1, name: "a peer property that also reads files", module: "", dir: "", loc: "", prop: true, effects: ["net.dial", "fs"]}
+  expect(selected(TestOpts{fuzz: true, real: true}, fsy)) == false
+  let fakes = TestInfo{index: 2, name: "a property on the fakes", module: "", dir: "", loc: "", prop: true, effects: ["rand", "clock"]}
+  expect(selected(TestOpts{fuzz: true}, fakes)) == true
+}

@@ -260,3 +260,16 @@ fn (p: FakeProc) runs() -> List[Str]
 /// performs effects on its `os`, so the effects pass through an effect
 /// variable here (a pure function type would reject every real main).
 fn run_main[fx: Effects](main: fn(Os) -> () ! Error uses fx, os: TestOs, args: List[Str] = []) -> Int uses fx
+
+/// A loopback listener for a peer-reference property (decision 0764 item
+/// 9, task #1519): 127.0.0.1:0, the address the module's client and the Go
+/// reference client (the reference's KIND client dials it) both connect
+/// to. The test keeps what the connections sent, by closing over its own
+/// Mutex in the serve script.
+fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen
+
+/// Serves n connections of l in turn, each through script: the script
+/// talks the connection's protocol (it reads the request and writes the
+/// answer) and returns what the test wants kept. Blocking: run it in a
+/// scope task beside the clients; closing l ends a task still in accept.
+fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (net.listen, sync)) -> () ! NetErr uses net.listen

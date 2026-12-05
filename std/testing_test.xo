@@ -5865,3 +5865,32 @@ test "MemFs and glob keep a backslash in a name off Windows" {
   same((os.fs.glob("a/\\b/c.txt") ?? e => fault("${e}")) == ["a/b/c.txt"], "glob a/\\b/c.txt")
   same((os.fs.glob("x\\\\y") ?? e => fault("${e}")) == ["x\\y"], "glob of an escaped backslash")
 }
+
+test "the peer helpers answer each connection and the script keeps what it sent" uses (net, clock) {
+  let l = testing.peer_listen(os.net).or_fault("listen")
+  var kept = Mutex[List[Bytes]].new([])
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(2, l, fn(c, i) {
+        c.write(b"hello").or_fault("write")
+        let got = c.read(8).or_fault("read") ?? b""
+        kept.with(fn(var xs: List[Bytes]) -> () { xs.push(got) })
+        got
+      }).or_fault("serve")
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    c.write(b"one").or_fault("write")
+    let r = c.read(8).or_fault("read") ?? b""
+    same(r == b"hello", "the first client reads the answer")
+    c.close()
+    let c2 = os.net.dial(l.addr()).or_fault("dial")
+    c2.write(b"two").or_fault("write")
+    let r2 = c2.read(8).or_fault("read") ?? b""
+    same(r2 == b"hello", "the second client reads the answer")
+    c2.close()
+  }
+  let got = kept.with_read(fn(xs: List[Bytes]) -> List[Bytes] { xs })
+  same(got.len() == 2, "both connections are kept")
+  same(got[0] == b"one" && got[1] == b"two", "each connection's bytes are kept in order")
+  l.close()
+}

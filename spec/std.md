@@ -3802,6 +3802,28 @@ test "a failed purge is logged" {
 }
 ```
 
+### 8.7 Hostile peers
+
+For a property that compares a module's client with the Go reference
+client against one server (decision 0764 item 9, task #1519).
+`peer_listen` is a loopback listener both clients dial, and `peer_serve`
+answers its n connections in turn through a script that speaks the
+protocol (it reads the request and writes the answer) and returns what
+the test wants kept; the property closes over its own Mutex in the script
+to keep what each connection sent, and the reference's KIND client dials
+the same address, so both meet the same answer and their results (and,
+where the protocol's requests are comparable, their bytes) can be
+compared. The serve task runs beside the clients.
+
+```
+fn peer_listen(net: Net) -> Listener ! NetErr
+fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (net.listen, sync)) -> () ! NetErr
+```
+
+A test that uses a peer declares `uses (net, clock)`; without `--real`
+the fake listener and connections serve it in memory, and the reference
+client needs `--real`.
+
 ---
 
 ## 9. std/path

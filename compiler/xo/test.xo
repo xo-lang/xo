@@ -252,10 +252,27 @@ struct TestOpts {
 
 /// Whether the run takes test t: --run's text and the --watch selection.
 fn selected(o: TestOpts, t: TestInfo) -> Bool {
-  if o.fuzz && !(t.prop && t.skip.is_empty() && (t.effects.is_empty() || fuzz_fakes(t)) && run_matches(o.fuzz_pat, t.name)) {
+  if o.fuzz && !(t.prop && t.skip.is_empty() && (t.effects.is_empty() || fuzz_fakes(t) || (o.real && fuzz_peer(t))) && run_matches(o.fuzz_pat, t.name)) {
     return false
   }
   run_matches(o.run, t.name) && (o.only.is_empty() || o.only.contains(t.name))
+}
+
+/// Whether `xo test --fuzz --real` runs property test t though it declares
+/// effects a real peer needs (decision 0764 addendum, task #1519): the
+/// loopback listener and dialer a peer fixture uses (net.listen, net.dial)
+/// and the Mutex its serve script shares (sync), each named exactly; any
+/// other effect keeps the test out even with --real.
+fn fuzz_peer(t: TestInfo) -> Bool {
+  if !t.prop || t.effects.is_empty() {
+    return false
+  }
+  for e in t.effects {
+    if e != "net.listen" && e != "net.dial" && e != "sync" && e != "rand" && e != "clock" {
+      return false
+    }
+  }
+  true
 }
 
 /// Whether `xo test --fuzz` runs property test t on the fakes though it

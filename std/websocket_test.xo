@@ -930,3 +930,90 @@ test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g:
     g.expect("encode", msg, b.to_hex())
   }
 }
+
+// The peer property (decision 0764 item 9, task #1519): one hostile server
+// speaks the WebSocket handshake and sends drawn post-handshake frames;
+// std/websocket's client and gorilla's must accept it and read the same
+// message, so std's client is checked against a server it did not write.
+// The reference runs after this test process exits (xo serves the
+// XO-PROP-EXPECT lines then), so its input is the drawn frames and it
+// replays them on a listener of its own (decision 0764's addendum).
+
+/// The hostile server's post-handshake bytes: a text (0x81) or binary
+/// (0x82) message, unmasked as a server's frames are, drawn from the case.
+fn wz_peer_frames(g: testing.Gen) -> Bytes {
+  let binary = g.chance(2)
+  let n = g.int_in(1, 64)
+  var bs: List[UInt8] = []
+  var i = 0
+  while i < n {
+    bs.push(if binary { UInt8(g.int_in(0, 255)) } else { UInt8(g.int_in(32, 126)) })
+    i += 1
+  }
+  var f = BytesBuilder.new()
+  f.write_byte(if binary { 0x82 } else { 0x81 })
+  f.write_byte(UInt8(n))
+  f.write(Bytes.from_list(bs))
+  f.freeze()
+}
+
+/// One connection of the hostile WebSocket server: answers the handshake
+/// with the accept key for the request's key, sends the drawn frames, then
+/// reads until the client closes; what the client sent is kept.
+fn wz_peer_script(c: ServerConn, frames: Bytes) -> Bytes uses net.listen {
+  var got = b""
+  while got.find("\r\n\r\n".bytes()) is None {
+    let b = c.read(4096).or_fault("read") ?? b""
+    if b.is_empty() {
+      return got
+    }
+    got = got + b
+  }
+  var key = ""
+  for line in got.to_str_lossy().split("\r\n") {
+    if line.to_lower().starts_with("sec-websocket-key:") {
+      key = line[18..].trim()
+    }
+  }
+  let acc = base64.encode(crypto.digest(crypto.Hash.Sha1, (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").bytes()))
+  let out = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n").bytes() + frames
+  c.write(out).or_fault("write")
+  while true {
+    let b = c.read(4096).or_fault("read") ?? b""
+    if b.is_empty() {
+      break
+    }
+  }
+  got
+}
+
+test "std/websocket's client reads the message gorilla's does from one hostile server (task #1519)" for g: testing.Gen uses net.dial, net.listen, sync {
+  testing.reference("websocket")
+  let frames = wz_peer_frames(g)
+  let l = testing.peer_listen(os.net).or_fault("peer")
+  var kept = Mutex[List[Bytes]].new([])
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(1, l, fn(c, i) {
+        let got = wz_peer_script(c, frames)
+        kept.with(fn(var xs: List[Bytes]) -> () { xs.push(got) })
+        got
+      }).or_fault("serve")
+    })
+    let want = match dial(os.net, "ws://${l.addr()}/") {
+      Err(_) => "err"
+      Ok(conn) => {
+        let got = match conn.read() {
+          Err(_) => "err"
+          Ok(m) => if m.kind == Kind.Text { "ok t:" + m.data.to_hex() } else { "ok b:" + m.data.to_hex() }
+        }
+        conn.close().ignore_err("close")
+        got
+      }
+    }
+    g.expect("client", frames, want)
+  }
+  let got = kept.with_read(fn(xs: List[Bytes]) -> List[Bytes] { xs })
+  expect(got.len()) == 1
+  l.close()
+}

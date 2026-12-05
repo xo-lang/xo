@@ -171,6 +171,29 @@ long, with hostile values, and keeps what fails.
    at stage F. Its Go backend column ends with ADR 0746 (use go removal)
    anyway.
 
+### Addendum (2026-12-05, task #1519): the peer fixture and the reference's replay
+
+Item 9's "dials the address in the case line" cannot work as written: `xo
+test` serves a case's XO-PROP-EXPECT lines only after the test process
+exits (compiler/xo/test.xo parse_run), so the reference program runs when
+the test's peer is gone. Item 9 reads instead: the case line's input is
+the bytes the hostile server serves after its protocol's handshake; KIND
+`client` replays them on a loopback listener of its own, runs its real
+client against it (answering the handshake for that client's own key
+where the protocol has one), and answers what its client returned. The
+Xo side serves the same drawn bytes with std/testing's peer fixture,
+`peer_listen(net)` and `peer_serve(n, l, script)`: the script reads the
+client's request, writes the answer and returns what the test keeps (the
+property closes over a Mutex). Both sides render their client's result
+the same way; corpus files store the served bytes as the input and Go's
+result as `want`.
+
+`--fuzz` admits a property's `net.listen`, `net.dial` and `sync` under
+`--real` and no other effect (compiler/xo/test.xo fuzz_peer); without
+`--real`, decision 0786's fakes rule still holds. The first user is
+std/websocket's client against gorilla's (std/websocket_test.xo and
+internal/goref/websocket's `client`).
+
 ## Stages and the migration of every harness
 
 - **A** Gen and testing.hostile_*, with tests. Built 2026-11-23:

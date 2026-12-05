@@ -1,5 +1,20 @@
 # std/websocket changes
 
+## 2026-12-05: test: the client's handshake and first message as a peer property (task #1519)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1519 (decision 0764 item 9's peer references; the first user of std/testing's peer_listen/peer_serve)
+- Go reference: github.com/gorilla/websocket v1.5.3 Dialer.Dial and ReadMessage (internal/goref/websocket's "client", replaying the served frames on its own loopback listener)
+- Test: std/websocket_test.xo "std/websocket's client reads the message gorilla's does from one hostile server (task #1519)"
+- Shipped in: not yet released
+- Timing: none
+
+The property draws the post-handshake bytes a hostile server sends, runs
+std/websocket's dial and read against a peer_serve script that answers the
+handshake for the client's own key, and asks gorilla's Dialer and
+ReadMessage for its answer over the same bytes.
+
 ## 2026-12-04: test: the frames and errors of gorilla/websocket v1.5.3 as a property (task #1407)
 
 - Kind: test

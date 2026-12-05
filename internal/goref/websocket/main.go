@@ -13,11 +13,20 @@
 //     encoded as one string. A text message that is not UTF-8 is the error
 //     std/websocket documents ("websocket: invalid UTF-8 in text frame");
 //     gorilla leaves that check to the application.
+//   - client: the input is the bytes a hostile server sends after the
+//     WebSocket handshake (the post-handshake frames); this program
+//     replays them on a loopback listener of its own, answering the
+//     handshake's accept for the client's own key, and the answer is the
+//     first message gorilla's Dialer read ("ok t:<hex>" or "ok b:<hex>"),
+//     or "err" (task #1519; xo serves the reference after the test process
+//     exits, so the reference cannot dial the test's own peer).
 package main
 
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -149,6 +158,61 @@ func answer(kind string, in []byte) (string, bool) {
 	case "decode":
 		// the decoded messages and error as one hex string
 		return hex.EncodeToString([]byte(decodeFrames(in))), true
+	case "client":
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return "err", true
+		}
+		defer ln.Close()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			br := bufio.NewReader(c)
+			var head bytes.Buffer
+			for {
+				line, err := br.ReadString('\n')
+				if err != nil {
+					return
+				}
+				head.WriteString(line)
+				if line == "\r\n" || line == "\n" {
+					break
+				}
+			}
+			key := ""
+			for _, line := range strings.Split(head.String(), "\r\n") {
+				if strings.HasPrefix(strings.ToLower(line), "sec-websocket-key:") {
+					key = strings.TrimSpace(line[len("sec-websocket-key:"):])
+				}
+			}
+			sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+			acc := base64.StdEncoding.EncodeToString(sum[:])
+			fmt.Fprintf(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", acc)
+			c.Write(in)
+			io.Copy(io.Discard, c)
+		}()
+		d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+		c, _, err := d.Dial("ws://"+ln.Addr().String()+"/", nil)
+		if err != nil {
+			<-done
+			return "err", true
+		}
+		mt, data, err := c.ReadMessage()
+		c.Close()
+		<-done
+		if err != nil {
+			return "err", true
+		}
+		k := "t"
+		if mt == websocket.BinaryMessage {
+			k = "b"
+		}
+		return "ok " + k + ":" + hex.EncodeToString(data), true
 	}
 	return "", false
 }
