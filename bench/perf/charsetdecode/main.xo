@@ -1,0 +1,59 @@
+// charsetdecode: std/charset's multibyte decode speed (task #1469).
+// A 1 MiB Shift JIS text of ASCII runs and kanji, decoded 20 times
+// (sjis), 20 times as GB18030 and 20 times of a 1 MiB mostly ASCII text
+// (ascii); prints `<workload> <checksum>`.
+use std/charset
+
+fn text() -> Bytes {
+  var b = BytesBuilder.new()
+  while b.len() < 1 << 20 {
+    b.write("hello world, the quick brown fox. ".bytes())
+    b.write_byte(0x93)
+    b.write_byte(0xFA)
+    b.write_byte(0x96)
+    b.write_byte(0x7B)
+  }
+  b.freeze()
+}
+
+fn main(os: Os) uses stdio, env {
+  let w0 = os.env.args().get(0) ?? "all"
+  let w = if w0 == "all" { "sjis" } else { w0 }
+  var data = text()
+  var n = 0
+  if w0 == "all" {
+    var a = BytesBuilder.new()
+    while a.len() < 1 << 20 {
+      a.write("hello world, the quick brown fox. ".bytes())
+    }
+    data = a.freeze()
+  }
+  if w == "sjis" {
+    for _ in 0..20 {
+      let s = charset.decode(data, charset.Charset.Sjis, lossy: true) ?? e => fault("${e}")
+      n += s.len()
+    }
+  } else if w == "gb18030" {
+    for _ in 0..20 {
+      let s = charset.decode(data, charset.Charset.Gb18030, lossy: true) ?? e => fault("${e}")
+      n += s.len()
+    }
+  }
+  if w0 == "all" {
+    let d2 = text()
+    for _ in 0..20 {
+      let s = charset.decode(d2, charset.Charset.Gb18030, lossy: true) ?? e => fault("${e}")
+      n += s.len()
+    }
+    for _ in 0..20 {
+      let s = charset.decode(d2, charset.Charset.Sjis, lossy: true) ?? e => fault("${e}")
+      n += s.len()
+    }
+  } else if w == "ascii" {
+    for _ in 0..20 {
+      let s = charset.decode(data, charset.Charset.EucKr, lossy: true) ?? e => fault("${e}")
+      n += s.len()
+    }
+  }
+  os.stdio.println("${w} ${n}")
+}
