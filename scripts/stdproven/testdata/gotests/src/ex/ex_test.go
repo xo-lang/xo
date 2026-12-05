@@ -109,6 +109,41 @@ var calls = []struct{ in string }{
 	{mustTwo("a", "b")},
 }
 
+// math.Float32frombits and Float64frombits of an integer literal read as
+// the integer (x448/float16's wantF32toF16bits; task #1549); of anything
+// else, or math.Float32bits, skipped
+var bits = []struct {
+	in  float32
+	out uint16
+}{
+	{in: math.Float32frombits(0x00000001), out: 0x0000},
+	{in: math.Float32frombits(0x7f800000), out: 0x7c00},
+	{in: float32(math.Float64frombits(0x3ff0000000000000)), out: 0x3c00},
+	{in: math.Float32frombits(n), out: 1},
+	{in: 1.5, out: 0x3e00},
+}
+
+// a :const field takes another package's exported constant as PKG.NAME
+// (pquerna/otp's hotp tables; task #1549), not its unexported one
+var algs = []struct {
+	n    uint64
+	mode int
+}{
+	{0, otp.AlgorithmSHA1},
+	{1, otp.algorithmX},
+	{2, Debug},
+}
+
+// time's units fold to nanoseconds, time.Duration of a constant too; a
+// float conversion inside does not (x/time/rate's TestEvery; task #1549)
+var durs = []time.Duration{
+	10 * time.Millisecond,
+	-1,
+	time.Duration(math.MaxInt64),
+	time.Duration(2.5 * float64(time.Second)),
+	2 * time.Hour,
+}
+
 func mustParse(s string) string { return s }
 
 func mustTwo(a, b string) string { return a + b }

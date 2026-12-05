@@ -1,0 +1,7 @@
+# x448/float16 v0.8.4's test table run through std/float16 (stdproven
+# gotests, decision 0720, task #1549): PKG FILE VAR FIELDS KIND.
+# wantF32toF16bits: each in is math.Float32frombits of a literal, read as
+# its bits; f32to16 is Fromfloat32(in).Bits() against half_bits, f16to32
+# is Frombits(out).Float32()'s bits against half_value.
+github.com/x448/float16 float16_test.go wantF32toF16bits in f32to16
+github.com/x448/float16 float16_test.go wantF32toF16bits out f16to32

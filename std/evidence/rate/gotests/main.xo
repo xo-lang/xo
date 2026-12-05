@@ -1,0 +1,34 @@
+// The Xo side of std/rate's gotests evidence (decision 0720, task #1549):
+// main CASES prints, for each case line `KIND<TAB>B64...`, the base64 of
+// std/rate's result as text, as go/main.go prints package rate's. Kind
+// every: rate.every of the interval in nanoseconds, as its float64 bits.
+// See scripts/stdproven/gotests.go.
+use std/rate
+use std/base64
+
+fn run(kind: Str, inp: List[Str]) -> Str {
+  let n = match Int.parse(inp[0]) {
+    Some(v) => v
+    None => return "bad input ${inp[0]}"
+  }
+  match kind {
+    "every" => "${rate.every(Duration.from_nanos(n)).to_bits()}"
+    _ => "unknown kind ${kind}"
+  }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let text = os.fs.read_text(args[0])?
+  for line in text.split("\n") {
+    if line.is_empty() {
+      continue
+    }
+    let f = line.split("\t")
+    var inp: List[Str] = []
+    for s in f[1..f.len()] {
+      inp.push(base64.decode(s)?.to_str() ?? "")
+    }
+    os.stdio.println(base64.encode(run(f[0], inp).bytes()))
+  }
+}

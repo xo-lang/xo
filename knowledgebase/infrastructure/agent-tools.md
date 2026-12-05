@@ -1258,7 +1258,13 @@ conversion of a literal (`[]byte("...")`) reads as the literal and
 `strings.Repeat(LIT, N)` as its text, and a call of one literal to a
 function named `must...` or `Must...` (`mustIP("::1")`,
 `netip.MustParsePrefix(...)`) as the literal, which the adapters parse
-(std/evidence/netip/gotests); a `NAME:bytes` field keeps text
+(std/evidence/netip/gotests). Since task #1549 (2026-12-05):
+`math.Float32frombits(LIT)` and `Float64frombits(LIT)` read as the
+integer bits (std/evidence/float16/gotests), time's units
+(`10 * time.Millisecond`) and `time.Duration(N)` fold to nanoseconds
+(std/evidence/rate/gotests), and a `:const` field takes another
+package's exported constant as `PKG.NAME` (`otp.AlgorithmSHA1`,
+std/evidence/otp/gotests); a `NAME:bytes` field keeps text
 that is not UTF-8 (other fields skip it), for an adapter that reads
 that input as Bytes (std/evidence/gif/gotests). A `NAME:json` field
 reads a slice of strings, or of structs of them, as JSON (nil `null`,

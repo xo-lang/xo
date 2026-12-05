@@ -1,5 +1,16 @@
 # std/rate changes
 
+## 2026-12-05: test: x/time/rate's TestEvery table through stdproven gotests (task #1549)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1549 (std test gaps: modules with a pinned Go module whose test tables were not run, notes/xo-lang-2/std-gaps-2026-12-05.md)
+- Go reference: golang.org/x/time v0.16.0 rate/rate_test.go TestEvery
+- Test: std/evidence/rate/gotests (every: rate.every's float64 bits against Every's); 12 of the table's 13 rows (the one written with a float conversion is skipped), 0 mismatches on arm64 and llvm
+- Shipped in: not yet released
+
+rate.every of each TestEvery interval, zero, negative and time.Duration(math.MaxInt64) included, is bit for bit Go's Every.
+
 ## 2026-12-04: test: a Go-reference property against golang.org/x/time/rate v0.16.0
 
 - Kind: test

@@ -419,6 +419,24 @@ func stringLit(e ast.Expr) (string, bool) {
 				}
 			}
 		}
+		// math.Float32frombits or Float64frombits of an integer literal is
+		// the integer, the bits the adapters read back (x448/float16's
+		// wantF32toF16bits; task #1549); float32(...) and float64(...) of
+		// one are the same bits
+		if len(e.Args) == 1 && !e.Ellipsis.IsValid() {
+			if sel, ok := e.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "math" && (sel.Sel.Name == "Float32frombits" || sel.Sel.Name == "Float64frombits") && intLit(e.Args[0]) {
+					return stringLit(e.Args[0])
+				}
+			}
+			if id, ok := e.Fun.(*ast.Ident); ok && (id.Name == "float32" || id.Name == "float64") {
+				if c, ok := e.Args[0].(*ast.CallExpr); ok {
+					if sel, ok := c.Fun.(*ast.SelectorExpr); ok && strings.HasSuffix(sel.Sel.Name, "frombits") {
+						return stringLit(e.Args[0])
+					}
+				}
+			}
+		}
 		// a must function of one literal (mustIP("1.2.3.4"),
 		// netip.MustParseAddr("::1")) is the literal: the adapters parse it
 		if len(e.Args) == 1 && !e.Ellipsis.IsValid() && mustCall(e.Fun) {
@@ -570,6 +588,21 @@ func intConst(e ast.Expr) (constant.Value, bool) {
 				return constant.MakeFromLiteral(v, token.INT, 0), true
 			}
 		}
+		// time's units as nanoseconds (x/time/rate's TestEvery writes
+		// 10 * time.Millisecond; task #1549)
+		if x, ok := e.X.(*ast.Ident); ok && x.Name == "time" {
+			if v, ok := timeUnits[e.Sel.Name]; ok {
+				return constant.MakeInt64(v), true
+			}
+		}
+		return nil, false
+	case *ast.CallExpr:
+		// time.Duration(N) of an integer constant is N (task #1549)
+		if sel, ok := e.Fun.(*ast.SelectorExpr); ok && len(e.Args) == 1 && !e.Ellipsis.IsValid() {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "time" && sel.Sel.Name == "Duration" {
+				return intConst(e.Args[0])
+			}
+		}
 		return nil, false
 	case *ast.BasicLit:
 		if e.Kind != token.INT && e.Kind != token.CHAR {
@@ -617,6 +650,12 @@ func intConst(e ast.Expr) (constant.Value, bool) {
 	return nil, false
 }
 
+// timeUnits is time's Duration units in nanoseconds.
+var timeUnits = map[string]int64{
+	"Nanosecond": 1, "Microsecond": 1e3, "Millisecond": 1e6, "Second": 1e9,
+	"Minute": 60e9, "Hour": 3600e9,
+}
+
 // mathLimits is math's integer limit constants (MaxInt and MaxUint as on
 // a 64-bit target, which the tables assume).
 var mathLimits = map[string]string{
@@ -629,11 +668,16 @@ var mathLimits = map[string]string{
 }
 
 // constNames is an exported constant of the table's package, or a | of
-// them, as its names (`Debug|AlignRight`), for a NAME:const field.
+// them, as its names (`Debug|AlignRight`), for a NAME:const field; one of
+// another package is PKG.NAME (pquerna/otp's hotp tables name
+// otp.AlgorithmSHA1; task #1549).
 func constNames(e ast.Expr) (string, bool) {
 	switch e := e.(type) {
 	case *ast.Ident:
 		return e.Name, ast.IsExported(e.Name)
+	case *ast.SelectorExpr:
+		pkg, ok := e.X.(*ast.Ident)
+		return pkg.Name + "." + e.Sel.Name, ok && ast.IsExported(e.Sel.Name)
 	case *ast.BinaryExpr:
 		if e.Op != token.OR {
 			return "", false

@@ -62,6 +62,11 @@ func TestGoTableCases(t *testing.T) {
 		{"limits", ".", []string{"0 18446744073709551613", "1 -9223372036854775807", "2 2147483647", "3 127"}, 2},
 		{"sums", "n", []string{"0 3", "1 ab"}, 0},
 		{"calls", "in", []string{"0 ababab", "1 xy", "5 p", "6 q"}, 4},
+		{"durs", ".", []string{"0 10000000", "1 -1", "2 9223372036854775807", "4 7200000000000"}, 1},
+		{"algs", "n,mode:const", []string{"0 0|otp.AlgorithmSHA1", "2 2|Debug"}, 1},
+		// math.Float32frombits and Float64frombits of an integer are the
+		// integer, through a float32(...) conversion too (task #1549)
+		{"bits", "in,out", []string{"0 1|0", "1 2139095040|31744", "2 4607182418800017408|15360"}, 2},
 	}
 	for _, tt := range tests {
 		tab := goTable{pkg: "ex", file: "ex_test.go", name: tt.name, fields: strings.Split(tt.fields, ","), kind: "k"}

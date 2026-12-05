@@ -1,0 +1,36 @@
+// The Xo side of std/float16's gotests evidence (decision 0720, task
+// #1549): main CASES prints, for each case line `KIND<TAB>B64...`, the
+// base64 of std/float16's result as text, as go/main.go prints package
+// float16's. Kind f32to16: half_bits of the binary32 whose bits the input
+// is; kind f16to32: half_value's binary32 bits for the half bits.
+// See scripts/stdproven/gotests.go.
+use std/float16
+use std/base64
+
+fn run(kind: Str, inp: List[Str]) -> Str {
+  let n = match Int.parse(inp[0]) {
+    Some(v) => v
+    None => return "bad input ${inp[0]}"
+  }
+  match kind {
+    "f32to16" => "${float16.half_bits(Float(Float32.from_bits(UInt32(n))))}"
+    "f16to32" => "${float16.half_value(UInt16(n)).to_bits()}"
+    _ => "unknown kind ${kind}"
+  }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let text = os.fs.read_text(args[0])?
+  for line in text.split("\n") {
+    if line.is_empty() {
+      continue
+    }
+    let f = line.split("\t")
+    var inp: List[Str] = []
+    for s in f[1..f.len()] {
+      inp.push(base64.decode(s)?.to_str() ?? "")
+    }
+    os.stdio.println(base64.encode(run(f[0], inp).bytes()))
+  }
+}

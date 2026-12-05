@@ -1,0 +1,53 @@
+// The Xo side of std/otp's gotests evidence (decision 0720, task #1549):
+// main CASES prints, for each case line `KIND<TAB>B64...`, the base64 of
+// std/otp's result as text, as go/main.go prints package otp's. Kinds:
+// hgen (hotp, six digits), hval (hotp's code equal to the table's), tgen
+// (totp, eight digits, period 30) and tval (verify with skew 0 found the
+// code's step).
+// See scripts/stdproven/gotests.go.
+use std/otp
+use std/crypto
+use std/base64
+
+fn secret(mode: Str) -> (Bytes, crypto.Hash)? {
+  match mode {
+    "otp.AlgorithmSHA1" => Some((b"12345678901234567890", crypto.Hash.Sha1))
+    "otp.AlgorithmSHA256" => Some((b"12345678901234567890123456789012", crypto.Hash.Sha256))
+    "otp.AlgorithmSHA512" => Some((b"1234567890123456789012345678901234567890123456789012345678901234", crypto.Hash.Sha512))
+    _ => None
+  }
+}
+
+fn run(kind: Str, inp: List[Str]) -> Str {
+  let n = match Int.parse(inp[0]) {
+    Some(v) => v
+    None => return "bad input ${inp[0]}"
+  }
+  let (sec, alg) = match secret(inp[2]) {
+    Some(p) => p
+    None => return "unknown mode ${inp[2]}"
+  }
+  match kind {
+    "hgen" => otp.hotp(sec, n, digits: 6, algo: alg)
+    "hval" => "${otp.hotp(sec, n, digits: 6, algo: alg) == inp[1]}"
+    "tgen" => otp.totp(sec, n, period: 30, digits: 8, algo: alg)
+    "tval" => "${otp.verify(sec, inp[1], n, period: 30, digits: 8, algo: alg, skew: 0).is_some()}"
+    _ => "unknown kind ${kind}"
+  }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let text = os.fs.read_text(args[0])?
+  for line in text.split("\n") {
+    if line.is_empty() {
+      continue
+    }
+    let f = line.split("\t")
+    var inp: List[Str] = []
+    for s in f[1..f.len()] {
+      inp.push(base64.decode(s)?.to_str() ?? "")
+    }
+    os.stdio.println(base64.encode(run(f[0], inp).bytes()))
+  }
+}

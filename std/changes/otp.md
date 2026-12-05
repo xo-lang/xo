@@ -1,5 +1,16 @@
 # std/otp changes
 
+## 2026-12-05: test: pquerna/otp's RFC 4226 and RFC 6238 tables through stdproven gotests (task #1549)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1549 (std test gaps: modules with a pinned Go module whose test tables were not run, notes/xo-lang-2/std-gaps-2026-12-05.md)
+- Go reference: github.com/pquerna/otp v1.5.0 hotp/hotp_test.go and totp/totp_test.go rfcMatrixTCs
+- Test: std/evidence/otp/gotests (hgen, hval: hotp at six digits by counter; tgen, tval: totp and verify at eight digits, period 30, skew 0); 56 cases, 0 mismatches on arm64 and llvm
+- Shipped in: not yet released
+
+Each row of both RFC matrices (SHA-1, SHA-256 and SHA-512 with the RFCs' per-algorithm secrets) generates and validates through std/otp and through pquerna/otp, the results compared.
+
 ## 2026-12-05: test: Key.image in the Go reference property; the differential harness goes (task #1495)
 
 - Kind: test

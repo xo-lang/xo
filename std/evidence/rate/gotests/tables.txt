@@ -1,0 +1,5 @@
+# golang.org/x/time v0.16.0's rate test table run through std/rate
+# (stdproven gotests, decision 0720, task #1549): PKG FILE VAR FIELDS KIND.
+# TestEvery's intervals (time's units folded to nanoseconds); every is
+# Every's Limit as its float64 bits against rate.every's.
+golang.org/x/time/rate rate_test.go TestEvery.cases interval every

@@ -1,0 +1,10 @@
+# pquerna/otp v1.5.0's RFC 4226 and RFC 6238 tables run through std/otp
+# (stdproven gotests, decision 0720, task #1549): PKG FILE VAR FIELDS KIND.
+# The secret is each table's variable for the algorithm (secSha1,
+# secSha256, secSha512: the RFCs' ASCII secrets), which both adapters
+# take from the Mode field. hgen and hval: six digits by counter; tgen and
+# tval: eight digits at the Unix second TS, period 30, skew 0.
+github.com/pquerna/otp/hotp hotp_test.go rfcMatrixTCs Counter,TOTP,Mode:const hgen
+github.com/pquerna/otp/hotp hotp_test.go rfcMatrixTCs Counter,TOTP,Mode:const hval
+github.com/pquerna/otp/totp totp_test.go rfcMatrixTCs TS,TOTP,Mode:const tgen
+github.com/pquerna/otp/totp totp_test.go rfcMatrixTCs TS,TOTP,Mode:const tval

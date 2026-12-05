@@ -1,5 +1,16 @@
 # std/float16 changes
 
+## 2026-12-05: test: Go's float16 test table through stdproven gotests (task #1549)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1549 (std test gaps: modules with a pinned Go module whose test tables were not run, notes/xo-lang-2/std-gaps-2026-12-05.md)
+- Go reference: x448/float16 v0.8.4 float16_test.go wantF32toF16bits
+- Test: std/evidence/float16/gotests (f32to16: half_bits of each row's binary32 against Fromfloat32(...).Bits(); f16to32: half_value of each row's half bits against Frombits(...).Float32()); 456 cases, 0 mismatches on arm64 and llvm
+- Shipped in: not yet released
+
+The 228 rows of x448/float16's conversion table run through std/float16 in both directions, each result compared with Go's own; the expected values in the table are not used, Go's answer is.
+
 ## 2026-12-04: test: bfloat16 rounding of every binary32 class against bench/perf/float16's Go twin
 
 - Kind: test
