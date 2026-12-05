@@ -122,6 +122,11 @@ pub fn preloads_for(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.read {
     let p = name[0..i + (tail.find(".") ?? tail.len())]
     if p.starts_with("std/") || p.starts_with("native/") {
       cands.push(p)
+    } else if !p.starts_with(".") && !p.starts_with("/") {
+      // a dependency's module by its import path (task #1516: `xo doc
+      // github.com/xo-lang/aws/s3.Options` in a program that does not
+      // import it): the checker loads it by the xo.mod root owning it
+      return [p]
     }
   } else {
     // a module's name is snake_case; `Chan.new` names a type's member

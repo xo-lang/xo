@@ -1457,3 +1457,38 @@ fn line_span(line: Int) -> Span {
   let l = if line < 1 { 1 } else { line }
   Span{start: parser.Pos{offset: 0, line: l, col: 1}, end: parser.Pos{offset: 0, line: l, col: 1}}
 }
+
+/// The module path a bare name stands for in the xo.mod at or above dir
+/// (task #1516): a require whose local name (its last path segment, as an
+/// import's) is name, so `xo doc azblob` in a program that requires
+/// github.com/xo-lang/azure/storage/azblob documents that module as
+/// `xo def azblob.Client` finds its declarations; "" for none (no xo.mod,
+/// or no such require). The module's own path counts too.
+pub fn required_module_named(os: Os, dir: Str, name: Str) -> Str uses fs.read {
+  if name.is_empty() || name.contains("/") || name.contains(".") {
+    return ""
+  }
+  var d = dir
+  for _ in 0..64 {
+    if let Ok(data) = os.fs.read(join(d, "xo.mod")) {
+      let (mf, _) = parse_mod_file(join(d, "xo.mod"), d, data)
+      let f = mf ?? return ""
+      if local_name(f.path).0 == name {
+        return f.path
+      }
+      for r in f.reqs {
+        if local_name(r.path).0 == name {
+          return r.path
+        }
+      }
+      return ""
+    }
+    let up = parent_dir(d)
+    if up == d || up.is_empty() {
+      return ""
+    }
+    d = up
+  }
+  ""
+}
+

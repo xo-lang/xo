@@ -74,8 +74,13 @@ fn run_doc(os: Os, ctx: Ctx, args: List[Str]) -> Int {
     }
   } else {
     let dir = fl.get_str("dir")
-    // a std or runtime module loads whether the program imports it or not
-    let pre = if target.starts_with("std/") || target.starts_with("native/llrt/") { [target] } else { [] }
+    // a bare name of a module the xo.mod requires (task #1516: `xo doc
+    // azblob`) is that module's path
+    let req = check.required_module_named(os, abs_path(ctx, dir), target)
+    let target = if req.is_empty() { target } else { req }
+    // a std or runtime module loads whether the program imports it or
+    // not, and so does a dependency's module (task #1516)
+    let pre = if target.starts_with("std/") || target.starts_with("native/llrt/") || target.contains("/") { [target] } else { [] }
     // a lookup by import path: the modules below --dir, as the agent
     // tools find them (decisions 0289, 0345), within the walk's bound
     var lctx = ctx
