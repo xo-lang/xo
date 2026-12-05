@@ -1,4 +1,13 @@
 # std/charset changes
+## 2026-12-05: speed: multibyte decode and encode copy ASCII runs
+
+- Kind: change (speed; no API or behavior change)
+- Commit: this commit
+- Found by: task #1469 (the decode of a mixed Shift JIS text spent 81% of its samples in the per-byte binary search of mb_get)
+- Change: `decode_mb` copies a run of bytes below 0x80 as it is, all four multibyte codecs mapping 0x00 to 0x7F to themselves (x/text's decoders do the same); `encode_mb` and `encode_mb4` write an ASCII rune directly. The binary search runs per multibyte character only.
+- Measure: ab-host origin/main vs ds-1-1469, name charsetdecode, the new bench/perf/charsetdecode program (20 + 20 + 20 decodes of 1 MiB): wall 584.4 ms to 69.09 ms (B/A 0.118, 95% interval 0.113 to 0.122, 4 rounds, Linux aarch64); max rss unchanged at 17644 KiB
+- Test: a time-budget test in std/charset_test.xo decodes 20 MiB of Shift JIS under 150 ms (about 25 ms on the host with the change, 190 ms without); the x/text reference property is unchanged and passes at 5000 cases on seeds 1 to 4
+- Shipped in: not yet released
 ## 2026-12-05: feature: GB18030
 
 - Kind: feature

@@ -478,6 +478,17 @@ fn decode_mb(data: Bytes, tab: List[(Int, Int)], kind: Int, lossy: Bool, name: S
   var i = 0
   while i < n {
     let b = Int(data[i])
+    if b < 0x80 {
+      // the ASCII run as it is (all four codecs map 0x00 to 0x7F to
+      // themselves; x/text's decoders copy such runs too)
+      var j = i + 1
+      while j < n && Int(data[j]) < 0x80 {
+        j += 1
+      }
+      out.write(data[i..j])
+      i = j
+      continue
+    }
     let one = mb_get(tab, code1(b))
     if one >= 0 {
       out.write_rune(Rune(one))
@@ -543,6 +554,11 @@ fn encode_mb(src: Bytes, tab: List[(Int, Int)], name: Str) -> Bytes ! CharsetErr
   var i = 0
   while i < src.len() {
     let (r, size) = src.decode_rune(i)
+    if Int(r) < 0x80 {
+      out.write_byte(UInt8(Int(r)))
+      i += size
+      continue
+    }
     let v = mb_get(tab, Int(r))
     if v < 0 {
       return Err(bad(i, "character U+${hex4(Int(r))} is not in ${name}"))
@@ -564,6 +580,11 @@ fn encode_mb4(src: Bytes, tab: List[(Int, Int)], r4: List[(Int, Int)], name: Str
   var i = 0
   while i < src.len() {
     let (r, size) = src.decode_rune(i)
+    if Int(r) < 0x80 {
+      out.write_byte(UInt8(Int(r)))
+      i += size
+      continue
+    }
     let v = mb_get(tab, Int(r))
     if v >= 0 {
       if v >> 32 == 1 {
