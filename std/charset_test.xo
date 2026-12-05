@@ -183,10 +183,16 @@ test "as x/net/html/charset TestDecode: every label resolves, in either case, an
 // decode is compared with lossy, as x/text and the Encoding Standard
 // replace and never refuse.
 
+/// UTF-8's boundary bytes: ASCII, continuation edges, the leads with
+/// narrowed second bytes (E0, ED, F0, F4) and the bytes no UTF-8 holds
+/// (the alphabet of the retired corpus fuzz's UTF-8 section, task #1539).
+const RO_UTF8_EDGES: List[Int] = [0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xe1, 0xed, 0xef, 0xf0, 0xf3, 0xf4, 0xf5, 0xff]
+
 fn ro_bytes(g: testing.Gen, max: Int) -> Bytes {
   var b: List[UInt8] = []
+  let edges = g.bool()
   for _ in 0..g.int_in(0, max) {
-    b.push(UInt8(g.int_in(0, 255)))
+    b.push(UInt8(if edges { g.pick(RO_UTF8_EDGES) } else { g.int_in(0, 255) }))
   }
   Bytes.from_list(b)
 }

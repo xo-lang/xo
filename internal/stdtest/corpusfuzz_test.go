@@ -6,15 +6,9 @@
 // runs XO_<MOD>FUZZ_SEED (default 2) on XO_<MOD>FUZZ_BACKENDS (default arm64
 // and llvm); its case count is the generated table rows.
 //
-//   - brotli: scripts/stdcorpus/brotlioracle (github.com/andybalholm/brotli),
-//     random inputs at every quality and window, and changed streams;
-//   - charset: charsetoracle (golang.org/x/text/encoding), random text and
-//     bytes through every encoding both ways;
-//   - htmlparse: htmlparseoracle (golang.org/x/net/html Parse and
-//     ParseFragment), random documents from markup pieces;
-//   - htmltok: htmltokoracle (x/net/html's Tokenizer) in each mode;
-//   - publicsuffix: psloracle (golang.org/x/net/publicsuffix), random
-//     domains;
+//   - (brotli, charset, htmlparse, htmltok and publicsuffix are Go-reference
+//     properties in their modules' tests since task #1539; their corpora
+//     stay, and TestBrotliFuzzSeed182 stays as a pinned replay);
 //   - protodesc: protodescoracle (google.golang.org/protobuf's descriptorpb),
 //     random FileDescriptorProtos round tripped byte for byte, and changed
 //     bytes decoded whenever protobuf-go accepts them with UTF-8 strings;
@@ -84,23 +78,18 @@ func corpusFuzz(t *testing.T, gen, env string) {
 	runFuzzDir(t, name, string(text), envBackends("XO_"+env+"_BACKENDS", []string{"arm64", "llvm"}), strings.Count(string(text), "\n  ("))
 }
 
-func TestBrotliFuzz(t *testing.T)       { corpusFuzz(t, "brotli", "BROTLIFUZZ") }
-func TestCharsetFuzz(t *testing.T)      { corpusFuzz(t, "charset", "CHARSETFUZZ") }
-func TestHtmlparseFuzz(t *testing.T)    { corpusFuzz(t, "htmlparse", "HTMLPARSEFUZZ") }
-func TestHtmltokFuzz(t *testing.T)      { corpusFuzz(t, "htmltok", "HTMLTOKFUZZ") }
-func TestPublicsuffixFuzz(t *testing.T) { corpusFuzz(t, "publicsuffix", "PUBLICSUFFIXFUZZ") }
-func TestRandomFuzz(t *testing.T)       { corpusFuzz(t, "random", "RANDOMFUZZ") }
-func TestPreludeFuzz(t *testing.T)      { corpusFuzz(t, "preludefuzz", "PRELUDEFUZZ") }
-func TestProtodescFuzz(t *testing.T)    { corpusFuzz(t, "protodesc", "PROTODESCFUZZ") }
-func TestProtoparseFuzz(t *testing.T)   { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
-func TestMigrateFuzz(t *testing.T)      { corpusFuzz(t, "migratefuzz", "MIGRATEFUZZ") }
-func TestFakenetFuzz(t *testing.T)      { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
-func TestProtowktFuzz(t *testing.T)     { corpusFuzz(t, "protowkt", "PROTOWKTFUZZ") }
-func TestPrototextFuzz(t *testing.T)    { corpusFuzz(t, "prototext", "PROTOTEXTFUZZ") }
-func TestMetricsFuzz(t *testing.T)      { corpusFuzz(t, "metricsfuzz", "METRICSFUZZ") }
-func TestEmbedFuzz(t *testing.T)        { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
-func TestTermFuzz(t *testing.T)         { corpusFuzz(t, "term", "TERMFUZZ") }
-func TestSqliteFuzz(t *testing.T)       { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }
+func TestRandomFuzz(t *testing.T)     { corpusFuzz(t, "random", "RANDOMFUZZ") }
+func TestPreludeFuzz(t *testing.T)    { corpusFuzz(t, "preludefuzz", "PRELUDEFUZZ") }
+func TestProtodescFuzz(t *testing.T)  { corpusFuzz(t, "protodesc", "PROTODESCFUZZ") }
+func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
+func TestMigrateFuzz(t *testing.T)    { corpusFuzz(t, "migratefuzz", "MIGRATEFUZZ") }
+func TestFakenetFuzz(t *testing.T)    { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
+func TestProtowktFuzz(t *testing.T)   { corpusFuzz(t, "protowkt", "PROTOWKTFUZZ") }
+func TestPrototextFuzz(t *testing.T)  { corpusFuzz(t, "prototext", "PROTOTEXTFUZZ") }
+func TestMetricsFuzz(t *testing.T)    { corpusFuzz(t, "metricsfuzz", "METRICSFUZZ") }
+func TestEmbedFuzz(t *testing.T)      { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
+func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
+func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }
 
 // Seeds that found a bug in a generator, kept as tests of their own (#116).
 

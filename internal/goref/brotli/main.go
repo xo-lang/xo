@@ -6,7 +6,11 @@
 //     bytes, or "err " and the error's text;
 //   - enc: the input is a quality byte, a window byte and the data;
 //     a Writer with those WriterOptions (LGWin 0 is the default) and one
-//     Close, the hex of the stream.
+//     Close, the hex of the stream;
+//   - encf: a quality byte, a window byte, a piece count k, k-1 cut points
+//     (two bytes each, big endian, ascending), then the data: a Writer that
+//     writes each piece with a Flush between each two, then Close (the
+//     retired corpus fuzz's flushed streams, task #1539).
 package main
 
 import (
@@ -41,6 +45,28 @@ func answer(kind string, in []byte) (string, bool) {
 		if err := w.Close(); err != nil {
 			return "err " + err.Error(), true
 		}
+		return hex.EncodeToString(o.Bytes()), true
+	case "encf":
+		if len(in) < 3 || len(in) < 3+2*(int(in[2])-1) {
+			return "", false
+		}
+		k := int(in[2])
+		data := in[3+2*(k-1):]
+		var o bytes.Buffer
+		w := brotli.NewWriterOptions(&o, brotli.WriterOptions{Quality: int(in[0]), LGWin: int(in[1])})
+		at := 0
+		for i := 0; i < k; i++ {
+			end := len(data)
+			if i < k-1 {
+				end = int(in[3+2*i])<<8 | int(in[4+2*i])
+			}
+			if i > 0 {
+				w.Flush()
+			}
+			w.Write(data[at:end])
+			at = end
+		}
+		w.Close()
 		return hex.EncodeToString(o.Bytes()), true
 	}
 	return "", false

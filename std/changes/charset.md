@@ -1,4 +1,17 @@
 # std/charset changes
+
+## 2026-12-05: UTF-8's boundary bytes in the Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness's TestCharsetFuzz retired)
+- Go reference: golang.org/x/text and the WHATWG UTF-8 decoder (internal/goref/charset), unchanged
+- Test: std/charset_test.xo "std/charset answers as golang.org/x/text ...": 5000 cases on each of seeds 1 to 4 pass
+- Timing: none
+- Shipped in: not yet released
+
+Half the decoded inputs now draw from the corpus generator's UTF-8 edge alphabet (continuation edges, the narrowed leads E0, ED, F0, F4, bytes no UTF-8 holds), which uniform bytes seldom combine. internal/stdtest's TestCharsetFuzz and its stdproven line are removed; the committed corpus stays.
+
 ## 2026-12-05: speed: the multibyte tables are Bytes literals
 
 - Kind: change (speed and build memory; no API or behavior change)

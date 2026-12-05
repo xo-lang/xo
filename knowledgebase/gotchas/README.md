@@ -1761,3 +1761,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [pipefail-early-reader-sigpipe.md](pipefail-early-reader-sigpipe.md): Observed 2026-12-05 (#1510): under pipefail an awk exit or grep -q after a pipe fails the pipeline by the writer's SIGPIPE; pushq's stdcov check was skipped for fdbc30f8f1.
 - [puts-ledger-shared-by-sequential-gates.md](puts-ledger-shared-by-sequential-gates.md): gates run one after another from one shell replayed each other's puts on a reroute (rc 4, "is gone"); each gate now has its own ledger key (#1531)
 - [retired-fuzz-harness-left-in-stdproven.md](retired-fuzz-harness-left-in-stdproven.md): retiring a fuzz harness must remove its scripts/stdproven harness line; repotest TestFuzzHarnessesExist now refuses the push (#1535)
+- [root-go-build-committed.md](root-go-build-committed.md): a `go build` at the root committed with `git add -A`; TestNoTrackedBinaries guards it

@@ -1,5 +1,17 @@
 # std/brotli changes
 
+## 2026-12-05: flushed Compressor streams and stepped Decompressor reads in the Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the corpus fuzz harness's TestBrotliFuzz retired)
+- Go reference: andybalholm/brotli v1.2.2's Writer with Flush between writes (internal/goref/brotli's new encf kind) and its Reader (dec)
+- Test: std/brotli_test.xo "a Compressor with flushes between writes ..." and "a Decompressor fed a step at a time ...": 3000 cases on each of seeds 1 to 4 pass; a Compressor with its flushes dropped fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+These were the two sections of the corpus generator the encode and decode properties did not draw. internal/stdtest's TestBrotliFuzz and its stdproven line are removed; the committed corpus stays.
+
 ## 2026-12-04: test: google/brotli's test streams, changed streams checked by the brotli CLI, and encodes at every quality and window
 
 - Kind: test (no code change)

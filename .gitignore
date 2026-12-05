@@ -70,3 +70,6 @@ CLAUDE.local.md
 /stability/harness/harness
 # XO_PROF raw CPU profiles (f3c618947a committed one at the root)
 *.xoraw
+
+# a `go build ./scripts/stdproven` at the root (17e51c39fc committed one, task #1539)
+/stdproven

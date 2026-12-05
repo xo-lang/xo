@@ -2663,3 +2663,76 @@ test "decode gives andybalholm/brotli's Reader bytes or error text on changed st
   }
   g.expect("dec", data, a.bytes().to_hex())
 }
+
+// The retired corpus fuzz's stream sections (task #1539): a Compressor
+// written in pieces with a flush between each two is andybalholm's Writer
+// with Flush, byte for byte; a Decompressor fed a stream (whole or changed)
+// a step at a time gives its Reader's bytes or error text, as decode does.
+test "a Compressor with flushes between writes is andybalholm/brotli's Writer with Flush (task #1539)" for g: testing.Gen {
+  testing.reference("brotli")
+  let data = bg_data(g)
+  let q = g.int_in(0, 11)
+  let w = g.pick([0, 10, 16, 22])
+  let k = g.int_in(1, 4)
+  var cuts: List[Int] = []
+  for _ in 0..k - 1 {
+    cuts.push(g.int_in(0, data.len()))
+  }
+  cuts = cuts.sort()
+  var arg = BytesBuilder.new()
+  arg.write_byte(UInt8(q))
+  arg.write_byte(UInt8(w))
+  arg.write_byte(UInt8(k))
+  for c in cuts {
+    arg.write_byte(UInt8(c / 256))
+    arg.write_byte(UInt8(c % 256))
+  }
+  arg.write(data)
+  var e = compressor(q, w)
+  var out = BytesBuilder.new()
+  var at = 0
+  for i in 0..k {
+    let end = if i < k - 1 { cuts[i] } else { data.len() }
+    if i > 0 {
+      out.write(e.flush())
+    }
+    out.write(e.write(data[at..end]))
+    at = end
+  }
+  out.write(e.finish())
+  g.expect("encf", arg.freeze(), out.freeze().to_hex().bytes().to_hex())
+}
+
+test "a Decompressor fed a step at a time gives andybalholm/brotli's Reader bytes or error text (task #1539)" for g: testing.Gen {
+  testing.reference("brotli")
+  var s = encode(bg_data(g), g.int_in(0, 11), g.pick([0, 10, 16]))
+  if s.len() > 0 && g.chance(2) {
+    let i = g.int_in(0, s.len() - 1)
+    var b = BytesBuilder.new()
+    b.write(s[..i])
+    b.write_byte(s[i] ^ (UInt8(1) << UInt8(g.int_in(0, 7))))
+    b.write(s[i + 1..])
+    s = b.freeze()
+  }
+  let step = g.pick([1, 2, 5, 33, 997])
+  var z = decompressor()
+  var out = BytesBuilder.new()
+  var at = 0
+  var err = ""
+  while err == "" && at < s.len() {
+    let e = if at + step < s.len() { at + step } else { s.len() }
+    match z.write(s[at..e]) {
+      Ok(b) => out.write(b)
+      Err(x) => err = x.msg
+    }
+    at = e
+  }
+  if err == "" {
+    match z.finish() {
+      Ok(b) => out.write(b)
+      Err(x) => err = x.msg
+    }
+  }
+  let a = if err == "" { "ok ${out.freeze().to_hex()}" } else { "err ${err}" }
+  g.expect("dec", s, a.bytes().to_hex())
+}
