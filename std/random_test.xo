@@ -147,7 +147,7 @@ test "std/random draws as math/rand/v2's ChaCha8 with std's mappings (reference 
   var ops: List[Str] = []
   var out: List[Str] = []
   for _ in 0..g.int_in(1, 8) {
-    match g.int_in(0, 7) {
+    match g.int_in(0, 8) {
       0 => {
         ops.push("w")
         out.push("${s.word()}")
@@ -172,6 +172,18 @@ test "std/random draws as math/rand/v2's ChaCha8 with std's mappings (reference 
       5 => {
         ops.push("x")
         out.push(exp(s).to_general(17))
+      }
+      8 => {
+        // one Zipf draw (task #1539: the retired random corpus fuzz drew
+        // Zipf; s near 1 and large imax reach hinv's rounding)
+        let zs = if g.chance(4) { g.pick([1.0, 0.5, 1.0032, 1.08]) } else { 1.0 + Float(g.int_in(1, 3000)) / 1000.0 }
+        let zv = if g.chance(4) { g.pick([0.5, 1.0, 3.21, 11.39]) } else { Float(g.int_in(1000, 40000)) / 1000.0 }
+        let zi = g.pick([0, 1, 10, 1000, 1 << 40, g.int_in(0, 1 << 50)])
+        ops.push("z:${zs.to_general(17)}:${zv.to_general(17)}:${zi}")
+        out.push(match zipf(zs, zv, zi) {
+          Some(z) => "${z.draw(s)}"
+          None => "none"
+        })
       }
       6 => {
         let n = g.int_in(0, 12)

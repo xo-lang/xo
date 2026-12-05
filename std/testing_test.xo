@@ -5549,3 +5549,100 @@ test "std/yaml's typed decode is yaml.v3's (task #1495)" for g: testing.Gen {
   }
   g.expect("typed", input, got.bytes().to_hex())
 }
+
+// The prelude's Str, Int and Float text methods against Go's strings and
+// strconv (task #1539, decision 0764 stage F): the port of the preludefuzz
+// corpus fuzz's generator (scripts/stdcorpus/preludefuzz.go), answered by
+// internal/goref/prelude. Each input field is hex, the fields joined by
+// commas.
+const PF_ALPHABET: List[Str] = ["a", "b", "ab", " ", "\t", "\n", "-", ",", "\u{e9}", "\u{65e5}", "\u{263a}", "\u{df}", "\u{130}", "\u{fb00}", "\u{212a}", "\u{3a3}", "\u{3c2}", "\u{a0}", "\u{85}", "\u{2003}", "\u{3000}", "x", "A", "Z"]
+
+fn pf_text(g: testing.Gen, max: Int) -> Str {
+  var b = StrBuilder.new()
+  for _ in 0..g.int_in(0, max) {
+    b.write(g.pick(PF_ALPHABET))
+  }
+  b.freeze()
+}
+
+fn pf_in(fields: List[Str]) -> Bytes {
+  fields.map(fn(f) { f.bytes().to_hex() }).join(",").bytes()
+}
+
+fn pf_opt(x: Int?) -> Str {
+  match x {
+    Some(i) => "${i}"
+    None => "none"
+  }
+}
+
+test "the prelude's Str methods are Go's strings on random and hostile text (task #1539)" for g: testing.Gen {
+  testing.reference("prelude")
+  let k = g.int_in(0, 4)
+  let s = if k == 0 {
+    pf_text(g, 3) + g.pick(testing.hostile_cut_utf8("\u{65e5}\u{672c}\u{263a}\u{e9}")).to_str_lossy() + g.pick(testing.hostile_utf8()).to_str_lossy() + pf_text(g, 3)
+  } else {
+    pf_text(g, 12)
+  }
+  let a = if k == 0 { g.pick(testing.hostile_utf8()).to_str_lossy() } else if k == 1 { "" } else { pf_text(g, 2) }
+  let b = pf_text(g, 2)
+  let n = if g.chance(7) { g.pick(testing.hostile_ints()) } else { g.int_in(-2, 4) }
+  let cut = match s.cut(a) {
+    Some((x, y)) => x + "\u{1e}" + y
+    None => "none"
+  }
+  let got = [
+    s.split(a).join("\u{1e}"), s.split_n(a, n).join("\u{1e}"), cut, s.fields().join("\u{1e}"),
+    "${s.count(a)}", pf_opt(s.find(a)), pf_opt(s.rfind(a)), "${s.contains(a)}",
+    s.replace(a, b), s.replace_n(a, b, n), s.trim_chars(a), s.to_upper(), s.to_lower(),
+    "${s.equal_fold(a)}",
+  ].join("\u{1f}")
+  g.expect("str", pf_in([s, a, b, "${n}"]), got.bytes().to_hex())
+}
+
+const PF_PIECES: List[Str] = ["0", "1", "7", "9", "_", "-", "+", "x", "0x", "0b", "0o", ".", "e", "E", "p", "z", "Z", "inf", "NaN", "Infinity", " ", "f", "a"]
+
+test "Int.parse, parse_base and Float.parse are Go's ParseInt and ParseFloat (task #1539)" for g: testing.Gen {
+  testing.reference("prelude")
+  let text = match g.int_in(0, 5) {
+    0 => g.pick(testing.hostile_digits())
+    1 => g.pick(["", "-", "+"]) + g.pick(testing.hostile_hex())
+    2 => g.pick(testing.hostile_ints()).to_str_base(g.pick([10, 16]))
+    _ => {
+      var b = StrBuilder.new()
+      for _ in 0..g.int_in(1, 8) {
+        b.write(g.pick(PF_PIECES))
+      }
+      b.freeze()
+    }
+  }
+  let base = if g.chance(3) { g.int_in(2, 36) } else { g.pick([0, 2, 8, 10, 16, 36]) }
+  let f = match Float.parse(text) {
+    Some(x) => if x.is_nan() { "nan" } else { "${x.to_bits()}" }
+    None => "none"
+  }
+  let got = [pf_opt(Int.parse(text)), pf_opt(Int.parse_base(text, base)), f].join("\u{1f}")
+  g.expect("num", pf_in([text, "${base}"]), got.bytes().to_hex())
+}
+
+test "Int.to_str_base and Display are Go's FormatInt (task #1539)" for g: testing.Gen {
+  testing.reference("prelude")
+  let n = if g.bool() { g.pick(testing.hostile_ints()).wrapping_add(if g.bool() { g.int_in(-2, 2) } else { 0 }) } else { g.int() }
+  let base = g.int_in(2, 36)
+  g.expect("int", pf_in(["${n}", "${base}"]), (n.to_str_base(base) + "\u{1f}" + "${n}").bytes().to_hex())
+}
+
+test "Float.to_fixed, to_exp, to_general and Display are Go's FormatFloat (task #1539)" for g: testing.Gen {
+  testing.reference("prelude")
+  var f = match g.int_in(0, 3) {
+    0 => g.pick([0.0, -0.0, 1.0, -1.0, 0.1, 0.5, 1.5, 2.5, 1.0e21, 1.0e-7, 123456789.125, 1.7976931348623157e308, 5.0e-324, 2.2250738585072014e-308, Float.inf, -Float.inf, 9007199254740993.0, 0.000001])
+    1 => Float.from_bits(g.int())
+    _ => (Float(g.int_in(0, 1000000)) / 1000000.0 - 0.5) * 10.0.pow(Float(g.int_in(-20, 19)))
+  }
+  if f.is_nan() {
+    f = 1.0
+  }
+  let prec = g.int_in(-1, 20)
+  let got = [f.to_fixed(prec), f.to_exp(prec), f.to_general(prec), "${f}"].join("\u{1f}")
+  g.expect("flt", pf_in(["${f.to_bits()}", "${prec}"]), got.bytes().to_hex())
+}

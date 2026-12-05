@@ -1,5 +1,20 @@
 # std/random changes
 
+## 2026-12-05: Zipf in the Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the random corpus fuzz retired)
+- Go reference: math/rand/v2's Zipf with every product rounded on its own (internal/goref/random/zipf.go, from scripts/stdcorpus/random.go; new op z:S:V:IMAX)
+- Test: std/random_test.xo "std/random draws as math/rand/v2's ChaCha8 ...": 5000 cases on each of seeds 1 to 4 pass; a draw one too large fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The property drew every std/random mapping but Zipf, which the retired
+TestRandomFuzz drew. TestRandomFuzz and its stdproven line are removed;
+the pinned TestRandomFuzzSeed4, 17 and 87 replays and the committed
+corpus stay.
+
 ## 2026-12-04: test: seeded ChaCha8 rows against Go's distributions and shuffles
 
 - Kind: test

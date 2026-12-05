@@ -21,7 +21,8 @@ import (
 // to_fixed, to_exp, to_general and Display. preludeFuzzSeed is
 // XO_PRELUDEFUZZ_SEED (default 0, the committed corpus), added to the
 // generator's seeds: internal/stdtest/corpusfuzz_test.go's TestPreludeFuzz
-// runs fresh seeds (task #389).
+// ran fresh seeds (task #389) until task #1539 moved the fresh draws to
+// std/testing_test.xo's Go-reference properties (internal/goref/prelude).
 func preludeFuzzSeed() int64 {
 	seed, _ := strconv.ParseInt(os.Getenv("XO_PRELUDEFUZZ_SEED"), 10, 64)
 	return seed

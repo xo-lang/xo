@@ -7,9 +7,10 @@
 // and llvm); its case count is the generated table rows.
 //
 //   - (brotli, charset, htmlparse, htmltok, publicsuffix, protodesc,
-//     migrate, metrics and prototext are Go-reference properties in their
-//     modules' tests since task #1539; their corpora stay, and
-//     TestBrotliFuzzSeed182 stays as a pinned replay);
+//     migrate, metrics, prototext, random and the prelude are Go-reference
+//     properties in their modules' tests since task #1539; their corpora
+//     stay, and TestBrotliFuzzSeed182 and TestRandomFuzzSeed4, 17 and 87
+//     stay as pinned replays);
 //   - protoparse: protoparseoracle (bufbuild/protocompile's parser and its
 //     validation), random proto2 and proto3 files, half changed at the
 //     token level: the same outline when protocompile accepts, an error
@@ -68,8 +69,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 	runFuzzDir(t, name, string(text), envBackends("XO_"+env+"_BACKENDS", []string{"arm64", "llvm"}), strings.Count(string(text), "\n  ("))
 }
 
-func TestRandomFuzz(t *testing.T)     { corpusFuzz(t, "random", "RANDOMFUZZ") }
-func TestPreludeFuzz(t *testing.T)    { corpusFuzz(t, "preludefuzz", "PRELUDEFUZZ") }
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
 func TestFakenetFuzz(t *testing.T)    { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
 func TestProtowktFuzz(t *testing.T)   { corpusFuzz(t, "protowkt", "PROTOWKTFUZZ") }

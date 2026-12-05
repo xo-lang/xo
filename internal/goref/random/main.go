@@ -5,7 +5,8 @@
 // in hex, then one operation per line: w (Uint64), f (Float64, its bits
 // with to_general(17) text), b (Uint64 & 1), n:N (IntN), e (NormFloat64, bits), x
 // (ExpFloat64, bits), p:N (Perm, joined by -), s:N (Shuffle of 0..N-1,
-// joined by -).
+// joined by -), z:S:V:IMAX (one draw of Zipf(S, V, IMAX), zipf.go, or
+// none for parameters it refuses; task #1539).
 package main
 
 import (
@@ -72,6 +73,23 @@ func answer(kind, in string) (string, bool) {
 				ps = append(ps, strconv.Itoa(v))
 			}
 			out = append(out, strings.Join(ps, "-"))
+		case strings.HasPrefix(op, "z:"):
+			zf := strings.Split(op[2:], ":")
+			if len(zf) != 3 {
+				return "", false
+			}
+			zs, e1 := strconv.ParseFloat(zf[0], 64)
+			zv, e2 := strconv.ParseFloat(zf[1], 64)
+			zi, e3 := strconv.ParseUint(zf[2], 10, 64)
+			if e1 != nil || e2 != nil || e3 != nil {
+				return "", false
+			}
+			z := newZipfStrict(func() float64 { return float64(r.Uint64()>>11) / float64(uint64(1)<<53) }, zs, zv, zi)
+			if z == nil {
+				out = append(out, "none")
+			} else {
+				out = append(out, strconv.FormatUint(z.Uint64(), 10))
+			}
 		case strings.HasPrefix(op, "s:"):
 			n, err := strconv.Atoi(op[2:])
 			if err != nil || n < 0 {

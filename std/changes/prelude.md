@@ -1,5 +1,21 @@
 # prelude changes
 
+## 2026-12-05: Str, Int and Float text methods in Go reference properties (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the preludefuzz corpus fuzz retired)
+- Go reference: strings (Split, SplitN, Cut, Fields, Count, Index, LastIndex, Contains, ReplaceAll, Replace, Trim, ToUpper, ToLower, EqualFold) and strconv (ParseInt, FormatInt, ParseFloat, FormatFloat), internal/goref/prelude (new)
+- Test: std/testing_test.xo, four properties named "(task #1539)": 5000 cases on each of seeds 1 to 4 pass; find and rfind swapped fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The properties port scripts/stdcorpus/preludefuzz.go's generator: texts
+from an alphabet with case-folding and space edge runes, hostile cuts of
+UTF-8, Int's edges as counts, digit runs past Int's range, and float bit
+patterns at every precision. TestPreludeFuzz and its stdproven line are
+removed; the committed corpus stays.
+
 ## 2026-12-04: behavior: os.rand in a property case draws from the case's generator
 
 - Kind: behavior
