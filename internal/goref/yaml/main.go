@@ -88,7 +88,10 @@ func answer(kind string, in []byte) string {
 		dec.KnownFields(strict)
 		var d yDoc
 		if err := dec.Decode(&d); err != nil {
-			return "err " + err.Error()
+			// the class only: yaml.v3 names a field's type with Go's
+			// spelling ("into int"), std/yaml with Xo's ("into Int")
+			// (decision 0764 item 7, decision #717)
+			return "err"
 		}
 		return renderDoc(d)
 	case "encode":

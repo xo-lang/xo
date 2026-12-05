@@ -12,11 +12,13 @@ A struct deriving Yaml cannot be declared in std/yaml_test.xo (XO0604),
 and std/yaml's own test file imports std/testing for its two properties
 (whose parse and to_json are not public), so compiler/xo/stdprops.xo
 cannot map yaml to the holder (the two test files would cycle). The test
-therefore runs under --std-module=testing. Type-mismatch cases are left
-out for now: std/yaml says "cannot unmarshal !!str `abc` into Int" where
-yaml.v3 says "into int" (ask #715), so the typed cases avoid wrong-typed
-values and error texts; internal/stdtest/yamlfuzz_test.go stays until
-that is decided.
+therefore runs under --std-module=testing. Every kind of document is
+generated (flow and block mappings, anchors, aliases, merge keys, wrong
+types, unknown keys under strict), and a decode error is compared as the
+class: std/yaml names a type with Xo's spelling ("into Int") where
+yaml.v3 says "into int", which decision #717 keeps. With that covered,
+internal/stdtest/yamlfuzz_test.go is removed; the committed yamlfuzz
+corpus and its generator stay, and TestStdCorpora runs them.
 
 ## 2026-12-05: fix: an empty document is a null node and encodes as null (bug #1481)
 

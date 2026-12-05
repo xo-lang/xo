@@ -5361,33 +5361,40 @@ fn yd_render(d: YDoc) -> Str {
   "s=${d.s.bytes().to_hex()}|i=${d.i}|f=${fv}|b=${d.b}|l=${ls.join(",")}|m=(${d.m.get("a") ?? 0},${d.m.get("b") ?? 0})|sub=${d.sub.a.bytes().to_hex()}"
 }
 
-// Well typed documents only: a type mismatch's text says the field's
-// type, and std/yaml names it with Xo's spelling ("into Int") where
-// yaml.v3 says "into int" (ask #715, left out until that is decided).
+// Any document: a decode error is compared as the class (decision #717:
+// yaml.v3 names a field's type with Go's spelling, std/yaml with Xo's).
 fn yd_doc(g: testing.Gen) -> Str {
   var f: List[Str] = []
   if g.chance(3) {
     f.push("s: " + g.pick(["a", "x y", "\"q\"", "5", "true"]))
   }
   if g.chance(3) {
-    f.push("i: " + g.pick(["3", "-4", "0"]))
+    f.push("i: " + g.pick(["3", "-4", "0", "abc", "1.5"]))
   }
   if g.chance(3) {
-    f.push("f: " + g.pick(["1.5", "0", "2.5", "-0.5"]))
+    f.push("f: " + g.pick(["1.5", "0", "2.5", "-0.5", "true"]))
   }
   if g.chance(3) {
-    f.push("b: " + g.pick(["true", "false"]))
+    f.push("b: " + g.pick(["true", "false", "1"]))
   }
   if g.chance(3) {
-    f.push("l: " + g.pick(["[x, y]", "[]", "[q]"]))
+    f.push("l: " + g.pick(["[x, y]", "[]", "[q]", "x"]))
   }
   if g.chance(3) {
-    f.push("m: " + g.pick(["{a: 1, b: 2}", "{}", "{a: 9}"]))
+    f.push("m: " + g.pick(["{a: 1, b: 2}", "{}", "{a: 9}", "x"]))
   }
   if g.chance(3) {
-    f.push("sub: " + g.pick(["{a: q}", "{}"]))
+    f.push("sub: " + g.pick(["{a: q}", "{}", "3"]))
   }
-  "{${f.join(", ")}}"
+  if g.chance(6) {
+    f.push("x: 1")
+  }
+  match g.int_in(0, 3) {
+    0 => "{${f.join(", ")}}"
+    1 => "sub:\n  <<: &d {a: q}\n  b: 1\n" + f.join("\n")
+    2 => "sub: &s {a: q}\nsub2: *s\n" + f.join("\n")
+    _ => "{${f.join(", ")}, l: [x, y, [z]]}"
+  }
 }
 
 test "std/yaml's typed decode is yaml.v3's (task #1495)" for g: testing.Gen {
@@ -5397,7 +5404,7 @@ test "std/yaml's typed decode is yaml.v3's (task #1495)" for g: testing.Gen {
   let input = [(if strict { "1" } else { "0" }), doc].join("\n").bytes()
   let got = match yaml.decode[YDoc](doc, strict: strict) {
     Ok(d) => yd_render(d)
-    Err(e) => "err ${e.display()}"
+    Err(_) => "err"
   }
   g.expect("typed", input, got.bytes().to_hex())
 }
