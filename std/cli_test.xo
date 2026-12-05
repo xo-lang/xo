@@ -257,7 +257,15 @@ test "std/cli answers as the model on the hand cases" {
   expect(bad) == []
 }
 
-test "std/cli with single_dash_long and stop_at_positional parses as Go's flag" for g: testing.Gen {
+// The Go flag reference (decision 0764 item 7, task #1444): the line
+// above's property compares std/cli with a live Go flag.FlagSet through
+// internal/goref/cli; both options decision 0556 says a port sets are on.
+// Left out, as spec/std.md 14.2 documents: bool values beyond
+// true/false/1/0, Go's base-0 integers, short clusters and attached short
+// values, -h and --help (both answer help), Go's error and usage texts,
+// env variables and choice flags.
+test "std/cli with single_dash_long and stop_at_positional parses as Go's flag (reference internal/goref/cli)" for g: testing.Gen {
+  testing.reference("cli")
   var flags: List[(Str, Str)] = []
   var k = g.int_in(1, 6)
   while k > 0 {
@@ -269,7 +277,15 @@ test "std/cli with single_dash_long and stop_at_positional parses as Go's flag" 
     flags.push((name, g.pick(KINDS)))
   }
   let args = gen_args(g, flags)
-  expect(cli_answer(flags, args, os.env)) == go_answer(flags, args)
+  var input = ["${flags.len()}"]
+  for (name, kind) in flags {
+    input.push("${name} ${kind}")
+  }
+  for a in args {
+    input.push(a.bytes().to_hex())
+  }
+  let got = cli_answer(flags, args, os.env)
+  g.expect("parse", input.join("\n").bytes(), got.bytes().to_hex())
 }
 
 // Go's flag_test.go (Go 1.26.11, BSD license) rows that std/cli's API
