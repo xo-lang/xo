@@ -1,0 +1,54 @@
+// std/trace's W3C traceparent and tracestate (spec/std.md 38, decision
+// 0539, task #1474): parse_traceparent and format_traceparent are
+// OpenTelemetry Go v1.47.0's propagation.TraceContext, parse_tracestate is
+// trace.ParseTraceState. Pure: no clock, no rand.
+use std/trace
+
+// A parsed header as one line, or "invalid".
+fn show(h: Str, ts: Str) -> Str {
+  match trace.parse_traceparent(h, ts) {
+    Some(p) => "v${p.version} ${p.trace_id} ${p.span_id} flags ${p.flags} state ${p.trace_state.quote()}"
+    None => "invalid"
+  }
+}
+
+// format_traceparent's header, or "none" for an id Go's Inject refuses.
+fn fmt(tid: Str, sid: Str, flags: Int) -> Str {
+  match trace.format_traceparent(tid, sid, flags) {
+    Some(h) => h
+    None => "none"
+  }
+}
+
+// parse_tracestate's canonical members, or "invalid".
+fn state(ts: Str) -> Str {
+  match trace.parse_tracestate(ts) {
+    Some(c) => c
+    None => "invalid"
+  }
+}
+
+fn main(os: Os) {
+  let out = os.stdio
+  let h = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+  out.println("valid: ${show(h, "")}")
+  // a valid tracestate comes back as ParseTraceState writes it
+  out.println("state: ${show(h, "congo=t61rcWkgMzE, rojo=00f067aa0ba902b7")}")
+  // version 0 allows only the sampled and random flag bits
+  out.println("reserved flags: ${show("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-04", "")}")
+  // maxVersion is ff: a later version may carry extra fields
+  out.println("version ff: ${show("ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "")}")
+  out.println("version 01 extra: ${show("01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-x", "")}")
+  // hexadecimal is lowercase only, and an id is never all zeros
+  out.println("uppercase: ${show("00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01", "")}")
+  out.println("zero trace: ${show("00-00000000000000000000000000000000-00f067aa0ba902b7-01", "")}")
+  // a tracestate that fails its rules is dropped, the parent stays
+  out.println("bad state: ${show(h, "a=1, A=2")}")
+  // format is Inject's: 00, the ids, the masked flag bits
+  out.println("format: ${fmt("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", 1)}")
+  out.println("format masked: ${fmt("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", 6)}")
+  out.println("format zero: ${fmt("0".repeat(32), "00f067aa0ba902b7", 1)}")
+  // ParseTraceState: the members and the canonical string, or invalid
+  out.println("parse state: ${state("congo=t61rcWkgMzE, rojo=00f067aa0ba902b7")}")
+  out.println("valid state: ${state("a=1,b=2")} ${state("A=1")} ${state("a b=1")}")
+}

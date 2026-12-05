@@ -1,5 +1,25 @@
 # std/trace changes
 
+## 2026-12-05: feature: parse and format the W3C traceparent and tracestate headers (task #1474)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1474, decision 0539 item 3 (std/trace gains the W3C trace context)
+- Go reference: go.opentelemetry.io/otel v1.47.0 propagation.TraceContext and trace.ParseTraceState (internal/goref/trace)
+- Test: std/trace_test.xo "std/trace parses traceparent as OpenTelemetry Go's TraceContext does", "std/trace formats traceparent as OpenTelemetry Go's TraceContext.Inject does" and "std/trace parses tracestate as OpenTelemetry Go's ParseTraceState does" (5,000 cases on seeds 1 to 4), the W3C trace-context suite's traceparent and tracestate rows that Go reads the same way, and the trace_parent golden
+- Timing: none
+- Shipped in: not yet released
+
+`parse_traceparent(traceparent, tracestate)` answers a `TraceParent`
+(version, trace id, span id, the sampled and random flag bits, and the
+tracestate as Go re-serializes it) or None where Go's Extract rejects the
+header: lowercase hex only, the W3C lengths, version 0 exactly 55
+characters with no reserved flag bits, both ids non-zero. `format_traceparent`
+writes Go's Inject form as Some (version 00), or None for an invalid id.
+`parse_tracestate` answers Some of its members as Go's ParseTraceState
+writes them, or None where Go's reader errors. `Ring.middleware` does not
+read or write the headers yet (a follow-up); the request id stays.
+
 ## 2026-11-16: behavior: `recorder` and `Ring.middleware` take a `Rand[rand]` and `Recorder.rand` is a `Rand[rand]` (decision 0652)
 
 - Kind: behavior

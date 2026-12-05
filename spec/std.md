@@ -9574,10 +9574,22 @@ fn (a: Active) set_attributes(attrs: List[Attr])          // the last value per 
 fn (a: Active) add_event(name: Str, attributes: List[Attr] = []) uses clock
 fn (a: Active) set_status(code: StatusCode, message: Str = "")   // the message is kept for Error only
 fn (a: Active) end() uses clock                           // records into the Ring once
+struct TraceParent { version: Int, trace_id: Str, span_id: Str, flags: Int, trace_state: Str = "" }
+fn parse_traceparent(traceparent: Str, tracestate: Str = "") -> TraceParent?   // Go's TraceContext.Extract rules; None when it rejects the header
+fn format_traceparent(trace_id: Str, span_id: Str, flags: Int) -> Str?         // Go's TraceContext.Inject form; None for an invalid id
+fn parse_tracestate(ts: Str) -> Str?                                           // Go's ParseTraceState: its members as it writes them, None where it errors
 ```
 
   A started span has a random 16 byte trace id (or its parent's) and an 8 byte
   span id, never all zero; its `id` is the trace id.
+
+  The W3C trace context (decision 0539, task #1474) is read and written as
+  OpenTelemetry Go v1.47.0's `propagation.TraceContext` does: lowercase hex
+  only, version 0 exactly 55 characters with no extra fields and no
+  reserved flag bits (a later version may carry extra fields), and both ids
+  non-zero; a tracestate that fails its own rules leaves `trace_state` ""
+  without invalidating the parent. `flags` keeps the sampled (1) and random
+  (2) bits. `Ring.middleware` does not read or write the headers yet.
 
 ## 39. std/html
 

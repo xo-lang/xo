@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+valid: v0 4bf92f3577b34da6a3ce929d0e0e4736 00f067aa0ba902b7 flags 1 state ""
+state: v0 4bf92f3577b34da6a3ce929d0e0e4736 00f067aa0ba902b7 flags 1 state "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7"
+reserved flags: invalid
+version ff: invalid
+version 01 extra: v1 4bf92f3577b34da6a3ce929d0e0e4736 00f067aa0ba902b7 flags 1 state ""
+uppercase: invalid
+zero trace: invalid
+bad state: v0 4bf92f3577b34da6a3ce929d0e0e4736 00f067aa0ba902b7 flags 1 state ""
+format: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+format masked: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-02
+format zero: none
+parse state: congo=t61rcWkgMzE,rojo=00f067aa0ba902b7
+valid state: a=1,b=2 invalid invalid
+--- stderr

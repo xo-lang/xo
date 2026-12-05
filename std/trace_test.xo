@@ -370,3 +370,172 @@ test "std/trace's Ring and Recorder do what their docs say, and spans read back 
     }
   }
 }
+// W3C trace context (task #1474): std/trace's parse_traceparent,
+// format_traceparent and parse_tracestate against go.opentelemetry.io/otel
+// v1.47.0's propagation.TraceContext and trace.ParseTraceState
+// (internal/goref/trace).
+
+const TP_VER = ["00", "00", "00", "00", "01", "fe", "ff", "0", "000", "0a", "0A"]
+const TP_FLAGS = ["00", "01", "02", "03", "04", "ff", "0", "gg", "0a", "3"]
+const TP_HEX = ["0", "1", "9", "a", "f"]
+
+/// g's choice of n lowercase hex digits.
+fn tp_hex(g: testing.Gen, n: Int) -> Str {
+  var out = ""
+  for _ in 0..n {
+    out += g.pick(TP_HEX)
+  }
+  out
+}
+
+/// An id of n digits, sometimes all zeros or upper case.
+fn tp_id(g: testing.Gen, n: Int) -> Str {
+  var s = tp_hex(g, n)
+  if g.chance(6) {
+    s = "0".repeat(n)
+  } else if g.chance(5) {
+    s = s.to_upper()
+  }
+  s
+}
+
+/// A traceparent header, usually in the W3C shape, sometimes with a wrong
+/// part length, upper case, a version that is not two digits, or extra
+/// fields.
+fn tp_header(g: testing.Gen) -> Str {
+  let ver = g.pick(TP_VER)
+  let tid = tp_id(g, g.pick([32, 32, 32, 31, 33, 0]))
+  let sid = tp_id(g, g.pick([16, 16, 16, 15, 17, 0]))
+  let fl = g.pick(TP_FLAGS)
+  var h = ver + "-" + tid + "-" + sid + "-" + fl
+  match g.int_in(0, 3) {
+    0 => {}
+    1 => {
+      if g.chance(2) {
+        h += "-" + g.pick(["00", "extra", ""])
+      }
+    }
+    2 => {
+      if g.chance(2) {
+        h = ver + "-" + tid + "-" + sid
+      } else {
+        h += "-"
+      }
+    }
+    _ => {}
+  }
+  h
+}
+
+/// A tracestate header of 0 to 33 members, keys and values sometimes
+/// invalid (upper case, spaces, commas, too long).
+fn tp_state(g: testing.Gen) -> Str {
+  let n = g.pick([0, 1, 1, 2, 3, 33])
+  var ms: List[Str] = []
+  for i in 0..n {
+    let key = g.pick(["a", "b", "k${i}", "tenant@system", "A", "1a", "a b", "", "a@", "@s", "t@" + tp_hex(g, 14)])
+    let val = g.pick(["1", "v", "a b", "a,b", "a=b", "x ", " ", tp_hex(g, 256)])
+    ms.push(key + "=" + val)
+  }
+  if g.chance(6) {
+    ms.push("")
+  }
+  ms.join(",")
+}
+
+/// What internal/goref/trace answers for a tcparse request.
+fn tp_parse_answer(h: Str, ts: Str) -> Str {
+  match parse_traceparent(h, ts) {
+    Some(tp) => {
+      var a = "ok ${tp.trace_id} ${tp.span_id} ${tp.flags}"
+      if !tp.trace_state.is_empty() {
+        a += " " + tp.trace_state
+      }
+      a
+    }
+    None => "invalid"
+  }
+}
+
+/// What internal/goref/trace answers for a tcformat request.
+fn tp_format_answer(tid: Str, sid: Str, flags: Int) -> Str {
+  match format_traceparent(tid, sid, flags) {
+    Some(h) => "h " + h
+    None => "none"
+  }
+}
+
+test "std/trace parses traceparent as OpenTelemetry Go's TraceContext does (task #1474)" for g: testing.Gen {
+  testing.reference("trace")
+  let h = tp_header(g)
+  let ts = tp_state(g)
+  g.expect("tcparse", (h + "\t" + ts).bytes(), tp_parse_answer(h, ts))
+}
+
+test "std/trace formats traceparent as OpenTelemetry Go's TraceContext.Inject does (task #1474)" for g: testing.Gen {
+  testing.reference("trace")
+  let tid = tp_id(g, g.pick([32, 32, 32, 31, 33, 0]))
+  let sid = tp_id(g, g.pick([16, 16, 16, 15, 17, 0]))
+  let flags = g.int_in(0, 255)
+  g.expect("tcformat", "${tid}\t${sid}\t${flags}".bytes(), tp_format_answer(tid, sid, flags))
+}
+
+test "std/trace parses tracestate as OpenTelemetry Go's ParseTraceState does (task #1474)" for g: testing.Gen {
+  testing.reference("trace")
+  let ts = tp_state(g)
+  g.expect("tctracestate", ts.bytes(), if parse_tracestate(ts) != None { "ok" } else { "invalid" })
+}
+
+// The W3C trace-context test suite's traceparent rows
+// (w3c/trace-context test/tracecontext/test_traceparent.py), read as
+// OpenTelemetry Go does: its BaseTraceparent accepts an all-zero id and
+// the reserved flag bits of version 0, which Go's TraceContext rejects (a
+// SpanContext needs nonzero ids, and version 0 allows only flags 0 to 3).
+test "W3C trace-context traceparent rows, read as OpenTelemetry Go does (w3c/trace-context test_traceparent.py, task #1474)" {
+  let rows: List[(Str, Str)] = [
+    ("00-12345678901234567890123456789012-1234567890123456-00", "ok 12345678901234567890123456789012 1234567890123456 0"),
+    ("01-12345678901234567890123456789012-1234567890123456-00", "ok 12345678901234567890123456789012 1234567890123456 0"),
+    ("02-12345678901234567890123456789012-1234567890123456-00", "ok 12345678901234567890123456789012 1234567890123456 0"),
+    ("cc-12345678901234567890123456789012-1234567890123456-00", "ok 12345678901234567890123456789012 1234567890123456 0"),
+    ("ff-12345678901234567890123456789012-1234567890123456-00", "invalid"),
+    ("00-00000000000000000000000000000000-1234567890123456-00", "invalid"),
+    ("00-ffffffffffffffffffffffffffffffff-1234567890123456-00", "ok ffffffffffffffffffffffffffffffff 1234567890123456 0"),
+    ("00-12345678901234567890123456789012-0000000000000000-00", "invalid"),
+    ("00-12345678901234567890123456789012-ffffffffffffffff-00", "ok 12345678901234567890123456789012 ffffffffffffffff 0"),
+    ("00-12345678901234567890123456789012-1234567890123456-01", "ok 12345678901234567890123456789012 1234567890123456 1"),
+    ("00-12345678901234567890123456789012-1234567890123456-02", "ok 12345678901234567890123456789012 1234567890123456 2"),
+    ("00-12345678901234567890123456789012-1234567890123456-03", "ok 12345678901234567890123456789012 1234567890123456 3"),
+    ("00-12345678901234567890123456789012-1234567890123456-ff", "invalid"),
+    ("0-12345678901234567890123456789012-1234567890123456-00", "invalid"),
+    ("000-12345678901234567890123456789012-1234567890123456-00", "invalid"),
+    ("00-1234567890123456789012345678901-1234567890123456-00", "invalid"),
+    ("00-123456789012345678901234567890123-1234567890123456-00", "invalid"),
+    ("00-12345678901234567890123456789012-123456789012345-00", "invalid"),
+    ("00-12345678901234567890123456789012-12345678901234567-00", "invalid"),
+  ]
+  for (h, want) in rows {
+    if !(tp_parse_answer(h, "") == want) {
+      expect("${h}: ${tp_parse_answer(h, "")} want ${want}") == ""
+    }
+  }
+}
+
+// The W3C trace-context suite's tracestate rows that Go's
+// trace.ParseTraceState reads the same way (w3c/trace-context
+// test/tracecontext/test_tracestate.py). The suite's BaseTraceparent-style
+// rows that Go reads differently (a key with a bare "@", a key starting
+// with a digit without "@", an empty tracestate invalid, the 512 byte
+// total) are left out; the property settles those.
+test "W3C trace-context tracestate rows that fit Go's ParseTraceState (w3c/trace-context test_tracestate.py, task #1474)" {
+  let rows: List[(Str, Str?)] = [
+    ("foo=1,bar=2,baz=3", Some("foo=1,bar=2,baz=3")),
+    ("foo=1, \t bar=2", Some("foo=1,bar=2")),
+    ("foo=1,\t \tbar=2", Some("foo=1,bar=2")),
+    ("foobarbaz", None),
+  ]
+  for (ts, want) in rows {
+    if !(parse_tracestate(ts) == want) {
+      expect("${ts.quote()}: ${parse_tracestate(ts).debug()} want ${want.debug()}") == ""
+    }
+  }
+}

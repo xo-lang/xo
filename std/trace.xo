@@ -48,6 +48,234 @@ pub enum SpanKind { Unspecified, Internal, Server, Client, Producer, Consumer } 
 /// OTLP's Status.code.
 pub enum StatusCode { Unset, Ok, Error } derive Json
 
+// W3C trace context (the `traceparent` and `tracestate` headers, decision
+// 0539; task #1474): parsed and formatted as go.opentelemetry.io/otel
+// v1.47.0's propagation.TraceContext and trace.ParseTraceState read and
+// write them.
+
+/// A parsed W3C `traceparent` header: its version, the trace id (32
+/// lowercase hex digits), the span id (16), the sampled (1) and random (2)
+/// flag bits, and the `tracestate` header that came with it, its members
+/// trimmed and joined as Go re-serializes them ("" when absent or invalid).
+pub struct TraceParent {
+  pub version: Int
+  pub trace_id: Str
+  pub span_id: Str
+  pub flags: Int
+  pub trace_state: Str = ""
+} derive Json
+
+/// The byte s cut at its first sep, the rest "" when sep does not occur, as
+/// Go's strings.Cut reports it.
+fn cut_rest(s: Str, sep: Str) -> (Str, Str) {
+  match s.cut(sep) {
+    Some((a, b)) => (a, b)
+    None => (s, "")
+  }
+}
+
+/// The value of a lowercase hex digit, or -1 (the W3C format allows no
+/// uppercase, and OpenTelemetry Go rejects it: hextable.Rev).
+fn hex_value(c: UInt8) -> Int {
+  if c >= 48 && c <= 57 {
+    return Int(c) - 48
+  }
+  if c >= 97 && c <= 102 {
+    return Int(c) - 87
+  }
+  -1
+}
+
+/// Whether s is exactly n lowercase hex digits.
+fn is_lower_hex(s: Str, n: Int) -> Bool {
+  if s.len() != n {
+    return false
+  }
+  for c in s.bytes() {
+    if hex_value(c) < 0 {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether s (lowercase hex) holds a digit other than '0'.
+fn is_nonzero_hex(s: Str) -> Bool {
+  for c in s.bytes() {
+    if c != 48 {
+      return true
+    }
+  }
+  false
+}
+
+/// The value of a two digit lowercase hex number, -1 when not one.
+fn hex_u8(s: Str) -> Int {
+  if !is_lower_hex(s, 2) {
+    return -1
+  }
+  let b = s.bytes()
+  hex_value(b[0]) * 16 + hex_value(b[1])
+}
+
+/// Whether c may follow a tracestate key's first character: lowercase
+/// alpha, digit, `_`, `-`, `*` or `/` (W3C trace-context-1, key).
+fn ts_key_rest(c: UInt8) -> Bool {
+  (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 42 || c == 47
+}
+
+/// A simple-key: a lowercase alpha, then up to 255 of the key's characters.
+fn ts_simple_key(k: Str) -> Bool {
+  let b = k.bytes()
+  if b.len() == 0 || b.len() > 256 || b[0] < 97 || b[0] > 122 {
+    return false
+  }
+  for i in 1..b.len() {
+    if !ts_key_rest(b[i]) {
+      return false
+    }
+  }
+  true
+}
+
+/// A multi-tenant key's tenant-id: alpha or digit, then up to 240.
+fn ts_tenant(k: Str) -> Bool {
+  let b = k.bytes()
+  if b.len() == 0 || b.len() > 241 || !((b[0] >= 97 && b[0] <= 122) || (b[0] >= 48 && b[0] <= 57)) {
+    return false
+  }
+  for i in 1..b.len() {
+    if !ts_key_rest(b[i]) {
+      return false
+    }
+  }
+  true
+}
+
+/// A multi-tenant key's system-id: a lowercase alpha, then up to 13.
+fn ts_system(k: Str) -> Bool {
+  let b = k.bytes()
+  if b.len() == 0 || b.len() > 14 || b[0] < 97 || b[0] > 122 {
+    return false
+  }
+  for i in 1..b.len() {
+    if !ts_key_rest(b[i]) {
+      return false
+    }
+  }
+  true
+}
+
+/// A tracestate key: simple-key or tenant-id@system-id.
+fn ts_key(k: Str) -> Bool {
+  match k.cut("@") {
+    Some((tenant, system)) => ts_tenant(tenant) && ts_system(system)
+    None => ts_simple_key(k)
+  }
+}
+
+/// A tracestate value: 1 to 256 characters, printable ASCII but `,` and
+/// `=`, the last one not a space.
+fn ts_value(v: Str) -> Bool {
+  let b = v.bytes()
+  let n = b.len()
+  if n == 0 || n > 256 {
+    return false
+  }
+  var i = 0
+  while i < n - 1 {
+    let c = Int(b[i])
+    if c < 32 || c > 126 || c == 44 || c == 61 {
+      return false
+    }
+    i += 1
+  }
+  let last = Int(b[n - 1])
+  last >= 33 && last <= 126 && last != 44 && last != 61
+}
+
+/// Parses a `tracestate` header as Go's trace.ParseTraceState does: Some of
+/// its members (keys trimmed of spaces and tabs, empty members dropped)
+/// joined by "," as Go's TraceState.String writes them, None when a member
+/// is malformed, a key repeats, or there are more than 32.
+pub fn parse_tracestate(ts: Str) -> Str? {
+  var keys: List[Str] = []
+  var members: List[Str] = []
+  for m in ts.split(",") {
+    if m.is_empty() {
+      continue
+    }
+    let (k0, v0) = match m.cut("=") {
+      Some((a, b)) => (a, b)
+      None => return None
+    }
+    let k = k0.trim_start_chars(" \t")
+    let v = v0.trim_end_chars(" \t")
+    if !ts_key(k) || !ts_value(v) {
+      return None
+    }
+    if keys.contains(k) {
+      return None
+    }
+    keys.push(k)
+    members.push("${k}=${v}")
+    if members.len() > 32 {
+      return None
+    }
+  }
+  Some(members.join(","))
+}
+
+/// Parses a W3C `traceparent` header (with its optional `tracestate`) as
+/// OpenTelemetry Go's propagation.TraceContext.Extract does: None unless
+/// the header is lowercase hex in the W3C shape, version 0 is 55 characters
+/// with no extra fields and no reserved flag bits (a later version may carry
+/// extra fields), and both ids are non-zero. A tracestate that is invalid
+/// leaves trace_state "" but does not invalidate the parent.
+pub fn parse_traceparent(h: Str, tracestate: Str = "") -> TraceParent? {
+  let (ver, r1) = cut_rest(h, "-")
+  let version = hex_u8(ver)
+  if version < 0 || version > 254 {
+    return None
+  }
+  let (tid, r2) = cut_rest(r1, "-")
+  if !is_lower_hex(tid, 32) {
+    return None
+  }
+  let (sid, r3) = cut_rest(r2, "-")
+  if !is_lower_hex(sid, 16) {
+    return None
+  }
+  let (fl, rest) = cut_rest(r3, "-")
+  let flags = hex_u8(fl)
+  if flags < 0 {
+    return None
+  }
+  if version == 0 && (!rest.is_empty() || flags > 3) {
+    return None
+  }
+  if !is_nonzero_hex(tid) || !is_nonzero_hex(sid) {
+    return None
+  }
+  Some(TraceParent{version: version, trace_id: tid, span_id: sid, flags: flags & 3, trace_state: parse_tracestate(tracestate) ?? ""})
+}
+
+/// Formats a `traceparent` header from a trace id, span id and flags as
+/// OpenTelemetry Go's TraceContext.Inject writes it: version 00, lowercase
+/// hex ids (Go's TraceIDFromHex and SpanIDFromHex read no uppercase), and
+/// the two flag digits of the sampled and random bits. None when either id
+/// is not lowercase hex or is all zeros (Go's Inject writes no header for an
+/// invalid span context).
+pub fn format_traceparent(trace_id: Str, span_id: Str, flags: Int) -> Str? {
+  if !is_lower_hex(trace_id, 32) || !is_nonzero_hex(trace_id) {
+    return None
+  }
+  if !is_lower_hex(span_id, 16) || !is_nonzero_hex(span_id) {
+    return None
+  }
+  Some("00-${trace_id}-${span_id}-${(flags & 3).to_str_width(2, base: 16, zero: true)}")
+}
+
 /// An attribute value: OTLP's scalar AnyValue kinds.
 pub enum AttrValue {
   Str(v: Str)
