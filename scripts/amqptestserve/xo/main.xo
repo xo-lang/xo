@@ -1,0 +1,24 @@
+// amqptestserve is internal/stdtest's amqptest interop server (task
+// #1445): an in-process Azure Service Bus-like broker on a loopback
+// port, printed as "addr <host:port>", with one queue (the first stdin
+// line; "q" when stdin is empty). It serves until stdin closes.
+use std/amqptest
+
+fn main(os: Os) ! uses (net, clock, stdio) {
+  let l = os.net.listen("127.0.0.1:0")?
+  let b = amqptest.new(os.clock)
+  let name = match os.stdio.read_line()? {
+    Some(s) => s
+    None => "q"
+  }
+  b.queue(name)
+  b.serve(os.tasks, l)
+  os.stdio.println("addr ${l.addr()}")
+  while true {
+    match os.stdio.read_line()? {
+      Some(_) => {}
+      None => break
+    }
+  }
+  l.close()
+}
