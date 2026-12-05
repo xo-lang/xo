@@ -331,11 +331,19 @@ PY
 # (lead, 2026-11-14, owner's test-time plan: the daily check
 # scripts/lead/gatetime.sh reads every gate's lines to find a step or
 # a test that grew)
+# A step named in XO_GATE_TIMES_SUBS (default chkcache; task #1541, to
+# measure TestModuleCheckAuto's programs before selecting them) also gets
+# each leaf subtest of a second or more as kind "sub": its running time,
+# from its last start or continue to its end, so a parallel subtest's
+# wait for a slot is not counted. gatetime.sh and the cost ranking read
+# no "sub" rows.
 gate_times() {
-  python3 - "$1" "$2" >>"$logs/times.tsv" 2>/dev/null <<'PY'
-import json, sys
+  GT_SUBS=" ${XO_GATE_TIMES_SUBS-chkcache} " python3 - "$1" "$2" >>"$logs/times.tsv" 2>/dev/null <<'PY'
+import json, os, sys
 from datetime import datetime
 n, rows, pk, span = sys.argv[1], [], None, {}
+subs = (" " + n + " ") in os.environ.get("GT_SUBS", "")
+began, ran, parents = {}, {}, set()
 def at(e):
     try:
         return datetime.fromisoformat(e["Time"].replace("Z", "+00:00")).timestamp()
@@ -347,6 +355,13 @@ for line in open(sys.argv[2], errors="replace"):
     except ValueError:
         continue
     t, a = e.get("Test"), e.get("Action")
+    if subs and t and "/" in t:
+        w = at(e)
+        if a in ("run", "cont") and w is not None:
+            began[t] = w
+            parents.add(t.rsplit("/", 1)[0])
+        elif a in ("pass", "fail") and w is not None and t in began:
+            ran[t] = w - began[t]
     if t and "/" in t and a in ("run", "pass", "fail", "skip"):
         # a parent's Elapsed leaves out its parallel subtests' time: their
         # span (first run to last end) at each depth, the longest kept
@@ -367,6 +382,9 @@ for (p, _), (lo, hi) in span.items():
 for p, v in sorted(most.items()):
     if v >= 10:
         rows.append(f"{n}\t{p}\t{v:.1f}\tsubtests")
+for t, v in sorted(ran.items()):
+    if t not in parents and v >= 1:
+        rows.append(f"{n}\t{t}\t{v:.1f}\tsub")
 if pk is not None:
     rows.append(f"{n}\t-\t{pk:.1f}\tpackage")
 print("\n".join(rows))
