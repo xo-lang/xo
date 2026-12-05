@@ -1,5 +1,25 @@
 # std/log changes
 
+## 2026-12-04: behavior: a Time or Duration attr is written as log/slog writes it
+
+- Kind: behavior (breaking for JSON durations)
+- Commit: this commit
+- Found by: task #1434 (the slog property's Time and Duration tokens); owner decision #709 (option A: match slog fully)
+- Go reference: log/slog's TextHandler (appendRFC3339Millis, Duration.String) and JSONHandler (appendJSONTime, int64 nanoseconds), go1.26.11; encoding/json's Time and Duration for configure's JSON format
+- Test: std/testing_test.xo's slog property now generates Time and Duration fields (a Time over its whole range and around millisecond edges, any Duration) against Go; the log_handlers golden
+- Shipped in: not yet released
+- Timing: none
+
+A Time or Duration attr was a Value.Any of its Debug text: value_of now
+reads its static kind (rt.dyn_kind, set by the compiler since
+2026-11-12), so it is Value.Time or Value.Dur, also inside a group.
+text_handler writes a Time as RFC 3339 with exactly three fraction
+digits, truncated, in UTC (2026-12-04T10:20:30.123Z); a Duration as
+before (1.5s). The JSON handler and configure's JSON format write a
+Time as an RFC 3339 string with the nanoseconds' trailing zeros removed,
+and a Duration as an integer of nanoseconds ("d":1500000000, was
+"d":"1.5s"). configure's text format is unchanged.
+
 ## 2026-12-04: test: the slog property's reference can name time and duration attrs; both are left out until a Time carries its kind
 
 - Kind: test (reference program and the property's note only; no std/log behavior change)

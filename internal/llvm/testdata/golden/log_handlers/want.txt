@@ -2,7 +2,7 @@ exit 0
 --- stdout
 dropped 0
 --- stderr
-{"d":"1.5s","f":2.5,"level":"INFO","msg":"start","n":1,"ok":true,"s":"a \"q\"","time":"<time>"}
+{"d":1500000000,"f":2.5,"level":"INFO","msg":"start","n":1,"ok":true,"s":"a \"q\"","time":"<time>"}
 {"level":"WARN","ms":120,"msg":"slow","time":"<time>"}
 {"code":7,"level":"ERROR","msg":"boom","req":"r1","time":"<time>"}
 <time> DEBUG d n=0
@@ -16,4 +16,4 @@ n: Int(n: 1)
 f: Float(f: 2.5)
 ok: Bool(b: true)
 s: Str(s: "a \"q\"")
-d: Any(text: "1.5s")
+d: Dur(d: 1.5s)

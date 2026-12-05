@@ -3396,13 +3396,19 @@ strconv.Quote where log/slog's TextHandler would (empty, a byte below a
 space, a space, `=`, `"`, or a rune that is invalid, a space or not
 printable: `a="x y"`, `"x y"=1`) and writes a whole-number `Float`
 as slog does, strconv's `'g'` without Xo's `.0` (`f=1`, `f=0`,
-`f=1e+21`; decision #693, owner 2026-12-04); a sink's error is
+`f=1e+21`; decision #693, owner 2026-12-04) and a `Time` as slog's
+appendRFC3339Millis does (RFC 3339 with three fraction digits,
+truncated, in UTC: `t=2026-12-04T10:20:30.123Z`). In JSON, from
+`json_handler` and `configure` alike, a `Time` is an RFC 3339 string
+with the nanoseconds' trailing zeros removed and a `Duration` an
+integer of nanoseconds (`"d":1500000000`), as encoding/json and
+slog's JSONHandler write them (owner decision #709, task #1437); a sink's error is
 not raised: the line is dropped and counted (`dropped()`), as Go's slog
 drops a handler's errors. A handled record carries `time` and
 `values`, each field as a `Value` (log/slog's `Value`): `Int`, `UInt`,
 `Float` and `Bool` by the field's static type, a string as `Str`, any
-other type as `Any` with its text. Times and durations arrive as `Any`
-until the runtime's kind intrinsics reach a seed (a later change).
+a `Time` as `Time` and a `Duration` as `Dur`, any other type as `Any`
+with its text.
 `configure` replaces a handler, and the handler is released at exit.
 Under `xo test` the records are still kept for `testing.logs()`. Golden
 `log_handlers` (every backend, Go parity).

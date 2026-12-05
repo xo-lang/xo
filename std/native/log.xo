@@ -133,6 +133,8 @@ fn group_enc(fs: Map[Str, log.Value]) -> Str {
       log.Value.UInt(n) => ("u", "${n.to_bits()}")
       log.Value.Float(f) => ("f", "${f.to_bits()}")
       log.Value.Bool(b) => ("b", if b { "1" } else { "0" })
+      log.Value.Time(t) => ("t", "${t.unix_nanos()}")
+      log.Value.Dur(d) => ("d", "${d.nanos()}")
       log.Value.Group(m) => ("g", group_enc(m))
       _ => ("a", value_text(v))
     }
@@ -170,6 +172,8 @@ fn group_dec(s: Str) -> Map[Str, log.Value]? {
       117 => log.Value.UInt(n: UInt64.from_bits(Int.parse(p)?)) // u
       102 => log.Value.Float(f: Float.from_bits(Int.parse(p)?)) // f
       98 => log.Value.Bool(b: p == "1") // b
+      116 => log.Value.Time(t: Time.from_unix_nanos(Int.parse(p)?)) // t
+      100 => log.Value.Dur(d: Duration.from_nanos(Int.parse(p)?)) // d
       103 => log.Value.Group(fields: group_dec(p)?) // g
       _ => log.Value.Any(text: p)
     }
@@ -290,12 +294,32 @@ fn expand(fields: Map[Str, Debug]) -> (Map[Str, Str], Map[Str, log.Value]) {
   (fs, vs)
 }
 
+/// A Time as encoding/json and log/slog's JSONHandler write it: an
+/// RFC 3339 string with the nanoseconds' trailing zeros removed
+/// (time.RFC3339Nano), in UTC (task #1437).
+fn json_time(t: Time) -> Str { rtjson.json_enc("", text.append_time("", t.unix_nanos())) }
+
+/// A Time as log/slog's TextHandler writes it (appendRFC3339Millis):
+/// RFC 3339 with exactly three fraction digits, truncated, in UTC.
+fn rfc3339_millis(t: Time) -> Str {
+  let ns = t.unix_nanos()
+  // "YYYY-MM-DDThh:mm:ss" (a Time's year has four digits, 1677 to 2262),
+  // then the milliseconds of the non-negative fraction (ns - frac would
+  // pass Int's range at Time's minimum)
+  let s = text.append_time("", ns)
+  let ms = (ns % 1000000000 + 1000000000) % 1000000000 / 1000000
+  let pad = if ms < 10 { "00" } else if ms < 100 { "0" } else { "" }
+  "${s[0..19]}.${pad}${ms}Z"
+}
+
 /// A value in a JSON record: numbers and booleans bare, a group an
 /// object, the others strings.
 fn json_value(v: log.Value) -> Str {
   match v {
     log.Value.Int(_) | log.Value.UInt(_) | log.Value.Bool(_) => value_text(v)
     log.Value.Float(f) => rtjson.json_enc("", f)
+    log.Value.Time(t) => json_time(t)
+    log.Value.Dur(d) => "${d.nanos()}"
     log.Value.Group(m) => {
       var es: List[(Str, Str)] = []
       for (k, x) in m {
@@ -400,6 +424,15 @@ fn configure_handler(h: log.Handler) uses stdio {
 /// the static type's kind and word for every kind; std reads them once a
 /// seed knows them (gotchas/seed-older-than-intrinsics.md).
 fn value_of(v: Debug) -> log.Value {
+  // a Time or a Duration by its static type (the compiler's dyn kind,
+  // compiler/ssa/iface.xo DYN_TIME and DYN_DUR: the bits are Unix
+  // nanoseconds and nanoseconds), so the handlers write them as
+  // log/slog does (task #1437)
+  match rt.dyn_kind(v) {
+    4 => return log.Value.Time(t: Time.from_unix_nanos(rt.dyn_bits(v)))
+    5 => return log.Value.Dur(d: Duration.from_nanos(rt.dyn_bits(v)))
+    _ => {}
+  }
   let t = rt.dyn_text(v)
   if t.starts_with(GROUP_MARK) {
     if let Some(m) = group_dec(t[GROUP_MARK.len()..t.len()]) {
@@ -669,6 +702,8 @@ fn json_value_to(acc: Str, v: log.Value) -> Str {
     log.Value.UInt(n) => rtjson.json_enc(acc, n)
     log.Value.Bool(b) => rtjson.json_enc(acc, b)
     log.Value.Float(f) => rtjson.json_enc(acc, f)
+    log.Value.Time(t) => acc + json_time(t)
+    log.Value.Dur(d) => rtjson.json_enc(acc, d.nanos())
     log.Value.Group(_) => acc + json_value(v)
     log.Value.Str(s) => rtjson.json_enc(acc, s)
     _ => rtjson.json_enc(acc, value_text(v))
@@ -853,6 +888,8 @@ fn render(json: Bool, r: log.Record) -> Str {
       let j = match top {
         Some(log.Value.Int(_)) | Some(log.Value.UInt(_)) | Some(log.Value.Bool(_)) => tt
         Some(log.Value.Float(f)) => rtjson.json_enc("", f)
+        Some(log.Value.Time(tm)) => json_time(tm)
+        Some(log.Value.Dur(d)) => "${d.nanos()}"
         _ => rtjson.json_enc("", tt)
       }
       es.push((k, j))
@@ -882,6 +919,8 @@ fn render(json: Bool, r: log.Record) -> Str {
       // strconv 'g' as slog writes it: a whole number without Xo's .0
       // (decision #693; configure's text keeps it)
       Some(log.Value.Float(_)) => if t.ends_with(".0") { t[0..t.len() - 2] } else { t }
+      // slog's appendRFC3339Millis (task #1437)
+      Some(log.Value.Time(tm)) => rfc3339_millis(tm)
       _ => t
     }
     line = line + " ${slog_text(k)}=${v}"
