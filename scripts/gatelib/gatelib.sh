@@ -1093,11 +1093,12 @@ gate_lane_rank() {
 # gate_lanes_down < STATUS (#693, 2026-11-22: l607i waited 10 minutes on
 # host 2 and its reroute went to host 3, which was down, rc 2 "lost
 # connection"): the host files of the lanes `heavy.sh --status` marks
-# DOWN (heavyd's reach check), one per line.
+# DOWN (heavyd's reach check) or stopped (an on-demand VM the lead has not
+# started, #1410), one per line.
 gate_lanes_down() {
 	awk '
 	/^  [a-z0-9]+ \([0-9]+ slot/ { e = $NF; sub(/\)$/, "", e); env = (e ~ /\.env$/) ? e : ""; next }
-	/^    DOWN / { if (env != "" && !(env in seen)) { seen[env] = 1; print env } }
+	/^    (DOWN |stopped \(on demand)/ { if (env != "" && !(env in seen)) { seen[env] = 1; print env } }
 	'
 }
 

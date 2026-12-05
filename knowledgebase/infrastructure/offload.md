@@ -1176,6 +1176,21 @@ gorilla/websocket v1.5.3, the mysql and x/net references build offline); hosts 2
 
 ## The Windows arm64 VM (owner, 2026-11-09)
 
+Who starts and stops it (owner, 2026-12-04, xw decision #700, task
+#1410): the lead, on demand; stopped is its normal state. The lead runs
+`agents/winarm-vm.sh start|stop|status` (start waits for ssh; stop
+refuses while heavyd holds a winarm lease, then stops the guest
+softly). While the VM is stopped (`vmrun -T fusion list`), heavyd shows
+the lane `stopped (on demand: the lead starts it ...)`, never DOWN, and
+grants nothing there: a lease that only winarm can run waits and files
+one request (xw event `vm.request`), which xw shows to the lead until
+the VM runs; winarmsched files the same request and runs nothing. DOWN
+means the VM runs but does not answer. After 30 minutes running with no
+winarm lease (HEAVYD_VM_IDLE_MIN), heavyd records `vm.state
+state=idle` and xw tells the lead to stop it (an alert, never an
+automatic stop). heavyd knows a lane is a VM by `$LEAD/NAME-vm.env`
+(VM_VMX) beside the lane's host file. Last verified: 2026-12-04.
+
 Windows 11 Pro ARM (26100) in VMware Fusion 26H1 (free personal use) on
 the Mac Studio: 8 CPUs, 16 GB, a 200 GB growable NVMe disk, NAT
 networking (the Mac reaches it on Fusion's private vmnet8 address), UEFI
