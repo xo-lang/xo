@@ -12745,6 +12745,35 @@ pub fn room_frame(last: Bytes, tick: Int, ack: Int, view: Bytes) -> Bytes
 pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
 ```
 
+- A whole program (task #1498: section 86 had none, and no example used
+  `commands`): the App in a module of its own, a server `main` that
+  mounts the Host on a Router and serves it, and an optional wasm client
+  `main` (below). A command performs what update cannot (here an HTTP
+  fetch) and answers a server Msg:
+
+  ```xo
+  use std/http
+  use std/ui
+  use example.com/readlist/app   // App, Model, Msg; plan(m, msg) -> List[Fetch]
+
+  fn main(os: Os) ! {
+    let c = http.client(os.net, timeout: 10s)
+    let fetch = fn(f: app.Fetch) -> app.Msg? {
+      match c.get(f.link) {
+        Ok(resp) => Some(app.Msg.Titled(id: f.id, title: app.page_title(resp.body.to_str_lossy())))
+        Err(_) => None
+      }
+    }
+    var r = http.router()
+    ui.host(app.app(), title: "Reading list", css: app.CSS, commands: ui.commands(os.tasks, app.plan, fetch)).mount(r)
+    http.server(os.net.listen(":8080")?, r).serve()?
+  }
+  ```
+
+  `allow` works without `auth` (the principal is then ""): a Msg it
+  refuses is logged as refused and counted in the reply, so it is also
+  the place for server-side validation that should show
+  (`data-xo-refused`).
 - `update` and `view` are fn types without `uses`, so the checker
   refuses a clock, randomness or I/O in them; an invalid Msg should leave
   the model as it is, which is also the server's validation.
@@ -12784,7 +12813,9 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   The page's root carries `data-xo-live` with its path.
 - The runtime sends the Msg of an `on` event for `click`, `submit` and
   `change` (a `field` placeholder filled from the form's field, or the
-  element's own value; "" when absent), keeps its client id in
+  element's own value; "" when absent; a checkbox's is "on" or ""; a
+  `submit` then resets the form, whether or not the server takes the
+  Msg), keeps its client id in
   sessionStorage and its next seq and unacknowledged Msgs in localStorage
   under that id (so they survive going offline and reloads; each tab is
   its own client, and a new tab adopts the queue of a tab that closed,
