@@ -42,6 +42,15 @@ func expPure(x float64) float64 {
 
 // logPure is Go's math/log.go log.
 func logPure(x float64) float64 {
+	if math.IsNaN(x) || math.IsInf(x, 1) {
+		return x
+	}
+	if x < 0 {
+		return math.NaN()
+	}
+	if x == 0 {
+		return math.Inf(-1)
+	}
 	const (
 		L1    = 6.666666666666735130e-01
 		L2    = 3.999999999940941908e-01

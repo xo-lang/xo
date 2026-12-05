@@ -4895,3 +4895,24 @@ test "Float.exp is Go's pure exp.go where the arm64 assembly differs (task #1439
   let x = Float.from_bits(0x3feecd6627e5b567)
   expect(fm_hex(x.exp().to_bits())) == "4004f288fd75527a"
 }
+
+test "Float.log and exp special cases are Go's (task #1439)" {
+  // Go's log.go: NaN and +Inf return x, negative is NaN, 0 is -Inf;
+  // exp.go: NaN returns x, +Inf is +Inf, -Inf and the underflow end are
+  // 0, the overflow end is +Inf, and near zero is 1 + x.
+  let nan = Float.from_bits(0x7ff8000000000001)
+  expect(fm_hex(Float.from_bits(0x0000000000000000).log().to_bits())) == "fff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x8000000000000000).log().to_bits())) == "fff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x4010000000000000).log().to_bits())) == "7ff8000000000001"
+  expect(fm_hex(Float.from_bits(0x7ff0000000000000).log().to_bits())) == "7ff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x0010000000000000).log().to_bits())) == "7ff8000000000001"
+  expect(fm_hex(nan.log().to_bits())) == "7ff8000000000001"
+  expect(fm_hex(Float.from_bits(0x0000000000000001).log().to_bits())) == "c0874385446d71c3"
+  expect(fm_hex(Float.from_bits(0x7ff0000000000000).exp().to_bits())) == "7ff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x0010000000000000).exp().to_bits())) == "0000000000000000"
+  expect(fm_hex(nan.exp().to_bits())) == "7ff8000000000001"
+  expect(fm_hex(Float.from_bits(0x0000000000000000).exp().to_bits())) == "3ff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x8000000000000000).exp().to_bits())) == "3ff0000000000000"
+  expect(fm_hex(Float.from_bits(0x4086300000000000).exp().to_bits())) == "7ff0000000000000"
+  expect(fm_hex(Float.from_bits(-0x3f78b00000000000).exp().to_bits())) == "0000000000000000"
+}
