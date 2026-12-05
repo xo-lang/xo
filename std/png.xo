@@ -391,7 +391,7 @@ fn check_crc(data: Bytes, ts: Int, length: Int) -> () ! PngErr {
   }
 }
 
-fn parse_ihdr(var d: Dec, data: Bytes, at: Int, length: Int, max_pixels: Int) -> () ! PngErr {
+fn parse_ihdr(var d: Dec, data: Bytes, at: Int, length: Int) -> () ! PngErr {
   if length != 13 {
     return Err(format_err("bad IHDR length"))
   }
@@ -473,9 +473,6 @@ fn parse_ihdr(var d: Dec, data: Bytes, at: Int, length: Int, max_pixels: Int) ->
   }
   if cb == 0 {
     return Err(unsupported("bit depth ${depth}, color type ${ct}"))
-  }
-  if w * h > max_pixels {
-    return Err(format_err("image too large"))
   }
   d.depth = depth
   d.cb = cb
@@ -1383,14 +1380,7 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) 
         return Err(format_err("chunk out of order"))
       }
       d.stage = DS_IHDR
-      parse_ihdr(d, data, at, length, max_pixels)?
-      // decoding sums the packed rows and their filter bytes (an
-      // interlaced image's seven passes come to under twice that); refuse
-      // what an Int cannot hold, where Go's row size check would
-      let row = 1 + (bits_per_pixel(d.cb, d.depth) * d.w + 7) / 8
-      if !config_only && d.h > 4611686018427387903 / row {
-        return Err(unsupported("dimension overflow"))
-      }
+      parse_ihdr(d, data, at, length)?
       handled = true
     } else if typ == 1347179589 {
       if d.stage != DS_IHDR {
@@ -1529,6 +1519,21 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) 
       return Err(PngErr.Truncated)
     }
     check_crc(data, ts, length)?
+    // after the header's checksum, as Go's parseIHDR verifies it last: the
+    // two refusals std adds to Go's (task #1530) must not outrank a bad
+    // checksum, which Go reports first. Decoding sums the packed rows and
+    // their filter bytes (an interlaced image's seven passes come to under
+    // twice that), and a header over max_pixels is refused before anything
+    // is allocated (Go allocates from the header).
+    if typ == 1229472850 {
+      let row = 1 + (bits_per_pixel(d.cb, d.depth) * d.w + 7) / 8
+      if !config_only && d.h > 4611686018427387903 / row {
+        return Err(unsupported("dimension overflow"))
+      }
+      if d.w * d.h > max_pixels {
+        return Err(format_err("image too large"))
+      }
+    }
     pos = at + length + 4
     if config_only {
       if cb_paletted(d.cb) {

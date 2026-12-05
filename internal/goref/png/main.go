@@ -8,6 +8,10 @@
 //   - Encode of what Decode gave, its CRC-32 and length ("-" when Decode
 //     failed).
 //
+// KIND pngcfg answers only the DecodeConfig line: std/png's decode refuses
+// a header past max_pixels (100,000,000) before allocating, which Go does
+// not do (task #1530), so those cases compare the config alone.
+//
 // A failure is `err ` and the error's kind and text, as the removed
 // internal/stdtest/pngfuzz_test.go's pfErr wrote it, and any error of the
 // pixel data stream is `err stream` (which comes first depends on the
@@ -98,6 +102,13 @@ func answer(data []byte) string {
 			enc = crc(out.Bytes())
 		}
 	}
+	return all + "\n" + configAnswer(data) + "\n" + enc
+}
+
+// configAnswer is the DecodeConfig line alone: a header past std/png's
+// max_pixels guard (which Go does not have, task #1530) is still compared
+// on the config, which std answers as Go does.
+func configAnswer(data []byte) string {
 	cfgs := ""
 	if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
 		cfgs = errText(err)
@@ -119,7 +130,7 @@ func answer(data []byte) string {
 		}
 		cfgs = fmt.Sprintf("ok %s %dx%d", m, cfg.Width, cfg.Height)
 	}
-	return all + "\n" + cfgs + "\n" + enc
+	return cfgs
 }
 
 func main() {
@@ -137,10 +148,14 @@ func main() {
 			h = f[2]
 		}
 		b, err := hex.DecodeString(h)
-		if err != nil || f[1] != "png" {
+		if err != nil || (f[1] != "png" && f[1] != "pngcfg") {
 			fmt.Fprintf(os.Stderr, "png: bad line %q\n", sc.Text())
 			os.Exit(2)
 		}
-		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(answer(b))))
+		a := answer(b)
+		if f[1] == "pngcfg" {
+			a = configAnswer(b)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}
 }

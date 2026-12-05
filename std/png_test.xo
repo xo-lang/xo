@@ -33,6 +33,14 @@ fn pt_crc(b: Bytes) -> Str {
   "${crc32.checksum(b)}/${b.len()}"
 }
 
+/// The DecodeConfig line internal/goref/png writes (pt_answer's second).
+fn pt_config(data: Bytes) -> Str {
+  match decode_config(data) {
+    Ok(c) => "ok ${c.model} ${c.width}x${c.height}"
+    Err(e) => pt_err(e)
+  }
+}
+
 /// The three lines internal/goref/png writes: decode (the image type,
 /// size, pix and palette), decode_config, and encode of what decode gave.
 fn pt_answer(data: Bytes) -> Str {
@@ -52,11 +60,25 @@ fn pt_answer(data: Bytes) -> Str {
     }
     Err(e) => all = pt_err(e)
   }
-  let cfg = match decode_config(data) {
-    Ok(c) => "ok ${c.model} ${c.width}x${c.height}"
-    Err(e) => pt_err(e)
+  "${all}\n${pt_config(data)}\n${enc}"
+}
+
+/// Whether d's IHDR asks for more than std/png's default max_pixels
+/// (100,000,000) and its chunk checksum passes: decode then refuses it
+/// before allocating, which Go does not (task #1530), so such a case
+/// compares only the config, which std answers as Go does. A bad checksum
+/// keeps the normal comparison: Go meets the checksum before any pixel
+/// allocation, as std now does.
+fn pt_guard(d: Bytes) -> Bool {
+  if d.len() < 33 || !d.starts_with(b"\x89PNG\r\n\x1a\n") || binary.get_u32_be(d, 8) != 13 {
+    return false
   }
-  "${all}\n${cfg}\n${enc}"
+  let w = binary.get_u32_be(d, 16)
+  let h = binary.get_u32_be(d, 20)
+  if w == 0 || h == 0 || w >= 2147483648 || h >= 2147483648 || w * h <= 100000000 {
+    return false
+  }
+  binary.get_u32_be(d, 29) == crc32.checksum(d[12..29])
 }
 
 fn pt_byte(v: Int) -> Bytes {
@@ -291,7 +313,17 @@ test "an RGBA64 channel over its alpha wraps as Go's" {
 test "std/png decodes built and encoded PNGs as Go's image/png" for g: testing.Gen {
   testing.reference("png")
   let d = if g.chance(4) { pt_encoded(g) } else { pt_built(g) }
-  g.expect("png", d, pt_answer(d).bytes().to_hex())
+  if pt_guard(d) {
+    // std refuses more than max_pixels before allocating, Go does not
+    // (task #1530): the guard is std's own, and the config still compares
+    match decode(d) {
+      Ok(_) => fault("a header past max_pixels decoded")
+      Err(_) => {}
+    }
+    g.expect("pngcfg", d, pt_config(d).bytes().to_hex())
+  } else {
+    g.expect("png", d, pt_answer(d).bytes().to_hex())
+  }
 }
 
 test "damaged IDAT chunks give Go's first error: the stream's, then what stopped it (b117)" {

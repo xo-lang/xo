@@ -1,5 +1,29 @@
 # std/png changes
 
+## 2026-12-05: fix: a malformed header's checksum outranks the size refusals, as Go reports it
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1530 (the new property against internal/goref/png: Go's
+  image/png over generated and mutated messages)
+- Go reference: image/png reader.go parseIHDR and readChunk (the header's
+  checksum is verified after its content; a bad PLTE length is refused
+  before the chunk's data; go1.26.11)
+- Test: std/png_test.xo "std/png decodes built and encoded PNGs as Go's
+  image/png" seeds 1 to 4, 5,000 cases, arm64 and llvm; the corpus cases
+  89f5e7beeaba0775 and d82d9139eabe0643
+- Timing: none
+- Shipped in: not yet released
+
+`decode`'s max_pixels refusal and the row-size overflow refusal ran inside
+the header's parse, before the chunk checksum, so a corrupt IHDR with huge
+dimensions answered `image too large` where Go answers `png: invalid
+format: invalid checksum` (Go's parseIHDR verifies the checksum last, after
+the content checks it shares with std). Both refusals now run after
+`check_crc`. For a header over max_pixels whose checksum passes, the
+property compares only the config line: std refuses it before allocating,
+where Go allocates from the header.
+
 ## 2026-12-04: fix: data cut inside the zlib header is a bare unexpected EOF, as in Go
 
 - Kind: fix
