@@ -1,5 +1,13 @@
 # std/proctree changes
 
+## 2026-12-05: test: a stress program and an argument/environment reference property (task #1479)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1479 (decision 0616 evidence for std/proctree; only features.md existed)
+- Go reference: none maps to proctree; internal/goref/proctree runs Go's os/exec with the same arguments and exactly the given environment (an empty base plus the setters) and prints what the child sees through od (the arguments NUL separated, then env)
+- Test: std/evidence/proctree/stress (trees with background grandchildren, one in a group of its own, two grandchildren, a session; each stopped by its own kill, a fresh listing checked) and std/proctree_test.xo's "spawn carries generated argument and environment bytes" (testing.reference proctree): xo test --std-module=proctree --real --cases=300 --seed=2 passes; under --race on llvm 9 tests pass and a 5 minute stress ran 339 trees with 0 faults and 0 leaks
+- Shipped in: not yet released
 ## 2026-12-04: test: the Linux listing's /proc/PID/stat parse over fixed lines
 
 - Kind: test
