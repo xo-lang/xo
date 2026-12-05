@@ -148,7 +148,6 @@ var generators = map[string]func() string{
 	"term":         termCorpus,
 	"sqlite":       sqliteCorpus,
 	"grpc":         grpcCorpus,
-	"otlp":         otlpCorpus,
 	"sse":          sseCorpus,
 	"jsonrpc":      jsonrpcCorpus,
 	"httpproxy":    httpproxyCorpus,

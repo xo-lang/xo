@@ -97,7 +97,7 @@ var harnesses = map[string][]harness{
 	"mail":         {{"std/mail_test.xo", ""}},
 	"mime":         {{"std/testing_test.xo", ""}},
 	"protojson":    {{"std/protojson_test.xo", ""}},
-	"otlp":         {{"TestOtlpFuzz", "XO_OTLPFUZZ"}},
+	"otlp":         {{"std/otlp_test.xo", ""}},
 	"jwt":          {{"std/jwt_test.xo", ""}},
 	"bcrypt":       {{"std/bcrypt_test.xo", ""}},
 	"asn1":         {{"std/asn1_test.xo", ""}},

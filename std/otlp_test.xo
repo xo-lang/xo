@@ -4,7 +4,8 @@
 // ExportTraceServiceRequest bytes compared; and generated std/metrics
 // registries, the ExportMetricsServiceRequest bytes compared. The build
 // rules the reference copies are std/otlp's own, as
-// scripts/stdcorpus/otlporacle documents them (trace and span ids from
+// scripts/stdcorpus/otlporacle documented them before the port (task
+// #1519 removed it; trace and span ids from
 // SHA-256 of the request id, the root span, the HTTP status attribute and
 // status); the metrics reference builds the request from the model of the
 // registry's families and their series cells, read here from std/metrics'

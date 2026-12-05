@@ -1,8 +1,8 @@
 // Command otlp is std/otlp's reference program (task #1448): each request
 // `ID KIND HEX` in, answered as `ID ANSWER` on one line.
 //
-// KIND traces (HEX is `<RESOURCE JSON>\t<SPANS JSON>` as
-// scripts/stdcorpus/otlporacle writes its `c` line, the resource in
+// KIND traces (HEX is `<RESOURCE JSON>\t<SPANS JSON>` as the removed
+// scripts/stdcorpus/otlporacle (task #1519) wrote its `c` line, the resource in
 // std/otlp's Resource form, the spans in std/trace's derive Json form) is
 // answered as `ok:<hex>` with the ExportTraceServiceRequest
 // go.opentelemetry.io/proto/otlp v1.11.1 makes of them, marshaled by
@@ -16,7 +16,8 @@
 // The build of the trace request from the model (span ids from SHA-256 of
 // the request id as std/otlp documents them, the root span's kind and
 // parent, the HTTP status attribute and status) is
-// scripts/stdcorpus/otlporacle's spanMsg and request, copied.
+// scripts/stdcorpus/otlporacle's spanMsg and request, copied (the oracle
+// removed with the port, task #1519).
 package main
 
 import (
