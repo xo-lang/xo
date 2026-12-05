@@ -542,7 +542,9 @@ pub enum Expr {
   WithExpr(span: Span, x: Expr, fields: List[FieldInit])
   IfExpr(e: IfExpr)
   MatchExpr(span: Span, subject: Expr, arms: List[MatchArm])
-  ScopeExpr(span: Span, name: Ident, body: Block)
+  /// body is a box (a one-element list): inline, its Block made this
+  /// Expr's largest variant, 22 words (task #1509)
+  ScopeExpr(span: Span, name: Ident, body: List[Block])
   SelectExpr(span: Span, arms: List[SelectArm])
   Block(b: Block)
   /// a box (a one-element list): FnLit's inline Type? and ErrSpec? made

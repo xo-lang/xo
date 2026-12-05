@@ -745,7 +745,7 @@ fn (var b: Builder) capture_expr(e: Expr, var caps: List[Int]) {
         }
       }
     }
-    ScopeExpr(body: body, ..) => b.capture_block(body, caps)
+    ScopeExpr(body: bodys, ..) => b.capture_block(bodys[0], caps)
     SelectExpr(arms: arms, ..) => {
       for a in arms {
         b.capture_opt(a.op, caps)
@@ -880,7 +880,7 @@ fn expr_has_try(e: Expr) -> Bool {
       }
       false
     }
-    ScopeExpr(body: body, ..) => block_has_try(body)
+    ScopeExpr(body: bodys, ..) => block_has_try(bodys[0])
     SelectExpr(arms: arms, ..) => {
       for a in arms {
         if opt_has_try(a.op) || opt_has_try(a.after) {

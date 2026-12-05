@@ -1477,7 +1477,8 @@ fn (var p: Printer) expr(e: Expr) {
       }
       p.arms(p.find(eend(subject), '{'), end_off(span), items)
     }
-    ScopeExpr(_, name, body) => {
+    ScopeExpr(_, name, bodys) => {
+      let body = bodys[0]
       p.w("scope " + name_of(name) + " ")
       p.block(body)
     }

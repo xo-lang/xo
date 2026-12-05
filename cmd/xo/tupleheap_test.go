@@ -19,8 +19,10 @@ import (
 // inline). With FnLit boxed (184 byte Exprs) and List.with_capacity(2)
 // exact for every element size, an entry measured 1,325 bytes on the Mac
 // (2026-12-05, 116 MB less 63 MB for 40,000 entries) against 2,650 at
-// origin/main 490966c386, both with the table's checker state.
-const tupleHeapBudget = 1800
+// origin/main 490966c386, both with the table's checker state. With
+// ScopeExpr's body boxed too (128 byte Exprs) an entry measured 1,150
+// (three runs, 109 MB less 63 MB).
+const tupleHeapBudget = 1400
 
 // TestConstTupleTableHeap guards the front end's memory for a large const
 // table of tuples (task #1509): the heap_mb of check.dirs in --phase-times

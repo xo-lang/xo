@@ -339,7 +339,7 @@ fn (var p: Parser) parse_primary() -> Expr {
         p.next()
         let name = p.expect_ident("a scope name")
         let body = p.parse_block()
-        return Expr.ScopeExpr(span: p.span_from(sp.start), name: name, body: body)
+        return Expr.ScopeExpr(span: p.span_from(sp.start), name: name, body: [body])
       }
       p.next()
       return Expr.Ident(Ident{span: sp, name: t.text})

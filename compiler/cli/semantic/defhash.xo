@@ -1119,7 +1119,8 @@ fn (var c: Enc) expr(var b: BytesBuilder, e: Expr) {
         c.opt_stmt(b, a.body)
       }
     }
-    ScopeExpr(_, name, body) => {
+    ScopeExpr(_, name, bodys) => {
+      let body = bodys[0]
       open(b, "ScopeExpr")
       c.bind(b, Some(name))
       c.block(b, body)

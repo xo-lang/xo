@@ -25,7 +25,9 @@ FnLit's payload is a one element `List[FnLit]` (a box), which halves
 `Expr` to 184 bytes (and `Stmt` from 171 to 105 words), and
 `List.with_capacity(n)` is exact for every element size. A pair now
 costs 1,325 bytes at check.dirs against 2,650 (cmd/xo
-TestConstTupleTableHeap).
+TestConstTupleTableHeap). ScopeExpr then was the largest variant (span,
+Ident and an inline Block, 22 words); its body is boxed the same way,
+which leaves Expr at 16 words (128 bytes) and an entry at 1,150 bytes.
 
 To find an enum's size: `xo dev dump llvm DIR` and read its
 `%"e.NAME" = type { i64, [N x i64] }` line (a throwaway main under

@@ -1470,7 +1470,7 @@ fn has_break_expr(e: Expr, label: Bytes, depth: Int) -> Bool {
       }
       false
     }
-    ScopeExpr(body: body, ..) => has_break_block(body, label, depth)
+    ScopeExpr(body: bodys, ..) => has_break_block(bodys[0], label, depth)
     SelectExpr(arms: arms, ..) => {
       for arm in arms {
         if has_break_opt(arm.op, label, depth) || has_break_opt(arm.after, label, depth) {

@@ -1673,7 +1673,7 @@ fn inlineable_expr(e: Expr) -> Bool {
       }
       true
     }
-    ScopeExpr(body: body, ..) => inlineable_block(body)
+    ScopeExpr(body: bodys, ..) => inlineable_block(bodys[0])
     SelectExpr(arms: arms, ..) => {
       for a in arms {
         if !inlineable_opt(a.op) || !inlineable_opt(a.after) {

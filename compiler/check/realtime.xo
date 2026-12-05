@@ -298,7 +298,8 @@ fn (var c: Checker) rt_expr(var w: RtWalk, e: Expr) {
       c.rt_expr(w, x)
       c.rt_expr(w, index)
     }
-    ScopeExpr(span: span, body: body, ..) => {
+    ScopeExpr(span: span, body: bodys, ..) => {
+      let body = bodys[0]
       c.rt_report(w, "XO1405", span, "`scope` waits for its tasks; real-time functions may not block")
       c.rt_block(w, body)
     }

@@ -504,7 +504,7 @@ fn walk_expr(e: parser.Expr, var out: List[Seen]) {
         }
       }
     }
-    parser.Expr.ScopeExpr(body: b, ..) => walk_block(b, out)
+    parser.Expr.ScopeExpr(body: bs, ..) => walk_block(bs[0], out)
     parser.Expr.SelectExpr(arms: arms, ..) => {
       for a in arms {
         if let Some(x) = a.op {

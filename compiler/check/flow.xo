@@ -395,7 +395,7 @@ fn children(n: Node) -> List[Node] {
             }
           }
         }
-        ScopeExpr(body: body, ..) => out.push(Node.NBlock(body))
+        ScopeExpr(body: bodys, ..) => out.push(Node.NBlock(bodys[0]))
         SelectExpr(arms: arms, ..) => {
           for a in arms {
             push_opt(out, a.op)
@@ -529,7 +529,8 @@ fn pre_expr(e0: Expr, idents: Bool, var out: List[Node]) {
           }
         }
       }
-      ScopeExpr(body: body, ..) | WhileExpr(body: body, ..) => pre_block(body, idents, out)
+      ScopeExpr(body: bodys, ..) => pre_block(bodys[0], idents, out)
+      WhileExpr(body: body, ..) => pre_block(body, idents, out)
       Block(b) => pre_block(b, idents, out)
       FnLit(fs) => pre_block(fs[0].body, idents, out)
       Ident(..) | IntLit(..) | FloatLit(..) | DurationLit(..) | RuneLit(..) | BytesLit(..) | HoleExpr(..) | UnitExpr(..) | BadExpr(..) => {}
@@ -728,7 +729,7 @@ fn fw_expr(e0: Expr, in_defer: Bool, in_fn: Int, var w: FlowWalk) {
           }
         }
       }
-      ScopeExpr(body: body, ..) => fw_block(body, in_defer, in_fn, w)
+      ScopeExpr(body: bodys, ..) => fw_block(bodys[0], in_defer, in_fn, w)
       WhileExpr(span: sp, body: body) => {
         w.loops.push(sp.start.offset * 4 + 3)
         fw_block(body, in_defer, in_fn, w)
@@ -1385,7 +1386,7 @@ fn (var c: Checker) mv_expr(e: Expr, mv: Bool, var moved: Moved) {
       c.mv_dead = !live && !arms.is_empty()
     }
     WhileExpr(body: body, ..) => c.mv_loop(None, [], body, moved)
-    ScopeExpr(body: body, ..) => c.mv_block(body, mv, moved)
+    ScopeExpr(body: bodys, ..) => c.mv_block(bodys[0], mv, moved)
     StructLit(fields: fields, ..) => {
       for f in fields {
         c.mv_expr(f.value, true, moved)

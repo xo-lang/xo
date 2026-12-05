@@ -656,7 +656,8 @@ fn expr_json(e: parser.Expr) -> Str {
       }))
       o.done()
     }
-    ScopeExpr(span, name, body) => {
+    ScopeExpr(span, name, bodys) => {
+      let body = bodys[0]
       var o = node("ScopeExpr", span)
       o.put("name", ident_json(name))
       o.put("body", block_json(body))

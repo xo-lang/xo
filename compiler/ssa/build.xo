@@ -4314,7 +4314,7 @@ fn (var b: Builder) tasks_expr(f: Int, e0: Expr) -> Bool {
         }
         false
       }
-      ScopeExpr(body: body, ..) => b.tasks_block(f, body)
+      ScopeExpr(body: bodys, ..) => b.tasks_block(f, bodys[0])
       SelectExpr(arms: arms, ..) => {
         for a in arms {
           if b.tasks_opt(f, a.op) || b.tasks_opt(f, a.after) {

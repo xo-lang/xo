@@ -265,7 +265,7 @@ fn (var b: Builder) keep_borrows(sc: Int) {
 /// `scope s { body }` (scopeExpr, core 7.1).
 fn (var b: Builder) scope_expr(e: Expr) -> Int {
   let (name, body) = match e {
-    ScopeExpr(name: name, body: body, ..) => (name, body)
+    ScopeExpr(name: name, body: bodys, ..) => (name, bodys[0])
     _ => fault("not a scope")
   }
   b.set_flag(1)
@@ -590,7 +590,7 @@ fn (var b: Builder) walk_expr(e: Expr, var out: List[Walk]) {
         }
       }
     }
-    ScopeExpr(body: body, ..) => b.walk_block(body, out)
+    ScopeExpr(body: bodys, ..) => b.walk_block(bodys[0], out)
     SelectExpr(arms: arms, ..) => {
       for a in arms {
         b.walk_opt(a.op, out)

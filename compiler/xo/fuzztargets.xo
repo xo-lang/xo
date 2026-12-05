@@ -393,7 +393,7 @@ fn fz_walk_expr_kids(var out: List[FzNE], e: parser.Expr) {
         }
       }
     }
-    ScopeExpr(body: body, ..) => fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
+    ScopeExpr(body: bodys, ..) => fz_walk_into(out, FzNode.E(parser.Expr.Block(bodys[0])))
     SelectExpr(arms: arms, ..) => {
       for arm in arms {
         fz_walk_opt(out, arm.op)

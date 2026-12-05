@@ -288,7 +288,7 @@ fn can_exit_expr(c: check.Checker, f: Int, e: parser.Expr) -> Bool {
       }
       false
     }
-    ScopeExpr(_, _, body) => can_exit_block(c, f, body)
+    ScopeExpr(_, _, bodys) => can_exit_block(c, f, bodys[0])
     Block(b) => can_exit_block(c, f, b)
     WhileExpr(_, body) => can_exit_block(c, f, body)
     _ => false

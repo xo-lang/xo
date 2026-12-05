@@ -756,7 +756,8 @@ fn (var e: Enc) expr(x: Expr) {
         e.bool(a.coalesce)
       }
     }
-    ScopeExpr(span, name, body) => {
+    ScopeExpr(span, name, bodys) => {
+      let body = bodys[0]
       e.int(27)
       e.span(span)
       e.ident(name)
@@ -1873,7 +1874,7 @@ fn (var r: Dec) expr() -> Expr {
       let s = r.span()
       let n = r.ident()
       let b = r.block()
-      Expr.ScopeExpr(span: s, name: n, body: b)
+      Expr.ScopeExpr(span: s, name: n, body: [b])
     }
     28 => {
       let s = r.span()

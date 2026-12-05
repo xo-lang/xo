@@ -755,7 +755,8 @@ fn dump_expr(var out: StrBuilder, depth: Int, label: Str, e: Expr) {
         dump_stmt_opt(out, d + 1, "body", arm.body)
       }
     }
-    ScopeExpr(span, name, body) => {
+    ScopeExpr(span, name, bodys) => {
+      let body = bodys[0]
       head(out, depth, label, "ScopeExpr", span)
       out.write("\n")
       dump_ident(out, d, "name", name)

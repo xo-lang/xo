@@ -2572,7 +2572,7 @@ fn walk_expr(e: parser.Expr, var out: List[parser.Expr]) {
         }
       }
     }
-    ScopeExpr(_, _, body) => walk_block(body, out)
+    ScopeExpr(_, _, bodys) => walk_block(bodys[0], out)
     SelectExpr(_, arms) => {
       // XO0927 reads its arms' bodies
       out.push(e)

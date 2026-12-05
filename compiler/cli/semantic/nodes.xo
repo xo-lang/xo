@@ -168,7 +168,7 @@ fn walk_expr(var out: List[Node], e: Expr) {
         }
       }
     }
-    ScopeExpr(_, _, body) => walk_expr(out, Expr.Block(body))
+    ScopeExpr(_, _, bodys) => walk_expr(out, Expr.Block(bodys[0]))
     SelectExpr(_, arms) => {
       for a in arms {
         walk_opt(out, a.op)

@@ -154,7 +154,7 @@ fn (var c: Checker) check0(e: Expr, w: Want) -> Int {
     Block(b) => return c.block(b, w)
     IfExpr(e: x) => return c.if_expr(x, w)
     MatchExpr(span: span, subject: subject, arms: arms) => return c.match_expr(span, subject, arms, w)
-    ScopeExpr(span: span, name: name, body: body) => return c.scope_expr(span, name, body, w)
+    ScopeExpr(span: span, name: name, body: bodys) => return c.scope_expr(span, name, bodys[0], w)
     SelectExpr(arms: arms, ..) => return c.select_expr(arms, w)
     _ => {}
   }
@@ -593,7 +593,7 @@ fn (var c: Checker) infer0(e: Expr, hint: Int) -> Int {
     IfExpr(e: x) => c.if_expr(x, no_want())
     MatchExpr(span: span, subject: subject, arms: arms) => c.match_expr(span, subject, arms, no_want())
     Block(b) => c.block(b, no_want())
-    ScopeExpr(span: span, name: name, body: body) => c.scope_expr(span, name, body, no_want())
+    ScopeExpr(span: span, name: name, body: bodys) => c.scope_expr(span, name, bodys[0], no_want())
     SelectExpr(arms: arms, ..) => c.select_expr(arms, no_want())
     FnLit(fs) => c.fn_lit(fs[0], hint)
     WhileExpr(body: body, ..) => {

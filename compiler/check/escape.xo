@@ -111,7 +111,8 @@ fn esc_expr(e: Expr, into_fn: Bool, var out: List[Node]) {
         }
       }
     }
-    ScopeExpr(body: body, ..) | WhileExpr(body: body, ..) => esc_block(body, into_fn, out)
+    ScopeExpr(body: bodys, ..) => esc_block(bodys[0], into_fn, out)
+    WhileExpr(body: body, ..) => esc_block(body, into_fn, out)
     Block(b) => esc_block(b, into_fn, out)
     _ => {}
   }
