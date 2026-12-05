@@ -4897,14 +4897,20 @@ fn (var b: Builder) num_text(acc0: Int, v0: Int) -> Int {
   let k = b.lower_kind(vt)
   let impl = b.prelude_impl("llrt_concat_${k}")
   if impl >= 0 && !b.m.is_f32(vt) {
-    var acc = acc0
-    if acc < 0 {
-      acc = b.const_str("")
-    }
     let it = b.int_t()
     if b.tkind(vt) == Kind.Int && vt != it {
       // a sized integer (not UInt64): the same word as an Int
       v = b.add(Op.IntConv, it, Aux.None, [v])
+    }
+    var acc = acc0
+    if acc < 0 {
+      // the text alone: llrt_text_int sizes its string once (task #1546)
+      let ti = if k == "int" { b.prelude_impl("llrt_text_int") } else { -1 }
+      if ti >= 0 {
+        let tf = b.declare(ti, [])
+        return b.call(b.m.funcs[tf].name, b.m.funcs[tf].results[0], "", [v])
+      }
+      acc = b.const_str("")
     }
     let f = b.declare(impl, [])
     return b.call(b.m.funcs[f].name, b.m.funcs[f].results[0], "", [acc, v])

@@ -8215,6 +8215,8 @@ fn llrt_time_mono_sub(m: Int, d: Int) -> Int {
 
 fn llrt_concat_int(s: Str, v: Int) -> Str { num.append_int(s, v) }
 
+fn llrt_text_int(v: Int) -> Str { num.int_text(v) }
+
 fn llrt_concat_float(s: Str, f: Float) -> Str { num.append_float(s, f) }
 
 // The leaf text of Display and Debug (decision 0193 step 5): a Rune's

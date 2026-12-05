@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (native backends; task #1546): an Int's text alone (`"${n}"`) is built in one string sized once (num.int_text), not appended to the empty literal: bench/perf/strconv itoa 1.20 of Go to 1.11 on the Mac, 16% fewer instructions (TestItoaTextCost).
 - Speed (linux; task #1536): a large block (4 MiB or more) is mapped on a 2 MiB boundary, so a kernel with transparent huge pages on backs all of it with huge pages, not only its aligned middle: bench/perf/float16 setup 0.49 of the time and 970 page faults where it took 1,481 (host 1).
 - Speed (arm64; task #1534): Str and Bytes `cmp` of 4 to 16 bytes compare in line, two pairs of loads, with no memcmp call (bench/perf/ordcmp about 1.5 of Go's time to about 1.07 on the Mac); a large function's inner loops on linux/arm64 get their own registers as on darwin (loop splitting's size limit 2000 to 3000 instructions: bench/perf/region's setup 193.5 ms to 49.6 on linux/arm64).
 - Speed (arm64; task #1536): `Float32(f)` of a Float stored to a List[Float32] (or any Float32 store) is one narrowing conversion, where it was narrow, widen and narrow again (test/codegen/f32narrow).

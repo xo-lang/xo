@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-05: perf: an Int's text alone is one string sized once (task #1546)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1546 (perf-gaps-2026-12-05.md: bench/perf/strconv itoa 1.424 of Go on linux/arm64 host 1, 1.20 on the Mac)
+- Go reference: strconv.Itoa (formats into a buffer, then one allocation of the text's size)
+- Test: std/native/llrt/num_test.xo "int_text writes each case's text, sized to it"; internal/arm64 TestItoaTextCost (582,754,505 instructions with the base xo, over its 500M ceiling; about 425M after)
+- Timing: ab-host on host 1, bench/perf/strconv itoa: wall 0.931 (0.898 to 0.956); callgrind 205 to 164 instructions a number
+- Shipped in: not yet released
+
+`"${n}"` with nothing before n now calls the native prelude's
+llrt_text_int (num.int_text), which stores the digit words straight into
+a string of 16 or 24 bytes of room, where it appended n to the empty
+literal through the generic push path and a fresh 64-byte string.
+
 ## 2026-12-05: Str, Int and Float text methods in Go reference properties (task #1539)
 
 - Kind: test

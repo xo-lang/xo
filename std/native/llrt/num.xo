@@ -111,6 +111,51 @@ pub fn append_int(out: Str, v: Int) -> Str {
   append_wide(out, v)
 }
 
+/// The decimal text of v as a new string (strconv.Itoa), sized once: its
+/// words stored straight into a string of 16 or 24 bytes of room, where
+/// append_int on the empty literal took rs_push_word(s)'s generic path
+/// (push_slow, a fresh 64-byte string; task #1546: bench/perf/strconv
+/// itoa 1.42 of Go on linux/arm64, 1.20 on the Mac).
+pub fn int_text(v: Int) -> Str {
+  var u = v
+  var sk = 0
+  if v < 0 {
+    if v == MIN_INT {
+      return append_wide("", v)
+    }
+    u = 0 - v
+    sk = 1
+  }
+  if u < 100000000 {
+    // ndigits8 written out, as append_int does: it calls nothing
+    var k = 8
+    if u < 10000 {
+      k = if u < 100 { if u < 10 { 1 } else { 2 } } else if u < 1000 { 3 } else { 4 }
+    } else if u < 1000000 {
+      k = if u < 100000 { 5 } else { 6 }
+    } else if u < 10000000 {
+      k = 7
+    }
+    let s = rt.rs_put_word(rt.rs_put_word(rt.rs_with_cap(16), 0, 45), sk, digits_k(u, k))
+    return rt.rs_set_len(s, sk + k)
+  }
+  let q = u / 100000000
+  if q >= 100000000 {
+    return append_wide("", v)
+  }
+  var k = 8
+  if q < 10000 {
+    k = if q < 100 { if q < 10 { 1 } else { 2 } } else if q < 1000 { 3 } else { 4 }
+  } else if q < 1000000 {
+    k = if q < 100000 { 5 } else { 6 }
+  } else if q < 10000000 {
+    k = 7
+  }
+  let lo = digits8(u % 100000000)
+  let s = rt.rs_put_word(rt.rs_put_word(rt.rs_put_word(rt.rs_with_cap(24), 0, 45), sk, digits_k(q, k)), sk + k, lo)
+  rt.rs_set_len(s, sk + k + 8)
+}
+
 /// out + the decimal text of v outside append_int's common case.
 fn append_wide(out: Str, v: Int) -> Str {
   if v < 0 {

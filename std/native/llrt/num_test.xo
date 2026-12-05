@@ -47,3 +47,12 @@ test "append_int appends many to one string" {
   }
   expect(s == want)
 }
+
+test "int_text writes each case's text, sized to it" {
+  // task #1546: the text alone ("${n}") as one string sized once
+  for (v, want) in INTS {
+    let t = int_text(v)
+    expect(t == want)
+    expect(t.len() == want.len())
+  }
+}
