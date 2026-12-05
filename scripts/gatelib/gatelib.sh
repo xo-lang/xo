@@ -1273,3 +1273,22 @@ else:
     print("skip " + "|".join(sorted(n for b in bins[:p - 1] for n in b[1])))
 ' "$1" "$2" "${3:-scripts/llvm-test-times.txt}"
 }
+
+# gate_go_fails FILE: the failures in FILE, a go test (not -json) output:
+# the number of "--- FAIL" lines on the first line, then up to 20 lines
+# naming them (each --- FAIL, then each "FAIL<tab>PKG" line). A package
+# that failed with no --- FAIL line (a -timeout panic, a panic outside a
+# test, a build failure) counts 1 and is named by its FAIL line: the short
+# step counted only --- FAIL, so such a package passed it (task #1520,
+# 2026-12-05: its kept log said "short fails: 4" and named none).
+gate_go_fails() {
+	LC_ALL=C awk '
+		/^ *--- FAIL/ { n++; if (k < 20) { names[k++] = $0 } ; next }
+		/^FAIL\t/ { pk++; if (k < 20) { names[k++] = $0 } ; next }
+		/^FAIL[ \t]*$/ { next }
+		END {
+			if (n == 0 && pk > 0) { n = pk }
+			print n + 0
+			for (i = 0; i < k; i++) print names[i]
+		}' "$1"
+}

@@ -132,7 +132,8 @@
 #            module with tests that uses a changed std .xo file's module,
 #            directly or through other std modules (std_mods, "stdmods";
 #            lead, 2026-11-11: a Url field broke native/http's table
-#            past its gate; XO_GATE_STDMODS=0 skips that);
+#            past its gate; XO_GATE_STDMODS=0 skips that; past
+#            XO_GATE_STDMODS_WARN_S, 300, it warns, task #1520);
 #            lead, 2026-11-06); and
 #            internal/llvm's TestRaceSyncTable and TestRaceSyncTableArm64
 #            on darwin when it changes llrt's task, scheduler or race
@@ -1733,9 +1734,13 @@ run_step_body() {
     # packages and tests passed 16 GB on the Mac (six packages at once,
     # each with parallel xo builds); XO_SHORT_P and XO_SHORT_PARALLEL set them
     go test -short -count=1 -p="${XO_SHORT_P:-2}" -parallel="${XO_SHORT_PARALLEL:-4}" $(go list ./... | grep -v /runs/) >"$logs/short.txt" 2>&1
-    nf=$(grep -c '^--- FAIL' "$logs/short.txt")
+    # gate_go_fails names them in the kept log, and counts a package that
+    # failed with no --- FAIL line (a timeout, a panic; task #1520)
+    gate_go_fails "$logs/short.txt" >"$logs/short.fails"
+    nf=$(head -1 "$logs/short.fails")
     [ "$nf" -gt 0 ] && failed=1
-    echo "short fails: $nf" ;;
+    echo "short fails: $nf"
+    tail -n +2 "$logs/short.fails" | sed 's/^/short: /' ;;
   arm64)
     sk=$(gate_skip internal/arm64)
     [ -s "$logs/internal-arm64-areas.txt" ] && echo "arm64 areas: $(cat "$logs/internal-arm64-areas.txt")"
@@ -1976,7 +1981,14 @@ after_steps() {
   fi
   local sm
   if [ "${XO_GATE_STDMODS:-1}" != 0 ] && sm=$(std_mods) && [ -n "$sm" ]; then
+    local st=$SECONDS
     full stdmods ./internal/stdtest -run "$sm"
+    # a time budget (task #1520): about 120 s for all 164 modules on host 2
+    # (2026-12-05, 4 jobs); past XO_GATE_STDMODS_WARN_S a module's tests
+    # grew or the host is crowded. A warning: it fails nothing
+    if [ $((SECONDS - st)) -gt "${XO_GATE_STDMODS_WARN_S:-300}" ]; then
+      echo "stdmods: WARNING took $((SECONDS - st)) s, over its ${XO_GATE_STDMODS_WARN_S:-300} s budget (task #1520); the slowest: $(head -3 "$logs/stdmods.slow.txt" 2>/dev/null | tr '\n' ' ')"
+    fi
   fi
 }
 # The proving checks, one function each: a passing one adds its name to
