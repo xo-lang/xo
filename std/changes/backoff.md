@@ -1,5 +1,24 @@
 # std/backoff changes
 
+## 2026-12-05: test: the NextBackOff sequence (Reset and Stop) against cenkalti v4 (task #1505)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1505 (decision 0764 stage F: the Go harnesses a property can cover)
+- Go reference: cenkalti/backoff v4.3.0 ExponentialBackOff with a clock advanced by each returned interval, Reset in the middle and Stop at max_elapsed; internal/goref/backoff's seq kind
+- Test: std/backoff_test.xo "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (reference internal/goref/backoff)": 5000 cases on each of seeds 1 to 4 pass, with the randomization factor 0
+- Timing: none
+- Shipped in: not yet released
+
+The new property runs v4 itself where the factor is 0 (v4 draws its random
+value from math/rand's global, so only that path is deterministic) and
+covers Reset and the Stop at max_elapsed, which the existing delay property
+did not. The randomized path is left out: std/backoff differs from v4 by 1
+ns on some values (ask #718), so internal/stdtest/backofffuzz_test.go stays
+until that is decided.
+
+## 2026-05-29: the backoff module
+
 ## 2026-12-03: test: cenkalti/backoff v4's exponential_test.go cases (task #1301)
 
 - Kind: test

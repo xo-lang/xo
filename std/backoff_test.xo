@@ -242,3 +242,73 @@ test "delay with os.rand stays within the randomization of its interval" for g: 
   let delta = rf * Float(ci)
   expect(got >= Float(ci) - delta - 1.0 && got <= Float(ci) + delta + 1.0)
 }
+
+// The Go reference property (decision 0764 item 7, task #1505):
+// internal/goref/backoff runs cenkalti/backoff v4.3.0's
+// ExponentialBackOff with a clock advanced by each returned interval
+// (randomization factor 0 calls v4 itself; otherwise v4's formula on the
+// generated draws), Reset in the middle and Stop at max_elapsed. The
+// sequence below must be the same: "stop" where v4 returns Stop and "R"
+// between the calls before and after Reset.
+
+/// A duration as go_duration, from its nanoseconds as a Float.
+fn bo_ns(v: Float) -> Int { Int(v) }
+
+fn bo_seq(initial: Int, max: Int, mult: Float, rf: Float, maxe: Int, k: Int, k2: Int, rs: List[Float]) -> Str uses rand {
+  let b = Backoff{initial: Duration.from_nanos(initial), max_interval: Duration.from_nanos(max), multiplier: mult, randomization: rf, max_elapsed: Duration.from_nanos(maxe)}
+  var out: List[Str] = []
+  var elapsed = 0
+  var ri = 0
+  for i in 0..k {
+    let r = if ri < rs.len() { rs[ri] } else { 0.5 }
+    ri += 1
+    let d = b.delay(i, FixedFloat{f: r}).nanos()
+    // Go's duration addition wraps; Xo's Int traps, so wrap by hand
+    let sum = (UInt64.wrapping_from(elapsed) + UInt64.wrapping_from(d)).to_bits()
+    if maxe != 0 && sum > maxe {
+      out.push("stop")
+    } else {
+      out.push("${d}")
+      elapsed = sum
+    }
+  }
+  out.push("R")
+  elapsed = 0
+  for i in 0..k2 {
+    let r = if ri < rs.len() { rs[ri] } else { 0.5 }
+    ri += 1
+    let d = b.delay(i, FixedFloat{f: r}).nanos()
+    let sum = (UInt64.wrapping_from(elapsed) + UInt64.wrapping_from(d)).to_bits()
+    if maxe != 0 && sum > maxe {
+      out.push("stop")
+    } else {
+      out.push("${d}")
+      elapsed = sum
+    }
+  }
+  out.join(",")
+}
+
+test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (reference internal/goref/backoff)" for g: testing.Gen {
+  testing.reference("backoff")
+  let initial = fuzz_nanos(g, 10000000000)
+  let max = fuzz_nanos(g, 3600000000000)
+  let mult = if g.chance(5) { g.pick([0.0, 0.5, 1.0, 1.5, 2.0, 1.0000001, 0.999]) } else { fuzz_unit(g) * 5.0 }
+  // randomization factor 0 for now: v4 itself answers the sequence, and
+  // the randomized path differs by 1 ns on some values (ask #718)
+  let rf = 0.0
+  let maxe = g.pick([0, 1000, 1000000000, 100000000000])
+  let k = g.int_in(0, 8)
+  let k2 = g.int_in(0, 5)
+  let n = g.int_in(1, 20)
+  var rs: List[Float] = []
+  for _ in 0..n {
+    rs.push(if g.chance(5) { g.pick([0.0, 0.5, 1.0 - 1e-9, 0.9999999999999999, 1e-300]) } else { fuzz_unit(g) })
+  }
+  var bits: List[Str] = ["${initial}", "${max}", "${mult.to_bits()}", "${rf.to_bits()}", "${maxe}", "${k}", "${k2}", "${n}"]
+  for r in rs {
+    bits.push("${r.to_bits()}")
+  }
+  let input = bits.join("\n").bytes()
+  g.expect("seq", input, bo_seq(initial, max, mult, rf, maxe, k, k2, rs).bytes().to_hex())
+}
