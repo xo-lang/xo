@@ -56,7 +56,7 @@ const MAX_SPLIT_EDGES = 8
 /// The most exits to fault paths a split loop may have (task #450).
 const MAX_SPLIT_FAULT_EDGES = 48
 /// The largest function (in instructions) loop_split looks at.
-const SPLIT_MAX_INSTS = 2000
+const SPLIT_MAX_INSTS = 3000
 
 /// Splits the innermost loops without calls (see the top of the file).
 fn (var g: G) loop_split(first: SplitFirst) -> Bool {

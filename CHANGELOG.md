@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (arm64; task #1534): Str and Bytes `cmp` of 4 to 16 bytes compare in line, two pairs of loads, with no memcmp call (bench/perf/ordcmp about 1.5 of Go's time to about 1.07 on the Mac); a large function's inner loops on linux/arm64 get their own registers as on darwin (loop splitting's size limit 2000 to 3000 instructions: bench/perf/region's setup 193.5 ms to 49.6 on linux/arm64).
 - Speed (std/charset; task #1521): a program importing std/charset (std/asn1 among them) builds with about 170 MB less front end heap, its Shift JIS, EUC-KR, GBK and GB18030 tables now Bytes literals instead of 140,000 tuples, and multibyte decode runs in about 0.62 of the time (direct table lookups, no binary search). No API or behavior change.
 - Fix (std/png, task #1530): a malformed header's checksum is reported as Go reports it (Go's parseIHDR verifies it after the header's content): `decode`'s max_pixels and row-overflow refusals now come after `check_crc`, so a corrupt IHDR with huge dimensions is `png: invalid format: invalid checksum`, not `image too large`; found by the new property against image/png over 5,000 generated and mutated messages on seeds 1 to 4.
 - Fix (xo build --race, LLVM backend; task #1526): a race build's functions now get the target CPU and features (on arm64 the Mac's apple-m1 and its +v8.5a, +lse and others) like a plain build's; before, `--race` changed attribute group #1's text and the rewrite that adds them missed it.

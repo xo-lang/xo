@@ -204,3 +204,67 @@ test "cut_for cuts only donors an exact number of the class's blocks, every clas
   expect(none) == 0
   expect(alloc.cut_next(6, 6, 76)) == 19
 }
+
+/// The order of a and b byte by byte, unsigned, then by length: str_cmp's
+/// reference.
+fn ref_cmp(a: Bytes, b: Bytes) -> Int {
+  let n = if a.len() < b.len() { a.len() } else { b.len() }
+  for i in 0..n {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 }
+    }
+  }
+  if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+fn ord_int(o: Ordering) -> Int {
+  match o {
+    Less => -1
+    Equal => 0
+    Greater => 1
+  }
+}
+
+test "Str and Bytes cmp of 0 to 20 bytes: a difference at each place, high bytes, prefixes (task #1534)" {
+  // 0x7F against 0x80 and 0x01 against 0xFF: a signed word compare
+  // orders them wrong; each place of each length, both ways round
+  let pairs: List[(UInt8, UInt8)] = [(0x61, 0x62), (0x7F, 0x80), (0x01, 0xFF), (0x00, 0x01)]
+  var checked = 0
+  for n in 0..21 {
+    for at in 0..n {
+      for (lo, hi) in pairs {
+        var x = BytesBuilder.with_capacity(n)
+        var y = BytesBuilder.with_capacity(n)
+        for i in 0..n {
+          let c = UInt8(0x41 + i)
+          x.write_byte(if i == at { lo } else if i > at { UInt8(0xF0) } else { c })
+          y.write_byte(if i == at { hi } else if i > at { UInt8(0x10) } else { c })
+        }
+        let a = x.freeze()
+        let b = y.freeze()
+        expect(ord_int(a.cmp(b)) == -1)
+        expect(ord_int(b.cmp(a)) == 1)
+        expect(ord_int(a.cmp(b)) == ref_cmp(a, b))
+        checked += 1
+      }
+    }
+    // a prefix is less, an equal copy equal (lengths n and n + 1)
+    var p = BytesBuilder.with_capacity(n)
+    var q = BytesBuilder.with_capacity(n + 1)
+    for i in 0..n {
+      p.write_byte(UInt8(0xE0 + i % 16))
+      q.write_byte(UInt8(0xE0 + i % 16))
+    }
+    q.write_byte(UInt8(0x00))
+    let s = p.freeze()
+    let t = q.freeze()
+    expect(ord_int(s.cmp(t)) == -1 && ord_int(t.cmp(s)) == 1)
+    expect(ord_int(s.cmp(s[0..s.len()])) == 0)
+    let ss = s.to_str_lossy()
+    expect(ord_int(ss.cmp(ss + "")) == 0)
+  }
+  expect(checked == 4 * 210)
+  // Str: the same order on text, short and long
+  expect(ord_int("abc".cmp("abd")) == -1 && ord_int("héllo".cmp("hello")) == 1)
+  expect(ord_int("abcdefghijklmnopq".cmp("abcdefghijklmnopr")) == -1)
+}

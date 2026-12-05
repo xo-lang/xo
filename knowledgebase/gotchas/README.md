@@ -1763,3 +1763,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [retired-fuzz-harness-left-in-stdproven.md](retired-fuzz-harness-left-in-stdproven.md): retiring a fuzz harness must remove its scripts/stdproven harness line; repotest TestFuzzHarnessesExist now refuses the push (#1535)
 - [root-go-build-committed.md](root-go-build-committed.md): a `go build` at the root committed with `git add -A`; TestNoTrackedBinaries guards it
 - [empty-priv-lockdir-waits-forever.md](empty-priv-lockdir-waits-forever.md): Observed 2026-12-05 (#1548): a priv lock directory with no holder (run stopped between mkdir and holder write) was waited on for ever; now broken after OFF_PRIV_EMPTY_S (60 s)
+- [loop-split-size-limit-differs-by-target.md](loop-split-size-limit-differs-by-target.md): a function just over loop_split's instruction limit on linux/arm64 and under it on darwin kept a loop's value in a stack slot (region 4x Go on Linux only; task #1534)

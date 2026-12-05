@@ -376,6 +376,8 @@
 - [std-audit-2026-11-12.md](std-audit-2026-11-12.md): fourth pass of the std function level audit on 2baf5826a: 295 gaps (633), big.Float, asn1 and sql column type rows remapped, 0 unmapped or stale; coverage page 0/25/62 of 87
 - [std-sql-mysql-2026-11-17.md](std-sql-mysql-2026-11-17.md): std/sql's MySQL driver against go-sql-driver v1.10.1 (bench/perf/sqlmysql, mysql:8.4 in Docker, both tls=skip-verify): 1.06 of Go's wall reading 300,000 rows
 - [perf-gaps-2026-11-10.md](perf-gaps-2026-11-10.md): the perf page's "behind Go" rows measured again: coll warm build cache off/on and its phases (one-part sepcomp cache fix, wall 0.479), xo test peak memory by phase against go test
+- [perf-gaps-2026-12-05.md](perf-gaps-2026-12-05.md): std against Go, every twin on host 1 (671 cases, geomean 0.713, 14 over 1.5x); region and safetensors fixed (loop_split's size limit, Linux only), ordcmp fixed (arm64 short cmp in line) (task #1534)
+- [perf-gaps-2026-12-05.txt](perf-gaps-2026-12-05.txt): every timed row of perf-gaps-2026-12-05.md
 - [bigfloat-vs-go-2026-11-11.md](bigfloat-vs-go-2026-11-11.md): big.BigFloat (decision 0602) against Go's math/big Float (bench/perf/bigfloat), 256 bits, linux/arm64: Xo / Go wall add 2.40, mul 1.76, quo 1.06, sqrt 2.54, text 1.59, parse 1.43; max RSS about 0.12.
 - [bigrat-vs-go-2026-11-11.md](bigrat-vs-go-2026-11-11.md): big.BigRat against Go's math/big Rat on linux/arm64 host 1 (decision 0608's timing row).
 - [xoc-size-2026-11-11.md](xoc-size-2026-11-11.md): the playground compiler (compiler/wasm built for wasm) from 0.35.0 to main: 22.5 to 58.2 MB, half of it one code generation step (2d51a8403, bisected), and 26.2 MB (3.15 MB brotli) with the fix.

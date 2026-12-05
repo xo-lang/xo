@@ -1,0 +1,28 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): an arm64 Str or
+// Bytes cmp of 4 to 16 bytes is two pairs of loads, byte reversed, and an
+// unsigned compare, with no call (task #1534); memcmp stays for longer
+// ones. Every cmp called memcmp: bench/perf/ordcmp (labels of 3 to 18
+// bytes) was 1.5 of Go's inlined compare on the Mac, 2.4 on host 1.
+
+fn order(a: Str, b: Str) -> Int {
+  // arm64: "rev x[0-9]+, x[0-9]+" "rev w[0-9]+, w[0-9]+" "cneg x[0-9]+, x[0-9]+, lo" "memcmp"
+  match a.cmp(b) {
+    Less => -1
+    Equal => 0
+    Greater => 1
+  }
+}
+
+fn order_bytes(a: Bytes, b: Bytes) -> Int {
+  // arm64: "rev x[0-9]+, x[0-9]+" "rev w[0-9]+, w[0-9]+" "memcmp"
+  match a.cmp(b) {
+    Less => -1
+    Equal => 0
+    Greater => 1
+  }
+}
+
+fn main(os: Os) {
+  let w = os.env.args().get(0) ?? "abcdefghij"
+  os.stdio.println("${order(w, "abcdefghik")} ${order_bytes(w.bytes(), b"abcd")}")
+}

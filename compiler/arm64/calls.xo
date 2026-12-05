@@ -1608,7 +1608,44 @@ fn (var g: G) call_op(v: Int) {
         let _z = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #0", us: [n], cond: "eq", targets: [same, chk]})
         g.cur = chk
         let _p = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [xd, yd], cond: "eq", targets: [same, call]})
+        // 4 to 16 bytes with no call: two loads of each string that
+        // overlap and cover the shorter length (8 at 0 and 8 to its end,
+        // or 4 and 4), byte reversed so the words' unsigned order is the
+        // bytes' order, the second pair deciding when the first is equal
+        // (task #1534: bench/perf/ordcmp's labels of 3 to 18 bytes were
+        // 1.5 to 2.5 of Go's inlined compare, every one a memcmp call)
         g.cur = call
+        // x86_64 keeps the call alone (its templates have no rev or
+        // cneg on lo): its blocks are not made at all
+        let mcall = if g.x86 { call } else { g.new_block(false) }
+        if !g.x86 {
+          let s8 = g.new_block(false)
+          let w8 = g.new_block(false)
+          let s4 = g.new_block(false)
+          let w4 = g.new_block(false)
+          let _b16 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #16", us: [n], cond: "hi", targets: [mcall, s8]})
+          g.cur = s8
+          let _b8 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #8", us: [n], cond: "lo", targets: [s4, w8]})
+          for (blk, w, k) in [(w8, "", 8), (w4, "w", 4)] {
+            g.cur = blk
+            let t = g.def1(false, "sub $d0, $u0, #${k}", [n])
+            let x1 = g.def1(false, "ldr $" + w + "d0, [$u0]", [xd])
+            let y1 = g.def1(false, "ldr $" + w + "d0, [$u0]", [yd])
+            let x2 = g.def1(false, "ldr $" + w + "d0, [$u0, $u1]", [xd, t])
+            let y2 = g.def1(false, "ldr $" + w + "d0, [$u0, $u1]", [yd, t])
+            let a1 = g.def1(false, "rev $" + w + "d0, $" + w + "u0", [x1])
+            let b1 = g.def1(false, "rev $" + w + "d0, $" + w + "u0", [y1])
+            let a2 = g.def1(false, "rev $" + w + "d0, $" + w + "u0", [x2])
+            let b2 = g.def1(false, "rev $" + w + "d0, $" + w + "u0", [y2])
+            let ha = g.def1(false, "cmp $u0, $u1\ncsel $d0, $u0, $u2, ne", [a1, b1, a2])
+            let hb = g.def1(false, "cmp $u0, $u1\ncsel $d0, $u1, $u2, ne", [a1, b1, b2])
+            g.pmove([c], regs([g.def1(false, "cmp $u0, $u1\ncset $d0, ne\ncneg $d0, $d0, lo", [ha, hb])]))
+            let _jw = g.add(Inst{kind: K_JUMP, targets: [cont]})
+          }
+          g.cur = s4
+          let _b4 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #4", us: [n], cond: "lo", targets: [mcall, w4]})
+        }
+        g.cur = mcall
         let r = g.rt("memcmp", regs([xd, yd, n]), [false])
         g.pmove([c], regs([g.def1(false, "sxtw $d0, $wu0", [r[0]])]))
         let _j = g.add(Inst{kind: K_JUMP, targets: [cont]})
