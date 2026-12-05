@@ -45,3 +45,15 @@ takes about 470 s clean on the Mac, so give it
 script under the test binary's deadline less 30 s (leadScriptRun), so a
 real hang fails by the script's name. Before running a package that
 runs gate.sh in a dirty tree, commit first, or expect a build per gate.
+
+Observed again 2026-12-05 (task #1545): with NOBUILD on every timed case,
+gate_failfast still took 363 s on the Mac in a tree with an uncommitted
+compiler/ change (535 s of go test ./internal/repotest at load). Two cases
+still built xo cold: `unk` (130 s; the one case meant to build) and the
+untimed `ref` case, whose "is a test step" refusal came after xobuild
+(about 120 s), plus 60 s of `beat` sleeping through selftest-sleep. Fix:
+gate.sh refuses a selftest step without XO_GATE_SELFTEST=1 before the
+build, `beat` sets XO_GATE_SELFTEST_SLEEP_S=14, and `unk` is skipped by
+name when `git status` shows a change under compiler/, std/ or
+scripts/xobuild. Now 89 s dirty and 91 s clean. A new case that runs
+gate.sh without XO_GATE_SELFTEST_NOBUILD=1 builds xo: give it a reason.

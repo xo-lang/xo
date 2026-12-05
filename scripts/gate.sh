@@ -249,6 +249,14 @@ gate_stale_check . || exit 2
 # XO_GATE_BASE=HEAD (no proving checks from the diff) and selftest steps.
 # It skips the checks by path too (after_steps), which an uncommitted
 # change still names under XO_GATE_BASE=HEAD.
+# A selftest step without XO_GATE_SELFTEST=1 is refused here, before the
+# xo build: refused after it, gate_failfast's case built xo cold in a tree
+# with an uncommitted change to xo's inputs, about 120 s (task #1545).
+if [ "${XO_GATE_SELFTEST:-0}" != 1 ]; then
+  for s in "$@"; do
+    case $s in selftest-*) echo "gate.sh: $s is a test step (XO_GATE_SELFTEST=1)"; exit 1 ;; esac
+  done
+fi
 gate_nobuild=0
 if [ "${XO_GATE_SELFTEST_NOBUILD:-0}" = 1 ]; then
   for s in "$@"; do
@@ -1748,7 +1756,9 @@ run_step_body() {
     selftest-fail) sleep 2; failed=1; echo "selftest-fail: FAIL (on purpose)" ;;
     selftest-sleep)
       echo '--- PASS: TestSelf/first (0.01s)' >"$logs/$1.txt"
-      sleep 60; echo "selftest-sleep: ok" ;;
+      # XO_GATE_SELFTEST_SLEEP_S (default 60, past every case's failing
+      # step): the heartbeat case needs only two beats (task #1545)
+      sleep "${XO_GATE_SELFTEST_SLEEP_S:-60}"; echo "selftest-sleep: ok" ;;
     selftest-busy)
       # CPU for 14 s with no new log line: its beats are not idle
       echo '--- PASS: TestSelf/first (0.01s)' >"$logs/$1.txt"
