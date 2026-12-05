@@ -618,9 +618,11 @@ func TestDnsFuzz(t *testing.T) {
 				continue
 			}
 			if strings.HasPrefix(lines[i], "cname ") && strings.HasPrefix(got[i], "error ") && strings.HasPrefix(want[i], "error ") {
-				// std/dns keeps the resolver's error text; Go's
-				// LookupCNAME answers no such host for every failure
-				// (xw ask #702)
+				// a known difference: std/dns keeps the resolver's
+				// error text ("server misbehaving" under SERVFAIL or
+				// REFUSED); Go's LookupCNAME answers no such host for
+				// every failure (ask #702, owner 2026-12-04; the spec's
+				// std/dns section and std/changes/dns.md record it)
 				cnameErr++
 				continue
 			}
@@ -638,7 +640,7 @@ func TestDnsFuzz(t *testing.T) {
 		if bad > 0 {
 			t.Fatalf("%s: %d of %d cases differ (seed %d)", b, bad, n, seed)
 		}
-		t.Logf("%s: %d cases equal Go's net.Resolver or refused by std/dns (seed %d); refused changed cases by change: %v; cname error texts differ (xw ask #702): %d", b, n, seed, refused, cnameErr)
+		t.Logf("%s: %d cases equal Go's net.Resolver or refused by std/dns (seed %d); refused changed cases by change: %v; cname error texts differ as known (ask #702): %d", b, n, seed, refused, cnameErr)
 	}
 }
 

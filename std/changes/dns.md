@@ -1,5 +1,16 @@
 # std/dns changes
 
+## 2026-12-05: docs: the CNAME error text under SERVFAIL and REFUSED is a known difference from Go
+
+- Kind: docs
+- Commit: this push
+- Found by: ask #702, answer decision #711 (owner 2026-12-04)
+- Go reference: net.Resolver LookupCNAME answers "no such host" for every failure; std/dns keeps the server's reason ("server misbehaving" under SERVFAIL or REFUSED)
+- Measured: no speed claim
+- Test: internal/stdtest dnsfuzz skips the cname error texts and says so by name
+
+The spec's std/dns section and the dnsfuzz skip now name this known difference; the behavior is unchanged (owner: keep the server reason).
+
 ## 2026-11-24: feature: effects kept in a --ring binary's effect ring
 
 - Kind: feature

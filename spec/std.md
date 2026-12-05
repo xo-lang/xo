@@ -10162,7 +10162,10 @@ fn (r: Resolver) lookup_host(n: Net, host: Str) -> List[Str] ! NetErr uses net.d
   names lowercased and rooted). `lookup_cname` is Go's: /etc/hosts
   first, then the owner of the A (or AAAA) answer's first address record
   (the canonical name after any CNAME chain), else a CNAME query's
-  target. `lookup_ns` gives the name servers, rooted.
+  target. Under SERVFAIL or REFUSED it keeps the server's reason
+  ("server misbehaving") where Go's LookupCNAME answers "no such host"
+  for every failure; a known difference (ask #702, owner 2026-12-04).
+  `lookup_ns` gives the name servers, rooted.
   `Resolver.lookup_host` is Go's `Resolver.LookupHost` against that
   server: an IP literal comes back as itself, then /etc/hosts, then the A
   and AAAA records, sorted as `Net.lookup_host` sorts (RFC 6724).
