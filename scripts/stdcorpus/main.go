@@ -143,7 +143,6 @@ var generators = map[string]func() string{
 	"yamlfuzz":     yamlfuzzCorpus,
 	"jwe":          jweCorpus,
 	"pkcs12":       pkcs12Corpus,
-	"amqp":         amqpCorpus,
 	"toml":         tomlCorpus,
 	"term":         termCorpus,
 	"sqlite":       sqliteCorpus,

@@ -110,7 +110,7 @@ var harnesses = map[string][]harness{
 	"json":        {{"std/testing_test.xo", ""}},
 	"otp":         {{"std/otp_test.xo", ""}},
 	"jsonrpc":     {{"std/jsonrpc_test.xo", ""}},
-	"amqp":        {{"TestAmqpFuzz", "XO_AMQPFUZZ"}},
+	"amqp":        {{"std/amqp_test.xo", ""}},
 	"time":        {{"std/testing_test.xo", ""}},
 	"multipart":   {{"std/testing_test.xo", ""}},
 	"url":         {{"std/testing_test.xo", ""}},

@@ -2,5 +2,4 @@
 # hostile dictionary (hostilevals_test.go, task #352). TestFuzzHarnessUsesHostile
 # fails on a harness missing from here that never calls it, and on one
 # listed here that does: convert a harness, then drop its line.
-amqpfuzz_test.go
 corpusfuzz_test.go
