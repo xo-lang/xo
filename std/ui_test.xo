@@ -1617,7 +1617,8 @@ test "a Host's refuse answers each refused seq and its reason over HTTP, without
 
 fn path_app() -> App[Model, Msg] {
   todo_app().with_path_view(fn(m: Model, path: Str, q: url.Values) -> Html {
-    el("p", [], [text("path ${path} show ${q.get("show") ?? "-"} key ${q.has(PATH_KEY)} n ${m.todos.len()}")])
+    let p = el("p", [], [text("path ${path} show ${q.get("show") ?? "-"} key ${q.has(PATH_KEY)} n ${m.todos.len()}")])
+    if path.starts_with("/missing") { not_found(p) } else { p }
   })
 }
 
@@ -1640,6 +1641,39 @@ test "with_path_view serves every path under the prefix and gives the view the p
   expect(r2.call(http.new_request("GET", "/app/")).text()?.contains("path / show")) == true
   // an App without it still answers 404 for another path
   expect(routes_for(host(todo_app())).call(http.new_request("GET", "/item/1")).status) == 404
+}
+
+test "not_found answers 404 with the view's page (task #1507)" {
+  let r = routes_for(host(path_app()))
+  let resp = r.call(http.new_request("GET", "/missing/3"))
+  expect(resp.status) == 404
+  expect(resp.text()?.contains("path /missing/3 show -")) == true
+  expect(r.call(http.new_request("GET", "/item/3")).status) == 200
+  // text that looks like the mark is escaped and does not count
+  expect(render(text(" data-xo-status=\"404\"")).contains(" data-xo-status=\"404\"")) == false
+  expect(render(not_found(text("gone")))) == "<div data-xo-status=\"404\">gone</div>"
+}
+
+fn draft_path_view(m: Model, d: Draft, path: Str, q: url.Values) -> Html {
+  let p = el("p", [], [text("path ${path} draft ${d.text} show ${q.get("show") ?? "-"} key ${q.has(PATH_KEY)}")])
+  if path == "/missing" { not_found(p) } else { p }
+}
+
+test "with_user_path_view gives a user's view the path and serves every path (task #1508)" {
+  let h = host(todo_app().with_user_path_view(Draft{text: "", posts: 0}, draft_update, draft_path_view), auth: Some(auth_hdr))
+  let r = routes_for(h)
+  let s1 = sync_as(r, "ann", Up{client: "a", ver: 0, msgs: [], query: "xo-path=%2Fitem%2F2&show=x", user: Some(UserUp{ver: 0, msgs: [uact(1, DraftAct.Type(s: "hello"))]})})?
+  expect(s1.html.contains("path /item/2 draft hello show x key false")) == true
+  let pg = r.call(http.new_request("GET", "/item/9", headers: {"X-User": "ann"}))
+  expect(pg.status) == 200
+  expect(pg.text()?.contains("path /item/9 draft hello show - key false")) == true
+  expect(pg.text()?.contains("data-xo-base=\"\"")) == true
+  expect(r.call(http.new_request("GET", "/missing", headers: {"X-User": "ann"})).status) == 404
+  // bob's view of the same path has his own (empty) draft
+  expect(r.call(http.new_request("GET", "/item/9", headers: {"X-User": "bob"})).text()?.contains("path /item/9 draft  show")) == true
+  // a plain with_user view still never sees the path key
+  let r2 = routes_for(host(draft_app(), auth: Some(auth_hdr)))
+  expect(r2.call(http.new_request("GET", "/item/9", headers: {"X-User": "ann"})).status) == 404
 }
 
 test "refusal renders the element the runtime fills with the reason (decision 0787)" {

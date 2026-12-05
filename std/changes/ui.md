@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-12-05: feature: a path view's unknown path answers 404, and user state with paths
+
+- Kind: feature
+- Commit: this push
+- Found by: tasks #1507 and #1508 (leftovers of the #1498 evaluation, after decision 0787)
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "not_found answers 404 with the view's page", "with_user_path_view gives a user's view the path and serves every path"
+- Shipped in: not yet released
+
+`ui.not_found(page)` marks a path view's page for a path it does not know; the Host answers it with status 404. `App.with_user_path_view(init, update, view(model, user, path, query))` is `with_user` whose view also gets the page's path, and the Host serves every path under its prefix for it.
+
 ## 2026-12-05: feature: refusal reasons, a form kept until accepted, path views and boolean attributes (decision 0787)
 
 - Kind: feature

@@ -350,3 +350,35 @@ test "a forget reaches the store: another Scope answers forgotten (task #919)" {
   h.forget("y")
   expect(h.model().n) == 3
 }
+
+fn path_show(c: Count, path: Str, q: url.Values) -> ui.Html {
+  let p = ui.el("p", [ui.flag("hidden", c.n < 0), ui.flag("data-on", path != "/")], [ui.text("${path} n=${c.n}")])
+  if path == "/" || path.starts_with("/item/") { ui.el("main", [], [p, ui.refusal()]) } else { ui.not_found(p) }
+}
+
+fn user_path_show(c: Count, d: Str, path: Str, q: url.Values) -> ui.Html {
+  if path == "/gone" { ui.not_found(ui.text("gone")) } else { ui.el("p", [], [ui.text("${path} draft=${d}")]) }
+}
+
+test "refusal reasons, path views, flags and not_found (decision 0787, tasks #1507 and #1508)" {
+  let small = fn(c: Count, p: Str, a: Act) -> Str? {
+    match a {
+      Inc(by) => if by > 10 { Some("at most 10") } else { None }
+      Join(_) => None
+    }
+  }
+  var r = http.router()
+  ui.host(counter().with_path_view(path_show), refuse: Some(small)).mount(r)
+  let page = r.call(http.new_request("GET", "/item/1"))
+  expect(page.status) == 200
+  expect(page.text()?.contains("<p data-on=\"\">/item/1 n=0</p><p data-xo-reason=\"\" role=\"alert\" aria-live=\"polite\"></p>")) == true
+  expect(r.call(http.new_request("GET", "/nope")).status) == 404
+  var sc = ui.scope(counter(), ui.memory_store(), key: "k")
+  let d = sc.receive_why(ui.Up{client: "c", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Inc(by: 50)}]}, "", small)? ?? return Err("no reply")
+  expect(d.refusals) == [ui.Refusal{seq: 1, reason: "at most 10"}]
+  expect(sc.model().n) == 0
+  var r2 = http.router()
+  ui.host(counter().with_user_path_view("", draft_step, user_path_show), auth: Some(who)).mount(r2)
+  expect(r2.call(http.new_request("GET", "/x/y", headers: {"X-User": "ann"})).text()?.contains("/x/y draft=")) == true
+  expect(r2.call(http.new_request("GET", "/gone", headers: {"X-User": "ann"})).status) == 404
+}

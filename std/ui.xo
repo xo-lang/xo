@@ -124,19 +124,13 @@ pub fn (a: App[M, E, sx]) confirming(confirm: fn(E) -> Bool) -> App[M, E, sx] {
   App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: confirm, user: a.user, serve: a.serve, paths: a.paths}
 }
 
-/// The same App whose view also reads the page's query: tab state (a
-/// filter, a sort, a selected row, a step) kept in the URL, so reload,
-/// back and forward and a shared link show it, and the server renders it
-/// on a first load (decision 0672). A link or a GET form changes it (the
-/// page layer of decision 0670 fetches the new URL and morphs the page);
-/// the shared model is not touched, and other viewers see nothing.
 /// The same App whose view reads the page's path under the Host's prefix
 /// and its query (decision 0787): "/" for the prefix itself, "/item/1" for
 /// prefix/item/1. A Host serves the page at every path under its prefix
 /// (its routes before mount's, such as an API, still match first), and a
 /// link to another path is followed in place by the page layer (decision
-/// 0670), as a query change is. A view answers its own "not found" page
-/// for a path it does not know.
+/// 0670), as a query change is. For a path it does not know, a view
+/// answers `not_found(page)`: the Host sends that page with status 404.
 pub fn (a: App[M, E, sx]) with_path_view(view: fn(M, Str, url.Values) -> Html) -> App[M, E, sx] {
   let v = fn(m: M, q: url.Values) -> Html {
     let (p, rest) = split_path(q)
@@ -145,6 +139,12 @@ pub fn (a: App[M, E, sx]) with_path_view(view: fn(M, Str, url.Values) -> Html) -
   App{init: a.init, update: a.update, view: a.view, url_view: Some(v), confirm: a.confirm, user: a.user, serve: a.serve, paths: true}
 }
 
+/// The same App whose view also reads the page's query: tab state (a
+/// filter, a sort, a selected row, a step) kept in the URL, so reload,
+/// back and forward and a shared link show it, and the server renders it
+/// on a first load (decision 0672). A link or a GET form changes it (the
+/// page layer of decision 0670 fetches the new URL and morphs the page);
+/// the shared model is not touched, and other viewers see nothing.
 pub fn (a: App[M, E, sx]) with_url_view(view: fn(M, url.Values) -> Html) -> App[M, E, sx] {
   App{init: a.init, update: a.update, view: a.view, url_view: Some(view), confirm: a.confirm, user: a.user, serve: a.serve, paths: a.paths}
 }
@@ -157,6 +157,23 @@ pub fn (a: App[M, E, sx]) with_url_view(view: fn(M, url.Values) -> Html) -> App[
 /// view shows the shared model, the user's state and the page's query.
 /// A Host refuses user state without `auth` (a fault at host).
 pub fn (a: App[M, E, sx]) with_user[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, url.Values) -> Html) -> App[M, E, sx] {
+  a.user_part(init, update, fn(m: M, u: U, q: url.Values) -> Html { view(m, u, split_path(q).1) }, a.paths)
+}
+
+/// with_user whose view also gets the page's path under the Host's prefix,
+/// as with_path_view's does (decision 0787, task #1508): per-user state on
+/// an App with detail pages. The Host serves every path under its prefix,
+/// and `not_found(page)` answers 404.
+pub fn (a: App[M, E, sx]) with_user_path_view[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, Str, url.Values) -> Html) -> App[M, E, sx] {
+  a.user_part(init, update, fn(m: M, u: U, q: url.Values) -> Html {
+    let (p, rest) = split_path(q)
+    view(m, u, p, rest)
+  }, true)
+}
+
+// The App with a user part whose view gets the page's query as sent (its
+// PATH_KEY included); paths: serve every path under the prefix.
+fn (a: App[M, E, sx]) user_part[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, url.Values) -> Html, paths: Bool) -> App[M, E, sx] {
   let part = UserPart[M, E]{
     init: json.encode_str(init),
     step: fn(m: M, u: Str, ua: Str) -> (Str, List[E])? {
@@ -172,15 +189,14 @@ pub fn (a: App[M, E, sx]) with_user[U: Json, UA: Json](init: U, update: fn(M, U,
       json.encode_str(json.decode_str[U](u).ok() ?? init, public: true)
     },
   }
-  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: Some(part), serve: a.serve, paths: a.paths}
+  App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: Some(part), serve: a.serve, paths: paths}
 }
 
 // The page for m at a page whose query is query (without the "?"); a
 // query that does not parse reads as empty.
 fn (a: App[M, E, sx]) show(m: M, query: Str, user: Str? = None) -> Html {
   if let Some(up) = a.user {
-    let (_, q) = split_path(url.parse_query(query).ok() ?? url.values())
-    return (up.view)(m, user ?? up.init, q)
+    return (up.view)(m, user ?? up.init, url.parse_query(query).ok() ?? url.values())
   }
   match a.url_view {
     Some(f) => f(m, url.parse_query(query).ok() ?? url.values())
@@ -233,6 +249,23 @@ pub fn attr(name: Str, value: Str) -> Attr {
 pub fn flag(name: Str, on: Bool) -> Attr {
   Attr{name: name, value: "", off: !on}
 }
+
+/// The page for a path the view does not know (with_path_view,
+/// with_user_path_view; task #1507): the Host answers it with status 404.
+/// It marks page's root element (`data-xo-status="404"`); a text page is
+/// wrapped in a div.
+pub fn not_found(page: Html) -> Html {
+  match page {
+    El(tag, attrs, kids) => Html.El(tag: tag, attrs: attrs + [Attr{name: NOT_FOUND_ATTR, value: "404"}], kids: kids)
+    Text(_) => el("div", [Attr{name: NOT_FOUND_ATTR, value: "404"}], [page])
+  }
+}
+
+// What not_found adds to a page's root, and how the Host finds it in the
+// rendered page (an attribute value's quotes are always escaped, so text
+// cannot fake it).
+const NOT_FOUND_ATTR = "data-xo-status"
+const NOT_FOUND_MARK = " data-xo-status=\"404\""
 
 /// Where the client runtime shows why the server refused this page's last
 /// Msg (`refuse`, decision 0787): a `<p role="alert">` the runtime fills,
@@ -2810,7 +2843,9 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
     let rq = if app.paths { PATH_KEY + "=" + url.query_escape(rel) + (if rq0 == "" { "" } else { "&" + rq0 }) } else { rq0 }
     let m = shown(m0, p, rq)
     let (us, uv) = if app.user.is_some() { hh.user_state(p) } else { ("", 0) }
-    http.text(200, page(app, m, v, title: title, runtime_src: js, sync_url: sync + named, css: css, live_url: live + named, wasm_url: wasm, build: build, seen: hh.digest(m0, p, q: rq), query: rq, user: us, uver: uv, subset: hh.subset.is_some(), base: prefix)).with_header("Content-Type", "text/html; charset=utf-8")
+    let body = page(app, m, v, title: title, runtime_src: js, sync_url: sync + named, css: css, live_url: live + named, wasm_url: wasm, build: build, seen: hh.digest(m0, p, q: rq), query: rq, user: us, uver: uv, subset: hh.subset.is_some(), base: prefix)
+    // not_found's page answers 404 (task #1507)
+    http.text(if body.contains(NOT_FOUND_MARK) { 404 } else { 200 }, body).with_header("Content-Type", "text/html; charset=utf-8")
   }
   r.handle("GET ${prefix}/{$}", show_page)
   if h.scope_of.is_some() || app.paths {

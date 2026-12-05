@@ -12639,6 +12639,7 @@ pub fn app[M, E](init: M, update: fn(M, E) -> M, view: fn(M) -> Html) -> App[M, 
 fn (a: App[M, E]) confirming(confirm: fn(E) -> Bool) -> App[M, E]
 fn (a: App[M, E]) with_url_view(view: fn(M, url.Values) -> Html) -> App[M, E]   // tab state: the view reads the page's query
 fn (a: App[M, E]) with_path_view(view: fn(M, Str, url.Values) -> Html) -> App[M, E]   // the view reads the path under the Host's prefix too (0787)
+fn (a: App[M, E]) with_user_path_view[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, Str, url.Values) -> Html) -> App[M, E]   // user state and the path (#1508)
 pub const PATH_KEY = "xo-path"   // the query key the path rides in; a view never sees it
 fn (a: App[M, E]) with_user[U: Json, UA: Json](init: U, update: fn(M, U, UA) -> (U, List[E]), view: fn(M, U, url.Values) -> Html) -> App[M, E]   // user state (needs auth)
 fn (a: App[M, E, ()]) with_server[sx: Effects](serve: fn(M, E) -> M uses sx) -> App[M, E, sx]   // server fields: runs on the server only
@@ -12648,6 +12649,7 @@ pub struct Attr { pub name: Str, pub value: Str, pub off: Bool = false }   // of
 pub fn text(s: Str) -> Html
 pub fn el(tag: Str, attrs: List[Attr] = [], kids: List[Html] = []) -> Html
 pub fn attr(name: Str, value: Str) -> Attr
+pub fn not_found(page: Html) -> Html   // a path view's page for an unknown path: the Host answers 404 (#1507)
 pub fn flag(name: Str, on: Bool) -> Attr   // a boolean attribute: name="" when on, left out when not (0787)
 pub fn refusal(attrs: List[Attr] = []) -> Html   // <p data-xo-reason role="alert">: the runtime shows a refusal's reason here (0787)
 pub fn on[E: Json](event: Str, msg: E) -> Attr       // data-xo-EVENT holding msg as JSON
@@ -13034,8 +13036,13 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   view, `subset` and a `with_user` view never see the key. A link to
   another path is fetched and morphed by the page layer (0670); a link to
   the same path with another query renders locally as with
-  `with_url_view`. A view answers its own page for a path it does not
-  know (the status stays 200).
+  `with_url_view`. For a path it does not know, a view answers
+  `not_found(page)` (it marks the root element `data-xo-status="404"`; a
+  text page is wrapped in a div): the Host sends that page with status
+  404 (task #1507), and the page layer loads a 404 link in full.
+  `with_user_path_view` is `with_user` whose view also gets the path
+  (task #1508): per-user state on an App with detail pages, every path
+  served; a plain `with_user` view gets the query only.
 - `flag(name, on)` (decision 0787) is a boolean attribute (checked,
   disabled, selected, required, hidden, open): `name=""` when on, left out
   when not. The runtime's morph keeps a checkbox's, radio's and (outside

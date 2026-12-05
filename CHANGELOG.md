@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (std/ui, tasks #1507 and #1508): `ui.not_found(page)` makes a path view's page for an unknown path answer 404; `App.with_user_path_view` gives a `with_user` App's view the page's path.
 - Feature (std/ui, decision 0787; tasks #1500 to #1502): `host(..., refuse: Some(f))` refuses a Msg with a reason the page shows in `ui.refusal()`, and a submitting form now resets only once the server accepts its Msg (a refused one keeps its input); `App.with_path_view` gives the view the page's path under the Host's prefix and serves every path; `ui.flag(name, on)` for boolean attributes (checked, disabled, selected). A page whose `submit` Msg waits offline now keeps the form's input until the sync.
 - Fix (xo build, task #1503): a function body that does not parse no longer makes its file's imports "never used" (XO0110): `xo build` parses bodies when it needs them and the failed body's uses were lost, so it printed XO0110 ahead of the real parse error; now only the parse error is reported, as `xo check` did.
 - Fix (heap profile, task #1504): a program that frees samples of more (stack, size) pairs than the freed samples' aggregate holds (16,384; a long `xo dev build-each` run) no longer fills the sample table with them and loses every later sample, the blocks in use included (it read 0 bytes in use): such a sample is dropped and counted, its slot reused, and `xo prof` notes the count; in use is complete.
