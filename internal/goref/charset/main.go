@@ -12,8 +12,15 @@
 //
 //   - decode: the charset and the bytes; the text (always, as decode's
 //     lossy: x/text and the Encoding Standard replace, never refuse);
+//   - strict: the charset and the bytes; "ok " and the text when the
+//     decoder replaces nothing, else "err" (std/charset's strict decode
+//     refuses where x/text replaces);
 //   - encode: the charset and the text; the bytes, or "err" when the
 //     charset cannot hold a character.
+//
+// Shift JIS, EUC-KR and GBK are x/text's japanese, korean and
+// simplifiedchinese encodings (task #1457); the invalid byte rules the
+// strict check has to match are those decoders' own.
 package main
 
 import (
@@ -26,6 +33,9 @@ import (
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/korean"
+	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/unicode"
 )
 
@@ -131,6 +141,12 @@ func decodeWith(cs string, in []byte) (string, bool) {
 		e = charmap.ISO8859_1
 	case "Windows1252":
 		e = charmap.Windows1252
+	case "sjis":
+		e = japanese.ShiftJIS
+	case "euckr":
+		e = korean.EUCKR
+	case "gbk":
+		e = simplifiedchinese.GBK
 	default:
 		return "", false
 	}
@@ -184,6 +200,24 @@ func encodeWith(cs, text string) (string, bool) {
 			return "err", true
 		}
 		return string(out), true
+	case "sjis":
+		out, err := japanese.ShiftJIS.NewEncoder().Bytes([]byte(text))
+		if err != nil {
+			return "err", true
+		}
+		return string(out), true
+	case "euckr":
+		out, err := korean.EUCKR.NewEncoder().Bytes([]byte(text))
+		if err != nil {
+			return "err", true
+		}
+		return string(out), true
+	case "gbk":
+		out, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(text))
+		if err != nil {
+			return "err", true
+		}
+		return string(out), true
 	case "Windows1252":
 		// the five unassigned bytes are unencodable in x/text; the
 		// Encoding Standard's index maps their code points to them
@@ -220,6 +254,22 @@ func answer(kind, in string) (string, bool) {
 			return "", false
 		}
 		return hex.EncodeToString([]byte(s)), true
+	case "strict":
+		if len(f) != 2 {
+			return "", false
+		}
+		b, err := hex.DecodeString(f[1])
+		if err != nil {
+			return "", false
+		}
+		s, ok := decodeWith(f[0], b)
+		if !ok {
+			return "", false
+		}
+		if strings.ContainsRune(s, '�') {
+			return hex.EncodeToString([]byte("err")), true
+		}
+		return hex.EncodeToString([]byte("ok " + hex.EncodeToString([]byte(s)))), true
 	case "encode":
 		if len(f) != 2 {
 			return "", false

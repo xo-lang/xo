@@ -245,3 +245,196 @@ test "std/charset answers as golang.org/x/text (reference internal/goref/charset
     g.expect("encode", input, got)
   }
 }
+
+// Shift JIS, EUC-KR and GBK (task #1457): the cases from
+// golang.org/x/text v0.42.0's encoding/{japanese,korean,
+// simplifiedchinese}/all_test.go TestNonRepertoire work here too
+// (Copyright The Go Authors, BSD-3-Clause, THIRD_PARTY_NOTICES). The
+// decoders' invalid byte rules are x/text's (the WHATWG Encoding
+// Standard); an encode of a character a codec cannot hold is a
+// CharsetErr at its byte in the text.
+
+fn dec_lossy(cs: Charset, b: Bytes) -> Str {
+  decode(b, cs, lossy: true) ?? _e => "ERR"
+}
+
+fn dec_err(cs: Charset, b: Bytes) -> Int {
+  match decode(b, cs) {
+    Ok(_) => -1
+    Err(e) => e.offset
+  }
+}
+
+test "Shift JIS: x/text's invalid and valid non-repertoire cases (japanese/all_test.go)" {
+  let sj = Charset.Sjis
+  let cases: List[(Bytes, Str)] = [
+    (b"\x80", "\u{80}"),
+    (b"\x81", "\u{FFFD}"),
+    (b"\x81\x7f", "\u{FFFD}\u{7f}"),
+    (b"\xe0", "\u{FFFD}"),
+    (b"\xe0\x39", "\u{FFFD}9"),
+    (b"\xe0\x9f", "燹"),
+    (b"\xe0\xfd", "\u{FFFD}"),
+    (b"\xef\xfc", "\u{FFFD}"),
+    (b"\xfc\xfc", "\u{FFFD}"),
+    (b"\xfc\xfd", "\u{FFFD}"),
+    (b"\xfd", "\u{FFFD}"),
+  ]
+  for (b, want) in cases {
+    expect(dec_lossy(sj, b)) == want
+  }
+  expect(dec_lossy(sj, b"\xfd" + b"aa")) == "\u{FFFD}aa"
+  // the same bytes without lossy stop at the first byte x/text replaces
+  expect(dec_err(sj, b"\x81")) == 0
+  expect(dec_err(sj, b"a\x81")) == 1
+  expect(dec_err(sj, b"\x93\xfa")) == -1
+  // the encoder refuses a character it cannot hold, at the character's byte
+  expect(encode("갂", sj).is_err()) == true
+  expect(encode("a갂", sj).err()?.offset) == 1
+  expect(encode("←갂", sj).err()?.offset) == 3
+  expect((encode("←", sj)?).to_hex()) == "81a9"
+}
+
+test "EUC-KR: x/text's invalid and valid non-repertoire cases (korean/all_test.go)" {
+  let kr = Charset.EucKr
+  let cases: List[(Bytes, Str)] = [
+    (b"\xfe\xfe", "\u{FFFD}"),
+    (b"\x80", "\u{FFFD}"),
+    (b"\xff", "\u{FFFD}"),
+    (b"\x81", "\u{FFFD}"),
+    (b"\xb0\x40", "\u{FFFD}@"),
+    (b"\xb0\xff", "\u{FFFD}"),
+    (b"\xd0\x20", "\u{FFFD} "),
+    (b"\xd0\xff", "\u{FFFD}"),
+  ]
+  for (b, want) in cases {
+    expect(dec_lossy(kr, b)) == want
+  }
+  expect(dec_lossy(kr, b"\xc7\xd1\xb1\xb9\xbe\xee")) == "한국어"
+  expect(encode("א", kr).is_err()) == true
+  expect(encode("aא", kr).err()?.offset) == 1
+  expect((encode("가א", kr).err()?.offset)) == 3
+  expect((encode("가", kr)?).to_hex()) == "b0a1"
+}
+
+test "GBK: x/text's invalid and valid non-repertoire cases (simplifiedchinese/all_test.go)" {
+  let gb = Charset.Gbk
+  expect(dec_lossy(gb, b"a\xfe\xfeb")) == "a\u{FFFD}b"
+  expect(dec_lossy(gb, b"\xa2\xe3")) == "€"
+  expect(dec_lossy(gb, b"\xd6\xd0\xce\xc4")) == "中文"
+  expect(encode("갂", gb).is_err()) == true
+  expect(encode("a갂", gb).err()?.offset) == 1
+  expect(encode("丂갂", gb).err()?.offset) == 3
+  expect((encode("丂", gb)?).to_hex()) == "8140"
+}
+
+test "the multibyte encodings' labels (the WHATWG labels x/text accepts)" {
+  expect(lookup("Shift_JIS")) == Some(Charset.Sjis)
+  expect(lookup(" sjis ")) == Some(Charset.Sjis)
+  expect(lookup("windows-31j")) == Some(Charset.Sjis)
+  expect(lookup("EUC-KR")) == Some(Charset.EucKr)
+  expect(lookup("ks_c_5601-1987")) == Some(Charset.EucKr)
+  expect(lookup("GB2312")) == Some(Charset.Gbk)
+  expect(lookup("x-gbk")) == Some(Charset.Gbk)
+  expect(lookup("gb18030")) == None
+}
+
+test "the multibyte encodings round trip their own text" {
+  for (cs, s) in [(Charset.Sjis, "日本語 ｱ"), (Charset.EucKr, "한국어"), (Charset.Gbk, "中文")] {
+    let b = encode(s, cs)?
+    expect(decode(b, cs)?) == s
+  }
+}
+
+// The x/text reference property (decision 0764 item 7, task #1457):
+// internal/goref/charset asks golang.org/x/text v0.42.0's japanese,
+// korean and simplifiedchinese encodings for the decode (its
+// replacement rune decides strict refusal) and the encode; `xo test
+// --fuzz --ref` compares std/charset. GB18030 is not in this change
+// (its four byte plane does not fit a table here).
+
+fn cs_name(cs: Charset) -> Str {
+  match cs {
+    Charset.Sjis => "sjis"
+    Charset.EucKr => "euckr"
+    Charset.Gbk => "gbk"
+    Charset.Utf8 | Charset.Utf16Le | Charset.Utf16Be | Charset.Utf16Bom | Charset.Latin1 | Charset.Windows1252 => fault("not a multibyte charset")
+  }
+}
+
+fn cs_of_name(s: Str) -> Charset {
+  if s == "sjis" {
+    Charset.Sjis
+  } else if s == "euckr" {
+    Charset.EucKr
+  } else {
+    Charset.Gbk
+  }
+}
+
+fn runes_to_str(rs: List[Rune]) -> Str {
+  var out = BytesBuilder.with_capacity(rs.len() * 3)
+  for r in rs {
+    out.write_rune(r)
+  }
+  utf8_str(out)
+}
+
+test "the multibyte encodings answer as x/text (reference internal/goref/charset)" for g: testing.Gen {
+  testing.reference("charset")
+  let name = g.pick(["sjis", "euckr", "gbk"])
+  let cs = cs_of_name(name)
+  if g.chance(2) {
+    // a decode: bytes near the lead and trail windows, so pairs, invalid
+    // pairs and lone leads all occur; lossy compares x/text's text, strict
+    // compares its replacement: "err" exactly when the text has one
+    let n = g.int_in(0, 10)
+    var b: List[UInt8] = []
+    for _ in 0..n {
+      b.push(UInt8(g.pick([0x81, 0x82, 0x93, 0xA1, 0xB0, 0xC7, 0xE0, 0xFE, 0x30, 0x39, 0x40, 0x7F, 0x80, 0xA0, 0xFC, 0xFD, 0xFF, g.int_in(0, 255)])))
+    }
+    let data = Bytes.from_list(b)
+    let input = [name, data.to_hex()].join("\n").bytes()
+    if g.chance(2) {
+      let got = match decode(data, cs, lossy: true) {
+        Ok(s) => s.bytes().to_hex()
+        Err(_) => "err".bytes().to_hex()
+      }
+      g.expect("decode", input, got)
+    } else {
+      let got = match decode(data, cs) {
+        Ok(s) => "ok " + s.bytes().to_hex()
+        Err(_) => "err"
+      }
+      g.expect("strict", input, got.bytes().to_hex())
+    }
+  } else {
+    // an encode: ASCII, kana, CJK and Hangul (in and out of each codec's
+    // repertoire), and characters no codec here holds
+    let n = g.int_in(0, 6)
+    var rs: List[Rune] = []
+    for _ in 0..n {
+      let k = g.int_in(0, 6)
+      if k == 0 {
+        rs.push(Rune(g.int_in(0x20, 0x7E)))
+      } else if k == 1 {
+        rs.push(Rune(g.int_in(0x3041, 0x30FF)))
+      } else if k == 2 {
+        rs.push(Rune(g.int_in(0x4E00, 0x9FFF)))
+      } else if k == 3 {
+        rs.push(Rune(g.int_in(0xAC00, 0xD7A3)))
+      } else if k == 4 {
+        rs.push(Rune(g.pick([0x20AC, 0x2190, 0x1F600, 0xFFFD, 0xA5])))
+      } else {
+        rs.push(Rune(g.int_in(0x80, 0x2FFF)))
+      }
+    }
+    let text = runes_to_str(rs)
+    let got = match encode(text, cs) {
+      Ok(b) => b.to_hex()
+      Err(_) => "err".bytes().to_hex()
+    }
+    let input = [name, text.bytes().to_hex()].join("\n").bytes()
+    g.expect("encode", input, got)
+  }
+}

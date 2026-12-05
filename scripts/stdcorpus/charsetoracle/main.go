@@ -367,7 +367,7 @@ func main() {
 		if e, err := htmlindex.Get(strings.TrimSpace(l)); err == nil {
 			n, _ := htmlindex.Name(e)
 			switch n {
-			case "utf-8", "utf-16le", "utf-16be", "windows-1252":
+			case "utf-8", "utf-16le", "utf-16be", "windows-1252", "shift_jis", "euc-kr", "gbk":
 				name = n
 			}
 		}
@@ -558,6 +558,9 @@ test "lookup is the Encoding Standard's labels for the supported charsets" {
       "utf-16le" => expect(got) == Some(charset.Charset.Utf16Le)
       "utf-16be" => expect(got) == Some(charset.Charset.Utf16Be)
       "windows-1252" => expect(got) == Some(charset.Charset.Windows1252)
+      "shift_jis" => expect(got) == Some(charset.Charset.Sjis)
+      "euc-kr" => expect(got) == Some(charset.Charset.EucKr)
+      "gbk" => expect(got) == Some(charset.Charset.Gbk)
       _ => expect(got) == None
     }
   }

@@ -1,5 +1,17 @@
 # std/charset changes
 
+## 2026-12-05: feature: Shift JIS, EUC-KR and GBK
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1457 (std/charset: the multibyte encodings x/text has)
+- Go reference: golang.org/x/text v0.42.0 encoding/japanese (ShiftJIS), encoding/korean (EUCKR) and encoding/simplifiedchinese (GBK); scripts/charsettables probes those encoders (every 1 and 2 byte sequence decodes, every rune encodes and decodes back) into sorted Xo tables instead of copying their private tables
+- Change: `Charset` gains `Sjis`, `EucKr` and `Gbk`, with the WHATWG labels x/text accepts; `decode` fails at the first byte x/text's decoder would replace and `lossy` writes the replacement there, with each codec's own invalid byte rules (shift_jis and euc-kr read an ASCII byte again, gbk reads any byte outside its trail ranges again); `encode` fails at the byte of a character the codec cannot hold. GB18030 is not included: its four byte plane needs a range index the table probe did not take (54 MB as pairs)
+- Test: `xo test --std-module=charset` 17 passed, 6 new: x/text's japanese/korean/simplifiedchinese all_test.go non-repertoire cases, the labels, round trips, and a reference property (`internal/goref/charset`, extended with the three codecs and a strict kind) at 5000 cases on each of seeds 1 to 4; the charset corpus's label test now expects the three labels to resolve (regenerated, `go run ./scripts/stdcorpus charset`, 12 tests pass)
+- Timing: Mac arm64, 20 decodes of a 1 MiB Shift JIS stream (18 M characters): 0.20 s with `std/charset`, 0.05 s with x/text's decoder in Go, about 4x (binary search over the probed tables)
+- Affected: a program matching `Charset` without a wildcard arm must name the three new variants; no existing behavior changed
+- Shipped in: not yet released
+
 ## 2026-12-04: test: a Go reference property for decoding and encoding
 
 - Kind: test

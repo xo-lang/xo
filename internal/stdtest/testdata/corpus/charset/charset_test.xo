@@ -4305,12 +4305,12 @@ const LABELS: List[(Str, Str)] = [
   ("iso_8859-1:1987", "windows-1252"),
   ("ansi_x3.4-1968", "windows-1252"),
   ("\u{9}latin1\u{a}", "windows-1252"),
-  ("shift_jis", ""),
-  ("gbk", ""),
+  ("shift_jis", "shift_jis"),
+  ("gbk", "gbk"),
   ("iso-8859-2", ""),
   ("windows-1251", ""),
   ("koi8-r", ""),
-  ("euc-kr", ""),
+  ("euc-kr", "euc-kr"),
   ("big5", ""),
   ("latin2", ""),
   ("utf-7", ""),
@@ -5238,6 +5238,9 @@ test "lookup is the Encoding Standard's labels for the supported charsets" {
       "utf-16le" => expect(got) == Some(charset.Charset.Utf16Le)
       "utf-16be" => expect(got) == Some(charset.Charset.Utf16Be)
       "windows-1252" => expect(got) == Some(charset.Charset.Windows1252)
+      "shift_jis" => expect(got) == Some(charset.Charset.Sjis)
+      "euc-kr" => expect(got) == Some(charset.Charset.EucKr)
+      "gbk" => expect(got) == Some(charset.Charset.Gbk)
       _ => expect(got) == None
     }
   }
