@@ -1,0 +1,30 @@
+package main
+
+import (
+	"fmt"
+	"html"
+	"os"
+)
+
+func main() {
+	w := "hit"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	sum := 0
+	switch w {
+	case "hit":
+		names := []string{"amp;", "lt;", "gt;", "quot;", "apos;", "nbsp;", "copy;"}
+		for i := 0; i < 2000000; i++ {
+			sum += len(html.UnescapeString("&" + names[i%7]))
+		}
+	case "miss":
+		for i := 0; i < 1000000; i++ {
+			name := fmt.Sprintf("zz%dx", i%1000)
+			if html.UnescapeString("&"+name) == "&"+name {
+				sum++
+			}
+		}
+	}
+	fmt.Printf("%s %d\n", w, sum)
+}

@@ -1,0 +1,24 @@
+// htmlent: std/htmlent's entity lookups against Go's html.UnescapeString
+// (twin.go.txt): hit looks up the common entities a page uses (2,000,000
+// times), miss looks up names no table has (1,000,000 times), none is
+// the setup alone. Prints `<workload> <checksum>`; the twin prints the
+// same.
+use std/htmlent
+
+fn main(os: Os) {
+  let w = os.env.args().get(0) ?? "hit"
+  var sum = 0
+  if w == "hit" {
+    let names = ["amp;", "lt;", "gt;", "quot;", "apos;", "nbsp;", "copy;"]
+    for i in 0..2000000 {
+      sum += htmlent.entity_of(names[i % 7]).bytes().len()
+    }
+  } else if w == "miss" {
+    for i in 0..1000000 {
+      if htmlent.entity_of("zz${i % 1000}x").is_empty() {
+        sum += 1
+      }
+    }
+  }
+  os.stdio.println("${w} ${sum}")
+}
