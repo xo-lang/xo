@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo build, task #1503): a function body that does not parse no longer makes its file's imports "never used" (XO0110): `xo build` parses bodies when it needs them and the failed body's uses were lost, so it printed XO0110 ahead of the real parse error; now only the parse error is reported, as `xo check` did.
 - Fix (runtime, native targets; task #1208): when a thread's heap record moves its bump to a pooled run or a new chunk, the old bump's uncarved tail now goes to its free lists, so the 4 KiB unit holding it can be whole free and pooled again by the sweep; before, each run taken left a unit that was never given back (`xo dev build-each`'s worker held thousands).
 - Fix (std/http, task #1489): a response framed by neither Content-Length nor Transfer-Encoding closes its connection, as Go's readTransfer does, so a client no longer keeps a connection whose body ended at the server's close (a bare `HTTP/1.1 200 OK` head, or a 99 status); a HEAD response's ContentLength is the Content-Length field it carried (it was 0), and the HTTP/2 preface's request reports -1. Found by the new property against net/http's ReadRequest and ReadResponse over 5,000 generated and mutated messages on seeds 1 to 4.
 - Fix (std/yaml, bug #1481): `parse("")` (a comment-only or whitespace-only text too) is an empty document: its Document now holds the null scalar, so `encode_node` writes yaml.v3's `null\n` where it raised the emitter's "expected SCALAR ... but got document end" error.

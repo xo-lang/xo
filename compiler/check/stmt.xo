@@ -307,6 +307,9 @@ pub fn (var c: Checker) force_body(fo: Int) -> Bool uses fs.read {
       let pd = parse_diags(c.files[f].path, ds)
       c.lazy_bad[fo] = pd
       c.diags = c.diags + pd
+      // the body is lost: its file's unused imports and bindings are not
+      // reported (task #1503)
+      c.parse_failed[c.files[f].path] = true
       return false
     }
     var nf = fd
@@ -396,6 +399,10 @@ fn (var c: Checker) parse_body_words(fo: Int) -> Bool {
     return true
   }
   c.diags = c.diags + parse_diags(c.files[f].path, ds)
+  // an empty body stands in: the uses in the lost one are gone, so the
+  // file's unused imports and bindings are not reported (task #1503: a
+  // build printed XO0110 for an import main's lost body used)
+  c.parse_failed[c.files[f].path] = true
   nf.body = Some(parser.Block{span: fd.span})
   c.objs[fo].fn_decl = [nf]
   false

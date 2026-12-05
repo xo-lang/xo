@@ -400,9 +400,15 @@ fn (var c: Checker) run() -> () ! Str {
   c.mod_cache_replay()
 }
 
-/// Reports XO0110 for the imports of module m never referenced.
+/// Reports XO0110 for the imports of module m never referenced, except in
+/// a file whose parse failed: the use may be in the part the parse lost
+/// (task #1503: a build printed it for std/json ahead of the XO0169 that
+/// cut main's body; report_unused has the same rule for bindings).
 fn (var c: Checker) check_unused_imports(m: Int) {
   for f in c.mods[m].files {
+    if c.parse_failed.contains(c.files[f].path) {
+      continue
+    }
     for u in c.files[f].ast.imports {
       for (_, imp) in c.files[f].imports.entries() {
         if imp.used || imp.span != u.span || text(u.path) == "native/llrt/cabi" || text(u.path).starts_with("native/llrt/cabi_") {
