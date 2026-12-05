@@ -29,7 +29,7 @@ fn pings(b: Bytes) -> Int {
   n
 }
 
-fn run(os: Os, name: Str, idle: Bool, deafen: Bool) uses net, stdio, clock {
+fn run(os: Os, name: Str, idle: Bool, deafen: Bool, slow_redial: Bool = false) uses net, stdio, clock {
   var rt = http.router()
   rt.handle("GET /", fn(_req) { http.text(200, "ok") })
   let hs = http.server(os.net.listen("127.0.0.1:0").or_fault("listen"), rt).with_protocols(#{http.Protocol.UnencryptedHttp2})
@@ -41,14 +41,22 @@ fn run(os: Os, name: Str, idle: Bool, deafen: Bool) uses net, stdio, clock {
   let deaf = Atomic[Bool].new(false)
   scope s {
     s.spawn_background(fn() { hs.serve().ignore_err("the program ends the server") })
-    s.spawn_background(fn() uses (net, sync) {
+    s.spawn_background(fn() uses (net, sync, clock) {
       while let Ok(a) = pl.accept() {
-        let one = conns.add(1) == 1
+        let n = conns.add(1)
+        let one = n == 1
+        // slow_redial: the server's first bytes on the second connection
+        // (the redial after the dead one) come 600 ms late
+        let late = Atomic[Bool].new(slow_redial && n == 2)
         let b = os.net.dial(hs.addr()).or_fault("dial")
-        s.spawn_background(fn() uses (net, sync) {
+        s.spawn_background(fn() uses (net, sync, clock) {
           while let Ok(Some(x)) = b.read(65536) {
             if one && deaf.get() {
               continue
+            }
+            if late.get() {
+              late.set(false)
+              os.clock.sleep(600ms)
             }
             if a.write(x).is_err() {
               break
@@ -67,7 +75,12 @@ fn run(os: Os, name: Str, idle: Bool, deafen: Bool) uses net, stdio, clock {
         })
       }
     })
-    var hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{send_ping_timeout: 50ms, ping_timeout: 200ms})
+    // a dead connection's PING times out after ping_timeout; the redial's
+    // own PING has the same ping_timeout, so it is 1 s there: at 200 ms a
+    // loaded host's late ack lost the redial too and the request failed
+    // ("200 error", ctier on host 3, task #1476)
+    let pt = if deafen { 1s } else { 200ms }
+    var hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{send_ping_timeout: 50ms, ping_timeout: pt})
     if idle {
       hc = hc.with_idle_pings(s.group(), os.clock)
     }
@@ -82,7 +95,8 @@ fn run(os: Os, name: Str, idle: Bool, deafen: Bool) uses net, stdio, clock {
     if deafen {
       deaf.set(true)
     }
-    os.clock.sleep(600ms)
+    // long enough for an idle PING's ping_timeout to drop the dead one
+    os.clock.sleep(if deafen { 2s } else { 600ms })
     let p = pings(first.with(fn(var v: Bytes) -> Bytes { v }))
     let t0 = os.clock.now()
     let r2 = hc.get(url)
@@ -190,6 +204,7 @@ fn main(os: Os) uses net, stdio, clock {
   run(os, "with idle pings", true, false)
   run(os, "a dead connection", true, true)
   run(os, "a dead connection without idle pings", false, true)
+  run(os, "a dead connection, its redial slow", false, true, slow_redial: true)
   held(os)
   ends(os)
 }
