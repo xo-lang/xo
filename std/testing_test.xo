@@ -4190,6 +4190,12 @@ enum SlField {
   G(k: Str, fs: List[SlField])
 }
 
+// A time or duration field is not generated: value_of makes a Time or a
+// Duration an Any (its Debug text), so the handlers never see Value.Time
+// or Value.Dur; slog writes a Time as RFC 3339 with milliseconds and a
+// JSON duration as a number (task #1434's finding, for a compiler task:
+// the Debug interface carries no kind).
+
 // Known differences, each off until its bug task lands (task #1366's
 // findings; on, the property generates the case):
 // SL_X1: a string value slog's text quotes (empty, a space, =, ", a

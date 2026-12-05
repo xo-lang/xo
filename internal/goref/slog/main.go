@@ -5,6 +5,7 @@
 //
 //	LEVEL MSG [WITHGROUP] then fields, each one of
 //	  s KEY VAL | i KEY INT | f KEY BITS (the float64's bits as a decimal int64) | b KEY 0|1 | g KEY N (N fields follow)
+//	  | t KEY NS (a Time: Unix 1970 plus NS nanoseconds, UTC) | d KEY NS (a Duration)
 //
 // WITHGROUP is "w NAME" (Logger.WithGroup) or "-". KIND is
 //
@@ -26,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -89,6 +91,12 @@ func (p *toks) attr() slog.Attr {
 			as = append(as, p.attr())
 		}
 		return slog.Group(key, as...)
+	case "t":
+		n, _ := strconv.ParseInt(p.next(), 10, 64)
+		return slog.Time(key, time.Unix(0, n).UTC())
+	case "d":
+		n, _ := strconv.ParseInt(p.next(), 10, 64)
+		return slog.Duration(key, time.Duration(n))
 	}
 	panic("bad kind " + k)
 }

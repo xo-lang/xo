@@ -1,5 +1,25 @@
 # std/log changes
 
+## 2026-12-04: test: the slog property's reference can name time and duration attrs; both are left out until a Time carries its kind
+
+- Kind: test (reference program and the property's note only; no std/log behavior change)
+- Commit: this commit
+- Found by: task #1434 (extending the property to every value kind)
+- Go reference: log/slog's TextHandler and JSONHandler (go1.26.11) for Time and Duration attrs (internal/goref/slog's new t and d tokens)
+- Test: std/testing_test.xo's slog property at 5000 cases on seeds 1 and 2 with the current generated kinds
+- Shipped in: not yet released
+- Timing: none
+
+A Time field was generated and failed at once: slog's TextHandler writes a
+Time as RFC 3339 with milliseconds (`1970-01-01T00:00:00.000Z`), std writes
+its Debug text (RFC 3339Nano, `1970-01-01T00:00:00Z`); a Duration in JSON is
+a number of nanoseconds for slog (`"a":0`), the text `"0s"` for std. The
+cause is std/native/log.xo's value_of: a Map[Str, Debug] carries no kind, so
+a Time or a Duration becomes Value.Any(text) and the handlers cannot format
+it as slog does. Fixing it is a compiler change (Debug carries the static
+kind), not a handler change: the property leaves time and duration fields out
+until then, and the reference keeps its t and d tokens ready for that.
+
 ## 2026-12-04: fix: text_handler and json_handler write both fields whose dotted keys are equal, as log/slog's handlers
 
 - Kind: fix
