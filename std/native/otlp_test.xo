@@ -341,6 +341,59 @@ test "metrics: a gauge sample's created time is ignored (a gauge has no start)" 
   }
 }
 
+// The next two rows port what opentelemetry-go v1.47.0's
+// internal/metrictransform writes for these shapes (metric.go sumPoint and
+// histogramPoint): a cumulative sum is a Sum with the cumulative
+// temporality and IsMonotonic, and a HistogramDataPoint's BucketCounts has
+// one more entry than its ExplicitBounds (aggregation.Buckets' last count
+// is the values above the last boundary).
+
+test "metrics: a counter is a cumulative monotonic Sum, as otlpmetric's sumPoint writes a cumulative sum" {
+  let r = metrics.registry()
+  let c = r.counter("hits", "H.", [])
+  c.inc()
+  c.add(2.0)
+  let fs = r.families.with_read(fn(l: List[metrics.Family]) -> List[metrics.Family] { l })
+  match family_msg(fs[0], 0, 5000).data {
+    Some(MetricData.Sum(m)) => {
+      expect(m.data_points.len()) == 1
+      expect(m.aggregation_temporality) == 2
+      expect(m.is_monotonic)
+      expect(m.data_points[0].start_time_unix_nano) == UInt64.wrapping_from(0)
+      expect(m.data_points[0].time_unix_nano) == UInt64.wrapping_from(5000000000)
+    }
+    _ => fault("a counter is not a Sum")
+  }
+}
+
+test "metrics: a histogram's last bucket holds what is above its last bound, as otlpmetric's aggregation.Buckets writes it" {
+  let r = metrics.registry()
+  let h = r.histogram("lat", "L.", [], buckets: [1.0, 5.0])
+  h.observe(0.5)
+  h.observe(1.0)
+  h.observe(3.0)
+  h.observe(9.0)
+  let bare = r.histogram("bare", "B.", [], buckets: [])
+  bare.observe(2.0)
+  bare.observe(-1.0)
+  let fs = r.families.with_read(fn(l: List[metrics.Family]) -> List[metrics.Family] { l })
+  match family_msg(fs[0], 0, 5000).data {
+    Some(MetricData.Histogram(m)) => {
+      expect(m.data_points[0].explicit_bounds) == [1.0, 5.0]
+      expect(m.data_points[0].bucket_counts) == [UInt64.wrapping_from(2), UInt64.wrapping_from(1), UInt64.wrapping_from(1)]
+      expect(m.data_points[0].count) == UInt64.wrapping_from(4)
+    }
+    _ => fault("a histogram is not a Histogram")
+  }
+  match family_msg(fs[1], 0, 5000).data {
+    Some(MetricData.Histogram(m)) => {
+      expect(m.data_points[0].explicit_bounds) == []
+      expect(m.data_points[0].bucket_counts) == [UInt64.wrapping_from(2)]
+    }
+    _ => fault("a histogram without bounds is not a Histogram")
+  }
+}
+
 fn retry_info(nanos: Int) -> Bytes {
   let ri = protobuf.marshal(RetryInfoMsg{retry_delay: Some(DurationMsg{seconds: 0, nanos: nanos})})
   protobuf.marshal(RpcStatusMsg{code: 8, message: "slow down", details: [AnyMsg{type_url: "type.googleapis.com/google.rpc.ErrorInfo", value: b"\x0a\x01x"}, AnyMsg{type_url: "type.googleapis.com/google.rpc.RetryInfo", value: ri}]})

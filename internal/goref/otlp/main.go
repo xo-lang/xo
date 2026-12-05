@@ -1,15 +1,22 @@
 // Command otlp is std/otlp's reference program (task #1448): each request
-// `ID traces HEX` in, where HEX is the hex of `<RESOURCE JSON>\t<SPANS
-// JSON>` as scripts/stdcorpus/otlporacle writes its `c` line (the
-// resource in std/otlp's Resource form, the spans in std/trace's derive
-// Json form), answered as `ID ok:<hex>` with the ExportTraceServiceRequest
-// go.opentelemetry.io/proto/otlp v1.11.1 makes of them, marshaled by
-// protobuf-go v1.36.12 deterministically, or `ID err:<MSG>`.
+// `ID KIND HEX` in, answered as `ID ANSWER` on one line.
 //
-// The build of the request from the model (span ids from SHA-256 of the
-// request id as std/otlp documents them, the root span's kind and parent,
-// the HTTP status attribute and status) is scripts/stdcorpus/otlporacle's
-// spanMsg and request, copied.
+// KIND traces (HEX is `<RESOURCE JSON>\t<SPANS JSON>` as
+// scripts/stdcorpus/otlporacle writes its `c` line, the resource in
+// std/otlp's Resource form, the spans in std/trace's derive Json form) is
+// answered as `ok:<hex>` with the ExportTraceServiceRequest
+// go.opentelemetry.io/proto/otlp v1.11.1 makes of them, marshaled by
+// protobuf-go v1.36.12 deterministically, or `err:<MSG>`.
+//
+// KIND metrics (HEX is the registry model of metrics.go, a JSON of the
+// families' series and their cells) is answered as `ok:<hex>` with the
+// ExportMetricsServiceRequest std/otlp's encode_metrics must write (task
+// #1473), or `err:<MSG>`.
+//
+// The build of the trace request from the model (span ids from SHA-256 of
+// the request id as std/otlp documents them, the root span's kind and
+// parent, the HTTP status attribute and status) is
+// scripts/stdcorpus/otlporacle's spanMsg and request, copied.
 package main
 
 import (
@@ -306,8 +313,19 @@ func request(res resource, spans []span) *coltracepb.ExportTraceServiceRequest {
 	return &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{Resource: &resourcepb.Resource{Attributes: rattrs}, ScopeSpans: groups}}}
 }
 
-// answer builds and marshals the request of a `<resource>\t<spans>` input.
-func answer(in []byte) string {
+// answer dispatches a request of KIND to its builder.
+func answer(kind string, in []byte) string {
+	switch kind {
+	case "traces":
+		return tracesAnswer(in)
+	case "metrics":
+		return metricsAnswer(in)
+	}
+	return "err:unknown kind " + kind
+}
+
+// tracesAnswer builds and marshals the request of a `<resource>\t<spans>` input.
+func tracesAnswer(in []byte) string {
 	parts := strings.SplitN(string(in), "\t", 2)
 	if len(parts) != 2 {
 		return "err:input is not RESOURCE<TAB>SPANS"
@@ -351,6 +369,7 @@ func main() {
 		if len(f) < 2 {
 			continue
 		}
+		kind := f[1]
 		h := ""
 		if len(f) > 2 {
 			h = f[2]
@@ -360,6 +379,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "otlp: bad hex %q\n", sc.Text())
 			os.Exit(2)
 		}
-		fmt.Fprintf(w, "%s %s\n", f[0], answer(b))
+		fmt.Fprintf(w, "%s %s\n", f[0], answer(kind, b))
 	}
 }

@@ -1,12 +1,17 @@
 // std/otlp's property against protobuf-go v1.36.12 marshaling
-// go.opentelemetry.io/proto/otlp v1.11.1 (internal/goref/otlp, task
-// #1448): generated resources and std/trace spans, the
-// ExportTraceServiceRequest bytes compared. The build rules the reference
-// copies are std/otlp's own, as scripts/stdcorpus/otlporacle documents
-// them (trace and span ids from SHA-256 of the request id, the root span,
-// the HTTP status attribute and status).
+// go.opentelemetry.io/proto/otlp v1.11.1 (internal/goref/otlp, tasks
+// #1448 and #1473): generated resources and std/trace spans, the
+// ExportTraceServiceRequest bytes compared; and generated std/metrics
+// registries, the ExportMetricsServiceRequest bytes compared. The build
+// rules the reference copies are std/otlp's own, as
+// scripts/stdcorpus/otlporacle documents them (trace and span ids from
+// SHA-256 of the request id, the root span, the HTTP status attribute and
+// status); the metrics reference builds the request from the model of the
+// registry's families and their series cells, read here from std/metrics'
+// public Store.
 
 use std/json
+use std/metrics
 use std/testing
 use std/trace
 
@@ -109,4 +114,133 @@ test "std/otlp encodes generated traces as protobuf-go marshals them (task #1448
   let input = json.encode(res) + "\t".bytes() + json.encode(spans)
   let got = "ok:" + encode_traces(Resource{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version}, spans).to_hex()
   g.expect("traces", input, got)
+}
+
+// The metrics model the reference reads: each family's series (its key,
+// label values and cells as the decimals of the 64 bit integers
+// std/metrics keeps them in), so Go builds the request from the registry's
+// state, not from a replay of the instrument calls (internal/goref/otlp
+// metrics.go).
+
+struct OtMPoint {
+  key: Str
+  values: List[Str]
+  cells: List[Str]
+} derive Json
+
+struct OtMFamily {
+  name: Str
+  help: Str
+  kind: Int
+  labels: List[Str]
+  bounds: List[Float]
+  consts: List[(Str, Str)]
+  series: List[OtMPoint]
+} derive Json
+
+struct OtMModel {
+  service: Str
+  attributes: List[(Str, Str)]
+  scope: Str
+  version: Str
+  start_ms: Int
+  now_ms: Int
+  families: List[OtMFamily]
+} derive Json
+
+const OT_COUNTER_ADDS: List[Float] = [0.0, 1.0, 2.0, 2.5, 12345.0, 0.0001, 1e300, 9007199254740992.0]
+const OT_GAUGE_SETS: List[Float] = [-0.0, 0.0, 1.5, -42.0, 0.1, 1e300, 1e-300]
+const OT_OBSERVES: List[Float] = [-5.0, -0.0, 0.0, 0.5, 1.0, 3.0, 42.0, 0.0001, 1e9]
+const OT_BUCKETS: List[List[Float]] = [[], [1.0], [0.5, 1.0, 5.0], [0.005, 0.01, 0.1, 1.0, 10.0]]
+
+fn ot_snapshot(f: metrics.Family) -> OtMFamily {
+  var series: List[OtMPoint] = []
+  let st = f.series.with_read(fn(s: metrics.Store) -> metrics.Store { s })
+  for k in st.at.keys().sort() {
+    let i = st.at.get(k) ?? continue
+    let se = st.list[i]
+    var cells: List[Str] = []
+    for c in se.cells {
+      cells.push("${c.get()}")
+    }
+    series.push(OtMPoint{key: k, values: se.values, cells: cells})
+  }
+  OtMFamily{name: f.name, help: f.help, kind: f.kind, labels: f.labels, bounds: f.bounds, consts: f.consts, series: series}
+}
+
+const OT_LABELS: List[List[Str]] = [[], ["path"], ["path", "code"], ["code"]]
+
+fn ot_labels(g: testing.Gen) -> List[Str] {
+  g.pick(OT_LABELS)
+}
+
+fn ot_vals(g: testing.Gen, labels: List[Str]) -> List[Str] {
+  var out: List[Str] = []
+  for l in labels {
+    if l == "path" {
+      out.push(g.pick(["/x", "/y", "/", ""]))
+    } else {
+      out.push(g.pick(["200", "404", "500", ""]))
+    }
+  }
+  out
+}
+
+test "std/otlp encodes generated metrics as protobuf-go marshals them (task #1473)" for g: testing.Gen {
+  testing.reference("otlp")
+  var attrs: List[(Str, Str)] = []
+  for _ in 0..g.int_in(0, 2) {
+    attrs.push((g.pick(["host.name", "env", ""]), ot_str(g)))
+  }
+  let res = OtRes{service: ot_str(g), attributes: attrs, scope: g.pick(["std/trace", "std/trace", "app", ""]), version: g.pick(["", "", "0.1"])}
+  let start_ms = g.pick([0, 1000, 1719670764123])
+  let now_ms = g.pick([0, 5000, 1719670800000])
+  var reg = metrics.registry()
+  if g.chance(2) {
+    reg = reg.wrap(prefix: g.pick(["", "app_"]), labels: {"zone": g.pick(["a", "b"])})
+  }
+  for fi in 0..g.int_in(0, 4) {
+    let labels = ot_labels(g)
+    let name = "f${fi}" + g.pick(["", "_total"])
+    let help = g.pick(["", "a help", "h\u{fc}lp"])
+    match g.int_in(0, 3) {
+      0 => {
+        let c = reg.counter(name, help, labels)
+        for _ in 0..g.int_in(0, 2) {
+          c.add(g.pick(OT_COUNTER_ADDS), ot_vals(g, labels))
+        }
+      }
+      1 => {
+        let gauge = reg.gauge(name, help, labels)
+        for _ in 0..g.int_in(0, 2) {
+          let v = ot_vals(g, labels)
+          if g.bool() {
+            gauge.set(g.pick(OT_GAUGE_SETS), v)
+          } else {
+            gauge.add(g.pick(OT_GAUGE_SETS), v)
+          }
+        }
+      }
+      2 => {
+        let h = reg.histogram(name, help, labels, buckets: g.pick(OT_BUCKETS))
+        for _ in 0..g.int_in(0, 3) {
+          h.observe(g.pick(OT_OBSERVES), ot_vals(g, labels))
+        }
+      }
+      _ => {
+        let s = reg.summary(name, help, labels)
+        for _ in 0..g.int_in(0, 3) {
+          s.observe(g.pick(OT_OBSERVES), ot_vals(g, labels))
+        }
+      }
+    }
+  }
+  let fs = reg.families.with_read(fn(l: List[metrics.Family]) -> List[metrics.Family] { l })
+  var families: List[OtMFamily] = []
+  for f in fs {
+    families.push(ot_snapshot(f))
+  }
+  let model = OtMModel{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version, start_ms: start_ms, now_ms: now_ms, families: families}
+  let got = "ok:" + encode_metrics(Resource{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version}, reg, start_ms, now_ms).to_hex()
+  g.expect("metrics", json.encode(model), got)
 }
