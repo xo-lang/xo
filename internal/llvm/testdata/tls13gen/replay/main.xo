@@ -1,0 +1,17 @@
+// The tls13_go recorder's driver (../main.go): each stdin line is a, b, c
+// and d of internal.crypto_op's tls13.replay in hex; prints the result in
+// hex, one line each.
+use std/internal
+
+fn h(s: Str) -> Bytes { Bytes.from_hex(s) ?? b"" }
+
+fn main(os: Os) {
+  let all = os.stdio.read_all().or_fault("stdin")
+  for line in all.lines() {
+    if line != "" {
+      let f = line.split(" ")
+      let r = internal.crypto_op("tls13.replay", h(f[0]), h(f[1]), h(f[2]), h(f[3]))
+      os.stdio.println(r.to_hex())
+    }
+  }
+}
