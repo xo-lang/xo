@@ -7,7 +7,8 @@
 // and llvm); its case count is the generated table rows.
 //
 //   - (brotli, charset, htmlparse, htmltok, publicsuffix, protodesc,
-//     migrate, metrics, prototext, random and the prelude are Go-reference
+//     migrate, metrics, prototext, protowkt, random, the prelude and
+//     testing's FakeNet are Go-reference
 //     properties in their modules' tests since task #1539; their corpora
 //     stay, and TestBrotliFuzzSeed182 and TestRandomFuzzSeed4, 17 and 87
 //     stay as pinned replays);
@@ -15,8 +16,6 @@
 //     validation), random proto2 and proto3 files, half changed at the
 //     token level: the same outline when protocompile accepts, an error
 //     when it rejects;
-//   - testing: fakenetoracle (net/http's ServeMux), random sets of FakeNet
-//     patterns and requests: the pattern ServeMux picks and its wildcards;
 //   - embed: embedoracle (Go's io/fs over std/evidence/embed's stress
 //     tree), random paths, directories and glob patterns: Dir.read,
 //     contains and sub, and fs().glob and read_dir, as fs.ReadFile, Sub,
@@ -68,7 +67,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 }
 
 func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
-func TestFakenetFuzz(t *testing.T)    { corpusFuzz(t, "fakenetfuzz", "FAKENETFUZZ") }
 func TestEmbedFuzz(t *testing.T)      { corpusFuzz(t, "embedfuzz", "EMBEDFUZZ") }
 func TestTermFuzz(t *testing.T)       { corpusFuzz(t, "term", "TERMFUZZ") }
 func TestSqliteFuzz(t *testing.T)     { corpusFuzz(t, "sqlite", "SQLITEFUZZ") }

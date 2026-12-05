@@ -1,5 +1,22 @@
 # std/testing changes
 
+## 2026-12-05: FakeNet routing in a Go reference property (task #1539)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1539 (decision 0764 stage F, the fakenet corpus fuzz retired)
+- Go reference: net/http's ServeMux (internal/goref/fakenet, new)
+- Test: std/testing_test.xo "FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (task #1539)": 3000 cases on each of seeds 1 to 4 pass; a {rest...} value with its slashes dropped fails on seed 1
+- Timing: none
+- Shipped in: not yet released
+
+The property ports the corpus generator: random Go 1.22 pattern sets on a
+host of their own and GET requests from the patterns' pieces. A set
+ServeMux refuses (Go's conflict rule from net/http/pattern.go, ported in
+the test) is answered "refused", and a request ServeMux redirects to its
+trailing-slash path is "none", as the corpus left both out.
+TestFakenetFuzz and its stdproven line are removed.
+
 ## 2026-11-26: fix: read_ranges, start_ranges and open_direct read a test's MemFs
 
 - Kind: fix (decision 0771 "Test worlds", task #980)

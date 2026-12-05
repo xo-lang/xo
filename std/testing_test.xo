@@ -9,6 +9,7 @@ use std/big
 use std/compress
 use std/crc32
 use std/crypto
+use std/http
 use std/json
 use std/log
 use std/mime
@@ -5645,4 +5646,204 @@ test "Float.to_fixed, to_exp, to_general and Display are Go's FormatFloat (task 
   let prec = g.int_in(-1, 20)
   let got = [f.to_fixed(prec), f.to_exp(prec), f.to_general(prec), "${f}"].join("\u{1f}")
   g.expect("flt", pf_in(["${f.to_bits()}", "${prec}"]), got.bytes().to_hex())
+}
+
+// FakeNet routing against net/http's ServeMux (task #1539, decision 0764
+// stage F): the port of the fakenet corpus fuzz's generator
+// (scripts/stdcorpus/fakenetoracle), answered by internal/goref/fakenet.
+// A case is one set of Go 1.22 patterns on a host of its own and GET
+// requests drawn from the patterns' pieces.
+const FN_LITS: List[Str] = ["a", "b", "users", "files", "x", "api", "v1"]
+
+fn fn_pattern(g: testing.Gen) -> (Str, List[Str]) {
+  var segs: List[Str] = []
+  var names: List[Str] = []
+  for i in 0..g.int_in(0, 3) {
+    if g.chance(5) {
+      segs.push("{w${i}}")
+      names.push("w${i}")
+    } else {
+      segs.push(g.pick(FN_LITS))
+    }
+  }
+  var p = "/" + segs.join("/")
+  match g.int_in(0, 4) {
+    0 => p = if p == "/" { "/{$}" } else { p + "/{$}" }
+    1 => if p != "/" { p = p + "/" }
+    2 => {
+      p = if p == "/" { "/{rest...}" } else { p + "/{rest...}" }
+      names.push("rest")
+    }
+    _ => {}
+  }
+  (p, names)
+}
+
+fn fn_req(g: testing.Gen) -> Str {
+  var segs: List[Str] = []
+  for _ in 0..g.int_in(0, 4) {
+    segs.push(if g.chance(4) { "${g.int_in(0, 9)}" } else { g.pick(FN_LITS) })
+  }
+  let p = "/" + segs.join("/")
+  if g.chance(4) && p != "/" { p + "/" } else { p }
+}
+
+// Go's net/http/pattern.go (go1.26, Copyright 2023 The Go Authors,
+// BSD-style license): a path's segments (0 a literal, 1 a {name}, 2 a
+// trailing slash or {name...}, a {$} the literal "/"), and the relations
+// 0 equivalent, 1 more general, 2 more specific, 3 overlaps, 4 disjoint.
+fn fn_segs(p: Str) -> List[(Int, Str)] {
+  let rest = p[1..p.len()]
+  if rest.is_empty() {
+    return [(2, "")]
+  }
+  var out: List[(Int, Str)] = []
+  for part in rest.split("/") {
+    if part.is_empty() {
+      out.push((2, ""))
+    } else if part == "{$}" {
+      out.push((0, "/"))
+    } else if part.ends_with("...}") {
+      out.push((2, ""))
+    } else if part.starts_with("{") {
+      out.push((1, ""))
+    } else {
+      out.push((0, part))
+    }
+  }
+  out
+}
+
+fn fn_inverse(r: Int) -> Int {
+  if r == 1 { 2 } else if r == 2 { 1 } else { r }
+}
+
+fn fn_combine(r1: Int, r2: Int) -> Int {
+  if r1 == 0 {
+    r2
+  } else if r1 == 4 {
+    4
+  } else if r1 == 3 {
+    if r2 == 4 { 4 } else { 3 }
+  } else if r2 == 0 {
+    r1
+  } else if r2 == fn_inverse(r1) {
+    3
+  } else {
+    r2
+  }
+}
+
+fn fn_seg_rel(a: (Int, Str), b: (Int, Str)) -> Int {
+  if a.0 == 2 && b.0 == 2 { return 0 }
+  if a.0 == 2 { return 1 }
+  if b.0 == 2 { return 2 }
+  if a.0 == 1 && b.0 == 1 { return 0 }
+  if a.0 == 1 { return if b.1 == "/" { 4 } else { 1 } }
+  if b.0 == 1 { return if a.1 == "/" { 4 } else { 2 } }
+  if a.1 == b.1 { 0 } else { 4 }
+}
+
+fn fn_paths(p1: Str, p2: Str) -> Int {
+  let s1 = fn_segs(p1)
+  let s2 = fn_segs(p2)
+  let m1 = s1[s1.len() - 1].0 == 2
+  let m2 = s2[s2.len() - 1].0 == 2
+  if s1.len() != s2.len() && !m1 && !m2 {
+    return 4
+  }
+  var rel = 0
+  let n = if s1.len() < s2.len() { s1.len() } else { s2.len() }
+  for i in 0..n {
+    rel = fn_combine(rel, fn_seg_rel(s1[i], s2[i]))
+    if rel == 4 { return 4 }
+  }
+  if s1.len() == s2.len() { return rel }
+  if s1.len() < s2.len() && m1 { return fn_combine(rel, 1) }
+  if s2.len() < s1.len() && m2 { return fn_combine(rel, 2) }
+  4
+}
+
+fn fn_text(r: Result[http.Response, http.ClientErr]) -> Str {
+  match r {
+    Ok(resp) => if resp.status == 200 { resp.body.to_str() ?? "" } else { "none" }
+    Err(_) => "none"
+  }
+}
+
+/// Go's exactMatch: the picked pattern (the answer's index) ends in a
+/// literal or {$}, or its segments are as many as path's slashes.
+fn fn_exact(keys: List[(Str, Str)], got: Str, path: Str) -> Bool {
+  let k = match Int.parse(got.split(" ")[0]) {
+    Some(i) => i
+    None => return false
+  }
+  let segs = fn_segs(keys[k].1)
+  if segs[segs.len() - 1].0 != 2 {
+    return true
+  }
+  if !path.ends_with("/") {
+    return false
+  }
+  segs.len() == path.count("/")
+}
+
+fn fn_conflict(a: (Str, Str), b: (Str, Str)) -> Bool {
+  let mrel = if a.0 == b.0 { 0 } else if a.0 == "" { 1 } else if b.0 == "" { 2 } else { 4 }
+  if mrel == 4 {
+    return false
+  }
+  let rel = fn_combine(mrel, fn_paths(a.1, b.1))
+  rel == 0 || rel == 3
+}
+
+test "FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (task #1539)" for g: testing.Gen {
+  testing.reference("fakenet")
+  let host = "h${g.int_in(0, 1 << 40)}.example.test"
+  var lines: List[Str] = [host]
+  var pats: List[(Str, List[Str])] = []
+  var keys: List[(Str, Str)] = []
+  for _ in 0..g.int_in(1, 5) {
+    let (p, names) = fn_pattern(g)
+    let m = g.pick(["", "GET ", "POST "])
+    keys.push((m.trim(), p))
+    lines.push(m + p + "\t" + names.join(","))
+    pats.push((m + "https://" + host + p, names))
+  }
+  var reqs: List[Str] = []
+  for _ in 0..g.int_in(2, 7) {
+    reqs.push(fn_req(g))
+  }
+  let input = (lines.join("\n") + "\n\n" + reqs.join("\n")).bytes()
+  // ServeMux refuses a set with two patterns that match the same requests
+  // or overlap with neither more specific; FakeNet takes them (spec 8.1:
+  // the same pattern again replaces the first), so such a set is answered
+  // "refused" by the rule below, ported from Go, and FakeNet is compared
+  // on the sets ServeMux takes (as the retired corpus did)
+  for i in 0..keys.len() {
+    for j in i + 1..keys.len() {
+      if fn_conflict(keys[i], keys[j]) {
+        g.expect("mux", input, "refused".bytes().to_hex())
+        return
+      }
+    }
+  }
+  var out: List[Str] = []
+  for (k, (pat, names)) in pats.indexed() {
+    os.net.handle(pat, fn(req: http.Request) -> http.Response {
+      http.text(200, "${k} ${names.map(fn(nm) { "${nm}=${req.param(nm)}" }).join(",")}")
+    })
+  }
+  for p in reqs {
+    let got = fn_text(http.client(os.net).get("https://${host}${p}"))
+    // Go's ServeMux redirects p to p + "/" when p's match is not exact
+    // and p + "/"'s is (matchOrRedirect); a fake never redirects, so
+    // there the answer is Go's "none"
+    if !p.ends_with("/") && !fn_exact(keys, got, p) && fn_exact(keys, fn_text(http.client(os.net).get("https://${host}${p}/")), p + "/") {
+      out.push("none")
+    } else {
+      out.push(got)
+    }
+  }
+  g.expect("mux", input, out.join("\n").bytes().to_hex())
 }

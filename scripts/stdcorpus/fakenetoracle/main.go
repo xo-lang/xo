@@ -11,7 +11,9 @@
 //
 // XO_FAKENETFUZZ_SEED (default 0, the committed corpus) moves the seed
 // and XO_FAKENETFUZZ_N (default 150) sets how many sets are drawn;
-// internal/stdtest's TestFakenetFuzz runs a fresh seed.
+// internal/stdtest's TestFakenetFuzz ran a fresh seed until task #1539
+// moved the fresh draws to std/testing_test.xo's Go-reference property
+// (internal/goref/fakenet).
 package main
 
 import (
