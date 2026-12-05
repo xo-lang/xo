@@ -408,7 +408,11 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   body that changes /work/priv (git fetch, worktree, checkout, reset,
   clean, gc, prune, pull, or rm) without the lock; `OFF_PRIV_OK=1` for a
   deliberate one; `offload.sh --priv-check FILE|-` shows the body as it
-  would run, or the refusal, with no host. Test: scripts/lead/privlock_test.sh.
+  would run, or the refusal, with no host. A lock directory with no holder
+  file for over `OFF_PRIV_EMPTY_S` (60 s) is broken as dead, in privlock.sh
+  and the remote scripts' copies (task #1548: a run stopped between its
+  mkdir and the holder write hung every ab-host on host 1, 2026-12-05).
+  Test: scripts/lead/privlock_test.sh.
   Last verified: 2026-11-16.
 - A bundle for a host names local branches (`git branch -f tmp-X
   origin/main`, bundle tmp-X, delete it): `git clone X.bundle` copies only

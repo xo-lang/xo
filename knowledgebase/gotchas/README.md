@@ -1762,3 +1762,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [puts-ledger-shared-by-sequential-gates.md](puts-ledger-shared-by-sequential-gates.md): gates run one after another from one shell replayed each other's puts on a reroute (rc 4, "is gone"); each gate now has its own ledger key (#1531)
 - [retired-fuzz-harness-left-in-stdproven.md](retired-fuzz-harness-left-in-stdproven.md): retiring a fuzz harness must remove its scripts/stdproven harness line; repotest TestFuzzHarnessesExist now refuses the push (#1535)
 - [root-go-build-committed.md](root-go-build-committed.md): a `go build` at the root committed with `git add -A`; TestNoTrackedBinaries guards it
+- [empty-priv-lockdir-waits-forever.md](empty-priv-lockdir-waits-forever.md): Observed 2026-12-05 (#1548): a priv lock directory with no holder (run stopped between mkdir and holder write) was waited on for ever; now broken after OFF_PRIV_EMPTY_S (60 s)
