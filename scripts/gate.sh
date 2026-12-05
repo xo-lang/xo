@@ -552,8 +552,9 @@ check_change() {
   { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -q -E '^compiler/(check|ssa|xo)/'
 }
 # chkcache_slow_files FILES: true when the changed FILES (one a line) are
-# ones the chkcache step's slow goldens (native_sqlite: about 137 s of cc
-# on sqlite3.c in each build) stand for, so the step runs them
+# ones the chkcache step's slow goldens (native_sqlite, and since task
+# #1541 native_sqlite_file and native_sqlite_math: about 137 s of cc on
+# sqlite3.c in each build) stand for, so the step runs them
 # (XO_CHKCACHE_SLOW=1); else they wait for the 12 h tier's
 # XO_SELFHOST_TIER=full (lead, 2026-11-24, task #854): std/sqlite, the
 # compiler code that builds or links C (use c, cc flags) and the module
@@ -2014,7 +2015,7 @@ after_steps() {
     XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones|Kernel|KernelUnknown)?$'
   elif [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && [ "$(chkcache_slow)" = 1 ]; then
     # a std/sqlite change outside check_change: the slow goldens alone
-    XO_CHKCACHE_SLOW=1 XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto$/^programs$/^native_sqlite$'
+    XO_CHKCACHE_SLOW=1 XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto$/^programs$/^native_sqlite(_file|_math)?$'
   fi
   if [ "$warmseq_ran" = 0 ] && [ "${XO_GATE_WARMSEQ:-1}" != 0 ] && warmseq_change; then
     XO_WARMSEQ_KEEP=$gate_keep/warmseq-keep full warmseq ./internal/arm64 -run '^(TestWarmBuildSequence|TestFrontCacheVerifyAcrossPrograms|TestWarmHelperOrder)$'

@@ -1023,8 +1023,11 @@ func TestFrontCacheEntryDoesNotReplay(t *testing.T) {
 // code or the module check cache: chkcache_slow_files). native_sqlite
 // took 137 of the test's 139 s alone on host 1 (cc on sqlite3.c in each
 // of its builds, outside the cache the test checks; lead, 2026-11-24,
-// task #854).
-var chkautoSlow = map[string]bool{"native_sqlite": true}
+// task #854). native_sqlite_file and native_sqlite_math compile it too:
+// native_sqlite_file, in the every 8th sample, was 93 of 1278 s of the
+// test's program time on host 2 and its longest chain (task #1541,
+// 2026-12-05; notes/xo-lang-2/gate-costs-2026-12-05.md).
+var chkautoSlow = map[string]bool{"native_sqlite": true, "native_sqlite_file": true, "native_sqlite_math": true}
 
 // chkautoSampled: whether TestModuleCheckAuto builds the golden NAME, the
 // I-th of goldenDirs: every golden under the full tier, else every 8th
@@ -4733,7 +4736,8 @@ func feStat(log, name string) int {
 	return v
 }
 
-// TestChkautoSampled: TestModuleCheckAuto's sample leaves native_sqlite
+// TestChkautoSampled: TestModuleCheckAuto's sample leaves the goldens that
+// compile sqlite3.c (native_sqlite, native_sqlite_file, native_sqlite_math)
 // out of a gate unless XO_CHKCACHE_SLOW=1 and builds it under the full
 // tier (task #854); the 8th goldens and the fixed cases stay in.
 func TestChkautoSampled(t *testing.T) {
@@ -4749,6 +4753,11 @@ func TestChkautoSampled(t *testing.T) {
 		{8, "native_sqlite", "", "1", true},
 		{3, "native_sqlite", "", "1", true},
 		{3, "native_sqlite", "full", "", true},
+		// task #1541: the other goldens that compile sqlite3.c
+		{8, "native_sqlite_file", "", "", false},
+		{8, "native_sqlite_file", "", "1", true},
+		{8, "native_sqlite_math", "", "", false},
+		{8, "native_sqlite_math", "full", "", true},
 		{16, "ret_bounds", "", "", true},
 		{5, "ret_bounds", "", "", false},
 		{5, "grpc_calls", "", "", true},

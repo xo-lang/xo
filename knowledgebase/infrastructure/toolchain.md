@@ -2415,12 +2415,15 @@ the golden programs. Since 2026-10-19 (owner approved, Xo lang 4):
   _test.xo files and scripts/golden-unreached.txt's, and internal/xotool,
   as the golden selection does), and `tier` keeps a
   test out of the step (TestModuleCheckAuto: the chkcache step runs it).
-  The chkcache step's sample leaves native_sqlite (137 of the test's
-  139 s alone, cc on sqlite3.c) to `XO_SELFHOST_TIER=full` unless the
-  branch changes std/sqlite, the compiler's C build and link code or the
-  module check cache (gate.sh chkcache_slow_files sets
-  `XO_CHKCACHE_SLOW=1`; a std/sqlite-only branch runs that golden alone;
-  task #854). Last verified: 2026-11-24.
+  The chkcache step's sample leaves the goldens that compile sqlite3.c
+  (native_sqlite: 137 of the test's 139 s alone, task #854; and since
+  task #1541 native_sqlite_file, 93 s, and native_sqlite_math) to
+  `XO_SELFHOST_TIER=full` unless the branch changes std/sqlite, the
+  compiler's C build and link code or the module check cache (gate.sh
+  chkcache_slow_files sets `XO_CHKCACHE_SLOW=1`; a std/sqlite-only branch
+  runs those goldens alone). Decision 0657's binary-keyed selection does
+  not fit this test: a cache bug leaves the cache-off binaries as they
+  were (task #1541). Last verified: 2026-12-05.
   Parents of parallel subtests are listed by their subtests' summed time
   (times.tsv kind `subtests`): a parent's own Elapsed leaves them out.
   HEAD's IR manifest builds with `-parallel` set to every CPU as memory
