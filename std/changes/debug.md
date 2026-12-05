@@ -1,5 +1,18 @@
 # std/debug changes
 
+## 2026-12-04: fix: heap_start samples the allocations after it
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1440, from #1311's survivor profile (2026-12-04, host 3): a heap profile started with heap_start mid-run held 0 samples
+- Go reference: none (runtime.MemProfileRate takes effect at once)
+- Test: std/native/llrt/prof_test.xo "a heap profile started while the program runs samples the allocations after it" (fails before: 0 samples; passes after)
+- Shipped in: not yet released
+
+heap_start made the sampler's table but did not turn sampling on in the
+heap's records (heapos.profile_on, which `XO_PROF=heap` at start calls),
+so `GET /heap` after it answered a profile of no samples. It now does.
+
 ## 2026-11-30: fix: the profile route's property test expects 501 where profiles cannot be taken
 
 - Kind: fix (test only; the route is unchanged)

@@ -1,6 +1,7 @@
 // Tests of prof.xo (`xo test --std-module=native/llrt/prof`, run by
 // internal/stdtest).
 
+use native/llrt/heapprof
 use native/llrt/unwind
 use native/sys_darwin
 
@@ -48,4 +49,21 @@ test "the macOS sampler's walk stops at the end of the stack's mapping" {
   // pcs outside [lo, hi): the walk follows frame pointers
   let n = mac_walk(d, out, 65536, 131072)
   expect(n >= 1 && n <= 2)
+}
+
+// debug.heap_start (heap_live_start) set up the sampler's record but never
+// turned sampling on in the heap's records (heapos.profile_on, which
+// XO_PROF=heap's start calls), so a profile started while the program ran
+// held no samples (task #1311's survivor profile, 2026-12-04: 0 samples).
+test "a heap profile started while the program runs samples the allocations after it" {
+  if !live_supported() {
+    return
+  }
+  expect(heap_live_start(64)) == true
+  var kept: List[List[Int]] = []
+  for i in 0..4000 {
+    kept.push(List.with_capacity(16 + i % 8))
+  }
+  expect(kept.len()) == 4000
+  expect(heapprof.count(heapprof.record()) > 0) == true
 }

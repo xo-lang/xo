@@ -515,7 +515,14 @@ pub fn heap_live_start(rate: Int) -> Bool {
   if !live_supported() || heapprof.record() != 0 {
     return false
   }
-  heapprof.start(if rate >= 1 { rate } else { HEAP_RATE })
+  if !heapprof.start(if rate >= 1 { rate } else { HEAP_RATE }) {
+    return false
+  }
+  // each thread's record counts and samples from now on, as XO_PROF=heap's
+  // start does: without it the sampler's table stayed empty and /heap
+  // answered a profile of no samples
+  heapos.profile_on()
+  true
 }
 
 /// Whether the C string at v lists w (comma separated).
