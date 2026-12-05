@@ -457,6 +457,12 @@ pub struct Checker {
   /// neither listed nor parsed, so their declarations, errors, and
   /// imports do not exist for the build.
   pub skip_tests: Bool = false
+  /// Set while a root module loads, until load_dir has listed its files
+  /// (its imports load after, not as roots): a dependency's
+  /// `_test.xo` files are listed only when it is a root itself (task
+  /// #1518: `xo check .` of a program reported a fetched dependency's
+  /// test file errors, credentials' stscreds_test.xo).
+  loading_roots: Bool = false
   /// $XO_CBIND_DIR: where C bindings are cached (cimport.xo), "" for
   /// `<module root>/.xo/cbind`.
   pub cbind_dir: Str = ""
@@ -912,7 +918,10 @@ pub fn (var c: Checker) check_dirs(dirs: List[Str]) -> () ! Str uses fs.read {
     }
   }
   for dir in module_dirs {
+    // this load only: load_dir clears it before the root's imports load
+    c.loading_roots = true
     let m = c.load_dir(dir)
+    c.loading_roots = false
     c.mods[m].root = true
     c.root_mods.push(m)
   }
@@ -2024,10 +2033,14 @@ fn (var c: Checker) load_dir(dir0: Str) -> Int {
       c.edition_aliases[c.rel_dir(join(r.dir, "xo.mod"))] = r
     }
   }
+  // a dependency's tests are its own (task #1518): only a root's load
+  let skip_t = c.skip_tests || (!c.loading_roots && !c.mods[m].dependency.is_empty())
+  // the modules this one imports are not roots
+  c.loading_roots = false
   let entries = c.list_dir(dir)
   var names: List[Str] = []
   for e in entries {
-    if !e.is_dir && e.name.ends_with(".xo") && !(c.skip_tests && e.name.ends_with("_test.xo")) {
+    if !e.is_dir && e.name.ends_with(".xo") && !(skip_t && e.name.ends_with("_test.xo")) {
       names.push(e.name)
     }
   }
@@ -2035,7 +2048,7 @@ fn (var c: Checker) load_dir(dir0: Str) -> Int {
   if !c.overlay.is_empty() {
     let ad = c.abs(dir).trim_suffix("/")
     for p in c.overlay.keys() {
-      if p.ends_with(".xo") && dir_of_path(p) == ad && !(c.skip_tests && p.ends_with("_test.xo")) {
+      if p.ends_with(".xo") && dir_of_path(p) == ad && !(skip_t && p.ends_with("_test.xo")) {
         let n = p.trim_prefix(ad + "/")
         if !names.contains(n) {
           names.push(n)

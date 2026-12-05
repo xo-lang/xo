@@ -412,9 +412,10 @@ fn (var c: Checker) parse_body_words(fo: Int) -> Bool {
 /// as run would have, and returns the errors it reported (none for a
 /// std that TestStdChecks checks in full). A dependency's body (decision
 /// 0517) gets the flow passes; a runtime body does not (decision 0247).
-/// The effect obligations and unused name reports of run are not run
-/// for it: they only report diagnostics, which an eager check of std, or
-/// the dependency's own `xo check`, already has.
+/// A dependency's body also gets its effect obligations checked (XO0701,
+/// task #1518: nothing promises its own `xo check` ran); a runtime body's
+/// are not, nor are either's unused name reports, which an eager check of
+/// std already has.
 pub fn (var c: Checker) check_lazy(fo: Int) -> List[Diag] uses fs.read {
   if !c.force_body(fo) {
     // its syntax errors, without a check of the body that did not parse
@@ -431,6 +432,7 @@ pub fn (var c: Checker) check_lazy(fo: Int) -> List[Diag] uses fs.read {
   let n0 = c.diags.len()
   let nr0 = c.never_results.len()
   let nx0 = c.xml_calls.len()
+  let ob0 = c.obligations.len()
   c.cur_mod = c.objs[fo].module
   c.set_file(c.objs[fo].decl_file)
   c.check_fn_decl(c.objs[fo].fn_decl[0], fo)
@@ -449,6 +451,11 @@ pub fn (var c: Checker) check_lazy(fo: Int) -> List[Diag] uses fs.read {
       c.set_file(c.objs[fo].decl_file)
     }
     c.bodies = []
+  }
+  // its effect obligations, against the effects solve_effects solved
+  // (decision 0517: a reached body's errors stop the build)
+  if c.dep_lazy_mod(c.objs[fo].module) && c.obligations.len() > ob0 {
+    c.check_obligations(ob0)
   }
   // the whole-program passes ran: its xml.encode_value and xml.decode
   // calls are rewritten here, or the build met them as std calls (XO1201)

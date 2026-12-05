@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo build, xo check; task #1518): a build checks the effects of a dependency's function body it reaches (decision 0517), so a reached body's XO0701 (a `Rand` stored in a `Rand[rand]` field, as aws sts v0.3.0's `new`) fails the build as `xo check` of the dependency and `XO_DEP_LAZY=0` did; and `xo check` of a program no longer checks a fetched dependency's `_test.xo` files (credentials v0.3.0's stscreds_test.xo failed the program's check).
 - Feature (std/ui, tasks #1507 and #1508): `ui.not_found(page)` makes a path view's page for an unknown path answer 404; `App.with_user_path_view` gives a `with_user` App's view the page's path.
 - Fixed, security (std/http; task #1494): an HTTP/2 connection that had read a HEADERS frame with invalid padding or priority (a stream error) no longer accepts another frame in the middle of that header block; Go's Framer still expects the block's CONTINUATION and closes the connection with PROTOCOL_ERROR, and std now does too (it processed the frame, confusing the block's state).
 - Fix (std/http, task #1494): an HPACK field name or value from the static or dynamic table is refused when it is longer than the decoder's maximum string length (`maxstr`), as x/net/http2/hpack's callEmit does; the check covered only literal strings.

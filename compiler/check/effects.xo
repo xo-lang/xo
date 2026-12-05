@@ -772,13 +772,23 @@ fn (var c: Checker) solve_effects() {
       }
     }
   }
+  c.check_obligations(0)
+}
+
+/// Checks the obligations from index from on against the solved effects
+/// (XO0701): all of them after solve_effects, and those a dependency's
+/// body adds when check_lazy checks it once the SSA builder reaches it
+/// (decision 0517, task #1518: a reached body's `Rand` stored in a
+/// `Rand[rand]` field built, though `xo check` of the dependency and an
+/// eager build reported XO0701).
+fn (var c: Checker) check_obligations(from: Int) {
   var seen: Map[Str, Bool] = {}
   // per declared function, the declared functions that call it and their
   // Decl obligations (built on the first XO0701 of a declaration)
   var callers: Map[Int, List[Int]] = {}
   var decl_ob: Map[Int, Int] = {}
   var callers_built = false
-  for ob in c.obligations {
+  for ob in c.obligations[from..] {
     let sub = c.flatten(ob.sub, true)
     let sup = c.flatten(ob.sup, true)
     var missing: List[Str] = []

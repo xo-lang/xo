@@ -91,6 +91,12 @@ bodies. The run cache already keys every XO_ variable.
 - Diagnostics in a dependency's reached body still stop the build, now
   reported when the SSA builder reaches the body (as 0247's runtime
   errors are), with the same JSON and codes.
+- 2026-12-05 (task #1518): check_lazy did not check a reached dependency
+  body's effect obligations, so its XO0701 (sts v0.3.0's `new`, a `Rand`
+  stored in a `Rand[rand]` field) passed the build; it now checks the
+  obligations the body adds (effects.xo check_obligations). A program's
+  `xo check` no longer lists a fetched dependency's `_test.xo` files
+  (load.xo loading_roots); a workspace module's still are.
 
 ## Alternatives
 
