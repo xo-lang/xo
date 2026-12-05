@@ -2670,10 +2670,20 @@ if [ -s "$logs/times.tsv" ]; then
   # offload host's lines get the lease's name from offload-gate.sh instead
   [ -n "${HEAVY_JOB_NAME:-}" ] && gt_head="$gt_head
 # job job $HEAVY_JOB_NAME"
+  # XO_GATE_TIMES_DIR: where the file goes (default the lead's
+  # notes/gate-times). A selftest gate (XO_GATE_SELFTEST=1, the
+  # gate_failfast and gate_times tests) files there only when it names one,
+  # else prints: its fake selftest-* steps wrote 72 to 219 rows a day into
+  # the real directory, 4583 files by 2026-12-05 (task #1542, found in
+  # #1538's gate cost ranking)
   gtd=${XO_LEAD_DIR:-$HOME/xo-lead}
-  if [ -d "$gtd" ] && [ -z "${XO_GATE_TIMES_PRINT:-}" ]; then
-    mkdir -p "$gtd/notes/gate-times"
-    { echo "$gt_head"; cat "$logs/times.tsv"; } >"$gtd/notes/gate-times/$(date -u +%Y%m%dT%H%M%S)-$(basename "$wt")-$$.tsv"
+  gtdir=${XO_GATE_TIMES_DIR:-$gtd/notes/gate-times}
+  if [ "${XO_GATE_SELFTEST:-0}" = 1 ] && [ -z "${XO_GATE_TIMES_DIR:-}" ]; then
+    gtdir=""
+  fi
+  if [ -n "$gtdir" ] && { [ -n "${XO_GATE_TIMES_DIR:-}" ] || [ -d "$gtd" ]; } && [ -z "${XO_GATE_TIMES_PRINT:-}" ]; then
+    mkdir -p "$gtdir"
+    { echo "$gt_head"; cat "$logs/times.tsv"; } >"$gtdir/$(date -u +%Y%m%dT%H%M%S)-$(basename "$wt")-$$.tsv"
   else
     { echo "$gt_head"; cat "$logs/times.tsv"; } | sed 's/^/GATE-TIME	/'
   fi
