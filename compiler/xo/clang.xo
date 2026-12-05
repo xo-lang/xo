@@ -308,7 +308,7 @@ fn with_target_abi(ir: Str, abi: Str) -> Str {
 }
 
 /// withTargetAttrs: attrs added to the attribute groups of the
-/// generated function definitions (the first of each).
+/// generated function definitions (the first line of each).
 fn with_target_attrs(ir: Str, attrs: Str, every: Bool = false) -> Str {
   if attrs.is_empty() {
     return ir
@@ -329,14 +329,27 @@ fn with_target_attrs(ir: Str, attrs: Str, every: Bool = false) -> Str {
     }
     return out.join("\n")
   }
-  var s = ir
-  for g in ["attributes #1 = { uwtable", "attributes #4 = { nounwind alwaysinline"] {
-    let parts = s.split("${g} }")
-    if parts.len() > 1 {
-      s = parts[0] + "${g} ${attrs} }" + parts[1..parts.len()].join("${g} }")
+  // the groups' own lines only: a split of the whole text on the first
+  // "attributes #1 = { uwtable }" found that text inside a string
+  // constant (compiler/cli/dev's codegen test, one line `@.rs.N = ...`
+  // with \0A for its newlines) and put the attributes into the
+  // constant's bytes, past its [N x i8] length, and the group kept none
+  // (task #1525)
+  var out: List[Str] = []
+  var done1 = false
+  var done4 = false
+  for l in ir.split("\n") {
+    if !done1 && l == "attributes #1 = { uwtable }" {
+      out.push("attributes #1 = { uwtable ${attrs} }")
+      done1 = true
+    } else if !done4 && l == "attributes #4 = { nounwind alwaysinline }" {
+      out.push("attributes #4 = { nounwind alwaysinline ${attrs} }")
+      done4 = true
+    } else {
+      out.push(l)
     }
   }
-  s
+  out.join("\n")
 }
 
 /// no_repro: args with -fno-crash-diagnostics first. A clang that crashes

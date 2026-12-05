@@ -4,6 +4,7 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
 - [enum-largest-variant-sizes-all.md](enum-largest-variant-sizes-all.md): Observed 2026-12-05: FnLit's inline payload made every Expr 360 bytes; a const table's pairs held 189 MB (task #1509)
+- [ir-text-rewrite-hits-string-constant.md](ir-text-rewrite-hits-string-constant.md): Observed 2026-12-05: target attributes went into a string constant holding `attributes #1 = { uwtable }`; clang rejected its length (task #1525)
 - [lead-test-reaches-real-docker.md](lead-test-reaches-real-docker.md): Observed 2026-12-05: hangcheck tests retried the Mac's live Docker (253 s of a push); repotest's docker guard fails a test that reaches docker without a stand-in
 - [pushq-xostale-rebuild-seed-failures.md](pushq-xostale-rebuild-seed-failures.md): Observed 2026-12-05: a pushq xostale rebuild failed on its seeds (an older checkout xo, then the release seed's SmokeXo) and a retry with the same shared cache passed; rerun once before chasing the tree (task #1450).
 - [worktree-bin-xo-reads-its-own-std.md](worktree-bin-xo-reads-its-own-std.md): Observed 2026-12-05: another worktree's bin/xo reads std from `../std` beside itself, not the cwd's; edits to this worktree's std were ignored until it built its own bin/xo or got `--std=$PWD/std` (task #1473).

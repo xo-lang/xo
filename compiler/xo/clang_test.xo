@@ -1,0 +1,18 @@
+// Tests of clang.xo.
+
+test "target attributes go to the attribute group lines, not to a string constant holding their text" {
+  // task #1525: compiler/cli/dev's codegen test holds the text
+  // "attributes #1 = { uwtable }" in a string, which comes before the
+  // groups in the IR; the rewrite put the attributes into the constant's
+  // bytes (clang: got [102 x i8], expected [163 x i8]) and left the group
+  // without them
+  let lit = "@.rs.3 = private constant { i64, i64, [30 x i8] } { i64 0, i64 30, [30 x i8] c\"\\0Aattributes #1 = { uwtable }\\0A\" }, align 8"
+  let ir = "${lit}\ndefine internal i64 @\"x.a\"() #1 {\n  ret i64 0\n}\n\nattributes #1 = { uwtable }\nattributes #4 = { nounwind alwaysinline }\nattributes #9 = { uwtable noinline }\n"
+  let got = with_target_attrs(ir, "\"target-cpu\"=\"apple-m1\"")
+  let lines = got.split("\n")
+  expect(lines[0]) == lit
+  expect(lines.contains("attributes #1 = { uwtable \"target-cpu\"=\"apple-m1\" }")) == true
+  expect(lines.contains("attributes #4 = { nounwind alwaysinline \"target-cpu\"=\"apple-m1\" }")) == true
+  expect(lines.contains("attributes #9 = { uwtable noinline }")) == true
+  expect(got.len()) == ir.len() + 2 * " \"target-cpu\"=\"apple-m1\"".len()
+}

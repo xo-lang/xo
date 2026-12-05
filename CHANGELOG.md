@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo build, LLVM backend; task #1525): a program with a string literal holding the text `attributes #1 = { uwtable }` (or the #4 group's) no longer fails in clang with a constant length mismatch; the target attributes now go only to the attribute group lines.
 - Fix (xo build, xo check; task #1518): a build checks the effects of a dependency's function body it reaches (decision 0517), so a reached body's XO0701 (a `Rand` stored in a `Rand[rand]` field, as aws sts v0.3.0's `new`) fails the build as `xo check` of the dependency and `XO_DEP_LAZY=0` did; and `xo check` of a program no longer checks a fetched dependency's `_test.xo` files (credentials v0.3.0's stscreds_test.xo failed the program's check).
 - Perf (compiler, runtime; task #1509): `List.with_capacity(n)` now has room for exactly `n` elements of any size (was only for elements of 8 bytes or less), and the parser's expression nodes are half their size: a large const table of tuples (std/charset's) takes half the front end memory it did.
 - Feature (std/ui, tasks #1507 and #1508): `ui.not_found(page)` makes a path view's page for an unknown path answer 404; `App.with_user_path_view` gives a `with_user` App's view the page's path.
