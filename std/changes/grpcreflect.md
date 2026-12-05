@@ -1,6 +1,23 @@
 # std/grpcreflect changes
 
+## 2026-12-04: test: a Go-reference property against grpc-go v1.83.2's reflection server
 
+- Kind: test
+- Commit: this commit
+- Found by: goref-gaps.md rank 21 (task #1449)
+- Go reference: google.golang.org/grpc v1.83.2 reflection (NewServer, the v1alpha stream) over bufbuild/protocompile v0.14.1's descriptors, internal/goref/grpcreflect
+- Test: std/grpcreflect_test.xo "generated descriptors answer as grpc-go's reflection server", `xo test --fuzz --ref --cases=5000` seeds 1 to 4
+- Shipped in: not yet released
+
+The property generates one to three .proto sources (messages, enums,
+oneofs, services, proto2 extensions and imports), builds them with
+protodesc, and asks the reflection the file-by-name, symbol, extension,
+extension-numbers and list-services questions; every answer must match
+the Go reference program's. Its not-found text is "proto: not found"
+with one regular space: protobuf-go's errors pick a non-breaking space or
+a regular one for the "proto:" prefix per process (its internal/errors
+detrand says error strings must not be compared), so the reference
+program normalizes it. Tests only: no API or behavior change.
 
 ## 2026-11-17: perf: each file is encoded once, when the service is made
 

@@ -2,7 +2,9 @@
 // per stream, file by symbol and extension, extension numbers, not found, and an empty request.
 use std/grpc
 use std/http
+use std/json
 use std/protodesc
+use std/testing
 
 const B_PROTO: Str = "syntax = \"proto2\";\npackage b;\nmessage Resp {\n  optional string r = 1;\n  extensions 100 to 199;\n}\n"
 const A_PROTO: Str = "syntax = \"proto2\";\npackage a;\nimport \"b.proto\";\nmessage Req {\n  optional string q = 1;\n  enum Kind {\n    K0 = 0;\n    K1 = 1;\n  }\n  oneof pick {\n    int32 n = 2;\n  }\n}\nextend b.Resp {\n  optional int32 tag = 150;\n  optional int32 more = 120;\n}\nservice Svc {\n  rpc Get(Req) returns (b.Resp);\n}\n"
@@ -177,4 +179,108 @@ test "one stream answers every query in turn, as grpc-go's TestReflectionEnd2end
         ["a.Svc", "grpc.reflection.v1.ServerReflection", "grpc.reflection.v1alpha.ServerReflection"]])
     }
   }
+}
+
+// A property against grpc-go v1.83.2's reflection v1alpha server
+// (internal/goref/grpcreflect, task #1449): generated descriptors and
+// queries, every answer compared (file lists, extension numbers, services,
+// and the not-found errors).
+
+struct GRFile {
+  name: Str
+  src: Str
+} derive Json
+
+struct GRModel {
+  files: List[GRFile]
+  services: List[Str]
+  queries: List[Str]
+} derive Json
+
+fn gr_one(g: testing.Gen) -> GRModel {
+  let pkg = g.pick(["", "a", "pkg"])
+  let pre = if pkg == "" { "" } else { pkg + "." }
+  let pkgline = if pkg == "" { "" } else { "package ${pkg};\n" }
+  let msg = g.pick(["M", "Thing", "a_b"])
+  let svc = g.pick(["Svc", "API"])
+  let field = g.pick(["f", "q"])
+  let name = g.pick(["a.proto", "one.proto"])
+  let src = "syntax = \"proto3\";\n${pkgline}message ${msg} {\n  string ${field} = 1;\n  int32 n = 2;\n  enum E { E0 = 0; E1 = 1; }\n  oneof pick { int32 one = 3; }\n}\nservice ${svc} {\n  rpc Get(${msg}) returns (${msg});\n}\n"
+  var queries = ["list", "file:${name}", "file:missing.proto"]
+  for sym in ["${pre}${msg}", "${pre}${msg}.${field}", "${pre}${msg}.E", "${pre}${msg}.E1", "${pre}${msg}.pick", "${pre}${svc}", "${pre}${svc}.Get", "${pre}nope"] {
+    queries.push("sym:${sym}")
+  }
+  GRModel{files: [GRFile{name: name, src: src}], services: [pre + svc], queries: queries}
+}
+
+fn gr_imports(g: testing.Gen) -> GRModel {
+  let pkg = g.pick(["", "t"])
+  let pre = if pkg == "" { "" } else { pkg + "." }
+  let pkgline = if pkg == "" { "" } else { "package ${pkg};\n" }
+  let na = g.pick(["a.proto", "req.proto"])
+  let nb = g.pick(["b.proto", "resp.proto"])
+  let src_a = "syntax = \"proto3\";\n${pkgline}message Req { string q = 1; }\n"
+  let src_b = "syntax = \"proto3\";\n${pkgline}import \"${na}\";\nmessage Resp { Req r = 1; }\nservice S { rpc Get(Req) returns (Resp); }\n"
+  var queries = ["list", "file:${nb}", "file:${na}", "file:none.proto"]
+  for sym in ["${pre}Resp", "${pre}Req", "${pre}Req.q", "${pre}S", "${pre}S.Get", "${pre}Resp.r"] {
+    queries.push("sym:${sym}")
+  }
+  GRModel{files: [GRFile{name: na, src: src_a}, GRFile{name: nb, src: src_b}], services: [pre + "S"], queries: queries}
+}
+
+fn gr_extensions(g: testing.Gen) -> GRModel {
+  let pkg = g.pick(["", "e"])
+  let pre = if pkg == "" { "" } else { pkg + "." }
+  let pkgline = if pkg == "" { "" } else { "package ${pkg};\n" }
+  let na = g.pick(["a.proto", "base.proto"])
+  let nb = g.pick(["b.proto", "ext.proto"])
+  let msg = g.pick(["Base", "Item"])
+  let src_a = "syntax = \"proto2\";\n${pkgline}message ${msg} { optional string r = 1; extensions 100 to 199; }\n"
+  let src_b = "syntax = \"proto2\";\n${pkgline}import \"${na}\";\nextend ${msg} { optional int32 tag = 150; optional int32 more = 120; }\n"
+  var queries = ["list", "file:${nb}", "ext:${pre}${msg}:150", "ext:${pre}${msg}:120", "ext:${pre}${msg}:151", "ext:${pre}nope:150", "extnums:${pre}${msg}", "extnums:${pre}nope"]
+  for sym in ["${pre}${msg}", "${pre}tag", "${pre}nope"] {
+    queries.push("sym:${sym}")
+  }
+  GRModel{files: [GRFile{name: na, src: src_a}, GRFile{name: nb, src: src_b}], services: [], queries: queries}
+}
+
+fn gr_answer(a: Answer) -> Str {
+  match a {
+    Files(fs) => "files:" + fs.map(fn(f) -> Str { (protodesc.decode(f).or_fault("a descriptor")).name }).join(",")
+    ExtensionNumbers(_, ns) => "nums:" + ns.sort().map(fn(n) -> Str { "${n}" }).join(",")
+    Services(ns) => "services:" + ns.sort().join(",")
+    Error(c, m) => "err:${c}:${m}"
+  }
+}
+
+test "generated descriptors answer as grpc-go's reflection server (task #1449)" for g: testing.Gen {
+  testing.reference("grpcreflect")
+  let m = match g.int_in(0, 2) {
+    0 => gr_one(g)
+    1 => gr_imports(g)
+    _ => gr_extensions(g)
+  }
+  var deps: List[protodesc.FileDesc] = []
+  for f in m.files {
+    match protodesc.build_with_source_info(f.src, f.name, deps: deps) {
+      Ok(d) => deps.push(d)
+      Err(e) => fault("${f.name}: ${e.display()}")
+    }
+  }
+  let r = new(deps, m.services)
+  var sent: Set[Str] = #{}
+  var parts: List[Str] = []
+  for q in m.queries {
+    let f = q.split(":")
+    let (a, s2) = match f[0] {
+      "list" => r.answer(Request.ListServices, sent)
+      "file" => r.answer(Request.FileByFilename(name: f[1]), sent)
+      "sym" => r.answer(Request.FileContainingSymbol(symbol: f[1]), sent)
+      "ext" => r.answer(Request.FileContainingExtension(containing_type: f[1], number: Int.parse(f[2]) ?? 0), sent)
+      _ => r.answer(Request.AllExtensionNumbersOfType(type_name: f[1]), sent)
+    }
+    sent = s2
+    parts.push(gr_answer(a))
+  }
+  g.expect("reflect", json.encode(m), ("ok:" + parts.join(" ")).bytes().to_hex())
 }
