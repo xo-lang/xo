@@ -6315,7 +6315,11 @@ fn to_node(d: yaml.Doc, i: Int, var memo: Map[Int, yaml.Node], var building: Lis
 
 fn doc_node(d: yaml.Doc) -> yaml.Node {
   if d.root < 0 || d.nodes.len() == 0 {
-    return yaml.Node{kind: yaml.NodeKind.Document, style: 0, tag: "", value: "", anchor: "", alias: None, content: [], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}
+    // An empty document is null: yaml.v3's Unmarshal("", &Node) leaves a
+    // zero Node and Marshal writes "null\n", so the Document holds a null
+    // scalar rather than no content (task #1481; a hand built Document
+    // with no content is still the emitter's "document end" error).
+    return yaml.Node{kind: yaml.NodeKind.Document, style: 0, tag: "", value: "", anchor: "", alias: None, content: [yaml.Node{kind: yaml.NodeKind.Scalar, style: 0, tag: "!!null", value: "null", anchor: "", alias: None, content: [], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}], line: 0, column: 0, head_comment: "", line_comment: "", foot_comment: ""}
   }
   var memo: Map[Int, yaml.Node] = {}
   var building: List[Int] = []

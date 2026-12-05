@@ -32,11 +32,26 @@ test "an alias to an earlier anchor carries its node" {
 
 // The emitter names the event it did not expect as yaml.v3's eventStrings do
 // (it wrote the event's number, "but got 4").
-test "an empty document encodes to yaml.v3's error" {
-  let d = parse("") ?? e => fault("parse: ${e}")
+test "a Document node with no content ends the emitter with yaml.v3's error" {
+  let d = Node{kind: NodeKind.Document, style: 0, tag: "", value: "", anchor: "", head_comment: "", line_comment: "", foot_comment: "", alias: None, content: [], line: 0, column: 0}
   match encode_node(d) {
     Ok(s) => fault("encoded ${s.quote()}")
     Err(e) => expect("${e}") == "yaml: expected SCALAR, SEQUENCE-START, MAPPING-START, or ALIAS, but got document end"
+  }
+}
+
+// An empty (or comment-only, or whitespace-only) document is null: yaml.v3's
+// Unmarshal("", &Node) leaves a zero node and Marshal writes "null\n", so
+// parse's Document holds one null scalar that encode_node writes the same way
+// (task #1481; the empty Document node above is the emitter's own error).
+test "an empty or comment-only document is a null node that encodes as null" {
+  for text in ["", "# c\n", "\n", "   \n"] {
+    let d = parse(text) ?? e => fault("parse(${text.quote()}): ${e}")
+    expect(d.content.len()) == 1
+    expect(d.content[0].kind == NodeKind.Scalar) == true
+    expect(d.content[0].tag) == "!!null"
+    let enc = encode_node(d) ?? e => fault("encode(${text.quote()}): ${e}")
+    expect(enc) == "null\n"
   }
 }
 
@@ -347,7 +362,7 @@ const Y_FLOWS: List[Str] = [
 /// Text yaml.v3 refuses (or reads as null), from its scanner and parser's
 /// errors and the shapes the module's own tests name.
 const Y_BAD: List[Str] = [
-  "", "# only a comment\n", "a: b: c\n", "a: b\n c: d\n", "[1, 2", "{a: 1", "*a\n", "a:\n\t- 1\n",
+  "", "# only a comment\n", "\n", "   \n", "a: b: c\n", "a: b\n c: d\n", "[1, 2", "{a: 1", "*a\n", "a:\n\t- 1\n",
   "- a\n- b: c\n d: e\n", "a: [1,\n2]\n", "a: {b: 1, c: 2\n",
   "a: 'unterminated\n", "a: \"unterminated\n", "a: *nope\n", "!!int abc\n",
   "a: 1\na: 2\n", "{[.]}\n",
@@ -385,16 +400,6 @@ test "std/yaml decodes generated YAML as yaml.v3 into an any (task #1395)" for g
 test "std/yaml encodes generated YAML as yaml.v3's Marshal (task #1395)" for g: testing.Gen {
   testing.reference("yaml")
   let text = y_text(g)
-  // yaml.v3's Unmarshal of text with no document leaves a zero Node
-  // (Kind 0), and Marshal of that writes "null\n"; parse returns a
-  // Document with no content, and encode_node gives the emitter's
-  // "expected SCALAR ... but got document end". The two are different
-  // inputs (a Document node against none), so the encode property leaves
-  // them out; the decode property keeps them (to_json and Unmarshal both
-  // give null).
-  if text.is_empty() || text.starts_with("#") {
-    return
-  }
   let got = match parse(text) {
     Ok(n) => match encode_node(n) {
       Ok(s) => s

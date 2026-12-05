@@ -1,5 +1,22 @@
 # std/yaml changes
 
+## 2026-12-05: fix: an empty document is a null node and encodes as null (bug #1481)
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-2's std/yaml Go-reference encode property (task #1395), which left empty and comment-only texts out for this divergence
+- Go reference: gopkg.in/yaml.v3 v3.0.1 Unmarshal of "" into a Node (a zero Node) and Marshal of it ("null\n"); internal/goref/yaml answers 6e756c6c0a ("null\n") for both "" and "# c\n"
+- Test: std/yaml_test.xo "an empty or comment-only document is a null node that encodes as null" (fails at the base: the Document's content is empty, want the null scalar), and the encode property now includes the empty and comment-only texts (5000 cases on each of seeds 1 to 4)
+- Timing: none
+- Shipped in: not yet released
+
+`parse("")` (a comment-only or whitespace-only text too) answered a Document
+with no content, whose `encode_node` was the emitter's "expected SCALAR,
+SEQUENCE-START, MAPPING-START, or ALIAS, but got document end". The
+document's one node is now the null scalar (the text `null`), so
+`encode_node` writes yaml.v3's `null\n`; a hand built Document node with no
+content still ends with the emitter's error.
+
 ## 2026-12-04: test: Go-reference properties of to_json and encode_node (task #1395)
 
 - Kind: test

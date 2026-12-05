@@ -75,7 +75,8 @@ struct Node {
 }
 
 /// The first document of text as a Node tree (a Document node; an empty text is
-/// a Document with no content).
+/// a Document holding the null node, which encodes as "null\n" as yaml.v3's
+/// Unmarshal of it leaves a zero node and Marshal writes null).
 fn parse(text: Str) -> Node ! YamlErr
 /// Every document of text.
 fn parse_all(text: Str) -> List[Node] ! YamlErr
