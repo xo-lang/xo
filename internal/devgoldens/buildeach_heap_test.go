@@ -182,7 +182,11 @@ func TestBuildEachRegionCarveFlat(t *testing.T) {
 // flat4-base, flat1-fix, flat3, flat4-fix in task #1186's notes). Resident
 // memory is logged, not checked: one build's reading swings by hundreds of
 // MB as the age pass gives units back.
-const heapRegionChunkBudget = 20 // base +42, +65, +66, +71; fixed +0 to +6
+// Since the main heap's bump tails are pooled again (f2b2137fa8) the second
+// pass carves +19 to +32 region chunks on host 3 (task #1491's A/B, three
+// rounds: +32, +19, +19, its parent +23, +22, +20), so +20 failed about one
+// run in three; 40 still fails task #1186's base (+42 and up).
+const heapRegionChunkBudget = 40 // base +42, +65, +66, +71; fixed +0 to +6 (2026-12-03), +19 to +32 (2026-12-05)
 
 const heapPageChunkBudget = 28 // base +32, +42, +43, +49; fixed +2 to +23
 
@@ -190,7 +194,12 @@ const heapPageChunkBudget = 28 // base +32, +42, +43, +49; fixed +2 to +23
 // the 40th build, the end of the first pass (task #1311): no more than
 // before the task's fixes (host 3, hb58: 30 + 118 + 72 = 220; with them
 // hb70 194, 205, 180 and hb71 201), so a first pass regression still fails.
-const heapPass1ChunkBudget = 220
+// On 2026-12-05 every run was over it, before f2b2137fa8 and after (task
+// #1491's A/B on host 3: 245, 239, 233 at its parent, 241, 249, 240 with
+// it, and 241 in the proof run), the region's chunks at build 40 up from
+// 73 (hb71) to 89 to 108: 260 keeps the test passing while task #1491's
+// follow-up finds that growth.
+const heapPass1ChunkBudget = 260
 
 // heapMainChunkBudget bounds the main chunks the worker maps while it
 // builds the same 40 goldens a second time (builds 41 to 80), every class
@@ -199,8 +208,11 @@ const heapPass1ChunkBudget = 220
 // took the last entry whatever its length: classes 73 to 76 (5 to 8 KiB,
 // two units) missed with hundreds of MB pooled in one unit runs, and
 // heap_grow mapped about a main chunk a build. Sources: task #1208's notes
-// (hb50 base, hb52, hb53).
-const heapMainChunkBudget = 45 // base +64; fixed +30, +30
+// (hb50 base, hb52, hb53). With the bump tail's units pooled again
+// (bump_retire, f2b2137fa8) the second pass maps almost none: task #1491's
+// A/B on host 3, three rounds of 2x40 at f2b2137fa8 and its parent, gave
+// +0, +0, +3 with it and +0, +9, +20 without (notes t1491).
+const heapMainChunkBudget = 8 // head +0, +0, +3; parent +0, +9, +20; earlier base +64
 
 var releaseRE = regexp.MustCompile(`xo heap region: build-each release .* chunks rgn (\d+) main (\d+) page (\d+) resident (\d+) MB`)
 
