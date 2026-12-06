@@ -1,5 +1,19 @@
 # std/cron changes
 
+## 2026-12-05: perf: next's minute and second loops read one field a step (task #1557)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1557 (perf-gaps-2026-12-05.md: bench/perf/cron every5 1.22 of Go on linux/arm64 host 1)
+- Go reference: github.com/robfig/cron/v3 v3.0.1 Next (spec.go): the same steps, t.Minute() and t.Second() as remainders
+- Test: internal/arm64 TestCronEvery5Cost (1,712,412,607 instructions with the base xo, over its 1,200M ceiling; passes after); std/cron_test.xo "next reads the minute and second in a zone whose offset is not whole minutes" (Africa/Monrovia, -0:44:30 before 1972) and the robfig reference property, passing
+- Timing: ab-host on host 1, bench/perf/cron every5 3: wall 0.401 (0.395 to 0.409); callgrind 2,985M to 949M instructions
+- Shipped in: not yet released
+
+Each step of the minute and second loops reads its field from t plus the
+zone's offset at t, where it built a whole civil date: a schedule firing on
+the minute stepped 59 seconds a call through it.
+
 ## 2026-12-04: test: a Go-reference property of ParseStandard and Next (task #1394)
 
 - Kind: test

@@ -488,7 +488,19 @@ fn needs_quotes(f: Str, sep: Rune, alone: Bool) -> Bool {
     return true
   }
   let b = f.bytes()
-  if index_rune(b, sep) >= 0 || index_byte(b, '"') >= 0 || index_byte(b, '\r') >= 0 || index_byte(b, '\n') >= 0 {
+  let sc = Int(sep)
+  if sc < 0x80 {
+    // an ASCII sep: one pass over the bytes, as Go's fieldNeedsQuotes
+    // (task #1557: four scans, the sep and each special byte, ran
+    // bench/perf/csv format at 1.26 of Go on linux/arm64 host 1)
+    let n = b.len()
+    for i in 0..n {
+      let c = Int(b[i])
+      if c == 34 || c == 13 || c == 10 || c == sc {
+        return true
+      }
+    }
+  } else if index_rune(b, sep) >= 0 || index_byte(b, '"') >= 0 || index_byte(b, '\r') >= 0 || index_byte(b, '\n') >= 0 {
     return true
   }
   b.decode_rune(0).0.is_space()

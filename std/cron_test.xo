@@ -1,4 +1,5 @@
 use std/testing
+use std/time
 
 fn atoi_text(s: Str) -> Str {
   match atoi(s) {
@@ -198,4 +199,22 @@ test "std/cron parses and computes Next as robfig/cron v3.0.1 (task #1394)" for 
   }
   let req = "{\"spec\":\"${spec}\",\"start\":${start.unix()},\"n\":5}"
   g.expect("next", req.bytes(), got.bytes().to_hex())
+}
+
+test "next reads the minute and second in a zone whose offset is not whole minutes (task #1557)" {
+  // Africa/Monrovia was -0:44:30 until 1972: the minute and second loops
+  // read their field from t plus the offset, and must agree with the
+  // civil time
+  let s = parse("TZ=Africa/Monrovia */5 * * * *").ok() ?? fault("parse")
+  let z = s.zone()
+  var t = Time.from_unix(0)
+  for _ in 0..50 {
+    let n = s.next(t) ?? fault("none")
+    let c = time.civil(n, z)
+    expect(c.time.second) == 0
+    expect(c.time.minute % 5) == 0
+    expect(n.unix() > t.unix()) == true
+    expect(n.unix() - t.unix() <= 300) == true
+    t = n + Duration.from_secs_int(37)
+  }
 }

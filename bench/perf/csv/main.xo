@@ -16,16 +16,19 @@ fn text() -> Str {
 
 fn main(os: Os) uses stdio, env, fs.read, fs.write {
   let w = os.env.args().get(0) ?? "none"
+  // reps (optional, default 1) runs the parse and format passes reps times
+  // as many, so an A/B run passes xo bench's 100 ms floor (task #1557)
+  let reps = Int.parse(os.env.args().get(1) ?? "1") ?? 1
   let t = text()
   var sum = t.len()
   if w == "parse" {
-    for _ in 0..10 {
+    for _ in 0..10 * reps {
       let rows = csv.parse(t).ok() ?? fault("parse")
       sum += rows.len() + rows[rows.len() - 1].len()
     }
   } else if w == "format" {
     let rows = csv.parse(t).ok() ?? fault("parse")
-    for _ in 0..10 {
+    for _ in 0..10 * reps {
       sum += csv.format(rows).len()
     }
   }

@@ -1,5 +1,18 @@
 # std/csv changes
 
+## 2026-12-05: perf: format's quoting test is one pass over a field (task #1557)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1557 (perf-gaps-2026-12-05.md: bench/perf/csv format 1.26 of Go on linux/arm64 host 1; 0.85 on the Mac)
+- Go reference: encoding/csv Writer.fieldNeedsQuotes (one loop over the bytes for an ASCII comma)
+- Test: internal/arm64 TestCsvFormatCost (697,473,349 instructions with the base xo, over its 590M ceiling; passes after); the csv tests unchanged and passing
+- Timing: ab-host on host 1, bench/perf/csv format 5: wall 0.757 (0.728 to 0.785)
+- Shipped in: not yet released
+
+For an ASCII sep a field is scanned once for the sep, a quote, CR and LF,
+where four scans ran; a sep past ASCII keeps the four.
+
 ## 2026-12-04: feature: parse_bytes and Reader.read_bytes keep a field's bytes (task #1280)
 
 - Kind: feature

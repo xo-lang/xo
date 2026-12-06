@@ -284,14 +284,20 @@ pub fn (s: Schedule) next(after: Time) -> Time? {
     if wrap {
       continue
     }
-    while ((s._minute >> c.time.minute) & 1) == 0 {
+    // the minute and second loops read their one field from t's local
+    // seconds (the zone's offset at t, looked up each step as civ does),
+    // not a whole civil date a step (task #1557: `*/5 * * * *` stepped 59
+    // seconds a call through civ, bench/perf/cron every5 1.22 of Go on
+    // linux/arm64 host 1; robfig's t.Second() is a remainder too)
+    var lm = c.time.minute
+    while ((s._minute >> lm) & 1) == 0 {
       if !added {
         added = true
         t = t - ((t % 60) + 60) % 60
       }
       t += 60
-      c = civ(t, z)
-      if c.time.minute == 0 {
+      lm = clock_field(local_secs(t, z), 60)
+      if lm == 0 {
         wrap = true
         break
       }
@@ -299,11 +305,12 @@ pub fn (s: Schedule) next(after: Time) -> Time? {
     if wrap {
       continue
     }
-    while ((s._second >> c.time.second) & 1) == 0 {
+    var ls = clock_field(local_secs(t, z), 1)
+    while ((s._second >> ls) & 1) == 0 {
       added = true
       t += 1
-      c = civ(t, z)
-      if c.time.second == 0 {
+      ls = clock_field(local_secs(t, z), 1)
+      if ls == 0 {
         wrap = true
         break
       }
@@ -512,6 +519,16 @@ fn descriptor(d: Str, z: time.Zone) -> Schedule ! CronErr {
 }
 
 fn civ(t: Int, z: time.Zone) -> time.Civil { time.civil(Time.from_unix(t), z) }
+
+/// t's civil time of day in z as seconds past the epoch, read as UTC (t plus
+/// the zone's offset at t): the minute and second civ gives, by remainders.
+fn local_secs(t: Int, z: time.Zone) -> Int { t + z.offset_at(Time.from_unix(t)).nanos() / 1000000000 }
+
+/// The minute (unit 60) or second (unit 1) of local seconds l, as civ's.
+fn clock_field(l: Int, unit: Int) -> Int {
+  let q = (l - ((l % unit) + unit) % unit) / unit
+  ((q % 60) + 60) % 60
+}
 
 /// Go's time.Date (time.go): the civil time read as if UTC, then the offset
 /// of the zone at that instant, checked once at the result (a time in a gap

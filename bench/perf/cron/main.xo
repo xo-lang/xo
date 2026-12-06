@@ -17,13 +17,18 @@ fn run(spec: Str, n: Int) -> Int {
 
 fn main(os: Os) uses stdio, env {
   let w = os.env.args().get(0) ?? "none"
+  // reps (optional, default 1) repeats the workload, summing the checksums,
+  // so an A/B run passes xo bench's 100 ms floor (task #1557)
+  let reps = Int.parse(os.env.args().get(1) ?? "1") ?? 1
   var sum = 0
-  if w == "every5" {
-    sum = run("*/5 * * * *", 200000)
-  } else if w == "weekday_ny" {
-    sum = run("TZ=America/New_York 30 9 * * 1-5", 20000)
-  } else if w == "monthly_last" {
-    sum = run("0 0 31 1,3,5,7,8,10,12 *", 1000)
+  for _ in 0..reps {
+    if w == "every5" {
+      sum += run("*/5 * * * *", 200000)
+    } else if w == "weekday_ny" {
+      sum += run("TZ=America/New_York 30 9 * * 1-5", 20000)
+    } else if w == "monthly_last" {
+      sum += run("0 0 31 1,3,5,7,8,10,12 *", 1000)
+    }
   }
   os.stdio.println("${w} ${sum}")
 }

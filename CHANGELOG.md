@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (task #1557): `csv.format` scans a field once for an ASCII separator (bench/perf/csv format 0.757 of its time on linux/arm64), and cron's `Schedule.next` reads the minute and second from the time and the zone's offset in its loops (bench/perf/cron every5 0.401).
 - Speed (task #1552): `trim_start_chars` and `trim_end_chars` (Str and Bytes) take their one byte and ASCII set paths in one frame, as `trim_chars` does: bench/perf/trimchars trim_end 0.961 of its time on linux/arm64.
 - Speed (task #1553): `split` with a separator of two or more bytes that the text does not hold builds a list of one, sized once: bench/perf/strsplit split_absent 0.861 of its time on linux/arm64.
 - Fix (std, task #1555): off Windows a `\\` in a path is a name character for a test's MemFs (it was read as `/`), and in an `Fs.glob` pattern it escapes the next character as in Go's `filepath.Glob` (it was turned into `/`, so `glob("a\\b/c.txt")` listed `a/b/c.txt`).
