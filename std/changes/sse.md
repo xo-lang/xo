@@ -92,3 +92,13 @@ already have `_` are unchanged.
 
 A data line is appended to one byte builder per event and the event's data is decoded at the blank line, where
 each line was decoded to a Str, kept in a list and joined. An LF ends any invalid sequence, so the data is the same.
+
+## 2026-12-05: perf: a long line fed in chunks is buffered, not recopied
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #874/#1569 (decision 0769 scaling evidence; the one_event case at 10n was 88x the n run, quadratic)
+- Test: std/sse_test.xo (scaling guard: one_event: one 120 MB data line in 64 KiB chunks under a 2 s budget and wall check; it fails on the old build after about 6 s and reads in about 40 ms now)
+- Shipped in: not yet released
+
+`feed` copied the whole growing line into a new Bytes on every chunk, so a line of L bytes in C-byte chunks copied about L*L/(2C) bytes. The chunks since the last line end are now kept in a list and joined once, when a chunk carries the next terminator, so the line is copied about once.

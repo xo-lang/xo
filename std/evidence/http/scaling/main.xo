@@ -1,8 +1,8 @@
 // std/http's scaling evidence (decision 0769, task #874): each case times
 // one operation at n, and `stdproven scaling http` runs it again at 10n.
 // Shapes, over loopback between std/http's client and server: one POST body
-// of n bytes, and a request with n/40 header fields (about 40 bytes each),
-// whose head the server parses.
+// of n bytes, and a request with one n-byte header value, whose head the
+// server parses.
 //
 //   main list | main NAME N one|bytes
 
@@ -12,7 +12,7 @@ fn main(os: Os) uses (clock, env, net, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
     os.stdio.println("body n=4000000 guard")
-    os.stdio.println("fields n=100000")
+    os.stdio.println("fields n=80000")
     return
   }
   let name = args[0]
@@ -30,7 +30,7 @@ fn build(name: Str, n: Int) -> Bytes {
   if name == "body" {
     return Bytes.zeroed(n)
   }
-  b""
+  b"a".repeat(n)
 }
 
 fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.listen) {
@@ -40,9 +40,8 @@ fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.lis
     http.text(200, "${body}")
   })
   let l = net.listen("127.0.0.1:0").or_fault("listen")
-  // 10n fields are 10 * n/40 * 40 bytes; the default 1 MB head cap is
-  // under that
-  let srv = http.server(l, r).with_max_header_bytes(8 << 20)
+  // a head above the 1 MB cap is a 431 (the case keeps 10n under it)
+  let srv = http.server(l, r)
   let u = "http://${srv.addr()}/x"
   let c = http.client(net)
   var sum = 0
@@ -50,13 +49,24 @@ fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.lis
     s.spawn_background(fn() { srv.serve().ignore_err("serve") })
     var h: Map[Str, Str] = {}
     if name == "fields" {
-      for i in 0..n / 40 {
-        h["X-N-${i}"] = "abcdefghijklmnopqrstuvwxyzabcdef"
-      }
+      h["X-Big"] = input.to_str() ?? fault("header value")
     }
     let req = http.Request{method: "POST", path: "/x", url: http.parse_url(u).ok() ?? fault("url"), headers: h, body: input, remote_ip: ""}
-    let resp = c.send(req).or_fault("send")
-    sum = resp.body.len()
+    for _ in 0..(if name == "fields" { 100 } else { 1 }) {
+      let resp = c.send(req).or_fault("send")
+      if resp.status != 200 {
+        fault("status ${resp.status}")
+      }
+      let got = Int.parse(resp.body.to_str() ?? "") ?? -1
+      if name == "fields" {
+        if got < 1 {
+          fault("fields ${resp.body.to_str() ?? ""}")
+        }
+      } else if got != n {
+        fault("body ${resp.body.to_str() ?? ""}")
+      }
+      sum += resp.body.len()
+    }
     l.close()
     s.cancel()
   }
