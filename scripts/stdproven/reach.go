@@ -181,28 +181,45 @@ func countFiles(dir, suffix string) (int, error) {
 	return n, err
 }
 
-// setReach puts `reach: VALUE` into an evidence file's header, after its
-// host: line (replacing an earlier reach: line).
-func setReach(text, value string) (string, error) {
+// setReach puts `reach: VALUE` into an evidence file's header (setHeader).
+func setReach(text, value string) (string, error) { return setHeader(text, "reach", value) }
+
+// headerOrder: the lines a recorded header goes after, in order: reach:
+// after host:, ran: after reach: (or host: when there is none).
+var headerOrder = []string{"host", "reach", "ran"}
+
+// setHeader puts `KEY: VALUE` into an evidence file's header after host:
+// and the recorded lines before KEY in headerOrder, replacing an earlier
+// KEY: line.
+func setHeader(text, key, value string) (string, error) {
 	head, body, ok := strings.Cut(text, "\n\n")
 	if !ok {
 		return "", fmt.Errorf("no blank line after the header")
 	}
+	before := map[string]bool{}
+	for _, k := range headerOrder {
+		if k == key {
+			break
+		}
+		before[k] = true
+	}
 	var out []string
-	placed := false
+	at := -1
 	for _, l := range strings.Split(head, "\n") {
-		if strings.HasPrefix(l, "reach:") {
+		k, _, _ := strings.Cut(l, ":")
+		if k == key {
 			continue
 		}
 		out = append(out, l)
-		if strings.HasPrefix(l, "host:") {
-			out = append(out, strings.TrimRight("reach: "+value, " "))
-			placed = true
+		if before[k] {
+			at = len(out)
 		}
 	}
-	if !placed {
+	if at < 0 {
 		return "", fmt.Errorf("no host: line in the header")
 	}
+	line := strings.TrimRight(key+": "+value, " ")
+	out = append(out[:at], append([]string{line}, out[at:]...)...)
 	return strings.Join(out, "\n") + "\n\n" + body, nil
 }
 

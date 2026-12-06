@@ -167,7 +167,8 @@ var staleKey = "reach"
 func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
 	commit := hdr["commit"]
 	reach, hasReach := hdr["reach"]
-	if staleKey == "rt" || commit == "" || (staleKey == "reach" && !hasReach) {
+	_, hasRan := hdr["ran"]
+	if staleKey == "rt" || commit == "" || (staleKey == "reach" && !hasReach && !hasRan) {
 		return ownChanged(m, commit, own, mods)
 	}
 	switch apiDiff(m, commit) {
@@ -186,6 +187,11 @@ func kindStale(m, k string, hdr map[string]string, own []string, mods map[string
 		}
 	}
 	if staleKey == "reach" {
+		// decision 0790: the runtime functions the runs executed, when
+		// recorded; else the files the program links (0789)
+		if ran, ok := hdr["ran"]; ok {
+			return ranStale(commit, parseRanHdr(ran), rtPaths())
+		}
 		return changedSince(commit, strings.Fields(strings.ReplaceAll(reach, ",", " ")))
 	}
 	return false

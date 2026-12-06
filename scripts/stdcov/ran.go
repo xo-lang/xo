@@ -1,0 +1,183 @@
+package main
+
+// Executed reach (decision 0790): a row whose evidence has a ran: header
+// (the runtime functions its runs executed, `PATH: fn, fn; PATH: fn`) is
+// stale through the runtime only when one of those functions changed in
+// code since the evidence's commit.
+
+import (
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	fnStart  = regexp.MustCompile(`^\s*(?:pub\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z0-9_]+)`)
+	constDef = regexp.MustCompile(`^\s*(?:pub\s+)?const\s+([A-Za-z0-9_]+)`)
+	topDecl  = regexp.MustCompile(`^(?:pub\s+)?(?:struct|enum|let|var|import|use|type)\b`)
+	hunkHdr  = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+)
+
+// parseRanHdr: a ran: header value as functions by path.
+func parseRanHdr(v string) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, g := range strings.Split(v, ";") {
+		path, fns, ok := strings.Cut(strings.TrimSpace(g), ":")
+		if !ok {
+			continue
+		}
+		path = strings.TrimSpace(path)
+		out[path] = map[string]bool{}
+		for _, f := range strings.Split(fns, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				out[path][f] = true
+			}
+		}
+	}
+	return out
+}
+
+// enclosing: the function a line index of src lies in ("" before the
+// first function).
+func enclosing(src []string, ln int) string {
+	name := ""
+	for i := 0; i <= ln && i < len(src); i++ {
+		if m := fnStart.FindStringSubmatch(src[i]); m != nil {
+			name = m[1]
+		}
+	}
+	return name
+}
+
+// usersOf: the functions of src whose bodies name word.
+func usersOf(src []string, word string) []string {
+	w := regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`)
+	seen := map[string]bool{}
+	var out []string
+	for i, l := range src {
+		if w.MatchString(l) && !constDef.MatchString(l) {
+			if e := enclosing(src, i); e != "" && !seen[e] {
+				seen[e] = true
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// changedFns: the functions of path whose code changed between commit and
+// HEAD, by file: a changed line counts for its enclosing function (in the
+// new or the old text), a changed top-level const for the functions that
+// use it (in path, and as BASE.NAME in others, the other rt files), a
+// comment or blank line for none, and any other top-level change for the
+// whole file (whole[file] true). A file missing at commit is whole.
+func changedFns(commit, path string, others []string) (fns map[string]map[string]bool, whole map[string]bool) {
+	fns, whole = map[string]map[string]bool{}, map[string]bool{}
+	add := func(p, f string) {
+		if fns[p] == nil {
+			fns[p] = map[string]bool{}
+		}
+		fns[p][f] = true
+	}
+	oldB, err1 := git("show", commit+":"+path)
+	newB, err2 := git("show", "HEAD:"+path)
+	if err1 != nil || err2 != nil {
+		whole[path] = true
+		return
+	}
+	d, err := git("diff", "-U0", commit, "HEAD", "--", path)
+	if err != nil {
+		whole[path] = true
+		return
+	}
+	oldS, newS := strings.Split(string(oldB), "\n"), strings.Split(string(newB), "\n")
+	base := strings.TrimSuffix(path[strings.LastIndex(path, "/")+1:], ".xo")
+	look := func(src []string, ln int) {
+		if ln < 0 || ln >= len(src) {
+			return
+		}
+		t := strings.TrimSpace(src[ln])
+		if t == "" || strings.HasPrefix(t, "//") {
+			return
+		}
+		if m := constDef.FindStringSubmatch(src[ln]); m != nil {
+			for _, u := range usersOf(newS, m[1]) {
+				add(path, u)
+			}
+			for _, o := range others {
+				if o == path {
+					continue
+				}
+				if b, err := git("show", "HEAD:"+o); err == nil {
+					for _, u := range usersOf(strings.Split(string(b), "\n"), base+"."+m[1]) {
+						add(o, u)
+					}
+				}
+			}
+			return
+		}
+		if e := enclosing(src, ln); e != "" && !topDecl.MatchString(src[ln]) {
+			add(path, e)
+			return
+		}
+		whole[path] = true
+	}
+	for _, m := range hunkHdr.FindAllStringSubmatch(string(d), -1) {
+		os1, _ := strconv.Atoi(m[1])
+		on := 1
+		if m[2] != "" {
+			on, _ = strconv.Atoi(m[2])
+		}
+		ns, _ := strconv.Atoi(m[3])
+		nn := 1
+		if m[4] != "" {
+			nn, _ = strconv.Atoi(m[4])
+		}
+		for i := 0; i < on; i++ {
+			look(oldS, os1-1+i)
+		}
+		for i := 0; i < nn; i++ {
+			look(newS, ns-1+i)
+		}
+	}
+	return
+}
+
+// ranStale: whether a runtime function in ran changed since commit. rt:
+// every runtime file (for constants used across files).
+func ranStale(commit string, ran map[string]map[string]bool, rt []string) bool {
+	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, rt...)...)
+	if err != nil {
+		return true
+	}
+	for _, f := range strings.Fields(string(out)) {
+		fns, whole := changedFns(commit, f, rt)
+		if whole[f] && len(ran[f]) > 0 {
+			return true
+		}
+		for p, set := range fns {
+			for fn := range set {
+				if ran[p][fn] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// rtPaths: every runtime file (`// owner: rt` under std/native), as
+// repository paths.
+func rtPaths() []string {
+	var out []string
+	filepath.WalkDir(filepath.Join(repo, "std", "native"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".xo") && !strings.HasSuffix(p, "_test.xo") && headerOwner(p) == "rt" {
+			rel, _ := filepath.Rel(repo, p)
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return out
+}

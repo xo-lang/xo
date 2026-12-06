@@ -193,6 +193,16 @@ func main() {
 		usage()
 	}
 	var err error
+	// decision 0790: the runs of an evidence kind write --cover=func
+	// profiles, recorded as its ran: header afterwards
+	var coverDir string
+	if coverKinds[os.Args[1]] {
+		if coverDir, err = coverSetup(); err != nil {
+			fmt.Fprintln(os.Stderr, "stdproven:", err)
+			os.Exit(1)
+		}
+		defer os.RemoveAll(coverDir)
+	}
 	switch os.Args[1] {
 	case "landed":
 		err = landedCmd(os.Args[2:])
@@ -249,10 +259,19 @@ func main() {
 	default:
 		usage()
 	}
+	if err == nil && coverDir != "" && len(os.Args) > 2 {
+		// the module is the command's last word (KIND [flags] MODULE)
+		root, _ := os.Getwd()
+		if rerr := recordRan(root, coverDir, os.Args[len(os.Args)-1], os.Args[1]); rerr != nil {
+			fmt.Fprintln(os.Stderr, "stdproven: ran: header not recorded:", rerr)
+		}
+	}
 	if err != nil {
+		os.RemoveAll(coverDir)
 		fmt.Fprintln(os.Stderr, "stdproven:", err)
 		os.Exit(1)
 	}
+	os.RemoveAll(coverDir)
 }
 
 func usage() {

@@ -853,6 +853,13 @@ yourself.
   hash other than `go run ./scripts/stdproven hash MODULE`; `-minor=TAG`:
   evidence the previous minor's tag contains), exit 1 while any remain.
   No 90-day grace as on the stdcov page.
+- Evidence `ran:` header (decision 0790, task #874): race, stress, fuzz,
+  scaling, interop and invariants runs set `XO_COVER=func` with a private
+  `XO_COVERPROFILE` (the environment form of `--cover=func`, task #1627)
+  and record the runtime functions the runs executed; stdcov -release
+  (reach) then stales such a row only when one of them changed. Until
+  #1627 lands xo writes no profile and rows keep `reach:`. Last verified:
+  2026-12-06.
 - `go run ./scripts/stdproven landed [-n] [FILE...]` (task #1620):
   rewrites evidence `commit:` lines that name a branch commit to the main
   commit equal to it on the module's closure and evidence programs; run
