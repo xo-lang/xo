@@ -4,6 +4,7 @@
 use std/compress
 use std/image
 use std/testing
+use std/task
 
 fn gt_hexs(v: List[Int]) -> Str {
   var parts: List[Str] = []
@@ -345,4 +346,22 @@ test "as Go's image/gif TestLoopCount and TestTransparentIndex: loop counts and 
     expect(g.frames[0].palette[0..pal.len()]) == pal
     expect(g.frames[0].palette.len()) == 4
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/gif/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a large flat image decodes in linear time (scaling guard: decode_flat)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let w = 1000
+    let m = image.Image{width: w, height: 4000, model: image.Model.Paletted, pix: Bytes.zeroed(w * 4000), stride: w, palette: [0xff, 0xffffffff]}
+    decode(encode(m).or_fault("encode")).or_fault("decode").pix.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

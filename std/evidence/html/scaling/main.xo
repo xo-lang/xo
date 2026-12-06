@@ -1,0 +1,73 @@
+// std/html's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling html` runs it again at
+// 10n. Shapes: escape of n special characters, unescape of n named
+// references, of n numeric references, of n ampersands that start no
+// reference, and of text with none.
+//
+//   main list | main NAME N one|bytes
+
+use std/html
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("escape n=4000000")
+    os.stdio.println("named_refs n=800000 guard")
+    os.stdio.println("numeric_refs n=1500000")
+    os.stdio.println("bare_amps n=4000000")
+    os.stdio.println("plain n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "escape" {
+    return "<&>\"'".repeat(n / 5).bytes()
+  }
+  if name == "named_refs" {
+    return "&amp;&lt;&eacute;".repeat(n / 3).bytes()
+  }
+  if name == "numeric_refs" {
+    return "&#x41;&#66;&#x1F600;".repeat(n / 3).bytes()
+  }
+  if name == "bare_amps" {
+    return "&".repeat(n).bytes()
+  }
+  text(n)
+}
+
+fn text(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < n {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  b.freeze()[0..n]
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "plain" {
+    // 30 passes: text with nothing to escape is a copy
+    var t = 0
+    for _ in 0..30 {
+      t += html.escape_string(s).len()
+    }
+    return t
+  }
+  if name == "escape" {
+    return html.escape_string(s).len()
+  }
+  html.unescape_string(s).len()
+}

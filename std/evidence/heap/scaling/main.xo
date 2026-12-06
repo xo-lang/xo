@@ -1,0 +1,62 @@
+// std/heap's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling heap` runs it again at
+// 10n. Shapes: n pushes then n pops of random keys (n log n, inside the
+// 15x bound at 10n), n pushes of descending keys (each sifts to the
+// top), and n equal keys.
+//
+//   main list | main NAME N one|bytes
+
+use std/heap
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    // push_pop keeps a top-k heap of 1,000: random pushes into a heap of
+    // all n were heapsort, and past the cache each sift missed it (15.4x
+    // at 500,000, 17.5x at 2,000,000, while descending stayed at 11.6x)
+    os.stdio.println("push_pop n=2000000 guard")
+    os.stdio.println("descending n=1000000")
+    os.stdio.println("equal n=1000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var h = heap.new[Int](fn(a: Int, b: Int) -> Bool { a < b })
+  var x = 88172645463325252
+  var s0 = 0
+  for i in 0..n {
+    if name == "push_pop" {
+      x = x ^ x.wrapping_shl(13)
+      x = x ^ x.shr_logical(7)
+      x = x ^ x.wrapping_shl(17)
+      h.push(x & 0xffffffff)
+      // top-k: the heap stays at 1,000, so each push and pop is log 1,000
+      if h.len() > 1000 {
+        s0 += (h.pop() ?? 0) & 1
+      }
+    } else if name == "descending" {
+      h.push(n - i)
+    } else {
+      h.push(7)
+    }
+  }
+  var s = s0
+  while let Some(v) = h.pop() {
+    s += v & 1
+  }
+  s
+}

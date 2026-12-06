@@ -1,0 +1,66 @@
+// std/gif's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling gif` runs it again at
+// 10n. Shapes: decode of an image of n pixels of noise, of n pixels of
+// one color (the longest LZW codes), and encode of n pixels.
+//
+//   main list | main NAME N one|bytes
+
+use std/gif
+use std/image
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("decode_noise n=6000000")
+    os.stdio.println("decode_flat n=8000000 guard")
+    os.stdio.println("encode n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn img(n: Int, noise: Bool) -> image.Image {
+  // 4,000 wide: at 1,000 the 10n flat image was 80,000 rows, past GIF's
+  // 65,535
+  let w = 4000
+  let h = (n + w - 1) / w
+  var pix = BytesBuilder.with_capacity(w * h)
+  var x = 2463534242
+  for _ in 0..w * h {
+    if noise {
+      x = x ^ x.wrapping_shl(13)
+      x = x ^ x.shr_logical(17)
+      x = x ^ x.wrapping_shl(5)
+      pix.write_byte(UInt8(x & 15))
+    } else {
+      pix.write_byte(3)
+    }
+  }
+  var pal: List[Int] = []
+  for i in 0..16 {
+    pal.push(0x10101000 * i + 0xff)
+  }
+  image.Image{width: w, height: h, model: image.Model.Paletted, pix: pix.freeze(), stride: w, palette: pal}
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "encode" {
+    return b""
+  }
+  gif.encode(img(n, name == "decode_noise")).or_fault("encode")
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return gif.encode(img(n, true)).or_fault(name).len()
+  }
+  gif.decode(input).or_fault(name).pix.len()
+}

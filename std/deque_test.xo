@@ -7,6 +7,7 @@
 // biased to shrink, so the ring grows, wraps and empties; every answer is
 // the model's, and the deque ends with the model's elements.
 use std/testing
+use std/task
 
 /// The model's element at i, None outside it.
 fn at(q: List[Int], i: Int) -> Int? {
@@ -338,3 +339,26 @@ test "std/deque answers as Go's container/list (task #1408)" for g: testing.Gen 
   g.expect("run", ops.bytes(), dq_run(ops).bytes().to_hex())
 }
 
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/deque/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a queue of many values stays linear (scaling guard: queue)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var d = new[Int]()
+    for i in 0..4000000 {
+      d.push_back(i)
+    }
+    var s = 0
+    while let Some(x) = d.pop_front() {
+      s += x & 1
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
+}

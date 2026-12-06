@@ -2776,8 +2776,12 @@ test "std/base64 encodes and decodes as Go's encoding/base64" for g: testing.Gen
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "a run of one letter decodes in linear time (scaling guard: one_letter)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     decode("A".repeat(8000000)).or_fault("decode").len()
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

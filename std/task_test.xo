@@ -468,6 +468,9 @@ test "a with_timeout after one that timed out works under its own deadline, not 
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "map_concurrent over many items stays linear (scaling guard: map_concurrent)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = with_budget(os.clock, budget(cpu: 2s), fn() -> Int ! Str {
     var items: List[Int] = []
     for i in 0..200000 {
@@ -476,4 +479,5 @@ test "map_concurrent over many items stays linear (scaling guard: map_concurrent
     map_concurrent(items, 8, fn(x: Int) -> Int ! Str { x & 1 }).len()
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

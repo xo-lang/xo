@@ -1,4 +1,5 @@
 use std/testing
+use std/task
 
 // Go's encoding/binary (go1.26.1) on a fixed set of values and random
 // buffers: PutUint16/32/64 both orders, AppendUvarint, AppendVarint,
@@ -441,4 +442,32 @@ test "as Go's encoding/binary TestOverflow: eleven bytes is none" {
   expect(get_uvarint(b"\x80\x80\x80\x80\x80\x80\x80\x80\x80\x02", 0)) == None
   expect(get_uvarint(b"\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01\x00\x00", 0)) == None
   expect(get_uvarint(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", 0)) == None
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/binary/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "n uvarints read back in linear time (scaling guard: uvarints)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(8000000)
+    for i in 0..2000000 {
+      b.write(uvarint(i))
+    }
+    let data = b.freeze()
+    var at = 0
+    var s = 0
+    while at < data.len() {
+      let (v, k) = get_uvarint(data, at).or_fault("uvarint")
+      s += v & 1
+      at += k
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

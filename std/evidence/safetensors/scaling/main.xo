@@ -1,0 +1,73 @@
+// std/safetensors's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling safetensors` runs it again at
+// 10n. Shapes: a header of n tensors loaded and each looked up by name,
+// and one tensor of n floats read.
+//
+//   main list | main NAME N one|bytes
+
+use std/safetensors
+use std/binary
+
+fn main(os: Os) uses (clock, env, fs, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("many_tensors n=100000 guard")
+    os.stdio.println("floats n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let path = "${temp_dir(os.env)}/xo-scaling-safetensors-${name}-${n}.bin"
+  os.fs.write(path, build(name, n)) ?? e => fault("${e}")
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.fs, path, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.fs.remove(path) ?? e => fault("${e}")
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn file_of(name: Str, n: Int) -> Bytes {
+  var h = BytesBuilder.with_capacity(n * 64)
+  h.write_str("{")
+  var data = b""
+  if name == "many_tensors" {
+    for i in 0..n {
+      if i > 0 {
+        h.write_str(",")
+      }
+      h.write_str("\"t${i}\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[${i * 4},${i * 4 + 4}]}")
+    }
+    data = Bytes.zeroed(n * 4)
+  } else {
+    h.write_str("\"w\":{\"dtype\":\"F32\",\"shape\":[${n}],\"data_offsets\":[0,${n * 4}]}")
+    data = Bytes.zeroed(n * 4)
+  }
+  h.write_str("}")
+  let head = h.freeze()
+  binary.u64_le(head.len()) + head + data
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  file_of(name, n)
+}
+
+fn run(fs: Fs, path: Str, name: Str, n: Int, input: Bytes) -> Int uses fs.read {
+  let f = safetensors.load(fs, path).or_fault(name)
+  if name == "floats" {
+    let t = f.get("w").or_fault("w")
+    // 20 passes: one tensor's floats are one copy
+    var k = 0
+    for _ in 0..20 {
+      k += f.floats(t).or_fault(name).len()
+    }
+    return k
+  }
+  var s = 0
+  for i in 0..n {
+    s += f.get("t${i}").or_fault("t${i}").count()
+  }
+  s
+}

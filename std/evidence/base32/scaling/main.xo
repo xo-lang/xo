@@ -1,0 +1,89 @@
+// std/base32's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling base32` runs it again at
+// 10n. Shapes: encode of n bytes, decode of its text, decode of a run of
+// one letter, and the unpadded hex alphabet.
+//
+//   main list | main NAME N one|bytes
+
+use std/base32
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("encode n=5000000")
+    os.stdio.println("decode n=5000000")
+    os.stdio.println("one_letter n=8000000 guard")
+    os.stdio.println("hex_nopad n=5000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "decode" {
+    return base32.encode(text(n)).bytes()
+  }
+  if name == "one_letter" {
+    return "A".repeat(n).bytes()
+  }
+  if name == "hex_nopad" {
+    return base32.encode(text(n), base32.Base32.RawHex).bytes()
+  }
+  text(n)
+}
+
+fn text(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < n {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  b.freeze()[0..n]
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "encode" {
+    return 6
+  }
+  if name == "decode" {
+    return 4
+  }
+  if name == "one_letter" {
+    return 4
+  }
+  if name == "hex_nopad" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return base32.encode(input).len()
+  }
+  let s = input.to_str() ?? ""
+  if name == "hex_nopad" {
+    return base32.decode(s, base32.Base32.RawHex).or_fault(name).len()
+  }
+  base32.decode(s).or_fault(name).len()
+}

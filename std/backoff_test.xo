@@ -318,6 +318,9 @@ test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (referenc
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "many delays stay linear (scaling guard: delays)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     let b = Backoff{randomization: 0.0}
     var s = 0
@@ -327,4 +330,5 @@ test "many delays stay linear (scaling guard: delays)" uses clock {
     s
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

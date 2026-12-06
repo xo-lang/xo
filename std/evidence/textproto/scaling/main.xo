@@ -1,0 +1,68 @@
+// std/textproto's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling textproto` runs it again at
+// 10n. Shapes: a header of n distinct keys, n values of one key, one
+// value continued over n lines, and a dot-encoded body of n lines.
+//
+//   main list | main NAME N one|bytes
+
+use std/textproto
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("many_keys n=200000")
+    os.stdio.println("one_key n=200000 guard")
+    os.stdio.println("continued n=800000")
+    os.stdio.println("dot_body n=800000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n * 20)
+  for i in 0..n {
+    if name == "many_keys" {
+      b.write_str("X-Key-${i}: value ${i}\r\n")
+    } else if name == "one_key" {
+      b.write_str("Received: from host ${i}\r\n")
+    } else if name == "continued" {
+      if i == 0 {
+        b.write_str("Subject: start\r\n")
+      } else {
+        b.write_str(" more ${i}\r\n")
+      }
+    } else {
+      b.write_str(if i % 7 == 0 { "..dotted line\r\n" } else { "body line ${i}\r\n" })
+    }
+  }
+  if name == "dot_body" {
+    b.write_str(".\r\n")
+  } else {
+    b.write_str("\r\n")
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var r = textproto.reader(input)
+  if name == "dot_body" {
+    return r.read_dot_bytes().or_fault(name).len()
+  }
+  let h = r.read_header().or_fault(name)
+  if name == "one_key" {
+    return h.values("Received").len()
+  }
+  if name == "continued" {
+    return (h.get("Subject") ?? "").len()
+  }
+  h.len()
+}

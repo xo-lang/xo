@@ -109,6 +109,9 @@ test "flush writes nothing when empty, and each block formats alone, as Go's Wri
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "many rows format in linear time (scaling guard: rows)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     var b = BytesBuilder.with_capacity(10000000)
     for i in 0..400000 {
@@ -119,4 +122,5 @@ test "many rows format in linear time (scaling guard: rows)" uses clock {
     w.flush().len()
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

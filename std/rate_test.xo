@@ -346,6 +346,9 @@ test "a drawn limit, burst and operation sequence gets x/time/rate's answers (ta
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "many refused allows stay linear (scaling guard: allow_refused)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     let l = new(10.0, 5, os.clock)
     var s = 0
@@ -357,4 +360,5 @@ test "many refused allows stay linear (scaling guard: allow_refused)" uses clock
     s
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,65 @@
+// std/deque's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling deque` runs it again at
+// 10n. Shapes: n pushes at the back then n pops at the front (a queue),
+// alternating pushes and pops at both ends around a small size (the ring
+// wrapping), and n pushes at the front with get of each index.
+//
+//   main list | main NAME N one|bytes
+
+use std/deque
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    // n just past 2^21: the ring's capacity is a power of two, so n and
+    // 10n round up alike (2,000,000 filled 2^21 exactly and 20,000,000
+    // rounded to 2^25: peak memory 17.7x)
+    os.stdio.println("queue n=2100000 guard")
+    os.stdio.println("wrap n=4000000")
+    os.stdio.println("front_get n=2100000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var d = deque.new[Int]()
+  var s = 0
+  if name == "queue" {
+    for i in 0..n {
+      d.push_back(i)
+    }
+    while let Some(x) = d.pop_front() {
+      s += x & 1
+    }
+  } else if name == "wrap" {
+    for i in 0..n {
+      d.push_back(i)
+      d.push_front(i)
+      if d.len() > 64 {
+        s += (d.pop_back() ?? 0) & 1
+        s += (d.pop_front() ?? 0) & 1
+      }
+    }
+  } else {
+    for i in 0..n {
+      d.push_front(i)
+    }
+    for i in 0..n {
+      s += (d.get(i) ?? 0) & 1
+    }
+  }
+  s
+}

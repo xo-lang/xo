@@ -3,6 +3,7 @@
 // distinct CJK runes): x/net's answers. They go through encode_long, the
 // n log n form of RFC 3492's encode, which must give the same output.
 use std/testing
+use std/task
 
 const LONG: List[(Str, Str, Bool)] = [
   ("語о2語6ö中2字語文оââвêчêûarоhèü漢日字äо文ëañ9字àеz漢7日à8ееöеqü字字sюю字ç日ää文èyñлво漢äоео漢ö文本ààûç漢語лк語1лв文日вö漢оä語овkчjâ語örееëäbч5語ûооüôàl字овmtоhю0о漢è字tв字вüюâ語ävëлôà字вô文ê3本юqwrвurc7üоñqс中本о文ëêxв中語лgокл9сàôa文еüçв字о漢文j1ю文hàëююçоeчккочéсyënhоûê本q漢字中漢о9лsejü中bл字л本еlою語i6ö日éâà文оpо漢е中語леozà3文5àupоо文оñ中日字è字中2äç語中вâàеxü2еâ本еñçë日日üûû96ñссее日üеèю文sлч字û15ô中文日日ê0xë漢本ë文文ю5日лкèñ中о", "xn--262arha9z78qsy1kjrb5lmth0tv3qwrurc7qxg9aj1heynhq9sejbli6poz35up2x296s150x5-74fceaghmendcd5hask7ald5ijabdek9b2qg8ae0afrnu3clg5em1ba8bjq1bryolle8aja68dna0b6bjel43amabr0d8itajee7dw3b1an2cxbafzm0ajqkuzff1247k2ahacogahgkh6b06aeablqa3cyaiaqdbjab06fzbpa7ezbic9avc0afak3bk44beiezbbmbnaedczcgkgdfdlgblaa9b78blau2ea28jwbj7ed3fy0ga9chl9ada5a8cm563301cudaf5bhrobd8al79573goagmad3ckck3b1al5ab9a01800era0alj8cspgd1clg2bjfa987znapz9l0avakpaj9055h7bap5cp6cyb03266cna1aehj8a3d3ac2a0fx6063kcaf5eckgj1a0b9doz", false),
@@ -6517,4 +6518,21 @@ test "std/idna answers as x/net/idna (reference internal/goref/idna)" for g: tes
   let input = [prof, d].join("\n").bytes()
   g.expect("ascii", input, ri_answer(to_ascii(d, p)))
   g.expect("unicode", input, ri_answer(to_unicode(d, p)))
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/idna/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a name of many labels converts in linear time (scaling guard: labels)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let a = to_ascii("ab.".repeat(200000)).or_fault("to_ascii")
+    to_unicode(a).or_fault("to_unicode").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

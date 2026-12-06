@@ -419,6 +419,9 @@ test "as Go's flag TestPrintDefaults: a non-zero default is shown, a zero one is
 // duplicate check). Under a 2 s CPU budget (task.with_budget counts real
 // CPU time, also under the test's FakeClock) each now takes milliseconds.
 test "a strs flag given 200,000 times parses in linear time (task #874)" uses (clock, env) {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
     var args: List[Str] = []
     for i in 0..200000 {
@@ -429,9 +432,13 @@ test "a strs flag given 200,000 times parses in linear time (task #874)" uses (c
     Ok(p.strs("x").len())
   })
   expect(r) == Ok(200000)
+  expect(os.clock.now() - start < 2s) == true
 }
 
 test "200,000 declared flags, each given, parse in linear time (task #874)" uses (clock, env) {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
     var flags: List[Flag] = []
     var args: List[Str] = []
@@ -444,4 +451,26 @@ test "200,000 declared flags, each given, parse in linear time (task #874)" uses
     Ok(if p.bool("f199999") { 1 } else { 0 })
   })
   expect(r) == Ok(1)
+  expect(os.clock.now() - start < 2s) == true
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/cli/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many positional arguments parse in linear time (scaling guard: positionals)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var args: List[Str] = []
+    for i in 0..400000 {
+      args.push("file${i}")
+    }
+    let cmd = command("app", "a tool", args: [rest("files", "files")])
+    parse(cmd, args, os.env).or_fault("parse").rest("files").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,5 +1,6 @@
 // std/html: Go's escape_test.go cases (go1.26.1) and the round trip.
 use std/testing
+use std/task
 
 /// (description, html, unescaped): Go's unescapeTests.
 const UNESCAPE: List[(Str, Str, Str)] = [
@@ -356,4 +357,20 @@ test "escape then unescape gives the same string (escape_test.go TestUnescapeEsc
   for s in ss {
     expect(unescape_string(escape_string(s))) == s
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/html/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many named references unescape in linear time (scaling guard: named_refs)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    unescape_string("&amp;&lt;&eacute;".repeat(400000)).len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

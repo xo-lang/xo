@@ -1,0 +1,47 @@
+// std/htmlent's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling htmlent` runs it again at
+// 10n. Shapes: n lookups of known names, of unknown names that share a
+// known prefix, and of two-rune entities.
+//
+//   main list | main NAME N one|bytes
+
+use std/htmlent
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("known n=2000000 guard")
+    os.stdio.println("unknown n=2000000")
+    os.stdio.println("two_rune n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let known = ["amp;", "lt;", "gt;", "quot;", "nbsp;", "eacute;", "rarr;", "Aacute;", "zwj;", "hearts;"]
+  let unknown = ["ampx;", "ltz;", "gtgt;", "quotq;", "nbspp;", "eacutee;", "rarrr;", "Aacutee;", "zwjj;", "heartss;"]
+  var s = 0
+  for i in 0..n {
+    if name == "known" {
+      s += htmlent.entity_of(known[i % 10]).len()
+    } else if name == "unknown" {
+      s += htmlent.entity_of(unknown[i % 10]).len()
+    } else {
+      s += htmlent.entity2_of(known[i % 10]).len()
+    }
+  }
+  s
+}

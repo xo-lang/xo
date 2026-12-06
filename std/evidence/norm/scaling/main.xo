@@ -1,0 +1,63 @@
+// std/norm's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling norm` runs it again at
+// 10n. Shapes: a run of n combining marks after one base (Go caps a
+// run at 30 non-starters and inserts U+034F), n Hangul syllables
+// decomposed and composed, n compatibility characters, and ASCII.
+//
+//   main list | main NAME N one|bytes
+
+use std/norm
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("mark_run n=400000 guard")
+    os.stdio.println("hangul n=400000")
+    os.stdio.println("compat n=400000")
+    os.stdio.println("ascii n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "mark_run" {
+    // alternating classes 230 and 220, so each run must be reordered
+    return ("a" + "\u{0301}\u{0316}".repeat(n / 2)).bytes()
+  }
+  if name == "hangul" {
+    return "\u{D55C}\u{AE00}".repeat(n / 2).bytes()
+  }
+  if name == "compat" {
+    return "\u{FB01}\u{2460}\u{FF21}".repeat(n / 3).bytes()
+  }
+  "plain ascii text ".repeat(n / 17 + 1).bytes()[0..n]
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "hangul" {
+    let d = norm.normalize(s, norm.Form.Nfd)
+    return norm.normalize(d, norm.Form.Nfc).len()
+  }
+  if name == "compat" {
+    return norm.normalize(s, norm.Form.Nfkc).len()
+  }
+  if name == "ascii" {
+    // 10 passes: ASCII is already normalized
+    var t = 0
+    for _ in 0..10 {
+      t += norm.normalize(s, norm.Form.Nfc).len()
+    }
+    return t
+  }
+  norm.normalize(s, norm.Form.Nfc).len()
+}

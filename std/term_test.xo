@@ -318,6 +318,9 @@ test "std/term's line editor answers and writes what x/term's Terminal does (tas
 // path fails here.
 test "many typed lines stay linear (scaling guard: type_line)" uses clock {
   // lines of 1,000 letters: a line holds at most 4,096 bytes
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     var b = BytesBuilder.with_capacity(201000)
     for i in 0..200000 {
@@ -339,4 +342,5 @@ test "many typed lines stay linear (scaling guard: type_line)" uses clock {
     s
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

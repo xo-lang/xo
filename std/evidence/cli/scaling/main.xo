@@ -1,0 +1,53 @@
+// std/cli's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling cli` runs it again at
+// 10n. Shapes: n positional arguments into a rest argument, n repeats of
+// one strs flag, and n distinct boolean flags declared and given.
+//
+//   main list | main NAME N one|bytes
+
+use std/cli
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("positionals n=400000 guard")
+    os.stdio.println("repeated_flag n=600000")
+    os.stdio.println("many_flags n=50000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.env, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(env: Env, name: Str, n: Int, input: Bytes) -> Int uses env {
+  var args: List[Str] = []
+  var flags: List[cli.Flag] = [cli.strs_flag("x", "a value")]
+  if name == "many_flags" {
+    for i in 0..n {
+      flags.push(cli.bool_flag("f${i}", "flag ${i}"))
+      args.push("--f${i}")
+    }
+  } else {
+    for i in 0..n {
+      if name == "positionals" {
+        args.push("file${i}")
+      } else {
+        args.push("--x=v${i}")
+      }
+    }
+  }
+  let cmd = cli.command("app", "a tool", flags: flags, args: [cli.rest("files", "files")])
+  let p = cli.parse(cmd, args, env).or_fault(name)
+  p.rest("files").len() + p.strs("x").len()
+}

@@ -10,6 +10,7 @@
 // Zipf go through the module's documented int and float mappings (int_of and
 // float_of), which differ from rand.Rand's IntN and Float64 at the word level,
 // so their rows are Go's algorithms fed those mappings.
+use std/task
 
 /// The 32-byte seed, "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456".
 const SEED: Bytes = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
@@ -203,4 +204,24 @@ test "std/random draws as math/rand/v2's ChaCha8 with std's mappings (reference 
   }
   let input = lines.join("\n").bytes()
   g.expect("draw", input, out.join("|").bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/random/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a shuffle of many values stays linear (scaling guard: shuffle)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var xs: List[Int] = []
+    for i in 0..2000000 {
+      xs.push(i)
+    }
+    seeded(b"scaling guard seed 0123456789abc").shuffle(xs).len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

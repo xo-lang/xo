@@ -517,6 +517,9 @@ test "bfloat16 rounding of every binary32 class is Go's twin's (task #1401)" {
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
 test "a long list converts in linear time (scaling guard: half_list)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     var xs: List[Float32] = []
     for i in 0..4000000 {
@@ -525,4 +528,5 @@ test "a long list converts in linear time (scaling guard: half_list)" uses clock
     half_list(xs).len()
   })
   expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

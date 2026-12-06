@@ -10,6 +10,7 @@
 // states with the top bit set). Each update continued from the sum of the
 // bytes before the split gives the sum of the whole.
 use std/testing
+use std/task
 
 fn fv_data(g: testing.Gen, n: Int) -> Bytes {
   let text = "the quick brown fox \u{e9} \u{65e5}\u{672c} ".bytes()
@@ -121,4 +122,25 @@ test "as Go's hash/fnv TestGolden32 to TestGolden128a and TestIntegrity: every s
   expect(update32(update32(sum32(data[0..2]), data[2..5]), b"")) == sum32(data)
   expect(update128a(update128a(sum128a(data[0..2]), data[2..5]), b"").to_hex()) == sum128a(data).to_hex()
   expect(sum128(data).len()) == 16
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/fnv/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many small updates stay linear (scaling guard: updates)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = sum64a(b"")
+    let d = b"0123456789abcdef"
+    for _ in 0..2000000 {
+      s = update64a(s, d)
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

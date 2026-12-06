@@ -1,0 +1,53 @@
+// std/idna's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling idna` runs it again at
+// 10n. Shapes: a name of n short labels to ASCII and back, a run of n
+// labels that each need Punycode, and one long label of n letters with
+// one non-ASCII rune (Punycode's insertion loop).
+//
+//   main list | main NAME N one|bytes
+
+use std/idna
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("labels n=600000 guard")
+    os.stdio.println("puny_labels n=50000")
+    os.stdio.println("long_label n=20000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "labels" {
+    return "ab.".repeat(n).bytes()
+  }
+  if name == "puny_labels" {
+    return "bücher.".repeat(n).bytes()
+  }
+  ("ü" + "a".repeat(n)).bytes()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "long_label" {
+    // encode only, 150 passes: decoding a punycode label this long fails
+    // in Go's x/net/idna too ("invalid label" at 20,000 letters)
+    var t = 0
+    for _ in 0..150 {
+      t += idna.to_ascii(s).or_fault(name).len()
+    }
+    return t
+  }
+  let a = idna.to_ascii(s).or_fault(name)
+  idna.to_unicode(a).or_fault(name).len()
+}

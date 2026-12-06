@@ -3,6 +3,7 @@
 // results. The Go-reference property test for the reader lives in
 // std/testing_test.xo: this module's test cannot import std/testing, whose
 // tests import std/multipart, which imports std/textproto (XO0604).
+use std/task
 
 fn r(s: Str) -> Reader { reader(s.bytes()) }
 
@@ -314,4 +315,26 @@ test "errors quote the input they show (GO-2026-5039)" {
     Ok(_) => expect("a header line without a colon") == "an error"
     Err(e) => expect(e.display()) == "malformed MIME header: missing colon: \"Bad\\x1b[2JLine\""
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/textproto/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many values of one key read in linear time (scaling guard: one_key)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(6000000)
+    for i in 0..200000 {
+      b.write_str("Received: from host ${i}\r\n")
+    }
+    b.write_str("\r\n")
+    var r = reader(b.freeze())
+    r.read_header().or_fault("read_header").values("Received").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

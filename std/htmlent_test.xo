@@ -1,4 +1,5 @@
 use std/testing
+use std/task
 
 test "ENTITY and ENTITY2 are sorted for their binary searches, ENTITY2's names end with ;" {
   for i in 1..ENTITY.len() {
@@ -189,4 +190,25 @@ test "LONGEST_ENTITY_WITHOUT_SEMICOLON is the longest name without ;" {
   }
   expect(longest) == LONGEST_ENTITY_WITHOUT_SEMICOLON
   expect(LONGEST_ENTITY_WITHOUT_SEMICOLON) == 6
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/htmlent/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many lookups stay linear (scaling guard: known)" {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = 0
+    let names = ["amp;", "lt;", "gt;", "quot;", "nbsp;", "eacute;", "rarr;", "Aacute;", "zwj;", "hearts;"]
+    for i in 0..2000000 {
+      s += entity_of(names[i % 10]).len()
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }
