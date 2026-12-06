@@ -25,13 +25,15 @@ A config with retryThrottling and no methodConfig dropped the throttle: parse_se
 The property draws a response (headers, a body of gRPC message frames
 cut into DATA frames, trailers) and serves it on a loopback listener
 (testing.peer_listen and peer_serve, #1519), then compares the messages
-and final status with grpc-go's client's. Three edges stay outside the
-generator: a grpc-status number Code does not name is Unknown here where
-grpc-go keeps it, and a grpc-message that is not UTF-8 is U+FFFD here
-where grpc-go keeps the bytes (final_status's doc says both); a :status
-other than 200 with a gRPC content-type ends the call in grpc-go
-("unexpected HTTP status code...") while std reads the trailers, which
-is a bug filed for a fix.
+and final status with grpc-go's client's. Two edges stay outside the
+generator, by design: a grpc-status number Code does not name is Unknown
+here where grpc-go keeps it, and a grpc-message that is not UTF-8 is
+U+FFFD here where grpc-go keeps the bytes (final_status's doc says both).
+A :status other than 200 is not an edge: grpc-go's operateHeaders takes
+a valid gRPC content-type as gRPC mode and never reads the HTTP status,
+as head_status does; the previous commit's message and entry that said
+grpc-go ends the call there were wrong, read from the error text and not
+from that control flow (task #1587, closed as not a bug).
 
 ## 2026-12-04: fix: service_config_json decodes as grpc-go's parser does
 
