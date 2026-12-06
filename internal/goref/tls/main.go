@@ -26,6 +26,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -209,6 +210,31 @@ func serverHello(b []byte) string {
 	return fmt.Sprintf("%s v%x suite %x comp %d sid %d%s%s exts %v", kind, vers, suite, comp, sl, group, alpn, ids)
 }
 
+// clientClass answers the bytes a hostile server sends (task #1602): Go's
+// crypto/tls client reads them as the test's client does, and the outcome
+// is one class, never an error text: "ok", "alert" (the peer sent one),
+// "record" (a record that is not TLS), or "other". Verification is off on both sides (the bytes are
+// a hostile server's, not a certificate being checked).
+func clientClass(flight []byte) string {
+	c := &conn{in: flight}
+	tc := tls.Client(c, &tls.Config{ServerName: "example.com", InsecureSkipVerify: true})
+	err := tc.Handshake()
+	if err == nil {
+		return "ok"
+	}
+	var rh tls.RecordHeaderError
+	if errors.As(err, &rh) {
+		return "record"
+	}
+	// Go reports a peer's alert as a plain "remote error: tls: NAME"
+	// (a permanentError over an untyped error), so the class comes from
+	// that prefix, not an alert number
+	if strings.HasPrefix(err.Error(), "remote error: tls: ") {
+		return "alert"
+	}
+	return "other"
+}
+
 func answer(hello []byte) string {
 	c := &conn{in: hello}
 	tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert()}, NextProtos: []string{"h2", "http/1.1"}})
@@ -237,8 +263,11 @@ func main() {
 			os.Exit(2)
 		}
 		ans := ""
-		if f[1] == "server" {
+		switch f[1] {
+		case "server":
 			ans = answer(b)
+		case "cclass":
+			ans = clientClass(b)
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(ans)))
 	}

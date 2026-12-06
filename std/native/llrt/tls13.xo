@@ -107,6 +107,7 @@ const ALERT_UNSUPPORTED_EXTENSION: Int = 110
 const ALERT_INTERNAL_ERROR: Int = 80
 const ALERT_NO_APPLICATION_PROTOCOL: Int = 120
 const ALERT_MISSING_EXTENSION: Int = 109
+const ALERT_USER_CANCELED: Int = 90
 
 // Go's limits on a handshake message (maxHandshake, and
 // maxHandshakeCertificateMsg for a Certificate)
@@ -554,6 +555,24 @@ fn record(var c: Client, buf: Bytes, n: Int) {
     let a = Int(inner.data[1])
     if a == ALERT_CLOSE_NOTIFY {
       c.closed = true
+      return
+    }
+    if c.state == WAIT_SH {
+      // No version is negotiated yet: Go's record layer applies the
+      // pre-1.3 rule (crypto/tls conn.go, recordTypeAlert), dropping a
+      // warning and retrying, and failing a fatal one
+      if Int(inner.data[0]) == 1 {
+        ignored(c)
+        return
+      }
+      if Int(inner.data[0]) != 2 {
+        fail(c, ALERT_UNEXPECTED_MESSAGE, "local error: tls: unexpected message")
+        return
+      }
+    } else if a == ALERT_USER_CANCELED {
+      // TLS 1.3 dropped warning alerts except user_canceled, which Go
+      // drops and retries (RFC 8446 6.1)
+      ignored(c)
       return
     }
     c.err = "remote error: tls: ${tlsname.alert_text(a)}"

@@ -6438,3 +6438,140 @@ test "a deep nest builds in linear time (scaling guard: nest)" uses clock {
   same(r.ok() == Some(8000000), "hostile_nest of depth 4,000,000 within the budget")
   same(os.clock.now() - start < 2s, "under 2 s of wall time")
 }
+
+// std/tls's client against Go's crypto/tls (task #1602, decision 0764 item
+// 9): a drawn and changed server flight is served raw on a loopback
+// connection, and the client's outcome class (never an error text) is
+// compared with Go's: "ok", "alert" (the peer sent one), "record" (a
+// record that is not TLS), or "other".
+
+fn tc_u8b(v: Int) -> Bytes { Bytes.from_list([UInt8(v & 255)]) }
+fn tc_u16b(v: Int) -> Bytes { tc_u8b(v >> 8) + tc_u8b(v) }
+fn tc_u24b(v: Int) -> Bytes { tc_u8b(v >> 16) + tc_u8b(v >> 8) + tc_u8b(v) }
+
+fn tc_cat(xs: List[Bytes]) -> Bytes {
+  var o = BytesBuilder.new()
+  for x in xs {
+    o.write(x)
+  }
+  o.freeze()
+}
+
+/// A handshake message (type and 24-bit length before body).
+fn tc_msg(mt: Int, body: Bytes) -> Bytes { tc_u8b(mt) + tc_u24b(body.len()) + body }
+
+/// A TLS record (content type, version 3.3, length).
+fn tc_rec(typ: Int, payload: Bytes) -> Bytes { tc_u8b(typ) + b"\x03\x03" + tc_u16b(payload.len()) + payload }
+
+fn tc_ext(id: Int, body: Bytes) -> Bytes { tc_u16b(id) + tc_u16b(body.len()) + body }
+
+fn tc_server_hello(g: testing.Gen) -> Bytes {
+  let vers = g.pick([b"\x03\x03", b"\x03\x01", b"\x03\x00", b"\x03\x04", b"\x02\x00"])
+  let random = g.bytes(32)
+  var random32 = random
+  while random32.len() < 32 {
+    random32 = random32 + g.bytes(1)
+  }
+  let sidlen = g.pick([0, 0, 32, 33, g.int_in(0, 31)])
+  let sid = g.bytes(sidlen)
+  let suite = g.pick([b"\x13\x01", b"\x13\x02", b"\x13\x03", b"\xc0\x2f", b"\x00\x00", b"\x00\xff"])
+  let comp = tc_u8b(g.int_in(0, 1))
+  var exts: List[Bytes] = []
+  if g.chance(2) {
+    exts.push(tc_ext(0x002b, tc_u16b(g.pick([0x0304, 0x0303, 0x0301, 0x0305]))))
+  }
+  if g.chance(2) {
+    exts.push(tc_ext(0x0033, tc_u16b(g.pick([0x001d, 0x0017, 0x0018])) + tc_u16b(32) + g.bytes(32)))
+  }
+  if g.chance(3) {
+    exts.push(tc_ext(0x0010, tc_u16b(3) + tc_u16b(2) + b"h2"))
+  }
+  if g.chance(4) {
+    exts.push(tc_ext(0xfafa, g.bytes(7)))
+  }
+  if g.chance(6) {
+    // a repeated extension
+    if !exts.is_empty() {
+      exts.push(exts[g.int_in(0, exts.len() - 1)])
+    }
+  }
+  let body = vers + random32 + tc_u8b(sid.len()) + sid + suite + comp + tc_u16b(tc_cat(exts).len()) + tc_cat(exts)
+  tc_msg(2, body)
+}
+
+/// A server flight: the ServerHello in one record, split across two,
+/// preceded by an alert or garbage, or cut; changed one time in four.
+fn tc_flight(g: testing.Gen) -> Bytes {
+  let sh = tc_rec(22, tc_server_hello(g))
+  if g.chance(4) {
+    return sh
+  }
+  match g.int_in(0, 6) {
+    0 => {
+      // split at a drawn point into two records
+      if sh.len() > 10 {
+        let at = 5 + g.int_in(0, sh.len() - 6)
+        tc_rec(22, sh[5..at]) + tc_rec(22, sh[at..])
+      } else {
+        sh
+      }
+    }
+    1 => tc_rec(21, tc_u8b(2) + tc_u8b(g.pick([40, 42, 47, 50, 80, 90]))) + sh
+    2 => tc_rec(21, tc_u8b(g.pick([1, 2])) + tc_u8b(g.pick([0, 10, 40, 70, g.int_in(0, 255)])))
+    3 => b"hello"
+    4 => {
+      let at = g.int_in(0, sh.len())
+      sh[..at]
+    }
+    5 => {
+      if sh.len() > 6 {
+        let at = 5 + g.int_in(0, sh.len() - 6)
+        sh[..at] + tc_u8b(Int(sh[at]) ^ (1 << g.int_in(0, 7))) + sh[at + 1..]
+      } else {
+        sh
+      }
+    }
+    _ => tc_rec(20, b"\x01") + sh
+  }
+}
+
+fn tc_class(r: Result[tls.TlsConn, NetErr]) -> Str {
+  match r {
+    Ok(_) => "ok"
+    Err(e) => {
+      let msg = match e {
+        Io(m) => m
+        _ => ""
+      }
+      if msg.starts_with("remote error: tls: ") {
+        "alert"
+      } else if msg.starts_with("tls: first record does not look like a TLS handshake") || msg.starts_with("tls: oversized record") {
+        "record"
+      } else {
+        "other"
+      }
+    }
+  }
+}
+
+test "std/tls's client reads a hostile server flight as Go's crypto/tls client reads it (task #1602)" for g: testing.Gen uses (net, clock) {
+  testing.reference("tls")
+  let flight = tc_flight(g)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn(fn() -> () uses net.listen {
+      while let Ok(c) = l.accept() {
+        c.write(flight).ignore_err("the client reads it")
+        c.close_write().ignore_err("the flight is out")
+        c.close()
+      }
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    let cfg = tls.ClientConfig{server_name: "example.com", verify: tls.Verify.None, verify_peer_certificate: Some(fn(_certs, _chains) -> () ! Str { Ok(()) })}
+    got = tc_class(tls.client_config(c, cfg))
+    c.close()
+    l.close()
+  }
+  g.expect("cclass", flight, got.bytes().to_hex())
+}

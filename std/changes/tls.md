@@ -1,5 +1,51 @@
 # std/tls changes
 
+## 2026-12-05: fix: a warning alert before the ServerHello is dropped, and user_canceled after it (task #1602)
+
+- Kind: fix
+- Commit: this push
+- Found by: the new hostile server flight property (seed 1, cases 19 and
+  2): a level 1 alert before the ServerHello ended std/tls's client with
+  "remote error: tls: protocol version not supported", where Go's client
+  drops it and reads on; and a fatal user_canceled alert ended it where
+  Go's client drops that one alert
+- Go reference: Go 1.26.11 crypto/tls conn.go, recordTypeAlert: before a
+  version is negotiated the pre-1.3 rule holds (a warning is dropped and
+  the read retried, a fatal alert ends it); in 1.3 every alert is fatal
+  except user_canceled, which is dropped and retried (RFC 8446 6.1)
+- Test: std/testing_test.xo "std/tls's client reads a hostile server
+  flight as Go's crypto/tls client reads it": the two corpus cases
+  d8fc1f14b62f0400 and b535b03339152357 fail at the base; 1000 cases on
+  each of seeds 1 to 3 pass
+- Timing: none
+- Shipped in: not yet released
+
+The TLS 1.3 client's alert branch took every alert but close_notify as
+fatal, whatever its level and whether a version was chosen yet. It now
+follows Go: before the ServerHello a level 1 alert is dropped and counted
+(ignored, as a non advancing record), and after it a user_canceled alert
+is dropped the same way.
+
+## 2026-12-05: test: a hostile server flight property against Go's crypto/tls client (task #1602)
+
+- Kind: test (decision 0764 item 9)
+- Commit: this push
+- Found by: task #1602: the server direction had a property, the client
+  direction none
+- Go reference: Go 1.26.11 crypto/tls's client (internal/goref/tls kind
+  cclass, new)
+- Test: std/testing_test.xo "std/tls's client reads a hostile server
+  flight as Go's crypto/tls client reads it"
+- Timing: none
+- Shipped in: not yet released
+
+The property draws a server flight (a ServerHello with a drawn version,
+session id, cipher suite and extensions, in one record or split, with an
+alert, a CCS or garbage ahead of it, cut or byte changed) and serves it
+raw on a loopback connection; std/tls's client reads it, and the outcome
+class (ok, alert, record or other) is compared with Go's over the same
+bytes. Error texts are not compared: the classes are.
+
 ## 2026-12-05: fix: a legacy session id of any length is echoed (task #1519)
 
 - Kind: fix
