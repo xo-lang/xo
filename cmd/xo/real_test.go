@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,5 +39,43 @@ func TestTestReal(t *testing.T) {
 	r = xo(t, "test", "--real", dir).want(1)
 	if !strings.Contains(r.out+r.err, "reads the real environment") {
 		t.Errorf("failing real test:\n%s\n%s", r.out, r.err)
+	}
+}
+
+// TestTestRealPropertyCases checks that a property test with real
+// capabilities runs every case --cases asks for (task #1562): under
+// --real it ran one case, so a --cases=3000 run took 0.05 s and read as
+// a cached replay. Each case appends a line to a file the test names.
+func TestTestRealPropertyCases(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds Go")
+	}
+	setenv(t, "XO_NO_SERVE", "1")
+	setenv(t, "XO_TEST_CACHE", "off")
+	dir := filepath.Join(t.TempDir(), "realprop")
+	log := filepath.Join(t.TempDir(), "cases.log")
+	setenv(t, "XO_CASES_LOG", log)
+	modtest.WriteFiles(t, dir, map[string]string{
+		"lib.xo": "pub fn twice(n: Int) -> Int { n * 2 }\n",
+		"lib_test.xo": "test \"counts its cases\" for g: testing.Gen uses (env, fs) {\n" +
+			"  let n = g.int() % 10\n" +
+			"  let p = os.env.get(\"XO_CASES_LOG\") ?? fault(\"no XO_CASES_LOG\")\n" +
+			"  let old = os.fs.read(p).ok() ?? b\"\"\n" +
+			"  os.fs.write(p, old + \"c\\n\".bytes()).ok() ?? fault(\"write\")\n" +
+			"  expect(twice(n) % 2) == 0\n}\n",
+	})
+	for _, cases := range []int{1, 40} {
+		if err := os.WriteFile(log, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := xo(t, "test", "--real", "--seed=1", fmt.Sprintf("--cases=%d", cases), dir).want(0)
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(b), "c\n"); got != cases {
+			t.Errorf("--real --cases=%d ran %d cases:\n%s\n%s", cases, got, r.out, r.err)
+		}
 	}
 }

@@ -382,6 +382,19 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
       out = Outcome{status: "skip", msg: t.skip}
     } else if !t.effects.is_empty() && !o.real && !(o.fuzz && fuzz_fakes(t)) {
       out = Outcome{status: "skip", msg: "uses ${t.effects.join(", ")}: run with `xo test --real` for real capabilities"}
+    } else if !t.effects.is_empty() && !(o.fuzz && fuzz_fakes(t)) && t.prop {
+      // a property with real capabilities runs its cases (--cases, its
+      // corpus, --fuzz) as one without them does, each case with the
+      // capabilities (task #1562: it ran one case, so --cases=3000 took
+      // 0.05 s and read as a replay of a cached run)
+      let rw = ["XO_TEST_REAL=${t.effects.join(",")}"] + prof_words(o) + check_words(o.check_free, o.check_leak) + mem_words(o)
+      if let Some(co) = corpus_case(os, bin, limit, t, s, o.single, rw) {
+        out = co
+      } else if o.fuzz {
+        out = run_fuzz(os, bin, limit, t, s, o, rw)
+      } else {
+        out = run_property(os, bin, limit, t, s, if o.cases <= 0 { 100 } else { o.cases }, o.single, rw)
+      }
     } else if !t.effects.is_empty() && !(o.fuzz && fuzz_fakes(t)) {
       // real capabilities for the declared effects (decision 0120); what
       // a test with real stdio printed goes where the Go backend's test
