@@ -139,6 +139,11 @@ func TestStdRecordKeepsCBinding(t *testing.T) {
 	setenv(t, "XO_STD_EXPORT", "1")
 	setenv(t, "XO_CACHE_STATS", "1")
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants need the backend cache: on, in the test's own
+	// directory, whatever the run's environment says (the ctier runs
+	// with XO_BACKEND_CACHE=off, and stdcache then refused)
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
 	dir := writeFiles(t, map[string]string{
 		"xo.mod": "module sq\n",
 		"main.xo": "use std/sql\nuse std/sqlite\n\nfn main(os: Os) ! {\n" +

@@ -517,6 +517,11 @@ func TestUseCAllocatorStdVariant(t *testing.T) {
 	cache := t.TempDir()
 	setenv(t, "XO_CACHE_HOME", cache)
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants need the backend cache: on, in the test's own
+	// directory, whatever the run's environment says (the ctier runs
+	// with XO_BACKEND_CACHE=off, and stdcache then refused)
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
 	for _, conc := range []string{"0", "1"} {
 		var out, errOut bytes.Buffer
 		if code := run(t, []string{"dev", "stdcache", "--conc=" + conc}, &out, &errOut); code != 0 {
@@ -566,6 +571,11 @@ func TestUseCStdVariantMatrix(t *testing.T) {
 	setenv(t, "XO_CACHE_HOME", t.TempDir())
 	setenv(t, "XO_BIN_CACHE", "off")
 	setenv(t, "XO_TEST_CACHE", "off")
+	// std's variants need the backend cache: on, in the test's own
+	// directory, whatever the run's environment says (the ctier runs
+	// with XO_BACKEND_CACHE=off, and stdcache then refused)
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
 	files := allocatorFiles()
 	// a binding's names are its file's (main.xo's), so the test reaches
 	// the C through a function there
