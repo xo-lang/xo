@@ -263,11 +263,6 @@ func interopMain() bool {
 		tlsServe(os.Args[2])
 	case "client-tls":
 		tlsClient(os.Args[2], os.Args[3])
-	case "cannedserve":
-		cannedServe(os.Args[2])
-	case "cannedclient":
-		n, _ := strconv.Atoi(os.Args[3])
-		cannedClient(os.Args[2], n)
 	default:
 		return false
 	}

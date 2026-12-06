@@ -4,4 +4,3 @@
 # listed here that does: convert a harness, then drop its line.
 amqpfuzz_test.go
 corpusfuzz_test.go
-grpcfuzz_test.go

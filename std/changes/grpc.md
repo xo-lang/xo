@@ -1,5 +1,24 @@
 # std/grpc changes
 
+## 2026-12-05: test: the raw HTTP/2 property draws the wire harness's cases; TestGrpcFuzz retired (task #1519)
+
+- Kind: test
+- Commit: this push
+- Found by: decision 0764 stage F's harness retirement (task #1519); the property was already in place for task #1519
+- Go reference: grpc-go v1.85.0's client (internal/goref/grpc's `call` kind)
+- Test: std/grpc_test.xo "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #1519)", now drawing a non-200 :status and the harness's content types (application/grpcx, Application/GRPC, text/html), 500 cases on each of seeds 1 to 5 pass on the Mac
+- Timing: none
+- Shipped in: not yet released
+
+The generator now takes the harness's :status pool (one case in twelve is
+a 404, 500, 503, 429, 401, 403, 502, 504, 400 or 302) and its other
+content types. Under v1.85.0 a non-200 with a gRPC content type is a
+normal call (the status is never read); with any other type the HTTP
+status's code is the call's, so such a case carries no grpc-status (a
+trailer code equal to the transport's would make the client's own text
+the compared message). TestGrpcFuzz, its cannedserve/cannedclient oracle
+modes and its stdproven line go; the fuzz rotation runs the property.
+
 ## 2026-12-05: test: the raw HTTP/2 peer's closes leave the client's port free (task #1588)
 
 - Kind: test
@@ -37,7 +56,7 @@ A config with retryThrottling and no methodConfig dropped the throttle: parse_se
 - Kind: test
 - Commit: this push
 - Found by: decision 0764 stage F's peer order (std/websocket, std/grpchealth and std/grpcreflect are done): std/grpc's client had no Go-reference property
-- Go reference: grpc-go v1.83.2's client (internal/goref/grpc's new `call` kind serves the case's response on a loopback listener of its own and runs its client, decision 0764's addendum)
+- Go reference: grpc-go v1.85.0's client (internal/goref/grpc's new `call` kind serves the case's response on a loopback listener of its own and runs its client, decision 0764's addendum)
 - Test: std/grpc_test.xo "std/grpc's client reads a raw HTTP/2 response as grpc-go's does": 5,000 cases on each of seeds 1 to 4 pass on host 2 (linux/arm64, XO_TEST_CACHE=off); its corpus case fails 10 of 20 replays at the base (std/http's fix entry, this push)
 - Timing: none
 - Shipped in: not yet released
@@ -49,9 +68,10 @@ and final status with grpc-go's client's. Two edges stay outside the
 generator, by design: a grpc-status number Code does not name is Unknown
 here where grpc-go keeps it, and a grpc-message that is not UTF-8 is
 U+FFFD here where grpc-go keeps the bytes (final_status's doc says both).
-A :status other than 200 is not an edge: grpc-go's operateHeaders takes
-a valid gRPC content-type as gRPC mode and never reads the HTTP status,
-as head_status does; the previous commit's message and entry that said
+A :status other than 200 is not an edge in grpc-go v1.85.0 (the pinned
+reference): its operateHeaders takes a valid gRPC content-type as gRPC
+mode and never reads the HTTP status, as head_status does (v1.83.x read
+it; task #1587); the previous commit's message and entry that said
 grpc-go ends the call there were wrong, read from the error text and not
 from that control flow (task #1587, closed as not a bug).
 

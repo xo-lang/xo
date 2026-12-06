@@ -15,7 +15,7 @@ struct GqCase {
   t: List[List[Str]]
 } derive Json
 
-const GQ_CT: List[Str] = ["application/grpc+proto", "application/grpc; charset=utf-8", "Application/GRPC", "application/grpc"]
+const GQ_CT: List[Str] = ["application/grpc+proto", "application/grpc; charset=utf-8", "Application/GRPC", "application/grpcx", "text/html", "application/grpc"]
 test "frame and unframe" {
   let f = frame(b"abc")
   expect(f) == b"\x00\x00\x00\x00\x03abc"
@@ -2033,11 +2033,14 @@ fn gq_splits(g: testing.Gen, n: Int) -> List[Int] {
 }
 
 fn gq_case(g: testing.Gen) -> GqCase {
-  // a response grpc-go accepts: 200 and a gRPC content type. Another
-  // status or type is a transport error whose text is the client's own
-  // (std/grpc reads a 403's trailers where grpc-go stops before them;
-  // task #1519's report).
+  // grpc-go v1.85.0's operateHeaders reads the HTTP status only when the
+  // content type is not gRPC's, so a 403 with application/grpc is a normal
+  // call (the harness's cases); a status with any other type fails the
+  // call with HTTPStatusConvTab's code, which the compared code shows
   var h: List[List[Str]] = [[":status", "200"]]
+  if g.chance(12) {
+    h[0] = [":status", g.pick(["404", "500", "503", "429", "401", "403", "502", "504", "400", "302"])]
+  }
   let ct = match g.int_in(0, 13) {
     0 => ""
     _ => g.pick(GQ_CT)
@@ -2054,7 +2057,13 @@ fn gq_case(g: testing.Gen) -> GqCase {
   if !enc.is_empty() {
     h.push(["grpc-encoding", enc])
   }
-  let (t, _st) = gq_trailers(g)
+  var (t, _st) = gq_trailers(g)
+  let gq_grpc_ct = ct != "" && grpc_content_type(ct)
+  if h[0][1] != "200" && !gq_grpc_ct {
+    // not gRPC mode: the HTTP status is the code, so a trailer grpc-status
+    // equal to it would make the client's own text the compared message
+    t = []
+  }
   if g.chance(10) {
     // trailers-only
     for kv in t {
