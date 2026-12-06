@@ -1888,14 +1888,15 @@ test "std/amqptest's queue keeps Service Bus's delivery rules over a script of s
 }
 
 test "a deep queue settles in order in linear time (task #1573)" uses clock {
-  // 50,000 messages taken and completed oldest first, as receivers settle:
+  // 200,000 messages taken and completed oldest first, as receivers settle:
   // each completion removed the oldest message with remove_at, shifting the
   // whole queue down, so the drain was quadratic (40,000 messages over AMQP
-  // 32.5 times as long as 4,000); now each leaves its place gone and the
-  // queue compacts in bulk
+  // 32.5 times as long as 4,000); then each left its place gone, but take
+  // still scanned the gone at the front (19x on host 1); now take starts at
+  // the first live message
   let b = new(os.clock)
   b.queue("q")
-  for i in 0..50000 {
+  for i in 0..200000 {
     b.put("q", msg("m${i}"))
   }
   let start = os.clock.now()
@@ -1911,7 +1912,7 @@ test "a deep queue settles in order in linear time (task #1573)" uses clock {
       n
     }))
   })
-  expect(r) == Ok(50000)
+  expect(r) == Ok(200000)
   expect(os.clock.now() - start < 2s) == true
   expect(b.ready("q").len()) == 0
   expect(b.locked("q")) == 0

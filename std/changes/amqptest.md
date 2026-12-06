@@ -1,5 +1,17 @@
 # std/amqptest changes
 
+## 2026-12-05: perf: take starts at the first live message (task #1573 follow-up)
+
+- Kind: perf
+- Commit: this push
+- Found by: std/evidence/amqptest/scaling's deep_queue on host 1 after the first #1573 fix: 19.0x from 4,000 to 40,000 messages (over 15x); a CPU profile put take's scan (amqptest.xo take) first among the broker's own functions
+- Go reference: none (a broker's message bookkeeping)
+- Test: std/amqptest_test.xo "a deep queue settles in order in linear time (task #1573)", now 200,000 messages within 2 s (fails before)
+- Timing: deep_queue on the Mac, 4,000 then 40,000 messages: 233 ms and 2.22 s (9.5x)
+- Shipped in: not yet released
+
+The settled messages stay in place as gone until up to half the queue is gone, and take and the session pick scanned them from the front on every delivery, so a drain stayed quadratic. The queue keeps the index of its first live message, and both start there.
+
 ## 2026-12-05: perf: draining a deep queue is linear (task #1573)
 
 - Kind: perf

@@ -66,6 +66,10 @@ pub struct FakeQueue {
   pub lock_scan_at: Int = 0
   /// the messages dropped (gone) and not yet compacted away
   pub gone: Int = 0
+  /// every message before this index is gone: take and the session pick
+  /// start here, not at the front (scanning the gone at the front made
+  /// each take O(gone), the drain O(n^2) again, task #1573)
+  pub first_live: Int = 0
 }
 
 /// A subscription rule's filter (Service Bus's TrueFilter, FalseFilter,
@@ -743,7 +747,7 @@ fn take(var s: BrokerState, qi: Int, conn: Int, now: Int, sess: Str, settle: Boo
   expire_locks(s, qi, now)
   let sessions = s.queues[qi].opts.sessions
   let lock_ms = s.queues[qi].opts.lock_ms
-  var i = 0
+  var i = s.queues[qi].first_live
   while i < s.queues[qi].msgs.len() {
     if available_in(sessions, s.queues[qi].msgs[i], now, sess) {
       // updated through the place: a copy of the queue shared its message list, and each take
@@ -793,9 +797,15 @@ fn drop_at(var s: BrokerState, qi: Int, i: Int) -> FakeMsg {
   s.queues[qi].msgs[i] = FakeMsg{seq: m.seq, m: amqp.Message{}, gone: true}
   s.queues[qi].gone += 1
   let n = s.queues[qi].msgs.len()
+  if i == s.queues[qi].first_live {
+    var f = i
+    while f < n && s.queues[qi].msgs[f].gone { f += 1 }
+    s.queues[qi].first_live = f
+  }
   if s.queues[qi].gone > 32 && s.queues[qi].gone * 2 > n {
     s.queues[qi].msgs = s.queues[qi].msgs.filter(fn(x: FakeMsg) -> Bool { !x.gone })
     s.queues[qi].gone = 0
+    s.queues[qi].first_live = 0
   }
   m
 }
@@ -963,7 +973,7 @@ fn lock_session(var s: BrokerState, qi: Int, conn: Int, now: Int, want: Str) -> 
   var q = s.queues[qi]
   var id = want
   if id == "" {
-    var i = 0
+    var i = q.first_live
     while i < q.msgs.len() {
       let m = q.msgs[i]
       let free = session_idx(q, m.session)
