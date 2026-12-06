@@ -18,6 +18,8 @@
 // The same table and names are what a later --cover=block (task #1628)
 // extends: a byte (or counter) a basic block, a line a block.
 
+use github.com/xo-lang/xo/compiler/parser
+
 /// rt.static_word 141 to 144 (std/native/rt.xo's table): the hit table's
 /// address, its bytes, the names' address and their bytes, which each
 /// emitter sets at link time in a build with --cover.
@@ -130,4 +132,155 @@ pub fn cover_name(n: Str) -> Str {
     s = s[0..i]
   }
   s
+}
+
+/// Notes a statement's end for --cover=block (Builder.cover_ends), keyed
+/// by the function being built and the statement's packed start.
+pub fn (var b: Builder) cover_end(sp: parser.Span) {
+  if sp.start.line <= 0 {
+    return
+  }
+  let k = "${b.s.fi}:${cover_pack(sp.start.line, sp.start.col)}"
+  let e = cover_pack(sp.end.line, sp.end.col)
+  if e > (b.cover_ends.get(k) ?? 0) {
+    b.cover_ends[k] = e
+  }
+}
+
+/// A position as Value.line packs it: line * 4096 + column (at most 4095).
+fn cover_pack(line: Int, col: Int) -> Int {
+  line * 4096 + (if col > 4095 { 4095 } else { col })
+}
+
+/// Block coverage (task #1628; Go's `mode: set` profile): each block of
+/// a function of the program's own files (std's are left out, as `go
+/// test -cover` covers the packages under test) that lowers statements
+/// gets a hit byte, set on the block's entry, and a line
+/// `PATH:LINE.COL,LINE.COL STMTS 1` from its first statement's start to
+/// its last one's end, STMTS its statements. Blocks with the same line
+/// (a statement split over several blocks) share a byte. Module.cover's
+/// first line is the `mode: set` header (byte 0, never set), which tells
+/// the runtime to write every line, its last field 0 when the byte is
+/// not set (std/native/llrt/cover.xo profile).
+pub fn (var b: Builder) cover_blocks() {
+  let std_root = b.c.std_root()
+  // per function and block: its line ("" for none)
+  var at: List[List[Str]] = []
+  var lines: Map[Str, Bool] = {}
+  for (fi, f) in b.m.funcs.indexed() {
+    var ls: List[Str] = []
+    if b.cover_src.contains(fi) && !f.file.is_empty() {
+      var path = f.file
+      // std's code and the tests' own files are not counted (`go test
+      // -cover` leaves _test.go files out)
+      let in_std = path.starts_with("std/") || (!std_root.is_empty() && path.starts_with("${std_root}/")) || path.ends_with("_test.xo")
+      // each statement counts once, in the first block that lowers it;
+      // the starts in order, for a compound statement's header
+      var first: Map[Int, Int] = {}
+      var starts: List[Int] = []
+      if !in_std {
+        for (bi, bl) in f.blocks.indexed() {
+          for v in bl.instrs {
+            let st = line_of(f.values[v].lp)
+            if st > 0 && !first.contains(st) {
+              first[st] = bi
+              starts.push(st)
+            }
+          }
+        }
+        starts = starts.sort()
+      }
+      for (bi, bl) in f.blocks.indexed() {
+        var l = ""
+        if !in_std {
+          l = cover_block_line(b, fi, f, bi, bl.instrs, path, first, starts)
+        }
+        ls.push(l)
+        if !l.is_empty() {
+          lines[l] = true
+        }
+      }
+    }
+    at.push(ls)
+  }
+  var sorted: List[Str] = []
+  for (l, _) in lines {
+    sorted.push(l)
+  }
+  sorted = sorted.sort()
+  var idx: Map[Str, Int] = {}
+  var names = ["mode: set"]
+  for l in sorted {
+    idx[l] = names.len()
+    names.push(l)
+  }
+  let it = b.int_t()
+  let ut = b.unit_t()
+  for fi in 0..b.m.funcs.len() {
+    if at[fi].is_empty() {
+      continue
+    }
+    var f = b.m.funcs[fi]
+    var changed = false
+    for bi in 0..at[fi].len() {
+      let l = at[fi][bi]
+      if l.is_empty() {
+        continue
+      }
+      let i = idx.get(l) ?? -1
+      let n0 = f.blocks[bi].instrs.len()
+      let c = f.add(bi, Op.Const, it, Aux.I(n: i), [])
+      let h = f.add(bi, Op.Call, ut, Aux.S(s: "rt.cover_hit"), [c])
+      var ins = [c, h]
+      for k in 0..n0 {
+        ins.push(f.blocks[bi].instrs[k])
+      }
+      f.blocks[bi].instrs = ins
+      changed = true
+    }
+    if changed {
+      b.m.funcs[fi] = f
+      if fi < b.m.body_ids.len() {
+        b.m.body_ids[fi] = ""
+      }
+    }
+  }
+  b.m.cover = names
+}
+
+/// A block's `PATH:LINE.COL,LINE.COL STMTS 1` line ("" for a block that
+/// lowers no statement: one the builder made, such as a join or a
+/// fault's landing).
+fn cover_block_line(b: Builder, fi: Int, f: Func, bi: Int, instrs: List[Int], path: Str, first: Map[Int, Int], all: List[Int]) -> Str {
+  var starts: Map[Int, Bool] = {}
+  var lo = 0
+  var hi = 0
+  for v in instrs {
+    let s = line_of(f.values[v].lp)
+    if s <= 0 || starts.contains(s) || (first.get(s) ?? -1) != bi {
+      continue
+    }
+    starts[s] = true
+    var e = b.cover_ends.get("${fi}:${s}") ?? s
+    // a compound statement (an if, a loop, a match) up to its first
+    // nested statement: its body's statements are their blocks' own
+    for t in all {
+      if t > s {
+        if t <= e {
+          e = t
+        }
+        break
+      }
+    }
+    if lo == 0 || s < lo {
+      lo = s
+    }
+    if e > hi {
+      hi = e
+    }
+  }
+  if lo == 0 {
+    return ""
+  }
+  "${path}:${lo / 4096}.${lo % 4096},${hi / 4096}.${hi % 4096} ${starts.len()} 1"
 }

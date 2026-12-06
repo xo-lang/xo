@@ -32,6 +32,10 @@ pub struct FeCache {
   /// --cover=func (decision 0790): the builder notes the functions
   /// cover_funcs gives a hit byte (Builder.cover)
   pub cover: Bool = false
+  /// --cover=block (task #1628): the builder notes each statement's end
+  /// (Builder.cover_ends); such a build never uses the cache, whose
+  /// replayed bodies lower no statements
+  pub cover_block: Bool = false
   /// interface values in option B's form (decision 0613 step 5; on by
   /// default since 2026-11-12, XO_ITAB=0 in the driver turns it off):
   /// method slots are code words (CodeOf), calls Bind them to the show

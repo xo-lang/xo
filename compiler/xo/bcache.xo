@@ -908,7 +908,7 @@ const SPEC_JOBS_MAX = 6
 /// 2026-11-12; XO_ITAB=0 builds the closure form (for bisecting).
 fn itab_on(os: Os) -> Bool { (os.env.get("XO_ITAB") ?? "") != "0" }
 
-fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bool, real: Bool, tgoos: Str, tgoarch: Str, wasm: Bool, nolibc: Bool, prof: Bool, trace: Bool, soft_cpu: Bool, heap_guard: Bool, phases: Bool, stamps: List[(Str, Str)], cover: Bool) -> ssa.Builder {
+fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bool, real: Bool, tgoos: Str, tgoarch: Str, wasm: Bool, nolibc: Bool, prof: Bool, trace: Bool, soft_cpu: Bool, heap_guard: Bool, phases: Bool, stamps: List[(Str, Str)], cover: Str) -> ssa.Builder {
   let host = host_os(os)
   let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
   // decision 0613 step 5: XO_ITAB=1 lowers interface values in option
@@ -922,11 +922,12 @@ fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bo
     "1" => 1
     _ => -1
   }
-  if id.is_empty() {
-    return ssa.build_program_fe(c, root, tests, release, real, tgoos, tgoarch, wasm, nolibc, prof, trace, soft_cpu, heap_guard, ssa.FeCache{conc_fixed: conc_fixed, itab: itab, cover: cover})
+  // --cover=block (task #1628) lowers every statement: no cached body
+  if id.is_empty() || cover == "block" {
+    return ssa.build_program_fe(c, root, tests, release, real, tgoos, tgoarch, wasm, nolibc, prof, trace, soft_cpu, heap_guard, ssa.FeCache{conc_fixed: conc_fixed, itab: itab, cover: !cover.is_empty(), cover_block: cover == "block"})
   }
   var t = os.clock.now()
-  var fe = ssa.FeCache{on: true, cover: cover, itab: itab, verify: backend_cache_mode(os) == "verify", break_name: os.env.get("XO_FE_BREAK") ?? "", recorder: self_id(os), spec_jobs: fe_spec_jobs(os), spec_auto: Int.parse(os.env.get("XO_FE_SPEC") ?? "") == None, spec_wait: (os.env.get("XO_FE_SPEC_WAIT") ?? "") == "1", spec_verify: (os.env.get("XO_FE_SPEC_VERIFY") ?? "") == "1", spec_diag: (os.env.get("XO_FE_SPEC_DIAG") ?? "") == "1"}
+  var fe = ssa.FeCache{on: true, cover: !cover.is_empty(), itab: itab, verify: backend_cache_mode(os) == "verify", break_name: os.env.get("XO_FE_BREAK") ?? "", recorder: self_id(os), spec_jobs: fe_spec_jobs(os), spec_auto: Int.parse(os.env.get("XO_FE_SPEC") ?? "") == None, spec_wait: (os.env.get("XO_FE_SPEC_WAIT") ?? "") == "1", spec_verify: (os.env.get("XO_FE_SPEC_VERIFY") ?? "") == "1", spec_diag: (os.env.get("XO_FE_SPEC_DIAG") ?? "") == "1"}
   // separate compilation keys no std body (ssa fe_keys), so std's sum,
   // which parses every std file the memo lacks, is not needed
   let std_sum = if ssa.fe_std_keyed(c) { std_tree_sum(os, c.std_root(), dir) } else { "" }

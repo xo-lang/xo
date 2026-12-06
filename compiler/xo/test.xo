@@ -1423,6 +1423,9 @@ fn cover_tests(os: Os, o: TestOpts) uses (fs, stdio) {
     Err(_) => return
   }
   var lines: Map[Str, Bool] = {}
+  // --cover=block (task #1628): each block's count, the largest a part
+  // gives (set mode: 1 when any process ran it)
+  var blocks: Map[Str, Int] = {}
   for e in entries {
     let n = e.name
     if !n.starts_with(".xo-cover-") || !n.ends_with(".out") {
@@ -1432,22 +1435,74 @@ fn cover_tests(os: Os, o: TestOpts) uses (fs, stdio) {
     // xo:allow XO0903 a part removed under us holds no lines
     let txt = (os.fs.read(p).ok() ?? b"").to_str() ?? ""
     for l in txt.split("\n") {
-      if !l.is_empty() && !l.starts_with("mode: ") {
+      if l.is_empty() || l.starts_with("mode: ") {
+        continue
+      }
+      if o.cover == "block" {
+        let sp = l.rfind(" ") ?? -1
+        if sp > 0 {
+          let k = l[0..sp]
+          let c = Int.parse(l[sp + 1..l.len()]) ?? 0
+          if c > (blocks.get(k) ?? -1) {
+            blocks[k] = c
+          }
+        }
+      } else {
         lines[l] = true
       }
     }
     os.fs.remove(p).ignore_err("a part left over is merged by the next run")
   }
   var out = StrBuilder.new()
-  out.write("mode: func\n")
-  for l in lines.keys().sort() {
-    out.write("${l}\n")
+  if o.cover == "block" {
+    out.write("mode: set\n")
+    for k in blocks.keys().sort() {
+      out.write("${k} ${blocks.get(k) ?? 0}\n")
+    }
+    for l in cover_percents(blocks) {
+      os.stdio.println(l)
+    }
+  } else {
+    out.write("mode: func\n")
+    for l in lines.keys().sort() {
+      out.write("${l}\n")
+    }
   }
   let dest = if o.coverprofile.is_empty() { "${o.profile_dir}/xo-cover.out" } else { o.coverprofile }
   match os.fs.write(dest, out.freeze().bytes()) {
     Ok(_) => {}
     Err(e) => os.stdio.eprintln("xo test: cannot write the coverage profile ${dest}: ${e}")
   }
+}
+
+/// The statements a block profile's blocks ran, per directory of their
+/// files, as `go test -cover` gives them: `DIR: coverage: 75.0% of
+/// statements` (task #1628). blocks: `PATH:SPAN STMTS` to its count.
+fn cover_percents(blocks: Map[Str, Int]) -> List[Str] {
+  var total: Map[Str, Int] = {}
+  var ran: Map[Str, Int] = {}
+  for (k, c) in blocks {
+    let colon = k.find(":") ?? -1
+    let sp = k.rfind(" ") ?? -1
+    if colon <= 0 || sp <= colon {
+      continue
+    }
+    let path = k[0..colon]
+    let slash = path.rfind("/") ?? -1
+    let dir = if slash < 0 { "." } else { path[0..slash] }
+    let n = Int.parse(k[sp + 1..k.len()]) ?? 0
+    total[dir] = (total.get(dir) ?? 0) + n
+    if c > 0 {
+      ran[dir] = (ran.get(dir) ?? 0) + n
+    }
+  }
+  var out: List[Str] = []
+  for d in total.keys().sort() {
+    let t = total.get(d) ?? 0
+    let pm = if t == 0 { 0 } else { ((ran.get(d) ?? 0) * 1000 + t / 2) / t }
+    out.push("${d}: coverage: ${pm / 10}.${pm % 10}% of statements")
+  }
+  out
 }
 
 /// After `xo test --profile`: each test process's raw profile (prof_words)

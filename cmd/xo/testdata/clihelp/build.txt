@@ -7,7 +7,7 @@ usage: xo build [--targets=all|os/arch,...] [--backend=native|go|llvm|arm64|amd6
                 [--stamp NAME=VALUE]... [--entitlement=KEY]... [--pack-lists=on|off]
                 [--versioninfo=FILE.json] [--icon=FILE.ico]... [--manifest=FILE]
                 [--inline-str] [--check=free,guard,leak|all] [--lib=shared|static]
-                [--cover=func]
+                [--cover=func|block]
                 [--list-inputs] [--json] [-o out] <dirs...>
 
 Compile to static binaries (default: the host). The directories are one

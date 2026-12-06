@@ -247,6 +247,11 @@ pub struct Builder {
   /// with cover, the functions built from source by index, each with the
   /// name its line gives (run_job)
   pub cover_src: Map[Int, Str] = {}
+  /// --cover=block (task #1628): each statement's end by its function and
+  /// packed start ("FI:START", Value.line's form), which cover_blocks
+  /// reads for a block's span (values carry only starts)
+  pub cover_block: Bool = false
+  pub cover_ends: Map[Str, Int] = {}
   /// decision 0388 stage 3: std's facts by name (Checker.sepcomp_facts,
   /// decoded at the first job), the std functions to make externs
   sep: Map[Str, StdFact] = {}
@@ -628,6 +633,7 @@ fn program_builder(c: check.Checker, line_root: Str, tests: Bool, release: Bool,
   b.soft_cpu = soft_cpu
   b.prof = prof
   b.cover = fe.cover
+  b.cover_block = fe.cover_block
   b.trace_support = trace_support
   b.m.pack_lists = c.pack_lists
   b.m.inline_str = c.inline_str
@@ -743,7 +749,7 @@ pub fn (var b: Builder) build() uses fs.read {
 /// (`xo dev dump ssa --fn=NAME`: `Type.method`, `name`, or either with
 /// its module's name before) as roots of the build.
 fn (var b: Builder) declare_dump_roots() {
-  if b.c.dump_roots.is_empty() && !b.c.std_roots && !b.c.lib_roots && !b.c.sep_code_on {
+  if b.c.dump_roots.is_empty() && !b.c.std_roots && !b.c.lib_roots && !b.c.sep_code_on && !b.cover_block {
     return
   }
   for o in 0..b.c.objs.len() {
@@ -793,7 +799,9 @@ fn (var b: Builder) declare_dump_roots() {
       }
       continue
     }
-    if b.c.lib_roots && b.c.root_mods.contains(ob.module) {
+    if (b.c.lib_roots || b.cover_block) && b.c.root_mods.contains(ob.module) {
+      // and --cover=block's (task #1628): a function nothing calls is in
+      // the profile, its blocks at 0, as `go test -cover` counts it
       // `xo check`'s support check (decision 0523): every function of the
       // root modules, so one main does not reach (or a library's) is
       // lowered too

@@ -1430,6 +1430,18 @@ FUNCTION` lines. `xo test` merges per-process parts into
 prebuilt object (std is instrumented too) or the test result cache.
 Tests: cmd/xo cover_test.go (TestCoverFunc per backend, TestCoverFuncXoTest).
 
+`--cover=block` (task #1628) uses the same table and lowering: the pass
+`cover_blocks` gives each SSA block of the root module's own files (not
+std, not `_test.xo`) a byte; a statement counts once, in the first block
+that lowers it, spanning to its end (the builder notes ends,
+Builder.cover_ends) or, for a compound statement, to its first nested
+statement. Module.cover's first line is `mode: set`, which tells the
+writers (llrt cover.xo, the WASI `$cover_dump`) to write every line with
+0 or 1. Every function of the root modules is built (declare_dump_roots)
+so uncalled ones count at 0, and the front end cache is off. `xo test`
+merges by block and prints `DIR: coverage: N% of statements`. Tests:
+cmd/xo coverblock_test.go.
+
 ## Profiling
 
 Last verified: 2026-10-16

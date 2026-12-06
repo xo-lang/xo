@@ -65,6 +65,8 @@ pub struct Gen {
   statics: Map[Str, Int] = {}
   /// the address of function coverage's names (static_table)
   cover_names_at: Int = 0
+  /// the profile's buffer (cover_text, cover_zero)
+  cover_buf: Int = 0
   helpers: List[Str] = []
   emitted: Map[Str, Bool] = {}
   /// mem_store_fn helpers by leaf shape.
@@ -2570,17 +2572,47 @@ const C_EXPORTS_TEXT = r"""
 /// each function whose hit byte is set, written once to XO_COVERPROFILE,
 /// else xo-cover.out (a WASI module has no process id for %p; the path is
 /// the host's, through the preopened directories as any file write).
+/// Block mode's last field: a 0 over the line's 1 just copied when its
+/// byte is not set (line 0, the header, is kept).
+fn (g: Gen) cover_zero(tab: Int) -> Str {
+  """
+            local.get $i
+            if
+              i32.const ${tab}
+              local.get $i
+              i32.add
+              i32.load8_u
+              i32.eqz
+              if
+                i32.const ${g.cover_buf}
+                local.get $o
+                i32.add
+                i32.const 2
+                i32.sub
+                i32.const 48
+                i32.store8
+              end
+            end
+"""
+}
+
 fn (var g: Gen) cover_text() -> Str {
   let _s = g.static_table("static", 256)
   let n = g.m.cover.len()
   let tab = g.static_table("cover", (n + 7) / 8)
   let names = g.cover_names_at
   let nlen = ssa.cover_names_len(g.m.cover)
+  // --cover=block (task #1628): Module.cover's first line is the `mode:
+  // set` header; every line is written, its last field 0 when its byte
+  // is not set (std/native/llrt/cover.xo profile)
+  let block = n > 0 && g.m.cover[0].starts_with("mode: ")
+  let hl = if block { 0 } else { 11 }
   let hdr = g.place("mode: func\n".bytes())
   // the runtime's functions take string objects (their bytes at +8)
   let def = g.str_obj("xo-cover.out".bytes())
   let env = g.str_obj("XO_COVERPROFILE".bytes())
   let buf = g.static_table("coverbuf", (nlen + 11 + 7) / 8)
+  g.cover_buf = buf
   """
     (func $cover_dump (local $o i32) (local $i i32) (local $at i32) (local $end i32) (local $p i32) (local $pn i32)
       global.get $cover_done
@@ -2591,9 +2623,9 @@ fn (var g: Gen) cover_text() -> Str {
       global.set $cover_done
       i32.const ${buf}
       i32.const ${hdr}
-      i32.const 11
+      i32.const ${hl}
       memory.copy
-      i32.const 11
+      i32.const ${hl}
       local.set $o
       block $done
         loop $next
@@ -2627,6 +2659,7 @@ fn (var g: Gen) cover_text() -> Str {
           local.get $i
           i32.add
           i32.load8_u
+          ${if block { "i32.const 1\n          i32.or" } else { "" }}
           if
             i32.const ${buf}
             local.get $o
@@ -2648,6 +2681,7 @@ fn (var g: Gen) cover_text() -> Str {
             i32.add
             i32.add
             local.set $o
+            ${if block { g.cover_zero(tab) } else { "" }}
           end
           local.get $end
           i32.const 1

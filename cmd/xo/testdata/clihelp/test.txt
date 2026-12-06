@@ -1,7 +1,7 @@
 usage: xo test [--seed=N] [--explore=N] [--run=text] [--race] [--real] [--cases=N]
                [--timeout=D] [--json] [-v] [--backend=native|go|llvm|arm64|amd64] [--no-gc]
                [--profile=cpu|heap|cpu,heap] [--trace=FILE] [--watch] [--since=REV] [--fail-empty]
-               [--check=free,guard,leak|all] [--count=1] [--cover=func] [--coverprofile=FILE] <dirs...>
+               [--check=free,guard,leak|all] [--count=1] [--cover=func|block] [--coverprofile=FILE] <dirs...>
 
 Run test blocks, property tests, and contract fuzzing on the
 deterministic scheduler. --run selects the tests whose name contains
@@ -17,7 +17,10 @@ each test process (not property cases) into xo-cpu-<pid>.pprof
 merges several. --cover=func (or XO_COVER=func) records the functions the
 tests ran into --coverprofile (XO_COVERPROFILE; default xo-cover.out),
 one `mode: func` profile merged from every test process, or one per
-process when the path has %p. --trace=FILE writes an execution trace per test process
+process when the path has %p. --cover=block records Go's `mode: set`
+profile instead (a line a block of the module's own code, std's and the
+test files left out, its statements and 0 or 1) and prints each
+directory's `coverage: N% of statements`. --trace=FILE writes an execution trace per test process
 (FILE.<pid>, or FILE with %p); read one with xo trace. --check runs
 each test process with the memory checks, as xo run (xo help run): a
 test that leaves blocks live, or writes a freed one, fails. --watch runs

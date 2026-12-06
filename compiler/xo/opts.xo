@@ -703,8 +703,8 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
   // decision 0790: the environment form, which the flags override
   if o.cover.is_empty() && (o.cmd is "build" | "run" | "test") {
     let ev = os.env.get("XO_COVER") ?? ""
-    if !ev.is_empty() && ev != "func" {
-      usage(os, o.cmd, "invalid XO_COVER=${ev}: want func")
+    if !ev.is_empty() && ev != "func" && ev != "block" {
+      usage(os, o.cmd, "invalid XO_COVER=${ev}: want func or block")
     }
     o.cover = ev
   }
@@ -828,9 +828,9 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
     o.profile = v
     o.topts.profile = v
   } else if name == "cover" {
-    // decision 0790: function coverage (--cover=block is task #1628)
-    if v != "func" {
-      usage(os, o.cmd, "invalid value \"${v}\" for flag -cover: want func")
+    // decision 0790: function coverage; block coverage (task #1628)
+    if v != "func" && v != "block" {
+      usage(os, o.cmd, "invalid value \"${v}\" for flag -cover: want func or block")
     }
     o.cover = v
   } else if name == "coverprofile" {

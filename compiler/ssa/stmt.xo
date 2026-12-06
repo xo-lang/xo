@@ -22,6 +22,9 @@ fn (var b: Builder) block(bl: parser.Block) -> Int {
         // the block's value: its own line (decision 0239)
         let saved = b.s.line
         b.set_line(parser.stmt_span(st))
+        if b.cover_block {
+          b.cover_end(parser.stmt_span(st))
+        }
         last = b.expr(x)
         b.s.line = saved
         break
@@ -62,6 +65,9 @@ fn (var b: Builder) stmt(st: Stmt) {
   // the statement's line for the values it makes (decision 0239)
   let saved = b.s.line
   b.set_line(parser.stmt_span(st))
+  if b.cover_block {
+    b.cover_end(parser.stmt_span(st))
+  }
   b.stmt_body(st)
   b.s.line = saved
 }

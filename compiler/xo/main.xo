@@ -142,7 +142,7 @@ fn main(os0: Os) ! {
     // `xo check --support`: the SSA builder through the front end cache,
     // as plain_support builds it (no target, the profiler kept)
     os.proc.exit(core.run_cached(os, args, [], cd, cid, fn(c: check.Checker) -> List[check.Diag] uses clock, env, fs, proc, rand, stdio {
-      let bb = fe_cached_build(os, c, ".", false, false, false, "", "", false, false, true, false, false, false, false, [], false)
+      let bb = fe_cached_build(os, c, ".", false, false, false, "", "", false, false, true, false, false, false, false, [], "")
       if bb.why.is_empty() { ssa.nogc_diags(bb) } else { [] }
     }))
   }
@@ -3663,14 +3663,14 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
       c.need_tree(fo)
     }
   }
-  var b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover == "func")
+  var b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover)
   let b0_fn = b.trees_missing_fn
   if b.trees_missing {
     // a std body the facts did not make extern met a tree the record
     // left pending (ssa contract.xo body, decision 0388 stage 2): every
     // tree joined, the front end built again; never a body-less build
     c.join_all_trees()
-    b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover == "func")
+    b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover)
     if o.phases {
       os.stdio.eprintln("phase std_trees_rebuild (a std body outside the facts: every tree joined, built again)")
       os.stdio.eprintln("std_trees_rebuild first body: ${b0_fn}")
@@ -3693,7 +3693,7 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
       c.need_tree(fo)
       joined.push(fo)
     }
-    b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover == "func")
+    b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps, o.cover)
     if o.phases {
       os.stdio.eprintln("phase sep_inline_rebuild (round ${rounds}: ${n} marked trees joined, built again)")
     }
@@ -3764,6 +3764,10 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     // decision 0790: each function's hit byte, before the passes copy
     // bodies (an inlined call sets its callee's byte)
     b.cover_funcs()
+    t = lap(os, o.phases, "cover", t)
+  } else if o.cover == "block" {
+    // task #1628: each block's hit byte (Go's mode: set), the same plumbing
+    b.cover_blocks()
     t = lap(os, o.phases, "cover", t)
   }
   // the passes run in a scope whose one task lets the front end go
