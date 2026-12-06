@@ -1,0 +1,50 @@
+// std/log's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling log` runs it again at
+// 10n. Shapes: n/100 records of three fields through text_handler, the
+// same through json_handler, and one record of n/40 fields.
+//
+//   main list | main NAME N one|bytes
+
+use std/log
+
+fn main(os: Os) uses (clock, env, log, stdio, sync) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("text n=4000000 guard")
+    os.stdio.println("json n=4000000")
+    os.stdio.println("many_fields n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.stdio, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(out: Stdio, name: Str, n: Int, input: Bytes) -> Int uses (log, stdio, sync) {
+  let total = Atomic[Int].new(0)
+  let sink = log.func_sink(fn(l: Str) { total.add(l.len()) })
+  log.configure_handler(if name == "json" { log.json_handler(sink) } else { log.text_handler(sink) })
+  if name == "many_fields" {
+    var f: Map[Str, Debug] = {}
+    for i in 0..n / 40 {
+      f["k${i}"] = i
+    }
+    log.info("one", f)
+  } else {
+    for i in 0..n / 100 {
+      log.info("request done", {"path": "/p${i % 100}", "status": 200, "ms": i % 1000})
+    }
+  }
+  log.configure(out)
+  total.get()
+}

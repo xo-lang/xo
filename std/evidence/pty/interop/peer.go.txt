@@ -1,0 +1,152 @@
+// Go's side of std/pty's interop evidence (decision 0769 item 1, task
+// #874): github.com/creack/pty v1.1.24 and golang.org/x/term v0.48.0, built
+// by run.sh in bench/perf/pty/govendor's vendored module (a .txt here, so
+// the repository's own Go module never compiles it).
+//
+//	peer child
+//
+// runs as the child on std/pty's terminal: prints `tty yes` (term.
+// IsTerminal on stdin) and `size ROWS COLS` (pty.Getsize on stdin), then
+// for each line it reads prints `got HEX`, `size ROWS COLS` for a line
+// "size", and exits at "quit".
+//
+//	peer master XO_PEER N SEED
+//
+// starts XO_PEER child N on a creack/pty terminal of 33 rows and 101
+// columns, waits for its `raw` line (std/pty.make_raw on its stdin), writes
+// N bytes drawn from SEED (every byte value, control bytes included), and
+// checks the child's `done HEX`: raw mode passed each byte unchanged.
+// Prints `ok N`, or `FAIL WHY` and exits 1.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"math/rand"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/creack/pty"
+	"golang.org/x/term"
+)
+
+func main() {
+	switch {
+	case len(os.Args) == 2 && os.Args[1] == "child":
+		child()
+	case len(os.Args) == 5 && os.Args[1] == "master":
+		n, _ := strconv.Atoi(os.Args[3])
+		seed, _ := strconv.ParseInt(os.Args[4], 10, 64)
+		if err := master(os.Args[2], n, seed); err != nil {
+			fmt.Println("FAIL", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ok %d\n", n)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: peer child | peer master XO_PEER N SEED")
+		os.Exit(2)
+	}
+}
+
+func child() {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Println("tty yes")
+	} else {
+		fmt.Println("tty no")
+	}
+	printSize()
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		l := sc.Text()
+		switch l {
+		case "quit":
+			return
+		case "size":
+			printSize()
+		default:
+			fmt.Printf("got %s\n", hex.EncodeToString([]byte(l)))
+		}
+	}
+}
+
+func printSize() {
+	rows, cols, err := pty.Getsize(os.Stdin)
+	if err != nil {
+		fmt.Println("size err", err)
+		return
+	}
+	fmt.Printf("size %d %d\n", rows, cols)
+}
+
+func master(xo string, n int, seed int64) error {
+	cmd := exec.Command(xo, "child", strconv.Itoa(n))
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 33, Cols: 101})
+	if err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	defer f.Close()
+	lines := make(chan string, 16)
+	go func() {
+		r := bufio.NewReader(f)
+		for {
+			l, err := r.ReadString('\n')
+			if l != "" {
+				lines <- strings.TrimRight(l, "\r\n")
+			}
+			if err != nil {
+				close(lines)
+				return
+			}
+		}
+	}()
+	wait := func(prefix string) (string, error) {
+		deadline := time.After(30 * time.Second)
+		for {
+			select {
+			case l, ok := <-lines:
+				if !ok {
+					return "", io.EOF
+				}
+				if i := strings.Index(l, prefix); i >= 0 {
+					return l[i+len(prefix):], nil
+				}
+			case <-deadline:
+				return "", fmt.Errorf("no %q line in 30 s", prefix)
+			}
+		}
+	}
+	if _, err := wait("raw"); err != nil {
+		return fmt.Errorf("the child's raw line: %w", err)
+	}
+	r := rand.New(rand.NewSource(seed))
+	msg := make([]byte, n)
+	r.Read(msg)
+	for i := 0; i < 256 && i < n; i++ {
+		msg[i] = byte(i)
+	}
+	if _, err := f.Write(msg); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	got, err := wait("done ")
+	if err != nil {
+		return fmt.Errorf("the child's done line: %w", err)
+	}
+	b, err := hex.DecodeString(strings.TrimSpace(got))
+	if err != nil {
+		return fmt.Errorf("done line: %w", err)
+	}
+	if !bytes.Equal(b, msg) {
+		k := 0
+		for k < len(b) && k < len(msg) && b[k] == msg[k] {
+			k++
+		}
+		return fmt.Errorf("the child read %d bytes, sent %d, first difference at %d", len(b), len(msg), k)
+	}
+	return cmd.Wait()
+}

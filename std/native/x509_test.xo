@@ -2,6 +2,7 @@ use std/crypto
 use std/embed
 use std/netip
 use std/x509
+use std/task
 
 // Chain verification as Go 1.27.4's crypto/x509, found by the decision
 // 0616 x509 review: DNS name constraints and letter case (A, GO-2026-4866,
@@ -786,4 +787,24 @@ test "a negative max path length is refused with Go's text (TestParseCertificate
     }
     expect(got) == "x509: invalid basic constraints"
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/x509/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a large PEM bundle parses in linear time (scaling guard: pem)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let one = GO_POLICY_PEM.bytes()
+    var b = BytesBuilder.new()
+    for _ in 0..1500 {
+      b.write(one)
+    }
+    parse_pem(b.freeze()).or_fault("pem").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

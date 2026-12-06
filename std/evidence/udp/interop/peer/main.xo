@@ -1,0 +1,82 @@
+// std/udp's side of its interop evidence (decision 0769 item 1, task
+// #874); Go's net is the other side (internal/goref/udppeer).
+//
+//   peer serve HOST:PORT    listens (port 0: any), prints `addr ADDR`, and
+//                           sends each datagram back to its sender until
+//                           one reads "quit"
+//   peer client ADDR N MAX SEED
+//                           sends N datagrams of 0 to MAX bytes (sizes
+//                           from SEED, the edges 0, 1 and MAX included) to
+//                           an echo server at ADDR and checks each answer;
+//                           prints `ok N BYTES`, or `FAIL WHY` and exits 1
+
+use std/udp
+
+fn main(os: Os) uses (env, net, proc, stdio) {
+  let args = os.env.args()
+  if args.len() == 2 && args[0] == "serve" {
+    serve(os.net, os.stdio, args[1])
+    return
+  }
+  if args.len() == 5 && args[0] == "client" {
+    let n = Int.parse(args[2]) ?? 0
+    let max = Int.parse(args[3]) ?? 0
+    let seed = Int.parse(args[4]) ?? 1
+    match client(os.net, args[1], n, max, seed) {
+      Ok(total) => os.stdio.println("ok ${n} ${total}")
+      Err(why) => {
+        os.stdio.println("FAIL ${why}")
+        os.proc.exit(1)
+      }
+    }
+    return
+  }
+  os.stdio.println("usage: peer serve HOST:PORT | peer client ADDR N MAX SEED")
+  os.proc.exit(2)
+}
+
+fn serve(n: Net, out: Stdio, addr: Str) uses (net, stdio) {
+  let c = udp.listen(n, addr).or_fault("listen")
+  out.println("addr ${c.local_addr()}")
+  while true {
+    let (b, from) = c.read_from().or_fault("read_from")
+    if b == b"quit" {
+      break
+    }
+    c.write_to(b, from).or_fault("write_to")
+  }
+  c.close()
+}
+
+fn client(n: Net, addr: Str, count: Int, max: Int, seed: Int) -> Int ! Str uses net {
+  let c = udp.dial(n, addr).map_err(fn(e) { "dial: ${e}" })?
+  var x = seed * 2 + 1
+  var total = 0
+  for i in 0..count {
+    // xorshift64
+    x = x ^ x.wrapping_shl(13)
+    x = x ^ x.shr_logical(7)
+    x = x ^ x.wrapping_shl(17)
+    let size = match i {
+      0 => 0
+      1 => 1
+      2 => max
+      _ => if x & 7 == 0 { (x.shr_logical(8) & 0x7fffffff) % (max + 1) } else { (x.shr_logical(8) & 0x7fffffff) % 1473 }
+    }
+    var b = BytesBuilder.with_capacity(size)
+    var y = x
+    for _ in 0..size {
+      y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      b.write_byte(UInt8(y.shr_logical(56)))
+    }
+    let msg = b.freeze()
+    c.write(msg).map_err(fn(e) { "write ${i}: ${e}" })?
+    let got = c.read().map_err(fn(e) { "read ${i}: ${e}" })?
+    if got != msg {
+      return Err("datagram ${i}: ${got.len()} bytes back for ${msg.len()} sent")
+    }
+    total += size
+  }
+  c.close()
+  Ok(total)
+}

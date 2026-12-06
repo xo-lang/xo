@@ -1,0 +1,45 @@
+// std/netip's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling netip` runs it again at
+// 10n. Shapes: n/16 parse_addr of IPv4 and IPv6 text, and n/20
+// parse_prefix.
+//
+//   main list | main NAME N one|bytes
+
+use std/netip
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("addrs n=8000000 guard")
+    os.stdio.println("prefixes n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  if name == "prefixes" {
+    for i in 0..n / 20 {
+      s += netip.parse_prefix("10.${i % 256}.${(i / 256) % 256}.0/24").or_fault(name).bits()
+    }
+    return s
+  }
+  for i in 0..n / 16 {
+    let t = if i % 2 == 0 { "192.168.${i % 256}.${(i / 256) % 256}" } else { "2001:db8::${(i % 9000) + 1000}" }
+    s += if netip.parse_addr(t).or_fault(name).is_4() { 1 } else { 2 }
+  }
+  s
+}

@@ -1,0 +1,48 @@
+// std/mime's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling mime` runs it again at
+// 10n. Shapes: parse_media_type of a type with n/16 parameters, and
+// format_media_type of them.
+//
+//   main list | main NAME N one|bytes
+
+use std/mime
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse n=2000000 guard")
+    os.stdio.println("format n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn params(n: Int) -> Map[Str, Str] {
+  var m: Map[Str, Str] = {}
+  for i in 0..n / 16 {
+    m["p${i}"] = "v${i}"
+  }
+  m
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "parse" {
+    return mime.format_media_type("text/plain", params(n)).bytes()
+  }
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "format" {
+    return mime.format_media_type("text/plain", params(n)).len()
+  }
+  mime.parse_media_type(input.to_str() ?? "").or_fault(name).params.len()
+}

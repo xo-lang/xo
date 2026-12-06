@@ -1,4 +1,5 @@
 use std/embed
+use std/task
 
 // Go's mime (go1.26.1) on the inputs of mediatype_test.go and random strings over
 // the grammar's characters (ParseMediaType), and random types and parameters
@@ -1731,4 +1732,24 @@ test "as Go's mime tests: encoded words, media types with RFC 2231, bad media ty
   // 5 encoder rows are raw bytes (4 Latin-1 iso-8859-1 sources, 50 bytes of
   // 0x80): encode_word takes a Str, so they have no Xo form
   expect(n.entries().sort()) == [("bad", 13), ("bytes", 5), ("enc", 10), ("format", 19), ("header", 28), ("len", 5), ("parse", 83), ("word", 13)]
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/mime/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a media type with many parameters parses in linear time (scaling guard: parse)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    b.write("text/plain")
+    for i in 0..100000 {
+      b.write("; p${i}=v${i}")
+    }
+    parse_media_type(b.freeze()).or_fault("parse").params.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

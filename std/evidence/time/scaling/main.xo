@@ -1,0 +1,45 @@
+// std/time's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling time` runs it again at
+// 10n. Shapes: n/30 format of instants in a weekday and RFC 3339 layout, and n/30
+// parse of them, both in UTC.
+//
+//   main list | main NAME N one|bytes
+
+use std/time
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("format n=8000000 guard")
+    os.stdio.println("parse n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let z = time.utc()
+  let layout = "{weekday:short} {year}-{month}-{day}T{hour}:{minute}:{second}{offset}"
+  var s = 0
+  for i in 0..n / 30 {
+    let t = Time.from_unix(1700000000 + (i % 100000) * 3601)
+    if name == "parse" {
+      s += if time.parse(time.format(t, z, layout), layout, z).or_fault(name).unix() == t.unix() { 1 } else { 0 }
+    } else {
+      s += time.format(t, z, layout).len()
+    }
+  }
+  s
+}

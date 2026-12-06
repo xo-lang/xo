@@ -1945,3 +1945,34 @@ test "a drained queue still answers by sequence number, peek and session after c
   expect(b.ready("q").len()) == 30
   expect(text(b.ready("q")[0])) == "m70"
 }
+
+test "a deep queue drains in linear time (scaling guard: deep_queue)" uses (net, clock) {
+  // 2,000 messages sent, then all received and accepted (task #874)
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (net, clock) {
+    let b = new(os.clock)
+    b.queue("q")
+    let l = os.net.listen("127.0.0.1:0").map_err(fn(e) { "listen: ${e}" })?
+    var got = 0
+    scope s {
+      b.serve(s.group(), l)
+      let c = dial_broker(os.net, os.clock, l)
+      let sess = c.begin().map_err(fn(_e) { "begin failed" })?
+      let snd = c.new_sender(sess, "q").map_err(fn(_e) { "new_sender failed" })?
+      let rcv = c.new_receiver(sess, "q", amqp.ReceiverOptions{credit: 100}).map_err(fn(_e) { "new_receiver failed" })?
+      for i in 0..2000 {
+        snd.send(msg("m${i}")).map_err(fn(_e) { "send failed" })?
+      }
+      for _ in 0..2000 {
+        let d = rcv.receive(5000).map_err(fn(_e) { "receive failed" })?
+        rcv.accept(d).map_err(fn(_e) { "accept failed" })?
+        got += 1
+      }
+      c.close().map_err(fn(_e) { "close failed" })?
+      l.close()
+    }
+    Ok(got)
+  })
+  expect(r) == Ok(2000)
+  expect(os.clock.now() - start < 2s) == true
+}

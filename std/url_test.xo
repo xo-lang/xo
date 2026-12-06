@@ -2,6 +2,7 @@
 // (go1.26: unescapeTests, queryEscapeTests, pathEscapeTests,
 // encodeQueryTests, parseTests), expected results from Go itself
 // (decision 0279). Strings are hex so every byte survives.
+use std/task
 
 fn h(x: Str) -> Str { (Bytes.from_hex(x) ?? b"").to_str() ?? "" }
 
@@ -3728,4 +3729,28 @@ test "a `..` before an empty element leaves one leading slash, as go1.26.8 does 
     let u = parse(b).or_fault(b)
     expect(u.parse_ref(r).or_fault(r).display()) == want
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/url/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a long query parses in linear time (scaling guard: parse_query)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    // 5,000 parameters (the limit is 10,000) of 800 escaped bytes each
+    let v = "ab%20cd+e".repeat(90)
+    for i in 0..5000 {
+      if i > 0 {
+        b.write("&")
+      }
+      b.write("k${i % 1000}=${v}")
+    }
+    parse_query(b.freeze()).or_fault("parse_query").all("k7").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,88 @@
+// The prelude's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling prelude` runs it again
+// at 10n. Shapes: sort of n/8 random Ints, n/16 Str keys inserted in a
+// Map and each looked up (20 maps), split of n bytes on "," and join back, replace
+// of every "ab" in n bytes, a StrBuilder of n/8 pieces, and find of a
+// needle that almost matches everywhere (1,000 "a"s then "b") in n "a"s:
+// the shape that is quadratic in a naive search.
+//
+//   main list | main NAME N one|bytes
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("sort n=40000000")
+    os.stdio.println("map n=400000")
+    os.stdio.println("split_join n=40000000")
+    os.stdio.println("replace n=40000000")
+    os.stdio.println("build n=40000000")
+    os.stdio.println("find_near n=40000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  var ints: List[Int] = []
+  var keys: List[Str] = []
+  var text = ""
+  if name == "sort" {
+    var y = 1
+    for _ in 0..n / 8 {
+      y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      ints.push(y.shr_logical(1))
+    }
+  } else if name == "map" {
+    for i in 0..n / 16 {
+      keys.push("key-${i}-${i * 7919 % 100003}")
+    }
+  } else if name == "split_join" {
+    text = "alpha,beta,gamma,delta,".repeat(n / 23 + 1)[0..n]
+  } else if name == "replace" {
+    text = "ab-cd-".repeat(n / 6 + 1)[0..n]
+  } else if name == "find_near" {
+    text = "a".repeat(n)
+  }
+  let start = os.clock.now()
+  var s = 0
+  if name == "sort" {
+    let sorted = ints.sort()
+    s = sorted[0] & 0xffff
+  } else if name == "map" {
+    // 25,000 keys at n, 250,000 at 10n, 20 maps each: above that the time
+    // per key grows with the cache misses, not the work (2026-12-05 on the
+    // Mac, per key: Xo 85, 140 and 280 ns at 250 thousand, 2.5 and 25
+    // million keys; Go's map 172, 216 and 269 ns on the same keys)
+    for _ in 0..20 {
+      var m: Map[Str, Int] = {}
+      for i in 0..keys.len() {
+        m[keys[i]] = i
+      }
+      for k in keys {
+        s += m.get(k) ?? 0
+      }
+    }
+    s = s & 0xffff
+  } else if name == "split_join" {
+    let parts = text.split(",")
+    s = parts.join(",").len() + parts.len()
+  } else if name == "replace" {
+    s = text.replace("ab", "xyz").len()
+  } else if name == "build" {
+    var b = StrBuilder.new()
+    for i in 0..n / 8 {
+      b.write("p${i % 10}-ok,")
+    }
+    s = b.len()
+  } else {
+    // ten passes: one takes under the 10 ms the check needs at n
+    let needle = "${"a".repeat(1000)}b"
+    for _ in 0..10 {
+      s += match text.find(needle) {
+        Some(i) => i
+        None => -1
+      }
+    }
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

@@ -1,0 +1,58 @@
+// std/region's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling region` runs it again at
+// 10n. Shapes: a file of n bytes mapped and read as u32s from end to end
+// (across every CHUNK edge, unaligned), and n/64 slices of 64 bytes taken
+// and copied out.
+//
+//   main list | main NAME N one|bytes
+
+use std/region
+
+fn main(os: Os) uses (clock, env, fs, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("u32_scan n=40000000 guard")
+    os.stdio.println("slices n=40000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the file is written before the clock starts
+  let path = "${temp_dir(os.env)}/xo-scaling-region-${name}-${n}.bin"
+  var b = BytesBuilder.with_capacity(n)
+  var y = 1
+  for _ in 0..n {
+    y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    b.write_byte(UInt8(y.shr_logical(56)))
+  }
+  os.fs.write(path, b.freeze()) ?? e => fault("${e}")
+  let start = os.clock.now()
+  let s = run(os.fs, path, name, n)
+  let t = os.clock.now() - start
+  os.fs.remove(path) ?? e => fault("${e}")
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn run(fs: Fs, path: Str, name: Str, n: Int) -> Int uses fs.read {
+  let r = region.map(fs, path).or_fault(name)
+  var s = 0
+  if name == "u32_scan" {
+    // offset 1: every read is unaligned, and some straddle two pieces
+    var i = 1
+    while i + 4 <= n {
+      s = s ^ r.u32_le(i)
+      i += 4
+    }
+    return s & 0xffff
+  }
+  // five passes: one takes under the 10 ms the check needs at n
+  for _ in 0..5 {
+    var i = 0
+    while i + 64 <= n {
+      let b = r.slice(i, 64).bytes(0, 64)
+      s += Int(b[63])
+      i += 64
+    }
+  }
+  s
+}

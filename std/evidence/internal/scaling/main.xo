@@ -1,0 +1,77 @@
+// std/internal's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling internal` runs it again
+// at 10n. Shapes: lz4_compress of n bytes of text (long matches), of n
+// bytes with no match at all, lz4_decompress of the text's block, and
+// dir_names of a directory of n/100000 files (80 listings).
+//
+//   main list | main NAME N one|bytes
+
+use std/internal
+
+fn main(os: Os) uses (clock, env, fs, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("compress_text n=40000000 guard")
+    os.stdio.println("compress_random n=40000000")
+    os.stdio.println("decompress n=40000000")
+    os.stdio.println("dir_names n=200000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  if name == "dir_names" {
+    let dir = "${temp_dir(os.env)}/xo-scaling-internal-${n}"
+    os.fs.create_dir_all(dir) ?? e => fault("${e}")
+    let k = n / 100000
+    for i in 0..k {
+      os.fs.write("${dir}/f${i}", b"") ?? e => fault("${e}")
+    }
+    // 80 listings: one takes under the 10 ms the check needs at n
+    let start = os.clock.now()
+    var s = 0
+    for _ in 0..80 {
+      s = internal.dir_names(os.fs, dir).or_fault("dir_names").len()
+    }
+    let t = os.clock.now() - start
+    os.fs.remove_all(dir) ?? e => fault("${e}")
+    if s != k {
+      fault("${s} names for ${k} files")
+    }
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+    return
+  }
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let block = if name == "decompress" { internal.lz4_compress(input) } else { b"" }
+  let start = os.clock.now()
+  // passes: one takes under the 10 ms the check needs at n
+  var s = 0
+  for _ in 0..(if name == "decompress" { 3 } else { 8 }) {
+    if name == "decompress" {
+      s += (internal.lz4_decompress(block, 0, n) ?? fault("not a block")).len()
+    } else {
+      s += internal.lz4_compress(input).len()
+    }
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  if name == "compress_random" {
+    var y = 1
+    for _ in 0..n {
+      y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      b.write_byte(UInt8(y.shr_logical(56)))
+    }
+    return b.freeze()
+  }
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < n {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  b.freeze()[0..n]
+}

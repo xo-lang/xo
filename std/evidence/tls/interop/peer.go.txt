@@ -1,0 +1,261 @@
+// Go's side of std/tls's interop evidence (decision 0769 item 1, task
+// #874): crypto/tls, the standard library only, built by run.sh in a
+// module of its own (a .txt here, so the repository's Go module never
+// compiles it). The certificate is the one internal/goref/tls's server
+// uses (ds-2, task #1519): ECDSA P-256 for 127.0.0.1 and example.com, ALPN
+// h2 and http/1.1; that oracle answers hostile ClientHellos without a
+// network, this program speaks to std/tls over TCP.
+//
+//	peer cert DIR             writes DIR/cert.pem and DIR/key.pem
+//	peer serve DIR            serves on 127.0.0.1 with them, prints `addr ADDR`
+//	peer client ADDR DIR SEED runs the case matrix against a server at ADDR
+//
+// A server answers each connection with its line `state VERSION SUITE
+// CURVE ALPN RESUMED EKM` (EKM: 32 bytes exported with the label
+// EXPORTER-xo-interop), then reads to the end and writes it all back. A
+// client checks that line against its own view of the connection and the
+// echo against what it sent: TLS 1.3 under X25519, P-256, P-384 and
+// X25519MLKEM768, TLS 1.2 under four ECDHE-ECDSA suites and three curves,
+// each case twice with one session cache (the second resumed on both
+// sides). Prints `ok CASES BYTES`, or `FAIL WHY` and exits 1. std/evidence/
+// tls/interop/peer/main.xo is the same program in Xo.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const label = "EXPORTER-xo-interop"
+
+func main() {
+	var err error
+	switch {
+	case len(os.Args) == 3 && os.Args[1] == "cert":
+		err = writeCert(os.Args[2])
+	case len(os.Args) == 3 && os.Args[1] == "serve":
+		err = serve(os.Args[2])
+	case len(os.Args) == 5 && os.Args[1] == "client":
+		seed, _ := strconv.ParseInt(os.Args[4], 10, 64)
+		var n, total int
+		n, total, err = client(os.Args[2], os.Args[3], seed)
+		if err == nil {
+			fmt.Printf("ok %d %d\n", n, total)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "usage: peer cert DIR | peer serve DIR | peer client ADDR DIR SEED")
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Println("FAIL", err)
+		os.Exit(1)
+	}
+}
+
+func writeCert(dir string) error {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "xo interop"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"example.com"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	kder, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cert.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kder}), 0o600)
+}
+
+func stateLine(s tls.ConnectionState, ekm []byte) string {
+	return fmt.Sprintf("state %d %d %d %s %t %s", s.Version, s.CipherSuite, s.CurveID, s.NegotiatedProtocol, s.DidResume, hex.EncodeToString(ekm))
+}
+
+func serve(dir string) error {
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
+	if err != nil {
+		return err
+	}
+	cfg := &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}}
+	l, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Println("addr", l.Addr())
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		go func(c *tls.Conn) {
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(60 * time.Second))
+			if err := c.Handshake(); err != nil {
+				fmt.Fprintln(os.Stderr, "handshake:", err)
+				return
+			}
+			s := c.ConnectionState()
+			ekm, err := s.ExportKeyingMaterial(label, nil, 32)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "ekm:", err)
+				return
+			}
+			if _, err := io.WriteString(c, stateLine(s, ekm)+"\n"); err != nil {
+				return
+			}
+			b, err := io.ReadAll(c)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "read:", err)
+				return
+			}
+			c.Write(b)
+			c.CloseWrite()
+		}(c.(*tls.Conn))
+	}
+}
+
+type tcase struct {
+	name   string
+	ver    uint16
+	suite  uint16
+	curve  tls.CurveID
+	protos []string
+}
+
+func cases() []tcase {
+	var cs []tcase
+	for _, cv := range []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.X25519MLKEM768} {
+		cs = append(cs, tcase{fmt.Sprintf("1.3 curve %d", cv), tls.VersionTLS13, 0, cv, nil})
+	}
+	for _, su := range []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA} {
+		for _, cv := range []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384} {
+			cs = append(cs, tcase{fmt.Sprintf("1.2 suite %d curve %d", su, cv), tls.VersionTLS12, su, cv, nil})
+		}
+	}
+	for i := range cs {
+		if i%2 == 0 {
+			cs[i].protos = []string{"h2", "http/1.1"}
+		} else {
+			cs[i].protos = []string{"http/1.1"}
+		}
+	}
+	return cs
+}
+
+func client(addr, dir string, seed int64) (int, int, error) {
+	pemb, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
+	if err != nil {
+		return 0, 0, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pemb) {
+		return 0, 0, fmt.Errorf("no certificate in cert.pem")
+	}
+	x := uint64(seed)*2 + 1
+	n, total := 0, 0
+	for _, tc := range cases() {
+		cache := tls.NewLRUClientSessionCache(4)
+		for round := 0; round < 2; round++ {
+			x ^= x << 13
+			x ^= x >> 7
+			x ^= x << 17
+			size := int(x>>8) % 70000
+			cfg := &tls.Config{
+				ServerName:         "127.0.0.1",
+				RootCAs:            roots,
+				MinVersion:         tc.ver,
+				MaxVersion:         tc.ver,
+				CurvePreferences:   []tls.CurveID{tc.curve},
+				NextProtos:         tc.protos,
+				ClientSessionCache: cache,
+			}
+			if tc.suite != 0 {
+				cfg.CipherSuites = []uint16{tc.suite}
+			}
+			sent, err := one(addr, cfg, tc, round == 1, size, x)
+			if err != nil {
+				return n, total, fmt.Errorf("%s, round %d: %w", tc.name, round, err)
+			}
+			n++
+			total += sent
+		}
+	}
+	return n, total, nil
+}
+
+func one(addr string, cfg *tls.Config, tc tcase, resumed bool, size int, x uint64) (int, error) {
+	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 30 * time.Second}, "tcp", addr, cfg)
+	if err != nil {
+		return 0, fmt.Errorf("dial: %w", err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(60 * time.Second))
+	r := bufio.NewReader(c)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return 0, fmt.Errorf("the server's state line: %w", err)
+	}
+	s := c.ConnectionState()
+	ekm, err := s.ExportKeyingMaterial(label, nil, 32)
+	if err != nil {
+		return 0, fmt.Errorf("ekm: %w", err)
+	}
+	mine := stateLine(s, ekm)
+	if strings.TrimSpace(line) != mine {
+		return 0, fmt.Errorf("the server says %q, the client %q", strings.TrimSpace(line), mine)
+	}
+	if s.Version != tc.ver || (tc.suite != 0 && s.CipherSuite != tc.suite) || s.CurveID != tc.curve && !s.DidResume || s.NegotiatedProtocol != tc.protos[0] || s.DidResume != resumed {
+		return 0, fmt.Errorf("negotiated %q for %s, resumed wanted %t", mine, tc.name, resumed)
+	}
+	msg := make([]byte, size)
+	y := x
+	for i := range msg {
+		y = y*6364136223846793005 + 1442695040888963407
+		msg[i] = byte(y >> 56)
+	}
+	if _, err := c.Write(msg); err != nil {
+		return 0, fmt.Errorf("write: %w", err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		return 0, fmt.Errorf("close_write: %w", err)
+	}
+	back, err := io.ReadAll(r)
+	if err != nil {
+		return 0, fmt.Errorf("read: %w", err)
+	}
+	if !bytes.Equal(back, msg) {
+		return 0, fmt.Errorf("%d bytes back for %d sent", len(back), len(msg))
+	}
+	return size, nil
+}

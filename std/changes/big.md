@@ -1,5 +1,19 @@
 # std/big changes
 
+## 2026-12-05: perf: text in a power-of-two base is linear without division (task #874)
+
+- Kind: perf
+- Commit: this push
+- Found by: the scaling evidence of task #874 (decision 0769): text(16) of 8,000,000 bytes took 880 ms, 93% of it in the divisor conversion (XO_PROF=cpu: convert_words, nat_divmod_basic)
+- Go reference: go1.26.11 math/big natconv.go, nat.itoa's power-of-two branch
+- Test: std/big_test.xo "a power-of-two base prints in linear time (task #874)" (64,000,000 hex digits under 2 s: fails before, passes after) and "power-of-two bases print words, word edges and signs as the divisor path did (task #874)"
+- Shipped in: not yet released
+
+`BigInt.text(b)` for b in 2, 4, 8, 16 and 32, on a number of more than
+one word, now reads each digit's bits from the words with a shift and a
+mask, a digit that spans two words included. The output is unchanged; 16
+million hex digits take 23 ms where they took 880 ms on the Mac.
+
 ## 2026-12-03: test: Go's math/big test tables ported to std/big's tests (task #1297)
 
 - Kind: test

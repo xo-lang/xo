@@ -1852,6 +1852,59 @@ fn convert_words(q0: List[Int], p: Int, lo: Int, hi0: Int, base: Int, nd: Int, b
   }
 }
 
+// A power-of-two base: each digit is a run of bits, taken from the lowest
+// word up with a shift and a mask (Go's nat.itoa power-of-two path). The
+// divisor path costs about 20 times as much: 880 ms for 16 million hex
+// digits on the Mac, task #874.
+fn text_pow2(xn: Bool, xa: List[Int], base: Int, ds: Bytes) -> Str {
+  var shift = 0
+  while (1 << shift) < base {
+    shift += 1
+  }
+  let mask = base - 1
+  // the digits, and a byte for a sign
+  let width = (nat_bit_len(xa) + shift - 1) / shift + 1
+  let buf = raw.bytes_buf(width)
+  let p = raw.bytes_addr(buf)
+  var i = width
+  var w = xa[0]
+  var nbits = 64
+  for k in 1..xa.len() {
+    while nbits >= shift {
+      i -= 1
+      rt.mem_store(p, i, Int(ds[w & mask]), 1)
+      w = w.shr_logical(shift)
+      nbits -= shift
+    }
+    if nbits == 0 {
+      w = xa[k]
+      nbits = 64
+    } else {
+      // a digit across two words: the low word's top bits, then the next
+      w = w | xa[k].wrapping_shl(nbits)
+      i -= 1
+      rt.mem_store(p, i, Int(ds[w & mask]), 1)
+      w = xa[k].shr_logical(shift - nbits)
+      nbits = 64 - (shift - nbits)
+    }
+  }
+  while w != 0 {
+    i -= 1
+    rt.mem_store(p, i, Int(ds[w & mask]), 1)
+    w = w.shr_logical(shift)
+  }
+  if xn {
+    i -= 1
+    rt.mem_store(p, i, 45, 1)
+  }
+  let n = width - i
+  if i > 0 {
+    rt.mem_move(p, p + i, n)
+  }
+  // digits and '-' are ASCII: valid text
+  rt.cast[Bytes, Str](raw.bytes_len(buf, n))
+}
+
 fn bigint_text(x: big.BigInt, base: Int) -> Str {
   if base < 2 || base > 62 {
     fault("invalid base ${base}")
@@ -1873,6 +1926,9 @@ fn bigint_text(x: big.BigInt, base: Int) -> Str {
     nd += 1
   }
   let ds = DIGITS.bytes()
+  if base & (base - 1) == 0 && xa.len() > 1 {
+    return text_pow2(xn, xa, base, ds)
+  }
   if xa.len() > LEAF {
     // Go's itoa: split large numbers recursively by the divisor table
     // log2(10) as a constant: the log call was 3% of bench/perf/big text

@@ -1,0 +1,58 @@
+// std/amqptest's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling amqptest` runs it again
+// at 10n. Shapes: n/100 messages put on a queue and listed ready, and a
+// deep queue over AMQP on loopback: n/1000 messages sent by std/amqp, then
+// all received and accepted (each receive finds the next ready message
+// behind every one before it).
+//
+//   main list | main NAME N one|bytes
+
+use std/amqp
+use std/amqptest
+
+fn main(os: Os) uses (clock, env, net, stdio, sync) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("put_ready n=4000000")
+    os.stdio.println("deep_queue n=4000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let b = amqptest.new(os.clock)
+  b.queue("q")
+  let msg = amqp.Message{body: amqp.Body.Data(sections: [b"0123456789abcdef"])}
+  if name == "put_ready" {
+    let start = os.clock.now()
+    for _ in 0..n / 100 {
+      b.put("q", msg)
+    }
+    let s = b.ready("q").len()
+    let t = os.clock.now() - start
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+    return
+  }
+  let k = n / 1000
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    b.serve(sc.group(), l)
+    let c = amqp.dial(os.net, l.addr(), amqp.ConnOptions{container_id: "scaling", clock: Some(os.clock), sasl: amqp.Sasl.Anonymous, timeout_ms: 30000}).or_fault("dial")
+    let sess = c.begin().or_fault("begin")
+    let snd = c.new_sender(sess, "q").or_fault("sender")
+    let rcv = c.new_receiver(sess, "q", amqp.ReceiverOptions{credit: 100}).or_fault("receiver")
+    let start = os.clock.now()
+    for _ in 0..k {
+      snd.send(msg).or_fault("send")
+    }
+    var s = 0
+    for _ in 0..k {
+      let d = rcv.receive(30000).or_fault("receive")
+      rcv.accept(d).or_fault("accept")
+      s += 1
+    }
+    let t = os.clock.now() - start
+    c.close().or_fault("close")
+    l.close()
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+  }
+}

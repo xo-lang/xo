@@ -1,0 +1,18 @@
+// std/amqptest's interop broker (decision 0769 item 1, task #874): serves
+// a std/amqptest Broker with one queue, "q", on a loopback port, prints
+// `addr HOST:PORT` once it listens, and serves for at most 10 minutes;
+// run.sh stops it by its PID when go-amqp's client is done.
+
+use std/amqptest
+
+fn main(os: Os) uses (clock, net, stdio, sync) {
+  let b = amqptest.new(os.clock)
+  b.queue("q")
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    b.serve(s.group(), l)
+    os.stdio.println("addr ${l.addr()}")
+    os.clock.sleep(600s)
+    l.close()
+  }
+}

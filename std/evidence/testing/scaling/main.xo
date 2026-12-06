@@ -1,0 +1,58 @@
+// std/testing's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling testing` runs it again
+// at 10n. Shapes: hostile_nest of depth n/2 (a string of n bytes), and
+// check_fs over a directory of n/200000 files (each read, stat and
+// sought, the listings compared). fake_db is sql.memory, whose scaling
+// is std/sql's.
+//
+//   main list | main NAME N one|bytes
+
+use std/testing
+
+fn main(os: Os) uses (clock, env, fs, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("nest n=8000000 guard")
+    os.stdio.println("check_fs n=40000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  if name == "nest" {
+    let start = os.clock.now()
+    var s = 0
+    // 30 passes at a size whose string stays small: at 40 million bytes
+    // the 10n run held 573 MB and its page faults, not the work, grew the
+    // time 16.8x (host 1, 2026-12-05)
+    for _ in 0..30 {
+      s += testing.hostile_nest("[", "]", n / 2).len()
+    }
+    let t = os.clock.now() - start
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+    return
+  }
+  let dir = "${temp_dir(os.env)}/xo-scaling-testing-${n}"
+  os.fs.create_dir_all(dir) ?? e => fault("${e}")
+  let k = n / 200000
+  var want: List[Str] = []
+  for i in 0..k {
+    os.fs.write("${dir}/f${i}.txt", "file ${i}\n".bytes()) ?? e => fault("${e}")
+    want.push("f${i}.txt")
+  }
+  let sub = os.fs.sub(dir)
+  let start = os.clock.now()
+  // six passes: one takes under the 10 ms the check needs at n
+  var errs = 0
+  for _ in 0..6 {
+    errs += match testing.check_fs(sub, want) {
+      Ok(_) => 0
+      Err(es) => es.len()
+    }
+  }
+  let t = os.clock.now() - start
+  os.fs.remove_all(dir) ?? e => fault("${e}")
+  if errs != 0 {
+    fault("check_fs found ${errs} errors")
+  }
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${k}")
+}

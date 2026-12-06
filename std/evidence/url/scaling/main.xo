@@ -1,0 +1,65 @@
+// std/url's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling url` runs it again at
+// 10n. Shapes: parse_query of n bytes in 1,000 pairs (Go's limit is
+// 10,000 parameters), query_escape of n
+// bytes, and parse of a URL whose path is n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/url
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse_query n=8000000 guard")
+    os.stdio.println("escape n=8000000")
+    os.stdio.println("long_path n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = StrBuilder.new()
+  if name == "parse_query" {
+    // 1,000 parameters (url.ParseQuery takes at most 10,000), each
+    // value n/1000 bytes with escapes
+    let v = "ab%20cd+e".repeat(n / 9000 + 1)
+    for i in 0..1000 {
+      if i > 0 {
+        b.write("&")
+      }
+      b.write("k${i % 100}=${v}")
+    }
+  } else if name == "escape" {
+    while b.len() < n {
+      b.write("a b/c?d=e&f ")
+    }
+  } else {
+    b.write("https://example.com")
+    while b.len() < n {
+      b.write("/seg%20ment")
+    }
+    b.write("?q=1#frag")
+  }
+  b.freeze().bytes()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "parse_query" {
+    return url.parse_query(s).or_fault(name).all("k7").len()
+  }
+  if name == "escape" {
+    return url.query_escape(s).len()
+  }
+  url.parse(s).or_fault(name).path.len()
+}

@@ -1,0 +1,71 @@
+// std/proctree's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling proctree` runs it again
+// at 10n. Shapes: a tree of n/200000 sleeping children under one shell,
+// started; then its pids listed 60 times, the descendants of the root
+// found in the system's process list 40 times, and the tree spawned,
+// killed and reaped.
+//
+//   main list | main NAME N one|bytes
+
+use std/proctree
+
+fn main(os: Os) uses (clock, env, proc, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("pids n=4000000")
+    os.stdio.println("descendants n=4000000")
+    os.stdio.println("kill n=4000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let k = n / 200000
+  // kill is timed from the spawn to the reap (the kill alone of a tree
+  // small enough for a shared host is under the check's 10 ms floor), in
+  // eight rounds, so no more than k + 1 processes live at once; pids and
+  // descendants from the moment every child is up, in one round
+  var total = Duration.from_nanos(0)
+  var s = 0
+  for _ in 0..(if name == "kill" { 8 } else { 1 }) {
+    let (dt, got) = round(os, name, k)
+    total = total + dt
+    s += got
+  }
+  os.stdio.println("input=${n} work_ns=${total.nanos()} sum=${s}")
+}
+
+fn round(os: Os, name: Str, k: Int) -> (Duration, Int) uses (clock, proc) {
+  let t0 = os.clock.now()
+  let (t, c) = proctree.spawn(os.proc.cmd("/bin/sh", ["-c", "i=0; while [ $i -lt ${k} ]; do sleep 120 & i=$((i+1)); done; wait"])).or_fault("spawn")
+  var up = 0
+  for _ in 0..3000 {
+    up = t.pids().or_fault("pids").len()
+    if up >= k + 1 {
+      break
+    }
+    os.clock.sleep(1ms)
+  }
+  if up < k + 1 {
+    t.kill().ignore_err("cleanup")
+    fault("${up} of ${k + 1} processes up")
+  }
+  let start = if name == "kill" { t0 } else { os.clock.now() }
+  var s = 0
+  if name == "pids" {
+    for _ in 0..200 {
+      s += t.pids().or_fault("pids").len()
+    }
+  } else if name == "descendants" {
+    for _ in 0..150 {
+      s += proctree.descendants(os.proc, c.pid()).or_fault("descendants").len()
+    }
+  }
+  t.kill().or_fault("kill")
+  c.wait().ignore_err("killed: its status is a signal")
+  let dt = os.clock.now() - start
+  if name == "kill" {
+    s = k
+  }
+  t.close()
+  (dt, s)
+}

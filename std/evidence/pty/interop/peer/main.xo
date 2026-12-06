@@ -1,0 +1,125 @@
+// std/pty's side of its interop evidence (decision 0769 item 1, task
+// #874); creack/pty and x/term are the other side (../peer.go.txt).
+//
+//   peer master GO_PEER LINES SEED
+//                     starts GO_PEER child on a std/pty terminal of 33
+//                     rows and 101 columns and checks what creack/pty and
+//                     x/term see there: a terminal, that size, the size
+//                     after set_size, and LINES lines of printable text
+//                     typed through the terminal, each read back as typed;
+//                     prints `ok LINES BYTES`, or `FAIL WHY` and exits 1
+//   peer child N      as creack/pty's child: make_raw on stdin, prints
+//                     `raw`, reads N bytes, prints `done HEX`, restores
+
+use std/pty
+
+fn main(os: Os) uses (clock, env, proc, stdio) {
+  let args = os.env.args()
+  if args.len() == 4 && args[0] == "master" {
+    let lines = Int.parse(args[2]) ?? 0
+    let seed = Int.parse(args[3]) ?? 1
+    match master(os, args[1], lines, seed) {
+      Ok(total) => os.stdio.println("ok ${lines} ${total}")
+      Err(why) => {
+        os.stdio.println("FAIL ${why}")
+        os.proc.exit(1)
+      }
+    }
+    return
+  }
+  if args.len() == 2 && args[0] == "child" {
+    child(os.stdio, Int.parse(args[1]) ?? 0)
+    return
+  }
+  os.stdio.println("usage: peer master GO_PEER LINES SEED | peer child N")
+  os.proc.exit(2)
+}
+
+fn child(io: Stdio, n: Int) uses stdio {
+  let rs = pty.make_raw(io).or_fault("make_raw")
+  io.write(b"raw\r\n").or_fault("write")
+  var b = BytesBuilder.with_capacity(n)
+  while b.len() < n {
+    match io.read_bytes(n - b.len()).or_fault("read") {
+      Some(chunk) => b.write(chunk)
+      None => break
+    }
+  }
+  io.write("done ${b.freeze().to_hex()}\r\n".bytes()).or_fault("write")
+  rs.restore().or_fault("restore")
+}
+
+// reads the terminal until a line holding `want` comes, its rest returned
+struct Lines {
+  p: pty.Pty
+  held: Str
+}
+
+fn next_with(var l: Lines, want: Str) -> Str ! Str uses proc {
+  while true {
+    match l.held.find("\n") {
+      Some(i) => {
+        let line = l.held[0..i].trim_suffix("\r")
+        l.held = l.held[i + 1..]
+        match line.find(want) {
+          Some(k) => return Ok(line[k + want.len()..])
+          None => ()
+        }
+      }
+      None => match l.p.read(65536).map_err(fn(e) { "read: ${e}" })? {
+        Some(b) => l.held = l.held + b.to_str_lossy()
+        None => return Err("the terminal closed before a line with ${want}")
+      }
+    }
+  }
+  Err("unreachable")
+}
+
+fn master(os: Os, go_peer: Str, lines: Int, seed: Int) -> Int ! Str uses (clock, proc) {
+  let (p, c) = pty.start(os.proc, os.proc.cmd(go_peer, ["child"]), size: Some(pty.Size{rows: 33, cols: 101})).map_err(fn(e) { "start: ${e}" })?
+  p.set_read_deadline(os.clock, Some(os.clock.now() + 60s))
+  var l = Lines{p: p, held: ""}
+  let tty = next_with(l, "tty ")?
+  if tty != "yes" {
+    return Err("creack's child sees no terminal: tty ${tty}")
+  }
+  let s0 = next_with(l, "size ")?
+  if s0 != "33 101" {
+    return Err("creack's Getsize gives ${s0}, std/pty set 33 101")
+  }
+  p.set_size(pty.Size{rows: 40, cols: 120}).map_err(fn(e) { "set_size: ${e}" })?
+  p.write(b"size\n").map_err(fn(e) { "write: ${e}" })?
+  let s1 = next_with(l, "size ")?
+  if s1 != "40 120" {
+    return Err("after set_size 40 120 creack's Getsize gives ${s1}")
+  }
+  var x = seed * 2 + 1
+  var total = 0
+  for i in 0..lines {
+    x = x ^ x.wrapping_shl(13)
+    x = x ^ x.shr_logical(7)
+    x = x ^ x.wrapping_shl(17)
+    // printable ASCII, 1 to 200 bytes: a line the cooked terminal passes as typed
+    let k = 1 + (x.shr_logical(8) & 0xffff) % 200
+    var b = BytesBuilder.with_capacity(k + 1)
+    var y = x
+    for _ in 0..k {
+      y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      b.write_byte(UInt8(32 + (y.shr_logical(33) & 0x7fffffff) % 95))
+    }
+    let text = b.freeze()
+    p.write(text + b"\n").map_err(fn(e) { "write ${i}: ${e}" })?
+    let got = next_with(l, "got ")?
+    if got != text.to_hex() {
+      return Err("line ${i}: creack's child read ${got}, typed ${text.to_hex()}")
+    }
+    total += k
+  }
+  p.write(b"quit\n").map_err(fn(e) { "write: ${e}" })?
+  let rc = c.wait().map_err(fn(e) { "wait: ${e}" })?
+  if rc != 0 {
+    return Err("the child exited ${rc}")
+  }
+  p.close()
+  Ok(total)
+}

@@ -1,0 +1,68 @@
+// std/ui's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling ui` runs it again at 10n.
+// Shapes: render of a list of n/40 items with an attribute and escaped
+// text, render of n/1000 elements nested one in the next (deep nesting),
+// and a room frame of a view of n bytes with every 100th byte changed
+// (room_frame's delta) read back with room_view.
+//
+//   main list | main NAME N one|bytes
+
+use std/ui
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("render_wide n=4000000 guard")
+    os.stdio.println("render_deep n=4000000")
+    os.stdio.println("room_delta n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  var page = ui.text("")
+  var last = b""
+  var view = b""
+  if name == "render_wide" {
+    var items: List[ui.Html] = []
+    for i in 0..n / 40 {
+      items.push(ui.el("li", [ui.attr("class", "row r${i % 7}")], [ui.text("item ${i} <&>")]))
+    }
+    page = ui.el("ul", [], items)
+  } else if name == "render_deep" {
+    page = ui.text("leaf")
+    for i in 0..n / 1000 {
+      page = ui.el("div", [ui.attr("id", "d${i}")], [page])
+    }
+  } else {
+    var a = BytesBuilder.with_capacity(n)
+    var b = BytesBuilder.with_capacity(n)
+    var y = 1
+    for i in 0..n {
+      y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      let v = UInt8(y.shr_logical(56))
+      a.write_byte(v)
+      b.write_byte(if i % 100 == 0 { v ^ UInt8(1) } else { v })
+    }
+    last = a.freeze()
+    view = b.freeze()
+  }
+  let start = os.clock.now()
+  var s = 0
+  // passes: one takes under the 10 ms the check needs at n
+  let passes = if name == "render_wide" { 3 } else if name == "render_deep" { 100 } else { 4 }
+  for _ in 0..passes {
+    if name == "room_delta" {
+      let f = ui.room_frame(last, 7, 3, view)
+      let (tick, _, got) = ui.room_view(last, f) ?? fault("not a frame of the view")
+      if got != view {
+        fault("the view read back differs")
+      }
+      s += f.len() + tick
+    } else {
+      s += ui.render(page).len()
+    }
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

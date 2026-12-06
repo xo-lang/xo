@@ -416,3 +416,24 @@ test "std/udp answers as Go's net package (reference internal/goref/udp)" for g:
     g.expect("step", line.bytes(), got.bytes().to_hex())
   }
 }
+
+test "many datagrams move in linear time (scaling guard: self_1k)" uses (clock, net) {
+  // 4,000 datagrams of 1 KiB a socket sends to itself and reads back
+  // (task #874)
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses net {
+    let a = listen(os.net, "127.0.0.1:0").map_err(fn(e) { "${e}" })?
+    let me = a.local_addr()
+    let msg = Bytes.zeroed(1024)
+    var s = 0
+    for _ in 0..4000 {
+      a.write_to(msg, me).map_err(fn(e) { "${e}" })?
+      let (b, _) = a.read_from().map_err(fn(e) { "${e}" })?
+      s += b.len()
+    }
+    a.close()
+    Ok(s)
+  })
+  expect(r) == Ok(4096000)
+  expect(os.clock.now() - start < 2s) == true
+}

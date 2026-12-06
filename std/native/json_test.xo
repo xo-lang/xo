@@ -9,6 +9,7 @@
 // Decoder.Token leaves it out, which these rows had followed).
 use std/embed
 use std/json
+use std/task
 
 const GO_CASES: List[(Str, Str)] = [
   ("", "err EOF"),
@@ -3697,4 +3698,28 @@ test "go_text at the end of a literal, number or escape and for a number past Fl
   }
   // Decoder.Token's text is unchanged: "unexpected EOF"
   expect(show_tokens("tru")) == "ERR invalid JSON: unexpected EOF"
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/json/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a long array parses in linear time (scaling guard: parse_value)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    b.write("[0")
+    for i in 0..500000 {
+      b.write(",\"s${i % 100}\"")
+    }
+    b.write("]")
+    match json.parse_value(b.freeze()).or_fault("parse") {
+      json.Value.List(xs) => xs.len()
+      _ => 0
+    }
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

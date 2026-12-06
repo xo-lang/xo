@@ -9,6 +9,7 @@
 
 use native/rt
 use native/llrt/heapos
+use std/task
 use std/testing
 
 // rt.list_swap2 (decision 0374 step 3a) is here for the same reason. Its
@@ -4915,4 +4916,15 @@ test "Float.log and exp special cases are Go's (task #1439)" {
   expect(fm_hex(Float.from_bits(-0x8000000000000000).exp().to_bits())) == "3ff0000000000000"
   expect(fm_hex(Float.from_bits(0x4086300000000000).exp().to_bits())) == "7ff0000000000000"
   expect(fm_hex(Float.from_bits(-0x3f78b00000000000).exp().to_bits())) == "0000000000000000"
+}
+
+test "a needle that almost matches everywhere is found in linear time (scaling guard: find_near)" uses clock {
+  // 1,000 "a"s then "b" in 8 MB of "a"s: quadratic in a naive search
+  // (task #874)
+  let hay = "a".repeat(8000000)
+  let needle = "${"a".repeat(1000)}b"
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Bool ! Str { Ok(hay.find(needle) == None) })
+  expect(r == Ok(true))
+  expect(os.clock.now() - start < 2s)
 }

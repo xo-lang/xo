@@ -1,0 +1,68 @@
+// std/big's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling big` runs it again at
+// 10n. Shapes: add of two numbers of n/8 bytes, parse of n hex digits,
+// and text(16) of n/2 bytes (multiplication and decimal text are not
+// linear in any library, so they have no row).
+//
+//   main list | main NAME N one|bytes
+
+use std/big
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("add n=16000000 guard")
+    os.stdio.println("parse_hex n=8000000")
+    os.stdio.println("text_hex n=16000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "parse_hex" {
+    return "f0e1d2c3b4a59687".repeat(n / 16).bytes()
+  }
+  var b = BytesBuilder.with_capacity(n / 2)
+  for i in 0..(if name == "add" { n / 8 } else { n / 2 }) {
+    b.write_byte(UInt8((i * 131 + 7) & 255))
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "add" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "parse_hex" {
+    return big.parse(input.to_str() ?? "", 16).or_fault(name).bit_len()
+  }
+  let x = big.from_bytes(input)
+  if name == "text_hex" {
+    return x.text(16).len()
+  }
+  x.add(x).bit_len()
+}

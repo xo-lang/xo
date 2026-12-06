@@ -1,0 +1,45 @@
+// std/udp's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling udp` runs it again at 10n.
+// Shapes, on loopback: n/1024 datagrams of 1,024 bytes a socket sends to
+// itself and reads back (write_to and read_from), and n/16 datagrams of
+// 16 bytes over a connected pair (write and read).
+//
+//   main list | main NAME N one|bytes
+
+use std/udp
+
+fn main(os: Os) uses (clock, env, net, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("self_1k n=40000000 guard")
+    os.stdio.println("pair_16 n=400000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let a = udp.listen(os.net, "127.0.0.1:0").or_fault("listen")
+  let size = if name == "self_1k" { 1024 } else { 16 }
+  let msg = Bytes.zeroed(size)
+  let start = os.clock.now()
+  var s = 0
+  if name == "self_1k" {
+    let me = a.local_addr()
+    for _ in 0..n / size {
+      a.write_to(msg, me).or_fault("write_to")
+      let (b, _) = a.read_from().or_fault("read_from")
+      s += b.len()
+    }
+  } else {
+    let c = udp.dial(os.net, a.local_addr()).or_fault("dial")
+    for _ in 0..n / size {
+      c.write(msg).or_fault("write")
+      let (b, from) = a.read_from().or_fault("read_from")
+      a.write_to(b, from).or_fault("write_to")
+      s += c.read().or_fault("read").len()
+    }
+    c.close()
+  }
+  let t = os.clock.now() - start
+  a.close()
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

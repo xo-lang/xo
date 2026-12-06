@@ -1,0 +1,78 @@
+// std/multipart's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling multipart` runs it again at
+// 10n. Shapes: parse of a body of n/1000 parts of 1,000 bytes, of one
+// part of n bytes, and write of the parts.
+//
+//   main list | main NAME N one|bytes
+
+use std/multipart
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("many_parts n=8000000 guard")
+    os.stdio.println("one_part n=16000000")
+    os.stdio.println("write n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn parts(name: Str, n: Int) -> List[multipart.Part] {
+  var ps: List[multipart.Part] = []
+  if name == "one_part" {
+    ps.push(multipart.Part{name: "f", filename: None, headers: {"Content-Disposition": "form-data; name=\"f\""}, data: Bytes.zeroed(n)})
+    return ps
+  }
+  let d = Bytes.zeroed(1000)
+  for i in 0..n / 1000 {
+    ps.push(multipart.Part{name: "f${i}", filename: None, headers: {"Content-Disposition": "form-data; name=\"f${i}\""}, data: d})
+  }
+  ps
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "write" {
+    return b""
+  }
+  multipart.write(parts(name, n), "XoBoundary0123456789")
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "many_parts" {
+    return 3
+  }
+  if name == "one_part" {
+    return 15
+  }
+  if name == "write" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "write" {
+    return multipart.write(parts(name, n), "XoBoundary0123456789").len()
+  }
+  multipart.parse(input, "XoBoundary0123456789").or_fault(name).len()
+}

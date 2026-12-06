@@ -1,0 +1,196 @@
+// std/tls's side of its interop evidence (decision 0769 item 1, task
+// #874); Go's crypto/tls is the other side (../peer.go.txt, the same
+// program and protocol: its comment has the details).
+//
+//   peer serve DIR             serves on 127.0.0.1 with DIR/cert.pem and
+//                              DIR/key.pem, prints `addr ADDR`
+//   peer client ADDR DIR SEED  runs the case matrix against a server at ADDR;
+//                              prints `ok CASES BYTES`, or `FAIL WHY` and
+//                              exits 1
+
+use std/tls
+
+const LABEL = "EXPORTER-xo-interop"
+
+fn main(os: Os) uses (env, fs, net, proc, stdio, clock) {
+  let args = os.env.args()
+  if args.len() == 2 && args[0] == "serve" {
+    match serve(os, args[1]) {
+      Ok(_) => ()
+      Err(why) => {
+        os.stdio.println("FAIL ${why}")
+        os.proc.exit(1)
+      }
+    }
+    return
+  }
+  if args.len() == 4 && args[0] == "client" {
+    match client(os, args[1], args[2], Int.parse(args[3]) ?? 1) {
+      Ok((n, total)) => os.stdio.println("ok ${n} ${total}")
+      Err(why) => {
+        os.stdio.println("FAIL ${why}")
+        os.proc.exit(1)
+      }
+    }
+    return
+  }
+  os.stdio.println("usage: peer serve DIR | peer client ADDR DIR SEED")
+  os.proc.exit(2)
+}
+
+fn state_line(s: tls.ConnState, ekm: Bytes) -> Str {
+  "state ${s.version} ${s.cipher_suite} ${s.curve_id} ${s.negotiated_protocol} ${s.did_resume} ${ekm.to_hex()}"
+}
+
+fn serve(os: Os, dir: Str) -> () ! Str uses (fs, net, stdio, clock) {
+  let cp = os.fs.read("${dir}/cert.pem").map_err(fn(e) { "cert.pem: ${e}" })?
+  let kp = os.fs.read("${dir}/key.pem").map_err(fn(e) { "key.pem: ${e}" })?
+  let cert = tls.cert(cp, kp).map_err(fn(e) { "cert: ${e}" })?
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [cert], next_protos: ["h2", "http/1.1"]}).map_err(fn(e) { "listen: ${e}" })?
+  os.stdio.println("addr ${l.addr()}")
+  while true {
+    let c = l.accept().map_err(fn(e) { "accept: ${e}" })?
+    c.set_deadline(os.clock, Some(os.clock.now() + 60s))
+    match answer(c) {
+      Ok(_) => ()
+      Err(why) => os.stdio.eprintln("conn: ${why}")
+    }
+    c.close()
+  }
+}
+
+fn answer(c: tls.TlsServerConn) -> () ! Str uses net {
+  c.handshake().map_err(fn(e) { "handshake: ${e}" })?
+  let s = c.state()
+  let ekm = c.export_keying_material(LABEL, None, 32).map_err(fn(e) { "ekm: ${e}" })?
+  c.write("${state_line(s, ekm)}\n".bytes()).map_err(fn(e) { "write: ${e}" })?
+  var b = BytesBuilder.new()
+  while true {
+    match c.read(65536).map_err(fn(e) { "read: ${e}" })? {
+      Some(chunk) => b.write(chunk)
+      None => break
+    }
+  }
+  c.write(b.freeze()).map_err(fn(e) { "write: ${e}" })?
+  c.close_write().map_err(fn(e) { "close_write: ${e}" })?
+  Ok(())
+}
+
+struct Case {
+  name: Str
+  ver: Int
+  suite: Int
+  curve: Int
+  protos: List[Str]
+}
+
+fn cases() -> List[Case] {
+  var cs: List[Case] = []
+  for cv in [tls.X25519, tls.CURVE_P256, tls.CURVE_P384, tls.X25519_MLKEM768] {
+    cs.push(Case{name: "1.3 curve ${cv}", ver: tls.VERSION_TLS13, suite: 0, curve: cv, protos: []})
+  }
+  for su in [tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA] {
+    for cv in [tls.X25519, tls.CURVE_P256, tls.CURVE_P384] {
+      cs.push(Case{name: "1.2 suite ${su} curve ${cv}", ver: tls.VERSION_TLS12, suite: su, curve: cv, protos: []})
+    }
+  }
+  var out: List[Case] = []
+  for i in 0..cs.len() {
+    let c = cs[i]
+    out.push(Case{name: c.name, ver: c.ver, suite: c.suite, curve: c.curve, protos: if i % 2 == 0 { ["h2", "http/1.1"] } else { ["http/1.1"] }})
+  }
+  out
+}
+
+fn client(os: Os, addr: Str, dir: Str, seed: Int) -> (Int, Int) ! Str uses (fs, net, clock) {
+  let pem = os.fs.read("${dir}/cert.pem").map_err(fn(e) { "cert.pem: ${e}" })?
+  let roots = tls.roots(pem).map_err(fn(e) { "roots: ${e}" })?
+  var x = seed * 2 + 1
+  var n = 0
+  var total = 0
+  for tc in cases() {
+    let cache = tls.lru_session_cache(4)
+    for round in 0..2 {
+      x = x ^ x.wrapping_shl(13)
+      x = x ^ x.shr_logical(7)
+      x = x ^ x.wrapping_shl(17)
+      let size = (x.shr_logical(8) & 0x7fffffffffff) % 70000
+      let cfg = tls.ClientConfig{
+        server_name: "127.0.0.1",
+        roots: Some(roots),
+        min_version: tc.ver,
+        max_version: tc.ver,
+        curve_preferences: [tc.curve],
+        next_protos: tc.protos,
+        session_cache: Some(cache),
+        cipher_suites: if tc.suite != 0 { [tc.suite] } else { [] },
+      }
+      let sent = one(os, addr, cfg, tc, round == 1, size, x).map_err(fn(e) { "${tc.name}, round ${round}: ${e}" })?
+      n += 1
+      total += sent
+    }
+  }
+  Ok((n, total))
+}
+
+fn one(os: Os, addr: Str, cfg: tls.ClientConfig, tc: Case, resumed: Bool, size: Int, x: Int) -> Int ! Str uses (net, clock) {
+  let c = tls.dial_config(os.net, addr, cfg, timeout: Some(30s)).map_err(fn(e) { "dial: ${e}" })?
+  c.set_deadline(os.clock, Some(os.clock.now() + 60s))
+  // the server's state line, then what follows it
+  var held = b""
+  var line = ""
+  var rest = b""
+  while true {
+    match c.read(65536).map_err(fn(e) { "read: ${e}" })? {
+      Some(chunk) => {
+        held = held + chunk
+        match held.find(b"\n") {
+          Some(i) => {
+            line = held[0..i].to_str_lossy()
+            rest = held[i + 1..]
+            break
+          }
+          None => ()
+        }
+      }
+      None => {
+        c.close()
+        return Err("the server closed before its state line")
+      }
+    }
+  }
+  let s = c.state()
+  let ekm = c.export_keying_material(LABEL, None, 32).map_err(fn(e) { "ekm: ${e}" })?
+  let mine = state_line(s, ekm)
+  if line != mine {
+    c.close()
+    return Err("the server says '${line}', the client '${mine}'")
+  }
+  if s.version != tc.ver || (tc.suite != 0 && s.cipher_suite != tc.suite) || (s.curve_id != tc.curve && !s.did_resume) || s.negotiated_protocol != tc.protos[0] || s.did_resume != resumed {
+    c.close()
+    return Err("negotiated '${mine}' for ${tc.name}, resumed wanted ${resumed}")
+  }
+  var mb = BytesBuilder.with_capacity(size)
+  var y = x
+  for _ in 0..size {
+    y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    mb.write_byte(UInt8(y.shr_logical(56)))
+  }
+  let msg = mb.freeze()
+  c.write(msg).map_err(fn(e) { "write: ${e}" })?
+  c.close_write().map_err(fn(e) { "close_write: ${e}" })?
+  var back = BytesBuilder.new()
+  back.write(rest)
+  while true {
+    match c.read(65536).map_err(fn(e) { "read: ${e}" })? {
+      Some(chunk) => back.write(chunk)
+      None => break
+    }
+  }
+  c.close()
+  let got = back.freeze()
+  if got != msg {
+    return Err("${got.len()} bytes back for ${msg.len()} sent")
+  }
+  Ok(size)
+}

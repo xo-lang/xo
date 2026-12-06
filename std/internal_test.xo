@@ -1,0 +1,26 @@
+// std/internal's tests: the time budget guard of its scaling evidence
+// (decision 0769, task #874). The primitives' behavior is tested where std
+// and the toolchain use them (the back-end cache's lz4 blocks, the uuid
+// and binary readers).
+
+use std/task
+
+test "lz4 round trips a long text in linear time (scaling guard: compress_text)" uses clock {
+  // 8 MB of text compressed and decompressed; under the budget when the
+  // matcher is linear (task #874)
+  var b = BytesBuilder.with_capacity(8000000)
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < 8000000 {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  let text = b.freeze()
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Bool ! Str {
+    let block = lz4_compress(text)
+    Ok((lz4_decompress(block, 0, text.len()) ?? b"") == text)
+  })
+  expect(r) == Ok(true)
+  expect(os.clock.now() - start < 2s) == true
+}

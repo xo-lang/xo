@@ -1,0 +1,51 @@
+// std/pty's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling pty` runs it again at 10n.
+// Shapes: n bytes a child writes to its terminal read by the master to
+// the end (`head -c N /dev/zero`), and n bytes the master writes in raw
+// mode that the child reads (`head -c N > /dev/null`).
+//
+//   main list | main NAME N one|bytes
+
+use std/pty
+
+fn main(os: Os) uses (clock, env, proc, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("output n=4000000 guard")
+    os.stdio.println("input n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let script = if name == "output" { "head -c ${n} /dev/zero" } else { "head -c ${n} > /dev/null; echo done" }
+  let start = os.clock.now()
+  let (p, c) = pty.start(os.proc, os.proc.cmd("/bin/sh", ["-c", script])).or_fault("start")
+  p.set_read_deadline(os.clock, Some(os.clock.now() + 600s))
+  var s = 0
+  if name == "input" {
+    p.set_raw(true).or_fault("set_raw")
+    let chunk = Bytes.zeroed(4096)
+    var left = n
+    while left > 0 {
+      let k = if left < 4096 { left } else { 4096 }
+      p.write(chunk[0..k]).or_fault("write")
+      left -= k
+    }
+  }
+  while true {
+    match p.read(1 << 16) ?? _ => None {
+      Some(b) => s += b.len()
+      None => break
+    }
+  }
+  let rc = c.wait().or_fault("wait")
+  let t = os.clock.now() - start
+  p.close()
+  if rc != 0 {
+    fault("the child exited ${rc}")
+  }
+  if name == "output" && s != n {
+    fault("read ${s} of ${n} bytes")
+  }
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

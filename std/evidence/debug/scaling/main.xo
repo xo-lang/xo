@@ -1,0 +1,52 @@
+// std/debug's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling debug` runs it again at 10n.
+// Shapes, through the router in the same program: n/1000 GET /sched
+// answers, and one GET /heap with the heap sampler on (every 256 bytes)
+// over n/64 live objects of 64 bytes, a profile of about n/256 samples.
+//
+//   main list | main NAME N one|bytes
+
+use std/debug
+use std/http
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("sched n=40000000 guard")
+    os.stdio.println("heap n=40000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let r = debug.router(os.clock, fn(_r) { true })
+  var live: List[Bytes] = []
+  if name == "heap" {
+    if !debug.heap_start(rate: 256) {
+      fault("the heap sampler did not start")
+    }
+    for i in 0..n / 64 {
+      var b = BytesBuilder.with_capacity(64)
+      b.write_str("${i}".pad_left(64, "x"))
+      live.push(b.freeze())
+    }
+  }
+  let start = os.clock.now()
+  var s = 0
+  if name == "sched" {
+    for _ in 0..n / 1000 {
+      let resp = r.call(http.new_request("GET", "/sched"))
+      if resp.status != 200 {
+        fault("/sched answered ${resp.status}")
+      }
+      s += resp.body.len()
+    }
+  } else {
+    let resp = r.call(http.new_request("GET", "/heap"))
+    if resp.status != 200 {
+      fault("/heap answered ${resp.status}")
+    }
+    s = resp.body.len()
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s} live=${live.len()}")
+}

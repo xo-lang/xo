@@ -1,0 +1,61 @@
+// std/json's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling json` runs it again at
+// 10n. Shapes: parse_value of an array of n/8 numbers and strings,
+// compact of n bytes of indented JSON, and decode of a List[Int] of n/8
+// numbers.
+//
+//   main list | main NAME N one|bytes
+
+use std/json
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse_value n=8000000 guard")
+    os.stdio.println("compact n=8000000")
+    os.stdio.println("decode_list n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = StrBuilder.new()
+  b.write("[")
+  var i = 0
+  while b.len() < n {
+    if i > 0 {
+      b.write(if name == "compact" { ",\n  " } else { "," })
+    }
+    if name == "parse_value" && i % 2 == 1 {
+      b.write("\"s${i % 100}\"")
+    } else {
+      b.write("${i % 100000}")
+    }
+    i += 1
+  }
+  b.write("]")
+  b.freeze().bytes()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "compact" {
+    return json.compact(s).or_fault(name).len()
+  }
+  if name == "decode_list" {
+    return json.decode[List[Int]](input).or_fault(name).len()
+  }
+  match json.parse_value(s).or_fault(name) {
+    json.Value.List(xs) => xs.len()
+    _ => 0
+  }
+}

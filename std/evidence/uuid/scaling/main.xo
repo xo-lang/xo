@@ -1,0 +1,63 @@
+// std/uuid's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling uuid` runs it again at
+// 10n. Shapes: n/36 parse of UUID text, and n/36 display.
+//
+//   main list | main NAME N one|bytes
+
+use std/uuid
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse n=8000000 guard")
+    os.stdio.println("display n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "parse" {
+    return 2
+  }
+  if name == "display" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let u = uuid.parse("f47ac10b-58cc-4372-a567-0e02b2c3d479").or_fault(name)
+  var s = 0
+  for i in 0..n / 36 {
+    if name == "display" {
+      s += u.display().len()
+    } else {
+      s += uuid.parse("f47ac10b-58cc-4372-a567-0e02b2c3d4${(i % 90) + 10}").or_fault(name).version()
+    }
+  }
+  s
+}

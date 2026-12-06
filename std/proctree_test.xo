@@ -3,6 +3,8 @@
 // follow what Go programs check after Setpgid plus kill(-pgid): the
 // grandchild a shell started in the background is gone too.
 
+use std/task
+
 /// Whether pid is listed and not a zombie of ours, after up to 3 s: a
 /// killed grandchild is handed to init, which reaps it a moment later.
 fn gone(p: Proc, clock: Clock, pid: Int) -> Bool ! ProcErr uses (proc, clock) {
@@ -223,4 +225,30 @@ test "spawn carries generated argument and environment bytes" for g: testing.Gen
     lines.push(argenv_hex(v))
   }
   g.expect("argenv", lines.join("\n").bytes(), out.stdout.to_hex())
+}
+
+test "a tree of 100 children is killed in linear time (scaling guard: kill)" uses (proc, clock) {
+  // 100 sleeping children under one shell, all up before the clock, then
+  // the tree killed and reaped (task #874)
+  if target.os == TargetOs.Windows {
+    return
+  }
+  let (t, c) = spawn(os.proc.cmd("/bin/sh", ["-c", "i=0; while [ $i -lt 100 ]; do sleep 120 & i=$((i+1)); done; wait"]))?
+  var up = 0
+  for _ in 0..1000 {
+    up = t.pids()?.len()
+    if up >= 101 {
+      break
+    }
+    os.clock.sleep(10ms)
+  }
+  expect(up) == 101
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses proc {
+    t.kill().map_err(fn(e) { "${e}" })?
+    Ok(c.wait().map_err(fn(e) { "${e}" })?)
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
+  t.close()
 }

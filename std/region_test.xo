@@ -3,6 +3,7 @@
 // bytes written.
 
 use std/binary
+use std/task
 use std/testing
 
 fn sample() -> Bytes {
@@ -262,4 +263,24 @@ test "std/region reads a file's bytes through slices of slices, as a model of th
   let d = file[so + so2..so + so2 + sn2]
   let at = "len ${l} slice ${so}+${sn}, ${so2}+${sn2}, kind ${kind} at ${i} n ${n}"
   expect("${at}: ${r.len()} ${rg_got(s, kind, i, n)}") == "${at}: ${l} ${rg_want(d, kind, i, n)}"
+}
+
+test "a large file reads in linear time (scaling guard: u32_scan)" uses clock {
+  // 8 MiB across many pieces, every u32 read unaligned; well under the
+  // budget when linear (task #874)
+  let n = 8 * 1024 * 1024
+  os.fs.write("region_scan.bin", Bytes.zeroed(n)) ?? e => fault("${e}")
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let m = map(os.fs, "region_scan.bin").map_err(fn(e) { "${e}" })?
+    var s = 0
+    var i = 1
+    while i + 4 <= n {
+      s += m.u32_le(i)
+      i += 4
+    }
+    Ok(s)
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

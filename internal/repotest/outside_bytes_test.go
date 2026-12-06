@@ -86,7 +86,7 @@ func TestOutsideBytesValidated(t *testing.T) {
 		"std/native/llrt/raw.xo":         2, // the conversion helpers themselves
 		"std/native/llrt/scan.xo":        1, // text_of: validates
 		"std/native/llrt/neturl_test.xo": 1, // the url_parse property (task #1539): the generator's bytes, invalid UTF-8 included, as the retired httpurl harness gave the parser
-		"std/native/big.xo":              1, // bigint_text: ASCII digits and '-' it wrote itself
+		"std/native/big.xo":              2, // bigint_text and its power-of-two path (task #874): ASCII digits and '-' it wrote itself
 		"std/native/internal.xo":         1, // uuid_text_words: 36 ASCII bytes it wrote itself (hex digits and dashes)
 		"std/native/prelude.xo":          2, // bytebuffer_read_until: an unchecked view of Bytes, cast back to Bytes in the same expression (no Str escapes); bytes_into_builder: the Bytes's own buffer handed to rs_append and cast to BytesBuilder (decision 0722; no Str escapes)
 	}

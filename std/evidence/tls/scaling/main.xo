@@ -1,0 +1,84 @@
+// std/tls's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling tls` runs it again at 10n.
+// Shapes, over loopback TCP to a std/tls server in the same program: n
+// bytes through one TLS 1.3 connection (records sealed, opened and
+// echoed as a count), n bytes through one TLS 1.2 connection, and n/200000
+// connections each with a full handshake.
+//
+//   main list | main NAME N one|bytes
+
+use std/tls
+use std/x509
+
+fn main(os: Os) uses (clock, env, net, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("bulk13 n=40000000 guard")
+    os.stdio.println("bulk12 n=40000000")
+    os.stdio.println("handshakes n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("self_signed")
+  let cert = tls.cert(cp, kp).or_fault("cert")
+  let roots = tls.roots(cp).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [cert]}).or_fault("listen")
+  let addr = l.addr()
+  scope sc {
+    sc.spawn_background(fn() {
+      while true {
+        let c = l.accept() ?? _ => break
+        // the count of bytes read to the end, as text
+        var got = 0
+        while true {
+          match c.read(1 << 20) ?? _ => None {
+            Some(b) => got += b.len()
+            None => break
+          }
+        }
+        c.write("${got}".bytes()).ignore_err("the client may be gone")
+        c.close()
+      }
+    })
+    let ver = if name == "bulk12" { tls.VERSION_TLS12 } else { tls.VERSION_TLS13 }
+    let cfg = tls.ClientConfig{server_name: "127.0.0.1", roots: Some(roots), min_version: ver, max_version: ver}
+    let chunk = Bytes.zeroed(1 << 16)
+    let start = os.clock.now()
+    var s = 0
+    if name == "handshakes" {
+      for _ in 0..n / 200000 {
+        s += one(os.net, addr, cfg, b"", 0)
+      }
+    } else {
+      s = one(os.net, addr, cfg, chunk, n)
+    }
+    let t = os.clock.now() - start
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+  }
+}
+
+// a connection that sends n bytes in chunks and reads the server's count
+fn one(net: Net, addr: Str, cfg: tls.ClientConfig, chunk: Bytes, n: Int) -> Int uses net {
+  let c = tls.dial_config(net, addr, cfg).or_fault("dial")
+  var left = n
+  while left > 0 {
+    let k = if left < chunk.len() { left } else { chunk.len() }
+    c.write(chunk[0..k]).or_fault("write")
+    left -= k
+  }
+  c.close_write().or_fault("close_write")
+  var back = b""
+  while true {
+    match c.read(64).or_fault("read") {
+      Some(b) => back = back + b
+      None => break
+    }
+  }
+  c.close()
+  let got = Int.parse(back.to_str_lossy()) ?? -1
+  if got != n {
+    fault("the server counted ${got} of ${n}")
+  }
+  got
+}

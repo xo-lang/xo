@@ -1,0 +1,45 @@
+// std/protoparse's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling protoparse` runs it again at
+// 10n. Shapes: parse of a .proto file of n/60 messages, and tokens of
+// it.
+//
+//   main list | main NAME N one|bytes
+
+use std/protoparse
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse n=2000000 guard")
+    os.stdio.println("tokens n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = StrBuilder.new()
+  b.write("syntax = \"proto3\";\npackage t;\n")
+  var i = 0
+  while b.len() < n {
+    b.write("message M${i} { int64 a = 1; string b = 2; }\n")
+    i += 1
+  }
+  b.freeze().bytes()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "tokens" {
+    return protoparse.tokens(s).or_fault(name).len()
+  }
+  protoparse.parse(s).or_fault(name).messages.len()
+}

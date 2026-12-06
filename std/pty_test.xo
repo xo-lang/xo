@@ -8,6 +8,8 @@
 // and not yet read once the child is reaped
 // (knowledgebase/gotchas/pty-darwin-master-and-ctty.md).
 
+use std/task
+
 /// Everything the terminal's side wrote until the end (every holder of
 /// the slave closed it), as text.
 fn drain(p: Pty) -> Str ! ProcErr uses proc {
@@ -269,4 +271,21 @@ test "a child that writes and exits before the first read keeps its output" uses
     expect(c.wait()) == Ok(0)
     p.close()
   }
+}
+
+test "a child's long output reads in linear time (scaling guard: output)" uses (proc, clock) {
+  // 2 MB a child writes to its terminal, read to the end (task #874)
+  let t0 = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses proc {
+    let (p, c) = start(os.proc, os.proc.cmd("/bin/sh", ["-c", "head -c 2000000 /dev/zero"])).map_err(fn(e) { "${e}" })?
+    var s = 0
+    while let Some(b) = p.read(1 << 16).map_err(fn(e) { "${e}" })? {
+      s += b.len()
+    }
+    c.wait().map_err(fn(e) { "${e}" })?
+    p.close()
+    Ok(s)
+  })
+  expect(r) == Ok(2000000)
+  expect(os.clock.now() - t0 < 2s) == true
 }

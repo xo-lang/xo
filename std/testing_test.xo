@@ -6430,3 +6430,11 @@ test "std/tls's server echoes a 33 byte legacy session id, as Go's does" uses (n
   }
 }
 
+
+test "a deep nest builds in linear time (scaling guard: nest)" uses clock {
+  // depth 4,000,000: an 8 MB string (task #874)
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str { Ok(hostile_nest("[", "]", 4000000).len()) })
+  same(r.ok() == Some(8000000), "hostile_nest of depth 4,000,000 within the budget")
+  same(os.clock.now() - start < 2s, "under 2 s of wall time")
+}

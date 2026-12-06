@@ -1,6 +1,7 @@
 // Go's net/netip (go1.26.1) ParseAddr (with BitLen, As16, Zone, String, the Is
 // predicates, Unmap().Is4, AsSlice) and ParsePrefix (String, Masked, Contains
 // of fixed probes) on netip_test.go style and random inputs (decision 0287).
+use std/task
 const ADDRS: List[(Str, Result[(Int, Str, Str, Str, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Str), Str])] = [
   ("1.2.3.4", Ok((32, "00000000000000000000ffff01020304", "", "1.2.3.4", false, false, false, false, false, false, true, "01020304"))),
   ("0.0.0.0", Ok((32, "00000000000000000000ffff00000000", "", "0.0.0.0", false, false, false, true, false, false, true, "00000000"))),
@@ -3954,4 +3955,23 @@ test "a Prefix past its family's length is invalid, as Go's (task #1357)" {
   expect(bad) == []
   expect(Prefix{addr: nt_addr("1.2.3.4"), len: 32}.is_valid()) == true
   expect(Prefix{addr: nt_addr("1.2.3.4"), len: 32}.is_single_ip()) == true
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/netip/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many addresses parse in linear time (scaling guard: addrs)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = 0
+    for i in 0..300000 {
+      s += if parse_addr("192.168.${i % 256}.${(i / 256) % 256}").or_fault("parse").is_4() { 1 } else { 0 }
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }
