@@ -3252,6 +3252,57 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
 
     ;; records that resource r passed its ceiling: the budget's scope is
     ;; canceled
+    ;; records the first ceiling of $b (scope over) its use passed: cpu,
+    ;; steps, alloc, the order $bud_charge checks them
+    (func $bud_over_end (param $b i32)
+      local.get $b
+      i64.load offset=8
+      i64.const 0
+      i64.gt_s
+      local.get $b
+      i64.load offset=32
+      local.get $b
+      i64.load offset=8
+      i64.gt_s
+      i32.and
+      if
+        local.get $b
+        i32.const 1
+        call $bud_pass
+        return
+      end
+      local.get $b
+      i64.load offset=24
+      i64.const 0
+      i64.gt_s
+      local.get $b
+      i64.load offset=48
+      local.get $b
+      i64.load offset=24
+      i64.gt_s
+      i32.and
+      if
+        local.get $b
+        i32.const 3
+        call $bud_pass
+        return
+      end
+      local.get $b
+      i64.load offset=16
+      i64.const 0
+      i64.gt_s
+      local.get $b
+      i64.load offset=40
+      local.get $b
+      i64.load offset=16
+      i64.gt_s
+      i32.and
+      if
+        local.get $b
+        i32.const 2
+        call $bud_pass
+      end)
+
     (func $bud_pass (param $b i32) (param $r i32)
       local.get $b
       i32.load offset=56
@@ -3572,6 +3623,11 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $b
       i32.const 0
       i32.store offset=60
+      ;; a ceiling passed since the last poll is passed all the same
+      ;; (llrt budget.xo over_at_end, task #1566); the node is 0, so
+      ;; $bud_pass cancels nothing
+      local.get $b
+      call $bud_over_end
       local.get $b
       i32.load offset=56
       local.set $r

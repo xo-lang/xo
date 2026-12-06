@@ -1,5 +1,19 @@
 # std/task changes
 
+## 2026-12-05: fix: with_budget reports a ceiling passed between polls
+
+- Kind: fix
+- Commit: this push
+- Found by: xo-lang-2's scaling guards (#874): a with_budget body of std work ended past its cpu ceiling and returned Ok (task #1566)
+- Go reference: none (Go has no budgets)
+- Test: std/task_test.xo "with_budget reports a ceiling a body passed between polls when it ends (task #1566)": Ok before, Err(Exceeded) after
+
+Ceilings were checked only at polls, every 1024 steps of the program's
+own code, and std code is never polled; the end of a budget charged
+what was used without checking it. `with_budget` now checks the
+ceilings when its body ends and returns `Err(Exceeded(...))` for one
+that was passed (native backends and wasm).
+
 ## 2026-12-04: fix: wasm: a sleep is canceled by a timeout in a test module, and a fired deadline is restored
 
 - Kind: fix

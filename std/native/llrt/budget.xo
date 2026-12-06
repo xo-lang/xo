@@ -105,6 +105,26 @@ fn pass(b: Int, r: Int) {
   }
 }
 
+/// Records the first ceiling of b, whose scope is over, that what it
+/// used passed (1 cpu, 3 steps, 2 alloc, the order charge checks them),
+/// unless one was already recorded; nothing is left to cancel.
+fn over_at_end(b: Int) {
+  if aload(b, B_OVER, ACQUIRE) != 0 {
+    return
+  }
+  var r = 0
+  if ld(b, B_CPU) > 0 && aload(b, B_USED_CPU, RELAXED) > ld(b, B_CPU) {
+    r = 1
+  } else if ld(b, B_STEPS) > 0 && aload(b, B_USED_STEPS, RELAXED) > ld(b, B_STEPS) {
+    r = 3
+  } else if ld(b, B_ALLOC) > 0 && aload(b, B_USED_ALLOC, RELAXED) > ld(b, B_ALLOC) {
+    r = 2
+  }
+  if r != 0 {
+    let _ = rt.slot_cas[Int](b + B_OVER, 0, 0, r, ACQ_REL)
+  }
+}
+
 /// The innermost budget of b's chain that passed a ceiling, or 0.
 fn exceeded(b0: Int) -> Int {
   var b = b0
@@ -337,6 +357,10 @@ pub fn end(s: Int) -> Int {
   // the scope is over: a task still under b cancels nothing
   st(b, B_NODE, 0)
   pool.unlock(b + B_MU)
+  // a ceiling passed since the last poll (code that is never polled, as
+  // std's, or a body that ended within a quantum) is passed all the
+  // same: with_budget returns Exceeded (task #1566: it returned Ok)
+  over_at_end(b)
   let r = aload(b, B_OVER, ACQUIRE)
   release(b)
   if r == 0 || rt.mem_load(c, ctx.C_FAULTING, 4) != 0 {

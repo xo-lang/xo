@@ -233,6 +233,17 @@ test "with_timeout gives the value, the failure, or TimedOut, and deadline is se
   expect(inner) == Ok(true)
 }
 
+// n rounds of xorshift: work no compiler folds into a closed form
+fn mix(n: Int) -> Int {
+  var x = 88172645463325252
+  for _ in 0..n {
+    x = x ^ x.wrapping_shl(13)
+    x = x ^ x.shr_logical(7)
+    x = x ^ x.wrapping_shl(17)
+  }
+  x & 1023
+}
+
 fn sum_to(n: Int) -> Int {
   var s = 0
   for i in 0..n {
@@ -250,6 +261,21 @@ test "with_budget keeps a call within its budget, or without ceilings, and passe
   expect(with_budget(os.clock, budget(steps: 10000), fn() -> Int ! Str { sum_to(100) })) == Ok(4950)
   expect(with_budget(os.clock, budget(), fn() -> Int ! Str { sum_to(100000) })) == Ok(4999950000)
   expect(with_budget(os.clock, budget(steps: 10000), fn() -> Int ! Str { Err("bad") })) == Err(Budgeted.Failed("bad"))
+}
+
+test "with_budget reports a ceiling a body passed between polls when it ends (task #1566)" {
+  // this file's code is never polled (std code): the body runs to its end,
+  // and the ceiling it passed is reported then, not Ok
+  expect(with_budget(os.clock, budget(alloc: 4096), fn() -> Int ! Str {
+    var l: List[Int] = []
+    for i in 0..100000 {
+      l.push(i)
+    }
+    l.len()
+  })) == Err(Budgeted.Exceeded("alloc"))
+  expect(with_budget(os.clock, budget(cpu: 1ms), fn() -> Int ! Str { mix(50000000) })) == Err(Budgeted.Exceeded("cpu"))
+  // within its ceilings it still returns the body's result
+  expect(with_budget(os.clock, budget(alloc: 1 << 30, cpu: 60s), fn() -> Int ! Str { sum_to(1000) })) == Ok(499500)
 }
 
 test "a semaphore never lets more than its permits in (errgroup TestGoLimit, semaphore TestWeighted)" {

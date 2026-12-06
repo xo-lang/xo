@@ -3463,7 +3463,10 @@ every function that calls user code, so under a budget a pure loop or a
 recursion is a cancellation point. The polls are compiled only into a
 program that calls `with_budget` somewhere (one without a budget is
 unchanged); there they cost a nil check outside a budget. Ceilings are checked every 1024 steps of a thread (the last
-quantum before a `steps` ceiling is shortened to hit it exactly).
+quantum before a `steps` ceiling is shortened to hit it exactly). A ceiling passed
+after the last check (a body that ends within a quantum, or std code,
+which is not polled) is still reported: when the body ends,
+`with_budget` returns `Err(Exceeded(...))`.
 Deferred code runs shielded and is not unwound; budgeted shielded code
 that goes past twice a ceiling faults (`XO-F008`). Limits: on the Go
 backend `alloc` is the process wide allocation since the budget started
