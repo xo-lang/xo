@@ -19,6 +19,8 @@ struct Opts {
   embed_builds: Map[Str, Bytes] = {}
   embed_build_inputs: Map[Str, List[Str]] = {}
   std: Str = "std"
+  /// --std was given (it, not the binary's own tree, names std)
+  std_set: Bool = false
   wd: Str = ""
   cc: Str = ""
   out: Str = ""
@@ -650,6 +652,12 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
       }
     }
     o.std_module_arg = o.std_module
+    // the binary's std is not the checkout's being tested (task #1589)
+    let other = std_tree_mismatch(os, o.wd, o.std, o.std_set, o.std_module)
+    if !other.is_empty() {
+      os.stdio.eprintln("xo test: ${other}")
+      os.proc.exit(2)
+    }
     // a --fuzz run of a module whose property tests live in another
     // module's test file (std_prop_tests) loads that module's tests too,
     // beside the module's own, and runs the properties the pattern names
@@ -820,6 +828,7 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
     o.topts.run = v
   } else if name == "std" {
     o.std = v
+    o.std_set = true
   } else if name == "std-module" {
     o.std_module = v
   } else if name == "grace" {
@@ -1018,6 +1027,93 @@ fn resolve_std_module(os: Os, std: Str, m: Str) -> Result[Str, Str] {
     return Err("the std module ${m} has no tests${did_you_mean(m, tested)}")
   }
   Err("no std module ${m}${did_you_mean(m, tested)}")
+}
+
+/// Task #1589 (gotchas/worktree-bin-xo-reads-its-own-std.md): xo reads
+/// the std beside its binary (check.std_dir), so a bin/xo borrowed from
+/// another checkout tested that checkout's copy of module m, not the
+/// one in the checkout it ran in: edits were ignored, and effect
+/// properties were classified by the other tree. The message (empty when
+/// all is well) when wd is inside an Xo checkout (an ancestor holding
+/// std/prelude.xo and compiler/) whose std is not std, and m's files
+/// differ between the two; --std or XO_STD names the tree on purpose.
+fn std_tree_mismatch(os: Os, wd: Str, std: Str, std_set: Bool, m: Str) -> Str {
+  if std_set || !(os.env.get("XO_STD") ?? "").is_empty() {
+    return ""
+  }
+  let here = checkout_std(os, wd)
+  let mine = clean_path(abs_of(wd, std))
+  if here.is_empty() || here == mine {
+    return ""
+  }
+  let rel = if m.starts_with("std/") { m["std/".len()..] } else { m }
+  if module_files_same(os, "${mine}/${rel}", "${here}/${rel}") {
+    return ""
+  }
+  "this xo reads the std beside its binary (${mine}), whose ${m} differs from this checkout's (${here}): run this checkout's own bin/xo (go run ./scripts/xobuild), or pass --std=${here}"
+}
+
+/// The std of the Xo checkout holding wd (its nearest ancestor with
+/// std/prelude.xo and a compiler directory), cleaned, or "".
+fn checkout_std(os: Os, wd: Str) -> Str {
+  var d = clean_path(wd)
+  while !d.is_empty() {
+    if (os.fs.exists("${d}/std/prelude.xo").ok() ?? false) && os.fs.read_dir("${d}/compiler").is_ok() {
+      return "${d}/std"
+    }
+    let up = clean_path("${d}/..")
+    if up == d {
+      break
+    }
+    d = up
+  }
+  ""
+}
+
+/// Whether module p (P.xo, P_test.xo and the like beside it, or the .xo
+/// files of directory P) has the same files with the same bytes in both
+/// trees (a and b are the module's path in each).
+fn module_files_same(os: Os, a: Str, b: Str) -> Bool {
+  let base = a.split("/").last() ?? ""
+  let da = a[0..a.len() - base.len()]
+  let db = b[0..b.len() - base.len()]
+  var names: List[Str] = []
+  for e in os.fs.read_dir(da).ok() ?? [] {
+    if !e.is_dir && e.name.ends_with(".xo") && (e.name == "${base}.xo" || e.name.starts_with("${base}_")) {
+      names.push(e.name)
+    }
+  }
+  for e in os.fs.read_dir(db).ok() ?? [] {
+    if !e.is_dir && e.name.ends_with(".xo") && (e.name == "${base}.xo" || e.name.starts_with("${base}_")) && !names.contains(e.name) {
+      names.push(e.name)
+    }
+  }
+  var pairs: List[(Str, Str)] = []
+  for n in names {
+    pairs.push(("${da}${n}", "${db}${n}"))
+  }
+  var sub: List[Str] = []
+  for e in os.fs.read_dir(a).ok() ?? [] {
+    if !e.is_dir && e.name.ends_with(".xo") {
+      sub.push(e.name)
+    }
+  }
+  for e in os.fs.read_dir(b).ok() ?? [] {
+    if !e.is_dir && e.name.ends_with(".xo") && !sub.contains(e.name) {
+      sub.push(e.name)
+    }
+  }
+  for n in sub {
+    pairs.push(("${a}/${n}", "${b}/${n}"))
+  }
+  for (x, y) in pairs {
+    let bx = os.fs.read(x).ok()
+    let by = os.fs.read(y).ok()
+    if bx != by {
+      return false
+    }
+  }
+  true
 }
 
 /// Whether p (a path under std without .xo) is a module: P.xo or a

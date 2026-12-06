@@ -20,3 +20,12 @@ Fix: run a worktree's std tests with its own bin/xo (scripts/xobuild under
 heavy.sh), or pass `--std=$PWD/std` to a borrowed binary. Then edits to
 the cwd's std apply (and --std points the internal/goref lookup at the
 same tree).
+
+Guard (2026-12-05, task #1589): `xo test --std-module=M` run inside an Xo
+checkout (an ancestor of the working directory holding std/prelude.xo and
+compiler/) whose std/M files differ from those of the std beside the
+binary exits 2, naming the checkout's std for --std. --std or XO_STD
+names the tree on purpose and skips the check; the same files (a cached
+xo's copy of this checkout's std) pass. A directory test (no
+--std-module) is not checked: it tests its own directory, and its std
+imports come from the binary's tree.
