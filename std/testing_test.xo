@@ -5847,3 +5847,21 @@ test "FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (t
   }
   g.expect("mux", input, out.join("\n").bytes().to_hex())
 }
+
+// A backslash is a name character on macOS and Linux (spec 3.1): MemFs
+// read "a\b/c.txt" as a/b/c.txt, and glob("a\b/c.txt") listed a/b/c.txt;
+// in a pattern it escapes the next character, as in Go's filepath.Glob
+// (task #1555).
+test "MemFs and glob keep a backslash in a name off Windows" {
+  if target.os == TargetOs.Windows {
+    return
+  }
+  os.fs.write("a/b/c.txt", b"slash") ?? e => fault("${e}")
+  os.fs.write("x\\y", b"back") ?? e => fault("${e}")
+  same(os.fs.read("a\\b/c.txt").is_ok() == false, "a\\b/c.txt is no path to a/b/c.txt")
+  same((os.fs.read_text("x\\y") ?? e => fault("${e}")) == "back", "x\\y is one name")
+  same((os.fs.exists("x/y") ?? e => fault("${e}")) == false, "x\\y made no directory x")
+  same((os.fs.glob("a\\b/c.txt") ?? e => fault("${e}")) == [], "glob a\\b/c.txt: \\b is an escaped b")
+  same((os.fs.glob("a/\\b/c.txt") ?? e => fault("${e}")) == ["a/b/c.txt"], "glob a/\\b/c.txt")
+  same((os.fs.glob("x\\\\y") ?? e => fault("${e}")) == ["x\\y"], "glob of an escaped backslash")
+}

@@ -1,5 +1,18 @@
 # std/testing changes
 
+## 2026-12-05: fix: MemFs keeps a backslash in a name off Windows (task #1555)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1554's check_fs probe of MemFs against the real Fs (xo-lang-2)
+- Go reference: path/filepath Glob on unix (\ escapes), os on unix (\ is a name character)
+- Test: std/testing_test.xo "MemFs and glob keep a backslash in a name off Windows" fails at the base (52 of 53) and passes
+- Shipped in: not yet released
+
+A test's MemFs read every `\\` in a path as `/` on every OS, so
+`read("a\\b/c.txt")` opened `a/b/c.txt` where the real Fs answers
+NotFound; off Windows it is now a name character, as spec 3.1 says.
+
 ## 2026-12-05: FakeNet routing in a Go reference property (task #1539)
 
 - Kind: test

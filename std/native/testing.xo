@@ -383,7 +383,12 @@ fn memfs_trim(s: Str) -> Str {
 // memfs_resolve maps a path given to the view to a path relative to the
 // file system's root; None when a sub view's path escapes it.
 fn memfs_resolve(f: Fs, given: Str) -> Str? {
-  let p = given.replace("\\", "/")
+  // \ separates only on Windows, as for the real Fs (spec 3.1; task #1555:
+  // MemFs read "a\\b/c" as a/b/c on macOS and Linux)
+  let p = match target.os {
+    TargetOs.Windows => given.replace("\\", "/")
+    _ => given
+  }
   if (rt.fs_mode(f) & 1) != 0 {
     var depth = 0
     for seg in p.split("/") {

@@ -1211,7 +1211,9 @@ fn count_errors(fs: Fs, path: Str) -> Int ! FsErr uses fs.read {
 - `glob(pattern)` lists the paths matching `pattern`, sorted, relative to
   the capability root as the pattern is written: `*` (any run of
   characters but `/`), `?`, `[abc]`, `[a-z]`, `[^a]` in a segment, and a
-  segment `**` for any number of directories (zero included). Names that
+  segment `**` for any number of directories (zero included); off Windows
+  `\\` escapes the next character (`\\*` is a literal `*`), as in Go's
+  `filepath.Glob`, and on Windows it separates as `/` does. Names that
   start with `.` match only a segment that starts with `.`. A missing
   directory matches nothing; a malformed pattern is `Io(pattern, "bad
   pattern: ...")`. It works through `read_dir`, so attenuation applies.

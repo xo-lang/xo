@@ -6739,7 +6739,9 @@ fn fs_glob(f: Fs, pattern: Str) -> List[Str] ! FsErr uses fs.read {
   if let Some(u) = userfs.user(f) {
     return u.glob(pattern)
   }
-  let pat = pattern.replace("\\", "/")
+  // \ separates only on Windows; elsewhere it is glob_match's escape, as in
+  // Go's filepath.Glob (task #1555: "a\\b/c" matched a/b/c on macOS)
+  let pat = fs_slash(pattern)
   let segs = trim_slashes(pat).split("/")
   for s in segs {
     if glob_match(s, "") < 0 {

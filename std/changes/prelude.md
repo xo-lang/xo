@@ -28,6 +28,20 @@ function that builds the set and scans in one frame, as trim_chars has
 since task #302; before, the set path's call needed a frame in the entry
 function and the byte path was a call of its own.
 
+## 2026-12-05: fix: glob keeps a backslash off Windows (task #1555)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1554's check_fs probe of MemFs against the real Fs (xo-lang-2)
+- Go reference: path/filepath Glob on unix (\ escapes), os on unix (\ is a name character)
+- Test: std/testing_test.xo "MemFs and glob keep a backslash in a name off Windows" fails at the base (52 of 53) and passes
+- Shipped in: not yet released
+
+On macOS, Linux, FreeBSD and WASI, Fs.glob turned each `\\` of a pattern
+into `/`, so `glob("a\\b/c.txt")` listed `a/b/c.txt`. It now leaves it
+to the matcher, where it escapes the next character, as Go's
+filepath.Glob does there; Windows still reads it as a separator.
+
 ## 2026-12-05: perf: an Int's text alone is one string sized once (task #1546)
 
 - Kind: perf
