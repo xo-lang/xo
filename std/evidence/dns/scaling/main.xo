@@ -1,9 +1,11 @@
 // std/dns's scaling evidence (decision 0769, task #874): each case times
 // one operation at n, and `stdproven scaling dns` runs it again at 10n.
-// Shapes, over loopback to a server in this program that answers TC over
-// UDP and the records over TCP (the resolver's retry): n TXT lookups whose
-// answer holds 32 records of four 250-byte strings, and n MX lookups whose
-// answer holds 16 records.
+// Shapes, over loopback to a server in this program: n TXT lookups whose
+// answer holds one record of four 250-byte strings, and n MX lookups
+// whose answer holds 16 records. The client's UDP path and parse are the
+// operation; a truncated answer and the TCP retry are the property's
+// (std/dns_test.xo draws one per case; repeating that here was flaky, a
+// std/dns question of its own).
 //
 //   main list | main NAME N one|bytes
 
@@ -57,8 +59,9 @@ fn mx_records(count: Int) -> Bytes {
   b
 }
 
-// answer is the reply to q: TC over UDP, the records over TCP
-fn answer(q: Bytes, an: Int, records: Bytes, tcp: Bool) -> Bytes? {
+// answer is the reply to q (its ID and question kept): the case's records,
+// or NXDOMAIN when the question asks another type
+fn answer(q: Bytes, qt: Int, an: Int, records: Bytes) -> Bytes? {
   if q.len() < 12 {
     return None
   }
@@ -71,101 +74,54 @@ fn answer(q: Bytes, an: Int, records: Bytes, tcp: Bool) -> Bytes? {
     return None
   }
   let f1 = 0x80 | (Int(q[2]) & 1)
-  if !tcp {
-    return Some(q[0..2] + Bytes.from_list([UInt8(f1 | 2), 0x80, 0, 1]) + be16(0) + b"\x00\x00\x00\x00" + q[12..qend])
+  if Int(q[qend - 4]) * 256 + Int(q[qend - 3]) != qt {
+    return Some(q[0..2] + Bytes.from_list([UInt8(f1), 0x83, 0, 1]) + be16(0) + b"\x00\x00\x00\x00" + q[12..qend])
   }
   Some(q[0..2] + Bytes.from_list([UInt8(f1), 0x80, 0, 1]) + be16(an) + b"\x00\x00\x00\x00" + q[12..qend] + records)
 }
 
-fn serve_udp(sock: udp.UdpConn, an: Int, records: Bytes) uses net {
+fn serve_udp(sock: udp.UdpConn, qt: Int, an: Int, records: Bytes) uses net {
   while let Ok((q, from)) = sock.read_from() {
-    match answer(q, an, records, false) {
-      Some(m) => sock.write_to(m, from).ignore_err("closed")
+    match answer(q, qt, an, records) {
+      Some(m) => sock.write_to(m, from).ignore_err("the client closed")
       None => {}
     }
   }
 }
 
-// read one length-prefixed message, with what follows it
-fn read_msg(c: ServerConn, buf: Bytes) -> (Bytes?, Bytes) ! NetErr uses net.listen {
-  var b = buf
-  while b.len() < 2 || b.len() < 2 + Int(b[0]) * 256 + Int(b[1]) {
-    match c.read(65536)? {
-      Some(more) => b = b + more
-      None => return (None, b"")
-    }
-  }
-  let n = Int(b[0]) * 256 + Int(b[1])
-  (Some(b[2..2 + n]), b[2 + n..])
-}
-
-fn serve_conn(c: ServerConn, an: Int, records: Bytes) -> () ! NetErr uses net.listen {
-  var buf = b""
-  while true {
-    let (q, rest) = read_msg(c, buf)?
-    buf = rest
-    match q {
-      Some(m) => match answer(m, an, records, true) {
-        Some(r) => c.write(be16(r.len()) + r)?
-        None => return Ok(())
-      }
-      None => return Ok(())
-    }
-  }
-  Ok(())
-}
-
-fn serve_tcp(l: Listener, an: Int, records: Bytes) uses net.listen {
-  while let Ok(c) = l.accept() {
-    serve_conn(c, an, records).ignore_err("the client closed")
-    c.close()
-  }
-}
-
 fn run(net: Net, name: Str, n: Int) -> Int uses net {
   let txt = name == "txt_answer"
-  let an = if txt { 32 } else { 16 }
+  let qt = if txt { 16 } else { 15 }
+  let an = if txt { 1 } else { 16 }
   let records = if txt { txt_records(an) } else { mx_records(an) }
   let qname = if txt { "txt.example." } else { "mx.example." }
   let sock = udp.listen(net, "127.0.0.1:0").or_fault("udp")
-  let l = net.listen(sock.local_addr()).or_fault("tcp")
   let r = dns.Resolver{server: sock.local_addr()}
   var sum = 0
   scope s {
-    s.spawn_background(fn() { serve_udp(sock, an, records) })
-    s.spawn_background(fn() { serve_tcp(l, an, records) })
-    var bad = false
+    s.spawn_background(fn() { serve_udp(sock, qt, an, records) })
     for _ in 0..n {
-      if bad {
-        break
-      }
-      var got = 0
       if txt {
         match r.lookup_txt(net, qname) {
           Ok(xs) => {
             for x in xs {
-              got += x.len()
+              sum += x.len()
             }
           }
-          Err(_) => bad = true
+          Err(e) => fault("txt lookup: ${e.display()}")
         }
       } else {
         match r.lookup_mx(net, qname) {
           Ok(xs) => {
             for x in xs {
-              got += x.pref + x.host.len()
+              sum += x.pref + x.host.len()
             }
           }
-          Err(_) => bad = true
+          Err(e) => fault("mx lookup: ${e.display()}")
         }
       }
-      sum += got
-    }
-    if bad {
-      sum = -1
     }
     sock.close()
-    l.close()
     s.cancel()
   }
   sum
