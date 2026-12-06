@@ -759,6 +759,44 @@ func TestDebugWindowsUnwindData(t *testing.T) {
 	}
 }
 
+// A program that reaches its breakpoint only after a second stops there
+// (task #1608): the Linux and FreeBSD waits napped 10 ms on a futex word
+// bytes_buf left unzeroed and counted each nap as 10 ms, so a word left
+// nonzero made every nap return at once and --timeout=20s ran out in
+// about 0.3 s ("no stop within 20000 ms" from a run 0.27 s long). It
+// failed TestDebugAssignedVarNotStale under load (host 3, 6 of 20 runs
+// beside one busy loop per core), where the program took that long to
+// reach its breakpoint; here the sleep makes it wait without load.
+func TestDebugWaitsItsTimeout(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux, FreeBSD and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
+	// main's println is line 3
+	dir := writeFiles(t, map[string]string{"main.xo": `fn main(os: Os) {
+  os.clock.sleep(1500ms)
+  os.stdio.println("late")
+}
+`})
+	res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: debugBackend(), Out: filepath.Join(t.TempDir(), "prog")}))
+	if err != nil || res.Failed {
+		t.Fatalf("build: %v %s", err, res.Output)
+	}
+	prog := res.Binaries[xotool.Host()]
+	var out, errb bytes.Buffer
+	code := runXo(t, []string{"debug", "--batch", "--timeout=20s", "-c", "break main.xo:3", "-c", "run", "-c", "quit", prog}, &out, &errb)
+	got := out.String()
+	if strings.Contains(got+errb.String(), "task_for_pid") {
+		t.Skipf("this xo cannot control the program (entitlements, Developer Mode):\n%s%s", got, errb.String())
+	}
+	if code != 0 || !strings.Contains(got, "stopped at breakpoint 1") {
+		t.Fatalf("xo debug: exit %d, want the breakpoint after the program's 1.5 s sleep (--timeout=20s)\n%s%s", code, got, errb.String())
+	}
+}
+
 // TestDebugAssignedVarNotStale (task #243, the owner's 0.51.1
 // evaluation: "locals in a debug build"): `var t = 0` whose loop the
 // compiler folded away kept one binding record, its first, a constant,

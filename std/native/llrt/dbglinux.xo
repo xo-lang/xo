@@ -31,6 +31,7 @@ use native/llrt/heapblk
 use native/llrt/pool
 use native/llrt/process
 use native/llrt/raw
+use native/llrt/sysio
 use native/rt
 
 const PID = 0
@@ -541,16 +542,22 @@ pub fn wait(h: Int, ms: Int) -> List[Int] {
   let pid = rt.mem_load(h, PID, 8)
   let st = raw.bytes_buf(8)
   let sa = raw.bytes_addr(st)
+  // the word the 10 ms naps wait on, zeroed: bytes_buf is not, and a
+  // word left nonzero (a freed wait status) made each futex wait return
+  // at once (task #1608)
   let tick = raw.bytes_buf(8)
-  var left = ms
+  rt.mem_store(raw.bytes_addr(tick), 0, 0, 8)
+  // the deadline by the monotonic clock: a wait cut short by a signal
+  // (the futex or mach_msg returns early) counted as a whole tick ran
+  // a 20 s --timeout out in under half a second under load (task #1608)
+  let deadline = sysio.mono_ns() + ms * 1000000
   while true {
     rt.mem_store(sa, 0, 0, 4)
     let r = wait4(h, -1, sa, WALL | (if ms > 0 { WNOHANG } else { 0 }))
     if r == 0 {
       // WNOHANG and nothing yet: 10 ms
       pool.futex_wait_us(raw.bytes_addr(tick), 0, 10000)
-      left -= 10
-      if left <= 0 {
+      if sysio.mono_ns() >= deadline {
         break
       }
       continue
@@ -711,17 +718,21 @@ pub fn close(h: Int) {
 fn reap(h: Int) {
   let st = raw.bytes_buf(8)
   let sa = raw.bytes_addr(st)
+  // the word the 10 ms naps wait on, zeroed: bytes_buf is not, and a
+  // word left nonzero (a freed wait status) made each futex wait return
+  // at once (task #1608)
   let tick = raw.bytes_buf(8)
+  rt.mem_store(raw.bytes_addr(tick), 0, 0, 8)
   let pid = rt.mem_load(h, PID, 8)
   // at most 5 s: a session's end never hangs on a program the kernel does
   // not hand back (a thread the debugger never learned of, another tracer)
-  var left = 5000
+  // 5 s by the monotonic clock (wait's deadline)
+  let deadline = sysio.mono_ns() + 5000000000
   while true {
     let r = wait4(h, -1, sa, WALL | WNOHANG)
     if r == 0 {
       pool.futex_wait_us(raw.bytes_addr(tick), 0, 10000)
-      left -= 10
-      if left <= 0 {
+      if sysio.mono_ns() >= deadline {
         break
       }
       continue

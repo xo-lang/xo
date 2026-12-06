@@ -29,6 +29,7 @@
 use native/llrt/heapblk
 use native/llrt/process
 use native/llrt/raw
+use native/llrt/sysio
 use native/rt
 use native/sys_darwin
 
@@ -430,7 +431,10 @@ pub fn wait(h: Int, ms: Int) -> List[Int] {
   let pid = rt.mem_load(h, PID, 8)
   let stw = raw.bytes_buf(8)
   let sa = raw.bytes_addr(stw)
-  var left = ms
+  // the deadline by the monotonic clock: a wait cut short by a signal
+  // (the futex or mach_msg returns early) counted as a whole tick ran
+  // a 20 s --timeout out in under half a second under load (task #1608)
+  let deadline = sysio.mono_ns() + ms * 1000000
   while true {
     rt.mem_store(m, 4, MSG_SIZE, 4)
     // MACH_RCV_MSG 2 | MACH_RCV_TIMEOUT 0x100, 50 ms at a time
@@ -481,8 +485,7 @@ pub fn wait(h: Int, ms: Int) -> List[Int] {
       return [3, st & 0x7f]
     }
     if ms > 0 {
-      left -= 50
-      if left <= 0 {
+      if sysio.mono_ns() >= deadline {
         break
       }
     }
