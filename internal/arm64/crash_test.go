@@ -181,13 +181,14 @@ func testCrashReport(t *testing.T, be string) {
 	}
 	t0 = time.Now()
 	_, got, _ = run("XO_CRASH_KIND=segv")
-	// without the hold, faster than the held run (amd64's phase 2, with
-	// gcc's C debug information, takes about 3 s on the linux/amd64 host,
-	// 2026-11-12; arm64's well under 0.9 s)
-	limit := 900 * time.Millisecond
-	if runtime.GOARCH == "amd64" {
-		limit = held
-	}
+	// without the hold, faster than the held run: the held run is the
+	// same report plus a 1 s hold, so the bound is the held run's time
+	// less half the hold on every arch (a hold applied anyway lands near
+	// the held time) (amd64's phase 2, with gcc's C debug information, takes
+	// about 3 s on the linux/amd64 host, 2026-11-12; GitHub's arm64
+	// runner's report took 1.8 to 2.1 s, past the 0.9 s bound arm64 had,
+	// task #1563)
+	limit := held - 500*time.Millisecond
 	if strings.Contains(got, "crash: holding") || time.Since(t0) > limit {
 		t.Errorf("no XO_CRASH_SLEEP: held %v, stderr:\n%s", time.Since(t0), got)
 	}

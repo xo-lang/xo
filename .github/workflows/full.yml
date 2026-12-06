@@ -80,6 +80,9 @@ jobs:
       - uses: ./.github/actions/xo-setup
         with:
           seed: ${{ github.event.inputs.seed }}
+          # the offload hosts' LLVM (task #1563): the suites are the
+          # continuous tier's, so they build with its toolchain
+          llvm: upstream
       - name: origin/main is the commit under test
         run: |
           git update-ref refs/remotes/origin/main HEAD
