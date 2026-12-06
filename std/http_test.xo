@@ -1,0 +1,40 @@
+// std/http's module tests. The scaling evidence's guard case lives here
+// (decision 0769, task #874): std/native/llrt's http1_test.xo holds the
+// parser's Go-reference properties, and the server and client paths are
+// timed by std/evidence/http/scaling.
+
+use std/task
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/http/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here. The wall time too: std code is not polled, so a single
+// slow call into it finished past the budget and still returned Ok.
+test "one request body reads in linear time (scaling guard: body)" uses (net, clock) {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var rt = router()
+    rt.handle("POST /x", fn(req) {
+      text(200, "${req.body.len()}")
+    })
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = server(l, rt)
+    let c = client(os.net)
+    var sum = 0
+    scope s {
+      s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+      for _ in 0..10 {
+        let u = "http://${srv.addr()}/x"
+        let req = Request{method: "POST", path: "/x", url: parse_url(u).ok() ?? fault("url"), headers: {}, body: Bytes.zeroed(1000000), remote_ip: ""}
+        let resp = c.send(req).or_fault("send")
+        sum += resp.body.len()
+      }
+      l.close()
+      s.cancel()
+    }
+    sum
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
+}

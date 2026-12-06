@@ -10,6 +10,7 @@
 // host, LookupCNAME (an alias's A answer, a CNAME only, /etc/hosts
 // first), LookupNS, and many lookups at once.
 use std/udp
+use std/task
 
 fn be16(n: Int) -> Bytes { Bytes.from_list([UInt8((n >> 8) & 255), UInt8(n & 255)]) }
 
@@ -876,4 +877,56 @@ test "std/dns reads what Go's net.Resolver reads from one hostile server (refere
     tl.close()
     s.cancel()
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/dns/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here. The wall time too: std code is not polled, so a single
+// slow call into it finished past the budget and still returned Ok.
+test "many TXT answers read in linear time (scaling guard: txt_answer)" uses (net, clock) {
+  var part = b""
+  for _ in 0..4 {
+    part = part + b"\xfa" + b"t".repeat(250)
+  }
+  var records = b""
+  for _ in 0..32 {
+    records = records + dnf_rr(dnf_name("@"), 16, part)
+  }
+  let counts = be16(32) + be16(0) + be16(0)
+  let kase = DnfCase{qtype: 16, counts: counts, rcode: 0, lame: false, trunc: true, records: records}
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let (sock, tl) = dnf_listeners(os.net)
+    let res = Resolver{server: sock.local_addr()}
+    var sum = 0
+    scope s {
+      s.spawn_background(fn() { dnf_serve_udp(sock, kase) })
+      s.spawn_background(fn() {
+        while let Ok(x) = tl.accept() {
+          dnf_serve_conn(x, kase).ignore_err("the client closed")
+          x.close()
+        }
+      })
+      for _ in 0..300 {
+        match res.lookup_txt(os.net, "txt.example.") {
+          Ok(xs) => {
+            for x in xs {
+              sum += x.len()
+            }
+          }
+          Err(e) => {
+            return Err(e.display())
+          }
+        }
+      }
+      sock.close()
+      tl.close()
+      s.cancel()
+    }
+    sum
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

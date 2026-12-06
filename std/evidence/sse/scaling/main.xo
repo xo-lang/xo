@@ -1,0 +1,62 @@
+// std/sse's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling sse` runs it again at 10n.
+// Shapes: a stream of n bytes of small events, fed in 64 KiB chunks (the
+// parser's incremental path), and one event whose data is n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/sse
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("events n=4000000 guard")
+    os.stdio.println("one_event n=10000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 32)
+  if name == "one_event" {
+    b.write(b"data: ")
+    b.write(b"abcdefghij".repeat(n / 10 + 1)[0..n])
+    b.write(b"\n\n")
+    return b.freeze()
+  }
+  b.write(b"id: 1\n")
+  while b.len() < n {
+    b.write(b"data: abcdefghij\n\n")
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var p = if name == "one_event" { sse.parser(max_line: n + 16) } else { sse.parser() }
+  var events = 0
+  var bytes = 0
+  var i = 0
+  while i < input.len() {
+    let end = if i + 65536 < input.len() { i + 65536 } else { input.len() }
+    match p.feed(input[i..end]) {
+      Ok(es) => {
+        for e in es {
+          events += 1
+          bytes += e.data.len()
+        }
+      }
+      Err(_) => return -1
+    }
+    i = end
+  }
+  events + bytes
+}

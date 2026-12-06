@@ -7,6 +7,7 @@
 
 use std/http
 use std/testing
+use std/task
 
 /// The body message.py serves for message m.
 fn served(m: Str, newline: Bool) -> Bytes { (if newline { m + "\n\n\n" } else { m + "\n" }).bytes() }
@@ -616,4 +617,36 @@ test "the event type is reset after dispatch, the id is not" {
 test "a stream that ends inside an event dispatches neither the event nor its id" {
   var p = parser()
   expect((p.feed("retry: 9\ndata: kept\n\nid: x\ndata: lost".bytes()).ok() ?? []).map(fn(e) { (e.event, e.data, e.id) })) == [("message", "kept", "")]
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/sse/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here. The wall time too: std code is not polled, so a single
+// slow call into it finished past the budget and still returned Ok.
+test "many events parse in linear time (scaling guard: events)" uses clock {
+  var b = BytesBuilder.with_capacity(4000000 + 32)
+  b.write(b"id: 1\n")
+  while b.len() < 4000000 {
+    b.write(b"data: abcdefghij\n\n")
+  }
+  let input = b.freeze()
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var p = parser()
+    var events = 0
+    var i = 0
+    while i < input.len() {
+      let end = if i + 65536 < input.len() { i + 65536 } else { input.len() }
+      match p.feed(input[i..end]) {
+        Ok(es) => events += es.len()
+        Err(e) => return Err(e.display())
+      }
+      i = end
+    }
+    events
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

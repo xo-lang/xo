@@ -1,0 +1,64 @@
+// std/http's scaling evidence (decision 0769, task #874): each case times
+// one operation at n, and `stdproven scaling http` runs it again at 10n.
+// Shapes, over loopback between std/http's client and server: one POST body
+// of n bytes, and a request with n/40 header fields (about 40 bytes each),
+// whose head the server parses.
+//
+//   main list | main NAME N one|bytes
+
+use std/http
+
+fn main(os: Os) uses (clock, env, net, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("body n=4000000 guard")
+    os.stdio.println("fields n=100000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.net, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "body" {
+    return Bytes.zeroed(n)
+  }
+  b""
+}
+
+fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.listen) {
+  var r = http.router()
+  r.handle("POST /x", fn(req) {
+    let body = if name == "fields" { req.headers.len() } else { req.body.len() }
+    http.text(200, "${body}")
+  })
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  // 10n fields are 10 * n/40 * 40 bytes; the default 1 MB head cap is
+  // under that
+  let srv = http.server(l, r).with_max_header_bytes(8 << 20)
+  let u = "http://${srv.addr()}/x"
+  let c = http.client(net)
+  var sum = 0
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    var h: Map[Str, Str] = {}
+    if name == "fields" {
+      for i in 0..n / 40 {
+        h["X-N-${i}"] = "abcdefghijklmnopqrstuvwxyzabcdef"
+      }
+    }
+    let req = http.Request{method: "POST", path: "/x", url: http.parse_url(u).ok() ?? fault("url"), headers: h, body: input, remote_ip: ""}
+    let resp = c.send(req).or_fault("send")
+    sum = resp.body.len()
+    l.close()
+    s.cancel()
+  }
+  sum
+}
