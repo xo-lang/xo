@@ -9,9 +9,23 @@
 - Test: std/testing_test.xo "MemFs and glob keep a backslash in a name off Windows" fails at the base (52 of 53) and passes
 - Shipped in: not yet released
 
-A test's MemFs read every `\\` in a path as `/` on every OS, so
-`read("a\\b/c.txt")` opened `a/b/c.txt` where the real Fs answers
+A test's MemFs read every `\` in a path as `/` on every OS, so
+`read("a\b/c.txt")` opened `a/b/c.txt` where the real Fs answers
 NotFound; off Windows it is now a name character, as spec 3.1 says.
+
+## 2026-12-05: feature: check_fs, Go's fstest.TestFS (task #1554)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1554 (stdaudit gap fstest.TestFS)
+- Go reference: go1.26 testing/fstest TestFS (testfs.go) and testfs_test.go
+- Test: std/testing_test.xo, four check_fs tests (TestDash and TestShuffledFS's layouts, TestSymlink, missing and empty, TestTestFSWrappedErrors through MemFs.fail_next); 56 module tests pass
+- Shipped in: not yet released
+
+`testing.check_fs(fs, expected)` walks an Fs and checks that read_dir,
+read_dir_entries, stat, glob, read and a handle's reads agree, and that the
+expected paths are there; it returns every error found. Go's bad-path
+checks are left out, since Xo's Fs cleans a path as the OS does.
 
 ## 2026-12-05: FakeNet routing in a Go reference property (task #1539)
 

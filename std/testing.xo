@@ -142,6 +142,14 @@ enum FsOp {
   ReadDir
 }
 
+/// Go's testing/fstest.TestFS (task #1554): walks fs from its root and
+/// checks that read_dir (twice), read_dir_entries, stat, glob, read, and a
+/// handle's reads, read_at, seek and stat agree, and that fs holds at least
+/// the expected paths (none at all when expected is empty). When an expected
+/// path has a directory, fs.sub of the first one is checked the same way.
+/// The errors found, one a line, in the order found.
+fn check_fs(fs: Fs, expected: List[Str]) -> () ! List[Str] uses fs.read
+
 struct MemFs {}
 fn (f: MemFs) sub(dir: Str) -> Fs
 fn (f: MemFs) cwd() -> Fs

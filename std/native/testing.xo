@@ -1799,3 +1799,426 @@ fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (ne
     i += 1
   }
 }
+
+// check_fs: Go's testing/fstest.TestFS (go1.26 src/testing/fstest/testfs.go,
+// BSD-style license, Copyright 2020 The Go Authors), over Xo's Fs (task
+// #1554). It walks fs from its root through read_dir and checks that every
+// way of listing and reading agrees: read_dir twice, read_dir_entries,
+// stat against the listing, glob, and each file read whole, through a
+// handle in small pieces, read_at, seek and the handle's stat. Xo's Fs
+// cleans a path ("a//b", "a/./b", "/a" open the cleaned path, as the
+// real file system does), so Go's checkBadPath has no counterpart.
+fn check_fs(fs: Fs, expected: List[Str]) -> () ! List[Str] uses fs.read {
+  check_fs_one(fs, expected)?
+  for name in expected {
+    match name.cut("/") {
+      Some((dir, _)) => {
+        var sub_expected: List[Str] = []
+        for n in expected {
+          match n.cut_prefix(dir + "/") {
+            Some(rest) => sub_expected.push(rest)
+            None => {}
+          }
+        }
+        match check_fs_one(fs.sub(dir), sub_expected) {
+          Ok(_) => {}
+          Err(errs) => {
+            var out: List[Str] = []
+            for e in errs {
+              out.push("testing fs.sub(${dir.quote()}): ${e}")
+            }
+            return Err(out)
+          }
+        }
+        // one sub check is enough, as Go's
+        return Ok(())
+      }
+      None => {}
+    }
+  }
+  Ok(())
+}
+
+fn check_fs_one(fs: Fs, expected: List[Str]) -> () ! List[Str] uses fs.read {
+  var errs: List[Str] = []
+  var dirs: List[Str] = []
+  var files: List[Str] = []
+  check_fs_dir(fs, ".", errs, dirs, files)
+  var found: Map[Str, Bool] = {}
+  for d in dirs {
+    if d != "." {
+      found[d] = true
+    }
+  }
+  for f in files {
+    found[f] = true
+  }
+  if expected.is_empty() && !found.is_empty() {
+    var list = found.keys().sort()
+    if list.len() > 15 {
+      var short: List[Str] = []
+      for i in 0..10 {
+        short.push(list[i])
+      }
+      short.push("...")
+      list = short
+    }
+    errs.push("expected empty file system but found files:\n${list.join("\n")}")
+  }
+  for name in expected {
+    if !found.contains(name) {
+      errs.push("expected but not found: ${name}")
+    }
+  }
+  if errs.is_empty() {
+    return Ok(())
+  }
+  Err(errs)
+}
+
+fn check_fs_join(dir: Str, name: Str) -> Str {
+  if dir == "." {
+    return name
+  }
+  "${dir}/${name}"
+}
+
+// a FileInfo as Go's formatInfo writes one, for comparing two of them
+fn check_fs_info(i: FileInfo) -> Str {
+  "${i.name} IsDir=${i.is_dir} Symlink=${i.is_symlink} Size=${i.size} ModTime=${i.modified}"
+}
+
+fn check_fs_dir(fs: Fs, dir: Str, var errs: List[Str], var dirs: List[Str], var files: List[Str]) uses fs.read {
+  dirs.push(dir)
+  let list = match fs.read_dir(dir) {
+    Ok(l) => l
+    Err(e) => {
+      errs.push("${dir}: read_dir: ${e}")
+      return
+    }
+  }
+  for i in 0..list.len() {
+    let info = list[i]
+    let name = info.name
+    if name == "." || name == ".." || name.is_empty() {
+      errs.push("${dir}: read_dir: child has invalid name: ${name.quote()}")
+      continue
+    }
+    if name.contains("/") {
+      errs.push("${dir}: read_dir: child name contains slash: ${name.quote()}")
+      continue
+    }
+    if i + 1 < list.len() && list[i].name >= list[i + 1].name {
+      errs.push("${dir}: read_dir: list not sorted: ${list[i].name} before ${list[i + 1].name}")
+    }
+    let path = check_fs_join(dir, name)
+    if info.path != path {
+      errs.push("${dir}: read_dir: ${name} has path ${info.path.quote()}, want ${path.quote()}")
+    }
+    check_fs_stat(fs, path, info, errs)
+    if info.is_symlink {
+      // not followed, as Go's: a link can name anything
+      files.push(path)
+    } else if info.is_dir {
+      check_fs_dir(fs, path, errs, dirs, files)
+    } else {
+      check_fs_file(fs, path, info, errs, files)
+    }
+  }
+
+  // a second read_dir lists the same
+  match fs.read_dir(dir) {
+    Ok(list2) => check_fs_list(dir, "first read_dir vs second read_dir", list, list2, errs)
+    Err(e) => errs.push("${dir}: second read_dir: ${e}")
+  }
+
+  // read_dir_entries (no stat) agrees on names, paths and kinds
+  match read_dir_entries(fs, dir) {
+    Ok(ents) => {
+      var a: List[Str] = []
+      for i in list {
+        a.push("${i.name} ${i.path} IsDir=${i.is_dir} Symlink=${i.is_symlink}")
+      }
+      var b: List[Str] = []
+      for e in ents {
+        b.push("${e.name} ${e.path} IsDir=${e.is_dir} Symlink=${e.is_symlink}")
+      }
+      check_fs_lines(dir, "read_dir vs read_dir_entries", a, b, errs)
+    }
+    Err(e) => errs.push("${dir}: read_dir_entries: ${e}")
+  }
+
+  check_fs_glob(fs, dir, list, errs)
+}
+
+fn check_fs_list(dir: Str, desc: Str, list1: List[FileInfo], list2: List[FileInfo], var errs: List[Str]) {
+  var a: List[Str] = []
+  for i in list1 {
+    a.push(check_fs_info(i))
+  }
+  var b: List[Str] = []
+  for i in list2 {
+    b.push(check_fs_info(i))
+  }
+  check_fs_lines(dir, desc, a, b, errs)
+}
+
+// Go's checkDirList: the two lists hold the same entries, in any order
+fn check_fs_lines(dir: Str, desc: Str, a: List[Str], b: List[Str], var errs: List[Str]) {
+  let sa = a.sort()
+  let sb = b.sort()
+  if sa == sb {
+    return
+  }
+  var in_a: Map[Str, Bool] = {}
+  for x in sa {
+    in_a[x] = true
+  }
+  var in_b: Map[Str, Bool] = {}
+  for x in sb {
+    in_b[x] = true
+  }
+  var problems: List[Str] = []
+  for x in sa {
+    if !in_b.contains(x) {
+      problems.push("- ${x}")
+    }
+  }
+  for x in sb {
+    if !in_a.contains(x) {
+      problems.push("+ ${x}")
+    }
+  }
+  if problems.is_empty() {
+    problems.push("entry counts differ: ${sa.len()} and ${sb.len()}")
+  }
+  errs.push("${dir}: ${desc}: different lists:\n${problems.join("\n")}")
+}
+
+// Go's checkStat: stat of the path is what the listing said (stat follows
+// a link, so a link is checked through read_link instead)
+fn check_fs_stat(fs: Fs, path: Str, entry: FileInfo, var errs: List[Str]) uses fs.read {
+  if entry.is_symlink {
+    match fs.read_link(path) {
+      Ok(Some(_)) => {}
+      Ok(None) => errs.push("${path}: read_link: not a link, but read_dir lists a link")
+      Err(e) => errs.push("${path}: read_link: ${e}")
+    }
+    return
+  }
+  match fs.stat(path) {
+    Ok(Some(info)) => {
+      let a = check_fs_info(entry)
+      let b = check_fs_info(info)
+      if a != b {
+        errs.push("${path}: mismatch:\n\tread_dir = ${a}\n\tstat = ${b}")
+      }
+      if info.path != path {
+        errs.push("${path}: stat: path ${info.path.quote()}, want ${path.quote()}")
+      }
+    }
+    Ok(None) => errs.push("${path}: stat: missing, but read_dir lists it")
+    Err(e) => errs.push("${path}: stat: ${e}")
+  }
+}
+
+// Go's checkFile with iotest.TestReader's reads: the file read whole,
+// through a handle to its end, in one- and two-byte pieces, with read_at
+// and seek, all give the same bytes; the handle's stat is the listing's
+fn check_fs_file(fs: Fs, file: Str, entry: FileInfo, var errs: List[Str], var files: List[Str]) uses fs.read {
+  files.push(file)
+  let data = match fs.read(file) {
+    Ok(b) => b
+    Err(e) => {
+      errs.push("${file}: read: ${e}")
+      return
+    }
+  }
+  if data.len() != entry.size {
+    errs.push("${file}: read: ${data.len()} bytes, read_dir size ${entry.size}")
+  }
+  match fs.read(file) {
+    Ok(b) => check_fs_same(file, "read vs second read", data, b, errs)
+    Err(e) => errs.push("${file}: second read: ${e}")
+  }
+  let f = match fs.open(file) {
+    Ok(f) => f
+    Err(e) => {
+      errs.push("${file}: open: ${e}")
+      return
+    }
+  }
+  // the whole file in pieces of 1, then 2 bytes
+  var got = BytesBuilder.new()
+  var n = 1
+  var reading = true
+  while reading {
+    match f.read(n) {
+      Ok(Some(b)) => {
+        if b.len() > n {
+          errs.push("${file}: open+read(${n}) after ${got.len()}: ${b.len()} bytes (too many)")
+          reading = false
+        } else if b.is_empty() {
+          errs.push("${file}: open+read(${n}) after ${got.len()}: 0 bytes, not the end")
+          reading = false
+        } else {
+          got.write(b)
+          n = 2
+        }
+      }
+      Ok(None) => reading = false
+      Err(e) => {
+        errs.push("${file}: open+read(${n}) after ${got.len()}: ${e}")
+        reading = false
+      }
+    }
+  }
+  check_fs_same(file, "read vs open+read(1, 2)", data, got.freeze(), errs)
+  match f.read(1) {
+    Ok(None) => {}
+    Ok(Some(b)) => errs.push("${file}: read(1) at the end: ${b.len()} bytes, want the end")
+    Err(e) => errs.push("${file}: read(1) at the end: ${e}")
+  }
+  // read_at the whole file and its second half; the position stays
+  match f.read_at(0, data.len()) {
+    Ok(Some(b)) => check_fs_same(file, "read vs read_at(0)", data, b, errs)
+    Ok(None) => if !data.is_empty() {
+      errs.push("${file}: read_at(0, ${data.len()}): the end")
+    }
+    Err(e) => errs.push("${file}: read_at(0, ${data.len()}): ${e}")
+  }
+  let half = data.len() / 2
+  if half > 0 {
+    match f.read_at(half, data.len() - half) {
+      Ok(Some(b)) => check_fs_same(file, "read vs read_at(${half})", data[half..], b, errs)
+      Ok(None) => errs.push("${file}: read_at(${half}): the end")
+      Err(e) => errs.push("${file}: read_at(${half}): ${e}")
+    }
+  }
+  // seek back to the half and read the rest
+  match f.seek(half) {
+    Ok(p) => {
+      if p != half {
+        errs.push("${file}: seek(${half}) = ${p}")
+      }
+      var rest = BytesBuilder.new()
+      var more = true
+      while more {
+        match f.read(4096) {
+          Ok(Some(b)) => rest.write(b)
+          Ok(None) => more = false
+          Err(e) => {
+            errs.push("${file}: read after seek(${half}): ${e}")
+            more = false
+          }
+        }
+      }
+      check_fs_same(file, "read vs seek(${half})+read", data[half..], rest.freeze(), errs)
+    }
+    Err(e) => errs.push("${file}: seek(${half}): ${e}")
+  }
+  match f.stat() {
+    Ok(info) => {
+      if info.size != entry.size || info.is_dir || info.name != entry.name {
+        errs.push("${file}: open+stat = ${check_fs_info(info)}, read_dir = ${check_fs_info(entry)}")
+      }
+    }
+    Err(e) => errs.push("${file}: open+stat: ${e}")
+  }
+  match f.close() {
+    Ok(_) => {}
+    Err(e) => errs.push("${file}: close: ${e}")
+  }
+  // closing twice does nothing
+  match f.close() {
+    Ok(_) => {}
+    Err(e) => errs.push("${file}: second close: ${e}")
+  }
+}
+
+fn check_fs_same(file: Str, desc: Str, a: Bytes, b: Bytes, var errs: List[Str]) {
+  if a != b {
+    errs.push("${file}: ${desc}: different data returned\n\t${a.to_str_lossy().quote()}\n\t${b.to_str_lossy().quote()}")
+  }
+}
+
+// Go's checkGlob: a pattern prefix that matches only dir, through
+// character classes, and a *c* final segment for a letter c in some names
+// and not others. Xo's glob has no escape, so a dir with a glob character in
+// its path is not checked; a name starting with "." is matched only by a
+// segment starting with ".", so the classes leave a leading "." as it is
+fn check_fs_glob(fs: Fs, dir: Str, list: List[FileInfo], var errs: List[Str]) uses fs.read {
+  var glob = ""
+  if dir != "." {
+    if dir.contains_any("*?[]\\") {
+      return
+    }
+    var elems: List[Str] = []
+    let parts = dir.split("/")
+    for i in 0..parts.len() {
+      var p = ""
+      let rs = parts[i].runes()
+      for j in 0..rs.len() {
+        let r = "${rs[j]}"
+        if r == "-" || r == "^" || (j == 0 && r == ".") {
+          p = p + r
+          continue
+        }
+        let k = (i + j) % 5
+        if k == 0 {
+          p = p + r
+        } else if k == 1 || k == 3 {
+          p = p + "[${r}]"
+        } else {
+          p = p + "[${r}-${r}]"
+        }
+      }
+      elems.push(p)
+    }
+    glob = elems.join("/") + "/"
+  }
+
+  match fs.glob(glob + "nonexist/[]") {
+    Ok(_) => errs.push("${dir}: glob(${(glob + "nonexist/[]").quote()}): bad pattern not detected")
+    Err(_) => {}
+  }
+
+  // a letter in only some of the names (the visible ones: * skips a name
+  // starting with ".")
+  var c = "a"
+  for r in "abcdefghijklmnopqrstuvwxyz".runes() {
+    let l = "${r}"
+    var have = false
+    var have_not = false
+    for d in list {
+      if d.name.starts_with(".") {
+        continue
+      }
+      if d.name.contains(l) {
+        have = true
+      } else {
+        have_not = true
+      }
+    }
+    if have && have_not {
+      c = l
+      break
+    }
+  }
+  let pattern = glob + "*" + c + "*"
+  var want: List[Str] = []
+  for d in list {
+    if !d.name.starts_with(".") && d.name.contains(c) {
+      want.push(check_fs_join(dir, d.name))
+    }
+  }
+  match fs.glob(pattern) {
+    Ok(names) => {
+      if names != names.sort() {
+        errs.push("${dir}: glob(${pattern.quote()}): unsorted output:\n${names.join("\n")}")
+      }
+      check_fs_lines(dir, "glob(${pattern.quote()})", want, names, errs)
+    }
+    Err(e) => errs.push("${dir}: glob(${pattern.quote()}): ${e}")
+  }
+}

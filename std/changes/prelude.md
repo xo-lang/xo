@@ -37,8 +37,8 @@ function and the byte path was a call of its own.
 - Test: std/testing_test.xo "MemFs and glob keep a backslash in a name off Windows" fails at the base (52 of 53) and passes
 - Shipped in: not yet released
 
-On macOS, Linux, FreeBSD and WASI, Fs.glob turned each `\\` of a pattern
-into `/`, so `glob("a\\b/c.txt")` listed `a/b/c.txt`. It now leaves it
+On macOS, Linux, FreeBSD and WASI, Fs.glob turned each `\` of a pattern
+into `/`, so `glob("a\b/c.txt")` listed `a/b/c.txt`. It now leaves it
 to the matcher, where it escapes the next character, as Go's
 filepath.Glob does there; Windows still reads it as a separator.
 

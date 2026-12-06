@@ -5894,3 +5894,56 @@ test "the peer helpers answer each connection and the script keeps what it sent"
   same(got[0] == b"one" && got[1] == b"two", "each connection's bytes are kept in order")
   l.close()
 }
+
+// check_fs is Go's fstest.TestFS (task #1554): testfs_test.go's TestDash,
+// TestSymlink, TestShuffledFS's layout and TestTestFSWrappedErrors' error
+// list, on a test's MemFs.
+fn check_fs_errs(fs: Fs, expected: List[Str]) -> List[Str] uses fs.read {
+  match check_fs(fs, expected) {
+    Ok(_) => []
+    Err(errs) => errs
+  }
+}
+
+test "check_fs passes a well-behaved MemFs (Go's TestDash, TestShuffledFS)" {
+  os.fs.write("a-b/a", b"a-b/a") ?? e => fault("${e}")
+  os.fs.write("tmp/one", b"1") ?? e => fault("${e}")
+  os.fs.write("tmp/two", b"2") ?? e => fault("${e}")
+  os.fs.write("tmp/three", b"3") ?? e => fault("${e}")
+  os.fs.write("tmp/deep/x/y.txt", b"a longer file, read in pieces") ?? e => fault("${e}")
+  os.fs.write("empty", b"") ?? e => fault("${e}")
+  os.fs.write(".hidden", b"h") ?? e => fault("${e}")
+  os.fs.create_dir_all("void") ?? e => fault("${e}")
+  same(check_fs_errs(os.fs, ["a-b/a", "tmp/one", "tmp/two", "tmp/three", "tmp/deep/x/y.txt", "empty", ".hidden", "void"]) == [], "check_fs 1")
+  // a subset of the files is enough
+  same(check_fs_errs(os.fs, ["tmp/one"]) == [], "check_fs 2")
+}
+
+test "check_fs follows no link but checks it (Go's TestSymlink)" {
+  os.fs.write("hello", b"hello, world\n") ?? e => fault("${e}")
+  os.fs.symlink("hello", "hello.link") ?? e => fault("${e}")
+  same(check_fs_errs(os.fs, ["hello", "hello.link"]) == [], "check_fs 3")
+}
+
+test "check_fs names what is missing, and an empty fs must be empty" {
+  os.fs.write("x/y", b"1") ?? e => fault("${e}")
+  same(check_fs_errs(os.fs, ["x/y", "x/z"]) == ["expected but not found: x/z"], "check_fs 4")
+  same(check_fs_errs(os.fs, []) == ["expected empty file system but found files:\nx\nx/y"], "check_fs 5")
+  os.fs.create_dir_all("nothing") ?? e => fault("${e}")
+  same(check_fs_errs(os.fs.sub("nothing"), []) == [], "check_fs 6")
+}
+
+test "check_fs reports each failing read (Go's TestTestFSWrappedErrors)" {
+  os.fs.write("d/f", b"data") ?? e => fault("${e}")
+  os.fs.fail_next(FsOp.Read, "d/f", FsErr.Denied(path: "d/f"))
+  let errs = check_fs_errs(os.fs, ["d/f"])
+  same(errs.len() == 1, "check_fs 7")
+  same(errs[0].starts_with("d/f: ") == true, "check_fs 8")
+  same(errs[0].contains("permission denied") == true, "check_fs 9")
+  os.fs.fail_next(FsOp.ReadDir, "d", FsErr.Denied(path: "d"))
+  let errs2 = check_fs_errs(os.fs, ["d/f"])
+  same(errs2.len() >= 2 == true, "check_fs 10")
+  same(errs2[0] == "d: read_dir: d: permission denied", "check_fs 11")
+  same(errs2.contains("expected but not found: d/f") == true, "check_fs 12")
+}
+

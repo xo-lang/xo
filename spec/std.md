@@ -3684,6 +3684,27 @@ held by one task makes another task's `lock` wait (deadlocks are
 reported as for a `Mutex`). `fail_next` applies with `Read` (open, copy)
 and `Write` (create, open_append, append, set_mode, symlink, lock).
 
+
+`check_fs(fs, expected)` is Go's `fstest.TestFS` (task #1554): it walks
+`fs` from its root and checks that the ways of listing and reading agree,
+for any `Fs` (MemFs, an attenuated capability, or a type of the program's
+own): `read_dir` twice (names valid, sorted, `path` the joined path),
+`read_dir_entries`, `stat` of each entry against its listing (a link
+through `read_link`, not followed), `glob` of a pattern that only matches
+the directory (and a malformed one refused), and each file read whole,
+through a handle in pieces of one and two bytes to its end, with
+`read_at`, `seek` and the handle's `stat`, and closed twice. `fs` must hold
+at least the `expected` paths (none at all when `expected` is empty);
+when one has a directory, `fs.sub` of the first such directory is checked
+too. The result is every error found, one a line (Go joins them into one
+error). Xo's `Fs` cleans paths, so Go's checks that `a//b` or `/a` fail
+have no counterpart, and a directory with a glob character in its path
+gets no `glob` check (Xo's glob has no escape).
+
+```
+fn check_fs(fs: Fs, expected: List[Str]) -> () ! List[Str] uses fs.read
+```
+
 ### 8.4 FakeEnv, FakeStdio, FakeProc
 
 ```
