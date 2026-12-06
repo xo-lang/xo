@@ -276,6 +276,13 @@ pub fn elf_store_prepare(parsed: ElfProg, store: Bytes, opts: ElfLinkOpts, cache
     }
   }
   roots.push(v.def(opts.entry.bytes()))
+  // a dynamic link's synthesized _start (the C library's crt1, elflink.xo) calls
+  // main, which the store defines (cabi_c's export) and no program object
+  // names: a `use c` program against std's C library variant had no main
+  // and faulted at its first instruction past the loader (task #1634)
+  if !opts.static && !opts.freebsd {
+    roots.push(v.def("main".bytes()))
+  }
   // a cache hit: the decisions of the last link with the same key (the
   // same names taken from the same store), checked against the store's
   // sizes

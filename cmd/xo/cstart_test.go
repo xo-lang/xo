@@ -44,17 +44,23 @@ func TestUseCStartMatchesLibc(t *testing.T) {
 	setenv(t, "XO_CACHE_HOME", t.TempDir())
 	setenv(t, "XO_BACKEND_CACHE", "on")
 	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
-	for _, conc := range []string{"0", "1"} {
+	// the default variants and the C library's (task #1634)
+	for _, args := range [][]string{{"--conc=0"}, {"--conc=1"}, {"--conc=0", "--libc"}, {"--conc=1", "--libc"}} {
 		var out bytes.Buffer
-		if code := run(t, []string{"dev", "stdcache", "--conc=" + conc}, &out, &out); code != 0 {
-			t.Fatalf("xo dev stdcache --conc=%s: exit %d\n%s", conc, code, out.String())
+		if code := run(t, append([]string{"dev", "stdcache"}, args...), &out, &out); code != 0 {
+			t.Fatalf("xo dev stdcache %v: exit %d\n%s", args, code, out.String())
 		}
 	}
 	chdir(t, dir)
 	bin := filepath.Join(t.TempDir(), "prog")
 	var out bytes.Buffer
-	if code := run(t, []string{"build", "-o", bin, "."}, &out, &out); code != 0 {
+	if code := run(t, []string{"build", "--phase-times", "-o", bin, "."}, &out, &out); code != 0 {
 		t.Fatalf("xo build: exit %d\n%s", code, out.String())
+	}
+	// compiled separately, against the C library's variants (task #1634:
+	// a78ca83a25's fix built every such program whole)
+	if !strings.Contains(out.String(), "libc=1 reused") {
+		t.Errorf("the build did not use std's C library variant (no \"libc=1 reused\" line):\n%s", out.String())
 	}
 	f, err := elf.Open(bin)
 	if err != nil {

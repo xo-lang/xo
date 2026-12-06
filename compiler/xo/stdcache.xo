@@ -32,7 +32,7 @@ const STD_CACHE_VERSION = 4
 /// std source's path, size and content hash (a body edit in a
 /// development std changes the object, unlike std_tree_sum's interface
 /// hash); "" when xo's identity or std cannot be read.
-fn std_cache_key(os: Os, ctx: Ctx, std: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> Str {
+fn std_cache_key(os: Os, ctx: Ctx, std: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool) -> Str {
   let id = std_id(os)
   if id.is_empty() {
     return ""
@@ -44,7 +44,7 @@ fn std_cache_key(os: Os, ctx: Ctx, std: Str, tgoos: Str, tgoarch: Str, conc: Boo
   // option B's interface form (decision 0613 step 5): std's objects in
   // the program's form; the default's keys stay the same
   let itab = if itab_on(os) { "" } else { "itab=0\n" }
-  crypto.sha256("${std_key_head(id, tgoos, tgoarch, conc, tmode)}${itab}${tree}".bytes()).to_hex()
+  crypto.sha256("${std_key_head(id, tgoos, tgoarch, conc, tmode, libc)}${itab}${tree}".bytes()).to_hex()
 }
 
 /// The stamp table of the std tree at std in the back-end cache: one per
@@ -139,8 +139,11 @@ fn std_release_id() -> Str {
 }
 
 /// The part of std_cache_key before std's tree lines.
-fn std_key_head(id: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> Str {
-  "xo std v${STD_CACHE_VERSION}\n${id}\n${tgoos}/${tgoarch}\nconc=${conc}\n${if tmode { "test=1\n" } else { "" }}"
+/// libc: the variant for a program linked against the C library (task
+/// #1634), with that library's start; the default variant's key is
+/// unchanged.
+fn std_key_head(id: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool) -> Str {
+  "xo std v${STD_CACHE_VERSION}\n${id}\n${tgoos}/${tgoarch}\nconc=${conc}\n${if tmode { "test=1\n" } else { "" }}${if libc { "libc=1\n" } else { "" }}"
 }
 
 /// std's .xo files under std (not its tests, not the bindings under .xo/)
@@ -226,7 +229,7 @@ fn std_tree_file(path: Str) -> Bool {
 /// cannot be built (the caller builds the whole program). The facts are
 /// the native variant's: they are made before any backend.
 fn std_variant_llvm(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, phases: Bool) -> (Str, Str)? {
-  let (store, facts) = match std_variant(os, ctx, tgoos, tgoarch, conc, false, phases) {
+  let (store, facts) = match std_variant(os, ctx, tgoos, tgoarch, conc, false, false, phases) {
     Some(v) => v
     None => return None
   }
@@ -302,16 +305,16 @@ const LLVM_STD_BUSY = "another build is making them"
 /// 2026-12-02). One directory per variant, under the backend cache, so
 /// the prune takes its files as any entry; concurrent misses share it as
 /// builds share the backend cache.
-fn std_build_cache(dir: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> Str {
-  "${dir}/stdbuild/${tgoos}-${tgoarch}-c${if conc { "1" } else { "0" }}${if tmode { "t" } else { "" }}"
+fn std_build_cache(dir: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool) -> Str {
+  "${dir}/stdbuild/${tgoos}-${tgoarch}-c${if conc { "1" } else { "0" }}${if tmode { "t" } else { "" }}${if libc { "l" } else { "" }}"
 }
 
-fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, phases: Bool) -> (Str, Str)? {
+fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool, phases: Bool) -> (Str, Str)? {
   // a release's own (lib/xo/stdstore beside its std, which never
   // changes): this xo's, by its identity
-  if let Some(p) = std_released(os, ctx.std, tgoos, tgoarch, conc, tmode) {
+  if let Some(p) = std_released(os, ctx.std, tgoos, tgoarch, conc, tmode, libc) {
     if phases {
-      os.stdio.eprintln("cache std released conc=${conc}${tv(tmode)}")
+      os.stdio.eprintln("cache std released conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }}")
     }
     return Some(p)
   }
@@ -330,7 +333,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
     }
     return None
   }
-  let key = std_cache_key(os, ctx, ctx.std, tgoos, tgoarch, conc, tmode)
+  let key = std_cache_key(os, ctx, ctx.std, tgoos, tgoarch, conc, tmode, libc)
   if key.is_empty() {
     return None
   }
@@ -348,7 +351,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
     // names with a time of 0, so marking them used keeps lldb reading them
     std_parts_used(os, "${store}.parts")
     if phases {
-      os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)} reused")
+      os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }} reused")
     }
     return Some((store, facts))
   }
@@ -363,7 +366,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
       Ok(Some(l)) => held = Some(l)
       _ => return None
     }
-    os.fs.write("${dir}/std/${STD_BG_INFO}", "${tgoos}/${tgoarch} conc=${conc}${tv(tmode)} since ${os.clock.now().format_rfc3339()}\n".bytes()).ignore_err("only what xo dev stdcache shows")
+    os.fs.write("${dir}/std/${STD_BG_INFO}", "${tgoos}/${tgoarch} conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }} since ${os.clock.now().format_rfc3339()}\n".bytes()).ignore_err("only what xo dev stdcache shows")
   }
   // built in a directory of its own under the cache, then each file
   // renamed into place (a reader sees a whole file or none)
@@ -371,7 +374,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
   let t0 = os.clock.now()
   let xo = check.executable(os.env, os.fs)
   let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_SOURCE=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0", "XO_SEPCOMP_CODE=", "XO_STD_INLINE_DEPS=${tmp}/std.inl"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
-  let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + ["--facts=${tmp}/std.stdf", "--cache=${std_build_cache(dir, tgoos, tgoarch, conc, tmode)}", "${tmp}/obj"]).output() {
+  let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + (if libc { ["--libc"] } else { [] }) + ["--facts=${tmp}/std.stdf", "--cache=${std_build_cache(dir, tgoos, tgoarch, conc, tmode, libc)}", "${tmp}/obj"]).output() {
     Ok(r) => (r.code == 0, if r.code == 0 { "" } else { "xo dev stdobj exit ${r.code}: ${stdobj_said(r.stderr.to_str() ?? "")}" })
     Err(e) => (false, "starting ${xo}: ${e}")
   }
@@ -426,14 +429,14 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
     // what the key hashed, for a --std-module run or a build after a
     // source edit (std_variant_near; a build's since task #299)
     let id = std_id(os)
-    os.fs.write("${dir}/std/${key}.tree", "${std_key_head(id, tgoos, tgoarch, conc, tmode)}${std_tree_lines(os, ctx, ctx.std)}".bytes()).ignore_err("only a run after an edit of std misses")
+    os.fs.write("${dir}/std/${key}.tree", "${std_key_head(id, tgoos, tgoarch, conc, tmode, libc)}${std_tree_lines(os, ctx, ctx.std)}".bytes()).ignore_err("only a run after an edit of std misses")
   }
   if let Some(l) = held {
     os.fs.remove("${dir}/std/${STD_BG_INFO}").ignore_err("only what xo dev stdcache shows")
     l.unlock()
   }
   if phases {
-    os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)} ${if done { "built" } else { "failed (${why}): the whole program is built" }} in ${os.clock.since(t0).millis()} ms (${std_tree_note(os, ctx, ctx.std)})")
+    os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }} ${if done { "built" } else { "failed (${why}): the whole program is built" }} in ${os.clock.since(t0).millis()} ms (${std_tree_note(os, ctx, ctx.std)})")
   }
   if done { Some((store, facts)) } else { None }
 }
@@ -498,10 +501,10 @@ const STD_BG_INFO = ".bg-info"
 /// slower than without separate compilation (decision 0388, the default).
 /// XO_SEPCOMP_BG=0 starts none; one runs at a time; phases: a line on
 /// standard error saying which.
-fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, phases: Bool) -> (Str, Str)? {
-  if let Some(p) = std_released(os, ctx.std, tgoos, tgoarch, conc, tmode) {
+fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool, phases: Bool) -> (Str, Str)? {
+  if let Some(p) = std_released(os, ctx.std, tgoos, tgoarch, conc, tmode, libc) {
     if phases {
-      os.stdio.eprintln("cache std released conc=${conc}${tv(tmode)}")
+      os.stdio.eprintln("cache std released conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }}")
     }
     return Some(p)
   }
@@ -509,7 +512,7 @@ fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
   if dir.is_empty() || on_wasi() {
     return None
   }
-  let key = std_cache_key(os, ctx, ctx.std, tgoos, tgoarch, conc, tmode)
+  let key = std_cache_key(os, ctx, ctx.std, tgoos, tgoarch, conc, tmode, libc)
   if key.is_empty() {
     // the whole program, said (2026-11-07: TestSepcompDefault built whole
     // with no std line only in the full suite on linux/arm64)
@@ -529,7 +532,7 @@ fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
     }
     std_parts_used(os, "${store}.parts")
     if phases {
-      os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)} reused")
+      os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }} reused")
     }
     return Some((store, facts))
   }
@@ -537,7 +540,7 @@ fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
     if phases {
       // the key and variant too: a store made under another key (2026-11-07,
       // a miss right after xo dev stdcache only in the full suite)
-      os.stdio.eprintln("std variant: miss, ${why} (key ${key[0..12]} conc=${conc}${tv(tmode)}; ${std_tree_note(os, ctx, ctx.std)})")
+      os.stdio.eprintln("std variant: miss, ${why} (key ${key[0..12]} conc=${conc}${tv(tmode)}${if libc { " libc=1" } else { "" }}; ${std_tree_note(os, ctx, ctx.std)})")
     }
   }
   // a build of this variant failed for this std less than an hour ago:
@@ -596,7 +599,7 @@ fn std_variant_peek(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
   // (.busy beside the output while the child runs: tests wait for it)
   let wout = if warm { "${dir}/std/.warm-${os.proc.pid()}" } else { "" }
   let script = "export XO_STD_BG_CHILD=1 XO_STD=\"$1\" XO_PROF= XO_PROF_OUT= XO_TRACE= XO_TRACE_OUT=; C1=\"$2\" T=\"$3\" M=\"$4\" C2=\"$5\" W=\"$6\" O=\"$7\"; P=\"$8\"; shift 8; if [ -n \"$O\" ]; then : > \"$O.busy\"; fi; (i=0; while [ $i -lt 600 ] && kill -0 \"$P\" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; nice -n 10 \"$0\" dev stdcache --conc=$C1 --target=$T $M; nice -n 10 \"$0\" dev stdcache --conc=$C2 --target=$T $M; if [ -n \"$O\" ]; then cd \"$W\" && XO_STD_BG_WARM_OUT=\"$O\" XO_SEPCOMP_BG=0 nice -n 10 \"$0\" \"$@\"; rm -f \"$O\" \"$O.busy\"; fi) </dev/null >/dev/null 2>&1 &"
-  os.proc.cmd("/bin/sh", ["-c", script, xo, ctx.std, if conc { "1" } else { "0" }, "${tgoos}/${tgoarch}", if tmode { "--test" } else { "" }, if conc { "0" } else { "1" }, wd, wout, "${os.proc.pid()}"] + if warm { argv } else { [] }).run().ignore_err("a build that does not start starts on a later build")
+  os.proc.cmd("/bin/sh", ["-c", script, xo, ctx.std, if conc { "1" } else { "0" }, "${tgoos}/${tgoarch}", (if tmode { "--test" } else { "" }) + (if libc { " --libc" } else { "" }), if conc { "0" } else { "1" }, wd, wout, "${os.proc.pid()}"] + if warm { argv } else { [] }).run().ignore_err("a build that does not start starts on a later build")
   say("building in the background, the whole program is built")
   None
 }
@@ -629,7 +632,12 @@ fn std_cache_dir(os: Os) -> Str {
 /// layout), <os>-<arch>-conc<N>[-test].store and .stdf, used when the .id file
 /// beside them names this xo's code generation and driver identity
 /// (std_release_id); None otherwise.
-fn std_released(os: Os, std: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> (Str, Str)? {
+fn std_released(os: Os, std: Str, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, libc: Bool) -> (Str, Str)? {
+  // a release ships the default variants only: the C library's is the
+  // cache's (task #1634)
+  if libc {
+    return None
+  }
   // a release's store is the default interface form's (option B,
   // decision 0613 step 5); XO_ITAB=0 builds its own in the cache
   if XO_CODEGEN_KEY.len() != 64 || !std.trim_suffix("/").ends_with("/lib/xo/std") || !itab_on(os) {
@@ -817,7 +825,7 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmod
   if tree.is_empty() {
     return None
   }
-  let head = std_key_head(id, tgoos, tgoarch, conc, tmode)
+  let head = std_key_head(id, tgoos, tgoarch, conc, tmode, false)
   let want = tree_without(tree, src)
   for e in os.fs.read_dir("${dir}/std").ok() ?? [] {
     if e.is_dir || !e.name.ends_with(".tree") {
@@ -895,7 +903,7 @@ fn std_edited_source(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmo
   if id.is_empty() || tree.is_empty() {
     return None
   }
-  let head = std_key_head(id, tgoos, tgoarch, conc, tmode)
+  let head = std_key_head(id, tgoos, tgoarch, conc, tmode, false)
   var now: Set[Str] = #{}
   for l in tree.split("\n") {
     if !l.is_empty() {

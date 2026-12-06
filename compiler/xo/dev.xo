@@ -69,6 +69,7 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
   var peek = false
   var tmode = false
   var llvm = false
+  var libc = false
   for a in args {
     if a == "--peek" {
       peek = true
@@ -76,6 +77,8 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
       tmode = true
     } else if a == "--llvm" {
       llvm = true
+    } else if a == "--libc" {
+      libc = true
     } else if a == "--conc=1" {
       conc = true
     } else if a == "--conc=0" {
@@ -85,7 +88,7 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
       goos = t[0]
       goarch = t[1]
     } else {
-      os.stdio.eprintln("usage: xo dev stdcache [--conc=0|1] [--test] [--llvm] [--target=OS/ARCH] [--peek]")
+      os.stdio.eprintln("usage: xo dev stdcache [--conc=0|1] [--test] [--libc] [--llvm] [--target=OS/ARCH] [--peek]")
       return 2
     }
   }
@@ -99,7 +102,7 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
   // --llvm: the variant's LLVM objects too (decision 0738), as an
   // XO_SEPCOMP_LLVM=1 build makes them, so a goldens run can build them
   // before its workers start (task #1207)
-  let got = if llvm { std_variant_llvm(os, ctx, goos, goarch, conc, true) } else if peek { std_variant_peek(os, ctx, goos, goarch, conc, tmode, true) } else { std_variant(os, ctx, goos, goarch, conc, tmode, true) }
+  let got = if llvm { std_variant_llvm(os, ctx, goos, goarch, conc, true) } else if peek { std_variant_peek(os, ctx, goos, goarch, conc, tmode, libc, true) } else { std_variant(os, ctx, goos, goarch, conc, tmode, libc, true) }
   match got {
     Some((store, facts)) => {
       os.stdio.println(store)
@@ -125,6 +128,7 @@ fn stdcache_cmd(os: Os, args: List[Str]) -> Int {
 fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   var conc = "0"
   var tmode = false
+  var libc = false
   var llvmb = false
   var facts = ""
   // the backend caches the two builds keep between misses (task #299):
@@ -139,6 +143,10 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
       conc = a.trim_prefix("--conc=")
     } else if a == "--test" {
       tmode = true
+    } else if a == "--libc" {
+      // the variant for a program linked against the C library (task
+      // #1634): std built with its start (cabi_libc), not cabi_nolibc's
+      libc = true
     } else if a.starts_with("--facts=") {
       facts = a.trim_prefix("--facts=")
     } else if a.starts_with("--cache=") {
@@ -156,7 +164,7 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
     }
   }
   if out.is_empty() || !(conc is "0" | "1") {
-    os.stdio.eprintln("usage: xo dev stdobj [--conc=0|1] [--test] [--facts=FILE] [--cache=DIR] [--target=OS/ARCH] [--backend=llvm] OUT")
+    os.stdio.eprintln("usage: xo dev stdobj [--conc=0|1] [--test] [--libc] [--facts=FILE] [--cache=DIR] [--target=OS/ARCH] [--backend=llvm] OUT")
     return 2
   }
   let wd = os.env.get("PWD") ?? "."
@@ -201,11 +209,15 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   // a root already, and without it the IR holds every generic instance
   // and clone std's own code makes too, which no program links (4.4
   // million lines against 0.66, decision 0738)
-  let base = ["PWD=${prog}", "XO_STD_CONC=${conc}"] + (if llvmb { [] } else { ["XO_DCE=off"] }) + (if tmode { ["XO_BIN_CACHE=off"] } else { [] })
+  let base = ["PWD=${prog}", "XO_STD_CONC=${conc}"] + (if libc { ["XO_NOLIBC=0"] } else { [] }) + (if llvmb { [] } else { ["XO_DCE=off"] }) + (if tmode { ["XO_BIN_CACHE=off"] } else { [] })
   // windows/arm64 names its backend until the native one is its default
   // (decision 0569): std's object and facts are the arm64 backend's
-  let tg: List[Str] = if llvmb { (if target.is_empty() { [] } else { [target] }) + ["--backend=llvm"] } else if target.is_empty() { [] } else if target == "--target=windows/arm64" { [target, "--backend=arm64"] } else { [target] }
+  let tg0: List[Str] = if llvmb { (if target.is_empty() { [] } else { [target] }) + ["--backend=llvm"] } else if target.is_empty() { [] } else if target == "--target=windows/arm64" { [target, "--backend=arm64"] } else { [target] }
   let cmd = if tmode { "test" } else { "build" }
+  // the C library's variant links with Xo's ELF linker, dynamic against
+  // the C library (as a c_own_ld program does): a cc link took std's
+  // assembly to cc's assembler, which rejects it (task #1634)
+  let tg = if libc { tg0 + ["--ld=macho"] } else { tg0 }
   let obj_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${cache}/obj"] }
   let obj_args = base + obj_cache + ["XO_STD_OBJ=${out}", "XO_PASSES=-hollow", xo, cmd] + tg + ["-o", "${prog}/x", prog]
   // a kept cache's facts build replays the front end cache too: a

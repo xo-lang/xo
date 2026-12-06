@@ -1324,7 +1324,9 @@ fn native_backend(o: Opts) -> Str {
 
 /// A native build (arm64, amd64 or llvm, or wasm): check, SSA, passes,
 /// code, then the link of the host target into the build directory or -o.
-fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
+fn build_native(os0: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
+  // os: os0, or with std's C library variants (libc_variant_os)
+  var os = os0
   // the backend chosen (lower, nolibc and the link read o.backend), and
   // whether it was the default, for the errors that name it
   var o = o0
@@ -1439,16 +1441,23 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     return Native{race_llvm: true}
   }
   // a module that uses C links with cc, which cannot read std's store
-  // (decision 0388): the caller builds the whole program
-  // Also when Xo's ELF linker links the C's objects (c_own_ld, task
-  // #1572): std's separate object is compiled for a program with no C
-  // library (its start sets the thread pointer to the runtime's own TLS
-  // block), and a program linked against the C library then started threads
-  // through its pthread_create, which reads its thread data below
-  // that block: a fault where the page there is unmapped (linux 7.0,
-  // 0.59.1 cut; gotchas/nolibc-start-with-libc-pthread.md)
+  // (decision 0388): the caller builds the whole program. When Xo's ELF
+  // linker links the C's objects (c_own_ld, task #1572), std's variants
+  // for a program linked against the C library instead (task #1634):
+  // the default ones are built with no C library, whose start sets the
+  // thread pointer to the runtime's own TLS block, and the C library's
+  // pthread_create reads its thread data below that block (a fault on
+  // linux 7.0, the 0.59.1 cut; gotchas/nolibc-start-with-libc-pthread.md)
   if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
-    return Native{whole: true}
+    match libc_variant_os(os, ctx, o, c, goos, backend) {
+      Some(los) => {
+        os = los
+        let (f0, f1) = sepcomp_fact_files(os, sepcomp_facts_path(os))
+        c.sepcomp_facts = f0
+        c.sepcomp_facts_conc = f1
+      }
+      None => return Native{whole: true}
+    }
   }
   var uses_time = false
   for m in c.mods {

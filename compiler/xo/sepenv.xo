@@ -135,11 +135,11 @@ fn sepcomp_default(os: Os, ctx: Ctx, o: Opts, backend: Str) -> Os {
       }
     }
   }
-  let v0 = match std_variant_peek(os, ctx, host, arch, false, tmode, o.phases) {
+  let v0 = match std_variant_peek(os, ctx, host, arch, false, tmode, false, o.phases) {
     Some(v) => v
     None => return std_near_env(os, ctx, o, host, arch, tmode)
   }
-  let v1 = match std_variant_peek(os, ctx, host, arch, true, tmode, o.phases) {
+  let v1 = match std_variant_peek(os, ctx, host, arch, true, tmode, false, o.phases) {
     Some(v) => v
     None => return std_near_env(os, ctx, o, host, arch, tmode)
   }

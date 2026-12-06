@@ -35,6 +35,11 @@ A `use c` program builds the whole program again (compiler/xo main.xo
 build_native), so its runtime is the glibc variant; Xo's ELF linker still
 links it (#1572's link). Test: cmd/xo TestUseCStartMatchesLibc checks the
 binary, not a crash: a program that needs libc.so.6 has no nl_main_tp or
-nl_start symbol (fails at the base on any kernel). A std object for glibc
-programs (a separate libc variant of std) would bring back #1572's edit
-speed; until then the whole build is the rule.
+nl_start symbol (fails at the base on any kernel). Since task #1634 such a program compiles separately against std's C
+library variant (`xo dev stdcache --libc`: XO_NOLIBC=0, linked by Xo's
+ELF linker), and builds whole only while that variant is missing. A
+second trap on the way: the ELF linker synthesizes glibc's `_start`,
+which calls `main`, after the store walk picks what it keeps, and `main`
+is std's (cabi_c's export) with no program object naming it, so the
+first separate binary had no `main` and faulted past the loader;
+elfstore.xo roots `main` for a dynamic link.

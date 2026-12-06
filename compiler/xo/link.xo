@@ -603,6 +603,32 @@ fn c_own_ld(os: Os, o: Opts, c: check.Checker, tgoos: Str) -> Bool {
   true
 }
 
+/// os with std's variants for a program linked against the C library
+/// (task #1634: built with XO_NOLIBC=0, so std's start is the C
+/// library's) in place of the default ones, for a host linux program
+/// whose `use c` Xo's ELF linker links (c_own_ld); None when they are
+/// not ready (std_variant_peek starts their build in the background) or
+/// the build is not one they serve (another target or backend, a
+/// --std-module or near build, whose sources are the default variant's):
+/// the whole program is built.
+fn libc_variant_os(os: Os, ctx: Ctx, o: Opts, c: check.Checker, goos: Str, backend: Str) -> Os? {
+  let host = host_os(os)
+  let arch = host_arch()
+  if host != "linux" || backend != arch || !o.targets.is_empty() || !c.sep_source.is_empty() || !near_code_set(os).is_empty() || !c_own_ld(os, o, c, goos) {
+    return None
+  }
+  let tmode = o.cmd == "test"
+  let v0 = match std_variant_peek(os, ctx, host, arch, false, tmode, true, o.phases) {
+    Some(v) => v
+    None => return None
+  }
+  let v1 = match std_variant_peek(os, ctx, host, arch, true, tmode, true, o.phases) {
+    Some(v) => v
+    None => return None
+  }
+  Some(with_env(os, {"XO_SEPCOMP": "1", "XO_SEPCOMP_FACTS": v0.1, "XO_SEPCOMP_FACTS_CONC": v1.1, "XO_SEPCOMP_STORE": v0.0, "XO_SEPCOMP_STORE_CONC": v1.0}))
+}
+
 /// Whether a module of the program binds C (`use c`).
 fn uses_c(c: check.Checker) -> Bool {
   for m in c.mods {
