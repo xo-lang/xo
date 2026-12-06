@@ -34,6 +34,23 @@ All four passed `actionlint` (2026-12-01); gate.yml with its triggers
 again on 2026-12-03. The old `.github/workflows/ci.yml` (self-hosted EC2
 runners, no runners since 0423) is removed (#1229).
 
+## The 12-hourly mirror sync (task #1565)
+
+Owner decisions #733 (sync every 12 hours) and #734 (the deploy key
+`~/.ssh/xo-lang-publish` has no passphrase; main fast-forward only, after
+publish.sh prepare passes every check; tags and GitHub Releases stay the
+owner's step). `scripts/lead/mirrorsync.sh`, an xw schedule job, runs
+`publish.sh prepare` and `publish.sh push --auto` under one run id
+(XO_PUBLISH_RUN; push --auto refuses a summary of another run, one that
+does not end "checks passed", a non-fast-forward of the mirror's main,
+and any argument after `--auto`; it never pushes a tag), then dispatches
+full.yml on the public main and records it in `$LEAD/notes/mirror/`
+(runs.tsv; compare.tsv puts each finished run beside ctier's rc on the
+same private commit). It runs a week beside host 4's ctier; an ADR then
+decides whether host 4's run retires. publish.sh and its test
+(publish_auto_test.sh) live in the untracked xo-publish-tools directory.
+Last verified: 2026-12-05.
+
 ## How it works without our hosts
 
 - **Seed, no bucket, no secret.** Seeds live in a private S3 bucket

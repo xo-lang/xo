@@ -14,11 +14,12 @@ import (
 // macload.sh's overload and panic events with fake probes (task #595),
 // maindarwin.sh's run, state and trap (task #549, the Mac only), and
 // freebsdsched.sh's run, goldens, state and trap (task #1116, the Mac only), and
-// winarmsched.sh's run, goldens, state and traps (task #1118).
+// winarmsched.sh's run, goldens, state and traps (task #1118), and
+// mirrorsync.sh's prepare, push, dispatch, collect and lock (task #1565).
 func TestSchedJobScripts(t *testing.T) {
 	needLeadScripts(t)
 	root := filepath.Join("..", "..")
-	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh"} {
+	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh", "mirrorsync_test.sh"} {
 		t.Run(s, func(t *testing.T) {
 			out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", s)).CombinedOutput()
 			if err != nil {
