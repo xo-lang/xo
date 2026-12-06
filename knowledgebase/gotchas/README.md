@@ -1780,3 +1780,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [half-capture-after-globals-edit.md](half-capture-after-globals-edit.md): a link that edits the globals (unshadow_libc) poisoned the std half it kept; capture_half restores them
 - [generic-std-callee-not-in-std-object.md](generic-std-callee-not-in-std-object.md): Observed and fixed 2026-12-06 (task #1625): crypto.token's digest.b64 was in no std root's reach, so every warm build calling token joined all std trees and built its front end twice
 - [xo-std-dotdot-spelling.md](xo-std-dotdot-spelling.md): Observed and fixed 2026-12-06 (task #1626): XO_STD=BIN/../std (as xo bench sets it) failed a warm xo test about 1 run in 10; std_dir now cleans it
+- [pushq-ran-self-asserted.md](pushq-ran-self-asserted.md): pushq took PUSHQ_RAN on the pusher's word (OFFGATE_EXTRA=stdfast ran no stdfast); now checked against the gate's pushq-ran record (Observed 2026-12-06, #1629)

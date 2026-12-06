@@ -2181,6 +2181,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   fast repo checks, about 20 s) and a passing gate records the
   codegen/wasm/selfbuild checks it ran, so pushq takes PUSHQ_RAN from it
   when you leave it unset and the change is unchanged (rebases are fine).
+  Since 2026-12-06 (#1629) a PUSHQ_RAN you set is checked against that
+  record too: each word the change requires must be a step the passing
+  gate of this patch id ran (gate.sh on the Mac and offload-gate.sh both
+  write `pushq-ran`, and a second gate of the change adds its steps); a
+  check run outside a gate goes in `PUSHQ_RAN_HAND="WORD: JOB OR LOG"`,
+  which the push log keeps. offload-gate.sh refuses OFFGATE_EXTRA when
+  no step beyond --needs is named (steps are positional).
   Squash only onto your branch's own merge-base:
   `git reset --soft "$(git merge-base HEAD origin/main)"`, commit, then let
   pushq rebase. Squashing with `git reset --soft origin/main` after main

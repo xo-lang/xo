@@ -2674,7 +2674,13 @@ fi
 pr=$(git rev-parse --git-dir 2>/dev/null)/pushq-ran
 if [ "$failed" = 0 ] && [ -n "$ran" ]; then
   pid=$(git diff "$(git merge-base HEAD origin/main)" HEAD | git patch-id --stable | cut -d' ' -f1)
-  [ -n "$pid" ] && echo "$pid $(echo $ran)" >"$pr"
+  # a second gate of the same change adds its steps (task #1629)
+  old=""
+  if [ -n "$pid" ] && [ -f "$pr" ]; then
+    read -r opid oran <"$pr" || true
+    [ "${opid:-}" = "$pid" ] && old=${oran:-}
+  fi
+  [ -n "$pid" ] && echo "$pid $(printf '%s\n' $old $ran | awk 'NF && !seen[$0]++' | paste -sd' ' -)" >"$pr"
 fi
 # the gate's test times (gate_times): kept for the daily check in the
 # lead's directory when this machine has one, else printed as GATE-TIME
