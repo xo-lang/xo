@@ -723,3 +723,195 @@ test "a long array decodes in linear time (scaling guard: array)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The direct writers of the generated code and its helpers (decision
+// 0559; task #1607): each declaration stdcoverage found uncovered. The
+// expected bytes are the canonical encodings fxamacker/cbor writes for
+// the same values.
+
+fn hd(major: Int, n: Int) -> Str {
+  var b = BytesBuilder.new()
+  put_head(b, major, n)
+  b.freeze().to_hex()
+}
+
+test "put_head: the shortest head for every argument size" {
+  expect(hd(0, 0)) == "00"
+  expect(hd(0, 23)) == "17"
+  expect(hd(0, 24)) == "1818"
+  expect(hd(0, 255)) == "18ff"
+  expect(hd(0, 256)) == "190100"
+  expect(hd(0, 65535)) == "19ffff"
+  expect(hd(0, 65536)) == "1a00010000"
+  expect(hd(0, 4294967295)) == "1affffffff"
+  expect(hd(0, 4294967296)) == "1b0000000100000000"
+  expect(hd(2, 3)) == "43"
+  // a negative n is the argument's 64 bit pattern
+  expect(hd(0, -1)) == "1bffffffffffffffff"
+  expect(hd(7, -1)) == "fbffffffffffffffff"
+}
+
+test "put_int: unsigned and negative items, as encode writes them" {
+  let enc = fn(n: Int) -> Str {
+    var b = BytesBuilder.new()
+    put_int(b, n)
+    b.freeze().to_hex()
+  }
+  expect(enc(0)) == "00"
+  expect(enc(23)) == "17"
+  expect(enc(24)) == "1818"
+  expect(enc(-1)) == "20"
+  expect(enc(-24)) == "37"
+  expect(enc(-25)) == "3818"
+  for n in [0, 1, 23, 24, 255, 256, -1, -24, -25, -256, 9223372036854775807, -9223372036854775808] {
+    expect(enc(n)) == (encode(i(n), deterministic: false) ?? e => fault(e.display())).to_hex()
+  }
+}
+
+test "put_float: the shortest half, single or double, as fxamacker writes" {
+  let enc = fn(f: Float) -> Str {
+    var b = BytesBuilder.new()
+    put_float(b, f)
+    b.freeze().to_hex()
+  }
+  expect(enc(0.0)) == "f90000"
+  expect(enc(-0.0)) == "f98000"
+  expect(enc(1.0)) == "f93c00"
+  expect(enc(1.5)) == "f93e00"
+  expect(enc(65504.0)) == "f97bff"
+  expect(enc(1.1)) == "fb3ff199999999999a"
+  expect(enc(Float.nan)) == "f97e00"
+  expect(enc(Float.inf)) == "f97c00"
+  expect(enc(-Float.inf)) == "f9fc00"
+}
+
+test "put_text and put_value: the direct writers agree with encode" {
+  var b = BytesBuilder.new()
+  put_text(b, "streaming")
+  put_int(b, -25)
+  put_float(b, 1.5)
+  expect(b.freeze().to_hex()) == "6973747265616d696e673818f93e00"
+  var long = BytesBuilder.new()
+  put_text(long, "x".repeat(24))
+  let lb = long.freeze()
+  expect(lb.len()) == 26
+  expect(lb[..2].to_hex()) == "7818"
+  let m = Value.Map(pairs: [(t("b"), i(1)), (t("a"), i(2))])
+  var d = BytesBuilder.new()
+  put_value(d, m, true) ?? e => fault(e.display())
+  var u = BytesBuilder.new()
+  put_value(u, m, false) ?? e => fault(e.display())
+  let db = d.freeze()
+  let ub = u.freeze()
+  expect(db.to_hex()) == "a2616102616201"
+  expect(ub.to_hex()) == "a2616201616102"
+  expect(db.to_hex()) == (encode(m, deterministic: true) ?? e => fault(e.display())).to_hex()
+  expect(ub.to_hex()) == (encode(m, deterministic: false) ?? e => fault(e.display())).to_hex()
+}
+
+test "det_keys: RFC 8949 order; sorted_keys: bytewise" {
+  expect(det_keys(["b", "a", "aa", ""])) == ["", "a", "b", "aa"]
+  expect(det_keys(["aa", "b", "a"])) == ["a", "b", "aa"]
+  expect(sorted_keys(["b", "a", "aa"])) == ["a", "aa", "b"]
+  expect(det_keys(["é", "z"])) == ["z", "é"]
+  expect(sorted_keys(["é", "z"])) == ["z", "é"]
+}
+
+test "key_text and key_int: map keys of either kind, None for others" {
+  let none_str: Str? = None
+  let none_int: Int? = None
+  expect(key_text(t("k"))) == Some("k")
+  expect(key_text(i(1))) == none_str
+  expect(key_int(i(-3))) == Some(-3)
+  expect(key_int(Value.Bool(b: true))) == none_int
+  expect(key_int(t("1"))) == none_int
+}
+
+test "to_raw, from_raw and put_raw: raw messages keep their bytes" {
+  var st = unm_new(false)
+  let (ok, r) = to_raw(Value.Array(items: [i(1), t("a")]), st)
+  expect(ok) == true
+  expect(r.bytes.to_hex()) == "82016161"
+  expect(dec_error(st)) == None
+  expect(from_raw(r)) == Value.Array(items: [i(1), t("a")])
+  expect(from_raw(Raw{bytes: hx("00")})) == i(0)
+  expect(from_raw(Raw{bytes: b""})) == Value.Null
+  expect(from_raw(Raw{bytes: hx("1c")})) == Value.Null
+  var out = BytesBuilder.new()
+  put_raw(out, r) ?? e => fault(e.display())
+  expect(out.freeze().to_hex()) == "82016161"
+  var nul = BytesBuilder.new()
+  put_raw(nul, Raw{bytes: b""}) ?? e => fault(e.display())
+  expect(nul.freeze().to_hex()) == "f6"
+  // MarshalCBOR's errors, as fxamacker wraps them
+  var cut = BytesBuilder.new()
+  match put_raw(cut, Raw{bytes: hx("18")}) {
+    Ok(_) => fault("a truncated raw passed")
+    Err(e) => expect(e.display()) == "cbor: error calling MarshalCBOR for type cbor.RawMessage: unexpected EOF"
+  }
+  var bad = BytesBuilder.new()
+  match put_raw(bad, Raw{bytes: hx("c001")}) {
+    Ok(_) => fault("an inadmissible tag passed")
+    Err(e) => expect(e.display()) == "cbor: error calling MarshalCBOR for type cbor.RawMessage: cbor: tag number 0 must be followed by text string, got positive integer"
+  }
+}
+
+test "from_time, from_duration and to_duration: seconds, nanos and errors" {
+  expect(from_time(Time.from_unix(2))) == i(2)
+  expect(from_time(Time.from_unix_nanos(1500000000))) == Value.Float(f: 1.5)
+  expect(from_duration(Duration.from_nanos(1500000000))) == i(1500000000)
+  var st = unm_new(false)
+  let (ok, d) = to_duration(i(42), st)
+  expect(ok) == true
+  expect(d.nanos()) == 42
+  expect(dec_error(st)) == None
+  var st2 = unm_new(false)
+  let (ok2, _) = to_duration(t("x"), st2)
+  expect(ok2) == false
+  expect(dec_error(st2).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: cannot unmarshal UTF-8 text string into Go value of type time.Duration")
+  var st3 = unm_new(false)
+  expect(to_duration(Value.Null, st3)) == (false, Duration.from_nanos(0))
+  expect(dec_error(st3)) == None
+}
+
+test "unm_new, bad_arity and bad_variant: the first error is kept" {
+  expect(unm_new(true).strict) == true
+  expect(unm_new(false).strict) == false
+  var st = unm_new(false)
+  expect(dec_error(st)) == None
+  bad_arity(st, "Want", 2, 3)
+  expect(dec_error(st).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: cannot decode CBOR array to struct Want with different number of elements (2, want 3)")
+  bad_arity(st, "Other", 1, 1)
+  expect(dec_error(st).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: cannot decode CBOR array to struct Want with different number of elements (2, want 3)")
+  var st2 = unm_new(false)
+  bad_variant(st2, "E", "text string")
+  expect(dec_error(st2).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: cannot decode CBOR to enum E: text string")
+}
+
+test "want_tag: ignored, optional and required rules" {
+  let tag1 = Value.Tag(num: UInt64.from_bits(1), v: i(5))
+  let tag2 = Value.Tag(num: UInt64.from_bits(2), v: i(5))
+  let tag100 = Value.Tag(num: UInt64.from_bits(100), v: i(5))
+  var st = unm_new(false)
+  expect(want_tag(tag2, 2, "ignored", "T", st)) == (true, tag2)
+  var st2 = unm_new(false)
+  expect(want_tag(tag1, 1, "optional", "T", st2)) == (true, i(5))
+  expect(dec_error(st2)) == None
+  var st3 = unm_new(false)
+  expect(want_tag(i(5), 1, "optional", "T", st3)) == (true, i(5))
+  expect(dec_error(st3)) == None
+  var st4 = unm_new(false)
+  expect(want_tag(i(5), 1, "required", "T", st4)) == (false, i(5))
+  expect(dec_error(st4).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: cannot unmarshal integer into Go value of type T (expect CBOR tag value)")
+  var st5 = unm_new(false)
+  expect(want_tag(tag100, 1, "required", "T", st5)) == (false, tag100)
+  expect(dec_error(st5).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: wrong tag number for T, got [100], expected [1]")
+  // a self-described tag before the registered one is skipped
+  var st6 = unm_new(false)
+  expect(want_tag(Value.Tag(num: UInt64.from_bits(55799), v: tag1), 1, "required", "T", st6)) == (true, i(5))
+  // a built in tag over the wrong content is inadmissible
+  let badv = Value.Tag(num: UInt64.from_bits(0), v: i(1))
+  var st7 = unm_new(false)
+  expect(want_tag(badv, 0, "required", "T", st7)) == (false, badv)
+  expect(dec_error(st7).map(fn(e: CborErr) -> Str { e.display() })) == Some("cbor: tag number 0 must be followed by text string, got positive integer")
+}
