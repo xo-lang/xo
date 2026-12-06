@@ -1,5 +1,23 @@
 # std/cbor changes
 
+## 2026-12-06: test: fxamacker's own test tables in the Go-reference property (task #1621)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1621 (Go unit-test parity, the gotestparity gap list)
+- Go reference: fxamacker/cbor/v2 v2.9.0's decode_test.go unmarshalTests and invalidCBORUnmarshalTests, and encode_test.go marshalTests (their encoded data), through internal/goref/cbor
+- Test: std/cbor_test.xo's "std/cbor reads, checks and re-encodes items as fxamacker/cbor", drawing from CG_TABLE (184 items): `xo test --std-module=std/cbor --fuzz --ref --cases=2000` seeds 1 to 4 and 6000 on seed 1 pass
+- Shipped in: not yet released
+- Timing: none
+
+scripts/cborgotests reads the module's test tables and writes the
+CG_TABLE block of std/cbor_test.xo (between generated markers), so the
+property that checks std's well-formedness, decode, duplicate-key and
+deterministic re-encoding claims against fxamacker now draws from
+fxamacker's own data, including its invalid items. Each item carries the
+Go test that holds it (13 tests cited). A negative control (the reference
+answering a prefixed verdict) failed the property as it should.
+
 ## 2026-12-04: fix: decode errors carry fxamacker's texts
 
 - Kind: fix
