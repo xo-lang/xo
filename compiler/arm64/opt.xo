@@ -2530,17 +2530,24 @@ fn (var g: G) hoist_invariants() {
       continue
     }
     var calls = false
+    var calling: List[Bool] = []
     for b in 0..g.blocks.len() {
-      if !body[b] || g.blocks[b].cold || g.blocks[b].faults {
-        continue
+      var c = false
+      if body[b] && !g.blocks[b].cold && !g.blocks[b].faults {
+        for inst in g.blocks[b].insts {
+          // a slow path's call (cold_call) is stored around, not across
+          // (cold_saves)
+          c = c || (inst.kind == K_CALL && !inst.has(IF_COLD_CALL))
+        }
       }
-      for inst in g.blocks[b].insts {
-        // a slow path's call (cold_call) is stored around, not across
-        // (cold_saves)
-        calls = calls || (inst.kind == K_CALL && !inst.has(IF_COLD_CALL))
-      }
+      calling.push(c)
+      calls = calls || c
     }
-    if calls {
+    // a loop whose calls are off a call-free cycle through its head (llrt
+    // strings.space_start's ASCII bytes loop around its rune decode and
+    // is_space calls; task #1578: the view's data address was made each
+    // byte) hoists too: the cycle's iterations make no call
+    if calls && !g.call_free_cycle(head, body, calling) {
       continue
     }
     if !built {
@@ -2742,6 +2749,35 @@ fn (g: G) mir_idoms(blocks: List[Int], preds: List[List[Int]]) -> List[Int] {
     }
   }
   idom
+}
+
+/// Whether the loop with head and body has a cycle through head whose
+/// blocks make no call (calling[b]): the loop's iterations can run
+/// without one.
+fn (g: G) call_free_cycle(head: Int, body: List[Bool], calling: List[Bool]) -> Bool {
+  if calling[head] {
+    return false
+  }
+  var seen: List[Bool] = []
+  for _ in 0..g.blocks.len() {
+    seen.push(false)
+  }
+  var work = [head]
+  seen[head] = true
+  while !work.is_empty() {
+    let b = work.pop() ?? head
+    for t in g.msuccs(b) {
+      if t == head {
+        return true
+      }
+      if t < 0 || t >= body.len() || !body[t] || seen[t] || calling[t] {
+        continue
+      }
+      seen[t] = true
+      work.push(t)
+    }
+  }
+  false
 }
 
 /// The most instructions hoist_invariants moves out of one loop: each

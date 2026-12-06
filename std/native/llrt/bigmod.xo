@@ -361,6 +361,15 @@ pub fn mac_row(dst: Int, src: Int, k: Int, len: Int) -> Int {
   if (cpu.hw() & cpu.HW_ADX) != 0 {
     return cpu.mac_row_adx(dst, src, k, len)
   }
+  mac_row_gen(dst, src, k, len)
+}
+
+/// fn mac_row with no ADX kernel: the portable row. prod_at, square_at
+/// and redc_at test cpu.hw once a product and call this or
+/// cpu.mac_row_adx for each row (task #1578: the test on each row, a call
+/// of cpu.hw, was 80M of rsa sign2048's 1,073M instructions on
+/// linux/amd64, LLVM's 21M).
+fn mac_row_gen(dst: Int, src: Int, k: Int, len: Int) -> Int {
   var cw = 0
   var o = 0
   // len is not negative: the byte offsets by shifts and a mask, not a
@@ -440,10 +449,12 @@ fn prod_at(n: Int, t: Int, f: Int, g: Int) {
   rt.mem_set(t, 0, 8 * (2 * n + 2))
   // byte offsets carried, not 8 i per row (n is not negative)
   let n8 = n.wrapping_shl(3)
+  let adx = (cpu.hw() & cpu.HW_ADX) != 0
   var o = 0
   while o < n8 {
     let ti = t.wrapping_add(o)
-    st(ti, n8, mac_row(ti, f, ld(g, o), n))
+    let cw = if adx { cpu.mac_row_adx(ti, f, ld(g, o), n) } else { mac_row_gen(ti, f, ld(g, o), n) }
+    st(ti, n8, cw)
     o = o.wrapping_add(8)
   }
 }
@@ -461,8 +472,10 @@ fn square_at(n: Int, t: Int, f: Int) {
   var ti = t.wrapping_add(8)
   var fi = f
   var ci = t.wrapping_add(n.wrapping_shl(3))
+  let adx = (cpu.hw() & cpu.HW_ADX) != 0
   while i < n - 1 {
-    st(ci, 0, mac_row(ti, fi.wrapping_add(8), ld(fi, 0), n - 1 - i))
+    let cw = if adx { cpu.mac_row_adx(ti, fi.wrapping_add(8), ld(fi, 0), n - 1 - i) } else { mac_row_gen(ti, fi.wrapping_add(8), ld(fi, 0), n - 1 - i) }
+    st(ci, 0, cw)
     ti = ti.wrapping_add(16)
     fi = fi.wrapping_add(8)
     ci = ci.wrapping_add(8)
@@ -562,8 +575,10 @@ fn redc_at(md: Mod, h: Int, t: Int) {
   let end = t.wrapping_add(tn)
   var ext = 0
   var ti = t
+  let adx = (cpu.hw() & cpu.HW_ADX) != 0
   while ti != end {
-    let cw = mac_row(ti, m, ld(ti, 0).wrapping_mul(inv), n)
+    let k = ld(ti, 0).wrapping_mul(inv)
+    let cw = if adx { cpu.mac_row_adx(ti, m, k, n) } else { mac_row_gen(ti, m, k, n) }
     let x = ld(ti, tn)
     // the sum and its carry before the store: one adcs and a cset
     let y = cpu.adc(x, cw, ext)

@@ -68,7 +68,12 @@ fn work_rare(xs: List[Int], a: Int, b: Int, c: Int, d: Int, e: Int) -> Int {
 // limit while its hot code is not (task #450: std/brotli update_nodes on
 // (private commit)): only hot instructions count, so the loop is still split.
 fn work_rare_big(xs: List[Int], var bb: BytesBuilder, a: Int, b: Int, c: Int, d: Int, e: Int) -> Int {
-  // arm64: -"ldr x[0-9]+, \[sp, #[0-9]+\]\n\tasr x[0-9]+, x[0-9]+, #3"
+  // The loop's head and body run from registers: no reload of a spilled
+  // bound before the head's compare. (It forbade a reload, then asr #3:
+  // j >> 3 inside the loop. Since task #1578 hoist_invariants moves j >> 3
+  // and n ^ a out of a loop whose only call is on a rare branch, so that
+  // pair is in the preheader, once.)
+  // arm64: -"ldr x[0-9]+, \[sp, #[0-9]+\]\n\tcmp x[0-9]+, x[0-9]+\n\tb\.(lt|ge)"
   let r = bb.at(0) ^ bb.at(1) ^ bb.at(2) ^ bb.at(3) ^ bb.at(4) ^ bb.at(5) ^ bb.at(6) ^ bb.at(7) ^ bb.at(8) ^ bb.at(9) ^ bb.at(10) ^ bb.at(11) ^ bb.at(12) ^ bb.at(13) ^ bb.at(14) ^ bb.at(15) ^ bb.at(16) ^ bb.at(17) ^ bb.at(18) ^ bb.at(19) ^ bb.at(20) ^ bb.at(21) ^ bb.at(22) ^ bb.at(23) ^ bb.at(24) ^ bb.at(25) ^ bb.at(26) ^ bb.at(27) ^ bb.at(28) ^ bb.at(29) ^ bb.at(30) ^ bb.at(31) ^ bb.at(32) ^ bb.at(33) ^ bb.at(34) ^ bb.at(35) ^ bb.at(36) ^ bb.at(37) ^ bb.at(38) ^ bb.at(39)
   let f = mix(a, b)
   let g = mix(c, d)

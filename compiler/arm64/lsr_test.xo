@@ -197,6 +197,26 @@ test "x86_load_line, x86_drop_load: one of a ldp's two loads goes" {
   expect(r.defs) == [6]
 }
 
+test "x86_load_ix, x86_fold_mem: an indexed load becomes its one reader's memory source (task #1578)" {
+  let (off, j, i, ok) = x86_load_ix("movq 8($u0,$u1), $d0", 0)
+  expect(ok) == true
+  expect(off) == "8"
+  expect(j) == 0
+  expect(i) == 1
+  // a plain load: no index
+  let (_o2, j2, i2, ok2) = x86_load_ix("movq 16($u2), $d1", 1)
+  expect(ok2) == true
+  expect(j2) == 2
+  expect(i2) == -1
+  // a scale, another register's definition: not ours
+  let (_o3, _j3, _i3, ok3) = x86_load_ix("movq 8($u0,$u1,8), $d0", 0)
+  expect(ok3) == false
+  let (_o4, _j4, _i4, ok4) = x86_load_ix("movq 8($u0,$u1), $d1", 0)
+  expect(ok4) == false
+  expect(x86_fold_mem("adcq $u1, $d0", 1, "8($u1,$u2)")) == "adcq 8($u1,$u2), $d0"
+  expect(x86_fold_mem("addq $u0, $u1", 1, "8($u1,$u2)")) == ""
+}
+
 test "borrow_flag_peep: subs's carry goes straight into sbcs when the borrow register dies" {
   let t = "\tsubs x6, x13, x9\n\tcset x9, cc\n\teor x9, x9, #1\n\tcmp x9, #1\n\tsbcs x14, x14, x10\n\tcset x9, cs\n\tret"
   expect(borrow_flag_peep(t)) == "\tsubs x6, x13, x9\n\tsbcs x14, x14, x10\n\tcset x9, cs\n\tret"

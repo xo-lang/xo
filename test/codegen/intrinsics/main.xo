@@ -59,6 +59,13 @@ fn main(os: Os) {
 // HW_ADX check; arm64 adds with adcs chains.
 // func bigmod.mac_row
 // amd64: "mulxq \(%rsi\), %r9, %r11" "adcxq %r8, %r9" "adoxq 24\(%rdi\), %r9" "adoxq %r10, %r8"
+
+// Without ADX (mac_row_gen, the row bigmod's products call when the CPU
+// has none) the row's dst words are adcq's memory sources, the tie on
+// the product's register (task #1578: a movq of each word, then the
+// adcq into it, 4 of 38 instructions a step).
+// func bigmod.mac_row_gen
+// amd64: "adcq -?[0-9]*\(%r[0-9a-z]+,%r[0-9a-z]+(,1)?\), %r"
 // arm64: -"mulx" "adcs "
 
 // P-256's field product adds with carry in (decision 0231's addendum):

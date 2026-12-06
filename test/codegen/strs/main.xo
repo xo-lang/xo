@@ -263,6 +263,44 @@ fn two_loops(b: Bytes, c: UInt8) -> Int {
   j - i
 }
 
+// A call the inliner keeps (it recurses), for rare_calls below.
+fn rare(b: Bytes, i: Int) -> Int {
+  if i <= 0 {
+    return 0
+  }
+  rare(b, i - 1) + Int(b[0])
+}
+
+// two_loops with a call on a rare branch of each: the loops still have a
+// call-free cycle, so the base address is hoisted from both and made
+// once (llrt strings.space_start's ASCII loop around its rune decode;
+// task #1578: without it x86-64 made the address each byte).
+fn rare_calls(b: Bytes, c: UInt8) -> Int {
+  // arm64: -"(?s)lsr #32.*lsr #32"
+  // amd64: -"(?s)shrq\s+\$32.*shrq\s+\$32"
+  var i = 0
+  var r = 0
+  let n = b.len()
+  while i < n {
+    if b[i] >= 0x80 {
+      r += rare(b, 3)
+    } else if b[i] != c {
+      break
+    }
+    i += 1
+  }
+  var j = n
+  while j > i {
+    if b[j - 1] >= 0x80 {
+      r += rare(b, 2)
+    } else if b[j - 1] != c {
+      break
+    }
+    j -= 1
+  }
+  j - i + r
+}
+
 // A loop reading byte j - 1 as j falls: the load takes data - 1 at
 // index j, so `j - 1` is not a second register beside j (Go's movzbl
 // -1(base)(j); Str.trim_chars's end loop, task #302).
@@ -327,5 +365,5 @@ fn main(os: Os) {
   let b = "abcde".bytes()
   os.stdio.println("${half_byte(b)} ${half_shift(b)} ${half_unguarded(b)} ${half_none(b, 2)} ${half_elem(hs)}")
   os.stdio.println("${half_other(b, b)} ${half_else(b)} ${half_after(b)} ${count_ab(hs)} ${uuid_byte(uuid.nil(), b.len())}")
-  os.stdio.println("${trim_len(hs, "B")} ${trim_len(hs, "Bx")} ${first_twice(b)} ${two_loops(b, b[0])} ${end_trim(b, b[4])}")
+  os.stdio.println("${trim_len(hs, "B")} ${trim_len(hs, "Bx")} ${first_twice(b)} ${two_loops(b, b[0])} ${end_trim(b, b[4])} ${rare_calls(b, b[0])}")
 }

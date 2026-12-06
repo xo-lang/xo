@@ -1066,11 +1066,18 @@ fn (var g: G) x86_binop(inst: Inst, var x: XT, dt: Str, at: Str, b: Str, op: Str
       // iteration)
       let swap_live = s.kind == S_REG && s.v != 0 && !g.x86_dead.contains(s.v)
       let swap_carry = s.kind == S_REG && s.v != 0 && g.x86_dead.contains(s.v) && !g.x86_pm.contains((s.v, dv))
-      if x86_commutes(op) && (swap_live || swap_carry) {
+      // the tied operand a load's, dying here, and the other a register
+      // no load defines: tie the other, so the load folds in as the
+      // source (`adcq 8(%rdi,%r10), %r8`, not a movq and an adcq;
+      // bigmod.mac_row's four row words, task #1578)
+      let swap_load = swap_carry && g.x86_ld.contains(s.v)
+      // adc commutes too (a + b + CF), for the load rule alone
+      let comm = x86_commutes(op) || (swap_load && op is "adcq" | "adcl")
+      if comm && (swap_live || swap_carry) {
         let (bb, _) = tpl_ref(b)
         if bb.starts_with("u") {
           let k = Int.parse(bb[1..bb.len()]) ?? -1
-          if k >= 0 && k < inst.us.len() && inst.us[k] != 0 && g.x86_dead.contains(inst.us[k]) && (swap_live || g.x86_pm.contains((inst.us[k], dv))) {
+          if k >= 0 && k < inst.us.len() && inst.us[k] != 0 && g.x86_dead.contains(inst.us[k]) && (swap_live || g.x86_pm.contains((inst.us[k], dv)) || (swap_load && !g.x86_ld.contains(inst.us[k]))) {
             let a2 = xop(at, if b.starts_with("$w") { 4 } else { 8 })
             if !a2.is_empty() && !a2.starts_with("$0") {
               s = rsrc(inst.us[k])
@@ -1540,7 +1547,11 @@ fn (var g: G) x86_retarget() {
       j -= 1
     }
     g.x86_pm = []
+    g.x86_ld = {}
     for inst in g.blocks[b].insts {
+      if inst.kind == K_PLAIN && !inst.has(IF_X86) && !inst.has(IF_HAS_FAULT) && inst.defs.len() == 1 && inst.defs[0] != 0 && inst.text.starts_with("ldr $d0, [") && !inst.text.contains("\n") {
+        g.x86_ld[inst.defs[0]] = true
+      }
       if inst.kind == K_PMOVE {
         for (k, d) in inst.defs.indexed() {
           if k < inst.srcs.len() && inst.srcs[k].kind == S_REG && inst.srcs[k].v != 0 {
@@ -2993,6 +3004,8 @@ fn (var g: G) x86_fold_loads() {
     // index (at); bad once one cannot take the memory operand
     var cand: Map[Int, Int] = {}
     var cbase: Map[Int, Int] = {}
+    // and its index register, for `movq OFF($uJ,$uI), $dN` (-1: none)
+    var cidx: Map[Int, Int] = {}
     var seen: Map[Int, Int] = {}
     var at: Map[Int, List[Int]] = {}
     var bad: Map[Int, Bool] = {}
@@ -3010,7 +3023,10 @@ fn (var g: G) x86_fold_loads() {
           continue
         }
         let (off, _j, _ok) = x86_load_line(x86_def_line(ins[li].text, ins[li].defs.index_of(v) ?? -1), ins[li].defs.index_of(v) ?? -1)
-        if !ok_inst || u >= 64 || x86_fold_into(inst.text, u, off).is_empty() {
+        // an indexed load's read gains a use for the index: only where the
+        // uses are the template's alone (no sources, no fault arguments)
+        let ix_ok = (cidx.get(v) ?? -1) < 0 || (inst.srcs.is_empty() && inst.fx.is_empty())
+        if !ok_inst || !ix_ok || u >= 64 || x86_fold_into(inst.text, u, off).is_empty() {
           bad[v] = true
           continue
         }
@@ -3021,17 +3037,34 @@ fn (var g: G) x86_fold_loads() {
         if (seen.get(v) ?? 0) == (nuse.get(v) ?? 0) {
           // every read seen, each can take it: fold them all
           let n = ins[li].defs.index_of(v) ?? -1
-          let (off2, j, ok2) = x86_load_line(x86_def_line(ins[li].text, n), n)
+          let (off2, j, i2, ok2) = x86_load_ix(x86_def_line(ins[li].text, n), n)
           if ok2 {
             let base = ins[li].us[j]
-            if (at.get(v) ?? []).len() > 1 {
+            if i2 >= 0 {
+              // one read (cand's rule): base and index in its memory
+              // operand, both kept in registers or the fold undone
+              // (x86_alloc's refold)
+              let ix = ins[li].us[i2]
               g.fold_multi.push((v, base))
-            }
-            for p in at.get(v) ?? [] {
-              var c = ins[p / 64]
-              c.text = x86_fold_into(c.text, p % 64, off2)
-              c.us[p % 64] = base
-              ins[p / 64] = c
+              g.fold_multi.push((v, ix))
+              for p in at.get(v) ?? [] {
+                var c = ins[p / 64]
+                let m = c.us.len()
+                c.text = x86_fold_mem(c.text, p % 64, "${off2}($u${p % 64},$u${m})")
+                c.us[p % 64] = base
+                c.us.push(ix)
+                ins[p / 64] = c
+              }
+            } else {
+              if (at.get(v) ?? []).len() > 1 {
+                g.fold_multi.push((v, base))
+              }
+              for p in at.get(v) ?? [] {
+                var c = ins[p / 64]
+                c.text = x86_fold_into(c.text, p % 64, off2)
+                c.us[p % 64] = base
+                ins[p / 64] = c
+              }
             }
             ins[li] = x86_drop_load(ins[li], n)
             if ins[li].defs.is_empty() {
@@ -3040,25 +3073,29 @@ fn (var g: G) x86_fold_loads() {
           }
           cand.remove(v)
           cbase.remove(v)
+          cidx.remove(v)
         }
       }
-      // what this instruction ends: memory written, a base redefined
+      // what this instruction ends: memory written, a base or an index
+      // redefined
       if x86_may_write_mem(inst) {
         cand = {}
         cbase = {}
+        cidx = {}
       } else {
         for d in inst.defs {
           cand.remove(d)
           cbase.remove(d)
           var drop: List[Int] = []
           for (v, bv) in cbase.entries() {
-            if bv == d {
+            if bv == d || (cidx.get(v) ?? -1) == d {
               drop.push(v)
             }
           }
           for v in drop {
             cand.remove(v)
             cbase.remove(v)
+            cidx.remove(v)
           }
         }
       }
@@ -3068,10 +3105,14 @@ fn (var g: G) x86_fold_loads() {
         let ls = inst.text.split("\n")
         if ls.len() == inst.defs.len() {
           for (n, d) in inst.defs.indexed() {
-            let (_off, j, ok) = x86_load_line(x86_def_line(inst.text, n), n)
-            if ok && !inst.defs.contains(inst.us[j]) && (ndef.get(d) ?? 0) == 1 && (nuse.get(d) ?? 0) >= 1 {
+            let (_off, j, i, ok) = x86_load_ix(x86_def_line(inst.text, n), n)
+            // an indexed load folds into one read only (a second would
+            // hold two registers across both)
+            let ix_ok = i < 0 || (!inst.defs.contains(inst.us[i]) && (nuse.get(d) ?? 0) == 1)
+            if ok && ix_ok && !inst.defs.contains(inst.us[j]) && (ndef.get(d) ?? 0) == 1 && (nuse.get(d) ?? 0) >= 1 {
               cand[d] = k
               cbase[d] = inst.us[j]
+              cidx[d] = if i >= 0 { inst.us[i] } else { -1 }
               seen[d] = 0
               at[d] = []
               bad[d] = false
@@ -3128,9 +3169,47 @@ fn x86_load_line(l: Str, n: Int) -> (Str, Int, Bool) {
   }
 }
 
+/// Whether l is `movq OFF($uJ), $dN` or `movq OFF($uJ,$uI), $dN` (an
+/// indexed load, task #1578: bigmod.mac_row's row words): OFF, J, and I
+/// (-1 for none).
+fn x86_load_ix(l: Str, n: Int) -> (Str, Int, Int, Bool) {
+  let (off, j, ok) = x86_load_line(l, n)
+  if ok {
+    return (off, j, -1, true)
+  }
+  let bad = ("", 0, -1, false)
+  let tail = "), $d${n}"
+  if !l.starts_with("movq ") || !l.ends_with(tail) {
+    return bad
+  }
+  let body = l["movq ".len()..l.len() - tail.len()]
+  let open = body.find("($u") ?? -1
+  if open < 0 {
+    return bad
+  }
+  let off2 = body[0..open]
+  if !off2.is_empty() && !is_signed_digits(off2) {
+    return bad
+  }
+  let regs = body[open + 1..body.len()].split(",")
+  if regs.len() != 2 || !regs[0].starts_with("$u") || !regs[1].starts_with("$u") {
+    return bad
+  }
+  match (Int.parse(regs[0][2..regs[0].len()]), Int.parse(regs[1][2..regs[1].len()])) {
+    (Some(j2), Some(i2)) => (off2, j2, i2, true)
+    _ => bad
+  }
+}
+
 /// text with its one read of `$uK` as a source made the memory operand
 /// OFF($uK), or "" when it cannot take one.
 fn x86_fold_into(text: Str, k: Int, off: Str) -> Str {
+  x86_fold_mem(text, k, "${off}($u${k})")
+}
+
+/// text with its one read of `$uK` as a source made the memory operand
+/// mem, or "" when it cannot take one.
+fn x86_fold_mem(text: Str, k: Int, mem: Str) -> Str {
   let tok = "$u${k}"
   let ls = text.split("\n")
   var at = -1
@@ -3147,7 +3226,6 @@ fn x86_fold_into(text: Str, k: Int, off: Str) -> Str {
     return ""
   }
   let l = ls[at]
-  let mem = "${off}(${tok})"
   var nl = ""
   for op in ["addq", "subq", "adcq", "sbbq", "andq", "orq", "xorq", "imulq", "cmpq", "testq", "movq"] {
     let pre = "${op} ${tok}, "
