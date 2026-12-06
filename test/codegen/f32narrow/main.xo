@@ -3,7 +3,7 @@
 // stored as it is (task #1536). The conversion was one template, narrow
 // then widen, and the store narrowed the widened double again: three
 // fcvt an element (bench/perf/float16's setup, 2.08 of Go's time on
-// host 1's Graviton).
+// linux/arm64 host 1).
 
 fn fill(n: Int) -> List[Float32] {
   // arm64: "fcvt s[0-9]+, d[0-9]+" "str s[0-9]+" -"fcvt d[0-9]+, s[0-9]+"

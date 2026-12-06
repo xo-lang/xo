@@ -1,0 +1,43 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a select on a loaded
+// condition (task #1556). When the values it picks are fixed before the
+// loop (a set's two words, chosen by a text's byte) the `if` is a csel:
+// no branch on the data to mispredict, and nothing carried to the next
+// load. When it picks a loop's carried values (a binary search's bounds)
+// it stays a branch, so the next load runs ahead of the compare.
+
+fn count_in(b: Bytes, lo: Int, hi: Int) -> Int {
+  // arm64: "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|ge)"
+  var n = 0
+  for i in 0..b.len() {
+    let c = Int(b[i])
+    let w = if c < 64 { lo } else { hi }
+    n += (w >> (c & 63)) & 1
+  }
+  n
+}
+
+fn search(xs: List[Int], x: Int) -> Int {
+  // arm64: -"csel"
+  var lo = 0
+  var hi = xs.len()
+  while lo < hi {
+    let m = (lo + hi) / 2
+    if xs[m] < x {
+      lo = m + 1
+    } else {
+      hi = m
+    }
+  }
+  lo
+}
+
+fn main(os: Os) {
+  let s = os.env.args().get(0) ?? "the quick brown fox, jumps!"
+  let lo = (1 << 32) | (1 << 44)
+  let hi = (1 << (101 - 64)) | (1 << (111 - 64))
+  var xs: List[Int] = []
+  for i in 0..100 {
+    xs.push(i * 3)
+  }
+  os.stdio.println("${count_in(s.bytes(), lo, hi)} ${search(xs, 151)}")
+}

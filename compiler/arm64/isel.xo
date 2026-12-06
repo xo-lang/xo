@@ -2861,11 +2861,16 @@ fn (var g: G) select_branch(x: ssa.Value, cmp: Cmp) -> Bool {
   if !g.cond_from_const(x) && !g.test_from_const(x) && g.on("cond_inc") && g.cond_inc(x, cmp) {
     return true
   }
-  if g.from_memory(g.f.arg(x.args, 0), 3) {
-    // a condition on a loaded value (a binary search's `sec < w[m]`): a
-    // select makes the next load wait for this one, where a predicted
-    // branch runs ahead (std time zone_offset 1.17x the cycles,
-    // 2026-10-17; LLVM's x86 cmov conversion keeps such branches too)
+  // a condition on a loaded value (a binary search's `sec < w[m]`): a
+  // select makes the next load wait for this one, where a predicted branch
+  // runs ahead (std time zone_offset 1.17x the cycles, 2026-10-17; LLVM's
+  // x86 cmov conversion keeps such branches too). Taken all the same when
+  // no selected value comes from a block's parameter (below, task #1556):
+  // then the select carries nothing from one iteration to the next, as a
+  // binary search's bounds do, and picks between values fixed before the
+  // loop (scan in_set's `if c < 64 { lo } else { hi }` on a text's byte)
+  let loaded = g.from_memory(g.f.arg(x.args, 0), 3)
+  if loaded && !g.on("select_loaded") {
     return false
   }
   if g.cond_from_const(x) {
@@ -2886,6 +2891,9 @@ fn (var g: G) select_branch(x: ssa.Value, cmp: Cmp) -> Bool {
     }
     if a0 != a1 {
       if !(g.vkind(p) is ssa.Kind.Int | ssa.Kind.Bool | ssa.Kind.Float) || g.vals[p].len() != 1 {
+        return false
+      }
+      if loaded && (g.param_fed(a0, 3) || g.param_fed(a1, 3)) {
         return false
       }
       nsel += 1
@@ -3793,6 +3801,33 @@ fn (g: G) from_memory(v: Int, depth: Int) -> Bool {
   for ak6 in sp6..ep6 {
     let a = g.f.argpool[ak6]
     if a >= 0 && g.from_memory(a, depth - 1) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether v may come from a block's parameter within depth steps (a
+/// loop's carried value, or a join's): select_branch's test for a select
+/// on a loaded condition. A function's parameter (the entry block's) and a
+/// constant are fixed; past depth the answer is yes.
+fn (g: G) param_fed(v: Int, depth: Int) -> Bool {
+  let w = g.through_params(v)
+  let x = g.f.values[w]
+  if x.op == ssa.Op.Const {
+    return false
+  }
+  if x.op == ssa.Op.Param {
+    // the entry block's parameters are the function's own
+    return ssa.block_of(x.tb) > 0
+  }
+  if depth == 0 {
+    return true
+  }
+  let (sp, ep) = g.f.args_span(x.args)
+  for ak in sp..ep {
+    let a = g.f.argpool[ak]
+    if a >= 0 && g.param_fed(a, depth - 1) {
       return true
     }
   }

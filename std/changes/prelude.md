@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-12-05: perf: an ASCII set's word is picked with a select (task #1556)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1556 (after #1552: bench/perf/trimchars trim_end stayed about 1.3 of Go on linux/arm64, the set test about 10 instructions a byte where Go's takes about 4)
+- Go reference: strings asciiSet.contains
+- Test: test/codegen/selloaded (the select on a loaded byte is a csel; a binary search's bounds stay a branch); the scan tests and std/testing_test.xo's Go reference properties unchanged and passing
+- Timing: ab-host on host 1, bench/perf/trimchars pair 6: wall 0.945 (0.906 to 0.995); callgrind pair 654M to 588M, abc 770M to 696M, trim_end 434M to 418M instructions
+- Shipped in: not yet released
+
+scan's in_set picks the set's word with `if c < 64 { lo } else { hi }`,
+which the arm64 backend now selects (isel select_loaded), in place of a
+five-instruction mask.
+
 ## 2026-12-05: perf: split with an absent separator builds one list sized once (task #1553)
 
 - Kind: perf
