@@ -10,6 +10,7 @@ use std/crypto
 use std/debug
 use std/embed
 use std/testing
+use std/task
 
 fn unhex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
@@ -51,6 +52,18 @@ fn outcome(data: Bytes) -> Str {
 
 // first: mem_peak is the run's high-water mark, so a test after a larger
 // allocation could not see this one's
+test "a long stream decodes in linear time (scaling guard: decode)" uses clock {
+  // the stream is made before the clock: only decode is timed (encode is
+  // the slower half, more so under the gate's --check=free,guard)
+  let stream = encode(b"0123456789abcdef ".repeat(300000))
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    decode(stream).or_fault("decode").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
+}
+
 test "ldl32 and ldl64 are the ring buffer's little endian words" {
   var b: List[UInt8] = []
   for i in 0..40 {
@@ -2736,3 +2749,10 @@ test "a Decompressor fed a step at a time gives andybalholm/brotli's Reader byte
   let a = if err == "" { "ok ${out.freeze().to_hex()}" } else { "err ${err}" }
   g.expect("dec", s, a.bytes().to_hex())
 }
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/brotli/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
