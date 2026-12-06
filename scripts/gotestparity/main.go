@@ -17,12 +17,16 @@
 // package of the standard library is found in GOROOT at the path whose last
 // element is the row's key, and its version is the toolchain's.
 //
-// A Test* function is covered when its name is a word of any std _test.xo
-// file, or when a std/evidence/MODULE/gotests/tables.txt names it (the
-// gotests runner already runs that test's tables through Go). A table case
-// is the element count of the largest struct slice literal a test builds;
-// a test with none counts one case. Missing counts are of the tests and
-// their cases that no Xo test names.
+// A Test* function counts as a parity row only when it tests exported API:
+// one of the words of its name (TestDecodeFile: Decode, File) names an
+// exported identifier of the Go package. A test of an internal (TestAuditX,
+// Test_newError) is skipped unless an Xo test cites it. A test is covered
+// when its name is a word of any std _test.xo file (our comment convention,
+// `// go: TestName` included) or when a std/evidence/MODULE/gotests/tables.txt
+// names it (the gotests runner already runs that test's tables through Go).
+// A table case is the element count of the largest struct slice literal a
+// test builds; a test with none counts one case. Missing counts are of the
+// tests and their cases that no Xo test names.
 package main
 
 import (
@@ -99,7 +103,18 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gotestparity: %s: %v\n", p.path, err)
 			continue
 		}
+		exp, err := exportedNames(p.dir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gotestparity: %s: %v\n", p.path, err)
+		}
 		for _, t := range tests {
+			t.exported = isExportedTest(t.name, exp)
+			if !t.exported && !covered[t.name] {
+				if *verbose {
+					fmt.Printf("  %s.%s: skipped, tests an internal\n", p.path, t.name)
+				}
+				continue
+			}
 			r.tests++
 			r.cases += t.cases
 			if covered[t.name] {
@@ -327,10 +342,12 @@ func moduleDir(mod, version string) (string, error) {
 	return j.Dir, nil
 }
 
-// goTest is a Test* function and its table's case count.
+// goTest is a Test* function, its table's case count, and whether one of
+// its name's words names an exported identifier (an exported-API test).
 type goTest struct {
-	name  string
-	cases int
+	name     string
+	cases    int
+	exported bool
 }
 
 var testName = regexp.MustCompile(`^Test[A-Z_0-9]`)
@@ -368,6 +385,100 @@ func goTests(dir string) ([]goTest, error) {
 	return tests, nil
 }
 
+// exportedNames reads the package's non-test files: its exported top-level
+// functions, methods, types, constants and variables.
+func exportedNames(dir string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if dir == "" {
+		return out, nil
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	for _, e := range ents {
+		n := e.Name()
+		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, n), nil, 0)
+		if err != nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Name != nil && ast.IsExported(d.Name.Name) {
+					out[d.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch sp := sp.(type) {
+					case *ast.TypeSpec:
+						if ast.IsExported(sp.Name.Name) {
+							out[sp.Name.Name] = true
+						}
+					case *ast.ValueSpec:
+						for _, nm := range sp.Names {
+							if ast.IsExported(nm.Name) {
+								out[nm.Name] = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// nameWords is the CamelCase and underscore separated words of a test name
+// without its Test prefix: TestDecodeFileURL -> Decode, File, URL.
+func nameWords(name string) []string {
+	name = strings.TrimPrefix(name, "Test")
+	name = strings.TrimPrefix(name, "_")
+	var words []string
+	var cur []rune
+	flush := func() {
+		if len(cur) >= 3 {
+			words = append(words, string(cur))
+		}
+		cur = nil
+	}
+	var prevLower bool
+	for _, r := range name {
+		switch {
+		case r == '_' || r == '/' || r == ' ':
+			flush()
+			prevLower = false
+		case r >= 'A' && r <= 'Z':
+			// an upper rune starts a word after a lower one or a digit
+			if prevLower && len(cur) > 0 {
+				flush()
+			}
+			cur = append(cur, r)
+			prevLower = false
+		default:
+			cur = append(cur, r)
+			prevLower = r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+		}
+	}
+	flush()
+	return words
+}
+
+// isExportedTest reports whether one of the test name's words names an
+// exported identifier of the package.
+func isExportedTest(name string, exp map[string]bool) bool {
+	for _, w := range nameWords(name) {
+		if exp[w] {
+			return true
+		}
+	}
+	return false
+}
+
 // tableCases is the largest struct or map slice literal's element count in
 // the function, the table a subtest loop ranges over; 1 when none.
 func tableCases(fd *ast.FuncDecl) int {
@@ -392,28 +503,29 @@ func tableCases(fd *ast.FuncDecl) int {
 	return best
 }
 
-// coveredNames is every word of std's _test.xo files and every function a
-// gotests tables.txt names.
+// coveredNames is every word of std's and the Go-reference corpora's
+// _test.xo files and every function a gotests tables.txt names.
 func coveredNames(root string) map[string]bool {
 	m := map[string]bool{}
-	std := filepath.Join(root, "std")
-	filepath.Walk(std, func(p string, fi os.FileInfo, err error) error {
-		if err != nil || fi.IsDir() {
+	for _, dir := range []string{filepath.Join(root, "std"), filepath.Join(root, "internal", "stdtest", "testdata", "corpus")} {
+		filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+			if err != nil || fi.IsDir() {
+				return nil
+			}
+			if !strings.HasSuffix(p, "_test.xo") {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return nil
+			}
+			for _, w := range wordRe.FindAllString(string(b), -1) {
+				m[w] = true
+				m[strings.TrimSuffix(w, ".")] = true
+			}
 			return nil
-		}
-		if !strings.HasSuffix(p, "_test.xo") {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil
-		}
-		for _, w := range wordRe.FindAllString(string(b), -1) {
-			m[w] = true
-			m[strings.TrimSuffix(w, ".")] = true
-		}
-		return nil
-	})
+		})
+	}
 	tabs, _ := filepath.Glob(filepath.Join(root, "std", "evidence", "*", "gotests", "tables.txt"))
 	for _, t := range tabs {
 		b, err := os.ReadFile(t)
