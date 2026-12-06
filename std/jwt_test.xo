@@ -447,6 +447,25 @@ test "a null exp or nbf claim is absent, as golang-jwt v5's registered claims re
   expect(cat(bad, key, opts(1000))) == "claim"
 }
 
+test "a missing required exp is reported after a dated check and an expected claim, as golang-jwt's category (task #1402)" {
+  // golang-jwt's validator joins every claim error and its category names
+  // expired and not valid yet (and a wrong expected claim) before the
+  // required-claim error
+  let key = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+  let no_exp = sign(os.rand, Alg.HS256, key, NullDates{exp: None, nbf: Some(9000)}, None)?
+  expect(cat(no_exp, key, opts(1000))) == "notyet"
+  let wrong_iss = sign(os.rand, Alg.HS256, key, IssSub{exp: None, iss: Some("not_me"), sub: None}, None)?
+  var o = opts(1000)
+  o.issuer = Some("me")
+  expect(cat(wrong_iss, key, o)) == "issuer"
+  // with neither, the required claim is the error, as before
+  let bare = sign(os.rand, Alg.HS256, key, NullDates{exp: None, nbf: None}, None)?
+  match verify_with[NullDates](bare, key, opts(1000)) {
+    Err(JwtErr.Claim(m)) => expect(m) == "exp is required"
+    _ => fault("expected Claim for a null exp")
+  }
+}
+
 test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {
   let claims = Claims{sub: "ann", exp: 2000, role: None}
   var cases: List[(Str, Alg, Key)] = []
@@ -495,7 +514,10 @@ test "as golang-jwt's method tests: HS, RS, PS, ES and EdDSA sign and verify" {
 // The Go reference property (decision 0764 item 7, task #1420):
 // internal/goref/jwt signs with golang-jwt/jwt/v5 v5.3.1 and parses, with
 // the oracle's (scripts/stdcorpus/jwtoracle) fixed keys and category
-// names; `xo test --fuzz --ref` compares std/jwt. Xo signs every token
+// names; a registered-claim check (kind "registered") parses into
+// golang-jwt's RegisteredClaims, the struct reading std/jwt documents (a
+// null claim is absent, task #1402); `xo test --fuzz --ref` compares
+// std/jwt. Xo signs every token
 // here and Go parses it; the other direction (Go's tokens under Xo's
 // parser) is the committed corpus (internal/stdtest/testdata/corpus/jwt)
 // and the jwtfuzz kind. For the deterministic algorithms (HS*, RS* and
@@ -643,26 +665,36 @@ test "std/jwt answers as golang-jwt/jwt v5 (reference internal/goref/jwt)" for g
   let bad_exp = g.chance(8)
   let has_nbf = !bad_exp && g.chance(2)
   let req_nbf = !bad_exp && g.chance(8)
+  // a registered claim written null (task #1402): the reference reads the
+  // token into golang-jwt's RegisteredClaims, where a null decodes into the
+  // struct's zero value and so is absent, as std/jwt documents it (owner
+  // ask #662; MapClaims would call it an invalid type)
+  let null_aud = g.chance(8)
+  let null_exp = !bad_exp && g.chance(8)
+  let null_nbf = g.chance(8)
+  let null_iat = g.chance(8)
+  let null_iss = g.chance(8)
+  let null_sub = g.chance(8)
   var fields: List[(Str, json.Value)] = []
   if with_aud {
-    fields.push(("aud", json.Value.List(items: [json.Value.Str(s: aud)])))
+    fields.push(("aud", if null_aud { json.Value.Null } else { json.Value.List(items: [json.Value.Str(s: aud)]) }))
   }
   if bad_exp {
     fields.push(("exp", json.Value.Str(s: "soon")))
   } else {
-    fields.push(("exp", json.Value.Int(n: g.pick([1500, 2000, 3000]))))
+    fields.push(("exp", if null_exp { json.Value.Null } else { json.Value.Int(n: g.pick([1500, 2000, 3000])) }))
     if g.chance(3) {
-      fields.push(("iat", json.Value.Int(n: g.pick([500, 1500, 2500]))))
+      fields.push(("iat", if null_iat { json.Value.Null } else { json.Value.Int(n: g.pick([500, 1500, 2500])) }))
     }
   }
   if with_iss {
-    fields.push(("iss", json.Value.Str(s: iss)))
+    fields.push(("iss", if null_iss { json.Value.Null } else { json.Value.Str(s: iss) }))
   }
   if has_nbf {
-    fields.push(("nbf", json.Value.Int(n: g.pick([400, 1500, 2500]))))
+    fields.push(("nbf", if null_nbf { json.Value.Null } else { json.Value.Int(n: g.pick([400, 1500, 2500])) }))
   }
   if with_sub {
-    fields.push(("sub", json.Value.Str(s: sub)))
+    fields.push(("sub", if null_sub { json.Value.Null } else { json.Value.Str(s: sub) }))
   }
   let claims = json.Value.Object(fields: fields)
   let kidopt = if kid == "" { None } else { Some(kid) }
@@ -689,16 +721,20 @@ test "std/jwt answers as golang-jwt/jwt v5 (reference internal/goref/jwt)" for g
     let now = g.pick([1000, 1999, 2000, 2500])
     let leeway = g.pick([0, 0, 5, 600])
     var o = Options{algs: [alg], now: Time.UNIX_EPOCH + Duration.from_secs_int(now), leeway: Duration.from_secs_int(leeway)}
-    // a required missing nbf is itself a claim error: nothing else may
-    // fail then (golang-jwt names a claim only after the other categories)
-    let missing_nbf = req_nbf && !has_nbf
+    // a required missing or null nbf is itself a claim error: nothing else
+    // may fail then (golang-jwt names a claim only after the other
+    // categories)
+    let missing_nbf = req_nbf && (!has_nbf || null_nbf)
     if !bad_exp && !missing_nbf {
       let meta = g.int_in(0, 3)
-      if meta == 1 && with_iss {
+      // an expected claim is only asked for when the token has it: a
+      // missing one is Issuer, Audience or Subject here (JwtErr's doc) and
+      // golang-jwt's required-claim error, a documented difference
+      if meta == 1 && with_iss && !null_iss {
         o.issuer = Some(g.pick([iss, "you"]))
-      } else if meta == 2 && with_aud {
+      } else if meta == 2 && with_aud && !null_aud {
         o.audience = Some(g.pick([aud, "z"]))
-      } else if meta == 3 && with_sub {
+      } else if meta == 3 && with_sub && !null_sub {
         o.subject = Some(g.pick([sub, "bob"]))
       }
     }
@@ -711,7 +747,12 @@ test "std/jwt answers as golang-jwt/jwt v5 (reference internal/goref/jwt)" for g
     let audv = o.audience ?? ""
     let subv = o.subject ?? ""
     let input = [tok.bytes().to_hex(), keyname, allowed, "${now}", "${leeway}", issv.bytes().to_hex(), audv.bytes().to_hex(), subv.bytes().to_hex(), (if o.require_exp { "1" } else { "0" }), (if o.require_nbf { "1" } else { "0" }), (if o.check_iat { "1" } else { "0" })].join("\n").bytes()
-    g.expect("verify", input, jr_cat(tok, jr_pub(keyname), o).bytes().to_hex())
+    // a registered claim of another type (an exp of "soon") is a claim
+    // error to Xo and to golang-jwt's MapClaims; a typed RegisteredClaims
+    // fails its JSON decode first and calls it malformed, so that class
+    // keeps the MapClaims kind (task #1402)
+    let kind = if bad_exp { "verify" } else { "registered" }
+    g.expect(kind, input, jr_cat(tok, jr_pub(keyname), o).bytes().to_hex())
   }
 
   // the attacks a token must not pass, compared with Go's verdict (kind

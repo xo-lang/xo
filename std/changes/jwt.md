@@ -1,5 +1,23 @@
 # std/jwt changes
 
+## 2026-12-05: fix: a required exp or nbf is reported after the dated checks and an expected claim
+
+- Kind: fix (task #1402)
+- Commit: this commit
+- Found by: task #1402, the fuzz rotation's TestJwtFuzz seed 353 failure (the retired harness compared null registered claims with MapClaims)
+- Go reference: github.com/golang-jwt/jwt v5.3.1 validator.go (the joined errors' category order: expired, not valid yet, issuer, audience, subject, then the required-claim error), with internal/goref/jwt's new kind `registered` parsing into `RegisteredClaims`
+- Test: std/jwt_test.xo's reference property, 5000 cases on each of seeds 1 to 4 pass with nulls drawn for exp, nbf, iat, iss, sub and aud
+- Shipped in: not yet released
+
+golang-jwt checks every claim and names its category by priority, so a
+missing required `exp` or `nbf` is reported only after a dated check and
+an expected claim; std/jwt returned it first, so a token whose `exp` is
+missing (or null) and whose `nbf` is in the future was Claim where
+golang-jwt says not valid yet. The reference property now parses the
+token into golang-jwt's `RegisteredClaims` for registered-claim checks,
+the struct reading a null claim as absent (tasks #1373 and #1391), and
+the generator writes nulls instead of leaving them out.
+
 ## 2026-12-04: test: a Go reference property for signing and parsing
 
 - Kind: test

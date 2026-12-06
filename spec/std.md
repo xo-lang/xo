@@ -10867,10 +10867,14 @@ is `Malformed`. A call without them writes the header it always did.
   signature holds.
 - Claims follow golang-jwt v5: `exp` is valid while `now < exp + leeway`, `nbf` while `now >= nbf - leeway`,
   `iat` only with `check_iat`; a missing `exp` is `Claim` unless `require_exp` is false, a missing `nbf` is
-  `Claim` with `require_nbf` (WithNotBeforeRequired); `aud` is a string or a list; `audience` must be one of
-  its values and each of `all_audiences` must be (WithAllAudiences, 2026-11-15), else `Audience`; `exp`, `nbf`
-  and `iat` are numbers truncated to whole seconds. A claim of the wrong type is `Claim`, except a `null`
-  `exp`, `nbf`, `iat`, `iss` or `sub`, which is absent (tasks #1373 and #1391).
+  `Claim` with `require_nbf` (WithNotBeforeRequired), both reported after the dated checks and an expected
+  `iss`, `aud` or `sub`, as golang-jwt's category names expired and not yet valid first (task #1402); `aud` is
+  a string or a list; `audience` must be one of its values and each of `all_audiences` must be
+  (WithAllAudiences, 2026-11-15), else `Audience`; `exp`, `nbf` and `iat` are numbers truncated to whole
+  seconds. A claim of the wrong type is `Claim`, except a `null` `exp`, `nbf`, `iat`, `iss` or `sub`, which is
+  absent (tasks #1373 and #1391): the reference reads the token into golang-jwt's `RegisteredClaims`, where a
+  `null` decodes into the struct's zero value, so the null rule is Go's struct reading, not `MapClaims`' (task
+  #1402).
 - `sign` writes the header `{"alg":...,"kid":...,"typ":"JWT"}` (keys in that order, as golang-jwt) and the
   claims with `json.encode`; ECDSA signatures are the fixed-width `r || s` of RFC 7518 and RSA-PSS uses a salt
   as long as the hash.

@@ -518,10 +518,14 @@ fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
     Some(Null) => None
     x => x
   }
+  // a required claim that is missing (or null) is reported after every
+  // dated check and every expected claim, as golang-jwt's validator lists
+  // its errors and its category names expired and notyet first (task #1402)
+  var missing = ""
   match exp_v {
     None => {
       if opts.require_exp {
-        return Err(JwtErr.Claim(msg: "exp is required"))
+        missing = "exp"
       }
     }
     Some(x) => {
@@ -537,8 +541,8 @@ fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
   }
   match nbf_v {
     None => {
-      if opts.require_nbf {
-        return Err(JwtErr.Claim(msg: "nbf is required"))
+      if opts.require_nbf && missing.is_empty() {
+        missing = "nbf"
       }
     }
     Some(x) => {
@@ -609,6 +613,12 @@ fn check_claims(v: json.Value, opts: Options) -> () ! JwtErr {
     if !ok {
       return Err(JwtErr.Audience)
     }
+  }
+  // the required-claim error comes last: golang-jwt's category names
+  // expired, notyet and a wrong expected claim before a missing one
+  // (task #1402)
+  if !missing.is_empty() {
+    return Err(JwtErr.Claim(msg: "${missing} is required"))
   }
   Ok(())
 }

@@ -21,7 +21,12 @@
 //   - verify: the token, the key name, the allowed algorithms joined by
 //     ",", now, the leeway in seconds, the expected issuer, audience and
 //     subject ("" when not set), exp required, nbf required, and iat
-//     checked. golang-jwt v5.3.1 has no maximum age.
+//     checked. golang-jwt v5.3.1 has no maximum age. The claims parse into
+//     MapClaims;
+//   - registered: the same input as verify, parsed into golang-jwt's
+//     RegisteredClaims struct instead (the reading std/jwt documents: a
+//     null registered claim decodes into the struct's zero value, so it is
+//     absent, where MapClaims makes it an invalid type; task #1402).
 package main
 
 import (
@@ -121,7 +126,7 @@ type opts struct {
 	checkIat bool
 }
 
-func category(token string, keyName string, o opts) string {
+func category(token, keyName string, o opts, registered bool) string {
 	// the header's alg, to tell a disallowed algorithm (golang-jwt calls
 	// it an invalid signature) from the rest
 	if parts := strings.Split(token, "."); len(parts) == 3 {
@@ -154,7 +159,16 @@ func category(token string, keyName string, o opts) string {
 	if o.sub != "" {
 		popts = append(popts, jwt.WithSubject(o.sub))
 	}
-	_, err := jwt.NewParser(popts...).Parse(token, func(*jwt.Token) (any, error) { return pubKey(keyName), nil })
+	keyf := func(*jwt.Token) (any, error) { return pubKey(keyName), nil }
+	var err error
+	if registered {
+		// golang-jwt's RegisteredClaims struct reading: a null registered
+		// claim decodes into the struct's zero value, as std/jwt's
+		// null-is-absent rule (owner ask #662, task #1402)
+		_, err = jwt.NewParser(popts...).ParseWithClaims(token, &jwt.RegisteredClaims{}, keyf)
+	} else {
+		_, err = jwt.NewParser(popts...).Parse(token, keyf)
+	}
 	switch {
 	case err == nil:
 		return "ok"
@@ -231,11 +245,11 @@ func answer(kind, in string) (string, bool) {
 			return "", false
 		}
 		o := opts{algs: strings.Split(f[2], ","), now: 1000}
-		if category(tok, f[1], o) == "ok" {
+		if category(tok, f[1], o, false) == "ok" {
 			return hex.EncodeToString([]byte("n")), true
 		}
 		return hex.EncodeToString([]byte("y")), true
-	case "verify":
+	case "verify", "registered":
 		if len(f) != 11 {
 			return "", false
 		}
@@ -257,7 +271,7 @@ func answer(kind, in string) (string, bool) {
 		o := opts{algs: strings.Split(f[2], ","), now: now, leeway: leeway,
 			iss: iss, aud: aud, sub: sub, reqExp: f[8] == "1", reqNbf: f[9] == "1",
 			checkIat: f[10] == "1"}
-		return hex.EncodeToString([]byte(category(tok, f[1], o))), true
+		return hex.EncodeToString([]byte(category(tok, f[1], o, kind == "registered"))), true
 	}
 	return "", false
 }

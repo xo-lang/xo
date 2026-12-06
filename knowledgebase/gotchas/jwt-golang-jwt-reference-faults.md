@@ -32,3 +32,23 @@ The oracle also decides "alg" first from the header decoded as JSON (a
 repeated key's last value, as golang-jwt reads it): an alg that is
 missing, not a string or not allowed. std/jwt checks alg before the
 claims; golang-jwt decodes the claims first.
+
+## The reference property (tasks #1420 and #1402)
+
+The property in std/jwt_test.xo asks the reference program
+(internal/goref/jwt) for the category of a token under drawn options.
+For a registered-claim check it uses `registered`: the token parses into
+golang-jwt's `RegisteredClaims`, the struct std/jwt documents, where a
+null registered claim decodes into the struct's zero value and so is
+absent (owner ask #662). `MapClaims` would call a null an invalid type
+instead, so the oracle's `verify` kind (MapClaims) is kept for a
+registered claim of the wrong type (an `exp` of `"soon"`): a typed
+`RegisteredClaims` fails its JSON decode first and golang-jwt names that
+malformed, while std/jwt names it Claim, as MapClaims does.
+
+An expected `iss`, `aud` or `sub` is only asked for when the token has
+the claim: golang-jwt's `WithIssuer`, `WithAudience` and `WithSubject`
+make it required, so a missing one is its required-claim error where
+std/jwt documents Issuer, Audience or Subject (the difference listed
+above). The property's generator writes nulls for exp, nbf, iat, iss,
+sub and aud, so the null rule is tested rather than left out.
