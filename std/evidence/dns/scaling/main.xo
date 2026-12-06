@@ -15,8 +15,8 @@ use std/udp
 fn main(os: Os) uses (clock, env, net, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("txt_answer n=300 guard")
-    os.stdio.println("mx_answer n=400")
+    os.stdio.println("txt_answer n=1500 guard")
+    os.stdio.println("mx_answer n=1200")
     return
   }
   let name = args[0]
