@@ -25,6 +25,7 @@ already gates those pushes.
 |---|---|
 | `.github/actions/xo-setup/action.yml` | Go from go.mod, clang 19 and lld on linux, the seed xo from the public release, optionally xo's race runtime (cached) |
 | `.github/workflows/gate.yml` | a pull request's gate: the `pushq.sh WT --needs` steps through `scripts/gate.sh` |
+| `.github/workflows/full.yml` | ctier's full suites by hand (decision #731, task #1559, 2026-12-05): `sha` and `seed` inputs, 11 jobs on ubuntu-24.04-arm (arm64, llvm shards 0 to 4 of 4, cmd, corpora-all, devllvm 1 to 3 of 3) with ctier's gate.sh settings and every llvm shard; each job's summary row gives wall time, result, FAIL lines, peak child RSS and kernel OOM lines, and `report` gathers them. Run: `gh workflow run full.yml -R xo-lang/xo -f sha=SHA` |
 | `.github/workflows/postsubmit.yml` (l1109 only) | mainsmall, mainwatch's -short half, mainwasm and maindarwin on main every 12 hours |
 | `.github/workflows/racelong.yml` (l1109 only) | the race and long test rotation, one slice a platform every 6 hours |
 | `.github/workflows/fuzzrot.yml` (l1109 only) | the std fuzz rotation, 4 modules a platform every 6 hours |

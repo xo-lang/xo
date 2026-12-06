@@ -1,0 +1,118 @@
+# full.yml: ctier's full suites on public CI, started by hand (owner
+# decision #731, task #1559, 2026-12-05): a shard matrix on
+# ubuntu-24.04-arm covering ctier's steps (scripts/lead/ctier.sh: arm64,
+# llvm, cmd, corpora-all, devllvm) with ctier's gate.sh settings, run on
+# one main commit so its wall time, flakes and memory (the runners have
+# 16 GB) compare with that commit's ctier run on the offload hosts.
+#
+# The commit: the `sha` input (a full or short SHA on the public mirror's
+# main; empty is main's head). Each job checks it out, points
+# origin/main at it (gate.sh diffs against origin/main; the full suites
+# select nothing from a diff) and runs one unit through scripts/gate.sh.
+# Every llvm shard runs (ctier's CTIER_LLVM_SAMPLE=0), so one run covers
+# what ctier covers in five. The seed is the public release's (xo-setup:
+# no bucket, no secret, nothing private in this file); `seed` picks the
+# release (release N builds with N-1, decision 0216).
+#
+# Each job records its wall time, the peak resident memory of gate.sh's
+# children (GNU time) and any OOM kill in the kernel log in the job
+# summary, and uploads its gate log; the `report` job gathers one table.
+name: full
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "the main commit to run (empty: main's head)"
+        default: ""
+      seed:
+        description: the release tag the seed xo comes from
+        default: v0.58.0
+permissions:
+  contents: read
+concurrency:
+  group: full-${{ github.event.inputs.sha || github.ref }}
+  cancel-in-progress: false
+jobs:
+  unit:
+    # the public mirror only: the private repository's Actions are billed
+    if: github.repository == 'xo-lang/xo'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: arm64, step: arm64, env: "" }
+          - { name: llvm-0, step: llvm, env: "XO_GATE_LLVM_SHARD=0/4" }
+          - { name: llvm-1, step: llvm, env: "XO_GATE_LLVM_SHARD=1/4" }
+          - { name: llvm-2, step: llvm, env: "XO_GATE_LLVM_SHARD=2/4" }
+          - { name: llvm-3, step: llvm, env: "XO_GATE_LLVM_SHARD=3/4" }
+          - { name: llvm-4, step: llvm, env: "XO_GATE_LLVM_SHARD=4/4" }
+          - { name: cmd, step: cmd, env: "" }
+          - { name: corpora-all, step: corpora-all, env: "" }
+          - { name: devllvm-1, step: devllvm, env: "XO_GATE_DEVLLVM_SHARD=1/3" }
+          - { name: devllvm-2, step: devllvm, env: "XO_GATE_DEVLLVM_SHARD=2/3" }
+          - { name: devllvm-3, step: devllvm, env: "XO_GATE_DEVLLVM_SHARD=3/3" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.sha || github.ref }}
+          fetch-depth: 0
+      - uses: ./.github/actions/xo-setup
+        with:
+          seed: ${{ github.event.inputs.seed }}
+      - name: origin/main is the commit under test
+        run: |
+          git update-ref refs/remotes/origin/main HEAD
+          echo "commit: $(git rev-parse HEAD)"
+      - name: ${{ matrix.name }}
+        env:
+          UNIT_ENV: ${{ matrix.env }}
+          STEP: ${{ matrix.step }}
+        run: |
+          set -o pipefail
+          # ctier's settings (ctier.sh genv), less the golden-pass skip,
+          # which needs a host's kept keys
+          t0=$(date +%s)
+          rc=0
+          env XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
+            /usr/bin/time -v -o "$RUNNER_TEMP/time.txt" \
+            bash scripts/gate.sh "$GITHUB_WORKSPACE" "$STEP" > "$RUNNER_TEMP/gate.log" 2>&1 || rc=$?
+          t1=$(date +%s)
+          tail -40 "$RUNNER_TEMP/gate.log"
+          peak=$(awk -F': ' '/Maximum resident set size/ {printf "%d", $2 / 1024}' "$RUNNER_TEMP/time.txt" 2>/dev/null)
+          oom=$(sudo dmesg 2>/dev/null | grep -ciE 'out of memory|oom-kill|killed process' || true)
+          fails=$(grep -cE '^\s*--- FAIL' "$RUNNER_TEMP/gate.log" || true)
+          row="| ${{ matrix.name }} | $(( (t1 - t0) / 60 )) min | rc $rc | ${fails:-0} | ${peak:-?} MB | ${oom:-0} |"
+          echo "$row" > "$RUNNER_TEMP/row.md"
+          { echo "| unit | wall | result | FAIL lines | peak child RSS | OOM lines |"; echo "|---|---|---|---|---|---|"; echo "$row"; } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\s*--- FAIL' "$RUNNER_TEMP/gate.log" | head -50 >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: full-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/gate.log
+            ${{ runner.temp }}/time.txt
+            ${{ runner.temp }}/row.md
+          retention-days: 14
+  report:
+    if: always() && github.repository == 'xo-lang/xo'
+    needs: unit
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: full-*
+          path: rows
+      - name: one table
+        run: |
+          {
+            echo "commit: ${{ github.event.inputs.sha || github.sha }}"
+            echo
+            echo "| unit | wall | result | FAIL lines | peak child RSS | OOM lines |"
+            echo "|---|---|---|---|---|---|"
+            cat rows/*/row.md 2>/dev/null | sort
+          } >> "$GITHUB_STEP_SUMMARY"
