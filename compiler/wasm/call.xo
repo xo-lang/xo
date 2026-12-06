@@ -112,6 +112,19 @@ fn (var g: Gen) call(v: Int) {
       g.def(v)
     }
     "rt.prefetch" => {} // a hint; wasm has none (decision 0207 stage 3)
+    "rt.cover_hit" => {
+      // function coverage (decision 0790, ssa cover.xo): byte i of the
+      // hit table set to 1; the static words name the table
+      let _s = g.static_table("static", 256)
+      let tab = g.static_table("cover", (g.m.cover.len() + 7) / 8)
+      let i = match g.f.values[g.f.arg(x.args, 0)].aux {
+        I(n) => n
+        _ => 0
+      }
+      g.e("i32.const ${tab + i}")
+      g.e("i32.const 1")
+      g.e("i32.store8")
+    }
     "rt.static_word" => {
       // word k of the process globals, a static table (work item B02)
       let at = g.static_table("static", 256)

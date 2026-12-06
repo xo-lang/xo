@@ -29,6 +29,9 @@ const FE_CACHE_VERSION = "xo front cache v24"
 /// entries to store, and counts.
 pub struct FeCache {
   pub on: Bool = false
+  /// --cover=func (decision 0790): the builder notes the functions
+  /// cover_funcs gives a hit byte (Builder.cover)
+  pub cover: Bool = false
   /// interface values in option B's form (decision 0613 step 5; on by
   /// default since 2026-11-12, XO_ITAB=0 in the driver turns it off):
   /// method slots are code words (CodeOf), calls Bind them to the show

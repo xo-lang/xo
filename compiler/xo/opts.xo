@@ -123,6 +123,12 @@ struct Opts {
   /// --profile: the sampling profiles run and test take (decision 0238:
   /// "cpu", "heap", or "cpu,heap"; XO_PROF for the program), "" for none.
   profile: Str = ""
+  /// --cover=func (decision 0790, XO_COVER when the flag is absent): each
+  /// function's hit byte and the profile at exit; "" for none
+  cover: Str = ""
+  /// --coverprofile=FILE (XO_COVERPROFILE when absent): where the profile
+  /// goes (xo test merges its processes' into it; %p keeps one a process)
+  coverprofile: Str = ""
   /// --check=free,guard,leak|all (decision 0638): the runtime's memory
   /// checks, XO_FREE_CHECK, XO_HEAP_GUARD and XO_LEAKCHECK behind a flag.
   check_free: Bool = false
@@ -223,7 +229,7 @@ fn takes_next_arg(vals: List[Str], flag: Str) -> Bool {
 }
 
 fn value_flags() -> List[Str] {
-  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "max-mem", "std", "wd", "cc", "asm", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
+  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "max-mem", "std", "wd", "cc", "asm", "workspace", "as", "ld", "lib", "profile", "cover", "coverprofile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
 }
 
 /// The boolean flags.
@@ -694,6 +700,22 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
       }
     }
   }
+  // decision 0790: the environment form, which the flags override
+  if o.cover.is_empty() && (o.cmd is "build" | "run" | "test") {
+    let ev = os.env.get("XO_COVER") ?? ""
+    if !ev.is_empty() && ev != "func" {
+      usage(os, o.cmd, "invalid XO_COVER=${ev}: want func")
+    }
+    o.cover = ev
+  }
+  if o.coverprofile.is_empty() {
+    o.coverprofile = os.env.get("XO_COVERPROFILE") ?? ""
+  }
+  if !o.coverprofile.is_empty() && !o.coverprofile.contains("%p") {
+    o.coverprofile = abs_of(o.wd, o.coverprofile)
+  }
+  o.topts.cover = o.cover
+  o.topts.coverprofile = o.coverprofile
   o.dirs = []
   for a in (if rest.is_empty() { ["."] } else { rest }) {
     if cmdhelp.is_pattern(a) {
@@ -805,6 +827,14 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
     }
     o.profile = v
     o.topts.profile = v
+  } else if name == "cover" {
+    // decision 0790: function coverage (--cover=block is task #1628)
+    if v != "func" {
+      usage(os, o.cmd, "invalid value \"${v}\" for flag -cover: want func")
+    }
+    o.cover = v
+  } else if name == "coverprofile" {
+    o.coverprofile = v
   } else if name == "check" {
     // decision 0638: the memory checks, a comma list or all
     for w in v.split(",") {

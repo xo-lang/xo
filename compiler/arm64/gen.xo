@@ -267,9 +267,35 @@ fn (g: G) end_data(var out: List[Str]) {
       // (decision 0318, apreempt.xo), the one word set at start
       if k == UNSAFE_WORD && g.m.async_preempt {
         out.push("\t.quad ${g.sym("xo_unsafe_parts")}\n")
+      } else if k >= ssa.COVER_WORD && k < ssa.COVER_WORD + 4 && !g.m.cover.is_empty() {
+        // words 141 to 144: function coverage's table, its bytes, its
+        // names and theirs (decision 0790, llrt cover.xo)
+        out.push(match k - ssa.COVER_WORD {
+          0 => "\t.quad ${g.tramp("xo_cover")}\n"
+          1 => "\t.quad ${g.m.cover.len()}\n"
+          2 => "\t.quad ${g.tramp("xo_cover_names")}\n"
+          _ => "\t.quad ${ssa.cover_names_len(g.m.cover)}\n"
+        })
       } else {
         out.push("\t.quad 0\n")
       }
+    }
+  }
+  if !g.m.cover.is_empty() {
+    // function coverage (decision 0790): the hit table, a byte a function
+    // (.quad lines: compiler/macho's assembler has no .zero), and the
+    // functions' `PATH FUNCTION` lines in table order
+    out.push("${g.section("data")}${g.tramp_def("xo_cover")}\t.p2align 3\n${g.tramp("xo_cover")}:\n")
+    for _ in 0..(g.m.cover.len() + 7) / 8 {
+      out.push("\t.quad 0\n")
+    }
+    out.push("${g.section("data")}${g.tramp_def("xo_cover_names")}${g.tramp("xo_cover_names")}:\n")
+    for l in g.m.cover {
+      var bs: List[Str] = []
+      for ch in "${l}\n".bytes() {
+        bs.push("${Int(ch)}")
+      }
+      out.push("\t.byte ${bs.join(", ")}\n")
     }
   }
   if (g.os is "linux" | "freebsd") && g.m.nolibc {

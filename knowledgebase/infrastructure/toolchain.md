@@ -1413,6 +1413,23 @@ Last verified: 2026-10-25
   and a release server's `__text` 8.4%. Build with it for memory bound programs;
   the flag changes no semantics (the goldens, the corpora and stdfuzz agree).
 
+## Function coverage
+
+Last verified: 2026-12-06
+
+`xo build --cover=func` and `xo test --cover=func` (or `XO_COVER=func`,
+decision 0790) set a hit byte per function on entry (the SSA pass
+compiler/ssa/cover.xo, `rt.cover_hit`, lowered by arm64, amd64, LLVM and
+wasm). The table and its names are static words 141 to 144
+(std/native/rt.xo); std/native/llrt/cover.xo writes the profile at exit
+(entry, `process.exit`, a fault) to `XO_COVERPROFILE` (`%p` for the pid;
+default `xo-cover-%p.out`); a WASI module's `$cover_dump` writes
+`xo-cover.out` by default. Format: `mode: func`, then sorted `PATH
+FUNCTION` lines. `xo test` merges per-process parts into
+`--coverprofile` (default `xo-cover.out`). A cover build never uses std's
+prebuilt object (std is instrumented too) or the test result cache.
+Tests: cmd/xo cover_test.go (TestCoverFunc per backend, TestCoverFuncXoTest).
+
 ## Profiling
 
 Last verified: 2026-10-16

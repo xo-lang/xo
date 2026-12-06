@@ -20,7 +20,7 @@ type Printed = List[(Bool, Str)]
 /// takes the entry only when it was written since then, so a store that
 /// did not happen never pairs this binary with older inputs.
 fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std: Str, since: Int, tests: List[TestInfo]) -> Str {
-  if run_key.is_empty() || o.real || (!std_module.is_empty() && !std_module_fake_only(os, std, std_module)) || o.count == 1 || o.fuzz || (os.env.get("XO_TEST_CACHE") ?? "") == "off" || !o.profile.is_empty() || !o.trace.is_empty() || !o.only.is_empty() {
+  if run_key.is_empty() || o.real || (!std_module.is_empty() && !std_module_fake_only(os, std, std_module)) || o.count == 1 || o.fuzz || (os.env.get("XO_TEST_CACHE") ?? "") == "off" || !o.profile.is_empty() || !o.cover.is_empty() || !o.trace.is_empty() || !o.only.is_empty() {
     return ""
   }
   let m = "${run_entry(ctx, run_key)}.m"

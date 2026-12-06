@@ -1552,7 +1552,13 @@ fn loc_index(locs: List[Int], pc: Int) -> Int {
 /// Writes data to a new file at path (mode 0600): false when anything
 /// is there already, a symbolic link too (decision 0238's gating: a
 /// profile never writes through a file it did not create).
-pub fn write_file(path: Str, data: Bytes) -> Bool {
+pub fn write_file(path: Str, data: Bytes) -> Bool { write_path(path, data, true) }
+
+/// Writes data to path, mode 0600, never through a symbolic link: a new
+/// file when excl (write_file), else a file made or truncated (function
+/// coverage's profile, cover.xo, which a run writes again). False when it
+/// could not.
+pub fn write_path(path: Str, data: Bytes, excl: Bool) -> Bool {
   match target.os {
     TargetOs.Linux => {
       // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode 0600: a
@@ -1562,7 +1568,7 @@ pub fn write_file(path: Str, data: Bytes) -> Bool {
         TargetArch.Amd64 | TargetArch.Riscv64 => 131072
         TargetArch.Arm64 | TargetArch.Wasm32 => 32768
       }
-      let fd = linux.open(path, 1 | 64 | 128 | nofollow | 524288, 384)
+      let fd = linux.open(path, 1 | 64 | (if excl { 128 } else { 512 }) | nofollow | 524288, 384)
       if fd < 0 {
         return false
       }
@@ -1573,7 +1579,8 @@ pub fn write_file(path: Str, data: Bytes) -> Bool {
     TargetOs.FreeBSD => {
       // O_WRONLY | O_CREAT 0x200 | O_EXCL 0x800 | O_NOFOLLOW 0x100 |
       // O_CLOEXEC 0x100000, mode 0600
-      let fd = freebsd.open(path, 1 | 512 | 2048 | 256 | 1048576, 384)
+      // (O_TRUNC 0x400 in place of O_EXCL when not excl)
+      let fd = freebsd.open(path, 1 | 512 | (if excl { 2048 } else { 1024 }) | 256 | 1048576, 384)
       if fd < 0 {
         return false
       }
@@ -1586,7 +1593,8 @@ pub fn write_file(path: Str, data: Bytes) -> Bool {
       z.write(path.bytes())
       z.write_byte(UInt8(0))
       // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode 0600
-      let fd = Int(sys_darwin.open(z.freeze(), 1 | 512 | 2048 | 256 | 16777216, 384))
+      // (O_TRUNC 0x400 in place of O_EXCL when not excl)
+      let fd = Int(sys_darwin.open(z.freeze(), 1 | 512 | (if excl { 2048 } else { 1024 }) | 256 | 16777216, 384))
       if fd < 0 {
         return false
       }
@@ -1607,7 +1615,8 @@ pub fn write_file(path: Str, data: Bytes) -> Bool {
     TargetOs.Windows => {
       // kind 4: CREATE_NEW (an existing file or link is not written
       // through), read and write; mode 0600 keeps it writable
-      let h = windows.open_kind(path, 4, 384)
+      // (kind 1, created or truncated, when not excl)
+      let h = windows.open_kind(path, if excl { 4 } else { 1 }, 384)
       if h < 0 {
         return false
       }

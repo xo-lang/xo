@@ -1,0 +1,70 @@
+// owner: rt
+// Function coverage's profile (decision 0790, task #1627): a program
+// built with `--cover=func` (or XO_COVER=func under `xo test` and `xo
+// build`) has a hit table, a byte a function that the function's entry
+// sets (rt.cover_hit, compiler/ssa cover.xo), and the functions' `PATH
+// FUNCTION` lines in table order, which is sorted order. At the process's
+// end (entry.xo at main's end, process.xo exit for os.proc.exit, twrun.xo
+// for a test binary, fault.xo for a fault's exit) finish writes the lines
+// of the bytes set after a `mode: func` line to XO_COVERPROFILE (%p the
+// process id), else xo-cover-PID.out in the working directory. A process
+// killed by a signal it does not handle writes nothing. rt.static_word
+// 141 to 144 hold the table (the emitters set them; 0 without --cover).
+use native/llrt/process
+use native/llrt/prof
+use native/llrt/raw
+use native/llrt/stdio
+use native/rt
+
+/// rt.static_word 141: the table's address (compiler/ssa cover.xo
+/// COVER_WORD), then its bytes, its names' address and theirs.
+const W_COVER = 141
+
+/// Whether finish wrote the profile (word 145): once a process.
+const W_DONE = 145
+
+/// The `mode: func` profile of the functions that ran so far ("" in a
+/// program built without --cover).
+pub fn profile() -> Str {
+  let tab = rt.slot_load[Int](rt.static_word(W_COVER), 0, 1)
+  if tab == 0 {
+    return ""
+  }
+  let n = rt.slot_load[Int](rt.static_word(W_COVER), 1, 1)
+  let names = rt.slot_load[Int](rt.static_word(W_COVER), 2, 1)
+  let nlen = rt.slot_load[Int](rt.static_word(W_COVER), 3, 1)
+  var b = BytesBuilder.new()
+  b.write("mode: func\n".bytes())
+  var at = 0
+  var i = 0
+  while i < n && at < nlen {
+    var end = at
+    while end < nlen && rt.mem_load(names, end, 1) != 10 {
+      end += 1
+    }
+    if rt.mem_load(tab, i, 1) != 0 {
+      b.write(raw.str_at(names + at, end + 1 - at).bytes())
+    }
+    at = end + 1
+    i += 1
+  }
+  b.freeze().to_str() ?? ""
+}
+
+/// Writes the profile (above), once: XO_COVERPROFILE, else
+/// xo-cover-PID.out. A file that cannot be written is said on standard
+/// error.
+pub fn finish() {
+  if rt.slot_load[Int](rt.static_word(W_COVER), 0, 1) == 0 {
+    return
+  }
+  if rt.slot_swap[Int](rt.static_word(W_DONE), 0, 1, 4) != 0 {
+    return
+  }
+  let p = profile()
+  let out0 = process.env_real("XO_COVERPROFILE")
+  let out = prof.expand_pid(if out0.is_empty() || out0[0].is_empty() { "xo-cover-%p.out" } else { out0[0] })
+  if !prof.write_path(out, p.bytes(), false) {
+    stdio.eprint("xo cover: could not write ${out}", true)
+  }
+}

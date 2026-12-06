@@ -63,6 +63,8 @@ pub struct Gen {
   raws: Map[Str, Int] = {}
   /// The zeroed tables of rt.static_word and rt.tlocal_get by name.
   statics: Map[Str, Int] = {}
+  /// the address of function coverage's names (static_table)
+  cover_names_at: Int = 0
   helpers: List[Str] = []
   emitted: Map[Str, Bool] = {}
   /// mem_store_fn helpers by leaf shape.
@@ -673,6 +675,35 @@ fn (var g: Gen) place(b: Bytes) -> Int {
 fn (var g: Gen) static_table(name: Str, n: Int) -> Int {
   if let Some(a) = g.statics.get(name) {
     return a
+  }
+  if name == "static" && !g.m.cover.is_empty() {
+    // function coverage (decision 0790, llrt cover.xo): words 141 to 144
+    // name the hit table (zero, no segment) and the functions' lines, so
+    // the words have a segment of their own
+    let tab = g.static_table("cover", (g.m.cover.len() + 7) / 8)
+    var nb = BytesBuilder.new()
+    for l in g.m.cover {
+      nb.write("${l}\n".bytes())
+    }
+    let names = nb.freeze()
+    let na = g.place(names)
+    g.cover_names_at = na
+    var ws = BytesBuilder.new()
+    for k in 0..n {
+      let w = match k - ssa.COVER_WORD {
+        0 => tab
+        1 => g.m.cover.len()
+        2 => na
+        3 => names.len()
+        _ => 0
+      }
+      for j in 0..8 {
+        ws.write_byte(UInt8((w >> (8 * j)) & 255))
+      }
+    }
+    let at = g.place(ws.freeze())
+    g.statics[name] = at
+    return at
   }
   let at = (g.data_end + 7) / 8 * 8
   g.data_end = at + 8 * n
@@ -1858,8 +1889,22 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
     return ""
   }
   g.empty_list = g.place(le32(0x80000000) + le32(0) + le32(0) + le32(0))
+  let cover = !g.m.cover.is_empty()
+  if cover {
+    // function coverage writes its profile through rt4's fs_write
+    // (decision 0790, cover_text)
+    g.files = true
+  }
   // the runtime first: its literals are placed before the program's
   var rt = rt_text(g) + rt2_text(g)
+  if cover {
+    // os.proc.exit's end writes the profile too
+    let ex = "(func $exit (param $code i32)\n"
+    if !rt.contains(ex) {
+      g.fail("function coverage: the runtime's $exit changed")
+    }
+    rt = rt.replace(ex, "${ex}      call $cover_dump\n")
+  }
   let mf = g.m.funcs[main]
   var main_res: List[Str] = []
   for r in mf.results {
@@ -1892,6 +1937,9 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   }
   if g.files {
     rt = rt + rt4_text(g, tz)
+  }
+  if cover {
+    rt = rt + "\n" + g.cover_text()
   }
   if g.comp {
     rt = rt + (if g.p3 { rt10_text(g) } else { rt5_text(g) }) + rt6_text()
@@ -1993,6 +2041,10 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   if g.files {
     b.write(rt4_globals())
   }
+  if !g.m.cover.is_empty() {
+    // cover_text's once flag (decision 0790)
+    b.write("    (global $cover_done (mut i32) (i32.const 0))\n")
+  }
   if g.comp {
     b.write(rt5_globals())
   }
@@ -2030,6 +2082,10 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
     called_names(s, roots)
   }
   called_names("call $fault_report call $flush_exit0 call $consts_free", roots)
+  if !g.m.cover.is_empty() {
+    // _start's profile writer (decision 0790)
+    called_names("call $cover_dump", roots)
+  }
   if g.p3 {
     // the handle export and its callback (rt10_handle), after the strip
     called_names(rt10_handle(g, start), roots)
@@ -2086,6 +2142,10 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
     b.write("  (func $_start (export \"_start\")\n")
     for s in start {
       b.write("    ${s}\n")
+    }
+    if !g.m.cover.is_empty() {
+      // main's end, a fault's included (decision 0790)
+      b.write("    call $cover_dump\n")
     }
     b.write("    global.get $faulting\n    if\n      call $fault_report\n    end\n")
     if g.files {
@@ -2504,3 +2564,129 @@ const C_EXPORTS_TEXT = r"""
       local.get $o
       i64.extend_i32_u)
 """
+
+/// Function coverage's profile writer (decision 0790, as llrt cover.xo
+/// finish on the native targets): the `mode: func` line and the line of
+/// each function whose hit byte is set, written once to XO_COVERPROFILE,
+/// else xo-cover.out (a WASI module has no process id for %p; the path is
+/// the host's, through the preopened directories as any file write).
+fn (var g: Gen) cover_text() -> Str {
+  let _s = g.static_table("static", 256)
+  let n = g.m.cover.len()
+  let tab = g.static_table("cover", (n + 7) / 8)
+  let names = g.cover_names_at
+  let nlen = ssa.cover_names_len(g.m.cover)
+  let hdr = g.place("mode: func\n".bytes())
+  // the runtime's functions take string objects (their bytes at +8)
+  let def = g.str_obj("xo-cover.out".bytes())
+  let env = g.str_obj("XO_COVERPROFILE".bytes())
+  let buf = g.static_table("coverbuf", (nlen + 11 + 7) / 8)
+  """
+    (func $cover_dump (local $o i32) (local $i i32) (local $at i32) (local $end i32) (local $p i32) (local $pn i32)
+      global.get $cover_done
+      if
+        return
+      end
+      i32.const 1
+      global.set $cover_done
+      i32.const ${buf}
+      i32.const ${hdr}
+      i32.const 11
+      memory.copy
+      i32.const 11
+      local.set $o
+      block $done
+        loop $next
+          local.get $i
+          i32.const ${n}
+          i32.ge_u
+          br_if $done
+          local.get $at
+          local.set $end
+          block $eol
+            loop $scan
+              local.get $end
+              i32.const ${nlen}
+              i32.ge_u
+              br_if $eol
+              i32.const ${names}
+              local.get $end
+              i32.add
+              i32.load8_u
+              i32.const 10
+              i32.eq
+              br_if $eol
+              local.get $end
+              i32.const 1
+              i32.add
+              local.set $end
+              br $scan
+            end
+          end
+          i32.const ${tab}
+          local.get $i
+          i32.add
+          i32.load8_u
+          if
+            i32.const ${buf}
+            local.get $o
+            i32.add
+            i32.const ${names}
+            local.get $at
+            i32.add
+            local.get $end
+            local.get $at
+            i32.sub
+            i32.const 1
+            i32.add
+            memory.copy
+            local.get $o
+            local.get $end
+            local.get $at
+            i32.sub
+            i32.const 1
+            i32.add
+            i32.add
+            local.set $o
+          end
+          local.get $end
+          i32.const 1
+          i32.add
+          local.set $at
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          br $next
+        end
+      end
+      i32.const ${env}
+      i32.const 15
+      call $env_real_at
+      i32.wrap_i64
+      local.tee $p
+      if
+        local.get $p
+        call $strlen
+        local.set $pn
+        ;; the C string as fs_write's path object reads it (its bytes at +8)
+        local.get $p
+        i32.const 8
+        i32.sub
+        local.set $p
+      else
+        i32.const ${def}
+        local.set $p
+        i32.const 12
+        local.set $pn
+      end
+      local.get $p
+      local.get $pn
+      i32.const ${buf - 8}
+      local.get $o
+      local.get $p
+      local.get $pn
+      call $fs_write
+      drop)
+"""
+}

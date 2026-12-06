@@ -224,6 +224,9 @@ struct TestOpts {
   /// cases), each writing xo-cpu-<pid>.pprof (and xo-heap-<pid>.pprof)
   /// in the directory xo test ran in (decision 0238).
   profile: Str = ""
+  /// --cover=func and its profile (decision 0790, Opts.cover)
+  cover: Str = ""
+  coverprofile: Str = ""
   /// --check=free and --check=leak (decision 0638): XO_FREE_CHECK=1 and
   /// XO_LEAKCHECK=fail for the test processes.
   check_free: Bool = false
@@ -1343,6 +1346,11 @@ fn prof_words(o: TestOpts) -> List[Str] {
   if !o.trace.is_empty() {
     w.push("XO_TRACE=${trace_path(o)}")
   }
+  if !o.cover.is_empty() {
+    // decision 0790: a profile a test process, which cover_tests merges
+    // into the --coverprofile file; a path with %p is the processes' own
+    w.push("XO_COVERPROFILE=${cover_part(o)}")
+  }
   if o.race {
     w.push("XO_RACE=1")
   }
@@ -1394,6 +1402,52 @@ fn check_words(free: Bool, leak: Bool) -> List[Str] {
     w.push("XO_LEAKCHECK=fail")
   }
   w
+}
+
+/// Where a test process writes its coverage profile (prof_words).
+fn cover_part(o: TestOpts) -> Str {
+  if o.coverprofile.contains("%p") { o.coverprofile } else { "${o.profile_dir}/.xo-cover-%p.out" }
+}
+
+/// After `xo test --cover=func` (decision 0790): the test processes'
+/// profiles (cover_part) merged into one, `mode: func` and the union of
+/// their lines, sorted, at --coverprofile (default xo-cover.out in the
+/// working directory); the parts removed. Profiles a %p path names stay
+/// as the processes wrote them.
+fn cover_tests(os: Os, o: TestOpts) uses (fs, stdio) {
+  if o.cover.is_empty() || o.coverprofile.contains("%p") {
+    return
+  }
+  let entries = match os.fs.read_dir(o.profile_dir) {
+    Ok(es) => es
+    Err(_) => return
+  }
+  var lines: Map[Str, Bool] = {}
+  for e in entries {
+    let n = e.name
+    if !n.starts_with(".xo-cover-") || !n.ends_with(".out") {
+      continue
+    }
+    let p = "${o.profile_dir}/${n}"
+    // xo:allow XO0903 a part removed under us holds no lines
+    let txt = (os.fs.read(p).ok() ?? b"").to_str() ?? ""
+    for l in txt.split("\n") {
+      if !l.is_empty() && !l.starts_with("mode: ") {
+        lines[l] = true
+      }
+    }
+    os.fs.remove(p).ignore_err("a part left over is merged by the next run")
+  }
+  var out = StrBuilder.new()
+  out.write("mode: func\n")
+  for l in lines.keys().sort() {
+    out.write("${l}\n")
+  }
+  let dest = if o.coverprofile.is_empty() { "${o.profile_dir}/xo-cover.out" } else { o.coverprofile }
+  match os.fs.write(dest, out.freeze().bytes()) {
+    Ok(_) => {}
+    Err(e) => os.stdio.eprintln("xo test: cannot write the coverage profile ${dest}: ${e}")
+  }
 }
 
 /// After `xo test --profile`: each test process's raw profile (prof_words)

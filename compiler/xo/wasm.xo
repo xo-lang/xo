@@ -34,6 +34,13 @@ fn build_wasm(os: Os, ctx: Ctx, m: ssa.Module, out0: Str, wd: Str, dir: Str, tz:
     if !p.code.is_empty() {
       fail_code(os, p.code, p.err)
     }
+    if !p.wat.is_empty() && (os.env.get("XO_KEEP_WAT") ?? "") == "1" {
+      // the text the assembler refused, kept for a look (the WAT of a
+      // build that fails in the assembler)
+      let wp = "${abs_of(wd, if out0.is_empty() { "xo-failed" } else { out0 }).trim_suffix(".wasm")}.wat"
+      os.fs.write(wp, p.wat.bytes()).ignore_err("a failed build's WAT is a help, not its result")
+      os.stdio.eprintln("xo: the refused WAT is in ${wp}")
+    }
     // the generator's own messages name the backend already ("the wasm
     // backend does not support ..."): no second prefix
     fail(os, if p.err.starts_with("the wasm backend") { p.err } else { "the wasm backend: ${p.err}" })

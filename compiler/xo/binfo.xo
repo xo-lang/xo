@@ -39,6 +39,10 @@ fn build_info(os: Os, sources: Map[Str, Str], dir: Str, wd: Str, std_dir: Str, o
   let release = o.release
   h.write("backend=${backend} target=${target}\n")
   h.write("holes=${o.holes} mono=${!o.no_mono} race=${o.race} ring=${o.ring}\n")
+  if !o.cover.is_empty() {
+    // --cover=func (decision 0790): the hit bytes are code
+    h.write("cover=${o.cover}\n")
+  }
   if !o.tzdata.is_empty() {
     h.write("tzdata=${o.tzdata}\n")
   }

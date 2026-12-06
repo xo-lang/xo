@@ -39,6 +39,8 @@ var codegenEnv = map[string]inputClass{
 	"XO_INLINE_DENY":          {"keyed", "deny ${m.inline_deny"},
 	"XO_PASSES":               {"bypass", "passes_changed(os)"}, // either a - or a + entry (main.xo passes_changed, from arm64.parse_passes)
 	"XO_NATIVE_RACE":          {"bypass", "gm.race"},
+	"XO_COVER":                {"bypass", `o.cover == "func"`}, // decision 0790: an instrumented function skips the function caches (cover_funcs clears its body id) and std's object
+	"XO_COVERPROFILE":         {"none", ""},                    // where the program writes its coverage profile, read at run time
 	"XO_MAP_LOG":              {"keyed", "maplog=${m.map_log}"},
 	"XO_LOWER":                {"keyed", "lower=${c.lower_off"}, // the front end key (bcache.xo); the SSA bodies the backend keys hash differ too
 	"XO_PREEMPT_POLLS":        {"keyed", "nopreempt=${m.no_preempt}"},

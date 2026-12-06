@@ -688,6 +688,10 @@ pub struct Module {
   /// write_func also prints each function's source variables and their
   /// binding records (`xo dev dump ssa --debug-vars`, decision 0252).
   pub show_dvars: Bool = false
+  /// Function coverage (decision 0790, cover.xo): one `PATH FUNCTION`
+  /// line a hit table byte, sorted; empty in a build without --cover. The
+  /// emitters write the table (xo_cover) and these lines (xo_cover_names).
+  pub cover: List[Str] = []
   pub funcs: List[Func] = []
   /// Functions whose reference counting a cache entry holds and that are
   /// not decoded yet (decision 0220 addendum stage D 2b): by index, the

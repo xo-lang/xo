@@ -257,12 +257,46 @@ fn (var g: Gen) apre_tables() -> Str {
 /// rt.static_word's table's initializer: zero, but word 77 the unsafe
 /// range tables' list when the program preempts asynchronously.
 fn (g: Gen) apre_static_init() -> Str {
-  if g.apre.is_empty() {
+  let cover = !g.m.cover.is_empty()
+  if g.apre.is_empty() && !cover {
     return "zeroinitializer"
   }
+  let c0 = ssa.COVER_WORD
   var ws: List[Str] = List.with_capacity(256)
   for k in 0..256 {
-    ws.push(if k == 77 { "i64 ptrtoint (ptr @xo.unsafe.parts to i64)" } else { "i64 0" })
+    ws.push(if k == 77 && !g.apre.is_empty() {
+      "i64 ptrtoint (ptr @xo.unsafe.parts to i64)"
+    } else if cover && k == c0 {
+      // words 141 to 144: function coverage's table (decision 0790,
+      // llrt cover.xo; cover_globals)
+      "i64 ptrtoint (ptr @.xo.cover to i64)"
+    } else if cover && k == c0 + 1 {
+      "i64 ${g.m.cover.len()}"
+    } else if cover && k == c0 + 2 {
+      "i64 ptrtoint (ptr @.xo.cover_names to i64)"
+    } else if cover && k == c0 + 3 {
+      "i64 ${ssa.cover_names_len(g.m.cover)}"
+    } else {
+      "i64 0"
+    })
   }
   "[${ws.join(", ")}]"
+}
+
+/// Function coverage's hit table and names (decision 0790), weak in
+/// every module that names them as @.xo.static does: the table a byte a
+/// function, the names one `PATH FUNCTION` line each.
+fn (var g: Gen) cover_globals() -> Str {
+  if g.m.cover.is_empty() || g.emitted.contains("@.xo.cover") {
+    return ""
+  }
+  g.emitted["@.xo.cover"] = true
+  var names = StrBuilder.new()
+  for l in g.m.cover {
+    names.write(l)
+    names.write("\n")
+  }
+  let nb = names.freeze().bytes()
+  "${g.comdat_decl("@.xo.cover")}@.xo.cover = weak global [${g.m.cover.len()} x i8] zeroinitializer${g.comdat()}, align 8\n" +
+    "${g.comdat_decl("@.xo.cover_names")}@.xo.cover_names = weak constant [${nb.len()} x i8] c\"${meta_escape(nb)}\"${g.comdat()}, align 1\n\n"
 }

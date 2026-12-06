@@ -241,6 +241,12 @@ pub struct Builder {
   /// function's (faults, may be canceled) by name, which later passes'
   /// renumbering leaves valid (std_facts)
   pub keep_unwind_names: Bool = false
+  /// --cover=func (decision 0790): cover_funcs gives each function its
+  /// hit byte before the passes
+  pub cover: Bool = false
+  /// with cover, the functions built from source by index, each with the
+  /// name its line gives (run_job)
+  pub cover_src: Map[Int, Str] = {}
   /// decision 0388 stage 3: std's facts by name (Checker.sepcomp_facts,
   /// decoded at the first job), the std functions to make externs
   sep: Map[Str, StdFact] = {}
@@ -621,6 +627,7 @@ fn program_builder(c: check.Checker, line_root: Str, tests: Bool, release: Bool,
   b.m.det = c.det
   b.soft_cpu = soft_cpu
   b.prof = prof
+  b.cover = fe.cover
   b.trace_support = trace_support
   b.m.pack_lists = c.pack_lists
   b.m.inline_str = c.inline_str
@@ -2178,6 +2185,18 @@ fn (var b: Builder) note_gen(path: Str) {
 }
 
 fn (var b: Builder) run_job(j: Job) {
+  if b.cover {
+    // the functions cover_funcs gives a hit byte: those built from a
+    // source declaration or closure, under their function's name (a
+    // contract's inner body is its function's)
+    match j {
+      Body(_, fi, _) => b.cover_src[fi] = b.m.funcs[fi].name
+      Inner(_, fi, _) => b.cover_src[fi] = b.m.funcs[fi].name.trim_suffix(".body")
+      Closure(fi, ..) => b.cover_src[fi] = b.m.funcs[fi].name
+      ClosureReplay(fi, _, _) => b.cover_src[fi] = b.m.funcs[fi].name
+      Test(..) | Wrap(..) => {}
+    }
+  }
   if let Body(fo, ..) = j {
     b.note_gen(b.c.objs[fo].file)
   }

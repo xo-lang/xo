@@ -304,6 +304,9 @@ pub fn exit(c: Int) {
   rt.mem_store(c, C_UNWINDING, 0, 4)
   rt.mem_store(c, C_FAULTING, 0, 4)
   let _cb = rt.call_c2(rt.fn_addr("crash_fault"), c, t)
+  // function coverage's profile (decision 0790: a fault's exit writes it;
+  // cover.xo, through cabi.xo)
+  let _cv = rt.call_c2(rt.fn_addr("cover_finish"), 0, 0)
   fx_end()
   process.os_exit(70)
 }

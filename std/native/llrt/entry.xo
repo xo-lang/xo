@@ -15,6 +15,7 @@
 use native/llrt/alloc
 use native/llrt/atexit
 use native/llrt/concflag
+use native/llrt/cover
 use native/llrt/cpu
 use native/llrt/crash
 use native/llrt/crashfile
@@ -156,6 +157,8 @@ pub fn main(argc: Int, argv: Int, envp: Int, entry: Int, n: Int) -> Int {
   if prof.supported() {
     prof.finish()
   }
+  // function coverage's profile (decision 0790)
+  cover.finish()
   // XO_TRACE's file (decision 0240)
   if tracerec.built() {
     trace.finish()

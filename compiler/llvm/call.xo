@@ -1722,6 +1722,16 @@ fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
       }
       g.set(v, "ptrtoint ptr @.xo.sys_words to i64")
     }
+    "rt.cover_hit" => {
+      // function coverage (decision 0790, ssa cover.xo): byte i of the
+      // hit table set to 1
+      let cg = g.cover_globals()
+      if !cg.is_empty() {
+        g.helpers.push(cg)
+      }
+      let p = g.def("getelementptr [${g.m.cover.len()} x i8], ptr @.xo.cover, i64 0, i64 ${g.op(g.f.arg(x.args, 0))}")
+      g.emit("store i8 1, ptr ${p}, align 1")
+    }
     "rt.static_word" => {
       // word k of 256 words of process globals (decision 0207, work item
       // B02; 64 until decision 0237): weak, one object for every module
@@ -1732,7 +1742,8 @@ fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
         // with asynchronous preemption word 77 holds the unsafe range
         // tables (decision 0318 stage 4), alike in every module
         let tables = if g.apre.is_empty() { "" } else { g.apre_tables() }
-        g.helpers.push("${tables}${g.comdat_decl("@.xo.static")}@.xo.static = weak global [256 x i64] ${g.apre_static_init()}${g.comdat()}, align 128${dbg}\n\n")
+        let cg = g.cover_globals()
+        g.helpers.push("${tables}${cg}${g.comdat_decl("@.xo.static")}@.xo.static = weak global [256 x i64] ${g.apre_static_init()}${g.comdat()}, align 128${dbg}\n\n")
       }
       let p = g.def("getelementptr [256 x i64], ptr @.xo.static, i64 0, i64 ${g.op(g.f.arg(x.args, 0))}")
       g.set(v, "ptrtoint ptr ${p} to i64")

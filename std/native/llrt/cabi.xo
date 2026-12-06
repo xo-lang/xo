@@ -21,6 +21,7 @@ use native/llrt/budget
 use native/llrt/dump
 use native/llrt/chan
 use native/llrt/consts
+use native/llrt/cover
 use native/llrt/crash
 use native/llrt/crashbundle
 use native/llrt/crashfile
@@ -881,6 +882,10 @@ fn prof_sampler(r: Int) -> Int {
 /// changed them (decision 0581): process.xo exit and fault.xo exit, which
 /// do not import stdin.xo.
 fn tty_restore() { stdin.restore_tty() }
+
+/// Writes function coverage's profile now (decision 0790, cover.xo):
+/// process.xo exit and fault.xo exit, which do not import cover.xo.
+fn cover_finish(_a: Int, _b: Int) { cover.finish() }
 
 /// Writes the sampling profile now (process.xo exit: os.proc.exit does
 /// not return to entry.xo main's end).

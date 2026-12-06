@@ -2953,6 +2953,20 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
       g.words_ref = true
       g.set(v, [g.sym_addr(g.tramp("xo_sys_words"))])
     }
+    "rt.cover_hit" => {
+      // function coverage (decision 0790, ssa cover.xo): byte i of the
+      // hit table set to 1, the table's address a constant (hoisted)
+      let (i, _) = g.const_int(g.f.arg(x.args, 0))
+      let base = g.sym_addr(g.tramp("xo_cover"))
+      let one = g.imm(1)
+      if i < 4096 {
+        g.store("strb $wu0, [$u1, #${i}]", [g.real(one), base])
+      } else {
+        let a = g.def1(false, "add $d0, $u0, $u1", [g.real(base), g.real(g.imm(i))])
+        g.store("strb $wu0, [$u1, #0]", [g.real(one), a])
+      }
+      g.set(v, [])
+    }
     "rt.static_word" => {
       // word k of the process globals (decision 0207, work item B02): the
       // table's address plus 8 * k (k a constant the SSA builder checked)

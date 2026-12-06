@@ -273,6 +273,7 @@ usage: xo build [--targets=all|os/arch,...] [--backend=native|go|llvm|arm64|amd6
                 [--stamp NAME=VALUE]... [--entitlement=KEY]... [--pack-lists=on|off]
                 [--versioninfo=FILE.json] [--icon=FILE.ico]... [--manifest=FILE]
                 [--inline-str] [--check=free,guard,leak|all] [--lib=shared|static]
+                [--cover=func]
                 [--list-inputs] [--json] [-o out] <dirs...>
 
 Compile to static binaries (default: the host). The directories are one
@@ -406,7 +407,7 @@ fn test_text() -> Str {
 usage: xo test [--seed=N] [--explore=N] [--run=text] [--race] [--real] [--cases=N]
                [--timeout=D] [--json] [-v] [--backend=native|go|llvm|arm64|amd64] [--no-gc]
                [--profile=cpu|heap|cpu,heap] [--trace=FILE] [--watch] [--since=REV] [--fail-empty]
-               [--check=free,guard,leak|all] [--count=1] <dirs...>
+               [--check=free,guard,leak|all] [--count=1] [--cover=func] [--coverprofile=FILE] <dirs...>
 
 Run test blocks, property tests, and contract fuzzing on the
 deterministic scheduler. --run selects the tests whose name contains
@@ -419,7 +420,10 @@ process is killed. Shrunk contract failures are written to the
 module's regressions_test.xo. --profile=cpu (heap, cpu,heap) samples
 each test process (not property cases) into xo-cpu-<pid>.pprof
 (xo-heap-<pid>.pprof) and .txt in the working directory; go tool pprof
-merges several. --trace=FILE writes an execution trace per test process
+merges several. --cover=func (or XO_COVER=func) records the functions the
+tests ran into --coverprofile (XO_COVERPROFILE; default xo-cover.out),
+one `mode: func` profile merged from every test process, or one per
+process when the path has %p. --trace=FILE writes an execution trace per test process
 (FILE.<pid>, or FILE with %p); read one with xo trace. --check runs
 each test process with the memory checks, as xo run (xo help run): a
 test that leaves blocks live, or writes a freed one, fails. --watch runs
