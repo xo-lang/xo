@@ -2433,6 +2433,10 @@ prove_stdfast() {
       [ -d "$d" ] && cdirs="$cdirs ${d##*/}"
     done
   done
+  # corpus directories the change adds or edits itself (task #1618)
+  for d in $({ git diff --name-only "$sfb" HEAD; git status --porcelain | cut -c4-; } | sort -u | gate_corpus_dirs); do
+    [ -d "internal/stdtest/testdata/corpus/$d" ] && cdirs="$cdirs $d"
+  done
   cdirs=$(echo $cdirs | tr ' ' '\n' | sort -u | paste -sd'|' -)
   if [ -n "$cdirs" ]; then
     if XO_CLI="$XO_CLI" go test -count=1 -timeout 30m ./internal/stdtest -run "^TestStdCorpora\$/.*/^($cdirs)\$" -skip '^TestStdCorpora$/^go$' >"$logs/stdfast-corpora.txt" 2>&1; then

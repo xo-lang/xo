@@ -139,7 +139,7 @@ gate_required_steps() {
 	# 2026-11-23: l794's compiler/wasm archive.xo gate ran no step): their
 	# own xo tests, test files included (xounit covers them in the full set)
 	[ "$light" = 1 ] && echo "$all" | grep -qE '^compiler/(macho|wasm)/[^/]+\.xo$' && out="$out xounitoff"
-	[ -n "$(echo "$all" | gate_stdfast_mods)" ] && out="$out stdfast"
+	[ -n "$(echo "$all" | gate_stdfast_mods)$(echo "$all" | gate_corpus_dirs)" ] && out="$out stdfast"
 	# a new std test module runs once on wasm (#579): seven added
 	# 2026-11-15 to 11-18 failed only in tier 919's stdwasm
 	[ -n "$(echo "$all" | gate_new_std_tests)" ] && out="$out stdwasmnew"
@@ -464,6 +464,15 @@ gate_stdfast_real() {
 # change to std/native/llrt/ptyos.xo alone (#739) ran no std/pty test in
 # any gate. std/llrt, std/rt, the change logs and the evidence count for
 # none.
+# gate_corpus_dirs: the internal/stdtest corpus directories the changed
+# files on stdin add or edit, one name a line. Their files are all
+# _test.xo, so gate_stdfast_mods never named them and a corpus-only change
+# required no step: the gate needed OFFGATE_EXTRA to run TestStdCorpora
+# (task #1618, ds-2's report, lead 2026-12-06). stdfast runs them.
+gate_corpus_dirs() {
+	sed -n 's#^internal/stdtest/testdata/corpus/\([^/][^/]*\)/.*#\1#p' | sort -u
+}
+
 gate_stdfast_mods() {
 	local f root cl
 	root=${GATELIB_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null)}
