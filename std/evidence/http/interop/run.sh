@@ -11,7 +11,7 @@ set -u
 set -o pipefail
 n=0
 for t in "HTTP/1.1 request parsing" "HTTP/1.1 response parsing" "request head fields" "response head fields"; do
-  out=$("$XO_CLI" test --std-module=native/llrt --fuzz="$t" --cases=20000 --ref 2>&1)
+  out=$("$XO_CLI" test --std-module=native/llrt/http1 --fuzz="$t" --cases=20000 --ref 2>&1)
   rc=$?
   echo "$out" | tail -12
   if [ $rc -ne 0 ] || ! echo "$out" | grep -qE '^ok: [1-9]'; then
