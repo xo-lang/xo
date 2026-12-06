@@ -1768,3 +1768,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [huge-page-supply-varies-by-host.md](huge-page-supply-varies-by-host.md): Observed 2026-12-05: host 2 gave no huge pages for a while, so a 2 MiB alignment change looked like a fault regression; compare builds interleaved with AnonHugePages recorded
 - [stopped-ab-host-leaves-empty-priv-lock.md](stopped-ab-host-leaves-empty-priv-lock.md): Observed 2026-12-05: an ab-host run stopped while taking the lock left an empty /work/priv.lockdir that every later job waits on
 - [overlay-check-runs-without-caches.md](overlay-check-runs-without-caches.md): Observed and fixed 2026-12-05 (task #1567): `xo test`'s contract fuzz check (an overlay) parsed std again and never used or wrote std's record; carry the first check's caches
+- [workflow-dispatch-short-sha.md](workflow-dispatch-short-sha.md): a short SHA in full.yml's sha input fails every job; the check job and mirrorsync refuse one

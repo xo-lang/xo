@@ -5,8 +5,10 @@
 # one main commit so its wall time, flakes and memory (the runners have
 # 16 GB) compare with that commit's ctier run on the offload hosts.
 #
-# The commit: the `sha` input (a full or short SHA on the public mirror's
-# main; empty is main's head). Each job checks it out, points
+# The commit: the `sha` input (the full 40-character SHA of a commit on
+# the public mirror's main; empty is main's head). actions/checkout takes
+# a short SHA as a ref name and fails in every job (run 47613419903,
+# 2026-12-06), so the check job refuses one first. Each job checks it out, points
 # origin/main at it (gate.sh diffs against origin/main; the full suites
 # select nothing from a diff) and runs one unit through scripts/gate.sh.
 # Every llvm shard runs (ctier's CTIER_LLVM_SAMPLE=0), so one run covers
@@ -33,7 +35,23 @@ concurrency:
   group: full-${{ github.event.inputs.sha || github.ref }}
   cancel-in-progress: false
 jobs:
+  check:
+    # a short or malformed sha fails here, once, with what to pass
+    if: github.repository == 'xo-lang/xo'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: the sha input is empty or 40 hex characters
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          if [ -n "$SHA" ] && ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::full.yml: sha '$SHA' is not a full 40-character lowercase SHA (actions/checkout reads a short one as a branch or tag name); pass git rev-parse's output, or leave it empty for main's head"
+            exit 1
+          fi
+          echo "sha: ${SHA:-the head of main}"
   unit:
+    needs: check
     # the public mirror only: the private repository's Actions are billed
     if: github.repository == 'xo-lang/xo'
     runs-on: ubuntu-24.04-arm
