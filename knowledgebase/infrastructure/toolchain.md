@@ -2236,8 +2236,12 @@ Last verified: 2026-10-21.
   driver's self signed hint. The Xo side runs first after FLUSH
   PRIVILEGES, so its first connection takes caching_sha2's full path.
   The containers it starts are removed by ID. Needs Docker on the Mac
-  (the offload hosts have none). Last verified: 2026-11-15, equal on
-  both images.
+  (the offload hosts have none). Since std/sql's b95 fix (2026-11-24,
+  75cf083c6e) the Go side prints a FLOAT as its float32 widened, as
+  std/sql reads it; it printed the float32's shortest text, so the
+  script differed on every FLOAT from 2026-11-24 to 2026-12-05 unseen
+  (no tier runs it: it needs Docker). Last verified: 2026-12-05, equal
+  on both images (461 statements in 13 passes each).
 
 - `scripts/gate-http.sh OUTDIR [STEP...]`: the gate for a change to
   std/native, the runtime, HTTP, TLS, or the compiler, from the checkout

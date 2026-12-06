@@ -117,9 +117,12 @@ func val(c *sql.ColumnType, v any) string {
 		}
 		return fmt.Sprintf("Integer(n: %d)", x)
 	case float32:
-		// the server's shortest text of a FLOAT, read as a Float
-		f, _ := strconv.ParseFloat(strconv.FormatFloat(float64(x), 'g', -1, 32), 64)
-		return "Real(f: " + xoFloat(f) + ")"
+		// a FLOAT is the float32 go-sql-driver read, widened: what
+		// database/sql's Scan into a float64 gives, and std/sql's Real
+		// since b95 (task #871, 0df33cf6ed). Until 2026-12-05 this printed
+		// the float32's shortest text read as a Float (0.1 for 0.1's
+		// float32), so mysql-diff differed on every FLOAT from 2026-11-24.
+		return "Real(f: " + xoFloat(float64(x)) + ")"
 	case float64:
 		return "Real(f: " + xoFloat(x) + ")"
 	case time.Time:
