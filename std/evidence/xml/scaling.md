@@ -1,7 +1,7 @@
 kind: scaling
 module: xml
 result: pass
-commit: a4703b7de
+commit: a977dbc47
 source: e404476cdb756a00dd40e32c95466e8da699229273fb0b42ff23a03022a015ba
 date: 2026-12-06
 host: linux/arm64 host 1

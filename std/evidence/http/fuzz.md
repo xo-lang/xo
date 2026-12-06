@@ -1,7 +1,7 @@
 kind: fuzz
 module: http
 result: pass
-commit: e1e8d9f9c
+commit: dea01b890
 source: 1e42b11dcd5c2913ba885ed736032570184a48a3178807a9bc309a1eb9e2fe9c
 date: 2026-11-23
 host: linux/amd64 host

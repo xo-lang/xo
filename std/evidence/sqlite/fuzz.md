@@ -1,7 +1,7 @@
 kind: fuzz
 module: sqlite
 result: pass
-commit: 4fe883724
+commit: 8b9918d4f
 source: c79f55834e9a5a40c81d06c4865c7496998616e213042ebfec2df65102b654d4
 date: 2026-11-24
 host: linux/amd64 host

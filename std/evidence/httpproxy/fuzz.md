@@ -1,7 +1,7 @@
 kind: fuzz
 module: httpproxy
 result: pass
-commit: 0e6e7bad5
+commit: 8b9918d4f
 source: eb3f7ce690bfd9bd8e8a6a877da7b987381f5e0baca8372738ac6a1836bbdcc7
 date: 2026-11-24
 host: linux/amd64 host

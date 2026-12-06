@@ -1,7 +1,7 @@
 kind: gotests
 module: regexp
 result: pass
-commit: 8a6f53b45
+commit: 1f5b3a1f1
 source: 12eabe941e6fbce14ee9a1123aaf8ce6d95d74dec6655ca42588cb26227e4255
 date: 2026-11-19
 host: darwin/arm64

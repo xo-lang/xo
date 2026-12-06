@@ -1,7 +1,7 @@
 kind: scaling
 module: url
 result: pass
-commit: f6fbe419b
+commit: fce3884ec
 source: 1a74f54a4f1d37df5cdbadda32892d03093566f4c452f9c8cdac9324d7e20650
 date: 2026-12-06
 host: linux/arm64 host 1

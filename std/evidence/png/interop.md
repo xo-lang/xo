@@ -1,7 +1,7 @@
 kind: interop
 module: png
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: db26b4c8189747be361a69405c610bf2e9bed1fc0f9f5a4e0091cbbda30c78ac
 date: 2026-12-06
 host: linux/arm64 host 2

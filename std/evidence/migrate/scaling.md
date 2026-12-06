@@ -1,7 +1,7 @@
 kind: scaling
 module: migrate
 result: pass
-commit: deb8d5032
+commit: e5604099c
 source: ff27d02ce06b847f0cd2c59b1e41a953c4f5a21b8b71e6211f4ecc0398a849b5
 date: 2026-12-06
 host: linux/arm64 host 1

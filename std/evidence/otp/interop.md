@@ -1,7 +1,7 @@
 kind: interop
 module: otp
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: 0f7e4cfebd1f79735a5c95adfe569a83396961e4e64affd3124fc0b65a7c3071
 date: 2026-12-06
 host: linux/arm64 host 2

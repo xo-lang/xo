@@ -1,7 +1,7 @@
 kind: scaling
 module: sql
 result: pass
-commit: ef8880e80
+commit: 82e686afb
 source: a8807c7c4c45aa20394eb1914cb72af3156db7e29993470b9a6ebe05beb8af7e
 date: 2026-12-06
 host: linux/arm64

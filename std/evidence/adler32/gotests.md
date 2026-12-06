@@ -1,7 +1,7 @@
 kind: gotests
 module: adler32
 result: pass
-commit: 11939d312
+commit: 15fe9056e
 source: 3404e8e15f502d2d00e20369198cc5818488606ad73071f781b925f39c579f9e
 date: 2026-11-19
 host: darwin/arm64

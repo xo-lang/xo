@@ -1,7 +1,7 @@
 kind: scaling
 module: prelude
 result: pass
-commit: 6a7111bde
+commit: fce3884ec
 source: eb8d974c825de489ea42a66f14814dda7a123a61f761dd4f33e8fa5d219fc357
 date: 2026-12-06
 host: linux/arm64 host 1

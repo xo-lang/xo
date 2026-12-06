@@ -1,7 +1,7 @@
 kind: fuzz
 module: log
 result: pass
-commit: d6e3d14c9
+commit: 3b339892f
 source: f441e570a275aaabd1ddaf15b42f64c281d1208baa15aebb3351b7cd08e2a973
 date: 2026-11-16
 host: linux/arm64 host 3

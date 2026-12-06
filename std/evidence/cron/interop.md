@@ -1,7 +1,7 @@
 kind: interop
 module: cron
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: 450a383be1c57801b9ae6b08cdbffae6682f9ff0fe6ede6f56af65b529443b92
 date: 2026-12-06
 host: linux/arm64 host 2

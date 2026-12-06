@@ -1,7 +1,7 @@
 kind: interop
 module: otlp
 result: pass
-commit: 118ff65e6
+commit: a977dbc47
 source: 47be0aa6141c1ac7ab9f8f1dbf4b764d6ddb2f8afdb8ed71dc16b7737020f6c9
 date: 2026-12-06
 host: linux/arm64 host 2

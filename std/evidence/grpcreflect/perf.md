@@ -1,7 +1,7 @@
 kind: perf
 module: grpcreflect
 result: pass
-commit: aba8ca5b1
+commit: 9d45ae981
 source: 9b15086fde88ef4adf9ce680d36b978e6e71ef8bd4a250ce974a06ed8426d208
 date: 2026-11-18
 host: linux/arm64 host 1

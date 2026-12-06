@@ -1,7 +1,7 @@
 kind: interop
 module: fnv
 result: pass
-commit: 906460de9
+commit: 662b55b4d
 source: 5f34cd0ac2005b37cf77ebf324b2f8d539b5827efe52c87aebbb39fc17218cba
 date: 2026-12-06
 host: linux/arm64 host 2

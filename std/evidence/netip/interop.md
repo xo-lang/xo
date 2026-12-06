@@ -1,7 +1,7 @@
 kind: interop
 module: netip
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: 996254b117c8342f1d84a583418190604a69fd9a2a4ccd4c41d2da786eadbcb1
 date: 2026-12-06
 host: linux/arm64 host 2

@@ -1,7 +1,7 @@
 kind: interop
 module: amqp
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 52965ffd9413947cd7ed455f7b8705365aa26ac952b4c6d7ed4de73616786e61
 date: 2026-12-06
 host: linux/arm64 host 2

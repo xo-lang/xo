@@ -1,7 +1,7 @@
 kind: scaling
 module: protodesc
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: 377682eeee5524d5331bb17885d50b6a874ba617b541224b6c61020bc8548d07
 date: 2026-12-06
 host: linux/arm64 host 1

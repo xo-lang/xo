@@ -1,7 +1,7 @@
 kind: interop
 module: udp
 result: pass
-commit: 981657936
+commit: fce3884ec
 source: ccdb9182240f934cc7265f3c23e80764a0ec80c12ecd1dfd062d7082bea67203
 date: 2026-12-06
 host: darwin/arm64

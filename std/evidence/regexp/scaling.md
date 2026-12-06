@@ -1,7 +1,7 @@
 kind: scaling
 module: regexp
 result: pass
-commit: a4703b7de
+commit: a977dbc47
 source: 745fbd2243ad8133cdf2492e91e9a5bd72c0597031980bf4117b135fa7ff5a0d
 date: 2026-12-06
 host: linux/arm64 host 1

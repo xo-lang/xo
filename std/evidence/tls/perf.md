@@ -1,7 +1,7 @@
 kind: perf
 module: tls
 result: pass
-commit: 5659a7193
+commit: c0dadde57
 source: 188aa613c46253365806eb774b7303f7b39d61f9bee2170e77fd7353bed25704
 date: 2026-11-19
 host: linux/amd64 host

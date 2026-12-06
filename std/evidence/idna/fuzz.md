@@ -1,7 +1,7 @@
 kind: fuzz
 module: idna
 result: pass
-commit: 3096ec61d
+commit: f7525f067
 source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
 date: 2026-11-16
 host: linux/arm64 host 3

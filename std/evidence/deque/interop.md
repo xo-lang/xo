@@ -1,7 +1,7 @@
 kind: interop
 module: deque
 result: pass
-commit: 906460de9
+commit: 662b55b4d
 source: f17015181d59f9bb234d9c0e9dbd788aaa75883cc549df60d555ea829cb6c49a
 date: 2026-12-06
 host: linux/arm64 host 2

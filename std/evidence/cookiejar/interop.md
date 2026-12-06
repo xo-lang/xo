@@ -1,7 +1,7 @@
 kind: interop
 module: cookiejar
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: d2f0e16e842c947d6b4269bc216385d9494ed85858cc9d4be4c9f5b2eaa850da
 date: 2026-12-06
 host: linux/arm64 host 2

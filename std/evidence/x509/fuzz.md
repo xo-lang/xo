@@ -1,7 +1,7 @@
 kind: fuzz
 module: x509
 result: pass
-commit: 15482a949
+commit: eb498f5b4
 source: 29a49454db479838c5916b7975a4fb755d32a4c420c900fc2318565d4842d3c1
 date: 2026-11-23
 host: linux/amd64 host

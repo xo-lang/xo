@@ -1,7 +1,7 @@
 kind: interop
 module: protowire
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 5ffa9b747f727890d7aa9487f52e97351ddaa75fa2423099a2e9238f9d494eef
 date: 2026-12-06
 host: linux/arm64 host 2

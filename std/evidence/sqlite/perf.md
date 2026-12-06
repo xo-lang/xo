@@ -1,7 +1,7 @@
 kind: perf
 module: sqlite
 result: pass
-commit: f6c6cefb2
+commit: c8cee8882
 source: 9994afbcd8434dc12b04292b27b2275acb34663a668965dd9bcc17a12b9b22d3
 date: 2026-11-16
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: scaling
 module: yaml
 result: pass
-commit: a4703b7de
+commit: a977dbc47
 source: 410655bfc8a219a1c4f86f3eea02729bb9e9d80eaa01326611673c45c42b6c86
 date: 2026-12-06
 host: linux/arm64 host 1

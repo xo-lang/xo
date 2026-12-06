@@ -1,7 +1,7 @@
 kind: interop
 module: embed
 result: pass
-commit: 7cda5cadf
+commit: 662b55b4d
 source: 3ec0d771d0898c3d983b5e0502938acd5f5a71a55adfd5dff95e71ab245c88ed
 date: 2026-12-06
 host: linux/arm64 host 2

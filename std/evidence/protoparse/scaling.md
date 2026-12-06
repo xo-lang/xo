@@ -1,7 +1,7 @@
 kind: scaling
 module: protoparse
 result: pass
-commit: f6fbe419b
+commit: fce3884ec
 source: 11715f2e3d4d53aef70a22449ecf8a1a862fd1fce6bc758d2289bc185eead8ac
 date: 2026-12-06
 host: linux/arm64 host 1

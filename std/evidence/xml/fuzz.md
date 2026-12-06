@@ -1,7 +1,7 @@
 kind: fuzz
 module: xml
 result: pass
-commit: 281c34bc0
+commit: 06d8e2458
 source: 4fb9170951174d09c02628a1a0a4f3abf1b958d2d238cd534f341ff42f329931
 date: 2026-11-16
 host: linux/arm64 host 4

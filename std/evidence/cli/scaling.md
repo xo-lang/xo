@@ -1,7 +1,7 @@
 kind: scaling
 module: cli
 result: pass
-commit: dfaceb496
+commit: a977dbc47
 source: 4ba751e4a9898878f24bae34f1b1780bcaf3300f77cc8ad8eab6e3e3cef4112c
 date: 2026-12-06
 host: linux/arm64 host 1

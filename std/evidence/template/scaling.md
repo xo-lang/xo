@@ -1,7 +1,7 @@
 kind: scaling
 module: template
 result: pass
-commit: a4703b7de
+commit: a977dbc47
 source: 45ce4b9012940d1bc684fc2e6f85e581eca380de7a2dda0663532118b0ae27f5
 date: 2026-12-06
 host: linux/arm64 host 1

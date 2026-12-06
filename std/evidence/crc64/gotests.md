@@ -1,7 +1,7 @@
 kind: gotests
 module: crc64
 result: pass
-commit: 11939d312
+commit: 15fe9056e
 source: 3bd2152457fa866fea42d7ce226f5e0ed10c3d399dff43376e90ef16b1c1f199
 date: 2026-11-19
 host: darwin/arm64

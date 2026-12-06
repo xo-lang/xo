@@ -1,7 +1,7 @@
 kind: interop
 module: safetensors
 result: pass
-commit: a2769573f
+commit: 662b55b4d
 source: 8b5542ab2be2a65a8772d3332f9359c2f7027e6c96c6df23d76154ba678d47cb
 date: 2026-12-06
 host: linux/arm64 host 4

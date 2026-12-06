@@ -1,7 +1,7 @@
 kind: gotests
 module: bcrypt
 result: pass
-commit: 78078e9b2
+commit: 452a46451
 source: 65b06f6a1cb7021bcf1a4f0760a23078339b43d06364f11ac6258bca84bf51ee
 date: 2026-11-20
 host: darwin/arm64

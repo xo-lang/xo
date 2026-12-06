@@ -1,7 +1,7 @@
 kind: gotests
 module: rate
 result: pass
-commit: 928b051b4
+commit: 36c807cbc
 source: eede7c3d501b5b87715b454ed321faf04dd5b4afd759c33507da498fbf2ebc01
 date: 2026-12-05
 host: linux/arm64

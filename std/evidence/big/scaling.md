@@ -1,7 +1,7 @@
 kind: scaling
 module: big
 result: pass
-commit: f6fbe419b
+commit: 3d6600b57
 source: 53cce6ffc8581a160d0479668562224e3d483d1e090f787ba8b3914cfce99905
 date: 2026-12-06
 host: linux/arm64 host 1

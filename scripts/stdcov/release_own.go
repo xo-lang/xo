@@ -196,6 +196,13 @@ func codeLines(commit string, files []string) int {
 	return n
 }
 
+// hasCommit: whether this clone holds commit's object. A variable for
+// tests.
+var hasCommit = func(commit string) bool {
+	_, err := git("cat-file", "-e", commit+"^{commit}")
+	return err == nil
+}
+
 // inTag: whether tag contains commit (an evidence run before that release).
 func inTag(commit, tag string) bool {
 	if commit == "" {
@@ -236,6 +243,11 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				why = append(why, "no "+rel)
 			case !evCounts(k, hdr):
 				why = append(why, fmt.Sprintf("%s result %q", rel, hdr["result"]))
+			case hdr["source"] != cur && hdr["commit"] != "" && !hasCommit(hdr["commit"]):
+				// task #1620: a commit this clone lacks is an error to fix
+				// (fetch it, or `stdproven landed` maps it to main), not a
+				// code change
+				why = append(why, fmt.Sprintf("%s: ERROR commit %s is not in this clone: fetch it or run go run ./scripts/stdproven landed", rel, hdr["commit"]))
 			case hdr["source"] != cur && ownChanged(m, hdr["commit"], own, set):
 				why = append(why, fmt.Sprintf("%s: own code changed since %s (%d lines; rerun)", rel, hdr["commit"], codeLines(hdr["commit"], own)))
 			case minor != "" && inTag(hdr["commit"], minor):

@@ -1,7 +1,7 @@
 kind: scaling
 module: websocket
 result: pass
-commit: 6be1d2d5d
+commit: a977dbc47
 source: 1d310087b654af9e09d332126802f47934bbcb7499c974fb98ddbfd4ba9bdf84
 date: 2026-12-06
 host: linux/arm64 host 1

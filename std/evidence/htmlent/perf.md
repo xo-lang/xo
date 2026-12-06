@@ -1,7 +1,7 @@
 kind: perf
 module: htmlent
 result: pass
-commit: 30d5faea6
+commit: 409a73f86
 source: 4f9a032d3b0a0ee5bf26a6615f0fe4876054f639cda3edb92e682393cb61a702
 date: 2026-12-05
 host: darwin/arm64 (macOS 27.2)

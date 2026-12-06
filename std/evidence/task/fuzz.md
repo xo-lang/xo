@@ -1,7 +1,7 @@
 kind: fuzz
 module: task
 result: pass
-commit: (private commit)
+commit: 8029115ea
 source: ad80318929b903120251a1ccac0703c27d3cdff228b2c975974b31d113840193
 date: 2026-11-19
 host: linux/arm64 host 3

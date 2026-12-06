@@ -1,7 +1,7 @@
 kind: scaling
 module: heap
 result: pass
-commit: bf62ba869
+commit: 662b55b4d
 source: e168e8eed85b199d9a02ee6d0c6f1982fb69cc99d3569c5740a630a5882a0cf0
 date: 2026-12-06
 host: linux/arm64 host 1

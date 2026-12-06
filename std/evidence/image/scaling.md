@@ -1,7 +1,7 @@
 kind: scaling
 module: image
 result: pass
-commit: 259539298
+commit: a977dbc47
 source: 73a3bacf07e6417fb98431a9fcf6999c4b3436a6f53ffb13b636304c1e519c8b
 date: 2026-12-06
 host: linux/arm64 host 1

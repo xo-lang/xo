@@ -1,7 +1,7 @@
 kind: interop
 module: mime
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: 219ff6b77a9887c21a3cf0f2e8a7ac3ed6bde71b24e7741ffabe43477b922b70
 date: 2026-12-06
 host: linux/arm64 host 2

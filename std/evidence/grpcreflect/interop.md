@@ -1,7 +1,7 @@
 kind: interop
 module: grpcreflect
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 783ada31540d1c73be6dc6009f7b9ec87b8c46374eed57c6000a235b99dc2a85
 date: 2026-12-06
 host: linux/arm64 host 2

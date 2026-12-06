@@ -1,7 +1,7 @@
 kind: fuzz
 module: smtp
 result: pass
-commit: 6bcf25f95
+commit: dea01b890
 source: 3905dd9d6705382bb5ec1e76c5d2d66827b5cde24d7ae67a63bc1ba533a2c4b7
 date: 2026-11-23
 host: linux/amd64 host

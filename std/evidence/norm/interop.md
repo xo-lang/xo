@@ -1,7 +1,7 @@
 kind: interop
 module: norm
 result: pass
-commit: a2769573f
+commit: 662b55b4d
 source: 2bcf53a513f181d80ee492f3bbda04e23d9091a43a8ee5414aca65937bff9f63
 date: 2026-12-06
 host: linux/arm64 host 4

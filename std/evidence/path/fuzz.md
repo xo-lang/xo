@@ -1,7 +1,7 @@
 kind: fuzz
 module: path
 result: pass
-commit: 4f43f7518
+commit: e9140dd44
 source: 012a7372825e634b87321fa88ed7defcb462b3834b09e3169a0f616a2154f2ad
 date: 2026-12-01
 host: linux/amd64 host

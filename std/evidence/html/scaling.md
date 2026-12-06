@@ -1,7 +1,7 @@
 kind: scaling
 module: html
 result: pass
-commit: 2b21c7699
+commit: 662b55b4d
 source: d4314c101efee4a15ef794ac181e839005540fbce3f12b56aff9c23b95bd022c
 date: 2026-12-06
 host: linux/arm64

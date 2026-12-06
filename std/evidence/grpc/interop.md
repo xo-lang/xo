@@ -1,7 +1,7 @@
 kind: interop
 module: grpc
 result: pass
-commit: b988a6822
+commit: 948e8b2e4
 source: 58f2d59c10a77d27112bf4c6dd9d8928be37c998f16311016a3a47d1fb1dc00e
 date: 2026-12-06
 host: linux/arm64 host 3

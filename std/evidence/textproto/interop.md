@@ -1,7 +1,7 @@
 kind: interop
 module: textproto
 result: pass
-commit: 0cc90642b
+commit: 0171c7bb9
 source: 3ee6c206038dafad864801f91bf39b968b19e5e2a161726cd9d33bc0552b0da8
 date: 2026-12-06
 host: darwin/arm64

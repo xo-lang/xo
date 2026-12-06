@@ -1,7 +1,7 @@
 kind: gotests
 module: template
 result: pass
-commit: cd84499d3
+commit: 9bd7cbebc
 source: cdbafec31a1043f126ad25db1df3764137f5ebfa1f0d5d38ed361065e5a8900e
 date: 2026-11-19
 host: darwin/arm64

@@ -1,7 +1,7 @@
 kind: interop
 module: csv
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: a310800b0a103f3af3b3eb16dd9402bc54a9e6c6afd7a6e2e6c059f7345db379
 date: 2026-12-06
 host: linux/arm64 host 2

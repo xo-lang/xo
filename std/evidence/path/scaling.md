@@ -1,7 +1,7 @@
 kind: scaling
 module: path
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: ce2f3e38e58e62eddd6bc3738cf0504b8b3ac4361a0e251b4fc9a9e6c9f9716e
 date: 2026-12-06
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: fuzz
 module: toml
 result: pass
-commit: d6e3d14c9
+commit: 3b339892f
 source: f9e55fe150f95ce27c52f90c45e947d267ce4cd48bb4725da96c4bb8b9346cb6
 date: 2026-11-16
 host: linux/arm64 host 3

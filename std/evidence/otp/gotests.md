@@ -1,7 +1,7 @@
 kind: gotests
 module: otp
 result: pass
-commit: 928b051b4
+commit: 36c807cbc
 source: 0f7e4cfebd1f79735a5c95adfe569a83396961e4e64affd3124fc0b65a7c3071
 date: 2026-12-05
 host: linux/arm64

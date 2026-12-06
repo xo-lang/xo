@@ -1,7 +1,7 @@
 kind: interop
 module: xmlcodec
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: c0e5f49d8e459b55f8a73b6dd97b64ecf4ac15482efa15641e64ced0457dcb0f
 date: 2026-12-06
 host: linux/arm64 host 2

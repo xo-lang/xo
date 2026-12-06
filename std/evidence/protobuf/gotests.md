@@ -1,7 +1,7 @@
 kind: gotests
 module: protobuf
 result: pass
-commit: ae728b448
+commit: 13aa7406b
 source: 60304805bf37b3c5deea63383cba965beb1f1a614dd538624505c54449ececc3
 date: 2026-11-20
 host: darwin/arm64

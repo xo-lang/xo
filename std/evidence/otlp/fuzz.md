@@ -1,7 +1,7 @@
 kind: fuzz
 module: otlp
 result: pass
-commit: 49edc2383
+commit: 55a9faf99
 source: 6f4b5d00ff58a22d7e758873c50d5d2468cd4ea13b8b7f5fdaaa7bbb6d0c6365
 date: 2026-12-05
 host: darwin/arm64

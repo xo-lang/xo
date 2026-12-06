@@ -1,7 +1,7 @@
 kind: interop
 module: json
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: 702d410806e574e7bea32e24e0a44231f9e23d993d7f9f0808c7014fab329254
 date: 2026-12-06
 host: linux/arm64 host 2

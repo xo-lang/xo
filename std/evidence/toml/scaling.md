@@ -1,7 +1,7 @@
 kind: scaling
 module: toml
 result: pass
-commit: a4703b7de
+commit: a977dbc47
 source: 55aeeda4d64c4f9468662225f41d2f8772bfb1cd4e83f2ec2f4fcc69e25179fe
 date: 2026-12-06
 host: linux/arm64 host 1

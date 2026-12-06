@@ -1,7 +1,7 @@
 kind: interop
 module: bcrypt
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: 66953e545bf1dd60107816d13dd5b719d70811cbf31747cc45bd7a3920177223
 date: 2026-12-06
 host: linux/arm64 host 2

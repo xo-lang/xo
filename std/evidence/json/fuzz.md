@@ -1,7 +1,7 @@
 kind: fuzz
 module: json
 result: pass
-commit: e1821e712
+commit: 7cfd51187
 source: 57a1aa4d4abc6193c4bc0845d6619bd8f3fee2e3c5b0a9911ee742d760a72820
 date: 2026-11-13
 host: linux/arm64 host 2

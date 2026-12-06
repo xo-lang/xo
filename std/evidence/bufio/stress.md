@@ -1,7 +1,7 @@
 kind: stress
 module: bufio
 result: pass
-commit: 9f490a22d
+commit: 76454d996
 source: 13cbd58b5b5557a2df32a7e72254609d0933160feed319f48e32f60d6c9bf9a4
 date: 2026-11-18
 host: linux/arm64 host 4

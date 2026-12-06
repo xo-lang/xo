@@ -1,7 +1,7 @@
 kind: invariants
 module: ui
 result: pass
-commit: fd6c8ff61
+commit: 82e686afb
 source: 20133c46d7bbc4209495c61530aaa0f504f0a73e1719d6f2da7fe1d9eaea367d
 date: 2026-12-06
 host: darwin/arm64

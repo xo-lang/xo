@@ -1,7 +1,7 @@
 kind: interop
 module: tls
 result: pass
-commit: 4aaf1ef62
+commit: dffe42bfe
 source: d364156f7d65ac3ce2b62578e851278ddde2d717881791c79d5be6e055ef1111
 date: 2026-12-06
 host: linux/arm64 host 2

@@ -1,7 +1,7 @@
 kind: perf
 module: grpchealth
 result: pass
-commit: b422ffc0d
+commit: f095943e6
 source: a4525de8e1e865ac4ad852abbd3091e7f9e01ccda903114b32f1094ea36db2c6
 date: 2026-11-19
 host: linux/amd64 host

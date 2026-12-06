@@ -1,7 +1,7 @@
 kind: scaling
 module: backoff
 result: pass
-commit: 7cda5cadf
+commit: 662b55b4d
 source: 1490673e0a86031367cf9238ee751597caa3c71eddfd9299619f037af8e7a787
 date: 2026-12-06
 host: linux/arm64 host 1

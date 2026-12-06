@@ -1,7 +1,7 @@
 kind: interop
 module: protobuf
 result: pass
-commit: afdf46377
+commit: c9704815e
 source: 60304805bf37b3c5deea63383cba965beb1f1a614dd538624505c54449ececc3
 date: 2026-11-24
 host: darwin/arm64

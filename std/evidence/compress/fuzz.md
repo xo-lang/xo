@@ -1,7 +1,7 @@
 kind: fuzz
 module: compress
 result: pass
-commit: c892f892a
+commit: f0a96ba95
 source: 1344062f50b32b2eee230c356bcee0b7c9494c0ea3fe4b89f58bd691f63d89ba
 date: 2026-12-01
 host: linux/amd64 host

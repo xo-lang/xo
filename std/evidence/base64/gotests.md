@@ -1,7 +1,7 @@
 kind: gotests
 module: base64
 result: pass
-commit: 2d7a559a3
+commit: 15fe9056e
 source: 72ae507dcf3440a70a26748637303a606d92b9a812febe8c53af61d12a521084
 date: 2026-11-19
 host: darwin/arm64

@@ -1,7 +1,7 @@
 kind: interop
 module: http
 result: pass
-commit: 4aaf1ef62
+commit: dffe42bfe
 source: 9a2183ce3bce95f5b2d9738cdad96d8b628a4ff95dbdc8e218b03b7c213ba089
 date: 2026-12-06
 host: linux/arm64 host 2

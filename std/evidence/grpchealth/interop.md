@@ -1,7 +1,7 @@
 kind: interop
 module: grpchealth
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 2b4714bfd96dac707893abd0d971c9612d6e89eb3ae4de1940188366adeeb3d7
 date: 2026-12-06
 host: linux/arm64 host 2

@@ -1,7 +1,7 @@
 kind: scaling
 module: proctree
 result: pass
-commit: 7496fdbbf
+commit: 594235348
 source: 3d331e41d79645336bf604dfcb14f97948bc5a63aac6575949444e07b702c59d
 date: 2026-12-06
 host: linux/arm64 host 1

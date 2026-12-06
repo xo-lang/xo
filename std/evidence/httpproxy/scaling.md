@@ -1,7 +1,7 @@
 kind: scaling
 module: httpproxy
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: b02b2ba3f000b546a302ad509c667e53d8e451137d1939617666e11990b1b923
 date: 2026-12-06
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: scaling
 module: htmltok
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: 77e6acbc9c11dd1b8587d9c9156b904db0539a8bc4c73ed4848124c86f6f9754
 date: 2026-12-06
 host: linux/arm64 host 1

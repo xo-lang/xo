@@ -1,7 +1,7 @@
 kind: interop
 module: url
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: 1a74f54a4f1d37df5cdbadda32892d03093566f4c452f9c8cdac9324d7e20650
 date: 2026-12-06
 host: linux/arm64 host 2

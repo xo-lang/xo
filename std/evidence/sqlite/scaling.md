@@ -1,7 +1,7 @@
 kind: scaling
 module: sqlite
 result: pass
-commit: b208702c1
+commit: 82e686afb
 source: 5b03c37c37e268b8d49f5d24f8e713ded7e36cde5b76d6877c4673d13d2edfd2
 date: 2026-12-06
 host: linux/arm64

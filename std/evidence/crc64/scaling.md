@@ -1,7 +1,7 @@
 kind: scaling
 module: crc64
 result: pass
-commit: 38e99db40
+commit: 662b55b4d
 source: 3bd2152457fa866fea42d7ce226f5e0ed10c3d399dff43376e90ef16b1c1f199
 date: 2026-12-06
 host: linux/arm64 host 1

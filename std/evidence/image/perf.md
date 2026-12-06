@@ -1,7 +1,7 @@
 kind: perf
 module: image
 result: pass
-commit: 5be17ca4d
+commit: 032944dce
 source: c85c4d12fe1131778e9f0fb7727e178a1db7c4490367a18b6420530ccfae1bf5
 date: 2026-11-19
 host: linux/amd64 host

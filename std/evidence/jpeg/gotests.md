@@ -1,7 +1,7 @@
 kind: gotests
 module: jpeg
 result: pass
-commit: e8e191dcc
+commit: 321e737a2
 source: bd4bf20338c33af9f5b44ab4506d000e6a30de93e57dd9b05e7f01305551f661
 date: 2026-11-19
 host: darwin/arm64

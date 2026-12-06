@@ -1,7 +1,7 @@
 kind: interop
 module: idna
 result: pass
-commit: a2769573f
+commit: 662b55b4d
 source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
 date: 2026-12-06
 host: linux/arm64 host 4

@@ -1,7 +1,7 @@
 kind: fuzz
 module: amqp
 result: pass
-commit: 8f765b4a1
+commit: 343694452
 source: 52965ffd9413947cd7ed455f7b8705365aa26ac952b4c6d7ed4de73616786e61
 date: 2026-12-05
 host: darwin/arm64

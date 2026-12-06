@@ -1,7 +1,7 @@
 kind: scaling
 module: prototext
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: d6d91f09c5442c3d906b325d53097cfea6c0591c0b2ca28bd1618af76c5214f9
 date: 2026-12-06
 host: linux/arm64 host 1

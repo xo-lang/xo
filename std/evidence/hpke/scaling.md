@@ -1,7 +1,7 @@
 kind: scaling
 module: hpke
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: fe5b18835b7ceb5cb22da5471136f8d9ffeb59dc0fee432b71aeb9131c78478c
 date: 2026-12-06
 host: linux/arm64 host 1

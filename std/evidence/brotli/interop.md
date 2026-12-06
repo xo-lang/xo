@@ -1,7 +1,7 @@
 kind: interop
 module: brotli
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 38ce777c1599e3d11f0e78f5f62bc6b920db7217f6f4f2d107e2dde2d60defaf
 date: 2026-12-06
 host: linux/arm64 host 2

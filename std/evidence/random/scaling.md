@@ -1,7 +1,7 @@
 kind: scaling
 module: random
 result: pass
-commit: 2b21c7699
+commit: 662b55b4d
 source: 15e5a4744726f53cd5b6ce3c16178cbb26dae015d854da9a77cd551d32d45cc0
 date: 2026-12-06
 host: linux/arm64

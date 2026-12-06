@@ -1,7 +1,7 @@
 kind: scaling
 module: archive
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: 2d1d60030f03f7ab08f7fb732939ab70eeab4000f342206d974878de7a7f8b8b
 date: 2026-12-06
 host: linux/arm64 host 1

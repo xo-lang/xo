@@ -1,7 +1,7 @@
 kind: interop
 module: dns
 result: pass
-commit: 966fb0507
+commit: ad49ce46d
 source: 0dc0459db36dfb0f1ace5c51035c1d9a0f91e85ecb12faf90b4a4b1bce963e7f
 date: 2026-12-06
 host: linux/arm64 host 2

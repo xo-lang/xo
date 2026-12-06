@@ -96,6 +96,17 @@ func TestReleaseOwn(t *testing.T) {
 	if n := releaseOwnCheck([]string{"zzafter", "zztest"}, ""); n != 0 {
 		t.Errorf("releaseOwnCheck without -minor = %d short, want 0 (a test-only and comment-only edit)", n)
 	}
+	// task #1620: evidence naming a commit this clone lacks is an ERROR
+	// reason, not "own code changed"
+	for _, k := range []string{"race", "stress", "fuzz", "perf"} {
+		p := filepath.Join(repo, "std/evidence/zzafter/"+k+".md")
+		b, _ := os.ReadFile(p)
+		os.WriteFile(p, []byte(strings.Replace(string(b), "commit: "+c2, "commit: deadbeef1", 1)), 0o644)
+	}
+	short, _ = releaseOwn([]string{"zzafter"}, "")
+	if got := strings.Join(short["zzafter"], "; "); !strings.Contains(got, "ERROR commit deadbeef1 is not in this clone") || strings.Contains(got, "own code changed") {
+		t.Errorf("zzafter with a missing commit: %q, want the ERROR reason only", got)
+	}
 }
 
 func TestStripComments(t *testing.T) {

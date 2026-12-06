@@ -1,7 +1,7 @@
 kind: scaling
 module: task
 result: pass
-commit: f221cac6a
+commit: 662b55b4d
 source: 6babe2f4890c18809ac9e94e695cd3453f0b035eb26e4974a8250c2adddfec9e
 date: 2026-12-06
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: scaling
 module: idna
 result: pass
-commit: 906460de9
+commit: 662b55b4d
 source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
 date: 2026-12-06
 host: linux/arm64 host 1

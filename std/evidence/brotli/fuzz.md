@@ -1,7 +1,7 @@
 kind: fuzz
 module: brotli
 result: pass
-commit: 56f69c82f
+commit: 9dee2f90c
 source: fd13c5c147faf611437045075e8370ca95ac1980fe6ede0e4356b5385961cb91
 date: 2026-11-16
 host: linux/arm64 host 3

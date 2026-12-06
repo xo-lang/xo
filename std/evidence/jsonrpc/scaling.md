@@ -1,7 +1,7 @@
 kind: scaling
 module: jsonrpc
 result: pass
-commit: 259539298
+commit: a977dbc47
 source: fca2a9b944062cdbaa639afb283a4869a9eae2f8b44609f9530833ca72432cdd
 date: 2026-12-06
 host: linux/arm64 host 1

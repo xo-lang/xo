@@ -1,7 +1,7 @@
 kind: fuzz
 module: sse
 result: pass
-commit: 4eb1be549
+commit: 8b9918d4f
 source: 484b6837042cb62a414556e2378a6c515e5ad88d7b3f9f2a5f8d7fad14f1b7f0
 date: 2026-11-24
 host: linux/amd64 host

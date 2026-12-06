@@ -1,7 +1,7 @@
 kind: gotests
 module: asn1
 result: pass
-commit: 40b23cca6
+commit: be902ce51
 source: 444cc881e206a4aee1a351db2d7ccb45ba615961ed8c03cb621cc8aaebdf117f
 date: 2026-11-19
 host: darwin/arm64

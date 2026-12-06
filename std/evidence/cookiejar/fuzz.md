@@ -1,7 +1,7 @@
 kind: fuzz
 module: cookiejar
 result: pass
-commit: 49cd64962
+commit: dea01b890
 source: b6e957dad79a64b8c4ec986c8bd515b9e38abd7aba92a049a3d07a0a9088b9fc
 date: 2026-11-23
 host: linux/amd64 host

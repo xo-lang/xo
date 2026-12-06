@@ -794,7 +794,7 @@ func goTests(args []string) error {
 		if src, _, err = sourceHash(module); err != nil {
 			return err
 		}
-		if commit, err = gitOut("rev-parse", "--short=9", "HEAD"); err != nil {
+		if commit, err = evidenceCommit(module); err != nil {
 			return err
 		}
 		if dirty, _ := gitOut("status", "--porcelain", "--", "std", ":(exclude)std/evidence", "compiler"); dirty != "" {

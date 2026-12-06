@@ -1,7 +1,7 @@
 kind: scaling
 module: gif
 result: pass
-commit: 652d7d4ec
+commit: 662b55b4d
 source: 24fa3b4a28a91ae9254e9b8e759deab5324e65981090305d7fef0cebdb889a5c
 date: 2026-12-06
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: interop
 module: region
 result: n/a
-commit: f91c0035c
+commit: fce3884ec
 source: a1d1953c94582945521cfaeac2844c88886686d80822c1f6795fa16970b11f22
 date: 2026-12-06
 host: darwin/arm64

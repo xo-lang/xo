@@ -850,6 +850,12 @@ yourself.
   hash other than `go run ./scripts/stdproven hash MODULE`; `-minor=TAG`:
   evidence the previous minor's tag contains), exit 1 while any remain.
   No 90-day grace as on the stdcov page.
+- `go run ./scripts/stdproven landed [-n] [FILE...]` (task #1620):
+  rewrites evidence `commit:` lines that name a branch commit to the main
+  commit equal to it on the module's closure and evidence programs; run
+  it after a push of evidence that ran on unpushed code. stdcov -release
+  prints `ERROR commit X is not in this clone` for a commit it lacks.
+  Last verified: 2026-12-06.
 - `XO_CLI=bin/xo go run ./scripts/stdcoverage -since=BASE` (task #259,
   owner 2026-11-17): TestStdAPICovered on the std modules a change since
   BASE edits, plus the modules a program the change edits or deletes used

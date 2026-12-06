@@ -1,7 +1,7 @@
 kind: gotests
 module: tabwriter
 result: pass
-commit: 11939d312
+commit: 15fe9056e
 source: 3c8c7d20fed3259169c9750ba55aabe00a7dc7c4e8dd820355f9d4221827d6a0
 date: 2026-11-19
 host: darwin/arm64

@@ -1,7 +1,7 @@
 kind: scaling
 module: textproto
 result: pass
-commit: 2b21c7699
+commit: 662b55b4d
 source: 3ee6c206038dafad864801f91bf39b968b19e5e2a161726cd9d33bc0552b0da8
 date: 2026-12-06
 host: linux/arm64

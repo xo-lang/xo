@@ -43,7 +43,7 @@ func evidenceHead(module string) (evHead, error) {
 	if err != nil {
 		return evHead{}, err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return evHead{}, err
 	}

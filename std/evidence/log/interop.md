@@ -1,7 +1,7 @@
 kind: interop
 module: log
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: 8c8d7b272dd3959b5f5154b3eb00b299479a1c49fd3931ddfd712955c0f7a0d9
 date: 2026-12-06
 host: linux/arm64 host 2

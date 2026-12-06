@@ -1,7 +1,7 @@
 kind: fuzz
 module: adler32
 result: pass
-commit: a17206505
+commit: 2794bb833
 source: 3404e8e15f502d2d00e20369198cc5818488606ad73071f781b925f39c579f9e
 date: 2026-11-24
 host: linux/arm64 host 2

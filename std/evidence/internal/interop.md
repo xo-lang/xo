@@ -1,7 +1,7 @@
 kind: interop
 module: internal
 result: n/a
-commit: f91c0035c
+commit: fce3884ec
 source: f3512856c00f75bc92931e1dcceab7aa69aba70747098baeceefd5e53dcd95c0
 date: 2026-12-06
 host: darwin/arm64

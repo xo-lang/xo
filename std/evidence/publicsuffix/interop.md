@@ -1,7 +1,7 @@
 kind: interop
 module: publicsuffix
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 3a4e2637f0372ca0dd50cc81405643905ee7e911f9c33270153c037ba4d81fa2
 date: 2026-12-06
 host: linux/arm64 host 2

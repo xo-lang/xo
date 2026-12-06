@@ -1,7 +1,7 @@
 kind: scaling
 module: cbor
 result: pass
-commit: dac360050
+commit: 393e88930
 source: 6702a0578729ff35020068fdee0eac8c79b6ed2dc3d4c3c58c68399376ff7b2f
 date: 2026-12-06
 host: linux/arm64 host 1

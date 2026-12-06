@@ -1,7 +1,7 @@
 kind: scaling
 module: mail
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: 2200035688096e51a3247c30b1bc2f033261d79951834bd4b66077e972e12224
 date: 2026-12-06
 host: linux/arm64 host 1

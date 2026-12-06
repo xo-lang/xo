@@ -1,7 +1,7 @@
 kind: gotests
 module: idna
 result: pass
-commit: 518f3d020
+commit: 3e2e3aa60
 source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
 date: 2026-11-19
 host: darwin/arm64

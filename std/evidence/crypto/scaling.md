@@ -1,7 +1,7 @@
 kind: scaling
 module: crypto
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: ceb0a5a86d0b402d9349c3cee38a244eb4fd5277d0935c331e677c2fbe5dc2ed
 date: 2026-12-06
 host: linux/arm64 host 1

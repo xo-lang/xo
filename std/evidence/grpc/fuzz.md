@@ -1,7 +1,7 @@
 kind: fuzz
 module: grpc
 result: pass
-commit: f39b85548
+commit: dea01b890
 source: 7d9b8921d2ccf5c3d8cfb39717c0ec80c404b2dc378283e0c8faf71b629bb931
 date: 2026-11-23
 host: linux/amd64 host

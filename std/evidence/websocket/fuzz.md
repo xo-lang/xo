@@ -1,7 +1,7 @@
 kind: fuzz
 module: websocket
 result: pass
-commit: 813805010
+commit: 8b9918d4f
 source: 7cfd3f9347c27454fb3e55cee057157239ceb0f2821f18e9af4535989a9ad35c
 date: 2026-11-24
 host: linux/amd64 host

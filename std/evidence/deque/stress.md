@@ -1,7 +1,7 @@
 kind: stress
 module: deque
 result: pass
-commit: 65c7c7b53
+commit: d6144f9b1
 source: f17015181d59f9bb234d9c0e9dbd788aaa75883cc549df60d555ea829cb6c49a
 date: 2026-11-18
 host: linux/amd64 host

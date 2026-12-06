@@ -1,7 +1,7 @@
 kind: gotests
 module: html
 result: pass
-commit: 11939d312
+commit: 15fe9056e
 source: d4314c101efee4a15ef794ac181e839005540fbce3f12b56aff9c23b95bd022c
 date: 2026-11-19
 host: darwin/arm64

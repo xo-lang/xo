@@ -1,7 +1,7 @@
 kind: perf
 module: testing
 result: pass
-commit: 154bb8e67
+commit: af88679ee
 source: 20c433552355904d373b4591bf1360691eaf5e629e4c8d1b81213271dbbcee7a
 date: 2026-11-19
 host: linux/amd64 host

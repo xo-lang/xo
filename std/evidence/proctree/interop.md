@@ -1,7 +1,7 @@
 kind: interop
 module: proctree
 result: pass
-commit: f91c0035c
+commit: fce3884ec
 source: 3d331e41d79645336bf604dfcb14f97948bc5a63aac6575949444e07b702c59d
 date: 2026-12-06
 host: linux/arm64 host 2

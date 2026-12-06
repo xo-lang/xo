@@ -1,7 +1,7 @@
 kind: gotests
 module: bufio
 result: pass
-commit: d09e249af
+commit: 3e2e3aa60
 source: b73395b0d06fa722309e46e884633a4d2b8dabae0194508599f1e7820af5a968
 date: 2026-11-19
 host: darwin/arm64

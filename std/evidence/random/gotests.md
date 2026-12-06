@@ -1,7 +1,7 @@
 kind: gotests
 module: random
 result: pass
-commit: 661a41f8b
+commit: cad178a43
 source: 15e5a4744726f53cd5b6ce3c16178cbb26dae015d854da9a77cd551d32d45cc0
 date: 2026-11-20
 host: darwin/arm64

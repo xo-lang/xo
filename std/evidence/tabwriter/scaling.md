@@ -1,7 +1,7 @@
 kind: scaling
 module: tabwriter
 result: pass
-commit: 7cda5cadf
+commit: 662b55b4d
 source: 3c8c7d20fed3259169c9750ba55aabe00a7dc7c4e8dd820355f9d4221827d6a0
 date: 2026-12-06
 host: linux/arm64 host 1

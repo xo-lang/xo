@@ -1,7 +1,7 @@
 kind: gotests
 module: publicsuffix
 result: pass
-commit: 518f3d020
+commit: 3e2e3aa60
 source: 04450658eed33d05e18b444831a7f52fd0fe19129103f2e0a0f1278a8b81b873
 date: 2026-11-19
 host: darwin/arm64

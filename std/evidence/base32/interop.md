@@ -1,7 +1,7 @@
 kind: interop
 module: base32
 result: pass
-commit: 906460de9
+commit: 662b55b4d
 source: ef021aa0b7f5a9e61c1bdfeb381377f55fd505f8434b66e4357ce139689c7224
 date: 2026-12-06
 host: linux/arm64 host 2

@@ -1,7 +1,7 @@
 kind: scaling
 module: protowkt
 result: pass
-commit: 60d3b127f
+commit: a977dbc47
 source: 63e107aab3666403a7a0c58e47c08138c819e660fabc1faba01a648b6472ee59
 date: 2026-12-06
 host: linux/arm64 host 1

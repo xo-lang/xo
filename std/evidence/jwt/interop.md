@@ -1,7 +1,7 @@
 kind: interop
 module: jwt
 result: pass
-commit: 4aaf1ef62
+commit: dffe42bfe
 source: ebebff563559de33c82c92ef44051e96a11bfd14aa1fa964759859a41ac58841
 date: 2026-12-06
 host: linux/arm64 host 2

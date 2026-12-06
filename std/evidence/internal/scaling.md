@@ -1,7 +1,7 @@
 kind: scaling
 module: internal
 result: pass
-commit: 5735bb610
+commit: fce3884ec
 source: f3512856c00f75bc92931e1dcceab7aa69aba70747098baeceefd5e53dcd95c0
 date: 2026-12-06
 host: linux/arm64 host 1

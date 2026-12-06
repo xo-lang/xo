@@ -1,7 +1,7 @@
 kind: fuzz
 module: deque
 result: pass
-commit: a17206505
+commit: 2794bb833
 source: f17015181d59f9bb234d9c0e9dbd788aaa75883cc549df60d555ea829cb6c49a
 date: 2026-11-24
 host: linux/arm64 host 2

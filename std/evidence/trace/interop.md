@@ -1,7 +1,7 @@
 kind: interop
 module: trace
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: c112c59366f659d8d7d5bd1b9f4cf004ad606af346bba77b029b5a682f873da2
 date: 2026-12-06
 host: linux/arm64 host 2

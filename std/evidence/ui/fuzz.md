@@ -1,7 +1,7 @@
 kind: fuzz
 module: ui
 result: pass
-commit: a439ca812
+commit: aace3ab25
 source: 414ad74647d33f10c82b2fbe386098b64c863eae9ce778b63b33b4a882e9a57e
 date: 2026-11-19
 host: linux/arm64 host 4

@@ -1,7 +1,7 @@
 kind: interop
 module: gguf
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: 770e3842f667d8162810dc8415e12e65c8f91fa30f50ffbbbb7d09cd414d0b85
 date: 2026-12-06
 host: linux/arm64 host 2

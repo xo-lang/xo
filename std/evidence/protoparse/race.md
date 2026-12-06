@@ -1,7 +1,7 @@
 kind: race
 module: protoparse
 result: pass
-commit: 9f490a22d
+commit: 76454d996
 source: 40054218c95d567c567c0b5c642e44120b8469a4737ced296d70ff2941e0f9a3
 date: 2026-11-18
 host: linux/arm64 host 3

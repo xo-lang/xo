@@ -1,7 +1,7 @@
 kind: perf
 module: dns
 result: pass
-commit: f023c39d3
+commit: 409a73f86
 source: 35938803a5c8a91ffd13a9d0e7520de52e1679379515c08c0f4ea9265a5e372b
 date: 2026-12-05
 host: darwin/arm64 (macOS 27.2)

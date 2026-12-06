@@ -1,7 +1,7 @@
 kind: gotests
 module: binary
 result: pass
-commit: fac765340
+commit: 6a6423ff6
 source: 02147b7cb939d66e0697a2161aa78b96c96d22ade23a0fb28e81e1aa120ded1a
 date: 2026-11-19
 host: darwin/arm64

@@ -1,7 +1,7 @@
 kind: gotests
 module: norm
 result: pass
-commit: 518f3d020
+commit: 3e2e3aa60
 source: 2bcf53a513f181d80ee492f3bbda04e23d9091a43a8ee5414aca65937bff9f63
 date: 2026-11-19
 host: darwin/arm64

@@ -1,7 +1,7 @@
 kind: perf
 module: crypto
 result: pass
-commit: b7725dff5
+commit: 537d3683d
 source: 876dfc28c924c2aaaaf208914bfca957a210da1adb3cf0510f206434bffcc8a0
 date: 2026-12-01
 host: linux/amd64

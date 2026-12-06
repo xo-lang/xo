@@ -1,7 +1,7 @@
 kind: interop
 module: crc32
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: c28ffd513c98b7fc8870b3c125dda16aa15abee4a13b6638cf9d7d29be1218fc
 date: 2026-12-06
 host: linux/arm64 host 2

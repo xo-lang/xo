@@ -1,7 +1,7 @@
 kind: scaling
 module: htmlparse
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: 73ea3215f34e049f1cc26719336c27cdf243aeeca7c053c98aa619a31e7f1a65
 date: 2026-12-06
 host: linux/arm64 host 1

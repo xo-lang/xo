@@ -1,7 +1,7 @@
 kind: scaling
 module: bufio
 result: pass
-commit: c6b7237ba
+commit: 393e88930
 source: 8d4ec22c76fb8cbf69b8d296f657a191a81ce0b47de8d4ef0a0cc5c70f39725b
 date: 2026-12-06
 host: linux/arm64 host 1

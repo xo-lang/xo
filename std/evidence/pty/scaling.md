@@ -1,7 +1,7 @@
 kind: scaling
 module: pty
 result: pass
-commit: 6a7111bde
+commit: fce3884ec
 source: c5b35ced1a489c0b3bd23f0fd7313369e61aacf81879ceb8a2c331e522a941d5
 date: 2026-12-06
 host: linux/arm64 host 1

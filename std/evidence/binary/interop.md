@@ -1,7 +1,7 @@
 kind: interop
 module: binary
 result: pass
-commit: 906460de9
+commit: 662b55b4d
 source: 02147b7cb939d66e0697a2161aa78b96c96d22ade23a0fb28e81e1aa120ded1a
 date: 2026-12-06
 host: linux/arm64 host 2

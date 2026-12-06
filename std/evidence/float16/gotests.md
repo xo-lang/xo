@@ -1,7 +1,7 @@
 kind: gotests
 module: float16
 result: pass
-commit: 928b051b4
+commit: 36c807cbc
 source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
 date: 2026-12-05
 host: linux/arm64

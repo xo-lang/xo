@@ -1,7 +1,7 @@
 kind: scaling
 module: asn1
 result: pass
-commit: deb8d5032
+commit: 393e88930
 source: 1358540c49f05ce124094c1ab11dc61325591c5512706d3c555df41f966f84ad
 date: 2026-12-06
 host: linux/arm64 host 1

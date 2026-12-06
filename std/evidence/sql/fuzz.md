@@ -1,7 +1,7 @@
 kind: fuzz
 module: sql
 result: pass
-commit: e97166069
+commit: 15cc6f893
 source: 9dd3dc30ca45eba285542416c3b499bbee691170e8602fa7648a29fa96eec10d
 date: 2026-11-19
 host: linux/arm64 host 3

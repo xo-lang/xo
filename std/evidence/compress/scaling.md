@@ -1,7 +1,7 @@
 kind: scaling
 module: compress
 result: pass
-commit: 38e99db40
+commit: 662b55b4d
 source: 1344062f50b32b2eee230c356bcee0b7c9494c0ea3fe4b89f58bd691f63d89ba
 date: 2026-12-06
 host: linux/arm64 host 1

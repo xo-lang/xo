@@ -1,7 +1,7 @@
 kind: scaling
 module: rate
 result: pass
-commit: 7cda5cadf
+commit: 662b55b4d
 source: eede7c3d501b5b87715b454ed321faf04dd5b4afd759c33507da498fbf2ebc01
 date: 2026-12-06
 host: linux/arm64 host 1

@@ -1,7 +1,7 @@
 kind: interop
 module: protojson
 result: pass
-commit: e96a8edd2
+commit: a977dbc47
 source: dd250393aeb94e3e7e496aa769d33f65664791143449959190161cbb3d844569
 date: 2026-12-06
 host: linux/arm64 host 2

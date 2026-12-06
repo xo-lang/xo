@@ -1,7 +1,7 @@
 kind: scaling
 module: term
 result: pass
-commit: f221cac6a
+commit: 662b55b4d
 source: e0b07b1a47cddd494ac7685b743cfe9184d9bd336d7671f7f1d9945939f54619
 date: 2026-12-06
 host: linux/arm64 host 1

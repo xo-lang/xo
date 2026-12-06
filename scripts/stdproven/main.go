@@ -193,6 +193,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "landed":
+		err = landedCmd(os.Args[2:])
 	case "hash":
 		if len(os.Args) != 3 {
 			usage()
@@ -251,7 +253,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE | stdproven racelong-units | stdproven units [-backend B] [-timeout T] [-budget-min M] UNIT...")
+	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven landed [-n] [FILE...] | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE | stdproven racelong-units | stdproven units [-backend B] [-timeout T] [-budget-min M] UNIT...")
 	os.Exit(2)
 }
 
@@ -471,7 +473,7 @@ func fuzz(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -825,7 +827,7 @@ func timing(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -916,7 +918,7 @@ func race(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -1292,7 +1294,7 @@ func stress(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -1503,7 +1505,7 @@ func stressCheckOnly(module, dir string, minutes, tasks int, host string) error 
 	if strings.Contains(text, "--check=all") {
 		return fmt.Errorf("%s already has the --check=all run", path)
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -1587,7 +1589,7 @@ func perf(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}
@@ -1751,7 +1753,7 @@ func serverPerf(args []string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := gitOut("rev-parse", "--short=9", "HEAD")
+	commit, err := evidenceCommit(module)
 	if err != nil {
 		return err
 	}

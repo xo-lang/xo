@@ -1,7 +1,7 @@
 kind: scaling
 module: htmlent
 result: pass
-commit: a2769573f
+commit: 662b55b4d
 source: 4f9a032d3b0a0ee5bf26a6615f0fe4876054f639cda3edb92e682393cb61a702
 date: 2026-12-06
 host: linux/arm64 host 4

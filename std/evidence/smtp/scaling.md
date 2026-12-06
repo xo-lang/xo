@@ -1,7 +1,7 @@
 kind: scaling
 module: smtp
 result: pass
-commit: 6be1d2d5d
+commit: a977dbc47
 source: 1470d51b000f7b96a222901c2fb01bd497d7f55b58353b8210f7a9d8982bfe26
 date: 2026-12-06
 host: linux/arm64 host 1

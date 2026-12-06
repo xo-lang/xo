@@ -1,7 +1,7 @@
 kind: interop
 module: multipart
 result: pass
-commit: 21d27b811
+commit: fce3884ec
 source: c95f17d4a98c20cb888ed72f92cd5e5cfc9d43b338544579e183e5e11570b055
 date: 2026-12-06
 host: linux/arm64 host 2

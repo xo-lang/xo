@@ -1,7 +1,7 @@
 kind: fuzz
 module: bufio
 result: pass
-commit: 3096ec61d
+commit: f7525f067
 source: 13cbd58b5b5557a2df32a7e72254609d0933160feed319f48e32f60d6c9bf9a4
 date: 2026-11-16
 host: linux/arm64 host 3

@@ -1,7 +1,7 @@
 kind: gotests
 module: json
 result: pass
-commit: a59446166
+commit: 73e43c3ad
 source: 64dbfcc84b907a1411a9741aed97a0a4047107bbf3c6a1b2be3cc203121241c5
 date: 2026-11-19
 host: darwin/arm64

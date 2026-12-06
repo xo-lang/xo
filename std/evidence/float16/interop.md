@@ -1,7 +1,7 @@
 kind: interop
 module: float16
 result: pass
-commit: 7cda5cadf
+commit: 662b55b4d
 source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
 date: 2026-12-06
 host: linux/arm64 host 2

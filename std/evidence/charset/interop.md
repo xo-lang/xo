@@ -1,7 +1,7 @@
 kind: interop
 module: charset
 result: pass
-commit: ffcffe825
+commit: 393e88930
 source: 4d2081ffec2411695149d5f663c86a74cf384004e18f6de3e1e716dc8c85257e
 date: 2026-12-06
 host: linux/arm64 host 2

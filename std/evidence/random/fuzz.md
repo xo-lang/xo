@@ -1,7 +1,7 @@
 kind: fuzz
 module: random
 result: pass
-commit: 3ad448166
+commit: 15f2e84c7
 source: 15e5a4744726f53cd5b6ce3c16178cbb26dae015d854da9a77cd551d32d45cc0
 date: 2026-12-01
 host: linux/amd64 host
