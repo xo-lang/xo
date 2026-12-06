@@ -175,8 +175,11 @@ test "std's own build copies the functions a call inlines by the emitter's mark 
     "define internal i64 @\"x.other.plain\"(i64 %a0) #1 {\n  ret i64 4\n}\n\n" +
     "attributes #1 = { uwtable }\nattributes #6 = { alwaysinline }\nattributes #11 = { uwtable noinline }\n"
   expect(inline_sites("  %r = call i64 @\"x.a\"(i64 1) #6\n  call void @x_b() #6, !dbg !3\n  %q = call i64 @\"x.c\"(i64 2)\n")) == ["@\"x.a\"", "@x_b"]
+  // the module of each function is a hash of its name (task #1570), so
+  // four functions need not fill four modules; seen == 2 below holds the
+  // caller and its marked callee in two modules
   let mods = split_ir_store(ir, 4, false, false, true)
-  expect(mods.len()) == 4
+  expect(mods.len() >= 2) == true
   var seen = 0
   for m in mods {
     if m.contains("define hidden i64 @\"x.cabi.budget_tick\"(") {
