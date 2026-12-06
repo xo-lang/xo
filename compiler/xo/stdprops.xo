@@ -17,6 +17,11 @@
 // implementation), so that form matches too; the native file's RSA
 // property still runs in a plain --std-module=crypto run and in
 // scripts/stdproven's native crypto harness.
+//
+// tls is too (task #1519): std/tls_test.xo cannot import std/testing
+// (std/testing imports std/tls), so the server's property against Go's
+// crypto/tls is std/testing_test.xo's "std/tls's server answers ...", and
+// --std-module=tls --fuzz runs it (stdproven's tls entry names that file).
 
 /// The module holding std module m's property tests, in the form
 /// resolve_std_module returns, and the --fuzz pattern that selects them;
@@ -27,6 +32,7 @@ fn std_prop_tests(m0: Str) -> (Str, Str) {
     "big" => ("std/testing", "std/big")
     "crypto" | "native/crypto" => ("std/testing", "std/crypto")
     "x509" => ("std/testing", "std/x509")
+    "tls" | "native/tls" => ("std/testing", "std/tls")
     _ => ("", "")
   }
 }

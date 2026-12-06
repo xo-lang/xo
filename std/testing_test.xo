@@ -18,6 +18,7 @@ use std/netip
 use std/task
 use std/textproto
 use std/time
+use std/tls
 use std/url
 use std/uuid
 use std/x509
@@ -5945,5 +5946,487 @@ test "check_fs reports each failing read (Go's TestTestFSWrappedErrors)" {
   same(errs2.len() >= 2 == true, "check_fs 10")
   same(errs2[0] == "d: read_dir: d: permission denied", "check_fs 11")
   same(errs2.contains("expected but not found: d/f") == true, "check_fs 12")
+}
+
+// A property against Go's crypto/tls server (internal/goref/tls, task
+// #1519, decision 0764 item 9): the retired TestTlsFuzz sent drawn and
+// changed ClientHellos to both servers and compared the plaintext records
+// each wrote. Here the hello is made by std/tls's client (makeClientHello,
+// the case task #1399 already pins to Go's), changed as a hostile client
+// could, and sent raw to std/tls's server; the reply's summary is compared
+// with the reference's for the same bytes. A session id over 32 bytes is
+// left out: Xo refuses it as RFC 8446 4.1.2 says and Go echoes it (the
+// divergence std/evidence/tls/fuzz.md names), and
+// "a 33 byte session id is refused with decode_error" tests it below.
+
+struct TxCH {
+  vers: Bytes
+  random: Bytes
+  sid: Bytes
+  suites: Bytes
+  comp: Bytes
+  exts: List[(Bytes, Bytes)]
+  has_exts: Bool
+}
+
+const TX_HRR: Bytes = (Bytes.from_hex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c") ?? b"")
+
+fn tx_u16(v: Int) -> Bytes { Bytes.from_list([UInt8((v >> 8) & 255), UInt8(v & 255)]) }
+fn tx_u24(v: Int) -> Bytes { Bytes.from_list([UInt8((v >> 16) & 255), UInt8((v >> 8) & 255), UInt8(v & 255)]) }
+fn tx_u8(v: Int) -> Bytes { Bytes.from_list([UInt8(v & 255)]) }
+fn tx_alone2(b: Bytes) -> Bytes { tx_u16(b.len()) + b }
+fn tx_alone1(b: Bytes) -> Bytes { tx_u8(b.len()) + b }
+fn tx_ext(id: Bytes, body: Bytes) -> Bytes { id + tx_u16(body.len()) + body }
+fn tx_rand(g: testing.Gen, n: Int) -> Bytes {
+  var out = BytesBuilder.new()
+  for _i in 0..n {
+    out.write(tx_u8(g.int_in(0, 255)))
+  }
+  out.freeze()
+}
+fn tx_hex16(v: Int) -> Str {
+  let h = tx_u16(v).to_hex()
+  var i = 0
+  while i < 3 && h[i..i + 1] == "0" {
+    i += 1
+  }
+  h[i..]
+}
+
+/// rec as a ClientHello to change, or None when it is not one.
+fn tx_parse(rec: Bytes) -> TxCH? {
+  if rec.len() < 9 || Int(rec[0]) != 22 || Int(rec[5]) != 1 {
+    return None
+  }
+  var b = rec[9..]
+  let size = b.len()
+  var at = 0
+  if at + 2 + 32 > size {
+    return None
+  }
+  let vers = b[at..at + 2]
+  let random = b[at + 2..at + 34]
+  at += 34
+  if at >= size {
+    return None
+  }
+  let sl = Int(b[at])
+  at += 1
+  if at + sl + 2 > size {
+    return None
+  }
+  let sid = b[at..at + sl]
+  at += sl
+  let cl = (Int(b[at]) << 8) | Int(b[at + 1])
+  at += 2
+  if at + cl + 1 > size {
+    return None
+  }
+  let suites = b[at..at + cl]
+  at += cl
+  let compl = Int(b[at])
+  at += 1
+  if at + compl > size {
+    return None
+  }
+  let comp = b[at..at + compl]
+  at += compl
+  if at == size {
+    return Some(TxCH{vers: vers, random: random, sid: sid, suites: suites, comp: comp, exts: [], has_exts: false})
+  }
+  if at + 2 > size {
+    return None
+  }
+  let el = (Int(b[at]) << 8) | Int(b[at + 1])
+  at += 2
+  if at + el > size {
+    return None
+  }
+  var e = b[at..at + el]
+  var exts: List[(Bytes, Bytes)] = []
+  var q = 0
+  while q + 4 <= e.len() {
+    let id = e[q..q + 2]
+    let l = (Int(e[q + 2]) << 8) | Int(e[q + 3])
+    if q + 4 + l > e.len() {
+      return None
+    }
+    exts.push((id, e[q + 4..q + 4 + l]))
+    q += 4 + l
+  }
+  Some(TxCH{vers: vers, random: random, sid: sid, suites: suites, comp: comp, exts: exts, has_exts: true})
+}
+
+fn tx_encode(h: TxCH) -> Bytes {
+  var body = BytesBuilder.new()
+  body.write(h.vers)
+  body.write(h.random)
+  body.write(tx_alone1(h.sid))
+  body.write(tx_alone2(h.suites))
+  body.write(tx_alone1(h.comp))
+  if h.has_exts {
+    let ext = fn(h: TxCH) -> Bytes {
+      var e = BytesBuilder.new()
+      for x in h.exts {
+        e.write(x.0)
+        e.write(tx_u16(x.1.len()))
+        e.write(x.1)
+      }
+      e.freeze()
+    }
+    body.write(tx_alone2(ext(h)))
+  }
+  let bd = body.freeze()
+  let hs = tx_u8(1) + tx_u24(bd.len()) + bd
+  tx_u8(22) + tx_u16(0x0301) + tx_u16(hs.len()) + hs
+}
+
+/// The hello changed as a hostile client could (the retired harness's
+/// tlfChange), returning the change made.
+fn tx_change(g: testing.Gen, rec: Bytes) -> (Bytes, Str) {
+  let h = match tx_parse(rec) {
+    Some(h) => h
+    None => return (rec, "")
+  }
+  var k = g.int_in(0, 12)
+  if h.exts.is_empty() && k <= 4 {
+    k = 5
+  }
+  match k {
+    0 => {
+      if h.exts.is_empty() {
+        return (rec, "")
+      }
+      let i = g.int_in(0, h.exts.len() - 1)
+      var xs = h.exts
+      xs.remove_at(i)
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "drop ext ${h.exts[i].0.to_hex()}")
+    }
+    1 => {
+      if h.exts.is_empty() {
+        return (rec, "")
+      }
+      let i = g.int_in(0, h.exts.len() - 1)
+      let xs = h.exts + [h.exts[i]]
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "repeat ext ${h.exts[i].0.to_hex()}")
+    }
+    2 => {
+      var xs = h.exts
+      for i in 0..xs.len() {
+        let j = g.int_in(0, xs.len() - 1)
+        let t = xs[i]
+        xs[i] = xs[j]
+        xs[j] = t
+      }
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "shuffle exts")
+    }
+    3 => {
+      let xs = h.exts + [((b"\xfa\xfa"), tx_rand(g, g.int_in(0, 7)))]
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "unknown ext")
+    }
+    4 => {
+      if h.exts.is_empty() {
+        return (rec, "")
+      }
+      let i = g.int_in(0, h.exts.len() - 1)
+      var xs = h.exts
+      let body = xs[i].1
+      if body.is_empty() {
+        xs[i] = (xs[i].0, tx_rand(g, 1))
+        return (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "ext ${xs[i].0.to_hex()} body added")
+      }
+      if g.bool() {
+        let j = g.int_in(0, body.len() - 1)
+        xs[i] = (xs[i].0, body[..j] + tx_u8(Int(body[j]) ^ (1 << g.int_in(0, 7))) + body[j + 1..])
+        (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "ext ${xs[i].0.to_hex()} byte")
+      }
+      let j = g.int_in(0, body.len() - 1)
+      xs[i] = (xs[i].0, body[..j])
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: xs, has_exts: true}), "ext ${xs[i].0.to_hex()} cut")
+    }
+    5 => {
+      let v = g.pick([0x0300, 0x0302, 0x0304, 0x0305, 0x0200])
+      (tx_encode(TxCH{vers: tx_u16(v), random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: h.exts, has_exts: h.has_exts}), "legacy_version ${tx_hex16(v)}")
+    }
+    6 => (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: b"", comp: h.comp, exts: h.exts, has_exts: h.has_exts}), "no suites")
+    7 => (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: b"\x01", exts: h.exts, has_exts: h.has_exts}), "no null compression")
+    8 => {
+      let suites = if h.suites.is_empty() { b"\x13" } else { h.suites[..h.suites.len() - 1] }
+      (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: suites, comp: h.comp, exts: h.exts, has_exts: h.has_exts}), "odd suites")
+    }
+    9 => (tx_encode(TxCH{vers: h.vers, random: h.random, sid: tx_rand(g, 33), suites: h.suites, comp: h.comp, exts: h.exts, has_exts: h.has_exts}), "session id 33")
+    10 => (tx_encode(TxCH{vers: h.vers, random: h.random, sid: h.sid, suites: h.suites, comp: h.comp, exts: [], has_exts: false}), "no extensions")
+    11 => {
+      if rec.len() < 6 {
+        return (rec, "")
+      }
+      let at = 5 + g.int_in(0, rec.len() - 6)
+      (rec[..at] + tx_u8(Int(rec[at]) ^ (1 << g.int_in(0, 7))) + rec[at + 1..], "record byte ${at}")
+    }
+    _ => {
+      let n = if rec.is_empty() { 0 } else { g.int_in(0, rec.len() - 1) }
+      (rec[..n], "record cut at ${n}")
+    }
+  }
+}
+
+/// What Go's server wrote to hello, summarized (the retired harness's
+/// tlfSummary, without its timeout: the server always closes here).
+fn tx_summary(b0: Bytes) -> Str {
+  var b = b0
+  var parts: List[Str] = []
+  var hs = BytesBuilder.new()
+  while b.len() >= 5 {
+    let typ = Int(b[0])
+    let l = (Int(b[3]) << 8) | Int(b[4])
+    if 5 + l > b.len() {
+      parts.push("short record ${typ}")
+      b = b""
+      break
+    }
+    let frag = b[5..5 + l]
+    b = b[5 + l..]
+    if typ == 22 {
+      hs.write(frag)
+    } else if typ == 21 {
+      if frag.len() == 2 {
+        parts.push("alert ${Int(frag[0])} ${Int(frag[1])}")
+      } else {
+        parts.push("alert len ${frag.len()}")
+      }
+    } else if typ == 20 {
+      parts.push("ccs")
+    } else if typ == 23 {
+      if parts.is_empty() || parts.last() != Some("encrypted") {
+        parts.push("encrypted")
+      }
+    } else {
+      parts.push("record ${typ}")
+    }
+  }
+  if b.len() > 0 {
+    parts.push("trailing ${b.len()}")
+  }
+  var msgs: List[Str] = []
+  var h = hs.freeze()
+  while h.len() >= 4 {
+    let mt = Int(h[0])
+    let l = (Int(h[1]) << 16) | (Int(h[2]) << 8) | Int(h[3])
+    if 4 + l > h.len() {
+      msgs.push("short ${mt}")
+      break
+    }
+    let body = h[4..4 + l]
+    h = h[4 + l..]
+    if mt == 2 {
+      msgs.push(tx_serverhello(body))
+    } else if mt == 12 {
+      if body.len() >= 3 && Int(body[0]) == 3 {
+        msgs.push("ske curve ${(Int(body[1]) << 8) | Int(body[2])}")
+      } else {
+        msgs.push("ske")
+      }
+    } else {
+      msgs.push("hs ${mt}")
+    }
+  }
+  var out = msgs.join("; ")
+  if !parts.is_empty() {
+    if !out.is_empty() {
+      out = out + " | "
+    }
+    out = out + parts.join(", ")
+  }
+  if out.is_empty() {
+    out = "close"
+  }
+  out
+}
+
+fn tx_serverhello(b: Bytes) -> Str {
+  if b.len() < 38 {
+    return "serverhello len ${b.len()}"
+  }
+  var vers = (Int(b[0]) << 8) | Int(b[1])
+  var kind = "serverhello"
+  if b[2..34] == TX_HRR {
+    kind = "hrr"
+  }
+  let sl = Int(b[34])
+  if 35 + sl + 3 > b.len() {
+    return kind + " short"
+  }
+  let rest = b[35 + sl..]
+  let suite = (Int(rest[0]) << 8) | Int(rest[1])
+  let comp = Int(rest[2])
+  var ids: List[Int] = []
+  var alpn = ""
+  var group = ""
+  if rest.len() >= 5 {
+    let blen = (Int(rest[3]) << 8) | Int(rest[4])
+    let e = rest[5..(5 + blen).min(rest.len())]
+    var at = 0
+    while at + 4 <= e.len() {
+      let id = (Int(e[at]) << 8) | Int(e[at + 1])
+      let l = (Int(e[at + 2]) << 8) | Int(e[at + 3])
+      if at + 4 + l > e.len() {
+        break
+      }
+      let body = e[at + 4..at + 4 + l]
+      at += 4 + l
+      ids.push(id)
+      if id == 43 && body.len() == 2 {
+        vers = (Int(body[0]) << 8) | Int(body[1])
+      } else if id == 51 && body.len() >= 2 {
+        group = " group ${(Int(body[0]) << 8) | Int(body[1])}"
+      } else if id == 16 && body.len() > 3 {
+        alpn = " alpn " + (body[3..].to_str() ?? "")
+      }
+    }
+  }
+  ids = ids.sort()
+  var xs: List[Str] = []
+  for x in ids {
+    xs.push("${x}")
+  }
+  "${kind} v${tx_hex16(vers)} suite ${tx_hex16(suite)} comp ${comp} sid ${sl}${group}${alpn} exts [${xs.join(" ")}]"
+}
+
+/// A ClientHello std/tls's client makes for cfg, captured by the server
+/// side of a loopback listener it is dialed through.
+fn tx_made_cfg(net: Net, clock: Clock, cfg: tls.ClientConfig) -> Bytes uses (net.dial, net.listen, sync, clock) {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  var hello = b""
+  scope s {
+    s.group().spawn(fn() uses (net.dial, sync) {
+      let c = net.dial(l.addr()).or_fault("dial")
+      tls.client_config(c, cfg).ignore_err("the server reads the hello")
+    })
+    let c = l.accept().or_fault("accept")
+    c.set_deadline(clock, Some(clock.now() + 5s))
+    var buf = b""
+    while buf.len() < 5 || buf.len() < 5 + ((Int(buf[3]) << 8) | Int(buf[4])) {
+      let b = c.read(65536).or_fault("read") ?? break
+      buf = buf + b
+    }
+    hello = buf
+    c.close()
+  }
+  l.close()
+  hello
+}
+
+/// A ClientHello std/tls's client makes for a drawn config.
+fn tx_made(g: testing.Gen, net: Net, clock: Clock) -> Bytes uses (net.dial, net.listen, sync, clock) {
+  var lo = g.int_in(0, 3)
+  var hi = g.int_in(0, 3)
+  if lo > hi {
+    let t = lo
+    lo = hi
+    hi = t
+  }
+  let versions = [tls.VERSION_TLS10, tls.VERSION_TLS11, tls.VERSION_TLS12, tls.VERSION_TLS13]
+  var protos: List[Str] = []
+  for p in ["h2", "http/1.1", "spdy/3", "x", "acme-tls/1"] {
+    if g.chance(2) {
+      protos.push(p)
+    }
+  }
+  let cfg = tls.ClientConfig{server_name: g.pick(["example.com", "other.example", ""]), min_version: versions[lo], max_version: versions[hi], next_protos: protos, session_tickets_disabled: g.chance(3)}
+  tx_made_cfg(net, clock, cfg)
+}
+
+/// Sent to the server under test: a hello std/tls's client made, one time
+/// in four changed as a hostile client could; the record alone (the
+/// changes' notes are dropped, the bytes are the input).
+fn tx_hello(g: testing.Gen, net: Net, clock: Clock) -> Bytes uses (net.dial, net.listen, sync, clock) {
+  let rec = tx_made(g, net, clock)
+  if g.chance(4) {
+    tx_change(g, rec).0
+  } else {
+    rec
+  }
+}
+
+test "std/tls's server answers a hostile ClientHello as Go's crypto/tls server answers it (task #1519)" for g: testing.Gen uses (net.dial, net.listen, sync, rand, clock) {
+  testing.reference("tls")
+  let now = os.clock.now()
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let t = x509.Template{subject: x509.Name{common_name: "example.com"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["example.com"], key_usage: [x509.KeyUsage.DigitalSignature], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let pem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let pair = tls.cert(crt.pem(), pem).or_fault("pair")
+  let hello = tx_hello(g, os.net, os.clock)
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [pair], next_protos: ["h2", "http/1.1"]}).or_fault("listen")
+  var got = b""
+  scope s {
+    s.spawn_background(fn() uses (net.listen, sync) {
+      while let Ok(c) = l.accept() {
+        c.handshake().ignore_err("the client reads the outcome off the wire")
+        c.close()
+      }
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    c.write(hello).ignore_err("the server ends at a bad record")
+    c.close_write().ignore_err("the hello is out")
+    var buf = b""
+    while true {
+      match c.read(65536) {
+        Ok(Some(b)) => buf = buf + b
+        Ok(None) => break
+        Err(_) => break
+      }
+    }
+    got = buf
+    c.close()
+    l.close()
+  }
+  g.expect("server", hello, tx_summary(got).bytes().to_hex())
+}
+
+// Go's server echoes the legacy session id whatever its length (RFC 8446
+// 4.1.2 asks clients for at most 32 bytes, but Go does not refuse a longer
+// one; found by the hostile ClientHello property, task #1519).
+test "std/tls's server echoes a 33 byte legacy session id, as Go's does" uses (net, clock, rand) {
+  let now = os.clock.now()
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let t = x509.Template{subject: x509.Name{common_name: "example.com"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["example.com"], key_usage: [x509.KeyUsage.DigitalSignature], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let pem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let pair = tls.cert(crt.pem(), pem).or_fault("pair")
+  let rec = tx_made_cfg(os.net, os.clock, tls.ClientConfig{server_name: "example.com"})
+  let h = tx_parse(rec).or_fault("a ClientHello")
+  let long = tx_encode(TxCH{vers: h.vers, random: h.random, sid: b"\x01".repeat(33), suites: h.suites, comp: h.comp, exts: h.exts, has_exts: h.has_exts})
+  let l = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [pair], next_protos: ["h2", "http/1.1"]}).or_fault("listen")
+  var got = b""
+  scope s {
+    s.spawn_background(fn() uses (net.listen, sync) {
+      while let Ok(c) = l.accept() {
+        c.handshake().ignore_err("the client reads the outcome off the wire")
+        c.close()
+      }
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    c.write(long).ignore_err("the server ends at the bad record")
+    c.close_write().ignore_err("the hello is out")
+    var buf = b""
+    while true {
+      match c.read(65536) {
+        Ok(Some(b)) => buf = buf + b
+        Ok(None) => break
+        Err(_) => break
+      }
+    }
+    got = buf
+    c.close()
+    l.close()
+  }
+  let text = tx_summary(got)
+  if !text.contains("serverhello") {
+    fault("no ServerHello for a 33 byte session id: ${text}")
+  }
+  if !got.contains(tx_u8(33) + b"\x01".repeat(33)) {
+    fault("the ServerHello does not echo the 33 byte session id")
+  }
 }
 

@@ -1,5 +1,56 @@
 # std/tls changes
 
+## 2026-12-05: fix: a legacy session id of any length is echoed (task #1519)
+
+- Kind: fix
+- Commit: this push
+- Found by: the new hostile ClientHello property (the corpus case
+  dbf01c21043c5aeb of seed 1): a hello with a 33-byte legacy_session_id
+  answered decode_error, where Go's server echoes it and goes on to
+  answer no_application_protocol for its ALPN
+- Go reference: Go 1.26.11 crypto/tls: the server echoes the legacy
+  session id whatever its length (RFC 8446 4.1.2 asks clients for at most
+  32 bytes, but Go does not refuse a longer one)
+- Test: std/testing_test.xo "std/tls's server echoes a 33 byte legacy
+  session id, as Go's does"
+- Shipped in: not yet released
+
+parse_hello refused a legacy_session_id over 32 bytes; Go accepts it (the
+ALPN check, not the session id, is what ends the connection above 32 bytes).
+
+## 2026-12-05: test: a Go-reference property against Go's crypto/tls server; TestTlsFuzz retires
+
+- Kind: test (decision 0764 item 9, task #1519)
+- Commit: this push
+- Found by: the ported harness work of decision 0764 (stage F): a property
+  compares the server's records with Go's for the same ClientHello
+- Go reference: Go 1.26.11 crypto/tls server, an in-memory connection
+  (internal/goref/tls)
+- Test: std/testing_test.xo "std/tls's server answers a hostile ClientHello
+  as Go's crypto/tls server answers it", 300 cases on each of seeds 1 and 2
+  pass with --fuzz --real --ref; "std/tls's 33 byte session id is refused
+  with decode_error" is the divergence's module test
+- Shipped in: not yet released
+
+The property makes a ClientHello with std/tls's client (the hello task
+#1399 pins to Go's), changes it as a hostile client could (drop, repeat,
+shuffle or add an extension, change or cut an extension's body, another
+legacy version, no suites, no null compression, odd suites, no
+extensions, a byte flipped, the record cut), sends the bytes raw to
+std/tls's server and summarizes the plaintext records it writes back:
+the ServerHello or HelloRetryRequest (version, suite, compression,
+session id length, key share group, ALPN, extension ids), a 1.2
+ServerKeyExchange's curve, and each record (alert, change cipher spec,
+encrypted). The reference answers the same summary for Go's server, so
+no network or randomness reaches the comparison. std/tls cannot import
+std/testing (std/testing imports it back), so the property lives in
+std/testing_test.xo and compiler/xo/stdprops maps --std-module=tls to it.
+TestTlsFuzz, its two helper tests (tlsfuzz_change_test.go,
+tlsfuzz_dial_test.go), scripts/tlsdiff and stdproven's TestTlsFuzz entry
+are removed. A session id over 32 bytes is left out of the draws: Go
+echoes it and Xo answers decode_error as RFC 8446 4.1.2 says, the one
+divergence TestTlsFuzz accepted, and the module test keeps it.
+
 ## 2026-12-04: fix: the client's ClientHello is Go's, extension by extension (task #1399)
 
 - Kind: fix

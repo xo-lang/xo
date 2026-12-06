@@ -5,4 +5,3 @@
 amqpfuzz_test.go
 corpusfuzz_test.go
 grpcfuzz_test.go
-tlsfuzz_test.go

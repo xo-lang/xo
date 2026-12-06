@@ -67,6 +67,7 @@ CLAUDE.local.md
 # after it): two were committed, carrying the builder's home path, which
 # publish.sh's leftover check refuses (2026-11-08)
 /internal/stdtest/grpcref/grpcref
+/internal/goref/tls/tlsref
 /stability/harness/harness
 # XO_PROF raw CPU profiles (f3c618947a committed one at the root)
 *.xoraw

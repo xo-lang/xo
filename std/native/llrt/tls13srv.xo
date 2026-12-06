@@ -726,7 +726,11 @@ fn parse_hello(m: Bytes) -> Hello {
   h.random = m[p + 2..p + 34]
   p += 34
   let sn = Int(m[p])
-  if sn > 32 || m.len() < p + 1 + sn + 2 {
+  // Go's server echoes the legacy session id of any length the wire holds
+  // (RFC 8446 4.1.2 tells clients to keep it to 32 bytes, but Go does not
+  // refuse a longer one; task #1519, found by the tls hostile ClientHello
+  // property)
+  if m.len() < p + 1 + sn + 2 {
     return h
   }
   h.sid = m[p + 1..p + 1 + sn]
@@ -1192,6 +1196,8 @@ fn respond(var s: Server, h: Hello) {
     fail(s, ALERT_NO_APPLICATION_PROTOCOL, "tls: client did not request an application protocol")
     return
   }
+  // Go's TLS 1.3 server negotiates ALPN after the key share's secret
+  // (handshake_server_tls13.go: serverSharedSecret, then negotiateALPN)
   match negotiate_alpn(s.conf.alpn, h.alpn, h.alpn_q) {
     Ok(p) => s.alpn = p
     Err(e) => {
