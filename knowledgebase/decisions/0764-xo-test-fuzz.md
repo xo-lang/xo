@@ -202,6 +202,15 @@ word (serve_fields, its fallbacks, and the corpus replay). fuzz_peer
 admits `net` for a datagram peer (std/udp's socket reads and writes,
 which a datagram protocol needs); the dns peer is its first user.
 
+Addendum (2026-12-06, tasks #1519 and #1603): std/pty's TestPtyFuzz
+stays a Go harness, a named exception. It feeds a real pseudo-terminal
+through `uses proc` (a child on /bin/cat) and compares the kernel's
+answers against creack/pty's rules, so it has no byte input a case line
+could hold; and `--fuzz` admits only the fakes (rand, clock) and, under
+`--real`, net.listen, net.dial, net and sync, no proc effect (fuzz_peer),
+so a property can neither declare nor run it. Its generator's coverage
+check, TestPtyFuzzCases, needs no xo.
+
 ## Stages and the migration of every harness
 
 - **A** Gen and testing.hostile_*, with tests. Built 2026-11-23:

@@ -16,10 +16,13 @@
 //   - client: the input is the bytes a hostile server sends after the
 //     WebSocket handshake (the post-handshake frames); this program
 //     replays them on a loopback listener of its own, answering the
-//     handshake's accept for the client's own key, and the answer is the
-//     first message gorilla's Dialer read ("ok t:<hex>" or "ok b:<hex>"),
-//     or "err" (task #1519; xo serves the reference after the test process
-//     exits, so the reference cannot dial the test's own peer).
+//     handshake's accept for the client's own key, and the answer is
+//     every message gorilla's Dialer read until its first error ("t:<hex>"
+//     or "b:<hex>" each, joined by spaces, then " err"), or "err" when it
+//     read none (task #1519, then #1603; xo serves the reference after the
+//     test process exits, so the reference cannot dial the test's own
+//     peer). Its read limit is std/websocket's default max_message, 1 MiB,
+//     as the harness set it.
 package main
 
 import (
@@ -158,7 +161,7 @@ func answer(kind string, in []byte) (string, bool) {
 	case "decode":
 		// the decoded messages and error as one hex string
 		return hex.EncodeToString([]byte(decodeFrames(in))), true
-	case "client":
+		case "client":
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return "err", true
@@ -172,6 +175,7 @@ func answer(kind string, in []byte) (string, bool) {
 				return
 			}
 			defer c.Close()
+			c.SetDeadline(time.Now().Add(60 * time.Second))
 			br := bufio.NewReader(c)
 			var head bytes.Buffer
 			for {
@@ -196,11 +200,12 @@ func answer(kind string, in []byte) (string, bool) {
 			c.Write(in)
 			// the write side's FIN before the client's close (its close is
 			// passive then, and its port is not held in TIME_WAIT, #1588); the
-			// connection closes after, so the client's frames are read
+			// client's replies (pongs, its close) are drained so a reset never
+			// cuts what was sent, as the harness's server did
 			if tc, ok := c.(*net.TCPConn); ok {
 				tc.CloseWrite()
 			}
-
+			io.Copy(io.Discard, br)
 		}()
 		d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 		c, _, err := d.Dial("ws://"+ln.Addr().String()+"/", nil)
@@ -208,17 +213,26 @@ func answer(kind string, in []byte) (string, bool) {
 			<-done
 			return "err", true
 		}
-		mt, data, err := c.ReadMessage()
+		// std/websocket's default max_message, as the harness set it (1 MiB)
+		c.SetReadLimit(1 << 20)
+		var parts []string
+		for {
+			mt, data, err := c.ReadMessage()
+			if err != nil {
+				break
+			}
+			k := "t"
+			if mt == websocket.BinaryMessage {
+				k = "b"
+			}
+			parts = append(parts, k+":"+hex.EncodeToString(data))
+		}
 		c.Close()
 		<-done
-		if err != nil {
+		if len(parts) == 0 {
 			return "err", true
 		}
-		k := "t"
-		if mt == websocket.BinaryMessage {
-			k = "b"
-		}
-		return "ok " + k + ":" + hex.EncodeToString(data), true
+		return "ok " + strings.Join(parts, " ") + " err", true
 	}
 	return "", false
 }

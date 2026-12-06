@@ -103,7 +103,7 @@ var harnesses = map[string][]harness{
 	"asn1":        {{"std/asn1_test.xo", ""}},
 	"cookiejar":   {{"std/cookiejar_test.xo", ""}},
 	"sql":         {{"TestMysqlFuzz", "XO_MYSQLFUZZ"}, {"TestPgFuzz", "XO_PGFUZZ"}},
-	"websocket":   {{"TestWsFuzz", "XO_WSFUZZ"}},
+	"websocket":   {{"std/websocket_test.xo", ""}},
 	"dns":         {{"std/dns_test.xo", ""}},
 	"tls":         {{"std/testing_test.xo", ""}},
 	"sse":         {{"std/sse_test.xo", ""}},

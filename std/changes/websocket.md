@@ -1,5 +1,29 @@
 # std/websocket changes
 
+## 2026-12-06: test: the hostile-server property draws the wire harness's cases; TestWsFuzz retired (task #1603)
+
+- Kind: test
+- Commit: this push
+- Found by: decision 0764 stage F's harness retirement (task #1519, then #1603)
+- Go reference: gorilla/websocket v1.5.3's client (internal/goref/websocket's `client` kind, now reading every message until its error and with the harness's 1 MiB read limit), internal/goref/websocket
+- Test: std/websocket_test.xo "std/websocket's client reads the messages gorilla's does from one hostile server (task #1603)": 1,000 cases on each of seeds 1 to 6 pass on the Mac; 5,000 on each of seeds 1 to 4 pass on host 2 (linux/arm64, XO_TEST_CACHE=off)
+- Timing: none
+- Shipped in: not yet released
+
+The generator is TestWsFuzz's: 0 to 4 messages (text or binary, at the
+0, 125, 126, 64 KiB and 1 MiB edges, split into 1 to 4 frames with pings
+and pongs between), a close frame with a valid or invalid code and a
+reason, and a third of the cases changed (a reserved bit, an opcode, a
+masked frame, a continuation first, a new message inside a fragmented
+one, a long or fragmented control frame, a length's form, a hostile
+length, a cut, a header byte's bit). The answer is every message read
+until the first error (no error text is compared, decision 0764). Two
+narrowings keep the comparison exact: text payloads are always valid
+UTF-8 and a cut skips text frames, because std/websocket fails fast on
+text that is not UTF-8 where gorilla reads on (the harness's
+wsfUTF8Rule and wsfMayFailEarly); that class stays in this module's
+tests. TestWsFuzz, scripts/wsdiff and its stdproven line go.
+
 ## 2026-12-05: test: the peer's close order leaves the client's port free (task #1588)
 
 - Kind: test

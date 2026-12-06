@@ -940,22 +940,271 @@ test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g:
 // XO-PROP-EXPECT lines then), so its input is the drawn frames and it
 // replays them on a listener of its own (decision 0764's addendum).
 
-/// The hostile server's post-handshake bytes: a text (0x81) or binary
-/// (0x82) message, unmasked as a server's frames are, drawn from the case.
-fn wz_peer_frames(g: testing.Gen) -> Bytes {
-  let binary = g.chance(2)
-  let n = g.int_in(1, 64)
-  var bs: List[UInt8] = []
-  var i = 0
-  while i < n {
-    bs.push(if binary { UInt8(g.int_in(0, 255)) } else { UInt8(g.int_in(32, 126)) })
-    i += 1
+/// The hostile server's post-handshake bytes (task #1603): the port of
+/// internal/stdtest/wsfuzz_test.go's generator. Text payloads are valid
+/// UTF-8 and a cut skips text frames, because std/websocket fails fast on
+/// text that is not UTF-8 where gorilla reads on (the harness's
+/// wsfUTF8Rule and wsfMayFailEarly); a property compares one answer, so
+/// that class stays in this module's tests.
+
+const WZ_TEXT_PIECES: List[Str] = ["", "hello", "héllo wörld", "日本語のテキスト", "emoji 😀 end", "tab\tend", "aim {\"a\":1}"]
+const WZ_CODES: List[Int] = [1000, 1001, 1002, 1003, 1007, 1008, 1009, 1011, 3000, 4999, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000]
+
+fn wz_byte_at(b: Bytes, i: Int, v: Int) -> Bytes {
+  b[..i] + Bytes.from_list([UInt8(v & 255)]) + b[i + 1..]
+}
+
+/// A payload of exactly n bytes from a drawn pattern (a choice per byte
+/// would be n choices; the pattern repeats instead).
+fn wz_bytes(g: testing.Gen, n: Int) -> Bytes {
+  if n == 0 {
+    return b""
   }
-  var f = BytesBuilder.new()
-  f.write_byte(if binary { 0x82 } else { 0x81 })
-  f.write_byte(UInt8(n))
-  f.write(Bytes.from_list(bs))
-  f.freeze()
+  var pat = g.bytes(n.min(64))
+  if pat.is_empty() {
+    pat = Bytes.from_list([UInt8(g.int_in(0, 255))])
+  }
+  var o = BytesBuilder.with_capacity(n)
+  var k = 0
+  while k < n {
+    o.write(pat)
+    k += pat.len()
+  }
+  o.freeze()[..n]
+}
+
+fn wz_text(g: testing.Gen, n: Int) -> Bytes {
+  let piece = g.pick(WZ_TEXT_PIECES).bytes()
+  var o = BytesBuilder.with_capacity(n)
+  var k = 0
+  if !piece.is_empty() {
+    while k + piece.len() <= n {
+      o.write(piece)
+      k += piece.len()
+    }
+  }
+  while k < n {
+    o.write(b"a")
+    k += 1
+  }
+  o.freeze()
+}
+
+fn wz_size(g: testing.Gen) -> Int {
+  match g.int_in(0, 9) {
+    0 => 0
+    1 => 125
+    2 => 126
+    3 => 65535 + g.int_in(0, 2)
+    4 => if g.chance(8) { 1048576 + g.int_in(0, 1) } else { g.int_in(0, 3999) }
+    _ => g.int_in(0, 299)
+  }
+}
+
+/// One frame: fin, the reserved bits, the opcode, the payload and the
+/// length's form (0 minimal, 16 or 64 bits).
+fn wz_frame(fin: Bool, rsv: Int, op: Int, payload: Bytes, form: Int) -> Bytes {
+  var b0 = op | (rsv << 4)
+  if fin {
+    b0 = b0 | 0x80
+  }
+  var o = BytesBuilder.new()
+  o.write_byte(UInt8(b0))
+  let n = payload.len()
+  if form == 64 || (form == 0 && n > 65535) {
+    o.write_byte(127)
+    for i in 0..8 {
+      o.write_byte(UInt8((n >> (56 - 8 * i)) & 255))
+    }
+  } else if form == 16 || (form == 0 && n > 125) {
+    o.write_byte(126)
+    o.write_byte(UInt8((n >> 8) & 255))
+    o.write_byte(UInt8(n & 255))
+  } else {
+    o.write_byte(UInt8(n & 255))
+  }
+  o.write(payload)
+  o.freeze()
+}
+
+fn wz_u16(v: Int) -> Bytes { Bytes.from_list([UInt8((v >> 8) & 255), UInt8(v & 255)]) }
+
+fn wz_u64(v: Int) -> Bytes {
+  var o = BytesBuilder.new()
+  for i in 0..8 {
+    o.write_byte(UInt8((v >> (56 - 8 * i)) & 255))
+  }
+  o.freeze()
+}
+
+/// The close frame's payload: nothing, one byte (no code), or a code from
+/// WZ_CODES with a reason.
+fn wz_close(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 5) {
+    0 => b""
+    1 => b"\x03"
+    _ => {
+      var o = BytesBuilder.new()
+      o.write(wz_u16(g.pick(WZ_CODES)))
+      match g.int_in(0, 3) {
+        0 => o.write(b"bye")
+        1 => o.write(b"bad \xff reason")
+        2 => {
+          for _i in 0..123 {
+            o.write(b"r")
+          }
+        }
+        _ => {}
+      }
+      o.freeze()
+    }
+  }
+}
+
+/// A masked frame: a server's must not be, and std/websocket refuses it.
+fn wz_masked() -> Bytes {
+  let p = b"masked"
+  let m = Bytes.from_list([1, 2, 3, 4])
+  var o = BytesBuilder.new()
+  o.write_byte(0x82)
+  o.write_byte(0x80 | 6)
+  o.write(m)
+  for k in 0..p.len() {
+    o.write_byte(UInt8(Int(p[k]) ^ Int(m[k % 4])))
+  }
+  o.freeze()
+}
+
+/// 0 to 4 messages (text or binary, split into 1 to 4 frames with pings and
+/// pongs between), then a close frame four times in five.
+fn wz_messages(g: testing.Gen) -> List[Bytes] {
+  var frames: List[Bytes] = []
+  for _m in 0..g.int_in(0, 4) {
+    let text = g.chance(2)
+    let n = wz_size(g)
+    let p = if text { wz_text(g, n) } else { wz_bytes(g, n) }
+    var parts = 1 + g.int_in(0, 3)
+    if p.len() < parts {
+      parts = 1
+    }
+    var at = 0
+    var i = 0
+    while i < parts {
+      var end = p.len()
+      if i < parts - 1 {
+        end = at + g.int_in(0, p.len() - at)
+      }
+      let op = if i == 0 {
+        if text { 1 } else { 2 }
+      } else {
+        0
+      }
+      frames.push(wz_frame(i == parts - 1, 0, op, p[at..end], 0))
+      at = end
+      if g.chance(6) {
+        frames.push(wz_frame(true, 0, if g.chance(2) { 9 } else { 10 }, wz_bytes(g, g.int_in(0, 125)), 0))
+      }
+      i += 1
+    }
+  }
+  if !g.chance(5) {
+    frames.push(wz_frame(true, 0, 8, wz_close(g), 0))
+  }
+  frames
+}
+
+/// A made case changed as a hostile server could (the harness's wsfChange):
+/// a reserved bit, an unknown opcode, a masked frame, a continuation first,
+/// a new message inside a fragmented one, a long or fragmented control
+/// frame, a length in a longer form, a hostile length, a cut (never of a
+/// text frame, whose cut could leave it not UTF-8), or a header byte's bit.
+fn wz_change(g: testing.Gen, frames: List[Bytes]) -> List[Bytes] {
+  if frames.is_empty() {
+    return frames
+  }
+  var out = frames
+  let i = g.int_in(0, frames.len() - 1)
+  var f = frames[i]
+  let op = Int(f[0]) & 0x0f
+  match g.int_in(0, 10) {
+    0 => f = wz_byte_at(f, 0, Int(f[0]) | ((1 + g.int_in(0, 7)) << 4))
+    1 => f = wz_byte_at(f, 0, (Int(f[0]) & 0xf0) | g.pick([3, 7, 11, 15]))
+    2 => f = wz_masked()
+    3 => {
+      out = [wz_frame(true, 0, 0, b"cont", 0)] + out
+      return out
+    }
+    4 => {
+      out = out[..i] + [wz_frame(false, 0, 1, b"part", 0), wz_frame(true, 0, 2, b"new", 0)] + out[i..]
+      return out
+    }
+    5 => f = wz_frame(true, 0, 9, wz_bytes(g, 126), 0)
+    6 => f = wz_frame(false, 0, 9, b"ping", 0)
+    7 => f = wz_frame(true, 0, 2, b"short", g.pick([16, 64]))
+    8 => f = if g.bool() {
+      b"\x82\x7e" + wz_u16(g.pick(testing.hostile_lengths(16))) + b"xxxxx"
+    } else {
+      b"\x82\x7f" + wz_u64(g.pick(testing.hostile_lengths(64))) + b"xxxxx"
+    }
+    9 => if op == 2 || op == 8 || op == 9 || op == 10 {
+      out = out[..i] + [f[..g.int_in(0, f.len() - 1)]]
+      return out
+    }
+    _ => {
+      // a header byte's bit changes; the payload stays, so a text frame
+      // stays UTF-8
+      let n7 = Int(f[1]) & 127
+      let hlen = if n7 == 126 { 4 } else if n7 == 127 { 10 } else { 2 }
+      let j = g.int_in(0, hlen - 1)
+      f = wz_byte_at(f, j, Int(f[j]) ^ (1 << g.int_in(0, 7)))
+    }
+  }
+  out[i] = f
+  out
+}
+
+/// The case's post-handshake bytes: the messages, now and then changed.
+fn wz_peer_frames(g: testing.Gen) -> Bytes {
+  var frames = wz_messages(g)
+  if g.chance(3) {
+    frames = wz_change(g, frames)
+  }
+  var o = BytesBuilder.new()
+  for f in frames {
+    o.write(f)
+  }
+  o.freeze()
+}
+
+/// The client's answer to the drawn frames, both sides rendering it the
+/// same way: every message read until the first error, as t:<hex> or
+/// b:<hex>, plus " err" when a read failed; "err" when none was read (no
+/// error text is compared, decision 0764).
+fn wz_client_answer(net: Net, addr: Str) -> Str uses net.dial {
+  match dial(net, "ws://${addr}/") {
+    Err(_) => "err"
+    Ok(conn) => {
+      var parts: List[Str] = []
+      var ended = false
+      while true {
+        match conn.read() {
+          Ok(m) => parts.push(if m.kind == Kind.Text { "t:" + m.data.to_hex() } else { "b:" + m.data.to_hex() })
+          Err(_) => {
+            ended = true
+            break
+          }
+        }
+      }
+      conn.close().ignore_err("close")
+      if parts.is_empty() {
+        "err"
+      } else if ended {
+        "ok " + parts.join(" ") + " err"
+      } else {
+        "ok " + parts.join(" ")
+      }
+    }
+  }
 }
 
 /// One connection of the hostile WebSocket server: answers the handshake
@@ -986,7 +1235,7 @@ fn wz_peer_script(c: ServerConn, frames: Bytes) -> Bytes uses net.listen {
   got
 }
 
-test "std/websocket's client reads the message gorilla's does from one hostile server (task #1519)" for g: testing.Gen uses net.dial, net.listen, sync {
+test "std/websocket's client reads the messages gorilla's does from one hostile server (task #1603)" for g: testing.Gen uses net.dial, net.listen, sync {
   testing.reference("websocket")
   let frames = wz_peer_frames(g)
   let l = testing.peer_listen(os.net).or_fault("peer")
@@ -999,20 +1248,7 @@ test "std/websocket's client reads the message gorilla's does from one hostile s
         got
       }).or_fault("serve")
     })
-    let want = match dial(os.net, "ws://${l.addr()}/") {
-      Err(_) => "err"
-      Ok(conn) => {
-        let got = match conn.read() {
-          Err(_) => "err"
-          Ok(m) => if m.kind == Kind.Text { "ok t:" + m.data.to_hex() } else { "ok b:" + m.data.to_hex() }
-        }
-        // the server closed; reading to the end makes this close passive (#1588)
-        while conn.read().is_ok() {
-        }
-        conn.close().ignore_err("close")
-        got
-      }
-    }
+    let want = wz_client_answer(os.net, l.addr())
     g.expect("client", frames, want)
   }
   let got = kept.with_read(fn(xs: List[Bytes]) -> List[Bytes] { xs })
