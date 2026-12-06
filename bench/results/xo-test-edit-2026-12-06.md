@@ -52,3 +52,24 @@ linked by cc (124.3 ms). The served worker's resident size was 414,928 KB.
   longer among the top phases.
 - What is left: the ssa phase, 226.6 ms of 464 one-shot (102.9 served), task #1625.
 - These are medians of 5 paired edits on one host, not an `xo bench --ab`.
+
+## After task #1625 (2026-12-06)
+
+The ssa phase above was the front end built twice: `crypto.token`'s
+callee `native/llrt/digest.b64` was missing from std's object and facts,
+so every edit joined all of std's trees and built again
+(gotchas/generic-std-callee-not-in-std-object.md). With the fix, `xo bench
+--ab` on host 1, the same reproducer, each run a fresh one-line edit of
+gen4.xo then `xo test DIR` (A: xo at a124698b24, B: the fix; each side its
+own XO_CACHE_HOME, backend cache and reproducer copy, primed; both run
+through the same wrapper script; 4 rounds after 3 warmup, load 8.13 to
+8.75, none loaded):
+
+| metric | A median | B median | B / A | 95% interval | verdict |
+|---|---|---|---|---|---|
+| wall_ms | 457.0 | 261.6 | 0.572 | 0.554 to 0.606 | better (n=4) |
+| cpu_ms | 516.3 | 327.5 | 0.634 | 0.605 to 0.66 | better (n=4) |
+| max_rss_kb | 256890 | 129764 | 0.505 | 0.501 to 0.506 | better (n=4) |
+
+One edit's phases after the run: A ssa 223.98 ms with the rebuild, B ssa
+33.24 ms without it. Script: notes/xo-lang-1/t1625/ab1.sh, log t1625/ab4.log.

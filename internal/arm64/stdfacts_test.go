@@ -88,6 +88,85 @@ func TestStdFactsVerify(t *testing.T) {
 // ownOneBorrowed returns the first function of a std facts file
 // (compiler/ssa stdfacts.xo's codec) with a borrowed parameter, and the
 // file with that parameter made owned.
+// TestStdRootsHoldGenericCallees: std's roots (XO_STD_ROOTS, the build of
+// std's object and facts) hold the runtime functions only a generic std
+// function calls. crypto.token takes a Rand, so it is generic over
+// Rand.fx and no root; its callee native/llrt/digest.b64 was then in no
+// root's reach, absent from std's facts, and every warm build of a
+// program calling crypto.token met b64's tree pending and built its
+// front end twice with every std tree joined (task #1625: the ssa phase
+// 226.6 of a 464 ms `xo test` after a one-line edit).
+func TestStdRootsHoldGenericCallees(t *testing.T) {
+	t.Parallel()
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds std's roots")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-stdroots-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	prog := filepath.Join(work, "prog")
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte("fn main(os: Os) {\n  os.stdio.println(\"x\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts := filepath.Join(work, "roots.stdf")
+	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", filepath.Join(work, "bin"), "."))
+	cmd.Dir = prog
+	cmd.Env = append(os.Environ(), "XO_STD_ROOTS=1", "XO_DCE=off", "XO_PASSES=-hollow", "XO_SEPCOMP=0", "XO_STD_FACTS_DUMP="+facts, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("std roots build: %v\n%s", err, out)
+	}
+	d, err := os.ReadFile(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a fact's name is its length, then its bytes (stdfacts.xo); the
+	// generic caller itself is the program's, never std's
+	for _, c := range []struct {
+		name string
+		want bool
+	}{
+		{"digest.b64", true},
+		{"crypto.token", false},
+	} {
+		if got := factNamed(d, c.name); got != c.want {
+			t.Errorf("std's roots name %q: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// factNamed: whether facts file d holds a name field exactly name (its
+// length byte, then its bytes, then no identifier byte).
+func factNamed(d []byte, name string) bool {
+	pat := append([]byte{byte(len(name))}, name...)
+	for i := 0; ; {
+		k := bytes.Index(d[i:], pat)
+		if k < 0 {
+			return false
+		}
+		end := i + k + len(pat)
+		if end == len(d) {
+			return true
+		}
+		b := d[end]
+		if !(b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') {
+			return true
+		}
+		i = i + k + 1
+	}
+}
+
 func ownOneBorrowed(d []byte) (string, []byte, error) {
 	at := 0
 	uv := func() (int, error) {

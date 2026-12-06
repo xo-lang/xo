@@ -796,6 +796,72 @@ fn (var b: Builder) declare_dump_roots() {
       }
     }
   }
+  if b.c.std_roots {
+    b.declare_llrt_named()
+  }
+}
+
+/// std's roots (declare_dump_roots), the runtime's functions a generic
+/// std function's body names through its file's import (`dg.b64(` in
+/// std/native/crypto.xo's token): a generic function (one taking a Rand
+/// is generic over `Rand.fx`) is not a root, so a runtime function only
+/// such bodies call was in no root's reach, missing from std's object
+/// and its facts, and every program instantiating the generic function
+/// met that function's tree pending and built its front end twice with
+/// every std tree joined (task #1625: crypto.token's digest.b64, 226 of a
+/// 464 ms `xo test`). Only the generic bodies' names: a whole file's
+/// reached the test world's functions (twrun.start), whose C exports a
+/// build that is not a test does not declare.
+fn (var b: Builder) declare_llrt_named() {
+  for f in 0..b.c.files.len() {
+    let fm = b.c.files[f].module
+    if fm < 0 || !b.c.mods[fm].std_tree {
+      continue
+    }
+    let fpath = b.c.mods[fm].path
+    if fpath.starts_with("native/llrt/") || (!b.tests && fpath is "std/testing" | "native/testing" | "native/rttest") {
+      continue
+    }
+    // the source of the file's generic function declarations
+    let src = b.c.files[f].src
+    var texts: List[Bytes] = []
+    for (i, d) in b.c.files[f].ast.decls.indexed() {
+      if let parser.Decl.FnDecl(d: fd) = d {
+        let fo = if i < b.c.files[f].decl_objs.len() { b.c.files[f].decl_objs[i] } else { -1 }
+        if fo >= 0 && !b.c.objs[fo].tparams.is_empty() && fd.span.end.offset <= src.len() && fd.span.start.offset < fd.span.end.offset {
+          texts.push(src[fd.span.start.offset..fd.span.end.offset])
+        }
+      }
+    }
+    if texts.is_empty() {
+      continue
+    }
+    for (alias, imp) in b.c.files[f].imports {
+      if imp.module < 0 || !b.c.mods[imp.module].path.starts_with("native/llrt/") {
+        continue
+      }
+      let a = alias.to_str() ?? ""
+      if a.is_empty() || !texts.any(fn(t) { check.spells_ident(t, a) }) {
+        continue
+      }
+      for (name, o) in b.c.mods[imp.module].members {
+        let ob = b.c.objs[o]
+        if ob.kind != check.ObjKind.Func || !ob.tparams.is_empty() || ob.recv >= 0 {
+          continue
+        }
+        let n = name.to_str() ?? ""
+        let qn = "${a}.${n}"
+        if n.is_empty() || (!b.tests && n.starts_with("llrt_tw_")) || !texts.any(fn(t) { check.spells_ident(t, qn) }) {
+          continue
+        }
+        let bound = ob.params.is_empty() || b.c.param_vars.contains(o)
+        let has_body = !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None)
+        if bound && has_body {
+          let _l = b.declare(o, [])
+        }
+      }
+    }
+  }
 }
 
 /// Declares every function of the marker modules of C ABI exports the
