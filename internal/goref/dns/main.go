@@ -116,22 +116,24 @@ func serve(c dnsCase) (string, func()) {
 			go func(conn net.Conn) {
 				defer conn.Close()
 				conn.SetDeadline(time.Now().Add(10 * time.Second))
-				for {
-					var lb [2]byte
-					if _, err := io.ReadFull(conn, lb[:]); err != nil {
-						return
-					}
-					q := make([]byte, binary.BigEndian.Uint16(lb[:]))
-					if _, err := io.ReadFull(conn, q); err != nil {
-						return
-					}
-					m := c.build(q, true)
-					if m == nil {
-						return
-					}
-					conn.Write(binary.BigEndian.AppendUint16(nil, uint16(len(m))))
-					conn.Write(m)
+				// one answer, then the server closes first: a client that
+				// closed first would put every retry's local port in
+				// TIME_WAIT and run out of ephemeral ports on a long batch
+				// (task #1582; net.Resolver asks once per connection)
+				var lb [2]byte
+				if _, err := io.ReadFull(conn, lb[:]); err != nil {
+					return
 				}
+				q := make([]byte, binary.BigEndian.Uint16(lb[:]))
+				if _, err := io.ReadFull(conn, q); err != nil {
+					return
+				}
+				m := c.build(q, true)
+				if m == nil {
+					return
+				}
+				conn.Write(binary.BigEndian.AppendUint16(nil, uint16(len(m))))
+				conn.Write(m)
 			}(conn)
 		}
 	}()

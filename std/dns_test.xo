@@ -751,18 +751,19 @@ fn dnf_read_msg(c: ServerConn, buf: Bytes) -> (Bytes?, Bytes) ! NetErr uses net.
   (Some(b[2..2 + n]), b[2 + n..])
 }
 
+/// One answer on a TCP connection the client opened for a truncated
+/// answer, then the server closes first: a client that closed first put
+/// every retry's local port in TIME_WAIT, and about 16,000 of them (the
+/// loopback ephemeral range) made every later retry fail "server
+/// misbehaving" (task #1582). The DNS client asks once per connection.
 fn dnf_serve_conn(c: ServerConn, k: DnfCase) -> () ! NetErr uses net.listen {
-  var buf = b""
-  while true {
-    let (q, rest) = dnf_read_msg(c, buf)?
-    buf = rest
-    match q {
-      Some(m) => match dnf_reply(m, k, true) {
-        Some(r) => c.write(be16(r.len()) + r)?
-        None => return Ok(())
-      }
+  let (q, _) = dnf_read_msg(c, b"")?
+  match q {
+    Some(m) => match dnf_reply(m, k, true) {
+      Some(r) => c.write(be16(r.len()) + r)?
       None => return Ok(())
     }
+    None => return Ok(())
   }
   Ok(())
 }
@@ -877,6 +878,44 @@ test "std/dns reads what Go's net.Resolver reads from one hostile server (refere
     tl.close()
     s.cancel()
   }
+}
+
+// The regression test for #1582: 20,000 truncated answers in one process,
+// each one the TCP retry. Before dnf_serve_conn closed the connection
+// first, the client's close left every retry's local port in TIME_WAIT; at
+// about 16,000 (the loopback ephemeral range here) the client could not
+// bind a local port any more and every later lookup was "server
+// misbehaving" (the last ~4,000; 3,974 in the recorded run, with one
+// worker and with two). With the server first there are none in 20,000:
+// each case's listener is a new port and the client's local ports are free again.
+test "20,000 truncated answers in one process keep the client's ports (task #1582)" uses (net, clock) {
+  let kase = DnfCase{qtype: 16, counts: be16(1) + be16(0) + be16(0), rcode: 0, lame: false, trunc: true, records: dnf_rr(dnf_name("@"), 16, dnf_txt([b"hi"]))}
+  var bad = 0
+  for _ in 0..20000 {
+    let (sock, tl) = dnf_listeners(os.net)
+    let r = Resolver{server: sock.local_addr()}
+    scope s {
+      s.spawn_background(fn() { dnf_serve_udp(sock, kase) })
+      s.spawn_background(fn() {
+        while let Ok(x) = tl.accept() {
+          dnf_serve_conn(x, kase).ignore_err("the client closed")
+          x.close()
+        }
+      })
+      match r.lookup_txt(os.net, "c.example.") {
+        Ok(xs) => {
+          if xs != ["hi"] {
+            bad += 1
+          }
+        }
+        Err(_) => bad += 1
+      }
+      sock.close()
+      tl.close()
+      s.cancel()
+    }
+  }
+  expect(bad) == 0
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape

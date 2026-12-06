@@ -1,5 +1,26 @@
 # std/dns changes
 
+## 2026-12-06: test: the hostile-server test closes its TCP connection first, so 20,000 truncated answers in one process keep their client ports (task #1582)
+
+- Kind: test (the loose server, not std/dns, was the cause)
+- Commit: this push
+- Found by: #1569's repeated scaling runs, task #1582 (about 1 of 3 process runs failed with "server misbehaving")
+- Go reference: none (the test's own loopback server; Go's net.Resolver remains the property's reference)
+- Test: std/dns_test.xo "20,000 truncated answers in one process keep the client's ports (task #1582)": with the server keeping its end open the test failed with 3,974 of 20,000 lookups failing (the last ~4,000); with the server closing first, 0 of 20,000 fail, in one process, on one worker in 4.4 s (darwin/arm64)
+- Timing: the 20,000 truncated TXT lookups ran in 4.4 s with XO_THREADS=1 (4.6 s with two workers)
+
+Every truncated answer opens a TCP connection for the retry. The
+property's server answered the query and then kept reading for another
+one, so the client closed first, and each retry's local port stayed in
+TIME_WAIT. At about 16,000 (the loopback ephemeral port range on
+darwin) a lookup could not bind a local port, and every later lookup
+reported "server misbehaving". `dnf_serve_conn` now answers the one
+query a DNS client sends per connection and closes first, and
+internal/goref/dns's replay server does the same, so TIME_WAIT falls on
+the server's side and the client's ports stay free. The 20,000-case
+test is the regression: it failed at case 15904 against the old
+server and passes against this one.
+
 ## 2026-12-05: test: hostile DNS answers against Go's net.Resolver; the fuzz harness retired (task #1505)
 
 - Kind: test (decision 0764 stage F)
