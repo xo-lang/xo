@@ -794,6 +794,25 @@ fn dnf_lookup(r: Resolver, n: Net, line: Str) -> Str uses net.dial {
   }
 }
 
+/// dnf_listeners: a UDP socket and a TCP listener on its address, with a
+/// new UDP port when that port already has a TCP socket (the harness's
+/// dnfServe retried up to 20 times: an ephemeral UDP port can be one a
+/// TCP listener holds, seed 1 case 4413, task #1505).
+fn dnf_listeners(n: Net) -> (udp.UdpConn, Listener) uses net.listen {
+  var last = ""
+  for _ in 0..20 {
+    let sock = udp.listen(n, "127.0.0.1:0").or_fault("udp")
+    match n.listen(sock.local_addr()) {
+      Ok(l) => return (sock, l)
+      Err(e) => {
+        last = e.display()
+        sock.close()
+      }
+    }
+  }
+  fault("no port free for both UDP and TCP: ${last}")
+}
+
 test "std/dns reads what Go's net.Resolver reads from one hostile server (reference internal/goref/dns)" for g: testing.Gen uses net {
   testing.reference("dns")
   let kind = g.int_in(0, 5)
@@ -841,8 +860,7 @@ test "std/dns reads what Go's net.Resolver reads from one hostile server (refere
   let flags = UInt8(rcode | (if lame { 0x10 } else { 0 }) | (if trunc { 0x20 } else { 0 }))
   let input = line.bytes() + b"\n" + counts + Bytes.from_list([flags]) + records
   let kase = DnfCase{qtype: qtype, counts: counts, rcode: rcode, lame: lame, trunc: trunc, records: records}
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = dnf_listeners(os.net)
   let r = Resolver{server: sock.local_addr()}
   scope s {
     s.spawn_background(fn() { dnf_serve_udp(sock, kase) })
