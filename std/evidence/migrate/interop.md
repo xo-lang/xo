@@ -1,12 +1,12 @@
 kind: interop
 module: migrate
 result: pass
-commit: ffcffe825
-source: 26d2a8959796a3f9cd9c4b7110ba74b298fb032d110fb615fed51ca6e951a29e
+commit: 948e8b2e4
+source: d2ee4670594c537bc75ac0e74f469361d9adfa688e4e39304df292d197223be5
 date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" migrate
-measure: pressly/goose v3.27.3's sqlparser (copied into internal/goref/migrate), Go go1.26.11 through internal/goref/migrate: 20,000 generated cases of the property test (generated migration files: Up, Down, transaction mode or the error), every answer matched, 3s
+host: linux/arm64 host 3
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" migrate
+measure: pressly/goose v3.27.3's sqlparser (copied into internal/goref/migrate), Go go1.26.11 through internal/goref/migrate: 20,000 generated cases of the property test (generated migration files: Up, Down, transaction mode or the error), every answer matched, 4s
 
 Interop evidence (decision 0769): std/evidence/migrate/interop/run.sh, the last 40 lines of its output.
 
