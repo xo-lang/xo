@@ -359,3 +359,10 @@ test "xo bench refuses to time with XO_SEPCOMP_LLVM=1" {
   expect(sepcomp_llvm_refusal("1").contains("XO_SEPCOMP_LLVM=1 is set")) == true
   expect(sepcomp_llvm_refusal("1").contains("unset it")) == true
 }
+
+test "a failed run's reason carries its stderr's last lines (task #1626)" {
+  expect(fail_why(1, "")) == "exit 1"
+  expect(fail_why(1, "\n  \n")) == "exit 1"
+  expect(fail_why(2, "a\nb\n\nc\nd\n")) == "exit 2: b | c | d"
+  expect(fail_why(1, "x".repeat(700)).len()) == "exit 1: ".len() + 600
+}

@@ -49,7 +49,11 @@ pub fn executable(env: Env, fs: Fs) -> Str uses (env, fs.read) {
 pub fn std_dir(env: Env, fs: Fs) -> Str uses (env, fs.read) {
   let e = env.get("XO_STD") ?? ""
   if !e.is_empty() {
-    return e
+    // cleaned, as every path the checker joins under it is: `xo bench`
+    // sets XO_STD=BIN/../std, and a warm `xo test` with that spelling
+    // failed about 1 run in 10 with "module `task` has no type `Group`"
+    // where the same std absolute never did (task #1626)
+    return clean(e)
   }
   let exe = executable(env, fs)
   if !exe.is_empty() {

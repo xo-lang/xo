@@ -1,0 +1,10 @@
+test "std_dir cleans XO_STD (task #1626)" {
+  // xo bench sets XO_STD=BIN/../std; with that spelling a warm `xo test`
+  // failed about 1 run in 10 ("module `task` has no type `Group`")
+  os.env.set("XO_STD", "/w/r/bin/../std")
+  expect(std_dir(os.env, os.fs)) == "/w/r/std"
+  os.env.set("XO_STD", "/w/r/std/")
+  expect(std_dir(os.env, os.fs)) == "/w/r/std"
+  os.env.set("XO_STD", "/w/r/std")
+  expect(std_dir(os.env, os.fs)) == "/w/r/std"
+}

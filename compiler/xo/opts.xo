@@ -827,7 +827,8 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
   } else if name == "run" {
     o.topts.run = v
   } else if name == "std" {
-    o.std = v
+    // cleaned as XO_STD is (check.std_dir, task #1626)
+    o.std = if v.is_empty() { v } else { hostpath.clean(v) }
     o.std_set = true
   } else if name == "std-module" {
     o.std_module = v

@@ -428,6 +428,29 @@ fn timed_cmd(os: Os, h: Host, o: Opts, prog: Str, args: List[Str], env: List[Str
   c
 }
 
+/// fail_why is a failed run's reason: its exit code and the last lines of
+/// its stderr (at most 3 lines, 600 bytes), which the report printed
+/// nothing of before (task #1626: `round 1: B: exit 1` with no way to see
+/// why).
+fn fail_why(code: Int, stderr: Str) -> Str {
+  var lines: List[Str] = []
+  for l in stderr.split("\n") {
+    let t = l.trim()
+    if !t.is_empty() {
+      lines.push(t)
+    }
+  }
+  if lines.is_empty() {
+    return "exit ${code}"
+  }
+  let from = if lines.len() > 3 { lines.len() - 3 } else { 0 }
+  var tail = lines[from..lines.len()].join(" | ")
+  if tail.len() > 600 {
+    tail = tail[tail.len() - 600..tail.len()]
+  }
+  "exit ${code}: ${tail}"
+}
+
 fn run_once(os: Os, h: Host, o: Opts, prog: Str, args: List[Str], env: List[Str]) -> Sample uses (clock, env, proc) {
   let c = timed_cmd(os, h, o, prog, args, env)
   let t0 = os.clock.now()
@@ -437,7 +460,7 @@ fn run_once(os: Os, h: Host, o: Opts, prog: Str, args: List[Str], env: List[Str]
     Ok(out) => {
       let err = out.stderr.to_str() ?? ""
       if out.code != 0 {
-        return Sample{vals: {}, ok: false, why: "exit ${out.code}"}
+        return Sample{vals: {}, ok: false, why: fail_why(out.code, err)}
       }
       var m = reported(out.stdout.to_str() ?? "")
       // macOS time -l's counters (its cpu and peak lines are the usage's)

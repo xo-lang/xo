@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- `XO_STD` and `--std=` are cleaned before use: a std path spelled with `..` (as `xo bench --ab` sets it) made a warm `xo test` fail about 1 run in 10 with "module `task` has no type `Group`". `xo bench` now prints the last stderr lines of a run that failed, not only its exit code (task #1626).
 - Faster warm builds and tests of programs calling `crypto.token`, `random_bytes`, `random_text` or `hash_password`: std's object now holds the runtime functions only these generic functions call, so a one-line edit no longer builds the front end twice with all of std's trees (task #1625).
 - Opt in (decision 0283 prototype): `xo serve` started with `XO_SERVE_INPROC=1` runs `xo test` from a client with `XO_SERVE_TEST=1` in a kept in-process worker, about 0.72 of a one-shot run's time after a one-line edit. Nothing changes without both variables.
 - Fix (task #1623): a program using std/sqlite failed its second build with XO1201 ("`xo_sqlite.Sqlite3` not available on the native backends") once builds loaded std's declarations from the std record (as they do when std's facts are ready). The record now keeps std's C binding modules whole.
