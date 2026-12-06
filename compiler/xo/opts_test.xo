@@ -136,3 +136,14 @@ test "a fuzz run --real admits a peer property's net and sync, and no other effe
   expect(selected(TestOpts{fuzz: true, real: true}, udp)) == true
   expect(selected(TestOpts{fuzz: true}, udp)) == false
 }
+
+test "real_words names no real effect for a property on the fakes, and the effects of a peer property (task #1592)" {
+  let fakes = TestInfo{index: 0, name: "fuzz clock", module: "", dir: "", loc: "", prop: true, effects: ["clock"]}
+  expect(real_words(fakes)) == []
+  let both = TestInfo{index: 1, name: "fuzz rand clock", module: "", dir: "", loc: "", prop: true, effects: ["rand", "clock"]}
+  expect(real_words(both)) == []
+  let peer = TestInfo{index: 2, name: "peer", module: "", dir: "", loc: "", prop: true, effects: ["net.listen", "clock"]}
+  expect(real_words(peer)) == ["XO_TEST_REAL=net.listen,clock"]
+  let plain = TestInfo{index: 3, name: "plain", module: "", dir: "", loc: "", prop: false, effects: ["clock"]}
+  expect(real_words(plain)) == ["XO_TEST_REAL=clock"]
+}

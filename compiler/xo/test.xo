@@ -296,9 +296,14 @@ fn fuzz_fakes(t: TestInfo) -> Bool {
 /// The environment word that gives a run of t its real capabilities
 /// (`XO_TEST_REAL`, decision 0120), none for a test without effects. A
 /// fuzzed peer property (fuzz_peer) runs its cases in the serving binary
-/// too, so the word goes into every run's environment (task #1505).
+/// too, so the word goes into every run's environment (task #1505). A
+/// property that declares only rand and clock (fuzz_fakes) gets none:
+/// `--fuzz` runs it on the fakes, and with the word its clock was real,
+/// so a case's os.clock.sleep(1h) waited an hour and the case hit the
+/// run's limit (TestPropertyFuzzFakes on main from e450800075, task
+/// #1592); a --real run of it names the word itself (run_tests).
 fn real_words(t: TestInfo) -> List[Str] {
-  if t.effects.is_empty() {
+  if t.effects.is_empty() || fuzz_fakes(t) {
     return []
   }
   ["XO_TEST_REAL=${t.effects.join(",")}"]
