@@ -1506,3 +1506,13 @@ does not repeat it; `OFFGATE_PLAN` runs it only with `OFFGATE_PRECHECK=1`.
 TestPreleaseListed checks that each listed test exists and does not read
 `testing.Short()`. Add a test to the list when it fails gates and runs in
 a few seconds without building xo. Last verified: 2026-12-06.
+
+A gate with the stdfast step also runs `xo vet --std-module=std/M` on the
+Mac before its lease, for each std module the change touches (gatelib
+gate_stdfast_mods), seconds, with the tree's own xo only: the build
+xobuild cached for the tree's source key (`go run ./scripts/xobuild
+--key`); with none built, the check is skipped and the host decides. vet
+reports a check error without its text, so a module with one runs `xo
+test --std-module` for its `error XO` lines, printed as `stdfast M: ...`.
+Three of the 10 own stdfast failures in that day were such compile errors;
+the other 7 (the #1591 binary race, a guard-mode budget) need the host.
