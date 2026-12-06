@@ -1,4 +1,5 @@
 use std/amqp
+use std/task
 use std/testing
 fn text(m: amqp.Message) -> Str {
   match m.body {
@@ -1884,4 +1885,62 @@ test "std/amqptest's queue keeps Service Bus's delivery rules over a script of s
     s.cancel()
   }
   expect(got) == want
+}
+
+test "a deep queue settles in order in linear time (task #1573)" uses clock {
+  // 50,000 messages taken and completed oldest first, as receivers settle:
+  // each completion removed the oldest message with remove_at, shifting the
+  // whole queue down, so the drain was quadratic (40,000 messages over AMQP
+  // 32.5 times as long as 4,000); now each leaves its place gone and the
+  // queue compacts in bulk
+  let b = new(os.clock)
+  b.queue("q")
+  for i in 0..50000 {
+    b.put("q", msg("m${i}"))
+  }
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (clock, sync) {
+    let now = now_ms(b)
+    Ok(b.st.with(fn(var s: BrokerState) -> Int {
+      let qi = find_queue(s, "q")
+      var n = 0
+      while let Some(m) = take(s, qi, 1, now, "", false) {
+        complete(s, qi, m.seq)
+        n += 1
+      }
+      n
+    }))
+  })
+  expect(r) == Ok(50000)
+  expect(os.clock.now() - start < 2s) == true
+  expect(b.ready("q").len()) == 0
+  expect(b.locked("q")) == 0
+}
+
+test "a drained queue still answers by sequence number, peek and session after compacting (task #1573)" uses clock {
+  let b = new(os.clock)
+  b.queue("q")
+  for i in 0..100 {
+    b.put("q", msg("m${i}"))
+  }
+  let now = now_ms(b)
+  let left = b.st.with(fn(var s: BrokerState) -> List[Int] {
+    let qi = find_queue(s, "q")
+    // settle 70 of the 100: past the compaction point (more gone than left)
+    for _ in 0..70 {
+      let m = take(s, qi, 1, now, "", false) ?? fault("take")
+      complete(s, qi, m.seq)
+    }
+    var seqs: List[Int] = []
+    for m in s.queues[qi].msgs {
+      if !m.gone { seqs.push(m.seq) }
+    }
+    // the gone are skipped by find_seq and by take
+    expect(find_seq(s.queues[qi], 1)) == -1
+    expect(find_seq(s.queues[qi], seqs[0]) >= 0) == true
+    seqs
+  })
+  expect(left.len()) == 30
+  expect(b.ready("q").len()) == 30
+  expect(text(b.ready("q")[0])) == "m70"
 }

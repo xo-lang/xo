@@ -1,5 +1,17 @@
 # std/amqptest changes
 
+## 2026-12-05: perf: draining a deep queue is linear (task #1573)
+
+- Kind: perf
+- Commit: this push
+- Found by: the decision 0769 scaling evidence (task #874): std/evidence/amqptest/scaling's deep_queue, 4,000 messages sent over AMQP then received and accepted, took 32.5 times as long at 40,000 (over the 15x bar); a CPU profile put 57% in memmove under the disposition handler
+- Go reference: none (a broker's message bookkeeping)
+- Test: std/amqptest_test.xo "a deep queue settles in order in linear time (task #1573)" (50,000 messages taken and completed oldest first within a 2 s budget; fails before) and "a drained queue still answers by sequence number, peek and session after compacting (task #1573)"
+- Timing: deep_queue on the Mac, 40,000 messages 8.30 s before, 2.05 s after (12.7x the 4,000 run's, from 32.5x)
+- Shipped in: not yet released
+
+Receivers settle the oldest messages first, and completing one (or taking one in receive and delete mode) removed it from the front of the queue's list, shifting every later message down: O(queue depth) per settle, O(n^2) to drain. The message is now marked gone in its place, every reader skips it (ready, take, the session pick, peek, find_seq), and the queue drops the gone in one pass once they outnumber the rest.
+
 ## 2026-11-18: perf: a settle finds its message by binary search (task #323)
 
 - Kind: perf

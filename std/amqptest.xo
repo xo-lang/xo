@@ -35,6 +35,8 @@ pub struct FakeMsg {
   pub deferred: Bool = false
   pub dead_reason: Str = ""
   pub dead_description: Str = ""
+  /// settled and gone: a place kept until the queue compacts (drop_at)
+  pub gone: Bool = false
 }
 
 /// A session of a session enabled queue. Internal.
@@ -62,6 +64,8 @@ pub struct FakeQueue {
   /// no message lock expires before this time (ms): expire_locks scans the
   /// messages only from then, not on every delivery (0: scan next time)
   pub lock_scan_at: Int = 0
+  /// the messages dropped (gone) and not yet compacted away
+  pub gone: Int = 0
 }
 
 /// A subscription rule's filter (Service Bus's TrueFilter, FalseFilter,
@@ -403,7 +407,7 @@ pub fn (b: Broker) ready(queue: Str) -> List[amqp.Message] uses clock {
     let q = s.queues[i]
     var out: List[amqp.Message] = []
     for m in q.msgs {
-      if !m.deferred && m.scheduled_ms <= now && (m.locked_until == 0 || m.locked_until <= now) { out.push(m.m) }
+      if !m.gone && !m.deferred && m.scheduled_ms <= now && (m.locked_until == 0 || m.locked_until <= now) { out.push(m.m) }
     }
     out
   })
@@ -725,6 +729,7 @@ fn session_idx(q: FakeQueue, id: Str) -> Int {
 /// Whether message `m` can be handed to a receiver with session `sess` (any message for a queue
 /// without sessions) now.
 fn available_in(sessions: Bool, m: FakeMsg, now: Int, sess: Str) -> Bool {
+  if m.gone { return false }
   if m.locked_until > 0 && m.locked_until > now { return false }
   if m.deferred { return false }
   if m.scheduled_ms > now { return false }
@@ -745,7 +750,7 @@ fn take(var s: BrokerState, qi: Int, conn: Int, now: Int, sess: Str, settle: Boo
       // copied all of it (std/amqptest twin, 2026-11-16)
       s.queues[qi].msgs[i].delivery_count += 1
       if settle {
-        return Some(s.queues[qi].msgs.remove_at(i))
+        return Some(drop_at(s, qi, i))
       }
       s.queues[qi].msgs[i].lock_token = token_bytes(s.next_lock)
       s.next_lock += 1
@@ -770,10 +775,29 @@ fn find_seq(q: FakeQueue, seq: Int) -> Int {
   while lo < hi {
     let mid = (lo + hi) / 2
     let v = q.msgs[mid].seq
-    if v == seq { return mid }
+    if v == seq { return if q.msgs[mid].gone { -1 } else { mid } }
     if v < seq { lo = mid + 1 } else { hi = mid }
   }
   -1
+}
+
+/// Takes message i out of queue qi. Settling in order drops the oldest
+/// messages, so a remove_at shifted the whole queue down on every settle
+/// and draining a queue of n messages took O(n^2) (40,000 messages 32.5
+/// times as long as 4,000, task #1573): the message is marked gone in its
+/// place, which every reader skips, and the queue compacts once the gone
+/// outnumber the rest, O(1) a drop amortized. find_seq's order holds, as
+/// the gone keep their seq.
+fn drop_at(var s: BrokerState, qi: Int, i: Int) -> FakeMsg {
+  let m = s.queues[qi].msgs[i]
+  s.queues[qi].msgs[i] = FakeMsg{seq: m.seq, m: amqp.Message{}, gone: true}
+  s.queues[qi].gone += 1
+  let n = s.queues[qi].msgs.len()
+  if s.queues[qi].gone > 32 && s.queues[qi].gone * 2 > n {
+    s.queues[qi].msgs = s.queues[qi].msgs.filter(fn(x: FakeMsg) -> Bool { !x.gone })
+    s.queues[qi].gone = 0
+  }
+  m
 }
 
 fn find_token(q: FakeQueue, tok: Bytes) -> Int {
@@ -886,7 +910,7 @@ fn complete(var s: BrokerState, qi: Int, seq: Int) {
   // twin, 2026-11-16)
   let mi = find_seq(s.queues[qi], seq)
   if mi >= 0 {
-    let _ = s.queues[qi].msgs.remove_at(mi)
+    let _ = drop_at(s, qi, mi)
   }
 }
 
@@ -944,7 +968,7 @@ fn lock_session(var s: BrokerState, qi: Int, conn: Int, now: Int, want: Str) -> 
       let m = q.msgs[i]
       let free = session_idx(q, m.session)
       let held = free >= 0 && q.sessions[free].owner != 0 && q.sessions[free].locked_until > now
-      if !held && m.scheduled_ms <= now && !m.deferred && m.locked_until <= now {
+      if !m.gone && !held && m.scheduled_ms <= now && !m.deferred && m.locked_until <= now {
         id = m.session
         break
       }
@@ -1498,7 +1522,7 @@ fn mgmt_op(var s: BrokerState, qi: Int, conn: Int, now: Int, op: Str, req: amqp.
     if count <= 0 { count = 1 }
     var found: List[amqp.Value] = []
     for m in q.msgs {
-      if m.seq >= from && found.len() < count {
+      if !m.gone && m.seq >= from && found.len() < count {
         match amqp.encode_message(m.m) {
           Ok(bs) => found.push(amqp.Value.Map(pairs: [pair("message", amqp.Value.Binary(v: bs))]))
           Err(_) => {}
