@@ -1,6 +1,6 @@
-# 0790: function coverage (XO_FNHIT), and std evidence stale by executed reach
+# 0790: function coverage (`--cover=func`), and std evidence stale by executed reach
 
-Status: Proposed 2026-12-06 (xo-lang-2, task #874; amends 0789). Until it is accepted and the compiler part lands, evidence keeps 0789's linked reach.
+Status: Accepted 2026-12-06 by the owner (xw ask #745: "the first mode of Go-style coverage"; proposed by xo-lang-2, task #874; amends 0789). The compiler part is task #1627 (xo-lang-1); until it lands, evidence keeps 0789's linked reach.
 
 ## Context
 
@@ -52,21 +52,32 @@ perf, host 3's lldb lacks its Python library, a breakpoint probe costs
 about 1.2 s per process (a module test run starts one per test), and the
 owner decides host installs (no gdb installs, lead 2026-12-06).
 
-## Decision (proposed)
+## Decision
 
-1. **Function coverage, `XO_FNHIT`** (a compiler and runtime feature,
-   general purpose): a program built with `XO_FNHIT=1` (and `xo test` with
-   it set) gives each function a hit byte, set on entry (one store, no
-   lock), and at exit writes the names of the functions that ran to
-   `XO_FNHIT_OUT` (a path, `%p` for the process id; the default
-   `xo-fnhit-<pid>.txt` in the working directory), one per line, sorted.
-   All functions, std and the program's own, so it also serves coverage,
-   dead-code checks and test selection. Every native backend and OS. A
-   process that dies by a signal it does not handle writes nothing; the
-   record is then incomplete, and stdproven treats a missing file as
-   "unknown".
-2. **Evidence**: every stdproven evidence run sets `XO_FNHIT=1` and
-   records the runtime functions its runs executed (the union over its
+1. **Function coverage, `--cover=func`** (owner 2026-12-06: the first
+   mode of Go-style coverage, on `xo build` and `xo test`): each function
+   gets a hit byte, set on entry (one store, no lock), and at exit the
+   process writes the functions that ran to its coverage profile,
+   `--coverprofile=FILE` (`%p` for the process id; `xo test` writes one
+   per test process and merges them; default `xo-cover-<pid>.out` in the
+   working directory). The profile starts with a `mode: func` line, then
+   one `PATH FUNCTION` line per function that ran (the source file as the
+   repository names it, the function's qualified name), sorted. All
+   functions, std (std/native and llrt included) and the program's own, so
+   it serves coverage, dead-code checks and test selection as well. Every
+   backend (arm64, amd64, llvm, wasm) and OS. An environment form,
+   `XO_COVER=func` and `XO_COVERPROFILE=FILE`, is honored by `xo test` so
+   the evidence runners' scripts need no edit; the flag wins. A process
+   that dies by a signal it does not handle writes nothing; the record is
+   then incomplete, and stdproven treats a missing profile as "unknown"
+   (the row keeps linked reach).
+
+   **Next mode, `--cover=block`** (planned, same plumbing): a counter per
+   basic block, Go's profile format (`mode: set` or `count`, `file:line.col,line.col
+   stmts count`), and the statement percentage per package, as `go test
+   -cover` and `-coverprofile` give.
+2. **Evidence**: every stdproven evidence run sets `XO_COVER=func` (with
+   a private `XO_COVERPROFILE`) and records the runtime functions its runs executed (the union over its
    processes, `// owner: rt` files only) in a header `ran:`, as
    `FILE: fn, fn, ...` groups. The release check (stdcov -release, reach)
    then marks a row stale through the runtime only when a function in its
@@ -91,9 +102,10 @@ owner decides host installs (no gdb installs, lead 2026-12-06).
 - An evidence run that misses a path (a case that would fault on another
   seed) records what that run did, as its pass already does: the
   evidence claims what ran.
-- The compiler part (the hit bytes, the exit dump, `xo test` passing the
-  variable through) is Xo Lang 1's area; the lead files it once this is
-  accepted. The stdproven and stdcov parts are xo-lang-2's.
+- The compiler part (the hit bytes, the exit dump, the flag and its
+  environment form, per-backend tests, spec and CHANGELOG) is task #1627
+  (xo-lang-1). The stdproven `ran:` recording and the stdcov rule are
+  xo-lang-2's (task #874), built against the profile format above.
 
 ## Alternatives
 
