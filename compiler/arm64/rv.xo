@@ -124,11 +124,15 @@ pub fn rv_tpl(text: Str, fpk: List[Str] = []) -> RT {
     }
   }
   if lines.len() == 3 && lines[0].starts_with("cmp ") {
-    // cmp a, b; cset d, ne; cneg d, d, lt: -1, 0 or 1, (a > b) - (a < b)
+    // cmp a, b; cset d, ne; cneg d, d, lt: -1, 0 or 1, (a > b) - (a < b);
+    // with lo the same unsigned (sltu), as the short string compare's
+    // (arm64 calls.xo, task #1534; it had no translation and riscv64
+    // builds of every program that sorts strings stopped)
     let o1 = a64_ops(lines[0][4..lines[0].len()])
     let c2 = lines[1].trim()
     let c3 = lines[2].trim()
-    if o1.len() == 2 && c2.starts_with("cset ") && c2.ends_with(", ne") && c3.starts_with("cneg ") && c3.ends_with(", lt") {
+    let uns = c3.ends_with(", lo")
+    if o1.len() == 2 && c2.starts_with("cset ") && c2.ends_with(", ne") && c3.starts_with("cneg ") && (c3.ends_with(", lt") || uns) {
       let d = rvop(a64_ops(c2[5..c2.len()])[0])
       let p = rvop(o1[0])
       var q = rvop(o1[1])
@@ -137,8 +141,9 @@ pub fn rv_tpl(text: Str, fpk: List[Str] = []) -> RT {
         q = RV_T6
       }
       if !d.is_empty() && !p.is_empty() && !q.is_empty() && !is_w(o1[0]) {
-        x.lines.push("slt ${RV_T5}, ${p}, ${q}")
-        x.lines.push("slt ${d}, ${q}, ${p}")
+        let op = if uns { "sltu" } else { "slt" }
+        x.lines.push("${op} ${RV_T5}, ${p}, ${q}")
+        x.lines.push("${op} ${d}, ${q}, ${p}")
         x.lines.push("sub ${d}, ${d}, ${RV_T5}")
         return x
       }

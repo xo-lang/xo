@@ -226,6 +226,8 @@ test "rv_tpl translates bit fields, rotates and barriers" {
 
 test "rv_tpl and rv_branch translate compare pairs and three way compares" {
   expect(rv_of("cmp $u0, $u1\ncset $d0, ne\ncneg $d0, $d0, lt")) == "slt t5, $u0, $u1; slt $d0, $u1, $u0; sub $d0, $d0, t5"
+  // unsigned (lo): the short string compare's (arm64 calls.xo, task #1534)
+  expect(rv_of("cmp $u0, $u1\ncset $d0, ne\ncneg $d0, $d0, lo")) == "sltu t5, $u0, $u1; sltu $d0, $u1, $u0; sub $d0, $d0, t5"
   let r = rv_branch("cmp $u0, $u1\nccmp $u2, $u3, #0, eq", "ne", 0)
   expect(r.err) == ""
   expect(r.pre.join("; ")) == "xor t5, $u0, $u1; xor t6, $u2, $u3; or t5, t5, t6"
