@@ -187,6 +187,15 @@ pub fn (s: ElfStoreLink) capture_half() -> ElfHalf? {
       globals[name] = d
     }
   }
+  // std's definitions a `use c` link imported from the C library instead (task
+  // #1613, unshadow_libc): the half is std's, for every later link; left
+  // out, a test of a `use c` program with std's test variant ready failed
+  // "exit is not defined" from the second link on
+  for (name, d) in l.unshadowed {
+    if d.0 < s.n {
+      globals[name] = d
+    }
+  }
   var comdats: Map[Bytes, Int] = {}
   for (sig, o) in l.comdats {
     if o < s.n {

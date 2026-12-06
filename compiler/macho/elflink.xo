@@ -263,6 +263,10 @@ struct ELinker {
   /// binding's objects (task #1613)
   c_imports: Set[Bytes] = #{}
   c_objs: Set[Int] = #{}
+  /// std's definitions unshadow_libc took out of the globals: capture_half
+  /// puts them back, so a half kept from a `use c` link is std's whole
+  /// (a later link from it, of a program with or without C, found no exit)
+  unshadowed: Map[Bytes, (Int, Int)] = {}
   objs: List[EObj] = []
   globals: Map[Bytes, (Int, Int)] = {}
   comdats: Map[Bytes, Int] = {}
@@ -1226,6 +1230,9 @@ fn (var l: ELinker) unshadow_libc() -> List[Bytes] {
     }
   }
   for name in out {
+    if let Some(d) = l.globals.get(name) {
+      l.unshadowed[name] = d
+    }
     l.globals.remove(name)
   }
   // the C library's stdio data (stdin, stdout, stderr; decision 0234):

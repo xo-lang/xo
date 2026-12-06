@@ -549,6 +549,76 @@ func TestUseCAllocatorStdVariant(t *testing.T) {
 	}
 }
 
+// TestUseCStdVariantMatrix (task #1613, lead 2026-12-06): `xo build`
+// and `xo test` of a linux `use c` program and of one without C, first
+// with no std variant, then twice once std's variants and test variants
+// are built (`xo dev stdcache`), the second time from the half the first
+// kept. #1613's first fix took std's weak exit, free, memcpy ... out of
+// the link's globals for glibc's, and the half kept from that link lost
+// them: from the second test run on, "exit is not defined".
+func TestUseCStdVariantMatrix(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the store link with glibc is linux's (task #1572)")
+	}
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	setenv(t, "XO_CACHE_HOME", t.TempDir())
+	setenv(t, "XO_BIN_CACHE", "off")
+	setenv(t, "XO_TEST_CACHE", "off")
+	files := allocatorFiles()
+	// a binding's names are its file's (main.xo's), so the test reaches
+	// the C through a function there
+	files["main.xo"] += "\nfn c_ok() -> Bool {\n  al.al_env(\"Z\".bytes()) == 90 && al.al_init(3).is_some()\n}\n"
+	files["main_test.xo"] = "test \"the C library\" {\n  expect(c_ok()) == true\n}\n"
+	cdir := writeFiles(t, files)
+	pdir := writeFiles(t, map[string]string{
+		"xo.mod":       "module plain\n",
+		"main.xo":      "fn twice(n: Int) -> Int { n * 2 }\n\nfn main(os: Os) {\n  os.stdio.println(\"${twice(21)}\")\n  os.proc.exit(0)\n}\n",
+		"main_test.xo": "test \"twice\" {\n  expect(twice(4)) == 8\n}\n",
+	})
+	xo := func(stage string, args ...string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := run(t, args, &out, &errOut); code != 0 {
+			t.Fatalf("%s: xo %s: exit %d\n%s%s", stage, strings.Join(args, " "), code, out.String(), errOut.String())
+		}
+		return out.String() + errOut.String()
+	}
+	round := func(stage string, variant bool) {
+		t.Helper()
+		cbin := filepath.Join(t.TempDir(), "al")
+		got := xo(stage+" build use c", "build", "--phase-times", "-o", cbin, cdir)
+		if variant && !strings.Contains(got, "cache std ") {
+			t.Fatalf("%s: the build did not use std's variant (no \"cache std\" line):\n%s", stage, got)
+		}
+		if o, err := exec.Command(cbin).Output(); err != nil || string(o) != "3 42 none true\n13 7 7 66\n11 111 90 -1\n" {
+			t.Errorf("%s: run: %v stdout %q", stage, err, o)
+		}
+		got = xo(stage+" test use c", "test", "--real", "--phase-times", cdir)
+		if variant && !strings.Contains(got, "test=1") {
+			t.Fatalf("%s: the test did not use std's test variant (no test=1 line):\n%s", stage, got)
+		}
+		if !strings.Contains(got, "ok: 1 passed") {
+			t.Errorf("%s: test use c:\n%s", stage, got)
+		}
+		pbin := filepath.Join(t.TempDir(), "plain")
+		xo(stage+" build plain", "build", "-o", pbin, pdir)
+		if o, err := exec.Command(pbin).Output(); err != nil || string(o) != "42\n" {
+			t.Errorf("%s: run plain: %v stdout %q", stage, err, o)
+		}
+		if got := xo(stage+" test plain", "test", pdir); !strings.Contains(got, "ok: 1 passed") {
+			t.Errorf("%s: test plain:\n%s", stage, got)
+		}
+	}
+	round("no variant", false)
+	for _, a := range [][]string{{"--conc=0"}, {"--conc=1"}, {"--test", "--conc=0"}, {"--test", "--conc=1"}} {
+		xo("stdcache", append([]string{"dev", "stdcache"}, a...)...)
+	}
+	round("variant, first", true)
+	round("variant, again (the kept half)", true)
+}
+
 // TestUseCWideField: a wide char array field (PROCESSENTRY32W's WCHAR
 // szExeFile[260], task #736) reads and sets as a Str in an owned block
 // and over Bytes, cut to leave a NUL; and Win32's nNumberOfBytesToRead
