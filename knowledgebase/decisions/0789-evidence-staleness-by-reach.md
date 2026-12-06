@@ -57,6 +57,17 @@ crypto's scaling program (sha256, hmac, aes) holds none. Scripts and
 tables (xo-lang-2's scratch, not tracked): l2-874s-reach-all.sh,
 l2-874s-reach/rows.tsv, l2-874r-reach.sh, l2-874r-why.tsv.
 
+Correction (2026-12-06, after acceptance): the table understates reach.
+Its reach column tested each row's program only against the rt files the
+earlier diagnostic listed (bigmod.xo alone), not against every rt file
+that changed. With every changed file (`reach:` headers written by
+`stdproven reach` at 6c7b4f8f0c), all 59 interop, scaling and invariants
+rows still to rerun stay stale: each program links llrt budget.xo,
+scan.xo, sigsub.xo and unwind.xo, which runtime commits of 2026-12-05 and
+2026-12-06 changed (bdd40afb7c, a977dbc470, 023489642e, 369b24c1c7,
+8af66ebffa). The rule is unchanged; reach saves reruns only on runtime
+changes outside the files every program links, such as bigmod.
+
 ## Decision
 
 For every evidence kind (the lead, 2026-12-06: a change outside a
