@@ -777,9 +777,15 @@ fn (var b: Builder) declare_dump_roots() {
     // reached; a separately compiled edit of compiler/xo met
     // userfs.keyring's tree pending and ran the front end twice (0.59.1
     // cut, 2026-12-06; TestCompilerEditNoTreesRebuild). The test world's
-    // Fake ones in a test build.
+    // Fake ones in a test build. Not for a windows target: there a
+    // program compiles its Data Protection calls (RealSecrets.dpapi's
+    // RealDpapi) and writes their thunks (task #597,
+    // TestSepcompWindowsProgramThunks, whose check fails if std's store
+    // holds CryptProtectData's thunk), and the keyring and keychain are
+    // other systems'.
     let rn = if ob.recv >= 0 { txt(b.c.objs[ob.recv].name) } else { "" }
-    let os_fields = mpath == "native/llrt/userfs" && ob.recv >= 0 && ((rn is "OsFields" | "NoSecrets" | "NoStdio" | "RealSecrets" | "RealKeyring" | "RealKeychain" | "RealDpapi") || (b.tests && (rn is "FakeSecrets" | "FakeKeyring" | "FakeKeychain" | "FakeDpapi")))
+    let real_secrets = b.goos != "windows" && (rn is "RealSecrets" | "RealKeyring" | "RealKeychain" | "RealDpapi")
+    let os_fields = mpath == "native/llrt/userfs" && ob.recv >= 0 && ((rn is "OsFields" | "NoSecrets" | "NoStdio") || real_secrets || (b.tests && (rn is "FakeSecrets" | "FakeKeyring" | "FakeKeychain" | "FakeDpapi")))
     if b.c.std_roots && b.c.mods[ob.module].std_tree && (os_fields || !mpath.starts_with("native/llrt/")) && (b.tests || !(mpath is "std/testing" | "native/testing" | "native/rttest")) && (b.tests || !txt(ob.name).starts_with("llrt_tw_")) {
       // a declaration whose body is elsewhere (a std API function the
       // native implementation provides) has no bound parameters: the
