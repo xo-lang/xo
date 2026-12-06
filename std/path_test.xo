@@ -3,6 +3,7 @@
 // internal/stdtest/testdata/corpus/path and corpus/pathfuzz (every backend).
 
 use std/testing
+use std/task
 
 test "path samples" {
   expect(clean("a//b/../c/") == "a/c")
@@ -829,4 +830,26 @@ test "std/path answers as Go's path (reference internal/goref/path)" for g: test
     Err(_) => "err"
   }
   g.expect("op", ["match", a, b].join("\n").bytes(), m)
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/path/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long path cleans in linear time (scaling guard: clean)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(4000040)
+    var i = 0
+    while b.len() < 4000000 {
+      b.write_str(if i % 4 == 3 { "../" } else if i % 4 == 2 { "./" } else { "dir${i % 10}//" })
+      i += 1
+    }
+    clean(b.freeze().to_str() ?? "").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

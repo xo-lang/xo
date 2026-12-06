@@ -163,3 +163,17 @@ New `create` writes a migration file named by the clock's UTC time or, with `seq
 - Shipped in: not yet released
 
 New module: goose's `.sql` file format, `up` applying pending migrations in version order (each in a transaction unless NO TRANSACTION) under a Postgres advisory lock or MySQL GET_LOCK held on one connection, a version table, `status`, forward only.
+
+## 2026-12-05: perf: parse is linear in the length of a statement (task #874)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #874's scaling evidence (decision 0769): one StatementBegin block of 8 MB took 68 s on the Mac
+- Go reference: goose's sqlparser (a bytes.Buffer per statement)
+- Test: std/migrate_test.xo "a StatementBegin block of 4 MB parses in linear time (scaling guard: block, task #874)" fails before the fix and passes
+- Timing: the scaling program on the Mac, block: 1 MB 970 ms, 2 MB 5.4 s, 4 MB 16.6 s before; 1.1 ms, 3.1 ms, 4.2 ms after
+- Shipped in: not yet released
+
+A statement was built by copying it and the next line into a new Str
+for each line, so a statement of n lines cost n squared; it is now built
+with a StrBuilder.

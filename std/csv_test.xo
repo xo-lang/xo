@@ -17,6 +17,7 @@
 //     field, which std/csv quotes on purpose (so it reads back as a
 //     record).
 use std/testing
+use std/task
 
 /// Fields that read cleanly under some options (`\.` is one the
 /// writer quotes, a line Postgres reads as the end of data).
@@ -300,4 +301,26 @@ test "Reader.read_bytes keeps the bytes; read on the same file has U+FFFD" uses 
   expect(second.debug()) == Some(["\u{FFFD}", "ok"]).debug()
   expect(r.read_bytes().or_fault("end") is None) == true
   os.fs.remove_all(dir).or_fault("remove")
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/csv/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many rows parse in linear time (scaling guard: plain)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(4000100)
+    var i = 0
+    while b.len() < 4000000 {
+      b.write_str("name${i % 100},value ${i},${i * 7}\n")
+      i += 1
+    }
+    parse(b.freeze().to_str() ?? "").or_fault("parse").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

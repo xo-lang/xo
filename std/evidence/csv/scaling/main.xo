@@ -1,0 +1,85 @@
+// std/csv's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling csv` runs it again at
+// 10n. Shapes: parse of n bytes of plain rows, of rows with quoted
+// fields (doubled quotes and commas inside), one field of n bytes in
+// quotes, and format of the parsed plain rows.
+//
+//   main list | main NAME N one|bytes
+
+use std/csv
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("plain n=4000000 guard")
+    os.stdio.println("quoted n=4000000")
+    os.stdio.println("one_field n=4000000")
+    os.stdio.println("format n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  if name == "one_field" {
+    b.write_str("\"")
+    while b.len() < n {
+      b.write_str("ab,\"\"cd ")
+    }
+    b.write_str("\"\n")
+    return b.freeze()
+  }
+  var i = 0
+  while b.len() < n {
+    if name == "quoted" {
+      b.write_str("\"x,${i}\",\"say \"\"hi\"\"\",${i * 7}\n")
+    } else {
+      b.write_str("name${i % 100},value ${i},${i * 7}\n")
+    }
+    i += 1
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "plain" {
+    return 3
+  }
+  if name == "quoted" {
+    return 2
+  }
+  if name == "one_field" {
+    return 6
+  }
+  if name == "format" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let rows = csv.parse(input.to_str() ?? "").or_fault(name)
+  if name == "format" {
+    return csv.format(rows).len()
+  }
+  rows.len()
+}

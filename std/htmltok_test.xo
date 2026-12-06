@@ -1,6 +1,7 @@
 // Hand written cases for std/htmltok (decision 0548); the differential against Go's Tokenizer is
 // internal/stdtest/testdata/corpus/htmltok.
 use std/testing
+use std/task
 
 fn types(src: Str) -> List[TokenType] {
   var z = tokenizer(src)
@@ -399,4 +400,29 @@ test "std/htmltok token streams answer as x/net/html's Tokenizer (reference inte
   }
   let input = ["${mode}", "${max_buf}", src].join("\n").bytes()
   g.expect("tok", input, ht_render(src, mode, max_buf).bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/htmltok/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many tags tokenize in linear time (scaling guard: tags)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    for i in 0..60000 {
+      b.write("<div class=\"c${i % 10}\" id=x${i}><span>t</span></div>")
+    }
+    var z = tokenizer(b.freeze())
+    var s = 0
+    while z.next() != TokenType.Error {
+      s += 1
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

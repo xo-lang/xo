@@ -4,6 +4,7 @@
 // on the same tables.
 
 use std/testing
+use std/task
 
 /// encodeTests: code points and their UTF-16 units.
 const ENCODE_TESTS: List[(List[Int], List[Int])] = [
@@ -495,4 +496,21 @@ test "the multibyte encodings answer as x/text (reference internal/goref/charset
     let input = [name, text.bytes().to_hex()].join("\n").bytes()
     g.expect("encode", input, got)
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/charset/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long Windows-1252 text decodes in linear time (scaling guard: cp1252)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let b = encode("Résumé café naïve ".repeat(400000), Charset.Windows1252).or_fault("encode")
+    decode(b, Charset.Windows1252).or_fault("decode").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,118 @@
+// std/bufio's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling bufio` runs it again at
+// 10n. Shapes: n bytes read as lines of 40 through a stream that
+// answers in chunks of up to 4,096, the same read with read_until on
+// a comma, one line of n bytes (limit raised), and read_exact of n.
+//
+//   main list | main NAME N one|bytes
+
+use std/bufio
+
+fn main(os: Os) uses (clock, env, stdio, net) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("lines n=8000000 guard")
+    os.stdio.println("until n=8000000")
+    os.stdio.println("long_line n=4000000")
+    os.stdio.println("exact n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+struct Src {
+  st: Mutex[(Bytes, Int)]
+}
+
+fn (f: Src) read(max: Int) -> Bytes? ! NetErr uses net {
+  f.st.with(fn(var s: (Bytes, Int)) -> Bytes? ! NetErr {
+    if s.1 >= s.0.len() {
+      return Ok(None)
+    }
+    let k = max.min(4096).min(s.0.len() - s.1)
+    let out = s.0[s.1..s.1 + k]
+    s.1 += k
+    Ok(Some(out))
+  })
+}
+
+fn (f: Src) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+
+fn (f: Src) close() {}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  if name == "long_line" || name == "exact" {
+    while b.len() < n {
+      b.write_str("abcdefghij")
+    }
+    b.write_str("\n")
+    return b.freeze()
+  }
+  var i = 0
+  while b.len() < n {
+    b.write_str(if name == "until" { "field number ${i % 100000},xxxxxxxxxxxx" } else { "line number ${i % 100000} xxxxxxxxxxxxxx\n" })
+    i += 1
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "lines" {
+    return 6
+  }
+  if name == "until" {
+    return 8
+  }
+  if name == "long_line" {
+    return 40
+  }
+  if name == "exact" {
+    return 30
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int uses net {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int uses net {
+  var r = bufio.reader(Src{st: Mutex.new((input, 0))})
+  var s = 0
+  if name == "exact" {
+    return r.read_exact(n).or_fault(name).len()
+  }
+  while {
+    let got = if name == "until" {
+      match r.read_until(44, limit: 1 << 30).or_fault(name) {
+        Some(x) => x.len()
+        None => -1
+      }
+    } else {
+      match r.read_line(limit: 1 << 30).or_fault(name) {
+        Some(x) => x.len()
+        None => -1
+      }
+    }
+    if got < 0 {
+      break
+    }
+    s += got
+  }
+  s
+}

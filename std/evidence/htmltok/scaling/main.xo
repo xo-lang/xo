@@ -1,0 +1,79 @@
+// std/htmltok's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling htmltok` runs it again at
+// 10n. Shapes: the token stream of n bytes of tags with attributes,
+// of text with entities, and of one comment of n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/htmltok
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("tags n=4000000 guard")
+    os.stdio.println("entities n=4000000")
+    os.stdio.println("comment n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  if name == "comment" {
+    b.write_str("<!--")
+    while b.len() < n {
+      b.write_str("some text ")
+    }
+    b.write_str("-->")
+    return b.freeze()
+  }
+  var i = 0
+  while b.len() < n {
+    if name == "entities" {
+      b.write_str("a &amp; b &lt; c &#233; d &eacute; ")
+    } else {
+      b.write_str("<div class=\"c${i % 10}\" id=x${i}><span>t</span></div>")
+    }
+    i += 1
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "tags" {
+    return 2
+  }
+  if name == "comment" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  var z = htmltok.tokenizer(input.to_str() ?? "")
+  var s = 0
+  // token() unescapes text and attribute values, so each is read
+  while z.next() != htmltok.TokenType.Error {
+    s += z.token().data.len() & 0xff
+  }
+  s
+}

@@ -7,6 +7,7 @@
 
 use std/big
 use std/testing
+use std/task
 
 fn hx(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
@@ -698,4 +699,27 @@ test "fxamacker's answers on refused items, self-described tags and to_time's er
     ns.push((decode(hx(h)) ?? e => fault(e.display())).to_time().ok().map(fn(t: Time) -> Int { t.unix_nanos() }) ?? -1)
   }
   expect(ns) == [59, 1000000000, -1500000000]
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/cbor/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long array decodes in linear time (scaling guard: array)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var xs: List[Value] = []
+    for i in 0..400000 {
+      xs.push(from_int(i * 1000))
+    }
+    match decode(encode(Value.Array(items: xs)).or_fault("encode")).or_fault("decode") {
+      Value.Array(ys) => ys.len()
+      _ => 0
+    }
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

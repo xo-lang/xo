@@ -2,6 +2,7 @@
 use std/big
 use std/testing
 use std/time
+use std/task
 
 test "oid parses, displays and encodes dotted" {
   let o = oid("1.2.840.113549.1.1.11") ?? e => fault("${e}")
@@ -820,4 +821,28 @@ test "a non-minimal OID and an invalid UTF-8 string are refused (Go's TestNonMin
 test "a SET's elements are in the order of their encodings (Go's set sorting)" {
   let v = Value.Set(items: [int_value(2), int_value(1)])
   expect((v.der() ?? e => fault("${e}")).to_hex()) == "3106020101020102"
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/asn1/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long SEQUENCE parses in linear time (scaling guard: octets)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var items: List[Value] = []
+    for _ in 0..300000 {
+      items.push(Value.OctetString(v: b"0123456789abcdef"))
+    }
+    let der = Value.Sequence(items: items).der().or_fault("der")
+    match parse(der).or_fault("parse") {
+      Value.Sequence(xs) => xs.len()
+      _ => 0
+    }
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,60 @@
+// std/cron's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling cron` runs it again at
+// 10n. Shapes: n successive next times of every five minutes, n of a
+// leap day schedule (each a search of years), and n parses.
+//
+//   main list | main NAME N one|bytes
+
+use std/cron
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("next_chain n=400000 guard")
+    os.stdio.println("leap_day n=40000")
+    os.stdio.println("parses n=200000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "parses" {
+    var s = 0
+    for i in 0..n {
+      let spec = "${i % 60} ${i % 24} * * ${i % 7}"
+      s += if cron.parse(spec).is_ok() { 1 } else { 0 }
+    }
+    return s
+  }
+  let sch = cron.parse(if name == "leap_day" { "0 0 29 2 *" } else { "*/5 * * * *" }).or_fault(name)
+  var t = Time.UNIX_EPOCH
+  var s = 0
+  for i in 0..n {
+    // leap_day searches from a new day each time: chained, robfig's
+    // search stops past its year limit after 32 answers
+    if name == "leap_day" {
+      t = Time.UNIX_EPOCH + Duration.from_secs_int(i % 3650 * 86400)
+    }
+    match sch.next(t) {
+      Some(x) => {
+        t = x
+        s += 1
+      }
+      None => break
+    }
+  }
+  s
+}

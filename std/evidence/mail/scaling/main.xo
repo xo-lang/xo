@@ -1,0 +1,96 @@
+// std/mail's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling mail` runs it again at
+// 10n. Shapes: an address list of n bytes, a message of n bytes of
+// headers (its body is a view, read in constant time), and one address whose
+// quoted display name is n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/mail
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("address_list n=4000000 guard")
+    os.stdio.println("headers n=4000000")
+    os.stdio.println("long_name n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  if name == "long_name" {
+    b.write_str("\"")
+    while b.len() < n {
+      b.write_str("Ann Lee ")
+    }
+    b.write_str("\" <ann@example.com>")
+    return b.freeze()
+  }
+  var i = 0
+  if name == "body" {
+    b.write_str("From: a@example.com\r\nSubject: x\r\n\r\n")
+    while b.len() < n {
+      b.write_str("body line ${i % 1000}\r\n")
+      i += 1
+    }
+    return b.freeze()
+  }
+  while b.len() < n {
+    if name == "headers" {
+      b.write_str("X-Header-${i % 1000}: value ${i}\r\n")
+    } else {
+      if i > 0 {
+        b.write_str(", ")
+      }
+      b.write_str("User ${i % 1000} <user${i}@example.com>")
+    }
+    i += 1
+  }
+  if name == "headers" {
+    b.write_str("\r\nbody\r\n")
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "headers" {
+    return 4
+  }
+  if name == "long_name" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "address_list" {
+    return mail.parse_address_list(s).or_fault(name).len()
+  }
+  if name == "long_name" {
+    return mail.parse_address(s).or_fault(name).name.len()
+  }
+  let m = mail.read_message(input).or_fault(name)
+  m.headers.len() + m.body.len()
+}

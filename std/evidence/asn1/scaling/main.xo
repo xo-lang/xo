@@ -1,0 +1,71 @@
+// std/asn1's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling asn1` runs it again at
+// 10n. Shapes: parse of a SEQUENCE of n/24 OCTET STRINGs of 16
+// bytes, and of n/16 UTF8Strings (DER built
+// before the clock; one OCTET STRING of n bytes parses as a view, in
+// constant time).
+//
+//   main list | main NAME N one|bytes
+
+use std/asn1
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("octets n=8000000 guard")
+    os.stdio.println("utf8 n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "one_octet" {
+    return asn1.Value.OctetString(v: Bytes.zeroed(n)).der().or_fault(name)
+  }
+  var items: List[asn1.Value] = []
+  if name == "utf8" {
+    for i in 0..n / 16 {
+      items.push(asn1.Value.Utf8(s: "item ${i % 100000}"))
+    }
+  } else {
+    let v = b"0123456789abcdef"
+    for _ in 0..n / 24 {
+      items.push(asn1.Value.OctetString(v: v))
+    }
+  }
+  asn1.Value.Sequence(items: items).der().or_fault(name)
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1
+fn passes(name: Str) -> Int {
+  if name == "octets" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  match asn1.parse(input).or_fault(name) {
+    asn1.Value.Sequence(items) => items.len()
+    asn1.Value.OctetString(v) => v.len()
+    _ => 0
+  }
+}

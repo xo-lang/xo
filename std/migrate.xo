@@ -273,7 +273,9 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
   var use_tx = true
   var use_env = false
   var stmts: List[Str] = []
-  var buf = ""
+  // a builder: `buf = "${buf}${line}\n"` copied the statement for each
+  // line (a StatementBegin block of 8 MB took 68 s)
+  var buf = StrBuilder.new()
   for raw in text.lines() {
     var line = raw
     if state == START && line.trim() == "" {
@@ -295,7 +297,10 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
         if state != UP && state != END_UP {
           return Err("must start with '-- +goose Up' annotation, stateMachine=${state}, ${SEE}")
         }
-        let rest = buf.trim()
+        let all = buf.freeze()
+        let rest = all.trim()
+        buf = StrBuilder.new()
+        buf.write(all)
         if rest != "" {
           return Err(missing_semicolon(state, up, rest))
         }
@@ -330,7 +335,7 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
     }
     // leading comments and empty lines before a statement are dropped;
     // inside one they are kept
-    if buf == "" {
+    if buf.len() == 0 {
       if line.trim().starts_with("--") || line == "" {
         continue
       }
@@ -342,7 +347,8 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
           Err(msg) => return Err("variable substitution failed: ${msg}:\n${line}")
         }
       }
-      buf = "${buf}${line}\n"
+      buf.write(line)
+      buf.write("\n")
     }
     let in_up = state == UP || state == BEGIN_UP || state == END_UP
     let in_down = state == DOWN || state == BEGIN_DOWN || state == END_DOWN
@@ -350,17 +356,17 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
       return Err("failed to parse migration: unexpected state ${state} on line ${line:?}, ${SEE}")
     }
     if in_up != up {
-      buf = ""
+      buf = StrBuilder.new()
       continue
     }
     if state == UP || state == DOWN {
       if ends_with_semicolon(line) {
-        stmts.push(buf.trim())
-        buf = ""
+        stmts.push(buf.freeze().trim())
+        buf = StrBuilder.new()
       }
     } else if state == END_UP || state == END_DOWN {
-      stmts.push(buf.trim())
-      buf = ""
+      stmts.push(buf.freeze().trim())
+      buf = StrBuilder.new()
       state = if state == END_UP { UP } else { DOWN }
     }
   }
@@ -370,7 +376,7 @@ fn parse_dir(text: Str, up: Bool, env: Map[Str, Str]) -> (List[Str], Bool) ! Str
   if state == BEGIN_UP || state == BEGIN_DOWN {
     return Err("failed to parse migration: missing '-- +goose StatementEnd' annotation")
   }
-  let rest = buf.trim()
+  let rest = buf.freeze().trim()
   if rest != "" {
     return Err(missing_semicolon(state, up, rest))
   }

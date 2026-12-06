@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (std/metrics, task #874): registering instruments is linear (100,000 counters took 29 s).
+- Speed (std/migrate, task #874): `parse` is linear in a statement's length (a StatementBegin block of 4 MB took 16.6 s, now 4 ms).
 - Speed (std/cli, task #874): `parse` is linear in a repeated strs flag (200,000 values took over a minute, now 10 ms) and in the number of declared flags.
 - Breaking (std/prelude, task #1554): `Proc` gains `ignore(signals)`, `ignored(s) -> Bool` and `reset(signals)` (Go's signal.Ignore, Ignored and Reset). A user type converted to `Proc` adds the three methods (forwarding to a real Proc, or `{}`, `false` and `{}` for a fake).
 - Fix (std/protoparse, std/protodesc, task #1544): `parse` keeps how each option's value was written (`option_kinds`, `LitKind`), and refuses a scalar default of another kind or a `json_name` that is not a string; `build` refuses an option value of another kind than its field, as protocompile does.

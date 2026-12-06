@@ -1,4 +1,5 @@
 use std/testing
+use std/task
 
 // Go's net/mail (go1.26.1; four error rows go1.26.11's since 2026-11-15) ParseAddress and ParseAddressList on the inputs of
 // message_test.go and random strings of address pieces (encoded words in
@@ -4776,4 +4777,27 @@ test "as Go's net/mail TestDateParsingCFWS: folding whitespace, comments and HTA
       Err(_) => expect((s, want)) == (s, "err")
     }
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/mail/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long address list parses in linear time (scaling guard: address_list)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    for i in 0..60000 {
+      if i > 0 {
+        b.write(", ")
+      }
+      b.write("User ${i % 1000} <user${i}@example.com>")
+    }
+    parse_address_list(b.freeze()).or_fault("list").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

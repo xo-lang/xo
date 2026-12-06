@@ -443,3 +443,16 @@ write the exposition. One source for every backend (std/go_compiled.txt).
 A hit on a family with one label looks its value up directly (no key
 copy), and a new series stores copies of its label strings, so the
 caller's strings never become shared and pay atomic counts on each use.
+
+## 2026-12-05: perf: registering n instruments is linear (task #874)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #874's scaling evidence (decision 0769): 100,000 counters took 29 s on the Mac
+- Go reference: prometheus.Registry (a map of descriptor IDs)
+- Test: std/metrics_test.xo "100,000 counters register in linear time (scaling guard: counters, task #874)" fails before the fix and passes
+- Timing: the scaling program on the Mac, counters at n=4,000,000 (100,000 counters): 29.1 s before, profiled as the duplicate name scan (metrics.make, 93% of samples)
+- Shipped in: not yet released
+
+Each new instrument scanned every registered family for its name; a
+registry now keeps the names in a map beside the families.

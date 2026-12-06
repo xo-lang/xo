@@ -1,0 +1,73 @@
+// std/path's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling path` runs it again at
+// 10n. Shapes: clean of one path of n bytes with ., .. and doubled
+// slashes, n joins, and n base, dir and ext of a short path.
+//
+//   main list | main NAME N one|bytes
+
+use std/path
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("clean n=4000000 guard")
+    os.stdio.println("joins n=1000000")
+    os.stdio.println("parts n=1000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name != "clean" {
+    return b""
+  }
+  var b = BytesBuilder.with_capacity(n + 32)
+  var i = 0
+  while b.len() < n {
+    b.write_str(if i % 4 == 3 { "../" } else if i % 4 == 2 { "./" } else { "dir${i % 10}//" })
+    i += 1
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "clean" {
+    return 8
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "clean" {
+    return path.clean(input.to_str() ?? "").len()
+  }
+  var s = 0
+  for i in 0..n {
+    if name == "joins" {
+      s += path.join("/usr/local/${i % 10}", "../lib/x${i % 7}.so").len()
+    } else {
+      let p = "/srv/www/site${i % 10}/index.${i % 3}.html"
+      s += path.base(p).len() + path.dir(p).len() + path.ext(p).len()
+    }
+  }
+  s
+}

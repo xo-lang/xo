@@ -1,0 +1,61 @@
+// std/jwt's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling jwt` runs it again at
+// 10n. Shapes: sign and verify of a token whose claims hold n bytes,
+// and n small tokens signed and verified (HS256).
+//
+//   main list | main NAME N one|bytes
+
+use std/jwt
+
+fn main(os: Os) uses (clock, env, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("sign_big n=8000000")
+    os.stdio.println("verify_big n=8000000 guard")
+    os.stdio.println("many n=40000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.rand, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+struct Claims {
+  sub: Str
+  exp: Int
+} derive Json
+
+fn key() -> jwt.Key {
+  jwt.Key.Hmac(secret: Secret.new(b"a secret of some length"))
+}
+
+fn sub(n: Int) -> Str {
+  "abcdefghij".repeat(n / 10)
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  let o = jwt.Options{algs: [jwt.Alg.HS256], now: Time.UNIX_EPOCH + 1000s, max_size: 1 << 30}
+  if name == "many" {
+    var s = 0
+    for i in 0..n {
+      let tok = jwt.sign(r, jwt.Alg.HS256, key(), Claims{sub: "user${i}", exp: 4000000000}).or_fault(name)
+      s += jwt.verify_with[Claims](tok, key(), o).or_fault(name).sub.len()
+    }
+    return s
+  }
+  let tok = jwt.sign(r, jwt.Alg.HS256, key(), Claims{sub: sub(n), exp: 4000000000}).or_fault(name)
+  if name == "sign_big" {
+    return tok.len()
+  }
+  jwt.verify_with[Claims](tok, key(), o).or_fault(name).sub.len()
+}

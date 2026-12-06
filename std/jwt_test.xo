@@ -1,6 +1,7 @@
 use std/json
 use std/base64
 use std/crypto
+use std/task
 
 struct Claims {
   sub: Str
@@ -750,4 +751,22 @@ test "std/jwt answers as golang-jwt/jwt v5 (reference internal/goref/jwt)" for g
   }
   let ainput = [atok.bytes().to_hex(), akeyn, aalgn].join("\n").bytes()
   g.expect("reject", ainput, rej.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/jwt/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a token with large claims verifies in linear time (scaling guard: verify_big)" uses (clock, rand) {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses rand {
+    let k = Key.Hmac(secret: Secret.new(b"a secret of some length"))
+    let tok = sign(os.rand, Alg.HS256, k, Claims{sub: "abcdefghij".repeat(200000), exp: 2000, role: None}).or_fault("sign")
+    verify_with[Claims](tok, k, Options{algs: [Alg.HS256], now: Time.UNIX_EPOCH + 1000s, max_size: 1 << 30}).or_fault("verify").sub.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

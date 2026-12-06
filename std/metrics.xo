@@ -186,6 +186,9 @@ pub struct Family {
 pub struct Registry {
   pub families: Mutex[List[Family]]
   pub dropped: Atomic[Int]
+  /// the names in families, for the duplicate check (a scan of families
+  /// made n registrations quadratic: 100,000 counters took 29 s)
+  names: Mutex[Map[Str, Bool]]
   /// what wrap adds to the instruments made through this value: a name
   /// prefix and constant labels, sorted by name
   pub prefix: Str = ""
@@ -195,7 +198,7 @@ pub struct Registry {
 /// A new empty registry. Xo has no program wide state: main makes one and
 /// passes it to what registers or reads instruments.
 pub fn registry() -> Registry {
-  Registry{families: Mutex[List[Family]].new([]), dropped: Atomic[Int].new(0)}
+  Registry{families: Mutex[List[Family]].new([]), dropped: Atomic[Int].new(0), names: Mutex[Map[Str, Bool]].new({})}
 }
 
 /// A value that only goes up.
@@ -276,7 +279,7 @@ pub fn (r: Registry) wrap(prefix: Str = "", labels: Map[Str, Str] = {}) -> Regis
     }
     consts.push((k, v))
   }
-  Registry{families: r.families, dropped: r.dropped, prefix: r.prefix + prefix, consts: consts.sort_by(fn(c: (Str, Str)) -> Str { c.0 })}
+  Registry{families: r.families, dropped: r.dropped, names: r.names, prefix: r.prefix + prefix, consts: consts.sort_by(fn(c: (Str, Str)) -> Str { c.0 })}
 }
 
 /// Makes a counter named `name` (a Prometheus name: letters, digits, `_`
@@ -2077,18 +2080,19 @@ fn make(r: Registry, kind: Int, name0: Str, help: Str, labels: List[Str], bounds
     }
   }
   let f = Family{name: name, help: help, kind: kind, labels: labels, bounds: bounds, series: Mutex[Store].new(Store{at: {}, list: []}), dropped: r.dropped, reads: reads, objectives: objectives, max_age_ms: max_age_ms, age_buckets: age_buckets, constrain: constrain, consts: r.consts, ex: Mutex[Map[Str, Map[Int, Exemplar]]].new({})}
-  let dup = r.families.with(fn(var fs: List[Family]) -> Bool {
-    for g in fs {
-      if g.name == name {
-        return true
-      }
+  let dup = r.names.with(fn(var ns: Map[Str, Bool]) -> Bool {
+    if ns.contains(name) {
+      return true
     }
-    fs.push(f)
+    ns[name] = true
     false
   })
   if dup {
     fault("metrics: ${name} is registered already")
   }
+  r.families.with(fn(var fs: List[Family]) {
+    fs.push(f)
+  })
   f
 }
 

@@ -1,0 +1,51 @@
+// std/metrics's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling metrics` runs it again at
+// 10n. Shapes: the text exposition of n/40 counters, of one counter
+// with n/40 label values, and n increments of one labeled child.
+//
+//   main list | main NAME N one|bytes
+
+use std/metrics
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("counters n=4000000 guard")
+    os.stdio.println("label_values n=4000000")
+    os.stdio.println("incs n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let r = metrics.registry()
+  if name == "counters" {
+    for i in 0..n / 40 {
+      r.counter("c${i}_total", "help").inc()
+    }
+  } else if name == "label_values" {
+    let c = r.counter("req_total", "help", ["path"])
+    for i in 0..n / 40 {
+      c.inc(["/p${i}"])
+    }
+  } else {
+    let c = r.counter("req_total", "help", ["path"])
+    for i in 0..n {
+      c.inc(["/p${i % 10}"])
+    }
+  }
+  r.text().len()
+}

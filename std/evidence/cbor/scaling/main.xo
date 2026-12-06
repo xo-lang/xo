@@ -1,0 +1,79 @@
+// std/cbor's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling cbor` runs it again at
+// 10n. Shapes: decode of an array of n/10 small items, of a map of
+// n/20 text keys, of nesting 100 deep repeated, and encode of the
+// array (deterministic).
+//
+//   main list | main NAME N one|bytes
+
+use std/cbor
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("array n=8000000 guard")
+    os.stdio.println("map n=8000000")
+    os.stdio.println("encode n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn value(name: Str, n: Int) -> cbor.Value {
+  if name == "map" {
+    var ps: List[(cbor.Value, cbor.Value)] = []
+    for i in 0..n / 20 {
+      ps.push((cbor.Value.TextString(s: "key${i}"), cbor.from_int(i)))
+    }
+    return cbor.Value.Map(pairs: ps)
+  }
+  var xs: List[cbor.Value] = []
+  for i in 0..n / 10 {
+    xs.push(if i % 2 == 0 { cbor.from_int(i * 1000) } else { cbor.Value.TextString(s: "s${i % 100}") })
+  }
+  cbor.Value.Array(items: xs)
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  cbor.encode(value(name, n)).or_fault(name)
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "array" {
+    return 3
+  }
+  if name == "encode" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return cbor.encode(cbor.decode(input).or_fault(name), deterministic: true).or_fault(name).len()
+  }
+  match cbor.decode(input).or_fault(name) {
+    cbor.Value.Array(xs) => xs.len()
+    cbor.Value.Map(ps) => ps.len()
+    _ => 0
+  }
+}

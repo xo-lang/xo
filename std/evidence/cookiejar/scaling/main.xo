@@ -1,0 +1,67 @@
+// std/cookiejar's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling cookiejar` runs it again at
+// 10n. Shapes: n cookies set across n/10 sites (registrable domains:
+// the jar keeps a map per site, as Go's does) then one lookup per site, n cookies on one host under 100 paths then lookups, and n
+// replacements of one cookie.
+//
+//   main list | main NAME N one|bytes
+
+use std/cookiejar
+use std/http
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("hosts n=200000 guard")
+    os.stdio.println("one_host n=20000")
+    os.stdio.println("replace n=400000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn url(s: Str) -> http.Url {
+  http.parse_url(s).ok() ?? fault("url")
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let j = cookiejar.new()
+  let now = Time.UNIX_EPOCH + 1000000000s
+  var s = 0
+  if name == "replace" {
+    let u = url("http://www.example.com/")
+    for i in 0..n {
+      j.set_cookies(u, [http.Cookie{name: "a", value: "v${i}"}], now)
+    }
+    return j.cookies(u, now).len()
+  }
+  if name == "one_host" {
+    let u = url("http://www.example.com/a/b")
+    for i in 0..n {
+      j.set_cookies(u, [http.Cookie{name: "c${i}", value: "v", path: "/p${i % 100}"}], now)
+    }
+    for i in 0..100 {
+      s += j.cookies(url("http://www.example.com/p${i}"), now).len()
+    }
+    return s
+  }
+  for i in 0..n {
+    j.set_cookies(url("http://www.s${i / 10}.com/"), [http.Cookie{name: "c${i % 10}", value: "v"}], now)
+  }
+  for h in 0..n / 10 {
+    s += j.cookies(url("http://www.s${h}.com/"), now).len()
+  }
+  s
+}

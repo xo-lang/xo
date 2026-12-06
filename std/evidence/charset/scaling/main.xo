@@ -1,0 +1,81 @@
+// std/charset's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling charset` runs it again at
+// 10n. Shapes: decode of n bytes of Windows-1252, of Shift JIS and of
+// GB18030 (each encoded before the clock), and encode of n letters to
+// Shift JIS.
+//
+//   main list | main NAME N one|bytes
+
+use std/charset
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("cp1252 n=8000000 guard")
+    os.stdio.println("sjis n=4000000")
+    os.stdio.println("gb18030 n=4000000")
+    os.stdio.println("encode_sjis n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn src(n: Int, wide: Bool) -> Str {
+  var b = StrBuilder.new()
+  var k = 0
+  while k < n {
+    b.write(if wide { "日本語のテキスト abc " } else { "Résumé café naïve " })
+    k += if wide { 30 } else { 21 }
+  }
+  b.freeze()
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "encode_sjis" {
+    return src(n, true).bytes()
+  }
+  if name == "cp1252" {
+    return charset.encode(src(n, false), charset.Charset.Windows1252).or_fault(name)
+  }
+  charset.encode(src(n, true), if name == "sjis" { charset.Charset.Sjis } else { charset.Charset.Gb18030 }).or_fault(name)
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "cp1252" {
+    return 4
+  }
+  if name == "sjis" {
+    return 4
+  }
+  if name == "gb18030" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode_sjis" {
+    return charset.encode(input.to_str() ?? "", charset.Charset.Sjis).or_fault(name).len()
+  }
+  let cs = if name == "cp1252" { charset.Charset.Windows1252 } else if name == "sjis" { charset.Charset.Sjis } else { charset.Charset.Gb18030 }
+  charset.decode(input, cs).or_fault(name).len()
+}

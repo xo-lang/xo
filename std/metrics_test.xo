@@ -7,6 +7,7 @@
 use std/compress
 use std/http
 use std/protobuf
+use std/task
 
 /// How many series the instrument holds.
 fn nseries(f: Family) -> Int { series_snapshot(f).len() }
@@ -920,4 +921,24 @@ test "a generated registry through std/metrics' open_metrics and protobuf is cli
   g.expect("om", input, r.open_metrics().bytes().to_hex())
   g.expect("pb", input, r.protobuf().to_hex())
   g.expect("text", input, r.text().bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/metrics/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "100,000 counters register in linear time (scaling guard: counters, task #874)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let r = registry()
+    for i in 0..100000 {
+      r.counter("c${i}_total", "help").inc()
+    }
+    r.text().len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

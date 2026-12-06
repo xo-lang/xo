@@ -11,6 +11,7 @@ use std/embed
 use std/log
 use std/sql
 use std/testing
+use std/task
 
 fn ups(text: Str) -> List[Str] { (parse("1_t.sql", text) ?? e => fault("${e}")).up }
 fn downs(text: Str) -> List[Str] { (parse("1_t.sql", text) ?? e => fault("${e}")).down }
@@ -1199,4 +1200,26 @@ test "std/migrate.version_of agrees with goose's NumericComponent on generated n
   testing.reference("migrate")
   let name = g.pick(MF_NAMES)
   g.expect("version", name.bytes(), "${version_of(name) ?? 0}".bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/migrate/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a StatementBegin block of 4 MB parses in linear time (scaling guard: block, task #874)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    b.write("-- +goose Up\n-- +goose StatementBegin\n")
+    for i in 0..100000 {
+      b.write("INSERT INTO t (a, b) VALUES (${i}, 'x;y');\n")
+    }
+    b.write("-- +goose StatementEnd\n")
+    parse("1_t.sql", b.freeze()).or_fault("parse").up.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

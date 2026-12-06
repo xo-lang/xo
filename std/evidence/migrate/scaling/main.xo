@@ -1,0 +1,55 @@
+// std/migrate's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling migrate` runs it again at
+// 10n. Shapes: parse of a migration of n bytes of statements, of one
+// StatementBegin block of n bytes, and of statements with dollar
+// quoted bodies.
+//
+//   main list | main NAME N one|bytes
+
+use std/migrate
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("statements n=4000000")
+    os.stdio.println("block n=8000000 guard")
+    os.stdio.println("dollar n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 128)
+  b.write_str("-- +goose Up\n")
+  if name == "block" {
+    b.write_str("-- +goose StatementBegin\n")
+  }
+  var i = 0
+  while b.len() < n {
+    if name == "dollar" {
+      b.write_str("CREATE FUNCTION f${i}() RETURNS int AS $$ SELECT ${i}; $$ LANGUAGE sql;\n")
+    } else {
+      b.write_str("INSERT INTO t (a, b) VALUES (${i}, 'x;y');\n")
+    }
+    i += 1
+  }
+  if name == "block" {
+    b.write_str("-- +goose StatementEnd\n")
+  }
+  b.write_str("-- +goose Down\nDROP TABLE t;\n")
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let m = migrate.parse("1_t.sql", input.to_str() ?? "").or_fault(name)
+  m.up.len() + m.up.len() % 7
+}

@@ -1,0 +1,46 @@
+// std/otp's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling otp` runs it again at
+// 10n. Shapes: n HOTP codes at successive counters, n TOTP codes, and
+// n verifies with a skew of one period.
+//
+//   main list | main NAME N one|bytes
+
+use std/otp
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("hotp n=400000 guard")
+    os.stdio.println("totp n=400000")
+    os.stdio.println("verify n=200000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b"12345678901234567890"
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for i in 0..n {
+    if name == "hotp" {
+      s += otp.hotp(input, i).len()
+    } else if name == "totp" {
+      s += otp.totp(input, 1000000000 + i * 30).len()
+    } else {
+      let t = 1000000000 + i * 30
+      s += if otp.verify(input, otp.totp(input, t), t + 30).is_some() { 1 } else { 0 }
+    }
+  }
+  s
+}

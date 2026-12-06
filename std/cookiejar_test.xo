@@ -3,6 +3,7 @@
 // helpers' vectors, with Go's expected results.
 
 use std/http
+use std/task
 
 fn t0() -> Time { Time.UNIX_EPOCH + Duration.from_secs(1357041600.0) }
 
@@ -580,4 +581,30 @@ test "cookies answer as net/http/cookiejar over x/net's publicsuffix.List" for g
   }
   let answer = if got.is_empty() { "none" } else { got.join(",") }
   g.expect("j", lines.join("\n").bytes(), answer.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/cookiejar/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "cookies across many sites stay linear (scaling guard: hosts)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let j = new()
+    let now = Time.UNIX_EPOCH + 1000000000s
+    for i in 0..100000 {
+      let u = http.parse_url("http://www.s${i / 10}.com/").ok() ?? fault("url")
+      j.set_cookies(u, [http.Cookie{name: "c${i % 10}", value: "v"}], now)
+    }
+    var s = 0
+    for h in 0..10000 {
+      s += j.cookies(http.parse_url("http://www.s${h}.com/").ok() ?? fault("url"), now).len()
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,4 +1,5 @@
 use std/testing
+use std/task
 
 // std/archive's untar and unzip against Go's archive/tar and archive/zip
 // (decision 0764 stage F; was internal/stdtest/archivefuzz_test.go, whose
@@ -486,4 +487,24 @@ test "as Go's archive readers: corrupt input is an error, and zero blocks end a 
     Err(e) => expect("entries") == "err ${e.display()}"
   }
   expect(untar(b"x".repeat(512)).is_err()) == true
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/archive/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a tar of many files reads in linear time (scaling guard: untar)" uses clock {
+  // the wall time too: std code is not polled, so a single slow call
+  // into it finished past the budget and still returned Ok
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var es: List[Entry] = []
+    for i in 0..20000 {
+      es.push(file("d${i % 100}/f${i}.txt", b"0123456789"))
+    }
+    untar(tar(es).or_fault("tar")).or_fault("untar").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

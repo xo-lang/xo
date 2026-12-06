@@ -1,0 +1,43 @@
+// std/bcrypt's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling bcrypt` runs it again at
+// 10n. Shapes: n hashes at cost 4 (bcrypt's minimum) and n compares;
+// the password is capped at 72 bytes, so its length is no shape.
+//
+//   main list | main NAME N one|bytes
+
+use std/bcrypt
+
+fn main(os: Os) uses (clock, env, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("hashes n=20 guard")
+    os.stdio.println("compares n=20")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.rand, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b"correct horse battery staple"
+}
+
+fn run(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  let h0 = bcrypt.hash(input, r, 4).or_fault(name)
+  var s = 0
+  for _ in 0..n {
+    if name == "hashes" {
+      s += bcrypt.hash(input, r, 4).or_fault(name).len()
+    } else {
+      s += if bcrypt.compare(h0, input).is_ok() { 1 } else { 0 }
+    }
+  }
+  s
+}
