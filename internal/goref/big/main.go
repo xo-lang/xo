@@ -11,6 +11,24 @@
 //     and the error std/big documents for it (Go reports only ok, so the
 //     wording is Xo's, pinned since the corpus);
 //   - jacobi: `X Y` in hex: big.Jacobi.
+//   - itext: `BASE HEX`: Int.Text(BASE), the digits in that base ("-" where
+//     Go panics for the base).
+//   - rparse: `TEXT`: Rat.SetString's RatString ("bad" when it refuses).
+//   - rfloat: `PREC TEXT`: Rat.SetString(TEXT) then FloatString(PREC).
+//   - rop: `OP A B`: the rationals A and B (RatString forms) through Add,
+//     Sub, Mul or Quo ("-" for a refused operand or a zero divisor).
+//   - ftext: `PREC FORMAT DIGITS TEXT`: ParseFloat(TEXT, 0, PREC) then
+//     Text(FORMAT, DIGITS) ("bad" when it refuses).
+//   - ffloat: `PREC TEXT`: ParseFloat(TEXT, 0, PREC) then Float64, as the
+//     float64's bits in decimal ("bad" when it refuses).
+//   - f64text: `BITS FORMAT DIGITS`: the float64 of BITS (go's
+//     Float64bits) through SetFloat64 and Text(FORMAT, DIGITS).
+//   - fsettext: `PREC MODE FORMAT DIGITS TEXT`: SetString(TEXT) rounded to
+//     PREC bits, SetMode(MODE) unless MODE is "default", then
+//     Text(FORMAT, DIGITS).
+//   - fop: `OP A B PREC MODE`: the floats A and B (Text('p', -1) forms)
+//     parsed at PREC bits with MODE, through Add, Sub, Mul or Quo; the
+//     result as "PREC TEXT MODE ACC" (Text('p', -1)), "-" where Go refuses.
 //
 // It replaces scripts/stdcorpus/big.go's generator and
 // internal/stdtest/bigfuzz_test.go.
@@ -163,6 +181,134 @@ func parse(s string, base int) string {
 	return fmt.Sprintf("bad invalid number %q in base %d", s, base)
 }
 
+// intText is Int.Text(BASE), "-" where Go panics for the base.
+func intText(z *big.Int, base int) (s string) {
+	defer func() {
+		if recover() != nil {
+			s = "-"
+		}
+	}()
+	return z.Text(base)
+}
+
+// rat is Rat.SetString.
+func rat(s string) *big.Rat {
+	r, ok := new(big.Rat).SetString(s)
+	if !ok {
+		return nil
+	}
+	return r
+}
+
+// rop is the rational operation.
+func rop(name, a, b string) string {
+	x, y := rat(a), rat(b)
+	if x == nil || y == nil {
+		return "-"
+	}
+	z := new(big.Rat)
+	switch name {
+	case "add":
+		z.Add(x, y)
+	case "sub":
+		z.Sub(x, y)
+	case "mul":
+		z.Mul(x, y)
+	case "quo":
+		if y.Sign() == 0 {
+			return "-"
+		}
+		z.Quo(x, y)
+	case "cmp":
+		return strconv.Itoa(x.Cmp(y))
+	case "sign":
+		return strconv.Itoa(x.Sign())
+	case "isint":
+		return strconv.FormatBool(x.IsInt())
+	default:
+		bad("rop %q", name)
+	}
+	return z.RatString()
+}
+
+// fparse is ParseFloat(TEXT, 0, PREC).
+func fparse(s string, prec uint) (f *big.Float, ok bool) {
+	defer func() {
+		if recover() != nil {
+			f, ok = nil, false
+		}
+	}()
+	f, _, err := big.ParseFloat(s, 0, prec, big.ToNearestEven)
+	return f, err == nil
+}
+
+// frender is a Float canonically: precision, Text('p', -1), mode, accuracy.
+func frender(f *big.Float) string {
+	return fmt.Sprintf("%d %s %s %s", f.Prec(), f.Text('p', -1), f.Mode(), f.Acc())
+}
+
+// fop is the float operation on A and B at PREC bits with MODE.
+func fop(name, a, b string, prec uint, mode big.RoundingMode) string {
+	x, ok1 := fparse(a, big.MaxPrec)
+	y, ok2 := fparse(b, big.MaxPrec)
+	if !ok1 || !ok2 {
+		return "-"
+	}
+	switch name {
+	case "add", "sub":
+		// Go panics for infinities of opposite signs
+		if x.IsInf() && y.IsInf() && x.Signbit() != y.Signbit() {
+			return "-"
+		}
+	case "mul":
+		// Go panics for an infinity times zero
+		if (x.IsInf() && y.Sign() == 0) || (y.IsInf() && x.Sign() == 0) {
+			return "-"
+		}
+	case "quo":
+		// Go panics for 0/0 and Inf/Inf
+		if y.Sign() == 0 || (x.IsInf() && y.IsInf()) {
+			return "-"
+		}
+	case "cmp":
+		return strconv.Itoa(x.Cmp(y))
+	default:
+		bad("fop %q", name)
+	}
+	z := new(big.Float).SetPrec(prec).SetMode(mode)
+	switch name {
+	case "add":
+		z.Add(x, y)
+	case "sub":
+		z.Sub(x, y)
+	case "mul":
+		z.Mul(x, y)
+	default:
+		z.Quo(x, y)
+	}
+	return frender(z)
+}
+
+// fmode is a mode's name.
+func fmode(name string) big.RoundingMode {
+	switch name {
+	case "ToNearestEven":
+		return big.ToNearestEven
+	case "ToNearestAway":
+		return big.ToNearestAway
+	case "ToZero":
+		return big.ToZero
+	case "AwayFromZero":
+		return big.AwayFromZero
+	case "ToNegativeInf":
+		return big.ToNegativeInf
+	case "ToPositiveInf":
+		return big.ToPositiveInf
+	}
+	bad("mode %q", name)
+	return 0
+}
+
 func answer(kind string, in string) string {
 	switch kind {
 	case "op":
@@ -174,6 +320,81 @@ func answer(kind string, in string) string {
 	case "parse":
 		b, s, _ := strings.Cut(in, " ")
 		return parse(s, num(b))
+	case "itext":
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			bad("itext %q", in)
+		}
+		return intText(h(f[1]), num(f[0]))
+	case "rparse":
+		if r := rat(in); r != nil {
+			return r.RatString()
+		}
+		return "bad"
+	case "rfloat":
+		fs := strings.Fields(in)
+		if len(fs) != 2 {
+			bad("rfloat %q", in)
+		}
+		r := rat(fs[1])
+		if r == nil {
+			return "bad"
+		}
+		return r.FloatString(num(fs[0]))
+	case "rop":
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			bad("rop %q", in)
+		}
+		return rop(f[0], f[1], f[2])
+	case "ftext":
+		f := strings.Fields(in)
+		if len(f) != 4 {
+			bad("ftext %q", in)
+		}
+		x, ok := fparse(f[3], uint(num(f[0])))
+		if !ok {
+			return "bad"
+		}
+		return x.Text(byte(num(f[1])), num(f[2]))
+	case "ffloat":
+		f := strings.SplitN(in, " ", 2)
+		if len(f) != 2 {
+			bad("ffloat %q", in)
+		}
+		x, ok := fparse(f[1], uint(num(f[0])))
+		if !ok {
+			return "bad"
+		}
+		v, _ := x.Float64()
+		return strconv.FormatInt(int64(math.Float64bits(v)), 10)
+	case "f64text":
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			bad("f64text %q", in)
+		}
+		z, _ := strconv.ParseInt(f[0], 10, 64)
+		x := new(big.Float).SetFloat64(math.Float64frombits(uint64(z)))
+		return x.Text(byte(num(f[1])), num(f[2]))
+	case "fsettext":
+		f := strings.SplitN(in, " ", 5)
+		if len(f) != 5 {
+			bad("fsettext %q", in)
+		}
+		x, _, err := big.ParseFloat(f[4], 0, uint(num(f[0])), big.ToNearestEven)
+		if err != nil {
+			return "bad"
+		}
+		if f[1] != "default" {
+			x.SetMode(fmode(f[1]))
+		}
+		return x.Text(byte(num(f[2])), num(f[3]))
+	case "fop":
+		f := strings.Fields(in)
+		if len(f) != 5 {
+			bad("fop %q", in)
+		}
+		return fop(f[0], f[1], f[2], uint(num(f[3])), fmode(f[4]))
 	case "jacobi":
 		f := strings.Fields(in)
 		if len(f) != 2 {

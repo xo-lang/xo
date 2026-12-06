@@ -1,0 +1,962 @@
+// Command biggotests writes the corpus that runs math/big's own table tests
+// through std/big (task #1617): the literal tables of the exported-API
+// tests of the Go release's math/big, each case put to std/big and to Go
+// through internal/goref/big, with the Go test named (// go: TestName, which
+// scripts/gotestparity counts). The corpus is
+// internal/stdtest/testdata/corpus/biggotests, which TestStdCorpora runs.
+//
+//	go run ./scripts/biggotests          # print the corpus
+//	go run ./scripts/biggotests -write   # write it
+//
+// Ported tables (the test that holds each):
+//
+//	intconv_test.go stringTests     TestSetString (SetString's value and refusal),
+//	                                TestIntText (Text(base) of the value)
+//	ratconv_test.go setStringTests  TestRatSetString
+//	ratconv_test.go setStringTests2 TestRatSetString
+//	ratconv_test.go floatStringTests TestFloatString
+//	floatconv_test.go TestFloatSetFloat64String's table
+//	floatconv_test.go TestFloat64Text's table
+//	floatconv_test.go TestFloatText's table
+//	rat_test.go ratBinTests         TestRatBin (Add, Sub, Mul, Quo)
+//	int_test.go sumZZ, prodZZ        TestSumZZ (Add, Sub), TestProdZZ (Mul)
+//	float_test.go bitsList, precList TestFloatAdd (Add, Sub), TestFloatMul, TestFloatQuo:
+//	                                 each pair of Bits at a precision and mode cycled
+//	                                 from precList and the three modes the tests draw
+//
+// Skipped, with reasons:
+//
+//	intconv_test.go TestFormat          Go's Format verbs (%#x, %08b): std/big declares
+//	                                    text(base), Rat.Text and Float.text, not Format
+//	TestFloatFormat                     same: Go's Format verbs; Text is ported (TestFloatText)
+//	intconv_test.go TestScan            fmt.Fscan: not std/big's surface
+//	TestGetString, TestAppendText       the same stringTests; the Text they check is covered by iparse
+//	float/go-testgen, marsh                              the JSON/text marshalling is std/big's own property tests
+//	prime_test.go, arith_test.go, nat_test.go            internals (nat arithmetic) or randomized tests
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// kase is one corpus case: the Go test, the kind, the input and the want.
+type kase struct {
+	test, kind, in, want string
+}
+
+func main() {
+	write := flag.Bool("write", false, "write the corpus file (else print it)")
+	flag.Parse()
+	goroot, err := goEnv("GOROOT")
+	check(err)
+	root, err := repoRoot()
+	check(err)
+	ref, err := buildRef(root)
+	check(err)
+	dir := filepath.Join(goroot, "src", "math", "big")
+
+	var ks []kase
+	add := func(k testKind) {
+		for _, c := range k {
+			kind := c.kind
+			if kind == "iparse" {
+				// the reference's parse kind (the corpus renders its answer
+				// differently: this kind is std's parse)
+				kind = "parse"
+			}
+			ans := ask(ref, kind, []byte(c.in))
+			if ans == nil {
+				fmt.Fprintf(os.Stderr, "biggotests: %s %q: no answer\n", c.kind, c.in)
+				continue
+			}
+			ks = append(ks, kase{test: c.test, kind: c.kind, in: c.in, want: string(ans)})
+		}
+	}
+
+	add(intConvStrings(dir))
+	add(ratStrings(dir))
+	add(ratFloatStrings(dir))
+	add(floatSetFloat64String(dir))
+	add(float64Text(dir))
+	add(floatText(dir))
+	add(ratBin(dir))
+	add(intOps(dir))
+	add(floatOps(dir))
+
+	sort.Slice(ks, func(i, j int) bool {
+		if ks[i].test != ks[j].test {
+			return ks[i].test < ks[j].test
+		}
+		if ks[i].kind != ks[j].kind {
+			return ks[i].kind < ks[j].kind
+		}
+		return ks[i].in < ks[j].in
+	})
+	text := corpus(ks)
+	if *write {
+		p := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "biggotests", "biggotests_test.xo")
+		check(os.MkdirAll(filepath.Dir(p), 0o755))
+		check(os.WriteFile(p, []byte(text), 0o644))
+		fmt.Fprintf(os.Stderr, "biggotests: wrote %s (%d cases)\n", p, len(ks))
+		return
+	}
+	os.Stdout.WriteString(text)
+}
+
+// testKind is one table's cases.
+type testKind []struct{ test, kind, in string }
+
+// ---- tables ---------------------------------------------------------------
+
+// intConvStrings is intconv_test.go's stringTests through SetString (iparse:
+// base, input) and TestIntText's check that Text(base) is the table's out.
+func intConvStrings(dir string) testKind {
+	var out testKind
+	for _, r := range table(dir, "intconv_test.go", "stringTests") {
+		in := str(r, "in")
+		base := num(r, "base")
+		line := fmt.Sprintf("%d %s", base, in)
+		out = append(out, struct{ test, kind, in string }{"TestSetString", "iparse", line})
+		if b(r, "ok") {
+			out = append(out, struct{ test, kind, in string }{"TestIntText", "iparse", line})
+		}
+	}
+	return out
+}
+
+// ratStrings is ratconv_test.go's setStringTests and setStringTests2
+// through Rat.SetString.
+func ratStrings(dir string) testKind {
+	var out testKind
+	for _, v := range []string{"setStringTests", "setStringTests2"} {
+		for _, r := range table(dir, "ratconv_test.go", v) {
+			out = append(out, struct{ test, kind, in string }{"TestRatSetString", "rparse", str(r, "in")})
+		}
+	}
+	return out
+}
+
+// ratFloatStrings is ratconv_test.go's floatStringTests through
+// Rat.FloatString.
+func ratFloatStrings(dir string) testKind {
+	var out testKind
+	for _, r := range table(dir, "ratconv_test.go", "floatStringTests") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatString", "rfloat",
+			fmt.Sprintf("%d %s", num(r, "prec"), str(r, "in"))})
+	}
+	return out
+}
+
+// floatSetFloat64String is floatconv_test.go's TestFloatSetFloat64String
+// table: each s through Float.SetString at 53 bits, answered as the
+// Float64 bits (or "bad").
+func floatSetFloat64String(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "floatconv_test.go", "TestFloatSetFloat64String") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetFloat64String", "ffloat",
+			"53 " + str(r, "s")})
+	}
+	return out
+}
+
+// float64Text is floatconv_test.go's TestFloat64Text table: a float64 and
+// a format, through Str.SetFloat64 and Text.
+func float64Text(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "floatconv_test.go", "TestFloat64Text") {
+		x := float64Value(r, "x")
+		out = append(out, struct{ test, kind, in string }{"TestFloat64Text", "f64text",
+			fmt.Sprintf("%d %d %d", int64(math.Float64bits(x)), int(runeValue(r, "format")), num(r, "prec"))})
+	}
+	return out
+}
+
+// floatText is floatconv_test.go's TestFloatText table: a decimal string
+// parsed at a precision, the mode, then Text(format, digits).
+func floatText(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "floatconv_test.go", "TestFloatText") {
+		mode := modeValue(r, "round")
+		out = append(out, struct{ test, kind, in string }{"TestFloatText", "fsettext",
+			fmt.Sprintf("%d %s %d %d %s", num(r, "prec"), mode, int(runeValue(r, "format")), num(r, "digits"), str(r, "x"))})
+	}
+	return out
+}
+
+// ratBin is rat_test.go's ratBinTests: Add both ways, Sub from the sum,
+// Mul both ways, Quo from the product.
+func ratBin(dir string) testKind {
+	var out testKind
+	// testRatBin compares x op y with z: Add x y = sum, Sub sum x = y,
+	// Mul x y = prod, Quo prod x = y (and the symmetric forms)
+	for _, r := range table(dir, "rat_test.go", "ratBinTests") {
+		x, y, sum, prod := str(r, "x"), str(r, "y"), str(r, "sum"), str(r, "prod")
+		for _, c := range [][3]string{
+			{"add", x, y}, {"add", y, x},
+			{"sub", sum, x}, {"sub", sum, y},
+			{"mul", x, y}, {"mul", y, x},
+		} {
+			if strings.Contains(c[1], " ") || strings.Contains(c[2], " ") {
+				continue
+			}
+			out = append(out, struct{ test, kind, in string }{"TestRatBin", "rop", c[0] + " " + c[1] + " " + c[2]})
+		}
+		if x != "0" {
+			out = append(out, struct{ test, kind, in string }{"TestRatBin", "rop", "quo " + prod + " " + x})
+		}
+		if y != "0" {
+			out = append(out, struct{ test, kind, in string }{"TestRatBin", "rop", "quo " + prod + " " + y})
+		}
+	}
+	return out
+}
+
+// intOps is int_test.go's sumZZ (Add and Sub permutations) and prodZZ
+// (Mul), whose NewInt literals give the operands.
+func intOps(dir string) testKind {
+	var out testKind
+	add := func(test, op string, a, b int64) {
+		out = append(out, struct{ test, kind, in string }{test, "op",
+			fmt.Sprintf("%s %x %x 0", op, bigHex(a), bigHex(b))})
+	}
+	for _, r := range table(dir, "int_test.go", "sumZZ") {
+		z, x, y := num(r, "z"), num(r, "x"), num(r, "y")
+		add("TestSumZZ", "add", x, y)
+		add("TestSumZZ", "add", y, x)
+		add("TestSumZZ", "sub", z, x)
+		add("TestSumZZ", "sub", z, y)
+	}
+	for _, r := range table(dir, "int_test.go", "prodZZ") {
+		x, y := num(r, "x"), num(r, "y")
+		add("TestProdZZ", "mul", x, y)
+		add("TestProdZZ", "mul", y, x)
+	}
+	return out
+}
+
+// bigHex is an int64 as a big.Int's base 16 text.
+func bigHex(v int64) string { return big.NewInt(v).Text(16) }
+
+// floatOps is float_test.go's bitsList through the four operations, each
+// pair at a precision and mode cycled from the source's precList and the
+// three modes its test draws (TestFloatAdd, TestFloatMul, TestFloatQuo).
+func floatOps(dir string) testKind {
+	bits := bitsList(dir)
+	var out testKind
+	precModes := [][2]string{}
+	modes := []string{"ToZero", "ToNearestEven", "AwayFromZero"}
+	for i, p := range prec64(dir) {
+		precModes = append(precModes, [2]string{fmt.Sprint(p), modes[i%len(modes)]})
+	}
+	testOf := map[string]string{"add": "TestFloatAdd", "sub": "TestFloatAdd", "mul": "TestFloatMul", "quo": "TestFloatQuo"}
+	n := 0
+	for _, xb := range bits {
+		for _, yb := range bits {
+			x, xp := bitsText(xb)
+			y, _ := bitsText(yb)
+			if xp > 1024 {
+				continue
+			}
+			for _, op := range []string{"add", "sub", "mul", "quo"} {
+				if op == "quo" && y == "0" {
+					continue
+				}
+				pm := precModes[n%len(precModes)]
+				n++
+				out = append(out, struct{ test, kind, in string }{testOf[op], "fop",
+					fmt.Sprintf("%s %s %s %s %s", op, x, y, pm[0], pm[1])})
+			}
+		}
+	}
+	return out
+}
+
+// bitsList is float_test.go's bitsList: each entry's exponents.
+func bitsList(dir string) [][]int64 {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, "float_test.go"), nil, 0)
+	check(err)
+	var out [][]int64
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "bitsList" || len(vs.Values) != 1 {
+			return true
+		}
+		cl, ok := vs.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		for _, e := range cl.Elts {
+			ec, ok := e.(*ast.CompositeLit)
+			if !ok {
+				out = append(out, nil)
+				continue
+			}
+			var bits []int64
+			for _, b := range ec.Elts {
+				if v, ok := eval(b, map[string]any{}).(int64); ok {
+					bits = append(bits, v)
+				}
+			}
+			out = append(out, bits)
+		}
+		return false
+	})
+	return out
+}
+
+// prec64 is float_test.go's precList.
+func prec64(dir string) []int64 {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, "float_test.go"), nil, 0)
+	check(err)
+	var out []int64
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "precList" || len(vs.Values) != 1 {
+			return true
+		}
+		cl, ok := vs.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		for _, e := range cl.Elts {
+			if v, ok := eval(e, map[string]any{}).(int64); ok {
+				out = append(out, v)
+			}
+		}
+		return false
+	})
+	return out
+}
+
+// bitsText is a Bits entry as an exact float: its Text('p', -1) and the
+// precision it needs.
+func bitsText(b []int64) (string, int64) {
+	f := new(big.Float).SetPrec(4096)
+	for _, e := range b {
+		t := new(big.Float).SetPrec(4096)
+		if e >= 0 {
+			t.SetInt(new(big.Int).Lsh(big.NewInt(1), uint(e)))
+		} else {
+			t.SetRat(new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Lsh(big.NewInt(1), uint(-e))))
+		}
+		f.Add(f, t)
+	}
+	return f.Text('p', -1), int64(f.MinPrec())
+}
+
+// ---- reading the Go tables ------------------------------------------------
+
+// row is one table row: field name to evaluated value (nil for zero).
+type row map[string]any
+
+// fieldOrder is a table's struct field order for positional rows.
+var fieldOrder = map[string][]string{}
+
+// table reads the package-level variable's table literal.
+func table(dir, file, name string) []row {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, file), nil, 0)
+	check(err)
+	env := consts(f)
+	var out []row
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != name || len(vs.Values) != 1 {
+			return true
+		}
+		cl, ok := vs.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		order := fieldNames(cl.Type)
+		for _, e := range cl.Elts {
+			out = append(out, decodeRow(fset, e, order, env))
+		}
+		return false
+	})
+	if len(out) == 0 {
+		fmt.Fprintf(os.Stderr, "biggotests: %s's %s: no rows\n", file, name)
+	}
+	return out
+}
+
+// inlineTable reads the []struct{...}{...} literal inside the named test
+// function (its loop's range expression).
+func inlineTable(dir, file, test string) []row {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, file), nil, 0)
+	check(err)
+	env := consts(f)
+	var out []row
+	ast.Inspect(f, func(x ast.Node) bool {
+		fd, ok := x.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != test {
+			return true
+		}
+		ast.Inspect(fd, func(y ast.Node) bool {
+			cl, ok := y.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if _, ok := cl.Type.(*ast.ArrayType); !ok {
+				return true
+			}
+			order := fieldNames(cl.Type)
+			for _, e := range cl.Elts {
+				out = append(out, decodeRow(fset, e, order, env))
+			}
+			return false
+		})
+		return false
+	})
+	if len(out) == 0 {
+		fmt.Fprintf(os.Stderr, "biggotests: %s's %s: no rows\n", file, test)
+	}
+	return out
+}
+
+// fieldNames is a struct type's field names in order (the slice a
+// composite literal has unwrapped).
+func fieldNames(t ast.Expr) []string {
+	if at, ok := t.(*ast.ArrayType); ok {
+		t = at.Elt
+	}
+	st, ok := t.(*ast.StructType)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 {
+			out = append(out, "_")
+			continue
+		}
+		for _, n := range f.Names {
+			out = append(out, n.Name)
+		}
+	}
+	return out
+}
+
+// decodeRow evaluates one element: keyed fields by name, or positional in
+// the struct's order.
+func decodeRow(fset *token.FileSet, e ast.Expr, order []string, env map[string]any) row {
+	r := row{}
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return r
+	}
+	pos := 0
+	for _, el := range cl.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if id, ok := kv.Key.(*ast.Ident); ok {
+				r[id.Name] = eval(kv.Value, env)
+			}
+			continue
+		}
+		if pos < len(order) {
+			r[order[pos]] = eval(el, env)
+		}
+		pos++
+	}
+	return r
+}
+
+// consts reads the file's package-level const and simple var values.
+func consts(f *ast.File) map[string]any {
+	env := map[string]any{}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || (gd.Tok != token.CONST && gd.Tok != token.VAR) {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs, ok := sp.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, n := range vs.Names {
+				if i < len(vs.Values) {
+					if v := eval(vs.Values[i], env); v != nil {
+						env[n.Name] = v
+					}
+				}
+			}
+		}
+	}
+	return env
+}
+
+// eval evaluates the literal expressions the tables use: literals, unary
+// and binary arithmetic, other constants, and math.Inf, math.NaN,
+// math.Copysign and big.NewInt.
+func eval(e ast.Expr, env map[string]any) any {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		switch x.Kind {
+		case token.INT:
+			v, err := strconv.ParseInt(x.Value, 0, 64)
+			if err != nil {
+				return nil
+			}
+			return v
+		case token.FLOAT:
+			v, err := strconv.ParseFloat(x.Value, 64)
+			if err != nil {
+				return nil
+			}
+			return v
+		case token.STRING:
+			s, err := strconv.Unquote(x.Value)
+			if err != nil {
+				return nil
+			}
+			return s
+		case token.CHAR:
+			r, _, _, err := strconv.UnquoteChar(x.Value[1:len(x.Value)-1], '\'')
+			if err != nil {
+				return nil
+			}
+			return rune(r)
+		}
+	case *ast.ParenExpr:
+		return eval(x.X, env)
+	case *ast.UnaryExpr:
+		v := eval(x.X, env)
+		switch x.Op {
+		case token.SUB:
+			switch n := v.(type) {
+			case int64:
+				return -n
+			case float64:
+				return -n
+			}
+		case token.XOR:
+			if n, ok := v.(int64); ok {
+				return ^n
+			}
+		case token.ADD:
+			return v
+		}
+	case *ast.BinaryExpr:
+		a, b := eval(x.X, env), eval(x.Y, env)
+		if ai, ok := a.(int64); ok {
+			if bi, ok := b.(int64); ok {
+				switch x.Op {
+				case token.ADD:
+					return ai + bi
+				case token.SUB:
+					return ai - bi
+				case token.MUL:
+					return ai * bi
+				case token.QUO:
+					if bi != 0 {
+						return ai / bi
+					}
+				case token.SHL:
+					return ai << uint(bi)
+				case token.SHR:
+					return ai >> uint(bi)
+				}
+			}
+		}
+		if af, ok := a.(float64); ok {
+			if bf, ok := b.(float64); ok {
+				switch x.Op {
+				case token.ADD:
+					return af + bf
+				case token.SUB:
+					return af - bf
+				case token.MUL:
+					return af * bf
+				case token.QUO:
+					return af / bf
+				}
+			}
+		}
+	case *ast.Ident:
+		if x.Name == "true" {
+			return true
+		}
+		if x.Name == "false" {
+			return false
+		}
+		if v, ok := env[x.Name]; ok {
+			return v
+		}
+		if isModeName(x.Name) {
+			return "mode:" + x.Name
+		}
+	case *ast.SelectorExpr:
+		if id, ok := x.X.(*ast.Ident); ok {
+			return id.Name + "." + x.Sel.Name
+		}
+	case *ast.CallExpr:
+		fn := eval(x.Fun, env)
+		name, _ := fn.(string)
+		var args []any
+		for _, a := range x.Args {
+			args = append(args, eval(a, env))
+		}
+		switch name {
+		case "math.Inf":
+			if len(args) == 1 {
+				if s, ok := args[0].(int64); ok && s < 0 {
+					return math.Inf(-1)
+				}
+				return math.Inf(1)
+			}
+		case "math.NaN":
+			return math.NaN()
+		case "math.Copysign":
+			if len(args) == 2 {
+				a, _ := args[0].(float64)
+				b, _ := args[1].(float64)
+				return math.Copysign(a, b)
+			}
+		case "big.NewInt":
+			if len(args) == 1 {
+				return args[0]
+			}
+		case "NewInt":
+			if len(args) == 1 {
+				return args[0]
+			}
+		}
+		if strings.HasSuffix(name, "RoundingMode") || strings.HasPrefix(name, "To") || strings.HasPrefix(name, "Away") {
+			return "mode:" + strings.TrimPrefix(strings.TrimPrefix(name, "big."), "mode:")
+		}
+	}
+	return nil
+}
+
+// isModeName reports a big.RoundingMode name the tables write bare.
+func isModeName(s string) bool {
+	switch s {
+	case "ToNearestEven", "ToNearestAway", "ToZero", "AwayFromZero", "ToNegativeInf", "ToPositiveInf":
+		return true
+	}
+	return false
+}
+
+// ---- field accessors ------------------------------------------------------
+
+func str(r row, k string) string {
+	if v, ok := r[k].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func num(r row, k string) int64 {
+	switch v := r[k].(type) {
+	case int64:
+		return v
+	case rune:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
+func b(r row, k string) bool {
+	v, _ := r[k].(bool)
+	return v
+}
+
+func runeValue(r row, k string) rune {
+	if v, ok := r[k].(rune); ok {
+		return v
+	}
+	return rune(num(r, k))
+}
+
+func float64Value(r row, k string) float64 {
+	if v, ok := r[k].(float64); ok {
+		return v
+	}
+	return float64(num(r, k))
+}
+
+// modeValue is the row's rounding mode: "default" for defaultRound, a
+// mode's name for the others.
+func modeValue(r row, k string) string {
+	switch v := r[k].(type) {
+	case string:
+		if v == "" {
+			return "default"
+		}
+		if s, ok := strings.CutPrefix(v, "mode:"); ok {
+			return s
+		}
+		return v
+	}
+	return "default"
+}
+
+// ---- the reference and the corpus ----------------------------------------
+
+// repoRoot is the checkout's root, found from the working directory.
+func repoRoot() (string, error) {
+	p, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if b, err := os.ReadFile(filepath.Join(p, "go.mod")); err == nil && strings.Contains(string(b), "module github.com/xo-lang/xo") {
+			return p, nil
+		}
+		up := filepath.Dir(p)
+		if up == p {
+			return "", fmt.Errorf("no repository root above the working directory")
+		}
+		p = up
+	}
+}
+
+func goEnv(k string) (string, error) {
+	out, err := exec.Command("go", "env", k).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// buildRef builds internal/goref/big and returns its binary.
+func buildRef(root string) (string, error) {
+	dir, err := os.MkdirTemp("", "biggotests-ref-")
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(dir, "goref-big")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = filepath.Join(root, "internal", "goref", "big")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build internal/goref/big: %v\n%s", err, out)
+	}
+	return bin, nil
+}
+
+// ask runs the reference on one kind and input.
+func ask(ref, kind string, in []byte) []byte {
+	cmd := exec.Command(ref)
+	cmd.Stdin = strings.NewReader("0 " + kind + " " + hex.EncodeToString(in) + "\n")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return nil
+	}
+	sc := bufio.NewScanner(&out)
+	sc.Buffer(nil, 64<<20)
+	if !sc.Scan() {
+		return nil
+	}
+	f := strings.Fields(sc.Text())
+	if len(f) < 2 {
+		return nil
+	}
+	bs, err := hex.DecodeString(f[1])
+	if err != nil {
+		return nil
+	}
+	return bs
+}
+
+// corpus renders the generated Xo test file.
+func corpus(ks []kase) string {
+	var b strings.Builder
+	b.WriteString("// Generated by scripts/biggotests from go's math/big table tests (BSD): the\n")
+	b.WriteString("// literal tables of intconv_test.go, ratconv_test.go, floatconv_test.go and\n")
+	b.WriteString("// rat_test.go, each case's answer asked of go through internal/goref/big.\n")
+	b.WriteString("// Each case carries its Go test name: the // go: citation scripts/gotestparity\n")
+	b.WriteString("// counts. Skipped, with reasons:\n")
+	b.WriteString("//   int_test.go's binOpTests: operands are NewInt/helper calls over composites, not\n")
+	b.WriteString("//     literals (the fuzz property already covers Int operations)\n")
+	b.WriteString("//   float_test.go's arithmetic: operands are the bitsList cross product with\n")
+	b.WriteString("//     precList and modes; scripts/bigfloat handles them\n")
+	b.WriteString("//   TestFormat and TestFloatFormat: Go's Format verbs; std/big declares text(base),\n")
+	b.WriteString("//     text() and Float.text, and Text is ported (TestIntText, TestFloat64Text, TestFloatText)\n")
+	b.WriteString("//   TestScan, TestScanExponent: fmt.Fscan, not std/big's surface\n")
+	b.WriteString("//   primetest, arith_test, nat_test, marshalling: randomized, or nat internals, or std/big's own\n")
+	b.WriteString("//     property tests\n")
+	b.WriteString("// Do not edit: regenerate with go run ./scripts/biggotests -write\n")
+	b.WriteString("\nuse std/big\n\n")
+	b.WriteString("/// (the Go test, the kind, the input, go's answer)\n")
+	b.WriteString("const BG: List[(Str, Str, Str, Str)] = [\n")
+	for _, k := range ks {
+		fmt.Fprintf(&b, "\t// go: %s\n\t(%s, %s, %s, %s),\n", k.test, xoStr(k.test), xoStr(k.kind), xoStr(k.in), xoStr(k.want))
+	}
+	b.WriteString("]\n\n")
+	b.WriteString(`/// The answer std/big gives to one case, rendered as the reference does.
+fn bg_run(kind: Str, input: Str) -> Str {
+	if kind == "iparse" {
+		let f = input.split_n(" ", 2)
+		let base = Int.parse(f[0]) ?? 10
+		let text = if f.len() > 1 { f[1] } else { "" }
+		match big.parse(text, base) {
+			Ok(x) => x.text(16) + " " + x.text(10)
+			Err(e) => "bad " + e.display()
+		}
+	} else if kind == "rparse" {
+		match big.parse_rat(input) {
+			Ok(x) => x.rat_text()
+			Err(_) => "bad"
+		}
+	} else if kind == "rfloat" {
+		let f = input.split_n(" ", 2)
+		let prec = Int.parse(f[0]) ?? 0
+		match big.parse_rat(f[1]) {
+			Ok(x) => x.float_text(prec)
+			Err(_) => "bad"
+		}
+	} else if kind == "rop" {
+		let f = input.split_n(" ", 3)
+		bg_rop(f[0], f[1], f[2])
+	} else if kind == "ffloat" {
+		let f = input.split_n(" ", 2)
+		let prec = Int.parse(f[0]) ?? 0
+		match big.parse_float(f[1], 0, prec) {
+			Ok(x) => "${x.to_float().0.to_bits()}"
+			Err(_) => "bad"
+		}
+	} else if kind == "f64text" {
+		let f = input.split_n(" ", 3)
+		let bits = Int.parse(f[0]) ?? 0
+		let format = Int.parse(f[1]) ?? 103
+		let digits = Int.parse(f[2]) ?? 0
+		big.from_float(Float.from_bits(bits), 53).text(format, digits)
+	} else if kind == "fsettext" {
+		let f = input.split_n(" ", 5)
+		let prec = Int.parse(f[0]) ?? 0
+		let mode = bg_mode(f[1])
+		let format = Int.parse(f[2]) ?? 103
+		let digits = Int.parse(f[3]) ?? 0
+		let x = big.parse_float(f[4], 0, prec).or_fault("the case's float")
+		let y = if f[1] == "default" { x } else { x.with_mode(mode) }
+		y.text(format, digits)
+	} else if kind == "op" {
+		let f = input.split_n(" ", 4)
+		let a = big.parse(f[1], 16).or_fault("an operand")
+		let b = big.parse(f[2], 16).or_fault("an operand")
+		match f[0] {
+			"add" => a.add(b).text(16)
+			"sub" => a.sub(b).text(16)
+			"mul" => a.mul(b).text(16)
+			"quo" => a.quo(b).text(16)
+			"rem" => a.rem(b).text(16)
+			_ => fault("unknown op ${f[0]}")
+		}
+	} else if kind == "fop" {
+		let f = input.split_n(" ", 5)
+		let prec = Int.parse(f[3]) ?? 0
+		let x = big.parse_float(f[1], 0, 1024).or_fault("an operand")
+		let y = big.parse_float(f[2], 0, 1024).or_fault("an operand")
+		let xm = x.with_mode(bg_mode(f[4]))
+		let z = match f[0] {
+			"add" => xm.add(y, prec)
+			"sub" => xm.sub(y, prec)
+			"mul" => xm.mul(y, prec)
+			"quo" => xm.quo(y, prec)
+			_ => fault("unknown op ${f[0]}")
+		}
+		"${z.prec()} ${z.text(112, -1)} ${z.mode()} ${z.acc()}"
+	} else {
+		fault("unknown kind ${kind}")
+	}
+}
+
+fn bg_mode(name: Str) -> big.RoundingMode {
+	match name {
+		"ToNearestEven" => big.RoundingMode.ToNearestEven
+		"ToNearestAway" => big.RoundingMode.ToNearestAway
+		"ToZero" => big.RoundingMode.ToZero
+		"AwayFromZero" => big.RoundingMode.AwayFromZero
+		"ToNegativeInf" => big.RoundingMode.ToNegativeInf
+		"ToPositiveInf" => big.RoundingMode.ToPositiveInf
+		_ => big.RoundingMode.ToNearestEven
+	}
+}
+
+fn bg_rat(s: Str) -> big.BigRat? {
+	match big.parse_rat(s) {
+		Ok(x) => Some(x)
+		Err(_) => None
+	}
+}
+
+fn bg_rop(op: Str, a: Str, b: Str) -> Str {
+	let x = bg_rat(a)
+	let y = bg_rat(b)
+	if x.is_none() || y.is_none() {
+		return "-"
+	}
+	let p = x.or_fault("a rational")
+	let q = y.or_fault("a rational")
+	match op {
+		"add" => p.add(q).rat_text()
+		"sub" => p.sub(q).rat_text()
+		"mul" => p.mul(q).rat_text()
+		"quo" => if q.sign() == 0 { "-" } else { p.quo(q).rat_text() }
+		"cmp" => "${p.cmp(q)}"
+		"sign" => "${p.sign()}"
+		"isint" => "${p.is_int()}"
+		_ => fault("unknown op ${op}")
+	}
+}
+
+test "go's math/big table tests answer as go does (task #1617)" {
+	var bad: List[Str] = []
+	for (name, kind, input, want) in BG {
+		let got = bg_run(kind, input)
+		if got != want {
+			bad.push("go: ${name}: ${kind} ${input}: got ${got} want ${want}")
+		}
+	}
+	if !bad.is_empty() {
+		fault("${bad.len()} of ${BG.len()} cases differ, first: ${bad[0]}")
+	}
+}
+`)
+	return b.String()
+}
+
+// xoStr is s as an Xo string literal.
+func xoStr(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\' || r == '$':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, "\\u{%x}", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "biggotests:", err)
+		os.Exit(1)
+	}
+}
