@@ -254,3 +254,165 @@ test "a port with one sign before its digits is Go's parsePort" uses (net, clock
   }
   expect(bad.join("\n")) == ""
 }
+
+// The reference property (decision 0764 items 7 and 9, task #1505): the
+// old differential (internal/stdtest TestUdpFuzz, scripts/udpdiff) as
+// steps drawn by the generator, std/udp's answer compared with Go's net
+// package through internal/goref/udp.
+const UDF_HOSTS: List[Str] = ["127.0.0.1", "0.0.0.0", "[::1]", "[::]", "localhost", "", "::1", "[127.0.0.1]", "[::1", "::1]", "127.0.0.1.", "[::ffff:127.0.0.1]", "127.0.0.01", "127.000.0.1", "[0:0:0:0:0:0:0:1]", "[::1%]"]
+
+const UDF_BAD_PORTS: List[Str] = ["", "-1", "+0", "65536", "70000", "99999999999999999999", "0x10", "1e3", "00", "000053", "-0"]
+
+/// The port texts near Go's parsePort (task #1450): one sign before the
+/// digits, digit runs at and past the 16-bit and 32-bit ends, two signs,
+/// hex, and empty. A service name
+/// ("domain", "ntp") is left out as the port test above leaves it out:
+/// the system's services file maps it to a port this process may not
+/// bind, and Go's error text then is the system's, not the reference's.
+const UDF_PORT_TEXTS: List[Str] = ["", "0", "+0", "-0", "+", "-", "00", "+00", "-00", "12345", "+12345", "-12345", "65535", "+65535", "-65535", "65536", "+65536", "-65536", "4294967296", "99999999999", "-99999999999", "99999999999999999999", "++0", "+-0", "-+0", "--0", "0x10", "1e3", "1+2", "٣٠"]
+
+fn udf_addr(g: testing.Gen, listen: Bool) -> Str {
+  let h = g.pick(UDF_HOSTS)
+  var p = ""
+  let r = g.int_in(0, 2)
+  if r == 0 {
+    p = g.pick(UDF_BAD_PORTS)
+  } else if listen {
+    p = "0"
+  } else {
+    p = "${g.int_in(1, 65535)}"
+  }
+  let k = g.int_in(0, 11)
+  if k == 0 {
+    return h + p
+  }
+  if k == 1 {
+    return h + "::" + p
+  }
+  h + ":" + p
+}
+
+fn udf_port(g: testing.Gen) -> Str {
+  if g.int_in(0, 3) != 0 {
+    return g.pick(UDF_PORT_TEXTS)
+  }
+  var s = ""
+  for _ in 0..g.int_in(0, 12) {
+    s = s + "${g.int_in(0, 9)}"
+  }
+  if g.int_in(0, 2) == 0 && s != "" {
+    let i = g.int_in(0, s.len())
+    s = s[..i] + g.pick(["-", "+", "x", "1"]) + s[i..]
+  }
+  if g.int_in(0, 3) == 0 {
+    s = g.pick(["-", "+"]) + s
+  }
+  s
+}
+
+fn udf_line(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 9)
+  if k < 3 {
+    return "listen " + udf_addr(g, true)
+  }
+  if k < 5 {
+    return "dial " + udf_addr(g, false)
+  }
+  if k < 7 {
+    return "port " + udf_port(g)
+  }
+  let via = if g.int_in(0, 1) == 0 { "dial" } else { "to" }
+  var n = 0
+  let r = g.int_in(0, 3)
+  if r == 0 {
+    n = g.int_in(0, 15)
+  } else if r == 1 {
+    n = 9000 - g.int_in(0, 63)
+  } else {
+    n = g.int_in(0, 9000)
+  }
+  var max = 1 + g.int_in(0, n + 15)
+  if g.int_in(0, 2) == 0 {
+    max = 65535
+  }
+  "send ${via} ${n} ${max} ${g.int_in(0, 255)}"
+}
+
+fn udf_payload(n: Int, seed: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  for k in 0..n {
+    b.write_byte(UInt8((seed + 7 * k) % 256))
+  }
+  b.freeze()
+}
+
+fn udf_show(d: Bytes) -> Str {
+  let n = d.len()
+  let head = if n > 8 { d[0..8] } else { d }
+  let tail = if n > 8 { d[n - 8..n] } else { d }
+  "${n} ${head.to_hex()} ${tail.to_hex()}"
+}
+
+/// One step's answer, as scripts/udpdiff/xo prints it.
+fn udf_step(net: Net, w: List[Str]) -> Str ! NetErr uses (net, net.dial, net.listen) {
+  match w[0] {
+    "listen" => {
+      let c = listen(net, w[1])?
+      c.close()
+      Ok("ok")
+    }
+    "dial" => {
+      let c = dial(net, w[1])?
+      c.close()
+      Ok("ok")
+    }
+    "port" => match listen(net, "127.0.0.1:" + w[1]) {
+      Ok(c) => {
+        c.close()
+        Ok("ok")
+      }
+      Err(e) => Ok("${e}")
+    }
+    _ => {
+      let n = Int.parse(w[2]) ?? 0
+      let max = Int.parse(w[3]) ?? 1
+      let seed = Int.parse(w[4]) ?? 0
+      let a = listen(net, "127.0.0.1:0")?
+      let via_dial = w[1] == "dial"
+      let b = if via_dial { dial(net, a.local_addr())? } else { listen(net, "127.0.0.1:0")? }
+      let data = udf_payload(n, seed)
+      if via_dial {
+        b.write(data)?
+      } else {
+        b.write_to(data, a.local_addr())?
+      }
+      let (got, from) = a.read_from(max)?
+      let first = "${udf_show(got)} ${if from == b.local_addr() { "peer" } else { "other ${from}" }}"
+      let back = udf_payload(n, seed + 1)
+      a.write_to(back, from)?
+      let second = if via_dial {
+        "${udf_show(b.read(max)?)} peer"
+      } else {
+        let (d, f2) = b.read_from(max)?
+        "${udf_show(d)} ${if f2 == a.local_addr() { "peer" } else { "other ${f2}" }}"
+      }
+      a.close()
+      b.close()
+      Ok("${first}\n${second}")
+    }
+  }
+}
+
+test "std/udp answers as Go's net package (reference internal/goref/udp)" for g: testing.Gen uses net {
+  testing.reference("udp")
+  let line = udf_line(g)
+  let got = match udf_step(os.net, line.split(" ")) {
+    Ok(s) => s
+    Err(_) => "error"
+  }
+  // a parsed port this process may not bind fails in the system, with
+  // a text that is the system's, not parsePort's
+  if !got.contains("bind:") {
+    g.expect("step", line.bytes(), got.bytes().to_hex())
+  }
+}

@@ -259,16 +259,17 @@ fn selected(o: TestOpts, t: TestInfo) -> Bool {
 }
 
 /// Whether `xo test --fuzz --real` runs property test t though it declares
-/// effects a real peer needs (decision 0764 addendum, task #1519): the
-/// loopback listener and dialer a peer fixture uses (net.listen, net.dial)
-/// and the Mutex its serve script shares (sync), each named exactly; any
-/// other effect keeps the test out even with --real.
+/// effects a real peer needs (decision 0764 addendum, tasks #1519 and
+/// #1505): the loopback listener and dialer a peer fixture uses
+/// (net.listen, net.dial), a datagram socket's reads and writes (net, the
+/// dns and udp peers) and the Mutex a serve script shares (sync), each
+/// named exactly; any other effect keeps the test out even with --real.
 fn fuzz_peer(t: TestInfo) -> Bool {
   if !t.prop || t.effects.is_empty() {
     return false
   }
   for e in t.effects {
-    if e != "net.listen" && e != "net.dial" && e != "sync" && e != "rand" && e != "clock" {
+    if e != "net" && e != "net.listen" && e != "net.dial" && e != "sync" && e != "rand" && e != "clock" {
       return false
     }
   }
@@ -290,6 +291,17 @@ fn fuzz_fakes(t: TestInfo) -> Bool {
     }
   }
   true
+}
+
+/// The environment word that gives a run of t its real capabilities
+/// (`XO_TEST_REAL`, decision 0120), none for a test without effects. A
+/// fuzzed peer property (fuzz_peer) runs its cases in the serving binary
+/// too, so the word goes into every run's environment (task #1505).
+fn real_words(t: TestInfo) -> List[Str] {
+  if t.effects.is_empty() {
+    return []
+  }
+  ["XO_TEST_REAL=${t.effects.join(",")}"]
 }
 
 /// Whether name contains one of run's `|` separated texts (every name
@@ -395,10 +407,12 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
       } else {
         out = run_property(os, bin, limit, t, s, if o.cases <= 0 { 100 } else { o.cases }, o.single, rw)
       }
-    } else if !t.effects.is_empty() && !(o.fuzz && fuzz_fakes(t)) {
+    } else if !t.effects.is_empty() && !(o.fuzz && fuzz_fakes(t)) && !(o.fuzz && o.real && fuzz_peer(t)) {
       // real capabilities for the declared effects (decision 0120); what
       // a test with real stdio printed goes where the Go backend's test
-      // binary prints it
+      // binary prints it. A peer property under --fuzz --real goes to
+      // run_fuzz below instead: one run per case, not one per process
+      // (task #1505).
       let (oc, pc) = run_test_env(os, bin, limit, t, s, ["XO_TEST_REAL=${t.effects.join(",")}"] + prof_words(o))
       out = oc
       if t.effects.contains("stdio") {
@@ -1291,7 +1305,7 @@ fn corpus_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single
       Ok(v) => v
       Err(why) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${why}\n"})
     }
-    let (out, pc) = run_test_env(os, bin, limit, t, seed, ["XO_PROP_REPLAY=${join_choices(cs)}"] + cw)
+    let (out, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + ["XO_PROP_REPLAY=${join_choices(cs)}"] + cw)
     if out.status == "fail" {
       return Some(prop_failed_on(os, bin, limit, t, seed, p, out, pc, single, cw))
     }
@@ -1591,18 +1605,18 @@ fn serve_run(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, replay: 
 /// process of its own.
 fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, fields: Str, alone: List[Str], srv: Server, cw: List[Str]) -> (Outcome, PropCase, Server) {
   if srv.off {
-    let (o, pc) = run_test_env(os, bin, limit, t, seed, alone)
+    let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
     return (o, pc, srv)
   }
   var s = srv
   if s.child.is_none() {
-    match test_cmd(os, bin, t.dir, ["XO_TEST=${t.index}", "XO_TEST_SEED=${seed}", "XO_TEST_SERVE=1"] + cw).spawn() {
+    match test_cmd(os, bin, t.dir, ["XO_TEST=${t.index}", "XO_TEST_SEED=${seed}", "XO_TEST_SERVE=1"] + real_words(t) + cw).spawn() {
       Ok(c) => {
         s.child = Some(c)
         s.runs = 0
       }
       Err(_) => {
-        let (o, pc) = run_test_env(os, bin, limit, t, seed, alone)
+        let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
         return (o, pc, s)
       }
     }
@@ -1613,7 +1627,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
   }
   if c.write("${t.index}/${seed}/${fields}\n".bytes()).is_err() {
     serve_end(s)
-    let (o, pc) = run_test_env(os, bin, limit, t, seed, alone)
+    let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
     return (o, pc, Server{})
   }
   // the run's lines up to XO-TEST-END; a watchdog kills the binary
@@ -1680,7 +1694,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
     let (o, pc) = parse_run(out, err.freeze().to_str() ?? "", code)
     return (o, pc, Server{})
   }
-  let (o, pc) = run_test_env(os, bin, limit, t, seed, alone)
+  let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
   (o, pc, Server{})
 }
 

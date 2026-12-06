@@ -1,5 +1,28 @@
 # std/dns changes
 
+## 2026-12-05: test: hostile DNS answers against Go's net.Resolver; the fuzz harness retired (task #1505)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1505 (the dns fuzz harness, retired)
+- Go reference: net.Resolver (PreferGo, its Dial) through internal/goref/dns's client kind, which replays the drawn answer bytes on a loopback server of its own
+- Test: std/dns_test.xo "std/dns reads what Go's net.Resolver reads from one hostile server (task #1505)": 3000 cases on each of seeds 1 to 4 pass
+- Timing: none
+
+The property draws an MX, TXT, SRV, CNAME, NS or PTR question, an
+answer of 0 to 5 records whose names are valid, invalid or compressed,
+an rcode, a lame referral or a truncated UDP answer, then mutates the
+records (RDLENGTH, cuts, changed bytes, compression pointers, counts).
+std/dns and Go read one Xo loopback server (std/udp, and TCP on the
+same port for a truncated answer); the reference builds the same reply
+from its own resolver's query. std/dns's stricter answer loop is
+modelled: a reply it refuses is "cannot unmarshal DNS message" even
+where Go's parser keeps the records. A changed cname case is not drawn:
+std/dns ignores a target that is not a domain name and answers its
+previous lookup's error where Go reports the invalid names (ask #702).
+internal/stdtest/dnsfuzz_test.go, scripts/dnsdiff and TestDnsFuzz's
+stdproven line go; the fuzz rotation runs the property.
+
 ## 2026-12-05: docs: the CNAME error text under SERVFAIL and REFUSED is a known difference from Go
 
 - Kind: docs

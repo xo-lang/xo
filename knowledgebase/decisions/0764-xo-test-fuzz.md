@@ -188,11 +188,19 @@ property closes over a Mutex). Both sides render their client's result
 the same way; corpus files store the served bytes as the input and Go's
 result as `want`.
 
-`--fuzz` admits a property's `net.listen`, `net.dial` and `sync` under
-`--real` and no other effect (compiler/xo/test.xo fuzz_peer); without
-`--real`, decision 0786's fakes rule still holds. The first user is
-std/websocket's client against gorilla's (std/websocket_test.xo and
+`--fuzz` admits a property's `net.listen`, `net.dial`, `net` and `sync`
+under `--real` and no other effect (compiler/xo/test.xo fuzz_peer);
+without `--real`, decision 0786's fakes rule still holds. The first user
+is std/websocket's client against gorilla's (std/websocket_test.xo and
 internal/goref/websocket's `client`).
+
+Addendum (2026-12-05, task #1505): a peer property under `--fuzz --real`
+now runs its cases through run_fuzz, not once per process: the dispatch
+reached the one-shot real branch first, and the serving binary got no
+XO_TEST_REAL. `real_words` gives every run of an effectful test that
+word (serve_fields, its fallbacks, and the corpus replay). fuzz_peer
+admits `net` for a datagram peer (std/udp's socket reads and writes,
+which a datagram protocol needs); the dns peer is its first user.
 
 ## Stages and the migration of every harness
 

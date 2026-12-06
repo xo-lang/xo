@@ -3858,7 +3858,10 @@ fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (ne
 
 A test that uses a peer declares `uses (net, clock)`; without `--real`
 the fake listener and connections serve it in memory, and the reference
-client needs `--real`.
+client needs `--real`. A datagram peer (DNS, UDP) has no in-memory
+socket: its property binds `std/udp` on loopback, declares `uses net`,
+and runs under `--fuzz --real`, which serves its cases in the test's
+serving binary (decision 0764's addendum, task #1505).
 
 ---
 

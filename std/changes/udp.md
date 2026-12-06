@@ -1,5 +1,24 @@
 # std/udp changes
 
+## 2026-12-05: test: the udp differential as a Go reference property; the fuzz harness retired (task #1505)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1505 (the udp fuzz harness, retired)
+- Go reference: Go's net package through internal/goref/udp: listen, dial, a port text's exact error, and send (two loopback sockets exchanging datagrams of a drawn length, max and seed)
+- Test: std/udp_test.xo "std/udp answers as Go's net package (reference internal/goref/udp)": 3000 cases on each of seeds 1 to 4 pass
+- Timing: none
+
+The property draws the step the old differential ran, with the harness's
+hosts, port texts and datagram lengths; the reference answers it, and the
+step's answer is compared as the old test compared it (a listen or dial
+only says ok or error, their address texts being Go's). A service name
+is not drawn as a port: the system's services file maps "domain" and
+"ntp" to ports this process may not bind, and Go's error text then is
+the system's, not the reference's (the port test above leaves them out
+for the same reason). internal/stdtest/udpfuzz_test.go, scripts/udpdiff
+and TestUdpFuzz's stdproven line go; the fuzz rotation runs the property.
+
 ## 2026-12-04: fix: a port's digits saturate at 2^30 as Go's uint32 parsePort does
 
 - Kind: fix

@@ -450,3 +450,412 @@ test "many tasks look up at once" uses (net, clock) {
   }
   expect(total) == 160
 }
+
+// The peer property (decision 0764 items 7 and 9, task #1505): one hostile
+// DNS server serves the bytes the case draws, and std/dns's client must
+// read what Go's net.Resolver reads from the same bytes. The reference
+// runs after this test process exits, so its input is the drawn answer
+// and it replays it on a loopback server of its own (decision 0764's
+// addendum): the lookup line, the answer counts, the flags and the
+// answer records, all in one input.
+
+/// An answer of the hostile server for one case.
+struct DnfCase {
+  qtype: Int
+  counts: Bytes
+  rcode: Int
+  lame: Bool
+  trunc: Bool
+  records: Bytes
+}
+
+const DNF_HOSTS: List[Str] = ["mx1.example.", "mail.c.example.", "a-b.example.", "x.@", "@", ".", "-bad.example.", "bad_name.example.", "l".repeat(63) + ".example.", "mx2.example.", "UPPER.Example."]
+
+const DNF_TEXTS: List[Bytes] = [b"", b"v=spf1 -all", b"hello world", "日本語".bytes(), b"\xff\xfe", b"t".repeat(255), b"a=\"q\""]
+
+/// A name as dnfName writes it: "@" is a pointer to the question name
+/// (offset 12), "LABEL.@" a label and then that pointer, else the labels
+/// written out.
+fn dnf_name(n: Str) -> Bytes {
+  if n == "@" {
+    return b"\xc0\x0c"
+  }
+  if n.ends_with(".@") {
+    var b = BytesBuilder.new()
+    for l in n.trim_suffix(".@").split(".") {
+      b.write_byte(UInt8(l.len()))
+      b.write(l.bytes())
+    }
+    b.write(b"\xc0\x0c")
+    return b.freeze()
+  }
+  wire_name(n)
+}
+
+/// One answer record: owner, type, class IN, TTL 300, rdata.
+fn dnf_rr(owner: Bytes, ty: Int, rd: Bytes) -> Bytes { owner + be16(ty) + be16(1) + be32(300) + be16(rd.len()) + rd }
+
+/// TXT rdata of one record with these character-strings.
+fn dnf_txt(parts: List[Bytes]) -> Bytes {
+  var b = BytesBuilder.new()
+  for p in parts {
+    b.write_byte(UInt8(p.len()))
+    b.write(p)
+  }
+  b.freeze()
+}
+
+/// Case kind k's lookup line and the question name it asks.
+fn dnf_line(k: Int) -> Str {
+  match k {
+    0 => "mx c.example."
+    1 => "txt c.example."
+    2 => "srv sip tcp c.example."
+    3 => "cname c.example."
+    4 => "ns c.example."
+    _ => "addr 10.0.0.1"
+  }
+}
+
+fn dnf_qname(k: Int) -> Str {
+  match k {
+    2 => "_sip._tcp.c.example."
+    5 => "1.0.0.10.in-addr.arpa."
+    _ => "c.example."
+  }
+}
+
+fn dnf_qtype(k: Int) -> Int {
+  match k {
+    0 => 15
+    1 => 16
+    2 => 33
+    3 => 5
+    4 => 2
+    _ => 12
+  }
+}
+
+/// One record of the case's type, an A record now and then.
+/// One record of the case's type, an A record now and then (not for a
+/// cname case: Go's LookupCNAME answers the name on an A record, where
+/// std/dns asks for the record's owner and finds no CNAME). A CNAME
+/// chain record's owner is the previous record's target (dnfGen's
+/// chain): the first chain record is owned by the question name, so
+/// Go's client follows the chain as std/dns's does.
+fn dnf_record(g: testing.Gen, qtype: Int, chain: Str) -> (Bytes, Str) {
+  var ch = chain
+  var owner = dnf_name("@")
+  if g.chance(4) {
+    owner = dnf_name("c.example.")
+  }
+  if qtype != 5 && g.chance(20) {
+    // a name the DNS parsers refuse: a control byte, a byte that is not
+    // UTF-8, or a "." inside a label (golang/go#56246), as the fixed
+    // TestDnsAnswerErrors cases of the retired harness had them. A cname
+    // case is left out: std/dns's lookup_cname ignores a target that is
+    // not a domain name and answers its previous lookup's error, where Go
+    // reports the records with invalid names (ask #702).
+    owner = g.pick([
+      b"\x08bad\x07name\x00",
+      b"\x04bad\xec\x00",
+      b"\x08bad_.ame\x07example\x00",
+    ])
+  }
+  if qtype != 5 && g.chance(6) {
+    return (dnf_rr(owner, 1, Bytes.from_list([UInt8(192), UInt8(0), UInt8(2), UInt8(g.int_in(1, 4))])), ch)
+  }
+  let host = g.pick(DNF_HOSTS)
+  var rd = b""
+  match qtype {
+    15 => rd = be16(g.pick([0, 10, 20, 65535])) + dnf_name(host)
+    16 => {
+      var parts: List[Bytes] = []
+      for _ in 0..g.int_in(1, 3) {
+        parts.push(g.pick(DNF_TEXTS))
+      }
+      rd = dnf_txt(parts)
+    }
+    5 => {
+      if g.chance(3) {
+        var target = ch
+        if target == "" {
+          target = "cn.example."
+        } else {
+          owner = dnf_name(target)
+          target = if target == "cn.example." { "cn2.example." } else { "cn.example." }
+        }
+        ch = target
+        rd = dnf_name(target)
+      } else {
+        rd = dnf_name(host)
+      }
+    }
+    33 => rd = be16(g.pick([0, 1, 2])) + be16(g.pick([0, 5, 10, 60])) + be16(g.pick([0, 443, 5060, 65535])) + dnf_name(host)
+    _ => rd = dnf_name(host)
+  }
+  (dnf_rr(owner, qtype, rd), ch)
+}
+
+/// Where a record's RDLENGTH is: after its owner name, type, class and
+/// TTL, as dnfChange finds it.
+fn dnf_rdlen(records: Bytes, o: Int) -> Int {
+  var p = o
+  while p < records.len() {
+    if records[p] == 0 {
+      p += 1
+      break
+    }
+    if Int(records[p]) & 0xC0 == 0xC0 {
+      p += 2
+      break
+    }
+    p += 1 + Int(records[p])
+  }
+  p + 8
+}
+
+/// Whether a reply's records hold two bytes that read as a compression
+/// pointer to offset 0 or 1, the ID (dnfReadsID).
+fn dnf_reads_id(records: Bytes) -> Bool {
+  var i = 0
+  while i + 1 < records.len() {
+    if records[i] == 0xC0 && records[i + 1] < 2 {
+      return true
+    }
+    i += 1
+  }
+  false
+}
+
+/// The counts and records after a change to the answers (dnfChange):
+/// every draw is made now, so the server answers a query more than once
+/// (retries, TCP after TC, both clients) always the same.
+fn dnf_change(g: testing.Gen, answers: List[Bytes], qend: Int) -> (Bytes, Bytes) {
+  let k = g.int_in(0, 8)
+  let at = g.int_in(0, answers.len() - 1)
+  let delta = 1 + g.int_in(0, 39)
+  let pick = g.int_in(0, 1073741823)
+  let biti = g.int_in(0, 7)
+  let h16 = g.pick([0, 0x8000, 0xffff])
+  var off = 0
+  for j in 0..at {
+    off += answers[j].len()
+  }
+  var records = b""
+  for a in answers {
+    records = records + a
+  }
+  var counts = be16(answers.len()) + be16(0) + be16(0)
+  let orig_records = records
+  let orig_counts = counts
+  match k {
+    0 => {
+      let p = dnf_rdlen(records, off)
+      let v = Int(records[p]) * 256 + Int(records[p + 1]) + delta
+      records = records[..p] + be16(v & 0xffff) + records[p + 2..]
+    }
+    1 => {
+      let p = dnf_rdlen(records, off)
+      let v = Int(records[p]) * 256 + Int(records[p + 1])
+      if v > 0 {
+        records = records[..p] + be16(v - 1) + records[p + 2..]
+      }
+    }
+    2 => {
+      let n = pick % records.len()
+      records = records[..n]
+    }
+    3 => {
+      let i = pick % records.len()
+      let v = (Int(records[i]) ^ (1 << biti)) & 0xff
+      records = records[..i] + Bytes.from_list([UInt8(v)]) + records[i + 1..]
+    }
+    4 => {
+      let o = off
+      records = records[..o] + be16(0xC000 | (qend + o)) + records[o + 2..]
+    }
+    5 => {
+      let o = off
+      records = records[..o] + be16(0xC000 | (qend + records.len() + 10)) + records[o + 2..]
+    }
+    7 => {
+      let p = dnf_rdlen(records, off)
+      records = records[..p] + be16(h16) + records[p + 2..]
+    }
+    8 => {
+      let i = 2 * (pick % 3)
+      counts = counts[..i] + be16(h16) + counts[i + 2..]
+    }
+    _ => {
+      let v = Int(counts[0]) * 256 + Int(counts[1]) + 1 + delta % 3
+      counts = be16(v & 0xffff) + counts[2..]
+    }
+  }
+  if dnf_reads_id(records) {
+    return (orig_counts, orig_records)
+  }
+  (counts, records)
+}
+
+/// The reply to query q for c (dnfAnswer): its ID and question kept; a
+/// question whose type is not the case's is NXDOMAIN, and a truncated
+/// answer carries no records over UDP.
+fn dnf_reply(q: Bytes, c: DnfCase, tcp: Bool) -> Bytes? {
+  if q.len() < 12 {
+    return None
+  }
+  var p = 12
+  while p < q.len() && q[p] != 0 {
+    let n = Int(q[p])
+    if p + 1 + n > q.len() {
+      return None
+    }
+    p += 1 + n
+  }
+  let qend = p + 5
+  if qend > q.len() {
+    return None
+  }
+  let qt = Int(q[qend - 4]) * 256 + Int(q[qend - 3])
+  let f1 = 0x80 | (Int(q[2]) & 1)
+  if qt != c.qtype {
+    return Some(q[0..2] + Bytes.from_list([UInt8(f1), UInt8(0x83), 0, 1]) + be16(0) + be16(0) + be16(0) + q[12..qend])
+  }
+  var f2 = if c.lame { 0 } else { 0x80 }
+  f2 = f2 | c.rcode
+  if c.trunc && !tcp {
+    return Some(q[0..2] + Bytes.from_list([UInt8(f1 | 2), UInt8(f2), 0, 1]) + be16(0) + c.counts[2..6] + q[12..qend])
+  }
+  Some(q[0..2] + Bytes.from_list([UInt8(f1), UInt8(f2), 0, 1]) + c.counts + q[12..qend] + c.records)
+}
+
+fn dnf_serve_udp(sock: udp.UdpConn, c: DnfCase) uses net {
+  while let Ok((q, from)) = sock.read_from() {
+    if let Some(m) = dnf_reply(q, c, false) {
+      sock.write_to(m, from).ignore_err("a client's socket closed")
+    }
+  }
+}
+
+fn dnf_read_msg(c: ServerConn, buf: Bytes) -> (Bytes?, Bytes) ! NetErr uses net.listen {
+  var b = buf
+  while b.len() < 2 || b.len() < 2 + Int(b[0]) * 256 + Int(b[1]) {
+    match c.read(4096)? {
+      Some(more) => b = b + more
+      None => return (None, b"")
+    }
+  }
+  let n = Int(b[0]) * 256 + Int(b[1])
+  (Some(b[2..2 + n]), b[2 + n..])
+}
+
+fn dnf_serve_conn(c: ServerConn, k: DnfCase) -> () ! NetErr uses net.listen {
+  var buf = b""
+  while true {
+    let (q, rest) = dnf_read_msg(c, buf)?
+    buf = rest
+    match q {
+      Some(m) => match dnf_reply(m, k, true) {
+        Some(r) => c.write(be16(r.len()) + r)?
+        None => return Ok(())
+      }
+      None => return Ok(())
+    }
+  }
+  Ok(())
+}
+
+/// What std/dns answers for a lookup line against r: the records sorted,
+/// or the error, as internal/goref/dns renders Go's (dnfs norm).
+fn dnf_nerr(e: NetErr, server: Str) -> Str {
+  var s = e.display().replace(" on ${server}", "")
+  if s.starts_with("lookup ") {
+    if let Some(k) = s.find(": ") {
+      s = s[k + 2..]
+    }
+  }
+  s
+}
+
+fn dnf_lookup(r: Resolver, n: Net, line: Str) -> Str uses net.dial {
+  let w = line.split(" ")
+  let res: Result[List[Str], NetErr] = match w[0] {
+    "mx" => r.lookup_mx(n, w[1]).map(fn(xs) { xs.map(fn(x) { "mx ${x.pref} ${x.host}" }) })
+    "txt" => r.lookup_txt(n, w[1]).map(fn(xs) { xs.map(fn(x) { "txt ${x.bytes().to_hex()}" }) })
+    "srv" => r.lookup_srv(n, w[1], w[2], w[3]).map(fn(xs) { xs.map(fn(x) { "srv ${x.priority} ${x.weight} ${x.port} ${x.target}" }) })
+    "cname" => r.lookup_cname(n, w[1]).map(fn(x) { ["cname ${x}"] })
+    "ns" => r.lookup_ns(n, w[1]).map(fn(xs) { xs.map(fn(x) { "ns ${x}" }) })
+    _ => r.lookup_addr(n, w[1]).map(fn(xs) { xs.map(fn(x) { "ptr ${x}" }) })
+  }
+  match res {
+    Ok(xs) => xs.sort().join("\n") + "\n"
+    Err(e) => "error ${dnf_nerr(e, r.server)}\n"
+  }
+}
+
+test "std/dns reads what Go's net.Resolver reads from one hostile server (reference internal/goref/dns)" for g: testing.Gen uses net {
+  testing.reference("dns")
+  let kind = g.int_in(0, 5)
+  let line = dnf_line(kind)
+  let qname = dnf_qname(kind)
+  let qtype = dnf_qtype(kind)
+  let qend = 12 + wire_name(qname).len() + 4
+  var rcode = 0
+  match g.int_in(0, 19) {
+    0 => rcode = 3
+    1 => rcode = 2
+    2 => rcode = 5
+    3 => rcode = 4
+    _ => {}
+  }
+  if kind == 3 && (rcode == 2 || rcode == 4 || rcode == 5) {
+    // std/dns keeps the resolver's reason where Go's LookupCNAME
+    // answers "no such host" (its doc, ask #702); a cname failure is
+    // not compared
+    rcode = 0
+  }
+  let lame = g.chance(15)
+  var answers: List[Bytes] = []
+  var chain = ""
+  for _ in 0..g.int_in(0, 5) {
+    let (rec, c) = dnf_record(g, qtype, chain)
+    answers.push(rec)
+    chain = c
+  }
+  let trunc = g.chance(12)
+  var counts = be16(answers.len()) + be16(0) + be16(0)
+  var records = b""
+  for a in answers {
+    records = records + a
+  }
+  if !answers.is_empty() && qtype != 5 && g.chance(4) {
+    // no change to a cname case: a changed byte in the target can make
+    // it not a domain name, which std/dns ignores (its lookup_cname
+    // answers the previous lookup's error) where Go reports invalid
+    // names (ask #702); the other types' error texts agree
+    let (c, r) = dnf_change(g, answers, qend)
+    counts = c
+    records = r
+  }
+  let flags = UInt8(rcode | (if lame { 0x10 } else { 0 }) | (if trunc { 0x20 } else { 0 }))
+  let input = line.bytes() + b"\n" + counts + Bytes.from_list([flags]) + records
+  let kase = DnfCase{qtype: qtype, counts: counts, rcode: rcode, lame: lame, trunc: trunc, records: records}
+  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
+  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let r = Resolver{server: sock.local_addr()}
+  scope s {
+    s.spawn_background(fn() { dnf_serve_udp(sock, kase) })
+    s.spawn_background(fn() {
+      while let Ok(x) = tl.accept() {
+        dnf_serve_conn(x, kase).ignore_err("the client closed")
+        x.close()
+      }
+    })
+    let got = dnf_lookup(r, os.net, line)
+    g.expect("client", input, got.bytes().to_hex())
+    sock.close()
+    tl.close()
+    s.cancel()
+  }
+}

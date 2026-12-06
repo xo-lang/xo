@@ -104,7 +104,7 @@ var harnesses = map[string][]harness{
 	"cookiejar":   {{"std/cookiejar_test.xo", ""}},
 	"sql":         {{"TestMysqlFuzz", "XO_MYSQLFUZZ"}, {"TestPgFuzz", "XO_PGFUZZ"}},
 	"websocket":   {{"TestWsFuzz", "XO_WSFUZZ"}},
-	"dns":         {{"TestDnsFuzz", "XO_DNSFUZZ"}},
+	"dns":         {{"std/dns_test.xo", ""}},
 	"tls":         {{"TestTlsFuzz", "XO_TLSFUZZ"}, {"std/testing_test.xo", ""}},
 	"sse":         {{"std/sse_test.xo", ""}},
 	"json":        {{"std/testing_test.xo", ""}},
@@ -165,7 +165,7 @@ var harnesses = map[string][]harness{
 	"netip":       {{"std/testing_test.xo", ""}},
 	"amqptest":    {{"std/amqptest_test.xo", ""}},
 	"protobuf":    {{"std/native/protobuf_test.xo", ""}},
-	"udp":         {{"TestUdpFuzz", "XO_UDPFUZZ"}},
+	"udp":         {{"std/udp_test.xo", ""}},
 	"debug":       {{"std/debug_test.xo", ""}},
 	"ui":          {{"std/ui_test.xo", ""}},
 	"pty":         {{"TestPtyFuzz", "XO_PTYFUZZ"}},
@@ -680,6 +680,9 @@ func stdModuleArg(root, m string) string {
 
 // xoTestSeed runs one seed of a ported harness (decision 0764 item 5) on
 // each backend in turn: batch cases, Go's answers asked through --ref.
+// --real admits a peer property's loopback listener and datagram sockets
+// (decision 0764 item 9's addendum; task #1505's dns peer); a property
+// that names no effect runs on the fakes as before.
 func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	xo, err := xoCLI()
 	if err != nil {
@@ -687,7 +690,7 @@ func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	}
 	var out []byte
 	for _, b := range strings.Split(backends, ",") {
-		cmd := exec.Command(xo, "test", "--std-module="+stdModuleArg(".", h.module()), "--backend="+b, "--fuzz", "--ref", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
+		cmd := exec.Command(xo, "test", "--std-module="+stdModuleArg(".", h.module()), "--backend="+b, "--fuzz", "--ref", "--real", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
 		o, err := cmd.CombinedOutput()
 		out = append(out, fmt.Sprintf("== %s on %s, seed %d\n", h.test, b, seed)...)
 		out = append(out, o...)
