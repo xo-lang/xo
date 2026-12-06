@@ -1,0 +1,96 @@
+// A Map's rebuild with no removed entry keeps its keys, values and live
+// lists and builds only its table (task #1581); with removed entries it
+// compacts them as before. Both paths, the Str and Int key sides, a Set,
+// and copies taken before a growth (they share the kept lists, so the
+// puts after must copy on write and leave the copy as it was).
+
+fn check_str(m: Map[Str, Int], n: Int, step: Int) -> (Int, Int, Bool) {
+  var found = 0
+  var sum = 0
+  var order = true
+  var last = -1
+  for k in m.keys() {
+    let v = m.get(k) ?? -1
+    if v <= last {
+      order = false
+    }
+    last = v
+  }
+  var i = 0
+  while i < n {
+    match m.get("k${i}") {
+      Some(v) => {
+        found += 1
+        sum += v
+      }
+      None => {}
+    }
+    i += step
+  }
+  (found, sum, order)
+}
+
+fn main(os: Os) uses (stdio) {
+  // Str keys: grown from empty (every rebuild keeps the lists)
+  var m: Map[Str, Int] = {}
+  var snap: Map[Str, Int] = {}
+  for i in 0..3000 {
+    m["k${i}"] = i
+    if i == 999 {
+      snap = m
+    }
+  }
+  let (f1, s1, o1) = check_str(m, 3000, 1)
+  os.stdio.println("str grown: len ${m.len()} found ${f1} sum ${s1} in order ${o1}")
+  let (f2, s2, o2) = check_str(snap, 3000, 1)
+  os.stdio.println("str copy at 1000: len ${snap.len()} found ${f2} sum ${s2} in order ${o2}")
+  // every third removed, then grown again (the rebuild compacts)
+  for i in 0..3000 {
+    if i % 3 == 0 {
+      let _ = m.remove("k${i}")
+    }
+  }
+  for i in 3000..9000 {
+    m["k${i}"] = i
+  }
+  let (f3, s3, o3) = check_str(m, 9000, 1)
+  os.stdio.println("str removed and grown: len ${m.len()} found ${f3} sum ${s3} in order ${o3} k0 ${m.contains("k0")} k1 ${m.contains("k1")}")
+  // Int keys (their rebuild hashes again)
+  var mi: Map[Int, Str] = {}
+  var si: Map[Int, Str] = {}
+  for i in 0..5000 {
+    mi[i * 7] = "v${i}"
+    if i == 1500 {
+      si = mi
+    }
+  }
+  var ok = 0
+  for i in 0..5000 {
+    if (mi.get(i * 7) ?? "") == "v${i}" {
+      ok += 1
+    }
+  }
+  os.stdio.println("int grown: len ${mi.len()} ok ${ok} copy len ${si.len()} copy has 1501 ${si.contains(1501 * 7)} copy has 1500 ${si.contains(1500 * 7)}")
+  for i in 0..5000 {
+    if i % 2 == 1 {
+      let _ = mi.remove(i * 7)
+    }
+  }
+  for i in 5000..8000 {
+    mi[i * 7] = "v${i}"
+  }
+  var ok2 = 0
+  for i in 0..8000 {
+    let want = i >= 5000 || i % 2 == 0
+    if mi.contains(i * 7) == want {
+      ok2 += 1
+    }
+  }
+  os.stdio.println("int removed and grown: len ${mi.len()} right ${ok2} of 8000")
+  // a Set
+  var st: Set[Str] = #{}
+  for i in 0..4000 {
+    st.add("s${i % 2500}")
+  }
+  os.stdio.println("set: len ${st.len()} has s2499 ${st.contains("s2499")} has s2500 ${st.contains("s2500")}")
+}

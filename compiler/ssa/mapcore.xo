@@ -123,12 +123,27 @@ fn (var b: Builder) map_rebuildk(t: Int) -> Str {
   let want = b.param(if rehash { 2 } else { 3 })
   let nk = b.local()
   let nl = b.local()
+  let n0 = b.call("list.len", it, "", [keys])
+  // no dead entry: the keys and live flags kept as they are (their room
+  // grown by the puts after) and only the table rebuilt (task #1581: the
+  // copy held both lists at once, a 25M entry map's peak). Only lists
+  // this map holds alone: a shared list (a copy of the map before the
+  // put) takes the copy, so the map leaves the rebuild owning fresh lists
+  // as before: a kept shared list would leave the copy to the puts
+  // after, as a copy on write, which the hybrid map counts toward its
+  // log form (maphyb.xo)
+  let (ya, na) = b.branch(b.add(Op.And, b.bool_t(), Aux.None, [b.add(Op.And, b.bool_t(), Aux.None, [b.bop(Op.Eq, b.obj_count(keys), b.cint(1)), b.bop(Op.Eq, b.obj_count(live), b.cint(1))]), b.all_live(live)]))
+  let ja = b.new_block()
+  b.s.cur = ya
+  b.write_var(nk, keys)
+  b.write_var(nl, live)
+  b.jump(ja, [])
+  b.s.cur = na
   let twice = b.add(Op.Mul, it, Aux.None, [want, b.cint(2)])
   let room = b.add(Op.Add, it, Aux.None, [twice, b.cint(6)])
   b.write_var(nk, b.call("list.new", klt, "", [room]))
   b.write_var(nl, b.call("list.new", llt, "", [room]))
   let iv = b.local()
-  let n0 = b.call("list.len", it, "", [keys])
   let (i, head, exit) = b.for_up_to_begin(n0, iv)
   let (no, join) = b.if_then_begin(b.map_live(live, i))
   let ek = b.call("list.index", kt, "", [keys, i])
@@ -136,6 +151,9 @@ fn (var b: Builder) map_rebuildk(t: Int) -> Str {
   b.write_var(nl, b.call("list.push", llt, "", [b.read(nl), b.cbool(true)]))
   b.if_then_end(no, join)
   b.for_up_to_end(i, iv, head, exit)
+  b.jump(ja, [])
+  b.seal(ja)
+  b.s.cur = ja
   // the table: a power of two, at least 8, at least twice want
   let cv = b.local()
   b.write_var(cv, b.cint(8))
@@ -170,6 +188,22 @@ fn (var b: Builder) map_rebuildk(t: Int) -> Str {
   name
 }
 
+/// Whether every flag of the live list is set (no removed entry): one
+/// pass over its bytes, in order (a rebuild's copy reads them anyway).
+fn (var b: Builder) all_live(live: Int) -> Int {
+  let it = b.int_t()
+  let bt = b.bool_t()
+  let res = b.local()
+  b.write_var(res, b.cbool(true))
+  let iv = b.local()
+  let (i, head, exit) = b.for_up_to_begin(b.call("list.len", it, "", [live]), iv)
+  let (no, join) = b.if_then_begin(b.add(Op.Not, bt, Aux.None, [b.map_live(live, i)]))
+  b.write_var(res, b.cbool(false))
+  b.if_then_end(no, join)
+  b.for_up_to_end(i, iv, head, exit)
+  b.read(res)
+}
+
 /// xo.map.vcompact[V](vals, live, want) -> List[V]: the values whose live
 /// flag is set, in order, with room for want entries (map_rebuild's
 /// values).
@@ -187,6 +221,13 @@ fn (var b: Builder) map_vcompact(t: Int) -> Str {
   let vals = b.param(0)
   let live = b.param(1)
   let want = b.param(2)
+  // no dead entry: the list itself, its room grown by the puts after
+  // (task #1581: the copy held both lists at once, a 25M entry map's
+  // peak, and copied every value on each rebuild); only a list this map
+  // holds alone (map_rebuildk's)
+  let (na, ja) = b.if_then_begin(b.add(Op.And, b.bool_t(), Aux.None, [b.bop(Op.Eq, b.obj_count(vals), b.cint(1)), b.all_live(live)]))
+  b.retv(vals)
+  b.if_then_end(na, ja)
   let nv = b.local()
   let room = b.add(Op.Add, it, Aux.None, [b.add(Op.Mul, it, Aux.None, [want, b.cint(2)]), b.cint(6)])
   b.write_var(nv, b.call("list.new", vlt, "", [room]))

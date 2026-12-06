@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+str grown: len 3000 found 3000 sum 4498500 in order true
+str copy at 1000: len 1000 found 1000 sum 499500 in order true
+str removed and grown: len 8000 found 8000 sum 38997000 in order true k0 false k1 true
+int grown: len 5000 ok 5000 copy len 1501 copy has 1501 false copy has 1500 true
+int removed and grown: len 5500 right 8000 of 8000
+set: len 2500 has s2499 true has s2500 false
+--- stderr
