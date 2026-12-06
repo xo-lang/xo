@@ -64,6 +64,10 @@ func readLeadShellTable(t *testing.T) []leadShellEntry {
 // scripts/gate.sh on it, which builds the checkout's bin/xo, so they run
 // one at a time (leadShellCheckout): two at once removed bin/xo under the
 // other's xoclicheck (XOBUILD-STALE, pushq's fast checks, 2026-11-21).
+// Since task #1641 each runs gate.sh on a throwaway worktree of the
+// checkout (GATE_TEST_IN_PLACE=1 for the checkout itself): in place, its
+// rebuild removed bin/xo while TestStdModules in the same short step
+// executed it (exit 127, ds-1's local Mac gates, 2026-12-06).
 var leadShellArgs = map[string]bool{
 	"gate_failfast_test.sh": true,
 	"gate_output_test.sh":   true,
