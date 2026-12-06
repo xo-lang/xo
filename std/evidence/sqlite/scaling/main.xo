@@ -7,7 +7,9 @@
 // and read back, and one statement of n placeholders bound, an IN list (SQLite
 // allows 32,766). config reads a DSN of n driver keys, the guard (std/sqlite's
 // test "scaling guard: config ..."): a DSN is caller or configuration
-// text, so its keys must cost linear time. Cases under 10 ms at n run
+// text, so its keys must cost linear time. n is 900 so that 10n stays
+// under url.ParseQuery's 10,000 parameters, past which the read ends
+// early in the limit error (task #1370); 2,000 passes reach 10 ms. Cases under 10 ms at n run
 // their operation several passes. The page cache is 200 MB, so a lookup
 // at 10n times the driver and SQLite's B-tree, not pages read again from
 // the file system (the default 2,000 pages hold 3,000 rows' table at n
@@ -41,7 +43,7 @@ fn main(os: Os) ! {
     os.stdio.println("wide_blob n=20000000")
     os.stdio.println("wide_text n=20000000")
     os.stdio.println("many_params n=3000")
-    os.stdio.println("config n=100000 guard")
+    os.stdio.println("config n=900 guard")
     return
   }
   let name = args[0]
@@ -117,7 +119,7 @@ fn main(os: Os) ! {
       s += db.query(q, params)?.len()
     }
   } else {
-    for _ in 0..4 {
+    for _ in 0..2000 {
       s += sqlite.config(dsn)?.pragmas.len()
     }
   }

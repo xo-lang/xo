@@ -49,7 +49,7 @@ fn main(os: Os) uses (net, clock, env, stdio) {
     os.stdio.println("message_encode n=2000000")
     os.stdio.println("bin_decode n=4000000")
     os.stdio.println("client_stream n=20000 guard")
-    os.stdio.println("unary_big n=24000000 guard")
+    os.stdio.println("unary_big n=32000000 guard")
     return
   }
   let name = args[0]

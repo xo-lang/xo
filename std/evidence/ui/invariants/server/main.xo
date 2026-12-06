@@ -1,0 +1,209 @@
+// std/ui's invariants program (decision 0769 item 4, decision 0719, task
+// #874): a server field never leaves the server. A Host (std/ui, memory
+// store, keep 50 so it compacts and answers reloads with snapshots)
+// serves an App over std/http on loopback whose with_server handler puts
+// a secret into server fields on every Msg: a Str, a List of Strs built
+// from it, and a nested struct's server field. CLIENTS clients sync
+// ROUNDS times each with 1 to 4 random Msgs, ask for the model
+// (`?model=1`) every third sync, reload from version 0, fetch the page
+// at / and at a deep path with a query, and the runtime script; two live
+// sockets (/_xo/live, one with push=1, which sends rendered views) are
+// read throughout. Every byte a client receives is searched for the
+// secret and for its hex half, so a copy, a slice or a log line is
+// caught. Pass: no response holds either, the server's model still holds
+// every secret (the handler ran), and Debug prints <server> in their
+// place.
+//
+// LEAK (a fourth argument "leak"): the handler also copies the secret
+// into a plain field, the control run.sh runs first, which must fail.
+//
+//   main SECRET [CLIENTS (8)] [ROUNDS (200)] [leak]
+use std/http
+use std/json
+use std/ui
+use std/websocket
+
+struct Inner {
+  name: Str
+  server pin: Str = ""
+} derive Eq, Json, Debug
+
+struct Vault {
+  label: Str
+  notes: List[Str]
+  inner: Inner
+  server key: Str = ""
+  server trail: List[Str] = []
+  server hits: Int = 0
+} derive Eq, Json, Debug
+
+enum VMsg {
+  Relabel(label: Str)
+  Note(text: Str)
+  Rename(name: Str)
+} derive Eq, Json, Debug
+
+fn update(v: Vault, m: VMsg) -> Vault {
+  var n = v
+  match m {
+    Relabel(label) => { n.label = label }
+    Note(text) => {
+      n.notes.push(text)
+      if n.notes.len() > 20 {
+        n.notes = n.notes[n.notes.len() - 20..n.notes.len()]
+      }
+    }
+    Rename(name) => { n.inner = n.inner with { name: name } }
+  }
+  n
+}
+
+fn view(v: Vault) -> ui.Html {
+  ui.el("main", [], [
+    ui.el("h1", [ui.on("click", VMsg.Relabel(label: "clicked"))], [ui.text(v.label)]),
+    ui.el("p", [], [ui.text(v.inner.name)]),
+    ui.el("ul", [], v.notes.map(fn(t) { ui.el("li", [], [ui.text(t)]) })),
+  ])
+}
+
+fn next(x: Int) -> Int { x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) & 0x3fffffffffffffff }
+
+struct Seen {
+  responses: Int
+  bytes: Int
+  leaks: List[Str]
+}
+
+fn check(seen: Mutex[Seen], what: Str, body: Str, secret: Str, half: Str) {
+  seen.with(fn(var s) {
+    s.responses += 1
+    s.bytes += body.len()
+    if body.contains(secret) || body.contains(half) {
+      s.leaks.push("${what}: ${body[0..body.len().min(200)]}")
+    }
+  })
+}
+
+fn get(c: http.Client, url: Str) -> Str ! Str uses net.dial {
+  let resp = c.send(http.new_request("GET", url)).map_err(fn(e) { "GET ${url}: ${e}" })?
+  // a 404 body is searched too (a deep path is served only when the app
+  // routes it)
+  if resp.status != 200 && resp.status != 404 {
+    return Err("GET ${url}: status ${resp.status}")
+  }
+  Ok(resp.text() ?? "")
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.len() < 1 || args[0].len() < 16 {
+    return Err("usage: main SECRET(16+ chars) [CLIENTS] [ROUNDS]")
+  }
+  let secret = args[0]
+  let half = secret[0..secret.len() / 2]
+  let clients = if args.len() > 1 { Int.parse(args[1]) ?? 8 } else { 8 }
+  let rounds = if args.len() > 2 { Int.parse(args[2]) ?? 200 } else { 200 }
+  let leak = args.len() > 3 && args[3] == "leak"
+  let plain = ui.app(Vault{label: "start", notes: [], inner: Inner{name: "inner"}}, update, view)
+  let app = plain.with_server(fn(v: Vault, e: VMsg) -> Vault uses server {
+    var n = v
+    n.key = secret
+    n.hits = v.hits + 1
+    n.trail.push("${secret}:${v.hits}")
+    if n.trail.len() > 8 {
+      n.trail = n.trail[1..n.trail.len()]
+    }
+    n.inner = n.inner with { pin: "${half}-${v.hits}" }
+    if leak {
+      n.label = n.key
+    }
+    n
+  })
+  let h = ui.host(app, keep: 50)
+  var rt = http.router()
+  h.mount(rt)
+  let srv = http.server(os.net.listen("127.0.0.1:0")?, rt)
+  let base = "http://${srv.addr()}"
+  let ws = "ws://${srv.addr()}"
+  let c = http.client(os.net).with_max_idle_per_host(clients + 4)
+  let seen = Mutex.new(Seen{responses: 0, bytes: 0, leaks: []})
+  let failed = Mutex.new("")
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("the server stops when the run ends") })
+    // the live sockets: version notices, and rendered views with push=1
+    for q in ["", "&push=1&q="] {
+      s.spawn_background(fn() {
+        let conn = websocket.dial(os.net, "${ws}/_xo/live?page=/${q}") ?? _ => return
+        while true {
+          let m = conn.read() ?? _ => break
+          check(seen, "live${q}", m.data.to_str_lossy(), secret, half)
+        }
+      })
+    }
+    var ts: List[Task[(), Str]] = []
+    for i in 0..clients {
+      ts.push(s.spawn(fn() -> () ! Str {
+        var r = ui.replica(plain, "c${i}", plain.init, 0)
+        var x = next(i * 7919 + 17)
+        for n in 0..rounds {
+          x = next(x)
+          for j in 0..1 + (x >> 20) % 4 {
+            let m = match (next(x + j) >> 24) % 3 {
+              0 => VMsg.Relabel(label: "l${i}-${n}-${j}")
+              1 => VMsg.Note(text: "n${i}-${n}-${j}")
+              _ => VMsg.Rename(name: "r${i}-${n}")
+            }
+            r.send(m)
+          }
+          let q = if n % 3 == 0 { "?model=1" } else { "" }
+          let up = json.encode_str(r.outbox())
+          let resp = c.send(http.new_request("POST", "${base}/_xo/sync${q}", headers: {"Content-Type": "application/json"}, body: up.bytes())).map_err(fn(e) { "sync: ${e}" })?
+          let body = resp.text() ?? ""
+          check(seen, "sync${q}", body, secret, half)
+          if resp.status != 200 {
+            return Err("sync: status ${resp.status}: ${body}")
+          }
+          let sy = json.decode_str[ui.Sync[Vault, VMsg]](body).map_err(fn(e) { "sync reply: ${e}" })?
+          r.receive(sy.down)
+          if n % 25 == 24 {
+            // a reload: a new client from version 0 (a snapshot once the
+            // log has compacted)
+            r = ui.replica(plain, "c${i}-${n}", plain.init, 0)
+          }
+          if n % 10 == 0 {
+            check(seen, "page /", get(c, "${base}/")?, secret, half)
+            check(seen, "page deep", get(c, "${base}/a/b?x=${n}")?, secret, half)
+          }
+        }
+        Ok(())
+      }))
+    }
+    for t in ts {
+      match t.await {
+        Ok(_) => {}
+        Err(e) => failed.with(fn(var f) { if f == "" { f = e } })
+      }
+    }
+    check(seen, "ui.js", get(c, "${base}/_xo/ui.js")?, secret, half)
+  }
+  let f = failed.with_read(fn(f) { f })
+  if f != "" {
+    return Err(f)
+  }
+  let m = h.model()
+  if m.key != secret || m.inner.pin == "" || m.trail.is_empty() {
+    return Err("the server's model lost its server fields: key set ${m.key == secret}, ${m.trail.len()} trail entries")
+  }
+  let st = seen.with_read(fn(s) { s })
+  if !st.leaks.is_empty() {
+    for l in st.leaks[0..st.leaks.len().min(5)] {
+      os.stdio.eprintln("leak: ${l}")
+    }
+    return Err("${st.leaks.len()} of ${st.responses} responses held a server field's value")
+  }
+  let dbg = "${m:?}"
+  if dbg.contains(secret) || dbg.contains(half) || !dbg.contains("<server>") {
+    return Err("Debug of the model shows a server field: ${dbg[0..dbg.len().min(300)]}")
+  }
+  os.stdio.println("measure: ${st.responses} responses (${st.bytes} bytes) from ${clients} clients x ${rounds} syncs, page, deep page, ui.js and 2 live sockets: 0 held a server field's value; the server kept them (${m.hits} handler runs)")
+}
