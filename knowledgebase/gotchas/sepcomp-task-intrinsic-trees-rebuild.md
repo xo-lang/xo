@@ -78,3 +78,12 @@ and fails on any `std_trees_rebuild` line or a second `phase fe.build`.
 It runs in the full internal/arm64 suite (not -short); a new case of the
 class shows there with its `first body:` line. Listed in
 infrastructure/agent-rules.md.
+
+Fourth case (Observed 2026-12-06, 0.59.1 cut): `xo serve`'s in-process
+worker (18e7283826) copied `secrets: os.secrets` into an `Os{...}`
+literal, so compiler/xo called RealSecrets' methods through interface
+wrappers; std's roots held only the Os-literal records (OsFields,
+NoSecrets, NoStdio), and an edit build met userfs.keyring's tree pending.
+Fix: declare_dump_roots also roots RealSecrets and the stores it returns
+(and the Fake ones in a test build). A new llrt record a program's Os can
+hold belongs in that list.
