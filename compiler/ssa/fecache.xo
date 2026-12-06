@@ -124,6 +124,15 @@ pub struct FeCache {
   /// the entry a speculative lowering made for the job about to run
   /// (run_job_fe takes it as a hit's when the cache has none)
   spec_entry: Option[Bytes] = None
+  /// the opcodes by name, made at the first replay (ops_by_name built a
+  /// map per replayed body: 4,767 of them in an edited test, task #1567)
+  ops: Map[Str, Op] = {}
+  /// bodies of hits decoded ahead of their turn on the task pool
+  /// (fe_predecode), by function index: the body's bytes and the
+  /// function; fe_replay takes one whose bytes are its entry's
+  pre: Map[Int, (Bytes, Func)] = {}
+  /// the queue index up to which fe_predecode has looked
+  pre_to: Int = 0
 }
 
 /// Whether fe_keys keys std's bodies: not under separate compilation
@@ -1875,7 +1884,10 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
     bad = bad || x.ret == -2
     b.m.types[t] = x
   }
-  let ops = ops_by_name()
+  if b.fe.ops.is_empty() {
+    b.fe.ops = ops_by_name()
+  }
+  let ops = b.fe.ops
   for (i, h) in holes {
     let (tg, hb) = helpers[h]
     match decode_func(b.m, hb, ops) {
@@ -1894,7 +1906,20 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
       }
     }
   }
-  var f = decode_func(b.m, fb, ops)
+  // decoded ahead (fe_predecode) from these bytes: the type names it
+  // resolved name the same types now, since a type's id never changes
+  var pre: Option[Func] = None
+  if let Some((pb, pg)) = b.fe.pre.get(fi) {
+    b.fe.pre.remove(fi)
+    if pb == fb {
+      pre = Some(pg)
+      b.fe_stats["pre.used"] = (b.fe_stats.get("pre.used") ?? 0) + 1
+    }
+  }
+  var f = match pre {
+    Some(g) => Some(g)
+    None => decode_func(b.m, fb, ops)
+  }
   if let Some(g0) = f {
     var g = g0
     shift_lines(g, shift)
@@ -2446,4 +2471,116 @@ fn names_file(f: Func, file: Str) -> Bool {
     }
   }
   false
+}
+
+/// The body bytes of a front end cache entry (fe_replay's layout: its
+/// tail's last field); none for a malformed one.
+fn fe_entry_body(d: Bytes) -> Option[Bytes] {
+  var r = EntryR{d: d}
+  let _v = r.str()
+  let _fl = r.str()
+  let _rec = r.str()
+  let _line = r.uv()
+  let _pinned = r.bool()
+  let tail = r.bytes()
+  if !r.ok {
+    return None
+  }
+  var tr = EntryR{d: tail}
+  let nc = tr.uv()
+  if !tr.ok || nc > d.len() {
+    return None
+  }
+  for _ in 0..nc {
+    let _u = tr.uv()
+    let _callee = tr.str()
+    let _w = tr.sv()
+  }
+  let _dvar = tr.sv()
+  let nm = tr.uv()
+  if !tr.ok || nm > d.len() {
+    return None
+  }
+  for _ in 0..nm {
+    let _m = tr.str()
+  }
+  let _target = tr.bool()
+  let _flagbits = tr.uv()
+  let fb = tr.bytes()
+  if tr.ok { Some(fb) } else { None }
+}
+
+/// The queued bodies fe_predecode looks at in one go.
+const FE_PRE_WINDOW = 128
+
+/// Decodes ahead, on the task pool, the bodies of the cache hits queued
+/// from queue index from (FE_PRE_WINDOW of them), with the types the
+/// module has now (task #1567: an edited test replayed 4,767 bodies on
+/// the main fiber, decode_func half of fe_replay). A body naming a type
+/// not made yet does not decode here and is decoded at its turn, as
+/// before; one that does is the function its turn would decode, since a
+/// type's id never changes (Module.intern appends). Output unchanged.
+fn (var b: Builder) fe_predecode(from: Int) {
+  if !b.fe.on || b.fe.verify || b.fe.spec_jobs <= 1 || from < b.fe.pre_to {
+    return
+  }
+  let to = (from + FE_PRE_WINDOW).min(b.queue.len())
+  b.fe.pre_to = to
+  let own = b.fe_own_flags()
+  var todo: List[(Int, Bytes)] = []
+  for q in from..to {
+    if let Body(fo, fi, sub) = b.queue[q] {
+      if sub.is_empty() && !b.fe.pre.contains(fi) {
+        let k0 = b.fe.keys.get(fo) ?? ""
+        if !k0.is_empty() {
+          if let Some(e) = b.fe.entries.get(fe_variant(k0, own)) {
+            if let Some(fb) = fe_entry_body(e) {
+              todo.push((fi, fb))
+            }
+          }
+        }
+      }
+    }
+  }
+  if todo.len() < 8 {
+    return
+  }
+  if b.fe.ops.is_empty() {
+    b.fe.ops = ops_by_name()
+  }
+  let ops = b.fe.ops
+  let mt = Module{types: b.m.types, type_at: b.m.type_at, goarch: b.m.goarch}
+  let n = todo.len()
+  let next = Atomic[Int].new(0)
+  let done = scope s {
+    var ts = []
+    for _ in 0..b.fe.spec_jobs.min((n + 15) / 16).max(1) {
+      ts.push(s.spawn(fn() -> List[(Int, Bytes, Func)] {
+        var mine: List[(Int, Bytes, Func)] = []
+        while true {
+          let i = next.add(16) - 16
+          if i >= n {
+            break
+          }
+          for j in i..(i + 16).min(n) {
+            let (fi, fb) = todo[j]
+            if let Some(g) = decode_func(mt, fb, ops) {
+              mine.push((fi, fb, g))
+            }
+          }
+        }
+        mine
+      }))
+    }
+    var all: List[(Int, Bytes, Func)] = []
+    for t in ts {
+      all = all + t.await
+    }
+    all
+  }
+  for (fi, fb, g) in done {
+    b.fe.pre[fi] = (fb, g)
+  }
+  b.fe_stats["pre.decoded"] = (b.fe_stats.get("pre.decoded") ?? 0) + done.len()
+  b.fe_stats["pre.left"] = (b.fe_stats.get("pre.left") ?? 0) + n - done.len()
 }

@@ -4768,3 +4768,65 @@ func TestChkautoSampled(t *testing.T) {
 		}
 	}
 }
+
+// TestFrontCachePredecode (task #1567): a rebuild after an edit replays
+// the unchanged bodies from the front end cache, and their bodies are
+// decoded ahead on the task pool (fe_predecode) rather than one by one on
+// the main fiber: an edited test of a 3,000 line module replayed 4,767
+// bodies there. The edited build uses decoded-ahead bodies and makes the
+// binary a build without workers (XO_FE_SPEC=0, no decoding ahead) makes.
+func TestFrontCachePredecode(t *testing.T) {
+	t.Parallel()
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-fepre-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(work) })
+	src, err := os.ReadFile(filepath.Join("..", "llvm", "testdata", "golden", "http_client", "main.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "prog")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build := func(name, text string, env ...string) ([]byte, string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(work, name+progExe)
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", out, "."))
+		cmd.Dir = dir
+		cmd.Env = append(append(os.Environ(), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BACKEND_CACHE=on", "XO_FE_STATS=1"), env...)
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("xo build (%s): %v\n%s", name, err, log)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, string(log)
+	}
+	build("cold", string(src), "XO_FE_SPEC=4")
+	edited := string(src) + "\nfn unused_after_edit() -> Int { 41 + 1 }\n"
+	got, log := build("edit", edited, "XO_FE_SPEC=4")
+	if n := feStat(log, "pre.used"); n == 0 {
+		t.Fatalf("the edited build decoded no replayed body ahead (fe pre.used 0, pre.decoded %d, pre.left %d):\n%s", feStat(log, "pre.decoded"), feStat(log, "pre.left"), log)
+	}
+	off, _ := build("off", edited, "XO_FE_SPEC=0")
+	if !bytes.Equal(got, off) {
+		t.Error("the build with bodies decoded ahead differs from the build without workers")
+	}
+}

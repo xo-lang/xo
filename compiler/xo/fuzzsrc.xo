@@ -253,7 +253,12 @@ fn fuzz_check(os: Os, o: Opts, c: check.Checker) -> (check.Checker, FuzzSet) {
     if gens.is_empty() {
       return (c, FuzzSet{dropped: dropped})
     }
-    let (c2, gd) = check_program_ov(os, o, true, ov)
+    // the first check's parses (std's among them) are this check's too:
+    // only the generated files are new (task #1567: a workspace's second
+    // check parsed 269 std files again, 314 ms of an edit's xo test)
+    var oc = o
+    oc.parse_cache = c.parse_cache
+    let (c2, gd) = check_program_ov(os, oc, true, ov)
     var again = false
     for d in gd {
       // an unused name (the copied `use` lines the tests do not need)

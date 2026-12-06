@@ -972,7 +972,13 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   let test_stdx = o.cmd == "test"
   // xo asm too (decision 0750): it took none of the kept std and checked
   // it from source in every run
-  if native && ov.is_empty() && (o.cmd == "build" || o.cmd == "run" || o.cmd == "asm" || test_stdx) && (os.env.get("XO_FE_CACHE") ?? "") != "off" && backend_cache_mode(os) != "off" {
+  // a test's check with its generated contract fuzz tests overlaid
+  // (fuzz_check) too: the overlay adds files to the module under test,
+  // never to std, and a test build skips no module; that check's
+  // checker is the one the build goes on with, so without the record it
+  // declared std from source and std's record was never written (cache
+  // stdx no entry on every edit's xo test, task #1567)
+  if native && (ov.is_empty() || test_stdx) && (o.cmd == "build" || o.cmd == "run" || o.cmd == "asm" || test_stdx) && (os.env.get("XO_FE_CACHE") ?? "") != "off" && backend_cache_mode(os) != "off" {
     let host = host_os(os)
     let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
     let id = if dir.is_empty() { "" } else { cache_id(os) }

@@ -1411,6 +1411,9 @@ fn (var b: Builder) check_c_result(fi: Int) {
 /// Builds the queued bodies (and the generated functions they ask for).
 fn (var b: Builder) run_queue() {
   b.run_gens()
+  // fe_predecode looks from the queue's start again
+  b.fe.pre = {}
+  b.fe.pre_to = 0
   // decision 0637 stage 3: workers lower bodies ahead (run_queue_crawl);
   // an empty queue (a later run with nothing queued) takes no copy
   if b.fe.on && !b.fe.verify && b.fe.spec_jobs > 1 && !b.queue.is_empty() {
@@ -1422,6 +1425,7 @@ fn (var b: Builder) run_queue() {
   }
   var i = 0
   while i < b.queue.len() {
+    b.fe_predecode(i)
     let j = b.queue[i]
     i += 1
     let h0 = (b.fe_stats.get("spec.hit") ?? 0) + (b.fe_stats.get("spec.hit.inst") ?? 0) + b.fe.hits
@@ -1494,6 +1498,7 @@ fn (var b: Builder) run_queue_crawl(w: Int) {
         claimed_to = end
         offer_from = b.queue.len()
       }
+      b.fe_predecode(i)
       let j = b.queue[i]
       i += 1
       b.fe.spec_entry = None
