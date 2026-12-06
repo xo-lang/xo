@@ -1523,6 +1523,9 @@ struct Cmp {
   text: Str
   us: List[Int]
   cond: Str
+  // the compare is `cmp $u0, #0` / ne on a Bool word, already 0 or 1
+  // (cond_inc adds it as it is, task #1577)
+  bool01: Bool = false
 }
 
 /// `<`, `<=`, `>`, `>=` on Floats in the total order of std.md 1
@@ -2831,7 +2834,7 @@ fn (var g: G) branch_op(v: Int) {
     }
   } else {
     let w = g.word(c)
-    if g.select_branch(x, Cmp{text: "cmp $u0, #0", us: [w], cond: "ne"}) {
+    if g.select_branch(x, Cmp{text: "cmp $u0, #0", us: [w], cond: "ne", bool01: g.vkind(c) == ssa.Kind.Bool}) {
       return
     }
     inst = Inst{kind: K_CONDBR, cond: "cbnz", us: [w]}
@@ -2959,7 +2962,9 @@ fn (var g: G) cond_inc(x: ssa.Value, cmp: Cmp) -> Bool {
     let c = cmp.cond
     // 1 when x takes the side edge: cset on its condition, or csinc
     // (c ? 0 : 1) for the false edge
-    let w = if side == 0 { g.def1(false, "${cmp.text}\ncset $d0, ${c}", cmp.us) } else { g.def1(false, "${cmp.text}\ncsinc $d0, xzr, xzr, ${c}", cmp.us) }
+    // a Bool word is its own 0 or 1 (`if a.compare_and_swap(..) { k += 1 }`:
+    // no cmp and cset of the cset that made it, task #1577)
+    let w = if side == 0 && cmp.bool01 { cmp.us[0] } else if side == 0 { g.def1(false, "${cmp.text}\ncset $d0, ${c}", cmp.us) } else { g.def1(false, "${cmp.text}\ncsinc $d0, xzr, xzr, ${c}", cmp.us) }
     g.inc_emit(m, w)
     return true
   }
