@@ -1135,6 +1135,14 @@ counts in its own row above):
 The wasm backend runs property tests through its own driver and gets
 the corpus replay only (no `--fuzz`) until a task asks.
 
+Status (2026-12-06, tasks #1594 and #1603): stage F closes. The Go fuzz
+harnesses still in internal/stdtest are mysqlfuzz, pgfuzz and ptyfuzz
+(sql and pty: the two sql corpora and the fake terminal's invariants).
+The peer migrations noted `H (peer)` above go on: #1539 built the fakenet
+reference and #1519 the peer fixture with std/websocket as its first user;
+grpchealth, grpcreflect, mysql, pg, grpc and tls follow, each a message
+decode or a replay against the same bytes (see #1519's addendum).
+
 ## Consequences
 
 - A fuzz harness is one `_test.xo` file in one language; the expected

@@ -1,5 +1,19 @@
 # std/asn1 changes
 
+## 2026-12-06: test: the four derive helpers, Enumerated and time.Civil fields (task #1606)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1606's stdcoverage scan: enum_value, to_enumerated, civil_value and to_civil read as uncovered (the derive calls them, which no scanned program names)
+- Go reference: encoding/asn1's marshal of an asn1.Enumerated and a time.Time field (ENUMERATED tag 10, two's complement to 32 bits; UTCTime 1950 to 2049, GeneralizedTime before and after), go1.26
+- Test: std/asn1_test.xo "enum_value and to_enumerated write and read an ENUMERATED field as Go does" and "civil_value and to_civil write and read a time field as Go does"
+- Shipped in: not yet released
+
+No behavior change. Every encoding is Go's bytes for the same field with its
+SEQUENCE header dropped, and each is parsed back to the value it came from;
+a field of another type reads as the derive's default (Enumerated(0), the
+epoch's UTC wall clock).
+
 ## 2026-12-03: test: Go's parse tables and marshal rows as module tests (task #1338)
 
 - Kind: test

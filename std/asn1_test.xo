@@ -846,3 +846,40 @@ test "a long SEQUENCE parses in linear time (scaling guard: octets)" uses clock 
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// enum_value, to_enumerated, civil_value and to_civil are what derive Asn1
+// writes and reads for an Enumerated or a time.Civil field (task #1606).
+// Each encoding is Go's asn1.Marshal of a struct holding that one field,
+// with its SEQUENCE header dropped (30 03, 30 04, 30 06, 30 0f, 30 11).
+
+test "enum_value and to_enumerated write and read an ENUMERATED field as Go does" {
+  for (n, der) in [(2, "0a0102"), (-1, "0a01ff"), (0, "0a0100"), (128, "0a020080"), (2147483647, "0a047fffffff"), (-2147483648, "0a0480000000")] {
+    let v = enum_value(Enumerated(n))
+    expect(v.der().or_fault("der").to_hex()) == der
+    // Go's asn1.Unmarshal of the field gives the number back
+    expect(parse(Bytes.from_hex(der).or_fault("hex")).or_fault("parse").to_enumerated()) == Enumerated(n)
+  }
+  // the derived reader's default for a field that was not an ENUMERATED
+  expect(Value.Int(v: big.from_int(2)).to_enumerated()) == Enumerated(0)
+  expect(Value.Null.to_enumerated()) == Enumerated(0)
+}
+
+test "civil_value and to_civil write and read a time field as Go does" {
+  let c = fn(y: Int) -> time.Civil {
+    time.Civil{date: time.Date{year: y, month: 6, day: 1}, time: time.ClockTime{hour: 12, minute: 34, second: 56, nanos: 0}, offset: 0s, zone: "UTC"}
+  }
+  // 1950 to 2049 is a UTCTime, before and after a GeneralizedTime, as Go
+  for (y, der) in [(2024, "170d3234303630313132333435365a"), (1950, "170d3530303630313132333435365a"), (1800, "180f31383030303630313132333435365a"), (2050, "180f32303530303630313132333435365a")] {
+    let v = civil_value(c(y))
+    expect(v.der().or_fault("der").to_hex()) == der
+    expect(parse(Bytes.from_hex(der).or_fault("hex")).or_fault("parse").to_civil()) == c(y)
+  }
+  // a year a Time does not hold is a WideTime, written as its UTC wall clock
+  let wide = civil_value(c(1000))
+  expect(wide.der().or_fault("der").to_hex()) == "180f31303030303630313132333435365a"
+  expect(wide.to_civil()) == c(1000)
+  // the derived reader's default for a field that was not a time
+  let epoch = Value.Null.to_civil()
+  expect((epoch.date.year, epoch.date.month, epoch.date.day)) == (1970, 1, 1)
+  expect(epoch.offset) == 0s
+}

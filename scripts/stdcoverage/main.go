@@ -2,7 +2,9 @@
 // (internal/stdcoverage): every top level function and method std/*.xo and
 // std/native/prelude.xo declare, marked against the calls the generated
 // corpora and the program goldens make, so a new declaration can be given
-// a corpus before it lands.
+// a corpus before it lands. The name scan also counts std's own _test.xo
+// files (StdTestsText, task #1606): a module's tests reach its API too,
+// while the resolved -sweep keeps to the corpora and goldens.
 //
 //	go run ./scripts/stdcoverage
 //	go run ./scripts/stdcoverage -check   # exit 1 when allow.txt is not enough

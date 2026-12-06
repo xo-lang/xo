@@ -3,6 +3,7 @@ package stdcoverage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -163,6 +164,59 @@ func TestDeclaredGenericFunctions(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Errorf("declared %v, want exactly %v", got, want)
+	}
+}
+
+// TestUncoveredCountsStdTests: a declaration only a module's own test file
+// calls is not a gap (task #1606): std/testing's hostile helpers and
+// std/otlp's JSON writer, called from std/testing_test.xo and
+// std/native/otlp_test.xo, were reported uncovered by the name scan.
+func TestUncoveredCountsStdTests(t *testing.T) {
+	root := t.TempDir()
+	// corpusTextIn walks these directories, so they must exist even when empty
+	for _, d := range []string{
+		"internal/stdtest/testdata/corpus",
+		"internal/llvm/testdata/golden",
+		"internal/arm64/testdata",
+		"internal/llvm/testdata/testgolden",
+		"cmd/xo/testdata",
+		"bench/perf",
+		"scripts",
+		"std",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("std/example.xo", "fn front(x: Int) -> Int\nfn other(x: Int) -> Int\n")
+	write("std/example_test.xo", "test \"front\" {\n  expect(front(1)) == 1\n}\n")
+	// loadDecls always reads the native prelude, so the fixture needs one
+	write("std/native/prelude.xo", "fn lowered_by_a_method(x: Int) -> Int {\n  x\n}\n")
+	entries, total, err := Uncovered(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total < 2 {
+		t.Fatalf("%d declarations, want at least 2", total)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Module+"."+e.Symbol)
+	}
+	if strings.Contains(strings.Join(got, " "), "example.front") {
+		t.Errorf("example.front is called by std/example_test.xo but reads uncovered: %v", got)
+	}
+	if !strings.Contains(strings.Join(got, " "), "example.other") {
+		t.Errorf("example.other is called by no test but reads covered: %v", got)
 	}
 }
 

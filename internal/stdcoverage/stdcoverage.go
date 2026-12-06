@@ -221,9 +221,54 @@ func corpusDirs() []string {
 }
 
 // corpusText concatenates the .xo files of the corpora, the program
-// goldens and the tool's own test programs.
+// goldens and the tool's own test programs, and std's own test files: a
+// test counts as coverage (StdTestsText).
 func corpusText(root string) (string, error) {
-	return corpusTextIn(root, corpusDirs())
+	text, err := corpusTextIn(root, corpusDirs())
+	if err != nil {
+		return "", err
+	}
+	tests, err := StdTestsText(root)
+	if err != nil {
+		return "", err
+	}
+	return text + tests, nil
+}
+
+// StdTestsText is every std/**/*_test.xo file's text (task #1606): a
+// module's own tests reach its API, so a declaration only they call is not
+// a gap (std/testing's hostile helpers, and std/otlp's JSON writer through
+// std/native/otlp_test.xo, read as uncovered without them). The resolved
+// sweep keeps to the corpora and goldens: a corpus is still what a new
+// declaration needs before it lands (decision 0616), and TestStdAPICovered
+// asks for it.
+func StdTestsText(root string) (string, error) {
+	var b strings.Builder
+	err := filepath.WalkDir(filepath.Join(root, "std"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".xo" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, "_test.xo") {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		b.Write(data)
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // CorpusTextIn is the text UncoveredIn scans: every .xo file under dirs

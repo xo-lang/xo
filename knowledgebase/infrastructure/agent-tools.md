@@ -872,11 +872,14 @@ yourself.
   std/native/prelude.xo against the calls in internal/stdtest's corpora,
   internal/llvm's and internal/arm64's goldens, internal/gen's goldens,
   cmd/xo's testdata, bench/perf's benchmark programs and scripts/,
-  following std's own calls and the prelude lowering
-  (decision 0074). The -short TestStdAPICovered fails for an uncovered
-  declaration that internal/stdcoverage/allow.txt does not name with its
-  reason, and for an allowlist line that matches nothing; a new std
-  function or method needs a corpus, a golden, or such a line.
+  and, since task #1606, std's own test files (std/**/*_test.xo: a
+  module's tests reach its API, so std/testing's hostile helpers and
+  std/otlp's JSON writer no longer read as gaps; the resolved sweep still
+  asks for a corpus, decision 0616), following std's own calls and the
+  prelude lowering (decision 0074). The -short TestStdAPICovered fails for
+  an uncovered declaration that internal/stdcoverage/allow.txt does not
+  name with its reason, and for an allowlist line that matches nothing;
+  a new std function or method needs a corpus, a golden, or such a line.
   The name scan cannot tell two receivers apart (a corpus writes
   `xs.map(f)`, so the receiver of a method call is a variable), so
   `xo dev edges` resolves the calls instead: over the corpus and the
