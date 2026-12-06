@@ -4943,7 +4943,9 @@ that is not a command), and `ok`. With `ok` false the object has `error`
   status 70); `"exited"` with `status`; `"signaled"` with `signal`;
   `"timeout"` with `ms` (`--timeout`: no stop within it, the program
   ended or, attached, detached and left running);
-  `"ended"` (an attached program's end).
+  `"ended"` (an attached program's end); `"gone"` (Linux and FreeBSD:
+  the program is no longer there to wait for and its end was not seen,
+  so no status).
 - `attach`: `stop` `"attached"` with `pid`, `slide` (`"0x..."`),
   `threads` (their count), `thread` and `frame`.
 - `backtrace`: `frames`, each `{index, pc, function, inlined, file, path,

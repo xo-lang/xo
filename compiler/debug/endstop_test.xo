@@ -1,0 +1,12 @@
+// end_stop (live.xo): the stops that end a session's process. wait4's
+// ECHILD ([6], dbglinux and dbgfreebsd) read as "exited with status 0"
+// before, so a missed stop and a real exit looked alike (racelong
+// 2026-12-06, TestDebugWaitsItsTimeout).
+
+test "end_stop: a process gone with no end seen is not an exit" {
+  expect(end_stop([6], 20000, false)) == Some(("the program is gone, its end not seen (wait4: no child to wait for)", "\"stop\":\"gone\""))
+  expect(end_stop([2, 0], 20000, false)) == Some(("the program exited with status 0", "\"stop\":\"exited\",\"status\":0"))
+  expect(end_stop([3, 9], 0, false)) == Some(("the program was ended by signal 9", "\"stop\":\"signaled\",\"signal\":9"))
+  expect(end_stop([5], 1000, true)) == Some(("no stop within 1000 ms (--timeout): the program was detached from, left running", "\"stop\":\"timeout\",\"ms\":1000"))
+  expect(end_stop([1, 7, 6, 1, 0x400], 0, false)) == None
+}

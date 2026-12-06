@@ -243,6 +243,8 @@ fn (var d: Dap) go(os: Os, var s: debug.Session, c: Str) uses (stdio, proc, fs) 
     }
     // an attached program's end: its exit status is its parent's
     "ended" => d.event(os, "terminated", J.Null)
+    // gone with its end not seen (wait4's ECHILD): no exit code to give
+    "gone" => d.event(os, "terminated", J.Null)
     "attached" => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped", "description"], [jstr("pause"), jint(th), jbool(true), jstr("attached to process ${jint_of(j, "pid")}")]))
     _ => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped"], [jstr("pause"), jint(if th == 0 { 1 } else { th }), jbool(true)]))
   }

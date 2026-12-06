@@ -535,7 +535,8 @@ pub fn resume(h: Int, alone: Bool) -> Bool {
 /// program to stop: [1, thread, exception, code, subcode] as dbgmac.xo's
 /// (EXC_BREAKPOINT 6 for a SIGTRAP, subcode the trap's address, 0 for a
 /// single step; a fault's signal as code), [2, status] when it exited,
-/// [3, signal] when a signal ended it, [0] when the time passed. Signals
+/// [3, signal] when a signal ended it, [6] when it is gone with its end
+/// not seen (wait4's ECHILD), [0] when the time passed. Signals
 /// the program handles itself (SIGURG's preemption, SIGCHLD, SIGPIPE) are
 /// passed on without a stop.
 pub fn wait(h: Int, ms: Int) -> List[Int] {
@@ -563,9 +564,11 @@ pub fn wait(h: Int, ms: Int) -> List[Int] {
       continue
     }
     if r == -ECHILD {
-      // nothing left to wait for
+      // nothing left to wait for, its end not seen: [6], not an exit's
+      // [2, 0] (racelong 2026-12-06, TestDebugWaitsItsTimeout: "exited
+      // with status 0" could not tell the two apart)
       raw.alive(st)
-      return [2, 0]
+      return [6]
     }
     if r < 0 {
       continue

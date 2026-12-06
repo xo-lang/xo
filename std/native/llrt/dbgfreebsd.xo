@@ -461,10 +461,11 @@ pub fn wait(h: Int, ms: Int) -> List[Int] {
       continue
     }
     if r == -ECHILD {
+      // its end not seen: [6], as dbglinux's
       rt.mem_store(h, GONE, 1, 8)
       raw.alive(st)
       raw.alive(tick)
-      return [2, 0]
+      return [6]
     }
     if r < 0 {
       continue
