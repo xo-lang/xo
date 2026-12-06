@@ -1,6 +1,7 @@
 // Behavior from grpc-go v1.79.2 health/server_internal_test.go and server_test.go.
 use std/grpc
 use std/http
+use std/protowire
 use std/testing
 
 test "statuses and their wire numbers" {
@@ -319,4 +320,150 @@ test "a drawn sequence of health operations answers as grpc-go's server (task #1
     }
   }
   g.expect("health", ops.join(" ").bytes(), "ok:" + parts.join(" "))
+}
+
+// A property against protobuf-go's unmarshal of the health messages
+// (internal/goref/grpchealth, task #1519): drawn and mutated
+// HealthCheckResponse, HealthListResponse and HealthCheckRequest bytes,
+// every decode compared with Go's (the grpchealth fuzz harness's cases,
+// retired).
+
+/// A drawn HealthCheckResponse status number: the enum's values and edges,
+/// and ones past int32.
+fn gh_status(g: testing.Gen) -> Int {
+  g.pick([0, 1, 2, 3, 4, -1, 2147483647, -2147483648, g.int_in(0, 100)])
+}
+
+fn gh_response(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  if !g.chance(4) {
+    protowire.wtag(o, 1, 0)
+    protowire.wv(o, gh_status(g))
+    if g.chance(3) {
+      // a repeated status: the last one wins
+      protowire.wtag(o, 1, 0)
+      protowire.wv(o, gh_status(g))
+    }
+  }
+  if g.chance(3) {
+    // an unknown field, skipped as protobuf-go skips it (536870912 is
+    // past protowire.MaxValidNumber, which both refuse)
+    protowire.wtag(o, g.pick([2, 9, 536870911, 536870912]), 0)
+    protowire.wv(o, g.int())
+  }
+  o.freeze()
+}
+
+fn gh_entry(g: testing.Gen) -> Bytes {
+  var e = BytesBuilder.new()
+  if !g.chance(5) {
+    match g.int_in(0, 2) {
+      0 => protowire.ws(e, 1, g.pick(["", "a", "svc", "x.y", "0"]))
+      1 => protowire.wsa(e, 1, "k${g.int_in(0, 9)}")
+      _ => protowire.ws(e, 1, g.str(6))
+    }
+  }
+  if !g.chance(5) {
+    if g.chance(2) {
+      protowire.wm(e, 2, response(g.int_in(0, 4)))
+    } else {
+      protowire.wm(e, 2, gh_response(g))
+    }
+  }
+  e.freeze()
+}
+
+fn gh_list(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  for _i in 0..g.int_in(0, 4) {
+    protowire.wm(o, 1, gh_entry(g))
+  }
+  if g.chance(4) {
+    // a stray field beside the map
+    protowire.wtag(o, g.pick([2, 3]), 0)
+    protowire.wv(o, g.int())
+  }
+  o.freeze()
+}
+
+fn gh_request(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  if !g.chance(5) {
+    protowire.ws(o, 1, g.pick(["", "a.proto", "x", "other", "a.b"]))
+    if g.chance(3) {
+      // a repeated service: the last one wins
+      protowire.ws(o, 1, g.pick(["", "x", "a.proto"]))
+    }
+  }
+  if g.chance(4) {
+    protowire.wtag(o, 2, 0)
+    protowire.wv(o, g.int())
+  }
+  o.freeze()
+}
+
+/// b changed one time in two: cut, a byte flipped or replaced, or a byte
+/// added at the end.
+fn gh_mutate(g: testing.Gen, b: Bytes) -> Bytes {
+  match g.int_in(0, 5) {
+    0 | 1 => b
+    2 => if b.len() > 0 { b[..g.int_in(0, b.len() - 1)] } else { b }
+    3 => if b.len() > 0 {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + gh_byte(Int(b[i]) ^ (1 << g.int_in(0, 7))) + b[i + 1..]
+    } else { b }
+    4 => if b.len() > 0 {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + gh_byte(g.int_in(0, 255)) + b[i + 1..]
+    } else { b }
+    _ => b + gh_byte(g.int_in(0, 255))
+  }
+}
+
+fn gh_byte(x: Int) -> Bytes { Bytes.from_list([UInt8(x & 255)]) }
+
+fn gh_answer(kind: Int, b: Bytes) -> Str {
+  if kind == 0 {
+    match read_response(b) {
+      Ok(st) => "ok ${st.number()}"
+      Err(_) => "err"
+    }
+  } else if kind == 1 {
+    match read_list(b) {
+      Ok(m) => "ok " + gh_statuses_text(m)
+      Err(_) => "err"
+    }
+  } else {
+    match read_request(b) {
+      Ok(svc) => if svc == "a.proto" { "ok 2" } else if svc == "x" || svc == "" { "ok 1" } else { "err 5" }
+      Err(_) => "err 13"
+    }
+  }
+}
+
+/// The statuses as the reference's fixed server prints them: NAME=N,
+/// sorted as text (Go sorts the rendered entries, as its answer does).
+fn gh_statuses_text(m: Map[Str, ServingStatus]) -> Str {
+  var ss: List[Str] = []
+  for k in m.keys() {
+    ss.push("${k}=${m.get_or_fault(k, "a listed service").number()}")
+  }
+  ss.sort().join(",")
+}
+
+test "hostile health messages decode as protobuf-go's (task #1519)" for g: testing.Gen {
+  testing.reference("grpchealth")
+  let kind = g.int_in(0, 2)
+  let base = match kind {
+    0 => gh_response(g)
+    1 => gh_list(g)
+    _ => gh_request(g)
+  }
+  let input = gh_mutate(g, base)
+  let word = match kind {
+    0 => "response"
+    1 => "list"
+    _ => "request"
+  }
+  g.expect(word, input, gh_answer(kind, input))
 }

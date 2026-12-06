@@ -4,6 +4,7 @@ use std/grpc
 use std/http
 use std/json
 use std/protodesc
+use std/protowire
 use std/testing
 
 const B_PROTO: Str = "syntax = \"proto2\";\npackage b;\nmessage Resp {\n  optional string r = 1;\n  extensions 100 to 199;\n}\n"
@@ -283,4 +284,202 @@ test "generated descriptors answer as grpc-go's reflection server (task #1449)" 
     parts.push(gr_answer(a))
   }
   g.expect("reflect", json.encode(m), ("ok:" + parts.join(" ")).bytes().to_hex())
+}
+
+// A property against protobuf-go's unmarshal of grpc-go's reflection
+// messages (internal/goref/grpcreflect kinds rreq and rres, task #1519):
+// drawn and mutated ServerReflectionRequest and ServerReflectionResponse
+// bytes, our reader's question or answer compared with Go's (the
+// grpcreflect fuzz harness's cases, retired).
+
+const GRX_TEXTS: List[Str] = ["", "a.proto", "pkg.Svc.Method", "b.Resp", "x", "grpc.reflection.v1.ServerReflection", "日本.proto", "with space", "\u{0}", "a\"b$c"]
+
+/// A drawn message text: the corpus's pool, arbitrary runes, or bytes that
+/// are not UTF-8 (a proto3 string protobuf-go refuses).
+fn grx_text(g: testing.Gen) -> Bytes {
+  if g.chance(4) {
+    g.pick(testing.hostile_utf8())
+  } else if g.chance(4) {
+    g.str(8).bytes()
+  } else {
+    g.pick(GRX_TEXTS).bytes()
+  }
+}
+
+fn grx_wb(var o: BytesBuilder, num: Int, b: Bytes) {
+  protowire.wtag(o, num, 2)
+  protowire.wv(o, b.len())
+  o.write(b)
+}
+
+fn grx_request(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  if !g.chance(4) {
+    grx_wb(o, 1, grx_text(g))
+  }
+  match g.int_in(0, 6) {
+    0 => {}
+    1 => grx_wb(o, 3, grx_text(g))
+    2 => grx_wb(o, 4, grx_text(g))
+    3 => {
+      var e = BytesBuilder.new()
+      if !g.chance(4) {
+        grx_wb(e, 1, grx_text(g))
+      }
+      if !g.chance(4) {
+        protowire.wia(e, 2, g.pick(testing.hostile_ints()))
+      }
+      protowire.wm(o, 5, e.freeze())
+    }
+    4 => grx_wb(o, 6, grx_text(g))
+    5 => grx_wb(o, 7, grx_text(g))
+    _ => {
+      // two questions: the oneof takes the later one, and a second
+      // extension request merges into the first
+      match g.int_in(0, 2) {
+        0 => grx_wb(o, 3, grx_text(g))
+        1 => grx_wb(o, 4, grx_text(g))
+        _ => grx_wb(o, 6, grx_text(g))
+      }
+      var e = BytesBuilder.new()
+      if !g.chance(3) {
+        grx_wb(e, 1, grx_text(g))
+      }
+      if g.chance(2) {
+        protowire.wia(e, 2, g.pick(testing.hostile_ints()))
+      }
+      protowire.wm(o, 5, e.freeze())
+    }
+  }
+  if g.chance(4) {
+    // an unknown field, skipped as protobuf-go skips it (536870912 is
+    // past protowire.MaxValidNumber, which both refuse)
+    protowire.wtag(o, g.pick([2, 8, 9, 536870911, 536870912]), 0)
+    protowire.wv(o, g.int())
+  }
+  o.freeze()
+}
+
+/// An error message that is not the placeholder an answer with no message
+/// reads as (the reader cannot tell an on-wire ErrorResponse(2, that text)
+/// from one, and the reference would answer kind 7 where ours says kind 0).
+fn grx_error_text(g: testing.Gen) -> Bytes {
+  let t = grx_text(g)
+  if t.to_str() == Some("the response has no answer") { t + b"!" } else { t }
+}
+
+fn grx_response(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  if !g.chance(3) {
+    grx_wb(o, 1, grx_text(g))
+  }
+  if g.chance(3) {
+    // the request as it came, checked as protobuf-go checks it
+    protowire.wm(o, 2, grx_request(g))
+  }
+  match g.int_in(0, 5) {
+    0 => {}
+    1 => {
+      var r = BytesBuilder.new()
+      for _i in 0..g.int_in(0, 2) {
+        grx_wb(r, 1, grx_text(g))
+      }
+      protowire.wm(o, 4, r.freeze())
+    }
+    2 => {
+      var r = BytesBuilder.new()
+      if !g.chance(4) {
+        grx_wb(r, 1, grx_text(g))
+      }
+      for _i in 0..g.int_in(0, 3) {
+        protowire.wia(r, 2, g.pick(testing.hostile_ints()))
+      }
+      if g.chance(3) {
+        // the same numbers packed
+        var p = BytesBuilder.new()
+        for _i in 0..g.int_in(0, 2) {
+          protowire.wv(p, g.pick(testing.hostile_ints()))
+        }
+        protowire.wm(r, 2, p.freeze())
+      }
+      protowire.wm(o, 5, r.freeze())
+    }
+    3 => {
+      var r = BytesBuilder.new()
+      for _i in 0..g.int_in(0, 3) {
+        var s = BytesBuilder.new()
+        grx_wb(s, 1, grx_text(g))
+        protowire.wm(r, 1, s.freeze())
+      }
+      protowire.wm(o, 6, r.freeze())
+    }
+    _ => {
+      var r = BytesBuilder.new()
+      protowire.wia(r, 1, g.pick(testing.hostile_ints()))
+      grx_wb(r, 2, grx_error_text(g))
+      protowire.wm(o, 7, r.freeze())
+    }
+  }
+  o.freeze()
+}
+
+/// b changed one time in two: cut, a byte flipped, joined with another
+/// message, or a stray field added.
+fn grx_mutate(g: testing.Gen, b: Bytes, resp: Bool) -> Bytes {
+  match g.int_in(0, 7) {
+    0 => if b.len() > 0 { b[..g.int_in(0, b.len() - 1)] } else { b }
+    1 => if b.len() > 0 {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + grx_byte(Int(b[i]) ^ (1 + g.int_in(0, 254))) + b[i + 1..]
+    } else { b }
+    2 => b + (if resp { grx_response(g) } else { grx_request(g) })
+    3 => b + grx_byte(15 << 3) + grx_byte(g.int_in(0, 127))
+    4 => b + grx_byte(16 << 3 | 2) + grx_byte(2) + grx_byte(1) + grx_byte(2)
+    _ => b
+  }
+}
+
+fn grx_byte(x: Int) -> Bytes { Bytes.from_list([UInt8(x & 255)]) }
+
+/// The request as the reference prints it: its oneof's kind, the host, its
+/// text and its number.
+fn grx_req_text(host: Str, r: Request) -> Str {
+  let (k, t, n) = match r {
+    FileByFilename(n0) => (1, n0, 0)
+    FileContainingSymbol(s) => (2, s, 0)
+    FileContainingExtension(t0, n0) => (3, t0, n0)
+    AllExtensionNumbersOfType(t0) => (4, t0, 0)
+    ListServices => (5, "", 0)
+    Empty => (0, "", 0)
+  }
+  "ok ${k}|${host}|${t}|${n}"
+}
+
+/// The answer as the reference prints it.
+fn grx_ans_text(a: Answer) -> Str {
+  match a {
+    Files(fs) => "ok 4|" + fs.map(fn(f) -> Str { f.to_hex() }).join(",")
+    ExtensionNumbers(b, ns) => "ok 5|" + b + "|" + ns.map(fn(n) -> Str { "${n}" }).join(",")
+    Services(ns) => "ok 6|" + ns.join(",")
+    Error(c, m) => if c == 2 && m == "the response has no answer" { "ok 0|" } else { "ok 7|${c}|${m}" }
+  }
+}
+
+test "hostile reflection messages decode as protobuf-go's (task #1519)" for g: testing.Gen {
+  testing.reference("grpcreflect")
+  if g.bool() {
+    let input = grx_mutate(g, grx_request(g), false)
+    let answer = match decode_request(input) {
+      Ok((host, r)) => grx_req_text(host, r)
+      Err(_) => "err"
+    }
+    g.expect("rreq", input, answer.bytes().to_hex())
+  } else {
+    let input = grx_mutate(g, grx_response(g), true)
+    let answer = match decode_answer(input) {
+      Ok(a) => grx_ans_text(a)
+      Err(_) => "err"
+    }
+    g.expect("rres", input, answer.bytes().to_hex())
+  }
 }

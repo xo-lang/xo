@@ -8,6 +8,15 @@
 //	c:NAME     Check(NAME), answered st:<N> or err:<grpc-go's status text>
 //	l          List, answered ok:<NAME=N,...> in name order, or err:<...>
 //
+// A KIND `response`, `list` or `request` reads the bytes itself with
+// protobuf-go instead (task #1519, the grpchealth fuzz harness's cases):
+// a HealthCheckResponse answers "ok N" (its status) or "err"; a
+// HealthListResponse answers "ok NAME=N,..." in name order or "err"; a
+// HealthCheckRequest answers the status the property's server gives the
+// service Go read, "ok N" for "" as SERVING, "a.proto" as NOT_SERVING and
+// "x" as SERVING and "err 5" (NOT_FOUND) for any other, or "err 13"
+// (INTERNAL) when Go refuses the bytes.
+//
 // The server is google.golang.org/grpc v1.83.2's health.Server.
 package main
 
@@ -22,10 +31,46 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/health"
+	"google.golang.org/protobuf/proto"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
-func answer(ops string) string {
+func answer(kind string, b []byte) string {
+	switch kind {
+	case "response":
+		var m healthpb.HealthCheckResponse
+		if err := proto.Unmarshal(b, &m); err != nil {
+			return "err"
+		}
+		return fmt.Sprintf("ok %d", m.GetStatus())
+	case "list":
+		var m healthpb.HealthListResponse
+		if err := proto.Unmarshal(b, &m); err != nil {
+			return "err"
+		}
+		var ks []string
+		for k, v := range m.GetStatuses() {
+			ks = append(ks, fmt.Sprintf("%s=%d", k, v.GetStatus()))
+		}
+		sort.Strings(ks)
+		return "ok " + strings.Join(ks, ",")
+	case "request":
+		var m healthpb.HealthCheckRequest
+		if err := proto.Unmarshal(b, &m); err != nil {
+			return "err 13"
+		}
+		switch m.GetService() {
+		case "":
+			return "ok 1"
+		case "a.proto":
+			return "ok 2"
+		case "x":
+			return "ok 1"
+		default:
+			return "err 5"
+		}
+	}
+	ops := string(b)
 	s := health.NewServer()
 	ctx := context.Background()
 	var parts []string
@@ -98,6 +143,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "grpchealth: bad hex %q\n", sc.Text())
 			os.Exit(2)
 		}
-		fmt.Fprintf(w, "%s %s\n", f[0], answer(string(b)))
+		fmt.Fprintf(w, "%s %s\n", f[0], answer(f[1], b))
 	}
 }

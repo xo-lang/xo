@@ -1,5 +1,25 @@
 # std/grpcreflect changes
 
+## 2026-12-05: test: hostile reflection messages decode as protobuf-go's (task #1519)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1519 (the grpcreflect fuzz harness's cases, retired)
+- Go reference: protobuf-go's unmarshal of grpc-go v1.83.2's ServerReflectionRequest and ServerReflectionResponse, internal/goref/grpcreflect kinds rreq and rres
+- Test: std/grpcreflect_test.xo "hostile reflection messages decode as protobuf-go's (task #1519)": 5000 cases on each of seeds 1 to 4 pass
+- Timing: none
+- Shipped in: not yet released
+
+The property draws a request (host and one of the five questions, or two
+of them, so the oneof's last wins and a second extension request merges)
+or a response (files, extension numbers unpacked or packed, services or
+an error), mutates the message (cut, a byte flipped, joined with another
+message, or a stray field) and compares decode_request and decode_answer
+with protobuf-go reading the same bytes: the question's kind, host, text
+and number, or the answer's kind and text. String fields take bytes that
+are not UTF-8, which both refuse. TestGrpcReflectFuzz and its stdproven
+line are gone; grpcreflect's fuzz evidence runs this property instead.
+
 ## 2026-12-04: test: a Go-reference property against grpc-go v1.83.2's reflection server
 
 - Kind: test

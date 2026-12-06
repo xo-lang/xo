@@ -10,6 +10,13 @@
 //	extnums:TYPE            nums:<numbers, sorted>
 //	anything not found      err:<code>:<message>
 //
+// A KIND `rreq` or `rres` reads the bytes itself with protobuf-go instead
+// (task #1519, the grpcreflect fuzz harness's cases): a
+// ServerReflectionRequest answers "ok <kind>|<host>|<text>|<number>" (its
+// oneof's question), a ServerReflectionResponse "ok <kind>|<text>" (its
+// oneof's answer, kind 0 with no text when none is set), or "err" when
+// protobuf-go refuses the bytes. Every answer is sent hex encoded.
+//
 // The server is google.golang.org/grpc v1.83.2's reflection v1alpha server
 // (reflection.NewServer), its descriptors bufbuild/protocompile v0.14.1's
 // compilation of the same sources, and its stream is a fake one that sends
@@ -207,6 +214,64 @@ func run(in []byte) string {
 // server uses); the import documents the resolver the server expects.
 var _ protodesc.Resolver = (*protoregistry.Files)(nil)
 
+// kindAnswer answers a KIND `rreq` or `rres` (task #1519): the bytes as
+// protobuf-go reads grpc-go's reflection messages, in the shape the fuzz
+// harness printed (its REQUESTS and RESPONSES tables). The second result
+// is false for a kind it does not know.
+func kindAnswer(kind string, b []byte) (string, bool) {
+	switch kind {
+	case "rreq":
+		var m v1alpha.ServerReflectionRequest
+		if err := proto.Unmarshal(b, &m); err != nil {
+			return "err", true
+		}
+		k, text, num := 0, "", 0
+		switch x := m.MessageRequest.(type) {
+		case *v1alpha.ServerReflectionRequest_FileByFilename:
+			k, text = 1, x.FileByFilename
+		case *v1alpha.ServerReflectionRequest_FileContainingSymbol:
+			k, text = 2, x.FileContainingSymbol
+		case *v1alpha.ServerReflectionRequest_FileContainingExtension:
+			k, text, num = 3, x.FileContainingExtension.GetContainingType(), int(x.FileContainingExtension.GetExtensionNumber())
+		case *v1alpha.ServerReflectionRequest_AllExtensionNumbersOfType:
+			k, text = 4, x.AllExtensionNumbersOfType
+		case *v1alpha.ServerReflectionRequest_ListServices:
+			k = 5
+		}
+		return fmt.Sprintf("ok %d|%s|%s|%d", k, m.GetHost(), text, num), true
+	case "rres":
+		var m v1alpha.ServerReflectionResponse
+		if err := proto.Unmarshal(b, &m); err != nil {
+			return "err", true
+		}
+		k, text := 0, ""
+		switch x := m.MessageResponse.(type) {
+		case *v1alpha.ServerReflectionResponse_FileDescriptorResponse:
+			var fs []string
+			for _, f := range x.FileDescriptorResponse.GetFileDescriptorProto() {
+				fs = append(fs, hex.EncodeToString(f))
+			}
+			k, text = 4, strings.Join(fs, ",")
+		case *v1alpha.ServerReflectionResponse_AllExtensionNumbersResponse:
+			var ns []string
+			for _, v := range x.AllExtensionNumbersResponse.GetExtensionNumber() {
+				ns = append(ns, strconv.Itoa(int(v)))
+			}
+			k, text = 5, x.AllExtensionNumbersResponse.GetBaseTypeName()+"|"+strings.Join(ns, ",")
+		case *v1alpha.ServerReflectionResponse_ListServicesResponse:
+			var ns []string
+			for _, s := range x.ListServicesResponse.GetService() {
+				ns = append(ns, s.GetName())
+			}
+			k, text = 6, strings.Join(ns, ",")
+		case *v1alpha.ServerReflectionResponse_ErrorResponse:
+			k, text = 7, strconv.Itoa(int(x.ErrorResponse.GetErrorCode()))+"|"+x.ErrorResponse.GetErrorMessage()
+		}
+		return fmt.Sprintf("ok %d|%s", k, text), true
+	}
+	return "", false
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -229,7 +294,11 @@ func main() {
 		// protobuf-go's errors deliberately pick a non-breaking space or a
 		// regular one for their "proto:" prefix per process (internal/errors'
 		// detrand); normalize so 5000 cases see one text (xw #1449)
-		ans := strings.ReplaceAll(run(b), "\u00a0", " ")
+		ans, ok := kindAnswer(f[1], b)
+		if !ok {
+			ans = run(b)
+		}
+		ans = strings.ReplaceAll(ans, "\u00a0", " ")
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(ans)))
 	}
 }

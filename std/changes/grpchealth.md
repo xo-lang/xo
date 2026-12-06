@@ -1,5 +1,24 @@
 # std/grpchealth changes
 
+## 2026-12-05: test: hostile health messages decode as protobuf-go's (task #1519)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1519 (the grpchealth fuzz harness's cases, retired)
+- Go reference: protobuf-go's unmarshal of grpc-go v1.83.2's HealthCheckResponse, HealthListResponse and HealthCheckRequest, internal/goref/grpchealth kinds response, list and request
+- Test: std/grpchealth_test.xo "hostile health messages decode as protobuf-go's (task #1519)": 5000 cases on each of seeds 1 to 4 pass
+- Timing: none
+- Shipped in: not yet released
+
+The property draws a status, a map entry or a service name and then
+mutates the message (cut, a byte flipped or replaced, a byte added), and
+compares what read_response, read_list and read_request read with what
+protobuf-go reads from the same bytes: the status number, the sorted
+NAME=N entries and the service the reference's fixed server would answer.
+read_list is list's body, extracted so the property reads a message
+without a server. TestGrpcHealthFuzz and its stdproven line are gone;
+grpchealth's fuzz evidence runs this property instead.
+
 ## 2026-12-04: test: a Go-reference property against grpc-go v1.83.2's health.Server
 
 - Kind: test

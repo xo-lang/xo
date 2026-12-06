@@ -274,7 +274,13 @@ pub fn check(c: grpc.Client, service: Str, timeout: Duration? = None) -> Serving
 
 /// Asks the server for every service's status.
 pub fn list(c: grpc.Client, timeout: Duration? = None) -> Map[Str, ServingStatus] ! grpc.Status uses net.dial {
-  let b = c.unary(LIST, b"", {}, timeout)?
+  read_list(c.unary(LIST, b"", {}, timeout)?)
+}
+
+/// The statuses in a HealthListResponse: a map field, its entries' keys
+/// checked as UTF-8 and its values read as HealthCheckResponses (the last
+/// entry of a key wins).
+fn read_list(b: Bytes) -> Map[Str, ServingStatus] ! grpc.Status {
   let fs = match protowire.fields(b) {
     Ok(fs) => fs
     Err(e) => return Err(grpc.Status{code: grpc.Code.Internal, message: "grpc: failed to unmarshal the received message: ${e}"})
