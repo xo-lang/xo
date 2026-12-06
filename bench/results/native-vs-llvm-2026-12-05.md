@@ -100,9 +100,7 @@ programs are small, so their text is mostly std's and the runtime's.
 | arch | programs | native bytes | LLVM bytes | native / LLVM (total) | geomean of ratios | min | max |
 |---|---:|---:|---:|---:|---:|---|---|
 | arm64 | 77 | 45135056 | 46142360 | 0.978 | 1.023 | intrinsics 0.767 | fillsplit 1.091 |
-
-The x86-64 corpus run was still going when this file landed; its row
-follows in a later commit.
+| amd64 | 77 | 59141102 | 55526307 | 1.065 | 1.124 | intrinsics 0.856 | fillsplit 1.193 |
 
 ## Run speed (linux/arm64 host 1, `xo bench --ab`)
 
