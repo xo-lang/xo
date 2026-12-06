@@ -1490,3 +1490,19 @@ and base the outer run checked (OFFGATE_HEAD, OFFGATE_MAIN) and skips the
 stale check the outer run made, so a rerun an hour later is not refused.
 Tests: heavyd TestLostHostDownUntilProbe; offload_gate_test.sh "lost host"
 rows (4 fail at the base). Last verified: 2026-12-05.
+
+## A gate with the repo step checks repotest's fast tests before its lease (task #1604, 2026-12-06)
+
+In the 24 h to 2026-12-06 12:40Z, 28 gates failed on their own change and
+11 of them failed the repo step, all on 8 internal/repotest tests that run
+under `-short` in 4.5 s (41 s with the package build on the Mac; the whole
+`-short` repotest takes 352 s). offload-gate.sh now runs the tests
+`internal/repotest/prelease.txt` lists on the Mac, through heavy.sh's gate
+class, before any lease whenever its steps include `repo`. A failure ends
+the gate with exit 1 and go test's failing-test lines prefixed `repo: `,
+the lines the host would print; a run with no verdict (a build error)
+gates anyway. `OFFGATE_PRECHECK=0` turns it off; a gate inside its lease
+does not repeat it; `OFFGATE_PLAN` runs it only with `OFFGATE_PRECHECK=1`.
+TestPreleaseListed checks that each listed test exists and does not read
+`testing.Short()`. Add a test to the list when it fails gates and runs in
+a few seconds without building xo. Last verified: 2026-12-06.

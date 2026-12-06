@@ -1,0 +1,13 @@
+# internal/repotest's fast tests offload-gate.sh runs on the Mac before
+# a gate's lease when its steps include repo (task #1604). One test name a
+# line; each runs under -short in a few seconds and builds no xo (the 8
+# here took 4.5 s of test time, 41 s with the package build, on the Mac,
+# 2026-12-06). These failed 11 gates' repo steps in 24 h.
+TestPushqFastSkip
+TestThirdPartyOrigins
+TestOutsideBytesValidated
+TestFuzzHarnessUsesHostile
+TestStdIndexCurrent
+TestLeadShellListed
+TestOffloadGateLease
+TestGateRunPatterns
