@@ -1440,8 +1440,14 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   }
   // a module that uses C links with cc, which cannot read std's store
   // (decision 0388): the caller builds the whole program
-  // (not when Xo's ELF linker links the C's objects, c_own_ld: task #1572)
-  if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) && !(o.targets.is_empty() && c_own_ld(os, o, c, goos)) {
+  // Also when Xo's ELF linker links the C's objects (c_own_ld, task
+  // #1572): std's separate object is compiled for a program with no C
+  // library (its start sets the thread pointer to the runtime's own TLS
+  // block), and a program linked against the C library then started threads
+  // through its pthread_create, which reads its thread data below
+  // that block: a fault where the page there is unmapped (linux 7.0,
+  // 0.59.1 cut; gotchas/nolibc-start-with-libc-pthread.md)
+  if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
     return Native{whole: true}
   }
   var uses_time = false

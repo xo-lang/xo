@@ -585,8 +585,10 @@ fn c_lib_names(c: check.Checker) -> List[Str] {
 /// Whether Xo's ELF linker links this linux program's `use c` (task
 /// #1572, the cc link's ~64 ms of a test edit, #1567): the C compiled
 /// by cc into cached objects (c_objects), the link dynamic against
-/// the C library (as XO_NOLIBC=0 --ld=macho), and std separately compiled, since
-/// this linker reads std's store. Only libraries the C library itself holds (c,
+/// the C library (as XO_NOLIBC=0 --ld=macho). The program is built
+/// whole: std's separate object is the no-C-library variant, whose start
+/// a C library program's threads cannot run under (0.59.1 cut,
+/// gotchas/nolibc-start-with-libc-pthread.md). Only libraries the C library itself holds (c,
 /// m, pthread, dl, rt): the ELF linker searches no library path.
 /// XO_C_OWN_LD=0 keeps cc's link (and the whole program build).
 fn c_own_ld(os: Os, o: Opts, c: check.Checker, tgoos: Str) -> Bool {
