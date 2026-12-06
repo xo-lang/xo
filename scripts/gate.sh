@@ -1761,9 +1761,12 @@ run_step_body() {
       # step): the heartbeat case needs only two beats (task #1545)
       sleep "${XO_GATE_SELFTEST_SLEEP_S:-60}"; echo "selftest-sleep: ok" ;;
     selftest-busy)
-      # CPU for 14 s with no new log line: its beats are not idle
+      # CPU for XO_GATE_SELFTEST_BUSY_S (14) s with no new log line: its
+      # beats are not idle. gate_failfast_test.sh gives 30: under load the
+      # first 5 s beat came at 9 s, the step ended at 14 s with one beat,
+      # and "no new lines since the last beat" never printed (task #1633)
       echo '--- PASS: TestSelf/first (0.01s)' >"$logs/$1.txt"
-      e=$((SECONDS + 14)); while [ "$SECONDS" -lt "$e" ]; do :; done
+      e=$((SECONDS + ${XO_GATE_SELFTEST_BUSY_S:-14})); while [ "$SECONDS" -lt "$e" ]; do :; done
       echo "selftest-busy: ok" ;;
     selftest-json)
       # a go test -json step: STEP.json grows while STEP.txt is written
