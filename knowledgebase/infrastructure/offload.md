@@ -1516,3 +1516,14 @@ reports a check error without its text, so a module with one runs `xo
 test --std-module` for its `error XO` lines, printed as `stdfast M: ...`.
 Three of the 10 own stdfast failures in that day were such compile errors;
 the other 7 (the #1591 binary race, a guard-mode budget) need the host.
+
+## A step beyond pushq --needs needs a reason (task #1609, 2026-12-06)
+
+ds-1's #1594 gate ran short, arm64 and llvm (about 40 host minutes) where
+`pushq.sh WT --needs` asked for repo alone. offload-gate.sh now refuses,
+before any lease and with exit 2, a gate naming a step that --needs does
+not list (repo and xo always run), printing the --needs list; with
+`OFFGATE_EXTRA=REASON` it gates and writes `GATE-EXTRA=STEPS<TAB>REASON`
+into its log, which xw gates counts as extra-step minutes. The lead's
+tiers (`OFFGATE_AGENT=lead`: ctier, hourly, irman, tier-mac) run what they
+name. Last verified: 2026-12-06.
