@@ -16,7 +16,32 @@
 //     (the Duration a string run through time.ParseDuration after
 //     strings.TrimSpace, as Duration.parse reads it); "err" or each field
 //     as the test prints it. A Time outside Int nanoseconds (decision
-//     0364) or not in RFC 3339's grammar is an error.
+//     0364) or not in RFC 3339's grammar is an error;
+//   - goerr: Unmarshal into any's error text, or "none" (scripts/
+//     jsongotests's SyntaxError texts against DecodeErr.go_text, task
+//     #1624);
+//   - valid: json.Valid, "ok t" or "ok f";
+//   - indent, indent0: json.Indent with prefix "", indent "\t" (the Go
+//     tests' Indent) and "", "" (TestIndentErrors), "ok " and the hex of
+//     the bytes, or "err " and Go's text;
+//   - tokens: Decoder.Token until an error, one step a token:
+//     "o<before>m<0|1>a<after><token>" (the InputOffset before, More
+//     before and the offset after), then "eof<offset>" or
+//     "err<offset><text>";
+//   - stream: Decode into any with UseNumber until io.EOF, each value
+//     rendered as decode does, joined by "|";
+//   - encoder, encoderno, encindent: the same values written with
+//     Encoder (SetIndent(">", ".") for encindent, SetEscapeHTML(false)
+//     for encoderno), "ok " and the hex of the text;
+//   - vmarshal, vmarshalno: one value parsed with UseNumber and written
+//     with Encoder, escape HTML on (vmarshal) or off, the trailing
+//     newline trimmed;
+//   - marshalstr: json.Marshal of the input as a string, "ok " and hex;
+//   - htmlescape: json.HTMLEscape, "ok " and hex;
+//   - raw: Unmarshal into RawMessage then json.Marshal, "ok " and hex;
+//   - numacc: a json.Number's Int64 and Float64: "i<value or err text>|
+//     f<value bits or err text>";
+//   - compacterr: json.Compact's error text, or "none".
 //
 // Moved from internal/stdtest/jsonfuzz_test.go (jfGo, jfRender,
 // jfTypedGo, jfFieldsGo) with the decision 0364 Time range and the RFC
@@ -29,6 +54,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"regexp"
@@ -207,8 +233,235 @@ func answer(kind string, in []byte) (string, bool) {
 		return intMap(in), true
 	case "fields":
 		return fields(in), true
+	case "goerr":
+		return goErr(in), true
+	case "compacterr":
+		return compactErr(in), true
+	case "valid":
+		return valid(in), true
+	case "indent":
+		return indent(in, "", "\t"), true
+	case "indent0":
+		return indent(in, "", ""), true
+	case "tokens":
+		return tokens(in), true
+	case "tokerr":
+		return tokErr(in), true
+	case "stream":
+		return stream(in), true
+	case "encoder":
+		return reencode(in, true, false), true
+	case "encoderno":
+		return reencode(in, false, false), true
+	case "encindent":
+		return reencode(in, true, true), true
+	case "vmarshal":
+		return vmarshal(in, true), true
+	case "vmarshalno":
+		return vmarshal(in, false), true
+	case "marshalstr":
+		return marshalStr(in), true
+	case "htmlescape":
+		return htmlEscape(in), true
+	case "raw":
+		return raw(in), true
+	case "numacc":
+		return numAcc(in), true
 	}
 	return "", false
+}
+
+// goErr is Unmarshal into any's error text (the SyntaxError and
+// UnmarshalTypeError texts DecodeErr.go_text reproduces, decision 0553).
+func goErr(in []byte) string {
+	var v any
+	if err := json.Unmarshal(in, &v); err != nil {
+		return err.Error()
+	}
+	return "none"
+}
+
+func compactErr(in []byte) string {
+	var b bytes.Buffer
+	if err := json.Compact(&b, in); err != nil {
+		return err.Error()
+	}
+	return "none"
+}
+
+func valid(in []byte) string {
+	if json.Valid(in) {
+		return "ok t"
+	}
+	return "ok f"
+}
+
+func indent(in []byte, prefix, ind string) string {
+	var b bytes.Buffer
+	if err := json.Indent(&b, in, prefix, ind); err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + hex.EncodeToString(b.Bytes())
+}
+
+// tokenText renders one Decoder.Token as tokens does.
+func tokenText(t json.Token) string {
+	switch v := t.(type) {
+	case json.Delim:
+		return string(v)
+	case string:
+		return fmt.Sprintf("s%x", v)
+	case float64:
+		return "f" + strconv.FormatInt(int64(math.Float64bits(v)), 10)
+	case bool:
+		if v {
+			return "t"
+		}
+		return "f"
+	case nil:
+		return "n"
+	}
+	panic(fmt.Sprintf("tokenText: %T", t))
+}
+
+func tokens(in []byte) string {
+	d := json.NewDecoder(bytes.NewReader(in))
+	var steps []string
+	for {
+		before, more := d.InputOffset(), d.More()
+		t, err := d.Token()
+		if err != nil {
+			if err == io.EOF {
+				steps = append(steps, fmt.Sprintf("eof%d", before))
+			} else {
+				steps = append(steps, fmt.Sprintf("err%d%s", before, err.Error()))
+			}
+			break
+		}
+		m := 0
+		if more {
+			m = 1
+		}
+		steps = append(steps, fmt.Sprintf("o%dm%da%d%s", before, m, d.InputOffset(), tokenText(t)))
+	}
+	return strings.Join(steps, "|")
+}
+
+// tokErr is TestTokenTruncation's class of the first Token error: an
+// input that ends mid-token is "end" whether Go called it io.EOF or
+// io.ErrUnexpectedEOF, else the SyntaxError text.
+func tokErr(in []byte) string {
+	d := json.NewDecoder(bytes.NewReader(in))
+	for {
+		if _, err := d.Token(); err != nil {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				return "end"
+			}
+			return err.Error()
+		}
+	}
+}
+
+func stream(in []byte) string {
+	d := json.NewDecoder(bytes.NewReader(in))
+	d.UseNumber()
+	var parts []string
+	for {
+		var v any
+		if err := d.Decode(&v); err != nil {
+			if err == io.EOF {
+				break
+			}
+			parts = append(parts, "err:"+err.Error())
+			break
+		}
+		parts = append(parts, render(v))
+	}
+	return strings.Join(parts, "|")
+}
+
+func reencode(in []byte, html, ind bool) string {
+	d := json.NewDecoder(bytes.NewReader(in))
+	d.UseNumber()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(html)
+	if ind {
+		enc.SetIndent(">", ".")
+	}
+	for {
+		var v any
+		if err := d.Decode(&v); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return "err " + err.Error()
+		}
+		if err := enc.Encode(v); err != nil {
+			return "err " + err.Error()
+		}
+	}
+	return "ok " + hex.EncodeToString(b.Bytes())
+}
+
+func vmarshal(in []byte, html bool) string {
+	d := json.NewDecoder(bytes.NewReader(in))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return "err " + err.Error()
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(html)
+	if err := enc.Encode(v); err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + hex.EncodeToString(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+func marshalStr(in []byte) string {
+	b, err := json.Marshal(string(in))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + hex.EncodeToString(b)
+}
+
+func htmlEscape(in []byte) string {
+	var b bytes.Buffer
+	json.HTMLEscape(&b, in)
+	return "ok " + hex.EncodeToString(b.Bytes())
+}
+
+func raw(in []byte) string {
+	var m json.RawMessage
+	if err := json.Unmarshal(in, &m); err != nil {
+		return "err " + err.Error()
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "err " + err.Error()
+	}
+	return "ok " + hex.EncodeToString(b)
+}
+
+func numAcc(in []byte) string {
+	n := json.Number(string(in))
+	i, ierr := n.Int64()
+	f, ferr := n.Float64()
+	is, fs := "i", "f"
+	if ierr != nil {
+		is = "i" + ierr.Error()
+	} else {
+		is = "i" + strconv.FormatInt(i, 10)
+	}
+	if ferr != nil {
+		fs = "f" + ferr.Error()
+	} else {
+		fs = "f" + strconv.FormatInt(int64(math.Float64bits(f)), 10)
+	}
+	return is + "|" + fs
 }
 
 func main() {
