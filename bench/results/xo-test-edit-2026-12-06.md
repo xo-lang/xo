@@ -73,3 +73,24 @@ through the same wrapper script; 4 rounds after 3 warmup, load 8.13 to
 
 One edit's phases after the run: A ssa 223.98 ms with the rebuild, B ssa
 33.24 ms without it. Script: notes/xo-lang-1/t1625/ab1.sh, log t1625/ab4.log.
+
+## After the 0.59.1 crash fix (2026-12-06)
+
+2aa9c95984 builds every `use c` program whole again (a separate build
+ran std's no-C-library start under glibc's threads and crashed on linux
+7.0; gotchas/nolibc-start-with-libc-pthread.md). The reproducer has a C
+dependency, so its edits lose separate compilation and the #1625 row
+above no longer holds. Same script and host as that row (`xo bench --ab`
+on host 1, A: xo at f5fc044dad, the fix's parent; B: 2aa9c95984; 4 rounds
+after 3 warmup, load 7.24 to 7.78, none loaded):
+
+| metric | A median | B median | B / A | 95% interval | verdict |
+|---|---|---|---|---|---|
+| wall_ms | 258.2 | 938.4 | 3.634 | 3.558 to 3.693 | worse (n=4) |
+| cpu_ms | 318.7 | 1412 | 4.431 | 4.361 to 4.515 | worse (n=4) |
+| max_rss_kb | 130122 | 624252 | 4.797 | 4.535 to 4.98 | worse (n=4) |
+
+One edit's phases after the run: A ssa 32.45 ms, B ssa 226.15 ms (the
+whole program). The way back is a std object whose start matches the C
+library (glibc's TLS and pthread with std built separately). Script:
+notes/xo-lang-1/t0591/ab-cownld.sh, log t0591/ab-cownld.log.
