@@ -1605,6 +1605,9 @@ pub fn service_config_json(text: Str) -> ServiceConfig ! Str {
       None => None
     }
   }
+  // retry throttling is kept as parsed even when no methodConfig follows:
+  // grpc-go's parse returns before its throttling check then (task #1590)
+  out.retry_throttling = thr
   let list = match mcs {
     Some(l) => l
     None => return Ok(out)
@@ -3196,6 +3199,9 @@ fn parse_int32(s: Str) -> Int ! Str {
 /// a trailers only response, as grpc-go reads them: no grpc-status is Unknown with the grpc-message, one that
 /// ParseInt refuses is Unknown with its error, and a number past the 17 codes is Unknown (grpc-go keeps the
 /// number as its code; Code has no case for it).
+/// The stream's final status (grpc-go's, from the trailers). Two edges differ from grpc-go by design: a grpc-status
+/// number `Code` does not name is `Code.Unknown` (grpc-go keeps it as a codes.Code), and a grpc-message that is not
+/// UTF-8 becomes U+FFFD, since a Status message is a Str (grpc-go keeps the bytes).
 fn final_status(st: http.ClientStream) -> Status {
   let head = st.head()
   if let Some(e) = head_status(head) {

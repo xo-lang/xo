@@ -107,13 +107,18 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		if err != nil || f[1] != "sc" {
+		if err != nil || (f[1] != "sc" && f[1] != "call") {
 			fmt.Fprintf(os.Stderr, "grpc: bad line %q\n", sc.Text())
 			os.Exit(2)
 		}
-		a := "err"
-		if res := rcc.ParseServiceConfig(string(in)); res.Err == nil {
+		a := ""
+		if f[1] == "call" {
+			a = callAnswerLine(in)
+		} else if res := rcc.ParseServiceConfig(string(in)); res.Err == nil {
 			a = "ok\n" + canon(res.Config.(*grpc.ServiceConfig))
+		}
+		if a == "" {
+			a = "err"
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}

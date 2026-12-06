@@ -1,7 +1,21 @@
 // Vectors from grpc-go (rpc_util.go, http_util.go encodeTimeout and encodeGrpcMessage, codes).
 use std/compress
 use std/http
+use std/json
 use std/testing
+
+/// A raw HTTP/2 response of the peer property below: the headers, the
+/// body of gRPC frames (hex) cut into DATA frames by split, the trailers,
+/// and whether the response is trailers-only (task #1519).
+struct GqCase {
+  only: Bool
+  h: List[List[Str]]
+  body: Str
+  split: List[Int]
+  t: List[List[Str]]
+} derive Json
+
+const GQ_CT: List[Str] = ["application/grpc+proto", "application/grpc; charset=utf-8", "Application/GRPC", "application/grpc"]
 test "frame and unframe" {
   let f = frame(b"abc")
   expect(f) == b"\x00\x00\x00\x00\x03abc"
@@ -690,9 +704,10 @@ test "service config JSON parses as grpc-go's and rejects what it rejects" {
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{\"method\": \"M\"}]}]}").is_err()) == true
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{\"service\": \"a\"}, {\"service\": \"a\"}]}]}").is_err()) == true
   expect(service_config_json("{\"methodConfig\": [{\"name\": [{}], \"timeout\": \"1m\"}]}").is_err()) == true
-  // retryThrottling is read only beside a methodConfig, as grpc-go's parseServiceConfig (task #1368)
+  // retryThrottling is kept even without a methodConfig; its range is checked only with one, as
+  // grpc-go's parseServiceConfig returns before the check (tasks #1368, #1590)
   expect(service_config_json("{\"methodConfig\": [], \"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}")) == Err("service config: invalid retry throttling config")
-  expect(service_config_json("{\"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}").map(fn(c) -> RetryThrottling? { c.retry_throttling })) == Ok(None)
+  expect(service_config_json("{\"retryThrottling\": {\"maxTokens\": 2000, \"tokenRatio\": 1}}").map(fn(c) -> RetryThrottling? { c.retry_throttling })) == Ok(Some(RetryThrottling{max_tokens: 2000.0, token_ratio: 1.0}))
   expect(service_config_json("not json").is_err()) == true
 }
 
@@ -1683,6 +1698,10 @@ test "a call with a timeout of 0 or less is DeadlineExceeded at once, as grpc-go
 
 /// A service config as the reference program prints grpc-go's (internal/goref/grpc canon): the balancer, the
 /// throttling and health parts, and one line per method path, strings as hex, floats as their bits.
+/// The IEEE 754 bits of f as the reference prints them (math.Float64bits,
+/// unsigned: a negative float's high bit is not a minus here).
+fn gq_bits(f: Float) -> Str { "${UInt64.from_bits(f.to_bits())}" }
+
 fn sc_canon(c: ServiceConfig) -> Str {
   var out = "ok\n"
   out = out + match c.balancer {
@@ -1690,7 +1709,7 @@ fn sc_canon(c: ServiceConfig) -> Str {
     _ => "balancer pick_first\n"
   }
   if let Some(t) = c.retry_throttling {
-    out = out + "throttle ${t.max_tokens.to_bits()} ${t.token_ratio.to_bits()}\n"
+    out = out + "throttle ${gq_bits(t.max_tokens)} ${gq_bits(t.token_ratio)}\n"
   }
   if let Some(h) = c.health_service {
     out = out + "health ${h.bytes().to_hex()}\n"
@@ -1717,7 +1736,7 @@ fn sc_canon(c: ServiceConfig) -> Str {
         }
       }
       let nums = cs.sort().map(fn(n: Int) -> Str { "${n}" }).join(" ")
-      tail = tail + " retry=${att},${r.initial_backoff.nanos()},${r.max_backoff.nanos()},${r.backoff_multiplier.to_bits()},[${nums}]"
+      tail = tail + " retry=${att},${r.initial_backoff.nanos()},${r.max_backoff.nanos()},${gq_bits(r.backoff_multiplier)},[${nums}]"
     }
     for n in m.names {
       let path = if n.service.is_empty() { "" } else { "/${n.service}/${n.method}" }
@@ -1838,7 +1857,13 @@ fn sc_text(g: testing.Gen) -> Str {
     ("healthCheckConfig", if SC_X7 && g.chance(10) { sc_scalar(g) } else { sc_obj(g, sc_some(g, [("serviceName", g.pick(["\"\"", "\"h\""]))])) }),
   ])
   let t = sc_obj(g, if SC_X4 || root.len() == 0 || root[0].0 == "methodConfig" { root } else { [("methodConfig", "[]")] + root })
-  if g.chance(20) { t[0..g.int_in(0, t.len())] } else { t }
+  if g.chance(20) {
+    // a cut that would split a UTF-8 sequence keeps the whole text (a
+    // saved case faulted here, task #1590's seed sweep)
+    t.bytes()[..g.int_in(0, t.len())].to_str() ?? t
+  } else {
+    t
+  }
 }
 
 test "service_config_json accepts what grpc-go's parser accepts, with the same methods, limits and policies (task #1366)" for g: testing.Gen {
@@ -1850,3 +1875,394 @@ test "service_config_json accepts what grpc-go's parser accepts, with the same m
   }
   g.expect("sc", t.bytes(), a.bytes().to_hex())
 }
+
+// The raw HTTP/2 differential of TestGrpcFuzz as a property against
+// grpc-go's client (internal/goref/grpc kind "call", task #1519): a drawn
+// HTTP/2 response (headers, a body of gRPC frames cut into DATA frames,
+// trailers) is served raw by the test to std/grpc's client, and the same
+// case is put to grpc-go's client by the reference; each side's messages and
+// final status are compared. Two harness tolerances are kept out of the
+// generator: a numeric grpc-status above 16 (grpc-go keeps it, std/grpc's
+// Code says Unknown) and a body cut 1 to 4 bytes into a frame's 5-byte
+// header (grpc-go reports the trailers' status there where std/grpc says
+// Internal "unexpected EOF").
+
+
+
+/// A percent escape as the harness writes one: % and two upper-case digits.
+fn gq_pct(n: Int) -> Str {
+  let h = b"0123456789ABCDEF"
+  let hi = (n >> 4) & 15
+  let lo = n & 15
+  (b"%" + h[hi..hi + 1] + h[lo..lo + 1]).to_str() ?? ""
+}
+
+fn gq_message(g: testing.Gen) -> Str {
+  match g.int_in(0, 5) {
+    0 => ""
+    1 => "plain text"
+    2 => "a%20b%0Ac%25"
+    3 => g.pick(["%20", "%C3%A9", "%25", "x%20y", "é日"])
+    4 => "é raw"
+    _ => {
+      var s = ""
+      for _i in 0..g.int_in(0, 9) {
+        if g.chance(3) {
+          s = s + gq_pct(g.int_in(0, 127))
+        } else {
+          s = s + g.pick(["a", "b", "c", "X", "Y", "Z", " ", "0", "9", "~"])
+        }
+      }
+      s
+    }
+  }
+}
+
+/// The trailers (grpc-status and sometimes grpc-message) and, when the
+/// status is a number, its value (-1 otherwise).
+fn gq_trailers(g: testing.Gen) -> (List[List[Str]], Int) {
+  if g.chance(8) {
+    return ([], -1)
+  }
+  // a code std/grpc's Code names: code_from has none above 16, and the
+  // client reports such a number as Unknown where grpc-go keeps it.
+  // 2, 13 and 14 are left out: those are the codes grpc-go's own
+  // transport errors carry, so a case whose transport fails would look
+  // like the trailer's code and its message (grpc-go's text) would be
+  // compared with std's, which is std's to word.
+  let n = g.pick([0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16])
+  var t = [["grpc-status", "${n}"]]
+  if g.chance(2) {
+    t.push(["grpc-message", gq_message(g)])
+  }
+  (t, n)
+}
+
+fn gq_payload(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 5) {
+    0 => b""
+    1 => {
+      let n = g.int_in(0, 5000)
+      let x = g.int_in(0, 255)
+      var o = BytesBuilder.new()
+      for _i in 0..n {
+        o.write_byte(UInt8(x))
+      }
+      o.freeze()
+    }
+    _ => {
+      var o = BytesBuilder.new()
+      for _i in 0..g.int_in(0, 64) {
+        o.write_byte(UInt8(g.int_in(0, 255)))
+      }
+      o.freeze()
+    }
+  }
+}
+
+/// One gRPC message's frame: its flag, the declared length (which a
+/// hostile case writes wrong) and the payload.
+fn gq_msg_frame(flag: Int, payload: Bytes, declared: Int) -> Bytes {
+  var o = BytesBuilder.new()
+  o.write_byte(UInt8(flag & 255))
+  o.write_byte(UInt8((declared >> 24) & 255))
+  o.write_byte(UInt8((declared >> 16) & 255))
+  o.write_byte(UInt8((declared >> 8) & 255))
+  o.write_byte(UInt8(declared & 255))
+  o.write(payload)
+  o.freeze()
+}
+
+/// The offset of the last whole frame at or before k in a body of gRPC
+/// frames (a cut that would land 1 to 4 bytes into a frame's header moves
+/// back to here).
+fn gq_frame_end(b: Bytes, k: Int) -> Int {
+  var at = 0
+  while at + 5 <= k {
+    let n = (Int(b[at + 1]) << 24) | (Int(b[at + 2]) << 16) | (Int(b[at + 3]) << 8) | Int(b[at + 4])
+    if n > k - at - 5 {
+      return at
+    }
+    at = at + 5 + n
+  }
+  at
+}
+
+fn gq_body(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  for _i in 0..g.int_in(0, 4) {
+    let p = gq_payload(g)
+    match g.int_in(0, 13) {
+      0 => {
+        let z = compress.gzip(p)
+        b.write(gq_msg_frame(1, z, z.len()))
+      }
+      1 => b.write(gq_msg_frame(2 + g.int_in(0, 253), p, p.len()))
+      2 => b.write(gq_msg_frame(0, p, p.len() + 1 + g.int_in(0, 99)))
+      3 => b.write(gq_msg_frame(0, p, 4194305 + g.int_in(0, 999999)))
+      4 => b.write(gq_msg_frame(0, p, 4194304))
+      5 => b.write(b"\x00\x00\x00")
+      6 => b.write(gq_msg_frame(1, p, p.len()))
+      _ => b.write(gq_msg_frame(0, p, p.len()))
+    }
+  }
+  var out = b.freeze()
+  if g.chance(15) && out.len() > 0 {
+    var k = g.int_in(0, out.len() - 1)
+    let at = gq_frame_end(out, k)
+    if k - at > 0 && k - at < 5 {
+      k = at
+    }
+    out = out[..k]
+  }
+  out
+}
+
+fn gq_splits(g: testing.Gen, n: Int) -> List[Int] {
+  var out: List[Int] = []
+  var left = n
+  while left > 0 {
+    var m = 1 + g.int_in(0, left)
+    if g.chance(3) {
+      m = left
+    }
+    out.push(m)
+    left -= m
+  }
+  out
+}
+
+fn gq_case(g: testing.Gen) -> GqCase {
+  // a response grpc-go accepts: 200 and a gRPC content type. Another
+  // status or type is a transport error whose text is the client's own
+  // (std/grpc reads a 403's trailers where grpc-go stops before them;
+  // task #1519's report).
+  var h: List[List[Str]] = [[":status", "200"]]
+  let ct = match g.int_in(0, 13) {
+    0 => ""
+    _ => g.pick(GQ_CT)
+  }
+  if !ct.is_empty() {
+    h.push(["content-type", ct])
+  }
+  let enc = match g.int_in(0, 7) {
+    0 => "gzip"
+    1 => "identity"
+    2 => "br"
+    _ => ""
+  }
+  if !enc.is_empty() {
+    h.push(["grpc-encoding", enc])
+  }
+  let (t, _st) = gq_trailers(g)
+  if g.chance(10) {
+    // trailers-only
+    for kv in t {
+      h.push(kv)
+    }
+    GqCase{only: true, h: h, body: "", split: [], t: []}
+  } else {
+    let body = gq_body(g)
+    GqCase{only: false, h: h, body: body.to_hex(), split: gq_splits(g, body.len()), t: t}
+  }
+}
+
+fn gq_status(c: GqCase) -> Int {
+  let t = if c.only { c.h } else { c.t }
+  for kv in t {
+    if kv[0] == "grpc-status" {
+      match Int.parse(kv[1]) {
+        Some(n) => return if n >= 0 { n } else { -1 }
+        None => return -1
+      }
+    }
+  }
+  -1
+}
+
+/// An HTTP/2 frame: its length, type, flags, 31-bit stream id and payload.
+fn gq_h2(typ: Int, flags: Int, stream: Int, payload: Bytes) -> Bytes {
+  var o = BytesBuilder.new()
+  let n = payload.len()
+  o.write_byte(UInt8((n >> 16) & 255))
+  o.write_byte(UInt8((n >> 8) & 255))
+  o.write_byte(UInt8(n & 255))
+  o.write_byte(UInt8(typ & 255))
+  o.write_byte(UInt8(flags & 255))
+  o.write_byte(UInt8((stream >> 24) & 127))
+  o.write_byte(UInt8((stream >> 16) & 255))
+  o.write_byte(UInt8((stream >> 8) & 255))
+  o.write_byte(UInt8(stream & 255))
+  o.write(payload)
+  o.freeze()
+}
+
+/// The headers as HPACK literals without indexing and without Huffman
+/// (RFC 7541 6.2.2): legal for any field, and the only encoder a test
+/// needs for a fixed set of short fields.
+fn gq_hpack(h: List[List[Str]]) -> Bytes {
+  var o = BytesBuilder.new()
+  for kv in h {
+    o.write_byte(UInt8(0))
+    o.write_byte(UInt8(kv[0].len()))
+    o.write_str(kv[0])
+    o.write_byte(UInt8(kv[1].len()))
+    o.write_str(kv[1])
+  }
+  o.freeze()
+}
+
+/// Exactly n bytes from c, or None when the stream ends first.
+fn gq_read(c: ServerConn, n: Int) -> Bytes? ! NetErr uses net.listen {
+  var got = 0
+  var o = BytesBuilder.new()
+  while got < n {
+    match c.read(n - got)? {
+      Some(x) => if x.is_empty() { return None } else { o.write(x); got += x.len() }
+      None => return None
+    }
+  }
+  Some(o.freeze())
+}
+
+/// Serves one case as a raw HTTP/2 server: the client preface, SETTINGS,
+/// the request's HEADERS (its stream id), then the response (HEADERS, DATA
+/// frames by the split, trailers), answering PINGs, then reads the
+/// client's frames to its END_STREAM so the close is clean. Returns the
+/// bytes it wrote, as peer_serve's script does.
+fn gq_serve(c: ServerConn, cs: GqCase) -> Bytes ! NetErr uses net.listen {
+  var sent = BytesBuilder.new()
+  match gq_read(c, 24)? {
+    None => return sent.freeze()
+    Some(_pre) => {}
+  }
+  let s0 = gq_h2(4, 0, 0, b"")
+  c.write(s0)?
+  sent.write(s0)
+  var stream = 0
+  var have = false
+  while !have {
+    let hd = match gq_read(c, 9)? {
+      None => return sent.freeze()
+      Some(x) => x
+    }
+    let n = (Int(hd[0]) << 16) | (Int(hd[1]) << 8) | Int(hd[2])
+    let typ = Int(hd[3])
+    let fl = Int(hd[4])
+    let sid = ((Int(hd[5]) & 127) << 24) | (Int(hd[6]) << 16) | (Int(hd[7]) << 8) | Int(hd[8])
+    let body = match gq_read(c, n)? {
+      None => return sent.freeze()
+      Some(x) => x
+    }
+    if typ == 4 && fl & 1 == 0 {
+      let a = gq_h2(4, 1, 0, b"")
+      c.write(a)?
+      sent.write(a)
+    } else if typ == 6 && fl & 1 == 0 {
+      let a = gq_h2(6, 1, 0, body)
+      c.write(a)?
+      sent.write(a)
+    } else if typ == 1 {
+      stream = sid
+      if fl & 4 != 0 {
+        have = true
+      }
+    } else if typ == 9 && fl & 4 != 0 {
+      have = true
+    }
+  }
+  // the client's request frames to its END_STREAM first (a close with
+  // unread data resets the connection)
+  var done = false
+  while !done {
+    let hd = match gq_read(c, 9)? {
+      None => return sent.freeze()
+      Some(x) => x
+    }
+    let n = (Int(hd[0]) << 16) | (Int(hd[1]) << 8) | Int(hd[2])
+    let typ = Int(hd[3])
+    let fl = Int(hd[4])
+    let body = match gq_read(c, n)? {
+      None => return sent.freeze()
+      Some(x) => x
+    }
+    if typ == 6 && fl & 1 == 0 {
+      let a = gq_h2(6, 1, 0, body)
+      c.write(a)?
+      sent.write(a)
+    }
+    // END_STREAM is the flag of a DATA or HEADERS frame; a SETTINGS or
+    // PING acknowledgement has the same bit (closing on it left the
+    // client's CloseSend unwritten: the call reported EOF, task #1519)
+    if (typ == 0 || typ == 1) && fl & 1 != 0 {
+      done = true
+    }
+  }
+  let end = if cs.only { 5 } else { 4 }
+  let f = gq_h2(1, end, stream, gq_hpack(cs.h))
+  c.write(f)?
+  sent.write(f)
+  if !cs.only {
+    var body = Bytes.from_hex(cs.body).or_fault("the case's body")
+    var i = 0
+    while body.len() > 0 {
+      var m = body.len()
+      if i < cs.split.len() && cs.split[i] > 0 && cs.split[i] < m {
+        m = cs.split[i]
+      }
+      let d = gq_h2(0, 0, stream, body[..m])
+      c.write(d)?
+      sent.write(d)
+      body = body[m..]
+      i += 1
+    }
+    let tf = gq_h2(1, 5, stream, gq_hpack(cs.t))
+    c.write(tf)?
+    sent.write(tf)
+  }
+  // The response's FIN, but not the read side: a close of the whole
+  // connection with the client's later frames unread makes the kernel
+  // reset it, and the client loses the response it had not read (it
+  // reported Post: EOF, task #1519).
+  c.close_write().or_fault("close_write")
+  sent.freeze()
+}
+
+test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #1519)" for g: testing.Gen uses net.dial, net.listen, sync {
+  testing.reference("grpc")
+  let cs = gq_case(g)
+  let l = testing.peer_listen(os.net).or_fault("listen")
+  scope s {
+    s.spawn(fn() uses (net.listen, sync) {
+      testing.peer_serve(1, l, fn(cn, _i) { gq_serve(cn, cs).or_fault("serve") }).ignore_err("the test's server")
+    })
+    let cl = client(http.client(os.net, timeout: 10s), "http://${l.addr()}")
+    let got = cl.call("/f.S/M", {}, None, fn(cc) -> (List[Bytes], Int, Str) ! Status {
+      cc.close_send()
+      var ms: List[Bytes] = []
+      while true {
+        match cc.recv() {
+          Ok(Some(m)) => ms.push(m)
+          Ok(None) => return Ok((ms, 0, ""))
+          Err(e) => return Ok((ms, e.code.number(), e.message))
+        }
+      }
+      Ok((ms, 0, ""))
+    })
+    let (ms, code, msg) = got.or_fault("the call")
+    var parts: List[Str] = []
+    for m in ms {
+      parts.push("m ${m.to_hex()}")
+    }
+    parts.push("s ${code}")
+    let st = gq_status(cs)
+    if st >= 0 && code == st {
+      parts.push("x ${msg.bytes().to_hex()}")
+    } else {
+      parts.push("x -")
+    }
+    g.expect("call", json.encode(cs), parts.join(";").bytes().to_hex())
+    l.close()
+  }
+}
+

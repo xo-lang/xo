@@ -1,5 +1,23 @@
 # std/http changes
 
+## 2026-12-05: fix: a failed write does not fail an HTTP/2 stream that has its response (task #1519)
+
+- Kind: fix
+- Commit: this push
+- Found by: std/grpc's raw HTTP/2 client property (task #1519): a 200 response with a 4091-byte message and trailers failed 10 of 20 replays as `Post "...": EOF` (Internal), though the whole response was in the read buffer
+- Go reference: net/http's HTTP/2 transport (the stream's response ends it; a write on the broken connection after that is not the request's failure)
+- Test: std/grpc_test.xo "std/grpc's client reads a raw HTTP/2 response as grpc-go's does" and its corpus case std/testdata/fuzz/std_grpc_s_client_reads_a_raw_http_2_response_as_grpc_go_s_does_task_1519_/7da46b6f9f52ce81: 10 of 20 replays fail at the base, 0 of 20 after; 200 cases on each of seeds 1 to 4 and 1000 on seed 1 pass
+- Timing: none
+- Shipped in: not yet released
+
+H2X.flush made the exchange's result the failed write's (CC_ERR), so a
+server that closed right after a complete response, while the client wrote
+the WINDOW_UPDATE its read of the body caused, ended the exchange as a
+failure with no text ("EOF"). A failed write now marks the connection
+broken and lets the pump keep reading: the stream ends with the response
+that is already there, and a stream that does not end still costs its
+read's error. The broken connection is closed, not pooled.
+
 ## 2026-12-05: the request and response head fields and the runtime URL parser in Go reference properties (task #1539)
 
 - Kind: test

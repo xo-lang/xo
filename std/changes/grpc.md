@@ -1,5 +1,38 @@
 # std/grpc changes
 
+## 2026-12-05: fix: retryThrottling is kept when no methodConfig is set (task #1590)
+
+- Kind: fix
+- Commit: this push
+- Found by: the service_config property's seed sweep (task #1366): `{"retryThrottling":{},"loadBalancingConfig":[...]}` answered without the throttle, where grpc-go keeps it (its parse returns before the throttling check when there is no methodConfig)
+- Go reference: grpc-go v1.85.0 service_config.go parseServiceConfig (the early return before the range checks)
+- Test: the corpus case std/testdata/fuzz/service_config_json_accepts.../5731042ff3a24743, which answers ok without "throttle 0 0" at the base and passes
+- Test: the same property, 3,000 cases on each of seeds 1 to 4 (pure, on the Mac); the module test's row for a throttle with no methodConfig now expects it kept, as grpc-go's parse returns before its check
+- Shipped in: not yet released
+
+A config with retryThrottling and no methodConfig dropped the throttle: parse_service_config returned as soon as the method list was empty, before keeping the throttle or checking it. grpc-go keeps the parsed throttle and skips its range check in that case, so std now assigns it before the same early return. The property's canon also renders a float's bits unsigned (grpc-go's math.Float64bits) and its generator keeps the text whole instead of faulting when a drawn cut would split a UTF-8 sequence.
+
+## 2026-12-05: test: the raw HTTP/2 client reads what grpc-go's does (task #1519)
+
+- Kind: test
+- Commit: this push
+- Found by: decision 0764 stage F's peer order (std/websocket, std/grpchealth and std/grpcreflect are done): std/grpc's client had no Go-reference property
+- Go reference: grpc-go v1.83.2's client (internal/goref/grpc's new `call` kind serves the case's response on a loopback listener of its own and runs its client, decision 0764's addendum)
+- Test: std/grpc_test.xo "std/grpc's client reads a raw HTTP/2 response as grpc-go's does": 5,000 cases on each of seeds 1 to 4 pass on host 2 (linux/arm64, XO_TEST_CACHE=off); its corpus case fails 10 of 20 replays at the base (std/http's fix entry, this push)
+- Timing: none
+- Shipped in: not yet released
+
+The property draws a response (headers, a body of gRPC message frames
+cut into DATA frames, trailers) and serves it on a loopback listener
+(testing.peer_listen and peer_serve, #1519), then compares the messages
+and final status with grpc-go's client's. Three edges stay outside the
+generator: a grpc-status number Code does not name is Unknown here where
+grpc-go keeps it, and a grpc-message that is not UTF-8 is U+FFFD here
+where grpc-go keeps the bytes (final_status's doc says both); a :status
+other than 200 with a gRPC content-type ends the call in grpc-go
+("unexpected HTTP status code...") while std reads the trailers, which
+is a bug filed for a fix.
+
 ## 2026-12-04: fix: service_config_json decodes as grpc-go's parser does
 
 - Kind: fix

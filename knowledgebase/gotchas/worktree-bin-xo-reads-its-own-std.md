@@ -29,3 +29,13 @@ names the tree on purpose and skips the check; the same files (a cached
 xo's copy of this checkout's std) pass. A directory test (no
 --std-module) is not checked: it tests its own directory, and its std
 imports come from the binary's tree.
+
+Second observation (2026-12-05, task #1519, ds-2): an effect property
+run with `../ds-2-peer/bin/xo test --std-module=grpc --fuzz --real --ref`
+answered from that worktree's std/grpc, so the std change under test was
+not exercised at all: its 4,000 cases "passed", and a deliberately
+corrupted expected answer kept passing too. Effect properties hide this
+best, because the test file compiles from the cwd while every `use
+std/...` resolves beside the binary. The same run with this worktree's
+own bin/xo failed as it should. Build bin/xo (scripts/xobuild, heavy.sh
+bulk class) before trusting any module run.

@@ -2961,8 +2961,19 @@ fn (var x: H2X) flush(r: rthttp.CResp) -> Bool {
   if x.out.is_empty() {
     return true
   }
-  x.res = hclient.h2_write(r, x.out)
+  let res = hclient.h2_write(r, x.out)
   x.out = ""
+  if res != CC_OK && !x.ended {
+    // a failed write does not fail the stream yet: the response may
+    // already be in the read buffer, and a complete one is the call's
+    // (Go's transport reports a broken connection, but the stream's
+    // response ends it; a server that closes right after its response
+    // made a call fail with Post: EOF, task #1519). The connection is
+    // not pooled; a stream that does not end costs the read's error.
+    x.broken = true
+    return true
+  }
+  x.res = res
   x.res == CC_OK
 }
 
