@@ -3,6 +3,7 @@ package arm64
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,7 +78,7 @@ func TestStdFactsVerify(t *testing.T) {
 	}
 	out, err := build("XO_STD_FACTS_VERIFY=" + tampered)
 	if err == nil {
-		t.Fatalf("facts with %s's borrowed parameter made owned verified\n%s", name, out)
+		t.Fatalf("facts with %q's borrowed parameter made owned verified\n%s", name, out)
 	}
 	if !strings.Contains(out, name+": borrowed") {
 		t.Fatalf("the failure does not name %s's borrowed parameters:\n%s", name, out)
@@ -127,8 +128,16 @@ func ownOneBorrowed(d []byte) (string, []byte, error) {
 		}
 		return pos, nil
 	}
-	if _, _, err := bytesAt(); err != nil { // the version
+	vs, vl, err := bytesAt()
+	if err != nil {
 		return "", nil, err
+	}
+	// the layout below is std facts v4's (compiler/ssa stdfacts.xo
+	// STD_FACTS_VERSION): another version is a codec change this reader
+	// has to follow, said as such, not a misread name (v4's marks read as
+	// v3 named "s v3Intconstcall..." in the 0.59.1 ctier, 2026-12-06)
+	if v := string(d[vs : vs+vl]); !strings.HasPrefix(v, "xo std facts v4") {
+		return "", nil, fmt.Errorf("std facts: version %q, this reader knows v4's layout (update ownOneBorrowed with compiler/ssa stdfacts.xo's codec)", v)
 	}
 	n, err := uv()
 	if err != nil {
@@ -191,6 +200,15 @@ func ownOneBorrowed(d []byte) (string, []byte, error) {
 		}
 		if _, _, err := bytesAt(); err != nil { // inline body
 			return "", nil, err
+		}
+		nm, err := uv() // marks (std facts v4, task #1575)
+		if err != nil {
+			return "", nil, err
+		}
+		for j := 0; j < nm; j++ {
+			if _, _, err := bytesAt(); err != nil {
+				return "", nil, err
+			}
 		}
 	}
 	return "", nil, errors.New("std facts: no function with a borrowed parameter")
