@@ -1,5 +1,25 @@
 # std/protoparse changes
 
+## 2026-12-05: fix: how each option's value was written, and a default or json_name of the wrong kind is an error (task #1544)
+
+- Kind: fix
+- Commit: this push
+- Found by: the corpus fuzz's token mutation (TestProtoparseFuzz), moved into std/protodesc's protocompile property: protocompile refused `[json_name = 1]`, `int32 a = 1 [default = "s"]` and `double a = 1 [default = message]`, which parse kept
+- Go reference: github.com/bufbuild/protocompile v0.14.1 (options.go: an option value of the wrong kind; a float default's identifiers are inf and nan)
+- Test: std/protoparse_test.xo "protocompile rejects a default of another kind and a json_name that is not a string (task #1544)" (five rejected rows with protocompile's line:col, one accepted file with signed, inf and nan defaults) fails before the fix and passes; std/protodesc's protocompile property, now with half its sources mutated at one token, passes 1500 cases on each of seeds 1 to 4
+- Timing: none
+- Shipped in: not yet released
+
+`File`, `Message`, `Enum`, `EnumValue`, `Field`, `Service` and `Rpc` gain
+`option_kinds: List[LitKind]` beside their options (and `Message` gains
+`extension_option_kinds` and `oneof_option_kinds`): whether each value was
+an identifier, a string literal, a number or a message literal, which
+std/protodesc checks against the option's field type. `parse` refuses a
+scalar field's default written as another kind (a float's identifier is
+only `inf` or `nan`; a sign is part of a number) and a `json_name` that is
+not a string literal. TestProtoparseFuzz is retired (decision #729): its
+token mutation is half the draws of the protocompile property.
+
 ## 2026-12-04: fix: reject packed on a singular or non-numeric field, an extension tag outside the ranges, a duplicate custom JSON name, and a bytes default written as a number (task #1436)
 
 - Kind: fix

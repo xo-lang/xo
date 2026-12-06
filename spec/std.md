@@ -11686,6 +11686,8 @@ fn aggregate_items(v: Bytes) -> List[(Str, Bytes)]             // the pairs and 
 // Enum { name, values: List[EnumValue], options, reserved, reserved_names }   EnumValue { name, num, options }
 // Service { name, rpcs, options }   Rpc { name, req, resp, client_stream, server_stream, options, body }
 // Extend { extendee, fields: List[Field] }   options: List[(Str, Bytes)], (name, value as written)
+// option_kinds: List[LitKind] beside each options list (and extension_option_kinds, oneof_option_kinds on
+// Message): how each value was written, enum LitKind { Ident, Str, Number, Aggregate } (task #1544)
 // Field.default_value: Bytes (a string literal's bytes)
 // Token { kind, text, raw: Bytes, line, col, pcol, pend }   Lexed { tokens, comments: List[Comment], eof_line, eof_col }
 // Comment { text, line, col, end_line, end_col, nl, tok, trailing }

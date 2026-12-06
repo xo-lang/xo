@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/protoparse, std/protodesc, task #1544): `parse` keeps how each option's value was written (`option_kinds`, `LitKind`), and refuses a scalar default of another kind or a `json_name` that is not a string; `build` refuses an option value of another kind than its field, as protocompile does.
 - Speed (task #1557): `csv.format` scans a field once for an ASCII separator (bench/perf/csv format 0.757 of its time on linux/arm64), and cron's `Schedule.next` reads the minute and second from the time and the zone's offset in its loops (bench/perf/cron every5 0.401).
 - Test (std/grpchealth and std/grpcreflect; decision 0764 stage F, task #1519): two properties against protobuf-go's unmarshal of grpc-go's messages replace the corpus fuzz harnesses: drawn and mutated HealthCheckResponse, HealthListResponse and HealthCheckRequest bytes compared through read_response, read_list (list's body, now an internal function) and read_request, and ServerReflectionRequest and ServerReflectionResponse bytes through decode_request and decode_answer, 5000 cases on each of seeds 1 to 4. TestGrpcHealthFuzz and TestGrpcReflectFuzz are retired, and the stdproven fuzz rotation runs the properties instead.
 - Speed (task #1552): `trim_start_chars` and `trim_end_chars` (Str and Bytes) take their one byte and ASCII set paths in one frame, as `trim_chars` does: bench/perf/trimchars trim_end 0.961 of its time on linux/arm64.

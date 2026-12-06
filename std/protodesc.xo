@@ -857,11 +857,11 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
   }
   for sv in f.services {
     var sd = ServiceDesc{name: sv.name}
-    let (so, sset) = b_opts(opt_names_ok(sv.options, "ServiceOptions")?, SERVICE_OPTS)?
+    let (so, sset) = b_opts(opt_names_ok(sv.options, "ServiceOptions")?, SERVICE_OPTS, kinds: sv.option_kinds)?
     sd.options = so
     sd.options_set = sset
     for r in sv.rpcs {
-      let (mo, mset) = b_opts(opt_names_ok(r.options, "MethodOptions")?, METHOD_OPTS)?
+      let (mo, mset) = b_opts(opt_names_ok(r.options, "MethodOptions")?, METHOD_OPTS, kinds: r.option_kinds)?
       let mfull = (if f.package.is_empty() { "" } else { f.package + "." }) + sv.name + "." + r.name
       let in_t = b_method_type(syms, f.package, r.req, mfull, "input")?
       let out_t = b_method_type(syms, f.package, r.resp, mfull, "output")?
@@ -872,7 +872,7 @@ pub fn build(f: protoparse.File, name: Str, deps: List[FileDesc] = []) -> FileDe
     }
     out.service.push(sd)
   }
-  let (fo, fset) = b_opts(opt_names_ok(f.options, "FileOptions")?, FILE_OPTS)?
+  let (fo, fset) = b_opts(opt_names_ok(f.options, "FileOptions")?, FILE_OPTS, kinds: f.option_kinds)?
   out.options = fo
   out.options_set = fset
   b_unique(out)?
@@ -1544,7 +1544,8 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var d = MessageDesc{name: m.name}
   for (k, o) in m.oneofs.indexed() {
     let oo = if k < m.oneof_options.len() { m.oneof_options[k] } else { [] }
-    let (ob, oset) = b_opts(opt_names_ok(oo, "OneofOptions")?, ONEOF_OPTS)?
+    let ok_kinds = if k < m.oneof_option_kinds.len() { m.oneof_option_kinds[k] } else { [] }
+    let (ob, oset) = b_opts(opt_names_ok(oo, "OneofOptions")?, ONEOF_OPTS, kinds: ok_kinds)?
     d.oneof_decl.push(OneofDesc{name: o, options: ob, options_set: oset})
   }
   var entries: List[(Int, MessageDesc)] = []
@@ -1602,7 +1603,7 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
       fd.proto3_optional = true
       fd.oneof_index = Some(m.oneofs.len() + synthetic.len() - 1)
     }
-    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS)?
+    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS, kinds: f.option_kinds)?
     fd.options = fo
     fd.options_set = fset
     d.field.push(fd)
@@ -1627,13 +1628,14 @@ fn b_message(syms: Map[Str, Int], scope: Str, m: protoparse.Message, proto3: Boo
   var ri = 0
   for (a, b) in m.extensions {
     let ro = if ri < m.extension_options.len() { m.extension_options[ri] } else { [] }
-    let (eo, eset) = b_opts(opt_names_ok(ro, "ExtensionRangeOptions")?, EXT_RANGE_OPTS)?
+    let rk = if ri < m.extension_option_kinds.len() { m.extension_option_kinds[ri] } else { [] }
+    let (eo, eset) = b_opts(opt_names_ok(ro, "ExtensionRangeOptions")?, EXT_RANGE_OPTS, kinds: rk)?
     d.extension_range.push(ExtensionRange{start: a, end: b + 1, options: eo, options_set: eset})
     ri += 1
   }
   for (a, b) in m.reserved { d.reserved_range.push(ReservedRange{start: a, end: b + 1}) }
   d.reserved_name = m.reserved_names
-  let (mo, mset) = b_opts(opt_names_ok(m.options, "MessageOptions")?, MESSAGE_OPTS)?
+  let (mo, mset) = b_opts(opt_names_ok(m.options, "MessageOptions")?, MESSAGE_OPTS, kinds: m.option_kinds)?
   d.options = mo
   d.options_set = mset
   Ok(d)
@@ -1742,7 +1744,7 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
       let xn = if scope.is_empty() { f.name } else { scope + "." + f.name }
       return Err(protoparse.ParseErr{line: 0, col: 0, msg: "extension field ${xn.quote()} has invalid default: ${why}"})
     }
-    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS)?
+    let (fo, fset) = b_opts(opt_names_ok(f.options, "FieldOptions")?, FIELD_OPTS, kinds: f.option_kinds)?
     out.push(FieldDesc{name: f.name, extendee: ext, number: f.num, label: b_label(f), kind: k, type_name: tn,
       default_value: b_default(k, f.default_value), options: fo, options_set: fset, json_name_set: true,
       proto3_optional: proto3 && f.optional,
@@ -1754,12 +1756,12 @@ fn b_extend(syms: Map[Str, Int], scope: Str, x: protoparse.Extend, proto3: Bool)
 fn b_enum(e: protoparse.Enum) -> EnumDesc ! protoparse.ParseErr {
   var d = EnumDesc{name: e.name}
   for v in e.values {
-    let (vo, vset) = b_opts(opt_names_ok(v.options, "EnumValueOptions")?, ENUM_VALUE_OPTS)?
+    let (vo, vset) = b_opts(opt_names_ok(v.options, "EnumValueOptions")?, ENUM_VALUE_OPTS, kinds: v.option_kinds)?
     d.value.push(EnumValueDesc{name: v.name, number: v.num, options: vo, options_set: vset})
   }
   for (a, b) in e.reserved { d.reserved_range.push(ReservedRange{start: a, end: b}) }
   d.reserved_name = e.reserved_names
-  let (eo, eset) = b_opts(opt_names_ok(e.options, "EnumOptions")?, ENUM_OPTS)?
+  let (eo, eset) = b_opts(opt_names_ok(e.options, "EnumOptions")?, ENUM_OPTS, kinds: e.option_kinds)?
   d.options = eo
   d.options_set = eset
   d
@@ -1857,14 +1859,53 @@ fn opt_names_ok(opts: List[(Str, Bytes)], what: Str) -> List[(Str, Bytes)] ! pro
   Ok(opts)
 }
 
+/// The name protocompile's errors give a value written as lit.
+fn lit_name(lit: protoparse.LitKind) -> Str {
+  match lit {
+    protoparse.LitKind.Ident => "identifier"
+    protoparse.LitKind.Str => "string literal"
+    protoparse.LitKind.Number => "number"
+    protoparse.LitKind.Aggregate => "message literal"
+  }
+}
+
+/// Why a value written as lit cannot be an option of b_opts' kind (0
+/// bool, 1 string or bytes, 2 enum, 4 message, 5 features, else a
+/// number), or None.
+fn lit_mismatch(kind: Int, lit: protoparse.LitKind, v: Str) -> Str? {
+  let (ok, want) = if kind == 0 {
+    (lit == protoparse.LitKind.Ident, "bool")
+  } else if kind == 1 {
+    (lit == protoparse.LitKind.Str, "string")
+  } else if kind == 2 {
+    (lit == protoparse.LitKind.Ident, "enum")
+  } else if kind == 4 {
+    (lit == protoparse.LitKind.Aggregate, "message")
+  } else if kind == 5 {
+    (true, "")
+  } else {
+    // a float option also takes inf and nan, written as identifiers
+    (lit == protoparse.LitKind.Number || (lit == protoparse.LitKind.Ident && (v == "inf" || v == "nan")), "number")
+  }
+  if ok { None } else { Some("expecting ${want}, got ${lit_name(lit)}") }
+}
+
 /// The options message of the known options in `opts`, fields in number order (protoc serializes the
 /// options message), and whether any was given.
-fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)]) -> (Bytes, Bool) ! protoparse.ParseErr {
+/// kinds, parallel to opts (protoparse's option_kinds; empty inside an
+/// aggregate), says how each value was written: a known option's value
+/// must be written as its type takes it (owner, xw ask #723 answered A).
+fn b_opts(opts: List[(Str, Bytes)], known: List[(Str, Int, Int, Str)], kinds: List[protoparse.LitKind] = []) -> (Bytes, Bool) ! protoparse.ParseErr {
   var parts: List[(Int, Bytes)] = []
-  for (k, raw) in opts {
+  for (i, (k, raw)) in opts.indexed() {
     let v = raw.to_str_lossy()
     for (n, num, kind, enums) in known {
       if n != k { continue }
+      if i < kinds.len() {
+        if let Some(why) = lit_mismatch(kind, kinds[i], v) {
+          return Err(protoparse.ParseErr{line: 0, col: 0, msg: "option ${k}: ${why}"})
+        }
+      }
       var o = BytesBuilder.new()
       if kind == 0 {
         // protocompile takes only the identifiers true and false (task #1539:

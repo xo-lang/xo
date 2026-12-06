@@ -556,3 +556,18 @@ test "protocompile rejects packed, an unranged extension tag, a duplicate JSON n
   expect(parse_err("syntax = \"proto3\";\nmessage M { int32 a = 1; int32 b = 2 [json_name = \"a\"]; }\n")) == "2:26: field M.b: custom JSON name \"a\" conflicts with default JSON name of field a, defined at 2:13"
   expect(parse_err("syntax = \"proto2\";\nmessage M { optional bytes a = 1 [default = 5]; }\n")) == "2:45: field M.a: option default: expecting bytes, got integer"
 }
+
+// protocompile v0.14.1 rejects these; the parser kept them (task #1544,
+// found by the corpus fuzz's token mutation, now in std/protodesc's
+// reference property): a scalar default is written as its type, a float's
+// identifier is inf or nan, and json_name is a string literal
+test "protocompile rejects a default of another kind and a json_name that is not a string (task #1544)" {
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional int32 a = 1 [default = \"s\"]; }\n")) == "2:45: field M.a: option default: expecting int32, got string"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional double a = 1 [default = message]; }\n")) == "2:46: field M.a: option default: expecting double, got identifier"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional bool a = 1 [default = 1]; }\n")) == "2:44: field M.a: option default: expecting bool, got integer"
+  expect(parse_err("syntax = \"proto2\";\nmessage M { optional string a = 1 [default = 1.5]; }\n")) == "2:46: field M.a: option default: expecting string, got float"
+  expect(parse_err("syntax = \"proto3\";\nmessage M { int32 a = 1 [json_name = 1]; }\n")) == "2:38: option json_name: expecting string"
+  // what protocompile takes: a signed number, a float's inf and nan, a
+  // float default for an integer-valued double
+  expect(parse("syntax = \"proto2\";\nmessage M { optional int32 a = 1 [default = -5]; optional double b = 2 [default = -inf]; optional float c = 3 [default = nan]; optional double d = 4 [default = 2]; optional sint64 e = 5 [default = +7]; }\n").is_ok()) == true
+}

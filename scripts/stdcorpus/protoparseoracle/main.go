@@ -17,7 +17,8 @@
 //
 // XO_PROTOPARSEFUZZ_SEED (default 0, the committed corpus) moves the seed
 // and XO_PROTOPARSEFUZZ_N (default 150) sets how many files are drawn;
-// internal/stdtest's TestProtoparseFuzz runs a fresh seed.
+// internal/stdtest's TestProtoparseFuzz ran a fresh seed until task #1544 moved the
+// token mutation to std/protodesc's protocompile property.
 package main
 
 import (

@@ -328,7 +328,16 @@ pub struct Field {
   pub json_name: Str = ""
   /// The field's other options, (name, value as written) in order.
   pub options: List[(Str, Bytes)] = []
+  /// How each of options' values was written, parallel to options.
+  pub option_kinds: List[LitKind] = []
 }
+
+/// How an option's value was written (owner, xw ask #723 answered A): an
+/// identifier (`true`, an enum value, `inf`), a string literal, a number
+/// (a sign included), or an aggregate `{ ... }`. Each options list has a
+/// parallel list of kinds, so protodesc can refuse `java_package = 1` or
+/// `deprecated = "true"` as protocompile does.
+pub enum LitKind { Ident, Str, Number, Aggregate }
 
 /// An `extend NAME { ... }` block: the extended message as written and the extension fields.
 pub struct Extend {
@@ -342,12 +351,14 @@ pub struct EnumValue {
   pub name: Str
   pub num: Int
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
 }
 
 pub struct Enum {
   pub name: Str
   pub values: List[EnumValue]
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
   /// `reserved` numbers, (start, end) with end included; `max` is 2147483647.
   pub reserved: List[(Int, Int)] = []
   pub reserved_names: List[Str] = []
@@ -360,6 +371,7 @@ pub struct Message {
   pub nested: List[Message]
   pub enums: List[Enum]
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
   /// `reserved` numbers, (start, end) with end included; `max` is 536870911.
   pub reserved: List[(Int, Int)] = []
   pub reserved_names: List[Str] = []
@@ -367,6 +379,7 @@ pub struct Message {
   pub extensions: List[(Int, Int)] = []
   /// Each range's options (those of its `extensions` statement), parallel to `extensions`.
   pub extension_options: List[List[(Str, Bytes)]] = []
+  pub extension_option_kinds: List[List[LitKind]] = []
   /// For each map field, in field order, how many of `nested` came before it (protoc puts a map's
   /// entry message among the nested messages where the field is).
   pub map_at: List[Int] = []
@@ -374,6 +387,7 @@ pub struct Message {
   pub extends: List[Extend] = []
   /// Each oneof's options, parallel to `oneofs`.
   pub oneof_options: List[List[(Str, Bytes)]] = []
+  pub oneof_option_kinds: List[List[LitKind]] = []
 }
 
 pub struct Rpc {
@@ -383,6 +397,7 @@ pub struct Rpc {
   pub client_stream: Bool
   pub server_stream: Bool
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
   /// The rpc had a `{ ... }` body (protoc then writes its options message, also when empty).
   pub body: Bool = false
 }
@@ -391,6 +406,7 @@ pub struct Service {
   pub name: Str
   pub rpcs: List[Rpc]
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
 }
 
 pub struct File {
@@ -403,6 +419,7 @@ pub struct File {
   pub enums: List[Enum]
   pub services: List[Service]
   pub options: List[(Str, Bytes)] = []
+  pub option_kinds: List[LitKind] = []
   /// the imports marked `import weak` (also in `imports`)
   pub weak_imports: List[Str] = []
   /// Top level `extend` blocks, in order.
@@ -495,6 +512,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
       p_expect(p, ";")?
     } else if p_is(p, "option") {
       f.options.push(p_option_stmt(p)?)
+      f.option_kinds.push(p.lit)
     } else if p_is(p, "extend") {
       p.at += 1
       let (x, groups) = p_extend(p)?
@@ -615,6 +633,10 @@ struct P {
   /// parallel to fat and the message's fields
   def_at: List[Int] = []
   def_kind: List[Str] = []
+  /// how the last p_option's value was written, and each of the last
+  /// p_opts list's values
+  lit: LitKind = LitKind.Ident
+  lits: List[LitKind] = []
 }
 
 fn p_err(p: P, msg: Str) -> ParseErr {
@@ -881,6 +903,7 @@ fn p_option(var p: P, compact: Bool = false) -> (Str, Bytes) ! ParseErr {
       sb.write(x)
     }
     sb.write(b"}")
+    p.lit = LitKind.Aggregate
     return Ok((name, sb.freeze()))
   }
   // an identifier value is one identifier (protocompile proto.y): `true.x` and
@@ -893,6 +916,13 @@ fn p_option(var p: P, compact: Bool = false) -> (Str, Bytes) ! ParseErr {
         return Err(ParseErr{line: t.line, col: t.col + d, msg: msg})
       }
     }
+  }
+  p.lit = if p.at < p.ts.len() && p.ts[p.at].kind == Kind.Str {
+    LitKind.Str
+  } else if p.at < p.ts.len() && p.ts[p.at].kind == Kind.Ident {
+    LitKind.Ident
+  } else {
+    LitKind.Number
   }
   Ok((name, p_constant(p)?))
 }
@@ -992,10 +1022,14 @@ fn p_constant(var p: P) -> Bytes ! ParseErr {
 /// A `[ ... ]` option list when present.
 fn p_opts(var p: P) -> List[(Str, Bytes)] ! ParseErr {
   var out: List[(Str, Bytes)] = []
+  p.lits = []
   if !p_is(p, "[") { return Ok(out) }
   p.at += 1
+  var lits: List[LitKind] = []
   while true {
     out.push(p_option(p, compact: true)?)
+    lits.push(p.lit)
+    p.lits = lits
     if p_is(p, ",") {
       p.at += 1
     } else {
@@ -1119,7 +1153,9 @@ fn default_tok(p: P, from: Int) -> (Int, Str) {
     } else if t == "}" || t == ">" {
       if depth > 0 { depth -= 1 }
     } else if depth == 0 && t == "default" && p.ts[i + 1].text == "=" {
-      return (i + 2, const_kind(p.ts[i + 2]))
+      // a sign is part of a number's (or inf's) constant
+      let signed = (p.ts[i + 2].text == "-" || p.ts[i + 2].text == "+") && p.ts[i + 2].kind == Kind.Sym && i + 3 < p.ts.len()
+      return (i + 2, const_kind(p.ts[if signed { i + 3 } else { i + 2 }]))
     }
     i += 1
   }
@@ -1180,6 +1216,17 @@ fn check_fields(var p: P, scope: Str, m: Message, fat: List[(Int, Int, Int, Int)
     if fl.typ == "bytes" && i < def_kind.len() && !def_kind[i].is_empty() && def_kind[i] != "string" {
       p.at = def_at[i]
       return Err(p_err(p, "field ${m.name}.${fl.name}: option default: expecting bytes, got ${def_kind[i]}"))
+    }
+    // protocompile's options: a scalar default written as its type takes
+    // it (task #1544: `int32 a = 1 [default = "s"]` from the corpus
+    // fuzz's token mutation)
+    if i < def_kind.len() && !def_kind[i].is_empty() {
+      let da = def_at[i]
+      let vt = if da + 1 < p.ts.len() && p.ts[da].kind == Kind.Sym && (p.ts[da].text == "-" || p.ts[da].text == "+") { p.ts[da + 1].text } else { p.ts[da].text }
+      if let Some(want) = default_kind_bad(fl.typ, def_kind[i], vt) {
+        p.at = def_at[i]
+        return Err(p_err(p, "field ${m.name}.${fl.name}: option default: expecting ${want}, got ${def_kind[i]}"))
+      }
     }
     // protocompile's validateFieldJSONNames: a custom JSON name in
     // conflict is an error (a default against a default is only a warning,
@@ -1288,6 +1335,7 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
         if !bool_value_ok(p, at + 3) && alias_bad < 0 { alias_bad = at + 3 }
       }
       e.options.push(o)
+      e.option_kinds.push(p.lit)
     } else if p_is(p, "reserved") {
       let at = p.at
       let (rs, ns) = p_ranges(p, 2147483647, signed: true)?
@@ -1306,8 +1354,9 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
       val_at.push(p.at)
       let n = p_int(p)?
       let opts = p_opts(p)?
+      let kinds = p.lits
       p_expect(p, ";")?
-      e.values.push(EnumValue{name: vn, num: n, options: opts})
+      e.values.push(EnumValue{name: vn, num: n, options: opts, option_kinds: kinds})
     }
   }
   let end = p.at
@@ -1430,10 +1479,13 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
     let gn_at = p.at
     let gn = p_int(p)?
     let opts_at = p.at
-    let (opts, dv, jn) = field_opts(p_opts(p)?)
+    let all = p_opts(p)?
+    let (opts, dv, jn) = field_opts(all)
+    let kinds = field_kinds(all, p.lits)
+    json_name_str(p, all, opts_at)?
     let (da, dk) = if dv.is_empty() { (-1, "") } else { default_tok(p, opts_at) }
     m.nested.push(p_message_body(p, gname)?)
-    m.fields.push(Field{name: gname.to_lower(), num: gn, typ: gname, key: "", repeated: repeated, optional: optional, required: required, oneof: oneof, group: true, default_value: dv, json_name: jn, options: opts})
+    m.fields.push(Field{name: gname.to_lower(), num: gn, typ: gname, key: "", repeated: repeated, optional: optional, required: required, oneof: oneof, group: true, default_value: dv, json_name: jn, options: opts, option_kinds: kinds})
     p.fat.push((gname_at, gn_at, label_at, gname_at))
     p.def_at.push(da)
     p.def_kind.push(dk)
@@ -1462,17 +1514,74 @@ fn p_field(var p: P, oneof: Str, var m: Message) -> Message ! ParseErr {
   let n_at = p.at
   let n = p_int(p)?
   let opts_at = p.at
-  let (opts, dv, jn) = field_opts(p_opts(p)?)
+  let all = p_opts(p)?
+  let (opts, dv, jn) = field_opts(all)
+  let kinds = field_kinds(all, p.lits)
+  json_name_str(p, all, opts_at)?
   let (da, dk) = if dv.is_empty() { (-1, "") } else { default_tok(p, opts_at) }
   p_expect(p, ";")?
   if !key.is_empty() {
     m.map_at.push(m.nested.len())
   }
-  m.fields.push(Field{name: name, num: n, typ: typ, key: key, repeated: repeated, optional: optional, required: required, oneof: oneof, default_value: dv, json_name: jn, options: opts})
+  m.fields.push(Field{name: name, num: n, typ: typ, key: key, repeated: repeated, optional: optional, required: required, oneof: oneof, default_value: dv, json_name: jn, options: opts, option_kinds: kinds})
   p.fat.push((name_at, n_at, label_at, typ_at))
   p.def_at.push(da)
   p.def_kind.push(dk)
   Ok(m)
+}
+
+/// The type a default of kind k ("string", "integer", "float",
+/// "boolean", "identifier") cannot be for a field of scalar type typ, or
+/// None (an enum or message field is checked by protodesc).
+fn default_kind_bad(typ: Str, k: Str, text: Str) -> Str? {
+  if typ == "string" {
+    return if k == "string" { None } else { Some("string") }
+  }
+  if typ == "bool" {
+    return if k == "boolean" { None } else { Some("bool") }
+  }
+  if typ == "double" || typ == "float" {
+    return if k == "integer" || k == "float" || (k == "identifier" && (text == "inf" || text == "nan")) { None } else { Some(typ) }
+  }
+  if ["int32", "int64", "uint32", "uint64", "sint32", "sint64", "fixed32", "fixed64", "sfixed32", "sfixed64"].contains(typ) {
+    return if k == "integer" { None } else { Some(typ) }
+  }
+  None
+}
+
+/// protocompile's check that a field's json_name is a string literal
+/// (`[json_name = 1]` is an error; task #1544, from the corpus fuzz's
+/// token mutation).
+fn json_name_str(p: P, all: List[(Str, Bytes)], at: Int) -> () ! ParseErr {
+  for i in 0..all.len() {
+    if all[i].0 == "json_name" && i < p.lits.len() && p.lits[i] != LitKind.Str {
+      // the position of the value, as protocompile gives it
+      var q = p
+      q.at = at
+      var k = at
+      while k + 2 < p.ts.len() && p.ts[k].text != "]" {
+        if p.ts[k].text == "json_name" && p.ts[k + 1].text == "=" {
+          q.at = k + 2
+          break
+        }
+        k += 1
+      }
+      return Err(p_err(q, "option json_name: expecting string"))
+    }
+  }
+  Ok(())
+}
+
+/// The kinds of a field's options without the `default` and `json_name`
+/// pseudo options, as field_opts leaves them.
+fn field_kinds(all: List[(Str, Bytes)], lits: List[LitKind]) -> List[LitKind] {
+  var out: List[LitKind] = []
+  for i in 0..all.len() {
+    if all[i].0 != "default" && all[i].0 != "json_name" && i < lits.len() {
+      out.push(lits[i])
+    }
+  }
+  out
 }
 
 /// A field's options without the `default` and `json_name` pseudo options, and those two.
@@ -1526,6 +1635,7 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
       let o = p_option_stmt(p)?
       if o.0 == "message_set_wire_format" && !bool_value_ok(p, at + 3) && msw_bad < 0 { msw_bad = at + 3 }
       m.options.push(o)
+      m.option_kinds.push(p.lit)
     } else if p_is(p, "reserved") {
       let at = p.at
       let (rs, ns) = p_ranges(p, 536870911)?
@@ -1538,9 +1648,11 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
     } else if p_is(p, "extensions") {
       let at = p.at
       let (rs, _, opts) = p_ranges_opts(p, 536870911)?
+      let kinds = p.lits
       for r in rs {
         m.extensions.push(r)
         m.extension_options.push(opts)
+        m.extension_option_kinds.push(kinds)
         ext_at.push(at)
       }
     } else if p_is(p, "extend") {
@@ -1555,11 +1667,13 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
       p_expect(p, "{")?
       m.oneofs.push(on)
       var oo: List[(Str, Bytes)] = []
+      var ok_kinds: List[LitKind] = []
       let nf = m.fields.len()
       while !p_is(p, "}") {
         if p.at >= p.ts.len() { return Err(p_err(p, "unterminated oneof `${on}`")) }
         if p_is(p, "option") {
           oo.push(p_option_stmt(p)?)
+          ok_kinds.push(p.lit)
         } else if p_is(p, ";") {
           // a oneof has no empty statement (protocompile proto.y)
           return Err(p_unexpected(p))
@@ -1572,6 +1686,7 @@ fn p_message_body(var p: P, name: Str) -> Message ! ParseErr {
         return Err(p_err(p, "oneof must contain at least one field"))
       }
       m.oneof_options.push(oo)
+      m.oneof_option_kinds.push(ok_kinds)
       p.at += 1
     } else if p_is(p, ";") {
       p.at += 1
@@ -1610,10 +1725,12 @@ fn p_service(var p: P) -> Service ! ParseErr {
   p_expect(p, "{")?
   var rpcs: List[Rpc] = []
   var sopts: List[(Str, Bytes)] = []
+  var skinds: List[LitKind] = []
   while !p_is(p, "}") {
     if p.at >= p.ts.len() { return Err(p_err(p, "unterminated service `${name}`")) }
     if p_is(p, "option") {
       sopts.push(p_option_stmt(p)?)
+      skinds.push(p.lit)
     } else if p_is(p, ";") {
       p.at += 1
     } else {
@@ -1637,6 +1754,7 @@ fn p_service(var p: P) -> Service ! ParseErr {
       let resp = p_type(p)?
       p_expect(p, ")")?
       var ropts: List[(Str, Bytes)] = []
+      var rkinds: List[LitKind] = []
       let body = p_is(p, "{")
       if body {
         // the rpc's options block
@@ -1645,6 +1763,7 @@ fn p_service(var p: P) -> Service ! ParseErr {
           if p.at >= p.ts.len() { return Err(p_err(p, "unterminated rpc `${rn}`")) }
           if p_is(p, "option") {
             ropts.push(p_option_stmt(p)?)
+            rkinds.push(p.lit)
           } else if p_is(p, ";") {
             p.at += 1
           } else {
@@ -1655,11 +1774,11 @@ fn p_service(var p: P) -> Service ! ParseErr {
       } else {
         p_expect(p, ";")?
       }
-      rpcs.push(Rpc{name: rn, req: req, resp: resp, client_stream: cs, server_stream: ss, options: ropts, body: body})
+      rpcs.push(Rpc{name: rn, req: req, resp: resp, client_stream: cs, server_stream: ss, options: ropts, option_kinds: rkinds, body: body})
     }
   }
   p.at += 1
-  Ok(Service{name: name, rpcs: rpcs, options: sopts})
+  Ok(Service{name: name, rpcs: rpcs, options: sopts, option_kinds: skinds})
 }
 
 /// `SayHello` as `say_hello`: an underscore before an upper case letter that follows a lower case letter or a

@@ -807,9 +807,63 @@ fn pp_source(g: testing.Gen) -> Str {
   lines.join("\n") + "\n"
 }
 
+/// The corpus fuzz's token mutation (scripts/stdcorpus/protoparseoracle,
+/// retired with task #1544): one token of src dropped, doubled, replaced
+/// by or preceded with a piece of .proto syntax, or src cut at it. The
+/// tokens split at spaces and punctuation, keeping the separators.
+const PP_JUNK = [";", "{", "}", "=", "1", "-1", "0x10", "\"s\"", "message", "enum", "repeated", "required", "optional", "group", "map<", ">", ",", "oneof", "reserved", "extensions", "to", "max", "int32", "string", "[", "]", "(", ")", "stream", "rpc", "returns", "service", "option", "syntax", "package", "import", ".", "true", "inf", "nan", "1e3", "'q'", "/*", "//"]
+
+fn pp_mutate(g: testing.Gen, src: Str) -> Str {
+  var ts: List[Str] = []
+  let b = src.bytes()
+  var start = 0
+  for i in 0..b.len() {
+    // the separators are ASCII, so each cut is at a character boundary
+    if " \n\t;{}=<>,[]()".bytes().contains(b[i..i + 1]) {
+      if i > start { ts.push(src[start..i]) }
+      ts.push(src[i..i + 1])
+      start = i + 1
+    }
+  }
+  if b.len() > start { ts.push(src[start..b.len()]) }
+  var idx: List[Int] = []
+  for (i, t) in ts.indexed() {
+    if !t.trim().is_empty() { idx.push(i) }
+  }
+  if idx.is_empty() { return src }
+  let i = g.pick(idx)
+  let k = g.int_in(0, 4)
+  var out: List[Str] = []
+  for (j, t) in ts.indexed() {
+    if j == i {
+      if k == 0 { continue }
+      if k == 1 {
+        out.push(t)
+        out.push(" ")
+        out.push(t)
+        continue
+      }
+      if k == 2 {
+        out.push(g.pick(PP_JUNK))
+        continue
+      }
+      if k == 3 {
+        out.push(g.pick(PP_JUNK))
+        out.push(" ")
+        out.push(t)
+        continue
+      }
+      break
+    }
+    out.push(t)
+  }
+  out.join("")
+}
+
 test "std/protoparse's descriptors answer as bufbuild/protocompile (reference internal/goref/protoparse)" for g: testing.Gen {
   testing.reference("protoparse")
-  let src = pp_source(g)
+  // half the sources mutated at one token, as the retired corpus fuzz did
+  let src = if g.chance(2) { pp_mutate(g, pp_source(g)) } else { pp_source(g) }
   let got: Bytes = match protoparse.parse(src) {
     Err(_) => b"err"
     Ok(f) => match build(f, "a.proto") {
@@ -829,6 +883,42 @@ test "an option's bool value is the identifier true or false, and an enum value 
   }
   let p = protoparse.parse("syntax = \"proto2\";\nmessage M {\n  optional int32 a = 1 [deprecated = false];\n  optional string b = 2 [ctype = CORD];\n}\n").or_fault("parse")
   expect(build(p, "a.proto").is_ok()) == true
+}
+
+test "an option's value is written as its type takes it: a string quoted, a bool or enum an identifier, a number a number (task #1544)" {
+  let bad = [
+    ("option java_package = 1;\n", "option java_package: expecting string, got number"),
+    ("option java_multiple_files = \"true\";\n", "option java_multiple_files: expecting bool, got string literal"),
+    ("option optimize_for = \"SPEED\";\n", "option optimize_for: expecting enum, got string literal"),
+    ("message M {\n  optional int32 a = 1 [deprecated = \"true\"];\n}\n", "option deprecated: expecting bool, got string literal"),
+    ("message M {\n  option deprecated = {};\n}\n", "option deprecated: expecting bool, got message literal"),
+    ("enum E {\n  A = 0 [deprecated = 1];\n}\n", "option deprecated: expecting bool, got number"),
+    ("service S {\n  rpc R(M) returns (M) { option deprecated = \"no\"; }\n}\nmessage M {}\n", "option deprecated: expecting bool, got string literal"),
+  ]
+  for (f, want) in bad {
+    let p = protoparse.parse("syntax = \"proto2\";\n" + f).or_fault("parse")
+    match build(p, "a.proto") {
+      Ok(_) => fault("built: ${f}")
+      Err(e) => expect(e.msg) == want
+    }
+  }
+  let p = protoparse.parse("syntax = \"proto2\";\noption java_package = \"x\";\noption java_multiple_files = true;\noption optimize_for = SPEED;\nmessage M {\n  optional int32 a = 1 [deprecated = false, default = 3];\n}\n").or_fault("parse")
+  expect(build(p, "a.proto").is_ok()) == true
+}
+
+test "protoparse keeps how each option's value was written, parallel to options (task #1544)" {
+  let f = protoparse.parse("syntax = \"proto2\";\noption java_package = \"x\";\noption optimize_for = SPEED;\nmessage M {\n  option (x) = { a: 1 };\n  optional int32 a = 1 [default = 2, deprecated = true, (y) = -3];\n  oneof o {\n    option (z) = 1.5;\n    int32 b = 2;\n  }\n  extensions 10 to 20 [(w) = \"v\"];\n}\nenum E {\n  option deprecated = true;\n  A = 0 [(v) = 1];\n}\nservice S {\n  option deprecated = true;\n  rpc R(M) returns (M) { option (r) = \"s\"; }\n}\n").or_fault("parse")
+  expect(f.option_kinds) == [protoparse.LitKind.Str, protoparse.LitKind.Ident]
+  let m = f.messages[0]
+  expect(m.option_kinds) == [protoparse.LitKind.Aggregate]
+  expect(m.fields[0].options.len()) == 2
+  expect(m.fields[0].option_kinds) == [protoparse.LitKind.Ident, protoparse.LitKind.Number]
+  expect(m.oneof_option_kinds) == [[protoparse.LitKind.Number]]
+  expect(m.extension_option_kinds) == [[protoparse.LitKind.Str]]
+  expect(f.enums[0].option_kinds) == [protoparse.LitKind.Ident]
+  expect(f.enums[0].values[0].option_kinds) == [protoparse.LitKind.Number]
+  expect(f.services[0].option_kinds) == [protoparse.LitKind.Ident]
+  expect(f.services[0].rpcs[0].option_kinds) == [protoparse.LitKind.Str]
 }
 
 test "an option's name is a field of its options message, an extension, or a field's default or json_name (task #1544)" {

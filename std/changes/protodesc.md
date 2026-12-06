@@ -1,5 +1,21 @@
 # std/protodesc changes
 
+## 2026-12-05: fix: an option's value is of its field's kind (task #1544)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1544 (protocompile refuses `option java_package = 5;`, `option deprecated = "x";`, and the like, which build kept)
+- Go reference: bufbuild/protocompile v0.14.1 options.go, descriptorpb v1.36.10's options messages
+- Test: std/protodesc_test.xo "an option's value is written as its type takes it: a string quoted, a bool or enum an identifier, a number a number (task #1544)" and "protoparse keeps how each option's value was written, parallel to options (task #1544)" fail before the fix and pass; the protocompile property passes 1500 cases on each of seeds 1 to 4
+- Timing: none
+- Shipped in: not yet released
+
+build refuses an option of descriptor.proto's options messages whose value
+is of another kind than its field: a bool or enum takes an identifier, a
+string a string literal, a message a message literal, a number a number
+(or a float's inf and nan), with protocompile's text `option NAME:
+expecting KIND, got KIND`.
+
 ## 2026-12-05: fix: an option whose name is no field of its options message is an error (task #1544)
 
 - Kind: fix

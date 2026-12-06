@@ -9,13 +9,10 @@
 //   - (brotli, charset, embed, htmlparse, htmltok, publicsuffix, protodesc,
 //     migrate, metrics, prototext, protowkt, random, the prelude, sqlite,
 //     testing's FakeNet and term are Go-reference
-//     properties in their modules' tests since task #1539; their corpora
-//     stay, and TestBrotliFuzzSeed182 and TestRandomFuzzSeed4, 17 and 87
-//     stay as pinned replays);
-//   - protoparse: protoparseoracle (bufbuild/protocompile's parser and its
-//     validation), random proto2 and proto3 files, half changed at the
-//     token level: the same outline when protocompile accepts, an error
-//     when it rejects;
+//     properties in their modules' tests since task #1539, and protoparse
+//     (its token mutation in std/protodesc's protocompile property) since
+//     task #1544; their corpora stay, and TestBrotliFuzzSeed182 and
+//     TestRandomFuzzSeed4, 17 and 87 stay as pinned replays);
 package stdtest
 
 import (
@@ -54,8 +51,6 @@ func corpusFuzz(t *testing.T, gen, env string) {
 	}
 	runFuzzDir(t, name, string(text), envBackends("XO_"+env+"_BACKENDS", []string{"arm64", "llvm"}), strings.Count(string(text), "\n  ("))
 }
-
-func TestProtoparseFuzz(t *testing.T) { corpusFuzz(t, "protoparsefuzz", "PROTOPARSEFUZZ") }
 
 // Seeds that found a bug in a generator, kept as tests of their own (#116).
 
