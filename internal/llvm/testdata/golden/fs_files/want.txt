@@ -44,7 +44,7 @@ glob d/*/deep.txt d/e/deep.txt
 glob */ big.txt d lines.txt link.txt new.txt w.txt
 glob [ [: bad pattern: syntax error in pattern
 glob d/[a- d/[a-: bad pattern: syntax error in pattern
-glob a\ ok? 0
+glob a\ a\: bad pattern: syntax error in pattern
 try while held true
 try after unlock got it
 lock exists true
