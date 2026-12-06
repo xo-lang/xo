@@ -1494,7 +1494,7 @@ fn (var c: Checker) call_func0(fo: Int, pre: Subst, targs: List[Int], has_targs:
     return c.bad_ty
   }
   let sm = c.fresh_subst(fo, pre, targs, has_targs, parser.expr_span(fun))
-  let result = c.subst(c.objs[fo].result, sm)
+  let result = c.copy_open_evars(fo, c.subst(c.objs[fo].result, sm), sm, span)
   var err_t = -1
   if c.objs[fo].err >= 0 {
     err_t = c.subst(c.objs[fo].err, sm)

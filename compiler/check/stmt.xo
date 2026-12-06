@@ -454,6 +454,8 @@ pub fn (var c: Checker) check_lazy(fo: Int) -> List[Diag] uses fs.read {
   }
   // its effect obligations, against the effects solve_effects solved
   // (decision 0517: a reached body's errors stop the build)
+  // calls checked before their callee's body (task #1614)
+  c.settle_evar_copies()
   if c.dep_lazy_mod(c.objs[fo].module) && c.obligations.len() > ob0 {
     c.check_obligations(ob0)
   }

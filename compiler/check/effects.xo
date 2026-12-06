@@ -368,6 +368,136 @@ fn (var c: Checker) fresh_eset() -> Int {
   c.new_eset([EffItem{evar: v}])
 }
 
+/// A call's copy of an open effect variable of its callee's result
+/// (task #1614): copy is the call's variable, orig the callee's, sm the
+/// call's substitution, at the call's place.
+struct EvarCopy {
+  copy: Int
+  orig: Int
+  sm: Subst
+  file: Str
+  span: Span
+  ty: Int
+}
+
+/// The result type t of a call of fo, with each effect variable still
+/// open replaced by a copy of this call's, when fo's body has not been
+/// checked: its result's elided effect argument (`fn (p: Policy) auth()
+/// -> Auth`) is a variable only that body binds. Shared, the first call
+/// checked bound it to the caller's effects (`n`'s receiver `fx`), and the
+/// callee's own body then met "effects `fx`, but the expected type
+/// `Cache[fx]` has `fx`" (XO0701): `xo check` with the caller declared
+/// first, and a dependency build, whose lazy checks run in the order the
+/// builder reaches the bodies (task #1614).
+fn (var c: Checker) copy_open_evars(fo: Int, t: Int, sm: Subst, sp: Span) -> Int {
+  // only a function whose effects its body decides (not pub, no `uses`,
+  // not std's: resolve_sig's inferred_fns); a declared one's result
+  // variable is bound by its first use when its body is not checked in
+  // this build (a std module's), and copies left std/migrate and
+  // std/native/sql's calls pure against their callee's `fx` (37 XO0701)
+  if t < 0 || c.objs[fo].declared >= 0 || c.objs[fo].body_eff >= 0 || c.objs[fo].fn_decl.is_empty() || c.objs[fo].fn_decl[0].body == None {
+    return t
+  }
+  c.copy_evars_in(t, sm, sp, t, 0)
+}
+
+fn (var c: Checker) copy_evars_in(t: Int, sm: Subst, sp: Span, whole: Int, depth: Int) -> Int {
+  if t < 0 || depth > 50 {
+    return t
+  }
+  let x = c.tys[t]
+  match x.kind {
+    Var => if x.ref >= 0 { c.copy_evars_in(x.ref, sm, sp, whole, depth + 1) } else { t }
+    Named | Tuple => {
+      var args: List[Int] = []
+      var changed = false
+      for a in x.args {
+        let b = c.copy_evars_in(a, sm, sp, whole, depth + 1)
+        changed = changed || b != a
+        args.push(b)
+      }
+      if !changed {
+        return t
+      }
+      c.new_ty(Ty{kind: x.kind, obj: x.obj, args: args})
+    }
+    Func => {
+      var args: List[Int] = []
+      var changed = false
+      for a in x.args {
+        let b = c.copy_evars_in(a, sm, sp, whole, depth + 1)
+        changed = changed || b != a
+        args.push(b)
+      }
+      let r = c.copy_evars_in(x.result, sm, sp, whole, depth + 1)
+      let e = c.copy_evars_in(x.err, sm, sp, whole, depth + 1)
+      let ef = c.copy_evars_eset(x.eff, sm, sp, whole)
+      if !changed && r == x.result && e == x.err && ef == x.eff {
+        return t
+      }
+      c.new_ty(Ty{kind: TyKind.Func, args: args, vars: x.vars, result: r, err: e, eff: ef})
+    }
+    EffArg => {
+      let ef = c.copy_evars_eset(x.eff, sm, sp, whole)
+      if ef == x.eff { t } else { c.new_ty(Ty{kind: TyKind.EffArg, eff: ef}) }
+    }
+    Param | Bad => t
+  }
+}
+
+fn (var c: Checker) copy_evars_eset(s: Int, sm: Subst, sp: Span, whole: Int) -> Int {
+  if s < 0 {
+    return s
+  }
+  var out: List[EffItem] = []
+  var changed = false
+  for it in c.esets[s] {
+    if it.evar >= 0 && c.evars[it.evar] < 0 {
+      let v = c.evars.len()
+      c.evars.push(-1)
+      c.evar_copies.push(EvarCopy{copy: v, orig: it.evar, sm: sm, file: c.path, span: sp, ty: whole})
+      out.push(EffItem{evar: v})
+      changed = true
+      continue
+    }
+    out.push(it)
+  }
+  if changed { c.new_eset(out) } else { s }
+}
+
+/// Joins each call's copy (copy_open_evars) whose callee's variable a
+/// checked body has bound since: an open copy takes the callee's effects
+/// under the call's substitution; a bound one must equal them, both ways
+/// (a type's effects match exactly, core 6.2), checked at the call.
+fn (var c: Checker) settle_evar_copies() {
+  var keep: List[EvarCopy] = []
+  for e in c.evar_copies {
+    if c.evars[e.orig] < 0 {
+      keep.push(e)
+      continue
+    }
+    let callee = c.subst_eff(c.new_eset([EffItem{evar: e.orig}]), e.sm, 0)
+    let mine = c.new_eset([EffItem{evar: e.copy}])
+    if c.evars[e.copy] < 0 {
+      c.bind_eff(e.copy, callee)
+      continue
+    }
+    // the body left the variable open (std/native/sql's new_db: `Db{...}`
+    // with its pool None): the call decides it, as before the copies;
+    // open_driver's `new_db({}) with {pool: Some(p)}` took Driver.fx
+    let ov = c.open_evar(callee)
+    if ov >= 0 {
+      if c.open_evar(mine) != ov {
+        c.bind_eff(ov, mine)
+      }
+      continue
+    }
+    c.obligations.push(EffOb{kind: ObKind.Same, sub: mine, sup: callee, file: e.file, span: e.span, ty: e.ty})
+    c.obligations.push(EffOb{kind: ObKind.Same, sub: callee, sup: mine, file: e.file, span: e.span, ty: e.ty, rev: true})
+  }
+  c.evar_copies = keep
+}
+
 /// An effect argument holding a fresh effect variable.
 fn (var c: Checker) fresh_effarg() -> Int {
   let s = c.fresh_eset()
@@ -756,6 +886,7 @@ fn (c: Checker) flatten_into(var out: Flat, s: Int, with_inferred: Bool, depth: 
 /// Computes the effects of every inferred function by fixpoint, then
 /// checks every obligation (XO0701).
 fn (var c: Checker) solve_effects() {
+  c.settle_evar_copies()
   for f in c.inferred_fns {
     c.inferred[f] = Flat{}
   }

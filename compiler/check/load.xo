@@ -553,6 +553,10 @@ pub struct Checker {
   inferred_fns: List[Int] = []
   inferred: Map[Int, Flat] = {}
   obligations: List[EffOb] = []
+  /// Calls of a function whose body was not checked yet, each holding
+  /// its own copy of an open effect variable of the callee's result
+  /// (copy_open_evars, task #1614), joined once the body binds it.
+  evar_copies: List[EvarCopy] = []
   /// Bound effect sets unify met that must be equal (an effect argument
   /// of a type, a function type inside one): assignable turns them into
   /// obligations both ways at its span (core 6.2).
