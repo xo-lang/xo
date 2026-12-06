@@ -67,6 +67,7 @@ var generators = map[string]func() string{
 	"ecdsaraw":    ecdsaRawCorpus,
 	"rsaparts":    rsaPartsCorpus,
 	"rsaopts":     rsaOptsCorpus,
+	"rsavectors":  rsaVectorsCorpus,
 	"randbig":     randBigCorpus,
 	"subtle":      subtleCorpus,
 	"ciphermodes": cipherModesCorpus,

@@ -1358,7 +1358,7 @@ test "a Hasher written in pieces gives the same digest as one call" {
   expect(show3(bad)) == []
 }
 
-test "crypto.equal is Go's ConstantTimeCompare" {
+test "crypto.equal is Go's ConstantTimeCompare (crypto/hmac's TestEqual)" {
   var bad: List[(Str, Str, Str)] = []
   for (a, b, want) in EQUAL_CASES {
     let got = crypto.equal(a, b)
@@ -1369,7 +1369,7 @@ test "crypto.equal is Go's ConstantTimeCompare" {
   expect(show3(bad)) == []
 }
 
-test "ed25519 public keys and signatures are the reference vectors, and verify, from the seed or Go's 64 byte private key" {
+test "ed25519 public keys and signatures are the reference vectors, and verify, from the seed or Go's 64 byte private key (TestSignVerify)" {
   var bad: List[(Str, Str, Str)] = []
   var n = 0
   for (seed, msg, want_pub, want_sig) in ED25519_SIGN_CASES {
@@ -1705,7 +1705,7 @@ const XORS: List[(Bytes, Bytes, Bytes)] = [
   (b"}\x93\xcbnG\xe6\x96*\x9b\xcdM\x0e\x15\xbd\xfe\xe5\x88\x1c\xc7'\xce\xc3t\xb59H\xa3\x86\x1f)\x9b\x03\xa9\xd6.\xe6T,Y\x89\x15\x1f\x89\x8a:\x5c\x1eKKu\xd7\x0dhx]\xa8cc\xa8\x90\x9a\x0e\x1a\x0a\xacT", b"@&\x81*!|gM\xcdog\x18e\xaf\xc8\xc0\xc0\x8a\x98\x22\xc6\xfcK#\x0a\xaf0;\xe1\xc3\x9b\xdc-*u\xb2(\xef\x01\xd2\x9b\xb5\x05\xfe+\xc4\x0c\xb5\x14\x06g\x8eU(\xdd\xc4\xa5\x09\xbcgm", b"=\xb5JDf\x9a\xf1gV\xa2*\x16p\x126%H\x96_\x05\x08??\x963\xe7\x93\xbd\xfe\xea\x00\xdf\x84\xfc[T|\xc3X[\x8e\xaa\x8ct\x11\x98\x12\xfe_s\xb0\x83=P\x80l\xc6j\x14\xf7\xf7"),
 ]
 
-test "xor is Go's subtle.XORBytes" {
+test "xor is Go's subtle.XORBytes (TestXORBytes, TestXORBytesBoundary)" {
   var bad: List[(Bytes, Bytes, Bytes)] = []
   for (a, b, want) in XORS {
     let got = crypto.xor(a, b)
@@ -1714,4 +1714,112 @@ test "xor is Go's subtle.XORBytes" {
     }
   }
   expect(bad[..bad.len().min(3)]) == []
+}
+
+/// bytes 0 to 255 repeating, n of them (sha3_test.go's sequentialBytes)
+fn cr_sequential(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  for i in 0..n {
+    b.write_byte(UInt8(i & 255))
+  }
+  b.freeze()
+}
+
+// go: TestSHA3Hash
+test "sha3 digests ignore how writes are split (TestUnalignedWrite)" {
+  let buf = cr_sequential(0x10000)
+  let offsets = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1]
+  var bad: List[Str] = []
+  for h in [crypto.Hash.Sha3_224, crypto.Hash.Sha3_256, crypto.Hash.Sha3_384, crypto.Hash.Sha3_512] {
+    var x = crypto.hasher(h)
+    var i = 0
+    var k = 0
+    while i < buf.len() {
+      let j0 = offsets[k % offsets.len()]
+      let j = if j0 < buf.len() - i { j0 } else { buf.len() - i }
+      x.write(buf[i..i + j])
+      i += j
+      k += 1
+    }
+    if x.sum() != crypto.digest(h, buf) {
+      bad.push("${h:?}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "sha3 shake reads ignore how writes are split (TestUnalignedWrite)" {
+  let buf = cr_sequential(0x10000)
+  let offsets = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1]
+  var bad: List[Int] = []
+  for s in [0, 1] {
+    var x = if s == 0 { crypto.shake128() } else { crypto.shake256() }
+    var i = 0
+    var k = 0
+    while i < buf.len() {
+      let j0 = offsets[k % offsets.len()]
+      let j = if j0 < buf.len() - i { j0 } else { buf.len() - i }
+      x.write(buf[i..i + j])
+      i += j
+      k += 1
+    }
+    let got = x.read(64)
+    let one = if s == 0 { crypto.sum_shake128(buf, 64) } else { crypto.sum_shake256(buf, 64) }
+    if got != one {
+      bad.push(s)
+    }
+  }
+  expect(bad) == []
+}
+
+/// (Go's name, the input, "" since Go's Decode refuses it)
+// go: TestBadDecode
+const PEM_BAD: List[(Str, Str, Str)] = [
+  ("pemTooFewEndingDashes", "\n-----BEGIN FOO-----\ndGVzdA==\n-----END FOO----", ""),
+  ("pemTooManyEndingDashes", "\n-----BEGIN FOO-----\ndGVzdA==\n-----END FOO------", ""),
+  ("pemTrailingNonWhitespace", "\n-----BEGIN FOO-----\ndGVzdA==\n-----END FOO----- .", ""),
+  ("pemWrongEndingType", "\n-----BEGIN FOO-----\ndGVzdA==\n-----END BAR-----", ""),
+  ("pemMissingEndingSpace", "\n-----BEGIN FOO-----\ndGVzdA==\n-----ENDBAR-----", ""),
+  ("pemRepeatingBegin", "-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n-----BEGIN \n", ""),
+  ("pemMissingEndLine", "\n-----BEGIN FOO-----\nHeader: 1", ""),
+]
+
+/// (Go's name, the input, Go's blocks: one "KIND HEX")
+// go: TestDecodeStrangeCases
+const PEM_STRANGE: List[(Str, Str, Str)] = [
+  ("invalid section (not base64)", "-----BEGIN COMMENT-----\nfoo foo foo\n-----END COMMENT-----\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("leading garbage on block", "foo foo foo-----BEGIN CERTIFICATE-----\nMCowBQYDK2VwAyEApVjJeLW5MoP6uR3+OeITokM+rBDng6dgl1vvhcy+wws=\n-----END PUBLIC KEY-----\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("leading garbage", "foo foo foo\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("leading partial block", "foo foo foo\n-----END COMMENT-----\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("multiple BEGIN", "-----BEGIN TEST BLOCK-----\n-----BEGIN TEST BLOCK-----\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("multiple END", "-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----\n-----END TEST BLOCK-----\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+  ("leading malformed BEGIN", "-----BEGIN PUBLIC KEY\naGVsbG8=\n-----END PUBLIC KEY-----\n-----BEGIN TEST BLOCK-----\naGVsbG8=\n-----END TEST BLOCK-----", "TEST BLOCK 68656c6c6f"),
+]
+
+test "pem_decode refuses what Go's Decode refuses (TestBadDecode)" {
+  var bad: List[Str] = []
+  for (name, input, _) in PEM_BAD {
+    if !crypto.pem_decode(input).is_empty() {
+      bad.push(name)
+    }
+  }
+  expect(bad) == []
+}
+
+test "pem_decode finds the blocks Go's Decode finds (TestDecodeStrangeCases)" {
+  var bad: List[(Str, Str, Str)] = []
+  for (name, input, want) in PEM_STRANGE {
+    let got = crypto.pem_decode(input).map(fn(b) { "${b.kind} ${b.bytes.to_hex()}" }).join(" | ")
+    if got != want {
+      bad.push((name, got, want))
+    }
+  }
+  expect(bad) == []
+}
+
+test "pem_encode refuses a header key with a colon (TestBadEncode)" {
+  match crypto.pem_encode(crypto.PemBlock{kind: "BAD", headers: {"X:Y": "Z"}, bytes: b""}) {
+    Ok(_) => expect("accepted a header key with a colon") == "refused it"
+    Err(e) => expect(e.msg.is_empty()) == false
+  }
 }

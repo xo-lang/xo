@@ -6,6 +6,7 @@ import (
 	"encoding"
 	"encoding/hex"
 	"fmt"
+	"go/ast"
 	mrand "math/rand"
 	"strings"
 )
@@ -13,10 +14,49 @@ import (
 // std/crypto's Hasher.block_size, size, reset, marshal_binary and
 // unmarshal_binary, and Shake's marshal_binary and unmarshal_binary,
 // against Go's hashes: sha256_test.go's and sha512_test.go's
-// TestGoldenMarshal, TestMarshalMismatch and TestBlockSize, sha3_test.go's
+// TestGoldenMarshal, TestMarshalMismatch, TestBlockSize and TestSize,
+// hash/marshal_test.go's TestMarshalHash, sha3_test.go's
 // TestMarshalUnmarshal (Copyright 2009 and 2014 The Go Authors,
 // BSD-style license), over every Hash and message lengths at the block
 // boundaries, and Go's errors for every mismatch.
+
+// marshalGoldens is hash/marshal_test.go's marshalTests: the golden state
+// Go's own test holds for each hash after writing the bytes 0 to 248 one at
+// a time. Only the hashes std/crypto has a Hasher for are kept; adler32,
+// crc32, crc64 and fnv are std/hashsums' (its corpora carry them).
+// TestMarshalHash is a property of the hash.Hash interface, not of one
+// package, so its law is the one ported here.
+func marshalGoldens() [][2]string {
+	var out [][2]string
+	for _, c := range goTestTable("hash", "marshal_test.go", "marshalTests") {
+		if len(c.Elts) < 3 {
+			continue
+		}
+		name, ok := strconvString(c.Elts[0])
+		if !ok {
+			continue
+		}
+		known := false
+		for _, h := range cryptoHashes {
+			if h.key == name {
+				known = true
+			}
+		}
+		if !known {
+			continue
+		}
+		call, ok := c.Elts[2].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			continue
+		}
+		golden, ok := strconvString(call.Args[0])
+		if !ok {
+			continue
+		}
+		out = append(out, [2]string{name, golden})
+	}
+	return out
+}
 
 func hashStateCorpus() string {
 	var o strings.Builder
@@ -37,9 +77,22 @@ func hashStateCorpus() string {
 		return b
 	}
 
-	o.WriteString("\n/// (index in HASHES, Go's block size, Go's size)\nconst SIZES: List[(Int, Int, Int)] = [\n")
+	o.WriteString("\n/// (index in HASHES, Go's block size, Go's size)\n// go: TestSize\nconst SIZES: List[(Int, Int, Int)] = [\n")
 	for i, h := range cryptoHashes {
 		fmt.Fprintf(&o, "  (%d, %d, %d),\n", i, h.new().BlockSize(), h.new().Size())
+	}
+	o.WriteString("]\n")
+
+	// TestMarshalHash (hash/marshal_test.go): the golden state after the
+	// bytes 0 to 248 written one at a time, which the rest of the message
+	// resumes to the same digest as one write of all 256.
+	o.WriteString("\n/// (index in HASHES, Go's golden state after the bytes 0 to 248, in hex)\n// go: TestMarshalHash\nconst MARSHAL_GOLDEN: List[(Int, Str)] = [\n")
+	for _, g := range marshalGoldens() {
+		for i, h := range cryptoHashes {
+			if h.key == g[0] {
+				fmt.Fprintf(&o, "  (%d, %s),\n", i, xq(g[1]))
+			}
+		}
 	}
 	o.WriteString("]\n")
 
@@ -174,12 +227,36 @@ func hashStateCorpus() string {
 	o.WriteString("]\n")
 
 	o.WriteString(`
-test "block_size and size are Go's (TestBlockSize)" {
+test "block_size and size are Go's (TestBlockSize, TestSize)" {
   for (i, bs, size) in SIZES {
     let x = crypto.hasher(HASHES[i])
     expect(x.block_size()) == bs
     expect(x.size()) == size
   }
+}
+
+test "a hasher's state is Go's golden bytes (TestMarshalHash)" {
+  var b = BytesBuilder.new()
+  for i in 0..256 {
+    b.write_byte(UInt8(i))
+  }
+  let buf = b.freeze()
+  var bad: List[Str] = []
+  for (i, want) in MARSHAL_GOLDEN {
+    var x = crypto.hasher(HASHES[i])
+    for k in 0..249 {
+      x.write(buf[k..k + 1])
+    }
+    let got = x.marshal_binary() ?? e => fault(e.msg)
+    if got.to_hex() != want {
+      bad.push("${HASHES[i]:?}: the state after 249 writes")
+    }
+    x.write(buf[249..256])
+    if x.sum().to_hex() != crypto.digest(HASHES[i], buf).to_hex() {
+      bad.push("${HASHES[i]:?}: the digest after the resumed write")
+    }
+  }
+  expect(bad) == []
 }
 
 test "marshal_binary is Go's MarshalBinary and unmarshal_binary resumes Go's state (TestGoldenMarshal)" {

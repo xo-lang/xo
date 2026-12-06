@@ -350,7 +350,7 @@ test "the points Go refuses, with Go's errors (TestInvalidPublicKeys)" {
   expect(bad) == []
 }
 
-test "ecdsa_sign_digest and ecdsa_verify_digest are Go's SignASN1 and VerifyASN1 (TestZeroHashSignature)" {
+test "ecdsa_sign_digest and ecdsa_verify_digest are Go's SignASN1 and VerifyASN1 (TestZeroHashSignature, TestSignAndVerify, TestSignAndVerifyASN1)" {
   var bad: List[Str] = []
   let r = Zeros{}
   for (ci, d, dg, gosig) in DIGESTS {

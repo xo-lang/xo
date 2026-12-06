@@ -89,6 +89,9 @@ func ecdhCorpus() string {
 	r := rand.New(rand.NewSource(599))
 	var o strings.Builder
 	o.WriteString(header("crypto/ecdh's NewPrivateKey, PrivateKey.PublicKey, NewPublicKey and ECDH on seeded random keys, invalid scalars and points, and X25519's low order points"))
+	o.WriteString("//\n// TestString is skipped, with its reason: it checks the curve's String\n")
+	o.WriteString("// method (the first letter of P256, P384, P521, X25519), and std/crypto's\n")
+	o.WriteString("// EcdhCurve does not implement Display\n")
 	o.WriteString("use std/crypto\n\nconst CURVES: List[crypto.EcdhCurve] = [crypto.EcdhCurve.X25519, crypto.EcdhCurve.P256, crypto.EcdhCurve.P384, crypto.EcdhCurve.P521]\n\n/// (curve, private key hex, Go's NewPrivateKey: ok PUBLIC_HEX or err TEXT)\nconst PRIVS: List[(Int, Str, Str)] = [\n")
 	for k := 0; k < 600; k++ {
 		i := r.Intn(4)
@@ -130,7 +133,7 @@ fn first_bad[T](bad: List[T]) -> List[T] { bad[0..(if bad.len() < 20 { bad.len()
 
 fn hx(s: Str) -> Bytes { Bytes.from_hex(s) ?? fault("hex") }
 
-test "private keys are Go's" {
+test "private keys are Go's (TestECDH)" {
   var bad: List[(Str, Str, Str)] = []
   for (i, key, want) in PRIVS {
     let got = match crypto.ecdh_private_key(CURVES[i], hx(key)) {
@@ -150,7 +153,7 @@ test "private keys are Go's" {
   expect(first_bad(bad)) == []
 }
 
-test "public keys and shared secrets are Go's" {
+test "public keys and shared secrets are Go's (TestECDH, TestNewPublicKey, TestX25519Failure)" {
   var bad: List[(Str, Str, Str)] = []
   for (i, priv, peer, want) in AGREE {
     let k = crypto.ecdh_private_key(CURVES[i], hx(priv)).ok() ?? fault("private key")

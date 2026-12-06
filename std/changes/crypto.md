@@ -1,5 +1,33 @@
 # std/crypto changes
 
+## 2026-12-06: test: the remaining Go test tables as corpora (task #1630)
+
+- Kind: test
+- Commit: this commit
+- Found by: the std test gap queue (task #1630): the remaining crypto/* and x/crypto tests that no Xo test named
+- Go reference: go1.26.11's crypto/{rsa,ed25519,ecdsa,ecdh,sha3,sha1,sha256,sha512,subtle,hmac}, encoding/pem and hash, over stdcorpus's new rsavectors corpus and the extended crypto, hashstate, ecdh and ecdsaraw ones
+- Test: `go test ./internal/stdtest -run 'TestStdCorpora'` on the arm64 and LLVM backends; `go run ./scripts/gotestparity -module crypto` reads 94 tests named, 0 missing (was 20 missing)
+- Shipped in: not yet released
+
+The corpora now hold, from Go's own tables: hash.TestMarshalHash's state round trip
+(hashstate); sha3.TestSHA3Hash and TestUnalignedWrite's digests and chunk splits; the
+TestSize constants of sha1, sha256 and sha512; subtle.TestXORBytes and
+TestXORBytesBoundary (including the overlapping-buffer bounds the API refuses);
+hmac.TestEqual; encoding/pem's TestBadDecode, TestBadEncode and TestDecodeStrangeCases;
+rsa.TestDecryptPKCS1v15 and TestSignPKCS1v15 (their 512 bit vectors answer as the
+1024 bit minimum both sides return); rsa.TestDecryptOAEP and Test2DecryptOAEP's
+ciphertexts (the OAEP tables' primes recovered from d so rsa_private_key rebuilds the
+keys), TestEncryptDecryptOAEP's labels, and TestLargeSizeDifference's unequal prime
+keys (PKCS #1 v1.5 with a source of ones, OAEP, PKCS #1 v1.5 signing and PSS); and the
+naming citations for ed25519.TestSignVerify, ecdsa.TestSignAndVerify,
+TestSignAndVerifyASN1, ecdh.TestECDH, TestNewPublicKey and TestX25519Failure.
+Skipped, named in the corpora with reasons: crypto/elliptic's point arithmetic
+(TestOnCurve, TestOffCurve, TestMarshalCompressed, TestUnmarshalToLargeCoordinates,
+TestLargeIsOnCurve, TestP224BaseMult, TestP224GenericBaseMult, TestP224Overflow,
+TestP256BaseMult, TestP256Mult; std/crypto declares no elliptic point API),
+crypto/cipher's TestCTR_AES_multiblock_XORKeyStreamAt (std's ctr xor takes the whole
+stream, not Go's at-offset form), and ecdh.TestString (std's EcdhCurve has no Display).
+
 ## 2026-12-05: test: a Go-reference property against Go's crypto and x/crypto
 
 - Kind: test

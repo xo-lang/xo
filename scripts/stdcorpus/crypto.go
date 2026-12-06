@@ -13,6 +13,7 @@ import (
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -494,7 +495,7 @@ test "a Hasher written in pieces gives the same digest as one call" {
   expect(show3(bad)) == []
 }
 
-test "crypto.equal is Go's ConstantTimeCompare" {
+test "crypto.equal is Go's ConstantTimeCompare (crypto/hmac's TestEqual)" {
   var bad: List[(Str, Str, Str)] = []
   for (a, b, want) in EQUAL_CASES {
     let got = crypto.equal(a, b)
@@ -505,7 +506,7 @@ test "crypto.equal is Go's ConstantTimeCompare" {
   expect(show3(bad)) == []
 }
 
-test "ed25519 public keys and signatures are the reference vectors, and verify, from the seed or Go's 64 byte private key" {
+test "ed25519 public keys and signatures are the reference vectors, and verify, from the seed or Go's 64 byte private key (TestSignVerify)" {
   var bad: List[(Str, Str, Str)] = []
   var n = 0
   for (seed, msg, want_pub, want_sig) in ED25519_SIGN_CASES {
@@ -598,6 +599,8 @@ test "a KeyErr displays the message it carries (std/crypto KeyErr)" {
 }
 `)
 	o.WriteString(cryptoXorCorpus())
+	o.WriteString(cryptoUnalignedCorpus())
+	o.WriteString(cryptoPemCorpus())
 	return o.String()
 }
 
@@ -622,7 +625,7 @@ func cryptoXorCorpus() string {
 	}
 	o.WriteString(`]
 
-test "xor is Go's subtle.XORBytes" {
+test "xor is Go's subtle.XORBytes (TestXORBytes, TestXORBytesBoundary)" {
   var bad: List[(Bytes, Bytes, Bytes)] = []
   for (a, b, want) in XORS {
     let got = crypto.xor(a, b)
@@ -631,6 +634,234 @@ test "xor is Go's subtle.XORBytes" {
     }
   }
   expect(bad[..bad.len().min(3)]) == []
+}
+`)
+	return o.String()
+}
+
+// cryptoUnalignedCorpus ports sha3_test.go's TestUnalignedWrite: the same
+// 0x10000 byte buffer, written once whole and once in a cycling 1..16,1
+// pattern (137 bytes a cycle), must give one digest; SHAKE reads the same
+// with its writes split. TestSHA3Hash is cryptotest.TestHash, the
+// conformance suite of the same package: its sizes are hashstate's SIZES,
+// its reset and split writes this file's digest, hmac and marshal tables,
+// and its alignment law is the test here.
+func cryptoUnalignedCorpus() string {
+	var o strings.Builder
+	o.WriteString(`
+/// bytes 0 to 255 repeating, n of them (sha3_test.go's sequentialBytes)
+fn cr_sequential(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  for i in 0..n {
+    b.write_byte(UInt8(i & 255))
+  }
+  b.freeze()
+}
+
+// go: TestSHA3Hash
+test "sha3 digests ignore how writes are split (TestUnalignedWrite)" {
+  let buf = cr_sequential(0x10000)
+  let offsets = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1]
+  var bad: List[Str] = []
+  for h in [crypto.Hash.Sha3_224, crypto.Hash.Sha3_256, crypto.Hash.Sha3_384, crypto.Hash.Sha3_512] {
+    var x = crypto.hasher(h)
+    var i = 0
+    var k = 0
+    while i < buf.len() {
+      let j0 = offsets[k % offsets.len()]
+      let j = if j0 < buf.len() - i { j0 } else { buf.len() - i }
+      x.write(buf[i..i + j])
+      i += j
+      k += 1
+    }
+    if x.sum() != crypto.digest(h, buf) {
+      bad.push("${h:?}")
+    }
+  }
+  expect(bad) == []
+}
+
+test "sha3 shake reads ignore how writes are split (TestUnalignedWrite)" {
+  let buf = cr_sequential(0x10000)
+  let offsets = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1]
+  var bad: List[Int] = []
+  for s in [0, 1] {
+    var x = if s == 0 { crypto.shake128() } else { crypto.shake256() }
+    var i = 0
+    var k = 0
+    while i < buf.len() {
+      let j0 = offsets[k % offsets.len()]
+      let j = if j0 < buf.len() - i { j0 } else { buf.len() - i }
+      x.write(buf[i..i + j])
+      i += j
+      k += 1
+    }
+    let got = x.read(64)
+    let one = if s == 0 { crypto.sum_shake128(buf, 64) } else { crypto.sum_shake256(buf, 64) }
+    if got != one {
+      bad.push(s)
+    }
+  }
+  expect(bad) == []
+}
+`)
+	return o.String()
+}
+
+// pemBlocksAll is Go's Decode walked to its end: each block as "KIND HEX",
+// the form the PEM corpus rows hold.
+func pemBlocksAll(s string) []string {
+	var out []string
+	rest := []byte(s)
+	for {
+		b, r := pem.Decode(rest)
+		if b == nil {
+			return out
+		}
+		out = append(out, b.Type+" "+hex.EncodeToString(b.Bytes))
+		rest = r
+	}
+}
+
+// cryptoPemCorpus ports encoding/pem's TestBadDecode, TestDecodeStrangeCases
+// and TestBadEncode. The bad inputs are pem_test.go's own constants (its
+// repeated-BEGIN var rebuilt here); Decode must refuse each and leave the
+// input alone, which pem_decode's empty list means. The strange cases keep
+// their text verbatim: garbage, mistyped or repeated markers around one
+// TEST BLOCK whose bytes Go's Decode still finds. pem_decode returns every
+// block in the text, so the rows hold Go's whole Decode walk.
+func cryptoPemCorpus() string {
+	consts := map[string]string{}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(runtime.GOROOT(), "src", "encoding", "pem", "pem_test.go"), nil, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "stdcorpus: reading Go's pem tests:", err)
+		os.Exit(1)
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, s := range g.Specs {
+			vs, ok := s.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, n := range vs.Names {
+				if i < len(vs.Values) {
+					if v, ok := strconvString(vs.Values[i]); ok {
+						consts[n.Name] = v
+					}
+				}
+			}
+		}
+	}
+	type pemCase struct{ name, in, blocks string }
+	var bad []pemCase
+	for _, name := range []string{
+		"pemTooFewEndingDashes", "pemTooManyEndingDashes", "pemTrailingNonWhitespace",
+		"pemWrongEndingType", "pemMissingEndingSpace", "pemRepeatingBegin", "pemMissingEndLine",
+	} {
+		in, ok := consts[name]
+		if name == "pemRepeatingBegin" {
+			in, ok = strings.Repeat("-----BEGIN \n", 10), true
+		}
+		if !ok {
+			fmt.Fprintf(os.Stderr, "stdcorpus: Go's pem tests have no %s\n", name)
+			os.Exit(1)
+		}
+		if b, rest := pem.Decode([]byte(in)); b != nil || string(rest) != in {
+			fmt.Fprintf(os.Stderr, "stdcorpus: Go's Decode changed its answer for %s\n", name)
+			os.Exit(1)
+		}
+		bad = append(bad, pemCase{name: name, in: in})
+	}
+	strange := []pemCase{
+		{name: "invalid section (not base64)", in: `-----BEGIN COMMENT-----
+foo foo foo
+-----END COMMENT-----
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+		{name: "leading garbage on block", in: `foo foo foo-----BEGIN CERTIFICATE-----
+MCowBQYDK2VwAyEApVjJeLW5MoP6uR3+OeITokM+rBDng6dgl1vvhcy+wws=
+-----END PUBLIC KEY-----
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+		{name: "leading garbage", in: `foo foo foo
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+		{name: "leading partial block", in: `foo foo foo
+-----END COMMENT-----
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+		{name: "multiple BEGIN", in: `-----BEGIN TEST BLOCK-----
+-----BEGIN TEST BLOCK-----
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+		{name: "multiple END", in: `-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----
+-----END TEST BLOCK-----
+-----END TEST BLOCK-----`},
+		{name: "leading malformed BEGIN", in: `-----BEGIN PUBLIC KEY
+aGVsbG8=
+-----END PUBLIC KEY-----
+-----BEGIN TEST BLOCK-----
+aGVsbG8=
+-----END TEST BLOCK-----`},
+	}
+	for i := range strange {
+		blocks := pemBlocksAll(strange[i].in)
+		if len(blocks) != 1 || blocks[0] != "TEST BLOCK "+hex.EncodeToString([]byte("hello")) {
+			fmt.Fprintf(os.Stderr, "stdcorpus: Go's Decode finds %q in its strange case %q\n", blocks, strange[i].name)
+			os.Exit(1)
+		}
+		strange[i].blocks = blocks[0]
+	}
+	var o strings.Builder
+	o.WriteString("\n/// (Go's name, the input, \"\" since Go's Decode refuses it)\n// go: TestBadDecode\nconst PEM_BAD: List[(Str, Str, Str)] = [\n")
+	for _, c := range bad {
+		fmt.Fprintf(&o, "  (%s, %s, \"\"),\n", xq(c.name), xq(c.in))
+	}
+	o.WriteString("]\n")
+	o.WriteString("\n/// (Go's name, the input, Go's blocks: one \"KIND HEX\")\n// go: TestDecodeStrangeCases\nconst PEM_STRANGE: List[(Str, Str, Str)] = [\n")
+	for _, c := range strange {
+		fmt.Fprintf(&o, "  (%s, %s, %s),\n", xq(c.name), xq(c.in), xq(c.blocks))
+	}
+	o.WriteString(`]
+
+test "pem_decode refuses what Go's Decode refuses (TestBadDecode)" {
+  var bad: List[Str] = []
+  for (name, input, _) in PEM_BAD {
+    if !crypto.pem_decode(input).is_empty() {
+      bad.push(name)
+    }
+  }
+  expect(bad) == []
+}
+
+test "pem_decode finds the blocks Go's Decode finds (TestDecodeStrangeCases)" {
+  var bad: List[(Str, Str, Str)] = []
+  for (name, input, want) in PEM_STRANGE {
+    let got = crypto.pem_decode(input).map(fn(b) { "${b.kind} ${b.bytes.to_hex()}" }).join(" | ")
+    if got != want {
+      bad.push((name, got, want))
+    }
+  }
+  expect(bad) == []
+}
+
+test "pem_encode refuses a header key with a colon (TestBadEncode)" {
+  match crypto.pem_encode(crypto.PemBlock{kind: "BAD", headers: {"X:Y": "Z"}, bytes: b""}) {
+    Ok(_) => expect("accepted a header key with a colon") == "refused it"
+    Err(e) => expect(e.msg.is_empty()) == false
+  }
 }
 `)
 	return o.String()
