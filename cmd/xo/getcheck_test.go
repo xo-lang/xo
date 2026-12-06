@@ -48,3 +48,34 @@ func TestGetChecksFetchedVersion(t *testing.T) {
 		t.Errorf("get of a clean version: warned:\n%s", r.err)
 	}
 }
+
+// TestGetCheckLockOnly (task #1615): a fetched version whose own xo.lock
+// has no hash for a module it requires (an SDK module and its core) fails
+// its isolated check with XO1305 before any code is read. That is a lock
+// finding, not an error in its code: xo get says so and does not say "has
+// errors in its own code"; the app's build, with the app's lock, is clean.
+func TestGetCheckLockOnly(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	modtest.WriteFiles(t, src, map[string]string{
+		"github.com/acme/core@v1.0.0/xo.mod": "module github.com/acme/core\nedition preview\n",
+		"github.com/acme/core@v1.0.0/c/c.xo": "pub fn base() -> Int {\n  40\n}\n",
+		"github.com/acme/sdk@v1.0.0/xo.mod":  "module github.com/acme/sdk\nedition preview\n\nrequire github.com/acme/core v1.0.0\n",
+		"github.com/acme/sdk@v1.0.0/s/s.xo":  "use github.com/acme/core/c\n\npub fn two_more() -> Int {\n  c.base() + 2\n}\n",
+	})
+	modSetup(t, src)
+	ws := t.TempDir()
+	app := filepath.Join(ws, "app")
+	modtest.WriteFiles(t, app, map[string]string{
+		"xo.mod":       "module example.com/app\nedition preview\n",
+		"main/main.xo": "use github.com/acme/sdk/s\n\nfn main(os: Os) {\n  os.stdio.println(\"${s.two_more()}\")\n}\n",
+	})
+	r := xo(t, "get", "--dir", app, "github.com/acme/sdk@v1.0.0").want(0)
+	if strings.Contains(r.err, "has errors in its own code") {
+		t.Errorf("get of a version whose only finding is its own lock: reported as code errors:\n%s", r.err)
+	}
+	if !strings.Contains(r.err, "sdk@v1.0.0's own xo.lock has no hash") || !strings.Contains(r.err, "XO1305") {
+		t.Errorf("get: want the lock warning naming XO1305:\n%s", r.err)
+	}
+	xo(t, "build", "-o", filepath.Join(t.TempDir(), "app"), filepath.Join(app, "main")).want(0)
+}
