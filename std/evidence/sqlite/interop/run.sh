@@ -10,7 +10,10 @@
 #     from the same rows' SQL text;
 #   - the shell writes (WAL); Xo reads every row back and compares it
 #     with the values it computes, and queries the shell's index.
-# A missing sqlite3 is a failure here.
+# A missing sqlite3 is a failure here. Run it on darwin/arm64 (the Mac's
+# /usr/bin/sqlite3): the linux offload hosts 2 to 4 have no sqlite3 shell
+# (2026-12-06, task #874), so `stdproven interop -host "darwin/arm64" sqlite`
+# under HEAVY_CLASS=bulk HEAVY_DARWIN=1, not stdproven-offload.sh.
 set -u
 set -o pipefail
 command -v sqlite3 >/dev/null || { echo "interop: no sqlite3 on PATH"; exit 1; }

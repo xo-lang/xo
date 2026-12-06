@@ -13,6 +13,7 @@ std/evidence/sqlite/interop/main.xo	// and 1 MB) are written by std/sqlite (`wri
 std/evidence/sqlite/interop/run.sh	# std/sqlite's interop evidence (decision 0769 item 1, task #874), run by
 std/evidence/sqlite/interop/run.sh	# `go run ./scripts/stdproven interop sqlite` from the checkout's root with
 std/evidence/sqlite/interop/run.sh	# SQLite, a separate build from the amalgamation std/sqlite links), both
+std/evidence/sqlite/interop/run.sh	# (2026-12-06, task #874), so `stdproven interop -host "darwin/arm64" sqlite`
 std/evidence/sqlite/scaling/main.xo	// std/sqlite's scaling evidence (decision 0769, task #874): each case times
 std/evidence/sqlite/scaling/main.xo	// one main operation at n, and `stdproven scaling sqlite` runs it again at
 std/evidence/sqlite/scaling/main.xo	// and read back, and one statement of n placeholders bound, an IN list (SQLite

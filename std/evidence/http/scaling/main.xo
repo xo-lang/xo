@@ -52,7 +52,7 @@ fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.lis
       h["X-Big"] = input.to_str() ?? fault("header value")
     }
     let req = http.Request{method: "POST", path: "/x", url: http.parse_url(u).ok() ?? fault("url"), headers: h, body: input, remote_ip: ""}
-    for _ in 0..(if name == "fields" { 100 } else { 1 }) {
+    for _ in 0..(if name == "fields" { 200 } else { 1 }) {
       let resp = c.send(req).or_fault("send")
       if resp.status != 200 {
         fault("status ${resp.status}")
