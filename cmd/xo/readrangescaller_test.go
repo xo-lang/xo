@@ -24,9 +24,14 @@ import (
 // program reads one range, then two in one call, of /dev/urandom (the
 // kernel's generator: processor work that two threads do at once, no
 // disk; a sparse file's zeros were too fast to tell, 3 ms for 128 MiB):
-// with the caller reading, two take about as long as one; with it asleep,
-// the one helper read both, twice as long. The test allows 1.6 times, the
-// best of three rounds each. One processor cannot show it and skips.
+// with the caller reading, it does about one range's work in the
+// two-range call, as much as in the one-range call; asleep in the join,
+// none. The test counts that work, the calling thread's own processor
+// time summed over three rounds of each, and wants the two-range call's
+// at least 0.35 of the one-range call's (task #1599: it compared wall
+// times, two within 1.6 times of one, and failed a gate on a loaded host,
+// where a helper can wait for a processor). One processor cannot show it
+// and skips.
 func TestReadRangesCallerReads(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a program")
@@ -46,17 +51,22 @@ func TestReadRangesCallerReads(t *testing.T) {
 	}
 	b, err := exec.Command(bin, "/dev/urandom", strconv.Itoa(n), "3").CombinedOutput()
 	got := strings.TrimSpace(string(b))
-	m := regexp.MustCompile(`^one (\d+) two (\d+)$`).FindStringSubmatch(got)
+	m := regexp.MustCompile(`^one (\d+) two (\d+) cpu1 (-?\d+) cpu2 (-?\d+)$`).FindStringSubmatch(got)
 	if err != nil || m == nil {
-		t.Fatalf("%v, want the two times:\n%s", err, got)
+		t.Fatalf("%v, want the times:\n%s", err, got)
 	}
 	one, _ := strconv.Atoi(m[1])
 	two, _ := strconv.Atoi(m[2])
-	if one < 20000 {
-		t.Skipf("one range of %d MiB took %d us: too short to compare", n>>20, one)
+	cpu1, _ := strconv.Atoi(m[3])
+	cpu2, _ := strconv.Atoi(m[4])
+	if cpu1 < 0 || cpu2 < 0 {
+		t.Skipf("no thread processor clock: %s", got)
 	}
-	if float64(two) > 1.6*float64(one) {
-		t.Errorf("two ranges in one call took %d us and one took %d us (%.2f times): the calling thread is not reading with its helper", two, one, float64(two)/float64(one))
+	if cpu1 < 20000 {
+		t.Skipf("the calling thread read one range of %d MiB in %d us of processor time: too little to compare", n>>20, cpu1)
 	}
-	t.Logf("one range %d us, two ranges %d us (%.2f times)", one, two, float64(two)/float64(one))
+	if float64(cpu2) < 0.35*float64(cpu1) {
+		t.Errorf("the calling thread did %d us of work in the two-range calls and %d us in the one-range calls (%.2f): it is not reading with its helper", cpu2, cpu1, float64(cpu2)/float64(cpu1))
+	}
+	t.Logf("calling thread %d us of work for one range, %d us for two (%.2f); wall %d us and %d us", cpu1, cpu2, float64(cpu2)/float64(cpu1), one, two)
 }

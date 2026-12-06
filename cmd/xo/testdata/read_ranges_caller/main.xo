@@ -1,10 +1,12 @@
 // read_ranges on one range and on two (task #982): cmd/xo's
-// TestReadRangesCallerReads runs it on /dev/urandom and compares the
-// times. The calling thread reads with its helper, so two ranges take
-// about as long as one; when it slept in the helper's join, the one
-// helper read both and they took twice as long. args: PATH BYTES ROUNDS
-// (BYTES a multiple of 16384; the second range is read at offset BYTES).
-// Prints the best time of each in microseconds.
+// TestReadRangesCallerReads runs it on /dev/urandom. The calling thread
+// reads with its helper, so in the two-range call it does about one
+// range's work itself; when it slept in the helper's join it did none.
+// The work is the calling thread's own processor time (task #1599: wall
+// times, two against one, failed under a loaded host's gate). args: PATH
+// BYTES ROUNDS (BYTES a multiple of 16384; the second range is read at
+// offset BYTES). Prints the best wall time of each in microseconds, then
+// the calling thread's processor time summed over the rounds for each.
 use c "cw.h" link "cw.c"
 
 fn main(os: Os) {
@@ -23,20 +25,26 @@ fn main(os: Os) {
   let w1 = cw.cw_buf(1, n)
   var one = -1
   var two = -1
+  var cpu1 = 0
+  var cpu2 = 0
   var bad = ""
   for _ in 0..rounds {
+    let c0 = Int(cw.cw_thread_cpu_us())
     let t0 = os.clock.now()
     match read_ranges([ReadReq{file: f, offset: 0, dst: w0.slice(0, n)}]) {
       Ok(_) => {}
       Err(e) => bad = e.display()
     }
     let d1 = os.clock.since(t0).micros()
+    let c1 = Int(cw.cw_thread_cpu_us())
+    cpu1 += c1 - c0
     let t1 = os.clock.now()
     match read_ranges([ReadReq{file: f, offset: 0, dst: w0.slice(0, n)}, ReadReq{file: f, offset: n, dst: w1.slice(0, n)}]) {
       Ok(_) => {}
       Err(e) => bad = e.display()
     }
     let d2 = os.clock.since(t1).micros()
+    cpu2 += Int(cw.cw_thread_cpu_us()) - c1
     if one < 0 || d1 < one {
       one = d1
     }
@@ -45,7 +53,7 @@ fn main(os: Os) {
     }
   }
   if bad.is_empty() {
-    os.stdio.println("one ${one} two ${two}")
+    os.stdio.println("one ${one} two ${two} cpu1 ${cpu1} cpu2 ${cpu2}")
   } else {
     os.stdio.println("read: ${bad}")
   }
