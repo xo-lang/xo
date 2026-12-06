@@ -1,6 +1,6 @@
 # A stdproven batch past OFF_MAX_MIN loses every result, finished ones too
 
-Status: Observed (2026-11-14, Xo Lang 3)
+Status: Observed (2026-11-14, Xo Lang 3); fixed 2026-12-06 (task #1596)
 
 ## Symptom
 
@@ -35,3 +35,14 @@ module stress batch (each module about 65 minutes: the 30 minute arm64
 run, the 30 minute LLVM run, the 5 minute --check=all run) stopped at
 OFF_MAX_MIN=240 inside its fourth module; three passed modules were lost
 and `/work/spl2stress` was already gone. Run stress one module a job.
+
+## Fixed (2026-12-06, task #1596)
+
+A batch now prints each run's evidence file as that run ends
+(stdproven-remote.sh), and stdproven-offload.sh writes every complete
+block it has received, on a normal end, an OFF_MAX_MIN stop, or a local
+stop (TERM or INT: a TaskStop of the caller). Only the module under way
+is lost. Seen again before the fix: `l2-1558b-sr2` on host 4, stopped at
+the lead's request at 07:04Z with embed's stress and race passed, wrote
+nothing. stdproven_offload_test.sh covers both sides (a stop mid-batch,
+a remote batch printing a run's file before the next run starts).
