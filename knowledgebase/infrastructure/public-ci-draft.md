@@ -46,7 +46,12 @@ does not end "checks passed", a non-fast-forward of the mirror's main,
 and any argument after `--auto`; it never pushes a tag), then dispatches
 full.yml on the public main and records it in `$LEAD/notes/mirror/`
 (runs.tsv; compare.tsv puts each finished run beside ctier's rc on the
-same private commit). It runs a week beside host 4's ctier; an ADR then
+same private commit). A run that ends in failure is recorded as ctier's
+failed runs are (task #1563, with ctier.sh's helpers): the failed jobs'
+logs (`gh run view --log-failed`) in keep/PRIVATE10/, FAIL-PRIVATE10.txt,
+NEW-PRIVATE10.txt, a failures.txt line naming the last passing commit
+(good) and the gh run, an xw event mirror.fail, and mainbisect.sh from
+the good commit (MAINBISECT=0 turns it off). It runs a week beside host 4's ctier; an ADR then
 decides whether host 4's run retires. publish.sh and its test
 (publish_auto_test.sh) live in the untracked xo-publish-tools directory.
 Last verified: 2026-12-05.
