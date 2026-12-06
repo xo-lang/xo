@@ -265,7 +265,7 @@ fn bo_seq(initial: Int, max: Int, mult: Float, rf: Float, maxe: Int, k: Int, k2:
     ri += 1
     let d = b.delay(i, FixedFloat{f: r}).nanos()
     // Go's duration addition wraps; Xo's Int traps, so wrap by hand
-    let sum = (UInt64.wrapping_from(elapsed) + UInt64.wrapping_from(d)).to_bits()
+    let sum = elapsed.wrapping_add(d)
     if maxe != 0 && sum > maxe {
       out.push("stop")
     } else {
@@ -279,7 +279,7 @@ fn bo_seq(initial: Int, max: Int, mult: Float, rf: Float, maxe: Int, k: Int, k2:
     let r = if ri < rs.len() { rs[ri] } else { 0.5 }
     ri += 1
     let d = b.delay(i, FixedFloat{f: r}).nanos()
-    let sum = (UInt64.wrapping_from(elapsed) + UInt64.wrapping_from(d)).to_bits()
+    let sum = elapsed.wrapping_add(d)
     if maxe != 0 && sum > maxe {
       out.push("stop")
     } else {
@@ -288,6 +288,14 @@ fn bo_seq(initial: Int, max: Int, mult: Float, rf: Float, maxe: Int, k: Int, k2:
     }
   }
   out.join(",")
+}
+
+test "the reference's elapsed sum wraps past 2^64 as Go's does (#1558 fuzz seed 150)" {
+  // delays near Int.max sum past UInt64's range in three calls: the mirror
+  // of Go's wrapping duration addition used UInt64's +, which traps, and the
+  // property failed with an integer overflow fault at seed 150, case 620
+  let got = bo_seq(4000000000000000000, Int.max, 2.0, 0.0, 0, 8, 0, [])
+  expect(got.split(",").len()) == 9
 }
 
 test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (reference internal/goref/backoff)" for g: testing.Gen {
