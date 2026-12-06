@@ -7,6 +7,7 @@
 // runs in full.
 
 use std/testing
+use std/task
 
 test "every style wraps with its SGR code and resets (fatih/color's layout)" {
   let p = Painter{on: true}
@@ -308,4 +309,34 @@ test "std/term's line editor answers and writes what x/term's Terminal does (tas
   testing.reference("term")
   let spec = tm_spec(g)
   g.expect("session", spec.bytes(), run(spec).bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/term/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many typed lines stay linear (scaling guard: type_line)" uses clock {
+  // lines of 1,000 letters: a line holds at most 4,096 bytes
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(201000)
+    for i in 0..200000 {
+      b.write_byte(UInt8(97 + i % 26))
+      if i % 1000 == 999 {
+        b.write_str("\r")
+      }
+    }
+    let m2 = Mock{st: Mutex.new((b.freeze(), [])), per: 0}
+    let t = new_terminal(port_of(m2), "> ")
+    t.set_size(1000000, 24).or_fault("size")
+    var s = 0
+    while {
+      match t.read_line() {
+        Ok(l) => s += l.text.len()
+        Err(_) => break
+      }
+    }
+    s
+  })
+  expect(r.is_ok()) == true
 }

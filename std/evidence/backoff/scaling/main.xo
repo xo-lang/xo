@@ -1,0 +1,41 @@
+// std/backoff's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling backoff` runs it again at
+// 10n. Shapes: n delays at increasing attempts (capped at max_interval),
+// at a large attempt number each time, and with no jitter.
+//
+//   main list | main NAME N one|bytes
+
+use std/backoff
+
+fn main(os: Os) uses (clock, env, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("delays n=2000000 guard")
+    os.stdio.println("high_attempt n=2000000")
+    os.stdio.println("no_jitter n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.rand, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  let b = if name == "no_jitter" { backoff.Backoff{randomization: 0.0} } else { backoff.Backoff{} }
+  var s = 0
+  for i in 0..n {
+    let attempt = if name == "high_attempt" { 1000000 + i } else { i % 64 }
+    s += b.delay(attempt, r).nanos() & 1
+  }
+  s
+}

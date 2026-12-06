@@ -1,0 +1,70 @@
+// std/task's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling task` runs it again at
+// 10n. Shapes: map_concurrent over n items at limits 8 and 1, and n
+// passes through a semaphore.
+//
+//   main list | main NAME N one|bytes
+
+use std/task
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("map_concurrent n=200000 guard")
+    os.stdio.println("map_serial n=200000")
+    os.stdio.println("semaphore n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "map_concurrent" {
+    return 3
+  }
+  if name == "map_serial" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "semaphore" {
+    let sem = task.semaphore(4)
+    var s = 0
+    for i in 0..n {
+      s += sem.with(fn() -> Int ! Str { i & 1 }).or_fault("with")
+    }
+    return s
+  }
+  var items: List[Int] = []
+  for i in 0..n {
+    items.push(i)
+  }
+  let limit = if name == "map_concurrent" { 8 } else { 1 }
+  let rs = task.map_concurrent(items, limit, fn(x: Int) -> Int ! Str { x & 1 })
+  rs.len()
+}

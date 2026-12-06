@@ -3,6 +3,7 @@
 // and from bfloat16's definition (the high 16 bits of a binary32).
 
 use std/testing
+use std/task
 
 test "binary16 bits of exact values, the ends of the range and ties" {
   expect(Int(half_bits(0.0))) == 0
@@ -508,4 +509,20 @@ test "bfloat16 rounding of every binary32 class is Go's twin's (task #1401)" {
     }
   }
   expect(lbad) == []
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/float16/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a long list converts in linear time (scaling guard: half_list)" uses clock {
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var xs: List[Float32] = []
+    for i in 0..4000000 {
+      xs.push(Float32(Float(i % 70000) * 0.37))
+    }
+    half_list(xs).len()
+  })
+  expect(r.is_ok()) == true
 }

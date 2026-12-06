@@ -1,0 +1,107 @@
+// std/base64's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling base64` runs it again at
+// 10n. Shapes: encode of n bytes, decode of its text, decode of a run of
+// one letter, of text broken by a newline every 76 letters, and the raw
+// URL alphabet.
+//
+//   main list | main NAME N one|bytes
+
+use std/base64
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("encode n=8000000")
+    os.stdio.println("decode n=8000000")
+    os.stdio.println("one_letter n=8000000 guard")
+    os.stdio.println("wrapped n=4000000")
+    os.stdio.println("raw_url n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "decode" {
+    return base64.encode(text(n)).bytes()
+  }
+  if name == "one_letter" {
+    return "A".repeat(n).bytes()
+  }
+  if name == "wrapped" {
+    let e = base64.encode(text(n))
+    var b = BytesBuilder.with_capacity(e.len() + e.len() / 76 + 1)
+    var at = 0
+    while at < e.len() {
+      let end = if at + 76 < e.len() { at + 76 } else { e.len() }
+      b.write(e.bytes()[at..end])
+      b.write_str("\n")
+      at = end
+    }
+    return b.freeze()
+  }
+  if name == "raw_url" {
+    return base64.encode(text(n), base64.Base64.RawUrl).bytes()
+  }
+  text(n)
+}
+
+fn text(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < n {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  b.freeze()[0..n]
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "encode" {
+    return 8
+  }
+  if name == "decode" {
+    return 6
+  }
+  if name == "one_letter" {
+    return 8
+  }
+  if name == "wrapped" {
+    return 8
+  }
+  if name == "raw_url" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return base64.encode(input).len()
+  }
+  let s = input.to_str() ?? ""
+  if name == "raw_url" {
+    return base64.decode(s, base64.Base64.RawUrl).or_fault(name).len()
+  }
+  base64.decode(s).or_fault(name).len()
+}

@@ -435,3 +435,19 @@ test "a with_timeout after one that timed out works under its own deadline, not 
   expect(left) == Ok(1s)
   expect(deadline(os.clock)) == None
 }
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/task/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "map_concurrent over many items stays linear (scaling guard: map_concurrent)" uses clock {
+  let r = with_budget(os.clock, budget(cpu: 2s), fn() -> Int ! Str {
+    var items: List[Int] = []
+    for i in 0..200000 {
+      items.push(i)
+    }
+    map_concurrent(items, 8, fn(x: Int) -> Int ! Str { x & 1 }).len()
+  })
+  expect(r.is_ok()) == true
+}

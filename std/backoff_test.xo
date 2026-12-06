@@ -4,6 +4,7 @@
 // (WithMaxRetries) and stop.
 
 use std/testing
+use std/task
 
 /// The times of the ticks t gives, as offsets from start, at most n.
 fn ticks(t: Ticker, start: Time, n: Int) -> List[Duration] uses (clock, rand) {
@@ -309,4 +310,21 @@ test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (referenc
   }
   let input = bits.join("\n").bytes()
   g.expect("seq", input, bo_seq(initial, max, mult, rf, maxe, k, k2, rs).bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/backoff/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "many delays stay linear (scaling guard: delays)" uses clock {
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let b = Backoff{randomization: 0.0}
+    var s = 0
+    for i in 0..2000000 {
+      s += b.delay(i % 64, os.rand).nanos() & 1
+    }
+    s
+  })
+  expect(r.is_ok()) == true
 }

@@ -1,0 +1,59 @@
+// std/embed's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling embed` runs it again at
+// 10n. Shapes: a Dir of n files read by path, its paths listed, a glob
+// over it, and n files in one deep directory read through fs().read_dir.
+//
+//   main list | main NAME N one|bytes
+
+use std/embed
+
+fn main(os: Os) uses (clock, env, stdio, fs.read) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("read n=200000 guard")
+    os.stdio.println("paths n=400000")
+    os.stdio.println("glob n=100000")
+    os.stdio.println("read_dir n=100000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn dir(n: Int, deep: Bool) -> embed.Dir {
+  var m: Map[Str, Bytes] = {}
+  for i in 0..n {
+    let p = if deep { "a/b/c/d/f${i}.txt" } else { "d${i % 100}/f${i}.txt" }
+    m[p] = b"x"
+  }
+  embed.Dir{files: m}
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "read" {
+    let d = dir(n, false)
+    var s = 0
+    for i in 0..n {
+      s += (d.read("d${i % 100}/f${i}.txt") ?? b"").len()
+    }
+    return s
+  }
+  if name == "paths" {
+    return dir(n, false).paths().len()
+  }
+  if name == "glob" {
+    return dir(n, false).fs().glob("d1*/f*.txt").or_fault(name).len()
+  }
+  dir(n, true).fs().read_dir("a/b/c/d").or_fault(name).len()
+}

@@ -1,0 +1,54 @@
+// std/tabwriter's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling tabwriter` runs it again at
+// 10n. Shapes: n rows of three cells, one column of n cells (one column
+// block), n cells on one line, and n rows written one byte at a time.
+//
+//   main list | main NAME N one|bytes
+
+use std/tabwriter
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("rows n=400000 guard")
+    os.stdio.println("one_line n=400000")
+    os.stdio.println("byte_writes n=200000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n * 24)
+  if name == "one_line" {
+    for i in 0..n {
+      b.write_str("c${i % 97}\t")
+    }
+    b.write_str("\n")
+    return b.freeze()
+  }
+  for i in 0..n {
+    b.write_str("name${i % 1000}\tvalue ${i}\tx\n")
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var w = tabwriter.writer(0, 8, 1)
+  if name == "byte_writes" {
+    for i in 0..input.len() {
+      w.write(input[i..i + 1])
+    }
+  } else {
+    w.write(input)
+  }
+  w.flush().len()
+}

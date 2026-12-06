@@ -5,6 +5,7 @@
 // (decision 0279); hex so every byte survives.
 
 use std/testing
+use std/task
 
 fn unhex(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
@@ -2767,4 +2768,16 @@ test "std/base64 encodes and decodes as Go's encoding/base64" for g: testing.Gen
       g.expect("dec0", text.bytes(), "ok ${b.to_hex()}".bytes().to_hex())
     }
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/base64/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "a run of one letter decodes in linear time (scaling guard: one_letter)" uses clock {
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    decode("A".repeat(8000000)).or_fault("decode").len()
+  })
+  expect(r.is_ok()) == true
 }

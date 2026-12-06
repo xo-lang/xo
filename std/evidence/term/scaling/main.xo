@@ -1,0 +1,113 @@
+// std/term's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling term` runs it again at
+// 10n. Shapes: n typed letters read by the line editor as lines of 1,000
+// (each echoed at the end; a line holds at most 4,096 bytes, so one line
+// of n would time a fixed amount), n letters each typed at the start of
+// its line of 1,000 (each insert moves the rest), and strip of n SGR
+// sequences.
+//
+//   main list | main NAME N one|bytes
+
+use std/term
+
+fn main(os: Os) uses (clock, env, stdio, sync) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("type_line n=2000000 guard")
+    os.stdio.println("type_at_start n=50000")
+    os.stdio.println("strip n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+struct Mock {
+  st: Mutex[(Bytes, Int)]
+}
+
+fn port_of(m: Mock) -> term.Port[sync] {
+  term.func_port(
+    fn(max: Int) -> Bytes? ! Str uses sync {
+      Ok(m.st.with(fn(var s: (Bytes, Int)) -> Bytes? {
+        var k = max
+        if k > s.0.len() {
+          k = s.0.len()
+        }
+        if k == 0 {
+          return None
+        }
+        let got = s.0[0..k]
+        s.0 = s.0[k..s.0.len()]
+        Some(got)
+      }))
+    },
+    fn(data: Bytes) -> () ! Str uses sync {
+      m.st.with(fn(var s: (Bytes, Int)) -> () {
+        s.1 += data.len()
+      })
+      Ok(())
+    },
+  )
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "strip" {
+    return "\u{1b}[1;31mx\u{1b}[0m".repeat(n / 3).bytes()
+  }
+  var b = BytesBuilder.with_capacity(n * 4 + 1)
+  for i in 0..n {
+    if name == "type_at_start" {
+      // Home (Ctrl-A), then a letter
+      b.write_byte(1)
+    }
+    b.write_byte(UInt8(97 + i % 26))
+    if i % 1000 == 999 {
+      b.write_str("\r")
+    }
+  }
+  b.write_str("\r")
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "strip" {
+    return 4
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int uses sync {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int uses sync {
+  if name == "strip" {
+    return term.strip(input.to_str() ?? "").len()
+  }
+  let m = Mock{st: Mutex.new((input, 0))}
+  let t = term.new_terminal(port_of(m), "> ")
+  t.set_size(1000000, 24).or_fault("size")
+  var s = 0
+  while {
+    match t.read_line() {
+      Ok(l) => s += l.text.len()
+      Err(_) => break
+    }
+  }
+  s
+}
