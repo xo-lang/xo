@@ -41,6 +41,13 @@ func TestFuzzCheckReusesParses(t *testing.T) {
 	setenv(t, "XO_CACHE_STATS", "1")
 	// std's declaration record whether or not std's test variant is built
 	setenv(t, "XO_STD_EXPORT", "1")
+	// the record lives in the backend cache: a private one, on, so the
+	// first run writes it whatever the environment holds (scripts/gate.sh
+	// exports XO_BACKEND_CACHE=off, which keeps the record from being
+	// written or read: no stdx note at all on host 3's gate, 2026-12-06)
+	setenv(t, "XO_BACKEND_CACHE", "on")
+	setenv(t, "XO_BACKEND_CACHE_DIR", filepath.Join(t.TempDir(), "backend"))
+	setenv(t, "XO_FE_CACHE", "")
 	dir := filepath.Join(ws, "train", "t")
 	note := regexp.MustCompile(`(?m)^cache parse (\d+)/(\d+) reused`)
 	var r modRun
