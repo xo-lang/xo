@@ -94,3 +94,31 @@ test "an ELF program that defines a name std defines leaves no half and takes no
   }
   expect(ehalf_hit(ehalf_prog(1, true), h).is_empty()) == true
 }
+
+const EAMD_PART = "\t.subsections_via_symbols\n\t.text\n\t.globl used\n\t.type used, @function\nused:\n\tcall getpid\n\tret\n"
+
+fn eamd_prog(imm: Int) -> Bytes {
+  let d = "$"
+  assemble_elf_amd64("\t.text\n\t.globl main\n\t.type main, @function\nmain:\n\tcall used\n\tmovl ${d}${imm}, %eax\n\tret\n".bytes()).or_fault("assemble prog")
+}
+
+test "an x86-64 dynamic link through std's store and from std's half loads with ld-linux-x86-64.so.2 (task #1572: the store paths kept arm64's loader)" {
+  let store = store_encode_elf([LinkInput{path: "part.o", data: assemble_elf_amd64(EAMD_PART.bytes()).or_fault("assemble part")}]).or_fault("store")
+  let opts = ElfLinkOpts{entry: "main", split_prog: true}
+  // through the store
+  var s = elf_store_prepare(parse_elf_inputs([LinkInput{path: "prog.o", data: eamd_prog(1)}]).or_fault("parse"), store, opts, None).or_fault("prepare")
+  expect(s.resolve()) == ""
+  expect(s.layout()) == ""
+  let (full, _) = s.write().or_fault("write")
+  expect(bstr(elf_section(full, ".interp").or_fault(".interp")).starts_with("/lib64/ld-linux-x86-64.so.2"))
+  // from std's half
+  let h = match s.capture_half() {
+    Some(x) => x
+    None => fault("no half: ${s.half_refused()}")
+  }
+  var t = elf_store_prepare_half(parse_elf_inputs([LinkInput{path: "prog.o", data: eamd_prog(2)}]).or_fault("parse 2"), h, opts)
+  expect(t.resolve_half(h)) == ""
+  expect(t.layout()) == ""
+  let (hb, _) = t.write().or_fault("write 2")
+  expect(bstr(elf_section(hb, ".interp").or_fault(".interp 2")).starts_with("/lib64/ld-linux-x86-64.so.2"))
+}

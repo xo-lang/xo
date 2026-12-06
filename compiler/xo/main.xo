@@ -1420,7 +1420,8 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   }
   // a module that uses C links with cc, which cannot read std's store
   // (decision 0388): the caller builds the whole program
-  if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
+  // (not when Xo's ELF linker links the C's objects, c_own_ld: task #1572)
+  if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) && !(o.targets.is_empty() && c_own_ld(os, o, c, goos)) {
     return Native{whole: true}
   }
   var uses_time = false
@@ -1848,6 +1849,14 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     var no_cc = o.linker == "macho"
     if o.linker.is_empty() && (tg == host || elf_os(tgoos) || tgoos == "darwin") {
       no_cc = default_ld(os, ctx, o, c, tgoos, code, uses_time)
+    }
+    // a host linux program's `use c` compiled by cc, linked by Xo's ELF
+    // linker (c_own_ld, task #1572)
+    // (the machine xo runs on: `host` is the target's arch on the native
+    // backend, so a cross build from linux/amd64 to linux/arm64 matched it)
+    let c_own = !no_cc && tg == "${host_os(os)}/${host_arch()}" && c_own_ld(os, o, c, tgoos)
+    if c_own {
+      no_cc = true
     }
     if o.race && tgoos == "windows" && !nolibc(os, o, c, tgoos) {
       fail_work(os, native_work(sdir, dir), "--race on windows links with Xo's PE linker and no C runtime (decision 0273's Windows addendum): not with XO_WIN_NOCRT=0")
@@ -2850,7 +2859,13 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
     }
     fail_work(os, native_work(sdir, dir), why)
   }
-  if cc.is_empty() && !no_cc {
+  // Xo's ELF linker with this program's `use c` compiled by cc (c_own_ld,
+  // task #1572): a linux link with no C library to leave out has no_cc
+  // only through it, and only for the host's own machine: a cross build's
+  // C compiled by the host's cc is the host's machine code (task #1572's
+  // gate: TestCrossUseCFailsLoudly, TestStdSQLiteCrossBuilds)
+  let c_own = no_cc && tg == "${host_os(os)}/${host_arch()}" && c_own_ld(os, o, c, tgoos)
+  if cc.is_empty() && (!no_cc || c_own) {
     cc = find_cc(os)
     if cc.is_empty() {
       fail_work(os, native_work(sdir, dir), "the arm64 backend needs a C compiler to assemble and link: install one (macOS: xcode-select --install; Debian or Ubuntu: apt-get install gcc, or clang) or set XO_CC")
@@ -2860,7 +2875,7 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
   // std's object (decision 0388) reads the zone table whether or not
   // this program uses time: a separately compiled program always has one
   var lk = link_inputs(os, ctx, o, c, dir, code, uses_time || !sepcomp_facts_path(os).is_empty(), cur_tu, no_cc, tgoos, march, march, inl_fb)
-  if !no_cc {
+  if !no_cc || c_own {
     // the `use c` sources as objects with debug information (decision
     // 0446), compiled with the link's own compile flags
     let (csrcs, cerr) = c_objects(os, cc, asm_cflags(lk.flags), lk.srcs, dir, trimpath_eff(o))

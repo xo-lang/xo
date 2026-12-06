@@ -427,7 +427,18 @@ fn elf_link(os: Os, ctx: Ctx, flags: List[Str], srcs: List[Str], out: Str, stati
   let debug_link = if split { "${base_name(out)}.debug" } else { "" }
   // the program's own sections after std's, and std's half (decision
   // 0420), unless XO_STD_HALF=off
-  let eopts = macho.ElfLinkOpts{static: static, freebsd: freebsd, strip: strip, debug_link: debug_link, release: release, split_prog: !ctx.sep_store.is_empty() && (os.env.get("XO_STD_HALF") ?? "") != "off", data_shift: data_shift(os.env.get("XO_DATA_SHIFT") ?? ""), branch_reach: branch_reach(os.env.get("XO_BRANCH_REACH") ?? "")}
+  // a `use c` binding's C, compiled by the host's cc (c_objects puts its
+  // objects in DIR/cffi): its names bind the host C library's default
+  // versions (task #1572)
+  var hostv: List[Str] = []
+  if !static && !freebsd {
+    for li in ins {
+      if li.path.contains("/cffi/") && li.path.ends_with(".o") {
+        hostv.push(li.path)
+      }
+    }
+  }
+  let eopts = macho.ElfLinkOpts{host_versioned: hostv, static: static, freebsd: freebsd, strip: strip, debug_link: debug_link, release: release, split_prog: !ctx.sep_store.is_empty() && (os.env.get("XO_STD_HALF") ?? "") != "off", data_shift: data_shift(os.env.get("XO_DATA_SHIFT") ?? ""), branch_reach: branch_reach(os.env.get("XO_BRANCH_REACH") ?? "")}
   let ts = os.clock.now()
   let linked = if !through { macho.link_elf_split(parts + ins, eopts) } else { elf_store_laps(os, ctx, ins, store, lazy, store_n, eopts) }
   if !store_path.is_empty() && !store.is_empty() {

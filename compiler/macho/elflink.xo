@@ -160,6 +160,12 @@ pub struct ElfLinkOpts {
   /// binds each to its library's default version), and a start that
   /// calls __libc_start1 as FreeBSD's crt1 does. Ignored with static.
   pub freebsd: Bool = false
+  /// the input objects (by path) a `use c` binding's C was compiled to
+  /// by the host's cc (task #1572): a name they use that glibc 2.31's
+  /// table does not version is imported unversioned, so the loader binds
+  /// the host C library's default version, as cc's link would (mallinfo2,
+  /// glibc 2.33, was imported as GLIBC_2.17 and the program did not load)
+  pub host_versioned: List[Str] = []
 }
 
 /// An input section, by its header index.
@@ -357,17 +363,27 @@ pub fn link_elf_split(inputs: List[LinkInput], opts: ElfLinkOpts) -> Result[(Byt
         return Err("${o.path}: an object of another machine than ${l.objs[0].path}")
       }
     }
-    if l.amd64 && l.opts.interp == "/lib/ld-linux-aarch64.so.1" {
-      l.opts.interp = "/lib64/ld-linux-x86-64.so.2"
-    }
-    if l.rv64 && l.opts.interp == "/lib/ld-linux-aarch64.so.1" {
-      l.opts.interp = "/lib/ld-linux-riscv64-lp64d.so.1"
-    }
-    if l.opts.freebsd && l.opts.interp is "/lib/ld-linux-aarch64.so.1" | "/lib64/ld-linux-x86-64.so.2" {
-      l.opts.interp = "/libexec/ld-elf.so.1"
-    }
+    l.machine_interp()
   }
   l.link_rest()
+}
+
+/// The dynamic loader for the machine the objects are (amd64, rv64 set):
+/// the default interp is arm64's, and every link that sets the machine
+/// (link_elf_split, a store link, a link from std's half) calls this, or
+/// an x86-64 program names /lib/ld-linux-aarch64.so.1 and its exec fails
+/// "not found" (task #1572: a `use c` program on linux/amd64 through
+/// std's store)
+fn (var l: ELinker) machine_interp() {
+  if l.amd64 && l.opts.interp == "/lib/ld-linux-aarch64.so.1" {
+    l.opts.interp = "/lib64/ld-linux-x86-64.so.2"
+  }
+  if l.rv64 && l.opts.interp == "/lib/ld-linux-aarch64.so.1" {
+    l.opts.interp = "/lib/ld-linux-riscv64-lp64d.so.1"
+  }
+  if l.opts.freebsd && l.opts.interp is "/lib/ld-linux-aarch64.so.1" | "/lib64/ld-linux-x86-64.so.2" {
+    l.opts.interp = "/libexec/ld-elf.so.1"
+  }
 }
 
 /// The link from the objects read: the symbols, the strip, the layout,
@@ -1128,6 +1144,19 @@ fn (var l: ELinker) collect_imports() {
     return
   }
   let vers = if l.rv64 { glibc_versions_rv64() } else { glibc_versions(l.amd64) }
+  var cnames: Set[Bytes] = #{}
+  if !l.opts.host_versioned.is_empty() {
+    var seen: Map[Bytes, Int] = {}
+    var used: List[(Bytes, Bool)] = []
+    for (o, obj) in l.objs.indexed() {
+      if l.opts.host_versioned.contains(obj.path) {
+        l.undefined_in(o, o + 1, l.gc_done, seen, used)
+      }
+    }
+    for (name, _) in used {
+      cnames.add(name)
+    }
+  }
   let base = if l.amd64 { "GLIBC_2.2.5" } else if l.rv64 { "GLIBC_2.27" } else { "GLIBC_2.17" }
   var gcc = false
   var dl = false
@@ -1140,7 +1169,7 @@ fn (var l: ELinker) collect_imports() {
     // hooks a program without --race leaves undefined) is an unversioned
     // weak import that the text reaches as 0, as in the static link
     // (zero_import, task #1175)
-    let (lib, ver) = if l.rv64 && weak && !vers.contains(name) { ("", "") } else { vers.get(name) ?? ("libc.so.6", base) }
+    let (lib, ver) = if l.rv64 && weak && !vers.contains(name) { ("", "") } else if cnames.contains(name) && !vers.contains(name) { ("libc.so.6", "") } else { vers.get(name) ?? ("libc.so.6", base) }
     gcc = gcc || lib == "libgcc_s.so.1"
     dl = dl || lib == "libdl.so.2"
     l.import_ix.put(name, l.imports.len())

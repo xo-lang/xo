@@ -83,6 +83,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_TSAN_RUNTIME":         {"link", ""},
 	"XO_RACE_RUNTIME":         {"link", ""}, // the runtime's path, in macho_bin_key
 	"XO_CC":                   {"link", ""},
+	"XO_C_OWN_LD":             {"link", ""}, // task #1572: a linux `use c` program linked by Xo's ELF linker (its own binary key, macho_bin_key) and built separately
 	"XO_CLANG":                {"link", ""},
 	"XO_GO":                   {"link", ""},
 	"XO_GOCACHE":              {"link", ""},

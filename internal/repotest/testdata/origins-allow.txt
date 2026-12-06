@@ -49,6 +49,8 @@ compiler/macho/elflink.xo	//   - synthesized: `_start` (glibc's crt1 entry, call
 compiler/macho/elflink.xo	//   - undefined symbols become imports, versioned as glibc 2.31 defines
 compiler/macho/elflink.xo	//     them (glibc.xo), from libm.so.6, libpthread.so.0, libgcc_s.so.1,
 compiler/macho/elflink.xo	// glibc's crt1 on x86-64: rdx the loader's fini, the stack holds
+compiler/macho/elflink.xo	/// by the host's cc (task #1572): a name they use that glibc 2.31's
+compiler/macho/elflink.xo	/// glibc 2.33, was imported as GLIBC_2.17 and the program did not load)
 compiler/macho/elflink.xo	// glibc's crt1: x0 the loader's fini, the stack holds argc and argv
 compiler/macho/elflink.xo	/// glibc 2.31's libc_nonshared.a, which cc links and libc.so.6 does not
 compiler/macho/elflink.xo	/// the structure version first (0 on arm64), so a binary binds on glibc
