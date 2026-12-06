@@ -418,11 +418,15 @@ test "as Go's flag TestPrintDefaults: a non-zero default is shown, a zero one is
 // (a scan of every flag for each argument, and validate's pairwise
 // duplicate check). Under a 2 s CPU budget (task.with_budget counts real
 // CPU time, also under the test's FakeClock) each now takes milliseconds.
+// XO_RACE (xo test --race, task #1585): the race runtime slows the same
+// parse, so the budget is 30 s and the wall time is not asserted there;
+// a quadratic path still passes it.
 test "a strs flag given 200,000 times parses in linear time (task #874)" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
   // the wall time too: std code is not polled, so a single slow call
   // into it finished past the budget and still returned Ok
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str uses env {
     var args: List[Str] = []
     for i in 0..200000 {
       args.push("--x=v${i}")
@@ -432,14 +436,17 @@ test "a strs flag given 200,000 times parses in linear time (task #874)" uses (c
     Ok(p.strs("x").len())
   })
   expect(r) == Ok(200000)
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }
 
 test "200,000 declared flags, each given, parse in linear time (task #874)" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
   // the wall time too: std code is not polled, so a single slow call
   // into it finished past the budget and still returned Ok
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str uses env {
     var flags: List[Flag] = []
     var args: List[Str] = []
     for i in 0..200000 {
@@ -451,19 +458,23 @@ test "200,000 declared flags, each given, parse in linear time (task #874)" uses
     Ok(if p.bool("f199999") { 1 } else { 0 })
   })
   expect(r) == Ok(1)
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/cli/scaling times, at a size its linear path finishes in
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
 // counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
-test "many positional arguments parse in linear time (scaling guard: positionals)" {
+// path fails here. As above, XO_RACE gets a 30 s budget and no wall time
+// assertion (task #1585).
+test "many positional arguments parse in linear time (scaling guard: positionals)" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
   // the wall time too: std code is not polled, so a single slow call
   // into it finished past the budget and still returned Ok
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
     var args: List[Str] = []
     for i in 0..400000 {
       args.push("file${i}")
@@ -472,5 +483,7 @@ test "many positional arguments parse in linear time (scaling guard: positionals
     parse(cmd, args, os.env).or_fault("parse").rest("files").len()
   })
   expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }

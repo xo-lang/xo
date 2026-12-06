@@ -192,6 +192,10 @@ struct TestOpts {
   std: Str = ""
   /// --real: the tests that declare `uses` run with real capabilities.
   real: Bool = false
+  /// --race: the test processes' XO_RACE=1 (task #1585): a time budget
+  /// guard is not meaningful under the race runtime, so a test that
+  /// measures one skips there.
+  race: Bool = false
   run: Str = ""
   json: Bool = false
   verbose: Bool = false
@@ -1338,6 +1342,9 @@ fn prof_words(o: TestOpts) -> List[Str] {
   }
   if !o.trace.is_empty() {
     w.push("XO_TRACE=${trace_path(o)}")
+  }
+  if o.race {
+    w.push("XO_RACE=1")
   }
   w + check_words(o.check_free, o.check_leak) + mem_words(o)
 }

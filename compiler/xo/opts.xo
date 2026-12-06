@@ -922,6 +922,7 @@ fn set_bool(os: Os, var o: Opts, name: Str, on: Bool) {
     o.holes = on
   } else if name == "race" {
     o.race = on
+    o.topts.race = on
   } else if name == "ring" {
     o.ring = on
   } else if name == "v" {

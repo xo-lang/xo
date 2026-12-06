@@ -374,7 +374,11 @@ test "GB18030 is x/text's gb18030 (its all_test.go and gbk.go cases)" {
 // faster on the Linux aarch64 host (584.4 to 69.1 ms, ab-host). This
 // 20 MiB decode took about 25 ms there with it (190 ms without); the
 // budget is 150 ms, a time-budget guard like std/gguf_test.xo:180.
-test "a 20 MiB Shift JIS decode stays within its time budget" uses clock {
+// XO_RACE (xo test --race, task #1585): the race runtime slows a
+// decode past any budget it was measured with, so the wall time is not
+// asserted there; the decode and its output length still are.
+test "a 20 MiB Shift JIS decode stays within its time budget" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
   var b = BytesBuilder.new()
   while b.len() < 1 << 20 {
     b.write("hello world, the quick brown fox. ".bytes())
@@ -392,7 +396,9 @@ test "a 20 MiB Shift JIS decode stays within its time budget" uses clock {
   }
   let took = os.clock.now() - t0
   expect(n) == 22076000
-  expect(took < 150ms) == true
+  if !race {
+    expect(took < 150ms) == true
+  }
 }
 
 test "the multibyte encodings round trip their own text" {

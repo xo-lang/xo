@@ -147,3 +147,12 @@ test "real_words names no real effect for a property on the fakes, and the effec
   let plain = TestInfo{index: 3, name: "plain", module: "", dir: "", loc: "", prop: false, effects: ["clock"]}
   expect(real_words(plain)) == ["XO_TEST_REAL=clock"]
 }
+
+// Task #1585: xo test --race names XO_RACE=1 to the test processes, so a
+// time budget guard can skip there (std/charset_test.xo's 20 MiB decode,
+// std/cli_test.xo's 200,000 argument parses). The race runtime slows a
+// decode or parse past the budget those tests were measured with.
+test "the race build is named to the test processes only under --race" {
+  expect(prof_words(TestOpts{race: true}).contains("XO_RACE=1")) == true
+  expect(prof_words(TestOpts{}).contains("XO_RACE=1")) == false
+}

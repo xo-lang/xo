@@ -40,7 +40,11 @@ Four additions. 1, 2 and 4 are new evidence kinds in 0616's
    shapes as well as typical ones (long runs of one token, deep nesting,
    many keys, repeated references). Pass: the 10n time at most 15 times
    the n time, and peak memory at most 15 times. A test in the module's
-   tests keeps the worst shape as a time budget guard.
+   tests keeps the worst shape as a time budget guard. A guard asserts
+   its time on a performance build, not under `xo test --race`, whose
+   runtime slows the same work past a budget measured without it: the
+   test processes see `XO_RACE=1` there and skip the assertion (tasks
+   #1585, #1586).
 3. **Release evaluation**: before each 0.x tag, the owner's evaluation
    stages (30 to 37 of the v0.55.1 round and their successors) run on an
    offload host against the release candidate. A failure with a High or
