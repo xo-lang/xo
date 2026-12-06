@@ -78,3 +78,7 @@ CLAUDE.local.md
 # from source) and the bench/perf/llvm/go module's binary
 /scripts/lead/heavyd/heavyd
 /bench/perf/llvm/go/llperfgo
+# xo --profile output at the root (1aff9e6b85 committed xo-cpu.pprof and
+# xo-cpu.txt, removed by task #1579)
+*.pprof
+xo-cpu.txt
