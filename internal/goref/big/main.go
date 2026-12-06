@@ -29,6 +29,14 @@
 //   - fop: `OP A B PREC MODE`: the floats A and B (Text('p', -1) forms)
 //     parsed at PREC bits with MODE, through Add, Sub, Mul or Quo; the
 //     result as "PREC TEXT MODE ACC" (Text('p', -1)), "-" where Go refuses.
+//   - ijson: `TEXT` (decimal): encoding/json's marshal of a *big.Int
+//     parsed from TEXT, as it writes the field of an `{"i":...}` object.
+//   - fjson: `PREC TEXT`: the float parsed at PREC bits, as its JSON
+//     field (`{"f":"..."}`, MarshalText).
+//   - rjson: `TEXT` (a/b): the rational, as its JSON field.
+//   - idecode, fdecode, rdecode: `DOC`: encoding/json's unmarshal of DOC
+//     into a struct whose `i`, `f` or `r` field is the type, as "ok VALUE"
+//     (Int.Text(10), Float.Text('g', -1), Rat.RatString) or "err WHY".
 //
 // It replaces scripts/stdcorpus/big.go's generator and
 // internal/stdtest/bigfuzz_test.go.
@@ -37,6 +45,7 @@ package main
 import (
 	"bufio"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -309,6 +318,96 @@ func fmode(name string) big.RoundingMode {
 	return 0
 }
 
+// The JSON shapes the corpus sends: one field each, as std/big's derived
+// records declare them (json field names i, f, r).
+type iM struct {
+	I *big.Int `json:"i"`
+}
+
+type fM struct {
+	F *big.Float `json:"f"`
+}
+
+type rM struct {
+	R *big.Rat `json:"r"`
+}
+
+// ijson is encoding/json's marshal of the Int TEXT parses to (base 10, as
+// TestIntJSONEncoding parses it).
+func ijson(s string) string {
+	z, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		return "bad"
+	}
+	b, err := json.Marshal(iM{z})
+	if err != nil {
+		return "bad"
+	}
+	return string(b)
+}
+
+// fjson is encoding/json's marshal of TEXT parsed at PREC bits, as
+// TestFloatJSONEncoding parses it (SetPrec(PREC).Parse(TEXT, 0)).
+func fjson(prec uint, s string) string {
+	var f big.Float
+	if _, _, err := f.SetPrec(prec).Parse(s, 0); err != nil {
+		return "bad"
+	}
+	b, err := json.Marshal(fM{&f})
+	if err != nil {
+		return "bad"
+	}
+	return string(b)
+}
+
+// rjson is encoding/json's marshal of the rational TEXT (a/b).
+func rjson(s string) string {
+	r := rat(s)
+	if r == nil {
+		return "bad"
+	}
+	b, err := json.Marshal(rM{r})
+	if err != nil {
+		return "bad"
+	}
+	return string(b)
+}
+
+// idecode, fdecode and rdecode are encoding/json's unmarshal of DOC into
+// the one-field structs, rendered "ok VALUE" or "err WHY".
+func idecode(doc string) string {
+	var m iM
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		return "err " + err.Error()
+	}
+	if m.I == nil {
+		return "ok <nil>"
+	}
+	return "ok " + m.I.Text(10)
+}
+
+func fdecode(doc string) string {
+	var m fM
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		return "err " + err.Error()
+	}
+	if m.F == nil {
+		return "ok <nil>"
+	}
+	return "ok " + m.F.Text('g', -1)
+}
+
+func rdecode(doc string) string {
+	var m rM
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		return "err " + err.Error()
+	}
+	if m.R == nil {
+		return "ok <nil>"
+	}
+	return "ok " + m.R.RatString()
+}
+
 func answer(kind string, in string) string {
 	switch kind {
 	case "op":
@@ -401,6 +500,22 @@ func answer(kind string, in string) string {
 			bad("jacobi %q", in)
 		}
 		return strconv.Itoa(big.Jacobi(h(f[0]), h(f[1])))
+	case "ijson":
+		return ijson(in)
+	case "fjson":
+		f := strings.SplitN(in, " ", 2)
+		if len(f) != 2 {
+			bad("fjson %q", in)
+		}
+		return fjson(uint(num(f[0])), f[1])
+	case "rjson":
+		return rjson(in)
+	case "idecode":
+		return idecode(in)
+	case "fdecode":
+		return fdecode(in)
+	case "rdecode":
+		return rdecode(in)
 	}
 	bad("kind %q", kind)
 	return ""

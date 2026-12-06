@@ -23,6 +23,18 @@
 //	float_test.go bitsList, precList TestFloatAdd (Add, Sub), TestFloatMul, TestFloatQuo:
 //	                                 each pair of Bits at a precision and mode cycled
 //	                                 from precList and the three modes the tests draw
+//	intmarsh_test.go encodingTests   TestIntJSONEncoding (marshal and unmarshal)
+//	floatmarsh_test.go floatVals     TestFloatJSONEncoding (each sign and precision)
+//	ratmarsh_test.go ratNums, ratDenoms TestRatJSONEncoding
+//
+// The marshalling rows follow the three JSON tests: each table value is
+// encoded as its Go test encodes it (SetString base 10; SetPrec(prec).Parse;
+// Rat.SetString) and the JSON text Go's encoding/json writes is compared.
+// The decode rows send JSON documents through both decoders: the table's
+// own texts read back, and one document per refusal shape. Go's round trip
+// sets the receiving Float's precision before Unmarshal; std's decoder makes
+// a default-precision Float, so only the default-precision decode is compared
+// (std/big_test.xo pins the rest).
 //
 // Skipped, with reasons:
 //
@@ -31,7 +43,16 @@
 //	TestFloatFormat                     same: Go's Format verbs; Text is ported (TestFloatText)
 //	intconv_test.go TestScan            fmt.Fscan: not std/big's surface
 //	TestGetString, TestAppendText       the same stringTests; the Text they check is covered by iparse
-//	float/go-testgen, marsh                              the JSON/text marshalling is std/big's own property tests
+//	TestIntGobEncoding, TestIntXMLEncoding, TestFloatGobEncoding,
+//	TestRatGobEncoding, TestRatXMLEncoding, TestFloatGobDecodeShortBuffer,
+//	TestFloatGobDecodeInvalid, TestRatGobDecodeShortBuffer
+//	                                    gob and XML: not std/big's surface
+//	TestGobEncodingNilIntInSlice, TestGobEncodingNilRatInSlice
+//	                                    a nil pointer in a slice; std/big's values have no nil
+//	TestIntJSONEncodingNil, TestIntAppendTextNil, TestFloatAppendTextNil
+//	                                    Go marshals a nil *Int as null or "<nil>"; no value type has one
+//	TestIntAppendText, TestFloatAppendText, TestRatAppendText
+//	                                    the same text the JSON rows compare (MarshalText)
 //	prime_test.go, arith_test.go, nat_test.go            internals (nat arithmetic) or randomized tests
 package main
 
@@ -97,6 +118,9 @@ func main() {
 	add(ratBin(dir))
 	add(intOps(dir))
 	add(floatOps(dir))
+	add(intJSON(dir))
+	add(floatJSON(dir))
+	add(ratJSON(dir))
 
 	sort.Slice(ks, func(i, j int) bool {
 		if ks[i].test != ks[j].test {
@@ -245,6 +269,102 @@ func intOps(dir string) testKind {
 		x, y := num(r, "x"), num(r, "y")
 		add("TestProdZZ", "mul", x, y)
 		add("TestProdZZ", "mul", y, x)
+	}
+	return out
+}
+
+// intJSON is intmarsh_test.go's encodingTests through TestIntJSONEncoding:
+// each sign of each value encoded at base 10, and the documents the test's
+// round trip sends back.
+func intJSON(dir string) testKind {
+	var out testKind
+	for _, v := range literalStrings(dir, "intmarsh_test.go", "encodingTests") {
+		for _, sign := range []string{"", "+", "-"} {
+			out = append(out, struct{ test, kind, in string }{"TestIntJSONEncoding", "ijson", sign + v})
+		}
+	}
+	for _, doc := range []string{
+		`{"i":0}`, `{"i":-0}`, `{"i":1234567890}`, `{"i":18446744073709551616}`,
+		`{"i":-18446744073709551616}`, `{"i":1.5}`, `{"i":1e3}`, `{"i":0.0}`,
+		`{"i":-1.5e-3}`,
+	} {
+		out = append(out, struct{ test, kind, in string }{"TestIntJSONEncoding", "idecode", doc})
+	}
+	return out
+}
+
+// floatJSON is floatmarsh_test.go's floatVals through TestFloatJSONEncoding:
+// each sign of each value at each precision the test parses it at, and the
+// documents its round trip sends back.
+func floatJSON(dir string) testKind {
+	var out testKind
+	precs := []int64{0, 1, 2, 10, 53, 64, 100, 1000}
+	for _, v := range literalStrings(dir, "floatmarsh_test.go", "floatVals") {
+		for _, sign := range []string{"", "+", "-"} {
+			for _, prec := range precs {
+				out = append(out, struct{ test, kind, in string }{"TestFloatJSONEncoding", "fjson",
+					fmt.Sprintf("%d %s", prec, sign+v)})
+			}
+		}
+	}
+	for _, doc := range []string{
+		`{"f":"0.1"}`, `{"f":"1e100"}`, `{"f":"-Inf"}`, `{"f":"+Inf"}`,
+		`{"f":"0x1p-3"}`, `{"f":"abc"}`, `{"f":"1e999999999999"}`,
+		`{"f":""}`, `{"f":"1.5e"}`,
+	} {
+		out = append(out, struct{ test, kind, in string }{"TestFloatJSONEncoding", "fdecode", doc})
+	}
+	return out
+}
+
+// ratJSON is ratmarsh_test.go's ratNums and ratDenoms through
+// TestRatJSONEncoding, and the documents its round trip sends back.
+func ratJSON(dir string) testKind {
+	var out testKind
+	for _, n := range literalStrings(dir, "ratmarsh_test.go", "ratNums") {
+		for _, d := range literalStrings(dir, "ratmarsh_test.go", "ratDenoms") {
+			out = append(out, struct{ test, kind, in string }{"TestRatJSONEncoding", "rjson", n + "/" + d})
+		}
+	}
+	for _, doc := range []string{
+		`{"r":"-3/4"}`, `{"r":"1.25"}`, `{"r":"0x10"}`, `{"r":"1/2"}`,
+		`{"r":"1/0"}`, `{"r":"abc"}`, `{"r":"1/2/3"}`, `{"r":""}`,
+	} {
+		out = append(out, struct{ test, kind, in string }{"TestRatJSONEncoding", "rdecode", doc})
+	}
+	return out
+}
+
+// literalStrings is the []string var NAME of a Go file.
+func literalStrings(dir, file, name string) []string {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, file), nil, 0)
+	check(err)
+	var out []string
+	found := false
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != name || len(vs.Values) != 1 {
+			return true
+		}
+		cl, ok := vs.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		found = true
+		for _, e := range cl.Elts {
+			lit, ok := e.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			if s, err := strconv.Unquote(lit.Value); err == nil {
+				out = append(out, s)
+			}
+		}
+		return false
+	})
+	if !found {
+		fmt.Fprintf(os.Stderr, "biggotests: %s: %s not found\n", file, name)
 	}
 	return out
 }
@@ -781,10 +901,19 @@ func ask(ref, kind string, in []byte) []byte {
 func corpus(ks []kase) string {
 	var b strings.Builder
 	b.WriteString("// Generated by scripts/biggotests from go's math/big table tests (BSD): the\n")
-	b.WriteString("// literal tables of intconv_test.go, ratconv_test.go, floatconv_test.go and\n")
-	b.WriteString("// rat_test.go, each case's answer asked of go through internal/goref/big.\n")
+	b.WriteString("// literal tables of intconv_test.go, ratconv_test.go, floatconv_test.go,\n")
+	b.WriteString("// rat_test.go, intmarsh_test.go, floatmarsh_test.go and ratmarsh_test.go,\n")
+	b.WriteString("// each case's answer asked of go through internal/goref/big.\n")
 	b.WriteString("// Each case carries its Go test name: the // go: citation scripts/gotestparity\n")
-	b.WriteString("// counts. Skipped, with reasons:\n")
+	b.WriteString("// counts. The marshalling rows encode each table value as its Go test does\n")
+	b.WriteString("// (SetString base 10; SetPrec(prec).Parse; Rat.SetString) and compare the\n")
+	b.WriteString("// JSON text Go's encoding/json writes; the decode rows send JSON documents\n")
+	b.WriteString("// through both decoders. Only JSON numbers reach the Int decoder: std's\n")
+	b.WriteString("// BigInt field is a json.Number, where Go's UnmarshalJSON would also see a\n")
+	b.WriteString("// string token's quotes, so the string shapes are left out. Go's round trip\n")
+	b.WriteString("// sets the receiving Float's precision before Unmarshal; std's decoder makes\n")
+	b.WriteString("// a default-precision Float, so only that decode is compared (std/big_test.xo\n")
+	b.WriteString("// pins the rest). Skipped, with reasons:\n")
 	b.WriteString("//   int_test.go's binOpTests: operands are NewInt/helper calls over composites, not\n")
 	b.WriteString("//     literals (the fuzz property already covers Int operations)\n")
 	b.WriteString("//   float_test.go's arithmetic: operands are the bitsList cross product with\n")
@@ -792,10 +921,16 @@ func corpus(ks []kase) string {
 	b.WriteString("//   TestFormat and TestFloatFormat: Go's Format verbs; std/big declares text(base),\n")
 	b.WriteString("//     text() and Float.text, and Text is ported (TestIntText, TestFloat64Text, TestFloatText)\n")
 	b.WriteString("//   TestScan, TestScanExponent: fmt.Fscan, not std/big's surface\n")
-	b.WriteString("//   primetest, arith_test, nat_test, marshalling: randomized, or nat internals, or std/big's own\n")
-	b.WriteString("//     property tests\n")
+	b.WriteString("//   the *GobEncoding, *XMLEncoding and *GobDecode tests: gob and XML, not\n")
+	b.WriteString("//     std/big's surface\n")
+	b.WriteString("//   the AppendText and nil tests: the text the JSON rows compare, or a nil\n")
+	b.WriteString("//     pointer no std/big value has\n")
+	b.WriteString("//   primetest, arith_test, nat_test: randomized, or nat internals\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/biggotests -write\n")
-	b.WriteString("\nuse std/big\n\n")
+	b.WriteString("\nuse std/big\nuse std/json\n\n")
+	b.WriteString("struct MI { i: big.BigInt } derive Json\n")
+	b.WriteString("struct MF { f: big.BigFloat } derive Json\n")
+	b.WriteString("struct MR { r: big.BigRat } derive Json\n\n")
 	b.WriteString("/// (the Go test, the kind, the input, go's answer)\n")
 	b.WriteString("const BG: List[(Str, Str, Str, Str)] = [\n")
 	for _, k := range ks {
@@ -875,6 +1010,32 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			_ => fault("unknown op ${f[0]}")
 		}
 		"${z.prec()} ${z.text(112, -1)} ${z.mode()} ${z.acc()}"
+	} else if kind == "ijson" {
+		let x = big.parse(input, 10).or_fault("the case's int")
+		json.encode_str(MI{i: x})
+	} else if kind == "fjson" {
+		let f = input.split_n(" ", 2)
+		let prec = Int.parse(f[0]) ?? 0
+		let x = big.parse_float(f[1], 0, prec).or_fault("the case's float")
+		json.encode_str(MF{f: x})
+	} else if kind == "rjson" {
+		let x = big.parse_rat(input).or_fault("the case's rat")
+		json.encode_str(MR{r: x})
+	} else if kind == "idecode" {
+		match json.decode_str[MI](input) {
+			Ok(t) => "ok " + t.i.text()
+			Err(e) => "err " + e.msg
+		}
+	} else if kind == "fdecode" {
+		match json.decode_str[MF](input) {
+			Ok(t) => "ok " + t.f.text('g', -1)
+			Err(e) => "err " + e.msg
+		}
+	} else if kind == "rdecode" {
+		match json.decode_str[MR](input) {
+			Ok(t) => "ok " + t.r.rat_text()
+			Err(e) => "err " + e.msg
+		}
 	} else {
 		fault("unknown kind ${kind}")
 	}
