@@ -1,3 +1,33 @@
+## 2026-12-06: test: live ALPN, SNI selection and certificate verification cases against Go's answers (task #1636)
+
+- Kind: test
+- Commit: this push
+- Added by: task #1636, the handshake cases of the exported API that
+  Go's own handshake tests cover with its internal harness
+- Go reference: Go 1.26.11 crypto/tls's TestHandshakeServerALPN,
+  TestHandshakeServerALPNNoMatch, TestHandshakeServerSNI,
+  TestHandshakeServerSNIGetCertificate and TestVerifyHostname; the
+  answers are recorded by scripts/tlsinterop, which runs the same
+  handshakes with Go's server and client over a loopback socket
+- Test: std/tls_test.xo "the server negotiates ALPN as Go's crypto/tls",
+  "the server picks the certificate by SNI as Go's GetCertificate" and
+  "a client verifies the server certificate as Go's crypto/tls" and "the
+  ClientAuth modes answer as Go's crypto/tls": 9 ALPN pairs (including
+  no overlap, where Go 1.26 negotiates none and does not fail), 2
+  GetCertificate-by-SNI cases, 4 verification cases with Go's exact error
+  texts (an empty server name takes the address's host, as tls.Dial
+  does), and the 30 ClientAuth mode/version/certificate combinations
+  (a client certificate the server's acceptable CAs do not name is not
+  sent, as Go's client decides); the corpus tables regenerate with
+  go run ./scripts/tlsinterop -write
+- Skipped, with reasons: TestCertificateSelection exercises Go's
+  deprecated BuildNameToCertificate/NameToCertificate map, which std/tls
+  does not have (std selects a certificate by its signature schemes and
+  the client's name); the TestHandshake* families replay recorded
+  transcript bytes
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-06: test: crypto/tls's naming tables and ClientHelloInfo.SupportsCertificate as a corpus (task #1636)
 
 - Kind: test
@@ -18,9 +48,9 @@
   ClientHelloInfo (std/tls's ClientHelloInfo carries no config: Go's
   defaults), the row whose certificate sets SupportedSignatureAlgorithms
   (std/tls's TlsCert holds no per-certificate override of them), and the
-  TestHandshakeClient*, TestHandshakeServer* and TestClientAuth families,
-  which replay Go's recorded handshake transcripts (std/tls's interop
-  evidence covers live handshakes)
+  TestHandshakeClient* and TestHandshakeServer* families, which replay
+  Go's recorded handshake transcripts; the live-handshake cases are in
+  the entry below
 - Test: go test ./internal/stdtest -run TestStdCorpora/tlsgotests on
   arm64 and LLVM; gotestparity -module tls reads 10 Go tests named (was 5)
 - Timing: none

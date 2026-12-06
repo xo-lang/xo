@@ -358,3 +358,280 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
   expect(r) == Ok(n)
   expect(os.clock.now() - start < 2s) == true
 }
+
+// BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes
+/// go: TestHandshakeServerALPN
+/// go: TestHandshakeServerALPNNoMatch
+/// (the server's protocols, the client's protocols, Go's answer: "ok <negotiated>" or "err <text>")
+const TLS_ALPN: List[(List[Str], List[Str], Str)] = [
+	([], [], "ok "),
+	(["h2"], [], "ok "),
+	([], ["h2"], "ok "),
+	(["h2"], ["h2"], "ok h2"),
+	(["h2"], ["http/1.1"], "ok "),
+	(["h2", "http/1.1"], ["http/1.1"], "ok http/1.1"),
+	(["http/1.1", "h2"], ["h2", "http/1.1"], "ok http/1.1"),
+	(["h2"], ["h2", "x"], "ok h2"),
+	(["h2", "http/1.1"], ["x", "http/1.1"], "ok http/1.1"),
+]
+
+/// go: TestHandshakeServerSNI
+/// go: TestHandshakeServerSNIGetCertificate
+/// (the client's server name, Go's answer: "ok <served CN>" or "err <text>");
+/// the server answers alt.example with that certificate, else localhost's
+const TLS_SNI: List[(Str, Str)] = [
+	("alt.example", "ok alt.example"),
+	("localhost", "ok localhost"),
+]
+
+/// go: TestVerifyHostname
+/// (the client's server name, Go's answer: "ok <CN>" or "err <text>");
+/// the server presents one certificate valid for localhost and alt.example
+const TLS_VERIFY: List[(Str, Str)] = [
+	("localhost", "ok localhost"),
+	("alt.example", "ok localhost"),
+	("wrong.example", "err tls: failed to verify certificate: x509: certificate is valid for localhost, alt.example, not wrong.example"),
+	("", "err tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs"),
+]
+
+/// go: TestClientAuth
+/// (Go's ClientAuthType number, version, the client certificate: "none",
+/// "valid" (signed by the server's client CA) or "untrusted", Go's answer)
+const TLS_CLIENT_AUTH: List[(Int, Int, Str, Str)] = [
+	(0, 772, "none", "ok"),
+	(0, 772, "valid", "ok"),
+	(0, 772, "untrusted", "ok"),
+	(0, 771, "none", "ok"),
+	(0, 771, "valid", "ok"),
+	(0, 771, "untrusted", "ok"),
+	(1, 772, "none", "ok"),
+	(1, 772, "valid", "ok"),
+	(1, 772, "untrusted", "ok"),
+	(1, 771, "none", "ok"),
+	(1, 771, "valid", "ok"),
+	(1, 771, "untrusted", "ok"),
+	(2, 772, "none", "err remote error: tls: certificate required"),
+	(2, 772, "valid", "ok"),
+	(2, 772, "untrusted", "err remote error: tls: certificate required"),
+	(2, 771, "none", "err remote error: tls: handshake failure"),
+	(2, 771, "valid", "ok"),
+	(2, 771, "untrusted", "err remote error: tls: handshake failure"),
+	(3, 772, "none", "ok"),
+	(3, 772, "valid", "ok"),
+	(3, 772, "untrusted", "ok"),
+	(3, 771, "none", "ok"),
+	(3, 771, "valid", "ok"),
+	(3, 771, "untrusted", "ok"),
+	(4, 772, "none", "err remote error: tls: certificate required"),
+	(4, 772, "valid", "ok"),
+	(4, 772, "untrusted", "err remote error: tls: certificate required"),
+	(4, 771, "none", "err remote error: tls: handshake failure"),
+	(4, 771, "valid", "ok"),
+	(4, 771, "untrusted", "err remote error: tls: handshake failure"),
+]
+// END GENERATED scripts/tlsinterop
+
+test "the server negotiates ALPN as Go's crypto/tls (task #1636)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var bad: List[Str] = []
+  for (sp, cpr, want) in TLS_ALPN {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], next_protos: sp}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              c.handshake().ignore_err("the client reports it")
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      got = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), alpn: cpr) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => "ok ${c.alpn()}"
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("server ${sp} client ${cpr}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "the server picks the certificate by SNI as Go's GetCertificate (task #1636)" uses (net, clock, rand) {
+  let (locp, lock) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let (altp, altk) = x509.self_signed(os.rand, ["alt.example"], os.clock.now()).or_fault("cert")
+  let loc = cert(locp, lock).or_fault("pair")
+  let alt = cert(altp, altk).or_fault("pair")
+  let rts = roots(locp + altp).or_fault("roots")
+  let gcf = fn(chi: ClientHelloInfo) -> TlsCert? ! Str uses sync {
+    if chi.server_name == "alt.example" { Some(alt) } else { Some(loc) }
+  }
+  var bad: List[Str] = []
+  for (name, want) in TLS_SNI {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [alt], get_certificate: Some(gcf)}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              c.handshake().ignore_err("the client reports it")
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      got = match dial(os.net, l.addr(), server_name: name, roots: Some(rts)) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => if c.peer_certificates().is_empty() { "ok " } else { "ok ${c.peer_certificates()[0].dns_names[0]}" }
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("server name ${name}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "a client verifies the server certificate as Go's crypto/tls (task #1636)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost", "alt.example"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var bad: List[Str] = []
+  for (name, want) in TLS_VERIFY {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              c.handshake().ignore_err("the client reports it")
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      got = match dial(os.net, l.addr(), server_name: name, roots: Some(rts)) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => if c.peer_certificates().is_empty() { "ok " } else { "ok ${c.peer_certificates()[0].dns_names[0]}" }
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("server name ${name}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "the ClientAuth modes answer as Go's crypto/tls (task #1636)" uses (net, clock, rand) {
+  let issue = fn(name: Str, parent: (x509.Certificate, crypto.PrivateKey)?, ca: Bool, eku: List[x509.ExtKeyUsage]) -> (x509.Certificate, crypto.PrivateKey) uses (rand, clock) {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let names = if ca { [] } else { [name] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, dns_names: names, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let (pc, pk) = match parent {
+      Some(p) => (Some(p.0), p.1)
+      None => (None, key)
+    }
+    (x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key)
+  }
+  let pair = fn(i: (x509.Certificate, crypto.PrivateKey)) -> TlsCert {
+    cert(i.0.pem(), "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(i.1))}\n-----END PRIVATE KEY-----\n".bytes()).or_fault("pair")
+  }
+  let mode_of = fn(n: Int) -> ClientAuth {
+    match n {
+      1 => ClientAuth.Request
+      2 => ClientAuth.RequireAny
+      3 => ClientAuth.VerifyIfGiven
+      4 => ClientAuth.RequireAndVerify
+      _ => ClientAuth.None
+    }
+  }
+  let ca = issue("CA", None, true, [])
+  let server = issue("localhost", Some(ca), false, [x509.ExtKeyUsage.ServerAuth])
+  let cca = issue("Client CA", None, true, [])
+  let client = issue("client.example", Some(cca), false, [x509.ExtKeyUsage.ClientAuth])
+  let other = issue("untrusted.example", None, true, [])
+  let untrusted = issue("untrusted.example", Some(other), false, [x509.ExtKeyUsage.ClientAuth])
+  let roots = roots_of([ca.0]).or_fault("roots")
+  let croots = roots_of([cca.0]).or_fault("roots")
+  var bad: List[Str] = []
+  for (m, v, which, want) in TLS_CLIENT_AUTH {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [pair(server)], client_auth: mode_of(m), client_cas: Some(croots), max_version: v}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              let ok = c.handshake() is Ok(_)
+              if ok {
+                c.write(b"x").ignore_err("the client is gone")
+              }
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      let certs = match which {
+        "valid" => [pair(client)]
+        "untrusted" => [pair(untrusted)]
+        _ => []
+      }
+      got = match dial_config(os.net, l.addr(), ClientConfig{server_name: "localhost", roots: Some(roots), certificates: certs, max_version: v}, timeout: Some(5s)) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => match c.read(1) {
+              Ok(_) => "ok"
+              Err(e) => "err ${e}"
+            }
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("client auth ${m} version ${v} cert ${which}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}

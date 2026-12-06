@@ -21,10 +21,11 @@
 //	  (its doc: Go's default settings)
 //	the row that passes a certificate with SupportedSignatureAlgorithms:
 //	  std/tls's TlsCert holds no per-certificate override of them
-//	the TestHandshakeClient* and TestHandshakeServer* families and
-//	  TestClientAuth: they replay Go's recorded handshake transcripts
-//	  (testdata/Transcript, the internal handshake test harness), which
-//	  std/tls cannot consume; its interop evidence covers live handshakes
+//	the TestHandshakeClient* and TestHandshakeServer* families: they
+//	  replay Go's recorded handshake transcripts (testdata/Transcript,
+//	  the internal handshake test harness), which std/tls cannot consume;
+//	  scripts/tlsinterop covers the live-handshake cases (ALPN, SNI,
+//	  verification, ClientAuth) as std/tls_test.xo tables
 //	Config.Clone (TestCloneFuncFields, TestCloneNonFuncFields,
 //	  TestCloneNilConfig): std/tls's configs are immutable value structs,
 //	  with no Clone
