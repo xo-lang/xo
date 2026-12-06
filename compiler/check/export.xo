@@ -65,6 +65,17 @@ pub struct StdModRec {
   /// generated into package rt (decision 0597, std/rt_hosted.txt)
   pub rt_hosted: Bool = false
   pub implements: Str = ""
+  /// a `use c` binding of std's (cimport.xo: xo_sqlite): its adapters'
+  /// prefix, header, declaration file and skipped names. Left out, a
+  /// build that made std's modules from the record found the binding's
+  /// module made, set none of them, and lowered each of its calls as a
+  /// std function's: XO1201 "not available on the native backends" on
+  /// every use of that std module from the second build on (task #1623)
+  pub c_prefix: Str = ""
+  pub c_std: Bool = false
+  pub c_header: Str = ""
+  pub c_decl: Str = ""
+  pub c_skipped: List[(Str, Str)] = []
   pub files: List[StdFileRec] = []
 }
 
@@ -87,7 +98,7 @@ pub struct StdFileRec {
   pub marks: List[parser.DepLine] = []
 }
 
-const EXPORT_VERSION = "xo std export v18 (the c_owned flag, decision #573 on ADR 0748)"
+const EXPORT_VERSION = "xo std export v19 (a std binding module's C fields, task #1623)"
 
 /// The std block's records as the checker holds them now.
 pub fn (c: Checker) std_export() -> StdExport {
@@ -120,7 +131,10 @@ pub fn (c: Checker) std_export() -> StdExport {
       ms.push((k, o))
     }
     e.members.push((md.path, ms))
-    var rec = StdModRec{path: md.path, name: md.name, dir: md.dir, is_prelude: md.is_prelude, native: md.native, merged: md.merged, rt_hosted: md.rt_hosted, implements: md.implements}
+    var rec = StdModRec{path: md.path, name: md.name, dir: md.dir, is_prelude: md.is_prelude, native: md.native, merged: md.merged, rt_hosted: md.rt_hosted, implements: md.implements, c_prefix: md.c_prefix, c_std: md.c_std, c_header: md.c_header, c_decl: md.c_decl}
+    for k in md.c_skipped.keys().sort() {
+      rec.c_skipped.push((k, md.c_skipped.get(k) ?? ""))
+    }
     for f in md.files {
       let sf = c.files[f]
       var fr = StdFileRec{path: sf.path, iface: sf.iface, sha: crypto.sha256(sf.src).to_hex(), sig: sf.sig, is_test: sf.is_test, ranges: sf.ast.ranges, marks: if sf.marks_read { sf.marks } else { parser.dep_lines(sf.src) }}
@@ -755,6 +769,15 @@ pub fn encode_std_export(e: StdExport) -> Bytes {
     w.bool(rec.merged)
     w.bool(rec.rt_hosted)
     w.str(rec.implements)
+    w.str(rec.c_prefix)
+    w.bool(rec.c_std)
+    w.str(rec.c_header)
+    w.str(rec.c_decl)
+    w.uv(rec.c_skipped.len())
+    for (k, v) in rec.c_skipped {
+      w.str(k)
+      w.str(v)
+    }
     w.uv(rec.files.len())
     for fr in rec.files {
       w.str(fr.path)
@@ -912,6 +935,17 @@ fn decode_std_export_at(d: Bytes, at: Int) -> Option[StdExport] {
     rec.merged = r.bool()
     rec.rt_hosted = r.bool()
     rec.implements = r.str()
+    rec.c_prefix = r.str()
+    rec.c_std = r.bool()
+    rec.c_header = r.str()
+    rec.c_decl = r.str()
+    let nsk = r.uv()
+    for _ in 0..nsk {
+      if !r.ok {
+        return None
+      }
+      rec.c_skipped.push((r.str(), r.str()))
+    }
     let nf = r.uv()
     for _ in 0..nf {
       if !r.ok {

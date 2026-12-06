@@ -1685,6 +1685,13 @@ pub fn (var c: Checker) load_std_record(e: StdExport) {
     c.mods[m].merged = rec.merged
     c.mods[m].rt_hosted = rec.rt_hosted
     c.mods[m].implements = rec.implements
+    c.mods[m].c_prefix = rec.c_prefix
+    c.mods[m].c_std = rec.c_std
+    c.mods[m].c_header = rec.c_header
+    c.mods[m].c_decl = rec.c_decl
+    for (k, v) in rec.c_skipped {
+      c.mods[m].c_skipped[k] = v
+    }
     c.mods[m].from_record = true
     if rec.is_prelude {
       c.prelude = m

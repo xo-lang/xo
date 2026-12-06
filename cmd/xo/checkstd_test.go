@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,4 +124,42 @@ func probeModule(t *testing.T, src string) string {
 	}
 	t.Fatal("no std module with a declaration file and a native file")
 	return ""
+}
+
+// TestStdRecordKeepsCBinding (task #1623): a build that makes std's
+// modules from the std record (decision 0388, XO_STD_EXPORT=1, as every
+// build does once std's facts are ready) builds a program using
+// std/sqlite, whose module std/native/sqlite binds C (`use c`, module
+// xo_sqlite). The record left out the binding module's C fields, so from
+// the second build on each call into it was lowered as a std function's:
+// 72 XO1201 "not available on the native backends" (v0.59.0 included).
+func TestStdRecordKeepsCBinding(t *testing.T) {
+	t.Parallel()
+	setenv(t, "XO_CACHE_HOME", t.TempDir())
+	setenv(t, "XO_STD_EXPORT", "1")
+	setenv(t, "XO_CACHE_STATS", "1")
+	setenv(t, "XO_BIN_CACHE", "off")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module sq\n",
+		"main.xo": "use std/sql\nuse std/sqlite\n\nfn main(os: Os) ! {\n" +
+			"  let db = sql.open_driver(os.net, sqlite.driver(os.fs), \":memory:\", max_open: 1)?\n" +
+			"  db.exec(\"CREATE TABLE t (n INTEGER)\", [])?\n" +
+			"  let r = db.exec(\"INSERT INTO t (n) VALUES ($1)\", [sql.int(7)])?\n" +
+			"  os.stdio.println(\"rows ${r.rows_affected}\")\n}\n",
+	})
+	for i, want := range []string{"cache stdx no entry", "cache stdx record loaded", "cache stdx record loaded"} {
+		bin := filepath.Join(t.TempDir(), "sq")
+		var out, errOut bytes.Buffer
+		code := run(t, []string{"build", "-o", bin, dir}, &out, &errOut)
+		got := out.String() + errOut.String()
+		if code != 0 {
+			t.Fatalf("build %d: exit %d\n%s", i+1, code, got)
+		}
+		if !strings.Contains(got, want) {
+			t.Fatalf("build %d: want %q in its output:\n%s", i+1, want, got)
+		}
+		if o, err := exec.Command(bin).Output(); err != nil || string(o) != "rows 1\n" {
+			t.Fatalf("build %d: run: %v stdout %q", i+1, err, o)
+		}
+	}
 }
