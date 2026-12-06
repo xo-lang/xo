@@ -16,7 +16,9 @@ connection, which is what the Post: EOF failures were); the reference's
 call server now half-closes too, so a client that reads its response
 closes passively and its port is not held. The entries left are the
 errors' own: the client aborts a malformed response before the server's
-final close, and that close is its.
+final close, and that close is its. The symptom and the rule are
+knowledgebase/gotchas/loopback-test-server-close-first.md (ds-1's
+std/dns fix, task #1582).
 
 ## 2026-12-05: fix: retryThrottling is kept when no methodConfig is set (task #1590)
 

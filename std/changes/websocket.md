@@ -15,7 +15,9 @@ client was always the first to close and its ephemeral port sat in
 TIME_WAIT (15 s on the Mac). The script now half-closes its side and
 returns, so the helper's close comes first: the client's own close is
 passive, and the client reads to the end before it closes.
-internal/goref/websocket's replay half-closes the same way.
+internal/goref/websocket's replay half-closes the same way. The symptom
+and the rule are knowledgebase/gotchas/loopback-test-server-close-first.md
+(ds-1's std/dns fix, task #1582).
 
 ## 2026-12-05: test: the client's handshake and first message as a peer property (task #1519)
 
