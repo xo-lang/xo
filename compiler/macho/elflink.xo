@@ -258,6 +258,11 @@ struct ELinker {
   /// function a weak reference names is defined, the program's or the
   /// store's, so one left undefined is the link's mistake, not a hook
   from_store: Bool = false
+  /// The C library data names a `use c` binding's C takes from glibc
+  /// while std's objects keep their own (unshadow_libc), and the
+  /// binding's objects (task #1613)
+  c_imports: Set[Bytes] = #{}
+  c_objs: Set[Int] = #{}
   objs: List[EObj] = []
   globals: Map[Bytes, (Int, Int)] = {}
   comdats: Map[Bytes, Int] = {}
@@ -1060,8 +1065,17 @@ fn lib_rank(lib: Str) -> Int {
 
 /// The imports: every name still undefined, versioned.
 fn (var l: ELinker) collect_imports() {
+  // a dynamic link against glibc with a `use c` binding's C (task
+  // #1572): the C library names std's no-libc objects define weak
+  // (cabi_libc's free, memcpy, read, ...) are glibc's here (task #1613)
+  let unshadowed = if !l.opts.static && !l.opts.freebsd && !l.opts.host_versioned.is_empty() { l.unshadow_libc() } else { [] }
   // the undefined names, once (the imports below do not change them)
-  let und = l.undefined()
+  var und = l.undefined()
+  for name in unshadowed {
+    if !und.any(fn(u) { u.0 == name }) {
+      und.push((name, false))
+    }
+  }
   if l.from_store {
     for (name, weak) in und {
       if weak && xo_function_name(bstr(name)) {
@@ -1187,12 +1201,79 @@ fn (var l: ELinker) collect_imports() {
   l.needed.push("libc.so.6")
 }
 
+/// Drops from the globals each weak definition std's objects make of a
+/// name glibc defines, and returns those names (collect_imports imports
+/// them). A linux `use c` link takes std's separate variant, built for a
+/// link with no C library, where
+/// cabi_libc.xo's functions are the C library under their C names; a
+/// dynamic link against glibc (a linux `use c` program through Xo's
+/// linker, task #1572) took std's `free` for the blocks glibc's malloc
+/// and calloc made, and every block a binding freed stayed allocated
+/// (task #1613: TestUseCAllocator's 200 blocks of 1 MB, 210,534,400
+/// bytes).
+fn (var l: ELinker) unshadow_libc() -> List[Bytes] {
+  var names: Set[Bytes] = #{}
+  for n in LIBC_SHADOWED.split(" ") {
+    names.add(n.bytes())
+  }
+  var out: List[Bytes] = []
+  for (name, d) in l.globals {
+    let (o, i) = d
+    // the binding's own C (compiled by cc) keeps what it defines
+    let own_c = l.opts.host_versioned.contains(l.objs[o].path)
+    if !own_c && sym_bind(l.objs[o].syms[i]) == STB_WEAK && names.contains(name) {
+      out.push(name)
+    }
+  }
+  for name in out {
+    l.globals.remove(name)
+  }
+  // the C library's stdio data (stdin, stdout, stderr; decision 0234):
+  // std's no-libc objects define them, strong, as 0 until the no-libc
+  // start's nl_start sets them, and nl_start, exported, stays in the link
+  // and takes their addresses (glibc's would need a copy relocation).
+  // So the binding's C alone takes glibc's (def_of): with std's zero
+  // stdout its stdio failed "glibc detected an invalid stdio handle"
+  // (use_c_stdio)
+  for (o, obj) in l.objs.indexed() {
+    if l.opts.host_versioned.contains(obj.path) {
+      l.c_objs.add(o)
+    }
+  }
+  for o in l.c_objs {
+    for y in l.objs[o].syms {
+      if y.shndx == SHN_UNDEF && sym_bind(y) != STB_LOCAL && LIBC_DATA_SHADOWED.contains(bstr(y.name)) && !l.c_imports.contains(y.name) {
+        l.c_imports.add(y.name)
+        out.push(y.name)
+      }
+    }
+  }
+  out.sort_by(fn(n) { bstr(n) })
+}
+
+/// The C names std/native/llrt cabi_libc.xo defines (weak) for a link
+/// with no C library, but its libgcc helpers (__udivti3, __umodti3),
+/// which glibc does not export: unshadow_libc's names. glibc_versions
+/// lists only the names whose version is not the base one, so free,
+/// read and the rest are not in it (task #1613's first fix keyed on it
+/// and dropped nothing). TestLibcShadowedNames keeps it equal to the file.
+/// The C library's data symbols std's no-libc objects define (compiler/ssa
+/// nolibc_data) that a binding's C takes from glibc (unshadow_libc). Not
+/// environ: std reads its own, and a binding's C rarely names it; nor
+/// xo_lse, Xo's own.
+const LIBC_DATA_SHADOWED = ["stdin", "stdout", "stderr"]
+
+const LIBC_SHADOWED = "free memcpy memmove memset memcmp bcmp strlen __errno_location exit abort open read write close pipe fcntl ioctl isatty unlink rmdir mkdir rename chmod symlink readlink flock getcwd stat utimensat mmap munmap mprotect time getentropy getpid kill sigaction signal pthread_attr_init pthread_attr_destroy pthread_attr_setstacksize pthread_attr_setdetachstate pthread_create pthread_join trunc floor ceil round fmod strtod"
+
 /// The definition of symbol i of object o: (object, symbol), or (-1,
 /// import) for an import.
 fn (l: ELinker) def_of(o: Int, i: Int) -> (Int, Int) {
   let s = l.objs[o].syms[i]
   if sym_bind(s) == STB_LOCAL {
     return (o, i)
+  }
+  if s.shndx == SHN_UNDEF && l.c_objs.contains(o) && l.c_imports.contains(s.name) {
+    return (-1, l.import_ix.get(s.name) ?? -1)
   }
   match l.globals.get(s.name) {
     Some(d) => d

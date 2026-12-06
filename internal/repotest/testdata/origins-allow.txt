@@ -59,6 +59,17 @@ compiler/macho/elflink.xo	/// The symbol versions of glibc.xo: name to (library,
 compiler/macho/elflink.xo	// dlsym and dladdr (ThreadSanitizer's runtime): libdl.so.2 on glibc
 compiler/macho/elflink.xo	// riscv64's glibc exports stat and the rest at GLIBC_2.33 only, and
 compiler/macho/elflink.xo	// riscv64: a weak reference glibc does not define (the sanitizer
+compiler/macho/elflink.xo	/// The C library data names a `use c` binding's C takes from glibc
+compiler/macho/elflink.xo	// a dynamic link against glibc with a `use c` binding's C (task
+compiler/macho/elflink.xo	// (cabi_libc's free, memcpy, read, ...) are glibc's here (task #1613)
+compiler/macho/elflink.xo	/// name glibc defines, and returns those names (collect_imports imports
+compiler/macho/elflink.xo	/// dynamic link against glibc (a linux `use c` program through Xo's
+compiler/macho/elflink.xo	/// linker, task #1572) took std's `free` for the blocks glibc's malloc
+compiler/macho/elflink.xo	// and takes their addresses (glibc's would need a copy relocation).
+compiler/macho/elflink.xo	// So the binding's C alone takes glibc's (def_of): with std's zero
+compiler/macho/elflink.xo	// stdout its stdio failed "glibc detected an invalid stdio handle"
+compiler/macho/elflink.xo	/// which glibc does not export: unshadow_libc's names. glibc_versions
+compiler/macho/elflink.xo	/// nolibc_data) that a binding's C takes from glibc (unshadow_libc). Not
 compiler/xo/main.xo	// bindings' C beside it, linked dynamically against glibc (decision
 compiler/xo/main.xo	/// static: no C library (decision 0243's mode); else glibc, dynamically.
 compiler/xo/main.xo	// with glibc

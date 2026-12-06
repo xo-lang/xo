@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -454,7 +455,27 @@ func TestUseCAllocator(t *testing.T) {
 	t.Parallel()
 	needClang(t)
 	setenv(t, "XO_CBIND_DIR", "")
-	dir := writeFiles(t, map[string]string{
+	dir := writeFiles(t, allocatorFiles())
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 42 none true\n13 7 7 66\n11 111 90 -1\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_al_*.xo"))
+	if len(ms) != 1 {
+		t.Fatalf("binding: %v", ms)
+	}
+	b, _ := os.ReadFile(ms[0])
+	for _, want := range []string{"/// @c_owned", "fn al_init(count: Int32) -> ALIST?", "fn al_set(l: ALIST, i: Int32, v: Int32)", "// skip: al_raw: result: ALIST, a block an allocator", "fn al_put_hpc(l: ALIST, lp_value: Hpc?, cb_size: UInt64)", "fn al_put_alist(l: ALIST, lp_value: ALIST?, cb_size: UInt64)", "fn al_env(lp_environment: Bytes) -> Int32", "fn al_upd(l: ALIST, lp_value: Bytes, lp_previous_value: Bytes, lp_return_size: UInt64) -> Int32", "functions 8/9"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("binding lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// allocatorFiles: TestUseCAllocator's program (InitializeProcThreadAttributeList's
+// allocator shape, its heap growth after 200 dropped 1 MB blocks).
+func allocatorFiles() map[string]string {
+	return map[string]string{
 		"xo.mod": "module ex\n",
 		"al.h": "typedef struct _ALIST *PALIST;\ntypedef unsigned long long SIZE_T, *PSIZE_T;\n" +
 			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nlong long al_heap(void);\nPALIST al_raw(void);\ntypedef void *HPC;\nHPC hpc_new(int n);\nint al_put(PALIST l, void *lpValue, SIZE_T cbSize);\n" +
@@ -475,19 +496,55 @@ func TestUseCAllocator(t *testing.T) {
 			"  os.stdio.println(\"${got} ${empty} ${grown < 50000000}\")\n" +
 			"  let h = al.hpc_new(5)\n  match keep {\n    Some(l) => os.stdio.println(\"${al.al_put_hpc(l, h, 8)} ${al.al_put_hpc(l, None, 8)} ${al.al_put_alist(l, keep, 4)} ${al.al_put(l, \"A\".bytes())}\")\n    None => {}\n  }\n" +
 			"  match keep {\n    Some(l) => os.stdio.println(\"${al.al_upd_hpc(l, h, 8, \"\".bytes(), 3)} ${al.al_upd_hpc(l, h, 8, \"x\".bytes(), 3)} ${al.al_env(\"Z\".bytes())} ${al.al_env(\"\".bytes())}\")\n    None => {}\n  }\n}\n",
-	})
+	}
+}
+
+// TestUseCAllocatorStdVariant: TestUseCAllocator's program built against
+// std's separate variant, as every build is once `xo dev stdcache` (or a
+// background build) has made it (task #1613). A linux `use c` program
+// links that way through Xo's ELF linker since task #1572, and the
+// store, built for a link with no C library, defined `free` weak: the
+// adapter's free of glibc's calloc block went to std's allocator and all
+// 200 blocks stayed allocated (grown 210,534,400 bytes). The binary
+// defines no `free` of its own: the C library's frees what it made.
+func TestUseCAllocatorStdVariant(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the store link with glibc is linux's (task #1572)")
+	}
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	cache := t.TempDir()
+	setenv(t, "XO_CACHE_HOME", cache)
+	setenv(t, "XO_BIN_CACHE", "off")
+	for _, conc := range []string{"0", "1"} {
+		var out, errOut bytes.Buffer
+		if code := run(t, []string{"dev", "stdcache", "--conc=" + conc}, &out, &errOut); code != 0 {
+			t.Fatalf("xo dev stdcache --conc=%s: exit %d\n%s%s", conc, code, out.String(), errOut.String())
+		}
+	}
+	dir := writeFiles(t, allocatorFiles())
+	bin := filepath.Join(t.TempDir(), "al")
 	var out, errOut bytes.Buffer
-	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 42 none true\n13 7 7 66\n11 111 90 -1\n" {
-		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	if code := run(t, []string{"build", "--phase-times", "-o", bin, dir}, &out, &errOut); code != 0 {
+		t.Fatalf("build: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
-	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_al_*.xo"))
-	if len(ms) != 1 {
-		t.Fatalf("binding: %v", ms)
+	if !strings.Contains(errOut.String(), "cache std ") {
+		t.Fatalf("the build did not use std's variant (no \"cache std\" line):\n%s", errOut.String())
 	}
-	b, _ := os.ReadFile(ms[0])
-	for _, want := range []string{"/// @c_owned", "fn al_init(count: Int32) -> ALIST?", "fn al_set(l: ALIST, i: Int32, v: Int32)", "// skip: al_raw: result: ALIST, a block an allocator", "fn al_put_hpc(l: ALIST, lp_value: Hpc?, cb_size: UInt64)", "fn al_put_alist(l: ALIST, lp_value: ALIST?, cb_size: UInt64)", "fn al_env(lp_environment: Bytes) -> Int32", "fn al_upd(l: ALIST, lp_value: Bytes, lp_previous_value: Bytes, lp_return_size: UInt64) -> Int32", "functions 8/9"} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("binding lacks %q:\n%s", want, b)
+	got, err := exec.Command(bin).Output()
+	if err != nil || string(got) != "3 42 none true\n13 7 7 66\n11 111 90 -1\n" {
+		t.Errorf("run: %v stdout %q (the third word is whether 200 dropped 1 MB blocks were freed)", err, got)
+	}
+	f, err := elf.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	syms, _ := f.Symbols()
+	for _, s := range syms {
+		if s.Section != elf.SHN_UNDEF && (s.Name == "free" || s.Name == "malloc" || s.Name == "calloc" || s.Name == "realloc") {
+			t.Errorf("the binary defines %s (%v): a program linked with glibc takes the C library's", s.Name, elf.ST_BIND(s.Info))
 		}
 	}
 }

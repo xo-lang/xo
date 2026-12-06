@@ -89,6 +89,11 @@ func TestNoGCTests(t *testing.T) {
 	// LLVM's darwin builds have no line tables, and the Go backend prints
 	// none; TestTraceback checks it)
 	setenv(t, "XO_TRACEBACK", "0")
+	// every run builds and runs its tests: a report from xo test's result
+	// cache (decision 0439) ends " (cached)" and differs from a fresh one;
+	// a second run of the package on the same user cache failed real's
+	// checks 39 of 39 times (task #1613)
+	setenv(t, "XO_TEST_CACHE", "off")
 	gen := filepath.Join("..", "..", "internal", "llvm", "testdata", "testgolden")
 	for _, dir := range []string{filepath.Join("testdata", "nogc", "same"), filepath.Join("testdata", "nogc", "prop"), filepath.Join("testdata", "nogc", "userfs"), filepath.Join("..", "..", "examples", "notes-service"), filepath.Join("..", "..", "compiler", "check"), filepath.Join(gen, "test_stdin_stop"), filepath.Join(gen, "test_signal_after"), filepath.Join(gen, "test_fakes"), filepath.Join(gen, "test_map_until"), filepath.Join(gen, "test_run_main_void"), filepath.Join(gen, "test_once"), filepath.Join(gen, "test_logs"), filepath.Join(gen, "test_shutdown"), filepath.Join(gen, "test_cli"), filepath.Join(gen, "test_term"), filepath.Join(gen, "test_proc_cmd"), filepath.Join(gen, "test_net_only"), filepath.Join(gen, "test_fakenet_raw"), filepath.Join(gen, "test_fakenet_tls"), filepath.Join(gen, "test_smtp"), filepath.Join(gen, "test_unix_kill")} {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
@@ -112,7 +117,9 @@ func TestNoGCTests(t *testing.T) {
 		// without it
 		t.Parallel()
 		dir := filepath.Join("testdata", "nogc", "real")
-		for _, args := range [][]string{{"-v", "--real", dir}, {"-v", dir}, {dir}} {
+		// {"-v", dir} twice: the second is the run a cached report would
+		// answer (task #1613)
+		for _, args := range [][]string{{"-v", "--real", dir}, {"-v", dir}, {dir}, {"-v", dir}} {
 			goCode, goOut := xoTest(t, args...)
 			// the skips named in the summary line, -v or not (decision
 			// 0437: a skip must not read as a pass)
