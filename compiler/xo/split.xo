@@ -670,8 +670,10 @@ fn decl_of(line: Str) -> Str {
   out.freeze()
 }
 
-/// llvm.Split: the IR divided into n modules, the functions placed
-/// largest first onto the lightest module, each module with the
+/// llvm.Split: the IR divided into n modules, each function placed by a
+/// hash of its own name (split_home, task #1570; placed
+/// largest first onto the lightest module, one new function moved others
+/// between modules, and LLVM inlined them differently), each module with the
 /// constants and helpers it uses and declarations of the functions of
 /// other modules it calls (internal to hidden linkage for those). n <= 1,
 /// or fewer than two functions, gives the IR back as one module.
@@ -735,23 +737,52 @@ fn split_ir_store(ir: Str, n0: Int, stable: Bool, by_file: Bool, store: Bool) ->
       if by_file {
         m = (file_at.get(key) ?? 0) % n
       } else {
-        var hv = 2166136261
-        for ch in key.bytes() {
-          hv = ((hv ^ Int(ch)) * 16777619) % 4294967296
-        }
-        m = hv % n
+        m = split_home(key, n)
       }
     } else {
-      for k in 1..n {
-        if load[k] < load[m] {
-          m = k
-        }
-      }
+      m = split_home(p.defs[i].name, n)
     }
     home[i] = m
     load[m] += p.defs[i].text.len()
   }
+  // a module no function hashed to is left out (the others keep their
+  // order, so their texts and object cache keys stay)
+  var used: List[Int] = []
+  for k in 0..n {
+    if load[k] > 0 {
+      used.push(k)
+    }
+  }
+  if used.len() < n {
+    var renum: Map[Int, Int] = {}
+    for (j, k) in used.indexed() {
+      renum[k] = j
+    }
+    for (i, h) in home.indexed() {
+      if h >= 0 {
+        home[i] = renum.get(h) ?? 0
+      }
+    }
+    n = used.len()
+  }
+  if n < 2 {
+    return [ir]
+  }
   split_emit(p, home, n, stable, store)
+}
+
+/// The module of n a function named name goes to in a split that is not
+/// a test build's (split_ir_store): FNV-1a of the name, so a function
+/// stays in its module whatever other functions a change adds, removes or
+/// resizes (task #1570: #1556 grew the LLVM-built xo by 789,912 bytes, 540
+/// of them its own, when greedy placement by size moved functions between
+/// the 12 modules and LLVM inlined them differently).
+fn split_home(name: Str, n: Int) -> Int {
+  var hv = 2166136261
+  for ch in name.bytes() {
+    hv = ((hv ^ Int(ch)) * 16777619) % 4294967296
+  }
+  hv % n
 }
 
 /// The modules of a split: each function in module home[i] (helpers,

@@ -3,13 +3,14 @@
 test "a split part that defines a function with a personality declares the personality" {
   // the result type holds a `(` inside a quoted name, which once made the
   // scan of the define line read its quotes the wrong way round and miss
-  // `personality ptr @pers`: that part had no declaration of it
-  let ir = "target triple = \"arm64-apple-macosx\"\n\ndefine hidden i64 @pers(i64 %a0) #1 {\n  ret i64 0\n}\n\ndefine hidden %\"e.Result[(), Error]\" @\"x.main.main\"(i64 %v0) #1 personality ptr @pers {\n  %v1 = add i64 %v0, 1\n  %v2 = add i64 %v1, 2\n  ret i64 %v2\n}\n"
+  // `personality ptr @pers`: that part had no declaration of it (@pers1:
+  // a name split_home places apart from x.main.main in two modules)
+  let ir = "target triple = \"arm64-apple-macosx\"\n\ndefine hidden i64 @pers1(i64 %a0) #1 {\n  ret i64 0\n}\n\ndefine hidden %\"e.Result[(), Error]\" @\"x.main.main\"(i64 %v0) #1 personality ptr @pers1 {\n  %v1 = add i64 %v0, 1\n  %v2 = add i64 %v1, 2\n  ret i64 %v2\n}\n"
   let parts = split_ir(ir, 2, false, false)
   expect(parts.len()) == 2
   for p in parts {
     if p.contains("define hidden %\"e.Result") {
-      expect(p.contains("declare hidden i64 @pers(")) == true
+      expect(p.contains("declare hidden i64 @pers1(")) == true
     }
   }
 }
@@ -213,4 +214,60 @@ test "std's LLVM store keeps the functions a program also defines weak (task #77
   expect(store_linkage(true, false, "define internal void @x.strings.cut(i64 %a) {")) == "define hidden void @x.strings.cut(i64 %a) {"
   expect(store_linkage(true, true, "define internal void @h(i64 %a) {")) == "define linkonce_odr hidden void @h(i64 %a) {"
   expect(store_linkage(false, false, "define internal void @x.main(ptr %os) {")) == "define internal void @x.main(ptr %os) {"
+}
+
+/// The module of each `define` in parts, by the function's symbol.
+fn split_modules_of(parts: List[Str]) -> Map[Str, Int] {
+  var at: Map[Str, Int] = {}
+  for (k, part) in parts.indexed() {
+    for line in part.split("\n") {
+      if line.starts_with("define ") {
+        at[def_symbol(line)] = k
+      }
+    }
+  }
+  at
+}
+
+/// IR of functions f0..f(n-1), f_i with i + 1 adds, and with big a large
+/// function placed first.
+fn split_test_ir(n: Int, big: Bool) -> Str {
+  var b = StrBuilder.new()
+  b.write("target triple = \"arm64-apple-macosx\"\n\n")
+  if big {
+    b.write("define hidden i64 @\"x.main.added\"(i64 %v0) #1 {\n")
+    for k in 0..200 {
+      b.write("  %a${k} = add i64 %v0, ${k}\n")
+    }
+    b.write("  ret i64 %v0\n}\n\n")
+  }
+  for i in 0..n {
+    b.write("define hidden i64 @\"x.main.f${i}\"(i64 %v0) #1 {\n")
+    for k in 0..i + 1 {
+      b.write("  %a${k} = add i64 %v0, ${k}\n")
+    }
+    b.write("  ret i64 %v0\n}\n\n")
+  }
+  b.freeze()
+}
+
+test "a new function leaves every other function in its split module (task #1570)" {
+  // greedy placement (largest first onto the lightest module) put a new
+  // large function first and moved the others: #1556 grew the LLVM-built
+  // xo by 789,912 bytes, 540 of them its own
+  let before = split_ir(split_test_ir(24, false), 4, false, false)
+  let after = split_ir(split_test_ir(24, true), 4, false, false)
+  expect(before.len()) == 4
+  expect(after.len()) == 4
+  let a = split_modules_of(before)
+  let b = split_modules_of(after)
+  expect(a.len()) == 24
+  expect(b.contains("@\"x.main.added\"")) == true
+  var moved: List[Str] = []
+  for (name, k) in a {
+    if (b.get(name) ?? -1) != k {
+      moved.push(name)
+    }
+  }
+  expect(moved) == []
 }
