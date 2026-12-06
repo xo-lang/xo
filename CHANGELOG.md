@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo test, task #1591): a test binary built with `--real` and one built without it get build directories of their own; they shared one, so a plain `xo test` of a module linked while a `--real` run of it was starting could leave that run a binary without its effect tests, and its test that uses clock failed "no test with this index".
 - Fix (std/x509, task #1558): a certificate's or request's URI SANs read back as Go's url.Parse and String() give them (the scheme lowercased, the path escaped), not as written in the DER.
 - `xo test --std-module=M` inside an Xo checkout whose std/M differs from the std beside the xo binary exits 2 and names the checkout's std for `--std` (task #1589): a bin/xo borrowed from another worktree tested its own tree's copy, so this checkout's edits were ignored. `--std` or `XO_STD` skips the check.
 - Speed (native backend, task #1574): arithmetic on a bit count (`trailing_zeros`, `leading_zeros`, `ones_count`, 0 to 64) has no overflow test when its range keeps it inside Int; a fault's unwind on linux/amd64 runs 8 to 25% fewer instructions (bench/perf/fault isolate 369.2M to 338.7M, defer 992.3M to 888.3M, owned 775.0M to 577.9M).

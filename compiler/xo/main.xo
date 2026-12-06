@@ -1551,7 +1551,13 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // --std-module names no directory: the module and its std tree keep
   // test binaries apart (std_module_variant)
   let smod = std_module_variant(o, c.std_root())
-  let bdir = match build_dir(os, ctx, o.wd, o.dirs, mode, false, false, false, [variant, smod]) {
+  // a test binary built with --real holds the tests that declare effects,
+  // one without leaves them out (ssa testmode.xo): their own directories,
+  // or a plain build linked between a --real build's link and its run
+  // leaves that run a binary without its effect tests ("no test with
+  // this index", task #1591)
+  let real = if tests && o.real { "real" } else { "" }
+  let bdir = match build_dir(os, ctx, o.wd, o.dirs, mode, false, false, false, [variant, smod, real]) {
     Ok(d) => d
     Err(e) => fail(os, "${e}")
   }
