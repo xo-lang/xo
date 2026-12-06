@@ -511,7 +511,8 @@ fn fc_restore(s: Int, e: Int) {
       m = m & m.wrapping_sub(1)
       rt.mem_store(st, o, rt.mem_load(q, 0, 8), 8)
       rt.mem_store(st, S_VAL + o, rt.mem_load(q, 8, 8), 8)
-      q = q + 16
+      // an address within the cache entry: no overflow test (task #1574)
+      q = q.wrapping_add(16)
     }
     w += 1
   }
@@ -1927,6 +1928,10 @@ fn step(s: Int, regs: Int, lo: Int, top: Int) -> Bool {
   }
   let cfa = rt.mem_load(regs, 8 * cr, 8).wrapping_add(rt.mem_load(st, S_CFA_OFF, 8))
   let tmp = s + TMP
+  // the highest slot a saved register may be at, once (top is a stack's
+  // end: the native backend did the subtraction and its overflow test
+  // for each rule, task #1574)
+  let hi = top - 8
   var w = 0
   while w < 2 {
     var m = rt.mem_load(st, S_MASK0 + 8 * w, 8)
@@ -1939,7 +1944,7 @@ fn step(s: Int, regs: Int, lo: Int, top: Int) -> Bool {
       if k == R_OFFSET {
         // a saved register: on the stack, [lo, top) (prof_walk)
         let a = cfa.wrapping_add(v)
-        if a < lo || a > top - 8 {
+        if a < lo || a > hi {
           return false
         }
         x = rt.mem_load(a, 0, 8)

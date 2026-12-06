@@ -1,0 +1,29 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a bit count of an
+// Int is 0 to 64, so arithmetic on it within Int has no overflow test
+// (arm64 `b.vs`, amd64 `jo`). llrt unwind's step indexed its rule slots
+// by 8 * (64 * w + rt.ctz(m)) with three tests an iteration (task #1574).
+
+// The slot offset of a mask's lowest set bit: no test.
+fn slot(m: Int) -> Int {
+  // arm64: -"b\.vs"
+  // amd64: -"\tjo "
+  8 * (64 + m.trailing_zeros()) + 768
+}
+
+// The bits a word lacks, scaled: no test.
+fn gap(m: Int) -> Int {
+  // arm64: -"b\.vs"
+  // amd64: -"\tjo "
+  (64 - m.leading_zeros() + m.ones_count()) * 1024
+}
+
+// A bit count plus an unknown Int can leave Int: the test stays.
+fn far(m: Int, k: Int) -> Int {
+  // arm64: "b\.vs"
+  m.trailing_zeros() + k
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len()
+  os.stdio.println("${slot(n * 8)} ${gap(n)} ${far(n, 3)}")
+}

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (native backend, task #1574): arithmetic on a bit count (`trailing_zeros`, `leading_zeros`, `ones_count`, 0 to 64) has no overflow test when its range keeps it inside Int; a fault's unwind on linux/amd64 runs 8 to 25% fewer instructions (bench/perf/fault isolate 369.2M to 338.7M, defer 992.3M to 888.3M, owned 775.0M to 577.9M).
 - Speed (xo test, task #1567): an edit's `xo test` of a module with a contract fuzz target checks the program a second time with the generated tests; that check now takes the first check's parses (in a workspace it parsed every file again: an edit's test 1.51 s to 1.23 s on linux/arm64, paired runs), and std's declaration record when it is on (XO_STD_EXPORT=1 or separate compilation's facts). The front end cache's replayed bodies are decoded ahead on the task pool.
 - Speed (std/metrics, task #874): registering instruments is linear (100,000 counters took 29 s).
 - Speed (std/amqptest, task #1573): draining a deep queue is linear (40,000 messages took 8.3 s on the Mac; each settle shifted the whole queue, and each take scanned the settled messages at the front).

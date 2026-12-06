@@ -496,6 +496,10 @@ fn (var g: G) range_of(v: Int) -> (Interval, Bool) {
         // bytes in memory (decision 0184): an address space of 2^48
         "Str.len" => (Interval{lo: 0, hi: MAX_STR_LEN}, true)
         "bytes.index" => (Interval{lo: 0, hi: 255}, true)
+        // a bit count of an Int is 0 to 64 (rt.ctz(0) is 64): llrt
+        // unwind's step indexed its rule slots by 8 * (64 * w + rt.ctz(m))
+        // with three overflow checks an iteration (task #1574)
+        "rt.ctz" | "rt.clz" | "rt.popcount" => (Interval{lo: 0, hi: 64}, true)
         // a vector loop's end (vecloop.xo: start plus its trips, never
         // past the bound; start itself when it runs none) and a Bytes
         // sum's vector part (init plus at most 255 a byte of [start, vi)):
