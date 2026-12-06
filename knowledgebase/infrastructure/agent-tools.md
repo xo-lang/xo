@@ -2188,6 +2188,9 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   check run outside a gate goes in `PUSHQ_RAN_HAND="WORD: JOB OR LOG"`,
   which the push log keeps. offload-gate.sh refuses OFFGATE_EXTRA when
   no step beyond --needs is named (steps are positional).
+  The record's key (gatelib gate_patch_id, #1635) leaves out the change's
+  CHANGELOG.md and std/changes/*.md hunks, so a rebase onto a main whose
+  new commits touch only those files keeps the gate.
   Squash only onto your branch's own merge-base:
   `git reset --soft "$(git merge-base HEAD origin/main)"`, commit, then let
   pushq rebase. Squashing with `git reset --soft origin/main` after main

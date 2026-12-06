@@ -2676,7 +2676,7 @@ fi
 # PUSHQ_RAN is unset and the change's patch id still matches
 pr=$(git rev-parse --git-dir 2>/dev/null)/pushq-ran
 if [ "$failed" = 0 ] && [ -n "$ran" ]; then
-  pid=$(git diff "$(git merge-base HEAD origin/main)" HEAD | git patch-id --stable | cut -d' ' -f1)
+  pid=$(gate_patch_id . HEAD "$(git merge-base HEAD origin/main)")
   # a second gate of the same change adds its steps (task #1629)
   old=""
   if [ -n "$pid" ] && [ -f "$pr" ]; then

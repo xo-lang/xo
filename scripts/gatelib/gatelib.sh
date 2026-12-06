@@ -1301,3 +1301,18 @@ gate_go_fails() {
 			for (i = 0; i < k; i++) print names[i]
 		}' "$1"
 }
+
+# gate_patch_id DIR REV BASE: the patch id a gate record is keyed on, the
+# change from BASE to REV without its CHANGELOG.md and std/changes/*.md
+# hunks (task #1635, lead 2026-12-06: ds-2's #1630 gate, patch 92a0872b,
+# stopped counting when pushq rebased it onto a CHANGELOG-only commit,
+# 99efb08c18, which moved the context of its CHANGELOG hunk: patch
+# 468a91a1 and a 40 minute regate). Empty for a change of those files only.
+gate_patch_id() {
+	git -C "$1" diff "$3" "$2" -- . ':(exclude)CHANGELOG.md' ':(exclude)std/changes/*.md' | git patch-id --stable | cut -d' ' -f1
+}
+# gate_patch_id_full DIR REV BASE: the whole change's patch id, the key of
+# records written before #1635; readers accept either
+gate_patch_id_full() {
+	git -C "$1" diff "$3" "$2" | git patch-id --stable | cut -d' ' -f1
+}
