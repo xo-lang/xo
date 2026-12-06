@@ -205,8 +205,16 @@ rmw() {
 	# bursts can make it again after an rm -rf that succeeded (task #662:
 	# TestReleaseVsGoRmw's writer did, under load in pushq's fast checks).
 	# About 2 minutes at most.
-	local i
+	local i l
 	[ -e "$1" ] || return 0
+	# a background `xo dev stdcache` writing in it holds its std/.bg.lock
+	# (flock(2)) while it writes: wait for each such lock first, so a
+	# writer that stalls over the 2 s check below (a loaded runner: task
+	# #1563, GitHub's arm runner, 3 of 3 runs) is waited for, not guessed
+	# at. perl's flock is flock(2) on the Mac and linux, as xo's try_lock.
+	find "$1" -path '*/std/.bg.lock' 2>/dev/null | while IFS= read -r l; do
+		perl -e 'use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 0; my $t = time + 120; until (flock($f, LOCK_EX | LOCK_NB)) { exit 1 if time > $t; select(undef, undef, undef, 0.2) }' "$l" || echo "rmw: $l still held after 2 minutes" >&2
+	done
 	for i in $(seq 40); do
 		if rm -rf "$1" 2>/dev/null; then
 			sleep 2

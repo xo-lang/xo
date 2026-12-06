@@ -36,6 +36,14 @@ sleep 0.2`,
 		// makes the directory again 0.8 s later (task #662: rmw returned
 		// with the path back; this case failed every time on that rmw)
 		"recreate": `( sleep 0.8; mkdir -p "$d/a/late" && : > "$d/a/late/o" ) &`,
+		// task #1563: a background std build (xo dev stdcache) holding
+		// std/.bg.lock that stalls 2.5 s between writes, past rmw's 2 s
+		// check, as a loaded runner's writer did (GitHub's arm runner, 3
+		// of 3 runs): rmw waits for the lock. Without that wait it returned
+		// with the writer alive, and the path came back (5 of 5 runs)
+		"stall": `mkdir -p "$d/std" && : > "$d/std/.bg.lock"
+perl -e 'use Fcntl ":flock"; open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; system("sh", "-c", $ARGV[1], "sh", $ARGV[2])' "$d/std/.bg.lock" ': > "$1/a/b/o1"; sleep 2.5; mkdir -p "$1/a/b2" && : > "$1/a/b2/o2"' "$d" &
+sleep 0.2`,
 	}
 	for name, writer := range cases {
 		script := string(fn) + `
