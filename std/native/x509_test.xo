@@ -452,6 +452,19 @@ test "an IPv4-mapped template address is written as its IPv4 one, as Go 1.27.4 (
   expect(q.ip_addresses.map(fn(a) { a.display() })) == ["1.2.3.4"]
 }
 
+// #1558 fuzz rerun (seed 206 of the mutated Go-made certificates
+// property): Go holds a URI SAN as url.Parse's URL, so its scheme reads
+// back lowercased and its path escaped; Xo returned the text as written
+test "a URI SAN reads back as Go's url.Parse and String() give it" uses rand {
+  let k = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+  let uris = ["Https://example.com/path?q=1", "HTTP://Example.com/a b", "urn:Ex:1", "spiffe://td/ns/x#frag"]
+  let t = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "x"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, uris: uris}
+  let c = x509.create_certificate(os.rand, t, k.public_key(), None, k).or_fault("create")
+  expect(c.uris) == ["https://example.com/path?q=1", "http://Example.com/a%20b", "urn:Ex:1", "spiffe://td/ns/x#frag"]
+  let q = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "x"}, uris: uris}, k).or_fault("request")
+  expect(q.uris) == c.uris
+}
+
 // task #874 (x509 scaling): asn1.enc wrote a 3 byte length for every body
 // of 65,536 bytes or more, so a body of 2^24 or more lost its top byte and
 // create_certificate failed with "x509: malformed algorithm identifier";
