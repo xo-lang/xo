@@ -23,7 +23,28 @@ fn far(m: Int, k: Int) -> Int {
   m.trailing_zeros() + k
 }
 
+// The set bits of a mask, lowest first, as llrt unwind's rule loops walk
+// them: the loop's test proves the mask nonzero where it counts, so amd64
+// takes bsf alone, without the zero case's cmov (task #1574 follow-up).
+fn bit_sum(mask: Int) -> Int {
+  // amd64: "\tbsfq "
+  // amd64: -"\tcmov"
+  var m = mask
+  var s = 0
+  while m != 0 {
+    s += m.trailing_zeros()
+    m = m & (m - 1)
+  }
+  s
+}
+
+// No guard: a zero mask counts 64, so the cmov stays.
+fn low_bit(m: Int) -> Int {
+  // amd64: "\tcmov"
+  m.trailing_zeros()
+}
+
 fn main(os: Os) {
   let n = os.env.args().len()
-  os.stdio.println("${slot(n * 8)} ${gap(n)} ${far(n, 3)}")
+  os.stdio.println("${slot(n * 8)} ${gap(n)} ${far(n, 3)} ${bit_sum(n * 1029)} ${low_bit(n - 1)}")
 }

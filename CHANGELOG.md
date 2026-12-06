@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (native amd64 backend and runtime, task #1574 follow-up): `trailing_zeros` of a value a branch has just proved nonzero is one `bsf` (no `cmov` for zero), as in llrt unwind's rule loops; the unwinder's frame cache has four ways a set (64 sets), so a code move that puts three hot frames in one set no longer misses on each lookup (bench/perf/fault owned went 573M to 691M instructions on linux/amd64 with two ways after the bsf change; with four: defer -1.3%, owned -0.6%, isolate +0.9% against the previous main, wall within noise on linux/arm64).
 - Fix (xo test, task #1592): `xo test --fuzz` runs a property that declares only `rand` and `clock` on the fake clock again; since the peer-property change (task #1505, unreleased) every run of it was given its real clock, so a case that slept an hour waited an hour and the run stopped at its time limit.
 - Fix (xo test, task #1591): a test binary built with `--real` and one built without it get build directories of their own; they shared one, so a plain `xo test` of a module linked while a `--real` run of it was starting could leave that run a binary without its effect tests, and its test that uses clock failed "no test with this index".
 - Fix (std/x509, task #1558): a certificate's or request's URI SANs read back as Go's url.Parse and String() give them (the scheme lowercased, the path escaped), not as written in the DER.

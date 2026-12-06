@@ -37,3 +37,15 @@ instructions against 160M).
 
 If it comes back, count the misses a fault takes; more sets cost
 nothing per lookup, more ways cost a probe each.
+
+It came back (2026-12-06, Observed, task #1574 follow-up): a change that
+shortened llrt unwind's rule loops on x86-64 (bsf alone for a guarded
+rt.ctz) moved the code, and three of fault owned's hot frames met in one
+of the 128 two way sets: owned 573.4M to 690.9M callgrind instructions
+on linux/amd64 (unwind.exec 49.4M, read_fde 30.6M, find_fde 6.1M to
+23.4M; the fault count unchanged). Fix: four ways, 64 sets (FC_WAYS),
+probed in a loop. Against main 23e9a24168 with the ctz change: defer
+-1.3%, owned -0.6%, isolate +0.9% (Linux callgrind); host 1 wall defer
+1.025, owned 1.007, isolate 0.986, all within noise. The probes written
+out cost more (defer +0.9%: raise grew 13M, an inlining effect), so the
+loop stays. A fourth hot frame in one set of 64 is the next cliff.

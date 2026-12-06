@@ -54,8 +54,8 @@ const F_SIZE = 16
 /// The record's bytes (one mapping): FC_ENTRIES of the frame cache after
 /// the 20480 of the rest.
 const SCRATCH = 20480 + FC_ENTRIES * FC_BYTES
-/// The frame cache (lookup_frame): FC_ENTRIES entries of FC_BYTES, two
-/// ways in each of FC_ENTRIES / 2 sets, keyed by pc: the header words a frame's lookup sets (begin,
+/// The frame cache (lookup_frame): FC_ENTRIES entries of FC_BYTES,
+/// FC_WAYS ways in each of FC_ENTRIES / FC_WAYS sets, keyed by pc: the header words a frame's lookup sets (begin,
 /// end, LSDA, personality, compact encoding, return address register,
 /// args size) and its rule set (the CFA's rule and bits, then the rules
 /// of the registers whose bit is set, in bit order, at most FC_REGS),
@@ -63,6 +63,9 @@ const SCRATCH = 20480 + FC_ENTRIES * FC_BYTES
 /// plus 1 (0: not looked up yet).
 const FC = 20480
 const FC_ENTRIES = 256
+/// The frame cache's ways a set (lookup_frame): FC_ENTRIES / FC_WAYS sets,
+/// 64 for the hash's top 6 bits.
+const FC_WAYS = 4
 const FC_BYTES = 520
 const FC_RULES = 112
 const FC_REGS = 25
@@ -533,20 +536,30 @@ fn lookup_frame(s: Int, pc: Int, darwin: Bool) -> Bool {
   // code moved (macOS 1.42x, then Linux 1.68x, 2026-10-17); a dozen hot
   // frames meet three in a set about 1% of layouts now
   // (gotchas/unwind-frame-cache-collisions.md)
-  let set = s + FC + 2 * FC_BYTES * (((pc >> 2).wrapping_mul(-7046029254386353131) >> 57) & (FC_ENTRIES / 2 - 1))
-  if rt.mem_load(set, 0, 8) == pc {
-    fc_restore(s, set)
-    rt.mem_store(s, H_FCE, set, 8)
-    return true
-  }
-  if rt.mem_load(set, FC_BYTES, 8) == pc {
-    fc_restore(s, set + FC_BYTES)
-    rt.mem_store(s, H_FCE, set + FC_BYTES, 8)
-    return true
+  //
+  // Four ways a set since 2026-12-06 (64 sets): with two, three hot
+  // frames of fault owned met in one set after a change shortened
+  // unrelated code, and each walk missed (+20% instructions on
+  // linux/amd64, task #1574 follow-up)
+  let set = s + FC + FC_WAYS * FC_BYTES * (((pc >> 2).wrapping_mul(-7046029254386353131) >> 58) & (FC_ENTRIES / FC_WAYS - 1))
+  var way = 0
+  while way < FC_WAYS {
+    let e = set + way * FC_BYTES
+    if rt.mem_load(e, 0, 8) == pc {
+      fc_restore(s, e)
+      rt.mem_store(s, H_FCE, e, 8)
+      return true
+    }
+    way += 1
   }
   rt.mem_store(s, H_FCE, 0, 8)
-  // the first way's entry moves to the second, the new one goes first
-  scratch_copy(set + FC_BYTES, set, FC_BYTES)
+  // each way's entry moves one way down (the last one's leaves), the new
+  // one goes first
+  way = FC_WAYS - 1
+  while way > 0 {
+    scratch_copy(set + way * FC_BYTES, set + (way - 1) * FC_BYTES, FC_BYTES)
+    way -= 1
+  }
   rt.mem_store(set, 0, 0, 8)
   let e = set
   rt.mem_store(s, H_ENC, 0, 8)

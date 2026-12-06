@@ -1128,6 +1128,40 @@ fn (g: G) len_proved(blk: Int, s: Int, n: Int) -> Bool {
   false
 }
 
+/// Whether block blk is entered only by the edge of a branch on `a != 0`
+/// that holds (the true edge, or the false edge of `a == 0`): a is
+/// nonzero there.
+fn (g: G) nonzero_proved(blk: Int, a: Int) -> Bool {
+  let ps = g.f.blocks[blk].preds
+  if ps.len() != 1 {
+    return false
+  }
+  let e = ps[0]
+  let ins = g.f.blocks[g.f.edges[e].from].instrs
+  if ins.is_empty() {
+    return false
+  }
+  let t = g.f.values[ins[ins.len() - 1]]
+  if t.op != ssa.Op.Branch || ssa.succ_n(t) != 2 || t.args.is_empty() {
+    return false
+  }
+  let c = g.f.values[g.f.arg(t.args, 0)]
+  if c.args.len() != 2 {
+    return false
+  }
+  let want = if c.op == ssa.Op.Ne { 0 } else if c.op == ssa.Op.Eq { 1 } else { -1 }
+  if want < 0 || ssa.succ(t, want) != e {
+    return false
+  }
+  for j in 0..2 {
+    let (k, ok) = g.const_int(g.f.arg(c.args, 1 - j))
+    if ok && k == 0 && g.f.arg(c.args, j) == a {
+      return true
+    }
+  }
+  false
+}
+
 /// Whether Int value v is n: the constant n, or Str.len of a constant of
 /// n bytes (a comparison with a literal before fold_consts folds it).
 fn (g: G) len_is(v: Int, n: Int) -> Bool {
@@ -3064,7 +3098,18 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
         g.set(v, [g.def1(false, "fmov d30, $u0\ncnt v30.8b, v30.8b\naddv b30, v30.8b\nfmov $d0, d30", [g.word(g.f.arg(x.args, 0))])])
       }
     }
-    "rt.ctz" => g.set(v, [g.def1(false, "rbit $d0, $u0\nclz $d0, $d0", [g.word(g.f.arg(x.args, 0))])])
+    "rt.ctz" => {
+      let a = g.f.arg(x.args, 0)
+      if g.x86 && g.nonzero_proved(ssa.block_of(x.tb), a) {
+        // a value its guard proves nonzero: bsf alone, without the zero
+        // case's 64 (task #1574 follow-up: llrt unwind's rule loops,
+        // `while m != 0 { ... rt.ctz(m) ... }`, ran bsf, mov and cmove
+        // where LLVM's one tzcnt does)
+        g.set(v, [g.x86_def1("bsfq $u0, $d0", [g.word(a)])])
+      } else {
+        g.set(v, [g.def1(false, "rbit $d0, $u0\nclz $d0, $d0", [g.word(a)])])
+      }
+    }
     "rt.clz" => g.set(v, [g.def1(false, "clz $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
     "rt.bytes_eq16" | "rt.bytes_high16" | "rt.bytes_eq16_bits" | "rt.bytes_high16_bits" => {
       let ws = g.words(g.f.arg(x.args, 0))
