@@ -43,7 +43,11 @@ owner's step). `scripts/lead/mirrorsync.sh`, an xw schedule job, runs
 `publish.sh prepare` and `publish.sh push --auto` under one run id
 (XO_PUBLISH_RUN; push --auto refuses a summary of another run, one that
 does not end "checks passed", a non-fast-forward of the mirror's main,
-and any argument after `--auto`; it never pushes a tag), then dispatches
+and any argument after `--auto`; it never pushes a tag; since 2026-12-06,
+task #1631, publish.sh holds a lock, `DEST.lock`, from a run's prepare to
+its push --auto, and a second prepare or push exits 75 with one "busy"
+line naming the holder, or waits XO_PUBLISH_LOCK_WAIT_MIN; mirrorsync
+counts 75 as a pass that does nothing), then dispatches
 full.yml on the public main and records it in `$LEAD/notes/mirror/`
 (runs.tsv; compare.tsv puts each finished run beside ctier's rc on the
 same private commit). A run that ends in failure is recorded as ctier's
