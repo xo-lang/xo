@@ -2036,6 +2036,47 @@ fn (var b: Builder) mark_ok(fo: Int, fi: Int) -> Bool {
   true
 }
 
+/// The objects whose trees the driver joins before it builds again
+/// (decision 0762 stage 1, compiler/xo main.xo lower): the marked
+/// functions this build met pending (mark_pending), then, through std's
+/// facts (StdFact.marks), every pending marked function their bodies
+/// reach, so one build pulls the whole chain where each round revealed
+/// the next (10 rounds for build_json, task #1575). A body whose
+/// optimized form lost a call the source makes leaves that callee to a
+/// later round, as before.
+pub fn (var b: Builder) mark_closure() -> List[Int] uses fs.read {
+  var out: List[Int] = b.mark_pending
+  if out.is_empty() {
+    return out
+  }
+  b.read_sep()
+  // the pending objects by SSA name
+  var by_name: Map[Str, Int] = {}
+  for (fo, _) in b.c.tree_pending {
+    by_name[b.func_name(fo)] = fo
+  }
+  var seen: Map[Int, Bool] = {}
+  for fo in out {
+    seen[fo] = true
+  }
+  var i = 0
+  while i < out.len() {
+    if let Some(x) = b.sep.get(b.func_name(out[i])) {
+      for s in x.marks {
+        if let Some(fo) = by_name.get(s) {
+          if !seen.contains(fo) {
+            seen[fo] = true
+            out.push(fo)
+          }
+        }
+      }
+    }
+    i += 1
+  }
+  b.fe_stats["sep.mark_closure"] = out.len()
+  out
+}
+
 /// Reads std's facts into b.sep, once.
 fn (var b: Builder) read_sep() {
   if b.sep_read {

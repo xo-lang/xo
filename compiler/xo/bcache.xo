@@ -2630,3 +2630,57 @@ fn near_code_syms(os: Os) -> List[Str] {
   }
   pre
 }
+
+/// Decision 0762 stage 1 (task #1575): the file naming the marked std
+/// trees the last XO_SEP_INLINE build of this program joined, by cache
+/// id, std's record, target and program, so the next build joins them
+/// before its first front end build and builds once where it built
+/// again for them; "" with no std record or no cache.
+fn sep_marks_path(os: Os, c: check.Checker, tests: Bool, tgoos: Str, tgoarch: Str) -> Str {
+  if c.std_header_fp.is_empty() || (os.env.get("XO_FE_CACHE") ?? "") == "off" {
+    return ""
+  }
+  let host = host_os(os)
+  let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
+  if dir.is_empty() {
+    return ""
+  }
+  let k = crypto.sha256("${cache_id(os)}\n${c.std_header_fp}\n${tgoos}/${tgoarch} ${tests}\n${fe_program_id(os, c)}".bytes()).to_hex()[0..32]
+  "${dir}/sep-marks/${k}"
+}
+
+/// The pending objects the marks file at path names (sep_marks_path:
+/// one "file<TAB>declaration index" line each); none when it is absent.
+fn sep_marks_read(os: Os, c: check.Checker, path: Str) -> List[Int] {
+  var out: List[Int] = []
+  // xo:allow XO0903 a hint: with none the build finds its marks itself
+  let s = (os.fs.read(path).ok() ?? b"").to_str() ?? ""
+  if s.is_empty() {
+    return out
+  }
+  var want: Map[Str, Bool] = {}
+  for l in s.split("\n") {
+    if !l.is_empty() {
+      want[l] = true
+    }
+  }
+  for (o, _) in c.tree_pending {
+    let f = c.objs[o].decl_file
+    if f >= 0 && f < c.files.len() && want.contains("${c.files[f].path}\t${c.objs[o].decl_idx}") {
+      out.push(o)
+    }
+  }
+  out
+}
+
+/// Writes the marks file at path naming objs (sep_marks_read's form).
+fn sep_marks_write(os: Os, c: check.Checker, path: Str, objs: List[Int]) {
+  var b = StrBuilder.new()
+  for o in objs {
+    let f = c.objs[o].decl_file
+    if f >= 0 && f < c.files.len() {
+      b.write("${c.files[f].path}\t${c.objs[o].decl_idx}\n")
+    }
+  }
+  cache_put(os, path, b.freeze().bytes())
+}

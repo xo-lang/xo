@@ -96,4 +96,29 @@ func TestSepInlineAfterDefaultBuild(t *testing.T) {
 	if n := stat(log, "sep.inline"); n < 60 {
 		t.Errorf("sep.inline %d, want the row's marked chain (94 on a fresh cache, 2026-11-23)\n%s", n, log)
 	}
+	// the marked chain joined in one round through std's facts
+	// (StdFact.marks, Builder.mark_closure; task #1575): each round is a
+	// whole front end build, and one per link of the chain made the
+	// build 2.3x to 3x slower (build_json 10 rounds, host 1 2026-12-06).
+	// A second round is left for a callee std's optimized body no longer
+	// calls.
+	if n := strings.Count(log, "phase sep_inline_rebuild "); n > 2 {
+		t.Errorf("%d sep_inline_rebuild rounds, want at most 2 (the marked chain joined at once)\n%s", n, log)
+	}
+	// built again: the first build's joined marks (its marks file in the
+	// backend cache, sep_marks_path) are joined before the front end
+	// builds, so it builds once
+	inl2, log2 := build("inl2", "XO_SEP_INLINE=1")
+	if result(inl2) != result(def) {
+		t.Errorf("the second XO_SEP_INLINE=1 build printed %q, the default build %q", inl2, def)
+	}
+	if n := strings.Count(log2, "phase sep_inline_rebuild "); n != 0 {
+		t.Errorf("the second build ran %d sep_inline_rebuild rounds, want 0 (the last build's marks joined first)\n%s", n, log2)
+	}
+	if n := stat(log2, "sep.mark_hint"); n < 60 {
+		t.Errorf("sep.mark_hint %d, want the first build's joined chain\n%s", n, log2)
+	}
+	if n := stat(log2, "sep.inline"); n < 60 {
+		t.Errorf("the second build's sep.inline %d, want the row's marked chain\n%s", n, log2)
+	}
 }

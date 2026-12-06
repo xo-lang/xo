@@ -3624,6 +3624,19 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
   let soft_cpu = o.backend == "amd64"
   // the runtime's overrun check (XO_HEAP_GUARD=1, ssa Builder.heap_guard)
   let heap_guard = !wasm && ((os.env.get("XO_HEAP_GUARD") ?? "") == "1" || o.check_guard)
+  // decision 0762 stage 1: the marked trees the last build of this
+  // program joined, joined before its first build (sep_marks_path), so a
+  // warm build builds once
+  let marks_path = if c.sep_inline { sep_marks_path(os, c, tests, tgoos, tgoarch) } else { "" }
+  var joined: List[Int] = []
+  var hinted = 0
+  if !marks_path.is_empty() {
+    joined = sep_marks_read(os, c, marks_path)
+    hinted = joined.len()
+    for fo in joined {
+      c.need_tree(fo)
+    }
+  }
   var b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps)
   let b0_fn = b.trees_missing_fn
   if b.trees_missing {
@@ -3646,9 +3659,13 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
   var rounds = 0
   while !b.trees_missing && !b.mark_pending.is_empty() && rounds < 16 {
     rounds = rounds + 1
-    let n = b.mark_pending.len()
-    for fo in b.mark_pending {
+    // the marked trees met and every marked tree they reach (std's
+    // facts, Builder.mark_closure): one round for a whole chain
+    let joins = b.mark_closure()
+    let n = joins.len()
+    for fo in joins {
       c.need_tree(fo)
+      joined.push(fo)
     }
     b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps)
     if o.phases {
@@ -3658,6 +3675,11 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
   if c.sep_inline {
     // marked functions the last build met with their trees still pending
     b.fe_stats["sep.mark_left"] = b.mark_pending.len()
+    // the trees the last build's marks file joined before the first build
+    b.fe_stats["sep.mark_hint"] = hinted
+    if rounds > 0 && !marks_path.is_empty() {
+      sep_marks_write(os, c, marks_path, joined)
+    }
   }
   b.imm_rc = o.backend != "llvm"
   b.m.nolibc_start = !wasm && nolibc(os, o, c, tgoos)
