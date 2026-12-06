@@ -59,7 +59,10 @@ lane's `-max`) says why in its report.
   answers repeated lookups inside a module from its cache until a file
   under the module root or std changes (decision 0283 stage 1,
   2026-11-05); without one each lookup checks from cold (0.2 to 0.7 s
-  on compiler/).
+  on compiler/). Opt in (decision 0283 prototype, 2026-12-06): a server
+  started with `XO_SERVE_INPROC=1` also runs `xo test` from a client with
+  `XO_SERVE_TEST=1` in a kept worker (host 1: 465.5 to 336.5 ms a
+  one-line edit of a 10-file module; the worker is about 0.5 GB).
 - `xo api-diff [--json] MODULE REV [REV2]` (decision 0765, task #818,
   2026-11-23): which top level declarations of a std module (`std/json`)
   or a module directory changed since REV (to REV2, default the work

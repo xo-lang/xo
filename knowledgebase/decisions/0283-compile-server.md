@@ -239,3 +239,35 @@ directory. The stages now:
    point 5 (b) to (d) as written. That includes the driver's roughly 115
    exits, which must become returned errors, or a forked child per
    request.
+
+## Prototype: `xo test` through a kept in-process worker (xo-lang-1, 2026-12-06; task #739, owner-approved opt in)
+
+Opt in, both switches needed, nothing changes without them: the server started with
+`XO_SERVE_INPROC=1` runs a forwarded `xo test` in a kept worker, and a client forwards
+`xo test` only with `XO_SERVE_TEST=1` (`XO_TEST_SERVE` is taken by test children).
+
+- compiler/xo main.xo: main's build, run and test tail is `build_run_test(os, args, warm)`,
+  returning the exit status instead of ending the process at each of its exits.
+- compiler/xo testeach.xo: `xo dev test-each` reads one request a line (`OUT\tERR\tWD\tARGS...`),
+  runs `xo test` in process with the parse cache carried between requests, and prints
+  `== done CODE MS N`. Its Os keeps the request's output in memory and writes it to OUT and
+  ERR, also when a build failure deep in the compiler ends the process (ExitProc's exit);
+  relative paths and the working directory are the request's (WdFs); a child process starts
+  in the request's directory unless its Cmd names another (ExitProc.cmd and run).
+- compiler/cli/servers serve.xo: the worker starts on the first request and is kept; a
+  request that ends it is answered with what it wrote and its exit status, and the next
+  request starts a new one.
+- Test: cmd/xo TestServeTestWorker (a passing run as one-shot's, a build failure, a new
+  worker after it, an edited test, `pwd` in a `--real` test and a `use c` module served
+  from a server started elsewhere, a forwarding client).
+
+Measured on host 1 (exclusive timing lease, 2026-12-06; notes t1567/warm2-h1.log): the
+#1567 reproducer (a 10-file module using std/http, std's test variant built), 10
+interleaved one-line body edits: one-shot `xo test` median 465.5 ms (456 to 529), served
+median 336.5 ms (331 to 345), 0.723; outputs identical 10 of 10. The server is 15 MB
+resident, its worker 513 MB. These are paired medians of a workflow, not an `xo bench --ab`.
+
+Known gaps before any default: the worker's memory has no cap; the compiler reads the
+process's directory in many places and the worker covers them through its Os (Fs, Proc),
+so a direct system call that bypasses Os would still see the server's directory; a
+default-on path is the owner's decision.

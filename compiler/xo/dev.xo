@@ -27,6 +27,7 @@ fn dev_cmd(os: Os, args: List[Str]) -> Int {
     // decision 0381)
     "edges" => edges_cmd(os, args[1..])
     "build-each" => build_each_cmd(os, args[1..])
+    "test-each" => test_each_cmd(os, args[1..])
     "stdobj" => stdobj_cmd(os, args[1..])
     "stdcache" => stdcache_cmd(os, args[1..])
     // std's deprecation markers and the deprecate-before-remove check

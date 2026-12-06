@@ -242,6 +242,12 @@ pub fn forward_cli(os: Os, args: List[Str]) -> Int? uses (env, proc, net, fs, st
     if os.stdio.stdout_is_tty() && !format {
       fwd.push("--text")
     }
+  } else if args[0] == "test" {
+    // decision 0283 prototype (task #739): `xo test` through a server
+    // started with XO_SERVE_INPROC=1, only when asked
+    if (os.env.get("XO_SERVE_TEST") ?? "") != "1" || args[1..].any(fn(x) { cmdhelp.is_help_flag(x) }) {
+      return None
+    }
   } else if is_lookup(args[0]) {
     // an agent's lookup (decision 0261) in a module: answered from the
     // server's cache while nothing under the module root changed
@@ -481,6 +487,9 @@ struct Server {
   /// one command at a time: a token in a channel of one
   runs: Chan[Int]
   stop: Atomic[Bool]
+  /// the kept `xo dev test-each` worker of `xo test` requests (decision
+  /// 0283 prototype, XO_SERVE_INPROC=1): none or one
+  worker: Mutex[List[Child]] = Mutex.new([])
 }
 
 fn not_served(code: Int, stderr: Str) -> Resp { Resp{code: code, stderr: stderr} }
@@ -490,7 +499,8 @@ fn run_request(os: Os, ex: Exec, s: Server, args: List[Str], cwd: Str) -> Resp u
   if args.is_empty() {
     return not_served(2, "xo serve: empty command\n")
   }
-  if !(args[0] is "check" | "query") && !is_lookup(args[0]) {
+  let test_inproc = args[0] == "test" && (os.env.get("XO_SERVE_INPROC") ?? "") == "1"
+  if !(args[0] is "check" | "query") && !is_lookup(args[0]) && !test_inproc {
     return not_served(2, "xo serve: ${args[0]} is not served\n")
   }
   // in / form (hostpath.clean): a client's cwd and the server's own name
@@ -502,8 +512,77 @@ fn run_request(os: Os, ex: Exec, s: Server, args: List[Str], cwd: Str) -> Resp u
     return Resp{code: 2, error: "chdir ${cwd}: no such file or directory"}
   }
   s.runs.send(1)
-  let r = run_locked(os, ex, s, args, dir)
+  let r = if test_inproc { run_test_worker(os, ex, s, args, dir) } else { run_locked(os, ex, s, args, dir) }
   let _ = s.runs.recv()
+  r
+}
+
+/// An `xo test` request run by the kept worker (decision 0283 prototype,
+/// task #739): its words after `test`, in dir. The worker is started on
+/// the first request and kept; a request that ends it (a build failure
+/// exits the process) is answered with what the worker wrote to the
+/// request's files before it exited (compiler/xo testeach.xo ExitProc)
+/// and its exit status, and the next request starts a new worker.
+fn run_test_worker(os: Os, ex: Exec, s: Server, args: List[Str], dir: Str) -> Resp uses (proc, fs, env) {
+  if args[1..].any(fn(a) { a.contains("\t") || a.contains("\n") }) || dir.contains("\t") {
+    return run_locked(os, ex, s, args, dir)
+  }
+  // the kept worker, or a new one, in one `with` (the runs token
+  // serializes requests; one `with` keeps the read and the set together)
+  let got: Result[Child, Str] = s.worker.with(fn(var l) {
+    if !l.is_empty() {
+      return Ok(l[0])
+    }
+    var c = os.proc.cmd(ex.program, ["dev", "test-each"])
+    for (k, v) in ex.env {
+      c = c.set_env(k, v)
+    }
+    match c.spawn() {
+      Ok(ch) => {
+        l = [ch]
+        Ok(ch)
+      }
+      Err(e) => Err("${e}")
+    }
+  })
+  let child = match got {
+    Ok(ch) => ch
+    Err(e) => return Resp{code: 2, error: "xo serve: starting the test worker: ${e}"}
+  }
+  let tmp = hostpath.temp_dir(os.env).trim_suffix("/")
+  let out = "${tmp}/xo-serve-test-${child.pid()}.out"
+  let err = "${tmp}/xo-serve-test-${child.pid()}.err"
+  let req = ([out, err, dir] + args[1..]).join("\t") + "\n"
+  var code = -1
+  if child.write(req.bytes()).is_ok() {
+    while true {
+      match child.read_line() {
+        Ok(Some(l)) => {
+          if l.starts_with("== done ") {
+            code = Int.parse(l.trim_prefix("== done ").split(" ")[0]) ?? 1
+            break
+          }
+        }
+        _ => break
+      }
+    }
+  }
+  if code < 0 {
+    // the worker ended (an exit in the build): its status is the
+    // request's, its output is in the files (ExitProc wrote it); the slot
+    // is cleared if it still holds this worker
+    code = child.wait().ok() ?? 1
+    let pid = child.pid()
+    // xo:allow XO0804 the slot is cleared only if it still holds this worker (the pid compared inside), and the runs token serializes requests
+    s.worker.with(fn(var l) {
+      if !l.is_empty() && l[0].pid() == pid {
+        l = []
+      }
+    })
+  }
+  let r = Resp{code: code, stdout: (os.fs.read(out).ok() ?? b"").to_str() ?? "", stderr: (os.fs.read(err).ok() ?? b"").to_str() ?? ""}
+  os.fs.remove(out).ignore_err("the next request writes it again")
+  os.fs.remove(err).ignore_err("the next request writes it again")
   r
 }
 

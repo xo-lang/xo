@@ -1,0 +1,180 @@
+// xo dev test-each (decision 0283 prototype, task #739): a kept worker
+// that runs `xo test` requests one after another in its own process,
+// carrying the checker's parses from one to the next (as build-each), so
+// an edit loop through `xo serve` pays no process start and no std parse
+// per run. Behind XO_SERVE_INPROC=1 on the server; no default changes
+// until measured.
+
+use github.com/xo-lang/xo/compiler/check
+
+/// A Stdio that keeps what a request prints, for the worker to write to
+/// the request's files: the test binaries' output already comes back
+/// through pipes and os.stdio (test.xo run_test_child), so it lands here
+/// too. Nothing to read; never a terminal.
+struct BufStdio {
+  out: Mutex[List[Str]]
+  err: Mutex[List[Str]]
+}
+
+fn (s: BufStdio) print(text: Str) uses stdio { s.out.with(fn(var l) { l.push(text) }) }
+fn (s: BufStdio) println(text: Str) uses stdio { s.out.with(fn(var l) { l.push(text + "\n") }) }
+fn (s: BufStdio) eprint(text: Str) uses stdio { s.err.with(fn(var l) { l.push(text) }) }
+fn (s: BufStdio) eprintln(text: Str) uses stdio { s.err.with(fn(var l) { l.push(text + "\n") }) }
+fn (s: BufStdio) write(data: Bytes) -> () ! IoErr uses stdio {
+  s.out.with(fn(var l) { l.push(data.to_str() ?? "") })
+  Ok(())
+}
+fn (s: BufStdio) read_line() -> Str? ! IoErr uses stdio { Ok(None) }
+fn (s: BufStdio) read_all() -> Str ! IoErr uses stdio { Ok("") }
+fn (s: BufStdio) lines() -> List[Str] ! IoErr uses stdio { Ok([]) }
+fn (s: BufStdio) stdin_is_tty() -> Bool uses stdio { false }
+fn (s: BufStdio) stdout_is_tty() -> Bool uses stdio { false }
+fn (s: BufStdio) stderr_is_tty() -> Bool uses stdio { false }
+fn (s: BufStdio) width() -> Int? uses stdio { None }
+fn (s: BufStdio) read_secret(prompt: Str) -> Str? ! IoErr uses stdio { Ok(None) }
+fn (s: BufStdio) raw_input(on: Bool) -> Bool uses stdio { false }
+fn (s: BufStdio) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { Ok(None) }
+fn (s: BufStdio) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
+
+/// A Proc whose exit first writes what the request printed so far to
+/// its files: a failure deep in the build ends the process (os.proc.exit),
+/// and the request's messages (a compile error's) were lost with the
+/// buffer. Proc's methods use proc alone, so a child sh appends them.
+struct ExitProc {
+  inner: Proc
+  buf: BufStdio
+  out: Str
+  err: Str
+  /// the request's directory: a child starts there unless its Cmd names
+  /// another (a later .dir() wins), as it would under a one-shot xo run
+  /// from that directory; the worker's own directory is the server's
+  wd: Str
+}
+
+fn (p: ExitProc) exit(code: Int) -> Never uses proc {
+  let o = p.buf.out.with(fn(var x) { x.join("") })
+  let e = p.buf.err.with(fn(var x) { x.join("") })
+  let _w = p.inner.run("sh", ["-c", "printf '%s' \"$1\" >> \"$2\"; printf '%s' \"$3\" >> \"$4\"", "sh", o, p.out, e, p.err]).ignore_err("the worker ends either way")
+  p.inner.exit(code)
+}
+fn (p: ExitProc) set_grace(d: Duration) uses proc { p.inner.set_grace(d) }
+fn (p: ExitProc) pid() -> Int uses proc { p.inner.pid() }
+fn (p: ExitProc) ppid() -> Int uses proc { p.inner.ppid() }
+fn (p: ExitProc) usage() -> ProcUsage uses proc { p.inner.usage() }
+fn (p: ExitProc) children_usage() -> ProcUsage uses proc { p.inner.children_usage() }
+fn (p: ExitProc) run(cmd: Str, args: List[Str]) -> ProcOutput ! ProcErr uses proc { p.inner.cmd(cmd, args).dir(p.wd).set_env("PWD", p.wd).output() }
+fn (p: ExitProc) only(cmds: List[Str]) -> Proc { ExitProc{inner: p.inner.only(cmds), buf: p.buf, out: p.out, err: p.err, wd: p.wd} }
+fn (p: ExitProc) cmd(name: Str, args: List[Str] = []) -> Cmd { p.inner.cmd(name, args).dir(p.wd).set_env("PWD", p.wd) }
+fn (p: ExitProc) pipeline(cmds: List[Cmd]) -> ProcOutput ! ProcErr uses proc { p.inner.pipeline(cmds) }
+fn (p: ExitProc) kill(pid: Int, signal: Str = "TERM") -> () ! ProcErr uses proc { p.inner.kill(pid, signal) }
+fn (p: ExitProc) notify(signals: List[Signal]) -> Chan[Signal] uses proc { p.inner.notify(signals) }
+fn (p: ExitProc) stop_notify(c: Chan[Signal]) uses proc { p.inner.stop_notify(c) }
+fn (p: ExitProc) ignore(signals: List[Signal]) uses proc { p.inner.ignore(signals) }
+fn (p: ExitProc) ignored(s: Signal) -> Bool uses proc { p.inner.ignored(s) }
+fn (p: ExitProc) reset(signals: List[Signal]) uses proc { p.inner.reset(signals) }
+fn (p: ExitProc) request_stop() uses proc { p.inner.request_stop() }
+
+/// os with its standard streams kept in b, and an exit that writes them to
+/// the files out and err first.
+fn with_buf_stdio(os: Os, b: BufStdio, out: Str, err: Str, wd: Str) -> Os {
+  Os{net: os.net, fs: WdFs{inner: os.fs, wd: wd}, clock: os.clock, rand: os.rand, env: os.env, proc: ExitProc{inner: os.proc, buf: b, out: out, err: err, wd: wd}, stdio: b, secrets: os.secrets, tasks: os.tasks}
+}
+
+/// test_each_cmd is `xo dev test-each`: reads request lines from
+/// standard input, `OUT<tab>ERR<tab>WD<tab>ARG...` (ARG... the words
+/// after `xo test`), runs each as `xo test --wd=WD ARG...` in this
+/// process, writes what it printed to the files OUT and ERR, and prints
+/// `== done CODE` with its exit status. A request that ends the process
+/// (a compile error, a bad flag: failures deep in the build call
+/// os.proc.exit) ends the worker after writing what it printed to OUT and
+/// ERR (ExitProc); its caller starts another (as xo dev goldens with
+/// build-each).
+fn test_each_cmd(os: Os, args: List[Str]) -> Int {
+  if !args.is_empty() {
+    os.stdio.eprintln("usage: xo dev test-each (requests on standard input)")
+    return 2
+  }
+  let warm = Mutex[Map[Str, check.ParseEntry]].new({})
+  var n = 0
+  while true {
+    // xo:allow XO0903 end of input or an error ends the worker
+    let line = os.stdio.read_line().ok() ?? None
+    let l = match line {
+      Some(l) => l
+      None => break
+    }
+    let f = l.split("\t")
+    if f.len() < 3 {
+      os.stdio.println("== bad request")
+      continue
+    }
+    n += 1
+    let b = BufStdio{out: Mutex[List[Str]].new([]), err: Mutex[List[Str]].new([])}
+    let t0 = os.clock.now()
+    let code = match build_run_test(with_buf_stdio(os, b, f[0], f[1], f[2]), ["test", "--wd=${f[2]}"] + f[3..], Some(warm)) {
+      Ok(c) => c
+      Err(e) => {
+        b.eprintln("xo: ${e}")
+        1
+      }
+    }
+    let out = b.out.with(fn(var x) { x.join("") })
+    let err = b.err.with(fn(var x) { x.join("") })
+    os.fs.write(f[0], out.bytes()).ignore_err("the caller reads what is there")
+    os.fs.write(f[1], err.bytes()).ignore_err("the caller reads what is there")
+    let ms = (os.clock.now() - t0).millis()
+    os.stdio.println("== done ${code} ${ms} ${n}")
+  }
+  0
+}
+
+/// The request's directory as the worker's working directory: a relative
+/// path is the request's, and cwd_path answers it. The compiler reads the
+/// process's directory in many places (opts.xo Opts.wd, check main.xo,
+/// bcache.xo); a worker started elsewhere (the server's directory) found
+/// no tests in the request's module (TestServeTestWorker, 2026-12-06).
+struct WdFs {
+  inner: Fs
+  wd: Str
+}
+
+fn (f: WdFs) at(path: Str) -> Str {
+  if path.is_empty() || path == "." {
+    return f.wd
+  }
+  if is_abs_path(path) { path } else { "${f.wd}/${path.trim_prefix("./")}" }
+}
+fn (f: WdFs) sub(dir: Str) -> Fs { f.inner.sub(f.at(dir)) }
+fn (f: WdFs) cwd() -> Fs { f.inner.sub(f.wd) }
+fn (f: WdFs) cwd_path() -> Str ! FsErr { Ok(f.wd) }
+fn (f: WdFs) read_only() -> Fs { WdFs{inner: f.inner.read_only(), wd: f.wd} }
+fn (f: WdFs) write_only() -> Fs { WdFs{inner: f.inner.write_only(), wd: f.wd} }
+fn (f: WdFs) case_sensitive() -> Bool { f.inner.case_sensitive() }
+fn (f: WdFs) stat(path: Str) -> FileInfo? ! FsErr uses fs.read { f.inner.stat(f.at(path)) }
+fn (f: WdFs) exists(path: Str) -> Bool ! FsErr uses fs.read { f.inner.exists(f.at(path)) }
+fn (f: WdFs) disk_usage(path: Str) -> DiskUsage ! FsErr uses fs.read { f.inner.disk_usage(f.at(path)) }
+fn (f: WdFs) read(path: Str) -> Bytes ! FsErr uses fs.read { f.inner.read(f.at(path)) }
+fn (f: WdFs) read_text(path: Str) -> Str ! FsErr uses fs.read { f.inner.read_text(f.at(path)) }
+fn (f: WdFs) read_dir(dir: Str) -> List[FileInfo] ! FsErr uses fs.read { f.inner.read_dir(f.at(dir)) }
+fn (f: WdFs) walk(dir: Str) -> List[FileInfo] ! FsErr uses fs.read { f.inner.walk(f.at(dir)) }
+fn (f: WdFs) write(path: Str, data: Bytes) -> () ! FsErr uses fs.write { f.inner.write(f.at(path), data) }
+fn (f: WdFs) create_temp(dir: Str, prefix: Str) -> Str ! FsErr uses fs.write { f.inner.create_temp(if dir.is_empty() { dir } else { f.at(dir) }, prefix) }
+fn (f: WdFs) rename(from: Str, to: Str) -> () ! FsErr uses fs.write { f.inner.rename(f.at(from), f.at(to)) }
+fn (f: WdFs) remove(path: Str) -> () ! FsErr uses fs.write { f.inner.remove(f.at(path)) }
+fn (f: WdFs) remove_all(path: Str) -> () ! FsErr uses fs.write { f.inner.remove_all(f.at(path)) }
+fn (f: WdFs) create_dir_all(dir: Str) -> () ! FsErr uses fs.write { f.inner.create_dir_all(f.at(dir)) }
+fn (f: WdFs) set_modified(path: Str, t: Time) -> () ! FsErr uses fs.write { f.inner.set_modified(f.at(path), t) }
+fn (f: WdFs) open(path: Str) -> File ! FsErr uses fs.read { f.inner.open(f.at(path)) }
+fn (f: WdFs) create(path: Str) -> File ! FsErr uses fs.write { f.inner.create(f.at(path)) }
+fn (f: WdFs) open_append(path: Str) -> File ! FsErr uses fs.write { f.inner.open_append(f.at(path)) }
+fn (f: WdFs) open_rw(path: Str) -> File ! FsErr uses fs.write { f.inner.open_rw(f.at(path)) }
+fn (f: WdFs) create_new(path: Str) -> File ! FsErr uses fs.write { f.inner.create_new(f.at(path)) }
+fn (f: WdFs) append(path: Str, data: Bytes) -> () ! FsErr uses fs.write { f.inner.append(f.at(path), data) }
+fn (f: WdFs) copy(from: Str, to: Str) -> () ! FsErr uses fs { f.inner.copy(f.at(from), f.at(to)) }
+fn (f: WdFs) mode(path: Str) -> Int ! FsErr uses fs.read { f.inner.mode(f.at(path)) }
+fn (f: WdFs) set_mode(path: Str, mode: Int) -> () ! FsErr uses fs.write { f.inner.set_mode(f.at(path), mode) }
+fn (f: WdFs) symlink(target: Str, link: Str) -> () ! FsErr uses fs.write { f.inner.symlink(target, f.at(link)) }
+fn (f: WdFs) read_link(path: Str) -> Str? ! FsErr uses fs.read { f.inner.read_link(f.at(path)) }
+fn (f: WdFs) glob(pattern: Str) -> List[Str] ! FsErr uses fs.read { f.inner.glob(f.at(pattern)) }
+fn (f: WdFs) lock(path: Str) -> FileLock ! FsErr uses fs.write { f.inner.lock(f.at(path)) }
+fn (f: WdFs) try_lock(path: Str) -> FileLock? ! FsErr uses fs.write { f.inner.try_lock(f.at(path)) }

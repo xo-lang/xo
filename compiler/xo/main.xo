@@ -192,13 +192,27 @@ fn main(os0: Os) ! {
     os.stdio.eprint("xo: unknown command ${(if args.is_empty() { "" } else { args[0] }).quote()}\n\n${cmdhelp.top()}")
     os.proc.exit(2)
   }
+  os.proc.exit(build_run_test(os, args, None)?)
+}
+
+/// The build, run, asm, keys and test commands (main, from parse_args
+/// on): the exit status. A function, not main's tail, so a kept worker
+/// (xo dev test-each, decision 0283 prototype) runs `xo test` in its own
+/// process one request after another; failures deep in the build still
+/// end the process. warm: the checker's parses a worker carries from one
+/// request to the next (as build_each_one), or None.
+fn build_run_test(os: Os, args: List[Str], warm: Mutex[Map[Str, check.ParseEntry]]?) -> Int ! FsErr {
   var o = parse_args(os, args)
+  if let Some(w) = warm {
+    o.parse_cache = w.with(fn(var m) { m })
+    o.reuse_parse = true
+  }
   // a background std build's warm build (stdcache.xo std_variant_peek):
   // the build the user ran, its output to a throwaway path, run nothing
   let warm_out = os.env.get("XO_STD_BG_WARM_OUT") ?? ""
   if !warm_out.is_empty() && (os.env.get("XO_STD_BG_CHILD") ?? "") == "1" {
     if o.watch || !o.profile.is_empty() || !(o.cmd is "build" | "run") {
-      os.proc.exit(0)
+      return 0
     }
     o.cmd = "build"
     o.out = warm_out
@@ -211,7 +225,7 @@ fn main(os0: Os) ! {
     // starts, so xo runs itself again with XO_PROF set; XO_PROF_SELF keeps
     // that run from doing the same (it drops XO_PROF from its own
     // environment once armed).
-    os.proc.exit(profile_self(os, o, args))
+    return profile_self(os, o, args)
   }
   // the tests `xo test --watch` selected (decision 0267)
   for name in (os.env.get("XO_TEST_ONLY") ?? "").split("\n") {
@@ -223,21 +237,21 @@ fn main(os0: Os) ! {
     // decision 0267: build and run (or test), watch, rebuild, restart
     // when the program changed (run only the tests a change reaches)
     if o.cmd == "run" {
-      os.proc.exit(watch_run(os, o, args))
+      return watch_run(os, o, args)
     }
     if o.cmd == "test" {
-      os.proc.exit(watch_test(os, o, args))
+      return watch_test(os, o, args)
     }
     os.stdio.eprintln("xo ${o.cmd}: --watch is a flag of xo run and xo test")
-    os.proc.exit(2)
+    return 2
   }
   if !o.since.is_empty() {
     // decision 0701: one run of the tests a change since BASE reaches
     if o.cmd != "test" {
       os.stdio.eprintln("xo ${o.cmd}: --since is a flag of xo test")
-      os.proc.exit(2)
+      return 2
     }
-    os.proc.exit(since_test(os, o, args))
+    return since_test(os, o, args)
   }
   if o.cmd == "test" && o.dirs.len() == 1 && o.walk.len() == 1 {
     // decision 0515 point 5: a walk of a workspace of PER_MODULE_MIN
@@ -245,7 +259,7 @@ fn main(os0: Os) ! {
     // holds every member at once
     if let Some((base, members)) = core.test_split(os, core_ctx(os, o), o.dirs[0]) {
       if members.len() >= core.PER_MODULE_MIN {
-        os.proc.exit(test_per_member(os, o, args, base, members))
+        return test_per_member(os, o, args, base, members)
       }
     }
   }
@@ -271,7 +285,7 @@ fn main(os0: Os) ! {
   }
   if o.cmd == "keys" {
     keys(os, ctx, o.cc)?
-    return
+    return 0
   }
   let what = if o.cmd == "asm" { "build" } else { o.cmd }
   // cmd/xo's checks of the flags, before anything is built
@@ -298,35 +312,35 @@ fn main(os0: Os) ! {
     // the Go backend (compiler/gen, std/rt) was removed in 0.56
     // (decision 0746 stage 4)
     os.stdio.eprintln("xo ${what}: --backend=go: the Go backend was removed in Xo 0.56 (decision 0746); build with the native backend (the default) or --backend=llvm")
-    os.proc.exit(2)
+    return 2
   }
   // --ring (core 11.3, task #844): a built binary's effect rings
   if o.ring && (o.cmd != "build" || backend == "go" || backend == "wasm" || o.topts.seed != 0) {
     os.stdio.eprintln("xo ${what}: --ring is a flag of xo build for the native backends (arm64, amd64, llvm), not with --seed; xo run --record records a whole run")
-    os.proc.exit(2)
+    return 2
   }
   // --record (decision 0350 stage 5): a native recording is written on
   // Linux and macOS only (std/native/llrt fxrec.xo start); elsewhere the
   // run went unrecorded without a word (task #1136)
   if o.cmd == "run" && !o.record.is_empty() && !(goos is "linux" | "darwin") {
     os.stdio.eprintln("xo run: --record records on Linux and macOS only (decision 0350); not on ${goos}")
-    os.proc.exit(2)
+    return 2
   }
   // --check (decision 0638): the checks each backend has
   if let Some(why) = check_refusal(o, backend) {
     os.stdio.eprintln("xo ${what}: ${why}")
-    os.proc.exit(2)
+    return 2
   }
   if o.list_inputs && o.cmd == "build" {
     list_inputs(os, o, backend)
-    return
+    return 0
   }
   // --opt (decision 0354): the LLVM backend's levels; the native
   // backends take O0 only, which keeps named variables live for the
   // debugger (ADR 0777)
   if !o.opt.is_empty() && o.opt != "O0" && (backend is "arm64" | "amd64") {
     os.stdio.eprintln("xo ${what}: --opt=${o.opt}: the ${backend} backend takes only --opt=O0 (named variables kept live for the debugger; O1 to O3 are for --backend=llvm)")
-    os.proc.exit(2)
+    return 2
   }
   if o.cmd == "build" && (o.ci || o.release) {
     // cmd/xo runBuild: a release (or --ci) build fails while a workspace
@@ -335,38 +349,38 @@ fn main(os0: Os) ! {
     let cx = core_ctx(os, o)
     let code = core.release_check(os, cx, o.dirs, o.json, if o.release { "--release" } else { "--ci" })
     if code != 0 {
-      os.proc.exit(code)
+      return code
     }
     if o.ci {
       let code2 = core.ci_check(os, cx, o.dirs, o.json)
       if code2 != 0 {
-        os.proc.exit(code2)
+        return code2
       }
     }
   }
   if !(backend is "arm64" | "amd64" | "llvm" | "riscv64") && !(backend == "wasm" && (o.cmd == "build" || o.cmd == "test")) {
-    fail(os, "--backend=${backend}: want native, arm64, amd64, or llvm for build, run, and test, or wasm for build and test")
+    return fail_status(os, "--backend=${backend}: want native, arm64, amd64, or llvm for build, run, and test, or wasm for build and test")
   }
   if backend == "wasm" && o.cmd == "test" && (os.env.get("XO_TEST_EXEC") ?? "").fields().is_empty() {
     // the test module runs under a WASI runner, as `go test -exec` names
     // one: compiler/wasm/run.mjs in the repository (Node's WASI)
-    fail(os, "xo test --backend=wasm runs the tests under a WASI runner: set XO_TEST_EXEC to one, such as \"node compiler/wasm/run.mjs\" (an absolute path)")
+    return fail_status(os, "xo test --backend=wasm runs the tests under a WASI runner: set XO_TEST_EXEC to one, such as \"node compiler/wasm/run.mjs\" (an absolute path)")
   }
   if !(o.assembler is "" | "cc" | "macho") {
-    fail(os, "--as=${o.assembler}: want cc or macho")
+    return fail_status(os, "--as=${o.assembler}: want cc or macho")
   }
   if !(o.linker is "" | "cc" | "macho") {
-    fail(os, "--ld=${o.linker}: want cc or macho")
+    return fail_status(os, "--ld=${o.linker}: want cc or macho")
   }
   // the arm64 backend's --race (decision 0273 parts 2 and 3): its
   // ThreadSanitizer calls, linked by Xo's linker with the runtime
   // race_runtime finds; amd64's on darwin, Linux and Windows (Go's
   // race_windows_amd64.syso)
   if o.race && !(backend is "llvm" | "arm64" | "amd64") {
-    fail(os, "the ${backend} backend does not support --race: use --backend=llvm (ThreadSanitizer)")
+    return fail_status(os, "the ${backend} backend does not support --race: use --backend=llvm (ThreadSanitizer)")
   }
   if o.holes && backend == "wasm" {
-    fail(os, "the wasm backend does not support --holes")
+    return fail_status(os, "the wasm backend does not support --holes")
   }
   // a run cache hit kept for XO_BACKEND_CACHE=verify (decision 0360)
   var verify_hit: RunHit? = None
@@ -396,7 +410,7 @@ fn main(os0: Os) ! {
         let code = run_tests_cached(os, ctx, o.run_key, result_key(os, ctx, o.run_key, hto, o.std_module, abs_path(o.wd, o.std), 0, hit.tests), hit.bin, hit.tests, hto)
         prof_tests(os, o.topts)
         os.fs.remove(hit.bin).ignore_err("a prune removes it later")
-        os.proc.exit(code)
+        return code
       }
       lap(os, o.phases, "run_cache_miss", t0)
       say_run_miss(os, ctx, o, args, backend)
@@ -411,7 +425,7 @@ fn main(os0: Os) ! {
     let groups = backend_groups(ts)
     if groups.len() > 1 || (groups.len() == 1 && groups[0].0.is_empty()) {
       build_by_backend(os, ctx, o, groups)
-      return
+      return 0
     }
   }
   if o.cmd == "build" || (o.cmd == "run" && o.out.is_empty()) {
@@ -436,7 +450,7 @@ fn main(os0: Os) ! {
           replay_output(os, hit.output)
           let code = run_built(os, o, hit.bin)
           os.fs.remove(hit.bin).ignore_err("a prune removes it later")
-          os.proc.exit(code)
+          return code
         }
         let od = out_dir_free(os, o)
         let ok = whole_build_hit(os, hit, od)
@@ -456,14 +470,14 @@ fn main(os0: Os) ! {
               if !rt.is_empty() {
                 let rerr = race_rt_beside(os, rt, if od.is_empty() { p0 } else { "${od}/${base_name(p0)}" })
                 if !rerr.is_empty() {
-                  fail(os, rerr)
+                  return fail_status(os, rerr)
                 }
               }
             }
           }
         }
         if ok {
-          return
+          return 0
         }
       }
       lap(os, o.phases, "run_cache_miss", t0)
@@ -507,7 +521,7 @@ fn main(os0: Os) ! {
     // "--ld=macho links no C sources" on linux and "--race on the arm64
     // backend links with Xo's linker" on darwin (task #558, 2026-11-20)
     if o.cc.is_empty() && find_clang(os).is_empty() {
-      fail(os, "--race: this program compiles C sources (`use c`), so it builds with the LLVM backend, which needs clang: install it or set XO_CLANG")
+      return fail_status(os, "--race: this program compiles C sources (`use c`), so it builds with the LLVM backend, which needs clang: install it or set XO_CLANG")
     }
     backend = "llvm"
     nb = build_native(whole_os, ctx, o, backend)
@@ -516,9 +530,12 @@ fn main(os0: Os) ! {
     // a program that uses C links with cc, which cannot read std's store:
     // the default's build is the whole program's instead
     if !sepcomp_facts_path(whole_os).is_empty() {
-      fail(os, "XO_SEPCOMP: a program that uses C (`use c`) is linked by cc, which cannot read std's store; build it with XO_SEPCOMP=0")
+      return fail_status(os, "XO_SEPCOMP: a program that uses C (`use c`) is linked by cc, which cannot read std's store; build it with XO_SEPCOMP=0")
     }
     nb = build_native(whole_os, ctx, o, backend)
+  }
+  if let Some(w) = warm {
+    w.with(fn(var m) { m = nb.pc })
   }
   if let Some(st) = ctx.cstats {
     os.stdio.eprint(cache_stats_text(st))
@@ -530,7 +547,7 @@ fn main(os0: Os) ! {
     // std's test variant (decision 0436, xo dev stdobj --test): the
     // build is the product (std's objects or facts), its binary not a
     // program to run
-    os.proc.exit(0)
+    return 0
   }
   if o.cmd == "test" {
     var to = o.topts
@@ -548,14 +565,15 @@ fn main(os0: Os) ! {
       // a raw trace per test process (decision 0240)
       os.stdio.eprintln("xo test: execution traces in ${trace_path(to).replace("%p", "<pid>")}; read one with `xo trace FILE`")
     }
-    os.proc.exit(code)
+    return code
   }
   if o.cmd == "run" {
     let pdbs = start_pdbs(os, ctx)
     let code = run_built(os, o, nb.bin)
     wait_pdbs(os, "xo run", pdbs)
-    os.proc.exit(code)
+    return code
   }
+  0
 }
 
 /// Makes the PDBs the link left for later (ld.xo finish_pdbs) beside the
@@ -4169,6 +4187,12 @@ fn ir_failure_sources(os: Os, m: ssa.Module, msg: Str) -> Str {
 fn fail(os: Os, msg: Str) -> Never {
   os.stdio.eprintln("xo: ${msg}")
   os.proc.exit(1)
+}
+
+/// fail's message, and its exit status for the caller to return.
+fn fail_status(os: Os, msg: Str) -> Int {
+  os.stdio.eprintln("xo: ${msg}")
+  1
 }
 
 /// fail, after removing a build's private work directories dirs (task
