@@ -77,3 +77,21 @@ func TestFullYmlShaCheck(t *testing.T) {
 		}
 	}
 }
+
+// TestFullYmlUploadsStepLogs: each unit's gate.sh step logs (STEP.txt, the
+// go test output behind a "STEP: FAIL" line) go to a runner directory
+// that the artifact uploads (task #1563: run 47613417632's artifacts had
+// only the FAIL headers, so no failure could be read)
+func TestFullYmlUploadsStepLogs(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "full.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, `XO_GATE_LOGS="$RUNNER_TEMP/gate-logs"`) {
+		t.Error(`full.yml: gate.sh runs without XO_GATE_LOGS="$RUNNER_TEMP/gate-logs"`)
+	}
+	if !strings.Contains(s, "${{ runner.temp }}/gate-logs/*.txt") {
+		t.Error("full.yml: the artifact leaves out ${{ runner.temp }}/gate-logs/*.txt")
+	}
+}
