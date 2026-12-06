@@ -547,16 +547,11 @@ pub fn (var s: Server[M, E, sx]) receive(up: Up[E]) -> Down[M, E] uses sx {
 
 /// receive for a client acting as principal (decision 0664): a client id
 /// belongs to the principal of its first call, and None answers another
-/// principal using it. Each next Msg that allow refuses is acknowledged,
-/// counted in the reply's refused and logged as refused, not applied.
-pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? uses sx {
-  s.receive_why(up, principal, fn(m: M, p: Str, e: E) -> Str? { if allow(m, p, e) { None } else { Some("") } })
-}
-
-/// receive_as with a reason (decision 0787): why answers None to apply a
-/// Msg, or Some(reason) to refuse it; the reply's refusals carry each
-/// refused seq and its reason, and the log entry keeps the reason.
-pub fn (var s: Server[M, E, sx]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? uses sx {
+/// principal using it. allow answers None to apply each next Msg, or
+/// Some(reason) to refuse it (decisions 0664, 0787): a refused Msg is
+/// acknowledged, counted in the reply's refused, named with its reason in
+/// the reply's refusals and logged as refused with the reason, not applied.
+pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Str?) -> Down[M, E]? uses sx {
   if s.is_forgotten(up) {
     return Some(s.reply(up.client, up.ver) with {forgotten: true})
   }
@@ -569,7 +564,7 @@ pub fn (var s: Server[M, E, sx]) receive_why(up: Up[E], principal: Str, why: fn(
     let last = s.last_seq.get(up.client) ?? 0
     if e.seq == last + 1 {
       s.last_seq.put(up.client, e.seq)
-      match why(s.model, principal, e.msg) {
+      match allow(s.model, principal, e.msg) {
         None => {
           s.model = s.app.step(s.model, e.msg)
           s.log.push(Entry{ver: s.version() + 1, client: up.client, seq: e.seq, msg: e.msg})
@@ -940,13 +935,8 @@ pub fn (var c: Scope[M, E, fx, sx]) receive(up: Up[E]) -> Down[M, E] ! Str uses 
 }
 
 /// Server.receive_as through the store.
-pub fn (var c: Scope[M, E, fx, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? ! Str uses (sync, fx, sx) {
+pub fn (var c: Scope[M, E, fx, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses (sync, fx, sx) {
   c.commit(principal, fn(var s) { s.receive_as(up, principal, allow) })
-}
-
-/// Server.receive_why through the store.
-pub fn (var c: Scope[M, E, fx, sx]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses (sync, fx, sx) {
-  c.commit(principal, fn(var s) { s.receive_why(up, principal, why) })
 }
 
 /// Server.apply through the store.
@@ -2026,10 +2016,9 @@ pub struct Host[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Eff
   // Decision 0664: the principal of a request (None: 401), who may send
   // which Msg, and what each principal sees.
   auth: (fn(http.Request) -> Str? uses sync)?
-  allow: (fn(M, Str, E) -> Bool)?
-  // Decision 0787: allow with a reason (None applies the Msg, Some(why)
-  // refuses it and the client shows why).
-  refuse: (fn(M, Str, E) -> Str?)? = None
+  // Decision 0787: None applies a Msg, Some(reason) refuses it and the
+  // client shows the reason.
+  allow: (fn(M, Str, E) -> Str?)?
   redact: (fn(M, Str) -> M)?
   // Decision 0659 point 5 (query subscriptions): the part of the model a
   // page with this query replicates, after redact; None for all of it.
@@ -2103,12 +2092,12 @@ struct Waiting[M: Json, E: Json, sx: Effects] {
 /// A host for app starting at app.init: one instance, its log in memory.
 /// scope_of puts each page in a scope of its own (a room, a tenant, a
 /// user), of which the instance keeps at most max_scopes.
-pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None, refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, sync, sync, sync, cx, sx] {
+pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Str?)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None) -> Host[M, E, sync, sync, sync, cx, sx] {
   let subs = Mutex[Map[Int, Sub]].new({})
   let slots = Mutex[Map[Str, Slot[M, E, sync, sx]]].new({})
   let uslots = Mutex[Map[Str, Slot[Str, Str, sync, ()]]].new({})
   let bus = local_bus_of([waker(slots, uslots, subs)])
-  host_core(app, memory_store(), bus, "", scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {commands: commands, refuse: refuse}
+  host_core(app, memory_store(), bus, "", scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {commands: commands}
 }
 
 /// A host whose scopes live in store, hearing other instances' appends on
@@ -2116,12 +2105,12 @@ pub fn host[M: Json, E: Json, cx: Effects, sx: Effects](app: App[M, E, sx], titl
 /// behind a load balancer. `scope` is the scope of every page without
 /// scope_of. The Host performs what the store and bus perform (a memory
 /// store: sync; a networked one: net).
-pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], store: Store[fx], bus: Bus[bx], scope: Str = "", title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, lease: Lease[lx]? = None, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None, refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, fx, bx, lx, cx, sx] uses bx {
+pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], store: Store[fx], bus: Bus[bx], scope: Str = "", title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"", auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Str?)? = None, redact: (fn(M, Str) -> M)? = None, signin_url: Str = "", keep: Int = 10000, scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, lease: Lease[lx]? = None, commands: Commands[M, E, cx]? = None, subset: (fn(M, url.Values) -> M)? = None) -> Host[M, E, fx, bx, lx, cx, sx] uses bx {
   let subs = Mutex[Map[Int, Sub]].new({})
   let slots = Mutex[Map[Str, Slot[M, E, fx, sx]]].new({})
   let uslots = Mutex[Map[Str, Slot[Str, Str, fx, ()]]].new({})
   (bus.subscribe)(waker(slots, uslots, subs))
-  host_core(app, store, bus, scope, scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {lease: lease, commands: commands, refuse: refuse}
+  host_core(app, store, bus, scope, scope_of, max_scopes, slots, uslots, subs, title, css, max_batch, client, auth, allow, redact, signin_url, keep, subset) with {lease: lease, commands: commands}
 }
 
 // What a Host hears from its bus: each instance's append (this one's
@@ -2172,7 +2161,7 @@ fn waker[M: Json, E: Json, fx: Effects, sx: Effects](slots: Mutex[Map[Str, Slot[
   }
 }
 
-fn host_core[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], st: Store[fx], b: Bus[bx], scope: Str, scope_of: (fn(Str, Str) -> Str?)?, max_scopes: Int, slots: Mutex[Map[Str, Slot[M, E, fx, sx]]], uslots: Mutex[Map[Str, Slot[Str, Str, fx, ()]]], subs: Mutex[Map[Int, Sub]], title: Str, css: Str, max_batch: Int, client: Bytes, auth: (fn(http.Request) -> Str? uses sync)?, allow: (fn(M, Str, E) -> Bool)?, redact: (fn(M, Str) -> M)?, signin_url: Str, keep: Int, subset: (fn(M, url.Values) -> M)?) -> Host[M, E, fx, bx, lx, cx, sx] {
+fn host_core[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects, sx: Effects](app: App[M, E, sx], st: Store[fx], b: Bus[bx], scope: Str, scope_of: (fn(Str, Str) -> Str?)?, max_scopes: Int, slots: Mutex[Map[Str, Slot[M, E, fx, sx]]], uslots: Mutex[Map[Str, Slot[Str, Str, fx, ()]]], subs: Mutex[Map[Int, Sub]], title: Str, css: Str, max_batch: Int, client: Bytes, auth: (fn(http.Request) -> Str? uses sync)?, allow: (fn(M, Str, E) -> Str?)?, redact: (fn(M, Str) -> M)?, signin_url: Str, keep: Int, subset: (fn(M, url.Values) -> M)?) -> Host[M, E, fx, bx, lx, cx, sx] {
   if app.user.is_some() && auth.is_none() {
     fault("std/ui: App.with_user needs auth: each principal's state is its own")
   }
@@ -2797,7 +2786,6 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
   let hh = h
   let auth = h.auth
   let allow = h.allow
-  let refuse = h.refuse
   let shaped = h.shaped()
   let signin = h.signin_url
   // The principal of req: "" without auth, None when auth refuses it.
@@ -2871,15 +2859,10 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
       return http.text(400, "std/ui: ${SERVER_CLIENT} is the server's own client id")
     }
     let p = who(req) ?? return http.text(401, "std/ui: sign in first")
-    let checked = auth.is_some() || allow.is_some() || refuse.is_some()
+    let checked = auth.is_some() || allow.is_some()
     let why = fn(m: M, q: Str, e: E) -> Str? {
-      if let Some(a) = allow {
-        if !a(m, q, e) {
-          return Some("")
-        }
-      }
-      match refuse {
-        Some(r) => r(m, q, e)
+      match allow {
+        Some(a) => a(m, q, e)
         None => None
       }
     }
@@ -2942,14 +2925,14 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
         if let Err(e) = c.fresh(latest, again: again) {
           return Err(e)
         }
-        Ok(if checked { c.s.receive_why(up, p, why) } else { Some(c.s.receive(up)) })
+        Ok(if checked { c.s.receive_as(up, p, why) } else { Some(c.s.receive(up)) })
       })
     } else {
       // group commit: the sync waits in the scope's queue, and the request
       // that finds no writer appends everything queued, round after round
       let mine = Chan[Result[Down[M, E]?, Str]].new(cap: 1)
       let run = fn(var s: Server[M, E, sx]) -> Down[M, E]? uses sx {
-        if checked { s.receive_why(up, p, why) } else { Some(s.receive(up)) }
+        if checked { s.receive_as(up, p, why) } else { Some(s.receive(up)) }
       }
       sl.queue.with(fn(var q) { q.push(Waiting{change: Change{principal: p, run: run}, out: mine}) })
       hh.write_queued(key, sl)

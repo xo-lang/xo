@@ -1,5 +1,21 @@
 # std/ui changes
 
+## 2026-12-05: breaking: allow returns the refusal reason; refuse and receive_why are gone (decision 0787 amendment)
+
+- Kind: breaking
+- Commit: this push
+- Found by: owner, xw ask #721 answered A (decision 0787 said "allow returns an optional reason"; the first push kept allow as Bool beside a refuse option)
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "receive_as refuses with a reason, kept in the log and the reply (decision 0787)", "a Host's allow answers each refused seq and its reason over HTTP, without auth (decision 0787)"; examples/ui-shop shop_test.xo
+- Shipped in: not yet released
+
+`host(..., allow: Some(f))`, `host_with` and `Server.receive_as` /
+`Scope.receive_as` take `f(model, principal, msg) -> Str?`: None applies
+the Msg, Some(reason) refuses it and the page shows the reason. To
+update: an allow that returned `true` returns `None`, one that returned
+`false` returns `Some("why")` (or `Some("")`); `refuse: Some(f)` becomes
+`allow: Some(f)`, and `receive_why(...)` becomes `receive_as(...)`.
+
 ## 2026-12-05: feature: a path view's unknown path answers 404, and user state with paths
 
 - Kind: feature

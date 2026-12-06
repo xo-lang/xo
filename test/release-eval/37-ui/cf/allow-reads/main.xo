@@ -19,8 +19,8 @@ fn vw(m: M) -> ui.Html {
   ui.text("${m.n}")
 }
 
-fn bad_allow(m: M, p: Str, e: E) -> Bool {
-  m.key == p
+fn bad_allow(m: M, p: Str, e: E) -> Str? {
+  if m.key == p { None } else { Some("") }
 }
 
 fn main() {

@@ -12719,8 +12719,7 @@ fn (s: Server[M, E]) version() -> Int
 fn (s: Server[M, E]) applied(client: Str) -> Int
 fn (var s: Server[M, E]) receive(up: Up[E]) -> Down[M, E]
 fn (var s: Server[M, E]) apply(msg: E)
-fn (var s: Server[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]?   // None: another principal's client
-fn (var s: Server[M, E]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]?   // Some(reason) refuses (0787)
+fn (var s: Server[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Str?) -> Down[M, E]?   // None: another principal's client; allow's Some(reason) refuses (0787)
 fn (s: Server[M, E]) reply(client: Str, ver: Int) -> Down[M, E]
 fn (var s: Server[M, E]) compact(keep: Int)
 fn (var s: Server[M, E]) forget(client: Str)   // drops the id's seq, principal and base seq; never SERVER_CLIENT (task #888)
@@ -12740,9 +12739,8 @@ fn (var r: Replica[M, E]) renew(client: Str) // a new id, pending Msgs numbered 
 
 pub struct Sync[M, E] { pub down: Down[M, E], pub ver: Int, pub html: Str, pub model: M? = None, pub same: Bool = false, pub build: Str = "", pub seen: Str = "" }   // derive Json
 pub fn host[M: Json, E: Json, cx: Effects](app: App[M, E], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"",
-    auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Bool)? = None, redact: (fn(M, Str) -> M)? = None, subset: (fn(M, url.Values) -> M)? = None, signin_url: Str = "", keep: Int = 10000,
-    scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None,
-    refuse: (fn(M, Str, E) -> Str?)? = None) -> Host[M, E, sync, sync, sync, cx]
+    auth: (fn(http.Request) -> Str? uses sync)? = None, allow: (fn(M, Str, E) -> Str?)? = None, redact: (fn(M, Str) -> M)? = None, subset: (fn(M, url.Values) -> M)? = None, signin_url: Str = "", keep: Int = 10000,
+    scope_of: (fn(Str, Str) -> Str?)? = None, max_scopes: Int = 1000, commands: Commands[M, E, cx]? = None) -> Host[M, E, sync, sync, sync, cx]
 pub fn host_with[M: Json, E: Json, fx: Effects, bx: Effects, lx: Effects, cx: Effects](app: App[M, E], store: Store[fx], bus: Bus[bx], scope: Str = "",
     ...same options as host, lease: Lease[lx]? = None) -> Host[M, E, fx, bx, lx, cx] uses bx
 pub struct Lease[fx: Effects] { pub me: Str, pub forward: fn(Str, http.Request) -> http.Response ! Str uses fx, pub now_ms: fn() -> Int uses fx, pub term_ms: Int = 10000 }
@@ -12780,8 +12778,7 @@ pub fn scope[M: Json, E: Json, fx: Effects](app: App[M, E], store: Store[fx], ke
 // Scope methods below perform (sync, fx)
 fn (var c: Scope[M, E]) catch_up() -> () ! Str uses sync
 fn (var c: Scope[M, E]) receive(up: Up[E]) -> Down[M, E] ! Str uses sync
-fn (var c: Scope[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? ! Str uses sync
-fn (var c: Scope[M, E]) receive_why(up: Up[E], principal: Str, why: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses sync
+fn (var c: Scope[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Str?) -> Down[M, E]? ! Str uses sync
 fn (var c: Scope[M, E]) apply(msg: E) -> () ! Str uses sync
 fn (var c: Scope[M, E]) reply(client: Str, ver: Int) -> Down[M, E] ! Str uses sync
 fn (c: Scope[M, E]) model() -> M
@@ -12827,13 +12824,12 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   }
   ```
 
-  `allow` works without `auth` (the principal is then ""): a Msg it
-  refuses is logged as refused and counted in the reply, so it is also
-  the place for server-side validation that should show
-  (`data-xo-refused`). `refuse` (decision 0787) is `allow` with a
-  reason: None applies the Msg, Some(reason) refuses it; with both, a
-  Msg must pass `allow` and then `refuse`. The reply's `refusals` name
-  each refused seq and its reason (`allow`'s is ""), the log entry keeps
+  `allow` answers None to apply a Msg and Some(reason) to refuse it
+  (decision 0787; "" refuses without a reason). It works without `auth`
+  (the principal is then ""): a Msg it refuses is logged as refused and
+  counted in the reply, so it is also the place for server-side
+  validation that should show (`data-xo-refused`). The reply's
+  `refusals` name each refused seq and its reason, the log entry keeps
   it, and the runtime shows the latest reason in each `ui.refusal()`
   element of the page (and as `data-xo-refused-reason` on the root
   element) until a later Msg of the page is accepted.

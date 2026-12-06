@@ -20,8 +20,8 @@ test "redact leaves the viewer's cart only, and allow binds Msgs to the principa
   expect(r.carts.len()) == 1
   expect(r.carts.contains("bob")) == true
   expect(ui.render(view(r)).contains("Cart of bob")) == true
-  expect(allow(m, "ann", Msg.Add(user: "bob", sku: "tea"))) == false
-  expect(allow(m, "ann", Msg.Checkout(user: "ann"))) == true
+  expect(allow(m, "ann", Msg.Add(user: "bob", sku: "tea"))) == Some("another user's cart")
+  expect(allow(m, "ann", Msg.Checkout(user: "ann"))) == None
 }
 
 test "a viewer with no cart yet still sees their own name" {

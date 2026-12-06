@@ -64,10 +64,10 @@ test "a replica predicts and the server confirms" {
 
 test "receive_as refuses a Msg its principal may not send" {
   var s = ui.server(counter())
-  let only_inc = fn(m: Count, p: Str, a: Act) -> Bool {
+  let only_inc = fn(m: Count, p: Str, a: Act) -> Str? {
     match a {
-      Inc(_) => true
-      Join(_) => false
+      Inc(_) => None
+      Join(_) => Some("only Inc")
     }
   }
   let up = ui.Up{client: "c", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Join(who: "bob")}]}
@@ -130,7 +130,7 @@ test "Scopes on one store and Hosts on one bus act as one (decision 0686)" {
   var a = ui.scope(counter(), st, key: "room")
   var b = ui.scope(counter(), st, key: "room")
   a.receive(ui.Up{client: "x", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Inc(by: 2)}]})?
-  let all = fn(m: Count, p: Str, e: Act) -> Bool { true }
+  let all = fn(m: Count, p: Str, e: Act) -> Str? { if true { None } else { Some("") } }
   let d = b.receive_as(ui.Up{client: "y", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Join(who: "ann")}]}, "ann", all)?
   expect(d.is_some()) == true
   b.apply(Act.Inc(by: 1))?
@@ -368,13 +368,13 @@ test "refusal reasons, path views, flags and not_found (decision 0787, tasks #15
     }
   }
   var r = http.router()
-  ui.host(counter().with_path_view(path_show), refuse: Some(small)).mount(r)
+  ui.host(counter().with_path_view(path_show), allow: Some(small)).mount(r)
   let page = r.call(http.new_request("GET", "/item/1"))
   expect(page.status) == 200
   expect(page.text()?.contains("<p data-on=\"\">/item/1 n=0</p><p data-xo-reason=\"\" role=\"alert\" aria-live=\"polite\"></p>")) == true
   expect(r.call(http.new_request("GET", "/nope")).status) == 404
   var sc = ui.scope(counter(), ui.memory_store(), key: "k")
-  let d = sc.receive_why(ui.Up{client: "c", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Inc(by: 50)}]}, "", small)? ?? return Err("no reply")
+  let d = sc.receive_as(ui.Up{client: "c", ver: 0, msgs: [ui.Envelope{seq: 1, msg: Act.Inc(by: 50)}]}, "", small)? ?? return Err("no reply")
   expect(d.refusals) == [ui.Refusal{seq: 1, reason: "at most 10"}]
   expect(sc.model().n) == 0
   var r2 = http.router()

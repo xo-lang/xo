@@ -133,8 +133,8 @@ pub fn redact(m: Model, p: Str) -> Model {
   n
 }
 
-pub fn allow(m: Model, p: Str, msg: Msg) -> Bool {
-  match msg {
+pub fn allow(m: Model, p: Str, msg: Msg) -> Str? {
+  let ok = match msg {
     Inc(_) => true
     Say(user, _) => user == p
     Note(user, _) => user == p
@@ -144,6 +144,7 @@ pub fn allow(m: Model, p: Str, msg: Msg) -> Bool {
     Reset => m.admins.contains(p)
     Tag(_) => true
   }
+  if ok { None } else { Some("not allowed") }
 }
 
 fn waits(msg: Msg) -> Bool {

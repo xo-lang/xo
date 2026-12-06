@@ -98,13 +98,15 @@ pub fn redact(m: Model, principal: Str) -> Model {
   n
 }
 
-/// A user's Msg may name only that user.
-pub fn allow(m: Model, principal: Str, msg: Msg) -> Bool {
-  match msg {
-    Add(user, _) => user == principal
-    Drop(user, _) => user == principal
-    Checkout(user) => user == principal
+/// A user's Msg may name only that user: None allows it, Some(reason)
+/// refuses it and the page shows the reason.
+pub fn allow(m: Model, principal: Str, msg: Msg) -> Str? {
+  let user = match msg {
+    Add(u, _) => u
+    Drop(u, _) => u
+    Checkout(u) => u
   }
+  if user == principal { None } else { Some("another user's cart") }
 }
 
 fn checkout_waits(msg: Msg) -> Bool {

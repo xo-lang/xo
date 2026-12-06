@@ -2,9 +2,22 @@
 
 Status: Accepted (owner, 2026-12-05, xw ask #713 answered 1A 2A 3A, decision
 #714; tasks #1500, #1501, #1502, from xo-lang-2's evaluation app #1498).
+Amended 2026-12-05 (owner, xw ask #721 answered A in the lead's
+session): `allow` itself returns the optional reason, as first decided;
+`refuse` and `receive_why` are folded into it (see Amendment).
 Extends [0664](0664-ui-authorization-redaction.md) (allow),
 [0670](0670-ui-page-layer.md) (the page layer) and
 [0672](0672-ui-viewer-state.md) (tab state).
+
+## Amendment (2026-12-05, ask #721)
+
+`allow` is `(fn(M, Str, E) -> Str?)?` on `host` and `host_with`, and
+`Server.receive_as` and `Scope.receive_as` take `fn(M, Str, E) -> Str?`:
+None applies a Msg, Some(reason) refuses it ("" for no reason). The
+`refuse` option and `receive_why` are removed; the 13 callers of a Bool
+`allow` (std/ui tests, the stdtest corpus, examples/ui-shop,
+test/release-eval/37-ui) answer None or Some(reason). Item 1 below is
+otherwise unchanged; where it says `refuse`, read `allow`.
 
 ## Context
 
