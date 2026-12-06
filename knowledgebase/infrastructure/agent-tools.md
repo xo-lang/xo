@@ -856,6 +856,12 @@ yourself.
   it after a push of evidence that ran on unpushed code. stdcov -release
   prints `ERROR commit X is not in this clone` for a commit it lacks.
   Last verified: 2026-12-06.
+- `go run ./scripts/stdcov -release -stale=rt|api|reach` (decision 0789,
+  accepted 2026-12-06; task #874): what makes evidence of any kind stale. rt: any `// owner: rt` file of the closure;
+  api: only the module's own code (api-diff); reach (default): own code, or an rt
+  file the evidence's `reach:` header lists (a row without one keeps rt). `go run ./scripts/stdproven
+  reach MODULE KIND...` writes that header (builds the row's program with
+  XO_KEEP_ASM=1 and reads its function labels). Last verified: 2026-12-06.
 - `XO_CLI=bin/xo go run ./scripts/stdcoverage -since=BASE` (task #259,
   owner 2026-11-17): TestStdAPICovered on the std modules a change since
   BASE edits, plus the modules a program the change edits or deletes used

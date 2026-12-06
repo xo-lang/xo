@@ -1234,9 +1234,15 @@ func main() {
 	js := flag.String("json", "", "also write each module's marks to `FILE` (xw std reads these snapshots; ADR 0658 stage 3)")
 	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go, release_own.go)")
 	relMode := flag.String("mode", "own", "with -release: own (the default; owner 2026-11-23, task #793: no code of the module's own changed since its evidence, and every used module Proven) or hash (the whole closure hash equal, task #789)")
+	stale := flag.String("stale", "reach", "with -release: what makes evidence stale (decision 0789): rt (the module's own code or any `// owner: rt` file of its closure), api (only its own code, by xo api-diff), reach (the default: its own code, or an rt file its evidence's reach: header lists; a row without the header keeps rt)")
 	minor := flag.String("minor", "", "with -release, at a 0.N.0 cut: the previous minor's release `TAG` (v0.(N-1).0); evidence that TAG contains is short (task #793)")
 	flag.Parse()
 	releaseMinor = *minor
+	switch staleKey = *stale; staleKey {
+	case "rt", "api", "reach":
+	default:
+		die("-stale=%s: rt, api or reach", staleKey)
+	}
 	var err error
 	if repo, err = os.Getwd(); err != nil {
 		die("%v", err)

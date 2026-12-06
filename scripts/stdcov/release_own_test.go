@@ -233,3 +233,81 @@ func TestOwnChanged(t *testing.T) {
 		t.Errorf("no shared file in own, api-diff 0: ownChanged = true, want false (an empty diff list is no change)")
 	}
 }
+
+// TestKindStale: decision 0789's -stale keys (task #874). Between c1 and c2
+// only a shared `// owner: rt` file changed (as llrt/bigmod.xo in 7739e399aa,
+// which marked 68 interop and scaling rows stale with no module changed).
+// rt keeps today's rule; api ignores rt files for the 0769 kinds; reach
+// counts an rt file only when the evidence's reach: header lists it, and a
+// row without the header keeps rt. Both keys apply to every kind.
+func TestKindStale(t *testing.T) {
+	saveRepo, saveAD, saveKey := repo, apiDiff, staleKey
+	defer func() { repo, apiDiff, staleKey = saveRepo, saveAD, saveKey }()
+	repo = t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(repo, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	write("std/m.xo", "pub fn f() -> Int { 1 }\n")
+	write("std/native/llrt/hot.xo", "// owner: rt\npub fn h() -> Int { 3 }\n")
+	write("std/native/llrt/cold.xo", "// owner: rt\npub fn c() -> Int { 5 }\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	c1 := run("rev-parse", "HEAD")
+	write("std/native/llrt/hot.xo", "// owner: rt\npub fn h() -> Int { 4 }\n")
+	run("commit", "-q", "-am", "c2")
+	own := []string{"std/m.xo", "std/native/llrt/hot.xo", "std/native/llrt/cold.xo"}
+	mods := map[string]bool{"m": true}
+	code := 0
+	apiDiff = func(m, commit string) int { return code }
+	hdr := func(reach string) map[string]string {
+		h := map[string]string{"commit": c1}
+		if reach != "-" {
+			h["reach"] = reach
+		}
+		return h
+	}
+	for _, c := range []struct {
+		key, kind, reach string
+		code             int
+		want             bool
+	}{
+		{"rt", "interop", "-", 0, true},
+		{"rt", "scaling", "std/native/llrt/cold.xo", 0, true},
+		{"api", "interop", "-", 0, false},
+		{"api", "scaling", "-", 0, false},
+		{"api", "invariants", "-", 0, false},
+		{"api", "interop", "-", 1, true},
+		{"api", "scaling", "-", 2, true},
+		{"api", "interop", "-", 3, false}, // cannot tell: m's own files unchanged, rt files left out
+		{"api", "race", "-", 0, false},    // every kind since 0789's amendment
+		{"api", "fuzz", "-", 0, false},
+		{"reach", "scaling", "std/native/llrt/hot.xo", 0, true},
+		{"reach", "scaling", "std/native/llrt/cold.xo", 0, false},
+		{"reach", "interop", "std/native/llrt/cold.xo, std/native/llrt/hot.xo", 0, true},
+		{"reach", "interop", "", 0, false}, // reaches no rt file
+		{"reach", "interop", "-", 0, true}, // no reach: header: rt
+		{"reach", "scaling", "std/native/llrt/cold.xo", 1, true},
+		{"reach", "stress", "std/native/llrt/cold.xo", 0, false},
+		{"reach", "race", "std/native/llrt/hot.xo", 0, true},
+		{"reach", "fuzz", "-", 0, true}, // no reach: header: rt
+	} {
+		staleKey, code = c.key, c.code
+		if got := kindStale("m", c.kind, hdr(c.reach), own, mods); got != c.want {
+			t.Errorf("-stale=%s %s reach %q api-diff %d: kindStale = %v, want %v", c.key, c.kind, c.reach, c.code, got, c.want)
+		}
+	}
+}

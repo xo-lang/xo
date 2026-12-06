@@ -151,6 +151,46 @@ func ownChanged(m, commit string, own []string, mods map[string]bool) bool {
 	return changedSince(commit, own)
 }
 
+// staleKey (-stale, decision 0789, accepted by the owner 2026-12-06):
+// what makes evidence of any
+// kind stale. "rt" is the rule of task #829: the module's own files, and
+// every shared `// owner: rt` file of its closure. "api": only the
+// module's own code (xo api-diff 1 or 2; when api-diff cannot tell, a code
+// diff of its own files without the rt ones). "reach": api's rule, plus
+// the rt files the evidence's header `reach:` lists (the runtime files its
+// program was built with, recorded by stdproven) when their code changed;
+// a row without a reach: header keeps "rt". reach is the default.
+var staleKey = "reach"
+
+// kindStale: whether evidence of kind k with header hdr is stale for
+// module m under staleKey (own: m's own closure files).
+func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
+	commit := hdr["commit"]
+	reach, hasReach := hdr["reach"]
+	if staleKey == "rt" || commit == "" || (staleKey == "reach" && !hasReach) {
+		return ownChanged(m, commit, own, mods)
+	}
+	switch apiDiff(m, commit) {
+	case 0:
+	case 1, 2:
+		return true
+	default:
+		var mine []string
+		for _, f := range own {
+			if headerOwner(filepath.Join(repo, f)) != "rt" {
+				mine = append(mine, f)
+			}
+		}
+		if changedSince(commit, mine) {
+			return true
+		}
+	}
+	if staleKey == "reach" {
+		return changedSince(commit, strings.Fields(strings.ReplaceAll(reach, ",", " ")))
+	}
+	return false
+}
+
 // stripComments: src without // comments (outside string literals), trailing
 // space and blank lines.
 func stripComments(src string) string {
@@ -248,7 +288,7 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				// (fetch it, or `stdproven landed` maps it to main), not a
 				// code change
 				why = append(why, fmt.Sprintf("%s: ERROR commit %s is not in this clone: fetch it or run go run ./scripts/stdproven landed", rel, hdr["commit"]))
-			case hdr["source"] != cur && ownChanged(m, hdr["commit"], own, set):
+			case hdr["source"] != cur && kindStale(m, k, hdr, own, set):
 				why = append(why, fmt.Sprintf("%s: own code changed since %s (%d lines; rerun)", rel, hdr["commit"], codeLines(hdr["commit"], own)))
 			case minor != "" && inTag(hdr["commit"], minor):
 				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))

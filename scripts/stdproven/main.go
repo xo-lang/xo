@@ -2,6 +2,7 @@
 // module and writes it to std/evidence/MODULE/KIND.md:
 //
 //	go run ./scripts/stdproven hash MODULE
+//	go run ./scripts/stdproven reach MODULE KIND...   (decision 0789: the reach: header of std evidence)
 //	go run ./scripts/stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE
 //	go run ./scripts/stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME
 //	go run ./scripts/stdproven race [-backend B] [-host LABEL] MODULE
@@ -195,6 +196,8 @@ func main() {
 	switch os.Args[1] {
 	case "landed":
 		err = landedCmd(os.Args[2:])
+	case "reach":
+		err = reachCmd(os.Args[2:])
 	case "hash":
 		if len(os.Args) != 3 {
 			usage()
@@ -253,7 +256,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven landed [-n] [FILE...] | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE | stdproven racelong-units | stdproven units [-backend B] [-timeout T] [-budget-min M] UNIT...")
+	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven landed [-n] [FILE...] | stdproven reach MODULE KIND... | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE | stdproven racelong-units | stdproven units [-backend B] [-timeout T] [-budget-min M] UNIT...")
 	os.Exit(2)
 }
 
