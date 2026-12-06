@@ -8,6 +8,7 @@
 // internal/stdtest/testdata/corpus/clifuzz, still runs.
 
 use std/testing
+use std/task
 
 const KINDS: List[Str] = ["bool", "str", "int", "dur", "float", "strs"]
 const NAMES: List[Str] = ["verbose", "out", "count", "timeout", "ratio", "tag", "x64", "name", "dry-run", "level"]
@@ -410,3 +411,37 @@ test "as Go's flag TestPrintDefaults: a non-zero default is shown, a zero one is
   }
 }
 
+
+// task #874 (decision 0769 scaling evidence): parse was quadratic in a
+// repeated strs flag (each value copied the list the Val still shared:
+// 200,000 values did not finish in a minute) and in the declared flags
+// (a scan of every flag for each argument, and validate's pairwise
+// duplicate check). Under a 2 s CPU budget (task.with_budget counts real
+// CPU time, also under the test's FakeClock) each now takes milliseconds.
+test "a strs flag given 200,000 times parses in linear time (task #874)" uses (clock, env) {
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
+    var args: List[Str] = []
+    for i in 0..200000 {
+      args.push("--x=v${i}")
+    }
+    let cmd = command("app", "a tool", flags: [strs_flag("x", "a value")])
+    let p = parse(cmd, args, os.env) ?? e => return Err(e.display())
+    Ok(p.strs("x").len())
+  })
+  expect(r) == Ok(200000)
+}
+
+test "200,000 declared flags, each given, parse in linear time (task #874)" uses (clock, env) {
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses env {
+    var flags: List[Flag] = []
+    var args: List[Str] = []
+    for i in 0..200000 {
+      flags.push(bool_flag("f${i}", "flag ${i}"))
+      args.push("--f${i}")
+    }
+    let cmd = command("app", "a tool", flags: flags)
+    let p = parse(cmd, args, os.env) ?? e => return Err(e.display())
+    Ok(if p.bool("f199999") { 1 } else { 0 })
+  })
+  expect(r) == Ok(1)
+}

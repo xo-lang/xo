@@ -1,5 +1,22 @@
 # std/cli changes
 
+## 2026-12-05: perf: parse is linear in repeated values and in declared flags (task #874)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #874's scaling evidence (decision 0769): the repeated_flag case never finished its 10n run on linux/arm64 host 2
+- Go reference: flag.FlagSet (a map of formal flags; a repeated flag.Value appends)
+- Test: std/cli_test.xo "a strs flag given 200,000 times parses in linear time (task #874)" and "200,000 declared flags, each given, parse in linear time (task #874)" (2 s CPU budgets) fail before the fix and pass
+- Timing: the scaling program on the Mac: repeated_flag 200,000 values over 60 s before, 9.7 ms after (2,000,000: 95 ms); many_flags 5,000 to 50,000 flags 39 ms to 16 ms at the larger n
+- Shipped in: not yet released
+
+A strs flag given n times copied its list of values at each one (the
+value was copied out of the parse state while the state still shared
+it), so parse was quadratic in the repeats; it now takes the value out
+first. Flag lookups by name and short name, and the declaration check
+for a duplicate, use maps instead of a scan of every flag, so a command
+with many flags parses in linear time. Fault messages are unchanged.
+
 ## 2026-12-04: test: the Go flag model's hand cases widened (task #1289)
 
 - Kind: test

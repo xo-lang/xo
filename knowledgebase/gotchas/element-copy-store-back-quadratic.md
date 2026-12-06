@@ -27,3 +27,14 @@ old value: inc and drop were 41% of an LSP references request's CPU
 (622 to 733 ms on compiler/ssa/build.xo, 142 to 148 ms with
 `s.res[0].resolve(f, site)`). XO0536 did not note it: the write was a
 `var` method call on the copy, not an index or field store.
+
+Observed again (2026-12-05, std/native/cli.xo, task #874's scaling
+evidence): `run_parse` did `var x = vals[fi]`, passed `x` to
+`set_val(f, var x: Val, ...)`, which pushed the value onto `x.l`, then
+stored `vals[fi] = x`. A strs flag given n times copied its list n times:
+20,000 values took 0.4 s and 200,000 did not finish in a minute. Taking
+the element (`vals[fi].l = []` after the read) made 2,000,000 values
+95 ms. XO0536 did not note it: the write was through a `var` parameter
+of another function. The same push replaced cli's linear flag lookups
+(a scan of every declared flag per argument, and validate's pairwise
+duplicate check) with maps, as Go's flag package keeps.

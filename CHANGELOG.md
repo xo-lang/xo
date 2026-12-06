@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Speed (std/cli, task #874): `parse` is linear in a repeated strs flag (200,000 values took over a minute, now 10 ms) and in the number of declared flags.
 - Fix (std/protoparse, std/protodesc, task #1544): `parse` keeps how each option's value was written (`option_kinds`, `LitKind`), and refuses a scalar default of another kind or a `json_name` that is not a string; `build` refuses an option value of another kind than its field, as protocompile does.
 - Fix (xo test, task #1562): a property test that declares effects runs every case under `--real` (`--cases`, its corpus and `--fuzz`, each case with the real capabilities); it ran one case, so `--real --cases=3000` passed in 0.05 s and looked like a cached run. Properties that passed this way may now fail: std/testing's tls hostile ClientHello property fails at case 263 of seed 1.
 - Speed (task #1557): `csv.format` scans a field once for an ASCII separator (bench/perf/csv format 0.757 of its time on linux/arm64), and cron's `Schedule.next` reads the minute and second from the time and the zone's offset in its loops (bench/perf/cron every5 0.401).

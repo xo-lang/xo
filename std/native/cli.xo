@@ -72,6 +72,8 @@ struct Parsed {
   active: List[Flag]
   vals: List[Val]
   arg_vals: Map[Str, List[Str]]
+  /// name -> index in active (a lookup per accessor call, as Go's flag map)
+  by_name: Map[Str, Int]
 }
 
 fn kind_name(k: Int) -> Str {
@@ -104,13 +106,13 @@ fn command(name: Str, help: Str, flags: List[Flag] = [], args: List[Arg] = [], c
 /// Whether `-` followed by name parses as a cluster of the short flags in
 /// fs: every letter a declared short (or -h) until a short that takes a
 /// value, which takes the rest (decision 0547's setup check).
-fn reads_as_cluster(name: Str, fs: List[Flag]) -> Bool {
+fn reads_as_cluster(name: Str, fs: List[Flag], shorts: Map[Str, Int]) -> Bool {
   for j in 0..name.len() {
     let c = raw.str_slice(name, j, j + 1)
     if c == "h" {
       return true
     }
-    match index_of_short(fs, c) {
+    match shorts.get(c) {
       None => return false
       Some(fi) => {
         if fs[fi].kind != BOOL {
@@ -205,6 +207,18 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
   if !cmd_name_ok(c.name) {
     rt.fault_at("cli: command name ${c.name.quote()} must be letters, digits, ., _, and - (not first)", at)
   }
+  // the first holder of each name and short among outer then c.flags, by
+  // position (task #874: the pairwise check was quadratic in the flags)
+  var names: Map[Str, Int] = {}
+  var shorts: Map[Str, Int] = {}
+  for k in 0..outer.len() {
+    if !names.contains(outer[k].name) {
+      names.put(outer[k].name, k)
+    }
+    if outer[k].short != "" && !shorts.contains(outer[k].short) {
+      shorts.put(outer[k].short, k)
+    }
+  }
   for fi in 0..c.flags.len() {
     let f = c.flags[fi]
     if !flag_name_ok(f.name) {
@@ -219,23 +233,20 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
     if f.short == "h" {
       rt.fault_at("cli: short name -h of --${f.name} is reserved for --help", at)
     }
-    // the flags before f, the outer commands' then this one's, by field
-    // (a copy of each Flag was most of validate)
-    for k in 0..outer.len() {
-      if outer[k].name == f.name {
-        rt.fault_at("cli: flag --${f.name} is declared twice (command ${c.name})", at)
-      }
-      if f.short != "" && outer[k].short == f.short {
-        rt.fault_at("cli: short name -${f.short} is used by --${outer[k].name} and --${f.name}", at)
-      }
+    // the flags before f, the outer commands' then this one's: the first
+    // that shares the name or the short, the name first at one position
+    let kn = names.get(f.name) ?? -1
+    let ks = if f.short != "" { shorts.get(f.short) ?? -1 } else { -1 }
+    if kn >= 0 && (ks < 0 || kn <= ks) {
+      rt.fault_at("cli: flag --${f.name} is declared twice (command ${c.name})", at)
     }
-    for k in 0..fi {
-      if c.flags[k].name == f.name {
-        rt.fault_at("cli: flag --${f.name} is declared twice (command ${c.name})", at)
-      }
-      if f.short != "" && c.flags[k].short == f.short {
-        rt.fault_at("cli: short name -${f.short} is used by --${c.flags[k].name} and --${f.name}", at)
-      }
+    if ks >= 0 {
+      let other = if ks < outer.len() { outer[ks].name } else { c.flags[ks - outer.len()].name }
+      rt.fault_at("cli: short name -${f.short} is used by --${other} and --${f.name}", at)
+    }
+    names.put(f.name, outer.len() + fi)
+    if f.short != "" {
+      shorts.put(f.short, outer.len() + fi)
     }
     if f.kind == CHOICE {
       if f.choices.is_empty() {
@@ -256,9 +267,15 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
     }
   }
   if on {
+    var seen_shorts: Map[Str, Int] = {}
+    for k in 0..seen.len() {
+      if seen[k].short != "" && !seen_shorts.contains(seen[k].short) {
+        seen_shorts.put(seen[k].short, k)
+      }
+    }
     for f in seen {
       let own = f.name.len() == 1 && f.short == f.name
-      if !own && reads_as_cluster(f.name, seen) {
+      if !own && reads_as_cluster(f.name, seen, seen_shorts) {
         rt.fault_at("cli: flag --${f.name} also reads as short flags -${f.name} under single_dash_long (command ${c.name})", at)
       }
     }
@@ -546,23 +563,7 @@ fn set_val(f: Flag, var x: Val, v: Str, env: Str) -> () ! Str {
   Ok(())
 }
 
-fn index_of_name(fs: List[Flag], name: Str) -> Int? {
-  for i in 0..fs.len() {
-    if fs[i].name == name {
-      return Some(i)
-    }
-  }
-  None
-}
 
-fn index_of_short(fs: List[Flag], c: Str) -> Int? {
-  for i in 0..fs.len() {
-    if fs[i].short == c {
-      return Some(i)
-    }
-  }
-  None
-}
 
 fn empty_val() -> Val { Val{set: false, b: false, s: "", i: 0, d: 0s, f: 0.0, l: []} }
 
@@ -574,8 +575,16 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
   // the root's list until a subcommand adds its flags (no copy of each Flag)
   var active = root.flags
   var vals: List[Val] = []
-  for _ in 0..root.flags.len() {
+  // name and short -> index in active (task #874: a scan of active for
+  // each argument was quadratic in the flags; Go's flag keeps a map)
+  var by_name: Map[Str, Int] = {}
+  var by_short: Map[Str, Int] = {}
+  for k in 0..root.flags.len() {
     vals.push(empty_val())
+    by_name.put(root.flags[k].name, k)
+    if root.flags[k].short != "" && !by_short.contains(root.flags[k].short) {
+      by_short.put(root.flags[k].short, k)
+    }
   }
   var dash_on = root.dash
   var stop_on = root.stop
@@ -591,9 +600,9 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
         Some(k) => raw.str_slice(body, 0, k)
         None => body
       }
-      if name == "help" || version && name == "version" || index_of_name(active, name).is_some() {
+      if name == "help" || version && name == "version" || by_name.contains(name) {
         a = "-" + a
-      } else if name.len() > 1 && !reads_as_cluster(name, active) {
+      } else if name.len() > 1 && !reads_as_cluster(name, active, by_short) {
         var cands = active.map(fn(f) { f.name })
         cands.push("help")
         if version {
@@ -630,7 +639,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
       if version && name == "version" {
         return Err(cli.CliErr.Version(text: root.name + " " + root.version))
       }
-      match index_of_name(active, name) {
+      match by_name.get(name) {
         None => {
           var cands = active.map(fn(f) { f.name })
           cands.push("help")
@@ -655,6 +664,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
             val = args[i]
           }
           var x = vals[fi]
+          vals[fi].l = []
           match set_val(active[fi], x, val, "") {
             Ok(_) => vals[fi] = x
             Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
@@ -669,11 +679,12 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
         if c == "h" {
           return Err(cli.CliErr.Help(text: help_text(path)))
         }
-        match index_of_short(active, c) {
+        match by_short.get(c) {
           None => return Err(cli.CliErr.Usage(msg: "unknown flag -" + c, usage: usage_text(path)))
           Some(fi) => {
             let f = active[fi]
             var x = vals[fi]
+            vals[fi].l = []
             if f.kind == BOOL {
               match set_val(f, x, "true", "") {
                 Ok(_) => vals[fi] = x
@@ -706,6 +717,10 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
           dash_on = dash_on || next.dash
           stop_on = stop_on || next.stop
           for f in next.flags {
+            by_name.put(f.name, active.len())
+            if f.short != "" && !by_short.contains(f.short) {
+              by_short.put(f.short, active.len())
+            }
             active.push(f)
             vals.push(empty_val())
           }
@@ -743,6 +758,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
         Some(v) => {
           if v != "" {
             var x = vals[fi]
+            vals[fi].l = []
             match set_val(active[fi], x, v, active[fi].env) {
               Ok(_) => vals[fi] = x
               Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
@@ -779,7 +795,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
   if k < pos.len() {
     return Err(cli.CliErr.Usage(msg: "unexpected argument ${pos[k].quote()}", usage: usage_text(path)))
   }
-  Ok(Parsed{root: root, path: path, active: active, vals: vals, arg_vals: arg_vals})
+  Ok(Parsed{root: root, path: path, active: active, vals: vals, arg_vals: arg_vals, by_name: by_name})
 }
 
 fn parse(cmd: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! cli.CliErr uses env {
@@ -837,7 +853,7 @@ fn find_flag(c: Command, name: Str) -> Flag? {
 fn (p: Parsed) flag(name: Str, kinds: Int, at: rt.Loc) -> (Flag, Val) {
   var f: Flag? = None
   var v = empty_val()
-  match index_of_name(p.active, name) {
+  match p.by_name.get(name) {
     Some(i) => {
       f = Some(p.active[i])
       v = p.vals[i]
@@ -860,7 +876,7 @@ fn (p: Parsed) flag(name: Str, kinds: Int, at: rt.Loc) -> (Flag, Val) {
 /// applies): the readers take the value and default by field, where a
 /// copy of the Flag and Val in p.flag's tuple was a tenth of a parse.
 fn (p: Parsed) slot(name: Str, kinds: Int, at: rt.Loc) -> Int {
-  match index_of_name(p.active, name) {
+  match p.by_name.get(name) {
     Some(i) => {
       let k = p.active[i].kind
       if (kinds.shr_logical(k) & 1) == 0 {
