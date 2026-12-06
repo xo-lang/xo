@@ -1,5 +1,36 @@
 # std/sql changes
 
+## 2026-12-05: test: the MySQL and Postgres drivers' clients against Go's, as properties
+
+- Kind: test (decision 0764 stage F, tasks #1519 and #1594)
+- Commit: this push
+- Found by: the client-differential harnesses TestMysqlFuzz and TestPgFuzz (decision 0764 item 9's peer references)
+- Go reference: go-sql-driver/mysql v1.10.1 (internal/goref/mysql) and pgx v5.11.0's pgconn (internal/goref/pg), the drivers scripts/mysqldiff and scripts/pgdiff compare
+- Test: std/native/llrt/mysql_test.xo "a drawn MySQL result set reads as go-sql-driver's" and std/native/llrt/pg_test.xo "a drawn Postgres result reads as pgconn's", with the changed packets drawn (tasks #1519 and #1594); 5000 cases on each of seeds 1 to 4 pass on host 2 with --fuzz --ref
+- Shipped in: not yet released
+
+The MySQL property draws a result set (1 to 4 columns of the harness's
+types and edge values, 0 to 4 rows with NULLs, an error one in eight),
+serves its packets over a loopback peer to std/sql's driver, and has the
+reference put the same packets to go-sql-driver; each client's decision
+0648 item 8/9 text is compared. Two times in three the case is changed as
+TestMysqlFuzz changed it. The changes whose answers the two drivers agree
+on (a NULL in a NOT NULL column, a number that is text) are compared; the
+ten where go-sql-driver panics or ends the rows where Xo refuses (a cut, a
+byte, a short or long row, a column count above the definitions, a bad
+length prefix, a hostile count or length, a hostile definition, the
+packets stopped) and the three value differences (a collation above 255,
+an UNSIGNED DECIMAL, a date outside Xo Time's range) are drawn and run
+Xo's client, and their pair is named on MpCase.tolerant and not sent to
+the reference: each reason is on the field's doc (task #1594). The
+Postgres property draws a RowDescription, DataRows with NULLs, notices and
+the server's ErrorResponses, and changes a third of the cases as TestPgFuzz
+changed them; a changed case Xo refuses where pgconn reads on is the
+harness's one tolerated pair and is named in the property (not sent to the
+reference), and every other changed case is compared exactly.
+
+TestMysqlFuzz, TestPgFuzz and their stdproven lines are removed.
+
 ## 2026-12-04: test: Go database/sql's conversion, NULL, cursor, Tx and Stmt rows
 
 - Kind: test

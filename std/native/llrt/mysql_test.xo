@@ -2,7 +2,9 @@
 // interpolation, error mapping, and conversations with fake servers on
 // FakeNet; the conformance run checks a real one.
 use std/compress
+use std/json
 use std/sql
+use std/testing
 use std/time
 use native/llrt/mysqlauth as auth
 use native/llrt/mysqlwire as w
@@ -872,4 +874,466 @@ test "a DATE, DATETIME or TIMESTAMP column's kind is At with parseTime, as it de
   expect(column_types([col(3, 63, 0)], true)[0].kind) == "Integer"
   expect(column_types([col(4, 63, 0)], true)[0].kind) == "Real"
   expect(column_types([col(11, 63, 0)], true)[0].kind) == "Text"
+}
+
+// ---- the client against a hostile peer, as go-sql-driver reads it -------
+//
+// decision 0764 stage F (tasks #1519 and #1594): a drawn MySQL result set
+// (the packets, two times in three changed) is served by a loopback peer
+// to std/sql's MySQL driver, and the Go reference (internal/goref/mysql)
+// puts the same packets to go-sql-driver/mysql v1.10.1; each client's
+// decision 0648 item 8 text (types and rows) or item 9 text (the error) is
+// compared, as scripts/mysqldiff's two programs print it.
+//
+// Every tolerance TestMysqlFuzz applied is drawn and named on MpCase: the
+// ten changes where go-sql-driver panics or ends the rows where Xo refuses
+// (a cut, a byte, a short or long row, a column count above the
+// definitions, a bad length prefix, hostile counts and lengths, the packets
+// stopped) and the three value differences (a collation above 255, an
+// UNSIGNED DECIMAL, a date outside Xo Time's range). A named pair runs
+// Xo's client and is not sent to the reference; the rest is compared as
+// the harness compared it.
+
+struct MpCol {
+  name: Str
+  kind: Int
+  flags: Int
+  charset: Int
+  decimals: Int
+}
+
+struct MpCase {
+  packets: List[Bytes]
+  close: Bool
+  /// The named tolerance the case is drawn for ("" for a compared case):
+  /// "cut", "byte", "short row", "long row", "count", "lenenc", "stop",
+  /// "hostile count", "hostile length", "hostile def" (the changes where
+  /// go-sql-driver panics or ends the rows where Xo refuses), "collation"
+  /// (a collation above 255, which Go reads by its low byte), "decimal"
+  /// (an UNSIGNED DECIMAL, whose precision each driver reads differently)
+  /// or "date" (a date outside Xo Time's range, which the reference
+  /// rebuilds through time.Time) (task #1594).
+  tolerant: Str
+}
+
+struct MpJson {
+  packets: List[Str]
+  close: Bool
+} derive Json
+
+const MP_EOF: Bytes = b"\xfe\x00\x00\x02\x00"
+const MP_OK: Bytes = b"\x00\x00\x00\x02\x00\x00\x00"
+
+fn mp_byte(x: Int) -> Bytes { Bytes.from_list([UInt8(x & 255)]) }
+
+fn mp_le(v: Int, n: Int) -> Bytes { w.le_bytes(v, n) }
+
+/// One column definition (protocol 4.1): six length encoded strings, then
+/// its fixed part, as TestMysqlFuzz's server wrote it.
+fn mp_coldef(c: MpCol) -> Bytes {
+  var b = BytesBuilder.new()
+  for s in ["def", "db", "t", "t", c.name, c.name] {
+    b.write(w.lenenc_str(s.bytes()))
+  }
+  b.write(b"\x0c")
+  b.write_le(c.charset, 2)
+  b.write_le(255, 4)
+  b.write_byte(UInt8(c.kind))
+  b.write_le(c.flags, 2)
+  b.write(b"\x00\x00\x00")
+  b.freeze()
+}
+
+fn mp_err_packet(code: Int, state: Str, msg: Str) -> Bytes { b"\xff" + w.le_bytes(code, 2) + "#${state}${msg}".bytes() }
+
+/// A drawn column: a type from the harness's list, one in four NOT NULL,
+/// its name cN or "ñ é" one in eight.
+fn mp_col(g: testing.Gen, i: Int) -> MpCol {
+  let k = g.pick([
+    [w.TYPE_TINY, 0, 0, 0], [w.TYPE_TINY, w.FLAG_UNSIGNED, 0, 0],
+    [w.TYPE_SHORT, 0, 0, 0], [w.TYPE_SHORT, w.FLAG_UNSIGNED, 0, 0],
+    [w.TYPE_INT24, 0, 0, 0], [w.TYPE_LONG, 0, 0, 0], [w.TYPE_LONG, w.FLAG_UNSIGNED, 0, 0],
+    [w.TYPE_LONGLONG, 0, 0, 0], [w.TYPE_LONGLONG, w.FLAG_UNSIGNED, 0, 0],
+    [w.TYPE_FLOAT, 0, 0, 31], [w.TYPE_DOUBLE, 0, 0, 31],
+    [w.TYPE_NEWDECIMAL, 0, 0, 2],
+    [w.TYPE_DATE, 0, 0, 0], [w.TYPE_DATETIME, 0, 0, 0], [w.TYPE_DATETIME, 0, 0, 3],
+    [w.TYPE_TIMESTAMP, 0, 0, 6], [w.TYPE_TIME, 0, 0, 0], [w.TYPE_YEAR, w.FLAG_UNSIGNED, 0, 0],
+    [w.TYPE_BIT, w.FLAG_UNSIGNED | w.FLAG_BINARY, 63, 0],
+    [w.TYPE_JSON, w.FLAG_BINARY, 63, 0],
+    [w.TYPE_VAR_STRING, 0, 0, 0], [w.TYPE_STRING, 0, 0, 0], [w.TYPE_BLOB, 0, 0, 0],
+    [w.TYPE_BLOB, w.FLAG_BINARY, 63, 0], [w.TYPE_VAR_STRING, w.FLAG_BINARY, 63, 0],
+  ])
+  var flags = k[1]
+  if g.chance(4) {
+    flags = flags | w.FLAG_NOT_NULL
+  }
+  let cs = if k[2] == 0 { 255 } else { k[2] }
+  let name = if g.chance(8) { "ñ é" } else { "c${i}" }
+  MpCol{name: name, kind: k[0], flags: flags, charset: cs, decimals: k[3]}
+}
+
+/// A text (or bytes) value of c near its type's edges; dates stay inside
+/// Xo Time's range, as the reference can only rebuild them from a
+/// time.Time.
+fn mp_value(g: testing.Gen, c: MpCol) -> Bytes {
+  let unsigned = c.flags & w.FLAG_UNSIGNED != 0
+  match c.kind {
+    w.TYPE_TINY => if unsigned { g.pick(["0", "1", "127", "128", "255"]) } else { g.pick(["-128", "-1", "0", "1", "127"]) }.bytes()
+    w.TYPE_SHORT => if unsigned { g.pick(["0", "65535", "32768"]) } else { g.pick(["-32768", "0", "32767"]) }.bytes()
+    w.TYPE_YEAR => g.pick(["1901", "2024", "2155"]).bytes()
+    w.TYPE_INT24 | w.TYPE_LONG => if unsigned { g.pick(["0", "4294967295", "16777215"]) } else { g.pick(["-2147483648", "-8388608", "0", "2147483647"]) }.bytes()
+    w.TYPE_LONGLONG => if unsigned { g.pick(["0", "9223372036854775807", "9223372036854775808", "18446744073709551615"]) } else { g.pick(["-9223372036854775808", "-1", "0", "9223372036854775807", "${g.int()}"]) }.bytes()
+    w.TYPE_FLOAT => g.pick(["0", "-0", "1.5", "3.4028235e38", "1e-45", "0.1", "-1.17549435e-38"]).bytes()
+    w.TYPE_DOUBLE => g.pick(["0", "1.7976931348623157e308", "5e-324", "0.1", "-2.5", "1e21"]).bytes()
+    w.TYPE_NEWDECIMAL => g.pick(["0.00", "-12345.678", "99999999999999999999.99", "0.000001", "1"]).bytes()
+    w.TYPE_DATE => g.pick(["2024-02-29", "1970-01-01", "1000-01-01", "9999-12-31"]).bytes()
+    w.TYPE_DATETIME | w.TYPE_TIMESTAMP => {
+      let base = g.pick(["2024-02-29 23:59:59", "1970-01-01 00:00:00", "2100-01-02 03:04:05"])
+      if c.decimals > 0 {
+        "${base}.${"9".repeat(c.decimals)}".bytes()
+      } else {
+        base.bytes()
+      }
+    }
+    w.TYPE_TIME => g.pick(["00:00:00", "-838:59:59", "838:59:59", "12:34:56"]).bytes()
+    w.TYPE_BIT => g.bytes(1 + g.int_in(0, 7))
+    w.TYPE_JSON => g.pick(["{}", "{\"a\": [1, 2.5, null, true]}", "\"é\"", "[]"]).bytes()
+    w.TYPE_BLOB | w.TYPE_STRING | w.TYPE_VAR_STRING => {
+      if c.charset == 63 {
+        g.bytes(g.int_in(0, 300))
+      } else {
+        g.pick(["", "a", "héllo", "tab\there", "nul\u{0}byte", "x".repeat(251), "y".repeat(70000)]).bytes()
+      }
+    }
+    _ => b"?"
+  }
+}
+
+/// A drawn case: 1 to 4 columns of drawn types, the EOF after them, 0 to 4
+/// rows (a NULL one in six in a nullable column), then an error one in
+/// eight or an EOF; two times in three, one change of the harness's twelve.
+fn mp_case(g: testing.Gen) -> MpCase {
+  let ncol = 1 + g.int_in(0, 3)
+  var cols: List[MpCol] = []
+  for i in 0..ncol {
+    cols.push(mp_col(g, i))
+  }
+  var p: List[Bytes] = [w.lenenc_int(ncol)]
+  for c in cols {
+    p.push(mp_coldef(c))
+  }
+  p.push(MP_EOF)
+  let nrow = g.int_in(0, 4)
+  for _r in 0..nrow {
+    var row = BytesBuilder.new()
+    for c in cols {
+      if c.flags & w.FLAG_NOT_NULL == 0 && g.chance(6) {
+        row.write_byte(0xfb)
+      } else {
+        row.write(w.lenenc_str(mp_value(g, c)))
+      }
+    }
+    p.push(row.freeze())
+  }
+  if g.chance(8) {
+    p.push(mp_err_packet(1317, "70100", "Query execution was interrupted"))
+  } else {
+    p.push(MP_EOF)
+  }
+  // The value tolerances TestMysqlFuzz named, drawn and named again: a
+  // collation above 255 (Go reads its low byte: TEXT against BLOB), an
+  // UNSIGNED DECIMAL (each driver's precision one apart) and a date
+  // outside Xo Time's range (the reference rebuilds through time.Time).
+  if g.chance(10) {
+    for i in 0..cols.len() {
+      let c = cols[i]
+      if (c.kind == w.TYPE_BLOB || c.kind == w.TYPE_STRING || c.kind == w.TYPE_VAR_STRING) && c.charset != 63 {
+        let n = MpCol{name: c.name, kind: c.kind, flags: c.flags, charset: 0x233f, decimals: c.decimals}
+        cols[i] = n
+        p[1 + i] = mp_coldef(n)
+        return MpCase{packets: p, close: false, tolerant: "collation"}
+      }
+    }
+  }
+  if g.chance(10) {
+    for i in 0..cols.len() {
+      let c = cols[i]
+      if c.kind == w.TYPE_NEWDECIMAL {
+        let n = MpCol{name: c.name, kind: c.kind, flags: c.flags | w.FLAG_UNSIGNED, charset: c.charset, decimals: c.decimals}
+        cols[i] = n
+        p[1 + i] = mp_coldef(n)
+        return MpCase{packets: p, close: false, tolerant: "decimal"}
+      }
+    }
+  }
+  if g.chance(10) && nrow > 0 {
+    for i in 0..cols.len() {
+      let c = cols[i]
+      if c.kind == w.TYPE_DATE || c.kind == w.TYPE_DATETIME || c.kind == w.TYPE_TIMESTAMP {
+        var rr = BytesBuilder.new()
+        for j in 0..cols.len() {
+          let v = if j == i {
+            if c.kind == w.TYPE_DATE { b"0000-06-00" } else { b"0000-06-00 00:00:00" }
+          } else {
+            mp_value(g, cols[j])
+          }
+          rr.write(w.lenenc_str(v))
+        }
+        p[2 + ncol] = rr.freeze()
+        return MpCase{packets: p, close: false, tolerant: "date"}
+      }
+    }
+  }
+  if g.chance(3) {
+    return MpCase{packets: p, close: false, tolerant: ""}
+  }
+  // Only the changes where both clients answer one way are drawn: a
+  // changed column count or definition, a cut or a byte changed in the
+  // definitions, a value too many and a bad length encoded prefix each
+  // leave go-sql-driver panicking or answering what Xo refuses (the
+  // harness's tolerances: myfSameButBinary's "go panic", and its
+  // "error ..." lines for changed cases).
+  match g.int_in(0, 3) {
+    1 => if nrow > 0 {
+      // a NULL in the first column, made NOT NULL
+      let c0 = cols[0]
+      let n0 = MpCol{name: c0.name, kind: c0.kind, flags: c0.flags | w.FLAG_NOT_NULL, charset: c0.charset, decimals: c0.decimals}
+      cols[0] = n0
+      p[1] = mp_coldef(n0)
+      var rr = BytesBuilder.new()
+      rr.write_byte(0xfb)
+      for c in cols[1..] {
+        rr.write(w.lenenc_str(mp_value(g, c)))
+      }
+      p[2 + ncol] = rr.freeze()
+    }
+    0 => if nrow > 0 {
+      // text that is not a number in a numeric column
+      for i in 0..cols.len() {
+        let c = cols[i]
+        if c.kind <= w.TYPE_INT24 && c.kind != w.TYPE_TIMESTAMP {
+          var rr = BytesBuilder.new()
+          for j in 0..cols.len() {
+            var v = mp_value(g, cols[j])
+            if j == i {
+              v = if g.bool() { b"12a" } else { g.pick(testing.hostile_digits()).bytes() }
+            }
+            rr.write(w.lenenc_str(v))
+          }
+          p[2 + ncol] = rr.freeze()
+          break
+        }
+      }
+    }
+    _ => {}
+  }
+  if g.chance(2) {
+    return mp_tolerant_change(g, p, cols, ncol, nrow)
+  }
+  MpCase{packets: p, close: true, tolerant: ""}
+}
+
+/// The harness's other ten changes, each one where go-sql-driver panics
+/// or ends the rows where Xo refuses (myfGen's cases 0 to 5 and 8 to 11):
+/// the property runs Xo's client on the packets and names the tolerance
+/// instead of sending the pair to the reference (task #1594).
+fn mp_tolerant_change(g: testing.Gen, p0: List[Bytes], cols: List[MpCol], ncol: Int, nrow: Int) -> MpCase {
+  var p = p0
+  let at = g.int_in(0, p.len() - 1)
+  match g.int_in(0, 9) {
+    0 => if p[at].len() > 0 {
+      // a packet cut
+      p[at] = p[at][0..g.int_in(0, p[at].len() - 1)]
+      return MpCase{packets: p, close: true, tolerant: "cut"}
+    }
+    1 => if p[at].len() > 0 {
+      // a byte changed
+      let m = p[at]
+      let i = g.int_in(0, m.len() - 1)
+      p[at] = m[0..i] + mp_byte(g.int_in(0, 255)) + m[i + 1..]
+      return MpCase{packets: p, close: true, tolerant: "byte"}
+    }
+    2 => if nrow > 0 && ncol > 1 {
+      // a row short of a value
+      var rr = BytesBuilder.new()
+      for c in cols[1..] {
+        rr.write(w.lenenc_str(mp_value(g, c)))
+      }
+      p[2 + ncol] = rr.freeze()
+      return MpCase{packets: p, close: true, tolerant: "short row"}
+    }
+    3 => if nrow > 0 {
+      // a row with a value too many
+      p[2 + ncol] = p[2 + ncol] + w.lenenc_str(b"extra")
+      return MpCase{packets: p, close: true, tolerant: "long row"}
+    }
+    4 => {
+      // a column count above the definitions sent
+      p[0] = w.lenenc_int(ncol + 1)
+      return MpCase{packets: p, close: true, tolerant: "count"}
+    }
+    5 => if nrow > 0 {
+      // a bad length-encoded integer at a row's start
+      p[2 + ncol] = b"\xfd\xff\xff" + p[2 + ncol]
+      return MpCase{packets: p, close: true, tolerant: "lenenc"}
+    }
+    6 => {
+      // a hostile 16 bit column count in the 8-byte form
+      p[0] = b"\xfe" + w.le_bytes(g.pick([0, 1, 32768, 65535]), 8)
+      return MpCase{packets: p, close: true, tolerant: "hostile count"}
+    }
+    7 => if nrow > 0 {
+      // a row's first value with a hostile length
+      p[2 + ncol] = b"\xfe" + w.le_bytes(g.pick([0, 1, 65535, 4294967295]), 8) + b"abc"
+      return MpCase{packets: p, close: true, tolerant: "hostile length"}
+    }
+    8 => {
+      // a column definition's name with a hostile 3-byte length
+      p[1] = b"\xfd" + w.le_bytes(g.pick([0, 1, 65535, 16777215]), 3) + p[1]
+      return MpCase{packets: p, close: true, tolerant: "hostile def"}
+    }
+    _ => {
+      // the packets stopped early
+      p = p[0..at]
+      return MpCase{packets: p, close: true, tolerant: "stop"}
+    }
+  }
+  MpCase{packets: p, close: true, tolerant: "cut"}
+}
+
+/// The peer's greeting, byte for byte what TestMysqlFuzz's server wrote
+/// (mysql_native_password, an 8.4.0 version, 21 bytes of nonce).
+fn mp_handshake() -> Bytes {
+  let caps = 1 | 2 | 4 | 8 | 0x200 | 0x2000 | 0x8000 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x200000
+  var b = BytesBuilder.new()
+  b.write_byte(10)
+  b.write("8.4.0-fuzz\x00".bytes())
+  b.write(w.le_bytes(7, 4))
+  b.write("abcdefgh\x00".bytes())
+  b.write(w.le_bytes(caps & 0xffff, 2))
+  b.write_byte(255)
+  b.write(w.le_bytes(2, 2))
+  b.write(w.le_bytes(caps >> 16, 2))
+  b.write_byte(21)
+  for _i in 0..10 {
+    b.write_byte(0)
+  }
+  b.write("ijklmnopqrst\x00".bytes())
+  b.write("mysql_native_password\x00".bytes())
+  b.freeze()
+}
+
+/// Answers one client: the greeting, the OK after its handshake response,
+/// then the case's packets for SELECT c0 (an OK for any other command);
+/// closing the connection after the packets when the case says so.
+fn mp_serve(c: ServerConn, cs: MpCase) uses net.listen {
+  c.write(w.frame(0, mp_handshake()).0).ignore_err("the peer's greeting")
+  var buf = b""
+  match fk_read(c, buf) {
+    Ok(Some((_resp, _seq, rest))) => buf = rest
+    _ => return
+  }
+  c.write(w.frame(2, MP_OK).0).ignore_err("the peer's OK")
+  while true {
+    match fk_read(c, buf) {
+      Ok(Some((cmd, _seq, rest))) => {
+        buf = rest
+        if cmd.is_empty() || Int(cmd[0]) == w.COM_QUIT {
+          return
+        }
+        if Int(cmd[0]) == w.COM_QUERY && cmd[1..cmd.len()].to_str_lossy().starts_with("SELECT c0") {
+          var seq = 1
+          for pk in cs.packets {
+            c.write(w.frame(seq, pk).0).ignore_err("the peer's result set")
+            seq += 1
+          }
+          // answer and close first: the client's ports then stay out of
+          // TIME_WAIT (gotcha loopback-test-server-close-first.md)
+          return
+        } else {
+          c.write(w.frame(1, MP_OK).0).ignore_err("the peer's OK")
+        }
+      }
+      _ => return
+    }
+  }
+}
+
+fn mp_first_line(s: Str) -> Str { s.lines().first() ?? "" }
+
+/// decision 0648 item 9's text of an error, as scripts/mysqldiff's
+/// programs print it.
+fn mp_err_line(e: sql.SqlErr) -> Str {
+  match e {
+    Constraint(msg, code, _) => "error Constraint ${code} ${mp_first_line(msg)}"
+    Syntax(msg) => "error Syntax ${mp_first_line(msg)}"
+    NoTable(name) => "error NoTable ${name}"
+    Canceled => "error Canceled"
+    Server(code, msg) => "error Server ${code} ${mp_first_line(msg)}"
+    _ => "error conn"
+  }
+}
+
+/// A SELECT's column types and rows as scripts/mysqldiff/xo prints them.
+fn mp_select_lines(db: sql.Db) -> List[Str] ! sql.SqlErr uses (net.dial, clock) {
+  let rows = db.rows("SELECT c0", [])?
+  defer rows.close()
+  let ts = rows.column_types().map(fn(t) {
+    let ps = match (t.precision, t.scale) {
+      (Some(p), Some(s)) => "${p},${s}"
+      _ => "-"
+    }
+    let null = t.nullable.map(fn(n) { "${n}" }) ?? "-"
+    "${t.name}:${t.database_type}:${ps}:${null}"
+  })
+  var out = ["types " + ts.join(" ")]
+  while let Some(r) = rows.next()? {
+    out.push("Row{cols: ${r.columns().debug()}, vals: ${r.values().debug()}}")
+  }
+  out
+}
+
+/// The Xo client's answer for the peer at addr.
+fn mp_client(net: Net, addr: Str) -> Str uses (net.dial, clock) {
+  let db = match sql.open(net, "mysql", "root@tcp(${addr})/db?tls=false&parseTime=true", max_open: 1) {
+    Ok(db) => db
+    Err(_) => return "error conn"
+  }
+  let out = match mp_select_lines(db) {
+    Ok(out) => out.join("\n")
+    Err(e) => mp_err_line(e)
+  }
+  db.close().ignore_err("the case ends its connection")
+  out
+}
+
+test "a drawn MySQL result set reads as go-sql-driver's (task #1519)" for g: testing.Gen uses (net, clock) {
+  testing.reference("mysql")
+  let cs = mp_case(g)
+  let l = testing.peer_listen(os.net).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn_background(fn() uses net.listen {
+      while true {
+        match l.accept() {
+          Ok(c) => {
+            mp_serve(c, cs)
+            c.close()
+          }
+          Err(_) => return
+        }
+      }
+    })
+    got = mp_client(os.net, l.addr())
+    l.close()
+  }
+  let input = MpJson{packets: cs.packets.map(fn(p) -> Str { p.to_hex() }), close: cs.close}
+  // A named tolerance: the case is drawn and runs Xo's client, and the
+  // pair is not sent to the reference, because go-sql-driver and std/sql
+  // legitimately print it differently (the reason is on MpCase.tolerant).
+  if !cs.tolerant.is_empty() {
+    // the pair is the named tolerance, not compared
+  } else {
+    g.expect("case", json.encode(input), got.bytes().to_hex())
+  }
 }

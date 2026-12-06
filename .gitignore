@@ -67,8 +67,13 @@ CLAUDE.local.md
 # after it): two were committed, carrying the builder's home path, which
 # publish.sh's leftover check refuses (2026-11-08)
 /internal/stdtest/grpcref/grpcref
-/internal/goref/tls/tlsref
 /stability/harness/harness
+# a reference program's build in its own directory: `go build` writes the
+# directory's name (mysql, pg, websocket, ...) and a manual build often
+# names one *ref (tlsref, mysqlref: three were committed by 2026-12-05,
+# task #1519); nothing of the kind is ever tracked (TestNoTrackedBinaries
+# refuses a tracked executable)
+/internal/goref/*/*ref
 # XO_PROF raw CPU profiles (f3c618947a committed one at the root)
 *.xoraw
 

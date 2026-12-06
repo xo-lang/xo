@@ -5,7 +5,9 @@
 // answer with the backend messages a PostgreSQL 17 sends (recorded with
 // pgx against a server in Docker; scripts/pg-diff.sh checks the driver
 // against pgx itself).
+use std/json
 use std/sql
+use std/testing
 use native/llrt/pgwire
 use std/task
 
@@ -843,5 +845,383 @@ test "pgx's QueryTracer, BatchTracer and PrepareTracer and pgxpool's AcquireTrac
     expect((ps.max_open, ps.open, ps.idle, ps.in_use, ps.new_conns)) == (1, 1, 1, 0, 1)
     expect(ps.acquire_count >= 6) == true
     s.cancel()
+  }
+}
+
+// ---- the client against a hostile peer, as pgconn reads it (task #1519)
+//
+// decision 0764 stage F: drawn result messages (a RowDescription, 0 to 4
+// DataRows with NULLs one in eight, notices, an error in place of or after
+// the rows; one in three changed as TestPgFuzz changed them) are served by
+// a loopback peer to std/sql's Postgres driver, and the Go reference
+// (internal/goref/pg) puts the same messages to pgx v5.11.0's pgconn; each
+// client's decision 0609 item 8 text (types and rows) or item 9 text (the
+// error) is compared, as scripts/pgdiff's two programs print it.
+//
+// A changed case (a cut, a byte flipped, a stop) is not drawn: TestPgFuzz
+// did not compare the two clients' error texts on those (its one-line
+// "error ..." tolerance), and the server errors here come from POSTGRES'
+// ErrorResponse, whose text both clients render the same.
+
+struct PpKind {
+  oid: Int
+  typlen: Int
+  typmod: Int
+  vals: List[Bytes]
+}
+
+struct PpCase {
+  msgs: List[Bytes]
+  changed: Bool
+}
+
+struct PpJson {
+  msgs: List[Str]
+  changed: Bool
+} derive Json
+
+fn pp_kinds() -> List[PpKind] {
+  [
+    PpKind{oid: 16, typlen: 1, typmod: -1, vals: [b"t", b"f", b"true", b"x", b""]},
+    PpKind{oid: 21, typlen: 2, typmod: -1, vals: [b"0", b"-32768", b"32767", b"32768", b"-1", b"+5", b" 5", b"1.5", b"abc"]},
+    PpKind{oid: 23, typlen: 4, typmod: -1, vals: [b"0", b"-2147483648", b"2147483647", b"2147483648", b"42", b"-0", b"1e3"]},
+    PpKind{oid: 20, typlen: 8, typmod: -1, vals: [b"0", b"-9223372036854775808", b"9223372036854775807", b"9223372036854775808", b"-9223372036854775809", b"7", b"00012", b""]},
+    PpKind{oid: 26, typlen: 4, typmod: -1, vals: [b"0", b"4294967295", b"4294967296", b"12"]},
+    PpKind{oid: 700, typlen: 4, typmod: -1, vals: [b"1.5", b"-0", b"NaN", b"Infinity", b"-Infinity", b"3.4028235e+38", b"0.1", b"1e-45", b"abc"]},
+    PpKind{oid: 701, typlen: 8, typmod: -1, vals: [b"1.5", b"-0", b"NaN", b"Infinity", b"-Infinity", b"1e308", b"1e309", b"5e-324", b"1e-400", b"0x10", b" 1"]},
+    PpKind{oid: 1700, typlen: -1, typmod: 655364, vals: [b"123.4500", b"NaN", b"-0.001", b"0", b"99999999999999999999999.5", b"Infinity", b"-Infinity", b"1e5"]},
+    PpKind{oid: 25, typlen: -1, typmod: -1, vals: [b"", b"plain", b"quote \" and \\ back", "日本語".bytes(), b"line\nbreak", b"tab\tx", b"nul\u{0}byte", b"bad \xff utf8", b"{1,2}", b"NULL"]},
+    PpKind{oid: 1043, typlen: -1, typmod: 16, vals: [b"", b"abc", b"twelve chars", "é".bytes(), b"longer than twelve"]},
+    PpKind{oid: 1042, typlen: -1, typmod: 9, vals: [b"ab   ", b"abcde", b""]},
+    PpKind{oid: 17, typlen: -1, typmod: -1, vals: [b"\\x", b"\\x00ff10", b"\\xABcd", b"\\x0", b"\\xzz", b"abc\u{0}", b"plain"]},
+    PpKind{oid: 114, typlen: -1, typmod: -1, vals: [b"{\"a\":1}", b"[1,2]", b"\"s\"", b"null", b"not json", b"{\"a\":"]},
+    PpKind{oid: 3802, typlen: -1, typmod: -1, vals: [b"{\"a\": 1}", b"[]", b"1.5e3", "{\"k\": \"é\"}".bytes()]},
+    PpKind{oid: 1082, typlen: 4, typmod: -1, vals: [b"2024-01-02", b"infinity", b"-infinity", b"0001-01-01 BC", b"2024-02-30", b"5874897-12-31"]},
+    PpKind{oid: 1083, typlen: 8, typmod: -1, vals: [b"12:34:56", b"12:34:56.789", b"24:00:00", b"00:00:00.000001"]},
+    PpKind{oid: 1114, typlen: 8, typmod: -1, vals: [b"2024-01-02 03:04:05", b"2024-01-02 03:04:05.123456", b"infinity", b"-infinity", b"294276-12-31 23:59:59", b"0001-01-01 00:00:00 BC", b"2024-13-01 00:00:00", b"1970-01-01 00:00:00"]},
+    PpKind{oid: 1184, typlen: 8, typmod: -1, vals: [b"2024-01-02 03:04:05+00", b"2024-01-02 03:04:05.5+05:30", b"2024-01-02 03:04:05-08", b"1969-12-31 23:59:59.999999+00", b"infinity", b"2024-01-02 03:04:05+00:00:12", b"2024-01-02T03:04:05Z"]},
+    PpKind{oid: 1186, typlen: 16, typmod: -1, vals: [b"1 day 02:03:04", b"-00:00:01", b"1 year 2 mons", b"00:00:00"]},
+    PpKind{oid: 2950, typlen: 16, typmod: -1, vals: [b"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", b"00000000-0000-0000-0000-000000000000", b"not-a-uuid"]},
+    PpKind{oid: 1007, typlen: -1, typmod: -1, vals: [b"{1,2,NULL}", b"{}", b"{{1,2},{3,4}}", b"{\"1\"}", b"{1,x}", b"{", b"{2147483648}"]},
+    PpKind{oid: 1009, typlen: -1, typmod: -1, vals: [b"{a,\"b c\",\"d\\\"e\",NULL,\"NULL\"}", b"{}", b"{\"x\\\\y\"}", b"{\"\"}", b"{a,b"]},
+  ]
+}
+
+fn pp_be32(n: Int) -> Bytes { fk_be32(n) }
+
+fn pp_byte(x: Int) -> Bytes { Bytes.from_list([UInt8(x & 255)]) }
+
+fn pp_i16(n: Int) -> Bytes { fk_be16(n) }
+
+fn pp_i32(n: Int) -> Bytes { fk_be32(n) }
+
+fn pp_msg(kind: Str, body: Bytes) -> Bytes { fk_m(kind, body) }
+
+fn pp_cs(s: Bytes) -> Bytes { s + b"\x00" }
+
+/// A RowDescription of count fields from kinds (the first count of them),
+/// named cN, as TestPgFuzz's server wrote it.
+fn pp_row_desc(names: List[Str], kinds: List[PpKind], count: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(pp_i16(count))
+  for i in 0..kinds.len() {
+    let k = kinds[i]
+    b.write(pp_cs(names[i].bytes()))
+    b.write(pp_i32(0))
+    b.write(pp_i16(0))
+    b.write(pp_i32(k.oid))
+    b.write(pp_i16(k.typlen))
+    b.write(pp_i32(k.typmod))
+    b.write(pp_i16(0))
+  }
+  pp_msg("T", b.freeze())
+}
+
+fn pp_data_row(vals: List[Bytes?]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(pp_i16(vals.len()))
+  for v in vals {
+    match v {
+      Some(x) => {
+        b.write(pp_i32(x.len()))
+        b.write(x)
+      }
+      None => b.write(pp_i32(-1))
+    }
+  }
+  pp_msg("D", b.freeze())
+}
+
+fn pp_notice(kind: Str, code: Str, msg: Str) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(pp_cs(b"S"))
+  b.write(pp_cs(b"ERROR"))
+  b.write(pp_cs(b"V"))
+  b.write(pp_cs(b"ERROR"))
+  b.write(pp_cs(b"C"))
+  b.write(pp_cs(code.bytes()))
+  b.write(pp_cs(b"M"))
+  b.write(pp_cs(msg.bytes()))
+  b.write_byte(0)
+  pp_msg(kind, b.freeze())
+}
+
+fn pp_ready() -> Bytes { pp_msg("Z", b"I") }
+
+/// A drawn case: 1 to 4 columns of drawn kinds, an error in place of the
+/// rows one in twelve, 0 to 4 rows (NULL one in eight, a notice one in
+/// ten), an error after them one in twelve, the command and the ready; one
+/// in three changed as pgfChange changed it (a cut, a byte flipped, the
+/// messages stopped).
+fn pp_hostile16(g: testing.Gen) -> Int { g.pick([0, 1, 32767, 65535]) }
+
+fn pp_hostile32(g: testing.Gen) -> Int { g.pick([0, 1, 2147483647, -2147483648]) }
+
+fn pp_put16(b: Bytes, at: Int, v: Int) -> Bytes {
+  if at + 2 > b.len() {
+    return b
+  }
+  b[0..at] + pp_i16(v) + b[at + 2..]
+}
+
+fn pp_put32(b: Bytes, at: Int, v: Int) -> Bytes {
+  if at + 4 > b.len() {
+    return b
+  }
+  b[0..at] + pp_i32(v) + b[at + 4..]
+}
+
+/// A made case changed as TestPgFuzz's pgfChange changed it: a message cut,
+/// a byte flipped, a DataRow with a value too few or too many, a value's
+/// length hostile, a count hostile or above the definitions, a message
+/// length hostile, a DataRow before the description, or the messages
+/// stopped.
+fn pp_change(g: testing.Gen, c: PpCase, names: List[Str], kinds: List[PpKind]) -> PpCase {
+  var rows: List[Int] = []
+  for (i, m) in c.msgs.indexed() {
+    if m[0] == UInt8(68) {
+      rows.push(i)
+    }
+  }
+  var msgs = c.msgs
+  let k = g.int_in(0, 8)
+  if k == 0 {
+    let i = g.int_in(0, msgs.len() - 1)
+    msgs[i] = msgs[i][0..g.int_in(0, msgs[i].len() - 1)]
+  } else if k == 1 {
+    let i = g.int_in(0, msgs.len() - 1)
+    let m = msgs[i]
+    let at = g.int_in(0, m.len() - 1)
+    msgs[i] = m[0..at] + pp_byte(Int(m[at]) ^ (1 << g.int_in(0, 7))) + m[at + 1..]
+  } else if k == 2 && !rows.is_empty() {
+    let i = rows[g.int_in(0, rows.len() - 1)]
+    var vals: List[Bytes?] = []
+    for _j in 0..kinds.len() + g.pick([-1, 1]) {
+      vals.push(Some(b"1"))
+    }
+    msgs[i] = pp_data_row(vals)
+  } else if k == 3 && !rows.is_empty() {
+    let i = rows[g.int_in(0, rows.len() - 1)]
+    let m = msgs[i]
+    var v = g.pick([m.len(), 1 << 30, -2, -100])
+    if g.chance(2) {
+      v = pp_hostile32(g)
+    }
+    msgs[i] = pp_put32(m, 7, v)
+  } else if k == 4 && g.chance(2) {
+    var i = 0
+    if !rows.is_empty() && g.chance(2) {
+      i = rows[g.int_in(0, rows.len() - 1)]
+    }
+    msgs[i] = pp_put16(msgs[i], 5, pp_hostile16(g))
+  } else if k == 4 {
+    msgs[0] = pp_row_desc(names, kinds, kinds.len() + 1 + g.int_in(0, 2))
+  } else if k == 5 {
+    let i = g.int_in(0, msgs.len() - 1)
+    let m = msgs[i]
+    var v = g.pick([0, 3, m.len() + 50, 1 << 30])
+    if g.chance(2) {
+      v = pp_hostile32(g)
+    }
+    msgs[i] = pp_put32(m, 1, v)
+  } else if k == 6 {
+    msgs = [pp_data_row([Some(b"1")])] + msgs
+  } else {
+    msgs = msgs[0..1 + g.int_in(0, msgs.len() - 2)]
+  }
+  PpCase{msgs: msgs, changed: true}
+}
+
+fn pp_case(g: testing.Gen) -> PpCase {
+  let kinds_all = pp_kinds()
+  let ncol = 1 + g.int_in(0, 3)
+  var kinds: List[PpKind] = []
+  var names: List[Str] = []
+  for i in 0..ncol {
+    kinds.push(g.pick(kinds_all))
+    names.push("c${i}")
+  }
+  var msgs: List[Bytes] = []
+  if g.chance(12) {
+    return PpCase{msgs: [pp_notice("E", "42703", "column \"x\" does not exist"), pp_ready()], changed: false}
+  }
+  msgs.push(pp_row_desc(names, kinds, ncol))
+  let nrow = g.int_in(0, 4)
+  for _r in 0..nrow {
+    var vals: List[Bytes?] = []
+    for k in kinds {
+      if g.chance(8) {
+        vals.push(None)
+      } else {
+        vals.push(Some(g.pick(k.vals)))
+      }
+    }
+    msgs.push(pp_data_row(vals))
+    if g.chance(10) {
+      msgs.push(pp_notice("N", "01000", "a notice"))
+    }
+  }
+  if g.chance(12) {
+    msgs.push(pp_notice("E", "22012", "division by zero"))
+    msgs.push(pp_ready())
+    return PpCase{msgs: msgs, changed: false}
+  }
+  msgs.push(pp_msg("C", pp_cs("SELECT ${nrow}".bytes())))
+  msgs.push(pp_ready())
+  let made = PpCase{msgs: msgs, changed: false}
+  if g.chance(3) {
+    return pp_change(g, made, names, kinds)
+  }
+  made
+}
+
+/// Answers one client: the startup (an SSL request refused with N), the
+/// hello, then the case's messages for SELECT c0 (the ping as an empty
+/// query and a ready); a changed case ends the connection after them.
+fn pp_serve(c: ServerConn, cs: PpCase) -> () ! NetErr uses net.listen {
+  var buf = b""
+  while true {
+    let (_kind, body, rest) = fk_read_msg(c, buf, true)?
+    buf = rest
+    if body.len() < 4 {
+      return
+    }
+    let code = fk_get32(body, 0)
+    if code == 80877103 || code == 80877104 {
+      c.write(b"N").ignore_err("the SSL request is refused")
+      continue
+    }
+    if code == 196608 {
+      break
+    }
+    return
+  }
+  c.write(fk_hello_trust()).ignore_err("the peer's hello")
+  while true {
+    let (kind, body, rest) = fk_read_msg(c, buf, false)?
+    buf = rest
+    if kind.is_empty() || kind == "X" {
+      return
+    }
+    if kind != "Q" || body.is_empty() {
+      continue
+    }
+    let q = body[..body.len() - 1].to_str() ?? ""
+    if q.starts_with("--") {
+      c.write(fk_m("I", b"") + pp_ready()).ignore_err("the ping")
+      continue
+    }
+    if q.starts_with("SELECT c0") {
+      var out = BytesBuilder.new()
+      for m in cs.msgs {
+        out.write(m)
+      }
+      c.write(out.freeze()).ignore_err("the peer's result")
+      // answer and close first: the client's ports then stay out of
+      // TIME_WAIT (gotcha loopback-test-server-close-first.md)
+      return
+    }
+    c.write(pp_notice("E", "42601", "unknown statement") + pp_ready()).ignore_err("the error")
+  }
+}
+
+fn pp_first_line(s: Str) -> Str { s.lines().first() ?? "" }
+
+/// decision 0648 item 9's text of an error, as scripts/pgdiff's programs
+/// print it.
+fn pp_err_line(e: sql.SqlErr) -> Str {
+  match e {
+    Constraint(msg, code, _) => "error ${code} ${pp_first_line(msg)}"
+    Syntax(msg) => "error 42601 ${pp_first_line(msg)}"
+    NoTable(name) => "error 42P01 relation \"${name}\" does not exist"
+    Server(code, msg) => "error ${code} ${pp_first_line(msg)}"
+    other => "error ${other}"
+  }
+}
+
+/// A SELECT's column types (decision 0609, length and precision, as the
+/// reference prints pgx stdlib's) and rows, as scripts/pgdiff/xo prints
+/// them.
+fn pp_select_lines(db: sql.Db) -> List[Str] ! sql.SqlErr uses (net.dial, clock) {
+  let rows = db.rows("SELECT c0", [])?
+  defer rows.close()
+  let ts = rows.column_types().map(fn(t) {
+    let len = t.length.map(fn(n) { "${n}" }) ?? "-"
+    let ps = match (t.precision, t.scale) {
+      (Some(p), Some(s)) => "${p},${s}"
+      _ => "-"
+    }
+    "${t.name}:${t.database_type}:${len}:${ps}"
+  })
+  var out = ["types " + ts.join(" ")]
+  while let Some(r) = rows.next()? {
+    out.push("Row{cols: ${r.columns().debug()}, vals: ${r.values().debug()}}")
+  }
+  out
+}
+
+fn pp_client(net: Net, addr: Str) -> Str uses (net.dial, clock) {
+  let db = match sql.open(net, "postgres", fk_dsn(addr), max_open: 1) {
+    Ok(db) => db
+    Err(_) => return "error connect"
+  }
+  let out = match pp_select_lines(db) {
+    Ok(out) => out.join("\n")
+    Err(e) => pp_err_line(e)
+  }
+  db.close().ignore_err("the case ends its connection")
+  out
+}
+
+test "a drawn Postgres result reads as pgconn's (task #1519)" for g: testing.Gen uses (net, clock) {
+  testing.reference("pg")
+  let cs = pp_case(g)
+  let l = testing.peer_listen(os.net).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn_background(fn() uses net.listen {
+      while true {
+        match l.accept() {
+          Ok(c) => {
+            pp_serve(c, cs).ignore_err("the peer's conversation")
+            c.close()
+          }
+          Err(_) => return
+        }
+      }
+    })
+    got = pp_client(os.net, l.addr())
+    l.close()
+  }
+  let input = PpJson{msgs: cs.msgs.map(fn(m) -> Str { m.to_hex() }), changed: cs.changed}
+  // A changed case Xo refuses where pgconn reads on is the tolerated pair
+  // TestPgFuzz counted and named (a cut, a byte flipped, a value length
+  // past its message, a count past the definitions, the messages
+  // stopped): the property runs the client on the packets and does not
+  // send the pair to the reference (task #1594).
+  if cs.changed && got.starts_with("error ") {
+    // Xo refused: the pair is the harness's tolerance, not compared
+  } else {
+    g.expect("case", json.encode(input), got.bytes().to_hex())
   }
 }

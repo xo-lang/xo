@@ -1,0 +1,378 @@
+// Command mysql is std/sql's MySQL driver reference program (task #1519,
+// decision 0764 stage F): each request `ID case HEX` in, where HEX is the
+// hex of a JSON object {"packets":["hex",...],"close":bool}, answered
+// `ID HEXANSWER`: the hex of what go-sql-driver/mysql v1.10.1's client
+// reads for `SELECT c0` from a loopback server that speaks MySQL's
+// handshake (mysql_native_password, classic EOF packets) and then writes
+// the case's result-set packets, closing the connection after them when
+// the case says so.
+//
+// The answer is decision 0648 item 8's form ("types NAME:TYPE:P,S:NULL
+// ..." and "Row{cols: [...], vals: [...]}"), or decision 0648 item 9's
+// error ("error conn", "error Server ..." and the rest), as
+// scripts/mysqldiff/gomysql prints them; "panic go-sql-driver" when the
+// driver panics on a malformed packet, as that program reports it.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+type mCase struct {
+	Packets []string `json:"packets"`
+	Close   bool     `json:"close"`
+}
+
+// q is Xo's Debug text of a Str (std/rt show.go quote).
+func q(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\r':
+			b.WriteString(`\r`)
+		case 0:
+			b.WriteString(`\0`)
+		case utf8.RuneError:
+			b.WriteString(`\u{FFFD}`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				b.WriteString(`\x` + strconv.FormatUint(uint64(r)>>4, 16) + strconv.FormatUint(uint64(r)&15, 16))
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func xoFloat(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "+Inf"
+	case math.IsInf(f, -1):
+		return "-Inf"
+	}
+	s := strconv.FormatFloat(f, 'g', -1, 64)
+	if !strings.ContainsAny(s, ".eEn") {
+		s += ".0"
+	}
+	return s
+}
+
+func blob(b []byte) string { return "Blob(b: b" + q(string(b)) + ")" }
+
+// Time's range in Xo: int64 nanoseconds since 1970.
+var minTime, maxTime = time.Unix(0, math.MinInt64), time.Unix(0, math.MaxInt64)
+
+// mysqlText is the server's text of a DATE, DATETIME or TIMESTAMP that
+// go-sql-driver parsed (parseTime=true).
+func mysqlText(t string, x time.Time, dec int64) string {
+	if t == "DATE" {
+		if x.IsZero() {
+			return "0000-00-00"
+		}
+		return x.Format("2006-01-02")
+	}
+	layout, zero := "2006-01-02 15:04:05", "0000-00-00 00:00:00"
+	if dec > 0 && dec <= 6 {
+		layout += "." + strings.Repeat("0", int(dec))
+		zero += "." + strings.Repeat("0", int(dec))
+	}
+	if x.IsZero() {
+		return zero
+	}
+	return x.Format(layout)
+}
+
+// val is decision 0648 item 8's value of what go-sql-driver scanned.
+func val(c *sql.ColumnType, v any) string {
+	t := c.DatabaseTypeName()
+	switch x := v.(type) {
+	case nil:
+		return "Null"
+	case int64:
+		return fmt.Sprintf("Integer(n: %d)", x)
+	case uint64:
+		if x > math.MaxInt64 {
+			return "Text(s: " + q(strconv.FormatUint(x, 10)) + ")"
+		}
+		return fmt.Sprintf("Integer(n: %d)", x)
+	case float32:
+		return "Real(f: " + xoFloat(float64(x)) + ")"
+	case float64:
+		return "Real(f: " + xoFloat(x) + ")"
+	case time.Time:
+		if x.Before(minTime) || x.After(maxTime) {
+			dec, _, _ := c.DecimalSize()
+			return "Text(s: " + q(mysqlText(t, x, dec)) + ")"
+		}
+		return "At(t: " + x.UTC().Format(time.RFC3339Nano) + ")"
+	case []byte:
+		switch t {
+		case "BIT", "GEOMETRY", "BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB":
+			return blob(x)
+		case "JSON":
+			return "JsonText(s: " + q(string(x)) + ")"
+		}
+		return "Text(s: " + q(string(x)) + ")"
+	}
+	return "Text(s: " + q(fmt.Sprint(v)) + ")"
+}
+
+func quotedAfter(msg, prefix string) string {
+	i := strings.Index(msg, prefix+"'")
+	if i < 0 {
+		return ""
+	}
+	name, _, _ := strings.Cut(msg[i+len(prefix)+1:], "'")
+	return name
+}
+
+// errLine is decision 0648 item 9's SqlErr of a server error.
+func errLine(err error) string {
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) {
+		return "error conn"
+	}
+	state := string(me.SQLState[:])
+	msg := fmt.Sprintf("Error %d (%s): %s", me.Number, state, me.Message)
+	switch me.Number {
+	case 1062, 1586, 1451, 1452, 1216, 1217, 1048, 1364, 3819:
+		return "error Constraint " + state + " " + msg
+	case 1064, 1149:
+		return "error Syntax " + msg
+	case 1146:
+		return "error NoTable " + quotedAfter(me.Message, "Table ")
+	case 1317, 3024:
+		return "error Canceled"
+	}
+	return "error Server " + state + " " + msg
+}
+
+func colTypes(cts []*sql.ColumnType) string {
+	var out []string
+	for _, c := range cts {
+		ps := "-"
+		if c.DatabaseTypeName() == "DECIMAL" {
+			if p, s, ok := c.DecimalSize(); ok {
+				ps = fmt.Sprintf("%d,%d", p, s)
+			}
+		}
+		null := "-"
+		if n, ok := c.Nullable(); ok {
+			null = strconv.FormatBool(n)
+		}
+		out = append(out, fmt.Sprintf("%s:%s:%s:%s", string([]rune(c.Name())), c.DatabaseTypeName(), ps, null))
+	}
+	return strings.Join(out, " ")
+}
+
+func selectLines(db *sql.DB, stmt string) (out []string, err error) {
+	rows, err := db.Query(stmt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cts, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+	out = []string{"types " + colTypes(cts)}
+	var cols []string
+	for _, c := range cts {
+		cols = append(cols, q(c.Name()))
+	}
+	for rows.Next() {
+		vs := make([]any, len(cts))
+		ps := make([]any, len(cts))
+		for i := range vs {
+			ps[i] = &vs[i]
+		}
+		if err := rows.Scan(ps...); err != nil {
+			return nil, err
+		}
+		var vals []string
+		for i, v := range vs {
+			vals = append(vals, val(cts[i], v))
+		}
+		out = append(out, fmt.Sprintf("Row{cols: [%s], vals: [%s]}", strings.Join(cols, ", "), strings.Join(vals, ", ")))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var myOK = []byte{0, 0, 0, 2, 0, 0, 0}
+
+func writePacket(w io.Writer, seq int, payload []byte) error {
+	h := []byte{byte(len(payload)), byte(len(payload) >> 8), byte(len(payload) >> 16), byte(seq)}
+	_, err := w.Write(append(h, payload...))
+	return err
+}
+
+func readPacket(r *bufio.Reader) ([]byte, error) {
+	var h [4]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return nil, err
+	}
+	n := int(h[0]) | int(h[1])<<8 | int(h[2])<<16
+	b := make([]byte, n)
+	_, err := io.ReadFull(r, b)
+	return b, err
+}
+
+// serveCase answers one connection: MySQL's greeting, the client's
+// handshake response and OK, then the case's packets for SELECT c0.
+func serveCase(c net.Conn, packets [][]byte, closeAfter bool) {
+	defer c.Close()
+	const caps = 1 | 2 | 4 | 8 | 0x200 | 0x2000 | 0x8000 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x200000
+	hs := []byte{10}
+	hs = append(hs, []byte("8.4.0-fuzz\x00")...)
+	hs = binary.LittleEndian.AppendUint32(hs, 7)
+	hs = append(hs, []byte("abcdefgh\x00")...)
+	hs = binary.LittleEndian.AppendUint16(hs, uint16(caps&0xffff))
+	hs = append(hs, 255)
+	hs = binary.LittleEndian.AppendUint16(hs, 2)
+	hs = binary.LittleEndian.AppendUint16(hs, uint16(caps>>16))
+	hs = append(hs, 21)
+	hs = append(hs, make([]byte, 10)...)
+	hs = append(hs, []byte("ijklmnopqrst\x00")...)
+	hs = append(hs, []byte("mysql_native_password\x00")...)
+	r := bufio.NewReader(c)
+	if writePacket(c, 0, hs) != nil {
+		return
+	}
+	if _, err := readPacket(r); err != nil {
+		return
+	}
+	if writePacket(c, 2, myOK) != nil {
+		return
+	}
+	for {
+		cmd, err := readPacket(r)
+		if err != nil || len(cmd) == 0 || cmd[0] == 1 { // COM_QUIT
+			return
+		}
+		if cmd[0] != 3 || !strings.HasPrefix(string(cmd[1:]), "SELECT c0") {
+			if writePacket(c, 1, myOK) != nil {
+				return
+			}
+			continue
+		}
+		var buf bytes.Buffer
+		for k, p := range packets {
+			writePacket(&buf, 1+k, p)
+		}
+		if _, err := c.Write(buf.Bytes()); err != nil || closeAfter {
+			return
+		}
+	}
+}
+
+// answerCase runs one case through go-sql-driver and renders the result.
+func answerCase(b []byte) (out string) {
+	var cs mCase
+	if err := json.Unmarshal(b, &cs); err != nil {
+		return "err json"
+	}
+	pk := make([][]byte, len(cs.Packets))
+	for i, h := range cs.Packets {
+		x, err := hex.DecodeString(h)
+		if err != nil {
+			return "err hex"
+		}
+		pk[i] = x
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "err listen"
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		serveCase(c, pk, cs.Close)
+	}()
+	defer l.Close()
+	db, err := sql.Open("mysql", "root@tcp("+l.Addr().String()+")/db?tls=false&parseTime=true")
+	if err != nil {
+		return "error conn"
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			// go-sql-driver panics on some malformed packets, as
+			// scripts/mysqldiff/gomysql reports it
+			out = "panic go-sql-driver"
+		}
+		db.Close()
+		l.Close()
+		<-done
+	}()
+	lines, err := selectLines(db, "SELECT c0")
+	if err != nil {
+		return errLine(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mysql: bad hex %q\n", sc.Text())
+			os.Exit(2)
+		}
+		var ans string
+		if f[1] == "case" {
+			ans = answerCase(b)
+		} else {
+			ans = "err kind"
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(ans)))
+	}
+}

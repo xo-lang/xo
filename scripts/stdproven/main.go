@@ -102,7 +102,7 @@ var harnesses = map[string][]harness{
 	"bcrypt":      {{"std/bcrypt_test.xo", ""}},
 	"asn1":        {{"std/asn1_test.xo", ""}},
 	"cookiejar":   {{"std/cookiejar_test.xo", ""}},
-	"sql":         {{"TestMysqlFuzz", "XO_MYSQLFUZZ"}, {"TestPgFuzz", "XO_PGFUZZ"}},
+	"sql":         {{"std/native/llrt/mysql_test.xo", ""}, {"std/native/llrt/pg_test.xo", ""}},
 	"websocket":   {{"std/websocket_test.xo", ""}},
 	"dns":         {{"std/dns_test.xo", ""}},
 	"tls":         {{"std/testing_test.xo", ""}},
