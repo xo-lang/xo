@@ -23,6 +23,7 @@ const ENT = 16
 const SA_RESTART_LINUX = 268435456
 const SA_RESTART_DARWIN = 2
 const SIG_DFL = 0
+const SIG_IGN = 1
 
 fn ld(a: Int, off: Int) -> Int { rt.mem_load(a, off, 8) }
 fn st(a: Int, off: Int, v: Int) { rt.mem_store(a, off, v, 8) }
@@ -99,6 +100,100 @@ pub fn subscribe(c: Int, mask: Int) {
   st(e, poll.EV_SUBTAB, tab)
   st(e, poll.EV_SUBN, n + 1)
   apply(e, before, mask_all(e))
+  // Go's Notify undoes an Ignore: apply leaves the runtime's own signals
+  // (and a signal some subscription already had) as they were
+  for i in 0..7 {
+    if ((mask >> i) & 1) != 0 && current(i) == SIG_IGN {
+      install(i, if caught(i) { own_handler(i) } else { rt.fn_addr("on_signal") })
+    }
+  }
+  pool.unlock(e + poll.EV_SUBMU)
+}
+
+/// The runtime's own handler of Signal index i (entry.xo): on_signal for
+/// INT and TERM, on_quit for QUIT, SIG_DFL for the others.
+fn own_handler(i: Int) -> Int {
+  if i == poll.SIG_QUIT {
+    return rt.fn_addr("on_quit")
+  }
+  if caught(i) {
+    return rt.fn_addr("on_signal")
+  }
+  SIG_DFL
+}
+
+/// The handler installed for Signal index i (0 SIG_DFL, 1 SIG_IGN, or an
+/// address); SIG_DFL where the OS has no sigaction (Windows, WASI).
+fn current(i: Int) -> Int {
+  let sig = poll.sig_number(i)
+  match target.os {
+    TargetOs.Linux | TargetOs.FreeBSD => {
+      let h = linux.sigaction_get(sig)
+      if h < 0 { SIG_DFL } else { h }
+    }
+    TargetOs.Darwin => {
+      let old = rt.heap_large(16)
+      rt.mem_store(old, 0, 0, 8)
+      let _r = sys_darwin.sigaction(sig, 0, old)
+      let h = rt.mem_load(old, 0, 8)
+      heapblk.release(old)
+      h
+    }
+    _ => SIG_DFL
+  }
+}
+
+/// Proc.ignored (Go's signal.Ignored): whether Signal index i is ignored
+/// now, by Proc.ignore or inherited (a program started under nohup).
+pub fn ignored(i: Int) -> Bool { current(i) == SIG_IGN }
+
+/// Takes the signals of mask out of every subscription (under the lock):
+/// Go's Ignore and Reset undo Notify for the signals they name.
+fn drop_bits(e: Int, mask: Int) {
+  let tab = ld(e, poll.EV_SUBTAB)
+  for k in 0..ld(e, poll.EV_SUBN) {
+    st(tab, k * ENT + 8, ld(tab, k * ENT + 8) & ~mask)
+  }
+}
+
+/// Proc.ignore (Go's signal.Ignore): the signals of mask leave every
+/// subscription and are ignored (SIG_IGN), Interrupt and Terminate
+/// included, so they no longer start the shutdown.
+pub fn ignore(mask: Int) {
+  let e = poll.ev_rec()
+  if e == 0 {
+    return
+  }
+  pool.lock(e + poll.EV_SUBMU)
+  let before = mask_all(e)
+  drop_bits(e, mask)
+  apply(e, before, mask_all(e))
+  for i in 0..7 {
+    if ((mask >> i) & 1) != 0 {
+      install(i, SIG_IGN)
+    }
+  }
+  pool.unlock(e + poll.EV_SUBMU)
+}
+
+/// Proc.reset (Go's signal.Reset): the signals of mask leave every
+/// subscription and get their default back: the runtime's own handler
+/// for Interrupt, Terminate and Quit (the shutdown, the dump), SIG_DFL
+/// for the others, an ignore undone.
+pub fn reset(mask: Int) {
+  let e = poll.ev_rec()
+  if e == 0 {
+    return
+  }
+  pool.lock(e + poll.EV_SUBMU)
+  let before = mask_all(e)
+  drop_bits(e, mask)
+  apply(e, before, mask_all(e))
+  for i in 0..7 {
+    if ((mask >> i) & 1) != 0 {
+      install(i, own_handler(i))
+    }
+  }
   pool.unlock(e + poll.EV_SUBMU)
 }
 

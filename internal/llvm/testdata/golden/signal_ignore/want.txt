@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+User1 ignored at start: false
+User1 ignored: true
+Interrupt ignored: true
+alive after an ignored User1
+stop requested after an ignored Interrupt: false
+User1 ignored after notify: false
+User1 received
+alive after User1 ignored again
+User1 ignored after reset: false
+Interrupt ignored after reset: false
+stop requested at the end: false
+--- stderr

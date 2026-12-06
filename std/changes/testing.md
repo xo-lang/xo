@@ -1,5 +1,17 @@
 # std/testing changes
 
+## 2026-12-05: feature: FakeProc has ignore, ignored and reset (task #1554)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1554 (Proc gains Go's signal.Ignore, Ignored and Reset; FakeProc implements Proc)
+- Go reference: os/signal Ignore, Ignored, Reset
+- Test: internal/llvm/testdata/golden/signal_ignore (llvm and arm64)
+- Shipped in: not yet released
+
+FakeProc declares `ignore`, `ignored` and `reset` as Proc does; they act on
+the test process's own signals, as `notify` does.
+
 ## 2026-12-05: fix: MemFs keeps a backslash in a name off Windows (task #1555)
 
 - Kind: fix

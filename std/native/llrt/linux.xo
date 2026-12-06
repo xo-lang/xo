@@ -521,6 +521,26 @@ pub fn sigaction(sig: Int, handler: Int, flags: Int) -> Int {
   rt.bytes_word(old, 0)
 }
 
+/// The handler installed for signal sig (0 SIG_DFL, 1 SIG_IGN, or an
+/// address), changing nothing (Proc.ignored), or the negative errno; on
+/// FreeBSD its sigaction(2).
+pub fn sigaction_get(sig: Int) -> Int {
+  if target.os == TargetOs.FreeBSD {
+    let old = raw.bytes_buf(freebsd.SA_SIZE)
+    let r = freebsd.sigaction(sig, 0, raw.bytes_addr(old))
+    if r < 0 {
+      return r
+    }
+    return rt.bytes_word(old, 0)
+  }
+  let old = raw.bytes_buf(32)
+  let r = rt.sys6(nr(134, 13), sig, 0, raw.bytes_addr(old), 8, 0, 0)
+  if r < 0 {
+    return r
+  }
+  rt.bytes_word(old, 0)
+}
+
 /// The bytes of the words ws, the lowest byte first.
 fn words(ws: List[Int]) -> Bytes {
   var s = BytesBuilder.with_capacity(8 * ws.len())

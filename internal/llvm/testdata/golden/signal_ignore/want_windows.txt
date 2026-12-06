@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+User1 ignored at start: false
+User1 ignored: false
+Interrupt ignored: false
+windows: no sender for User1
+--- stderr

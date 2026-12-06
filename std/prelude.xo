@@ -2379,6 +2379,18 @@ interface Proc {
   fn notify(self, signals: List[Signal]) -> Chan[Signal] uses proc
   /// Ends c's subscription and closes c.
   fn stop_notify(self, c: Chan[Signal]) uses proc
+  /// Ignores the listed signals, every signal for none (Go's
+  /// signal.Ignore): they leave every subscription, and Interrupt or
+  /// Terminate no longer starts the shutdown. A later notify listing one
+  /// takes it again. Not on Windows or WASI.
+  fn ignore(self, signals: List[Signal]) uses proc
+  /// Whether s is ignored now, by ignore or inherited (a program started
+  /// under nohup; Go's signal.Ignored). False on Windows and WASI.
+  fn ignored(self, s: Signal) -> Bool uses proc
+  /// Gives the listed signals, every signal for none, their default
+  /// back (Go's signal.Reset): they leave every subscription, an ignore
+  /// is undone, and Interrupt and Terminate start the shutdown again.
+  fn reset(self, signals: List[Signal]) uses proc
   /// Starts core 7.5's phase 1 as the first signal does: the stop state
   /// set, `task.stopping()` closed, servers draining.
   fn request_stop(self) uses proc

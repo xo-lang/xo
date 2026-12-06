@@ -14,6 +14,21 @@ scan's in_set picks the set's word with `if c < 64 { lo } else { hi }`,
 which the arm64 backend now selects (isel select_loaded), in place of a
 five-instruction mask.
 
+## 2026-12-05: feature: Proc.ignore, ignored and reset, Go's signal.Ignore, Ignored and Reset (task #1554)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1554 (stdaudit gaps signal.Ignore, Ignored, Reset); owner, xw decision #730
+- Go reference: go1.26 os/signal Ignore, Ignored, Reset (signal.go)
+- Test: internal/llvm/testdata/golden/signal_ignore (an ignored User1 and Interrupt sent to the program, notify after ignore, reset)
+- Shipped in: not yet released
+
+`os.proc.ignore(signals)` ignores the listed signals (every one for an
+empty list), taking them out of every subscription; an ignored
+Interrupt or Terminate no longer starts the shutdown. `ignored(s)`
+answers whether s is ignored now, inherited included. `reset(signals)`
+gives them their default back. On Windows and WASI they do nothing.
+
 ## 2026-12-05: perf: split with an absent separator builds one list sized once (task #1553)
 
 - Kind: perf

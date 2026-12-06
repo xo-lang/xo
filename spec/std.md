@@ -1701,6 +1701,9 @@ fn (p: Proc) pipeline(cmds: List[Cmd]) -> ProcOutput ! ProcErr // (3.8)
 fn (p: Proc) kill(pid: Int, signal: Str = "TERM") -> () ! ProcErr  // signals another process
 fn (p: Proc) notify(signals: List[Signal]) -> Chan[Signal]    // decision 0407
 fn (p: Proc) stop_notify(c: Chan[Signal])
+fn (p: Proc) ignore(signals: List[Signal])   // Go's signal.Ignore; none: every signal
+fn (p: Proc) ignored(s: Signal) -> Bool      // Go's signal.Ignored
+fn (p: Proc) reset(signals: List[Signal])    // Go's signal.Reset; none: every signal
 fn (p: Proc) request_stop()
 fn (p: Proc) pid() -> Int                    // this process's ID (0 under WASI); decision 0410
 fn (p: Proc) ppid() -> Int                   // the parent's ID (0 under WASI)
@@ -1736,7 +1739,16 @@ the program decides, and other signals keep their default (a `Hangup`
 subscription leaves Ctrl-C alone). A subscribed `Quit` replaces the task
 dump. `stop_notify(c)` ends c's subscription, closes c, and gives each
 signal with no subscription left its default back (Hangup, User1 and
-User2 end the program then, as they do unsubscribed). `request_stop()`
+User2 end the program then, as they do unsubscribed). `ignore(signals)`
+(Go's `signal.Ignore`) takes the listed signals out of every
+subscription and ignores them, so an ignored `Interrupt` or `Terminate`
+no longer starts the shutdown; a later `notify` listing one takes it
+again. `ignored(s)` says whether `s` is ignored now, by `ignore` or
+inherited (a program started under `nohup`). `reset(signals)` (Go's
+`signal.Reset`) takes them out of every subscription and gives them
+their default back, an ignore undone. An empty list names every
+signal. On Windows and WASI `ignore` and `reset` do nothing and
+`ignored` answers false. `request_stop()`
 starts core 7.5's phase 1 as the first signal does, so a program that
 took over Interrupt shuts down the same way (on wasm, which has no
 signals, it is the only way to start it; decision 0447 R2j):
@@ -8076,7 +8088,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-674 declarations.
+677 declarations.
 
 ### Range
 
@@ -9063,6 +9075,9 @@ fn pipeline(self, cmds: List[Cmd]) -> ProcOutput ! ProcErr uses proc
 fn kill(self, pid: Int, signal: Str = "TERM") -> () ! ProcErr uses proc
 fn notify(self, signals: List[Signal]) -> Chan[Signal] uses proc
 fn stop_notify(self, c: Chan[Signal]) uses proc
+fn ignore(self, signals: List[Signal]) uses proc
+fn ignored(self, s: Signal) -> Bool uses proc
+fn reset(self, signals: List[Signal]) uses proc
 fn request_stop(self) uses proc
 ```
 

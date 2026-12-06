@@ -1,0 +1,48 @@
+// Proc.ignore, ignored and reset (Go's signal.Ignore, Ignored and
+// Reset; owner, xw decision #730): an ignored User1 sent to the program
+// (`kill -USR1 $PPID`, whose default ends it) is dropped, an ignored
+// Interrupt does not start the shutdown, a notify after ignore takes the
+// signal again, and reset undoes both. Windows has no sigaction: ignore
+// does nothing there and ignored answers false (want_windows.txt).
+use std/task
+
+fn send(os: Os, sig: Str) {
+  os.proc.run("sh", ["-c", "kill -${sig} $PPID"]).or_fault("kill")
+}
+
+fn main(os: Os) {
+  let windows = match target.os {
+    Windows => true
+    _ => false
+  }
+  os.stdio.println("User1 ignored at start: ${os.proc.ignored(Signal.User1)}")
+  os.proc.ignore([Signal.User1, Signal.Interrupt])
+  os.stdio.println("User1 ignored: ${os.proc.ignored(Signal.User1)}")
+  os.stdio.println("Interrupt ignored: ${os.proc.ignored(Signal.Interrupt)}")
+  if windows {
+    os.proc.reset([])
+    os.stdio.println("windows: no sender for User1")
+    return
+  }
+  send(os, "USR1")
+  os.stdio.println("alive after an ignored User1")
+  send(os, "INT")
+  os.stdio.println("stop requested after an ignored Interrupt: ${task.stop_requested()}")
+  // notify takes an ignored signal again
+  let sigs = os.proc.notify([Signal.User1])
+  os.stdio.println("User1 ignored after notify: ${os.proc.ignored(Signal.User1)}")
+  send(os, "USR1")
+  match sigs.recv() {
+    Some(_) => os.stdio.println("User1 received")
+    None => os.stdio.println("closed?")
+  }
+  // ignore takes it out of the subscription again
+  os.proc.ignore([Signal.User1])
+  send(os, "USR1")
+  os.stdio.println("alive after User1 ignored again")
+  os.proc.reset([Signal.User1, Signal.Interrupt])
+  os.stdio.println("User1 ignored after reset: ${os.proc.ignored(Signal.User1)}")
+  os.stdio.println("Interrupt ignored after reset: ${os.proc.ignored(Signal.Interrupt)}")
+  os.proc.stop_notify(sigs)
+  os.stdio.println("stop requested at the end: ${task.stop_requested()}")
+}

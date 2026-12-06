@@ -6906,6 +6906,33 @@ fn signal_index(s: Signal) -> Int {
   }
 }
 
+/// The mask of signals, every signal for none (Go's Ignore and Reset).
+fn signal_mask(signals: List[Signal]) -> Int {
+  if signals.is_empty() {
+    return 127
+  }
+  var mask = 0
+  for s in signals {
+    mask = mask | (1 << signal_index(s))
+  }
+  mask
+}
+
+/// Proc.ignore (Go's signal.Ignore): llrt/sigsub.xo.
+fn proc_ignore(p: Proc, signals: List[Signal]) uses proc {
+  sigsub.ignore(signal_mask(signals))
+}
+
+/// Proc.ignored (Go's signal.Ignored).
+fn proc_ignored(p: Proc, s: Signal) -> Bool uses proc {
+  sigsub.ignored(signal_index(s))
+}
+
+/// Proc.reset (Go's signal.Reset).
+fn proc_reset(p: Proc, signals: List[Signal]) uses proc {
+  sigsub.reset(signal_mask(signals))
+}
+
 /// Proc.stop_notify (decision 0407): the subscription ended, c closed.
 fn proc_stop_notify(p: Proc, c: Chan[Signal]) uses proc {
   if sigsub.unsubscribe(rt.obj_addr(c)) {
