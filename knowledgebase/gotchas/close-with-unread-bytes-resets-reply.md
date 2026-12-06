@@ -35,3 +35,12 @@ linger's read cap matters too: linger_close's 1 MiB default reset an
 8 MiB message partway; the WebSocket path passes the message's remaining
 length (linger_close's `max`).
 
+
+Seen again in a test server (task #1638, 2026-12-06): std/websocket's
+hostile-server property (`wz_peer_script`) wrote its frames, half closed
+and returned, and `testing.peer_serve` closed the connection with the
+client's pongs and close frame unread. On linux/arm64 host 3 the reset
+dropped the frames the client had not read yet, so the client failed
+after its first message (5 of 5 runs; never on the Mac) and fuzzrot
+reported it as a mismatch with gorilla. A test peer reads until the
+client closes before it returns.

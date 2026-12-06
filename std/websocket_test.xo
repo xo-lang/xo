@@ -1227,12 +1227,32 @@ fn wz_peer_script(c: ServerConn, frames: Bytes) -> Bytes uses net.listen {
   }
   let acc = base64.encode(crypto.digest(crypto.Hash.Sha1, (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").bytes()))
   let out = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n").bytes() + frames
-  c.write(out).or_fault("write")
+  // a client that rejects an early frame may close before the rest is
+  // written: a broken pipe here is the client's answer, which the property
+  // compares, not the server's failure (task #1638: seed 402 shrank on the
+  // Mac to "fault: write: write tcp: broken pipe")
+  c.write(out).ignore_err("the client may close first")
   // the write side's FIN now, before the client's close: its close is
   // passive and its ephemeral port is not held in TIME_WAIT (task #1588);
   // a full close here with the client's close frame unread would reset it
-  c.close_write().or_fault("close_write")
-  got
+  c.close_write().ignore_err("the client may close first")
+  // then read until the client closes, as the doc says: a close with the
+  // client's pongs and close frame unread sends an RST, and Linux drops the
+  // frames the client has not read yet when it arrives (task #1638: the
+  // client failed after its first message on host 3, never on the Mac)
+  var sent = b""
+  while true {
+    match c.read(4096) {
+      Ok(Some(b)) => {
+        if b.is_empty() {
+          break
+        }
+        sent = sent + b
+      }
+      _ => break
+    }
+  }
+  got + sent
 }
 
 test "std/websocket's client reads the messages gorilla's does from one hostile server (task #1603)" for g: testing.Gen uses net.dial, net.listen, sync {
@@ -1254,6 +1274,56 @@ test "std/websocket's client reads the messages gorilla's does from one hostile 
   let got = kept.with_read(fn(xs: List[Bytes]) -> List[Bytes] { xs })
   expect(got.len()) == 1
   l.close()
+}
+
+// fuzzrot seed 402 of the property above (task #1638, 2026-12-06): an
+// empty binary message, a ping, then a text message whose first two
+// fragments are empty with a ping between them and whose last carries 125
+// bytes, then a close. gorilla reads both messages; Xo's client failed
+// after the first.
+test "a text message of empty first fragments with a ping between them reads as gorilla's (task #1638)" uses (net.dial, net.listen, sync) {
+  let frames = b"\x82\x00\x89\x00\x01\x00\x00\x00\x89\x00\x80\x7d" + "a".repeat(125).bytes() + b"\x88\x00"
+  let l = testing.peer_listen(os.net).or_fault("peer")
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(1, l, fn(c, i) { wz_peer_script(c, frames) }).or_fault("serve")
+    })
+    expect(wz_client_answer(os.net, l.addr())) == "ok b: t:" + "61".repeat(125) + " err"
+  }
+  l.close()
+}
+
+// The server side of task #1638's frames: a handler reads the same
+// fragmented text (masked, zero keys) and answers each ping with a pong.
+test "a server reads a text message of empty first fragments with a ping between them (task #1638)" {
+  var r = http.router()
+  let got = Chan[Str].new(2)
+  r.handle("GET /w", fn(req) {
+    upgrade(req, fn(c) {
+      for _ in 0..2 {
+        match c.read() {
+          Ok(m) => got.send((if m.kind == Kind.Text { "t:" } else { "b:" }) + m.data.to_hex())
+          Err(e) => got.send("err " + e.display())
+        }
+      }
+    })
+  })
+  let z = b"\x00\x00\x00\x00"
+  let frames = b"\x82\x80" + z + b"\x89\x80" + z + b"\x01\x80" + z + b"\x00\x80" + z + b"\x89\x80" + z + b"\x80\xfd" + z + "a".repeat(125).bytes()
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let (a, held) = raw_open(os.net, addr, "/w")
+    a.write(frames).or_fault("frames")
+    expect(got.recv()) == Some("b:")
+    expect(got.recv()) == Some("t:" + "61".repeat(125))
+    // the two pongs, empty and unmasked
+    let ra = raw_fill(a, held, 4)
+    expect([Int(ra[0]), Int(ra[1]), Int(ra[2]), Int(ra[3])]) == [0x8a, 0, 0x8a, 0]
+    a.close()
+  }
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
