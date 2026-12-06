@@ -201,6 +201,13 @@ func serveCall(conn net.Conn, c callCase) {
 				e.WriteField(hpack.HeaderField{Name: kv[0], Value: kv[1]})
 			}
 			fr.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: []byte(buf.String()), EndHeaders: true, EndStream: true})
+			// the write side's FIN before the client's close (its close is
+			// passive then, its port not held in TIME_WAIT, #1588); the full
+			// close comes after, so the client's frames are read
+			if tc, ok := conn.(*net.TCPConn); ok {
+				tc.CloseWrite()
+			}
+			return
 		case *http2.DataFrame:
 			// the request's body: no answer depends on it
 		case *http2.WindowUpdateFrame:

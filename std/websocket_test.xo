@@ -979,12 +979,10 @@ fn wz_peer_script(c: ServerConn, frames: Bytes) -> Bytes uses net.listen {
   let acc = base64.encode(crypto.digest(crypto.Hash.Sha1, (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").bytes()))
   let out = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n").bytes() + frames
   c.write(out).or_fault("write")
-  while true {
-    let b = c.read(4096).or_fault("read") ?? b""
-    if b.is_empty() {
-      break
-    }
-  }
+  // the write side's FIN now, before the client's close: its close is
+  // passive and its ephemeral port is not held in TIME_WAIT (task #1588);
+  // a full close here with the client's close frame unread would reset it
+  c.close_write().or_fault("close_write")
   got
 }
 
@@ -1007,6 +1005,9 @@ test "std/websocket's client reads the message gorilla's does from one hostile s
         let got = match conn.read() {
           Err(_) => "err"
           Ok(m) => if m.kind == Kind.Text { "ok t:" + m.data.to_hex() } else { "ok b:" + m.data.to_hex() }
+        }
+        // the server closed; reading to the end makes this close passive (#1588)
+        while conn.read().is_ok() {
         }
         conn.close().ignore_err("close")
         got

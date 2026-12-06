@@ -1,5 +1,23 @@
 # std/grpc changes
 
+## 2026-12-05: test: the raw HTTP/2 peer's closes leave the client's port free (task #1588)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1588, on the raw HTTP/2 property: 200 cases left 93 to 200 loopback TIME_WAIT entries at the client's ephemeral ports
+- Go reference: none (the order of the two closes)
+- Test: std/grpc_test.xo "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #1519)": 200 cases leave 93 (the cases whose drawn response the client refuses and aborts first); a clean case leaves none
+- Timing: none
+- Shipped in: not yet released
+
+The test's own server already half-closed its write side after the
+trailers (a full close with the client's frames unread resets the
+connection, which is what the Post: EOF failures were); the reference's
+call server now half-closes too, so a client that reads its response
+closes passively and its port is not held. The entries left are the
+errors' own: the client aborts a malformed response before the server's
+final close, and that close is its.
+
 ## 2026-12-05: fix: retryThrottling is kept when no methodConfig is set (task #1590)
 
 - Kind: fix

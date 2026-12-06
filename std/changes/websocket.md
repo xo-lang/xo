@@ -1,5 +1,22 @@
 # std/websocket changes
 
+## 2026-12-05: test: the peer's close order leaves the client's port free (task #1588)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1588: a 5,000-case run of a peer property took the Mac's outgoing connects down, thousands of client ephemeral ports in TIME_WAIT
+- Go reference: none (the order of the two closes)
+- Test: std/websocket_test.xo "std/websocket's client reads the message gorilla's does from one hostile server (task #1519)": 200 cases leave no loopback TIME_WAIT entry (201 before), and with --ref only the reference's own pair is left
+- Timing: none
+- Shipped in: not yet released
+
+The script wrote the answer and then read until the client closed, so the
+client was always the first to close and its ephemeral port sat in
+TIME_WAIT (15 s on the Mac). The script now half-closes its side and
+returns, so the helper's close comes first: the client's own close is
+passive, and the client reads to the end before it closes.
+internal/goref/websocket's replay half-closes the same way.
+
 ## 2026-12-05: test: the client's handshake and first message as a peer property (task #1519)
 
 - Kind: test

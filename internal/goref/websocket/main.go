@@ -194,7 +194,13 @@ func answer(kind string, in []byte) (string, bool) {
 			acc := base64.StdEncoding.EncodeToString(sum[:])
 			fmt.Fprintf(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", acc)
 			c.Write(in)
-			io.Copy(io.Discard, c)
+			// the write side's FIN before the client's close (its close is
+			// passive then, and its port is not held in TIME_WAIT, #1588); the
+			// connection closes after, so the client's frames are read
+			if tc, ok := c.(*net.TCPConn); ok {
+				tc.CloseWrite()
+			}
+
 		}()
 		d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 		c, _, err := d.Dial("ws://"+ln.Addr().String()+"/", nil)
