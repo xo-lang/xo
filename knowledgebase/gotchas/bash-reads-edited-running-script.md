@@ -1,6 +1,6 @@
 # bash reads a running script from the file as it goes
 
-Status: Observed (2026-10-20, 2026-11-10)
+Status: Observed (2026-10-20, 2026-11-10, 2026-12-06)
 
 ## Symptom
 
@@ -27,3 +27,26 @@ reading, including a script started from a worktree you keep working in.
 Copy the script to a new name and edit the copy (the lead's rule for its
 own scripts), or work in a second worktree until the run ends. To rerun
 after it happened: the file on disk is right; start it again.
+
+## Installing or editing a script that may be running (2026-12-06, #1631)
+
+An in-place write keeps the file's inode, so a running bash sees the new
+bytes: python's `open(p, "w").write(...)`, `sed -i`, `cat >`, `cp NEW
+OLD` and an editor's save all do this. On 2026-12-06 at 4:57pm
+xo-lang-2 added a lock to xo-publish-tools/publish.sh with a python
+rewrite (same inode 601831227) while the scheduled mirrorsync's prepare
+(pid 40021) was running it; when prepare's function returned, bash read
+on from byte 20325 of the new file ("ult DEST.lock)...", command not
+found) and then the new dispatch, which ran prepare a second time. No
+bad push could follow (push --auto checks the summary), but the run was
+wasted, and it was not ours to stop.
+
+Install or edit a script that anything may be running (a lead tool, a
+schedule job, xo-publish-tools, a host script) as a new file moved into
+place: `cp OLD OLD.tmp`, edit OLD.tmp, `bash -n OLD.tmp`, then `mv -f
+OLD.tmp OLD`. The rename gives the path a new inode; a running bash keeps
+reading the old one to its end, and the next start reads the new file.
+scripts/lead/install.sh already installs this way (`.NAME.sh.tmp`, then
+`mv -f`); a hand edit of an untracked tool must too. Check first:
+`lsof FILE` (or `ps -axo pid,command | grep -F FILE`, reading only, never
+signalling) shows a running reader.
