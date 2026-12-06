@@ -9,7 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
-- Speed (xo test, task #1567): an edit's `xo test` of a module with a contract fuzz target checks the program a second time with the generated tests; that check now takes the first check's parses and std's declaration record, and std's record is written for test builds (it was declared from source on every edit). The front end cache's replayed bodies are decoded ahead on the task pool.
+- Speed (xo test, task #1567): an edit's `xo test` of a module with a contract fuzz target checks the program a second time with the generated tests; that check now takes the first check's parses (in a workspace it parsed every file again: an edit's test 1.51 s to 1.23 s on linux/arm64, paired runs), and std's declaration record when it is on (XO_STD_EXPORT=1 or separate compilation's facts). The front end cache's replayed bodies are decoded ahead on the task pool.
 - Speed (std/metrics, task #874): registering instruments is linear (100,000 counters took 29 s).
 - Speed (std/migrate, task #874): `parse` is linear in a statement's length (a StatementBegin block of 4 MB took 16.6 s, now 4 ms).
 - Fix (std/task, task #1566): `with_budget` returns `Err(Exceeded(...))` for a body that ended past a ceiling between polls (std code, which is never polled, or the last 1,024 steps); it returned the body's result. Code that relied on a budgeted call of std work finishing Ok past its ceiling now gets Exceeded.
