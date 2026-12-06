@@ -25,7 +25,7 @@ fn (var b: Builder) map_grows(total: Int, tcap: Int) -> Int {
   let bt = b.bool_t()
   let notab = b.add(Op.Eq, bt, Aux.None, [tcap, b.cint(0)])
   let few = b.add(Op.Lt, bt, Aux.None, [total, b.cint(SMALL_MAP)])
-  let full = b.add(Op.Gt, bt, Aux.None, [b.add(Op.Mul, it, Aux.None, [b.add(Op.Add, it, Aux.None, [total, b.cint(1)]), b.cint(4)]), b.add(Op.Mul, it, Aux.None, [tcap, b.cint(3)])])
+  let full = b.add(Op.Gt, bt, Aux.None, [b.add(Op.Mul, it, Aux.None, [b.add(Op.Add, it, Aux.None, [total, b.cint(1)]), b.cint(8)]), b.add(Op.Mul, it, Aux.None, [tcap, b.map_load_num(tcap)])])
   b.add(Op.Or, bt, Aux.None, [b.add(Op.And, bt, Aux.None, [notab, b.add(Op.Not, bt, Aux.None, [few])]), b.add(Op.And, bt, Aux.None, [b.add(Op.Not, bt, Aux.None, [notab]), full])])
 }
 
@@ -69,8 +69,8 @@ fn (var b: Builder) map_putk(t: Int) -> Str {
   b.write_var(lv, live0)
   b.write_var(sv, slots0)
   let t1 = b.add(Op.Add, it, Aux.None, [total, b.cint(1)])
-  let t4 = b.add(Op.Mul, it, Aux.None, [t1, b.cint(4)])
-  let c3 = b.add(Op.Mul, it, Aux.None, [tcap0, b.cint(3)])
+  let t4 = b.add(Op.Mul, it, Aux.None, [t1, b.cint(8)])
+  let c3 = b.add(Op.Mul, it, Aux.None, [tcap0, b.map_load_num(tcap0)])
   let (no2, join2) = b.if_then_begin(b.add(Op.Gt, bt, Aux.None, [t4, c3]))
   let want = b.add(Op.Add, it, Aux.None, [n0, b.cint(1)])
   // Int keys hash again (cheap), so the old table dies before the new
@@ -187,6 +187,21 @@ fn (var b: Builder) map_rebuildk(t: Int) -> Str {
   b.end(saved)
   name
 }
+
+/// The eighths of a table of tcap slots a map fills before its rebuild:
+/// 6 (3/4), or 5 (5/8) from MAP_LOAD58_MIN slots (task #1581, ADR 0788's
+/// size-gated alternative).
+fn (var b: Builder) map_load_num(tcap: Int) -> Int {
+  let res = b.local()
+  b.write_var(res, b.cint(6))
+  let (nb, jb) = b.if_then_begin(b.bop(Op.Ge, tcap, b.cint(MAP_LOAD58_MIN)))
+  b.write_var(res, b.cint(5))
+  b.if_then_end(nb, jb)
+  b.read(res)
+}
+
+/// The fewest table slots read at 5/8 (map_load_num).
+const MAP_LOAD58_MIN = 4194304
 
 /// Whether every flag of the live list is set (no removed entry): one
 /// pass over its bytes, in order (a rebuild's copy reads them anyway).
@@ -312,7 +327,7 @@ fn (var b: Builder) put_insert_inline(t: Int, mp: Int, k: Int, v: Int, sh: Int, 
   let sl = b.call("list.push", fs[2].ty, "", [b.mfield(t, 2, mp), b.cbool(true)])
   b.retv(b.maph_marked(t, b.mstruct(t, [sk, sv, sl, b.mfield(t, 3, mp), b.add(Op.Add, it, Aux.None, [n0, b.cint(1)])], mp), sh))
   b.if_then_end(sno, sjoin)
-  let room = b.add(Op.Le, bt, Aux.None, [b.add(Op.Mul, it, Aux.None, [b.add(Op.Add, it, Aux.None, [total, b.cint(1)]), b.cint(4)]), b.add(Op.Mul, it, Aux.None, [tcap, b.cint(3)])])
+  let room = b.add(Op.Le, bt, Aux.None, [b.add(Op.Mul, it, Aux.None, [b.add(Op.Add, it, Aux.None, [total, b.cint(1)]), b.cint(8)]), b.add(Op.Mul, it, Aux.None, [tcap, b.map_load_num(tcap)])])
   let (rno, rjoin) = b.if_then_begin(b.add(Op.And, bt, Aux.None, [room, b.add(Op.Not, bt, Aux.None, [notab])]))
   let h = b.call(b.hash_func(map_key(b.m, t)), it, "", [k])
   let ik = b.call("list.push", fs[0].ty, "", [keys0, k])

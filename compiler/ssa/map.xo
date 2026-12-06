@@ -393,11 +393,12 @@ fn (var b: Builder) map_rebuild(t: Int) -> Str {
   b.s.cur = done
   let capn = b.read(cv)
   // room for every entry the table takes before the next rebuild (past
-  // 3/4 full: 3/4 of the table, at least 1.5 * want, under 3 * want), so
+  // 3/4 full, or 5/8 from 2^22 slots, ADR 0788: that share of the table,
+  // at least 1.25 * want, under 3 * want), so
   // no put until then grows the lists (a 5 field HTTP header Map grew
   // each at the fifth; with decision 0452's 1.25x curve a 1M entry Map
   // grew them twice between rebuilds)
-  let room = b.add(Op.Add, it, Aux.None, [b.add(Op.Shr, it, Aux.None, [b.add(Op.Mul, it, Aux.None, [capn, b.cint(3)]), b.cint(2)]), b.cint(1)])
+  let room = b.add(Op.Add, it, Aux.None, [b.add(Op.Shr, it, Aux.None, [b.add(Op.Mul, it, Aux.None, [capn, b.map_load_num(capn)]), b.cint(3)]), b.cint(1)])
   b.write_var(nk, b.call("list.new", klt, "", [room]))
   b.write_var(nv, b.call("list.new", vlt, "", [room]))
   b.write_var(nl, b.call("list.new", llt, "", [room]))
@@ -648,8 +649,8 @@ fn (var b: Builder) put_body(t: Int, mp: Int, k: Int, v: Int, sh: Int, rebuild: 
   b.retv(b.maph_marked(t, b.mstruct(t, [sk, sv, sl, b.mfield(t, 3, mp), sn], mp), sh))
   b.if_then_end(sno, sjoin)
   let t1 = b.add(Op.Add, it, Aux.None, [total, b.cint(1)])
-  let t4 = b.add(Op.Mul, it, Aux.None, [t1, b.cint(4)])
-  let c3 = b.add(Op.Mul, it, Aux.None, [tcap, b.cint(3)])
+  let t4 = b.add(Op.Mul, it, Aux.None, [t1, b.cint(8)])
+  let c3 = b.add(Op.Mul, it, Aux.None, [tcap, b.map_load_num(tcap)])
   let full = b.add(Op.Gt, bt, Aux.None, [t4, c3])
   let (no2, join2) = b.if_then_begin(full)
   let n0 = b.add(Op.Field, it, Aux.I(n: 4), [mp])

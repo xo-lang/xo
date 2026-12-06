@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-12-06: perf: Map and Set tables of 2^22 slots and up rebuilt past 5/8 full (task #1581, ADR 0788)
+
+- Kind: perf
+- Commit: this push
+- Found by: xo-lang-2's scaling run (#874): Map per-key time grew 3.3x from 250k to 25M Str keys against Go's 1.6x
+- Go reference: none (Go's swiss map keeps a 7/8 group load; this is Xo's linear probe table, decision 0552)
+- Test: the map goldens on every backend; the gated threshold in internal/llvm/testdata/golden (map_load_gate)
+- Timing: ab-host on host 1, a Map[Str, Int] put from empty then each key got: 25M wall 0.805 (0.693 to 0.864), 25M with every third key removed 0.658 (0.646 to 0.666), 2.5M 0.925 within noise; peak RSS 25M 3,851,700 to 4,353,076 kB (ADR 0788)
+- Shipped in: not yet released
+
+A put rebuilds the table when it would pass 5/8 full for a table of
+4,194,304 slots or more, 3/4 below; lookups at 25M keys probe shorter
+clusters. Maps under about 2.6M entries are built exactly as before.
+
 ## 2026-12-05: perf: an ASCII set's word is picked with a select (task #1556)
 
 - Kind: perf

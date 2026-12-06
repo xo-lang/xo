@@ -3,6 +3,8 @@
 Status: Accepted (the owner, 2026-11-07, together with decision 0545;
 Xo Lang 4). Landed from the 0545 stack (l4-slot45r3, c662cb058) on top
 of decision 0545's code.
+Amended by [0788](0788-map-load-five-eighths.md) (2026-12-06): tables
+of 2^22 slots and up are rebuilt past 5/8 full.
 
 ## Context
 

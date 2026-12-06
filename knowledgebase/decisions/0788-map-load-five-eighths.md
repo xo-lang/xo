@@ -1,7 +1,7 @@
 # 0788: Map tables rebuilt past 5/8 full, not 3/4 (amends 0552)
 
-Status: Proposed (xo-lang-1, 2026-12-06, task #1581; the lead takes it to
-the owner; no default changes before the owner decides). Amends
+Status: Accepted (the owner, 2026-12-06, xw ask #737: form B, the size
+gated one; implemented by xo-lang-1, task #1581). Amends
 [0552](0552-map-slot-hash-tags.md).
 
 ## Context
@@ -34,7 +34,7 @@ lists and builds only the table (2493bd631c; peak RSS 250k -15%, 2.5M
 -9.5%, 25M -1.8%, no time change). The measurements below are against
 that change (a8c8c47106 before its rebase).
 
-## Decision (proposed)
+## Decision
 
 Rebuild a Map's table when a put would take it past 5/8 full, not 3/4
 (compiler/ssa map.xo and mapcore.xo: the put's and rebuild's room tests
@@ -45,8 +45,9 @@ compare `count * 8` with `slots * 5`), in one of two forms:
   3/4 below (`map_load_num`: 6 or 5 eighths); a table under 2^22 slots
   is built exactly as today.
 
-xo-lang-1 recommends B: the same gain at the sizes where the cost is,
-and no change for the maps almost every program has.
+The owner chose B (2026-12-06): the same gain at the sizes where the
+cost is, and no change for the maps almost every program has. Form A
+is not taken.
 
 ## Measurements
 

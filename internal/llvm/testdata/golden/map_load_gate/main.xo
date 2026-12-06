@@ -1,0 +1,65 @@
+// A Map or Set past 2^22 table slots rebuilds at 5/8 full, 3/4 below
+// (ADR 0788, task #1581): 3,000,000 Int keys cross 2^21 slots at 3/4
+// (1,572,864 entries, into 2^22) and 2^22 at 5/8 (2,621,440, into 2^23).
+// Every key is found with its value, in insertion order, through both
+// rebuilds, after removing every third key and putting them back, and in
+// a Set of the same size.
+
+fn main(os: Os) {
+  let n = 3000000
+  var m: Map[Int, Int] = {}
+  var i = 0
+  while i < n {
+    m.put(i * 7, i)
+    i += 1
+  }
+  var ok = 0
+  var order = true
+  var last = -1
+  for k in m.keys() {
+    let v = m.get(k) ?? -1
+    if v == k / 7 {
+      ok += 1
+    }
+    if v <= last {
+      order = false
+    }
+    last = v
+  }
+  os.stdio.println("map: len ${m.len()} right ${ok} in order ${order} contains 7 ${m.contains(7)} contains 8 ${m.contains(8)} contains ${(n - 1) * 7} ${m.contains((n - 1) * 7)} contains ${n * 7} ${m.contains(n * 7)}")
+  i = 0
+  while i < n {
+    m.remove(i * 7)
+    i += 3
+  }
+  let after = m.len()
+  i = 0
+  while i < n {
+    m.put(i * 7, i)
+    i += 3
+  }
+  ok = 0
+  i = 0
+  while i < n {
+    if (m.get(i * 7) ?? -1) == i {
+      ok += 1
+    }
+    i += 1
+  }
+  os.stdio.println("removed: len ${after}, put back: len ${m.len()} right ${ok}")
+  var s: Set[Int] = #{}
+  i = 0
+  while i < n {
+    s.add(i * 3)
+    i += 1
+  }
+  var hits = 0
+  i = 0
+  while i < n * 3 {
+    if s.contains(i) {
+      hits += 1
+    }
+    i += 1
+  }
+  os.stdio.println("set: len ${s.len()} hits ${hits}")
+}

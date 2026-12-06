@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+map: len 3000000 right 3000000 in order true contains 7 true contains 8 false contains 20999993 true contains 21000000 false
+removed: len 2000000, put back: len 3000000 right 3000000
+set: len 3000000 hits 3000000
+--- stderr
