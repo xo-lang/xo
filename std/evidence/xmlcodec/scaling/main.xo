@@ -1,0 +1,49 @@
+// std/xmlcodec's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling xmlcodec` runs it again at
+// 10n. Shapes: parse_root of n bytes of child elements, and build of
+// n/20 leaf pieces under one parent path.
+//
+//   main list | main NAME N one|bytes
+
+use std/xmlcodec
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse_root n=2000000 guard")
+    os.stdio.println("build n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  b.write_str("<root>")
+  var i = 0
+  while b.len() < n {
+    b.write_str("<item id=\"${i}\">v${i % 100}</item>")
+    i += 1
+  }
+  b.write_str("</root>")
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "build" {
+    var ps: List[xmlcodec.Piece] = []
+    for i in 0..n / 20 {
+      ps.push(xmlcodec.leaf(["a", "b"], "item", "v${i % 100}"))
+    }
+    return xmlcodec.build("root", [], ps).children.len()
+  }
+  xmlcodec.parse_root(input.to_str() ?? "").or_fault(name).children.len()
+}

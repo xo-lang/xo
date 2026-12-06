@@ -1,0 +1,69 @@
+// std/protowire's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling protowire` runs it again at
+// 10n. Shapes: fields of n bytes of varint fields, of n/20 length
+// delimited fields, and walk of nested messages 100 deep repeated.
+//
+//   main list | main NAME N one|bytes
+
+use std/protowire
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("varints n=8000000 guard")
+    os.stdio.println("bytes_fields n=8000000")
+    os.stdio.println("walk n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  while b.len() < n {
+    if name == "varints" {
+      // field 1, varint 300
+      b.write(b"\x08\xac\x02")
+    } else {
+      // field 2, 16 bytes
+      b.write(b"\x12\x100123456789abcdef")
+    }
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "bytes_fields" {
+    return 4
+  }
+  if name == "walk" {
+    return 8
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "walk" {
+    return protowire.walk(input).or_fault(name).len()
+  }
+  protowire.fields(input).or_fault(name).len()
+}

@@ -1,0 +1,75 @@
+// std/regexp's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling regexp` runs it again at
+// 10n. Shapes: find_all of a word pattern over n bytes of text, is_match
+// of (a+)+b on n letters a and a c (the backtracking trap: linear in a
+// Pike VM), and replace_all with a group reference over n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/regexp
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("find_all n=2000000")
+    os.stdio.println("nested_plus n=400000 guard")
+    os.stdio.println("replace n=1000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "nested_plus" {
+    return ("a".repeat(n) + "c").bytes()
+  }
+  text(n)
+}
+
+fn text(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  let words = ["alpha ", "beta ", "gamma ", "delta ", "epsilon\n"]
+  var i = 0
+  while b.len() < n {
+    b.write_str(words[i % 5])
+    i += 1
+  }
+  b.freeze()[0..n]
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "nested_plus" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "nested_plus" {
+    return if regexp.must("(a+)+b").is_match(s) { 1 } else { 0 }
+  }
+  if name == "replace" {
+    return regexp.must("([a-z])([a-z]+)").replace_all(s, "$2$1").len()
+  }
+  regexp.must("[a-z]+").find_all(s).len()
+}

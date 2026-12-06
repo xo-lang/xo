@@ -1,0 +1,51 @@
+// std/protodesc's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling protodesc` runs it again at
+// 10n. Shapes: decode of a FileDescriptorProto of n/40 messages of two
+// fields, and encode of it.
+//
+//   main list | main NAME N one|bytes
+
+use std/protodesc
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("decode n=4000000 guard")
+    os.stdio.println("encode n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn file(n: Int) -> protodesc.FileDesc {
+  var ms: List[protodesc.MessageDesc] = []
+  for i in 0..n / 40 {
+    ms.push(protodesc.MessageDesc{name: "M${i}", field: [
+      protodesc.FieldDesc{name: "a", number: 1, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_INT64},
+      protodesc.FieldDesc{name: "b", number: 2, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_STRING},
+    ]})
+  }
+  protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: ms}
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "decode" {
+    return protodesc.encode(file(n))
+  }
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return protodesc.encode(file(n)).len()
+  }
+  protodesc.decode(input).or_fault(name).message_type.len()
+}

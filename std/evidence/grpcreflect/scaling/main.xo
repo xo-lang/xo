@@ -1,0 +1,86 @@
+// std/grpcreflect's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling grpcreflect` runs it again at
+// 10n. Shapes: decode_answer of a Files answer of n/100 descriptors,
+// of a Services answer of n/20 names, and encode_response of the
+// files.
+//
+//   main list | main NAME N one|bytes
+
+use std/grpcreflect
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("files n=4000000 guard")
+    os.stdio.println("services n=4000000")
+    os.stdio.println("encode n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn answer(name: Str, n: Int) -> grpcreflect.Answer {
+  if name == "services" {
+    var ns: List[Str] = []
+    for i in 0..n / 20 {
+      ns.push("pkg.Service${i}")
+    }
+    return grpcreflect.Answer.Services(names: ns)
+  }
+  var fs: List[Bytes] = []
+  let one = Bytes.zeroed(90)
+  for _ in 0..n / 100 {
+    fs.push(one)
+  }
+  grpcreflect.Answer.Files(files: fs)
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "encode" {
+    return b""
+  }
+  let req = grpcreflect.encode_request("", grpcreflect.Request.ListServices)
+  grpcreflect.encode_response("", req, answer(name, n))
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "files" {
+    return 20
+  }
+  if name == "encode" {
+    return 10
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    let req = grpcreflect.encode_request("", grpcreflect.Request.ListServices)
+    return grpcreflect.encode_response("", req, answer(name, n)).len()
+  }
+  match grpcreflect.decode_answer(input) {
+    Ok(grpcreflect.Answer.Files(fs)) => fs.len()
+    Ok(grpcreflect.Answer.Services(ns)) => ns.len()
+    Ok(_) => 0
+    Err(e) => fault("${name}: ${e.message}")
+  }
+}

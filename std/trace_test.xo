@@ -1,5 +1,6 @@
 use std/json
 use std/testing
+use std/task
 test "a Span that sets none of the OpenTelemetry fields reads and writes as before" {
   let s = Span{id: "r1", name: "request", start_ms: 5, micros: 7, status: 200}
   let text = json.encode_str(s)
@@ -538,4 +539,23 @@ test "W3C trace-context tracestate rows that fit Go's ParseTraceState (w3c/trace
       expect("${ts.quote()}: ${parse_tracestate(ts).debug()} want ${want.debug()}") == ""
     }
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/trace/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many traceparent parses stay linear (scaling guard: parse)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = 0
+    for _ in 0..200000 {
+      s += if parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "a=1,b=2").is_some() { 1 } else { 0 }
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

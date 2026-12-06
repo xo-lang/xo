@@ -15,6 +15,7 @@ use std/json
 use std/metrics
 use std/testing
 use std/trace
+use std/task
 
 /// A resource in std/otlp.Resource's form, JSON encoded as the reference
 /// decodes it.
@@ -244,4 +245,23 @@ test "std/otlp encodes generated metrics as protobuf-go marshals them (task #147
   let model = OtMModel{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version, start_ms: start_ms, now_ms: now_ms, families: families}
   let got = "ok:" + encode_metrics(Resource{service: res.service, attributes: res.attributes, scope: res.scope, version: res.version}, reg, start_ms, now_ms).to_hex()
   g.expect("metrics", json.encode(model), got)
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/otlp/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many spans encode in linear time (scaling guard: traces)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var xs: List[trace.Span] = []
+    for i in 0..40000 {
+      xs.push(trace.Span{id: "s${i}", name: "op", start_ms: 1000 + i, micros: 37, status: 200, trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "00f067aa0ba902b7"})
+    }
+    encode_traces(Resource{service: "svc"}, xs).len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

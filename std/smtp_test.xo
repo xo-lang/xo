@@ -8,6 +8,7 @@
 // only to a loopback host; and many sends at once.
 use std/base64
 use std/testing
+use std/task
 
 /// How the scripted server answers.
 struct Script {
@@ -615,4 +616,27 @@ test "std/smtp answers as net/smtp (reference internal/goref/smtp)" for g: testi
   let _ = srv.await.ignore_err("the server ends when the listener closes")
   let out = got + "\n" + seen.with(fn(v) { v.join("\u{2023}") })
   g.expect("session", input, out.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/smtp/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a large message sends in linear time (scaling guard: big_message)" uses (clock, net.dial, net.listen) {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (net.dial, net.listen) {
+    let line = "${"abcdefghij".repeat(7)}abcdefgh\n".bytes()
+    var b = BytesBuilder.with_capacity(4000000)
+    b.write(b"Subject: big\n\n")
+    while b.len() < 4000000 {
+      b.write(line)
+    }
+    let (r, lines) = session(os.net, Script{}, "a@x.test", ["b@y.test"], b.freeze())
+    r.or_fault("send")
+    lines.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

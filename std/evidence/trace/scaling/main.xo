@@ -1,0 +1,58 @@
+// std/trace's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling trace` runs it again at
+// 10n. Shapes: n traceparent parses with a tracestate of 8 members, n
+// formats, and n tracestate parses of 32 members (the most kept).
+//
+//   main list | main NAME N one|bytes
+
+use std/trace
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("parse n=400000 guard")
+    os.stdio.println("format n=1000000")
+    os.stdio.println("tracestate n=100000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn members(k: Int) -> Str {
+  var b = StrBuilder.new()
+  for i in 0..k {
+    if i > 0 {
+      b.write(",")
+    }
+    b.write("v${i}=val${i}")
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let ts8 = members(8)
+  let ts32 = members(32)
+  var s = 0
+  for i in 0..n {
+    if name == "format" {
+      s += (trace.format_traceparent("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", i & 1) ?? "").len()
+    } else if name == "tracestate" {
+      s += (trace.parse_tracestate(ts32) ?? "").len() & 1
+    } else {
+      s += if trace.parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", ts8).is_some() { 1 } else { 0 }
+    }
+  }
+  s
+}

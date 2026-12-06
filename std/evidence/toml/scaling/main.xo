@@ -1,0 +1,77 @@
+// std/toml's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling toml` runs it again at
+// 10n. Shapes: to_json of n/20 key/value lines, of n/30 array tables,
+// and of one basic string of n bytes with escapes.
+//
+//   main list | main NAME N one|bytes
+
+use std/toml
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("keys n=2000000 guard")
+    os.stdio.println("array_tables n=2000000")
+    os.stdio.println("long_string n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  var i = 0
+  if name == "long_string" {
+    b.write_str("s = \"")
+    while b.len() < n {
+      b.write_str("text \\t tab \\u00e9 ")
+    }
+    b.write_str("\"\n")
+    return b.freeze()
+  }
+  while b.len() < n {
+    if name == "array_tables" {
+      b.write_str("[[item]]\nid = ${i}\nname = \"n${i}\"\n")
+    } else {
+      b.write_str("key${i} = ${i}\n")
+    }
+    i += 1
+  }
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "keys" {
+    return 2
+  }
+  if name == "array_tables" {
+    return 3
+  }
+  if name == "long_string" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  toml.to_json(input.to_str() ?? "").or_fault(name).len()
+}

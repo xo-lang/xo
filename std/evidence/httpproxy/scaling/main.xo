@@ -1,0 +1,54 @@
+// std/httpproxy's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling httpproxy` runs it again at
+// 10n. Shapes: n proxy_for lookups with a no_proxy list of 20 entries,
+// and one lookup against a no_proxy list of n/16 entries.
+//
+//   main list | main NAME N one|bytes
+
+use std/httpproxy
+use std/http
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("lookups n=400000 guard")
+    os.stdio.println("long_no_proxy n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn no_proxy(k: Int) -> Str {
+  var b = StrBuilder.new()
+  for i in 0..k {
+    if i > 0 {
+      b.write(",")
+    }
+    b.write(if i % 3 == 0 { ".d${i}.example" } else if i % 3 == 1 { "10.${i % 256}.0.0/16" } else { "h${i}.test:8080" })
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let k = if name == "lookups" { 20 } else { n / 16 }
+  let rules = httpproxy.rules_of(httpproxy.Config{http_proxy: "http://proxy.local:3128", https_proxy: "http://proxy.local:3128", no_proxy: no_proxy(k)})
+  let m = if name == "lookups" { n } else { 4 }
+  var s = 0
+  for i in 0..m {
+    let u = http.parse_url("http://host${i % 1000}.example.org/p").ok() ?? fault("url")
+    s += if (rules.proxy_for(u).or_fault(name)).is_some() { 1 } else { 0 }
+  }
+  s
+}

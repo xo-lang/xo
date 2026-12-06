@@ -6,6 +6,7 @@
 // gives, encode's layout and options, and many tasks decoding at once.
 use std/json
 use std/testing
+use std/task
 
 struct Server {
   host: Str
@@ -752,4 +753,23 @@ test "std/toml's strict decode reports go-toml's unknown field positions (task #
     Err(_) => "err other"
   }
   g.expect("strict", text.bytes(), got.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/toml/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many keys decode in linear time (scaling guard: keys)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    for i in 0..60000 {
+      b.write("key${i} = ${i}\n")
+    }
+    to_json(b.freeze()).or_fault("to_json").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

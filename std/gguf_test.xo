@@ -4,6 +4,7 @@
 
 use std/binary
 use std/testing
+use std/task
 
 fn text(s: Str) -> Bytes {
   Bytes.join([binary.u64_le(s.bytes().len()), s.bytes()], "".bytes())
@@ -859,4 +860,26 @@ test "std/gguf loads a file as the format's rules say, and a hostile one without
     }
     Err(_) => {}
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/gguf/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a file of many metadata entries loads in linear time (scaling guard: many_kv)" uses (clock, fs.read, fs.write) {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (fs.read, fs.write) {
+    var parts: List[Bytes] = [b"GGUF", binary.u32_le(3), binary.u64_le(0), binary.u64_le(100000)]
+    for i in 0..100000 {
+      parts.push(text("meta.key${i}"))
+      parts.push(binary.u32_le(8))
+      parts.push(text("value${i % 1000}"))
+    }
+    let head = Bytes.join(parts, b"")
+    load_bytes(os.fs, "many_kv.gguf", head + Bytes.zeroed((32 - head.len() % 32) % 32)).or_fault("load").metadata.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

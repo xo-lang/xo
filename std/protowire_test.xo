@@ -4,6 +4,7 @@
 // rewrites it.
 
 use std/protobuf
+use std/task
 
 fn walked(b: Bytes) -> Str {
   match walk(b) {
@@ -2514,4 +2515,23 @@ test "the consume readers and the writers answer as Go's encoding/protowire (tas
   wv(o, b.len())
   o.write(b)
   g.expect("appbytes", b, ("ok " + o.freeze().to_hex()).bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/protowire/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many varint fields read in linear time (scaling guard: varints)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = BytesBuilder.with_capacity(3000000)
+    for _ in 0..1000000 {
+      b.write(b"\x08\xac\x02")
+    }
+    fields(b.freeze()).or_fault("fields").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

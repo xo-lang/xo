@@ -1,0 +1,75 @@
+// std/xml's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling xml` runs it again at
+// 10n. Shapes: tokens of n bytes of nested elements with attributes,
+// of text with entity references, and of one element with n/12
+// attributes.
+//
+//   main list | main NAME N one|bytes
+
+use std/xml
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("elements n=2000000 guard")
+    os.stdio.println("entities n=4000000")
+    os.stdio.println("many_attrs n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  b.write_str("<root")
+  var i = 0
+  if name == "many_attrs" {
+    while b.len() < n {
+      b.write_str(" a${i}=\"v\"")
+      i += 1
+    }
+    b.write_str("/>")
+    return b.freeze()
+  }
+  b.write_str(">")
+  while b.len() < n {
+    if name == "entities" {
+      b.write_str("a &amp; b &lt; c &#233; ")
+    } else {
+      b.write_str("<item id=\"${i}\"><name>n${i % 100}</name></item>")
+    }
+    i += 1
+  }
+  b.write_str("</root>")
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "many_attrs" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  xml.tokens(input.to_str() ?? "").or_fault(name).len()
+}

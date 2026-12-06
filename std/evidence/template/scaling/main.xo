@@ -1,0 +1,82 @@
+// std/template's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling template` runs it again at
+// 10n. Shapes: render of a range over n/20 items, parse and render of
+// a template of n/24 actions, and render of one value of n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/template
+use std/json
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("range n=2000000 guard")
+    os.stdio.println("many_actions n=1000000")
+    os.stdio.println("big_value n=8000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "big_value" {
+    return ("{\"v\": \"" + "abcdefghij".repeat(n / 10) + "\"}").bytes()
+  }
+  if name == "many_actions" {
+    var b = BytesBuilder.with_capacity(n + 64)
+    while b.len() < n {
+      b.write_str("x{{.a}}y{{if .b}}z{{end}} ")
+    }
+    return b.freeze()
+  }
+  var b = BytesBuilder.with_capacity(n + 64)
+  b.write_str("{\"items\": [")
+  var i = 0
+  while b.len() < n {
+    b.write_str("{\"n\": ${i}}, ")
+    i += 1
+  }
+  b.write_str("{\"n\": 0}]}")
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "big_value" {
+    return 8
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "many_actions" {
+    let t = template.parse("t", s).or_fault(name)
+    let d = json.decode_str("{\"a\": 1, \"b\": true}").or_fault(name)
+    return t.render(d).or_fault(name).len()
+  }
+  let d = json.decode_str(s).or_fault(name)
+  if name == "big_value" {
+    return template.parse("t", "[{{.v}}]").or_fault(name).render(d).or_fault(name).len()
+  }
+  template.parse("t", "{{range .items}}<{{.n}}>{{end}}").or_fault(name).render(d).or_fault(name).len()
+}

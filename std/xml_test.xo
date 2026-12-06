@@ -7,6 +7,7 @@
 // Its seed 1 cases stay in the frozen corpus
 // internal/stdtest/testdata/corpus/xmlfuzz.
 use std/testing
+use std/task
 
 /// Prologs: XML declarations of another version or an encoding with no
 /// charset reader, DOCTYPEs with an internal subset, one not closed.
@@ -545,4 +546,25 @@ test "tokens written by Writer read back the same (TestRoundTrip)" {
     let out = w.take()
     expect(tokens(out)?) == toks
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/xml/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many elements tokenize in linear time (scaling guard: elements)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var b = StrBuilder.new()
+    b.write("<root>")
+    for i in 0..40000 {
+      b.write("<item id=\"${i}\"><name>n${i % 100}</name></item>")
+    }
+    b.write("</root>")
+    tokens(b.freeze()).or_fault("tokens").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

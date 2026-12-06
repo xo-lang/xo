@@ -1,0 +1,66 @@
+// std/crypto's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling crypto` runs it again at
+// 10n. Shapes: sha256 of n bytes, HMAC-SHA256 of n bytes, and AES-GCM
+// seal and open of n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/crypto
+
+fn main(os: Os) uses (clock, env, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("sha256 n=16000000 guard")
+    os.stdio.println("hmac n=16000000")
+    os.stdio.println("aes_gcm n=16000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.rand, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  Bytes.zeroed(n)
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "sha256" {
+    return 3
+  }
+  if name == "hmac" {
+    return 3
+  }
+  if name == "aes_gcm" {
+    return 3
+  }
+  1
+}
+
+fn run(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(r, name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  if name == "hmac" {
+    return crypto.hmac_sha256(b"a key", input).len()
+  }
+  if name == "aes_gcm" {
+    let k = crypto.aead_key(crypto.Aead.AesGcm, Bytes.zeroed(16)).or_fault(name)
+    return k.open_random(k.seal_random(r, input)).or_fault(name).len()
+  }
+  crypto.sha256(input).len()
+}

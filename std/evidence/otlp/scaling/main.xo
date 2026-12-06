@@ -1,0 +1,74 @@
+// std/otlp's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling otlp` runs it again at
+// 10n. Shapes: encode_traces of n/100 spans with two attributes, the
+// same as JSON, and of one span with n/40 attributes.
+//
+//   main list | main NAME N one|bytes
+
+use std/otlp
+use std/trace
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("traces n=4000000 guard")
+    os.stdio.println("traces_json n=2000000")
+    os.stdio.println("many_attrs n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn spans(name: Str, n: Int) -> List[trace.Span] {
+  var xs: List[trace.Span] = []
+  if name == "many_attrs" {
+    var at: List[trace.Attr] = []
+    for i in 0..n / 40 {
+      at.push(trace.Attr{key: "k${i}", value: trace.AttrValue.Str(v: "v${i % 100}")})
+    }
+    xs.push(trace.Span{id: "a", name: "one", start_ms: 1, micros: 5, status: 200, trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "00f067aa0ba902b7", attributes: at})
+    return xs
+  }
+  for i in 0..n / 100 {
+    xs.push(trace.Span{id: "s${i}", name: "op${i % 50}", start_ms: 1000 + i, micros: 37, status: 200, trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "00f067aa0ba902b7", attributes: [trace.Attr{key: "http.method", value: trace.AttrValue.Str(v: "GET")}, trace.Attr{key: "n", value: trace.AttrValue.Str(v: "${i}")}]})
+  }
+  xs
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "many_attrs" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let res = otlp.Resource{service: "svc"}
+  if name == "traces_json" {
+    return otlp.encode_traces_json(res, spans(name, n)).len()
+  }
+  otlp.encode_traces(res, spans(name, n)).len()
+}

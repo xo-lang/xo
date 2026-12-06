@@ -3,6 +3,7 @@ use std/compress
 use std/crypto
 use std/http
 use std/testing
+use std/task
 
 fn echo(c: WsConn) {
   while true {
@@ -1016,4 +1017,36 @@ test "std/websocket's client reads the message gorilla's does from one hostile s
   let got = kept.with_read(fn(xs: List[Bytes]) -> List[Bytes] { xs })
   expect(got.len()) == 1
   l.close()
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/websocket/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "one large message reads in linear time (scaling guard: one_message)" uses (clock, net.dial, net.listen, sync) {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (net.dial, net.listen, sync) {
+    var r = http.router()
+    let got = Chan[Int].new(1)
+    r.handle("GET /w", fn(req) {
+      upgrade(req, fn(c) {
+        got.send(c.read().or_fault("server read").data.len())
+      }, max_message: 1 << 30)
+    })
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = http.server(l, r)
+    let addr = srv.addr()
+    scope s {
+      s.spawn_background(fn() { srv.serve().or_fault("serve") })
+      let c = dial(os.net, "ws://${addr}/w", max_message: 1 << 30).or_fault("dial")
+      c.write(Message{kind: Kind.Binary, data: Bytes.zeroed(8000000)}).or_fault("write")
+      let t = got.recv() ?? 0
+      c.close().ignore_err("closing")
+      t
+    }
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

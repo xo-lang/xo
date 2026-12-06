@@ -6,6 +6,7 @@ use std/json
 use std/protodesc
 use std/protowire as pw
 use std/protowkt
+use std/task
 
 test "jstr escapes quotes, backslashes and controls, keeps the rest" {
   expect(jstr("")) == "\"\""
@@ -664,4 +665,28 @@ test "std/protojson's well known types read and write as protobuf-go's protojson
     }
     g.expect("mj", pj_input(desc, msg, wire), got.bytes().to_hex())
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/protojson/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a message with many repeated values unmarshals in linear time (scaling guard: unmarshal)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let f = protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Rec", field: [
+      protodesc.FieldDesc{name: "nums", number: 1, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_INT64, json_name: "nums"},
+    ]}]}
+    var b = StrBuilder.new()
+    b.write("{\"nums\": [0")
+    for i in 0..200000 {
+      b.write(",${i}")
+    }
+    b.write("]}")
+    unmarshal(registry([f]), "t.Rec", b.freeze()).or_fault("unmarshal").len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,67 @@
+// std/hpke's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling hpke` runs it again at
+// 10n. Shapes: seal and open of one message of n bytes (X25519,
+// HKDF-SHA256, AES-128-GCM), and n/1000 messages of 1,000 bytes in one
+// context.
+//
+//   main list | main NAME N one|bytes
+
+use std/hpke
+
+fn main(os: Os) uses (clock, env, rand, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("one_message n=16000000 guard")
+    os.stdio.println("many_messages n=80000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.rand, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "one_message" {
+    return 3
+  }
+  1
+}
+
+fn run(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(r, name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(r: Rand, name: Str, n: Int, input: Bytes) -> Int uses rand {
+  let kem = hpke.new_kem(0x0020).or_fault("kem")
+  let kdf = hpke.new_kdf(0x0001).or_fault("kdf")
+  let aead = hpke.new_aead(0x0001).or_fault("aead")
+  let k = kem.generate_key(r)
+  if name == "one_message" {
+    let ct = hpke.seal(r, k.public_key(), kdf, aead, b"info", Bytes.zeroed(n)).or_fault(name)
+    return hpke.open(k, kdf, aead, b"info", ct).or_fault(name).len()
+  }
+  var s = hpke.new_sender(r, k.public_key(), kdf, aead).or_fault(name)
+  let m = Bytes.zeroed(1000)
+  var t = 0
+  for _ in 0..n / 1000 {
+    t += s.seal(b"", m).or_fault(name).len()
+  }
+  t
+}

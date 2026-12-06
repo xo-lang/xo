@@ -1,0 +1,66 @@
+// std/yaml's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling yaml` runs it again at
+// 10n. Shapes: parse of a sequence of n/30 mappings, of one literal
+// block scalar of n bytes, and to_json of a flow sequence of n/8
+// numbers.
+//
+//   main list | main NAME N one|bytes
+
+use std/yaml
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("records n=2000000 guard")
+    os.stdio.println("block n=4000000")
+    os.stdio.println("flow n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  var i = 0
+  if name == "block" {
+    b.write_str("text: |\n")
+    while b.len() < n {
+      b.write_str("  line of block text ${i % 1000}\n")
+      i += 1
+    }
+    return b.freeze()
+  }
+  if name == "flow" {
+    b.write_str("[")
+    while b.len() < n {
+      b.write_str("${i % 100000}, ")
+      i += 1
+    }
+    b.write_str("0]\n")
+    return b.freeze()
+  }
+  while b.len() < n {
+    b.write_str("- name: n${i}\n  value: ${i}\n")
+    i += 1
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let s = input.to_str() ?? ""
+  if name == "flow" {
+    return yaml.to_json(s).or_fault(name).len()
+  }
+  match yaml.parse(s) {
+    Ok(_) => s.len()
+    Err(e) => fault("${name}: ${e}")
+  }
+}

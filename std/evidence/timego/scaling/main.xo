@@ -1,0 +1,49 @@
+// std/timego's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling timego` runs it again at
+// 10n. Shapes: n formats in Go's RFC 3339 layout, n parses of it, and
+// n formats of a layout with every field.
+//
+//   main list | main NAME N one|bytes
+
+use std/timego
+use std/time
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("format n=400000 guard")
+    os.stdio.println("parse n=200000")
+    os.stdio.println("all_fields n=200000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let z = time.utc()
+  var s = 0
+  for i in 0..n {
+    let t = Time.UNIX_EPOCH + Duration.from_secs_int(1000000000 + i * 97)
+    if name == "parse" {
+      let txt = timego.format(t, z, "2006-01-02T15:04:05Z07:00")
+      s += if timego.parse(txt, "2006-01-02T15:04:05Z07:00", z).is_ok() { 1 } else { 0 }
+    } else if name == "all_fields" {
+      s += timego.format(t, z, "Monday, 02-Jan-06 15:04:05.000000 MST -0700 PM").len()
+    } else {
+      s += timego.format(t, z, "2006-01-02T15:04:05Z07:00").len()
+    }
+  }
+  s
+}

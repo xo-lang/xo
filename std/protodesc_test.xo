@@ -3,6 +3,7 @@
 use std/protobuf
 use std/protoparse
 use std/testing
+use std/task
 
 fn sample() -> FileDesc {
   let f = FieldDesc{name: "id", number: 1, label: LABEL_OPTIONAL, kind: TYPE_INT64}
@@ -938,4 +939,23 @@ test "an option's name is a field of its options message, an extension, or a fie
   }
   let good = "syntax = \"proto2\";\noption java_package = \"x\";\nmessage M {\n  option deprecated_legacy_json_field_conflicts = true;\n  optional int32 a = 1 [default = 5, json_name = \"b\", deprecated = true];\n}\nenum E {\n  option allow_alias = true;\n  A = 0;\n  B = 0 [debug_redact = true];\n}\nservice S {\n  option deprecated = true;\n}\n"
   expect(build(protoparse.parse(good).or_fault("parse"), "a.proto").is_ok()) == true
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/protodesc/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a file of many messages decodes in linear time (scaling guard: decode)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var ms: List[MessageDesc] = []
+    for i in 0..60000 {
+      ms.push(MessageDesc{name: "M${i}", field: [FieldDesc{name: "a", number: 1, label: LABEL_OPTIONAL, kind: TYPE_INT64}]})
+    }
+    decode(encode(FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: ms})).or_fault("decode").message_type.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

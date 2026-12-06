@@ -1,0 +1,82 @@
+// std/jpeg's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling jpeg` runs it again at
+// 10n. Shapes: decode of a 1,000 wide image of n bytes of RGBA pixels
+// encoded at quality 75, and encode of it.
+//
+//   main list | main NAME N one|bytes
+
+use std/jpeg
+use std/image
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("decode n=8000000 guard")
+    os.stdio.println("encode n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "encode" {
+    return b""
+  }
+  jpeg.encode(img(n)).or_fault(name)
+}
+
+// a 1,000 wide RGBA image of about n bytes of pixels: gradients and noise
+fn img(n: Int) -> image.Image {
+  let w = 1000
+  let h = (n / 4 + w - 1) / w
+  var pix = BytesBuilder.with_capacity(w * h * 4)
+  var x = 2463534242
+  for y in 0..h {
+    for i in 0..w {
+      x = x ^ x.wrapping_shl(13)
+      x = x ^ x.shr_logical(17)
+      x = x ^ x.wrapping_shl(5)
+      pix.write_byte(UInt8(i % 256))
+      pix.write_byte(UInt8(y % 256))
+      pix.write_byte(UInt8(x & 63))
+      pix.write_byte(255)
+    }
+  }
+  image.Image{width: w, height: h, model: image.Model.RGBA, pix: pix.freeze(), stride: w * 4}
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "decode" {
+    return 2
+  }
+  if name == "encode" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return jpeg.encode(img(n)).or_fault(name).len()
+  }
+  jpeg.decode(input).or_fault(name).height
+}

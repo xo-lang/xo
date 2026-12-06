@@ -5,6 +5,7 @@ use std/testing
 use std/protobuf
 use std/protodesc
 use std/protowire as pw
+use std/task
 
 test "timestamp and duration write seconds then nanos" {
   expect(encode_timestamp(Timestamp{seconds: 1, nanos: 2})) == b"\x08\x01\x10\x02"
@@ -627,4 +628,23 @@ test "Value.to_json is structpb's AsInterface (task #1539)" for g: testing.Gen {
     Err(_) => "err"
   }
   g.expect("ai", w.to_hex().bytes(), got.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/protowkt/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a long ListValue decodes in linear time (scaling guard: decode_list)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var vs: List[Value] = []
+    for i in 0..200000 {
+      vs.push(Value.Number(v: Float(i)))
+    }
+    decode_list_value(encode_list_value(ListValue{values: vs})).or_fault("decode").values.len()
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

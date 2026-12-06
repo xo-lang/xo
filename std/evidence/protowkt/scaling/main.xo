@@ -1,0 +1,57 @@
+// std/protowkt's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling protowkt` runs it again at
+// 10n. Shapes: decode_list_value of a ListValue of n/10 numbers and
+// texts, encode of it, and n Timestamp round trips.
+//
+//   main list | main NAME N one|bytes
+
+use std/protowkt
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("decode_list n=4000000 guard")
+    os.stdio.println("encode_list n=4000000")
+    os.stdio.println("timestamps n=1000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn lv(n: Int) -> protowkt.ListValue {
+  var vs: List[protowkt.Value] = []
+  for i in 0..n / 10 {
+    vs.push(if i % 2 == 0 { protowkt.Value.Number(v: Float(i)) } else { protowkt.Value.Text(v: "t${i % 100}") })
+  }
+  protowkt.ListValue{values: vs}
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "decode_list" {
+    return protowkt.encode_list_value(lv(n))
+  }
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode_list" {
+    return protowkt.encode_list_value(lv(n)).len()
+  }
+  if name == "timestamps" {
+    var s = 0
+    for i in 0..n {
+      let b = protowkt.encode_timestamp(protowkt.Timestamp{seconds: 1000000000 + i, nanos: Int32(i % 1000)})
+      s += Int(protowkt.decode_timestamp(b).or_fault(name).nanos)
+    }
+    return s
+  }
+  protowkt.decode_list_value(input).or_fault(name).values.len()
+}

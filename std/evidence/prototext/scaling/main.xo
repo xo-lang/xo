@@ -1,0 +1,100 @@
+// std/prototext's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling prototext` runs it again at
+// 10n. Shapes: marshal of a message of n bytes of wire (repeated
+// numbers and names), and unmarshal of its text.
+//
+//   main list | main NAME N one|bytes
+
+use std/prototext
+use std/protodesc
+use std/protojson
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("marshal n=2000000 guard")
+    os.stdio.println("unmarshal n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  let wire = protojson.unmarshal(reg(), "t.Rec", rec_json(name, n)).or_fault(name)
+  if name == "unmarshal" {
+    return prototext.marshal(reg(), "t.Rec", wire).or_fault(name).bytes()
+  }
+  wire
+}
+
+// one message t.Rec: repeated int64 nums = 1, repeated string names = 2,
+// string s = 3
+fn reg() -> protojson.Registry {
+  let f = protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", message_type: [protodesc.MessageDesc{name: "Rec", field: [
+    protodesc.FieldDesc{name: "nums", number: 1, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_INT64, json_name: "nums"},
+    protodesc.FieldDesc{name: "names", number: 2, label: protodesc.LABEL_REPEATED, kind: protodesc.TYPE_STRING, json_name: "names"},
+    protodesc.FieldDesc{name: "s", number: 3, label: protodesc.LABEL_OPTIONAL, kind: protodesc.TYPE_STRING, json_name: "s"},
+  ]}]}
+  protojson.registry([f])
+}
+
+// a t.Rec of about n bytes of JSON: n/16 numbers and names, or one string
+fn rec_json(name: Str, n: Int) -> Str {
+  var b = StrBuilder.new()
+  if name.contains("string") {
+    b.write("{\"s\": \"")
+    b.write("abcdefghij".repeat(n / 10))
+    b.write("\"}")
+    return b.freeze()
+  }
+  b.write("{\"nums\": [")
+  for i in 0..n / 16 {
+    if i > 0 {
+      b.write(",")
+    }
+    b.write("${i}")
+  }
+  b.write("], \"names\": [")
+  for i in 0..n / 32 {
+    if i > 0 {
+      b.write(",")
+    }
+    b.write("\"n${i % 1000}\"")
+  }
+  b.write("]}")
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "marshal" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let r = reg()
+  if name == "unmarshal" {
+    return prototext.unmarshal(r, "t.Rec", input.to_str() ?? "").or_fault(name).len()
+  }
+  prototext.marshal(r, "t.Rec", input).or_fault(name).len()
+}

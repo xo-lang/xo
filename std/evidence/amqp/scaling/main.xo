@@ -1,0 +1,61 @@
+// std/amqp's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling amqp` runs it again at
+// 10n. Shapes: decode of n bytes of small values one after another
+// (strings and ints) (a string or binary decodes as a view, in
+// constant time, so it has no row), and encode of the stream.
+//
+//   main list | main NAME N one|bytes
+
+use std/amqp
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("stream n=8000000 guard")
+    os.stdio.println("encode n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+// n/12 small values one after another (a compound holds at most 65,536
+// items, decode's limit on hostile input), or one binary of n bytes
+fn stream(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  var i = 0
+  while b.len() < n {
+    let v = if i % 2 == 0 { amqp.Value.Int(v: Int32(i % 100000)) } else { amqp.Value.Str(v: "s${i % 100}") }
+    b.write(amqp.encode(v).or_fault("encode"))
+    i += 1
+  }
+  b.freeze()
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "encode" {
+    return b""
+  }
+  stream(n)
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "encode" {
+    return stream(n).len()
+  }
+  var at = 0
+  var k = 0
+  while at < input.len() {
+    let (_, used) = amqp.decode(input[at..input.len()]).or_fault(name)
+    at += used
+    k += 1
+  }
+  k
+}

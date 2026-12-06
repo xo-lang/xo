@@ -1,6 +1,7 @@
 // Go's reference layouts (time/format.go constants) against the Go output for 2026-11-06 14:05:09.123456789 UTC.
 use std/time
 use std/testing
+use std/task
 fn sample() -> Time {
   let d = time.date(2026, 11, 6).or_fault("date")
   time.instant(d, time.ClockTime{hour: 14, minute: 5, second: 9, nanos: 123456789}, time.utc()).or_fault("instant")
@@ -541,4 +542,24 @@ test "Go's day, month and seconds offset tables give Go's instant or Go's error 
     }
   }
   expect(bad) == []
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/timego/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many formats stay linear (scaling guard: format)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let z = time.utc()
+    var s = 0
+    for i in 0..200000 {
+      s += format(Time.UNIX_EPOCH + Duration.from_secs_int(1000000000 + i * 97), z, "2006-01-02T15:04:05Z07:00").len()
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

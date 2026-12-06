@@ -1,0 +1,51 @@
+// std/publicsuffix's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling publicsuffix` runs it again at
+// 10n. Shapes: n effective_tld_plus_one lookups over a spread of
+// suffixes, n public_suffix lookups (a long domain is read from
+// its last labels, in constant time).
+//
+//   main list | main NAME N one|bytes
+
+use std/publicsuffix
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("etld1 n=400000 guard")
+    os.stdio.println("suffix n=400000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "long_domain" {
+    return ("ab.".repeat(n / 3) + "co.uk").bytes()
+  }
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "long_domain" {
+    return publicsuffix.effective_tld_plus_one(input.to_str() ?? "").or_fault(name).len()
+  }
+  let tlds = ["com", "co.uk", "github.io", "kawasaki.jp", "blogspot.com", "xyz"]
+  var s = 0
+  for i in 0..n {
+    let d = "www.site${i % 1000}.${tlds[i % tlds.len()]}"
+    if name == "suffix" {
+      s += publicsuffix.public_suffix(d).0.len()
+    } else {
+      s += (publicsuffix.effective_tld_plus_one(d).ok() ?? "").len()
+    }
+  }
+  s
+}

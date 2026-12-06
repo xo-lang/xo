@@ -1,0 +1,47 @@
+// std/grpchealth's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling grpchealth` runs it again at
+// 10n. Shapes: n set_serving_status and check calls over n/10
+// services, and n checks of one service.
+//
+//   main list | main NAME N one|bytes
+
+use std/grpchealth
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("many_services n=400000 guard")
+    os.stdio.println("one_service n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  let h = grpchealth.new()
+  let k = if name == "many_services" { n / 10 } else { 1 }
+  var s = 0
+  for i in 0..n {
+    let svc = "svc${i % k}"
+    if i < k {
+      h.set_serving_status(svc, grpchealth.ServingStatus.Serving)
+    }
+    s += match h.check(svc) {
+      Ok(grpchealth.ServingStatus.Serving) => 1
+      _ => 0
+    }
+  }
+  s
+}

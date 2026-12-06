@@ -1,0 +1,81 @@
+// std/image's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling image` runs it again at
+// 10n. Shapes: draw (Over) of an RGBA image of n bytes onto another,
+// scale to half size with BiLinear, and blank of n bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/image
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("draw_over n=8000000 guard")
+    os.stdio.println("scale n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  b""
+}
+
+// a 1,000 wide RGBA image of about n bytes of pixels: gradients and noise
+fn img(n: Int) -> image.Image {
+  let w = 1000
+  let h = (n / 4 + w - 1) / w
+  var pix = BytesBuilder.with_capacity(w * h * 4)
+  var x = 2463534242
+  for y in 0..h {
+    for i in 0..w {
+      x = x ^ x.wrapping_shl(13)
+      x = x ^ x.shr_logical(17)
+      x = x ^ x.wrapping_shl(5)
+      pix.write_byte(UInt8(i % 256))
+      pix.write_byte(UInt8(y % 256))
+      pix.write_byte(UInt8(x & 63))
+      pix.write_byte(255)
+    }
+  }
+  image.Image{width: w, height: h, model: image.Model.RGBA, pix: pix.freeze(), stride: w * 4}
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "draw_over" {
+    return 2
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  let src = img(n)
+  let r = image.Rect{x0: 0, y0: 0, x1: src.width, y1: src.height}
+  if name == "scale" {
+    var dst = image.blank(src.width / 2, src.height / 2, image.Model.RGBA)
+    dst.scale(image.Rect{x0: 0, y0: 0, x1: src.width / 2, y1: src.height / 2}, src, r, image.Op.Src, image.Kernel.BiLinear)
+    return dst.pix.len()
+  }
+  var dst = image.blank(src.width, src.height, image.Model.RGBA)
+  dst.draw(r, src, 0, 0, image.Op.Over)
+  dst.pix.len()
+}

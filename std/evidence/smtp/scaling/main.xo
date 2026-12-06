@@ -1,0 +1,100 @@
+// std/smtp's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling smtp` runs it again at
+// 10n. Shapes, over loopback to a minimal server in this program: one
+// message of n bytes in lines of 78, and a message to n/20 recipients.
+//
+//   main list | main NAME N one|bytes
+
+use std/smtp
+
+fn main(os: Os) uses (clock, env, net, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("big_message n=8000000 guard")
+    os.stdio.println("many_rcpt n=200000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.net, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  if name == "many_rcpt" {
+    return b"Subject: hi\r\n\r\nbody\r\n"
+  }
+  let line = "${"abcdefghij".repeat(7)}abcdefgh\r\n".bytes()
+  var b = BytesBuilder.with_capacity(n + 128)
+  b.write(b"Subject: big\r\n\r\n")
+  while b.len() < n {
+    b.write(line)
+  }
+  b.freeze()
+}
+
+// answers each command line; counts the bytes of DATA
+fn serve(l: Listener) -> Int uses net.listen {
+  let c = l.accept().or_fault("accept")
+  c.write(b"220 fake\r\n").or_fault("greeting")
+  var pending = b""
+  var data = false
+  var open = true
+  var got = 0
+  while open {
+    match pending.find(b"\r\n") {
+      None => match c.read(65536) {
+        Ok(Some(b)) => pending = pending + b
+        _ => open = false
+      }
+      Some(i) => {
+        let line = pending[0..i]
+        pending = pending[i + 2..]
+        var reply = ""
+        if data {
+          if line == b"." {
+            data = false
+            reply = "250 queued"
+          } else {
+            got += line.len()
+          }
+        } else {
+          let t = line.to_str_lossy()
+          reply = if t.starts_with("EHLO ") { "250 fake" } else if t == "DATA" { "354 go ahead" } else if t == "QUIT" { "221 bye" } else { "250 ok" }
+          data = t == "DATA"
+          if t == "QUIT" {
+            open = false
+          }
+        }
+        if !reply.is_empty() {
+          c.write("${reply}\r\n".bytes()).ignore_err("the client closed")
+        }
+      }
+    }
+  }
+  c.close()
+  got
+}
+
+fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.listen) {
+  var to: List[Str] = ["b@y.test"]
+  if name == "many_rcpt" {
+    to = []
+    for i in 0..n / 20 {
+      to.push("r${i}@y.test")
+    }
+  }
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    let srv = sc.spawn(fn() -> Int { serve(l) })
+    smtp.send(net, l.addr(), "a@x.test", to, input, security: smtp.Security.None).or_fault(name)
+    let got = srv.await
+    l.close()
+    got + to.len()
+  }
+}

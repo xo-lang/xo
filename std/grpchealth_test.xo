@@ -3,6 +3,7 @@ use std/grpc
 use std/http
 use std/protowire
 use std/testing
+use std/task
 
 test "statuses and their wire numbers" {
   for n in 0..5 {
@@ -466,4 +467,28 @@ test "hostile health messages decode as protobuf-go's (task #1519)" for g: testi
     _ => "request"
   }
   g.expect(word, input, gh_answer(kind, input))
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/grpchealth/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "many services set and check in linear time (scaling guard: many_services)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let h = new()
+    var s = 0
+    for i in 0..200000 {
+      h.set_serving_status("svc${i}", ServingStatus.Serving)
+      s += match h.check("svc${i}") {
+        Ok(ServingStatus.Serving) => 1
+        _ => 0
+      }
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

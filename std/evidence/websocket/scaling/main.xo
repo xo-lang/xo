@@ -1,0 +1,77 @@
+// std/websocket's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling websocket` runs it again at
+// 10n. Shapes, over loopback: one binary message of n bytes from the
+// client to a server that reads it, and n/1000 messages of 1,000 bytes.
+//
+//   main list | main NAME N one|bytes
+
+use std/websocket
+use std/http
+
+fn main(os: Os) uses (clock, env, net, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("one_message n=16000000 guard")
+    os.stdio.println("many_messages n=80000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.net, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  Bytes.zeroed(if name == "one_message" { n } else { 1000 })
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1, and a larger n would hold hundreds of MB
+// at 10n
+fn passes(name: Str) -> Int {
+  if name == "one_message" {
+    return 2
+  }
+  1
+}
+
+fn run(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.listen) {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(net, name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(net: Net, name: Str, n: Int, input: Bytes) -> Int uses (net.dial, net.listen) {
+  let count = if name == "one_message" { 1 } else { n / 1000 }
+  var r = http.router()
+  let got = Chan[Int].new(1)
+  r.handle("GET /w", fn(req) {
+    websocket.upgrade(req, fn(c) {
+      var total = 0
+      for _ in 0..count {
+        total += c.read().or_fault("server read").data.len()
+      }
+      got.send(total)
+    }, max_message: 1 << 30)
+  })
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let c = websocket.dial(net, "ws://${addr}/w", max_message: 1 << 30).or_fault("dial")
+    for _ in 0..count {
+      c.write(websocket.Message{kind: websocket.Kind.Binary, data: input}).or_fault("write")
+    }
+    let t = got.recv() ?? 0
+    c.close().ignore_err("closing")
+    t
+  }
+}

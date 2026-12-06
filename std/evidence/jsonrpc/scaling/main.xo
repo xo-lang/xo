@@ -1,0 +1,83 @@
+// std/jsonrpc's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling jsonrpc` runs it again at
+// 10n. Shapes: decode of a request whose params are n/8 numbers, of a
+// request with one string param of n bytes, and encode_batch of n/40
+// notifications.
+//
+//   main list | main NAME N one|bytes
+
+use std/jsonrpc
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("params n=4000000 guard")
+    os.stdio.println("long_string n=8000000")
+    os.stdio.println("batch n=2000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n + 64)
+  b.write_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\",\"params\":")
+  if name == "long_string" {
+    b.write_str("[\"")
+    while b.len() < n {
+      b.write_str("abcdefghij")
+    }
+    b.write_str("\"]}")
+    return b.freeze()
+  }
+  b.write_str("[")
+  var i = 0
+  while b.len() < n {
+    b.write_str("${i % 1000000},")
+    i += 1
+  }
+  b.write_str("0]}")
+  b.freeze()
+}
+
+// passes over the same input: one pass at n takes under the 10 ms the
+// scaling check needs on host 1
+fn passes(name: Str) -> Int {
+  if name == "long_string" {
+    return 5
+  }
+  if name == "batch" {
+    return 3
+  }
+  1
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var s = 0
+  for _ in 0..passes(name) {
+    s += run1(name, n, input) & 0xffff
+  }
+  s
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "batch" {
+    var ms: List[jsonrpc.Message] = []
+    for i in 0..n / 40 {
+      ms.push(jsonrpc.Message.Req(r: jsonrpc.Request{method: "notify${i % 1000}"}))
+    }
+    return jsonrpc.encode_batch(ms).len()
+  }
+  match jsonrpc.decode(input.to_str() ?? "") {
+    Ok(_) => input.len()
+    Err(e) => fault("${name}: ${e.message}")
+  }
+}

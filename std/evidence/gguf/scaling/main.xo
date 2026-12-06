@@ -1,0 +1,66 @@
+// std/gguf's scaling evidence (decision 0769, task #874): each case
+// times one operation at n, and `stdproven scaling gguf` runs it again at
+// 10n. Shapes: load of a file with n/48 one-element F32 tensors, and of
+// a file with n/40 string metadata entries; the file is written to
+// $TMPDIR before the timed load.
+//
+//   main list | main NAME N one|bytes
+
+use std/gguf
+use std/binary
+
+fn main(os: Os) uses (clock, env, fs, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("many_kv n=4000000 guard")
+    os.stdio.println("many_tensors n=4000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  let path = "${os.env.get("TMPDIR") ?? "/tmp"}/xo-gguf-scaling-${name}-${n}.gguf"
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(os.fs, path, name, n, input)
+  let t = os.clock.now() - start
+  let size = if input.is_empty() { n } else { input.len() }
+  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn text(s: Str) -> Bytes {
+  Bytes.join([binary.u64_le(s.bytes().len()), s.bytes()], b"")
+}
+
+fn build(name: Str, n: Int) -> Bytes {
+  var parts: List[Bytes] = []
+  if name == "many_kv" {
+    let k = n / 40
+    parts = [b"GGUF", binary.u32_le(3), binary.u64_le(0), binary.u64_le(k)]
+    for i in 0..k {
+      parts.push(text("meta.key${i}"))
+      parts.push(binary.u32_le(8))
+      parts.push(text("value${i % 1000}"))
+    }
+    let head = Bytes.join(parts, b"")
+    return head + Bytes.zeroed((32 - head.len() % 32) % 32)
+  }
+  let k = n / 48
+  parts = [b"GGUF", binary.u32_le(3), binary.u64_le(k), binary.u64_le(0)]
+  for i in 0..k {
+    parts.push(text("t${i}"))
+    parts.push(binary.u32_le(1))
+    parts.push(binary.u64_le(1))
+    parts.push(binary.u32_le(0))
+    parts.push(binary.u64_le(i * 32))
+  }
+  let head = Bytes.join(parts, b"")
+  head + Bytes.zeroed((32 - head.len() % 32) % 32) + Bytes.zeroed(k * 32)
+}
+
+fn run(fs: Fs, path: Str, name: Str, n: Int, input: Bytes) -> Int uses (fs.read, fs.write) {
+  fs.write(path, input) ?? e => fault("${e}")
+  let f = gguf.load(fs, path).or_fault(name)
+  fs.remove(path) ?? e => fault("${e}")
+  f.metadata.len() + f.tensors.len()
+}

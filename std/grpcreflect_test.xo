@@ -6,6 +6,7 @@ use std/json
 use std/protodesc
 use std/protowire
 use std/testing
+use std/task
 
 const B_PROTO: Str = "syntax = \"proto2\";\npackage b;\nmessage Resp {\n  optional string r = 1;\n  extensions 100 to 199;\n}\n"
 const A_PROTO: Str = "syntax = \"proto2\";\npackage a;\nimport \"b.proto\";\nmessage Req {\n  optional string q = 1;\n  enum Kind {\n    K0 = 0;\n    K1 = 1;\n  }\n  oneof pick {\n    int32 n = 2;\n  }\n}\nextend b.Resp {\n  optional int32 tag = 150;\n  optional int32 more = 120;\n}\nservice Svc {\n  rpc Get(Req) returns (b.Resp);\n}\n"
@@ -482,4 +483,27 @@ test "hostile reflection messages decode as protobuf-go's (task #1519)" for g: t
     }
     g.expect("rres", input, answer.bytes().to_hex())
   }
+}
+
+// The scaling evidence's guard case (decision 0769, task #874): the shape
+// std/evidence/grpcreflect/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), and in 2 s of
+// wall time (std code is not polled, so a single slow call into it ends
+// past the budget and still returns Ok), so a quadratic path fails here.
+test "a long Files answer decodes in linear time (scaling guard: files)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var fs: List[Bytes] = []
+    for _ in 0..40000 {
+      fs.push(Bytes.zeroed(90))
+    }
+    let req = encode_request("", Request.ListServices)
+    match decode_answer(encode_response("", req, Answer.Files(files: fs))) {
+      Ok(Answer.Files(xs)) => xs.len()
+      _ => 0
+    }
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }
