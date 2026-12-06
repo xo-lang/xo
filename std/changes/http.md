@@ -1,5 +1,25 @@
 # std/http changes
 
+## 2026-12-06: test: a Go-reference property for the client against hostile servers (task #1600)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1600 (decision 0764 item 9, the peer fixture): the client paths (1xx, Content-Length and chunked bodies, trailers, an early close) had no comparison against net/http
+- Go reference: net/http's Transport reading the same bytes (internal/goref/http kind `client`, new), the listener replaying them on 127.0.0.1:0 with the server closing first
+- Test: std/http_test.xo "a hostile server's bytes reach the client as net/http reads them": 300 cases on each of seeds 1 and 2 pass; the outcome classes match (`ok s=STATUS b=HEX` or `err CLASS`)
+- Timing: none
+- Shipped in: not yet released
+
+A drawn response (a 1xx before the final head, odd statuses, a
+Content-Length body whole or cut short or shorter than the server sends,
+a chunked body whole, cut, or with trailers and no last chunk, a status
+line with no reason) is served by the test's peer and read by std/http's
+client; the reference's client kind serves the same bytes to net/http's
+Transport. Both sides render a class, never an error text: the status and
+the body's hex, or one of the ClientErr classes (connect, timeout,
+protocol, canceled, tls, invalid-url). Trailers are exercised as input
+but not compared: std/http's client Response keeps no trailers.
+
 ## 2026-12-05: fix: a failed write does not fail an HTTP/2 stream that has its response (task #1519)
 
 - Kind: fix

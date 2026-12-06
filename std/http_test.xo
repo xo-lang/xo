@@ -38,3 +38,133 @@ test "one request body reads in linear time (scaling guard: body)" uses (net, cl
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// A property against net/http's client (internal/goref/http kind "client",
+// task #1600, decision 0764 item 9): a drawn hostile response (status
+// lines, 1xx, Content-Length and chunked bodies, trailers, an early close)
+// is served over a loopback peer, and std/http's client and net/http's
+// each read it as the server closes. Their outcomes compare as classes:
+// "ok s=STATUS b=HEX" or "err CLASS", the ClientErr classes (connect,
+// timeout, protocol, canceled, tls, invalid-url), since the two clients'
+// error texts differ.
+
+/// The body/head forms a hostile server sends.
+fn hc_hexs(v: Int) -> Str {
+  let d = b"0123456789abcdef"
+  let a = (d[v >> 4..(v >> 4) + 1] + d[v & 15..(v & 15) + 1]).to_str() ?? ""
+  if v < 16 { (d[v & 15..(v & 15) + 1]).to_str() ?? "" } else { a }
+}
+
+fn hc_chunks(g: testing.Gen, data: Bytes, whole: Bool) -> Bytes {
+  var o = BytesBuilder.new()
+  if data.len() == 0 {
+    return o.freeze()
+  }
+  var k = g.int_in(1, data.len())
+  if !whole {
+    k = data.len()
+  }
+  o.write("${hc_hexs(k)}\r\n".bytes())
+  if whole || g.chance(2) {
+    o.write(data[..k])
+  } else {
+    o.write(data[..g.int_in(0, k - 1)])
+  }
+  o.write(b"\r\n")
+  if k < data.len() {
+    o.write("${hc_hexs(data.len() - k)}\r\n".bytes())
+    o.write(data[k..])
+    if g.chance(4) {
+      o.write(b"\r\n")
+    }
+  }
+  o.freeze()
+}
+
+fn hc_response(g: testing.Gen) -> Bytes {
+  var o = BytesBuilder.new()
+  if g.chance(6) {
+    // an interim response before the final one
+    o.write("HTTP/1.1 ${g.pick([100, 103])} ${g.pick(["Continue", "Early Hints", ""])}\r\nX-I: ${g.int_in(0, 9)}\r\n\r\n".bytes())
+  }
+  let code = g.pick([200, 200, 200, 201, 204, 301, 304, 400, 404, 500, 999, 0])
+  o.write("HTTP/1.1 ${code} ${g.pick(["OK", "No Content", "", "weird reason"])}\r\n".bytes())
+  let data = g.bytes(40)
+  match g.int_in(0, 5) {
+    0 => o.write(b"\r\n")
+    1 => {
+      // a Content-Length body, whole, or cut short with the server closing
+      o.write("Content-Length: ${data.len()}\r\n\r\n".bytes())
+      if g.chance(4) && data.len() > 0 {
+        o.write(data[..g.int_in(0, data.len() - 1)])
+      } else {
+        o.write(data)
+      }
+    }
+    2 => {
+      // a length past the body the server sends
+      o.write("Content-Length: ${data.len() + 1 + g.int_in(0, 3)}\r\n\r\n".bytes())
+      o.write(data)
+    }
+    3 => {
+      o.write(b"Transfer-Encoding: chunked\r\n\r\n")
+      o.write(hc_chunks(g, data, true))
+      o.write(b"0\r\n\r\n")
+    }
+    4 => {
+      o.write(b"Transfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n")
+      o.write(hc_chunks(g, data, true))
+      if g.chance(3) {
+        o.write(b"0\r\n")
+      } else {
+        o.write("0\r\nX-T: ${g.pick(["v", "one, two", ""])}\r\n\r\n".bytes())
+      }
+    }
+    _ => {
+      // a chunked body cut: a short last chunk, or no last chunk at all
+      o.write(b"Transfer-Encoding: chunked\r\n\r\n")
+      o.write(hc_chunks(g, data, g.chance(2)))
+      if g.chance(2) {
+        o.write(b"0\r\n\r\n")
+      }
+    }
+  }
+  o.freeze()
+}
+
+fn hc_class(e: ClientErr) -> Str {
+  match e {
+    Connect(_) => "connect"
+    Timeout => "timeout"
+    Protocol(_) => "protocol"
+    Canceled => "canceled"
+    Tls(_) => "tls"
+    InvalidUrl(_) => "invalid-url"
+  }
+}
+
+fn hc_outcome(c: Client, url: Str) -> Str uses net.dial {
+  match c.get(url) {
+    Ok(r) => "ok s=${r.status} b=${r.body.to_hex()}"
+    Err(e) => "err " + hc_class(e)
+  }
+}
+
+test "a hostile server's bytes reach the client as net/http reads them (task #1600)" for g: testing.Gen uses (net, clock) {
+  testing.reference("http")
+  let bytes = hc_response(g)
+  let l = testing.peer_listen(os.net).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn(fn() -> () uses net.listen {
+      testing.peer_serve(1, l, fn(c, _i) {
+        let _req = c.read(4096).or_fault("read")
+        c.write(bytes).or_fault("write")
+        b""
+      }).or_fault("the case's one connection")
+    })
+    got = hc_outcome(client(os.net, timeout: 5s), "http://${l.addr()}/")
+    l.close()
+  }
+  g.expect("client", bytes, got)
+}

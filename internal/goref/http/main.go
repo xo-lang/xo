@@ -24,15 +24,20 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
+	cryptotls "crypto/tls"
 )
 
 // line reads the next "ID KIND HEX" from r and answers it.
@@ -46,6 +51,8 @@ func answer(kind string, b []byte) string {
 		return renderHeaders(b)
 	case "chunkbody":
 		return renderChunkBody(b)
+	case "client":
+		return renderClient(b)
 	}
 	return "bad kind " + kind
 }
@@ -297,4 +304,84 @@ func main() {
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], answerSafe(f[1], b))
 	}
+}
+
+// renderClient answers the bytes a hostile server sends (task #1600,
+// decision 0764 item 9): a loopback listener replays them to net/http's
+// client and closes, as the test's client gets the same bytes through
+// testing.peer_serve. "ok s=STATUS b=HEX tr=NAME=HEX|..." (the body read
+// whole; std/http's client keeps no trailers), or "err CLASS": the class words
+// the test maps std/http's ClientErr to (connect, timeout, protocol,
+// canceled, tls), so the two clients' outcomes compare without their
+// texts.
+func renderClient(b []byte) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "err connect"
+	}
+	defer l.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		c.Write(b)
+	}()
+	tr := &http.Transport{DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	cl := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := cl.Get("http://" + l.Addr().String() + "/")
+	if err != nil {
+		return "err " + errClass(err)
+	}
+	body, berr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	<-done
+	if berr != nil {
+		return "err " + errClass(berr)
+	}
+	// std/http's client Response carries no trailers (its head's fields
+	// and the body only), so the trailers a chunked body carries are not
+	// compared: the input's trailers still exercise the body read
+	return fmt.Sprintf("ok s=%d b=%s", resp.StatusCode, hex.EncodeToString(body))
+}
+
+// errClass is err as one of the test's ClientErr classes.
+func errClass(err error) string {
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		return "connect"
+	}
+	var tlsErr cryptotls.RecordHeaderError
+	_ = tlsErr
+	if strings.Contains(err.Error(), "tls:") {
+		return "tls"
+	}
+	return "protocol"
 }
