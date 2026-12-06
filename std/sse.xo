@@ -61,6 +61,11 @@ pub struct Parser {
   data: BytesBuilder = BytesBuilder.new()
   have_data: Bool = false
   last_id: Str = ""
+  /// chunks since buf ended in a line terminator: a long line arrives in
+  /// many chunks, and copying the growing line on every feed was quadratic
+  /// in its length (task #1569)
+  pending: List[Bytes] = []
+  pending_len: Int = 0
   /// last_id as of the latest blank line (the WHATWG event source's last
   /// event ID string, which a reconnection sends)
   dispatched_id: Str = ""
@@ -83,8 +88,31 @@ pub fn (var p: Parser) feed(chunk: Bytes) -> List[Event] ! SseErr {
     return Err(e)
   }
   var out: List[Event] = []
+  if p.started && !chunk.is_empty() && !chunk.contains(b"\n") && !chunk.contains(b"\r") && (!p.buf.is_empty() || !p.pending.is_empty()) {
+    // no line ends here and text is already buffered: keep the chunk as it
+    // is, rather than copying the whole line on every feed
+    p.skip_lf = false
+    p.pending.push(chunk)
+    p.pending_len += chunk.len()
+    if p.buf.len() + p.pending_len > p.max_line {
+      return p.fail(SseErr.TooLong(p.max_line))
+    }
+    return Ok(out)
+  }
   // no copy of the chunk while nothing is buffered (task #87)
-  var b = if p.buf.is_empty() { chunk } else { p.buf + chunk }
+  var b = if p.pending.is_empty() {
+    if p.buf.is_empty() { chunk } else { p.buf + chunk }
+  } else {
+    var j = BytesBuilder.with_capacity(p.buf.len() + p.pending_len + chunk.len())
+    j.write(p.buf)
+    for x in p.pending {
+      j.write(x)
+    }
+    j.write(chunk)
+    p.pending = []
+    p.pending_len = 0
+    j.freeze()
+  }
   var start = 0
   if !p.started && !b.is_empty() {
     // the BOM may arrive split; wait for three bytes or a mismatch
@@ -160,6 +188,8 @@ pub fn (var p: Parser) feed(chunk: Bytes) -> List[Event] ! SseErr {
 fn (var p: Parser) fail(e: SseErr) -> List[Event] ! SseErr {
   p.failed = Some(e)
   p.buf = b""
+  p.pending = []
+  p.pending_len = 0
   Err(e)
 }
 

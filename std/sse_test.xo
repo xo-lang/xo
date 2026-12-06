@@ -650,3 +650,29 @@ test "many events parse in linear time (scaling guard: events)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The scaling evidence's second guard (decision 0769, task #874): one
+// data line of 60 MB fed in 64 KiB chunks. feed used to copy the whole
+// growing line on every chunk, quadratic in its length (100 MB took 10 s
+// at 10n, 88x the n run); this fails on that build and is 60 ms now.
+test "a long event fed in chunks stays linear (scaling guard: one_event)" uses clock {
+  let n = 60000000
+  let input = ("data: " + "abcdefghij".repeat(n / 10) + "\n\n").bytes()
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var p = parser(max_line: n + 16)
+    var events = 0
+    var i = 0
+    while i < input.len() {
+      let end = if i + 65536 < input.len() { i + 65536 } else { input.len() }
+      match p.feed(input[i..end]) {
+        Ok(es) => events += es.len()
+        Err(e) => return Err(e.display())
+      }
+      i = end
+    }
+    events
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
+}

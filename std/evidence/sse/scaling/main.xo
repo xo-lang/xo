@@ -10,8 +10,8 @@ use std/sse
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("events n=4000000 guard")
-    os.stdio.println("one_event n=10000000")
+    os.stdio.println("events n=5000000 guard")
+    os.stdio.println("one_event n=10000000 guard")
     return
   }
   let name = args[0]
@@ -40,7 +40,24 @@ fn build(name: Str, n: Int) -> Bytes {
   b.freeze()
 }
 
+// passes over the same input: one parse at n is under the 10 ms the
+// scaling check needs, and a larger n would hold hundreds of MB at 10n
+fn passes(name: Str) -> Int {
+  if name == "one_event" {
+    return 6
+  }
+  2
+}
+
 fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var sum = 0
+  for _ in 0..passes(name) {
+    sum += run1(name, n, input)
+  }
+  sum
+}
+
+fn run1(name: Str, n: Int, input: Bytes) -> Int {
   var p = if name == "one_event" { sse.parser(max_line: n + 16) } else { sse.parser() }
   var events = 0
   var bytes = 0
