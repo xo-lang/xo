@@ -1,4 +1,16 @@
 # std/smtp changes
+## 2026-12-05: test: the reply bytes and a hang up, and the smtp fuzz harness retired (task #1505)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1505 (the smtp fuzz harness, retired)
+- Go reference: Go's textproto (a line that is not UTF-8 is read as sent, an error quotes the bytes as sent, a last line without CRLF is a line) and its TCP read after a peer's hang up with the command unread (EOF); the property above compares SendMail sessions through internal/goref/smtp
+- Test: std/smtp_test.xo "a reply is read as the bytes sent, and its error quotes them" and "a hang up with the command unread is EOF" (TestSmtpReplyBytes and TestSmfHangUpUnreadIsEOF, retired with the harness); the property passes 5000 cases on each of seeds 1 to 4
+- Timing: none
+
+internal/stdtest/smtpfuzz_test.go and scripts/smtpdiff go; the
+property is the port (its server and transcript are scripts/stdcorpus
+smtp.go's, which stays with the frozen corpus).
 
 ## 2026-12-04: test: a Go reference property for SendMail sessions, and Go's TestHELOFailed
 

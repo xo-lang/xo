@@ -1,4 +1,15 @@
 # std/httpproxy changes
+## 2026-12-05: test: the corpus fuzz harness retired (task #1505)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1505 (the httpproxy fuzz harness, retired)
+- Go reference: the property above (x/net v0.62.0's Config.ProxyFunc, internal/goref/httpproxy)
+- Test: the property above passes 5000 cases on each of seeds 1 to 4, on arm64 and llvm
+- Timing: none
+
+internal/stdtest/httpproxyfuzz_test.go and scripts/httpproxydiff go;
+the corpus generator and oracle stay for the frozen corpus.
 
 ## 2026-12-04: test: a Go reference property for proxy_func (x/net v0.62.0)
 

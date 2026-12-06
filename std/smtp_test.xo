@@ -328,6 +328,137 @@ test "as Go's TestHELOFailed: a refused HELO is the error, and no QUIT follows" 
   expect(lines) == ["EHLO localhost", "HELO localhost"]
 }
 
+// The reply bytes test (task #1505, the retired TestSmtpReplyBytes): a
+// line that is not UTF-8 is read as sent, a reply's error quotes the
+// bytes as sent, and a last line the server ends without CRLF is a line
+// (Go's textproto does each, and std/smtp now does too).
+
+/// A scripted server whose replies are bytes: a reply need not be UTF-8,
+/// and a MAIL reply with cut_mail is a last line ended without CRLF.
+struct WireScript {
+  greet: Bytes = b"220 mail.test"
+  ehlo: Bytes = b"250 mail.test"
+  auth: Bytes = b"235 2.7.0 ok"
+  mail: Bytes = b"250 ok"
+  rcpt: Bytes = b"250 ok"
+  data: Bytes = b"354 go ahead"
+  end: Bytes = b"250 queued"
+  quit: Bytes = b"221 bye"
+  cut_mail: Bool = false
+}
+
+fn wire_line(c: ServerConn, r: Bytes) -> () ! NetErr uses net.listen {
+  c.write(r + b"\r\n")
+}
+
+fn wire_serve(l: Listener, s: WireScript) -> () ! NetErr uses net.listen {
+  let c = l.accept()?
+  wire_line(c, s.greet)?
+  var buf = b""
+  var in_data = false
+  while true {
+    var i = 0
+    while i < buf.len() && buf[i] != '\n' {
+      i += 1
+    }
+    if i == buf.len() {
+      match c.read(4096)? {
+        Some(b) => {
+          buf = buf + b
+          continue
+        }
+        None => break
+      }
+    }
+    let line = (buf[0..i].to_str() ?? "").trim_suffix("\r")
+    buf = buf[i + 1..]
+    if in_data {
+      if line == "." {
+        in_data = false
+        wire_line(c, s.end)?
+      }
+      continue
+    }
+    if line.starts_with("EHLO") || line.starts_with("HELO") {
+      wire_line(c, s.ehlo)?
+    } else if line.starts_with("AUTH") {
+      wire_line(c, s.auth)?
+    } else if line.starts_with("MAIL") {
+      if s.cut_mail {
+        c.write(s.mail)?
+        break
+      }
+      wire_line(c, s.mail)?
+    } else if line.starts_with("RCPT") {
+      wire_line(c, s.rcpt)?
+    } else if line == "DATA" {
+      if s.data.starts_with(b"354") {
+        in_data = true
+      }
+      wire_line(c, s.data)?
+    } else if line == "QUIT" {
+      wire_line(c, s.quit)?
+      break
+    } else {
+      wire_line(c, b"500 unknown")?
+    }
+  }
+  c.close()
+}
+
+fn wire_session(n: Net, s: WireScript, from: Str, to: List[Str], msg: Bytes, auth: Auth) -> Result[(), SmtpErr] uses (net.dial, net.listen) {
+  let l = n.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    let srv = sc.spawn(fn() { wire_serve(l, s).ignore_err("the client closed") })
+    let r = send(n, l.addr(), from, to, msg, auth: auth, security: Security.None)
+    let _ = srv.await
+    l.close()
+    r
+  }
+}
+
+test "a reply is read as the bytes sent, and its error quotes them" uses (net, clock) {
+  let from = "a@x.test"
+  let to = ["b@x.test"]
+  let msg = b"hi\n"
+  let got = fn(r: Result[(), SmtpErr]) -> Str {
+    match r {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+  }
+  // a greeting line that is not UTF-8 is read as sent
+  expect(got(wire_session(os.net, WireScript{greet: b"220 mail.test \xff\xfe"}, from, to, msg, Auth.None))) == "ok"
+  // a refusal quotes the bytes as sent
+  let plain = Auth.Plain(user: "u", password: Secret.new("p"))
+  let auth = WireScript{ehlo: b"250-mail.test\r\n250 AUTH PLAIN", auth: b"535 no \xff("}
+  expect(got(wire_session(os.net, auth, from, to, msg, plain))) == "535 \"no \\xff(\""
+  // a last line the server ends without CRLF is a line
+  expect(got(wire_session(os.net, WireScript{mail: b"550 gone", cut_mail: true}, from, to, msg, Auth.None))) == "550 \"gone\""
+  // a multi-line EHLO with a line that is not UTF-8, and a DATA end that is
+  let hostile = WireScript{ehlo: b"250-mail.test \xc3(\r\n250 8BITMIME", end: b"552 too \xffbig"}
+  expect(got(wire_session(os.net, hostile, from, to, msg, Auth.None))) == "552 \"too \\xffbig\""
+}
+
+test "a hang up with the command unread is EOF" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope sc {
+    sc.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(b"250 ok\r\n").or_fault("reply")
+      os.clock.sleep(50ms) // the command is in the server's buffer
+      c.close()
+    })
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    expect((c.read(4096).or_fault("read reply")).is_some()) == true
+    c.write(b"AUTH PLAIN AGEAYg==\r\n").or_fault("write")
+    expect((c.read(4096).or_fault("read after the hang up")).is_none()) == true
+    c.close()
+    l.close()
+    sc.cancel()
+  }
+}
+
 // The Go reference property (decision 0764 item 7, task #1404):
 // internal/goref/smtp runs net/smtp's SendMail against a scripted server
 // for generated cases and answers the result and the transcript of what

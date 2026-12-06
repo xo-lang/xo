@@ -1,4 +1,15 @@
 # std/jsonrpc changes
+## 2026-12-05: test: the corpus fuzz harness retired (task #1505)
+
+- Kind: test (decision 0764 stage F)
+- Commit: this push
+- Found by: task #1505 (the jsonrpc fuzz harness, retired)
+- Go reference: the property above (go-sdk v1.8.0's jsonrpc.DecodeMessage, internal/goref/jsonrpc)
+- Test: the property above passes 5000 cases on each of seeds 1 to 4, on arm64 and llvm
+- Timing: none
+
+internal/stdtest/jsonrpcfuzz_test.go and scripts/jsonrpcdiff go; the
+corpus generator and oracle stay for the frozen corpus.
 
 ## 2026-12-04: test: a Go-reference property for decoding (task #1393)
 
