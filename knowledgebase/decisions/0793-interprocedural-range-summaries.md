@@ -60,22 +60,35 @@ the same 189 programs) taken apart on text, bufio and httpparse (LLVM
 - Native inlining copies a callee's checks into each caller (static
   copies, not more checks run): 769 of text's 1391 (55%), 570 of bufio's
   857, 1013 of httpparse's 2229.
-- Without them, native's own ranges already keep fewer checks than xo's
-  LLVM emitter hands LLVM (text 1674 against 2330; native keeps more in
-  4 functions, the IR in 206).
-- LLVM's O2 removes 877 on text (464 bufio, 1836 httpparse). One pass
-  out at a time (text): simplifycfg 302, instcombine 232, ipsccp 126 (the
-  interprocedural part, the same order as the oracle), correlated-
-  propagation 79, indvars 35, sccp 20; LLVM's own inlining adds 55.
-- LLVM's backend removes another 401 on text (377 bufio, 430 httpparse).
+- Fault call sites are not checks on the LLVM side either: LLVM's
+  simplifycfg sinks fault calls into shared blocks. Counting the
+  overflow intrinsics left (`llvm.s*.with.overflow`, the real checks),
+  text keeps 2299 as emitted and 2082 after O2, but only 1453 fault
+  calls; without simplifycfg the calls go up 302 while the checks go
+  down 31. The backend's further drop (1453 to 1052 calls) is the same
+  kind of merging.
+- Real checks per function, inlining off on both sides: native 1674,
+  LLVM O2 2014 on text (bufio 1170 against 1316, httpparse 3227 against
+  2630). Native's ranges already prove more on text and bufio. LLVM's
+  O2 proofs on text: instcombine 338, ipsccp 166 (interprocedural),
+  correlated-propagation 113, indvars 48, sccp 36 (overlapping what
+  native proves).
+- Still, LLVM keeps fewer checks than native in 117 functions on text
+  and 327 on httpparse: at least 198 and 366 checks (the top 30
+  functions; about 11% of native's): tzrules.parse_with 46 against 2,
+  tlsticket.parse 31 against 0, tls12srv.extension 25 against 0,
+  tls13srv.extension 24 against 0, num.dbox 25 against 5, mostly byte
+  reader offsets after length checks. Task #1662 ports those facts.
+- Code size: native's out-of-line fault stubs are 138,528 bytes of
+  text's 678,120-byte __text (3071 sites, 11.3 instructions each);
+  LLVM's shared fault blocks are 42,912 of 599,632 (a split build
+  without LTO). Sharing a stub tail per function and fault kind is
+  about 31 KB; a pc table for fault positions instead of per-site moves
+  about 35 KB net (estimates from the disassembly, task #1662).
 
-Fault call sites are a proxy: simplifycfg and the backend can fold or
-merge fault paths as well as prove checks away. The per-function prize
-is therefore what instcombine (known bits of the operands), CVP and
-indvars prove, and how much of simplifycfg's and the backend's share is
-proof rather than merging; the next measure counts the overflow
-intrinsics left (`llvm.s*.with.overflow` whose overflow bit is still
-used) instead of call sites.
+The static 53.5% is therefore native inlining copies and LLVM's
+merged fault paths, not a proof gap; the proof gap is the per-function
+list above.
 
 ## Decision
 
