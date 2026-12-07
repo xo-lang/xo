@@ -172,14 +172,17 @@ func scan(max int, split string, data []byte) string {
 		s.Buffer(make([]byte, max), max)
 	}
 	var out []string
+	last := ""
 	for s.Scan() {
+		last = string(s.Text())
 		out = append(out, hex.EncodeToString(s.Bytes()))
 	}
 	a := "ok " + strings.Join(out, ";")
 	if err := s.Err(); err != nil {
 		a += "!" + err.Error()
 	}
-	return a
+	// Text() of the last token, as std's Scanner.text (lossy)
+	return a + "&" + hex.EncodeToString(lossy([]byte(last)))
 }
 
 func answer(kind string, in []byte) (string, bool) {

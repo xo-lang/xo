@@ -28,8 +28,15 @@
 //
 // Skipped, with reasons (the generated header repeats them):
 //
-//	the Writer, Scanner, ReadWriter, ReadRune and Unread* tests  std/bufio
-//	                     has no writer, scanner, rune or unread API
+//	the Writer, ReadWriter, ReadRune and Unread* tests  std/bufio has no
+//	                     writer, rune or unread API
+//	the Scanner tests not in SCAN below (ScanLongLines' 512 generated
+//	                     lines, the split-error, reader-failure and
+//	                     loop-forever tests)  their subject is Go's Scanner
+//	                     error plumbing or line generation; SCAN covers
+//	                     ScanByte, ScanRune, ScanWords, the line endings,
+//	                     BlankLines, EmptyTokens, WithNoEmptyTokens and
+//	                     ScanLineTooLong
 //	TestBufferFull       its subject is ReadSlice's ErrBufferFull and the
 //	                     partial line; std's read_until gathers across
 //	                     chunks instead (a documented difference)
@@ -84,12 +91,13 @@ func main() {
 	check(err)
 	testInput, testInputrn := goInputs(filepath.Join(runtime.GOROOT(), "src", "bufio", "bufio_test.go"))
 	ks := cases(ref, testInput, testInputrn)
-	text := corpus(ks)
+	sc := scanCases(ref)
+	text := corpus(ks, sc)
 	if write {
 		p := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "bufiogotests", "bufiogotests_test.xo")
 		check(os.MkdirAll(filepath.Dir(p), 0o755))
 		check(os.WriteFile(p, []byte(text), 0o644))
-		fmt.Fprintf(os.Stderr, "bufiogotests: wrote %s (%d cases)\n", p, len(ks))
+		fmt.Fprintf(os.Stderr, "bufiogotests: wrote %s (%d reader cases, %d scanner cases)\n", p, len(ks), len(sc))
 		return
 	}
 	os.Stdout.WriteString(text)
@@ -192,17 +200,117 @@ func cases(ref, testInput, testInputrn string) []kase {
 	return ks
 }
 
+// scanCase is one Scanner row: the splitter, the max token size (0 is
+// Go's 64 KiB), the stream's bytes, and Go's answer ("ok " and the tokens
+// hexed and joined by ";", "!" and the error, "&" and Text() of the last
+// token).
+type scanCase struct {
+	cite, split string
+	max         int
+	data        []byte
+	want        string
+}
+
+// scanCases builds Go's bufio Scanner tests' rows (scan_test.go; Go's
+// bufio tests are Copyright 2013 The Go Authors, BSD-style license).
+func scanCases(ref string) []scanCase {
+	var out []scanCase
+	add := func(cite, split string, max int, data []byte) {
+		in := fmt.Sprintf("%d:%s:%s", max, split, data)
+		// ask trims the "ok " of the answer; the scan answer keeps it
+		ans := "ok " + ask(ref, "scan", []byte(in))
+		// std's BufErr.TooLong is one error for Go's
+		ans = strings.ReplaceAll(ans, "bufio.Scanner: token too long", "etoolong")
+		out = append(out, scanCase{cite: cite, split: split, max: max, data: data, want: ans})
+	}
+	scanTests := []string{
+		"",
+		"a",
+		"¼",
+		"☹",
+		"\x81",   // UTF-8 error
+		"�", // correctly encoded RuneError
+		"abcdefgh",
+		"abc def\n\t\tgh    ",
+		"abc¼☹\x81�日本語\x82abc",
+	}
+	for _, test := range scanTests {
+		add("TestScanByte", "bytes", 0, []byte(test))
+		add("TestScanRune", "runes", 0, []byte(test))
+	}
+	wordScanTests := []string{
+		"",
+		" ",
+		"\n",
+		"a",
+		" a ",
+		"abc def",
+		" abc def ",
+		" abc\tdef\nghi\rjkl\fmno\vpqr\u0085stu \n",
+	}
+	for _, test := range wordScanTests {
+		add("TestScanWords", "words", 0, []byte(test))
+	}
+	// TestScanWordsExcessiveWhiteSpace: the spaces before the word must not
+	// fill the buffer (the split advances past them)
+	add("TestScanWordsExcessiveWhiteSpace", "words", 256, append(bytes.Repeat([]byte{' '}, 4*256), []byte("ipsum")...))
+	for _, t := range []struct{ cite, text string }{
+		{"TestScanLineNoNewline", "abcdefghijklmn\nopqrstuvwxyz"},
+		{"TestScanLineReturnButNoNewline", "abcdefghijklmn\nopqrstuvwxyz\r"},
+		{"TestScanLineEmptyFinalLine", "abcdefghijklmn\nopqrstuvwxyz\n\n"},
+		{"TestScanLineEmptyFinalLineWithCR", "abcdefghijklmn\nopqrstuvwxyz\n\r"},
+	} {
+		add(t.cite, "lines", 0, []byte(t.text))
+	}
+	add("TestBlankLines", "lines", 0, bytes.Repeat([]byte{'\n'}, 1000))
+	// TestEmptyTokens and TestWithNoEmptyTokens: scan_test.go's commaSplit,
+	// x for the split without the final token and f with it
+	add("TestEmptyTokens", "f2c", 0, []byte("1,2,3,"))
+	add("TestWithNoEmptyTokens", "f2c", 0, []byte("1,2,3"))
+	// TestScanLineTooLong: genLine's lines at Go's smallMaxTokenSize (256);
+	// the test's 512 lines are cut after the 301st that errors
+	var buf bytes.Buffer
+	j := 0
+	for lineNum := 0; lineNum < 301; lineNum++ {
+		n := j
+		if lineNum%5 == 0 {
+			n--
+		}
+		for i := 0; i < n-1; i++ {
+			c := byte('a') + byte(lineNum+i)
+			if c == '\n' || c == '\r' {
+				c = 'N'
+			}
+			buf.WriteByte(c)
+		}
+		buf.WriteByte('\n')
+		if j < 256 {
+			j++
+		} else {
+			j--
+		}
+	}
+	add("TestScanLineTooLong", "lines", 256, buf.Bytes())
+	return out
+}
+
 // corpus renders the generated Xo test file.
-func corpus(ks []kase) string {
+func corpus(ks []kase, sc []scanCase) string {
 	var b strings.Builder
 	b.WriteString("// Generated by scripts/bufiogotests from Go's bufio reader tests (go1.26.11;\n")
 	b.WriteString("// Go's bufio tests are Copyright 2009 The Go Authors, BSD-style license):\n")
-	b.WriteString("// each case's data, buffer size and reads, and Go's answers through\n")
-	b.WriteString("// internal/goref/bufio (kind ops) against std/bufio (task #1647 part 2).\n")
+	b.WriteString("// each reader case's data, buffer size and reads and each Scanner case's\n")
+	b.WriteString("// splitter, max token size and data, and Go's answers through\n")
+	b.WriteString("// internal/goref/bufio (kinds ops and scan) against std/bufio (tasks\n")
+	b.WriteString("// #1647 part 2 and #1651).\n")
 	b.WriteString("// Each case carries its Go test name: the // go: citation\n")
 	b.WriteString("// scripts/gotestparity counts.\n")
-	b.WriteString("// Skipped, with reasons: the Writer, Scanner, ReadWriter, ReadRune and\n")
-	b.WriteString("// Unread tests (std/bufio has no writer, scanner, rune or unread API);\n")
+	b.WriteString("// Skipped, with reasons: the Writer, ReadWriter, ReadRune and Unread tests\n")
+	b.WriteString("// (std/bufio has no writer, rune or unread API); the Scanner tests not in\n")
+	b.WriteString("// SCAN below (ScanLongLines' 512 generated lines, the split-error,\n")
+	b.WriteString("// reader-failure and loop-forever tests: Go's Scanner error plumbing or\n")
+	b.WriteString("// line generation; SCAN covers ScanByte, ScanRune, ScanWords, the line\n")
+	b.WriteString("// endings, BlankLines, EmptyTokens, WithNoEmptyTokens and ScanLineTooLong);\n")
 	b.WriteString("// TestBufferFull (ReadSlice's ErrBufferFull and partial line; std's\n")
 	b.WriteString("// read_until gathers across chunks instead, a documented difference);\n")
 	b.WriteString("// TestPeek and TestPeekThenUnreadRune (std's peek fills past the buffer);\n")
@@ -227,6 +335,14 @@ func corpus(ks []kase) string {
 			xoStr(hex.EncodeToString(k.data)), xoInts(k.sizes), strings.Join(ops, ", "), strings.Join(want, ", "))
 	}
 	b.WriteString("]\n\n")
+	b.WriteString("\n/// (the Go test, the splitter, the max token size, the data as hex,\n")
+	b.WriteString("/// Go's answer)\n")
+	b.WriteString("const SCAN: List[(Str, Str, Int, Str, Str)] = [\n")
+	for _, c := range sc {
+		fmt.Fprintf(&b, "\t// go: %s\n\t(%s, %s, %d, %s, %s),\n", c.cite, xoStr(c.cite), xoStr(c.split), c.max,
+			xoStr(hex.EncodeToString(c.data)), xoStr(c.want))
+	}
+	b.WriteString("]\n\n")
 	b.WriteString(machinery)
 	b.WriteString(`test "std/bufio answers as Go's bufio.Reader does on Go's own test data (task #1647)" {
 	let bad = bgt_check(CASES)
@@ -242,6 +358,22 @@ test "the corpus catches a wrong answer (task #1647)" {
 	}))
 	if bad.len() != CASES.len() {
 		fault("${CASES.len() - bad.len()} of ${CASES.len()} corrupted answers were not caught")
+	}
+}
+
+test "std/bufio's Scanner answers as Go's bufio.Scanner does on Go's own test data (task #1651)" {
+	let bad = bgt_scan_check(SCAN)
+	if !bad.is_empty() {
+		fault("${bad.len()} of ${SCAN.len()} cases differ, first: ${bad[0]}")
+	}
+}
+
+test "the scanner corpus catches a wrong answer (task #1651)" {
+	let bad = bgt_scan_check(SCAN.map(fn(c) -> (Str, Str, Int, Str, Str) {
+		(c.0, c.1, c.2, c.3, c.4 + "!")
+	}))
+	if bad.len() != SCAN.len() {
+		fault("${SCAN.len() - bad.len()} of ${SCAN.len()} corrupted answers were not caught")
 	}
 }
 `)
@@ -394,6 +526,77 @@ fn bgt_check(cases: List[(Str, Str, List[Int], List[(Str, Int)], List[Str])]) ->
 		let got = bgt_ops(r, ops)
 		if got != want {
 			bad.push("go: ${name}: ${h}: got ${got} want ${want}")
+		}
+	}
+	bad
+}
+
+/// scan_test.go's commaSplit with it (f2c: ErrFinalToken): the rest of the
+/// data is the final token, empty or not
+fn bgt_comma_final(data: Bytes, at_eof: Bool) -> (Int, Bytes?, bufio.SplitEnd) {
+	var i = 0
+	while i < data.len() {
+		if data[i] == 44 {
+			return (i + 1, Some(data[0..i]), bufio.SplitEnd.More)
+		}
+		i += 1
+	}
+	(0, Some(data), bufio.SplitEnd.Final)
+}
+
+/// A Scanner's tokens as goref/bufio's scan answer: "ok " and the tokens
+/// hexed and joined by ";", "!" and the error class ("etoolong"), "&" and
+/// Text() of the last token.
+fn bgt_scan(split: Str, max: Int, data: Bytes, sizes: List[Int]) -> Str uses net {
+	var s = bufio.scanner(bgt_fake(data, sizes))
+	match split {
+		"lines" => s.split(bufio.Split.Lines)
+		"words" => s.split(bufio.Split.Words)
+		"runes" => s.split(bufio.Split.Runes)
+		"bytes" => s.split(bufio.Split.Bytes)
+		_ => s.split(bufio.Split.Custom(bgt_comma_final))
+	}
+	if max > 0 {
+		s.max_token(max)
+	}
+	var out: List[Str] = []
+	var more = true
+	while more {
+		match s.scan() {
+			Ok(b) => {
+				if b {
+					out.push(bgt_hex(s.bytes()))
+				} else {
+					more = false
+				}
+			}
+			Err(_) => {
+				more = false
+			}
+		}
+	}
+	var ans = "ok " + out.join(";")
+	match s.err() {
+		Some(e) => {
+			ans = ans + "!" + match e {
+				bufio.BufErr.TooLong => "etoolong"
+				_ => e.display()
+			}
+		}
+		None => {}
+	}
+	ans + "&" + bgt_hex(s.text().bytes())
+}
+
+fn bgt_scan_check(cases: List[(Str, Str, Int, Str, Str)]) -> List[Str] {
+	var bad: List[Str] = []
+	for (name, split, max, h, want) in cases {
+		let data = Bytes.from_hex(h) ?? b""
+		// a final-token split sees the whole data at once (Go's tests read
+		// a strings.Reader); the built-in splits are chunk independent
+		let got = bgt_scan(split, max, data, if split == "f2c" { [4096] } else { [1] })
+		if got != want {
+			bad.push("go: ${name}: ${split} ${max}: got ${got} want ${want}")
 		}
 	}
 	bad
