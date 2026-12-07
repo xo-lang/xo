@@ -1,5 +1,18 @@
 # std/ndarray changes
 
+## 2026-12-07: feature: zero-copy NdArray.from_mmap and static from_region constructors
+
+- Kind: feature
+- Commit: this commit
+- Found by: owner decision #770
+- Go reference: none (Xo's own API)
+- Test: std/ndarray_test.xo ("ndarray: zero-copy from_mmap and from_region views")
+- Shipped in: not yet released
+
+Added `from_mmap[T]` / `NdArray[T].from_mmap` for zero-copy shaped views over
+effect-tracked `std/mmap.Mmap` mappings, plus the `NdArray[T].from_region`
+static constructor alias.
+
 ## 2026-12-07: feature: shaped NdArray tensor views with CoW value semantics and static shape checking
 
 - Kind: feature

@@ -1,5 +1,17 @@
 # std/safetensors changes
 
+## 2026-12-07: feature: File.floats support for F8_E4M3 and F8_E5M2 FP8 tensors
+
+- Kind: feature
+- Commit: this commit
+- Found by: owner decision #770
+- Go reference: none (Xo's own API; FP8 conversions live in std/quant)
+- Test: std/safetensors_test.xo + std/quant_test.xo
+- Shipped in: not yet released
+
+Extended `File.floats` to decode `F8_E4M3` and `F8_E5M2` tensors via
+`std/quant.e4m3_to_f32` and `std/quant.e5m2_to_f32`.
+
 ## 2026-12-04: test: the reference reader as a Go-reference property
 
 - Kind: test
