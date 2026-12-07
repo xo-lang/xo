@@ -5412,8 +5412,6 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   cfail(4, "")
 }
 
-/// httpguts.ValidHostHeader: every byte in the Host header's set (the
-/// server's malformed Host check uses the same class).
 /// Go's stripPassword (client.go): the URL with its userinfo's password
 /// shown as *** ("user:***@host"), for a client error's text; a URL with
 /// no password, or none parsed, is as given (task #1658).
@@ -5467,6 +5465,8 @@ fn valid_field_value(v: Str) -> Bool {
   true
 }
 
+/// httpguts.ValidHostHeader: every byte in the Host header's set (the
+/// server's malformed Host check uses the same class).
 fn valid_host_header(h: Str) -> Bool {
   for b in h.bytes() {
     if (cls(Int(b)) & HOSTHDR) == 0 {
