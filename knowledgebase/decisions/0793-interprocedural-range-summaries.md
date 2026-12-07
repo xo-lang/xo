@@ -90,6 +90,31 @@ The static 53.5% is therefore native inlining copies and LLVM's
 merged fault paths, not a proof gap; the proof gap is the per-function
 list above.
 
+## Executed checks (task #1662, 2026-12-07)
+
+The estimate above counts checks in the code. Counting the checks a run
+executes (callgrind on host 2, linux/arm64, every instruction reading the
+overflow flag plus each multiply check's smulh; tool
+`notes/xo-lang-1/t1653/dyncheck.py`, outside the repository), native runs
+more than LLVM: text float_fmt 1,113,211 against 420,436, text split
+220,704 against 113,029, bufio lines 1,606,885 against 1,246,632.
+
+Every source line native keeps and LLVM drops in those runs needs a fact
+from another function, which LLVM has because it inlines that function:
+ndigits8 returns 1 to 8, trimmed's exponent comes from dbox, layout's dp
+from append_float, tail16's i and n are not negative, and read_until's
+limit is read_line's 1048576. Raising native's inline limit for a one
+call site function with landing pads (150 to 1000 instructions) changed
+no executed count and grew __text 0.8% to 8.3%.
+
+This ADR's oracle (XO_RANGE_ORACLE=3, the same commit with it off and on,
+backend cache off) removes 40% of float_fmt's executed checks (1,113,211
+to 673,071) but only 0.92% of its instructions (99,619,279 to 98,698,728);
+split -0.05% (45,798,452 to 45,776,766), bufio lines 0.00% (299,544,974
+to 299,538,691). The program runs about 5 ms, too short for an --ab to
+resolve 2% (B/A 1.028, 95% interval 0.966 to 1.083). Under decision
+#761's bar either way: the ADR stays Proposed.
+
 ## Decision
 
 Not built (the estimate above is under #761's bar). If built later:
