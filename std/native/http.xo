@@ -6197,13 +6197,13 @@ fn parse_set_cookie(line: Str) -> http.Cookie ! http.CookieErr {
 }
 
 fn request_cookie(r: Request, name: Str) -> http.Cookie? {
-  for c in read_cookies(r.headers, name) {
+  for c in read_cookies(request_header_values(r, "Cookie"), name) {
     return Some(c)
   }
   None
 }
 
-fn request_cookies(r: Request) -> List[http.Cookie] { read_cookies(r.headers, "") }
+fn request_cookies(r: Request) -> List[http.Cookie] { read_cookies(request_header_values(r, "Cookie"), "") }
 
 /// Go's AddCookie: name=value (sanitized) appended to the Cookie field.
 fn request_with_cookie(r: Request, c: http.Cookie) -> Request {
@@ -6215,31 +6215,37 @@ fn request_with_cookie(r: Request, c: http.Cookie) -> Request {
 /// Go's defaultCookieMaxNum.
 const COOKIE_MAX = 3000
 
-/// Go's readCookies over the Cookie field (several received fields are
-/// joined in the Map with ", ", which is not a cookie separator: split
-/// on it only between pairs).
-fn read_cookies(h: Map[Str, Str], filter: Str) -> List[http.Cookie] {
-  let line0 = header_get(h, "Cookie") ?? ""
-  if line0.is_empty() || line0.split(";").len() > COOKIE_MAX {
+/// Go's readCookies over the Cookie fields, each read on its own (task
+/// #1643: the Map's value joins several fields with ", ", which is no
+/// cookie separator, so two fields read as one cookie whose value held the
+/// second), and the limit counts the pairs of every field.
+fn read_cookies(lines: List[Str], filter: Str) -> List[http.Cookie] {
+  var count = 0
+  for l in lines {
+    count += l.split(";").len()
+  }
+  if lines.is_empty() || count > COOKIE_MAX {
     return []
   }
   var out: List[http.Cookie] = []
-  for part0 in cookie_trim(line0).split(";") {
-    let part = cookie_trim(part0)
-    if part.is_empty() {
-      continue
-    }
-    let (name0, val0) = match part.find("=") {
-      Some(i) => (part[0..i], part[i + 1..])
-      None => (part, "")
-    }
-    let name = cookie_trim(name0)
-    if !cookie_token(name) || (!filter.is_empty() && filter != name) {
-      continue
-    }
-    let (v, quoted, ok) = parse_cookie_value(val0, true)
-    if ok {
-      out.push(http.Cookie{name: name, value: v, quoted: quoted})
+  for line0 in lines {
+    for part0 in cookie_trim(line0).split(";") {
+      let part = cookie_trim(part0)
+      if part.is_empty() {
+        continue
+      }
+      let (name0, val0) = match part.find("=") {
+        Some(i) => (part[0..i], part[i + 1..])
+        None => (part, "")
+      }
+      let name = cookie_trim(name0)
+      if !cookie_token(name) || (!filter.is_empty() && filter != name) {
+        continue
+      }
+      let (v, quoted, ok) = parse_cookie_value(val0, true)
+      if ok {
+        out.push(http.Cookie{name: name, value: v, quoted: quoted})
+      }
     }
   }
   out

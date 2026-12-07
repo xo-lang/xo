@@ -126,6 +126,23 @@ test "go writeSetCookiesTests: domains and names" {
   expect(cookie_display(http.Cookie{name: "a\rb", value: "v"})) == ""
 }
 
+// Task #1643: a request with two Cookie fields reads each on its own, as
+// Go's readCookies (TestReadCookies' two-field rows): the Map joins them
+// with ", ", which is no cookie separator, and they read as one cookie
+// "Cookie-1" whose value held the second field.
+test "a request's Cookie fields are read one by one, as Go's readCookies (task #1643)" {
+  let r = http.new_request("GET", "http://example.com/").add_header("Cookie", "Cookie-1=v$1").add_header("Cookie", "c2=v2")
+  expect(r.cookies().map(fn(c) { "${c.name}=${c.value}" })) == ["Cookie-1=v\$1", "c2=v2"]
+  expect(r.cookie("c2").map(fn(c) { c.value })) == Some("v2")
+  // the 3000-cookie limit counts the pairs of every field
+  var many = http.new_request("GET", "http://example.com/")
+  for _ in 0..3001 {
+    many = many.add_header("Cookie", "a=")
+  }
+  expect(many.cookies().len()) == 0
+  expect(many.without_header("Cookie").add_header("Cookie", "a=").cookies().len()) == 1
+}
+
 // Generated from the Go backend (std/rt: Go's url.Parse) on net/url's
 // url_test.go inputs and 1,500 seeded random URLs, 2026-10-21 (rows
 // regenerated 2026-11-11 for Url.user and password); do not edit. (the text, parse_url's result as debug shows it)

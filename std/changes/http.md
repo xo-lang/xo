@@ -1,5 +1,19 @@
 # std/http changes
 
+## 2026-12-06: fix: a request's Cookie fields are read one by one
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1643 (net/http's TestReadCookies through internal/stdtest/testdata/corpus/httpgotests)
+- Go reference: net/http readCookies (go1.26.11 cookie.go)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a request's Cookie fields are read one by one, as Go's readCookies (task #1643)" (fails before the fix); internal/stdtest/testdata/corpus/httpgotests (TestReadCookies' two-field rows)
+
+`Request.cookies()` and `cookie(name)` read the Cookie header's joined value, in which two received fields are
+separated by ", ", no cookie separator: `Cookie: a=1` and `Cookie: c2=v2` read as one cookie `a` whose value was
+`1, c2=v2`, and `cookie("c2")` found nothing. Each field is now read on its own, as Go's readCookies does, and the
+3000-cookie limit counts the pairs of every field.
+
 ## 2026-12-06: test: a Go-reference property for the client against hostile servers (task #1600)
 
 - Kind: test
