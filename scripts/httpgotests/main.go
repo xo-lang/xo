@@ -1,6 +1,7 @@
 // Command httpgotests writes the corpus that runs net/http's own
 // exported-API table tests against std/http (task #1643; part 1: cookies,
-// part 2: the HTTP/1.1 read tables, wire.go; part 3: ServeMux, mux.go).
+// part 2: the HTTP/1.1 read tables, wire.go; part 3: ServeMux, mux.go;
+// part 4: x/net/http2/hpack, hpack.go).
 // It reads the local GOROOT's src/net/http/cookie_test.go (go1.26.11 here)
 // with go/ast, copies each table's source into a Go program that answers
 // every case live through net/http's exported API (ParseCookie,
@@ -339,7 +340,10 @@ func run(write bool) error {
 		if err := runWire(root, dir, runtime.Version(), false); err != nil {
 			return err
 		}
-		return runMux(root, dir, runtime.Version(), goMod, false)
+		if err := runMux(root, dir, runtime.Version(), goMod, false); err != nil {
+			return err
+		}
+		return runHpack(root, false)
 	}
 	cd := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "httpgotests")
 	if err := os.MkdirAll(cd, 0o755); err != nil {
@@ -351,7 +355,10 @@ func run(write bool) error {
 	if err := runWire(root, dir, runtime.Version(), true); err != nil {
 		return err
 	}
-	return runMux(root, dir, runtime.Version(), goMod, true)
+	if err := runMux(root, dir, runtime.Version(), goMod, true); err != nil {
+		return err
+	}
+	return runHpack(root, true)
 }
 
 func corpus(rows []row) string {

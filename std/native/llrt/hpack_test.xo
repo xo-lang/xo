@@ -552,3 +552,94 @@ test "H2 frame checks give net/http2's errors (task #1494)" {
   let ok = raw.str_at(raw.bytes_addr(b"\x00\x05\x00\x00\x40\x00"), 6)
   expect(h2w.settings_check(raw.data(ok), 6) & 15) == 0
 }
+
+// BEGIN scripts/httpgotests hpack rows
+// golang.org/x/net/http2/hpack's table tests (x/net v0.58.0; Go's x/net tests are
+// Copyright 2014 The Go Authors, BSD-style license) through this coder
+// (task #1643, part 4): TestDecoderDecode's blocks and the RFC 7541
+// appendix C series (one decoder over each), TestEncoderWriteField's
+// field lists (one encoder over them) and TestEncoderTableSizeUpdate's
+// size updates, each answered by internal/goref/hpack as the task #1494
+// property above. 0 table elements whose input is built at run time are
+// not here. Do not edit: regenerate with go run ./scripts/httpgotests -write.
+
+/// (Go test, kind, the table size or encoder cap, blocks hex joined by
+/// "," for decode; jobs as "UPD;UPD|NAME=VALUE;..." hex joined by "," for
+/// encode, Go's answer)
+const HP_GO: List[(Str, Str, Int, Str, Str)] = [
+  // go: TestDecoderDecode
+  ("TestDecoderDecode", "decode", 4096, "400a637573746f6d2d6b65790d637573746f6d2d686561646572", "b0=ok 637573746f6d2d6b6579:637573746f6d2d686561646572"),
+  // go: TestDecoderDecode
+  ("TestDecoderDecode", "decode", 4096, "040c2f73616d706c652f70617468", "b0=ok 3a70617468:2f73616d706c652f70617468"),
+  // go: TestDecoderDecode
+  ("TestDecoderDecode", "decode", 4096, "100870617373776f726406736563726574", "b0=ok 70617373776f7264:736563726574"),
+  // go: TestDecoderDecode
+  ("TestDecoderDecode", "decode", 4096, "82", "b0=ok 3a6d6574686f64:474554"),
+  // go: TestDecodeC3_NoHuffman
+  ("TestDecodeC3_NoHuffman", "decode", 4096, "828684410f7777772e6578616d706c652e636f6d,828684be58086e6f2d6361636865,828785bf400a637573746f6d2d6b65790c637573746f6d2d76616c7565", "b0=ok 3a6d6574686f64:474554,3a736368656d65:68747470,3a70617468:2f,3a617574686f72697479:7777772e6578616d706c652e636f6d b1=ok 3a6d6574686f64:474554,3a736368656d65:68747470,3a70617468:2f,3a617574686f72697479:7777772e6578616d706c652e636f6d,63616368652d636f6e74726f6c:6e6f2d6361636865 b2=ok 3a6d6574686f64:474554,3a736368656d65:6874747073,3a70617468:2f696e6465782e68746d6c,3a617574686f72697479:7777772e6578616d706c652e636f6d,637573746f6d2d6b6579:637573746f6d2d76616c7565"),
+  // go: TestDecodeC4_Huffman
+  ("TestDecodeC4_Huffman", "decode", 4096, "828684418cf1e3c2e5f23a6ba0ab90f4ff,828684be5886a8eb10649cbf,828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf", "b0=ok 3a6d6574686f64:474554,3a736368656d65:68747470,3a70617468:2f,3a617574686f72697479:7777772e6578616d706c652e636f6d b1=ok 3a6d6574686f64:474554,3a736368656d65:68747470,3a70617468:2f,3a617574686f72697479:7777772e6578616d706c652e636f6d,63616368652d636f6e74726f6c:6e6f2d6361636865 b2=ok 3a6d6574686f64:474554,3a736368656d65:6874747073,3a70617468:2f696e6465782e68746d6c,3a617574686f72697479:7777772e6578616d706c652e636f6d,637573746f6d2d6b6579:637573746f6d2d76616c7565"),
+  // go: TestDecodeC5_ResponsesNoHuff
+  ("TestDecodeC5_ResponsesNoHuff", "decode", 256, "4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d,4803333037c1c0bf,88c1611d4d6f6e2c203231204f637420323031332032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31", "b0=ok 3a737461747573:333032,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323120474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d b1=ok 3a737461747573:333037,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323120474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d b2=ok 3a737461747573:323030,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323220474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d,636f6e74656e742d656e636f64696e67:677a6970,7365742d636f6f6b6965:666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31"),
+  // go: TestDecodeC6_ResponsesHuffman
+  ("TestDecodeC6_ResponsesHuffman", "decode", 256, "488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3,4883640effc1c0bf,88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007", "b0=ok 3a737461747573:333032,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323120474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d b1=ok 3a737461747573:333037,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323120474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d b2=ok 3a737461747573:323030,63616368652d636f6e74726f6c:70726976617465,64617465:4d6f6e2c203231204f637420323031332032303a31333a323220474d54,6c6f636174696f6e:68747470733a2f2f7777772e6578616d706c652e636f6d,636f6e74656e742d656e636f64696e67:677a6970,7365742d636f6f6b6965:666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31"),
+  // go: TestEncoderWriteField
+  ("TestEncoderWriteField", "encode", 4096, "|3a6d6574686f64=474554;3a736368656d65=68747470;3a70617468=2f;3a617574686f72697479=7777772e6578616d706c652e636f6d,|3a6d6574686f64=474554;3a736368656d65=68747470;3a70617468=2f;3a617574686f72697479=7777772e6578616d706c652e636f6d;63616368652d636f6e74726f6c=6e6f2d6361636865,|3a6d6574686f64=474554;3a736368656d65=6874747073;3a70617468=2f696e6465782e68746d6c;3a617574686f72697479=7777772e6578616d706c652e636f6d;637573746f6d2d6b6579=637573746f6d2d76616c7565", "11000000828684418cf1e3c2e5f23a6ba0ab90f4ff0c000000828684be5886a8eb10649cbf18000000828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf"),
+  // go: TestEncoderTableSizeUpdate
+  ("TestEncoderTableSizeUpdate", "encode", 4096, "2048;4096|3a6d6574686f64=474554", "070000003fe10f3fe11f82"),
+  // go: TestEncoderTableSizeUpdate
+  ("TestEncoderTableSizeUpdate", "encode", 4096, "16384;2048|3a6d6574686f64=474554", "040000003fe10f82"),
+]
+
+fn hp_go_hex(s: Str) -> Str { hp_str(Bytes.from_hex(s).or_fault("hex")) }
+
+/// The rows whose answer is not x/net's.
+fn hp_go_check(rows: List[(Str, Str, Int, Str, Str)]) -> List[Str] {
+  var bad: List[Str] = []
+  for r in rows {
+    let got = if r.1 == "decode" {
+      hp_decode_answer(r.2, 1048576, r.3.split(",").map(fn(h) { hp_go_hex(h) }))
+    } else {
+      var jobs: List[HpJob] = []
+      for j in r.3.split(",") {
+        let (u, fs) = match j.find("|") {
+          Some(i) => (j[..i], j[i + 1..])
+          None => (j, "")
+        }
+        var job = HpJob{}
+        for x in u.split(";") {
+          if !x.is_empty() {
+            job.upd.push(Int.parse(x) ?? 0)
+          }
+        }
+        for f in fs.split(";") {
+          if let Some(i) = f.find("=") {
+            job.fields.push((hp_go_hex(f[..i]), hp_go_hex(f[i + 1..])))
+          }
+        }
+        jobs.push(job)
+      }
+      hp_encode_answer(r.2, jobs)
+    }
+    if got != r.4 {
+      bad.push("${r.0} ${r.1} ${r.3}: got ${got}, Go ${r.4}")
+    }
+  }
+  bad
+}
+
+test "x/net/http2/hpack's table tests agree with the coder (task #1643)" {
+  let bad = hp_go_check(HP_GO)
+  if !bad.is_empty() {
+    fault("${bad.len()} of ${HP_GO.len()} cases differ:\n${bad.join("\n")}")
+  }
+}
+
+test "the HPACK rows catch a wrong answer: every corrupted want differs (task #1643)" {
+  let bad = HP_GO.map(fn(r) -> (Str, Str, Int, Str, Str) { (r.0, r.1, r.2, r.3, r.4 + "!") })
+  let diff = hp_go_check(bad)
+  if diff.len() != HP_GO.len() {
+    fault("${HP_GO.len() - diff.len()} of ${HP_GO.len()} corrupted wants were not caught")
+  }
+}
+// END scripts/httpgotests hpack rows
