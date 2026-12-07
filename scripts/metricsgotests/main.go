@@ -35,8 +35,18 @@
 //	                                    handler), and stdaudit's map only
 //	                                    files its tests under this module
 //	TestNewDescInvalidLabelValues, TestNewDescNilLabelValues,
-//	TestNewInvalidDesc_String, TestCounterVecGetMetricWithInvalidLabelValues,
-//	TestNewConstMetricInvalidLabelValues, TestHistogramNonMonotonicBuckets,
+//	TestNewDescWithNilLabelValues_String, TestNewInvalidDesc_String,
+//	TestCounterVecGetMetricWithInvalidLabelValues,
+//	TestNewConstMetricInvalidLabelValues, TestSummaryWithQuantileLabel,
+//	TestSummaryVecWithQuantileLabel, TestDeleteLabelValuesWithCollisions
+//	                          label validation: client_golang returns a
+//	                          Desc error (or a GetMetricWith error) where
+//	                          std faults (metrics.xo's valid_name faults an
+//	                          invalid or reserved label name; std's Registry
+//	                          faults on misuse), and a test cannot catch a
+//	                          fault; the valid names and the label values'
+//	                          escaping are the exposition rows (TestCreate)
+//	TestHistogramNonMonotonicBuckets,
 //	TestAlreadyRegistered, TestAlreadyRegisteredCollision, TestRmForMemStats,
 //	TestGetLe, TestFindBucket, TestBuildFQName, TestNewPidFileFn,
 //	TestHandler, TestLabelCheck, TestLabels, TestClientMiddlewareAPI*,
@@ -298,6 +308,15 @@ func corpus(ref string) (string, error) {
 	b.WriteString("//     exemplar and OpenMetrics 2.0 cases: std faults where Go errors (a test\n")
 	b.WriteString("//     cannot catch a fault), and std/metrics_test.xo's own named cases cover\n")
 	b.WriteString("//     currying, constraints, collisions, timestamps, exemplars and the handler\n")
+	b.WriteString("//   TestNewDescInvalidLabelValues, TestNewDescNilLabelValues,\n")
+	b.WriteString("//     TestNewDescWithNilLabelValues_String, TestNewInvalidDesc_String,\n")
+	b.WriteString("//     TestCounterVecGetMetricWithInvalidLabelValues,\n")
+	b.WriteString("//     TestNewConstMetricInvalidLabelValues, TestSummaryWithQuantileLabel,\n")
+	b.WriteString("//     TestSummaryVecWithQuantileLabel, TestDeleteLabelValuesWithCollisions:\n")
+	b.WriteString("//     label validation, where client_golang returns a Desc or GetMetricWith\n")
+	b.WriteString("//     error and std faults (valid_name faults an invalid or reserved label\n")
+	b.WriteString("//     name; a test cannot catch a fault); the valid names and the label\n")
+	b.WriteString("//     values' escaping are the exposition rows (TestCreate)\n")
 	b.WriteString("//   Delete, DeleteLabelValues, DeleteWithConstraints, DeletePartialMatch,\n")
 	b.WriteString("//     MetricVecWithCollisions: Delete's Bool and label matching, not an\n")
 	b.WriteString("//     exposition; std/metrics_test.xo covers remove and delete_partial_match\n")

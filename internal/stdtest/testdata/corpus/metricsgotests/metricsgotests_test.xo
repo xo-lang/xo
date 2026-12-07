@@ -12,6 +12,15 @@
 //     exemplar and OpenMetrics 2.0 cases: std faults where Go errors (a test
 //     cannot catch a fault), and std/metrics_test.xo's own named cases cover
 //     currying, constraints, collisions, timestamps, exemplars and the handler
+//   TestNewDescInvalidLabelValues, TestNewDescNilLabelValues,
+//     TestNewDescWithNilLabelValues_String, TestNewInvalidDesc_String,
+//     TestCounterVecGetMetricWithInvalidLabelValues,
+//     TestNewConstMetricInvalidLabelValues, TestSummaryWithQuantileLabel,
+//     TestSummaryVecWithQuantileLabel, TestDeleteLabelValuesWithCollisions:
+//     label validation, where client_golang returns a Desc or GetMetricWith
+//     error and std faults (valid_name faults an invalid or reserved label
+//     name; a test cannot catch a fault); the valid names and the label
+//     values' escaping are the exposition rows (TestCreate)
 //   Delete, DeleteLabelValues, DeleteWithConstraints, DeletePartialMatch,
 //     MetricVecWithCollisions: Delete's Bool and label matching, not an
 //     exposition; std/metrics_test.xo covers remove and delete_partial_match
