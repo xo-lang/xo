@@ -142,7 +142,7 @@ func scan(max int, split string, data []byte) string {
 	case "words":
 		fn = bufio.ScanWords
 	default:
-		if len(split) < 2 || split[0] != 'x' {
+		if len(split) < 2 || (split[0] != 'x' && split[0] != 'f') {
 			return ""
 		}
 		b, err := hex.DecodeString(split[1:])
@@ -150,9 +150,15 @@ func scan(max int, split string, data []byte) string {
 			return ""
 		}
 		d := b[0]
+		final := split[0] == 'f'
 		fn = func(data []byte, atEOF bool) (int, []byte, error) {
 			if i := bytes.IndexByte(data, d); i >= 0 {
 				return i + 1, data[:i], nil
+			}
+			if final {
+				// scan_test.go's commaSplit: the rest is the last token,
+				// an empty one included (ErrFinalToken)
+				return 0, data, bufio.ErrFinalToken
 			}
 			if atEOF && len(data) > 0 {
 				return len(data), data, nil

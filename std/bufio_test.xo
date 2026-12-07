@@ -498,3 +498,54 @@ test "many lines read in linear time (scaling guard: lines)" uses (clock, net) {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+/// Go's bufio TestScanTokens commaSplit: up to a comma; at the end the rest
+/// (an empty remainder is the last empty token), then Final.
+fn bf_comma(data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  match data.find(",".bytes()) {
+    Some(j) => (j + 1, Some(data[0..j]), SplitEnd.More)
+    None => {
+      if at_eof {
+        return (data.len(), Some(data), SplitEnd.Final)
+      }
+      (0, None, SplitEnd.More)
+    }
+  }
+}
+
+fn bf_scan(data: Str, split: Split, max: Int, chunk: Int) -> List[Str] uses net {
+  var s = scanner(BfFake{st: Mutex[BfChunks].new(BfChunks{data: data.bytes(), sizes: [chunk]})})
+  s.split(split)
+  s.max_token(max)
+  var out: List[Str] = []
+  while true {
+    match s.scan() {
+      Ok(true) => out.push(bf_hex(s.bytes()))
+      Ok(false) => return out
+      Err(e) => {
+        out.push("err " + e.display())
+        return out
+      }
+    }
+  }
+  out
+}
+
+test "as Go's bufio Scanner: lines, words, runes, bytes and a custom split" uses (net) {
+  expect(bf_scan("a\nbb\r\n\nccc", Split.Lines, 1048576, 3)) == ["61", "6262", "", "636363"]
+  expect(bf_scan("  one\ttwo\n three ", Split.Words, 1048576, 4)) == ["6f6e65", "74776f", "7468726565"]
+  // Go's ScanRunes waits for the rest of a rune the chunk cut, so the
+  // chunk size does not change the tokens
+  expect(bf_scan("héllo", Split.Runes, 1048576, 2)) == ["68", "c3a9", "6c", "6c", "6f"]
+  expect(bf_scan("héllo", Split.Runes, 1048576, 4)) == ["68", "c3a9", "6c", "6c", "6f"]
+  // a byte that is not UTF-8 is one U+FFFD (the corpus's scanTests row
+  // holds Go's \x81, which an Xo Str cannot)
+  expect(bf_scan("ab", Split.Bytes, 1048576, 1)) == ["61", "62"]
+  expect(bf_scan("1,2,3", Split.Custom(bf_comma), 1048576, 2)) == ["31", "32", "33"]
+  expect(bf_scan("1,2,3,", Split.Custom(bf_comma), 1048576, 2)) == ["31", "32", "33", ""]
+  // a line past max_token: TooLong, as Go's MaxTokenSize (the delimiter
+  // counts, so 8 bytes hold 7 and a newline)
+  expect(bf_scan("123456789\n", Split.Lines, 8, 4)) == ["err bufio: record too long"]
+  expect(bf_scan("12345678\n", Split.Lines, 9, 4)) == ["3132333435363738"]
+  expect(bf_scan("1234567\n", Split.Lines, 8, 4)) == ["31323334353637"]
+}

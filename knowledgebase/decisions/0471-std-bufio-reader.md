@@ -62,3 +62,16 @@ caller's `BytesBuilder`.
 
 Listed above (2, 3, 4). Also rejected: a `Scanner` with split functions (Go's bufio.Scanner), a larger
 API for the same need; it can be added over the reader later.
+
+## Amendment (2026-12-07, xw decision #762)
+
+The owner added the Scanner the Alternatives section deferred: `scanner(s) -> Scanner` over the same
+Reader, with Go's four splitters (`Split { Lines, Words, Runes, Bytes, Custom(f) }`), `max_token`
+(default 1 MiB, read_line's limit), `scan`, `bytes`, `text` and `err`. A `SplitFn` is
+`fn(Bytes, Bool) -> (Int, Bytes?, SplitEnd)`, a SplitFunc without the error return; `SplitEnd.Final` is
+Go's ErrFinalToken, so an empty last token (Go's commaSplit) reads the same. A token that must buffer
+past max_token bytes, the delimiter included, fails `TooLong`, as Go's buffer does. Checked against Go's
+Scanner tests in `internal/stdtest/testdata/corpus/bufioscan` (`go run ./scripts/bufioscantests`); the
+reader tests stayed, and the tests of a SplitFunc's returned error and of a Reader's non-EOF read
+failures have no Xo form. The writer remains the caller's BytesBuilder.
+

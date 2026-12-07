@@ -252,3 +252,277 @@ fn (var r: Reader) fill_to(want: Int) -> () ! NetErr uses net {
   }
   Ok(())
 }
+
+/// Whether a split's token ends the scan (Go's ErrFinalToken); More keeps
+/// scanning.
+pub enum SplitEnd {
+  More
+  Final
+}
+
+/// A token splitter (Go's SplitFunc, without its error return): the bytes
+/// not yet consumed, whether the stream has ended, and (advance, token,
+/// end): the first advance bytes are consumed, token is the next token
+/// (Some(b"") is an empty token), and Final marks it the last one.
+pub type SplitFn = fn(Bytes, Bool) -> (Int, Bytes?, SplitEnd)
+
+/// The splitters of Go's bufio, and a caller's SplitFn.
+pub enum Split {
+  /// Go's ScanLines: a line without its "\n" or "\r\n".
+  Lines
+  /// Go's ScanWords: a run of bytes between Unicode spaces.
+  Words
+  /// Go's ScanRunes: one UTF-8 rune (invalid bytes as one U+FFFD).
+  Runes
+  /// Go's ScanBytes: one byte.
+  Bytes
+  Custom(f: SplitFn)
+}
+
+/// A token reader over a stream (xw decision #762; Go's bufio.Scanner): tokens
+/// of the split at most max_token (1 MiB, read_line's limit) bytes each,
+/// TooLong past it, moved out of the buffer once. A Scanner reads its
+/// stream as it scans, so its `Stream` cannot be used for anything else
+/// meanwhile.
+/// @move_only
+pub struct Scanner {
+  r: Reader
+  spl: Split
+  max: Int
+  buf: Bytes
+  tok: Bytes
+  eof: Bool
+  err: BufErr?
+  done: Bool
+}
+
+/// A scanner over s, splitting lines at first (Go's NewScanner + ScanLines).
+pub fn scanner(s: Stream) -> Scanner {
+  Scanner{r: reader(s, 4096), spl: Split.Lines, max: 1048576, buf: b"", tok: b"", eof: false, err: None, done: false}
+}
+
+/// The splitter of s.
+pub fn (var s: Scanner) split(split: Split) -> () {
+  s.spl = split
+}
+
+/// The longest token s takes; Go's MaxTokenSize.
+pub fn (var s: Scanner) max_token(n: Int) -> () {
+  s.max = n
+}
+
+/// Advances to the next token: true when bytes() and text() hold one, false
+/// at the end of the stream; `TooLong` when a token grows past max_token
+/// (later calls answer false).
+pub fn (var s: Scanner) scan() -> Bool ! BufErr uses net {
+  while true {
+    if s.done {
+      match s.err {
+        Some(e) => {
+          return Err(e)
+        }
+        None => {
+          return Ok(false)
+        }
+      }
+    }
+    // Go calls the split only with bytes to look at, or at the end (so a
+    // splitter may still hand out a final, empty token)
+    if !s.buf.is_empty() || s.eof {
+      let (adv, tok, end) = split_at(s.spl, s.buf, s.eof)
+      if adv > 0 {
+        s.buf = s.buf[adv..]
+      }
+      match tok {
+        Some(t) => {
+          s.tok = t
+          if end == SplitEnd.Final {
+            s.done = true
+          }
+          return Ok(true)
+        }
+        None => {}
+      }
+    }
+    if s.eof {
+      s.done = true
+      return Ok(false)
+    }
+    if s.buf.len() >= s.max {
+      s.err = Some(BufErr.TooLong)
+      s.done = true
+      return Err(BufErr.TooLong)
+    }
+    match s.r.read(4096) {
+      Ok(more) => {
+        match more {
+          Some(b) => {
+            s.buf = s.buf + b
+          }
+          None => {
+            s.eof = true
+          }
+        }
+      }
+      Err(e) => {
+        s.err = Some(BufErr.Net(e))
+        s.done = true
+        return Err(BufErr.Net(e))
+      }
+    }
+  }
+  Ok(false)
+}
+
+/// The current token's bytes (empty before the first scan).
+pub fn (s: Scanner) bytes() -> Bytes {
+  s.tok
+}
+
+/// The current token as text, invalid UTF-8 replaced by U+FFFD.
+pub fn (s: Scanner) text() -> Str {
+  lossy(s.tok)
+}
+
+/// The error that ended the scan (TooLong, or the stream's): None when it
+/// ended cleanly.
+pub fn (s: Scanner) err() -> BufErr? {
+  s.err
+}
+
+fn split_at(split: Split, data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  match split {
+    Split.Lines => split_lines(data, at_eof)
+    Split.Words => split_words(data, at_eof)
+    Split.Runes => split_runes(data, at_eof)
+    Split.Bytes => split_bytes(data, at_eof)
+    Split.Custom(f) => f(data, at_eof)
+  }
+}
+
+fn split_bytes(data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  if data.is_empty() {
+    return (0, None, SplitEnd.More)
+  }
+  (1, Some(data[0..1]), SplitEnd.More)
+}
+
+/// Go's ScanRunes: a valid rune, one U+FFFD for an encoding error (one byte
+/// consumed), and an incomplete rune waits for the rest unless the stream
+/// has ended.
+fn split_runes(data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  if data.is_empty() {
+    return (0, None, SplitEnd.More)
+  }
+  if data[0] < 0x80 {
+    return (1, Some(data[0..1]), SplitEnd.More)
+  }
+  let (_, size) = data.decode_rune(0)
+  if size > 1 {
+    return (size, Some(data[0..size]), SplitEnd.More)
+  }
+  if !at_eof && !utf8_full(data) {
+    return (0, None, SplitEnd.More)
+  }
+  (1, Some("\u{FFFD}".bytes()), SplitEnd.More)
+}
+
+/// Go's utf8.FullRune: the first rune is complete, valid or (once an
+/// impossible continuation appears) an error.
+fn utf8_full(data: Bytes) -> Bool {
+  let b = data[0]
+  var need = 1
+  if b >= 0xC2 && b <= 0xDF {
+    need = 2
+  } else if b >= 0xE0 && b <= 0xEF {
+    need = 3
+  } else if b >= 0xF0 && b <= 0xF4 {
+    need = 4
+  } else {
+    return true
+  }
+  if data.len() >= need {
+    return true
+  }
+  var i = 1
+  while i < data.len() {
+    let c = data[i]
+    if c < 0x80 || c > 0xBF {
+      return true
+    }
+    if i == 1 {
+      match b {
+        0xE0 => {
+          if c < 0xA0 {
+            return true
+          }
+        }
+        0xED => {
+          if c > 0x9F {
+            return true
+          }
+        }
+        0xF0 => {
+          if c < 0x90 {
+            return true
+          }
+        }
+        0xF4 => {
+          if c > 0x8F {
+            return true
+          }
+        }
+        _ => {}
+      }
+    }
+    i += 1
+  }
+  false
+}
+
+/// Go's ScanLines: dropCR, and at the end the rest is the last line.
+fn split_lines(data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  match data.find(one('\n')) {
+    Some(j) => {
+      (j + 1, Some(drop_cr(data[0..j])), SplitEnd.More)
+    }
+    None => {
+      if at_eof && !data.is_empty() {
+        return (data.len(), Some(drop_cr(data)), SplitEnd.More)
+      }
+      (0, None, SplitEnd.More)
+    }
+  }
+}
+
+/// Go's ScanWords: Unicode spaces separate; a trailing run at the end is
+/// the last word.
+fn split_words(data: Bytes, at_eof: Bool) -> (Int, Bytes?, SplitEnd) {
+  var i = 0
+  while i < data.len() {
+    let (r, size) = data.decode_rune(i)
+    if !r.is_space() {
+      break
+    }
+    i += size
+  }
+  var j = i
+  while j < data.len() {
+    let (r, size) = data.decode_rune(j)
+    if r.is_space() {
+      return (j + size, Some(data[i..j]), SplitEnd.More)
+    }
+    j += size
+  }
+  if at_eof && data.len() > i {
+    return (data.len(), Some(data[i..]), SplitEnd.More)
+  }
+  (i, None, SplitEnd.More)
+}
+
+fn drop_cr(b: Bytes) -> Bytes {
+  if b.len() > 0 && b[b.len() - 1] == '\r' {
+    return b[0..b.len() - 1]
+  }
+  b
+}
