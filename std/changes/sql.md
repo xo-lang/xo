@@ -8,6 +8,16 @@
 - Shipped in: not yet released
 
 
+## 2026-12-06: test: pgtype's text array literals (task #1668)
+
+- Kind: test (task #1668)
+- Found by: pgtype v5.11.0's array_test.go, TestParseUntypedTextArray's table
+- Go reference: internal/goref/pg kind parray reads each literal with pgtype's public Map.Scan (text[] OID, text format); scripts/pgarraytests writes the rows, each citing the Go test
+- Test: std/native/llrt/pg_test.xo's "a text array literal parses as pgtype does" runs each literal through the driver's decode_text (the array path); one-dimensional literals answer pgtype's elements (hex joined); the several-dimension and bounded literals read as Text ("none"), std/sql's documented one-dimensional shape, with pgx's flat answer in the row's comment; arm64 and LLVM pass, and a corrupted expected value fails
+- Skips: the custom-delimiter table (std/sql's decoder has the comma), the composite scanner's tests (composite types, not arrays), and the encode tests (std's array_elem, not the decode path)
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: pgtype's date/time text tables, and the offset and rounding they exposed (task #1668)
 
 - Kind: test (task #1668)

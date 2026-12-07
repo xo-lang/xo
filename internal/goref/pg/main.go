@@ -597,6 +597,22 @@ func answerConfig(b []byte) string {
 	return string(out)
 }
 
+// answerArray is kind parray: a text array literal read through pgtype's
+// public Scan (Map.Scan with the text[] OID and text format), rendered as
+// "ok " and each element's text in hex, comma separated, or "err " and the
+// error text.
+func answerArray(src string) string {
+	var dst []string
+	if err := pgtype.NewMap().Scan(pgtype.TextArrayOID, pgtype.TextFormatCode, []byte(src), &dst); err != nil {
+		return "err " + err.Error()
+	}
+	parts := make([]string, len(dst))
+	for i, e := range dst {
+		parts[i] = hex.EncodeToString([]byte(e))
+	}
+	return "ok " + strings.Join(parts, ",")
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -623,6 +639,8 @@ func main() {
 			ans = answerText(b)
 		} else if f[1] == "config" {
 			ans = answerConfig(b)
+		} else if f[1] == "parray" {
+			ans = answerArray(string(b))
 		} else {
 			ans = "err kind"
 		}

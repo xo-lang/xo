@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Test (std/sql; task #1668): mattn/go-sqlite3 v1.14.53's nil-blob, empty-blob and NUL-text storage classes as rows of std/sqlite_test.xo, run through std/sql's sqlite driver (TestNull, TestStringContainingZero, TestNilAndEmptyBytes, TestInsertNilByteSlice)
+- Test (std/sql; task #1668): pgtype v5.11.0's text array literal table as a block of std/native/llrt/pg_test.xo, answered by pgtype's own Map.Scan; several-dimension and bounded literals are pinned as the driver's documented Text fallback
 - Perf (std/ui; task #1671): a Scope's commit no longer copies its message log: every receive through a Scope copied up to 2 x keep log entries; bench/perf/uicommit runs in 0.475 of the time (xo bench --ab, linux/arm64).
 - Test (release eval stage 37; task #1655): 0.59.1's std/ui soak item was the heap's warm-up, not a leak: RSS grew about 350 bytes per Msg from round 2 to 6 and about 30 from round 20 to 40 with the live heap flat. The soak now runs 20 rounds and reads RSS from round 10 against the 200 bytes per Msg bar (the 400 of ae2cc05a45 goes); the heap keeping freed small-class pages is task #1669.
 - Fix (task #1673): the Go-reference std/time property sent a layout index where internal/goref/time (since task #1632) reads the layout text, so it compared Go formatting the literal "0" with std formatting RFC 3339; the property now pairs std/time's layout with Go's (RFC3339 with RFC3339Nano) and sends its text, with a row pinning directive-free layouts
