@@ -1939,6 +1939,19 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   its 5 minute load over 48 (HEAVY_LOAD5_HOLD), and the admission policy's load rule counts each
   running pass3/pass4 lease at its machine's cores (hosts 3 and 4 run in
   the Mac's Docker VM; task #661, 2026-11-21).
+  A new bulk run is refused (exit 75, the reason in NAME-cmd.log) while
+  the Mac's swap in use is over 12 GB (HEAVY_SWAP_REFUSE_GB, 0 off; task
+  #1677, bottleneck review 2026-12-07: a gate-class stress and AI jobs
+  drove load 62 and 17.5 GB of swap); pushq's runs (HEAVY_PRIORITY=1 or
+  a pushq- name), the lead's (lead-) and AI jobs (xo-ai-, ai-) are not
+  refused, and a running job is never stopped for it.
+  An agent's gate-class job is stopped at 10 minutes
+  (HEAVY_AGENT_GATE_MAX_MIN; task #1677, lead 2026-12-07), its log line
+  saying where it belongs (offload-gate.sh, offload.sh, or
+  `HEAVY_CLASS=bulk HEAVY_DARWIN=1` for darwin-only work); the same
+  exempt runs keep the gate class's 90 minutes (HEAVY_GATE_TIMEOUT).
+  Tested by scripts/lead/heavyd TestAgentGateLimit and TestSwapRefusal.
+  Last verified: 2026-12-07.
 - Continuations (task #679, 2026-11-22): an offload.sh job run with
   `OFF_CONT=1` (heavyd -cont) is the next step of a run already under way
   (tier.sh sets it on every offload-tier.sh step after prepare). The

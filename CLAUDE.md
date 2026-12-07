@@ -63,9 +63,11 @@ differs from this file, this file is current.
    2026-11-18).
 4. Run every build, test, benchmark, or repro through heavy.sh, even a
    one-off: `HEAVY_CLASS=gate ~/xo-lead/agents/heavy.sh NAME CMD...` for a
-   gate or anything under about 2 minutes. Long pass/fail runs go to an
+   gate or anything under about 2 minutes: an agent's gate-class run is
+   stopped at 10 minutes (task #1677). Long pass/fail runs go to an
    offload host (below); `HEAVY_CLASS=bulk` on the Mac only with
-   `HEAVY_DARWIN=1` for darwin-only work. Logs go to a file outside the
+   `HEAVY_DARWIN=1` for darwin-only work, refused while the Mac's swap is
+   over 12 GB. Logs go to a file outside the
    worktree; read `tail -20` or a `grep -E 'FAIL|panic|error'`, never a
    whole log. Use `set -o pipefail` before a pipe whose status matters.
 5. Gate: `pushq.sh WORKTREE --needs` lists the checks the push will ask
