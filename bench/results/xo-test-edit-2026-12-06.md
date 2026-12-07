@@ -94,3 +94,22 @@ One edit's phases after the run: A ssa 32.45 ms, B ssa 226.15 ms (the
 whole program). The way back is a std object whose start matches the C
 library (glibc's TLS and pthread with std built separately). Script:
 notes/xo-lang-1/t0591/ab-cownld.sh, log t0591/ab-cownld.log.
+
+## After task #1634 (2026-12-06)
+
+36796ad3d8 compiles a linux `use c` program separately again, against
+std's variant for programs linked with the C library (`xo dev stdcache
+--libc`). Same script and host as the rows above (`xo bench --ab` on host
+1, A: xo at b3b7dc737f, the fix's parent; B: 36796ad3d8; B primed until
+its C library variants were reused; 4 rounds after 3 warmup, load 7.29 to
+7.83, none loaded):
+
+| metric | A median | B median | B / A | 95% interval | verdict |
+|---|---|---|---|---|---|
+| wall_ms | 919.0 | 258.5 | 0.281 | 0.272 to 0.384 | better (n=4) |
+| cpu_ms | 1391 | 319.1 | 0.229 | 0.222 to 0.303 | better (n=4) |
+| max_rss_kb | 629938 | 130274 | 0.207 | 0.204 to 0.208 | better (n=4) |
+
+One edit's phases after the run: A ssa 228.56 ms (the whole program), B
+ssa 32.05 ms. B's 258.5 ms matches the #1625 row's 261.6 ms before the
+crash fix. Script: notes/xo-lang-1/t1634/ab1634.sh, log t1634/ab1634.log.
