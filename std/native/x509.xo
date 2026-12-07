@@ -4,7 +4,6 @@
 use std/big
 use std/crypto
 use std/netip
-use std/url
 use std/x509
 use native/llrt/asn1
 use native/llrt/cbyte
@@ -289,7 +288,7 @@ fn cert_of(c: lx.Cert) -> x509.Certificate {
     dns_names: c.dns,
     ip_addresses: ips,
     email_addresses: c.emails,
-    uris: c.uris.map(fn(u) { uri_text(u) }),
+    uris: c.uris,
     is_ca: c.is_ca,
     max_path_len: if c.has_bc && c.max_path >= 0 { Some(c.max_path) } else { None },
     key_usage: ku,
@@ -324,19 +323,6 @@ fn cert_of(c: lx.Cert) -> x509.Certificate {
 }
 
 /// Go's PublicKeyAlgorithm.String() of a SubjectPublicKeyInfo's algorithm.
-/// A URI SAN as Go's crypto/x509 holds it, a *url.URL from url.Parse,
-/// in the text its String() gives: the scheme lowercased, the path, user
-/// and fragment escaped as Go escapes them (#1558's fuzz rerun, seed 206:
-/// a SAN "Https://example.com/path?q=1" read back as written, where Go
-/// says "https://..."). lx refused every URI url.Parse refuses, so the
-/// parse fails only on text it let through, which stays as written.
-fn uri_text(s: Str) -> Str {
-  match url.parse(s) {
-    Ok(u) => u.display()
-    Err(_) => s
-  }
-}
-
 fn spki_alg_name(spki: Bytes) -> Str {
   let t = asn1.whole(spki, asn1.SEQUENCE)
   let kids = asn1.children(spki, t)
@@ -1217,7 +1203,7 @@ fn request_of(c: lx.Cert, attrs: List[(Str, List[Bytes])]) -> x509.CertificateRe
     dns_names: c.dns,
     ip_addresses: ips,
     email_addresses: c.emails,
-    uris: c.uris.map(fn(u) { uri_text(u) }),
+    uris: c.uris,
     extensions: c.extensions.map(fn(x) { ext_of(x) }),
     attributes: attrs.map(fn(a) { x509.CsrAttribute{oid: a.0, values: a.1} }),
   }

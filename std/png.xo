@@ -1518,14 +1518,14 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) 
     if !have(data, at, length) {
       return Err(PngErr.Truncated)
     }
-    check_crc(data, ts, length)?
-    // after the header's checksum, as Go's parseIHDR verifies it last: the
-    // two refusals std adds to Go's (task #1530) must not outrank a bad
-    // checksum, which Go reports first. Decoding sums the packed rows and
-    // their filter bytes (an interlaced image's seven passes come to under
-    // twice that), and a header over max_pixels is refused before anything
-    // is allocated (Go allocates from the header).
     if typ == 1229472850 {
+      // a decode refuses a header over max_pixels at the header, before its
+      // checksum (spec 48: the size check comes first even when the chunk's
+      // checksum is bad). Decoding sums the packed rows and their filter
+      // bytes (an interlaced image's seven passes come to under twice
+      // that), and a header over max_pixels is refused before anything is
+      // allocated (Go allocates from the header). DecodeConfig keeps the
+      // checksum first, as Go's DecodeConfig verifies the header's checksum.
       let row = 1 + (bits_per_pixel(d.cb, d.depth) * d.w + 7) / 8
       if !config_only && d.h > 4611686018427387903 / row {
         return Err(unsupported("dimension overflow"))
@@ -1534,6 +1534,7 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) 
         return Err(format_err("image too large"))
       }
     }
+    check_crc(data, ts, length)?
     pos = at + length + 4
     if config_only {
       if cb_paletted(d.cb) {

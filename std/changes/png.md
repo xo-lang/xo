@@ -1,5 +1,17 @@
 # std/png changes
 
+## 2026-12-06: fix: a header over max_pixels is refused before its checksum (spec 48, eval)
+
+- Kind: fix
+- Commit: this push
+- Found by: the v0.59.1 release evaluation, stage 31-brotli-image (7 png cases, 6881 and 6990 among them: a huge IHDR with a bad checksum)
+- Go reference: spec 48 ("a header over max_pixels is refused at the header"); the evaluation's ihdrTooLarge case answers the spec's text, not Go's decoder's
+- Test: std/png_test.xo "a header over max_pixels is refused before its checksum (spec 48)" (fails before); the property at 500 cases passes, with pt_guard excluding such a header from the Go comparison
+- Timing: none
+- Shipped in: not yet released
+
+decode's max_pixels and dimension-overflow refusals ran after the IHDR chunk's checksum, in the order of the 2026-12-05 fix (which followed Go's own checksum-first order). Spec 48 defines the guard as a header refusal, so a corrupt IHDR with huge dimensions answers "image too large"; DecodeConfig keeps the checksum first, as Go's DecodeConfig does.
+
 ## 2026-12-05: fix: a malformed header's checksum outranks the size refusals, as Go reports it
 
 - Kind: fix

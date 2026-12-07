@@ -65,11 +65,9 @@ fn pt_answer(data: Bytes) -> Str {
 }
 
 /// Whether d's IHDR asks for more than std/png's default max_pixels
-/// (100,000,000) and its chunk checksum passes: decode then refuses it
-/// before allocating, which Go does not (task #1530), so such a case
-/// compares only the config, which std answers as Go does. A bad checksum
-/// keeps the normal comparison: Go meets the checksum before any pixel
-/// allocation, as std now does.
+/// (100,000,000): decode refuses it at the header, before the checksum
+/// (task #1530, spec 48), which Go does not (Go has no max_pixels), so such
+/// a case compares only the config, which std answers as Go does.
 fn pt_guard(d: Bytes) -> Bool {
   if d.len() < 33 || !d.starts_with(b"\x89PNG\r\n\x1a\n") || binary.get_u32_be(d, 8) != 13 {
     return false
@@ -79,7 +77,7 @@ fn pt_guard(d: Bytes) -> Bool {
   if w == 0 || h == 0 || w >= 2147483648 || h >= 2147483648 || w * h <= 100000000 {
     return false
   }
-  binary.get_u32_be(d, 29) == crc32.checksum(d[12..29])
+  true
 }
 
 fn pt_byte(v: Int) -> Bytes {
@@ -309,6 +307,22 @@ test "an RGBA64 channel over its alpha wraps as Go's" {
   let back = decode(encode(img).or_fault("encode")).or_fault("decode")
   expect(back.model) == image.Model.NRGBA64
   expect(back.pix) == b"\xff\xfe\x00\x00\x00\x00\x40\x00"
+}
+
+test "a header over max_pixels is refused before its checksum (spec 48)" {
+  // eval b110's neighbour (png): a 100000x100000 RGBA header whose chunk
+  // checksum is bad. Spec 48 refuses it at the header, so decode says
+  // "image too large" (it said "invalid checksum" before); DecodeConfig
+  // keeps the checksum first, as Go's DecodeConfig does.
+  let hdr = binary.u32_be(100000) + binary.u32_be(100000) + b"\x08\x06\x00\x00\x00"
+  let good = b"\x89PNG\r\n\x1a\n" + pt_chunk("IHDR", hdr)
+  let crc = crc32.checksum(good[12..good.len() - 4])
+  let bad = pt_set(good, good.len() - 1, (crc & 255) ^ 1)
+  match decode(bad) {
+    Ok(_) => fault("a header past max_pixels decoded")
+    Err(e) => expect(pt_err(e)) == "err format png: invalid format: image too large"
+  }
+  expect(pt_config(bad)) == "err format png: invalid format: invalid checksum"
 }
 
 test "std/png decodes built and encoded PNGs as Go's image/png" for g: testing.Gen {

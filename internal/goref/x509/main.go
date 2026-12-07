@@ -20,6 +20,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
 	"errors"
@@ -31,6 +32,36 @@ import (
 	"time"
 )
 
+// sanURIs are the URI names of the SAN extension as written (spec 41:
+// "uris are each URI name's text as written (Go keeps a parsed url.URL,
+// whose String() re-escapes)"). The evaluation's summary.go reads them the
+// same way.
+func sanURIs(es []pkix.Extension) []string {
+	var o []string
+	for _, e := range es {
+		if !e.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
+			continue
+		}
+		var s asn1.RawValue
+		if _, err := asn1.Unmarshal(e.Value, &s); err != nil {
+			return o
+		}
+		rest := s.Bytes
+		for len(rest) > 0 {
+			var v asn1.RawValue
+			r, err := asn1.Unmarshal(rest, &v)
+			if err != nil {
+				break
+			}
+			rest = r
+			if len(v.FullBytes) > 0 && v.FullBytes[0] == 0x86 {
+				o = append(o, string(v.Bytes))
+			}
+		}
+	}
+	return o
+}
+
 func x509Summary(c *x509.Certificate) string {
 	var ips []string
 	for _, ip := range c.IPAddresses {
@@ -38,10 +69,7 @@ func x509Summary(c *x509.Certificate) string {
 			ips = append(ips, a.String())
 		}
 	}
-	var uris []string
-	for _, u := range c.URIs {
-		uris = append(uris, u.String())
-	}
+	uris := sanURIs(c.Extensions)
 	mpl := "none"
 	if c.BasicConstraintsValid && (c.MaxPathLen > 0 || c.MaxPathLenZero) {
 		mpl = strconv.Itoa(c.MaxPathLen)

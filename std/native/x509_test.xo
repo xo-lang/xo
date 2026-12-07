@@ -453,17 +453,20 @@ test "an IPv4-mapped template address is written as its IPv4 one, as Go 1.27.4 (
   expect(q.ip_addresses.map(fn(a) { a.display() })) == ["1.2.3.4"]
 }
 
-// #1558 fuzz rerun (seed 206 of the mutated Go-made certificates
-// property): Go holds a URI SAN as url.Parse's URL, so its scheme reads
-// back lowercased and its path escaped; Xo returned the text as written
-test "a URI SAN reads back as Go's url.Parse and String() give it" uses rand {
+// eval b110 (v0.59.1): a URI SAN was normalized to Go's url.URL.String()
+// text (a lowercased scheme, an escaped path) by #1558; spec 41 says each
+// URI name keeps its text as written, so the parse returns it unchanged
+test "a URI SAN reads back as written, as spec 41 says (eval b110)" uses rand {
+  // eval b110: the scheme was lowercased and the path re-escaped, as Go's
+  // url.URL.String() does; spec 41 says a URI name keeps its text as written
+  // (Go keeps a parsed url.URL, whose String() re-escapes)
   let k = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
   let uris = ["Https://example.com/path?q=1", "HTTP://Example.com/a b", "urn:Ex:1", "spiffe://td/ns/x#frag"]
   let t = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "x"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, uris: uris}
   let c = x509.create_certificate(os.rand, t, k.public_key(), None, k).or_fault("create")
-  expect(c.uris) == ["https://example.com/path?q=1", "http://Example.com/a%20b", "urn:Ex:1", "spiffe://td/ns/x#frag"]
+  expect(c.uris) == uris
   let q = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "x"}, uris: uris}, k).or_fault("request")
-  expect(q.uris) == c.uris
+  expect(q.uris) == uris
 }
 
 // task #874 (x509 scaling): asn1.enc wrote a 3 byte length for every body
