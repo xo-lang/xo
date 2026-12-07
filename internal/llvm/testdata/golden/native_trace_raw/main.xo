@@ -62,6 +62,12 @@ fn main(os: Os) ! {
   let out = run()?
   os.stdio.print(out.stdout.to_str() ?? "")
   os.stdio.println("child exit ${out.code}")
+  if out.code != 0 {
+    // the child's own report (a sanitizer's, exit 66; a fault's) goes to
+    // stderr, so a failing run says why (task #1657: the TSan tier saw
+    // `child exit 66` and `events false` with nothing else)
+    os.stdio.eprint(out.stderr.to_str() ?? "")
+  }
   let b = cwd.read(path)?
   os.stdio.println("magic ${b[0..6].to_str() ?? ""}")
   os.stdio.println("kind ${u64(b, 8) & 4294967295}")

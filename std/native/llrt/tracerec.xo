@@ -156,10 +156,16 @@ pub fn ev(kind: Int, aux: Int, a: Int, b: Int) {
     rt.slot_store[Int](c + C_USED, 0, u + EV, RELEASE)
     return
   }
+  // the shared chunk: its slot is reserved, not yet written, when
+  // R_SHARED_USED says it is there, so the kind word (never 0: the
+  // chunk's pages start zeroed and every kind is at least 1) is stored
+  // last and publishes the event; finish copies only the events whose
+  // kind it sees (task #1657: ThreadSanitizer saw finish read the kind
+  // word a poll thread was writing)
   st(at, 0, now)
-  st(at, 8, kind | aux.wrapping_shl(8))
   st(at, 16, a)
   st(at, 24, b)
+  rt.slot_store[Int](at + 8, 0, kind | aux.wrapping_shl(8), RELEASE)
 }
 
 /// A spawn's site for the event: the location's address and its length

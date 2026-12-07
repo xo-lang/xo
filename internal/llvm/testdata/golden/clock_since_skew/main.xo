@@ -13,9 +13,11 @@ fn main(os: Os) {
   let diff = t1 - t0
   os.stdio.println("since >= 300ms: ${d >= 300ms && d < 10s}")
   os.stdio.println("minus >= 300ms: ${diff >= 300ms && diff < 10s}")
-  // the wall times moved by 0.9 of that
+  // the wall times moved by 0.9 of that: below the monotonic elapsed
+  // time, not below 300 ms (task #1657: a loaded host's sleep overshot
+  // by more than 33 ms, and 0.9 of it passed 300)
   let wall = t1.unix_millis() - t0.unix_millis()
-  os.stdio.println("wall below 300ms: ${wall < 300}")
+  os.stdio.println("wall below elapsed: ${wall < diff.millis()}")
   // a reading moves with the Duration; equality is the wall time
   let later = t0 + 1s
   os.stdio.println("later - t0 = ${later - t0}")

@@ -2,7 +2,7 @@ exit 0
 --- stdout
 since >= 300ms: true
 minus >= 300ms: true
-wall below 300ms: true
+wall below elapsed: true
 later - t0 = 1s
 parsed <= t0: true
 same == t0: true

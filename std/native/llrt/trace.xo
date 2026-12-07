@@ -212,6 +212,46 @@ fn section(fd: Int, typ: Int, n: Int) -> Bool {
   put_bytes(fd, b.freeze())
 }
 
+/// The shared chunk's published events (tracerec.ev stores an event's
+/// kind word last, with release) copied out, and how many of its
+/// reserved slots were not yet published: a slot is reserved before it
+/// is written, so reading the chunk in place raced with the writer
+/// (task #1657).
+/// How many times shared_events reads an unpublished slot again.
+const SHARED_SPINS = 1000000
+
+fn shared_events(r: Int) -> (Bytes, Int) {
+  var used = rt.slot_load[Int](r + tracerec.R_SHARED_USED, 0, tracerec.ACQUIRE)
+  if used > tracerec.CAP {
+    used = tracerec.CAP
+  }
+  let c = ld(r, tracerec.R_SHARED) + tracerec.HDR
+  var b = BytesBuilder.with_capacity(used)
+  var miss = 0
+  var e = 0
+  while e + tracerec.EV <= used {
+    var k = rt.slot_load[Int](c + e + 8, 0, tracerec.ACQUIRE)
+    // its writer reserved the slot and is a few stores from publishing
+    // it: wait a little (bounded) before counting it lost
+    var spins = 0
+    while k == 0 && spins < SHARED_SPINS {
+      rt.spin_hint()
+      k = rt.slot_load[Int](c + e + 8, 0, tracerec.ACQUIRE)
+      spins += 1
+    }
+    if k == 0 {
+      miss += 1
+    } else {
+      u64(b, ld(c, e))
+      u64(b, k)
+      u64(b, ld(c, e + 16))
+      u64(b, ld(c, e + 24))
+    }
+    e += tracerec.EV
+  }
+  (b.freeze(), miss)
+}
+
 /// Section types (keep in step with compiler/xo trace.xo).
 const S_EVENTS = 1
 const S_SITES = 2
@@ -238,6 +278,9 @@ pub fn finish() {
   if n > ld(r, tracerec.R_N) {
     n = ld(r, tracerec.R_N)
   }
+  // the shared chunk's published events, before the header so the ones
+  // still being written count as lost
+  let (shared, unpub) = shared_events(r)
   // the header (the profiler's raw output shares it, decision 0245):
   // magic, kind 1 (trace), version 1, the start's times, the lost
   // events, the chunk size, the target (os, arch)
@@ -248,7 +291,7 @@ pub fn finish() {
   u64(h, 1 | (1).wrapping_shl(32))
   u64(h, ld(r, tracerec.R_T0))
   u64(h, ld(r, tracerec.R_WALL0))
-  u64(h, rt.slot_load[Int](r + tracerec.R_LOST, 0, tracerec.ACQUIRE))
+  u64(h, rt.slot_load[Int](r + tracerec.R_LOST, 0, tracerec.ACQUIRE) + unpub)
   u64(h, tracerec.CHUNK)
   let os_id = match target.os {
     TargetOs.Linux => 1
@@ -271,22 +314,25 @@ pub fn finish() {
   var sites: List[Int] = []
   for i in 0..n {
     let c = ld(r, tracerec.R_BASE) + i * tracerec.CHUNK
-    var used = if i == 0 { rt.slot_load[Int](r + tracerec.R_SHARED_USED, 0, tracerec.ACQUIRE) } else { rt.slot_load[Int](c + tracerec.C_USED, 0, tracerec.ACQUIRE) }
+    var used = if i == 0 { shared.len() } else { rt.slot_load[Int](c + tracerec.C_USED, 0, tracerec.ACQUIRE) }
     if used > tracerec.CAP {
       used = tracerec.CAP
     }
     if used == 0 {
       continue
     }
+    // the events as written: the shared chunk's copy, a worker's chunk
+    // in place (its C_USED is stored after the event, with release)
+    let ev0 = if i == 0 { raw.bytes_addr(shared) } else { c + tracerec.HDR }
     ok = ok && section(fd, S_EVENTS, 8 + used)
     var o = BytesBuilder.with_capacity(8)
     u64(o, if i == 0 { 0 } else { ld(c, tracerec.C_OWNER) })
     ok = ok && put_bytes(fd, o.freeze())
-    ok = ok && put(fd, c + tracerec.HDR, used)
+    ok = ok && put(fd, ev0, used)
     // the spawn sites named in this chunk
     var e = 0
     while e < used {
-      let k = ld(c + tracerec.HDR, e + 8)
+      let k = ld(ev0, e + 8)
       if (k & 255) == tracerec.K_SPAWN {
         let site = k.shr_logical(8)
         if !sites.contains(site) {
