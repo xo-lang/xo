@@ -147,6 +147,10 @@ func TestStdRecordKeepsCBinding(t *testing.T) {
 	// with XO_BACKEND_CACHE=off, and stdcache then refused)
 	setenv(t, "XO_BACKEND_CACHE", "on")
 	setenv(t, "XO_BACKEND_CACHE_DIR", t.TempDir())
+	// the bindings in a directory of the test's own (hermetic: xotool's
+	// shared test-cbind is every go test process's on the machine)
+	cbind := t.TempDir()
+	setenv(t, "XO_CBIND_DIR", cbind)
 	dir := writeFiles(t, map[string]string{
 		"xo.mod": "module sq\n",
 		"main.xo": "use std/sql\nuse std/sqlite\n\nfn main(os: Os) ! {\n" +
@@ -155,7 +159,26 @@ func TestStdRecordKeepsCBinding(t *testing.T) {
 			"  let r = db.exec(\"INSERT INTO t (n) VALUES ($1)\", [sql.int(7)])?\n" +
 			"  os.stdio.println(\"rows ${r.rows_affected}\")\n}\n",
 	})
+	// bind the header first, with no record (a binding written during a
+	// build is newer than its start, so that build's record has no header)
+	setenv(t, "XO_STD_EXPORT", "")
+	var wout, werr bytes.Buffer
+	if code := run(t, []string{"build", "-o", filepath.Join(t.TempDir(), "sq"), dir}, &wout, &werr); code != 0 {
+		t.Fatalf("binding build: exit %d\n%s%s", code, wout.String(), werr.String())
+	}
+	setenv(t, "XO_STD_EXPORT", "1")
 	for i, want := range []string{"cache stdx no entry", "cache stdx record loaded", "cache stdx record loaded"} {
+		if i == 2 {
+			// another build binds another header into the same cache: the
+			// record holds, its header stamps the binding file it uses, not
+			// the directory (task #1650: "header failed (dir .../test-cbind)"
+			// in the 0.59.1 recut)
+			for _, n := range []string{"c_other_0123abcd.xo", "c_other_0123abcd.c"} {
+				if err := os.WriteFile(filepath.Join(cbind, n), []byte("// another binding\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		bin := filepath.Join(t.TempDir(), "sq")
 		var out, errOut bytes.Buffer
 		code := run(t, []string{"build", "-o", bin, dir}, &out, &errOut)

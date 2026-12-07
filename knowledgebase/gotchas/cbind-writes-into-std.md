@@ -68,3 +68,18 @@ writes into std; sqlite-prebuilt.sh and EnsureStdBinding name std's
 directory with XO_CBIND_DIR where they want it there. The header failure
 now names its stamp (`header failed (dir .../std/native)`). Test: cmd/xo
 TestStdModuleUseC.
+
+Seen again (2026-12-06, the 0.59.1 recuts at an unpublished version commit, three Mac runs,
+the last with a private XO_CBIND_DIR): `cache stdx header failed (dir
+<XO_CBIND_DIR>)`. The std record's header stamped the directory of every
+module it covers, std/sqlite's binding module included, whose directory is
+the binding cache: any binding added there (a parallel test, another
+build, another std's binding in the shared <user cache>/xo/cbind-std)
+failed the header. Product-side too: a user's concurrent builds share that
+cache.
+
+Fix (task #1650): std_header (compiler/check export.xo) stamps a binding
+module's one declaration file, not its directory. Test:
+TestStdRecordKeepsCBinding, now hermetic (its own XO_CBIND_DIR, bound
+before the first recorded build), adds another binding to the cache before
+build 3 (fails at the base with the cut's message, passes).

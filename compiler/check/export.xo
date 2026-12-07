@@ -1835,7 +1835,14 @@ pub fn (c: Checker) std_header(std_mods: List[Int], fp: Str, now: Int) -> StdHea
       let p = c.source_path(c.files[f].path)
       paths.push(p)
       srcs.push(c.files[f].src)
-      dirs[parent_dir(p)] = true
+      // a `use c` binding is its one declaration file, stamped above: not
+      // its directory, a binding cache other builds add bindings to (task
+      // #1650: <user cache>/xo/cbind-std or a shared XO_CBIND_DIR failed
+      // the header, "header failed (dir .../test-cbind)", whenever any
+      // build bound another header)
+      if c.mods[m].c_decl.is_empty() {
+        dirs[parent_dir(p)] = true
+      }
     }
   }
   // a header that never holds: the next build takes the full path
