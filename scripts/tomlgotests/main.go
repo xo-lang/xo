@@ -32,6 +32,14 @@
 //	                                                    into any holds +Inf, -Inf and NaN (TestMarshalFloats)
 //	toml_testgen_test.go, toml_testgen_support_test.go  the 666 generated cases of toml-test v1.5.0's
 //	                                                    documents, already the corpus tomltest
+//	                                                    (frozen, decision 0764 stage E); the
+//	                                                    TestTOMLTest_* functions are that corpus's
+//	                                                    rows and stay uncited
+//	localtime_test.go and the LocalDate, LocalTime, LocalDateTime tests
+//	                                                    go-toml's local date and time values; std
+//	                                                    keeps the document's RFC 3339 text as a
+//	                                                    Str (spec/std.md 19), no local value type
+//	Encoder option and struct-tag tests               Go structs and EncoderOptions, not documents
 //	unmarshaler_internal_test.go, audit_flags_test.go   tests of unexported internals
 //	fuzz_test.go                                        fuzz targets, no documents
 //	example_*_test.go                                   runnable examples
@@ -91,6 +99,11 @@ var testFiles = map[string]string{
 	"fast_test.go":                   "a simple document; its other tests are reflect-type tables",
 }
 
+// fileDocs are whole documents a test reads from a file of the module.
+var fileDocs = []struct{ file, test string }{
+	{"benchmark/benchmark.toml", "TestUnmarshalRichDocIntoNamedKeyMap"},
+}
+
 // kase is one document and the Go test that holds it.
 type kase struct {
 	name string
@@ -119,6 +132,14 @@ func main() {
 	check(err)
 
 	ks := documents(dir, ref)
+	for _, fd := range fileDocs {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(fd.file)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tomlgotests: %s: %v\n", fd.file, err)
+			continue
+		}
+		ks = append(ks, kase{name: fd.test, doc: string(b)})
+	}
 	fmt.Fprintf(os.Stderr, "tomlgotests: %d documents from %d files\n", len(ks), len(testFiles))
 
 	// decode answers, and each decoded document's re-encode
@@ -313,7 +334,11 @@ func corpus(decs []decCase, encs []encCase) string {
 	b.WriteString("//     hold a non-finite float (json.encode writes null), and refuses the document;\n")
 	b.WriteString("//     go-toml's Unmarshal into any holds +Inf, -Inf and NaN (TestMarshalFloats)\n")
 	b.WriteString("//   toml_testgen_test.go, toml_testgen_support_test.go: toml-test v1.5.0's 666 generated\n")
-	b.WriteString("//     cases, already the corpus tomltest\n")
+	b.WriteString("//     cases, already the corpus tomltest (frozen); the TestTOMLTest_* functions are\n")
+	b.WriteString("//     that corpus's rows and stay uncited\n")
+	b.WriteString("//   localtime_test.go and the LocalDate, LocalTime and LocalDateTime tests: go-toml's\n")
+	b.WriteString("//     local values; std keeps the document's RFC 3339 text as a Str (spec 19)\n")
+	b.WriteString("//   the Encoder option and struct-tag tests: Go structs, not documents\n")
 	b.WriteString("//   unmarshaler_internal_test.go, audit_flags_test.go: unexported internals\n")
 	b.WriteString("//   fuzz_test.go: fuzz targets; example_*_test.go: runnable examples\n")
 	b.WriteString("//   TestUnmarshalRichDocIntoNamedKeyMap: reads benchmark/benchmark.toml, no literal\n")
