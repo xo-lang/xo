@@ -261,3 +261,35 @@ test "symbols by address" {
   expect(t.sym_at(0x1104)) == "b+4"
   expect(t.sym_at(0xfff)) == "?"
 }
+
+test "a line that is an inlined call stops at the call's entry (task #1649)" {
+  // main: line 2 at 0x100, stdio.println inlined at line 3 (its own
+  // lines at 0x120 to 0x14c, a tail call out on its slow path), and
+  // line 3's only row the fast path's epilogue at 0x150
+  var l = Lines{}
+  l.files = ["/w/app/main.xo", "/w/std/native/llrt/stdio.xo"]
+  l.unit_files = {0: [0, 1]}
+  l.rows = [
+    Row{addr: 0x100, file: 0, line: 2, stmt: true, end: false},
+    Row{addr: 0x120, file: 1, line: 188, stmt: true, end: false},
+    Row{addr: 0x130, file: 1, line: 205, stmt: true, end: false},
+    Row{addr: 0x150, file: 0, line: 3, stmt: true, end: false},
+    Row{addr: 0x158, file: 0, line: 2, stmt: true, end: false},
+    Row{addr: 0x160, file: -1, line: 0, stmt: false, end: true},
+  ]
+  let println = Inlined{name: "stdio.println", ranges: [(0x130, 0x150), (0x120, 0x130)], depth: 1, call_line: 3, call_file: 0, unit_line: 0, vars: []}
+  // a call println made, inlined too, at stdio.xo:190
+  let write = Inlined{name: "stdio.write", ranges: [(0x128, 0x130)], depth: 2, call_line: 190, call_file: 1, unit_line: 0, vars: []}
+  var info = Info{}
+  info.funcs = [Func{name: "main", lo: 0x100, hi: 0x160, vars: [], inlined: [println, write]}]
+  // the call's entry, ahead of the epilogue's row in the same scope
+  expect(resolve(info, l, Spot.Line(file: "main.xo", line: 3))) == Ok([0x120])
+  // a nested inlined call stops in its caller's copy
+  expect(resolve(info, l, Spot.Line(file: "stdio.xo", line: 190))) == Ok([0x128])
+  // a line with no row of its own but an inlined call
+  var l2 = l
+  l2.rows = l.rows[..3] + l.rows[4..]
+  expect(resolve(info, l2, Spot.Line(file: "main.xo", line: 3))) == Ok([0x120])
+  // other lines as before
+  expect(resolve(info, l, Spot.Line(file: "main.xo", line: 2))) == Ok([0x100])
+}
