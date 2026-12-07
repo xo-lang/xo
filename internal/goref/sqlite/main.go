@@ -92,6 +92,94 @@ func answerTime(b []byte) (string, bool) {
 	return sb.String(), true
 }
 
+// answerTypes is kind types: the storage-class and boolean conversions of
+// mattn's TestBooleanRoundtrip, TestBoolean, TestFloat32 and TestNull
+// (task #1645): a fixed table and inserts, then the columns and literal
+// selects, each value rendered as its storage class: null, int:N, real:N,
+// text:S or blob:hex.
+func answerTypes() string {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	ctx := context.Background()
+	stmts := []string{
+		"CREATE TABLE foo(id INTEGER, b BOOLEAN, t TEXT, r REAL, bl BLOB, n)",
+		"INSERT INTO foo(id, b, t, r, bl, n) VALUES (1, ?, ?, ?, ?, NULL)",
+		"INSERT INTO foo(id, b, t, r, bl, n) VALUES (2, ?, ?, ?, ?, ?)",
+	}
+	if _, err := db.ExecContext(ctx, stmts[0]); err != nil {
+		return "err create " + err.Error()
+	}
+	if _, err := db.ExecContext(ctx, stmts[1], true, "x", 3.141592, []byte{0x00, 0xff}); err != nil {
+		return "err insert " + err.Error()
+	}
+	if _, err := db.ExecContext(ctx, stmts[2], false, "", 0.0, []byte{}, "nonsense"); err != nil {
+		return "err insert " + err.Error()
+	}
+	var sb strings.Builder
+	qs := []string{
+		"SELECT id, b, t, r, bl, n FROM foo ORDER BY id",
+		"SELECT 3.141592",
+		"SELECT 7",
+		"SELECT 'abc'",
+		"SELECT x'ff'",
+		"SELECT NULL",
+		"SELECT 1=1",
+	}
+	for _, q := range qs {
+		rows, err := db.QueryContext(ctx, q)
+		if err != nil {
+			return "err query " + err.Error()
+		}
+		var vals []string
+		for rows.Next() {
+			cols, err := rows.Columns()
+			if err != nil {
+				return "err columns " + err.Error()
+			}
+			dest := make([]any, len(cols))
+			ptr := make([]any, len(cols))
+			for i := range dest {
+				ptr[i] = &dest[i]
+			}
+			if err := rows.Scan(ptr...); err != nil {
+				return "err scan " + err.Error()
+			}
+			for _, v := range dest {
+				vals = append(vals, renderAny(v))
+			}
+		}
+		rows.Close()
+		fmt.Fprintf(&sb, "%s -> %s\n", q, strings.Join(vals, ","))
+	}
+	return sb.String()
+}
+
+// renderAny is one scanned driver value as its storage class.
+func renderAny(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		if x {
+			return "bool:true"
+		}
+		return "bool:false"
+	case int64:
+		return "int:" + strconv.FormatInt(x, 10)
+	case float64:
+		return "real:" + strconv.FormatFloat(x, 'g', -1, 64)
+	case string:
+		return "text:" + x
+	case []byte:
+		return "blob:" + hex.EncodeToString(x)
+	default:
+		return fmt.Sprintf("other:%T", v)
+	}
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -107,12 +195,14 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		ok := err == nil && (f[1] == "dsn" || f[1] == "case" || f[1] == "time")
+		ok := err == nil && (f[1] == "dsn" || f[1] == "case" || f[1] == "time" || f[1] == "types")
 		var a string
 		if ok && f[1] == "dsn" {
 			a = answer(string(in))
 		} else if ok && f[1] == "time" {
 			a, ok = answerTime(in)
+		} else if ok && f[1] == "types" {
+			a = answerTypes()
 		} else if ok {
 			var v []string
 			for _, x := range strings.Split(string(in), ",") {

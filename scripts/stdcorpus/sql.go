@@ -11,6 +11,15 @@ import "strings"
 func sqlCorpus() string {
 	var o strings.Builder
 	o.WriteString(header("std/sql's Row.bytes_opt, Row.ints, Row.strs and sql.float on the in memory driver: Some for a value (empty included), None for NULL, the Mismatch and NoColumn errors the non optional forms give, and the element type checks of the array accessors (std.md 10.4)"))
+	o.WriteString("// Skipped (database/sql's and driver's conversion tests), with reasons:\n")
+	o.WriteString("//   TestConversions: convertAssign is unexported and picks the destination type; std/sql converts through Row's typed readers, covered here.\n")
+	o.WriteString("//   TestNullString: std/sql declares no Null* types; a null is SqlValue.Null and the *_opt readers give Option.\n")
+	o.WriteString("//   TestValueConverters (database/sql): its table converts NullString with driver.DefaultParameterConverter; std declares neither.\n")
+	o.WriteString("//   TestValueConverters (driver): the inputs are the package's own unexported test types (f, b, bs, s, t, is, dec).\n")
+	o.WriteString("//   TestRawBytesAllocs: RawBytes allocation behavior, an internal of database/sql's scan.\n")
+	o.WriteString("//   TestUserDefinedBytes: a user-defined []byte type through convertAssign, unexported.\n")
+	o.WriteString("//   TestDriverArgs: the named-argument conversion internals of driverArgsConnLocked.\n")
+	o.WriteString("//   TestDecimal: Go's Decimal Decompose interface; std/sql has no decimal type.\n")
 	o.WriteString("use std/big\nuse std/json\nuse std/sql\nuse std/time\n")
 	o.WriteString(sqlTests)
 	o.WriteString(sqlDriverTests)

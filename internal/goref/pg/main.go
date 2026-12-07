@@ -24,6 +24,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -554,6 +555,46 @@ func renderPG(oid uint32, v any) string {
 	}
 }
 
+// answerConfig is kind config: pgconn.ParseConfig with the environment's
+// PG* variables unset (std/sql reads no environment, decision 0278), the
+// fields std/sql's Config declares answered as a JSON object: user,
+// password, db, hosts, ports and the sorted runtime parameters. An
+// unparsable string answers "ERR:<text>".
+func answerConfig(b []byte) string {
+	for _, k := range []string{"PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSLMODE",
+		"PGAPPNAME", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE", "PGSSLCERT", "PGSSLKEY",
+		"PGSSLROOTCERT", "PGTARGETSESSIONATTRS", "PGCONNECT_TIMEOUT", "PGOPTIONS", "PGREQUIRESSL"} {
+		os.Unsetenv(k)
+	}
+	cfg, err := pgconn.ParseConfig(string(b))
+	if err != nil {
+		return "ERR:" + err.Error()
+	}
+	hosts := []string{cfg.Host}
+	ports := []int{int(cfg.Port)}
+	for _, f := range cfg.Fallbacks {
+		hosts = append(hosts, f.Host)
+		ports = append(ports, int(f.Port))
+	}
+	var params []string
+	for k, v := range cfg.RuntimeParams {
+		params = append(params, k+"="+v)
+	}
+	sort.Strings(params)
+	out, err := json.Marshal(map[string]any{
+		"user":     cfg.User,
+		"password": cfg.Password,
+		"db":       cfg.Database,
+		"hosts":    hosts,
+		"ports":    ports,
+		"params":   params,
+	})
+	if err != nil {
+		return "ERR:marshal"
+	}
+	return string(out)
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -578,6 +619,8 @@ func main() {
 			ans = answerCase(b)
 		} else if f[1] == "text" {
 			ans = answerText(b)
+		} else if f[1] == "config" {
+			ans = answerConfig(b)
 		} else {
 			ans = "err kind"
 		}

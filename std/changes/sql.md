@@ -1,5 +1,25 @@
 # std/sql changes
 
+## 2026-12-06: test: pgconn connection strings, mattn's storage classes, and database/sql's conversion skip list (task #1645)
+
+- Kind: test (task #1645)
+- Commit: this push
+- Found by: pgx's TestParseConfig, mattn's TestBooleanRoundtrip/TestBoolean/TestFloat32/TestNull and database/sql's conversion tests had no counterpart in std/sql's tests
+- Go reference: pgx v5.11.0 pgconn (internal/goref/pg kind config) and mattn/go-sqlite3 v1.14.53 (internal/goref/sqlite kind types)
+- Test: std/native/llrt/pg_test.xo "connection strings parse as pgconn's TestParseConfig" (25 rows, scripts/pgconfigtests) and std/sqlite_test.xo "values scan as mattn's storage classes" (7 queries, scripts/sqlitetypestests, run with --real); both pass on arm64 and LLVM, and a corrupted expected value fails each
+- Skips: the sql corpus header lists database/sql's and driver's conversion tests with one reason line each (unexported convertAssign, no Null* types, unexported test types, allocation internals, no decimal type)
+- Shipped in: not yet released
+
+The connection-string rows cover URL and keyword forms, quoting and
+backslash escapes, multiple and IPv6 hosts, and runtime parameters; the
+rows whose outcome depends on the OS user or platform socket directory,
+file keys, TLS-only assertions, fallback duplication of hosts for the
+default/allow/prefer modes, and protocol-version fields std does not
+declare are skipped with reasons in the generated block header. The
+sqlite rows cover INTEGER, BOOLEAN, TEXT, REAL, BLOB and untyped columns
+plus literal selects, each value compared as its storage class.
+
+
 ## 2026-12-06: test: sqlite's timestamp columns as mattn's TestTimestamp (task #1645)
 
 - Kind: test (task #1645)
