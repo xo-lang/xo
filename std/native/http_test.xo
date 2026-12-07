@@ -3444,6 +3444,89 @@ test "a 308 for a streamed body is returned, as Go's TestClientRedirect308NoGetB
   }
 }
 
+// net/http's TestTransportUserAgent (go1.26.11, HTTP/1): none set sends
+// Go-http-client/1.1, a set one is sent, of several values only the first,
+// and an empty one sends none. Go's nil-slice row (the key present with no
+// value) has no std form: without_header removes the key, so the default
+// goes out as for the first row
+test "the client's User-Agent rows, as Go's TestTransportUserAgent" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) -> http.Response {
+    http.text(200, req.header_values("User-Agent").join("|"))
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let base = http.new_request("GET", "http://${l.addr()}/")
+    let rows = [
+      ("none set", base, "Go-http-client/1.1"),
+      ("set", base.with_header("User-Agent", "foo/1.2.3"), "foo/1.2.3"),
+      ("several", base.add_header("User-Agent", "single").add_header("User-Agent", "or").add_header("User-Agent", "multiple"), "single"),
+      ("empty", base.with_header("User-Agent", ""), ""),
+    ]
+    for (name, req, want) in rows {
+      let got = c.send(req).or_fault("send").body.to_str_lossy()
+      expect((name, got)) == (name, want)
+    }
+  }
+}
+
+// net/http's TestTransportRejectsSignInContentLength (go1.26.11, HTTP/1): a
+// response whose Content-Length is "+3" is an error, never a response
+test "a signed Content-Length in a response is refused, as Go's TestTransportRejectsSignInContentLength" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.read(4096).ignore_err("the request bytes are not inspected")
+      c.write(b"HTTP/1.1 200 OK\r\nContent-Length: +3\r\nConnection: close\r\n\r\nabc").ignore_err("the client may close first")
+      c.close()
+    })
+    let got = match http.client(os.net).get("http://${l.addr()}/") {
+      Ok(resp) => "response ${resp.status}"
+      Err(e) => "${e}"
+    }
+    expect((got.contains("bad Content-Length \"+3\""), got.starts_with("response"))) == (true, false)
+  }
+}
+
+// net/http's TestTransportResponseHeaderLength (go1.26.11, HTTP/1): a
+// response head over the client's cap is an error naming the cap. Go's test
+// sets MaxResponseHeaderBytes to 512 KiB, so its 1 MiB Long field is
+// refused. std's client has no such setting: it caps a head at MAX_HEAD
+// (1 MiB plus 4096 bytes of slack, the error naming 1048576; Go's default is
+// 10 MiB), so Go's 1 MiB field still fits and a 2 MiB one is refused
+test "a response head over the client's cap is refused, as Go's TestTransportResponseHeaderLength" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
+    if req.path == "/long" {
+      return http.Response{status: 200, headers: {"Long": "a".repeat(1048576)}, body: b""}
+    }
+    if req.path == "/longer" {
+      return http.Response{status: 200, headers: {"Long": "a".repeat(2097152)}, body: b""}
+    }
+    http.text(200, "")
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let get = fn(path: Str) -> Str {
+      match c.get("http://${l.addr()}${path}") {
+        Ok(resp) => "${resp.status} ${(resp.header("Long") ?? "").len()}"
+        Err(e) => "${e}"
+      }
+    }
+    expect(get("/")) == "200 0"
+    expect(get("/long")) == "200 1048576"
+    let longer = get("/longer")
+    expect((longer.contains("net/http: server response headers exceeded 1048576 bytes; aborted"), longer.starts_with("200"))) == (true, false)
+  }
+}
+
 // net/http's TestClientCopyHostOnRedirect (go1.26.11): a request's Host
 // override rides relative redirects and is dropped on an absolute one
 test "a Host override rides relative redirects only, as Go's TestClientCopyHostOnRedirect" uses net {
