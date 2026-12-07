@@ -1,6 +1,7 @@
 // std/log on the native backends (decision 0074): records to standard
 // error as std/rt/log.go writes them (text: time, level, message, then
-// key=value fields; JSON: an object with sorted keys).
+// key=value fields; JSON: an object in log/slog's order, time, level and
+// msg then the fields).
 use std/log
 use native/llrt/fxrec
 use native/llrt/atexit
@@ -331,8 +332,9 @@ fn json_value(v: log.Value) -> Str {
   }
 }
 
-/// A JSON object of es, keys sorted (encoding/json of a map; a later
-/// entry replaces an earlier one of the same key).
+/// A JSON object of es in insertion order (a later entry replaces an
+/// earlier one of the same key), as log/slog's JSONHandler writes its
+/// attributes (task #1651).
 fn json_obj(es: List[(Str, Str)]) -> Str {
   var keys: List[Str] = []
   var vals: List[Str] = []
@@ -349,24 +351,12 @@ fn json_obj(es: List[(Str, Str)]) -> Str {
       vals.push(j)
     }
   }
-  // the keys in order, by insertion (a record has a handful; no
-  // closure or second list for sort_by)
-  var order: List[Int] = []
-  for i in 0..keys.len() {
-    var j = order.len()
-    order.push(i)
-    while j > 0 && keys[order[j - 1]] > keys[i] {
-      order.set(j, order[j - 1])
-      j -= 1
-    }
-    order.set(j, i)
-  }
   var line = "{"
-  for (n, i) in order.indexed() {
-    if n > 0 {
+  for (i, k) in keys.indexed() {
+    if i > 0 {
       line = line + ","
     }
-    line = rtjson.json_enc(line, keys[i]) + ":" + vals[i]
+    line = rtjson.json_enc(line, k) + ":" + vals[i]
   }
   line + "}"
 }
@@ -558,22 +548,24 @@ fn go_html(line: Str) -> Str {
   line.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 }
 
-/// format's JSON record before go_html, appended into one Str: the keys
-/// sorted (time, level and msg unless a field replaces them, module for
-/// the attribution), with no list of entries or per-value Strs (std/log
-/// json against log/slog, task #88).
+/// format's JSON record before go_html, appended into one Str: time,
+/// level and msg first (a field of one of those names replaces it in
+/// its place), then the fields in the order given, module last for the
+/// attribution, as log/slog's JSONHandler writes its attributes (task
+/// #1651), with no list of entries or per-value Strs (std/log json
+/// against log/slog, task #88).
 fn format_json(level: Int, msg: Str, vs: Map[Str, log.Value], from: Str) -> Str {
   var keys: List[Str] = List.with_capacity(vs.len() + 4)
+  keys.push("time")
   keys.push("level")
   keys.push("msg")
-  keys.push("time")
   for (k, _) in vs {
     if k != "level" && k != "msg" && k != "time" && !(k == "module" && from != "") {
-      key_insert(keys, k)
+      keys.push(k)
     }
   }
   if from != "" {
-    key_insert(keys, "module")
+    keys.push("module")
   }
   // one allocation for a usual record (the time, level and keys take
   // about 60 bytes)
@@ -601,18 +593,15 @@ fn format_json(level: Int, msg: Str, vs: Map[Str, log.Value], from: Str) -> Str 
 /// format_json of the fields as given, with no Map of values between
 /// (expand_values put every value again, and format_json looked each key
 /// up: 430 of 10,100 instructions a record of bench/perf/log json on
-/// linux/arm64, 2026-11-18); the order is by positions, so the sort
-/// moves Ints, not Strs. None when a field is a group (norm flattens
-/// those: format_json then).
+/// linux/arm64, 2026-11-18); the order is by positions, so building a
+/// record moves Ints, not Strs. None when a field is a group (norm
+/// flattens those: format_json then).
 fn format_json_fields(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) -> Str? {
   var names: List[Str] = List.with_capacity(fields.len() + 4)
   var vals: List[log.Value] = List.with_capacity(fields.len())
   // a field's index in vals, or the record's own: -1 level, -2 msg,
   // -3 time, -4 module
   var tag: List[Int] = List.with_capacity(fields.len() + 4)
-  var own_level = true
-  var own_msg = true
-  var own_time = true
   for (k, v) in fields {
     if k == "module" && from != "" {
       continue
@@ -624,42 +613,59 @@ fn format_json_fields(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) 
       }
       _ => {}
     }
-    if k == "level" {
-      own_level = false
-    } else if k == "msg" {
-      own_msg = false
-    } else if k == "time" {
-      own_time = false
-    }
     tag.push(vals.len())
     vals.push(val)
     names.push(k)
   }
-  if own_level {
-    names.push("level")
-    tag.push(-1)
+  var ord: List[Int] = List.with_capacity(names.len() + 3)
+  // the fields as given, before the built-ins are added
+  let nfields = names.len()
+  // time, level and msg first (a field of one of those names replaces it
+  // in its place), then the fields in the order given, module last, as
+  // log/slog's JSONHandler writes them (task #1651)
+  var at_level = -1
+  var at_msg = -1
+  var at_time = -1
+  for (i, k) in names.indexed() {
+    if k == "level" {
+      at_level = i
+    } else if k == "msg" {
+      at_msg = i
+    } else if k == "time" {
+      at_time = i
+    }
   }
-  if own_msg {
-    names.push("msg")
-    tag.push(-2)
-  }
-  if own_time {
+  if at_time >= 0 {
+    ord.push(at_time)
+  } else {
     names.push("time")
     tag.push(-3)
+    ord.push(names.len() - 1)
+  }
+  if at_level >= 0 {
+    ord.push(at_level)
+  } else {
+    names.push("level")
+    tag.push(-1)
+    ord.push(names.len() - 1)
+  }
+  if at_msg >= 0 {
+    ord.push(at_msg)
+  } else {
+    names.push("msg")
+    tag.push(-2)
+    ord.push(names.len() - 1)
+  }
+  for i in 0..nfields {
+    if i == at_level || i == at_msg || i == at_time || names[i] == "module" {
+      continue
+    }
+    ord.push(i)
   }
   if from != "" {
     names.push("module")
     tag.push(-4)
-  }
-  var ord: List[Int] = List.with_capacity(names.len())
-  for i in 0..names.len() {
-    var j = ord.len()
-    ord.push(i)
-    while j > 0 && names[ord[j - 1]] > names[i] {
-      ord.set(j, ord[j - 1])
-      j -= 1
-    }
-    ord.set(j, i)
+    ord.push(names.len() - 1)
   }
   // one allocation for a usual record, as format_json
   var line = rt.rs_with_cap(128 + msg.len()) + "{"
@@ -682,17 +688,6 @@ fn format_json_fields(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) 
     }
   }
   Some(line + "}")
-}
-
-/// k into the sorted keys, by insertion (a record has a handful).
-fn key_insert(var keys: List[Str], k: Str) {
-  var j = keys.len()
-  keys.push(k)
-  while j > 0 && keys[j - 1] > k {
-    keys.set(j, keys[j - 1])
-    j -= 1
-  }
-  keys.set(j, k)
 }
 
 /// acc + json_value(v), appended.
@@ -857,52 +852,40 @@ fn level_range[fx: Effects](h: log.Handler[fx], min: log.Level, max: log.Level) 
 fn dropped() -> Int { logstate.dropped() }
 
 /// A record's line as configure writes it (format): text, or a JSON
-/// object with sorted keys whose Int, UInt, Float and Bool values are
+/// object (time, level, msg then the fields, as log/slog writes them) whose
+/// Int, UInt, Float and Bool values are
 /// JSON numbers and booleans.
 fn render(json: Bool, r: log.Record) -> Str {
   let level = rank(r.level)
   let ns = r.time.unix_nanos()
   if json {
-    var es: List[(Str, Str)] = [("time", rtjson.json_enc("", text.append_time("", ns))), ("level", rtjson.json_enc("", level_name(level))), ("msg", rtjson.json_enc("", r.msg))]
-    let leaves = flat_values("", r.values)
-    for (k, t) in r.fields {
-      // a top-level field writes its own value even when a group holds a
-      // member of the same dotted key (task #1382: log/slog's JSONHandler
-      // writes both "a":{"b":..} and "a.b"; fields, a Map, holds the
-      // group's text for that key)
-      let top: log.Value? = match r.values.get(k) {
-        Some(log.Value.Group(_)) | None => None
-        Some(v) => Some(v)
-      }
-      // a group's member: the group's value writes it (decision 0678),
-      // whatever dots the group's name has (task #1371)
-      if top == None {
-        if let Some((_, true)) = leaves.get(k) {
-          continue
-        }
-      }
-      let tt = match top {
-        Some(v) => value_text(v)
-        None => t
-      }
-      let j = match top {
-        Some(log.Value.Int(_)) | Some(log.Value.UInt(_)) | Some(log.Value.Bool(_)) => tt
-        Some(log.Value.Float(f)) => rtjson.json_enc("", f)
-        Some(log.Value.Time(tm)) => json_time(tm)
-        Some(log.Value.Dur(d)) => "${d.nanos()}"
-        _ => rtjson.json_enc("", tt)
-      }
-      es.push((k, j))
-    }
+    // time, level and msg first (a field of one of those names replaces
+    // it in its place), then the fields in the order given, groups
+    // nested, module last: log/slog's JSONHandler's order (task #1651)
+    var lvl: Str? = None
+    var ms: Str? = None
+    var tm: Str? = None
+    var es: List[(Str, Str)] = []
     for (k, v) in r.values {
-      if let log.Value.Group(_) = v {
-        es.push((k, json_value(v)))
+      match k {
+        "level" => lvl = Some(json_value(v))
+        "msg" => ms = Some(json_value(v))
+        "time" => tm = Some(json_value(v))
+        _ => es.push((k, json_value(v)))
       }
+    }
+    var all: List[(Str, Str)] = [
+      ("time", tm ?? json_time(r.time)),
+      ("level", lvl ?? rtjson.json_enc("", level_name(level))),
+      ("msg", ms ?? rtjson.json_enc("", r.msg)),
+    ]
+    for e in es {
+      all.push(e)
     }
     if r.module != "" {
-      es.push(("module", rtjson.json_enc("", r.module)))
+      all.push(("module", rtjson.json_enc("", r.module)))
     }
-    return go_html(json_obj(es))
+    return go_html(json_obj(all))
   }
   let secs = ns - (ns % 1000000000 + 1000000000) % 1000000000
   var tag = ""
@@ -966,23 +949,6 @@ fn flat_list(prefix: Str, fs: Map[Str, log.Value]) -> List[(Str, log.Value)] {
     match v {
       log.Value.Group(m) => out = out + flat_list(if k.is_empty() { prefix } else { join_key(prefix, k) }, m)
       _ => out.push((join_key(prefix, k), v))
-    }
-  }
-  out
-}
-
-/// fs's leaves by dotted key (a group's members under its key, beside the
-/// others for an empty key), each with whether a group holds it.
-fn flat_values(prefix: Str, fs: Map[Str, log.Value]) -> Map[Str, (log.Value, Bool)] {
-  var out: Map[Str, (log.Value, Bool)] = {}
-  for (k, v) in fs {
-    match v {
-      log.Value.Group(m) => {
-        for (k2, (v2, _)) in flat_values(if k.is_empty() { prefix } else { join_key(prefix, k) }, m) {
-          out.put(k2, (v2, true))
-        }
-      }
-      _ => out.put(join_key(prefix, k), (v, !prefix.is_empty()))
     }
   }
   out

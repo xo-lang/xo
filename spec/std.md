@@ -3429,7 +3429,10 @@ truncated, in UTC: `t=2026-12-04T10:20:30.123Z`). In JSON, from
 `json_handler` and `configure` alike, a `Time` is an RFC 3339 string
 with the nanoseconds' trailing zeros removed and a `Duration` an
 integer of nanoseconds (`"d":1500000000`), as encoding/json and
-slog's JSONHandler write them (owner decision #709, task #1437); a sink's error is
+slog's JSONHandler write them (owner decision #709, task #1437), and
+the keys are `time`, `level` and `msg` first, then the fields in the
+order the record gives, a group nested where its field was, as
+log/slog's JSONHandler writes them (task #1651); a sink's error is
 not raised: the line is dropped and counted (`dropped()`), as Go's slog
 drops a handler's errors. A handled record carries `time` and
 `values`, each field as a `Value` (log/slog's `Value`): `Int`, `UInt`,

@@ -1,5 +1,25 @@
 # std/log changes
 
+## 2026-12-06: behavior: a record's JSON is in log/slog's order, not sorted
+
+- Kind: behavior (breaking: the JSON key order)
+- Commit: this commit
+- Found by: task #1651 (the loggotests corpus compared byte for byte with slog)
+- Go reference: log/slog's JSONHandler, attributes appended in order (go1.26.11)
+- Test: internal/stdtest/testdata/corpus/loggotests (byte for byte, time masked), std/log_test.xo, std/testing_test.xo's slog property, the log_handlers and log_group goldens
+- Shipped in: not yet released
+- Timing: none
+
+configure's JSON format and json_handler wrote an object's keys sorted by
+name ({"a":1,"level":"INFO","msg":"m","time":...}). log/slog's
+JSONHandler writes time, level and msg first, then the attributes in the
+order given, a group nested where its attribute was ({"time":...,
+"level":"INFO","msg":"m","a":1}). std now writes slog's order, and the
+loggotests corpus compares the whole line byte for byte (the record's
+time masked to T, since the test world has its own clock). A field named
+level, msg or time replaces the built-in in its place, as before; std's
+module attribute goes last.
+
 ## 2026-12-04: behavior: a Time or Duration attr is written as log/slog writes it
 
 - Kind: behavior (breaking for JSON durations)

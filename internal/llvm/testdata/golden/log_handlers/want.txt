@@ -2,15 +2,15 @@ exit 0
 --- stdout
 dropped 0
 --- stderr
-{"d":1500000000,"f":2.5,"level":"INFO","msg":"start","n":1,"ok":true,"s":"a \"q\"","time":"<time>"}
-{"level":"WARN","ms":120,"msg":"slow","time":"<time>"}
-{"code":7,"level":"ERROR","msg":"boom","req":"r1","time":"<time>"}
+{"time":"<time>","level":"INFO","msg":"start","n":1,"f":2.5,"ok":true,"s":"a \"q\"","d":1500000000}
+{"time":"<time>","level":"WARN","msg":"slow","ms":120}
+{"time":"<time>","level":"ERROR","msg":"boom","req":"r1","code":7}
 <time> DEBUG d n=0
 <time> INFO start n=1 f=2.5 ok=true s="a \"q\"" d=1.5s
 <time> WARN slow ms=120
-{"level":"WARN","ms":120,"msg":"slow","time":"<time>"}
+{"time":"<time>","level":"WARN","msg":"slow","ms":120}
 <time> ERROR boom req=r1 code=7
-{"code":7,"level":"ERROR","msg":"boom","req":"r1","time":"<time>"}
+{"time":"<time>","level":"ERROR","msg":"boom","req":"r1","code":7}
 errors: <time> ERROR boom req=r1 code=7
 n: Int(n: 1)
 f: Float(f: 2.5)

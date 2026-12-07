@@ -24,7 +24,7 @@ fn json_lines(f: fn() uses log) -> List[Str] uses stdio, log {
 
 test "JSON records are Go's json.Marshal: <, > and & escaped, floats as encoding/json writes them (logfuzz, task #108)" {
   let fields: Map[Str, Debug] = {"x<": "<&>", "f": 1e20, "g": 1e-7, "h": 1e21, "n": 2.5}
-  expect(json_lines(fn() { info("a<b>&c", fields) })) == ["{\"f\":100000000000000000000,\"g\":1e-7,\"h\":1e+21,\"level\":\"INFO\",\"msg\":\"a\\u003cb\\u003e\\u0026c\",\"n\":2.5,\"time\":\"T\",\"x\\u003c\":\"\\u003c\\u0026\\u003e\"}"]
+  expect(json_lines(fn() { info("a<b>&c", fields) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"a\\u003cb\\u003e\\u0026c\",\"x\\u003c\":\"\\u003c\\u0026\\u003e\",\"f\":100000000000000000000,\"g\":1e-7,\"h\":1e+21,\"n\":2.5}"]
 }
 
 fn text_lines(f: fn() uses log) -> List[Str] uses stdio, log {
@@ -59,7 +59,7 @@ test "as log/slog's handler tests: levels, attrs and groups in text and JSON" {
   })) == ["<time> INFO g g.k=v"]
   expect(json_lines(fn() {
     info("g", {"g": group({"k": "v"}), "n": 1})
-  })) == ["{\"g\":{\"k\":\"v\"},\"level\":\"INFO\",\"msg\":\"g\",\"n\":1,\"time\":\"T\"}"]
+  })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"g\",\"g\":{\"k\":\"v\"},\"n\":1}"]
   // the handler's level filters records, and enabled follows it
   let c: Chan[Str] = Chan.new(8)
   configure_handler(json_handler(func_sink(fn(l: Str) { c.send(l) }), level: Level.Warn))
@@ -72,7 +72,7 @@ test "as log/slog's handler tests: levels, attrs and groups in text and JSON" {
   while let Some(l) = c.recv() {
     got.push(time_t(l))
   }
-  expect(got) == ["{\"level\":\"WARN\",\"msg\":\"keep\",\"n\":2,\"time\":\"T\"}"]
+  expect(got) == ["{\"time\":\"T\",\"level\":\"WARN\",\"msg\":\"keep\",\"n\":2}"]
 }
 
 // log/slog's handler_test.go TestJSONAndTextHandlers (Go 1.26.11, BSD
@@ -80,67 +80,67 @@ test "as log/slog's handler tests: levels, attrs and groups in text and JSON" {
 // groups, inline groups, With and WithGroup chains), plus the value kinds.
 // Each expected line is Go's slog output from these calls (task #1330):
 // the text line in std/log's layout (time, level, msg, then slog's
-// key=value pairs) and the JSON record with its keys sorted, as std/log's
-// JSON writes them.
+// key=value pairs) and the JSON record in slog's order (time, level, msg,
+// then the attrs given), as std/log's JSON writes them (task #1651).
 fn both(f: fn() uses log) -> (List[Str], List[Str]) uses stdio, log {
   (text_lines(f), json_lines(f))
 }
 
 test "as log/slog's TestJSONAndTextHandlers: attrs, groups, empty and inline groups, With and WithGroup chains" {
   let ab: Map[Str, Debug] = {"a": "one", "b": 2}
-  expect(both(fn() { info("message", ab) })) == (["<time> INFO message a=one b=2"], ["{\"a\":\"one\",\"b\":2,\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  expect(both(fn() { info("message", ab) })) == (["<time> INFO message a=one b=2"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"a\":\"one\",\"b\":2}"])
   // groups
   expect(both(fn() {
     info("message", {"a": 1, "g": group({"b": 2, "h": group({"c": 3}), "d": 4}), "e": 5})
-  })) == (["<time> INFO message a=1 g.b=2 g.h.c=3 g.d=4 e=5"], ["{\"a\":1,\"e\":5,\"g\":{\"b\":2,\"d\":4,\"h\":{\"c\":3}},\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message a=1 g.b=2 g.h.c=3 g.d=4 e=5"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"a\":1,\"g\":{\"b\":2,\"h\":{\"c\":3},\"d\":4},\"e\":5}"])
   // empty group
   expect(both(fn() {
     info("message", {"g": group({}), "h": group({"a": 1})})
-  })) == (["<time> INFO message h.a=1"], ["{\"h\":{\"a\":1},\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message h.a=1"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"h\":{\"a\":1}}"])
   // nested empty group
   expect(both(fn() {
     info("message", {"g": group({"h": group({"i": group({}), "j": group({})})})})
-  })) == (["<time> INFO message"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\"}"])
   // nested non-empty group
   expect(both(fn() {
     info("message", {"g": group({"h": group({"i": group({}), "j": group({"a": 1})})})})
-  })) == (["<time> INFO message g.h.j.a=1"], ["{\"g\":{\"h\":{\"j\":{\"a\":1}}},\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message g.h.j.a=1"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"g\":{\"h\":{\"j\":{\"a\":1}}}}"])
   // inline group: an empty key puts the members beside the other fields
   expect(both(fn() {
     info("message", {"a": 1, "": group({"b": 2, "c": 3}), "d": 4})
-  })) == (["<time> INFO message a=1 b=2 c=3 d=4"], ["{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message a=1 b=2 c=3 d=4"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"a\":1,\"b\":2,\"c\":3,\"d\":4}"])
   // preformatted
   expect(both(fn() {
     with({"pre": 3, "x": "y"}).info("message", ab)
-  })) == (["<time> INFO message pre=3 x=y a=one b=2"], ["{\"a\":\"one\",\"b\":2,\"level\":\"INFO\",\"msg\":\"message\",\"pre\":3,\"time\":\"T\",\"x\":\"y\"}"])
+  })) == (["<time> INFO message pre=3 x=y a=one b=2"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"pre\":3,\"x\":\"y\",\"a\":\"one\",\"b\":2}"])
   // with-group
   expect(both(fn() {
     with({"pre": 3, "x": "y"}).with_group("s").info("message", ab)
-  })) == (["<time> INFO message pre=3 x=y s.a=one s.b=2"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"pre\":3,\"s\":{\"a\":\"one\",\"b\":2},\"time\":\"T\",\"x\":\"y\"}"])
+  })) == (["<time> INFO message pre=3 x=y s.a=one s.b=2"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"pre\":3,\"x\":\"y\",\"s\":{\"a\":\"one\",\"b\":2}}"])
   // preformatted with-groups
   expect(both(fn() {
     with({"p1": 1}).with_group("s1").with({"p2": 2}).with_group("s2").with({"p3": 3}).info("message", ab)
-  })) == (["<time> INFO message p1=1 s1.p2=2 s1.s2.p3=3 s1.s2.a=one s1.s2.b=2"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"p1\":1,\"s1\":{\"p2\":2,\"s2\":{\"a\":\"one\",\"b\":2,\"p3\":3}},\"time\":\"T\"}"])
+  })) == (["<time> INFO message p1=1 s1.p2=2 s1.s2.p3=3 s1.s2.a=one s1.s2.b=2"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"p1\":1,\"s1\":{\"p2\":2,\"s2\":{\"p3\":3,\"a\":\"one\",\"b\":2}}}"])
   // two with-groups
   expect(both(fn() {
     with({"p1": 1}).with_group("s1").with_group("s2").info("message", ab)
-  })) == (["<time> INFO message p1=1 s1.s2.a=one s1.s2.b=2"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"p1\":1,\"s1\":{\"s2\":{\"a\":\"one\",\"b\":2}},\"time\":\"T\"}"])
+  })) == (["<time> INFO message p1=1 s1.s2.a=one s1.s2.b=2"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"p1\":1,\"s1\":{\"s2\":{\"a\":\"one\",\"b\":2}}}"])
   // empty with-groups
   expect(both(fn() {
     with({}).with_group("x").with_group("y").info("message")
-  })) == (["<time> INFO message"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\"}"])
   // empty with-groups, no non-empty attrs
   expect(both(fn() {
     with({}).with_group("x").with({"g": group({})}).with_group("y").info("message")
-  })) == (["<time> INFO message"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\"}"])
+  })) == (["<time> INFO message"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\"}"])
   // one empty with-group
   expect(both(fn() {
     with({}).with_group("x").with({"a": 1}).with_group("y").info("message", {"g": group({"h": group({})})})
-  })) == (["<time> INFO message x.a=1"], ["{\"level\":\"INFO\",\"msg\":\"message\",\"time\":\"T\",\"x\":{\"a\":1}}"])
+  })) == (["<time> INFO message x.a=1"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"x\":{\"a\":1}}"])
   // value kinds: bool, float, negative int, the largest uint64
   expect(both(fn() {
     info("message", {"t": true, "f": 2.5, "neg": -7, "u": UInt64.max})
-  })) == (["<time> INFO message t=true f=2.5 neg=-7 u=18446744073709551615"], ["{\"f\":2.5,\"level\":\"INFO\",\"msg\":\"message\",\"neg\":-7,\"t\":true,\"time\":\"T\",\"u\":18446744073709551615}"])
+  })) == (["<time> INFO message t=true f=2.5 neg=-7 u=18446744073709551615"], ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"t\":true,\"f\":2.5,\"neg\":-7,\"u\":18446744073709551615}"])
 }
 
 
@@ -154,7 +154,7 @@ test "text_handler writes as log/slog's TextHandler: quoted keys and strings (ta
     info("m", {"one": 1.0, "zero": 0.0, "neg": -0.0, "big": 1e21, "hundred": 100.0, "half": 0.5, "g": group({"f": 3.0})})
   })) == ["<time> INFO m one=1 zero=0 neg=-0 big=1e+21 hundred=100 half=0.5 g.f=3"]
   // encoding/json's floatEncoder, as before
-  expect(json_lines(fn() { info("m", {"one": 1.0, "big": 1e21}) })) == ["{\"big\":1e+21,\"level\":\"INFO\",\"msg\":\"m\",\"one\":1,\"time\":\"T\"}"]
+  expect(json_lines(fn() { info("m", {"one": 1.0, "big": 1e21}) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"one\":1,\"big\":1e+21}"]
 }
 
 test "text_handler and json_handler write both fields whose dotted keys are equal, as log/slog's handlers (task #1382)" {
@@ -169,7 +169,7 @@ test "text_handler and json_handler write both fields whose dotted keys are equa
   // JSONHandler writes both too: "a":{"b":"y"} and "a.b":"x"
   expect(json_lines(fn() {
     info("m", {"a.b": "x", "a": group({"b": "y"})})
-  })) == ["{\"a\":{\"b\":\"y\"},\"a.b\":\"x\",\"level\":\"INFO\",\"msg\":\"m\",\"time\":\"T\"}"]
+  })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a.b\":\"x\",\"a\":{\"b\":\"y\"}}"]
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
