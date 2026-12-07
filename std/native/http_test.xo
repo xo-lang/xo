@@ -1,6 +1,10 @@
+use std/base64
+use std/crypto
 use std/http
+use std/netip
 use std/task
 use std/url
+use std/x509
 
 // Request.form and query_all (decision 0279), with the cases of Go's
 // net/http request_test.go (go1.26.1) that apply: TestParseFormQuery's
@@ -1869,6 +1873,166 @@ test "a second FakeNet.handle for the same pattern replaces the first, and param
 // shouldCopyHeaderOnRedirect (the name alone counts, not the port); a
 // redirect to another name drops it. Before, any other host field, a port
 // included, dropped it.
+// net/http's TestTransportServerProtocols (go1.26.11), the rows set by
+// Protocols alone (TLSNextProto, ForceAttemptHTTP2 and GODEBUG have no
+// counterpart; Go's custom Transport defaults to HTTP/1 where std's client
+// offers both, so its rows without a transport take Go's own default of
+// that loop, HTTP/1 and HTTP/2). The handler reads the version from the
+// User-Agent std's client sends (Go-http-client/1.1 or /2.0), as Go's
+// reads req.Proto; "error" is any failed request. The certificate is made
+// at run time.
+test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, as Go's TestTransportServerProtocols" uses (net, clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "localhost"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"], key_usage: [x509.KeyUsage.DigitalSignature, x509.KeyUsage.KeyEncipherment], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  let h1 = http.Protocol.Http1
+  let h2 = http.Protocol.Http2
+  let u2 = http.Protocol.UnencryptedHttp2
+  let both = #{h1, h2}
+  // (Go's subtest name, scheme, client set, server set, Go's answer)
+  let rows: List[(Str, Str, Set[http.Protocol], Set[http.Protocol], Str)] = [
+    ("http default", "http", both, both, "HTTP/1.1"),
+    ("https transport protocols include HTTP2", "https", both, both, "HTTP/2.0"),
+    ("https transport protocols only include HTTP1", "https", #{h1}, both, "HTTP/1.1"),
+    ("https server protocols only include HTTP1", "https", both, #{h1}, "HTTP/1.1"),
+    ("https server protocols include HTTP2", "https", both, both, "HTTP/2.0"),
+    ("unencrypted HTTP2 with prior knowledge", "http", #{u2}, #{h1, u2}, "HTTP/2.0"),
+    ("unencrypted HTTP2 only on server", "http", #{u2}, #{u2}, "HTTP/2.0"),
+    ("unencrypted HTTP2 with no server support", "http", #{u2}, #{h1}, "error"),
+    ("HTTP1 with no server support", "http", #{h1}, #{u2}, "error"),
+    ("HTTPS1 with no server support", "https", #{h1}, #{h2}, "error"),
+  ]
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    let ua = req.header("User-Agent") ?? ""
+    http.text(200, if ua.ends_with("/2.0") { "HTTP/2.0" } else { "HTTP/1.1" })
+  })
+  var bad: List[Str] = []
+  for (name, scheme, cp, sp, want) in rows {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let base = http.server(l, r).with_protocols(sp)
+    let hs = if scheme == "https" { base.with_tls([cert]) } else { base }
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      var c = http.client(os.net, timeout: 5s).with_protocols(cp)
+      if scheme == "https" {
+        c = c.with_roots(crt.pem()).or_fault("roots")
+      }
+      let got = match c.get("${scheme}://${hs.addr()}/") {
+        Ok(resp) => resp.body.to_str_lossy()
+        Err(_) => "error"
+      }
+      if got != want {
+        bad.push("${name}: got ${got}, Go ${want}")
+      }
+    }
+  }
+  expect(bad) == []
+}
+
+// net/http's TestHeaderToWire (go1.26.11): each handler's response on the
+// wire must hold (+) or lack (-) the test's own substrings. A std Response
+// is built whole, so Go's "too late" Header mutations have no counterpart;
+// a flush is http.stream's.
+test "the server's headers on the wire, as Go's TestHeaderToWire" uses net {
+  let html = "<html><head></head><body>some html</body></html>"
+  var r = http.router()
+  r.handle("/write", fn(_req) { http.Response{status: 200, headers: {}, body: b"hello world"} })
+  r.handle("/typed", fn(_req) { http.Response{status: 200, headers: {"Content-Type": "some/type"}, body: b"hello world"} })
+  r.handle("/flush", fn(_req) {
+    http.stream(200, fn(w) {
+      w.flush()?
+      w.write(b"post-flush")
+    })
+  })
+  r.handle("/typedflush", fn(_req) {
+    http.stream(200, fn(w) {
+      w.flush()?
+      w.write(b"post-flush")
+    }).with_header("Content-Type", "some/type")
+  })
+  r.handle("/sniff", fn(_req) { http.Response{status: 200, headers: {}, body: html.bytes()} })
+  r.handle("/explicit", fn(_req) { http.Response{status: 200, headers: {"Content-Type": "some/type"}, body: html.bytes()} })
+  r.handle("/empty", fn(_req) { http.Response{status: 200, headers: {}, body: b""} })
+  r.handle("/header", fn(_req) { http.Response{status: 200, headers: {"Some-Header": "some-value"}, body: b""} })
+  r.handle("/status", fn(_req) { http.Response{status: 404, headers: {}, body: b""} })
+  let rows: List[(Str, List[Str])] = [
+    ("/write", ["+Content-Length:", "+Content-Type: text/plain"]),
+    ("/typed", ["+Content-Length:", "+Content-Type: some/type"]),
+    ("/flush", ["+Transfer-Encoding: chunked"]),
+    ("/typedflush", ["+Transfer-Encoding: chunked", "+Content-Type: some/type"]),
+    ("/sniff", ["+Content-Type: text/html"]),
+    ("/explicit", ["+Content-Type: some/type"]),
+    ("/empty", ["+Content-Length: 0"]),
+    ("/header", ["+Some-Header"]),
+    ("/status", ["+404"]),
+  ]
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var bad: List[Str] = []
+    for (path, checks) in rows {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write("GET ${path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".bytes()).or_fault("write")
+      var got = ""
+      while true {
+        match c.read(4096) {
+          Ok(Some(b)) => got = got + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      for ch in checks {
+        if got.contains(ch[1..]) != ch.starts_with("+") {
+          bad.push("${path} ${ch}: ${got.quote()}")
+        }
+      }
+    }
+    expect(bad) == []
+  }
+}
+
+// net/http's TestNewRequestContentLength (go1.26.11), its byte rows (a
+// std request body is Bytes, so the io.Reader kinds Go cannot measure have
+// no counterpart): the length NewRequest records is the Content-Length a
+// server reads, a POST of an empty body included.
+test "a request's Content-Length is its body's length, as Go's NewRequest (TestNewRequestContentLength)" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "${req.header("Content-Length") ?? "-"} ${req.body.len()}") })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for (body, want) in [("123", "3 3"), ("1234", "4 4"), ("12345", "5 5"), ("", "0 0")] {
+      let resp = c.send(http.new_request("POST", "http://${hs.addr()}/", body: body.bytes())).or_fault("post")
+      expect((body, resp.body.to_str_lossy())) == (body, want)
+    }
+  }
+}
+
+// net/http's TestRedirectContentTypeAndBody (go1.26.11), the rows without a
+// Content-Type the handler set first (a std Response is built whole): Go's
+// Redirect sets text/html for GET and HEAD and writes the link body for GET
+// only.
+test "http.redirect's Content-Type and body per method, as Go's Redirect (TestRedirectContentTypeAndBody)" {
+  let rows: List[(Str, Str, Str)] = [
+    ("GET", "text/html; charset=utf-8", "<a href=\"/foo\">Found</a>.\n\n"),
+    ("HEAD", "text/html; charset=utf-8", ""),
+    ("POST", "", ""),
+    ("DELETE", "", ""),
+    ("foo", "", ""),
+  ]
+  for (m, ct, body) in rows {
+    let resp = http.redirect(http.new_request(m, "http://example.com/qux/"), "/foo", 302)
+    expect((m, resp.status, resp.header("Content-Type") ?? "", resp.body.to_str_lossy())) == (m, 302, ct, body)
+  }
+}
+
 test "a redirect to another port of the same host keeps Authorization, as Go's client (task #1643)" uses net {
   let lb = os.net.listen("127.0.0.1:0").or_fault("listen b")
   var rb = http.router()

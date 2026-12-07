@@ -1189,3 +1189,35 @@ test "net/http's TestShouldCopyHeaderOnRedirect agrees with copy_on_redirect (ta
   expect(bad) == []
 }
 // END scripts/httpgotests redirect rows
+
+// net/http's TestForeachHeaderElement (go1.26.11): foreachHeaderElement is
+// unexported, so each row's elements are the test's own; has_token, which
+// the client and server use for Connection and the like, finds each of
+// them (lower case, as its callers ask) and nothing in an empty list.
+test "net/http's TestForeachHeaderElement agrees with has_token" {
+  let rows: List[(Str, List[Str])] = [
+    ("Foo", ["Foo"]),
+    (" Foo", ["Foo"]),
+    ("Foo ", ["Foo"]),
+    (" Foo ", ["Foo"]),
+    ("foo", ["foo"]),
+    ("anY-cAsE", ["anY-cAsE"]),
+    ("", []),
+    (",,,,  ,  ,,   ,,, ,", []),
+    (" Foo,Bar, Baz,lower,,Quux ", ["Foo", "Bar", "Baz", "lower", "Quux"]),
+  ]
+  var bad: List[Str] = []
+  for (v, want) in rows {
+    for e in want {
+      if !has_token(v, e.to_lower()) {
+        bad.push("${v}: ${e} not found")
+      }
+    }
+    for t in ["fo", "oo", "x", "foo,bar", "foo bar"] {
+      if has_token(v, t) {
+        bad.push("${v}: ${t} found")
+      }
+    }
+  }
+  expect(bad) == []
+}
