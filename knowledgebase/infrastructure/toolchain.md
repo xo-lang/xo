@@ -5805,6 +5805,13 @@ replacement rules hold the private values:
   for leftovers, runs gitleaks, checks that every seed-chain.txt hop is a
   public commit, refuses a non fast-forward against what was last
   published, runs the purity check, and writes `last-prepare.txt`.
+  An incremental prepare scans only what is new since the last passing
+  one. When replacement rules were only added (no rule removed or changed),
+  it scans the older objects for just the added literals (`grep -F`)
+  instead of every rule (task #1663: two added hash rules made a run scan
+  every object with all 130 patterns, 9,855 s). It finds gitleaks on
+  PATH or in `$HOME/go/bin`, and stops before the rewrite when there is
+  none. Test: `publish_inc_test.sh`. Last verified: 2026-12-07.
   Standing (owner, 2026-11-10): an agent runs it every day or two, and
   when a site change needs a file on public main, and tells the lead
   "prepare passed: public main X"; the owner then pushes.
