@@ -1,5 +1,29 @@
 # std/url changes
 
+## 2026-12-06: test: Go's net/url exported-API tables as a corpus
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1644 (the tables ran through the stdproven gotests harness but no `// go:` citation made gotestparity count them)
+- Go reference: net/url url_test.go urltests, TestParseErrors.tests, parseRequestURLTests, unescapeTests, queryEscapeTests, pathEscapeTests, resolveReferenceTests, parseTests, TestURLHostnameAndPort.tests, encodeQueryTests and TestJoinPath (go1.26.11)
+- Test: internal/stdtest/testdata/corpus/urlgotests "go's net/url parse tables answer as go does" and its eight siblings, run by TestStdCorpora on arm64 and LLVM
+- Shipped in: not yet released
+
+scripts/urlgotests reads the Go tables and asks internal/goref/neturl for
+each answer (new kinds parse, request, resolve, escape, unescape, query,
+hostport, encode and join), so the 276 case corpus compares std/url with
+Go rather than with transcribed expectations: 61 Parse and ParseError
+rows (the parsed URL's String or Go's *url.Error text), 43 ParseRequestURI
+rows, 14 unescape rows (query, and path for the plus inputs), 12 escape
+rows, 93 ResolveReference pairs, 17 ParseQuery rows, the 6 Hostname/Port
+rows (the Host field, as Go's test builds it), the EncodeQuery values and
+24 JoinPath rows. The header lists what is skipped and why: stringURLTests
+and requritests build URL values directly rather than from text (the parse
+rows cover the round trip), TestURLRedacted is std's own tests, and the
+rest are internals. gotestparity attributes net/url's tests to std/http
+(map.txt's url.* keys), so its row goes from 12 to 22 named tests with
+these citations.
+
 ## 2026-11-24: fix: a `..` before an empty path element leaves one leading slash (b90)
 
 - Kind: fix
