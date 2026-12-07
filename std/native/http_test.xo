@@ -3382,6 +3382,68 @@ test "auth fields dropped on a redirect stay dropped, as Go's TestClientStripHea
   }
 }
 
+// net/http's TestClient and TestClientHead (go1.26.11): a GET reads the
+// body, a HEAD gets the fields (Last-Modified) and no body
+test "a GET and a HEAD against Go's robotsTxtHandler, as Go's TestClient and TestClientHead" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) -> http.Response {
+    http.Response{status: 200, headers: {"Last-Modified": "sometime"}, body: b"User-agent: go\nDisallow: /something/"}
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let g = c.get("http://${l.addr()}/").or_fault("get")
+    let h = c.send(http.new_request("HEAD", "http://${l.addr()}/")).or_fault("head")
+    expect((g.status, g.body.to_str_lossy().starts_with("User-agent:"))) == (200, true)
+    expect((h.status, h.header("Last-Modified"), h.body.len())) == (200, Some("sometime"), 0)
+  }
+}
+
+// net/http's TestClientRedirectUseResponse (go1.26.11): a client that
+// follows no redirect (with_redirects(0), Go's ErrUseLastResponse) returns
+// the 302 with its own body
+test "with_redirects(0) returns the 3xx and its body, as Go's TestClientRedirectUseResponse" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let base = "http://${l.addr()}"
+  var r = http.router()
+  r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
+    if req.path.contains("/other") {
+      return http.text(200, "wrong body")
+    }
+    http.Response{status: 302, headers: {"Location": "${base}/other"}, body: b"Hello, world."}
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).with_redirects(0).get(base).or_fault("get")
+    expect((resp.status, resp.header("Location"), resp.body.to_str_lossy())) == (302, Some("${base}/other"), "Hello, world.")
+  }
+}
+
+// net/http's TestClientRedirect308NoGetBody (go1.26.11): a 308 to a POST
+// whose body cannot be sent again (with_body_reader, Go's nil GetBody) is
+// the response itself; its Location is never dialed
+test "a 308 for a streamed body is returned, as Go's TestClientRedirect308NoGetBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) -> http.Response {
+    http.Response{status: 308, headers: {"Location": "https://localhost:1234/"}, body: b""}
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let (w, body) = http.pipe()
+    s.spawn(fn() {
+      w.write(b"some body").ignore_err("the request may have ended")
+      w.close()
+    })
+    let resp = http.client(os.net).send(http.new_request("POST", "http://${l.addr()}/").with_body_reader(body)).or_fault("post")
+    expect((resp.status, resp.header("Location"))) == (308, Some("https://localhost:1234/"))
+  }
+}
+
 // net/http's TestClientCopyHostOnRedirect (go1.26.11): a request's Host
 // override rides relative redirects and is dropped on an absolute one
 test "a Host override rides relative redirects only, as Go's TestClientCopyHostOnRedirect" uses net {
