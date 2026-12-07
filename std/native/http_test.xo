@@ -3492,6 +3492,86 @@ test "a signed Content-Length in a response is refused, as Go's TestTransportRej
   }
 }
 
+// net/http's TestTransportRejectsAlphaPort (go1.26.11): a port with letters
+// is refused before any dial, with Go's url.Error text
+test "a URL whose port has letters is refused, as Go's TestTransportRejectsAlphaPort" uses net {
+  let got = match http.client(os.net).get("http://dummy.tld:123foo/bar") {
+    Ok(resp) => "response ${resp.status}"
+    Err(e) => "${e}"
+  }
+  expect((got.contains("invalid port \":123foo\" after host"), got.starts_with("response"))) == (true, false)
+}
+
+// net/http's TestServerValidatesMethod (go1.26.11): a request line whose
+// method is not a token gets a 400, a good one is served
+test "the server answers 400 to a method that is not a token, as Go's TestServerValidatesMethod" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req) { http.text(200, "ok") })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got: List[(Str, Int)] = []
+    for m in ["GET", "GE(T"] {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write("${m} / HTTP/1.1\r\nHost: foo.example\r\nConnection: close\r\n\r\n".bytes()).or_fault("write")
+      var text = ""
+      while {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      got.push((m, text.split(" ").get(1).and_then(fn(x) { Int.parse(x) }) ?? 0))
+    }
+    expect(got) == [("GET", 200), ("GE(T", 400)]
+  }
+}
+
+// net/http's TestServeContentWithEmptyContentIgnoreRanges (go1.26.11, Go
+// issue 54794): a Range on empty content is ignored, a 200 with no body
+test "serve_content ignores a Range on empty content, as Go's TestServeContentWithEmptyContentIgnoreRanges" {
+  var got: List[(Str, Int, Int)] = []
+  for r in ["bytes=0-128", "bytes=1-"] {
+    let req = http.new_request("GET", "/", {"Range": r})
+    let resp = http.serve_content(req, "nothing", None, b"")
+    got.push((r, resp.status, resp.body.len()))
+  }
+  expect(got) == [("bytes=0-128", 200, 0), ("bytes=1-", 200, 0)]
+}
+
+// net/http's TestServeFileRejectsInvalidSuffixLengths (go1.26.11, HTTP/1
+// rows): a suffix range with a sign or a second dash is a 416 "invalid
+// range", "-6" is the last 6 bytes, "-0" an empty 206, an empty spec the
+// whole file. Go asks for /index.html and its client follows the 301 to
+// "./" (FileServer redirects an index.html path, as std does), so the rows
+// ask for "/", where both serve index.html
+test "file_server on Go's TestServeFileRejectsInvalidSuffixLengths rows answers as Go" {
+  os.fs.create_dir_all("sfx")?
+  os.fs.write("sfx/index.html", b"index.html says hello\n")?
+  let rows: List[(Str, Int, Str)] = [
+    ("bytes=--6", 416, "invalid range\n"),
+    ("bytes=--0", 416, "invalid range\n"),
+    ("bytes=---0", 416, "invalid range\n"),
+    ("bytes=-6", 206, "hello\n"),
+    ("bytes=6-", 206, "html says hello\n"),
+    ("bytes=-6-", 416, "invalid range\n"),
+    ("bytes=-0", 206, ""),
+    ("bytes=", 200, "index.html says hello\n"),
+  ]
+  let h = http.file_server(os.fs.sub("sfx"))
+  var bad: List[Str] = []
+  for (r, status, body) in rows {
+    let resp = h(http.new_request("GET", "/", {"Range": r}))
+    let b = resp.body.to_str_lossy()
+    if (resp.status, b) != (status, body) {
+      bad.push("${r}: got ${resp.status} ${b.quote()}, Go ${status} ${body.quote()}")
+    }
+  }
+  expect(bad) == []
+}
+
 // The client's response head cap (decision #764, Go's
 // Transport.MaxResponseHeaderBytes): a head of exactly the cap is read, one
 // byte more fails with the cap in Go's text, even when one write brings the
