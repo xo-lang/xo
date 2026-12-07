@@ -17,7 +17,7 @@ and its transport leaves `Request.Host` as the original authority while the conn
    `Err` text fails the connection with that text. It works with `Verify.None`.
 2. `Client.with_server_name(name)` (Go's `tls.Config.ServerName`): the SNI and the name verified, "" the URL's host.
 3. `Request.with_host(host)` (Go's `Request.Host`): the Host of HTTP/1.1 and the `:authority` of HTTP/2 for the first
-   host's requests; the connection and the TLS name stay the URL's.
+   host's requests; the connection and the TLS name stay the URL's. Item 3 superseded by 0792 (2026-12-06).
 4. A client with a server name or hook is its own pool key: its TLS settings ride on the Roots record the client already
    carries (as the client certificate of decision 0433 does), so it never shares or reuses a pooled connection with a client
    without them (Go clears `TLSNextProto` for the same reason).

@@ -5030,6 +5030,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   var referer = "" // the URL of the previous request
   var has_referer = false
   var last_loc = "" // the Location being followed
+  var loc_abs = false // the Location followed had a scheme (url.URL.IsAbs)
   var redirects = 0
   while true {
     var cut = raw
@@ -5042,8 +5043,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       return cfail(if redirects == 0 { 1 } else { 4 }, "parse " + go_quote(raw) + ": " + u.err)
     }
     let (name, uport) = split_hostport(u.host)
-    // the Host sent: the override while the request is for the first host
-    let sent_host = if !host_over.is_empty() && (!has_ihost || ihost == u.host) { host_over } else { u.host }
+    // the Host sent: the override on the first request and on a hop whose
+    // Location is relative, per hop as Go's Client.Do (an absolute Location
+    // drops it, even to the first host; task #1652)
+    let sent_host = if !host_over.is_empty() && (redirects == 0 || !loc_abs) { host_over } else { u.host }
     // httpguts.ValidHostHeader (GO-2023-1878): a Host with a byte outside
     // its set (CR, LF, a space) is never written; the request fails before
     // it connects, as Go's does through a proxy and over HTTP/2 (Go's
@@ -5367,6 +5370,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     if !lu.ok {
       return cfail(4, op + " " + go_quote(raw) + ": failed to parse Location header " + go_quote(loc) + ": parse " + go_quote(loc) + ": " + lu.err)
     }
+    loc_abs = !lu.scheme.is_empty()
     if scan.find(loc, ":", 0) >= 0 && !loc.starts_with("/") {
       raw = loc
     } else if loc.starts_with("//") {

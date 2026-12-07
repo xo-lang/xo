@@ -161,8 +161,9 @@ fn (r: Request) with_basic_auth(user: Str, password: Str) -> Request
 /// whole exchange with the body (Go's Client.Timeout); a client side
 /// builder (decision 0404).
 fn (r: Request) with_timeout(d: Duration) -> Request
-/// The request sent with Host (HTTP/1.1) and :authority (HTTP/2) host in place of the URL's (Go's Request.Host); the
-/// connection and the TLS name stay the URL's. "" is the URL's host.
+/// The request sent with Host (HTTP/1.1) and :authority (HTTP/2) host in place of the URL's (Go's Request.Host), on
+/// the request and each redirect whose Location is relative; the connection and the TLS name stay the URL's. "" is the
+/// URL's host.
 fn (r: Request) with_host(host: Str) -> Request
 /// The request with `Expect: 100-continue` (Go's Transport.ExpectContinueTimeout,
 /// default 1s): an HTTP/1.1 client sends the head, waits up to timeout for

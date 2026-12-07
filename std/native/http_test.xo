@@ -3225,6 +3225,124 @@ const RM_GO: List[(Str, Str, Str, Str)] = [
   ("TestDeleteRedirects", "DELETE", "/\u{9}200\u{9}first\u{a}/?code=301&next=302,308\u{9}200\u{9}c301\u{a}/?code=302&next=302\u{9}200\u{9}c302\u{a}/?code=303\u{9}200\u{9}c303\u{a}/?code=307&next=301,308,303,302,304\u{9}304\u{9}c307\u{a}/?code=308&next=307\u{9}200\u{9}c308\u{a}/?code=404\u{9}404\u{9}c404", "DELETE / \"first\"\u{a}DELETE /?code=301&next=302,308 \"c301\"\u{a}GET /?code=302&next=308 \"\"\u{a}GET /?code=308 \"\"\u{a}GET / \"\"\u{a}DELETE /?code=302&next=302 \"c302\"\u{a}GET /?code=302 \"\"\u{a}GET / \"\"\u{a}DELETE /?code=303 \"c303\"\u{a}GET / \"\"\u{a}DELETE /?code=307&next=301,308,303,302,304 \"c307\"\u{a}DELETE /?code=301&next=308,303,302,304 \"c307\"\u{a}GET /?code=308&next=303,302,304 \"\"\u{a}GET /?code=303&next=302,304 \"\"\u{a}GET /?code=302&next=304 \"\"\u{a}GET /?code=304 \"\"\u{a}DELETE /?code=308&next=307 \"c308\"\u{a}DELETE /?code=307 \"c308\"\u{a}DELETE / \"c308\"\u{a}DELETE /?code=404 \"c404\""),
 ]
 
+// net/http's TestClientRedirectNoLocation (go1.26.11): a 301 or 308 with
+// no Location is the response itself, its headers kept
+test "a redirect status with no Location is returned, as Go's TestClientRedirectNoLocation" uses net {
+  for code in [301, 308] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    var r = http.router()
+    r.handle("/", fn(req: http.Request) -> http.Response {
+      http.Response{status: code, headers: {"Foo": "Bar"}, body: b""}
+    })
+    let hs = http.server(l, r)
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let resp = http.client(os.net).get("http://${l.addr()}/").or_fault("get")
+      expect((code, resp.status, resp.header("Foo"))) == (code, code, Some("Bar"))
+    }
+  }
+}
+
+// net/http's TestClientStripHeadersOnRepeatedRedirect (go1.26.11): the
+// chain a -> b -> b/redirect -> a/redirect drops Authorization and
+// Proxy-Authorization at the first hop to b, and they stay dropped back on
+// a (with_dial_addr in place of Go's custom Dial)
+test "auth fields dropped on a redirect stay dropped, as Go's TestClientStripHeadersOnRepeatedRedirect" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Chan[Str] = Chan.new(8)
+  let port = l.addr().split(":").last() ?? ""
+  var r = http.router()
+  r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
+    let host = req.host().split(":").first() ?? ""
+    let at = "${host}${req.path}"
+    seen.send("${at} auth=${req.header("Authorization") ?? ""} proxy=${req.header("Proxy-Authorization") ?? ""} cookie=${req.header("Cookie") ?? ""}")
+    match at {
+      "a.example.com/" => http.redirect(req, "http://b.example.com:${port}/", 302)
+      "b.example.com/" => http.redirect(req, "http://b.example.com:${port}/redirect", 302)
+      "b.example.com/redirect" => http.redirect(req, "http://a.example.com:${port}/redirect", 302)
+      "a.example.com/redirect" => http.Response{status: 200, headers: {"X-Done": "true"}, body: b""}
+      _ => http.text(404, at)
+    }
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net).with_dial_addr(l.addr())
+    let req = http.new_request("GET", "http://a.example.com:${port}/").with_header("Cookie", "foo=bar").with_header("Authorization", "secretpassword").with_header("Proxy-Authorization", "secretpassword")
+    let resp = c.send(req).or_fault("get")
+    var got: List[Str] = []
+    while let Some(x) = seen.try_recv() {
+      got.push(x)
+    }
+    expect((resp.status, resp.header("X-Done"))) == (200, Some("true"))
+    expect(got) == [
+      "a.example.com/ auth=secretpassword proxy=secretpassword cookie=foo=bar",
+      "b.example.com/ auth= proxy= cookie=",
+      "b.example.com/redirect auth= proxy= cookie=",
+      "a.example.com/redirect auth= proxy= cookie=",
+    ]
+  }
+}
+
+// net/http's TestClientCopyHostOnRedirect (go1.26.11): a request's Host
+// override rides relative redirects and is dropped on an absolute one
+test "a Host override rides relative redirects only, as Go's TestClientCopyHostOnRedirect" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let base = "http://${l.addr()}"
+  let seen: Chan[Str] = Chan.new(8)
+  var r = http.router()
+  r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
+    seen.send("${req.path} ${req.host()}")
+    match req.path {
+      "/" => http.Response{status: 302, headers: {"Location": "/hop"}, body: b""}
+      "/hop" => http.Response{status: 302, headers: {"Location": "${base}/final"}, body: b""}
+      _ => http.text(200, "response body")
+    }
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("GET", base).with_host("virtual.example:1")).or_fault("get")
+    var got: List[Str] = []
+    while let Some(x) = seen.try_recv() {
+      got.push(x)
+    }
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "response body")
+    expect(got) == ["/ virtual.example:1", "/hop virtual.example:1", "/final ${l.addr()}"]
+  }
+}
+
+// net/http's TestClientStripHeadersOnPostToGetRedirect (go1.26.11): a POST
+// that a 302 turns into a GET drops its Content-* fields
+test "a POST redirected to a GET drops its Content- fields, as Go's TestClientStripHeadersOnPostToGetRedirect" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Chan[Str] = Chan.new(4)
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) -> http.Response {
+    if req.method == "POST" {
+      return http.redirect(req, "/redirected", 302)
+    }
+    http.text(200, "")
+  })
+  r.handle("/redirected", fn(req: http.Request) -> http.Response {
+    var bad: List[Str] = []
+    for (k, _) in req.headers {
+      if k.to_lower().starts_with("content-") {
+        bad.push(k)
+      }
+    }
+    seen.send("${req.method} ${bad.join(",")}")
+    http.text(200, "")
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let req = http.new_request("POST", "http://${l.addr()}/", body: b"hello world").with_header("Content-Encoding", "a").with_header("Content-Language", "b").with_header("Content-Type", "d")
+    let resp = http.client(os.net).send(req).or_fault("post")
+    expect((resp.status, seen.recv() ?? "")) == (200, "GET ")
+  }
+}
+
 test "net/http's TestPostRedirects and TestDeleteRedirects agree with the client (task #1643)" uses net {
   for m in RM_GO {
     let l = os.net.listen("127.0.0.1:0").or_fault("listen")

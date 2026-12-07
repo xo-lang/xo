@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- std/http: a `Request.with_host` Host is no longer sent on a redirect through an absolute `Location`, as Go's client; it rides relative redirects only. A program relying on the old rule sets the Host on the redirected request itself.
 - std/http: `Request.cookie("")` is none, as Go's `Request.Cookie("")`; it returned the first cookie.
 - Fix (std/http; task #1652): `http.cross_origin(trusted: ...)` refuses an origin Go's url.Parse refuses (a space or control byte in the host, a bad escape, a bad port, an open bracket) with Go's error text; it accepted them.
 - Fix (xo test; task #1652): `xo test --since=BASE --std-module=std/M` no longer selects the tests of std/native/M_test.xo, which that run does not have; a change touching only that file failed with `no tests in the std module` (--fail-empty). Such a change now runs every std/M test.

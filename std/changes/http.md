@@ -1,5 +1,19 @@
 # std/http changes
 
+## 2026-12-06: fix: a with_host override is dropped on an absolute redirect, as Go's Client
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1652 (net/http's TestClientCopyHostOnRedirect)
+- Go reference: net/http client.go Client.do, the redirect's host (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a Host override rides relative redirects only, as Go's TestClientCopyHostOnRedirect" (fails before the fix)
+
+A request's `with_host` Host went on every redirect to the first host,
+including one through an absolute `Location`; Go sends it only on a redirect
+whose `Location` is relative, so an absolute `Location` now gets its own
+host. Decision 0792 supersedes 0541 item 3.
+
 ## 2026-12-06: fix: Request.cookie("") is none, as Go's Request.Cookie
 
 - Kind: fix

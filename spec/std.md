@@ -2827,7 +2827,8 @@ place of the URL's host ("" keeps the URL's). `with_verify_conn(f)` is `tls.Conf
 certificates (leaf first) after the handshake and the verification mode's own check, before any request byte; an `Err`
 text fails the connection with that text; it runs once per new connection. A client with a server name or hook is its own
 pool key. `Request.with_host(host)` is Go's `Request.Host`: the Host of HTTP/1.1 and the `:authority` of HTTP/2 for the
-first host's requests, while the connection and the TLS name stay the URL's (decision 0541).
+request and each redirect whose `Location` is relative (an absolute `Location` drops it, as Go's `Client.Do`), while the
+connection and the TLS name stay the URL's (decisions 0541 and 0792).
 
 `with_verify(v)` selects how https checks the server's certificate (Go's `InsecureSkipVerify` for `Verify.None`;
 `Verify.ChainOnly` checks the chain against the roots but not the name; the default is `Verify.Full`). It is UNSAFE
