@@ -22,11 +22,6 @@
 //
 // Skipped, with reasons:
 //
-//	stringURLTests, requritests         construct URL values directly, not
-//	                                    from text (std builds them in Go;
-//	                                    the parse rows cover the round trip)
-//	TestURLRedacted                     the same: URL values, and redacted
-//	                                    userinfo is in std's own tests
 //	TestQueryValues, TestParseQueryLimits, TestParseStrictIpv6,
 //	TestShouldEscape, TestStarRequest, TestJSON, TestGob,
 //	TestURLErrorImplementsNetError      internals or Go-only values
@@ -125,6 +120,23 @@ func main() {
 	add("URL_ENCODE", "encode", []string{"TestEncodeQuery"}, encode)
 
 	add("URL_JOIN", "join", []string{"TestJoinPath"}, joinRows(file))
+
+	// the tables that build URL values directly; their want is Go's, and
+	// the reference must agree with it
+	addURL := func(name, kind string, tests []string, rows []row) {
+		answers := askAll(ref, kind, rows)
+		for i := range rows {
+			got := string(answers[i])
+			if got != "ok "+rows[i].want {
+				check(fmt.Errorf("%s %q: the reference answered %q, go's table wants %q", name, rows[i].fields, got, "ok "+rows[i].want))
+			}
+			rows[i].want = got
+		}
+		groups = append(groups, &group{name: name, tests: tests, rows: rows})
+	}
+	addURL("URL_STRING", "string", []string{"TestURLString"}, stringURLRows(file))
+	addURL("URL_REDACTED", "redacted", []string{"TestURLRedacted"}, redactedRows(file))
+	addURL("URL_REQUESTURI", "requ", []string{"TestRequestURI"}, requriRows(file))
 	out := render(groups)
 	if *write {
 		dir := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "urlgotests")
@@ -135,6 +147,140 @@ func main() {
 		return
 	}
 	os.Stdout.WriteString(out)
+}
+
+// urlSpec is a url.URL composite literal as the reference's fixed field
+// list (scheme, opaque, user, has_user, has_pass, password, host, path,
+// raw_path, raw_query, force_query, fragment, raw_fragment, omit_host).
+func urlSpec(e ast.Expr) ([]string, bool) {
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = u.X
+	}
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return nil, false
+	}
+	f := make([]string, 14)
+	for _, el := range cl.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return nil, false
+		}
+		id, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			return nil, false
+		}
+		switch id.Name {
+		case "Scheme", "Opaque", "Host", "Path", "RawPath", "RawQuery", "Fragment", "RawFragment":
+			s, ok := strLit(kv.Value)
+			if !ok {
+				return nil, false
+			}
+			i := map[string]int{"Scheme": 0, "Opaque": 1, "Host": 6, "Path": 7, "RawPath": 8, "RawQuery": 9, "Fragment": 11, "RawFragment": 12}[id.Name]
+			f[i] = s
+		case "ForceQuery", "OmitHost":
+			b, ok := kv.Value.(*ast.Ident)
+			if !ok || (b.Name != "true" && b.Name != "false") {
+				return nil, false
+			}
+			i := 10
+			if id.Name == "OmitHost" {
+				i = 13
+			}
+			if b.Name == "true" {
+				f[i] = "1"
+			}
+		case "User":
+			call, ok := kv.Value.(*ast.CallExpr)
+			if !ok || len(call.Args) < 1 || len(call.Args) > 2 {
+				return nil, false
+			}
+			fn, ok := call.Fun.(*ast.Ident)
+			if !ok || (fn.Name != "User" && fn.Name != "UserPassword") {
+				return nil, false
+			}
+			name, ok := strLit(call.Args[0])
+			if !ok {
+				return nil, false
+			}
+			f[2], f[3] = name, "1"
+			if fn.Name == "UserPassword" {
+				pass, ok := strLit(call.Args[1])
+				if !ok {
+					return nil, false
+				}
+				f[4], f[5] = "1", pass
+			}
+		default:
+			return nil, false
+		}
+	}
+	return f, true
+}
+
+// keyedRow returns the row's url literal and want, keyed or positional.
+func keyedRow(cl *ast.CompositeLit) ([]string, string, bool) {
+	var urlExpr ast.Expr
+	var want string
+	haveURL, haveWant := false, false
+	for i, el := range cl.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			id, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			switch id.Name {
+			case "url":
+				urlExpr, haveURL = kv.Value, true
+			case "want", "out":
+				want, haveWant = strLit(kv.Value)
+			}
+			continue
+		}
+		if i == 0 {
+			urlExpr, haveURL = el, true
+		} else if i == 1 {
+			want, haveWant = strLit(el)
+		}
+	}
+	if !haveURL || !haveWant {
+		return nil, "", false
+	}
+	f, ok := urlSpec(urlExpr)
+	return f, want, ok
+}
+
+// stringURLRows reads stringURLTests.
+func stringURLRows(file string) []row {
+	var out []row
+	eachRow(file, "stringURLTests", func(cl *ast.CompositeLit) {
+		if f, want, ok := keyedRow(cl); ok {
+			out = append(out, row{fields: f, want: want})
+		}
+	})
+	return out
+}
+
+// requriRows reads requritests.
+func requriRows(file string) []row {
+	var out []row
+	eachRow(file, "requritests", func(cl *ast.CompositeLit) {
+		if f, want, ok := keyedRow(cl); ok {
+			out = append(out, row{fields: f, want: want})
+		}
+	})
+	return out
+}
+
+// redactedRows reads TestURLRedacted's cases.
+func redactedRows(file string) []row {
+	var out []row
+	eachLocalRow(file, "TestURLRedacted", "cases", func(cl *ast.CompositeLit) {
+		if f, want, ok := keyedRow(cl); ok {
+			out = append(out, row{fields: f, want: want})
+		}
+	})
+	return out
 }
 
 func rowsOf(ss []string) []row {
@@ -481,6 +627,15 @@ func render(groups []*group) string {
 				}
 				fmt.Fprintf(&b, "\t(%s, [%s], %s),\n", xoStr(r.fields[0]), strings.Join(elems, ", "), xoStr(r.want))
 			}
+		case "URL_STRING", "URL_REDACTED", "URL_REQUESTURI":
+			b.WriteString("const " + g.name + ": List[(List[Str], Str)] = [\n")
+			for _, r := range g.rows {
+				var fs []string
+				for _, s := range r.fields {
+					fs = append(fs, xoStr(s))
+				}
+				fmt.Fprintf(&b, "\t([%s], %s),\n", strings.Join(fs, ", "), xoStr(r.want))
+			}
 		default:
 			if len(g.rows) > 0 && len(g.rows[0].fields) == 2 {
 				b.WriteString("const " + g.name + ": List[(Str, Str, Str)] = [\n")
@@ -658,6 +813,40 @@ test "go's EncodeQuery table answers as go does (task #1644)" {
     let got = "ok " + v.encode()
     if got != want {
       bad.push("encode: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  u_bad(bad)
+}
+
+fn u_from(f: List[Str]) -> url.Url {
+  let user = if f[3] != "1" {
+    None
+  } else if f[4] == "1" {
+    Some(url.Userinfo{username: f[2], password: Some(f[5])})
+  } else {
+    Some(url.Userinfo{username: f[2]})
+  }
+  url.Url{scheme: f[0], opaque: f[1], user: user, host: f[6], path: f[7], raw_path: f[8], raw_query: f[9], omit_host: f[13] == "1", force_query: f[10] == "1", fragment: f[11], raw_fragment: f[12]}
+}
+
+test "go's URL value tables answer as go does (task #1644)" {
+  var bad: List[Str] = []
+  for (f, want) in URL_STRING {
+    let got = "ok " + u_from(f).display()
+    if got != want {
+      bad.push("string: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  for (f, want) in URL_REDACTED {
+    let got = "ok " + u_from(f).redacted()
+    if got != want {
+      bad.push("redacted: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  for (f, want) in URL_REQUESTURI {
+    let got = "ok " + u_from(f).request_uri()
+    if got != want {
+      bad.push("request uri: got ${got.quote()}, go ${want.quote()}")
     }
   }
   u_bad(bad)

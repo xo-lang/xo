@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Test (std/url; task #1644): net/url's URL value tables (stringURLTests, TestURLRedacted, requritests) in the urlgotests corpus, with the reference agreeing with Go's own wants
 - Test (std/sql; task #1668): mattn/go-sqlite3 v1.14.53's nil-blob, empty-blob and NUL-text storage classes as rows of std/sqlite_test.xo, run through std/sql's sqlite driver (TestNull, TestStringContainingZero, TestNilAndEmptyBytes, TestInsertNilByteSlice)
 - Test (std/sql; task #1668): pgtype v5.11.0's text array literal table as a block of std/native/llrt/pg_test.xo, answered by pgtype's own Map.Scan; several-dimension and bounded literals are pinned as the driver's documented Text fallback
 - Perf (std/ui; task #1671): a Scope's commit no longer copies its message log: every receive through a Scope copied up to 2 x keep log entries; bench/perf/uicommit runs in 0.475 of the time (xo bench --ab, linux/arm64).

@@ -132,6 +132,12 @@ func corpus(kind string, in []byte) (string, bool) {
 		// the Host field itself, as TestURLHostnameAndPort builds it
 		u := &url.URL{Host: f[0]}
 		return "ok " + u.Hostname() + "|" + u.Port(), true
+	case "string":
+		return "ok " + urlFrom(f).String(), true
+	case "redacted":
+		return "ok " + urlFrom(f).Redacted(), true
+	case "requ":
+		return "ok " + urlFrom(f).RequestURI(), true
 	case "encode":
 		var v url.Values = url.Values{}
 		for i := 0; i+1 < len(f); i += 2 {
@@ -146,6 +152,31 @@ func corpus(kind string, in []byte) (string, bool) {
 		return "ok " + s, true
 	}
 	return "", false
+}
+
+// urlFrom builds a URL from the field list scripts/urlgotests sends: the
+// fields of url.URL its tables set, in a fixed order.
+func urlFrom(f []string) *url.URL {
+	u := &url.URL{
+		Scheme:      f[0],
+		Opaque:      f[1],
+		Host:        f[6],
+		Path:        f[7],
+		RawPath:     f[8],
+		RawQuery:    f[9],
+		ForceQuery:  f[10] == "1",
+		Fragment:    f[11],
+		RawFragment: f[12],
+		OmitHost:    f[13] == "1",
+	}
+	if f[3] == "1" {
+		if f[4] == "1" {
+			u.User = url.UserPassword(f[2], f[5])
+		} else {
+			u.User = url.User(f[2])
+		}
+	}
+	return u
 }
 
 func main() {

@@ -327,6 +327,40 @@ const URL_JOIN: List[(Str, List[Str], Str)] = [
 	("", ["../a"], "ok a"),
 ]
 
+/// go: TestURLString
+const URL_STRING: List[(List[Str], Str)] = [
+	(["http", "", "", "", "", "", "www.google.com", "search", "", "", "", "", "", ""], "ok http://www.google.com/search"),
+	(["", "", "", "", "", "", "", "this:that", "", "", "", "", "", ""], "ok ./this:that"),
+	(["", "", "", "", "", "", "", "here/this:that", "", "", "", "", "", ""], "ok here/this:that"),
+	(["http", "", "", "", "", "", "www.google.com", "this:that", "", "", "", "", "", ""], "ok http://www.google.com/this:that"),
+]
+
+/// go: TestURLRedacted
+const URL_REDACTED: List[(List[Str], Str)] = [
+	(["http", "", "user", "1", "1", "password", "host.tld", "this:that", "", "", "", "", "", ""], "ok http://user:xxxxx@host.tld/this:that"),
+	(["http", "", "user", "1", "", "", "host.tld", "this:that", "", "", "", "", "", ""], "ok http://user@host.tld/this:that"),
+	(["http", "", "", "1", "1", "password", "host.tld", "this:that", "", "", "", "", "", ""], "ok http://:xxxxx@host.tld/this:that"),
+	(["http", "", "", "", "", "", "host.tld", "this:that", "", "", "", "", "", ""], "ok http://host.tld/this:that"),
+	(["", "", "", "", "", "", "", "", "", "", "", "", "", ""], "ok "),
+]
+
+/// go: TestRequestURI
+const URL_REQUESTURI: List[(List[Str], Str)] = [
+	(["http", "", "", "", "", "", "example.com", "", "", "", "", "", "", ""], "ok /"),
+	(["http", "", "", "", "", "", "example.com", "/a b", "", "", "", "", "", ""], "ok /a%20b"),
+	(["http", "/%2F/%2F/", "", "", "", "", "example.com", "", "", "", "", "", "", ""], "ok /%2F/%2F/"),
+	(["http", "//other.example.com/%2F/%2F/", "", "", "", "", "example.com", "", "", "", "", "", "", ""], "ok http://other.example.com/%2F/%2F/"),
+	(["http", "", "", "", "", "", "example.com", "/////", "/%2F/%2F/", "", "", "", "", ""], "ok /%2F/%2F/"),
+	(["http", "", "", "", "", "", "example.com", "/////", "/WRONG/", "", "", "", "", ""], "ok /////"),
+	(["http", "", "", "", "", "", "example.com", "/a b", "", "q=go+language", "", "", "", ""], "ok /a%20b?q=go+language"),
+	(["http", "", "", "", "", "", "example.com", "/a b", "/a b", "q=go+language", "", "", "", ""], "ok /a%20b?q=go+language"),
+	(["http", "", "", "", "", "", "example.com", "/a?b", "/a?b", "q=go+language", "", "", "", ""], "ok /a%3Fb?q=go+language"),
+	(["myschema", "opaque", "", "", "", "", "", "", "", "", "", "", "", ""], "ok opaque"),
+	(["myschema", "opaque", "", "", "", "", "", "", "", "q=go+language", "", "", "", ""], "ok opaque?q=go+language"),
+	(["http", "", "", "", "", "", "example.com", "//foo", "", "", "", "", "", ""], "ok //foo"),
+	(["http", "", "", "", "", "", "example.com", "/foo", "", "", "1", "", "", ""], "ok /foo?"),
+]
+
 fn u_bad(bad: List[Str]) {
   if !bad.is_empty() {
     fault("${bad.len()} cases differ, first: ${bad[0]}")
@@ -456,6 +490,40 @@ test "go's EncodeQuery table answers as go does (task #1644)" {
     let got = "ok " + v.encode()
     if got != want {
       bad.push("encode: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  u_bad(bad)
+}
+
+fn u_from(f: List[Str]) -> url.Url {
+  let user = if f[3] != "1" {
+    None
+  } else if f[4] == "1" {
+    Some(url.Userinfo{username: f[2], password: Some(f[5])})
+  } else {
+    Some(url.Userinfo{username: f[2]})
+  }
+  url.Url{scheme: f[0], opaque: f[1], user: user, host: f[6], path: f[7], raw_path: f[8], raw_query: f[9], omit_host: f[13] == "1", force_query: f[10] == "1", fragment: f[11], raw_fragment: f[12]}
+}
+
+test "go's URL value tables answer as go does (task #1644)" {
+  var bad: List[Str] = []
+  for (f, want) in URL_STRING {
+    let got = "ok " + u_from(f).display()
+    if got != want {
+      bad.push("string: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  for (f, want) in URL_REDACTED {
+    let got = "ok " + u_from(f).redacted()
+    if got != want {
+      bad.push("redacted: got ${got.quote()}, go ${want.quote()}")
+    }
+  }
+  for (f, want) in URL_REQUESTURI {
+    let got = "ok " + u_from(f).request_uri()
+    if got != want {
+      bad.push("request uri: got ${got.quote()}, go ${want.quote()}")
     }
   }
   u_bad(bad)

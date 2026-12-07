@@ -1,3 +1,13 @@
+## 2026-12-06: test: the URL value tables (stringURLTests, TestURLRedacted, requritests) (task #1644)
+
+- Kind: test (task #1644)
+- Go reference: internal/goref/neturl kinds string, redacted and requ build Go's url.URL from the table's own fields (Scheme, Opaque, User or UserPassword, Host, Path, RawPath, RawQuery, ForceQuery, Fragment, RawFragment, OmitHost) and answer URL.String, URL.Redacted and URL.RequestURI; for every row the reference must agree with the table's want at generation
+- Rows: 4 stringURLTests (a path without a leading slash, a relative first segment carrying a colon, a scheme and host), 4 TestURLRedacted (a password shown as xxxxx, an empty password, an empty username, none) and 12 requritests (an empty path as "/", a RawPath that wins, an opaque URL, a query); the corpus's u_from builds std's Url from the same fields
+- Test: internal/stdtest/testdata/corpus/urlgotests, 10 passed on arm64 and LLVM; rewriting one redacted answer fails the corpus (with --count=1: the corpus cache does not notice testdata edits)
+- gotestparity: TestURLString, TestURLRedacted and TestRequestURI join net/url's cited tests (attributed to std/http)
+- Shipped in: not yet released
+
+
 # std/url changes
 
 ## 2026-12-06: test: Go's net/url exported-API tables as a corpus
