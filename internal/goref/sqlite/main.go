@@ -16,13 +16,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"time"
-	"strconv"
 	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 	"unsafe"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
@@ -108,6 +108,7 @@ func answerTypes() string {
 		"CREATE TABLE foo(id INTEGER, b BOOLEAN, t TEXT, r REAL, bl BLOB, n)",
 		"INSERT INTO foo(id, b, t, r, bl, n) VALUES (1, ?, ?, ?, ?, NULL)",
 		"INSERT INTO foo(id, b, t, r, bl, n) VALUES (2, ?, ?, ?, ?, ?)",
+		"INSERT INTO foo(id, b, t, r, bl, n) VALUES (3, ?, ?, ?, ?, ?)",
 	}
 	if _, err := db.ExecContext(ctx, stmts[0]); err != nil {
 		return "err create " + err.Error()
@@ -116,6 +117,11 @@ func answerTypes() string {
 		return "err insert " + err.Error()
 	}
 	if _, err := db.ExecContext(ctx, stmts[2], false, "", 0.0, []byte{}, "nonsense"); err != nil {
+		return "err insert " + err.Error()
+	}
+	// TestNilAndEmptyBytes and TestInsertNilByteSlice: a nil blob is NULL;
+	// TestStringContainingZero: a text with a NUL byte keeps it
+	if _, err := db.ExecContext(ctx, stmts[3], nil, "a\x00b", nil, nil, nil); err != nil {
 		return "err insert " + err.Error()
 	}
 	var sb strings.Builder
@@ -127,6 +133,9 @@ func answerTypes() string {
 		"SELECT x'ff'",
 		"SELECT NULL",
 		"SELECT 1=1",
+		"SELECT bl FROM foo WHERE id = 3",
+		"SELECT t FROM foo WHERE id = 3",
+		"SELECT x''",
 	}
 	for _, q := range qs {
 		rows, err := db.QueryContext(ctx, q)

@@ -1,3 +1,13 @@
+## 2026-12-06: test: mattn's nil, empty and NUL storage classes (task #1668)
+
+- Kind: test (task #1668)
+- Found by: mattn/go-sqlite3 v1.14.53's TestNull, TestStringContainingZero, TestNilAndEmptyBytes and TestInsertNilByteSlice
+- Go reference: internal/goref/sqlite kind types, now one row more: a third insert binds a NULL blob, a text with a NUL byte, and NULLs; three queries read the nil blob as null, the NUL text back, and an empty blob (SELECT x'')
+- Test: std/sqlite_test.xo's "values scan as mattn's storage classes", which runs the same procedure through std/sql's sqlite driver (--real), arm64 and LLVM; corrupting the expected NUL text fails it
+- Note: the ranked batch below named mattn tests TestString, TestBlob, TestInt, TestNil and TestNullTime, which v1.14.53 does not have; these are the real conversion tests, and TestNull's SELECT 3.141592 was already a row
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: pgtype's date/time text tables, and the offset and rounding they exposed (task #1668)
 
 - Kind: test (task #1668)
@@ -19,7 +29,7 @@
 - Go reference: go-sql-driver/mysql v1.10.1, pgx v5.12.0, mattn/go-sqlite3 v1.14.53 and database/sql (go1.26.11), each through internal/goref
 - Test: every listed table passes on arm64 and LLVM (--real where it dials); each has a failing negative control
 - Skips: convertAssign and the Null* types (unexported; std declares neither), driver.DefaultParameterConverter and IsValue (std has no parameter-converter API), pgtype's binary codecs and live-server round trips (std sends text parameters and reads text results; binary COPY is not implemented), and unexported driver internals
-- Next ranked batch: (1) pgtype's text date/time parse tables (ParseTextDateTime 26, RoundFraction 12, Errors 32, YearWidth 3, DateCodecDecodeText 7+10) through kind text, the decoder std already runs; (2) pgtype's text array tables (ParseUntypedTextArray 12 and custom delimiter 2, CompositeTextScanner 4, ArrayCodecEncodeText 4) over SqlValue.Array; (3) mattn's remaining storage-class tests (TestString, TestBlob, TestInt, TestNil, TestNullTime) as sqlite rows; (4) database/sql's conversion tests stay skipped
+- Next ranked batch: (1) pgtype's text date/time parse tables (ParseTextDateTime 26, RoundFraction 12, Errors 32, YearWidth 3, DateCodecDecodeText 7+10) through kind text, the decoder std already runs; (2) pgtype's text array tables (ParseUntypedTextArray 12 and custom delimiter 2, CompositeTextScanner 4, ArrayCodecEncodeText 4) over SqlValue.Array; (3) mattn's remaining storage-class tests (TestNull, TestStringContainingZero, TestNilAndEmptyBytes, TestInsertNilByteSlice) as sqlite rows; (4) database/sql's conversion tests stay skipped
 - Shipped in: not yet released
 
 
