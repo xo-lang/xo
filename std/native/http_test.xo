@@ -3572,6 +3572,77 @@ test "file_server on Go's TestServeFileRejectsInvalidSuffixLengths rows answers 
   expect(bad) == []
 }
 
+
+// net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
+// the -short count): ten GETs of an empty body go over one connection. The
+// server answers each request with a Content-Length 0 reply and counts the
+// connections it accepted
+test "a client reuses its connection after an empty response body, as Go's TestTransportReuseConnEmptyResponseBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let conns: Chan[Int] = Chan.new(16)
+  scope s {
+    s.spawn_background(fn() {
+      var n = 0
+      while {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        n += 1
+        conns.send(n)
+        s.spawn_background(fn() {
+          var pending = ""
+          while {
+            match c.read(4096) {
+              Ok(Some(b)) => pending = pending + b.to_str_lossy()
+              _ => break
+            }
+            while pending.contains("\r\n\r\n") {
+              let i = pending.find("\r\n\r\n") ?? 0
+              pending = pending[i + 4..]
+              c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").ignore_err("the client may close first")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let client = http.client(os.net)
+    var statuses: List[Int] = []
+    for _ in 0..10 {
+      statuses.push(client.get("http://${l.addr()}/").map(fn(r) { r.status }).ok() ?? 0)
+    }
+    var accepted = 0
+    while {
+      match conns.try_recv() {
+        Some(n) => accepted = n
+        None => break
+      }
+    }
+    expect((statuses.filter(fn(x) { x == 200 }).len(), accepted)) == (10, 1)
+  }
+}
+
+// net/http's TestTransportTreat101Terminal (go1.26.11, HTTP/1): a 101
+// Switching Protocols reply is the response, the bytes after it are not
+// read as a second response
+test "a 101 reply is the client's response, as Go's TestTransportTreat101Terminal" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.read(4096).ignore_err("the request bytes are not inspected")
+      c.write(b"HTTP/1.1 101 Switching Protocols\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n").ignore_err("the client may close first")
+      c.close()
+    })
+    let got = match http.client(os.net).get("http://${l.addr()}/") {
+      Ok(resp) => "${resp.status}"
+      Err(e) => "${e}"
+    }
+    expect(got) == "101"
+  }
+}
+
 // The client's response head cap (decision #764, Go's
 // Transport.MaxResponseHeaderBytes): a head of exactly the cap is read, one
 // byte more fails with the cap in Go's text, even when one write brings the
