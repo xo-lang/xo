@@ -590,10 +590,9 @@ fn h1_body_allowed(status: Int) -> Bool {
 /// close=0|1 h=... body=HEX tr=...". The request method is the two byte
 /// big endian length and then its bytes, as the goref reads it.
 fn h1_response_answer(method: Str, msg: Bytes) -> Str {
-  let s = match msg.to_str() {
-    Some(v) => v
-    None => return "bad"
-  }
+  // the bytes as the client's read buffer holds them (hclient.input): a
+  // body need not be UTF-8 (TestReadResponse's gzip case, task #1643)
+  let s = rt.cast[Bytes, Str](msg)
   let p = parse_response(s, true, method)
   if p.res != OK {
     return "bad"
@@ -847,3 +846,215 @@ test "std/http's response head fields (obs-fold, control bytes, odd separators) 
   let msg = (s + "\r\n").bytes()
   g.expect("response", h1_response_input(method, msg), h1_response_answer(method, msg))
 }
+
+// BEGIN scripts/httpgotests wire rows
+// net/http's HTTP/1.1 read tables (go1.26.11; Go's net/http tests are
+// Copyright 2009 The Go Authors, BSD-style license) through this parser
+// (task #1643, part 2): TestReadRequest's reqTests, TestReadRequest_Bad's
+// badRequestTests, TestReadResponse's respTests (to the method of each
+// case's Request) and TestReadResponseErrors' cases, each answered by
+// internal/goref/http (net/http's ReadRequest with its server's checks,
+// or ReadResponse) as the task #1489 rows above. 0 table elements whose
+// message is built at run time are not here. Do not edit: regenerate with
+// go run ./scripts/httpgotests -write.
+
+/// (Go test, kind, the response's request method, message hex, Go's answer)
+const H1_GO: List[(Str, Str, Str, Str, Str)] = [
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "47455420687474703a2f2f7777772e746563686372756e63682e636f6d2f20485454502f312e310d0a486f73743a207777772e746563686372756e63682e636f6d0d0a557365722d4167656e743a2046616b650d0a4163636570743a20746578742f68746d6c2c6170706c69636174696f6e2f7868746d6c2b786d6c2c6170706c69636174696f6e2f786d6c3b713d302e392c2a2f2a3b713d302e380d0a4163636570742d4c616e67756167653a20656e2d75732c656e3b713d302e350d0a4163636570742d456e636f64696e673a20677a69702c6465666c6174650d0a4163636570742d436861727365743a2049534f2d383835392d312c7574662d383b713d302e372c2a3b713d302e370d0a4b6565702d416c6976653a203330300d0a436f6e74656e742d4c656e6774683a20370d0a50726f78792d436f6e6e656374696f6e3a206b6565702d616c6976650d0a0d0a6162636465660a3f3f3f", "ok m=GET t=http://www.techcrunch.com/ p=1.1 host=www.techcrunch.com clen=7 chunked=0 close=0 h=Accept=746578742f68746d6c2c6170706c69636174696f6e2f7868746d6c2b786d6c2c6170706c69636174696f6e2f786d6c3b713d302e392c2a2f2a3b713d302e38|Accept-Charset=49534f2d383835392d312c7574662d383b713d302e372c2a3b713d302e37|Accept-Encoding=677a69702c6465666c617465|Accept-Language=656e2d75732c656e3b713d302e35|Content-Length=37|Keep-Alive=333030|Proxy-Connection=6b6565702d616c697665|User-Agent=46616b65 body=6162636465660a tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "474554202f20485454502f312e310d0a486f73743a20666f6f2e636f6d0d0a0d0a", "ok m=GET t=/ p=1.1 host=foo.com clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "474554202f2f7573657240686f73742f69732f61637475616c6c792f612f706174682f20485454502f312e310d0a486f73743a20746573740d0a0d0a", "ok m=GET t=//user@host/is/actually/a/path/ p=1.1 host=test clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "474554202e2e2f2e2e2f2e2e2f2e2e2f6574632f70617373776420485454502f312e310d0a486f73743a20746573740d0a0d0a", "bad"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "4745542020485454502f312e310d0a486f73743a20746573740d0a0d0a", "bad"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "504f5354202f20485454502f312e310d0a486f73743a20666f6f2e636f6d0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0a330d0a666f6f0d0a330d0a6261720d0a300d0a547261696c65722d4b65793a20547261696c65722d56616c75650d0a0d0a", "ok m=POST t=/ p=1.1 host=foo.com clen=-1 chunked=1 close=0 h= body=666f6f626172 tr=Trailer-Key=547261696c65722d56616c7565"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "504f5354202f20485454502f312e310d0a486f73743a20666f6f2e636f6d0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a436f6e74656e742d4c656e6774683a20393939390d0a0d0a330d0a666f6f0d0a330d0a6261720d0a300d0a0d0a", "ok m=POST t=/ p=1.1 host=foo.com clen=-1 chunked=1 close=0 h= body=666f6f626172 tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "504f5354202f20485454502f312e310d0a486f73743a20666f6f2e636f6d0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a436f6e74656e742d4c656e6774683a206e6f746469676974730d0a0d0a330d0a666f6f0d0a330d0a6261720d0a300d0a0d0a", "bad"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "434f4e4e454354207777772e676f6f676c652e636f6d3a34343320485454502f312e310d0a0d0a", "ok m=CONNECT t=www.google.com:443 p=1.1 host=www.google.com:443 clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "434f4e4e454354203132372e302e302e313a3630363020485454502f312e310d0a0d0a", "ok m=CONNECT t=127.0.0.1:6060 p=1.1 host=127.0.0.1:6060 clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "434f4e4e454354202f5f676f5250435f20485454502f312e310d0a0d0a", "ok m=CONNECT t=/_goRPC_ p=1.1 host= clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "4e4f54494659202a20485454502f312e310d0a5365727665723a20666f6f0d0a0d0a", "bad"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "4f5054494f4e53202a20485454502f312e310d0a5365727665723a20666f6f0d0a0d0a", "bad"),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "474554202f20485454502f312e310d0a486f73743a206973737565383236312e636f6d0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a", "ok m=GET t=/ p=1.1 host=issue8261.com clen=0 chunked=0 close=1 h=Connection=636c6f7365 body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "48454144202f20485454502f312e310d0a486f73743a206973737565383236312e636f6d0d0a436f6e6e656374696f6e3a20636c6f73650d0a436f6e74656e742d4c656e6774683a20300d0a0d0a", "ok m=HEAD t=/ p=1.1 host=issue8261.com clen=0 chunked=0 close=1 h=Connection=636c6f7365|Content-Length=30 body= tr="),
+  // go: TestReadRequest
+  ("TestReadRequest", "request", "", "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a", "ok m=PRI t=* p=2.0 host= clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadRequest_Bad
+  ("TestReadRequest_Bad", "request", "", "434f4e4e454354205b5d25323025343825353425353425353025326625333125326525333125306125346425373925343825363525363125363425363525373225336125323025333125333225333325306125306120485454502f312e300d0a0d0a", "bad"),
+  // go: TestReadRequest_Bad
+  ("TestReadRequest_Bad", "request", "", "504f5354202f20485454502f312e310d0a436f6e74656e742d4c656e6774683a20330d0a436f6e74656e742d4c656e6774683a20340d0a0d0a6162630d0a0d0a", "bad"),
+  // go: TestReadRequest_Bad
+  ("TestReadRequest_Bad", "request", "", "48454144202f20485454502f312e310d0a486f73743a20666f6f0d0a436f6e74656e742d4c656e6774683a20340d0a436f6e74656e742d4c656e6774683a20350d0a0d0a313233340d0a0d0a", "bad"),
+  // go: TestReadRequest_Bad
+  ("TestReadRequest_Bad", "request", "", "474554202f20485454502f312e310d0a20486f73743a20666f6f0d0a0d0a", "bad"),
+  // go: TestReadRequest_Bad
+  ("TestReadRequest_Bad", "request", "", "474554202f20485454502f312e310d0a09486f73743a20666f6f0d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a426f647920686572650a", "ok s=200 clen=-1 chunked=0 close=1 h=Connection=636c6f7365 body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a0d0a426f647920686572650a", "ok s=200 clen=-1 chunked=0 close=1 h= body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323034204e6f20436f6e74656e740d0a0d0a426f64792073686f756c64206e6f742062652072656164210a", "ok s=204 clen=0 chunked=0 close=0 h= body= tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a436f6e74656e742d4c656e6774683a2031300d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a426f647920686572650a", "ok s=200 clen=10 chunked=0 close=1 h=Connection=636c6f7365|Content-Length=3130 body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0a30610d0a426f647920686572650a0d0a30390d0a636f6e74696e7565640d0a300d0a0d0a", "ok s=200 clen=-1 chunked=1 close=0 h= body=426f647920686572650a636f6e74696e756564 tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a547261696c65723a20436f6e74656e742d4d44352c20436f6e74656e742d536f75726365730d0a436f6e74656e742d4c656e6774683a2031300d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a426f647920686572650a", "ok s=200 clen=10 chunked=0 close=1 h=Connection=636c6f7365|Content-Length=3130|Trailer=436f6e74656e742d4d44352c20436f6e74656e742d536f7572636573 body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a436f6e74656e742d4c656e6774683a2031300d0a0d0a30610d0a426f647920686572650a0d0a300d0a0d0a", "ok s=200 clen=-1 chunked=1 close=0 h= body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a436f6e74656e742d4c656e6774683a203235360d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a203235360d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a0d0a", "ok s=200 clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a20300d0a0d0a", "ok s=200 clen=0 chunked=0 close=0 h=Content-Length=30 body= tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020333033200d0a0d0a", "ok s=303 clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e30203330330d0a0d0a", "ok s=303 clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323036205061727469616c20436f6e74656e740a436f6e6e656374696f6e3a20636c6f73650a436f6e74656e742d547970653a206d756c7469706172742f6279746572616e6765733b20626f756e646172793d313861373536303863386634376365660a0a736f6d6520626f6479", "ok s=206 clen=-1 chunked=0 close=1 h=Content-Type=6d756c7469706172742f6279746572616e6765733b20626f756e646172793d31386137353630386338663437636566 body=736f6d6520626f6479 tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a426f647920686572650a", "ok s=200 clen=-1 chunked=0 close=1 h=Connection=636c6f7365 body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323036205061727469616c20436f6e74656e740d0a436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d7574662d380d0a4163636570742d52616e6765733a2062797465730d0a436f6e74656e742d52616e67653a20627974657320302d352f313836320d0a436f6e74656e742d4c656e6774683a20360d0a0d0a666f6f626172", "ok s=206 clen=6 chunked=0 close=0 h=Accept-Ranges=6279746573|Content-Length=36|Content-Range=627974657320302d352f31383632|Content-Type=746578742f706c61696e3b20636861727365743d7574662d38 body=666f6f626172 tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a203235360d0a436f6e6e656374696f6e3a206b6565702d616c6976652c20636c6f73650d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a203235360d0a436f6e6e656374696f6e3a206b6565702d616c6976650d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a", "bad"),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a5472616e736665722d456e636f64696e673a20626f6775730d0a0d0a426f647920686572650a", "ok s=200 clen=-1 chunked=0 close=1 h= body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3020323030204f4b0d0a5472616e736665722d456e636f64696e673a20626f6775730d0a436f6e74656e742d4c656e6774683a2031300d0a0d0a426f647920686572650a", "ok s=200 clen=10 chunked=0 close=1 h=Content-Length=3130 body=426f647920686572650a tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d456e636f64696e673a20677a69700d0a436f6e74656e742d4c656e6774683a2032330d0a436f6e6e656374696f6e3a206b6565702d616c6976650d0a4b6565702d416c6976653a2074696d656f75743d373230300d0a0d0a1f8b080000000000000073f3f70700ab27d41a03000000", "ok s=200 clen=23 chunked=0 close=0 h=Connection=6b6565702d616c697665|Content-Encoding=677a6970|Content-Length=3233|Keep-Alive=74696d656f75743d37323030 body=1f8b080000000000000073f3f70700ab27d41a03000000 tr="),
+  // go: TestReadResponse
+  ("TestReadResponse", "response", "GET", "485454502f312e30202034303120556e617574686f72697a65640d0a436f6e74656e742d747970653a20746578742f68746d6c0d0a5757572d41757468656e7469636174653a204261736963207265616c6d3d22220d0a0d0a596f75722041757468656e7469636174696f6e206661696c65642e0d0a", "ok s=401 clen=-1 chunked=0 close=1 h=Content-Type=746578742f68746d6c|Www-Authenticate=4261736963207265616c6d3d2222 body=596f75722041757468656e7469636174696f6e206661696c65642e0d0a tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120333031204d6f766564205065726d616e656e746c790d0a466f6f3a20626172", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f322e30", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e312032305820556e6b6e6f776e0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31206162636420556e6b6e6f776e0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120e4ba8ce799be2fe4b8a4e799be204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e312020556e6b6e6f776e0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31206338204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31203078313264204d6f766564205065726d616e656e746c790d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a466f6f3a206261720d0a0d0a", "ok s=200 clen=-1 chunked=0 close=1 h=Foo=626172 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120303030204f4b0d0a466f6f3a206261720d0a0d0a", "ok s=0 clen=-1 chunked=0 close=1 h=Foo=626172 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120303031204f4b0d0a466f6f3a206261720d0a0d0a", "ok s=1 clen=-1 chunked=0 close=1 h=Foo=626172 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120343034204e4f54464f554e440d0a466f6f3a206261720d0a0d0a", "ok s=404 clen=-1 chunked=0 close=1 h=Foo=626172 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31203230204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31203030204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31202d3130204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e312031303030204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e312039393920446f6e650d0a466f6f3a206261720d0a0d0a", "ok s=999 clen=-1 chunked=0 close=1 h=Foo=626172 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31202d31204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31202d323030204f4b0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3220323030204f4b0d0a0d0a", "ok s=200 clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f322e3020323030204f4b0d0a0d0a", "ok s=200 clen=-1 chunked=0 close=1 h= body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e31303030303030303030303220323030204f4b0d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e2d3120323030204f4b0d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f412e4220323030204f4b0d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f3120323030204f4b0d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "687474702f312e3120323030204f4b0d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a2031300d0a436f6e74656e742d4c656e6774683a20370d0a0d0a476f70686572206865790d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a20370d0a436f6e74656e742d4c656e6774683a20370d0a0d0a476f70686572730d0a", "ok s=200 clen=7 chunked=0 close=0 h=Content-Length=37 body=476f7068657273 tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323031204f4b0d0a436f6e74656e742d4c656e6774683a20300d0a436f6e74656e742d4c656e6774683a20370d0a0d0a476f70686572730d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120333030204f4b0d0a436f6e74656e742d4c656e6774683a20300d0a436f6e74656e742d4c656e6774683a2030200d0a0d0a476f70686572730d0a", "ok s=300 clen=0 chunked=0 close=0 h=Content-Length=30 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a436f6e74656e742d4c656e6774683a0d0a436f6e74656e742d4c656e6774683a0d0a0d0a476f70686572730d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323036204f4b0d0a436f6e74656e742d4c656e6774683a0d0a436f6e74656e742d4c656e6774683a2030200d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a476f70686572730d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323034204f4b0d0a436f6e74656e742d4c656e6774683a20370d0a436f6e74656e742d4c656e6774683a20380d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323034204f4b0d0a436f6e74656e742d4c656e6774683a20330d0a436f6e74656e742d4c656e6774683a20330d0a0d0a", "ok s=204 clen=0 chunked=0 close=0 h=Content-Length=33 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120333034204f4b0d0a436f6e74656e742d4c656e6774683a203838300d0a436f6e74656e742d4c656e6774683a20310d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120333034204f4b0d0a436f6e74656e742d4c656e6774683a203936310d0a436f6e74656e742d4c656e6774683a203936310d0a0d0a", "ok s=304 clen=0 chunked=0 close=0 h=Content-Length=393631 body= tr="),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a20436f6e74656e742d747970653a20746578742f68746d6c0d0a466f6f3a206261720d0a0d0a", "bad"),
+  // go: TestReadResponseErrors
+  ("TestReadResponseErrors", "response", "GET", "485454502f312e3120323030204f4b0d0a09436f6e74656e742d747970653a20746578742f68746d6c0d0a466f6f3a206261720d0a0d0a", "bad"),
+]
+
+/// The rows whose answer is not net/http's.
+fn h1_go_check(rows: List[(Str, Str, Str, Str, Str)]) -> List[Str] {
+  var bad: List[Str] = []
+  for r in rows {
+    let msg = Bytes.from_hex(r.3).or_fault("hex")
+    let got = if r.1 == "request" { h1_request_answer(msg) } else { h1_response_answer(r.2, msg) }
+    if got != r.4 {
+      bad.push("${r.0} ${msg.to_str_lossy().quote()}: got ${got}, Go ${r.4}")
+    }
+  }
+  bad
+}
+
+test "net/http's HTTP/1.1 read tables agree with the parser (task #1643)" {
+  let bad = h1_go_check(H1_GO)
+  if !bad.is_empty() {
+    fault("${bad.len()} of ${H1_GO.len()} cases differ:\n${bad.join("\n")}")
+  }
+}
+
+test "the HTTP/1.1 read rows catch a wrong answer: every corrupted want differs (task #1643)" {
+  let bad = H1_GO.map(fn(r) -> (Str, Str, Str, Str, Str) { (r.0, r.1, r.2, r.3, r.4 + "!") })
+  let diff = h1_go_check(bad)
+  if diff.len() != H1_GO.len() {
+    fault("${H1_GO.len() - diff.len()} of ${H1_GO.len()} corrupted wants were not caught")
+  }
+}
+// END scripts/httpgotests wire rows

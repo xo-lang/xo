@@ -1,5 +1,20 @@
 # std/http changes
 
+## 2026-12-06: fix: the Router reads //foo, CONNECT paths and empty segments as Go's ServeMux
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1643 (net/http's TestFindHandler and TestServeMuxHandler through internal/stdtest/testdata/corpus/httpmuxgotests)
+- Go reference: net/http ServeMux (go1.26.11 server.go findHandler, pattern.go parsePattern, routing_tree.go matchPath)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "the Router matches //foo, CONNECT paths and empty segments as Go's ServeMux (task #1643)" (fails before the fix); the httpmuxgotests corpus (55 cases)
+
+Three differences from Go's ServeMux. A pattern dropped every leading slash, so `//foo` was `/foo` and
+registering both faulted as a conflict; it now drops one, and `//foo` is an empty segment (a wildcard, as
+Go's routing tree files it) and then `foo`. A `CONNECT` request's path was cleaned and answered with a 307
+(`/dir/..` to `/`); Go matches it as sent and only adds a trailing slash. And a `{name}` never took an empty
+segment, where Go's takes one between two slashes (a `CONNECT` to `/a//b` is the route `/a/{x}/b`).
+
 ## 2026-12-06: fix: a request's Cookie fields are read one by one
 
 - Kind: fix

@@ -1,5 +1,6 @@
 // Command httpgotests writes the corpus that runs net/http's own
-// exported-API table tests against std/http (task #1643, part 1: cookies).
+// exported-API table tests against std/http (task #1643; part 1: cookies,
+// part 2: the HTTP/1.1 read tables, wire.go; part 3: ServeMux, mux.go).
 // It reads the local GOROOT's src/net/http/cookie_test.go (go1.26.11 here)
 // with go/ast, copies each table's source into a Go program that answers
 // every case live through net/http's exported API (ParseCookie,
@@ -311,7 +312,8 @@ func run(write bool) error {
 	if parts := strings.SplitN(gv, ".", 3); len(parts) >= 2 {
 		gv = parts[0] + "." + parts[1]
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte("module httpgotests\n\ngo "+gv+"\n"), 0o644); err != nil {
+	goMod := "module httpgotests\n\ngo " + gv + "\n"
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(goMod), 0o644); err != nil {
 		return err
 	}
 	cmd := exec.Command("go", "run", ".")
@@ -328,19 +330,28 @@ func run(write bool) error {
 		return err
 	}
 	text := corpus(rows)
-	if !write {
-		fmt.Print(text)
-		return nil
-	}
 	root, err := repoRoot()
 	if err != nil {
 		return err
+	}
+	if !write {
+		fmt.Print(text)
+		if err := runWire(root, dir, runtime.Version(), false); err != nil {
+			return err
+		}
+		return runMux(root, dir, runtime.Version(), goMod, false)
 	}
 	cd := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "httpgotests")
 	if err := os.MkdirAll(cd, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(cd, "httpgotests_test.xo"), []byte(text), 0o644)
+	if err := os.WriteFile(filepath.Join(cd, "httpgotests_test.xo"), []byte(text), 0o644); err != nil {
+		return err
+	}
+	if err := runWire(root, dir, runtime.Version(), true); err != nil {
+		return err
+	}
+	return runMux(root, dir, runtime.Version(), goMod, true)
 }
 
 func corpus(rows []row) string {

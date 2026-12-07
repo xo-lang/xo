@@ -2017,7 +2017,12 @@ type Next = fn(Request) -> Response
   `GET /a` are two routes, and `new_request` keeps the method it is
   given. An empty segment in a pattern without a method (`/a//b`) is
   Go's reading of it, a segment matching any one non-empty segment
-  (`/a/x/b`, not `/a/b`). A conflict's message names each pattern as it
+  (`/a/x/b`, not `/a/b`); a pattern drops one leading slash, so `//foo`
+  is that empty segment and then `foo`, a route beside `/foo`. A request
+  path is cleaned (`/a/../b`, `//b`) and answered with a 307 to the clean
+  path, except a `CONNECT`'s, which is matched as sent (the 307 that adds
+  a trailing slash still applies); there an empty segment between two
+  slashes matches a `{name}` or empty segment, as Go's ServeMux. A conflict's message names each pattern as it
   was written. A request
   target `*` is 400 with `Connection: close` (the server answers
   `OPTIONS *` itself, before the Router). Registering a route that

@@ -126,6 +126,31 @@ test "go writeSetCookiesTests: domains and names" {
   expect(cookie_display(http.Cookie{name: "a\rb", value: "v"})) == ""
 }
 
+// Task #1643, from net/http's TestFindHandler and TestServeMuxHandler:
+// a pattern drops one leading slash, so //foo is an empty segment (a
+// wildcard, as Go's routing tree files the literal "") then foo, not /foo;
+// a CONNECT's path is matched as sent, not cleaned (the trailing slash
+// redirect still applies); and a wildcard takes an empty segment between
+// two slashes.
+fn mux_answer(r: http.Router, method: Str, target: Str) -> Str {
+  let resp = r.call(http.new_request(method, "http://example.com${target}"))
+  "${resp.status} ${resp.header("Location") ?? ""} ${resp.body.to_str_lossy()}"
+}
+
+test "the Router matches //foo, CONNECT paths and empty segments as Go's ServeMux (task #1643)" {
+  var r = http.router()
+  for p in ["/", "/foo", "//foo", "/dir/", "/a/{x}/b"] {
+    let q = p
+    r.handle(q, fn(_req: http.Request) -> http.Response { http.text(200, q) })
+  }
+  expect(mux_answer(r, "CONNECT", "//foo")) == "200  //foo"
+  expect(mux_answer(r, "GET", "//foo").starts_with("307 /foo "))
+  expect(mux_answer(r, "CONNECT", "/dir/..")) == "200  /dir/"
+  expect(mux_answer(r, "CONNECT", "/dir").starts_with("307 /dir/ "))
+  expect(mux_answer(r, "CONNECT", "/a//b")) == "200  /a/{x}/b"
+  expect(mux_answer(r, "CONNECT", "/a/")) == "200  /"
+}
+
 // Task #1643: a request with two Cookie fields reads each on its own, as
 // Go's readCookies (TestReadCookies' two-field rows): the Map joins them
 // with ", ", which is no cookie separator, and they read as one cookie

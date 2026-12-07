@@ -433,13 +433,16 @@ fn split_path(p: Str) -> List[Str] {
   out
 }
 
-/// The pieces of a path after its leading slashes, split at every slash and
+/// The pieces of a path after its leading slash, split at every slash and
 /// the empty last piece of a trailing slash kept ("/" is [""], "/a/" is
-/// ["a", ""]).
+/// ["a", ""], "//a" is ["", "a"]: Go's parsePattern and matchPath drop one
+/// slash, so the pattern `//foo` is an empty segment and then foo, not
+/// `/foo`, and a CONNECT to `//foo` (a path ServeMux does not clean) is
+/// matched as written, task #1643's TestFindHandler rows).
 fn req_pieces(p: Str) -> List[Str] {
   let b = p.bytes()
   var lo = 0
-  while lo < b.len() && b[lo] == 47 {
+  if lo < b.len() && b[lo] == 47 {
     lo += 1
   }
   var out: List[Str] = []
@@ -1414,7 +1417,11 @@ fn match_parts(route: Route, uparts: List[Str]) -> (Bool, Str) {
       }
       continue
     }
-    if part.is_empty() {
+    // a wildcard takes an empty segment between two slashes (Go's
+    // matchPath finds the literal "" as its wildcard child: a CONNECT to
+    // //foo is the route //foo or /{x}/foo, task #1643), not the empty
+    // piece of a trailing slash (Go's nextSegment reads that as "/")
+    if part.is_empty() && i == uparts.len() - 1 {
       return (false, "")
     }
     if s.is_int && Int.parse(part) is None && bad.is_empty() {
@@ -1473,7 +1480,9 @@ fn match_in(route: Route, p: Str, sb: List[Int]) -> (Bool, Str) {
       if e - a != s.lit.len() || !raw.mem_eq(raw.data(p) + a, raw.data(s.lit), e - a) {
         return (false, "")
       }
-    } else if e == a {
+    } else if e == a && k == n - 1 {
+      // a trailing slash's empty piece; an empty middle segment is a
+      // wildcard's, as match_parts (task #1643)
       return (false, "")
     } else if s.is_int && bad.is_empty() && Int.parse(raw.str_slice(p, a, e)) is None {
       bad = s.param
@@ -1664,7 +1673,11 @@ fn dispatch(r: Router, req: Request) -> http.Response {
   }
   let method = req.method
   let ep = request_escaped_path(req)
-  let cp = clean_request_path(ep)
+  // a CONNECT's path is matched as sent: ServeMux's findHandler applies
+  // the trailing slash redirect to it but not the cleaning (task #1643,
+  // TestServeMuxHandler's and TestFindHandler's CONNECT rows: `/dir/..`
+  // is the route /dir/, not a 307 to /)
+  let cp = if method == "CONNECT" { ep } else { clean_request_path(ep) }
   let pk = pick(r, cp, method)
   if !pk.exact && !cp.ends_with("/") {
     let p2 = pick(r, cp + "/", method)

@@ -85,6 +85,7 @@ func TestOutsideBytesValidated(t *testing.T) {
 		"std/native/llrt/netwasi.xo":     1, // conn_read on wasm: a read's bytes are the program's data, as netconn's read_list
 		"std/native/llrt/raw.xo":         2, // the conversion helpers themselves
 		"std/native/llrt/scan.xo":        1, // text_of: validates
+		"std/native/llrt/http1_test.xo":  1, // h1_response_answer (task #1643): Go's test messages as the client's read buffer holds them (hclient.input), a gzip body included
 		"std/native/llrt/neturl_test.xo": 1, // the url_parse property (task #1539): the generator's bytes, invalid UTF-8 included, as the retired httpurl harness gave the parser
 		"std/native/big.xo":              2, // bigint_text and its power-of-two path (task #874): ASCII digits and '-' it wrote itself
 		"std/native/internal.xo":         1, // uuid_text_words: 36 ASCII bytes it wrote itself (hex digits and dashes)
