@@ -2678,7 +2678,7 @@ test "the router refuses invalid patterns" {
   expect(fault_of("/{r...}/admin")) == "http: parsing \"/{r...}/admin\": {...} wildcard not at end"
   expect(fault_of("/{a}/{a}")) == "http: parsing \"/{a}/{a}\": duplicate wildcard name \"a\""
   expect(fault_of("/{a}/{a:Int}")) == "http: parsing \"/{a}/{a:Int}\": duplicate wildcard name \"a\""
-  expect(fault_of("example.com/a")) == "http: parsing \"example.com/a\": host patterns are not supported (std.md 4.1)"
+  expect(fault_of("example.com/a")) == ""
   expect(fault_of("a")) == "http: parsing \"a\": host/path missing /"
   expect(fault_of("G(T /a")) == "http: parsing \"G(T /a\": invalid method \"G(T\""
   expect(fault_of("GET /a/../b")) == "http: parsing \"GET /a/../b\": non-CONNECT pattern with unclean path can never match"
@@ -2697,6 +2697,128 @@ test "the router refuses invalid patterns" {
   var r = http.router()
   r.handle("GET\t/t", fn(_req) { http.text(200, "tab") })
   expect(r.call(http.new_request("GET", "http://x/t")).body.to_str_lossy()) == "tab"
+}
+
+// net/http's TestParsePatternError (go1.26.11), its 21 rows through
+// http.check_pattern (ADR 0798): each is an Err whose text holds Go's
+// reason (std's text has no "at offset N:"), and try_handle refuses it
+// and adds no route
+test "check_pattern and try_handle refuse Go's TestParsePatternError rows with Go's reason" {
+  let rows: List[(Str, Str)] = [
+    ("", "empty pattern"),
+    ("A=B /", "invalid method"),
+    (" ", "host/path missing /"),
+    ("/{w}x", "bad wildcard segment"),
+    ("/x{w}", "bad wildcard segment"),
+    ("/{wx", "bad wildcard segment"),
+    ("/a/{/}/c", "bad wildcard segment"),
+    ("/a/{%61}/c", "bad wildcard name"),
+    ("/{a$}", "bad wildcard name"),
+    ("/{}", "empty wildcard"),
+    ("POST a.com/x/{}/y", "empty wildcard"),
+    ("/{...}", "empty wildcard"),
+    ("/{$...}", "bad wildcard"),
+    ("/{$}/", "{$} not at end"),
+    ("/{$}/x", "{$} not at end"),
+    ("/abc/{$}/x", "{$} not at end"),
+    ("/{a...}/", "{...} wildcard not at end"),
+    ("/{a...}/x", "{...} wildcard not at end"),
+    ("{a}/b", "host contains '{' (missing initial '/'?)"),
+    ("/a/{x}/b/{x...}", "duplicate wildcard name"),
+    ("GET //", "non-CONNECT pattern with unclean path"),
+  ]
+  var bad: List[Str] = []
+  var r = http.router()
+  for (p, want) in rows {
+    let got = match http.check_pattern(p) {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+    if !got.starts_with("http: parsing ${p.quote()}: ") || !got.contains(want) {
+      bad.push("${p.quote()}: got ${got.quote()}, want ${want.quote()}")
+    }
+    match r.try_handle(p, fn(_req) { http.text(200, "x") }) {
+      Ok(_) => bad.push("${p.quote()}: try_handle took it")
+      Err(e) => if e.display() != got { bad.push("${p.quote()}: try_handle said ${e.display().quote()}") }
+    }
+  }
+  expect(bad) == []
+  expect(r.call(http.new_request("GET", "http://x/a")).status) == 404
+  expect(http.check_pattern("GET example.com/a/{id}")) == Ok(())
+}
+
+// try_handle on a conflict (ADR 0798): Go's Handle panic text as an Err,
+// the route not added; a host route never conflicts with a hostless one
+// or another host's
+test "try_handle returns a conflict as an Err and keeps the first route" {
+  var r = http.router()
+  expect(r.try_handle("/a/{x}", fn(_req) { http.text(200, "first") })) == Ok(())
+  let e = match r.try_handle("/a/{y}", fn(_req) { http.text(200, "second") }) {
+    Ok(_) => ""
+    Err(e) => e.display()
+  }
+  expect(e) == "http: pattern \"/a/{y}\" conflicts with pattern \"/a/{x}\":\n/a/{y} matches the same requests as /a/{x}"
+  expect(r.call(http.new_request("GET", "http://x/a/1")).body.to_str_lossy()) == "first"
+  expect(r.try_handle("example.com/a/{y}", fn(_req) { http.text(200, "host") })) == Ok(())
+  expect(r.try_handle("other.com/a/{y}", fn(_req) { http.text(200, "other") })) == Ok(())
+  expect(r.try_handle("example.com/a/{z}", fn(_req) { http.text(200, "dup") }).is_err()) == true
+}
+
+// Go's routing tree (routingNode.match, ADR 0798): a request's host
+// patterns first, the hostless ones when none matches; the port is
+// stripped; a 405's Allow comes from both
+test "host patterns win over hostless ones for their host, as Go's ServeMux" {
+  var r = http.router()
+  r.handle("/a", fn(_req) { http.text(200, "any") })
+  r.handle("example.com/a", fn(_req) { http.text(200, "host") })
+  r.handle("POST example.com/p", fn(_req) { http.text(200, "post") })
+  r.handle("GET /p", fn(_req) { http.text(200, "get") })
+  let body = fn(method: Str, u: Str) -> (Int, Str, Str) {
+    let resp = r.call(http.new_request(method, u))
+    (resp.status, resp.body.to_str_lossy(), resp.header("Allow") ?? "")
+  }
+  expect(body("GET", "http://example.com/a")) == (200, "host", "")
+  expect(body("GET", "http://example.com:8080/a")) == (200, "host", "")
+  expect(body("GET", "http://other.com/a")) == (200, "any", "")
+  expect(body("GET", "http://example.com/p")) == (200, "get", "")
+  expect(body("POST", "http://example.com/p")) == (200, "post", "")
+  let (st, _, allow) = body("PUT", "http://example.com/p")
+  expect((st, allow)) == (405, "GET, HEAD, POST")
+}
+
+// net/http's TestServeWithSlashRedirectForHostPatterns (go1.26.11): its
+// mux and 13 rows; a CONNECT matches its host with the port, as Go's
+// findHandler does with r.URL.Host and r.Host
+test "host patterns redirect a missing trailing slash as Go's TestServeWithSlashRedirectForHostPatterns" {
+  var r = http.router()
+  for p in ["example.com/pkg/foo/", "example.com/pkg/bar", "example.com/pkg/bar/", "example.com:3000/pkg/connect/", "example.com:9000/", "/pkg/baz/"] {
+    r.handle(p, fn(_req) { http.text(200, p) })
+  }
+  let rows: List[(Str, Str, Int, Str, Str)] = [
+    ("GET", "http://example.com/", 404, "", ""),
+    ("GET", "http://example.com/pkg/foo", 307, "/pkg/foo/", ""),
+    ("GET", "http://example.com/pkg/bar", 200, "", "example.com/pkg/bar"),
+    ("GET", "http://example.com/pkg/bar/", 200, "", "example.com/pkg/bar/"),
+    ("GET", "http://example.com/pkg/baz", 307, "/pkg/baz/", ""),
+    ("GET", "http://example.com:3000/pkg/foo", 307, "/pkg/foo/", ""),
+    ("CONNECT", "http://example.com/", 404, "", ""),
+    ("CONNECT", "http://example.com:3000/", 404, "", ""),
+    ("CONNECT", "http://example.com:9000/", 200, "", "example.com:9000/"),
+    ("CONNECT", "http://example.com/pkg/foo", 307, "/pkg/foo/", ""),
+    ("CONNECT", "http://example.com:3000/pkg/foo", 404, "", ""),
+    ("CONNECT", "http://example.com:3000/pkg/baz", 307, "/pkg/baz/", ""),
+    ("CONNECT", "http://example.com:3000/pkg/connect", 307, "/pkg/connect/", ""),
+  ]
+  var bad: List[Str] = []
+  for (m, u, code, loc, want) in rows {
+    let resp = r.call(http.new_request(m, u))
+    let got_loc = resp.header("Location") ?? ""
+    let got_body = if code == 200 { resp.body.to_str_lossy() } else { "" }
+    if (resp.status, got_loc, got_body) != (code, loc, want) {
+      bad.push("${m} ${u}: got ${resp.status} ${got_loc.quote()} ${got_body.quote()}, Go ${code} ${loc.quote()} ${want.quote()}")
+    }
+  }
+  expect(bad) == []
 }
 
 // task #238 (the v0.51.1 evaluation's doc mismatch): precedence is Go's

@@ -1,5 +1,23 @@
 # std/http changes
 
+## 2026-12-07: feature: Router host patterns, http.check_pattern and Router.try_handle (ADR 0798)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1643 (Go test parity: 13 host-pattern and 21 pattern-error cases had no std form); owner 2026-12-07 on ask #756 (xw decisions #774, #775), task #1678
+- Go reference: net/http pattern.go parsePattern and conflictsWith, routing_tree.go routingNode.match and matchingMethods, server.go ServeMux.findHandler and matchOrRedirect (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "host patterns redirect a missing trailing slash as Go's TestServeWithSlashRedirectForHostPatterns" (13 rows), "check_pattern and try_handle refuse Go's TestParsePatternError rows with Go's reason" (21 rows), "try_handle returns a conflict as an Err and keeps the first route", "host patterns win over hostless ones for their host, as Go's ServeMux"
+
+A pattern may name a host, `[METHOD ][HOST]/[PATH]`, with Go's ServeMux
+matching: a request's own host patterns first (its Host without the port,
+or with it for a CONNECT), then the hostless ones; host and hostless
+patterns never conflict. Before, a host pattern faulted with `host
+patterns are not supported`. `http.check_pattern(pattern)` returns Go's
+parse error as `Err(http.PatternErr)`, and `Router.try_handle` and
+`try_handle_stream` return a parse error or a conflict instead of faulting;
+`handle` keeps faulting, as Go's `Handle` panics.
+
 ## 2026-12-07: feature: Client.with_max_response_header_bytes (Go's Transport.MaxResponseHeaderBytes); the response head cap is exact and its error names it
 
 - Kind: feature, fix

@@ -2044,9 +2044,22 @@ type Next = fn(Request) -> Response
   reason: an empty pattern, a method that is not a token, a path without
   `/`, a method with an unclean path (`GET /a//b`), a wildcard segment
   not `{...}` as a whole, an empty or non-identifier name, a duplicate
-  name, `{name...}` or `{$}` not last. A host pattern
-  (`example.com/a`), which Go takes, faults too: the Router routes on the
-  path alone.
+  name, `{name...}` or `{$}` not last, a host with `{`. They fault too on a
+  pattern that conflicts with one already added, with Go's `http: pattern
+  "P1" conflicts with pattern "P2":` text. `try_handle` and
+  `try_handle_stream` return both as `Err(http.PatternErr)` with the same
+  text and add nothing; `http.check_pattern(pattern)` returns the parse
+  error alone (ADR 0798).
+- Host patterns (ADR 0798, Go's ServeMux): `[METHOD ][HOST]/[PATH]`, such
+  as `example.com/a` or `GET api.example.com/{id}`. A request routes on its
+  Host without the port (the URL's host and port for a request built with
+  `new_request`; a CONNECT's Host with its port, as Go): the routes of its
+  host first, and only when none matches the path and method, the routes
+  without a host; a 405's Allow lists the methods of both. A host route
+  never conflicts with a hostless one or another host's. The trailing
+  slash redirect follows the same order. A `handle_stream` route of any
+  host makes a request of its method and path stream its body, since the
+  server decides before it reads the Host.
 - Path cleaning and redirects (Go 1.26's ServeMux): the request path is
   cleaned (`//`, `.`, `..` resolved, a trailing slash kept); when the
   cleaned path differs, the answer is a 307 with the cleaned path (and the

@@ -25,6 +25,24 @@ fn (var r: Router) handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) ->
 /// A route whose handler reads the request body as a stream (decision
 /// 0310): the server calls h before reading the body; req.body is empty.
 fn (var r: Router) handle_stream[E: Error, fx: Effects](pattern: Str, h: fn(Request, BodyReader) -> Response ! E uses fx) uses fx
+/// handle without the fault (ADR 0798): a pattern Go's ServeMux refuses,
+/// or one that conflicts with a route already added, is an Err with Go's
+/// text (`handle` faults on both, as Go's Handle panics) and adds nothing.
+fn (var r: Router) try_handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) -> Response ! E uses fx) -> () ! PatternErr uses fx
+/// handle_stream without the fault (ADR 0798), as `try_handle`.
+fn (var r: Router) try_handle_stream[E: Error, fx: Effects](pattern: Str, h: fn(Request, BodyReader) -> Response ! E uses fx) -> () ! PatternErr uses fx
+/// Whether `handle` takes pattern (ADR 0798): Go's parse error, such as
+/// `http: parsing "/{x": bad wildcard segment (must end with '}')`.
+fn check_pattern(pattern: Str) -> () ! PatternErr
+
+/// A pattern `try_handle` or `check_pattern` refuses (ADR 0798).
+struct PatternErr {
+  msg: Str
+}
+
+/// The message: Go's ServeMux text.
+fn (e: PatternErr) display() -> Str
+
 fn (var r: Router) wrap[E: Error, fx: Effects](m: fn(Request, Next) -> Response ! E uses fx) uses fx
 /// Adds every route of `sub` under `prefix`, behind the middleware of `sub`
 /// (std.md 4.1).

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (std/http; ADR 0798, task #1678): Router host patterns (`example.com/path`, `GET api.example.com/{id}`) with Go ServeMux matching and redirects; `http.check_pattern` and `Router.try_handle`/`try_handle_stream` return a bad or conflicting pattern as `Err(http.PatternErr)` where `handle` faults
 - Test (std/url; task #1644): net/url's URL value tables (stringURLTests, TestURLRedacted, requritests) in the urlgotests corpus, with the reference agreeing with Go's own wants
 - Test (std/sql; task #1668): mattn/go-sqlite3 v1.14.53's nil-blob, empty-blob and NUL-text storage classes as rows of std/sqlite_test.xo, run through std/sql's sqlite driver (TestNull, TestStringContainingZero, TestNilAndEmptyBytes, TestInsertNilByteSlice)
 - Test (std/sql; task #1668): pgtype v5.11.0's text array literal table as a block of std/native/llrt/pg_test.xo, answered by pgtype's own Map.Scan; several-dimension and bounded literals are pinned as the driver's documented Text fallback

@@ -113,6 +113,8 @@ struct Route {
   /// the pattern as written, for a conflict's message (Go's
   /// pattern.String; "" for a mounted route, rebuilt from segs)
   text: Str = ""
+  /// the pattern's host (ADR 0798, Go's `example.com/path`), "" for none
+  host: Str = ""
 }
 
 struct Seg {
@@ -483,8 +485,8 @@ fn pattern_method(pattern: Str) -> (Str, Str) {
 }
 
 /// Why Go's ServeMux refuses pattern (parsePattern's errors, without the
-/// offset), or "" when it is a pattern of std.md 4.1. A host pattern Go
-/// takes is refused: the Router routes on the path alone.
+/// offset), or "" when it is a pattern of std.md 4.1 (a host pattern
+/// included, ADR 0798).
 fn pattern_error(pattern: Str) -> Str {
   if pattern.is_empty() {
     return "empty pattern"
@@ -496,19 +498,17 @@ fn pattern_error(pattern: Str) -> Str {
   match rest.find("/") {
     None => return "host/path missing /"
     Some(i) => {
-      if i > 0 {
-        if raw.str_slice(rest, 0, i).contains("{") {
-          return "host contains '{' (missing initial '/'?)"
-        }
-        return "host patterns are not supported (std.md 4.1)"
+      if i > 0 && raw.str_slice(rest, 0, i).contains("{") {
+        return "host contains '{' (missing initial '/'?)"
       }
     }
   }
-  if !method.is_empty() && method != "CONNECT" && rest != clean_request_path(rest) {
+  let (_, path) = pattern_host(rest)
+  if !method.is_empty() && method != "CONNECT" && path != clean_request_path(path) {
     return "non-CONNECT pattern with unclean path can never match"
   }
   var seen: List[Str] = []
-  let pieces = rest.split("/")
+  let pieces = path.split("/")
   var k = 1
   while k < pieces.len() {
     let seg = pieces[k]
@@ -568,14 +568,42 @@ fn pattern_token(m: Str) -> Bool {
   true
 }
 
-/// Faults on a pattern Go's ServeMux refuses, as Go's Handle panics (b36,
-/// task #238: "" matched every path, `/{r...}/admin` none).
-fn check_pattern(pattern: Str) {
-  let e = pattern_error(pattern)
-  if !e.is_empty() {
-    fault("http: parsing \"${pattern}\": ${e}")
+/// A pattern's host and path (ADR 0798): the text before the first "/"
+/// of the pattern without its method, and the rest; ("", rest) when it
+/// starts with "/" or has none.
+fn pattern_host(rest: Str) -> (Str, Str) {
+  match rest.find("/") {
+    Some(i) => (raw.str_slice(rest, 0, i), raw.str_slice(rest, i, rest.len()))
+    None => ("", rest)
   }
 }
+
+/// The error of a pattern Go's ServeMux refuses, Go's text (ADR 0798).
+fn pattern_err_text(pattern: Str) -> Str {
+  let e = pattern_error(pattern)
+  if e.is_empty() { "" } else { "http: parsing \"${pattern}\": ${e}" }
+}
+
+/// Faults on a pattern Go's ServeMux refuses, as Go's Handle panics (b36,
+/// task #238: "" matched every path, `/{r...}/admin` none).
+fn must_pattern(pattern: Str) {
+  let e = pattern_err_text(pattern)
+  if !e.is_empty() {
+    fault(e)
+  }
+}
+
+/// Whether pattern is one Router.handle takes (ADR 0798): Go's parse
+/// error as an Err where handle faults.
+fn check_pattern(pattern: Str) -> () ! http.PatternErr {
+  let e = pattern_err_text(pattern)
+  if !e.is_empty() {
+    return Err(http.PatternErr{msg: e})
+  }
+  Ok(())
+}
+
+fn patternerr_display(e: http.PatternErr) -> Str { e.msg }
 
 // Go's pattern conflicts (net/http pattern.go conflictsWith, task #238):
 // two routes conflict when they match the same requests or some requests
@@ -769,7 +797,20 @@ fn difference_path(a: List[Seg], b: List[Seg]) -> Str {
 /// Faults when nr conflicts with a route of r (ServeMux.Handle's panic,
 /// without the registration sites).
 fn check_conflicts(r: Router, nr: Route) {
+  let e = conflict_error(r, nr)
+  if !e.is_empty() {
+    fault(e)
+  }
+}
+
+/// Go's text for nr's conflict with a route of r, "" for none. Routes of
+/// different hosts, or one with a host and one without, never conflict
+/// (ADR 0798, Go's pattern.go rule 1).
+fn conflict_error(r: Router, nr: Route) -> Str {
   for old in r.routes {
+    if old.host != nr.host {
+      continue
+    }
     let mrel = compare_methods(nr.method, old.method)
     if mrel == 3 {
       continue
@@ -790,13 +831,15 @@ fn check_conflicts(r: Router, nr: Route) {
     } else {
       "${p1} matches fewer methods than ${p2}, but has a more general path pattern"
     }
-    fault("http: pattern ${go_quote_s(p1)} conflicts with pattern ${go_quote_s(p2)}:\n${why}")
+    return "http: pattern ${go_quote_s(p1)} conflicts with pattern ${go_quote_s(p2)}:\n${why}"
   }
+  ""
 }
 
 fn parse_pattern(pattern: Str) -> (Str, List[Seg]) {
   // the method as written: Go's ServeMux is case-sensitive (b61, task #871)
-  let (method, p) = pattern_method(pattern)
+  let (method, hp) = pattern_method(pattern)
+  let (_, p) = pattern_host(hp)
   var segs: List[Seg] = []
   // the pieces after the leading slash, a trailing slash kept as an empty
   // last piece: Go 1.22's pattern forms (a trailing slash is the subtree
@@ -837,33 +880,78 @@ fn parse_pattern(pattern: Str) -> (Str, List[Seg]) {
   (method, segs)
 }
 
-fn (var r: Router) handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) -> http.Response ! E uses fx) uses fx {
-  check_pattern(pattern)
+/// The route of a pattern Go's ServeMux takes, its host included (ADR
+/// 0798).
+fn pattern_route(pattern: Str, h: fn(Request) -> http.Response, stream: Bool) -> Route {
   let (method, segs) = parse_pattern(pattern)
+  let (_, hp) = pattern_method(pattern)
+  let (host, _) = pattern_host(hp)
+  Route{method: method, segs: segs, h: h, stream: stream, text: pattern, host: host}
+}
+
+fn (var r: Router) handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) -> http.Response ! E uses fx) uses fx {
+  must_pattern(pattern)
   let g = fn(req: Request) -> http.Response {
     match h(req) {
       Ok(resp) => resp
       Err(e) => error_response(e)
     }
   }
-  let nr = Route{method: method, segs: segs, h: rt.launder1(g), text: pattern}
+  let nr = pattern_route(pattern, rt.launder1(g), false)
   check_conflicts(r, nr)
   r.routes.push(nr)
 }
 
 fn (var r: Router) handle_stream[E: Error, fx: Effects](pattern: Str, h: fn(Request, BodyReader) -> http.Response ! E uses fx) uses fx {
-  check_pattern(pattern)
-  let (method, segs) = parse_pattern(pattern)
+  must_pattern(pattern)
   let g = fn(req: Request) -> http.Response {
     match h(req, body_reader_of(req)) {
       Ok(resp) => resp
       Err(e) => error_response(e)
     }
   }
-  let nr = Route{method: method, segs: segs, h: rt.launder1(g), stream: true, text: pattern}
+  let nr = pattern_route(pattern, rt.launder1(g), true)
   check_conflicts(r, nr)
   r.routes.push(nr)
   r.streamed = true
+}
+
+/// handle without the fault (ADR 0798): a bad pattern or a conflict with
+/// a route already added is an Err with Go's text, and adds nothing.
+fn (var r: Router) try_handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) -> http.Response ! E uses fx) -> () ! http.PatternErr uses fx {
+  check_pattern(pattern)?
+  let g = fn(req: Request) -> http.Response {
+    match h(req) {
+      Ok(resp) => resp
+      Err(e) => error_response(e)
+    }
+  }
+  let nr = pattern_route(pattern, rt.launder1(g), false)
+  let e = conflict_error(r, nr)
+  if !e.is_empty() {
+    return Err(http.PatternErr{msg: e})
+  }
+  r.routes.push(nr)
+  Ok(())
+}
+
+/// handle_stream without the fault (ADR 0798), as try_handle.
+fn (var r: Router) try_handle_stream[E: Error, fx: Effects](pattern: Str, h: fn(Request, BodyReader) -> http.Response ! E uses fx) -> () ! http.PatternErr uses fx {
+  check_pattern(pattern)?
+  let g = fn(req: Request) -> http.Response {
+    match h(req, body_reader_of(req)) {
+      Ok(resp) => resp
+      Err(e) => error_response(e)
+    }
+  }
+  let nr = pattern_route(pattern, rt.launder1(g), true)
+  let e = conflict_error(r, nr)
+  if !e.is_empty() {
+    return Err(http.PatternErr{msg: e})
+  }
+  r.routes.push(nr)
+  r.streamed = true
+  Ok(())
 }
 
 /// The reader of req's body: the server's unread body, else req.body.
@@ -1075,8 +1163,22 @@ fn body_read(var s: BodyState, max: Int) -> Bytes? ! IoErr {
 /// whose request then had an empty body).
 fn route_streams(r: Router, method: Str, raw: Str) -> Bool {
   let rp = target_path(raw)
-  let pk = pick(r, clean_request_path(http1.escaped_path(http1.path_unescape(rp), rp)), method)
-  pk.best >= 0 && pk.bad.is_empty() && r.routes[pk.best].stream
+  let cp = clean_request_path(http1.escaped_path(http1.path_unescape(rp), rp))
+  // the server decides before it reads the head's Host, so a route of any
+  // host counts (ADR 0798; std.md 4.1)
+  var hosts: List[Str] = [""]
+  for route in r.routes {
+    if !hosts.contains(route.host) {
+      hosts.push(route.host)
+    }
+  }
+  for h in hosts {
+    let pk = pick_in(r, cp, method, h)
+    if pk.best >= 0 && pk.bad.is_empty() && r.routes[pk.best].stream {
+      return true
+    }
+  }
+  false
 }
 
 /// The response of a request no route matches, in place of the 404
@@ -1142,7 +1244,7 @@ fn (var r: Router) mount(prefix: Str, sub: Router) {
     if !sub.mws.is_empty() {
       h = chain(sub.mws, sr.h)
     }
-    let nr = Route{method: sr.method, segs: segs, h: h, stream: sr.stream}
+    let nr = Route{method: sr.method, segs: segs, h: h, stream: sr.stream, host: sr.host}
     check_conflicts(r, nr)
     r.routes.push(nr)
   }
@@ -1580,7 +1682,28 @@ fn takes_method(rm: Str, m: Str) -> Bool {
 /// `GET /{id}/` took /42/): the registration check leaves every two routes
 /// of one method that match a path one more specific than the other, a
 /// mounted pair aside.
-fn pick(r: Router, path: Str, method: Str) -> Pick {
+fn pick(r: Router, path: Str, method: Str, host: Str) -> Pick {
+  // Go's routingNode.match (ADR 0798): the routes of the request's host
+  // first; when none matches, the routes without a host, with the methods
+  // of both for a 405
+  if !host.is_empty() && r.routes.any(fn(route) { route.host == host }) {
+    let ph = pick_in(r, path, method, host)
+    if ph.best >= 0 {
+      return ph
+    }
+    var p0 = pick_in(r, path, method, "")
+    for m in ph.allow {
+      if !p0.allow.contains(m) {
+        p0.allow.push(m)
+      }
+    }
+    return p0
+  }
+  pick_in(r, path, method, "")
+}
+
+/// pick over the routes whose host is host alone.
+fn pick_in(r: Router, path: Str, method: Str, host: Str) -> Pick {
   // a path without escapes is matched where it is (match_in); one with
   // them as its unescaped parts, unescaped once for every route
   let esc = path.contains("%")
@@ -1598,6 +1721,9 @@ fn pick(r: Router, path: Str, method: Str) -> Pick {
   var best_bad = ""
   var allow: List[Str] = []
   for (i, route) in r.routes.indexed() {
+    if route.host != host {
+      continue
+    }
     let (ok, bad) = if esc { match_parts(route, uparts) } else { match_in(route, path, sb) }
     if !ok {
       continue
@@ -1655,6 +1781,39 @@ fn clean_request_path(p: Str) -> Str {
   np
 }
 
+/// The host a request routes on (ADR 0798): its Host (Go's r.Host), or
+/// for a request built with new_request, its URL's host and port, as Go's
+/// NewRequest sets r.Host from the URL.
+fn route_host(req: Request) -> Str {
+  let h = request_host(req)
+  if !h.is_empty() || req.url.host.is_empty() {
+    return h
+  }
+  let name = if req.url.host.contains(":") { "[" + req.url.host + "]" } else { req.url.host }
+  match req.url.port {
+    Some(p) => "${name}:${p}"
+    None => name
+  }
+}
+
+/// Go's stripHostPort: host:port's host (an IPv6 literal unbracketed),
+/// or h unchanged when it has no port.
+fn strip_host_port(h: Str) -> Str {
+  if !h.contains(":") {
+    return h
+  }
+  if h.starts_with("[") {
+    return match h.find("]:") {
+      Some(i) => raw.str_slice(h, 1, i)
+      None => h
+    }
+  }
+  match h.find(":") {
+    Some(i) => if raw.str_slice(h, i + 1, h.len()).contains(":") { h } else { raw.str_slice(h, 0, i) }
+    None => h
+  }
+}
+
 /// The 307 of ServeMux's RedirectHandler to the path loc, with req's query.
 fn mux_redirect(req: Request, loc: Str) -> http.Response {
   let full = if req.raw_query.is_empty() { loc } else { loc + "?" + req.raw_query }
@@ -1686,9 +1845,12 @@ fn dispatch(r: Router, req: Request) -> http.Response {
   // no route and gets no trailing slash redirect (matchOrRedirect's path
   // != ""): ServeMux's 404, not / or a 307 to it (task #1643,
   // TestServerValidatesHostHeader)
-  let pk = if cp.is_empty() { Pick{best: -1, bad: "", exact: false, allow: []} } else { pick(r, cp, method) }
+  // the host without its port (Go's stripHostPort(r.Host), ADR 0798); a
+  // CONNECT's with it, as Go matches r.URL.Host and then r.Host there
+  let host = if method == "CONNECT" { route_host(req) } else { strip_host_port(route_host(req)) }
+  let pk = if cp.is_empty() { Pick{best: -1, bad: "", exact: false, allow: []} } else { pick(r, cp, method, host) }
   if !pk.exact && !cp.ends_with("/") && !cp.is_empty() {
-    let p2 = pick(r, cp + "/", method)
+    let p2 = pick(r, cp + "/", method, host)
     if p2.best >= 0 && p2.exact {
       return mux_redirect(req, http1.escaped_path(clean_request_path(req.path) + "/", ""))
     }
@@ -1703,7 +1865,7 @@ fn dispatch(r: Router, req: Request) -> http.Response {
     // (Go's matchingMethods): Allow sorted, HEAD after GET
     var allow = pk.allow
     if !cp.ends_with("/") {
-      for m in pick(r, cp + "/", method).allow {
+      for m in pick(r, cp + "/", method, host).allow {
         if !allow.contains(m) {
           allow.push(m)
         }
