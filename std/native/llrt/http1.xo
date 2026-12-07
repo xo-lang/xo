@@ -3918,7 +3918,7 @@ fn values_in(keys: List[Str], vals: List[Str], k: Str) -> List[Str] {
 /// (textproto.ReadMIMEHeader, then readTransfer: the transfer encoding,
 /// fixLength, fixTrailer, shouldClose, and fixPragmaCacheControl); at
 /// eof a head without its empty line is read as far as it goes.
-pub fn parse_response(s: Str, eof: Bool, method: Str) -> RespHead {
+pub fn parse_response(s: Str, eof: Bool, method: Str, cap: Int = MAX_HEAD) -> RespHead {
   let b = s.bytes()
   let n = b.len()
   // the end of the head: \n\n or \n\r\n
@@ -3936,13 +3936,18 @@ pub fn parse_response(s: Str, eof: Bool, method: Str) -> RespHead {
     nl = scan.find(s, "\n", nl + 1)
   }
   if end < 0 {
-    if n > MAX_HEAD {
+    if n > cap {
       return resp_fail(TOO_LARGE, "")
     }
     if !eof {
       return resp_fail(NEED, "")
     }
     end = n
+  }
+  // a head over the cap is refused even when one read brought all of it
+  // (Go's Transport counts the bytes it reads for the head; task #1652)
+  if end > cap {
+    return resp_fail(TOO_LARGE, "")
   }
   // the status line: proto SP code [SP reason]
   let (_, ll, nx) = line_at(s, b, 0, end, true)
@@ -4175,7 +4180,7 @@ fn field_at(h: List[Str], k: Str) -> Int {
 /// skipped; a chunked body is decoded and its Content-Length dropped; a
 /// body ends at its Content-Length or, without one, at the end of the
 /// stream; HEAD, 1xx, 204, and 304 responses have none.
-fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] = []) -> Exchange {
+fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] = [], cap: Int = MAX_HEAD) -> Exchange {
   // ReadResponse's errors come after Transport's prefix; the body's, as
   // io.ReadAll returns them, without the request (the "\u{1}" mark)
   let broken = "net/http: HTTP/1.x transport connection broken: "
@@ -4184,10 +4189,10 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
   var got = tr.is_empty()
   while true {
     trace_first(tr, r, got)
-    var h = parse_response(hclient.input(r, 0), false, method)
+    var h = parse_response(hclient.input(r, 0), false, method, cap)
     while h.res == NEED || h.res == TOO_LARGE {
       if h.res == TOO_LARGE {
-        return ex_fail(CC_ERR, "net/http: server response headers exceeded 1048576 bytes; aborted")
+        return ex_fail(CC_ERR, "net/http: server response headers exceeded ${cap} bytes; aborted")
       }
       let avail = hclient.avail(r)
       let f = hclient.more(r)
@@ -4196,13 +4201,13 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
         if avail == 0 {
           return if first { ex_none(CC_ERR, "EOF") } else { ex_fail(CC_ERR, "EOF") }
         }
-        h = parse_response(hclient.input(r, 0), true, method)
+        h = parse_response(hclient.input(r, 0), true, method, cap)
         break
       }
       if f != CC_OK {
         return if first && avail == 0 && f != hclient.CC_TIMEOUT && f != hclient.CC_CANCELED { ex_none(f, "") } else { ex_fail(f, "") }
       }
-      h = parse_response(hclient.input(r, 0), false, method)
+      h = parse_response(hclient.input(r, 0), false, method, cap)
     }
     if h.res != OK {
       return ex_fail(CC_ERR, broken + h.why)
@@ -4280,7 +4285,7 @@ fn read_response(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
 /// the request's header does not count, as Transport looks only at
 /// Request.Close), else closed. A request
 /// that could not be written is an exchange with no response byte.
-fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str], hv: List[Str], body: Bytes, https: Bool, addr: Str, name: Str, roots: rthttp.Roots, src: List[fn(Int) -> BodyPart uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], expect: Int = 0, tr: List[fn(Int, Str) uses sync] = []) -> Exchange {
+fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str], hv: List[Str], body: Bytes, https: Bool, addr: Str, name: Str, roots: rthttp.Roots, src: List[fn(Int) -> BodyPart uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], expect: Int = 0, tr: List[fn(Int, Str) uses sync] = [], cap: Int = MAX_HEAD) -> Exchange {
   // Expect: 100-continue (with_expect_continue): the head first, the body
   // after a 100 or the timeout, never after a final response (Transport's
   // ExpectContinueTimeout)
@@ -4297,7 +4302,7 @@ fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str],
   // the response's first byte was traced with a 100 Continue
   var rtr = tr
   if hold {
-    let (send, got100) = await_continue(r, method, expect, tr)
+    let (send, got100) = await_continue(r, method, expect, tr, cap)
     withheld = !send
     if got100 {
       rtr = []
@@ -4307,7 +4312,7 @@ fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str],
     // the server answered without asking for the body: the response is
     // the result, and a connection with an unsent body is not reused
     hclient.trace(tr, hclient.TR_WROTE_REQUEST, "")
-    var x = read_response(r, method, rtr)
+    var x = read_response(r, method, rtr, cap)
     x.keep = false
     hclient.end_keep(r, false, https, addr, name, roots, x.s, x.why)
     return x
@@ -4325,7 +4330,7 @@ fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str],
     hclient.end_keep(r, false, https, addr, name, roots, sx.s, sx.why)
     return sx
   }
-  let x = read_response(r, method, rtr)
+  let x = read_response(r, method, rtr, cap)
   // no keep-alive after a CONNECT, whatever the answer (GO-2026-6605,
   // Go 1.26.11's transport): its body or tunnel may still be in flight
   hclient.end_keep(r, x.keep && method != "CONNECT", https, addr, name, roots, x.s, x.why, tr)
@@ -4385,17 +4390,17 @@ pub struct HeadRead {
 
 /// The head of the response on r, as read_response reads it (an
 /// informational one skipped), and how its body follows.
-pub fn read_head(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] = []) -> HeadRead {
+pub fn read_head(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] = [], cap: Int = MAX_HEAD) -> HeadRead {
   let broken = "net/http: HTTP/1.x transport connection broken: "
   let nob = BodyRead{mode: 0, done: true}
   var first = true
   var got = tr.is_empty()
   while true {
     trace_first(tr, r, got)
-    var h = parse_response(hclient.input(r, 0), false, method)
+    var h = parse_response(hclient.input(r, 0), false, method, cap)
     while h.res == NEED || h.res == TOO_LARGE {
       if h.res == TOO_LARGE {
-        return HeadRead{x: ex_fail(CC_ERR, "net/http: server response headers exceeded 1048576 bytes; aborted"), b: nob}
+        return HeadRead{x: ex_fail(CC_ERR, "net/http: server response headers exceeded ${cap} bytes; aborted"), b: nob}
       }
       let avail = hclient.avail(r)
       let f = hclient.more(r)
@@ -4404,13 +4409,13 @@ pub fn read_head(r: rthttp.CResp, method: Str, tr: List[fn(Int, Str) uses sync] 
         if avail == 0 {
           return HeadRead{x: if first { ex_none(CC_ERR, "EOF") } else { ex_fail(CC_ERR, "EOF") }, b: nob}
         }
-        h = parse_response(hclient.input(r, 0), true, method)
+        h = parse_response(hclient.input(r, 0), true, method, cap)
         break
       }
       if f != CC_OK {
         return HeadRead{x: if first && avail == 0 && f != hclient.CC_TIMEOUT && f != hclient.CC_CANCELED { ex_none(f, "") } else { ex_fail(f, "") }, b: nob}
       }
-      h = parse_response(hclient.input(r, 0), false, method)
+      h = parse_response(hclient.input(r, 0), false, method, cap)
     }
     if h.res != OK {
       return HeadRead{x: ex_fail(CC_ERR, broken + h.why), b: nob}
@@ -4588,7 +4593,7 @@ pub fn cbody_next(r: rthttp.CResp, var b: BodyRead, max: Int) -> BodyStep {
 
 /// h1_round up to the response's head (decision 0404): the connection
 /// stays r's for the body (cbody_next), or is closed on a failure.
-fn h1_head_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str], hv: List[Str], body: Bytes, https: Bool, addr: Str, name: Str, roots: rthttp.Roots, src: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], tr: List[fn(Int, Str) uses sync] = []) -> HeadRead {
+fn h1_head_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str], hv: List[Str], body: Bytes, https: Bool, addr: Str, name: Str, roots: rthttp.Roots, src: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], tr: List[fn(Int, Str) uses sync] = [], cap: Int = MAX_HEAD) -> HeadRead {
   hclient.request(r, method, target, host, hk, hv, body, !src.is_empty(), tnames)
   hclient.trace(tr, hclient.TR_WROTE_HEADERS, "")
   if hclient.err(r) != 0 {
@@ -4611,7 +4616,7 @@ fn h1_head_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[
         hclient.mark_sent(r)
       }
     })
-    let hd = read_head(r, method, tr)
+    let hd = read_head(r, method, tr, cap)
     if hd.x.s != CC_OK {
       // the sender may still be writing: its connection is freed with r
       hclient.end_shared(r, hd.x.s, hd.x.why)
@@ -4624,7 +4629,7 @@ fn h1_head_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[
     hclient.end_keep(r, false, https, addr, name, roots, sx.s, sx.why)
     return HeadRead{x: sx, b: BodyRead{mode: 0, done: true}}
   }
-  let hr = read_head(r, method, tr)
+  let hr = read_head(r, method, tr, cap)
   if hr.x.s != CC_OK {
     hclient.end_keep(r, false, https, addr, name, roots, hr.x.s, hr.x.why)
   }
@@ -4672,7 +4677,7 @@ fn trailer_text(tnames: Str, tfn: List[fn() -> List[Str]]) -> Str {
 /// response came first (it stays unread in r's input). Other 1xx are
 /// skipped, as Transport does. The second result tells whether the 100
 /// came (its GotFirstResponseByte and Got100Continue traced, decision 0677).
-fn await_continue(r: rthttp.CResp, method: Str, expect: Int, tr: List[fn(Int, Str) uses sync] = []) -> (Bool, Bool) {
+fn await_continue(r: rthttp.CResp, method: Str, expect: Int, tr: List[fn(Int, Str) uses sync] = [], cap: Int = MAX_HEAD) -> (Bool, Bool) {
   let saved = hclient.get_deadline(r)
   var until = hclient.cl_deadline(expect)
   if saved != 0 && saved < until {
@@ -4682,14 +4687,14 @@ fn await_continue(r: rthttp.CResp, method: Str, expect: Int, tr: List[fn(Int, St
   var send = true
   var got100 = false
   while true {
-    var h = parse_response(hclient.input(r, 0), false, method)
+    var h = parse_response(hclient.input(r, 0), false, method, cap)
     var failed = false
     while h.res == NEED {
       if hclient.more(r) != CC_OK {
         failed = true
         break
       }
-      h = parse_response(hclient.input(r, 0), false, method)
+      h = parse_response(hclient.input(r, 0), false, method, cap)
     }
     if failed {
       break
@@ -4991,7 +4996,10 @@ pub fn copy_on_redirect(ihost: Str, dhost: Str) -> Bool {
 }
 
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
-pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "") -> CResult {
+pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0) -> CResult {
+  // the response head cap: Client.with_max_response_header_bytes, MAX_HEAD
+  // when 0 (Go's Transport.MaxResponseHeaderBytes; decision #764)
+  let head_cap = if max_head > 0 { max_head } else { MAX_HEAD }
   if !valid_method(m) {
     return cfail(1, "net/http: invalid method " + go_quote(m))
   }
@@ -5257,11 +5265,11 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       var hb = BodyRead{mode: 0, done: true}
       if h1 {
         var x = if stream {
-          let hr = h1_head_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, duplex, tnames, tfn, tr)
+          let hr = h1_head_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, duplex, tnames, tfn, tr, head_cap)
           hb = hr.b
           hr.x
         } else {
-          h1_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, tnames, tfn, expect, tr)
+          h1_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, tnames, tfn, expect, tr, head_cap)
         }
         if x.none && hclient.reused(r) && replayable(method, hk) && src.is_empty() {
           // the pooled connection was dead (the server closed it): the
@@ -5273,11 +5281,11 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
           if hclient.h2(r) {
             h2x = h2_run(r, stream, method, target_of, sent_host, hk, hv, body.len(), src, tnames, tfn, tr)
           } else if h1 && stream {
-            let hr = h1_head_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, duplex, tnames, tfn, tr)
+            let hr = h1_head_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, duplex, tnames, tfn, tr, head_cap)
             hb = hr.b
             x = hr.x
           } else if h1 {
-            x = h1_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, tnames, tfn, expect, tr)
+            x = h1_round(r, method, target_of, sent_host, hk, hv, body, conn_https, conn_addr, conn_name, roots, src, tnames, tfn, expect, tr, head_cap)
           }
         }
         if h1 && hclient.err(r) == 0 {

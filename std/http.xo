@@ -782,6 +782,13 @@ fn (c: Client) with_redirects(max: Int) -> Client
 /// reused instead of redialed. At most 100 idle connections are kept in
 /// all (Go's MaxIdleConns).
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client
+/// The client refusing an HTTP/1 response whose head (status line, fields
+/// and the blank line) is over n bytes (Go's
+/// Transport.MaxResponseHeaderBytes): the request fails with `net/http:
+/// server response headers exceeded N bytes; aborted`. 0 or less is the
+/// default, 1052672 (1 MiB plus 4096, the server's own cap), a deliberate
+/// difference from Go's 10 MiB (decision #764).
+fn (c: Client) with_max_response_header_bytes(n: Int) -> Client
 /// The client dialing addr for every request (Go's Transport.DialContext to one address): `host:port`, or
 /// `unix:PATH` for a Unix domain socket; the URL still gives the Host header, :authority and the TLS name. No proxy
 /// is used, and an attenuated Net (Net.only) must admit addr.

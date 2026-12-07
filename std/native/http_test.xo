@@ -3492,13 +3492,75 @@ test "a signed Content-Length in a response is refused, as Go's TestTransportRej
   }
 }
 
-// net/http's TestTransportResponseHeaderLength (go1.26.11, HTTP/1): a
-// response head over the client's cap is an error naming the cap. Go's test
-// sets MaxResponseHeaderBytes to 512 KiB, so its 1 MiB Long field is
-// refused. std's client has no such setting: it caps a head at MAX_HEAD
-// (1 MiB plus 4096 bytes of slack, the error naming 1048576; Go's default is
-// 10 MiB), so Go's 1 MiB field still fits and a 2 MiB one is refused
-test "a response head over the client's cap is refused, as Go's TestTransportResponseHeaderLength" uses net {
+// The client's response head cap (decision #764, Go's
+// Transport.MaxResponseHeaderBytes): a head of exactly the cap is read, one
+// byte more fails with the cap in Go's text, even when one write brings the
+// whole head (the check counted only input that had no head end yet, so a
+// head just over the cap passed and the error named 1048576 for a 1052672
+// byte cap); with_max_response_header_bytes sets it, 0 keeps the default
+test "a response head over the client's cap fails with the cap, exactly at the cap it is read" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let heads: Chan[Int] = Chan.new(8)
+  let prefix = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\nX-Pad: "
+  scope s {
+    s.spawn_background(fn() {
+      for size in heads {
+        let c = l.accept().or_fault("accept")
+        c.read(4096).ignore_err("the request bytes are not inspected")
+        c.write((prefix + "p".repeat(size - prefix.len() - 4) + "\r\n\r\n").bytes()).ignore_err("the client may close first")
+        c.close()
+      }
+    })
+    let get = fn(c: http.Client, size: Int) -> Str {
+      heads.send(size)
+      match c.get("http://${l.addr()}/") {
+        Ok(resp) => "${resp.status}"
+        Err(e) => "${e}"
+      }
+    }
+    let url = "http://${l.addr()}/"
+    let over = fn(n: Int) -> Str { "protocol error: Get \"${url}\": net/http: server response headers exceeded ${n} bytes; aborted" }
+    let d = http.client(os.net)
+    expect(get(d, 1052672)) == "200"
+    expect(get(d, 1052673)) == over(1052672)
+    let small = http.client(os.net).with_max_response_header_bytes(4096)
+    expect(get(small, 4096)) == "200"
+    expect(get(small, 4097)) == over(4096)
+    expect(get(http.client(os.net).with_max_response_header_bytes(0), 1052673)) == over(1052672)
+    heads.close()
+  }
+}
+
+// net/http's TestTransportResponseHeaderLength (go1.26.11, HTTP/1): with
+// MaxResponseHeaderBytes at 512 KiB, a short head is read and a 1 MiB field
+// fails naming 524288
+test "a 1 MiB field over a 512 KiB cap fails, as Go's TestTransportResponseHeaderLength" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
+    if req.path == "/long" {
+      return http.Response{status: 200, headers: {"Long": "a".repeat(1048576)}, body: b""}
+    }
+    http.text(200, "")
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net).with_max_response_header_bytes(524288)
+    expect(c.get("http://${l.addr()}/").or_fault("get /").status) == 200
+    let got = match c.get("http://${l.addr()}/long") {
+      Ok(resp) => "response ${resp.status}"
+      Err(e) => "${e}"
+    }
+    expect(got) == "protocol error: Get \"http://${l.addr()}/long\": net/http: server response headers exceeded 524288 bytes; aborted"
+  }
+}
+
+// The default response head cap (decision #764): with no
+// with_max_response_header_bytes the client keeps MAX_HEAD, 1052672 bytes
+// (1 MiB plus 4096; Go's default is 10 MiB, a deliberate difference), so
+// Go's 1 MiB Long field fits and a 2 MiB one fails naming 1052672
+test "the default response head cap takes a 1 MiB field and refuses 2 MiB, naming the cap" uses net {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   var r = http.router()
   r.handle("/{rest...}", fn(req: http.Request) -> http.Response {
@@ -3523,7 +3585,7 @@ test "a response head over the client's cap is refused, as Go's TestTransportRes
     expect(get("/")) == "200 0"
     expect(get("/long")) == "200 1048576"
     let longer = get("/longer")
-    expect((longer.contains("net/http: server response headers exceeded 1048576 bytes; aborted"), longer.starts_with("200"))) == (true, false)
+    expect((longer.contains("net/http: server response headers exceeded 1052672 bytes; aborted"), longer.starts_with("200"))) == (true, false)
   }
 }
 

@@ -2526,6 +2526,7 @@ fn (c: Client) post_json[T: Json](url: Str, v: T) -> Response ! ClientErr uses n
 fn (c: Client) with_roots(pem: Bytes) -> Client ! TlsErr   // 4.6
 fn (c: Client) with_redirects(max: Int) -> Client          // decision 0404
 fn (c: Client) with_max_idle_per_host(n: Int) -> Client     // Go's MaxIdleConnsPerHost
+fn (c: Client) with_max_response_header_bytes(n: Int) -> Client  // Go's Transport.MaxResponseHeaderBytes for HTTP/1: a response head (status line, fields, the blank line) over n bytes fails the request with `net/http: server response headers exceeded N bytes; aborted`; 0 or less the default, 1052672 (1 MiB plus 4096, the server's cap), a deliberate difference from Go's 10 MiB (decision #764)
 fn (c: Client) with_dial_addr(addr: Str) -> Client          // Go's Transport.DialContext to one address: host:port or unix:PATH; the URL keeps Host, :authority and the TLS name; no proxy; Net.only must admit addr
 fn (c: Client) with_proxy(url: Url) -> Client              // decision 0617 B
 fn (c: Client) with_proxy_for(f: fn(Url) -> Url?) -> Client  // None: direct

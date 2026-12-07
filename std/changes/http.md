@@ -1,5 +1,24 @@
 # std/http changes
 
+## 2026-12-07: feature: Client.with_max_response_header_bytes (Go's Transport.MaxResponseHeaderBytes); the response head cap is exact and its error names it
+
+- Kind: feature, fix
+- Commit: this push
+- Found by: task #1652 (net/http's TestTransportResponseHeaderLength); decision #764 (owner, 2026-12-07)
+- Go reference: net/http transport.go Transport.MaxResponseHeaderBytes, maxHeaderResponseSize and persistConn.readResponse (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a response head over the client's cap fails with the cap, exactly at the cap it is read" (fails before the fix: a 1052673 byte head in one write was read as 200, and the error named 1048576) and "a 1 MiB field over a 512 KiB cap fails, as Go's TestTransportResponseHeaderLength"
+
+The client's HTTP/1 response head cap was MAX_HEAD (1052672 bytes, the
+server's 1 MiB plus Go's 4096 of slack), checked only on input with no head
+end yet, so a head a little over the cap that one read brought whole was
+accepted, and the error said 1048576. A head (status line, fields and the
+blank line) over the cap now always fails, with `net/http: server response
+headers exceeded N bytes; aborted` naming the cap in force.
+`Client.with_max_response_header_bytes(n)` sets it (0 or less the default).
+The default stays 1052672, a deliberate difference from Go's 10 MiB (spec
+4.5). HTTP/2 responses are not affected.
+
 ## 2026-12-07: security: a client error shows a redirect URL's password as ***, as Go's
 
 - Kind: security
