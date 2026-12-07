@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (xo test; task #1652): `xo test --since=BASE --std-module=std/M` no longer selects the tests of std/native/M_test.xo, which that run does not have; a change touching only that file failed with `no tests in the std module` (--fail-empty). Such a change now runs every std/M test.
 - Fix (std/http; task #1643): a client redirect to the same host name on another port or scheme, or to a subdomain, keeps the Authorization and Cookie fields, as Go's client; any change of the host field, a port included, dropped them.
 - Test (std/sql; task #1645): mattn/go-sqlite3's TestTimestamp as a transport test in std/sqlite_test.xo (16 rows through internal/goref/sqlite kind time: Time, Unix seconds/milliseconds and every text layout into TIMESTAMP and DATETIME columns, read back and compared in UTC), run with --real on arm64 and LLVM
 - Fix (toolchain; task #1650): std's record (`XO_STD_EXPORT`) holds when another build adds a `use c` binding to the shared binding cache; its header stamped the cache directory, so the next build failed it (`cache stdx header failed (dir ...)`) and checked std again.

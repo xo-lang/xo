@@ -1,0 +1,9 @@
+// xo test --since with --std-module (since.xo since_std_candidates).
+
+// task #1652: a change to std/native/http_test.xo made `xo test
+// --since=BASE --std-module=std/http` pick native/http's tests, which
+// std/http's run does not have, and --fail-empty failed the gate's stdfast
+test "a std module's --since files leave out its native test file" {
+  expect(since_std_candidates("/s", "http")) == ["/s/http.xo", "/s/http_test.xo", "/s/native/http.xo", "/s/native/http_native.xo"]
+  expect(since_std_candidates("/s", "native/http")) == ["/s/native/http.xo", "/s/native/http_test.xo"]
+}

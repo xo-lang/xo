@@ -1784,3 +1784,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [pushq-ran-self-asserted.md](pushq-ran-self-asserted.md): pushq took PUSHQ_RAN on the pusher's word (OFFGATE_EXTRA=stdfast ran no stdfast); now checked against the gate's pushq-ran record (Observed 2026-12-06, #1629)
 - [publish-prepare-race.md](publish-prepare-race.md): a new at-slot xw schedule job started at once and its publish.sh prepare rewrote xo-publish under the lead's; publish.sh lock, first-slot start (Observed 2026-12-06, #1631)
 - [debug-break-on-inlined-call-line.md](debug-break-on-inlined-call-line.md): Observed 2026-12-06: break FILE:LINE never stopped when the line is only an inlined call (whole-program build) whose one row was an epilogue the slow path skips; resolve now takes inlined call entries (task #1649)
+- [since-std-module-native-tests.md](since-std-module-native-tests.md): `xo test --since --std-module=std/M` picked native/M's tests and failed empty (task #1652)

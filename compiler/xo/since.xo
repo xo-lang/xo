@@ -70,16 +70,28 @@ fn source_file(p: Str) -> Bool {
 /// The files of what is tested: --std-module=M's own (M.xo, its
 /// directory, native/M.xo and native/M_native.xo, and their tests), else
 /// every watched .xo file below root.
+/// The files of std module rel (under std) whose tests `xo test
+/// --std-module` runs or whose declarations they reach: the module's
+/// source and tests, and for a module outside std/native its native
+/// sources. Not std/native/REL_test.xo: those are module native/REL's
+/// tests, which the run does not have (task #1652: --since picked them for
+/// a change to that file, the run found none of them and --fail-empty
+/// failed it; a change there is now outside what is tested, so every test
+/// of the module runs).
+fn since_std_candidates(std: Str, rel: Str) -> List[Str] {
+  var cands = ["${std}/${rel}.xo", "${std}/${rel}_test.xo"]
+  if !rel.starts_with("native/") {
+    cands = cands + ["${std}/native/${rel}.xo", "${std}/native/${rel}_native.xo"]
+  }
+  cands
+}
+
 fn since_files(os: Os, o: Opts, root: Str) -> List[Str] {
   var out: List[Str] = []
   if !o.std_module.is_empty() {
     let std = abs_path(o.wd, o.std).trim_suffix("/")
     let rel = o.std_module.trim_prefix("std/")
-    var cands = ["${std}/${rel}.xo", "${std}/${rel}_test.xo"]
-    if !rel.starts_with("native/") {
-      cands = cands + ["${std}/native/${rel}.xo", "${std}/native/${rel}_native.xo", "${std}/native/${rel}_test.xo"]
-    }
-    for c in cands {
+    for c in since_std_candidates(std, rel) {
       if os.fs.exists(c).ok() ?? false {
         out.push(c)
       }

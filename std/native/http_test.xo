@@ -1933,6 +1933,111 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
   expect(bad) == []
 }
 
+// net/http's TestResponseWrite (go1.26.11), the rows the server's own
+// writer shares with Response.Write (Go's server writes its headers with
+// the same Header.Write): a value's newline becomes a space and its edge
+// spaces go, a 204 has no Content-Length, an empty 200 has Content-Length:
+// 0 once, a streamed HTTP/1.1 body is chunked and an HTTP/1.0 one ends at
+// close. Response.Write's own rows (a Response built by hand: its Close,
+// TransferEncoding and ContentLength fields, a status under 100) have no
+// counterpart.
+test "the server writes a response's head as Go's Response.Write (TestResponseWrite)" uses net {
+  var r = http.router()
+  r.handle("/foo", fn(_req) { http.Response{status: 204, headers: {"Foo": " Bar\nBaz "}, body: b""} })
+  r.handle("/empty", fn(_req) { http.Response{status: 200, headers: {}, body: b""} })
+  r.handle("/abc", fn(_req) { http.Response{status: 503, headers: {}, body: b"abcdef"} })
+  r.handle("/stream", fn(_req) {
+    http.stream(200, fn(w) {
+      w.flush()?
+      w.write(b"abcdef")
+    })
+  })
+  // (request, the lines the response holds (+) or lacks (-))
+  let rows: List[(Str, List[Str])] = [
+    ("GET /foo HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", ["+HTTP/1.1 204 No Content\r\n", "+\r\nFoo: Bar Baz\r\n", "-Content-Length"]),
+    ("POST /empty HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", ["+HTTP/1.1 200 OK\r\n", "+\r\nContent-Length: 0\r\n"]),
+    ("GET /abc HTTP/1.0\r\n\r\n", ["+HTTP/1.0 503 Service Unavailable\r\n", "+\r\nContent-Length: 6\r\n", "+\r\n\r\nabcdef"]),
+    ("GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", ["+\r\nTransfer-Encoding: chunked\r\n", "+6\r\nabcdef\r\n0\r\n\r\n", "-Content-Length"]),
+    ("GET /stream HTTP/1.0\r\n\r\n", ["+HTTP/1.0 200 OK\r\n", "+\r\n\r\nabcdef", "-Transfer-Encoding", "-Content-Length"]),
+  ]
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var bad: List[Str] = []
+    for (raw, checks) in rows {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write(raw.bytes()).or_fault("write")
+      var got = ""
+      while true {
+        match c.read(4096) {
+          Ok(Some(b)) => got = got + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      for ch in checks {
+        if got.contains(ch[1..]) != ch.starts_with("+") {
+          bad.push("${raw.quote()} ${ch.quote()}: ${got.quote()}")
+        }
+      }
+      if got.split("Content-Length:").len() > 2 {
+        bad.push("${raw.quote()}: two Content-Length fields")
+      }
+    }
+    expect(bad) == []
+  }
+}
+
+// net/http's TestServerConnectionReuse (go1.26.11), the rows whose
+// handler reads the body (a std handler gets the whole body, so Go's rows
+// of an unread or wrapped body have no counterpart): a small POST, and one
+// with Expect: 100-continue that gets the 100 before it sends its byte;
+// each connection then serves a second request (Go's wantIdle).
+test "the server reuses a connection after a read body, as Go's TestServerConnectionReuse" uses net {
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "got ${req.body.len()}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let again = "GET / HTTP/1.1\r\nHost: example.tld\r\nConnection: close\r\n\r\n"
+    // small body
+    let c1 = os.net.dial(hs.addr()).or_fault("dial")
+    c1.write("POST / HTTP/1.1\r\nHost: example.tld\r\nContent-Length: 1\r\n\r\nx${again}".bytes()).or_fault("write")
+    var got1 = ""
+    while true {
+      match c1.read(4096) {
+        Ok(Some(b)) => got1 = got1 + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c1.close()
+    expect(("small body", got1.split("HTTP/1.1 200 OK").len(), got1.contains("got 1"))) == ("small body", 3, true)
+    // 100-continue consumed small body
+    let c2 = os.net.dial(hs.addr()).or_fault("dial")
+    c2.write(b"POST / HTTP/1.1\r\nHost: example.tld\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n").or_fault("write")
+    var head = ""
+    while !head.contains("\r\n\r\n") {
+      match c2.read(4096) {
+        Ok(Some(b)) => head = head + b.to_str_lossy()
+        _ => break
+      }
+    }
+    expect(head) == "HTTP/1.1 100 Continue\r\n\r\n"
+    c2.write("x${again}".bytes()).or_fault("write")
+    var got2 = ""
+    while true {
+      match c2.read(4096) {
+        Ok(Some(b)) => got2 = got2 + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c2.close()
+    expect(("100-continue", got2.split("HTTP/1.1 200 OK").len(), got2.contains("got 1"))) == ("100-continue", 3, true)
+  }
+}
+
 // net/http's TestHeaderToWire (go1.26.11): each handler's response on the
 // wire must hold (+) or lack (-) the test's own substrings. A std Response
 // is built whole, so Go's "too late" Header mutations have no counterpart;
