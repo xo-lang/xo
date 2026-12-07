@@ -295,30 +295,30 @@ fn lower_tile_matmul(g: TensorGraph, a_id: Int, b_id: Int, trans_a: Bool, trans_
     sb.write("  int M = int(p[0]);\n")
     sb.write("  int N = int(p[1]);\n")
     sb.write("  int K = int(p[2]);\n")
-    sb.write("  int row0 = int(tgp.y) * 64;\n")
+    sb.write("  int row0 = int(tgp.y) * 32;\n")
     sb.write("  int col0 = int(tgp.x) * 64;\n")
     sb.write("  if (row0 >= M || col0 >= N) return;\n")
     let ta_s = if trans_a { "true" } else { "false" }
     let tb_s = if trans_b { "true" } else { "false" }
     sb.write("  constexpr auto desc = matmul2d_descriptor(\n")
-    sb.write("      64, 64, dynamic_length_v<int>, ${ta_s}, ${tb_s}, false,\n")
+    sb.write("      32, 64, static_cast<int>(dynamic_extent), ${ta_s}, ${tb_s}, false,\n")
     sb.write("      matmul2d_descriptor::mode::multiply);\n")
     sb.write("  matmul2d<desc, execution_simdgroups<4>> op;\n")
     if trans_a {
-      sb.write("  auto tA = tensor<device const float, dextents<int, 2>, tensor_inline>(${a_name}, dextents<int, 2>(M, K));\n")
+      sb.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> tA(const_cast<device float *>(${a_name}), dextents<int32_t, 2>(M, K));\n")
       sb.write("  auto mA = tA.slice(row0, 0);\n")
     } else {
-      sb.write("  auto tA = tensor<device const float, dextents<int, 2>, tensor_inline>(${a_name}, dextents<int, 2>(K, M));\n")
+      sb.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> tA(const_cast<device float *>(${a_name}), dextents<int32_t, 2>(K, M));\n")
       sb.write("  auto mA = tA.slice(0, row0);\n")
     }
     if trans_b {
-      sb.write("  auto tB = tensor<device const float, dextents<int, 2>, tensor_inline>(${b_name}, dextents<int, 2>(K, N));\n")
+      sb.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> tB(const_cast<device float *>(${b_name}), dextents<int32_t, 2>(K, N));\n")
       sb.write("  auto mB = tB.slice(0, col0);\n")
     } else {
-      sb.write("  auto tB = tensor<device const float, dextents<int, 2>, tensor_inline>(${b_name}, dextents<int, 2>(N, K));\n")
+      sb.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> tB(const_cast<device float *>(${b_name}), dextents<int32_t, 2>(N, K));\n")
       sb.write("  auto mB = tB.slice(col0, 0);\n")
     }
-    sb.write("  auto tC = tensor<device float, dextents<int, 2>, tensor_inline>(${out_name}, dextents<int, 2>(N, M));\n")
+    sb.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> tC(${out_name}, dextents<int32_t, 2>(N, M));\n")
     sb.write("  auto mC = tC.slice(col0, row0);\n")
     sb.write("  op.run(mA, mB, mC);\n")
     sb.write("}\n")
@@ -465,6 +465,14 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   let uses_max = graph_uses_max(g)
   let flat_1d = g.dim_sym.is_empty() && max_w == 0
   let has_group = !g.group_sym.is_empty()
+  var has_group_weight = false
+  if has_group {
+    for b in g.buffers {
+      if b.shape.dims.len() == 2 {
+        has_group_weight = true
+      }
+    }
+  }
   let row_s = if g.row_sym.is_empty() { if flat_1d { "N" } else { "T" } } else { g.row_sym }
   let dim_s = if g.dim_sym.is_empty() { "D" } else { g.dim_sym }
   let wg_fn = if target.is_msl { "wg_sum_${g.name}" } else { "wg_sum" }
@@ -583,7 +591,9 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
       sb.write("  uint HC = p[2];\n")
       sb.write("  if (row >= T_cnt * HC || D == 0u) return;\n")
       sb.write("  ulong base = ulong(row) * ulong(D);\n")
-      sb.write("  ulong wbase = ulong(row % HC) * ulong(D);\n")
+      if has_group_weight {
+        sb.write("  ulong wbase = ulong(row % HC) * ulong(D);\n")
+      }
     } else {
       sb.write("  if (row >= T_cnt || D == 0u) return;\n")
       sb.write("  ulong base = ulong(row) * ulong(D);\n")
@@ -651,7 +661,9 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
       sb.write("  uint HC = p.${g.group_sym};\n")
       sb.write("  if (row >= p.${row_s} * HC || D == 0u) return;\n")
       sb.write("  uint base = row * D;\n")
-      sb.write("  uint wbase = (row % HC) * D;\n")
+      if has_group_weight {
+        sb.write("  uint wbase = (row % HC) * D;\n")
+      }
     } else {
       sb.write("  if (row >= p.${row_s} || D == 0u) return;\n")
       sb.write("  uint base = row * D;\n")
