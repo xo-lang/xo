@@ -1,5 +1,20 @@
 # std/http changes
 
+## 2026-12-06: fix: cross_origin refuses a trusted origin url.Parse refuses, as Go's AddTrustedOrigin
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1652 (net/http's TestCrossOriginProtectionAddTrustedOriginErrors)
+- Go reference: net/http csrf.go AddTrustedOrigin (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "cross_origin refuses the trusted origins Go's AddTrustedOrigin does (TestCrossOriginProtectionAddTrustedOriginErrors)" (fails before the fix on https://ex ample.com)
+
+`http.cross_origin(trusted: [...])` accepted an origin whose host held a space (`https://ex ample.com`),
+a control byte, a bad escape (`%20` in a host, `%zz`), a bad port (`https://a:b`) or an open bracket
+(`https://[::1`). Go's AddTrustedOrigin parses the origin with url.Parse first and returns its error;
+the origin is now parsed with std/url's parse first, and the error reads as Go's
+(`invalid origin "https://ex ample.com": parse "https://ex ample.com": invalid character " " in host name`).
+
 ## 2026-12-06: fix: a redirect keeps Authorization and cookies for the same host name or a subdomain, as Go's client
 
 - Kind: fix

@@ -3606,6 +3606,12 @@ fn origin_exempt(c: http.CrossOrigin, req: Request) -> Bool {
 
 /// Why o is not a trusted origin for Go's AddTrustedOrigin, "" when it is.
 fn origin_problem(o: Str) -> Str {
+  // Go's AddTrustedOrigin parses with url.Parse first: a host with a
+  // space or a control byte, a bad escape, a bad port or an open bracket
+  // is its error (task #1652, TestCrossOriginProtectionAddTrustedOriginErrors)
+  if let Err(e) = url.parse(o) {
+    return e.display()
+  }
   let (scheme, rest) = origin_scheme(o)
   if scheme.is_empty() {
     return "scheme is required"

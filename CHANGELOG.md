@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http; task #1652): `http.cross_origin(trusted: ...)` refuses an origin Go's url.Parse refuses (a space or control byte in the host, a bad escape, a bad port, an open bracket) with Go's error text; it accepted them.
 - Fix (xo test; task #1652): `xo test --since=BASE --std-module=std/M` no longer selects the tests of std/native/M_test.xo, which that run does not have; a change touching only that file failed with `no tests in the std module` (--fail-empty). Such a change now runs every std/M test.
 - Test (std/sql; task #1645): pgx v5.11.0 pgconn's TestParseConfig as 25 rows in std/native/llrt/pg_test.xo (scripts/pgconfigtests; internal/goref/pg kind config, with PG* unset), and mattn/go-sqlite3's storage classes from TestBooleanRoundtrip, TestBoolean, TestFloat32 and TestNull as a fixed procedure in std/sqlite_test.xo (scripts/sqlitetypestests; internal/goref/sqlite kind types); database/sql's conversion tests are listed with one skip reason each in the sql corpus header. arm64 and LLVM; negative controls fail
 - Fix (std/http; task #1643): a client redirect to the same host name on another port or scheme, or to a subdomain, keeps the Authorization and Cookie fields, as Go's client; any change of the host field, a port included, dropped them.

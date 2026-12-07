@@ -1933,6 +1933,84 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
   expect(bad) == []
 }
 
+// net/http's TestCrossOriginProtectionAddTrustedOriginErrors (go1.26.11):
+// which origins AddTrustedOrigin refuses, each the test's own want
+test "cross_origin refuses the trusted origins Go's AddTrustedOrigin does (TestCrossOriginProtectionAddTrustedOriginErrors)" {
+  let rows: List[(Str, Bool)] = [
+    ("https://example.com", false),
+    ("https://example.com:8080", false),
+    ("http://example.com", false),
+    ("example.com", true),
+    ("https://", true),
+    ("https://example.com/", true),
+    ("https://example.com/path", true),
+    ("https://example.com?query=value", true),
+    ("https://example.com#fragment", true),
+    ("https://ex ample.com", true),
+    ("", true),
+    ("null", true),
+  ]
+  for (origin, want_err) in rows {
+    expect((origin, http.cross_origin(trusted: [origin]) is Err(_))) == (origin, want_err)
+  }
+  // Go's texts for url.Parse's refusals (go1.26.11, by hand from
+  // AddTrustedOrigin); the space was accepted before task #1652
+  let msgs: List[(Str, Str)] = [
+    ("https://ex ample.com", "invalid origin \"https://ex ample.com\": parse \"https://ex ample.com\": invalid character \" \" in host name"),
+    ("https://ex%20ample.com", "invalid origin \"https://ex%20ample.com\": parse \"https://ex%20ample.com\": invalid URL escape \"%20\""),
+    ("https://[::1", "invalid origin \"https://[::1\": parse \"https://[::1\": missing ']' in host"),
+    ("https://a:b", "invalid origin \"https://a:b\": parse \"https://a:b\": invalid port \":b\" after host"),
+    ("https://exa\tmple.com", "invalid origin \"https://exa\\tmple.com\": parse \"https://exa\\tmple.com\": net/url: invalid control character in URL"),
+    ("https://%zz", "invalid origin \"https://%zz\": parse \"https://%zz\": invalid URL escape \"%zz\""),
+    ("http://a_b.com", ""),
+    ("https://u@h", ""),
+    ("https://h:", ""),
+  ]
+  for (origin, want) in msgs {
+    let got = match http.cross_origin(trusted: [origin]) {
+      Ok(_) => ""
+      Err(e) => e.msg
+    }
+    expect((origin, got)) == (origin, want)
+  }
+}
+
+// net/http's TestCrossOriginProtectionServer (go1.26.11): the middleware
+// behind a real server, a client sending each row's Origin and
+// Sec-Fetch-Site ("origin matches host" sends the server's own URL)
+test "cross_origin's middleware on a server, as Go's TestCrossOriginProtectionServer" uses net {
+  let c = http.cross_origin(trusted: ["https://trusted.example"], bypass: ["/bypass/"]).or_fault("cross_origin")
+  var r = http.router()
+  r.wrap(c.middleware())
+  r.handle("/", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let base = "http://${hs.addr()}"
+    let rows: List[(Str, Str, Str, Str, Int)] = [
+      ("cross-site", "/", "https://attacker.example", "cross-site", 403),
+      ("same-origin", "/", "", "same-origin", 200),
+      ("origin matches host", "/", base, "", 200),
+      ("trusted origin", "/", "https://trusted.example", "", 200),
+      ("untrusted origin", "/", "https://attacker.example", "", 403),
+      ("bypass path", "/bypass/", "https://attacker.example", "", 200),
+    ]
+    let cl = http.client(os.net)
+    for (name, path, origin, site, want) in rows {
+      var hs2: Map[Str, Str] = {}
+      if !origin.is_empty() {
+        hs2["Origin"] = origin
+      }
+      if !site.is_empty() {
+        hs2["Sec-Fetch-Site"] = site
+      }
+      let resp = cl.send(http.new_request("POST", base + path, headers: hs2)).or_fault(name)
+      expect((name, resp.status)) == (name, want)
+    }
+  }
+}
+
 // net/http's TestResponseWrite (go1.26.11), the rows the server's own
 // writer shares with Response.Write (Go's server writes its headers with
 // the same Header.Write): a value's newline becomes a space and its edge
