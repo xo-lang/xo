@@ -5,14 +5,16 @@
 // std/bufio's read_line (task #1651). Each case carries its Go test name: the
 // // go: citation scripts/gotestparity counts.
 // Skipped, with reasons: ScanWords, ScanRunes, ScanBytes and custom SplitFunc
-// tests (TestScanWords, wordScanTests, TestScanRune, TestScanByte,
-// TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK, TestSplitError)
-// need a Scanner's Split, which std/bufio does not have (decision 0471 scopes
-// it to a Reader; ask #757); TestHugeBuffer and TestScanLongLines' own
-// 512-line buffer are size; TestScanLineReturnButNoNewline and
+// tests (TestScanWords, wordScanTests, TestScanRune, TestScanByte, TestSpace,
+// TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK, TestSplitError,
+// TestErrAtEOF, TestNonEOFWithEmptyRead, TestBadReader, TestDontLoopForever,
+// TestNegativeEOFReader, TestLargeReader, TestScanWordsExcessiveWhiteSpace,
+// TestHugeBuffer) need a Split API std does not declare (decision 0471
+// scopes std/bufio to a Reader; decision 758 says no Scanner);
+// TestScanLineReturnButNoNewline and
 // TestScanLineEmptyFinalLineWithCR have a final "\r" without a newline, which
-// Go drops and read_line keeps (its documented rule); TestSpace compares IsSpace
-// with unicode's table, no reader. The long-line cases are the tests' genLine at
+// Go drops and read_line keeps (its documented rule); TestScanLongLines' own
+// 512-line buffer is size. The long-line cases are the tests' genLine at
 // 8 lines and limit 32, where the Go tests use 512 lines and 256; TestBlankLines
 // uses 32 of its 1000 newlines.
 // Do not edit: regenerate with go run ./scripts/bufioscantests -write

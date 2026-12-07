@@ -9,15 +9,19 @@
 //	go run ./scripts/bufioscantests -write   # write it
 //
 // std/bufio has no Scanner: decision 0471 scopes the module to a Reader
-// (read_until, read_line, read_exact, peek). This corpus is ScanLines'
-// behavior that read_line holds: a line ending in "\n" or "\r\n" without
-// the ending, a final line without a newline, an empty final line, blank
-// lines, lines over many small chunks, and TooLong past the limit. The
-// Scanner tests of ScanWords, ScanRunes, ScanBytes, custom SplitFuncs
-// (TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK, TestSplitError)
-// and the unbounded-size rows (TestHugeBuffer, TestScanLongLines' own
-// 512-line buffer) need a Scanner's Split and are the corpus's skip list,
-// with reasons, until one exists (ask #757).
+// (read_until, read_line, read_exact, peek), and decision 758 answers that
+// a Scanner with split functions is not std's API. This corpus is
+// ScanLines' behavior that read_line holds: a line ending in "\n" or
+// "\r\n" without the ending, a final line without a newline, an empty
+// final line, blank lines, lines over many small chunks, and TooLong past
+// the limit. The Scanner tests of ScanWords (TestScanWords, wordScanTests),
+// ScanRunes (TestScanRune), ScanBytes (TestScanByte), TestSpace, custom
+// SplitFuncs (TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK,
+// TestSplitError, TestErrAtEOF, TestNonEOFWithEmptyRead, TestBadReader,
+// TestDontLoopForever, TestNegativeEOFReader, TestLargeReader,
+// TestScanWordsExcessiveWhiteSpace) and the buffer-growth rows
+// (TestHugeBuffer) are skipped: they need a Split API std does not declare
+// (decision 0471, decision 758).
 //
 // Two Go ScanLines rules that read_line documents otherwise are also
 // skipped: a final line ending in "\r" without a newline (Go drops the
@@ -281,14 +285,16 @@ func corpus(ks []kase) string {
 	b.WriteString("// std/bufio's read_line (task #1651). Each case carries its Go test name: the\n")
 	b.WriteString("// // go: citation scripts/gotestparity counts.\n")
 	b.WriteString("// Skipped, with reasons: ScanWords, ScanRunes, ScanBytes and custom SplitFunc\n")
-	b.WriteString("// tests (TestScanWords, wordScanTests, TestScanRune, TestScanByte,\n")
-	b.WriteString("// TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK, TestSplitError)\n")
-	b.WriteString("// need a Scanner's Split, which std/bufio does not have (decision 0471 scopes\n")
-	b.WriteString("// it to a Reader; ask #757); TestHugeBuffer and TestScanLongLines' own\n")
-	b.WriteString("// 512-line buffer are size; TestScanLineReturnButNoNewline and\n")
+	b.WriteString("// tests (TestScanWords, wordScanTests, TestScanRune, TestScanByte, TestSpace,\n")
+	b.WriteString("// TestEmptyTokens, TestWithNoEmptyTokens, TestEmptyLinesOK, TestSplitError,\n")
+	b.WriteString("// TestErrAtEOF, TestNonEOFWithEmptyRead, TestBadReader, TestDontLoopForever,\n")
+	b.WriteString("// TestNegativeEOFReader, TestLargeReader, TestScanWordsExcessiveWhiteSpace,\n")
+	b.WriteString("// TestHugeBuffer) need a Split API std does not declare (decision 0471\n")
+	b.WriteString("// scopes std/bufio to a Reader; decision 758 says no Scanner);\n")
+	b.WriteString("// TestScanLineReturnButNoNewline and\n")
 	b.WriteString("// TestScanLineEmptyFinalLineWithCR have a final \"\\r\" without a newline, which\n")
-	b.WriteString("// Go drops and read_line keeps (its documented rule); TestSpace compares IsSpace\n")
-	b.WriteString("// with unicode's table, no reader. The long-line cases are the tests' genLine at\n")
+	b.WriteString("// Go drops and read_line keeps (its documented rule); TestScanLongLines' own\n")
+	b.WriteString("// 512-line buffer is size. The long-line cases are the tests' genLine at\n")
 	b.WriteString("// 8 lines and limit 32, where the Go tests use 512 lines and 256; TestBlankLines\n")
 	b.WriteString("// uses 32 of its 1000 newlines.\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/bufioscantests -write\n")
