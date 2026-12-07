@@ -35,7 +35,8 @@ func soak(port, pid string) {
 		return
 	}
 	const W, PerRound = 20, 10000
-	Rounds := 6
+	// 20 rounds: RSS is measured from round 10, past the heap's warm-up
+	Rounds := 20
 	if n, err := strconv.Atoi(os.Getenv("SOAK_ROUNDS")); err == nil && n >= 3 {
 		Rounds = n
 	}
@@ -125,20 +126,25 @@ func soak(port, pid string) {
 	mm, _ := c.model("tok-root")
 	t(fmt.Sprintf("soak: count grew by exactly %d", total), mm != nil && mm.Count-start.Count == total, mm.Count-start.Count)
 	t("soak: no failed sync or dial", errs == 0, errs)
-	// RSS after round 2 vs round 4: a leak per Msg would grow it
-	// a leak per Msg grows RSS linearly; heap growth here slows and stops
-	// (40 rounds: +6.6 MB in rounds 1-10, +1.2 MB in rounds 30-40). The
-	// bound: under 400 bytes per Msg from round 2 to the last. It was 200:
-	// on host 2 (2026-12-06, 3 runs each of the 0.56.0 to 0.59.1 seeds)
-	// every release measured 146 to 344, 0.56.0 itself 200 to 232, while
-	// the live heap grew about 13 bytes per Msg; the rest is the heap's
-	// 4 MB chunks the growing snapshot and log JSON land in (task #1655).
-	// keepall, which keeps every log entry, grows about 600.
-	grow := samples[len(samples)-1] - samples[1]
-	per := float64(grow*1024) / float64(total-2*PerRound)
-	name := fmt.Sprintf("soak: RSS from round 2 to %d grew %d KB, %.0f bytes per Msg (< 400)", Rounds, grow, per)
+	// a leak per Msg grows RSS linearly; the heap's growth here is
+	// warm-up that slows and stops: one 40 round run on host 2
+	// (2026-12-07, task #1655) grew about 350 bytes per Msg from round 2
+	// to 6, the window this bound used to read (0.59.1's ui item, raised
+	// to 400 by 01577cf1ee), and about 30 from round 20 to 40, while the
+	// live heap stayed flat. So the bound is 200 bytes per Msg read from
+	// round 10 to the last (round 2 when SOAK_ROUNDS is under 12): 106,
+	// 120 and 117 in three runs of the 0.59.1 seed on host 2. The
+	// heap keeps freed small-class pages (task #1669). keepall, which
+	// keeps every log entry, grows linearly.
+	from := 2
+	if Rounds >= 12 {
+		from = 10
+	}
+	grow := samples[len(samples)-1] - samples[from-1]
+	per := float64(grow*1024) / float64(total-from*PerRound)
+	name := fmt.Sprintf("soak: RSS from round %d to %d grew %d KB, %.0f bytes per Msg (< 200)", from, Rounds, grow, per)
 	// run.sh starts this server with XO_THP=off (task #903)
-	t(name, per < 400, samples)
+	t(name, per < 200, samples)
 	ok := false
 	for i := 0; i < 50; i++ {
 		r := c.do("GET", "/live-count", "", "", nil, nil)

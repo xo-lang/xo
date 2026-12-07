@@ -22,9 +22,10 @@
 #   multi      two instances on one dir_store (polled): 24 writers x 60 Msgs
 #              sent to random instances with resends; none lost or doubled,
 #              same model, seats not oversold, a live page on B hears A
-#   soak       6 x 10k Msgs from 20 writers with live sockets churning; RSS
-#              under 400 bytes per Msg (mode keepall, which keeps every log
-#              entry, grows ~600), and 10k new client ids (their cost noted)
+#   soak       20 x 10k Msgs from 20 writers with live sockets churning; RSS
+#              from round 10 under 200 bytes per Msg (rounds before it are
+#              the heap's warm-up, task #1655), and 10k new client ids
+#              (their cost noted)
 # Known bugs are counted (KNOWN), not failed. XOFLAGS sets the backend.
 cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.local/xo/current/bin" # appended: the runner's xo comes first
@@ -100,7 +101,7 @@ mkdir "$W/store"
 start $((P + 3)) dir "$W/store" && start $((P + 4)) dir "$W/store" && client 300 multi $((P + 3)) $((P + 4))
 ls "$W/store"/*/*.batch > /dev/null 2>&1; t "the directory store holds batch files" $?
 
-# ---- soak: a fresh instance, 40k Msgs, RSS ----
+# ---- soak: a fresh instance, 200k Msgs, RSS ----
 # XO_THP=off: on Linux the heap's default (XO_THP dense, decisions 0454
 # and 0456) backs partly touched chunks with whole 2 MB pages, 3 to 4 MB
 # of RSS by round 6 that is the kernel's rounding, not std/ui's memory

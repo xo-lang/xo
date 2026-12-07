@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Test (release eval stage 37; task #1655): 0.59.1's std/ui soak item was the heap's warm-up, not a leak: RSS grew about 350 bytes per Msg from round 2 to 6 and about 30 from round 20 to 40 with the live heap flat. The soak now runs 20 rounds and reads RSS from round 10 against the 200 bytes per Msg bar (the 400 of ae2cc05a45 goes); the heap keeping freed small-class pages is task #1669.
 - Test (std/sql; task #1645): part 1 closes at 41 of 890 named (was 18 of 873): gotestparity's std/sql row covers go-sql-driver v1.10.1, pgx v5.12.0, mattn/go-sqlite3 v1.14.53 and database/sql; the unportable tests keep one skip reason each, and the next table-driven batch (pgtype's text date/time and array parse tables first) is ranked in std/changes/sql.md
 - Native arm64 binaries on macOS, Linux and FreeBSD are smaller (decision 0796 part 2): a checked operation's fault stub keeps its source position in a record after the stub instead of argument moves (bench/perf text 3.5% less __text, httpparse 1.9%). Fault messages and tracebacks are unchanged; `XO_PASSES=-fault_rec` turns it off.
 - AI/ML (`Float16` / `BFloat16`, decision 0795): `Float16` and `BFloat16` support exact single-rounding arithmetic (`+`, `-`, `*`, `/`, `%`, compound assignment), unary `-`, typed float literals (`let h: Float16 = 1.5`), and precision formatting specs (`${h:.2f}`) by widening to `Float` binary64 and rounding once on every backend.

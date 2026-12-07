@@ -89,9 +89,14 @@ perl, python3, openssl, curl. Last verified: 2026-11-24 (host 2).
   stage already knew for an Xo client; and grpc-go's "proto: not found"
   may carry U+00A0 after "proto:" (Go's protobuf picks the space per
   binary, internal/detrand), which the Xo client shows as sent.
-- Stage 37's soak on Linux is counted KNOWN (task #903), not failed,
-  while the bar stays the owner's 200 bytes per Msg (lead, 2026-11-24).
-  Same branch, RSS growth from round 2 to 6:
+- Stage 37's soak (task #1655, 2026-12-07) runs 20 rounds and reads RSS
+  from round 10 to 20 against the owner's 200 bytes per Msg: rounds 2 to
+  6 are the heap's warm-up (about 350 bytes per Msg in a 40 round run on
+  host 2, about 30 from round 20 to 40, the live heap flat), which 0.59.1
+  failed and ae2cc05a45 met by raising the bar to 400. The 0.59.1 seed
+  reads 106, 120 and 117 from round 10 on host 2. The heap keeps freed
+  small-class pages (task #1669). Earlier, RSS growth from round 2 to 6
+  (task #903):
 
   | host | bytes per Msg | RSS by round, KB |
   |---|---|---|
