@@ -210,6 +210,31 @@ var families = []family{
 		},
 	},
 	{
+		Name: "summary_name", Help: "summary docstring", Type: "summary",
+		Samples: []sample{{
+			Count:     42,
+			Sum:       "-3.4567",
+			Quantiles: [][2]string{{"0.5", "-1.23"}, {"0.9", "0.2342354"}, {"0.99", "0"}},
+		}},
+		cite: "TestCreate", desc: "a summary's quantiles, sum and count",
+	},
+	{
+		Name: "name", Help: "doc string", Type: "counter",
+		Samples: []sample{{Value: "-Inf"}},
+		cite:    "TestCreate", desc: "a family with no type is a counter, -Inf as its value",
+	},
+	{
+		Name: "request_duration_microseconds", Help: "The response latency.", Type: "histogram",
+		Samples: []sample{{
+			Count: 2693,
+			Sum:   "1756047.3",
+			Buckets: [][2]string{
+				{"100", "123"}, {"120", "412"}, {"144", "592"}, {"172.8", "1524"}, {"+Inf", "2693"},
+			},
+		}},
+		cite: "TestCreate", desc: "a histogram's cumulative buckets and +Inf",
+	},
+	{
 		Name: "test_metric", Help: "A test metric", Type: "gauge",
 		Samples: []sample{{Value: "42"}},
 		cite:    "TestCollectorFuncWithRegistry", desc: "a collector function's one metric",

@@ -101,6 +101,30 @@ test "go: TestGaugeFunc: a gauge function's constant and labels (task #1647)" {
 	expect(r.text()) == "# HELP test_name test help\n# TYPE test_name gauge\ntest_name{a=\"1\",b=\"2\"} 3.1415\n# HELP xo_metrics_dropped_total Series dropped past the per instrument limit.\n# TYPE xo_metrics_dropped_total counter\nxo_metrics_dropped_total 0\n"
 }
 
+test "go: TestCreate: a summary's quantiles, sum and count (task #1647)" {
+	let r = metrics.registry()
+	r.collector("summary_name", "summary docstring", metrics.Kind.Summary, [], fn() -> List[metrics.Sample] uses sync {
+		[metrics.Sample{values: [], count: 42, sum: -3.4567, quantiles: [(0.5, -1.23), (0.9, 0.2342354), (0.99, 0.0)]}]
+	})
+	expect(r.text()) == "# HELP summary_name summary docstring\n# TYPE summary_name summary\nsummary_name{quantile=\"0.5\"} -1.23\nsummary_name{quantile=\"0.9\"} 0.2342354\nsummary_name{quantile=\"0.99\"} 0\nsummary_name_sum -3.4567\nsummary_name_count 42\n# HELP xo_metrics_dropped_total Series dropped past the per instrument limit.\n# TYPE xo_metrics_dropped_total counter\nxo_metrics_dropped_total 0\n"
+}
+
+test "go: TestCreate: a family with no type is a counter, -Inf as its value (task #1647)" {
+	let r = metrics.registry()
+	r.collector("name", "doc string", metrics.Kind.Counter, [], fn() -> List[metrics.Sample] uses sync {
+		[metrics.Sample{values: [], value: (-1.0 / 0.0)}]
+	})
+	expect(r.text()) == "# HELP name doc string\n# TYPE name counter\nname -Inf\n# HELP xo_metrics_dropped_total Series dropped past the per instrument limit.\n# TYPE xo_metrics_dropped_total counter\nxo_metrics_dropped_total 0\n"
+}
+
+test "go: TestCreate: a histogram's cumulative buckets and +Inf (task #1647)" {
+	let r = metrics.registry()
+	r.collector("request_duration_microseconds", "The response latency.", metrics.Kind.Histogram, [], fn() -> List[metrics.Sample] uses sync {
+		[metrics.Sample{values: [], count: 2693, sum: 1.7560473e+06, buckets: [(100.0, 123), (120.0, 412), (144.0, 592), (172.8, 1524), ((1.0 / 0.0), 2693)]}]
+	})
+	expect(r.text()) == "# HELP request_duration_microseconds The response latency.\n# TYPE request_duration_microseconds histogram\nrequest_duration_microseconds_bucket{le=\"100\"} 123\nrequest_duration_microseconds_bucket{le=\"120\"} 412\nrequest_duration_microseconds_bucket{le=\"144\"} 592\nrequest_duration_microseconds_bucket{le=\"172.8\"} 1524\nrequest_duration_microseconds_bucket{le=\"+Inf\"} 2693\nrequest_duration_microseconds_sum 1.7560473e+06\nrequest_duration_microseconds_count 2693\n# HELP xo_metrics_dropped_total Series dropped past the per instrument limit.\n# TYPE xo_metrics_dropped_total counter\nxo_metrics_dropped_total 0\n"
+}
+
 test "go: TestCollectorFuncWithRegistry: a collector function's one metric (task #1647)" {
 	let r = metrics.registry()
 	r.collector("test_metric", "A test metric", metrics.Kind.Gauge, [], fn() -> List[metrics.Sample] uses sync {
