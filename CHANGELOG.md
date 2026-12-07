@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.59.1 (2026-12-07)
+
 - Fix (XO_TRACE; task #1657): writing the trace no longer races with a late event from a thread outside the worker pool (the poller, a deferred wake): the shared chunk's events are published one by one and the trace copies only published ones (an event still unpublished after a short wait counts as lost). ThreadSanitizer reported the race in native_trace_raw under load.
 - std/http (security): a client error that quotes a redirect's URL shows its password as `***` (`user:***@host`), as Go's client; it showed the password.
 - std/http: the client refuses a request whose field name is not a token or whose value holds a control byte other than tab (`ClientErr.InvalidUrl`, Go's `net/http: invalid header field ...` text), as Go's Transport; such a field was sent before (a CR or LF in a value as spaces). Programs that sent such a field drop or clean it first.
