@@ -2341,7 +2341,12 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   signature a CHANGELOG.md line too, or pushq refuses (exit 4; ADR 0765
   step 4b, task #830, gatelib.sh gate_std_unlogged); an internal change
   with no user visible effect pushes with `PUSHQ_STDLOG_OK='<the
-  reason>'`. Last verified: 2026-11-23. And for a change to a corpus, a corpus generator, or a
+  reason>'`. Last verified: 2026-11-23. A commit message that cites a
+  hash of a commit that is an ancestor of neither origin/main nor the pushed
+  commit (a scratch, private or unlanded commit) is refused (exit 4; task
+  #1676, pq_cite_check, tested by scripts/lead/pushq_cite_test.sh): describe
+  that commit in words; a word naming no commit here passes;
+  `PUSHQ_ALLOW_CITE=1` is the lead's. Last verified: 2026-12-07. And for a change to a corpus, a corpus generator, or a
   std module with a corpus, or a rebase that brings one in, it runs
   `go run ./scripts/stdcorpus -check MODS` on the Mac before pushing
   (PUSHQ_CORPUS=0 skips it). It and gate.sh's `corpuscheck` step run the
