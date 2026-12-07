@@ -18,11 +18,8 @@
 //	                                    passes any network name to net.Dial
 //	""                                  Go accepts an empty DSN as the
 //	                                    defaults; std/sql needs the slash
-//	%2F in the database name            go-sql-driver unescapes it; std/sql
-//	                                    keeps the text as written (gap)
-//	gbk_chinese_ci, ascii_bin,
-//	latin1_german1_ci collations        std/sql's collation table is
-//	                                    partial (gap)
+//	(the %2F-escaped database name and every collation are compared: the
+//	dbname unescape and the full collation table landed with the same task)
 //
 // The answer compares only the fields both declare: tls (std/sql's default
 // is verified TLS where go-sql-driver's is none), charset and collation
@@ -94,11 +91,11 @@ func main() {
 
 // skip names the rows std/sql's documented DSN differs on.
 func skip(d string) bool {
-	if d == "" || strings.Contains(d, "%2F") || strings.Contains(d, "@protocol(") {
+	if d == "" || strings.Contains(d, "@protocol(") {
 		return true
 	}
 	for _, k := range []string{"loc=Local", "allowOldPasswords", "allowAllFiles", "checkConnLiveness",
-		"allowFallbackToPlaintext", "collation=gbk", "collation=ascii_bin", "collation=latin1_german1_ci"} {
+		"allowFallbackToPlaintext"} {
 		if strings.Contains(d, k) {
 			return true
 		}

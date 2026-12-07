@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -395,6 +396,138 @@ func dsnAnswer(b []byte) string {
 	}, "|")
 }
 
+type interpCase struct {
+	Query       string      `json:"query"`
+	Args        [][2]string `json:"args"`
+	NoBackslash bool        `json:"noBackslash"`
+}
+
+// serveInterp answers one connection: the greeting (with
+// SERVER_STATUS_NO_BACKSLASH_ESCAPES when the case asks), the handshake
+// OK, then the one COM_QUERY the client interpolates, captured.
+func serveInterp(c net.Conn, noBackslash bool, got chan<- string) {
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	const caps = 1 | 2 | 4 | 8 | 0x200 | 0x2000 | 0x8000 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x200000
+	status := uint16(2) // SERVER_STATUS_AUTOCOMMIT
+	if noBackslash {
+		status |= 0x200 // SERVER_STATUS_NO_BACKSLASH_ESCAPES
+	}
+	hs := []byte{10}
+	hs = append(hs, []byte("8.4.0-interp\x00")...)
+	hs = binary.LittleEndian.AppendUint32(hs, 7)
+	hs = append(hs, []byte("abcdefgh\x00")...)
+	hs = binary.LittleEndian.AppendUint16(hs, uint16(caps&0xffff))
+	hs = append(hs, 255)
+	hs = binary.LittleEndian.AppendUint16(hs, status)
+	hs = binary.LittleEndian.AppendUint16(hs, uint16(caps>>16))
+	hs = append(hs, 21)
+	hs = append(hs, make([]byte, 10)...)
+	hs = append(hs, []byte("ijklmnopqrst\x00")...)
+	hs = append(hs, []byte("mysql_native_password\x00")...)
+	r := bufio.NewReader(c)
+	ok := []byte{0x00, 0, 0, byte(status), byte(status >> 8), 0, 0}
+	if writePacket(c, 0, hs) != nil {
+		return
+	}
+	if _, err := readPacket(r); err != nil {
+		return
+	}
+	if writePacket(c, 2, ok) != nil {
+		return
+	}
+	cmd, err := readPacket(r)
+	if err != nil || len(cmd) == 0 {
+		got <- "none"
+		return
+	}
+	if cmd[0] == 3 {
+		got <- string(cmd[1:])
+	} else {
+		got <- fmt.Sprintf("cmd %d", cmd[0])
+	}
+	writePacket(c, 1, ok)
+}
+
+// answerInterp is kind interp: a JSON object {"query","args":[["kind",
+// "value"],...],"noBackslash"} in, the statement go-sql-driver sends for
+// InterpolateParams (the hex of its bytes), or "cmd N" when the driver
+// fell back to the prepared protocol, "skip" for driver.ErrSkip.
+func answerInterp(b []byte) (out string) {
+	defer func() {
+		if p := recover(); p != nil {
+			out = "panic go-sql-driver"
+		}
+	}()
+	var cs interpCase
+	if err := json.Unmarshal(b, &cs); err != nil {
+		return "err json"
+	}
+	var args []any
+	for _, a := range cs.Args {
+		if len(a[0]) == 0 {
+			return "err arg"
+		}
+		switch a[0] {
+		case "int":
+			n, err := strconv.ParseInt(a[1], 10, 64)
+			if err != nil {
+				return "err arg"
+			}
+			args = append(args, n)
+		case "float":
+			f, err := strconv.ParseFloat(a[1], 64)
+			if err != nil {
+				return "err arg"
+			}
+			args = append(args, f)
+		case "str":
+			args = append(args, a[1])
+		case "bytes":
+			h, err := hex.DecodeString(a[1])
+			if err != nil {
+				return "err arg"
+			}
+			args = append(args, h)
+		case "bool":
+			args = append(args, a[1] == "true")
+		case "null":
+			args = append(args, nil)
+		default:
+			return "err arg kind"
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "err listen"
+	}
+	defer l.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			got <- "none"
+			return
+		}
+		serveInterp(c, cs.NoBackslash, got)
+	}()
+	db, err := sql.Open("mysql", "root@tcp("+l.Addr().String()+")/db?tls=false&parseTime=true&interpolateParams=true")
+	if err != nil {
+		return "err conn"
+	}
+	defer db.Close()
+	_, err = db.Exec(cs.Query, args...)
+	if err != nil && errors.Is(err, driver.ErrSkip) {
+		return "skip"
+	}
+	select {
+	case s := <-got:
+		return s
+	case <-time.After(10 * time.Second):
+		return "timeout"
+	}
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -419,6 +552,8 @@ func main() {
 			ans = answerCase(b)
 		} else if f[1] == "dsn" {
 			ans = dsnAnswer(b)
+		} else if f[1] == "interp" {
+			ans = answerInterp(b)
 		} else {
 			ans = "err kind"
 		}

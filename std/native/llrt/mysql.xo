@@ -83,21 +83,168 @@ pub struct Config {
 /// The collations a DSN may name (information_schema.COLLATIONS: the
 /// common utf8mb4, utf8mb3, latin1, ascii and binary ones).
 fn collation_id(name: Str) -> Int? {
+  // go-sql-driver's collations table, and the utf8mb3 names for the utf8
+  // ones (the server's name for that character set since MySQL 8)
   match name {
+    "big5_chinese_ci" => Some(1)
+    "latin2_czech_cs" => Some(2)
+    "dec8_swedish_ci" => Some(3)
+    "cp850_general_ci" => Some(4)
+    "latin1_german1_ci" => Some(5)
+    "hp8_english_ci" => Some(6)
+    "koi8r_general_ci" => Some(7)
+    "latin1_swedish_ci" => Some(8)
+    "latin2_general_ci" => Some(9)
+    "swe7_swedish_ci" => Some(10)
+    "ascii_general_ci" => Some(11)
+    "ujis_japanese_ci" => Some(12)
+    "sjis_japanese_ci" => Some(13)
+    "cp1251_bulgarian_ci" => Some(14)
+    "latin1_danish_ci" => Some(15)
+    "hebrew_general_ci" => Some(16)
+    "tis620_thai_ci" => Some(18)
+    "euckr_korean_ci" => Some(19)
+    "latin7_estonian_cs" => Some(20)
+    "latin2_hungarian_ci" => Some(21)
+    "koi8u_general_ci" => Some(22)
+    "cp1251_ukrainian_ci" => Some(23)
+    "gb2312_chinese_ci" => Some(24)
+    "greek_general_ci" => Some(25)
+    "cp1250_general_ci" => Some(26)
+    "latin2_croatian_ci" => Some(27)
+    "gbk_chinese_ci" => Some(28)
+    "cp1257_lithuanian_ci" => Some(29)
+    "latin5_turkish_ci" => Some(30)
+    "latin1_german2_ci" => Some(31)
+    "armscii8_general_ci" => Some(32)
+    "utf8_general_ci" => Some(33)
+    "cp1250_czech_cs" => Some(34)
+    "cp866_general_ci" => Some(36)
+    "keybcs2_general_ci" => Some(37)
+    "macce_general_ci" => Some(38)
+    "macroman_general_ci" => Some(39)
+    "cp852_general_ci" => Some(40)
+    "latin7_general_ci" => Some(41)
+    "latin7_general_cs" => Some(42)
+    "macce_bin" => Some(43)
+    "cp1250_croatian_ci" => Some(44)
     "utf8mb4_general_ci" => Some(45)
     "utf8mb4_bin" => Some(46)
+    "latin1_bin" => Some(47)
+    "latin1_general_ci" => Some(48)
+    "latin1_general_cs" => Some(49)
+    "cp1251_bin" => Some(50)
+    "cp1251_general_ci" => Some(51)
+    "cp1251_general_cs" => Some(52)
+    "macroman_bin" => Some(53)
+    "cp1256_general_ci" => Some(57)
+    "cp1257_bin" => Some(58)
+    "cp1257_general_ci" => Some(59)
+    "binary" => Some(63)
+    "armscii8_bin" => Some(64)
+    "ascii_bin" => Some(65)
+    "cp1250_bin" => Some(66)
+    "cp1256_bin" => Some(67)
+    "cp866_bin" => Some(68)
+    "dec8_bin" => Some(69)
+    "greek_bin" => Some(70)
+    "hebrew_bin" => Some(71)
+    "hp8_bin" => Some(72)
+    "keybcs2_bin" => Some(73)
+    "koi8r_bin" => Some(74)
+    "koi8u_bin" => Some(75)
+    "utf8_tolower_ci" => Some(76)
+    "latin2_bin" => Some(77)
+    "latin5_bin" => Some(78)
+    "latin7_bin" => Some(79)
+    "cp850_bin" => Some(80)
+    "cp852_bin" => Some(81)
+    "swe7_bin" => Some(82)
+    "utf8_bin" => Some(83)
+    "big5_bin" => Some(84)
+    "euckr_bin" => Some(85)
+    "gb2312_bin" => Some(86)
+    "gbk_bin" => Some(87)
+    "sjis_bin" => Some(88)
+    "tis620_bin" => Some(89)
+    "ujis_bin" => Some(91)
+    "geostd8_general_ci" => Some(92)
+    "geostd8_bin" => Some(93)
+    "latin1_spanish_ci" => Some(94)
+    "cp932_japanese_ci" => Some(95)
+    "cp932_bin" => Some(96)
+    "eucjpms_japanese_ci" => Some(97)
+    "eucjpms_bin" => Some(98)
+    "cp1250_polish_ci" => Some(99)
+    "utf8_unicode_ci" => Some(192)
+    "utf8_icelandic_ci" => Some(193)
+    "utf8_latvian_ci" => Some(194)
+    "utf8_romanian_ci" => Some(195)
+    "utf8_slovenian_ci" => Some(196)
+    "utf8_polish_ci" => Some(197)
+    "utf8_estonian_ci" => Some(198)
+    "utf8_spanish_ci" => Some(199)
+    "utf8_swedish_ci" => Some(200)
+    "utf8_turkish_ci" => Some(201)
+    "utf8_czech_ci" => Some(202)
+    "utf8_danish_ci" => Some(203)
+    "utf8_lithuanian_ci" => Some(204)
+    "utf8_slovak_ci" => Some(205)
+    "utf8_spanish2_ci" => Some(206)
+    "utf8_roman_ci" => Some(207)
+    "utf8_persian_ci" => Some(208)
+    "utf8_esperanto_ci" => Some(209)
+    "utf8_hungarian_ci" => Some(210)
+    "utf8_sinhala_ci" => Some(211)
+    "utf8_german2_ci" => Some(212)
+    "utf8_croatian_ci" => Some(213)
+    "utf8_unicode_520_ci" => Some(214)
+    "utf8_vietnamese_ci" => Some(215)
+    "utf8_general_mysql500_ci" => Some(223)
     "utf8mb4_unicode_ci" => Some(224)
+    "utf8mb4_icelandic_ci" => Some(225)
+    "utf8mb4_latvian_ci" => Some(226)
+    "utf8mb4_romanian_ci" => Some(227)
+    "utf8mb4_slovenian_ci" => Some(228)
+    "utf8mb4_polish_ci" => Some(229)
+    "utf8mb4_estonian_ci" => Some(230)
+    "utf8mb4_spanish_ci" => Some(231)
+    "utf8mb4_swedish_ci" => Some(232)
+    "utf8mb4_turkish_ci" => Some(233)
+    "utf8mb4_czech_ci" => Some(234)
+    "utf8mb4_danish_ci" => Some(235)
+    "utf8mb4_lithuanian_ci" => Some(236)
+    "utf8mb4_slovak_ci" => Some(237)
+    "utf8mb4_spanish2_ci" => Some(238)
+    "utf8mb4_roman_ci" => Some(239)
+    "utf8mb4_persian_ci" => Some(240)
+    "utf8mb4_esperanto_ci" => Some(241)
+    "utf8mb4_hungarian_ci" => Some(242)
+    "utf8mb4_sinhala_ci" => Some(243)
+    "utf8mb4_german2_ci" => Some(244)
+    "utf8mb4_croatian_ci" => Some(245)
+    "utf8mb4_unicode_520_ci" => Some(246)
+    "utf8mb4_vietnamese_ci" => Some(247)
+    "gb18030_chinese_ci" => Some(248)
+    "gb18030_bin" => Some(249)
+    "gb18030_unicode_520_ci" => Some(250)
     "utf8mb4_0900_ai_ci" => Some(255)
+    "utf8mb3_general_ci" => Some(33)
+    "utf8mb3_bin" => Some(83)
+    "utf8mb3_unicode_ci" => Some(192)
     "utf8mb4_0900_as_cs" => Some(278)
     "utf8mb4_0900_bin" => Some(309)
-    "utf8_general_ci" | "utf8mb3_general_ci" => Some(33)
-    "utf8_bin" | "utf8mb3_bin" => Some(83)
-    "utf8_unicode_ci" | "utf8mb3_unicode_ci" => Some(192)
-    "latin1_swedish_ci" => Some(8)
-    "latin1_bin" => Some(47)
-    "ascii_general_ci" => Some(11)
-    "binary" => Some(63)
     _ => None
+  }
+}
+
+/// go-sql-driver's denylist: collations whose multibyte encodings can hold
+/// 0x5c (a backslash) in a trailing byte, so interpolated text is not
+/// safe in them.
+fn unsafe_collation(name: Str) -> Bool {
+  match name {
+    "big5_chinese_ci" | "sjis_japanese_ci" | "gbk_chinese_ci" | "big5_bin" | "gb2312_bin" | "gbk_bin" | "sjis_bin" | "cp932_japanese_ci" | "cp932_bin" | "gb18030_chinese_ci" | "gb18030_bin" | "gb18030_unicode_520_ci" => true
+    _ => false
   }
 }
 
@@ -160,7 +307,7 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
     tail = db
     query = q
   }
-  cfg.database = tail
+  cfg.database = unescape(tail) ?? return Err(param_err("invalid dbname ${tail.quote()}: invalid escape"))
   // user:password@ before the last @ of the head
   var where_ = head
   if let Some(at) = head.rfind("@") {
@@ -201,6 +348,7 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
     }
     _ => return Err(param_err("unknown network ${cfg.net}"))
   }
+  var collation_name = ""
   if !query.is_empty() {
     for kv in query.split("&") {
       if kv.is_empty() {
@@ -241,7 +389,10 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
             return Err(param_err("charset: unknown ${v.quote()}"))
           }
         }
-        "collation" => cfg.collation = collation_id(v) ?? return Err(param_err("collation: unknown ${v.quote()}"))
+        "collation" => {
+          cfg.collation = collation_id(v) ?? return Err(param_err("collation: unknown ${v.quote()}"))
+          collation_name = v
+        }
         "allowNativePasswords" => cfg.allow_native = bool_param(k, v)?
         "allowCleartextPasswords" => cfg.allow_cleartext = bool_param(k, v)?
         "allowPublicKeyRetrieval" => cfg.allow_public_key = bool_param(k, v)?
@@ -277,6 +428,9 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   }
   if cfg.net == "unix" && (cfg.tls == "preferred") {
     cfg.tls = "false"
+  }
+  if cfg.interpolate && collation_name != "" && unsafe_collation(collation_name) {
+    return Err(param_err("invalid DSN: interpolateParams can not be used with unsafe collations"))
   }
   Ok(cfg)
 }
