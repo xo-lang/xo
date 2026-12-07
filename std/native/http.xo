@@ -1678,8 +1678,12 @@ fn dispatch(r: Router, req: Request) -> http.Response {
   // TestServeMuxHandler's and TestFindHandler's CONNECT rows: `/dir/..`
   // is the route /dir/, not a 307 to /)
   let cp = if method == "CONNECT" { ep } else { clean_request_path(ep) }
-  let pk = pick(r, cp, method)
-  if !pk.exact && !cp.ends_with("/") {
+  // an empty path (a CONNECT in authority form, `CONNECT h:443`) matches
+  // no route and gets no trailing slash redirect (matchOrRedirect's path
+  // != ""): ServeMux's 404, not / or a 307 to it (task #1643,
+  // TestServerValidatesHostHeader)
+  let pk = if cp.is_empty() { Pick{best: -1, bad: "", exact: false, allow: []} } else { pick(r, cp, method) }
+  if !pk.exact && !cp.ends_with("/") && !cp.is_empty() {
     let p2 = pick(r, cp + "/", method)
     if p2.best >= 0 && p2.exact {
       return mux_redirect(req, http1.escaped_path(clean_request_path(req.path) + "/", ""))

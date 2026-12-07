@@ -1,5 +1,17 @@
 # std/http changes
 
+## 2026-12-06: fix: a CONNECT in authority form matches no route, as Go's ServeMux
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1643 (net/http's TestServerValidatesHostHeader through std/native/http_test.xo's generated server validation rows)
+- Go reference: net/http ServeMux (go1.26.11 server.go matchOrRedirect: no trailing slash redirect for an empty path)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "net/http's server validation tables agree with http.server (task #1643)" (42 cases; run with --real: it uses loopback), which failed before the fix (307, then 200)
+
+`CONNECT golang.org:443` reaches the Router with an empty path. The Router read it as `/` and answered a 307
+to `/` (or the `/` route); Go's ServeMux matches no route for it and answers 404.
+
 ## 2026-12-06: fix: the Router reads //foo, CONNECT paths and empty segments as Go's ServeMux
 
 - Kind: fix

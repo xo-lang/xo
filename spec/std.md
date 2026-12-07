@@ -2021,7 +2021,8 @@ type Next = fn(Request) -> Response
   is that empty segment and then `foo`, a route beside `/foo`. A request
   path is cleaned (`/a/../b`, `//b`) and answered with a 307 to the clean
   path, except a `CONNECT`'s, which is matched as sent (the 307 that adds
-  a trailing slash still applies); there an empty segment between two
+  a trailing slash still applies; an empty path, `CONNECT h:443`, matches
+  no route and is 404); there an empty segment between two
   slashes matches a `{name}` or empty segment, as Go's ServeMux. A conflict's message names each pattern as it
   was written. A request
   target `*` is 400 with `Connection: close` (the server answers

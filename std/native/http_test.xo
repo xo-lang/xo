@@ -2575,3 +2575,156 @@ test "a PING ack with other data does not answer the client's PING: the connecti
   // an ack with other data is ignored: one PING, then the connection is lost
   expect(h2_ping_run(os.net, b"wrongack", false)) == ("connection lost", 1)
 }
+
+// BEGIN scripts/httpgotests serve rows
+// net/http's server validation tables (go1.26.11; Go's net/http tests are
+// Copyright 2009 The Go Authors, BSD-style license) through http.server
+// (task #1643, part 5): TestServerValidatesHostHeader's and
+// TestServerValidatesHeaders' raw requests, built as the tests build them,
+// each sent over loopback to a server whose handler answers 200 with no
+// body; Go's status is a net/http Server's on loopback with a ServeMux
+// whose "/" handler does nothing (the tests' bare handler is not a
+// router, which std/http's server always is), read with ReadResponse ("noresp" when it sent none). 1
+// table elements whose request is built at run time are not here. Do not
+// edit: regenerate with go run ./scripts/httpgotests -write.
+
+/// (Go test, raw request hex, Go's status)
+const SV_GO: List[(Str, Str, Str)] = [
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f302e390d0a0d0a", "505"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a200d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20312e322e332e340d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20666f6f2e636f6d0d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20666f6f2d6261725f62617a2e636f6d0d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20666f6f2e636f6d3a38300d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a203a3a310d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a205b3a3a315d0d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a205b3a3a315d3a38300d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a205b3a3a31253235656e305d3a38300d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20312e322e332e340d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20060d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a20efbfbd0d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a207b0d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a207d0d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e310d0a486f73743a2066697273740d0a486f73743a207365636f6e640d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e300d0a0d0a", "200"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e300d0a486f73743a2066697273740d0a486f73743a207365636f6e640d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f312e300d0a486f73743a20efbfbd0d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "505249202a20485454502f322e300d0a0d0a", "400"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "434f4e4e45435420676f6c616e672e6f72673a34343320485454502f312e310d0a0d0a", "404"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "505249202f20485454502f322e300d0a0d0a", "505"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f322e300d0a0d0a", "505"),
+  // go: TestServerValidatesHostHeader
+  ("TestServerValidatesHostHeader", "474554202f20485454502f332e300d0a0d0a", "505"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a466f6f3a206261720d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a582d466f6f3a206261720d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a466f6f3a20612073706163650d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a412073706163653a20666f6f0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6fefbfbd6261723a20666f6f0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f006261723a20666f6f0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a466f6f203a206261720d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a466f6f093a206261720d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a3a20656d707479206b65790d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a436f6e74656e742d4c656e6774683a206e6f746469676974730d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a436f6e74656e742d4c656e6774683a206e6f746469676974730d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0a300d0a0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f3a20666f6f20666f6f0d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f3a20666f6f09666f6f0d0a0d0a", "200"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f3a20666f6f00666f6f0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f3a20666f6f7f666f6f0d0a0d0a", "400"),
+  // go: TestServerValidatesHeaders
+  ("TestServerValidatesHeaders", "474554202f20485454502f312e310d0a486f73743a20666f6f0d0a666f6f3a20666f6fefbfbd666f6f0d0a0d0a", "200"),
+]
+
+/// The status in a reply, "noresp" when the server closed first.
+fn sv_go_status(text: Str) -> Str {
+  if !text.starts_with("HTTP/") {
+    return "noresp"
+  }
+  text.split(" ").get(1) ?? "noresp"
+}
+
+/// The rows whose status is not Go's.
+fn sv_go_check[fx: Effects](send: fn(Bytes) -> Str uses fx, rows: List[(Str, Str, Str)]) -> List[Str] uses fx {
+  var bad: List[Str] = []
+  for r in rows {
+    let raw = Bytes.from_hex(r.1).or_fault("hex")
+    let got = sv_go_status(send(raw))
+    if got != r.2 {
+      bad.push("${r.0} ${raw.to_str_lossy().quote()}: got ${got}, Go ${r.2}")
+    }
+  }
+  bad
+}
+
+test "net/http's server validation tables agree with http.server (task #1643)" {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req) { http.text(200, "") })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    // the reply to one raw request (os is the test's capability)
+    let send = fn(raw: Bytes) -> Str {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write(raw).or_fault("write")
+      var text = ""
+      while !wire_complete(text) {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      text
+    }
+    let bad = sv_go_check(send, SV_GO)
+    if !bad.is_empty() {
+      fault("${bad.len()} of ${SV_GO.len()} cases differ:\n${bad.join("\n")}")
+    }
+    // the rows catch a wrong answer: every corrupted status differs
+    let diff = sv_go_check(send, SV_GO.map(fn(x) -> (Str, Str, Str) { (x.0, x.1, x.2 + "!") }))
+    expect(diff.len()) == SV_GO.len()
+  }
+}
+// END scripts/httpgotests serve rows
