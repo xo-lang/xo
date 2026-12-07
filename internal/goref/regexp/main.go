@@ -5,11 +5,18 @@
 // rejects the pattern, else per input (joined by 0x1f) the leftmost
 // match's indexes, every match's submatch indexes, Split(s, -1) and
 // ReplaceAllString(s, "<$1|${n}>").
+//
+// The corpus kinds (task #1642) take the input as JSON, so no text can
+// collide with a separator: err: the syntax error's "code: `expr`" ("ok"
+// when the pattern compiles); quote: QuoteMeta; f: firstAll; rep:
+// ReplaceAllString; repl: ReplaceAllLiteralString; split: Split(s, -1)
+// joined by 0x1e.
 package main
 
 import (
 	"bufio"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,9 +45,61 @@ func one(re *regexp.Regexp, s string) string {
 	return first + ";" + strings.Join(all, "/") + ";" + strings.Join(re.Split(s, -1), "\x1e") + ";" + re.ReplaceAllString(s, "<$1|${n}>")
 }
 
+// firstAll is a pattern's answer for one text: the leftmost match's
+// indexes ("none" for no match), then every match's submatch indexes.
+func firstAll(re *regexp.Regexp, s string) string {
+	first := "none"
+	if m := re.FindStringIndex(s); m != nil {
+		first = idx(m)
+	}
+	var all []string
+	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
+		all = append(all, idx(m))
+	}
+	return first + ";" + strings.Join(all, "/")
+}
+
+// answerCase answers the corpus kinds of scripts/regexpgotests (task
+// #1642); rx above stays as the fuzz property's.
+func answerCase(kind string, in []byte) (string, bool) {
+	var parts []string
+	if err := json.Unmarshal(in, &parts); err != nil {
+		return hex.EncodeToString([]byte("bad:" + err.Error())), true
+	}
+	switch kind {
+	case "err":
+		_, err := regexp.Compile(parts[0])
+		if err == nil {
+			return hex.EncodeToString([]byte("ok")), true
+		}
+		var se *syntax.Error
+		if !errors.As(err, &se) {
+			return hex.EncodeToString([]byte(err.Error())), true
+		}
+		return hex.EncodeToString([]byte(string(se.Code) + ": `" + se.Expr + "`")), true
+	case "quote":
+		return hex.EncodeToString([]byte(regexp.QuoteMeta(parts[0]))), true
+	}
+	re, err := regexp.Compile(parts[0])
+	if err != nil {
+		return hex.EncodeToString([]byte("err:" + err.Error())), true
+	}
+	switch kind {
+	case "f":
+		return hex.EncodeToString([]byte(firstAll(re, parts[1]))), true
+	case "rep":
+		return hex.EncodeToString([]byte(re.ReplaceAllString(parts[1], parts[2]))), true
+	case "repl":
+		return hex.EncodeToString([]byte(re.ReplaceAllLiteralString(parts[1], parts[2]))), true
+	case "split":
+		return hex.EncodeToString([]byte(strings.Join(re.Split(parts[1], -1), "\x1e"))), true
+	}
+	return "", false
+}
+
 func answer(kind string, in []byte) (string, bool) {
 	if kind != "rx" {
-		return "", false
+		return answerCase(kind, in)
 	}
 	parts := strings.Split(string(in), "\x00")
 	re, err := regexp.Compile(parts[0])

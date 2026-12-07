@@ -1,5 +1,28 @@
 # std/regexp changes
 
+## 2026-12-06: test: Go's regexp tables and RE2 files as a corpus
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1642 (the find, compile, replace and QuoteMeta tables were pinned in std/regexp_test.xo with Go's answers, but no citation made gotestparity count them, and the RE2 files ran only through the native engine's own test)
+- Go reference: regexp find_test.go findTests; all_test.go replaceTests, replaceLiteralTests, splitTests (n == -1), metaTests, goodRe and badRe; testdata/re2-search.txt and re2-exhaustive.txt.bz2 (go1.26.11)
+- Test: internal/stdtest/testdata/corpus/regexpgotests "go's regexp find tables answer as go does" and its seven siblings, run by TestStdCorpora on arm64 and LLVM
+- Shipped in: not yet released
+
+scripts/regexpgotests reads the Go tables and asks internal/goref/regexp for
+each answer, so the corpus compares std/regexp with Go rather than with
+transcribed expectations: 87 find rows (first match and every match's
+submatch indexes), 72 ReplaceAll and 15 ReplaceAllLiteral rows, 18 split
+rows (Go's n == -1 rows; std's split takes no n), QuoteMeta's 6 rows, the
+17 accepted and 11 rejected expressions with Go's error text, the 1,888
+(pattern, text) pairs of re2-search.txt, and every 1000th pair of
+re2-exhaustive.txt.bz2 (5,716 of the file's millions, Go's CI-sized run).
+Patterns Go's parser refuses, like `\C`, are skipped as Go's own harness
+skips them. The header lists what is skipped and why: Longest, Expand,
+SubexpNames and LiteralPrefix are not std/regexp's API, and the internals
+tests stay internals. std/regexp's cited Go tests go from 8 of 31 to 32 of
+35 (the three left are MatchFunction, ParseAndCompile and CompileOnePass).
+
 ## 2026-12-04: test: Go's findTests, compile, replace and QuoteMeta tables
 
 - Kind: test
