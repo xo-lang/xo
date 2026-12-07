@@ -530,3 +530,63 @@ test "a long list converts in linear time (scaling guard: half_list)" uses clock
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+const CONST_F16: Float16 = 1.5
+const CONST_BF16: BFloat16 = -2.25
+
+test "Float16 and BFloat16 arithmetic, literals, negation, compound assignment, and exact single rounding" {
+  // Typed literals and constants
+  let a: Float16 = 1.5
+  let b: Float16 = 2.25
+  expect(CONST_F16 + a) == Float16(3.0)
+  expect(a + b) == Float16(3.75)
+  expect(b - a) == Float16(0.75)
+  expect(a * b) == Float16(1.5 * 2.25)
+  expect(b / a) == Float16(2.25 / 1.5)
+  expect(b % a) == Float16(2.25 % 1.5)
+  expect(-a) == Float16(-1.5)
+  expect(Int((-Float16(0.0)).to_bits())) == 0x8000
+  expect(Int((-(-Float16(0.0))).to_bits())) == 0x0000
+
+  var acc: Float16 = 1.0
+  acc += 0.5
+  acc *= 2.0
+  acc -= 1.0
+  acc /= 2.0
+  expect(acc) == Float16(1.0)
+
+  // Format spec on Float16/BFloat16
+  expect("${a:.2f}") == "1.50"
+
+  // Single rounding parity (no double rounding via Float32):
+  // Float16(1.0) + Float16(2^-11): result lies near tie; Float(a)+Float(b) rounds once
+  let h1 = Float16(1.0)
+  let h_eps = Float16(0.0009765625) // 2^-10
+  let h_sum = h1 + h_eps
+  expect(Int(h_sum.to_bits())) == 0x3c01
+  // Ties to even: (1.0 + 2^-10) + 2^-11 -> 1.0 + 3*2^-11 is odd (0x3c01),
+  // Wait: 0x3c01 + 2^-11 = 1 + 2^-10 + 2^-11 -> halfway to 0x3c02
+  expect((h_sum + Float16(0.00048828125)).to_bits()) == Float16(Float(h_sum) + Float(Float16(0.00048828125))).to_bits()
+
+  // Overflow to Inf, NaN propagation
+  let big_f16: Float16 = 65504.0
+  expect(Int((big_f16 + big_f16).to_bits())) == 0x7c00
+  let nan_f16 = Float16(0.0) / Float16(0.0)
+  expect(Float(nan_f16).is_nan()) == true
+  expect(Float(nan_f16 + a).is_nan()) == true
+
+  // BFloat16 arithmetic and constants
+  let ba: BFloat16 = 1.5
+  let bb: BFloat16 = 2.25
+  expect(ba + bb) == BFloat16(3.75)
+  expect(bb - ba) == BFloat16(0.75)
+  expect(ba * bb) == BFloat16(1.5 * 2.25)
+  expect(bb / ba) == BFloat16(2.25 / 1.5)
+  expect(-ba) == BFloat16(-1.5)
+  expect(CONST_BF16 + bb) == BFloat16(0.0)
+  expect(Int((-BFloat16(0.0)).to_bits())) == 0x8000
+  var bacc: BFloat16 = 2.0
+  bacc += 1.0
+  bacc *= -2.0
+  expect(bacc) == BFloat16(-6.0)
+}

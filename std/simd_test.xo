@@ -1,0 +1,232 @@
+// Tests for std/simd (decision 0795): explicit 128-bit vector value types,
+// hardware-accelerated bulk kernels (dot, axpy, blend, scale, add, sub, mul,
+// max_abs, Q8 symmetric quantization, Q4 group dequantization, and BPE/UTF-8
+// byte scanning), including edge lengths (0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 73).
+
+use std/testing
+
+test "Vec4, Vec8, Vec16 generic load, lane, with_lane, store, and round-trip" {
+  var src_vals: List[Float32] = []
+  for i in 0..20 {
+    src_vals.push(Float32(Float(i) * 0.5 + 1.0))
+  }
+  let v = packed_bytes(src_vals).view[Float32]()
+  let v4 = Vec4[Float32].load(v, 2)
+  expect(v4.lane(0)) == Float32(2.0)
+  expect(v4.lane(3)) == Float32(3.5)
+  let v4b = v4.with_lane(1, Float32(99.0))
+  expect(v4b.lane(1)) == Float32(99.0)
+  expect(v4.lane(1)) == Float32(2.5)
+  expect(v4b.to_list()) == [Float32(2.0), Float32(99.0), Float32(3.0), Float32(3.5)]
+
+  let sp = Vec8[Int16].splat(Int16(-7))
+  expect(sp.lane(0)) == Int16(-7)
+  expect(sp.lane(7)) == Int16(-7)
+  let v16 = Vec16[Float32].load(v, 1)
+  expect(v16.lane(0)) == Float32(1.5)
+  expect(v16.lane(15)) == Float32(9.0)
+
+  var out = NumBuf[Float32].zeroed(20)
+  v16.store(out, 2)
+  expect(out.at(2)) == Float32(1.5)
+  expect(out.at(17)) == Float32(9.0)
+}
+
+test "F32x4 and I32x4 lane arithmetic, horizontal ops, and conversions" {
+  let a = F32x4.new(Float32(1.0), Float32(-2.0), Float32(4.0), Float32(-8.0))
+  let b = F32x4.new(Float32(2.0), Float32(3.0), Float32(-1.5), Float32(0.5))
+  expect(a.add(b).to_list()) == [Float32(3.0), Float32(1.0), Float32(2.5), Float32(-7.5)]
+  expect(a.sub(b).to_list()) == [Float32(-1.0), Float32(-5.0), Float32(5.5), Float32(-8.5)]
+  expect(a.mul(b).to_list()) == [Float32(2.0), Float32(-6.0), Float32(-6.0), Float32(-4.0)]
+  expect(a.div(b).to_list()) == [Float32(0.5), Float32(-2.0 / 3.0), Float32(-8.0 / 3.0), Float32(-16.0)]
+  expect(a.fma(b, F32x4.splat(Float32(1.0))).to_list()) == [Float32(3.0), Float32(-5.0), Float32(-5.0), Float32(-3.0)]
+  expect(a.neg().to_list()) == [Float32(-1.0), Float32(2.0), Float32(-4.0), Float32(8.0)]
+  expect(a.abs().to_list()) == [Float32(1.0), Float32(2.0), Float32(4.0), Float32(8.0)]
+  expect(a.sum()) == Float32(-5.0)
+  expect(a.dot(b)) == Float32(-14.0)
+  expect(a.max_lane()) == Float32(4.0)
+  expect(a.min_lane()) == Float32(-8.0)
+
+  let pos = F32x4.new(Float32(1.0), Float32(4.0), Float32(9.0), Float32(16.0))
+  expect(pos.sqrt().to_list()) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
+  expect(a.clamp(F32x4.splat(Float32(-3.0)), F32x4.splat(Float32(2.5))).to_list()) == [Float32(1.0), Float32(-2.0), Float32(2.5), Float32(-3.0)]
+
+  var buf = NumBuf[Float32].zeroed(6)
+  pos.store(buf, 1)
+  let reloaded = F32x4.load(buf.freeze(), 1)
+  expect(reloaded.to_list()) == [Float32(1.0), Float32(4.0), Float32(9.0), Float32(16.0)]
+
+  let ia = I32x4.new(Int32(10), Int32(-4), Int32(7), Int32(1))
+  let ib = I32x4.splat(Int32(3))
+  expect(ia.add(ib).to_list()) == [Int32(13), Int32(-1), Int32(10), Int32(4)]
+  expect(ia.sub(ib).to_list()) == [Int32(7), Int32(-7), Int32(4), Int32(-2)]
+  expect(ia.mul(ib).to_list()) == [Int32(30), Int32(-12), Int32(21), Int32(3)]
+  expect(ia.bit_and(ib).to_list()) == [Int32(2), Int32(0), Int32(3), Int32(1)]
+  expect(ia.sum()) == Int32(14)
+  expect(ia.to_f32x4().to_list()) == [Float32(10.0), Float32(-4.0), Float32(7.0), Float32(1.0)]
+}
+
+test "F16x8, BF16x8, U16x8 pack and widen parity" {
+  let lo = F32x4.new(Float32(1.0), Float32(-2.5), Float32(0.125), Float32(4.0))
+  let hi = F32x4.new(Float32(16.0), Float32(-0.5), Float32(3.5), Float32(-8.0))
+  let f16v = F16x8.from_f32x4(lo, hi)
+  expect(f16v.lane(0)) == Float16(1.0)
+  expect(f16v.lane(1)) == Float16(-2.5)
+  expect(f16v.lane(7)) == Float16(-8.0)
+  expect(f16v.lo_f32().to_list()) == lo.to_list()
+  expect(f16v.hi_f32().to_list()) == hi.to_list()
+
+  var bf_buf = NumBuf[BFloat16].zeroed(10)
+  let bf8 = BF16x8.from_f32x4(lo, hi)
+  bf8.store(bf_buf, 1)
+  let bf_loaded = BF16x8.load(bf_buf.freeze(), 1)
+  expect(bf_loaded.lo_f32().to_list()) == lo.to_list()
+  expect(bf_loaded.hi_f32().to_list()) == hi.to_list()
+
+  let u16v = U16x8.splat(UInt16(0x1234))
+  expect(u16v.lane(0)) == UInt16(0x1234)
+  expect(u16v.lane(7)) == UInt16(0x1234)
+}
+
+test "U8x16 bitmasks and byte scanning kernels match scalar across edge lengths" {
+  let msg = "hello, world!! \u{00e9}abc,def,ghi,,12345"
+  let b = msg.bytes()
+  let u = U8x16.load_bytes(b, 0)
+  expect(u.lane(0)) == UInt8('h')
+  expect(u.lane(14)) == UInt8(' ')
+  expect(u.eq_mask(UInt8(','))) == (1 << 5)
+  expect(u.eq_mask(UInt8('!'))) == ((1 << 12) | (1 << 13))
+  expect(u.any_eq(UInt8('w'))) == true
+  expect(u.any_eq(UInt8('z'))) == false
+  expect(u.high_mask()) == (1 << 15)
+  expect(u.any_non_ascii()) == true
+
+  expect(U8x16.splat(UInt8('a')).any_non_ascii()) == false
+  expect(find_non_ascii(b, 0)) == 15
+  expect(find_non_ascii(b, 18)) == b.len()
+  expect(find_byte(b, UInt8('z'), 0)) == b.len()
+  expect(find_byte(b, UInt8('1'), 0)) == b.len() - 5
+  expect(find_any_byte2(b, UInt8(':'), UInt8(','), 6)) == 20
+  expect(count_byte(b, UInt8(','))) == 5
+  expect(bytes_eq_mask16(b, 0, UInt8('l'))) == ((1 << 2) | (1 << 3) | (1 << 10))
+}
+
+test "blend_f32, scale_f32, add_f32, sub_f32, mul_f32, dot_f32, axpy_f32 parity across edge lengths" {
+  for n in [0, 1, 7, 15, 16, 17, 31, 32, 33, 73] {
+    var xs: List[Float32] = []
+    var ys: List[Float32] = []
+    for i in 0..n {
+      xs.push(Float32(Float(i % 17 - 8) * 0.25))
+      ys.push(Float32(Float((i * 3) % 19 - 9) * 0.125))
+    }
+    let va = packed_bytes(xs).view[Float32]()
+    let vb = packed_bytes(ys).view[Float32]()
+
+    let w0 = Float32(0.75)
+    let w1 = Float32(0.25)
+    let bl = blend_f32(w0, va, w1, vb)
+    let sc = scale_f32(Float32(2.5), va)
+    let ad = add_f32(va, vb)
+    let sb = sub_f32(va, vb)
+    let ml = mul_f32(va, vb)
+    expect(bl.len()) == n
+    for i in 0..n {
+      expect(bl.at(i)) == w0 * xs[i] + w1 * ys[i]
+      expect(sc.at(i)) == Float32(2.5) * xs[i]
+      expect(ad.at(i)) == xs[i] + ys[i]
+      expect(sb.at(i)) == xs[i] - ys[i]
+      expect(ml.at(i)) == xs[i] * ys[i]
+    }
+    let d_simd = dot_f32(va, vb)
+    expect((d_simd - va.dot(vb)).abs() < 1.0e-12) == true
+
+    var ax_buf = va.into_buf()
+    axpy_f32(ax_buf, w0, vb)
+    let ax_v = ax_buf.freeze()
+    for i in 0..n {
+      expect(ax_v.at(i)) == xs[i] + w0 * ys[i]
+    }
+  }
+}
+
+test "max_abs_f32, quantize_q8_sym, and q4_dequant_groups match scalar bit-for-bit" {
+  for n in [0, 1, 15, 16, 17, 64, 73] {
+    var xs: List[Float32] = []
+    var want_max = Float32(0.0)
+    for i in 0..n {
+      let x = Float32(Float((i * 7) % 41 - 20) * 0.375)
+      xs.push(x)
+      let ax = Float32.from_bits(UInt32(Int(x.to_bits()) & 0x7fffffff))
+      want_max = want_max.max(ax)
+    }
+    let vx = packed_bytes(xs).view[Float32]()
+    expect(max_abs_f32(vx)) == want_max
+
+    let (q8, qscale) = quantize_q8_sym(vx)
+    expect(q8.len()) == n
+    if n > 0 && want_max > Float32(0.0) {
+      for i in 0..n {
+        let deq = Float32(Int(q8.at(i))) * qscale
+        let err = Float(deq - xs[i]).abs()
+        expect(err <= Float(qscale) * 0.5001) == true
+      }
+    }
+  }
+
+  // Grouped affine Q4 dequantization (q4.ple_fill layout: group_size=64, BF16 scale & bias)
+  let gs = 64
+  let n_groups = 3
+  var qwords: List[UInt32] = []
+  var scs: List[BFloat16] = []
+  var bis: List[BFloat16] = []
+  for g in 0..n_groups {
+    scs.push(BFloat16(Float(g + 1) * 0.25))
+    bis.push(BFloat16(Float(g) * -0.5 + 0.125))
+    for w in 0..(gs / 8) {
+      let word = ((g * 8 + w) * 0x11223344) ^ 0x0f1e2d3c
+      qwords.push(UInt32.wrapping_from(word))
+    }
+  }
+  let vq = packed_bytes(qwords).view[UInt32]()
+  let vs = packed_bytes(scs).view[BFloat16]()
+  let vb = packed_bytes(bis).view[BFloat16]()
+  let out = q4_dequant_groups(vq, vs, vb, gs)
+  expect(out.len()) == n_groups * gs
+  for g in 0..n_groups {
+    let sc = Float32(scs[g])
+    let bi = Float32(bis[g])
+    for w in 0..(gs / 8) {
+      let word = Int(qwords[g * (gs / 8) + w])
+      for nib in 0..8 {
+        let q = (word.shr_logical(nib * 4)) & 15
+        let want = Float32(Float(q)) * sc + bi
+        expect(out.at(g * gs + w * 8 + nib)) == want
+      }
+    }
+  }
+}
+
+test "quantize_q8_sym ties-to-even parity between SIMD 16-lane path and scalar tail" {
+  // With max_abs = 127.0, scale = 1.0 and inv_scale = 1.0, so half-way ties
+  // test exact IEEE ties-to-even rounding in NEON fcvtns / LLVM rint / scalar.
+  var vals: List[Float32] = [
+    Float32(127.0), Float32(0.5), Float32(1.5), Float32(2.5),
+    Float32(3.5), Float32(-0.5), Float32(-1.5), Float32(-2.5),
+    Float32(-3.5), Float32(-127.0), Float32(4.5), Float32(-4.5),
+    Float32(10.25), Float32(10.75), Float32(-10.25), Float32(-10.75),
+    // tail past 16
+    Float32(0.5), Float32(1.5), Float32(-1.5),
+  ]
+  let want: List[Int] = [
+    127, 0, 2, 2,
+    4, 0, -2, -2,
+    -4, -127, 4, -4,
+    10, 11, -10, -11,
+    0, 2, -2,
+  ]
+  let (q, s) = quantize_q8_sym(packed_bytes(vals).view[Float32]())
+  expect(s) == Float32(1.0)
+  for i in 0..want.len() {
+    expect(Int(q.at(i))) == want[i]
+  }
+}

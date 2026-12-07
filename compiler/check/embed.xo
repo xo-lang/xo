@@ -233,6 +233,7 @@ fn (var c: Checker) expand_embeds(m: Int) uses fs.read {
         c.kernel_embed(f, cd.name.name, files[0].0, s)
         lit = Expr.StringLit(s: parser.StringLit{span: sp, kind: parser.StringKind.Plain, parts: [parser.StringPart{text: s.bytes(), expr: None}]})
       } else if ty == "Bytes" {
+        c.kernel_embed_bytes(f, cd.name.name, files[0].0, files[0].1)
         lit = Expr.BytesLit(span: sp, value: files[0].1)
       } else {
         c.embed_dir_keys["${c.files[f].module}\n${text(cd.name.name)}"] = files.map(fn(p) { p.0 })

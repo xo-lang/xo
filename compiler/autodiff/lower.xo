@@ -1,0 +1,347 @@
+// GPU kernel lowering from simplified `TensorGraph` IR to Metal Shading
+// Language (`.metal`) and Vulkan GLSL compute shaders (`.comp`, for `glslc`
+// -> `.spv` compilation).
+//
+// Fuses independent `SumLast` row reductions into a single streaming loop per
+// topological reduction wave, hoists row-invariant scalar math out of the
+// inner loops, and shares one dialect-parameterized lowering pipeline across
+// MSL and GLSL.
+
+/// Target GPU shading dialect.
+pub struct GpuTarget {
+  pub is_msl: Bool
+}
+
+pub fn msl_target() -> GpuTarget { GpuTarget{is_msl: true} }
+pub fn glsl_target() -> GpuTarget { GpuTarget{is_msl: false} }
+
+fn fmt_f32_lit(v: Str) -> Str {
+  if v.ends_with("f") {
+    return v
+  }
+  if v.contains(".") {
+    return "${v}f"
+  }
+  "${v}.0f"
+}
+
+fn c_lit_or_float(v: Str, t: GpuTarget) -> Str {
+  if t.is_msl {
+    return fmt_f32_lit(v)
+  }
+  if v.contains(".") { v } else { "${v}.0" }
+}
+
+/// Computes topological reduction wave for every node:
+/// - `SumLast(a)` executes its accumulation inside wave `wave[a]` and makes its
+///   row-scalar sum available at `wave[a] + 1`.
+fn compute_waves(g: TensorGraph) -> (List[Int], Int) {
+  var wave: List[Int] = []
+  var max_w = 0
+  for nd in g.nodes {
+    var w = 0
+    for d in op_deps(nd.op) {
+      if wave[d] > w {
+        w = wave[d]
+      }
+    }
+    if let SumLast(_) = nd.op {
+      let next_w = w + 1
+      if next_w > max_w {
+        max_w = next_w
+      }
+      wave.push(next_w)
+    } else {
+      wave.push(w)
+    }
+  }
+  (wave, max_w)
+}
+
+/// Marks nodes reachable without crossing a `SumLast` boundary or already-emitted scalar.
+fn collect_needed_before(g: TensorGraph, roots: List[Int], stop_at_sum: Bool, already: Set[Int]) -> List[Bool] {
+  var need: List[Bool] = []
+  for _ in 0..g.nodes.len() {
+    need.push(false)
+  }
+  for r in roots {
+    if !already.contains(r) {
+      need[r] = true
+    }
+  }
+  var i = g.nodes.len() - 1
+  while i >= 0 {
+    if need[i] {
+      if already.contains(i) {
+        need[i] = false
+        i -= 1
+        continue
+      }
+      if stop_at_sum {
+        if let SumLast(_) = g.nodes[i].op {
+          i -= 1
+          continue
+        }
+      }
+      for d in op_deps(g.nodes[i].op) {
+        if !already.contains(d) {
+          need[d] = true
+        }
+      }
+    }
+    i -= 1
+  }
+  need
+}
+
+fn is_scalar_value(g: TensorGraph, i: Int, precomputed: Set[Int]) -> Bool {
+  if precomputed.contains(i) {
+    return true
+  }
+  match g.nodes[i].op {
+    ParamScalar(..) | DimScalar(..) | ConstF32(..) => true
+    _ => tshape_is_row_scalar(g.nodes[i].shape) || g.nodes[i].shape.dims.is_empty()
+  }
+}
+
+fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int, Str]) -> Str {
+  let op = g.nodes[i].op
+  match op {
+    ParamScalar(word_idx: w, is_float: is_f, ..) => {
+      let pslot = w + 2
+      if t.is_msl {
+        if is_f { "as_type<float>(p[${pslot}])" } else { "p[${pslot}]" }
+      } else {
+        let fnm = g.scalars[w].name
+        if is_f { "uintBitsToFloat(p.${fnm})" } else { "p.${fnm}" }
+      }
+    }
+    DimScalar(..) => "float(D)"
+    ConstF32(val: v) => c_lit_or_float(v, t)
+    Neg(a: a) => "(-${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    Sqrt(a: a) => "sqrt(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    Rsqrt(a: a) => if t.is_msl {
+      "rsqrt(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    } else {
+      "inversesqrt(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    }
+    Exp(a: a) => "exp(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    Sigmoid(a: a) => {
+      let ax = scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)
+      let one = c_lit_or_float("1.0", t)
+      "(${one} / (${one} + exp(-${ax})))"
+    }
+    Add(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} + ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
+    Sub(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} - ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
+    Mul(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} * ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
+    Div(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} / ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
+    ParamTensor(..) | SelectNonZero(..) | SumLast(..) => c_lit_or_float("0.0", t)
+  }
+}
+
+fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, Str], indent: Str) -> Str {
+  let op = g.nodes[i].op
+  let rhs = match op {
+    ParamTensor(name: pname, ..) => {
+      let sh = g.nodes[i].shape
+      if sh.dims.len() == 1 { "${pname}[d]" } else { "${pname}[base + d]" }
+    }
+    ParamScalar(..) | DimScalar(..) | ConstF32(..) | SumLast(..) => {
+      scalar_vars.get(i) ?? emit_scalar_expr(g, i, t, scalar_vars)
+    }
+    Neg(a: a) => "(-${vref(g, a, t, scalar_vars)})"
+    Sqrt(a: a) => "sqrt(${vref(g, a, t, scalar_vars)})"
+    Rsqrt(a: a) => if t.is_msl { "rsqrt(${vref(g, a, t, scalar_vars)})" } else { "inversesqrt(${vref(g, a, t, scalar_vars)})" }
+    Exp(a: a) => "exp(${vref(g, a, t, scalar_vars)})"
+    Sigmoid(a: a) => {
+      let one = c_lit_or_float("1.0", t)
+      "(${one} / (${one} + exp(-${vref(g, a, t, scalar_vars)})))"
+    }
+    Add(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} + ${vref(g, b, t, scalar_vars)})"
+    Sub(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} - ${vref(g, b, t, scalar_vars)})"
+    Mul(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} * ${vref(g, b, t, scalar_vars)})"
+    Div(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} / ${vref(g, b, t, scalar_vars)})"
+    SelectNonZero(cond_id: cid, t: tv, f: fv) => {
+      let cv = emit_scalar_expr(g, cid, t, scalar_vars)
+      "((${cv} != 0u) ? ${vref(g, tv, t, scalar_vars)} : ${vref(g, fv, t, scalar_vars)})"
+    }
+  }
+  "${indent}float v_${i} = ${rhs};\n"
+}
+
+fn vref(g: TensorGraph, id: Int, t: GpuTarget, scalar_vars: Map[Int, Str]) -> Str {
+  if let Some(sn) = scalar_vars.get(id) {
+    return sn
+  }
+  if is_scalar_value(g, id, #{}) {
+    return emit_scalar_expr(g, id, t, scalar_vars)
+  }
+  "v_${id}"
+}
+
+fn glsl_safe_buf(name: Str) -> Str {
+  if name is "out" | "in" | "inout" | "buffer" | "uniform" | "shared" {
+    return "${name}_buf"
+  }
+  name
+}
+
+/// Lowers `g` (forward or derived backward) into a complete GPU compute shader
+/// for `target` (`msl_target()` or `glsl_target()`), fusing independent row
+/// reductions per wave.
+pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
+  var sb = StrBuilder.new()
+  let out_slot = g.buffers.len()
+  let row_s = if g.row_sym.is_empty() { "T" } else { g.row_sym }
+  let dim_s = if g.dim_sym.is_empty() { "D" } else { g.dim_sym }
+  let out_arr = if target.is_msl { g.out_name } else { glsl_safe_buf(g.out_name) }
+  let wg_fn = if target.is_msl { "wg_sum_${g.name}" } else { "wg_sum" }
+
+  if target.is_msl {
+    sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
+    sb.write("static inline float ${wg_fn}(float v, threadgroup float *s_red, uint lid, uint lane, uint sidx, uint n_sg) {\n")
+    sb.write("  float s = simd_sum(v);\n")
+    sb.write("  if (n_sg == 1u) return s;\n")
+    sb.write("  if (lane == 0u) s_red[sidx] = s;\n")
+    sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+    sb.write("  if (sidx == 0u) {\n")
+    sb.write("    float t = (lane < n_sg) ? s_red[lane] : 0.0f;\n")
+    sb.write("    t = simd_sum(t);\n")
+    sb.write("    if (lane == 0u) s_red[0] = t;\n")
+    sb.write("  }\n")
+    sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+    sb.write("  return s_red[0];\n}\n\n")
+    sb.write("kernel void ${g.name}(\n")
+    for b in g.buffers {
+      sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
+    }
+    sb.write("    device float *${out_arr} [[buffer(${out_slot})]],\n")
+    sb.write("    constant uint *p [[buffer(30)]],\n")
+    sb.write("    uint2 tgp [[threadgroup_position_in_grid]],\n")
+    sb.write("    uint2 ntg [[threadgroups_per_grid]],\n")
+    sb.write("    uint2 tg_sz [[threads_per_threadgroup]],\n")
+    sb.write("    uint lid [[thread_index_in_threadgroup]],\n")
+    sb.write("    uint lane [[thread_index_in_simdgroup]],\n")
+    sb.write("    uint sidx [[simdgroup_index_in_threadgroup]],\n")
+    sb.write("    uint n_sg [[simdgroups_per_threadgroup]]) {\n")
+    sb.write("  threadgroup float s_red[8];\n")
+    sb.write("  uint row = tgp.y * ntg.x + tgp.x;\n")
+    sb.write("  uint tg_w = tg_sz.x;\n")
+    sb.write("  uint T_cnt = p[0];\n")
+    sb.write("  uint D = p[1];\n")
+    sb.write("  if (row >= T_cnt || D == 0u) return;\n")
+    sb.write("  uint base = row * D;\n")
+  } else {
+    sb.write("#version 450\n")
+    sb.write("#extension GL_KHR_shader_subgroup_arithmetic : require\n")
+    sb.write("// xo:kernel ${g.name}\n\n")
+    sb.write("layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n")
+    for b in g.buffers {
+      sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
+    }
+    sb.write("layout(set = 0, binding = ${out_slot}) writeonly buffer Buf_${out_arr} { float ${out_arr}[]; };\n\n")
+    sb.write("layout(push_constant) uniform Params {\n")
+    sb.write("  uint ${row_s};\n")
+    sb.write("  uint ${dim_s};\n")
+    for s in g.scalars {
+      sb.write("  uint ${s.name};\n")
+    }
+    sb.write("} p;\n\n")
+    sb.write("shared float s_red[8];\n\n")
+    sb.write("float wg_sum(float v) {\n")
+    sb.write("  float s = subgroupAdd(v);\n")
+    sb.write("  if (gl_NumSubgroups == 1u) return s;\n")
+    sb.write("  if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = s;\n")
+    sb.write("  barrier();\n")
+    sb.write("  if (gl_SubgroupID == 0u) {\n")
+    sb.write("    float t = (gl_SubgroupInvocationID < gl_NumSubgroups) ? s_red[gl_SubgroupInvocationID] : 0.0;\n")
+    sb.write("    t = subgroupAdd(t);\n")
+    sb.write("    if (gl_SubgroupInvocationID == 0u) s_red[0] = t;\n")
+    sb.write("  }\n")
+    sb.write("  barrier();\n")
+    sb.write("  return s_red[0];\n}\n\n")
+    sb.write("void main() {\n")
+    sb.write("  uint row = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;\n")
+    sb.write("  uint lid = gl_LocalInvocationID.x;\n")
+    sb.write("  uint D = p.${dim_s};\n")
+    sb.write("  if (row >= p.${row_s} || D == 0u) return;\n")
+    sb.write("  uint base = row * D;\n")
+  }
+
+  let (waves, max_w) = compute_waves(g)
+  var scalar_vars: Map[Int, Str] = {}
+  var emitted_scalars: Set[Int] = #{}
+
+  // Emit wave-by-wave: wave `w` runs all `SumLast` nodes in `wave == w + 1` in
+  // one fused loop, followed by row-scalar expressions ready at `w + 1`.
+  for w in 0..max_w {
+    var sum_nodes: List[Int] = []
+    var sum_inputs: List[Int] = []
+    for (i, nd) in g.nodes.indexed() {
+      if waves[i] == w + 1 {
+        if let SumLast(a: ai) = nd.op {
+          sum_nodes.push(i)
+          sum_inputs.push(ai)
+        }
+      }
+    }
+    if !sum_nodes.is_empty() {
+      for sid in sum_nodes {
+        sb.write("  float acc_${sid} = ${c_lit_or_float("0.0", target)};\n")
+      }
+      let need_in = collect_needed_before(g, sum_inputs, true, emitted_scalars)
+      let step = if target.is_msl { "tg_w" } else { "64u" }
+      sb.write("  for (uint d = lid; d < D; d += ${step}) {\n")
+      for (i, _nd) in g.nodes.indexed() {
+        if !need_in[i] || emitted_scalars.contains(i) {
+          continue
+        }
+        if is_scalar_value(g, i, emitted_scalars) {
+          continue
+        }
+        sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    "))
+      }
+      for (k, sid) in sum_nodes.indexed() {
+        sb.write("    acc_${sid} += ${vref(g, sum_inputs[k], target, scalar_vars)};\n")
+      }
+      sb.write("  }\n")
+      for sid in sum_nodes {
+        let sv = "s_${sid}"
+        if target.is_msl {
+          sb.write("  float ${sv} = ${wg_fn}(acc_${sid}, s_red, lid, lane, sidx, n_sg);\n")
+        } else {
+          sb.write("  float ${sv} = ${wg_fn}(acc_${sid});\n")
+        }
+        scalar_vars[sid] = sv
+        emitted_scalars.add(sid)
+      }
+    }
+    // Emit row-scalar expressions whose wave == w + 1
+    for (i, _nd) in g.nodes.indexed() {
+      if waves[i] == w + 1 && !emitted_scalars.contains(i) && is_scalar_value(g, i, emitted_scalars) {
+        let sv = "s_${i}"
+        let expr = emit_scalar_expr(g, i, target, scalar_vars)
+        sb.write("  float ${sv} = ${expr};\n")
+        scalar_vars[i] = sv
+        emitted_scalars.add(i)
+      }
+    }
+  }
+
+  // Final epilogue pass: compute remaining per-element expressions and write out[base + d].
+  let need_out = collect_needed_before(g, [g.output], true, emitted_scalars)
+  let step_out = if target.is_msl { "tg_w" } else { "64u" }
+  sb.write("  for (uint d = lid; d < D; d += ${step_out}) {\n")
+  for (i, _nd) in g.nodes.indexed() {
+    if !need_out[i] || emitted_scalars.contains(i) {
+      continue
+    }
+    if is_scalar_value(g, i, emitted_scalars) {
+      continue
+    }
+    sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    "))
+  }
+  sb.write("    ${out_arr}[base + d] = ${vref(g, g.output, target, scalar_vars)};\n")
+  sb.write("  }\n}\n")
+  sb.freeze()
+}

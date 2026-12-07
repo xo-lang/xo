@@ -160,6 +160,112 @@ fn f32_prod(a: Int, b: Int, off: Int) -> Float32 {
   rt.packed_load[Float32](a, off) * rt.packed_load[Float32](b, off)
 }
 
+/// out[i] = w0 * a[i] + w1 * b[i] over 16 Float32, wp at [w0x4, w1x4]. Returns 0.
+pub fn f32_blend16(out: Int, a: Int, b: Int, wp: Int) -> Int {
+  let w0 = rt.packed_load[Float32](wp, 0)
+  let w1 = rt.packed_load[Float32](wp, 16)
+  var k = 0
+  while k < 64 {
+    let v = w0 * rt.packed_load[Float32](a, k) + w1 * rt.packed_load[Float32](b, k)
+    rt.mem_store(out, k, rt.packed_bits[Float32](v), 4)
+    k = k + 4
+  }
+  0
+}
+
+/// out[i] = a[i] * b[i] over 16 Float32. Returns 0.
+pub fn f32_mul16(out: Int, a: Int, b: Int) -> Int {
+  var k = 0
+  while k < 64 {
+    let v = rt.packed_load[Float32](a, k) * rt.packed_load[Float32](b, k)
+    rt.mem_store(out, k, rt.packed_bits[Float32](v), 4)
+    k = k + 4
+  }
+  0
+}
+
+/// Float32 bits (low 32 bits of Int) of max_{i=0..15} |a[i]|.
+pub fn f32_max_abs16(a: Int) -> Int {
+  var m = Float32.from_bits(UInt32(Int(rt.packed_load[Float32](a, 0).to_bits()) & 0x7fffffff))
+  var k = 4
+  while k < 64 {
+    let v = Float32.from_bits(UInt32(Int(rt.packed_load[Float32](a, k).to_bits()) & 0x7fffffff))
+    if v > m {
+      m = v
+    }
+    k = k + 4
+  }
+  Int(m.to_bits()) & 0xffffffff
+}
+
+fn round_even_q8(v0: Float32) -> Int {
+  var v = Float(v0)
+  if v < -127.0 {
+    v = -127.0
+  }
+  if v > 127.0 {
+    v = 127.0
+  }
+  let neg = v < 0.0
+  let a = if neg { -v } else { v }
+  let f = Int(a)
+  let rem = a - Float(f)
+  var r = if rem > 0.5 || (rem == 0.5 && (f & 1) == 1) { f + 1 } else { f }
+  if r > 127 {
+    r = 127
+  }
+  if neg { 0 - r } else { r }
+}
+
+/// Quantize 16 Float32 at src into 16 signed Int8 bytes at dst using
+/// params_p ([inv_scale x4, -127.0 x4, 127.0 x4]). Returns 0.
+pub fn q8_quant16(src: Int, dst: Int, params_p: Int) -> Int {
+  let inv = rt.packed_load[Float32](params_p, 0)
+  for k in 0..16 {
+    let q = round_even_q8(rt.packed_load[Float32](src, k * 4) * inv)
+    rt.mem_store(dst, k, q & 255, 1)
+  }
+  0
+}
+
+/// Dequantize 8 packed Q4 bytes (16 low-nibble-first nibbles) at packed into
+/// 16 Float32 at out using sb_p ([scale x4, bias x4]). Returns 0.
+pub fn q4_dequant16(packed: Int, out: Int, sb_p: Int) -> Int {
+  let scale = rt.packed_load[Float32](sb_p, 0)
+  let bias = rt.packed_load[Float32](sb_p, 16)
+  for i in 0..8 {
+    let byte = rt.mem_load(packed, i, 1) & 255
+    let lo = Float32(Float(byte & 15)) * scale + bias
+    let hi = Float32(Float((byte >> 4) & 15)) * scale + bias
+    rt.mem_store(out, i * 8, rt.packed_bits[Float32](lo), 4)
+    rt.mem_store(out, i * 8 + 4, rt.packed_bits[Float32](hi), 4)
+  }
+  0
+}
+
+/// 16-bit equality mask over 16 raw bytes starting at address a.
+pub fn mem_eq16_bits(a: Int, c: Int) -> Int {
+  let want = c & 255
+  var m = 0
+  for k in 0..16 {
+    if (rt.mem_load(a, k, 1) & 255) == want {
+      m = m | (1 << k)
+    }
+  }
+  m
+}
+
+/// 16-bit non-ASCII (>= 0x80) mask over 16 raw bytes starting at address a.
+pub fn mem_high16_bits(a: Int) -> Int {
+  var m = 0
+  for k in 0..16 {
+    if (rt.mem_load(a, k, 1) & 128) != 0 {
+      m = m | (1 << k)
+    }
+  }
+  m
+}
+
 /// x * y + z rounded once by the CPU's fused multiply-add (vfmadd231sd on
 /// x86-64, decision 0385 stage 3). Call it only when hw() has HW_FMA: the
 /// body (a wasm module, an older xo) never runs then, since hw() is 0

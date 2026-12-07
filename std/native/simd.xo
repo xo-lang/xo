@@ -1,0 +1,822 @@
+// std/simd on the native backends (decision 0795): explicit 128-bit
+// vector value types and hardware-accelerated 16-wide / 32-wide kernels
+// backed by std/native/llrt/cpu and std/native/rt.
+use std/simd
+use native/llrt/cpu
+use native/llrt/raw
+use native/rt
+
+fn simd_fault(msg: Str) -> Never { fault("simd: ${msg}") }
+
+// ---------------------------------------------------------------------------
+// Generic Vec4[T], Vec8[T], Vec16[T]
+
+fn vec4_splat[T](v: T) -> simd.Vec4[T] { simd.Vec4[T]{x0: v, x1: v, x2: v, x3: v} }
+
+fn vec4_new[T](x0: T, x1: T, x2: T, x3: T) -> simd.Vec4[T] { simd.Vec4[T]{x0: x0, x1: x1, x2: x2, x3: x3} }
+
+fn vec4_load[T](src: View[T], offset: Int) -> simd.Vec4[T] {
+  if offset < 0 || offset + 4 > src.len() {
+    simd_fault("Vec4.load offset ${offset} out of range for length ${src.len()}")
+  }
+  simd.Vec4[T]{x0: src.at(offset), x1: src.at(offset + 1), x2: src.at(offset + 2), x3: src.at(offset + 3)}
+}
+
+fn vec4_lane[T](v: simd.Vec4[T], i: Int) -> T {
+  match i {
+    0 => v.x0
+    1 => v.x1
+    2 => v.x2
+    3 => v.x3
+    _ => simd_fault("Vec4.lane ${i} out of range 0..3")
+  }
+}
+
+fn vec4_with_lane[T](v: simd.Vec4[T], i: Int, x: T) -> simd.Vec4[T] {
+  match i {
+    0 => v with {x0: x}
+    1 => v with {x1: x}
+    2 => v with {x2: x}
+    3 => v with {x3: x}
+    _ => simd_fault("Vec4.with_lane ${i} out of range 0..3")
+  }
+}
+
+fn vec4_store[T](v: simd.Vec4[T], var dst: NumBuf[T], offset: Int) {
+  if offset < 0 || offset + 4 > dst.len() {
+    simd_fault("Vec4.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  dst.set(offset, v.x0)
+  dst.set(offset + 1, v.x1)
+  dst.set(offset + 2, v.x2)
+  dst.set(offset + 3, v.x3)
+}
+
+fn vec4_to_list[T](v: simd.Vec4[T]) -> List[T] { [v.x0, v.x1, v.x2, v.x3] }
+
+fn vec8_splat[T](v: T) -> simd.Vec8[T] {
+  let h = vec4_splat(v)
+  simd.Vec8[T]{lo: h, hi: h}
+}
+
+fn vec8_from_halves[T](lo: simd.Vec4[T], hi: simd.Vec4[T]) -> simd.Vec8[T] { simd.Vec8[T]{lo: lo, hi: hi} }
+
+fn vec8_load[T](src: View[T], offset: Int) -> simd.Vec8[T] {
+  if offset < 0 || offset + 8 > src.len() {
+    simd_fault("Vec8.load offset ${offset} out of range for length ${src.len()}")
+  }
+  simd.Vec8[T]{lo: vec4_load(src, offset), hi: vec4_load(src, offset + 4)}
+}
+
+fn vec8_lane[T](v: simd.Vec8[T], i: Int) -> T {
+  if i < 0 || i >= 8 {
+    simd_fault("Vec8.lane ${i} out of range 0..7")
+  }
+  if i < 4 { vec4_lane(v.lo, i) } else { vec4_lane(v.hi, i - 4) }
+}
+
+fn vec8_store[T](v: simd.Vec8[T], var dst: NumBuf[T], offset: Int) {
+  if offset < 0 || offset + 8 > dst.len() {
+    simd_fault("Vec8.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  vec4_store(v.lo, dst, offset)
+  vec4_store(v.hi, dst, offset + 4)
+}
+
+fn vec8_to_list[T](v: simd.Vec8[T]) -> List[T] { vec4_to_list(v.lo) + vec4_to_list(v.hi) }
+
+fn vec16_splat[T](v: T) -> simd.Vec16[T] {
+  let h = vec8_splat(v)
+  simd.Vec16[T]{lo: h, hi: h}
+}
+
+fn vec16_from_halves[T](lo: simd.Vec8[T], hi: simd.Vec8[T]) -> simd.Vec16[T] { simd.Vec16[T]{lo: lo, hi: hi} }
+
+fn vec16_load[T](src: View[T], offset: Int) -> simd.Vec16[T] {
+  if offset < 0 || offset + 16 > src.len() {
+    simd_fault("Vec16.load offset ${offset} out of range for length ${src.len()}")
+  }
+  simd.Vec16[T]{lo: vec8_load(src, offset), hi: vec8_load(src, offset + 8)}
+}
+
+fn vec16_lane[T](v: simd.Vec16[T], i: Int) -> T {
+  if i < 0 || i >= 16 {
+    simd_fault("Vec16.lane ${i} out of range 0..15")
+  }
+  if i < 8 { vec8_lane(v.lo, i) } else { vec8_lane(v.hi, i - 8) }
+}
+
+fn vec16_store[T](v: simd.Vec16[T], var dst: NumBuf[T], offset: Int) {
+  if offset < 0 || offset + 16 > dst.len() {
+    simd_fault("Vec16.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  vec8_store(v.lo, dst, offset)
+  vec8_store(v.hi, dst, offset + 8)
+}
+
+fn vec16_to_list[T](v: simd.Vec16[T]) -> List[T] { vec8_to_list(v.lo) + vec8_to_list(v.hi) }
+
+// ---------------------------------------------------------------------------
+// F32x4
+
+fn f32x4_splat(v: Float32) -> simd.F32x4 { simd.F32x4{x0: v, x1: v, x2: v, x3: v} }
+
+fn f32x4_new(x0: Float32, x1: Float32, x2: Float32, x3: Float32) -> simd.F32x4 { simd.F32x4{x0: x0, x1: x1, x2: x2, x3: x3} }
+
+fn f32x4_load(src: View[Float32], offset: Int) -> simd.F32x4 {
+  if offset < 0 || offset + 4 > src.len() {
+    simd_fault("F32x4.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let a = raw.bytes_addr(src.as_bytes())
+  let off = offset * 4
+  simd.F32x4{
+    x0: rt.packed_load[Float32](a, off),
+    x1: rt.packed_load[Float32](a, off + 4),
+    x2: rt.packed_load[Float32](a, off + 8),
+    x3: rt.packed_load[Float32](a, off + 12),
+  }
+}
+
+fn f32x4_lane(v: simd.F32x4, i: Int) -> Float32 {
+  match i {
+    0 => v.x0
+    1 => v.x1
+    2 => v.x2
+    3 => v.x3
+    _ => simd_fault("F32x4.lane ${i} out of range 0..3")
+  }
+}
+
+fn f32x4_with_lane(v: simd.F32x4, i: Int, x: Float32) -> simd.F32x4 {
+  match i {
+    0 => v with {x0: x}
+    1 => v with {x1: x}
+    2 => v with {x2: x}
+    3 => v with {x3: x}
+    _ => simd_fault("F32x4.with_lane ${i} out of range 0..3")
+  }
+}
+
+fn f32x4_store(v: simd.F32x4, var dst: NumBuf[Float32], offset: Int) {
+  if offset < 0 || offset + 4 > dst.len() {
+    simd_fault("F32x4.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  dst.set(offset, v.x0)
+  dst.set(offset + 1, v.x1)
+  dst.set(offset + 2, v.x2)
+  dst.set(offset + 3, v.x3)
+}
+
+fn f32x4_to_list(v: simd.F32x4) -> List[Float32] { [v.x0, v.x1, v.x2, v.x3] }
+
+fn f32x4_add(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0 + b.x0, x1: v.x1 + b.x1, x2: v.x2 + b.x2, x3: v.x3 + b.x3} }
+fn f32x4_sub(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0 - b.x0, x1: v.x1 - b.x1, x2: v.x2 - b.x2, x3: v.x3 - b.x3} }
+fn f32x4_mul(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0 * b.x0, x1: v.x1 * b.x1, x2: v.x2 * b.x2, x3: v.x3 * b.x3} }
+fn f32x4_div(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0 / b.x0, x1: v.x1 / b.x1, x2: v.x2 / b.x2, x3: v.x3 / b.x3} }
+fn f32x4_fma(v: simd.F32x4, b: simd.F32x4, c: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0 * b.x0 + c.x0, x1: v.x1 * b.x1 + c.x1, x2: v.x2 * b.x2 + c.x2, x3: v.x3 * b.x3 + c.x3} }
+fn f32x4_neg(v: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: -v.x0, x1: -v.x1, x2: -v.x2, x3: -v.x3} }
+
+fn f32_abs(x: Float32) -> Float32 { Float32.from_bits(UInt32(Int(x.to_bits()) & 0x7fffffff)) }
+
+fn f32x4_abs(v: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: f32_abs(v.x0), x1: f32_abs(v.x1), x2: f32_abs(v.x2), x3: f32_abs(v.x3)} }
+fn f32x4_min(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0.min(b.x0), x1: v.x1.min(b.x1), x2: v.x2.min(b.x2), x3: v.x3.min(b.x3)} }
+fn f32x4_max(v: simd.F32x4, b: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: v.x0.max(b.x0), x1: v.x1.max(b.x1), x2: v.x2.max(b.x2), x3: v.x3.max(b.x3)} }
+fn f32x4_clamp(v: simd.F32x4, lo: simd.F32x4, hi: simd.F32x4) -> simd.F32x4 { f32x4_min(f32x4_max(v, lo), hi) }
+fn f32x4_sqrt(v: simd.F32x4) -> simd.F32x4 { simd.F32x4{x0: Float32(Float(v.x0).sqrt()), x1: Float32(Float(v.x1).sqrt()), x2: Float32(Float(v.x2).sqrt()), x3: Float32(Float(v.x3).sqrt())} }
+fn f32x4_sum(v: simd.F32x4) -> Float32 { (v.x0 + v.x1) + (v.x2 + v.x3) }
+fn f32x4_dot(v: simd.F32x4, b: simd.F32x4) -> Float32 { (v.x0 * b.x0 + v.x1 * b.x1) + (v.x2 * b.x2 + v.x3 * b.x3) }
+fn f32x4_max_lane(v: simd.F32x4) -> Float32 { v.x0.max(v.x1).max(v.x2.max(v.x3)) }
+fn f32x4_min_lane(v: simd.F32x4) -> Float32 { v.x0.min(v.x1).min(v.x2.min(v.x3)) }
+
+// ---------------------------------------------------------------------------
+// I32x4
+
+fn i32x4_splat(v: Int32) -> simd.I32x4 { simd.I32x4{x0: v, x1: v, x2: v, x3: v} }
+fn i32x4_new(x0: Int32, x1: Int32, x2: Int32, x3: Int32) -> simd.I32x4 { simd.I32x4{x0: x0, x1: x1, x2: x2, x3: x3} }
+
+fn i32x4_load(src: View[Int32], offset: Int) -> simd.I32x4 {
+  if offset < 0 || offset + 4 > src.len() {
+    simd_fault("I32x4.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let a = raw.bytes_addr(src.as_bytes())
+  let off = offset * 4
+  simd.I32x4{
+    x0: rt.packed_load[Int32](a, off),
+    x1: rt.packed_load[Int32](a, off + 4),
+    x2: rt.packed_load[Int32](a, off + 8),
+    x3: rt.packed_load[Int32](a, off + 12),
+  }
+}
+
+fn i32x4_lane(v: simd.I32x4, i: Int) -> Int32 {
+  match i {
+    0 => v.x0
+    1 => v.x1
+    2 => v.x2
+    3 => v.x3
+    _ => simd_fault("I32x4.lane ${i} out of range 0..3")
+  }
+}
+
+fn i32x4_store(v: simd.I32x4, var dst: NumBuf[Int32], offset: Int) {
+  if offset < 0 || offset + 4 > dst.len() {
+    simd_fault("I32x4.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  dst.set(offset, v.x0)
+  dst.set(offset + 1, v.x1)
+  dst.set(offset + 2, v.x2)
+  dst.set(offset + 3, v.x3)
+}
+
+fn i32x4_to_list(v: simd.I32x4) -> List[Int32] { [v.x0, v.x1, v.x2, v.x3] }
+fn i32x4_add(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 + b.x0, x1: v.x1 + b.x1, x2: v.x2 + b.x2, x3: v.x3 + b.x3} }
+fn i32x4_sub(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 - b.x0, x1: v.x1 - b.x1, x2: v.x2 - b.x2, x3: v.x3 - b.x3} }
+fn i32x4_mul(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 * b.x0, x1: v.x1 * b.x1, x2: v.x2 * b.x2, x3: v.x3 * b.x3} }
+fn i32x4_bit_and(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 & b.x0, x1: v.x1 & b.x1, x2: v.x2 & b.x2, x3: v.x3 & b.x3} }
+fn i32x4_bit_or(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 | b.x0, x1: v.x1 | b.x1, x2: v.x2 | b.x2, x3: v.x3 | b.x3} }
+fn i32x4_bit_xor(v: simd.I32x4, b: simd.I32x4) -> simd.I32x4 { simd.I32x4{x0: v.x0 ^ b.x0, x1: v.x1 ^ b.x1, x2: v.x2 ^ b.x2, x3: v.x3 ^ b.x3} }
+fn i32x4_shl(v: simd.I32x4, k: Int) -> simd.I32x4 { simd.I32x4{x0: v.x0 << Int32(k), x1: v.x1 << Int32(k), x2: v.x2 << Int32(k), x3: v.x3 << Int32(k)} }
+fn i32x4_shr(v: simd.I32x4, k: Int) -> simd.I32x4 { simd.I32x4{x0: v.x0 >> Int32(k), x1: v.x1 >> Int32(k), x2: v.x2 >> Int32(k), x3: v.x3 >> Int32(k)} }
+fn i32x4_sum(v: simd.I32x4) -> Int32 { (v.x0 + v.x1) + (v.x2 + v.x3) }
+fn i32x4_to_f32x4(v: simd.I32x4) -> simd.F32x4 { simd.F32x4{x0: Float32(v.x0), x1: Float32(v.x1), x2: Float32(v.x2), x3: Float32(v.x3)} }
+
+// ---------------------------------------------------------------------------
+// 16-bit lane helpers (shared across U16x8, F16x8, BF16x8)
+
+fn pack4_u16(a: Int, b: Int, c: Int, d: Int) -> UInt64 {
+  let w = (a & 0xffff) | ((b & 0xffff) << 16) | ((c & 0xffff) << 32) | ((d & 0xffff).wrapping_shl(48))
+  UInt64.from_bits(w)
+}
+
+fn splat_u16x4(bits: Int) -> UInt64 { pack4_u16(bits, bits, bits, bits) }
+
+fn u16_lane_at(lo: UInt64, hi: UInt64, i: Int, who: Str) -> UInt16 {
+  if i < 0 || i >= 8 {
+    simd_fault("${who}.lane ${i} out of range 0..7")
+  }
+  let word = if i < 4 { lo.to_bits() } else { hi.to_bits() }
+  let shift = (i & 3) * 16
+  UInt16(word.shr_logical(shift) & 0xffff)
+}
+
+fn load_u64_pair(b: Bytes, byte_off: Int) -> (UInt64, UInt64) {
+  let a = raw.bytes_addr(b)
+  let lo = UInt64.from_bits(rt.mem_load(a, byte_off, 8))
+  let hi = UInt64.from_bits(rt.mem_load(a, byte_off + 8, 8))
+  (lo, hi)
+}
+
+fn u16x8_splat(u: UInt16) -> simd.U16x8 {
+  let w = splat_u16x4(Int(u))
+  simd.U16x8{lo: w, hi: w}
+}
+
+fn u16x8_load(src: View[UInt16], offset: Int) -> simd.U16x8 {
+  if offset < 0 || offset + 8 > src.len() {
+    simd_fault("U16x8.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let (lo, hi) = load_u64_pair(src.as_bytes(), offset * 2)
+  simd.U16x8{lo: lo, hi: hi}
+}
+
+fn u16x8_lane(v: simd.U16x8, i: Int) -> UInt16 { u16_lane_at(v.lo, v.hi, i, "U16x8") }
+
+fn u16x8_store(v: simd.U16x8, var dst: NumBuf[UInt16], offset: Int) {
+  if offset < 0 || offset + 8 > dst.len() {
+    simd_fault("U16x8.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  for i in 0..8 {
+    dst.set(offset + i, u16x8_lane(v, i))
+  }
+}
+
+fn u16x8_to_list(v: simd.U16x8) -> List[UInt16] {
+  var out: List[UInt16] = []
+  for i in 0..8 {
+    out.push(u16x8_lane(v, i))
+  }
+  out
+}
+
+fn f16x8_splat(h: Float16) -> simd.F16x8 {
+  let w = splat_u16x4(Int(h.to_bits()))
+  simd.F16x8{lo: w, hi: w}
+}
+
+fn f16x8_load(src: View[Float16], offset: Int) -> simd.F16x8 {
+  if offset < 0 || offset + 8 > src.len() {
+    simd_fault("F16x8.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let (lo, hi) = load_u64_pair(src.as_bytes(), offset * 2)
+  simd.F16x8{lo: lo, hi: hi}
+}
+
+fn f16x8_from_f32x4(lo: simd.F32x4, hi: simd.F32x4) -> simd.F16x8 {
+  let wlo = pack4_u16(Int(Float16(lo.x0).to_bits()), Int(Float16(lo.x1).to_bits()), Int(Float16(lo.x2).to_bits()), Int(Float16(lo.x3).to_bits()))
+  let whi = pack4_u16(Int(Float16(hi.x0).to_bits()), Int(Float16(hi.x1).to_bits()), Int(Float16(hi.x2).to_bits()), Int(Float16(hi.x3).to_bits()))
+  simd.F16x8{lo: wlo, hi: whi}
+}
+
+fn f16x8_lane(v: simd.F16x8, i: Int) -> Float16 { Float16.from_bits(u16_lane_at(v.lo, v.hi, i, "F16x8")) }
+
+fn f16x8_lo_f32(v: simd.F16x8) -> simd.F32x4 {
+  simd.F32x4{
+    x0: Float32(f16x8_lane(v, 0)),
+    x1: Float32(f16x8_lane(v, 1)),
+    x2: Float32(f16x8_lane(v, 2)),
+    x3: Float32(f16x8_lane(v, 3)),
+  }
+}
+
+fn f16x8_hi_f32(v: simd.F16x8) -> simd.F32x4 {
+  simd.F32x4{
+    x0: Float32(f16x8_lane(v, 4)),
+    x1: Float32(f16x8_lane(v, 5)),
+    x2: Float32(f16x8_lane(v, 6)),
+    x3: Float32(f16x8_lane(v, 7)),
+  }
+}
+
+fn f16x8_store(v: simd.F16x8, var dst: NumBuf[Float16], offset: Int) {
+  if offset < 0 || offset + 8 > dst.len() {
+    simd_fault("F16x8.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  for i in 0..8 {
+    dst.set(offset + i, f16x8_lane(v, i))
+  }
+}
+
+fn f16x8_to_list(v: simd.F16x8) -> List[Float16] {
+  var out: List[Float16] = []
+  for i in 0..8 {
+    out.push(f16x8_lane(v, i))
+  }
+  out
+}
+
+fn bf16x8_splat(h: BFloat16) -> simd.BF16x8 {
+  let w = splat_u16x4(Int(h.to_bits()))
+  simd.BF16x8{lo: w, hi: w}
+}
+
+fn bf16x8_load(src: View[BFloat16], offset: Int) -> simd.BF16x8 {
+  if offset < 0 || offset + 8 > src.len() {
+    simd_fault("BF16x8.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let (lo, hi) = load_u64_pair(src.as_bytes(), offset * 2)
+  simd.BF16x8{lo: lo, hi: hi}
+}
+
+fn bf16x8_from_f32x4(lo: simd.F32x4, hi: simd.F32x4) -> simd.BF16x8 {
+  let wlo = pack4_u16(Int(BFloat16(lo.x0).to_bits()), Int(BFloat16(lo.x1).to_bits()), Int(BFloat16(lo.x2).to_bits()), Int(BFloat16(lo.x3).to_bits()))
+  let whi = pack4_u16(Int(BFloat16(hi.x0).to_bits()), Int(BFloat16(hi.x1).to_bits()), Int(BFloat16(hi.x2).to_bits()), Int(BFloat16(hi.x3).to_bits()))
+  simd.BF16x8{lo: wlo, hi: whi}
+}
+
+fn bf16x8_lane(v: simd.BF16x8, i: Int) -> BFloat16 { BFloat16.from_bits(u16_lane_at(v.lo, v.hi, i, "BF16x8")) }
+
+fn bf16x8_lo_f32(v: simd.BF16x8) -> simd.F32x4 {
+  simd.F32x4{
+    x0: Float32(bf16x8_lane(v, 0)),
+    x1: Float32(bf16x8_lane(v, 1)),
+    x2: Float32(bf16x8_lane(v, 2)),
+    x3: Float32(bf16x8_lane(v, 3)),
+  }
+}
+
+fn bf16x8_hi_f32(v: simd.BF16x8) -> simd.F32x4 {
+  simd.F32x4{
+    x0: Float32(bf16x8_lane(v, 4)),
+    x1: Float32(bf16x8_lane(v, 5)),
+    x2: Float32(bf16x8_lane(v, 6)),
+    x3: Float32(bf16x8_lane(v, 7)),
+  }
+}
+
+fn bf16x8_store(v: simd.BF16x8, var dst: NumBuf[BFloat16], offset: Int) {
+  if offset < 0 || offset + 8 > dst.len() {
+    simd_fault("BF16x8.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  for i in 0..8 {
+    dst.set(offset + i, bf16x8_lane(v, i))
+  }
+}
+
+fn bf16x8_to_list(v: simd.BF16x8) -> List[BFloat16] {
+  var out: List[BFloat16] = []
+  for i in 0..8 {
+    out.push(bf16x8_lane(v, i))
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// U8x16
+
+fn u8x16_splat(b: UInt8) -> simd.U8x16 {
+  let c = Int(b) & 255
+  let q = c * 0x0101010101010101
+  let w = UInt64.from_bits(q)
+  simd.U8x16{lo: w, hi: w}
+}
+
+fn u8x16_load(src: View[UInt8], offset: Int) -> simd.U8x16 {
+  if offset < 0 || offset + 16 > src.len() {
+    simd_fault("U8x16.load offset ${offset} out of range for length ${src.len()}")
+  }
+  let (lo, hi) = load_u64_pair(src.as_bytes(), offset)
+  simd.U8x16{lo: lo, hi: hi}
+}
+
+fn u8x16_load_bytes(b: Bytes, offset: Int) -> simd.U8x16 {
+  if offset < 0 || offset + 16 > b.len() {
+    simd_fault("U8x16.load_bytes offset ${offset} out of range for length ${b.len()}")
+  }
+  let (lo, hi) = load_u64_pair(b, offset)
+  simd.U8x16{lo: lo, hi: hi}
+}
+
+fn u8x16_lane(v: simd.U8x16, i: Int) -> UInt8 {
+  if i < 0 || i >= 16 {
+    simd_fault("U8x16.lane ${i} out of range 0..15")
+  }
+  let word = if i < 8 { v.lo.to_bits() } else { v.hi.to_bits() }
+  UInt8(word.shr_logical((i & 7) * 8) & 255)
+}
+
+fn u8x16_store(v: simd.U8x16, var dst: NumBuf[UInt8], offset: Int) {
+  if offset < 0 || offset + 16 > dst.len() {
+    simd_fault("U8x16.store offset ${offset} out of range for length ${dst.len()}")
+  }
+  for i in 0..16 {
+    dst.set(offset + i, u8x16_lane(v, i))
+  }
+}
+
+fn u8x16_to_bytes(v: simd.U8x16) -> Bytes {
+  let b = raw.bytes_buf(16)
+  let a = raw.bytes_addr(b)
+  rt.mem_store(a, 0, v.lo.to_bits(), 8)
+  rt.mem_store(a, 8, v.hi.to_bits(), 8)
+  b
+}
+
+fn u8x16_eq_mask(v: simd.U8x16, byte_val: UInt8) -> Int {
+  let tmp = u8x16_to_bytes(v)
+  let m = cpu.mem_eq16_bits(raw.bytes_addr(tmp), Int(byte_val))
+  if tmp.len() != 16 {
+    simd_fault("u8x16_eq_mask")
+  }
+  m
+}
+
+fn u8x16_high_mask(v: simd.U8x16) -> Int {
+  let tmp = u8x16_to_bytes(v)
+  let m = cpu.mem_high16_bits(raw.bytes_addr(tmp))
+  if tmp.len() != 16 {
+    simd_fault("u8x16_high_mask")
+  }
+  m
+}
+
+fn u8x16_any_eq(v: simd.U8x16, byte_val: UInt8) -> Bool { u8x16_eq_mask(v, byte_val) != 0 }
+fn u8x16_any_non_ascii(v: simd.U8x16) -> Bool { u8x16_high_mask(v) != 0 }
+
+// ---------------------------------------------------------------------------
+// Hardware-accelerated bulk slice kernels
+
+fn dot_f32(a: View[Float32], b: View[Float32]) -> Float { a.dot(b) }
+
+fn axpy_f32(var y: NumBuf[Float32], a: Float32, x: View[Float32]) { y.axpy(a, x) }
+
+fn pack_f32x4_pair(a0: Float32, a1: Float32) -> Bytes {
+  let buf = raw.bytes_buf(32)
+  let p = raw.bytes_addr(buf)
+  let b0 = rt.packed_bits[Float32](a0)
+  let b1 = rt.packed_bits[Float32](a1)
+  for k in 0..4 {
+    rt.mem_store(p, k * 4, b0, 4)
+    rt.mem_store(p, 16 + k * 4, b1, 4)
+  }
+  buf
+}
+
+fn pack_f32x4_triple(a0: Float32, a1: Float32, a2: Float32) -> Bytes {
+  let buf = raw.bytes_buf(48)
+  let p = raw.bytes_addr(buf)
+  let b0 = rt.packed_bits[Float32](a0)
+  let b1 = rt.packed_bits[Float32](a1)
+  let b2 = rt.packed_bits[Float32](a2)
+  for k in 0..4 {
+    rt.mem_store(p, k * 4, b0, 4)
+    rt.mem_store(p, 16 + k * 4, b1, 4)
+    rt.mem_store(p, 32 + k * 4, b2, 4)
+  }
+  buf
+}
+
+fn blend_f32(w0: Float32, a: View[Float32], w1: Float32, b: View[Float32]) -> View[Float32] {
+  let n = a.len()
+  if n != b.len() {
+    simd_fault("blend_f32 of length ${n} and ${b.len()}")
+  }
+  if n == 0 {
+    return b"".view[Float32]()
+  }
+  let out = raw.bytes_buf(n * 4)
+  let po = raw.bytes_addr(out)
+  let pa = raw.bytes_addr(a.as_bytes())
+  let pb = raw.bytes_addr(b.as_bytes())
+  let wp = pack_f32x4_pair(w0, w1)
+  let pwp = raw.bytes_addr(wp)
+  var z = 0
+  var i = 0
+  while i + 16 <= n {
+    z = z | cpu.f32_blend16(po + i * 4, pa + i * 4, pb + i * 4, pwp)
+    i = i + 16
+  }
+  while i < n {
+    let v = w0 * rt.packed_load[Float32](pa, i * 4) + w1 * rt.packed_load[Float32](pb, i * 4)
+    rt.mem_store(po, i * 4, rt.packed_bits[Float32](v), 4)
+    i = i + 1
+  }
+  if z != 0 || wp.len() != 32 {
+    simd_fault("blend_f32")
+  }
+  out.view[Float32]()
+}
+
+fn scale_f32(w: Float32, a: View[Float32]) -> View[Float32] { blend_f32(w, a, Float32(0.0), a) }
+fn add_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { blend_f32(Float32(1.0), a, Float32(1.0), b) }
+fn sub_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { blend_f32(Float32(1.0), a, Float32(-1.0), b) }
+
+fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32] {
+  let n = a.len()
+  if n != b.len() {
+    simd_fault("mul_f32 of length ${n} and ${b.len()}")
+  }
+  if n == 0 {
+    return b"".view[Float32]()
+  }
+  let out = raw.bytes_buf(n * 4)
+  let po = raw.bytes_addr(out)
+  let pa = raw.bytes_addr(a.as_bytes())
+  let pb = raw.bytes_addr(b.as_bytes())
+  var z = 0
+  var i = 0
+  while i + 16 <= n {
+    z = z | cpu.f32_mul16(po + i * 4, pa + i * 4, pb + i * 4)
+    i = i + 16
+  }
+  while i < n {
+    let v = rt.packed_load[Float32](pa, i * 4) * rt.packed_load[Float32](pb, i * 4)
+    rt.mem_store(po, i * 4, rt.packed_bits[Float32](v), 4)
+    i = i + 1
+  }
+  if z != 0 {
+    simd_fault("mul_f32")
+  }
+  out.view[Float32]()
+}
+
+fn max_abs_f32(x: View[Float32]) -> Float32 {
+  let n = x.len()
+  if n == 0 {
+    return Float32(0.0)
+  }
+  let pa = raw.bytes_addr(x.as_bytes())
+  var m = Float32(0.0)
+  var i = 0
+  while i + 16 <= n {
+    let bm = Float32.from_bits(UInt32(cpu.f32_max_abs16(pa + i * 4)))
+    m = m.max(bm)
+    i = i + 16
+  }
+  while i < n {
+    m = m.max(f32_abs(rt.packed_load[Float32](pa, i * 4)))
+    i = i + 1
+  }
+  m
+}
+
+fn round_even_q8_scalar(v0: Float32) -> Int {
+  var v = Float(v0)
+  if v < -127.0 {
+    v = -127.0
+  }
+  if v > 127.0 {
+    v = 127.0
+  }
+  let neg = v < 0.0
+  let a = if neg { -v } else { v }
+  let f = Int(a)
+  let rem = a - Float(f)
+  var r = if rem > 0.5 || (rem == 0.5 && (f & 1) == 1) { f + 1 } else { f }
+  if r > 127 {
+    r = 127
+  }
+  if neg { 0 - r } else { r }
+}
+
+fn quantize_q8_sym(x: View[Float32]) -> (View[Int8], Float32) {
+  let n = x.len()
+  if n == 0 {
+    return (b"".view[Int8](), Float32(0.0))
+  }
+  let m = max_abs_f32(x)
+  let scale = if m == Float32(0.0) { Float32(1.0) } else { m / Float32(127.0) }
+  let inv = if m == Float32(0.0) { Float32(0.0) } else { Float32(127.0) / m }
+  let params = pack_f32x4_triple(inv, Float32(-127.0), Float32(127.0))
+  let pp = raw.bytes_addr(params)
+  let out = raw.bytes_buf(n)
+  let pdst = raw.bytes_addr(out)
+  let psrc = raw.bytes_addr(x.as_bytes())
+  var z = 0
+  var i = 0
+  while i + 16 <= n {
+    z = z | cpu.q8_quant16(psrc + i * 4, pdst + i, pp)
+    i = i + 16
+  }
+  while i < n {
+    let q = round_even_q8_scalar(rt.packed_load[Float32](psrc, i * 4) * inv)
+    rt.mem_store(pdst, i, q & 255, 1)
+    i = i + 1
+  }
+  if z != 0 || params.len() != 48 {
+    simd_fault("quantize_q8_sym")
+  }
+  (out.view[Int8](), scale)
+}
+
+fn q4_dequant_into(ppk: Int, pk_off: Int, po: Int, out_off: Int, psb: Int, scale: Float32, bias: Float32, n: Int) {
+  var z = 0
+  var i = 0
+  while i + 16 <= n {
+    z = z | cpu.q4_dequant16(ppk + pk_off + (i / 2), po + (out_off + i) * 4, psb)
+    i = i + 16
+  }
+  while i < n {
+    let byte = rt.mem_load(ppk, pk_off + (i / 2), 1) & 255
+    let nib = if (i & 1) == 0 { byte & 15 } else { (byte >> 4) & 15 }
+    let v = Float32(Float(nib)) * scale + bias
+    rt.mem_store(po, (out_off + i) * 4, rt.packed_bits[Float32](v), 4)
+    i = i + 1
+  }
+  if z != 0 {
+    simd_fault("q4_dequant_into")
+  }
+}
+
+fn q4_dequant_row(packed_q4: Bytes, scale: Float32, bias: Float32, n_elems: Int) -> View[Float32] {
+  if n_elems < 0 || packed_q4.len() * 2 < n_elems {
+    simd_fault("q4_dequant_row: packed length ${packed_q4.len()} too small for ${n_elems} elements")
+  }
+  if n_elems == 0 {
+    return b"".view[Float32]()
+  }
+  let out = raw.bytes_buf(n_elems * 4)
+  let sb = pack_f32x4_pair(scale, bias)
+  q4_dequant_into(raw.bytes_addr(packed_q4), 0, raw.bytes_addr(out), 0, raw.bytes_addr(sb), scale, bias, n_elems)
+  if sb.len() != 32 {
+    simd_fault("q4_dequant_row")
+  }
+  out.view[Float32]()
+}
+
+fn q4_dequant_groups(packed_q4: View[UInt32], scales: View[BFloat16], biases: View[BFloat16], group_size: Int) -> View[Float32] {
+  if group_size <= 0 || group_size % 8 != 0 {
+    simd_fault("q4_dequant_groups: group_size ${group_size} must be a positive multiple of 8")
+  }
+  let n_groups = scales.len()
+  if biases.len() != n_groups {
+    simd_fault("q4_dequant_groups: scales length ${n_groups} != biases length ${biases.len()}")
+  }
+  let n_elems = packed_q4.len() * 8
+  if n_elems != n_groups * group_size {
+    simd_fault("q4_dequant_groups: packed element count ${n_elems} != ${n_groups} * ${group_size}")
+  }
+  if n_elems == 0 {
+    return b"".view[Float32]()
+  }
+  let out = raw.bytes_buf(n_elems * 4)
+  let po = raw.bytes_addr(out)
+  let ppk = raw.bytes_addr(packed_q4.as_bytes())
+  let sb = raw.bytes_buf(32)
+  let psb = raw.bytes_addr(sb)
+  let bytes_per_grp = group_size / 2
+  for g in 0..n_groups {
+    let sc = Float32(scales.at(g))
+    let bi = Float32(biases.at(g))
+    let sb0 = rt.packed_bits[Float32](sc)
+    let sb1 = rt.packed_bits[Float32](bi)
+    for k in 0..4 {
+      rt.mem_store(psb, k * 4, sb0, 4)
+      rt.mem_store(psb, 16 + k * 4, sb1, 4)
+    }
+    q4_dequant_into(ppk, g * bytes_per_grp, po, g * group_size, psb, sc, bi, group_size)
+  }
+  if sb.len() != 32 {
+    simd_fault("q4_dequant_groups")
+  }
+  out.view[Float32]()
+}
+
+// ---------------------------------------------------------------------------
+// BPE / byte scanning helpers using NEON / SSE2 / LLVM bitmasks
+
+fn find_non_ascii(b: Bytes, start: Int = 0) -> Int {
+  let n = b.len()
+  var i = if start < 0 { 0 } else { start }
+  while i + 16 <= n {
+    let m = rt.bytes_high16_bits(b, i)
+    if m != 0 {
+      return i + rt.ctz(m)
+    }
+    i = i + 16
+  }
+  while i < n {
+    if b[i] >= 0x80 {
+      return i
+    }
+    i = i + 1
+  }
+  n
+}
+
+fn find_byte(b: Bytes, target: UInt8, start: Int = 0) -> Int {
+  let n = b.len()
+  let t = Int(target)
+  var i = if start < 0 { 0 } else { start }
+  while i + 32 <= n {
+    if rt.bytes_any_eq32(b, i, t) != 0 {
+      let m0 = rt.bytes_eq16_bits(b, i, t)
+      if m0 != 0 {
+        return i + rt.ctz(m0)
+      }
+      let m1 = rt.bytes_eq16_bits(b, i + 16, t)
+      return i + 16 + rt.ctz(m1)
+    }
+    i = i + 32
+  }
+  while i + 16 <= n {
+    let m = rt.bytes_eq16_bits(b, i, t)
+    if m != 0 {
+      return i + rt.ctz(m)
+    }
+    i = i + 16
+  }
+  while i < n {
+    if b[i] == target {
+      return i
+    }
+    i = i + 1
+  }
+  n
+}
+
+fn find_any_byte2(b: Bytes, a: UInt8, b2: UInt8, start: Int = 0) -> Int {
+  let n = b.len()
+  let ca = Int(a)
+  let cb = Int(b2)
+  var i = if start < 0 { 0 } else { start }
+  while i + 16 <= n {
+    let m = rt.bytes_eq16_bits(b, i, ca) | rt.bytes_eq16_bits(b, i, cb)
+    if m != 0 {
+      return i + rt.ctz(m)
+    }
+    i = i + 16
+  }
+  while i < n {
+    let c = b[i]
+    if c == a || c == b2 {
+      return i
+    }
+    i = i + 1
+  }
+  n
+}
+
+fn count_byte(b: Bytes, target: UInt8) -> Int {
+  let n = b.len()
+  let t = Int(target)
+  var total = 0
+  var i = 0
+  while i + 32 <= n {
+    total = total + rt.bytes_count_eq32(b, i, t)
+    i = i + 32
+  }
+  while i < n {
+    if b[i] == target {
+      total = total + 1
+    }
+    i = i + 1
+  }
+  total
+}
+
+fn bytes_eq_mask16(b: Bytes, offset: Int, target: UInt8) -> Int {
+  if offset < 0 || offset + 16 > b.len() {
+    simd_fault("bytes_eq_mask16 offset ${offset} out of range for length ${b.len()}")
+  }
+  rt.bytes_eq16_bits(b, offset, Int(target))
+}

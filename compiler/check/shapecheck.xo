@@ -1,0 +1,1207 @@
+// Compile-time tensor shape checking and propagation (decision 0794).
+//
+// Tracks statically known NdArray dimensions across constructors, zero-copy
+// views/transposes, structured doc contracts (`@shape PARAM: [...]`,
+// `@shape return: [...]`, `@shape: [...]`, `@kernel_buf: TYPE[...]`),
+// struct literals, assignments, and function returns.
+//
+// Dimensions are one of:
+//   0 = dynamic (`_`, `?`, `DYN`, `.dyn()`, or runtime Int expression)
+//   1 = concrete non-negative Int (`4`, `128`)
+//   2 = symbolic identifier (`M`, `R`, `I`, `T`, `D`)
+//
+// Diagnostics:
+//   XO1530: shape or dimension mismatch
+//   XO1531: tensor rank mismatch
+//   XO1532: invalid static reshape, permute, axis, or broadcast specification
+
+use github.com/xo-lang/xo/compiler/parser
+
+/// One dimension in a static shape specification.
+struct DimSpec {
+  /// 0 = dynamic (`_`/`?`/`DYN`), 1 = concrete int >= 0, 2 = symbolic dim name
+  kind: Int = 0
+  val: Int = -1
+  sym: Str = ""
+}
+
+/// Static tensor shape tracked for an expression, local binding, or `@shape` tag.
+struct ShapeSpec {
+  known: Bool = false
+  /// Leading `...` variadic rank prefix (at least 0 leading dims, e.g. `[..., D]`).
+  variadic_prefix: Bool = false
+  dims: List[DimSpec] = []
+}
+
+fn none_shape() -> ShapeSpec {
+  ShapeSpec{}
+}
+
+fn dyn_dim() -> DimSpec {
+  DimSpec{kind: 0, val: -1, sym: ""}
+}
+
+fn const_dim(v: Int) -> DimSpec {
+  if v < 0 {
+    return dyn_dim()
+  }
+  DimSpec{kind: 1, val: v, sym: ""}
+}
+
+fn sym_dim(s: Str) -> DimSpec {
+  DimSpec{kind: 2, val: -1, sym: s}
+}
+
+fn shape_show_dim(d: DimSpec) -> Str {
+  match d.kind {
+    1 => "${d.val}"
+    2 => d.sym
+    _ => "_"
+  }
+}
+
+fn shape_show(s: ShapeSpec) -> Str {
+  if !s.known {
+    return "?"
+  }
+  var parts: List[Str] = []
+  if s.variadic_prefix {
+    parts.push("...")
+  }
+  for d in s.dims {
+    parts.push(shape_show_dim(d))
+  }
+  "[${parts.join(", ")}]"
+}
+
+/// All doc-line suffixes after `word` (trimming outer whitespace). Unlike
+/// `doc_after`, returns every matching line so multi-parameter `@shape` blocks
+/// are read completely.
+fn shape_doc_lines(doc: parser.Doc?, word: Str) -> List[Str] {
+  var out: List[Str] = []
+  if let Some(d) = doc {
+    for l in text(d.text).lines() {
+      if let Some(i) = l.find(word) {
+        let rest = text(l.bytes()[i + word.len()..]).trim()
+        if !rest.is_empty() {
+          out.push(rest)
+        }
+      }
+    }
+  }
+  out
+}
+
+/// Parses `[D0, D1, ...]` or `[..., D]` into a `ShapeSpec`.
+fn parse_shape_spec(raw: Str) -> ShapeSpec {
+  let lb = raw.find("[") ?? return none_shape()
+  let rb = raw.find("]") ?? return none_shape()
+  if rb <= lb {
+    return none_shape()
+  }
+  let inner = text(raw.bytes()[lb + 1..rb]).trim()
+  if inner.is_empty() {
+    return ShapeSpec{known: true, variadic_prefix: false, dims: []}
+  }
+  let parts = inner.split(",")
+  var variadic = false
+  var dims: List[DimSpec] = []
+  for (idx, p0) in parts.indexed() {
+    let p = p0.trim()
+    if p.is_empty() {
+      continue
+    }
+    if idx == 0 && p == "..." {
+      variadic = true
+      continue
+    }
+    if p == "_" || p == "?" || p == "DYN" {
+      dims.push(dyn_dim())
+    } else if let Some(n) = Int.parse(p) {
+      if n >= 0 {
+        dims.push(const_dim(n))
+      } else {
+        dims.push(dyn_dim())
+      }
+    } else {
+      dims.push(sym_dim(p))
+    }
+  }
+  ShapeSpec{known: true, variadic_prefix: variadic, dims: dims}
+}
+
+/// Reads `@shape: [...]` or trailing `@kernel_buf: TYPE[...]` from a struct
+/// field's doc comment.
+fn field_doc_shape(doc: parser.Doc?) -> ShapeSpec {
+  let direct = shape_doc_lines(doc, "@shape:")
+  if !direct.is_empty() {
+    return parse_shape_spec(direct[0])
+  }
+  let kb = shape_doc_lines(doc, "@kernel_buf:")
+  if !kb.is_empty() && kb[0].contains("[") {
+    return parse_shape_spec(kb[0])
+  }
+  none_shape()
+}
+
+/// Parameter name -> ShapeSpec and optional `"return"` -> ShapeSpec for a fn.
+fn fn_doc_shapes(doc: parser.Doc?) -> Map[Str, ShapeSpec] {
+  var out: Map[Str, ShapeSpec] = {}
+  for line in shape_doc_lines(doc, "@shape ") {
+    let colon = line.find(":") ?? continue
+    let key = text(line.bytes()[0..colon]).trim()
+    let val = text(line.bytes()[colon + 1..]).trim()
+    if key.is_empty() {
+      continue
+    }
+    let sp = parse_shape_spec(val)
+    if sp.known {
+      out[key] = sp
+    }
+  }
+  out
+}
+
+fn (c: Checker) fn_doc_of(fo: Int) -> parser.Doc? {
+  if fo < 0 {
+    return None
+  }
+  if !c.objs[fo].fn_decl.is_empty() {
+    return c.objs[fo].fn_decl[0].doc
+  }
+  if c.objs[fo].decl_file >= 0 {
+    if let Some(FnDecl(d: fd)) = c.top_decl(c.objs[fo].decl_file, c.objs[fo].decl_idx) {
+      return fd.doc
+    }
+  }
+  None
+}
+
+fn (c: Checker) fn_params_of(fo: Int) -> List[Str] {
+  if fo < 0 {
+    return []
+  }
+  var out: List[Str] = []
+  if !c.objs[fo].fn_decl.is_empty() {
+    for p in c.objs[fo].fn_decl[0].params {
+      if !p.is_self {
+        out.push(text(p.name.name))
+      }
+    }
+    return out
+  }
+  for p in c.objs[fo].params {
+    out.push(text(p.name))
+  }
+  out
+}
+
+/// Evaluates an expression as a static dimension (`Const` if constant Int >= 0,
+/// `Dyn` otherwise).
+fn (c: Checker) eval_dim_expr(e: Expr) -> DimSpec {
+  if let Some(n) = c.const_int(c.cur_file, e, 0) {
+    if n >= 0 {
+      return const_dim(n)
+    }
+  }
+  dyn_dim()
+}
+
+/// Evaluates `[d0, d1, ...]` into a `ShapeSpec`. Returns unknown if `e` is not
+/// a complete list literal (or a `+` of complete lists).
+fn (c: Checker) eval_shape_list(e: Expr) -> ShapeSpec {
+  match kernel_bare(e) {
+    ListLit(elems: elems, rest: rest, ..) => {
+      if rest {
+        return none_shape()
+      }
+      var dims: List[DimSpec] = []
+      for el in elems {
+        dims.push(c.eval_dim_expr(el))
+      }
+      ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+    }
+    BinaryExpr(op: op, x: x, y: y, ..) => {
+      if op != parser.Kind.Plus {
+        return none_shape()
+      }
+      let a = c.eval_shape_list(x)
+      let b = c.eval_shape_list(y)
+      if !a.known || !b.known || a.variadic_prefix || b.variadic_prefix {
+        return none_shape()
+      }
+      ShapeSpec{known: true, variadic_prefix: false, dims: a.dims + b.dims}
+    }
+    _ => none_shape()
+  }
+}
+
+fn norm_const_axis(ax: Int, nd: Int) -> Int? {
+  let a = if ax < 0 { nd + ax } else { ax }
+  if a < 0 || a >= nd {
+    return None
+  }
+  Some(a)
+}
+
+fn dims_equal(a: DimSpec, b: DimSpec) -> Bool {
+  if a.kind != b.kind {
+    return false
+  }
+  match a.kind {
+    0 => true
+    1 => a.val == b.val
+    2 => a.sym == b.sym
+    _ => false
+  }
+}
+
+fn dims_compatible(a: DimSpec, b: DimSpec) -> Bool {
+  if a.kind == 0 || b.kind == 0 {
+    return true
+  }
+  if a.kind == 1 && b.kind == 1 {
+    return a.val == b.val
+  }
+  if a.kind == 2 && b.kind == 2 {
+    return a.sym == b.sym
+  }
+  false
+}
+
+/// Joins two shapes from branches of an `if` or `match`.
+fn shape_join(a: ShapeSpec, b: ShapeSpec) -> ShapeSpec {
+  if !a.known || !b.known || a.variadic_prefix || b.variadic_prefix {
+    return none_shape()
+  }
+  if a.dims.len() != b.dims.len() {
+    return none_shape()
+  }
+  var dims: List[DimSpec] = []
+  for i in 0..a.dims.len() {
+    if dims_equal(a.dims[i], b.dims[i]) {
+      dims.push(a.dims[i])
+    } else {
+      dims.push(dyn_dim())
+    }
+  }
+  ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+}
+
+/// Returns the static shape of struct field `obj`.`name`, if tagged with
+/// `@shape:` or `@kernel_buf: TYPE[...]`.
+fn (c: Checker) field_shape_of(obj: Int, name: Str) -> ShapeSpec {
+  if obj < 0 || c.objs[obj].decl_file < 0 {
+    return none_shape()
+  }
+  match c.top_decl(c.objs[obj].decl_file, c.objs[obj].decl_idx) {
+    Some(StructDecl(d: sd)) => {
+      for f in sd.fields {
+        if text(f.name.name) == name {
+          return field_doc_shape(f.doc)
+        }
+      }
+      none_shape()
+    }
+    _ => none_shape()
+  }
+}
+
+/// Resolves the static shape of expression `e` from cached call results, local
+/// bindings, struct fields, control-flow merges, and trivial wrappers.
+fn (c: Checker) shape_of(e: Expr) -> ShapeSpec {
+  if let Some(sp) = c.expr_shapes.get(c.expr_key(e)) {
+    return sp
+  }
+  match e {
+    ParenExpr(x: inner, ..) => c.shape_of(inner)
+    TryExpr(x: inner, ..) => c.shape_of(inner)
+    Ident(id) => {
+      let v = c.lookup_local(id.name)
+      if v >= 0 {
+        return c.local_shapes.get(v) ?? none_shape()
+      }
+      none_shape()
+    }
+    SelectorExpr(x: x, sel: sel, ..) => {
+      if let Some(obj) = c.kernel_struct_of(x) {
+        return c.field_shape_of(obj, text(sel.name))
+      }
+      none_shape()
+    }
+    Block(b: b) => {
+      let n = b.stmts.len()
+      if n > 0 {
+        if let ExprStmt(x: tail, ..) = b.stmts[n - 1] {
+          return c.shape_of(tail)
+        }
+      }
+      none_shape()
+    }
+    IfExpr(e: ie) => {
+      let n = ie.then.stmts.len()
+      if n == 0 {
+        return none_shape()
+      }
+      let ts = match ie.then.stmts[n - 1] {
+        ExprStmt(x: tx, ..) => c.shape_of(tx)
+        _ => none_shape()
+      }
+      match ie.els {
+        None => ts
+        Some(el) => shape_join(ts, c.shape_of(el))
+      }
+    }
+    MatchExpr(arms: arms, ..) => {
+      var cur = none_shape()
+      var has = false
+      for arm in arms {
+        let b = arm.body ?? continue
+        let ax = match b {
+          ExprStmt(x: ex, ..) => c.shape_of(ex)
+          _ => none_shape()
+        }
+        if ax.known {
+          cur = if has { shape_join(cur, ax) } else { ax }
+          has = true
+        }
+      }
+      cur
+    }
+    _ => none_shape()
+  }
+}
+
+/// Unifies expected `want` against actual `got`. Emits XO1531 on rank mismatch
+/// and XO1530 on dim mismatch. When `strict_syms` is true, symbolic dimensions in
+/// `got` are compared in the same symbol namespace as `want` (used for return
+/// values against the enclosing function's `@shape return:`).
+fn (var c: Checker) shape_match(sp: Span, what: Str, want: ShapeSpec, got: ShapeSpec, var sym_map: Map[Str, DimSpec], var got_sym_map: Map[Str, DimSpec], var prefix: List[DimSpec], strict_syms: Bool) -> Bool {
+  if !want.known || !got.known {
+    return true
+  }
+  if got.variadic_prefix && !want.variadic_prefix {
+    if got.dims.len() > want.dims.len() {
+      let d = c.error("XO1531", sp, "${what}: rank mismatch: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "tensor has at least ${got.dims.len()} dimension(s), while ${want.dims.len()} were expected (decision 0794)")
+      return false
+    }
+    let off = want.dims.len() - got.dims.len()
+    for i in 0..got.dims.len() {
+      if !c.shape_match_dim(sp, what, want, got, want.dims[off + i], got.dims[i], sym_map, got_sym_map, strict_syms) {
+        return false
+      }
+    }
+    return true
+  }
+  var goff = 0
+  if want.variadic_prefix {
+    if got.dims.len() < want.dims.len() {
+      let d = c.error("XO1531", sp, "${what}: rank mismatch: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "expected at least ${want.dims.len()} dimension(s), got ${got.dims.len()} (decision 0794)")
+      return false
+    }
+    goff = got.dims.len() - want.dims.len()
+    if !got.variadic_prefix && prefix.is_empty() {
+      for i in 0..goff {
+        prefix.push(got.dims[i])
+      }
+    }
+  } else if got.dims.len() != want.dims.len() {
+    let d = c.error("XO1531", sp, "${what}: rank mismatch: expected rank ${want.dims.len()} ${shape_show(want)}, got rank ${got.dims.len()} ${shape_show(got)}")
+    c.note(d, "use `.reshape(...)`, `.squeeze(...)`, `.unsqueeze(...)`, or `.dyn()` to adjust rank (decision 0794)")
+    return false
+  }
+  for i in 0..want.dims.len() {
+    if !c.shape_match_dim(sp, what, want, got, want.dims[i], got.dims[goff + i], sym_map, got_sym_map, strict_syms) {
+      return false
+    }
+  }
+  true
+}
+
+fn (var c: Checker) bind_got_sym_const(sp: Span, what: Str, want: ShapeSpec, got: ShapeSpec, gsym: Str, val: DimSpec, var got_sym_map: Map[Str, DimSpec]) -> Bool {
+  if let Some(prev_g) = got_sym_map.get(gsym) {
+    if prev_g.kind == 1 && prev_g.val != val.val {
+      let d = c.error("XO1530", sp, "${what}: shape mismatch on `${gsym}`: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "caller dimension `${gsym}` was bound to ${prev_g.val}, which conflicts with ${val.val} (decision 0794)")
+      return false
+    }
+    return true
+  }
+  got_sym_map[gsym] = val
+  true
+}
+
+fn (var c: Checker) shape_match_dim(sp: Span, what: Str, want: ShapeSpec, got: ShapeSpec, w: DimSpec, g: DimSpec, var sym_map: Map[Str, DimSpec], var got_sym_map: Map[Str, DimSpec], strict_syms: Bool) -> Bool {
+  if w.kind == 0 || g.kind == 0 {
+    return true
+  }
+  if w.kind == 1 {
+    if g.kind == 1 && g.val != w.val {
+      let d = c.error("XO1530", sp, "${what}: shape mismatch: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "dimension ${w.val} != ${g.val}; use `DYN` or `.dyn()` if the size varies at run time (decision 0794)")
+      return false
+    }
+    if g.kind == 2 {
+      if strict_syms {
+        let d = c.error("XO1530", sp, "${what}: shape mismatch: expected ${shape_show(want)}, got ${shape_show(got)}")
+        c.note(d, "symbolic dimension `${g.sym}` may differ from constant `${w.val}` (decision 0794)")
+        return false
+      }
+      return c.bind_got_sym_const(sp, what, want, got, g.sym, w, got_sym_map)
+    }
+    return true
+  }
+  // w is symbolic (w.kind == 2)
+  if strict_syms {
+    if g.kind == 2 && g.sym != w.sym {
+      let d = c.error("XO1530", sp, "${what}: shape mismatch: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "symbolic dimension `${g.sym}` does not match `${w.sym}` (decision 0794)")
+      return false
+    }
+    if g.kind == 1 {
+      if let Some(prev) = sym_map.get(w.sym) {
+        if prev.kind == 1 && prev.val != g.val {
+          let d = c.error("XO1530", sp, "${what}: shape mismatch on `${w.sym}`: expected ${shape_show(want)}, got ${shape_show(got)}")
+          c.note(d, "dimension `${w.sym}` was ${prev.val}, got ${g.val} (decision 0794)")
+          return false
+        }
+      } else {
+        sym_map[w.sym] = g
+      }
+    }
+    return true
+  }
+  if let Some(prev) = sym_map.get(w.sym) {
+    if prev.kind == 0 {
+      sym_map[w.sym] = g
+      return true
+    }
+    if prev.kind == 1 && g.kind == 2 {
+      return c.bind_got_sym_const(sp, what, want, got, g.sym, prev, got_sym_map)
+    }
+    if prev.kind == 2 && g.kind == 1 {
+      if !c.bind_got_sym_const(sp, what, want, got, prev.sym, g, got_sym_map) {
+        return false
+      }
+      sym_map[w.sym] = g
+      return true
+    }
+    if !dims_compatible(prev, g) {
+      let d = c.error("XO1530", sp, "${what}: shape mismatch on dimension `${w.sym}`: expected ${shape_show(want)}, got ${shape_show(got)}")
+      c.note(d, "`${w.sym}` was previously bound to `${shape_show_dim(prev)}`, which conflicts with `${shape_show_dim(g)}` (decision 0794)")
+      return false
+    }
+  } else {
+    if g.kind == 2 {
+      if let Some(gc) = got_sym_map.get(g.sym) {
+        sym_map[w.sym] = gc
+        return true
+      }
+    }
+    sym_map[w.sym] = g
+  }
+  true
+}
+
+/// Instantiates a template `ShapeSpec` (e.g. `@shape return: [M, N]`) using
+/// call-site `sym_map` and `prefix` (and erasing unbound symbols to dynamic).
+fn instantiate_shape(tmpl: ShapeSpec, sym_map: Map[Str, DimSpec], prefix: List[DimSpec]) -> ShapeSpec {
+  if !tmpl.known {
+    return none_shape()
+  }
+  var dims: List[DimSpec] = []
+  var vp = false
+  if tmpl.variadic_prefix {
+    if !prefix.is_empty() {
+      dims = prefix.clone()
+    } else {
+      vp = true
+    }
+  }
+  for d in tmpl.dims {
+    if d.kind == 2 {
+      if let Some(bound) = sym_map.get(d.sym) {
+        dims.push(bound)
+      } else {
+        dims.push(dyn_dim())
+      }
+    } else {
+      dims.push(d)
+    }
+  }
+  ShapeSpec{known: true, variadic_prefix: vp, dims: dims}
+}
+
+/// Seeds parameter shapes upon entering `fd` when `@shape PARAM: [...]` or
+/// `@shape self: [...]` is declared on the function.
+fn (var c: Checker) shape_fn_enter(fd: parser.FnDecl, fo: Int, pvs: List[Int]) {
+  let shapes = fn_doc_shapes(fd.doc)
+  if shapes.is_empty() {
+    return
+  }
+  if let Some(rv) = c.recv_var.get(fo) {
+    if let Some(sp) = shapes.get("self") {
+      c.local_shapes[rv] = sp
+    }
+  }
+  var idx = 0
+  for p in fd.params {
+    if p.is_self {
+      continue
+    }
+    if idx < pvs.len() {
+      if let Some(sp) = shapes.get(text(p.name.name)) {
+        c.local_shapes[pvs[idx]] = sp
+      }
+    }
+    idx += 1
+  }
+}
+
+/// Records the inferred static shape of local variable `v` initialized with `val`.
+fn (var c: Checker) shape_note_local(v: Int, val: Expr) {
+  let sp = c.shape_of(val)
+  if sp.known {
+    c.local_shapes[v] = sp
+  }
+}
+
+/// Checks an explicit `return v` or tail expression of the enclosing function
+/// against `@shape return: [...]` (recursing into branch tails of `if` / `match`
+/// so mismatched branches are reported individually rather than widened).
+fn (var c: Checker) shape_check_return_expr(v: Expr, want: ShapeSpec, fn_name: Str) {
+  match v {
+    ParenExpr(x: inner, ..) | TryExpr(x: inner, ..) => {
+      c.shape_check_return_expr(inner, want, fn_name)
+      return
+    }
+    Block(b: blk) => {
+      let n = blk.stmts.len()
+      if n > 0 {
+        if let ExprStmt(x: tail, ..) = blk.stmts[n - 1] {
+          c.shape_check_return_expr(tail, want, fn_name)
+        }
+      }
+      return
+    }
+    IfExpr(e: ie) => {
+      let n = ie.then.stmts.len()
+      if n > 0 {
+        if let ExprStmt(x: tx, ..) = ie.then.stmts[n - 1] {
+          c.shape_check_return_expr(tx, want, fn_name)
+        }
+      }
+      if let Some(el) = ie.els {
+        c.shape_check_return_expr(el, want, fn_name)
+      }
+      return
+    }
+    _ => {}
+  }
+  let got = c.shape_of(v)
+  var sym_map: Map[Str, DimSpec] = {}
+  var got_sym_map: Map[Str, DimSpec] = {}
+  var prefix: List[DimSpec] = []
+  c.shape_match(parser.expr_span(v), "return value of `${fn_name}`", want, got, sym_map, got_sym_map, prefix, true)
+}
+
+fn (var c: Checker) shape_check_return(v: Expr) {
+  if c.ctx < 0 {
+    return
+  }
+  let fo = c.ctxs[c.ctx].fn_obj
+  if fo < 0 {
+    return
+  }
+  let shapes = fn_doc_shapes(c.fn_doc_of(fo))
+  let want = match shapes.get("return") {
+    Some(s) => s
+    None => return
+  }
+  c.shape_check_return_expr(v, want, c.display_name(fo))
+}
+
+/// Checks trailing tail expression of function body `b` if present.
+fn (var c: Checker) shape_check_fn_tail(b: parser.Block) {
+  let n = b.stmts.len()
+  if n == 0 {
+    return
+  }
+  if let ExprStmt(x: tail, ..) = b.stmts[n - 1] {
+    c.shape_check_return(tail)
+  }
+}
+
+/// Handles assignment `target = value`: updates local variable's shape or checks
+/// against a struct field's `@shape:` / `@kernel_buf:` tag.
+fn (var c: Checker) shape_assign(target: Expr, value: Expr, span: Span) {
+  let val_sp = c.shape_of(value)
+  match unparen(target) {
+    Ident(id) => {
+      let v = c.lookup_local(id.name)
+      if v >= 0 {
+        if val_sp.known {
+          c.local_shapes[v] = val_sp
+        } else {
+          c.local_shapes.remove(v)
+        }
+      }
+    }
+    SelectorExpr(x: recv, sel: sel, ..) => {
+      if let Some(obj) = c.kernel_struct_of(recv) {
+        let want = c.field_shape_of(obj, text(sel.name))
+        var sym_map: Map[Str, DimSpec] = {}
+        var got_sym_map: Map[Str, DimSpec] = {}
+        var prefix: List[DimSpec] = []
+        c.shape_match(span, "field `${text(sel.name)}`", want, val_sp, sym_map, got_sym_map, prefix, false)
+      }
+    }
+    _ => {}
+  }
+}
+
+/// Checks `@shape:` / `@kernel_buf: TYPE[...]` on fields in a struct literal in a
+/// single shared symbol namespace across all fields of the literal.
+fn (var c: Checker) shape_struct_lit(obj: Int, fields: List[parser.FieldInit]) {
+  var sym_map: Map[Str, DimSpec] = {}
+  var got_sym_map: Map[Str, DimSpec] = {}
+  var prefix: List[DimSpec] = []
+  for f in fields {
+    let fname = text(f.name.name)
+    let want = c.field_shape_of(obj, fname)
+    if !want.known {
+      continue
+    }
+    let got = c.shape_of(f.value)
+    c.shape_match(parser.expr_span(f.value), "field `${fname}` of `${text(c.objs[obj].name)}`", want, got, sym_map, got_sym_map, prefix, false)
+  }
+}
+
+fn call_arg_by_pos_or_name(pnames: List[Str], args: List[parser.Arg], pos: Int) -> Expr? {
+  if pos < 0 || pos >= pnames.len() {
+    return None
+  }
+  let want = pnames[pos]
+  for a in args {
+    if let Some(n) = a.name {
+      if text(n.name) == want {
+        return Some(a.value)
+      }
+    }
+  }
+  var cur = 0
+  for a in args {
+    if a.name == None {
+      if cur == pos {
+        return Some(a.value)
+      }
+      cur += 1
+    }
+  }
+  None
+}
+
+fn (c: Checker) is_ndarray_fn(fo: Int) -> Bool {
+  if fo < 0 {
+    return false
+  }
+  let m = c.objs[fo].module
+  if m >= 0 && c.mods[m].path == "std/ndarray" {
+    return true
+  }
+  let r = c.objs[fo].recv
+  r >= 0 && c.objs[r].module >= 0 && c.mods[c.objs[r].module].path == "std/ndarray"
+}
+
+/// Checks and propagates shapes for a call `call` to `fo`.
+fn (var c: Checker) shape_call_check(fo: Int, call: Expr, recv: List[Expr]) {
+  let (span, _fun, args) = call_parts(call)
+  let pnames = c.fn_params_of(fo)
+
+  // 1. Check built-in `std/ndarray` semantics and compute result shape.
+  var out = if c.is_ndarray_fn(fo) {
+    c.shape_ndarray_call(fo, span, pnames, args, recv)
+  } else {
+    none_shape()
+  }
+
+  // 2. Check doc-comment `@shape PARAM: [...]` and `@shape return: [...]`.
+  let shapes = fn_doc_shapes(c.fn_doc_of(fo))
+  if !shapes.is_empty() {
+    var sym_map: Map[Str, DimSpec] = {}
+    var got_sym_map: Map[Str, DimSpec] = {}
+    var prefix: List[DimSpec] = []
+    if !recv.is_empty() {
+      if let Some(want_self) = shapes.get("self") {
+        let got_self = c.shape_of(recv[0])
+        c.shape_match(parser.expr_span(recv[0]), "receiver of `${c.display_name(fo)}`", want_self, got_self, sym_map, got_sym_map, prefix, false)
+      }
+    }
+    for (i, pn) in pnames.indexed() {
+      let want = match shapes.get(pn) {
+        Some(s) => s
+        None => continue
+      }
+      let ae = match call_arg_by_pos_or_name(pnames, args, i) {
+        Some(e) => e
+        None => continue
+      }
+      let got = c.shape_of(ae)
+      c.shape_match(parser.expr_span(ae), "argument `${pn}` of `${c.display_name(fo)}`", want, got, sym_map, got_sym_map, prefix, false)
+    }
+    if !out.known {
+      if let Some(ret_tmpl) = shapes.get("return") {
+        out = instantiate_shape(ret_tmpl, sym_map, prefix)
+      }
+    }
+  }
+
+  if out.known {
+    c.expr_shapes[c.expr_key(call)] = out
+  }
+}
+
+/// Propagates static shapes and validates static invariants for `std/ndarray`
+/// constructors, views, reductions, and tensor operations.
+fn (var c: Checker) shape_ndarray_call(fo: Int, span: Span, pnames: List[Str], args: List[parser.Arg], recv: List[Expr]) -> ShapeSpec {
+  let name = text(c.objs[fo].name)
+  let rshape = if !recv.is_empty() { c.shape_of(recv[0]) } else { none_shape() }
+
+  // Static/module constructors taking `shape`
+  if name is "zeros" | "full" | "ones_f32" | "ones_f64" | "randn_f32" | "from_list" | "from_view" | "from_bytes" | "from_strided" | "from_region" {
+    let se = match call_arg_by_pos_or_name(pnames, args, if name is "zeros" | "ones_f32" | "ones_f64" | "randn_f32" { 0 } else if name == "from_strided" { 2 } else if name == "from_region" { 2 } else { 1 }) {
+      Some(e) => e
+      None => return none_shape()
+    }
+    let sp = c.eval_shape_list(se)
+    if name == "from_list" && sp.known {
+      if let Some(xe) = call_arg_by_pos_or_name(pnames, args, 0) {
+        c.check_from_list_len(xe, sp, parser.expr_span(se))
+      }
+    }
+    return sp
+  }
+  if name is "eye_f32" | "eye_f64" {
+    let ne = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let d = c.eval_dim_expr(ne)
+    return ShapeSpec{known: true, variadic_prefix: false, dims: [d, d]}
+  }
+
+  if name == "dyn" {
+    return none_shape()
+  }
+
+  if name is "contiguous" | "to_f16" | "to_bf16" | "to_f32" | "to_f64" | "scale" | "set" | "fill" | "copy_from" | "add_ip" | "scale_ip" | "axpy_ip" {
+    return rshape
+  }
+  if name is "f16_to_f32" | "bf16_to_f32" | "silu" {
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    return c.shape_of(ae)
+  }
+  if name == "softmax" {
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let asp = c.shape_of(ae)
+    if asp.known && !asp.variadic_prefix {
+      if let Some(axe) = call_arg_by_pos_or_name(pnames, args, 1) {
+        if let Some(axv) = c.const_int(c.cur_file, axe, 0) {
+          if norm_const_axis(axv, asp.dims.len()) == None {
+            c.error("XO1532", parser.expr_span(axe), "softmax axis ${axv} is out of range for rank ${asp.dims.len()} ${shape_show(asp)}")
+          }
+        }
+      }
+    }
+    return asp
+  }
+
+  if name is "at1" | "set1" {
+    return c.check_fixed_rank_op(span, name, rshape, 1)
+  }
+  if name is "at2" | "set2" {
+    return c.check_fixed_rank_op(span, name, rshape, 2)
+  }
+  if name is "at3" | "set3" {
+    return c.check_fixed_rank_op(span, name, rshape, 3)
+  }
+
+  if name == "transpose" {
+    if !rshape.known || rshape.variadic_prefix || rshape.dims.len() < 2 {
+      return rshape
+    }
+    var dims = rshape.dims.clone()
+    let nd = dims.len()
+    let tmp = dims[nd - 2]
+    dims[nd - 2] = dims[nd - 1]
+    dims[nd - 1] = tmp
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name == "swap_axes" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let e0 = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let e1 = call_arg_by_pos_or_name(pnames, args, 1) ?? return none_shape()
+    let a0 = c.const_int(c.cur_file, e0, 0) ?? return none_shape()
+    let a1 = c.const_int(c.cur_file, e1, 0) ?? return none_shape()
+    let nd = rshape.dims.len()
+    let x = norm_const_axis(a0, nd) ?? {
+      c.error("XO1532", parser.expr_span(e0), "swap_axes axis ${a0} is out of range for rank ${nd} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    let y = norm_const_axis(a1, nd) ?? {
+      c.error("XO1532", parser.expr_span(e1), "swap_axes axis ${a1} is out of range for rank ${nd} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    var dims = rshape.dims.clone()
+    let tmp = dims[x]
+    dims[x] = dims[y]
+    dims[y] = tmp
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name == "permute" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    return c.shape_permute(ae, rshape)
+  }
+
+  if name == "squeeze" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let axv = c.const_int(c.cur_file, ae, 0) ?? return none_shape()
+    let nd = rshape.dims.len()
+    let ax = norm_const_axis(axv, nd) ?? {
+      c.error("XO1532", parser.expr_span(ae), "squeeze axis ${axv} is out of range for rank ${nd} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    if rshape.dims[ax].kind == 1 && rshape.dims[ax].val != 1 {
+      c.error("XO1532", parser.expr_span(ae), "cannot squeeze axis ${ax} of size ${rshape.dims[ax].val} in ${shape_show(rshape)}")
+      return none_shape()
+    }
+    var dims: List[DimSpec] = []
+    for i in 0..nd {
+      if i != ax {
+        dims.push(rshape.dims[i])
+      }
+    }
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name == "unsqueeze" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let axv = c.const_int(c.cur_file, ae, 0) ?? return none_shape()
+    let nd = rshape.dims.len()
+    let ax = if axv < 0 { nd + 1 + axv } else { axv }
+    if ax < 0 || ax > nd {
+      c.error("XO1532", parser.expr_span(ae), "unsqueeze axis ${axv} is out of range [0, ${nd}] for ${shape_show(rshape)}")
+      return none_shape()
+    }
+    var dims: List[DimSpec] = []
+    for i in 0..(nd + 1) {
+      if i < ax {
+        dims.push(rshape.dims[i])
+      } else if i == ax {
+        dims.push(const_dim(1))
+      } else {
+        dims.push(rshape.dims[i - 1])
+      }
+    }
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name == "row" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    if rshape.dims.is_empty() {
+      c.error("XO1531", span, "cannot take row of 0D scalar tensor")
+      return none_shape()
+    }
+    return ShapeSpec{known: true, variadic_prefix: false, dims: rshape.dims[1..]}
+  }
+
+  if name == "index_axis" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let axv = c.const_int(c.cur_file, ae, 0) ?? return none_shape()
+    let nd = rshape.dims.len()
+    let ax = norm_const_axis(axv, nd) ?? {
+      c.error("XO1532", parser.expr_span(ae), "index_axis axis ${axv} is out of range for rank ${nd} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    var dims: List[DimSpec] = []
+    for i in 0..nd {
+      if i != ax {
+        dims.push(rshape.dims[i])
+      }
+    }
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name == "slice_axis" {
+    if !rshape.known || rshape.variadic_prefix {
+      return rshape
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return rshape
+    let axv = c.const_int(c.cur_file, ae, 0) ?? return none_shape()
+    let nd = rshape.dims.len()
+    let ax = norm_const_axis(axv, nd) ?? {
+      c.error("XO1532", parser.expr_span(ae), "slice_axis axis ${axv} is out of range for rank ${nd} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    var dims = rshape.dims.clone()
+    let lo_e = call_arg_by_pos_or_name(pnames, args, 1)
+    let hi_e = call_arg_by_pos_or_name(pnames, args, 2)
+    dims[ax] = dyn_dim()
+    if let Some(le) = lo_e {
+      if let Some(he) = hi_e {
+        if let Some(lo) = c.const_int(c.cur_file, le, 0) {
+          if let Some(hi) = c.const_int(c.cur_file, he, 0) {
+            if lo < 0 || hi < lo || (rshape.dims[ax].kind == 1 && hi > rshape.dims[ax].val) {
+              c.error("XO1532", span, "slice_axis(${ax}, ${lo}, ${hi}) out of range for ${shape_show(rshape)}")
+              return none_shape()
+            }
+            dims[ax] = const_dim(hi - lo)
+          }
+        }
+      }
+    }
+    return ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+  }
+
+  if name is "reshape" | "reshape_view" {
+    let se = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    return c.shape_reshape(span, se, rshape)
+  }
+
+  if name == "broadcast_to" {
+    let se = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let target = c.eval_shape_list(se)
+    if !rshape.known || !target.known || rshape.variadic_prefix {
+      return target
+    }
+    if target.dims.len() < rshape.dims.len() {
+      c.error("XO1532", parser.expr_span(se), "cannot broadcast ${shape_show(rshape)} to lower-rank shape ${shape_show(target)}")
+      return none_shape()
+    }
+    let off = target.dims.len() - rshape.dims.len()
+    for i in 0..rshape.dims.len() {
+      let sd = rshape.dims[i]
+      let td = target.dims[off + i]
+      if sd.kind == 1 && td.kind == 1 && sd.val != td.val && sd.val != 1 {
+        c.error("XO1530", parser.expr_span(se), "cannot broadcast ${shape_show(rshape)} to ${shape_show(target)}")
+        return none_shape()
+      }
+    }
+    return target
+  }
+
+  if name == "sum_last" {
+    if !rshape.known || rshape.variadic_prefix || rshape.dims.is_empty() {
+      return none_shape()
+    }
+    return c.shape_reduce_axis(span, rshape, rshape.dims.len() - 1, pnames, args, 0)
+  }
+  if name is "sum_axis" | "mean_axis" | "max_axis" {
+    if !rshape.known || rshape.variadic_prefix {
+      return none_shape()
+    }
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let axv = c.const_int(c.cur_file, ae, 0) ?? return none_shape()
+    let ax = norm_const_axis(axv, rshape.dims.len()) ?? {
+      c.error("XO1532", parser.expr_span(ae), "${name} axis ${axv} is out of range for rank ${rshape.dims.len()} ${shape_show(rshape)}")
+      return none_shape()
+    }
+    return c.shape_reduce_axis(span, rshape, ax, pnames, args, 1)
+  }
+
+  if name is "add" | "sub" | "mul" {
+    let ae = call_arg_by_pos_or_name(pnames, args, 0) ?? return none_shape()
+    let be = call_arg_by_pos_or_name(pnames, args, 1) ?? return none_shape()
+    return c.shape_broadcast_pair(span, name, c.shape_of(ae), c.shape_of(be))
+  }
+
+  none_shape()
+}
+
+fn (var c: Checker) check_from_list_len(xe: Expr, sp: ShapeSpec, err_sp: Span) {
+  let elems = match kernel_bare(xe) {
+    ListLit(elems: els, rest: rest, ..) => if !rest { els.len() } else { -1 }
+    _ => -1
+  }
+  if elems < 0 {
+    return
+  }
+  var prod = 1
+  for d in sp.dims {
+    if d.kind != 1 {
+      return
+    }
+    prod = prod.checked_mul(d.val) ?? return
+  }
+  if prod != elems {
+    c.error("XO1532", err_sp, "from_list shape ${shape_show(sp)} requires ${prod} element(s), got list of ${elems}")
+  }
+}
+
+fn (var c: Checker) check_fixed_rank_op(span: Span, name: Str, rshape: ShapeSpec, want_rank: Int) -> ShapeSpec {
+  if rshape.known && !rshape.variadic_prefix && rshape.dims.len() != want_rank {
+    c.error("XO1531", span, "`${name}` expects a ${want_rank}D tensor, got rank ${rshape.dims.len()} ${shape_show(rshape)}")
+  }
+  none_shape()
+}
+
+fn (var c: Checker) shape_permute(ae: Expr, rshape: ShapeSpec) -> ShapeSpec {
+  let list_e = kernel_bare(ae)
+  let elems = match list_e {
+    ListLit(elems: els, rest: rest, ..) => if !rest { els } else { return none_shape() }
+    _ => return none_shape()
+  }
+  let nd = rshape.dims.len()
+  if elems.len() != nd {
+    c.error("XO1532", parser.expr_span(ae), "permute axes length ${elems.len()} does not match rank ${nd} ${shape_show(rshape)}")
+    return none_shape()
+  }
+  var seen: List[Bool] = []
+  for _ in 0..nd {
+    seen.push(false)
+  }
+  var ndims: List[DimSpec] = []
+  for el in elems {
+    let axv = c.const_int(c.cur_file, el, 0) ?? return none_shape()
+    let ax = norm_const_axis(axv, nd) ?? {
+      c.error("XO1532", parser.expr_span(el), "permute axis ${axv} is out of range for rank ${nd}")
+      return none_shape()
+    }
+    if seen[ax] {
+      c.error("XO1532", parser.expr_span(el), "permute contains duplicate axis ${ax}")
+      return none_shape()
+    }
+    seen[ax] = true
+    ndims.push(rshape.dims[ax])
+  }
+  ShapeSpec{known: true, variadic_prefix: false, dims: ndims}
+}
+
+fn (var c: Checker) shape_reshape(span: Span, se: Expr, rshape: ShapeSpec) -> ShapeSpec {
+  let list_e = kernel_bare(se)
+  let elems = match list_e {
+    ListLit(elems: els, rest: rest, ..) => if !rest { els } else { return none_shape() }
+    _ => return none_shape()
+  }
+  var inf_idx = -1
+  var out_dims: List[DimSpec] = []
+  var known_prod = 1
+  var all_known_rhs = true
+  for (i, el) in elems.indexed() {
+    if let Some(v) = c.const_int(c.cur_file, el, 0) {
+      if v == -1 {
+        if inf_idx >= 0 {
+          c.error("XO1532", parser.expr_span(el), "reshape may have at most one inferred `-1` (DYN) dimension")
+          return none_shape()
+        }
+        inf_idx = i
+        out_dims.push(dyn_dim())
+      } else if v < -1 {
+        c.error("XO1532", parser.expr_span(el), "invalid negative dimension ${v} in reshape")
+        return none_shape()
+      } else {
+        known_prod = known_prod.checked_mul(v) ?? 0
+        out_dims.push(const_dim(v))
+      }
+    } else {
+      all_known_rhs = false
+      out_dims.push(dyn_dim())
+    }
+  }
+  if !rshape.known || rshape.variadic_prefix || !all_known_rhs {
+    return ShapeSpec{known: true, variadic_prefix: false, dims: out_dims}
+  }
+  var total = 1
+  for d in rshape.dims {
+    if d.kind != 1 {
+      return ShapeSpec{known: true, variadic_prefix: false, dims: out_dims}
+    }
+    total = total.checked_mul(d.val) ?? return ShapeSpec{known: true, variadic_prefix: false, dims: out_dims}
+  }
+  if inf_idx >= 0 {
+    if known_prod == 0 || total % known_prod != 0 {
+      c.error("XO1532", span, "cannot infer `-1` dimension in reshape: total elements ${total} is not divisible by ${known_prod}")
+      return none_shape()
+    }
+    out_dims[inf_idx] = const_dim(total / known_prod)
+  } else if known_prod != total {
+    c.error("XO1532", span, "cannot reshape ${shape_show(rshape)} (${total} elements) into ${known_prod} elements")
+    return none_shape()
+  }
+  ShapeSpec{known: true, variadic_prefix: false, dims: out_dims}
+}
+
+fn (var c: Checker) shape_reduce_axis(span: Span, rshape: ShapeSpec, ax: Int, pnames: List[Str], args: List[parser.Arg], keep_pos: Int) -> ShapeSpec {
+  var keep = false
+  if let Some(ke) = call_arg_by_pos_or_name(pnames, args, keep_pos) {
+    match kernel_bare(ke) {
+      Ident(id) => {
+        if id.name == b"true" {
+          keep = true
+        } else if id.name != b"false" {
+          return none_shape()
+        }
+      }
+      _ => return none_shape()
+    }
+  }
+  var dims: List[DimSpec] = []
+  for (i, d) in rshape.dims.indexed() {
+    if i == ax {
+      if keep {
+        dims.push(const_dim(1))
+      }
+    } else {
+      dims.push(d)
+    }
+  }
+  ShapeSpec{known: true, variadic_prefix: false, dims: dims}
+}
+
+fn (var c: Checker) shape_broadcast_pair(span: Span, op: Str, a: ShapeSpec, b: ShapeSpec) -> ShapeSpec {
+  if !a.known || !b.known || a.variadic_prefix || b.variadic_prefix {
+    return none_shape()
+  }
+  let na = a.dims.len()
+  let nb = b.dims.len()
+  let nd = if na > nb { na } else { nb }
+  var out: List[DimSpec] = []
+  for i in 0..nd {
+    let ia = i - (nd - na)
+    let ib = i - (nd - nb)
+    let da = if ia >= 0 { a.dims[ia] } else { const_dim(1) }
+    let db = if ib >= 0 { b.dims[ib] } else { const_dim(1) }
+    if da.kind == 1 && da.val == 1 {
+      out.push(db)
+    } else if db.kind == 1 && db.val == 1 {
+      out.push(da)
+    } else if da.kind == 0 {
+      out.push(db)
+    } else if db.kind == 0 {
+      out.push(da)
+    } else if dims_equal(da, db) {
+      out.push(da)
+    } else {
+      c.error("XO1530", span, "incompatible shapes for `${op}`: ${shape_show(a)} vs ${shape_show(b)}")
+      return none_shape()
+    }
+  }
+  ShapeSpec{known: true, variadic_prefix: false, dims: out}
+}

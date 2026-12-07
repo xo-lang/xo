@@ -177,7 +177,7 @@ fn mem_text(m: Mem) -> Str {
 /// stay on the text path).
 pub fn encode_op(o: Op) -> Int {
   let n = o.ops.len()
-  if o.m is "abs" | "sqadd" | "sqsub" | "uqadd" | "uqsub" | "cnt" | "addv" | "umaxv" | "uminv" | "uaddlp" | "uadalp" | "umax" | "umin" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
+  if o.m is "abs" | "sqadd" | "sqsub" | "uqadd" | "uqsub" | "cnt" | "addv" | "umaxv" | "uminv" | "fmaxv" | "fcvtns" | "sqxtn" | "smax" | "smin" | "uaddlp" | "uadalp" | "umax" | "umin" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
     return simd_word(o.m, o.ops)
   }
   // decision 0373's case fold adds cmhs and bic on whole bytes, the 32
@@ -196,7 +196,7 @@ pub fn encode_op(o: Op) -> Int {
       return simd_word(o.m, o.ops)
     }
   }
-  if o.m is "fadd" | "fsub" | "fmul" | "fdiv" | "fsqrt" && n >= 2 {
+  if o.m is "fadd" | "fsub" | "fmul" | "fdiv" | "fsqrt" | "fmax" | "fmin" | "fabs" | "ucvtf" | "scvtf" && n >= 2 {
     if let Operand.VReg(..) = o.ops[0] {
       return simd_word(o.m, o.ops)
     }
@@ -1576,10 +1576,21 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
   let (y, ay) = if n == 3 { v_of(o[2]) } else { (-1, "") }
   let i2 = if n == 3 { imm_of(o[2]) ?? -1 } else { -1 }
   match m {
-    "fadd" | "fsub" | "fmul" | "fdiv" => {
-      // four Float32 lanes (cpu.f32_dot16): fadd and fmul vD.4s, vN.4s, vM.4s
-      if d >= 0 && x >= 0 && y >= 0 && ad == "4s" && ax == "4s" && ay == "4s" && m is "fadd" | "fmul" {
-        return (if m == "fadd" { 0x4e20d400 } else { 0x6e20dc00 }) | (y * 0x10000) | (x * 32) | d
+    "fadd" | "fsub" | "fmul" | "fdiv" | "fmax" | "fmin" => {
+      // four Float32 lanes (vD.4s, vN.4s, vM.4s)
+      if d >= 0 && x >= 0 && y >= 0 && ad == "4s" && ax == "4s" && ay == "4s" {
+        let base4 = match m {
+          "fadd" => 0x4e20d400
+          "fsub" => 0x4ea0d400
+          "fmul" => 0x6e20dc00
+          "fdiv" => 0x6e20fc00
+          "fmax" => 0x4e20f400
+          _ => 0x4ea0f400
+        }
+        return base4 | (y * 0x10000) | (x * 32) | d
+      }
+      if m is "fmax" | "fmin" {
+        return -1
       }
       // decision 0323: vD.2d, vN.2d, vM.2d; fmul by element vM.d[i]
       if d < 0 || x < 0 || y < 0 || ad != "2d" || ax != "2d" {
@@ -1600,6 +1611,32 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
       }
       base | (y * 0x10000) | (x * 32) | d
     }
+    "fabs" | "ucvtf" | "scvtf" | "fcvtns" => {
+      if n != 2 || d < 0 || x < 0 || ad != "4s" || ax != "4s" {
+        return -1
+      }
+      let base = match m {
+        "fabs" => 0x4ea0f800
+        "ucvtf" => 0x6e21d800
+        "scvtf" => 0x4e21d800
+        _ => 0x4e21a800
+      }
+      base | (x * 32) | d
+    }
+    "fmaxv" => {
+      let (sr, ksr) = rk_of(o[0])
+      if n != 2 || ksr != RS || x < 0 || ax != "4s" {
+        return -1
+      }
+      0x6e30f800 | (x * 32) | sr
+    }
+    "sqxtn" => {
+      if n != 2 || d < 0 || x < 0 {
+        return -1
+      }
+      if ad == "4h" && ax == "4s" { 0x0e614800 | (x * 32) | d } else if ad == "8b" && ax == "8h" { 0x0e214800 | (x * 32) | d } else { -1 }
+    }
+    "smax" | "smin" => if n != 3 || d < 0 || x < 0 || y < 0 || ad != "4s" || ax != "4s" || ay != "4s" { -1 } else { (if m == "smax" { 0x4ea06400 } else { 0x4ea06c00 }) | (y * 0x10000) | (x * 32) | d }
     "fsqrt" => if n != 2 || d < 0 || x < 0 || ad != "2d" || ax != "2d" { -1 } else { 0x6ee1f800 | (x * 32) | d }
     "shl" | "sri" | "ushr" => {
       // shl vD.4s, vN.4s, #s (0 to 31); sri vD.4s, vN.4s, #s (1 to 32);
@@ -1644,12 +1681,12 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
       base | (if m == "trn2" { 0x4000 } else { 0 }) | (y * 0x10000) | (x * 32) | d
     }
     "zip1" | "zip2" => {
-      // zip1/zip2 vD.2d or .4s (decision 0323's builds; ML-KEM's NTT on
-      // arm64 regroups lanes)
-      if n != 3 || d < 0 || x < 0 || y < 0 || ad != ax || ad != ay || !(ad is "2d" | "4s") {
+      // zip1/zip2 vD.16b, .2d or .4s (decision 0323's builds; ML-KEM's NTT;
+      // std/simd Q4 nibble interleave)
+      if n != 3 || d < 0 || x < 0 || y < 0 || ad != ax || ad != ay || !(ad is "16b" | "2d" | "4s") {
         return -1
       }
-      (if ad == "2d" { 0x4ec03800 } else { 0x4e803800 }) | (if m == "zip2" { 0x4000 } else { 0 }) | (y * 0x10000) | (x * 32) | d
+      (if ad == "16b" { 0x4e003800 } else if ad == "2d" { 0x4ec03800 } else { 0x4e803800 }) | (if m == "zip2" { 0x4000 } else { 0 }) | (y * 0x10000) | (x * 32) | d
     }
     "umull" | "umull2" => {
       // umull vD.2d, vN.2s, vM.2s; umull2 vD.2d, vN.4s, vM.4s
@@ -1729,9 +1766,24 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
     "sha512su0" => if n != 2 || d < 0 || x < 0 || ad != "2d" || ax != "2d" { -1 } else { 0xcec08000 | (x * 32) | d }
     "sha512su1" => if n != 3 || d < 0 || x < 0 || y < 0 || ad != "2d" || ax != "2d" || ay != "2d" { -1 } else { 0xce608800 | (y * 0x10000) | (x * 32) | d }
     "ushll" | "ushll2" => {
-      // ushll vD.2d, vN.2s, #0 (uxtl); ushll2 vD.2d, vN.4s, #0 (uxtl2)
-      let want = if m == "ushll" { "2s" } else { "4s" }
-      if n != 3 || d < 0 || x < 0 || ad != "2d" || ax != want || i2 != 0 { -1 } else { (if m == "ushll" { 0x2f20a400 } else { 0x6f20a400 }) | (x * 32) | d }
+      // ushll/ushll2 #0 (uxtl/uxtl2): .8b->.8h, .4h->.4s, .2s->.2d
+      if n != 3 || d < 0 || x < 0 || i2 != 0 {
+        return -1
+      }
+      let base = if ad == "8h" && m == "ushll" && ax == "8b" {
+        0x2f08a400
+      } else if ad == "8h" && m == "ushll2" && ax == "16b" {
+        0x6f08a400
+      } else if ad == "4s" && m == "ushll" && ax == "4h" {
+        0x2f10a400
+      } else if ad == "4s" && m == "ushll2" && ax == "8h" {
+        0x6f10a400
+      } else if ad == "2d" && ((m == "ushll" && ax == "2s") || (m == "ushll2" && ax == "4s")) {
+        if m == "ushll" { 0x2f20a400 } else { 0x6f20a400 }
+      } else {
+        return -1
+      }
+      base | (x * 32) | d
     }
     "rev64" => if n != 2 || d < 0 || x < 0 || ad != "16b" || ax != "16b" { -1 } else { 0x4e200800 | (x * 32) | d }
     "rev32" | "mov" => {

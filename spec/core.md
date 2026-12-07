@@ -12,7 +12,9 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.60
 
-None yet.
+- 2.1: `Float16` and `BFloat16` gain exact single-rounding arithmetic (`+`, `-`, `*`, `/`, `%`, compound assignment, unary `-`) and typed float literals (decision 0795, amending 0755).
+- 4.6: ADR 0770 GPU kernel signature checking extends to GLSL (`.comp`) and compiled SPIR-V (`.spv`) compute shaders, alongside Metal `.metal`.
+- 4.6, 10.6: `@shape` static and symbolic shape checking for `std/ndarray` (`XO1530` to `XO1532`, decision 0794).
 
 ## Changes in 0.59
 
@@ -875,12 +877,16 @@ Operators on `Duration` and `Time`:
 Methods (`d.seconds() -> Float`, `d.scale(f: Float) -> Duration`, and more) are
 listed in `spec/std.md`.
 
-`Float16` and `BFloat16` (decision 0755) are 16 bit float storage types:
+`Float16` and `BFloat16` (decisions 0755, 0795) are 16 bit float types:
 IEEE 754 binary16, and the high 16 bits of a binary32. A value is held,
 packed in 2 bytes in a `List` or a `View`, compared and ordered by its
-widened value (the float rules above), converted and printed. They have
-no arithmetic and no literals: `a + b` on two of them is a compile error
-that names the conversion, and `Float16(1.5)` folds at compile time.
+widened value (the float rules above), converted, formatted and printed.
+Typed float literals (`let h: Float16 = 1.5`) infer the target half type,
+unary `-` flips the sign bit (`-Float16(0.0)` is negative zero), and
+binary `+`, `-`, `*`, `/`, `%` (and compound assignments) widen both
+operands to `Float`, compute in IEEE binary64, and round once to nearest,
+ties to even (zero double rounding on `+`, `-`, `*`, `/`; mixed
+half/float operands remain a compile error `XO0406`).
 `Float32(h)` and `Float(h)` widen exactly. `Float16(x)` and `BFloat16(x)`
 from a `Float32` or a `Float` round once to nearest, ties to even; a
 magnitude past the largest finite value becomes an infinity (as
@@ -2685,13 +2691,38 @@ or by the std module's per-backend implementation file.
     is a float's bits, any other read an integer. The other kind is
     `XO1529`. A word read both ways or not at all, an untagged
     expression, and a tagged call of the literal 0 are not compared.
-  A kernel is read from Metal Shading Language source: `kernel void
-  NAME(...)`, an explicit template instantiation with a `host_name`,
-  and a function-like macro whose first parameter names the kernel it
-  defines. A one parameter macro that stands for buffer parameters in a
-  parameter list (`POOL(0)`, its text `device const uint *c0
-  [[buffer(n0)]], ... [[buffer(n0 + 1)]]`) is expanded where it is
-  used, so its slots are read.
+  A kernel is read from Metal Shading Language source (`.metal`:
+  `kernel void NAME(...)`, an explicit template instantiation with a
+  `host_name`, and a function-like macro whose first parameter names the
+  kernel it defines; a one parameter macro `POOL(0)` in a parameter list
+  is expanded where used), from GLSL compute shader source (`.comp`,
+  `.glsl`: `layout(set = ..., binding = N) [readonly|writeonly] buffer`,
+  `layout(push_constant)` fields, `uintBitsToFloat`/`intBitsToFloat`, and
+  `// xo:kernel NAME` defaulting to `"main"`), and from compiled SPIR-V
+  binaries (`Bytes` constants embedding `.spv`: `OpEntryPoint GLCompute`,
+  `Binding`/`NonWritable` decorations, storage buffer element types,
+  push constant struct members, and float `OpBitcast` usage). Direct-embed
+  `@kernel_new` calls passing an embedded `.comp`/`.glsl`/`.spv`
+  constant also resolve each field directly without listing every shader
+  in `@kernel_source:`.
+- **Tensor shape markers** (decision 0794). Doc comments on functions,
+  methods, and struct fields may declare static or symbolic tensor shape
+  contracts checked across `std/ndarray` constructors, zero-copy views
+  (`transpose`, `permute`, `swap_axes`, `reshape`, `slice_axis`,
+  `squeeze`, `unsqueeze`, `broadcast_to`), assignments, struct literals,
+  and function returns:
+  - `@shape PARAM: [D0, D1, ...]` and `@shape return: [D0, ...]` on
+    functions/methods (`@shape self: [...]` for a receiver).
+  - `@shape: [D0, ...]` on struct fields, or trailing shape brackets on
+    `@kernel_buf: [const] TYPE[D0, ...]`.
+  - Each dimension is a non-negative integer (`4`), a symbolic name
+    (`M`, `R`, `I`, `T`, `D`), or the dynamic escape hatch (`_`, `?`,
+    `DYN`, matching any dimension at compile time; `.dyn()` erases static
+    constraints on an expression). A leading `...` matches zero or more
+    leading dimensions (`[..., D]`).
+  - Mismatches report `XO1530` (shape/dimension mismatch), `XO1531`
+    (rank mismatch), and `XO1532` (invalid static reshape, permute, or
+    axis).
 - Generated binding files are rewritten by `xo bind --c` and are never
   edited.
 
@@ -4451,6 +4482,9 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1528` | error | checker | a buffer whose field is tagged `@kernel_buf: const ...` is passed to a kernel slot the source declares without `const` (decision 0770) |
 | `XO1527` | error | checker | a kernel name that two of a struct's `@kernel_source` files declare with different buffers or parameter words (decision 0770) |
 | `XO1526` | error | checker | a buffer whose field is tagged `@kernel_buf: TYPE` is passed to a kernel slot of another element type (decision 0770 stage 2) |
+| `XO1530` | error | checker | a tensor expression's static or symbolic dimension disagrees with the expected shape contract (`@shape`, `matmul`, `rmsnorm`, broadcast; decision 0794) |
+| `XO1531` | error | checker | a tensor expression's rank differs from what a `@shape` contract or fixed-rank `std/ndarray` operation requires (decision 0794) |
+| `XO1532` | error | checker | invalid static `reshape`, `permute`, axis index, or element count on a `std/ndarray` operation (decision 0794) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |
 
 `XO1001` is reserved: no `std/sys/<os>` module exists yet (14), so it is

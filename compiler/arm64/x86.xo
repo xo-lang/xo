@@ -1870,27 +1870,31 @@ fn (var g: G) x86_any_stop32(us: List[Int], c1: Int, c2: Int, lo: Int) -> Int {
 /// contract std/native/llrt/scan.xo reads).
 fn (var g: G) x86_bytes16(x: ssa.Value, var us: List[Int]) -> Int {
   let name = g.f.name_of(x)
-  if name == "rt.bytes_high16_bits" {
+  let mem = name is "rt.mem_eq16_bits" | "rt.mem_high16_bits"
+  let addr = if mem { "($u0)" } else { "($u0,$u1)" }
+  if name is "rt.bytes_high16_bits" | "rt.mem_high16_bits" {
     // the bytes' sign bits, one a byte
-    return g.x86_def1("movdqu ($u0,$u1), %xmm15\npmovmskb %xmm15, $wd0", us)
+    return g.x86_def1("movdqu ${addr}, %xmm15\npmovmskb %xmm15, $wd0", us)
   }
   var cmp: List[Str] = []
-  if name == "rt.bytes_eq16" || name == "rt.bytes_eq16_bits" {
-    let (c, ok) = g.const_int(g.f.arg(x.args, 2))
+  if name is "rt.bytes_eq16" | "rt.bytes_eq16_bits" | "rt.mem_eq16_bits" {
+    let carg = if mem { 1 } else { 2 }
+    let ureg = if mem { "$bu1" } else { "$bu2" }
+    let (c, ok) = g.const_int(g.f.arg(x.args, carg))
     if ok {
       cmp.push("movl $${(c & 255) * 16843009}, %r11d")
     } else {
-      cmp.push("movzbl $bu2, %r11d")
+      cmp.push("movzbl ${ureg}, %r11d")
       cmp.push("imull $16843009, %r11d, %r11d")
-      us.push(g.word(g.f.arg(x.args, 2)))
+      us.push(g.word(g.f.arg(x.args, carg)))
     }
     cmp = cmp + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14", "pcmpeqb %xmm14, %xmm15"]
   } else {
     cmp = ["pxor %xmm14, %xmm14", "pcmpgtb %xmm15, %xmm14", "movdqa %xmm14, %xmm15"]
   }
-  if name == "rt.bytes_eq16_bits" {
+  if name is "rt.bytes_eq16_bits" | "rt.mem_eq16_bits" {
     // one bit a byte: the compare's bytes narrowed by pmovmskb
-    return g.x86_def1((["movdqu ($u0,$u1), %xmm15"] + cmp + ["pmovmskb %xmm15, $wd0"]).join("\n"), us)
+    return g.x86_def1((["movdqu ${addr}, %xmm15"] + cmp + ["pmovmskb %xmm15, $wd0"]).join("\n"), us)
   }
   let t = ["movdqu ($u0,$u1), %xmm15"] + cmp + ["psrlw $4, %xmm15", "pcmpeqw %xmm14, %xmm14", "psrlw $8, %xmm14", "pand %xmm14, %xmm15", "packuswb %xmm15, %xmm15", "movq %xmm15, $d0"]
   g.x86_def1(t.join("\n"), us)

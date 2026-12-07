@@ -258,6 +258,9 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
       if b.m.is_f32(t) {
         return b.add(Op.Const, t, Aux.F(f: Float(Float32(f))), [])
       }
+      if b.m.is_half(t) {
+        return b.float_to_half(t, b.add(Op.Const, b.float_t(), Aux.F(f: f), []))
+      }
       return b.add(Op.Const, b.float_t(), Aux.F(f: f), [])
     }
     StringLit(s) => return b.string_lit(s)
@@ -348,6 +351,9 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
       let vt = b.vty(v)
       match op {
         Minus => {
+          if b.m.is_half(vt) {
+            return b.add(Op.Xor, vt, Aux.None, [v, b.add(Op.Const, vt, Aux.I(n: 0x8000), [])])
+          }
           if b.m.is_sized(vt) {
             return b.sized_neg(v, span)
           }
@@ -1996,6 +2002,9 @@ fn (var b: Builder) arith(op: lexer.Kind, l: Int, r: Int, sp: Span) -> Int {
     let f = b.list_concat(lt)
     return b.call(f, lt, "", [l, r])
   }
+  if b.m.is_half(lt) {
+    return b.half_arith(op, l, r)
+  }
   if b.m.is_sized(lt) {
     return b.sized_arith(op, l, r, sp)
   }
@@ -2280,10 +2289,35 @@ fn (var b: Builder) compare(o: Op, l0: Int, r0: Int) -> Int {
   b.add(o, b.bool_t(), Aux.None, [l, r])
 }
 
+/// Widens a Float16 or BFloat16 value exactly to Float via llrt.
+fn (var b: Builder) half_to_float(v: Int) -> Int {
+  let t = b.vty(v)
+  b.llrt(if b.m.types[t].name == "Float16" { "f16_float" } else { "bf16_float" }, b.float_t(), [v])
+}
+
+/// Narrows a Float value to Float16 or BFloat16 with one rounding via llrt.
+fn (var b: Builder) float_to_half(to: Int, fv: Int) -> Int {
+  b.llrt(if b.m.types[to].name == "Float16" { "f16_of" } else { "bf16_of" }, to, [fv])
+}
+
+/// `l op r` of two Float16 or two BFloat16 values: widens both operands to
+/// Float, evaluates the IEEE binary64 op, and rounds once to target precision.
+fn (var b: Builder) half_arith(op: lexer.Kind, l: Int, r: Int) -> Int {
+  let lt = b.vty(l)
+  let o = arith_op(op)
+  if o == None {
+    b.unsupported("this operator")
+    return b.undef(lt)
+  }
+  let oo = o ?? Op.Add
+  let fl = b.half_to_float(l)
+  let fr = b.half_to_float(r)
+  b.float_to_half(lt, b.add(oo, b.float_t(), Aux.None, [fl, fr]))
+}
+
 /// `l o r` of two Float16 or two BFloat16, as the Floats they widen to.
 fn (var b: Builder) half_cmp(o: Op, l: Int, r: Int) -> Int {
-  let w = if b.m.types[b.vty(l)].name == "Float16" { "f16_float" } else { "bf16_float" }
-  b.compare(o, b.llrt(w, b.float_t(), [l]), b.llrt(w, b.float_t(), [r]))
+  b.compare(o, b.half_to_float(l), b.half_to_float(r))
 }
 
 /// The comparison `l op r` of two values of one type (compareValues).

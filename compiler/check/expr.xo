@@ -466,7 +466,7 @@ fn (var c: Checker) infer0(e: Expr, hint: Int) -> Int {
       t
     }
     FloatLit(..) => {
-      if hint >= 0 && c.is_prelude(hint, "Float32") {
+      if hint >= 0 && (c.is_prelude(hint, "Float32") || c.is_half(hint)) {
         return c.resolve(hint)
       }
       c.named("Float")
@@ -1650,8 +1650,8 @@ fn (var c: Checker) op_fail(op: parser.Kind, xt: Int, yt: Int, sp: Span) -> Int 
     return c.unknown_operand(sp, "`${op_text(op)}`")
   }
   let d = c.error("XO0406", sp, "operator `${op_text(op)}` is not defined for `${c.show(xt)}` and `${c.show(yt)}`")
-  if d >= 0 && (c.is_half(xt) || c.is_half(yt)) {
-    c.note(d, "Float16 and BFloat16 are storage types with no arithmetic: compute in Float32, `Float32(a) ${op_text(op)} Float32(b)`, and narrow the result once (core 2.1)")
+  if d >= 0 && (c.is_half(xt) || c.is_half(yt)) && !c.same_ty(xt, yt) {
+    c.note(d, "cannot mix `${c.show(xt)}` and `${c.show(yt)}`: convert both operands to the same float precision, e.g. `Float32(a) ${op_text(op)} Float32(b)` (core 2.1)")
   }
   if d >= 0 && c.is_numeric(xt) && c.is_numeric(yt) {
     c.note(d, "there are no implicit numeric conversions; convert one side explicitly, for example `${c.show(xt)}(x)` (core 2.1)")
@@ -2048,6 +2048,7 @@ fn (var c: Checker) struct_lit(span: Span, typ: Expr, fields: List[parser.FieldI
     }
   }
   c.kernel_struct_lit(obj, fields)
+  c.shape_struct_lit(obj, fields)
   nt
 }
 
@@ -2342,7 +2343,7 @@ fn (var c: Checker) check_spec(x: Expr, t: Int, spec: parser.FmtSpec) {
     }
   } else if c.is_prelude(t, "Float") {
     kind = parser.SPEC_FLOAT
-  } else if c.is_float(t) {
+  } else if c.is_float(t) || c.is_half(t) {
     kind = parser.SPEC_FLOAT_CONV
   } else if c.is_prelude(t, "Str") {
     kind = parser.SPEC_STR

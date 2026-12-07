@@ -1,0 +1,676 @@
+// GLSL compute shader (`.comp`) and compiled SPIR-V (`.spv`) kernel
+// signature readers for decision 0770 kernel call checking.
+//
+// Produces `KernelSig` records (slot index, element scalar type, written flag,
+// parameter word count, and float/uint parameter word kinds) matching
+// `metal_kernel_sigs` so existing XO1522-XO1529 checks apply uniformly to
+// Vulkan compute kernels.
+
+// ---------------------------------------------------------------------------
+// GLSL (`.comp`) reader
+
+/// Extracts buffer bindings, parameter word count, and float/uint word kinds
+/// from a GLSL `#version 450` compute shader source.
+/// Supports `// xo:kernel NAME` (defaults to `"main"`) and `// xo:params N`.
+pub fn glsl_kernel_sigs(src: Str) -> List[KernelSig] {
+  let stripped = glsl_strip_comments(src)
+  let kname = glsl_kernel_name(src)
+  let params_decl = glsl_params_override(src)
+
+  var bufs: List[KernelBuf] = []
+  var pvar = ""
+  var pfields: List[(Str, Int, Int, Bool)] = [] // (name, word_off, nwords, is_float_decl)
+  var push_words = 0
+
+  let parts = stripped.split("layout(")
+  for (i, part) in parts.indexed() {
+    if i == 0 {
+      continue
+    }
+    let close_p = part.find(")") ?? continue
+    let attrs = text(part.bytes()[0..close_p])
+    let after_raw = text(part.bytes()[close_p + 1..])
+    let brace = after_raw.find("{") ?? continue
+    let head = text(after_raw.bytes()[0..brace]).trim()
+    let body_rest = text(after_raw.bytes()[brace + 1..])
+    let end_b = body_rest.find("}") ?? continue
+    let block = text(body_rest.bytes()[0..end_b])
+    let tail = text(body_rest.bytes()[end_b + 1..])
+
+    if glsl_has_word(head, "buffer") {
+      if let Some(binding) = glsl_layout_int(attrs, "binding") {
+        let written = !glsl_has_word(head, "readonly")
+        let (elem, fname) = glsl_buffer_elem(block)
+        if !elem.is_empty() {
+          bufs.push(KernelBuf{index: binding, name: fname, elem: elem, written: written})
+        }
+      }
+    } else if attrs.contains("push_constant") && glsl_has_word(head, "uniform") {
+      let (pf, total_w) = glsl_parse_push_fields(block)
+      pfields = pf
+      push_words = total_w
+      if let Some(semi) = tail.find(";") {
+        let inst = text(tail.bytes()[0..semi]).trim()
+        if !inst.is_empty() && msl_ident(inst.bytes()[0]) {
+          pvar = inst.split("[")[0].trim()
+        }
+      }
+    }
+  }
+
+  bufs = bufs.sort_by(fn(b) { b.index })
+  let body_start = glsl_main_body(stripped)
+  let kinds = glsl_push_kinds(pvar, pfields, push_words, body_start)
+  let final_params = if params_decl >= 0 { params_decl } else { push_words }
+  if bufs.is_empty() && final_params == 0 && !stripped.contains("void main") {
+    return []
+  }
+  [KernelSig{name: kname, bufs: bufs, params: final_params, kinds: kinds}]
+}
+
+/// Strips `//` and `/* ... */` comments while preserving newlines.
+fn glsl_strip_comments(src: Str) -> Str {
+  let b = src.bytes()
+  let n = b.len()
+  var out = StrBuilder.new()
+  var i = 0
+  var seg = 0
+  while i < n {
+    if b[i] == 47 && i + 1 < n && b[i + 1] == 47 {
+      if i > seg {
+        out.write(text(b[seg..i]))
+      }
+      i += 2
+      while i < n && b[i] != 10 {
+        i += 1
+      }
+      seg = i
+      continue
+    }
+    if b[i] == 47 && i + 1 < n && b[i + 1] == 42 {
+      if i > seg {
+        out.write(text(b[seg..i]))
+      }
+      i += 2
+      while i + 1 < n && !(b[i] == 42 && b[i + 1] == 47) {
+        if b[i] == 10 {
+          out.write("\n")
+        }
+        i += 1
+      }
+      if i + 1 < n {
+        i += 2
+      } else {
+        i = n
+      }
+      seg = i
+      continue
+    }
+    i += 1
+  }
+  if seg < n {
+    out.write(text(b[seg..n]))
+  }
+  out.freeze()
+}
+
+fn glsl_kernel_name(src: Str) -> Str {
+  for l in src.lines() {
+    if let Some(i) = l.find("// xo:kernel ") {
+      let rest = text(l.bytes()[i + 13..]).trim()
+      if !rest.is_empty() {
+        return rest.split(" ")[0].trim()
+      }
+    }
+  }
+  "main"
+}
+
+fn glsl_params_override(src: Str) -> Int {
+  var last = -1
+  for l in src.lines() {
+    if let Some(i) = l.find("// xo:params ") {
+      let rest = text(l.bytes()[i + 13..]).trim()
+      if let Some(n) = Int.parse(rest.split(" ")[0].trim()) {
+        if n >= 0 {
+          last = n
+        }
+      }
+    }
+  }
+  last
+}
+
+fn glsl_words(s: Str) -> List[Str] {
+  var out: List[Str] = []
+  let b = s.bytes()
+  let n = b.len()
+  var start = -1
+  for i in 0..n {
+    let ch = b[i]
+    if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+      if start >= 0 {
+        out.push(text(b[start..i]))
+        start = -1
+      }
+    } else if start < 0 {
+      start = i
+    }
+  }
+  if start >= 0 {
+    out.push(text(b[start..n]))
+  }
+  out
+}
+
+fn glsl_has_word(s: Str, w: Str) -> Bool {
+  for tok in glsl_words(s) {
+    if tok == w {
+      return true
+    }
+  }
+  false
+}
+
+fn glsl_layout_int(attrs: Str, key: Str) -> Int? {
+  for item in attrs.split(",") {
+    if let Some(eq) = item.find("=") {
+      let k = text(item.bytes()[0..eq]).trim()
+      if k == key {
+        let v = text(item.bytes()[eq + 1..]).trim()
+        return Int.parse(v)
+      }
+    }
+  }
+  None
+}
+
+fn glsl_norm_elem(raw: Str) -> Str {
+  match raw {
+    "float" | "vec2" | "vec3" | "vec4" => "float"
+    "float16_t" | "f16vec2" | "f16vec3" | "f16vec4" => "half"
+    "double" | "dvec2" | "dvec3" | "dvec4" => "double"
+    "uint" | "uvec2" | "uvec3" | "uvec4" => "uint"
+    "int" | "ivec2" | "ivec3" | "ivec4" => "int"
+    "uint16_t" | "u16vec2" | "u16vec3" | "u16vec4" => "ushort"
+    "int16_t" | "i16vec2" | "i16vec3" | "i16vec4" => "short"
+    "uint8_t" | "u8vec2" | "u8vec4" => "uchar"
+    "int8_t" | "i8vec2" | "i8vec4" => "char"
+    "uint64_t" => "ulong"
+    "int64_t" => "long"
+    "bool" => "bool"
+    _ => ""
+  }
+}
+
+fn glsl_type_words(ty: Str) -> (Int, Bool) {
+  match ty {
+    "float" => (1, true)
+    "vec2" => (2, true)
+    "vec3" => (3, true)
+    "vec4" => (4, true)
+    "uvec2" | "ivec2" | "f16vec4" => (2, false)
+    "uvec3" | "ivec3" => (3, false)
+    "uvec4" | "ivec4" => (4, false)
+    "double" => (2, true)
+    _ => (1, false)
+  }
+}
+
+fn glsl_buffer_elem(block: Str) -> (Str, Str) {
+  var elem = ""
+  var name = "buf"
+  for stmt0 in block.split(";") {
+    let stmt = stmt0.trim()
+    if stmt.is_empty() {
+      continue
+    }
+    let toks = glsl_words(stmt)
+    // Skip leading precision/layout qualifiers if any (e.g. `restrict`, `scalar`)
+    var idx = 0
+    while idx < toks.len() && glsl_norm_elem(toks[idx]).is_empty() {
+      idx += 1
+    }
+    if idx + 1 >= toks.len() {
+      continue
+    }
+    elem = glsl_norm_elem(toks[idx])
+    name = toks[idx + 1].split("[")[0].trim()
+    if stmt.contains("[") {
+      return (elem, name)
+    }
+  }
+  (elem, name)
+}
+
+fn glsl_parse_push_fields(block: Str) -> (List[(Str, Int, Int, Bool)], Int) {
+  var fields: List[(Str, Int, Int, Bool)] = []
+  var woff = 0
+  for stmt0 in block.split(";") {
+    let stmt = stmt0.trim()
+    if stmt.is_empty() {
+      continue
+    }
+    let toks = glsl_words(stmt)
+    if toks.len() < 2 {
+      continue
+    }
+    let ty = toks[0]
+    let (wc, is_f) = glsl_type_words(ty)
+    for k in 1..toks.len() {
+      let parts = toks[k].split(",")
+      for p0 in parts {
+        let p = p0.trim()
+        if p.is_empty() {
+          continue
+        }
+        var count = 1
+        var fname = p
+        if let Some(lb) = p.find("[") {
+          fname = text(p.bytes()[0..lb]).trim()
+          if let Some(rb) = p.find("]") {
+            let n = Int.parse(text(p.bytes()[lb + 1..rb]).trim()) ?? 1
+            if n > 0 {
+              count = n
+            }
+          }
+        }
+        fields.push((fname, woff, wc * count, is_f))
+        woff += wc * count
+      }
+    }
+  }
+  (fields, woff)
+}
+
+fn glsl_main_body(src: Str) -> Str {
+  let idx = src.find("void main") ?? return src
+  text(src.bytes()[idx..])
+}
+
+fn glsl_push_kinds(pvar: Str, fields: List[(Str, Int, Int, Bool)], total_w: Int, body: Str) -> Str {
+  if total_w <= 0 {
+    return ""
+  }
+  // 0 = unused, 1 = uint/int, 2 = float, 3 = both
+  var seen: List[Int] = []
+  for _ in 0..total_w {
+    seen.push(0)
+  }
+  for (fname, woff, wc, is_f) in fields {
+    if is_f {
+      for j in 0..wc {
+        seen[woff + j] = seen[woff + j] | 2
+      }
+      continue
+    }
+    let needle = if pvar.is_empty() { fname } else { "${pvar}.${fname}" }
+    let hits = body.split(needle)
+    var before = ""
+    for (k, u) in hits.indexed() {
+      if k == 0 {
+        before = u
+        continue
+      }
+      let prev = hits[k - 1]
+      let lead = before
+      before = "${before}${needle}${u}"
+      if pvar.is_empty() && !prev.is_empty() && (msl_ident(prev.bytes()[prev.len() - 1]) || prev.bytes()[prev.len() - 1] == 46) {
+        continue
+      }
+      if !pvar.is_empty() && !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
+        continue
+      }
+      if !u.is_empty() && msl_ident(u.bytes()[0]) {
+        continue
+      }
+      let trimmed = lead.trim_end()
+      let bit = if trimmed.ends_with("uintBitsToFloat(") || trimmed.ends_with("intBitsToFloat(") { 2 } else { 1 }
+      for j in 0..wc {
+        seen[woff + j] = seen[woff + j] | bit
+      }
+    }
+  }
+  var out = StrBuilder.new()
+  for v in seen {
+    out.write(if v == 1 { "u" } else if v == 2 { "f" } else { "?" })
+  }
+  out.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// SPIR-V binary (`.spv`) reader
+
+const SPV_MAGIC: Int = 119734787 // 0x07230203
+
+struct SpvType {
+  kind: Int // 1=bool, 2=int, 3=float, 4=vec, 5=array, 6=rtarray, 7=struct, 8=ptr
+  width: Int = 0
+  signed: Bool = false
+  elem: Int = 0
+  count: Int = 0
+  storage: Int = 0
+  members: List[Int] = []
+}
+
+fn spv_u32(b: Bytes, w: Int) -> Int {
+  let off = w * 4
+  Int(b[off]) | (Int(b[off + 1]) << 8) | (Int(b[off + 2]) << 16) | (Int(b[off + 3]) << 24)
+}
+
+fn spv_str(b: Bytes, w0: Int, end_w: Int) -> (Str, Int) {
+  let start = w0 * 4
+  let limit = end_w * 4
+  var i = start
+  while i < limit && b[i] != 0 {
+    i += 1
+  }
+  let consumed_bytes = (i - start) + 1
+  let words = (consumed_bytes + 3) / 4
+  (text(b[start..i]), words)
+}
+
+fn spv_elem_name(tys: Map[Int, SpvType], tid: Int) -> Str {
+  let t = tys.get(tid) ?? return ""
+  match t.kind {
+    1 => "bool"
+    2 => {
+      match t.width {
+        8 => if t.signed { "char" } else { "uchar" }
+        16 => if t.signed { "short" } else { "ushort" }
+        32 => if t.signed { "int" } else { "uint" }
+        64 => if t.signed { "long" } else { "ulong" }
+        _ => ""
+      }
+    }
+    3 => {
+      match t.width {
+        16 => "half"
+        32 => "float"
+        64 => "double"
+        _ => ""
+      }
+    }
+    4 => spv_elem_name(tys, t.elem)
+    _ => ""
+  }
+}
+
+fn spv_word_size(tys: Map[Int, SpvType], consts: Map[Int, Int], tid: Int) -> (Int, Bool) {
+  let t = tys.get(tid) ?? return (1, false)
+  match t.kind {
+    3 => (if t.width == 64 { 2 } else { 1 }, t.width == 32)
+    2 | 1 => (if t.width == 64 { 2 } else { 1 }, false)
+    4 => {
+      let (ew, isf) = spv_word_size(tys, consts, t.elem)
+      (ew * t.count, isf)
+    }
+    5 => {
+      let (ew, isf) = spv_word_size(tys, consts, t.elem)
+      let len = consts.get(t.count) ?? 1
+      (ew * len, isf)
+    }
+    _ => (1, false)
+  }
+}
+
+/// Extracts compute entry point(s), descriptor bindings, readonly/writable flags,
+/// push-constant word count, and float/uint push-constant bitcast kinds from a
+/// compiled SPIR-V binary module.
+pub fn spirv_kernel_sigs(bin: Bytes) -> List[KernelSig] {
+  if bin.len() < 20 || bin.len() % 4 != 0 {
+    return []
+  }
+  if spv_u32(bin, 0) != SPV_MAGIC {
+    return []
+  }
+  let nwords = bin.len() / 4
+  var entry_names: List[Str] = []
+  var names: Map[Int, Str] = {}
+  var member_names: Map[Str, Str] = {}
+  var bindings: Map[Int, Int] = {}
+  var var_nonwritable: Set[Int] = #{}
+  var member_nonwritable: Set[Str] = #{}
+  var struct_buf_block: Set[Int] = #{}
+  var tys: Map[Int, SpvType] = {}
+  var consts: Map[Int, Int] = {}
+  var vars: List[(Int, Int, Int)] = [] // (ptr_ty_id, var_id, storage_class)
+
+  var push_var = -1
+  var push_words = 0
+  var push_member_off: Map[Int, Int] = {}
+  var push_member_wc: Map[Int, Int] = {}
+  var push_seen: List[Int] = []
+  var push_ptr_member: Map[Int, Int] = {}
+  var push_load_member: Map[Int, Int] = {}
+  var in_fn = false
+
+  var pc = 5
+  while pc < nwords {
+    let w0 = spv_u32(bin, pc)
+    let wc = w0 >> 16
+    let op = w0 & 65535
+    if wc < 1 || pc + wc > nwords {
+      break
+    }
+
+    match op {
+      5 => { // OpName
+        if wc >= 3 {
+          let (s, _) = spv_str(bin, pc + 2, pc + wc)
+          names[spv_u32(bin, pc + 1)] = s
+        }
+      }
+      6 => { // OpMemberName
+        if wc >= 4 {
+          let (s, _) = spv_str(bin, pc + 3, pc + wc)
+          member_names["${spv_u32(bin, pc + 1)}:${spv_u32(bin, pc + 2)}"] = s
+        }
+      }
+      15 => { // OpEntryPoint
+        if wc >= 4 && spv_u32(bin, pc + 1) == 5 { // GLCompute
+          let (s, _) = spv_str(bin, pc + 3, pc + wc)
+          entry_names.push(s)
+        }
+      }
+      20 => { // OpTypeBool
+        if wc >= 2 { tys[spv_u32(bin, pc + 1)] = SpvType{kind: 1} }
+      }
+      21 => { // OpTypeInt
+        if wc >= 4 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 2, width: spv_u32(bin, pc + 2), signed: spv_u32(bin, pc + 3) != 0}
+        }
+      }
+      22 => { // OpTypeFloat
+        if wc >= 3 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 3, width: spv_u32(bin, pc + 2)}
+        }
+      }
+      23 => { // OpTypeVector
+        if wc >= 4 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 4, elem: spv_u32(bin, pc + 2), count: spv_u32(bin, pc + 3)}
+        }
+      }
+      28 => { // OpTypeArray
+        if wc >= 4 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 5, elem: spv_u32(bin, pc + 2), count: spv_u32(bin, pc + 3)}
+        }
+      }
+      29 => { // OpTypeRuntimeArray
+        if wc >= 3 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 6, elem: spv_u32(bin, pc + 2)}
+        }
+      }
+      30 => { // OpTypeStruct
+        if wc >= 2 {
+          var ms: List[Int] = []
+          for k in 2..wc {
+            ms.push(spv_u32(bin, pc + k))
+          }
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 7, members: ms}
+        }
+      }
+      32 => { // OpTypePointer
+        if wc >= 4 {
+          tys[spv_u32(bin, pc + 1)] = SpvType{kind: 8, storage: spv_u32(bin, pc + 2), elem: spv_u32(bin, pc + 3)}
+        }
+      }
+      43 => { // OpConstant
+        if wc >= 4 {
+          consts[spv_u32(bin, pc + 2)] = spv_u32(bin, pc + 3)
+        }
+      }
+      71 => { // OpDecorate
+        if wc >= 3 {
+          let tid = spv_u32(bin, pc + 1)
+          let dec = spv_u32(bin, pc + 2)
+          if dec == 33 && wc >= 4 { // Binding
+            bindings[tid] = spv_u32(bin, pc + 3)
+          } else if dec == 24 { // NonWritable
+            var_nonwritable.add(tid)
+          } else if dec == 3 { // BufferBlock
+            struct_buf_block.add(tid)
+          }
+        }
+      }
+      72 => { // OpMemberDecorate
+        if wc >= 4 && spv_u32(bin, pc + 3) == 24 { // NonWritable
+          member_nonwritable.add("${spv_u32(bin, pc + 1)}:${spv_u32(bin, pc + 2)}")
+        }
+      }
+      59 => { // OpVariable
+        if wc >= 4 {
+          let pty = spv_u32(bin, pc + 1)
+          let vid = spv_u32(bin, pc + 2)
+          let sc = spv_u32(bin, pc + 3)
+          vars.push((pty, vid, sc))
+          if sc == 9 && push_var < 0 { // PushConstant
+            push_var = vid
+            if let Some(pt) = tys.get(pty) {
+              if let Some(st) = tys.get(pt.elem) {
+                if st.kind == 7 {
+                  var woff = 0
+                  for (mi, mt) in st.members.indexed() {
+                    let (mwc, is_f) = spv_word_size(tys, consts, mt)
+                    push_member_off[mi] = woff
+                    push_member_wc[mi] = mwc
+                    for _ in 0..mwc {
+                      push_seen.push(if is_f { 2 } else { 0 })
+                    }
+                    woff += mwc
+                  }
+                  push_words = woff
+                }
+              }
+            }
+          }
+        }
+      }
+      54 => { // OpFunction
+        in_fn = true
+      }
+      65 | 66 => { // OpAccessChain / OpInBoundsAccessChain
+        if in_fn && wc >= 5 && spv_u32(bin, pc + 3) == push_var {
+          if let Some(m_idx) = consts.get(spv_u32(bin, pc + 4)) {
+            push_ptr_member[spv_u32(bin, pc + 2)] = m_idx
+          }
+        }
+      }
+      61 => { // OpLoad
+        if in_fn && wc >= 4 {
+          if let Some(m_idx) = push_ptr_member.get(spv_u32(bin, pc + 3)) {
+            push_load_member[spv_u32(bin, pc + 2)] = m_idx
+          }
+        }
+      }
+      83 => { // OpCopyObject
+        if in_fn && wc >= 4 {
+          if let Some(m_idx) = push_load_member.get(spv_u32(bin, pc + 3)) {
+            push_load_member[spv_u32(bin, pc + 2)] = m_idx
+          }
+        }
+      }
+      124 => { // OpBitcast
+        if in_fn && wc >= 4 {
+          if let Some(m_idx) = push_load_member.get(spv_u32(bin, pc + 3)) {
+            let rty = spv_u32(bin, pc + 1)
+            let (_, is_f) = spv_word_size(tys, consts, rty)
+            let bit = if is_f { 2 } else { 1 }
+            let woff = push_member_off.get(m_idx) ?? 0
+            let mwc = push_member_wc.get(m_idx) ?? 0
+            for j in 0..mwc {
+              if woff + j < push_seen.len() {
+                push_seen[woff + j] = push_seen[woff + j] | bit
+              }
+            }
+          }
+        }
+      }
+      _ => {
+        if in_fn && ((op >= 109 && op <= 207) || op == 62 || op == 80 || op == 245) {
+          let start = if op == 62 { 2 } else { 3 }
+          for k in start..wc {
+            let aid = spv_u32(bin, pc + k)
+            if let Some(m_idx) = push_load_member.get(aid) {
+              let woff = push_member_off.get(m_idx) ?? 0
+              let mwc = push_member_wc.get(m_idx) ?? 0
+              for j in 0..mwc {
+                if woff + j < push_seen.len() {
+                  push_seen[woff + j] = push_seen[woff + j] | 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    pc += wc
+  }
+
+  if entry_names.is_empty() {
+    return []
+  }
+
+  var bufs: List[KernelBuf] = []
+  for (pty, vid, sc) in vars {
+    if sc != 12 && sc != 2 { // StorageBuffer (12) or BufferBlock Uniform (2)
+      continue
+    }
+    let bind = bindings.get(vid) ?? continue
+    let pt = tys.get(pty) ?? continue
+    let st_id = pt.elem
+    if sc == 2 && !struct_buf_block.contains(st_id) {
+      continue
+    }
+    let st = tys.get(st_id) ?? continue
+    if st.kind != 7 || st.members.is_empty() {
+      continue
+    }
+    let mem_ty = tys.get(st.members[0]) ?? continue
+    var elem = ""
+    if mem_ty.kind == 6 || mem_ty.kind == 5 {
+      elem = spv_elem_name(tys, mem_ty.elem)
+    } else {
+      elem = spv_elem_name(tys, st.members[0])
+    }
+    if elem.is_empty() {
+      continue
+    }
+    let written = !(var_nonwritable.contains(vid) || member_nonwritable.contains("${st_id}:0"))
+    let bname = member_names.get("${st_id}:0") ?? names.get(vid) ?? "buf${bind}"
+    bufs.push(KernelBuf{index: bind, name: bname, elem: elem, written: written})
+  }
+  bufs = bufs.sort_by(fn(b) { b.index })
+
+  var ksb = StrBuilder.new()
+  for v in push_seen {
+    ksb.write(if v == 1 { "u" } else if v == 2 { "f" } else { "?" })
+  }
+  let kinds = ksb.freeze()
+
+  var out: List[KernelSig] = []
+  for en in entry_names {
+    out.push(KernelSig{name: en, bufs: bufs, params: push_words, kinds: kinds})
+  }
+  out
+}

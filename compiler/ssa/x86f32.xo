@@ -1,10 +1,9 @@
-// cpu.f32_dot16 and cpu.f32_axpy16 on x86-64 (std/native/llrt/cpu.xo,
-// whose bodies state the order): SSE and SSE2 only, x86-64's baseline,
-// the instruction sequences both native x86-64 lowerings use
-// (compiler/arm64 calls.xo, compiler/llvm call.xo). movups everywhere:
-// the addresses are not aligned.
+// cpu SIMD float/quant/byte kernels on x86-64 (std/native/llrt/cpu.xo,
+// whose bodies state the reference): SSE and SSE2 only, x86-64's baseline,
+// shared between compiler/arm64 calls.xo and compiler/llvm call.xo.
+// movups everywhere: the addresses are not guaranteed 16-byte aligned.
 
-/// The xmm registers f32_dot16_x86_lines and f32_axpy16_x86_lines write.
+/// The xmm registers written by the x86 float/quant SIMD helpers.
 pub fn f32_x86_xmms() -> List[Int] { [0, 1, 2] }
 
 /// d = the bits of the Float that 16 Float32 products at a and b sum to:
@@ -27,4 +26,119 @@ pub fn f32_axpy16_x86_lines(y: Str, x: Str, pa: Str, d: Str) -> List[Str] {
     t = t + ["movups ${o}(${x}), %xmm1", "mulps %xmm0, %xmm1", "movups ${o}(${y}), %xmm2", "addps %xmm1, %xmm2", "movups %xmm2, ${o}(${y})"]
   }
   t + ["xorq ${d}, ${d}"]
+}
+
+/// out[i] = w0 * a[i] + w1 * b[i] for 16 Float32, wp pointing to
+/// [w0x4, w1x4]; d = 0.
+pub fn f32_blend16_x86_lines(out: Str, a: Str, b: Str, wp: Str, d: Str) -> List[Str] {
+  var t: List[Str] = []
+  for k in 0..4 {
+    let o = if k == 0 { "" } else { "${k * 16}" }
+    t = t + [
+      "movups (${wp}), %xmm0",
+      "movups ${o}(${a}), %xmm1",
+      "mulps %xmm0, %xmm1",
+      "movups 16(${wp}), %xmm0",
+      "movups ${o}(${b}), %xmm2",
+      "mulps %xmm0, %xmm2",
+      "addps %xmm2, %xmm1",
+      "movups %xmm1, ${o}(${out})",
+    ]
+  }
+  t + ["xorq ${d}, ${d}"]
+}
+
+/// out[i] = a[i] * b[i] for 16 Float32; d = 0.
+pub fn f32_mul16_x86_lines(out: Str, a: Str, b: Str, d: Str) -> List[Str] {
+  var t: List[Str] = []
+  for k in 0..4 {
+    let o = if k == 0 { "" } else { "${k * 16}" }
+    t = t + ["movups ${o}(${a}), %xmm0", "movups ${o}(${b}), %xmm1", "mulps %xmm1, %xmm0", "movups %xmm0, ${o}(${out})"]
+  }
+  t + ["xorq ${d}, ${d}"]
+}
+
+/// d = Float32 bits (zero-extended) of max_{i=0..15} |a[i]|.
+pub fn f32_max_abs16_x86_lines(a: Str, d: Str) -> List[Str] {
+  var t = [
+    "pcmpeqd %xmm2, %xmm2",
+    "psrld $1, %xmm2",
+    "movups (${a}), %xmm0",
+    "andps %xmm2, %xmm0",
+  ]
+  for k in 1..4 {
+    t = t + ["movups ${k * 16}(${a}), %xmm1", "andps %xmm2, %xmm1", "maxps %xmm1, %xmm0"]
+  }
+  t + ["movaps %xmm0, %xmm1", "shufps $177, %xmm1, %xmm1", "maxps %xmm1, %xmm0", "movhlps %xmm0, %xmm1", "maxss %xmm1, %xmm0", "movd %xmm0, ${d}"]
+}
+
+/// Quantize 16 Float32 at src into 16 Int8 at dst using params_p
+/// ([inv_scale x4, -127.0 x4, 127.0 x4]); outd = 0.
+pub fn q8_quant16_x86_lines(src: Str, dst: Str, params_p: Str, outd: Str) -> List[Str] {
+  var t: List[Str] = []
+  for pair in 0..2 {
+    let so0 = if pair == 0 { "" } else { "${pair * 32}" }
+    let so1 = "${pair * 32 + 16}"
+    let do0 = if pair == 0 { "" } else { "${pair * 8}" }
+    t = t + [
+      "movups (${params_p}), %xmm2",
+      "movups ${so0}(${src}), %xmm0",
+      "mulps %xmm2, %xmm0",
+      "movups 16(${params_p}), %xmm2",
+      "maxps %xmm2, %xmm0",
+      "movups 32(${params_p}), %xmm2",
+      "minps %xmm2, %xmm0",
+      "cvtps2dq %xmm0, %xmm0",
+      "movups (${params_p}), %xmm2",
+      "movups ${so1}(${src}), %xmm1",
+      "mulps %xmm2, %xmm1",
+      "movups 16(${params_p}), %xmm2",
+      "maxps %xmm2, %xmm1",
+      "movups 32(${params_p}), %xmm2",
+      "minps %xmm2, %xmm1",
+      "cvtps2dq %xmm1, %xmm1",
+      "packssdw %xmm1, %xmm0",
+      "packsswb %xmm0, %xmm0",
+      "movq %xmm0, ${do0}(${dst})",
+    ]
+  }
+  t + ["xorq ${outd}, ${outd}"]
+}
+
+/// Dequantize 8 packed Q4 bytes (16 low-nibble-first nibbles) at packed into
+/// 16 Float32 at out using sb_p ([scale x4, bias x4]); outd = 0.
+pub fn q4_dequant16_x86_lines(packed: Str, out: Str, sb_p: Str, outd: Str) -> List[Str] {
+  var t: List[Str] = []
+  for half in 0..2 {
+    let po = if half == 0 { "" } else { "4" }
+    let oo0 = if half == 0 { "" } else { "32" }
+    let oo1 = "${half * 32 + 16}"
+    t = t + [
+      "movd ${po}(${packed}), %xmm0",
+      "pcmpeqd %xmm2, %xmm2",
+      "psrlw $12, %xmm2",
+      "packuswb %xmm2, %xmm2",
+      "movaps %xmm0, %xmm1",
+      "pand %xmm2, %xmm0",
+      "psrlw $4, %xmm1",
+      "pand %xmm2, %xmm1",
+      "punpcklbw %xmm1, %xmm0",
+      "pxor %xmm2, %xmm2",
+      "punpcklbw %xmm2, %xmm0",
+      "movaps %xmm0, %xmm1",
+      "punpcklwd %xmm2, %xmm0",
+      "punpckhwd %xmm2, %xmm1",
+      "cvtdq2ps %xmm0, %xmm0",
+      "cvtdq2ps %xmm1, %xmm1",
+      "movups (${sb_p}), %xmm2",
+      "mulps %xmm2, %xmm0",
+      "mulps %xmm2, %xmm1",
+      "movups 16(${sb_p}), %xmm2",
+      "addps %xmm2, %xmm0",
+      "addps %xmm2, %xmm1",
+      "movups %xmm0, ${oo0}(${out})",
+      "movups %xmm1, ${oo1}(${out})",
+    ]
+  }
+  t + ["xorq ${outd}, ${outd}"]
 }

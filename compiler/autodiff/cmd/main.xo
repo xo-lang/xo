@@ -1,0 +1,45 @@
+// CLI tool generating pure-Xo RMSNorm forward and compiler-derived backward
+// MSL & GLSL kernels into an output directory (`xo run compiler/autodiff/cmd DIR`).
+
+use github.com/xo-lang/xo/compiler/autodiff
+use github.com/xo-lang/xo/compiler/check
+
+const PURE_XO_RMSNORM: Str = """use std/ndarray
+
+/// Pure-Xo RMSNorm forward over shaped tensor views.
+///
+/// @kernel_fn
+/// @shape x: [T, D]
+/// @shape w: [D]
+/// @shape return: [T, D]
+pub fn fwd_rmsnorm(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32, plus_one: UInt32) -> ndarray.NdArray[Float32] {
+  let x2 = x * x
+  let ms = x2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  let w_eff = if plus_one != 0 { w + Float32(1.0) } else { w }
+  x * inv * w_eff
+}
+"""
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let dir = if args.len() >= 1 { args[0] } else { "." }
+  let fwd = autodiff.extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm") ?? e => fault("${e}")
+  let bwd = autodiff.derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")
+
+  let msl_fwd = autodiff.lower_gpu_kernel(fwd, autodiff.msl_target())
+  let msl_bwd = autodiff.lower_gpu_kernel(bwd, autodiff.msl_target())
+  let glsl_fwd = autodiff.lower_gpu_kernel(fwd, autodiff.glsl_target())
+  let glsl_bwd = autodiff.lower_gpu_kernel(bwd, autodiff.glsl_target())
+
+  // Double-check ADR 0770 signature check on generated kernels
+  let _mf = check.metal_kernel_sigs(msl_fwd)
+  let _mb = check.metal_kernel_sigs(msl_bwd)
+  let _gf = check.glsl_kernel_sigs(glsl_fwd)
+  let _gb = check.glsl_kernel_sigs(glsl_bwd)
+
+  os.fs.write("${dir}/rms_derived.metal", "${msl_fwd}\n${msl_bwd}".bytes()) ?? e => fault("${e}")
+  os.fs.write("${dir}/fwd_rmsnorm.comp", glsl_fwd.bytes()) ?? e => fault("${e}")
+  os.fs.write("${dir}/bwd_rmsnorm.comp", glsl_bwd.bytes()) ?? e => fault("${e}")
+  os.stdio.println("emitted rms_derived.metal, fwd_rmsnorm.comp, bwd_rmsnorm.comp into ${dir}")
+}

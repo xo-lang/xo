@@ -225,9 +225,9 @@ fn is_float_name(n: Bytes) -> Bool {
   n == b"Float" || n == b"Float32"
 }
 
-/// Float16 and BFloat16, the 16 bit storage floats: held, packed,
-/// converted, printed and compared (as the floats they widen to), with
-/// no arithmetic; like Float, not a Map key.
+/// Float16 and BFloat16, the 16 bit IEEE/bfloat floats: held, packed,
+/// converted, printed, compared, and arithmetic (exact single-rounding
+/// via Float, decision 0795); like Float, not a Map key.
 fn is_half_name(n: Bytes) -> Bool {
   n == b"Float16" || n == b"BFloat16"
 }
@@ -248,7 +248,7 @@ fn (c: Checker) is_float(t: Int) -> Bool {
 }
 
 fn (c: Checker) is_numeric(t: Int) -> Bool {
-  c.is_int(t) || c.is_float(t)
+  c.is_int(t) || c.is_float(t) || c.is_half(t)
 }
 
 fn (c: Checker) is_interface(t: Int) -> Bool {

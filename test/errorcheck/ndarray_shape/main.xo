@@ -1,0 +1,94 @@
+// XO1530, XO1531, XO1532: static & symbolic NdArray shape checks (decision 0794).
+use std/ndarray
+
+/// @kernel_source: K
+struct MoeLoraBufs {
+  /// @shape: [M, R, I]
+  a: ndarray.NdArray[Float32]
+  /// @shape: [M, H, R]
+  b: ndarray.NdArray[Float32]
+}
+
+const K: Str = ""
+
+/// @shape x: [T, I]
+/// @shape a: [M, R, I]
+/// @shape b: [M, H, R]
+/// @shape return: [T, H]
+fn lora_project(x: ndarray.NdArray[Float32], a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  let y = ndarray.NdArray[Float32].zeros([2, 8])
+  y.dyn()
+}
+
+/// @shape a: [M, I, R]
+/// @shape return: [M, R, I]
+fn missing_permute(a: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  a // ERROR XO1530 "symbolic dimension .I. does not match .R."
+}
+
+/// @shape a: [M, I, R]
+/// @shape return: [M, R, I]
+fn fixed_permute(a: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  a.permute([0, 2, 1])
+}
+
+fn good() {
+  let a = ndarray.NdArray[Float32].zeros([2, 3])
+  let b = ndarray.NdArray[Float32].zeros([3, 4])
+  let c = ndarray.matmul(a, b)
+  let _r = ndarray.matmul(c, ndarray.NdArray[Float32].zeros([4, 5]))
+
+  // Zero-copy transpose makes [4, 3] compatible with [2, 3]
+  let bt = ndarray.NdArray[Float32].zeros([4, 3]).transpose()
+  let _ab = ndarray.matmul(a, bt)
+
+  // Dynamic dim escape hatch (`DYN` and `.dyn()`)
+  let dyn_w = ndarray.NdArray[Float32].zeros([ndarray.DYN, 4])
+  let _m = ndarray.matmul(a, dyn_w)
+  let v = ndarray.NdArray[Float32].zeros([9])
+  let _ok = ndarray.matmul(a, v.dyn())
+
+  // Valid RMSNorm & MoE LoRA with permute [M, I, R] -> [M, R, I]
+  let x = ndarray.NdArray[Float32].zeros([2, 4])
+  let w = ndarray.NdArray[Float32].zeros([4])
+  let _y = ndarray.rmsnorm(x, w, Float32(0.000001), true)
+
+  let raw_a = ndarray.NdArray[Float32].zeros([4, 8, 2]) // [M, I, R]
+  let lora = MoeLoraBufs{
+    a: raw_a.permute([0, 2, 1]), // [M, R, I] = [4, 2, 8]
+    b: ndarray.NdArray[Float32].zeros([4, 16, 2]), // [M, H, R] = [4, 16, 2]
+  }
+  let _proj = lora_project(ndarray.NdArray[Float32].zeros([3, 8]), lora.a, lora.b)
+}
+
+fn bad() {
+  let a = ndarray.NdArray[Float32].zeros([2, 3])
+  let b_bad = ndarray.NdArray[Float32].zeros([4, 5])
+  let _c = ndarray.matmul(a, b_bad) // ERROR XO1530 "shape mismatch on dimension .K."
+
+  let v1 = ndarray.NdArray[Float32].zeros([4])
+  let _r = ndarray.matmul(v1, a) // ERROR XO1531 "rank mismatch: expected rank 2"
+
+  // RMSNorm weight dim mismatch and rank mismatch
+  let w_bad = ndarray.NdArray[Float32].zeros([5])
+  let _rm = ndarray.rmsnorm(a, w_bad, Float32(0.000001), true) // ERROR XO1530 "shape mismatch on dimension .D."
+  let _rm2 = ndarray.rmsnorm(a, a, Float32(0.000001), false) // ERROR XO1531 "rank mismatch"
+
+  // MoE LoRA layout bug: unpermuted [M, I, R] = [4, 8, 2] paired with [M, H, R] = [4, 16, 2]
+  let _bad_lit = MoeLoraBufs{
+    a: ndarray.NdArray[Float32].zeros([4, 8, 2]),
+    b: ndarray.NdArray[Float32].zeros([4, 16, 2]), // ERROR XO1530 "shape mismatch on dimension .R."
+  }
+
+  // Invalid reshape & permute
+  let _rs = a.reshape([2, 2]).ignore_err("bad shape test") // ERROR XO1532 "cannot reshape"
+  let _pm = a.permute([0, 0]) // ERROR XO1532 "duplicate axis 0"
+  let _ax = a.squeeze(0) // ERROR XO1532 "cannot squeeze axis 0 of size 2"
+}
+
+fn main() {
+  good()
+  bad()
+  let _ = fixed_permute(ndarray.NdArray[Float32].zeros([2, 8, 4]))
+  let _ = missing_permute(ndarray.NdArray[Float32].zeros([2, 8, 4]))
+}

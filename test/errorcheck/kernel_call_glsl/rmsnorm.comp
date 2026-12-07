@@ -1,0 +1,30 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer BufX { float x[]; };
+layout(set = 0, binding = 1) readonly buffer BufW { float w[]; };
+layout(set = 0, binding = 2) writeonly buffer BufOut { float out_buf[]; };
+
+layout(push_constant) uniform Params {
+  uint H;
+  uint eps_bits;
+  uint n_rows;
+} p;
+
+void main() {
+  uint row = gl_WorkGroupID.y;
+  if (row >= p.n_rows) return;
+  uint base = row * p.H;
+  float total = 0.0;
+  for (uint i = gl_LocalInvocationID.x; i < p.H; i += 64u) {
+    float v = x[base + i];
+    total += v * v;
+  }
+  total = subgroupAdd(total);
+  float r = inversesqrt(total / float(p.H) + uintBitsToFloat(p.eps_bits));
+  for (uint i = gl_LocalInvocationID.x; i < p.H; i += 64u) {
+    out_buf[base + i] = x[base + i] * r * w[i];
+  }
+}

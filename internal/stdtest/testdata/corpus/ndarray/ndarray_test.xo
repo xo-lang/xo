@@ -1,0 +1,152 @@
+// Public API corpus for std/ndarray (decision 0794): exercises every
+// exported constructor, accessor, view transform, in-place mutation,
+// dtype conversion, reduction, and NN kernel on real values.
+
+use std/ndarray
+use std/region
+
+test "ndarray constructors, indexing, and metadata" {
+  let z0 = ndarray.zeros[Float32]([2, 3])
+  let z1 = ndarray.NdArray[Float32].zeros([2, 3])
+  expect(z0.ndim()) == 2
+  expect(z1.shape()) == [2, 3]
+  expect(z0.dim(1)) == 3
+  expect(z0.strides()) == [3, 1]
+  expect(z0.offset()) == 0
+  expect(z0.numel()) == 6
+  expect(z0.is_empty()) == false
+  expect(z0.is_contiguous()) == true
+  expect(z0.dyn().shape()) == [2, 3]
+
+  let f0 = ndarray.full[Float32]([2, 2], Float32(3.5))
+  let f1 = ndarray.NdArray[Float32].full([2, 2], Float32(3.5))
+  expect(f0.at2(1, 0)) == Float32(3.5)
+  expect(f1.at([0, 1])) == Float32(3.5)
+  expect(f1.get([0, 1])) == Some(Float32(3.5))
+  expect(f1.get([5, 5])) == None
+  expect(f1.flat_at(3)) == Float32(3.5)
+
+  let xs: List[Float32] = [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
+  let a = ndarray.from_list(xs, [2, 2]) ?? e => fault(e)
+  let b = ndarray.NdArray[Float32].from_list(xs, [2, 2]) ?? e => fault(e)
+  let v = a.as_view()
+  let c = ndarray.from_view(v, [2, 2]) ?? e => fault(e)
+  let d = ndarray.NdArray[Float32].from_view(v, [2, 2]) ?? e => fault(e)
+  let raw = a.as_bytes()
+  let e_arr = ndarray.from_bytes[Float32](raw, [2, 2]) ?? e => fault(e)
+  let f_arr = ndarray.NdArray[Float32].from_bytes(raw, [2, 2]) ?? e => fault(e)
+  let st = ndarray.from_strided(v, 0, [2, 2], [2, 1]) ?? e => fault(e)
+  expect(b.to_list()) == xs
+  expect(c.at2(0, 1)) == Float32(2.0)
+  expect(d.at2(1, 1)) == Float32(4.0)
+  expect(e_arr.at2(1, 0)) == Float32(3.0)
+  expect(f_arr.at2(0, 0)) == Float32(1.0)
+  expect(st.at2(1, 1)) == Float32(4.0)
+
+  os.fs.write("nd_corpus_region.bin", raw) ?? err => fault("${err}")
+  let reg = region.map(os.fs, "nd_corpus_region.bin") ?? err => fault("${err}")
+  let rg = ndarray.from_region[Float32](reg, 0, [2, 2]) ?? err => fault(err)
+  expect(rg.at2(1, 0)) == Float32(3.0)
+
+  let v1 = a.row(1)
+  expect(v1.at1(0)) == Float32(3.0)
+  expect(v1.at1(1)) == Float32(4.0)
+
+  let t3 = ndarray.ones_f32([1, 2, 2])
+  expect(t3.at3(0, 1, 1)) == Float32(1.0)
+  expect(ndarray.ones_f64([2, 2]).at2(1, 1)) == 1.0
+  expect(ndarray.eye_f32(2).at2(0, 0)) == Float32(1.0)
+  expect(ndarray.eye_f32(2).at2(0, 1)) == Float32(0.0)
+  expect(ndarray.eye_f64(2).at2(1, 1)) == 1.0
+  let rn = ndarray.randn_f32([2, 4], 1.0, 42)
+  expect(rn.shape()) == [2, 4]
+
+  let qw = ndarray.zeros[UInt32]([2, 4])
+  let qs = ndarray.full[UInt16]([2, 1], UInt16(0x3f80))
+  let qb = ndarray.zeros[UInt16]([2, 1])
+  let qt = ndarray.new_qtensor(qw, qs, qb, 4, 32) ?? err => fault(err)
+  expect(qt.bits) == 4
+}
+
+test "ndarray views, mutations, conversions, and kernels" {
+  let a = ndarray.from_list([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2]) ?? e => fault(e)
+  let ix = a.index_axis(0, 1)
+  expect(ix.at1(0)) == Float32(3.0)
+  let sa = a.slice_axis(1, 0, 1)
+  expect(sa.shape()) == [2, 1]
+  let sl = a.slice([(0, 2), (1, 2)])
+  expect(sl.at2(1, 0)) == Float32(4.0)
+  let sw = a.swap_axes(0, 1)
+  expect(sw.at2(0, 1)) == Float32(3.0)
+  let tr = a.transpose()
+  expect(tr.is_contiguous()) == false
+  expect(tr.contiguous().is_contiguous()) == true
+  let t3 = ndarray.ones_f32([1, 2, 3])
+  expect(t3.permute([2, 0, 1]).shape()) == [3, 1, 2]
+  let un = a.unsqueeze(0)
+  expect(un.shape()) == [1, 2, 2]
+  expect(un.squeeze(0).shape()) == [2, 2]
+  let v1 = ndarray.from_list([Float32(10.0), Float32(20.0)], [1, 2]) ?? e => fault(e)
+  let br = v1.broadcast_to([2, 2]) ?? e => fault(e)
+  expect(br.at2(1, 1)) == Float32(20.0)
+  let rv = a.reshape_view([4]) ?? e => fault(e)
+  expect(rv.at1(3)) == Float32(4.0)
+  let rs = rv.reshape([2, ndarray.DYN]) ?? e => fault(e)
+  expect(rs.shape()) == [2, 2]
+
+  var m = ndarray.zeros[Float32]([2, 2])
+  m.set([0, 1], Float32(7.0))
+  expect(m.at2(0, 1)) == Float32(7.0)
+  m.set2(1, 0, Float32(9.0))
+  expect(m.at2(1, 0)) == Float32(9.0)
+  m.fill(Float32(2.0))
+  expect(m.at2(1, 1)) == Float32(2.0)
+  m.copy_from(a) ?? e => fault(e)
+  expect(m.at2(1, 1)) == Float32(4.0)
+  m.add_ip(a)
+  expect(m.at2(0, 0)) == Float32(2.0)
+  m.scale_ip(Float32(0.5))
+  expect(m.at2(0, 0)) == Float32(1.0)
+  m.axpy_ip(Float32(2.0), a)
+  expect(m.at2(0, 0)) == Float32(3.0)
+
+  var m1 = ndarray.zeros[Float32]([3])
+  m1.set1(1, Float32(5.0))
+  expect(m1.at1(1)) == Float32(5.0)
+  var m3 = ndarray.zeros[Float32]([1, 2, 2])
+  m3.set3(0, 1, 1, Float32(6.0))
+  expect(m3.at3(0, 1, 1)) == Float32(6.0)
+
+  let h = a.to_f16()
+  expect(ndarray.f16_to_f32(h).at2(0, 1)) == Float32(2.0)
+  let bf = a.to_bf16()
+  expect(ndarray.bf16_to_f32(bf).at2(1, 0)) == Float32(3.0)
+  let f64 = a.to_f64()
+  expect(f64.to_f32().at2(1, 1)) == Float32(4.0)
+
+  let mm0 = ndarray.matmul(a, a)
+  let mm1 = a.matmul(a)
+  expect(mm0.at2(0, 0)) == Float32(7.0)
+  expect(mm1.at2(1, 1)) == Float32(22.0)
+  let mm64 = ndarray.matmul_f64(f64, f64)
+  expect(mm64.at2(0, 1)) == 10.0
+
+  expect(ndarray.add(a, a).at2(1, 1)) == Float32(8.0)
+  expect(ndarray.sub(a, a).at2(1, 1)) == Float32(0.0)
+  expect(ndarray.mul(a, a).at2(1, 1)) == Float32(16.0)
+  expect(a.scale(Float32(3.0)).at2(0, 1)) == Float32(6.0)
+
+  expect(a.sum()) == 10.0
+  expect(a.sum_axis(1, false).at1(0)) == Float32(3.0)
+  expect(a.mean_axis(1, true).at2(1, 0)) == Float32(3.5)
+  expect(a.max_axis(1, false).at1(0)) == Float32(2.0)
+  expect(a.sum_last(false).at1(1)) == Float32(7.0)
+
+  let si = ndarray.silu(a)
+  expect(si.shape()) == [2, 2]
+  let sm = ndarray.softmax(a, -1)
+  expect(sm.sum_axis(1, false).at1(0) > Float32(0.99)) == true
+  let w = ndarray.ones_f32([2])
+  let rn = ndarray.rmsnorm(a, w, Float32(1.0e-5), false)
+  expect(rn.shape()) == [2, 2]
+}

@@ -220,9 +220,11 @@ fn (var c: Checker) check_fn_decl(fd: parser.FnDecl, fo: Int) {
     }
   }
   c.param_vars[fo] = pvs
+  c.shape_fn_enter(fd, fo, pvs)
   c.check_clauses(fd, fo)
   if let Some(b) = fd.body {
     c.block(b, c.body_want(cx))
+    c.shape_check_fn_tail(b)
     c.bodies.push(BodyRef{file: c.cur_file, body: b})
   }
   c.finish_groups(cx)
@@ -1688,6 +1690,7 @@ fn (var c: Checker) stmt(s: Stmt) {
         }
         Some(v) => {
           c.check(v, w)
+          c.shape_check_return(v)
         }
       }
     }
@@ -1907,6 +1910,7 @@ fn (var c: Checker) let_stmt(span: Span, pattern: Pattern, typ: Type?, value: Ex
       c.objs[v].let_value = [value]
       c.note_spawn_binding(value, v)
       c.note_group_binding(value, v)
+      c.shape_note_local(v, value)
     }
   }
 }
@@ -1975,6 +1979,7 @@ fn (var c: Checker) var_stmt(name: Ident, typ: Type?, value: Expr) {
   c.objs[v].vctx = c.ctx
   c.note_spawn_binding(value, v)
   c.note_group_binding(value, v)
+  c.shape_note_local(v, value)
 }
 
 // ---------------------------------------------------------------------------
@@ -2021,6 +2026,7 @@ fn (var c: Checker) assign(span: Span, op: parser.Kind, target: Expr, value: Exp
   c.require_mutable(target, "XO0502", "assignment")
   if op == parser.Kind.Assign {
     c.check_ty(value, tt)
+    c.shape_assign(target, value, span)
     return
   }
   let bop = compound_op(op)
@@ -2444,7 +2450,7 @@ fn (var c: Checker) finish_groups(x: Int) {
 /// assignment to a number or Str element its fix: `m.update(k, ZERO,
 /// fn(var e) { e op= v })`, which starts a missing key at ZERO.
 fn (var c: Checker) map_update_fix(d: Int, t: Int, m: Expr, k: Expr, compound: Bool) {
-  let zero = if c.is_prelude(t, "Str") { "\"\"" } else if c.is_float(t) { "0.0" } else if c.is_int(t) { "0" } else { "" }
+  let zero = if c.is_prelude(t, "Str") { "\"\"" } else if c.is_float(t) || c.is_half(t) { "0.0" } else if c.is_int(t) { "0" } else { "" }
   if !compound || zero.is_empty() {
     c.note(d, "use `m.update(k, init, fn(var v) { ... })`, or assign the whole value with `m[k] = v` (core 3.6)")
     return

@@ -13631,3 +13631,135 @@ fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
 - A test's FakeProc records the tree's kill and signals as `Child.kill_group` does ("KILL group") and lists nothing;
   a recording keeps the listing, the walk's result and the job's answers, and a replay signals nothing. On wasm every
   call returns `ProcErr.Io` "process trees are not supported on this system".
+
+## 97. std/ndarray
+
+Shaped N-dimensional tensor views over `Packed` numeric buffers with value
+semantics via copy-on-write (CoW), zero-copy views/transposes, static shape
+contracts (decision 0794), GPU/storage buffer interop, and pure-Xo reference ops.
+
+```xo
+const DYN: Int = -1
+struct NdArray[T: Packed] { ... }
+struct QTensor { pub w: NdArray[UInt32], pub scales: NdArray[UInt16], pub biases: NdArray[UInt16], pub bits: Int, pub group_size: Int, pub logical_shape: List[Int] }
+
+fn zeros[T: Packed](shape: List[Int]) -> NdArray[T]
+fn full[T: Packed](shape: List[Int], val: T) -> NdArray[T]
+fn from_list[T: Packed](xs: List[T], shape: List[Int]) -> NdArray[T] ! Str
+fn from_view[T: Packed](v: View[T], shape: List[Int]) -> NdArray[T] ! Str
+fn from_bytes[T: Packed](b: Bytes, shape: List[Int]) -> NdArray[T] ! Str
+fn from_strided[T: Packed](v: View[T], off: Int, shape: List[Int], str: List[Int]) -> NdArray[T] ! Str
+fn from_region[T: Packed](reg: region.Region, byte_off: Int, shape: List[Int]) -> NdArray[T] ! Str
+fn ones_f32(shape: List[Int]) -> NdArray[Float32]
+fn ones_f64(shape: List[Int]) -> NdArray[Float]
+fn eye_f32(n: Int) -> NdArray[Float32]
+fn eye_f64(n: Int) -> NdArray[Float]
+fn randn_f32(shape: List[Int], seed: UInt64 = 1, std: Float = 1.0) -> NdArray[Float32]
+fn new_qtensor(w: NdArray[UInt32], scales: NdArray[UInt16], biases: NdArray[UInt16], bits: Int, group_size: Int) -> QTensor ! Str
+
+fn (a: NdArray[T]) ndim() -> Int
+fn (a: NdArray[T]) shape() -> List[Int]
+fn (a: NdArray[T]) dim(axis: Int) -> Int
+fn (a: NdArray[T]) strides() -> List[Int]
+fn (a: NdArray[T]) offset() -> Int
+fn (a: NdArray[T]) numel() -> Int
+fn (a: NdArray[T]) is_empty() -> Bool
+fn (a: NdArray[T]) is_contiguous() -> Bool
+fn (a: NdArray[T]) dyn() -> NdArray[T]
+fn (a: NdArray[T]) at(idx: List[Int]) -> T
+fn (a: NdArray[T]) at1(i: Int) -> T
+fn (a: NdArray[T]) at2(r: Int, c: Int) -> T
+fn (a: NdArray[T]) at3(b: Int, r: Int, c: Int) -> T
+fn (a: NdArray[T]) flat_at(i: Int) -> T
+fn (a: NdArray[T]) index_axis(axis: Int, idx: Int) -> NdArray[T]
+fn (a: NdArray[T]) row(i: Int) -> NdArray[T]
+fn (a: NdArray[T]) slice_axis(axis: Int, lo: Int, hi: Int) -> NdArray[T]
+fn (a: NdArray[T]) slice(ranges: List[(Int, Int)]) -> NdArray[T]
+fn (a: NdArray[T]) swap_axes(ax0: Int, ax1: Int) -> NdArray[T]
+fn (a: NdArray[T]) transpose() -> NdArray[T]
+fn (a: NdArray[T]) permute(axes: List[Int]) -> NdArray[T]
+fn (a: NdArray[T]) squeeze(axis: Int) -> NdArray[T]
+fn (a: NdArray[T]) unsqueeze(axis: Int) -> NdArray[T]
+fn (a: NdArray[T]) broadcast_to(target: List[Int]) -> NdArray[T]
+fn (a: NdArray[T]) reshape_view(new_shape: List[Int]) -> NdArray[T] ! Str
+fn (a: NdArray[T]) reshape(new_shape: List[Int]) -> NdArray[T] ! Str
+fn (a: NdArray[T]) contiguous() -> NdArray[T]
+fn (a: NdArray[T]) as_view() -> View[T]
+fn (a: NdArray[T]) as_bytes() -> Bytes
+fn (a: NdArray[T]) to_list() -> List[T]
+
+fn (var a: NdArray[T]) set(idx: List[Int], val: T)
+fn (var a: NdArray[T]) set1(i: Int, val: T)
+fn (var a: NdArray[T]) set2(r: Int, c: Int, val: T)
+fn (var a: NdArray[T]) set3(b: Int, r: Int, c: Int, val: T)
+fn (var a: NdArray[T]) fill(val: T)
+fn (var a: NdArray[T]) copy_from(src: NdArray[T])
+
+fn f16_to_f32(a: NdArray[Float16]) -> NdArray[Float32]
+fn bf16_to_f32(a: NdArray[BFloat16]) -> NdArray[Float32]
+fn (a: NdArray[Float32]) to_f16() -> NdArray[Float16]
+fn (a: NdArray[Float32]) to_bf16() -> NdArray[BFloat16]
+fn (a: NdArray[Float32]) to_f64() -> NdArray[Float]
+fn (a: NdArray[Float]) to_f32() -> NdArray[Float32]
+
+fn matmul(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32]
+fn matmul_f64(a: NdArray[Float], b: NdArray[Float]) -> NdArray[Float]
+fn add(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32]
+fn sub(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32]
+fn mul(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32]
+fn (a: NdArray[Float32]) scale(s: Float32) -> NdArray[Float32]
+fn (var a: NdArray[Float32]) add_ip(b: NdArray[Float32])
+fn (var a: NdArray[Float32]) scale_ip(s: Float32)
+fn (var a: NdArray[Float32]) axpy_ip(alpha: Float32, x: NdArray[Float32])
+fn (a: NdArray[Float32]) sum() -> Float
+fn (a: NdArray[Float32]) sum_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32]
+fn (a: NdArray[Float32]) mean_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32]
+fn (a: NdArray[Float32]) max_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32]
+fn (a: NdArray[Float32]) sum_last(keep_dims: Bool = false) -> NdArray[Float32]
+fn silu(a: NdArray[Float32]) -> NdArray[Float32]
+fn softmax(a: NdArray[Float32], axis: Int = -1) -> NdArray[Float32]
+fn rmsnorm(x: NdArray[Float32], w: NdArray[Float32], eps: Float32, plus_one: Bool) -> NdArray[Float32]
+```
+
+## 98. std/simd
+
+Explicit 128-bit SIMD vector value types (`Vec4[T]`, `Vec8[T]`, `Vec16[T]`,
+`F32x4`, `I32x4`, `U16x8`, `F16x8`, `BF16x8`, `U8x16`) and hardware-accelerated
+bulk slice kernels over `View[T]`, `NumBuf[T]`, and `Bytes` (NEON on arm64,
+SSE on amd64, vector IR on LLVM, portable Xo on wasm and riscv64; decision 0795).
+Pure.
+
+```xo
+struct Vec4[T: Packed] { x0: T, x1: T, x2: T, x3: T }
+struct Vec8[T: Packed] { lo: Vec4[T], hi: Vec4[T] }
+struct Vec16[T: Packed] { lo: Vec8[T], hi: Vec8[T] }
+struct F32x4 { x0: Float32, x1: Float32, x2: Float32, x3: Float32 }
+struct I32x4 { x0: Int32, x1: Int32, x2: Int32, x3: Int32 }
+struct U16x8 { lo: UInt64, hi: UInt64 }
+struct F16x8 { lo: UInt64, hi: UInt64 }
+struct BF16x8 { lo: UInt64, hi: UInt64 }
+struct U8x16 { lo: UInt64, hi: UInt64 }
+
+// Vec4 / Vec8 / Vec16: splat, new/from_halves, load(src, offset), lane, with_lane, store(var dst, offset), to_list
+// F32x4: splat, new, load, lane, with_lane, store, to_list, add, sub, mul, div, fma, neg, abs, min, max, clamp, sqrt, sum, dot, max_lane, min_lane
+// I32x4: splat, new, load, lane, store, to_list, add, sub, mul, bit_and, bit_or, bit_xor, shl, shr, sum, to_f32x4
+// U16x8 / F16x8 / BF16x8: splat, load, from_f32x4, lane, lo_f32, hi_f32, store, to_list
+// U8x16: splat, load, load_bytes, lane, store, to_bytes, eq_mask, high_mask, any_eq, any_non_ascii
+
+fn dot_f32(a: View[Float32], b: View[Float32]) -> Float
+fn axpy_f32(var y: NumBuf[Float32], a: Float32, x: View[Float32])
+fn blend_f32(w0: Float32, a: View[Float32], w1: Float32, b: View[Float32]) -> View[Float32]
+fn scale_f32(w: Float32, a: View[Float32]) -> View[Float32]
+fn add_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+fn sub_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+fn max_abs_f32(x: View[Float32]) -> Float32
+fn quantize_q8_sym(x: View[Float32]) -> (View[Int8], Float32)
+fn q4_dequant_row(packed_q4: Bytes, scale: Float32, bias: Float32, n_elems: Int) -> View[Float32]
+fn q4_dequant_groups(packed_q4: View[UInt32], scales: View[BFloat16], biases: View[BFloat16], group_size: Int) -> View[Float32]
+fn find_non_ascii(b: Bytes, start: Int = 0) -> Int
+fn find_byte(b: Bytes, target: UInt8, start: Int = 0) -> Int
+fn find_any_byte2(b: Bytes, a: UInt8, b2: UInt8, start: Int = 0) -> Int
+fn count_byte(b: Bytes, target: UInt8) -> Int
+fn bytes_eq_mask16(b: Bytes, offset: Int, target: UInt8) -> Int
+```

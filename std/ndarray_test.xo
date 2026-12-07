@@ -1,0 +1,185 @@
+// Unit tests for std/ndarray (decision 0794): value semantics via CoW,
+// zero-copy views/slices/transposes/permutes, Float16/BFloat16/Bytes/Region
+// interop, QTensor descriptors, and matmul/broadcast/rmsnorm ops.
+
+use std/region
+use std/testing
+
+fn f32s(xs: List[Float]) -> List[Float32] {
+  var out: List[Float32] = []
+  for x in xs { out.push(Float32(x)) }
+  out
+}
+
+fn abs_f(x: Float) -> Float {
+  if x < 0.0 { -x } else { x }
+}
+
+test "ndarray: constructors, shape/strides, and element indexing" {
+  let a = NdArray.from_list(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [2, 3])?
+  expect(a.ndim()) == 2
+  expect(a.shape()) == [2, 3]
+  expect(a.strides()) == [3, 1]
+  expect(a.numel()) == 6
+  expect(a.is_contiguous()) == true
+  expect(a.at2(0, 0)) == Float32(1.0)
+  expect(a.at2(1, 2)) == Float32(6.0)
+  expect(a.at([1, 1])) == Float32(5.0)
+  expect(a.get([2, 0])) == None
+
+  let z = NdArray[Float32].zeros([2, 2])
+  expect(z.to_list()) == f32s([0.0, 0.0, 0.0, 0.0])
+  let z2 = zeros[Float32]([2, 2])
+  expect(z2.to_list()) == f32s([0.0, 0.0, 0.0, 0.0])
+  let id = eye_f32(3)
+  expect(id.at2(0, 0)) == Float32(1.0)
+  expect(id.at2(0, 1)) == Float32(0.0)
+  expect(id.at2(2, 2)) == Float32(1.0)
+}
+
+test "ndarray: zero-copy transpose, 3D [M, R, I] <-> [M, I, R] permute, slice, and reshape" {
+  // 2x3 -> 3x2 zero-copy transpose shares the same underlying view buffer
+  let a = NdArray.from_list(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [2, 3])?
+  let at = a.transpose()
+  expect(at.shape()) == [3, 2]
+  expect(at.strides()) == [1, 3]
+  expect(at.is_contiguous()) == false
+  expect(at.at2(0, 1)) == Float32(4.0)
+  expect(at.at2(2, 0)) == Float32(3.0)
+  expect(at.to_list()) == f32s([1.0, 4.0, 2.0, 5.0, 3.0, 6.0])
+
+  // 3D LoRA permutation: [M=2, R=2, I=3] -> [M=2, I=3, R=2]
+  var vals: List[Float32] = []
+  for i in 0..12 { vals.push(Float32(Float(i + 1))) }
+  let w_mri = NdArray.from_list(vals, [2, 2, 3])?
+  let w_mir = w_mri.permute([0, 2, 1])
+  expect(w_mir.shape()) == [2, 3, 2]
+  expect(w_mir.strides()) == [6, 1, 3]
+  expect(w_mir.is_contiguous()) == false
+  for m in 0..2 {
+    for r in 0..2 {
+      for k in 0..3 {
+        expect(w_mir.at3(m, k, r)) == w_mri.at3(m, r, k)
+      }
+    }
+  }
+  // Export contiguous GPU bytes in [M, I, R] layout
+  let mir_bytes = w_mir.as_bytes()
+  let mir_reloaded = NdArray[Float32].from_bytes(mir_bytes, [2, 3, 2])?
+  expect(mir_reloaded.is_contiguous()) == true
+  expect(mir_reloaded.at3(1, 2, 1)) == w_mri.at3(1, 1, 2)
+
+  // Slicing and row extraction are zero-copy views
+  let r1 = a.row(1)
+  expect(r1.shape()) == [3]
+  expect(r1.at1(2)) == Float32(6.0)
+  let sl = a.slice_axis(1, 1, 3)
+  expect(sl.shape()) == [2, 2]
+  expect(sl.at2(0, 0)) == Float32(2.0)
+  expect(sl.at2(1, 1)) == Float32(6.0)
+
+  // Reshape with DYN (-1)
+  let rs = a.reshape([DYN, 2])?
+  expect(rs.shape()) == [3, 2]
+  expect(rs.at2(2, 1)) == Float32(6.0)
+  expect(at.reshape_view([6]).is_err()) == true
+  let rs2 = at.reshape([DYN, 3])?
+  expect(rs2.shape()) == [2, 3]
+}
+
+test "ndarray: value semantics via copy-on-write across shared, sliced, and transposed views" {
+  let a = NdArray.from_list(f32s([1.0, 2.0, 3.0, 4.0]), [2, 2])?
+  var b = a
+  b.set2(0, 1, Float32(99.0))
+  expect(a.at2(0, 1)) == Float32(2.0)
+  expect(b.at2(0, 1)) == Float32(99.0)
+
+  // Mutating a transposed view does not mutate original and produces contiguous layout
+  var bt = a.transpose()
+  bt.set2(1, 0, Float32(42.0))
+  expect(a.at2(0, 1)) == Float32(2.0)
+  expect(bt.at2(1, 0)) == Float32(42.0)
+  expect(bt.at2(0, 1)) == Float32(3.0)
+  expect(bt.is_contiguous()) == true
+
+  // Uniquely owned contiguous array mutates cleanly across repeated sets
+  var u = NdArray[Float32].zeros([2, 2])
+  u.set2(0, 0, Float32(5.0))
+  u.set2(1, 1, Float32(7.0))
+  expect(u.to_list()) == f32s([5.0, 0.0, 0.0, 7.0])
+}
+
+test "ndarray: Float16, BFloat16, Bytes, Region, and QTensor interop" {
+  let xf = NdArray.from_list(f32s([1.5, -2.0, 0.25, 4.0]), [2, 2])?
+  let xbf = xf.to_bf16()
+  expect(xbf.shape()) == [2, 2]
+  expect(xbf.as_bytes().len()) == 8
+  let back_bf = bf16_to_f32(xbf)
+  expect(back_bf.to_list()) == f32s([1.5, -2.0, 0.25, 4.0])
+
+  let xf16 = xf.to_f16()
+  let back_f16 = f16_to_f32(xf16)
+  expect(back_f16.to_list()) == f32s([1.5, -2.0, 0.25, 4.0])
+
+  // Round-trip through Region mapped file
+  os.fs.write("nd_region.bin", xf.as_bytes()) ?? e => fault("${e}")
+  let reg = region.map(os.fs, "nd_region.bin") ?? e => fault("${e}")
+  let from_reg = from_region[Float32](reg, 0, [2, 2])?
+  expect(from_reg.to_list()) == xf.to_list()
+
+  // Q4 descriptor validation: [D_out=2, D_in=64], bits=4, group_size=64 -> w [2, 8], s/b [2, 1]
+  let qw = NdArray[UInt32].zeros([2, 8])
+  let qs = NdArray[UInt16].zeros([2, 1])
+  let qb = NdArray[UInt16].zeros([2, 1])
+  let qt = new_qtensor(qw, qs, qb, 4, 64)?
+  expect(qt.logical_shape) == [2, 64]
+  let bad_qw = NdArray[UInt32].zeros([2, 7])
+  expect(new_qtensor(bad_qw, qs, qb, 4, 64).is_err()) == true
+}
+
+test "ndarray: matmul (with transposed views), broadcasting, and pure-Xo rmsnorm" {
+  let a = NdArray.from_list(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [2, 3])?
+  let b = NdArray.from_list(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [2, 3])?
+  // [2, 3] @ [3, 2] via zero-copy b.transpose()
+  let c = a.matmul(b.transpose())
+  expect(c.shape()) == [2, 2]
+  expect(c.at2(0, 0)) == Float32(14.0)
+  expect(c.at2(0, 1)) == Float32(32.0)
+  expect(c.at2(1, 0)) == Float32(32.0)
+  expect(c.at2(1, 1)) == Float32(77.0)
+
+  // Broadcasting [2, 3] + [3]
+  let bias = NdArray.from_list(f32s([10.0, 20.0, 30.0]), [3])?
+  let ab = add(a, bias)
+  expect(ab.shape()) == [2, 3]
+  expect(ab.at2(1, 2)) == Float32(36.0)
+
+  // RMSNorm [2, 4] with [4] weights (plus_one=true, matching train_ops_test.xo)
+  let x = NdArray.from_list(f32s([0.5, -1.2, 0.8, 0.3, -0.7, 0.4, 1.5, -0.2]), [2, 4])?
+  let w = NdArray.from_list(f32s([0.1, -0.2, 0.3, 0.05]), [4])?
+  let y = rmsnorm(x, w, Float32(0.000001), true)
+  expect(y.shape()) == [2, 4]
+  let ss0 = (0.5 * 0.5 + 1.44 + 0.64 + 0.09) / 4.0 + 0.000001
+  let inv0 = 1.0 / ss0.sqrt()
+  expect(abs_f(Float(y.at2(0, 1)) - (-1.2 * inv0 * 0.8)) < 0.00001) == true
+
+  // sum_axis / mean_axis / max_axis / silu / softmax
+  let s0 = a.sum_axis(0, false)
+  expect(s0.shape()) == [3]
+  expect(s0.to_list()) == f32s([5.0, 7.0, 9.0])
+  let m1 = a.mean_axis(1, true)
+  expect(m1.shape()) == [2, 1]
+  expect(m1.at2(0, 0)) == Float32(2.0)
+  expect(m1.at2(1, 0)) == Float32(5.0)
+  let mx0 = a.max_axis(0, false)
+  expect(mx0.to_list()) == f32s([4.0, 5.0, 6.0])
+
+  let sv = silu(NdArray.from_list(f32s([0.0, 1.0]), [2])?)
+  expect(abs_f(Float(sv.at1(0))) < 0.00001) == true
+  expect(abs_f(Float(sv.at1(1)) - 0.73105858) < 0.0001) == true
+
+  let sm = softmax(NdArray.from_list(f32s([1.0, 2.0, 3.0]), [1, 3])?, -1)
+  expect(sm.shape()) == [1, 3]
+  expect(abs_f(Float(sm.at2(0, 0) + sm.at2(0, 1) + sm.at2(0, 2)) - 1.0) < 0.00001) == true
+  expect(sm.at2(0, 2) > sm.at2(0, 1) && sm.at2(0, 1) > sm.at2(0, 0)) == true
+}

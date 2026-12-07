@@ -1,0 +1,204 @@
+// Unit tests for GLSL (`.comp`) and SPIR-V (`.spv`) kernel signature readers
+// covering real compute shader signatures from Vulkan LLM pipelines.
+
+const SPV_RMSNORM: Bytes = embed("testdata/rmsnorm.spv")
+const SPV_ADD: Bytes = embed("testdata/add.spv")
+const SPV_ATTN_F16: Bytes = embed("testdata/attn_f16.spv")
+
+fn vk_buf_text(sig: KernelSig) -> Str {
+  var parts: List[Str] = []
+  for b in sig.bufs {
+    parts.push("${b.index}:${b.name}:${b.elem}:${if b.written { "w" } else { "r" }}")
+  }
+  parts.join(" ")
+}
+
+test "kernelsig_vk: GLSL rmsnorm and rmsnorm_bf16" {
+  let rms = """#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufX { float x[]; };
+layout(set = 0, binding = 1) readonly buffer BufW { float w[]; };
+layout(set = 0, binding = 2) writeonly buffer BufOut { float out_buf[]; };
+layout(push_constant) uniform Params {
+  uint H;
+  uint eps_bits;
+  uint n_rows;
+} p;
+void main() {
+  uint row = gl_WorkGroupID.y;
+  if (row >= p.n_rows) return;
+  float total = 0.0;
+  for (uint i = gl_LocalInvocationID.x; i < p.H; i += 64u) {
+    total += x[row * p.H + i];
+  }
+  float r = inversesqrt(total / float(p.H) + uintBitsToFloat(p.eps_bits));
+  out_buf[row] = r * w[0];
+}"""
+  let s = glsl_kernel_sigs(rms)
+  expect(s.len()) == 1
+  expect(s[0].name) == "main"
+  expect(vk_buf_text(s[0])) == "0:x:float:r 1:w:float:r 2:out_buf:float:w"
+  expect(s[0].params) == 3
+  expect(s[0].kinds) == "ufu"
+
+  let rms_bf16 = """#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufX { float x[]; };
+layout(set = 0, binding = 1) readonly buffer BufW { uint w[]; };
+layout(set = 0, binding = 2) writeonly buffer BufOut { float out_buf[]; };
+layout(push_constant) uniform Params {
+  uint H;
+  uint eps_bits;
+  uint n_rows;
+} p;
+void main() {
+  uint row = gl_WorkGroupID.y;
+  if (row >= p.n_rows) return;
+  float eps = uintBitsToFloat(p.eps_bits);
+  out_buf[row] = x[row * p.H] + float(w[0]) + eps;
+}"""
+  let sb = glsl_kernel_sigs(rms_bf16)
+  expect(vk_buf_text(sb[0])) == "0:x:float:r 1:w:uint:r 2:out_buf:float:w"
+  expect(sb[0].params) == 3
+  expect(sb[0].kinds) == "ufu"
+}
+
+test "kernelsig_vk: GLSL attention_f16, flash_attn_f16, gemm_q4_k, q35_delta, add" {
+  let attn_f16 = """#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufQ { float q[]; };
+layout(set = 0, binding = 1) readonly buffer BufK { float16_t k[]; };
+layout(set = 0, binding = 2) readonly buffer BufV { float16_t v[]; };
+layout(set = 0, binding = 3) writeonly buffer BufOut { float out_buf[]; };
+layout(push_constant) uniform Params {
+  uint n_heads;
+  uint n_kv_heads;
+  uint head_dim;
+  uint pos;
+  uint scale_bits;
+  uint n_toks;
+  uint window;
+} p;
+void main() {
+  uint h = p.n_heads + p.n_kv_heads + p.head_dim + p.pos + p.n_toks + p.window;
+  float sc = uintBitsToFloat(p.scale_bits);
+  out_buf[h] = q[0] * float(k[0]) * float(v[0]) * sc;
+}"""
+  let sa = glsl_kernel_sigs(attn_f16)[0]
+  expect(vk_buf_text(sa)) == "0:q:float:r 1:k:half:r 2:v:half:r 3:out_buf:float:w"
+  expect(sa.params) == 7
+  expect(sa.kinds) == "uuuufuu"
+
+  let flash_f16 = """#version 450
+layout(local_size_x = 32, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufQ { float q[]; };
+layout(set = 0, binding = 1) readonly buffer BufK { f16vec2 k2[]; };
+layout(set = 0, binding = 2) readonly buffer BufV { f16vec2 v2[]; };
+layout(set = 0, binding = 3) writeonly buffer BufOut { float out_buf[]; };
+layout(push_constant) uniform Params { uint n; uint scale_bits; } p;
+void main() { out_buf[p.n] = q[0] * uintBitsToFloat(p.scale_bits) + float(k2[0].x + v2[0].y); }"""
+  let sf = glsl_kernel_sigs(flash_f16)[0]
+  expect(vk_buf_text(sf)) == "0:q:float:r 1:k2:half:r 2:v2:half:r 3:out_buf:float:w"
+  expect(sf.params) == 2
+  expect(sf.kinds) == "uf"
+
+  let gemm_q4 = """#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufW { uint w[]; };
+layout(set = 0, binding = 1) readonly buffer BufX { vec4 x4[]; };
+layout(set = 0, binding = 2) buffer BufY { float y[]; };
+layout(push_constant) uniform Params {
+  uint M;
+  uint K;
+  uint x_off;
+  uint out_off;
+  uint flags;
+  uint n_toks;
+} p;
+void main() { y[p.out_off] = float(w[p.M + p.K]) + x4[p.x_off].x + float(p.flags + p.n_toks); }"""
+  let sg = glsl_kernel_sigs(gemm_q4)[0]
+  expect(vk_buf_text(sg)) == "0:w:uint:r 1:x4:float:r 2:y:float:w"
+  expect(sg.params) == 6
+  expect(sg.kinds) == "uuuuuu"
+
+  let q35 = """#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufQN { float qn[]; };
+layout(set = 0, binding = 1) readonly buffer BufKN { float kn[]; };
+layout(set = 0, binding = 2) readonly buffer BufCB { float cb[]; };
+layout(set = 0, binding = 3) readonly buffer BufA { float a_buf[]; };
+layout(set = 0, binding = 4) readonly buffer BufB { float b_buf[]; };
+layout(set = 0, binding = 5) readonly buffer BufSsmA { float ssm_a[]; };
+layout(set = 0, binding = 6) readonly buffer BufDtB { float dt_bias[]; };
+layout(set = 0, binding = 7) buffer BufState { float state[]; };
+layout(set = 0, binding = 8) writeonly buffer BufY { float y[]; };
+layout(push_constant) uniform Params {
+  uint Dk; uint Hk; uint Hv; uint Dv; uint v_off; uint C; uint n_toks;
+} p;
+void main() {
+  uint x = p.Dk + p.Hk + p.Hv + p.Dv + p.v_off + p.C + p.n_toks;
+  state[x] = qn[0] + kn[0] + cb[0] + a_buf[0] + b_buf[0] + ssm_a[0] + dt_bias[0];
+  y[x] = state[x];
+}"""
+  let sq = glsl_kernel_sigs(q35)[0]
+  expect(vk_buf_text(sq)) == "0:qn:float:r 1:kn:float:r 2:cb:float:r 3:a_buf:float:r 4:b_buf:float:r 5:ssm_a:float:r 6:dt_bias:float:r 7:state:float:w 8:y:float:w"
+  expect(sq.params) == 7
+  expect(sq.kinds) == "uuuuuuu"
+
+  let add = """#version 450
+// xo:kernel vk_add
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) buffer BufX { float x[]; };
+layout(set = 0, binding = 1) readonly buffer BufY { float y[]; };
+layout(push_constant) uniform Params { uint N; } p;
+void main() { uint g = gl_GlobalInvocationID.x; if (g < p.N) x[g] += y[g]; }"""
+  let sad = glsl_kernel_sigs(add)[0]
+  expect(sad.name) == "vk_add"
+  expect(vk_buf_text(sad)) == "0:x:float:w 1:y:float:r"
+  expect(sad.params) == 1
+  expect(sad.kinds) == "u"
+}
+
+test "kernelsig_vk: binary SPIR-V signatures match compiled rmsnorm, add, and attn_f16" {
+  let sr = spirv_kernel_sigs(SPV_RMSNORM)
+  expect(sr.len()) == 1
+  expect(sr[0].name) == "main"
+  expect(sr[0].bufs.len()) == 3
+  expect(sr[0].bufs[0].elem) == "float"
+  expect(sr[0].bufs[0].written) == false
+  expect(sr[0].bufs[1].elem) == "float"
+  expect(sr[0].bufs[1].written) == false
+  expect(sr[0].bufs[2].elem) == "float"
+  expect(sr[0].bufs[2].written) == true
+  expect(sr[0].params) == 3
+  expect(sr[0].kinds) == "ufu"
+
+  let sa = spirv_kernel_sigs(SPV_ADD)
+  expect(sa.len()) == 1
+  expect(sa[0].bufs.len()) == 2
+  expect(sa[0].bufs[0].elem) == "float"
+  expect(sa[0].bufs[0].written) == true
+  expect(sa[0].bufs[1].elem) == "float"
+  expect(sa[0].bufs[1].written) == false
+  expect(sa[0].params) == 1
+  expect(sa[0].kinds) == "u"
+
+  let sf = spirv_kernel_sigs(SPV_ATTN_F16)
+  expect(sf.len()) == 1
+  expect(sf[0].bufs.len()) == 4
+  expect(sf[0].bufs[0].elem) == "float"
+  expect(sf[0].bufs[0].written) == false
+  expect(sf[0].bufs[1].elem) == "half"
+  expect(sf[0].bufs[1].written) == false
+  expect(sf[0].bufs[2].elem) == "half"
+  expect(sf[0].bufs[2].written) == false
+  expect(sf[0].bufs[3].elem) == "float"
+  expect(sf[0].bufs[3].written) == true
+  expect(sf[0].params) == 7
+  expect(sf[0].kinds) == "uuuufuu"
+
+  expect(spirv_kernel_sigs(b"not_spirv").is_empty()) == true
+}

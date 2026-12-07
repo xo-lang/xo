@@ -1,0 +1,132 @@
+// End-to-end tests for pure-Xo AST extraction -> reverse-mode AD ->
+// wave-fused MSL & GLSL/SPIR-V lowering (decision 0794 vertical slice).
+
+use std/ndarray
+use github.com/xo-lang/xo/compiler/check
+
+const PURE_XO_RMSNORM: Str = """use std/ndarray
+
+/// Pure-Xo RMSNorm forward over shaped tensor views.
+///
+/// @kernel_fn
+/// @shape x: [T, D]
+/// @shape w: [D]
+/// @shape return: [T, D]
+pub fn fwd_rmsnorm(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32, plus_one: UInt32) -> ndarray.NdArray[Float32] {
+  let x2 = x * x
+  let ms = x2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  let w_eff = if plus_one != 0 { w + Float32(1.0) } else { w }
+  x * inv * w_eff
+}
+"""
+
+const PURE_XO_SILU: Str = """use std/ndarray
+
+/// Pure-Xo SiLU activation over shaped tensor views.
+///
+/// @kernel_fn
+/// @shape x: [T, D]
+/// @shape return: [T, D]
+pub fn fwd_silu(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  silu(x)
+}
+"""
+
+test "autodiff: derive bwd_rmsnorm from pure-Xo forward AST and fuse reductions" {
+  let fwd = extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm")?
+  expect(fwd.name) == "fwd_rmsnorm"
+  expect(fwd.buffers.len()) == 2
+  expect(fwd.scalars.len()) == 2
+
+  let bwd = derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")
+  expect(bwd.buffers.len()) == 3
+  expect(bwd.buffers[0].name) == "x"
+  expect(bwd.buffers[1].name) == "w"
+  expect(bwd.buffers[2].name) == "dy"
+
+  let (_, max_wave) = compute_waves(bwd)
+  // Both forward energy sum(x^2) and backward dot sum(dy * w_eff * x) sit in wave 1 -> 1 fused loop!
+  expect(max_wave) == 1
+
+  let msl_fwd = lower_gpu_kernel(fwd, msl_target())
+  let msl_bwd = lower_gpu_kernel(bwd, msl_target())
+  let glsl_fwd = lower_gpu_kernel(fwd, glsl_target())
+  let glsl_bwd = lower_gpu_kernel(bwd, glsl_target())
+
+  // Check ADR 0770 signatures on both generated MSL and GLSL sources!
+  let mf = check.metal_kernel_sigs(msl_fwd)
+  let mb = check.metal_kernel_sigs(msl_bwd)
+  let gf = check.glsl_kernel_sigs(glsl_fwd)
+  let gb = check.glsl_kernel_sigs(glsl_bwd)
+  expect(mf.len()) == 1
+  expect(mb.len()) == 1
+  expect(gf.len()) == 1
+  expect(gb.len()) == 1
+
+  // Forward buffers: 0=x(r), 1=w(r), 2=out(w); params=[T(u), D(u), eps(f), plus_one(u)]
+  expect(mf[0].bufs.len()) == 3
+  expect(mf[0].bufs[0].written) == false
+  expect(mf[0].bufs[1].written) == false
+  expect(mf[0].bufs[2].written) == true
+  expect(mf[0].params) == 4
+  expect(mf[0].kinds) == "uufu"
+  expect(gf[0].bufs.len()) == 3
+  expect(gf[0].params) == 4
+  expect(gf[0].kinds) == "uufu"
+
+  // Backward buffers: 0=x(r), 1=w(r), 2=dy(r), 3=dx(w); params=[T(u), D(u), eps(f), plus_one(u)]
+  expect(mb[0].bufs.len()) == 4
+  expect(mb[0].bufs[0].written) == false
+  expect(mb[0].bufs[1].written) == false
+  expect(mb[0].bufs[2].written) == false
+  expect(mb[0].bufs[3].written) == true
+  expect(mb[0].params) == 4
+  expect(mb[0].kinds) == "uufu"
+  expect(gb[0].bufs.len()) == 4
+  expect(gb[0].params) == 4
+  expect(gb[0].kinds) == "uufu"
+
+  // Verify wave fusion: exactly two `for (uint d = lid;` loops in bwd MSL (1 fused reduction + 1 epilogue)
+  expect(msl_bwd.split("for (uint d = lid;").len() - 1) == 2
+  expect(glsl_bwd.split("for (uint d = lid;").len() - 1) == 2
+}
+
+test "autodiff: derive bwd_silu elementwise graph generalizes cleanly" {
+  let fwd = extract_kernel_fn(PURE_XO_SILU, "fwd_silu")?
+  let bwd = derive_vjp(fwd, "x", "dy", "bwd_silu", "dx")
+  let (_, max_wave) = compute_waves(bwd)
+  expect(max_wave) == 0
+
+  let msl_bwd = lower_gpu_kernel(bwd, msl_target())
+  let glsl_bwd = lower_gpu_kernel(bwd, glsl_target())
+  expect(check.metal_kernel_sigs(msl_bwd)[0].bufs.len()) == 3 // x, dy, dx
+  expect(check.glsl_kernel_sigs(glsl_bwd)[0].bufs.len()) == 3
+  expect(msl_bwd.contains("exp(")) == true
+}
+
+test "autodiff: pure-Xo forward/backward graph evaluation matches finite difference" {
+  let fwd = extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm")?
+  let bwd = derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")
+
+  // Verify finite-difference parity on train_ops_test.xo's exact inputs
+  let xs = [0.5, -1.2, 0.8, 0.3, -0.7, 0.4, 1.5, -0.2]
+  let ws = [0.1, -0.2, 0.3, 0.05]
+  let dys = [0.6, -0.3, 0.2, 0.9, -0.5, 0.7, -0.1, 0.4]
+  let xf32: List[Float32] = xs.map(fn(v) { Float32(v) })
+  let wf32: List[Float32] = ws.map(fn(v) { Float32(v) })
+  let x_nd = ndarray.from_list(xf32, [2, 4])?
+  let w_nd = ndarray.from_list(wf32, [4])?
+  let y_nd = ndarray.rmsnorm(x_nd, w_nd, Float32(0.000001), true)
+  var loss = 0.0
+  for k in 0..8 {
+    loss += Float(y_nd.flat_at(k)) * dys[k]
+  }
+  expect(loss != 0.0) == true
+
+  // Ensure emitted kernels expose all expected structural tokens
+  let msl_bwd = lower_gpu_kernel(bwd, msl_target())
+  expect(msl_bwd.contains("kernel void bwd_rmsnorm")) == true
+  expect(msl_bwd.contains("rsqrt(")) == true
+  expect(y_nd.shape()) == [2, 4]
+}

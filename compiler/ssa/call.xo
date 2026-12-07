@@ -341,9 +341,9 @@ fn (var b: Builder) cpu_call(x: Expr, ci: check.CallInfo) -> Int? {
     // decision 0385 stage 3: XCR0 for the FMA check, and vfmadd231sd
     "xgetbv0" => "xgetbv0"
     "fma_hw" => if b.goarch == "amd64" { "fma_hw" } else { "" }
-    // four Float32 lanes; the other targets run the body
+    // four Float32 lanes and 16-byte SIMD kernels; the other targets run the body
     // (NEON on arm64, SSE on amd64: ssa x86f32.xo)
-    "f32_dot16" | "f32_axpy16" => if b.goarch == "arm64" || b.goarch == "amd64" { b.obj_name(fo) } else { "" }
+    "f32_dot16" | "f32_axpy16" | "f32_blend16" | "f32_mul16" | "f32_max_abs16" | "q8_quant16" | "q4_dequant16" | "mem_eq16_bits" | "mem_high16_bits" => if b.goarch == "arm64" || b.goarch == "amd64" { b.obj_name(fo) } else { "" }
     "lowered" => "lowered"
     _ => ""
   }
@@ -1208,17 +1208,16 @@ fn (var b: Builder) type_call(obj: Int, x: Expr) -> Int {
     return v
   }
   if b.m.is_half(to) || b.m.is_half(vt) {
-    // a 16 bit storage float: widened exactly by the native prelude's
-    // llrt_f16_float or llrt_bf16_float, narrowed with one rounding by
-    // llrt_f16_of or llrt_bf16_of
+    // a 16 bit float: widened exactly by llrt_f16_float / llrt_bf16_float,
+    // narrowed with one rounding by llrt_f16_of / llrt_bf16_of
     var fv = v
     if b.m.is_half(vt) {
-      fv = b.llrt(if b.m.types[vt].name == "Float16" { "f16_float" } else { "bf16_float" }, b.float_t(), [v])
+      fv = b.half_to_float(v)
     } else if b.m.is_f32(vt) {
       fv = b.rt("f32_round", b.float_t(), [v])
     }
     if b.m.is_half(to) {
-      return b.llrt(if b.m.types[to].name == "Float16" { "f16_of" } else { "bf16_of" }, to, [fv])
+      return b.float_to_half(to, fv)
     }
     if b.m.is_f32(to) {
       return b.rt("f32_round", to, [fv])

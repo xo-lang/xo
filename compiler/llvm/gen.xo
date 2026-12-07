@@ -293,6 +293,7 @@ fn runtime_decls() -> Str {
     "declare double @llvm.trunc.f64(double)",
     "declare double @llvm.round.f64(double)",
     "declare double @llvm.fabs.f64(double)",
+    "declare <4 x float> @llvm.rint.v4f32(<4 x float>)",
     "declare void @llvm.assume(i1)",
     "declare i64 @llvm.ctpop.i64(i64)",
     "declare i64 @llvm.cttz.i64(i64, i1)",

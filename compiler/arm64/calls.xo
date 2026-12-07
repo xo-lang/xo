@@ -3148,25 +3148,18 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
         g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(16, pred, comb), 2, us, false)[0]])
         return true
       }
+      let eq = g.f.name_is(x, "rt.bytes_eq16") || g.f.name_is(x, "rt.bytes_eq16_bits")
       let bits = g.f.name_ends(x, "_bits")
-      var cmp = "cmlt v30.16b, v30.16b, #0"
-      if g.f.name_is(x, "rt.bytes_eq16") || g.f.name_is(x, "rt.bytes_eq16_bits") {
-        let (c, ok) = g.const_int(g.f.arg(x.args, 2))
-        if ok {
-          cmp = "movi v31.16b, #${c & 255}\ncmeq v30.16b, v30.16b, v31.16b"
-        } else {
-          cmp = "dup v31.16b, $wu2\ncmeq v30.16b, v30.16b, v31.16b"
-          us.push(g.word(g.f.arg(x.args, 2)))
-        }
-      }
-      let nib = g.def1(false, "ldr q30, [$u0, $u1]\n${cmp}\nshrn v30.8b, v30.8h, #4\nfmov $d0, d30", us)
-      if !bits {
-        g.set(v, [nib])
+      g.set(v, [g.a64_bytes16(x, us, false, eq, bits)])
+    }
+    "rt.mem_eq16_bits" | "rt.mem_high16_bits" => {
+      var us = [g.word(g.f.arg(x.args, 0))]
+      if g.x86 {
+        g.set(v, [g.x86_bytes16(x, us)])
         return true
       }
-      // one bit a byte (the _bits forms, made for amd64's pmovmskb): the
-      // nibbles' low bits gathered, pairs at a time
-      g.set(v, [g.def1(false, "and $d0, $u0, #0x1111111111111111\norr $d0, $d0, $d0, lsr #3\nand $d0, $d0, #0x0303030303030303\norr $d0, $d0, $d0, lsr #6\nand $d0, $d0, #0x000f000f000f000f\norr $d0, $d0, $d0, lsr #12\nand $d0, $d0, #0x000000ff000000ff\norr $d0, $d0, $d0, lsr #24\nand $d0, $d0, #0xffff", [nib])])
+      let eq = g.f.name_is(x, "rt.mem_eq16_bits")
+      g.set(v, [g.a64_bytes16(x, us, true, eq, true)])
     }
     "rt.bytes_any_eq32" | "rt.bytes_any_high32" => {
       // 32 bytes as two lanes, their compares or'ed before the one move
@@ -3327,23 +3320,8 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       t = t + ["shrn v31.8b, v31.8h, #4", "fmov $d0, d31"]
       g.set(v, [g.def1(false, t.join("\n"), us)])
     }
-    "rt.f32_dot16" | "rt.f32_axpy16" if g.x86 => {
-      // ssa x86f32.xo's lines, xmm0 to xmm2 clobbered
-      if !g.has_val[v] {
-        var cl: List[Int] = []
-        for r in ssa.f32_x86_xmms() {
-          cl.push(FP_BASE + r)
-        }
-        var us: List[Int] = []
-        let (sp2, ep2) = g.f.args_span(x.args)
-        for ak2 in sp2..ep2 {
-          us.push(g.real(g.word(g.f.argpool[ak2])))
-        }
-        let d = g.new_vreg(false)
-        let lines = if g.f.name_is(x, "rt.f32_dot16") { ssa.f32_dot16_x86_lines("$u0", "$u1", "$d0") } else { ssa.f32_axpy16_x86_lines("$u0", "$u1", "$u2", "$d0") }
-        let _i = g.add(Inst{kind: K_PLAIN, text: lines.join("\n"), defs: [d], us: us, fl: IF_X86, clobbers: cl})
-        g.set(v, [d])
-      }
+    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.x86 => {
+      g.emit_f32_x86(v)
     }
     _ => return g.inline_rt_6(v)
   }
@@ -3376,6 +3354,58 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
         t = t + ["ldr q29, [$u0, #${k * 16}]", "ldr q30, [$u1, #${k * 16}]", "fmul v29.4s, v29.4s, v30.4s", "fadd v31.4s, v31.4s, v29.4s"]
       }
       t = t + ["faddp v31.4s, v31.4s, v31.4s", "faddp s31, v31.2s", "fcvt d31, s31", "fmov $d0, d31"]
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.f32_blend16" => {
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2)), g.word(g.f.arg(x.args, 3))]
+      var t: List[Str] = []
+      for k in 0..4 {
+        let o = if k == 0 { "" } else { ", #${k * 16}" }
+        t = t + ["ldr q29, [$u3]", "ldr q30, [$u1${o}]", "fmul v30.4s, v30.4s, v29.4s", "ldr q29, [$u3, #16]", "ldr q31, [$u2${o}]", "fmul v31.4s, v31.4s, v29.4s", "fadd v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
+      }
+      t.push("mov $d0, #0")
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.f32_mul16" => {
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      var t: List[Str] = []
+      for k in 0..4 {
+        let o = if k == 0 { "" } else { ", #${k * 16}" }
+        t = t + ["ldr q30, [$u1${o}]", "ldr q31, [$u2${o}]", "fmul v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
+      }
+      t.push("mov $d0, #0")
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.f32_max_abs16" => {
+      let us = [g.word(g.f.arg(x.args, 0))]
+      var t = ["ldr q31, [$u0]", "fabs v31.4s, v31.4s"]
+      for k in 1..4 {
+        t = t + ["ldr q29, [$u0, #${k * 16}]", "fabs v29.4s, v29.4s", "fmax v31.4s, v31.4s, v29.4s"]
+      }
+      t = t + ["fmaxv s31, v31.4s", "fmov $wd0, s31"]
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.q8_quant16" => {
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      var t: List[Str] = []
+      for k in 0..4 {
+        let so = if k == 0 { "" } else { ", #${k * 16}" }
+        let doff = if k == 0 { "" } else { ", #${k * 4}" }
+        t = t + ["ldr q29, [$u2]", "ldr q30, [$u0${so}]", "fmul v30.4s, v30.4s, v29.4s", "ldr q29, [$u2, #16]", "fmax v30.4s, v30.4s, v29.4s", "ldr q29, [$u2, #32]", "fmin v30.4s, v30.4s, v29.4s", "fcvtns v30.4s, v30.4s", "sqxtn v30.4h, v30.4s", "sqxtn v30.8b, v30.8h", "str s30, [$u1${doff}]"]
+      }
+      t.push("mov $d0, #0")
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.q4_dequant16" => {
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      var t: List[Str] = []
+      for half in 0..2 {
+        let po = if half == 0 { "" } else { ", #4" }
+        let oo0 = if half == 0 { "" } else { ", #32" }
+        let oo1 = ", #${half * 32 + 16}"
+        t = t + ["ldr s29, [$u0${po}]", "movi v31.16b, #15", "ushr v30.16b, v29.16b, #4", "and v29.16b, v29.16b, v31.16b", "zip1 v29.16b, v29.16b, v30.16b", "ushll v29.8h, v29.8b, #0", "ushll v30.4s, v29.4h, #0", "ushll2 v29.4s, v29.8h, #0", "ucvtf v30.4s, v30.4s", "ucvtf v29.4s, v29.4s", "ldr q31, [$u2]", "fmul v30.4s, v30.4s, v31.4s", "fmul v29.4s, v29.4s, v31.4s", "ldr q31, [$u2, #16]", "fadd v30.4s, v30.4s, v31.4s", "fadd v29.4s, v29.4s, v31.4s", "str q30, [$u1${oo0}]", "str q29, [$u1${oo1}]"]
+      }
+      t.push("mov $d0, #0")
       g.set(v, [g.def1(false, t.join("\n"), us)])
     }
     "rt.mem_ne32" => {
@@ -5387,4 +5417,57 @@ fn (g: G) after_take(v: Int) -> Bool {
   }
   let t = g.f.values[g.f.arg(l.args, 0)]
   t.op == ssa.Op.Call && g.f.name_is(t, "list.take") && t.args.len() == 2 && g.f.arg(t.args, 1) == g.f.arg(x.args, 1)
+}
+
+/// Lowers rt.bytes_eq16/high16/_bits and rt.mem_eq16_bits/high16_bits on arm64 NEON.
+fn (var g: G) a64_bytes16(x: ssa.Value, var us: List[Int], mem: Bool, eq: Bool, bits: Bool) -> Int {
+  let addr = if mem { "[$u0]" } else { "[$u0, $u1]" }
+  var cmp = "cmlt v30.16b, v30.16b, #0"
+  if eq {
+    let carg = if mem { 1 } else { 2 }
+    let wreg = if mem { "$wu1" } else { "$wu2" }
+    let (c, ok) = g.const_int(g.f.arg(x.args, carg))
+    if ok {
+      cmp = "movi v31.16b, #${c & 255}\ncmeq v30.16b, v30.16b, v31.16b"
+    } else {
+      cmp = "dup v31.16b, ${wreg}\ncmeq v30.16b, v30.16b, v31.16b"
+      us.push(g.word(g.f.arg(x.args, carg)))
+    }
+  }
+  let nib = g.def1(false, "ldr q30, ${addr}\n${cmp}\nshrn v30.8b, v30.8h, #4\nfmov $d0, d30", us)
+  if !bits {
+    return nib
+  }
+  // one bit a byte: the nibbles' low bits gathered, pairs at a time
+  g.def1(false, "and $d0, $u0, #0x1111111111111111\norr $d0, $d0, $d0, lsr #3\nand $d0, $d0, #0x0303030303030303\norr $d0, $d0, $d0, lsr #6\nand $d0, $d0, #0x000f000f000f000f\norr $d0, $d0, $d0, lsr #12\nand $d0, $d0, #0x000000ff000000ff\norr $d0, $d0, $d0, lsr #24\nand $d0, $d0, #0xffff", [nib])
+}
+
+/// Lowers ssa/x86f32.xo's SIMD kernels via shared lines and xmm0..xmm2 clobbers.
+fn (var g: G) emit_f32_x86(v: Int) {
+  if g.has_val[v] {
+    return
+  }
+  let x = g.f.values[v]
+  let name = g.f.name_of(x)
+  var cl: List[Int] = []
+  for r in ssa.f32_x86_xmms() {
+    cl.push(FP_BASE + r)
+  }
+  var us: List[Int] = []
+  let (sp2, ep2) = g.f.args_span(x.args)
+  for ak2 in sp2..ep2 {
+    us.push(g.real(g.word(g.f.argpool[ak2])))
+  }
+  let d = g.new_vreg(false)
+  let lines = match name {
+    "rt.f32_dot16" => ssa.f32_dot16_x86_lines("$u0", "$u1", "$d0")
+    "rt.f32_axpy16" => ssa.f32_axpy16_x86_lines("$u0", "$u1", "$u2", "$d0")
+    "rt.f32_blend16" => ssa.f32_blend16_x86_lines("$u0", "$u1", "$u2", "$u3", "$d0")
+    "rt.f32_mul16" => ssa.f32_mul16_x86_lines("$u0", "$u1", "$u2", "$d0")
+    "rt.f32_max_abs16" => ssa.f32_max_abs16_x86_lines("$u0", "$wd0")
+    "rt.q8_quant16" => ssa.q8_quant16_x86_lines("$u0", "$u1", "$u2", "$d0")
+    _ => ssa.q4_dequant16_x86_lines("$u0", "$u1", "$u2", "$d0")
+  }
+  let _i = g.add(Inst{kind: K_PLAIN, text: lines.join("\n"), defs: [d], us: us, fl: IF_X86, clobbers: cl})
+  g.set(v, [d])
 }

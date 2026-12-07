@@ -165,6 +165,9 @@ pub struct Checker {
   /// The kernel a struct field holds, by "struct object\nfield", and a
   /// kernel list's element by "struct object\nfield\nindex".
   kernel_fields: Map[Str, Str] = {}
+  /// Direct embed constant source for a field bound by `@kernel_new` without
+  /// `@kernel_source:` (e.g. Vulkan `.spv` / `.comp` shaders whose entry is `"main"`).
+  kernel_field_srcs: Map[Str, Str] = {}
   /// The module whose struct literal wrote each kernel_fields entry: a
   /// module's check cache entry carries its own (task #1019).
   kernel_field_mods: Map[Str, Int] = {}
@@ -192,6 +195,10 @@ pub struct Checker {
   /// compared once every body has been read (task #986).
   kernel_slots: Map[Int, List[KernelSlot]] = {}
   kernel_tagged: List[KernelTagged] = []
+  /// Static NdArray shape specs tracked per expression (`expr_key`) and
+  /// per local/parameter object (`ObjKind.Local` id) (decision 0794).
+  expr_shapes: Map[Int, ShapeSpec] = {}
+  local_shapes: Map[Int, ShapeSpec] = {}
   mv_frames: List[MvFrame] = []
   /// A directory of the run that could not be listed for a reason other
   /// than not existing or not being readable (an I/O error, such as no

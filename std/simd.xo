@@ -1,0 +1,295 @@
+// std/simd (decision 0795). Explicit 128-bit SIMD vector value types
+// (`F32x4`, `I32x4`, `U16x8`, `F16x8`, `BF16x8`, `U8x16`, generic
+// `Vec4`/`Vec8`/`Vec16`) and hardware-accelerated bulk kernels over
+// `View[T]`, `NumBuf[T]`, and `Bytes` (NEON on arm64, SSE on amd64,
+// vector IR on LLVM, portable Xo on wasm/riscv64). Pure.
+
+// ---------------------------------------------------------------------------
+// Generic explicit-width vector containers
+
+/// Explicit 4-lane vector value of Packed elements.
+struct Vec4[T: Packed] {
+  x0: T
+  x1: T
+  x2: T
+  x3: T
+}
+
+/// Broadcasts v across all 4 lanes.
+fn (static: Vec4[T]) splat(v: T) -> Vec4[T]
+/// Constructs a 4-lane vector from explicit lanes.
+fn (static: Vec4[T]) new(x0: T, x1: T, x2: T, x3: T) -> Vec4[T]
+/// Loads 4 consecutive elements starting at src[offset]. Faults out of bounds.
+fn (static: Vec4[T]) load(src: View[T], offset: Int) -> Vec4[T]
+/// Returns lane i (0..3). Faults outside 0..3.
+fn (v: Vec4[T]) lane(i: Int) -> T
+/// Returns a copy of v with lane i set to x. Faults outside 0..3.
+fn (v: Vec4[T]) with_lane(i: Int, x: T) -> Vec4[T]
+/// Stores all 4 lanes at dst[offset..offset + 4]. Faults out of bounds.
+fn (v: Vec4[T]) store(var dst: NumBuf[T], offset: Int)
+/// Returns the 4 lanes as a List.
+fn (v: Vec4[T]) to_list() -> List[T]
+
+/// Explicit 8-lane vector value of Packed elements.
+struct Vec8[T: Packed] {
+  lo: Vec4[T]
+  hi: Vec4[T]
+}
+
+/// Broadcasts v across all 8 lanes.
+fn (static: Vec8[T]) splat(v: T) -> Vec8[T]
+/// Combines two 4-lane halves into an 8-lane vector.
+fn (static: Vec8[T]) from_halves(lo: Vec4[T], hi: Vec4[T]) -> Vec8[T]
+/// Loads 8 consecutive elements starting at src[offset]. Faults out of bounds.
+fn (static: Vec8[T]) load(src: View[T], offset: Int) -> Vec8[T]
+/// Returns lane i (0..7). Faults outside 0..7.
+fn (v: Vec8[T]) lane(i: Int) -> T
+/// Stores all 8 lanes at dst[offset..offset + 8]. Faults out of bounds.
+fn (v: Vec8[T]) store(var dst: NumBuf[T], offset: Int)
+/// Returns the 8 lanes as a List.
+fn (v: Vec8[T]) to_list() -> List[T]
+
+/// Explicit 16-lane vector value of Packed elements.
+struct Vec16[T: Packed] {
+  lo: Vec8[T]
+  hi: Vec8[T]
+}
+
+/// Broadcasts v across all 16 lanes.
+fn (static: Vec16[T]) splat(v: T) -> Vec16[T]
+/// Combines two 8-lane halves into a 16-lane vector.
+fn (static: Vec16[T]) from_halves(lo: Vec8[T], hi: Vec8[T]) -> Vec16[T]
+/// Loads 16 consecutive elements starting at src[offset]. Faults out of bounds.
+fn (static: Vec16[T]) load(src: View[T], offset: Int) -> Vec16[T]
+/// Returns lane i (0..15). Faults outside 0..15.
+fn (v: Vec16[T]) lane(i: Int) -> T
+/// Stores all 16 lanes at dst[offset..offset + 16]. Faults out of bounds.
+fn (v: Vec16[T]) store(var dst: NumBuf[T], offset: Int)
+/// Returns the 16 lanes as a List.
+fn (v: Vec16[T]) to_list() -> List[T]
+
+// ---------------------------------------------------------------------------
+// Typed 128-bit SIMD vector values
+
+/// Explicit 128-bit vector of 4 Float32 lanes.
+struct F32x4 {
+  x0: Float32
+  x1: Float32
+  x2: Float32
+  x3: Float32
+}
+
+/// Broadcasts v across all 4 Float32 lanes.
+fn (static: F32x4) splat(v: Float32) -> F32x4
+/// Constructs an F32x4 from 4 Float32 lanes.
+fn (static: F32x4) new(x0: Float32, x1: Float32, x2: Float32, x3: Float32) -> F32x4
+/// Loads 4 Float32 lanes starting at src[offset]. Faults out of bounds.
+fn (static: F32x4) load(src: View[Float32], offset: Int) -> F32x4
+/// Returns lane i (0..3). Faults outside 0..3.
+fn (v: F32x4) lane(i: Int) -> Float32
+/// Returns a copy with lane i replaced by x. Faults outside 0..3.
+fn (v: F32x4) with_lane(i: Int, x: Float32) -> F32x4
+/// Stores all 4 Float32 lanes at dst[offset..offset + 4]. Faults out of bounds.
+fn (v: F32x4) store(var dst: NumBuf[Float32], offset: Int)
+/// Returns the 4 lanes as a List[Float32].
+fn (v: F32x4) to_list() -> List[Float32]
+/// Lane-wise addition.
+fn (v: F32x4) add(b: F32x4) -> F32x4
+/// Lane-wise subtraction.
+fn (v: F32x4) sub(b: F32x4) -> F32x4
+/// Lane-wise multiplication.
+fn (v: F32x4) mul(b: F32x4) -> F32x4
+/// Lane-wise division.
+fn (v: F32x4) div(b: F32x4) -> F32x4
+/// Lane-wise v * b + c (unfused IEEE binary32 per operation).
+fn (v: F32x4) fma(b: F32x4, c: F32x4) -> F32x4
+/// Lane-wise negation.
+fn (v: F32x4) neg() -> F32x4
+/// Lane-wise absolute value.
+fn (v: F32x4) abs() -> F32x4
+/// Lane-wise minimum (Ord total order).
+fn (v: F32x4) min(b: F32x4) -> F32x4
+/// Lane-wise maximum (Ord total order).
+fn (v: F32x4) max(b: F32x4) -> F32x4
+/// Lane-wise clamp to [lo, hi].
+fn (v: F32x4) clamp(lo: F32x4, hi: F32x4) -> F32x4
+/// Lane-wise square root.
+fn (v: F32x4) sqrt() -> F32x4
+/// Horizontal sum ((x0 + x1) + (x2 + x3)).
+fn (v: F32x4) sum() -> Float32
+/// 4-lane dot product ((x0*b0 + x1*b1) + (x2*b2 + x3*b3)).
+fn (v: F32x4) dot(b: F32x4) -> Float32
+/// Horizontal maximum across all 4 lanes.
+fn (v: F32x4) max_lane() -> Float32
+/// Horizontal minimum across all 4 lanes.
+fn (v: F32x4) min_lane() -> Float32
+
+/// Explicit 128-bit vector of 4 Int32 lanes.
+struct I32x4 {
+  x0: Int32
+  x1: Int32
+  x2: Int32
+  x3: Int32
+}
+
+/// Broadcasts v across all 4 Int32 lanes.
+fn (static: I32x4) splat(v: Int32) -> I32x4
+/// Constructs an I32x4 from 4 Int32 lanes.
+fn (static: I32x4) new(x0: Int32, x1: Int32, x2: Int32, x3: Int32) -> I32x4
+/// Loads 4 Int32 lanes starting at src[offset]. Faults out of bounds.
+fn (static: I32x4) load(src: View[Int32], offset: Int) -> I32x4
+/// Returns lane i (0..3). Faults outside 0..3.
+fn (v: I32x4) lane(i: Int) -> Int32
+/// Stores all 4 Int32 lanes at dst[offset..offset + 4]. Faults out of bounds.
+fn (v: I32x4) store(var dst: NumBuf[Int32], offset: Int)
+/// Returns the 4 lanes as a List[Int32].
+fn (v: I32x4) to_list() -> List[Int32]
+/// Lane-wise Int32 addition.
+fn (v: I32x4) add(b: I32x4) -> I32x4
+/// Lane-wise Int32 subtraction.
+fn (v: I32x4) sub(b: I32x4) -> I32x4
+/// Lane-wise Int32 multiplication.
+fn (v: I32x4) mul(b: I32x4) -> I32x4
+/// Lane-wise bitwise AND.
+fn (v: I32x4) bit_and(b: I32x4) -> I32x4
+/// Lane-wise bitwise OR.
+fn (v: I32x4) bit_or(b: I32x4) -> I32x4
+/// Lane-wise bitwise XOR.
+fn (v: I32x4) bit_xor(b: I32x4) -> I32x4
+/// Lane-wise left shift by k bits (0..31).
+fn (v: I32x4) shl(k: Int) -> I32x4
+/// Lane-wise arithmetic right shift by k bits (0..31).
+fn (v: I32x4) shr(k: Int) -> I32x4
+/// Horizontal sum of all 4 Int32 lanes.
+fn (v: I32x4) sum() -> Int32
+/// Converts each Int32 lane to Float32.
+fn (v: I32x4) to_f32x4() -> F32x4
+
+/// Explicit 128-bit vector of 8 UInt16 lanes (packed into two 64-bit halves).
+struct U16x8 {
+  lo: UInt64
+  hi: UInt64
+}
+
+/// Broadcasts u across all 8 UInt16 lanes.
+fn (static: U16x8) splat(u: UInt16) -> U16x8
+/// Loads 8 UInt16 lanes starting at src[offset]. Faults out of bounds.
+fn (static: U16x8) load(src: View[UInt16], offset: Int) -> U16x8
+/// Returns lane i (0..7). Faults outside 0..7.
+fn (v: U16x8) lane(i: Int) -> UInt16
+/// Stores all 8 UInt16 lanes at dst[offset..offset + 8]. Faults out of bounds.
+fn (v: U16x8) store(var dst: NumBuf[UInt16], offset: Int)
+/// Returns the 8 lanes as a List[UInt16].
+fn (v: U16x8) to_list() -> List[UInt16]
+
+/// Explicit 128-bit vector of 8 Float16 lanes.
+struct F16x8 {
+  lo: UInt64
+  hi: UInt64
+}
+
+/// Broadcasts h across all 8 Float16 lanes.
+fn (static: F16x8) splat(h: Float16) -> F16x8
+/// Loads 8 Float16 lanes starting at src[offset]. Faults out of bounds.
+fn (static: F16x8) load(src: View[Float16], offset: Int) -> F16x8
+/// Packs two F32x4 vectors (8 Float32 values) into F16x8 using IEEE round-even.
+fn (static: F16x8) from_f32x4(lo: F32x4, hi: F32x4) -> F16x8
+/// Returns lane i (0..7). Faults outside 0..7.
+fn (v: F16x8) lane(i: Int) -> Float16
+/// Widens the low 4 Float16 lanes to F32x4.
+fn (v: F16x8) lo_f32() -> F32x4
+/// Widens the high 4 Float16 lanes to F32x4.
+fn (v: F16x8) hi_f32() -> F32x4
+/// Stores all 8 Float16 lanes at dst[offset..offset + 8]. Faults out of bounds.
+fn (v: F16x8) store(var dst: NumBuf[Float16], offset: Int)
+/// Returns the 8 lanes as a List[Float16].
+fn (v: F16x8) to_list() -> List[Float16]
+
+/// Explicit 128-bit vector of 8 BFloat16 lanes.
+struct BF16x8 {
+  lo: UInt64
+  hi: UInt64
+}
+
+/// Broadcasts h across all 8 BFloat16 lanes.
+fn (static: BF16x8) splat(h: BFloat16) -> BF16x8
+/// Loads 8 BFloat16 lanes starting at src[offset]. Faults out of bounds.
+fn (static: BF16x8) load(src: View[BFloat16], offset: Int) -> BF16x8
+/// Packs two F32x4 vectors into BF16x8 using round-nearest ties-to-even.
+fn (static: BF16x8) from_f32x4(lo: F32x4, hi: F32x4) -> BF16x8
+/// Returns lane i (0..7). Faults outside 0..7.
+fn (v: BF16x8) lane(i: Int) -> BFloat16
+/// Widens the low 4 BFloat16 lanes to F32x4.
+fn (v: BF16x8) lo_f32() -> F32x4
+/// Widens the high 4 BFloat16 lanes to F32x4.
+fn (v: BF16x8) hi_f32() -> F32x4
+/// Stores all 8 BFloat16 lanes at dst[offset..offset + 8]. Faults out of bounds.
+fn (v: BF16x8) store(var dst: NumBuf[BFloat16], offset: Int)
+/// Returns the 8 lanes as a List[BFloat16].
+fn (v: BF16x8) to_list() -> List[BFloat16]
+
+/// Explicit 128-bit vector of 16 UInt8 byte lanes.
+struct U8x16 {
+  lo: UInt64
+  hi: UInt64
+}
+
+/// Broadcasts b across all 16 byte lanes.
+fn (static: U8x16) splat(b: UInt8) -> U8x16
+/// Loads 16 bytes from src[offset..offset + 16]. Faults out of bounds.
+fn (static: U8x16) load(src: View[UInt8], offset: Int) -> U8x16
+/// Loads 16 bytes from b[offset..offset + 16]. Faults out of bounds.
+fn (static: U8x16) load_bytes(b: Bytes, offset: Int) -> U8x16
+/// Returns lane i (0..15). Faults outside 0..15.
+fn (v: U8x16) lane(i: Int) -> UInt8
+/// Stores all 16 bytes at dst[offset..offset + 16]. Faults out of bounds.
+fn (v: U8x16) store(var dst: NumBuf[UInt8], offset: Int)
+/// Converts the 16 lanes to a 16-byte Bytes value.
+fn (v: U8x16) to_bytes() -> Bytes
+/// Returns a 16-bit mask where bit k is 1 iff lane k == byte_val.
+fn (v: U8x16) eq_mask(byte_val: UInt8) -> Int
+/// Returns a 16-bit mask where bit k is 1 iff lane k >= 0x80 (non-ASCII).
+fn (v: U8x16) high_mask() -> Int
+/// Whether any lane equals byte_val.
+fn (v: U8x16) any_eq(byte_val: UInt8) -> Bool
+/// Whether any byte has bit 7 set (>= 0x80).
+fn (v: U8x16) any_non_ascii() -> Bool
+
+// ---------------------------------------------------------------------------
+// Hardware-accelerated bulk slice kernels (ML, quantization, BPE tokenization)
+
+/// Hardware-accelerated Float32 dot product over a and b. Faults if lengths differ.
+fn dot_f32(a: View[Float32], b: View[Float32]) -> Float
+/// Hardware-accelerated y[i] += a * x[i] in place. Faults if lengths differ.
+fn axpy_f32(var y: NumBuf[Float32], a: Float32, x: View[Float32])
+/// Returns a new View[Float32] with out[i] = w0 * a[i] + w1 * b[i] (16-wide NEON/SSE/LLVM). Faults if lengths differ.
+fn blend_f32(w0: Float32, a: View[Float32], w1: Float32, b: View[Float32]) -> View[Float32]
+/// Returns a new View[Float32] with out[i] = w * a[i].
+fn scale_f32(w: Float32, a: View[Float32]) -> View[Float32]
+/// Returns a new View[Float32] with out[i] = a[i] + b[i]. Faults if lengths differ.
+fn add_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+/// Returns a new View[Float32] with out[i] = a[i] - b[i]. Faults if lengths differ.
+fn sub_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+/// Returns a new View[Float32] with out[i] = a[i] * b[i] (16-wide NEON/SSE/LLVM). Faults if lengths differ.
+fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32]
+/// Maximum |x[i]| across all elements of x (0.0 for empty).
+fn max_abs_f32(x: View[Float32]) -> Float32
+/// Symmetric Q8 quantization: returns (q_int8, scale) such that x[i] ~ Float32(q[i]) * scale,
+/// using max_abs_f32 / 127.0 and round-nearest-ties-to-even clamped to [-127, 127].
+fn quantize_q8_sym(x: View[Float32]) -> (View[Int8], Float32)
+/// Dequantizes n_elems low-nibble-first 4-bit weights from packed_q4 with constant scale and bias.
+fn q4_dequant_row(packed_q4: Bytes, scale: Float32, bias: Float32, n_elems: Int) -> View[Float32]
+/// Dequantizes grouped affine Q4 weights (`group_size` weights per BFloat16 scale/bias) into View[Float32]
+/// (`q4.ple_fill` and CPU Q4 weight layout). Faults on incompatible lengths or non-positive group_size.
+fn q4_dequant_groups(packed_q4: View[UInt32], scales: View[BFloat16], biases: View[BFloat16], group_size: Int) -> View[Float32]
+/// Index of the first byte >= 0x80 at or after start, or b.len() if all are ASCII.
+fn find_non_ascii(b: Bytes, start: Int = 0) -> Int
+/// Index of the first byte equal to target at or after start, or b.len() if absent.
+fn find_byte(b: Bytes, target: UInt8, start: Int = 0) -> Int
+/// Index of the first byte equal to either a or b2 at or after start, or b.len() if absent.
+fn find_any_byte2(b: Bytes, a: UInt8, b2: UInt8, start: Int = 0) -> Int
+/// Number of bytes in b equal to target.
+fn count_byte(b: Bytes, target: UInt8) -> Int
+/// 16-bit mask at b[offset..offset + 16] where bit k is 1 iff b[offset + k] == target.
+/// Faults when offset < 0 or offset + 16 > b.len().
+fn bytes_eq_mask16(b: Bytes, offset: Int, target: UInt8) -> Int

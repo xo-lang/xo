@@ -589,7 +589,7 @@ fn (var c: Checker) statics_note(d: Int, obj: Int, name: Str, cands: List[Str]) 
 /// numeric argument, is the conversion `Float(n)`; its fix comes first.
 /// The argument is checked here (the failed call does not check it).
 fn (var c: Checker) numeric_conversion_hint(d: Int, obj: Int, sel_span: Span, call: Expr) {
-  if d < 0 || c.objs[obj].module != c.prelude || (!is_int_name(c.objs[obj].name) && !is_float_name(c.objs[obj].name)) {
+  if d < 0 || c.objs[obj].module != c.prelude || (!is_int_name(c.objs[obj].name) && !is_float_name(c.objs[obj].name) && !is_half_name(c.objs[obj].name)) {
     return
   }
   if let CallExpr(args: args, ..) = call {
@@ -1484,6 +1484,7 @@ fn (var c: Checker) call_func(fo: Int, pre: Subst, targs: List[Int], has_targs: 
   // call against its kernel's signature (decision 0770)
   c.kernel_call_check(fo, call)
   c.kernel_passed(fo, call)
+  c.shape_call_check(fo, call, recv)
   t
 }
 

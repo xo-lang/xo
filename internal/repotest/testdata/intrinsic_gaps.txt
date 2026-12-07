@@ -391,4 +391,11 @@ wasm packed_list lowered by compiler/ssa itself (an intrinsic of the builder, no
 wasm packed_load lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 wasm packed_size lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 wasm f32_axpy16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_axpy16 runs its Xo loop on wasm
+wasm f32_blend16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_blend16 runs its Xo loop on wasm
 wasm f32_dot16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_dot16 runs its Xo loop on wasm
+wasm f32_max_abs16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_max_abs16 runs its Xo loop on wasm
+wasm f32_mul16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_mul16 runs its Xo loop on wasm
+wasm mem_eq16_bits arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.mem_eq16_bits runs its Xo loop on wasm
+wasm mem_high16_bits arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.mem_high16_bits runs its Xo loop on wasm
+wasm q4_dequant16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.q4_dequant16 runs its Xo loop on wasm
+wasm q8_quant16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.q8_quant16 runs its Xo loop on wasm

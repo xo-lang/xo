@@ -44,6 +44,16 @@ struct KernelRef {
 fn (var c: Checker) kernel_embed(f: Int, name: Bytes, rel: Str, src: Str) {
   if rel.ends_with(".metal") {
     c.kernel_srcs["${c.files[f].module}\n${text(name)}"] = KernelFile{rel: rel, sigs: metal_kernel_sigs(src)}
+  } else if rel.ends_with(".comp") || rel.ends_with(".glsl") {
+    c.kernel_srcs["${c.files[f].module}\n${text(name)}"] = KernelFile{rel: rel, sigs: glsl_kernel_sigs(src)}
+  }
+}
+
+/// Records the kernel signature of an embedded `Bytes` SPIR-V binary
+/// (embed.xo calls this when embedding `.spv`).
+fn (var c: Checker) kernel_embed_bytes(f: Int, name: Bytes, rel: Str, bin: Bytes) {
+  if rel.ends_with(".spv") {
+    c.kernel_srcs["${c.files[f].module}\n${text(name)}"] = KernelFile{rel: rel, sigs: spirv_kernel_sigs(bin)}
   }
 }
 
@@ -88,6 +98,67 @@ fn (c: Checker) kernel_made(e: Expr) -> Str? {
   }
 }
 
+/// Resolves a direct-embed `@kernel_new` call (e.g. Vulkan `load_pipe(..., SPV_RMSNORM, ...)`)
+/// whose arguments contain an embedded `.comp`/`.glsl`/`.spv` constant in `kernel_srcs`,
+/// returning `(entry_name, embed_key)`. Used when the struct does not name sources via
+/// `@kernel_source:` or the shader entry point is `"main"`.
+fn (c: Checker) kernel_made_direct(e: Expr) -> (Str, Str)? {
+  match kernel_bare(e) {
+    CallExpr(fun: fun, args: args, ..) => {
+      let id = match fun {
+        Ident(x) => x
+        _ => return None
+      }
+      if args.is_empty() || c.lookup_local(id.name) >= 0 {
+        return None
+      }
+      let o = c.lookup_module_obj(c.cur_mod, id.name)
+      if !doc_has(c.kernel_doc(o), "@kernel_new") {
+        return None
+      }
+      var src_key = ""
+      var want_name: Str? = None
+      for a in args {
+        if let Some(lit) = plain_lit(a.value) {
+          want_name = Some(lit)
+        }
+        if src_key.is_empty() {
+          if let Ident(aid) = kernel_bare(a.value) {
+            let k = "${c.cur_mod}\n${text(aid.name)}"
+            if c.kernel_srcs.contains(k) {
+              src_key = k
+            }
+          }
+        }
+      }
+      if src_key.is_empty() {
+        return None
+      }
+      let kf = c.kernel_srcs.get(src_key) ?? return None
+      if kf.sigs.is_empty() {
+        return None
+      }
+      if let Some(wn) = want_name {
+        for s in kf.sigs {
+          if s.name == wn {
+            return Some((wn, src_key))
+          }
+        }
+      }
+      if kf.sigs.len() == 1 {
+        return Some((kf.sigs[0].name, src_key))
+      }
+      for s in kf.sigs {
+        if s.name == "main" {
+          return Some(("main", src_key))
+        }
+      }
+      None
+    }
+    _ => None
+  }
+}
+
 /// After a struct literal of struct object obj is checked: its fields
 /// made by `@kernel_new` calls are kernel fields, and a field that is a
 /// list literal of such calls is a kernel list. A name none of the
@@ -102,6 +173,12 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
       c.kernel_declared(name, sources, parser.expr_span(f.value))
       continue
     }
+    if let Some((name, sk)) = c.kernel_made_direct(f.value) {
+      c.kernel_fields[key] = name
+      c.kernel_field_mods[key] = c.cur_mod
+      c.kernel_field_srcs[key] = sk
+      continue
+    }
     match kernel_bare(f.value) {
       ListLit(elems: elems, rest: rest, ..) => {
         var made = 0
@@ -110,6 +187,11 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
             c.kernel_fields["${key}\n${i}"] = name
             c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
             c.kernel_declared(name, sources, parser.expr_span(e))
+            made += 1
+          } else if let Some((name, sk)) = c.kernel_made_direct(e) {
+            c.kernel_fields["${key}\n${i}"] = name
+            c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
+            c.kernel_field_srcs["${key}\n${i}"] = sk
             made += 1
           }
         }
@@ -376,16 +458,20 @@ fn (c: Checker) kernel_of(e: Expr) -> KernelRef? {
   match kernel_bare(e) {
     SelectorExpr(x: x, sel: sel, ..) => {
       let obj = c.kernel_struct_of(x)?
-      let name = c.kernel_fields.get("${obj}\n${text(sel.name)}")?
-      Some(KernelRef{name: name, sources: c.kernel_sources_of(obj)})
+      let key = "${obj}\n${text(sel.name)}"
+      let name = c.kernel_fields.get(key)?
+      let srcs = if let Some(ds) = c.kernel_field_srcs.get(key) { [ds] } else { c.kernel_sources_of(obj) }
+      Some(KernelRef{name: name, sources: srcs})
     }
     IndexExpr(x: x, index: index, ..) => {
       match kernel_bare(x) {
         SelectorExpr(x: recv, sel: sel, ..) => {
           let obj = c.kernel_struct_of(recv)?
           let i = c.const_int(c.cur_file, index, 0)?
-          let name = c.kernel_fields.get("${obj}\n${text(sel.name)}\n${i}")?
-          Some(KernelRef{name: name, sources: c.kernel_sources_of(obj)})
+          let key = "${obj}\n${text(sel.name)}\n${i}"
+          let name = c.kernel_fields.get(key)?
+          let srcs = if let Some(ds) = c.kernel_field_srcs.get(key) { [ds] } else { c.kernel_sources_of(obj) }
+          Some(KernelRef{name: name, sources: srcs})
         }
         _ => None
       }
@@ -1075,9 +1161,10 @@ fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
             return ""
           }
           if ws[0] != "const" {
-            return ws[0]
+            return ws[0].split("[")[0]
           }
-          return "const ${if ws.len() > 1 { ws[1] } else { "any" }}"
+          let elem = if ws.len() > 1 { ws[1].split("[")[0] } else { "any" }
+          return "const ${if elem.is_empty() { "any" } else { elem }}"
         }
       }
       ""
@@ -1259,6 +1346,9 @@ fn (var c: Checker) kernel_word_check(kname: Str, sig: KernelSig, file: Str, pe:
       continue
     }
     let d = c.error("XO1529", parser.expr_span(e), "parameter word ${i} of kernel `${kname}` is read as ${if want_float { "a float" } else { "an integer" }}, and this call passes ${if want_float { "an integer" } else { "a float's bits" }}")
-    c.note(d, "`${file}` reads it ${if want_float { "with `as_type<float>(p[${i}])`" } else { "as `p[${i}]`, without `as_type<float>`" }}; the function called here is documented `@kernel_word: ${got}` (decision 0770)")
+    let is_vk = file.ends_with(".comp") || file.ends_with(".glsl") || file.ends_with(".spv")
+    let how_f = if is_vk { "with `uintBitsToFloat(p[${i}])`" } else { "with `as_type<float>(p[${i}])`" }
+    let how_u = if is_vk { "as `p[${i}]`, without bitcast" } else { "as `p[${i}]`, without `as_type<float>`" }
+    c.note(d, "`${file}` reads it ${if want_float { how_f } else { how_u }}; the function called here is documented `@kernel_word: ${got}` (decision 0770)")
   }
 }

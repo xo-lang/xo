@@ -1,0 +1,368 @@
+// Pure-Xo `@kernel_fn` AST extractor -> `TensorGraph` (decision 0794).
+//
+// Parses real Xo source code with `compiler/parser` and lowers `@shape`-annotated
+// pure-Xo functions over `NdArray[Float32]` views (arithmetic, `mean_axis`,
+// `sum_axis`, `sum_last`, `sqrt`, `rsqrt`, `exp`, `sigmoid`, `silu`,
+// scalar/flag conditionals) into `TensorGraph` SSA form.
+
+use github.com/xo-lang/xo/compiler/parser
+use github.com/xo-lang/xo/compiler/lexer
+
+fn text(b: Bytes) -> Str {
+  b.to_str() ?? ""
+}
+
+struct ExtractEnv {
+  g: TensorGraph
+  vars: Map[Str, Int] = {}
+  dim_syms: Set[Str] = #{}
+  scalar_words: Map[Str, Int] = {}
+}
+
+fn doc_lines_with(doc: parser.Doc?, prefix: Str) -> List[Str] {
+  var out: List[Str] = []
+  if let Some(d) = doc {
+    for l in text(d.text).lines() {
+      if let Some(i) = l.find(prefix) {
+        let rest = text(l.bytes()[i + prefix.len()..]).trim()
+        if !rest.is_empty() {
+          out.push(rest)
+        }
+      }
+    }
+  }
+  out
+}
+
+fn has_doc_tag(doc: parser.Doc?, tag: Str) -> Bool {
+  if let Some(d) = doc {
+    return text(d.text).contains(tag)
+  }
+  false
+}
+
+fn parse_tshape_bracket(raw: Str) -> TShape {
+  let lb = raw.find("[") ?? return TShape{}
+  let rb = raw.find("]") ?? return TShape{}
+  let inner = text(raw.bytes()[lb + 1..rb]).trim()
+  if inner.is_empty() {
+    return TShape{}
+  }
+  var dims: List[Str] = []
+  for p0 in inner.split(",") {
+    let p = p0.trim()
+    if !p.is_empty() {
+      dims.push(p)
+    }
+  }
+  TShape{dims: dims}
+}
+
+fn is_ndarray_param_type(t: parser.Type?) -> Bool {
+  let ty = t ?? return false
+  if let NamedType(path: path, ..) = ty {
+    if !path.is_empty() && text(path[path.len() - 1].name) == "NdArray" {
+      return true
+    }
+  }
+  false
+}
+
+fn type_is_float(t: parser.Type?) -> Bool {
+  let ty = t ?? return false
+  if let NamedType(path: path, ..) = ty {
+    if !path.is_empty() {
+      let n = text(path[path.len() - 1].name)
+      return n == "Float32" || n == "Float"
+    }
+  }
+  false
+}
+
+/// Parses Xo source `src` and extracts the named `@kernel_fn` function (or the
+/// first `@kernel_fn` function when `fn_name` is empty) into a `TensorGraph`.
+pub fn extract_kernel_fn(src: Str, fn_name: Str = "") -> TensorGraph ! Str {
+  let res = parser.parse_file(b"kernel_fn.xo", src.bytes(), false)
+  if !res.diags.is_empty() {
+    return Err("autodiff: parse error in pure-Xo kernel source: ${text(res.diags[0].message)}")
+  }
+  var target: parser.FnDecl? = None
+  for d in res.file.decls {
+    if let FnDecl(fd) = d {
+      let n = text(fd.name.name)
+      let marked = has_doc_tag(fd.doc, "@kernel_fn")
+      if fn_name.is_empty() && marked {
+        target = Some(fd)
+        break
+      }
+      if !fn_name.is_empty() && n == fn_name {
+        target = Some(fd)
+        break
+      }
+    }
+  }
+  let fd = target ?? return Err("autodiff: no @kernel_fn function found")
+  let body = fd.body ?? return Err("autodiff: function `${text(fd.name.name)}` has no body")
+
+  var shapes: Map[Str, TShape] = {}
+  for line in doc_lines_with(fd.doc, "@shape ") {
+    if let Some(colon) = line.find(":") {
+      let key = text(line.bytes()[0..colon]).trim()
+      let val = text(line.bytes()[colon + 1..]).trim()
+      shapes[key] = parse_tshape_bracket(val)
+    }
+  }
+
+  var row_sym = "T"
+  var dim_sym = "D"
+  for (_k, sh) in shapes.entries() {
+    if sh.dims.len() == 2 {
+      row_sym = sh.dims[0]
+      dim_sym = sh.dims[1]
+      break
+    }
+  }
+
+  var env = ExtractEnv{
+    g: TensorGraph{
+      name: text(fd.name.name),
+      row_sym: row_sym,
+      dim_sym: dim_sym,
+      out_name: "out",
+    },
+  }
+  env.dim_syms.add(row_sym)
+  env.dim_syms.add(dim_sym)
+
+  var slot = 0
+  var widx = 0
+  for p in fd.params {
+    if p.is_self {
+      continue
+    }
+    let pname = text(p.name.name)
+    if is_ndarray_param_type(p.typ) {
+      let sh = shapes.get(pname) ?? TShape{dims: [row_sym, dim_sym]}
+      for dm in sh.dims {
+        if dm != "1" {
+          env.dim_syms.add(dm)
+        }
+      }
+      env.g.buffers.push(BufferSlot{slot: slot, name: pname, elem: "float", shape: sh, written: false})
+      let nid = env.g.push_node(AdOp.ParamTensor(slot: slot, name: pname), sh)
+      env.vars[pname] = nid
+      slot += 1
+    } else {
+      let is_f = type_is_float(p.typ)
+      env.g.scalars.push(ParamSlot{name: pname, is_float: is_f, word_idx: widx})
+      let nid = env.g.push_node(AdOp.ParamScalar(word_idx: widx, name: pname, is_float: is_f), TShape{})
+      env.vars[pname] = nid
+      env.scalar_words[pname] = nid
+      widx += 1
+    }
+  }
+
+  let out_id = extract_block(env, body)?
+  env.g.output = out_id
+  Ok(simplify_graph(env.g))
+}
+
+fn extract_block(var env: ExtractEnv, blk: parser.Block) -> Int ! Str {
+  var last = -1
+  for st in blk.stmts {
+    match st {
+      LetStmt(pattern: pat, value: val, ..) => {
+        let vid = extract_expr(env, val)?
+        if let BindPat(name: id, ..) = pat {
+          env.vars[text(id.name)] = vid
+        }
+      }
+      VarStmt(name: id, value: val, ..) => {
+        let vid = extract_expr(env, val)?
+        env.vars[text(id.name)] = vid
+      }
+      ReturnStmt(value: val, ..) => {
+        let vx = val ?? return Err("autodiff: empty return statement in @kernel_fn")
+        return extract_expr(env, vx)
+      }
+      ExprStmt(x: x, ..) => {
+        last = extract_expr(env, x)?
+      }
+      _ => return Err("autodiff: unsupported statement in @kernel_fn body")
+    }
+  }
+  if last < 0 {
+    return Err("autodiff: @kernel_fn body must produce a return tensor")
+  }
+  Ok(last)
+}
+
+fn extract_expr(var env: ExtractEnv, e: parser.Expr) -> Int ! Str {
+  match e {
+    ParenExpr(x: inner, ..) => extract_expr(env, inner)
+    Block(b: blk) => extract_block(env, blk)
+    IntLit(value: raw, ..) => {
+      let s = "${text(raw)}.0"
+      Ok(env.g.add_const(s))
+    }
+    FloatLit(raw: raw, ..) => {
+      Ok(env.g.add_const(text(raw)))
+    }
+    Ident(id) => {
+      let n = text(id.name)
+      if let Some(vid) = env.vars.get(n) {
+        return Ok(vid)
+      }
+      if env.dim_syms.contains(n) {
+        return Ok(env.g.push_node(AdOp.DimScalar(sym: n), TShape{}))
+      }
+      Err("autodiff: unknown identifier `${n}` in @kernel_fn")
+    }
+    UnaryExpr(op: op, x: x, ..) => {
+      if op == lexer.Kind.Minus {
+        let xi = extract_expr(env, x)?
+        return Ok(env.g.push_node(AdOp.Neg(a: xi), env.g.nodes[xi].shape))
+      }
+      Err("autodiff: unsupported unary operator")
+    }
+    BinaryExpr(op: op, x: x, y: y, ..) => {
+      let xi = extract_expr(env, x)?
+      let yi = extract_expr(env, y)?
+      match op {
+        Plus => Ok(env.g.add_bin(AdOp.Add(a: xi, b: yi), xi, yi))
+        Minus => Ok(env.g.add_bin(AdOp.Sub(a: xi, b: yi), xi, yi))
+        Star => Ok(env.g.add_bin(AdOp.Mul(a: xi, b: yi), xi, yi))
+        Slash => Ok(env.g.add_bin(AdOp.Div(a: xi, b: yi), xi, yi))
+        _ => Err("autodiff: unsupported binary operator")
+      }
+    }
+    IfExpr(e: ie) => {
+      let cond_e = ie.cond ?? return Err("autodiff: if-let not supported in @kernel_fn")
+      let (cid, invert) = extract_nonzero_cond(env, cond_e)?
+      let t_val = extract_block(env, ie.then)?
+      let f_expr = ie.els ?? return Err("autodiff: if expression must have else branch")
+      let f_val = extract_expr(env, f_expr)?
+      let sh = broadcast_tshape(env.g.nodes[t_val].shape, env.g.nodes[f_val].shape)
+      let res = if invert {
+        env.g.push_node(AdOp.SelectNonZero(cond_id: cid, t: f_val, f: t_val), sh)
+      } else {
+        env.g.push_node(AdOp.SelectNonZero(cond_id: cid, t: t_val, f: f_val), sh)
+      }
+      Ok(res)
+    }
+    CallExpr(fun: fun, args: args, ..) => extract_call(env, fun, args)
+    _ => Err("autodiff: unsupported expression in @kernel_fn")
+  }
+}
+
+fn extract_nonzero_cond(env: ExtractEnv, cond: parser.Expr) -> (Int, Bool) ! Str {
+  match cond {
+    ParenExpr(x: inner, ..) => extract_nonzero_cond(env, inner)
+    Ident(id) => {
+      let cid = env.scalar_words.get(text(id.name)) ?? return Err("autodiff: unknown condition `${text(id.name)}`")
+      Ok((cid, false))
+    }
+    BinaryExpr(op: op, x: x, y: y, ..) => {
+      if let Ident(id) = x {
+        if let IntLit(value: raw, ..) = y {
+          if text(raw) == "0" {
+            let cid = env.scalar_words.get(text(id.name)) ?? return Err("autodiff: unknown condition `${text(id.name)}`")
+            if op == lexer.Kind.NotEq {
+              return Ok((cid, false))
+            }
+            if op == lexer.Kind.Eq {
+              return Ok((cid, true))
+            }
+          }
+        }
+      }
+      Err("autodiff: condition must be `<flag>` or `<flag> != 0`")
+    }
+    _ => Err("autodiff: unsupported if condition")
+  }
+}
+
+fn callee_short_name(fun: parser.Expr) -> Str {
+  match fun {
+    Ident(id) => text(id.name)
+    SelectorExpr(sel: sel, ..) => text(sel.name)
+    _ => ""
+  }
+}
+
+fn extract_call(var env: ExtractEnv, fun: parser.Expr, args: List[parser.Arg]) -> Int ! Str {
+  let name = callee_short_name(fun)
+  // Method call `recv.method(args...)` vs function call `fn(args...)`
+  var recv_expr: parser.Expr? = None
+  if let SelectorExpr(x: rx, ..) = fun {
+    // Module qualifier (`ndarray.add`, `NdArray.zeros`) has no runtime tensor value in vars
+    let is_qual = match rx {
+      Ident(rid) => !env.vars.contains(text(rid.name))
+      _ => false
+    }
+    if !is_qual {
+      recv_expr = Some(rx)
+    }
+  }
+
+  if name == "Float32" && args.len() == 1 {
+    return extract_expr(env, args[0].value)
+  }
+
+  if name == "add" || name == "sub" || name == "mul" || name == "div" {
+    if args.len() != 2 {
+      return Err("autodiff: `${name}` expects 2 arguments")
+    }
+    let ai = extract_expr(env, args[0].value)?
+    let bi = extract_expr(env, args[1].value)?
+    let op = match name {
+      "add" => AdOp.Add(a: ai, b: bi)
+      "sub" => AdOp.Sub(a: ai, b: bi)
+      "mul" => AdOp.Mul(a: ai, b: bi)
+      _ => AdOp.Div(a: ai, b: bi)
+    }
+    return Ok(env.g.add_bin(op, ai, bi))
+  }
+
+  if name == "scale" {
+    let target_x = recv_expr ?? if args.len() >= 1 { args[0].value } else { return Err("autodiff: scale missing tensor") }
+    let s_arg = if recv_expr != None && args.len() >= 1 { args[0].value } else if args.len() >= 2 { args[1].value } else { return Err("autodiff: scale missing factor") }
+    let xi = extract_expr(env, target_x)?
+    let si = extract_expr(env, s_arg)?
+    return Ok(env.g.add_bin(AdOp.Mul(a: xi, b: si), xi, si))
+  }
+
+  if name == "sum_last" || name == "sum_axis" || name == "mean_axis" || name == "mean_last" {
+    let target_x = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input") }
+    let xi = extract_expr(env, target_x)?
+    let xs = env.g.nodes[xi].shape
+    if xs.dims.len() != 2 {
+      return Err("autodiff: `${name}` expects rank-2 tensor `[row, dim]`")
+    }
+    let sum_sh = TShape{dims: [xs.dims[0], "1"]}
+    let sum_id = env.g.push_node(AdOp.SumLast(a: xi), sum_sh)
+    if name == "mean_axis" || name == "mean_last" {
+      let dnode = env.g.push_node(AdOp.DimScalar(sym: env.g.dim_sym), TShape{})
+      return Ok(env.g.add_bin(AdOp.Div(a: sum_id, b: dnode), sum_id, dnode))
+    }
+    return Ok(sum_id)
+  }
+
+  if name == "sqrt" || name == "rsqrt" || name == "exp" || name == "sigmoid" || name == "silu" {
+    let target_x = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input") }
+    let xi = extract_expr(env, target_x)?
+    let sh = env.g.nodes[xi].shape
+    return match name {
+      "sqrt" => Ok(env.g.push_node(AdOp.Sqrt(a: xi), sh))
+      "rsqrt" => Ok(env.g.push_node(AdOp.Rsqrt(a: xi), sh))
+      "exp" => Ok(env.g.push_node(AdOp.Exp(a: xi), sh))
+      "sigmoid" => Ok(env.g.push_node(AdOp.Sigmoid(a: xi), sh))
+      _ => {
+        let sg = env.g.push_node(AdOp.Sigmoid(a: xi), sh)
+        Ok(env.g.add_bin(AdOp.Mul(a: xi, b: sg), xi, sg))
+      }
+    }
+  }
+
+  Err("autodiff: unsupported call `${name}` in @kernel_fn")
+}

@@ -255,6 +255,22 @@ fn mem_ne32(a: Int, b: Int) -> Int
 fn f32_dot16(a: Int, b: Int) -> Int
 /// cpu.f32_axpy16 as instructions (arm64 NEON, x86-64 SSE); 0.
 fn f32_axpy16(y: Int, x: Int, pa: Int) -> Int
+/// cpu.f32_blend16 as instructions (arm64 NEON, x86-64 SSE, LLVM):
+/// out[i] = w0 * a[i] + w1 * b[i] over 16 Float32; 0.
+fn f32_blend16(out: Int, a: Int, b: Int, wp: Int) -> Int
+/// cpu.f32_mul16 as instructions: out[i] = a[i] * b[i] over 16 Float32; 0.
+fn f32_mul16(out: Int, a: Int, b: Int) -> Int
+/// cpu.f32_max_abs16 as instructions: Float32 bits of max |a[0..15]|.
+fn f32_max_abs16(a: Int) -> Int
+/// cpu.q8_quant16 as instructions: quantize 16 Float32 to 16 Int8; 0.
+fn q8_quant16(src: Int, dst: Int, params_p: Int) -> Int
+/// cpu.q4_dequant16 as instructions: dequantize 8 packed Q4 bytes (16
+/// nibbles) to 16 Float32; 0.
+fn q4_dequant16(packed: Int, out: Int, sb_p: Int) -> Int
+/// cpu.mem_eq16_bits as instructions: 16-bit equality mask over 16 bytes at a.
+fn mem_eq16_bits(a: Int, c: Int) -> Int
+/// cpu.mem_high16_bits as instructions: 16-bit non-ASCII (>=0x80) mask at a.
+fn mem_high16_bits(a: Int) -> Int
 /// Nonzero when the 64 bytes at address a differ from the 64 at address
 /// b, else 0: mem_ne32's test with one move from the vector unit for 64
 /// bytes where two mem_ne32 took two (lowered inline: arm64 four cmeq

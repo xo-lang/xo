@@ -1,0 +1,205 @@
+// Public API corpus for std/simd (decision 0795): exercises every
+// exported vector type, method, and bulk kernel on host and LLVM.
+
+use std/simd
+
+fn f32_view(xs: List[Float32]) -> View[Float32] {
+  var nb = NumBuf[Float32].zeroed(xs.len())
+  var i = 0
+  while i < xs.len() {
+    nb.set(i, xs[i])
+    i = i + 1
+  }
+  nb.freeze()
+}
+
+test "simd Vec4, Vec8, Vec16 generic vectors" {
+  let vf = f32_view([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0), Float32(5.0), Float32(6.0), Float32(7.0), Float32(8.0), Float32(9.0), Float32(10.0), Float32(11.0), Float32(12.0), Float32(13.0), Float32(14.0), Float32(15.0), Float32(16.0)])
+  let v4s = simd.Vec4[Float32].splat(Float32(2.5))
+  let v4n = simd.Vec4[Float32].new(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
+  let v4l = simd.Vec4[Float32].load(vf, 0)
+  expect(v4s.lane(1)) == Float32(2.5)
+  expect(v4n.with_lane(2, Float32(9.0)).lane(2)) == Float32(9.0)
+  var d4 = NumBuf[Float32].zeroed(4)
+  v4l.store(d4, 0)
+  expect(d4.at(3)) == Float32(4.0)
+  expect(v4l.to_list().len()) == 4
+
+  let v8s = simd.Vec8[Float32].splat(Float32(1.5))
+  let v8h = simd.Vec8[Float32].from_halves(v4n, v4s)
+  let v8l = simd.Vec8[Float32].load(vf, 0)
+  expect(v8s.lane(7)) == Float32(1.5)
+  expect(v8h.lane(4)) == Float32(2.5)
+  var d8 = NumBuf[Float32].zeroed(8)
+  v8l.store(d8, 0)
+  expect(d8.at(7)) == Float32(8.0)
+  expect(v8l.to_list().len()) == 8
+
+  let v16s = simd.Vec16[Float32].splat(Float32(3.0))
+  let v16h = simd.Vec16[Float32].from_halves(v8l, v8s)
+  let v16l = simd.Vec16[Float32].load(vf, 0)
+  expect(v16s.lane(15)) == Float32(3.0)
+  expect(v16h.lane(8)) == Float32(1.5)
+  var d16 = NumBuf[Float32].zeroed(16)
+  v16l.store(d16, 0)
+  expect(d16.at(15)) == Float32(16.0)
+  expect(v16l.to_list().len()) == 16
+}
+
+test "simd F32x4 and I32x4 arithmetic" {
+  let vf = f32_view([Float32(4.0), Float32(9.0), Float32(16.0), Float32(25.0)])
+  let a = simd.F32x4.splat(Float32(2.0))
+  let b = simd.F32x4.new(Float32(1.0), Float32(-2.0), Float32(3.0), Float32(4.0))
+  let c = simd.F32x4.load(vf, 0)
+  expect(a.lane(0)) == Float32(2.0)
+  expect(b.with_lane(1, Float32(5.0)).lane(1)) == Float32(5.0)
+  var df = NumBuf[Float32].zeroed(4)
+  c.store(df, 0)
+  expect(df.at(2)) == Float32(16.0)
+  expect(c.to_list().len()) == 4
+  expect(a.add(b).lane(0)) == Float32(3.0)
+  expect(a.sub(b).lane(0)) == Float32(1.0)
+  expect(a.mul(b).lane(2)) == Float32(6.0)
+  expect(c.div(a).lane(0)) == Float32(2.0)
+  expect(a.fma(b, a).lane(0)) == Float32(4.0)
+  expect(b.neg().lane(1)) == Float32(2.0)
+  expect(b.abs().lane(1)) == Float32(2.0)
+  expect(a.min(b).lane(0)) == Float32(1.0)
+  expect(a.max(b).lane(3)) == Float32(4.0)
+  expect(b.clamp(simd.F32x4.splat(Float32(0.0)), simd.F32x4.splat(Float32(2.5))).lane(3)) == Float32(2.5)
+  expect(c.sqrt().lane(2)) == Float32(4.0)
+  expect(a.sum()) == Float32(8.0)
+  expect(a.dot(b)) == Float32(12.0)
+  expect(b.max_lane()) == Float32(4.0)
+  expect(b.min_lane()) == Float32(-2.0)
+
+  var nbi = NumBuf[Int32].zeroed(4)
+  nbi.set(0, Int32(10))
+  nbi.set(1, Int32(20))
+  nbi.set(2, Int32(30))
+  nbi.set(3, Int32(40))
+  let vi = nbi.freeze()
+  let ia = simd.I32x4.splat(Int32(3))
+  let ib = simd.I32x4.new(Int32(1), Int32(2), Int32(4), Int32(8))
+  let ic = simd.I32x4.load(vi, 0)
+  expect(ic.lane(3)) == Int32(40)
+  var di = NumBuf[Int32].zeroed(4)
+  ib.store(di, 0)
+  expect(di.at(2)) == Int32(4)
+  expect(ib.to_list().len()) == 4
+  expect(ia.add(ib).lane(0)) == Int32(4)
+  expect(ia.sub(ib).lane(0)) == Int32(2)
+  expect(ia.mul(ib).lane(1)) == Int32(6)
+  expect(ia.bit_and(ib).lane(0)) == Int32(1)
+  expect(ia.bit_or(ib).lane(2)) == Int32(7)
+  expect(ia.bit_xor(ib).lane(0)) == Int32(2)
+  expect(ib.shl(1).lane(0)) == Int32(2)
+  expect(ib.shr(1).lane(3)) == Int32(4)
+  expect(ib.sum()) == Int32(15)
+  expect(ib.to_f32x4().lane(2)) == Float32(4.0)
+}
+
+test "simd U16x8, F16x8, BF16x8, and U8x16" {
+  var nbu16 = NumBuf[UInt16].zeroed(8)
+  nbu16.set(0, UInt16(7))
+  let vu16 = nbu16.freeze()
+  let u16s = simd.U16x8.splat(UInt16(5))
+  let u16l = simd.U16x8.load(vu16, 0)
+  expect(u16s.lane(0)) == UInt16(5)
+  var du16 = NumBuf[UInt16].zeroed(8)
+  u16l.store(du16, 0)
+  expect(du16.at(0)) == UInt16(7)
+  expect(u16l.to_list().len()) == 8
+
+  var nbf16 = NumBuf[Float16].zeroed(8)
+  nbf16.set(0, Float16(1.0))
+  let vf16 = nbf16.freeze()
+  let f16s = simd.F16x8.splat(Float16(2.0))
+  let f16l = simd.F16x8.load(vf16, 0)
+  let lo = simd.F32x4.splat(Float32(1.0))
+  let hi = simd.F32x4.splat(Float32(2.0))
+  let f16c = simd.F16x8.from_f32x4(lo, hi)
+  expect(f16s.lane(0)) == Float16(2.0)
+  expect(f16c.lo_f32().lane(0)) == Float32(1.0)
+  expect(f16c.hi_f32().lane(0)) == Float32(2.0)
+  var df16 = NumBuf[Float16].zeroed(8)
+  f16l.store(df16, 0)
+  expect(df16.at(0)) == Float16(1.0)
+  expect(f16l.to_list().len()) == 8
+
+  var nbbf = NumBuf[BFloat16].zeroed(8)
+  nbbf.set(0, BFloat16(1.5))
+  let vbf = nbbf.freeze()
+  let bfs = simd.BF16x8.splat(BFloat16(3.0))
+  let bfl = simd.BF16x8.load(vbf, 0)
+  let bfc = simd.BF16x8.from_f32x4(lo, hi)
+  expect(bfs.lane(0)) == BFloat16(3.0)
+  expect(bfc.lo_f32().lane(0)) == Float32(1.0)
+  expect(bfc.hi_f32().lane(0)) == Float32(2.0)
+  var dbf = NumBuf[BFloat16].zeroed(8)
+  bfl.store(dbf, 0)
+  expect(dbf.at(0)) == BFloat16(1.5)
+  expect(bfl.to_list().len()) == 8
+
+  var nbu8 = NumBuf[UInt8].zeroed(16)
+  nbu8.set(0, UInt8(65))
+  nbu8.set(15, UInt8(200))
+  let vu8 = nbu8.freeze()
+  let u8s = simd.U8x16.splat(UInt8(65))
+  let u8l = simd.U8x16.load(vu8, 0)
+  let bs16 = b"0123456789abcdef"
+  let u8b = simd.U8x16.load_bytes(bs16, 0)
+  expect(u8s.lane(3)) == UInt8(65)
+  expect(u8b.lane(0)) == UInt8(48)
+  var du8 = NumBuf[UInt8].zeroed(16)
+  u8b.store(du8, 0)
+  expect(du8.at(0)) == UInt8(48)
+  expect(u8b.to_bytes().len()) == 16
+  expect(u8b.eq_mask(UInt8(48))) == 1
+  expect(u8l.high_mask() != 0) == true
+  expect(u8b.any_eq(UInt8(97))) == true
+  expect(u8l.any_non_ascii()) == true
+}
+
+test "simd bulk math, quantization, and byte search" {
+  let a = f32_view([Float32(1.0), Float32(2.0), Float32(-3.0), Float32(4.0), Float32(5.0), Float32(6.0), Float32(7.0), Float32(8.0)])
+  let b = f32_view([Float32(2.0), Float32(1.0), Float32(1.0), Float32(0.5), Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0)])
+  expect(simd.dot_f32(a, b) > 25.0) == true
+
+  var y = NumBuf[Float32].zeroed(8)
+  simd.axpy_f32(y, Float32(2.0), a)
+  expect(y.at(1)) == Float32(4.0)
+
+  let bl = simd.blend_f32(Float32(0.5), a, Float32(1.0), b)
+  expect(bl.at(0)) == Float32(2.5)
+  expect(simd.scale_f32(Float32(2.0), a).at(0)) == Float32(2.0)
+  expect(simd.add_f32(a, b).at(0)) == Float32(3.0)
+  expect(simd.sub_f32(a, b).at(0)) == Float32(-1.0)
+  expect(simd.mul_f32(a, b).at(3)) == Float32(2.0)
+  expect(simd.max_abs_f32(a)) == Float32(8.0)
+
+  let (qv, qscale) = simd.quantize_q8_sym(a)
+  expect(qv.len()) == 8
+  expect(qscale > Float32(0.0)) == true
+
+  let q4b = b"\x21\x43\x65\x87"
+  let q4r = simd.q4_dequant_row(q4b, Float32(1.0), Float32(0.0), 8)
+  expect(q4r.at(0)) == Float32(1.0)
+  expect(q4r.at(1)) == Float32(2.0)
+
+  var pq = NumBuf[UInt32].zeroed(4)
+  pq.set(0, UInt32(0x11111111))
+  var sc = NumBuf[BFloat16].zeroed(1)
+  sc.set(0, BFloat16(1.0))
+  var bi = NumBuf[BFloat16].zeroed(1)
+  bi.set(0, BFloat16(0.0))
+  let qg = simd.q4_dequant_groups(pq.freeze(), sc.freeze(), bi.freeze(), 32)
+  expect(qg.at(0)) == Float32(1.0)
+
+  let text = b"hello world\xc3\xa9!!!!!"
+  expect(simd.find_non_ascii(text, 0)) == 11
+  expect(simd.find_byte(text, UInt8(119), 0)) == 6
+  expect(simd.find_any_byte2(text, UInt8(119), UInt8(111), 0)) == 4
+  expect(simd.count_byte(text, UInt8(108))) == 3
+  expect(simd.bytes_eq_mask16(b"aaaaaaaaaaaaaaaa", 0, UInt8(97))) == 0xffff
+}

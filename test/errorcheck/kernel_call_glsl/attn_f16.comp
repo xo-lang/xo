@@ -1,0 +1,28 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer BufQ { float q[]; };
+layout(set = 0, binding = 1) readonly buffer BufK { float16_t k[]; };
+layout(set = 0, binding = 2) readonly buffer BufV { float16_t v[]; };
+layout(set = 0, binding = 3) writeonly buffer BufOut { float out_buf[]; };
+
+layout(push_constant) uniform Params {
+  uint n_heads;
+  uint n_kv_heads;
+  uint head_dim;
+  uint pos;
+  uint scale_bits;
+  uint n_toks;
+  uint window;
+} p;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  if (idx >= p.n_heads * p.n_toks || p.n_kv_heads == 0u || p.window > 9999u) return;
+  float sc = uintBitsToFloat(p.scale_bits);
+  uint base = (p.pos + idx) * p.head_dim;
+  out_buf[base] = q[base] * sc * float(k[base]) + float(v[base]);
+}

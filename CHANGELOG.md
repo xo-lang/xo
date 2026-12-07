@@ -9,6 +9,12 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- AI/ML (`Float16` / `BFloat16`, decision 0795): `Float16` and `BFloat16` support exact single-rounding arithmetic (`+`, `-`, `*`, `/`, `%`, compound assignment), unary `-`, typed float literals (`let h: Float16 = 1.5`), and precision formatting specs (`${h:.2f}`) by widening to `Float` binary64 and rounding once on every backend.
+- AI/ML (`std/simd`, decision 0795): explicit 128-bit SIMD vector types (`Vec4[T]`, `Vec8[T]`, `Vec16[T]`, `F32x4`, `I32x4`, `U16x8`, `F16x8`, `BF16x8`, `U8x16`) and NEON/SSE/LLVM hardware-accelerated bulk kernels (`dot_f32`, `axpy_f32`, `blend_f32`, `scale_f32`, `add_f32`, `sub_f32`, `mul_f32`, `max_abs_f32`, `quantize_q8_sym`, `q4_dequant_row`, `q4_dequant_groups`, `find_non_ascii`, `find_byte`, `find_any_byte2`, `count_byte`, `bytes_eq_mask16`).
+- AI/ML (`compiler/autodiff`): vertical-slice reverse-mode automatic differentiation IR, wave-fused reduction graph lowering, and unified MSL + GLSL/SPIR-V codegen (`fwd_rmsnorm` / `bwd_rmsnorm`), verified against finite differences on Apple M5 Ultra Metal GPU and `glslc`/`spirv-val`.
+- AI/ML (`compiler/check`, decision 0770): extended checked GPU kernel signatures (`kernelsig_vk.xo`) to GLSL (`.comp`) and compiled SPIR-V (`.spv`) compute shaders.
+- AI/ML (`std/ndarray`, decision 0794): shaped `NdArray[T: Packed]` and `QTensor` with copy-on-write value semantics, zero-copy views/slices/transposes, GPU/half interop, reference tensor/axis ops, and compile-time `@shape` checking (`XO1530` to `XO1532`).
+
 - Fix (XO_TRACE; task #1657): writing the trace no longer races with a late event from a thread outside the worker pool (the poller, a deferred wake): the shared chunk's events are published one by one and the trace copies only published ones (an event still unpublished after a short wait counts as lost). ThreadSanitizer reported the race in native_trace_raw under load.
 - std/http (security): a client error that quotes a redirect's URL shows its password as `***` (`user:***@host`), as Go's client; it showed the password.
 - std/http: the client refuses a request whose field name is not a token or whose value holds a control byte other than tab (`ClientErr.InvalidUrl`, Go's `net/http: invalid header field ...` text), as Go's Transport; such a field was sent before (a CR or LF in a value as spaces). Programs that sent such a field drop or clean it first.

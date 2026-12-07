@@ -1792,21 +1792,13 @@ fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
     "rt.ctz" => g.set(v, "call i64 @llvm.cttz.i64(i64 ${g.op(g.f.arg(x.args, 0))}, i1 false)")
     "rt.clz" => g.set(v, "call i64 @llvm.ctlz.i64(i64 ${g.op(g.f.arg(x.args, 0))}, i1 false)")
     "rt.bytes_eq16_bits" | "rt.bytes_high16_bits" => {
-      // one bit a byte (pmovmskb on x86_64)
       let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))
       let p = g.def("getelementptr i8, ptr ${d}, i64 ${g.op(g.f.arg(x.args, 1))}")
-      let w = g.def("load <16 x i8>, ptr ${p}, align 1${g.sc_md(v)}")
-      var e = ""
-      if g.f.name_is(x, "rt.bytes_eq16_bits") {
-        let c = g.def("trunc i64 ${g.op(g.f.arg(x.args, 2))} to i8")
-        var r = g.def("insertelement <16 x i8> poison, i8 ${c}, i64 0")
-        r = g.def("shufflevector <16 x i8> ${r}, <16 x i8> poison, <16 x i32> zeroinitializer")
-        e = g.def("icmp eq <16 x i8> ${w}, ${r}")
-      } else {
-        e = g.def("icmp slt <16 x i8> ${w}, zeroinitializer")
-      }
-      let m = g.def("bitcast <16 x i1> ${e} to i16")
-      g.set(v, "zext i16 ${m} to i64")
+      g.emit_bytes16_bits_ir(v, x, p, g.f.name_is(x, "rt.bytes_eq16_bits"), 2)
+    }
+    "rt.mem_eq16_bits" | "rt.mem_high16_bits" => {
+      let p = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      g.emit_bytes16_bits_ir(v, x, p, g.f.name_is(x, "rt.mem_eq16_bits"), 1)
     }
     "rt.case_fold16" => {
       // decision 0373's intrinsic as a <16 x i8> sequence: the lane's own
@@ -2026,23 +2018,8 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       let e = g.def("icmp ne <64 x i8> ${wa}, ${wb}")
       g.set(v, "bitcast <64 x i1> ${e} to i64")
     }
-    "rt.f32_dot16" | "rt.f32_axpy16" if g.arch() == "amd64" => {
-      // ssa x86f32.xo's lines as inline asm (immediates' `$` doubled)
-      let dot = g.f.name_is(x, "rt.f32_dot16")
-      var t: List[Str] = []
-      for l in (if dot { ssa.f32_dot16_x86_lines("@1@", "@2@", "@0@") } else { ssa.f32_axpy16_x86_lines("@1@", "@2@", "@3@", "@0@") }) {
-        t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2").replace("@3@", "$3"))
-      }
-      var clob = if dot { "=r,r,r" } else { "=&r,r,r,r" }
-      for r in ssa.f32_x86_xmms() {
-        clob = clob + ",~{xmm${r}}"
-      }
-      clob = clob + ",~{memory},~{dirflag},~{fpsr},~{flags}"
-      var args = "i64 ${g.op(g.f.arg(x.args, 0))}, i64 ${g.op(g.f.arg(x.args, 1))}"
-      if !dot {
-        args = args + ", i64 ${g.op(g.f.arg(x.args, 2))}"
-      }
-      g.set(v, "call i64 asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(${args})")
+    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.arch() == "amd64" => {
+      g.emit_f32_x86_llvm(v, x)
     }
     "rt.f32_axpy16" => {
       let py = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
@@ -2083,6 +2060,120 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       let s = g.def("fadd float ${s01}, ${s23}")
       let d = g.def("fpext float ${s} to double")
       g.set(v, "bitcast double ${d} to i64")
+    }
+    "rt.f32_blend16" => {
+      let pout = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      let pb = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
+      let pw = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 3))} to ptr")
+      let pw1 = g.def("getelementptr i8, ptr ${pw}, i64 16")
+      let w0 = g.def("load <4 x float>, ptr ${pw}, align 1")
+      let w1 = g.def("load <4 x float>, ptr ${pw1}, align 1")
+      for k in 0..4 {
+        let qo = g.def("getelementptr i8, ptr ${pout}, i64 ${k * 16}")
+        let qa = g.def("getelementptr i8, ptr ${pa}, i64 ${k * 16}")
+        let qb = g.def("getelementptr i8, ptr ${pb}, i64 ${k * 16}")
+        let va = g.def("load <4 x float>, ptr ${qa}, align 1")
+        let vb = g.def("load <4 x float>, ptr ${qb}, align 1")
+        let p0 = g.def("fmul <4 x float> ${va}, ${w0}")
+        let p1 = g.def("fmul <4 x float> ${vb}, ${w1}")
+        let s = g.def("fadd <4 x float> ${p0}, ${p1}")
+        g.emit("store <4 x float> ${s}, ptr ${qo}, align 1")
+      }
+      g.set(v, "add i64 0, 0")
+    }
+    "rt.f32_mul16" => {
+      let pout = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      let pb = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
+      for k in 0..4 {
+        let qo = g.def("getelementptr i8, ptr ${pout}, i64 ${k * 16}")
+        let qa = g.def("getelementptr i8, ptr ${pa}, i64 ${k * 16}")
+        let qb = g.def("getelementptr i8, ptr ${pb}, i64 ${k * 16}")
+        let va = g.def("load <4 x float>, ptr ${qa}, align 1")
+        let vb = g.def("load <4 x float>, ptr ${qb}, align 1")
+        let m = g.def("fmul <4 x float> ${va}, ${vb}")
+        g.emit("store <4 x float> ${m}, ptr ${qo}, align 1")
+      }
+      g.set(v, "add i64 0, 0")
+    }
+    "rt.f32_max_abs16" => {
+      let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      var acc = ""
+      for k in 0..4 {
+        let qa = g.def("getelementptr i8, ptr ${pa}, i64 ${k * 16}")
+        let wf = g.def("load <4 x float>, ptr ${qa}, align 1")
+        let wi = g.def("bitcast <4 x float> ${wf} to <4 x i32>")
+        let wm = g.def("and <4 x i32> ${wi}, <i32 2147483647, i32 2147483647, i32 2147483647, i32 2147483647>")
+        let wa = g.def("bitcast <4 x i32> ${wm} to <4 x float>")
+        if k == 0 {
+          acc = wa
+        } else {
+          let gt = g.def("fcmp ogt <4 x float> ${wa}, ${acc}")
+          let un = g.def("fcmp uno <4 x float> ${wa}, ${wa}")
+          let sel = g.def("or <4 x i1> ${gt}, ${un}")
+          acc = g.def("select <4 x i1> ${sel}, <4 x float> ${wa}, <4 x float> ${acc}")
+        }
+      }
+      var ls: List[Str] = []
+      for j in 0..4 {
+        ls.push(g.def("extractelement <4 x float> ${acc}, i64 ${j}"))
+      }
+      let m01 = g.llvm_fmax_ord(ls[0], ls[1])
+      let m23 = g.llvm_fmax_ord(ls[2], ls[3])
+      let m = g.llvm_fmax_ord(m01, m23)
+      let b = g.def("bitcast float ${m} to i32")
+      g.set(v, "zext i32 ${b} to i64")
+    }
+    "rt.q8_quant16" => {
+      let psrc = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let pdst = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      let pp = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
+      let inv = g.def("load <4 x float>, ptr ${pp}, align 1")
+      let plo = g.def("getelementptr i8, ptr ${pp}, i64 16")
+      let phi = g.def("getelementptr i8, ptr ${pp}, i64 32")
+      let vlo = g.def("load <4 x float>, ptr ${plo}, align 1")
+      let vhi = g.def("load <4 x float>, ptr ${phi}, align 1")
+      for k in 0..4 {
+        let qs = g.def("getelementptr i8, ptr ${psrc}, i64 ${k * 16}")
+        let qd = g.def("getelementptr i8, ptr ${pdst}, i64 ${k * 4}")
+        let wf = g.def("load <4 x float>, ptr ${qs}, align 1")
+        let scaled = g.def("fmul <4 x float> ${wf}, ${inv}")
+        let c1 = g.def("fcmp olt <4 x float> ${scaled}, ${vlo}")
+        let s1 = g.def("select <4 x i1> ${c1}, <4 x float> ${vlo}, <4 x float> ${scaled}")
+        let c2 = g.def("fcmp ogt <4 x float> ${s1}, ${vhi}")
+        let s2 = g.def("select <4 x i1> ${c2}, <4 x float> ${vhi}, <4 x float> ${s1}")
+        let r = g.def("call <4 x float> @llvm.rint.v4f32(<4 x float> ${s2})")
+        let si = g.def("fptosi <4 x float> ${r} to <4 x i32>")
+        let sb = g.def("trunc <4 x i32> ${si} to <4 x i8>")
+        g.emit("store <4 x i8> ${sb}, ptr ${qd}, align 1")
+      }
+      g.set(v, "add i64 0, 0")
+    }
+    "rt.q4_dequant16" => {
+      let ppk = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let pout = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      let psb = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
+      let pb = g.def("getelementptr i8, ptr ${psb}, i64 16")
+      let sc = g.def("load <4 x float>, ptr ${psb}, align 1")
+      let bi = g.def("load <4 x float>, ptr ${pb}, align 1")
+      let raw = g.def("load <8 x i8>, ptr ${ppk}, align 1")
+      let lo8 = g.def("and <8 x i8> ${raw}, <i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15>")
+      let hi8 = g.def("lshr <8 x i8> ${raw}, <i8 4, i8 4, i8 4, i8 4, i8 4, i8 4, i8 4, i8 4>")
+      let m0 = "<4 x i32> <i32 0, i32 8, i32 1, i32 9>"
+      let m1 = "<4 x i32> <i32 2, i32 10, i32 3, i32 11>"
+      let m2 = "<4 x i32> <i32 4, i32 12, i32 5, i32 13>"
+      let m3 = "<4 x i32> <i32 6, i32 14, i32 7, i32 15>"
+      for (k, mask) in [m0, m1, m2, m3].indexed() {
+        let n4 = g.def("shufflevector <8 x i8> ${lo8}, <8 x i8> ${hi8}, ${mask}")
+        let zi = g.def("zext <4 x i8> ${n4} to <4 x i32>")
+        let fl = g.def("uitofp <4 x i32> ${zi} to <4 x float>")
+        let p = g.def("fmul <4 x float> ${fl}, ${sc}")
+        let r = g.def("fadd <4 x float> ${p}, ${bi}")
+        let qo = g.def("getelementptr i8, ptr ${pout}, i64 ${k * 16}")
+        g.emit("store <4 x float> ${r}, ptr ${qo}, align 1")
+      }
+      g.set(v, "add i64 0, 0")
     }
     "rt.mem_ne32" => {
       let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
@@ -2911,4 +3002,64 @@ fn (var g: Gen) chacha_rotl(v: Str, k: Int) -> Str {
 fn (var g: Gen) splat8(v: Int) -> Str {
   let e = g.def("insertelement <16 x i8> poison, i8 ${v}, i64 0")
   g.def("shufflevector <16 x i8> ${e}, <16 x i8> poison, <16 x i32> zeroinitializer")
+}
+
+/// Shared <16 x i8> compare to 16-bit mask in i64 for bytes_*16_bits and mem_*16_bits.
+fn (var g: Gen) emit_bytes16_bits_ir(v: Int, x: ssa.Value, p: Str, eq: Bool, carg: Int) {
+  let w = g.def("load <16 x i8>, ptr ${p}, align 1${g.sc_md(v)}")
+  var e = ""
+  if eq {
+    let c = g.def("trunc i64 ${g.op(g.f.arg(x.args, carg))} to i8")
+    var r = g.def("insertelement <16 x i8> poison, i8 ${c}, i64 0")
+    r = g.def("shufflevector <16 x i8> ${r}, <16 x i8> poison, <16 x i32> zeroinitializer")
+    e = g.def("icmp eq <16 x i8> ${w}, ${r}")
+  } else {
+    e = g.def("icmp slt <16 x i8> ${w}, zeroinitializer")
+  }
+  let m = g.def("bitcast <16 x i1> ${e} to i16")
+  g.set(v, "zext i16 ${m} to i64")
+}
+
+/// Scalar Float32 max matching Xo Ord order (NaN beats finite values).
+fn (var g: Gen) llvm_fmax_ord(a: Str, b: Str) -> Str {
+  let gt = g.def("fcmp ogt float ${a}, ${b}")
+  let un = g.def("fcmp uno float ${a}, ${a}")
+  let sel = g.def("or i1 ${gt}, ${un}")
+  g.def("select i1 ${sel}, float ${a}, float ${b}")
+}
+
+/// Shared amd64 inline-asm lowering for ssa/x86f32.xo's SIMD kernels.
+fn (var g: Gen) emit_f32_x86_llvm(v: Int, x: ssa.Value) {
+  let name = g.f.name_of(x)
+  let raw_lines = match name {
+    "rt.f32_dot16" => ssa.f32_dot16_x86_lines("@1@", "@2@", "@0@")
+    "rt.f32_axpy16" => ssa.f32_axpy16_x86_lines("@1@", "@2@", "@3@", "@0@")
+    "rt.f32_blend16" => ssa.f32_blend16_x86_lines("@1@", "@2@", "@3@", "@4@", "@0@")
+    "rt.f32_mul16" => ssa.f32_mul16_x86_lines("@1@", "@2@", "@3@", "@0@")
+    "rt.f32_max_abs16" => ssa.f32_max_abs16_x86_lines("@1@", "@0@")
+    "rt.q8_quant16" => ssa.q8_quant16_x86_lines("@1@", "@2@", "@3@", "@0@")
+    _ => ssa.q4_dequant16_x86_lines("@1@", "@2@", "@3@", "@0@")
+  }
+  var t: List[Str] = []
+  for l in raw_lines {
+    t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2").replace("@3@", "$3").replace("@4@", "$4"))
+  }
+  let (sp2, ep2) = g.f.args_span(x.args)
+  let pure_read = name == "rt.f32_dot16" || name == "rt.f32_max_abs16"
+  var clob = if pure_read { "=r" } else { "=&r" }
+  var args: List[Str] = []
+  for ak2 in sp2..ep2 {
+    clob = clob + ",r"
+    args.push("i64 ${g.op(g.f.argpool[ak2])}")
+  }
+  for r in ssa.f32_x86_xmms() {
+    clob = clob + ",~{xmm${r}}"
+  }
+  clob = clob + ",~{memory},~{dirflag},~{fpsr},~{flags}"
+  if name == "rt.f32_max_abs16" {
+    let r = g.def("call i32 asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(${args.join(", ")})")
+    g.set(v, "zext i32 ${r} to i64")
+    return
+  }
+  g.set(v, "call i64 asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(${args.join(", ")})")
 }

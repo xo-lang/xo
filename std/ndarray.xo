@@ -1,0 +1,1301 @@
+// std/ndarray (decision 0794): shaped N-dimensional tensor views over Packed
+// numeric buffers (Float, Float32, Float16, BFloat16, Int, and sized ints).
+//
+// NdArray[T] has value semantics with copy-on-write (CoW): copying or slicing
+// shares the underlying immutable View[T]/Bytes in O(1), while mutating a `var`
+// NdArray reuses uniquely owned contiguous memory in place (via View.into_buf)
+// and copies only when shared, mapped, or non-contiguous.
+//
+// One pure source for every backend (arm64, x86-64, LLVM, wasm).
+
+use std/region
+use std/simd
+
+/// Sentinel for an inferred dimension in `reshape` or a dynamic dimension in
+/// runtime shape checks.
+pub const DYN: Int = -1
+
+/// Shaped N-dimensional array/tensor view over packed values of type `T`.
+pub struct NdArray[T: Packed] {
+  buf: View[T]
+  off: Int
+  dims: List[Int]
+  str: List[Int]
+}
+
+/// Quantized affine weight descriptor (Q4/Q5/Q8 packed words + group scales
+/// and biases, matching MLX / Safetensors layouts).
+pub struct QTensor {
+  pub w: NdArray[UInt32]
+  pub scales: NdArray[UInt16]
+  pub biases: NdArray[UInt16]
+  pub bits: Int
+  pub group_size: Int
+  pub logical_shape: List[Int]
+}
+
+fn nd_fault(msg: Str) -> Never {
+  fault("ndarray: ${msg}")
+}
+
+fn validate_shape_and_numel(shape: List[Int]) -> Int ! Str {
+  var n = 1
+  for d in shape {
+    if d < 0 {
+      return Err("ndarray: negative dimension ${d} in shape ${shape}")
+    }
+    n = n.checked_mul(d) ?? return Err("ndarray: shape ${shape} overflows element count")
+  }
+  Ok(n)
+}
+
+fn row_major_strides(shape: List[Int]) -> List[Int] {
+  let nd = shape.len()
+  if nd == 0 {
+    return []
+  }
+  var s: List[Int] = []
+  for _ in 0..nd {
+    s.push(0)
+  }
+  var acc = 1
+  var i = nd - 1
+  while i >= 0 {
+    s[i] = acc
+    acc = acc * shape[i]
+    i -= 1
+  }
+  s
+}
+
+fn check_same_nonneg(shape: List[Int]) -> Int {
+  match validate_shape_and_numel(shape) {
+    Ok(n) => n
+    Err(e) => nd_fault(e)
+  }
+}
+
+fn norm_axis(axis: Int, ndim: Int) -> Int {
+  let a = if axis < 0 { ndim + axis } else { axis }
+  if a < 0 || a >= ndim {
+    nd_fault("axis ${axis} out of range for rank ${ndim}")
+  }
+  a
+}
+
+fn is_row_major_contiguous(dims: List[Int], str: List[Int]) -> Bool {
+  let nd = dims.len()
+  var expected = 1
+  var i = nd - 1
+  while i >= 0 {
+    let d = dims[i]
+    if d == 0 {
+      return true
+    }
+    if d > 1 && str[i] != expected {
+      return false
+    }
+    expected = expected * d
+    i -= 1
+  }
+  true
+}
+
+fn flat_to_coords(flat: Int, shape: List[Int]) -> List[Int] {
+  let nd = shape.len()
+  var coords: List[Int] = []
+  for _ in 0..nd {
+    coords.push(0)
+  }
+  var rem = flat
+  var i = nd - 1
+  while i >= 0 {
+    let d = shape[i]
+    if d > 0 {
+      coords[i] = rem % d
+      rem = rem / d
+    }
+    i -= 1
+  }
+  coords
+}
+
+fn coords_offset(off: Int, str: List[Int], coords: List[Int]) -> Int {
+  var pos = off
+  for i in 0..coords.len() {
+    pos += coords[i] * str[i]
+  }
+  pos
+}
+
+// ---------------------------------------------------------------------------
+// Constructors
+
+/// Creates a contiguous zero-initialized `NdArray[T]` of the given shape.
+pub fn zeros[T: Packed](shape: List[Int]) -> NdArray[T] {
+  let n = check_same_nonneg(shape)
+  let nb: NumBuf[T] = NumBuf.zeroed(n)
+  NdArray[T]{buf: nb.freeze(), off: 0, dims: shape.clone(), str: row_major_strides(shape)}
+}
+
+/// Static constructor alias for `zeros[T](shape)`.
+pub fn (static: NdArray[T]) zeros(shape: List[Int]) -> NdArray[T] {
+  zeros[T](shape)
+}
+
+/// Creates a contiguous `NdArray[T]` filled with `val`.
+pub fn full[T: Packed](shape: List[Int], val: T) -> NdArray[T] {
+  let n = check_same_nonneg(shape)
+  var nb: NumBuf[T] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, val)
+  }
+  NdArray[T]{buf: nb.freeze(), off: 0, dims: shape.clone(), str: row_major_strides(shape)}
+}
+
+/// Static constructor alias for `full[T](shape, val)`.
+pub fn (static: NdArray[T]) full(shape: List[Int], val: T) -> NdArray[T] {
+  full[T](shape, val)
+}
+
+/// Creates a contiguous `NdArray[T]` from a flat `List[T]` and `shape`.
+pub fn from_list[T: Packed](xs: List[T], shape: List[Int]) -> NdArray[T] ! Str {
+  let n = validate_shape_and_numel(shape)?
+  if xs.len() != n {
+    return Err("ndarray: cannot reshape list of length ${xs.len()} into shape ${shape}")
+  }
+  let v = view_of(xs)
+  Ok(NdArray[T]{buf: v, off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Static constructor alias for `from_list[T](xs, shape)`.
+pub fn (static: NdArray[T]) from_list(xs: List[T], shape: List[Int]) -> NdArray[T] ! Str {
+  from_list[T](xs, shape)
+}
+
+/// Zero-copy view over an existing `View[T]`.
+pub fn from_view[T: Packed](v: View[T], shape: List[Int]) -> NdArray[T] ! Str {
+  let n = validate_shape_and_numel(shape)?
+  if v.len() != n {
+    return Err("ndarray: view length ${v.len()} does not match shape ${shape} (${n} elements)")
+  }
+  Ok(NdArray[T]{buf: v, off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Static constructor alias for `from_view[T](v, shape)`.
+pub fn (static: NdArray[T]) from_view(v: View[T], shape: List[Int]) -> NdArray[T] ! Str {
+  from_view[T](v, shape)
+}
+
+/// Zero-copy view over packed little-endian `Bytes`.
+pub fn from_bytes[T: Packed](b: Bytes, shape: List[Int]) -> NdArray[T] ! Str {
+  let n = validate_shape_and_numel(shape)?
+  let need = n * size_of[T]()
+  if b.len() != need {
+    return Err("ndarray: byte length ${b.len()} does not match shape ${shape} (${need} bytes)")
+  }
+  Ok(NdArray[T]{buf: b.view[T](), off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Static constructor alias for `from_bytes[T](b, shape)`.
+pub fn (static: NdArray[T]) from_bytes(b: Bytes, shape: List[Int]) -> NdArray[T] ! Str {
+  from_bytes[T](b, shape)
+}
+
+/// Zero-copy view from explicit offset and strides (validates bounds of every corner).
+pub fn from_strided[T: Packed](v: View[T], offset: Int, shape: List[Int], strides: List[Int]) -> NdArray[T] ! Str {
+  if shape.len() != strides.len() {
+    return Err("ndarray: shape rank ${shape.len()} != strides rank ${strides.len()}")
+  }
+  if offset < 0 {
+    return Err("ndarray: negative offset ${offset}")
+  }
+  let n = validate_shape_and_numel(shape)?
+  if n > 0 {
+    var lo = offset
+    var hi = offset
+    for i in 0..shape.len() {
+      let d = shape[i]
+      let s = strides[i]
+      if d > 1 {
+        let span = (d - 1) * s
+        if span >= 0 {
+          hi += span
+        } else {
+          lo += span
+        }
+      }
+    }
+    if lo < 0 || hi >= v.len() {
+      return Err("ndarray: strided span [${lo}, ${hi}] out of bounds for view of length ${v.len()}")
+    }
+  } else if offset > v.len() {
+    return Err("ndarray: empty strided view offset ${offset} past view length ${v.len()}")
+  }
+  Ok(NdArray[T]{buf: v, off: offset, dims: shape.clone(), str: strides.clone()})
+}
+
+/// Zero-copy view over a `std/region.Region` byte range (shares mapped pages when in one chunk).
+pub fn from_region[T: Packed](r: region.Region, byte_offset: Int, shape: List[Int]) -> NdArray[T] ! Str {
+  let n = validate_shape_and_numel(shape)?
+  let need = n * size_of[T]()
+  if byte_offset < 0 || byte_offset + need > r.len() {
+    return Err("ndarray: region slice [${byte_offset}, ${byte_offset + need}) outside region of size ${r.len()}")
+  }
+  let v = r.view[T](byte_offset, n)
+  Ok(NdArray[T]{buf: v, off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Creates a Float32 array filled with 1.0.
+pub fn ones_f32(shape: List[Int]) -> NdArray[Float32] {
+  full[Float32](shape, Float32(1.0))
+}
+
+/// Creates a Float array filled with 1.0.
+pub fn ones_f64(shape: List[Int]) -> NdArray[Float] {
+  full[Float](shape, 1.0)
+}
+
+/// Creates a Float32 identity matrix `[n, n]`.
+pub fn eye_f32(n: Int) -> NdArray[Float32] {
+  if n < 0 {
+    nd_fault("eye size ${n} is negative")
+  }
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n * n)
+  for i in 0..n {
+    nb.set(i * n + i, Float32(1.0))
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: [n, n], str: [n, 1]}
+}
+
+/// Creates a Float identity matrix `[n, n]`.
+pub fn eye_f64(n: Int) -> NdArray[Float] {
+  if n < 0 {
+    nd_fault("eye size ${n} is negative")
+  }
+  var nb: NumBuf[Float] = NumBuf.zeroed(n * n)
+  for i in 0..n {
+    nb.set(i * n + i, 1.0)
+  }
+  NdArray[Float]{buf: nb.freeze(), off: 0, dims: [n, n], str: [n, 1]}
+}
+
+/// Deterministic Box-Muller normal initialization in `Float32`.
+pub fn randn_f32(shape: List[Int], std: Float, seed: Int) -> NdArray[Float32] {
+  let n = check_same_nonneg(shape)
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  var st = if seed == 0 { 1234567 } else { seed }
+  var i = 0
+  while i < n {
+    st = (st * 1103515245 + 12345) & 0x7fffffff
+    let u1_raw = Float(st) / 2147483648.0
+    let u1 = if u1_raw < 1e-7 { 1e-7 } else { u1_raw }
+    st = (st * 1103515245 + 12345) & 0x7fffffff
+    let u2 = Float(st) / 2147483648.0
+    let mag = (-2.0 * u1.log()).sqrt()
+    let z0 = mag * (6.283185307179586 * u2).cos()
+    nb.set(i, Float32(z0 * std))
+    i += 1
+    if i < n {
+      let z1 = mag * (6.283185307179586 * u2).sin()
+      nb.set(i, Float32(z1 * std))
+      i += 1
+    }
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: shape.clone(), str: row_major_strides(shape)}
+}
+
+// ---------------------------------------------------------------------------
+// Inspection & Dynamic Dim Escape Hatch
+
+/// Number of dimensions (rank).
+pub fn (a: NdArray[T]) ndim() -> Int { a.dims.len() }
+
+/// Copy of the shape dimensions list.
+pub fn (a: NdArray[T]) shape() -> List[Int] { a.dims.clone() }
+
+/// Size of dimension `axis` (supports negative indexing).
+pub fn (a: NdArray[T]) dim(axis: Int) -> Int {
+  a.dims[norm_axis(axis, a.dims.len())]
+}
+
+/// Copy of the element strides list.
+pub fn (a: NdArray[T]) strides() -> List[Int] { a.str.clone() }
+
+/// Element offset into the underlying `View[T]`.
+pub fn (a: NdArray[T]) offset() -> Int { a.off }
+
+/// Total number of elements (`product(shape)`, 1 for 0-D scalars).
+pub fn (a: NdArray[T]) numel() -> Int {
+  var n = 1
+  for d in a.dims {
+    n = n * d
+  }
+  n
+}
+
+/// Whether `numel() == 0`.
+pub fn (a: NdArray[T]) is_empty() -> Bool { a.numel() == 0 }
+
+/// Whether elements are stored in dense row-major order.
+pub fn (a: NdArray[T]) is_contiguous() -> Bool {
+  is_row_major_contiguous(a.dims, a.str)
+}
+
+/// Dynamic shape escape hatch: returns `a` unchanged at runtime while erasing
+/// static compile-time shape constraints in the checker.
+pub fn (a: NdArray[T]) dyn() -> NdArray[T] { a }
+
+// ---------------------------------------------------------------------------
+// Element Access
+
+fn (a: NdArray[T]) checked_flat_offset(idx: List[Int]) -> Int {
+  let nd = a.dims.len()
+  if idx.len() != nd {
+    nd_fault("expected ${nd} indices for shape ${a.dims}, got ${idx.len()}")
+  }
+  var pos = a.off
+  for i in 0..nd {
+    let k = idx[i]
+    let d = a.dims[i]
+    if k < 0 || k >= d {
+      nd_fault("index ${k} out of range [0, ${d}) along axis ${i} of shape ${a.dims}")
+    }
+    pos += k * a.str[i]
+  }
+  pos
+}
+
+/// Element at N-dimensional coordinate `idx`. Faults on rank or bounds mismatch.
+pub fn (a: NdArray[T]) at(idx: List[Int]) -> T {
+  a.buf.at(a.checked_flat_offset(idx))
+}
+
+/// Element at N-dimensional coordinate `idx`, or `None` if rank/bounds mismatch.
+pub fn (a: NdArray[T]) get(idx: List[Int]) -> T? {
+  let nd = a.dims.len()
+  if idx.len() != nd {
+    return None
+  }
+  var pos = a.off
+  for i in 0..nd {
+    let k = idx[i]
+    let d = a.dims[i]
+    if k < 0 || k >= d {
+      return None
+    }
+    pos += k * a.str[i]
+  }
+  a.buf.get(pos)
+}
+
+/// Fast 1D element read.
+pub fn (a: NdArray[T]) at1(i: Int) -> T {
+  if a.dims.len() != 1 {
+    nd_fault("at1 requires rank 1, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] {
+    nd_fault("index ${i} out of range [0, ${a.dims[0]})")
+  }
+  a.buf.at(a.off + i * a.str[0])
+}
+
+/// Fast 2D element read.
+pub fn (a: NdArray[T]) at2(i: Int, j: Int) -> T {
+  if a.dims.len() != 2 {
+    nd_fault("at2 requires rank 2, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] || j < 0 || j >= a.dims[1] {
+    nd_fault("index (${i}, ${j}) out of range for shape ${a.dims}")
+  }
+  a.buf.at(a.off + i * a.str[0] + j * a.str[1])
+}
+
+/// Fast 3D element read.
+pub fn (a: NdArray[T]) at3(i: Int, j: Int, k: Int) -> T {
+  if a.dims.len() != 3 {
+    nd_fault("at3 requires rank 3, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] || j < 0 || j >= a.dims[1] || k < 0 || k >= a.dims[2] {
+    nd_fault("index (${i}, ${j}, ${k}) out of range for shape ${a.dims}")
+  }
+  a.buf.at(a.off + i * a.str[0] + j * a.str[1] + k * a.str[2])
+}
+
+/// Reads element `flat` in logical row-major traversal order.
+pub fn (a: NdArray[T]) flat_at(flat: Int) -> T {
+  let n = a.numel()
+  if flat < 0 || flat >= n {
+    nd_fault("flat index ${flat} out of range [0, ${n})")
+  }
+  if a.is_contiguous() {
+    return a.buf.at(a.off + flat)
+  }
+  a.buf.at(coords_offset(a.off, a.str, flat_to_coords(flat, a.dims)))
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Copy Views, Slices, Transposes, Permutes, Reshapes
+
+/// Returns a zero-copy row-major sub-view with axis `axis` fixed at `idx` (rank - 1).
+pub fn (a: NdArray[T]) index_axis(axis: Int, idx: Int) -> NdArray[T] {
+  let nd = a.dims.len()
+  let ax = norm_axis(axis, nd)
+  let d = a.dims[ax]
+  if idx < 0 || idx >= d {
+    nd_fault("index_axis(${ax}, ${idx}) out of range [0, ${d})")
+  }
+  var ndims: List[Int] = []
+  var nstr: List[Int] = []
+  for i in 0..nd {
+    if i != ax {
+      ndims.push(a.dims[i])
+      nstr.push(a.str[i])
+    }
+  }
+  NdArray[T]{buf: a.buf, off: a.off + idx * a.str[ax], dims: ndims, str: nstr}
+}
+
+/// Zero-copy slice along axis 0 at index `i` (`a.index_axis(0, i)`).
+pub fn (a: NdArray[T]) row(i: Int) -> NdArray[T] {
+  a.index_axis(0, i)
+}
+
+/// Zero-copy slice `[lo..hi)` along `axis`.
+pub fn (a: NdArray[T]) slice_axis(axis: Int, lo: Int, hi: Int) -> NdArray[T] {
+  let nd = a.dims.len()
+  let ax = norm_axis(axis, nd)
+  let d = a.dims[ax]
+  if lo < 0 || hi < lo || hi > d {
+    nd_fault("slice_axis(${ax}, ${lo}, ${hi}) out of range [0, ${d}]")
+  }
+  var ndims = a.dims.clone()
+  ndims[ax] = hi - lo
+  NdArray[T]{buf: a.buf, off: a.off + lo * a.str[ax], dims: ndims, str: a.str.clone()}
+}
+
+/// Zero-copy multi-axis slice `[(lo, hi), ...]`.
+pub fn (a: NdArray[T]) slice(ranges: List[(Int, Int)]) -> NdArray[T] {
+  let nd = a.dims.len()
+  if ranges.len() > nd {
+    nd_fault("slice got ${ranges.len()} ranges for rank ${nd}")
+  }
+  var ndims = a.dims.clone()
+  var noff = a.off
+  for i in 0..ranges.len() {
+    let (lo, hi) = ranges[i]
+    let d = a.dims[i]
+    if lo < 0 || hi < lo || hi > d {
+      nd_fault("slice[${i}] (${lo}..${hi}) out of range [0, ${d}]")
+    }
+    ndims[i] = hi - lo
+    noff += lo * a.str[i]
+  }
+  NdArray[T]{buf: a.buf, off: noff, dims: ndims, str: a.str.clone()}
+}
+
+/// Zero-copy swap of axes `ax0` and `ax1`.
+pub fn (a: NdArray[T]) swap_axes(ax0: Int, ax1: Int) -> NdArray[T] {
+  let nd = a.dims.len()
+  let x = norm_axis(ax0, nd)
+  let y = norm_axis(ax1, nd)
+  var ndims = a.dims.clone()
+  var nstr = a.str.clone()
+  ndims[x] = a.dims[y]
+  ndims[y] = a.dims[x]
+  nstr[x] = a.str[y]
+  nstr[y] = a.str[x]
+  NdArray[T]{buf: a.buf, off: a.off, dims: ndims, str: nstr}
+}
+
+/// Zero-copy matrix transpose (swaps the last two axes; 1D/0D returned unchanged).
+pub fn (a: NdArray[T]) transpose() -> NdArray[T] {
+  let nd = a.dims.len()
+  if nd < 2 {
+    return a
+  }
+  a.swap_axes(nd - 2, nd - 1)
+}
+
+/// Zero-copy arbitrary axis permutation (e.g. `[0, 2, 1]` for `[M, R, I]` -> `[M, I, R]`).
+pub fn (a: NdArray[T]) permute(axes: List[Int]) -> NdArray[T] {
+  let nd = a.dims.len()
+  if axes.len() != nd {
+    nd_fault("permute axes ${axes} length does not match rank ${nd}")
+  }
+  var seen: List[Bool] = []
+  for _ in 0..nd {
+    seen.push(false)
+  }
+  var ndims: List[Int] = []
+  var nstr: List[Int] = []
+  for ax0 in axes {
+    let ax = norm_axis(ax0, nd)
+    if seen[ax] {
+      nd_fault("permute axes ${axes} contains duplicate axis ${ax}")
+    }
+    seen[ax] = true
+    ndims.push(a.dims[ax])
+    nstr.push(a.str[ax])
+  }
+  NdArray[T]{buf: a.buf, off: a.off, dims: ndims, str: nstr}
+}
+
+/// Zero-copy removal of a size-1 axis.
+pub fn (a: NdArray[T]) squeeze(axis: Int) -> NdArray[T] {
+  let nd = a.dims.len()
+  let ax = norm_axis(axis, nd)
+  if a.dims[ax] != 1 {
+    nd_fault("cannot squeeze axis ${ax} of size ${a.dims[ax]}")
+  }
+  var ndims: List[Int] = []
+  var nstr: List[Int] = []
+  for i in 0..nd {
+    if i != ax {
+      ndims.push(a.dims[i])
+      nstr.push(a.str[i])
+    }
+  }
+  NdArray[T]{buf: a.buf, off: a.off, dims: ndims, str: nstr}
+}
+
+/// Zero-copy insertion of a size-1 axis at `axis` (in `[0, ndim]`).
+pub fn (a: NdArray[T]) unsqueeze(axis: Int) -> NdArray[T] {
+  let nd = a.dims.len()
+  let ax = if axis < 0 { nd + 1 + axis } else { axis }
+  if ax < 0 || ax > nd {
+    nd_fault("unsqueeze axis ${axis} out of range [0, ${nd}]")
+  }
+  var ndims: List[Int] = []
+  var nstr: List[Int] = []
+  for i in 0..nd + 1 {
+    if i == ax {
+      ndims.push(1)
+      let st = if ax < nd { a.dims[ax] * a.str[ax] } else { 1 }
+      nstr.push(st)
+    }
+    if i < nd {
+      ndims.push(a.dims[i])
+      nstr.push(a.str[i])
+    }
+  }
+  NdArray[T]{buf: a.buf, off: a.off, dims: ndims, str: nstr}
+}
+
+/// Zero-copy NumPy-style broadcast to `target_shape` (stride 0 for broadcast axes).
+pub fn (a: NdArray[T]) broadcast_to(target_shape: List[Int]) -> NdArray[T] ! Str {
+  let _n = validate_shape_and_numel(target_shape)?
+  let nd = a.dims.len()
+  let tnd = target_shape.len()
+  if nd > tnd {
+    return Err("ndarray: cannot broadcast rank ${nd} (${a.dims}) to lower rank ${tnd} (${target_shape})")
+  }
+  var nstr: List[Int] = []
+  let pad = tnd - nd
+  for i in 0..tnd {
+    if i < pad {
+      nstr.push(0)
+    } else {
+      let sd = a.dims[i - pad]
+      let td = target_shape[i]
+      if sd == td {
+        nstr.push(a.str[i - pad])
+      } else if sd == 1 {
+        nstr.push(0)
+      } else {
+        return Err("ndarray: cannot broadcast shape ${a.dims} to ${target_shape} (axis ${i}: ${sd} vs ${td})")
+      }
+    }
+  }
+  Ok(NdArray[T]{buf: a.buf, off: a.off, dims: target_shape.clone(), str: nstr})
+}
+
+fn resolve_reshape_target(numel: Int, spec: List[Int]) -> List[Int] ! Str {
+  var dyn_at = -1
+  var known = 1
+  for (i, d) in spec.indexed() {
+    if d == DYN {
+      if dyn_at >= 0 {
+        return Err("ndarray: reshape allows at most one DYN (-1) dimension in ${spec}")
+      }
+      dyn_at = i
+    } else if d < 0 {
+      return Err("ndarray: invalid dimension ${d} in reshape ${spec}")
+    } else {
+      known = known.checked_mul(d) ?? return Err("ndarray: reshape ${spec} overflows")
+    }
+  }
+  var out = spec.clone()
+  if dyn_at >= 0 {
+    if known == 0 || numel % known != 0 {
+      return Err("ndarray: cannot reshape ${numel} elements into ${spec}")
+    }
+    out[dyn_at] = numel / known
+  } else if known != numel {
+    return Err("ndarray: cannot reshape ${numel} elements into ${spec}")
+  }
+  Ok(out)
+}
+
+/// Zero-copy reshape (requires row-major contiguous layout; fails otherwise).
+pub fn (a: NdArray[T]) reshape_view(spec: List[Int]) -> NdArray[T] ! Str {
+  let target = resolve_reshape_target(a.numel(), spec)?
+  if !a.is_contiguous() {
+    return Err("ndarray: reshape_view requires contiguous layout (shape ${a.dims}, strides ${a.str}); call contiguous() or reshape()")
+  }
+  Ok(NdArray[T]{buf: a.buf, off: a.off, dims: target.clone(), str: row_major_strides(target)})
+}
+
+/// Reshape supporting one `-1`/`DYN` dimension; zero-copy when contiguous, else copies once.
+pub fn (a: NdArray[T]) reshape(spec: List[Int]) -> NdArray[T] ! Str {
+  let target = resolve_reshape_target(a.numel(), spec)?
+  if a.is_contiguous() {
+    return Ok(NdArray[T]{buf: a.buf, off: a.off, dims: target.clone(), str: row_major_strides(target)})
+  }
+  let c = a.contiguous()
+  Ok(NdArray[T]{buf: c.buf, off: 0, dims: target.clone(), str: row_major_strides(target)})
+}
+
+/// Returns a dense, row-major contiguous array starting at `offset() == 0` with
+/// exact backing length (`self` without copying if already in that form).
+pub fn (a: NdArray[T]) contiguous() -> NdArray[T] {
+  let n = a.numel()
+  if a.is_contiguous() && a.off == 0 && a.buf.len() == n {
+    return a
+  }
+  if a.is_contiguous() {
+    let sub = a.buf.slice(a.off, a.off + n)
+    return NdArray[T]{buf: sub, off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+  }
+  var nb: NumBuf[T] = NumBuf.zeroed(n)
+  let nd = a.dims.len()
+  if nd == 2 {
+    let rows = a.dims[0]
+    let cols = a.dims[1]
+    let s0 = a.str[0]
+    let s1 = a.str[1]
+    var dst = 0
+    for r in 0..rows {
+      let base = a.off + r * s0
+      for c in 0..cols {
+        nb.set(dst, a.buf.at(base + c * s1))
+        dst += 1
+      }
+    }
+  } else if nd == 3 {
+    let d0 = a.dims[0]
+    let d1 = a.dims[1]
+    let d2 = a.dims[2]
+    let s0 = a.str[0]
+    let s1 = a.str[1]
+    let s2 = a.str[2]
+    var dst = 0
+    for i in 0..d0 {
+      let b0 = a.off + i * s0
+      for j in 0..d1 {
+        let b1 = b0 + j * s1
+        for k in 0..d2 {
+          nb.set(dst, a.buf.at(b1 + k * s2))
+          dst += 1
+        }
+      }
+    }
+  } else {
+    for flat in 0..n {
+      nb.set(flat, a.buf.at(coords_offset(a.off, a.str, flat_to_coords(flat, a.dims))))
+    }
+  }
+  NdArray[T]{buf: nb.freeze(), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+}
+
+// ---------------------------------------------------------------------------
+// Copy-on-Write Mutation (`var` methods)
+
+fn (var a: NdArray[T]) into_unique_buf() -> NumBuf[T] {
+  let n = a.numel()
+  if a.is_contiguous() && a.off == 0 && a.buf.len() == n {
+    let v = a.buf
+    a.buf = b"".view[T]()
+    return v.into_buf()
+  }
+  let c = a.contiguous()
+  a.off = 0
+  a.str = row_major_strides(a.dims)
+  a.buf = b"".view[T]()
+  c.buf.into_buf()
+}
+
+/// Mutates element at `idx` with copy-on-write semantics.
+pub fn (var a: NdArray[T]) set(idx: List[Int], val: T) {
+  let nd = a.dims.len()
+  if idx.len() != nd {
+    nd_fault("set expected ${nd} indices for shape ${a.dims}, got ${idx.len()}")
+  }
+  for i in 0..nd {
+    if idx[i] < 0 || idx[i] >= a.dims[i] {
+      nd_fault("set index ${idx[i]} out of range [0, ${a.dims[i]})")
+    }
+  }
+  var nb = a.into_unique_buf()
+  let flat = coords_offset(0, a.str, idx)
+  nb.set(flat, val)
+  a.buf = nb.freeze()
+}
+
+/// Mutates 1D element `i` with CoW semantics.
+pub fn (var a: NdArray[T]) set1(i: Int, val: T) {
+  if a.dims.len() != 1 {
+    nd_fault("set1 requires rank 1, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] {
+    nd_fault("set1 index ${i} out of range [0, ${a.dims[0]})")
+  }
+  var nb = a.into_unique_buf()
+  nb.set(i, val)
+  a.buf = nb.freeze()
+}
+
+/// Mutates 2D element `(i, j)` with CoW semantics.
+pub fn (var a: NdArray[T]) set2(i: Int, j: Int, val: T) {
+  if a.dims.len() != 2 {
+    nd_fault("set2 requires rank 2, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] || j < 0 || j >= a.dims[1] {
+    nd_fault("set2 index (${i}, ${j}) out of range for shape ${a.dims}")
+  }
+  var nb = a.into_unique_buf()
+  nb.set(i * a.str[0] + j, val)
+  a.buf = nb.freeze()
+}
+
+/// Mutates 3D element `(i, j, k)` with CoW semantics.
+pub fn (var a: NdArray[T]) set3(i: Int, j: Int, k: Int, val: T) {
+  if a.dims.len() != 3 {
+    nd_fault("set3 requires rank 3, got shape ${a.dims}")
+  }
+  if i < 0 || i >= a.dims[0] || j < 0 || j >= a.dims[1] || k < 0 || k >= a.dims[2] {
+    nd_fault("set3 index (${i}, ${j}, ${k}) out of range for shape ${a.dims}")
+  }
+  var nb = a.into_unique_buf()
+  nb.set(i * a.str[0] + j * a.str[1] + k, val)
+  a.buf = nb.freeze()
+}
+
+/// Fills all elements with `val` using CoW semantics.
+pub fn (var a: NdArray[T]) fill(val: T) {
+  let n = a.numel()
+  var nb = a.into_unique_buf()
+  for i in 0..n {
+    nb.set(i, val)
+  }
+  a.buf = nb.freeze()
+}
+
+/// Copies elements from `src` (broadcasting `src` if broadcastable) into `a` via CoW.
+pub fn (var a: NdArray[T]) copy_from(src: NdArray[T]) ! Str {
+  let bs = src.broadcast_to(a.dims)?
+  let n = a.numel()
+  var nb = a.into_unique_buf()
+  for i in 0..n {
+    nb.set(i, bs.flat_at(i))
+  }
+  a.buf = nb.freeze()
+  Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// GPU / View / Bytes / Half-Precision Interop
+
+/// Exports a contiguous `View[T]` (zero-copy when already dense and aligned).
+pub fn (a: NdArray[T]) as_view() -> View[T] {
+  a.contiguous().buf
+}
+
+/// Exports contiguous packed little-endian `Bytes` for GPU buffer upload
+/// (`mg.xg_buffer(a.as_bytes())` or `vk.xv_buffer(a.as_bytes())`).
+pub fn (a: NdArray[T]) as_bytes() -> Bytes {
+  a.as_view().as_bytes()
+}
+
+/// Exports logical elements in row-major order as a `List[T]`.
+pub fn (a: NdArray[T]) to_list() -> List[T] {
+  a.as_view().to_list()
+}
+
+/// Widens a `Float16` tensor to `Float32` (preserving shape).
+pub fn f16_to_f32(a: NdArray[Float16]) -> NdArray[Float32] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, Float32(c.buf.at(i)))
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Widens a `BFloat16` tensor to `Float32` (preserving shape).
+pub fn bf16_to_f32(a: NdArray[BFloat16]) -> NdArray[Float32] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, Float32(c.buf.at(i)))
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Narrows a `Float32` tensor to `Float16` (decision 0755 exact round-to-nearest-even).
+pub fn (a: NdArray[Float32]) to_f16() -> NdArray[Float16] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[Float16] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, Float16(c.buf.at(i)))
+  }
+  NdArray[Float16]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Narrows a `Float32` tensor to `BFloat16` (decision 0755 exact round-to-nearest-even).
+pub fn (a: NdArray[Float32]) to_bf16() -> NdArray[BFloat16] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[BFloat16] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, BFloat16(c.buf.at(i)))
+  }
+  NdArray[BFloat16]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Widens a `Float32` tensor to `Float` (`Float64`).
+pub fn (a: NdArray[Float32]) to_f64() -> NdArray[Float] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[Float] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, Float(c.buf.at(i)))
+  }
+  NdArray[Float]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Narrows a `Float` tensor to `Float32`.
+pub fn (a: NdArray[Float]) to_f32() -> NdArray[Float32] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, Float32(c.buf.at(i)))
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: c.dims, str: c.str}
+}
+
+/// Validates and constructs an affine quantized tensor descriptor (`bits` in 4, 5, 8).
+pub fn new_qtensor(
+  w: NdArray[UInt32],
+  scales: NdArray[UInt16],
+  biases: NdArray[UInt16],
+  bits: Int,
+  group_size: Int,
+) -> QTensor ! Str {
+  if bits != 4 && bits != 5 && bits != 8 {
+    return Err("qtensor: unsupported bitwidth ${bits} (expected 4, 5, or 8)")
+  }
+  if group_size <= 0 || group_size > 256 || (group_size & (group_size - 1)) != 0 {
+    return Err("qtensor: unsupported group_size ${group_size}")
+  }
+  let ws = w.shape()
+  let ss = scales.shape()
+  let bs = biases.shape()
+  if ws.len() != ss.len() || ss != bs {
+    return Err("qtensor: rank/shape mismatch w=${ws}, scales=${ss}, biases=${bs}")
+  }
+  if ws.len() != 2 && ws.len() != 3 {
+    return Err("qtensor: expected 2D or 3D quantized tensor, got rank ${ws.len()}")
+  }
+  let nd = ws.len()
+  for ax in 0..(nd - 1) {
+    if ws[ax] != ss[ax] {
+      return Err("qtensor: leading axis ${ax} mismatch w=${ws} vs scales=${ss}")
+    }
+  }
+  let d_in = ss[nd - 1] * group_size
+  let want_words = (d_in * bits + 31) / 32
+  if ws[nd - 1] != want_words {
+    return Err("qtensor: packed words ${ws[nd - 1]} != expected ${want_words} for bits=${bits}, d_in=${d_in}")
+  }
+  var lshape = ws.clone()
+  lshape[nd - 1] = d_in
+  Ok(QTensor{w: w, scales: scales, biases: biases, bits: bits, group_size: group_size, logical_shape: lshape})
+}
+
+// ---------------------------------------------------------------------------
+// Dense Matrix, Broadcast Elementwise, Reduction, and Norm Ops (Float32 & Float)
+
+fn broadcast_pair_shape(a: List[Int], b: List[Int]) -> List[Int] {
+  let na = a.len()
+  let nb = b.len()
+  let nd = if na > nb { na } else { nb }
+  var out: List[Int] = []
+  for i in 0..nd {
+    let ia = i - (nd - na)
+    let ib = i - (nd - nb)
+    let da = if ia >= 0 { a[ia] } else { 1 }
+    let db = if ib >= 0 { b[ib] } else { 1 }
+    if da == db {
+      out.push(da)
+    } else if da == 1 {
+      out.push(db)
+    } else if db == 1 {
+      out.push(da)
+    } else {
+      nd_fault("incompatible shapes for broadcast: ${a} vs ${b}")
+    }
+  }
+  out
+}
+
+/// 2D matrix multiplication `a @ b` over `Float32` views (supports transposed/strided views without copying).
+///
+/// @shape a: [M, K]
+/// @shape b: [K, N]
+/// @shape return: [M, N]
+pub fn matmul(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32] {
+  if a.dims.len() != 2 || b.dims.len() != 2 {
+    nd_fault("matmul requires 2D tensors, got ${a.dims} and ${b.dims}")
+  }
+  let m = a.dims[0]
+  let k = a.dims[1]
+  let k2 = b.dims[0]
+  let n = b.dims[1]
+  if k != k2 {
+    nd_fault("matmul inner dimension mismatch: ${a.dims} @ ${b.dims}")
+  }
+  let sa0 = a.str[0]
+  let sa1 = a.str[1]
+  let sb0 = b.str[0]
+  let sb1 = b.str[1]
+  var nb: NumBuf[Float32] = NumBuf.zeroed(m * n)
+  for i in 0..m {
+    let ai = a.off + i * sa0
+    let oi = i * n
+    for j in 0..n {
+      let bj = b.off + j * sb1
+      var acc = Float32(0.0)
+      for p in 0..k {
+        acc = acc + a.buf.at(ai + p * sa1) * b.buf.at(bj + p * sb0)
+      }
+      nb.set(oi + j, acc)
+    }
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: [m, n], str: [n, 1]}
+}
+
+/// Method alias `a.matmul(b)` for `Float32`.
+pub fn (a: NdArray[Float32]) matmul(b: NdArray[Float32]) -> NdArray[Float32] {
+  matmul(a, b)
+}
+
+fn elem_binop_f32(a: NdArray[Float32], b: NdArray[Float32], op: Int) -> NdArray[Float32] {
+  let out_shape = broadcast_pair_shape(a.dims, b.dims)
+  let ba = a.broadcast_to(out_shape) ?? e => nd_fault(e)
+  let bb = b.broadcast_to(out_shape) ?? e => nd_fault(e)
+  let n = ba.numel()
+  if ba.is_contiguous() && bb.is_contiguous() && ba.off == 0 && bb.off == 0 && ba.buf.len() == n && bb.buf.len() == n {
+    let v = match op {
+      0 => simd.add_f32(ba.buf, bb.buf)
+      1 => simd.sub_f32(ba.buf, bb.buf)
+      _ => simd.mul_f32(ba.buf, bb.buf)
+    }
+    return NdArray[Float32]{buf: v, off: 0, dims: out_shape.clone(), str: row_major_strides(out_shape)}
+  }
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    let x = ba.flat_at(i)
+    let y = bb.flat_at(i)
+    nb.set(i, if op == 0 { x + y } else if op == 1 { x - y } else { x * y })
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: out_shape.clone(), str: row_major_strides(out_shape)}
+}
+
+/// Elementwise addition `a + b` with NumPy broadcasting (`Float32`).
+pub fn add(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32] {
+  elem_binop_f32(a, b, 0)
+}
+
+/// Elementwise subtraction `a - b` with NumPy broadcasting (`Float32`).
+pub fn sub(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32] {
+  elem_binop_f32(a, b, 1)
+}
+
+/// Elementwise multiplication `a * b` with NumPy broadcasting (`Float32`).
+pub fn mul(a: NdArray[Float32], b: NdArray[Float32]) -> NdArray[Float32] {
+  elem_binop_f32(a, b, 2)
+}
+
+/// Scales all elements by scalar `s` (`Float32`).
+pub fn (a: NdArray[Float32]) scale(s: Float32) -> NdArray[Float32] {
+  let n = a.numel()
+  if a.is_contiguous() && a.off == 0 && a.buf.len() == n {
+    return NdArray[Float32]{buf: simd.scale_f32(s, a.buf), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+  }
+  var nb: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    nb.set(i, a.flat_at(i) * s)
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+}
+
+/// In-place CoW `a += b` (same shape or broadcastable from `b` to `a`, `Float32`).
+pub fn (var a: NdArray[Float32]) add_ip(b: NdArray[Float32]) {
+  let bb = b.broadcast_to(a.dims) ?? e => nd_fault(e)
+  let n = a.numel()
+  var nb = a.into_unique_buf()
+  for i in 0..n {
+    nb.set(i, nb.at(i) + bb.flat_at(i))
+  }
+  a.buf = nb.freeze()
+}
+
+/// In-place CoW `a *= s` (`Float32`).
+pub fn (var a: NdArray[Float32]) scale_ip(s: Float32) {
+  let n = a.numel()
+  var nb = a.into_unique_buf()
+  for i in 0..n {
+    nb.set(i, nb.at(i) * s)
+  }
+  a.buf = nb.freeze()
+}
+
+/// In-place CoW `a += alpha * x` (`Float32`, uses `NumBuf.axpy` SIMD fast path when contiguous).
+pub fn (var a: NdArray[Float32]) axpy_ip(alpha: Float32, x: NdArray[Float32]) {
+  if a.dims != x.dims {
+    nd_fault("axpy_ip shape mismatch: ${a.dims} vs ${x.dims}")
+  }
+  let xv = x.as_view()
+  var nb = a.into_unique_buf()
+  nb.axpy(alpha, xv)
+  a.buf = nb.freeze()
+}
+
+/// Sum of all elements (`Float32`, accumulated in `Float`).
+pub fn (a: NdArray[Float32]) sum() -> Float {
+  let n = a.numel()
+  var acc = 0.0
+  for i in 0..n {
+    acc += Float(a.flat_at(i))
+  }
+  acc
+}
+
+fn axis_reduce_f32(a: NdArray[Float32], axis: Int, keep_dims: Bool, mode: Int) -> NdArray[Float32] {
+  let nd = a.dims.len()
+  if nd == 0 {
+    nd_fault("axis reduction requires rank >= 1")
+  }
+  let ax = norm_axis(axis, nd)
+  var moved = a
+  if ax != nd - 1 {
+    moved = a.swap_axes(ax, nd - 1)
+  }
+  let reduced = moved.contiguous()
+  let d_red = moved.dims[nd - 1]
+  let outer = reduced.numel() / (if d_red == 0 { 1 } else { d_red })
+  var out_shape: List[Int] = []
+  for i in 0..nd {
+    if i == ax {
+      if keep_dims {
+        out_shape.push(1)
+      }
+    } else {
+      out_shape.push(a.dims[i])
+    }
+  }
+  var nb: NumBuf[Float32] = NumBuf.zeroed(outer)
+  for r in 0..outer {
+    let base = r * d_red
+    if mode == 2 {
+      if d_red == 0 {
+        nd_fault("max_axis on empty axis")
+      }
+      var m = reduced.buf.at(base)
+      for k in 1..d_red {
+        let v = reduced.buf.at(base + k)
+        if v > m {
+          m = v
+        }
+      }
+      nb.set(r, m)
+    } else {
+      var acc = Float32(0.0)
+      for k in 0..d_red {
+        acc = acc + reduced.buf.at(base + k)
+      }
+      if mode == 1 {
+        if d_red == 0 {
+          nd_fault("mean_axis on empty axis")
+        }
+        acc = acc / Float32(d_red)
+      }
+      nb.set(r, acc)
+    }
+  }
+  NdArray[Float32]{buf: nb.freeze(), off: 0, dims: out_shape.clone(), str: row_major_strides(out_shape)}
+}
+
+/// Sum along any `axis`, keeping a size-1 dim when `keep_dims` is true.
+pub fn (a: NdArray[Float32]) sum_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32] {
+  axis_reduce_f32(a, axis, keep_dims, 0)
+}
+
+/// Arithmetic mean along any `axis`, keeping a size-1 dim when `keep_dims` is true.
+pub fn (a: NdArray[Float32]) mean_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32] {
+  axis_reduce_f32(a, axis, keep_dims, 1)
+}
+
+/// Maximum value along any `axis`, keeping a size-1 dim when `keep_dims` is true.
+pub fn (a: NdArray[Float32]) max_axis(axis: Int, keep_dims: Bool = false) -> NdArray[Float32] {
+  axis_reduce_f32(a, axis, keep_dims, 2)
+}
+
+/// Sum along the last axis, keeping rank if `keep_dims` or dropping it otherwise.
+pub fn (a: NdArray[Float32]) sum_last(keep_dims: Bool = false) -> NdArray[Float32] {
+  if a.dims.is_empty() {
+    return a
+  }
+  axis_reduce_f32(a, a.dims.len() - 1, keep_dims, 0)
+}
+
+/// Elementwise SiLU activation `x * sigmoid(x) = x / (1 + exp(-x))` over `Float32` views.
+///
+/// @shape a: [...]
+/// @shape return: [...]
+pub fn silu(a: NdArray[Float32]) -> NdArray[Float32] {
+  let c = a.contiguous()
+  let n = c.numel()
+  var out: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    let x = Float(c.buf.at(i))
+    let sig = 1.0 / (1.0 + (-x).exp())
+    out.set(i, Float32(x * sig))
+  }
+  NdArray[Float32]{buf: out.freeze(), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+}
+
+/// Numerically stable softmax along `axis` (defaults to `-1`, the last axis).
+///
+/// @shape a: [...]
+/// @shape return: [...]
+pub fn softmax(a: NdArray[Float32], axis: Int = -1) -> NdArray[Float32] {
+  let nd = a.dims.len()
+  if nd == 0 {
+    nd_fault("softmax requires rank >= 1")
+  }
+  let ax = norm_axis(axis, nd)
+  var moved = a
+  if ax != nd - 1 {
+    moved = a.swap_axes(ax, nd - 1)
+  }
+  let mc = moved.contiguous()
+  let d = moved.dims[nd - 1]
+  if d == 0 {
+    return NdArray[Float32]{buf: NumBuf.zeroed(0).freeze(), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
+  }
+  let outer = mc.numel() / d
+  var out: NumBuf[Float32] = NumBuf.zeroed(outer * d)
+  for r in 0..outer {
+    let base = r * d
+    var mx = Float(mc.buf.at(base))
+    for k in 1..d {
+      let v = Float(mc.buf.at(base + k))
+      if v > mx {
+        mx = v
+      }
+    }
+    var sum_exp = 0.0
+    for k in 0..d {
+      let e = (Float(mc.buf.at(base + k)) - mx).exp()
+      out.set(base + k, Float32(e))
+      sum_exp += e
+    }
+    let inv = Float32(1.0 / sum_exp)
+    for k in 0..d {
+      out.set(base + k, out.at(base + k) * inv)
+    }
+  }
+  let res = NdArray[Float32]{buf: out.freeze(), off: 0, dims: moved.dims.clone(), str: row_major_strides(moved.dims)}
+  if ax != nd - 1 {
+    return res.swap_axes(ax, nd - 1).contiguous()
+  }
+  res
+}
+
+/// Pure-Xo RMSNorm forward over shaped tensor views:
+/// `x: [T, D]` (or `[..., D]`), `w: [D]` -> `[T, D]` (`[..., D]`).
+/// When `plus_one` is true (Gemma/Qwen4 style), computes `x * inv_rms * (1 + w)`.
+///
+/// @shape x: [..., D]
+/// @shape w: [D]
+/// @shape return: [..., D]
+pub fn rmsnorm(x: NdArray[Float32], w: NdArray[Float32], eps: Float32, plus_one: Bool) -> NdArray[Float32] {
+  let nd = x.dims.len()
+  if nd < 1 || w.dims.len() != 1 {
+    nd_fault("rmsnorm expects x rank >= 1 and 1D weight w, got x=${x.dims}, w=${w.dims}")
+  }
+  let dim = x.dims[nd - 1]
+  if w.dims[0] != dim {
+    nd_fault("rmsnorm dimension mismatch: x last dim ${dim} != w len ${w.dims[0]}")
+  }
+  let rows = x.numel() / (if dim == 0 { 1 } else { dim })
+  let xc = x.contiguous()
+  let wc = w.contiguous()
+  var out: NumBuf[Float32] = NumBuf.zeroed(rows * dim)
+  for t in 0..rows {
+    let base = t * dim
+    var ss = Float32(0.0)
+    for d in 0..dim {
+      let xv = xc.buf.at(base + d)
+      ss = ss + xv * xv
+    }
+    let inv_rms = Float32(1.0 / Float(ss / Float32(dim) + eps).sqrt())
+    for d in 0..dim {
+      let g = if plus_one { Float32(1.0) + wc.buf.at(d) } else { wc.buf.at(d) }
+      out.set(base + d, xc.buf.at(base + d) * inv_rms * g)
+    }
+  }
+  NdArray[Float32]{buf: out.freeze(), off: 0, dims: x.dims.clone(), str: row_major_strides(x.dims)}
+}
+
+/// 2D matrix multiplication `a @ b` for `Float` (`Float64`), supporting transposed/strided views.
+///
+/// @shape a: [M, K]
+/// @shape b: [K, N]
+/// @shape return: [M, N]
+pub fn matmul_f64(a: NdArray[Float], b: NdArray[Float]) -> NdArray[Float] {
+  if a.dims.len() != 2 || b.dims.len() != 2 {
+    nd_fault("matmul_f64 requires 2D tensors, got ${a.dims} and ${b.dims}")
+  }
+  let m = a.dims[0]
+  let k = a.dims[1]
+  let k2 = b.dims[0]
+  let n = b.dims[1]
+  if k != k2 {
+    nd_fault("matmul_f64 inner dimension mismatch: ${a.dims} @ ${b.dims}")
+  }
+  let sa0 = a.str[0]
+  let sa1 = a.str[1]
+  let sb0 = b.str[0]
+  let sb1 = b.str[1]
+  var nb: NumBuf[Float] = NumBuf.zeroed(m * n)
+  for i in 0..m {
+    let ai = a.off + i * sa0
+    let oi = i * n
+    for j in 0..n {
+      let bj = b.off + j * sb1
+      var acc = 0.0
+      for p in 0..k {
+        acc += a.buf.at(ai + p * sa1) * b.buf.at(bj + p * sb0)
+      }
+      nb.set(oi + j, acc)
+    }
+  }
+  NdArray[Float]{buf: nb.freeze(), off: 0, dims: [m, n], str: [n, 1]}
+}
