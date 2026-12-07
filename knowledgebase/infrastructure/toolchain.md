@@ -4212,7 +4212,7 @@ spec core 4.5.
   hex is of the header path, links, and effects, so two `uses` ceilings
   of one header are two modules. Within one process a binding is reused
   while the header's contents are the same.
-- Cache: `$XO_CBIND_DIR`, else `<xo.mod dir or module dir>/.xo/cbind`.
+- Cache: `$XO_CBIND_DIR`, else `<xo.mod dir or module dir>/.xo/cbind`. A std header's binding (std/sqlite): std's own `.xo/cbind` when a release shipped it there, else `<user cache>/xo/cbind-std`, never written into std (decision 0791, 2026-12-06).
 - Checker (`internal/check/cimport.go` `loadCImport`): XO1201 when the
   check is not native (`Options.Native` false: `xo check` without
   `--no-gc`, the Go backend); XO1104 when binding fails or a `uses`
@@ -4666,7 +4666,7 @@ visible files, a SIGINT) and TestBuildOutPaths. Last verified:
 `xo clean -cache` (2026-10-22, owner) empties them all at once, like
 `go clean -cache`: every cache of `compiler/prune/clean.xo`'s
 `caches()` table (build, backend, gocache, testbin, watch, dev,
-lsp-std, checkout, testcc, testprog, testgobind, test-cbind, gobind, llvm-ir,
+lsp-std, checkout, testcc, testprog, testgobind, test-cbind, cbind-std, gobind, llvm-ir,
 lifeline, xo1-test, llvm-sysroot), printing the bytes freed per cache; `-n` only
 measures. It keeps each cache's `prune-*` and `*.lock` files, skips an
 entry whose `build.lock` a live process holds (`Fs.try_lock`; a

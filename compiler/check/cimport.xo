@@ -150,6 +150,13 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
   var cache = join(root, ".xo/cbind")
   if !c.cbind_dir.is_empty() {
     cache = c.cbind_dir
+  } else if pinned && !c.deps.std_cbind.is_empty() && !c.exists(join(cache, "${prefix[0..prefix.len() - 1]}.xo")) {
+    // a std binding std does not ship (a checkout's std) is written and
+    // read under the user cache, never in std's tree: a build writing
+    // one there changed std/native while a build beside it held std's
+    // record, whose header then failed (task #1648); a release's std
+    // ships it (decision 0534 stage 2) and it is read where it is
+    cache = c.deps.std_cbind
   }
   let decl_path = join(cache, "${prefix[0..prefix.len() - 1]}.xo")
   if let Some(msg) = c.bind_failed.get(key) {

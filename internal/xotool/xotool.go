@@ -1664,8 +1664,9 @@ func EnsureStdBinding(bin string, log io.Writer) {
 	cmd := exec.Command(bin, "build", "-o", filepath.Join(dir, "p"), ".")
 	cmd.Dir = dir
 	// no binary cache (a hit links nothing and binds nothing), and the
-	// binding into std's own .xo/cbind, not the tests' XO_CBIND_DIR
-	cmd.Env = append(os.Environ(), "XO_STD="+std, "XO_BIN_CACHE=off", "XO_CBIND_DIR=")
+	// binding into std's own .xo/cbind, named (a build puts a binding std
+	// does not ship under the user cache, decision 0791), not the tests' XO_CBIND_DIR
+	cmd.Env = append(os.Environ(), "XO_STD="+std, "XO_BIN_CACHE=off", "XO_CBIND_DIR="+filepath.Join(std, "native", ".xo", "cbind"))
 	out, err := cmd.CombinedOutput()
 	if m, _ := filepath.Glob(filepath.Join(std, "native", ".xo", "cbind", "c_xo_sqlite_*.xo")); len(m) == 0 && log != nil {
 		fmt.Fprintf(log, "xotool: std/sqlite's binding was not written into %s (xo build: %v): %s\n", std, err, strings.TrimSpace(string(out)))

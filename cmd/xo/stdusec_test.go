@@ -94,10 +94,27 @@ pub fn sum(a: Int, b: Int) -> Int {
 	})
 	setenv(t, "XO_STD", copyStd)
 	setenv(t, "XO_CBIND_DIR", "")
+	cacheHome := t.TempDir()
+	setenv(t, "XO_CACHE_HOME", cacheHome)
 	chdir(t, dir)
 	var out, errOut bytes.Buffer
 	if code := run(t, []string{"run", "--no-gc", "."}, &out, &errOut); code != 0 || strings.TrimSpace(out.String()) != "42" {
 		t.Fatalf("xo run: exit %d, stdout %q, want 42\n%s", code, out.String(), errOut.String())
+	}
+	// the binding std does not ship goes under the user cache, never into
+	// std's tree, which a build beside it holds a record of (task #1648)
+	if _, err := os.Stat(filepath.Join(copyStd, "native", ".xo")); err == nil {
+		t.Errorf("the build wrote into std: %s exists", filepath.Join(copyStd, "native", ".xo"))
+	}
+	if m, _ := filepath.Glob(filepath.Join(cacheHome, "xo", "cbind-std", "c_*.xo")); len(m) != 1 {
+		var all []string
+		filepath.WalkDir(cacheHome, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.Contains(p, "bind") {
+				all = append(all, p)
+			}
+			return nil
+		})
+		t.Errorf("want one ctiny binding in %s, have %v; bindings under the cache: %v", filepath.Join(cacheHome, "xo", "cbind-std"), m, all)
 	}
 }
 

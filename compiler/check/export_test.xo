@@ -115,9 +115,14 @@ test "an entry's header round trips and holds until a std file, directory or nam
       expect(h2.dirs[1].path) == "std/sub"
       expect(at > 0) == true
       expect(header_holds(os.fs, h2)) == true
-      // a file's size changed: seen by its stamp
+      expect(header_change(os.fs, h2)) == ""
+      // a file's size changed: seen by its stamp, and named (task #1648)
       os.fs.write("std/sub/d.xo", b"fn d() -> Int { 10 }\n")?
       expect(header_holds(os.fs, h2)) == false
+      expect(header_change(os.fs, h2)) == "file std/sub/d.xo"
+      // a directory's own change named when the files hold
+      let h3 = StdHeader{fp: "fp1", files: [], dirs: h2.dirs}
+      expect(header_change(os.fs, h3).starts_with("no stamps")) == true
     }
     None => expect("decoded") == "None"
   }
@@ -140,6 +145,11 @@ test "a directory changed within the clock's grain is stamped by its names" {
   os.fs.remove("std/fresh/a.xo")?
   os.fs.write("std/fresh/b.xo", b"fn b() -> Int { 1 }\n")?
   expect(dir_stamps_hold(os.fs, ds)) == false
+  // header_change names the directory when the files hold (task #1648)
+  let bi = (os.fs.stat("std/fresh/b.xo")? ?? FileInfo{name: "", path: "", is_dir: false, size: 0, modified: Time.UNIX_EPOCH})
+  let fs1 = stamp_files(os.fs, ["std/fresh/b.xo"], bi.modified.unix_millis() + 10000) ?? []
+  expect(fs1.len()) == 1
+  expect(header_change(os.fs, StdHeader{fp: "x", files: fs1, dirs: ds})) == "dir std/fresh"
 }
 
 test "a std file written after the build started gives a header that never holds" {

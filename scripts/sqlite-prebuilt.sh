@@ -46,7 +46,9 @@ trap 'rm -rf "${work:?}"' EXIT
 # the adapter: bind the header with XO (a type check of a std/sqlite program)
 mkdir -p "$work/p"
 printf 'use std/sqlite\n\nfn main() {\n  let _ = sqlite.driver\n}\n' > "$work/p/main.xo"
-(cd "$work/p" && XO_STD="$repo/std" "$xo" check . >/dev/null) || true
+# into std's own .xo/cbind, named: a build writes a std binding std does
+# not ship under the user cache (task #1648); the release ships this one
+(cd "$work/p" && XO_STD="$repo/std" XO_CBIND_DIR="$repo/std/native/.xo/cbind" "$xo" check . >/dev/null) || true
 adapters=("$repo"/std/native/.xo/cbind/c_xo_sqlite_*.c)
 if [ "${#adapters[@]}" != 1 ] || [ ! -f "${adapters[0]}" ]; then
 	echo "sqlite-prebuilt.sh: want one std/native/.xo/cbind/c_xo_sqlite_*.c, have: ${adapters[*]}" >&2

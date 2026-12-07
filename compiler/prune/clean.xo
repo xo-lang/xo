@@ -48,6 +48,7 @@ pub fn caches() -> List[Cache] {
     Cache{name: "testprog", what: "the Go tests' content keyed program directories"},
     Cache{name: "testgobind", what: "the Go tests' use go bindings"},
     Cache{name: "test-cbind", what: "the Go tests' use c bindings (XO_CBIND_DIR, internal/xotool)"},
+    Cache{name: "cbind-std", what: "std's use c bindings std does not ship (decision 0791)"},
     Cache{name: "gobind", what: "xo-gobind built with the installed Go when it is newer than the shipped one (decision 0393)"},
     Cache{name: "wasilibc", what: "wasi-libc compiled for wasip1 use c programs (decision 0759 step 4)"},
     Cache{name: "llvm-ir", what: "scripts/gate.sh's LLVM IR keys"},

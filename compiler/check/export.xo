@@ -1890,14 +1890,39 @@ pub fn (var c: Checker) load_std_entry(fs: Fs, data: Bytes) -> Str uses fs.read 
     return "verify"
   }
   let (h, _) = decode_std_header(data) ?? return "no entry"
-  if !header_holds(fs, h) {
-    return "header failed"
+  let why = header_change(fs, h)
+  if !why.is_empty() {
+    // the first stamp that no longer holds, named (task #1648: a cut
+    // recheck's "header failed" could not say what had changed)
+    return "header failed (${why})"
   }
   c.std_header_fp = h.fp
   let e = decode_std_record(data, h.fp) ?? return "header held, no record"
   c.load_std_record(e)
   c.std_record = Some(e)
   "record loaded (${e.closure.len()} modules)"
+}
+
+/// "" when h's stamps hold (header_holds), else the first that does not:
+/// `file PATH`, `dir PATH`, or `no stamps: ...` (a header written while
+/// std changed).
+pub fn header_change(fs: Fs, h: StdHeader) -> Str uses fs.read {
+  if h.files.is_empty() {
+    // std_header keeps none when a std file or directory changed after
+    // the writing build started
+    return "no stamps: std changed while the build that wrote it ran"
+  }
+  for st in h.files {
+    if !stamps_hold(fs, [st]) {
+      return "file ${st.path}"
+    }
+  }
+  for st in h.dirs {
+    if !dir_stamps_hold(fs, [st]) {
+      return "dir ${st.path}"
+    }
+  }
+  ""
 }
 
 pub fn header_holds(fs: Fs, h: StdHeader) -> Bool uses fs.read {

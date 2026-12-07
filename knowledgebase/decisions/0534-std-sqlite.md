@@ -109,7 +109,7 @@ sqlite3_open_v2, `sqlite3_stmt **` in sqlite3_prepare_v3), destructor function p
   or receiver only for a type parameter that is not an effect variable, since an effect
   parameter has no Go type (which also brought in 8 effect generic functions of http, testing,
   websocket and the prelude that were never checked).
-- std's binding cache is std/native/.xo/cbind, inside the std tree: a read only std (a package
+- std's binding cache is std/native/.xo/cbind, inside the std tree (refined by 0791: one std does not ship goes under the user cache): a read only std (a package
   manager's install) needs the release to ship the binding (stage 2, with item 2's objects).
 - std's first C: the release grows by one object per target (about 1.5 MB each); the seed and
   release scripts build it; std-coverage.md gets the row.

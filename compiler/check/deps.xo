@@ -36,6 +36,13 @@ pub fn (var c: Checker) set_mod_env(wd: Str, modcache: Str, home: Str, xdg_cache
   } else {
     c.deps.cache = "/tmp/xo-mod"
   }
+  if !xdg_cache.is_empty() {
+    c.deps.std_cbind = "${clean(xdg_cache)}/xo/cbind-std"
+  } else if !home.is_empty() && c.is_dir("${home}/Library/Caches") {
+    c.deps.std_cbind = "${clean(home)}/Library/Caches/xo/cbind-std"
+  } else if !home.is_empty() {
+    c.deps.std_cbind = "${clean(home)}/.cache/xo/cbind-std"
+  }
   c.deps.offline = !offline.is_empty() && offline != "0" && offline != "false"
   c.deps.work_env = work
   if !work.is_empty() && work != "off" {

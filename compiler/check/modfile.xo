@@ -122,6 +122,11 @@ pub struct DepState {
   pub wd: Str = ""
   /// The module cache (XO_MODCACHE, or the user cache directory).
   pub cache: Str = ""
+  /// Where a std `use c` binding that std does not ship is written and
+  /// read (task #1648): `<user cache>/xo/cbind-std`, never std's own
+  /// tree, which a build writing into raced the std record of a build
+  /// beside it ("" when not known: std's tree, as before).
+  pub std_cbind: Str = ""
   /// XO_OFFLINE.
   pub offline: Bool = false
   /// XO_WORK: "off", a file, or "".

@@ -1,6 +1,6 @@
 # A `use c` binding of a std module is written into std
 
-Status: Observed (2026-11-08, tier 60; again 2026-11-11, tier 69).
+Status: Observed (2026-11-08, tier 60; again 2026-11-11, tier 69; 2026-12-06). Fixed at the cause by decision 0791.
 
 Symptom: internal/arm64 TestSepcompDefault failed in the full tier with
 "the default build did not ask the std cache: std variant: miss, the
@@ -55,3 +55,16 @@ Observed 2026-11-23 (task #829): a check that walks std/native with
 cache directory (Go's `*` matches a dot name), so TestLLRTOwners failed
 with "read ../../std/native/.xo: is a directory" in a gate's repo step.
 Skip directories and dot names in any std/native walk.
+
+Seen again (2026-12-06, the 0.59.1 cut's cmd recheck on host 2):
+TestStdRecordKeepsCBinding's second build printed `cache stdx header
+failed`: a build beside it wrote std/native/.xo/cbind, changing
+std/native's mtime, one of the std record header's directory stamps.
+Reproduced by touching std/native while the test runs.
+
+Fix (the cause, decision 0791, task #1648): a std binding std does not
+ship is written and read under `<user cache>/xo/cbind-std`, so no build
+writes into std; sqlite-prebuilt.sh and EnsureStdBinding name std's
+directory with XO_CBIND_DIR where they want it there. The header failure
+now names its stamp (`header failed (dir .../std/native)`). Test: cmd/xo
+TestStdModuleUseC.
