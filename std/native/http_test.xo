@@ -2757,3 +2757,68 @@ test "net/http's server validation tables agree with http.server (task #1643)" {
   }
 }
 // END scripts/httpgotests serve rows
+
+// BEGIN scripts/httpgotests method redirect rows
+// net/http's TestPostRedirects and TestDeleteRedirects (go1.26.11; Go's net/http
+// tests are Copyright 2009 The Go Authors, BSD-style license) against the
+// client (task #1643, part 7): each request goes with its body to a
+// loopback server that logs "METHOD URI \"BODY\"" and answers ?code=N with
+// N and a Location to ?code=FIRST&next=REST of its next list, as
+// testRedirectsByMethod's handler; the status and the whole log are the
+// test's own. Do not edit: regenerate with go run ./scripts/httpgotests -write.
+
+/// (Go test, method, rows "SUFFIX\tSTATUS\tBODY" joined by "\n", Go's log)
+const RM_GO: List[(Str, Str, Str, Str)] = [
+  // go: TestPostRedirects
+  ("TestPostRedirects", "POST", "/\u{9}200\u{9}first\u{a}/?code=301&next=302\u{9}200\u{9}c301\u{a}/?code=302&next=302\u{9}200\u{9}c302\u{a}/?code=303&next=301\u{9}200\u{9}c303wc301\u{a}/?code=304\u{9}304\u{9}c304\u{a}/?code=305\u{9}305\u{9}c305\u{a}/?code=307&next=303,308,302\u{9}200\u{9}c307\u{a}/?code=308&next=302,301\u{9}200\u{9}c308\u{a}/?code=404\u{9}404\u{9}c404", "POST / \"first\"\u{a}POST /?code=301&next=302 \"c301\"\u{a}GET /?code=302 \"\"\u{a}GET / \"\"\u{a}POST /?code=302&next=302 \"c302\"\u{a}GET /?code=302 \"\"\u{a}GET / \"\"\u{a}POST /?code=303&next=301 \"c303wc301\"\u{a}GET /?code=301 \"\"\u{a}GET / \"\"\u{a}POST /?code=304 \"c304\"\u{a}POST /?code=305 \"c305\"\u{a}POST /?code=307&next=303,308,302 \"c307\"\u{a}POST /?code=303&next=308,302 \"c307\"\u{a}GET /?code=308&next=302 \"\"\u{a}GET /?code=302 \"\"\u{a}GET / \"\"\u{a}POST /?code=308&next=302,301 \"c308\"\u{a}POST /?code=302&next=301 \"c308\"\u{a}GET /?code=301 \"\"\u{a}GET / \"\"\u{a}POST /?code=404 \"c404\""),
+  // go: TestDeleteRedirects
+  ("TestDeleteRedirects", "DELETE", "/\u{9}200\u{9}first\u{a}/?code=301&next=302,308\u{9}200\u{9}c301\u{a}/?code=302&next=302\u{9}200\u{9}c302\u{a}/?code=303\u{9}200\u{9}c303\u{a}/?code=307&next=301,308,303,302,304\u{9}304\u{9}c307\u{a}/?code=308&next=307\u{9}200\u{9}c308\u{a}/?code=404\u{9}404\u{9}c404", "DELETE / \"first\"\u{a}DELETE /?code=301&next=302,308 \"c301\"\u{a}GET /?code=302&next=308 \"\"\u{a}GET /?code=308 \"\"\u{a}GET / \"\"\u{a}DELETE /?code=302&next=302 \"c302\"\u{a}GET /?code=302 \"\"\u{a}GET / \"\"\u{a}DELETE /?code=303 \"c303\"\u{a}GET / \"\"\u{a}DELETE /?code=307&next=301,308,303,302,304 \"c307\"\u{a}DELETE /?code=301&next=308,303,302,304 \"c307\"\u{a}GET /?code=308&next=303,302,304 \"\"\u{a}GET /?code=303&next=302,304 \"\"\u{a}GET /?code=302&next=304 \"\"\u{a}GET /?code=304 \"\"\u{a}DELETE /?code=308&next=307 \"c308\"\u{a}DELETE /?code=307 \"c308\"\u{a}DELETE / \"c308\"\u{a}DELETE /?code=404 \"c404\""),
+]
+
+test "net/http's TestPostRedirects and TestDeleteRedirects agree with the client (task #1643)" uses net {
+  for m in RM_GO {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let base = "http://${l.addr()}"
+    let log: Chan[Str] = Chan.new(64)
+    var r = http.router()
+    r.handle("/", fn(req: http.Request) -> http.Response {
+      let uri = if req.raw_query().is_empty() { req.path } else { "${req.path}?${req.raw_query()}" }
+      log.send("${req.method} ${uri} ${req.body.to_str_lossy().quote()}")
+      match req.query("code") {
+        None => http.Response{status: 200, headers: {}, body: b""}
+        Some(v) => {
+          var location = base
+          if let Some(next) = req.query("next") {
+            let (first, rest) = match next.find(",") {
+              Some(i) => (next[..i], next[i + 1..])
+              None => (next, "")
+            }
+            location = "${location}?code=${first}"
+            if !rest.is_empty() {
+              location = "${location}&next=${rest}"
+            }
+          }
+          let code = Int.parse(v) ?? 0
+          let headers: Map[Str, Str] = if code / 100 == 3 { {"Location": location} } else { {} }
+          http.Response{status: code, headers: headers, body: b""}
+        }
+      }
+    })
+    let hs = http.server(l, r)
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let c = http.client(os.net)
+      for row in m.2.split("\n") {
+        let f = row.split("\t")
+        let resp = c.send(http.new_request(m.1, base + f[0], body: f[2].bytes())).or_fault("${m.1} ${f[0]}")
+        expect("${m.0} ${f[0]}: ${resp.status}") == "${m.0} ${f[0]}: ${f[1]}"
+      }
+    }
+    var got: List[Str] = []
+    while let Some(x) = log.try_recv() {
+      got.push(x)
+    }
+    expect(got.join("\n")) == m.3
+  }
+}
+// END scripts/httpgotests method redirect rows

@@ -1122,6 +1122,51 @@ const RD_GO: List[(Str, Str, Bool)] = [
   ("http://foo.com:1234/", "http://foo.com/", true),
 ]
 
+/// net/http's TestReferer through referer_for: (the last URL, the
+/// redirect URL, the Referer the request set, Go's answer; each the test's
+/// own, as refererForURL is unexported)
+const RF_GO: List[(Str, Str, Str, Str)] = [
+  // go: TestReferer
+  ("http://gopher@test.com", "http://link.com", "", "http://test.com"),
+  // go: TestReferer
+  ("https://gopher@test.com", "https://link.com", "", "https://test.com"),
+  // go: TestReferer
+  ("http://gopher:go@test.com", "http://link.com", "", "http://test.com"),
+  // go: TestReferer
+  ("https://gopher:go@test.com", "https://link.com", "", "https://test.com"),
+  // go: TestReferer
+  ("http://test.com", "http://link.com", "", "http://test.com"),
+  // go: TestReferer
+  ("https://test.com", "https://link.com", "", "https://test.com"),
+  // go: TestReferer
+  ("https://test.com", "http://link.com", "", ""),
+  // go: TestReferer
+  ("https://gopher:go@test.com", "http://link.com", "", ""),
+  // go: TestReferer
+  ("https://test.com", "http://link.com", "https://foo.com", ""),
+  // go: TestReferer
+  ("https://gopher:go@test.com", "http://link.com", "https://foo.com", ""),
+  // go: TestReferer
+  ("https://test.com", "https://link.com", "https://foo.com", "https://foo.com"),
+  // go: TestReferer
+  ("https://gopher:go@test.com", "https://link.com", "https://foo.com", "https://foo.com"),
+]
+
+test "net/http's TestReferer agrees with referer_for (task #1643)" {
+  var bad: List[Str] = []
+  for r in RF_GO {
+    let scheme = match r.1.find("://") {
+      Some(i) => r.1[..i]
+      None => ""
+    }
+    let got = referer_for(r.0, scheme, r.2)
+    if got != r.3 {
+      bad.push("${r.0} => ${r.1} (${r.2}): got ${got}, Go ${r.3}")
+    }
+  }
+  expect(bad) == []
+}
+
 /// The host field of an absolute URL (between "//" and the next "/").
 fn rd_host(u: Str) -> Str {
   let rest = match u.find("//") {

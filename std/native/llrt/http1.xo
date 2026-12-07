@@ -4924,6 +4924,30 @@ fn jar_keep(put: List[fn(Str, List[Str])], raw: Str, headers: List[Str]) {
   }
 }
 
+/// Go's refererForURL: the Referer a redirect from the URL last to a URL
+/// of scheme new_scheme sends, explicit when the request set one; none
+/// from https to http; last without its userinfo (task #1643, net/http's
+/// TestReferer).
+pub fn referer_for(last: Str, new_scheme: Str, explicit: Str) -> Str {
+  if last.starts_with("https://") && new_scheme == "http" {
+    return ""
+  }
+  if !explicit.is_empty() {
+    return explicit
+  }
+  match last.find("://") {
+    Some(i) => {
+      let rest = last[i + 3..]
+      let end = rest.find("/") ?? rest.len()
+      match rest[..end].rfind("@") {
+        Some(a) => last[..i + 3] + rest[a + 1..]
+        None => last
+      }
+    }
+    None => last
+  }
+}
+
 /// The host of a URL's host field as Go's URL.Hostname reads it: a valid
 /// port (":" and digits) dropped, an IPv6 literal's brackets dropped,
 /// ASCII lower case (idna's lookup mapping on an ASCII name).
@@ -5091,10 +5115,9 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         }
       }
     }
-    // refererForURL: no Referer from an https URL to an http one
-    if redirects > 0 && has_referer && referer.starts_with("https://") && u.scheme == "http" {
-      has_referer = false
-    }
+    // the Referer: the request's own, else refererForURL's (Go's
+    // Client.do sets it only when that is not empty; a Referer the request
+    // set is copied with its other fields)
     if redirects > 0 && has_referer {
       var seen = false
       for k in hk {
@@ -5102,9 +5125,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
           seen = true
         }
       }
-      if !seen {
+      let ref = referer_for(referer, u.scheme, "")
+      if !seen && !ref.is_empty() {
         hk.push("Referer")
-        hv.push(referer)
+        hv.push(ref)
       }
     }
     // the request: the address (host:port, 80 or 443 by default), the

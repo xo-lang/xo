@@ -350,7 +350,10 @@ func run(write bool) error {
 		if err := runServe(root, dir, runtime.Version(), goMod, false); err != nil {
 			return err
 		}
-		return runRedirect(root, dir, runtime.Version(), false)
+		if err := runRedirect(root, dir, runtime.Version(), false); err != nil {
+			return err
+		}
+		return runMethodRedirects(root, dir, runtime.Version(), false)
 	}
 	cd := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "httpgotests")
 	if err := os.MkdirAll(cd, 0o755); err != nil {
@@ -371,7 +374,10 @@ func run(write bool) error {
 	if err := runServe(root, dir, runtime.Version(), goMod, true); err != nil {
 		return err
 	}
-	return runRedirect(root, dir, runtime.Version(), true)
+	if err := runRedirect(root, dir, runtime.Version(), true); err != nil {
+		return err
+	}
+	return runMethodRedirects(root, dir, runtime.Version(), true)
 }
 
 func corpus(rows []row) string {
