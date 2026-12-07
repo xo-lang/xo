@@ -167,6 +167,8 @@ test "scram rejects a nonce the client did not start" {
 
 // pgx v5.11.0 parseKeywordValueSettingsCorpus; expected results from Go
 // (gokv in the scratchpad). Strings are hex so every byte survives.
+//
+// go: FuzzParseKeywordValueSettings
 
 test "keyword value 0" {
   let got = parse_keyword_value(s("")).map(fn(m) { m.entries().sort() })
@@ -380,6 +382,8 @@ test "keyword value 34" {
 
 // pgx v5.11.0 parse_url_test.go's connection strings (parseURLSettingsCorpus and
 // the multi host corpus), with the settings or error pgx's parseURLSettings gives.
+//
+// go: FuzzParseURLSettings
 
 test "url 0" {
   let got = parse_url(s("706f737467726573716c3a2f2f7572692d757365723a73656372657440686f73743a31323334352f6462")).map(fn(m) { m.entries().sort() })
