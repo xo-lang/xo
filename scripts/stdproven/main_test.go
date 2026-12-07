@@ -987,3 +987,25 @@ func TestHarnessModulesQualified(t *testing.T) {
 		t.Errorf("native/crypto goes to xo test as %q, want native/crypto", a)
 	}
 }
+
+// Every module with fuzz evidence has a harness here, or a noHarness line
+// naming the tool that writes it (task #1670: 22 modules whose Go harness
+// was retired had neither, so stdproven fuzz refused them with "no fuzz
+// harness names M" and their evidence could not be refreshed).
+func TestEveryFuzzEvidenceHasHarness(t *testing.T) {
+	files, err := filepath.Glob("std/evidence/*/fuzz.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no std/evidence/*/fuzz.md: %v", err)
+	}
+	for _, f := range files {
+		m := filepath.Base(filepath.Dir(f))
+		if len(harnesses[m]) == 0 && noHarness[m] == "" {
+			t.Errorf("%s has fuzz evidence (%s) but no harness in scripts/stdproven/main.go and no noHarness line", m, f)
+		}
+	}
+	for m := range noHarness {
+		if len(harnesses[m]) > 0 {
+			t.Errorf("%s is in both harnesses and noHarness", m)
+		}
+	}
+}
