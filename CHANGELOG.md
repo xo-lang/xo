@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (std/ui; task #1671): a Scope's commit no longer copies its message log: every receive through a Scope copied up to 2 x keep log entries; bench/perf/uicommit runs in 0.475 of the time (xo bench --ab, linux/arm64).
 - Test (release eval stage 37; task #1655): 0.59.1's std/ui soak item was the heap's warm-up, not a leak: RSS grew about 350 bytes per Msg from round 2 to 6 and about 30 from round 20 to 40 with the live heap flat. The soak now runs 20 rounds and reads RSS from round 10 against the 200 bytes per Msg bar (the 400 of ae2cc05a45 goes); the heap keeping freed small-class pages is task #1669.
 - Test (std/sql; task #1645): part 1 closes at 41 of 890 named (was 18 of 873): gotestparity's std/sql row covers go-sql-driver v1.10.1, pgx v5.12.0, mattn/go-sqlite3 v1.14.53 and database/sql; the unportable tests keep one skip reason each, and the next table-driven batch (pgtype's text date/time and array parse tables first) is ranked in std/changes/sql.md
 - AI/ML (`compiler/autodiff`): added subgroup max/sum reductions (`max_last`, `softmax`, `log_softmax`, `qk_l2norm`, `log`, `tanh`, `clamp`), trailing shared-memory barrier hardening in `wg_sum`/`wg_max`, auto-emitted `// xo:shape` headers on lowered shaders, and matrix-tile ops (`tile_matmul` / `matmul` / `matmul_nt` / `matmul_tn` with reverse-mode VJP) lowering to Metal 4 `mpp::tensor_ops::matmul2d`, portable Metal 3 tiled GEMM, GLSL 16x16 shared-memory tiled GEMM, and Vulkan `GL_KHR_cooperative_matrix`.

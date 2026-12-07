@@ -1,5 +1,23 @@
 # std/ui changes
 
+## 2026-12-07: perf: a Scope's commit no longer copies its log (task #1671)
+
+- Kind: perf
+- Commit: this push
+- Found by: #1669's heap profile of the 37-ui soak server (ui.Server.receive_as's log push 39% of allocated bytes, 35.6 GB in 80 s)
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "a Scope's commit does not copy its log: 300 commits on a 20000 entry log take under 4 times those on an empty one" (fails before: 73.3 ms against 0.32 ms on the Mac)
+- Shipped in: not yet released
+
+A commit through a Scope (receive, receive_as, commit) kept the server
+value from before the change to go back to on a lost or failed append,
+which shared the log, so the first push of every commit copied the
+whole log (up to 2 x keep entries). The copy kept before the change now
+leaves the log out, and going back pops what the changes appended. The
+bench/perf/uicommit program (50,000 one-Msg commits, keep 5,000) takes
+0.475 of the time on linux/arm64 host 1 (xo bench --ab, 4 rounds,
+7,350 to 3,493 ms, 95% interval 0.446 to 0.481), max RSS the same.
+
 ## 2026-12-05: breaking: allow returns the refusal reason; refuse and receive_why are gone (decision 0787 amendment)
 
 - Kind: breaking

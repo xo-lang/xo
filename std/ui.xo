@@ -884,8 +884,11 @@ fn (var c: Scope[M, E, fx, sx]) commit_all[T](changes: List[Change[M, E, T, sx]]
     for id in c.forgets {
       c.s.forget(id)
     }
-    let before = c.s
+    // the server before the changes, without its log: a copy that shared
+    // the log made the first push of every commit copy all of it (task
+    // #1671); going back pops what the changes appended
     let v0 = c.s.version()
+    let before = c.s with {log: []}
     var outs: List[T] = []
     var logged: List[Logged[E]] = []
     for ch in changes {
@@ -901,7 +904,7 @@ fn (var c: Scope[M, E, fx, sx]) commit_all[T](changes: List[Change[M, E, T, sx]]
       }
       // an answer with no append (a refusal, a gap in a client's seqs)
       // must come from the store's state: read it and run again
-      c.s = before
+      c.back(before, v0)
       continue
     }
     if !c.forgets.is_empty() {
@@ -916,17 +919,27 @@ fn (var c: Scope[M, E, fx, sx]) commit_all[T](changes: List[Change[M, E, T, sx]]
         return Ok(outs)
       }
       Ok(false) => {
-        c.s = before
+        c.back(before, v0)
         c.lost += 1
       }
       Err(e) => {
         // nothing was appended: this copy goes back to the store's version
-        c.s = before
+        c.back(before, v0)
         return Err(e)
       }
     }
   }
   Err("std/ui: scope ${c.key}: ${commit_tries} appends lost to other writers in a row")
+}
+
+// c.s goes back to before (a server without its log) with its log back to
+// version v: the entries after it are popped, never the log copied.
+fn (var c: Scope[M, E, fx, sx]) back(before: Server[M, E, sx], v: Int) {
+  while c.s.version() > v {
+    let _e = c.s.log.pop()
+  }
+  let l = c.s.log
+  c.s = before with {log: l}
 }
 
 /// Server.receive through the store.

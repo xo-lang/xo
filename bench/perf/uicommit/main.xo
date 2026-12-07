@@ -1,0 +1,26 @@
+// std/ui Scope commits (task #1671): N one-Msg receives through a Scope on
+// the memory store, compacted to keep entries once the log holds 2 x keep
+// (as a Host does), so the log stays between keep and 2 x keep. A commit
+// that copied its log paid O(keep) a Msg. Usage: uicommit [n] [keep];
+// prints "uicommit <version> <elapsed microseconds>".
+use std/ui
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let n = Int.parse(args.get(0) ?? "200000") ?? 200000
+  let keep = Int.parse(args.get(1) ?? "5000") ?? 5000
+  var c = ui.scope(ui.app(0, fn(m: Int, e: Int) -> Int { m + e }, fn(_m) { ui.text("") }), ui.memory_store())
+  // the log's length: keep after a compaction
+  var logged = 0
+  let t = os.clock.now()
+  for i in 0..n {
+    c.receive(ui.Up{client: "w${i % 20}", ver: c.version(), msgs: [ui.Envelope{seq: i / 20 + 1, msg: 1}]}).or_fault("receive")
+    logged += 1
+    if logged >= 2 * keep {
+      c.compact(keep).or_fault("compact")
+      logged = keep
+    }
+  }
+  let us = os.clock.since(t).nanos() / 1000
+  os.stdio.println("uicommit ${c.version()} ${us}")
+}

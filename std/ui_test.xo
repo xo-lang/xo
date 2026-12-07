@@ -2977,3 +2977,53 @@ test "a long list renders in linear time (scaling guard: render_wide)" uses cloc
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// A commit through a Scope costs the same on a long log as on a short one
+// (task #1671): commit_all kept the server value before the change, so the
+// first push of every commit copied the whole log (up to 2 x keep entries;
+// 39% of the 37-ui server's allocated bytes, #1669's profile). A store that
+// keeps nothing, so only the Scope's own log grows; the fastest of three
+// (uses clock: a test's own clock is virtual and reads 0s).
+fn ui_null_store() -> Store[sync] {
+  Store{
+    append: fn(_scope: Str, _b: Batch) -> Bool ! Str uses sync { Ok(true) },
+    read: fn(_scope: Str, _after: Int) -> List[Batch] ! Str uses sync { Ok([]) },
+    snapshot: fn(_scope: Str) -> Batch? ! Str uses sync { Ok(None) },
+    put_snapshot: fn(_scope: Str, _b: Batch) -> () ! Str uses sync { Ok(()) },
+  }
+}
+
+fn ui_commit_time(clock: Clock[clock], prefill: Int) -> Duration uses (clock, sync) {
+  var c = scope(app(0, fn(m: Int, e: Int) -> Int { m + e }, fn(_m) { text("") }), ui_null_store())
+  var seq = 0
+  while seq < prefill {
+    var es: List[Envelope[Int]] = []
+    for _ in 0..100 {
+      seq += 1
+      es.push(Envelope{seq: seq, msg: 1})
+    }
+    c.receive(Up{client: "p", ver: c.version(), msgs: es}).or_fault("prefill")
+  }
+  let start = clock.now()
+  for _ in 0..300 {
+    seq += 1
+    c.receive(Up{client: "p", ver: c.version(), msgs: [Envelope{seq: seq, msg: 1}]}).or_fault("receive")
+  }
+  expect(c.version()) == prefill + 300
+  clock.now() - start
+}
+
+test "a Scope's commit does not copy its log: 300 commits on a 20000 entry log take under 4 times those on an empty one" uses clock {
+  var short = ui_commit_time(os.clock, 0)
+  var long = ui_commit_time(os.clock, 20000)
+  for _ in 0..2 {
+    let a = ui_commit_time(os.clock, 0)
+    if a < short { short = a }
+    let b = ui_commit_time(os.clock, 20000)
+    if b < long { long = b }
+  }
+  // a 2 ms floor: both are well under it once the log is not copied
+  // (Mac, 2026-12-07: 0.105 and 0.165 ms; copied, 0.32 and 73.3 ms)
+  let floor = if short < 2ms { 2ms } else { short }
+  expect(long < floor * 4) == true
+}
