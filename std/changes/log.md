@@ -1,6 +1,23 @@
 # std/log changes
 
+## 2026-12-07: fix: JSON strings keep <, > and & as log/slog's JSONHandler does
+
+- Kind: behavior (breaking: four characters of a JSON record's strings)
+- Commit: this commit
+- Found by: task #1672 (xo-lang-2's #1670 probe ran the testing module's fuzz property at seed 2)
+- Go reference: log/slog's JSONHandler appendEscapedJSONString: <, > and & unescaped, U+2028 and U+2029 escaped (go1.26.11)
+- Test: std/log_test.xo's JSON record test, std/testing_test.xo's slog property (its lg_json_str model), corpus loggotests
+
+The JSON record was written as encoding/json's Marshal would (the Go
+backend's rule): <, > and & became \u003c, \u003e and \u0026, which the
+byte-for-byte loggotests comparison caught once goref/slog stopped
+re-sorting Go's line. They stay as they are, as slog writes them, on every
+backend. std/testing_test.xo's time property also asks the reference for a
+Go layout by constant name (RFC3339Nano for Xo's RFC3339, which holds
+{frac}), where it sent an index the reference read as a layout.
+
 ## 2026-12-06: behavior: a record's JSON is in log/slog's order, not sorted
+
 
 - Kind: behavior (breaking: the JSON key order)
 - Commit: this commit

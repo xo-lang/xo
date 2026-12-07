@@ -1,7 +1,7 @@
 exit 0
 --- stdout
 --- stderr
-{"time":"noon","level":7,"msg":"\u003cm\u0026\u003e"}
-{"time":"t","level":"WARN","msg":"kinds","z":1.5,"a":-3,"u":18446744073709551615,"b":false,"s":"x\"y","g":{"k":2,"h":{"q":"\u003c"}}}
-{"time":"t","level":"ERROR","msg":"a\u003cb\u003e\u0026c","":"empty","Z":0}
+{"time":"noon","level":7,"msg":"<m&>"}
+{"time":"t","level":"WARN","msg":"kinds","z":1.5,"a":-3,"u":18446744073709551615,"b":false,"s":"x\"y","g":{"k":2,"h":{"q":"<"}}}
+{"time":"t","level":"ERROR","msg":"a<b>&c","":"empty","Z":0}
 {"time":"t","level":"DEBUG","msg":"dup","b":1,"a":2,"c":3,"ba":4,"aa":5}

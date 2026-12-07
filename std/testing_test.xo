@@ -510,7 +510,8 @@ fn lg_hex4(n: Int) -> Str {
   sb.freeze()
 }
 
-/// encoding/json's string, HTML escaping on.
+/// log/slog's JSON string: as encoding/json's without the HTML escaping
+/// ("<", ">" and "&" stay; go.dev's slog appendEscapedJSONString).
 fn lg_json_str(s: Str) -> Str {
   var sb = StrBuilder.new()
   sb.write("\"")
@@ -530,7 +531,7 @@ fn lg_json_str(s: Str) -> Str {
       sb.write("\\b")
     } else if c == 12 {
       sb.write("\\f")
-    } else if c < 32 || c == 60 || c == 62 || c == 38 || c == 0x2028 || c == 0x2029 {
+    } else if c < 32 || c == 0x2028 || c == 0x2029 {
       sb.write("\\u" + lg_hex4(c))
     } else {
       sb.write("${r}")

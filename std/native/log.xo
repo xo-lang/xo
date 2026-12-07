@@ -508,9 +508,9 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) {
     // a new buffer to add it (task #300). On wasm llrt's stdio.eprint
     // writes nothing (task #1249): the runtime's eprintln does
     if target.arch == TargetArch.Wasm32 {
-      rt.eprintln(go_html(line))
+      rt.eprintln(line)
     } else {
-      stdiort.eprint(go_html(line) + "\n", false)
+      stdiort.eprint(line + "\n", false)
     }
     return
   }
@@ -538,17 +538,7 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) {
   rt.eprintln(line)
 }
 
-/// A JSON record as Go's json.Marshal writes it (the Go backend's): <, >
-/// and & escaped, which std/json leaves as they are. They occur only
-/// inside the record's strings.
-fn go_html(line: Str) -> Str {
-  if !line.contains("<") && !line.contains(">") && !line.contains("&") {
-    return line
-  }
-  line.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-}
-
-/// format's JSON record before go_html, appended into one Str: time,
+/// format's JSON record, appended into one Str: time,
 /// level and msg first (a field of one of those names replaces it in
 /// its place), then the fields in the order given, module last for the
 /// attribution, as log/slog's JSONHandler writes its attributes (task
@@ -709,9 +699,9 @@ fn json_value_to(acc: Str, v: log.Value) -> Str {
 /// flat text view (dotted keys), vs the values (groups nested).
 fn format(level: Int, msg: Str, fs: Map[Str, Str], vs: Map[Str, log.Value], from: Str) -> Str {
   if logstate.json() {
-    // encoding/json of a map: keys sorted; a field replaces time, level
-    // or msg, the attribution replaces a field named "module"
-    return go_html(format_json(level, msg, vs, from))
+    // log/slog's order: a field replaces time, level or msg in its place,
+    // the attribution replaces a field named "module"
+    return format_json(level, msg, vs, from)
   }
   var tag = ""
   if from != "" {
@@ -885,7 +875,7 @@ fn render(json: Bool, r: log.Record) -> Str {
     if r.module != "" {
       all.push(("module", rtjson.json_enc("", r.module)))
     }
-    return go_html(json_obj(all))
+    return json_obj(all)
   }
   let secs = ns - (ns % 1000000000 + 1000000000) % 1000000000
   var tag = ""

@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -146,18 +145,38 @@ func answer(kind, in string) string {
 	if kind == "text" {
 		return out
 	}
-	d := json.NewDecoder(strings.NewReader(out))
-	d.UseNumber()
-	var m map[string]any
-	if err := d.Decode(&m); err != nil {
-		return "bad json: " + err.Error()
+	// the time is the one field a replay cannot know, so it is cut out of
+	// the text: slog's JSONHandler writes "time" first, and every other
+	// byte, key order and number text included, stays slog's (a decode and
+	// re-encode through a map sorted the keys, which loggotests compares
+	// byte for byte; task #1672)
+	return redactTime(out)
+}
+
+// redactTime replaces the value of the first "time" key with "T", the same
+// cut std/testing_test.xo's slog property makes.
+func redactTime(s string) string {
+	const key = `{"time":`
+	if !strings.HasPrefix(s, key) {
+		return s
 	}
-	if _, ok := m["time"]; ok {
-		m["time"] = "T"
+	i := len(key)
+	if i >= len(s) || s[i] != '"' {
+		return s
 	}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return "marshal: " + err.Error()
+	j := i + 1
+	for j < len(s) {
+		if s[j] == '\\' {
+			j += 2
+			continue
+		}
+		if s[j] == '"' {
+			break
+		}
+		j++
 	}
-	return string(b)
+	if j >= len(s) {
+		return s
+	}
+	return s[:i] + `"T"` + s[j+1:]
 }

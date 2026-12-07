@@ -22,9 +22,9 @@ fn json_lines(f: fn() uses log) -> List[Str] uses stdio, log {
   out
 }
 
-test "JSON records are Go's json.Marshal: <, > and & escaped, floats as encoding/json writes them (logfuzz, task #108)" {
+test "JSON records are log/slog's JSONHandler: <, > and & as they are, floats as encoding/json writes them (logfuzz, task #108, #1672)" {
   let fields: Map[Str, Debug] = {"x<": "<&>", "f": 1e20, "g": 1e-7, "h": 1e21, "n": 2.5}
-  expect(json_lines(fn() { info("a<b>&c", fields) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"a\\u003cb\\u003e\\u0026c\",\"x\\u003c\":\"\\u003c\\u0026\\u003e\",\"f\":100000000000000000000,\"g\":1e-7,\"h\":1e+21,\"n\":2.5}"]
+  expect(json_lines(fn() { info("a<b>&c", fields) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"a<b>&c\",\"x<\":\"<&>\",\"f\":100000000000000000000,\"g\":1e-7,\"h\":1e+21,\"n\":2.5}"]
 }
 
 fn text_lines(f: fn() uses log) -> List[Str] uses stdio, log {
