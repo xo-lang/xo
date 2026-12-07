@@ -27,6 +27,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -348,6 +349,52 @@ func answerCase(b []byte) (out string) {
 	return strings.Join(lines, "\n")
 }
 
+// dsnAnswer is kind dsn: a JSON array [DSN] in, mysql.ParseDSN's
+// configuration as "ok A|B|..." (user, password, net, addr, database,
+// parseTime, loc, allowNativePasswords, allowCleartextPasswords,
+// serverPubKey, multiStatements, interpolateParams, clientFoundRows,
+// columnsWithAlias, rejectReadOnly, maxAllowedPacket, timeout,
+// readTimeout, writeTimeout, connectionAttributes,
+// sorted "k=v" params), or "err <message>". The fields std/sql's MySQL
+// driver does not declare are left out (tls: std defaults to verified
+// TLS; charset and collation: go-sql-driver exports no collation id;
+// allowAllFiles, allowOldPasswords, checkConnLiveness,
+// allowFallbackToPlaintext; compress and timeTruncate are unexported).
+func dsnAnswer(b []byte) string {
+	var f []string
+	if err := json.Unmarshal(b, &f); err != nil || len(f) != 1 {
+		return "bad"
+	}
+	c, err := mysql.ParseDSN(f[0])
+	if err != nil {
+		return "err " + err.Error()
+	}
+	var params []string
+	for k, v := range c.Params {
+		params = append(params, k+"="+v)
+	}
+	sort.Strings(params)
+	attrs := []string{}
+	if c.ConnectionAttributes != "" {
+		attrs = append(attrs, strings.Split(c.ConnectionAttributes, ",")...)
+	}
+	sort.Strings(attrs)
+	return "ok " + strings.Join([]string{
+		c.User, c.Passwd, c.Net, c.Addr, c.DBName,
+		strconv.FormatBool(c.ParseTime), c.Loc.String(),
+		strconv.FormatBool(c.AllowNativePasswords), strconv.FormatBool(c.AllowCleartextPasswords),
+		c.ServerPubKey,
+		strconv.FormatBool(c.MultiStatements), strconv.FormatBool(c.InterpolateParams),
+		strconv.FormatBool(c.ClientFoundRows), strconv.FormatBool(c.ColumnsWithAlias),
+		strconv.FormatBool(c.RejectReadOnly),
+		strconv.Itoa(c.MaxAllowedPacket),
+		strconv.FormatInt(int64(c.Timeout), 10), strconv.FormatInt(int64(c.ReadTimeout), 10),
+		strconv.FormatInt(int64(c.WriteTimeout), 10),
+		strings.Join(attrs, ","),
+		strings.Join(params, ","),
+	}, "|")
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -370,6 +417,8 @@ func main() {
 		var ans string
 		if f[1] == "case" {
 			ans = answerCase(b)
+		} else if f[1] == "dsn" {
+			ans = dsnAnswer(b)
 		} else {
 			ans = "err kind"
 		}
