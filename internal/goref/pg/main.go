@@ -467,6 +467,93 @@ func answerCase(b []byte) (out string) {
 	return sb.String()
 }
 
+// answerText is kind text: one value of a result's text format decoded by
+// pgx's pgtype codec for its OID (part 2 of task #1645): a JSON object
+// {"oid":N,"hex":"..."} in, the rendered value or "ERR:<text>".
+func answerText(b []byte) string {
+	var in struct {
+		OID uint32 `json:"oid"`
+		Hex string `json:"hex"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return "ERR:json"
+	}
+	src, err := hex.DecodeString(in.Hex)
+	if err != nil {
+		return "ERR:hex"
+	}
+	m := pgtype.NewMap()
+	t, ok := m.TypeForOID(in.OID)
+	if !ok {
+		return "ERR:unknown oid"
+	}
+	v, err := t.Codec.DecodeValue(m, in.OID, 0, src)
+	if err != nil {
+		return "ERR:" + err.Error()
+	}
+	return "OK:" + renderPG(in.OID, v)
+}
+
+// renderPG renders a pgtype value in the corpus's form: digits, t/f, the
+// bytes' hex, a time as RFC 3339 in UTC, an array as {a,b}, NULL, or the
+// text as it came.
+func renderPG(oid uint32, v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "NULL"
+	case bool:
+		if x {
+			return "t"
+		}
+		return "f"
+	case int8:
+		return strconv.FormatInt(int64(x), 10)
+	case int16:
+		return strconv.FormatInt(int64(x), 10)
+	case int32:
+		return strconv.FormatInt(int64(x), 10)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint8:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint32:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 32)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case []byte:
+		return hex.EncodeToString(x)
+	case string:
+		return x
+	case time.Time:
+		return x.UTC().Format(time.RFC3339Nano)
+	case map[string]any:
+		b, err := json.Marshal(x)
+		if err != nil {
+			return fmt.Sprintf("ERR:render %T", v)
+		}
+		return string(b)
+	case []any:
+		var sb strings.Builder
+		sb.WriteByte('{')
+		for i, e := range x {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(renderPG(0, e))
+		}
+		sb.WriteByte('}')
+		return sb.String()
+	default:
+		return fmt.Sprintf("ERR:render %T", v)
+	}
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 64<<20)
@@ -489,6 +576,8 @@ func main() {
 		var ans string
 		if f[1] == "case" {
 			ans = answerCase(b)
+		} else if f[1] == "text" {
+			ans = answerText(b)
 		} else {
 			ans = "err kind"
 		}
