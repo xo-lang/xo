@@ -129,6 +129,10 @@ func cases(path, ref string) ([]kase, error) {
 		// Go's text for a too-long token is its own; the class is what
 		// the two sides share
 		want := strings.Replace(ans, "!bufio.Scanner: token too long", "!toolong", 1)
+		// a line row compares the lines alone: no Text() tail
+		if i := strings.IndexByte(want, '&'); i >= 0 {
+			want = want[:i]
+		}
 		ks = append(ks, kase{cite: cite, data: data, chunks: chunks, limit: limit, want: want})
 	}
 	// a line without a newline, and an empty final line: Go's and
@@ -466,17 +470,27 @@ fn bs_scan(data: Bytes, split: Str, chunks: List[Int], max: Int) -> Str uses net
 	}
 	s.max_token(max)
 	var out: List[Str] = []
-	while true {
+	var stop = false
+	while !stop {
 		match s.scan() {
-			Ok(true) => out.push(s.bytes().to_hex())
-			Ok(false) => return "ok " + out.join(";")
-			Err(e) => {
-				out.push(if e == bufio.BufErr.TooLong { "!toolong" } else { "!err" })
-				return "ok " + out.join(";")
+			Ok(b) => {
+				if b {
+					out.push(s.bytes().to_hex())
+				} else {
+					stop = true
+				}
 			}
+			Err(_) => stop = true
 		}
 	}
-	return "ok " + out.join(";")
+	var ans = "ok " + out.join(";")
+	match s.err() {
+		Some(e) => {
+			ans = ans + "!" + if e == bufio.BufErr.TooLong { "toolong" } else { "err" }
+		}
+		None => {}
+	}
+	ans + "&" + s.text().bytes().to_hex()
 }
 
 /// scan_test.go's commaSplit: up to a comma, the rest is the last token

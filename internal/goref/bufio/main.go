@@ -14,7 +14,9 @@
 //   - R<n>: Read of n bytes, "n" at the end.
 //
 // The answer is "ok " and each result hexed and joined by ";": "d<hex>"
-// for data ("d" for none), "n" for the end, "eeof" and "efull".
+// for data ("d" for none), "n" for the end, "eeof" and "efull". The scan
+// kind's answer adds "!<error text>" when the Scanner erred and "&<hex>"
+// of Text() of the last token (lossy, as std's Scanner.text).
 package main
 
 import (
@@ -181,7 +183,7 @@ func scan(max int, split string, data []byte) string {
 	if err := s.Err(); err != nil {
 		a += "!" + err.Error()
 	}
-	// Text() of the last token, as std's Scanner.text (lossy)
+	// Text() of the last token, lossy as std's Scanner.text
 	return a + "&" + hex.EncodeToString(lossy([]byte(last)))
 }
 
