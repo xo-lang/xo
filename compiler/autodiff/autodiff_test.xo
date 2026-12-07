@@ -256,5 +256,154 @@ test "autodiff: pure-Xo forward/backward graph evaluation matches finite differe
   let msl_bwd = lower_gpu_kernel(bwd, msl_target())
   expect(msl_bwd.contains("kernel void bwd_rmsnorm")) == true
   expect(msl_bwd.contains("rsqrt(")) == true
+  expect(msl_bwd.contains("// xo:shape x: [T, D]")) == true
+  expect(msl_bwd.contains("// xo:shape dx: [T, D]")) == true
   expect(y_nd.shape()) == [2, 4]
+}
+
+const PURE_XO_SOFTMAX: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, V]
+/// @shape return: [T, V]
+pub fn fwd_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  softmax(x)
+}
+"""
+
+const PURE_XO_LOG_SOFTMAX: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, V]
+/// @shape return: [T, V]
+pub fn fwd_log_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  log_softmax(x)
+}
+"""
+
+const PURE_XO_QK_L2NORM: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, H, D]
+/// @shape return: [T, H, D]
+pub fn fwd_qk_l2norm(x: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArray[Float32] {
+  qk_l2norm(x, eps)
+}
+"""
+
+const PURE_XO_CLAMP_TANH: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [N]
+/// @shape return: [N]
+pub fn fwd_clamp_tanh(x: ndarray.NdArray[Float32], lo: Float32, hi: Float32) -> ndarray.NdArray[Float32] {
+  tanh(clamp(x, lo, hi))
+}
+"""
+
+const PURE_XO_MATMUL: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape a: [M, K]
+/// @shape b: [K, N]
+/// @shape return: [M, N]
+pub fn fwd_matmul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  tile_matmul(a, b)
+}
+"""
+
+test "autodiff: subgroup max/sum softmax, log_softmax, and qk_l2norm lower to MSL and GLSL" {
+  let fwd_sm = extract_kernel_fn(PURE_XO_SOFTMAX, "fwd_softmax")?
+  let bwd_sm = derive_vjp(fwd_sm, "x", "dy", "bwd_softmax", "dx")
+  let (_, sm_w) = compute_waves(fwd_sm)
+  expect(sm_w) == 2 // wave 1 = MaxLast, wave 2 = SumLast(exp(x - max))
+  let msl_sm_f = lower_gpu_kernel(fwd_sm, msl_target())
+  let msl_sm_b = lower_gpu_kernel(bwd_sm, msl_target())
+  let glsl_sm_f = lower_gpu_kernel(fwd_sm, glsl_target())
+  let glsl_sm_b = lower_gpu_kernel(bwd_sm, glsl_target())
+  expect(msl_sm_f.contains("simd_max(")) == true
+  expect(msl_sm_f.contains("simd_sum(")) == true
+  expect(glsl_sm_f.contains("subgroupMax(")) == true
+  expect(glsl_sm_f.contains("subgroupAdd(")) == true
+  expect(msl_sm_f.contains("// xo:shape x: [T, V]")) == true
+  expect(glsl_sm_b.contains("// xo:shape dx: [T, V]")) == true
+  expect(check.metal_kernel_sigs(msl_sm_f)[0].bufs.len()) == 2
+  expect(check.metal_kernel_sigs(msl_sm_b)[0].bufs.len()) == 3
+  expect(check.glsl_kernel_sigs(glsl_sm_f)[0].bufs.len()) == 2
+  expect(check.glsl_kernel_sigs(glsl_sm_b)[0].bufs.len()) == 3
+
+  // log_softmax fwd + bwd
+  let fwd_lsm = extract_kernel_fn(PURE_XO_LOG_SOFTMAX, "fwd_log_softmax")?
+  let bwd_lsm = derive_vjp(fwd_lsm, "x", "dy", "bwd_log_softmax", "dx")
+  let msl_lsm_f = lower_gpu_kernel(fwd_lsm, msl_target())
+  let msl_lsm_b = lower_gpu_kernel(bwd_lsm, msl_target())
+  expect(msl_lsm_f.contains("log(")) == true
+  expect(check.metal_kernel_sigs(msl_lsm_b)[0].bufs.len()) == 3
+
+  // 3D qk_l2norm fwd + bwd fuses into 1 reduction wave
+  let fwd_l2 = extract_kernel_fn(PURE_XO_QK_L2NORM, "fwd_qk_l2norm")?
+  let bwd_l2 = derive_vjp(fwd_l2, "x", "dy", "bwd_qk_l2norm", "dx")
+  let (_, l2_w) = compute_waves(bwd_l2)
+  expect(l2_w) == 1
+  let msl_l2 = lower_gpu_kernel(bwd_l2, msl_target())
+  let glsl_l2 = lower_gpu_kernel(bwd_l2, glsl_target())
+  expect(check.metal_kernel_sigs(msl_l2)[0].bufs.len()) == 3
+  expect(check.metal_kernel_sigs(msl_l2)[0].params) == 4 // T, D, H, eps
+  expect(check.glsl_kernel_sigs(glsl_l2)[0].bufs.len()) == 3
+  expect(check.glsl_kernel_sigs(glsl_l2)[0].params) == 4
+}
+
+test "autodiff: clamp+tanh and TileMatmul lower to Metal 4 NAX, Metal tiled, GLSL tiled, and GL_KHR_cooperative_matrix" {
+  let fwd_ct = extract_kernel_fn(PURE_XO_CLAMP_TANH, "fwd_clamp_tanh")?
+  let bwd_ct = derive_vjp(fwd_ct, "x", "dy", "bwd_clamp_tanh", "dx")
+  let msl_ct_f = lower_gpu_kernel(fwd_ct, msl_target())
+  let msl_ct_b = lower_gpu_kernel(bwd_ct, msl_target())
+  expect(msl_ct_f.contains("clamp(")) == true
+  expect(msl_ct_f.contains("tanh(")) == true
+  expect(check.metal_kernel_sigs(msl_ct_b)[0].bufs.len()) == 3
+  expect(check.metal_kernel_sigs(msl_ct_b)[0].params) == 3 // N, lo, hi
+
+  let fwd_mm = extract_kernel_fn(PURE_XO_MATMUL, "fwd_matmul")?
+  let bwd_da = derive_vjp(fwd_mm, "a", "dc", "bwd_matmul_a", "da")
+  let bwd_db = derive_vjp(fwd_mm, "b", "dc", "bwd_matmul_b", "db")
+
+  // Metal 4 NAX matmul2d
+  let msl_nax = lower_gpu_kernel(fwd_mm, msl_target())
+  expect(msl_nax.contains("mpp::tensor_ops")) == true
+  expect(msl_nax.contains("matmul2d_descriptor")) == true
+  expect(msl_nax.contains("// xo:shape a: [M, K]")) == true
+  expect(msl_nax.contains("// xo:shape b: [K, N]")) == true
+  expect(msl_nax.contains("// xo:shape out: [M, N]")) == true
+  let sig_nax = check.metal_kernel_sigs(msl_nax)
+  expect(sig_nax.len()) == 1
+  expect(sig_nax[0].bufs.len()) == 3
+  expect(sig_nax[0].params) == 3
+
+  // Derived VJP dA = dC @ B^T has trans_b = true and shapes [M, N], [K, N] -> [M, K]
+  let msl_da = lower_gpu_kernel(bwd_da, msl_target())
+  expect(msl_da.contains("false, true, false")) == true
+  expect(msl_da.contains("// xo:shape dc: [M, N]")) == true
+  expect(msl_da.contains("// xo:shape da: [M, K]")) == true
+
+  // Derived VJP dB = A^T @ dC has trans_a = true and shapes [M, K], [M, N] -> [K, N]
+  let msl_db = lower_gpu_kernel(bwd_db, msl_simd_target())
+  expect(msl_db.contains("threadgroup float As[16][16]")) == true
+  expect(check.metal_kernel_sigs(msl_db)[0].bufs.len()) == 3
+
+  // GLSL portable shared-memory 16x16 tiled GEMM
+  let glsl_mm = lower_gpu_kernel(fwd_mm, glsl_target())
+  expect(glsl_mm.contains("shared float As[16][16]")) == true
+  let sig_gl = check.glsl_kernel_sigs(glsl_mm)
+  expect(sig_gl.len()) == 1
+  expect(sig_gl[0].bufs.len()) == 3
+  expect(sig_gl[0].params) == 3
+
+  // GLSL GL_KHR_cooperative_matrix GEMM
+  let glsl_cm = lower_gpu_kernel(fwd_mm, glsl_coop_target())
+  expect(glsl_cm.contains("GL_KHR_cooperative_matrix")) == true
+  expect(glsl_cm.contains("coopMatMulAdd(")) == true
+  let sig_cm = check.glsl_kernel_sigs(glsl_cm)
+  expect(sig_cm.len()) == 1
+  expect(sig_cm[0].bufs.len()) == 3
+  expect(sig_cm[0].params) == 3
 }

@@ -1,0 +1,60 @@
+// Public API corpus for std/quant: exercises every exported symbol.
+
+use std/ndarray
+use std/quant
+
+test "corpus: std/quant public API" {
+  let b4 = quant.e4m3_bits(1.5)
+  expect(Float(quant.e4m3_value(b4))) == 1.5
+  let x4 = quant.Float8E4M3.from_bits(b4)
+  let y4 = quant.Float8E4M3.from_f32(Float32(2.0))
+  let z4 = quant.Float8E4M3.from_f64(0.5)
+  expect(x4.to_bits()) == b4
+  expect(Float(x4.to_f32())) == 1.5
+  expect(z4.to_f64()) == 0.5
+  expect(x4.is_nan()) == false
+  expect(x4.neg().to_f64()) == -1.5
+  expect(x4.add(y4).to_f64()) == 3.5
+  expect(y4.sub(z4).to_f64()) == 1.5
+  expect(x4.mul(y4).to_f64()) == 3.0
+  expect(y4.div(z4).to_f64()) == 4.0
+  let r4 = quant.f32_to_e4m3([Float32(1.5)])
+  expect(Float(quant.e4m3_to_f32(r4)[0])) == 1.5
+
+  let b5 = quant.e5m2_bits(2.0)
+  expect(Float(quant.e5m2_value(b5))) == 2.0
+  let x5 = quant.Float8E5M2.from_bits(b5)
+  let y5 = quant.Float8E5M2.from_f32(Float32(4.0))
+  let z5 = quant.Float8E5M2.from_f64(0.5)
+  expect(x5.to_bits()) == b5
+  expect(Float(x5.to_f32())) == 2.0
+  expect(z5.to_f64()) == 0.5
+  expect(x5.is_nan()) == false
+  expect(x5.is_inf()) == false
+  expect(x5.neg().to_f64()) == -2.0
+  expect(x5.add(y5).to_f64()) == 6.0
+  expect(y5.sub(x5).to_f64()) == 2.0
+  expect(x5.mul(y5).to_f64()) == 8.0
+  expect(y5.div(x5).to_f64()) == 2.0
+  let r5 = quant.f32_to_e5m2([Float32(2.0)])
+  expect(Float(quant.e5m2_to_f32(r5)[0])) == 2.0
+
+  expect(quant.packed_row_bytes(16, 4)?) == 8
+  expect(quant.unpack_q4(quant.pack_q4([1, 2, 3, 4])?, 4)?) == [1, 2, 3, 4]
+  expect(quant.unpack_q5(quant.pack_q5([1, 2, 3, 4, 5, 6, 7, 8])?, 8)?) == [1, 2, 3, 4, 5, 6, 7, 8]
+  expect(quant.unpack_q8(quant.pack_q8([10, 20]), 2)?) == [10, 20]
+
+  var f32s: List[Float32] = []
+  var f64s: List[Float] = []
+  for i in 0..16 {
+    f32s.push(Float32(Float(i) / 16.0))
+    f64s.push(Float(i) / 16.0)
+  }
+  let q = quant.quantize_affine(f32s, 2, 8, 4, 8)?
+  expect(quant.dequantize_affine(q.weight, q.scales, q.biases, 2, 8, 4, 8)?.len()) == 16
+  let q64 = quant.quantize_affine_f64(f64s, 2, 8, 8, 8)?
+  expect(quant.dequantize_affine_f64(q64.weight, q64.scales, q64.biases, 2, 8, 8, 8)?.len()) == 16
+  let nd = ndarray.from_list(f32s, [2, 8])?
+  let qnd = quant.quantize_affine_ndarray(nd, 5, 8)?
+  expect(quant.dequantize_affine_ndarray(qnd)?.shape()) == [2, 8]
+}

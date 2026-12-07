@@ -1,0 +1,34 @@
+// Public API corpus for std/mmap: exercises every exported symbol.
+
+use std/mmap
+
+test "corpus: std/mmap public API" {
+  let _ = mmap.CHUNK
+  let fs = os.fs
+  let path = "/tmp/xo_corpus_mmap.bin"
+  defer { fs.remove(path).ignore_err("cleanup test file") }
+  fs.write(path, view_of([Float32(2.0), Float32(4.0)]).as_bytes() + b"\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00")?
+
+  var m = mmap.open(fs, path)?
+  expect(m.is_closed()) == false
+  let _ = m.is_mapped()
+  expect(m.path()) == path
+  expect(m.offset()) == 0
+  expect(m.len()) == 20
+  expect(m.is_empty()) == false
+  let sub = m.slice(0, 8)?
+  expect(sub.bytes(0, 4)?.len()) == 4
+  expect(sub.all_bytes()?.len()) == 8
+  let v = sub.view[Float32](0, 2)?
+  expect(Float(v[1])) == 4.0
+  expect(m.u8(8)?) == UInt8(1)
+  expect(m.u32_le(8)?) == UInt32(1)
+  expect(m.u64_le(12)?) == UInt64(2)
+  expect(Float(m.f32_le(0)?)) == 2.0
+  m.close()
+  expect(m.is_closed()) == true
+
+  var mr = mmap.open_range(fs, path, 0, 8)?
+  expect(mr.len()) == 8
+  mr.close()
+}

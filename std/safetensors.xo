@@ -12,6 +12,7 @@
 
 use std/float16
 use std/json
+use std/quant
 use std/region
 
 /// The largest header load accepts (the reference reader's limit).
@@ -224,9 +225,9 @@ pub fn (f: File) mapped(fs: Fs, t: Tensor) -> Bytes ! SafetensorsErr uses fs.rea
   read_mapped_at(fs, f.path, f.start + t.offset, t.size) ?? e => return Err(SafetensorsErr.Fs(e: e))
 }
 
-/// A tensor's values as Float32 (one copy), from F32, F16 or BF16. An
-/// error for another dtype, or for one of 4 GiB or more (take it a part
-/// at a time through region).
+/// A tensor's values as Float32 (one copy), from F32, F16, BF16, F8_E4M3,
+/// or F8_E5M2. An error for another dtype, or for one of 4 GiB or more
+/// (take it a part at a time through region).
 pub fn (f: File) floats(t: Tensor) -> List[Float32] ! SafetensorsErr {
   if t.size >= 4294967296 {
     return Err(SafetensorsErr.Format(msg: "${t.name}: ${t.size} bytes do not fit one list"))
@@ -234,6 +235,12 @@ pub fn (f: File) floats(t: Tensor) -> List[Float32] ! SafetensorsErr {
   let b = f.data.bytes(t.offset, t.size)
   if t.dtype == "F32" {
     return Ok(f32_list(b))
+  }
+  if t.dtype == "F8_E4M3" {
+    return Ok(quant.e4m3_to_f32(b))
+  }
+  if t.dtype == "F8_E5M2" {
+    return Ok(quant.e5m2_to_f32(b))
   }
   if t.dtype != "F16" && t.dtype != "BF16" {
     return Err(SafetensorsErr.Format(msg: "${t.name}: ${t.dtype} is not a float type floats reads"))

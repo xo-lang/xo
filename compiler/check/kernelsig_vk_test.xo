@@ -202,3 +202,44 @@ test "kernelsig_vk: binary SPIR-V signatures match compiled rmsnorm, add, and at
 
   expect(spirv_kernel_sigs(b"not_spirv").is_empty()) == true
 }
+
+test "kernelsig: // xo:shape annotations parsed on both MSL and GLSL buffers" {
+  let msl = """#include <metal_stdlib>
+using namespace metal;
+// xo:shape a: [M, K]
+// xo:shape b: [K, N]
+// xo:shape 2: [M, N]
+kernel void matmul_shaped(
+    device const float *a [[buffer(0)]],
+    device const float *b [[buffer(1)]],
+    device float *out [[buffer(2)]],
+    constant uint *p [[buffer(30)]]) {
+  uint M = p[0]; uint N = p[1]; uint K = p[2];
+  out[0] = a[0] + b[0] + float(M + N + K);
+}"""
+  let ms = metal_kernel_sigs(msl)
+  expect(ms.len()) == 1
+  expect(ms[0].bufs.len()) == 3
+  expect(ms[0].bufs[0].shape) == "[M, K]"
+  expect(ms[0].bufs[1].shape) == "[K, N]"
+  expect(ms[0].bufs[2].shape) == "[M, N]"
+
+  let glsl = """#version 450
+// xo:kernel vk_matmul_shaped
+// xo:shape a: [M, K]
+// xo:shape b: [K, N]
+// xo:shape 2: [M, N]
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer BufA { float a[]; };
+layout(set = 0, binding = 1) readonly buffer BufB { float b[]; };
+layout(set = 0, binding = 2) writeonly buffer BufC { float out_buf[]; };
+layout(push_constant) uniform Params { uint M; uint N; uint K; } p;
+void main() { out_buf[0] = a[0] + b[0]; }"""
+  let gs = glsl_kernel_sigs(glsl)
+  expect(gs.len()) == 1
+  expect(gs[0].name) == "vk_matmul_shaped"
+  expect(gs[0].bufs.len()) == 3
+  expect(gs[0].bufs[0].shape) == "[M, K]"
+  expect(gs[0].bufs[1].shape) == "[K, N]"
+  expect(gs[0].bufs[2].shape) == "[M, N]"
+}

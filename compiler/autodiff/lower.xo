@@ -7,13 +7,17 @@
 // inner loops, and shares one dialect-parameterized lowering pipeline across
 // MSL and GLSL.
 
-/// Target GPU shading dialect.
+/// Target GPU shading dialect and hardware tile options.
 pub struct GpuTarget {
   pub is_msl: Bool
+  pub use_metal4_nax: Bool = true
+  pub use_coop_mat: Bool = false
 }
 
 pub fn msl_target() -> GpuTarget { GpuTarget{is_msl: true} }
+pub fn msl_simd_target() -> GpuTarget { GpuTarget{is_msl: true, use_metal4_nax: false} }
 pub fn glsl_target() -> GpuTarget { GpuTarget{is_msl: false} }
+pub fn glsl_coop_target() -> GpuTarget { GpuTarget{is_msl: false, use_coop_mat: true} }
 
 fn fmt_f32_lit(v: Str) -> Str {
   if v.ends_with("f") {
@@ -32,9 +36,25 @@ fn c_lit_or_float(v: Str, t: GpuTarget) -> Str {
   if v.contains(".") { v } else { "${v}.0" }
 }
 
+fn is_row_reduction(op: AdOp) -> Bool {
+  match op {
+    SumLast(_) | MaxLast(_) => true
+    _ => false
+  }
+}
+
+fn graph_uses_max(g: TensorGraph) -> Bool {
+  for nd in g.nodes {
+    if let MaxLast(_) = nd.op {
+      return true
+    }
+  }
+  false
+}
+
 /// Computes topological reduction wave for every node:
-/// - `SumLast(a)` executes its accumulation inside wave `wave[a]` and makes its
-///   row-scalar sum available at `wave[a] + 1`.
+/// - `SumLast(a)` and `MaxLast(a)` execute inside wave `wave[a]` and make their
+///   row-scalar result available at `wave[a] + 1`.
 fn compute_waves(g: TensorGraph) -> (List[Int], Int) {
   var wave: List[Int] = []
   var max_w = 0
@@ -45,7 +65,7 @@ fn compute_waves(g: TensorGraph) -> (List[Int], Int) {
         w = wave[d]
       }
     }
-    if let SumLast(_) = nd.op {
+    if is_row_reduction(nd.op) {
       let next_w = w + 1
       if next_w > max_w {
         max_w = next_w
@@ -58,7 +78,7 @@ fn compute_waves(g: TensorGraph) -> (List[Int], Int) {
   (wave, max_w)
 }
 
-/// Marks nodes reachable without crossing a `SumLast` boundary or already-emitted scalar.
+/// Marks nodes reachable without crossing a row-reduction boundary or already-emitted scalar.
 fn collect_needed_before(g: TensorGraph, roots: List[Int], stop_at_sum: Bool, already: Set[Int]) -> List[Bool] {
   var need: List[Bool] = []
   for _ in 0..g.nodes.len() {
@@ -77,11 +97,9 @@ fn collect_needed_before(g: TensorGraph, roots: List[Int], stop_at_sum: Bool, al
         i -= 1
         continue
       }
-      if stop_at_sum {
-        if let SumLast(_) = g.nodes[i].op {
-          i -= 1
-          continue
-        }
+      if stop_at_sum && is_row_reduction(g.nodes[i].op) {
+        i -= 1
+        continue
       }
       for d in op_deps(g.nodes[i].op) {
         if !already.contains(d) {
@@ -136,16 +154,31 @@ fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int,
       "inversesqrt(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
     }
     Exp(a: a) => "exp(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    Log(a: a) => "log(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
+    Tanh(a: a) => "tanh(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
     Sigmoid(a: a) => {
       let ax = scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)
       let one = c_lit_or_float("1.0", t)
       "(${one} / (${one} + exp(-${ax})))"
     }
+    Clamp(a: a, lo: lo, hi: hi) => {
+      let ax = scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)
+      let lx = scalar_names.get(lo) ?? emit_scalar_expr(g, lo, t, scalar_names)
+      let hx = scalar_names.get(hi) ?? emit_scalar_expr(g, hi, t, scalar_names)
+      "clamp(${ax}, ${lx}, ${hx})"
+    }
+    ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => {
+      let ax = scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)
+      let lx = scalar_names.get(lo) ?? emit_scalar_expr(g, lo, t, scalar_names)
+      let hx = scalar_names.get(hi) ?? emit_scalar_expr(g, hi, t, scalar_names)
+      let dx = scalar_names.get(dc) ?? emit_scalar_expr(g, dc, t, scalar_names)
+      "(((${ax} >= ${lx}) && (${ax} <= ${hx})) ? ${dx} : ${c_lit_or_float("0.0", t)})"
+    }
     Add(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} + ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
     Sub(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} - ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
     Mul(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} * ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
     Div(a: a, b: b) => "(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)} / ${scalar_names.get(b) ?? emit_scalar_expr(g, b, t, scalar_names)})"
-    ParamTensor(..) | SelectNonZero(..) | SumLast(..) => c_lit_or_float("0.0", t)
+    ParamTensor(..) | SelectNonZero(..) | SumLast(..) | MaxLast(..) | TileMatmul(..) => c_lit_or_float("0.0", t)
   }
 }
 
@@ -164,16 +197,28 @@ fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, St
         "${pname}[base + d]"
       }
     }
-    ParamScalar(..) | DimScalar(..) | ConstF32(..) | SumLast(..) => {
+    ParamScalar(..) | DimScalar(..) | ConstF32(..) | SumLast(..) | MaxLast(..) => {
       scalar_vars.get(i) ?? emit_scalar_expr(g, i, t, scalar_vars)
     }
     Neg(a: a) => "(-${vref(g, a, t, scalar_vars)})"
     Sqrt(a: a) => "sqrt(${vref(g, a, t, scalar_vars)})"
     Rsqrt(a: a) => if t.is_msl { "rsqrt(${vref(g, a, t, scalar_vars)})" } else { "inversesqrt(${vref(g, a, t, scalar_vars)})" }
     Exp(a: a) => "exp(${vref(g, a, t, scalar_vars)})"
+    Log(a: a) => "log(${vref(g, a, t, scalar_vars)})"
+    Tanh(a: a) => "tanh(${vref(g, a, t, scalar_vars)})"
     Sigmoid(a: a) => {
       let one = c_lit_or_float("1.0", t)
       "(${one} / (${one} + exp(-${vref(g, a, t, scalar_vars)})))"
+    }
+    Clamp(a: a, lo: lo, hi: hi) => {
+      "clamp(${vref(g, a, t, scalar_vars)}, ${vref(g, lo, t, scalar_vars)}, ${vref(g, hi, t, scalar_vars)})"
+    }
+    ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => {
+      let av = vref(g, a, t, scalar_vars)
+      let lv = vref(g, lo, t, scalar_vars)
+      let hv = vref(g, hi, t, scalar_vars)
+      let dv = vref(g, dc, t, scalar_vars)
+      "(((${av} >= ${lv}) && (${av} <= ${hv})) ? ${dv} : ${c_lit_or_float("0.0", t)})"
     }
     Add(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} + ${vref(g, b, t, scalar_vars)})"
     Sub(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} - ${vref(g, b, t, scalar_vars)})"
@@ -183,6 +228,7 @@ fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, St
       let cv = emit_scalar_expr(g, cid, t, scalar_vars)
       "((${cv} != 0u) ? ${vref(g, tv, t, scalar_vars)} : ${vref(g, fv, t, scalar_vars)})"
     }
+    TileMatmul(..) => c_lit_or_float("0.0", t)
   }
   "${indent}float v_${i} = ${rhs};\n"
 }
@@ -204,25 +250,230 @@ fn glsl_safe_buf(name: Str) -> Str {
   name
 }
 
-/// Lowers `g` (forward or derived backward) into a complete GPU compute shader
-/// for `target` (`msl_target()` or `glsl_target()`), fusing independent row
-/// reductions per wave and supporting multi-output VJP kernels, 1D flat
-/// elementwise kernels (`[N]`), 2D row-reduction kernels (`[T, D]`), and
-/// 3D grouped-row norm kernels (`[T, HC, D]` with `[HC, D]` weights).
-pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
+fn emit_shape_comments(var sb: StrBuilder, g: TensorGraph, outs: List[Int], onames: List[Str], target: GpuTarget) {
+  for b in g.buffers {
+    if !b.shape.dims.is_empty() {
+      sb.write("// xo:shape ${b.name}: [${b.shape.dims.join(", ")}]\n")
+    }
+  }
+  for (k, oid) in outs.indexed() {
+    let sh = g.nodes[oid].shape
+    if !sh.dims.is_empty() {
+      let bname = if target.is_msl { onames[k] } else { glsl_safe_buf(onames[k]) }
+      sb.write("// xo:shape ${bname}: [${sh.dims.join(", ")}]\n")
+    }
+  }
+}
+
+fn lower_tile_matmul(g: TensorGraph, a_id: Int, b_id: Int, trans_a: Bool, trans_b: Bool, out_id: Int, out_name: Str, target: GpuTarget) -> Str {
   var sb = StrBuilder.new()
+  let a_name = if let ParamTensor(name: n, ..) = g.nodes[a_id].op { n } else { "a" }
+  let b_name = if let ParamTensor(name: n, ..) = g.nodes[b_id].op { n } else { "b" }
+  let a_sh = g.nodes[a_id].shape
+  let b_sh = g.nodes[b_id].shape
+  let c_sh = g.nodes[out_id].shape
+  let m_sym = if c_sh.dims.len() == 2 { c_sh.dims[0] } else { "M" }
+  let n_sym = if c_sh.dims.len() == 2 { c_sh.dims[1] } else { "N" }
+  let k_sym = if a_sh.dims.len() == 2 { if trans_a { a_sh.dims[0] } else { a_sh.dims[1] } } else { "K" }
+  let c_glsl = glsl_safe_buf(out_name)
+
+  if target.is_msl && target.use_metal4_nax {
+    sb.write("#include <metal_stdlib>\n")
+    sb.write("#include <metal_tensor>\n")
+    sb.write("#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\n")
+    sb.write("using namespace metal;\n")
+    sb.write("using namespace mpp::tensor_ops;\n\n")
+    if !a_sh.dims.is_empty() { sb.write("// xo:shape ${a_name}: [${a_sh.dims.join(", ")}]\n") }
+    if !b_sh.dims.is_empty() { sb.write("// xo:shape ${b_name}: [${b_sh.dims.join(", ")}]\n") }
+    if !c_sh.dims.is_empty() { sb.write("// xo:shape ${out_name}: [${c_sh.dims.join(", ")}]\n") }
+    sb.write("kernel void ${g.name}(\n")
+    sb.write("    device const float *${a_name} [[buffer(0)]],\n")
+    sb.write("    device const float *${b_name} [[buffer(1)]],\n")
+    sb.write("    device float *${out_name} [[buffer(2)]],\n")
+    sb.write("    constant uint *p [[buffer(30)]],\n")
+    sb.write("    uint2 tgp [[threadgroup_position_in_grid]]) {\n")
+    sb.write("  int M = int(p[0]);\n")
+    sb.write("  int N = int(p[1]);\n")
+    sb.write("  int K = int(p[2]);\n")
+    sb.write("  int row0 = int(tgp.y) * 64;\n")
+    sb.write("  int col0 = int(tgp.x) * 64;\n")
+    sb.write("  if (row0 >= M || col0 >= N) return;\n")
+    let ta_s = if trans_a { "true" } else { "false" }
+    let tb_s = if trans_b { "true" } else { "false" }
+    sb.write("  constexpr auto desc = matmul2d_descriptor(\n")
+    sb.write("      64, 64, dynamic_length_v<int>, ${ta_s}, ${tb_s}, false,\n")
+    sb.write("      matmul2d_descriptor::mode::multiply);\n")
+    sb.write("  matmul2d<desc, execution_simdgroups<4>> op;\n")
+    if trans_a {
+      sb.write("  auto tA = tensor<device const float, dextents<int, 2>, tensor_inline>(${a_name}, dextents<int, 2>(M, K));\n")
+      sb.write("  auto mA = tA.slice(row0, 0);\n")
+    } else {
+      sb.write("  auto tA = tensor<device const float, dextents<int, 2>, tensor_inline>(${a_name}, dextents<int, 2>(K, M));\n")
+      sb.write("  auto mA = tA.slice(0, row0);\n")
+    }
+    if trans_b {
+      sb.write("  auto tB = tensor<device const float, dextents<int, 2>, tensor_inline>(${b_name}, dextents<int, 2>(K, N));\n")
+      sb.write("  auto mB = tB.slice(0, col0);\n")
+    } else {
+      sb.write("  auto tB = tensor<device const float, dextents<int, 2>, tensor_inline>(${b_name}, dextents<int, 2>(N, K));\n")
+      sb.write("  auto mB = tB.slice(col0, 0);\n")
+    }
+    sb.write("  auto tC = tensor<device float, dextents<int, 2>, tensor_inline>(${out_name}, dextents<int, 2>(N, M));\n")
+    sb.write("  auto mC = tC.slice(col0, row0);\n")
+    sb.write("  op.run(mA, mB, mC);\n")
+    sb.write("}\n")
+    return sb.freeze()
+  }
+
+  if target.is_msl {
+    sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
+    if !a_sh.dims.is_empty() { sb.write("// xo:shape ${a_name}: [${a_sh.dims.join(", ")}]\n") }
+    if !b_sh.dims.is_empty() { sb.write("// xo:shape ${b_name}: [${b_sh.dims.join(", ")}]\n") }
+    if !c_sh.dims.is_empty() { sb.write("// xo:shape ${out_name}: [${c_sh.dims.join(", ")}]\n") }
+    sb.write("kernel void ${g.name}(\n")
+    sb.write("    device const float *${a_name} [[buffer(0)]],\n")
+    sb.write("    device const float *${b_name} [[buffer(1)]],\n")
+    sb.write("    device float *${out_name} [[buffer(2)]],\n")
+    sb.write("    constant uint *p [[buffer(30)]],\n")
+    sb.write("    uint2 gid [[thread_position_in_grid]],\n")
+    sb.write("    uint2 lid [[thread_position_in_threadgroup]]) {\n")
+    sb.write("  threadgroup float As[16][16];\n")
+    sb.write("  threadgroup float Bs[16][16];\n")
+    sb.write("  uint M = p[0];\n")
+    sb.write("  uint N = p[1];\n")
+    sb.write("  uint K = p[2];\n")
+    sb.write("  uint row = gid.y;\n")
+    sb.write("  uint col = gid.x;\n")
+    sb.write("  float acc = 0.0f;\n")
+    sb.write("  for (uint t = 0u; t < K; t += 16u) {\n")
+    sb.write("    uint ak = t + lid.x;\n")
+    sb.write("    uint bk = t + lid.y;\n")
+    let a_idx = if trans_a { "ulong(ak) * ulong(M) + ulong(row)" } else { "ulong(row) * ulong(K) + ulong(ak)" }
+    let b_idx = if trans_b { "ulong(col) * ulong(K) + ulong(bk)" } else { "ulong(bk) * ulong(N) + ulong(col)" }
+    sb.write("    As[lid.y][lid.x] = (row < M && ak < K) ? ${a_name}[${a_idx}] : 0.0f;\n")
+    sb.write("    Bs[lid.y][lid.x] = (bk < K && col < N) ? ${b_name}[${b_idx}] : 0.0f;\n")
+    sb.write("    threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+    sb.write("    for (uint k = 0u; k < 16u; k++) {\n")
+    sb.write("      acc += As[lid.y][k] * Bs[k][lid.x];\n")
+    sb.write("    }\n")
+    sb.write("    threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+    sb.write("  }\n")
+    sb.write("  if (row < M && col < N) {\n")
+    sb.write("    ${out_name}[ulong(row) * ulong(N) + ulong(col)] = acc;\n")
+    sb.write("  }\n")
+    sb.write("}\n")
+    return sb.freeze()
+  }
+
+  // GLSL target (shared-memory 16x16 tiled OR GL_KHR_cooperative_matrix)
+  sb.write("#version 450\n")
+  if target.use_coop_mat {
+    sb.write("#extension GL_KHR_cooperative_matrix : require\n")
+    sb.write("#extension GL_KHR_memory_scope_semantics : require\n")
+  }
+  sb.write("// xo:kernel ${g.name}\n")
+  if !a_sh.dims.is_empty() { sb.write("// xo:shape ${a_name}: [${a_sh.dims.join(", ")}]\n") }
+  if !b_sh.dims.is_empty() { sb.write("// xo:shape ${b_name}: [${b_sh.dims.join(", ")}]\n") }
+  if !c_sh.dims.is_empty() { sb.write("// xo:shape ${c_glsl}: [${c_sh.dims.join(", ")}]\n") }
+  sb.write("\n")
+  if target.use_coop_mat {
+    sb.write("layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;\n\n")
+  } else {
+    sb.write("layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;\n\n")
+  }
+  sb.write("layout(set = 0, binding = 0) readonly buffer Buf_${a_name} { float ${a_name}[]; };\n")
+  sb.write("layout(set = 0, binding = 1) readonly buffer Buf_${b_name} { float ${b_name}[]; };\n")
+  sb.write("layout(set = 0, binding = 2) writeonly buffer Buf_${c_glsl} { float ${c_glsl}[]; };\n\n")
+  sb.write("layout(push_constant) uniform Params {\n")
+  sb.write("  uint ${m_sym};\n")
+  sb.write("  uint ${n_sym};\n")
+  sb.write("  uint ${k_sym};\n")
+  sb.write("} p;\n\n")
+
+  if target.use_coop_mat {
+    sb.write("void main() {\n")
+    sb.write("  uint row0 = gl_WorkGroupID.y * 16u;\n")
+    sb.write("  uint col0 = gl_WorkGroupID.x * 16u;\n")
+    sb.write("  if (row0 >= p.${m_sym} || col0 >= p.${n_sym}) return;\n")
+    sb.write("  coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc = coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0);\n")
+    let a_layout = if trans_a { "gl_CooperativeMatrixLayoutColumnMajor" } else { "gl_CooperativeMatrixLayoutRowMajor" }
+    let b_layout = if trans_b { "gl_CooperativeMatrixLayoutColumnMajor" } else { "gl_CooperativeMatrixLayoutRowMajor" }
+    let a_stride = if trans_a { "p.${m_sym}" } else { "p.${k_sym}" }
+    let b_stride = if trans_b { "p.${k_sym}" } else { "p.${n_sym}" }
+    let a_off = if trans_a { "k * p.${m_sym} + row0" } else { "row0 * p.${k_sym} + k" }
+    let b_off = if trans_b { "col0 * p.${k_sym} + k" } else { "k * p.${n_sym} + col0" }
+    sb.write("  for (uint k = 0u; k < p.${k_sym}; k += 16u) {\n")
+    sb.write("    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA;\n")
+    sb.write("    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;\n")
+    sb.write("    coopMatLoad(matA, ${a_name}, ${a_off}, ${a_stride}, ${a_layout});\n")
+    sb.write("    coopMatLoad(matB, ${b_name}, ${b_off}, ${b_stride}, ${b_layout});\n")
+    sb.write("    acc = coopMatMulAdd(matA, matB, acc);\n")
+    sb.write("  }\n")
+    sb.write("  coopMatStore(acc, ${c_glsl}, row0 * p.${n_sym} + col0, p.${n_sym}, gl_CooperativeMatrixLayoutRowMajor);\n")
+    sb.write("}\n")
+    return sb.freeze()
+  }
+
+  sb.write("shared float As[16][16];\n")
+  sb.write("shared float Bs[16][16];\n\n")
+  sb.write("void main() {\n")
+  sb.write("  uint row = gl_GlobalInvocationID.y;\n")
+  sb.write("  uint col = gl_GlobalInvocationID.x;\n")
+  sb.write("  uint ly = gl_LocalInvocationID.y;\n")
+  sb.write("  uint lx = gl_LocalInvocationID.x;\n")
+  sb.write("  uint M = p.${m_sym};\n")
+  sb.write("  uint N = p.${n_sym};\n")
+  sb.write("  uint K = p.${k_sym};\n")
+  sb.write("  float acc = 0.0;\n")
+  sb.write("  for (uint t = 0u; t < K; t += 16u) {\n")
+  sb.write("    uint ak = t + lx;\n")
+  sb.write("    uint bk = t + ly;\n")
+  let a_idx = if trans_a { "ak * M + row" } else { "row * K + ak" }
+  let b_idx = if trans_b { "col * K + bk" } else { "bk * N + col" }
+  sb.write("    As[ly][lx] = (row < M && ak < K) ? ${a_name}[${a_idx}] : 0.0;\n")
+  sb.write("    Bs[ly][lx] = (bk < K && col < N) ? ${b_name}[${b_idx}] : 0.0;\n")
+  sb.write("    barrier();\n")
+  sb.write("    for (uint k = 0u; k < 16u; k++) {\n")
+  sb.write("      acc += As[ly][k] * Bs[k][lx];\n")
+  sb.write("    }\n")
+  sb.write("    barrier();\n")
+  sb.write("  }\n")
+  sb.write("  if (row < M && col < N) {\n")
+  sb.write("    ${c_glsl}[row * N + col] = acc;\n")
+  sb.write("  }\n")
+  sb.write("}\n")
+  sb.freeze()
+}
+
+/// Lowers `g` (forward or derived backward) into a complete GPU compute shader
+/// for `target` (`msl_target()`, `msl_simd_target()`, `glsl_target()`, or
+/// `glsl_coop_target()`), fusing independent `SumLast`/`MaxLast` row reductions
+/// per wave, auto-emitting `// xo:shape` contracts, and supporting matrix-tile
+/// GEMM (`TileMatmul`), multi-output VJP kernels, 1D flat elementwise kernels,
+/// 2D row-reduction kernels, and 3D grouped-row norm kernels.
+pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   let outs = graph_outputs(g)
   let onames = graph_out_names(g)
+  if outs.len() == 1 {
+    if let TileMatmul(a: aid, b: bid, trans_a: ta, trans_b: tb) = g.nodes[outs[0]].op {
+      return lower_tile_matmul(g, aid, bid, ta, tb, outs[0], onames[0], target)
+    }
+  }
+
+  var sb = StrBuilder.new()
   let (waves, max_w) = compute_waves(g)
+  let uses_max = graph_uses_max(g)
   let flat_1d = g.dim_sym.is_empty() && max_w == 0
   let has_group = !g.group_sym.is_empty()
   let row_s = if g.row_sym.is_empty() { if flat_1d { "N" } else { "T" } } else { g.row_sym }
   let dim_s = if g.dim_sym.is_empty() { "D" } else { g.dim_sym }
   let wg_fn = if target.is_msl { "wg_sum_${g.name}" } else { "wg_sum" }
+  let wg_max_fn = if target.is_msl { "wg_max_${g.name}" } else { "wg_max" }
 
   if flat_1d {
     if target.is_msl {
       sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
+      emit_shape_comments(sb, g, outs, onames, target)
       sb.write("kernel void ${g.name}(\n")
       for b in g.buffers {
         sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
@@ -237,8 +488,9 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
       sb.write("  if (idx >= N) return;\n")
     } else {
       sb.write("#version 450\n")
-      sb.write("// xo:kernel ${g.name}\n\n")
-      sb.write("layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;\n\n")
+      sb.write("// xo:kernel ${g.name}\n")
+      emit_shape_comments(sb, g, outs, onames, target)
+      sb.write("\nlayout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;\n\n")
       for b in g.buffers {
         sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
       }
@@ -286,7 +538,26 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     sb.write("    if (lane == 0u) s_red[0] = t;\n")
     sb.write("  }\n")
     sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
-    sb.write("  return s_red[0];\n}\n\n")
+    sb.write("  float res = s_red[0];\n")
+    sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+    sb.write("  return res;\n}\n\n")
+    if uses_max {
+      sb.write("static inline float ${wg_max_fn}(float v, threadgroup float *s_red, uint lid, uint lane, uint sidx, uint n_sg) {\n")
+      sb.write("  float s = simd_max(v);\n")
+      sb.write("  if (n_sg == 1u) return s;\n")
+      sb.write("  if (lane == 0u) s_red[sidx] = s;\n")
+      sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+      sb.write("  if (sidx == 0u) {\n")
+      sb.write("    float t = (lane < n_sg) ? s_red[lane] : -INFINITY;\n")
+      sb.write("    t = simd_max(t);\n")
+      sb.write("    if (lane == 0u) s_red[0] = t;\n")
+      sb.write("  }\n")
+      sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+      sb.write("  float res = s_red[0];\n")
+      sb.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+      sb.write("  return res;\n}\n\n")
+    }
+    emit_shape_comments(sb, g, outs, onames, target)
     sb.write("kernel void ${g.name}(\n")
     for b in g.buffers {
       sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
@@ -320,8 +591,9 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   } else {
     sb.write("#version 450\n")
     sb.write("#extension GL_KHR_shader_subgroup_arithmetic : require\n")
-    sb.write("// xo:kernel ${g.name}\n\n")
-    sb.write("layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n")
+    sb.write("// xo:kernel ${g.name}\n")
+    emit_shape_comments(sb, g, outs, onames, target)
+    sb.write("\nlayout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n")
     for b in g.buffers {
       sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
     }
@@ -352,7 +624,25 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     sb.write("    if (gl_SubgroupInvocationID == 0u) s_red[0] = t;\n")
     sb.write("  }\n")
     sb.write("  barrier();\n")
-    sb.write("  return s_red[0];\n}\n\n")
+    sb.write("  float res = s_red[0];\n")
+    sb.write("  barrier();\n")
+    sb.write("  return res;\n}\n\n")
+    if uses_max {
+      sb.write("float wg_max(float v) {\n")
+      sb.write("  float s = subgroupMax(v);\n")
+      sb.write("  if (gl_NumSubgroups == 1u) return s;\n")
+      sb.write("  if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = s;\n")
+      sb.write("  barrier();\n")
+      sb.write("  if (gl_SubgroupID == 0u) {\n")
+      sb.write("    float t = (gl_SubgroupInvocationID < gl_NumSubgroups) ? s_red[gl_SubgroupInvocationID] : -3.402823466e+38;\n")
+      sb.write("    t = subgroupMax(t);\n")
+      sb.write("    if (gl_SubgroupInvocationID == 0u) s_red[0] = t;\n")
+      sb.write("  }\n")
+      sb.write("  barrier();\n")
+      sb.write("  float res = s_red[0];\n")
+      sb.write("  barrier();\n")
+      sb.write("  return res;\n}\n\n")
+    }
     sb.write("void main() {\n")
     sb.write("  uint row = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;\n")
     sb.write("  uint lid = gl_LocalInvocationID.x;\n")
@@ -371,24 +661,35 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   var scalar_vars: Map[Int, Str] = {}
   var emitted_scalars: Set[Int] = #{}
 
-  // Emit wave-by-wave: wave `w` runs all `SumLast` nodes in `wave == w + 1` in
-  // one fused loop, followed by row-scalar expressions ready at `w + 1`.
+  // Emit wave-by-wave: wave `w` runs all `SumLast` and `MaxLast` nodes in
+  // `wave == w + 1` in one fused loop, followed by row-scalar expressions ready at `w + 1`.
   for w in 0..max_w {
-    var sum_nodes: List[Int] = []
-    var sum_inputs: List[Int] = []
+    var red_nodes: List[Int] = []
+    var red_inputs: List[Int] = []
+    var red_is_max: List[Bool] = []
     for (i, nd) in g.nodes.indexed() {
       if waves[i] == w + 1 {
         if let SumLast(a: ai) = nd.op {
-          sum_nodes.push(i)
-          sum_inputs.push(ai)
+          red_nodes.push(i)
+          red_inputs.push(ai)
+          red_is_max.push(false)
+        } else if let MaxLast(a: ai) = nd.op {
+          red_nodes.push(i)
+          red_inputs.push(ai)
+          red_is_max.push(true)
         }
       }
     }
-    if !sum_nodes.is_empty() {
-      for sid in sum_nodes {
-        sb.write("  float acc_${sid} = ${c_lit_or_float("0.0", target)};\n")
+    if !red_nodes.is_empty() {
+      for (k, sid) in red_nodes.indexed() {
+        let init_val = if red_is_max[k] {
+          if target.is_msl { "-INFINITY" } else { "-3.402823466e+38" }
+        } else {
+          c_lit_or_float("0.0", target)
+        }
+        sb.write("  float acc_${sid} = ${init_val};\n")
       }
-      let need_in = collect_needed_before(g, sum_inputs, true, emitted_scalars)
+      let need_in = collect_needed_before(g, red_inputs, true, emitted_scalars)
       let step = if target.is_msl { "tg_w" } else { "64u" }
       sb.write("  for (uint d = lid; d < D; d += ${step}) {\n")
       for (i, _nd) in g.nodes.indexed() {
@@ -400,16 +701,22 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
         }
         sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    ", false))
       }
-      for (k, sid) in sum_nodes.indexed() {
-        sb.write("    acc_${sid} += ${vref(g, sum_inputs[k], target, scalar_vars)};\n")
+      for (k, sid) in red_nodes.indexed() {
+        let iv = vref(g, red_inputs[k], target, scalar_vars)
+        if red_is_max[k] {
+          sb.write("    acc_${sid} = max(acc_${sid}, ${iv});\n")
+        } else {
+          sb.write("    acc_${sid} += ${iv};\n")
+        }
       }
       sb.write("  }\n")
-      for sid in sum_nodes {
+      for (k, sid) in red_nodes.indexed() {
         let sv = "s_${sid}"
+        let rfn = if red_is_max[k] { wg_max_fn } else { wg_fn }
         if target.is_msl {
-          sb.write("  float ${sv} = ${wg_fn}(acc_${sid}, s_red, lid, lane, sidx, n_sg);\n")
+          sb.write("  float ${sv} = ${rfn}(acc_${sid}, s_red, lid, lane, sidx, n_sg);\n")
         } else {
-          sb.write("  float ${sv} = ${wg_fn}(acc_${sid});\n")
+          sb.write("  float ${sv} = ${rfn}(acc_${sid});\n")
         }
         scalar_vars[sid] = sv
         emitted_scalars.add(sid)

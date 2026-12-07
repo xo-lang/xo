@@ -8,6 +8,7 @@
 //
 // One pure source for every backend (arm64, x86-64, LLVM, wasm).
 
+use std/mmap
 use std/region
 use std/simd
 
@@ -244,6 +245,23 @@ pub fn from_region[T: Packed](r: region.Region, byte_offset: Int, shape: List[In
   }
   let v = r.view[T](byte_offset, n)
   Ok(NdArray[T]{buf: v, off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Static constructor alias for `from_region[T](r, byte_offset, shape)`.
+pub fn (static: NdArray[T]) from_region(r: region.Region, byte_offset: Int, shape: List[Int]) -> NdArray[T] ! Str {
+  from_region[T](r, byte_offset, shape)
+}
+
+/// Zero-copy shaped view over an effect-tracked `std/mmap.Mmap` byte range.
+pub fn from_mmap[T: Packed](m: mmap.Mmap, byte_offset: Int, shape: List[Int]) -> NdArray[T] ! Str {
+  let n = validate_shape_and_numel(shape)?
+  let v = m.view[T](byte_offset, n)?
+  Ok(NdArray[T]{buf: v, off: 0, dims: shape.clone(), str: row_major_strides(shape)})
+}
+
+/// Static constructor alias for `from_mmap[T](m, byte_offset, shape)`.
+pub fn (static: NdArray[T]) from_mmap(m: mmap.Mmap, byte_offset: Int, shape: List[Int]) -> NdArray[T] ! Str {
+  from_mmap[T](m, byte_offset, shape)
 }
 
 /// Creates a Float32 array filled with 1.0.

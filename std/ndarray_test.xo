@@ -2,6 +2,7 @@
 // zero-copy views/slices/transposes/permutes, Float16/BFloat16/Bytes/Region
 // interop, QTensor descriptors, and matmul/broadcast/rmsnorm ops.
 
+use std/mmap
 use std/region
 use std/testing
 
@@ -182,4 +183,35 @@ test "ndarray: matmul (with transposed views), broadcasting, and pure-Xo rmsnorm
   expect(sm.shape()) == [1, 3]
   expect(abs_f(Float(sm.at2(0, 0) + sm.at2(0, 1) + sm.at2(0, 2)) - 1.0) < 0.00001) == true
   expect(sm.at2(0, 2) > sm.at2(0, 1) && sm.at2(0, 1) > sm.at2(0, 0)) == true
+}
+
+test "ndarray: zero-copy NdArray.from_mmap with Float32 and BFloat16" {
+  let fs = os.fs
+  let path = "/tmp/xo_nd_mmap_test.bin"
+  defer { fs.remove(path).ignore_err("cleanup test file") }
+
+  let raw_f32 = view_of(f32s([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])).as_bytes()
+  let raw_bf16 = view_of([BFloat16(0.5), BFloat16(-1.5)]).as_bytes()
+  fs.write(path, raw_f32 + raw_bf16)?
+
+  var m = mmap.open(fs, path)?
+  defer m.close()
+
+  let t = NdArray[Float32].from_mmap(m, 0, [2, 3])?
+  expect(t.shape()) == [2, 3]
+  expect(t.at2(0, 0)) == Float32(1.0)
+  expect(t.at2(1, 2)) == Float32(6.0)
+  let tr = t.transpose()
+  expect(tr.shape()) == [3, 2]
+  expect(tr.at2(2, 1)) == Float32(6.0)
+
+  let tb = from_mmap[BFloat16](m, 24, [2])?
+  expect(Float(tb.at1(0))) == 0.5
+  expect(Float(tb.at1(1))) == -1.5
+
+  // Copy-on-write mutation detaches cleanly without mutating the mapped pages
+  var copy = t
+  copy.set2(0, 0, Float32(99.0))
+  expect(copy.at2(0, 0)) == Float32(99.0)
+  expect(t.at2(0, 0)) == Float32(1.0)
 }

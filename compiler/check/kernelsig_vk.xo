@@ -16,6 +16,7 @@ pub fn glsl_kernel_sigs(src: Str) -> List[KernelSig] {
   let stripped = glsl_strip_comments(src)
   let kname = glsl_kernel_name(src)
   let params_decl = glsl_params_override(src)
+  let shapes = glsl_shapes(src)
 
   var bufs: List[KernelBuf] = []
   var pvar = ""
@@ -42,7 +43,8 @@ pub fn glsl_kernel_sigs(src: Str) -> List[KernelSig] {
         let written = !glsl_has_word(head, "readonly")
         let (elem, fname) = glsl_buffer_elem(block)
         if !elem.is_empty() {
-          bufs.push(KernelBuf{index: binding, name: fname, elem: elem, written: written})
+          let sh = shapes.get(fname) ?? shapes.get("${binding}") ?? ""
+          bufs.push(KernelBuf{index: binding, name: fname, elem: elem, written: written, shape: sh})
         }
       }
     } else if attrs.contains("push_constant") && glsl_has_word(head, "uniform") {
@@ -139,6 +141,25 @@ fn glsl_params_override(src: Str) -> Int {
     }
   }
   last
+}
+
+/// Parses `// xo:shape NAME: [D0, D1, ...]` or `// xo:shape BINDING: [...]`
+/// annotations from a GLSL compute shader source.
+fn glsl_shapes(src: Str) -> Map[Str, Str] {
+  var out: Map[Str, Str] = {}
+  for l in src.lines() {
+    if let Some(i) = l.find("// xo:shape ") {
+      let rest = text(l.bytes()[i + 12..]).trim()
+      if let Some(colon) = rest.find(":") {
+        let key = text(rest.bytes()[0..colon]).trim()
+        let val = text(rest.bytes()[colon + 1..]).trim()
+        if !key.is_empty() && val.contains("[") && val.contains("]") {
+          out[key] = val
+        }
+      }
+    }
+  }
+  out
 }
 
 fn glsl_words(s: Str) -> List[Str] {

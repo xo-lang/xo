@@ -1,0 +1,83 @@
+// XO1530 / XO1531: Unified @shape (ADR 0794) + GPU @kernel_call (ADR 0770)
+// buffer shape validation for both Metal (.metal) and Vulkan (.comp).
+
+const MSL_SRC: Str = embed("kernels.metal")
+const VK_SRC: Str = embed("matmul.comp")
+
+/// @kernel_new
+fn mk_kernel(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_call: k bufs ps
+fn dispatch(k: Int, bufs: List[Int], ps: List[Int]) -> Int {
+  k + bufs.len() + ps.len()
+}
+
+fn dispatch_wrap(k: Int, a: Int, b: Int, out: Int, ps: List[Int]) -> Int {
+  dispatch(k, [a, b, out], ps)
+}
+
+/// @kernel_source: MSL_SRC, VK_SRC
+struct Kernels {
+  lora_gemm: Int
+  ce_loss: Int
+  vk_gemm: Int
+}
+
+struct TrainBufs {
+  /// @kernel_buf: const float[T, H]
+  x: Int
+  /// @kernel_buf: const float[H, R]
+  lora_a: Int
+  /// @kernel_buf: const float[R, H]
+  lora_a_transposed: Int
+  /// @kernel_buf: float[T, R]
+  mid: Int
+  /// @kernel_buf: float[H]
+  vec_1d: Int
+  /// @kernel_buf: const float[T_m1, V]
+  logits: Int
+  /// @kernel_buf: const float[T_m1]
+  mask_ok: Int
+  /// @kernel_buf: const float[T]
+  mask_wrong: Int
+  /// @kernel_buf: float[T_m1]
+  losses: Int
+}
+
+fn run_checks(b: TrainBufs) -> Int {
+  let k = Kernels{
+    lora_gemm: mk_kernel(MSL_SRC, "lora_gemm"),
+    ce_loss: mk_kernel(MSL_SRC, "ce_loss_masked"),
+    vk_gemm: mk_kernel(VK_SRC, "vk_lora_gemm"),
+  }
+  // Valid Metal and Vulkan calls with symbolic unification:
+  // M=T, K=H, N=R
+  var t = dispatch(k.lora_gemm, [b.x, b.lora_a, b.mid], [16, 8, 64])
+  t += dispatch(k.vk_gemm, [b.x, b.lora_a, b.mid], [16, 8, 64])
+  t += dispatch(k.ce_loss, [b.logits, b.mask_ok, b.losses], [15, 100])
+  t += dispatch_wrap(k.lora_gemm, b.x, b.lora_a, b.mid, [16, 8, 64])
+
+  // Transposed LoRA weight [R, H] where [H, R] is required (Metal + Vulkan):
+  t += dispatch(k.lora_gemm, [b.x, b.lora_a_transposed, b.mid], [16, 8, 64]) // ERROR XO1530
+  t += dispatch(k.vk_gemm, [b.x, b.lora_a_transposed, b.mid], [16, 8, 64]) // ERROR XO1530
+
+  // T vs T_m1 mask mismatch on loss kernel:
+  t += dispatch(k.ce_loss, [b.logits, b.mask_wrong, b.losses], [15, 100]) // ERROR XO1530
+
+  // Rank mismatch ([H] passed to [M, N] output):
+  t += dispatch(k.lora_gemm, [b.x, b.lora_a, b.vec_1d], [16, 8, 64]) // ERROR XO1531
+
+  // Through wrapper function:
+  t += dispatch_wrap(k.lora_gemm, b.x, b.lora_a_transposed, b.mid, [16, 8, 64]) // ERROR XO1530
+  t
+}
+
+fn main(os: Os) {
+  let b = TrainBufs{
+    x: 1, lora_a: 2, lora_a_transposed: 3, mid: 4, vec_1d: 5,
+    logits: 6, mask_ok: 7, mask_wrong: 8, losses: 9,
+  }
+  os.stdio.println("${run_checks(b)}")
+}

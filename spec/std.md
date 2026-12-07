@@ -13763,3 +13763,71 @@ fn find_any_byte2(b: Bytes, a: UInt8, b2: UInt8, start: Int = 0) -> Int
 fn count_byte(b: Bytes, target: UInt8) -> Int
 fn bytes_eq_mask16(b: Bytes, offset: Int, target: UInt8) -> Int
 ```
+
+## 99. std/mmap
+
+Safe, effect-tracked (`uses fs.read`), zero-copy memory-mapped file views with
+deterministic `close()` / `defer` release, bounds-checked slicing, typed
+`view[T: Packed]()`, and `NdArray.from_mmap` interop. Pure Xo over the prelude's
+`read_mapped_at` and `maps_files` with automatic buffered fallback on platforms
+without OS file mapping.
+
+```xo
+const CHUNK: Int = 1073741824
+
+struct Mmap
+fn open(fs: Fs, path: Str) -> Mmap ! FsErr uses fs.read
+fn open_range(fs: Fs, path: Str, offset: Int, len: Int) -> Mmap ! FsErr uses fs.read
+
+fn (var m: Mmap) close()
+fn (m: Mmap) is_closed() -> Bool
+fn (m: Mmap) is_mapped() -> Bool
+fn (m: Mmap) path() -> Str
+fn (m: Mmap) offset() -> Int
+fn (m: Mmap) len() -> Int
+fn (m: Mmap) is_empty() -> Bool
+fn (m: Mmap) slice(offset: Int, len: Int) -> Mmap ! Str
+fn (m: Mmap) bytes(offset: Int, len: Int) -> Bytes ! Str
+fn (m: Mmap) all_bytes() -> Bytes ! Str
+fn (m: Mmap) view[T: Packed](offset: Int, count: Int) -> View[T] ! Str
+fn (m: Mmap) u8(offset: Int) -> UInt8 ! Str
+fn (m: Mmap) u32_le(offset: Int) -> UInt32 ! Str
+fn (m: Mmap) u64_le(offset: Int) -> UInt64 ! Str
+fn (m: Mmap) f32_le(offset: Int) -> Float32 ! Str
+```
+
+## 100. std/quant
+
+First-class OCP/IEEE 8-bit floating-point value types (`Float8E4M3`,
+`Float8E5M2`) and SIMD-accelerated packed sub-byte affine group quantization
+(`Q4`, `Q5`, `Q8` with BF16 per-group scales and biases matching MLX,
+Safetensors, and Qwen4 layouts). Pure.
+
+```xo
+struct Float8E4M3 { bits: UInt8 }
+fn e4m3_bits(x: Float) -> UInt8
+fn e4m3_value(b: UInt8) -> Float32
+fn e4m3_to_f32(raw: Bytes) -> List[Float32]
+fn f32_to_e4m3(xs: List[Float32]) -> Bytes
+
+struct Float8E5M2 { bits: UInt8 }
+fn e5m2_bits(x: Float) -> UInt8
+fn e5m2_value(b: UInt8) -> Float32
+fn e5m2_to_f32(raw: Bytes) -> List[Float32]
+fn f32_to_e5m2(xs: List[Float32]) -> Bytes
+
+struct AffineQuantized { weight: Bytes, scales: Bytes, biases: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int }
+fn packed_row_bytes(d_in: Int, bits: Int) -> Int ! Str
+fn pack_q4(qs: List[Int]) -> Bytes ! Str
+fn unpack_q4(raw: Bytes, count: Int) -> List[Int] ! Str
+fn pack_q5(qs: List[Int]) -> Bytes ! Str
+fn unpack_q5(raw: Bytes, count: Int) -> List[Int] ! Str
+fn pack_q8(qs: List[Int]) -> Bytes
+fn unpack_q8(raw: Bytes, count: Int) -> List[Int] ! Str
+fn quantize_affine(w: List[Float32], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> AffineQuantized ! Str
+fn dequantize_affine(w_raw: Bytes, s_raw: Bytes, b_raw: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> List[Float32] ! Str
+fn quantize_affine_f64(w: List[Float], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> AffineQuantized ! Str
+fn dequantize_affine_f64(w_raw: Bytes, s_raw: Bytes, b_raw: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> List[Float] ! Str
+fn quantize_affine_ndarray(w: ndarray.NdArray[Float32], bits: Int, group_size: Int = 64) -> AffineQuantized ! Str
+fn dequantize_affine_ndarray(q: AffineQuantized) -> ndarray.NdArray[Float32] ! Str
+```

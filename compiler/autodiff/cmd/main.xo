@@ -73,6 +73,37 @@ pub fn fwd_gnorm_gated(y: ndarray.NdArray[Float32], z: ndarray.NdArray[Float32],
 }
 """
 
+const PURE_XO_QK_L2NORM: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, H, D]
+/// @shape return: [T, H, D]
+pub fn fwd_qk_l2norm(x: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArray[Float32] {
+  qk_l2norm(x, eps)
+}
+"""
+
+const PURE_XO_SOFTMAX: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, V]
+/// @shape return: [T, V]
+pub fn fwd_softmax(x: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  softmax(x)
+}
+"""
+
+const PURE_XO_MATMUL: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape a: [M, K]
+/// @shape b: [K, N]
+/// @shape return: [M, N]
+pub fn fwd_matmul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  tile_matmul(a, b)
+}
+"""
+
 fn emit_pair(os: Os, dir: Str, base: Str, fwd: autodiff.TensorGraph, bwd: autodiff.TensorGraph) {
   let msl_f = autodiff.lower_gpu_kernel(fwd, autodiff.msl_target())
   let msl_b = autodiff.lower_gpu_kernel(bwd, autodiff.msl_target())
@@ -106,5 +137,14 @@ fn main(os: Os) {
   let f_gn = autodiff.extract_kernel_fn(PURE_XO_GNORM_GATED, "fwd_gnorm_gated") ?? e => fault("${e}")
   emit_pair(os, dir, "gnorm_gated", f_gn, autodiff.derive_vjps(f_gn, ["y", "z"], "dout", "bwd_gnorm_gated", ["dy", "dz"]))
 
-  os.stdio.println("emitted 5 compiler-derived MSL+GLSL kernel pairs into ${dir}")
+  let f_l2 = autodiff.extract_kernel_fn(PURE_XO_QK_L2NORM, "fwd_qk_l2norm") ?? e => fault("${e}")
+  emit_pair(os, dir, "qk_l2norm", f_l2, autodiff.derive_vjp(f_l2, "x", "dy", "bwd_qk_l2norm", "dx"))
+
+  let f_smx = autodiff.extract_kernel_fn(PURE_XO_SOFTMAX, "fwd_softmax") ?? e => fault("${e}")
+  emit_pair(os, dir, "softmax", f_smx, autodiff.derive_vjp(f_smx, "x", "dy", "bwd_softmax", "dx"))
+
+  let f_mm = autodiff.extract_kernel_fn(PURE_XO_MATMUL, "fwd_matmul") ?? e => fault("${e}")
+  emit_pair(os, dir, "matmul", f_mm, autodiff.derive_vjp(f_mm, "a", "dc", "bwd_matmul_a", "da"))
+
+  os.stdio.println("emitted 8 compiler-derived MSL+GLSL kernel pairs into ${dir}")
 }

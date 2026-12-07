@@ -61,13 +61,19 @@ pub enum AdOp {
   Sqrt(a: Int)
   Rsqrt(a: Int)
   Exp(a: Int)
+  Log(a: Int)
+  Tanh(a: Int)
   Sigmoid(a: Int)
+  Clamp(a: Int, lo: Int, hi: Int)
+  ClampGrad(a: Int, lo: Int, hi: Int, dc: Int)
   Add(a: Int, b: Int)
   Sub(a: Int, b: Int)
   Mul(a: Int, b: Int)
   Div(a: Int, b: Int)
   SelectNonZero(cond_id: Int, t: Int, f: Int)
   SumLast(a: Int)
+  MaxLast(a: Int)
+  TileMatmul(a: Int, b: Int, trans_a: Bool, trans_b: Bool)
 }
 
 pub struct AdNode {
@@ -155,13 +161,19 @@ fn op_key(op: AdOp) -> Str {
     Sqrt(a: a) => "SQRT:${a}"
     Rsqrt(a: a) => "RSQRT:${a}"
     Exp(a: a) => "EXP:${a}"
+    Log(a: a) => "LOG:${a}"
+    Tanh(a: a) => "TANH:${a}"
     Sigmoid(a: a) => "SIG:${a}"
+    Clamp(a: a, lo: lo, hi: hi) => "CLAMP:${a}:${lo}:${hi}"
+    ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => "CLAMPG:${a}:${lo}:${hi}:${dc}"
     Add(a: a, b: b) => "ADD:${a}:${b}"
     Sub(a: a, b: b) => "SUB:${a}:${b}"
     Mul(a: a, b: b) => "MUL:${a}:${b}"
     Div(a: a, b: b) => "DIV:${a}:${b}"
     SelectNonZero(cond_id: c, t: t, f: f) => "SEL:${c}:${t}:${f}"
     SumLast(a: a) => "SUML:${a}"
+    MaxLast(a: a) => "MAXL:${a}"
+    TileMatmul(a: a, b: b, trans_a: ta, trans_b: tb) => "TMM:${a}:${b}:${ta}:${tb}"
   }
 }
 
@@ -172,22 +184,30 @@ fn remap_op(op: AdOp, m: List[Int]) -> AdOp {
     Sqrt(a: a) => AdOp.Sqrt(a: m[a])
     Rsqrt(a: a) => AdOp.Rsqrt(a: m[a])
     Exp(a: a) => AdOp.Exp(a: m[a])
+    Log(a: a) => AdOp.Log(a: m[a])
+    Tanh(a: a) => AdOp.Tanh(a: m[a])
     Sigmoid(a: a) => AdOp.Sigmoid(a: m[a])
+    Clamp(a: a, lo: lo, hi: hi) => AdOp.Clamp(a: m[a], lo: m[lo], hi: m[hi])
+    ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => AdOp.ClampGrad(a: m[a], lo: m[lo], hi: m[hi], dc: m[dc])
     Add(a: a, b: b) => AdOp.Add(a: m[a], b: m[b])
     Sub(a: a, b: b) => AdOp.Sub(a: m[a], b: m[b])
     Mul(a: a, b: b) => AdOp.Mul(a: m[a], b: m[b])
     Div(a: a, b: b) => AdOp.Div(a: m[a], b: m[b])
     SelectNonZero(cond_id: c, t: t, f: f) => AdOp.SelectNonZero(cond_id: m[c], t: m[t], f: m[f])
     SumLast(a: a) => AdOp.SumLast(a: m[a])
+    MaxLast(a: a) => AdOp.MaxLast(a: m[a])
+    TileMatmul(a: a, b: b, trans_a: ta, trans_b: tb) => AdOp.TileMatmul(a: m[a], b: m[b], trans_a: ta, trans_b: tb)
   }
 }
 
 fn op_deps(op: AdOp) -> List[Int] {
   match op {
     ParamTensor(..) | ParamScalar(..) | DimScalar(..) | ConstF32(..) => []
-    Neg(a: a) | Sqrt(a: a) | Rsqrt(a: a) | Exp(a: a) | Sigmoid(a: a) | SumLast(a: a) => [a]
-    Add(a: a, b: b) | Sub(a: a, b: b) | Mul(a: a, b: b) | Div(a: a, b: b) => [a, b]
+    Neg(a: a) | Sqrt(a: a) | Rsqrt(a: a) | Exp(a: a) | Log(a: a) | Tanh(a: a) | Sigmoid(a: a) | SumLast(a: a) | MaxLast(a: a) => [a]
+    Add(a: a, b: b) | Sub(a: a, b: b) | Mul(a: a, b: b) | Div(a: a, b: b) | TileMatmul(a: a, b: b, ..) => [a, b]
     SelectNonZero(cond_id: c, t: t, f: f) => [c, t, f]
+    Clamp(a: a, lo: lo, hi: hi) => [a, lo, hi]
+    ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => [a, lo, hi, dc]
   }
 }
 
@@ -447,6 +467,17 @@ pub fn derive_vjps(
         let da = g.add_bin(AdOp.Mul(a: dc, b: i), dc, i)
         accum_adj(g, adj, a, da)
       }
+      Log(a: a) => {
+        let da = g.add_bin(AdOp.Div(a: dc, b: a), dc, a)
+        accum_adj(g, adj, a, da)
+      }
+      Tanh(a: a) => {
+        let one = g.add_const("1.0")
+        let y2 = g.add_bin(AdOp.Mul(a: i, b: i), i, i)
+        let dt = g.add_bin(AdOp.Sub(a: one, b: y2), one, y2)
+        let da = g.add_bin(AdOp.Mul(a: dc, b: dt), dc, dt)
+        accum_adj(g, adj, a, da)
+      }
       Sigmoid(a: a) => {
         let one = g.add_const("1.0")
         let om = g.add_bin(AdOp.Sub(a: one, b: i), one, i)
@@ -454,6 +485,11 @@ pub fn derive_vjps(
         let da = g.add_bin(AdOp.Mul(a: dc, b: ds), dc, ds)
         accum_adj(g, adj, a, da)
       }
+      Clamp(a: a, lo: lo, hi: hi) => {
+        let da = g.push_node(AdOp.ClampGrad(a: a, lo: lo, hi: hi, dc: dc), g.nodes[dc].shape)
+        accum_adj(g, adj, a, da)
+      }
+      ClampGrad(..) => {}
       SelectNonZero(cond_id: cid, t: t, f: f) => {
         let zero = g.add_const("0.0")
         let dt = g.push_node(AdOp.SelectNonZero(cond_id: cid, t: dc, f: zero), g.nodes[dc].shape)
@@ -464,6 +500,33 @@ pub fn derive_vjps(
       SumLast(a: a) => {
         // Adjoint of SumLast along last axis broadcasts `[..., 1]` directly to `[..., D]`.
         accum_adj(g, adj, a, dc)
+      }
+      MaxLast(..) => {
+        // Shift-invariant stop-gradient (exact for softmax and log_softmax).
+      }
+      TileMatmul(a: a, b: b, trans_a: ta, trans_b: tb) => {
+        let sh_a = g.nodes[a].shape
+        let sh_b = g.nodes[b].shape
+        let da = if !ta && !tb {
+          g.push_node(AdOp.TileMatmul(a: dc, b: b, trans_a: false, trans_b: true), sh_a)
+        } else if !ta && tb {
+          g.push_node(AdOp.TileMatmul(a: dc, b: b, trans_a: false, trans_b: false), sh_a)
+        } else if ta && !tb {
+          g.push_node(AdOp.TileMatmul(a: b, b: dc, trans_a: false, trans_b: true), sh_a)
+        } else {
+          g.push_node(AdOp.TileMatmul(a: b, b: dc, trans_a: true, trans_b: true), sh_a)
+        }
+        let db = if !ta && !tb {
+          g.push_node(AdOp.TileMatmul(a: a, b: dc, trans_a: true, trans_b: false), sh_b)
+        } else if !ta && tb {
+          g.push_node(AdOp.TileMatmul(a: dc, b: a, trans_a: true, trans_b: false), sh_b)
+        } else if ta && !tb {
+          g.push_node(AdOp.TileMatmul(a: a, b: dc, trans_a: false, trans_b: false), sh_b)
+        } else {
+          g.push_node(AdOp.TileMatmul(a: dc, b: a, trans_a: true, trans_b: true), sh_b)
+        }
+        accum_adj(g, adj, a, da)
+        accum_adj(g, adj, b, db)
       }
     }
     i -= 1

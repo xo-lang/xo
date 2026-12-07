@@ -69,3 +69,5 @@ std/brotli
 std/grpchealth
 std/grpcreflect
 std/ndarray
+std/mmap
+std/quant

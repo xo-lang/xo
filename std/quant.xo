@@ -1,0 +1,575 @@
+// std/quant: First-class FP8 types (`Float8E4M3`, `Float8E5M2`) and
+// SIMD-accelerated packed sub-byte affine quantization (`Q4`, `Q5`, `Q8`)
+// matching MLX / Safetensors / Qwen4 bit layouts.
+//
+// One pure source for every backend (arm64, x86-64, LLVM, wasm).
+
+use std/float16
+use std/ndarray
+use std/simd
+
+// ---------------------------------------------------------------------------
+// FP8 E4M3FN (OCP specification: 1 sign, 4 exp bias 7, 3 mantissa; no Inf;
+// 0x7F/0xFF = NaN; max finite = 448.0; finite overflow saturates to +/-448.0).
+// ---------------------------------------------------------------------------
+
+/// OCP FP8 E4M3FN floating-point value stored as its 8-bit representation.
+pub struct Float8E4M3 {
+  pub bits: UInt8
+}
+
+/// Converts a 64-bit Float to its nearest OCP FP8 E4M3FN bit pattern
+/// (round-to-nearest-even; finite overflow saturates to +/-448.0; Inf/NaN -> NaN).
+pub fn e4m3_bits(x: Float) -> UInt8 {
+  let b = x.to_bits()
+  let sign = ((b >> 63) & 1) << 7
+  let exp = (b >> 52) & 2047
+  let man = b & 4503599627370495
+  if exp == 2047 {
+    return UInt8(sign | 0x7F)
+  }
+  if exp == 0 {
+    return UInt8(sign)
+  }
+  let e = exp - 1023
+  if e > 8 {
+    return UInt8(sign | 0x7E)
+  }
+  var shift = 49
+  var sig = man
+  var field = e + 7
+  if e < -6 {
+    shift = shift + (-6 - e)
+    if shift > 54 {
+      return UInt8(sign)
+    }
+    sig = man | 4503599627370496
+    field = 0
+  }
+  let rem = sig & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  var out = (field << 3) | (sig >> shift)
+  if rem > half || (rem == half && (out & 1) == 1) {
+    out += 1
+  }
+  if out >= 0x7F {
+    out = 0x7E
+  }
+  UInt8(sign | out)
+}
+
+/// Widens an OCP FP8 E4M3FN bit pattern to its exact `Float32` value.
+pub fn e4m3_value(b: UInt8) -> Float32 {
+  let bits = Int(b)
+  let sign = (bits >> 7) & 1
+  let exp = (bits >> 3) & 15
+  let man = bits & 7
+  var out = 0
+  if exp == 15 && man == 7 {
+    out = (255 << 23) | (1 << 22)
+  } else if exp != 0 {
+    out = ((exp + 120) << 23) | (man << 20)
+  } else if man != 0 {
+    var e = 121
+    var m = man
+    while (m & 8) == 0 {
+      m = m << 1
+      e -= 1
+    }
+    out = (e << 23) | ((m & 7) << 20)
+  }
+  Float32.from_bits(UInt32(out | (sign << 31)))
+}
+
+pub fn (static: Float8E4M3) from_bits(b: UInt8) -> Float8E4M3 { Float8E4M3{bits: b} }
+pub fn (static: Float8E4M3) from_f32(x: Float32) -> Float8E4M3 { Float8E4M3{bits: e4m3_bits(Float(x))} }
+pub fn (static: Float8E4M3) from_f64(x: Float) -> Float8E4M3 { Float8E4M3{bits: e4m3_bits(x)} }
+pub fn (x: Float8E4M3) to_bits() -> UInt8 { x.bits }
+pub fn (x: Float8E4M3) to_f32() -> Float32 { e4m3_value(x.bits) }
+pub fn (x: Float8E4M3) to_f64() -> Float { Float(e4m3_value(x.bits)) }
+pub fn (x: Float8E4M3) is_nan() -> Bool { (Int(x.bits) & 0x7F) == 0x7F }
+pub fn (x: Float8E4M3) neg() -> Float8E4M3 { Float8E4M3{bits: UInt8(Int(x.bits) ^ 0x80)} }
+pub fn (x: Float8E4M3) add(y: Float8E4M3) -> Float8E4M3 { Float8E4M3.from_f32(x.to_f32() + y.to_f32()) }
+pub fn (x: Float8E4M3) sub(y: Float8E4M3) -> Float8E4M3 { Float8E4M3.from_f32(x.to_f32() - y.to_f32()) }
+pub fn (x: Float8E4M3) mul(y: Float8E4M3) -> Float8E4M3 { Float8E4M3.from_f32(x.to_f32() * y.to_f32()) }
+pub fn (x: Float8E4M3) div(y: Float8E4M3) -> Float8E4M3 { Float8E4M3.from_f32(x.to_f32() / y.to_f32()) }
+
+/// Bulk-widens packed FP8 E4M3FN bytes to `List[Float32]`.
+pub fn e4m3_to_f32(raw: Bytes) -> List[Float32] {
+  var out: List[Float32] = List.with_capacity(raw.len())
+  for b in raw {
+    out.push(e4m3_value(b))
+  }
+  out
+}
+
+/// Bulk-narrows `List[Float32]` to packed FP8 E4M3FN bytes.
+pub fn f32_to_e4m3(xs: List[Float32]) -> Bytes {
+  var bb = BytesBuilder.with_capacity(xs.len())
+  for x in xs {
+    bb.write_byte(e4m3_bits(Float(x)))
+  }
+  bb.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// FP8 E5M2 (IEEE/OCP specification: 1 sign, 5 exp bias 15, 2 mantissa;
+// Inf = 0x7C/0xFC; NaN = 0x7D..0x7F / 0xFD..0xFF; max finite = 57344.0).
+// ---------------------------------------------------------------------------
+
+/// IEEE/OCP FP8 E5M2 floating-point value stored as its 8-bit representation.
+pub struct Float8E5M2 {
+  pub bits: UInt8
+}
+
+/// Converts a 64-bit Float to its nearest IEEE/OCP FP8 E5M2 bit pattern
+/// (single rounding, round-to-nearest-even).
+pub fn e5m2_bits(x: Float) -> UInt8 {
+  let b = x.to_bits()
+  let sign = ((b >> 63) & 1) << 7
+  let exp = (b >> 52) & 2047
+  let man = b & 4503599627370495
+  if exp == 2047 {
+    if man == 0 {
+      return UInt8(sign | 0x7C)
+    }
+    return UInt8(sign | 0x7E | ((man >> 50) & 3))
+  }
+  if exp == 0 {
+    return UInt8(sign)
+  }
+  let e = exp - 1023
+  if e > 15 {
+    return UInt8(sign | 0x7C)
+  }
+  var shift = 50
+  var sig = man
+  var field = e + 15
+  if e < -14 {
+    shift = shift + (-14 - e)
+    if shift > 54 {
+      return UInt8(sign)
+    }
+    sig = man | 4503599627370496
+    field = 0
+  }
+  let rem = sig & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  var out = (field << 2) | (sig >> shift)
+  if rem > half || (rem == half && (out & 1) == 1) {
+    out += 1
+  }
+  if out > 0x7C {
+    out = 0x7C
+  }
+  UInt8(sign | out)
+}
+
+/// Widens an IEEE/OCP FP8 E5M2 bit pattern to its exact `Float32` value.
+pub fn e5m2_value(b: UInt8) -> Float32 {
+  let bits = Int(b)
+  let sign = (bits >> 7) & 1
+  let exp = (bits >> 2) & 31
+  let man = bits & 3
+  var out = 0
+  if exp == 31 {
+    out = (255 << 23) | (man << 21)
+    if man != 0 {
+      out = out | (1 << 22)
+    }
+  } else if exp != 0 {
+    out = ((exp + 112) << 23) | (man << 21)
+  } else if man != 0 {
+    var e = 113
+    var m = man
+    while (m & 4) == 0 {
+      m = m << 1
+      e -= 1
+    }
+    out = (e << 23) | ((m & 3) << 21)
+  }
+  Float32.from_bits(UInt32(out | (sign << 31)))
+}
+
+pub fn (static: Float8E5M2) from_bits(b: UInt8) -> Float8E5M2 { Float8E5M2{bits: b} }
+pub fn (static: Float8E5M2) from_f32(x: Float32) -> Float8E5M2 { Float8E5M2{bits: e5m2_bits(Float(x))} }
+pub fn (static: Float8E5M2) from_f64(x: Float) -> Float8E5M2 { Float8E5M2{bits: e5m2_bits(x)} }
+pub fn (x: Float8E5M2) to_bits() -> UInt8 { x.bits }
+pub fn (x: Float8E5M2) to_f32() -> Float32 { e5m2_value(x.bits) }
+pub fn (x: Float8E5M2) to_f64() -> Float { Float(e5m2_value(x.bits)) }
+pub fn (x: Float8E5M2) is_nan() -> Bool { (Int(x.bits) & 0x7C) == 0x7C && (Int(x.bits) & 3) != 0 }
+pub fn (x: Float8E5M2) is_inf() -> Bool { (Int(x.bits) & 0x7F) == 0x7C }
+pub fn (x: Float8E5M2) neg() -> Float8E5M2 { Float8E5M2{bits: UInt8(Int(x.bits) ^ 0x80)} }
+pub fn (x: Float8E5M2) add(y: Float8E5M2) -> Float8E5M2 { Float8E5M2.from_f32(x.to_f32() + y.to_f32()) }
+pub fn (x: Float8E5M2) sub(y: Float8E5M2) -> Float8E5M2 { Float8E5M2.from_f32(x.to_f32() - y.to_f32()) }
+pub fn (x: Float8E5M2) mul(y: Float8E5M2) -> Float8E5M2 { Float8E5M2.from_f32(x.to_f32() * y.to_f32()) }
+pub fn (x: Float8E5M2) div(y: Float8E5M2) -> Float8E5M2 { Float8E5M2.from_f32(x.to_f32() / y.to_f32()) }
+
+/// Bulk-widens packed FP8 E5M2 bytes to `List[Float32]`.
+pub fn e5m2_to_f32(raw: Bytes) -> List[Float32] {
+  var out: List[Float32] = List.with_capacity(raw.len())
+  for b in raw {
+    out.push(e5m2_value(b))
+  }
+  out
+}
+
+/// Bulk-narrows `List[Float32]` to packed FP8 E5M2 bytes.
+pub fn f32_to_e5m2(xs: List[Float32]) -> Bytes {
+  var bb = BytesBuilder.with_capacity(xs.len())
+  for x in xs {
+    bb.write_byte(e5m2_bits(Float(x)))
+  }
+  bb.freeze()
+}
+
+// ---------------------------------------------------------------------------
+// Packed Sub-Byte Affine Quantization (Q4 / Q5 / Q8, MLX / Safetensors layout)
+// ---------------------------------------------------------------------------
+
+/// Packed affine-quantized 2D weight matrix (`w ≈ q * scale + bias`, BF16
+/// per-group scales and biases, little-endian packed Q4 / Q5 / Q8 rows).
+pub struct AffineQuantized {
+  pub weight: Bytes
+  pub scales: Bytes
+  pub biases: Bytes
+  pub d_out: Int
+  pub d_in: Int
+  pub bits: Int
+  pub group_size: Int
+}
+
+fn validate_affine_params(d_out: Int, d_in: Int, bits: Int, gs: Int) -> () ! Str {
+  if d_out <= 0 || d_in <= 0 {
+    return Err("quant: d_out (${d_out}) and d_in (${d_in}) must be > 0")
+  }
+  if bits != 4 && bits != 5 && bits != 8 {
+    return Err("quant: unsupported bits ${bits} (expected 4, 5, or 8)")
+  }
+  if gs <= 0 || gs % 8 != 0 || d_in % gs != 0 {
+    return Err("quant: group_size (${gs}) must be a positive multiple of 8 dividing d_in (${d_in})")
+  }
+  Ok(())
+}
+
+/// Number of packed bytes per row for `d_in` elements at `bits` (4, 5, or 8).
+pub fn packed_row_bytes(d_in: Int, bits: Int) -> Int ! Str {
+  if bits == 8 { return Ok(d_in) }
+  if bits == 4 {
+    if d_in % 2 != 0 { return Err("quant: Q4 requires even d_in (${d_in})") }
+    return Ok(d_in / 2)
+  }
+  if bits == 5 {
+    if d_in % 8 != 0 { return Err("quant: Q5 requires d_in (${d_in}) divisible by 8") }
+    return Ok((d_in / 8) * 5)
+  }
+  Err("quant: unsupported bits ${bits}")
+}
+
+/// Packs 4-bit unsigned codes (`0..15`, even count) into little-endian nibbles
+/// (2 values per byte, matching MLX/Qwen4 Q4 `uint32` layout).
+pub fn pack_q4(qs: List[Int]) -> Bytes ! Str {
+  if qs.len() % 2 != 0 {
+    return Err("quant: pack_q4 requires even length, got ${qs.len()}")
+  }
+  var bb = BytesBuilder.with_capacity(qs.len() / 2)
+  var j = 0
+  while j < qs.len() {
+    let lo = qs[j] & 15
+    let hi = qs[j + 1] & 15
+    bb.write_byte(UInt8(lo | (hi << 4)))
+    j += 2
+  }
+  Ok(bb.freeze())
+}
+
+/// Unpacks little-endian 4-bit nibbles into `count` integer codes (`0..15`).
+pub fn unpack_q4(raw: Bytes, count: Int) -> List[Int] ! Str {
+  if count < 0 || count % 2 != 0 || raw.len() < count / 2 {
+    return Err("quant: unpack_q4 invalid count ${count} for ${raw.len()} bytes")
+  }
+  var out: List[Int] = List.with_capacity(count)
+  for i in 0..(count / 2) {
+    let b = Int(raw[i])
+    out.push(b & 15)
+    out.push((b >> 4) & 15)
+  }
+  Ok(out)
+}
+
+/// Packs 5-bit unsigned codes (`0..31`, multiple of 8) into 5-byte chunks
+/// (8 values -> 40 bits little-endian, matching MLX/Qwen4 Q5 layout).
+pub fn pack_q5(qs: List[Int]) -> Bytes ! Str {
+  if qs.len() % 8 != 0 {
+    return Err("quant: pack_q5 requires length divisible by 8, got ${qs.len()}")
+  }
+  var bb = BytesBuilder.with_capacity((qs.len() / 8) * 5)
+  var j = 0
+  while j < qs.len() {
+    let q0 = qs[j] & 31
+    let q1 = qs[j + 1] & 31
+    let q2 = qs[j + 2] & 31
+    let q3 = qs[j + 3] & 31
+    let q4 = qs[j + 4] & 31
+    let q5 = qs[j + 5] & 31
+    let q6 = qs[j + 6] & 31
+    let q7 = qs[j + 7] & 31
+    let lo = q0 | (q1 << 5) | (q2 << 10) | (q3 << 15) | (q4 << 20) | (q5 << 25) | ((q6 & 3) << 30)
+    let hi = (q6 >> 2) | (q7 << 3)
+    bb.write_le(lo, 4)
+    bb.write_byte(UInt8(hi & 255))
+    j += 8
+  }
+  Ok(bb.freeze())
+}
+
+/// Unpacks 5-byte chunks into `count` 5-bit unsigned codes (`0..31`).
+pub fn unpack_q5(raw: Bytes, count: Int) -> List[Int] ! Str {
+  if count < 0 || count % 8 != 0 || raw.len() < (count / 8) * 5 {
+    return Err("quant: unpack_q5 invalid count ${count} for ${raw.len()} bytes")
+  }
+  var out: List[Int] = List.with_capacity(count)
+  let chunks = count / 8
+  for ch in 0..chunks {
+    let p = ch * 5
+    let lo = Int(raw[p]) | (Int(raw[p + 1]) << 8) | (Int(raw[p + 2]) << 16) | (Int(raw[p + 3]) << 24)
+    let hi = Int(raw[p + 4])
+    out.push(lo & 31)
+    out.push((lo >> 5) & 31)
+    out.push((lo >> 10) & 31)
+    out.push((lo >> 15) & 31)
+    out.push((lo >> 20) & 31)
+    out.push((lo >> 25) & 31)
+    out.push(((lo >> 30) | (hi << 2)) & 31)
+    out.push((hi >> 3) & 31)
+  }
+  Ok(out)
+}
+
+/// Packs 8-bit unsigned codes (`0..255`) into raw bytes.
+pub fn pack_q8(qs: List[Int]) -> Bytes {
+  var bb = BytesBuilder.with_capacity(qs.len())
+  for q in qs {
+    bb.write_byte(UInt8(q & 255))
+  }
+  bb.freeze()
+}
+
+/// Unpacks raw bytes into `count` 8-bit unsigned codes (`0..255`).
+pub fn unpack_q8(raw: Bytes, count: Int) -> List[Int] ! Str {
+  if count < 0 || raw.len() < count {
+    return Err("quant: unpack_q8 invalid count ${count} for ${raw.len()} bytes")
+  }
+  var out: List[Int] = List.with_capacity(count)
+  for i in 0..count {
+    out.push(Int(raw[i]))
+  }
+  Ok(out)
+}
+
+/// Quantizes a `[d_out, d_in]` Float32 weight matrix into packed MLX/Qwen4
+/// affine `Q4` / `Q5` / `Q8` representation with BF16 per-group scales/biases.
+pub fn quantize_affine(w: List[Float32], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> AffineQuantized ! Str {
+  validate_affine_params(d_out, d_in, bits, group_size)?
+  if w.len() != d_out * d_in {
+    return Err("quant: weight length ${w.len()} != ${d_out} * ${d_in}")
+  }
+  let n_groups = d_in / group_size
+  let qi_max = (1 << bits) - 1
+  let qmax = Float(qi_max)
+  let row_b = packed_row_bytes(d_in, bits)?
+  var wb = BytesBuilder.with_capacity(d_out * row_b)
+  var sb = BytesBuilder.with_capacity(d_out * n_groups * 2)
+  var bb = BytesBuilder.with_capacity(d_out * n_groups * 2)
+
+  var qs: List[Int] = List.with_capacity(group_size)
+  for _ in 0..group_size { qs.push(0) }
+
+  for o in 0..d_out {
+    let row_off = o * d_in
+    for g in 0..n_groups {
+      let base = row_off + g * group_size
+      var mn = Float(w[base])
+      var mx = mn
+      for j in 1..group_size {
+        let v = Float(w[base + j])
+        if v < mn { mn = v }
+        if v > mx { mx = v }
+      }
+      let s_u16 = float16.bf16_bits((mx - mn) / qmax)
+      let b_u16 = float16.bf16_bits(mn)
+      let s = Float(float16.bf16_value(s_u16))
+      let b = Float(float16.bf16_value(b_u16))
+      sb.write_le(Int(s_u16), 2)
+      bb.write_le(Int(b_u16), 2)
+
+      for j in 0..group_size {
+        let v = Float(w[base + j])
+        let qf = if s > 0.0 { ((v - b) / s + 0.5).floor() } else { 0.0 }
+        var qi = Int(qf)
+        if qi < 0 { qi = 0 }
+        if qi > qi_max { qi = qi_max }
+        qs[j] = qi
+      }
+
+      if bits == 8 {
+        for j in 0..group_size { wb.write_byte(UInt8(qs[j])) }
+      } else if bits == 4 {
+        var j = 0
+        while j < group_size {
+          wb.write_byte(UInt8(qs[j] | (qs[j + 1] << 4)))
+          j += 2
+        }
+      } else {
+        var j = 0
+        while j < group_size {
+          let lo = qs[j] | (qs[j + 1] << 5) | (qs[j + 2] << 10) | (qs[j + 3] << 15) | (qs[j + 4] << 20) | (qs[j + 5] << 25) | ((qs[j + 6] & 3) << 30)
+          let hi = (qs[j + 6] >> 2) | (qs[j + 7] << 3)
+          wb.write_le(lo, 4)
+          wb.write_byte(UInt8(hi & 255))
+          j += 8
+        }
+      }
+    }
+  }
+
+  Ok(AffineQuantized{
+    weight: wb.freeze(),
+    scales: sb.freeze(),
+    biases: bb.freeze(),
+    d_out: d_out,
+    d_in: d_in,
+    bits: bits,
+    group_size: group_size,
+  })
+}
+
+/// Quantizes a `[d_out, d_in]` Float64 weight list into packed affine Q4/Q5/Q8.
+pub fn quantize_affine_f64(w: List[Float], d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> AffineQuantized ! Str {
+  var wf32: List[Float32] = List.with_capacity(w.len())
+  for v in w {
+    wf32.push(Float32(v))
+  }
+  quantize_affine(wf32, d_out, d_in, bits, group_size)
+}
+
+/// Dequantizes packed MLX/Qwen4 affine `Q4` / `Q5` / `Q8` bytes with BF16
+/// scales and biases into a contiguous `List[Float32]` using `std/simd.F32x4`.
+pub fn dequantize_affine(w_raw: Bytes, s_raw: Bytes, b_raw: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> List[Float32] ! Str {
+  validate_affine_params(d_out, d_in, bits, group_size)?
+  let n_groups = d_in / group_size
+  let row_bytes = packed_row_bytes(d_in, bits)?
+  if w_raw.len() < d_out * row_bytes {
+    return Err("quant: weight buffer too small (${w_raw.len()} < ${d_out * row_bytes})")
+  }
+  let sb_need = d_out * n_groups * 2
+  if s_raw.len() < sb_need || b_raw.len() < sb_need {
+    return Err("quant: scale/bias buffer too small (need ${sb_need} bytes)")
+  }
+  var out: List[Float32] = List.with_capacity(d_out * d_in)
+
+  for o in 0..d_out {
+    let rbase = o * row_bytes
+    for g in 0..n_groups {
+      let goff = (o * n_groups + g) * 2
+      let s = float16.bf16_value(UInt16(Int(s_raw[goff]) | (Int(s_raw[goff + 1]) << 8)))
+      let b = float16.bf16_value(UInt16(Int(b_raw[goff]) | (Int(b_raw[goff + 1]) << 8)))
+      let vs = simd.F32x4.splat(s)
+      let vb = simd.F32x4.splat(b)
+
+      if bits == 8 {
+        let base = rbase + g * group_size
+        var j = 0
+        while j < group_size {
+          let vq = simd.F32x4.new(
+            Float32(Int(w_raw[base + j])),
+            Float32(Int(w_raw[base + j + 1])),
+            Float32(Int(w_raw[base + j + 2])),
+            Float32(Int(w_raw[base + j + 3])),
+          )
+          let r = vq.mul(vs).add(vb)
+          out.push(r.x0)
+          out.push(r.x1)
+          out.push(r.x2)
+          out.push(r.x3)
+          j += 4
+        }
+      } else if bits == 4 {
+        let base = rbase + (g * group_size) / 2
+        var j = 0
+        while j < group_size / 2 {
+          let p0 = Int(w_raw[base + j])
+          let p1 = Int(w_raw[base + j + 1])
+          let vq = simd.F32x4.new(
+            Float32(p0 & 15),
+            Float32((p0 >> 4) & 15),
+            Float32(p1 & 15),
+            Float32((p1 >> 4) & 15),
+          )
+          let r = vq.mul(vs).add(vb)
+          out.push(r.x0)
+          out.push(r.x1)
+          out.push(r.x2)
+          out.push(r.x3)
+          j += 2
+        }
+      } else {
+        // 5-bit: 8 values per 5-byte chunk -> two F32x4 SIMD vectors
+        let ch_start = (g * group_size) / 8
+        let n_ch = group_size / 8
+        for c in 0..n_ch {
+          let p = rbase + (ch_start + c) * 5
+          let lo = Int(w_raw[p]) | (Int(w_raw[p + 1]) << 8) | (Int(w_raw[p + 2]) << 16) | (Int(w_raw[p + 3]) << 24)
+          let hi = Int(w_raw[p + 4])
+          let vq0 = simd.F32x4.new(
+            Float32(lo & 31),
+            Float32((lo >> 5) & 31),
+            Float32((lo >> 10) & 31),
+            Float32((lo >> 15) & 31),
+          )
+          let r0 = vq0.mul(vs).add(vb)
+          out.push(r0.x0)
+          out.push(r0.x1)
+          out.push(r0.x2)
+          out.push(r0.x3)
+          let vq1 = simd.F32x4.new(
+            Float32((lo >> 20) & 31),
+            Float32((lo >> 25) & 31),
+            Float32(((lo >> 30) | (hi << 2)) & 31),
+            Float32((hi >> 3) & 31),
+          )
+          let r1 = vq1.mul(vs).add(vb)
+          out.push(r1.x0)
+          out.push(r1.x1)
+          out.push(r1.x2)
+          out.push(r1.x3)
+        }
+      }
+    }
+  }
+  Ok(out)
+}
+
+/// Dequantizes packed affine Q4/Q5/Q8 bytes into a `List[Float]` (Float64).
+pub fn dequantize_affine_f64(w_raw: Bytes, s_raw: Bytes, b_raw: Bytes, d_out: Int, d_in: Int, bits: Int, group_size: Int = 64) -> List[Float] ! Str {
+  let fs = dequantize_affine(w_raw, s_raw, b_raw, d_out, d_in, bits, group_size)?
+  var out: List[Float] = List.with_capacity(fs.len())
+  for v in fs {
+    out.push(Float(v))
+  }
+  Ok(out)
+}
+
+/// Quantizes a rank-2 `NdArray[Float32]` into packed affine Q4/Q5/Q8.
+pub fn quantize_affine_ndarray(w: ndarray.NdArray[Float32], bits: Int, group_size: Int = 64) -> AffineQuantized ! Str {
+  if w.ndim() != 2 {
+    return Err("quant: quantize_affine_ndarray expects rank-2 tensor, got rank ${w.ndim()}")
+  }
+  quantize_affine(w.to_list(), w.dim(0), w.dim(1), bits, group_size)
+}
+
+/// Dequantizes an `AffineQuantized` weight into a rank-2 `NdArray[Float32]`.
+pub fn dequantize_affine_ndarray(q: AffineQuantized) -> ndarray.NdArray[Float32] ! Str {
+  let xs = dequantize_affine(q.weight, q.scales, q.biases, q.d_out, q.d_in, q.bits, q.group_size)?
+  ndarray.from_list(xs, [q.d_out, q.d_in])
+}

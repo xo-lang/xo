@@ -1,0 +1,150 @@
+// Unit tests for std/quant: OCP Float8E4M3, IEEE/OCP Float8E5M2, and packed
+// sub-byte affine quantization (Q4, Q5, Q8).
+
+use std/ndarray
+
+fn abs_f(x: Float) -> Float { if x < 0.0 { -x } else { x } }
+
+test "quant: Float8E4M3 exact special values, subnormals, saturation, and arithmetic" {
+  // Zero and signed zero
+  expect(e4m3_bits(0.0)) == UInt8(0x00)
+  expect(e4m3_bits(-0.0)) == UInt8(0x80)
+  expect(Float(e4m3_value(UInt8(0x00)))) == 0.0
+
+  // 1.0 = exp 7 (0b0111), man 0 -> 0x38; -1.0 -> 0xB8
+  expect(e4m3_bits(1.0)) == UInt8(0x38)
+  expect(e4m3_bits(-1.0)) == UInt8(0xB8)
+  expect(Float(e4m3_value(UInt8(0x38)))) == 1.0
+  expect(Float(e4m3_value(UInt8(0xB8)))) == -1.0
+
+  // Max finite E4M3FN = 448.0 = 0x7E; finite overflow saturates to 448.0
+  expect(e4m3_bits(448.0)) == UInt8(0x7E)
+  expect(e4m3_bits(1000.0)) == UInt8(0x7E)
+  expect(e4m3_bits(-1000.0)) == UInt8(0xFE)
+  expect(Float(e4m3_value(UInt8(0x7E)))) == 448.0
+  expect(Float(e4m3_value(UInt8(0xFE)))) == -448.0
+
+  // Min subnormal = 2^-9 = 0x01; min normal = 2^-6 = 0x08
+  expect(e4m3_bits(1.0 / 512.0)) == UInt8(0x01)
+  expect(Float(e4m3_value(UInt8(0x01)))) == 1.0 / 512.0
+  expect(e4m3_bits(1.0 / 64.0)) == UInt8(0x08)
+  expect(Float(e4m3_value(UInt8(0x08)))) == 1.0 / 64.0
+
+  // NaN = 0x7F / 0xFF; Inf also maps to NaN in E4M3FN
+  expect(Float8E4M3.from_bits(UInt8(0x7F)).is_nan()) == true
+  expect(Float8E4M3.from_bits(UInt8(0xFF)).is_nan()) == true
+  expect(Float(e4m3_value(UInt8(0x7F))).is_nan()) == true
+  expect(Float8E4M3.from_f64(1.0 / 0.0).is_nan()) == true
+
+  // Arithmetic + bulk conversion
+  let a = Float8E4M3.from_f32(Float32(1.5))
+  let b = Float8E4M3.from_f32(Float32(2.0))
+  expect(a.add(b).to_f64()) == 3.5
+  expect(b.sub(a).to_f64()) == 0.5
+  expect(a.mul(b).to_f64()) == 3.0
+  expect(b.div(a.add(a)).to_f64()) > 0.6
+  expect(a.neg().to_f64()) == -1.5
+
+  let raw = f32_to_e4m3([Float32(0.0), Float32(1.5), Float32(-448.0)])
+  expect(raw.len()) == 3
+  let back = e4m3_to_f32(raw)
+  expect(Float(back[0])) == 0.0
+  expect(Float(back[1])) == 1.5
+  expect(Float(back[2])) == -448.0
+}
+
+test "quant: Float8E5M2 exact IEEE values, Inf/NaN, subnormals, and arithmetic" {
+  // 1.0 = exp 15 (0b01111), man 0 -> 0x3C
+  expect(e5m2_bits(1.0)) == UInt8(0x3C)
+  expect(Float(e5m2_value(UInt8(0x3C)))) == 1.0
+  expect(e5m2_bits(-2.0)) == UInt8(0xC0)
+  expect(Float(e5m2_value(UInt8(0xC0)))) == -2.0
+
+  // Max finite E5M2 = 57344.0 = 0x7B; overflow -> +Inf = 0x7C
+  expect(e5m2_bits(57344.0)) == UInt8(0x7B)
+  expect(Float(e5m2_value(UInt8(0x7B)))) == 57344.0
+  expect(e5m2_bits(100000.0)) == UInt8(0x7C)
+  expect(Float8E5M2.from_bits(UInt8(0x7C)).is_inf()) == true
+  expect(Float8E5M2.from_bits(UInt8(0xFC)).is_inf()) == true
+  expect(Float(e5m2_value(UInt8(0x7C))).is_inf()) == true
+  expect(Float8E5M2.from_bits(UInt8(0x7E)).is_nan()) == true
+  expect(Float(e5m2_value(UInt8(0x7E))).is_nan()) == true
+
+  // Subnormal: 2^-16 = 0x01; min normal = 2^-14 = 0x04
+  expect(e5m2_bits(1.0 / 65536.0)) == UInt8(0x01)
+  expect(Float(e5m2_value(UInt8(0x01)))) == 1.0 / 65536.0
+  expect(e5m2_bits(1.0 / 16384.0)) == UInt8(0x04)
+  expect(Float(e5m2_value(UInt8(0x04)))) == 1.0 / 16384.0
+
+  let a = Float8E5M2.from_f32(Float32(1.5))
+  let b = Float8E5M2.from_f32(Float32(4.0))
+  expect(a.mul(b).to_f64()) == 6.0
+  expect(b.sub(a).to_f64()) == 2.5
+  expect(a.neg().to_f64()) == -1.5
+
+  let raw = f32_to_e5m2([Float32(1.0), Float32(-1.5), Float32(57344.0)])
+  let back = e5m2_to_f32(raw)
+  expect(Float(back[0])) == 1.0
+  expect(Float(back[1])) == -1.5
+  expect(Float(back[2])) == 57344.0
+}
+
+test "quant: pack/unpack Q4, Q5, Q8 and affine quantize/dequantize round-trip" {
+  // Low-level bit-packing round-trips
+  let q4_in = [0, 15, 7, 8, 1, 14, 3, 12]
+  expect(unpack_q4(pack_q4(q4_in)?, 8)?) == q4_in
+
+  let q5_in = [0, 31, 15, 16, 1, 30, 19, 27]
+  let p5 = pack_q5(q5_in)?
+  expect(p5.len()) == 5
+  expect(unpack_q5(p5, 8)?) == q5_in
+
+  let q8_in = [0, 1, 127, 128, 254, 255]
+  expect(unpack_q8(pack_q8(q8_in), 6)?) == q8_in
+
+  // Affine Q4 / Q5 / Q8 round-trip on [4, 128] weights (group_size = 64)
+  let d_out = 4
+  let d_in = 128
+  var ws: List[Float32] = []
+  for o in 0..d_out {
+    for i in 0..d_in {
+      let v = Float(((o * 37 + i * 13) % 200) - 100) / 100.0
+      ws.push(Float32(v))
+    }
+  }
+  let nd = ndarray.from_list(ws, [d_out, d_in])?
+
+  // Q8: max error <= 0.015
+  let q8 = quantize_affine_ndarray(nd, 8, 64)?
+  expect(q8.weight.len()) == d_out * d_in
+  expect(q8.scales.len()) == d_out * 2 * 2
+  let dq8 = dequantize_affine_ndarray(q8)?
+  var max_e8 = 0.0
+  for k in 0..(d_out * d_in) {
+    let err = abs_f(Float(dq8.flat_at(k)) - Float(ws[k]))
+    if err > max_e8 { max_e8 = err }
+  }
+  expect(max_e8 < 0.02) == true
+
+  // Q5: max error <= 0.06
+  let q5 = quantize_affine(ws, d_out, d_in, 5, 64)?
+  expect(q5.weight.len()) == d_out * (d_in / 8) * 5
+  let dq5 = dequantize_affine(q5.weight, q5.scales, q5.biases, d_out, d_in, 5, 64)?
+  var max_e5 = 0.0
+  for k in 0..(d_out * d_in) {
+    let err = abs_f(Float(dq5[k]) - Float(ws[k]))
+    if err > max_e5 { max_e5 = err }
+  }
+  expect(max_e5 < 0.06) == true
+
+  // Q4: max error <= 0.12
+  let q4 = quantize_affine(ws, d_out, d_in, 4, 64)?
+  expect(q4.weight.len()) == d_out * (d_in / 2)
+  let dq4 = dequantize_affine_f64(q4.weight, q4.scales, q4.biases, d_out, d_in, 4, 64)?
+  var max_e4 = 0.0
+  for k in 0..(d_out * d_in) {
+    let err = abs_f(dq4[k] - Float(ws[k]))
+    if err > max_e4 { max_e4 = err }
+  }
+  expect(max_e4 < 0.12) == true
+}

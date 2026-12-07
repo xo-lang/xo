@@ -10,12 +10,14 @@
 const METAL_PARAM_SLOT: Int = 30
 
 /// One buffer parameter: `device const float *x [[buffer(0)]]` is index
-/// 0, name x, element type float, not written.
+/// 0, name x, element type float, not written. `shape` holds an optional
+/// `// xo:shape NAME: [D0, D1, ...]` contract from the kernel header.
 pub struct KernelBuf {
   pub index: Int
   pub name: Str
   pub elem: Str
   pub written: Bool
+  pub shape: Str = ""
 }
 
 /// A kernel as the host loads it: its host name, its data buffers by
@@ -74,11 +76,13 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     // `#define M(NAME, ...) \` then `kernel void NAME(...) { ... }`: each
     // `M(name, ...)` at the start of a line is a kernel of that list
     let mac = msl_macro(before, name)
+    let shapes = msl_shapes(before)
     let all = msl_bufs(head)
     var bufs: List[KernelBuf] = []
     for b in all {
       if b.index != METAL_PARAM_SLOT {
-        bufs.push(b)
+        let sh = shapes.get(b.name) ?? shapes.get("${b.index}") ?? ""
+        bufs.push(KernelBuf{index: b.index, name: b.name, elem: b.elem, written: b.written, shape: sh})
       }
     }
     if !mac.is_empty() {
@@ -125,6 +129,30 @@ fn msl_declared(before: Str) -> Int {
     k -= 1
   }
   -1
+}
+
+/// Buffer shape contracts declared directly above a Metal kernel via
+/// `// xo:shape NAME: [D0, D1, ...]` or `// xo:shape SLOT: [D0, D1, ...]`.
+fn msl_shapes(before: Str) -> Map[Str, Str] {
+  var out: Map[Str, Str] = {}
+  let lines = before.trim_end().split("\n")
+  var k = lines.len() - 1
+  while k >= 0 {
+    let l = lines[k].trim()
+    if let Some(rest) = l.cut_prefix("// xo:shape ") {
+      if let Some(colon) = rest.find(":") {
+        let key = text(rest.bytes()[0..colon]).trim()
+        let val = text(rest.bytes()[colon + 1..]).trim()
+        if !key.is_empty() && val.contains("[") && val.contains("]") {
+          out[key] = val
+        }
+      }
+    } else if !(l.starts_with("//") || l.starts_with("template")) {
+      break
+    }
+    k -= 1
+  }
+  out
 }
 
 /// A slot index as a parameter list writes it: a number, or a sum of

@@ -329,6 +329,12 @@ fn (c: Checker) shape_of(e: Expr) -> ShapeSpec {
       }
       none_shape()
     }
+    IndexExpr(x: x, ..) => {
+      if !c.kernel_buf_tag(x, 0).is_empty() {
+        return c.shape_of(x)
+      }
+      none_shape()
+    }
     Block(b: b) => {
       let n = b.stmts.len()
       if n > 0 {
@@ -770,8 +776,8 @@ fn (var c: Checker) shape_ndarray_call(fo: Int, span: Span, pnames: List[Str], a
   let rshape = if !recv.is_empty() { c.shape_of(recv[0]) } else { none_shape() }
 
   // Static/module constructors taking `shape`
-  if name is "zeros" | "full" | "ones_f32" | "ones_f64" | "randn_f32" | "from_list" | "from_view" | "from_bytes" | "from_strided" | "from_region" {
-    let se = match call_arg_by_pos_or_name(pnames, args, if name is "zeros" | "ones_f32" | "ones_f64" | "randn_f32" { 0 } else if name == "from_strided" { 2 } else if name == "from_region" { 2 } else { 1 }) {
+  if name is "zeros" | "full" | "ones_f32" | "ones_f64" | "randn_f32" | "from_list" | "from_view" | "from_bytes" | "from_strided" | "from_region" | "from_mmap" {
+    let se = match call_arg_by_pos_or_name(pnames, args, if name is "zeros" | "ones_f32" | "ones_f64" | "randn_f32" { 0 } else if name is "from_strided" | "from_region" | "from_mmap" { 2 } else { 1 }) {
       Some(e) => e
       None => return none_shape()
     }

@@ -2,6 +2,7 @@
 // exported constructor, accessor, view transform, in-place mutation,
 // dtype conversion, reduction, and NN kernel on real values.
 
+use std/mmap
 use std/ndarray
 use std/region
 
@@ -46,7 +47,15 @@ test "ndarray constructors, indexing, and metadata" {
   os.fs.write("nd_corpus_region.bin", raw) ?? err => fault("${err}")
   let reg = region.map(os.fs, "nd_corpus_region.bin") ?? err => fault("${err}")
   let rg = ndarray.from_region[Float32](reg, 0, [2, 2]) ?? err => fault(err)
+  let rg2 = ndarray.NdArray[Float32].from_region(reg, 0, [2, 2]) ?? err => fault(err)
   expect(rg.at2(1, 0)) == Float32(3.0)
+  expect(rg2.at2(1, 1)) == Float32(4.0)
+  var mm = mmap.open(os.fs, "nd_corpus_region.bin") ?? err => fault("${err}")
+  let mg = ndarray.from_mmap[Float32](mm, 0, [2, 2]) ?? err => fault(err)
+  let mg2 = ndarray.NdArray[Float32].from_mmap(mm, 0, [2, 2]) ?? err => fault(err)
+  expect(mg.at2(0, 1)) == Float32(2.0)
+  expect(mg2.at2(1, 0)) == Float32(3.0)
+  mm.close()
 
   let v1 = a.row(1)
   expect(v1.at1(0)) == Float32(3.0)

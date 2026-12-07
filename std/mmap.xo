@@ -1,0 +1,188 @@
+// std/mmap: safe, effect-tracked, zero-copy memory-mapped file views.
+//
+// Wraps the prelude's effect-tracked `read_mapped_at` (`uses fs.read`) in a
+// deterministic `Mmap` handle supporting `close()` / `defer`, bounds-checked
+// `slice()`, `bytes()`, and zero-copy typed `view[T: Packed]()`.
+//
+// On platforms where OS file mapping is available (`maps_files(fs) == true`:
+// macOS and Linux native builds), pages are demand-paged zero-copy from the
+// kernel page cache in 1 GiB (`CHUNK`) windows. On platforms without OS mmap
+// (Windows, wasm, mock/wrapped `Fs`), files up to `CHUNK` bytes cleanly fall
+// back to `read_mapped_at`'s buffered read while larger files return an error.
+
+use std/binary
+
+/// Size of one mapping chunk (1 GiB). Slices within one chunk are zero-copy.
+pub const CHUNK: Int = 1073741824
+
+/// A read-only memory-mapped file view with deterministic `close()` support.
+pub struct Mmap {
+  chunks: List[Bytes]
+  base: Int
+  size: Int
+  file_path: Str
+  file_offset: Int
+  mapped: Bool
+  closed: Bool
+}
+
+/// Maps the entire file at `path` for read-only zero-copy access (`uses fs.read`).
+pub fn open(fs: Fs, path: Str) -> Mmap ! FsErr uses fs.read {
+  let info = fs.stat(path)? ?? return Err(FsErr.NotFound(path: path))
+  open_range(fs, path, 0, info.size)
+}
+
+/// Maps `[offset, offset + len)` bytes of `path` for read-only zero-copy access
+/// (`uses fs.read`). Fails if `offset` or `len` is negative or extends past EOF.
+pub fn open_range(fs: Fs, path: Str, offset: Int, len: Int) -> Mmap ! FsErr uses fs.read {
+  if offset < 0 || len < 0 {
+    return Err(FsErr.Io(path: path, msg: "mmap: negative offset (${offset}) or length (${len})"))
+  }
+  let info = fs.stat(path)? ?? return Err(FsErr.NotFound(path: path))
+  if offset > info.size || len > info.size - offset {
+    return Err(FsErr.Io(path: path, msg: "mmap: range [${offset}, ${offset + len}) exceeds file size ${info.size}"))
+  }
+  let is_map = maps_files(fs)
+  if len > CHUNK && !is_map {
+    return Err(FsErr.Io(path: path, msg: "mmap: range of ${len} bytes cannot be mapped here and exceeds fallback limit"))
+  }
+  var chunks: List[Bytes] = []
+  var done = 0
+  while done < len {
+    let take = if len - done < CHUNK { len - done } else { CHUNK }
+    chunks.push(read_mapped_at(fs, path, offset + done, take)?)
+    done += take
+  }
+  Ok(Mmap{
+    chunks: chunks,
+    base: 0,
+    size: len,
+    file_path: path,
+    file_offset: offset,
+    mapped: is_map,
+    closed: false,
+  })
+}
+
+/// Deterministically releases references to mapped pages. Safe to call multiple
+/// times (including via `defer m.close()`).
+pub fn (var m: Mmap) close() {
+  m.chunks = []
+  m.base = 0
+  m.size = 0
+  m.closed = true
+}
+
+/// Reports whether `close()` has been called on this handle.
+pub fn (m: Mmap) is_closed() -> Bool { m.closed }
+
+/// Reports whether this handle is backed by OS memory mapping (true on native
+/// macOS/Linux real `Fs`; false on buffered fallback).
+pub fn (m: Mmap) is_mapped() -> Bool { m.mapped }
+
+/// Original file path passed to `open` / `open_range`.
+pub fn (m: Mmap) path() -> Str { m.file_path }
+
+/// Starting byte offset in the underlying file.
+pub fn (m: Mmap) offset() -> Int { m.file_offset + m.base }
+
+/// Mapped byte length.
+pub fn (m: Mmap) len() -> Int { m.size }
+
+/// Reports whether the mapped length is zero.
+pub fn (m: Mmap) is_empty() -> Bool { m.size == 0 }
+
+fn (m: Mmap) check_range(offset: Int, len: Int) -> () ! Str {
+  if m.closed {
+    return Err("mmap: handle for `${m.file_path}` is closed")
+  }
+  if offset < 0 || len < 0 || offset > m.size || len > m.size - offset {
+    return Err("mmap: range [${offset}, ${offset + len}) out of bounds for size ${m.size}")
+  }
+  Ok(())
+}
+
+/// O(1) bounds-checked sub-view sharing the same mapped pages.
+pub fn (m: Mmap) slice(offset: Int, len: Int) -> Mmap ! Str {
+  m.check_range(offset, len)?
+  Ok(Mmap{
+    chunks: m.chunks,
+    base: m.base + offset,
+    size: len,
+    file_path: m.file_path,
+    file_offset: m.file_offset,
+    mapped: m.mapped,
+    closed: false,
+  })
+}
+
+/// Returns `len` bytes starting at `offset` as a `Bytes` view (zero-copy when
+/// contained within a single 1 GiB chunk).
+pub fn (m: Mmap) bytes(offset: Int, len: Int) -> Bytes ! Str {
+  m.check_range(offset, len)?
+  if len >= 4294967296 {
+    return Err("mmap: ${len} bytes exceed maximum Bytes length")
+  }
+  if len == 0 {
+    return Ok(b"")
+  }
+  let at = m.base + offset
+  let c = at / CHUNK
+  let o = at % CHUNK
+  if o + len <= CHUNK {
+    return Ok(m.chunks[c][o..o + len])
+  }
+  var b = BytesBuilder.with_capacity(len)
+  var left = len
+  var ci = c
+  var co = o
+  while left > 0 {
+    let take = if CHUNK - co < left { CHUNK - co } else { left }
+    b.write(m.chunks[ci][co..co + take])
+    left -= take
+    ci += 1
+    co = 0
+  }
+  Ok(b.freeze())
+}
+
+/// Returns the entire mapped range as `Bytes` (zero-copy within one chunk).
+pub fn (m: Mmap) all_bytes() -> Bytes ! Str {
+  m.bytes(0, m.size)
+}
+
+/// Returns a zero-copy typed `View[T]` over `count` elements of `T` starting at
+/// byte `offset`.
+pub fn (m: Mmap) view[T: Packed](offset: Int, count: Int) -> View[T] ! Str {
+  if count < 0 {
+    return Err("mmap: negative element count ${count}")
+  }
+  let elem_sz = size_of[T]()
+  let need = count.checked_mul(elem_sz) ?? return Err("mmap: byte size overflow for count ${count}")
+  let bs = m.bytes(offset, need)?
+  Ok(bs.view[T]())
+}
+
+/// Reads a single byte at `offset`.
+pub fn (m: Mmap) u8(offset: Int) -> UInt8 ! Str {
+  let bs = m.bytes(offset, 1)?
+  Ok(bs[0])
+}
+
+/// Reads a little-endian `UInt32` at `offset`.
+pub fn (m: Mmap) u32_le(offset: Int) -> UInt32 ! Str {
+  let bs = m.bytes(offset, 4)?
+  Ok(UInt32(binary.get_u32_le(bs, 0)))
+}
+
+/// Reads a little-endian `UInt64` at `offset`.
+pub fn (m: Mmap) u64_le(offset: Int) -> UInt64 ! Str {
+  let bs = m.bytes(offset, 8)?
+  Ok(UInt64(binary.get_u64_le(bs, 0)))
+}
+
+/// Reads a little-endian `Float32` at `offset`.
+pub fn (m: Mmap) f32_le(offset: Int) -> Float32 ! Str {
+  let v = m.view[Float32](offset, 1)?
+  Ok(v[0])
+}

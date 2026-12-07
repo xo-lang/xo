@@ -1,0 +1,67 @@
+// Unit tests for std/mmap: effect-tracked zero-copy file mapping, slices,
+// typed views, deterministic close(), and error handling.
+
+test "mmap: open, open_range, slice, view, scalar readers, and close" {
+  let fs = os.fs
+  let path = "/tmp/xo_mmap_test.bin"
+  defer { fs.remove(path).ignore_err("cleanup test file") }
+
+  // Build 32 bytes: 4 x Float32 ([1.5, -2.25, 3.0, 4.5]) + u32_le(0x12345678) + u64_le(0x1122334455667788) + 4 pad bytes
+  var bb = BytesBuilder.new()
+  bb.write(view_of([Float32(1.5), Float32(-2.25), Float32(3.0), Float32(4.5)]).as_bytes())
+  bb.write(view_of([UInt32(0x12345678)]).as_bytes())
+  bb.write(view_of([UInt64(0x1122334455667788)]).as_bytes())
+  bb.write(b"\xAA\xBB\xCC\xDD")
+  fs.write(path, bb.freeze())?
+
+  var m = open(fs, path)?
+  defer m.close()
+  expect(m.is_closed()) == false
+  expect(m.path()) == path
+  expect(m.offset()) == 0
+  expect(m.len()) == 32
+  expect(m.is_empty()) == false
+
+  // Typed zero-copy Float32 view
+  let vf = m.view[Float32](0, 4)?
+  expect(vf.len()) == 4
+  expect(Float(vf[0])) == 1.5
+  expect(Float(vf[1])) == -2.25
+  expect(Float(vf[2])) == 3.0
+  expect(Float(vf[3])) == 4.5
+
+  // Scalar readers and sub-slices
+  expect(m.u32_le(16)?) == UInt32(0x12345678)
+  expect(m.u64_le(20)?) == UInt64(0x1122334455667788)
+  expect(m.u8(28)?) == UInt8(0xAA)
+  expect(Float(m.f32_le(8)?)) == 3.0
+
+  let sub = m.slice(16, 16)?
+  expect(sub.offset()) == 16
+  expect(sub.len()) == 16
+  expect(sub.u32_le(0)?) == UInt32(0x12345678)
+  expect(sub.u8(15)?) == UInt8(0xDD)
+  expect(sub.all_bytes()?.len()) == 16
+
+  // open_range directly on the tail
+  var mr = open_range(fs, path, 8, 12)?
+  defer mr.close()
+  expect(mr.offset()) == 8
+  expect(mr.len()) == 12
+  expect(Float(mr.f32_le(0)?)) == 3.0
+  expect(mr.u32_le(8)?) == UInt32(0x12345678)
+
+  // Bounds errors return Err rather than faulting
+  expect(m.slice(24, 16).is_err()) == true
+  expect(m.bytes(-1, 4).is_err()) == true
+  expect(m.view[Float32](20, 4).is_err()) == true
+  expect(open_range(fs, path, 0, 64).is_err()) == true
+
+  // Deterministic close() prevents further reads and is idempotent
+  m.close()
+  expect(m.is_closed()) == true
+  expect(m.len()) == 0
+  expect(m.bytes(0, 1).is_err()) == true
+  m.close()
+  expect(m.is_closed()) == true
+}

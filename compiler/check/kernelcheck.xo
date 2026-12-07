@@ -787,13 +787,14 @@ struct KernelPend {
   elems: List[KernelElem]
 }
 
-/// A tagged buffer a call passes: the argument for parameter param
+/// A tagged or shaped buffer a call passes: the argument for parameter param
 /// itself (index -1), or the element at index of the list literal passed
-/// for it. tag is kernel_buf_tag's.
+/// for it. tag is kernel_buf_tag's; shape is shape_of's.
 struct KernelElem {
   param: Str
   index: Int
   tag: Str
+  shape: ShapeSpec = none_shape()
   span: Span
 }
 
@@ -990,6 +991,10 @@ fn (var c: Checker) kernel_finish() {
       continue
     }
     let fname = text(c.objs[t.callee].name)
+    // Group shaped arguments bound to the same kernel name so symbolic dims
+    // unify across all buffers of that kernel call.
+    var by_kernel: Map[Str, List[(Int, ShapeSpec, Span)]] = {}
+    var by_sig: Map[Str, KernelSig] = {}
     for el in t.elems {
       for s in slots {
         if s.param != el.param {
@@ -1005,7 +1010,20 @@ fn (var c: Checker) kernel_finish() {
           Some(x) => x
           None => continue
         }
-        c.kernel_elem_through(s.name, sig, file, i, el.tag, t.file, el.span, fname)
+        if !el.tag.is_empty() {
+          c.kernel_elem_through(s.name, sig, file, i, el.tag, t.file, el.span, fname)
+        }
+        if el.shape.known {
+          var lst = by_kernel.get(s.name) ?? []
+          lst.push((i, el.shape, el.span))
+          by_kernel[s.name] = lst
+          by_sig[s.name] = sig
+        }
+      }
+    }
+    for (kn, items) in by_kernel.entries() {
+      if let Some(sig) = by_sig.get(kn) {
+        c.kernel_shapes_through(kn, sig, items, t.file)
       }
     }
   }
@@ -1038,22 +1056,37 @@ fn (var c: Checker) kernel_finish() {
           c.note_at(d, c.files[p.file].path, p.span, "`${file}` declares it; `${wname}` passes its own parameter `${w.kparam}` as the kernel of a kernel call (decision 0770)")
         }
       }
-      // the tagged buffers of the call, at the slots the wrapper binds
+      // the tagged/shaped buffers of the call, at the slots the wrapper binds
       // them: an element of the list it hands on, or its own parameter
       // in the list it builds
+      var shaped_items: List[(Int, ShapeSpec, Span)] = []
       for el in p.elems {
         if el.index >= 0 {
           if !w.bufs_param.is_empty() && el.param == w.bufs_param {
-            c.kernel_elem_through(k.name, sig, file, el.index, el.tag, p.file, el.span, wname)
+            if !el.tag.is_empty() {
+              c.kernel_elem_through(k.name, sig, file, el.index, el.tag, p.file, el.span, wname)
+            }
+            if el.shape.known {
+              shaped_items.push((el.index, el.shape, el.span))
+            }
           }
           continue
         }
         for o in w.own {
           let f = o.split("\n")
           if f.len() == 2 && f[0] == el.param {
-            c.kernel_elem_through(k.name, sig, file, Int.parse(f[1]) ?? 0, el.tag, p.file, el.span, wname)
+            let slot_idx = Int.parse(f[1]) ?? 0
+            if !el.tag.is_empty() {
+              c.kernel_elem_through(k.name, sig, file, slot_idx, el.tag, p.file, el.span, wname)
+            }
+            if el.shape.known {
+              shaped_items.push((slot_idx, el.shape, el.span))
+            }
           }
         }
+      }
+      if !shaped_items.is_empty() {
+        c.kernel_shapes_through(k.name, sig, shaped_items, p.file)
       }
       if w.has_words && sig.params > 0 {
         let (n, exact) = kernel_pend_count(p, w.words_param, w.words, w.words_exact)
@@ -1179,6 +1212,9 @@ fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
 /// `any`), and a slot of a scalar type the kernel writes out.
 fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be: Expr) {
   let (elems, _exact) = kernel_elems(be)
+  var sym_map: Map[Str, DimSpec] = {}
+  var got_sym_map: Map[Str, DimSpec] = {}
+  var prefix: List[DimSpec] = []
   for (i, e) in elems.indexed() {
     let full = c.kernel_buf_tag(e, 0)
     let tag = full.trim_prefix("const ")
@@ -1192,22 +1228,59 @@ fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be:
         }
       }
     }
-    if tag.is_empty() || tag == "any" || !kernel_elem_known(tag) {
-      continue
+    if !tag.is_empty() && tag != "any" && kernel_elem_known(tag) {
+      for b in sig.bufs {
+        if b.index == i && kernel_elem_known(b.elem) && b.elem != tag {
+          let d = c.error("XO1526", parser.expr_span(e), "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
+          c.note(d, "its field's `@kernel_buf:` tag says what its memory holds; `${file}` declares the slot (decision 0770)")
+          c.note(d, "a buffer bound as different types by different kernels is tagged `@kernel_buf: any`")
+        }
+      }
     }
-    for b in sig.bufs {
-      if b.index == i && kernel_elem_known(b.elem) && b.elem != tag {
-        let d = c.error("XO1526", parser.expr_span(e), "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
-        c.note(d, "its field's `@kernel_buf:` tag says what its memory holds; `${file}` declares the slot (decision 0770)")
-        c.note(d, "a buffer bound as different types by different kernels is tagged `@kernel_buf: any`")
+    // Unify `@shape` / `@kernel_buf: TYPE[...]` with kernel `// xo:shape` (ADR 0770 + 0794).
+    let got_sh = c.shape_of(e)
+    if got_sh.known {
+      for b in sig.bufs {
+        if b.index == i && !b.shape.is_empty() {
+          let want_sh = parse_shape_spec(b.shape)
+          if want_sh.known {
+            c.shape_match(parser.expr_span(e), "buffer ${i} (`${b.name}`) of kernel `${kname}`", want_sh, got_sh, sym_map, got_sym_map, prefix, false)
+          }
+        }
       }
     }
   }
 }
 
-/// The tagged buffers a call of fd passes: an argument that is a tagged
-/// field (or a local bound to one), and the tagged elements of a list
-/// literal passed for a parameter.
+/// Checks shaped buffer arguments passed through a wrapper against `sig`'s
+/// `// xo:shape` contracts in one shared symbolic unification map.
+fn (var c: Checker) kernel_shapes_through(kname: Str, sig: KernelSig, items: List[(Int, ShapeSpec, Span)], at: Int) {
+  let saved_file = c.cur_file
+  c.set_file(at)
+  var sym_map: Map[Str, DimSpec] = {}
+  var got_sym_map: Map[Str, DimSpec] = {}
+  var prefix: List[DimSpec] = []
+  for (slot_idx, got_sh, sp) in items {
+    if !got_sh.known {
+      continue
+    }
+    for b in sig.bufs {
+      if b.index == slot_idx && !b.shape.is_empty() {
+        let want_sh = parse_shape_spec(b.shape)
+        if want_sh.known {
+          c.shape_match(sp, "buffer ${slot_idx} (`${b.name}`) of kernel `${kname}`", want_sh, got_sh, sym_map, got_sym_map, prefix, false)
+        }
+      }
+    }
+  }
+  if saved_file >= 0 {
+    c.set_file(saved_file)
+  }
+}
+
+/// The tagged or shaped buffers a call of fd passes: an argument that is a
+/// tagged/shaped field (or a local bound to one), and the tagged/shaped
+/// elements of a list literal passed for a parameter.
 fn (c: Checker) kernel_tagged_of(fd: parser.FnDecl, args: List[parser.Arg]) -> List[KernelElem] {
   var out: List[KernelElem] = []
   for q in fd.params {
@@ -1220,15 +1293,17 @@ fn (c: Checker) kernel_tagged_of(fd: parser.FnDecl, args: List[parser.Arg]) -> L
       None => continue
     }
     let tag = c.kernel_buf_tag(qe, 0)
-    if !tag.is_empty() {
-      out.push(KernelElem{param: qn, index: -1, tag: tag, span: parser.expr_span(qe)})
+    let sh = c.shape_of(qe)
+    if !tag.is_empty() || sh.known {
+      out.push(KernelElem{param: qn, index: -1, tag: tag, shape: sh, span: parser.expr_span(qe)})
       continue
     }
     let (els, _known) = kernel_elems(qe)
     for (i, e) in els.indexed() {
       let t = c.kernel_buf_tag(e, 0)
-      if !t.is_empty() {
-        out.push(KernelElem{param: qn, index: i, tag: t, span: parser.expr_span(e)})
+      let esh = c.shape_of(e)
+      if !t.is_empty() || esh.known {
+        out.push(KernelElem{param: qn, index: i, tag: t, shape: esh, span: parser.expr_span(e)})
       }
     }
   }
