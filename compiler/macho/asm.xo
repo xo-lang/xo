@@ -1453,8 +1453,13 @@ fn (var a: Asm) apply_fixes() {
       match a.rel_value(f.sym, f.sym2, 0) {
         Some(v) => w = v & 0xffffffff
         None => {
-          a.err = "line ${f.line}: a .long of symbols in different sections"
-          return
+          match a.diff32_pair(f.sect, pc, f.sym, f.sym2) {
+            Some(v) => w = v & 0xffffffff
+            None => {
+              a.err = "line ${f.line}: a .long of symbols in different sections"
+              return
+            }
+          }
         }
       }
       a.sects[f.sect].words[f.at] = w
@@ -1577,6 +1582,33 @@ fn (var a: Asm) pointer_reloc(si: Int, off: Int, sym: Int) -> Int {
   a.syms[target].used = true
   a.sects[si].relocs.push(Reloc{addr: off, typ: R_UNSIGNED, pcrel: false, len: 3, sym: target})
   addend
+}
+
+/// `.long x - y` in a code section si at byte pc, x in another section and
+/// y in this one (a fault stub's position record, decision 0796: the
+/// file name's address from the record): an ARM64_RELOC_SUBTRACTOR of
+/// y's atom and an ARM64_RELOC_UNSIGNED of x (a literal's own label, else
+/// its atom), the offsets of both from them in the field. None when y is
+/// not in si.
+fn (var a: Asm) diff32_pair(si: Int, pc: Int, x: Int, y: Int) -> Int? {
+  let sy = a.syms[y]
+  let sx = a.syms[x]
+  if sy.sect != si || sx.sect < 0 || sx.sect == si {
+    return None
+  }
+  let sub = if sy.temp { if sy.atom >= 0 { sy.atom } else { a.sects[si].ltmp } } else { y }
+  let db = sy.off - a.syms[sub].off
+  var tgt = x
+  var da = 0
+  if sx.temp && (a.sects[sx.sect].flags & 0xff) != S_CSTRING_LITERALS {
+    tgt = if sx.atom >= 0 { sx.atom } else { a.sects[sx.sect].ltmp }
+    da = sx.off - a.syms[tgt].off
+  }
+  a.syms[sub].used = true
+  a.syms[tgt].used = true
+  a.sects[si].relocs.push(Reloc{addr: pc, typ: R_SUBTRACTOR, pcrel: false, len: 2, sym: sub})
+  a.sects[si].relocs.push(Reloc{addr: pc, typ: R_UNSIGNED, pcrel: false, len: 2, sym: tgt})
+  Some(da - db)
 }
 
 /// A relocation of the word at pc to sym: a temporary label becomes its

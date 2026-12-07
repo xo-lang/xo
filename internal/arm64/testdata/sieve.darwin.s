@@ -155,12 +155,11 @@ LpGL1jtk_f1_fault1:
 	mov x2, x0
 	mov x0, x15
 	mov x1, #43
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #24
-	mov x5, #5
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 	brk #1
+LpGL1jtk_f1_fr1:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f1_fr1
+	.long 98309
 	.cfi_endproc
 
 // func sieve
@@ -306,14 +305,13 @@ LpGL1jtk_f2_fault1:
 	mov x0, x23
 	mov x1, #43
 	mov x2, #1
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #4
-	mov x5, #15
 LpGL1jtk_f2_cs1a:
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 LpGL1jtk_f2_cs1b:
 	brk #1
+LpGL1jtk_f2_fr1:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr1
+	.long 16399
 LpGL1jtk_f2_x3_dc3:
 LpGL1jtk_f2_pe15:
 	mov sp, x29
@@ -324,14 +322,13 @@ LpGL1jtk_f2_fault2:
 	str x10, [sp, #0]
 	mov x0, x10
 	mov x1, x19
-	adrp x2, Lxo_pGL1jtk_loc0@PAGE
-	add x2, x2, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x3, #9
-	mov x4, #8
 LpGL1jtk_f2_cs2a:
-	bl _xo_x_fault_raise_index
+	bl _xo_fpos_index
 LpGL1jtk_f2_cs2b:
 	brk #1
+LpGL1jtk_f2_fr2:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr2
+	.long 36872
 LpGL1jtk_f2_x4_dc5:
 LpGL1jtk_f2_fault3:
 	sub sp, sp, #16
@@ -341,14 +338,13 @@ LpGL1jtk_f2_fault3:
 	mov x0, x15
 	mov x1, #43
 	mov x2, #1
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #10
-	mov x5, #7
 LpGL1jtk_f2_cs3a:
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 LpGL1jtk_f2_cs3b:
 	brk #1
+LpGL1jtk_f2_fr3:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr3
+	.long 40967
 LpGL1jtk_f2_x4_dc6:
 LpGL1jtk_f2_fault4:
 	sub sp, sp, #16
@@ -356,14 +352,13 @@ LpGL1jtk_f2_fault4:
 	mov x0, x10
 	mov x2, x10
 	mov x1, #42
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #11
-	mov x5, #15
 LpGL1jtk_f2_cs4a:
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 LpGL1jtk_f2_cs4b:
 	brk #1
+LpGL1jtk_f2_fr4:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr4
+	.long 45071
 LpGL1jtk_f2_x3_dc7:
 LpGL1jtk_f2_pe19:
 	mov sp, x29
@@ -374,14 +369,13 @@ LpGL1jtk_f2_fault5:
 	stp x9, x10, [sp, #0]
 	mov x0, x9
 	mov x1, x19
-	adrp x2, Lxo_pGL1jtk_loc0@PAGE
-	add x2, x2, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x3, #13
-	mov x4, #9
 LpGL1jtk_f2_cs5a:
-	bl _xo_x_fault_raise_index
+	bl _xo_fpos_index
 LpGL1jtk_f2_cs5b:
 	brk #1
+LpGL1jtk_f2_fr5:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr5
+	.long 53257
 LpGL1jtk_f2_x3_dc9:
 LpGL1jtk_f2_pe21:
 	mov sp, x29
@@ -394,13 +388,12 @@ LpGL1jtk_f2_fault6:
 	mov x0, x15
 	mov x2, x10
 	mov x1, #43
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #14
-	mov x5, #9
 LpGL1jtk_f2_cs6a:
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 LpGL1jtk_f2_cs6b:
 	brk #1
+LpGL1jtk_f2_fr6:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr6
+	.long 57353
 	.cfi_endproc
 

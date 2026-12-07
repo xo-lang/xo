@@ -577,7 +577,17 @@ fn (g: G) data(var out: List[Str]) {
     }
   }
   if !g.loc_ord.is_empty() {
-    out.push(g.section("cstring"))
+    if g.os == "darwin" && pass_on(g.m, "fault_rec") {
+      // a fault stub's position record names its file text by a 32 bit
+      // difference (emit.xo pos_record, decision 0796): clang's Mach-O
+      // writer relocates that only from a non-temporary symbol earlier in
+      // the section, which a literal section cannot hold, so the texts go
+      // in __TEXT,__const behind a local anchor
+      out.push(g.section("const"))
+      out.push("lxo_${g.ns}locs:\n")
+    } else {
+      out.push(g.section("cstring"))
+    }
     for s in g.loc_ord {
       let l = g.locs.get(s) ?? ""
       out.push("${l}:\n\t.asciz \"${asm_bytes(s.bytes())}\"\n")

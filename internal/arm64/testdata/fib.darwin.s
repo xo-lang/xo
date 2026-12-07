@@ -179,11 +179,10 @@ LpGL1jtk_f2_fault1:
 	mov x2, x0
 	mov x0, x19
 	mov x1, #43
-	adrp x3, Lxo_pGL1jtk_loc0@PAGE
-	add x3, x3, Lxo_pGL1jtk_loc0@PAGEOFF
-	mov x4, #3
-	mov x5, #25
-	bl _xo_x_fault_raise_overflow
+	bl _xo_fpos_overflow
 	brk #1
+LpGL1jtk_f2_fr1:
+	.long Lxo_pGL1jtk_loc0 - LpGL1jtk_f2_fr1
+	.long 12313
 	.cfi_endproc
 

@@ -1,6 +1,6 @@
 # 0796: smaller fault stubs in the native backends
 
-Status: Proposed 2026-12-07 (xo-lang-1, task #1662)
+Status: Accepted 2026-12-07 for part 2, as an inline record (owner, xw decision #768; layout B by the lead the same day). Part 1 not built: only if the innermost frame's exact line and decision 0268's variables come from the record. (xo-lang-1, task #1662)
 
 ## Context
 
@@ -53,6 +53,58 @@ Together roughly the sum less the file adrp and add counted in both
 (about 8% of text's __text). Each needs a build and a measured __text
 row with the LLVM column beside it before it is accepted (the owner's
 code-size rule); the estimates above are not that measure.
+
+## Part 2 as built (2026-12-07)
+
+Two layouts were weighed (notes/xo-lang-1/t1653/pctable-design.md,
+outside the repository):
+
+- A, a table in read-only data keyed by the return address, in a new
+  section that four linkers and their dead-strip passes would place and
+  keep. It moves bytes out of __text more than it removes them: about
+  -49 KB of __text on text but about -12 KB of file.
+- B, built: the record right after the stub's `brk #1`, at the return
+  address plus 4. No key, no section and no linker change; dead stripping
+  keeps it with its function. Chosen by the lead under the owner's
+  approval: the smaller file, and tracebacks and 0268's locals unchanged.
+
+A stub on arm64 Mach-O and ELF (compiler/arm64 emit.xo pos_record, pass
+`fault_rec`, off with `XO_PASSES=-fault_rec`) moves only its operands
+and calls `xo_fpos_KIND`, a thunk sched.xo emits once a program: `add xN,
+x30, #4` (N the kind's integer arguments) and a branch to the runtime's
+`fault_raise_KIND_at` (std/native/llrt/cabi.xo), which reads two words:
+the file name's offset from the record and `line << 12 | column`. A line
+past 2^20 - 1 or a column past 4095 keeps the argument moves, so a
+reported position is always exact. The return address stays the stub's,
+so the landing pad's call site, the stub's line row and its variable
+locations are as before; lldb's backtrace from fault_raise_overflow_at
+names the faulting line and column (inlined frames included).
+
+The file field is a 32 bit difference across sections. Xo's assembler
+writes it as an ARM64_RELOC_SUBTRACTOR and UNSIGNED pair (Mach-O) or
+R_AARCH64_PREL32 (ELF); clang's Mach-O writer accepts the pair only with
+a non-temporary symbol earlier in the file names' section, so on darwin
+the position texts moved from __cstring to __TEXT,__const behind a local
+`lxo_NSlocs` anchor. windows/arm64 keeps the moves: Xo's PE linker has
+no arm64 REL32. The amd64 and riscv64 emitters are unchanged.
+
+Measured at the change (darwin/arm64, `xo build`, XO_BACKEND_CACHE=off;
+records off is XO_PASSES=-fault_rec with the same xo):
+
+| program | __text off | __text on | file off | file on | LLVM __text | LLVM file |
+|---|---|---|---|---|---|---|
+| text | 678,260 | 654,356 (-3.5%) | 3,816,847 | 3,800,334 | 511,920 | 2,405,056 |
+| bufio | 481,980 | 467,060 (-3.1%) | 2,635,855 | 2,619,342 | 470,824 | 1,582,032 |
+| httpparse | 2,499,976 | 2,452,200 (-1.9%) | 9,527,903 | 9,478,366 | 2,706,252 | 7,021,232 |
+
+linux/arm64 (host 2), the fault test program: .text 508,932 to 492,268
+(-3.3%), 2,174 stubs with records and none left with moves. A file
+shrinks less than __text where Mach-O pads its segments to 16 KiB pages.
+Disassemblers (objdump, lldb) show a record as two undefined words and
+decode the next stub correctly (arm64 instructions are fixed width).
+Test: internal/arm64 TestFaultPosRecord (each kind with a record, a
+column past 4095, records off against on, the assembly of each arm64
+target).
 
 ## Consequences
 

@@ -180,6 +180,10 @@ pub fn passes() -> List[Str] {
     // variables (x86emit.xo stub_saves, decision 0268's addendum): below
     // rsp on System V, in frame words on Windows (stub_at)
     "x86_stub_saves",
+    // a fault stub's position (file, line, column) as a record after its
+    // brk, read through the return address, instead of argument moves
+    // (decision 0796 part 2; emit.xo pos_record): arm64 Mach-O and ELF
+    "fault_rec",
     // rt.unwinding inline on linux and freebsd (calls.xo, a478b5b00):
     // windows/amd64 calls ctx.unwinding, so TestWindowsAmd64Identity
     // turns it off for the comparison (task #581)

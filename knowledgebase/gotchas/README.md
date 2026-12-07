@@ -1790,3 +1790,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [script-exec-bit-dropped.md](script-exec-bit-dropped.md): a rewrite committed scripts/seed-cut.sh 100644; repotest TestDirectScriptsExecutable guards scripts run directly (Observed 2026-12-07)
 - [fault-sites-invoke.md](fault-sites-invoke.md): counting LLVM IR checks by `call` misses each invoke (functions with landing pads); use scripts/faultsites (Observed 2026-12-07)
 - [schedule-job-path-no-go-bin.md](schedule-job-path-no-go-bin.md): an xw schedule job's PATH has no ~/go/bin; publish.sh failed at gitleaks after a 9,855 s scan in three mirrorsync runs, now looks it up first (#1663)
+- [macho-diff-needs-nontemp-symbol.md](macho-diff-needs-nontemp-symbol.md): clang's Mach-O writer relocates a cross-section `.long A - B` only from a non-temporary symbol earlier in A's section; fault position texts moved out of __cstring (decision 0796, #1662)

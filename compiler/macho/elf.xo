@@ -427,8 +427,16 @@ fn (var a: Asm) elf_apply_fixes() {
       match a.rel_value(f.sym, f.sym2, 0) {
         Some(v) => w = v & 0xffffffff
         None => {
-          a.err = "line ${f.line}: a .long of symbols in different sections"
-          return
+          let y = a.syms[f.sym2]
+          if y.sect != f.sect || s.sect < 0 || s.sect == f.sect {
+            a.err = "line ${f.line}: a .long of symbols in different sections"
+            return
+          }
+          // x - y with y in this code section (a fault stub's position
+          // record, decision 0796): pc relative, the field's distance
+          // from y in the addend, as the data words' jump tables
+          a.elf_reloc(f.sect, pc, a.r_prel32(), f.sym, pc - y.off)
+          w = 0
         }
       }
       a.sects[f.sect].words[f.at] = w

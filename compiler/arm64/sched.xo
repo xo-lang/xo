@@ -145,6 +145,16 @@ fn sched_asm(os: Str, split: Bool, tls_ie: Bool) -> Str {
   let fiber = ["mov x0, x19", "blr x20", "brk #1"]
   b.push(sched_fn(os, "xo_fiber_entry", false, if (os is "linux" | "freebsd") { [".cfi_startproc", OUTERMOST_CFI] + fiber + [".cfi_endproc"] } else { fiber }))
   b.push(sched_fn(os, "xo_preempt_stub", true, ssa.preempt_stub_arm64_tls(os, tls_ie)))
+  // the fault position thunks (decision 0796 part 2, emit.xo
+  // pos_record): the record's address (the stub's return address plus 4,
+  // past its brk) after the kind's integer arguments, then the runtime's
+  // fault_raise_K_at with the return address as the stub left it
+  if os != "windows" {
+    let pre = if os == "darwin" { "_" } else { "" }
+    for (k, nint) in FAULT_REC_KINDS {
+      b.push(sched_fn(os, fault_rec_thunk(k), true, ["add x${nint}, x30, #4", "b ${pre}xo_x_fault_raise_${k}_at"]))
+    }
+  }
   if os == "darwin" {
     // the TLV descriptor's thunk returns the table's address in x0 and
     // keeps every register but x0, x16, x17, and lr (Darwin's TLV

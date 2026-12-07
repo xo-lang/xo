@@ -1720,7 +1720,14 @@ fn (var g: G) emit_plain(var b: List[Str], inst: Inst) {
       }
       g.stub_sp = bytes
     }
-    var ms = g.call_moves(inst.fargs(), "sp", 0)
+    // decision 0796 part 2: the position as a record after the brk, the
+    // call through a thunk that passes the record's address
+    let rec = g.pos_record(inst)
+    let (fargs, ffn) = match rec {
+      Some(r) => (r.args, r.thunk)
+      None => (inst.fargs(), inst.ffn())
+    }
+    var ms = g.call_moves(fargs, "sp", 0)
     g.recover_operand(sb, inst, ms)
     g.parallel(sb, ms)
     let stub_bytes = g.stub_sp
@@ -1740,9 +1747,16 @@ fn (var g: G) emit_plain(var b: List[Str], inst: Inst) {
       let pad = g.pad_of(inst.pad)
       let entry = if g.fr.leaf { g.leaf_pad_entry(pad) } else if saved.is_empty() { "" } else { g.pad_entry(pad) }
       g.stub_sites.push(CallSite{from: from2, to: to2, pad: pad, entry: entry})
-      sb.push("${from2}:\n\tbl ${inst.ffn()}\n${to2}:\n${after}\tbrk #1\n")
+      sb.push("${from2}:\n\tbl ${ffn}\n${to2}:\n${after}\tbrk #1\n")
     } else {
-      sb.push("\tbl ${inst.ffn()}\n${after}\tbrk #1\n")
+      sb.push("\tbl ${ffn}\n${after}\tbrk #1\n")
+    }
+    if let Some(r) = rec {
+      // the record at the return address plus 4 (past the brk, which
+      // the fault never returns to): the file name's address from the
+      // record, then the line and column
+      let rl = g.local("${g.lbl_prefix()}_fr${g.nstub}")
+      sb.push("${rl}:\n\t.long ${r.file} - ${rl}\n\t.long ${r.packed}\n")
     }
     g.stubs.push(g.cause_label(C_FAULT_STUB) + sb.join(""))
   }
@@ -2469,4 +2483,62 @@ fn (var g: G) cause_mark(var b: List[Str], c: Int) {
 /// its port): data, decision 0443.
 fn (g: G) empty_list_cause() -> Str {
   "${g.local("${g.lbl_prefix()}_el_x${C_DATA}_dc0")}:\n"
+}
+
+// ---------------------------------------------------------------------------
+// Fault position records (decision 0796 part 2)
+
+/// The fault kinds whose stubs pass their position as a record, with the
+/// number of integer arguments before the position (the thunk passes the
+/// record's address in the next register; float_int's operand is in d0).
+const FAULT_REC_KINDS: List[(Str, Int)] = [("overflow", 3), ("shl", 2), ("shift", 1), ("divzero", 2), ("neg", 1), ("abs", 1), ("index", 2), ("bytes_index", 2), ("float_int", 0)]
+
+/// A record's line and column fit 20 and 12 bits; a position past them
+/// keeps its argument moves, so a fault's line is always exact.
+const FAULT_REC_LINE_MAX = 1048575
+const FAULT_REC_COL_MAX = 4095
+
+/// A stub's position record: the arguments left (the operation's own), the
+/// thunk it calls, the file name's label, and the line << 12 | column.
+struct PosRecord {
+  args: List[Src]
+  thunk: Str
+  file: Str
+  packed: Int
+}
+
+/// The thunk of fault kind k: `add xN, x30, #4` (the record past the
+/// stub's brk) and a branch to the runtime's fault_raise_K_at
+/// (std/native/llrt/cabi.xo), the return address unchanged.
+pub fn fault_rec_thunk(k: Str) -> Str { "xo_fpos_${k}" }
+
+/// The record of inst's stub, or none: on Mach-O and ELF (COFF's arm64
+/// linker has no 32 bit pc relative data relocation), a kind with a
+/// thunk, and a position of a file, line, and column that fit.
+fn (g: G) pos_record(inst: Inst) -> PosRecord? {
+  if !(g.os is "darwin" | "linux" | "freebsd") || !pass_on(g.m, "fault_rec") {
+    return None
+  }
+  let fa = inst.fargs()
+  let n = fa.len()
+  if n < 3 || fa[n - 3].kind != S_SYM || fa[n - 2].kind != S_IMM || fa[n - 1].kind != S_IMM {
+    return None
+  }
+  let line = fa[n - 2].imm
+  let col = fa[n - 1].imm
+  if line < 0 || line > FAULT_REC_LINE_MAX || col < 0 || col > FAULT_REC_COL_MAX {
+    return None
+  }
+  let pre = g.sym("xo_x_fault_raise_")
+  let ffn = inst.ffn()
+  if !ffn.starts_with(pre) {
+    return None
+  }
+  let k = ffn.trim_prefix(pre)
+  for (kk, _) in FAULT_REC_KINDS {
+    if kk == k {
+      return Some(PosRecord{args: fa[0..n - 3], thunk: g.sym(fault_rec_thunk(k)), file: fa[n - 3].sym, packed: (line << 12) | col})
+    }
+  }
+  None
 }

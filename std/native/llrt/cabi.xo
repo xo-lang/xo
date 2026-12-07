@@ -140,6 +140,40 @@ fn fault_raise_bytes_index(i: Int, n: Int, file: Int, line: Int, col: Int) { fau
 
 fn fault_raise_float_int(f: Float, file: Int, line: Int, col: Int) { fault.raise_float_int(f, file, line, col) }
 
+// The same raisers with the position read from a record (decision 0796
+// part 2): an arm64 stub on Mach-O and ELF passes its operands only, and
+// its thunk (compiler/arm64 sched.xo, xo_fpos_K) adds the record's
+// address: two 32 bit words past the stub's brk, the file name's offset
+// from the record and line << 12 | column (compiler/arm64 emit.xo
+// pos_record).
+
+fn rec_file(r: Int) -> Int {
+  let d = rt.mem_load(r, 0, 4)
+  r + (if d >= 0x80000000 { d - 0x100000000 } else { d })
+}
+
+fn rec_line(r: Int) -> Int { rt.mem_load(r, 4, 4) >> 12 }
+
+fn rec_col(r: Int) -> Int { rt.mem_load(r, 4, 4) & 0xFFF }
+
+fn fault_raise_overflow_at(a: Int, op: Int, b: Int, r: Int) { fault.raise_overflow(a, op, b, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_shl_at(a: Int, b: Int, r: Int) { fault.raise_shl(a, b, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_shift_at(n: Int, r: Int) { fault.raise_shift(n, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_divzero_at(a: Int, op: Int, r: Int) { fault.raise_divzero(a, op, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_neg_at(a: Int, r: Int) { fault.raise_neg(a, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_abs_at(a: Int, r: Int) { fault.raise_abs(a, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_index_at(i: Int, n: Int, r: Int) { fault.raise_index(i, n, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_bytes_index_at(i: Int, n: Int, r: Int) { fault.raise_bytes_index(i, n, rec_file(r), rec_line(r), rec_col(r)) }
+
+fn fault_raise_float_int_at(f: Float, r: Int) { fault.raise_float_int(f, rec_file(r), rec_line(r), rec_col(r)) }
+
 /// `fault(msg)` and a failed contract: the n bytes of the message at p,
 /// the ln bytes of the location at lp (xo_fault_raise). Never returns.
 fn fault_raise(p: Int, n: Int, lp: Int, ln: Int) { fault.raise(p, n, lp, ln) }
