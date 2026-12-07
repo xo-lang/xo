@@ -1,3 +1,18 @@
+## 2026-12-06: fix: the Go-reference format and parse rows carry the layout text again (task #1673)
+
+Task #1632 moved internal/goref/time's fmt and parse kinds from an index
+into a Go layout list to the layout text itself, but the #1431 property in
+std/testing_test.xo still sent the index, so the reference formatted with
+the literal Go layout "0" and answered "0" where std/time formatted RFC
+3339: the mismatch the #1670 probe found. The property now pairs std/time's
+layout with Go's of the same shape (RFC 3339 uses Go's RFC3339Nano form,
+since std/time's {frac} trims as .999999999 does) and sends Go's text. A
+row pins a layout with no directives ("0" and "" are copied as Go's Format
+copies them).
+
+Tests: xo test --std-module=testing --fuzz --ref --cases=50 on seeds 1 to
+4 passes the std/time property.
+
 # std/time changes
 
 ## 2026-12-06: fix: Duration.abs saturates, and a yearless layout is an error, not a fault (task #1640)

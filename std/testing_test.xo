@@ -4773,7 +4773,16 @@ const TIME_ZONES: List[Str] = [
 
 /// The module's layouts, in the order the reference program holds their
 /// Go form.
-const TIME_LAYOUTS: List[Str] = [time.RFC3339, time.DATE, time.TIME, time.DATE_TIME, time.RFC1123, time.RFC1123Z]
+/// (std/time's layout, Go's time layout of the same shape): the reference
+/// formats Go layouts (task #1632's protocol), std/time its own
+const TIME_LAYOUTS: List[(Str, Str)] = [
+  (time.RFC3339, "2006-01-02T15:04:05.999999999Z07:00"),
+  (time.DATE, "2006-01-02"),
+  (time.TIME, "15:04:05"),
+  (time.DATE_TIME, "2006-01-02 15:04:05"),
+  (time.RFC1123, "Mon, 02 Jan 2006 15:04:05 MST"),
+  (time.RFC1123Z, "Mon, 02 Jan 2006 15:04:05 -0700"),
+]
 
 const TIME_MUTATE_CHARS: List[Str] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "x", "X", ":", ".", "/", "-", "+", ",", " ", "T", "Z"]
 
@@ -4821,8 +4830,10 @@ test "std/time formats, parses, adds and rounds as Go's time package (task #1431
   let ns = g.int_in(0, 67 * 365 * 86400) * 1000000000 + g.int_in(0, 999999999)
   let t = time_at(ns)
   let li = g.int_in(0, TIME_LAYOUTS.len() - 1)
-  let text = time.format(t, z, TIME_LAYOUTS[li])
-  g.expect("fmt", "${li}\t${ns}\t${zone_name}".bytes(), text.bytes().to_hex())
+  let native = TIME_LAYOUTS[li].0
+  let golayout = TIME_LAYOUTS[li].1
+  let text = time.format(t, z, native)
+  g.expect("fmt", "${golayout}\t${ns}\t${zone_name}".bytes(), text.bytes().to_hex())
   // the text parsed back in the zone (not mutated: Go's Parse reads a one
   // digit field, skips extra spaces and is lenient where std/time's parse is
   // strict by its spec, so a changed text compares the two parsers' rules,
@@ -4831,8 +4842,8 @@ test "std/time formats, parses, adds and rounds as Go's time package (task #1431
   // only a parse that both take is compared: std/time refuses a civil time
   // in a gap or overlap with no {offset} or {zone} by its spec, where Go's
   // Parse silently chooses one, and its error text is its own (Xo layouts)
-  match time.parse(p, TIME_LAYOUTS[li], z) {
-    Ok(x) => g.expect("parse", "${li}\t${p}\t${zone_name}".bytes(), "ok ${time_nanos(x)}".bytes().to_hex())
+  match time.parse(p, native, z) {
+    Ok(x) => g.expect("parse", "${golayout}\t${p}\t${zone_name}".bytes(), "ok ${time_nanos(x)}".bytes().to_hex())
     Err(_) => ()
   }
   // the time.zone's offset and abbreviation at that instant
@@ -4844,6 +4855,11 @@ test "std/time formats, parses, adds and rounds as Go's time package (task #1431
   let sum = time_nanos(t + Duration.from_nanos(add))
   let diff = time_nanos(t) - sub
   g.expect("add", "${ns}\t${add}\t${sub}".bytes(), "${sum} ${diff}".bytes().to_hex())
+}
+
+test "a layout with no directives is copied, as Go's Format copies it (task #1673)" {
+  same(time.format(time_at(0), time.utc(), "0") == "0", "line 1")
+  same(time.format(time_at(0), time.utc(), "") == "", "line 2")
 }
 
 test "std/time prints and parses durations as Go's time package (task #1431)" for g: testing.Gen {
