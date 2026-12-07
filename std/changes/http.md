@@ -1,5 +1,18 @@
 # std/http changes
 
+## 2026-12-06: fix: Request.cookie("") is none, as Go's Request.Cookie
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1652 (net/http's TestRequestCookiesByName)
+- Go reference: net/http request.go Request.Cookie (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a request's cookies by name, as Go's TestRequestCookiesByName" (fails before the fix)
+
+`req.cookie("")` returned the request's first cookie, since the empty name
+read as "every cookie"; it is now none, as Go's `Request.Cookie("")`
+returns `ErrNoCookie`.
+
 ## 2026-12-06: fix: cross_origin refuses a trusted origin url.Parse refuses, as Go's AddTrustedOrigin
 
 - Kind: fix

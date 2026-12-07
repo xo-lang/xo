@@ -1933,6 +1933,28 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
   expect(bad) == []
 }
 
+// net/http's TestRequestCookiesByName (go1.26.11): std has no
+// CookiesNamed; Go's rows run on cookies() filtered by name, and cookie(name)
+// is the first of them (Go's Request.Cookie), none for "" or a name absent
+test "a request's cookies by name, as Go's TestRequestCookiesByName" {
+  let rows: List[(Str, Str, List[Str])] = [
+    ("foo=foo-1; bar=bar", "foo", ["foo-1"]),
+    ("foo=foo-1; foo=foo-2; bar=bar", "foo", ["foo-1", "foo-2"]),
+    ("bar=bar", "foo", []),
+    ("bar=bar", "", []),
+    ("", "foo", []),
+  ]
+  for (hdr, name, want) in rows {
+    var req = http.new_request("GET", "http://example.com/")
+    if hdr != "" {
+      req = req.with_header("Cookie", hdr)
+    }
+    let got = req.cookies().filter(fn(c: http.Cookie) { c.name == name }).map(fn(c: http.Cookie) { c.value })
+    let first = req.cookie(name).map(fn(c: http.Cookie) { c.value })
+    expect((hdr, name, got, first)) == (hdr, name, want, want.first())
+  }
+}
+
 // net/http's TestStripPasswordFromError (go1.26.11): Go's client error
 // names the URL with its password as *** (url.Error over URL.Redacted);
 // std's ClientErr does not quote the URL, so the property checked is the

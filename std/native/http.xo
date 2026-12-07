@@ -6220,6 +6220,11 @@ fn parse_set_cookie(line: Str) -> http.Cookie ! http.CookieErr {
 }
 
 fn request_cookie(r: Request, name: Str) -> http.Cookie? {
+  // read_cookies' "" filter keeps every cookie; Go's Request.Cookie("")
+  // is ErrNoCookie (task #1652)
+  if name == "" {
+    return None
+  }
   for c in read_cookies(request_header_values(r, "Cookie"), name) {
     return Some(c)
   }
