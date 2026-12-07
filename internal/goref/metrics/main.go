@@ -22,22 +22,35 @@
 //     with the time it was made, std/metrics' instruments carry none;
 //   - text: the classic text exposition (expfmt.MetricFamilyToText of each
 //     family), as promhttp writes it without OpenMetrics (the retired
-//     corpus fuzz compared this one, task #1539).
+//     corpus fuzz compared this one, task #1539);
+//   - lin, exp, exprange: LinearBuckets, ExponentialBuckets and
+//     ExponentialBucketsRange of two floats and a count, each bucket's
+//     float64 bits in decimal, joined by "," (task #1647);
+//   - family: the text exposition of one MetricFamily given as JSON
+//     (scripts/metricsgotests; task #1647): name, help, type (counter,
+//     gauge, untyped, histogram or summary), labels (the label names, in
+//     the family's order), and samples (values one per label, value,
+//     timestamp_ms, and a histogram's or summary's count, sum, buckets or
+//     quantiles), then std/metrics' own xo_metrics_dropped_total at 0 as
+//     a registry writes it (the family's name must sort before it).
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
+	"google.golang.org/protobuf/proto"
 )
 
 func main() {
@@ -121,6 +134,12 @@ func answer(kind, in string) (out []byte) {
 			out = []byte(fmt.Sprintf("panic %v", r))
 		}
 	}()
+	switch kind {
+	case "lin", "exp", "exprange":
+		return bucketList(kind, in)
+	case "family":
+		return familyText([]byte(in))
+	}
 	p := &toks{t: strings.Fields(in)}
 	reg := prometheus.NewRegistry()
 	var insts []inst
@@ -245,4 +264,132 @@ func clearCreated(mf *dto.MetricFamily) {
 			m.Summary.CreatedTimestamp = nil
 		}
 	}
+}
+
+// bucketList is LinearBuckets, ExponentialBuckets or
+// ExponentialBucketsRange of the input's two floats and count.
+func bucketList(kind, in string) []byte {
+	p := &toks{t: strings.Fields(in)}
+	a, b, n := p.float(), p.float(), p.int()
+	var vs []float64
+	switch kind {
+	case "lin":
+		vs = prometheus.LinearBuckets(a, b, n)
+	case "exp":
+		vs = prometheus.ExponentialBuckets(a, b, n)
+	default:
+		vs = prometheus.ExponentialBucketsRange(a, b, n)
+	}
+	parts := make([]string, len(vs))
+	for i, v := range vs {
+		parts[i] = strconv.FormatInt(int64(math.Float64bits(v)), 10)
+	}
+	return []byte(strings.Join(parts, ","))
+}
+
+// familyText is one MetricFamily's text exposition, then the dropped
+// counter std/metrics' registries always hold.
+func familyText(in []byte) []byte {
+	var spec struct {
+		Name    string   `json:"name"`
+		Help    string   `json:"help"`
+		Type    string   `json:"type"`
+		Labels  []string `json:"labels"`
+		Samples []struct {
+			Values      []string    `json:"values"`
+			Value       string      `json:"value"`
+			TimestampMS *int64      `json:"timestamp_ms"`
+			Count       int         `json:"count"`
+			Sum         string      `json:"sum"`
+			Buckets     [][2]string `json:"buckets"`
+			Quantiles   [][2]string `json:"quantiles"`
+		} `json:"samples"`
+	}
+	if err := json.Unmarshal(in, &spec); err != nil {
+		return []byte("err " + err.Error())
+	}
+	mt := dto.MetricType_COUNTER
+	switch spec.Type {
+	case "counter":
+	case "gauge":
+		mt = dto.MetricType_GAUGE
+	case "untyped":
+		mt = dto.MetricType_UNTYPED
+	case "histogram":
+		mt = dto.MetricType_HISTOGRAM
+	case "summary":
+		mt = dto.MetricType_SUMMARY
+	default:
+		return []byte("err bad metric type " + spec.Type)
+	}
+	mf := &dto.MetricFamily{Name: proto.String(spec.Name), Help: proto.String(spec.Help), Type: mt.Enum()}
+	for _, s := range spec.Samples {
+		m := &dto.Metric{TimestampMs: s.TimestampMS}
+		for i, v := range s.Values {
+			if i < len(spec.Labels) {
+				m.Label = append(m.Label, &dto.LabelPair{Name: proto.String(spec.Labels[i]), Value: proto.String(v)})
+			}
+		}
+		switch mt {
+		case dto.MetricType_COUNTER:
+			m.Counter = &dto.Counter{Value: proto.Float64(xf(s.Value))}
+		case dto.MetricType_GAUGE:
+			m.Gauge = &dto.Gauge{Value: proto.Float64(xf(s.Value))}
+		case dto.MetricType_UNTYPED:
+			m.Untyped = &dto.Untyped{Value: proto.Float64(xf(s.Value))}
+		case dto.MetricType_HISTOGRAM:
+			h := &dto.Histogram{SampleCount: proto.Uint64(uint64(s.Count)), SampleSum: proto.Float64(xf(s.Sum))}
+			for _, bk := range s.Buckets {
+				h.Bucket = append(h.Bucket, &dto.Bucket{CumulativeCount: proto.Uint64(uint64(xf(bk[1]))), UpperBound: proto.Float64(xf(bk[0]))})
+			}
+			m.Histogram = h
+		case dto.MetricType_SUMMARY:
+			sm := &dto.Summary{SampleCount: proto.Uint64(uint64(s.Count)), SampleSum: proto.Float64(xf(s.Sum))}
+			for _, q := range s.Quantiles {
+				sm.Quantile = append(sm.Quantile, &dto.Quantile{Quantile: proto.Float64(xf(q[0])), Value: proto.Float64(xf(q[1]))})
+			}
+			m.Summary = sm
+		}
+		mf.Metric = append(mf.Metric, m)
+	}
+	// std/metrics' series order: by the series' label values
+	sort.SliceStable(mf.Metric, func(i, j int) bool {
+		return labelKey(mf.Metric[i]) < labelKey(mf.Metric[j])
+	})
+	var b bytes.Buffer
+	if _, err := expfmt.MetricFamilyToText(&b, mf); err != nil {
+		return []byte("err " + err.Error())
+	}
+	b.WriteString("# HELP xo_metrics_dropped_total Series dropped past the per instrument limit.\n")
+	b.WriteString("# TYPE xo_metrics_dropped_total counter\n")
+	b.WriteString("xo_metrics_dropped_total 0\n")
+	return b.Bytes()
+}
+
+// labelKey orders a family's series as std/metrics does: its label
+// values joined by the separator std keeps between them.
+func labelKey(m *dto.Metric) string {
+	var vs []string
+	for _, l := range m.Label {
+		vs = append(vs, l.GetValue())
+	}
+	return strings.Join(vs, "\x1f")
+}
+
+// xf is a float the corpus writes as text, NaN and the infinities
+// included (JSON has no NaN).
+func xf(s string) float64 {
+	switch s {
+	case "NaN":
+		return math.NaN()
+	case "+Inf", "Inf":
+		return math.Inf(1)
+	case "-Inf":
+		return math.Inf(-1)
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		panic("bad float " + s)
+	}
+	return f
 }
