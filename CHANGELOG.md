@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Test (std/sql; task #1645): part 1 closes at 41 of 890 named (was 18 of 873): gotestparity's std/sql row covers go-sql-driver v1.10.1, pgx v5.12.0, mattn/go-sqlite3 v1.14.53 and database/sql; the unportable tests keep one skip reason each, and the next table-driven batch (pgtype's text date/time and array parse tables first) is ranked in std/changes/sql.md
 - Native arm64 binaries on macOS, Linux and FreeBSD are smaller (decision 0796 part 2): a checked operation's fault stub keeps its source position in a record after the stub instead of argument moves (bench/perf text 3.5% less __text, httpparse 1.9%). Fault messages and tracebacks are unchanged; `XO_PASSES=-fault_rec` turns it off.
 - AI/ML (`Float16` / `BFloat16`, decision 0795): `Float16` and `BFloat16` support exact single-rounding arithmetic (`+`, `-`, `*`, `/`, `%`, compound assignment), unary `-`, typed float literals (`let h: Float16 = 1.5`), and precision formatting specs (`${h:.2f}`) by widening to `Float` binary64 and rounding once on every backend.
 - AI/ML (`std/simd`, decision 0795): explicit 128-bit SIMD vector types (`Vec4[T]`, `Vec8[T]`, `Vec16[T]`, `F32x4`, `I32x4`, `U16x8`, `F16x8`, `BF16x8`, `U8x16`) and NEON/SSE/LLVM hardware-accelerated bulk kernels (`dot_f32`, `axpy_f32`, `blend_f32`, `scale_f32`, `add_f32`, `sub_f32`, `mul_f32`, `max_abs_f32`, `quantize_q8_sym`, `q4_dequant_row`, `q4_dequant_groups`, `find_non_ascii`, `find_byte`, `find_any_byte2`, `count_byte`, `bytes_eq_mask16`).

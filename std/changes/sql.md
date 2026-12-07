@@ -1,3 +1,15 @@
+## 2026-12-06: test: part 1 closes at 41 of 890 named, and the next ranked batch
+
+- Kind: test (task #1645)
+- Commit: this push
+- Findings: the table-driven exported surface std declares is ported: go-sql-driver's DSN (20 rows; the escaped database name and the full collation table fixed from the gaps the first table named) and interpolation (36), pgconn's connection strings (25), pgtype's text decoders (31), mattn's storage classes (7) and TestTimestamp (16). gotestparity's std/sql row goes from 18 of 873 named to 41 of 890 (the universe grew with pgx v5.12.0)
+- Go reference: go-sql-driver/mysql v1.10.1, pgx v5.12.0, mattn/go-sqlite3 v1.14.53 and database/sql (go1.26.11), each through internal/goref
+- Test: every listed table passes on arm64 and LLVM (--real where it dials); each has a failing negative control
+- Skips: convertAssign and the Null* types (unexported; std declares neither), driver.DefaultParameterConverter and IsValue (std has no parameter-converter API), pgtype's binary codecs and live-server round trips (std sends text parameters and reads text results; binary COPY is not implemented), and unexported driver internals
+- Next ranked batch: (1) pgtype's text date/time parse tables (ParseTextDateTime 26, RoundFraction 12, Errors 32, YearWidth 3, DateCodecDecodeText 7+10) through kind text, the decoder std already runs; (2) pgtype's text array tables (ParseUntypedTextArray 12 and custom delimiter 2, CompositeTextScanner 4, ArrayCodecEncodeText 4) over SqlValue.Array; (3) mattn's remaining storage-class tests (TestString, TestBlob, TestInt, TestNil, TestNullTime) as sqlite rows; (4) database/sql's conversion tests stay skipped
+- Shipped in: not yet released
+
+
 # std/sql changes
 
 ## 2026-12-06: test: pgconn connection strings, mattn's storage classes, and database/sql's conversion skip list (task #1645)
