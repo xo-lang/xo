@@ -3,15 +3,16 @@
 // license): each case's input and Go's answer through internal/goref/time
 // (task #1632). Each case carries its Go test name: the // go: citation
 // scripts/gotestparity counts. The Go tests force Local to
-// America/Los_Angeles, so "Local" here is that zone.
+// America/Los_Angeles, so "Local" here is that zone. A layout without a
+// year reads Go's year 0, outside what a Time holds: Go's Parse returns it,
+// std's parse refuses it (a "range:" error), so those parse rows say err
+// (task #1640).
 // Families: fmt, parse, civil, dur, pdur, round, dround, dabs, sub, conv,
 // unix, json, text, unmarshaltext, loc.
 // Skipped, with reasons: TestFormatShortYear (years -100001 to 100001; a Time
 // holds 1677 to 2262 and a Civil 1 to 9999); TestTruncateRound's Date(-1)
 // rows; TestSub's zero Time (year 1), wide years and monotonic sentinels;
-// TestTimeIsDST (std/time has no is_dst); durationAbsTests' minimum Int row
-// (Duration.abs falls back to Int.abs, which faults; Go saturates, a std
-// difference this corpus found); TestISOWeek, TestYearDay and
+// TestTimeIsDST (std/time has no is_dst); TestISOWeek, TestYearDay and
 // TestDaysIn (no ISO week or day-of-year number in std/time's Date);
 // TestAddDate and TestDate (AddDate normalizes where Date.add_months clamps;
 // the calendar is corpus time's); TestTimeAddSecOverflow (outside Time's
@@ -258,6 +259,8 @@ const TG: List[(Str, Str, Str, Str)] = [
 	("dabs", "TestDurationAbs", "2d39323233333732303336383534373735383036", "9223372036854775806"),
 	// go: TestDurationAbs
 	("dabs", "TestDurationAbs", "2d39323233333732303336383534373735383037", "9223372036854775807"),
+	// go: TestDurationAbs
+	("dabs", "TestDurationAbs", "2d39323233333732303336383534373735383038", "9223372036854775807"),
 	// go: TestDurationAbs
 	("dabs", "TestDurationAbs", "30", "0"),
 	// go: TestDurationAbs

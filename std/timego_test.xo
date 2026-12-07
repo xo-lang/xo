@@ -81,6 +81,12 @@ test "parse matches Go" {
     Ok(_) => fault("p13 parsed")
     Err(e) => expect(e.go_msg) == "day-of-year out of range"
   }
+  // a layout without a year reads Go's year 0, outside what a Time holds:
+  // an error, not a fault (task #1640)
+  match parse("Feb  4 21:00:57", "Jan _2 15:04:05", z) {
+    Ok(_) => fault("a yearless text parsed")
+    Err(e) => expect(e.display().contains("year 0 out of range")) == true
+  }
 }
 
 test "the layout constants are Go's" {

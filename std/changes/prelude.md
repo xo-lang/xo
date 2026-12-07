@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-06: fix: Duration.abs saturates at the largest for the smallest (task #1640)
+
+- Kind: fix
+- Commit: this push
+- Found by: the std/time corpus (task #1632): `Duration.from_nanos(Int.min).abs()` faulted with "integer overflow: abs(-9223372036854775808) does not fit Int"
+- Go reference: time.Duration.Abs keeps `d` for `d >= 0`, returns the maximum for the minimum, else `-d`
+- Test: internal/stdtest/testdata/corpus/timegotests's TestDurationAbs rows (the minimum Int row was skipped before this fix); std/timego_test.xo's yearless layout check
+- Shipped in: not yet released
+
+`Duration.abs` no longer falls back to `Int.abs` (compiler/ssa/call.xo);
+the native prelude's `duration_abs` returns `Int.max` for `Int.min` and
+`-n` otherwise, on every backend. A layout without a year still returns a
+`ParseErr`: Go's time.Parse reads year 0, which is outside what a Time
+holds, as spec/std.md 67 and std/changes/timego.md already say.
+
 ## 2026-12-06: perf: Map and Set tables of 2^22 slots and up rebuilt past 5/8 full (task #1581, ADR 0788)
 
 - Kind: perf

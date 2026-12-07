@@ -635,7 +635,10 @@ pub fn format(t: Time, z: time.Zone, go_layout: Str) -> Str {
   layout(go_layout).format(t, z)
 }
 
-/// `layout(go_layout).parse(s, z)`.
+/// `layout(go_layout).parse(s, z)`. A layout without a year reads Go's year
+/// 0, which is outside what a Time holds (1677 to 2262), so the parse
+/// returns a range error where Go's time.Parse returns the year 0 value
+/// (task #1640); `"0000-01-01T00:00:00Z"` is refused the same way.
 pub fn parse(s: Str, go_layout: Str, z: time.Zone) -> Time ! time.ParseErr {
   layout(go_layout).parse(s, z)
 }

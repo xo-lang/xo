@@ -8078,6 +8078,19 @@ fn duration_from_secs(s: Float) -> Duration { Duration.from_nanos(Int((s * 10000
 /// math.Round(d * f) nanoseconds.
 fn duration_scale(d: Duration, f: Float) -> Duration { Duration.from_nanos(Int((Float(d.nanos()) * f).round())) }
 
+/// Go's Duration.Abs: d, or -d, and the largest Duration for the
+/// smallest one (where Int.abs faults, task #1640).
+fn duration_abs(d: Duration) -> Duration {
+  let n = d.nanos()
+  if n == Int.min {
+    return Duration.from_nanos(Int.max)
+  }
+  if n < 0 {
+    return Duration.from_nanos(-n)
+  }
+  d
+}
+
 /// Go's Duration.Round (time.go): halfway away from zero, saturating at
 /// the ends of Duration's range.
 fn duration_round(d: Duration, m: Duration) -> Duration {

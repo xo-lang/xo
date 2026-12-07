@@ -1270,7 +1270,8 @@ fn (d: Duration) scale(f: Float) -> Duration
 /// d in whole seconds, rounded up (for a Retry-After or a timeout in
 /// seconds).
 fn (d: Duration) ceil_seconds() -> Int
-/// The absolute value of d (Go's Duration.Abs); durations may be negative.
+/// The absolute value of d (Go's Duration.Abs); durations may be negative,
+/// and the smallest Duration's absolute value is the largest, as Go's.
 fn (d: Duration) abs() -> Duration
 /// Go's Duration.Round: d rounded to the nearest multiple of m, halfway
 /// values away from zero; d itself when m <= 0, and the largest or

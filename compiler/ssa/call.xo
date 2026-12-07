@@ -2891,7 +2891,9 @@ fn (var b: Builder) io_call(x: Expr, ci: check.CallInfo) -> Int? {
       let frac = b.add(Op.Div, ft, Aux.None, [fn_, b.add(Op.Const, ft, Aux.F(f: 1000000000.0), [])])
       return Some(b.add(Op.Add, ft, Aux.None, [fs, frac]))
     }
-    "Duration.abs" => return Some(b.call("Int.abs", it, pos, [recv]))
+    // Duration.abs is the native prelude's duration_abs (task #1640): Go's
+    // Duration.Abs saturates at the largest Duration for the smallest,
+    // where Int.abs faults
     "Time.unix" | "Time.unix_millis" => {
       let unit = if key == "Time.unix_millis" { 1000000 } else { 1000000000 }
       let k = b.cint(unit)

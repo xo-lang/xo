@@ -459,12 +459,6 @@ func collect(dir, ref string) []row {
 		}
 		for _, v := range e.fields("TestDurationAbs", "durationAbsTests", "d") {
 			if n, ok := e.integer(v); ok {
-				if n == -1<<63 {
-					// Duration.abs falls back to Int.abs, which faults
-					// on the minimum Int; Go's Duration.Abs saturates
-					// to the maximum (found by this corpus, task #1632)
-					continue
-				}
 				add(row{"dabs", "TestDurationAbs", strconv.FormatInt(n, 10), e.ask("dabs", strconv.FormatInt(n, 10))})
 			}
 		}
@@ -1142,15 +1136,16 @@ func corpus(rs []row) string {
 	b.WriteString("// license): each case's input and Go's answer through internal/goref/time\n")
 	b.WriteString("// (task #1632). Each case carries its Go test name: the // go: citation\n")
 	b.WriteString("// scripts/gotestparity counts. The Go tests force Local to\n")
-	b.WriteString("// America/Los_Angeles, so \"Local\" here is that zone.\n")
+	b.WriteString("// America/Los_Angeles, so \"Local\" here is that zone. A layout without a\n")
+	b.WriteString("// year reads Go's year 0, outside what a Time holds: Go's Parse returns it,\n")
+	b.WriteString("// std's parse refuses it (a \"range:\" error), so those parse rows say err\n")
+	b.WriteString("// (task #1640).\n")
 	b.WriteString("// Families: fmt, parse, civil, dur, pdur, round, dround, dabs, sub, conv,\n")
 	b.WriteString("// unix, json, text, unmarshaltext, loc.\n")
 	b.WriteString("// Skipped, with reasons: TestFormatShortYear (years -100001 to 100001; a Time\n")
 	b.WriteString("// holds 1677 to 2262 and a Civil 1 to 9999); TestTruncateRound's Date(-1)\n")
 	b.WriteString("// rows; TestSub's zero Time (year 1), wide years and monotonic sentinels;\n")
-	b.WriteString("// TestTimeIsDST (std/time has no is_dst); durationAbsTests' minimum Int row\n")
-	b.WriteString("// (Duration.abs falls back to Int.abs, which faults; Go saturates, a std\n")
-	b.WriteString("// difference this corpus found); TestISOWeek, TestYearDay and\n")
+	b.WriteString("// TestTimeIsDST (std/time has no is_dst); TestISOWeek, TestYearDay and\n")
 	b.WriteString("// TestDaysIn (no ISO week or day-of-year number in std/time's Date);\n")
 	b.WriteString("// TestAddDate and TestDate (AddDate normalizes where Date.add_months clamps;\n")
 	b.WriteString("// the calendar is corpus time's); TestTimeAddSecOverflow (outside Time's\n")

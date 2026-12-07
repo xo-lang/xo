@@ -686,7 +686,7 @@ fn (d: Duration) hours() -> Float            // Go's Hours, to the bit
 fn (d: Duration) nanos() -> Int
 fn (d: Duration) scale(f: Float) -> Duration // rounds to the nearest nanosecond
 fn (d: Duration) ceil_seconds() -> Int
-fn (d: Duration) abs() -> Duration           // durations may be negative
+fn (d: Duration) abs() -> Duration           // durations may be negative; the smallest Duration's absolute value is the largest (Go's Duration.Abs)
 fn (d: Duration) round(m: Duration) -> Duration     // Duration.Round: nearest multiple, halves away from zero, saturating; d when m <= 0
 fn (d: Duration) truncate(m: Duration) -> Duration  // Duration.Truncate: toward zero; d when m <= 0
 
