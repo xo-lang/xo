@@ -47,6 +47,19 @@
 //	                          own named cases in std/metrics_test.xo cover
 //	                          the behaviour (currying, constraints,
 //	                          collisions, the handler)
+//	TestHistogramCreatedTimestamp, TestHistogramVecCreatedTimestamp,
+//	TestHistogramVecCreatedTimestampWithDeletes,
+//	TestCounterVecCreatedTimestampWithDeletes,
+//	TestSummaryVecCreatedTimestampWithDeletes,
+//	TestNewConstHistogramWithCreatedTimestamp,
+//	TestNewConstMetricWithCreatedTimestamp, TestNewConstSummaryWithCreatedTimestamp
+//	                          std/metrics' text exposition writes no created
+//	                          timestamps (a Go 1.23 client_golang feature)
+//	TestGoCollector_ExposedMetrics, TestGoCollectorGC, TestGoCollectorGoroutines,
+//	TestGoCollectorConcurrency, TestGoCollectorMemStats, TestBatchHistogram
+//	                          the Go runtime collector's (go_* / process)
+//	                          metrics are the program's runtime, not a corpus
+//	                          input; std's runtime_collector test reads them
 //	TestCounterAddLarge's overflow, TestGaugeSetCurrentTime,
 //	TestSummaryConcurrency, TestSummaryDecay, TestTimer*, TestGoCollector*,
 //	TestProcessCollector, TestWindowsProcessCollector,

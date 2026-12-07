@@ -108,10 +108,12 @@ test "curried gauges, histograms and summaries share the series" {
 
 fn x_prefix(s: Str) -> Str { "x" + s }
 
+// go: TestDeletePartialMatch
 test "delete_partial_match removes every series holding the pairs (testDeletePartialMatch)" {
   delete_partial_case(registry().gauge("test", "helpless", ["l1", "l2", "l3"]))
 }
 
+// go: TestDeletePartialMatchWithConstraints
 test "delete_partial_match constrains its values (TestDeletePartialMatchWithConstraints)" {
   delete_partial_case(registry().gauge("test", "helpless", ["l1", "l2", "l3"], constraints: {"l2": x_prefix}))
 }
@@ -139,6 +141,10 @@ fn delete_partial_case(v: Gauge) {
   expect(nseries(v.f)) == 0
 }
 
+// go: TestDelete
+// go: TestDeleteWithConstraints
+// go: TestDeleteLabelValues
+// go: TestDeleteLabelValuesWithConstraints
 test "remove constrains its values (testDelete and testDeleteLabelValues, WithConstraints)" {
   for cons in [{}, {"l2": x_prefix}] {
     let v = registry().gauge("test", "helpless", ["l1", "l2"], constraints: cons)
@@ -153,6 +159,7 @@ test "remove constrains its values (testDelete and testDeleteLabelValues, WithCo
   }
 }
 
+// go: TestMetricVecWithConstraints
 test "constrained label values count into one series each (TestMetricVecWithConstraints)" {
   let r = registry()
   let v = r.gauge("test", "helpless", ["l1", "l2"], constraints: {"l2": x_prefix})
@@ -178,6 +185,7 @@ test "constrained label values count into one series each (TestMetricVecWithCons
   expect(nseries(v.f)) == 0
 }
 
+// go: TestCurryVecWithConstraints
 test "currying with a constrained label (TestCurryVecWithConstraints)" {
   // constrainedLabels overlap variableLabels: the curry cases on a vector
   // whose last label is constrained, checked by the constrained values
@@ -218,6 +226,7 @@ test "a series kept after a partial delete is still found by its labels" {
   expect(nseries(v.f)) == 1
 }
 
+// go: TestBuckets
 test "linear and exponential buckets (TestBuckets)" {
   expect(linear_buckets(-15.0, 5.0, 6)) == [-15.0, -10.0, -5.0, 0.0, 5.0, 10.0]
   expect(exponential_buckets(100.0, 1.2, 3)) == [100.0, 120.0, 144.0]
@@ -238,6 +247,7 @@ test "untyped_func exposes an untyped series (UntypedFunc)" {
   expect(t.contains("# TYPE u untyped\nu{k=\"a\"} 2\n")) == true
 }
 
+// go: TestWrapRegisterer
 test "wrap puts a prefix and constant labels on what is made through it (WrapRegistererWith, WrapRegistererWithPrefix)" {
   let r = registry()
   let w = r.wrap(prefix: "app_", labels: {"zone": "b", "region": "a"})
@@ -463,6 +473,8 @@ test "OpenMetrics: counters drop _total from the family, others are unknown (exp
   expect(t.ends_with("xo_metrics_dropped_total 0.0\n# EOF\n")) == true
 }
 
+// go: TestCounterExemplar
+// go: TestHistogramExemplar
 test "exemplars on instruments and their checks (AddWithExemplar, ObserveWithExemplar, newExemplar)" {
   let r = registry()
   let c = r.counter("hits_total", "Hits.", ["path"])
@@ -533,6 +545,7 @@ test "process_collector reports what update read (NewProcessCollector, ProcessCo
   expect(t.contains("app_process_start_time_seconds ")) == true
 }
 
+// go: TestConstNativeHistogram
 test "native_histogram checks the schema and the counts (NewConstNativeHistogram)" {
   match native_histogram(3, 1.0, {1: 2}, {}, 1, 9) {
     Ok(_) => fault("schema 9 passed")
@@ -610,6 +623,7 @@ struct TFamily {
   metric proto "4": List[TMetric] = []
 } derive Proto
 
+// go: TestConstNativeHistogram
 test "the protobuf exposition carries native histograms (TestConstNativeHistogram)" {
   let r = registry()
   let created = Time.from_unix_millis(1719670764123)
@@ -686,6 +700,7 @@ test "/proc parsing as procfs reads it (stat with a spaced command, btime, VmRSS
   }
 }
 
+// go: TestNewPidFileFn
 test "pid_from_file and pid_collector (NewPidFileFn, ProcessCollectorOpts.PidFn)" uses (fs, proc) {
   let path = os.fs.create_temp(".", "pidfile") ?? e => fault("${e}")
   os.fs.write(path, b" 4242\n") ?? e => fault("${e}")
