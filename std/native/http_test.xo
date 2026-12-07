@@ -1933,6 +1933,87 @@ test "the client and server agree on HTTP/1.1 or HTTP/2 by their protocol sets, 
   expect(bad) == []
 }
 
+// net/http's TestStripPasswordFromError (go1.26.11): Go's client error
+// names the URL with its password as *** (url.Error over URL.Redacted);
+// std's ClientErr does not quote the URL, so the property checked is the
+// same one: no password in the error text (an attenuated Net's refusal in
+// place of Go's recording transport, so no DNS)
+test "a client error hides the URL's password, as Go's TestStripPasswordFromError" uses net {
+  let rows: List[Str] = [
+    "http://user:password@dummy.faketld/",
+    "http://user:password@password.faketld/",
+    "http://user:password@dummy.faketld/password",
+    "http://user:pa%2Fssword@dummy.faketld/",
+  ]
+  let c = http.client(os.net.only(["127.0.0.1"]))
+  for u in rows {
+    let got = match c.get(u) {
+      Ok(_) => "ok"
+      Err(e) => "${e}"
+    }
+    expect((u, got != "ok", got.contains("user:pa"), got.contains("ssword@"))) == (u, true, false, false)
+  }
+}
+
+// net/http's TestRequestBadUserAgent and TestRequestBadHostHeader
+// (go1.26.11): a header value's CR and LF go out as spaces (Go's
+// Header.Write); a Host with a newline is refused before a dial, as Go's
+// Client (its Transport's ValidHostHeader check: "http: invalid Host
+// header"), where Go's Request.Write, which std has not, writes it empty
+test "the client's request head keeps a CRLF out, as Go's TestRequestBadUserAgent and TestRequestBadHostHeader" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Chan[Str] = Chan.new(2)
+  scope s {
+    s.group().spawn(fn() {
+      for _ in 0..1 {
+        let c = l.accept().or_fault("accept")
+        let q = c.read(4096).or_fault("read") ?? b""
+        seen.send(q.to_str_lossy())
+        c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").or_fault("write")
+        c.close()
+      }
+    })
+    let c = http.client(os.net)
+    let ua = c.send(http.new_request("GET", "http://${l.addr()}/after").with_header("User-Agent", "evil\r\nX-Evil: evil"))
+    let q1 = match ua {
+      Ok(_) => seen.recv() ?? ""
+      Err(e) => "err: ${e}"
+    }
+    let host = c.send(http.new_request("GET", "http://${l.addr()}/after").with_host("foo.com\nnewline"))
+    let q2 = match host {
+      Ok(_) => seen.recv() ?? ""
+      Err(e) => "err: ${e}"
+    }
+    expect(("user agent", ua is Ok(_), q1.contains("\r\nUser-Agent: evil  X-Evil: evil\r\n"), q1.contains("\r\nX-Evil"))) == ("user agent", true, true, false)
+    expect(("host", q2.ends_with(": http: invalid Host header"))) == ("host", true)
+  }
+}
+
+// net/http's TestPathValueAndPattern (go1.26.11): a Router param is the
+// segment decoded once, a {name...} the rest decoded per segment, and a
+// name the pattern lacks is "" (Go's PathValue); std has no Request.Pattern
+test "Router params as Go's PathValue (TestPathValueAndPattern)" {
+  let rows: List[(Str, Str, List[(Str, Str)])] = [
+    ("/{a}/is/{b}/{c...}", "/now/is/the/time/for/all", [("a", "now"), ("b", "the"), ("c", "time/for/all"), ("d", "")]),
+    ("/names/{name}/{other...}", "/names/%2fjohn/address", [("name", "/john"), ("other", "address")]),
+    ("/names/{name}/{other...}", "/names/john%2Fdoe/there/is%2F/more", [("name", "john/doe"), ("other", "there/is//more")]),
+    ("/names/{name}/{other...}", "/names/n/*", [("name", "n"), ("other", "*")]),
+  ]
+  for (pattern, path, want) in rows {
+    var r = http.router()
+    r.handle(pattern, fn(req: http.Request) {
+      var got: List[Str] = []
+      for (k, _) in want {
+        got.push("${k}=${req.param_opt(k) ?? ""}")
+      }
+      http.text(200, got.join(" "))
+    })
+    let resp = r.call(http.new_request("GET", "http://a${path}"))
+    let w = want.map(fn(p: (Str, Str)) { "${p.0}=${p.1}" }).join(" ")
+    expect((pattern, path, resp.status, resp.body.to_str_lossy())) == (pattern, path, 200, w)
+  }
+}
+
 // net/http's TestCrossOriginProtectionAddTrustedOriginErrors (go1.26.11):
 // which origins AddTrustedOrigin refuses, each the test's own want
 test "cross_origin refuses the trusted origins Go's AddTrustedOrigin does (TestCrossOriginProtectionAddTrustedOriginErrors)" {
