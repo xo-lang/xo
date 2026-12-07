@@ -1367,6 +1367,15 @@ Implementation section. Last verified: 2026-11-24.
 
 ## Measuring
 
+- Checks kept (task #1653, 2026-12-07): `go run ./scripts/faultsites
+  [-kind overflow|shl|divzero] [-top N] FILE...` counts a fault's call
+  sites per function in a native binary's `objdump -d` text or an LLVM
+  `.ll` file (`call` and `invoke`: a function with a landing pad raises
+  through invoke). Keep a build's IR with a clang wrapper as XO_CLANG
+  that copies each `.ll` argument (with `XO_LLVM_SPLIT=1
+  XO_LLVM_LTO=none`). Static counts: native inlining copies a callee's
+  checks into each caller, so compare backends per function or with
+  `XO_PASSES=-inline` (ADR 0793's estimate).
 - Spill report (task #392, 2026-12-02): `xo dev spills FILE.s...` reads
   arm64 assembly and prints one row per innermost loop: `spills reloads
   calls cvt_pairs insns function loop file` (stack stores and loads in

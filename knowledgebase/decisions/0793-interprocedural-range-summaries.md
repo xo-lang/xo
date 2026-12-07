@@ -39,45 +39,43 @@ reach 2%. Not built; this ADR stays Proposed.
 
 ### What LLVM's lead is made of
 
+Corrected 2026-12-07: the first version of this section counted the IR's
+fault calls by `call` only and missed every `invoke` (functions with
+landing pads), so it put the IR and O2 rows too low and credited xo's
+LLVM emitter with proofs it does not make (gotchas/fault-sites-invoke.md;
+counts now from scripts/faultsites, which counts both).
+
 The 53.5% static gap (native 408,792 checks against LLVM's 189,887 over
-the same 189 programs) is mostly not missing proofs. Taken apart on text,
-bufio and httpparse (LLVM 23.1.3 `opt` on xo's IR, one module, no LTO;
-counts are fault call sites):
+the same 189 programs) taken apart on text, bufio and httpparse (LLVM
+23.1.3 `opt` on xo's IR, one module, no LTO; fault call sites):
 
 | | text | bufio | httpparse |
 |---|---|---|---|
 | native binary | 2443 | 1740 | 4240 |
 | native, `XO_PASSES=-inline` | 1674 | 1170 | 3227 |
-| xo's LLVM IR as emitted | 1622 | 1252 | 2457 |
-| after `opt` O2 | 1186 | 1076 | 1841 |
+| xo's LLVM IR as emitted | 2330 | 1724 | 4277 |
+| after `opt` O2 | 1453 | 1260 | 2441 |
 | LLVM binary | 1052 | 883 | 2011 |
 
 - Native inlining copies a callee's checks into each caller (static
   copies, not more checks run): 769 of text's 1391 (55%), 570 of bufio's
   857, 1013 of httpparse's 2229.
-- With inlining off, native and xo's LLVM emitter (compiler/llvm
-  ranges.xo, before LLVM runs) keep about the same checks on text and
-  bufio (+52, -82). On httpparse native keeps 770 more: functions where
-  the LLVM emitter's ranges prove every check and native's prove none
-  (dwline.parse 24, tls12srv.extension 25, tls13srv.extension 24,
-  blake2b_compress_n 45, tzrules.expand 17). That is the largest
-  per-function prize: porting the facts compiler/llvm/ranges.xo uses
-  there into compiler/arm64/ranges.xo.
-- LLVM's O2 removes another 436 on text (176 bufio, 616 httpparse).
-  Taking one pass out at a time (text): ipsccp 99 (the interprocedural
-  part, the same order as the oracle), correlated-propagation 77,
-  instcombine 43, indvars 24, sccp 5; LLVM's own inlining adds 44.
-- The rest is LLVM's backend (text 1186 to 1052; httpparse goes up,
-  1841 to 2011).
+- Without them, native's own ranges already keep fewer checks than xo's
+  LLVM emitter hands LLVM (text 1674 against 2330; native keeps more in
+  4 functions, the IR in 206).
+- LLVM's O2 removes 877 on text (464 bufio, 1836 httpparse). One pass
+  out at a time (text): simplifycfg 302, instcombine 232, ipsccp 126 (the
+  interprocedural part, the same order as the oracle), correlated-
+  propagation 79, indvars 35, sccp 20; LLVM's own inlining adds 55.
+- LLVM's backend removes another 401 on text (377 bufio, 430 httpparse).
 
-Without the inlining copies, text's gap is 622 (1674 to 1052): 52 in
-the emitters' ranges, 436 in O2, 134 in the backend. ipsccp, the
-interprocedural part, is 99 of it (16%); the per-function part is the
-emitter-ranges difference (dominant on httpparse) plus CVP, instcombine
-and indvars-like reasoning. Next: a per-function
-diff of the facts the two range analyses use on dwline.parse and
-tls12srv.extension, then port the missing ones with the functions as
-codegen tests.
+Fault call sites are a proxy: simplifycfg and the backend can fold or
+merge fault paths as well as prove checks away. The per-function prize
+is therefore what instcombine (known bits of the operands), CVP and
+indvars prove, and how much of simplifycfg's and the backend's share is
+proof rather than merging; the next measure counts the overflow
+intrinsics left (`llvm.s*.with.overflow` whose overflow bit is still
+used) instead of call sites.
 
 ## Decision
 
@@ -96,6 +94,6 @@ not like for like: native inlining copies checks, so compare with
 
 ## Alternatives
 
-- The per-function work above (the LLVM emitter's facts in native
-  ranges), which moves more checks than this ADR would.
+- The per-function work above (the facts LLVM's instcombine, CVP and
+  indvars use, task #1662), which moves more checks than this ADR would.
 - A guard at the one call site that matters (as num.layout's, 51182e0b00).
