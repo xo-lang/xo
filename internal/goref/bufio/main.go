@@ -128,7 +128,77 @@ func run(size int, ops []string, data []byte) string {
 	return "ok " + strings.Join(out, ";")
 }
 
+// scan is Go's Scanner with split over data: each token hexed, joined by
+// ";", then "!" and Go's error text when Err is not nil (too long).
+func scan(max int, split string, data []byte) string {
+	var fn bufio.SplitFunc
+	switch split {
+	case "bytes":
+		fn = bufio.ScanBytes
+	case "runes":
+		fn = bufio.ScanRunes
+	case "lines":
+		fn = bufio.ScanLines
+	case "words":
+		fn = bufio.ScanWords
+	default:
+		if len(split) < 2 || split[0] != 'x' {
+			return ""
+		}
+		b, err := hex.DecodeString(split[1:])
+		if err != nil || len(b) != 1 {
+			return ""
+		}
+		d := b[0]
+		fn = func(data []byte, atEOF bool) (int, []byte, error) {
+			if i := bytes.IndexByte(data, d); i >= 0 {
+				return i + 1, data[:i], nil
+			}
+			if atEOF && len(data) > 0 {
+				return len(data), data, nil
+			}
+			return 0, nil, nil
+		}
+	}
+	s := bufio.NewScanner(bytes.NewReader(data))
+	s.Split(fn)
+	if max > 0 {
+		s.Buffer(make([]byte, max), max)
+	}
+	var out []string
+	for s.Scan() {
+		out = append(out, hex.EncodeToString(s.Bytes()))
+	}
+	a := "ok " + strings.Join(out, ";")
+	if err := s.Err(); err != nil {
+		a += "!" + err.Error()
+	}
+	return a
+}
+
 func answer(kind string, in []byte) (string, bool) {
+	if kind == "scan" {
+		// MAX:SPLIT:DATA: MAX 0 is Go's default 64 KiB, SPLIT is bytes,
+		// runes, lines, words or x<hex byte> (a custom split on that byte)
+		i := bytes.IndexByte(in, ':')
+		if i < 0 {
+			return "", false
+		}
+		max, err := strconv.Atoi(string(in[:i]))
+		if err != nil || max < 0 {
+			return "", false
+		}
+		rest := in[i+1:]
+		j := bytes.IndexByte(rest, ':')
+		if j < 0 {
+			return "", false
+		}
+		a := scan(max, string(rest[:j]), rest[j+1:])
+		if a == "" {
+			return "", false
+		}
+		return a, true
+	}
 	if kind != "ops" {
 		return "", false
 	}
