@@ -5023,10 +5023,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   var fi = 0
   while fi < ik.len() {
     if !valid_field_name(ik[fi]) {
-      return cfail(1, op + " " + go_quote(url) + ": net/http: invalid header field name " + go_quote(ik[fi]))
+      return cfail(1, op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field name " + go_quote(ik[fi]))
     }
     if !valid_field_value(iv[fi]) {
-      return cfail(1, op + " " + go_quote(url) + ": net/http: invalid header field value for " + go_quote(ik[fi]))
+      return cfail(1, op + " " + go_quote(strip_password(url)) + ": net/http: invalid header field value for " + go_quote(ik[fi]))
     }
     fi += 1
   }
@@ -5066,7 +5066,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     // HTTP/1 without a proxy sends an empty Host instead, for Unix socket
     // addresses, which this client does not dial)
     if !valid_host_header(sent_host) {
-      return cfail(1, op + " " + go_quote(raw) + ": http: invalid Host header")
+      return cfail(1, op + " " + go_quote(strip_password(raw)) + ": http: invalid Host header")
     }
     let https = u.scheme == "https"
     let port = if !uport.is_empty() { uport } else if https { "443" } else { "80" }
@@ -5076,10 +5076,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       // Location
       if !netpolicy.admits(lists, name, port) {
         let hn = if scan.find(name, ":", 0) >= 0 { "[" + name + "]" } else { name }
-        return cfail(4, op + " " + go_quote(last_loc) + ": denied by Net.only: redirect to " + hn + ":" + port)
+        return cfail(4, op + " " + go_quote(strip_password(last_loc)) + ": denied by Net.only: redirect to " + hn + ":" + port)
       }
     }
-    let q = go_quote(raw)
+    let q = go_quote(strip_password(raw))
     if u.scheme != "http" && !https {
       return cfail(4, op + " " + q + ": unsupported protocol scheme " + go_quote(u.scheme))
     }
@@ -5240,7 +5240,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         if hclient.retry(r) && !src.is_empty() {
           // a streamed body cannot be sent again (Go's error without
           // Request.GetBody)
-          return cfail(4, op + " " + go_quote(raw) + ": http2: Transport: cannot retry err after Request.Body was written; define Request.GetBody to avoid this error")
+          return cfail(4, op + " " + go_quote(strip_password(raw)) + ": http2: Transport: cannot retry err after Request.Body was written; define Request.GetBody to avoid this error")
         }
         if hclient.retry(r) {
           // the server did not take the request on the pooled connection:
@@ -5367,7 +5367,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       // max_redirects followed (the spec's "up to 10"; Go's
       // defaultCheckRedirect counts requests, so it follows 9): the error
       // names the Location
-      return cfail(4, op + " " + go_quote(last_loc) + ": stopped after ${max_redirects} redirects")
+      return cfail(4, op + " " + go_quote(strip_password(last_loc)) + ": stopped after ${max_redirects} redirects")
     }
     // the Referer: this request's URL (url.URL.String)
     referer = u.scheme + "://" + u.host + escape_path(u.path)
@@ -5381,7 +5381,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     let lhash = scan.find(loc, "#", 0)
     let lu = neturl.url_parse(if lhash >= 0 { rawb.str_slice(loc, 0, lhash) } else { loc }, false)
     if !lu.ok {
-      return cfail(4, op + " " + go_quote(raw) + ": failed to parse Location header " + go_quote(loc) + ": parse " + go_quote(loc) + ": " + lu.err)
+      return cfail(4, op + " " + go_quote(strip_password(raw)) + ": failed to parse Location header " + go_quote(loc) + ": parse " + go_quote(loc) + ": " + lu.err)
     }
     loc_abs = !lu.scheme.is_empty()
     if scan.find(loc, ":", 0) >= 0 && !loc.starts_with("/") {
@@ -5414,6 +5414,34 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
 
 /// httpguts.ValidHostHeader: every byte in the Host header's set (the
 /// server's malformed Host check uses the same class).
+/// Go's stripPassword (client.go): the URL with its userinfo's password
+/// shown as *** ("user:***@host"), for a client error's text; a URL with
+/// no password, or none parsed, is as given (task #1658).
+pub fn strip_password(raw: Str) -> Str {
+  let s = scan.find(raw, "://", 0)
+  if s < 0 {
+    return raw
+  }
+  let start = s + 3
+  var end = raw.len()
+  for ch in ["/", "?", "#"] {
+    let i = scan.find(raw, ch, start)
+    if i >= 0 && i < end {
+      end = i
+    }
+  }
+  let auth = rawb.str_slice(raw, start, end)
+  let at = rfind(auth.bytes(), 64, auth.len())
+  if at < 0 {
+    return raw
+  }
+  let colon = scan.find(rawb.str_slice(auth, 0, at), ":", 0)
+  if colon < 0 {
+    return raw
+  }
+  rawb.str_slice(raw, 0, start + colon) + ":***" + rawb.str_slice(raw, start + at, raw.len())
+}
+
 /// httpguts.ValidHeaderFieldName: a non-empty token.
 fn valid_field_name(k: Str) -> Bool {
   if k.is_empty() {

@@ -1,5 +1,24 @@
 # std/http changes
 
+## 2026-12-07: security: a client error shows a redirect URL's password as ***, as Go's
+
+- Kind: security
+- Commit: this push
+- Found by: task #1658 (from task #1652's TestStripPasswordFromError)
+- Go reference: net/http client.go stripPassword (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a client error hides the URL's password, as Go's TestStripPasswordFromError" (fails before the fix: the error showed user:password@)
+
+A client error that quotes a URL followed through a redirect (an
+unsupported scheme, too many redirects, a Location that fails to parse, a
+redirect Net.only refuses) quoted it as given, so a `Location` with a
+password put that password into the error text, and from there into logs.
+The URL is now quoted with the password as `***` (`user:***@host`), as Go's
+client does. A request's own URL never showed it: its userinfo becomes basic
+auth before the request is made.
+
+- Remote trigger: a server the client is sent to (or redirected to) answers with a Location holding a password; the program logs the error.
+
 ## 2026-12-07: security: the client refuses an invalid field name or value before it dials, as Go's Transport
 
 - Kind: security

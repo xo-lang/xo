@@ -1955,26 +1955,55 @@ test "a request's cookies by name, as Go's TestRequestCookiesByName" {
   }
 }
 
-// net/http's TestStripPasswordFromError (go1.26.11): Go's client error
-// names the URL with its password as *** (url.Error over URL.Redacted);
-// std's dial error does not quote the URL, so the property checked is the
-// same one: no password in the error text (an error that quotes the URL,
-// an invalid Host or field, still shows it: task #1658) (an attenuated Net's refusal in
-// place of Go's recording transport, so no DNS)
+// net/http's TestStripPasswordFromError (go1.26.11): a client error never
+// shows a URL's password. A request URL's userinfo goes into basic auth
+// before the request is made, so the refusals that quote the URL (an invalid
+// field or Host, in place of Go's recording transport) name it without the
+// userinfo, where Go's shows user:***@; a dial refusal names none. A
+// redirect's Location keeps its userinfo, and an error on that hop shows it
+// as user:***@, as Go's stripPassword (task #1658: it showed the password)
 test "a client error hides the URL's password, as Go's TestStripPasswordFromError" uses net {
-  let rows: List[Str] = [
-    "http://user:password@dummy.faketld/",
-    "http://user:password@password.faketld/",
-    "http://user:password@dummy.faketld/password",
-    "http://user:pa%2Fssword@dummy.faketld/",
+  let rows: List[(Str, Str)] = [
+    ("http://user:password@dummy.faketld/", "http://dummy.faketld/"),
+    ("http://user:password@password.faketld/", "http://password.faketld/"),
+    ("http://user:password@dummy.faketld/password", "http://dummy.faketld/password"),
+    ("http://user:pa%2Fssword@dummy.faketld/", "http://dummy.faketld/"),
   ]
-  let c = http.client(os.net.only(["127.0.0.1"]))
-  for u in rows {
-    let got = match c.get(u) {
-      Ok(_) => "ok"
+  let c = http.client(os.net)
+  let fenced = http.client(os.net.only(["127.0.0.1"]))
+  for (u, want) in rows {
+    let field = match c.send(http.new_request("GET", u).with_header("A b", "v")) {
+      Ok(_) => "sent"
       Err(e) => "${e}"
     }
-    expect((u, got != "ok", got.contains("user:pa"), got.contains("ssword@"))) == (u, true, false, false)
+    let dial = match fenced.get(u) {
+      Ok(_) => "sent"
+      Err(e) => "${e}"
+    }
+    expect(field) == "invalid URL: Get \"${want}\": net/http: invalid header field name \"A b\""
+    expect((u, dial != "sent", dial.contains("user:pa"), dial.contains("ssword@"))) == (u, true, false, false)
+  }
+  let redirects: List[(Str, Str)] = [
+    ("ftp://user:password@dummy.faketld/x", "ftp://user:***@dummy.faketld/x"),
+    ("ftp://user:pa%2Fssword@dummy.faketld/", "ftp://user:***@dummy.faketld/"),
+    ("ftp://user@dummy.faketld/", "ftp://user@dummy.faketld/"),
+    ("ftp://dummy.faketld/a@b:c", "ftp://dummy.faketld/a@b:c"),
+  ]
+  for (loc, want) in redirects {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    var r = http.router()
+    r.handle("/", fn(req: http.Request) -> http.Response {
+      http.Response{status: 302, headers: {"Location": loc}, body: b""}
+    })
+    let hs = http.server(l, r)
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let got = match c.get("http://${l.addr()}/") {
+        Ok(_) => "sent"
+        Err(e) => "${e}"
+      }
+      expect(got) == "protocol error: Get \"${want}\": unsupported protocol scheme \"ftp\""
+    }
   }
 }
 
