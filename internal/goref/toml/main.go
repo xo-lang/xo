@@ -4,7 +4,10 @@
 //
 //   - decode: the input is TOML text; Unmarshal into an any, the answer
 //     "err" and the error's row when it fails (DecodeError.Position), else
-//     json.Marshal of the value (a time as its text).
+//     json.Marshal of the value (a time as its text; "jsonerr" when it
+//     holds a NaN or an infinite float, which JSON cannot write).
+//   - nonfinite: "yes" when the document's decoded value holds a NaN or an
+//     infinite float, else "no".
 //   - encode: the input is JSON text; json.Unmarshal into an any, Marshal
 //     as TOML of it, the answer "err" when either fails.
 //   - strict: the input is TOML text; a Decoder with
@@ -20,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 
@@ -55,6 +59,15 @@ func answer(kind string, in []byte) string {
 			return "jsonerr"
 		}
 		return string(j)
+	case "nonfinite":
+		var v any
+		if toml.Unmarshal(in, &v) != nil {
+			return "no"
+		}
+		if nonFinite(v) {
+			return "yes"
+		}
+		return "no"
 	case "encode":
 		// Numbers keep ints as ints, as Xo's json.Value does (Go's plain
 		// json.Unmarshal into an any makes every number a float64, and
@@ -90,6 +103,28 @@ func answer(kind string, in []byte) string {
 		return "err other"
 	}
 	return ""
+}
+
+// nonFinite is whether v holds a NaN or an infinite float64, which JSON
+// cannot write (std/toml's to_json is JSON and refuses them).
+func nonFinite(v any) bool {
+	switch c := v.(type) {
+	case float64:
+		return math.IsNaN(c) || math.IsInf(c, 0)
+	case map[string]any:
+		for _, x := range c {
+			if nonFinite(x) {
+				return true
+			}
+		}
+	case []any:
+		for _, x := range c {
+			if nonFinite(x) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // intness is v with a json.Number that is an integer given as int64, and

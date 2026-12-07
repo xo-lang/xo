@@ -26,13 +26,29 @@
 //	                                                    text truncates fractional seconds to its precision; std
 //	                                                    keeps the document's RFC 3339 text, as spec/std.md 19
 //	                                                    says, so the value models differ, not the parse
+//	documents holding inf or nan                         std/toml's to_json is a JSON text, which cannot
+//	                                                    hold a non-finite float (json.encode writes null),
+//	                                                    and it refuses the document; go-toml's Unmarshal
+//	                                                    into any holds +Inf, -Inf and NaN (TestMarshalFloats)
 //	toml_testgen_test.go, toml_testgen_support_test.go  the 666 generated cases of toml-test v1.5.0's
 //	                                                    documents, already the corpus tomltest
 //	unmarshaler_internal_test.go, audit_flags_test.go   tests of unexported internals
 //	fuzz_test.go                                        fuzz targets, no documents
-//	fast_test.go                                        reflect-type tables, no documents
 //	example_*_test.go                                   runnable examples
-//	marshaler.go behaviour of custom Marshaler/TextMarshaler (the tests' values are Go types)
+//	TestUnmarshalRichDocIntoNamedKeyMap                 reads benchmark/benchmark.toml from disk, no literal
+//	the local time and date tests (TestLocalDate_String,   go-toml's toml.LocalDate, LocalTime and
+//	TestLocalDate_MarshalText, TestLocalDate_UnmarshalMarshalText,   LocalDateTime are Go types; std/toml
+//	TestLocalTime_*, TestLocalDateTime_*)                  keeps a document's RFC 3339 text (spec 19)
+//	TestMarshalTextMarshaler_*, TestMarshalerInterface*,   Go interfaces and error types on Go values;
+//	TestEncodeToBrokenWriter, TestDecodeReaderError,        std's encoder writes from a json.Value
+//	TestDecoderReadError, TestMarshalElementErrors,
+//	TestMarshalRootErrors, TestMarshalNestedTableValueError,
+//	TestMarshalInlineTableKeyError, TestMarshalOmitemptyUncommonKind,
+//	TestMarshalUint64Overflow, TestMarshalMapKeysMore,
+//	TestMarshalStringEscapes, TestEncoderOmitzero*
+//	TestDecodeError_Accessors, TestAuditDecodeErrorTypes    DecodeError's accessors and types
+//	TestUnmarshalInvalidTarget                             Go target types
+//	TestKeyLocationEmptyKeyPanics                          a panic
 package main
 
 import (
@@ -72,6 +88,7 @@ var testFiles = map[string]string{
 	"compliance_corners_test.go":     "the compliance suite's corner documents",
 	"unmarshaler_astgeneric_test.go": "decoding into interface-typed fields",
 	"errors_test.go":                 "DecodeError's documents and positions",
+	"fast_test.go":                   "a simple document; its other tests are reflect-type tables",
 }
 
 // kase is one document and the Go test that holds it.
@@ -146,9 +163,10 @@ func main() {
 }
 
 // documents reads the test files: each Test* function's TOML-looking
-// strings, deduplicated by text, that the reference decodes or refuses
-// with a position. The classification asks internal/goref/toml, so the
-// generator needs no go-toml import of its own.
+// strings, deduplicated by (test, text) so every test that holds a document
+// cites it (scripts/gotestparity matches a test to its citations), that the
+// reference decodes or refuses with a position. The classification asks
+// internal/goref/toml, so the generator needs no go-toml import of its own.
 func documents(dir, ref string) []kase {
 	var out []kase
 	seen := map[string]bool{}
@@ -190,10 +208,15 @@ func documents(dir, ref string) []kase {
 					// them to its precision; std keeps the document's text
 					return true
 				}
-				if seen[s] {
+				if string(ask(ref, "nonfinite", []byte(s))) == "yes" {
+					// std/toml's to_json is a JSON text, which cannot hold a
+					// non-finite float, and refuses the document
 					return true
 				}
-				seen[s] = true
+				if seen[fd.Name.Name+"\x00"+s] {
+					return true
+				}
+				seen[fd.Name.Name+"\x00"+s] = true
 				out = append(out, kase{name: fd.Name.Name, doc: s})
 				return true
 			})
@@ -286,10 +309,24 @@ func corpus(decs []decCase, encs []encCase) string {
 	b.WriteString("// Skipped, with reasons:\n")
 	b.WriteString("//   TestIssue710's documents: go-toml's any decode holds a toml.LocalTime whose text\n")
 	b.WriteString("//     truncates fractional seconds; std keeps the document's RFC 3339 text (spec 19)\n")
+	b.WriteString("//   documents holding inf or nan: std/toml's to_json is a JSON text, which cannot\n")
+	b.WriteString("//     hold a non-finite float (json.encode writes null), and refuses the document;\n")
+	b.WriteString("//     go-toml's Unmarshal into any holds +Inf, -Inf and NaN (TestMarshalFloats)\n")
 	b.WriteString("//   toml_testgen_test.go, toml_testgen_support_test.go: toml-test v1.5.0's 666 generated\n")
 	b.WriteString("//     cases, already the corpus tomltest\n")
 	b.WriteString("//   unmarshaler_internal_test.go, audit_flags_test.go: unexported internals\n")
-	b.WriteString("//   fuzz_test.go: fuzz targets; fast_test.go: reflect-type tables, no documents\n")
+	b.WriteString("//   fuzz_test.go: fuzz targets; example_*_test.go: runnable examples\n")
+	b.WriteString("//   TestUnmarshalRichDocIntoNamedKeyMap: reads benchmark/benchmark.toml, no literal\n")
+	b.WriteString("//   the local date and time tests (TestLocalDate_*, TestLocalTime_*, TestLocalDateTime_*):\n")
+	b.WriteString("//     go-toml's LocalDate, LocalTime and LocalDateTime are Go types; std/toml keeps\n")
+	b.WriteString("//     a document's RFC 3339 text (spec 19)\n")
+	b.WriteString("//   the marshaler interface, encoder omitzero, error-type and Go-target tests\n")
+	b.WriteString("//     (TestMarshalTextMarshaler_*, TestMarshalerInterface*, TestEncoderOmitzero*,\n")
+	b.WriteString("//     TestMarshal*Errors, TestEncodeToBrokenWriter, TestDecodeReaderError,\n")
+	b.WriteString("//     TestDecoderReadError, TestMarshalStringEscapes, TestMarshalMapKeysMore,\n")
+	b.WriteString("//     TestMarshalUint64Overflow, TestDecodeError_Accessors, TestAuditDecodeErrorTypes,\n")
+	b.WriteString("//     TestUnmarshalInvalidTarget, TestKeyLocationEmptyKeyPanics): Go interfaces,\n")
+	b.WriteString("//     types and panics, where std's side is a json.Value\n")
 	b.WriteString("//   example_*_test.go: runnable examples\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/tomlgotests -write\n")
 	b.WriteString("\nuse std/json\nuse std/toml\n\n")
