@@ -1,5 +1,25 @@
 # std/time changes
 
+## 2026-12-06: fix: Duration.abs saturates, and a yearless layout is an error, not a fault (task #1640)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the corpus's two named differences (task #1632): TestDurationAbs's
+  minimum Int, and parseTests's five rows whose layout has no year
+- Go reference: time.Duration.Abs returns the maximum for the minimum;
+  time.Parse reads a layout without a year as year 0
+- Test: internal/stdtest/testdata/corpus/timegotests's dabs rows (the minimum
+  row was skipped when the corpus found the fault) and its yearless parse
+  rows; std/timego_test.xo's yearless check
+- Shipped in: not yet released
+- Timing: none
+
+`Duration.abs` of `-2^63` ns is `2^63-1` ns, as Go's `Duration.Abs`: the
+native prelude's `duration_abs` does it where the method fell back to
+`Int.abs` and faulted. A layout without a year keeps returning a
+`ParseErr` (Go's `time.Parse` reads year 0, outside what a `Time` holds;
+spec/std.md 67 and std/changes/timego.md say so): an error, not a fault.
+
 ## 2026-12-06: test: Go's time package's own table tests as a corpus (task #1632)
 
 - Kind: test
