@@ -87,3 +87,9 @@ NoSecrets, NoStdio), and an edit build met userfs.keyring's tree pending.
 Fix: declare_dump_roots also roots RealSecrets and the stores it returns
 (and the Fake ones in a test build). A new llrt record a program's Os can
 hold belongs in that list.
+Except for a windows target (25e235c12e, 0.59.1 cut): rooting RealSecrets
+there put RealDpapi's CryptProtectData thunk in std's windows store
+(RealSecrets.dpapi reaches it through the Dpapi interface), and
+TestSepcompWindowsProgramThunks lost the call only a program makes
+(task #597); the keyring and keychain are other systems'. A windows edit
+of a program with an Os literal still rebuilds that one tree.
