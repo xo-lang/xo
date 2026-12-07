@@ -259,7 +259,7 @@ struct TestOpts {
 
 /// Whether the run takes test t: --run's text and the --watch selection.
 fn selected(o: TestOpts, t: TestInfo) -> Bool {
-  if o.fuzz && !(t.prop && t.skip.is_empty() && (t.effects.is_empty() || fuzz_fakes(t) || (o.real && fuzz_peer(t))) && run_matches(o.fuzz_pat, t.name)) {
+  if o.fuzz && !(t.prop && t.skip.is_empty() && (t.effects.is_empty() || fuzz_fakes(t) || (o.real && (fuzz_peer(t) || fuzz_pty(t)))) && run_matches(o.fuzz_pat, t.name)) {
     return false
   }
   run_matches(o.run, t.name) && (o.only.is_empty() || o.only.contains(t.name))
@@ -277,6 +277,23 @@ fn fuzz_peer(t: TestInfo) -> Bool {
   }
   for e in t.effects {
     if e != "net" && e != "net.listen" && e != "net.dial" && e != "sync" && e != "rand" && e != "clock" {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether `xo test --fuzz --real` runs property test t of std/pty though
+/// it starts a process (task #1543, the pty harness's retirement): a
+/// pseudo-terminal has no fake, so its property spawns /bin/cat on a real
+/// one; proc is admitted for that module only, with the effects a peer
+/// property may name, and nothing else.
+fn fuzz_pty(t: TestInfo) -> Bool {
+  if !t.prop || (t.module != "native/pty" && t.module != "std/pty") {
+    return false
+  }
+  for e in t.effects {
+    if e != "proc" && e != "sync" && e != "rand" && e != "clock" {
       return false
     }
   }

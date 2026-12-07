@@ -211,6 +211,17 @@ could hold; and `--fuzz` admits only the fakes (rand, clock) and, under
 so a property can neither declare nor run it. Its generator's coverage
 check, TestPtyFuzzCases, needs no xo.
 
+Addendum (2026-12-06, task #1543): the pty exception ends. `fuzz_pty`
+admits `proc` (with sync, rand and clock) under `--fuzz --real` for a
+property of std/pty only, and std/pty_test.xo's property draws the
+harness's cases from testing.Gen: a size of any Int (hostile, edges, up
+to 2**17, any) whose fields come back as their low 16 bits, raw bytes of
+every value through /bin/cat read with a drawn max, and printable cooked
+lines echoed twice with CR LF, up to 8 on one terminal so set_raw changes
+both ways. The cases check themselves (no Go reference program), and a
+failing one shrinks and replays from its seed. ptyfuzz_test.go is
+removed; stdproven's pty harness is std/pty_test.xo.
+
 ## Stages and the migration of every harness
 
 - **A** Gen and testing.hostile_*, with tests. Built 2026-11-23:

@@ -27,7 +27,12 @@ func TestFuzzHarnessesExist(t *testing.T) {
 	}
 	named := regexp.MustCompile(`\{"(Test[A-Za-z0-9]+Fuzz)", "XO_`).FindAllSubmatch(src, -1)
 	if len(named) == 0 {
-		t.Fatal("scripts/stdproven/main.go names no fuzz harness: the pattern no longer matches its harnesses table")
+		// task #1543 retired the last Go harness (pty): every harness is
+		// a std test file now, so the table names .xo files only
+		if !regexp.MustCompile(`\{"std/[a-z0-9_/]+_test\.xo", ""\}`).Match(src) {
+			t.Fatal("scripts/stdproven/main.go names no fuzz harness: the pattern no longer matches its harnesses table")
+		}
+		return
 	}
 	files, err := filepath.Glob(filepath.Join(root, "internal", "stdtest", "*_test.go"))
 	if err != nil || len(files) == 0 {

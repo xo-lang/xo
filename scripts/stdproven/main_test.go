@@ -225,8 +225,16 @@ func TestEveryFuzzHasHarness(t *testing.T) {
 			t.Errorf("harness test %s is in no internal/stdtest/*_test.go file", name)
 		}
 	}
-	if n == 0 && len(named) > 0 {
-		t.Fatalf("found no fuzz tests in internal/stdtest, %d harnesses name one", len(named))
+	// only Go harnesses (a TestXxxFuzz) need one: since task #1543 retired
+	// pty's, the last, every harness names a std test file
+	goNamed := 0
+	for name := range named {
+		if strings.HasSuffix(name, "Fuzz") {
+			goNamed++
+		}
+	}
+	if n == 0 && goNamed > 0 {
+		t.Fatalf("found no fuzz tests in internal/stdtest, %d harnesses name one", goNamed)
 	}
 }
 

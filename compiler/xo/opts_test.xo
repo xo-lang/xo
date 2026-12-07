@@ -137,6 +137,18 @@ test "a fuzz run --real admits a peer property's net and sync, and no other effe
   expect(selected(TestOpts{fuzz: true}, udp)) == false
 }
 
+// Task #1543: --fuzz --real admits proc for std/pty's property only (the
+// pty harness's retirement: a pseudo-terminal has no fake).
+test "a fuzz run --real admits proc for std/pty's property only" {
+  let pty = TestInfo{index: 0, name: "a pty property", module: "native/pty", dir: "", loc: "", prop: true, effects: ["proc"]}
+  expect(selected(TestOpts{fuzz: true, real: true}, pty)) == true
+  expect(selected(TestOpts{fuzz: true}, pty)) == false
+  let other = TestInfo{index: 1, name: "another module's process property", module: "native/proc", dir: "", loc: "", prop: true, effects: ["proc"]}
+  expect(selected(TestOpts{fuzz: true, real: true}, other)) == false
+  let fsy = TestInfo{index: 2, name: "a pty property that also reads files", module: "native/pty", dir: "", loc: "", prop: true, effects: ["proc", "fs"]}
+  expect(selected(TestOpts{fuzz: true, real: true}, fsy)) == false
+}
+
 test "real_words names no real effect for a property on the fakes, and the effects of a peer property (task #1592)" {
   let fakes = TestInfo{index: 0, name: "fuzz clock", module: "", dir: "", loc: "", prop: true, effects: ["clock"]}
   expect(real_words(fakes)) == []

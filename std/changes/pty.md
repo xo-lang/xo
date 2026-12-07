@@ -1,5 +1,17 @@
 # std/pty changes
 
+## 2026-12-06: test: the fuzz harness as a property
+
+- Kind: test
+- Commit: this push
+- Found by: task #1543 (decision 0764 stage F)
+- Go reference: github.com/creack/pty v1.1.24's Winsize (uint16 fields)
+- Measured: no speed claim
+- Test: std/pty_test.xo "std/pty keeps a size's low 16 bits and carries raw bytes and cooked lines through cat, as creack/pty and the line discipline (task #1543)"
+
+internal/stdtest/ptyfuzz_test.go's cases (sizes of any Int, raw bytes of every value, printable cooked lines) are now a
+property `xo test --fuzz --real` runs and shrinks; the module's behavior is unchanged.
+
 ## 2026-11-24: feature: effects kept in a --ring binary's effect ring
 
 - Kind: feature

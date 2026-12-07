@@ -9,6 +9,7 @@
 // (knowledgebase/gotchas/pty-darwin-master-and-ctty.md).
 
 use std/task
+use std/testing
 
 /// Everything the terminal's side wrote until the end (every holder of
 /// the slave closed it), as text.
@@ -288,4 +289,109 @@ test "a child's long output reads in linear time (scaling guard: output)" uses (
   })
   expect(r) == Ok(2000000)
   expect(os.clock.now() - t0 < 2s) == true
+}
+
+// The pty fuzz harness as a property (task #1543; it was
+// internal/stdtest/ptyfuzz_test.go, task #705). std/pty parses nothing, so
+// its cases are what a hostile caller or child could do to a real terminal
+// with /bin/cat on the slave: a size of any Int whose fields come back as
+// their low 16 bits (creack's Winsize takes uint16(x) and the kernel keeps
+// struct winsize), raw bytes of every value that come back unchanged, read
+// with a drawn max, and a printable cooked line that comes back twice with
+// CR LF (the line discipline's echo, then cat's). A case is up to 8 of
+// them on one terminal in the drawn order, so set_raw changes both ways.
+// It starts a process: `xo test --fuzz --real` runs it.
+
+const PTY_EDGES: List[Int] = [0, 1, 24, 80, 65535, 65536, 65537, -1, -65536]
+const PTY_MAXES: List[Int] = [1, 2, 7, 64, 255, 256, 4096, 65536, 1048576]
+
+/// A size field as the harness drew it: hostile, an edge, up to 2**17, or
+/// any Int.
+fn pty_field(g: testing.Gen) -> Int {
+  match g.int_in(0, 3) {
+    0 => g.pick(testing.hostile_ints())
+    1 => g.pick(PTY_EDGES)
+    2 => g.int_in(0, 131071)
+    _ => g.int()
+  }
+}
+
+/// Reads until n bytes came (or the end), at most max a read.
+fn pty_read_n(p: Pty, n: Int, max: Int) -> Bytes ! ProcErr uses proc {
+  var b = BytesBuilder.new()
+  while b.len() < n {
+    match p.read(max)? {
+      Some(x) => b.write(x)
+      None => return b.freeze()
+    }
+  }
+  b.freeze()
+}
+
+test "std/pty keeps a size's low 16 bits and carries raw bytes and cooked lines through cat, as creack/pty and the line discipline (task #1543)" for g: testing.Gen uses proc {
+  let (p, c) = start(os.proc, os.proc.cmd("/bin/cat"), Attach.All, Some(Size{rows: 24, cols: 80})).or_fault("start cat")
+  var raw = false
+  var bad = ""
+  for i in 0..g.int_in(1, 8) {
+    let k = g.int_in(0, 7)
+    if k < 2 {
+      let r = pty_field(g)
+      let co = pty_field(g)
+      let x = pty_field(g)
+      let y = pty_field(g)
+      p.set_size(Size{rows: r, cols: co, x_pixels: x, y_pixels: y}).or_fault("set_size")
+      let got = p.size().or_fault("size")
+      if got != (Size{rows: r & 65535, cols: co & 65535, x_pixels: x & 65535, y_pixels: y & 65535}) {
+        bad = "op ${i}: size ${r} ${co} ${x} ${y}: got ${got.rows} ${got.cols} ${got.x_pixels} ${got.y_pixels}"
+        break
+      }
+      continue
+    }
+    if (k < 6) != raw {
+      raw = k < 6
+      p.set_raw(raw).or_fault("set_raw")
+    }
+    let max = g.pick(PTY_MAXES)
+    if k < 6 {
+      var d = b""
+      if g.chance(12) {
+        // every byte value in one write
+        var all = BytesBuilder.new()
+        for v in 0..256 {
+          all.write_byte(UInt8(v))
+        }
+        d = all.freeze()
+      } else {
+        d = g.bytes(if g.chance(10) { 2048 } else { 256 })
+      }
+      if d.is_empty() {
+        continue
+      }
+      p.write(d).or_fault("write raw")
+      let got = pty_read_n(p, d.len(), max).or_fault("read raw")
+      if got != d {
+        bad = "op ${i}: raw ${d.len()} bytes, max ${max}: got ${got.len()} bytes ${got.to_hex()}, want ${d.to_hex()}"
+        break
+      }
+    } else {
+      var line = BytesBuilder.new()
+      for _ in 0..g.int_in(0, 200) {
+        line.write_byte(UInt8(g.int_in(32, 126)))
+      }
+      let l = line.freeze().to_str_lossy()
+      p.write((l + "\n").bytes()).or_fault("write cooked")
+      let want = l + "\r\n" + l + "\r\n"
+      let got = pty_read_n(p, want.len(), max).or_fault("read cooked")
+      if got.to_str_lossy() != want {
+        bad = "op ${i}: cooked ${l.len()} bytes, max ${max}: got ${got.to_hex()}, want the line twice with CR LF: ${l}"
+        break
+      }
+    }
+  }
+  p.close()
+  c.kill()
+  let _w = c.wait().ignore_err("killed: its status is not the point")
+  if !bad.is_empty() {
+    fault(bad)
+  }
 }
