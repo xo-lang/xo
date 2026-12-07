@@ -4924,6 +4924,48 @@ fn jar_keep(put: List[fn(Str, List[Str])], raw: Str, headers: List[Str]) {
   }
 }
 
+/// The host of a URL's host field as Go's URL.Hostname reads it: a valid
+/// port (":" and digits) dropped, an IPv6 literal's brackets dropped,
+/// ASCII lower case (idna's lookup mapping on an ASCII name).
+fn redirect_hostname(h0: Str) -> Str {
+  var h = h0
+  let colon = h.rfind(":") ?? -1
+  if colon >= 0 {
+    var digits = true
+    for b in h[colon + 1..].bytes() {
+      if b < 48 || b > 57 {
+        digits = false
+      }
+    }
+    if digits {
+      h = h[..colon]
+    }
+  }
+  if h.starts_with("[") && h.ends_with("]") {
+    h = h[1..h.len() - 1]
+  }
+  h.to_lower()
+}
+
+/// Whether a redirect from the initial host ihost to dhost keeps the
+/// sensitive header fields (Authorization, Cookie and the others): Go's
+/// shouldCopyHeaderOnRedirect, dhost's name the initial name or a
+/// subdomain of it, whatever the ports and schemes (task #1643,
+/// net/http's TestShouldCopyHeaderOnRedirect; before, any other host
+/// field, a port included, dropped them). An IPv6 or zoned name is never
+/// a subdomain.
+pub fn copy_on_redirect(ihost: Str, dhost: Str) -> Bool {
+  let i = redirect_hostname(ihost)
+  let d = redirect_hostname(dhost)
+  if d == i {
+    return true
+  }
+  if d.contains(":") || d.contains("%") {
+    return false
+  }
+  d.len() > i.len() + 1 && d.ends_with("." + i)
+}
+
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
 pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "") -> CResult {
   if !valid_method(m) {
@@ -5007,8 +5049,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     if !has_ihost {
       ihost = u.host
       has_ihost = true
-    } else if ihost != u.host {
-      // another host: Authorization and cookies are not sent there
+    } else if !copy_on_redirect(ihost, u.host) {
+      // neither the initial host nor a subdomain of it: Authorization
+      // and cookies are not sent there (Go's shouldCopyHeaderOnRedirect;
+      // another port or scheme keeps them, task #1643)
       strip_sensitive = true
     }
     // this hop's header: the initial one, less what a redirect drops

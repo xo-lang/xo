@@ -1864,6 +1864,35 @@ test "a second FakeNet.handle for the same pattern replaces the first, and param
   expect(b.body.to_str_lossy()) == "other"
 }
 
+// Task #1643 (net/http's TestShouldCopyHeaderOnRedirect): a redirect to
+// the same host name on another port keeps Authorization, as Go's
+// shouldCopyHeaderOnRedirect (the name alone counts, not the port); a
+// redirect to another name drops it. Before, any other host field, a port
+// included, dropped it.
+test "a redirect to another port of the same host keeps Authorization, as Go's client (task #1643)" uses net {
+  let lb = os.net.listen("127.0.0.1:0").or_fault("listen b")
+  var rb = http.router()
+  rb.handle("/", fn(req: http.Request) { http.text(200, "auth=${req.header("Authorization") ?? "-"}") })
+  let hb = http.server(lb, rb)
+  let la = os.net.listen("127.0.0.1:0").or_fault("listen a")
+  let port_b = hb.addr().split(":").last() ?? ""
+  var ra = http.router()
+  ra.handle("/same", fn(req: http.Request) { http.redirect(req, "http://127.0.0.1:${port_b}/", 302) })
+  ra.handle("/other", fn(req: http.Request) { http.redirect(req, "http://localhost:${port_b}/", 302) })
+  let ha = http.server(la, ra)
+  scope s {
+    s.spawn_background(fn() { hb.serve().ignore_err("the test ends the server") })
+    s.spawn_background(fn() { ha.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let get = fn(path: Str) -> Str {
+      let req = http.new_request("GET", "http://${ha.addr()}${path}").with_header("Authorization", "Basic eG86eG8=")
+      c.send(req).or_fault("send ${path}").body.to_str_lossy()
+    }
+    expect(get("/same")) == "auth=Basic eG86eG8="
+    expect(get("/other")) == "auth=-"
+  }
+}
+
 test "a client request in a test reaches a bare Listener's accept loop" {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
   scope s {

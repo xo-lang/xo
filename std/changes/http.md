@@ -1,5 +1,20 @@
 # std/http changes
 
+## 2026-12-06: fix: a redirect keeps Authorization and cookies for the same host name or a subdomain, as Go's client
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1643 (net/http's TestShouldCopyHeaderOnRedirect)
+- Go reference: net/http client.go shouldCopyHeaderOnRedirect and isDomainOrSubdomain (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a redirect to another port of the same host keeps Authorization, as Go's client (task #1643)" (uses net; fails before the fix with auth=-); std/native/llrt/http1_test.xo's TestShouldCopyHeaderOnRedirect rows (25)
+
+The client dropped Authorization, Cookie and the other sensitive fields on a redirect whenever the URL's
+host field changed, a port included. Go drops them only when the new host name is neither the initial
+name nor a subdomain of it, whatever the ports and schemes: `foo.com:1234` to `foo.com:4321`, `foo.com`
+to `sub.foo.com` and `http://foo.com` to `https://foo.com` keep them now. An IPv6 or zoned name is never
+a subdomain. Non-ASCII names are compared lower-cased, without Go's IDNA mapping.
+
 ## 2026-12-06: fix: a CONNECT in authority form matches no route, as Go's ServeMux
 
 - Kind: fix

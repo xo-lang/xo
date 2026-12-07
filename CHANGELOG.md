@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http; task #1643): a client redirect to the same host name on another port or scheme, or to a subdomain, keeps the Authorization and Cookie fields, as Go's client; any change of the host field, a port included, dropped them.
 - Test (std/sql; task #1645): pgx v5.11.0 pgtype's text decoders as 31 rows in std/native/llrt/pg_test.xo against pg.xo's decode_text (scripts/pgtypetests; internal/goref/pg kind text), covering booleans, integer OIDs through xid8, float4/8 NaN and infinities, bytea, json/jsonb, both timestamp OIDs and arrays, arm64 and LLVM
 - Fix (std/http; task #1643): a `CONNECT` in authority form (`CONNECT host:443`) matches no Router route and answers 404, as Go's ServeMux; it was redirected to `/`. Test (std/http): net/http's TestServerValidatesHostHeader and TestServerValidatesHeaders (42 cases) run against http.server over loopback, and x/net/http2/hpack's table tests (11 cases) against the HPACK coder.
 - Fix (std/sql): a MySQL DSN's database name is %XX-unescaped as go-sql-driver does ("/db%2Fname" was kept escaped), and the driver's collation table is go-sql-driver's full list (143 names) with its unsafe multibyte collations refused when interpolateParams is on (task #1645)

@@ -1058,3 +1058,89 @@ test "the HTTP/1.1 read rows catch a wrong answer: every corrupted want differs 
   }
 }
 // END scripts/httpgotests wire rows
+
+// BEGIN scripts/httpgotests redirect rows
+// net/http's TestShouldCopyHeaderOnRedirect (go1.26.11; Go's net/http tests
+// are Copyright 2009 The Go Authors, BSD-style license) through
+// copy_on_redirect (task #1643, part 6): whether a redirect from the
+// first URL to the second keeps Authorization and cookies. Go's
+// shouldCopyHeaderOnRedirect is unexported, so each want is the one Go's
+// test asserts. Do not edit: regenerate with go run ./scripts/httpgotests
+// -write.
+
+/// (initial URL, redirect URL, Go's answer)
+const RD_GO: List[(Str, Str, Bool)] = [
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://bar.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://bar.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://bar.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "https://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:1234/", "http://foo.com:4321/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://bar.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://[::1%25.foo.com]/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://notfoo.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "https://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:80/", "http://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:80/", "http://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:443/", "https://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:443/", "https://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:1234/", "http://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "http://notfoo.com/", false),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com/", "https://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:80/", "http://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:80/", "http://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:443/", "https://foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:443/", "https://sub.foo.com/", true),
+  // go: TestShouldCopyHeaderOnRedirect
+  ("http://foo.com:1234/", "http://foo.com/", true),
+]
+
+/// The host field of an absolute URL (between "//" and the next "/").
+fn rd_host(u: Str) -> Str {
+  let rest = match u.find("//") {
+    Some(i) => u[i + 2..]
+    None => u
+  }
+  match rest.find("/") {
+    Some(i) => rest[..i]
+    None => rest
+  }
+}
+
+test "net/http's TestShouldCopyHeaderOnRedirect agrees with copy_on_redirect (task #1643)" {
+  var bad: List[Str] = []
+  for r in RD_GO {
+    if copy_on_redirect(rd_host(r.0), rd_host(r.1)) != r.2 {
+      bad.push("${r.0} => ${r.1}: Go ${r.2}")
+    }
+  }
+  expect(bad) == []
+}
+// END scripts/httpgotests redirect rows
