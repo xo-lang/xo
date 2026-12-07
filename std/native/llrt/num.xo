@@ -503,7 +503,11 @@ pub fn append_float(out: Str, f: Float) -> Str {
 
 /// out + Go's 'g' layout of the shortest digits dig (nd of them, no
 /// trailing zeros, value 0.dig * 10^dp), with FloatStr's ".0".
-fn layout(out: Str, neg: Bool, dig: Int, nd: Int, dp: Int) -> Str {
+fn layout(out: Str, neg: Bool, dig: Int, nd0: Int, dp: Int) -> Str {
+  // nd is ndigits's 1 to 18 (dig is below 10^18): said here, the range
+  // analysis drops the overflow and shift checks of the arithmetic on
+  // it, which it cannot see across the call (task #1653)
+  let nd = if nd0 < 1 { 1 } else if nd0 > 18 { 18 } else { nd0 }
   let sk = if neg { 1 } else { 0 }
   // the digits padded to 17: a lead digit, then 16 in two words
   let p = dig * pow10(17 - nd)
