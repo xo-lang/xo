@@ -238,7 +238,9 @@ func documents(dir, ref string) []kase {
 				if err != nil || !utf8.ValidString(s) || len(s) == 0 || len(s) > 32<<10 {
 					return true
 				}
-				if !strings.ContainsAny(s, "=[") {
+				if n != "toml_testgen_test.go" && !strings.ContainsAny(s, "=[") {
+					// toml_testgen_test.go's functions hold one document each,
+					// however short ("1.1\n" or "1\n" is an invalid key)
 					return true
 				}
 				ans := ask(ref, "decode", []byte(s))
@@ -360,6 +362,20 @@ func corpus(decs []decCase, encs []encCase) string {
 	b.WriteString("//   encode rows whose JSON intermediate holds -0: go-toml's JSON to any reads it as\n")
 	b.WriteString("//     integer 0 where std/toml keeps the Float (the document's own negative zero is\n")
 	b.WriteString("//     the decode row's, TestTOMLTest_Valid_Float_Zero)\n")
+	b.WriteString("//   TestTOMLTest_Invalid_Tests_Invalid_Encoding_BadUtf8InString{,Literal}: the\n")
+	b.WriteString("//     document is not UTF-8, and std/toml's parse takes a Str\n")
+	b.WriteString("//   TestLocalDate_*, TestLocalTime_*, TestLocalDateTime_* (10): go-toml's local\n")
+	b.WriteString("//     date and time types' String and MarshalText; std/toml holds a TOML local\n")
+	b.WriteString("//     date or time as a json.Value/Time, not as a Go type with those methods\n")
+	b.WriteString("//   TestAuditEncoderOptionMatrix, TestMarshalerInterfaceErrorPropagation,\n")
+	b.WriteString("//     TestMarshalTextMarshaler_*, TestEncoderOmitzeroCustomIsZero*,\n")
+	b.WriteString("//     TestMarshalRootErrors, TestMarshalOmitemptyUncommonKind,\n")
+	b.WriteString("//     TestMarshalElementErrors, TestMarshalNestedTableValueError,\n")
+	b.WriteString("//     TestMarshalInlineTableKeyError (14): Go struct tags and the custom\n")
+	b.WriteString("//     Marshaler/TextMarshaler interfaces and their error texts; std/toml encodes\n")
+	b.WriteString("//     Xo values by derive and has neither\n")
+	b.WriteString("//   TestUnmarshalNumericForms: a Go struct's fields from one document; its values\n")
+	b.WriteString("//     are Go types, and the document's forms are covered by the toml_testgen rows\n")
 	b.WriteString("//   localtime_test.go and the LocalDate, LocalTime and LocalDateTime tests: go-toml's\n")
 	b.WriteString("//     local values; std keeps the document's RFC 3339 text as a Str (spec 19)\n")
 	b.WriteString("//   the Encoder option and struct-tag tests: Go structs, not documents\n")
