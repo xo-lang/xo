@@ -41,6 +41,17 @@
 # push or tag, and no push lock. NOTES is unused. Steps 2, 3, 5 and 6 run
 # as for X.Y.0. This script itself must still match origin/main's.
 #
+# XO_SEED_PATCH_FROM=SHA (a patch release from a main commit, VERSION
+# X.Y.Z with Z above 0; task #1654): step 1 makes the tree a worktree of
+# SHA, an ancestor of origin/main at the same X.Y, and its version commit
+# with scripts/seed-patch-bump.sh (the three version files, CHANGELOG.md's
+# "## vX.Y.Z (DATE)" heading over the Unreleased entries, and
+# scripts/win-imports-seed.txt; the spec drafts stay), as the lead made
+# 0.59.1's by hand (an unpublished version commit). Step 4 pushes the tag vVERSION with NOTES
+# on that commit and nothing to main: the commit sits on SHA, off main,
+# as 0.59.1's does. No push lock (main is not pushed). Not with
+# XO_SEED_TAG.
+#
 # XO_SEED_DRY_RUN=1 does every step but the pushes (no commit reaches
 # main, no tag is made): a rehearsal; seed-upload.sh refuses its output.
 # XO_SEED_REF (dry runs only, default origin/main) is the commit the cut
@@ -81,6 +92,8 @@ heavy() {
 [ $# -eq 3 ] || die "usage: seed-cut.sh VERSION NOTES WORKDIR (XO_SEED_TAG=vX.Y.Z for a patch seed)"
 version=$1
 patch_tag=${XO_SEED_TAG:-}
+patch_from=${XO_SEED_PATCH_FROM:-}
+[ -z "$patch_tag" ] || [ -z "$patch_from" ] || die "XO_SEED_TAG and XO_SEED_PATCH_FROM: give one (a tag that exists, or the main commit to make it on)"
 notes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 work=$3
 dry=${XO_SEED_DRY_RUN:-0}
@@ -93,6 +106,10 @@ fi
 if [ -n "$patch_tag" ]; then
   echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "version $version: want X.Y.Z"
   [ "$patch_tag" = "v$version" ] || die "XO_SEED_TAG $patch_tag: want v$version"
+elif [ -n "$patch_from" ]; then
+  echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[1-9][0-9]*$' || die "version $version: want X.Y.Z with Z above 0 (XO_SEED_PATCH_FROM)"
+  [ -s "$notes" ] || die "$notes: write the tag's message first"
+  head -1 "$notes" | grep -qx "Xo v$version" || die "$notes: its first line must be \"Xo v$version\""
 else
   echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.0$' || die "version $version: want X.Y.0"
   [ -s "$notes" ] || die "$notes: write the tag's message first"
@@ -162,7 +179,7 @@ log=$work/logs
 mkdir -p "$log"
 
 locked=""
-if [ -n "${XO_PUSH_LOCK:-}" ] && [ "$dry" != 1 ] && [ -z "$patch_tag" ]; then
+if [ -n "${XO_PUSH_LOCK:-}" ] && [ "$dry" != 1 ] && [ -z "$patch_tag" ] && [ -z "$patch_from" ]; then
   waited=0
   until mkdir "$XO_PUSH_LOCK" 2>/dev/null; do
     holder=$(cat "$XO_PUSH_LOCK/who" 2>/dev/null || true); hpid=${holder##*@}
@@ -180,6 +197,10 @@ fi
 git -C "$repo" fetch -q origin --tags
 if [ -n "$patch_tag" ]; then
   git -C "$repo" rev-parse -q --verify "refs/tags/$patch_tag^{commit}" >/dev/null || die "tag $patch_tag does not exist"
+elif [ -n "$patch_from" ]; then
+  git -C "$repo" rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "tag v$version exists"
+  patch_from=$(git -C "$repo" rev-parse -q --verify "$patch_from^{commit}") || die "XO_SEED_PATCH_FROM: no commit ${XO_SEED_PATCH_FROM}"
+  git -C "$repo" merge-base --is-ancestor "$patch_from" origin/main || die "XO_SEED_PATCH_FROM $patch_from is not on origin/main"
 elif git -C "$repo" rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
   die "tag v$version exists"
 fi
@@ -196,6 +217,11 @@ if [ -n "$patch_tag" ]; then
   done
   prebumped=1
   ref=$t
+elif [ -n "$patch_from" ]; then
+  # the bump is seed-patch-bump.sh's, in step 1; it checks the version
+  # against SHA's own
+  ref=$patch_from
+  prebumped=1
 elif [ "$version" = "$cur" ]; then
   # main already carries the bump (2026-10-18: a manual "Version X" commit):
   # cut from origin/main as is when its head is that commit
@@ -212,6 +238,9 @@ step "1. worktree of $ref, version $cur to $version"
 tree=$work/tree
 git -C "$repo" worktree add -q --detach "$tree" "$ref"
 cd "$tree"
+if [ -n "$patch_from" ]; then
+  sh scripts/seed-patch-bump.sh "$version" || die "scripts/seed-patch-bump.sh $version on $patch_from failed"
+fi
 if [ "$prebumped" = 0 ]; then
   sed -i '' "s/^pub const VERSION = \"$cur\"$/pub const VERSION = \"$version\"/" compiler/cli/core/cli.xo
   sed -i '' "s/^pub const XO_VERSION = \"$cur\"$/pub const XO_VERSION = \"$version\"/" compiler/cli/servers/servers.xo
@@ -267,6 +296,14 @@ if [ -n "$patch_tag" ]; then
   step "4. patch seed: $patch_tag exists at $commit, nothing to push"
 elif [ "$dry" = 1 ]; then
   step "4. dry run: not pushing $commit, no tag"
+elif [ -n "$patch_from" ]; then
+  # a patch release's commit stays on its main commit, off main (main
+  # keeps X.Y.0's version files; 0.59.1 is an unpublished version commit on ac8c273c3c):
+  # only its tag is pushed
+  step "4. tag v$version on $commit (on $patch_from), push the tag"
+  cp "$notes" "$work/tag-notes.txt"
+  git tag -a "v$version" -F "$work/tag-notes.txt" "$commit"
+  git push -q origin "v$version"
 else
   step "4. push $commit to main, tag v$version"
   cp "$notes" "$work/tag-notes.txt"
