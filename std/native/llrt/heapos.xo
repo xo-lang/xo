@@ -3978,6 +3978,40 @@ pub fn live_now() -> Int {
   l
 }
 
+/// The allocations and frees counted over every record so far, for
+/// std/metrics' runtime collectors (decision 0638 step 3); (-1, -1) when
+/// the heap does not count. Approximate as live_now is (each record's
+/// counts are its own thread's plain stores).
+pub fn alloc_counts() -> (Int, Int) {
+  if rt.mem_load(heaps_head(), H_COUNT, 8) == 0 {
+    return (-1, -1)
+  }
+  var a = 0
+  var f = 0
+  hlock_take()
+  var h = heaps_head()
+  sanhook.ignore_racy_reads(true)
+  while h != 0 {
+    a = a.wrapping_add(rt.mem_load(h, H_ALLOCS, 8))
+    f = f.wrapping_add(rt.mem_load(h, H_FREES, 8))
+    h = rt.mem_load(h, H_NEXT, 8)
+  }
+  sanhook.ignore_racy_reads(false)
+  hlock_give()
+  (a, f)
+}
+
+/// Turns allocation counting on for every record (std/debug
+/// heap_count_on): whether it counted already.
+pub fn count_all() -> Bool {
+  let h = heaps_head()
+  let was = rt.mem_load(h, H_COUNT, 8) != 0
+  if !was {
+    counting_on(h)
+  }
+  was
+}
+
 /// The blocks on class c's free lists over every record (the heap
 /// statistics): each record's list, its spare magazine, and the central
 /// list's magazines, counted by walking them. The records' NFREE words

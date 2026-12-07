@@ -1784,6 +1784,84 @@ pub fn (r: Registry) runtime_collector() {
   r.gauge_func("xo_heap_peak_bytes", "The most bytes the heap has used (debug.mem_peak).", fn() -> Float uses sync { Float(debug.mem_peak()) })
 }
 
+/// The runtime's gauges always kept (decision 0638 step 3): name, help,
+/// and the debug.runtime_stat or memory reader behind each.
+const RUNTIME_GAUGES: List[(Str, Str, Str)] = [
+  ("xo_tasks_live", "Live tasks, the root one included (Go's /sched/goroutines:goroutines).", "tasks_live"),
+  ("xo_threads_workers", "The scheduler's worker threads (Go's /sched/gomaxprocs:threads).", "workers"),
+  ("xo_heap_chunks", "The 4 MiB chunks the heap's size classes were carved from.", "heap_chunks"),
+  ("xo_heap_cache_bytes", "Bytes of freed large blocks kept mapped for reuse.", "heap_cache_bytes"),
+  ("xo_fds_open", "The process's open file descriptors (Linux and macOS).", "fds_open"),
+  ("xo_timers_pending", "The event loop's pending timers (sleeps, deadlines, timeouts).", "timers_pending"),
+]
+
+/// The scheduler's counters, kept only while XO_RTSTATS is on: name,
+/// help, and the /sched counter behind each.
+const RUNTIME_COUNTERS: List[(Str, Str, Str)] = [
+  ("xo_sched_spawns_total", "Tasks spawned (XO_RTSTATS).", "spawn"),
+  ("xo_sched_steals_total", "Tasks a worker took from another's queue (XO_RTSTATS).", "steal"),
+  ("xo_sched_wakes_total", "Wakes of idle workers (XO_RTSTATS).", "wake"),
+  ("xo_sched_parks_total", "Tasks parked to wait (XO_RTSTATS).", "fiber_park"),
+  ("xo_lock_slow_total", "Lock acquisitions that had to wait (XO_RTSTATS).", "lock_slow"),
+  ("xo_net_reads_total", "Socket reads (XO_RTSTATS).", "net_read"),
+  ("xo_net_writes_total", "Socket writes (XO_RTSTATS).", "net_write"),
+  ("xo_net_again_total", "Socket operations that would block and waited for the poller (XO_RTSTATS).", "net_again"),
+  ("xo_poll_returns_total", "Returns from the poller's wait (XO_RTSTATS).", "poll_return"),
+  ("xo_poll_events_total", "Events the poller delivered (XO_RTSTATS).", "poll_event"),
+  ("xo_poll_wakes_total", "Wakes of the poller by another thread (XO_RTSTATS).", "poll_wake"),
+]
+
+/// A collector of one sample from debug.runtime_stat(stat), none when the
+/// runtime does not keep it now (so a dashboard reads no 0 as a fact).
+fn runtime_one(r: Registry, name: Str, help: Str, kind: Kind, stat: Str) {
+  r.collector(name, help, kind, [], fn() -> List[Sample] uses sync {
+    match debug.runtime_stat(stat) {
+      Some(v) => [Sample{values: [], value: Float(v)}]
+      None => []
+    }
+  })
+}
+
+/// Registers the runtime's metrics on r (decision 0638 step 3; Go's
+/// runtime/metrics and the Prometheus Go client's collector, for Xo's
+/// runtime), each read at scrape time:
+///
+/// - memory: `xo_heap_mapped_bytes` (debug.mem_mapped, what the memory
+///   budget measures), `xo_heap_peak_bytes` (debug.mem_peak),
+///   `xo_memory_total_bytes` (debug.mem_total; no sample when unknown);
+/// - always kept: `xo_tasks_live`, `xo_threads_workers`, `xo_heap_chunks`,
+///   `xo_heap_cache_bytes`, `xo_fds_open`, `xo_timers_pending`;
+/// - counters while `XO_RTSTATS` is on (no sample when off):
+///   `xo_sched_spawns_total`, `xo_sched_steals_total`,
+///   `xo_sched_wakes_total`, `xo_sched_parks_total`, `xo_lock_slow_total`,
+///   `xo_net_reads_total`, `xo_net_writes_total`, `xo_net_again_total`,
+///   `xo_poll_returns_total`, `xo_poll_events_total`, `xo_poll_wakes_total`;
+/// - with `heap_counts` (which turns the heap's allocation counting on,
+///   2 to 3% on allocation heavy programs), or while it counts anyway:
+///   `xo_heap_allocs_total` and `xo_heap_frees_total` (since counting
+///   began) and `xo_heap_live_objects` (only when it counted from the
+///   start, so the figure is exact).
+pub fn runtime(r: Registry, heap_counts: Bool = false) {
+  r.gauge_func("xo_heap_mapped_bytes", "Bytes the heap uses (debug.mem_mapped, what the memory budget measures).", fn() -> Float uses sync { Float(debug.mem_mapped()) })
+  r.gauge_func("xo_heap_peak_bytes", "The most bytes the heap has used (debug.mem_peak).", fn() -> Float uses sync { Float(debug.mem_peak()) })
+  r.collector("xo_memory_total_bytes", "The machine's physical memory (debug.mem_total).", Kind.Gauge, [], fn() -> List[Sample] uses sync {
+    let t = debug.mem_total()
+    if t > 0 { [Sample{values: [], value: Float(t)}] } else { [] }
+  })
+  for (name, help, stat) in RUNTIME_GAUGES {
+    runtime_one(r, name, help, Kind.Gauge, stat)
+  }
+  for (name, help, stat) in RUNTIME_COUNTERS {
+    runtime_one(r, name, help, Kind.Counter, stat)
+  }
+  let from_start = if heap_counts { debug.heap_count_on() } else { debug.runtime_stat("heap_live") != None }
+  runtime_one(r, "xo_heap_allocs_total", "Heap allocations since counting began.", Kind.Counter, "heap_allocs")
+  runtime_one(r, "xo_heap_frees_total", "Heap frees since counting began.", Kind.Counter, "heap_frees")
+  if from_start {
+    runtime_one(r, "xo_heap_live_objects", "Heap blocks allocated and not yet freed.", Kind.Gauge, "heap_live")
+  }
+}
+
 /// The process metrics of client_golang's NewProcessCollector that Xo can
 /// read: `process_cpu_seconds_total` (user and system CPU time),
 /// `process_max_resident_memory_bytes` (the peak resident set; Go reports

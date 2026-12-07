@@ -63,6 +63,27 @@ fn mem_peak() -> Int
 /// The machine's physical memory in bytes, 0 when unknown (Windows and
 /// the Go backend for now).
 fn mem_total() -> Int
+/// One of the runtime's values by name, read at the call (decision 0638
+/// step 3; std/metrics' `runtime` collectors use it), None when this
+/// target or the program's settings do not keep it:
+///
+/// - always kept: `tasks_live` (the root task and every task with a stack mapped, Go's goroutine count), `workers` (the
+///   scheduler's worker threads), `heap_chunks`, `heap_cache_bytes` and
+///   `timers_pending` (not on wasm), `fds_open` (Linux and macOS);
+/// - while the heap counts (`XO_LEAKCHECK`, `XO_HEAPSTATS`, `XO_RTSTATS`,
+///   a memory budget, or `heap_count_on`): `heap_allocs`, `heap_frees`
+///   (since counting began) and `heap_live`;
+/// - while `XO_RTSTATS` is on (or /sched's `?on=1`): the scheduler's
+///   counters by their /sched names (`spawn`, `steal`, `wake`,
+///   `fiber_park`, `lock_slow`, `net_read`, `net_write`, `net_again`,
+///   `poll_return`, `poll_event`, `poll_wake`, ...).
+///
+/// On wasm only `tasks_live` and `workers` (1).
+fn runtime_stat(name: Str) -> Int?
+/// Turns the heap's allocation counting on from now (2 to 3% on
+/// allocation heavy programs): whether it counted already. Nothing on
+/// wasm (false).
+fn heap_count_on() -> Bool
 
 /// Gives the system the pages of the free heap blocks of 16 KiB and over
 /// of every worker thread (decisions 0448 and 0505: a task's frees land on

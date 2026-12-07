@@ -333,6 +333,24 @@ pub fn flock(fd: Int, op: Int) -> Int { ret(Int(sys_darwin.flock(fd, op))) }
 /// order) and 0, or the errno of its open or of a failed read
 /// (os.File.ReadDir: EINTR retried, any other error reported, not a
 /// list cut short).
+/// The process's open file descriptors through libproc's
+/// PROC_PIDLISTFDS (one call for the size, one for the 8-byte
+/// proc_fdinfo records, as lsof reads them): about 1 us where listing
+/// /dev/fd took 10 (decision 0638 step 3's scrape budget); -1 when it
+/// fails.
+pub fn fd_count() -> Int {
+  let pid = Int(sys_darwin.getpid())
+  let need = Int(sys_darwin.proc_pidinfo(pid, 1, 0, 0, 0))
+  if need <= 0 {
+    return -1
+  }
+  // room for descriptors opened between the two calls
+  let size = need + 64 * 8
+  let buf = raw.bytes_buf(size)
+  let got = Int(sys_darwin.proc_pidinfo(pid, 1, 0, raw.bytes_addr(buf), Int32(size)))
+  keep(buf, if got <= 0 { -1 } else { got / 8 })
+}
+
 pub fn names(path: Str) -> (List[Str], Int) {
   // opendir(3)'s open: a file is ENOTDIR
   var fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)

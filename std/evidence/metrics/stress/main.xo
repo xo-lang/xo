@@ -10,6 +10,7 @@
 // minutes.
 //
 //   main [MINUTES (30)] [TASKS (64)]
+use std/debug
 use std/metrics
 use std/http
 
@@ -290,6 +291,21 @@ fn check_7(os: Os) -> Str {
   }
   if (t.contains("xo_build_info{checksum=\"unknown\",path=\"example.com/app\",version=\"v1.2.3\"} 1\n")) != (true) {
     return "check_7 line 119"
+  }
+  // decision 0638 step 3: metrics.runtime through debug.runtime_stat
+  let rr = metrics.registry()
+  metrics.runtime(rr, heap_counts: true)
+  let rt = rr.text()
+  if !rt.contains("\nxo_tasks_live ") || !rt.contains("\nxo_threads_workers ") {
+    return "check_7 runtime gauges"
+  }
+  if (debug.runtime_stat("tasks_live") ?? 0) < 1 || debug.runtime_stat("no_such_stat") != None {
+    return "check_7 runtime_stat"
+  }
+  // heap_counts turned the counting on: a second call finds it on
+  let was = debug.heap_count_on()
+  if target.arch != TargetArch.Wasm32 && (!was || debug.runtime_stat("heap_allocs") == None) {
+    return "check_7 heap_count_on"
   }
   ""
 }

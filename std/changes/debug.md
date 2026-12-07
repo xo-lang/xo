@@ -1,5 +1,17 @@
 # std/debug changes
 
+
+## 2026-12-07: feature: runtime_stat and heap_count_on; fds_open counts through libproc on macOS (task #1667)
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0638 step 3 (std/metrics' runtime collectors read through it)
+- Go reference: runtime/metrics (/sched/goroutines:goroutines, /sched/gomaxprocs:threads)
+- Test: std/metrics_test.xo "runtime: the always-kept gauges have samples, an off counter has none (decision 0638 step 3)" and "runtime with heap_counts: allocations and frees count from then on (decision 0638 step 3)"
+- Timing: a scrape of every runtime metric 3.6 us on the Mac (was 17.5 us with /dev/fd listed; fds_open 0.44 us, was 10.4 us)
+- Shipped in: not yet released
+
+`debug.runtime_stat(name)` reads one runtime value by its /sched name (None when the target or settings do not keep it; on wasm only tasks_live and workers), and `debug.heap_count_on()` turns the heap's allocation counting on. /sched's fds_open on macOS now comes from proc_pidinfo(PROC_PIDLISTFDS), the same count as the /dev/fd listing without the directory read.
 ## 2026-12-04: fix: heap_start samples the allocations after it
 
 - Kind: fix

@@ -9577,6 +9577,21 @@ fn (r: Registry) middleware(clock: Clock, label: fn(http.Request) -> Str) -> fn(
   each `(fn(Float) uses sync)?`, None unobserved) gets the seconds from
   the send's start to its event, when send returns. Go's Wait100Continue
   has no event.
+- `runtime(r, heap_counts: false)` (decision 0638 step 3) registers the
+  runtime's metrics, each read at scrape time through
+  `debug.runtime_stat`: the gauges `xo_heap_mapped_bytes`,
+  `xo_heap_peak_bytes`, `xo_memory_total_bytes`, `xo_tasks_live`,
+  `xo_threads_workers`, `xo_heap_chunks`, `xo_heap_cache_bytes`,
+  `xo_fds_open` and `xo_timers_pending`; the counters
+  `xo_sched_spawns_total`, `xo_sched_steals_total`,
+  `xo_sched_wakes_total`, `xo_sched_parks_total`, `xo_lock_slow_total`,
+  `xo_net_reads_total`, `xo_net_writes_total`, `xo_net_again_total`,
+  `xo_poll_returns_total`, `xo_poll_events_total` and
+  `xo_poll_wakes_total`, with a sample only while `XO_RTSTATS` is on;
+  and with `heap_counts` (which turns the heap's counting on) or while
+  the heap counts anyway `xo_heap_allocs_total`, `xo_heap_frees_total`
+  and, when it counted from the start, `xo_heap_live_objects`. A value
+  the target or the settings do not keep has no sample (never a 0).
 - `runtime_collector()` registers `xo_heap_bytes` and
   `xo_heap_peak_bytes` (debug.mem_mapped, mem_peak; Go's NewGoCollector
   for Xo's runtime); `build_info(path, version, checksum)` registers

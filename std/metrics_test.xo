@@ -5,6 +5,7 @@
 // Origin: prometheus (THIRD_PARTY_NOTICES)
 
 use std/compress
+use std/debug
 use std/http
 use std/protobuf
 use std/task
@@ -442,6 +443,54 @@ test "runtime_collector and build_info (NewGoCollector, NewBuildInfoCollector)" 
   expect(t.contains("# TYPE xo_heap_bytes gauge\nxo_heap_bytes ")) == true
   expect(t.contains("# TYPE xo_heap_peak_bytes gauge\nxo_heap_peak_bytes ")) == true
   expect(t.contains("xo_build_info{checksum=\"unknown\",path=\"example.com/app\",version=\"v1.2.3\"} 1\n")) == true
+}
+
+/// The value of the sample line `name v` in an exposition, None when the
+/// family has no sample.
+fn sample_of(t: Str, name: Str) -> Float? {
+  for l in t.split("\n") {
+    if l.starts_with("${name} ") {
+      return Float.parse(l[name.len() + 1..])
+    }
+  }
+  None
+}
+
+test "runtime: the always-kept gauges have samples, an off counter has none (decision 0638 step 3)" {
+  let r = registry()
+  runtime(r)
+  let t = r.text()
+  for name in ["xo_heap_mapped_bytes", "xo_heap_peak_bytes", "xo_tasks_live", "xo_threads_workers"] {
+    expect(sample_of(t, name) != None) == true
+  }
+  // Go's /sched/goroutines and /sched/gomaxprocs: at least the test's own
+  expect((sample_of(t, "xo_tasks_live") ?? 0.0) >= 1.0) == true
+  expect((sample_of(t, "xo_threads_workers") ?? 0.0) >= 1.0) == true
+  expect((sample_of(t, "xo_heap_peak_bytes") ?? 0.0) >= (sample_of(t, "xo_heap_mapped_bytes") ?? 1.0e30) - 1.0e9) == true
+  // each family has a sample exactly when the runtime keeps the value
+  for (name, stat) in [("xo_fds_open", "fds_open"), ("xo_timers_pending", "timers_pending"), ("xo_heap_chunks", "heap_chunks"), ("xo_sched_spawns_total", "spawn"), ("xo_lock_slow_total", "lock_slow")] {
+    expect(sample_of(t, name) != None) == (debug.runtime_stat(stat) != None)
+  }
+  expect(debug.runtime_stat("no_such_stat")) == None
+}
+
+test "runtime with heap_counts: allocations and frees count from then on (decision 0638 step 3)" {
+  let r = registry()
+  runtime(r, heap_counts: true)
+  let a0 = sample_of(r.text(), "xo_heap_allocs_total")
+  if a0 == None {
+    // wasm keeps no heap counts
+    expect(debug.runtime_stat("heap_allocs")) == None
+    return
+  }
+  var keep: List[List[Int]] = []
+  for i in 0..200 {
+    keep.push([i, i + 1, i + 2])
+  }
+  let t = r.text()
+  expect((sample_of(t, "xo_heap_allocs_total") ?? 0.0) >= (a0 ?? 0.0) + 200.0) == true
+  expect(sample_of(t, "xo_heap_frees_total") != None) == true
+  expect(keep.len()) == 200
 }
 
 test "OpenMetrics: a histogram's bucket exemplars (expfmt TestCreateOpenMetrics 9)" {

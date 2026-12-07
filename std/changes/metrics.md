@@ -1,5 +1,17 @@
 # std/metrics changes
 
+## 2026-12-07: feature: metrics.runtime, the runtime's metrics (task #1667)
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0638 step 3
+- Go reference: runtime/metrics (/sched/goroutines:goroutines, /sched/gomaxprocs:threads) and client_golang's Go collector, for the names and the gauge or counter kind
+- Test: std/metrics_test.xo "runtime: the always-kept gauges have samples, an off counter has none (decision 0638 step 3)" and "runtime with heap_counts: allocations and frees count from then on (decision 0638 step 3)"
+- Timing: none
+- Shipped in: not yet released
+
+`metrics.runtime(r, heap_counts: false)` registers memory, task, worker, heap, descriptor and timer gauges, the scheduler, lock, net and poll counters of XO_RTSTATS (no sample while it is off), and with heap_counts the heap's allocation and free counts. std/debug gains `runtime_stat(name)` and `heap_count_on()`, which it reads through.
+
 ## 2026-12-05: the classic text exposition in the Go reference property (task #1539)
 
 - Kind: test

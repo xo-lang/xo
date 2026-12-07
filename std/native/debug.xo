@@ -2,8 +2,10 @@
 // over llrt/prof's live profiler and the scheduler's counters.
 use std/http
 use native/rt
+use native/llrt/ctx
 use native/llrt/darwin
 use native/llrt/heapos
+use native/llrt/layout
 use native/llrt/linux
 use native/llrt/poll
 use native/llrt/pool
@@ -73,7 +75,8 @@ fn profile(clock: Clock, busy: Atomic[Bool], req: http.Request) -> http.Response
 }
 
 /// The process's open file descriptors: the entries of /proc/self/fd on
-/// Linux and /dev/fd on macOS, less the one the listing itself opens; -1
+/// Linux, less the one the listing itself opens, and libproc's count on
+/// macOS (darwin.fd_count); -1
 /// elsewhere (windows, wasm) or when the directory does not list.
 fn fds_open() -> Int {
   if target.arch == TargetArch.Wasm32 {
@@ -81,7 +84,7 @@ fn fds_open() -> Int {
   }
   let (names, err) = match target.os {
     TargetOs.Linux => linux.names("/proc/self/fd")
-    TargetOs.Darwin => darwin.names("/dev/fd")
+    TargetOs.Darwin => return darwin.fd_count()
     TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => return -1
   }
   if err != 0 || names.is_empty() {
@@ -132,6 +135,90 @@ fn sched(req: http.Request) -> http.Response {
     lines.push("heap_aged_bytes ${pool.aged_bytes()}")
   }
   http.Response{status: 200, headers: {"Content-Type": "text/plain; charset=utf-8"}, body: "${lines.join("\n")}\n".bytes()}
+}
+
+/// The slot of a counter of STAT_NAMES in rtstats' record, -1 when it
+/// names none.
+fn stat_slot(name: Str) -> Int {
+  var i = 0
+  for n in STAT_NAMES.split(" ") {
+    if !n.is_empty() {
+      if n == name {
+        return i
+      }
+      i += 1
+    }
+  }
+  -1
+}
+
+/// One runtime value by name (decision 0638 step 3, std/metrics'
+/// runtime collectors): None when this target or the program's settings
+/// do not keep it. Always kept: tasks_live, workers, heap_chunks,
+/// heap_cache_bytes, timers_pending (not on wasm), fds_open (Linux and
+/// macOS); heap_allocs, heap_frees and heap_live while the heap counts;
+/// the scheduler's counters (STAT_NAMES: spawn, steal, wake, fiber_park,
+/// lock_slow, net_read, ...) while XO_RTSTATS is on.
+pub fn runtime_stat(name: Str) -> Int? {
+  match name {
+    // the root task runs on the thread's own stack: Go counts main too
+    "tasks_live" => return Some(rtstats.fibers_live() + 1)
+    _ => {}
+  }
+  // wasm: one thread, and none of the heap's chunks or the poller's timers
+  if target.arch == TargetArch.Wasm32 {
+    return if name == "workers" { Some(1) } else { None }
+  }
+  if target.arch != TargetArch.Wasm32 {
+    match name {
+      "workers" => return Some(rt.slot_load(ctx.pool(), layout.P_NW, 1))
+      "heap_chunks" => return Some(heapos.chunks())
+      "heap_cache_bytes" => return Some(heapos.cache_bytes())
+      "timers_pending" => return Some(poll.timers_pending())
+      _ => {}
+    }
+  }
+  match name {
+    "fds_open" => {
+      let f = fds_open()
+      return if f >= 0 { Some(f) } else { None }
+    }
+    "heap_live" => {
+      let l = heapos.live_now()
+      return if l >= 0 { Some(l) } else { None }
+    }
+    "heap_allocs" | "heap_frees" => {
+      let (a, f) = heapos.alloc_counts()
+      if a < 0 {
+        return None
+      }
+      return Some(if name == "heap_allocs" { a } else { f })
+    }
+    _ => {}
+  }
+  // off: no name lookup (a scrape reads eleven of them)
+  if !rtstats.on() {
+    return None
+  }
+  let i = stat_slot(name)
+  if i < 0 {
+    return None
+  }
+  Some(rt.slot_load[Int](rtstats.counts(), i, 0))
+}
+
+/// Turns the heap's allocation counting on from now (decision 0638
+/// step 3: std/metrics' runtime collectors with heap_counts): whether it
+/// counted already, from the start (then heap_live is exact). Costs 2 to
+/// 3% on allocation heavy programs.
+pub fn heap_count_on() -> Bool {
+  if target.arch == TargetArch.Wasm32 {
+    return false
+  }
+  if target.arch != TargetArch.Wasm32 {
+    return heapos.count_all()
+  }
+  false
 }
 
 pub fn router(clock: Clock, auth: fn(http.Request) -> Bool) -> http.Router uses clock {

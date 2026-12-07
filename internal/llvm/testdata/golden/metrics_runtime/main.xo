@@ -1,0 +1,24 @@
+// std/metrics: metrics.runtime (decision 0638 step 3) reads the runtime's
+// values through debug.runtime_stat at each scrape. The values vary from
+// run to run, so the program prints facts about them: the always-kept
+// gauges have samples, at least the root task runs on at least one
+// worker, an unknown name has no value, and heap_counts turns the heap's
+// counting on (a second heap_count_on finds it on).
+use std/debug
+use std/metrics
+
+fn main(os: Os) {
+  let r = metrics.registry()
+  metrics.runtime(r, heap_counts: true)
+  let t = r.text()
+  var present = true
+  for name in ["xo_heap_mapped_bytes", "xo_heap_peak_bytes", "xo_tasks_live", "xo_threads_workers"] {
+    present = present && t.contains("\n${name} ")
+  }
+  os.stdio.println("gauges present: ${present}")
+  os.stdio.println("tasks_live >= 1: ${(debug.runtime_stat("tasks_live") ?? 0) >= 1}")
+  os.stdio.println("workers >= 1: ${(debug.runtime_stat("workers") ?? 0) >= 1}")
+  os.stdio.println("unknown stat: ${debug.runtime_stat("no_such_stat") == None}")
+  let on = debug.heap_count_on() || target.arch == TargetArch.Wasm32
+  os.stdio.println("heap counting on: ${on}")
+}
