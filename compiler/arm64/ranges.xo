@@ -48,9 +48,402 @@ fn (g: G) range_get(v: Int) -> (Interval, Bool) {
     return (Interval{lo: n, hi: n}, true)
   }
   if g.has_range[v] {
+    if g.rblk >= 0 {
+      return (g.narrow_at(v, g.ranges[v], g.rblk), true)
+    }
     return (g.ranges[v], true)
   }
   (Interval{lo: 0, hi: 0}, false)
+}
+
+/// How many dominators with facts narrow_at reads up from a block.
+const NARROW_DEPTH = 48
+/// How many conditions deep cond_facts reads: each term of an `a || b ||
+/// ...` guard is a Bool block parameter one level below the last
+/// (layout's six-term guard needs about six).
+const NARROW_LEVELS = 10
+
+/// What a Branch edge, and a block entered only by one, knows of Int
+/// values (task #1653): intervals from comparisons with constants, and
+/// comparisons with other values (v, op, w: v OP w, cmp_code), read
+/// against w's interval when they are used.
+struct CondFacts {
+  ivs: List[(Int, Interval)] = []
+  rels: List[(Int, Int, Int)] = []
+}
+
+/// The facts of every block and Branch edge, once a function (compute_ranges):
+/// rfacts by block, rjump the nearest block at or above b in the
+/// dominator tree with facts (-1 none), redge by edge.
+fn (var g: G) entry_conds() {
+  let nb = g.f.blocks.len()
+  g.rfacts = []
+  g.rjump = []
+  g.redge = {}
+  g.rjoin = {}
+  g.rdone = []
+  for _ in 0..nb {
+    g.rfacts.push(CondFacts{})
+    g.rjump.push(-1)
+    g.rdone.push(false)
+  }
+  for b in g.rblocks {
+    let preds = g.f.blocks[b].preds
+    if preds.len() == 1 {
+      g.rfacts[b] = g.edge_facts(preds[0])
+    }
+    g.rdone[b] = true
+  }
+  for b in g.rblocks {
+    g.rjump[b] = g.jump_of(b)
+  }
+}
+
+/// The nearest block at or above b with facts (rjump), from b's
+/// dominator's when that is set.
+fn (g: G) jump_of(b: Int) -> Int {
+  if !g.rfacts[b].ivs.is_empty() || !g.rfacts[b].rels.is_empty() {
+    return b
+  }
+  let d = if b < g.ridom.len() { g.ridom[b] } else { -1 }
+  if d < 0 || d == b || d >= g.rjump.len() {
+    return -1
+  }
+  if g.rjump[d] >= 0 || g.rdone[d] {
+    return g.rjump[d]
+  }
+  -1
+}
+
+/// The facts on edge e: its Branch condition, held or failed (memoized).
+fn (var g: G) edge_facts(e: Int) -> CondFacts {
+  if let Some(x) = g.redge.get(e) {
+    return x
+  }
+  var fs = CondFacts{}
+  let (cv, holds) = g.edge_cond(e)
+  if cv >= 0 {
+    g.br_cond(cv, holds, NARROW_LEVELS, fs)
+  }
+  g.redge[e] = fs
+  fs
+}
+
+/// The Branch condition on edge e and whether it holds there, or -1 (an
+/// edge of no Branch, or a Branch whose two edges reach the same block).
+fn (g: G) edge_cond(e: Int) -> (Int, Bool) {
+  let t = g.f.term(g.f.edges[e].from)
+  if t < 0 || g.f.values[t].op != ssa.Op.Branch {
+    return (-1, false)
+  }
+  let tv = g.f.values[t]
+  let e0 = ssa.succ(tv, 0)
+  let e1 = ssa.succ(tv, 1)
+  if g.f.edges[e0].to == g.f.edges[e1].to || (e != e0 && e != e1) {
+    return (-1, false)
+  }
+  (g.f.arg(tv.args, 0), e == e0)
+}
+
+/// Adds to fs what the Bool c having the value holds says of Int values:
+/// a comparison, a not, an and that held or an or that failed, or a Bool
+/// block parameter (`a || b` joins its arms in one).
+fn (var g: G) br_cond(c: Int, holds: Bool, depth: Int, var fs: CondFacts) {
+  if depth <= 0 {
+    return
+  }
+  let x = g.f.values[c]
+  match x.op {
+    Not => {
+      if x.args.len() == 1 {
+        g.br_cond(g.f.arg(x.args, 0), !holds, depth - 1, fs)
+      }
+    }
+    And | Or => {
+      if x.args.len() != 2 || ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Bool {
+        return
+      }
+      // a && b held: both did; a || b failed: both did not
+      if (x.op == ssa.Op.And) != holds {
+        return
+      }
+      g.br_cond(g.f.arg(x.args, 0), holds, depth - 1, fs)
+      g.br_cond(g.f.arg(x.args, 1), holds, depth - 1, fs)
+    }
+    Param => {
+      let j = g.br_join(c, holds, depth - 1)
+      for p in j.ivs {
+        fs.ivs.push(p)
+      }
+    }
+    Lt | Le | Gt | Ge | Eq | Ne => {
+      if x.args.len() != 2 {
+        return
+      }
+      let a = g.f.arg(x.args, 0)
+      let b = g.f.arg(x.args, 1)
+      // signed comparisons of Ints only (a sized or unsigned integer
+      // compares in its own order)
+      if !g.plain_int(a) || !g.plain_int(b) || a == b {
+        return
+      }
+      var op = cmp_code(x.op)
+      if !holds {
+        op = cmp_not(op)
+      }
+      g.cmp_fact(a, op, b, fs)
+      g.cmp_fact(b, cmp_swap(op), a, fs)
+    }
+    _ => {}
+  }
+}
+
+/// Adds v OP w to fs: an interval for a constant w (but !=), else a
+/// relation; nothing for a constant v.
+fn (g: G) cmp_fact(v: Int, op: Int, w: Int, var fs: CondFacts) {
+  if g.const_int(v).1 {
+    return
+  }
+  let (k, is_k) = g.const_int(w)
+  if is_k && op != 5 {
+    let r = cmp_meet_strict(full_interval(), op, Interval{lo: k, hi: k})
+    if let Some(i) = r {
+      fs.ivs.push((v, i))
+    }
+    return
+  }
+  fs.rels.push((v, op, w))
+}
+
+/// What the Bool block parameter c having the value holds says: for each
+/// incoming edge whose argument could give it holds, what that argument,
+/// the edge and the blocks from the edge's source up to c's block's
+/// dominator know; for each Int value that every such edge bounds, the
+/// union of the bounds (memoized).
+fn (var g: G) br_join(c: Int, holds: Bool, depth: Int) -> CondFacts {
+  let key = c * 2 + (if holds { 1 } else { 0 })
+  if let Some(x) = g.rjoin.get(key) {
+    return x
+  }
+  // a cycle through c (a loop's Bool parameter): nothing, until settled
+  g.rjoin[key] = CondFacts{}
+  let none = CondFacts{}
+  let x = g.f.values[c]
+  let pb = ssa.block_of(x.tb)
+  if pb <= 0 || pb >= g.f.blocks.len() || ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Bool || depth <= 0 {
+    return none
+  }
+  let k = g.f.blocks[pb].params.index_of(c) ?? -1
+  if k < 0 {
+    return none
+  }
+  let stop = if pb < g.ridom.len() { g.ridom[pb] } else { -1 }
+  var acc: Map[Int, Interval] = {}
+  var first = true
+  for e in g.f.blocks[pb].preds {
+    let a = g.f.edges[e].args[k]
+    let av = g.f.values[a]
+    if av.op == ssa.Op.Const {
+      if let B(bv) = av.aux {
+        if bv != holds {
+          continue // this edge cannot give c holds
+        }
+      }
+      // gives holds whatever the Ints are
+      return none
+    }
+    var fs = CondFacts{}
+    g.br_cond(a, holds, depth, fs)
+    let ef = g.edge_facts(e)
+    for p in ef.ivs {
+      fs.ivs.push(p)
+    }
+    // the blocks from the edge's source up to (not with) c's dominator,
+    // whose facts hold on this edge only
+    var b = g.f.edges[e].from
+    var steps = 0
+    while b >= 0 && b != stop && steps < NARROW_DEPTH {
+      if !g.rdone[b] {
+        return none // a back edge: not known yet
+      }
+      for p in g.rfacts[b].ivs {
+        fs.ivs.push(p)
+      }
+      let d = g.ridom[b]
+      if d == b {
+        break
+      }
+      b = d
+      steps += 1
+    }
+    if b != stop {
+      return none
+    }
+    // this edge's interval of each value it bounds
+    var mine: Map[Int, Interval] = {}
+    for (v, i) in fs.ivs {
+      let cur = mine.get(v) ?? full_interval()
+      let m = Interval{lo: imax(cur.lo, i.lo), hi: imin(cur.hi, i.hi)}
+      mine[v] = if m.lo <= m.hi { m } else { cur }
+    }
+    if first {
+      acc = mine
+      first = false
+    } else {
+      var next: Map[Int, Interval] = {}
+      for (v, i) in acc {
+        if let Some(j) = mine.get(v) {
+          next[v] = union_of(i, j)
+        }
+      }
+      acc = next
+    }
+  }
+  var out = CondFacts{}
+  if !first {
+    for (v, i) in acc {
+      out.ivs.push((v, i))
+    }
+  }
+  g.rjoin[key] = out
+  out
+}
+
+/// r, the interval of v, narrowed by the facts of block b and the blocks
+/// that dominate it (task #1653: `if n < 1 || n > 17 { return }` bounds
+/// n - 1 in what follows). v is the same SSA value in each, so where b
+/// runs every one held.
+fn (g: G) narrow_at(v: Int, r0: Interval, b0: Int) -> Interval {
+  var r = r0
+  var b = if b0 >= 0 && b0 < g.rjump.len() { g.rjump[b0] } else { -1 }
+  var steps = 0
+  while b >= 0 && steps < NARROW_DEPTH {
+    r = g.narrow_by(v, r, g.rfacts[b])
+    let d = g.ridom[b]
+    if d < 0 || d == b {
+      break
+    }
+    b = g.rjump[d]
+    steps += 1
+  }
+  r
+}
+
+/// r narrowed by the facts fs about v.
+fn (g: G) narrow_by(v: Int, r0: Interval, fs: CondFacts) -> Interval {
+  var r = r0
+  for (x, i) in fs.ivs {
+    if x == v {
+      let m = Interval{lo: imax(r.lo, i.lo), hi: imin(r.hi, i.hi)}
+      if m.lo <= m.hi {
+        r = m
+      }
+    }
+  }
+  for (x, op, w) in fs.rels {
+    if x != v {
+      continue
+    }
+    let (k, is_k) = g.const_int(w)
+    if is_k {
+      r = cmp_meet(r, op, Interval{lo: k, hi: k})
+    } else if g.has_range[w] {
+      r = cmp_meet(r, op, g.ranges[w])
+    }
+  }
+  r
+}
+
+/// The interval of v OP k, or None when nothing satisfies it.
+fn cmp_meet_strict(r: Interval, op: Int, k: Interval) -> Option[Interval] {
+  let m = cmp_meet(r, op, k)
+  if m == r && op != 5 {
+    // cmp_meet keeps r when the meet is empty; a full r is unchanged
+    // only for an empty meet or a comparison every Int satisfies
+    if (op == 0 && k.hi == MIN_INT) || (op == 2 && k.lo == MAX_INT) {
+      return None
+    }
+  }
+  Some(m)
+}
+
+/// Comparison codes: 0 <, 1 <=, 2 >, 3 >=, 4 ==, 5 !=.
+fn cmp_code(op: ssa.Op) -> Int {
+  match op {
+    Lt => 0
+    Le => 1
+    Gt => 2
+    Ge => 3
+    Eq => 4
+    _ => 5
+  }
+}
+
+/// w OP v as v OP' w.
+fn cmp_swap(op: Int) -> Int {
+  match op {
+    0 => 2
+    1 => 3
+    2 => 0
+    3 => 1
+    _ => op
+  }
+}
+
+/// The negation of OP.
+fn cmp_not(op: Int) -> Int {
+  match op {
+    0 => 3
+    1 => 2
+    2 => 1
+    3 => 0
+    4 => 5
+    _ => 4
+  }
+}
+
+/// r within v OP w for some w in wr; r unchanged when that leaves nothing
+/// (only a path no run takes: every user of an interval assumes lo <= hi).
+fn cmp_meet(r: Interval, op: Int, wr: Interval) -> Interval {
+  var lo = r.lo
+  var hi = r.hi
+  match op {
+    0 => {
+      if wr.hi == MIN_INT {
+        return r
+      }
+      hi = imin(hi, wr.hi - 1)
+    }
+    1 => {
+      hi = imin(hi, wr.hi)
+    }
+    2 => {
+      if wr.lo == MAX_INT {
+        return r
+      }
+      lo = imax(lo, wr.lo + 1)
+    }
+    3 => {
+      lo = imax(lo, wr.lo)
+    }
+    4 => {
+      lo = imax(lo, wr.lo)
+      hi = imin(hi, wr.hi)
+    }
+    _ => {
+      if wr.lo == wr.hi {
+        if lo == wr.lo && lo < MAX_INT {
+          lo += 1
+        } else if hi == wr.hi && hi > MIN_INT {
+          hi -= 1
+        }
+      }
+    }
+  }
+  if lo > hi {
+    return r
+  }
+  Interval{lo: lo, hi: hi}
 }
 
 /// Fills the intervals of the function's Int values (computeRanges).
@@ -86,6 +479,9 @@ fn (var g: G) compute_ranges(blocks: List[Int], idom: List[Int]) {
     }
   }
   g.acc_caps = {}
+  g.ridom = idom
+  g.rblocks = blocks
+  g.entry_conds()
   if g.ranges_fix(blocks, mids, ups, downs) {
     if !g.m.passes_on.contains("acc_range") {
       return
@@ -132,9 +528,20 @@ fn (var g: G) ranges_fix(blocks: List[Int], mids: Map[Int, (Int, Int)], ups: Lis
         var r = Interval{lo: 0, hi: 0}
         var any = false
         for e in g.f.blocks[b].preds {
-          let (a, ok) = g.range_get(g.f.edges[e].args[k])
+          // the argument as the edge's source block knows it, and the
+          // edge's own condition (task #1653)
+          let ea = g.f.edges[e].args[k]
+          g.rblk = g.f.edges[e].from
+          let (a0, ok) = g.range_get(ea)
+          g.rblk = -1
           if !ok {
             continue // not reached yet: optimistic
+          }
+          var a = a0
+          if !g.const_int(ea).1 {
+            if let Some(ef) = g.redge.get(e) {
+              a = g.narrow_by(ea, a, ef)
+            }
           }
           if !any {
             r = a
@@ -152,6 +559,7 @@ fn (var g: G) ranges_fix(blocks: List[Int], mids: Map[Int, (Int, Int)], ups: Lis
         if ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Int || x.op == ssa.Op.Const {
           continue
         }
+        g.rblk = b
         let (r0, ok) = g.range_of(v)
         var r = r0
         if ok {
@@ -171,6 +579,7 @@ fn (var g: G) ranges_fix(blocks: List[Int], mids: Map[Int, (Int, Int)], ups: Lis
           }
           changed = g.range_set(v, r, ups, downs, grown) || changed
         }
+        g.rblk = -1
       }
     }
     if !changed {

@@ -1,0 +1,196 @@
+// Branch conditions bound the values below them (task #1653): the native
+// range analysis narrows a value by the comparisons that dominate its
+// block or edge, through `||`, `&&` and `!`, so the checks those bounds
+// prove safe go. Each pass case runs the operation at its bound and
+// must compute the right value; each fault case has a guard one step
+// too loose and must still fault, which it does not if the narrowing is
+// more generous than the guard.
+
+const MAX = 9223372036854775807
+const MIN = -9223372036854775807 - 1
+
+// n in [1, 17], so r - r1 is at most 8 and 8 << 59 fits
+fn sel_shift(n: Int) -> Int {
+  if n < 1 || n > 17 {
+    return -1
+  }
+  let r = n - 1
+  let r1 = if r > 8 { 8 } else { r }
+  (r - r1) << 59
+}
+
+// n up to 25: r - r1 reaches 16, and 16 << 59 does not fit
+fn sel_shift_loose(n: Int) -> Int {
+  if n < 1 || n > 25 {
+    return -1
+  }
+  let r = n - 1
+  let r1 = if r > 8 { 8 } else { r }
+  (r - r1) << 59
+}
+
+// the same select with a multiply: 8 * (MAX / 8) fits, 9 * (MAX / 8) does not
+fn sel_mul(n: Int) -> Int {
+  if n < 1 || n > 17 {
+    return -1
+  }
+  let r = n - 1
+  let r1 = if r > 8 { 8 } else { r }
+  (r - r1) * (MAX / 8)
+}
+
+fn sel_mul_loose(n: Int) -> Int {
+  if n < 1 || n > 18 {
+    return -1
+  }
+  let r = n - 1
+  let r1 = if r > 8 { 8 } else { r }
+  (r - r1) * (MAX / 8)
+}
+
+fn add_below(x: Int) -> Int {
+  if x > MAX - 10 {
+    return 0
+  }
+  x + 10
+}
+
+fn add_below_loose(x: Int) -> Int {
+  if x > MAX - 9 {
+    return 0
+  }
+  x + 10
+}
+
+fn sub_above(x: Int) -> Int {
+  if x < MIN + 5 {
+    return 0
+  }
+  x - 5
+}
+
+fn sub_above_loose(x: Int) -> Int {
+  if x < MIN + 4 {
+    return 0
+  }
+  x - 5
+}
+
+// a below a bounded b: a + (MAX - 99) fits for every a < b <= 100
+fn below_var(a: Int, c: Int) -> Int {
+  if c < 0 {
+    return 0
+  }
+  let b = c % 101
+  if a < b {
+    return a + (MAX - 99)
+  }
+  0
+}
+
+fn below_var_loose(a: Int, c: Int) -> Int {
+  if c < 0 {
+    return 0
+  }
+  let b = c % 101
+  if a <= b {
+    return a + (MAX - 99)
+  }
+  0
+}
+
+// a constant on the left, and a negated conjunction
+fn scaled(x: Int) -> Int {
+  if !(0 <= x && x <= 100) {
+    return 0
+  }
+  x * (MAX / 100)
+}
+
+fn scaled_loose(x: Int) -> Int {
+  if !(0 <= x && x <= 101) {
+    return 0
+  }
+  x * (MAX / 100)
+}
+
+// x != MIN, so -x fits
+fn neg_not_min(x: Int) -> Int {
+  if x == MIN {
+    return 0
+  }
+  -x
+}
+
+fn neg_not_zero(x: Int) -> Int {
+  if x == 0 {
+    return 0
+  }
+  -x
+}
+
+// a negative bound: x in [-20, -1], so x * K fits for K = MAX / 20
+fn neg_range(x: Int) -> Int {
+  if x >= 0 || x < -20 {
+    return 0
+  }
+  x * (MAX / 20)
+}
+
+fn neg_range_loose(x: Int) -> Int {
+  if x >= 0 || x < -21 {
+    return 0
+  }
+  x * (MAX / 20)
+}
+
+test "values at the guards' bounds compute" {
+  expect(sel_shift(17)) == 8 << 59
+  expect(sel_shift(9)) == 0
+  expect(sel_shift(0)) == -1
+  expect(sel_shift(18)) == -1
+  expect(sel_mul(17)) == 8 * (MAX / 8)
+  expect(add_below(MAX - 10)) == MAX
+  expect(add_below(MAX - 9)) == 0
+  expect(sub_above(MIN + 5)) == MIN
+  expect(sub_above(MIN + 4)) == 0
+  expect(below_var(99, 100)) == MAX
+  expect(below_var(-5, 100)) == MAX - 104
+  expect(scaled(100)) == 100 * (MAX / 100)
+  expect(scaled(101)) == 0
+  expect(neg_not_min(MIN + 1)) == MAX
+  expect(neg_range(-20)) == -20 * (MAX / 20)
+  expect(neg_range(-1)) == -(MAX / 20)
+}
+
+test "a looser shift guard faults" {
+  expect(sel_shift_loose(25)) == 0
+}
+
+test "a looser select multiply faults" {
+  expect(sel_mul_loose(18)) == 0
+}
+
+test "a looser add guard faults" {
+  expect(add_below_loose(MAX - 9)) == 0
+}
+
+test "a looser subtract guard faults" {
+  expect(sub_above_loose(MIN + 4)) == 0
+}
+
+test "a less-or-equal bound faults" {
+  expect(below_var_loose(100, 100)) == 0
+}
+
+test "a looser conjunction faults" {
+  expect(scaled_loose(101)) == 0
+}
+
+test "x != 0 leaves MIN negation faulting" {
+  expect(neg_not_zero(MIN)) == 0
+}
+
+test "a looser negative bound faults" {
+  expect(neg_range_loose(-21)) == 0
+}

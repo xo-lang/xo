@@ -413,6 +413,19 @@ struct G {
   /// 0577; XO_PASSES=+acc_range): a header parameter's interval is kept
   /// within its cap
   acc_caps: Map[Int, Interval] = {}
+  /// the branch facts of the range analysis (ranges.xo entry_conds,
+  /// task #1653): while ranges_fix computes block rblk's values, an
+  /// operand's interval narrows by the facts of the blocks that dominate
+  /// rblk (ridom; rjump the nearest with facts), and an edge's argument
+  /// by the edge's (redge); rjoin memoizes a Bool block parameter's
+  rblk: Int = -1
+  ridom: List[Int] = []
+  rblocks: List[Int] = []
+  rfacts: List[CondFacts] = []
+  rjump: List[Int] = []
+  rdone: List[Bool] = []
+  redge: Map[Int, CondFacts] = {}
+  rjoin: Map[Int, CondFacts] = {}
   /// what proves list indexes in range across blocks (decision 0257)
   proof: Proof = Proof{idom: [], entry: 0}
   /// registers that are another plus a constant (lsr.xo)

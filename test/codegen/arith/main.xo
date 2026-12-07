@@ -116,7 +116,7 @@ fn or_not(a: Int, b: Int) -> Int {
 
 fn main(os: Os) {
   let n = os.env.args().len()
-  os.stdio.println("${times8(n)} ${div4(n)} ${fold()} ${times3(n)} ${clear_low(n + 6)} ${bit1(n)} ${low_bits(n)} ${word_index(n)} ${word_rem(n)} ${by_zero(n)} ${rune_rem(n * 7919)} ${u64_mod(UInt64(n) * 12345)} ${and_not(n * 5, n)} ${or_not(n, n * 3)} ${digit_or(n + 50)} ${packed(n)} ${packed_mask(n)} ${page_cmp(n)} ${page_cmn(n)} ${neg_join(n)} ${neg_any(n)} ${trims(n, n + 40, n + 50)} ${count_digits(n + 1000)} ${outside(n)} ${last_not_below([5, 3, 9, n], 0, 4)} ${digit_sum("12${n}".bytes())} ${sign_of("+-".bytes(), n % 2)} ${byte2(n * 65536)} ${rem_len(n + 7, [1, 2, 3])} ${rem_signed(n - 9, n + 2)} ${divmod_pair(n * 12345, n + 6)} ${divmod_loop(n * 777, n + 4, n)} ${remdiv_pair(n * 99991, n + 9)}")
+  os.stdio.println("${times8(n)} ${div4(n)} ${fold()} ${times3(n)} ${clear_low(n + 6)} ${bit1(n)} ${low_bits(n)} ${word_index(n)} ${word_rem(n)} ${by_zero(n)} ${rune_rem(n * 7919)} ${u64_mod(UInt64(n) * 12345)} ${and_not(n * 5, n)} ${or_not(n, n * 3)} ${digit_or(n + 50)} ${packed(n)} ${packed_mask(n)} ${page_cmp(n)} ${page_cmn(n)} ${neg_join(n)} ${neg_any(n)} ${trims(n, n + 40, n + 50)} ${count_digits(n + 1000)} ${outside(n)} ${last_not_below([5, 3, 9, n], 0, 4)} ${digit_sum("12${n}".bytes())} ${sign_of("+-".bytes(), n % 2)} ${byte2(n * 65536)} ${rem_len(n + 7, [1, 2, 3])} ${rem_signed(n - 9, n + 2)} ${divmod_pair(n * 12345, n + 6)} ${divmod_loop(n * 777, n + 4, n)} ${remdiv_pair(n * 99991, n + 9)} ${guard_select(n + 3)}")
 }
 
 // `d < 0 || d > 9` of a `d = x - 48` is one unsigned compare (isel
@@ -328,3 +328,21 @@ fn remdiv_pair(p: Int, t: Int) -> Int {
   let ip = p / t
   fr * 7 + ip
 }
+
+// Branch conditions bound the values below them (task #1653): `n < 1 ||
+// n > 17` leaves n in [1, 17] (through the Bool block parameter `||`
+// joins in), and the else arm of `if r > 8` passes r at most 8, so
+// r - r1 is in [-8, 16] and neither the subtraction nor the shift is
+// checked. llrt's float layout kept such checks: its `r1 = if r > 8 { 8 }
+// else { r }` digit counts.
+fn guard_select(n: Int) -> Int {
+  // arm64: -"fault_raise_shl" -"fault_raise_overflow"
+  // amd64: -"fault_raise_shl" -"fault_raise_overflow"
+  if n < 1 || n > 17 {
+    return -1
+  }
+  let r = n - 1
+  let r1 = if r > 8 { 8 } else { r }
+  (r - r1) << 8
+}
+

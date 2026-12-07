@@ -1,0 +1,28 @@
+exit 1
+--- stdout
+--- FAIL: a looser shift guard faults (main.xo:166:1)
+    fault: integer overflow: 16 << 59 does not fit Int at main.xo:29:3
+    traceback:
+--- FAIL: a looser select multiply faults (main.xo:170:1)
+    fault: integer overflow: 9 * 1152921504606846975 does not fit Int at main.xo:48:3
+    traceback:
+--- FAIL: a looser add guard faults (main.xo:174:1)
+    fault: integer overflow: 9223372036854775798 + 10 does not fit Int at main.xo:62:3
+    traceback:
+--- FAIL: a looser subtract guard faults (main.xo:178:1)
+    fault: integer overflow: -9223372036854775804 - 5 does not fit Int at main.xo:76:3
+    traceback:
+--- FAIL: a less-or-equal bound faults (main.xo:182:1)
+    fault: integer overflow: 100 + 9223372036854775708 does not fit Int at main.xo:97:12
+    traceback:
+--- FAIL: a looser conjunction faults (main.xo:186:1)
+    fault: integer overflow: 101 * 92233720368547758 does not fit Int at main.xo:114:3
+    traceback:
+--- FAIL: x != 0 leaves MIN negation faulting (main.xo:190:1)
+    fault: integer overflow: -(-9223372036854775808) does not fit Int at main.xo:129:3
+    traceback:
+--- FAIL: a looser negative bound faults (main.xo:194:1)
+    fault: integer overflow: -21 * 461168601842738790 does not fit Int at main.xo:144:3
+    traceback:
+FAIL: 1 passed, 8 failed, 0 skipped
+--- stderr

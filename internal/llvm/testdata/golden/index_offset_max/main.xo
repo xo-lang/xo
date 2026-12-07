@@ -1,0 +1,12 @@
+// An index of the form i + c with a huge constant c: the arm64 backend's
+// element address took 8 * c before bounding c, and the compiler itself
+// faulted on that multiply (TestArithProperty seed 1956, task #1653).
+
+fn at_far(xs: List[Int], i: Int) -> Int {
+  xs[i + 9223372036854775807]
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len()
+  os.stdio.println("${at_far([1, 2, 3], n - 9223372036854775807)}")
+}

@@ -598,7 +598,9 @@ fn (var g: G) elem_addr(l: Int, i: Int, iv: Int, et: Int) -> ElemAt {
     }
   }
   let o = g.offs.get(i) ?? Offset{a: -1, c: 0}
-  if o.a >= 0 && es == 8 && !is_bool && !g.x86 && o.c > 0 && LIST_HDR + 8 * o.c < 0x1000000 && !(iv >= 0 && (g.off_bases.get(iv) ?? false)) && !g.cm.bases.contains((l, o.a, es)) {
+  if o.a >= 0 && es == 8 && !is_bool && !g.x86 && o.c > 0 && o.c < 0x200000 && LIST_HDR + 8 * o.c < 0x1000000 && !(iv >= 0 && (g.off_bases.get(iv) ?? false)) && !g.cm.bases.contains((l, o.a, es)) {
+    // (c bounded before 8 * c: an index `i + MAX` made that multiply
+    // fault the compiler, TestArithProperty seed 1956, task #1653)
     // a one word element at a + c, c > 0 (a table's row: Blowfish's
     // `S1 + byte`): [l + 24 + 8c, a, lsl #3], the base once per block
     // (data_off), where [l + 8a, #24 + 8c] took an add each load
