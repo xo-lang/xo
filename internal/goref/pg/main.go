@@ -279,7 +279,7 @@ type pCase struct {
 	Changed bool     `json:"changed"`
 }
 
-func be32(n int) []byte { b := make([]byte, 4); binary.BigEndian.PutUint32(b, uint32(n)); return b }
+func be32(n int) []byte    { b := make([]byte, 4); binary.BigEndian.PutUint32(b, uint32(n)); return b }
 func cstr(s string) []byte { return append([]byte(s), 0) }
 
 // msg frames one backend message: its type byte and a length that counts
@@ -511,6 +511,8 @@ func renderPG(oid uint32, v any) string {
 		return strconv.FormatInt(int64(x), 10)
 	case int16:
 		return strconv.FormatInt(int64(x), 10)
+	case pgtype.InfinityModifier:
+		return x.String()
 	case int32:
 		return strconv.FormatInt(int64(x), 10)
 	case int64:

@@ -1,3 +1,16 @@
+## 2026-12-06: test: pgtype's date/time text tables, and the offset and rounding they exposed (task #1668)
+
+- Kind: test (task #1668)
+- Commit: this push
+- Found by: pgtype's datetime_text.go, timestamp_test.go and timestamptz_test.go tables had no counterpart in std/sql's tests
+- Go reference: pgx v5.12.0 pgtype through internal/goref/pg kind text (DecodeValue for OIDs 1114 and 1184); the rows are the Go tests' own inputs, cited // go:
+- Test: std/native/llrt/pg_test.xo "text-format results decode as pgx's pgtype codecs" (53 timestamp rows added, 138 in all) and "text-format results pgtype refuses stay their text" (85 rows); arm64 and LLVM pass; a corrupted expected value and a corrupted fallback expectation both fail
+- Fixed: std/native/llrt/pg.xo's timestamp decoding now follows pgtype's grammar: PostgreSQL's extended offsets (two digits at least for the hour, then any width bounded by the server's int32 seconds; two digits each for minute and second, 59 at most), Z for timestamptz, the zone form each OID requires (timestamptz an offset or Z; timestamp none, and a space between date and time), and PostgreSQL's rounding of the fractional second to microseconds, half to even, carrying into the seconds
+- Skips: BC dates (before Time's range) and years wider than RFC 3339's four digits (their text stays); the date OIDs (std declares no DATE codec); rows pgtype refuses are asserted to keep their text
+- gotestparity: std/sql goes from 41 of 890 named to 46 of 890
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: part 1 closes at 41 of 890 named, and the next ranked batch
 
 - Kind: test (task #1645)

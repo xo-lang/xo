@@ -688,11 +688,162 @@ fn float_or_text(s: Str) -> sql.SqlValue {
 }
 
 fn time_or_text(s: Str, utc: Bool) -> sql.SqlValue {
-  match Time.parse_rfc3339(iso_to_rfc3339(s, utc)) {
-    Some(t) => sql.SqlValue.At(t: t)
-    // infinity, -infinity, years past Time's range
+  // PostgreSQL's infinity modifiers keep their text: std/sql has no
+  // infinity value (the documented fallback)
+  if s == "infinity" || s == "-infinity" {
+    return sql.SqlValue.Text(s: s)
+  }
+  // a BC date is outside Time's range
+  if s.ends_with(" BC") {
+    return sql.SqlValue.Text(s: s)
+  }
+  let split = tz_split(s)
+  var body = match split {
+    Some((b, _)) => b
+    None => s
+  }
+  var zed = false
+  if body.ends_with("Z") || body.ends_with("z") {
+    zed = true
+    body = body[0..body.len() - 1]
+  }
+  // the zone form each OID's codec requires: timestamptz has an offset
+  // (or Z), timestamp has none, and its date and time are separated by a
+  // space (pgtype's grammar; it refuses the other forms)
+  if utc {
+    if split.is_some() || zed {
+      return sql.SqlValue.Text(s: s)
+    }
+    let bb = body.bytes()
+    if bb.len() > 10 && bb[10] != 32 {
+      return sql.SqlValue.Text(s: s)
+    }
+  } else if split.is_none() && !zed {
+    return sql.SqlValue.Text(s: s)
+  }
+  // PostgreSQL rounds a fractional second to microseconds, its precision:
+  // half to even, carrying into the seconds
+  let (text, carry) = round_micros(body)
+  match Time.parse_rfc3339(iso_to_rfc3339(text, true)) {
+    Some(w) => {
+      let off = match split {
+        Some((_, o)) => o
+        None => 0
+      }
+      let secs = if utc { w.unix() + carry } else { w.unix() - off + carry }
+      sql.SqlValue.At(t: Time.from_unix_nanos(secs * 1_000_000_000 + w.nanosecond()))
+    }
+    // years past Time's range
     None => sql.SqlValue.Text(s: s)
   }
+}
+
+/// s's trailing time zone offset, [+-]HH[:MM[:SS]] (PostgreSQL writes the
+/// historical zones' offsets so), and the text before it.
+fn tz_split(s: Str) -> (Str, Int)? {
+  let b = s.bytes()
+  var i = b.len() - 1
+  while i > 10 && b[i] != 43 && b[i] != 45 {
+    i -= 1
+  }
+  if i <= 10 {
+    return None
+  }
+  let sign = if b[i] == 43 { 1 } else { -1 }
+  // pgtype's parseOffset: two digits at least for the hour, then any
+  // number bounded by the server's int32 seconds; two digits each for
+  // the minute and second, 59 at most
+  let parts = s[i + 1..].split(":")
+  if parts.len() > 3 || parts[0].len() < 2 {
+    return None
+  }
+  let h = match Int.parse(parts[0]) {
+    Some(n) => n
+    None => return None
+  }
+  if h > 596523 {
+    return None
+  }
+  var m = 0
+  var sec = 0
+  if parts.len() > 1 {
+    if parts[1].len() != 2 {
+      return None
+    }
+    m = match Int.parse(parts[1]) {
+      Some(n) => n
+      None => return None
+    }
+  }
+  if parts.len() > 2 {
+    if parts[2].len() != 2 {
+      return None
+    }
+    sec = match Int.parse(parts[2]) {
+      Some(n) => n
+      None => return None
+    }
+  }
+  if m > 59 || sec > 59 {
+    return None
+  }
+  let off = sign * (h * 3600 + m * 60 + sec)
+  // the server's int32 seconds: -2^31 is reachable, 2^31-1 the ceiling
+  if off < -2_147_483_648 || off > 2_147_483_647 {
+    return None
+  }
+  Some((s[0..i], off))
+}
+
+/// s with its fractional second rounded to six digits (PostgreSQL's
+/// precision, half to even as its ParseFractionalSecond rounds), and the
+/// seconds the rounding carries.
+fn round_micros(s: Str) -> (Str, Int) {
+  let b = s.bytes()
+  var dot = -1
+  var i = 0
+  while i < b.len() {
+    if b[i] == 46 {
+      dot = i
+      break
+    }
+    i += 1
+  }
+  if dot < 0 {
+    return (s, 0)
+  }
+  var j = dot + 1
+  while j < b.len() && b[j] >= 48 && b[j] <= 57 {
+    j += 1
+  }
+  let frac = s[dot + 1..j]
+  if frac.len() <= 6 {
+    return (s, 0)
+  }
+  let kept = Int.parse(frac[0..6]) ?? 0
+  let rest = frac[6..]
+  var up = rest.bytes()[0] > 53
+  if rest.bytes()[0] == 53 {
+    var nonzero = false
+    var k = 1
+    while k < rest.len() {
+      if rest.bytes()[k] != 48 {
+        nonzero = true
+        break
+      }
+      k += 1
+    }
+    up = nonzero || kept % 2 == 1
+  }
+  var n = kept + (if up { 1 } else { 0 })
+  var carry = 0
+  if n >= 1_000_000 {
+    n = 0
+    carry = 1
+  }
+  let padded = "000000" + "${n}"
+  let six = padded[padded.len() - 6..]
+  (s[0..dot + 1] + six + s[j..], carry)
 }
 
 /// A one dimensional array literal's elements ({1,2,NULL}, {"a b",c}),
