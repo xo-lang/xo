@@ -105,6 +105,134 @@ test "autodiff: derive bwd_silu elementwise graph generalizes cleanly" {
   expect(msl_bwd.contains("exp(")) == true
 }
 
+const PURE_XO_SWIGLU: Str = """use std/ndarray
+
+/// Pure-Xo SwiGLU forward over flat 1D shaped tensor views.
+///
+/// @kernel_fn
+/// @shape g: [N]
+/// @shape u: [N]
+/// @shape return: [N]
+pub fn fwd_swiglu(g: ndarray.NdArray[Float32], u: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  silu(g) * u
+}
+"""
+
+const PURE_XO_SIG_MUL: Str = """use std/ndarray
+
+/// Pure-Xo sigmoid-gated multiply (`a * sigmoid(b)`) over flat 1D tensor views.
+///
+/// @kernel_fn
+/// @shape a: [N]
+/// @shape b: [N]
+/// @shape return: [N]
+pub fn fwd_q4_sig_mul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  a * sigmoid(b)
+}
+"""
+
+const PURE_XO_Q4_GRMS: Str = """use std/ndarray
+
+/// Pure-Xo 3D Grouped RMSNorm (`x [T, HC, D], w [HC, D] -> out [T, HC, D]`).
+///
+/// @kernel_fn
+/// @shape x: [T, HC, D]
+/// @shape w: [HC, D]
+/// @shape return: [T, HC, D]
+pub fn fwd_q4_grms(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArray[Float32] {
+  let x2 = x * x
+  let ms = x2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  x * inv * w
+}
+"""
+
+const PURE_XO_GNORM_GATED: Str = """use std/ndarray
+
+/// Pure-Xo Gated RMSNorm (`out = rmsnorm(y, w) * (use_sigmoid ? sigmoid(z) : silu(z))`).
+///
+/// @kernel_fn
+/// @shape y: [N, Dv]
+/// @shape z: [N, Dv]
+/// @shape w: [Dv]
+/// @shape return: [N, Dv]
+pub fn fwd_gnorm_gated(y: ndarray.NdArray[Float32], z: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32, use_sigmoid: UInt32) -> ndarray.NdArray[Float32] {
+  let y2 = y * y
+  let ms = y2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  let act = if use_sigmoid != 0 { sigmoid(z) } else { silu(z) }
+  y * inv * w * act
+}
+"""
+
+test "autodiff: multi-output 1D flat swiglu and sig_mul derive fused MSL and GLSL kernels" {
+  // SwiGLU: g, u, dy -> dg, du in 1D flat grid (p = [N])
+  let fwd_sw = extract_kernel_fn(PURE_XO_SWIGLU, "fwd_swiglu")?
+  let bwd_sw = derive_vjps(fwd_sw, ["g", "u"], "dy", "bwd_swiglu", ["dg", "du"])
+  let msl_sw = lower_gpu_kernel(bwd_sw, msl_target())
+  let glsl_sw = lower_gpu_kernel(bwd_sw, glsl_target())
+  let ms = check.metal_kernel_sigs(msl_sw)
+  let gs = check.glsl_kernel_sigs(glsl_sw)
+  expect(ms.len()) == 1
+  expect(gs.len()) == 1
+  expect(ms[0].bufs.len()) == 5 // g(r), u(r), dy(r), dg(w), du(w)
+  expect(ms[0].bufs[3].written) == true
+  expect(ms[0].bufs[4].written) == true
+  expect(ms[0].params) == 1
+  expect(gs[0].bufs.len()) == 5
+  expect(gs[0].params) == 1
+  expect(msl_sw.contains("thread_position_in_grid")) == true
+  expect(glsl_sw.contains("gl_GlobalInvocationID.x")) == true
+
+  // SigMul: a, b, dy -> da, db in 1D flat grid (p = [N])
+  let fwd_sm = extract_kernel_fn(PURE_XO_SIG_MUL, "fwd_q4_sig_mul")?
+  let bwd_sm = derive_vjps(fwd_sm, ["a", "b"], "dy", "bwd_q4_sig_mul", ["da", "db"])
+  let msl_sm = lower_gpu_kernel(bwd_sm, msl_target())
+  let glsl_sm = lower_gpu_kernel(bwd_sm, glsl_target())
+  expect(check.metal_kernel_sigs(msl_sm)[0].bufs.len()) == 5
+  expect(check.glsl_kernel_sigs(glsl_sm)[0].bufs.len()) == 5
+}
+
+test "autodiff: 3D grouped grms and multi-output gated gnorm fuse into 1 reduction wave" {
+  // 3D grouped grms: x [T, HC, D], w [HC, D], dy [T, HC, D] -> dx [T, HC, D], p=[T, D, HC, eps]
+  let fwd_gr = extract_kernel_fn(PURE_XO_Q4_GRMS, "fwd_q4_grms")?
+  let bwd_gr = derive_vjp(fwd_gr, "x", "dy", "bwd_q4_grms", "dx")
+  let (_, gr_w) = compute_waves(bwd_gr)
+  expect(gr_w) == 1
+  let msl_gr = lower_gpu_kernel(bwd_gr, msl_target())
+  let glsl_gr = lower_gpu_kernel(bwd_gr, glsl_target())
+  let mg = check.metal_kernel_sigs(msl_gr)
+  let gg = check.glsl_kernel_sigs(glsl_gr)
+  expect(mg[0].bufs.len()) == 4
+  expect(mg[0].params) == 4 // T, D, HC, eps
+  expect(mg[0].kinds) == "uuuf"
+  expect(gg[0].bufs.len()) == 4
+  expect(gg[0].params) == 4
+  expect(gg[0].kinds) == "uuuf"
+  expect(msl_gr.contains("wbase")) == true
+  expect(glsl_gr.contains("wbase")) == true
+
+  // Multi-output gated gnorm: y, z, w, dout -> dy, dz in 1 fused reduction wave!
+  let fwd_gn = extract_kernel_fn(PURE_XO_GNORM_GATED, "fwd_gnorm_gated")?
+  let bwd_gn = derive_vjps(fwd_gn, ["y", "z"], "dout", "bwd_gnorm_gated", ["dy", "dz"])
+  let (_, gn_w) = compute_waves(bwd_gn)
+  expect(gn_w) == 1
+  let msl_gn = lower_gpu_kernel(bwd_gn, msl_target())
+  let glsl_gn = lower_gpu_kernel(bwd_gn, glsl_target())
+  let mn = check.metal_kernel_sigs(msl_gn)
+  let gn = check.glsl_kernel_sigs(glsl_gn)
+  expect(mn[0].bufs.len()) == 6 // y, z, w, dout, dy, dz
+  expect(mn[0].bufs[4].written) == true
+  expect(mn[0].bufs[5].written) == true
+  expect(mn[0].params) == 4 // N, Dv, eps, use_sigmoid
+  expect(mn[0].kinds) == "uufu"
+  expect(gn[0].bufs.len()) == 6
+  expect(gn[0].params) == 4
+  expect(gn[0].kinds) == "uufu"
+  expect(msl_gn.split("for (uint d = lid;").len() - 1) == 2
+  expect(glsl_gn.split("for (uint d = lid;").len() - 1) == 2
+}
+
 test "autodiff: pure-Xo forward/backward graph evaluation matches finite difference" {
   let fwd = extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm")?
   let bwd = derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")

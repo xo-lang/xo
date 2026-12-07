@@ -104,11 +104,21 @@ fn is_scalar_value(g: TensorGraph, i: Int, precomputed: Set[Int]) -> Bool {
   }
 }
 
+fn scalar_param_offset(g: TensorGraph) -> Int {
+  if g.dim_sym.is_empty() {
+    return 1
+  }
+  if !g.group_sym.is_empty() {
+    return 3
+  }
+  2
+}
+
 fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int, Str]) -> Str {
   let op = g.nodes[i].op
   match op {
     ParamScalar(word_idx: w, is_float: is_f, ..) => {
-      let pslot = w + 2
+      let pslot = w + scalar_param_offset(g)
       if t.is_msl {
         if is_f { "as_type<float>(p[${pslot}])" } else { "p[${pslot}]" }
       } else {
@@ -116,7 +126,7 @@ fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int,
         if is_f { "uintBitsToFloat(p.${fnm})" } else { "p.${fnm}" }
       }
     }
-    DimScalar(..) => "float(D)"
+    DimScalar(sym: s) => if !g.group_sym.is_empty() && s == g.group_sym { "float(HC)" } else { "float(D)" }
     ConstF32(val: v) => c_lit_or_float(v, t)
     Neg(a: a) => "(-${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
     Sqrt(a: a) => "sqrt(${scalar_names.get(a) ?? emit_scalar_expr(g, a, t, scalar_names)})"
@@ -139,12 +149,20 @@ fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int,
   }
 }
 
-fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, Str], indent: Str) -> Str {
+fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, Str], indent: Str, flat_1d: Bool) -> Str {
   let op = g.nodes[i].op
   let rhs = match op {
     ParamTensor(name: pname, ..) => {
       let sh = g.nodes[i].shape
-      if sh.dims.len() == 1 { "${pname}[d]" } else { "${pname}[base + d]" }
+      if flat_1d {
+        "${pname}[idx]"
+      } else if !g.group_sym.is_empty() && sh.dims.len() == 2 {
+        "${pname}[wbase + d]"
+      } else if sh.dims.len() == 1 {
+        "${pname}[d]"
+      } else {
+        "${pname}[base + d]"
+      }
     }
     ParamScalar(..) | DimScalar(..) | ConstF32(..) | SumLast(..) => {
       scalar_vars.get(i) ?? emit_scalar_expr(g, i, t, scalar_vars)
@@ -188,14 +206,72 @@ fn glsl_safe_buf(name: Str) -> Str {
 
 /// Lowers `g` (forward or derived backward) into a complete GPU compute shader
 /// for `target` (`msl_target()` or `glsl_target()`), fusing independent row
-/// reductions per wave.
+/// reductions per wave and supporting multi-output VJP kernels, 1D flat
+/// elementwise kernels (`[N]`), 2D row-reduction kernels (`[T, D]`), and
+/// 3D grouped-row norm kernels (`[T, HC, D]` with `[HC, D]` weights).
 pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
   var sb = StrBuilder.new()
-  let out_slot = g.buffers.len()
-  let row_s = if g.row_sym.is_empty() { "T" } else { g.row_sym }
+  let outs = graph_outputs(g)
+  let onames = graph_out_names(g)
+  let (waves, max_w) = compute_waves(g)
+  let flat_1d = g.dim_sym.is_empty() && max_w == 0
+  let has_group = !g.group_sym.is_empty()
+  let row_s = if g.row_sym.is_empty() { if flat_1d { "N" } else { "T" } } else { g.row_sym }
   let dim_s = if g.dim_sym.is_empty() { "D" } else { g.dim_sym }
-  let out_arr = if target.is_msl { g.out_name } else { glsl_safe_buf(g.out_name) }
   let wg_fn = if target.is_msl { "wg_sum_${g.name}" } else { "wg_sum" }
+
+  if flat_1d {
+    if target.is_msl {
+      sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
+      sb.write("kernel void ${g.name}(\n")
+      for b in g.buffers {
+        sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
+      }
+      for (k, onm) in onames.indexed() {
+        let slot = g.buffers.len() + k
+        sb.write("    device float *${onm} [[buffer(${slot})]],\n")
+      }
+      sb.write("    constant uint *p [[buffer(30)]],\n")
+      sb.write("    uint idx [[thread_position_in_grid]]) {\n")
+      sb.write("  uint N = p[0];\n")
+      sb.write("  if (idx >= N) return;\n")
+    } else {
+      sb.write("#version 450\n")
+      sb.write("// xo:kernel ${g.name}\n\n")
+      sb.write("layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;\n\n")
+      for b in g.buffers {
+        sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
+      }
+      for (k, onm) in onames.indexed() {
+        let slot = g.buffers.len() + k
+        let safe = glsl_safe_buf(onm)
+        sb.write("layout(set = 0, binding = ${slot}) writeonly buffer Buf_${safe} { float ${safe}[]; };\n")
+      }
+      sb.write("\nlayout(push_constant) uniform Params {\n")
+      sb.write("  uint ${row_s};\n")
+      for s in g.scalars {
+        sb.write("  uint ${s.name};\n")
+      }
+      sb.write("} p;\n\n")
+      sb.write("void main() {\n")
+      sb.write("  uint idx = gl_GlobalInvocationID.x;\n")
+      sb.write("  if (idx >= p.${row_s}) return;\n")
+    }
+    var scalar_vars: Map[Int, Str] = {}
+    let need_out = collect_needed_before(g, outs, true, #{})
+    for (i, _nd) in g.nodes.indexed() {
+      if !need_out[i] || is_scalar_value(g, i, #{}) {
+        continue
+      }
+      sb.write(emit_elem_stmt(g, i, target, scalar_vars, "  ", true))
+    }
+    for (k, oid) in outs.indexed() {
+      let arr = if target.is_msl { onames[k] } else { glsl_safe_buf(onames[k]) }
+      sb.write("  ${arr}[idx] = ${vref(g, oid, target, scalar_vars)};\n")
+    }
+    sb.write("}\n")
+    return sb.freeze()
+  }
 
   if target.is_msl {
     sb.write("#include <metal_stdlib>\nusing namespace metal;\n\n")
@@ -215,7 +291,10 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     for b in g.buffers {
       sb.write("    device const float *${b.name} [[buffer(${b.slot})]],\n")
     }
-    sb.write("    device float *${out_arr} [[buffer(${out_slot})]],\n")
+    for (k, onm) in onames.indexed() {
+      let slot = g.buffers.len() + k
+      sb.write("    device float *${onm} [[buffer(${slot})]],\n")
+    }
     sb.write("    constant uint *p [[buffer(30)]],\n")
     sb.write("    uint2 tgp [[threadgroup_position_in_grid]],\n")
     sb.write("    uint2 ntg [[threadgroups_per_grid]],\n")
@@ -229,8 +308,15 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     sb.write("  uint tg_w = tg_sz.x;\n")
     sb.write("  uint T_cnt = p[0];\n")
     sb.write("  uint D = p[1];\n")
-    sb.write("  if (row >= T_cnt || D == 0u) return;\n")
-    sb.write("  uint base = row * D;\n")
+    if has_group {
+      sb.write("  uint HC = p[2];\n")
+      sb.write("  if (row >= T_cnt * HC || D == 0u) return;\n")
+      sb.write("  ulong base = ulong(row) * ulong(D);\n")
+      sb.write("  ulong wbase = ulong(row % HC) * ulong(D);\n")
+    } else {
+      sb.write("  if (row >= T_cnt || D == 0u) return;\n")
+      sb.write("  ulong base = ulong(row) * ulong(D);\n")
+    }
   } else {
     sb.write("#version 450\n")
     sb.write("#extension GL_KHR_shader_subgroup_arithmetic : require\n")
@@ -239,10 +325,17 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     for b in g.buffers {
       sb.write("layout(set = 0, binding = ${b.slot}) readonly buffer Buf_${b.name} { float ${b.name}[]; };\n")
     }
-    sb.write("layout(set = 0, binding = ${out_slot}) writeonly buffer Buf_${out_arr} { float ${out_arr}[]; };\n\n")
-    sb.write("layout(push_constant) uniform Params {\n")
+    for (k, onm) in onames.indexed() {
+      let slot = g.buffers.len() + k
+      let safe = glsl_safe_buf(onm)
+      sb.write("layout(set = 0, binding = ${slot}) writeonly buffer Buf_${safe} { float ${safe}[]; };\n")
+    }
+    sb.write("\nlayout(push_constant) uniform Params {\n")
     sb.write("  uint ${row_s};\n")
     sb.write("  uint ${dim_s};\n")
+    if has_group {
+      sb.write("  uint ${g.group_sym};\n")
+    }
     for s in g.scalars {
       sb.write("  uint ${s.name};\n")
     }
@@ -264,11 +357,17 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     sb.write("  uint row = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;\n")
     sb.write("  uint lid = gl_LocalInvocationID.x;\n")
     sb.write("  uint D = p.${dim_s};\n")
-    sb.write("  if (row >= p.${row_s} || D == 0u) return;\n")
-    sb.write("  uint base = row * D;\n")
+    if has_group {
+      sb.write("  uint HC = p.${g.group_sym};\n")
+      sb.write("  if (row >= p.${row_s} * HC || D == 0u) return;\n")
+      sb.write("  uint base = row * D;\n")
+      sb.write("  uint wbase = (row % HC) * D;\n")
+    } else {
+      sb.write("  if (row >= p.${row_s} || D == 0u) return;\n")
+      sb.write("  uint base = row * D;\n")
+    }
   }
 
-  let (waves, max_w) = compute_waves(g)
   var scalar_vars: Map[Int, Str] = {}
   var emitted_scalars: Set[Int] = #{}
 
@@ -299,7 +398,7 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
         if is_scalar_value(g, i, emitted_scalars) {
           continue
         }
-        sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    "))
+        sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    ", false))
       }
       for (k, sid) in sum_nodes.indexed() {
         sb.write("    acc_${sid} += ${vref(g, sum_inputs[k], target, scalar_vars)};\n")
@@ -328,8 +427,8 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     }
   }
 
-  // Final epilogue pass: compute remaining per-element expressions and write out[base + d].
-  let need_out = collect_needed_before(g, [g.output], true, emitted_scalars)
+  // Final epilogue pass: compute remaining per-element expressions and write all output buffers.
+  let need_out = collect_needed_before(g, outs, true, emitted_scalars)
   let step_out = if target.is_msl { "tg_w" } else { "64u" }
   sb.write("  for (uint d = lid; d < D; d += ${step_out}) {\n")
   for (i, _nd) in g.nodes.indexed() {
@@ -339,9 +438,12 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     if is_scalar_value(g, i, emitted_scalars) {
       continue
     }
-    sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    "))
+    sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    ", false))
   }
-  sb.write("    ${out_arr}[base + d] = ${vref(g, g.output, target, scalar_vars)};\n")
+  for (k, oid) in outs.indexed() {
+    let arr = if target.is_msl { onames[k] } else { glsl_safe_buf(onames[k]) }
+    sb.write("    ${arr}[base + d] = ${vref(g, oid, target, scalar_vars)};\n")
+  }
   sb.write("  }\n}\n")
   sb.freeze()
 }

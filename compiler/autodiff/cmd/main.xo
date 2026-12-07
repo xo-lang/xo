@@ -21,25 +21,90 @@ pub fn fwd_rmsnorm(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps
 }
 """
 
+const PURE_XO_SWIGLU: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape g: [N]
+/// @shape u: [N]
+/// @shape return: [N]
+pub fn fwd_swiglu(g: ndarray.NdArray[Float32], u: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  silu(g) * u
+}
+"""
+
+const PURE_XO_SIG_MUL: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape a: [N]
+/// @shape b: [N]
+/// @shape return: [N]
+pub fn fwd_q4_sig_mul(a: ndarray.NdArray[Float32], b: ndarray.NdArray[Float32]) -> ndarray.NdArray[Float32] {
+  a * sigmoid(b)
+}
+"""
+
+const PURE_XO_Q4_GRMS: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape x: [T, HC, D]
+/// @shape w: [HC, D]
+/// @shape return: [T, HC, D]
+pub fn fwd_q4_grms(x: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32) -> ndarray.NdArray[Float32] {
+  let x2 = x * x
+  let ms = x2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  x * inv * w
+}
+"""
+
+const PURE_XO_GNORM_GATED: Str = """use std/ndarray
+
+/// @kernel_fn
+/// @shape y: [N, Dv]
+/// @shape z: [N, Dv]
+/// @shape w: [Dv]
+/// @shape return: [N, Dv]
+pub fn fwd_gnorm_gated(y: ndarray.NdArray[Float32], z: ndarray.NdArray[Float32], w: ndarray.NdArray[Float32], eps: Float32, use_sigmoid: UInt32) -> ndarray.NdArray[Float32] {
+  let y2 = y * y
+  let ms = y2.mean_axis(-1, true)
+  let inv = rsqrt(ms + eps)
+  let act = if use_sigmoid != 0 { sigmoid(z) } else { silu(z) }
+  y * inv * w * act
+}
+"""
+
+fn emit_pair(os: Os, dir: Str, base: Str, fwd: autodiff.TensorGraph, bwd: autodiff.TensorGraph) {
+  let msl_f = autodiff.lower_gpu_kernel(fwd, autodiff.msl_target())
+  let msl_b = autodiff.lower_gpu_kernel(bwd, autodiff.msl_target())
+  let glsl_f = autodiff.lower_gpu_kernel(fwd, autodiff.glsl_target())
+  let glsl_b = autodiff.lower_gpu_kernel(bwd, autodiff.glsl_target())
+  let _ = check.metal_kernel_sigs(msl_f)
+  let _ = check.metal_kernel_sigs(msl_b)
+  let _ = check.glsl_kernel_sigs(glsl_f)
+  let _ = check.glsl_kernel_sigs(glsl_b)
+  os.fs.write("${dir}/${base}_derived.metal", "${msl_f}\n${msl_b}".bytes()) ?? e => fault("${e}")
+  os.fs.write("${dir}/${fwd.name}.comp", glsl_f.bytes()) ?? e => fault("${e}")
+  os.fs.write("${dir}/${bwd.name}.comp", glsl_b.bytes()) ?? e => fault("${e}")
+}
+
 fn main(os: Os) {
   let args = os.env.args()
   let dir = if args.len() >= 1 { args[0] } else { "." }
-  let fwd = autodiff.extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm") ?? e => fault("${e}")
-  let bwd = autodiff.derive_vjp(fwd, "x", "dy", "bwd_rmsnorm", "dx")
 
-  let msl_fwd = autodiff.lower_gpu_kernel(fwd, autodiff.msl_target())
-  let msl_bwd = autodiff.lower_gpu_kernel(bwd, autodiff.msl_target())
-  let glsl_fwd = autodiff.lower_gpu_kernel(fwd, autodiff.glsl_target())
-  let glsl_bwd = autodiff.lower_gpu_kernel(bwd, autodiff.glsl_target())
+  let f_rms = autodiff.extract_kernel_fn(PURE_XO_RMSNORM, "fwd_rmsnorm") ?? e => fault("${e}")
+  emit_pair(os, dir, "rms", f_rms, autodiff.derive_vjp(f_rms, "x", "dy", "bwd_rmsnorm", "dx"))
 
-  // Double-check ADR 0770 signature check on generated kernels
-  let _mf = check.metal_kernel_sigs(msl_fwd)
-  let _mb = check.metal_kernel_sigs(msl_bwd)
-  let _gf = check.glsl_kernel_sigs(glsl_fwd)
-  let _gb = check.glsl_kernel_sigs(glsl_bwd)
+  let f_sw = autodiff.extract_kernel_fn(PURE_XO_SWIGLU, "fwd_swiglu") ?? e => fault("${e}")
+  emit_pair(os, dir, "swiglu", f_sw, autodiff.derive_vjps(f_sw, ["g", "u"], "dy", "bwd_swiglu", ["dg", "du"]))
 
-  os.fs.write("${dir}/rms_derived.metal", "${msl_fwd}\n${msl_bwd}".bytes()) ?? e => fault("${e}")
-  os.fs.write("${dir}/fwd_rmsnorm.comp", glsl_fwd.bytes()) ?? e => fault("${e}")
-  os.fs.write("${dir}/bwd_rmsnorm.comp", glsl_bwd.bytes()) ?? e => fault("${e}")
-  os.stdio.println("emitted rms_derived.metal, fwd_rmsnorm.comp, bwd_rmsnorm.comp into ${dir}")
+  let f_sm = autodiff.extract_kernel_fn(PURE_XO_SIG_MUL, "fwd_q4_sig_mul") ?? e => fault("${e}")
+  emit_pair(os, dir, "sig_mul", f_sm, autodiff.derive_vjps(f_sm, ["a", "b"], "dy", "bwd_q4_sig_mul", ["da", "db"]))
+
+  let f_gr = autodiff.extract_kernel_fn(PURE_XO_Q4_GRMS, "fwd_q4_grms") ?? e => fault("${e}")
+  emit_pair(os, dir, "grms", f_gr, autodiff.derive_vjp(f_gr, "x", "dy", "bwd_q4_grms", "dx"))
+
+  let f_gn = autodiff.extract_kernel_fn(PURE_XO_GNORM_GATED, "fwd_gnorm_gated") ?? e => fault("${e}")
+  emit_pair(os, dir, "gnorm_gated", f_gn, autodiff.derive_vjps(f_gn, ["y", "z"], "dout", "bwd_gnorm_gated", ["dy", "dz"]))
+
+  os.stdio.println("emitted 5 compiler-derived MSL+GLSL kernel pairs into ${dir}")
 }

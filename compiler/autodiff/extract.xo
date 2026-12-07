@@ -114,25 +114,47 @@ pub fn extract_kernel_fn(src: Str, fn_name: Str = "") -> TensorGraph ! Str {
   }
 
   var row_sym = "T"
-  var dim_sym = "D"
+  var group_sym = ""
+  var dim_sym = ""
+  var max_rank = 0
   for (_k, sh) in shapes.entries() {
-    if sh.dims.len() == 2 {
-      row_sym = sh.dims[0]
-      dim_sym = sh.dims[1]
-      break
+    if sh.dims.len() > max_rank {
+      max_rank = sh.dims.len()
+      if max_rank == 3 {
+        row_sym = sh.dims[0]
+        group_sym = sh.dims[1]
+        dim_sym = sh.dims[2]
+      } else if max_rank == 2 {
+        row_sym = sh.dims[0]
+        group_sym = ""
+        dim_sym = sh.dims[1]
+      } else if max_rank == 1 {
+        row_sym = sh.dims[0]
+        group_sym = ""
+        dim_sym = ""
+      }
     }
+  }
+  if max_rank == 0 {
+    dim_sym = "D"
   }
 
   var env = ExtractEnv{
     g: TensorGraph{
       name: text(fd.name.name),
       row_sym: row_sym,
+      group_sym: group_sym,
       dim_sym: dim_sym,
       out_name: "out",
     },
   }
   env.dim_syms.add(row_sym)
-  env.dim_syms.add(dim_sym)
+  if !group_sym.is_empty() {
+    env.dim_syms.add(group_sym)
+  }
+  if !dim_sym.is_empty() {
+    env.dim_syms.add(dim_sym)
+  }
 
   var slot = 0
   var widx = 0
@@ -336,10 +358,14 @@ fn extract_call(var env: ExtractEnv, fun: parser.Expr, args: List[parser.Arg]) -
     let target_x = recv_expr ?? if !args.is_empty() { args[0].value } else { return Err("autodiff: `${name}` missing input") }
     let xi = extract_expr(env, target_x)?
     let xs = env.g.nodes[xi].shape
-    if xs.dims.len() != 2 {
-      return Err("autodiff: `${name}` expects rank-2 tensor `[row, dim]`")
+    if xs.dims.len() != 2 && xs.dims.len() != 3 {
+      return Err("autodiff: `${name}` expects rank-2 `[row, dim]` or rank-3 `[row, group, dim]` tensor")
     }
-    let sum_sh = TShape{dims: [xs.dims[0], "1"]}
+    let sum_sh = if xs.dims.len() == 3 {
+      TShape{dims: [xs.dims[0], xs.dims[1], "1"]}
+    } else {
+      TShape{dims: [xs.dims[0], "1"]}
+    }
     let sum_id = env.g.push_node(AdOp.SumLast(a: xi), sum_sh)
     if name == "mean_axis" || name == "mean_last" {
       let dnode = env.g.push_node(AdOp.DimScalar(sym: env.g.dim_sym), TShape{})
