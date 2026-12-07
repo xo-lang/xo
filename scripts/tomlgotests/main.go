@@ -30,11 +30,11 @@
 //	                                                    hold a non-finite float (json.encode writes null),
 //	                                                    and it refuses the document; go-toml's Unmarshal
 //	                                                    into any holds +Inf, -Inf and NaN (TestMarshalFloats)
-//	toml_testgen_test.go, toml_testgen_support_test.go  the 666 generated cases of toml-test v1.5.0's
-//	                                                    documents, already the corpus tomltest
-//	                                                    (frozen, decision 0764 stage E); the
-//	                                                    TestTOMLTest_* functions are that corpus's
-//	                                                    rows and stay uncited
+//	toml_testgen_support_test.go                       testgenInvalid's helper, no Test functions
+//	                                                   (toml_testgen_test.go's documents are in
+//	                                                   since task #1651: they cite the
+//	                                                   TestTOMLTest_* names the frozen corpus
+//	                                                   tomltest's rows stand for)
 //	localtime_test.go and the LocalDate, LocalTime, LocalDateTime tests
 //	                                                    go-toml's local date and time values; std
 //	                                                    keeps the document's RFC 3339 text as a
@@ -97,11 +97,23 @@ var testFiles = map[string]string{
 	"unmarshaler_astgeneric_test.go": "decoding into interface-typed fields",
 	"errors_test.go":                 "DecodeError's documents and positions",
 	"fast_test.go":                   "a simple document; its other tests are reflect-type tables",
+	"toml_testgen_test.go":           "toml-test ref v2.1.0's generated invalid and valid documents (task #1651)",
 }
 
 // fileDocs are whole documents a test reads from a file of the module.
 var fileDocs = []struct{ file, test string }{
 	{"benchmark/benchmark.toml", "TestUnmarshalRichDocIntoNamedKeyMap"},
+}
+
+// negZero reports whether a compact JSON text holds the number token -0.
+func negZero(b []byte) bool {
+	s := string(b)
+	for _, p := range []string{":-0,", ":-0}", "[-0,", "[-0]"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // kase is one document and the Go test that holds it.
@@ -145,6 +157,7 @@ func main() {
 	// decode answers, and each decoded document's re-encode
 	var decs []decCase
 	var encs []encCase
+	skippedNegZero := 0
 	for _, k := range ks {
 		ans := ask(ref, "decode", []byte(k.doc))
 		if ans == nil {
@@ -152,6 +165,14 @@ func main() {
 		}
 		decs = append(decs, decCase{name: k.name, doc: k.doc, want: canonAnswer(string(ans))})
 		if strings.HasPrefix(string(ans), "err") || !json.Valid(ans) {
+			continue
+		}
+		if negZero(ans) {
+			// the JSON intermediate writes a negative zero as -0, and
+			// go-toml's JSON -> any conversion reads that as integer 0
+			// where std/toml's Value keeps the Float: the document's own
+			// negative zero is the decode row's (TestTOMLTest_Valid_Float_Zero)
+			skippedNegZero++
 			continue
 		}
 		out := ask(ref, "encode", ans)
@@ -177,7 +198,7 @@ func main() {
 		p := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "tomlgotests", "tomlgotests_test.xo")
 		check(os.MkdirAll(filepath.Dir(p), 0o755))
 		check(os.WriteFile(p, []byte(text), 0o644))
-		fmt.Fprintf(os.Stderr, "tomlgotests: wrote %s (%d decode, %d encode)\n", p, len(decs), len(encs))
+		fmt.Fprintf(os.Stderr, "tomlgotests: wrote %s (%d decode, %d encode, %d negative-zero encodes skipped)\n", p, len(decs), len(encs), skippedNegZero)
 		return
 	}
 	os.Stdout.WriteString(text)
@@ -333,9 +354,12 @@ func corpus(decs []decCase, encs []encCase) string {
 	b.WriteString("//   documents holding inf or nan: std/toml's to_json is a JSON text, which cannot\n")
 	b.WriteString("//     hold a non-finite float (json.encode writes null), and refuses the document;\n")
 	b.WriteString("//     go-toml's Unmarshal into any holds +Inf, -Inf and NaN (TestMarshalFloats)\n")
-	b.WriteString("//   toml_testgen_test.go, toml_testgen_support_test.go: toml-test v1.5.0's 666 generated\n")
-	b.WriteString("//     cases, already the corpus tomltest (frozen); the TestTOMLTest_* functions are\n")
-	b.WriteString("//     that corpus's rows and stay uncited\n")
+	b.WriteString("//   toml_testgen_support_test.go: testgenInvalid's helper, no Test functions;\n")
+	b.WriteString("//     toml_testgen_test.go's documents and their TestTOMLTest_* names are in since\n")
+	b.WriteString("//     task #1651\n")
+	b.WriteString("//   encode rows whose JSON intermediate holds -0: go-toml's JSON to any reads it as\n")
+	b.WriteString("//     integer 0 where std/toml keeps the Float (the document's own negative zero is\n")
+	b.WriteString("//     the decode row's, TestTOMLTest_Valid_Float_Zero)\n")
 	b.WriteString("//   localtime_test.go and the LocalDate, LocalTime and LocalDateTime tests: go-toml's\n")
 	b.WriteString("//     local values; std keeps the document's RFC 3339 text as a Str (spec 19)\n")
 	b.WriteString("//   the Encoder option and struct-tag tests: Go structs, not documents\n")
