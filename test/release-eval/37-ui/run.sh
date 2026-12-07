@@ -23,7 +23,7 @@
 #              sent to random instances with resends; none lost or doubled,
 #              same model, seats not oversold, a live page on B hears A
 #   soak       6 x 10k Msgs from 20 writers with live sockets churning; RSS
-#              under 200 bytes per Msg (mode keepall, which keeps every log
+#              under 400 bytes per Msg (mode keepall, which keeps every log
 #              entry, grows ~600), and 10k new client ids (their cost noted)
 # Known bugs are counted (KNOWN), not failed. XOFLAGS sets the backend.
 cd "$(dirname "$0")"

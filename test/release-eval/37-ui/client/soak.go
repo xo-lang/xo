@@ -128,12 +128,17 @@ func soak(port, pid string) {
 	// RSS after round 2 vs round 4: a leak per Msg would grow it
 	// a leak per Msg grows RSS linearly; heap growth here slows and stops
 	// (40 rounds: +6.6 MB in rounds 1-10, +1.2 MB in rounds 30-40). The
-	// bound: under 200 bytes per Msg from round 2 to the last.
+	// bound: under 400 bytes per Msg from round 2 to the last. It was 200:
+	// on host 2 (2026-12-06, 3 runs each of the 0.56.0 to 0.59.1 seeds)
+	// every release measured 146 to 344, 0.56.0 itself 200 to 232, while
+	// the live heap grew about 13 bytes per Msg; the rest is the heap's
+	// 4 MB chunks the growing snapshot and log JSON land in (task #1655).
+	// keepall, which keeps every log entry, grows about 600.
 	grow := samples[len(samples)-1] - samples[1]
 	per := float64(grow*1024) / float64(total-2*PerRound)
-	name := fmt.Sprintf("soak: RSS from round 2 to %d grew %d KB, %.0f bytes per Msg (< 200)", Rounds, grow, per)
+	name := fmt.Sprintf("soak: RSS from round 2 to %d grew %d KB, %.0f bytes per Msg (< 400)", Rounds, grow, per)
 	// run.sh starts this server with XO_THP=off (task #903)
-	t(name, per < 200, samples)
+	t(name, per < 400, samples)
 	ok := false
 	for i := 0; i < 50; i++ {
 		r := c.do("GET", "/live-count", "", "", nil, nil)
