@@ -59,6 +59,28 @@ func setenv(t testing.TB, key, value string) {
 	envOf(t).vars[key] = value
 }
 
+// unsetVal marks a key unsetenv removed (an environment value cannot
+// hold a NUL byte).
+const unsetVal = "\x00unset"
+
+// unsetenv removes key from the environment of the processes t and its
+// subtests start (environ drops it), as os.Unsetenv would for the whole
+// process: xo counts a set XO_SEPCOMP, even "", as the user's choice.
+func unsetenv(t testing.TB, key string) {
+	setenv(t, key, unsetVal)
+}
+
+// sepcompDefault gives the xo t starts separate compilation's default:
+// XO_SEPCOMP and XO_SEPCOMP_DEFAULT unset. An offload gate or tier
+// exports XO_TEST_SEPCOMP=0, under which xotool sets XO_SEPCOMP=0 in this
+// process (tierSepcomp), and a test of std's variants then built the
+// whole program and found no "cache std" line (the 0.59.1 cut's cmd
+// recheck on host 2, 2026-12-06: four use c variant tests).
+func sepcompDefault(t testing.TB) {
+	unsetenv(t, "XO_SEPCOMP")
+	unsetenv(t, "XO_SEPCOMP_DEFAULT")
+}
+
 // chdir makes dir the working directory of the processes t and its
 // subtests start, as t.Chdir does for the whole test process.
 func chdir(t testing.TB, dir string) {
@@ -102,6 +124,9 @@ func getenv(t testing.TB, key string) string {
 	vars, _ := resolved(t)
 	testEnvMu.Unlock()
 	if v, ok := vars[key]; ok {
+		if v == unsetVal {
+			return ""
+		}
 		return v
 	}
 	return os.Getenv(key)
@@ -148,7 +173,9 @@ func environ(t testing.TB) []string {
 		}
 	}
 	for k, v := range vars {
-		out = append(out, k+"="+v)
+		if v != unsetVal {
+			out = append(out, k+"="+v)
+		}
 	}
 	return out
 }
@@ -169,7 +196,9 @@ func buildOpts(t testing.TB, o xotool.Options) xotool.Options {
 	testEnvMu.Unlock()
 	env := append([]string{}, o.Env...)
 	for k, v := range vars {
-		env = append(env, k+"="+v)
+		if v != unsetVal {
+			env = append(env, k+"="+v)
+		}
 	}
 	o.Env = env
 	return o

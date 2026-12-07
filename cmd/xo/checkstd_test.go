@@ -139,6 +139,9 @@ func TestStdRecordKeepsCBinding(t *testing.T) {
 	setenv(t, "XO_STD_EXPORT", "1")
 	setenv(t, "XO_CACHE_STATS", "1")
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants: separate compilation's default, whatever a gate
+	// exports (sepcompDefault)
+	sepcompDefault(t)
 	// std's variants need the backend cache: on, in the test's own
 	// directory, whatever the run's environment says (the ctier runs
 	// with XO_BACKEND_CACHE=off, and stdcache then refused)

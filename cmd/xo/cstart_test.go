@@ -37,6 +37,9 @@ func TestUseCStartMatchesLibc(t *testing.T) {
 	})
 	setenv(t, "XO_CBIND_DIR", "")
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants: separate compilation's default, whatever a gate
+	// exports (sepcompDefault)
+	sepcompDefault(t)
 	setenv(t, "XO_NOLIBC", "")
 	setenv(t, "XO_C_OWN_LD", "")
 	// std's variants built first, in a private cache (as bind_test's

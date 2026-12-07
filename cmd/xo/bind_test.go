@@ -517,6 +517,9 @@ func TestUseCAllocatorStdVariant(t *testing.T) {
 	cache := t.TempDir()
 	setenv(t, "XO_CACHE_HOME", cache)
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants: separate compilation's default, whatever a gate
+	// exports (sepcompDefault)
+	sepcompDefault(t)
 	// std's variants need the backend cache: on, in the test's own
 	// directory, whatever the run's environment says (the ctier runs
 	// with XO_BACKEND_CACHE=off, and stdcache then refused)
@@ -570,6 +573,9 @@ func TestUseCStdVariantMatrix(t *testing.T) {
 	setenv(t, "XO_CBIND_DIR", "")
 	setenv(t, "XO_CACHE_HOME", t.TempDir())
 	setenv(t, "XO_BIN_CACHE", "off")
+	// std's variants: separate compilation's default, whatever a gate
+	// exports (sepcompDefault)
+	sepcompDefault(t)
 	setenv(t, "XO_TEST_CACHE", "off")
 	// std's variants need the backend cache: on, in the test's own
 	// directory, whatever the run's environment says (the ctier runs
