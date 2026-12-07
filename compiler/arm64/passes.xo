@@ -142,6 +142,9 @@ pub fn passes() -> List[Str] {
     // bounds message) are laid out and allocated as cold code (task #450)
     "fault_cold",
     "copy_prop",
+    // opt.xo fuse_shift_add: `lsl` and the add that reads it as one
+    // shifted add, a scaled lea on x86_64 (task #1574)
+    "fuse_shift_add",
     // zimage.xo: runs of constant word stores copy a read only image
     "zero_images",
     // tailmerge.xo: cold blocks (landing pads) that end alike share it

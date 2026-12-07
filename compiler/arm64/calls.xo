@@ -3532,6 +3532,29 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
           return true
         }
       }
+      if g.x86 {
+        if let Some((pb, i, c)) = g.x86_base_disp(g.f.arg(x.args, 0), g.f.arg(x.args, 1)) {
+          // the base's constant too (x86_base_disp)
+          let ins = if i < 0 {
+            match w {
+              1 => "ldrb $wd0, [$u0, #${c}]"
+              2 => "ldrh $wd0, [$u0, #${c}]"
+              4 => "ldr $wd0, [$u0, #${c}]"
+              _ => "ldr $d0, [$u0, #${c}]"
+            }
+          } else {
+            match w {
+              1 => "ldrb $wd0, [$u0, $u1, #${c}]"
+              2 => "ldrh $wd0, [$u0, $u1, #${c}]"
+              4 => "ldr $wd0, [$u0, $u1, #${c}]"
+              _ => "ldr $d0, [$u0, $u1, #${c}]"
+            }
+          }
+          let us = if i < 0 { [g.real(g.word(pb))] } else { [g.real(g.word(pb)), g.real(g.word(i))] }
+          g.set(v, [g.def1(false, ins, us)])
+          return true
+        }
+      }
       if g.x86 && !oc {
         if let Some((i, c)) = g.x86_disp(g.f.arg(x.args, 1)) {
           // decision 0254: i + c folded into the displacement
@@ -3579,6 +3602,31 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
     "rt.mem_store" => {
       let (w, _) = g.const_int(g.f.arg(x.args, 3))
       let (off, oc) = g.const_int(g.f.arg(x.args, 1))
+      if g.x86 {
+        if let Some((pb, i, c)) = g.x86_base_disp(g.f.arg(x.args, 0), g.f.arg(x.args, 1)) {
+          // the base's constant too (x86_base_disp)
+          let ins = if i < 0 {
+            match w {
+              1 => "strb $wu0, [$u1, #${c}]"
+              2 => "strh $wu0, [$u1, #${c}]"
+              4 => "str $wu0, [$u1, #${c}]"
+              _ => "str $u0, [$u1, #${c}]"
+            }
+          } else {
+            match w {
+              1 => "strb $wu0, [$u1, $u2, #${c}]"
+              2 => "strh $wu0, [$u1, $u2, #${c}]"
+              4 => "str $wu0, [$u1, $u2, #${c}]"
+              _ => "str $u0, [$u1, $u2, #${c}]"
+            }
+          }
+          let val = g.real(g.word(g.f.arg(x.args, 2)))
+          let us = if i < 0 { [val, g.word(pb)] } else { [val, g.word(pb), g.word(i)] }
+          g.store(ins, us)
+          g.set(v, [])
+          return true
+        }
+      }
       if g.x86 && !oc {
         if let Some((i, c)) = g.x86_disp(g.f.arg(x.args, 1)) {
           let ins = match w {

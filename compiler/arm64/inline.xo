@@ -1193,6 +1193,9 @@ fn fold_value(f: ssa.Func, x: ssa.Value) -> Int? {
       0 => Some(a.wrapping_add(b))
       1 => Some(a.wrapping_sub(b))
       2 => Some(a.wrapping_mul(b))
+      // a count within the word only, the one every emitter agrees on
+      3 => if b < 0 || b > 63 { None } else { Some(a.wrapping_shl(b)) }
+      4 => if b < 0 || b > 63 { None } else { Some(a.shr_logical(b)) }
       _ => None
     }
   }
@@ -1200,7 +1203,7 @@ fn fold_value(f: ssa.Func, x: ssa.Value) -> Int? {
     let a = const_int(f, f.arg(x.args, 0))?
     return 0.checked_sub(a)
   }
-  if x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul | ssa.Op.And | ssa.Op.Or | ssa.Op.Xor | ssa.Op.Shl | ssa.Op.Shr) {
+  if x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul | ssa.Op.Div | ssa.Op.Rem | ssa.Op.And | ssa.Op.Or | ssa.Op.Xor | ssa.Op.Shl | ssa.Op.Shr) {
     return None
   }
   let a = const_int(f, f.arg(x.args, 0))?
@@ -1209,6 +1212,11 @@ fn fold_value(f: ssa.Func, x: ssa.Value) -> Int? {
     Add => a.checked_add(b)
     Sub => a.checked_sub(b)
     Mul => a.checked_mul(b)
+    // truncated, as the SSA builder folds them (expr.xo); a zero or -1
+    // divisor stays for its fault: an inlined constant such as llrt
+    // unwind's sp_off() / 8 (task #1574)
+    Div => if b == 0 || b == -1 { None } else { Some(a / b) }
+    Rem => if b == 0 || b == -1 { None } else { Some(a % b) }
     And => Some(a & b)
     Or => Some(a | b)
     Xor => Some(a ^ b)

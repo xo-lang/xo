@@ -101,6 +101,11 @@ fn (var g: G) function(fi: Int) {
   if g.on("copy_prop") {
     g.copy_prop()
   }
+  // after copy_prop (the shift's result reaches its add through no
+  // copy); riscv64 has no shifted operand (rv_of splits it again)
+  if g.on("fuse_shift_add") && !g.rv && g.fuse_shift_add() && g.on("mir_dce") {
+    g.dce()
+  }
   // after copy_prop: an inlined zero's words reach its stores as the
   // constants' registers only once the copies through the inlined
   // call's join are gone

@@ -1721,15 +1721,42 @@ fn (var g: G) x86_disp(off: Int) -> (Int, Int)? {
     }
     return None
   }
-  if y.op == ssa.Op.Add && !ssa.has_pos(y.lp) && g.kind(ssa.ty_of(y.tb)) == ssa.Kind.Int {
+  // a checked add too when the value ranges prove it cannot overflow
+  // (safe_add, as its own lowering drops the test): llrt unwind's
+  // `S_VAL + o` was a separate leaq before each load (task #1574)
+  if y.op == ssa.Op.Add && g.kind(ssa.ty_of(y.tb)) == ssa.Kind.Int {
     for j in [1, 0] {
       let (c, cc) = g.const_int(g.f.arg(y.args, j))
-      if cc && imm32(c) {
+      if cc && imm32(c) && (!ssa.has_pos(y.lp) || g.safe_add(g.f.arg(y.args, 1 - j), c, ssa.Op.Add)) {
         return Some((g.f.arg(y.args, 1 - j), c))
       }
     }
   }
   None
+}
+
+/// A raw access at base + off whose base is itself p + bc (bc a nonzero
+/// constant, x86_disp's forms): (p, i, c) for `[p, i, #c]`, i the
+/// offset's variable part or -1 for a constant offset, c every constant
+/// summed; None when the base has no constant or c leaves 32 bits. llrt
+/// unwind reads its rule sets at `s + ST_CUR` and `s + TMP` plus a rule's
+/// offset, two registers LLVM never made (task #1574).
+fn (var g: G) x86_base_disp(base: Int, off: Int) -> (Int, Int, Int)? {
+  let (p, bc) = g.x86_disp(base)?
+  if bc == 0 {
+    return None
+  }
+  let (n, oc) = g.const_int(off)
+  if oc {
+    let c = bc.checked_add(n)?
+    return if imm32(c) { Some((p, -1, c)) } else { None }
+  }
+  let (i, oc2) = match g.x86_disp(off) {
+    Some((i1, c1)) => (i1, c1)
+    None => (off, 0)
+  }
+  let c = bc.checked_add(oc2)?
+  if imm32(c) { Some((p, i, c)) } else { None }
 }
 
 /// x86_def1 with n definitions.

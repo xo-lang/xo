@@ -499,18 +499,23 @@ fn fc_restore(s: Int, e: Int) {
   rt.mem_store(s, H_ENC, rt.mem_load(e, 40, 8), 8)
   rt.mem_store(s, H_RAREG, rt.mem_load(e, 48, 8), 8)
   rt.mem_store(s, H_ARGS, rt.mem_load(e, 56, 8), 8)
-  let st = s + ST_CUR
+  // addresses within s's scratch and the cache entry: no overflow test
+  // (task #1574)
+  let st = s.wrapping_add(ST_CUR)
   rt.mem_store(st, S_CFA_REG, rt.mem_load(e, 64, 8), 8)
   rt.mem_store(st, S_CFA_OFF, rt.mem_load(e, 72, 8), 8)
   rt.mem_store(st, S_RA_SIGNED, rt.mem_load(e, 80, 8), 8)
   rt.mem_store(st, S_CFA_EXPR, rt.mem_load(e, 88, 8), 8)
-  var q = e + FC_RULES
+  var q = e.wrapping_add(FC_RULES)
   var w = 0
   while w < 2 {
     var m = rt.mem_load(e, 96 + 8 * w, 8)
     rt.mem_store(st, S_MASK0 + 8 * w, m, 8)
+    // the word's first rule offset once, a scaled index per rule
+    // (task #1574)
+    let wo = 512 * w
     while m != 0 {
-      let o = 8 * (64 * w + rt.ctz(m))
+      let o = wo + 8 * rt.ctz(m)
       m = m & m.wrapping_sub(1)
       rt.mem_store(st, o, rt.mem_load(q, 0, 8), 8)
       rt.mem_store(st, S_VAL + o, rt.mem_load(q, 8, 8), 8)
@@ -541,16 +546,19 @@ fn lookup_frame(s: Int, pc: Int, darwin: Bool) -> Bool {
   // frames of fault owned met in one set after a change shortened
   // unrelated code, and each walk missed (+20% instructions on
   // linux/amd64, task #1574 follow-up)
-  let set = s + FC + FC_WAYS * FC_BYTES * (((pc >> 2).wrapping_mul(-7046029254386353131) >> 58) & (FC_ENTRIES / FC_WAYS - 1))
+  let set = s.wrapping_add(FC + FC_WAYS * FC_BYTES * (((pc >> 2).wrapping_mul(-7046029254386353131) >> 58) & (FC_ENTRIES / FC_WAYS - 1)))
+  // the entry's address steps by FC_BYTES: no multiply per way (task
+  // #1574)
   var way = 0
+  var pe = set
   while way < FC_WAYS {
-    let e = set + way * FC_BYTES
-    if rt.mem_load(e, 0, 8) == pc {
-      fc_restore(s, e)
-      rt.mem_store(s, H_FCE, e, 8)
+    if rt.mem_load(pe, 0, 8) == pc {
+      fc_restore(s, pe)
+      rt.mem_store(s, H_FCE, pe, 8)
       return true
     }
     way += 1
+    pe = pe.wrapping_add(FC_BYTES)
   }
   rt.mem_store(s, H_FCE, 0, 8)
   // each way's entry moves one way down (the last one's leaves), the new
@@ -589,8 +597,11 @@ fn lookup_frame(s: Int, pc: Int, darwin: Bool) -> Bool {
   var w = 0
   while w < 2 {
     var m = if w == 0 { m0 } else { m1 }
+    // the word's first rule offset once, a scaled index per rule
+    // (task #1574)
+    let wo = 512 * w
     while m != 0 {
-      let o = 8 * (64 * w + rt.ctz(m))
+      let o = wo + 8 * rt.ctz(m)
       m = m & m.wrapping_sub(1)
       rt.mem_store(q, 0, rt.mem_load(st, o, 8), 8)
       rt.mem_store(q, 8, rt.mem_load(st, S_VAL + o, 8), 8)
@@ -1563,8 +1574,11 @@ fn copy_rules(dst: Int, src: Int) {
   while w < 2 {
     var m = rt.mem_load(src, S_MASK0 + 8 * w, 8)
     rt.mem_store(dst, S_MASK0 + 8 * w, m, 8)
+    // the word's first rule offset once, a scaled index per rule
+    // (task #1574)
+    let wo = 512 * w
     while m != 0 {
-      let o = 8 * (64 * w + rt.ctz(m))
+      let o = wo + 8 * rt.ctz(m)
       m = m & m.wrapping_sub(1)
       rt.mem_store(dst, o, rt.mem_load(src, o, 8), 8)
       rt.mem_store(dst, S_VAL + o, rt.mem_load(src, S_VAL + o, 8), 8)
@@ -1934,13 +1948,13 @@ fn restore(s: Int, r: Int) {
 /// of the registers with rules are computed from the old ones first
 /// (TMP), then stored. Whether the rules could be applied.
 fn step(s: Int, regs: Int, lo: Int, top: Int) -> Bool {
-  let st = s + ST_CUR
+  let st = s.wrapping_add(ST_CUR)
   let cr = rt.mem_load(st, S_CFA_REG, 8)
   if rt.mem_load(st, S_CFA_EXPR, 8) != 0 || cr < 0 || cr >= NREG {
     return false
   }
   let cfa = rt.mem_load(regs, 8 * cr, 8).wrapping_add(rt.mem_load(st, S_CFA_OFF, 8))
-  let tmp = s + TMP
+  let tmp = s.wrapping_add(TMP)
   // the highest slot a saved register may be at, once (top is a stack's
   // end: the native backend did the subtraction and its overflow test
   // for each rule, task #1574)
@@ -1948,8 +1962,11 @@ fn step(s: Int, regs: Int, lo: Int, top: Int) -> Bool {
   var w = 0
   while w < 2 {
     var m = rt.mem_load(st, S_MASK0 + 8 * w, 8)
+    // the word's first rule offset once, a scaled index per rule
+    // (task #1574)
+    let wo = 512 * w
     while m != 0 {
-      let o = 8 * (64 * w + rt.ctz(m))
+      let o = wo + 8 * rt.ctz(m)
       m = m & m.wrapping_sub(1)
       let k = rt.mem_load(st, o, 8)
       let v = rt.mem_load(st, S_VAL + o, 8)
@@ -1980,8 +1997,11 @@ fn step(s: Int, regs: Int, lo: Int, top: Int) -> Bool {
   w = 0
   while w < 2 {
     var m = rt.mem_load(st, S_MASK0 + 8 * w, 8)
+    // the word's first rule offset once, a scaled index per rule
+    // (task #1574)
+    let wo = 512 * w
     while m != 0 {
-      let o = 8 * (64 * w + rt.ctz(m))
+      let o = wo + 8 * rt.ctz(m)
       m = m & m.wrapping_sub(1)
       rt.mem_store(regs, o, rt.mem_load(tmp, o, 8), 8)
     }
