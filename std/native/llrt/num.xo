@@ -554,8 +554,10 @@ fn layout(out: Str, neg: Bool, dig: Int, nd: Int, dp: Int) -> Str {
     return rt.rs_push_words(out, 45, w, 0x302E, 0, sk | (dp << 4) | (2 << 8))
   }
   // ddd.ddd: dp digits (1 to 6), '.', then nd - dp
-  let fr = p % pow10(17 - dp)
-  let ip = p / pow10(17 - dp)
+  // one divisor value for both, so the backend divides once (task #1578)
+  let t = pow10(17 - dp)
+  let fr = p % t
+  let ip = p / t
   let f16 = fr * pow10(dp - 1)
   let r = nd - dp
   let r1 = if r > 8 { 8 } else { r }

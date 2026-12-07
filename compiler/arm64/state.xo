@@ -151,6 +151,11 @@ struct Offset {
 
 /// The emitter's state.
 struct G {
+  /// x86_64: the quotient register of each `sdivs` and its SSA block, by
+  /// "DIVIDEND:DIVISOR" (SSA values): a remainder of the same operands in
+  /// a block it dominates is a - q * b, not a second idiv (task #1578,
+  /// text.frac_words)
+  divq: Map[Str, (Int, Int)] = {}
   /// shrink_split's inside name of each register (empty when it made no
   /// region)
   shrink_m: List[Int] = []
@@ -666,6 +671,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.cur = -1
   g.vals = []
   g.has_val = []
+  g.divq = {}
   g.fview = {}
   g.nuses = []
   g.escapes = []

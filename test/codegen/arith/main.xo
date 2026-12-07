@@ -116,7 +116,7 @@ fn or_not(a: Int, b: Int) -> Int {
 
 fn main(os: Os) {
   let n = os.env.args().len()
-  os.stdio.println("${times8(n)} ${div4(n)} ${fold()} ${times3(n)} ${clear_low(n + 6)} ${bit1(n)} ${low_bits(n)} ${word_index(n)} ${word_rem(n)} ${by_zero(n)} ${rune_rem(n * 7919)} ${u64_mod(UInt64(n) * 12345)} ${and_not(n * 5, n)} ${or_not(n, n * 3)} ${digit_or(n + 50)} ${packed(n)} ${packed_mask(n)} ${page_cmp(n)} ${page_cmn(n)} ${neg_join(n)} ${neg_any(n)} ${trims(n, n + 40, n + 50)} ${count_digits(n + 1000)} ${outside(n)} ${last_not_below([5, 3, 9, n], 0, 4)} ${digit_sum("12${n}".bytes())} ${sign_of("+-".bytes(), n % 2)} ${byte2(n * 65536)} ${rem_len(n + 7, [1, 2, 3])} ${rem_signed(n - 9, n + 2)}")
+  os.stdio.println("${times8(n)} ${div4(n)} ${fold()} ${times3(n)} ${clear_low(n + 6)} ${bit1(n)} ${low_bits(n)} ${word_index(n)} ${word_rem(n)} ${by_zero(n)} ${rune_rem(n * 7919)} ${u64_mod(UInt64(n) * 12345)} ${and_not(n * 5, n)} ${or_not(n, n * 3)} ${digit_or(n + 50)} ${packed(n)} ${packed_mask(n)} ${page_cmp(n)} ${page_cmn(n)} ${neg_join(n)} ${neg_any(n)} ${trims(n, n + 40, n + 50)} ${count_digits(n + 1000)} ${outside(n)} ${last_not_below([5, 3, 9, n], 0, 4)} ${digit_sum("12${n}".bytes())} ${sign_of("+-".bytes(), n % 2)} ${byte2(n * 65536)} ${rem_len(n + 7, [1, 2, 3])} ${rem_signed(n - 9, n + 2)} ${divmod_pair(n * 12345, n + 6)} ${divmod_loop(n * 777, n + 4, n)} ${remdiv_pair(n * 99991, n + 9)}")
 }
 
 // `d < 0 || d > 9` of a `d = x - 48` is one unsigned compare (isel
@@ -288,4 +288,43 @@ fn rem_signed(a: Int, b: Int) -> Int {
     return 0
   }
   a % b
+}
+
+// A quotient and a remainder of the same operands with the divisor proven
+// nonzero: one idiv, the remainder a - q * b (task #1578: llrt text's
+// frac_words ran two idivs for `x / q` and `x % q`).
+fn divmod_pair(x: Int, q: Int) -> Int {
+  // amd64: "\tidivq " -"idivq[^@]*idivq"
+  if q > 0 {
+    return x / q * 1000 + x % q
+  }
+  0
+}
+
+// The remainder after a loop that follows the quotient: the quotient's
+// block dominates the remainder's, so still one idiv (task #1578:
+// frac_words's inlined digits_word loop sits between them).
+fn divmod_loop(x: Int, q: Int, n: Int) -> Int {
+  // amd64: "\tidivq " -"idivq[^@]*idivq"
+  if q > 0 {
+    var s = x / q
+    var i = 0
+    while i < n {
+      s = s.wrapping_mul(3).wrapping_add(i)
+      i += 1
+    }
+    return s + x % q
+  }
+  0
+}
+
+// The remainder first, then the quotient, by a divisor not proven
+// nonzero (num.layout's `p % t` and `p / t`, t a table's power of ten):
+// one division on both backends, the quotient reused after its checks.
+fn remdiv_pair(p: Int, t: Int) -> Int {
+  // amd64: "\tidivq " -"idivq[^@]*idivq"
+  // arm64: "\tsdiv " -"sdiv[^@]*sdiv"
+  let fr = p % t
+  let ip = p / t
+  fr * 7 + ip
 }

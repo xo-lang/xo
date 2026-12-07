@@ -4624,16 +4624,38 @@ fn (var g: G) div_rem(v: Int) {
   if zchk {
     g.check("cmp $u0, #0", [b], "eq", "xo_fault_divzero", [rsrc(a), isrc(op_char(x.op))] + g.loc_args(g.f.pos_of(x)))
   }
+  // the quotient of the same operands from a block that dominates this
+  // one (task #1578: frac_words's `x / q` then `x % q`, num.layout's
+  // `p % t` then `p / t`): a remainder is a - q * b and a quotient is q,
+  // not a second division. This one's own checks have run (or b is
+  // proven nonzero), so b != 0, and an arm64 sdiv of the minimum by -1
+  // (the minimum) gives the remainder 0 Xo wants; a division that
+  // overflows faulted at its check
+  let key = "${g.f.arg(x.args, 0)}:${g.f.arg(x.args, 1)}"
+  let (pq, pb) = g.divq.get(key) ?? (-1, -1)
+  let prior = pq >= 0 && pb >= 0 && g.cur_sb >= 0 && dominates(g.proof.idom, pb, g.cur_sb)
   if is_div {
     if ochk {
       let mn = g.imm(MIN_INT)
       g.check("cmp $u0, $u1\nccmn $u2, #1, #0, eq", [a, mn, b], "eq", "xo_fault_overflow", [rsrc(a), isrc(47), rsrc(b)] + g.loc_args(g.f.pos_of(x)))
     }
-    g.set(v, [g.def1(false, "${sdiv} $d0, $u0, $u1", [a, b])])
+    if prior {
+      g.set(v, [pq])
+      return
+    }
+    let q = g.def1(false, "${sdiv} $d0, $u0, $u1", [a, b])
+    if g.cur_sb >= 0 {
+      g.divq[key] = (q, g.cur_sb)
+    }
+    g.set(v, [q])
     return
   }
   // a - (a / b) * b; arm64's sdiv of the minimum by -1 is the minimum, so
   // `x % -1` is 0 as Xo requires
+  if prior {
+    g.set(v, [g.def1(false, "msub $d0, $u0, $u1, $u2", [pq, b, a])])
+    return
+  }
   if sdiv == "sdivs" {
     // x86_64: idiv leaves the remainder in rdx, read in place of a
     // multiply and a subtract; div when neither operand is negative, as
@@ -4644,6 +4666,9 @@ fn (var g: G) div_rem(v: Int) {
     return
   }
   let q = g.def1(false, "${sdiv} $d0, $u0, $u1", [a, b])
+  if g.cur_sb >= 0 {
+    g.divq[key] = (q, g.cur_sb)
+  }
   g.set(v, [g.def1(false, "msub $d0, $u0, $u1, $u2", [q, b, a])])
 }
 
