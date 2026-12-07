@@ -3695,6 +3695,134 @@ test "file_server on Go's TestServeFileRejectsInvalidSuffixLengths rows answers 
 }
 
 
+// net/http's TestTransportReadToEndReusesConn (go1.26.11, HTTP/1): three
+// GETs of a Content-Length body, then three of a chunked one, each read to
+// its end, go over one connection per kind. A raw server answers each
+// request with the kind's reply and counts the connections it accepted
+test "a client reuses its connection after reading a body to its end, as Go's TestTransportReadToEndReusesConn" uses net {
+  let replies: List[Bytes] = [
+    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nfoobar",
+    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nfoobar\r\n0\r\n\r\n",
+  ]
+  var got: List[(Int, List[Str])] = []
+  for reply in replies {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let conns: Chan[Int] = Chan.new(16)
+    scope s {
+      s.spawn_background(fn() {
+        var n = 0
+        while {
+          let c = match l.accept() {
+            Ok(c) => c
+            Err(_) => break
+          }
+          n += 1
+          conns.send(n)
+          s.spawn_background(fn() {
+            var pending = ""
+            while {
+              match c.read(4096) {
+                Ok(Some(b)) => pending = pending + b.to_str_lossy()
+                _ => break
+              }
+              while pending.contains("\r\n\r\n") {
+                let i = pending.find("\r\n\r\n") ?? 0
+                pending = pending[i + 4..]
+                c.write(reply).ignore_err("the client may close first")
+              }
+            }
+            c.close()
+          })
+        }
+      })
+      let client = http.client(os.net)
+      var bodies: List[Str] = []
+      for _ in 0..3 {
+        bodies.push(match client.get("http://${l.addr()}/") {
+          Ok(r) => r.body.to_str_lossy()
+          Err(e) => "${e}"
+        })
+      }
+      var accepted = 0
+      while {
+        match conns.try_recv() {
+          Some(n) => accepted = n
+          None => break
+        }
+      }
+      got.push((accepted, bodies))
+    }
+  }
+  expect(got) == [(1, ["foobar", "foobar", "foobar"]), (1, ["foobar", "foobar", "foobar"])]
+}
+
+// net/http's TestTransportRespectRequestWantsClose (go1.26.11, HTTP/1; its
+// rows without DisableKeepAlives, which std's Client has no form of): a
+// request with Connection: close sends it and does not reuse the
+// connection, one without sends none and reuses it. A raw server counts
+// its connections and the requests that carried the close
+test "a request's Connection: close is sent and closes the connection, as Go's TestTransportRespectRequestWantsClose" uses net {
+  var got: List[(Bool, Int, Int)] = []
+  for want_close in [false, true] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let conns: Chan[Int] = Chan.new(16)
+    let closes: Chan[Int] = Chan.new(16)
+    scope s {
+      s.spawn_background(fn() {
+        var n = 0
+        while {
+          let c = match l.accept() {
+            Ok(c) => c
+            Err(_) => break
+          }
+          n += 1
+          conns.send(n)
+          s.spawn_background(fn() {
+            var pending = ""
+            while {
+              match c.read(4096) {
+                Ok(Some(b)) => pending = pending + b.to_str_lossy()
+                _ => break
+              }
+              while pending.contains("\r\n\r\n") {
+                let i = pending.find("\r\n\r\n") ?? 0
+                let head = pending[..i].to_lower()
+                pending = pending[i + 4..]
+                if head.contains("\r\nconnection: close") {
+                  closes.send(1)
+                }
+                c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").ignore_err("the client may close first")
+              }
+            }
+            c.close()
+          })
+        }
+      })
+      let client = http.client(os.net)
+      let headers: Map[Str, Str] = if want_close { {"Connection": "close"} } else { {} }
+      for _ in 0..2 {
+        client.send(http.new_request("GET", "http://${l.addr()}/", headers)).ignore_err("counted by the server")
+      }
+      var accepted = 0
+      while {
+        match conns.try_recv() {
+          Some(n) => accepted = n
+          None => break
+        }
+      }
+      var closed = 0
+      while {
+        match closes.try_recv() {
+          Some(_) => closed += 1
+          None => break
+        }
+      }
+      got.push((want_close, accepted, closed))
+    }
+  }
+  expect(got) == [(false, 1, 0), (true, 2, 2)]
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the

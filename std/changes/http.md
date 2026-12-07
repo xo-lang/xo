@@ -1,5 +1,19 @@
 # std/http changes
 
+## 2026-12-07: fix: a request with Connection: close no longer leaves its connection in the client's pool
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1652 (net/http's TestTransportRespectRequestWantsClose)
+- Go reference: net/http transport.go persistConn.readLoop (`alive` false when rc.req.Close), request.go Request.Close (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "a request's Connection: close is sent and closes the connection, as Go's TestTransportRespectRequestWantsClose" (fails before the fix: two requests with Connection: close went over one connection)
+
+A request whose fields hold `Connection: close` sent the field but returned
+its connection to the idle pool when the server kept it open, so the next
+request reused a connection the caller had asked to close. The client now
+closes it after the response, buffered or streamed, as Go's transport does
+for `Request.Close`.
 ## 2026-12-07: feature: Router host patterns, http.check_pattern and Router.try_handle (ADR 0798)
 
 - Kind: feature

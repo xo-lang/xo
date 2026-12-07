@@ -4141,6 +4141,19 @@ fn ex_fail(s: Int, why: Str) -> Exchange { Exchange{s: s, why: why, status: 0, h
 fn ex_none(s: Int, why: Str) -> Exchange { Exchange{s: s, why: why, status: 0, headers: [], body: b"", keep: false, none: true} }
 
 /// The index of the name k in a header ([name, value, ...]), or -1.
+/// Whether a request's fields ask to close the connection: a Connection
+/// field with the close token (Go's Request.Close, which net/http's
+/// transport honors by not reusing the connection; task #1652, Go's
+/// TestTransportRespectRequestWantsClose).
+fn req_wants_close(hk: List[Str], hv: List[Str]) -> Bool {
+  for (i, k) in hk.indexed() {
+    if canonical_key(k) == "Connection" && server_token(hv[i], "close") {
+      return true
+    }
+  }
+  false
+}
+
 fn has_key(keys: List[Str], k: Str) -> Bool {
   for x in keys {
     if x == k {
@@ -4332,8 +4345,9 @@ fn h1_round(r: rthttp.CResp, method: Str, target: Str, host: Str, hk: List[Str],
   }
   let x = read_response(r, method, rtr, cap)
   // no keep-alive after a CONNECT, whatever the answer (GO-2026-6605,
-  // Go 1.26.11's transport): its body or tunnel may still be in flight
-  hclient.end_keep(r, x.keep && method != "CONNECT", https, addr, name, roots, x.s, x.why, tr)
+  // Go 1.26.11's transport): its body or tunnel may still be in flight;
+  // nor after a request that asked to close (Go's Request.Close)
+  hclient.end_keep(r, x.keep && method != "CONNECT" && !req_wants_close(hk, hv), https, addr, name, roots, x.s, x.why, tr)
   x
 }
 
@@ -5319,9 +5333,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
               headers = without_fields(headers, "Content-Encoding", "Content-Length")
             }
           }
-          if method == "CONNECT" {
+          if method == "CONNECT" || req_wants_close(hk, hv) {
             // never back to the pool after a CONNECT (GO-2026-6605), as
-            // h1_round: the stream's reader closes it when done
+            // h1_round: the stream's reader closes it when done; nor
+            // after a request that asked to close (Go's Request.Close)
             hb.keep = false
           }
           return CResult{err: 0, msg: "", status: status, headers: headers, body: b"", open: true, conn: Some(r), read: hb, https: conn_https, addr: conn_addr, name: conn_name, gz: gz, h2: h2x, neg: neg}
@@ -5343,7 +5358,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
             return cfail(hclient.err(r), hclient.msg(r)) with {tls: hclient.tls_fail(r)}
           }
         }
-        hclient.end_keep(r, hb.keep && method != "CONNECT", conn_https, conn_addr, conn_name, roots, CC_OK, "", tr)
+        hclient.end_keep(r, hb.keep && method != "CONNECT" && !req_wants_close(hk, hv), conn_https, conn_addr, conn_name, roots, CC_OK, "", tr)
       }
     }
     // a gzip body the request asked for (hclient.request and h2_exchange
