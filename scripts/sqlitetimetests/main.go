@@ -1,0 +1,269 @@
+// Command sqlitetimetests writes the timestamp transport table of
+// std/sql's sqlite driver against mattn/go-sqlite3 v1.14.53 (task #1645,
+// the sqlite time item): mattn's TestTimestamp rows inserted into a
+// TIMESTAMP and a DATETIME column of an in-memory database, read back by
+// the driver, and the same rows run through std/sqlite.xo by the test.
+// internal/goref/sqlite's kind time performs mattn's procedure.
+//
+//	go run ./scripts/sqlitetimetests          # print the block
+//	go run ./scripts/sqlitetimetests -write   # write it into sqlite_test.xo
+//
+// The instants are compared in UTC: a Time is an instant with no zone
+// (std/sqlite.xo), so mattn's zone preservation is not the parity point.
+// Skipped, with reasons:
+//
+//	"nonsense", "0000-00-00 00:00:00"   mattn scans these as the zero time;
+//	                                     std/sqlite's Row.time refuses text
+//	                                     that is not a time (documented)
+//	time.Time{}.Unix() (year 1)          past Time's nanosecond range; std/
+//	                                     sqlite reports Mismatch where mattn
+//	                                     wraps to the zero time (b94)
+//	time.Time values                     the at rows carry the same instants
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// row is one TestTimestamp value: kind ("at", "int" or "text") and text.
+type row struct {
+	kind, value string
+}
+
+var rows = []row{
+	{"at", "2012-04-06T22:50:00Z"},
+	{"at", "2006-01-02T15:04:05.123456789Z"},
+	{"at", "2012-04-06T13:37:00-09:13"},
+	{"int", "1333747800"},
+	{"int", "1333747800123"},
+	{"text", "2012-04-06 22:50:00.000"},
+	{"text", "2012-04-06T22:50:00.000"},
+	{"text", "2012-04-06 22:50:00"},
+	{"text", "2012-04-06T22:50:00"},
+	{"text", "2006-01-02T15:04:05.123456789Z"},
+	{"text", "2012-11-04"},
+	{"text", "2012-11-04 00:00"},
+	{"text", "2012-11-04T00:00:00.000"},
+	{"text", "2006-01-02T05:51:05.123456789-09:13"},
+	{"text", "2012-11-04Z"},
+	{"text", "2012-11-04 00:00:00.000Z"},
+}
+
+// want is one answered instant pair, in UTC.
+type want struct {
+	ts, dt string
+}
+
+func main() {
+	write := flag.Bool("write", false, "write the block into sqlite_test.xo")
+	flag.Parse()
+	root, err := repoRoot()
+	check(err)
+	ref, err := buildRef(root)
+	check(err)
+	defer os.RemoveAll(filepath.Dir(ref))
+	wants := ask(ref)
+	out := render(wants)
+	if *write {
+		p := filepath.Join(root, "std", "sqlite_test.xo")
+		src, err := os.ReadFile(p)
+		check(err)
+		s2, err := replaceBlock(string(src), out)
+		check(err)
+		check(os.WriteFile(p, []byte(s2), 0o644))
+		fmt.Fprintf(os.Stderr, "sqlitetimetests: wrote %s (%d rows)\n", p, len(rows))
+		return
+	}
+	os.Stdout.WriteString(out)
+}
+
+// ask runs the reference over every row in one process.
+func ask(ref string) []want {
+	var in bytes.Buffer
+	e := make([][2]string, len(rows))
+	for k, r := range rows {
+		e[k] = [2]string{r.kind, r.value}
+	}
+	j, err := json.Marshal(e)
+	check(err)
+	fmt.Fprintf(&in, "0 time %s\n", hex.EncodeToString(j))
+	cmd := exec.Command(ref)
+	cmd.Stdin = &in
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		check(fmt.Errorf("the reference: %v\n%s", err, errb.String()))
+	}
+	sc := bufio.NewScanner(&out)
+	sc.Buffer(nil, 64<<20)
+	if !sc.Scan() {
+		check(fmt.Errorf("the reference answered nothing"))
+	}
+	f := strings.Fields(sc.Text())
+	if len(f) < 2 {
+		check(fmt.Errorf("bad answer line %q", sc.Text()))
+	}
+	b, err := hex.DecodeString(f[1])
+	check(err)
+	wants := make([]want, 0, len(rows))
+	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		g := strings.Fields(line)
+		if len(g) != 3 {
+			check(fmt.Errorf("bad answer row %q", line))
+		}
+		ts, err := utc(g[1])
+		check(err)
+		dt, err := utc(g[2])
+		check(err)
+		wants = append(wants, want{ts: ts, dt: dt})
+	}
+	if len(wants) != len(rows) {
+		check(fmt.Errorf("the reference answered %d of %d rows", len(wants), len(rows)))
+	}
+	return wants
+}
+
+// utc is an RFC 3339 time in UTC, the form a zone-less Time prints.
+func utc(s string) (string, error) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return "", err
+	}
+	return t.UTC().Format(time.RFC3339Nano), nil
+}
+
+// begin and end mark the generated block in sqlite_test.xo.
+const (
+	begin = "// BEGIN GENERATED scripts/sqlitetimetests: mattn/go-sqlite3 v1.14.53's TestTimestamp"
+	end   = "// END GENERATED scripts/sqlitetimetests"
+)
+
+// replaceBlock puts out between the markers, appending the block when the
+// file has none.
+func replaceBlock(src, out string) (string, error) {
+	i := strings.Index(src, begin)
+	j := strings.Index(src, end)
+	if i < 0 || j < i {
+		return src + "\n" + begin + "\n" + out + end + "\n", nil
+	}
+	return src[:i] + begin + "\n" + out + end + src[j+len(end):], nil
+}
+
+// render is the generated block.
+func render(wants []want) string {
+	var b strings.Builder
+	b.WriteString("// Generated by scripts/sqlitetimetests from mattn/go-sqlite3 v1.14.53's\n")
+	b.WriteString("// TestTimestamp (MIT), through internal/goref/sqlite (kind time): each value\n")
+	b.WriteString("// inserted into a TIMESTAMP and a DATETIME column of an in-memory database\n")
+	b.WriteString("// and read back by the driver; the instants are UTC (a Time has no zone).\n")
+	b.WriteString("// Skipped: \"nonsense\" and \"0000-00-00 00:00:00\", which mattn scans as the\n")
+	b.WriteString("// zero time and Row.time refuses (std/sqlite.xo's documented behavior).\n")
+	b.WriteString("// Do not edit: regenerate with go run ./scripts/sqlitetimetests -write\n\n")
+	b.WriteString("/// (value kind, value, the timestamp column's instant, the datetime's)\n")
+	b.WriteString("const SQ_TIME: List[(Str, Str, Str, Str)] = [\n")
+	for k, r := range rows {
+		fmt.Fprintf(&b, "\t(%s, %s, %s, %s),\n", xoStr(r.kind), xoStr(r.value), xoStr(wants[k].ts), xoStr(wants[k].dt))
+	}
+	b.WriteString("]\n\n")
+	b.WriteString(interp)
+	return b.String()
+}
+
+// xoStr is s as an Xo string literal.
+func xoStr(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\' || r == '$':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, "\\u{%x}", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// interp is the generated test.
+const interp = `fn sq_time_arg(k: Str, v: Str) -> sql.SqlValue {
+  match k {
+    "at" => sql.time(Time.parse_rfc3339(v) ?? fault("a case's time"))
+    "int" => sql.int(Int.parse(v) ?? 0)
+    _ => sql.str(v)
+  }
+}
+
+test "TIMESTAMP and DATETIME columns read as mattn does (task #1645)" uses (fs, net) {
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")
+  db.exec("CREATE TABLE foo (id INTEGER, ts TIMESTAMP, dt DATETIME)").or_fault("create")
+  var i = 0
+  for (k, v, _, _) in SQ_TIME {
+    let x = sq_time_arg(k, v)
+    db.exec("INSERT INTO foo (id, ts, dt) VALUES (?, ?, ?)", [sql.int(i), x, x]).or_fault("insert")
+    i += 1
+  }
+  let rows = db.query("SELECT id, ts, dt FROM foo ORDER BY id").or_fault("select")
+  i = 0
+  for (_, _, wts, wdt) in SQ_TIME {
+    let r = rows[i]
+    expect(r.time("ts").or_fault("ts").format_rfc3339()) == wts
+    expect(r.time("dt").or_fault("dt").format_rfc3339()) == wdt
+    i += 1
+  }
+}
+`
+
+// buildRef builds internal/goref/sqlite.
+func buildRef(root string) (string, error) {
+	dir, err := os.MkdirTemp("", "sqlitetimetests-ref-")
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(dir, "goref-sqlite")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = filepath.Join(root, "internal", "goref", "sqlite")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build internal/goref/sqlite: %v\n%s", err, out)
+	}
+	return bin, nil
+}
+
+// repoRoot is the checkout's root, found from the working directory.
+func repoRoot() (string, error) {
+	p, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if b, err := os.ReadFile(filepath.Join(p, "go.mod")); err == nil && strings.Contains(string(b), "module github.com/xo-lang/xo") {
+			return p, nil
+		}
+		up := filepath.Dir(p)
+		if up == p {
+			return "", fmt.Errorf("no repository root above the working directory")
+		}
+		p = up
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "sqlitetimetests:", err)
+		os.Exit(1)
+	}
+}

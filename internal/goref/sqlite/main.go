@@ -16,6 +16,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"time"
+	"strconv"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -28,6 +31,66 @@ import (
 // PRAGMAS are the PRAGMAs mattn's DSN keys set that read back
 // (case_sensitive_like does not).
 var PRAGMAS = []string{"busy_timeout", "auto_vacuum", "cache_size", "defer_foreign_keys", "foreign_keys", "ignore_check_constraints", "journal_mode", "locking_mode", "query_only", "recursive_triggers", "secure_delete", "synchronous", "writable_schema"}
+
+// answerTime is kind time: mattn's TestTimestamp procedure (task #1645):
+// a JSON array of ["at"|"int"|"text", value] rows is inserted into a
+// TIMESTAMP and a DATETIME column of a fresh in-memory database, read
+// back by the driver, and each pair rendered as RFC 3339 (the instant
+// and its zone: the location the driver scans back).
+func answerTime(b []byte) (string, bool) {
+	var rows [][2]string
+	if err := json.Unmarshal(b, &rows); err != nil {
+		return "err json", false
+	}
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open", false
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE foo(id INTEGER, ts TIMESTAMP, dt DATETIME)"); err != nil {
+		return "err create", false
+	}
+	for k, r := range rows {
+		var v any
+		switch r[0] {
+		case "at":
+			t, err := time.Parse(time.RFC3339Nano, r[1])
+			if err != nil {
+				return "err at", false
+			}
+			v = t
+		case "int":
+			n, err := strconv.ParseInt(r[1], 10, 64)
+			if err != nil {
+				return "err int", false
+			}
+			v = n
+		case "text":
+			v = r[1]
+		default:
+			return "err kind", false
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO foo(id, ts, dt) VALUES(?, ?, ?)", k, v, v); err != nil {
+			return "err insert " + err.Error(), false
+		}
+	}
+	rws, err := db.QueryContext(ctx, "SELECT id, ts, dt FROM foo ORDER BY id ASC")
+	if err != nil {
+		return "err select", false
+	}
+	defer rws.Close()
+	var sb strings.Builder
+	for rws.Next() {
+		var id int
+		var ts, dt time.Time
+		if err := rws.Scan(&id, &ts, &dt); err != nil {
+			return "err scan " + err.Error(), false
+		}
+		fmt.Fprintf(&sb, "%d %s %s\n", id, ts.Format(time.RFC3339Nano), dt.Format(time.RFC3339Nano))
+	}
+	return sb.String(), true
+}
 
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
@@ -44,10 +107,12 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		ok := err == nil && (f[1] == "dsn" || f[1] == "case")
+		ok := err == nil && (f[1] == "dsn" || f[1] == "case" || f[1] == "time")
 		var a string
 		if ok && f[1] == "dsn" {
 			a = answer(string(in))
+		} else if ok && f[1] == "time" {
+			a, ok = answerTime(in)
 		} else if ok {
 			var v []string
 			for _, x := range strings.Split(string(in), ",") {
