@@ -1,5 +1,24 @@
 # std/http changes
 
+## 2026-12-07: security: the client refuses an invalid field name or value before it dials, as Go's Transport
+
+- Kind: security
+- Commit: this push
+- Found by: task #1652 (net/http's TestTransportRejectsInvalidHeaders)
+- Go reference: net/http transport.go Transport.roundTrip, httpguts.ValidHeaderFieldName and ValidHeaderFieldValue (go1.26.11)
+- Measured: no speed claim
+- Test: std/native/http_test.xo "the client refuses an invalid field before it dials, as Go's TestTransportRejectsInvalidHeaders" (fails before the fix: every row was sent)
+
+A request field whose name is empty, holds a space, a newline or a byte
+outside the token set, or whose value holds a control byte other than tab
+(NUL, CR, LF), was sent: a newline in a name reached the server, and a CR or
+LF in a value went out as spaces. The client now fails such a request before
+it connects, with Go's error (`Get "URL": net/http: invalid header field
+name "K"`, or `invalid header field value for "K"`, the value left out), as
+an `InvalidUrl` error like the invalid Host refusal.
+
+- Remote trigger: none by itself; the program must put untrusted text into a request's field name or value.
+
 ## 2026-12-06: fix: a with_host override is dropped on an absolute redirect, as Go's Client
 
 - Kind: fix

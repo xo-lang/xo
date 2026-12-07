@@ -1957,8 +1957,9 @@ test "a request's cookies by name, as Go's TestRequestCookiesByName" {
 
 // net/http's TestStripPasswordFromError (go1.26.11): Go's client error
 // names the URL with its password as *** (url.Error over URL.Redacted);
-// std's ClientErr does not quote the URL, so the property checked is the
-// same one: no password in the error text (an attenuated Net's refusal in
+// std's dial error does not quote the URL, so the property checked is the
+// same one: no password in the error text (an error that quotes the URL,
+// an invalid Host or field, still shows it: task #1658) (an attenuated Net's refusal in
 // place of Go's recording transport, so no DNS)
 test "a client error hides the URL's password, as Go's TestStripPasswordFromError" uses net {
   let rows: List[Str] = [
@@ -1978,37 +1979,25 @@ test "a client error hides the URL's password, as Go's TestStripPasswordFromErro
 }
 
 // net/http's TestRequestBadUserAgent and TestRequestBadHostHeader
-// (go1.26.11): a header value's CR and LF go out as spaces (Go's
-// Header.Write); a Host with a newline is refused before a dial, as Go's
-// Client (its Transport's ValidHostHeader check: "http: invalid Host
-// header"), where Go's Request.Write, which std has not, writes it empty
-test "the client's request head keeps a CRLF out, as Go's TestRequestBadUserAgent and TestRequestBadHostHeader" uses net {
+// (go1.26.11) through the client: Go's Request.Write, which std has not,
+// writes the User-Agent's CRLF as spaces and an invalid Host empty; Go's
+// client (Transport.roundTrip) refuses both before it dials, as std's does
+// ("invalid header field value", "http: invalid Host header"; the value
+// check is task #1652's TestTransportRejectsInvalidHeaders fix)
+test "the client keeps a CRLF out of the request head, as Go's TestRequestBadUserAgent and TestRequestBadHostHeader" uses net {
   let l = os.net.listen("127.0.0.1:0").or_fault("listen")
-  let seen: Chan[Str] = Chan.new(2)
-  scope s {
-    s.group().spawn(fn() {
-      for _ in 0..1 {
-        let c = l.accept().or_fault("accept")
-        let q = c.read(4096).or_fault("read") ?? b""
-        seen.send(q.to_str_lossy())
-        c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").or_fault("write")
-        c.close()
-      }
-    })
-    let c = http.client(os.net)
-    let ua = c.send(http.new_request("GET", "http://${l.addr()}/after").with_header("User-Agent", "evil\r\nX-Evil: evil"))
-    let q1 = match ua {
-      Ok(_) => seen.recv() ?? ""
-      Err(e) => "err: ${e}"
-    }
-    let host = c.send(http.new_request("GET", "http://${l.addr()}/after").with_host("foo.com\nnewline"))
-    let q2 = match host {
-      Ok(_) => seen.recv() ?? ""
-      Err(e) => "err: ${e}"
-    }
-    expect(("user agent", ua is Ok(_), q1.contains("\r\nUser-Agent: evil  X-Evil: evil\r\n"), q1.contains("\r\nX-Evil"))) == ("user agent", true, true, false)
-    expect(("host", q2.ends_with(": http: invalid Host header"))) == ("host", true)
+  let c = http.client(os.net)
+  let u = "http://${l.addr()}/after"
+  let ua = match c.send(http.new_request("GET", u).with_header("User-Agent", "evil\r\nX-Evil: evil")) {
+    Ok(_) => "sent"
+    Err(e) => "${e}"
   }
+  let host = match c.send(http.new_request("GET", u).with_host("foo.com\nnewline")) {
+    Ok(_) => "sent"
+    Err(e) => "${e}"
+  }
+  expect(ua) == "invalid URL: Get \"${u}\": net/http: invalid header field value for \"User-Agent\""
+  expect(host) == "invalid URL: Get \"${u}\": http: invalid Host header"
 }
 
 // net/http's TestPathValueAndPattern (go1.26.11): a Router param is the
@@ -2804,6 +2793,86 @@ test "a conflict names the patterns as written and Go's common path (b64)" {
   expect(mux_t871(["POST  /a", "POST /a"], "GET", "/")) == "http: pattern \"POST /a\" conflicts with pattern \"POST  /a\":\nPOST /a matches the same requests as POST  /a"
   expect(mux_t871(["GET\t/b", "GET /b"], "GET", "/")) == "http: pattern \"GET /b\" conflicts with pattern \"GET\\t/b\":\nGET /b matches the same requests as GET\t/b"
   expect(mux_t871(["/{id}/{c}/b", "/a/{r...}"], "GET", "/")) == "http: pattern \"/a/{r...}\" conflicts with pattern \"/{id}/{c}/b\":\n/a/{r...} and /{id}/{c}/b both match some paths, like \"/a/c/b\".\nBut neither is more specific than the other.\n/a/{r...} matches \"/a/\", but /{id}/{c}/b doesn't.\n/{id}/{c}/b matches \"/id/c/b\", but /a/{r...} doesn't."
+}
+
+// net/http's TestTransportRejectsInvalidHeaders (go1.26.11): a field
+// name that is empty, has a space, a newline or a non-ASCII byte, or a value
+// with NUL or a newline, fails in the client before it connects; a capital
+// name, a non-ASCII value and an empty value go out
+test "the client refuses an invalid field before it dials, as Go's TestTransportRejectsInvalidHeaders" uses net {
+  // the error Go's client returns, after Get "URL": ("" for a request sent)
+  let rows: List[(Str, Str, Str)] = [
+    ("Foo", "capital-key", ""),
+    ("Foo", "foo\u{0}bar", "net/http: invalid header field value for \"Foo\""),
+    ("Foo", "two\nlines", "net/http: invalid header field value for \"Foo\""),
+    ("bogus\nkey", "v", "net/http: invalid header field name \"bogus\\nkey\""),
+    ("A space", "v", "net/http: invalid header field name \"A space\""),
+    ("имя", "v", "net/http: invalid header field name \"имя\""),
+    ("name", "валю", ""),
+    ("", "v", "net/http: invalid header field name \"\""),
+    ("k", "", ""),
+  ]
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Chan[Str] = Chan.new(16)
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) -> http.Response {
+    seen.send(req.path)
+    http.text(200, "ok")
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net).with_max_idle_per_host(0)
+    var got: List[Str] = []
+    var want: List[Str] = []
+    for (k, v, msg) in rows {
+      let ok = msg.is_empty()
+      let res = c.send(http.new_request("GET", "http://${l.addr()}/").with_header(k, v))
+      var served = 0
+      while let Some(_) = seen.try_recv() {
+        served += 1
+      }
+      let st = match res {
+        Ok(resp) => "ok ${resp.status}"
+        Err(e) => "err ${e}"
+      }
+      got.push("${k.quote()} ${v.quote()} served=${served} ${st}")
+      want.push("${k.quote()} ${v.quote()} served=${if ok { 1 } else { 0 }} ${if ok { "ok 200" } else { "err invalid URL: Get \"http://${l.addr()}/\": ${msg}" }}")
+    }
+    expect(got) == want
+  }
+}
+
+// net/http's TestServeFile_DotDot (go1.26.11): its rows against std's
+// file_server. Go's ServeFile answers 400 to a ".." element; std has no
+// ServeFile, and Go's FileServer cleans the path first, so the want column is
+// what Go's FileServer over http.Dir of the same tree answered (status and
+// Location, go1.26.11, 2026-12-07); nothing escapes the served root
+test "file_server on Go's TestServeFile_DotDot rows answers as Go's FileServer" {
+  os.fs.create_dir_all("dd/testdata")?
+  os.fs.write("dd/testdata/file", b"x")?
+  os.fs.create_dir_all("dd/file")?
+  os.fs.write("dd/file/a", b"x")?
+  os.fs.write("dd/file/a..", b"x")?
+  let rows: List[(Str, Int, Str)] = [
+    ("/testdata/file", 200, ""),
+    ("/../file", 301, "file/"),
+    ("/..", 301, "../"),
+    ("/../", 200, ""),
+    ("/../foo", 404, ""),
+    ("/..\\foo", 404, ""),
+    ("/file/a", 200, ""),
+    ("/file/a..", 200, ""),
+    ("/file/a/..", 301, "../"),
+    ("/file/a\\..", 404, ""),
+  ]
+  let h = http.file_server(os.fs.sub("dd"))
+  var got: List[(Str, Int, Str)] = []
+  for (path, _, _) in rows {
+    let resp = h(http.new_request("GET", path))
+    got.push((path, resp.status, resp.header("Location") ?? ""))
+  }
+  expect(got) == rows
 }
 
 test "file_server lists a directory named index.html, as Go's serveFile (b54)" {

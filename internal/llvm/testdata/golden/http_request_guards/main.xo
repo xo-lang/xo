@@ -9,9 +9,9 @@ use std/http
 // Go's fix for GO-2026-6613 (Go 1.26.11 and later, every backend).
 // A client: a CR or LF in with_host or User-Agent never reaches the wire
 // (GO-2023-1878): an invalid Host fails before connecting (Go's HTTP/1
-// sends an empty Host instead, want_go.txt), and User-Agent's newlines
-// become spaces, as every other field's do (Go's Transport rejects the
-// value, want_go.txt).
+// sends an empty Host instead), and a User-Agent with newlines fails
+// before connecting too, as Go's Transport rejects the value (task #1652;
+// newlines in a value went out as spaces before).
 
 fn read_to_close(os: Os, c: Conn) -> Str {
   c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))

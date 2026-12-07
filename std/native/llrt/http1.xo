@@ -5017,6 +5017,19 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   }
   let when = if timeout > 0 && !wasiworld.component() { hclient.cl_deadline(timeout) } else { 0 }
   let op = url_op(m)
+  // Go's Transport.roundTrip: a field name that is not a token, or a value
+  // with a control byte other than tab, fails the request before it dials;
+  // the value is left out of the error, as Go's (it may be secret; task #1652)
+  var fi = 0
+  while fi < ik.len() {
+    if !valid_field_name(ik[fi]) {
+      return cfail(1, op + " " + go_quote(url) + ": net/http: invalid header field name " + go_quote(ik[fi]))
+    }
+    if !valid_field_value(iv[fi]) {
+      return cfail(1, op + " " + go_quote(url) + ": net/http: invalid header field value for " + go_quote(ik[fi]))
+    }
+    fi += 1
+  }
   var method = m
   var raw = url
   var body = body0
@@ -5401,6 +5414,31 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
 
 /// httpguts.ValidHostHeader: every byte in the Host header's set (the
 /// server's malformed Host check uses the same class).
+/// httpguts.ValidHeaderFieldName: a non-empty token.
+fn valid_field_name(k: Str) -> Bool {
+  if k.is_empty() {
+    return false
+  }
+  for b in k.bytes() {
+    if (cls(Int(b)) & TCHAR) == 0 {
+      return false
+    }
+  }
+  true
+}
+
+/// httpguts.ValidHeaderFieldValue: no control byte (below 32, or 127) other
+/// than tab; bytes from 128 up (obs-text) are allowed.
+fn valid_field_value(v: Str) -> Bool {
+  for b in v.bytes() {
+    let c = Int(b)
+    if (c < 32 && c != 9) || c == 127 {
+      return false
+    }
+  }
+  true
+}
+
 fn valid_host_header(h: Str) -> Bool {
   for b in h.bytes() {
     if (cls(Int(b)) & HOSTHDR) == 0 {

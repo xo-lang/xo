@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fix (XO_TRACE; task #1657): writing the trace no longer races with a late event from a thread outside the worker pool (the poller, a deferred wake): the shared chunk's events are published one by one and the trace copies only published ones (an event still unpublished after a short wait counts as lost). ThreadSanitizer reported the race in native_trace_raw under load.
+- std/http: the client refuses a request whose field name is not a token or whose value holds a control byte other than tab (`ClientErr.InvalidUrl`, Go's `net/http: invalid header field ...` text), as Go's Transport; such a field was sent before (a CR or LF in a value as spaces). Programs that sent such a field drop or clean it first.
 - std/http: a `Request.with_host` Host is no longer sent on a redirect through an absolute `Location`, as Go's client; it rides relative redirects only. A program relying on the old rule sets the Host on the redirected request itself.
 - std/http: `Request.cookie("")` is none, as Go's `Request.Cookie("")`; it returned the first cookie.
 - Fix (std/http; task #1652): `http.cross_origin(trusted: ...)` refuses an origin Go's url.Parse refuses (a space or control byte in the host, a bad escape, a bad port, an open bracket) with Go's error text; it accepted them.
