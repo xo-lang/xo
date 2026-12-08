@@ -30,6 +30,16 @@ ACQUIRE
 TRACES
 RELEASE
 TRACES
+// a held connection's query and transaction, then the pool's transaction
+ACQUIRE
+HELDQUERY int SELECT i FROM pool_t ORDER BY i LIMIT 1
+HELDTX INSERT INTO pool_t VALUES (4)
+STAT
+RELEASE
+STAT
+TX INSERT INTO pool_t VALUES (5)
+STAT
+QUERY int SELECT i FROM pool_t ORDER BY i
 DROP
 CLOSE
 CLOSE

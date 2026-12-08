@@ -7,7 +7,8 @@
 # and the counts pgxpool's Stat and std/sql's PoolStats share (max conns,
 # open, in use, idle, connecting, acquires, empty acquires, canceled
 # acquires, new connections, idle and lifetime destroys), a held
-# connection's work, query_one finding no row, a ping, and close twice.
+# connection's statement and transaction, the pool's transaction,
+# query_one finding no row, a ping, and close twice.
 #
 #   scripts/pgpool-diff.sh XO WORK [IMAGE...]
 #

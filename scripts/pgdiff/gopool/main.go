@@ -159,6 +159,58 @@ func main() {
 				fmt.Printf("row %s\n", printVal(v))
 			}
 			rows.Close()
+		case "HELDQUERY":
+			// "HELDQUERY int SELECT ...": on the held connection
+			_, stmt, _ := strings.Cut(rest, " ")
+			if held == nil {
+				fmt.Println("error no conn")
+				continue
+			}
+			rows, err := held.Query(ctx, stmt)
+			if err != nil {
+				fmt.Println("error")
+				continue
+			}
+			for rows.Next() {
+				var v any
+				if err := rows.Scan(&v); err != nil {
+					fmt.Println("error")
+					break
+				}
+				fmt.Printf("row %s\n", printVal(v))
+			}
+			rows.Close()
+		case "TX", "HELDTX":
+			// a transaction on the pool's or the held connection's conn,
+			// then the statement and the commit
+			var tx pgx.Tx
+			var err error
+			if kind == "TX" {
+				tx, err = pool.Begin(ctx)
+			} else if held == nil {
+				fmt.Println("error no conn")
+				continue
+			} else {
+				tx, err = held.Begin(ctx)
+			}
+			if err != nil {
+				fmt.Println("error")
+				continue
+			}
+			if rest != "" {
+				tag, err := tx.Exec(ctx, rest)
+				if err != nil {
+					fmt.Println("error")
+					_ = tx.Rollback(ctx)
+					continue
+				}
+				fmt.Printf("affected %d\n", tag.RowsAffected())
+			}
+			if err := tx.Commit(ctx); err != nil {
+				fmt.Println("commit error")
+				continue
+			}
+			fmt.Println("committed")
 		case "QUERYONE":
 			_, stmt, _ := strings.Cut(rest, " ")
 			var v any

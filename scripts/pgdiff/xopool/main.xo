@@ -104,6 +104,73 @@ fn main(os: Os) ! {
           None => os.stdio.println("error")
         }
       }
+      "HELDQUERY" => {
+        let stmt = match rest.find(" ") {
+          Some(i) => rest[i + 1..]
+          None => rest
+        }
+        match held {
+          Some(c) => match c.query(stmt) {
+            Ok(rs) => {
+              for r in rs {
+                os.stdio.println("row ${val(r.values()[0])}")
+              }
+            }
+            Err(_) => os.stdio.println("error")
+          }
+          None => os.stdio.println("error no conn")
+        }
+      }
+      "TX" => match db {
+        Some(d) => match d.begin() {
+          Ok(t) => {
+            var ok = true
+            if !rest.is_empty() {
+              match t.exec(rest) {
+                Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+                Err(_) => {
+                  os.stdio.println("error")
+                  t.rollback().ignore_err("the failed statement's transaction rolls back")
+                  ok = false
+                }
+              }
+            }
+            if ok {
+              match t.commit() {
+                Ok(_) => os.stdio.println("committed")
+                Err(_) => os.stdio.println("commit error")
+              }
+            }
+          }
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "HELDTX" => match held {
+        Some(c) => match c.begin() {
+          Ok(t) => {
+            var ok = true
+            if !rest.is_empty() {
+              match t.exec(rest) {
+                Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+                Err(_) => {
+                  os.stdio.println("error")
+                  t.rollback().ignore_err("the failed statement's transaction rolls back")
+                  ok = false
+                }
+              }
+            }
+            if ok {
+              match t.commit() {
+                Ok(_) => os.stdio.println("committed")
+                Err(_) => os.stdio.println("commit error")
+              }
+            }
+          }
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
       "QUERYONE" => {
         let stmt = match rest.find(" ") {
           Some(i) => rest[i + 1..]
