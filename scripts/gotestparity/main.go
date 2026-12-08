@@ -207,10 +207,13 @@ func mapPackages(root, goroot, gover string) ([]goPkg, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A package's tests belong to the module with the most map.txt rows for
-	// it: net/http keys ~700 rows on std/http and a handful on std/time
-	// (http.TimeFormat), and counting them for each would rank every module
-	// that names one symbol.
+	// A package's tests belong to every module that ports it: a module
+	// counts a Go package when it maps at least three of its symbols and
+	// at least half of the most-mapped module's count. net/http keys
+	// ~700 rows on std/http and a handful on std/time (http.TimeFormat),
+	// so the small overlap stays out; x/net/html's 23 on std/htmlparse
+	// and 29 on std/htmltok both count, and so do protobuf/protowire and
+	// protobuf/protodesc beside std/protobuf (task #1707).
 	type pem struct{ base, mod string }
 	var rows []pem
 	counts := map[string]map[string]int{}
@@ -228,26 +231,51 @@ func mapPackages(root, goroot, gover string) ([]goPkg, error) {
 		counts[base][mod]++
 		rows = append(rows, pem{base, mod})
 	}
+	owner := func(base, mod string) bool {
+		n, best := counts[base][mod], 0
+		for _, c := range counts[base] {
+			if c > best {
+				best = c
+			}
+		}
+		// a package a single module maps with its few exports counts too
+		if n == best && n >= 2 {
+			return true
+		}
+		return n > 0 && n >= 3 && n*2 >= best
+	}
 	var pkgs []goPkg
 	seen := map[string]bool{}
 	cache := map[string]string{} // "mod@version" -> directory
 	for _, pm := range rows {
 		base, mod := pm.base, pm.mod
-		best := 0
-		for _, n := range counts[base] {
-			if n > best {
-				best = n
-			}
-		}
-		if counts[base][mod] != best || seen[mod+" "+base] {
+		if seen[mod+" "+base] {
 			continue
+		}
+		short := strings.TrimPrefix(mod, "std/")
+		pin, explicit := outside[short+" "+base]
+		if !explicit {
+			if !owner(base, mod) {
+				continue
+			}
+			pin, _ = outside[base]
 		}
 		seen[mod+" "+base] = true
 		var p goPkg
-		if path, ok := stdByBase[base]; ok {
+		if explicit && pin.goMod == "go" {
+			// a go pin names the GOROOT package, as math/rand/v2 where
+			// the base rand would find math/rand
+			if fi, err := os.Stat(filepath.Join(goroot, "src", filepath.FromSlash(pin.pkg))); err == nil && fi.IsDir() {
+				p = goPkg{mod: mod, path: pin.pkg, version: gover, dir: filepath.Join(goroot, "src", filepath.FromSlash(pin.pkg))}
+			} else if path, ok := stdByBase[base]; ok {
+				p = goPkg{mod: mod, path: path, version: gover, dir: filepath.Join(goroot, "src", filepath.FromSlash(path))}
+			} else {
+				continue
+			}
+		} else if path, ok := stdByBase[base]; ok && !explicit {
 			p = goPkg{mod: mod, path: path, version: gover, dir: filepath.Join(goroot, "src", filepath.FromSlash(path))}
-		} else if v4, ok := outside[base]; ok {
-			im, gm, ver := v4[0], v4[1], v4[2]
+		} else if pin.goMod != "" && pin.goMod != "go" {
+			im, gm, ver := pin.pkg, pin.goMod, pin.version
 			k := gm + "@" + ver
 			dir, ok := cache[k]
 			if !ok {
@@ -276,26 +304,39 @@ func mapPackages(root, goroot, gover string) ([]goPkg, error) {
 	return pkgs, nil
 }
 
-// pkgBase is a package path's last element, skipping a /vN suffix (a
-// github.com/golang-jwt/jwt/v5 package keys as jwt).
+// pkgBase is map.txt's key for a package: its last element, skipping a
+// /vN suffix (github.com/golang-jwt/jwt/v5 keys as jwt) or a dotted .vN
+// suffix (gopkg.in/yaml.v3 keys as yaml), as scripts/stdaudit's shortName.
 func pkgBase(p string) string {
 	parts := strings.Split(p, "/")
-	if n := len(parts); n > 1 && regexp.MustCompile(`^v\d+$`).MatchString(parts[n-1]) {
-		return parts[n-2]
+	last := parts[len(parts)-1]
+	if len(parts) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		return parts[len(parts)-2]
 	}
-	return parts[len(parts)-1]
+	if i := strings.LastIndex(last, ".v"); i > 0 && i+2 < len(last) && strings.Trim(last[i+2:], "0123456789") == "" {
+		return last[:i]
+	}
+	return last
+}
+
+// outsidePin is one outside.txt row's package: its import path, Go module
+// and version, and the Xo module the row names (the pin's owner).
+type outsidePin struct {
+	pkg, goMod, version, mod string
 }
 
 // outsideMap reads outside.txt: each row gives a Go module and version and
-// the packages audited; a package's last element maps to its import path,
-// its Go module and the module's version.
-func outsideMap(path string) (map[string][4]string, error) {
+// the packages audited; a package's last element maps to its pin, and the
+// row's Xo module plus that element too, so a package can be claimed by
+// several modules (x/net/html by std/htmlparse and std/htmltok) and a
+// GOROOT package by one (go go1.26.11 | html).
+func outsideMap(path string) (map[string]outsidePin, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer fh.Close()
-	m := map[string][4]string{}
+	m := map[string]outsidePin{}
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
@@ -308,12 +349,17 @@ func outsideMap(path string) (map[string][4]string, error) {
 			continue
 		}
 		gm := strings.Fields(f[2])
-		if len(gm) != 2 || gm[1] == "-" || !strings.Contains(gm[0], ".") {
-			// a row whose reference is `spec/std.md -`: no Go module
+		if len(gm) != 2 || gm[1] == "-" {
+			// a row whose reference is `spec/std.md -`: no Go package
+			continue
+		}
+		if gm[0] != "go" && !strings.Contains(gm[0], ".") {
 			continue
 		}
 		for _, p := range strings.Fields(f[3]) {
-			m[pkgBase(p)] = [4]string{p, gm[0], gm[1], f[1]}
+			pin := outsidePin{pkg: p, goMod: gm[0], version: gm[1], mod: f[1]}
+			m[pkgBase(p)] = pin
+			m[f[1]+" "+pkgBase(p)] = pin
 		}
 	}
 	return m, sc.Err()

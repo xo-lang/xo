@@ -82,6 +82,7 @@ CLAUDE.local.md
 # build outputs committed by mistake, removed by task #1539: heavyd (install.sh builds it
 # from source) and the bench/perf/llvm/go module's binary
 /scripts/lead/heavyd/heavyd
+/gotestparity
 /bench/perf/llvm/go/llperfgo
 # xo --profile output at the root (1aff9e6b85 committed xo-cpu.pprof and
 # xo-cpu.txt, removed by task #1579)
