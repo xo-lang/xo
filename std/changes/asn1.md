@@ -1,5 +1,19 @@
 # std/asn1 changes
 
+## 2026-12-08: test: bit strings, OIDs, tagged SET and the nesting limit (task #1772)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1772 (gotestparity: 6 of 18 named, 12 missing)
+- Go reference: encoding/asn1 go1.26.11 asn1_test.go TestBitString, TestBitStringAt, TestBitStringRightAlign, TestObjectIdentifierEqual, TestUnmarshalNestingLimitSlice, and marshal_test.go TestMarshalOID and TestMarshalWithParams
+- Test: seven tests in std/asn1_test.xo; the // go: block with five reasons (MarshalError, MarshalNilValue, StringSlice, UnmarshalNestingLimitStruct, UnmarshalWithNilOrNonPointer); gotestparity reports 18 of 18 named
+- Shipped in: not yet released
+
+The nesting row uses Go's own Recursive data shape (n SEQUENCEs around an
+empty SEQUENCE): 10000 levels parse and 10001 fail, matching Go's
+Unmarshal at its 10000 slice depth. The struct test's 5000 field-chain
+limit does not apply: std has no struct decoding.
+
 ## 2026-12-06: test: the four derive helpers, Enumerated and time.Civil fields (task #1606)
 
 - Kind: test

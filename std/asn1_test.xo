@@ -883,3 +883,124 @@ test "civil_value and to_civil write and read a time field as Go does" {
   expect((epoch.date.year, epoch.date.month, epoch.date.day)) == (1970, 1, 1)
   expect(epoch.offset) == 0s
 }
+
+// n SEQUENCEs nested around an empty SEQUENCE, as Go's Recursive slice
+// marshals (TestUnmarshalNestingLimitSlice's data): n levels, no inner
+// primitive.
+fn nested_go(n: Int) -> Bytes {
+  var lens: List[Int] = []
+  var inner = 0
+  for _ in 0..n {
+    lens.push(inner)
+    inner += 1 + head_len(inner)
+  }
+  var out = BytesBuilder.new()
+  var i = n - 1
+  while i >= 0 {
+    out.write_byte(0x30)
+    let l = lens[i]
+    if l < 128 {
+      out.write_byte(UInt8(l))
+    } else {
+      let k = head_len(l) - 1
+      out.write_byte(UInt8(0x80 | k))
+      var j = k - 1
+      while j >= 0 {
+        out.write_byte(UInt8((l >> (8 * j)) & 0xff))
+        j -= 1
+      }
+    }
+    i -= 1
+  }
+  out.freeze()
+}
+
+test "10000 nesting levels parse and 10001 fail, as Go's TestUnmarshalNestingLimitSlice" {
+  expect(parse(nested_go(10000)).is_ok()) == true
+  expect(parse(nested_go(10001)).err().map(fn(e) { e.display() })) == Some("asn1: structure error: nesting depth exceeded")
+}
+
+/// The DER of a BIT STRING whose contents are the table's bytes.
+fn bit_string_der(c: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_byte(3)
+  b.write_byte(UInt8(c.len()))
+  b.write(c)
+  b.freeze()
+}
+
+test "bit strings parse as Go's TestBitString: unused bits, data and errors" {
+  let cases: List[(Bytes, Bool, Bytes, Int)] = [
+    (b"", false, b"", 0),
+    (b"\x00", true, b"", 0),
+    (b"\x07\x00", true, b"\x00", 1),
+    (b"\x07\x01", false, b"", 0),
+    (b"\x07\x40", false, b"", 0),
+    (b"\x08\x00", false, b"", 0),
+  ]
+  for (c, ok, want, bits) in cases {
+    let got = parse(bit_string_der(c))
+    expect(got.is_ok()) == ok
+    if ok {
+      match got {
+        Ok(Value.BitString(bytes: b, bit_len: n)) => expect((b, n)) == (want, bits)
+        _ => fault("not a BIT STRING")
+      }
+    }
+  }
+}
+
+test "bit_at reads the bits, as Go's TestBitStringAt" {
+  let bs = BitString{bytes: b"\x82\x40", bit_len: 16}
+  expect([0, 1, 6, 9, -1, 17].map(fn(i) { bs.at(i) })) == [1, 0, 1, 1, 0, 0]
+}
+
+test "right_align shifts the bits, as Go's TestBitStringRightAlign" {
+  let cases: List[(Bytes, Int, Bytes)] = [
+    (b"\x80", 1, b"\x01"),
+    (b"\x80\x80", 9, b"\x01\x01"),
+    (b"", 0, b""),
+    (b"\xce", 8, b"\xce"),
+    (b"\xce\x47", 16, b"\xce\x47"),
+    (b"\x34\x50", 12, b"\x03\x45"),
+  ]
+  for (in_, n, want) in cases {
+    expect(right_align(in_, n)) == want
+    expect(BitString{bytes: in_, bit_len: n}.right_align()) == want
+  }
+}
+
+test "Oid equality, as Go's TestObjectIdentifierEqual" {
+  expect((oid("1.2.3") ?? e => fault("${e}")) == (oid("1.2.3") ?? e => fault("${e}"))) == true
+  expect((oid("1.2.3") ?? e => fault("${e}")) != (oid("1.2.3.4") ?? e => fault("${e}"))) == true
+  expect(Oid{arcs: [1]} != Oid{arcs: [1, 2, 3]}) == true
+  expect((oid("1.2.3") ?? e => fault("${e}")) != Oid{arcs: [10, 11, 12]}) == true
+}
+
+test "OIDs encode as Go's TestMarshalOID" {
+  expect(Value.Oid(v: oid("0.0") ?? e => fault("${e}")).der().or_fault("der").to_hex()) == "060100"
+  expect(Value.Oid(v: oid("2.999.3") ?? e => fault("${e}")).der().or_fault("der").to_hex()) == "0603883703"
+}
+
+// Go's TestMarshalWithParams' set row (an explicit SET around the
+// INTEGER); its application and private rows need a class-changing tag
+// parameter, which a Value cannot take.
+test "an explicit SET tag wraps an integer, as Go's TestMarshalWithParams" {
+  expect(Value.Tagged(class: Class.Universal, tag: TAG_SET, explicit: true, v: Value.Int(v: big.from_int(10))).der().or_fault("der").to_hex()) == "310302010a"
+}
+
+// The 5 encoding/asn1 parity tests with no row, one reason each (task
+// #1772). std/asn1 parses and writes DER Values; it has no Go-struct
+// field mapping or reflection (xo symbols --dir=std in the split note):
+//   // go: TestMarshalError  marshals Go struct values, with their field
+//   types and tags; std marshals a Value tree, and its invalid values are
+//   Asn1Err cases in its own tests
+//   // go: TestMarshalNilValue  marshals nil pointers and nil interfaces;
+//   a Value is never nil
+//   // go: TestStringSlice  unmarshals into a []string field through
+//   reflection; std parses a Value tree (a Sequence of Printable values)
+//   // go: TestUnmarshalNestingLimitStruct  the struct decoder's depth
+//   limit (5000) for field chains; std has no struct decoding, only
+//   MAX_DEPTH (10000) for the Value tree
+//   // go: TestUnmarshalWithNilOrNonPointer  Go API misuse (nil or a
+//   non-pointer destination); std's parse takes Bytes and returns a Value
