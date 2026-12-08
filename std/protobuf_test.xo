@@ -1,0 +1,38 @@
+// google.golang.org/protobuf/proto's size and merge tests (task #1774).
+// The Any shape google.protobuf.Any uses (type_url 1, value 2), local so
+// this module's own test needs no protowkt (which imports std/protobuf).
+struct TestAny {
+  pub type_url proto "1": Str = ""
+  pub value proto "2": Bytes = b""
+} derive Proto
+
+test "size of an Any with a type_url and empty value is 5, as Go's TestSizeAnyNonNilButEmpty" {
+  // protowire.SizeTag(1) + protowire.SizeBytes(3)
+  expect(size(TestAny{type_url: "abc", value: b""})) == 5
+}
+
+// The 10 google.golang.org/protobuf/proto parity tests with no row, one
+// reason each (task #1774). std/protobuf's exported API is marshal,
+// unmarshal, unmarshal_with, size, merge_from, descriptor, message_name
+// and ProtoErr (xo symbols --dir=std in the split note); there is no
+// Clone, no legacy Go method support and no MarshalAppend.
+//   // go: TestCloneOf  proto.Clone deep copies a generated Go message
+//   through reflection; std values copy on assignment, and merge_from is
+//   field wise, with no Clone function
+//   // go: TestLegacyMarshalMethod  the generated message's legacy
+//   XXX_Marshal method; std's Proto derive writes Go-free code
+//   // go: TestLegacyMergeMethod  the legacy XXX_Merge method; none
+//   // go: TestLegacyUnmarshalMethod  the legacy XXX_Unmarshal method; none
+//   // go: TestMarshalAppendAllocations  proto.MarshalAppend and its
+//   allocation counts; std's marshal returns Bytes, and the append_*
+//   helpers write a BytesBuilder, with no allocation accounting
+//   // go: TestMerge  proto.Merge on testpb.TestAllTypes (repeated, map,
+//   oneof, nested and unknown fields); std's merge_from merges Proto
+//   values and is covered by the protowkt tests and the protobuf corpus,
+//   but these Go message types are not expressible through std's Proto
+//   // go: TestMergeAberrant  the same with aberrant messages; none
+//   // go: TestMergeFromNil  merging from a nil message pointer; std
+//   values are never nil
+//   // go: TestMergeRace  Merge under the race detector; none
+//   // go: TestMergeSelf  merging a message into itself through
+//   reflection; none

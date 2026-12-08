@@ -1,5 +1,14 @@
 # std/protobuf changes
 
+## 2026-12-08: test: proto.Size on a non-nil empty Any, 10 tests cited (task #1774)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1774 (gotestparity: 16 of 27 named, 11 missing)
+- Go reference: google.golang.org/protobuf v1.36.12 proto/size_test.go TestSizeAnyNonNilButEmpty and proto/. The cited ten are CloneOf, the three Legacy*Method tests, MarshalAppendAllocations, and the five Merge tests.
+- Test: std/protobuf_test.xo's size row (TestAny with type_url 1 and value 2, size 5); the // go: block with ten reasons; gotestparity reports 27 of 27 named
+- Shipped in: not yet released
+
 ## 2026-12-04: test: named Go rows for every field kind, packed repeated, maps, oneof and merge
 
 - Kind: test
