@@ -18,6 +18,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -157,6 +158,100 @@ func unzip(data []byte, max int64) ([]entry, error) {
 	return out, nil
 }
 
+// atoi is b as an int, 0 when it is not one.
+func atoi(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// zipcomment writes an empty zip carrying the comment, as go's
+// TestWriterComment does: "ok " and the comment read back, or "long" when
+// the writer refuses it.
+func zipcomment(comment string) string {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	if err := w.SetComment(comment); err != nil {
+		return "long"
+	}
+	if err := w.Close(); err != nil {
+		return "long"
+	}
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		return "err"
+	}
+	if r.Comment != comment {
+		return "err"
+	}
+	if strings.HasPrefix(comment, "aaaa") && len(comment) > 1000 {
+		return fmt.Sprintf("ok len=%d", len(comment))
+	}
+	return "ok " + r.Comment
+}
+
+// zipflags writes one file with the name and comment, as go's
+// TestWriterUTF8 does, and reads its header back: the flags, name and
+// comment, separated by spaces.
+func zipflags(in string) string {
+	name, comment, _ := strings.Cut(in, "\x1f")
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	if _, err := w.Create(name); err != nil {
+		return "err"
+	}
+	if err := w.SetComment(comment); err != nil {
+		return "err"
+	}
+	if err := w.Close(); err != nil {
+		return "err"
+	}
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		return "err"
+	}
+	return fmt.Sprintf("%d %s %s", r.File[0].Flags, r.File[0].Name, r.Comment)
+}
+
+// trunc reads the archive one header at a time, as archive/tar's
+// TestReadTruncation does: the count of headers read and the end class
+// ("eof", "unexpected", "header", or "other: " and the error).
+func trunc(data []byte) string {
+	r := tar.NewReader(strings.NewReader(string(data)))
+	n := 0
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			return fmt.Sprintf("%d:eof", n)
+		}
+		if err != nil {
+			switch err {
+			case io.ErrUnexpectedEOF:
+				return fmt.Sprintf("%d:unexpected", n)
+			case tar.ErrHeader:
+				return fmt.Sprintf("%d:header", n)
+			}
+			return fmt.Sprintf("%d:other: %v", n, err)
+		}
+		// std's entry rules (untar): a path outside the archive and an entry
+		// that is not a file or a directory stop the archive; a global PAX
+		// header is not an entry
+		if _, ok := cleanPath(text(h.Name)); !ok {
+			return fmt.Sprintf("%d:entry", n)
+		}
+		switch h.Typeflag {
+		case tar.TypeXGlobalHeader:
+			continue
+		case tar.TypeDir, tar.TypeReg:
+			n++
+		default:
+			return fmt.Sprintf("%d:entry", n)
+		}
+	}
+}
+
 func render(entries []entry, err error) string {
 	if err != nil {
 		return "err archive: " + err.Error()
@@ -196,6 +291,14 @@ func main() {
 			a = render(untar(b))
 		case f[1] == "unzip":
 			a = render(unzip(b, 1<<30))
+		case f[1] == "trunc":
+			a = trunc(b)
+		case f[1] == "zipcomment":
+			a = zipcomment(string(b))
+		case f[1] == "zipflags":
+			a = zipflags(string(b))
+		case f[1] == "zipcommentlen":
+			a = zipcomment(strings.Repeat("a", atoi(string(b))))
 		default:
 			err = errors.New("kind")
 		}

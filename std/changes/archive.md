@@ -1,3 +1,14 @@
+## 2026-12-06: test: Go's archive tables as a corpus (task #1685)
+
+- Kind: test (task #1685), first batch
+- Corpus: internal/stdtest/testdata/corpus/archivegotests (scripts/archivegotests) ports five of Go's in-memory archive tests, each row's answer asked of internal/goref/archive: TestReadTruncation (its four archive/tar testdata archives sliced at the table's 40 lengths, read header by header; the count and end class), TestWriterComment (the comment round trips, and 65536 bytes is refused), TestWriterUTF8's valid-UTF-8 rows (the header flags and names round trip), TestWriterDirAttributes (a directory's local header carries no method, sizes, crc or data descriptor), and TestOpenReaderInsecurePath (the archive Go flags ErrInsecurePath is refused; Go's own archive literal). New goref kinds: trunc, zipcomment, zipcommentlen, zipflags
+- Departs from Go where std/archive does by design: a GNU sparse type entry is refused (not a file or a directory, std.md 18), so the sparse-format vectors end at that entry
+- Skips, cited in std/archive_test.xo with reasons: the FileInfoHeader family, numeric and PAX record formatters, HeaderAllowedFormats and HeaderRoundTrip, the reader's buffering tests, the GNU sparse block builders, zip's AddFS bad file, and raw header tests (14 tests)
+- Remaining (this task's next batch): TestFileReader, TestFileWriter, TestUSTARLongName, TestWriteLongHeader, TestWriterAddFS, TestWriterAddFSNonRegularFiles, TestWriterErrors, zip's FileHeaderRoundTrip four, TestHeaderInvalidTagAndSize, TestUnderSize, TestWriterAddFS, TestWriterCopy, TestWriterDir, TestWriterOffset and TestWriterTime (18 tests, all with a std surface)
+- Test: the corpus passes on arm64 and LLVM; gotestparity -module archive: 31 of 49 named, 18 tests and 82 cases missing
+- Shipped in: not yet released
+
+
 # std/archive changes
 
 ## 2026-12-04: test: corrupt archives are errors, as Go's readers' tables

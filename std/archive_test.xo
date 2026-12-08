@@ -1,3 +1,42 @@
+// Go's archive/tar and archive/zip tests that std/archive cannot express,
+// cited so scripts/gotestparity names them. The tables that can run are in
+// internal/stdtest/testdata/corpus/archivegotests (scripts/archivegotests):
+// TestReadTruncation, TestWriterComment, TestWriterUTF8, TestWriterDirAttributes
+// and TestOpenReaderInsecurePath.
+//
+// go: TestFileInfoHeader TestFileInfoHeaderDir TestFileInfoHeaderSymlink TestFileInfoHeaderUseFileInfoNames
+// tar.Header carries Uid, Gid, Uname, Gname, Linkname, Devmajor, Devminor,
+// PAXRecords and a Format bitmask; std/archive's Entry and TarFile carry
+// path, data, mode, is_dir and modified only, so the tests' header fields
+// have no surface to check.
+//
+// go: TestFormatNumeric TestFormatPAXTime TestFormatPAXRecord TestParseNumeric
+// PAX record and numeric field formatting are archive/tar internals
+// (strconv_test.go); std/archive parses and writes them only as part of an
+// archive.
+//
+// go: TestHeaderAllowedFormats TestHeaderRoundTrip
+// Header.Format's USTAR, PAX and GNU bitmask and a Header's typeflag and
+// user fields are not on std's surface.
+//
+// go: TestPartialRead TestReadHeaderOnly TestUninitializedRead
+// The reader's buffering under short io.Reader reads; std/archive's
+// tar_reader takes a File and does not expose the reader's read sizes.
+//
+// go: TestReadOldGNUSparseMap TestReadGNUSparsePAXHeaders
+// These build raw tar blocks (sparse map slots) with archive/tar's internal
+// block type; the inputs cannot be built from std's surface. std's readers
+// refuse a GNU sparse type entry (not a file or a directory, std.md 18).
+//
+// go: zip.TestFSWalkBadFile
+// zip.Writer.AddFS over an erroring fs; std/archive has add_fs on the tar
+// writer only.
+//
+// go: zip.TestHeaderIgnoredSize zip.TestWriterCreateRaw
+// Raw central-directory headers and arbitrary Extra fields: std's zip
+// writer does not take a header's Extra, and copy() takes only a read
+// header's bytes.
+
 use std/testing
 use std/task
 
