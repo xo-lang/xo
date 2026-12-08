@@ -4047,7 +4047,7 @@ enum SqlValue {
   Null, Integer(n: Int), Text(s: Str), Real(f: Float), Flag(b: Bool), At(t: Time),
   Blob(b: Bytes),                    // bytea, BLOB (decision 0278)
   JsonText(s: Str),                  // json, jsonb: the JSON text
-  Array(items: List[SqlValue]),      // a one dimensional array
+  Array(items: List[SqlValue]),      // an array; a multi-dimensional one nests an Array per sub-array
 }
 pub fn null() -> SqlValue
 pub fn int(n: Int) -> SqlValue       // also str, float, bool, time
@@ -4662,7 +4662,12 @@ Parameters are sent in text format with the type left to the server
 `Real` as their decimal text (`NaN`, `Infinity`), `Flag` as `true` or
 `false`, `At` as RFC 3339 with nanoseconds, `JsonText` as is, `Array`
 as an array literal (`{1,2,NULL}`, elements quoted as Postgres
-requires). A UUID parameter is `sql.str(id)` or `sql.uuid(u)`: the server converts it.
+requires; an `Array` of `Array`s as a multi-dimensional one,
+`{{1,2},{3,4}}`). A multi-dimensional array column reads as nested
+`Array`s, one per sub-array (task #1776); one with explicit bounds
+(`[1:2]={1,2}`) reads as Text. By design, arrays use the comma: the
+custom element delimiter pgx supports is only Postgres's `box` type's,
+which std/sql has no type for. A UUID parameter is `sql.str(id)` or `sql.uuid(u)`: the server converts it.
 
 The typed readers (decision 0679) parse the server's text as pgx's
 pgtype does, each with an `_opt` form for NULL, and their parameters

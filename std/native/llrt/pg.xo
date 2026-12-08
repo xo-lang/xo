@@ -575,6 +575,8 @@ fn float_text(f: Float) -> Str {
 fn array_elem(v: sql.SqlValue) -> Str {
   match v {
     Null => "NULL"
+    // a sub-array of a multi-dimensional array, unquoted (task #1776)
+    Array(xs) => "{" + xs.map(array_elem).join(",") + "}"
     Integer(n) => "${n}"
     Real(f) => float_text(f)
     Flag(b) => if b { "t" } else { "f" }
@@ -853,49 +855,72 @@ fn round_micros(s: Str) -> (Str, Int) {
   (s[0..dot + 1] + six + s[j..], carry)
 }
 
-/// A one dimensional array literal's elements ({1,2,NULL}, {"a b",c}),
-/// each decoded as elem; None for another shape (several dimensions,
-/// bounds), which then reads as Text.
+/// An array literal's elements ({1,2,NULL}, {"a b",c}), each decoded as
+/// elem; a multi-dimensional one ({{1,2},{3,4}}) as nested Arrays, one
+/// per sub-array (pgtype's parseUntypedTextArray; task #1776). None for
+/// another shape (explicit bounds, [1:2]={...}, or a malformed literal),
+/// which then reads as Text.
 fn parse_array(s: Str, elem: Int) -> List[sql.SqlValue]? {
   let b = s.bytes()
-  if b.len() < 2 || b[0] != 123 || b[b.len() - 1] != 125 {
+  if b.len() < 2 || b[0] != 123 {
     return None
   }
-  var out: List[sql.SqlValue] = []
-  if b.len() == 2 {
-    return Some(out)
+  let (items, next) = parse_array_at(b, 0, elem)?
+  if next != b.len() {
+    return None
   }
-  var i = 1
-  while i < b.len() - 1 {
+  Some(items)
+}
+
+/// The array literal opening at b[at] ({), and the index after its }.
+fn parse_array_at(b: Bytes, at: Int, elem: Int) -> (List[sql.SqlValue], Int)? {
+  var out: List[sql.SqlValue] = []
+  var i = at + 1
+  if i < b.len() && b[i] == 125 {
+    return Some((out, i + 1))
+  }
+  while i < b.len() {
     if b[i] == 123 {
-      return None
-    }
-    var cur = BytesBuilder.new()
-    var quoted = false
-    if b[i] == 34 {
-      quoted = true
+      let (sub, next) = parse_array_at(b, i, elem)?
+      out.push(sql.SqlValue.Array(items: sub))
+      i = next
+    } else if b[i] == 34 {
+      var cur = BytesBuilder.new()
       i += 1
-      while i < b.len() - 1 && b[i] != 34 {
+      while i < b.len() && b[i] != 34 {
         if b[i] == 92 && i + 1 < b.len() {
           i += 1
         }
         cur.write_byte(b[i])
         i += 1
       }
+      if i >= b.len() {
+        return None
+      }
       i += 1
+      out.push(decode_text(elem, cur.freeze().to_str() ?? ""))
     } else {
-      while i < b.len() - 1 && b[i] != 44 {
+      var cur = BytesBuilder.new()
+      while i < b.len() && b[i] != 44 && b[i] != 125 {
         cur.write_byte(b[i])
         i += 1
       }
+      let t = cur.freeze().to_str() ?? ""
+      out.push(if t == "NULL" { sql.SqlValue.Null } else { decode_text(elem, t) })
     }
-    let t = cur.freeze().to_str() ?? ""
-    out.push(if !quoted && t == "NULL" { sql.SqlValue.Null } else { decode_text(elem, t) })
-    if i < b.len() - 1 && b[i] == 44 {
+    if i >= b.len() {
+      return None
+    }
+    if b[i] == 44 {
       i += 1
+      continue
     }
+    if b[i] == 125 {
+      return Some((out, i + 1))
+    }
+    return None
   }
-  Some(out)
+  None
 }
 
 // ---------------------------------------------------------------------------

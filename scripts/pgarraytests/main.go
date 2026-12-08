@@ -5,13 +5,15 @@
 // OID, text format). Each row cites the Go test (the // go: citation
 // scripts/gotestparity counts).
 //
-//	std/sql parses a one dimensional literal into an Array of elements; a
-//	literal with several dimensions or bounds is kept as Text (the driver's
-//	documented shape), where pgx flattens it: those rows assert "none" and
-//	carry pgx's flat answer in the comment. Skipped, with reasons:
+//	std/sql parses a literal into an Array of elements, a multi-dimensional
+//	one into nested Arrays (task #1776), which pgar_run flattens in order to
+//	compare with pgx's flat answer; a literal with explicit bounds
+//	([1:2]={...}) is kept as Text, where pgx reads it: those rows assert
+//	"none" and carry pgx's answer in the comment. Skipped, with reasons:
 //
-//	TestParseUntypedTextArrayWithCustomDelimiter  std/sql's decoder has one
-//	  dimension and the comma (the server's default delimiter)
+//	TestParseUntypedTextArrayWithCustomDelimiter  std/sql's decoder uses
+//	  the comma (only Postgres's box type has another delimiter, and std
+//	  has no box type; spec/std.md)
 //	TestCompositeTextScanner*                     composite types, not arrays
 //	TestArrayCodecEncode*                         encoding arrays (std's
 //	  array_elem), not the decode path
@@ -55,8 +57,8 @@ func main() {
 			check(fmt.Errorf("%q: the reference refused it: %s", src, ans))
 		}
 		want := ans
-		if !oneDimensional(src) {
-			// std/sql reads several dimensions or bounds as Text
+		if strings.HasPrefix(src, "[") {
+			// std/sql reads explicit bounds as Text
 			want = "none"
 		}
 		rows = append(rows, row{src: src, want: want, goans: ans})
@@ -77,26 +79,6 @@ func main() {
 
 // row is one literal and std/sql's answer, with pgtype's next to it.
 type row struct{ src, want, goans string }
-
-// oneDimensional reports whether the literal has one dimension and no
-// bounds, the shape std/sql's decoder reads (parse_array).
-func oneDimensional(s string) bool {
-	if !strings.HasPrefix(s, "{") {
-		return false
-	}
-	rest := s[1:]
-	// a brace right after the opening brace means several dimensions;
-	// a brace later is the same, since an element never starts with one
-	if strings.HasPrefix(rest, "{") {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == '{' {
-			return false
-		}
-	}
-	return true
-}
 
 // sources reads the source fields of TestParseUntypedTextArray's table.
 func sources(file string) []string {
@@ -160,17 +142,24 @@ func render(rows []row) string {
 		fmt.Fprintf(&b, "\t(%s, %s),\n", xoStr(r.src), xoStr(r.want))
 	}
 	b.WriteString("]\n\n")
-	b.WriteString(`fn pgar_run(src: Str) -> Str {
+	b.WriteString(`/// The elements of a decoded array in order, nested sub-arrays flattened
+/// (pgx's Elements), each as hex, - for NULL.
+fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
+  for v in items {
+    match v {
+      Null => parts.push("-")
+      Text(s) => parts.push(s.bytes().to_hex())
+      Array(xs) => pgar_flat(xs, parts)
+      _ => parts.push("other")
+    }
+  }
+}
+
+fn pgar_run(src: Str) -> Str {
   match decode_text(1009, src) {
     Array(items) => {
       var parts: List[Str] = []
-      for v in items {
-        match v {
-          Null => parts.push("-")
-          Text(s) => parts.push(s.bytes().to_hex())
-          _ => parts.push("other")
-        }
-      }
+      pgar_flat(items, parts)
       "ok " + parts.join(",")
     }
     Text(_) => "none"

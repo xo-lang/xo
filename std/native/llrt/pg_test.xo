@@ -45,7 +45,16 @@ test "an attenuated Net: an address outside its list is Conn with the spec's tex
 test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1007, "{1,NULL,3}")) == sql.SqlValue.Array(items: [sql.SqlValue.Integer(n: 1), sql.SqlValue.Null, sql.SqlValue.Integer(n: 3)])
   expect(decode_text(1009, "{\"a b\",\"c\\\"d\",x}")) == sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a b"), sql.SqlValue.Text(s: "c\"d"), sql.SqlValue.Text(s: "x")])
-  expect(decode_text(1007, "{{1,2},{3,4}}")) == sql.SqlValue.Text(s: "{{1,2},{3,4}}")
+  // a multi-dimensional array reads as nested Arrays (task #1776, pgtype's
+  // TestArrayCodecDecodeValue rows); explicit bounds stay Text
+  let n = fn(x: Int) { sql.SqlValue.Integer(n: x) }
+  let a = fn(xs: List[sql.SqlValue]) { sql.SqlValue.Array(items: xs) }
+  expect(decode_text(1007, "{{1,2},{3,4}}")) == a([a([n(1), n(2)]), a([n(3), n(4)])])
+  expect(decode_text(1007, "{{{1},{NULL}},{{3},{4}}}")) == a([a([a([n(1)]), a([sql.SqlValue.Null])]), a([a([n(3)]), a([n(4)])])])
+  expect(decode_text(1009, "{{\"a,b\",c},{\"}\",NULL}}")) == a([a([sql.SqlValue.Text(s: "a,b"), sql.SqlValue.Text(s: "c")]), a([sql.SqlValue.Text(s: "}"), sql.SqlValue.Null])])
+  expect(decode_text(1007, "[1:2]={1,2}")) == sql.SqlValue.Text(s: "[1:2]={1,2}")
+  expect(decode_text(1007, "{1,2")) == sql.SqlValue.Text(s: "{1,2")
+  expect(decode_text(1007, "{}")) == a([])
   expect(decode_text(17, "\\x00ff")) == sql.SqlValue.Blob(b: b"\x00\xff")
   expect(decode_text(3802, "{\"k\": 1}")) == sql.SqlValue.JsonText(s: "{\"k\": 1}")
   expect(decode_text(701, "Infinity")) == sql.SqlValue.Real(f: Float.parse("inf") ?? 0.0)
@@ -1683,9 +1692,9 @@ const PG_ARRAY: List[(Str, Str)] = [
 	// go: TestParseUntypedTextArray; go: ok 486520736169642c202248656c6c6f2e22
 	("{\"He said, \\\"Hello.\\\"\"}", "ok 486520736169642c202248656c6c6f2e22"),
 	// go: TestParseUntypedTextArray; go: ok 61,62,63,64,65,66
-	("{{a,b},{c,d},{e,f}}", "none"),
+	("{{a,b},{c,d},{e,f}}", "ok 61,62,63,64,65,66"),
 	// go: TestParseUntypedTextArray; go: ok 61,62,63,64,65,66,61,62,63,64,65,66
-	("{{{a,b},{c,d},{e,f}},{{a,b},{c,d},{e,f}}}", "none"),
+	("{{{a,b},{c,d},{e,f}},{{a,b},{c,d},{e,f}}}", "ok 61,62,63,64,65,66,61,62,63,64,65,66"),
 	// go: TestParseUntypedTextArray; go: ok 31
 	("[4:4]={1}", "none"),
 	// go: TestParseUntypedTextArray; go: ok 61,62,63,64
@@ -1694,17 +1703,24 @@ const PG_ARRAY: List[(Str, Str)] = [
 	("[-4:-2]={1,2,3}", "none"),
 ]
 
+/// The elements of a decoded array in order, nested sub-arrays flattened
+/// (pgx's Elements), each as hex, - for NULL.
+fn pgar_flat(items: List[sql.SqlValue], var parts: List[Str]) {
+  for v in items {
+    match v {
+      Null => parts.push("-")
+      Text(s) => parts.push(s.bytes().to_hex())
+      Array(xs) => pgar_flat(xs, parts)
+      _ => parts.push("other")
+    }
+  }
+}
+
 fn pgar_run(src: Str) -> Str {
   match decode_text(1009, src) {
     Array(items) => {
       var parts: List[Str] = []
-      for v in items {
-        match v {
-          Null => parts.push("-")
-          Text(s) => parts.push(s.bytes().to_hex())
-          _ => parts.push("other")
-        }
-      }
+      pgar_flat(items, parts)
       "ok " + parts.join(",")
     }
     Text(_) => "none"
@@ -1725,3 +1741,16 @@ test "a text array literal parses as pgtype does (task #1668)" {
   }
 }
 // END GENERATED scripts/pgarraytests
+
+// pgtype's multi-dimensional encode (task #1776): a nested Array parameter
+// is written as Postgres's literal, sub-arrays unquoted, and reads back.
+test "a nested array parameter is a multi-dimensional literal" {
+  let n = fn(x: Int) { sql.SqlValue.Integer(n: x) }
+  let a = fn(xs: List[sql.SqlValue]) { sql.SqlValue.Array(items: xs) }
+  let v = a([a([n(1), n(2)]), a([n(3), sql.SqlValue.Null])])
+  expect(array_elem(v)) == "{{1,2},{3,NULL}}"
+  expect(decode_text(1007, array_elem(v))) == v
+  let t = a([a([sql.SqlValue.Text(s: "x y"), sql.SqlValue.Text(s: "q\"")])])
+  expect(array_elem(t)) == "{{\"x y\",\"q\\\"\"}}"
+  expect(decode_text(1009, array_elem(t))) == t
+}

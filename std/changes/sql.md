@@ -8,6 +8,17 @@
 - Shipped in: not yet released
 
 
+## 2026-12-08: feature: multi-dimensional Postgres arrays (task #1776)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1776 (ds-2's #1719: pgtype's multi-dimensional array tests cite-only)
+- Go reference: jackc/pgx v5.11.0 pgtype array.go (parseUntypedTextArray, the array text encoder) and array_test.go TestParseUntypedTextArray
+- Behavior: a multi-dimensional array column ({{1,2},{3,4}}) read as Text; it now reads as nested Arrays, one per sub-array, and an Array of Arrays parameter is written as the multi-dimensional literal. A literal with explicit bounds still reads as Text; the custom element delimiter (only Postgres's box type) is recorded as not supported
+- Test: std/native/llrt/pg_test.xo: the generated TestParseUntypedTextArray table (scripts/pgarraytests) now asserts pgx's elements for the three multi-dimensional literals, flattened in order, and new rows for nested decode, encode and round trip; native/llrt/pg 26 of 26, native/sql 29 of 29
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: test: pgxpool's pool against a real Postgres and over the sqlite driver (task #1719)
 
 - Kind: test (task #1719)
