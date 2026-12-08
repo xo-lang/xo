@@ -32,6 +32,10 @@ const CASES: List[(Str, Str, List[Int], List[(Str, Int)], List[Str])] = [
 	("TestReaderSimple", "68656c6c6f20776f726c64", [4096], [("line", 0)], ["d68656c6c6f20776f726c64"]),
 	// go: TestReadEmptyBuffer
 	("TestReadEmptyBuffer", "", [16], [("line", 0)], ["n"]),
+	// go: TestReadLineNonNilLineOrError
+	("TestReadLineNonNilLineOrError", "6c696e6520310a", [16], [("line", 0), ("line", 0)], ["d6c696e652031", "n"]),
+	// go: TestPartialReadEOF
+	("TestPartialReadEOF", "0102030405060708090a", [10], [("read", 5), ("buf", 0), ("read", 0), ("read", 5), ("read", 5)], ["d0102030405", "5", "d", "d060708090a", "n"]),
 	// go: TestLinesAfterRead
 	("TestLinesAfterRead", "666f6f", [16], [("read", 4096), ("line", 0)], ["d666f6f", "n"]),
 	// go: TestReadAfterLines
@@ -607,6 +611,7 @@ fn bgt_ops(var r: bufio.Reader, ops: List[(Str, Int)]) -> List[Str] uses net {
 					Err(_) => out.push("eeof")
 				}
 			}
+			"buf" => out.push("${r.buffered()}")
 			"peek" => {
 				match r.peek(n) {
 					Ok(b) => out.push("d" + bgt_hex(b))

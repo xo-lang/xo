@@ -130,6 +130,86 @@ func run(size int, ops []string, data []byte) string {
 	return "ok " + strings.Join(out, ";")
 }
 
+// partial is TestPartialReadEOF's sequence: a 10 byte eofReader, Read(5),
+// Buffered, Read(0), Read(5), Read(5).
+func partial() string {
+	src := &eofReader{buf: []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}}
+	r := bufio.NewReader(src)
+	var out []string
+	p := make([]byte, 5)
+	n, err := r.Read(p)
+	if err != nil {
+		return ""
+	}
+	out = append(out, "d"+hex.EncodeToString(p[:n]))
+	out = append(out, strconv.Itoa(r.Buffered()))
+	n, err = r.Read([]byte{})
+	if err != nil || n != 0 {
+		return ""
+	}
+	out = append(out, "d")
+	n, err = r.Read(p)
+	if err != nil {
+		return ""
+	}
+	out = append(out, "d"+hex.EncodeToString(p[:n]))
+	n, err = r.Read(p)
+	if n == 0 && err == io.EOF {
+		out = append(out, "n")
+	} else if err == nil {
+		out = append(out, "d"+hex.EncodeToString(p[:n]))
+	} else {
+		return ""
+	}
+	return "ok " + strings.Join(out, ";")
+}
+
+type eofReader struct{ buf []byte }
+
+func (r *eofReader) Read(p []byte) (int, error) {
+	if len(r.buf) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
+// readZero is TestReadZero at bufio.NewReaderSize(r, size): four Reads of
+// 50 bytes from "abc" then a reader that returns 0, nil once before "def".
+func readZero(size int) string {
+	src := io.MultiReader(strings.NewReader("abc"), &emptyThenNonEmptyReader{r: strings.NewReader("def"), n: 1})
+	r := bufio.NewReaderSize(src, size)
+	var out []string
+	for i := 0; i < 4; i++ {
+		p := make([]byte, 50)
+		n, err := r.Read(p)
+		if n == 0 && err == io.EOF {
+			out = append(out, "n")
+			continue
+		}
+		if err != nil && err != io.EOF {
+			out = append(out, "x")
+			continue
+		}
+		out = append(out, "d"+hex.EncodeToString(p[:n]))
+	}
+	return "ok " + strings.Join(out, ";")
+}
+
+type emptyThenNonEmptyReader struct {
+	r io.Reader
+	n int
+}
+
+func (r *emptyThenNonEmptyReader) Read(p []byte) (int, error) {
+	if r.n > 0 {
+		r.n--
+		return 0, nil
+	}
+	return r.r.Read(p)
+}
+
 // scan is Go's Scanner with split over data: each token hexed, joined by
 // ";", then "!" and Go's error text when Err is not nil (too long).
 func scan(max int, split string, data []byte) string {
@@ -209,6 +289,18 @@ func answer(kind string, in []byte) (string, bool) {
 			return "", false
 		}
 		return a, true
+	}
+	if kind == "partial" {
+		return partial(), true
+	}
+	if kind == "zero" {
+		// TestReadZero's sequence: a Read hands back one source chunk, a
+		// zero-length Read in the middle included, at buffer size SIZE
+		size, err := strconv.Atoi(string(in))
+		if err != nil || size < 1 {
+			return "", false
+		}
+		return readZero(size), true
 	}
 	if kind != "ops" {
 		return "", false

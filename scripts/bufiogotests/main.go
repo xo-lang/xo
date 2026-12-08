@@ -35,8 +35,11 @@
 //	                     chunks instead (a documented difference)
 //	TestPeek, TestPeekThenUnreadRune  std's peek fills past the buffer
 //	                     rather than returning ErrBufferFull
-//	TestReadZero, TestReaderReset, TestNegativeRead, TestBadReader,
-//	TestLargeReader, TestHugeBuffer, TestPartialReadEOF, TestErrAtEOF,
+//	TestReadZero         std's read consumes a source's empty chunk instead
+//	                     of returning the empty read Go returns, so the
+//	                     number of reads differs (both deliver the data)
+//	TestReaderReset, TestNegativeRead, TestBadReader,
+//	TestLargeReader, TestHugeBuffer, TestErrAtEOF,
 //	TestNoUnreadByteAfter*, TestNoUnreadRuneAfter*, TestReadWriteRune,
 //	TestWrite*, TestNewWriterSizeIdempotent, TestNewReaderSizeIdempotent,
 //	TestReadStringAllocs  a Go Reader's error timing, unread state, writer
@@ -164,6 +167,14 @@ func cases(ref, testInput, testInputrn string) []kase {
 	add("TestReaderSimple", []byte("hello world"), []int{16}, lines("hello world"))
 	add("TestReaderSimple", []byte("hello world"), []int{4096}, lines("hello world"))
 	add("TestReadEmptyBuffer", nil, []int{16}, []string{"L"})
+	add("TestReadLineNonNilLineOrError", []byte("line 1\n"), []int{16}, []string{"L", "L"})
+	{
+		// TestPartialReadEOF: a 10 byte source read in one chunk, 5 bytes
+		// read, the rest buffered, a 0 byte read, then the rest
+		ans := ask(ref, "partial", nil)
+		ks = append(ks, kase{cite: "TestPartialReadEOF", data: []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, sizes: []int{10},
+			ops: []string{"R5", "B", "R0", "R5", "R5"}, want: strings.Split(ans, ";")})
+	}
 	add("TestLinesAfterRead", []byte("foo"), []int{16}, []string{"R4096", "L"})
 	line1, rest := "this is line1", "this is line2\nthis is line 3\n"
 	add("TestReadAfterLines", []byte(line1+"\n"+rest), []int{len(line1) + len(rest)/2}, []string{"L", "R4096"})
@@ -252,6 +263,9 @@ test "the corpus catches a wrong answer (task #1647)" {
 func opKind(op string) (string, int) {
 	if op == "L" {
 		return "line", 0
+	}
+	if op == "B" {
+		return "buf", 0
 	}
 	n, err := strconv.Atoi(op[1:])
 	check(err)
@@ -368,6 +382,7 @@ fn bgt_ops(var r: bufio.Reader, ops: List[(Str, Int)]) -> List[Str] uses net {
 					Err(_) => out.push("eeof")
 				}
 			}
+			"buf" => out.push("${r.buffered()}")
 			"peek" => {
 				match r.peek(n) {
 					Ok(b) => out.push("d" + bgt_hex(b))

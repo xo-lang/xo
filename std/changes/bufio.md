@@ -1,5 +1,18 @@
 # std/bufio changes
 
+## 2026-12-08: test: Go test parity for the Reader's read-line and partial-read edges (task #1730)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1730 (Go unit-test parity: 35 of 72 tests named, 37 missing)
+- Go reference: bufio's TestReadLineNonNilLineOrError and TestPartialReadEOF (go1.26.11)
+- Test: corpus/bufiogotests (259 cases through goref/bufio), passing on arm64 and LLVM; gotestparity
+  now reports 37 of 72 tests named (35 missing, 46 cases)
+- Skipped, with reasons (the header repeats them): the Writer, ReadWriter, Scanner, ReadRune,
+  Unread*, Discard, WriteTo, Reset, Size, ClearError and allocation tests (std/bufio has the Reader's
+  line, until, exact, peek, read and buffered only), and TestReadZero (std's read consumes a source's
+  empty chunk rather than returning it, so the read count differs while both deliver the data)
+
 ## 2026-12-07: feature: Go's bufio.Scanner (xw decision #762, task #1651)
 
 - Kind: feature
