@@ -53,3 +53,9 @@ net TestDialNetipInvalidRaddr std/netip
 
 # everything else: the Net capability
 net * std/prelude
+
+# io (task #1793): std/http owns the pipe (http.pipe, PipeWriter); the
+# rest of io's API is the prelude's File, Fs and copy_stream, or not
+# planned (no Reader or Writer interface, no EOF sentinel).
+io TestPipe* std/http
+io * std/prelude

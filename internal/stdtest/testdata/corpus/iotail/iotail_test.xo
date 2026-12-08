@@ -1,0 +1,74 @@
+// Go's io package under its owners (task #1793; scripts/stdaudit/
+// testsplit.txt sends TestPipe* to std/http, the rest to std/prelude).
+// The pipe row below runs; the other tests are cited with the reason.
+//
+// std/http's pipe (http.pipe, PipeWriter, BodyReader): TestPipeWriteClose,
+// TestPipeWriteClose2, TestWriteEmpty and TestWriteAfterWriterClose are the
+// rows below (TestWriteNil is the empty write's row: a Bytes has no nil).
+// Cited, with what std/http's pipe lacks:
+//   TestPipeReadClose, TestPipeReadClose2: a BodyReader has no close; the
+//     reading end ends with its scope, so a reader-side close that makes a
+//     write fail cannot be built.
+//   TestPipeConcurrent: the writer waits for its reader to take the bytes
+//     and the reader has no close, so the test's concurrent write, close
+//     and read ordering cannot be built deterministically.
+//   TestPipeAllocations: an allocation count.
+//
+// std/prelude's io (File, Fs, copy_stream; no Reader or Writer interface
+// and no EOF or ErrUnexpectedEOF sentinels): TestCopyNegative,
+// TestCopyBuffer, TestCopyBufferNil, TestCopyReadFrom, TestCopyWriteTo,
+// TestCopyPriority, TestCopyReadErrWriteErr, TestCopyN,
+// TestCopyNReadFrom, TestCopyNWriteTo, TestCopyNEOF, TestCopyLargeWriter,
+// TestReadAtLeast, TestReadAtLeastWithDataAndEOF,
+// TestReadAtLeastWithDataAndError, TestTeeReader,
+// TestSectionReader_ReadAt, TestSectionReader_Seek, TestSectionReader_Size,
+// TestSectionReader_Max, TestNopCloserWriterToForwarding,
+// TestOffsetWriter_Seek, TestOffsetWriter_WriteAt,
+// TestWriteAt_PositionPriorToBase, TestOffsetWriter_Write,
+// TestMultiReader, TestMultiReaderAsWriterTo, TestMultiWriter,
+// TestMultiWriter_String, TestMultiWriter_WriteStringSingleAlloc,
+// TestMultiWriter_StringCheckCall, TestMultiWriterSingleChainFlatten,
+// TestMultiWriterError, TestMultiReaderCopy, TestMultiWriterCopy,
+// TestMultiReaderFlatten, TestMultiReaderSingleByteWithEOF,
+// TestMultiReaderFinalEOF, TestMultiReaderFreesExhaustedReaders,
+// TestInterleavedMultiReader are cited: each test drives Reader and Writer
+// interfaces (SectionReader, OffsetWriter, MultiReader, MultiWriter,
+// TeeReader, NopCloser, short writes, ReaderFrom and WriterTo) whose
+// counterparts std's I/O does not have (reads return Option or a count,
+// writes take concrete files and builders).
+use std/http
+
+/// A closed writer's reader sees the written bytes, then None, as
+/// io_test.go's TestPipeWriteClose.
+// go: TestPipeWriteClose
+test "a closed pipe writer's reader sees its bytes then None" {
+  let (w, r) = http.pipe()
+  w.write(b"hello").or_fault("write")
+  w.close()
+  expect(r.read(3).or_fault("read")) == Some(b"hel")
+  expect(r.read().or_fault("read")) == Some(b"lo")
+  expect(r.read().or_fault("read")) == None
+}
+
+/// A write after the writer closes fails as io's closed-pipe error, as
+/// io_test.go's TestPipeWriteClose2 and TestWriteAfterWriterClose.
+// go: TestPipeWriteClose2, TestWriteAfterWriterClose
+test "a write after the pipe's writer closes is io: read/write on closed pipe" {
+  let (w, _r) = http.pipe()
+  w.close()
+  match w.write(b"x") {
+    Ok(_) => fault("write after close succeeded")
+    Err(e) => expect(e.display()) == "io: read/write on closed pipe"
+  }
+}
+
+/// An empty write sends nothing and a closed writer's reader sees None, as
+/// io_test.go's TestWriteEmpty (TestWriteNil is the same with a nil slice;
+/// a Bytes has no nil).
+// go: TestWriteEmpty, TestWriteNil
+test "an empty write leaves the pipe empty" {
+  let (w, r) = http.pipe()
+  w.write(b"").or_fault("empty write")
+  w.close()
+  expect(r.read().or_fault("read")) == None
+}
