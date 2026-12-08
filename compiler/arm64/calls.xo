@@ -1003,6 +1003,12 @@ fn (var g: G) bytes_load(ws: List[Int], iv: Int, i: Int, borrowed: Bool) -> Int 
     let j = g.f.arg(x.args, 0)
     if is_k && c > 0 && c < 4096 && g.has_val[j] && g.vals[j].len() == 1 && g.vals[j][0] != 0 {
       let jw = g.vals[j][0]
+      if g.x86 {
+        // x86_64's base + index + displacement: no data + j register,
+        // which was a leaq before each such load (std/timego two_digits'
+        // v[p + 1], task #1749)
+        return g.def1(false, "ldrb $wd0, [$u0, $u1, #${c}]", [d, jw])
+      }
       let _mk = g.m_()
       var t = 0
       if let Some(y) = g.cm.bases.get((d, jw, -17)) {

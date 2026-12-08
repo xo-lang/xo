@@ -1589,8 +1589,16 @@ fn (g: G) x86_parallel(var b: List[Str], moves: List[Move]) {
     pending.push(m)
   }
   if pending.len() > PAR_SMALL {
-    for m in par_order(pending, MLoc{reg: XR_SCRATCH}, MLoc{reg: XF_SCRATCH}, false) {
-      g.x86_move(b, m.dst, m.src)
+    let ms = par_order(pending, MLoc{reg: XR_SCRATCH}, MLoc{reg: XF_SCRATCH}, false)
+    for (k, m) in ms.indexed() {
+      var free = true
+      for j in k + 1..ms.len() {
+        if ms[j].src.kind == M_LOC && ms[j].src.l.reg == XR_SCRATCH {
+          free = false
+          break
+        }
+      }
+      g.x86_move(b, m.dst, m.src, r11_free: free)
     }
     pending = []
   }
@@ -1605,7 +1613,14 @@ fn (g: G) x86_parallel(var b: List[Str], moves: List[Move]) {
         }
       }
       if !read {
-        g.x86_move(b, m.dst, m.src)
+        var free = true
+        for o in pending {
+          if o.src.kind == M_LOC && o.src.l.reg == XR_SCRATCH {
+            free = false
+            break
+          }
+        }
+        g.x86_move(b, m.dst, m.src, r11_free: free)
         pending = pending[0..i] + pending[i + 1..pending.len()]
         progress = true
         break
@@ -1659,7 +1674,9 @@ fn (g: G) x86_put(var b: List[Str], r: Int, src: MSrc) {
   }
 }
 
-fn (g: G) x86_move(var b: List[Str], dst: MLoc, src: MSrc) {
+/// One move; r11_free: no move after it in its parallel move reads r11
+/// (a cycle's saved value), so a memory to memory copy goes through it.
+fn (g: G) x86_move(var b: List[Str], dst: MLoc, src: MSrc, r11_free: Bool = false) {
   if src.kind != M_LOC {
     if dst.reg >= 0 {
       g.x86_put(b, dst.reg, src)
@@ -1690,6 +1707,11 @@ fn (g: G) x86_move(var b: List[Str], dst: MLoc, src: MSrc) {
     b.push("\t${if dst.reg >= FP_BASE { "movsd" } else { "movq" }} ${x86_mem_ref(sl)}, ${x86_reg(dst.reg, 8)}\n")
   } else if sl.reg >= 0 {
     b.push("\t${if sl.reg >= FP_BASE { "movsd" } else { "movq" }} ${x86_reg(sl.reg, 8)}, ${x86_mem_ref(dst)}\n")
+  } else if r11_free {
+    // r11 holds nothing a later move reads: two plain moves, where push
+    // and pop each touch rsp (a call's stack arguments were pushq/popq
+    // pairs, std/timego parse on linux/amd64, task #1749)
+    b.push("\tmovq ${x86_mem_ref(sl)}, %r11\n\tmovq %r11, ${x86_mem_ref(dst)}\n")
   } else {
     // memory to memory with no register: r11 may hold a parallel move
     // cycle's saved value (arm64 has x16 for that and x17 for this; a

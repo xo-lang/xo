@@ -1,0 +1,57 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the x86_64 drop
+// helper of an enum tests the tag in rdi before its frame, so a variant
+// with no heap leaf (Ok of a Result[Big, Str] here, Ok(Time) of std/timego's
+// Result[Time, ParseErr]) returns at once instead of copying every word of
+// the value to a frame first (34 instructions a drop against arm64's 3;
+// std/timego parse 1.20x Go on linux/amd64, task #1749, 2026-12-08).
+
+struct Big {
+  a: Int
+  b: Int
+  c: Int
+  d: Int
+  e: Int
+  f: Int
+  g: Int
+  h: Int
+}
+
+fn make(i: Int) -> Result[Big, Str] {
+  if i % 5 == 4 {
+    return Err("no ${i}")
+  }
+  Ok(Big{a: i, b: i + 1, c: i + 2, d: i + 3, e: i + 4, f: i + 5, g: i + 6, h: i + 7})
+}
+
+fn main(os: Os) {
+  var n = 0
+  for i in 0..10 {
+    let r = make(i)
+    n += r.ok().map(fn(b) { b.a + b.h }) ?? 1
+  }
+  n += pair("abcd".bytes(), 1)
+  os.stdio.println("${n}")
+}
+
+// func *
+// amd64: "\n\tcmpq \$1, %rdi\n\tje [^\n]*_go\n\tretq\n[^\n]*_go:\n\tpushq %rbp\n"
+
+// The second byte of a pair, v[p + 1], is one load on x86_64 with the
+// index and the displacement in its address (`movzbl 1(%rA,%rB)`): no
+// leaq of data + p before it (std/timego two_digits, task #1749).
+fn pair(v: Bytes, p: Int) -> Int {
+  // amd64: "movzbl 1\(%r[a-z0-9]+,%r[a-z0-9]+\), " -"movzbl 1\(%r[a-z0-9]+\), "
+  Int(v[p]) * 256 + Int(v[p + 1])
+}
+
+// A call's stack arguments, and other memory to memory moves, go through
+// r11 with two moves, not `pushq M; popq M` (two stack pointer updates;
+// the 16-word Result handed to its drop in std/timego parse, task #1749);
+// pushq/popq stay for a move while r11 holds a cycle's saved value. Two
+// runtime functions every build has, 79 and 18 such pairs before:
+
+// func dwline.frame_vars
+// amd64: -"\n\tpopq [0-9]+\(%rsp\)\n"
+
+// func unwind.personality
+// amd64: -"\n\tpopq [0-9]+\(%rsp\)\n"

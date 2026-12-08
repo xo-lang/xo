@@ -137,6 +137,30 @@ fn (var g: G) x86_agg_rc(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int)
   }
   let base = out
   let frame = align16(base + 8 * n)
+  if x.kind == ssa.Kind.Enum {
+    // The tag first, in rdi: a variant with no heap leaf (Ok(Time) of a
+    // Result[Time, ParseErr]) returns before the frame and the n words'
+    // copy (34 instructions a drop, 3 on arm64's rc_in_place; std/timego
+    // parse 1.20x Go on linux/amd64, task #1749).
+    var leafy: List[Int] = []
+    for (vi, v) in x.variants.indexed() {
+      var ls: List[Leaf] = []
+      for (fi, f) in v.fields.indexed() {
+        let (off, _) = g.payload_words(t, vi, fi)
+        g.heap_leaves(f.ty, off, ls)
+      }
+      if !ls.is_empty() {
+        leafy.push(vi)
+      }
+    }
+    if leafy.len() > 0 && leafy.len() <= 4 && leafy.len() < x.variants.len() {
+      let go = g.local("xo_${g.ns}${kind}${id}_go")
+      for vi in leafy {
+        b.push("\tcmpq $${vi}, %rdi\n\tje ${go}\n")
+      }
+      b.push("\tretq\n${go}:\n")
+    }
+  }
   b.push("\tpushq %rbp\n\tmovq %rsp, %rbp\n")
   g.x86_sub_rsp(b, frame, true)
   for k in 0..n {
