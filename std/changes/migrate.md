@@ -1,5 +1,14 @@
 # std/migrate changes
 
+## 2026-12-08: test: TestFindMissingMigrations as a row, 12 tests cited (task #1771)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1771 (gotestparity: 7 of 20 named, 13 missing)
+- Go reference: pressly/goose v3.27.3 up_test.go TestFindMissingMigrations; the expose-only tests (sortAndConnectMigrations, collectMigrationsFS, versionFilter), the Provider family, and the Go-file registry/panic/unwrap tests
+- Test: std/migrate_test.xo's "versions below the newest applied are missing" row (up_versions gives MigrateErr.Missing([2,6], newest 7)); the // go: block at the end of the file with 12 reasons; gotestparity reports 20 of 20 named
+- Shipped in: not yet released
+
 ## 2026-12-05: the corpus fuzz retired: the Go reference property covers it (task #1539)
 
 - Kind: test

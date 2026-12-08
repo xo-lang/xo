@@ -1223,3 +1223,40 @@ test "a StatementBegin block of 4 MB parses in linear time (scaling guard: block
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// goose's findMissingMigrations (TestFindMissingMigrations, up_test.go):
+// versions below the newest applied and not applied are missing.
+test "versions below the newest applied are missing, as goose's TestFindMissingMigrations" {
+  let got = up_versions([1, 2, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 7], to: 7)
+  expect(got) == Err(MigrateErr.Missing(versions: [2, 6], newest: 7, to: 7))
+}
+
+// The 12 go-toml-style parity cites for std/migrate (task #1771): the
+// goose tests with no row, one reason each. std/migrate's exported API is
+// version_of, parse, collect (embed.Dir), isolate_ddl, up_versions, the
+// up/apply/status family on sql.Db, and MigrateErr (xo symbols --dir=std
+// in the split note). There is no Provider, no Go-file registry or
+// template, and no Unwrap.
+//   // go: TestMigrationSort  sortAndConnectMigrations is unexported, and
+//   Migration.Previous/Next are not in std's Migration; collect sorts by
+//   version
+//   // go: TestCollectMigrations  reads os.DirFS and the Go registry
+//   (AddNamedMigrationContext/registeredGoMigrations); std collects from
+//   an embed.Dir with no registry
+//   // go: TestVersionFilter  versionFilter is unexported; std's
+//   up_versions(to:) selects, and there is no public predicate
+//   // go: TestEmbeddedMigrations  goose.Up/Reset/Create/Fix against a
+//   sqlite file through SetBaseFS; std applies to sql.Db (its apply tests
+//   use sql.memory) and has no Create or Fix
+//   // go: TestCheckMigration  checks the registered Go migrations; std
+//   has no Go-file registry
+//   // go: TestNewGoMigration  writes a Go migration file template; std
+//   has SQL_TEMPLATE only, code migrations are CodeStep values
+//   // go: TestNewProvider  no Provider type
+//   // go: TestProviderRun  no Provider type (up/up_list are the analogs)
+//   // go: TestProviderApply  no Provider type
+//   // go: TestConcurrentProvider  no Provider type or its locking options
+//   // go: TestGoMigrationPanic  no panic recovery: CodeStep functions
+//   return Result, and faults are values
+//   // go: TestPartialErrorUnwrap  MigrateErr is a closed enum with no
+//   Unwrap
