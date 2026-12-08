@@ -635,3 +635,133 @@ test "the ClientAuth modes answer as Go's crypto/tls (task #1636)" uses (net, cl
   }
   expect(bad.join("\n")) == ""
 }
+
+// The connection-contract tests of crypto/tls's tls_test.go, over a
+// loopback socket between std/tls's client and server (task #1710).
+
+test "close_write ends the stream, as Go's CloseWrite (TestConnCloseWrite)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  var got: List[Str] = []
+  scope s {
+    s.spawn_background(fn() uses net, sync {
+      match l.accept() {
+        Ok(c) => {
+          c.handshake().ignore_err("the client reports it")
+          // the client's close_notify: nothing to read
+          match c.read(1) {
+            Ok(None) => {}
+            Ok(Some(b)) => fault("server read ${b.len()} bytes, want none")
+            Err(e) => fault("server read: ${e}")
+          }
+          c.close_write().ignore_err("the client reports it")
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    let c = dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts)).or_fault("dial")
+    c.handshake().or_fault("client handshake")
+    c.close_write().or_fault("client close_write")
+    // the server's close_notify ends the stream, twice
+    for _ in 0..2 {
+      match c.read(1) {
+        Ok(Some(b)) => got.push("d ${b.len()}")
+        Ok(None) => got.push("n")
+        Err(e) => got.push("err ${e}")
+      }
+    }
+    c.close()
+  }
+  l.close()
+  expect(got) == ["n", "n"]
+}
+
+test "a write after close_write fails, as Go's (TestConnCloseBreakingWrite)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn_background(fn() uses net, sync {
+      match l.accept() {
+        Ok(c) => {
+          c.handshake().ignore_err("the client reports it")
+          while let Ok(Some(_)) = c.read(4096) {}
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    let c = dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts)).or_fault("dial")
+    c.handshake().or_fault("client handshake")
+    c.close_write().or_fault("client close_write")
+    got = match c.write(b"x") {
+      Ok(_) => "ok"
+      Err(_) => "err"
+    }
+    c.close()
+  }
+  l.close()
+  expect(got) == "err"
+}
+
+test "read answers the bytes, then None again, as Go's (TestConnReadNonzeroAndEOF)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  var got: List[Str] = []
+  scope s {
+    s.spawn_background(fn() uses net, sync {
+      match l.accept() {
+        Ok(c) => {
+          c.handshake().ignore_err("the client reports it")
+          c.write(b"hello").ignore_err("the client reports it")
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    let c = dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts)).or_fault("dial")
+    c.handshake().or_fault("client handshake")
+    for _ in 0..3 {
+      match c.read(3) {
+        Ok(Some(b)) => got.push(b.to_hex())
+        Ok(None) => got.push("n")
+        Err(e) => got.push("err ${e}")
+      }
+    }
+    c.close()
+  }
+  l.close()
+  expect(got) == ["68656c", "6c6f", "n"]
+}
+
+test "a handshake to a server that closed fails, as Go's (TestCloseClientConnectionOnIdleServer)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn_background(fn() uses net, sync {
+      match l.accept() {
+        Ok(c) => c.close()
+        Err(_) => {}
+      }
+    })
+    got = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), timeout: Some(10s)) {
+      Ok(c) => {
+        c.close()
+        "ok"
+      }
+      Err(e) => if e.display().contains("timeout") { "timeout" } else { "err" }
+    }
+  }
+  l.close()
+  expect(got) == "err"
+}

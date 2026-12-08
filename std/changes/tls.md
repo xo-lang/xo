@@ -1,3 +1,25 @@
+## 2026-12-08: test: the connection contract tests of crypto/tls's tls_test.go (task #1710)
+
+- Kind: test
+- Commit: this push
+- Added by: task #1710 (std/tls Go test parity: 16 of 113 named), the
+  conn tests std/tls can drive over a loopback socket between its own
+  client and server
+- Go reference: Go 1.26.11 crypto/tls's TestConnCloseWrite,
+  TestConnCloseBreakingWrite, TestConnReadNonzeroAndEOF and
+  TestCloseClientConnectionOnIdleServer; their assertions are rewritten
+  over std/tls's TlsConn: close_write sends close_notify and the peer's
+  read answers None twice, a write after close_write fails, a read
+  answers the bytes then None again, and a handshake to a server that
+  closed fails without a timeout
+- Test: std/tls_test.xo "close_write ends the stream, as Go's CloseWrite",
+  "a write after close_write fails, as Go's", "read answers the bytes,
+  then None again, as Go's" and "a handshake to a server that closed
+  fails, as Go's"; the module's 14 tests pass with --real
+- Shipped in: not yet released
+
+gotestparity -module tls reads 19 of 113 Go tests named (was 16).
+
 ## 2026-12-06: test: live ALPN, SNI selection and certificate verification cases against Go's answers (task #1636)
 
 - Kind: test
