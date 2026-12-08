@@ -18,7 +18,6 @@ TestGlobalPerTargetDialOption	default_dial_option_server_option_test.go	no globa
 TestAddGlobalServerOptions	default_dial_option_server_option_test.go	no global server options
 TestJoinDialOption	default_dial_option_server_option_test.go	no option values (grpc-go JoinDialOptions); std/grpc configures with with_* methods
 TestJoinServerOption	default_dial_option_server_option_test.go	no option values (grpc-go JoinServerOptions)
-TestHeaderListSizeDialOptionServerOption	default_dial_option_server_option_test.go	no with_max_header_list_size on Client or Server (grpc-go WithMaxHeaderListSize, MaxHeaderListSize)
 TestDialWithTimeout	dial_test.go	no dial (grpc-go Dial, WithTimeout, WithBlock); connections are made per call
 TestDialWaitsForServerSettings	dial_test.go	no blocking dial (grpc-go WithBlock)
 TestDialWaitsForServerSettingsAndFails	dial_test.go	no blocking dial (grpc-go WithBlock)
@@ -34,38 +33,13 @@ TestStopBeforeServe	server_test.go	no server stop (grpc-go Server.Stop, ErrServe
 TestGracefulStop	server_test.go	no graceful stop (grpc-go Server.GracefulStop)
 TestStreamContext	server_test.go	no context-carried server stream (grpc-go NewContextWithServerTransportStream); std/grpc passes Call to the handler
 TestMethodFamily	trace_test.go	no method family function (grpc-go trace's methodFamily)
-TestErrorIs	status/status_ext_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestStatusDetails	status/status_ext_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestStatus_ErrorDetailsMessageV1	status/status_ext_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestStatus_ErrorDetailsMessageV1AndV2	status/status_ext_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestErrorOK	status/status_test.go	no status-to-error constructor that is nil for OK (grpc-go status.Error); std/grpc's Status is the error itself
-TestErrorProtoOK	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromError	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorOK	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorImplementsInterface	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorUnknownError	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorWrapped	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorImplementsInterfaceReturnsOKStatus	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorImplementsInterfaceReturnsOKStatusWrapped	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestFromErrorImplementsInterfaceWrapped	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCode	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCodeOK	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCodeImplementsInterface	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCodeUnknownError	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCodeWrapped	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestCodeImplementsInterfaceWrapped	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestConvertKnownError	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestConvertUnknownError	status/status_test.go	no status/error conversion (grpc-go status.FromError, status.Code, status.Convert, Status.Err): std/grpc's Status is the error type, there is no generic error to convert
-TestStatus_ErrorDetails	status/status_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestStatus_WithDetails_Fail	status/status_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestStatus_ErrorDetails_Fail	status/status_test.go	no typed status details (grpc-go Status.WithDetails, Details, proto Any): std/grpc keeps grpc-status-details-bin as raw bytes (Status.details)
-TestFromContextError	status/status_test.go	no from_context_error (grpc-go status.FromContextError): std/grpc gives a call's deadline and cancel as its Status directly
-TestPairsMD	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestCopy	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestGet	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestSet	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestAppendToOutgoingContext	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestAppendToOutgoingContext_Repeated	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
-TestAppendToOutgoingContext_FromKVSlice	metadata/metadata_test.go	no metadata type (grpc-go metadata.MD, Pairs, Copy, Get, Set, AppendToOutgoingContext): std/grpc's metadata is a Map[Str, Str] passed per call
+TestStatusDetails	status/status_ext_test.go	a handler's own grpc-status-details-bin trailer beside its status (grpc.SetTrailer), and the client's code mismatch check between the trailer's google.rpc.Status and grpc-status: std/grpc's handler has no trailer to set beside its Status
+TestStatus_ErrorDetailsMessageV1	status/status_ext_test.go	Go's two protobuf APIs (protoadapt.MessageV1 beside V2): Xo has one derive Proto, whose details are ported in TestStatus_ErrorDetails
+TestStatus_ErrorDetailsMessageV1AndV2	status/status_ext_test.go	Go's two protobuf APIs (protoadapt.MessageV1 beside V2): Xo has one derive Proto, whose details are ported in TestStatus_ErrorDetails
+TestFromErrorWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
+TestFromErrorImplementsInterfaceReturnsOKStatusWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
+TestFromErrorImplementsInterfaceWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
+TestCodeWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
+TestCodeImplementsInterfaceWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
 TestClientHandshakeReturnsAuthInfo	credentials/credentials_test.go	no client-side AuthInfo or handshake API (grpc-go TransportCredentials.ClientHandshake, ServerHandshake); std/grpc's server sees Call.auth_info, its client none
 TestServerHandshakeReturnsAuthInfo	credentials/credentials_test.go	no client-side AuthInfo or handshake API (grpc-go TransportCredentials.ClientHandshake, ServerHandshake); std/grpc's server sees Call.auth_info, its client none

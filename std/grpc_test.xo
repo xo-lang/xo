@@ -2,6 +2,8 @@
 use std/compress
 use std/http
 use std/json
+use std/protobuf
+use std/protowkt
 use std/testing
 
 /// A raw HTTP/2 response of the peer property below: the headers, the
@@ -2416,3 +2418,240 @@ test "an AuthInfo without a security level passes every level check, as grpc-go'
   expect(check_security_level(Some(ai), SecurityLevel.PrivacyAndIntegrity)) == Ok(())
 }
 
+
+// grpc-go v1.79.2 status, details, metadata and option ports (decision 0802
+// items 1 to 3 and 8, task #1720). grpc-go's error is any type; Xo has no
+// run time type test, so its errors here are types implementing GrpcStatus:
+// a plain error (errors.New) is one whose grpc_status is None.
+
+/// errors.New: an error that carries no status.
+struct PlainErr {
+  msg: Str
+}
+
+fn (e: PlainErr) display() -> Str {
+  e.msg
+}
+
+fn (e: PlainErr) grpc_status() -> Status? {
+  None
+}
+
+/// status_test.go customError: an application error that carries a status with details.
+struct CustomErr {
+  code: Code
+  message: Str
+  details: List[protowkt.Any] = []
+}
+
+fn (e: CustomErr) display() -> Str {
+  "rpc error: details = ${e.details.len()}, code = ${e.code}, message = ${e.message}"
+}
+
+fn (e: CustomErr) grpc_status() -> Status? {
+  let s = status(e.code, e.message)
+  if e.details.is_empty() {
+    return Some(s)
+  }
+  match s.with_details(e.details) {
+    Ok(x) => Some(x)
+    Err(_) => None
+  }
+}
+
+/// status_test.go customErrorNilStatus: grpc_status gives none.
+struct NilStatusErr {
+  text: Str
+}
+
+fn (e: NilStatusErr) display() -> Str {
+  e.text
+}
+
+fn (e: NilStatusErr) grpc_status() -> Status? {
+  None
+}
+
+/// errdetails' messages (google/rpc/error_details.proto) for the details tests.
+struct ResourceInfo {
+  resource_type proto "1": Str = ""
+  resource_name proto "2": Str = ""
+  owner proto "3": Str = ""
+  description proto "4": Str = ""
+} derive Eq, Proto(name: "google.rpc.ResourceInfo")
+
+struct DebugInfo {
+  stack_entries proto "1": List[Str] = []
+  detail proto "2": Str = ""
+} derive Eq, Proto(name: "google.rpc.DebugInfo")
+
+struct RetryInfo {
+  retry_delay proto "1": protowkt.Duration = protowkt.Duration{}
+} derive Eq, Proto(name: "google.rpc.RetryInfo")
+
+fn book() -> ResourceInfo {
+  ResourceInfo{resource_type: "book", resource_name: "projects/1234/books/5678", owner: "User"}
+}
+
+// go: TestErrorOK, TestErrorProtoOK (status/status_test.go): Error(codes.OK, _) is nil
+test "an OK status is no error (TestErrorOK, TestErrorProtoOK)" {
+  expect(status_err(Code.Ok, "foo")) == Ok(())
+  expect(status_err(Code.Internal, "foo")) == Err(status(Code.Internal, "foo"))
+}
+
+// go: TestFromError, TestFromErrorOK, TestFromErrorUnknownError (status/status_test.go)
+test "from_error: a status, no error, an error without a status (TestFromError, TestFromErrorOK, TestFromErrorUnknownError)" {
+  let e: Status? = Some(status(Code.Internal, "test description"))
+  let (s, ok) = from_error(e)
+  expect((s.code, s.message, ok)) == (Code.Internal, "test description", true)
+  let none: Status? = None
+  let (s2, ok2) = from_error(none)
+  expect((s2.code, s2.message, ok2)) == (Code.Ok, "", true)
+  let (s3, ok3) = from_error(Some(PlainErr{msg: "unknown error"}))
+  expect((s3.code, s3.message, ok3)) == (Code.Unknown, "unknown error", false)
+}
+
+// go: TestFromErrorImplementsInterface, TestFromErrorImplementsInterfaceReturnsOKStatus (status/status_test.go)
+test "from_error of an error type with a status, and of one whose status is none (TestFromErrorImplementsInterface, TestFromErrorImplementsInterfaceReturnsOKStatus)" {
+  let d = protowkt.Any{type_url: "testUrl", value: b"testValue"}
+  let (s, ok) = from_error(Some(CustomErr{code: Code.Internal, message: "test description", details: [d]}))
+  expect((s.code, s.message, ok)) == (Code.Internal, "test description", true)
+  expect(s.detail_list()) == Ok([d])
+  let e = NilStatusErr{text: "test"}
+  let (s2, ok2) = from_error(Some(e))
+  expect((s2.code, s2.message, ok2)) == (Code.Unknown, e.display(), false)
+}
+
+// go: TestCode, TestCodeOK, TestCodeUnknownError, TestCodeImplementsInterface (status/status_test.go)
+test "code_of (TestCode, TestCodeOK, TestCodeUnknownError, TestCodeImplementsInterface)" {
+  expect(code_of(Some(status(Code.Internal, "test description")))) == Code.Internal
+  let none: Status? = None
+  expect(code_of(none)) == Code.Ok
+  expect(code_of(Some(PlainErr{msg: "unknown error"}))) == Code.Unknown
+  expect(code_of(Some(CustomErr{code: Code.Internal, message: "test description"}))) == Code.Internal
+}
+
+// go: TestConvertKnownError, TestConvertUnknownError (status/status_test.go)
+test "convert (TestConvertKnownError, TestConvertUnknownError)" {
+  expect(convert(Some(status(Code.Internal, "test description")))) == status(Code.Internal, "test description")
+  expect(convert(Some(PlainErr{msg: "unknown error"}))) == status(Code.Unknown, "unknown error")
+}
+
+// go: TestFromContextError (status/status_test.go), its unwrapped rows: Xo has no
+// context errors, so the two cases are functions
+test "the context error statuses (TestFromContextError)" {
+  expect(from_deadline()) == status(Code.DeadlineExceeded, "context deadline exceeded")
+  expect(from_canceled()) == status(Code.Canceled, "context canceled")
+  expect(convert(Some(PlainErr{msg: "other"}))) == status(Code.Unknown, "other")
+}
+
+// go: TestStatus_ErrorDetails (status/status_test.go)
+test "details round trip through with_details and detail_list (TestStatus_ErrorDetails)" {
+  let s0 = status(Code.NotFound, "").with_details([])?
+  expect(s0.detail_list()) == Ok([])
+  let s1 = status(Code.NotFound, "").with_details([protowkt.pack_any("google.rpc.ResourceInfo", protobuf.marshal(book()))])?
+  let d1 = s1.detail_list()?
+  expect(d1.len()) == 1
+  expect(protobuf.unmarshal[ResourceInfo](d1[0].unpack("google.rpc.ResourceInfo")?)?) == book()
+  let dbg = DebugInfo{stack_entries: ["first stack", "second stack"]}
+  let s2 = status(Code.Internal, "").with_details([protowkt.pack_any("google.rpc.DebugInfo", protobuf.marshal(dbg))])?
+  expect(protobuf.unmarshal[DebugInfo](s2.detail_list()?[0].unpack("google.rpc.DebugInfo")?)?) == dbg
+  let retry = RetryInfo{retry_delay: protowkt.Duration{seconds: 60}}
+  let s3 = status(Code.Unavailable, "").with_details([protowkt.pack_any("google.rpc.RetryInfo", protobuf.marshal(retry)), protowkt.pack_any("google.rpc.ResourceInfo", protobuf.marshal(book()))])?
+  let d3 = s3.detail_list()?
+  expect(d3.len()) == 2
+  expect(protobuf.unmarshal[RetryInfo](d3[0].unpack("google.rpc.RetryInfo")?)?) == retry
+  expect(protobuf.unmarshal[ResourceInfo](d3[1].unpack("google.rpc.ResourceInfo")?)?) == book()
+  // the details bytes are google.rpc.Status: code 14, then the two Anys
+  expect(protobuf.unmarshal[RpcStatus](s3.details)?.code) == 14
+}
+
+// go: TestStatus_ErrorDetails_Fail, TestStatus_WithDetails_Fail (status/status_test.go)
+test "an OK status takes no details, and a detail with an empty type URL does not unpack (TestStatus_ErrorDetails_Fail, TestStatus_WithDetails_Fail)" {
+  expect(status(Code.Ok, "").with_details([])) == Err("no error details for status with code OK")
+  expect(status(Code.Ok, "").detail_list()) == Ok([])
+  let raw = protobuf.marshal(RpcStatus{code: 1, details: [protowkt.Any{}, protowkt.pack_any("google.rpc.ResourceInfo", protobuf.marshal(book()))]})
+  let ds = Status{code: Code.Canceled, details: raw}.detail_list()?
+  expect(ds.len()) == 2
+  expect(ds[0].unpack("google.rpc.ResourceInfo").is_err()) == true
+  expect(protobuf.unmarshal[ResourceInfo](ds[1].unpack("google.rpc.ResourceInfo")?)?) == book()
+}
+
+// go: TestPairsMD (metadata/metadata_test.go)
+test "md_pairs (TestPairsMD)" {
+  expect(md_pairs([])) == Ok(Md{})
+  expect(md_pairs(["k1", "v1", "k1", "v2"])) == Ok(Md{m: {"k1": ["v1", "v2"]}})
+  expect(md_pairs(["k1"]).is_err()) == true
+}
+
+// go: TestCopy (metadata/metadata_test.go): an Md is a value, so a change to the original leaves the copy
+test "copy (TestCopy)" {
+  var orig = md_pairs(["key", "val"])?
+  let cpy = orig.copy()
+  expect(cpy) == orig
+  orig = orig.set("key", ["foo"])
+  expect(cpy.get("key")) == ["val"]
+}
+
+// go: TestGet (metadata/metadata_test.go)
+test "get, any case (TestGet)" {
+  expect(md_pairs(["My-Optional-Header", "42"])?.get("My-Optional-Header")) == ["42"]
+  expect(md_pairs(["Header", "42", "Header", "43", "Header", "44", "other", "1"])?.get("HEADER")) == ["42", "43", "44"]
+  expect(md_pairs(["HEADER", "10"])?.get("HEADER")) == ["10"]
+}
+
+// go: TestSet (metadata/metadata_test.go)
+test "set (TestSet)" {
+  expect(md_pairs(["My-Optional-Header", "42", "other-key", "999"])?.set("Other-Key", ["1"])) == md_pairs(["my-optional-header", "42", "other-key", "1"])?
+  expect(md_pairs(["My-Optional-Header", "42"])?.set("Other-Key", ["1", "2", "3"])) == md_pairs(["my-optional-header", "42", "other-key", "1", "other-key", "2", "other-key", "3"])?
+  expect(md_pairs(["My-Optional-Header", "42"])?.set("Other-Key", [])) == md_pairs(["my-optional-header", "42"])?
+}
+
+// go: TestAppendToOutgoingContext, TestAppendToOutgoingContext_Repeated,
+// TestAppendToOutgoingContext_FromKVSlice (metadata/metadata_test.go): a
+// client's outgoing metadata is grpc-go's outgoing context
+test "a client's outgoing metadata (TestAppendToOutgoingContext, TestAppendToOutgoingContext_Repeated, TestAppendToOutgoingContext_FromKVSlice)" uses net {
+  let c0 = client(http.client(os.net), "http://127.0.0.1:1")
+  let c = c0.with_outgoing_md(md_pairs(["k1", "v1", "k2", "v2"])?).append_outgoing_md(["k1", "v3"])?.append_outgoing_md(["k1", "v4"])?
+  expect(c.outgoing_md()) == md_pairs(["k1", "v1", "k1", "v3", "k1", "v4", "k2", "v2"])?
+  expect(c0.append_outgoing_md(["k1", "v1"])?.outgoing_md()) == md_pairs(["k1", "v1"])?
+  var cur = c0
+  var i = 0
+  while i < 100 {
+    let c1 = cur.append_outgoing_md(["k", "${i}"])?
+    let c2 = cur.append_outgoing_md(["k", "${i + 1}"])?
+    expect(c1.outgoing_md() != c2.outgoing_md()) == true
+    cur = c1
+    i += 2
+  }
+  var kv = ["a", "b"]
+  let c3 = c0.append_outgoing_md(kv)?
+  kv[1] = "xxx"
+  expect(c3.outgoing_md().get("a")) == ["b"]
+  // a call sends it joined into its single-valued metadata, its own keys winning
+  expect(c.opts({"k2": "own"}, None).metadata) == {"k1": "v1,v3,v4", "k2": "own"}
+}
+
+// go: TestHeaderListSizeDialOptionServerOption (default_dial_option_server_option_test.go)
+test "the header list size options (TestHeaderListSizeDialOptionServerOption)" uses (net, clock) {
+  let c = client(http.client(os.net), "http://127.0.0.1:1").with_max_header_list_size(998765)
+  expect(c.max_header_list) == Some(998765)
+  let srv = server(os.clock)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let _h = max_header_list_server(http.server(l, srv.router()), 998765)
+}
+
+// go: TestErrorIs (status/status_ext_test.go): grpc-go's Status.Is is code,
+// message and details equal, which Status's == is
+test "statuses are equal by code, message and details (TestErrorIs)" {
+  let base = status(Code.Internal, "internal server error")
+  let empty = protowkt.pack_any("grpc.testing.Empty", b"")
+  let wd = base.with_details([empty])?
+  expect(base == status(Code.Internal, "internal server error")) == true
+  expect(base == status(Code.Internal, "internal error")) == false
+  expect(base == status(Code.Unknown, "internal server error")) == false
+  expect(convert(Some(PlainErr{msg: "non-grpc error"})) == base) == false
+  expect(wd == base) == false
+  expect(wd == base.with_details([empty])?) == true
+  expect(wd == base.with_details([empty, empty])?) == false
+}

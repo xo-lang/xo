@@ -11574,6 +11574,29 @@ fn (c: Client) with_keepalive(p: ClientKeepalive) -> Client
 fn (c: Client) with_idle_keepalive(tasks: task.Group, clock: Clock) -> Client uses clock  // PermitWithoutStream true
 struct ServerKeepalive { max_connection_idle: Duration = 0s, time: Duration = 7200s, timeout: Duration = 20s, min_time: Duration = 300s, permit_without_stream: Bool = false, max_connection_age: Duration = 0s, max_connection_age_grace: Duration = 0s }   // min_time, permit_without_stream: grpc-go's EnforcementPolicy (http.H2Config min_ping_interval); max_connection_age and its grace: MaxConnectionAge, MaxConnectionAgeGrace
 fn keepalive_server(h: http.Server, p: ServerKeepalive) -> http.Server
+fn max_header_list_server(h: http.Server, n: Int) -> http.Server   // grpc-go's MaxHeaderListSize: std/http's server header limit
+fn (c: Client) with_max_header_list_size(n: Int) -> Client          // grpc-go's WithMaxHeaderListSize (Client.max_header_list)
+
+// status conversion and details (decision 0802 items 1 and 2)
+fn status(code: Code, message: Str) -> Status                       // status.New
+fn status_err(code: Code, message: Str) -> () ! Status              // status.Error: Ok(()) for Code.Ok
+interface GrpcStatus { fn display(self) -> Str; fn grpc_status(self) -> Status? }   // Status implements it
+fn from_error[E: GrpcStatus](e: E?) -> (Status, Bool)               // None: OK, true; no status: Unknown with the text, false
+fn code_of[E: GrpcStatus](e: E?) -> Code                            // status.Code
+fn convert[E: GrpcStatus](e: E?) -> Status                          // status.Convert
+fn from_deadline() -> Status                                        // FromContextError: DeadlineExceeded "context deadline exceeded"
+fn from_canceled() -> Status                                        // FromContextError: Canceled "context canceled"
+fn (s: Status) with_details(ds: List[protowkt.Any]) -> Status ! Str // an OK status refuses
+fn (s: Status) detail_list() -> List[protowkt.Any] ! Str            // the google.rpc.Status in details, its Anys
+
+// metadata with several values a key (decision 0802 item 3; grpc-go's metadata.MD)
+struct Md { m: Map[Str, List[Str]] }                                // keys lower case; a value: set and append return the new Md
+fn md_pairs(kv: List[Str]) -> Md ! Str                              // Pairs; an odd count is an error
+fn md_join(mds: List[Md]) -> Md                                     // Join
+fn (md: Md) get(k: Str) -> List[Str]                                // also set, append, delete, len, copy, to_map (values joined with ",")
+fn (c: Client) with_outgoing_md(md: Md) -> Client                   // NewOutgoingContext; a call's own metadata wins
+fn (c: Client) append_outgoing_md(kv: List[Str]) -> Client ! Str    // AppendToOutgoingContext
+fn (c: Client) outgoing_md() -> Md                                  // FromOutgoingContext
 fn (r: Recv) next() -> Bytes? ! Status
 fn (s: Send) send(msg: Bytes) -> () ! Status
 fn (s: Send) set_trailer(name: Str, value: Str)

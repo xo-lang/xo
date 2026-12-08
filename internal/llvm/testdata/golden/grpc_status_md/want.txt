@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+status_err Ok: true
+status_err NotFound: rpc error: code = NotFound desc = no user
+from_error status: Internal "boom" true
+from_error none: Ok "" true
+from_error app error: Unknown "disk full" false
+code_of: Internal Unknown
+convert: Unknown "other"
+grpc_status: true
+context: DeadlineExceeded "context deadline exceeded" Canceled "context canceled"
+details: 1 type.googleapis.com/demo.Detail 47 bytes
+ok status: no error details for status with code OK
+md get: ["a", "b"] len 2
+md set/append/delete: ["d", "e"] ["f"] [] copy equal true
+md_join: ["c", "d", "e"]
+md_pairs odd: true
+outgoing: ["a", "b", "z"] limit 65536
+server header limit set
+--- stderr

@@ -1,5 +1,14 @@
 # std/grpc changes
 
+## 2026-12-08: feature: status conversion, typed details, multi-valued metadata and header list size (task #1720)
+
+- Kind: feature (task #1720, decision 0802 items 1 to 3 and 8)
+- Commit: this push
+- Added: `status`, `status_err`, the `GrpcStatus` interface with `from_error`, `code_of`, `convert`, `from_deadline` and `from_canceled` (grpc-go's status package over Xo's typed errors); `Status.with_details` and `detail_list` over std/protowkt's Any (google.rpc.Status's details); `Md` with `md_pairs`, `md_join`, get, set, append, delete and the client's outgoing metadata (`with_outgoing_md`, `append_outgoing_md`, `outgoing_md`); `Client.with_max_header_list_size` and `max_header_list_server`
+- Go reference: grpc-go v1.79.2 status/status.go, metadata/metadata.go, dialoptions.go WithMaxHeaderListSize, server.go MaxHeaderListSize
+- Test: 26 grpc-go tests ported in std/grpc_test.xo (status, details, metadata, header list size); grpc's parity is 43 of 83 named (was 17), 40 in std/evidence/grpc/gotests/skipped.txt
+- Shipped in: not yet released
+
 ## 2026-12-08: fix: a unary call reads to the end of the response, and the canonical target is grpc-go's (task #1715)
 
 - Kind: fix (task #1715)

@@ -1,0 +1,70 @@
+// gRPC status conversion, typed status details and multi-valued metadata
+// (std/grpc, decision 0802 items 1 to 3 and 8): status and status_err,
+// from_error, code_of and convert over the GrpcStatus interface, the context
+// error statuses, details through std/protowkt's Any, Md and a client's
+// outgoing metadata, and the header list size options.
+use std/grpc
+use std/http
+use std/protowkt
+
+/// An application error that carries no status (grpc-go's errors.New).
+struct AppErr {
+  text: Str
+}
+
+fn (e: AppErr) display() -> Str {
+  e.text
+}
+
+fn (e: AppErr) grpc_status() -> grpc.Status? {
+  None
+}
+
+fn line(s: grpc.Status) -> Str {
+  "${s.code} \"${s.message}\""
+}
+
+fn main(os: Os) {
+  os.stdio.println("status_err Ok: ${grpc.status_err(grpc.Code.Ok, "x").is_ok()}")
+  match grpc.status_err(grpc.Code.NotFound, "no user") {
+    Ok(_) => os.stdio.println("status_err NotFound: ok")
+    Err(e) => os.stdio.println("status_err NotFound: ${e.display()}")
+  }
+  let st = grpc.status(grpc.Code.Internal, "boom")
+  let (a, aok) = grpc.from_error(Some(st))
+  os.stdio.println("from_error status: ${line(a)} ${aok}")
+  let none: grpc.Status? = None
+  let (b, bok) = grpc.from_error(none)
+  os.stdio.println("from_error none: ${line(b)} ${bok}")
+  let (c, cok) = grpc.from_error(Some(AppErr{text: "disk full"}))
+  os.stdio.println("from_error app error: ${line(c)} ${cok}")
+  os.stdio.println("code_of: ${grpc.code_of(Some(st))} ${grpc.code_of(Some(AppErr{text: "x"}))}")
+  os.stdio.println("convert: ${line(grpc.convert(Some(AppErr{text: "other"})))}")
+  os.stdio.println("grpc_status: ${st.grpc_status() == Some(st)}")
+  os.stdio.println("context: ${line(grpc.from_deadline())} ${line(grpc.from_canceled())}")
+  let any = protowkt.pack_any("demo.Detail", b"\x08\x01")
+  match st.with_details([any]) {
+    Ok(d) => {
+      let ds = d.detail_list().or_fault("details")
+      os.stdio.println("details: ${ds.len()} ${ds[0].type_url} ${d.details.len()} bytes")
+    }
+    Err(e) => os.stdio.println("with_details: ${e}")
+  }
+  match grpc.status(grpc.Code.Ok, "").with_details([any]) {
+    Ok(_) => os.stdio.println("ok status took details")
+    Err(e) => os.stdio.println("ok status: ${e}")
+  }
+  let md = grpc.md_pairs(["Key", "a", "key", "b", "other", "c"]).or_fault("pairs")
+  os.stdio.println("md get: ${md.get("KEY")} len ${md.len()}")
+  let md2 = md.set("other", ["d", "e"]).append("new", ["f"]).delete("key")
+  os.stdio.println("md set/append/delete: ${md2.get("other")} ${md2.get("new")} ${md2.get("key")} copy equal ${md2.copy() == md2}")
+  let joined = grpc.md_join([md, md2])
+  os.stdio.println("md_join: ${joined.get("other")}")
+  os.stdio.println("md_pairs odd: ${grpc.md_pairs(["k"]).is_err()}")
+  let cl = grpc.client(http.client(os.net), "http://127.0.0.1:1").with_outgoing_md(md).append_outgoing_md(["key", "z"]).or_fault("append").with_max_header_list_size(65536)
+  os.stdio.println("outgoing: ${cl.outgoing_md().get("key")} limit ${cl.max_header_list ?? 0}")
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = grpc.server(os.clock)
+  let _hs = grpc.max_header_list_server(http.server(l, srv.router()), 65536)
+  os.stdio.println("server header limit set")
+}

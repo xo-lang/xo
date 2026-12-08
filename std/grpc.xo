@@ -10,6 +10,8 @@ use std/http
 use std/task
 use std/json
 use std/x509
+use std/protobuf
+use std/protowkt
 
 /// The 17 canonical status codes (their numbers are the wire values of `grpc-status`).
 pub enum Code {
@@ -232,6 +234,193 @@ pub struct Status {
 /// Displays as `rpc error: code = NotFound desc = no such user` (grpc-go's text).
 pub fn (s: Status) display() -> Str {
   "rpc error: code = ${s.code} desc = ${s.message}"
+}
+
+/// google.rpc.Status, the message a status's `details` holds (the `grpc-status-details-bin` payload). code is an
+/// int32 on the wire; a code's number is never negative, so Int's varint is the same bytes.
+struct RpcStatus {
+  code proto "1": Int = 0
+  message proto "2": Str = ""
+  details proto "3": List[protowkt.Any] = []
+} derive Proto(name: "google.rpc.Status")
+
+/// The status of code and message, with no details (grpc-go's status.New; decision 0802 item 1).
+pub fn status(code: Code, message: Str) -> Status {
+  status_new(code, message)
+}
+
+/// The status as a call's error (grpc-go's status.Error): Ok(()) for Code.Ok, where grpc-go returns a nil error.
+pub fn status_err(code: Code, message: Str) -> () ! Status {
+  if code == Code.Ok {
+    return Ok(())
+  }
+  Err(status_new(code, message))
+}
+
+/// An error that carries a gRPC status (grpc-go's GRPCStatus interface); None, grpc-go's nil, carries none. Xo has
+/// no run time type test, so from_error, code_of and convert take an error type that implements it: Status does,
+/// and an application's own error type may (decision 0802 item 1).
+pub interface GrpcStatus {
+  fn display(self) -> Str
+  fn grpc_status(self) -> Status?
+}
+
+/// A status carries itself.
+pub fn (s: Status) grpc_status() -> Status? {
+  Some(s)
+}
+
+/// grpc-go's status.FromError: no error is an OK status and true; an error with a status gives it and true; one
+/// whose grpc_status is None gives Unknown with the error's text and false.
+pub fn from_error[E: GrpcStatus](e: E?) -> (Status, Bool) {
+  let x = match e {
+    Some(x) => x
+    None => return (status_new(Code.Ok, ""), true)
+  }
+  match x.grpc_status() {
+    Some(s) => (s, true)
+    None => (status_new(Code.Unknown, x.display()), false)
+  }
+}
+
+/// grpc-go's status.Code: the code from_error gives.
+pub fn code_of[E: GrpcStatus](e: E?) -> Code {
+  from_error(e).0.code
+}
+
+/// grpc-go's status.Convert: the status from_error gives.
+pub fn convert[E: GrpcStatus](e: E?) -> Status {
+  from_error(e).0
+}
+
+/// grpc-go's status.FromContextError for a deadline that passed: DeadlineExceeded with Go's context text.
+pub fn from_deadline() -> Status {
+  status_new(Code.DeadlineExceeded, "context deadline exceeded")
+}
+
+/// grpc-go's status.FromContextError for a canceled call: Canceled with Go's context text.
+pub fn from_canceled() -> Status {
+  status_new(Code.Canceled, "context canceled")
+}
+
+/// The status with ds appended to its details (grpc-go's Status.WithDetails; decision 0802 item 2): an OK status
+/// has no details, as grpc-go's error says.
+pub fn (s: Status) with_details(ds: List[protowkt.Any]) -> Status ! Str {
+  if s.code == Code.Ok {
+    return Err("no error details for status with code OK")
+  }
+  var p = if s.details.is_empty() {
+    RpcStatus{code: s.code.number(), message: s.message}
+  } else {
+    match protobuf.unmarshal[RpcStatus](s.details) {
+      Ok(p) => p
+      Err(e) => return Err("grpc: the status details do not parse: ${e}")
+    }
+  }
+  for d in ds {
+    p.details.push(d)
+  }
+  Ok(s with {details: protobuf.marshal(p)})
+}
+
+/// The status's details (grpc-go's Status.Details before it unpacks them): each a google.protobuf.Any, for
+/// `Any.unpack` with the message's full name; an empty list when the peer sent none.
+pub fn (s: Status) detail_list() -> List[protowkt.Any] ! Str {
+  if s.details.is_empty() {
+    return Ok([])
+  }
+  match protobuf.unmarshal[RpcStatus](s.details) {
+    Ok(p) => Ok(p.details)
+    Err(e) => Err("grpc: the status details do not parse: ${e}")
+  }
+}
+
+/// Call metadata with several values a key (grpc-go's metadata.MD; decision 0802 item 3): keys are lower case,
+/// values keep their order. A call's metadata stays `Map[Str, Str]`; `to_map` and Client.with_outgoing_md join an
+/// Md into it.
+pub struct Md {
+  pub m: Map[Str, List[Str]] = {}
+} derive Eq
+
+/// grpc-go's metadata.Pairs: kv is key, value, key, value...; an odd count is an error (grpc-go panics).
+pub fn md_pairs(kv: List[Str]) -> Md ! Str {
+  if kv.len() % 2 == 1 {
+    return Err("metadata: Pairs got the odd number of input pairs for metadata: ${kv.len()}")
+  }
+  var md = Md{}
+  var i = 0
+  while i < kv.len() {
+    md = md.append(kv[i], [kv[i + 1]])
+    i += 2
+  }
+  Ok(md)
+}
+
+/// The values of key k, any case (MD.Get).
+pub fn (md: Md) get(k: Str) -> List[Str] {
+  md.m.get(k.to_lower()) ?? []
+}
+
+/// md with key k's values replaced by vs (MD.Set); an empty vs leaves md as it is, as grpc-go.
+pub fn (md: Md) set(k: Str, vs: List[Str]) -> Md {
+  if vs.is_empty() {
+    return md
+  }
+  var m = md.m
+  m[k.to_lower()] = vs
+  Md{m: m}
+}
+
+/// md with vs added after key k's values (MD.Append); an empty vs leaves md as it is.
+pub fn (md: Md) append(k: Str, vs: List[Str]) -> Md {
+  if vs.is_empty() {
+    return md
+  }
+  let lk = k.to_lower()
+  var cur = md.m.get(lk) ?? []
+  for v in vs {
+    cur.push(v)
+  }
+  var m = md.m
+  m[lk] = cur
+  Md{m: m}
+}
+
+/// md without key k (MD.Delete).
+pub fn (md: Md) delete(k: Str) -> Md {
+  var m = md.m
+  let _old = m.remove(k.to_lower())
+  Md{m: m}
+}
+
+/// The number of keys (MD.Len).
+pub fn (md: Md) len() -> Int {
+  md.m.len()
+}
+
+/// A copy (MD.Copy): an Md is a value, so this is md itself; kept for ports.
+pub fn (md: Md) copy() -> Md {
+  md
+}
+
+/// grpc-go's metadata.Join: every key's values, in the order of mds.
+pub fn md_join(mds: List[Md]) -> Md {
+  var out = Md{}
+  for md in mds {
+    for (k, vs) in md.m {
+      out = out.append(k, vs)
+    }
+  }
+  out
+}
+
+/// The single-valued metadata a call sends: a key's values joined with ",", as an HTTP field list.
+pub fn (md: Md) to_map() -> Map[Str, Str] {
+  var out: Map[Str, Str] = {}
+  for (k, vs) in md.m {
+    out[k] = vs.join(",")
+  }
+  out
 }
 
 /// The call a handler is serving.
@@ -841,6 +1030,10 @@ pub struct Client {
   /// with_default_metadata and with_default_timeout (grpc-go's WithDefaultCallOptions)
   pub default_md: Map[Str, Str] = {}
   pub default_timeout: Duration? = None
+  /// with_outgoing_md and append_outgoing_md (grpc-go's NewOutgoingContext, AppendToOutgoingContext)
+  pub out_md: Md = Md{}
+  /// with_max_header_list_size (grpc-go's WithMaxHeaderListSize), None when not set
+  pub max_header_list: Int? = None
   /// with_on_finish's functions
   pub on_finish: List[fn(Str, Status?) -> ()] = []
   /// with_stats_handler's functions (decision 0710), the clock's now captured with them, and the calls' counter
@@ -886,6 +1079,34 @@ pub fn (c: Client) with_default_metadata(md: Map[Str, Str]) -> Client {
 }
 
 /// The client giving every call without a timeout of its own this one (WithDefaultCallOptions for a deadline).
+/// The client with md as the metadata every call sends (grpc-go's NewOutgoingContext), replacing earlier outgoing
+/// metadata; a call's own metadata wins for a key it sets.
+pub fn (c: Client) with_outgoing_md(md: Md) -> Client {
+  c with {out_md: md}
+}
+
+/// The client with kv (key, value, ...) appended to its outgoing metadata (grpc-go's AppendToOutgoingContext).
+pub fn (c: Client) append_outgoing_md(kv: List[Str]) -> Client ! Str {
+  Ok(c with {out_md: md_join([c.out_md, md_pairs(kv)?])})
+}
+
+/// The client's outgoing metadata (grpc-go's FromOutgoingContext).
+pub fn (c: Client) outgoing_md() -> Md {
+  c.out_md
+}
+
+/// The client with a limit on the header list a response may carry (grpc-go's WithMaxHeaderListSize; decision 0802
+/// item 8): std/http's response header limit.
+pub fn (c: Client) with_max_header_list_size(n: Int) -> Client {
+  c with {http: c.http.with_max_response_header_bytes(n), max_header_list: Some(n)}
+}
+
+/// h with a limit on the header list a request may carry (grpc-go's MaxHeaderListSize server option): std/http's
+/// server header limit, as keepalive_server sets the server's HTTP/2 options.
+pub fn max_header_list_server(h: http.Server, n: Int) -> http.Server {
+  h.with_max_header_bytes(n)
+}
+
 pub fn (c: Client) with_default_timeout(d: Duration) -> Client {
   c with {default_timeout: Some(d)}
 }
@@ -926,6 +1147,9 @@ fn (c: Client) tracer() -> Tracer {
 /// A call's metadata and timeout after the client's defaults.
 fn (c: Client) opts(metadata: Map[Str, Str], timeout: Duration?) -> CallOpts {
   var md = c.default_md
+  for (k, v) in c.out_md.to_map() {
+    md[k] = v
+  }
   for (k, v) in metadata {
     md[k] = v
   }

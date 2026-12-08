@@ -1,6 +1,6 @@
 # 0802: std/grpc API additions for grpc-go test parity
 
-Status: Proposed (xo-lang-1, 2026-12-08; task #1717, for the owner through the lead)
+Status: Accepted (owner, 2026-12-08, xw decision #786; all 8 items). Items 1 to 3 and 8 implemented (task #1720); items 4 to 7 after the 0.60.0 seed (task #1721)
 
 ## Context
 
@@ -164,3 +164,29 @@ named (the five Wrapped status tests stay skipped with the 12 above).
   tests: it would put a dynamic error in every Status for five tests.
 - Replace `Map[Str, Str]` metadata with Md everywhere: breaks every call
   site; item 3 adds the Md form beside it instead.
+
+## As built (task #1720, 2026-12-08)
+
+Items 1 to 3 and 8 landed with these changes to the proposal:
+
+- Item 1: Xo has no run time type test, so `from_error[E: Display]` cannot
+  tell an error with a status from one without. The bound is an interface
+  instead: `pub interface GrpcStatus { fn display(self) -> Str; fn
+  grpc_status(self) -> Status? }`, which Status implements. `from_error`,
+  `code_of` and `convert` take `E?` (None is grpc-go's nil error) of a
+  GrpcStatus type; an application error with no status returns None from
+  grpc_status, which is grpc-go's errors.New case. TestErrorIs ports as
+  Status equality.
+- Item 2: Any is std/protowkt's existing `Any` (pack_any, unpack), not a
+  new std/protobuf type. TestStatusDetails stays skipped (a handler's own
+  details trailer beside its Status), and the two MessageV1 tests too (Go's
+  two protobuf APIs, which Xo does not have).
+- Item 3: `Md` is a value (set and append return the new Md); a client's
+  outgoing Md (`with_outgoing_md`, `append_outgoing_md`, `outgoing_md`) is
+  grpc-go's outgoing context. A call still sends single-valued metadata:
+  a key's values go joined with "," until CallOpts carries an Md.
+- Item 8: the server side is `max_header_list_server(h: http.Server, n)`,
+  as keepalive_server configures the http.Server.
+
+Parity after the batch: 43 of 83 grpc-go tests named (17 before), 40 in
+skipped.txt.
