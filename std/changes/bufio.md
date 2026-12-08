@@ -1,5 +1,23 @@
 # std/bufio changes
 
+## 2026-12-08: fix: Writer.read_from stops on 100 empty reads with Go's no-progress error (task #1777)
+
+- Kind: fix
+- Commit: this commit
+- Found: a Stream whose read returns empty bytes on every call made
+  read_from loop forever; Go's bufio.Writer.ReadFrom fails with
+  io.ErrNoProgress after bufio's maxConsecutiveEmptyReads (100).
+  Reader.next_chunk already had that guard; Writer.read_from did not.
+- Fix: Writer.read_from counts consecutive empty pieces and returns
+  CopyErr.Read(NetErr.Io(ERR_NO_PROGRESS)) at 100, the same error and
+  text next_chunk uses. TestWriterReadFromErrNoProgress is a running row
+  that hung before the fix (it failed the 2 s real-time limit) and
+  passes now.
+- Also: Go's bufio parity is 77 of 77 named, with 5 new rows
+  (read_from to EOF, read_from after buffered data, write_to's write
+  error, read_from's read and write errors, the no-progress error) and
+  11 cites in std/bufio_test.xo.
+
 ## 2026-12-08: feature: Go's Writer and the rest of its Reader (task #1738)
 
 - Kind: feature

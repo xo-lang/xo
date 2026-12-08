@@ -933,3 +933,121 @@ test "write_rune flushes first rather than split a rune across writes" {
   w.flush().or_fault("flush")
   expect(sink.got()) == "héllo 世".bytes()
 }
+
+/// A stream whose read always returns empty bytes: the misbehaving reader
+/// TestWriterReadFromErrNoProgress guards against.
+struct BfZero {
+  reads: Mutex[Int]
+}
+
+fn (f: BfZero) read(max: Int) -> Bytes? ! NetErr uses net {
+  f.reads.with(fn(var n) { n += 1 })
+  Ok(Some(b""))
+}
+
+fn (f: BfZero) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+fn (f: BfZero) close() {}
+
+/// A stream whose read always fails.
+struct BfBadRead {
+  at: Int = 0
+}
+
+fn (f: BfBadRead) read(max: Int) -> Bytes? ! NetErr uses net { Err(NetErr.Io("fake read error")) }
+fn (f: BfBadRead) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+fn (f: BfBadRead) close() {}
+
+test "read_from writes to the end of the stream, as Go's TestWriterReadFromUntilEOF" {
+  let input = b"hello"
+  let sink = bg_sink()
+  var w = writer(sink, size: 2)
+  let n = match w.read_from(BfFake{st: Mutex[BfChunks].new(BfChunks{data: input, sizes: [2]})}) {
+    Ok(n) => n
+    Err(e) => fault(e.display())
+  }
+  expect(n) == 5
+  w.flush().or_fault("flush")
+  expect(sink.got()) == input
+}
+
+test "read_from appends after buffered data, as Go's TestWriterReadFromWithBufferedData" {
+  let sink = bg_sink()
+  var w = writer(sink, size: 8)
+  w.write(b"abc").or_fault("write")
+  let n = match w.read_from(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"def", sizes: [3]})}) {
+    Ok(n) => n
+    Err(e) => fault(e.display())
+  }
+  expect(n) == 3
+  w.flush().or_fault("flush")
+  expect(sink.got()) == b"abcdef"
+}
+
+test "write_to reports the destination's write error, as Go's TestReaderWriteToErrors" {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"abc", sizes: [3]})})
+  match r.write_to(bg_sink(fail: true)) {
+    Err(CopyErr.Write(e)) => expect(e.display()) == "io: read/write on closed pipe"
+    _ => fault("write_to did not report the write error")
+  }
+}
+
+test "read_from reports the source read and destination write errors, as Go's TestWriterReadFromErrors" {
+  var w = writer(bg_sink(), size: 8)
+  match w.read_from(BfBadRead{at: 0}) {
+    Err(CopyErr.Read(e)) => expect(e.display()) == "fake read error"
+    _ => fault("read_from did not report the read error")
+  }
+  // a piece longer than the buffer forces the write through to the sink
+  var w2 = writer(bg_sink(fail: true), size: 8)
+  match w2.read_from(BfFake{st: Mutex[BfChunks].new(BfChunks{data: b"0123456789", sizes: [10]})}) {
+    Err(CopyErr.Write(e)) => expect(e.display()) == "io: read/write on closed pipe"
+    _ => fault("read_from did not report the write error")
+  }
+}
+
+test "read_from fails with no progress after 100 empty reads, as Go's TestWriterReadFromErrNoProgress" {
+  let zero = BfZero{reads: Mutex[Int].new(0)}
+  var w = writer(zero, size: 8)
+  match w.read_from(zero) {
+    Err(CopyErr.Read(e)) => expect(e.display()) == ERR_NO_PROGRESS
+    _ => fault("read_from did not report no progress")
+  }
+}
+
+// The 11 bufio parity tests with no row, one reason each (task #1777).
+// std/bufio's exported API is Reader (read, read_until, read_line,
+// read_exact, peek, buffered, read_byte, unread_byte, read_rune,
+// unread_rune, discard, write_to, reset), Writer (write, write_byte,
+// write_rune, write_str, read_from, flush, available, buffered, reset)
+// and Scanner (xo symbols --dir=std in the split note). A Stream is a
+// structural read/write/close, not Go's io.Reader/Writer.
+//   // go: TestWriteInvalidRune  Rune is a scalar value in Xo (prelude:
+//   Rune.try; -1 and utf8.MaxRune+1 cannot be built), so write_rune
+//   cannot receive an invalid rune to replace
+//   // go: TestReadStringAllocs  counts ReadString's allocations; Xo has
+//   no allocation counting
+//   // go: TestWriterAppend  AvailableBuffer; Writer has available() but
+//   no available_buffer
+//   // go: TestWriteStringStringWriter  checks whether WriteString
+//   reaches the underlying WriteString or Write; a Stream has one write
+//   method, so the distinction does not exist
+//   // go: TestWriterReadFromCounts  the exact underlying write counts of
+//   Go's ReadFrom fill algorithm; std's read_from fills its own buffer
+//   and writes through only when the buffer needs it
+//   // go: TestNegativeRead  Go panics when a Reader reports a negative
+//   count; a std Stream returns Bytes?, so no count can be negative
+//   // go: TestReaderClearError  Go clears a recorded read error on a
+//   zero-length Read; std's read(0) returns an empty piece without
+//   touching the stream, and a read error is returned, not stored
+//   // go: TestWriterReadFromWhileFull  Go's ReadFrom state when the
+//   buffer is already full; std's read_from asks for available() and
+//   lets write and flush apply their documented rules
+//   // go: TestWriterReadFromMustSetUnderlyingError  Go's WriterTo
+//   delegation rule, which must leave its error on the bufio.Writer; a
+//   Stream has no WriterTo interface to delegate to
+//   // go: TestWriterReadFromMustReturnUnderlyingError  the ReaderFrom
+//   delegation counterpart; no ReaderFrom interface either
+//   // go: TestReadZero  Go surfaces an underlying (0, nil) read as an
+//   empty Read; Reader.next_chunk counts and skips up to
+//   MAX_EMPTY_READS empty reads, so read returns non-empty pieces or
+//   None (only read(0) itself returns an empty piece)

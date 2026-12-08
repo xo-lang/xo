@@ -811,14 +811,25 @@ pub fn (var w: Writer) write_str(s: Str) -> () ! NetErr uses net { w.write(s.byt
 
 /// Copies src to the writer until src ends, through the buffer (Go's
 /// ReadFrom); the bytes copied. The buffer is not flushed at the end.
+/// A stream answering empty bytes 100 times in a row fails with Go's
+/// io.ErrNoProgress text (as Reader.next_chunk does) instead of spinning.
 pub fn (var w: Writer) read_from(src: Stream) -> Int ! CopyErr[NetErr, NetErr] uses net {
   var total = 0
+  var empty = 0
   while true {
     let want = if w.available() > 0 { w.available() } else { w.size }
     let piece = match src.read(want) {
       Ok(Some(b)) => b
       Ok(None) => return Ok(total)
       Err(e) => return Err(CopyErr.Read(e))
+    }
+    if piece.len() == 0 {
+      empty += 1
+      if empty >= MAX_EMPTY_READS {
+        return Err(CopyErr.Read(NetErr.Io(ERR_NO_PROGRESS)))
+      }
+    } else {
+      empty = 0
     }
     match w.write(piece) {
       Ok(_) => {}
