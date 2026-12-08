@@ -4423,6 +4423,68 @@ test "an empty Content-Type the handler set is sent, not sniffed, as Go's TestSe
   }
 }
 
+// net/http's TestClientHeadContentLength (go1.26.11 client_test.go): a
+// HEAD response's Content-Length is the one the handler set, absent when
+// it set none, and the body is empty either way
+test "a HEAD response keeps the handler's Content-Length and has no body, as Go's TestClientHeadContentLength" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    match req.query("cl") {
+      Some(v) => http.Response{status: 200, headers: {"Content-Length": v}, body: b""}
+      None => http.Response{status: 200, headers: {}, body: b""}
+    }
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for (suffix, want) in [("/?cl=1234", Some("1234")), ("/?cl=0", Some("0")), ("/", None)] {
+      let res = c.send(http.new_request("HEAD", "http://${h.addr()}${suffix}")).or_fault("head ${suffix}")
+      expect(res.header("Content-Length")) == want
+      expect(res.body.len()) == 0
+    }
+  }
+}
+
+// net/http's TestChunkedResponseHeaders (go1.26.11 serve_test.go, HTTP/1):
+// a flushed response is chunked, and a Content-Length the handler set is
+// removed rather than sent beside Transfer-Encoding (checked on the wire
+// and through the client)
+test "a flushed response is chunked without the handler's Content-Length, as Go's TestChunkedResponseHeaders" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      let _ = w.set_header("Content-Length", "intentional gibberish")
+      w.flush()?
+      w.write(b"I am a chunked response.")?
+    })
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let res = http.client(os.net).get("http://${h.addr()}/").or_fault("get")
+    expect(res.text()) == Some("I am a chunked response.")
+    expect(res.header("Content-Length")) == None
+    // Go's client moves Transfer-Encoding out of the header (into
+    // Response.TransferEncoding), as Xo's does: the wire says it
+    let c = os.net.dial(h.addr()).or_fault("dial")
+    c.write(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").or_fault("write")
+    var got = ""
+    while true {
+      match c.read(4096) {
+        Ok(Some(b)) => got = got + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c.close()
+    let head = got.split("\r\n\r\n").first() ?? ""
+    expect(head.contains("Transfer-Encoding: chunked")) == true
+    expect(head.contains("Content-Length")) == false
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
