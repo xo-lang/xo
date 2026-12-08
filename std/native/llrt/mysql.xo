@@ -1783,6 +1783,11 @@ fn (p: MyConn) is_broken() -> Bool {
   if p.broken.get() {
     return true
   }
+  // a transaction still open is not idle: the pool destroys the
+  // connection instead of handing it to another task
+  if (p.status.get() & w.SERVER_STATUS_IN_TRANS) != 0 {
+    return true
+  }
   if !p.buf.with_read(fn(b) { b.is_empty() }) {
     return true
   }

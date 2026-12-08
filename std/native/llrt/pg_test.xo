@@ -170,6 +170,7 @@ test "a fake server: a cleartext password from a keyword connection string" {
   }
 }
 
+// go: TestConnReleaseDestroysClosedConn
 test "a fake server that goes away: the pool reconnects" {
   let l = os.net.listen("db.test:5432")?
   let calls = Atomic.new(0)
@@ -232,6 +233,7 @@ fn fk_cs(s: Str) -> Bytes { s.bytes() + b"\x00" }
 fn fk_auth_ok() -> Bytes { fk_m("R", fk_be32(0)) }
 fn fk_auth_cleartext() -> Bytes { fk_m("R", fk_be32(3)) }
 fn fk_ready() -> Bytes { fk_m("Z", b"I") }
+fn fk_ready_status(st: Str) -> Bytes { fk_m("Z", st.bytes()) }
 fn fk_key_data() -> Bytes { fk_m("K", fk_be32(77) + fk_be32(1234)) }
 fn fk_complete(tag: Str) -> Bytes { fk_m("C", fk_cs(tag)) }
 
@@ -1928,6 +1930,73 @@ test "a fake server: a connect sends user, database, application_name and search
   }
 }
 
+
+/// A server that reports the transaction state the way PostgreSQL does:
+/// ReadyForQuery "T" inside a transaction, "I" outside (fk_query_server
+/// always says "I", so a connection closed in a transaction looked idle).
+fn fk_tx_server(kind: Str, body: Bytes) -> Bytes {
+  if kind != "Q" {
+    return b""
+  }
+  let q = (body[0..body.len() - 1].to_str() ?? "").trim()
+  if q == "BEGIN" {
+    return fk_complete("BEGIN") + fk_ready_status("T")
+  }
+  if q.starts_with("COMMIT") {
+    return fk_complete("COMMIT") + fk_ready_status("I")
+  }
+  if q.starts_with("ROLLBACK") {
+    return fk_complete("ROLLBACK") + fk_ready_status("I")
+  }
+  if q == "-- ping" {
+    return fk_complete("") + fk_ready_status("I")
+  }
+  if q.starts_with("SELECT err") {
+    // a failed statement leaves the transaction's status "E"
+    return fk_error_resp("42P01", "relation \"err\" does not exist", "") + fk_ready_status("E")
+  }
+  fk_complete("SELECT 0") + fk_ready_status("T")
+}
+
+// go: TestConnReleaseClosesBusyConn
+test "a Conn closed with an unread cursor is destroyed, not returned busy (pgxpool's TestConnReleaseClosesBusyConn)" {
+  let l = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable", max_open: 1)?
+    let c = db.conn().or_fault("conn")
+    let rows = c.rows("SELECT id, name, ok, at FROM t").or_fault("rows")
+    // one row read, the rest left unread: the connection is busy
+    expect(rows.next().or_fault("next").is_some()) == true
+    c.close()
+    // what the next acquirer sees on the reused connection
+    expect(db.query("SELECT id, name, ok, at FROM t").or_fault("next query").len()) == 2
+    expect(db.stats().new_conns) == 2
+    s.cancel()
+  }
+}
+
+// go: TestConnReleaseClosesConnInFailedTransaction
+test "a Conn closed in a failed transaction is destroyed (pgxpool's TestConnReleaseClosesConnInFailedTransaction)" {
+  let l = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_tx_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable", max_open: 1)?
+    let c = db.conn().or_fault("conn")
+    let tx = c.begin().or_fault("begin")
+    match tx.exec("SELECT err") {
+      Ok(_) => fault("the failed statement succeeded")
+      Err(_) => {}
+    }
+    c.close()
+    // the connection's status is "E": the pool destroys it and its next
+    // acquire constructs one
+    expect(db.ping().is_ok()) == true
+    expect(db.stats().new_conns) == 2
+    s.cancel()
+  }
+}
+
 /// fk_stmt_server for one text[] parameter: each Bind parameter's bytes
 /// go to got as text (a NULL as "NULL"), and the statement answers one
 /// text row.
@@ -2593,6 +2662,27 @@ test "more than 65535 parameters are refused before sending, as pgconn, and the 
     expect(st.query(args).err()) == want
     // nothing was sent for the refused calls: the connection is usable
     expect(db.query_one("SELECT 1")?.int("a")?) == 1
+    s.cancel()
+  }
+}
+
+// go: TestConnReleaseClosesConnInTransaction
+test "a Conn closed inside a transaction is destroyed, not returned idle (pgxpool's TestConnReleaseClosesConnInTransaction)" {
+  let l = os.net.listen("db.test:5432")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_tx_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable", max_open: 1)?
+    let c = db.conn().or_fault("conn")
+    expect(db.stats().new_conns) == 1
+    let tx = c.begin().or_fault("begin")
+    expect(db.stats().new_conns) == 1
+    tx.exec("SELECT id, name, ok, at FROM t").or_fault("tx exec")
+    expect(db.stats().new_conns) == 1
+    c.close()
+    // pgxpool destroys a connection whose transaction is still open; the
+    // pool's next acquire constructs one
+    expect(db.ping().is_ok()) == true
+    expect(db.stats().new_conns) == 2
     s.cancel()
   }
 }

@@ -431,7 +431,7 @@ fn (n: Noticed) close() uses net.dial {
   n.c.close()
 }
 
-fn (n: Noticed) is_broken() -> Bool { n.c.is_broken() }
+fn (n: Noticed) is_broken() -> Bool uses fx { n.c.is_broken() }
 
 fn (n: Noticed) wait_notification() -> sql.Notification ! sql.SqlErr uses net.dial {
   let r = n.c.wait_notification()
@@ -549,7 +549,7 @@ fn (t: Traced) close() uses net.dial {
   t.c.close()
 }
 
-fn (t: Traced) is_broken() -> Bool { t.c.is_broken() }
+fn (t: Traced) is_broken() -> Bool uses fx { t.c.is_broken() }
 
 fn (t: Traced) wait_notification() -> sql.Notification ! sql.SqlErr uses net.dial { t.c.wait_notification() }
 
@@ -2165,27 +2165,26 @@ fn (c: Conn) close() uses net.dial {
     None => return
   }
   let tc = s.conn.or_fault("a Conn's session holds a connection")
-  // a transaction begun on the Conn and still open ends here, so the
-  // connection goes back to the pool idle (pgxpool destroys one that is not)
+  // the Conn's transactions end here; a connection still in one, or with
+  // a cursor's rows unread, is destroyed by give (the driver says it is
+  // not idle), as pgxpool's Conn.Release does, not rolled back onto the
+  // pool and handed to another task
   let open = c.txs.with(fn(var xs) {
     let all = xs
     xs = []
     all
   })
   for st in open {
-    let was = st.with(fn(var ts) -> Bool {
+    let _ = st.with(fn(var ts) -> Bool {
       let was = ts.done
       ts.done = true
       was
     })
-    if !was {
-      let _ = tc.c.rollback().ignore_err("give drops a broken connection")
-    }
   }
   if finish_once(s) {
     return
   }
-  if c.listened.get() {
+  if c.listened.get() && !tc.c.is_broken() {
     let _ = tc.c.exec("UNLISTEN *", []).ignore_err("give drops a broken connection")
   }
   close_tx_stmts(tc)

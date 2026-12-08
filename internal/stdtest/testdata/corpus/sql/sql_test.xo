@@ -593,10 +593,13 @@ struct SessConn {
   log: Mutex[List[Str]]
   notes: Mutex[List[sql.Notice]]
   notifs: Mutex[List[sql.Notification]]
+  /// A transaction is open on the connection: close destroys it, as the
+  /// pool does with a connection that is not idle (pgxpool's Conn.Release).
+  in_tx: Atomic[Bool]
 }
 
 fn (d: SessDriver) connect(net: Net, dsn: Str) -> sql.DriverConn ! sql.SqlErr uses net.dial {
-  Ok(SessConn{id: d.connects.add(1), log: d.log, notes: Mutex.new([]), notifs: Mutex.new([])})
+  Ok(SessConn{id: d.connects.add(1), log: d.log, notes: Mutex.new([]), notifs: Mutex.new([]), in_tx: Atomic.new(false)})
 }
 
 fn (c: SessConn) note(q: Str) {
@@ -627,16 +630,19 @@ fn (c: SessConn) exec(q: Str, args: List[sql.SqlValue]) -> sql.ExecResult ! sql.
 
 fn (c: SessConn) begin() -> () ! sql.SqlErr uses net.dial {
   c.note("BEGIN")
+  c.in_tx.set(true)
   Ok(())
 }
 
 fn (c: SessConn) commit() -> () ! sql.SqlErr uses net.dial {
   c.note("COMMIT")
+  c.in_tx.set(false)
   Ok(())
 }
 
 fn (c: SessConn) rollback() -> () ! sql.SqlErr uses net.dial {
   c.note("ROLLBACK")
+  c.in_tx.set(false)
   Ok(())
 }
 
@@ -652,7 +658,7 @@ fn (c: SessConn) copy_to(q: Str, out: fn(Bytes) -> () ! sql.SqlErr uses sync) ->
   Err(sql.SqlErr.Driver(msg: "no COPY"))
 }
 
-fn (c: SessConn) is_broken() -> Bool { false }
+fn (c: SessConn) is_broken() -> Bool { c.in_tx.get() }
 
 fn (c: SessConn) prepare(q: Str) -> sql.DriverStmt? ! sql.SqlErr { None }
 
@@ -737,7 +743,7 @@ test "Db.conn holds one connection across calls, a second Conn takes another, an
   db.close()?
 }
 
-test "a Conn's transaction keeps the connection, and close rolls back one left open" {
+test "a Conn's transaction keeps the connection, and close destroys one left open" {
   let d = SessDriver{connects: Atomic.new(0), log: Mutex.new([])}
   let db = sql.open_driver(os.net, d, "sess", max_open: 1)?
   let c = db.conn()?
@@ -750,9 +756,13 @@ test "a Conn's transaction keeps the connection, and close rolls back one left o
   open.exec("INSERT 2")?
   c.close()
   expect(open.exec("INSERT 3").err()) == Some(sql.SqlErr.TxDone)
-  expect(sess_log(d.log)) == "1 BEGIN|1 SET TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY, DEFERRABLE|1 INSERT 1|1 COMMIT|1 SELECT after|1 BEGIN|1 INSERT 2|1 ROLLBACK"
-  // max_open 1: the connection is back in the pool
+  // the connection is not idle (its transaction is open), so the pool
+  // closes it instead of rolling back and handing it to another task
+  expect(sess_log(d.log)) == "1 BEGIN|1 SET TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY, DEFERRABLE|1 INSERT 1|1 COMMIT|1 SELECT after|1 BEGIN|1 INSERT 2"
+  // max_open 1: the destroyed connection's permit is free, so the next
+  // statement connects anew
   db.exec("SELECT pool")?
+  expect(d.connects.get()) == 2
   db.close()?
 }
 

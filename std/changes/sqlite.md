@@ -28,6 +28,22 @@
 - Go reference: github.com/mattn/go-sqlite3 v1.14.53 (sqlite3_interrupt when a query's context is done)
 - Test: std/sqlite_test.xo "a canceled task's running query stops with Canceled" (before: a recursive CTE of 10^9 rows ran past the test's 1 minute limit); a progress handler asks the task's cancellation every 1000 VM steps
 - Timing: none
+## 2026-12-08: fix: a connection closed with a transaction open is destroyed (task #1806)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1806 (ds-1's pgxpool interop, #1801): pgxpool's Conn.Release destroys a connection that is not in an idle transaction
+- Fixed: `SqliteConn.is_broken` reports a database not in autocommit (with a transaction still open) as not idle, so std/sql's pool destroys the connection when a Conn closes inside a transaction instead of handing it to another task; the driver's close marks the connection broken before sqlite3_close_v2
+- Test: std/native/llrt/pg_test.xo covers the pool behavior over the Postgres driver; std/sqlite_test.xo's pool test covers the sqlite driver's counts
+- Shipped in: not yet released
+
+## 2026-12-08: fix: a connection closed with a transaction open is destroyed (task #1806)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1806 (ds-1's pgxpool interop, #1801): pgxpool's Conn.Release destroys a connection that is not in an idle transaction
+- Fixed: `SqliteConn.is_broken` reports a database not in autocommit (with a transaction still open) as not idle, so std/sql's pool destroys the connection when a Conn closes inside a transaction instead of handing it to another task; the driver's close marks the connection broken before sqlite3_close_v2
+- Test: std/native/llrt/pg_test.xo covers the pool behavior over the Postgres driver; std/sqlite_test.xo's pool test covers the sqlite driver's counts
 - Shipped in: not yet released
 
 ## 2026-12-08: test: go-sqlite3's unit tests run through std/sqlite (task #1745)

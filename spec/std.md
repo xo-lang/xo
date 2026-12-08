@@ -4435,7 +4435,7 @@ interface DriverConn[fx: Effects] {
   fn copy_from(self, table: Str, columns: List[Str], rows: fn() -> List[SqlValue]? ! SqlErr uses sync) -> Int ! SqlErr uses (net.dial, fx)
   fn prepare(self, q: Str) -> DriverStmt[fx]? ! SqlErr uses (net.dial, fx)   // None: no server statements
   fn close(self) uses (net.dial, fx)
-  fn is_broken(self) -> Bool                       // dropped from the pool when true
+  fn is_broken(self) -> Bool uses fx                // dropped from the pool when true (broken or not idle)
   fn wait_notification(self) -> Notification ! SqlErr uses (net.dial, fx)   // 10.12; Driver when none
   fn notices(self) -> List[Notice]                 // 10.12; the notices since the last call
   fn pipeline(self, batches: List[List[BatchQuery]], in_tx: Bool) -> List[Result[List[DriverResult], SqlErr]] ! SqlErr uses (net.dial, fx)   // 10.13; Driver when none
@@ -4935,9 +4935,10 @@ cancellation point) and holds them until `close` (Go's `DB.Conn`, pgxpool's
 `Acquire` and `Release`): every call runs on that connection, so session
 state (`SET`, temporary tables, `LISTEN`) stays from one call to the next.
 A transaction begun on it keeps the connection when it ends; a statement
-prepared on it is closed with it. `close` rolls back a transaction begun
-on the Conn and still open, runs `UNLISTEN *` when the Conn listened, and
-gives the connection back; a second `close` does nothing, and any other
+prepared on it is closed with it. `close` gives the connection back: one
+still in a transaction begun on the Conn, or with a cursor's rows unread,
+is destroyed rather than pooled, as pgxpool's `Release` destroys it, and
+an idle one runs `UNLISTEN *` first when the Conn listened; a second `close` does nothing, and any other
 call after it is `Closed` (Go's `ErrConnDone`; as a closed `Stmt`'s, not
 a new variant that would break an exhaustive match). On the in memory driver a `Conn` runs on the
 `Db`. A `Conn` is used by one task at a time, as pgx's.

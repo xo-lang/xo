@@ -283,6 +283,12 @@ pub struct PgConn {
   notifs: Mutex[List[sql.Notification]]
   /// NoticeResponses read since the last notices call, oldest first.
   notes: Mutex[List[sql.Notice]]
+  /// Status of the last ReadyForQuery: "I" idle, "T" in a transaction,
+  /// "E" in a failed one (pgconn's TxStatus).
+  tx_status: Mutex[Str]
+  /// Cursors made and not yet read to ReadyForQuery: a connection with
+  /// one is not idle.
+  cursors: Atomic[Int]
 }
 
 fn conn_err(msg: Str) -> sql.SqlErr { sql.SqlErr.Conn(msg: msg) }
@@ -384,7 +390,7 @@ fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode:
       return Err(conn_err("server responded to SSLRequest with ${answer.quote()}"))
     }
   }
-  let p = PgConn{c: link, buf: Mutex.new(b""), broken: Atomic.new(false), pid: Atomic.new(0), secret: Mutex.new(b""), net: net, addr: addr, stmt_n: Atomic.new(0), notifs: Mutex.new([]), notes: Mutex.new([])}
+  let p = PgConn{c: link, buf: Mutex.new(b""), broken: Atomic.new(false), pid: Atomic.new(0), secret: Mutex.new(b""), net: net, addr: addr, stmt_n: Atomic.new(0), notifs: Mutex.new([]), notes: Mutex.new([]), tx_status: Mutex.new("I"), cursors: Atomic.new(0)}
   match handshake(p, cfg) {
     Ok(_) => p
     Err(e) => {
@@ -487,10 +493,15 @@ fn (p: PgConn) next_msg(idle: Bool) -> pgwire.Backend ! sql.SqlErr uses net.dial
     match pgwire.frame_len(have) {
       Ok(Some(n)) => {
         p.buf.with(fn(var b) { b = b[n..] })
-        return pgwire.decode(have[0..n]).map_err(fn(e) {
+        let m = pgwire.decode(have[0..n]).map_err(fn(e) {
           p.broken.set(true)
           conn_err("${e}")
-        })
+        })?
+        match m {
+          Ready(st) => p.tx_status.with(fn(var s) { s = st })
+          _ => {}
+        }
+        return m
       }
       Ok(None) => {}
       Err(e) => {
@@ -1283,10 +1294,15 @@ fn (c: PgCursor) note_failure(e: sql.SqlErr) {
 
 /// Marks the cursor done; the statement's error, if any.
 fn (c: PgCursor) finish() -> sql.SqlErr? {
-  c.st.with(fn(var s) -> sql.SqlErr? {
+  let (was, failed) = c.st.with(fn(var s) -> (Bool, sql.SqlErr?) {
+    let was = s.done
     s.done = true
-    s.failed
+    (was, s.failed)
   })
+  if !was {
+    c.p.cursors.add(-1)
+  }
+  failed
 }
 
 fn (c: PgCursor) rest() -> List[List[sql.SqlValue]] ! sql.SqlErr uses net.dial {
@@ -1342,6 +1358,7 @@ fn (p: PgConn) cursor_result() -> sql.DriverRows ! sql.SqlErr uses net.dial {
     match p.recv()? {
       RowDesc(fs) => {
         let cur = PgCursor{p: p, oids: fs.map(fn(f) { f.type_oid }), st: Mutex.new(CursorState{done: false})}
+        p.cursors.add(1)
         return sql.DriverRows{columns: fs.map(fn(f) { f.name }), rows: [], cursor: Some(cur), column_types: column_types(fs)}
       }
       DataRow(_) => return Err(p.row_first())
@@ -1772,7 +1789,11 @@ fn (p: PgConn) close() uses net.dial {
   p.c.close()
 }
 
-fn (p: PgConn) is_broken() -> Bool { p.broken.get() }
+fn (p: PgConn) is_broken() -> Bool {
+  // broken, a cursor's rows unread, or a transaction open: not idle, so
+  // the pool destroys it instead of handing it to another task
+  p.broken.get() || p.cursors.get() > 0 || p.tx_status.with_read(fn(s) { s != "I" })
+}
 
 /// A named statement (decision 0648 item 6, pgx's Prepare): Parse and
 /// Describe of xo_sN, then Sync.

@@ -487,10 +487,12 @@ fn (c: Conn) unlisten(channel: Str) -> () ! SqlErr uses net.dial
 /// caller's (`task.with_timeout`). Driver for a driver without
 /// LISTEN/NOTIFY and on the in memory database.
 fn (c: Conn) wait_notification() -> Notification ! SqlErr uses net.dial
-/// Gives the connection back to the pool (pgxpool's Conn.Release), after
-/// `UNLISTEN *` when the Conn listened; later calls return Closed (Go's
-/// ErrConnDone; as a closed Stmt's, not a new variant that would break an
-/// exhaustive match).
+/// Gives the connection back to the pool (pgxpool's Conn.Release); one
+/// still in a transaction begun on the Conn, or with a cursor's rows
+/// unread, is destroyed rather than pooled (the driver's is_broken), and
+/// an idle one runs `UNLISTEN *` first when the Conn listened. Later
+/// calls return Closed (Go's ErrConnDone; as a closed Stmt's, not a new
+/// variant that would break an exhaustive match).
 /// Idempotent.
 fn (c: Conn) close() uses net.dial
 
@@ -740,11 +742,13 @@ interface DriverConn[fx: Effects] {
   /// `exec` each time.
   fn prepare(self, q: Str) -> DriverStmt[fx]? ! SqlErr uses (net.dial, fx)
   fn close(self) uses (net.dial, fx)
-  /// True once the connection cannot be used again; the pool drops it,
-  /// asking when it gives the connection back and again before it reuses
-  /// an idle one (where a driver may check the socket, as go-sql-driver's
-  /// connCheck).
-  fn is_broken(self) -> Bool
+  /// True once the connection cannot be used again, and while it is not
+  /// idle: a cursor's rows unread, or a transaction open. The pool asks
+  /// when it gives the connection back and destroys one that is not idle,
+  /// as pgxpool's Conn.Release does, rather than hand it to another task;
+  /// it asks again before it reuses an idle one (where a driver may check
+  /// the socket, as go-sql-driver's connCheck).
+  fn is_broken(self) -> Bool uses fx
   /// The next notification of a LISTEN (decision 0648 item 14, pgconn's
   /// WaitForNotification): one kept from an earlier call first, else a
   /// wait for the server that a cancellation ends with Canceled. A driver

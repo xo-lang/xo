@@ -834,10 +834,15 @@ fn quote_ident(s: Str) -> Str {
 }
 
 fn (c: SqliteConn) close() uses fs {
+  c.broken.set(true)
   c3.sqlite3_close_v2(c.db)
 }
 
-fn (c: SqliteConn) is_broken() -> Bool { c.broken.get() }
+fn (c: SqliteConn) is_broken() -> Bool uses fs {
+  // a transaction still open is not idle: the pool destroys the
+  // connection instead of handing it to another task
+  c.broken.get() || (c3.sqlite3_get_autocommit(c.db) == 0 && c3.sqlite3_txn_state(c.db, "main") != 0)
+}
 
 /// No statements on the server: std/sql runs the text each time.
 fn (c: SqliteConn) prepare(q: Str) -> sql.DriverStmt? ! sql.SqlErr { None }

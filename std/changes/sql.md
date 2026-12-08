@@ -1,3 +1,11 @@
+## 2026-12-08: bug: a Conn closed with a busy cursor or an open transaction is destroyed, not returned (task #1806)
+
+- Kind: bug (task #1806)
+- Found by: ds-1's pgxpool interop diff (#1801): pgxpool's Conn.Release destroys a connection that is busy or not in an idle transaction; std/sql's Conn.close rolled a transaction back and gave the connection to the pool idle
+- Fixed: Conn.close no longer rolls back and reuses; the driver now reports a connection that is not idle (a cursor's rows unread, or a transaction open) as is_broken, and the pool closes it, as pgxpool's Conn.Release does. The pg driver tracks its open cursors and the last ReadyForQuery status; MySQL's driver reports SERVER_STATUS_IN_TRANS; SQLite's reports a transaction not in autocommit
+- Test: std/native/llrt/pg_test.xo's TestConnReleaseClosesBusyConn (the next acquirer read a stale DataRow at the base), TestConnReleaseClosesConnInTransaction (the uncommitted transaction was reused at the base), TestConnReleaseClosesConnInFailedTransaction (a failed transaction was reused) and TestConnReleaseDestroysClosedConn (the pool reconnects after a peer's close) pass with the fix; the sql corpus's SessConn models the driver's transaction state
+- Shipped in: not yet released
+
 ## 2026-12-08: fix: quote_ident drops U+0000 (task #1816)
 
 - Kind: fix (std/sql, std/native/sql.xo)
