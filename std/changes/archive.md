@@ -1,3 +1,12 @@
+## 2026-12-06: test: the last Go archive tests cited; 49 of 49 named (task #1685)
+
+- Kind: test (task #1685), third batch
+- The ten tests left after the corpus batches are cited as skips with reasons: TestFileReader and TestFileWriter (the reader's and writer's internal file operations and chunk sizes), TestWriteLongHeader (Linkname, Uname, Gname and PAXRecords are not on Entry), TestWriterErrors (states std's writer API cannot enter: before a header, a negative size, after close), zip's four FileHeaderRoundTrip tests and TestHeaderInvalidTagAndSize (a Header's Extra is written only from a read header, copy/add_raw), and TestUnderSize (it mutates an opened header in memory, which no archive bytes encode)
+- Ported as corpus rows through this task: the nine tests of internal/stdtest/testdata/corpus/archivegotests (56 rows), and the four AddFS tests through the existing archive corpus's byte-for-byte add_fs tests
+- Test: gotestparity -module archive: 49 of 49 named, 0 tests and 0 cases missing
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: Go's writer tables, second batch (task #1685)
 
 - Kind: test (task #1685), second batch

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Test (std/archive; task #1685): the last 10 Go archive tests cited as skips with reasons; gotestparity -module archive names 49 of 49 (0 cases missing)
 - Test (std/archive; task #1685): Go's writer time/copy/offset and USTAR long-name tables as corpus rows against internal/goref/archive; AddFS tests cited to the existing corpus; 39 of 49 tests named now
 - Test (std/archive; task #1685): Go's archive/tar truncation, comment, UTF-8 header, directory-attribute and insecure-path tables as a corpus against internal/goref/archive; 14 tests cited as skips, 18 left for the next batch
 - Test (std/amqp; task #1681): go-amqp v1.7.0's message cases as a corpus (TestMessageNull, TestMessageHeaderMarshal, TestMessageWithSequence, TestMessageUnmarshaling) and its other 165 package tests cited with reasons; gotestparity names 165 of 165

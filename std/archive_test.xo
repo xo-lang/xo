@@ -49,6 +49,32 @@
 // Raw central-directory headers and arbitrary Extra fields: std's zip
 // writer does not take a header's Extra, and copy() takes only a read
 // header's bytes.
+//
+// go: TestFileReader TestFileWriter
+// The tar reader's and writer's internal file operations (fileOps,
+// readFrom, sparse holes, arbitrary chunk sizes); std's TarReader and
+// TarWriter take a File and expose no chunking or sparse writes.
+//
+// go: TestWriteLongHeader
+// Four of the five cases overflow Linkname, Uname, Gname or a PAXRecord;
+// std/archive's Entry has none of those fields (its long names are PAX
+// written by tar() itself).
+//
+// go: TestWriterErrors
+// Go's sentinel errors for states std's writer API cannot enter: writing
+// before a header, a negative size, and writing or flushing after close.
+//
+// go: zip.TestFileHeaderRoundTrip zip.TestFileHeaderRoundTrip64 zip.TestFileHeaderRoundTripModified zip.TestFileHeaderRoundTripWithoutModified
+// These write Header values (their Extra and ModTime) through Writer and
+// read them back; std's zip writer takes an Extra only from a read header
+// (copy/add_raw), so the same round trip is not constructible.
+//
+// go: zip.TestHeaderInvalidTagAndSize
+// The header writes an Extra array directly; std's writer never takes one.
+//
+// go: zip.TestUnderSize
+// The test mutates an opened header's size in memory, which no archive
+// bytes encode.
 
 use std/testing
 use std/task
