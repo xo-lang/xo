@@ -663,9 +663,14 @@ test "DSNs: timeout, readTimeout and writeTimeout in Go's duration syntax" {
   expect(config("u@tcp(db)/x?readTimeout=5").err()) == Some(sql.SqlErr.Param(msg: "readTimeout: invalid duration \"5\""))
 }
 
-/// One connection of fk_kill_serve: each COM_QUERY's text goes to seen; a
-/// SLEEP gets no answer (the server is busy until the client goes), the
-/// rest an OK.
+/// A prepared statement's OK: its id, columns and parameters.
+fn fk_stmt_ok(id: Int, cols: Int, params: Int) -> Bytes {
+  b"\x00" + w.le_bytes(id, 4) + w.le_bytes(cols, 2) + w.le_bytes(params, 2) + b"\x00" + b"\x00\x00"
+}
+
+/// One connection of fk_kill_serve: a statement's text goes to seen; a
+/// SLEEP and START TRANSACTION get no answer (the server is busy until
+/// the client goes), a prepare and the rest an answer.
 fn fk_kill_conn(c: ServerConn, seen: Chan[Str]) -> () ! NetErr {
   c.write(w.frame(0, fk_handshake(fk_caps(true), "caching_sha2_password")).0)?
   let (resp, _, rest) = fk_read(c, b"")? ?? (b"", 0, b"")
@@ -676,12 +681,27 @@ fn fk_kill_conn(c: ServerConn, seen: Chan[Str]) -> () ! NetErr {
     if cmd.is_empty() || Int(cmd[0]) == w.COM_QUIT {
       break
     }
-    if Int(cmd[0]) == w.COM_QUERY {
-      let q = cmd[1..cmd.len()].to_str_lossy()
-      seen.send(q)
-      if q.starts_with("SELECT SLEEP") {
+    let kind = Int(cmd[0])
+    let text = cmd[1..cmd.len()].to_str_lossy()
+    if kind == w.COM_QUERY {
+      seen.send(text)
+      if text.starts_with("SELECT SLEEP") || text == "START TRANSACTION" {
         continue
       }
+    } else if kind == w.COM_STMT_PREPARE {
+      seen.send("prepare ${text}")
+      if text.starts_with("SELECT SLEEP") {
+        continue
+      }
+      c.write(w.frame(1, fk_stmt_ok(1, 0, 0)).0)?
+      continue
+    } else if kind == w.COM_STMT_EXECUTE {
+      seen.send("execute ${w.le(cmd, 1, 4)}")
+      // an execution the server does not finish
+      continue
+    } else if kind == w.COM_STMT_CLOSE {
+      // a close has no answer
+      continue
     }
     c.write(w.frame(1, fk_ok(0, 0, 2)).0)?
   }
@@ -715,6 +735,114 @@ test "a cancelled query: KILL QUERY with the connection's id on a second connect
   }
 }
 
+// go: TestContextCancelQuery
+// go: TestContextCancelExec
+test "a cancelled query: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    scope q {
+      q.spawn(fn() { db.exec("SELECT SLEEP(60)") })
+      expect(seen.recv()) == Some("SELECT SLEEP(60)")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestContextCancelQueryRow
+test "a cancelled query_one: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    scope q {
+      q.spawn(fn() { db.query_one("SELECT SLEEP(60)") })
+      expect(seen.recv()) == Some("SELECT SLEEP(60)")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestContextCancelPrepare
+test "a cancelled prepare: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    scope q {
+      q.spawn(fn() { db.prepare("SELECT SLEEP(60)") })
+      expect(seen.recv()) == Some("prepare SELECT SLEEP(60)")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestContextCancelStmtExec
+test "a cancelled statement exec: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    let st = db.prepare("SELECT 1")?
+    expect(seen.recv()) == Some("prepare SELECT 1")
+    scope q {
+      q.spawn(fn() { st.exec([]) })
+      expect(seen.recv()) == Some("execute 1")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestContextCancelStmtQuery
+test "a cancelled statement query: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    let st = db.prepare("SELECT 1")?
+    expect(seen.recv()) == Some("prepare SELECT 1")
+    scope q {
+      q.spawn(fn() { st.query([]) })
+      expect(seen.recv()) == Some("execute 1")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestContextCancelBegin
+test "a cancelled begin: KILL QUERY with the connection's id on a second connection" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
+    scope q {
+      q.spawn(fn() { db.begin() })
+      expect(seen.recv()) == Some("START TRANSACTION")
+      q.cancel()
+    }
+    expect(seen.recv()) == Some("KILL QUERY 7")
+    s.cancel()
+  }
+}
+
+// go: TestPingErrInvalidConn
 test "readTimeout: a server that does not answer is an i/o timeout, and the connection is dropped" {
   let l = os.net.listen("db.test:3306")?
   let seen = Chan[Str].new(8)
@@ -786,6 +914,7 @@ fn fk_serve_once(l: Listener, answer: fn(Bytes) -> List[Bytes] uses sync, closed
 // found by internal/stdtest TestMysqlFuzz: a pooled connection the
 // server closed while idle failed the next statement, where
 // go-sql-driver's connCheck has database/sql take another
+// go: TestPingMarkBadConnection
 test "a fake server: an idle connection the server closed is not reused" {
   let l = os.net.listen("db.test:3306")?
   scope s {
