@@ -185,6 +185,24 @@ test "slog's handler cases: std/log's JSON handler answers byte for byte (task #
 		log.configure_handler(log.json_handler(log.func_sink(fn(l: Str) {
 			lines.with(fn(var xs: List[Str]) { xs.push(l) })
 		}), level: log.Level.Info))
+		if log.enabled(log.Level.Info) {
+			log.info("message", {"d": Duration.from_nanos(3000000000), "n": Duration.from_nanos(1), "t": Time.from_unix_nanos(1767323045000000006)})
+		}
+		let text = lines.with(fn(var xs: List[Str]) -> Str { xs.join("\n") })
+		let got = lg_mask(text)
+		if got != "{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"d\":3000000000,\"n\":1,\"t\":\"2026-01-02T03:04:05.000000006Z\"}" {
+			bad.push("go: TestJSONAndTextHandlers durations and times: got ${got} want ${"{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"d\":3000000000,\"n\":1,\"t\":\"2026-01-02T03:04:05.000000006Z\"}"}")
+		}
+		if got == "{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"message\",\"d\":3000000000,\"n\":1,\"t\":\"2026-01-02T03:04:05.000000006Z\"}" + "!" {
+			bad.push("control: go: TestJSONAndTextHandlers durations and times")
+		}
+	}
+	// go: TestJSONAndTextHandlers
+	{
+		let lines = Mutex[List[Str]].new([])
+		log.configure_handler(log.json_handler(log.func_sink(fn(l: Str) {
+			lines.with(fn(var xs: List[Str]) { xs.push(l) })
+		}), level: log.Level.Info))
 		if log.enabled(log.Level.Debug) {
 			log.debug("one", {"k": "v"})
 		}

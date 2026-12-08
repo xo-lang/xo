@@ -66,6 +66,8 @@ type attr struct {
 	i    int64
 	f    float64
 	b    bool
+	dur  int64
+	tm   int64
 	g    []attr
 }
 
@@ -86,11 +88,13 @@ type kase struct {
 	want  string
 }
 
-func str(k, s string) attr          { return attr{key: k, kind: "string", s: s} }
-func i64(k string, n int64) attr    { return attr{key: k, kind: "int", i: n} }
-func boo(k string, b bool) attr     { return attr{key: k, kind: "bool", b: b} }
-func flt(k string, f float64) attr  { return attr{key: k, kind: "float", f: f} }
-func grp(k string, as ...attr) attr { return attr{key: k, kind: "group", g: as} }
+func str(k, s string) attr           { return attr{key: k, kind: "string", s: s} }
+func i64(k string, n int64) attr     { return attr{key: k, kind: "int", i: n} }
+func boo(k string, b bool) attr      { return attr{key: k, kind: "bool", b: b} }
+func flt(k string, f float64) attr   { return attr{key: k, kind: "float", f: f} }
+func grp(k string, as ...attr) attr  { return attr{key: k, kind: "group", g: as} }
+func durn(k string, ns int64) attr   { return attr{key: k, kind: "duration", dur: ns} }
+func tstamp(k string, ns int64) attr { return attr{key: k, kind: "time", tm: ns} }
 
 func main() {
 	write := false
@@ -160,6 +164,10 @@ func cases() []kase {
 			},
 		},
 		{
+			name: "durations and times", cite: "TestJSONAndTextHandlers",
+			recs: []rec{{level: "INFO", msg: "message", attrs: []attr{durn("d", 3000000000), durn("n", 1), tstamp("t", 1767323045000000006)}}},
+		},
+		{
 			name: "several records", cite: "TestJSONAndTextHandlers",
 			recs: []rec{
 				{level: "DEBUG", msg: "one", attrs: []attr{str("k", "v")}},
@@ -178,13 +186,15 @@ func specJSON(k kase) []byte {
 		Int   int64   `json:"int,omitempty"`
 		Bool  bool    `json:"bool,omitempty"`
 		Float float64 `json:"float,omitempty"`
+		Dur   int64   `json:"dur,omitempty"`
+		Time  int64   `json:"time,omitempty"`
 		Group []jattr `json:"group,omitempty"`
 	}
 	var conv func([]attr) []jattr
 	conv = func(as []attr) []jattr {
 		var out []jattr
 		for _, a := range as {
-			out = append(out, jattr{Key: a.key, Kind: a.kind, Str: a.s, Int: a.i, Bool: a.b, Float: a.f, Group: conv(a.g)})
+			out = append(out, jattr{Key: a.key, Kind: a.kind, Str: a.s, Int: a.i, Bool: a.b, Float: a.f, Dur: a.dur, Time: a.tm, Group: conv(a.g)})
 		}
 		return out
 	}
@@ -379,6 +389,10 @@ func xoValue(a attr) string {
 		return strconv.FormatFloat(a.f, 'g', -1, 64)
 	case "group":
 		return "log.group(" + xoFields(a.g) + ")"
+	case "duration":
+		return "Duration.from_nanos(" + strconv.FormatInt(a.dur, 10) + ")"
+	case "time":
+		return "Time.from_unix_nanos(" + strconv.FormatInt(a.tm, 10) + ")"
 	}
 	return "0"
 }

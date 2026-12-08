@@ -195,3 +195,42 @@ test "many records write in linear time (scaling guard: text)" uses (clock, log,
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// Go's log and log/slog tests (go1.26.11), as scripts/gotestparity counts
+// them. Ported, each run by the tests above or by the loggotests corpus
+// (internal/stdtest/testdata/corpus/loggotests, scripts/loggotests; its
+// rows compare slog's JSONHandler lines byte for byte):
+// go: TestJSONAndTextHandlers
+// go: TestEmptyGroup
+// go: TestHandlerEnabled
+// go: TestJSONHandler
+// go: TestTextHandler
+// go: TestTextHandlerPreformatted
+// go: TestMultiHandler
+//
+// The rest, with the reason std/log has no surface for them:
+//
+// go: TestReplaceAttrGroups TestJSONAndTextHandlersWithUnavailableSource TestDiscardHandler TestJSONAppendAttrValueSpecial
+//   std/log has no ReplaceAttr, source option, discarding handler or NaN
+//   spelling (its Value is an enum).
+// go: TestAttrNoAlloc TestValueNoAlloc TestAnyLevelAlloc TestTextHandlerAlloc
+//   Go allocation counts.
+// go: TestDefaultHandle TestSetDefault TestSecondWith TestNewMultiHandlerCopy TestNonNewLogger TestSetAttrs TestLogLoggerLevelForDefaultHandler TestLogLoggerLevelForHandlerWriter TestNewLogLogger TestLoggerNoOps TestLoggerError
+//   the package-global logger, defaults and copies; std/log's Logger is its
+//   own (the tests above cover it).
+// go: TestLevelString TestLevelVar TestLevelMarshalJSON TestLevelMarshalText TestLevelAppendText TestLevelParse TestLevelParseError TestLevelFlag TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarFlag TestLevelVarString
+//   std/log's Level is an enum with four values, no text form, parser or
+//   flag.
+// go: TestWriteTimeRFC3339
+//   the handler's time member: std/log's test world writes its own clock
+//   (masked to T in the corpus).
+// go: TestAttrs TestRecordAttrs TestRecordSource TestAliasingAndClone
+//   slog.Record's storage; std/log's Record is its own.
+// go: TestKindString TestValueEqual TestValueString TestAnyValue TestValueAny TestLogValue TestValueTime
+//   slog.Value's storage and conversions, not a handler's lines; std/log's
+//   Value enum's text is pinned in the fuzz corpus.
+// go: TestLogTextHandler
+//   slog's bridge to the log package's Logger; std/log has none.
+// go: TestDefault TestOutput TestNonNewLogger TestOutputRace TestFlagAndPrefixSetting TestEmptyPrintCreatesLine
+//   the log package's Logger (flags, prefix, Output); std/log is the slog
+//   shape, not that one.

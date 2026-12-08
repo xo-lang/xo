@@ -83,7 +83,7 @@ func value(a attrSpec) slog.Value {
 	case "duration":
 		return slog.DurationValue(time.Duration(a.Dur))
 	case "time":
-		return slog.TimeValue(time.Unix(0, a.Time))
+		return slog.TimeValue(time.Unix(0, a.Time).UTC())
 	case "nan":
 		return slog.Float64Value(math.NaN())
 	case "pinf":

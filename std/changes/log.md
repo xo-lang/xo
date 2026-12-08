@@ -1,3 +1,13 @@
+## 2026-12-06: test: Go's log and log/slog tests named, and duration/time rows (task #1686)
+
+- Kind: test (task #1686)
+- Go reference: go1.26.11's log and log/slog tests, as scripts/gotestparity -module log lists them
+- Citations: the six tests the loggotests corpus and std/log_test.xo run are cited (TestJSONAndTextHandlers, TestEmptyGroup, TestHandlerEnabled, TestJSONHandler, TestTextHandler, TestTextHandlerPreformatted, TestMultiHandler); the other 49 carry one skip reason each, grouped where the reason is the same (ReplaceAttr and source, allocation counts, the package-global logger, Level's text/flag forms, Record's and Value's storage, the log package's Logger)
+- Corpus: scripts/loggotests gained a durations-and-times case (3s and 1ns as JSON numbers, a nanosecond time as RFC 3339 in UTC), each row still with its bytes-plus-"!" negative control; internal/goref/log writes the time attr in UTC so the generated rows do not depend on the host's zone
+- Test: gotestparity -module log: 56 of 56 named, 0 tests and 0 cases missing
+- Shipped in: not yet released
+
+
 # std/log changes
 
 ## 2026-12-07: fix: JSON strings keep <, > and & as log/slog's JSONHandler does
