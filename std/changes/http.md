@@ -122,6 +122,22 @@
 - Test: std/native/http_test.xo "a stream read after close fails, as Go's TestResponseBodyReadAfterClose"
 - Affected: Xo 0.59.1 and earlier, native backends
 
+## 2026-12-08: feature: a Stopper stops one server gracefully (task #1721)
+
+- Kind: feature (decision 0802 item 5)
+- Commit: this push
+- Go reference: net/http Server.Shutdown and ErrServerClosed; grpc-go v1.79.2 Server.GracefulStop
+- Measured: no speed claim
+- Test: std/grpc_test.xo "a Stopper stops the server gracefully" (grpc-go's TestStopBeforeServe, TestGracefulStop and TestServer_GracefulStopWaits)
+
+`http.stopper()`, `Stopper.stop()` and `Server.with_stopper(st)`: a program
+stops one server from another task as a process stop request (core 7.5)
+stops every server: the listener closes, HTTP/2 connections get GOAWAY,
+idle connections close, and `serve` returns Ok once the requests in flight
+finish. A server whose `serve` starts after the stop returns
+`Err(Io("http: Server closed"))`. Cancelling the scope that serves it still
+ends the requests in flight (grpc-go's Stop).
+
 ## 2026-12-07: fix: a request with Connection: close no longer leaves its connection in the client's pool
 
 - Kind: fix

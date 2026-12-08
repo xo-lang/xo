@@ -29,10 +29,7 @@ TestDial_ResolverBuilder_Error	dial_test.go	no resolver builders (grpc-go resolv
 TestServer_MaxHandlers	server_ext_test.go	BEHAVIOR GAP (task #1715): with http.H2Config{max_concurrent_streams: 1} on the server, a second unary call's handler started while the first was still running (grpc-go queues it); not yet known whether std/http's client opens a second connection or the server does not hold the stream; std/native/llrt h2 work, after the 0.60.0 seed
 TestStreamWorkers_RPCsAndStop	server_ext_test.go	no server stop (grpc-go Server.Stop) nor stream workers (NumStreamWorkers); std/http.Server ends with its scope
 TestStreamWorkers_GracefulStopAndStop	server_ext_test.go	no graceful stop (grpc-go Server.GracefulStop)
-TestServer_WaitForHandlers	server_ext_test.go	no server stop that waits for handlers (grpc-go WaitForHandlers, Server.Stop)
-TestServer_GracefulStopWaits	server_ext_test.go	no graceful stop (grpc-go Server.GracefulStop)
-TestStopBeforeServe	server_test.go	no server stop (grpc-go Server.Stop, ErrServerStopped)
-TestGracefulStop	server_test.go	no graceful stop (grpc-go Server.GracefulStop)
+TestServer_WaitForHandlers	server_ext_test.go	Xo's Stop (cancel of the serving scope) always waits for the handler tasks it cancels (structured concurrency), so there is no Stop that returns before them to contrast with WaitForHandlers(true)
 TestStreamContext	server_test.go	no context-carried server stream (grpc-go NewContextWithServerTransportStream); std/grpc passes Call to the handler
 TestMethodFamily	trace_test.go	no method family function (grpc-go trace's methodFamily)
 TestStatusDetails	status/status_ext_test.go	a handler's own grpc-status-details-bin trailer beside its status (grpc.SetTrailer), and the client's code mismatch check between the trailer's google.rpc.Status and grpc-status: std/grpc's handler has no trailer to set beside its Status

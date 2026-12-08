@@ -17,6 +17,15 @@
 - Test: grpc-go's TestServer_MaxHandlers ported (std/grpc_test.xo)
 - Affected: Xo 0.59.1 and earlier, native backends
 
+## 2026-12-08: feature: graceful stop through std/http's Stopper (task #1721)
+
+- Kind: feature (decision 0802 item 5)
+- Commit: this push
+- Added: grpc-go's GracefulStop is `http.Server.with_stopper` on the server that serves `Server.router()`; Stop is the cancel of the scope serving it
+- Go reference: grpc-go v1.79.2 server.go Stop, GracefulStop, ErrServerStopped
+- Test: TestStopBeforeServe, TestGracefulStop (server_test.go and test/gracefulstop_test.go) and TestServer_GracefulStopWaits ported
+- Shipped in: not yet released
+
 ## 2026-12-08: feature: the client's AuthInfo (task #1721)
 
 - Kind: feature (task #1721, decision 0802 item 7)

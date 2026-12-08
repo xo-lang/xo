@@ -1,0 +1,30 @@
+// std/http's Stopper (decision 0802 item 5): a server stopped from another
+// task serves the request in flight, then serve returns Ok; a server whose
+// serve starts after the stop fails at once with "http: Server closed".
+use std/http
+
+fn main(os: Os) {
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) { http.text(200, "hi") })
+  let st = http.stopper()
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_stopper(st)
+  scope s {
+    let h = s.spawn(fn() -> Str {
+      match hs.serve() {
+        Ok(_) => "ok"
+        Err(e) => e.display()
+      }
+    })
+    let resp = http.client(os.net, timeout: 10s).get("http://${hs.addr()}/").or_fault("get")
+    os.stdio.println("before stop: ${resp.status} ${resp.body.to_str_lossy()} stopped ${st.stopped()}")
+    st.stop()
+    st.stop()
+    os.stdio.println("serve returned: ${h.await}, stopped ${st.stopped()}")
+  }
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  match http.server(l2, r).with_stopper(st).serve() {
+    Ok(_) => os.stdio.println("serve after stop: ok")
+    Err(e) => os.stdio.println("serve after stop: ${e.display()}")
+  }
+}

@@ -2474,6 +2474,10 @@ fn (s: Server) with_tls(certs: List[TlsCert]) -> Server   // HTTPS (4.6)
 fn (s: Server) with_read_timeout(d: Duration) -> Server          // Go's ReadTimeout: a request's head and body, from its first byte
 fn (s: Server) with_read_header_timeout(d: Duration) -> Server   // Go's ReadHeaderTimeout
 fn (s: Server) with_idle_timeout(d: Duration) -> Server          // Go's IdleTimeout: the wait for a kept alive connection's next request
+fn stopper() -> Stopper                                             // decision 0802 item 5: stops servers from another task
+fn (s: Stopper) stop()                                              // as a process stop request (core 7.5) for its servers: no new connections, GOAWAY, in flight finish; again: nothing
+fn (s: Stopper) stopped() -> Bool
+fn (s: Server) with_stopper(st: Stopper) -> Server                  // serve after stop(): Err(Io "http: Server closed") (Go's ErrServerClosed)
 fn (s: Server) with_max_header_bytes(n: Int) -> Server           // Go's MaxHeaderBytes (plus 4096 of slack; 1 MB when 0): a longer head is 431; HTTP/2's header list limit is n plus 320 (Go's maxHeaderListSize)
 fn (s: Server) with_max_body(n: Int) -> Server                   // the body read before a handler (64 MB when 0): a longer one is 413
 fn (s: Server) with_protocols(p: Set[Protocol]) -> Server        // Go's Server.Protocols (4.6, decision 0434)

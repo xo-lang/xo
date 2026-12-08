@@ -24,6 +24,7 @@ conn_close_write # wasip1 # network: the network (`rt.net_listen`): WASI preview
 copy_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_creds # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_status_md # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
+http_stopper # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_client_authinfo # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_h2_client_bad_settings # wasip1 # network: WASI preview1 has no sockets
 http_h2c_sniff_header_timeout # wasip1 # network: WASI preview1 has no sockets

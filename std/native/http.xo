@@ -171,7 +171,34 @@ struct Server {
   /// defaults); the h2c sniff and h2srv's config record are Lang 3's
   protocols: Set[http.Protocol]? = None
   h2cfg: http.H2Config? = None
+  /// with_stopper (decision 0802 item 5)
+  stopper: Stopper? = None
 }
+
+/// http.Stopper: done closes once, under flag's lock, at the first stop.
+struct Stopper {
+  done: Chan[()]
+  flag: Mutex[Bool]
+}
+
+fn stopper() -> Stopper {
+  Stopper{done: Chan[()].new(0), flag: Mutex[Bool].new(false)}
+}
+
+fn (s: Stopper) stop() {
+  s.flag.with(fn(var b: Bool) {
+    if !b {
+      b = true
+      s.done.close()
+    }
+  })
+}
+
+fn (s: Stopper) stopped() -> Bool {
+  s.flag.with_read(fn(b) { b })
+}
+
+fn (s: Server) with_stopper(st: Stopper) -> Server { s with {stopper: Some(st)} }
 
 struct Client {
   timeout: Duration
@@ -3996,6 +4023,11 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
     serve_mem(s.l, s.r, s.h2, http1.Limits{read_ns: s.read_ns, head_ns: s.head_ns, idle_ns: s.idle_ns, max_head: s.max_head, max_body: s.max_body})
     return Ok(())
   }
+  if let Some(st) = s.stopper {
+    if st.stopped() {
+      return Err(http.HttpErr.Io(msg: "http: Server closed"))
+    }
+  }
   if s.tls_on && s.tls.is_empty() {
     return Err(http.HttpErr.Io(msg: "http: with_tls needs a certificate"))
   }
@@ -4034,10 +4066,19 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
   scope cs {
     let conns = if wasm { cs.group() } else { hserve.srv_group(srv) }
     scope sc {
+      let stp = s.stopper
       sc.spawn_background(fn() {
-        // a stop request (core 7.5): stop accepting, close idle
-        // connections
-        let _ = task.stopping().recv()
+        // a stop request (core 7.5) or the server's Stopper: stop
+        // accepting, close idle connections
+        match stp {
+          Some(st) => select {
+            _ = task.stopping().recv() => {}
+            _ = st.done.recv() => {}
+          }
+          None => {
+            let _ = task.stopping().recv()
+          }
+        }
         hserve.srv_stop(srv)
         l.close()
       })
@@ -4062,7 +4103,11 @@ fn (s: Server) serve() -> () ! http.HttpErr uses net.listen {
             }
           }
           Err(NetErr.Io(msg)) => {
-            if !task.stop_requested() && !task.is_canceled() {
+            let by_stopper = match stp {
+              Some(st) => st.stopped()
+              None => false
+            }
+            if !task.stop_requested() && !task.is_canceled() && !by_stopper {
               failed = msg
             }
             break

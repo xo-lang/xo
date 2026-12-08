@@ -2783,3 +2783,78 @@ test "a second call waits for the first at the server's stream cap, as grpc-go's
     expect(started.with_read(fn(n) { n })) == 2
   }
 }
+
+// go: TestStopBeforeServe, TestGracefulStop (server_test.go), TestGracefulStop
+// (test/gracefulstop_test.go), TestServer_GracefulStopWaits
+// (server_ext_test.go): grpc-go's GracefulStop is std/http's Stopper on the
+// http.Server that serves the router (decision 0802 item 5); its Stop is the
+// cancel of the scope serving it
+test "a Stopper stops the server gracefully (TestStopBeforeServe, TestGracefulStop, TestServer_GracefulStopWaits)" uses (net, clock) {
+  var srv = server(os.clock)
+  let started = Chan[()].new(1)
+  let release = Chan[()].new(0)
+  srv.unary("/g.G/Block", fn(_c, _r) -> Bytes ! Status {
+    started.send(())
+    let _ = release.recv()
+    Ok(b"")
+  })
+  srv.unary("/g.G/Echo", fn(_c, r) -> Bytes ! Status { Ok(r) })
+  // stopped before serve: serve fails at once, as grpc-go's ErrServerStopped
+  let st0 = http.stopper()
+  st0.stop()
+  st0.stop()
+  let l0 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let r0 = match http.server(l0, srv.router()).with_stopper(st0).serve() {
+    Ok(_) => "ok"
+    Err(e) => e.display()
+  }
+  expect(r0) == "http: Server closed"
+  // with no call running, serve returns Ok after stop
+  let st1 = http.stopper()
+  let l1 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs1 = http.server(l1, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_stopper(st1)
+  scope s {
+    let h = s.spawn(fn() -> Str {
+      match hs1.serve() {
+        Ok(_) => "ok"
+        Err(e) => e.display()
+      }
+    })
+    let hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    expect(client(hc, "http://${hs1.addr()}").unary("/g.G/Echo", b"x")) == Ok(b"x")
+    st1.stop()
+    expect(h.await) == "ok"
+    expect(st1.stopped()) == true
+    // a stopped server takes no new calls
+    let c2 = client(http.client(os.net, timeout: 2s).with_protocols(#{http.Protocol.UnencryptedHttp2}), "http://${hs1.addr()}")
+    expect(c2.unary("/g.G/Echo", b"x").map_err(fn(e) { e.code })) == Err(Code.Unavailable)
+  }
+  // a running handler holds serve until it returns. grpc-go's test cancels
+  // the client first and its handler ignores that; an Xo handler's blocking
+  // calls see the cancel of its stream, so here the client stays
+  let st2 = http.stopper()
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs2 = http.server(l2, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_stopper(st2)
+  let done = Chan[()].new(1)
+  scope s {
+    s.spawn_background(fn() {
+      hs2.serve().ignore_err("checked by done")
+      done.send(())
+    })
+    let hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let c = client(hc, "http://${hs2.addr()}")
+    let got = Chan[Result[Bytes, Status]].new(1)
+    s.spawn_background(fn() { got.send(c.unary("/g.G/Block", b"")) })
+    let _ = started.recv()
+    st2.stop()
+    var early = false
+    select {
+      _ = done.recv() => early = true
+      after 300ms => {}
+    }
+    expect(early) == false
+    release.send(())
+    expect(got.recv()) == Some(Ok(b""))
+    let _ = done.recv()
+  }
+}

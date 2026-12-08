@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+before stop: 200 hi stopped false
+serve returned: ok, stopped true
+serve after stop: http: Server closed
+--- stderr

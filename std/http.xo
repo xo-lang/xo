@@ -543,6 +543,22 @@ fn (s: Server) with_read_header_timeout(d: Duration) -> Server
 /// Go's Server.IdleTimeout: how long a kept alive connection waits for
 /// its next request's first byte (the read timeout when 0).
 fn (s: Server) with_idle_timeout(d: Duration) -> Server
+/// A handle that stops servers from another task (decision 0802 item 5;
+/// grpc-go's GracefulStop, Go's Server.Shutdown): `stop()` stops each
+/// server given it with `with_stopper` as a process stop request does
+/// (core 7.5): no new connections, GOAWAY on HTTP/2 connections, idle
+/// connections close, the requests in flight finish, then `serve` returns
+/// Ok. A server whose `serve` starts after `stop()` returns
+/// `Err(Io("http: Server closed"))` at once (Go's ErrServerClosed). To end
+/// the requests in flight too (grpc-go's Stop), cancel the scope serving
+/// the server. `stop()` again does nothing.
+struct Stopper {}
+fn stopper() -> Stopper
+fn (s: Stopper) stop()
+/// Whether stop() was called.
+fn (s: Stopper) stopped() -> Bool
+/// The server stopped by st (decision 0802 item 5).
+fn (s: Server) with_stopper(st: Stopper) -> Server
 /// Go's Server.MaxHeaderBytes (plus net/http's 4096 bytes of slack): a
 /// longer head is `431 Request Header Fields Too Large` (1 MB when 0, as
 /// Go's DefaultMaxHeaderBytes).

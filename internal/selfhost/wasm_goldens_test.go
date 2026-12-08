@@ -143,6 +143,7 @@ var componentGoldensNotRun = map[string]string{
 	"arena_escape":                  "it listens on a socket of its own for its client tasks to call (the arena escapes under load), which a component cannot",
 	"arena_frames":                  "it listens on a socket of its own for the client to call, which a component cannot",
 	"arena_holes":                   "it listens on a socket of its own for its client tasks to call (and drives an inner Router.call), which a component cannot",
+	"http_stopper":                  "it listens on a socket of its own and stops its server from another task (http.Stopper), which a component, whose host serves, cannot",
 	"http_real":                     "it listens on a socket of its own for the client to call, which a component cannot; TestWasmComponentClient runs the client",
 	"http_router":                   "it drives the router in process with Router.call and prints each response from main; a component only serves requests",
 	"http_scoped":                   "it drives the router in process with Router.call and prints each response from main; a component only serves requests",
