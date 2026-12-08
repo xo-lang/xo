@@ -1,6 +1,7 @@
 // The texts encoding/asn1 gives (through x/crypto/pkcs12's Decode) for a file that is not a PFX at all; Xo Azure 1
 // compared them with Go v1.15.0's azidentity ParseCertificates.
 use std/x509
+use native/llrt/asn1
 
 fn text(data: Bytes) -> Str {
   match x509.parse_pkcs12(data, "") {
@@ -109,3 +110,31 @@ test "PBKDF2 with HMAC-SHA-1, SHA-256, SHA-384 and SHA-512 (task #921)" {
 }
 
 fn k2(h: Int) -> Str { pbkdf2(h, b"password", b"salt", 4096, 32).to_hex() }
+
+/// PBES2 parameters (RFC 8018): PBKDF2 with salt, iterations and the PRF's
+/// OID, then AES-256-CBC with a zero IV.
+fn pbes2_params(iterations: Int, prf_oid: Str) -> Bytes {
+  let it = asn1.enc_uint(Bytes.from_list([UInt8((iterations >> 16) & 255), UInt8((iterations >> 8) & 255), UInt8(iterations & 255)]))
+  let prf = asn1.enc_seq([asn1.enc_oid(prf_oid) ?? fault("oid"), asn1.enc(5, b"")])
+  let kdf = asn1.enc_seq([asn1.enc_oid("1.2.840.113549.1.5.12") ?? fault("oid"), asn1.enc_seq([asn1.enc(4, b"saltsaltsaltsalt"), it, prf])])
+  let scheme = asn1.enc_seq([asn1.enc_oid("2.16.840.1.101.3.4.1.42") ?? fault("oid"), asn1.enc(4, Bytes.zeroed(16))])
+  asn1.enc_seq([kdf, scheme])
+}
+
+test "a PBES2 item spends its PRF's cost of the derivation budget, not one unit an HMAC (review F-x3, task #1739)" {
+  // (PRF, its weight in SHA-1 KDF iterations, AES-256's PBKDF2 blocks)
+  for (name, oid, weight, blocks) in [("sha1", "1.2.840.113549.2.7", 4, 2), ("sha256", "1.2.840.113549.2.9", 2, 1), ("sha384", "1.2.840.113549.2.10", 10, 1), ("sha512", "1.2.840.113549.2.11", 10, 1)] {
+    let b = pbes2_params(1000, oid)
+    var out = fail("")
+    let (_, err) = pbes2_decrypt(b, asn1.read(b, 0, b.len()), Bytes.zeroed(16), b"\x00p\x00w\x00\x00", out)
+    // garbage ciphertext: the padding check fails after the derivation
+    expect((name, err)) == (name, "pkcs12: decryption error, incorrect padding")
+    expect((name, MAX_DERIVE - out.left)) == (name, 1000 * blocks * weight)
+  }
+  // a whole budget at SHA-512 is refused before any derivation
+  let b = pbes2_params(MAX_ITERATIONS, "1.2.840.113549.2.11")
+  var out = fail("")
+  out.left = 9 * MAX_ITERATIONS
+  let (_, err) = pbes2_decrypt(b, asn1.read(b, 0, b.len()), Bytes.zeroed(16), b"\x00p\x00w\x00\x00", out)
+  expect(err) == "pkcs12: iteration counts are too high in total"
+}

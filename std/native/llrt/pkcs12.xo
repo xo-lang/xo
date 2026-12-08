@@ -256,6 +256,23 @@ fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes, var out:
   ""
 }
 
+/// What one PBKDF2 HMAC iteration of a block costs in the PKCS #12 SHA-1
+/// iterations MAX_DERIVE counts (review F-x3, task #1739). Measured on the
+/// Mac Studio, 2026-12-08, 2^20 iterations each: a SHA-1 KDF iteration
+/// 51 ns; an HMAC iteration of a block with SHA-1 189 ns, SHA-256 83 ns
+/// (native digest.pbkdf2), SHA-384 485 ns, SHA-512 473 ns. Rounded up, so
+/// a file spending the whole budget costs about what F-x1 bounded (8
+/// times 2^20 SHA-1 iterations) whatever its PRF.
+fn prf_weight(prf: Int) -> Int {
+  if prf == HASH_SHA1 {
+    return 4
+  }
+  if prf == sha256.HASH_SHA256 {
+    return 2
+  }
+  10
+}
+
 /// PBKDF2 (RFC 8018 section 5.2) with HMAC over hash: key_len bytes.
 fn pbkdf2(hash: Int, password: Bytes, salt: Bytes, iterations: Int, key_len: Int) -> Bytes {
   if hash == sha256.HASH_SHA256 {
@@ -369,9 +386,10 @@ fn pbes2_decrypt(b: Bytes, params: asn1.Tlv, encrypted: Bytes, password: Bytes, 
   if encrypted.len() % 16 != 0 {
     return (b"", "pkcs12: input is not a multiple of the block size")
   }
-  // each output block of PBKDF2 costs iterations HMACs
+  // each output block of PBKDF2 costs iterations HMACs, each weighed in
+  // the SHA-1 iterations MAX_DERIVE counts (review F-x3, task #1739)
   let blocks = (size + hsize(prf) - 1) / hsize(prf)
-  if !spend(out, blocks * iterations) {
+  if !spend(out, blocks * iterations * prf_weight(prf)) {
     return (b"", ERR_TOO_MUCH)
   }
   let utf8 = match bmp_text(password) {
