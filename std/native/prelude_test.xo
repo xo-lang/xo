@@ -4928,3 +4928,269 @@ test "a needle that almost matches everywhere is found in linear time (scaling g
   expect(r == Ok(true))
   expect(os.clock.now() - start < 2s)
 }
+
+// Go's package net tests under the Net capability (task #1788, Go
+// 1.26.11 net; gotestparity -prelude after #1785's split). Ported as
+// running rows: the TCP and Unix socket behavior Net, Conn, ServerConn
+// and Listener answer. Cited, with why each is not a row:
+//   go: TestDialParallel TestDialerFallbackDelay TestDialParallelSpuriousConnection TestDialerDualStack TestDialerDualStackFDLeak TestDualStackTCPListener: no Happy Eyeballs knobs (Dialer.FallbackDelay, DualStack); dial tries lookup_host's order
+//   go: TestDialerPartialDeadline TestDialerLocalAddr TestDialerKeepAlive TestDialTCPDefaultKeepAlive TestDialerControl TestDialerControlContext TestRawConnReadWrite TestRawConnControl: no Dialer struct, keep-alive, Control or RawConn
+//   go: TestDialCancel TestCancelAfterDial TestDialContext TestDialContextCancelRace TestContextError TestTCPSpuriousConnSetupCompletionWithCancel: no context; a task's cancel covers it (task.isolate)
+//   go: TestDialWithNonZeroDeadline TestRetryTimeout TestProhibitionaryDialArg TestDialListenIPArgs TestProtocolDialError TestProtocolListenError TestIPConnLocalName TestIPConnRemoteName TestIPConnSpecificMethods: no network argument (tcp4, ip:icmp); addresses pick the family
+//   go: TestFileError TestFileConn TestFileListener TestFilePacketConn TestFileCloseRace TestFileFdBlocks TestWasip1FileConnNet TestWasip1FileListenNet TestWasip1NewFileListener TestWasip1NewFileConn: no file descriptor conversion
+//   go: TestInterfaceArrivalAndDeparture TestInterfaceArrivalAndDepartureZoneCache TestPointToPointInterface TestInterfacesWithNetsh TestInterfaceAddrsWithNetsh TestInterfaceHardwareAddrWithGetmac: need root, tunnels or Windows tools
+//   go: TestPipe TestPipeCloseError: no in-memory net.Pipe
+//   go: TestSendfileWithLimitLargerThanFile TestSendfileWithLargeFile TestSendfilePipe TestSendfileOnWriteTimeoutExceeded TestCopyPipeIntoTCP: no ReadFrom/sendfile path on Conn
+//   go: TestBuffers_read TestBuffers_consume TestBuffers_WriteTo TestWritevError: no net.Buffers (writev)
+//   go: TestTCPReadWriteAllocs: Go allocation counts
+//   go: TestAcceptTimeout TestAcceptTimeoutMustReturn TestAcceptTimeoutMustNotReturn: Listener has no deadline
+//   go: TestAcceptError TestAcceptIgnoreAbortedConnRequest TestAcceptIgnoreSomeErrors TestTCPSpuriousConnSetupCompletion: Go's poller internals (injected errno)
+//   go: TestReadTimeoutFluctuation TestWriteTimeoutFluctuation TestReadWriteDeadlineRace TestReadTimeoutMustNotReturn TestWriteTimeoutMustNotReturn: timing statistics, flaky by Go's own notes; the deadline rows below cover the behavior
+//   go: TestUnixAutobindClose TestUnixConnReadMsgUnixSCMRightsCloseOnExec TestReadUnixgramWithUnnamedSocket TestUnixgramWrite TestUnixgramConnLocalAndRemoteNames TestUnixConnLocalWindows TestUnixListenerSpecificMethods TestUnixConnSpecificMethods: no unixgram, abstract names or SCM rights
+//   go: TestTCPListenerSpecificMethods TestTCPConnSpecificMethods TestTCPListenerName TestCloseRead: no TCPConn/TCPListener methods beyond close_write (SetLinger, SetNoDelay, CloseRead)
+//   go: TestWildWildcardListener TestDialLocal: dialing an unspecified address (":port", "0.0.0.0") is not portable to every target Xo supports
+
+fn net_pair(n: Net, addr: Str) -> (Listener, Conn, ServerConn) uses (net.listen, net.dial) {
+  let l = n.listen(addr).or_fault("listen ${addr}")
+  let c = n.dial(l.addr()).or_fault("dial")
+  let s = l.accept().or_fault("accept")
+  (l, c, s)
+}
+
+fn read_all(c: Conn) -> Bytes uses net.dial {
+  var b = BytesBuilder.new()
+  loop: while true {
+    match c.read(65536).or_fault("read") {
+      Some(x) => b.write(x)
+      None => break loop
+    }
+  }
+  b.freeze()
+}
+
+// go: TestConnAndListener TestDialListenerAddr TestTCPListener TestTCP4ListenZero
+test "go net: a dialed TCP connection and its accepted end exchange bytes" uses (net, clock) {
+  for addr in ["127.0.0.1:0", "[::1]:0"] {
+    let l = match os.net.listen(addr) {
+      Ok(l) => l
+      Err(_) => continue // no IPv6 loopback on this host
+    }
+    expect(l.addr().ends_with(":0")) == false
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    let s = l.accept().or_fault("accept")
+    expect(c.remote_addr()) == l.addr()
+    expect(s.local_addr()) == l.addr()
+    expect(s.remote_addr()) == c.local_addr()
+    c.write(b"ping").or_fault("write")
+    expect(s.read(4).or_fault("read")) == Some(b"ping")
+    s.write(b"pong").or_fault("write")
+    expect(c.read(4).or_fault("read")) == Some(b"pong")
+    c.close()
+    s.close()
+    l.close()
+  }
+}
+
+// go: TestTCPConcurrentAccept
+test "go net: one listener accepts several connections" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var cs: List[Conn] = []
+  for _ in 0..8 {
+    cs.push(os.net.dial(l.addr()).or_fault("dial"))
+  }
+  var seen: List[Str] = []
+  for i in 0..8 {
+    let s = l.accept().or_fault("accept")
+    let ra = s.remote_addr()
+    expect(seen.contains(ra)) == false
+    seen.push(ra)
+    s.write("${i}".bytes()).or_fault("write")
+    s.close()
+  }
+  expect(seen.len()) == 8
+  for c in cs {
+    expect(c.read(8).or_fault("read").is_some()) == true
+    c.close()
+  }
+  l.close()
+}
+
+// go: TestDialClosedPortFailFast TestListenerClose TestDialError TestDialAddrError TestListenError
+test "go net: dial and listen errors" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let a = l.addr()
+  l.close()
+  // a closed listener's port refuses at once
+  match os.net.dial(a) {
+    Err(NetErr.Refused) => ()
+    other => fault("dial a closed port: ${other is Ok(_)}")
+  }
+  // no port, a bad port, a port out of range
+  for bad in ["127.0.0.1", "127.0.0.1:99999", "[::1", "::1:80"] {
+    expect(os.net.dial(bad) is Err(_)) == true
+    expect(os.net.listen(bad) is Err(_)) == true
+  }
+  // a second listener on a bound port fails
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
+  expect(os.net.listen(l2.addr()) is Err(_)) == true
+  l2.close()
+}
+
+// go: TestTCPListenAfterClose TestClosingListener
+test "go net: a closed listener fails accept, and its address can be bound again" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let a = l.addr()
+  l.close()
+  expect(l.accept() is Err(_)) == true
+  let l2 = os.net.listen(a).or_fault("listen again on ${a}")
+  l2.close()
+}
+
+// go: TestConnClose TestNotTemporaryRead
+test "go net: a closed connection fails reads and writes; the peer reads the end" uses (net, clock) {
+  let (l, c, s) = net_pair(os.net, "127.0.0.1:0")
+  c.close()
+  expect(c.read(1) is Err(_)) == true
+  expect(c.write(b"x") is Err(_)) == true
+  // the peer sees the end of the stream, not a timeout
+  s.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+  match s.read(1) {
+    Ok(None) => ()
+    Err(NetErr.Timeout) => fault("a closed peer read as a timeout")
+    _ => ()
+  }
+  s.close()
+  l.close()
+}
+
+// go: TestCloseWrite
+test "go net: close_write ends the peer's reads and keeps this end's" uses (net, clock) {
+  let (l, c, s) = net_pair(os.net, "127.0.0.1:0")
+  c.write(b"request").or_fault("write")
+  c.close_write().or_fault("close_write")
+  expect(c.write(b"x") is Err(_)) == true
+  var got = BytesBuilder.new()
+  loop: while true {
+    match s.read(64).or_fault("read") {
+      Some(b) => got.write(b)
+      None => break loop
+    }
+  }
+  expect(got.freeze()) == b"request"
+  s.write(b"response").or_fault("write back")
+  s.close()
+  expect(read_all(c)) == b"response"
+  c.close()
+  l.close()
+}
+
+// go: TestReadTimeout TestReadTimeoutUnblocksRead TestZeroByteRead
+test "go net: a read past its deadline fails with Timeout, and a cleared deadline reads again" uses (net, clock) {
+  let (l, c, s) = net_pair(os.net, "127.0.0.1:0")
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 50ms))
+  match c.read(1) {
+    Err(NetErr.Timeout) => ()
+    other => fault("want Timeout, got ok=${other is Ok(_)}")
+  }
+  // a deadline already past fails at once, again
+  c.set_read_deadline(os.clock, Some(os.clock.now() - 1s))
+  expect(c.read(1) is Err(NetErr.Timeout)) == true
+  // cleared: the read waits for the peer's bytes
+  c.set_read_deadline(os.clock, None)
+  s.write(b"late").or_fault("write")
+  expect(c.read(4).or_fault("read after clearing")) == Some(b"late")
+  c.close()
+  s.close()
+  l.close()
+}
+
+// go: TestWriteTimeout TestEndlessWrite
+test "go net: a write past its deadline fails with Timeout while the peer does not read" uses (net, clock) {
+  let (l, c, s) = net_pair(os.net, "127.0.0.1:0")
+  c.set_write_deadline(os.clock, Some(os.clock.now() - 1s))
+  expect(c.write(b"x") is Err(NetErr.Timeout)) == true
+  // fill the socket buffers until the deadline stops the writes
+  c.set_write_deadline(os.clock, Some(os.clock.now() + 200ms))
+  let chunk = "x".repeat(1 << 20).bytes()
+  var n = 0
+  var timed_out = false
+  loop: while n < 512 {
+    match c.write(chunk) {
+      Ok(_) => n += 1
+      Err(NetErr.Timeout) => {
+        timed_out = true
+        break loop
+      }
+      Err(e) => fault("write: ${e}")
+    }
+  }
+  expect(timed_out) == true
+  c.close()
+  s.close()
+  l.close()
+}
+
+// go: TestReadWriteProlongedTimeout TestDialTimeoutMaxDuration
+test "go net: deadlines moved forward keep an exchange going" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let c = os.net.dial_timeout(l.addr(), 1000000h).or_fault("dial_timeout with a long limit")
+  let s = l.accept().or_fault("accept")
+  for i in 0..20 {
+    c.set_deadline(os.clock, Some(os.clock.now() + 2s))
+    s.set_deadline(os.clock, Some(os.clock.now() + 2s))
+    c.write("${i}".bytes()).or_fault("write")
+    expect(s.read(8).or_fault("read")) == Some("${i}".bytes())
+    s.write("${i}".bytes()).or_fault("echo")
+    expect(c.read(8).or_fault("read echo")) == Some("${i}".bytes())
+  }
+  c.close()
+  s.close()
+  l.close()
+}
+
+// go: TestCloseUnblocksRead
+test "go net: closing the peer unblocks a waiting read" uses (net, clock) {
+  let (l, c, s) = net_pair(os.net, "127.0.0.1:0")
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 10s))
+  scope sc {
+    sc.spawn(fn() { s.close() })
+    let r = c.read(1)
+    expect(r is Err(NetErr.Timeout)) == false
+  }
+  c.close()
+  l.close()
+}
+
+// go: TestUnixConnLocalAndRemoteNames TestConnAndListener (unix)
+test "go net: a unix socket's names, and an exchange over it" uses (net, clock, fs.write) {
+  let path = "/tmp/xo-net-${os.clock.now().unix_nanos()}.sock"
+  let l = os.net.listen("unix:${path}").or_fault("listen unix")
+  let c = os.net.dial("unix:${path}").or_fault("dial unix")
+  let s = l.accept().or_fault("accept")
+  expect(c.remote_addr()) == path
+  expect(s.local_addr()) == path
+  expect(c.local_addr()) == ""
+  c.write(b"hi").or_fault("write")
+  expect(s.read(2).or_fault("read")) == Some(b"hi")
+  c.close()
+  s.close()
+  l.close()
+}
+
+// go: TestInterfaces TestInterfaceAddrs TestInterfaceUnicastAddrs
+test "go net: the host's interfaces include an up loopback with an address" uses (net, clock) {
+  let ifs = os.net.interfaces().or_fault("interfaces")
+  expect(ifs.is_empty()) == false
+  var last = 0
+  var lo = false
+  for i in ifs {
+    expect(i.index > last) == true
+    last = i.index
+    expect(i.name.is_empty()) == false
+    if i.flags.loopback && i.flags.up {
+      lo = true
+      expect(i.addrs.any(fn(a: Str) { a.starts_with("127.") || a.starts_with("::1") })) == true
+    }
+  }
+  expect(lo) == true
+}
