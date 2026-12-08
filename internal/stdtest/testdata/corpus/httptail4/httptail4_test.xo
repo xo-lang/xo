@@ -1,0 +1,171 @@
+// std/http Go parity, share 4 (task #1796; moved from xo-lang-2's #1652):
+// net/http serve_test.go (119 tests). The rows below run std/http's server
+// and client in-process; the rest are cited with the reason. Handler-panic
+// tests are cited, not ported: a faulting Xo handler is isolated as a 500
+// and writes a crash bundle to the user cache (core 11.2, XO_CRASH_DIR),
+// outside the worktree.
+//
+// Rows below: TestServerNoDate (a Response with `Date: ""` sends no Date),
+// TestRequestBodyLimit (max_body answers 413 `http: request body too
+// large`) and TestServerTimeouts (with_read_timeout closes a silent
+// connection; the test's WriteTimeout half has no std counterpart).
+//
+// Cited, with the reason:
+//   TestAutomaticHTTP2_ListenAndServe,
+//   TestAutomaticHTTP2_ListenAndServe_GetCertificate,
+//   TestAutomaticHTTP2_ListenAndServe_GetConfigForClient,
+//   TestAutomaticHTTP2_Serve_H2TLSConfig,
+//   TestAutomaticHTTP2_Serve_NoTLSConfig,
+//   TestAutomaticHTTP2_Serve_NonH2TLSConfig,
+//   TestAutomaticHTTP2_Serve_WithTLSConfig: Go enables HTTP/2 from a TLS
+//   config's NextProtos and its GetCertificate/GetConfigForClient hooks;
+//   std's server takes with_tls certs and with_protocols, with no
+//   per-connection TLS config callback.
+//   TestServerShutdown, TestServerShutdownStateNew,
+//   TestServerShutdownThenServe, TestServerCloseDeadlock,
+//   TestServerCloseListenerOnce, TestServerGracefulClose,
+//   TestServerSetKeepAlivesEnabledClosesConns, TestServerKeepAlivesEnabled,
+//   TestServerKeepAlivesEnabledResultClose, TestConcurrentServerServe,
+//   TestServerListenNotComparableListener: no Server.Close, Shutdown or
+//   SetKeepAlivesEnabled (decision 0802 item 5's shape); a server ends
+//   with the scope that serves it and serve takes its listener once.
+//   TestCloseNotifier, TestCloseNotifierChanLeak,
+//   TestCloseNotifierPipelined, TestDoubleHijack, TestWriteAfterHijack,
+//   TestHijackAfterCloseNotifier, TestHijackBeforeRequestBodyRead,
+//   TestServerFlushAndHijack, TestServerHijackGetsBackgroundByte,
+//   TestServerHijackGetsBackgroundByte_big, TestServerHijackGetsFullBody,
+//   TestServerWriteHijackZeroBytes, TestWriteHeaderSwitchingProtocols,
+//   TestHandlerPanic, TestHandlerPanicNil, TestHandlerPanicWithHijack:
+//   no Hijacker or CloseNotifier; a handler returns a Response, and a
+//   fault is a 500 with a crash bundle, not a recovered panic.
+//   TestServerConnState, TestServerConnStateNew,
+//   TestConnContextNotModifyingAllContexts, TestServerContexts,
+//   TestServerContext_ServerContextKey,
+//   TestServerContext_LocalAddrContextKey,
+//   TestServerRequestContextCancel_ConnClose,
+//   TestServerRequestContextCancel_ServeHTTPDone,
+//   TestTimeoutHandlerContextCanceled: no ConnState hook or context values;
+//   a call's lifetime is its scope (Request.gone is the h2 cancel signal).
+//   TestServerReadTimeout, TestServerWriteTimeout, TestServerNoWriteTimeout,
+//   TestNoWriteTimeout,
+//   TestOnlyWriteTimeout, TestNoWriteDeadline,
+//   TestWriteDeadlineEnforcedPerStream, TestWriteDeadlineExtendedOnNewRequest,
+//   TestServerCancelsReadHeaderTimeoutWhenIdle,
+//   TestServerCancelsReadTimeoutWhenIdle, TestTLSHandshakeTimeout,
+//   TestServerUnencryptedHTTP2HeaderTimeout, TestServerAllowsBlockingRemoteAddr:
+//   std has with_read_timeout, with_read_header_timeout and
+//   with_idle_timeout; there is no write timeout, per-stream h2 deadline
+//   or TLS handshake timeout, and a handler is not told a deadline error.
+//   TestHandlerSetTransferEncodingChunked, TestHandlerSetTransferEncodingGzip,
+//   TestHandlerSetsBodyNil, TestHandlersCanSetConnectionClose10,
+//   TestHTTP10KeepAlive304Response, TestIdentityResponse,
+//   TestServerBufferedChunking, TestResponseWriterWriteString,
+//   TestServerContentType, TestHeadReaderFrom, TestServerReaderFromOrder,
+//   TestServerMaxBytesHeaderRace, TestServerEmptyBodyRace,
+//   TestTransportAndServerSharedBodyRace, TestServerDuplicateBackgroundRead,
+//   TestRequestBodyCloseDoesntBlock, TestRequestBodyReadErrorClosesConnection,
+//   TestRequestBodyTimeoutClosesConnection,
+//   TestServerRequestBodyCloseAfterPartialRead,
+//   TestServerReadAfterHandlerAbort100Continue,
+//   TestServerReadAfterHandlerDone100Continue,
+//   TestServerReadAfterWriteHeader100Continue,
+//   TestServerKeepAliveAfterWriteError: they drive the ResponseWriter's
+//   header map and its chunking/sendfile buffering, or a raw connection's
+//   teardown; a Response is a value (Content-Type and Date are its
+//   headers), so there is no writer to set a transfer encoding on.
+//   TestMuxRedirectLeadingSlashes, TestMuxRedirectRelative,
+//   TestRedirectBadPath, TestServeMuxHandleFuncWithNilHandler,
+//   TestServeMuxHandlerRedirectPost, TestServeMuxHandlerRedirects,
+//   TestServeMuxHandlerTrailingSlash, TestShouldRedirectConcurrency,
+//   TestStripPrefixNotModifyRequest: std's Router matches a cleaned path
+//   with or without its trailing slash and does not ServeMux-redirect
+//   (probe: a /dir/ route answers /dir with 200; //clean serves 200);
+//   HandleFunc's nil handler and StripPrefix have no counterpart.
+//   TestHTTP2UpgradeClosesConnection, TestServerHandlersCanHandleH2PRI:
+//   h2c is prior knowledge (Client/Server.with_protocols), not the
+//   HTTP/1.1 Upgrade or a PRI * handler entry.
+//   TestServeTLS, TestServerTLSNextProtos: TLS is with_tls([cert]) and
+//   protocols are with_protocols; ServeTLS's certificate files and its
+//   automatic NextProtos have no counterpart (a with_tls row is in
+//   httptail3's TLS test).
+//   TestTimeoutHandlerPanicRecovery, TestTimeoutHandlerRace,
+//   TestTimeoutHandlerRaceHeader, TestTimeoutHandlerRaceHeaderTimeout,
+//   TestTimeoutHandlerStartTimerWhenServing,
+//   TestTimeoutHandlerSuperfluousLogs: std's timeout_handler is ported
+//   (TimeoutHandler, TimeoutHandlerEmptyResponse); these rows assert Go
+//   goroutine timing, logging and panic recovery under a deadline.
+//   TestOptionsHandler: std's server answers OPTIONS * itself (200,
+//   Content-Length 0, probe-verified); it has no
+//   DisableGeneralOptionsHandler to let a route see "*".
+//   TestClientWriteShutdown: a Xo client sends a complete request and
+//   reads its response; there is no half-close handle (Conn.close_write
+//   belongs to raw os.net connections, not Client).
+use std/http
+
+/// A Response with an empty Date header sends none, as serve_test.go's
+/// TestServerNoDate (Go's w.Header()["Date"] = nil).
+// go: TestServerNoDate
+test "a Response with an empty Date header sends no Date" uses (net) {
+  var rt = http.router()
+  rt.handle("GET /nodate", fn(req) { http.Response{status: 200, headers: {"Date": ""}, body: b"<html>foo</html>"} })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let r = c.get("http://${srv.addr()}/nodate").or_fault("get")
+    expect(r.headers.get("Date")) == None
+    expect(r.body.to_str_lossy()) == "<html>foo</html>"
+    l.close()
+    s.cancel()
+  }
+}
+
+/// max_body answers a body over its cap with 413 `http: request body too
+/// large`, as serve_test.go's TestRequestBodyLimit (Go's MaxBytesReader).
+// go: TestRequestBodyLimit
+test "max_body answers an over-limit body with 413" uses (net) {
+  var rt = http.router()
+  rt.wrap(http.max_body(5))
+  rt.handle("POST /echo", fn(req) { http.text(200, "${req.body.len()}") })
+  rt.handle("POST /small", fn(req) { http.text(200, "${req.body.len()}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let big = c.send(http.new_request("POST", "${base}/echo", {}, b"0123456789")).or_fault("big")
+    expect(big.status) == 413
+    expect(big.body.to_str_lossy()) == "http: request body too large\n"
+    let ok = c.send(http.new_request("POST", "${base}/small", {}, b"12345")).or_fault("small")
+    expect((ok.status, ok.body.to_str_lossy())) == (200, "5")
+    l.close()
+    s.cancel()
+  }
+}
+
+/// with_read_timeout closes a connection that sends nothing, and the
+/// server keeps serving, as serve_test.go's TestServerTimeouts (its
+/// WriteTimeout half has no std counterpart).
+// go: TestServerTimeouts
+test "a silent connection is closed by with_read_timeout" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /ok", fn(req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_read_timeout(150ms)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    expect(c.get("${base}/ok").or_fault("first").status) == 200
+    let t0 = os.clock.now()
+    let raw = os.net.dial(srv.addr()).or_fault("dial")
+    let got = raw.read(1).or_fault("read")
+    raw.close()
+    expect((got.is_none(), os.clock.now() - t0 >= 150ms)) == (true, true)
+    expect(c.get("${base}/ok").or_fault("second").status) == 200
+    l.close()
+    s.cancel()
+  }
+}
