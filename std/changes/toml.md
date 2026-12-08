@@ -1,5 +1,19 @@
 # std/toml changes
 
+## 2026-12-08: test: the last 17 go-toml tests cited with reasons (task #1767)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1767 (gotestparity: 893 of 910 named, 17 missing)
+- Go reference: github.com/pelletier/go-toml/v2 v2.4.3's LocalDate/LocalTime/LocalDateTime tests, MarshalTextMarshaler_*, EncoderOmitzero*, and the invalid-encoding TOML test
+- Test: the // go: block at the end of std/toml_test.xo, one reason each; gotestparity now reports 910 of 910 named (xo symbols --dir=std output in the split note)
+- Shipped in: not yet released
+
+None has a row: std/toml has no local date-time types (a date stays its
+RFC 3339 text, spec 19), no TextMarshaler or custom marshal hook, no
+omitzero tag or IsZero method, and decode takes a Str, which cannot hold
+invalid UTF-8.
+
 ## 2026-12-06: test: go-toml v2.4.3's own test documents as a corpus (task #1616)
 
 - Kind: test

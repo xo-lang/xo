@@ -773,3 +773,30 @@ test "many keys decode in linear time (scaling guard: keys)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The go-toml/v2 tests with no row, one reason each (task #1767). Every
+// one needs a Go type or tag std/toml does not have; its whole exported
+// API is decode, to_json, encode, encode_with, EncodeOptions, TomlErr,
+// DecodeErr and StrictErr (xo symbols --dir=std, in the split note):
+//   // go: TestLocalDate_String  no toml.LocalDate; std keeps a
+//   document's date-time as its RFC 3339 text (spec 19)
+//   // go: TestLocalDate_MarshalText  same, no LocalDate
+//   // go: TestLocalDate_UnmarshalMarshalText  same, no LocalDate
+//   // go: TestLocalTime_String  no toml.LocalTime
+//   // go: TestLocalTime_MarshalText  same, no LocalTime
+//   // go: TestLocalTime_UnmarshalMarshalText  same, no LocalTime
+//   // go: TestLocalTime_UnmarshalText_WithoutSeconds  same, no LocalTime
+//   // go: TestLocalDateTime_String  no toml.LocalDateTime
+//   // go: TestLocalDateTime_MarshalText  same, no LocalDateTime
+//   // go: TestLocalDateTime_UnmarshalMarshalText  same, no LocalDateTime
+//   // go: TestMarshalTextMarshaler_NoRoot  no encoding.TextMarshaler
+//   or custom marshal hook; std encodes the derive's value
+//   // go: TestMarshalTextMarshaler_Error  same, no TextMarshaler
+//   // go: TestMarshalTextMarshaler_ErrorInline  same, no TextMarshaler
+//   // go: TestEncoderOmitzeroCustomIsZeroPointerReceiver  no omitzero
+//   tag or IsZero method
+//   // go: TestEncoderOmitzeroCustomIsZeroPointerReceiverAddressable  same
+//   // go: TestEncoderOmitzeroCustomIsZeroInlineTable  same, no omitzero
+//   // go: TestTOMLTest_Invalid_Tests_Invalid_Encoding_BadUtf8InStringLiteral
+//   decode takes a Str, which is UTF-8 by construction; invalid UTF-8
+//   bytes cannot reach it
