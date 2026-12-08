@@ -817,6 +817,7 @@ test "values scan as mattn's storage classes (task #1645)" uses (fs, net) {
 }
 // END GENERATED scripts/sqlitetypestests
 
+// go: TestConnReleaseClosesConnInFailedTransaction
 test "a failed COMMIT leaves no transaction on the pooled connection (GitHub #1)" uses (fs, env, net) {
   // xo-lang/xo#1: a deferred foreign key's check runs at COMMIT; when it
   // fails SQLite keeps the transaction open, so the connection must not
@@ -908,3 +909,21 @@ test "pgxpool's transactions on the pool's connection: exec, query and commit ov
   db.close().or_fault("close")
   os.fs.remove_all(dir).or_fault("remove")
 }
+// go: TestPoolPrepareConn
+test "pgxpool's prepared statement: a Db statement prepares again on another pool connection" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolprep.db", max_open: 2, max_idle: 2, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE t (i INTEGER)").or_fault("create")
+  db.exec("INSERT INTO t VALUES (1)").or_fault("insert")
+  let st = db.prepare("SELECT i FROM t").or_fault("prepare")
+  // the first connection is held, so the statement prepares on the second
+  let c = db.conn().or_fault("hold the first connection")
+  expect(st.query().or_fault("the statement on a new connection").map(fn(r) { r.int("i").or_fault("i") })) == [1]
+  expect(db.stats().new_conns) == 2
+  c.close()
+  // and it runs again on the connection the pool gives next
+  expect(st.query().or_fault("the statement again").len()) == 1
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
