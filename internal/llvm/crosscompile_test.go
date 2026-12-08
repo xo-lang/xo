@@ -14,9 +14,6 @@ import (
 // backend. internal/gen ran it on the Go backend until it was removed
 // (decision 0746 stage 4).
 func TestCrossCompile(t *testing.T) {
-	if testing.Short() {
-		t.Skip("cross builds are slow")
-	}
 	dir := filepath.Join("testdata", "golden", "scope_tasks")
 	out := t.TempDir()
 	targets := []string{"linux/amd64", "darwin/arm64", "windows/amd64", "wasi/wasm32"}

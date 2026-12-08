@@ -979,9 +979,6 @@ func TestRaceOrphanScope(t *testing.T) {
 // live (scope_close releases its task list, scope_free did not), one per
 // dropped stream: 400 live in orphan_test.xo before the fix.
 func TestFreeCheckOrphanScope(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program")
-	}
 	xo, err := xotool.Path()
 	if err != nil {
 		t.Fatal(err)
@@ -1032,9 +1029,6 @@ func TestRaceUseC(t *testing.T) {
 // a checkout with no runtime, where --race builds with LLVM). Such a
 // program builds with the LLVM backend.
 func TestRaceUseCWithRuntime(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program with ThreadSanitizer")
-	}
 	if why := sanitizerRuns("-fsanitize=thread"); why != "" {
 		t.Skipf("ThreadSanitizer does not run here: %s", why)
 	}

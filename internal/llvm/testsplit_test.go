@@ -17,9 +17,6 @@ import (
 // (XO_LLVM_TEST_SPLIT), so after an edit to one function's body most
 // modules are taken from the cache, and the tests still pass.
 func TestTestSplitReuse(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds test programs with clang")
-	}
 	xo, err := xotool.Path()
 	if err != nil {
 		t.Fatal(err)
@@ -88,9 +85,6 @@ func TestTestSplitReuse(t *testing.T) {
 // miscompile of gotchas/llvm-globalisel-aggregate-args.md showed under
 // every count).
 func TestTestSplitCountKeys(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds test programs with clang")
-	}
 	xo, err := xotool.Path()
 	if err != nil {
 		t.Fatal(err)

@@ -66,9 +66,6 @@ func TestUseC(t *testing.T) {
 	if err != nil {
 		t.Skip("clang not found: the LLVM backend tests need it")
 	}
-	if testing.Short() {
-		t.Skip("builds four native programs")
-	}
 	src := filepath.Join("..", "cbind", "testdata", "tiny")
 	for _, form := range []string{"archive", "source"} {
 		form := form

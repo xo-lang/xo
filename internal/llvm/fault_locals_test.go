@@ -145,9 +145,6 @@ fn main(os: Os) {
 // the out of line fault stub the traceback returns into; dwvars.xo
 // DvStub). arm64; the amd64 backend writes no DWARF variables yet.
 func TestFaultLocalsFaultingFrame(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's DWARF, on Linux and macOS")
 	}
@@ -226,9 +223,6 @@ fn main(os: Os) {
 // below the saves, so i and k printed <unavailable>; now the call site
 // lands on the pad's entry, which resets sp: emit.xo pad_entry).
 func TestFaultLocalsFaultingFramePad(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's DWARF, on Linux and macOS")
 	}
@@ -280,9 +274,6 @@ fn main(os: Os) {
 // (arm64, as the LLVM backend shows them: in scope where the call was
 // inlined).
 func TestFaultLocalsInlined(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's DWARF, on Linux and macOS")
 	}

@@ -20,9 +20,6 @@ import (
 // regenerating fails here. scripts/fieldcheck.py checks the generated
 // arithmetic itself.
 func TestFieldGeneratorsInSync(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs three programs")
-	}
 	xo, err := xotool.Path()
 	if err != nil {
 		t.Skip(err)

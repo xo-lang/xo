@@ -423,9 +423,6 @@ func TestLeakCheck(t *testing.T) {
 	if _, err := xotool.Clang(); err != nil {
 		t.Skip("clang not found: the LLVM backend tests need it")
 	}
-	if testing.Short() {
-		t.Skip("runs the benchmark programs")
-	}
 	dirs, err := filepath.Glob(filepath.Join("..", "..", "bench", "perf", "llvm", "xo", "*"))
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no bench programs: %v", err)

@@ -98,9 +98,6 @@ func TestDeferredWakeBound(t *testing.T) {
 // real-time program keeps direct wakes' latency; a plain ping pong
 // defers them. XO_RTSTATS counts defer.
 func TestDeferWakeOff(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs two programs")
-	}
 	be := xotool.BackendLLVM
 	if runtime.GOARCH == "arm64" {
 		be = xotool.BackendArm64
@@ -147,9 +144,6 @@ func TestDeferWakeOff(t *testing.T) {
 // itself (mon_wake, steal): on Linux that made the worker take main's
 // tasks 950 times in 200,000 spawns, two threads busy for one's work.
 func TestOneThreadSpawnJoin(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	be := xotool.BackendLLVM
 	if runtime.GOARCH == "arm64" {
 		be = xotool.BackendArm64
@@ -563,9 +557,6 @@ func TestPreemptMigrate(t *testing.T) {
 // 145 ms of bench/perf/task map on linux/amd64 against Go's 82 ms; 42 ms
 // after). Results keep input order and errors, at most 8 at once.
 func TestMapConcurrentSpawns(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	be := xotool.BackendLLVM
 	if runtime.GOARCH == "arm64" {
 		be = xotool.BackendArm64

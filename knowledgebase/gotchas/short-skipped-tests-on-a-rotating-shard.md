@@ -36,3 +36,5 @@ e7f30a7a4d (2026-12-05) and only the release verify saw it (#1682).
   (`-short` skips, Windows and darwin jobs) and give each a schedule job
   or a cheaper home; the per-test times of the 109 are in the task's
   note for moving the cheap ones out of `-short`.
+
+Follow-up (task #1706, 2026-12-08): the 31 internal/llvm tests that passed in under 5 s on host 2 (~/xo-lead/notes/xo-lang-1/t1697-short-skipped-times.md, run at f3fd0ec378) no longer skip under -short, so mainsmall and mainwatch run them every 12 hours; on the Mac they add 140 s to the -short run (27 pass, the 4 TestRuntimeHeapIdle* tests skip off Linux). The slower ones still run only in ctier shard 0.

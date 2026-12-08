@@ -114,9 +114,6 @@ func TestProfCPU(t *testing.T) {
 // three entries, 65% of its CPU, were hashes the profile could not
 // name).
 func TestProfHelperNames(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's CPU profile")
 	}
@@ -198,9 +195,6 @@ func TestProfHelperCaller(t *testing.T) {
 // gotchas/arm64-compact-unwind-leaf-fault-frames.md), and a fault in mix
 // still unwinds mix, outer, main through the stub's frame.
 func TestProfLeafCaller(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's unwind tables, with SIGPROF")
 	}
@@ -591,9 +585,6 @@ func TestProfHeapAggFull(t *testing.T) {
 // program at the default rate, so an estimate) still converts, with its 2000
 // held strings in use.
 func TestProfOldHeapRaw(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs xo prof")
-	}
 	raw, err := os.ReadFile(filepath.Join("testdata", "prof", "heap-v17.xoraw"))
 	if err != nil {
 		t.Fatal(err)
@@ -620,9 +611,6 @@ func TestProfOldHeapRaw(t *testing.T) {
 // second run with the same output keeps the first file and says so; the
 // same holds for xo prof's pprof files (decision 0245).
 func TestProfGating(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a program three ways")
-	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("the profiler runs on darwin and linux")
 	}
@@ -718,9 +706,6 @@ func TestProfGating(t *testing.T) {
 // xo-heap-<pid>.pprof and .txt per test process for test, and no raw
 // file behind.
 func TestProfDrivers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs programs")
-	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("the profiler runs on darwin and linux")
 	}
@@ -905,9 +890,6 @@ func runCombined(cmd *exec.Cmd, d time.Duration) (string, error) {
 // XO_PROF_CHILDREN=1; and `xo build --profile=cpu` profiles the compiler
 // itself into xo-build.cpu.pprof and its .txt.
 func TestProfProcessOnly(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds programs")
-	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("the CPU profile needs SIGPROF (darwin, linux)")
 	}
@@ -968,9 +950,6 @@ func TestProfProcessOnly(t *testing.T) {
 // program (before, darwin's profile showed `_open` with no caller,
 // 2026-10-23).
 func TestProfSyscallCaller(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's unwind tables, with SIGPROF")
 	}
@@ -1005,9 +984,6 @@ func TestProfSyscallCaller(t *testing.T) {
 // so macOS samples from a thread of the profiler's own that counts each
 // thread's CPU time (prof.xo mac_sampler).
 func TestProfCountsCPU(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a program")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend's CPU profile (darwin, linux)")
 	}

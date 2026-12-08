@@ -26,9 +26,6 @@ func TestErrorTracesNative(t *testing.T) {
 	if _, err := xotool.Clang(); err != nil {
 		t.Skip("clang not found: the LLVM backend tests need it")
 	}
-	if testing.Short() {
-		t.Skip("builds every listed program on each native backend")
-	}
 	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
 		backends = append(backends, xotool.BackendArm64)

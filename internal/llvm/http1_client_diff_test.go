@@ -351,9 +351,6 @@ func runHTTP1Client(t *testing.T, be, bin, addr string, start, n int) []string {
 // 2026-10-18; decision 0259 decides what such a host becomes). The client
 // must answer with an error instead, on each native backend.
 func TestHTTPClientRedirectNotUTF8(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds an HTTP client with each native backend")
-	}
 	for _, be := range httpBackends(false) {
 		t.Run(be, func(t *testing.T) {
 			bin := buildHTTPProgram(t, "client", http1ClientProgram, be)

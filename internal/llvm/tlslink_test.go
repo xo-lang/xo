@@ -16,9 +16,6 @@ import (
 // Server.with_tls installs (srvtls.xo).
 func TestTLSLinkedOnlyWithTLS(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("builds two programs per native backend")
-	}
 	if runtime.GOARCH != "arm64" {
 		t.Skip("the symbol names checked are the arm64 backend's")
 	}

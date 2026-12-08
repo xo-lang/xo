@@ -394,9 +394,6 @@ func http1HeaderInputs(seed int64) []string {
 // 2026-11-07; poll.xo D_RHUP).
 func TestHTTP1HalfClose(t *testing.T) {
 	xotool.NeedPorts(t)
-	if testing.Short() {
-		t.Skip("builds an HTTP server")
-	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(http1DiffProgram), 0o644); err != nil {
 		t.Fatal(err)

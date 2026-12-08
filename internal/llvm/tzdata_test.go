@@ -18,9 +18,6 @@ import (
 // XO_ZONEINFO: a constant name embeds that zone, a name known at run time
 // the whole database.
 func TestZonesWithoutGo(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds two native programs")
-	}
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend links without cc on darwin/arm64 and linux/arm64 only")
 	}

@@ -22,9 +22,6 @@ import (
 // whole burst resident (the sql stress program's 56 to 88 MB). Linux
 // only: VmRSS.
 func TestRuntimeHeapIdle(t *testing.T) {
-	if testing.Short() {
-		t.Skip("idles for 95 s")
-	}
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc/self/status")
 	}
@@ -91,9 +88,6 @@ func TestRuntimeHeapIdle(t *testing.T) {
 // programs of std/sse, amqptest, grpcreflect and otlp grew 20 to 120%
 // with nothing live). Linux only: VmRSS.
 func TestRuntimeHeapIdleLists(t *testing.T) {
-	if testing.Short() {
-		t.Skip("idles for 95 s")
-	}
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc/self/status")
 	}
@@ -166,9 +160,6 @@ func TestRuntimeHeapIdleLists(t *testing.T) {
 // over (linux/amd64: before 1228, peak 16724, after 16816 KiB; fixed:
 // before 1228, peak 17420, after 3500). Linux only: VmRSS.
 func TestRuntimeHeapIdleStacks(t *testing.T) {
-	if testing.Short() {
-		t.Skip("idles for 70 s")
-	}
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc/self/status")
 	}
@@ -237,9 +228,6 @@ func TestRuntimeHeapIdleStacks(t *testing.T) {
 // after). Linux only, and only where the kernel's huge pages
 // are not "never".
 func TestRuntimeHeapIdleTHP(t *testing.T) {
-	if testing.Short() {
-		t.Skip("idles for 150 s")
-	}
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc/self/status")
 	}
