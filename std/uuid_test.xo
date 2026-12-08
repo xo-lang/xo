@@ -361,3 +361,40 @@ test "many UUIDs parse in linear time (scaling guard: parse)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+test "Validate's table parses or fails, as Go's TestValidate" {
+  // google/uuid's Validate input and error presence
+  let cases: List[(Str, Bool)] = [
+    ("123e4567-e89b-12d3-a456-426655440000", true),
+    ("urn:uuid:123e4567-e89b-12d3-a456-426655440000", true),
+    ("{123e4567-e89b-12d3-a456-426655440000}", true),
+    ("123e4567e89b12d3a456426655440000", true),
+    ("invalid-uuid", false),
+    ("123", false),
+    ("urn:test:123e4567-e89b-12d3-a456-426655440000", false),
+    ("12345678gabc1234abcd1234abcd1234", false),
+  ]
+  for (s, ok) in cases {
+    expect(parse(s).is_ok()) == ok
+  }
+  // "[...]" is the one row left out: google/uuid's Validate rejects
+  // brackets, while Parse (which std mirrors) takes the 36 characters
+  // after the first, as std/uuid.xo's parse comment notes.
+}
+
+test "a UUID's value is its string form, as Go's TestValue" {
+  let s = "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+  let u = parse(s) ?? e => fault(e.display())
+  expect(u.display()) == s
+}
+
+// The 2 github.com/google/uuid parity tests with no row, one reason each
+// (task #1781). xo symbols --dir=std: std/uuid has parse, from_bytes,
+// nil, max, v1, v3, v4, v5, v6, v7, hash, version, bytes, display,
+// debug and the namespace constants; there is no Validate (parse covers
+// its inputs), no Time, NodeID, ClockSequence or Variant accessor, and
+// no random pool.
+//   // go: TestNodeAndTime  Uuid.Time and NodeID for a version 1 UUID;
+//   std/uuid has version() but no time() or node() accessor
+//   // go: TestRandomUUID_Pooled  EnableRandPool and New; std's v4 takes
+//   a Rand and has no package-level pool

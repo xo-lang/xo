@@ -1,5 +1,16 @@
 # std/uuid changes
 
+## 2026-12-08: test: Validate and Value rows, two cites (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Ported: TestValidate's 8 parseable inputs (the bracket form is a
+  Validate-only rule) and TestValue's string form.
+- Cited: TestNodeAndTime (no time() or node() accessor) and
+  TestRandomUUID_Pooled (no package rand pool; v4 takes a Rand).
+- Result: gotestparity -module uuid reports 16 of 16 named (was 12 of
+  16); the module's tests pass.
+
 ## 2026-12-04: test: a Go-reference property against google/uuid v1.6.0
 
 - Kind: test
