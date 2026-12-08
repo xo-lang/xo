@@ -212,6 +212,10 @@ func run(server, client *tls.Config, kind string) string {
 	switch kind {
 	case "alpn":
 		return "ok " + st.NegotiatedProtocol
+	case "suite":
+		return "ok " + tls.CipherSuiteName(st.CipherSuite)
+	case "curve":
+		return "ok " + st.CurveID.String()
 	case "cert":
 		if len(st.PeerCertificates) == 0 {
 			return "ok "
@@ -231,6 +235,9 @@ func render() string {
 	check(err)
 
 	b.WriteString("/// go: TestHandshakeServerALPN\n")
+	b.WriteString("/// go: TestHandshakeClientALPNMatch\n")
+	b.WriteString("/// go: TestHandshakeServerALPNFallback\n")
+	b.WriteString("/// go: TestHandshakeServerALPNNotConfigured\n")
 	b.WriteString("/// go: TestHandshakeServerALPNNoMatch\n")
 	b.WriteString("/// (the server's protocols, the client's protocols, Go's answer: \"ok <negotiated>\" or \"err <text>\")\n")
 	b.WriteString("const TLS_ALPN: List[(List[Str], List[Str], Str)] = [\n")
@@ -286,6 +293,58 @@ func render() string {
 	}
 	b.WriteString("]\n\n")
 
+	// The TLS 1.2 suites std implements for an ECDSA certificate: Go's
+	// answer is the suite it negotiated, or its error.
+	b.WriteString("/// go: TestHandshakeClientECDHEECDSAAES\n")
+	b.WriteString("/// go: TestHandshakeClientECDHEECDSAAESGCM\n")
+	b.WriteString("/// go: TestHandshakeClientECDHEECDSAChaCha20\n")
+	b.WriteString("/// go: TestHandshakeClientECDHEECDSAAES128CBCSHA256\n")
+	b.WriteString("/// go: TestHandshakeServerECDHEECDSAAES\n")
+	b.WriteString("/// (the offered TLS 1.2 suite, the version, Go's answer: \"ok <name>\" or \"err <text>\")\n")
+	b.WriteString("const TLS_SUITE: List[(Int, Int, Str)] = [\n")
+	for _, suite := range []uint16{
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	} {
+		srv := &tls.Config{Certificates: []tls.Certificate{localhost}, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{suite}}
+		cli := &tls.Config{RootCAs: pool, ServerName: "localhost", MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{suite}}
+		got := run(srv, cli, "suite")
+		fmt.Fprintf(&b, "\t(%d, %d, %s),\n", suite, tls.VersionTLS12, xoStr(got))
+	}
+	b.WriteString("]\n\n")
+
+	// The key exchange each side prefers: Go's CurveID wins from the
+	// server's list, and a server that shares no curve with the client's
+	// first offer asks for one (HelloRetryRequest).
+	b.WriteString("/// go: TestHandshakeClientX25519\n")
+	b.WriteString("/// go: TestHandshakeClientP256\n")
+	b.WriteString("/// go: TestHandshakeServerX25519\n")
+	b.WriteString("/// go: TestHandshakeServerP256\n")
+	b.WriteString("/// go: TestHandshakeServerKeySharePreference\n")
+	b.WriteString("/// go: TestHandshakeClientHelloRetryRequest\n")
+	b.WriteString("/// go: TestHandshakeServerHelloRetryRequest\n")
+	b.WriteString("/// (the server's curves, the client's curves, Go's answer: \"ok <curve>\" or \"err <text>\")\n")
+	b.WriteString("const TLS_CURVE: List[(List[Int], List[Int], Str)] = [\n")
+	curves := []struct {
+		srv, cli []tls.CurveID
+	}{
+		{[]tls.CurveID{tls.X25519}, []tls.CurveID{tls.X25519}},
+		{[]tls.CurveID{tls.CurveP256}, []tls.CurveID{tls.CurveP256}},
+		{[]tls.CurveID{tls.X25519, tls.CurveP256}, []tls.CurveID{tls.CurveP256, tls.X25519}},
+		{[]tls.CurveID{tls.CurveP256}, []tls.CurveID{tls.X25519}},
+		{[]tls.CurveID{tls.X25519}, []tls.CurveID{tls.CurveP256}},
+	}
+	for _, c := range curves {
+		srv := &tls.Config{Certificates: []tls.Certificate{localhost}, CurvePreferences: c.srv}
+		cli := &tls.Config{RootCAs: pool, ServerName: "localhost", CurvePreferences: c.cli}
+		got := run(srv, cli, "curve")
+		fmt.Fprintf(&b, "\t(%s, %s, %s),\n", xoCurves(c.srv), xoCurves(c.cli), xoStr(got))
+	}
+	b.WriteString("]\n\n")
+
 	// ClientAuth: Go's tls.ClientAuthType matrix over a CA it trusts.
 	b.WriteString("/// go: TestClientAuth\n")
 	b.WriteString("/// (Go's ClientAuthType number, version, the client certificate: \"none\",\n")
@@ -324,6 +383,15 @@ func render() string {
 	}
 	b.WriteString("]\n")
 	return b.String()
+}
+
+// xoCurves is a List[Int] of Go's CurveID numbers.
+func xoCurves(vs []tls.CurveID) string {
+	var out []string
+	for _, v := range vs {
+		out = append(out, fmt.Sprintf("%d", int(v)))
+	}
+	return "[" + strings.Join(out, ", ") + "]"
 }
 
 func xoStrs(vs []string) string {

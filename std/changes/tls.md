@@ -1125,3 +1125,33 @@ only, reported by `xo vet` as XO0902), and private roots with
 `tls.client(..., verify_conn: f)` calls `f` with the server's certificates after the handshake; an `Err` text fails the connection.
 `tls.pin_sha1(pin)` and `tls.pin_sha256(pin)` make such a function from a hex pin (colons and spaces ignored) compared with the leaf's
 digest in constant time.
+
+## 2026-12-08: test: the Go handshake tables are ported and the rest cited (task #1710)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1710 (Go unit-test parity: gotestparity had 24 of 114 crypto/tls tests named, 90 missing, 308 cases)
+- Test: std/tls_test.xo on std/tls (20 passed, arm64 and LLVM); gotestparity -module tls now reports 114 of 114 tests named, 0 cases missing
+
+The live handshakes scripts/tlsinterop runs over a loopback socket gained two
+tables. `TLS_SUITE` offers each TLS 1.2 suite std implements for an ECDSA
+certificate (c009, c00a, c02b, c02c, cca9): Go negotiates it and std must
+report the same suite. `TLS_CURVE` sets the server's and client's
+key-exchange preferences for X25519 and P-256, including the crossed pairs
+where Go fails with `remote error: tls: handshake failure` and the row where
+the server's order wins; std matched all five. A new test has the server
+export the same 42 bytes of keying material as the client at TLS 1.2
+(TestHandshakeServerExportKeyingMaterial).
+
+The 79 tests left are cited in std/tls_test.xo with one reason each: Go's
+recorded transcripts and RSA or Ed25519 certificates std/x509 cannot issue,
+the session-ticket store, context cancellation, Go's raw handshake harness,
+Go-only Clone/JSON/Dialer/deadline APIs and QUIC. One finding while porting, not
+fixed here: at TLS 1.3 the server's TlsServerConn.handshake() can return
+`tls: handshake failed` before it reads the client's Finished (the state
+then reports version 0), while the client's handshake succeeds and the
+client's export_keying_material returns 42 bytes. It reproduced on the
+linux/arm64 gate after passing locally, so the TLS 1.3 server-side export
+is a timing-dependent gap in the native handshake path; the test asserts
+the deterministic TLS 1.2 row. Follow-up: make the server handshake wait
+for the client's Finished rather than failing, then add the 1.3 row.

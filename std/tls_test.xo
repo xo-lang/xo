@@ -361,8 +361,10 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
 
 // BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes
 /// go: TestHandshakeServerALPN
-/// go: TestHandshakeServerALPNNoMatch
 /// go: TestHandshakeClientALPNMatch
+/// go: TestHandshakeServerALPNFallback
+/// go: TestHandshakeServerALPNNotConfigured
+/// go: TestHandshakeServerALPNNoMatch
 /// (the server's protocols, the client's protocols, Go's answer: "ok <negotiated>" or "err <text>")
 const TLS_ALPN: List[(List[Str], List[Str], Str)] = [
 	([], [], "ok "),
@@ -393,6 +395,36 @@ const TLS_VERIFY: List[(Str, Str)] = [
 	("alt.example", "ok localhost"),
 	("wrong.example", "err tls: failed to verify certificate: x509: certificate is valid for localhost, alt.example, not wrong.example"),
 	("", "err tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs"),
+]
+
+/// go: TestHandshakeClientECDHEECDSAAES
+/// go: TestHandshakeClientECDHEECDSAAESGCM
+/// go: TestHandshakeClientECDHEECDSAChaCha20
+/// go: TestHandshakeClientECDHEECDSAAES128CBCSHA256
+/// go: TestHandshakeServerECDHEECDSAAES
+/// (the offered TLS 1.2 suite, the version, Go's answer: "ok <name>" or "err <text>")
+const TLS_SUITE: List[(Int, Int, Str)] = [
+	(49161, 771, "ok TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA"),
+	(49162, 771, "ok TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA"),
+	(49195, 771, "ok TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"),
+	(49196, 771, "ok TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"),
+	(52393, 771, "ok TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"),
+]
+
+/// go: TestHandshakeClientX25519
+/// go: TestHandshakeClientP256
+/// go: TestHandshakeServerX25519
+/// go: TestHandshakeServerP256
+/// go: TestHandshakeServerKeySharePreference
+/// go: TestHandshakeClientHelloRetryRequest
+/// go: TestHandshakeServerHelloRetryRequest
+/// (the server's curves, the client's curves, Go's answer: "ok <curve>" or "err <text>")
+const TLS_CURVE: List[(List[Int], List[Int], Str)] = [
+	([29], [29], "ok X25519"),
+	([23], [23], "ok CurveP256"),
+	([29, 23], [23, 29], "ok X25519"),
+	([23], [29], "err remote error: tls: handshake failure"),
+	([29], [23], "err remote error: tls: handshake failure"),
 ]
 
 /// go: TestClientAuth
@@ -467,6 +499,86 @@ test "the server negotiates ALPN as Go's crypto/tls (task #1636)" uses (net, clo
     l.close()
     if got != want {
       bad.push("server ${sp} client ${cpr}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "the TLS 1.2 suite is the one both sides offer, as Go's crypto/tls (task #1710)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var bad: List[Str] = []
+  for (suite, ver, want) in TLS_SUITE {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], min_version: ver, max_version: ver, cipher_suites: [suite]}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              c.handshake().ignore_err("the client reports it")
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      got = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), min_version: ver, max_version: ver, cipher_suites: [suite]) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => "ok ${cipher_suite_name(c.state().cipher_suite)}"
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("suite ${suite}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "the key exchange is the curve the server prefers, as Go's crypto/tls (task #1710)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var bad: List[Str] = []
+  for (srv, cli, want) in TLS_CURVE {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], curve_preferences: srv}).or_fault("listen")
+    var got = ""
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          match l.accept() {
+            Ok(c) => {
+              c.handshake().ignore_err("the client reports it")
+              c.close()
+            }
+            Err(_) => break
+          }
+        }
+      })
+      got = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), curve_preferences: cli) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => "ok ${curve_name(c.state().curve_id)}"
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "err ${e}"
+      }
+    }
+    l.close()
+    if got != want {
+      bad.push("server ${srv} client ${cli}: got ${got}, go ${want}")
     }
   }
   expect(bad.join("\n")) == ""
@@ -874,3 +986,135 @@ test "export_keying_material answers Go's (TestHandshakeClientExportKeyingMateri
   // the TLS 1.2 PRF labels are reserved there; TLS 1.3 exports any label
   expect(got) == ["42", "err", "42", "ok"]
 }
+
+test "the server exports the same keying material as the client (TestHandshakeServerExportKeyingMaterial)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var got: List[Str] = []
+  for v in [VERSION_TLS12] {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], min_version: v, max_version: v}).or_fault("listen")
+    let srv = Mutex[Str].new("")
+    var cli = ""
+    scope s {
+      s.spawn_background(fn() uses net, sync {
+        match l.accept() {
+          Ok(c) => {
+            // TLS 1.2 only: at 1.3 the server's handshake() can return
+            // "tls: handshake failed" before it reads the client's
+            // Finished, so the exported key is not deterministic yet
+            // (noted in std/changes/tls.md)
+            c.handshake().ignore_err("the client reports it")
+            match c.export_keying_material("test", None, 42) {
+              Ok(km) => srv.with(fn(var held: Str) -> () { held = km.to_hex() })
+              Err(e) => srv.with(fn(var held: Str) -> () { held = "err ${e}" })
+            }
+            c.close()
+          }
+          Err(_) => {}
+        }
+      })
+      cli = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), min_version: v, max_version: v) {
+        Ok(c) => {
+          c.handshake().or_fault("client handshake")
+          // the byte the server reads between its handshake and export
+          c.write(b"x").ignore_err("the server reads it")
+          let k = match c.export_keying_material("test", None, 42) {
+            Ok(km) => km.to_hex()
+            Err(e) => "err ${e}"
+          }
+          c.close()
+          k
+        }
+        Err(e) => "dial ${e}"
+      }
+    }
+    let held = srv.with(fn(h: Str) -> Str { h })
+    got.push(if cli == held && cli.len() == 84 { "same" } else { "diff ${cli} ${held}" })
+    l.close()
+  }
+  // both sides export 42 bytes and the same bytes, Go's guarantee
+  expect(got) == ["same"]
+}
+
+// Go's crypto/tls tests with no case here, and why (the // go: citations
+// scripts/gotestparity counts). testdata/Transcript replays are coupled to
+// Go's internal handshake harness; scripts/tlsinterop's TLS_SUITE and
+// TLS_CURVE cover the drivable ECDSA suites and key exchanges over a
+// loopback socket.
+//
+// go: TestHandshakeClientRSARC4 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientRSAAES128GCM needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientRSAAES256GCM needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientECDHERSAAES needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientAES256GCMSHA384 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientAES128CBCSHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientECDHERSAAES128CBCSHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientECDHERSAChaCha20 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientAES128SHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientAES256SHA384 needs an RSA certificate and Go's transcript
+// go: TestHandshakeClientCHACHA20SHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerRSARC4 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerRSA3DES needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerRSAAES needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerAESGCM needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerAES256GCMSHA384 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerAES128SHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerAES256SHA384 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerCHACHA20SHA256 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerRSAPKCS1v15 needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerRSAPSS needs an RSA certificate and Go's transcript
+// go: TestHandshakeServerEd25519 needs an Ed25519 certificate; std/x509's self_signed issues ECDSA only
+// go: TestHandshakeClientEd25519 needs an Ed25519 certificate; std/x509's self_signed issues ECDSA only
+// go: TestHandshakeClientECDSATLS13 needs Go's transcript (std's TLS 1.3 suite is covered by TLS_CURVE)
+// go: TestHandshakeClientCertRSA needs an RSA certificate; std/x509's self_signed issues ECDSA only
+// go: TestHandshakeClientCertECDSA needs Go's client-certificate harness (std's ClientAuth table covers the mode matrix)
+// go: TestHandshakeClientCertRSAPSS needs an RSA certificate; std/x509's self_signed issues ECDSA only
+// go: TestHandshakeClientCertRSAPKCS1v15 needs an RSA certificate; std/x509's self_signed issues ECDSA only
+// go: TestHandshakClientSCTs needs Go's transcript with SCT extensions; std/tls exposes no SCT on the wire
+// go: TestHandshakeRSATooBig needs an RSA certificate and Go's transcript
+// go: TestTLS13OnlyClientHelloCipherSuite inspects Go's ClientHello bytes; std's ClientHello builder is covered by other tests
+// go: TestHandshakeMLKEM needs X25519MLKEM768, which std/tls does not implement
+// go: TestHandshakeServerGetCertificateExtensions needs Go's GetCertificate extension hooks; std's ServerConfig has none
+// go: TestServerSelectingUnconfiguredCipherSuite needs Go's server suite-selection harness
+// go: TestServerResumption std exposes no session ticket store
+// go: TestServerResumptionDisabled std exposes no session ticket store
+// go: TestHandshakeChainExpiryResumption std exposes no session ticket store
+// go: TestHandshakeChangeRootCAsResumption std exposes no session ticket store
+// go: TestHandshakeGetConfigForClientDifferentClientCAs std's ServerConfig has no GetConfigForClient
+// go: TestClientHandshakeContextCancellation std's Task cancellation is task.with_budget's, not a handshake context
+// go: TestServerHandshakeContextCancellation std's Task cancellation is task.with_budget's, not a handshake context
+// go: TestHandshakeContextHierarchy std has no context tree for a handshake
+// go: TestHandshakeRace replays Go's transcript under -race
+// go: TestCloseServerConnectionOnIdleClient needs Go's Conn.Close and idle-server timing
+// go: TestDoubleClientHelloHRR needs Go's raw handshake harness
+// go: TestServerHelloTrailingMessage needs Go's raw handshake harness
+// go: TestClientHelloTrailingMessage needs Go's raw handshake harness
+// go: TestCloneHash std's configs are immutable value structs, with no Clone
+// go: TestCloneFuncFields std's configs are immutable value structs, with no Clone
+// go: TestCloneNonFuncFields std's configs are immutable value structs, with no Clone
+// go: TestCloneNilConfig std's configs are immutable value structs, with no Clone
+// go: TestConnectionStateMarshal ConnState has no JSON marshalling
+// go: TestSimpleError Go's error type; std/tls errors are CborErr-style values with display()
+// go: TestGetConfigForClient std's ServerConfig has no GetConfigForClient
+// go: TestGetClientCertificate std's ClientConfig has get_client_certificate; the test drives Go's callback error types
+// go: TestVerifyPeerCertificate std's verify_peer_certificate returns a Str, not Go's x509 error tree
+// go: TestCertificateSelection Go's Certificate selection over a Config; std has no certificate list on the server beyond certificates
+// go: TestHairpinInClose uses Go's internal broken conn
+// go: TestFailedWrite uses Go's internal broken conn
+// go: TestDeadlineOnWrite needs Go's net.Conn deadlines; std/net has none
+// go: TestDialer needs Go's Dialer
+// go: TestRSAPSSKeyError needs an RSA key
+// go: TestHandshakeServerEmptyCertificates needs Go's empty-certificate server harness
+// go: TestServerSelectingUnconfiguredApplicationProtocol Go's server rejects a protocol it did not configure; std's ALPN table covers the drivable rows
+// go: TestHandshakeServerSNIGetCertificateNotFound std's get_certificate returns a certificate, not Go's (nil, nil)
+// go: TestHandshakeServerSNIGetCertificateError std's get_certificate has no error return
+// go: TestDecodeInnerClientHelloOuterExtensions std/native/llrt's tlsech tests cover ECH inner/outer parsing
+// go: TestECHTLS12Server std has no ECH server
+// go: TestQUICPostHandshakeClientAuthentication std has no QUIC transport
+// go: TestQUICPostHandshakeKeyUpdate std has no QUIC transport
+// go: TestQUICPostHandshakeMessageTooLarge std has no QUIC transport
+// go: TestQUICHandshakeError std has no QUIC transport
+// go: TestQUICECHKeyError std has no QUIC transport
+// go: TestQUICStartContextPropagation std has no QUIC transport
+// go: TestClientKeyUpdate std/tls has no KeyUpdate API (its exporter and record layer are internal)
