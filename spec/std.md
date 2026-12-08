@@ -11597,6 +11597,7 @@ fn (md: Md) get(k: Str) -> List[Str]                                // also set,
 fn (c: Client) with_outgoing_md(md: Md) -> Client                   // NewOutgoingContext; a call's own metadata wins
 fn (c: Client) append_outgoing_md(kv: List[Str]) -> Client ! Str    // AppendToOutgoingContext
 fn (c: Client) outgoing_md() -> Md                                  // FromOutgoingContext
+fn (c: ClientCall) auth_info() -> AuthInfo ! Status                // the client's AuthInfo ("tls" with the server's TLS state, or insecure), after the head; decision 0802 item 7
 fn (r: Recv) next() -> Bytes? ! Status
 fn (s: Send) send(msg: Bytes) -> () ! Status
 fn (s: Send) set_trailer(name: Str, value: Str)

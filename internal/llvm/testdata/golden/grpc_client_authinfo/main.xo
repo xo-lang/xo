@@ -1,0 +1,31 @@
+// The client's AuthInfo of a gRPC call (std/grpc ClientCall.auth_info,
+// decision 0802 item 7): over cleartext the client and the handler both see
+// insecure, NoSecurity. The TLS case is std/grpc_test.xo's
+// TestClientHandshakeReturnsAuthInfo port.
+use std/grpc
+use std/http
+
+fn main(os: Os) {
+  var srv = grpc.server(os.clock)
+  let seen = Mutex[Str].new("")
+  srv.unary("/a.A/Who", fn(call, _req) -> Bytes ! grpc.Status {
+    seen.with(fn(var s) { s = "${call.auth_info.auth_type} ${call.auth_info.level.display()}" })
+    Ok(b"")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the program ends the server") })
+    let hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let c = grpc.client(hc, "http://${hs.addr()}")
+    let ai = c.call("/a.A/Who", {}, None, fn(cc) -> grpc.AuthInfo ! grpc.Status {
+      cc.send(b"")?
+      cc.close_send()
+      let a = cc.auth_info()?
+      let _m = cc.recv()?
+      Ok(a)
+    }).or_fault("call")
+    os.stdio.println("client: ${ai.auth_type} ${ai.level.display()} tls ${ai.tls.is_some()}")
+    os.stdio.println("server: ${seen.with_read(fn(s) { s })}")
+  }
+}

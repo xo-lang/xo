@@ -1,10 +1,14 @@
 // Vectors from grpc-go (rpc_util.go, http_util.go encodeTimeout and encodeGrpcMessage, codes).
+use std/base64
 use std/compress
+use std/crypto
 use std/http
 use std/json
 use std/protobuf
 use std/protowkt
+use std/netip
 use std/testing
+use std/x509
 
 /// A raw HTTP/2 response of the peer property below: the headers, the
 /// body of gRPC frames (hex) cut into DATA frames by split, the trailers,
@@ -2654,4 +2658,52 @@ test "statuses are equal by code, message and details (TestErrorIs)" {
   expect(wd == base) == false
   expect(wd == base.with_details([empty])?) == true
   expect(wd == base.with_details([empty, empty])?) == false
+}
+// go: TestClientHandshakeReturnsAuthInfo, TestServerHandshakeReturnsAuthInfo
+// (credentials/credentials_test.go): the client's and the server's AuthInfo of
+// one TLS connection agree (grpc-go's compare: the type and the TLS state's
+// version and cipher suite); over cleartext both are insecure
+test "the client's AuthInfo matches the server's (TestClientHandshakeReturnsAuthInfo, TestServerHandshakeReturnsAuthInfo)" uses (net, clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "localhost"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  for secure in [true, false] {
+    let seen = Mutex[List[AuthInfo]].new([])
+    var srv = server(os.clock)
+    srv.unary("/a.A/Who", fn(call, _req) -> Bytes ! Status {
+      seen.with(fn(var l) { l.push(call.auth_info) })
+      Ok(b"")
+    })
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let base = http.server(l, srv.router())
+    let hs = if secure { base.with_tls([cert]) } else { base.with_protocols(#{http.Protocol.UnencryptedHttp2}) }
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      var hc = http.client(os.net, timeout: 10s)
+      hc = if secure { hc.with_roots(crt.pem()).or_fault("roots") } else { hc.with_protocols(#{http.Protocol.UnencryptedHttp2}) }
+      let scheme = if secure { "https" } else { "http" }
+      let c = client(hc, "${scheme}://${hs.addr()}")
+      let ci = c.call("/a.A/Who", {}, None, fn(cc) -> AuthInfo ! Status {
+        cc.send(b"")?
+        cc.close_send()
+        let a = cc.auth_info()?
+        let _m = cc.recv()?
+        Ok(a)
+      }).or_fault("call")
+      let si = seen.with_read(fn(l) { l[0] })
+      expect((ci.auth_type, ci.level)) == (si.auth_type, si.level)
+      if secure {
+        expect(ci.auth_type) == "tls"
+        let ct = ci.tls.or_fault("client tls")
+        let st = si.tls.or_fault("server tls")
+        expect((ct.version, ct.cipher_suite)) == (st.version, st.cipher_suite)
+        expect(ct.peer_certificates.len()) == 1
+      } else {
+        expect(ci.auth_type) == "insecure"
+      }
+    }
+  }
 }

@@ -1,5 +1,13 @@
 # std/grpc changes
 
+## 2026-12-08: feature: the client's AuthInfo (task #1721)
+
+- Kind: feature (task #1721, decision 0802 item 7)
+- Commit: this push
+- Added: `ClientCall.auth_info()`, the connection's security as the client sees it: "tls" with the TLS state std/http's client stream has (the server's certificates), else insecure, as grpc-go's ClientHandshake AuthInfo
+- Go reference: grpc-go v1.79.2 credentials/tls.go ClientHandshake, credentials_test.go
+- Test: TestClientHandshakeReturnsAuthInfo and TestServerHandshakeReturnsAuthInfo ported (the client's and server's AuthInfo of one TLS connection agree); grpc's parity is 45 of 83 named (was 43), 38 in std/evidence/grpc/gotests/skipped.txt
+
 ## 2026-12-08: feature: status conversion, typed details, multi-valued metadata and header list size (task #1720)
 
 - Kind: feature (task #1720, decision 0802 items 1 to 3 and 8)

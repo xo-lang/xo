@@ -41,5 +41,3 @@ TestFromErrorImplementsInterfaceReturnsOKStatusWrapped	status/status_test.go	fmt
 TestFromErrorImplementsInterfaceWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
 TestCodeWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
 TestCodeImplementsInterfaceWrapped	status/status_test.go	fmt.Errorf %w unwrapping (errors.As through a wrapper): Xo has no error wrapping convention (decision 0802 item 1)
-TestClientHandshakeReturnsAuthInfo	credentials/credentials_test.go	no client-side AuthInfo or handshake API (grpc-go TransportCredentials.ClientHandshake, ServerHandshake); std/grpc's server sees Call.auth_info, its client none
-TestServerHandshakeReturnsAuthInfo	credentials/credentials_test.go	no client-side AuthInfo or handshake API (grpc-go TransportCredentials.ClientHandshake, ServerHandshake); std/grpc's server sees Call.auth_info, its client none

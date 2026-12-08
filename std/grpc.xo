@@ -485,7 +485,7 @@ pub fn (l: SecurityLevel) display() -> Str {
 pub struct AuthInfo {
   pub auth_type: Str
   pub level: SecurityLevel
-  /// the TLS connection's state; None over cleartext, and on the client (std/http keeps it)
+  /// the TLS connection's state; None over cleartext (ClientCall.auth_info has the client's)
   pub tls: http.TlsState? = None
 }
 
@@ -2990,6 +2990,32 @@ pub fn (c: ClientCall) header() -> Map[Str, Str] ! Status {
       return Err(e)
     }
     Ok(s.header)
+  })
+  out
+}
+
+/// The connection's security as the client sees it, waiting for the head (grpc-go's AuthInfo from the transport
+/// credentials' ClientHandshake, the client side of `grpc.Peer`; decision 0802 item 7): "tls" with the
+/// connection's TLS state (the server's certificates in its peer_certificates) over TLS, else insecure. A call
+/// that failed to open has none: its status is the error.
+pub fn (c: ClientCall) auth_info() -> AuthInfo ! Status {
+  let out = c.st.with(fn(var s) -> Result[AuthInfo, Status] uses sync {
+    if s.stream.is_none() {
+      if let Some(e) = s.failed {
+        return Err(e)
+      }
+    }
+    if let Err(e) = await_head(c, s) {
+      return Err(e)
+    }
+    let ts = match s.stream {
+      Some(st) => st.tls_state()
+      None => None
+    }
+    match ts {
+      Some(t) => Ok(tls_info(Some(t)))
+      None => Ok(insecure_info())
+    }
   })
   out
 }
