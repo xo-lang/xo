@@ -12,6 +12,7 @@ the text of every entry is unchanged).
 - Feature (std/log; task #1696, decision 0799): `log.valuer(v)` and the LogValuer interface (log/slog's LogValuer): a field logged as its type's own log_value(), such as a redacted secret
 - Feature (std/log; task #1696, decision 0799): a replace option on text_handler and json_handler (log/slog's HandlerOptions.ReplaceAttr): rename, change or drop each attribute, the built-in time, level and msg included
 - Feature (std/log; task #1696, decision 0799): log.level_var and LevelVar (log/slog's LevelVar), and a level_var option on text_handler and json_handler, read per record
+- Test (std/xml; task #1695): Go encoding/xml tests named 69 of 69 (0 cases missing), 10 ported and 31 skip-cited
 - Feature (std/log; task #1696, decision 0799): Level.text and Level.parse, log.discard, Value.text, Value.kind and Value.equal, Record.with_fields (log/slog's Level.String, UnmarshalText, DiscardHandler, Value.String, Kind.String, Value.Equal, Record.AddAttrs)
 - Fix (`--race` with `--cover=func` or `--cover=block`; task #1700): a function that tasks on several threads ran at once made ThreadSanitizer report a data race on the coverage table and the program exit 66; the hit byte is now a monotonic atomic store (still one plain byte store on arm64 and x86-64).
 - Test (std/time; task #1694): Go time tests named 121 of 121 (0 cases missing), 19 ported and 43 skip-cited; found Parse refusing a tenth fractional digit where Go truncates

@@ -568,3 +568,170 @@ test "many elements tokenize in linear time (scaling guard: elements)" uses cloc
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// Go's encoding/xml token, writer and parse tests (task #1695).
+
+fn xt_start(space: Str, local: Str, attrs: List[Attr]) -> Token {
+  Token.Start(name: Name{space: space, local: local}, attrs: attrs)
+}
+
+fn xt_end(space: Str, local: Str) -> Token {
+  Token.End(name: Name{space: space, local: local})
+}
+
+fn xt_attr(space: Str, local: Str, value: Str) -> Attr {
+  Attr{name: Name{space: space, local: local}, value: value}
+}
+
+/// Go's encodeTokenTests (marshal_test.go): the token stream, the text
+/// Flush returns, and the error Flush's token carries.
+const XT: List[(Str, List[Token], Str, Str)] = [
+  ("start element with name space", [xt_start("space", "local", [])], "<local xmlns=\"space\">", ""),
+  ("start element with no name", [xt_start("space", "", [])], "", "xml: start tag with no name"),
+  ("end element with no name", [xt_end("space", "")], "", "xml: end tag with no name"),
+  ("char data", [Token.Text("foo")], "foo", ""),
+  ("char data with escaped chars", [Token.Text(" \t\n")], " &#x9;\n", ""),
+  ("comment", [Token.Comment("foo")], "<!--foo-->", ""),
+  ("comment with invalid content", [Token.Comment("foo-->")], "", "xml: EncodeToken of Comment containing --> marker"),
+  ("proc instruction", [Token.ProcInst(target: "Target", inst: "Instruction")], "<?Target Instruction?>", ""),
+  ("proc instruction with empty target", [Token.ProcInst(target: "", inst: "Instruction")], "", "xml: EncodeToken of ProcInst with invalid Target"),
+  ("proc instruction with bad content", [Token.ProcInst(target: "", inst: "Instruction?>")], "", "xml: EncodeToken of ProcInst with invalid Target"),
+  ("directive", [Token.Directive("foo")], "<!foo>", ""),
+  ("more complex directive", [Token.Directive("DOCTYPE doc [ <!ELEMENT doc '>'> <!-- com>ment --> ]")], "<!DOCTYPE doc [ <!ELEMENT doc '>'> <!-- com>ment --> ]>", ""),
+  ("directive instruction with bad name", [Token.Directive("foo>")], "", "xml: EncodeToken of Directive containing wrong < or > markers"),
+  ("end tag without start tag", [xt_end("foo", "bar")], "", "xml: end tag </bar> without start tag"),
+  ("mismatching end tag local name", [xt_start("", "foo", []), xt_end("", "bar")], "<foo>", "xml: end tag </bar> does not match start tag <foo>"),
+  ("mismatching end tag namespace", [xt_start("space", "foo", []), xt_end("another", "foo")], "<foo xmlns=\"space\">", "xml: end tag </foo> in namespace another does not match start tag <foo> in namespace space"),
+  ("start element with explicit namespace", [xt_start("space", "local", [xt_attr("xmlns", "x", "space"), xt_attr("space", "foo", "value")])], "<local xmlns=\"space\" xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space\" xmlns:space=\"space\" space:foo=\"value\">", ""),
+  ("start element with explicit namespace and colliding prefix", [xt_start("space", "local", [xt_attr("xmlns", "x", "space"), xt_attr("space", "foo", "value"), xt_attr("x", "bar", "other")])], "<local xmlns=\"space\" xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space\" xmlns:space=\"space\" space:foo=\"value\" xmlns:x=\"x\" x:bar=\"other\">", ""),
+  ("start element using previously defined namespace", [xt_start("", "local", [xt_attr("xmlns", "x", "space")]), xt_start("space", "foo", [xt_attr("space", "x", "y")])], "<local xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space\"><foo xmlns=\"space\" xmlns:space=\"space\" space:x=\"y\">", ""),
+  ("nested name space with same prefix", [xt_start("", "foo", [xt_attr("xmlns", "x", "space1")]), xt_start("", "foo", [xt_attr("xmlns", "x", "space2")]), xt_start("", "foo", [xt_attr("space1", "a", "space1 value"), xt_attr("space2", "b", "space2 value")]), xt_end("", "foo"), xt_end("", "foo"), xt_start("", "foo", [xt_attr("space1", "a", "space1 value"), xt_attr("space2", "b", "space2 value")])], "<foo xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space1\"><foo _xmlns:x=\"space2\"><foo xmlns:space1=\"space1\" space1:a=\"space1 value\" xmlns:space2=\"space2\" space2:b=\"space2 value\"></foo></foo><foo xmlns:space1=\"space1\" space1:a=\"space1 value\" xmlns:space2=\"space2\" space2:b=\"space2 value\">", ""),
+  ("start element defining several prefixes for the same name space", [xt_start("space", "foo", [xt_attr("xmlns", "a", "space"), xt_attr("xmlns", "b", "space"), xt_attr("space", "x", "value")])], "<foo xmlns=\"space\" xmlns:_xmlns=\"xmlns\" _xmlns:a=\"space\" _xmlns:b=\"space\" xmlns:space=\"space\" space:x=\"value\">", ""),
+  ("nested element redefines name space", [xt_start("", "foo", [xt_attr("xmlns", "x", "space")]), xt_start("space", "foo", [xt_attr("xmlns", "y", "space"), xt_attr("space", "a", "value")])], "<foo xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space\"><foo xmlns=\"space\" _xmlns:y=\"space\" xmlns:space=\"space\" space:a=\"value\">", ""),
+  ("nested element creates alias for default name space", [xt_start("space", "foo", [xt_attr("", "xmlns", "space")]), xt_start("space", "foo", [xt_attr("xmlns", "y", "space"), xt_attr("space", "a", "value")])], "<foo xmlns=\"space\" xmlns=\"space\"><foo xmlns=\"space\" xmlns:_xmlns=\"xmlns\" _xmlns:y=\"space\" xmlns:space=\"space\" space:a=\"value\">", ""),
+  ("nested element defines default name space with existing prefix", [xt_start("", "foo", [xt_attr("xmlns", "x", "space")]), xt_start("space", "foo", [xt_attr("", "xmlns", "space"), xt_attr("space", "a", "value")])], "<foo xmlns:_xmlns=\"xmlns\" _xmlns:x=\"space\"><foo xmlns=\"space\" xmlns=\"space\" xmlns:space=\"space\" space:a=\"value\">", ""),
+  ("nested element uses empty attribute name space when default ns defined", [xt_start("space", "foo", [xt_attr("", "xmlns", "space")]), xt_start("space", "foo", [xt_attr("", "attr", "value")])], "<foo xmlns=\"space\" xmlns=\"space\"><foo xmlns=\"space\" attr=\"value\">", ""),
+  ("redefine xmlns", [xt_start("", "foo", [xt_attr("foo", "xmlns", "space")])], "<foo xmlns:foo=\"foo\" foo:xmlns=\"space\">", ""),
+  ("xmlns with explicit name space #1", [xt_start("space", "foo", [xt_attr("xml", "xmlns", "space")])], "<foo xmlns=\"space\" xmlns:_xml=\"xml\" _xml:xmlns=\"space\">", ""),
+  ("empty name space declaration is ignored", [xt_start("", "foo", [xt_attr("xmlns", "foo", "")])], "<foo xmlns:_xmlns=\"xmlns\" _xmlns:foo=\"\">", ""),
+  ("attribute with no name is ignored", [xt_start("", "foo", [xt_attr("", "", "value")])], "<foo>", ""),
+  ("namespace URL with non-valid name", [xt_start("/34", "foo", [xt_attr("/34", "x", "value")])], "<foo xmlns=\"/34\" xmlns:_=\"/34\" _:x=\"value\">", ""),
+  ("nested element resets default namespace to empty", [xt_start("space", "foo", [xt_attr("", "xmlns", "space")]), xt_start("", "foo", [xt_attr("", "xmlns", ""), xt_attr("", "x", "value"), xt_attr("space", "x", "value")])], "<foo xmlns=\"space\" xmlns=\"space\"><foo xmlns=\"\" x=\"value\" xmlns:space=\"space\" space:x=\"value\">", ""),
+  ("nested element requires empty default name space", [xt_start("space", "foo", [xt_attr("", "xmlns", "space")]), xt_start("", "foo", [])], "<foo xmlns=\"space\" xmlns=\"space\"><foo>", ""),
+  ("attribute uses name space from xmlns", [xt_start("some/space", "foo", [xt_attr("", "attr", "value"), xt_attr("some/space", "other", "other value")])], "<foo xmlns=\"some/space\" attr=\"value\" xmlns:space=\"some/space\" space:other=\"other value\">", ""),
+  ("default name space should not be used by attributes", [xt_start("space", "foo", [xt_attr("", "xmlns", "space"), xt_attr("xmlns", "bar", "space"), xt_attr("space", "baz", "foo")]), xt_start("space", "baz", []), xt_end("space", "baz"), xt_end("space", "foo")], "<foo xmlns=\"space\" xmlns=\"space\" xmlns:_xmlns=\"xmlns\" _xmlns:bar=\"space\" xmlns:space=\"space\" space:baz=\"foo\"><baz xmlns=\"space\"></baz></foo>", ""),
+  ("default name space not used by attributes, not explicitly defined", [xt_start("space", "foo", [xt_attr("", "xmlns", "space"), xt_attr("space", "baz", "foo")]), xt_start("space", "baz", []), xt_end("space", "baz"), xt_end("space", "foo")], "<foo xmlns=\"space\" xmlns=\"space\" xmlns:space=\"space\" space:baz=\"foo\"><baz xmlns=\"space\"></baz></foo>", ""),
+  ("impossible xmlns declaration", [xt_start("", "foo", [xt_attr("", "xmlns", "space")]), xt_start("space", "bar", [xt_attr("space", "attr", "value")])], "<foo xmlns=\"space\"><bar xmlns=\"space\" xmlns:space=\"space\" space:attr=\"value\">", ""),
+  ("reserved namespace prefix -- all lower case", [xt_start("", "foo", [xt_attr("http://www.w3.org/2001/xmlSchema-instance", "nil", "true")])], "<foo xmlns:_xmlSchema-instance=\"http://www.w3.org/2001/xmlSchema-instance\" _xmlSchema-instance:nil=\"true\">", ""),
+  ("reserved namespace prefix -- all upper case", [xt_start("", "foo", [xt_attr("http://www.w3.org/2001/XMLSchema-instance", "nil", "true")])], "<foo xmlns:_XMLSchema-instance=\"http://www.w3.org/2001/XMLSchema-instance\" _XMLSchema-instance:nil=\"true\">", ""),
+  ("reserved namespace prefix -- all mixed case", [xt_start("", "foo", [xt_attr("http://www.w3.org/2001/XmLSchema-instance", "nil", "true")])], "<foo xmlns:_XmLSchema-instance=\"http://www.w3.org/2001/XmLSchema-instance\" _XmLSchema-instance:nil=\"true\">", ""),
+]
+
+test "as Go's TestEncodeToken: the token table (task #1695)" {
+  var bad: List[Str] = []
+  for (desc, toks, want, wantErr) in XT {
+    var w = writer()
+    var gotErr = ""
+    for t in toks {
+      match w.token(t) {
+        Ok(_) => {}
+        Err(e) => if gotErr.is_empty() { gotErr = e.display() }
+      }
+    }
+    let got = w.take()
+    if gotErr != wantErr {
+      bad.push("${desc}: error ${gotErr.quote()} want ${wantErr.quote()}")
+    }
+    if got != want {
+      bad.push("${desc}: text ${got.quote()} want ${want.quote()}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "as Go's TestProcInstEncodeToken: the xml target only as the first token (task #1695)" {
+  var w = writer()
+  expect(w.token(Token.ProcInst(target: "xml", inst: "Instruction")).is_ok()) == true
+  expect(w.token(Token.ProcInst(target: "Target", inst: "Instruction")).is_ok()) == true
+  expect(w.token(Token.ProcInst(target: "xml", inst: "Instruction")).is_ok()) == false
+}
+
+test "as Go's TestDecodeEncode: decoded tokens encode back (task #1695)" {
+  let doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<?Target Instruction?>\n<root>\n</root>\n"
+  var w = writer()
+  for t in tokens(doc).or_fault("the document") {
+    match w.token(t) {
+      Ok(_) => {}
+      Err(e) => fault("EncodeToken: ${e.display()}")
+    }
+  }
+  expect(w.take().is_empty()) == false
+}
+
+test "as Go's TestTrailingRawToken: trailing space after the root is not an error (task #1695)" {
+  expect(raw_tokens("<FOO></FOO>  ").is_ok()) == true
+}
+
+test "as Go's TestEscapeTextInvalidChar: a NUL becomes the replacement char (task #1695)" {
+  expect(escape("A \u{0} terminated string.")) == "A \u{FFFD} terminated string."
+}
+
+test "as Go's TestMalformedComment: parse refuses a bad comment (task #1695)" {
+  for doc in ["<X><!-- a---></X>", "<X><!-- -- --></X>", "<X><!-- a--b --></X>", "<X><!------></X>"] {
+    expect(parse(doc).is_ok()) == false
+  }
+}
+
+test "as Go's TestIsValidDirective: a directive through the writer (task #1695)" {
+  let ok = ["<>", "< < > >", "<!DOCTYPE '<' '>' '>' <!--nothing-->>", "<!DOCTYPE doc [ <!ELEMENT doc ANY> <!ELEMENT doc ANY> ]>", "<!DOCTYPE doc [ <!ELEMENT doc \"ANY> '<' <!E\" LEMENT '>' doc ANY> ]>", "<!DOCTYPE doc <!-- just>>>> a < comment --> [ <!ITEM anything> ] >"]
+  let ko = ["<", ">", "<!--", "-->", "< > > < < >", "<!dummy <!-- > -->", "<!DOCTYPE doc '>", "<!DOCTYPE doc '>'", "<!DOCTYPE doc <!--comment>"]
+  for s in ok {
+    var w = writer()
+    expect(w.token(Token.Directive(s)).is_ok()) == true
+  }
+  for s in ko {
+    var w = writer()
+    expect(w.token(Token.Directive(s)).is_ok()) == false
+  }
+}
+
+// Go's encoding/xml tests (go1.26.11), the rest, naming what they need.
+// Ported above: go: TestEncodeToken TestProcInstEncodeToken TestDecodeEncode
+// TestTrailingRawToken TestEscapeTextInvalidChar TestMalformedComment
+// TestIsValidDirective. Ported by the derive property in
+// std/testing_test.xo: go: TestMarshalZeroValue TestUnmarshalWhitespaceValues
+// TestUnmarshalWhitespaceAttrs.
+//
+// go: TestCopyTokenCharData TestCopyTokenStartElement TestCopyTokenComment
+//   CopyToken: a std Token owns its strings and attributes, so there is no
+//   shared buffer to copy.
+// go: TestDecodeElementDepthBypass TestDecodeElementRecursion TestRecursiveUnmarshalInterfaceDepth TestUnmarshalXMLRawToken TestUnmarshaler
+//   the UnmarshalXML hook and its recursion and depth limits: derive Xml
+//   has no custom unmarshaler.
+// go: TestDecodeNilToken TestNewTokenDecoderIdempotent TestWrapDecoder TestTokenUnmarshaler
+//   xml.TokenReader and NewTokenDecoder: std/xml reads text, not a token
+//   source, so a nil token stream or a token-mapping decoder has no form.
+// go: TestEncodeXMLNS TestMarshalNS TestMarshalNSAttr TestUnmarshalNSAttr TestUnmarshalFeed
+//   namespace tags and the XMLName root field: xmlcodec says names and
+//   attributes have no namespace, and derive Xml takes the root name from
+//   the type.
+// go: TestEscapeTextIOErrors
+//   EscapeText's io.Writer error: escape returns a Str and cannot fail.
+// go: TestMarshalErrors TestMarshalWriteErrors TestMarshalWriteIOErrors TestMarshalFlush TestStructPointerMarshal
+//   xml.Marshal's reflect type errors and its io.Writer (a write limit, a
+//   flush): encode_value takes a value and returns a Str.
+// go: TestMarshalIndent
+//   MarshalIndent over Go tags: XMLName, ",innerxml" and ",any" have no
+//   derive Xml spelling (indent itself is encode_value's).
+// go: TestRawTokenAltEncoding TestRawTokenAltEncodingNoConverter
+//   Decoder.CharsetReader: std/xml reads UTF-8 only.
+// go: TestSimpleUseOfEncodeToken
+//   token values of another type: the Token enum refuses them at compile
+//   time, where Go's EncodeToken rejects a *StartElement or a stray type.
+// go: TestUnmarshalBadPaths
+//   Go's runtime "a>b>c" path validation: derive Xml's paths are checked
+//   when the program is compiled.
+// go: TestUnmarshalIntoInterface TestUnmarshalIntoNil TestUnmarshalWithoutNameType
+//   an `any` field, a nil destination pointer and an XMLName field with no
+//   type: derive Xml decodes into the declared field types (decode returns
+//   the value, so there is no nil destination).

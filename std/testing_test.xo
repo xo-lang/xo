@@ -2535,6 +2535,9 @@ test "std/big's BigInt is Go's math/big" for g: Gen {
 // generated (fields in any order, repeated, missing and unknown, comments,
 // CDATA, bad values, cuts, the hostile dictionary's numbers) and asks
 // internal/goref/xmlcodec for Go's Unmarshal, Marshal and MarshalIndent.
+// Go's TestMarshalZeroValue (an absent optional field), TestUnmarshal-
+// WhitespaceValues and TestUnmarshalWhitespaceAttrs (spaces around numbers,
+// booleans and attribute values) are drawn here.
 // It lives here because the code derive Xml generates imports
 // std/xmlcodec, so std/xmlcodec's own tests cannot derive it.
 
