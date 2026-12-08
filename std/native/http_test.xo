@@ -5552,3 +5552,25 @@ test "timeout_handler passes a quick answer and times out a slow one, as Go's Te
     expect(slow.header("Content-Type")) == Some("text/html; charset=utf-8")
   }
 }
+
+// net/http's TestServerReadHeaderTimeoutIsCleared (go1.26.11, task #1652
+// part 37): the read header timeout covers the request head only, so a
+// response that keeps writing past it after a flush is not cut off.
+test "a flushed response outlives the read header timeout, as Go's TestServerReadHeaderTimeoutIsCleared" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let clock = os.clock
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) -> http.Response uses clock {
+    http.stream(200, fn(w) uses clock {
+      w.flush()?
+      clock.sleep(600ms)
+      w.write("ok".bytes())?
+    })
+  })
+  let h = http.server(l, r).with_read_header_timeout(200ms)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).get("http://${h.addr()}/").or_fault("get")
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "ok")
+  }
+}
