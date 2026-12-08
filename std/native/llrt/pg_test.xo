@@ -1978,3 +1978,74 @@ test "a fake server: a text[] parameter's Bind is pgtype's text array, its value
     s.cancel()
   }
 }
+
+/// fk_serve for a round trip: the first Bind parameter's bytes are kept
+/// and answered as the Execute's one column of the given array OID.
+fn fk_echo_server(echo: Mutex[List[Bytes]], oid: Int) -> fn(Str, Bytes) -> Bytes uses sync {
+  fn(kind, body) {
+    match kind {
+      "P" => fk_m("1", b"")
+      "B" => {
+        let (_, at) = fk_cstr_at(body, 0)
+        let (_, at2) = fk_cstr_at(body, at)
+        let nf = fk_get32(b"\x00\x00" + body[at2..at2 + 2], 0)
+        var at3 = at2 + 2 + 2 * nf
+        let np = fk_get32(b"\x00\x00" + body[at3..at3 + 2], 0)
+        at3 += 2
+        var v = b""
+        if np > 0 {
+          let n = fk_get32(body, at3)
+          at3 += 4
+          if n != 4294967295 {
+            v = body[at3..at3 + n]
+          }
+        }
+        echo.with(fn(var xs) { xs.push(v) })
+        fk_m("2", b"")
+      }
+      "D" => if body[0..1] == b"S" {
+        fk_m("t", fk_be16(1) + fk_be32(oid)) + fk_row_desc([("a", oid)])
+      } else {
+        fk_row_desc([("a", oid)])
+      }
+      "E" => {
+        let v = echo.with_read(fn(xs) { if xs.is_empty() { "" } else { xs[xs.len() - 1].to_str() ?? "" } })
+        fk_data_row([Some(v)]) + fk_complete("SELECT 1")
+      }
+      "C" => fk_m("3", b"")
+      "S" => fk_ready()
+      "Q" => fk_complete("SELECT 1") + fk_ready()
+      _ => b""
+    }
+  }
+}
+
+// go: TestArrayCodecFlatArrayString
+test "a fake server: a text[] parameter echoed back decodes to the array sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1009)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.array([sql.str("has space"), sql.str("two words"), sql.str("nospaces")])
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestUintArrayRoundTrip
+test "a fake server: an int8[] parameter echoed back decodes to the array sent, a NULL element included" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1016)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.array([sql.int(0), sql.null(), sql.int(4294967295)])
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
