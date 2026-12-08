@@ -23,10 +23,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strconv"
 	"strings"
+	"testing/fstest"
+	"time"
 	"unicode/utf8"
 )
 
@@ -156,6 +159,204 @@ func unzip(data []byte, max int64) ([]entry, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// renderEntries is the entry list as "path:size:dir" joined by ",", the
+// part of an entry both std and go express.
+func renderEntries(es []entry) string {
+	var parts []string
+	for _, e := range es {
+		kind := "f"
+		if e.isDir {
+			kind = "d"
+		}
+		parts = append(parts, fmt.Sprintf("%s:%d:%s", e.path, len(e.data), kind))
+	}
+	return strings.Join(parts, ",")
+}
+
+// zipentries reads the archive with std's entry rules and renders it.
+func zipentries(b []byte) string {
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	var es []entry
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			return "err " + err.Error()
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			return "err " + err.Error()
+		}
+		es = append(es, entry{path: strings.TrimSuffix(f.Name, "/"), data: data, isDir: f.FileInfo().IsDir()})
+	}
+	return renderEntries(es)
+}
+
+// ziptime is go's TestWriterTime archive: one entry whose time carries a
+// -7h zone, byte for byte.
+func ziptime() string {
+	var buf bytes.Buffer
+	h := &zip.FileHeader{Name: "test.txt", Modified: time.Date(2017, 10, 31, 21, 11, 57, 0, time.FixedZone("", -7*60*60))}
+	w := zip.NewWriter(&buf)
+	if _, err := w.CreateHeader(h); err != nil {
+		return "err " + err.Error()
+	}
+	if err := w.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	// read the archive back and answer its entry's time, as std's reader
+	// names it: the MS-DOS time and the extended timestamp round trip to
+	// the same instant
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	f := zr.File[0]
+	return fmt.Sprintf("%s %d", f.Name, f.Modified.UnixNano())
+}
+
+// zipcopy writes two files, copies them into a second archive, and renders
+// the copy, as go's TestWriterCopy does.
+func zipcopy() string {
+	var a bytes.Buffer
+	w := zip.NewWriter(&a)
+	for _, f := range []struct {
+		name, data string
+	}{{"a.txt", "hello"}, {"dir/b", "x"}} {
+		fw, err := w.CreateHeader(&zip.FileHeader{Name: f.name, Method: zip.Deflate})
+		if err != nil {
+			return "err " + err.Error()
+		}
+		if _, err := fw.Write([]byte(f.data)); err != nil {
+			return "err " + err.Error()
+		}
+	}
+	if err := w.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	ar, err := zip.NewReader(bytes.NewReader(a.Bytes()), int64(a.Len()))
+	if err != nil {
+		return "err " + err.Error()
+	}
+	var b bytes.Buffer
+	bw := zip.NewWriter(&b)
+	for _, f := range ar.File {
+		if err := bw.Copy(f); err != nil {
+			return "err " + err.Error()
+		}
+	}
+	if err := bw.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	return zipentries(b.Bytes())
+}
+
+// zipoffset writes two files at a 9 byte offset and renders the archive as
+// go's Reader sees it, as go's TestWriterOffset does.
+func zipoffset() string {
+	var buf bytes.Buffer
+	buf.Write([]byte{1, 2, 3, 1, 2, 3, 1, 2, 3})
+	w := zip.NewWriter(&buf)
+	w.SetOffset(9)
+	for _, f := range []struct {
+		name, data string
+	}{{"a.txt", "hello"}, {"b", "x"}} {
+		fw, err := w.CreateHeader(&zip.FileHeader{Name: f.name, Method: zip.Deflate})
+		if err != nil {
+			return "err " + err.Error()
+		}
+		if _, err := fw.Write([]byte(f.data)); err != nil {
+			return "err " + err.Error()
+		}
+	}
+	if err := w.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	return zipentries(buf.Bytes())
+}
+
+// ustarlong writes and rereads one entry whose path needs the USTAR prefix
+// split, as go's TestUSTARLongName does.
+func ustarlong() string {
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	h := &tar.Header{Name: strings.Repeat("d", 60) + "/" + strings.Repeat("e", 60) + "/file.txt", Mode: 0o644, Size: 1}
+	if err := w.WriteHeader(h); err != nil {
+		return "err " + err.Error()
+	}
+	if _, err := w.Write([]byte("x")); err != nil {
+		return "err " + err.Error()
+	}
+	if err := w.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	tr := tar.NewReader(bytes.NewReader(buf.Bytes()))
+	th, err := tr.Next()
+	if err != nil {
+		return "err " + err.Error()
+	}
+	return th.Name
+}
+
+// taraddfs writes a small tree with go's Writer.AddFS and renders it, as
+// go's TestWriterAddFS does.
+func taraddfs() string {
+	tree := fstest.MapFS{
+		"a.txt":   {Data: []byte("hello")},
+		"d":       {Mode: fs.ModeDir | 0o755},
+		"d/b.txt": {Data: []byte("x")},
+	}
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	if err := w.AddFS(tree); err != nil {
+		return "err " + err.Error()
+	}
+	if err := w.Close(); err != nil {
+		return "err " + err.Error()
+	}
+	// untar with std's rules, rendered like renderEntries
+	r := tar.NewReader(bytes.NewReader(buf.Bytes()))
+	var es []entry
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "err " + err.Error()
+		}
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return "err " + err.Error()
+		}
+		es = append(es, entry{path: strings.TrimSuffix(h.Name, "/"), data: data, isDir: h.Typeflag == tar.TypeDir})
+	}
+	return renderEntries(es)
+}
+
+// zipdirwrite writes to a directory entry, as go's TestWriterDir does: the
+// empty write is fine and the second fails.
+func zipdirwrite() string {
+	w := zip.NewWriter(io.Discard)
+	dw, err := w.Create("dir/")
+	if err != nil {
+		return "err " + err.Error()
+	}
+	if _, err := dw.Write(nil); err != nil {
+		return "err " + err.Error()
+	}
+	if _, err := dw.Write([]byte("hello")); err == nil {
+		return "no error"
+	} else if strings.Contains(err.Error(), "write to directory") {
+		return "write to directory"
+	} else {
+		return "err " + err.Error()
+	}
 }
 
 // atoi is b as an int, 0 when it is not one.
@@ -299,6 +500,18 @@ func main() {
 			a = zipflags(string(b))
 		case f[1] == "zipcommentlen":
 			a = zipcomment(strings.Repeat("a", atoi(string(b))))
+		case f[1] == "ziptime":
+			a = ziptime()
+		case f[1] == "zipcopy":
+			a = zipcopy()
+		case f[1] == "zipoffset":
+			a = zipoffset()
+		case f[1] == "ustarlong":
+			a = ustarlong()
+		case f[1] == "taraddfs":
+			a = taraddfs()
+		case f[1] == "zipdirwrite":
+			a = zipdirwrite()
 		default:
 			err = errors.New("kind")
 		}

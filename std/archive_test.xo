@@ -1,3 +1,16 @@
+// Go's archive tests ported as rows of
+// internal/stdtest/testdata/corpus/archivegotests (scripts/archivegotests):
+// TestReadTruncation, TestWriterComment, TestWriterUTF8,
+// TestWriterDirAttributes, TestOpenReaderInsecurePath, TestWriterTime,
+// TestWriterCopy, TestWriterOffset and TestUSTARLongName.
+// The AddFS tests run in internal/stdtest/testdata/corpus/archive, whose
+// add_fs tests compare Go's Writer.AddFS archives byte for byte:
+// go: TestWriterAddFS TestWriterAddFSNonRegularFiles zip.TestWriterAddFS zip.TestFSWalkBadFile
+// zip.TestWriterDir has no std surface: std's zip writer takes an entry's
+// data whole (archive.Entry), so there is no writer object to write into a
+// directory; create() with a trailing slash names a file.
+// go: zip.TestWriterDir
+//
 // Go's archive/tar and archive/zip tests that std/archive cannot express,
 // cited so scripts/gotestparity names them. The tables that can run are in
 // internal/stdtest/testdata/corpus/archivegotests (scripts/archivegotests):

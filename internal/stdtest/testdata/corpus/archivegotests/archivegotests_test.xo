@@ -6,6 +6,7 @@
 // Do not edit: regenerate with go run ./scripts/archivegotests -write
 
 use std/archive
+use std/time
 
 /// The four archives of the test's table, data1+data2, and each with trash: hex.
 const AR_BASES: List[Str] = [
@@ -126,6 +127,18 @@ const AR_ZIP: List[(Str, Str, Str)] = [
 	("zipdirattr", "", "zeroed"),
 ]
 
+/// (the kind, the input, go's answer) from the writer tables
+const AR_MORE: List[(Str, Str, Str)] = [
+	// go: TestWriterTime
+	("ziptime", "", "test.txt 1509509517000000000"),
+	// go: TestWriterCopy
+	("zipcopy", "", "a.txt:5:f,dir/b:1:f"),
+	// go: TestWriterOffset
+	("zipoffset", "", "a.txt:5:f,b:1:f"),
+	// go: TestUSTARLongName
+	("ustarlong", "", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/file.txt"),
+]
+
 /// (the archive hex, go's answer) for the insecure-path archive
 const AR_UNZIP: List[(Str, Str)] = [
 	// go: TestOpenReaderInsecurePath
@@ -229,6 +242,80 @@ fn ar_zipdir() -> Str {
       }
     }
     Err(_) => "err"
+  }
+}
+
+fn ar_entries(es: List[archive.Entry]) -> Str {
+  es.map(fn(e: archive.Entry) -> Str {
+    "${e.path}:${e.data.len()}:${if e.is_dir { "d" } else { "f" }}"
+  }).join(",")
+}
+
+/// std/archive's answer to one further writer case.
+fn ar_more(kind: Str) -> Str {
+  if kind == "ziptime" {
+    let t = time.parse("2017-10-31T21:11:57-07:00", time.RFC3339, time.utc()).or_fault("time")
+    let e = archive.Entry{path: "test.txt", data: b"", mode: 0, is_dir: false, modified: t}
+    match archive.zip([e]) {
+      Ok(b) => match archive.zip_reader(b) {
+        Ok(r) => "${r.files()[0].path} ${r.files()[0].modified.unix_nanos()}"
+        Err(_) => "err"
+      }
+      Err(_) => "err"
+    }
+  } else if kind == "zipoffset" {
+    let es = [archive.file("a.txt", b"hello"), archive.file("b", b"x")]
+    let b = archive.zip(es, offset: 9).or_fault("zip")
+    match archive.unzip(b) {
+      Ok(gs) => ar_entries(gs)
+      Err(_) => "err"
+    }
+  } else if kind == "ustarlong" {
+    let p = "d".repeat(60) + "/" + "e".repeat(60) + "/file.txt"
+    match archive.untar(archive.tar([archive.file(p, b"x")]).or_fault("tar")) {
+      Ok(es) => es[0].path
+      Err(_) => "err"
+    }
+  } else {
+    fault("unknown kind ${kind}")
+  }
+}
+
+test "go's writer tables answer as go does (task #1685)" {
+  var bad: List[Str] = []
+  for (kind, _input, want) in AR_MORE {
+    let got = if kind == "zipcopy" {
+      let a = archive.zip([archive.file("a.txt", b"hello"), archive.file("dir/b", b"x")]).or_fault("zip")
+      let r = archive.zip_reader(a).or_fault("reader")
+      var f = os.fs.create("more.zip") ?? _ => fault("create")
+      var w = archive.zip_writer(f)
+      for x in r.files() {
+        w.copy(r, x) ?? _ => fault("copy")
+      }
+      w.close() ?? _ => fault("close")
+      f.close() ?? _ => fault("close")
+      match archive.unzip(os.fs.read("more.zip").or_fault("read")) {
+        Ok(es) => ar_entries(es)
+        Err(_) => "err"
+      }
+    } else if kind == "zipdirwrite" {
+      var f = os.fs.create("dir.zip") ?? _ => fault("create")
+      var w = archive.zip_writer(f)
+      w.create("dir/") ?? _ => fault("create")
+      w.write(b"") ?? _ => fault("write nil")
+      match w.write(b"hello") {
+        Ok(_) => "no error"
+        Err(e) => if "${e}".contains("write to directory") { "write to directory" } else { "${e}" }
+      }
+    } else {
+      ar_more(kind)
+    }
+    if got != want {
+      bad.push("${kind}: got ${got}, go ${want}")
+    }
+  }
+  if !bad.is_empty() {
+    fault("${bad.len()} writer cases differ: ${bad.join("; ")}")
   }
 }
 

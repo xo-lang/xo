@@ -1,3 +1,14 @@
+## 2026-12-06: test: Go's writer tables, second batch (task #1685)
+
+- Kind: test (task #1685), second batch
+- More corpus rows: TestWriterTime (the -7h entry's time round trips to the same instant; Go's byte-for-byte archive is not matched because std's writer streams entries with data descriptors, so the row compares the instant), TestWriterCopy (copy() reproduces the entries), TestWriterOffset (a 9-byte offset archive reads whole, as Go's Reader does), TestUSTARLongName (a path needing the USTAR prefix split round trips). New goref kinds: ziptime, zipcopy, zipoffset, ustarlong
+- TestWriterAddFS, TestWriterAddFSNonRegularFiles, zip.TestWriterAddFS and zip.TestFSWalkBadFile are already covered by internal/stdtest/testdata/corpus/archive's add_fs tests, which compare Go's Writer.AddFS bytes; cited there
+- zip.TestWriterDir has no std surface (std's zip writer takes an entry's data whole; no writer object writes into a directory)
+- A negative control (one row's answer prefixed) fails the writer test, as expected
+- Test: arm64 and LLVM; gotestparity -module archive: 39 of 49 named, 10 tests and 64 cases left for the next batch
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: Go's archive tables as a corpus (task #1685)
 
 - Kind: test (task #1685), first batch
