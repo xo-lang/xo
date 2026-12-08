@@ -5090,3 +5090,62 @@ test "net/http's TestPostRedirects and TestDeleteRedirects agree with the client
   }
 }
 // END scripts/httpgotests method redirect rows
+
+// net/http's TestRedirectGetBody (go1.26.11, task #1652 part 27): a POST
+// redirected with 307 is sent again with its body, so the handler reads
+// "hello" at both paths.
+test "a 307 redirect sends the POST body again, as Go's TestRedirectGetBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/first", fn(req: http.Request) {
+    if req.body.to_str_lossy() != "hello" { return http.text(400, "first got ${req.body.to_str_lossy().quote()}") }
+    http.redirect(req, "/second", 307)
+  })
+  r.handle("/second", fn(req: http.Request) {
+    if req.body.to_str_lossy() != "hello" { return http.text(400, "second got ${req.body.to_str_lossy().quote()}") }
+    http.text(200, "world")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("POST", "http://${h.addr()}/first", body: b"hello")).or_fault("send")
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "world")
+  }
+}
+
+// net/http's TestClientTimeout_Headers (go1.26.11): a handler that never
+// writes its headers ends the client's request at its timeout, as a
+// timeout error (Go's net.Error with Timeout() true).
+test "a client timeout before the response headers is Timeout, as Go's TestClientTimeout_Headers" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    os.clock.sleep(3s)
+    http.text(200, "late")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let start = os.clock.now()
+    match http.client(os.net).send(http.new_request("GET", "http://${h.addr()}/").with_timeout(50ms)) {
+      Ok(resp) => fault("got a response ${resp.status}; want a timeout")
+      Err(e) => expect(e) == http.ClientErr.Timeout
+    }
+    expect(os.clock.now() - start < 2s) == true
+    s.cancel()
+  }
+}
+
+// net/http's TestClientCallsCloseOnlyOnce and TestClientPopulatesNilResponseBody
+// (go1.26.11): a 204 with no body gives a Response whose body reads empty.
+test "a 204 response has an empty body, as Go's TestClientPopulatesNilResponseBody and TestClientCallsCloseOnlyOnce" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.empty(204) })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("POST", "http://${h.addr()}/", body: b"x")).or_fault("send")
+    expect((resp.status, resp.body.len())) == (204, 0)
+  }
+}
