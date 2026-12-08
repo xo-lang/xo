@@ -7,8 +7,12 @@
 //
 // Rows below: TestServerNoDate (a Response with `Date: ""` sends no Date),
 // TestRequestBodyLimit (max_body answers 413 `http: request body too
-// large`) and TestServerTimeouts (with_read_timeout closes a silent
-// connection; the test's WriteTimeout half has no std counterpart).
+// large`), TestServerTimeouts (with_read_timeout closes a silent
+// connection; the test's WriteTimeout half has no std counterpart),
+// TestHTTP10KeepAlive304Response and TestHandlersCanSetConnectionClose10
+// (raw HTTP/1.0 connections: 304 keeps the connection, a Response's
+// `Connection: close` closes it) and TestHTTP2UpgradeClosesConnection
+// (a PRI preface without h2c is a 400 and the connection closes).
 //
 // Cited, with the reason:
 //   TestAutomaticHTTP2_ListenAndServe,
@@ -57,8 +61,7 @@
 //   with_idle_timeout; there is no write timeout, per-stream h2 deadline
 //   or TLS handshake timeout, and a handler is not told a deadline error.
 //   TestHandlerSetTransferEncodingChunked, TestHandlerSetTransferEncodingGzip,
-//   TestHandlerSetsBodyNil, TestHandlersCanSetConnectionClose10,
-//   TestHTTP10KeepAlive304Response, TestIdentityResponse,
+//   TestHandlerSetsBodyNil, TestIdentityResponse,
 //   TestServerBufferedChunking, TestResponseWriterWriteString,
 //   TestServerContentType, TestHeadReaderFrom, TestServerReaderFromOrder,
 //   TestServerMaxBytesHeaderRace, TestServerEmptyBodyRace,
@@ -81,7 +84,7 @@
 //   with or without its trailing slash and does not ServeMux-redirect
 //   (probe: a /dir/ route answers /dir with 200; //clean serves 200);
 //   HandleFunc's nil handler and StripPrefix have no counterpart.
-//   TestHTTP2UpgradeClosesConnection, TestServerHandlersCanHandleH2PRI:
+//   TestServerHandlersCanHandleH2PRI:
 //   h2c is prior knowledge (Client/Server.with_protocols), not the
 //   HTTP/1.1 Upgrade or a PRI * handler entry.
 //   TestServeTLS, TestServerTLSNextProtos: TLS is with_tls([cert]) and
@@ -165,6 +168,74 @@ test "a silent connection is closed by with_read_timeout" uses (net, clock) {
     raw.close()
     expect((got.is_none(), os.clock.now() - t0 >= 150ms)) == (true, true)
     expect(c.get("${base}/ok").or_fault("second").status) == 200
+    l.close()
+    s.cancel()
+  }
+}
+
+/// Two 304 responses on one HTTP/1.0 keep-alive connection stay open, as
+/// serve_test.go's TestHTTP10KeepAlive304Response.
+// go: TestHTTP10KeepAlive304Response
+test "a 304 keeps an HTTP/1.0 keep-alive connection open" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) { http.empty(304) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    let req = "GET / HTTP/1.0\r\nConnection: keep-alive\r\nIf-Modified-Since: Mon, 02 Jan 2006 15:04:05 GMT\r\n\r\n"
+    c.write(req.bytes()).or_fault("write 1")
+    let r1 = c.read(200).or_fault("read 1") ?? b""
+    c.write(req.bytes()).or_fault("write 2")
+    let r2 = c.read(200).or_fault("read 2") ?? b""
+    c.close()
+    expect(r1.to_str_lossy().starts_with("HTTP/1.0 304 Not Modified")) == true
+    expect(r2.to_str_lossy().starts_with("HTTP/1.0 304 Not Modified")) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A Response's `Connection: close` closes an HTTP/1.0 keep-alive
+/// connection, as serve_test.go's TestHandlersCanSetConnectionClose10.
+// go: TestHandlersCanSetConnectionClose10
+test "a Response Connection close closes an HTTP/1.0 connection" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /close", fn(req) { http.Response{status: 200, headers: {"Connection": "close"}, body: b"bye"} })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    c.write("GET /close HTTP/1.0\r\nConnection: keep-alive\r\n\r\n".bytes()).or_fault("write")
+    let r = c.read(200).or_fault("read") ?? b""
+    let end = c.read(10).or_fault("read end")
+    c.close()
+    expect(r.to_str_lossy().starts_with("HTTP/1.0 200 OK")) == true
+    expect(end.is_none()) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A PRI preface to a server not speaking h2c is a 400 and the connection
+/// closes, as serve_test.go's TestHTTP2UpgradeClosesConnection.
+// go: TestHTTP2UpgradeClosesConnection
+test "a PRI preface without h2c gets 400 and a close" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").or_fault("write")
+    let r = c.read(200).or_fault("read") ?? b""
+    let end = c.read(10).or_fault("read end")
+    c.close()
+    expect(r.to_str_lossy().starts_with("HTTP/1.1 400 Bad Request")) == true
+    expect(end.is_none()) == true
     l.close()
     s.cancel()
   }
