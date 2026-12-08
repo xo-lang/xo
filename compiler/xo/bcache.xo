@@ -664,10 +664,11 @@ const STD_SUM_VERSION = "xo std sum v4 (interfaces from tokens, per file)"
 /// differs or that changed in the last 2 s (a change within one clock
 /// tick): an edit to one std file parsed every std file again, 0.8 to
 /// 1.9 s of the next build (2026-10-21).
-fn std_tree_sum(os: Os, dir: Str, cache: Str) -> Str {
+fn std_tree_sum(os: Os, dir: Str, cache: Str) -> (Str, Map[Str, Str]) {
+  var per: Map[Str, Str] = {}
   let all = match os.fs.walk(dir) {
     Ok(fs) => fs
-    Err(_) => return ""
+    Err(_) => return ("", per)
   }
   let memo = "${cache}/stdsums/${crypto.sha256(dir.bytes()).to_hex()[0..32]}"
   var known: Map[Str, (Str, Str)] = {}
@@ -712,11 +713,12 @@ fn std_tree_sum(os: Os, dir: Str, cache: Str) -> Str {
         // the tokens alone (iface_text_lex): a parse of every std file
         // took 0.8 to 1.9 s of a cold build (2026-10-21)
         Ok(b) => fh = crypto.sha256(parser.iface_text_lex(b)).to_hex()
-        Err(_) => return ""
+        Err(_) => return ("", per)
       }
       changed = true
     }
     h.write_str("${rel} ${fh}\n")
+    per[rel] = fh
     if !fresh_edit {
       out.write("${rel} ${st} ${fh}\n")
     }
@@ -727,7 +729,69 @@ fn std_tree_sum(os: Os, dir: Str, cache: Str) -> Str {
   if (changed || known.len() != files.len()) && !cache.is_empty() && next != old {
     cache_put(os, memo, next.bytes())
   }
-  crypto.sha256(h.freeze()).to_hex()
+  (crypto.sha256(h.freeze()).to_hex(), per)
+}
+
+/// std_tree_sum of c's std when every std file c read has the interface
+/// the sum hashed for it, else "" (std's bodies are then keyed by c's
+/// interface closure, as a program module's: ssa fe_keys). The sum reads
+/// std from disk after c did, so a std file edited in between (a rebase
+/// or checkout under a running build) gave bodies lowered against the old
+/// std the new std's key, and a later build of the new std replayed them:
+/// its calls of a function whose parameters changed failed XO1510 (task
+/// #1810: std/log's `uses caller`, 0bb60ddb18, in golden grpc_connect;
+/// TestFeCacheStdEditDuringBuild). A build that read the old std's sum
+/// while c read the new one replayed the old std's entries the same way.
+fn std_sum_checked(os: Os, c: check.Checker, dir: Str, phases: Bool) -> Str {
+  let root = c.std_root().trim_suffix("/")
+  let (sum, per) = std_tree_sum(os, root, dir)
+  if sum.is_empty() {
+    return ""
+  }
+  var n = 0
+  var other = 0
+  var first_other = ""
+  var why = ""
+  for f in c.files {
+    if f.generated || f.iface.is_empty() || f.module < 0 || f.module >= c.mods.len() {
+      continue
+    }
+    let md = c.mods[f.module]
+    if !(md.is_std || md.is_prelude || md.native) {
+      continue
+    }
+    // the checker names std's files "std/REL" (or by the root itself)
+    let rel = match f.path.cut_prefix("${root}/") ?? f.path.cut_prefix("std/") {
+      Some(r) => r
+      None => {
+        other += 1
+        if first_other.is_empty() {
+          first_other = f.path
+        }
+        continue
+      }
+    }
+    n += 1
+    if why.is_empty() {
+      match per.get(rel) {
+        Some(h) => {
+          if h != f.iface {
+            why = "${rel}: interface ${f.iface[0..12.min(f.iface.len())]}, on disk ${h[0..12]}"
+          }
+        }
+        None => why = "${rel}: not on disk"
+      }
+    }
+  }
+  if phases {
+    // the files outside std's root: none expected (a nonzero count once
+    // hid the check: the checker names std's files "std/REL")
+    os.stdio.eprintln("cache fe: std sum checked ${n} files, ${other} outside ${root}${if first_other.is_empty() { "" } else { " (${first_other})" }}${if why.is_empty() { "" } else { "; std changed during the build (${why}): std bodies keyed by this build's interfaces" }}")
+  }
+  if !why.is_empty() {
+    return ""
+  }
+  sum
 }
 
 /// The program c checked, for the front end cache's hint: its root
@@ -930,7 +994,18 @@ fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bo
   var fe = ssa.FeCache{on: true, cover: !cover.is_empty(), itab: itab, verify: backend_cache_mode(os) == "verify", break_name: os.env.get("XO_FE_BREAK") ?? "", recorder: self_id(os), spec_jobs: fe_spec_jobs(os), spec_auto: Int.parse(os.env.get("XO_FE_SPEC") ?? "") == None, spec_wait: (os.env.get("XO_FE_SPEC_WAIT") ?? "") == "1", spec_verify: (os.env.get("XO_FE_SPEC_VERIFY") ?? "") == "1", spec_diag: (os.env.get("XO_FE_SPEC_DIAG") ?? "") == "1"}
   // separate compilation keys no std body (ssa fe_keys), so std's sum,
   // which parses every std file the memo lacks, is not needed
-  let std_sum = if ssa.fe_std_keyed(c) { std_tree_sum(os, c.std_root(), dir) } else { "" }
+  // XO_FE_STD_SWAP=FROM=TO (tests, task #1810): FROM's bytes written over
+  // TO after the check read std, as a rebase under a running build
+  if let Some(sw) = os.env.get("XO_FE_STD_SWAP") {
+    let p = sw.split("=")
+    if p.len() == 2 {
+      match os.fs.read(p[0]) {
+        Ok(b) => os.fs.write(p[1], b).ignore_err("the test then sees no swap")
+        Err(_) => {}
+      }
+    }
+  }
+  let std_sum = if ssa.fe_std_keyed(c) { std_sum_checked(os, c, dir, phases) } else { "" }
   fe.keys = ssa.fe_keys(c, "${id}\n${fe_settings(c, root, tests, release, real, tgoos, tgoarch, wasm, nolibc, prof, trace, soft_cpu, heap_guard)}", root, stamp_root(root, stamps), std_sum)
   t = lap(os, phases, "fe.keys", t)
   // the own flags the last build of this program ended with (a hint):

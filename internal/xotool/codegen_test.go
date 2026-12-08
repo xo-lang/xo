@@ -153,6 +153,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_CACHE_COMPRESS":       {"none", ""},
 	"XO_CACHE_STATS":          {"none", ""}, // a summary of the build's cache file operations on standard error
 	"XO_FE_BREAK":             {"none", ""},
+	"XO_FE_STD_SWAP":          {"none", ""},
 	"XO_FE_KEEP_DIR":          {"none", ""},
 	"XO_BUILD_DIR":            {"none", ""},
 	"XO_BUILD_EACH_SWEEP":     {"none", ""}, // task #1208: 0 skips xo dev build-each's main heap sweep after each build
