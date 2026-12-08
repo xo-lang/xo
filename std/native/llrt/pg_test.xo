@@ -2399,5 +2399,5 @@ test "a refused connection string does not print its password" {
 //     TestParseConfigPrefersAppDataServiceFileOnWindows,
 //     TestParseConfigFallsBackToHomeDirServiceFileOnWindows
 //   - no min/max_protocol_version fields: TestParseConfigProtocolVersion
-//   - channel_binding is accepted as a key and ignored, so no binding
-//     modes: TestParseConfigChannelBinding
+//   - channel_binding: disable and prefer are accepted, require is refused
+//     (SCRAM-SHA-256-PLUS is not implemented): TestParseConfigChannelBinding
