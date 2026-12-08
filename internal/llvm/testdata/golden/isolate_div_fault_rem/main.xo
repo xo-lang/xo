@@ -1,0 +1,29 @@
+// A division that faults on its overflow check inside task.isolate, then
+// the remainder of the same operands in a second isolate (TestCABIDiff/
+// arm64, 2026-12-07): arm64 reused the first block's quotient for the
+// remainder, but the fault skipped the sdiv, so `Int.MIN % -1` read a
+// register never written (an address, not 0). The operands come from
+// text so no pass folds them.
+use std/task
+
+fn v(r: Result[Str, task.Isolated[()]]) -> Str {
+  match r {
+    Ok(s) => s
+    Err(task.Isolated.Faulted(info)) => "fault ${info.msg}"
+    Err(_) => "failed"
+  }
+}
+
+fn div_then_rem(a: Int, b: Int) -> Str {
+  let d = v(task.isolate(fn() -> Str ! () { "${a / b}" }))
+  let r = v(task.isolate(fn() -> Str ! () { "${a % b}" }))
+  "${d} | ${r}"
+}
+
+fn main(os: Os) {
+  let io = os.stdio
+  for t in ["-9223372036854775808 -1", "7 -1", "-9223372036854775807 -1", "9 4"] {
+    let f = t.split(" ")
+    io.println("${t}: ${div_then_rem(Int.parse(f[0]) ?? 0, Int.parse(f[1]) ?? 0)}")
+  }
+}

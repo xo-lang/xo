@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (arm64 backend; task #1683): `a % b` after `a / b` in the same function no longer reads an unwritten quotient when the division faulted on its overflow check inside `task.isolate`: `Int.MIN % -1` gave an address instead of 0. Since task #1578 (in v0.59.1).
 - Fix (std/http; task #1652): a client request with `Connection: close` closes its connection after the response instead of returning it to the idle pool, as Go's transport
 - Feature (std/http; ADR 0798, task #1678): Router host patterns (`example.com/path`, `GET api.example.com/{id}`) with Go ServeMux matching and redirects; `http.check_pattern` and `Router.try_handle`/`try_handle_stream` return a bad or conflicting pattern as `Err(http.PatternErr)` where `handle` faults
 - Test (std/url; task #1644): net/url's URL value tables (stringURLTests, TestURLRedacted, requritests) in the urlgotests corpus, with the reference agreeing with Go's own wants

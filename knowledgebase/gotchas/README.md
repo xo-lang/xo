@@ -1791,3 +1791,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [fault-sites-invoke.md](fault-sites-invoke.md): counting LLVM IR checks by `call` misses each invoke (functions with landing pads); use scripts/faultsites (Observed 2026-12-07)
 - [schedule-job-path-no-go-bin.md](schedule-job-path-no-go-bin.md): an xw schedule job's PATH has no ~/go/bin; publish.sh failed at gitleaks after a 9,855 s scan in three mirrorsync runs, now looks it up first (#1663)
 - [macho-diff-needs-nontemp-symbol.md](macho-diff-needs-nontemp-symbol.md): clang's Mach-O writer relocates a cross-section `.long A - B` only from a non-temporary symbol earlier in A's section; fault position texts moved out of __cstring (decision 0796, #1662)
+- [isolate-fault-skips-dominating-block.md](isolate-fault-skips-dominating-block.md): a fault task.isolate catches leaves a dominating block half run; arm64 reused an unwritten quotient (task #1683)

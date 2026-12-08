@@ -4630,7 +4630,8 @@ fn (var g: G) div_rem(v: Int) {
   // not a second division. This one's own checks have run (or b is
   // proven nonzero), so b != 0, and an arm64 sdiv of the minimum by -1
   // (the minimum) gives the remainder 0 Xo wants; a division that
-  // overflows faulted at its check
+  // overflows faulted at its check, and one with an overflow check is not
+  // recorded (a fault task.isolate catches goes on with no quotient)
   let key = "${g.f.arg(x.args, 0)}:${g.f.arg(x.args, 1)}"
   let (pq, pb) = g.divq.get(key) ?? (-1, -1)
   let prior = pq >= 0 && pb >= 0 && g.cur_sb >= 0 && dominates(g.proof.idom, pb, g.cur_sb)
@@ -4644,7 +4645,13 @@ fn (var g: G) div_rem(v: Int) {
       return
     }
     let q = g.def1(false, "${sdiv} $d0, $u0, $u1", [a, b])
-    if g.cur_sb >= 0 {
+    // not when its overflow check can fault: a fault task.isolate catches
+    // goes on past this block with q never written, and the dominator
+    // tree has no edge for that (TestCABIDiff/arm64: `a / b` faulting on
+    // the minimum by -1, then `a % b` in a second isolate printed an
+    // address, not 0). A later remainder divides again; a later quotient
+    // runs its own check before reusing one
+    if g.cur_sb >= 0 && !ochk {
       g.divq[key] = (q, g.cur_sb)
     }
     g.set(v, [q])
