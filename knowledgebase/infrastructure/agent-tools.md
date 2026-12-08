@@ -844,7 +844,8 @@ yourself.
   scripts/stdcov reads both: a module is features Proven only with no open
   gap and no done outside row left unpinned.
 - `go run ./scripts/stdcov -release [-minor=TAG] [-mode=hash]` (decision
-  0760, tasks #789 and #793): the release Proven check; each std module
+  0760, tasks #789 and #793; a report only since 0774, Proven an
+  internal quality bar and never a release-notes label, 0801): the release Proven check; each std module
   short of Proven at this commit (missing kind, failed result, own code
   changed since the evidence's `commit:` with comment, test and doc
   edits ignored (the module's own files by `xo api-diff` exit 0 with
