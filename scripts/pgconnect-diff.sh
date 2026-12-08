@@ -16,61 +16,69 @@
 #   md5        the md5 password exchange, on a second server started with
 #              POSTGRES_HOST_AUTH_METHOD=md5 and --auth-host=md5
 #
-#   scripts/pgconnect-diff.sh XO WORK [IMAGE]
+#   scripts/pgconnect-diff.sh XO WORK [IMAGE...]
 #
-# The container this script starts is removed by its ID when it ends; it
-# stops nothing else. Needs Docker and Go (the reference fetches pgx
+# Each IMAGE (default postgres:17-alpine postgres:14-alpine) runs once.
+# The containers this script starts are removed by their IDs when it ends;
+# it stops nothing else. Needs Docker and Go (the reference fetches pgx
 # v5.11.0 into the module cache once).
 set -euo pipefail
 XO=${1:?xo}
 WORK=${2:?work dir}
-IMAGE=${3:-postgres:17-alpine}
+shift 2
+IMAGES=("$@")
+[ ${#IMAGES[@]} -gt 0 ] || IMAGES=(postgres:17-alpine postgres:14-alpine)
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$WORK"
 (cd "$HERE/pgdiff/goconnect" && go build -mod=mod -o "$WORK/goconnect" .)
 "$XO" build -o "$WORK/xoconnect" "$HERE/pgdiff/xoconnect"
 status=0
-mid=""
-cid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -p 127.0.0.1::5432 "$IMAGE")
-trap 'docker rm -f "$cid" $mid >/dev/null 2>&1 || true' EXIT
-port=$(docker port "$cid" 5432 | head -1 | sed 's/.*://')
-base="postgres://app:pencil@127.0.0.1:$port/app"
-for _ in $(seq 1 60); do
-	"$WORK/goconnect" "$base?sslmode=disable" >/dev/null 2>&1 && break
-	sleep 0.5
+for img in "${IMAGES[@]}"; do
+	cid=""
+	mid=""
+	cid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -p 127.0.0.1::5432 "$img")
+	trap 'docker rm -f "$cid" $mid >/dev/null 2>&1 || true' EXIT
+	port=$(docker port "$cid" 5432 | head -1 | sed 's/.*://')
+	base="postgres://app:pencil@127.0.0.1:$port/app"
+	for _ in $(seq 1 60); do
+		"$WORK/goconnect" "$base?sslmode=disable" >/dev/null 2>&1 && break
+		sleep 0.5
+	done
+	name=$(echo "$img" | tr ':/' '__')
+	: >"$WORK/$name.want"
+	: >"$WORK/$name.got"
+	run() {
+		case_name=$1
+		dsn=$2
+		echo "$case_name $("$WORK/goconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/$name.want"
+		echo "$case_name $("$WORK/xoconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/$name.got"
+	}
+	run plain "$base?sslmode=disable"
+	run params "$base?sslmode=disable&application_name=myapp&search_path=myschema"
+	run badpass "postgres://app:wrong@127.0.0.1:$port/app?sslmode=disable"
+	run nodb "postgres://app:pencil@127.0.0.1:$port/nosuchdb?sslmode=disable"
+	run nouser "postgres://nosuchrole:pencil@127.0.0.1:$port/app?sslmode=disable"
+	run timeout "postgres://app:pencil@10.255.255.1:5432/app?sslmode=disable&connect_timeout=1"
+	# a second server whose host authentication is md5 (the image's
+	# default is scram-sha-256), so the md5 exchange runs on a real server
+	mid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -e POSTGRES_HOST_AUTH_METHOD=md5 -e POSTGRES_INITDB_ARGS=--auth-host=md5 -p 127.0.0.1::5432 "$img")
+	mport=$(docker port "$mid" 5432 | head -1 | sed 's/.*://')
+	mbase="postgres://app:pencil@127.0.0.1:$mport/app"
+	for _ in $(seq 1 60); do
+		"$WORK/goconnect" "$mbase?sslmode=disable" >/dev/null 2>&1 && break
+		sleep 0.5
+	done
+	run md5 "$mbase?sslmode=disable"
+	docker rm -f "$mid" >/dev/null 2>&1 || true
+	mid=""
+	if diff -u "$WORK/$name.want" "$WORK/$name.got" >"$WORK/$name.diff"; then
+		echo "pgconnect-diff $img: ok ($(wc -l <"$WORK/$name.want" | tr -d ' ') cases)"
+	else
+		echo "pgconnect-diff $img: DIFFERS ($WORK/$name.diff)"
+		status=1
+	fi
+	docker rm -f "$cid" >/dev/null 2>&1 || true
+	cid=""
+	trap - EXIT
 done
-: >"$WORK/connect.want"
-: >"$WORK/connect.got"
-run() {
-	name=$1
-	dsn=$2
-	echo "$name $("$WORK/goconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/connect.want"
-	echo "$name $("$WORK/xoconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/connect.got"
-}
-run plain "$base?sslmode=disable"
-run params "$base?sslmode=disable&application_name=myapp&search_path=myschema"
-run badpass "postgres://app:wrong@127.0.0.1:$port/app?sslmode=disable"
-run nodb "postgres://app:pencil@127.0.0.1:$port/nosuchdb?sslmode=disable"
-run nouser "postgres://nosuchrole:pencil@127.0.0.1:$port/app?sslmode=disable"
-run timeout "postgres://app:pencil@10.255.255.1:5432/app?sslmode=disable&connect_timeout=1"
-# a second server whose host authentication is md5 (the image's default is
-# scram-sha-256), so the md5 password exchange runs on a real server too
-mid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -e POSTGRES_HOST_AUTH_METHOD=md5 -e POSTGRES_INITDB_ARGS=--auth-host=md5 -p 127.0.0.1::5432 "$IMAGE")
-mport=$(docker port "$mid" 5432 | head -1 | sed 's/.*://')
-mbase="postgres://app:pencil@127.0.0.1:$mport/app"
-for _ in $(seq 1 60); do
-	"$WORK/goconnect" "$mbase?sslmode=disable" >/dev/null 2>&1 && break
-	sleep 0.5
-done
-run md5 "$mbase?sslmode=disable"
-docker rm -f "$mid" >/dev/null 2>&1 || true
-mid=""
-if diff -u "$WORK/connect.want" "$WORK/connect.got" >"$WORK/connect.diff"; then
-	echo "pgconnect-diff $IMAGE: ok ($(wc -l <"$WORK/connect.want" | tr -d ' ') cases)"
-else
-	echo "pgconnect-diff $IMAGE: DIFFERS ($WORK/connect.diff)"
-	status=1
-fi
-docker rm -f "$cid" >/dev/null 2>&1 || true
-trap - EXIT
 exit $status

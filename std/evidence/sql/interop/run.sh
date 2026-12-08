@@ -39,7 +39,7 @@ npg=$(grep -cE '^pg-diff .*: ok' "$work/pg.out")
 nc=$(grep -cE '^pgconnect-diff .*: ok' "$work/conn.out")
 nmy=$(grep -cE '^mysql-diff .*: ok' "$work/my.out")
 npool=$(grep -cE '^pgpool-diff .*: ok' "$work/pool.out")
-[ "$npg" -ge 3 ] && [ "$nc" -ge 1 ] && [ "$nmy" -ge 2 ] && [ "$npool" -ge 1 ] || { echo "interop: $npg pg-diff, $nc pgconnect-diff, $nmy mysql-diff and $npool pgpool-diff passes, want 3, 1, 2 and 1"; exit 1; }
+[ "$npg" -ge 3 ] && [ "$nc" -ge 2 ] && [ "$nmy" -ge 2 ] && [ "$npool" -ge 1 ] || { echo "interop: $npg pg-diff, $nc pgconnect-diff, $nmy mysql-diff and $npool pgpool-diff passes, want 3, 2, 2 and 1"; exit 1; }
 pgx=$(grep -hoE 'github.com/jackc/pgx/v5 v[0-9][^ ]*' scripts/pgdiff/gopgx/go.mod | awk '{print $2}')
 gsd=$(grep -hoE 'github.com/go-sql-driver/mysql v[0-9][^ ]*' scripts/mysqldiff/gomysql/go.mod | awk '{print $2}')
 [ -n "$pgx" ] && [ -n "$gsd" ] || { echo "interop: no pgx or go-sql-driver version"; exit 1; }
