@@ -19,6 +19,7 @@ import (
 	"go/parser"
 	"go/token"
 	mbits "math/bits"
+	"math/big"
 	"math/rand"
 	"net"
 	"net/netip"
@@ -513,6 +514,28 @@ func x509Verify(t goVerifyTest) string {
 	return strings.Join(cs, " | ")
 }
 
+// ctMustOIDDER is a dotted OID's DER content octets (the value after the
+// tag and length).
+func ctMustOIDDER(s string) []byte {
+	b, err := asn1.Marshal(mustParseOID(s))
+	if err != nil {
+		panic(err)
+	}
+	return b[2:]
+}
+
+func mustParseOID(s string) asn1.ObjectIdentifier {
+	var oid asn1.ObjectIdentifier
+	for _, p := range strings.Split(s, ".") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			panic(err)
+		}
+		oid = append(oid, n)
+	}
+	return oid
+}
+
 func x509Corpus() string {
 	var o strings.Builder
 	o.WriteString(header("Go's crypto/x509 and crypto/tls testdata certificates, verify_test.go's certificates and verifyTests, the NIST PKITS certificates, and mutated copies, against std/x509 (Go's tests are Copyright 2009 The Go Authors, BSD-style license)"))
@@ -598,6 +621,28 @@ func x509Corpus() string {
 			xcites[string(der)] = append(xcites[string(der)], c.tests...)
 		}
 	}
+	// TestCertificatePolicies: a certificate Go creates with both a
+	// PolicyIdentifiers entry and a Policies OID whose arc is past 32 bits;
+	// std's parse reads the policies extension
+	{
+		keys, _ := ctKeys()
+		oid := x509.OID{}
+		if err := oid.UnmarshalBinary(ctMustOIDDER("1.2.4294967296")); err != nil {
+			panic(err)
+		}
+		t := &x509.Certificate{
+			SerialNumber:      big.NewInt(1),
+			Subject:           pkix.Name{CommonName: "Cert"},
+			NotBefore:         time.Unix(1000, 0),
+			NotAfter:          time.Unix(100000, 0),
+			PolicyIdentifiers: []asn1.ObjectIdentifier{{1, 2, 3}},
+			Policies:          []x509.OID{oid},
+		}
+		der := ctMust(x509.CreateCertificate(ctRand(), t, t, keys["rsa"].Public(), keys["rsa"]))
+		add(der, "x509_test.go TestCertificatePolicies template")
+		xcites[string(der)] = append(xcites[string(der)], "TestCertificatePolicies")
+	}
+
 	// mutated copies: truncations and single bit flips of a few
 	// certificates (an RSA, an ECDSA and an Ed25519 one when present)
 	r := rand.New(rand.NewSource(509))
