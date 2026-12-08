@@ -465,6 +465,8 @@ fn fk_stmt_server(log: Mutex[List[Str]]) -> fn(Str, Bytes) -> Bytes uses sync {
   }
 }
 
+// go: TestConnExecPrepared
+// go: TestConnDeallocate
 test "a fake server: a named statement is parsed once, bound per run, and closed; a script's first set, and query_all's every set" {
   let l = os.net.listen("db.test:5432")?
   let log: Mutex[List[Str]] = Mutex.new([])
