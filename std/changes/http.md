@@ -7,7 +7,7 @@
 - Found by: gotestparity -module http, net/http's transport_test.go
 - Go reference: net/http's transport_test.go (go1.26.11)
 - Change: new corpus internal/stdtest/testdata/corpus/http1transport, two files: 13 client rows against std/http's own server (keep-alives via GotConn, gzip whole/short/recursive and a Range request, HEAD with no body, Connection: close on the response and on the request, the trace event order, a rejected TLS handshake's trace, every method's round trip, closing an unread body, 8 concurrent requests) and 82 tests cited in http1rest_test.xo with the absent API or Go harness reason (no cancellation handle or retry/alt-protocol, no pool max/close-idle/idle-timeout options, no proxy CONNECT hooks, no ForceAttemptHTTP2 dial/TLS configs or Clone, no 1xx hook but Got100Continue, response bodies are Bytes not streams, no response-header or handshake timeout, no resolver hook or IDNA, race/stress harnesses)
-- Measured: gotestparity -module http: 898 named (803 before this share); transport_test.go has no missing test except the 13 xo-lang-2's part 42 squash covers; the corpus passes 13 of 13 with --real
+- Measured: gotestparity -module http: 898 named (803 before this share); transport_test.go has no missing test: the 13 in xo-lang-2's part 42 squash are covered once it lands, and TestTransportProxyHTTPSConnectLeak is cited here for its leak-check half (its client answer is part 41's); the corpus passes 13 of 13 with --real
 - Test: internal/stdtest/testdata/corpus/http1transport, both backends
 - Note: xo-lang-2's #1798 entry below measured 803; rerun gotestparity after 9209e11280 lands to confirm the four part 42 rows
 

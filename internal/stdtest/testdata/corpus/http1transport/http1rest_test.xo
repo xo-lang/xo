@@ -72,3 +72,12 @@
 // point. DialContext is a custom dialer that sees the request's context
 // value; std's with_dial_addr fixes one address and has no dialer
 // callback or context.
+//
+// The proxy CONNECT reply's leak check:
+// go: TestTransportProxyHTTPSConnectLeak
+// Go's test asserts a proxy's non-200 CONNECT reply with a body leaks
+// neither a goroutine nor a connection (a runtime accounting check);
+// xo-lang-2's part 41 ports the client's answer (the reply's status fails
+// the tunnel) in std/native/http_test.xo. std has no goroutine or
+// connection-leak accounting to assert (goroutine appears only in prose:
+// std/http.xo:663's handler timeout note).
