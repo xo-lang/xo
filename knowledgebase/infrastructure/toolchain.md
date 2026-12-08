@@ -5477,7 +5477,12 @@ a checkout of the repository, in two steps:
     #    emulation failed on 2026-11-10,
     #    gotchas/docker-amd64-emulation-exec-format.md)
     #    XO_PUSH_LOCK is required (since 2026-11-15): main cannot move
-    #    during the cut, so the seed is built from the commit main gets
+    #    during the cut, so the seed is built from the commit main gets.
+    #    Step 3b records the release's browser-memory row (decision 0615)
+    #    and commits it before the tag (task #1802, 2026-12-08: 0.58.0
+    #    and 0.60.0 had none at publish): it needs the site checkout,
+    #    XO_SEED_SITE_REPO, else XO_SITE_REPO, else
+    #    $HOME/godev/claude-space/xolang/website, and refuses without one
     XO_PUSH_LOCK=$HOME/xo-lead/locks/push \
       XO_RACE_REMOTE_LINUX_AMD64=$HOME/xo-lead/agents/race-remote.sh \
       scripts/seed-cut.sh X.Y.0 /tmp/notes-X.Y.0.txt WORKDIR

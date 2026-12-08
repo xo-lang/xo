@@ -20,6 +20,11 @@
 #   3. the gate: xo built from the bump (go run ./scripts/xobuild) builds
 #      and runs hello, and the self rebuild fixed point holds
 #      (scripts/bootstrap-xo.sh, s2 and s3 identical)
+#   3b. the release's browser-memory row (decision 0615): that xo builds
+#      the playground and scripts/browser-memory.sh --record vVERSION
+#      $XO_SEED_SITE_REPO measures it (headless Chrome, darwin); an ok row
+#      is committed on the version commit, which the tag then names
+#      (release-publish.sh refuses a tag without one; task #1802)
 #   4. push the commit to main (refused: the cut stops), then the
 #      annotated tag vVERSION with NOTES, pushed (a tag, not a release)
 #   5. darwin-arm64: xo at clang -O2 and ThreadSanitizer's runtime
@@ -128,6 +133,17 @@ fi
 case "${XO_HEAVY:-}" in
   *heavy.sh) die "XO_HEAVY=$XO_HEAVY: give heavy.sh a job name (XO_HEAVY=\"\$HOME/xo-lead/agents/heavy.sh seed\")" ;;
 esac
+# step 3b records the release's browser-memory row (decision 0615) in the
+# tagged tree; release-publish.sh refuses a tag without it, and the 0.58.0
+# and 0.60.0 cuts had none (task #1802: the lead added both by hand). A
+# patch seed's tag (XO_SEED_TAG) already exists: its row is that commit's.
+# the site checkout: XO_SEED_SITE_REPO, else the lead tier's XO_SITE_REPO
+# and its default (scripts/lead/tier.sh)
+site=${XO_SEED_SITE_REPO:-${XO_SITE_REPO:-$HOME/godev/claude-space/xolang/website}}
+if [ -z "$patch_tag" ]; then
+  [ -n "$site" ] && git -C "$site" rev-parse -q --verify HEAD >/dev/null 2>&1 ||
+    die "$site is no git checkout: set XO_SEED_SITE_REPO to a checkout of the xolang.dev site repository: step 3b runs scripts/browser-memory.sh --record v$version SITE_REPO and commits the row before the tag (decision 0615, task #1802)"
+fi
 [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || die "run on the development Mac (darwin/arm64): the darwin-arm64 seed is built natively"
 command -v go >/dev/null && command -v clang >/dev/null || die "needs go and clang"
 # before anything is pushed: step 6 builds linux-arm64's race runtime in it
@@ -291,6 +307,21 @@ grep -qx hi "$log/hello.log" || die "hello printed no hi ($log/hello.log)"
 GOMAXPROCS=6 heavy "$log/boot.log" sh scripts/bootstrap-xo.sh "$tree/bin/xo" "$work/boot" ||
   { tail -20 "$log/boot.log"; die "fixed point failed"; }
 grep -q 'fixed point: s2 and s3 binaries identical' "$log/boot.log" || die "fixed point not reached ($log/boot.log)"
+
+if [ -z "$patch_tag" ]; then
+  # the row goes in its own commit on the version commit, before the push
+  # and the tag: an amend would rewrite main's commit when main already
+  # carries the version; the row is no input of xo, so the xo built above
+  # is this commit's
+  step "3b. browser-memory row for v$version (decision 0615)"
+  heavy "$log/browser-memory.log" bash scripts/browser-memory.sh --record "v$version" "$site" ||
+    { tail -20 "$log/browser-memory.log"; die "browser-memory.sh --record v$version failed ($log/browser-memory.log): a FAIL row is a budget passed (decision 0615), not a step to skip"; }
+  grep -Eq "^\| v$version \|.*\| ok \|\$" bench/results/browser-memory.md ||
+    die "bench/results/browser-memory.md has no ok row for v$version after the run ($log/browser-memory.log)"
+  git add bench/results/browser-memory.md
+  git commit -q -m "bench/results/browser-memory.md: the v$version row (decision 0615, scripts/browser-memory.sh --record v$version)"
+  commit=$(git rev-parse HEAD)
+fi
 
 if [ -n "$patch_tag" ]; then
   step "4. patch seed: $patch_tag exists at $commit, nothing to push"
