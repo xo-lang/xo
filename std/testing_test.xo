@@ -1002,6 +1002,14 @@ fn tm_parse(fs: List[TmF], s: Str) -> Int? {
         return None
       }
       pos += n
+      // {frac} keeps the first nine digits and skips the rest, as Go's
+      // time.Parse does (task #1701; seed 202 found the model refusing a
+      // tenth digit, #1558)
+      if want == 0 {
+        while pos < b.len() && b[pos] >= 48 && b[pos] <= 57 {
+          pos += 1
+        }
+      }
       var fv = v
       for _ in n..9 {
         fv = fv * 10
