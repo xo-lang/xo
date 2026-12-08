@@ -1,0 +1,129 @@
+// Compile time checks of constant byte arguments of a fixed length (task
+// #1723, GitHub xo-lang/xo#2): a byte literal, or a module constant
+// holding one, passed to a std function that faults unless the argument
+// has exactly N bytes is XO0443 at the argument, naming both lengths. The
+// run time check in the function stays (a computed value still reaches it).
+
+use github.com/xo-lang/xo/compiler/parser
+
+/// A std function parameter that must have a fixed number of bytes.
+struct ByteLenRule {
+  module: Str
+  name: Bytes
+  idx: Int
+  param: Bytes
+  want: Int
+}
+
+/// The rules: each std function whose body faults on another length.
+fn byte_len_rules() -> List[ByteLenRule] {
+  [ByteLenRule{module: "std/random", name: b"seeded", idx: 0, param: b"seed", want: 32}]
+}
+
+/// The bytes of e of file f when it is a compile time byte string: a byte
+/// literal, or a module constant whose value is one.
+fn (var c: Checker) const_bytes(f: Int, e: Expr, depth: Int) -> Bytes? {
+  if depth > 32 {
+    return None
+  }
+  match unparen(e) {
+    BytesLit(value: v, ..) => Some(v)
+    Ident(id) => c.const_bytes_ref(f, id, depth)
+    SelectorExpr(sel: sel, ..) => c.const_bytes_ref(f, sel, depth)
+    _ => None
+  }
+}
+
+fn (var c: Checker) const_bytes_ref(f: Int, id: Ident, depth: Int) -> Bytes? {
+  let o = c.const_obj_at(f, id)
+  if o < 0 {
+    return None
+  }
+  c.need_tree(o)
+  if let Some(ConstDecl(d: cd)) = c.top_decl(c.objs[o].decl_file, c.objs[o].decl_idx) {
+    return c.const_bytes(c.objs[o].decl_file, cd.value, depth + 1)
+  }
+  None
+}
+
+/// Checks every constant byte argument a rule covers, in the files that
+/// import the rule's module (as check_time_layouts walks std/time calls).
+fn (var c: Checker) check_byte_lengths() {
+  for r in byte_len_rules() {
+    let rm = c.mod_index.get(r.module) ?? -1
+    if rm < 0 {
+      continue
+    }
+    for m in c.order {
+      if c.mods[m].is_std {
+        continue
+      }
+      for f in c.mods[m].files {
+        if !imports_module(c.files[f], rm) {
+          continue
+        }
+        c.set_file(f)
+        var nodes: List[Node] = []
+        for d in c.files[f].ast.decls {
+          match d {
+            FnDecl(d: fd) => {
+              if fd.lazy == None {
+                if let Some(b) = fd.body {
+                  pre_block(b, false, nodes)
+                }
+              }
+            }
+            TestDecl(d: td) => {
+              if let Some(b) = td.body {
+                pre_block(b, false, nodes)
+              }
+            }
+            ConstDecl(d: cd) => pre_expr(cd.value, false, nodes)
+            _ => {}
+          }
+        }
+        for n in nodes {
+          let call = match n {
+            NExpr(e) => e
+            NStmt(_) | NBlock(_) => continue
+          }
+          let args = match call {
+            CallExpr(args: args, ..) => args
+            _ => continue
+          }
+          let ci = match c.call_infos.get(c.expr_key(call)) {
+            Some(ci) => ci
+            None => continue
+          }
+          let fo = ci.fn_obj
+          if fo < 0 || c.objs[fo].module != rm || c.objs[fo].recv >= 0 || c.objs[fo].name != r.name {
+            continue
+          }
+          let arg = match call_arg(args, r.idx, r.param) {
+            Some(a) => a
+            None => continue
+          }
+          let v = match c.const_bytes(f, arg, 0) {
+            Some(v) => v
+            None => continue
+          }
+          if v.len() != r.want {
+            let fname = "${last_path_seg(r.module)}.${r.name.to_str() ?? "?"}"
+            let d = c.error("XO0443", parser.expr_span(arg), "${fname}: the ${r.param.to_str() ?? "?"} has ${v.len()} bytes, not ${r.want}")
+            if d >= 0 {
+              c.note(d, "${fname} faults at run time unless its ${r.param.to_str() ?? "?"} has exactly ${r.want} bytes")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The last segment of a module path (`std/random`: `random`).
+fn last_path_seg(p: Str) -> Str {
+  match p.rfind("/") {
+    Some(i) => p[i + 1..]
+    None => p
+  }
+}

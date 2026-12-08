@@ -34,6 +34,8 @@ const PRELUDE = """
   struct Int32 {}
   struct UInt8 {}
   struct UInt64 {}
+  struct Bytes {}
+  fn (b: Bytes) len() -> Int
   """
 
 /// Checks the module in dir after writing files (path, source) and the
@@ -435,6 +437,20 @@ test "constant time layouts are checked in the files that import std/time, by an
   let bad = lines(out).filter(fn(l) { l.contains("\"XO0420\"") })
   expect(bad.len()) == 1
   expect(bad[0].contains("\"file\":\"tl/a.xo\"")) == true
+}
+
+test "a constant seed of the wrong length passed to random.seeded is XO0443 (GitHub #2, task #1723)" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/random.xo", b"pub fn seeded(seed: Bytes) -> Int {\n  seed.len()\n}\n")?
+  let out = check_files(os, "bl", [
+    ("bl/a.xo", "use std/random\n\npub fn a() -> Int {\n  random.seeded(b\"short\")\n}\n"),
+    ("bl/b.xo", "use std/random as r\n\nconst SEED: Bytes = b\"0123456789abcdef0123456789abcdef!\"\n\npub fn b() -> Int {\n  r.seeded(seed: SEED)\n}\n"),
+    ("bl/c.xo", "use std/random\n\npub fn c(x: Bytes) -> Int {\n  random.seeded(b\"0123456789abcdef0123456789abcdef\") + random.seeded(x)\n}\n"),
+  ])?
+  let bad = lines(out).filter(fn(l) { l.contains("\"XO0443\"") })
+  expect(bad.len()) == 2
+  expect(bad.any(fn(l) { l.contains("\"file\":\"bl/a.xo\"") && l.contains("random.seeded: the seed has 5 bytes, not 32") })) == true
+  expect(bad.any(fn(l) { l.contains("\"file\":\"bl/b.xo\"") && l.contains("has 33 bytes, not 32") })) == true
 }
 
 test "a name against its convention is XO0101" {

@@ -366,6 +366,7 @@ fn (var c: Checker) run() -> () ! Str {
   c.check_realtime()
   c.flow_bodies()
   c.check_time_layouts()
+  c.check_byte_lengths()
   c.kernel_finish()
   c.report_unused()
   c.report_deprecated(checked)
