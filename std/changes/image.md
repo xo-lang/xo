@@ -1,5 +1,19 @@
 # std/image changes
 
+## 2026-12-08: perf: Image.set copies the whole image per call (known, task #1734)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1734 (std/png TestWriteRGBA timed out at 60 s in a host 3 gate)
+- Go reference: image.RGBA.Set and the other Set methods write one pixel in place
+- Test: std/png_test.xo TestWriteRGBA now builds its pixels in a BytesBuilder (checked against Image.set on an 8x4 image); no API change
+- Timing: filling four 640x480 RGBA images with Image.set: 24541 ms on the Mac vs Go go1.26.11 8.8 ms; png encode 6 to 9 ms and decode 2 to 3 ms an image
+- Shipped in: not yet released
+
+`Image.set` copies the image's `pix` for every call (`Bytes` is immutable), so a loop setting every pixel takes time
+quadratic in the image. Until a fast per-pixel API lands (owner question xw #788), build `pix` in a `BytesBuilder`
+and make the image once; knowledgebase/gotchas/image-set-copies-the-image.md shows how.
+
 ## 2026-12-04: behavior: blank at width or height 0 gives an empty image, as Go's NewRGBA(Rectangle{}) (task #1345)
 
 - Kind: behavior

@@ -1799,3 +1799,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [agent-refs-runtime-file-keys.md](agent-refs-runtime-file-keys.md): `xo refs` at a std/native position said "not a file of the checked program" (task #1708).
 - [http-change-needs-network-goldens.md](http-change-needs-network-goldens.md): a std/http connection change gated on stdfast alone left http_client_keepalive's want.txt stale (#1712); run TestGoldenRun -run 'http_' on arm64 too
 - [evidence-refused-lease-reads-old-result.md](evidence-refused-lease-reads-old-result.md): a stdproven run refused by the 2-lease cap (rc 5) left the committed evidence, which a batch summary printed as a pass; check the commit line (task #1558).
+- [image-set-copies-the-image.md](image-set-copies-the-image.md): image.Image.set copies the whole pix per call (Bytes is immutable), so a fill loop is quadratic: 24.5 s for four 640x480 images vs Go's 8.8 ms (#1734); build pix in a BytesBuilder
