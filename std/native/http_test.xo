@@ -1955,6 +1955,48 @@ test "a request's cookies by name, as Go's TestRequestCookiesByName" {
   }
 }
 
+// net/http's TestClientRedirectEatsBody (go1.26.11 client_test.go): the
+// client reads a redirect's body before following it, so the follow-up
+// request goes out on the same connection (one accept for both)
+test "the client reads a redirect's body and follows it on the same connection, as Go's TestClientRedirectEatsBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let _ = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break
+            }
+            while let Some((head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              let resp = if head.starts_with("GET / ") {
+                "HTTP/1.1 302 Found\r\nLocation: /foo\r\nContent-Type: text/html\r\nContent-Length: 27\r\n\r\n<a href=\"/foo\">Found</a>.\n\n"
+              } else {
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+              }
+              c.write(resp.bytes()).ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let res = http.client(os.net, timeout: 5s).get("http://${l.addr()}/").or_fault("get")
+    expect(res.status) == 200
+    expect(res.text()) == Some("ok")
+    expect(accepts.get()) == 1
+  }
+}
+
 // net/http's TestStripPasswordFromError (go1.26.11): a client error never
 // shows a URL's password. A request URL's userinfo goes into basic auth
 // before the request is made, so the refusals that quote the URL (an invalid
