@@ -1,5 +1,15 @@
 # std/yaml changes
 
+## 2026-12-08: test: the rest of yaml.v3's tests run or are cited (task #1752)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1752 (gotestparity: 9 of 39 named, 30 missing, 34 cases)
+- Go reference: gopkg.in/yaml.v3 v3.0.1's node_test.go (nodeTests through Unmarshal into a Node and Encode with indent 2, the zero Node), decode_test.go (the syntax error texts, a full timestamp into a time.Civil field, an int into a Duration, KnownFields strict, .NaN into a Float, a null into Int fields) and encode_test.go (two documents behind ---), through internal/goref/yamlrest
+- Test: internal/stdtest/testdata/corpus/yamlrestgotests, 62 cases passing on arm64 and LLVM; gotestparity now reports 39 of 39 tests named: 9 ported as running rows (62 cases), 21 cited with reasons. The cited tests need a custom Marshaler or Unmarshaler interface, Node.Encode/Decode of Go values, decode into any or into a preset value, a writer, or use Go's inline fields in the marshalTests table; the corpus header names each
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-05: fix: an empty document is a Document with no content, as yaml.v3's zero Node; encode_node writes it as null (task #1550)
 
 - Kind: fix
