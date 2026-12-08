@@ -1,5 +1,22 @@
 # std/big changes
 
+## 2026-12-08: test: division signs, bitwise, gcd and ProbablyPrime tables (task #1680)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1680 (Go unit-test parity: gotestparity had 85 of 169 std/big tests named, 84 missing, 378 cases)
+- Go reference: go1.26.11 math/big's int_test.go divisionSignsTests (Quo, Rem, Div, Mod and both pairs), bitwiseTests (And, Or, Xor, AndNot), gcdTests (GCD) and prime_test.go's primes and composites lists (ProbablyPrime at 20 rounds), through internal/goref/big's op kind (quorem and divmod added)
+- Test: internal/stdtest/testdata/corpus/biggotests, regenerated: 13,109 cases passing on arm64 and LLVM; gotestparity now reports 91 of 173 tests named (82 missing, 378 cases). The 82 left are nat and alias internals (TestNatSqr, TestNLZ, TestShiftOverlap, TestAliasing, TestFunVWW, TestMontgomery, TestCalibrate, TestSticky, TestSqrAlloc), allocation and linker tests, decimal (nat) conversions, the internal Miller-Rabin/Lucas split (TestMillerRabinPseudoprimes, TestLucasPseudoprimes), isFinite (a float helper; std's BigRat is always finite), MaxBase (a nat constant) and single-issue regressions of internal representations
+- Shipped in: not yet released
+- Timing: none
+
+std/big has every operation these tables exercise (quo, rem, div, mod,
+quo_rem, div_mod, and, or, xor, and_not, gcd, probably_prime), so the rows
+compare answers directly. TestDivisionSigns checks the T-division and
+Euclidean pairs; the corpus adds the pair-returning calls. TestProbablyPrime
+runs each of prime_test.go's primes and composites at 20 rounds, the test's
+own non-short setting.
+
 ## 2026-12-07: test: Float SetUint64, SetInt64 and SetFloat64 tables (task #1680)
 
 - Kind: test

@@ -163,6 +163,7 @@ func main() {
 	add(ratBin(dir))
 	add(intOps(dir))
 	add(intTables(dir))
+	add(intTables2(dir))
 	add(ratCmp(dir))
 	add(floatOps(dir))
 	add(floatPredicates(dir))
@@ -743,6 +744,41 @@ func intJSON(dir string) testKind {
 		`{"i":-1.5e-3}`,
 	} {
 		out = append(out, struct{ test, kind, in string }{"TestIntJSONEncoding", "idecode", doc})
+	}
+	return out
+}
+
+// intTables2 ports int_test.go's divisionSignsTests (Quo, Rem, Div, Mod and
+// both pairs), bitwiseTests (And, Or, Xor, AndNot), gcdTests (GCD) and
+// prime_test.go's primes and composites (ProbablyPrime at 20 rounds).
+func intTables2(dir string) testKind {
+	var out testKind
+	add := func(test, op, a, b string, k int64) {
+		out = append(out, struct{ test, kind, in string }{test, "op",
+			fmt.Sprintf("%s %s %s %d", op, a, b, k)})
+	}
+	for _, r := range table(dir, "int_test.go", "divisionSignsTests") {
+		x := big.NewInt(num(r, "x")).Text(16)
+		y := big.NewInt(num(r, "y")).Text(16)
+		for _, op := range []string{"quo", "rem", "div", "mod", "quorem", "divmod"} {
+			add("TestDivisionSigns", op, x, y, 0)
+		}
+	}
+	for _, r := range table(dir, "int_test.go", "bitwiseTests") {
+		x, y := decHex(str(r, "x")), decHex(str(r, "y"))
+		for _, op := range []string{"and", "or", "xor", "andnot"} {
+			add("TestBitwise", op, x, y, 0)
+		}
+	}
+	for _, r := range table(dir, "int_test.go", "gcdTests") {
+		add("TestGcd", "gcd", decHex(str(r, "a")), decHex(str(r, "b")), 0)
+	}
+	for _, s := range literalStrings(dir, "prime_test.go", "primes") {
+		add("TestProbablyPrime", "prime", decHex(s), "0", 20)
+	}
+	for _, s := range literalStrings(dir, "prime_test.go", "composites") {
+		// the source's strings.Map(cutSpace, s) before SetString
+		add("TestProbablyPrime", "prime", decHex(strings.Join(strings.Fields(s), "")), "0", 20)
 	}
 	return out
 }
@@ -1507,6 +1543,22 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			"mul" => a.mul(b).text(16)
 			"quo" => a.quo(b).text(16)
 			"rem" => a.rem(b).text(16)
+			"div" => a.div(b).text(16)
+			"mod" => a.mod(b).text(16)
+			"quorem" => {
+				let (q, r) = a.quo_rem(b)
+				"${q.text(16)} ${r.text(16)}"
+			}
+			"divmod" => {
+				let (q, r) = a.div_mod(b)
+				"${q.text(16)} ${r.text(16)}"
+			}
+			"and" => a.and(b).text(16)
+			"or" => a.or(b).text(16)
+			"xor" => a.xor(b).text(16)
+			"andnot" => a.and_not(b).text(16)
+			"gcd" => a.gcd(b).text(16)
+			"prime" => "${a.probably_prime(Int.parse(f[3]) ?? 0)}"
 			"lsh" => a.lsh(Int.parse(f[3]) ?? 0).text(16)
 			"rsh" => a.rsh(Int.parse(f[3]) ?? 0).text(16)
 			"not" => a.not().text(16)

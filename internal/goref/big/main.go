@@ -98,7 +98,7 @@ func hx(z *big.Int) string { return z.Text(16) }
 func op(name string, a, b *big.Int, k int) string {
 	z := new(big.Int)
 	switch name {
-	case "quo", "rem", "div", "mod", "modinv", "expmod":
+	case "quo", "rem", "div", "mod", "modinv", "expmod", "quorem", "divmod":
 		if b.Sign() == 0 {
 			return "-"
 		}
@@ -122,6 +122,14 @@ func op(name string, a, b *big.Int, k int) string {
 		return hx(z.Div(a, b))
 	case "mod":
 		return hx(z.Mod(a, b))
+	case "quorem":
+		r := new(big.Int)
+		z.QuoRem(a, b, r)
+		return hx(z) + " " + hx(r)
+	case "divmod":
+		r := new(big.Int)
+		z.DivMod(a, b, r)
+		return hx(z) + " " + hx(r)
 	case "gcd":
 		return hx(z.GCD(nil, nil, new(big.Int).Abs(a), new(big.Int).Abs(b)))
 	case "modinv":

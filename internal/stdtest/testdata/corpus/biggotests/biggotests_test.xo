@@ -76,6 +76,142 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestBitLen", "op", "bitlen 80000000000000000000 0 0", "80"),
 	// go: TestBitLen
 	("TestBitLen", "op", "bitlen abc 0 0", "12"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -1 -1 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -1 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "-b9bd7d543685789d57cb918e8bfeff7fddb2ebe87dfbbdfe35fd"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -13ff6 -9a4e 0", "-1bffe"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -13ff6 9a4e 0", "800a"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and -af -50 0", "-f0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 0 -1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 0 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 0 1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 1 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 1 1 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "8c40c2d8822caa04120b8321401"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 1000009dc6e3d9822cba04129bcbe3401 b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "1000001186210100001000009048c2001"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 13ff6 9a4e 0", "1a46"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 5 f 0", "5"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and 7 8 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "and ff -a 0", "f6"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -1 -1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -1 0 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "b9bd7d543685789d57ca918e82229142459020483cd2014001fc"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -13ff6 -9a4e 0", "8008"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -13ff6 9a4e 0", "-1c000"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot -af -50 0", "41"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 0 -1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 0 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 0 1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 1 0 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 1 1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "1000001186210100001000009048c2000"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 1000009dc6e3d9822cba04129bcbe3401 b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "8c40c2d8822caa04120b8321400"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 13ff6 9a4e 0", "125b0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 5 f 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot 7 8 0", "7"),
+	// go: TestBitwise
+	("TestBitwise", "op", "andnot ff -a 0", "9"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -1 -1 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -1 0 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "-1000001186210100001000009048c2001"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -13ff6 -9a4e 0", "-1a46"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -13ff6 9a4e 0", "-125b2"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or -af -50 0", "-f"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 0 -1 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 0 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 0 1 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 1 0 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 1 1 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "-b9bd7d543685789d57ca918e82229142459020483cd2014001fd"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 1000009dc6e3d9822cba04129bcbe3401 b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "b9bd7d543685789d57cb918e8bfeff7fddb2ebe87dfbbdfe35fd"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 13ff6 9a4e 0", "1bffe"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 5 f 0", "f"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or 7 8 0", "f"),
+	// go: TestBitwise
+	("TestBitwise", "op", "or ff -a 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -1 -1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -1 0 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "b9bd7d543685789d57ca918e8ae69d6fcdb2eae87df2b97215fc"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -13ff6 -9a4e 0", "1a5b8"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -13ff6 9a4e 0", "-1a5bc"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor -af -50 0", "e1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 0 -1 0", "-1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 0 0 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 0 1 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 1 0 0", "1"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 1 1 0", "0"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 1000009dc6e3d9822cba04129bcbe3401 -b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "-b9bd7d543685789d57ca918e8ae69d6fcdb2eae87df2b97215fe"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 1000009dc6e3d9822cba04129bcbe3401 b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0", "b9bd7d543685789d57ca918e8ae69d6fcdb2eae87df2b97215fc"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 13ff6 9a4e 0", "1a5b8"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 5 f 0", "a"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor 7 8 0", "f"),
+	// go: TestBitwise
+	("TestBitwise", "op", "xor ff -a 0", "-f7"),
 	// go: TestCmpAbs
 	("TestCmpAbs", "icmpabs", "-0 -0", "0"),
 	// go: TestCmpAbs
@@ -588,6 +724,78 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestCmpAbs", "icmpabs", "32957394867987420967976567076075976570670947609750670956097509670576075067076027578341538 2783678367462374683678456387645876387564783686583486", "1"),
 	// go: TestCmpAbs
 	("TestCmpAbs", "icmpabs", "32957394867987420967976567076075976570670947609750670956097509670576075067076027578341538 32957394867987420967976567076075976570670947609750670956097509670576075067076027578341538", "0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div -5 -3 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div -5 3 0", "-2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div 1 2 0", "0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div 5 -3 0", "-1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div 5 3 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "div 8 4 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod -5 -3 0", "2 1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod -5 3 0", "-2 1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod 1 2 0", "0 1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod 5 -3 0", "-1 2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod 5 3 0", "1 2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "divmod 8 4 0", "2 0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod -5 -3 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod -5 3 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod 1 2 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod 5 -3 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod 5 3 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "mod 8 4 0", "0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo -5 -3 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo -5 3 0", "-1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo 1 2 0", "0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo 5 -3 0", "-1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo 5 3 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quo 8 4 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem -5 -3 0", "1 -2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem -5 3 0", "-1 -2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem 1 2 0", "0 1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem 5 -3 0", "-1 2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem 5 3 0", "1 2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "quorem 8 4 0", "2 0"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem -5 -3 0", "-2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem -5 3 0", "-2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem 1 2 0", "1"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem 5 -3 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem 5 3 0", "2"),
+	// go: TestDivisionSigns
+	("TestDivisionSigns", "op", "rem 8 4 0", "0"),
 	// go: TestExp
 	("TestExp", "iexp", "-10 0 -", "1"),
 	// go: TestExp
@@ -4608,6 +4816,32 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatUint64", "fuint64", "1e-1000", "0 Below"),
 	// go: TestFloatUint64
 	("TestFloatUint64", "fuint64", "1e10000", "18446744073709551615 Below"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd -4d 23 0", "7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd -fc03 -5ef6 0", "3a7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 0 -7 0", "7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 0 0 0", "0"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 0 7 0", "7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 37f5352af54538000 1515e783339bf0000 0", "cf9c98bd0fd8000"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 4d 23 0", "7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd 78 17 0", "1"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd b 0 0", "b"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd dab2f18048baa68de7df04d2d35d5d80e60e2dfa42d50a9b04219032715e46b3 3df 0", "1"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd fc03 -5ef6 0", "3a7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd fc03 5ef6 0", "3a7"),
+	// go: TestGcd
+	("TestGcd", "op", "gcd fc03 5ef6 0", "3a7"),
 	// go: TestInt64
 	("TestInt64", "op", "toint -1 0 0", "-1"),
 	// go: TestInt64
@@ -4878,6 +5112,160 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestNot", "op", "not 7 0 0", "-8"),
 	// go: TestNot
 	("TestNot", "op", "not b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0 0", "-b9bd7d543685789d57cb918e833af352559021483cdb05cc21fe"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 0 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 10380e6c4955fba37 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 11ac5 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 120bf 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 12545 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 12c2ed2ea9 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 15df4bc79117ad7513282cecc0ac0ab2bd674428d87892dcca9356a79c9ccb1cc48863441f4239620cbf694d0efaee25606c2eccf52813aa460bc4bc7600bdd3a5b0738f658ad2f836c5bd8248327a61987739f8aa4df7b 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1691 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1871f 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1bba5 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1e941 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2194d 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 21a49 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2594b 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 260ab 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 27503 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 27955 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2a7d 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2e3eb 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 2f0e6a8b9b3e08395fb1973e2f62bd31b35446c39903d2f17ad16cb04056a472 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 354d1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3596b777667a970614493bebd9d75c9d64d9cd 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 38917 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3cdf3 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3dd 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3e496df7542a40415794a19cbc5d5f89 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3e91941e6b21761e45d75760e05a6cf15025abbe1f14cff6794776d68ffd8a009000f1dc5ddc16418752ec38e7b89f695b5ec669fef09603b5215ee440da0d0ae94670f366c45847a11b5e50d689dd2134a0ebcb1b695bf06b4d629 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff97 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 3fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffef 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 4df72d07b4b71c8dacb6cffa954f8d88254b6277099308baf003fab73227f34029643b5a263f66e0d3c3fa297ef71755efd53b8fb6cb812c6bbf7bcf179298bd9947c4c8b14324140a2c0f5fad7958a69050a987a6096e9f055fb38edf0c5889eca4a0cfa99b45fbdeee4c696b328ddceae4723945901ec025076b12b 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 5 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 59911e61 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 5a635 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 612db1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 6503491 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 68da7 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 6902f 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 6d43 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 701b7 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7085a01 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 73b23 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 73f1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 755b1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 77c863ff 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7813 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7b8f 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 8524f9 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 8e2962fb 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 8f855 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 907b5573c3d72ca5afda9df723d24066410e3d2b61f89c5c600f90732d0ad7db06a02e209f6792b609fee2ac6f3d73a5805f2b30642d1e2654f7ffd155153e5fbdcb17c76c27fbcc15010ccbfa7a1737cdf032edd5da7edebc9703e51572ce452c2319f1d91bee276d3e1121f9563b1700448ff37346b5a88098c9a682a59ccab86401aeeb74c8ce45dbf8b5 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 927fb 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 97cd5 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 980382caa8ac13b9 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 9893 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 9a5b9 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime 9b2eb 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime a3336015 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime b 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime b3dba0e618b2f352ae354e0630838a17beede91468a8b397ea0096d4659c35e99709720f974f3ddc2deebc430bcb02ff42b801e889e6c49e225353349af3f116aac8a97c61c2978d144921f3557b1948e83863036b7561 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime bb06b4a3a0f004a60953fb159ca30a3c5223c14f68900e3c41b7affbd797b6d1 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime bb4c115b80bd616b 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime bee812c425abd845 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime c39924f7 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime ca7 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime d10f2e66b1d0c13f10ef9927bf5324a379ca218146cbf9cafc795221f16a3117 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime d73db1b04f3897eaa5f3da481d48e09c3c5b2d539587626d2ae590a7b71a16f 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime dab2f18048baa68de7df04d2d35d5d80e60e2dfa42d50a9b04219032715e46b3 0 20", "true"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime daf8e607 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime f403513 0 20", "false"),
+	// go: TestProbablyPrime
+	("TestProbablyPrime", "op", "prime f886e36d772dda11 0 20", "true"),
 	// go: TestProdZZ
 	("TestProdZZ", "op", "mul 30 30 0", "900"),
 	// go: TestProdZZ
@@ -25941,6 +26329,22 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			"mul" => a.mul(b).text(16)
 			"quo" => a.quo(b).text(16)
 			"rem" => a.rem(b).text(16)
+			"div" => a.div(b).text(16)
+			"mod" => a.mod(b).text(16)
+			"quorem" => {
+				let (q, r) = a.quo_rem(b)
+				"${q.text(16)} ${r.text(16)}"
+			}
+			"divmod" => {
+				let (q, r) = a.div_mod(b)
+				"${q.text(16)} ${r.text(16)}"
+			}
+			"and" => a.and(b).text(16)
+			"or" => a.or(b).text(16)
+			"xor" => a.xor(b).text(16)
+			"andnot" => a.and_not(b).text(16)
+			"gcd" => a.gcd(b).text(16)
+			"prime" => "${a.probably_prime(Int.parse(f[3]) ?? 0)}"
 			"lsh" => a.lsh(Int.parse(f[3]) ?? 0).text(16)
 			"rsh" => a.rsh(Int.parse(f[3]) ?? 0).text(16)
 			"not" => a.not().text(16)
