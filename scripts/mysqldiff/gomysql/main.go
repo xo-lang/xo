@@ -287,6 +287,59 @@ func main() {
 		fmt.Println("ok")
 		return
 	}
+	// the server behaviors go-sql-driver's tests check, printed as the Xo
+	// side prints them: the connection charset a DSN's charset= picks and
+	// a charset that none has (TestCharset, TestFailingCharset), the names
+	// columnsWithAlias=true gives (TestColumnsWithAlias), and a
+	// comment-only query (TestEmptyQuery)
+	if k := os.Args[1]; k == "charset" || k == "alias" || k == "empty" {
+		db, err := sql.Open("mysql", dsnFor(os.Args[2]))
+		if err != nil {
+			fmt.Println("fail")
+			return
+		}
+		defer db.Close()
+		switch k {
+		case "charset":
+			var s string
+			if err := db.QueryRow("SELECT @@character_set_connection").Scan(&s); err != nil {
+				fmt.Println("fail")
+				return
+			}
+			fmt.Println("ok " + s)
+		case "alias":
+			var names []string
+			for _, q := range []string{"SELECT 1 AS A", "SELECT * FROM (SELECT 1 AS one) AS A"} {
+				rows, err := db.Query(q)
+				if err != nil {
+					fmt.Println("fail")
+					return
+				}
+				cols, err := rows.Columns()
+				rows.Close()
+				if err != nil {
+					fmt.Println("fail")
+					return
+				}
+				names = append(names, strings.Join(cols, " "))
+			}
+			fmt.Println(strings.Join(names, " | "))
+		case "empty":
+			rows, err := db.Query("--")
+			if err != nil {
+				fmt.Println("error")
+				return
+			}
+			has := rows.Next()
+			rows.Close()
+			if has {
+				fmt.Println("rows")
+			} else {
+				fmt.Println("norows")
+			}
+		}
+		return
+	}
 	db, err := sql.Open("mysql", dsnFor(os.Args[1]))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -319,7 +372,7 @@ func main() {
 		if has {
 			xs = args(rest)
 		}
-		if strings.HasPrefix(line, "SELECT") || strings.HasPrefix(line, "SHOW") {
+		if strings.HasPrefix(line, "SELECT") || strings.HasPrefix(line, "SHOW") || strings.HasPrefix(line, "CALL") {
 			out, err, panicked := safeSelect(db, stmt, xs)
 			if panicked != nil {
 				// go-sql-driver panics on some malformed server packets

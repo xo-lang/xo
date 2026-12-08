@@ -1,3 +1,13 @@
+## 2026-12-08: test: the mysql-diff server behaviors go-sql-driver's tests check (task #1719)
+
+- Kind: test (task #1719)
+- Found by: go-sql-driver v1.10.1's TestCharset, TestFailingCharset, TestColumnsWithAlias, TestEmptyQuery, TestRawBytesResultExceedsBuffer, TestMultiQuery and TestErrorInMultiResult
+- Go reference: scripts/mysql-diff.sh now compares, after the tls modes, the server behaviors those tests check, each the same on both sides: the connection charset a DSN's `charset=` picks (`ascii`, `none,utf8mb4`, `ascii,utf8mb4`, `utf8mb4,ascii`) and a charset that none has (`charset=none`, the connect fails), `columnsWithAlias=true`'s names for `SELECT 1 AS A` and a derived table aliased A, and a comment-only query (`--`, no rows). scripts/mysqldiff/gomysql and its Xo side gained the `charset`, `alias` and `empty` probes. scripts/mysqldiff/cases.txt gained `SELECT REPEAT('abc', 4096)` (a result past go-sql-driver's buffer) and a stored procedure whose `CALL` returns two result sets then SIGNALs: both drivers print the same error, and the reference's packet warnings on stderr are filtered. mysql-diff on mysql:8.4 and 8.0: 496 statements in 13 passes, 10 tls outcomes, 7 behavior outcomes, every line equal
+- Skipped: TestExecMultipleResults (go-sql-driver's driver.Execer result of AllRowsAffected and AllLastInsertIds; std/sql's exec returns the last result), TestScanNullTime (Go's NullTime type; std reads zero dates through date_opt and time_opt, whose cases are in this file), the context-cancel family beyond TestContextCancelQuery (no exec, prepare, stmt or begin cancellation step in the fake server test), TestPingMarkBadConnection and TestPingErrInvalidConn (no bad-connection marking exposed), TestCheckNamedValue and the Valuer and Scanner tests (no Valuer, Scanner or driver.NamedValue types), TestCloneConfig, TestConnectorTimeoutsDuringOpen, TestDSNServerPubKeyQueryEscape, TestErrorsSetLogger and TestAtomicError (Go config, connector and logging plumbing std does not have)
+- The citations for these tests in std/native/llrt/mysql_test.xo are held on a branch until the 0.60.0 seed is cut (the release window bars std/native pushes)
+- Shipped in: not yet released
+
+
 ## 2026-12-08: test: pgxpool's pool against a real Postgres and over the sqlite driver (task #1719)
 
 - Kind: test (task #1719)
@@ -6,6 +16,7 @@
 - Test: std/sqlite_test.xo's "pgxpool's pool: acquire, a held connection's exec and query, every count, Acquire and Release traces, no row and close twice" runs the same pool mechanics over the sqlite driver in memory: open's ping leaves one idle connection (acquire_count 1, new_conns 1), two acquires reach max_open 2, a held connection's exec and query read what the pool wrote, closing both leaves 2 idle, query_one answers NoRows, and close twice is a no-op; arm64 pass
 - Skips: the tests that need a MinConns, pool_* connection-string arguments, a PoolConfig copy, or a background health check (std/sql takes pool settings as open arguments, has no min conns and no config struct): TestConnectEagerlyReachesMinPoolSize, TestPoolBackgroundChecksMinConns, TestPoolBackgroundChecksMaxConnIdleTime, TestPoolBackgroundChecksMaxConnLifetime, TestParseConfigExtractsPoolArguments, TestConfigCopyReturnsEqualConfig, TestConfigCopyCanBeUsedToConnect; TestPoolAcquireFunc (there is no acquire-func; Db.conn and Conn.close are the pair); CopyFrom, Tx and batch pool tests (their statements and transactions are compared by pg-diff and the Tx tests, which have no pool-specific step here)
 - gotestparity: std/sql goes from 190 of 900 named to 202 of 900
+- Fixed: PoolStats.wait_count's comment no longer maps it to pgxpool's EmptyAcquireCount without qualification; pgxpool counts an acquire that constructed a connection as empty too, and scripts/pgpool-diff.sh prints EmptyAcquireCount minus NewConnsCount to compare the waits alone (spec/std.md already said only Go's WaitCount)
 - Shipped in: not yet released
 
 

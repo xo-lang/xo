@@ -299,9 +299,10 @@ struct PoolStats {
   /// connecting included (AcquireDuration).
   acquire_count: Int
   acquire_time: Duration
-  /// Acquires that found every permit taken and waited (Go's WaitCount,
-  /// pgxpool's EmptyAcquireCount), counted as the wait starts, and the
-  /// total of the waits that ended.
+  /// Acquires that found every permit taken and waited (Go's WaitCount;
+  /// pgxpool's EmptyAcquireCount also counts an acquire that constructed
+  /// a connection), counted as the wait starts, and the total of the
+  /// waits that ended.
   wait_count: Int
   wait_time: Duration
   /// Waits ended by a cancellation.

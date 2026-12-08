@@ -27,8 +27,12 @@
 # outcome (ok or fail) of each tls mode with right, wrong and no roots,
 # which must match go-sql-driver's, and the Xo driver's message for a
 # certificate that does not verify, which must name tls=custom and
-# tls=skip-verify (decision 0648 item 4). The containers this script
-# starts are removed by their ID when it ends; it stops nothing else.
+# tls=skip-verify (decision 0648 item 4). Last, the server behaviors
+# go-sql-driver's tests check, the same on both sides: the connection
+# charset a DSN's charset= picks and one that none has (a failed connect),
+# columnsWithAlias=true's column names, and a comment-only query. The
+# containers this script starts are removed by their ID when it ends; it
+# stops nothing else.
 # Needs Docker, Go and openssl.
 set -euo pipefail
 XO=${1:?xo}
@@ -106,7 +110,10 @@ for img in "${IMAGES[@]}"; do
 		docker exec "$cid" mysql -uroot -prootpencil -e 'FLUSH PRIVILEGES' >/dev/null 2>&1 || true
 		MY_ROOTS="$certs/ca.pem" MY_PUBKEY="$WORK/$name.pub" "$WORK/xodiff" "$dsn" < "$HERE/mysqldiff/$1" >> "$WORK/$name.got" 2>&1 || true
 		docker exec "$cid" mysql -uroot -prootpencil -e 'FLUSH PRIVILEGES' >/dev/null 2>&1 || true
-		MY_ROOTS="$certs/ca.pem" MY_PUBKEY="$WORK/$name.pub" "$WORK/gomysql" "$dsn" < "$HERE/mysqldiff/$1" >> "$WORK/$name.want" 2>&1 || true
+		# go-sql-driver logs to stderr a warning for each result set a
+		# CALL returns before its error ("unexpected sequence nr"); the
+		# error line below it is the behavior compared
+		MY_ROOTS="$certs/ca.pem" MY_PUBKEY="$WORK/$name.pub" "$WORK/gomysql" "$dsn" < "$HERE/mysqldiff/$1" 2>&1 | grep -v '^\[mysql\].*\[warn\]' >> "$WORK/$name.want" || true
 	done
 	# each tls mode: go-sql-driver with tls=xo for the roots, the Xo
 	# driver with roots: (the cache is filled now, so tls=false takes the
@@ -123,6 +130,22 @@ for img in "${IMAGES[@]}"; do
 			echo "$m $(MY_ROOTS="$certs/$2.pem" "$WORK/xodiff" probe "$base?tls=$1" 2>/dev/null)" >> "$WORK/$name.modes.got"
 		fi
 	done
+	# the server behaviors go-sql-driver's tests check: the connection
+	# charset a DSN's charset= picks and one that none has (TestCharset,
+	# TestFailingCharset), columnsWithAlias's names (TestColumnsWithAlias)
+	# and a comment-only query (TestEmptyQuery)
+	: > "$WORK/$name.behav.want"
+	: > "$WORK/$name.behav.got"
+	for c in "charset=ascii" "charset=none,utf8mb4" "charset=ascii,utf8mb4" "charset=utf8mb4,ascii" "charset=none" "columnsWithAlias=true"; do
+		case "$c" in
+		columnsWithAlias=*) k=alias ;;
+		*) k=charset ;;
+		esac
+		echo "$c $(MY_ROOTS="$certs/ca.pem" "$WORK/gomysql" "$k" "$base?tls=true&$c" 2>/dev/null || true)" >> "$WORK/$name.behav.want"
+		echo "$c $(MY_ROOTS="$certs/ca.pem" "$WORK/xodiff" "$k" "$base?tls=true&$c" 2>/dev/null || true)" >> "$WORK/$name.behav.got"
+	done
+	echo "empty $(MY_ROOTS="$certs/ca.pem" "$WORK/gomysql" empty "$base?tls=true" 2>/dev/null || true)" >> "$WORK/$name.behav.want"
+	echo "empty $(MY_ROOTS="$certs/ca.pem" "$WORK/xodiff" empty "$base?tls=true" 2>/dev/null || true)" >> "$WORK/$name.behav.got"
 	why=$(MY_WHY=1 "$WORK/xodiff" probe "$base" 2>&1 >/dev/null || true)
 	hint=ok
 	case "$why" in
@@ -137,10 +160,10 @@ for img in "${IMAGES[@]}"; do
 	*allowPublicKeyRetrieval=true*) ;;
 	*) hint="MISSING the key retrieval refusal ($why)" ;;
 	esac
-	cat "$WORK/$name.want" "$WORK/$name.modes.want" > "$WORK/$name.all.want"
-	cat "$WORK/$name.got" "$WORK/$name.modes.got" > "$WORK/$name.all.got"
+	cat "$WORK/$name.want" "$WORK/$name.modes.want" "$WORK/$name.behav.want" > "$WORK/$name.all.want"
+	cat "$WORK/$name.got" "$WORK/$name.modes.got" "$WORK/$name.behav.got" > "$WORK/$name.all.got"
 	if diff -u "$WORK/$name.all.want" "$WORK/$name.all.got" > "$WORK/$name.diff" && [ "$hint" = ok ]; then
-		echo "mysql-diff $img: ok ($(grep -c '^== ' "$WORK/$name.want") statements in $(grep -c "^=== " "$WORK/$name.want") passes (tls=true interpolated, prepared, with parseTime and clientFoundRows, in loc=America/New_York, multiStatements, compressed (with timeTruncate); RSA full authentication over tls=false), $(wc -l < "$WORK/$name.modes.want" | tr -d ' ') tls outcomes, the self signed hint, the key retrieval refusal)"
+		echo "mysql-diff $img: ok ($(grep -c '^== ' "$WORK/$name.want") statements in $(grep -c "^=== " "$WORK/$name.want") passes (tls=true interpolated, prepared, with parseTime and clientFoundRows, in loc=America/New_York, multiStatements, compressed (with timeTruncate); RSA full authentication over tls=false), $(wc -l < "$WORK/$name.modes.want" | tr -d ' ') tls outcomes, $(wc -l < "$WORK/$name.behav.want" | tr -d ' ') behavior outcomes, the self signed hint, the key retrieval refusal)"
 	else
 		echo "mysql-diff $img: DIFFERS ($WORK/$name.diff; hint $hint)"
 		status=1

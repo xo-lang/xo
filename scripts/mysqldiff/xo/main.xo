@@ -41,6 +41,58 @@ fn args(s: Str) -> List[sql.SqlValue] {
   out
 }
 
+/// The connection's charset, "ok CHARSET", or "fail" (go-sql-driver's
+/// TestCharset and TestFailingCharset).
+fn probe_charset(dsn: Str, roots: Bytes, os: Os) -> Str {
+  let opened = sql.open(os.net, "mysql", dsn, max_open: 1, roots: roots)
+  if !opened.is_ok() {
+    return "fail"
+  }
+  let qr = opened.or_fault("checked").query_one("SELECT @@character_set_connection")
+  if !qr.is_ok() {
+    return "fail"
+  }
+  match qr.or_fault("checked").values()[0] {
+    Text(s) => "ok ${s}"
+    _ => "fail"
+  }
+}
+
+/// The column names of `SELECT 1 AS A` and of a derived table aliased A,
+/// as columnsWithAlias gives them (TestColumnsWithAlias).
+fn probe_alias(dsn: Str, roots: Bytes, os: Os) -> Str {
+  let opened = sql.open(os.net, "mysql", dsn, max_open: 1, roots: roots)
+  if !opened.is_ok() {
+    return "fail"
+  }
+  let db = opened.or_fault("checked")
+  var names: List[Str] = []
+  for q in ["SELECT 1 AS A", "SELECT * FROM (SELECT 1 AS one) AS A"] {
+    let qr = db.query(q)
+    if !qr.is_ok() {
+      return "fail"
+    }
+    match qr.or_fault("checked").first() {
+      Some(r) => names.push(r.columns().join(" "))
+      None => return "fail"
+    }
+  }
+  names.join(" | ")
+}
+
+/// A comment-only query: "norows", "rows" or "error" (TestEmptyQuery).
+fn probe_empty(dsn: Str, roots: Bytes, os: Os) -> Str {
+  let opened = sql.open(os.net, "mysql", dsn, max_open: 1, roots: roots)
+  if !opened.is_ok() {
+    return "fail"
+  }
+  let qr = opened.or_fault("checked").query("--")
+  if !qr.is_ok() {
+    return "error"
+  }
+  if qr.or_fault("checked").is_empty() { "norows" } else { "rows" }
+}
+
 fn main(os: Os) ! {
   let argv = os.env.args()
   // MY_ROOTS: a PEM file of the roots to trust (the reference's tls=xo)
@@ -63,6 +115,18 @@ fn main(os: Os) ! {
       }
       os.stdio.eprintln(why)
     }
+    return
+  }
+  if argv.first() == Some("charset") {
+    os.stdio.println(probe_charset(argv[1], roots, os))
+    return
+  }
+  if argv.first() == Some("alias") {
+    os.stdio.println(probe_alias(argv[1], roots, os))
+    return
+  }
+  if argv.first() == Some("empty") {
+    os.stdio.println(probe_empty(argv[1], roots, os))
     return
   }
   let dsn = argv.first().or_err("usage: diff DSN < cases")?
@@ -88,7 +152,7 @@ fn main(os: Os) ! {
       Some(i) => (line[0..i], args(line[i + 4..]))
       None => (line, [])
     }
-    if line.starts_with("SELECT") || line.starts_with("SHOW") {
+    if line.starts_with("SELECT") || line.starts_with("SHOW") || line.starts_with("CALL") {
       match select_lines(db, stmt, xs) {
         Ok(out) => {
           for l in out {
