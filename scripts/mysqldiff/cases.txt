@@ -4,6 +4,7 @@ CREATE TABLE t (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40) NOT NULL 
 INSERT INTO t (name, n, u, f, r, dec1, at, d, raw, bl, tx, j, e, s, b, yr, tm, ts, ch, bn) VALUES ('a', -1, 4294967295, 1.5, 0.1, 12.34, '2026-10-20 12:34:56.123456', '2026-10-20', 0x00ff, 'blob', 'é漢😀', '{"k": [1, 2]}', 'y', 'p,q', b'10100101', 2026, '-12:30:00', '2026-10-20 01:02:03', 'ab', 0x0102)
 INSERT INTO t (name) VALUES ('b')
 SELECT * FROM t ORDER BY id
+SELECT id, at, d, ts FROM t WHERE name = 'b'
 SELECT 1 AS one, 'two' AS two, NULL AS three, 4.5 AS four, 1e300 AS big, -0.000001 AS small, 18446744073709551615 AS umax, -9223372036854775808 AS imin
 SELECT CAST(1.25 AS DECIMAL(5,3)) AS num, CAST('2026-10-20' AS DATE) AS d, CAST('2026-10-20 01:02:03' AS DATETIME) AS dt, X'00ff' AS hx, _utf8mb4'quote '' and \\ backslash' AS q
 SELECT CAST(18446744073709551615 AS UNSIGNED) AS u, CAST(-5 AS SIGNED) AS s, 'a\0b' AS nul, '' AS blank, CAST('' AS BINARY) AS blankb
