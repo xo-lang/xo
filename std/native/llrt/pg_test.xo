@@ -364,6 +364,7 @@ fn fk_copy_refuse(seen: Atomic[Int]) -> fn(Str, Bytes) -> Bytes uses sync {
   }
 }
 
+// go: TestConnCopyFromDataWriteAfterErrorAndReturn
 test "copy_from stops calling rows once the server refuses the COPY, and returns the server's error (b: pg COPY refusal)" {
   let l = os.net.listen("db.test:5432")?
   let seen = Atomic.new(0)
@@ -529,6 +530,8 @@ fn fk_cancel_serve(l: Listener, seen: Chan[Str]) -> () ! NetErr {
   Ok(())
 }
 
+// go: TestConnCancelRequest
+// go: TestConnContextCanceledCancelsRunningQueryOnServer
 test "a cancelled query: a CancelRequest with the connection's key on a second connection" {
   let l = os.net.listen("db.test:5432")?
   let seen = Chan[Str].new(8)
