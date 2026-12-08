@@ -5716,3 +5716,822 @@ test "a stray 408 after a response is ignored, as Go's TestTransportIgnores408" 
     l.close()
   }
 }
+
+// ADR 0803 stage (a), task #1724: HTTP/2 requests to one host share a
+// connection as Go's http2 Transport multiplexes them. The second request
+// starts while the first one's handler still runs; it gets the first one's
+// connection (GotConn reused), where before each request dialed its own.
+test "concurrent HTTP/2 requests share one connection (ADR 0803)" uses (net, clock) {
+  let entered = Chan[()].new(1)
+  let release = Chan[()].new(0)
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) {
+    entered.send(())
+    let _ = release.recv()
+    http.text(200, "slow")
+  })
+  r.handle("/fast", fn(_req: http.Request) { http.text(200, "fast") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let dials = Mutex[List[Bool]].new([])
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: reused, ..) = e {
+        dials.with(fn(var l) { l.push(reused) })
+      }
+    }
+    let slow = s.spawn(fn() -> Str {
+      match c.send(http.new_request("GET", "http://${hs.addr()}/slow").with_trace(on)) {
+        Ok(resp) => resp.body.to_str_lossy()
+        Err(e) => e.display()
+      }
+    })
+    let _ = entered.recv()
+    let fast = match c.send(http.new_request("GET", "http://${hs.addr()}/fast").with_trace(on)) {
+      Ok(resp) => resp.body.to_str_lossy()
+      Err(e) => e.display()
+    }
+    release.send(())
+    expect((slow.await, fast)) == ("slow", "fast")
+    // one dial and one reuse (the slow request's events may come after
+    // the fast one's)
+    let got = dials.with_read(fn(l) { l })
+    expect((got.len(), got.filter(fn(b) { b }).len())) == (2, 1)
+  }
+}
+
+/// The count of HEADERS frames in h2, a client's bytes after its 24 byte
+/// preface (whole frames only).
+fn h2_headers_count(h2: Bytes) -> Int {
+  var n = 0
+  var i = 24
+  while i + 9 <= h2.len() {
+    let len = (Int(h2[i]) << 16) | (Int(h2[i + 1]) << 8) | Int(h2[i + 2])
+    if i + 9 + len > h2.len() {
+      break
+    }
+    if Int(h2[i + 3]) == 1 {
+      n += 1
+    }
+    i = i + 9 + len
+  }
+  n
+}
+
+// ADR 0803 stage (a), the lead's case (1): the I/O owner's task is canceled
+// while it reads, with half of another stream's HEADERS frame read; the
+// role passes to the waiting stream, which reads the rest of that frame
+// from where the owner left it (no frame lost or read twice). A hand
+// written h2c server: stream 1's request never gets an answer; stream 3's
+// HEADERS frame (":status 200", HPACK 0x88) goes in two writes around the
+// cancel, then its DATA "ok".
+test "a shared HTTP/2 connection's I/O owner canceled mid-frame hands the read to a waiting stream (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let first = Chan[()].new(1)
+  let both = Chan[()].new(1)
+  let go = Chan[()].new(1)
+  let head = b"\x00\x00\x01\x01\x04\x00\x00\x00\x03\x88"
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings")
+      var got = b""
+      var told = 0
+      while told < 2 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+        let n = h2_headers_count(got)
+        if n >= 1 && told == 0 {
+          first.send(())
+          told = 1
+        }
+        if n >= 2 {
+          told = 2
+        }
+      }
+      c.write(head[0..5]).or_fault("half")
+      both.send(())
+      let _ = go.recv()
+      c.write(head[5..head.len()] + b"\x00\x00\x02\x00\x01\x00\x00\x00\x03ok").or_fault("rest")
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    // stream 3 starts once stream 1's HEADERS reached the server, so
+    // stream 1's request owns the connection's I/O
+    let b = s.spawn(fn() -> Str {
+      let _ = first.recv()
+      match c.send(http.new_request("GET", base + "/b")) {
+        Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+        Err(e) => e.display()
+      }
+    })
+    scope sa {
+      sa.spawn(fn() -> Str {
+        match c.send(http.new_request("GET", base + "/a")) {
+          Ok(resp) => resp.body.to_str_lossy()
+          Err(e) => e.display()
+        }
+      })
+      let _ = both.recv()
+      sa.cancel()
+    }
+    go.send(())
+    expect(b.await) == "200 ok"
+  }
+}
+
+/// v as 2n hex digits (big endian).
+fn hex_be(v: Int, n: Int) -> Str {
+  let digits = "0123456789abcdef"
+  var out = ""
+  var i = n * 2 - 1
+  while i >= 0 {
+    let d = (v >> (4 * i)) & 15
+    out = out + digits.bytes()[d..d + 1].to_str_lossy()
+    i -= 1
+  }
+  out
+}
+
+/// An HTTP/2 frame.
+fn h2_frame_of(ty: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
+  (Bytes.from_hex(hex_be(payload.len(), 3) + hex_be(ty, 1) + hex_be(flags, 1) + hex_be(sid, 4)) ?? b"") + payload
+}
+
+/// A 200 response with body on stream sid (":status 200" is HPACK 0x88).
+fn h2_ok_of(sid: Int, body: Str) -> Bytes {
+  h2_frame_of(1, 4, sid, b"\x88") + h2_frame_of(0, 1, sid, body.bytes())
+}
+
+/// The whole frames in h2, a client's bytes after its 24 byte preface:
+/// (type, flags, stream, payload).
+fn h2_client_frames(h2: Bytes) -> List[(Int, Int, Int, Bytes)] {
+  var out: List[(Int, Int, Int, Bytes)] = []
+  var i = 24
+  while i + 9 <= h2.len() {
+    let len = (Int(h2[i]) << 16) | (Int(h2[i + 1]) << 8) | Int(h2[i + 2])
+    if i + 9 + len > h2.len() {
+      break
+    }
+    let sid = ((Int(h2[i + 5]) & 127) << 24) | (Int(h2[i + 6]) << 16) | (Int(h2[i + 7]) << 8) | Int(h2[i + 8])
+    out.push((Int(h2[i + 3]), Int(h2[i + 4]), sid, h2[i + 9..i + 9 + len]))
+    i = i + 9 + len
+  }
+  out
+}
+
+/// Reads c on from got (the client's bytes so far) until want says the
+/// frames are enough: all the bytes read (got when the stream ended).
+fn h2_read_until(c: ServerConn, got0: Bytes, want: fn(List[(Int, Int, Int, Bytes)]) -> Bool) -> Bytes uses net {
+  var got = got0
+  while !want(h2_client_frames(got)) {
+    match c.read(65536).or_fault("read") {
+      Some(p) => { got = got + p }
+      None => { return got }
+    }
+  }
+  got
+}
+
+fn h2_count(fs: List[(Int, Int, Int, Bytes)], ty: Int) -> Int { fs.filter(fn(f) { f.0 == ty }).len() }
+
+// ADR 0803 stage (a), the lead's case (2): frames that come while no
+// request waits on a shared connection (a PING, a SETTINGS changing the
+// stream window, a WINDOW_UPDATE) are read and handled by the next request
+// to take the connection: the PING is acked, the SETTINGS too, and the
+// request goes on the same connection (the hand written h2c server
+// accepts one connection only).
+test "frames a shared HTTP/2 connection gets while idle are handled by the next request (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let idle_sent = Chan[()].new(1)
+  let acks = Chan[(Int, Int)].new(1)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(h2_frame_of(4, 0, 0, b"")).or_fault("settings")
+      let got = h2_read_until(c, b"", fn(fs) { h2_count(fs, 1) >= 1 })
+      c.write(h2_ok_of(1, "one")).or_fault("one")
+      // idle: no request waits on the connection now
+      c.write(h2_frame_of(6, 0, 0, b"idleping") + h2_frame_of(4, 0, 0, b"\x00\x04\x00\x10\x00\x00") + h2_frame_of(8, 0, 0, b"\x00\x00\x03\xe8")).or_fault("idle frames")
+      idle_sent.send(())
+      // the second request's HEADERS go out first; the acks follow once it
+      // read the idle frames (a client that never acks ends this read when
+      // its request times out)
+      let ping_acks = fn(fs: List[(Int, Int, Int, Bytes)]) -> Int { fs.filter(fn(f) { f.0 == 6 && (f.1 & 1) != 0 && f.3 == b"idleping" }).len() }
+      let settings_acks = fn(fs: List[(Int, Int, Int, Bytes)]) -> Int { fs.filter(fn(f) { f.0 == 4 && (f.1 & 1) != 0 }).len() }
+      let fs = h2_client_frames(h2_read_until(c, got, fn(fs) { h2_count(fs, 1) >= 2 && ping_acks(fs) >= 1 && settings_acks(fs) >= 2 }))
+      acks.send((ping_acks(fs), settings_acks(fs)))
+      c.write(h2_ok_of(3, "two")).or_fault("two")
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    let one = c.get(base + "/1").map(fn(r) { r.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    let _ = idle_sent.recv()
+    let two = c.get(base + "/2").map(fn(r) { r.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    expect((one, two)) == (Ok("one"), Ok("two"))
+    // the idle PING acked once; the first SETTINGS and the idle one acked
+    expect(acks.recv()) == Some((1, 2))
+  }
+}
+
+// ADR 0803 stage (a), case (2) with a GOAWAY: one that comes while the
+// shared connection is idle is read by the next request, whose stream is
+// past the GOAWAY's last stream: it is refused and sent again on a new
+// connection, as Go's Transport retries it.
+test "a GOAWAY a shared HTTP/2 connection gets while idle sends the next request to a new connection (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let goaway_sent = Chan[()].new(1)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(h2_frame_of(4, 0, 0, b"")).or_fault("settings")
+      let _f1 = h2_read_until(c, b"", fn(fs) { h2_count(fs, 1) >= 1 })
+      c.write(h2_ok_of(1, "first conn")).or_fault("one")
+      c.write(h2_frame_of(7, 0, 0, b"\x00\x00\x00\x01\x00\x00\x00\x00")).or_fault("goaway")
+      goaway_sent.send(())
+      let c2 = l.accept().or_fault("accept 2")
+      c2.write(h2_frame_of(4, 0, 0, b"")).or_fault("settings 2")
+      let _f2 = h2_read_until(c2, b"", fn(fs) { h2_count(fs, 1) >= 1 })
+      c2.write(h2_ok_of(1, "second conn")).or_fault("two")
+      c2.read(65536).ignore_err("the client closes the connection")
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    let one = c.get(base + "/1").map(fn(r) { r.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    let _ = goaway_sent.recv()
+    let two = c.get(base + "/2").map(fn(r) { r.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    expect((one, two)) == (Ok("first conn"), Ok("second conn"))
+  }
+}
+
+// ADR 0803 stage (a), the lead's case (3), meant for --race too: many
+// streams at once on shared connections, some ended by their deadline
+// while the server still works on them and some by a canceled scope, the
+// I/O owner role passing among them as they end. Every request that is
+// neither gets its own response (no frame given to the wrong stream), the
+// ended ones fail, and a request after them all still works.
+test "many concurrent HTTP/2 streams with timeouts and cancellations share connections correctly (ADR 0803)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/n/{i}", fn(req: http.Request) {
+    let i = req.param_int("i")
+    if i % 5 == 0 {
+      os.clock.sleep(300ms) // longer than the 100 ms timeouts below
+    } else {
+      os.clock.sleep(Duration.from_millis(i % 7))
+    }
+    http.text(200, "body ${i}")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let n = 60
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${hs.addr()}/n/"
+    let dials = Mutex[Int].new(0)
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: false, ..) = e {
+        dials.with(fn(var d) { d += 1 })
+      }
+    }
+    let results = Mutex[List[(Int, Str)]].new([])
+    scope canceled {
+      // these block on the server's 300 ms and are canceled at 50 ms
+      for k in 0..5 {
+        let i = 1000 + k * 5
+        canceled.spawn(fn() {
+          c.send(http.new_request("GET", base + "${i}").with_trace(on)).ignore_err("canceled while it waits")
+        })
+      }
+      scope all {
+        for i in 1..n + 1 {
+          all.spawn(fn() {
+            var req = http.new_request("GET", base + "${i}").with_trace(on)
+            if i % 5 == 0 {
+              req = req.with_timeout(100ms)
+            }
+            let got = match c.send(req) {
+              Ok(resp) => resp.body.to_str_lossy()
+              Err(_) => "error"
+            }
+            results.with(fn(var l) { l.push((i, got)) })
+          })
+        }
+        os.clock.sleep(50ms)
+        canceled.cancel()
+      }
+    }
+    let got = results.with_read(fn(l) { l })
+    expect(got.len()) == n
+    for (i, body) in got {
+      expect((i, body)) == (i, if i % 5 == 0 { "error" } else { "body ${i}" })
+    }
+    let after = c.get(base + "7").map(fn(resp) { resp.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    expect(after) == Ok("body 7")
+    // shared: far fewer dials than requests (Go opens a new connection
+    // only past the server's stream limit or a dial race)
+    expect(dials.with_read(fn(d) { d })) == 1
+  }
+}
+
+// ADR 0803 stage (b): streamed responses on a shared connection. Two
+// responses of 6 MB, more than the client's 4 MB stream window, open at
+// once on one connection: the first is left unread while a whole buffered
+// request on the same connection completes (its unread bytes hold only its
+// own stream's window, not the connection), then both are read to the end
+// in turns, so each stream's WINDOW_UPDATE follows its reader (x/net's
+// bufPipe). One dial in all.
+test "streamed HTTP/2 responses share a connection with per-stream flow control (ADR 0803)" uses (net, clock) {
+  let big = "abcdefghijklmnop".repeat(6 * 65536)
+  var r = http.router()
+  r.handle("/big", fn(_req: http.Request) { http.text(200, big) })
+  r.handle("/small", fn(_req: http.Request) { http.text(200, "small") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let dials = Mutex[Int].new(0)
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: false, ..) = e {
+        dials.with(fn(var d) { d += 1 })
+      }
+    }
+    let base = "http://${hs.addr()}"
+    let a = c.open(http.new_request("GET", base + "/big").with_trace(on)).or_fault("open a")
+    let b = c.open(http.new_request("GET", base + "/big").with_trace(on)).or_fault("open b")
+    let small = c.send(http.new_request("GET", base + "/small").with_trace(on)).map(fn(resp) { resp.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    expect(small) == Ok("small")
+    var got_a = 0
+    var got_b = 0
+    var a_end = false
+    var b_end = false
+    while !a_end || !b_end {
+      if !a_end {
+        match a.read(100000).or_fault("read a") {
+          Some(p) => { got_a += p.len() }
+          None => { a_end = true }
+        }
+      }
+      if !b_end {
+        match b.read(100000).or_fault("read b") {
+          Some(p) => { got_b += p.len() }
+          None => { b_end = true }
+        }
+      }
+    }
+    a.close()
+    b.close()
+    expect((got_a, got_b)) == (big.len(), big.len())
+    expect(dials.with_read(fn(d) { d })) == 1
+  }
+}
+
+// ADR 0803 stage (b2): request bodies a source feeds (http.pipe, with
+// another task writing) on a shared connection. Two piped POSTs are in
+// flight at once, each written in 50 pieces of 1000 bytes by its own task,
+// while a whole buffered request goes on the same connection; each body
+// arrives whole, and there is one dial in all.
+test "piped HTTP/2 request bodies share a connection (ADR 0803)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/len", fn(req: http.Request) { http.text(200, "${req.body.len()}") })
+  r.handle("/small", fn(_req: http.Request) { http.text(200, "small") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let dials = Mutex[Int].new(0)
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: false, ..) = e {
+        dials.with(fn(var d) { d += 1 })
+      }
+    }
+    let base = "http://${hs.addr()}"
+    // the connection first, so the posts join it
+    expect(c.send(http.new_request("GET", base + "/small").with_trace(on)).map(fn(resp) { resp.status }).map_err(fn(e) { e.display() })) == Ok(200)
+    let piece = Bytes.from_list(List.filled(1000, UInt8(120)))
+    let post = fn() -> Result[Str, Str] {
+      let (w, body) = http.pipe()
+      scope ps {
+        ps.spawn(fn() {
+          for _ in 0..50 {
+            w.write(piece).ignore_err("the request may have ended")
+            os.clock.sleep(1ms)
+          }
+          w.close()
+        })
+        c.send(http.new_request("POST", base + "/len").with_body_reader(body).with_trace(on)).map(fn(resp) { resp.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+      }
+    }
+    let a = s.spawn(fn() -> Result[Str, Str] { post() })
+    let b = s.spawn(fn() -> Result[Str, Str] { post() })
+    let small = c.send(http.new_request("GET", base + "/small").with_trace(on)).map(fn(resp) { resp.body.to_str_lossy() }).map_err(fn(e) { e.display() })
+    expect(small) == Ok("small")
+    expect((a.await, b.await)) == (Ok("50000"), Ok("50000"))
+    expect(dials.with_read(fn(d) { d })) == 1
+  }
+}
+
+// ADR 0803 stage (c): a server allowing one stream at a time
+// (SETTINGS_MAX_CONCURRENT_STREAMS 1). Three slow requests at once dial
+// three connections by default (Go's Transport), and one with
+// strict_max_concurrent_streams, where each waits for the stream before it
+// to end (x/net's TestTransportRequestsStallAtServerLimit, in spirit).
+test "strict_max_concurrent_streams waits for a stream instead of dialing (ADR 0803)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) uses clock {
+    os.clock.sleep(30ms)
+    http.text(200, "ok")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{max_concurrent_streams: 1})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let base = "http://${hs.addr()}"
+    let run = fn(strict: Bool) -> (List[Result[Int, Str]], Int) {
+      let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{strict_max_concurrent_streams: strict})
+      let dials = Mutex[Int].new(0)
+      let on = fn(e: http.TraceEvent) uses sync {
+        if let http.TraceEvent.GotConn(reused: false, ..) = e {
+          dials.with(fn(var d) { d += 1 })
+        }
+      }
+      // the connection first, so its SETTINGS (the cap) are known
+      let first = c.send(http.new_request("GET", base + "/slow").with_trace(on)).map(fn(resp) { resp.status }).map_err(fn(e) { e.display() })
+      var got = [first]
+      scope cs {
+        let ts = [0, 1, 2].map(fn(_i) {
+          cs.spawn(fn() -> Result[Int, Str] {
+            c.send(http.new_request("GET", base + "/slow").with_trace(on)).map(fn(resp) { resp.status }).map_err(fn(e) { e.display() })
+          })
+        })
+        for t in ts {
+          got.push(t.await)
+        }
+      }
+      (got, dials.with_read(fn(d) { d }))
+    }
+    expect(run(true)) == ([Ok(200), Ok(200), Ok(200), Ok(200)], 1)
+    let (got, dials) = run(false)
+    expect(got) == [Ok(200), Ok(200), Ok(200), Ok(200)]
+    expect(dials > 1) == true
+  }
+}
+
+// ADR 0803: an RST_STREAM ends only its stream. A hand written h2c server
+// resets stream 3 with PROTOCOL_ERROR (what a server does with a stream
+// over its MAX_CONCURRENT_STREAMS once its SETTINGS are acked) while
+// stream 1 waits, then answers stream 1: stream 1 gets its response, as in
+// x/net's processResetStream (the connection only stops taking streams,
+// cc.SetDoNotReuse). It once failed every stream with stream 3's error.
+// Stream 3's request, reset before a response, is sent again on a new
+// connection (x/net's canRetryError: PROTOCOL_ERROR from the peer,
+// golang/go#47635); it once failed with the reset's error.
+test "an RST_STREAM PROTOCOL_ERROR on a shared HTTP/2 connection ends only its stream, sent again on a new connection (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let first = Chan[()].new(1)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings")
+      var got = b""
+      var told = false
+      while h2_headers_count(got) < 2 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+        if !told && h2_headers_count(got) >= 1 {
+          first.send(())
+          told = true
+        }
+      }
+      c.write(h2_frame_of(3, 0, 3, b"\x00\x00\x00\x01")).or_fault("rst")
+      c.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"ok")).or_fault("answer")
+      // the retry's connection: its first stream is answered
+      let c2 = l.accept().or_fault("accept again")
+      c2.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings again")
+      var got2 = b""
+      while h2_headers_count(got2) < 1 {
+        match c2.read(65536).or_fault("read again") {
+          Some(p) => { got2 = got2 + p }
+          None => { return }
+        }
+      }
+      c2.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"re")).or_fault("answer again")
+      c.read(65536).ignore_err("the client closes the connection")
+      c2.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    let a = s.spawn(fn() -> Str {
+      match c.send(http.new_request("GET", base + "/a")) {
+        Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+        Err(e) => e.display()
+      }
+    })
+    let _ = first.recv()
+    let bm = match c.send(http.new_request("GET", base + "/b")) {
+      Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+      Err(e) => e.display()
+    }
+    expect(bm) == "200 re"
+    expect(a.await) == "200 ok"
+  }
+}
+
+/// The frames in h2 (a client's bytes after its 24 byte preface, whole
+/// frames only) as "TYPE/FLAGS/STREAM" words.
+fn h2_frames(h2: Bytes) -> List[Str] {
+  var out: List[Str] = []
+  var i = 24
+  while i + 9 <= h2.len() {
+    let len = (Int(h2[i]) << 16) | (Int(h2[i + 1]) << 8) | Int(h2[i + 2])
+    if i + 9 + len > h2.len() {
+      break
+    }
+    let sid = ((Int(h2[i + 5]) & 0x7F) << 24) | (Int(h2[i + 6]) << 16) | (Int(h2[i + 7]) << 8) | Int(h2[i + 8])
+    out.push("${Int(h2[i + 3])}/${Int(h2[i + 4])}/${sid}")
+    i = i + 9 + len
+  }
+  out
+}
+
+// ADR 0803 stage (c): a strict client takes a stream on a connection only
+// after the server's SETTINGS, as grpc-go's transport is ready only after
+// the server's preface. A hand written h2c server holds its SETTINGS
+// (MAX_CONCURRENT_STREAMS 1) back while a second request starts: that
+// request's HEADERS (stream 3) come after the client acked the SETTINGS
+// and after stream 1 ended, never before (a server that had acked SETTINGS
+// would reset an over-cap stream 3 with PROTOCOL_ERROR).
+test "a strict client waits for the server's SETTINGS before a second stream (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let first = Chan[()].new(1)
+  let order: Chan[List[Str]] = Chan.new(1)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      var got = b""
+      while h2_headers_count(got) < 1 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+      }
+      first.send(())
+      os.clock.sleep(150ms)
+      c.write(h2_frame_of(4, 0, 0, b"\x00\x03\x00\x00\x00\x01")).or_fault("settings")
+      // the client's ack, then stream 1's answer, then stream 3's HEADERS
+      while !h2_frames(got).contains("4/1/0") {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+      }
+      c.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"one")).or_fault("answer 1")
+      while h2_headers_count(got) < 2 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+      }
+      c.write(h2_frame_of(1, 4, 3, b"\x88") + h2_frame_of(0, 1, 3, b"two")).or_fault("answer 3")
+      order.send(h2_frames(got).filter(fn(w) { w == "4/1/0" || w.starts_with("1/") }))
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{strict_max_concurrent_streams: true})
+    let base = "http://${l.addr()}"
+    let get = fn(path: Str) -> Str {
+      match c.send(http.new_request("GET", base + path)) {
+        Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+        Err(e) => e.display()
+      }
+    }
+    let a = s.spawn(fn() -> Str { get("/a") })
+    let _ = first.recv()
+    let b = s.spawn(fn() -> Str { get("/b") })
+    expect((a.await, b.await)) == ("200 one", "200 two")
+    // the HEADERS frames carry END_HEADERS and END_STREAM (flags 5)
+    expect(order.recv() ?? []) == ["1/5/1", "4/1/0", "1/5/3"]
+  }
+}
+
+// ADR 0803: requests with H2Config's keepalive (send_ping_timeout) share a
+// connection, whose owner PINGs it after send_ping_timeout of read silence
+// and fails every stream when ping_timeout passes with no ack (x/net's
+// ReadIdleTimeout healthCheck, one per connection). They once each took a
+// connection of their own (three dials here).
+test "requests with keepalive PINGs share an HTTP/2 connection, and a dead one fails them all after ping_timeout (ADR 0803)" uses (net, clock) {
+  let run = fn(dead: Bool) -> (List[Str], Int) {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let accepts = Mutex[Int].new(0)
+    var r = http.router()
+    r.handle("/slow", fn(_req: http.Request) uses clock {
+      os.clock.sleep(300ms)
+      http.text(200, "ok")
+    })
+    var got: List[Str] = []
+    scope s {
+      if dead {
+        // answers SETTINGS, then reads and never acks a PING or responds
+        s.spawn_background(fn() uses (net, sync) {
+          while true {
+            match l.accept() {
+              Ok(c) => {
+                accepts.with(fn(var n) { n += 1 })
+                s.spawn_background(fn() uses net {
+                  c.write(h2_test_frame(4, 0, 0, b"") + h2_test_frame(4, 1, 0, b"")).ignore_err("the client reads it")
+                  while true {
+                    match c.read(65536) {
+                      Ok(Some(_)) => {}
+                      _ => return
+                    }
+                  }
+                })
+              }
+              Err(_) => return
+            }
+          }
+        })
+      } else {
+        let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+        s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      }
+      let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{send_ping_timeout: 50ms, ping_timeout: 300ms})
+      let dials = Mutex[Int].new(0)
+      let on = fn(e: http.TraceEvent) uses sync {
+        if let http.TraceEvent.GotConn(reused: false, ..) = e {
+          dials.with(fn(var d) { d += 1 })
+        }
+      }
+      scope cs {
+        let ts = [0, 1, 2].map(fn(_i) {
+          cs.spawn(fn() -> Str {
+            match c.send(http.new_request("GET", "http://${l.addr()}/slow").with_trace(on)) {
+              Ok(resp) => "${resp.status}"
+              Err(e) => if e.display().contains("http2: client connection lost") { "connection lost" } else { e.display() }
+            }
+          })
+        })
+        for t in ts {
+          got.push(t.await)
+        }
+      }
+      l.close()
+      got.push("dials ${dials.with_read(fn(d) { d })}")
+    }
+    (got, accepts.with_read(fn(n) { n }))
+  }
+  let (live, _) = run(false)
+  expect(live) == ["200", "200", "200", "dials 1"]
+  let (lost, conns) = run(true)
+  expect(lost) == ["connection lost", "connection lost", "connection lost", "dials 1"]
+  expect(conns) == 1
+}
+
+// ADR 0803, owner 2026-12-08 (xw #797): H2Config.conns_per_host spreads a
+// client's concurrent HTTP/2 requests to one host over up to that many
+// connections; the default shares one.
+test "conns_per_host spreads concurrent HTTP/2 requests over that many connections (ADR 0803)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) uses clock {
+    os.clock.sleep(100ms)
+    http.text(200, "ok")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let url = "http://${hs.addr()}/slow"
+    let run = fn(k: Int) -> (List[Result[Int, Str]], Int) {
+      let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{conns_per_host: k})
+      let dials = Mutex[Int].new(0)
+      let on = fn(e: http.TraceEvent) uses sync {
+        if let http.TraceEvent.GotConn(reused: false, ..) = e {
+          dials.with(fn(var d) { d += 1 })
+        }
+      }
+      var got: List[Result[Int, Str]] = []
+      scope cs {
+        let ts = (0..8).to_list().map(fn(_i) {
+          cs.spawn(fn() -> Result[Int, Str] {
+            c.send(http.new_request("GET", url).with_trace(on)).map(fn(resp) { resp.status }).map_err(fn(e) { e.display() })
+          })
+        })
+        for t in ts {
+          got.push(t.await)
+        }
+      }
+      (got, dials.with_read(fn(d) { d }))
+    }
+    let ok8: List[Result[Int, Str]] = [Ok(200), Ok(200), Ok(200), Ok(200), Ok(200), Ok(200), Ok(200), Ok(200)]
+    expect(run(4)) == (ok8, 4)
+    expect(run(1)) == (ok8, 1)
+  }
+}
+
+// x/net/http2 TestTransportRetryAfterGOAWAY's case on a shared connection
+// (ADR 0803): a GOAWAY naming stream 1 the last the server takes, while
+// streams 1 and 3 are open, lets stream 1 finish on that connection and
+// sends stream 3's request again on a new one.
+test "a GOAWAY on a shared HTTP/2 connection lets streams up to its last id finish and sends the rest on a new connection (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let first = Chan[()].new(1)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings")
+      var got = b""
+      var told = false
+      while h2_headers_count(got) < 2 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+        if !told && h2_headers_count(got) >= 1 {
+          first.send(())
+          told = true
+        }
+      }
+      // GOAWAY: last stream 1, NO_ERROR; then stream 1's answer
+      c.write(h2_frame_of(7, 0, 0, b"\x00\x00\x00\x01\x00\x00\x00\x00")).or_fault("goaway")
+      c.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"ok")).or_fault("answer")
+      let c2 = l.accept().or_fault("accept again")
+      c2.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings again")
+      var got2 = b""
+      while h2_headers_count(got2) < 1 {
+        match c2.read(65536).or_fault("read again") {
+          Some(p) => { got2 = got2 + p }
+          None => { return }
+        }
+      }
+      c2.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"re")).or_fault("answer again")
+      c.read(65536).ignore_err("the client closes the connection")
+      c2.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    let a = s.spawn(fn() -> Str {
+      match c.send(http.new_request("GET", base + "/a")) {
+        Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+        Err(e) => e.display()
+      }
+    })
+    let _ = first.recv()
+    let bm = match c.send(http.new_request("GET", base + "/b")) {
+      Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+      Err(e) => e.display()
+    }
+    expect(bm) == "200 re"
+    expect(a.await) == "200 ok"
+  }
+}
+
+// x/net/http2 TestTransportRetryHasLimit's case (ADR 0803): a server that
+// refuses every stream (RST_STREAM REFUSED_STREAM) gets the request a
+// bounded number of times (twice here: the shared connection, then one
+// new connection; Go's Transport retries up to 6 times with a backoff),
+// and the request ends in an error.
+test "a request every HTTP/2 connection refuses is sent a bounded number of times, then fails (ADR 0803)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let conns = Mutex[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => { return }
+        }
+        conns.with(fn(var n) { n += 1 })
+        s.spawn_background(fn() {
+          c.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").ignore_err("settings")
+          var got = b""
+          var sent = 0
+          while true {
+            match c.read(65536) {
+              Ok(Some(p)) => { got = got + p }
+              _ => { return }
+            }
+            while sent < h2_headers_count(got) {
+              let sid = 1 + 2 * sent
+              c.write(h2_frame_of(3, 0, sid, b"\x00\x00\x00\x07")).ignore_err("refuse")
+              sent += 1
+            }
+          }
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let r = c.send(http.new_request("GET", "http://${l.addr()}/x"))
+    expect(r.is_err()) == true
+    expect(conns.with_read(fn(n) { n })) == 2
+  }
+}

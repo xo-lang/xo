@@ -4535,7 +4535,7 @@ fn client_alpn(c: Client) -> List[Str] {
 /// for the default (hclient.cfg_at).
 fn client_h2cfg(c: Client) -> List[Int] {
   match c.h2cfg {
-    Some(f) => [f.max_receive_buffer_per_stream, f.max_receive_buffer_per_connection, f.max_read_frame_size, f.max_decoder_header_table_size, f.send_ping_timeout.nanos(), f.ping_timeout.nanos(), if c.idle_pings { 1 } else { 0 }]
+    Some(f) => [f.max_receive_buffer_per_stream, f.max_receive_buffer_per_connection, f.max_read_frame_size, f.max_decoder_header_table_size, f.send_ping_timeout.nanos(), f.ping_timeout.nanos(), if c.idle_pings { 1 } else { 0 }, if f.strict_max_concurrent_streams { 1 } else { 0 }, f.conns_per_host]
     None => []
   }
 }
@@ -4550,6 +4550,7 @@ fn client_h2c(c: Client) -> Bool {
 }
 
 fn (c: Client) with_h2_config(cfg: http.H2Config) -> Client { c with {h2cfg: Some(cfg)} }
+fn (c: Client) h2_config() -> http.H2Config { c.h2cfg ?? http.H2Config{} }
 
 fn (c: Client) with_idle_pings(tasks: task.Group, clock: Clock) -> Client uses clock {
   // with no connection due, it looks again after send_ping_timeout (at
@@ -5331,9 +5332,12 @@ fn raw_next(var s: StreamState, max: Int) -> Result[Bytes?, http.ClientErr] {
     let r = s.conn ?? fault("http: an HTTP/2 stream without its connection")
     hclient.set_deadline(r, s.idle_ns)
     http1.h2_pump(r, x, http1.H2_TO_DATA)
-    if hclient.h2_body_n(r) > 0 {
+    // taken under a shared connection's lock: its I/O owner, another
+    // request's task, may be adding to r's body (ADR 0803)
+    let got = http1.h2_body_take(r)
+    if !got.is_empty() {
       s.h2 = Some(x)
-      s.buffered = hclient.h2_take_body(r)
+      s.buffered = got
       s.off = 0
       return raw_next(s, max)
     }

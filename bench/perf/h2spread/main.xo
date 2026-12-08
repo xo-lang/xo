@@ -1,0 +1,46 @@
+// bench/perf/h2spread (task #1724, ADR 0803, owner 2026-12-08 xw #797):
+// h2many's workload (an in-process h2c server, C tasks sharing one client,
+// N/C small GETs each) with H2Config.conns_per_host = C, so the requests
+// spread over up to C connections. Its base-side copy (the ab base branch)
+// has no conns_per_host: there each request in flight had its own
+// connection. Prints the bytes of the bodies and the dials.
+use std/http
+
+fn main(os: Os) ! {
+  let n = Int.parse(os.env.get("N") ?? "8000") ?? 8000
+  let c = Int.parse(os.env.get("C") ?? "32") ?? 32
+  var r = http.router()
+  r.handle("/x", fn(_req: http.Request) { http.text(200, "hello h2") })
+  let l = os.net.listen("127.0.0.1:0")?
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the bench ends the server") })
+    let url = "http://${hs.addr()}/x"
+    let cl = http.client(os.net, timeout: 60s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{conns_per_host: c})
+    let dials = Mutex[Int].new(0)
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: false, ..) = e {
+        dials.with(fn(var d) { d += 1 })
+      }
+    }
+    var total = 0
+    scope cs {
+      let ts = (0..c).to_list().map(fn(_i) {
+        cs.spawn(fn() -> Int {
+          var got = 0
+          for _ in 0..(n / c) {
+            match cl.send(http.new_request("GET", url).with_trace(on)) {
+              Ok(resp) => got += resp.body.len()
+              Err(e) => fault("request: ${e}")
+            }
+          }
+          got
+        })
+      })
+      for t in ts {
+        total += t.await
+      }
+    }
+    os.stdio.println("${total} bytes, ${dials.with_read(fn(d) { d })} dials")
+  }
+}

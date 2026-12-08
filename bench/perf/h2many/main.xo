@@ -1,0 +1,46 @@
+// bench/perf/h2many (task #1724, ADR 0803): many small concurrent HTTP/2
+// requests to one host. An in-process h2c server answers GET /x with a
+// short body; C tasks share one std/http client and each sends N/C
+// requests. With ADR 0803 the concurrent requests share one connection
+// (streams multiplexed); before it each request in flight took its own
+// pooled connection. Prints the bytes of the bodies and the dials.
+use std/http
+
+fn main(os: Os) ! {
+  let n = Int.parse(os.env.get("N") ?? "8000") ?? 8000
+  let c = Int.parse(os.env.get("C") ?? "32") ?? 32
+  var r = http.router()
+  r.handle("/x", fn(_req: http.Request) { http.text(200, "hello h2") })
+  let l = os.net.listen("127.0.0.1:0")?
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the bench ends the server") })
+    let url = "http://${hs.addr()}/x"
+    let cl = http.client(os.net, timeout: 60s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let dials = Mutex[Int].new(0)
+    let on = fn(e: http.TraceEvent) uses sync {
+      if let http.TraceEvent.GotConn(reused: false, ..) = e {
+        dials.with(fn(var d) { d += 1 })
+      }
+    }
+    var total = 0
+    scope cs {
+      let ts = (0..c).to_list().map(fn(_i) {
+        cs.spawn(fn() -> Int {
+          var got = 0
+          for _ in 0..(n / c) {
+            match cl.send(http.new_request("GET", url).with_trace(on)) {
+              Ok(resp) => got += resp.body.len()
+              Err(e) => fault("request: ${e}")
+            }
+          }
+          got
+        })
+      })
+      for t in ts {
+        total += t.await
+      }
+    }
+    os.stdio.println("${total} bytes, ${dials.with_read(fn(d) { d })} dials")
+  }
+}

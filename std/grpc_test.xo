@@ -2738,3 +2738,48 @@ test "the client's AuthInfo matches the server's (TestClientHandshakeReturnsAuth
     }
   }
 }
+
+// grpc-go's TestServer_MaxHandlers (test/end2end_test.go, v1.79.0), ADR 0803 stage (c): with the server's
+// MaxConcurrentStreams at 1, a second stream waits on the client's connection until the first ends, rather than
+// starting on another connection (the client is strict, as grpc-go's transport)
+test "a second call waits for the first at the server's stream cap, as grpc-go's TestServer_MaxHandlers" uses (net, clock) {
+  let started = Mutex[Int].new(0)
+  let release = Mutex[Bool].new(false)
+  var srv = server(os.clock)
+  srv.stream("/m.M/Hold", fn(_call, _recv, _send) -> () ! Status {
+    started.with(fn(var n) { n += 1 })
+    var waited = 0
+    while !release.with_read(fn(r) { r }) && waited < 5000 {
+      os.clock.sleep(1ms)
+      waited += 1
+    }
+    Ok(())
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{max_concurrent_streams: 1})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = client(http.client(os.net, timeout: 30s), "http://${hs.addr()}")
+    let hold = fn() -> Result[Int, Status] {
+      c.call("/m.M/Hold", {}, None, fn(cc) -> Int ! Status {
+        cc.close_send()
+        while cc.recv()? != None {
+        }
+        Ok(1)
+      })
+    }
+    let a = s.spawn(fn() -> Result[Int, Status] { hold() })
+    var waited = 0
+    while started.with_read(fn(n) { n }) == 0 && waited < 5000 {
+      os.clock.sleep(1ms)
+      waited += 1
+    }
+    let b = s.spawn(fn() -> Result[Int, Status] { hold() })
+    os.clock.sleep(100ms)
+    // the second RPC has not started
+    expect(started.with_read(fn(n) { n })) == 1
+    release.with(fn(var r) { r = true })
+    expect((a.await, b.await)) == (Ok(1), Ok(1))
+    expect(started.with_read(fn(n) { n })) == 2
+  }
+}

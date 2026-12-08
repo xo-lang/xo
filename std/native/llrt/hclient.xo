@@ -57,6 +57,7 @@ const C_PD = 0
 const C_FD = 8
 const C_WHEN = 16
 const RELAXED = 0
+const ACQUIRE = 1
 const C_BUF = 24
 const C_N = 32
 const C_CAP = 40
@@ -97,6 +98,14 @@ pub fn rec_addr(r: rthttp.CResp) -> Int { rec(r) }
 /// the source's feeder, another task, while the pump is armed (the source's lock held).
 pub fn h2_wake_rec(rc: Int) {
   let x = ld(rc, R_H2)
+  if x != 0 && ld(x, X_SHARED) != 0 {
+    // a shared connection's stream: its task may wait on its park, not in
+    // the read (ADR 0803)
+    let wp = rt.slot_load(x, X_WPARK / 8, RELAXED)
+    if wp != 0 {
+      park_wake(wp)
+    }
+  }
   let c = if x != 0 && ld(x, X_PC) != 0 { ld(x, X_PC) + P_C } else { rc + R_C }
   when_st(c, 1)
   let tls = ld(c, C_TLS)
@@ -920,7 +929,24 @@ const P_CFG_IP = 216
 const P_PING_AT = 224
 /// the next connection out for an idle PING (PL_PING's list)
 const P_PNEXT = 232
-const P_SIZE = 240 // own: an HTTP/2 connection record's size, not the pool record's
+/// A shared connection (ADR 0803 stage (a)): the next on PL_SHARED's
+/// list, its streams, the exchanges holding it, the peer's
+/// SETTINGS_MAX_CONCURRENT_STREAMS, and 1 when it is on the list (all
+/// under PL_MU)
+const P_SNEXT = 240
+const P_ACTIVE = 248
+const P_REFS = 256
+const P_MAXS = 264
+const P_SHARED = 272
+/// the lock word its Xo state (http1.xo H2Sh) is taken under: a pool lock,
+/// which is no cancellation point (a Mutex's wait is: a canceled stream
+/// unwound there left the I/O owner's role taken, task #1724)
+const P_SMU = 280
+/// 1 once the peer's first SETTINGS was read (PL_MU): a strict request
+/// takes a stream only then, as grpc-go's transport is ready only after
+/// the server's preface (before it the cap is x/net's assumed 100)
+const P_SEEN = 288
+const P_SIZE = 296 // own: an HTTP/2 connection record's size, not the pool record's
 
 /// An exchange on a connection (r's h2, an obj.xo object): the
 /// connection, whether it came from the pool (a failure before an answer
@@ -933,7 +959,18 @@ const X_BODY = 16
 const X_BN = 24
 const X_RRES = 32
 const X_PING = 40
-const X_SIZE = 48
+/// 1 when the exchange is a stream of a shared connection (ADR 0803)
+const X_SHARED = 48
+/// the exchange's own deadline (a shared connection's deadline word is its
+/// I/O owner's)
+const X_DL = 56
+/// the dial other requests wait on (DL_*), until the connection is
+/// published or the exchange ends
+const X_DIAL = 64
+/// a shared stream's task's park while its armed request body source has
+/// nothing (h2_wake_rec wakes it too)
+const X_WPARK = 72
+const X_SIZE = 80
 
 /// xo_cresp's exchange and its retry (an int); the header's capacity
 /// and the body's (nbuf).
@@ -949,6 +986,18 @@ const PL_MU = 0
 const PL_FIRST = 8
 const PL_N = 16
 const PL_PING = 24
+/// the shared connections (ADR 0803), linked by P_SNEXT
+/// the shared connections' record (ADR 0803; 0 before the first): the
+/// first shared connection (linked by P_SNEXT) and the first dial of one
+/// in flight (DL_*, Go's clientConnPool.dialing)
+const PL_SHARED = 32
+const SH_FIRST = 0
+const SH_DIALS = 8
+/// requests waiting for a stream slot (WT_*; strict mode, x/net's
+/// StrictMaxConcurrentStreams): woken when a stream ends, the peer's cap
+/// rises, or a connection stops taking streams
+const SH_SLOTS = 16
+const SH_SIZE = 24
 
 /// A frame longer than 16 KiB (FRAME_SIZE_ERROR; http1.xo CC_TOO_LARGE).
 const CC_TOO_LARGE = 104
@@ -1639,17 +1688,549 @@ pub fn pool_free() {
   var pc = ld(pl, PL_FIRST)
   st(pl, PL_FIRST, 0)
   st(pl, PL_N, 0)
+  var sp = ld(shead(pl), SH_FIRST)
+  st(shead(pl), SH_FIRST, 0)
   pool.unlock(pl + PL_MU)
   while pc != 0 {
     let n = ld(pc, P_NEXT)
     conn_free(pc)
     pc = n
   }
+  // at exit no exchange holds a shared connection
+  while sp != 0 {
+    let n = ld(sp, P_SNEXT)
+    conn_free(sp)
+    sp = n
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shared HTTP/2 connections (ADR 0803 stage (a)): the streams of several
+// requests at once on one connection, as Go's http2 Transport. A shared
+// connection stays on PL_SHARED's list while it lives, in use or idle;
+// P_ACTIVE counts its streams and P_REFS the exchanges holding it. The
+// I/O owner and the streams' state are Xo's (http1.xo H2Shared, the Any
+// in P_HP).
+
+/// x/net http2's initialMaxConcurrentStreams: the peer's limit assumed
+/// before its SETTINGS say otherwise.
+const INITIAL_MAX_STREAMS = 100
+
+fn shared_ok(pc: Int) -> Bool { ld4(pc, P_BROKEN) == 0 && ld4(pc, P_GOAWAY) == 0 && ld4(pc, P_SPENT) == 0 }
+
+/// The shared connections' record of pool record pl (PL_MU held), made at
+/// the first use and kept (as the pool record).
+fn shead(pl: Int) -> Int {
+  var h = ld(pl, PL_SHARED)
+  if h == 0 {
+    h = rt.heap_large(SH_SIZE) - 8
+    rt.mem_set(h, 0, SH_SIZE)
+    st(pl, PL_SHARED, h)
+  }
+  h
+}
+
+/// A dial of a shared connection in flight (Go's dialCall): the next, its
+/// key (a copy) and length, its roots, and its first waiter (W_*).
+const DL_NEXT = 0
+const DL_KEY = 8
+const DL_KN = 16
+const DL_ROOTS = 24
+const DL_WAIT = 32
+const DL_SIZE = 40
+/// A request waiting for a dial: the next, its task's park, and 1 once
+/// the dial ended (the waiter frees its own record).
+const WT_NEXT = 0
+const WT_PARK = 8
+const WT_DONE = 16
+const WT_SIZE = 24
+
+/// The dial in flight for roots and key, or 0 (PL_MU held).
+fn dial_find(pl: Int, roots: Int, kp: Int, kn: Int) -> Int {
+  var d = ld(shead(pl), SH_DIALS)
+  while d != 0 {
+    if ld(d, DL_ROOTS) == roots && ld(d, DL_KN) == kn && raw.mem_eq(ld(d, DL_KEY), kp, kn) {
+      return d
+    }
+    d = ld(d, DL_NEXT)
+  }
+  0
+}
+
+/// Ends dial d: off the list, its waiters woken to look again (a published
+/// connection, or a dial of their own when this one failed), freed.
+fn dial_end(d: Int) {
+  if d == 0 {
+    return
+  }
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  let h = shead(pl)
+  var prev = h + SH_DIALS - DL_NEXT
+  var q = ld(h, SH_DIALS)
+  while q != 0 {
+    if q == d {
+      st(prev, DL_NEXT, ld(q, DL_NEXT))
+      break
+    }
+    prev = q
+    q = ld(q, DL_NEXT)
+  }
+  var w = ld(d, DL_WAIT)
+  while w != 0 {
+    let next = ld(w, WT_NEXT)
+    st(w, WT_DONE, 1)
+    park_wake(ld(w, WT_PARK))
+    w = next
+  }
+  pool.unlock(pl + PL_MU)
+  free_c(ld(d, DL_KEY))
+  obj.free_obj(d)
+}
+
+/// Wakes every request waiting for a stream slot (PL_MU held): each looks
+/// again (a slot, or a dial of its own when no connection takes streams).
+fn wake_slots(pl: Int) {
+  let h = shead(pl)
+  var w = ld(h, SH_SLOTS)
+  st(h, SH_SLOTS, 0)
+  while w != 0 {
+    let next = ld(w, WT_NEXT)
+    st(w, WT_DONE, 1)
+    park_wake(ld(w, WT_PARK))
+    w = next
+  }
+}
+
+/// Whether a usable shared connection for roots and key is at its stream
+/// cap (PL_MU held): a strict request waits for its slot.
+fn shared_full(pl: Int, roots: Int, kp: Int, kn: Int) -> Bool {
+  var pc = ld(shead(pl), SH_FIRST)
+  while pc != 0 {
+    if shared_ok(pc) && ld4(pc, P_H1) == 0 && conn_for(pc, roots, kp, kn) {
+      return true
+    }
+    pc = ld(pc, P_SNEXT)
+  }
+  false
+}
+
+/// The usable shared connections for roots and key and the dials in
+/// flight for it (PL_MU held): what H2Config.conns_per_host bounds.
+fn shared_count(pl: Int, roots: Int, kp: Int, kn: Int) -> Int {
+  var n = 0
+  var pc = ld(shead(pl), SH_FIRST)
+  while pc != 0 {
+    if shared_ok(pc) && ld4(pc, P_H1) == 0 && conn_for(pc, roots, kp, kn) {
+      n += 1
+    }
+    pc = ld(pc, P_SNEXT)
+  }
+  var d = ld(shead(pl), SH_DIALS)
+  while d != 0 {
+    if ld(d, DL_ROOTS) == roots && ld(d, DL_KN) == kn && raw.mem_eq(ld(d, DL_KEY), kp, kn) {
+      n += 1
+    }
+    d = ld(d, DL_NEXT)
+  }
+  n
+}
+
+/// Takes waiter w off the list whose head word is at hp (PL_MU held).
+fn waiter_unlink(hp: Int, w: Int) {
+  var prev = hp - WT_NEXT
+  var q = ld(hp, 0)
+  while q != 0 {
+    if q == w {
+      st(prev, WT_NEXT, ld(q, WT_NEXT))
+      return
+    }
+    prev = q
+    q = ld(q, WT_NEXT)
+  }
+}
+
+/// For a request that may share (ADR 0803): a shared connection with a
+/// free slot (its stream counted) as (pc, 0); else (0, d) with d this
+/// request's own dial record when no dial for the key is in flight (the
+/// requests after it wait for it, as Go's clientConnPool dials once per
+/// key); (-1, 0) when the wait for another's dial ended by deadline dl,
+/// (-2, 0) by a cancel (the request fails, as Go's dialCall wait). With
+/// strict, a request waits for a slot on a connection at its cap instead
+/// of dialing another (x/net's StrictMaxConcurrentStreams), with the same
+/// results for a deadline or a cancel. spread (H2Config.conns_per_host):
+/// while fewer connections and dials than it exist for the key, a request
+/// with no idle stream slot dials a connection of its own.
+fn shared_or_dial(roots: Int, kp: Int, kn: Int, dl: Int, strict: Bool = false, spread: Int = 1) -> (Int, Int) {
+  let pl = h2pool()
+  while true {
+    let sc = shared_take(roots, kp, kn, strict: strict, spread: spread)
+    if sc != 0 {
+      return (sc, 0)
+    }
+    let park = park_mine()
+    pool.lock(pl + PL_MU)
+    let grow = spread > 1 && shared_count(pl, roots, kp, kn) < spread
+    if !grow && strict && shared_full(pl, roots, kp, kn) {
+      let w = obj.alloc_obj(WT_SIZE)
+      st(w, WT_PARK, park)
+      st(w, WT_DONE, 0)
+      let h = shead(pl)
+      st(w, WT_NEXT, ld(h, SH_SLOTS))
+      st(h, SH_SLOTS, w)
+      pool.unlock(pl + PL_MU)
+      let res = park_wait(dl)
+      pool.lock(pl + PL_MU)
+      if ld(w, WT_DONE) == 0 {
+        waiter_unlink(shead(pl) + SH_SLOTS, w)
+      }
+      pool.unlock(pl + PL_MU)
+      obj.free_obj(w)
+      if res == poll.TIMEOUT {
+        return (-1, 0)
+      }
+      if res != poll.READY {
+        return (-2, 0)
+      }
+      continue
+    }
+    let d = if grow { 0 } else { dial_find(pl, roots, kp, kn) }
+    if d == 0 {
+      let nd = obj.alloc_obj(DL_SIZE)
+      rt.mem_set(nd, 0, DL_SIZE)
+      let k = rt.heap_large(kn + 1) - 8
+      rt.mem_copy(k, kp, kn)
+      st(nd, DL_KEY, k)
+      st(nd, DL_KN, kn)
+      st(nd, DL_ROOTS, roots)
+      let h = shead(pl)
+      st(nd, DL_NEXT, ld(h, SH_DIALS))
+      st(h, SH_DIALS, nd)
+      pool.unlock(pl + PL_MU)
+      return (0, nd)
+    }
+    let w = obj.alloc_obj(WT_SIZE)
+    st(w, WT_PARK, park)
+    st(w, WT_DONE, 0)
+    st(w, WT_NEXT, ld(d, DL_WAIT))
+    st(d, DL_WAIT, w)
+    pool.unlock(pl + PL_MU)
+    let res = park_wait(dl)
+    pool.lock(pl + PL_MU)
+    if ld(w, WT_DONE) == 0 {
+      // woken early (a deadline, a cancel, a stray signal): off the list
+      var prev = d + DL_WAIT - WT_NEXT
+      var q = ld(d, DL_WAIT)
+      while q != 0 {
+        if q == w {
+          st(prev, WT_NEXT, ld(q, WT_NEXT))
+          break
+        }
+        prev = q
+        q = ld(q, WT_NEXT)
+      }
+    }
+    pool.unlock(pl + PL_MU)
+    obj.free_obj(w)
+    if res == poll.TIMEOUT {
+      return (-1, 0)
+    }
+    if res != poll.READY {
+      return (-2, 0)
+    }
+  }
+  (0, 0)
+}
+
+/// Takes pc off PL_SHARED's list (PL_MU held).
+fn shared_unlink(pl: Int, pc: Int) {
+  var prev = 0
+  var q = ld(shead(pl), SH_FIRST)
+  while q != 0 {
+    if q == pc {
+      if prev == 0 {
+        st(shead(pl), SH_FIRST, ld(q, P_SNEXT))
+      } else {
+        st(prev, P_SNEXT, ld(q, P_SNEXT))
+      }
+      st(q, P_SNEXT, 0)
+      st(q, P_SHARED, 0)
+      return
+    }
+    prev = q
+    q = ld(q, P_SNEXT)
+  }
+}
+
+/// A shared connection for roots and key with a free stream slot, its new
+/// stream counted, or 0 (Go's ClientConn.ReserveNewRequest over the pool's
+/// connections). Idle ones past IDLE_NS, or no longer usable, close. With
+/// spread above 1 (H2Config.conns_per_host) the least loaded one, or 0
+/// while it has a stream and fewer than spread connections and dials
+/// exist for the key (the request dials another).
+pub fn shared_take(roots: Int, kp: Int, kn: Int, strict: Bool = false, spread: Int = 1) -> Int {
+  let now = fxrec.mono_ns()
+  let pl = h2pool()
+  var found = 0
+  var stale = 0
+  pool.lock(pl + PL_MU)
+  var pc = ld(shead(pl), SH_FIRST)
+  while pc != 0 {
+    let next = ld(pc, P_SNEXT)
+    if ld(pc, P_REFS) == 0 && (!shared_ok(pc) || now - ld(pc, P_IDLE) > IDLE_NS) {
+      shared_unlink(pl, pc)
+      st(pc, P_SNEXT, stale)
+      stale = pc
+    } else if (found == 0 || spread > 1) && shared_ok(pc) && ld4(pc, P_H1) == 0 && conn_for(pc, roots, kp, kn) && ld(pc, P_ACTIVE) < ld(pc, P_MAXS) && (!strict || ld(pc, P_SEEN) != 0) {
+      if found == 0 || ld(pc, P_ACTIVE) < ld(found, P_ACTIVE) {
+        found = pc
+      }
+    }
+    pc = next
+  }
+  if found != 0 && spread > 1 && ld(found, P_ACTIVE) > 0 && shared_count(pl, roots, kp, kn) < spread {
+    found = 0
+  }
+  var idle = 0
+  if found != 0 {
+    if ld(found, P_ACTIVE) == 0 {
+      idle = 1
+    }
+    st(found, P_ACTIVE, ld(found, P_ACTIVE) + 1)
+    st(found, P_REFS, ld(found, P_REFS) + 1)
+  }
+  pool.unlock(pl + PL_MU)
+  while stale != 0 {
+    let n = ld(stale, P_SNEXT)
+    conn_free(stale)
+    stale = n
+  }
+  // the low bit: the connection had no stream open (it sat idle, and may
+  // have died unseen: shared_or_dial's caller retries a request that
+  // lost it, as net/http retries one on a reused connection)
+  found | idle
+}
+
+/// Puts the new connection pc on the shared list with its first stream.
+pub fn shared_add(pc: Int) {
+  st(pc, P_ACTIVE, 1)
+  st(pc, P_REFS, 1)
+  st(pc, P_MAXS, INITIAL_MAX_STREAMS)
+  st(pc, P_SHARED, 1)
+  st(pc, P_IDLE, fxrec.mono_ns())
+  if target.arch != TargetArch.Wasm32 {
+    atexit.set_streams(rt.fn_addr("streams_free"))
+  }
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  st(pc, P_SNEXT, ld(shead(pl), SH_FIRST))
+  st(shead(pl), SH_FIRST, pc)
+  pool.unlock(pl + PL_MU)
+}
+
+/// The peer's SETTINGS for shared pc: its MAX_CONCURRENT_STREAMS n, or -1
+/// when the frame has none (the cap stays as it was).
+pub fn shared_set_max(pc: Int, n: Int) {
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  if n >= 0 {
+    st(pc, P_MAXS, n)
+  }
+  st(pc, P_SEEN, 1)
+  wake_slots(pl)
+  pool.unlock(pl + PL_MU)
+}
+
+/// Marks shared pc not to be used for new streams: broken (a connection
+/// error), a GOAWAY, or its stream ids spent.
+pub fn shared_mark(pc: Int, broken: Bool, goaway: Bool, spent: Bool) {
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  if broken {
+    st4(pc, P_BROKEN, 1)
+  }
+  if goaway {
+    st4(pc, P_GOAWAY, 1)
+  }
+  if spent {
+    st4(pc, P_SPENT, 1)
+  }
+  wake_slots(pl)
+  pool.unlock(pl + PL_MU)
+}
+
+/// A stream of shared pc ended (counted: it held a slot): the last
+/// exchange holding a connection that is not usable again closes it; an
+/// idle usable one stays for the next request (IdleConnTimeout counts from
+/// here).
+fn shared_done(pc: Int, counted: Bool) {
+  if pc == 0 {
+    return
+  }
+  let pl = h2pool()
+  pool.lock(pl + PL_MU)
+  if counted {
+    st(pc, P_ACTIVE, ld(pc, P_ACTIVE) - 1)
+    wake_slots(pl)
+  }
+  let refs = ld(pc, P_REFS) - 1
+  st(pc, P_REFS, refs)
+  var free = false
+  if refs == 0 {
+    st(pc, P_IDLE, fxrec.mono_ns())
+    if !shared_ok(pc) {
+      shared_unlink(pl, pc)
+      free = true
+    }
+  }
+  pool.unlock(pl + PL_MU)
+  if free {
+    conn_free(pc)
+  }
+}
+
+/// Takes and gives back shared connection pc's lock word (P_SMU). A
+/// contended take spins, then yields its task (the holder never waits
+/// inside: a worker that sleeps on the word leaves its other tasks, the
+/// I/O owner among them, unrun, and once one sleeps every unlock wakes,
+/// 26% of a 32 stream run on linux/arm64, ADR 0803), and sleeps on the
+/// word only after SH_YIELDS yields.
+pub fn sh_lock(pc: Int) {
+  let l = pc + P_SMU
+  if rt.slot_cas[Int](l, 0, 0, 1, ACQUIRE) {
+    pool.held(1)
+    return
+  }
+  var y = 0
+  while y < SH_YIELDS {
+    var i = 0
+    while i < 64 {
+      rt.spin_hint()
+      if rt.slot_load(l, 0, RELAXED) == 0 && rt.slot_cas[Int](l, 0, 0, 1, ACQUIRE) {
+        pool.held(1)
+        return
+      }
+      i += 1
+    }
+    pool.yield_now()
+    y += 1
+  }
+  pool.lock(l)
+}
+
+const SH_YIELDS = 128
+pub fn sh_unlock(pc: Int) { pool.unlock(pc + P_SMU) }
+
+/// Whether r's exchange is a stream of a shared connection (taken from
+/// the shared list, or dialed for one and not yet published).
+pub fn h2_shared(r: rthttp.CResp) -> Bool {
+  let x = ld(rec(r), R_H2)
+  x != 0 && ld(x, X_SHARED) != 0
+}
+
+/// Whether r's shared exchange dialed its connection, which no other
+/// request sees until h2_share_publish.
+pub fn h2_share_new(r: rthttp.CResp) -> Bool { ld(ld(rec(r), R_H2), X_SHARED) == 2 }
+
+/// Publishes r's new connection with its shared state sv (http1.xo
+/// H2Shared): other requests may now take a stream on it.
+pub fn h2_share_publish(r: rthttp.CResp, sv: rt.Any) {
+  let x = ld(rec(r), R_H2)
+  let pc = ld(x, X_PC)
+  let s = rt.obj_addr(sv)
+  rc.inc(s)
+  st(pc, P_HP, s)
+  st(x, X_SHARED, 1)
+  shared_add(pc)
+  let d = ld(x, X_DIAL)
+  st(x, X_DIAL, 0)
+  dial_end(d)
+}
+
+/// The shared state of r's connection (not moved: every stream holds it).
+pub fn h2_share_state(r: rthttp.CResp) -> List[rt.Any] {
+  let pc = ld(ld(rec(r), R_H2), X_PC)
+  let hp = ld(pc, P_HP)
+  if hp == 0 {
+    return []
+  }
+  [rt.obj_at[rt.Any](hp)]
+}
+
+/// Puts r's own deadline in its shared connection's deadline word: r's
+/// stream now owns the connection's I/O (ADR 0803).
+pub fn h2_own_deadline(r: rthttp.CResp) { put_deadline(r, ld(ld(rec(r), R_H2), X_DL)) }
+
+/// Whether r's connection came from the pool or the shared list (a failure
+/// before an answer is sent again on a new connection).
+pub fn h2_pooled(r: rthttp.CResp) -> Bool { ld(ld(rec(r), R_H2), X_POOLED) != 0 }
+
+/// Whether r's shared connection had no stream open when r took it.
+pub fn h2_took_idle(r: rthttp.CResp) -> Bool { ld(ld(rec(r), R_H2), X_POOLED) == 2 }
+
+/// r's own deadline (monotonic ns; 0: none).
+pub fn h2_dl(r: rthttp.CResp) -> Int { ld(ld(rec(r), R_H2), X_DL) }
+
+/// Ends the read of r's shared connection's I/O owner (another stream
+/// queued output or ended): the deadline word in the past, the descriptor
+/// kicked (as a duplex body's feeder, h2_wake_rec).
+pub fn h2_kick(r: rthttp.CResp) { h2_wake_rec(rec(r)) }
+
+/// The current task's park, reset, for a shared connection's waiting
+/// stream to hand out before it waits (park_wait).
+pub fn park_mine() -> Int {
+  let p = poll.park_of(ctx.cur())
+  pool.park_reset(p)
+  p
+}
+
+/// Waits for the park park_mine handed out, until deadline (0: none):
+/// poll.READY, TIMEOUT or CANCELED.
+pub fn park_wait(deadline: Int) -> Int { poll.park_wait_until(deadline) }
+
+/// Sets (or clears, 0) the park r's stream waits on while its armed
+/// source has nothing.
+pub fn h2_set_wpark(r: rthttp.CResp, p: Int) { rt.slot_store(ld(rec(r), R_H2), X_WPARK / 8, p, RELAXED) }
+
+/// Wakes a waiting stream's park.
+pub fn park_wake(p: Int) { poll.park_signal(p) }
+
+/// The monotonic time on the deadlines' clock.
+pub fn mono_now() -> Int { hconn.deadline(0) }
+
+/// The connection address of r's exchange (the shared state's key for its
+/// waits and kicks).
+pub fn h2_pc(r: rthttp.CResp) -> Int { ld(ld(rec(r), R_H2), X_PC) }
+
+/// Ends r's shared stream: its slot and its hold on the connection given
+/// back (shared_done), then r finished with res and why, or set for a
+/// retry on a new connection (retry: GOAWAY past it, REFUSED_STREAM).
+pub fn h2_end_shared(r: rthttp.CResp, res: Int, why: Str, retry: Bool) {
+  let a = rec(r)
+  let x = ld(a, R_H2)
+  let pc = ld(x, X_PC)
+  st(x, X_PC, 0)
+  if ld(x, X_SHARED) == 1 {
+    shared_done(pc, true)
+  } else {
+    // dialed for sharing, never published (it failed first)
+    conn_free(pc)
+  }
+  if retry {
+    st(a, R_STATUS, 0)
+    h2_response(r, 0, [], [])
+    st(a, R_BODY_N, 0)
+    st4(a, R_RETRY, 1)
+  } else {
+    finish(a, res, why, "")
+  }
+  st(a, R_H2, 0)
+  exchange_free(x)
 }
 
 /// Sets r up for the exchange of a request on pc (pooled: it came from
 /// the pool): the body (the bn bytes at body), the deadline.
-pub fn exchange_start(r: Int, pc: Int, pooled: Int, body: Int, bn: Int, when: Int) {
+pub fn exchange_start(r: Int, pc: Int, pooled: Int, body: Int, bn: Int, when: Int, joined: Bool = false) {
   let x = obj.alloc_obj(X_SIZE)
   rt.mem_set(x, 0, X_SIZE)
   let b = rt.heap_large(if bn > 0 { bn } else { 1 }) - 8
@@ -1660,7 +2241,13 @@ pub fn exchange_start(r: Int, pc: Int, pooled: Int, body: Int, bn: Int, when: In
   st(x, X_POOLED, pooled)
   st(x, X_BODY, b)
   st(x, X_BN, bn)
+  st(x, X_DL, when)
   st(r, R_H2, x)
+  if joined {
+    // a stream joining a shared connection: the deadline word stays its
+    // I/O owner's until this stream owns the I/O (h2_own_deadline)
+    return
+  }
   when_st(pc + P_C, when)
   let tls = ld(pc + P_C, C_TLS)
   if tls != 0 {
@@ -1676,7 +2263,12 @@ pub fn exchange_free(x: Int) {
   if ld(x, X_PING) != 0 && ld(x, X_PC) != 0 {
     ping_gone(ld(x, X_PC))
   }
-  conn_free(ld(x, X_PC))
+  if ld(x, X_SHARED) == 1 {
+    shared_done(ld(x, X_PC), true)
+  } else {
+    conn_free(ld(x, X_PC))
+  }
+  dial_end(ld(x, X_DIAL))
   free_c(ld(x, X_BODY))
   obj.free_obj(x)
 }
@@ -1729,6 +2321,26 @@ pub fn h2_write(r: rthttp.CResp, b: Str) -> Int {
 
 /// The server's next frame (its 9 byte header and payload), or "" with
 /// the reason in h2_rres (xo_h2.c h2cc_frame).
+/// The next frame of r's connection when its buffer already holds the
+/// whole of it (within the frame size limit), else "" without a read: the
+/// shared connection's owner handles every buffered frame in one hold of
+/// its lock (ADR 0803).
+pub fn h2_read_buffered(r: rthttp.CResp) -> Str {
+  let x = ld(rec(r), R_H2)
+  let c = ld(x, X_PC) + P_C
+  let have = ld(c, C_N) - ld(c, C_OFF)
+  if have < 9 {
+    return ""
+  }
+  let p = ld(c, C_BUF) + ld(c, C_OFF)
+  let len = (rt.mem_load(p, 0, 1) << 16) | (rt.mem_load(p, 1, 1) << 8) | rt.mem_load(p, 2, 1)
+  if len > ld(ld(x, X_PC), P_CFG_MF) || have < 9 + len {
+    return ""
+  }
+  st(c, C_OFF, ld(c, C_OFF) + 9 + len)
+  raw.str_at(p, 9 + len)
+}
+
 pub fn h2_read(r: rthttp.CResp) -> Str {
   let x = ld(rec(r), R_H2)
   let c = ld(x, X_PC) + P_C
@@ -1961,7 +2573,7 @@ pub fn cl_deadline(timeout: Int) -> Int { hconn.deadline(timeout) }
 /// Xo reads the response, and end closes. A failure sets r's error. The
 /// method, target, Host and header are the writers' (request,
 /// h2_exchange).
-pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = []) -> rthttp.CResp {
+pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: rthttp.Roots, prefix: Str, pool: Bool, h2c: Bool = false, alpn: List[Str] = [], cfg: List[Int] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], share: Bool = false) -> rthttp.CResp {
   if target.arch == TargetArch.Wasm32 {
     let w = rt.wasi_handle_new(R_SIZE, rt.wasi_hook("cresp_free"))
     st(w, R_PREFIX, cstr_dup(prefix))
@@ -1974,7 +2586,7 @@ pub fn cl_start(https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roo
   let r = tasks.new_handle(R_SIZE, rt.fn_addr("cresp_free"))
   st(r, R_PREFIX, cstr_dup(prefix))
   st(r, R_MAX_IDLE, max_idle)
-  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr)
+  start(r, https, addr, tls_host, body, dl, rt.obj_addr(roots), prefix, pool, h2c, alpn, cfg, tr, share)
   let h = rt.obj_at[rthttp.CResp](r)
   tasks.h_release(r)
   h
@@ -2121,15 +2733,47 @@ fn start_h2_wasm(r: Int, c: Int, cna: Int, https: Bool, addr: Str, tls_host: Str
   exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
 }
 
-fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync]) {
+fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, roots: Int, prefix: Str, pool: Bool, h2c: Bool, alpn: List[Str], cfg: List[Int], tr: List[fn(Int, Str) uses sync], share: Bool = false, dial_tried: Bool = false) {
   // an idle HTTP/2 connection to the same address, server name, and
   // roots (a tunnel's addr names the target, the proxy and its
   // credentials, so its connections pool apart: tunnel_addr)
   let key = pool_key(https, addr, tls_host) + cfg_key(cfg)
   let (target_addr, dial_addr, proxy_auth) = tunnel_parts(addr)
   // GetConn names the first hop (Go's connectMethod.addr: the proxy's)
-  trace(tr, TR_GET_CONN, dial_addr)
-  if (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
+  if !dial_tried {
+    trace(tr, TR_GET_CONN, dial_addr)
+  }
+  if share && !dial_tried && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
+    // a stream on a shared connection with a free slot (ADR 0803), after
+    // another request's dial for the key if one is in flight
+    let (sc, d) = shared_or_dial(roots, raw.data(key), key.len(), dl, strict: cfg.len() > 7 && cfg[7] > 0, spread: if cfg.len() > 8 { cfg[8] } else { 1 })
+    raw.alive_str(key)
+    if sc < 0 {
+      fail(r, if sc == -1 { 3 } else { 5 }, "")
+      return
+    }
+    if sc != 0 {
+      // pooled 2: the connection was idle when taken (shared_take's bit)
+      let took_idle = sc & 1
+      let pc = sc - took_idle
+      trace_reused(tr, pc)
+      exchange_start(r, pc, 1 + took_idle, raw.bytes_addr(body), body.len(), dl, joined: true)
+      st(ld(r, R_H2), X_SHARED, 1)
+      return
+    }
+    if d != 0 {
+      start(r, https, addr, tls_host, body, dl, roots, prefix, pool, h2c, alpn, cfg, tr, share: true, dial_tried: true)
+      let x = ld(r, R_H2)
+      if x != 0 && ld(x, X_SHARED) == 2 {
+        // ended when the connection is published or the exchange ends
+        st(x, X_DIAL, d)
+      } else {
+        dial_end(d)
+      }
+      return
+    }
+  }
+  if !share && (https || h2c) && pool && (alpn.is_empty() || alpn.contains("h2")) {
     let pc = pool_take(roots, raw.data(key), key.len())
     if pc != 0 {
       trace_reused(tr, pc)
@@ -2228,6 +2872,9 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       raw.alive_str(key)
       rt.mem_set(c, 0, 72)
       exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
+      if share {
+        st(ld(r, R_H2), X_SHARED, 2)
+      }
       return
     }
   }
@@ -2239,6 +2886,9 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     raw.alive_str(key)
     rt.mem_set(c, 0, 72)
     exchange_start(r, pc, 0, raw.bytes_addr(body), body.len(), dl)
+    if share {
+      st(ld(r, R_H2), X_SHARED, 2)
+    }
     return
   }
   // Xo sends the request and reads the response (request)

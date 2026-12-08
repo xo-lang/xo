@@ -2562,6 +2562,7 @@ interface CookieStore[fx: Effects] {                          // cookiejar.Jar i
 }
 fn (c: Client) with_protocols(p: Set[Protocol]) -> Client  // Go's Transport.Protocols (4.6, decision 0434)
 fn (c: Client) with_h2_config(cfg: H2Config) -> Client     // Go's Transport.HTTP2 (4.6)
+fn (c: Client) h2_config() -> H2Config   // its HTTP/2 settings, the defaults when none were set
 fn (c: Client) with_idle_pings(tasks: task.Group, clock: Clock) -> Client uses clock  // idle HTTP/2 connections pinged too (Go's ReadIdleTimeout)
 fn (r: Request) with_timeout(d: Duration) -> Request       // decision 0404
 fn (r: Request) with_idle_timeout(d: Duration) -> Request  // decision 0404
@@ -2902,6 +2903,8 @@ fn serve_https(os: Os, r: http.Router) -> () ! Error uses (fs.read, net.listen) 
     ping_without_stream: Bool = false   // PINGs may come with no stream open
     max_connection_age: Duration = 0s   // a connection's age limit (+-10%); none
     max_connection_age_grace: Duration = 0s   // after it, the streams' time before the close; until they end
+    strict_max_concurrent_streams: Bool = false   // a client waits for a stream at the server's cap instead of dialing (ADR 0803)
+    conns_per_host: Int = 1             // a client spreads concurrent requests over up to this many connections (ADR 0803)
   }
   ```
 

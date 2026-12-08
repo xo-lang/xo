@@ -1331,7 +1331,7 @@ pub struct ClientKeepalive {
 /// http.Client's HTTP/2 settings, which this replaces.
 pub fn (c: Client) with_keepalive(p: ClientKeepalive) -> Client {
   let t = if p.time == 0s { 0s } else if p.time < 10s { 10s } else { p.time }
-  c with {http: c.http.with_h2_config(http.H2Config{send_ping_timeout: t, ping_timeout: p.timeout})}
+  c with {http: c.http.with_h2_config(c.http.h2_config() with {send_ping_timeout: t, ping_timeout: p.timeout})}
 }
 
 /// The client's keepalive pings go out with no call open too (grpc-go's keepalive.ClientParameters
@@ -1986,6 +1986,9 @@ pub fn client(c: http.Client, base: Str) -> Client {
     // grpc-go's unix resolver: the socket is dialed and the authority is localhost
     h = h.with_dial_addr("unix:${path}")
   }
+  // grpc-go's transport waits for a stream on its connection at the
+  // server's MAX_CONCURRENT_STREAMS rather than dialing another (ADR 0803)
+  h = h.with_h2_config(h.h2_config() with {strict_max_concurrent_streams: true})
   Client{http: h, base: url, gzip: false, target: base}
 }
 

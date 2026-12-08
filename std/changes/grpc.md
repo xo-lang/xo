@@ -8,6 +8,15 @@
 - Go reference: grpc-go v1.79.2's test files; the same rows are in std/evidence/grpc/gotests/skipped.txt
 - Test: grpc's parity is 83 of 83 named (45 ported, 38 cited); no skipped.txt rows were ported, so the file keeps them with the same reasons
 
+## 2026-12-08: behavior: calls share the client's HTTP/2 connection and wait at the server's stream cap (task #1724)
+
+- Kind: behavior (ADR 0803, replacing decision 0802 item 6)
+- Commit: this push
+- Change: a client's calls to one target run as streams of one HTTP/2 connection (std/http's shared connections) and, as grpc-go's transport, a call over the server's MAX_CONCURRENT_STREAMS waits for a stream instead of opening another connection (`client` sets `H2Config.strict_max_concurrent_streams`; `with_keepalive` keeps the rest of the client's HTTP/2 settings)
+- Go reference: grpc-go v1.79.2 internal/transport http2_client.go (streamQuota, waiting for the server preface)
+- Test: grpc-go's TestServer_MaxHandlers ported (std/grpc_test.xo)
+- Affected: Xo 0.59.1 and earlier, native backends
+
 ## 2026-12-08: feature: the client's AuthInfo (task #1721)
 
 - Kind: feature (task #1721, decision 0802 item 7)

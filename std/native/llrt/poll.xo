@@ -2044,6 +2044,37 @@ pub fn sleep_until(deadline: Int) -> Int {
   res
 }
 
+/// Waits in the current task until its park (reset and handed out by the
+/// caller first) is signaled, deadline (on poll.now's clock; 0: none)
+/// passes, or the task is canceled: READY, TIMEOUT or CANCELED (a shared
+/// HTTP/2 client connection's stream waiting for its I/O owner, ADR 0803).
+pub fn park_wait_until(deadline: Int) -> Int {
+  let c = ctx.cur()
+  let park = park_of(c)
+  let t = if deadline > 0 { timer_park_own(deadline, park) } else { 0 }
+  // one wait: the park's wait takes its signal, so a woken caller looks
+  // again under its lock (h2srv.xo wait_backlog's pattern) and a spurious
+  // wake only costs that look
+  var res = READY
+  if budget.canceled(c) {
+    res = CANCELED
+  } else if !pool.park_signaled(park) && !(t != 0 && fired(t)) {
+    if tracerec.built() {
+      rt.mem_store(c, ctx.C_WHY, tracerec.WHY_HTTP, 8)
+    }
+    wait(c)
+  }
+  if res == READY && budget.canceled(c) {
+    res = CANCELED
+  } else if res == READY && t != 0 && fired(t) {
+    res = TIMEOUT
+  }
+  if t != 0 {
+    timer_end(t)
+  }
+  res
+}
+
 /// Ten years in ns: a timer deadline further past poll.now is not on its
 /// clock. The wall clock reads about 56 years past the monotonic one
 /// (Unix time against the time since boot), and no wait is that long.

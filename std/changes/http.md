@@ -44,6 +44,17 @@
 - Test: internal/stdtest/testdata/corpus/httputilgotests, both backends
 - Affected: no std code
 
+## 2026-12-08: behavior: HTTP/2 requests to one host share a connection (native)
+
+- Kind: behavior, feature (task #1724, ADR 0803)
+- Commit: this push
+- Found by: task #1721 item 6 (grpc-go's TestServer_MaxHandlers could not hold: every HTTP/2 request had its own connection)
+- Go reference: net/http h2_bundle.go (go1.26.11, x/net's http2 transport): http2ClientConn ReserveNewRequest, processResetStream, StrictMaxConcurrentStreams, http2clientConnPool.dialing, healthCheck, closeForLostPing, canRetryError
+- Change: concurrent HTTP/2 requests to one host share a connection up to the server's SETTINGS_MAX_CONCURRENT_STREAMS, as Go's Transport: buffered, streamed and piped bodies (http.pipe, duplex), with per-stream flow control; one dial per host at a time, the others join it; a stream reset ends that stream only, and one reset REFUSED_STREAM or PROTOCOL_ERROR before its response, or past a GOAWAY's last stream id, is sent again once on a new connection (x/net canRetryError). With every connection at its cap a request dials another, or with the new `H2Config.strict_max_concurrent_streams` waits for a stream (after the server's SETTINGS). New `Client.h2_config()`. Keepalive PINGs (send_ping_timeout) are the connection's: a lost one fails its streams, not sent again (x/net canRetryError). Not shared yet: requests with declared trailers and clients with idle pings (Client.with_idle_pings). New `H2Config.conns_per_host` (default 1) spreads a client's concurrent requests to a host over up to that many connections
+- Measured: bench/perf/h2many (8000 small GETs, 32 tasks, h2c on loopback), host 1 linux/arm64, `xo bench --ab` 4 rounds: one connection per request in flight (before) 30.4 ms, shared 123.6 ms (4.07x slower, 3.95 to 4.17); Go's Transport on one shared connection 117 ms (median of 5). With 4 tasks shared Xo is faster than Go (124 against 157 ms). The cost is serialized reads on one connection, which Go pays too; the gain is fewer dials and handshakes on real networks. bench/perf/h2spread (the same load with `conns_per_host: 32`), host 1 `--ab` 4 rounds: before 30.16 ms, spread 48.09 ms (1.59x, 1.51 to 1.66)
+- Test: std/native/http_test.xo, the ADR 0803 tests (concurrent requests on one connection, an I/O owner canceled mid-frame, idle frames and GOAWAY, many streams with timeouts and cancels, streamed responses, piped bodies, strict mode, a reset stream, SETTINGS before a strict stream)
+- Affected: Xo 0.59.1 and earlier, native backends
+
 ## 2026-12-08: fix: a streamed body's write past its Content-Length fails and sends nothing (native)
 
 - Kind: fix
