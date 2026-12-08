@@ -64,13 +64,17 @@ Last verified: 2026-12-05.
 
 - **Seed, no bucket, no secret.** Seeds live in a private S3 bucket
   (decision 0249) that public CI must not reach. A job downloads the
-  public release named by xo-setup's `seed` input (default v0.58.0, the
-  current seed, 0.58.0-59c8b0d5, on 2026-12-03), checks it against the release's SHA256SUMS, and sets
-  `XO_SEED` to its `bin/xo` (the tarball holds `xo-vV-OS-ARCH/bin/xo`,
-  checked 2026-12-01). The seed and the newest public release are the
-  same version today; a seed cut without a release would leave CI one
-  minor behind, so `seed-cut.sh` would bump the input, or seed cuts and
-  releases stay paired.
+  public release named by xo-setup's `seed` input (default v0.60.0 since
+  2026-12-08, task #1803; full.yml's `seed` input the same), checks it
+  against the release's SHA256SUMS, and sets `XO_SEED` to its `bin/xo`
+  (the tarball holds `xo-vV-OS-ARCH/bin/xo`, checked 2026-12-01). The
+  pin follows the newest public release, not the newest seed: 0.59.x had
+  no public archives, and main moved to a 0.59 prelude (Proc.ignore)
+  that v0.58.0 could not check, so gate.yml and full.yml were red from
+  2026-12-06 to 2026-12-08. repotest TestPublicCISeedIsLatestRelease
+  fails until both defaults name CHANGELOG.md's newest `## vX.Y.Z`
+  heading, so the commit that records a release (the heading) bumps the
+  pin with it. Last verified: 2026-12-08.
 - **The push gate's steps.** `gate_required_steps` in
   `scripts/gatelib/gatelib.sh` reads only the changed paths and the tree
   (checked 2026-12-01 with an empty HOME: `compiler/ssa/opt.xo` and
