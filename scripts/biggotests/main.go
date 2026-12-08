@@ -172,6 +172,7 @@ func main() {
 	add(expAndFill(dir))
 	add(floatUint64(dir))
 	add(floatUnaryAndArith(dir))
+	add(floatSqrtAndInf(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -458,6 +459,35 @@ func floatUnaryAndArith(dir string) testKind {
 		op := map[rune]string{'+': "add", '-': "sub", '*': "mul", '/': "quo"}[runeValue(r, "op")]
 		out = append(out, struct{ test, kind, in string }{"TestFloatArithmeticRounding", "fop2",
 			fmt.Sprintf("%s %d %s %d %d", modeValue(r, "mode"), num(r, "prec"), op, num(r, "x"), num(r, "y"))})
+	}
+	return out
+}
+
+// floatSqrtAndInf ports sqrt_test.go's TestFloatSqrt and
+// TestFloatSqrtSpecial, float_test.go's TestFloatSetInf, and int_test.go's
+// TestFloat64 (an Int's float64 and its accuracy).
+func floatSqrtAndInf(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "sqrt_test.go", "TestFloatSqrt") {
+		x := str(r, "x")
+		for _, p := range []int{24, 53, 64, 65, 100, 128, 129, 200, 256, 400, 600, 800, 1000} {
+			out = append(out, struct{ test, kind, in string }{"TestFloatSqrt", "fsqrt",
+				fmt.Sprintf("%d %s", p, x)})
+		}
+	}
+	for _, s := range []string{"0", "-0", "Inf"} {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSqrtSpecial", "fsqrt_special", s})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatSetInf") {
+		sb := "false"
+		if b(r, "signbit") {
+			sb = "true"
+		}
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetInf", "finf",
+			fmt.Sprintf("%s %d", sb, num(r, "prec"))})
+	}
+	for _, r := range inlineTable(dir, "int_test.go", "TestFloat64") {
+		out = append(out, struct{ test, kind, in string }{"TestFloat64", "if64", str(r, "istr")})
 	}
 	return out
 }
@@ -1533,6 +1563,19 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			_ => x.quo(y, prec)
 		}
 		z.text(112, -1) + " " + z.acc().display()
+	} else if kind == "fsqrt" {
+		let f = input.split_n(" ", 2)
+		big.parse_float(f[1], 0, 1000).or_fault("x").sqrt(Int.parse(f[0]) ?? 0).text(112, -1)
+	} else if kind == "fsqrt_special" {
+		let z = big.parse_float(input, 0, 1000).or_fault("x").sqrt()
+		"${z.signbit()} ${z.is_inf()} ${z.text(112, -1)}"
+	} else if kind == "finf" {
+		let f = input.split_n(" ", 2)
+		let z = big.inf(f[0] == "true").with_prec(Int.parse(f[1]) ?? 0)
+		"${z.prec()} ${z.display()}"
+	} else if kind == "if64" {
+		let x = big.parse(input, 0).or_fault("the case's int")
+		"${x.to_float().to_bits()}"
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

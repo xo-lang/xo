@@ -643,6 +643,35 @@ func answer(kind string, in string) string {
 			return "bad"
 		}
 		return z.Text('p', -1) + " " + z.Acc().String()
+	case "fsqrt":
+		// "PREC TEXT": SetPrec(prec).Sqrt(makeFloat(TEXT)), as Text('p', -1)
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			return "bad"
+		}
+		z := new(big.Float).SetPrec(uint(num(f[0]))).Sqrt(fmake(f[1]))
+		return z.Text('p', -1)
+	case "fsqrt_special":
+		// TEXT: Sqrt's sign, infinity and value
+		z := new(big.Float).Sqrt(fmake(in))
+		return fmt.Sprintf("%t %t %s", z.Signbit(), z.IsInf(), z.Text('p', -1))
+	case "finf":
+		// "SIGNBIT PREC": SetInf's prec and String
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			return "bad"
+		}
+		z := new(big.Float).SetPrec(uint(num(f[1]))).SetInf(f[0] == "true")
+		return fmt.Sprintf("%d %s", z.Prec(), z.String())
+	case "if64":
+		// TEXT: SetString(TEXT, 0).Float64(), as its bits (std's BigInt
+		// to_float does not return the accuracy)
+		i, ok := new(big.Int).SetString(in, 0)
+		if !ok {
+			return "bad"
+		}
+		f, _ := i.Float64()
+		return strconv.FormatInt(int64(math.Float64bits(f)), 10)
 	case "icmpabs":
 		// A B: a.CmpAbs(b)
 		f := strings.Fields(in)

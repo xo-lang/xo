@@ -694,6 +694,50 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFillBytes", "ifill", "4294967295 100", "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffff"),
 	// go: TestFillBytes
 	("TestFillBytes", "ifill", "4294967295 4", "ffffffff"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-1", "-4616189618054758400"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-1000000000000000000000000000000000000000000000000000000", "-3808671412628698674"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-12345", "-4555359687003865088"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-18014398509481983", "-4372995238176751616"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-18014398509481984", "-4372995238176751616"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-18014398509481985", "-4372995238176751616"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-4503599627370495", "-4382002437431492610"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-4503599627370496", "-4382002437431492608"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-4503599627370497", "-4382002437431492607"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9007199254740991", "-4377498837804122113"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9007199254740992", "-4377498837804122112"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9007199254740993", "-4377498837804122112"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9223372036854775807", "-4332462841530417152"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9223372036854775808", "-4332462841530417152"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "-9223372036854775809", "-4332462841530417152"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "0", "0"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "0x1010000000000000", "4877415988628291584"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "1", "4607182418800017408"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "1000000000000000000000000000000000000000000000000000000", "5414700624226077134"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "12345", "4668012349850910720"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "9223372036854775807", "4890909195324358656"),
+	// go: TestFloat64
+	("TestFloat64", "if64", "9223372036854775808", "4890909195324358656"),
 	// go: TestFloat64Text
 	("TestFloat64Text", "f64text", "-4503599627370496 103 -1", "-Inf"),
 	// go: TestFloat64Text
@@ -3394,6 +3438,14 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatSetFloat64String", "ffloat", "53 inf", "9218868437227405312"),
 	// go: TestFloatSetFloat64String
 	("TestFloatSetFloat64String", "ffloat", "53 infinity", "bad"),
+	// go: TestFloatSetInf
+	("TestFloatSetInf", "finf", "false 0", "0 +Inf"),
+	// go: TestFloatSetInf
+	("TestFloatSetInf", "finf", "false 10", "10 +Inf"),
+	// go: TestFloatSetInf
+	("TestFloatSetInf", "finf", "true 0", "0 -Inf"),
+	// go: TestFloatSetInf
+	("TestFloatSetInf", "finf", "true 30", "30 -Inf"),
 	// go: TestFloatSetInt
 	("TestFloatSetInt", "fsetbig", "-1", "64 -1"),
 	// go: TestFloatSetInt
@@ -3604,6 +3656,324 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatSign", "fsign", "-1", "-1 1 0"),
 	// go: TestFloatSign
 	("TestFloatSign", "fsign", "-Inf", "-1 1 1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 0.03125", "0x.b504f333f9de6484597d89b37p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 0.125", "0x.b504f333f9de6484597d89b37p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 0.5", "0x.b504f333f9de6484597d89b37p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 2.0", "0x.b504f333f9de6484597d89b37p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 3.0", "0x.ddb3d742c265539d92ba16b84p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "100 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a38bb7e9dccb2a634331f3c84df52f120f836e582eeaa4a0899p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a38bb7e9dccb2a634331f3c84df52f120f836e582eeaa4a0899p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a38bb7e9dccb2a634331f3c84df52f120f836e582eeaa4a0899p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a38bb7e9dccb2a634331f3c84df52f120f836e582eeaa4a0899p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc639053243722d3712485e7ecaf78aeded4c98557091147c3e6267926d1d0f634686699d00d6cd1c1dcf0917309c61d736f2f6f1dea16db980db5faa9d7bd84feb75f799d4d4ff2bb94a1379872c4955ab940b6677e2c4c9aafbf88e1f1279bb452e3e5c86bp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "1000 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 0.03125", "0x.b504f333f9de6484597d89b3754abe9fp-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 0.125", "0x.b504f333f9de6484597d89b3754abe9fp-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 0.5", "0x.b504f333f9de6484597d89b3754abe9fp+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 2.0", "0x.b504f333f9de6484597d89b3754abe9fp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc5p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "128 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 0.03125", "0x.b504f333f9de6484597d89b3754abe9fp-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 0.125", "0x.b504f333f9de6484597d89b3754abe9fp-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 0.5", "0x.b504f333f9de6484597d89b3754abe9fp+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 2.0", "0x.b504f333f9de6484597d89b3754abe9fp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc48p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "129 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84cedp-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84cedp-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84cedp+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84cedp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc64p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "200 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 0.03125", "0x.b504f3p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 0.125", "0x.b504f3p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 0.5", "0x.b504f3p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 2.0", "0x.b504f3p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 3.0", "0x.ddb3d7p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "24 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac8583339915p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac8583339915p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac8583339915p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac8583339915p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc639053243722d371p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "256 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f75p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f75p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f75p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f75p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc639053243722d3712485e7ecaf78aeded4c98557091147c3e626p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "400 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 0.03125", "0x.b504f333f9de68p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 0.125", "0x.b504f333f9de68p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 0.5", "0x.b504f333f9de68p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 2.0", "0x.b504f333f9de68p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 3.0", "0x.ddb3d742c2655p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "53 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059cp-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059cp-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059cp+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059cp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc639053243722d3712485e7ecaf78aeded4c98557091147c3e6267926d1d0f634686699d00d6cd1c1dcf0917309c61d736f2f6fp+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "600 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 0.03125", "0x.b504f333f9de6484p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 0.125", "0x.b504f333f9de6484p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 0.5", "0x.b504f333f9de6484p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 2.0", "0x.b504f333f9de6484p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 3.0", "0x.ddb3d742c265539ep+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "64 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 0.03125", "0x.b504f333f9de64848p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 0.125", "0x.b504f333f9de64848p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 0.5", "0x.b504f333f9de64848p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 2.0", "0x.b504f333f9de64848p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 3.0", "0x.ddb3d742c265539d8p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "65 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 0.03125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a4p-2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 0.125", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a4p-1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 0.5", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a4p+0"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 1p-1024", "0x.8p-511"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 1p512", "0x.8p+257"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 2.0", "0x.b504f333f9de6484597d89b3754abe9f1d6f60ba893ba84ced17ac85833399154afc83043ab8a2c3a8b1fe6fdc83db390f74a85e439c7b4a780487363dfa2768d2202e8742af1f4e53059c6011bc337bcab1bc911688458a460abc722f7c4e33c6d5a8a4p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 3.0", "0x.ddb3d742c265539d92ba16b83c5c1dc492ec1a6629ed23cc639053243722d3712485e7ecaf78aeded4c98557091147c3e6267926d1d0f634686699d00d6cd1c1dcf0917309c61d736f2f6f1dea16db980db5faa9d7bd84feb75f799d4d4ff2bb94a13798p+1"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 4.0", "0x.8p+2"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 4p-2048", "0x.8p-1022"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 4p1024", "0x.8p+514"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 9p-4096", "0x.cp-2046"),
+	// go: TestFloatSqrt
+	("TestFloatSqrt", "fsqrt", "800 9p2048", "0x.cp+1026"),
+	// go: TestFloatSqrtSpecial
+	("TestFloatSqrtSpecial", "fsqrt_special", "-0", "true false -0"),
+	// go: TestFloatSqrtSpecial
+	("TestFloatSqrtSpecial", "fsqrt_special", "0", "false false 0"),
+	// go: TestFloatSqrtSpecial
+	("TestFloatSqrtSpecial", "fsqrt_special", "Inf", "false true +Inf"),
 	// go: TestFloatString
 	("TestFloatString", "rfloat", "-1 .25", "0"),
 	// go: TestFloatString
@@ -25317,6 +25687,19 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			_ => x.quo(y, prec)
 		}
 		z.text(112, -1) + " " + z.acc().display()
+	} else if kind == "fsqrt" {
+		let f = input.split_n(" ", 2)
+		big.parse_float(f[1], 0, 1000).or_fault("x").sqrt(Int.parse(f[0]) ?? 0).text(112, -1)
+	} else if kind == "fsqrt_special" {
+		let z = big.parse_float(input, 0, 1000).or_fault("x").sqrt()
+		"${z.signbit()} ${z.is_inf()} ${z.text(112, -1)}"
+	} else if kind == "finf" {
+		let f = input.split_n(" ", 2)
+		let z = big.inf(f[0] == "true").with_prec(Int.parse(f[1]) ?? 0)
+		"${z.prec()} ${z.display()}"
+	} else if kind == "if64" {
+		let x = big.parse(input, 0).or_fault("the case's int")
+		"${x.to_float().to_bits()}"
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")
