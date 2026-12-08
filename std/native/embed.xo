@@ -284,7 +284,17 @@ fn (d: DirFs) glob(pattern: Str) -> List[Str] ! FsErr {
   if d.no_read {
     return Err(FsErr.Denied(path: pattern))
   }
-  let pat = pattern.replace("\\", "/")
+  // cleaned, as the real Fs's glob (filepath.Glob): an embedded tree's
+  // glob("js/../js/lib/*.js") is glob("js/lib/*.js") (task #1762)
+  let raw = pattern.replace("\\", "/")
+  // "." names the root, as the real Fs's glob
+  if raw.trim_prefix("/").trim_suffix("/") == "." {
+    return Ok(["."])
+  }
+  let pat = match dfs_clean(raw) {
+    Some(p) => p
+    None => return Ok([])
+  }
   let segs = pat.trim_prefix("/").trim_suffix("/").split("/")
   for s in segs {
     if s != "**" && !glob.valid(s) {

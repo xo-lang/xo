@@ -6668,10 +6668,18 @@ fn glob_join(dir: Str, name: Str) -> Str {
   if dir == "" {
     return name
   }
-  if dir.ends_with("/") {
-    return dir + name
+  // cleaned, as filepath.Join does: glob("a/../a/*.txt") answers
+  // ["a/one.txt"], not ["a/../a/one.txt"] (task #1762)
+  fs_clean(dir + "/" + name)
+}
+
+/// Whether a literal glob segment names something, as Go's Glob's lstat:
+/// a dangling symbolic link exists (task #1762).
+fn glob_exists(f: Fs, p: Str) -> Bool ! FsErr uses fs.read {
+  match f.read_link(p) {
+    Ok(Some(_)) => true
+    _ => f.exists(p)?
   }
-  dir + "/" + name
 }
 
 fn glob_list(f: Fs, dir: Str) -> List[FileInfo] ! FsErr uses fs.read {
@@ -6712,7 +6720,7 @@ fn glob_walk(f: Fs, segs: List[Str], dir: Str, i: Int, var out: List[Str], var s
     // a literal segment: no listing needed
     let p = glob_join(dir, s)
     if i == segs.len() - 1 {
-      if f.exists(p)? && !seen.contains(p) {
+      if glob_exists(f, p)? && !seen.contains(p) {
         seen.add(p)
         out.push(p)
       }

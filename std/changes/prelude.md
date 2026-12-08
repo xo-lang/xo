@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-08: fix: Fs.glob cleans joined paths and matches a dangling symbolic link (task #1762)
+
+- Kind: fix
+- Commit: this push
+- Found by: the #1735 path corpus work: Xo's glob("a/../a/*.txt") answered ["a/../a/one.txt"] and glob("dang") missed a dangling link, where Go's filepath.Glob answers ["a/one.txt"] and ["dang"]
+- Go reference: Go's filepath.Glob: a joined match is filepath.Join-cleaned, and a literal pattern is checked with os.Lstat, so a dangling symbolic link exists
+- Test: std/testing_test.xo "glob cleans a path with .. and matches a dangling symbolic link (task #1762)" (MemFs, fails before the fix), std/embed_test.xo's "js/../js/lib/*.js" row (DirFs), and a run of the real Fs on arm64; the testing and embed module tests pass on arm64 and llvm
+- Shipped in: not yet released
+
+glob_join now cleans the joined path (fs_clean), and a literal final
+segment's existence check accepts a symbolic link through read_link before
+falling back to exists, as Go's Lstat does. DirFs.glob cleans the pattern
+with dfs_clean first, keeping "." as the root; an embedded tree has no
+symbolic links, so only the ".." fix applies there.
+
 ## 2026-12-07: feature: CallSite and CallSite.caller() (caller location; task #1699, decision 0800)
 
 - Kind: feature (task #1699)

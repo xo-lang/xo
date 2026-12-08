@@ -65,6 +65,15 @@ test "MemFs rename, copy and glob" {
   same((os.fs.glob("r/*.md") ?? e => fault("${e}")) == ["r/three.md"], "line 43")
 }
 
+test "glob cleans a path with .. and matches a dangling symbolic link (task #1762)" {
+  os.fs.write("g/a.txt", b"1") ?? e => fault("${e}")
+  os.fs.symlink("missing", "g/dang") ?? e => fault("${e}")
+  // Go's filepath.Glob cleans the joined path
+  same((os.fs.glob("g/../g/*.txt") ?? e => fault("${e}")) == ["g/a.txt"], "line 45")
+  // and matches a literal path that is a dangling link (an lstat)
+  same((os.fs.glob("g/dang") ?? e => fault("${e}")) == ["g/dang"], "line 47")
+}
+
 test "MemFs fail_next fails the next matching operation once" {
   os.fs.write("p", b"x") ?? e => fault("${e}")
   os.fs.fail_next(FsOp.Read, "p", FsErr.Io(path: "p", msg: "disk on fire"))

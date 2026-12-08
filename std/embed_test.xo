@@ -59,6 +59,8 @@ test "fs() serves the files and refuses a write (embed.FS's io/fs rules) uses fs
   expect(f.exists("js/lib/nope.js")?) == false
   expect(f.glob("*.txt")?) == ["a.txt"]
   expect(f.glob("js/lib/*.js")?) == ["js/lib/x.js"]
+  // cleaned, as the real Fs's glob (task #1762)
+  expect(f.glob("js/../js/lib/*.js")?) == ["js/lib/x.js"]
   expect(f.read_dir("css")?.len()) == 1
   expect(f.write("a.txt", b"x").is_err()) == true
 }
