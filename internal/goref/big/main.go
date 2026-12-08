@@ -41,6 +41,10 @@
 //   - ftobig: `TEXT`: makeFloat(TEXT).Int(nil), as "INT|nil ACC".
 //   - fsetbig: `DECIMAL`: SetInt(the integer), as "PREC TEXT(g, 100)".
 //   - ftof: `TEXT`: makeFloat(TEXT).Float64(), as "BITS ACC".
+//   - icmpabs, icmp: `A B`: a.CmpAbs(b) and a.Cmp(b).
+//   - ijacobi: `X Y`: big.Jacobi(x, y).
+//   - imodinv: `ELEMENT MODULUS`: (inverse * element) mod modulus, or none.
+//   - isqrt: `N`: the square root of the non-negative integer.
 //   - ijson: `TEXT` (decimal): encoding/json's marshal of a *big.Int
 //     parsed from TEXT, as it writes the field of an `{"i":...}` object.
 //   - fjson: `PREC TEXT`: the float parsed at PREC bits, as its JSON
@@ -598,6 +602,57 @@ func answer(kind string, in string) string {
 		// TEXT: makeFloat(TEXT).Float64(), as "BITS ACC"
 		x, acc := fmake(in).Float64()
 		return fmt.Sprintf("%d %s", math.Float64bits(x), acc)
+	case "icmpabs":
+		// A B: a.CmpAbs(b)
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			bad("icmpabs %q", in)
+		}
+		a, ok1 := new(big.Int).SetString(f[0], 10)
+		b, ok2 := new(big.Int).SetString(f[1], 10)
+		if !ok1 || !ok2 {
+			bad("icmpabs value %q", in)
+		}
+		return strconv.Itoa(a.CmpAbs(b))
+	case "icmp":
+		// A B: a.Cmp(b)
+		f := strings.Fields(in)
+		a, ok1 := new(big.Int).SetString(f[0], 10)
+		b, ok2 := new(big.Int).SetString(f[1], 10)
+		if len(f) != 2 || !ok1 || !ok2 {
+			bad("icmp %q", in)
+		}
+		return strconv.Itoa(a.Cmp(b))
+	case "ijacobi":
+		// X Y: big.Jacobi(x, y)
+		f := strings.Fields(in)
+		x, err1 := strconv.ParseInt(f[0], 10, 64)
+		y, err2 := strconv.ParseInt(f[1], 10, 64)
+		if len(f) != 2 || err1 != nil || err2 != nil {
+			bad("ijacobi %q", in)
+		}
+		return strconv.Itoa(big.Jacobi(big.NewInt(x), big.NewInt(y)))
+	case "imodinv":
+		// ELEMENT MODULUS: (element^-1 * element) mod modulus, or none
+		f := strings.Fields(in)
+		e, ok1 := new(big.Int).SetString(f[0], 10)
+		m, ok2 := new(big.Int).SetString(f[1], 10)
+		if len(f) != 2 || !ok1 || !ok2 {
+			bad("imodinv %q", in)
+		}
+		inv := new(big.Int).ModInverse(e, m)
+		if inv == nil {
+			return "none"
+		}
+		p := new(big.Int).Mul(inv, e)
+		return p.Mod(p, m).Text(10)
+	case "isqrt":
+		// N: the square root of the non-negative integer
+		x, ok := new(big.Int).SetString(in, 10)
+		if !ok {
+			bad("isqrt %q", in)
+		}
+		return new(big.Int).Sqrt(x).Text(10)
 	case "jacobi":
 		f := strings.Fields(in)
 		if len(f) != 2 {

@@ -168,6 +168,7 @@ func main() {
 	add(floatPredicates(dir))
 	add(floatRound(dir))
 	add(floatConversions(dir))
+	add(intMethodTables(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -309,6 +310,78 @@ func floatConversions(dir string) testKind {
 	}
 	for _, r := range inlineTable(dir, "float_test.go", "TestFloatFloat64") {
 		out = append(out, struct{ test, kind, in string }{"TestFloatFloat64", "ftof", str(r, "x")})
+	}
+	return out
+}
+
+// intTables is int_test.go's table-driven tests whose rows exercise std's
+// BigInt methods: the comparison tables (cmpAbsTests at every sign
+// combination), Jacobi's int64 table, ModInverse's element and modulus
+// pairs, Sqrt over 0 to 9999 and the powers of ten, and NewInt at the
+// minimum Int64.
+func intMethodTables(dir string) testKind {
+	var out testKind
+	vals := varStrings(dir, "int_test.go", "cmpAbsTests")
+	for _, a := range vals {
+		for _, b := range vals {
+			for k := 0; k < 4; k++ {
+				x, y := a, b
+				if k&1 != 0 {
+					x = "-" + x
+				}
+				if k&2 != 0 {
+					y = "-" + y
+				}
+				out = append(out, struct{ test, kind, in string }{"TestCmpAbs", "icmpabs", x + " " + y})
+			}
+		}
+		out = append(out, struct{ test, kind, in string }{"TestIntCmpSelf", "icmp", a + " " + a})
+	}
+	for _, r := range inlineTable(dir, "int_test.go", "TestJacobi") {
+		out = append(out, struct{ test, kind, in string }{"TestJacobi", "ijacobi",
+			fmt.Sprintf("%d %d", num(r, "x"), num(r, "y"))})
+	}
+	for _, r := range table(dir, "int_test.go", "modInverseTests") {
+		out = append(out, struct{ test, kind, in string }{"TestModInverse", "imodinv",
+			str(r, "element") + " " + str(r, "modulus")})
+	}
+	for i := 0; i < 10000; i++ {
+		out = append(out, struct{ test, kind, in string }{"TestSqrt", "isqrt", strconv.Itoa(i)})
+	}
+	for i := 0; i < 1000; i += 10 {
+		out = append(out, struct{ test, kind, in string }{"TestSqrt", "isqrt", "1" + strings.Repeat("0", i)})
+	}
+	out = append(out, struct{ test, kind, in string }{"TestNewIntMinInt64", "op", "toint " + decHex("-9223372036854775808") + " 0 0"})
+	return out
+}
+
+// varStrings reads a `var NAME = []string{...}` table.
+func varStrings(dir, file, name string) []string {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, file), nil, 0)
+	check(err)
+	var out []string
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != name || len(vs.Values) != 1 {
+			return true
+		}
+		cl, ok := vs.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		for _, e := range cl.Elts {
+			lit, ok := e.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			s, err := strconv.Unquote(lit.Value)
+			check(err)
+			out = append(out, s)
+		}
+		return false
+	})
+	if len(out) == 0 {
+		fmt.Fprintf(os.Stderr, "biggotests: %s: %s not found\n", file, name)
 	}
 	return out
 }
@@ -1345,6 +1418,31 @@ fn bg_run(kind: Str, input: Str) -> Str {
 		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
 		let (f, acc) = x.to_float()
 		"${f.to_bits()} ${acc}"
+	} else if kind == "icmpabs" {
+		let f = input.split_n(" ", 2)
+		let a = big.parse(f[0]).or_fault("the case's int")
+		let b = big.parse(f[1]).or_fault("the case's int")
+		"${a.cmp_abs(b)}"
+	} else if kind == "icmp" {
+		let f = input.split_n(" ", 2)
+		let a = big.parse(f[0]).or_fault("the case's int")
+		let b = big.parse(f[1]).or_fault("the case's int")
+		"${a.cmp(b)}"
+	} else if kind == "ijacobi" {
+		let f = input.split_n(" ", 2)
+		let a = Int.parse(f[0]) ?? 0
+		let b = Int.parse(f[1]) ?? 0
+		"${big.jacobi(big.from_int(a), big.from_int(b))}"
+	} else if kind == "imodinv" {
+		let f = input.split_n(" ", 2)
+		let e = big.parse(f[0]).or_fault("the case's int")
+		let m = big.parse(f[1]).or_fault("the case's int")
+		match e.mod_inverse(m) {
+			Some(inv) => inv.mul(e).mod(m).text()
+			None => "none"
+		}
+	} else if kind == "isqrt" {
+		big.parse(input).or_fault("the case's int").sqrt().text()
 	} else if kind == "ijson" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		json.encode_str(MI{i: x})
