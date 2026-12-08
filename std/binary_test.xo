@@ -529,3 +529,23 @@ test "signed list reads sign extend below 8 bytes" {
   expect(get_uints_be(ints_be([-2], 2), 0, 1, 2)) == Ok([0xfffe])
   expect(get_ints_le(ints_le([-5], 8), 0, 1, 8)) == Ok([-5])
 }
+
+// The 13 encoding/binary parity tests with no row, one reason each (task
+// #1759). Since task #1766 std/binary has floats, bools and integer and
+// float lists as well; what is still missing is a struct Read/Write, a
+// ByteOrder type, Size, and io errors (xo symbols --dir=std in the split
+// note):
+//   // go: TestLittleEndianWrite  no struct Write or ByteOrder; u16_le,
+//   u32_le and u64_le write one integer
+//   // go: TestBigEndianWrite  same, no struct Write or ByteOrder
+//   // go: TestLittleEndianPtrWrite  same, and no pointer destination
+//   // go: TestBigEndianPtrWrite  same, and no pointer destination
+//   // go: TestWriteT  no Write and no fixed-size rule (Size)
+//   // go: TestSizeStructCache  no Size
+//   // go: TestSizeInvalid  no Size
+//   // go: TestNoFixedSize  no Write or Size
+//   // go: TestSizeAllocs  no Size, so no allocation to count
+//   // go: TestAppendAllocs  allocation counts only; no append API
+//   // go: TestUnexportedRead  no reflection or struct reading
+//   // go: TestReadErrorMsg  no Read, so no invalid-type errors
+//   // go: TestReadInvalidDestination  no Read, so no destination errors

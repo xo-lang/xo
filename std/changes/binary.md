@@ -1,5 +1,21 @@
 # std/binary changes
 
+## 2026-12-08: test: the last 13 encoding/binary tests cited (task #1759)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1759 (gotestparity: 7 of 27 named, 20 missing)
+- Go reference: encoding/binary go1.26.11 binary_test.go: the struct Write and pointer Write tests, TestWriteT, the Size tests, and the Read error tests
+- Test: the // go: block at the end of std/binary_test.xo, one reason each; gotestparity reports 27 of 27 named (xo symbols --dir=std output in the split note)
+- Shipped in: not yet released
+
+Seven of the 20 are now rows: task #1766 added floats, bools and
+integer/float lists, which port TestReadSlice, TestWriteSlice,
+TestReadBool, TestReadBoolSlice, the slice half of TestReadTruncated and
+the float halves of the endian read tests. The 13 cited here need a
+struct Read/Write, a ByteOrder type, Size, or io errors, none of which
+std/binary has.
+
 ## 2026-12-08: feature: floats, bools and lists under a byte order (task #1766)
 
 - Kind: feature
