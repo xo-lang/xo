@@ -119,3 +119,14 @@ STRICTSTRUCTARGS 2 INSERT INTO sa (name, n, f, b, at, d, d2, tags, ns) VALUES (@
 STRUCTARGS 1 INSERT INTO sa (name, n) VALUES (@name || '-copy', @skip)
 STRUCTARGS 2 INSERT INTO sa (name) VALUES (@name)
 SELECT name, n, at FROM sa ORDER BY name
+SELECT $1::bool AS t, $2::bool AS f ;; B:t | B:f
+SELECT $1::bool AS n ;; N
+SELECT $1::bytea AS a, length($1::bytea) AS n, $2::bytea AS e, length($2::bytea) AS en ;; X:00ff10 | X:
+SELECT $1::int2 AS a, $2::int4 AS b, $3::int8 AS c ;; I:-32768 | I:-2147483648 | I:-9223372036854775808
+SELECT $1::float8 AS nan, $2::float8 AS pinf, $3::float8 AS ninf, $4::float8 AS neg0 ;; F:NaN | F:+Inf | F:-Inf | F:-0
+SELECT $1::float4 AS big ;; F:3.4028235e38
+SELECT $1::jsonb AS j ;; J:{"a": [1, {"b": null}], "u": "é漢😀"}
+SELECT $1::timestamp AS ts, $2::timestamptz AS tz ;; D:2026-10-20T01:02:03.123456Z | D:2026-10-20T01:02:03.5+05:30
+SELECT 'infinity'::timestamp AS a, '-infinity'::timestamp AS b
+SELECT ARRAY[NULL, 'x', '']::text[] AS a
+SELECT ARRAY[true, false, NULL]::bool[] AS a

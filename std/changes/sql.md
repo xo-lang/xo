@@ -45,6 +45,30 @@
 
 # std/sql changes
 
+## 2026-12-08: test: pgtype's codec round trips through pg-diff (task #1719)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1719 (part 3, the pgtype/pgconn interop batch)
+- Go reference: pgx v5.11.0 pgtype's codec tests (live round trips)
+- Test: scripts/pg-diff.sh with scripts/pgdiff/cases.txt: 132 statements, ok on postgres:17-alpine, postgres:14-alpine and over verify-full TLS
+- Timing: none
+- Shipped in: not yet released
+
+pgtype's codec tests are round trips through a real server, so the batch
+adds their value classes to the pg-diff cases: bool in both spellings and
+NULL, bytea empty and raw bytes, int2/int4/int8 limits, float4 and float8
+NaN and both infinities and -0, jsonb with unicode, timestamp and
+timestamptz with fractional seconds and offsets, timestamp infinities, and
+text and bool arrays holding NULL. scripts/pg-diff.sh compares each with
+pgx's output and passes on both images and over TLS. std/native/llrt/pg_test.xo
+cites the codec tests that these cases exercise. (The first run differed
+on a bool array case of mine: A: in the harness binds ints only, so the
+case was wrong, not the driver; the case is now a literal.)
+
+Next: pgconn's tests (error fields, batch, copy, notification and cancel
+paths) through the same harness, then go-sql-driver's remaining 37.
+
 ## 2026-12-08: test: database/sql's own 80 tests cited (task #1719)
 
 - Kind: test
