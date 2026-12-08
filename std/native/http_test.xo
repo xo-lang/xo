@@ -4312,6 +4312,41 @@ test "an unread body is read past to the next request only when small and kept a
   }
 }
 
+// net/http's TestHandlerFinishSkipBigContentLengthRead (go1.26.11): a
+// stream handler that answers 404 without reading a body declared as
+// 9999999999 bytes (1 MB of it sent, the connection left open) is not
+// followed by a read of the rest: the response says Connection: close and
+// the server ends the connection at once, where a read to the declared
+// end would wait on the client for good (the read deadline turns that
+// into a failure)
+test "an unread body far over the limit is not read after the handler, as Go's TestHandlerFinishSkipBigContentLengthRead" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle_stream("/", fn(_req, _body) { http.Response{status: 404, headers: {}, body: b""} })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = os.net.dial(hs.addr()).or_fault("dial")
+    c.set_read_deadline(os.clock, Some(os.clock.now() + 20s))
+    s.group().spawn(fn() {
+      c.write(b"POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 9999999999\r\n\r\n").ignore_err("the server may hang up")
+      c.write("a".repeat(1024 * 1024).bytes()).ignore_err("the server may hang up")
+    })
+    var text = ""
+    var ended = false
+    while {
+      match c.read(65536) {
+        Ok(Some(b)) => text = text + b.to_str_lossy()
+        Ok(None) => { ended = true; break }
+        Err(_) => { ended = !text.is_empty(); break }
+      }
+    }
+    c.close()
+    let head = text.to_lower()
+    expect((head.starts_with("http/1.1 404"), head.contains("\r\nconnection: close\r\n"), ended)) == (true, true, true)
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
