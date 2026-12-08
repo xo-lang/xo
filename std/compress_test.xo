@@ -645,3 +645,40 @@ test "a large stream gunzips in linear time (scaling guard: gunzip)" {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// as Go's compress/zlib TestWriterBig: a large stream round trips through
+// zlib at every level, as the file's writer/reader pair does (task #1768)
+test "as Go's compress/zlib TestWriterBig, zlib round trips a large stream at every level" {
+  let data = lcg(424242, 1 << 20, false)
+  let levels = [Level.NoCompression, Level.Default, Level.HuffmanOnly, Level.BestSpeed, Level.Of(2), Level.Of(3), Level.Of(4), Level.Of(5), Level.Of(6), Level.Of(7), Level.Of(8), Level.BestCompression]
+  for l in levels {
+    let z = zlib(data, level: l)
+    expect(unzlib(z) == Ok(data)) == true
+  }
+}
+
+// The go-toml-style gap list for compress (task #1768): the tests with no
+// row, one reason each. std/compress has no io.Writer or io.Reader, no
+// error from Compressor.write/flush (CompressErr is decompression's), no
+// Reset, and no Multistream option (xo symbols --dir=std in the split
+// note):
+//   // go: TestWriterClose  no closed-writer error; finish moves the
+//   Compressor (@moves), so a use after close is a compile error
+//   // go: TestWriterPersistentWriteError  no io.Writer; write returns
+//   Bytes and never an error
+//   // go: TestWriterPersistentFlushError  same, no io.Writer
+//   // go: TestWriterPersistentCloseError  same, no io.Writer
+//   // go: TestReaderEarlyEOF  no streaming Reader whose Read returns
+//   io.EOF before the stream's end; inflate/decompressor finish reports a
+//   CompressErr on a cut stream
+//   // go: TestWriteBlock  tests flate's unexported huffman block writer
+//   (newBlock), not exported API
+//   // go: TestWriteBlockDynamic  same, unexported block writer
+//   // go: TestResetDict  no Compressor.reset; make a new compressor
+//   // go: TestReaderReusesReaderBuffer  buffer reuse and allocation
+//   counts, no API
+//   // go: TestWriteError  no io.Writer and no write error
+//   // go: TestDeflateFast_Reset  unexported flate internals (w.d.reset)
+//   // go: TestMultistreamFalse  no Reader.Multistream(false); gunzip
+//   reads every concatenated member
+//   // go: TestLimitedWrite  no Reset and no io.Writer for limited writes

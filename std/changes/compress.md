@@ -1,5 +1,18 @@
 # std/compress changes
 
+## 2026-12-08: test: TestWriterBig's round trip and the last 13 tests cited (task #1768)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1768 (gotestparity: 22 of 36 named, 14 missing)
+- Go reference: compress/zlib writer_test.go TestWriterBig (a large stream through zlib at every level), and the flate/gzip writer and reader tests that need an io.Writer or unexported internals
+- Test: std/compress_test.xo: a zlib round trip of a 1 MiB stream at 12 levels, and a // go: block with the 13 reasons; gotestparity reports 36 of 36 named
+- Shipped in: not yet released
+
+No other row is possible: std/compress has no io.Writer or io.Reader,
+Compressor.write/flush never return an error, no Reset, and no
+Multistream option (xo symbols --dir=std in the split note).
+
 ## 2026-11-24: fix: inflating holds its output once (peak memory)
 
 - Kind: fix (memory: a regression since 0.51.1)
