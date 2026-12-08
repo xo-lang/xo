@@ -7,7 +7,7 @@
 - Found by: gotestparity -module http, its golang.org/x/net/http2 package
 - Go reference: golang.org/x/net/http2's transport_test.go (v0.62.0)
 - Change: new corpus internal/stdtest/testdata/corpus/http2transport, three files: the 12 c0 response-pattern rows (whole or split headers, DATA, trailers absent/whole/split) through a raw-frame server; 10 client rows (undeclared trailer, split invalid trailers, bad header names, statusless response, DATA before HEADERS, zero MAX_FRAME_SIZE, no body means no DATA, two HEAD responses); and 7 h2c rows (TestTransportH2c, TestTransportPath, TestTransportBody, TestTransportReusesConns, TestTransport, the two GotConn hook tests). The share's other 123 tests are cited in http2rest_test.xo with the absent API, Go harness or frame-layer reason
-- Bugs and gaps found: an invalid response trailer in one HEADERS frame is silently dropped (Go errors the stream; task #1799 for xo-lang-2); the client accepts an inbound frame past max_read_frame_size; with_max_response_header_bytes caps only an HTTP/1 response head (std/native/http.xo:198)
+- Bugs: an invalid response trailer in one HEADERS frame was silently dropped (Go errors the stream; bug #1799, fixed in b5828903c9, xo-lang-2 ports its four rows); the client accepted an inbound frame past max_read_frame_size and an h2 response header list past with_max_response_header_bytes (that option caps only an HTTP/1 response head, std/native/http.xo:198; bug #1800, xo-lang-2 ports both rows)
 - Measured: gotestparity -module http: 803 named (was 671 before this share), no transport_test.go test missing; the corpus passes 29 of 29 with --real
 - Test: internal/stdtest/testdata/corpus/http2transport, both backends
 - Affected: no std code

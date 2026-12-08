@@ -3,8 +3,9 @@
 // response frames, against the raw-frame server. Go's tests script an
 // internal testClientConn; here a loopback socket writes the same frames.
 // TestTransportInvalidTrailer_Pseudo1, _Capital1, _EmptyFieldName and
-// _BinaryFieldValue are cited in http2rest_test.xo: std drops an invalid
-// trailer silently where Go errors the stream.
+// _BinaryFieldValue are cited in http2rest_test.xo: std dropped an invalid
+// trailer silently where Go errors the stream (bug #1799, fixed in
+// b5828903c9).
 
 use std/http
 

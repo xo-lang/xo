@@ -43,16 +43,18 @@
 // layer; the client's API answer does not expose frames.
 
 // go: TestTransportChecksResponseHeaderListSize, TestTransportMaxFrameReadSize
-// std/native's client accepts these where Go errors: an inbound frame past
-// max_read_frame_size (the H2Config value is sent but not enforced on
-// inbound frames), and a response header list past
+// std/native's client accepts these where Go errors, both resource limits
+// Go enforces so a server cannot make the client buffer past them: an
+// inbound frame past max_read_frame_size (the H2Config value is sent but not
+// enforced on inbound frames), and a response header list past
 // with_max_response_header_bytes (std/native/http.xo:198: the option caps an
-// HTTP/1 response head). Gaps found by #1798 and reported to the lead.
+// HTTP/1 response head). BUG #1800, filed for xo-lang-2 from #1798, turns
+// both into running rows with the fix.
 
-// go: TestTransportInvalidTrailer_BinaryFieldValue, TestTransportInvalidTrailer_Capital1, TestTransportInvalidTrailer_EmptyFieldName
+// go: TestTransportInvalidTrailer_Pseudo1, TestTransportInvalidTrailer_BinaryFieldValue, TestTransportInvalidTrailer_Capital1, TestTransportInvalidTrailer_EmptyFieldName
 // BUG #1799, filed for xo-lang-2: std drops an invalid response trailer
-// silently where Go errors the stream. xo-lang-2 turns these into running
-// rows with the fix.
+// silently where Go errors the stream. Fixed in b5828903c9, and xo-lang-2
+// turns these into running rows with it.
 
 // go: TestTransportDataAfter1xxHeader, TestTransportUnknown1xx
 // std's client skips interim 1xx responses but TraceEvent has no Got1xx
