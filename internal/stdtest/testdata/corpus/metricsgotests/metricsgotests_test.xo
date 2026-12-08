@@ -21,6 +21,11 @@
 //     error and std faults (valid_name faults an invalid or reserved label
 //     name; a test cannot catch a fault); the valid names and the label
 //     values' escaping are the exposition rows (TestCreate)
+//   TestMemStatsEquivalence, TestExpectedRuntimeMetrics,
+//     TestNewMultiTRegistry, TestCurryVec, TestNil, promhttp.TestMiddlewareAPI*,
+//     promhttp.TestInterfaceUpgrade: unexported helpers (the FQName join,
+//     the bucket index, runtime metric names) and promhttp's HTTP
+//     middleware; std/metrics has no HTTP surface and no unexported helper
 //   Delete, DeleteLabelValues, DeleteWithConstraints, DeletePartialMatch,
 //     MetricVecWithCollisions: Delete's Bool and label matching, not an
 //     exposition; std/metrics_test.xo covers remove and delete_partial_match

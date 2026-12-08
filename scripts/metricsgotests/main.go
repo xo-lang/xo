@@ -27,7 +27,8 @@
 // Skipped, with reasons (the generated header repeats them):
 //
 //	expvar.TestFloat, TestMapInit, TestMapDelete, TestMapCounter,
-//	TestMapNil, TestFunc, TestHandler   std/metrics is Prometheus' registry
+//	TestMapNil, TestFunc, TestHandler, TestNil, TestAppendJSONQuote
+//	                                    std/metrics is Prometheus' registry
 //	                                    and text exposition; it has no
 //	                                    expvar API (Go's expvar is a
 //	                                    separate package: a variable's
@@ -48,6 +49,9 @@
 //	                          escaping are the exposition rows (TestCreate)
 //	TestHistogramNonMonotonicBuckets,
 //	TestAlreadyRegistered, TestAlreadyRegisteredCollision, TestRmForMemStats,
+//	TestMemStatsEquivalence, TestExpectedRuntimeMetrics, TestNewMultiTRegistry,
+//	TestCurryVec, TestNil, promhttp.TestMiddlewareAPI*,
+//	promhttp.TestInterfaceUpgrade,
 //	TestGetLe, TestFindBucket, TestBuildFQName, TestNewPidFileFn,
 //	TestHandler, TestLabelCheck, TestLabels, TestClientMiddlewareAPI*,
 //	TestUncheckedCollectors   they assert a panic, an error text of a Go
@@ -317,6 +321,11 @@ func corpus(ref string) (string, error) {
 	b.WriteString("//     error and std faults (valid_name faults an invalid or reserved label\n")
 	b.WriteString("//     name; a test cannot catch a fault); the valid names and the label\n")
 	b.WriteString("//     values' escaping are the exposition rows (TestCreate)\n")
+	b.WriteString("//   TestMemStatsEquivalence, TestExpectedRuntimeMetrics,\n")
+	b.WriteString("//     TestNewMultiTRegistry, TestCurryVec, TestNil, promhttp.TestMiddlewareAPI*,\n")
+	b.WriteString("//     promhttp.TestInterfaceUpgrade: unexported helpers (the FQName join,\n")
+	b.WriteString("//     the bucket index, runtime metric names) and promhttp's HTTP\n")
+	b.WriteString("//     middleware; std/metrics has no HTTP surface and no unexported helper\n")
 	b.WriteString("//   Delete, DeleteLabelValues, DeleteWithConstraints, DeletePartialMatch,\n")
 	b.WriteString("//     MetricVecWithCollisions: Delete's Bool and label matching, not an\n")
 	b.WriteString("//     exposition; std/metrics_test.xo covers remove and delete_partial_match\n")

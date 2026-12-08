@@ -1,5 +1,21 @@
 # std/metrics changes
 
+## 2026-12-08: test: the parity corpus accounts for every remaining unnamed test (task #1647)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1647 (Go unit-test parity: gotestparity now reports 35 of 100 std/metrics tests named, 65 missing, 174 cases; the task started at 90 of 98 unnamed)
+- Go reference: prometheus/client_golang v1.23.2 and prometheus/common v0.73.0's tests, through internal/goref/metrics' buckets and family kinds
+- Test: internal/stdtest/testdata/corpus/metricsgotests, regenerated: 19 named cases pass on arm64; the header now names every remaining test with its reason (expvar's API, promhttp's HTTP middleware, unexported bucket/FQName helpers, runtime collectors, label validation, Delete, timestamps, exemplars and the OpenMetrics 2.0 negotiation)
+- Shipped in: not yet released
+- Timing: none
+
+No answer changed: the corpus header is the only difference. The 65 tests
+still unnamed fall in families std/metrics does not expose (expvar, promhttp
+and prometheus' unexported helpers) or in the documented label, timestamp,
+exemplar, Delete and OpenMetrics groups, whose behaviour std/metrics_test.xo
+covers by name.
+
 ## 2026-12-07: feature: metrics.runtime, the runtime's metrics (task #1667)
 
 - Kind: feature
