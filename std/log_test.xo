@@ -497,8 +497,6 @@ test "installing the installed handler again does not deadlock, as Go's TestSetD
 
 // The rest, each naming the std/log function or option it needs:
 //
-// go: TestJSONAndTextHandlersWithUnavailableSource
-//   HandlerOptions.AddSource and ReplaceAttr.
 // go: TestJSONAppendAttrValueSpecial
 //   the "!ERROR:..." spelling for NaN and Inf; std/log's Value has no NaN
 //   spelling and its json_handler leaves errors to the JSON writer.
@@ -514,11 +512,72 @@ test "installing the installed handler again does not deadlock, as Go's TestSetD
 // go: TestValueAny TestValueTime
 //   Value.any and Go's time encoding (Xo's Value is an enum of its
 //   kinds).
-// go: TestRecordSource
-//   HandlerOptions.AddSource / Record.source: std/log records no source.
 // go: TestLogLoggerLevelForDefaultHandler TestLogLoggerLevelForHandlerWriter TestLogTextHandler TestNewLogLogger
 //   SetLogLoggerLevel, NewLogLogger, Logger.log and Logger.log_attrs:
 //   std/log has no bridge to the log package's Logger.
 // go: TestDefault TestOutput TestNonNewLogger TestOutputRace TestFlagAndPrefixSetting TestEmptyPrintCreatesLine
 //   log.Logger with SetFlags, SetPrefix and Output: std/log is the slog
 //   shape, not the log package's Logger.
+
+fn source_json_call() uses log { info("j") }
+fn source_text_call() uses log { with({"k": 1}).warn("t") }
+
+/// The lines a handler made with add_source writes for f.
+fn source_lines(json: Bool, add: Bool, f: fn() uses log) -> List[Str] uses (log, stdio) {
+  let c: Chan[Str] = Chan.new(8)
+  let sink = func_sink(fn(l: Str) { c.send(l) })
+  configure_handler(if json { json_handler(sink, add_source: add) } else { text_handler(sink, add_source: add) })
+  f()
+  c.close()
+  var out: List[Str] = []
+  while let Some(l) = c.recv() {
+    out.push(l)
+  }
+  out
+}
+
+// go: TestRecordSource (log/slog's logger_test.go, Go 1.26.11): with
+// AddSource a record carries the function, file and line of the log call
+// (decision 0799; the call site from core 6.6's uses caller), written as
+// a group in JSON after level and as source=file:line in std/log's text
+// line; a Logger's method
+// reports its own caller too.
+test "add_source writes the log call's function, file and line, as log/slog's AddSource" uses (clock, stdio, sync) {
+  let j = source_lines(true, true, fn() { source_json_call() })
+  expect(j.len()) == 1
+  expect(j[0].contains("\"level\":\"INFO\",\"source\":{\"function\":\"source_json_call\",\"file\":\"std/log_test.xo\",\"line\":")) == true
+  expect(j[0].ends_with("},\"msg\":\"j\"}")) == true
+  let t = source_lines(false, true, fn() { source_text_call() })
+  expect(t.len()) == 1
+  expect(t[0].contains(" WARN t source=std/log_test.xo:")) == true
+  expect(t[0].ends_with(" k=1")) == true
+}
+
+// go: TestJSONAndTextHandlersWithUnavailableSource: a record without a
+// call site (one a handler or a test made) writes no source attribute
+// even with add_source, and a handler without add_source writes none for
+// a log call.
+test "no source attribute without add_source or without a call site" uses (clock, stdio, sync) {
+  let off = source_lines(true, false, fn() { source_json_call() })
+  expect(off[0].contains("source")) == false
+  let c: Chan[Str] = Chan.new(4)
+  let h = json_handler(func_sink(fn(l: Str) { c.send(l) }), add_source: true)
+  h.handle(Record{level: Level.Info, msg: "m", fields: {}, module: "", time: Time.UNIX_EPOCH})
+  c.close()
+  let got = c.recv() ?? ""
+  expect(got.contains("source")) == false
+  expect(got.contains("\"msg\":\"m\"")) == true
+}
+
+// ReplaceAttr sees the source attribute under its built-in key: returning
+// None drops it, as slog's ReplaceAttr does.
+test "replace can drop the source attribute" uses (clock, stdio, sync) {
+  let c: Chan[Str] = Chan.new(4)
+  let rep = fn(groups: List[Str], key: Str, v: Value) -> (Str, Value)? { if key == "source" { None } else { Some((key, v)) } }
+  configure_handler(text_handler(func_sink(fn(l: Str) { c.send(l) }), replace: Some(rep), add_source: true))
+  source_json_call()
+  c.close()
+  let got = c.recv() ?? ""
+  expect(got.contains("source")) == false
+  expect(got.ends_with(" INFO j")) == true
+}

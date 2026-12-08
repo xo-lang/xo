@@ -3332,7 +3332,7 @@ capability (there is nothing to pass from `main`), but a `pub` function
 that logs declares `uses log`. `configure` performs `stdio`, not `log`.
 
 ```
-pub fn debug(msg: Str, fields: Map[Str, Debug] = {}) uses log   // also info, warn, error
+pub fn debug(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller   // also info, warn, error, and Logger's; caller: core 6.6
 pub fn configure(out: Stdio, level: Level = Level.Info, format: Format = Format.Text) uses stdio
 enum Level { Debug, Info, Warn, Error }
 enum Format { Text, Json }
@@ -3432,7 +3432,8 @@ pub fn stderr_sink(out: Stdio) -> Sink[stdio]        // also stdout_sink
 pub fn file_sink(f: File) -> Sink[fs.write]
 pub fn conn_sink(c: Conn) -> Sink[net.dial]
 pub fn func_sink[fx: Effects](f: fn(Str) uses fx) -> Sink[fx]
-pub fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]   // also json_handler; level_var read per record; replace is slog's ReplaceAttr: (groups, key, value) to (key, value), None drops (decision 0799)
+pub fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None, add_source: Bool = false) -> Handler[fx]   // also json_handler; level_var read per record; replace is slog's ReplaceAttr: (groups, key, value) to (key, value), None drops (decision 0799); add_source writes Record.source
+struct Source { function: Str, file: Str, line: Int }   // Record.source: Source? (None for a record a handler or test made): the log call's site (core 6.6 CallSite)
 pub fn level_var(l: Level = Level.Info) -> LevelVar   // log/slog's LevelVar: level(), set(l), text(), parse_set(s); copies share one cell
 pub fn multi[fx: Effects](hs: List[Handler[fx]]) -> Handler[fx]
 pub fn level_range[fx: Effects](h: Handler[fx], min: Level, max: Level) -> Handler[fx]
@@ -3470,7 +3471,12 @@ the keys are `time`, `level` and `msg` first, then the fields in the
 order the record gives, a group nested where its field was, as
 log/slog's JSONHandler writes them (task #1651); a sink's error is
 not raised: the line is dropped and counted (`dropped()`), as Go's slog
-drops a handler's errors. A handled record carries `time` and
+drops a handler's errors. With `add_source`, a record with a call
+site gets slog's `source` attribute after `level`: in JSON a group
+`"source":{"function":...,"file":...,"line":N}`, in text
+`source=FILE:LINE` after the message; `file` is the path relative to
+the module root (core 6.6), a record without a site writes none, and
+`replace` sees it under the key `source`. A handled record carries `time` and
 `values`, each field as a `Value` (log/slog's `Value`): `Int`, `UInt`,
 `Float` and `Bool` by the field's static type, a string as `Str`, any
 a `Time` as `Time` and a `Duration` as `Dur`, any other type as `Any`

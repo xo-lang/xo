@@ -135,8 +135,9 @@ Record.source lands once it exists.
 
 - About 30 of the 42 skips become tests; the rest keep a skip naming
   this ADR.
-- Source capture waits for the caller-location intrinsic (a compiler
-  change, xo-lang-1); the other items are std/log only and land first.
+- Source capture waited for the caller-location intrinsic (ADR 0800,
+  `uses caller`, in the 0.60.0 seed); it landed after that seed (task
+  #1696). The other items were std/log only and landed first.
 - spec/std.md 6 and std/changes/log.md gain the new surface.
 
 ## Alternatives

@@ -3,10 +3,10 @@
 // the top of std/prelude.xo. Logging performs the `log` effect (core 6.1,
 // decision 0156); `configure` performs `stdio`.
 
-fn debug(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn info(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn warn(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn error(msg: Str, fields: Map[Str, Debug] = {}) uses log
+fn debug(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn info(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn warn(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn error(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
 /// Whether a record of `level` would be written under the configured
 /// level (decision 0558): a call to `debug`, `info`, `warn` or `error`
 /// is compiled as `if enabled(level) { call }`, so its arguments are not
@@ -55,8 +55,8 @@ fn func_sink[fx: Effects](f: fn(Str) uses fx) -> Sink[fx]
 /// itself is not passed). It returns the key and value to write, or None
 /// to drop the attribute. A built-in given a new key is written as a
 /// field. It is effect free: a handler's effects are its sink's.
-fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]
-fn json_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]
+fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None, add_source: Bool = false) -> Handler[fx]
+fn json_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None, add_source: Bool = false) -> Handler[fx]
 /// A level a running program changes (log/slog's LevelVar; decision 0799):
 /// an admin endpoint or a signal sets it, and every handler made with it
 /// reads it per record. Copies share one atomic cell, as a Chan's do.
@@ -95,10 +95,10 @@ fn (l: Logger) with(fields: Map[Str, Debug]) -> Logger
 /// 0678); the fields it has keep their place. Nested calls nest; an
 /// empty name changes nothing, and a group no field reaches is left out.
 fn (l: Logger) with_group(name: Str) -> Logger
-fn (l: Logger) debug(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn (l: Logger) info(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn (l: Logger) warn(msg: Str, fields: Map[Str, Debug] = {}) uses log
-fn (l: Logger) error(msg: Str, fields: Map[Str, Debug] = {}) uses log
+fn (l: Logger) debug(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn (l: Logger) info(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn (l: Logger) warn(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
+fn (l: Logger) error(msg: Str, fields: Map[Str, Debug] = {}) uses log, caller
 
 enum Level {
   Debug
@@ -141,6 +141,18 @@ struct Record {
   /// The fields' values with their kinds, in fields' order (decision 0617
   /// C): what a handler encodes (JSON numbers, OpenTelemetry attributes).
   values: Map[Str, Value] = {}
+  /// The call site of the log call (log/slog's Record.Source; decision
+  /// 0799, ADR 0800's caller location), None for a record a handler or
+  /// test made. A handler writes it only with add_source.
+  source: Source? = None
+}
+
+/// Where a record was written (log/slog's Source): the function, the file
+/// relative to its module root (std/... for std), and the line.
+struct Source {
+  function: Str
+  file: Str
+  line: Int
 }
 /// The record with fields added after its own (log/slog's Record.AddAttrs;
 /// decision 0799), a field of the same name replaced: for a handler that

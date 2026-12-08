@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (std/log, task #1696): `add_source` on `text_handler` and `json_handler` writes each log call's function, file and line as log/slog's AddSource does (`Record.source`); the log functions are now `uses caller` (core 6.6), so they cannot be passed as function values.
 - Security (std/x509, task #1739): `parse_pkcs12` and `pkcs12_to_pem` weigh each PBES2 PBKDF2 iteration by its PRF's cost against the per-file derivation budget, so a crafted file with an HMAC-SHA-384 or SHA-512 PRF can no longer spend about 9 times what the budget allows.
 - Feature (std/crypto, std/x509, task #1733): `crypto.Signer` (`crypto.signer`, `crypto.signer_of`) and `x509.create_certificate_with`, which signs a certificate with any Signer, such as a key in a KMS or an HSM (Go's crypto.Signer with CreateCertificate).
 - Feature (std/x509; task #1733): `RequestTemplate.signature_algorithm` picks a certificate request's signature algorithm (RSA-PSS, or any ECDSA hash on any curve) as Go's CertificateRequest.SignatureAlgorithm, and `x509.RdnSequence` with `rdn_sequence_display` prints a distinguished name as Go's pkix.RDNSequence.String, an RDN of several attributes included.

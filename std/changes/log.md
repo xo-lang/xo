@@ -1,3 +1,11 @@
+## 2026-12-08: feature: Record.source and add_source (log/slog's AddSource; task #1696, decision 0799)
+
+- Kind: feature (task #1696)
+- Added: `struct Source {function, file, line}` and `Record.source: Source?`, the log call's site from the compiler (core 6.6 `uses caller`, ADR 0800): `debug`, `info`, `warn`, `error` and Logger's methods are marked `uses caller`, so a wrapper marked the same reports its own caller. `text_handler` and `json_handler` take `add_source: Bool = false`; with it a record with a site writes slog's `source` attribute (JSON group after level; text `source=FILE:LINE`), `replace` sees it, and a record without a site writes none.
+- Test: Go's TestRecordSource and TestJSONAndTextHandlersWithUnavailableSource ported in std/log_test.xo, plus replace dropping source (log 24 of 24)
+- Shipped in: not yet released
+
+
 ## 2026-12-07: feature: the automatic LogValuer (log/slog's LogValuer without log.valuer; task #1702, decision 0799)
 
 - Kind: feature (task #1702)
