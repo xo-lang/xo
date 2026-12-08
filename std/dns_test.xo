@@ -9,6 +9,42 @@
 // addresses, records whose names are not domain names left out, no such
 // host, LookupCNAME (an alias's A answer, a CNAME only, /etc/hosts
 // first), LookupNS, and many lookups at once.
+//
+// package net's name resolution tests under std/dns (task #1789; #1785's
+// split, scripts/stdaudit/testsplit.txt). Rows below cite the Go tests they
+// answer. Cited, with what std/dns lacks:
+// TestRFC6724PolicyTableClassify, TestRFC6724ClassifyScope, TestAddrList and
+// TestAddrListPartition (the RFC 6724 policy table and classifier and
+// net.IPList sorting are Go resolver internals; std/dns's lookup_host sorts
+// its answer by RFC 6724, the table itself is not a value);
+// TestGoLookupIPWithResolverConfig, TestDNSReadMissingFile and
+// TestErrorForOriginalNameWhenSearching (std/dns reads no resolv.conf or
+// hosts configuration: a Resolver is a server override and names are
+// looked up as given, without a search list);
+// TestDNSPacketSize (no EDNS0 UDP size setting; the client asks with its
+// fixed size and asks again over TCP when the answer comes truncated, the
+// row above);
+// TestLookupIPv6LinkLocalAddr and TestLookupIPv6LinkLocalAddrWithZone (no
+// link-local lookup; a zone is part of a netip Addr);
+// TestNilResolverLookup (a Resolver is a value, not a nil pointer);
+// TestResolverLookupIPWithEmptyHost and TestDNSErrorUnwrap (the error is a
+// NetErr, an empty name has no lookup-hook default; no error unwrapping);
+// TestResolverDialFunc and TestDialGoogle (a Resolver names its server;
+// there is no Dial function to give or inspect); TestLookupGoogleSRV (a
+// lookup against Google's public SRV records, needing the internet; the
+// SRV row above covers lookup_srv over a local server);
+// TestLookupIPAddrPreservesContextValues (no context values);
+// TestLookupPortDifferentNetwork, TestLookupPortEmptyNetworkString and
+// TestLookupPortIPNetworkString (no LookupPort: service names are not
+// resolved, listen and dial take a numeric port);
+// TestListenConfigControl and TestTCPConnKeepAliveConfig,
+// TestTCPConnKeepAliveConfigDialer and TestTCPConnKeepAliveConfigListener
+// (socket control functions and TCP keepalive are the Net capability's,
+// xo-lang-2's #1785 split keeps them in std/prelude);
+// TestResolveIPAddr, TestResolveTCPAddr and TestResolveUDPAddr (no
+// Resolve* value: an address is parsed with netip.parse_addr and a
+// "host:port" with split_host_port; the tests' network string has no
+// counterpart).
 use std/udp
 use std/task
 
@@ -358,6 +394,7 @@ test "lookup_ns gives the name servers, rooted; names that are not domain names 
   }
 }
 
+// go: TestAddrLookupOrder, TestGoLookupIPOrderFallbackToFile, TestLookupStaticAddr
 test "Resolver.lookup_host: an IP as itself, /etc/hosts first, then A and AAAA, as Go's LookupHost" uses (net, clock) {
   let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
   let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
@@ -396,6 +433,7 @@ test "Resolver.lookup_host: an IP as itself, /etc/hosts first, then A and AAAA, 
   }
 }
 
+// go: TestConcurrentPreferGoResolversDial, TestLookupIPAddrConcurrentCallsForNetworks
 test "many tasks look up at once" uses (net, clock) {
   let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
   let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
@@ -815,6 +853,7 @@ fn dnf_listeners(n: Net) -> (udp.UdpConn, Listener) uses net.listen {
   fault("no port free for both UDP and TCP: ${last}")
 }
 
+// go: TestResolverLookupIP
 test "std/dns reads what Go's net.Resolver reads from one hostile server (reference internal/goref/dns)" for g: testing.Gen uses net {
   testing.reference("dns")
   let kind = g.int_in(0, 5)

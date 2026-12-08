@@ -1,5 +1,14 @@
 # std/dns changes
 
+## 2026-12-08: test: package net's name resolution tests ported or cited (task #1789)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1789, after #1785's split (scripts/stdaudit/testsplit.txt) gave net's tests one module each; gotestparity -module dns: 0 of 32 named
+- Go reference: net (go1.26.11)
+- Change: 32 of 32 named: 6 cited onto the existing lookup_host, concurrent-lookup and hostile-server rows, the other 26 cited in std/dns_test.xo's header with what std/dns lacks (RFC 6724 tables, resolv.conf and hosts configuration, search lists, EDNS packet size, port lookup, keepalive and socket control, Resolve* values)
+- Measured: gotestparity -module dns: 32 named, 0 missing, 0 cases
+
 ## 2026-12-06: test: the hostile-server test closes its TCP connection first, so 20,000 truncated answers in one process keep their client ports (task #1582)
 
 - Kind: test (the loose server, not std/dns, was the cause)

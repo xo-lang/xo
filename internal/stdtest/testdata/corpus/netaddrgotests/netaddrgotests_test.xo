@@ -1,0 +1,57 @@
+// package net's address tests under std/netip (task #1789; #1785's split,
+// scripts/stdaudit/testsplit.txt). Go's net.IP and net.IPNet are replaced
+// by std/netip's Addr and Prefix, so the rows below answer the tests whose
+// cases a Prefix or an Addr can express.
+//
+// Ported: TestIPNetContains (the five rows with contiguous CIDR masks),
+// TestIPNetString (the two CIDR rows) and TestIPAddrFamily (every row).
+//
+// Cited, with what std/netip lacks:
+// TestIPMask, TestIPMaskString, TestCIDRMask and TestNetworkNumberAndMask
+// (net.IPMask is a byte slice; a std/netip Prefix holds a bit length, so
+// there is no mask value to build, print or apply, and the contains and
+// display rows with non-contiguous masks, IPMask(ff00ff00) and
+// IPMask(8000:f123:0:cafe::), have no Prefix counterpart);
+// TestIPAddrScope (go's IP has IsInterfaceLocalMulticast,
+// IsLinkLocalMulticast and IsGlobalUnicast beside the five std/netip has,
+// and a Go nil IP has no netip value);
+// TestDialNetipInvalidRaddr (a dial: the Net capability's share, xo-lang-2's
+// #1785 split keeps dial in std/prelude).
+
+use std/netip
+
+fn na_prefix(s: Str) -> netip.Prefix { netip.parse_prefix(s).or_fault("prefix") }
+
+fn na_addr(s: Str) -> netip.Addr { netip.parse_addr(s).or_fault("addr") }
+
+// go: TestIPNetContains
+test "Prefix.contains answers net.IPNet.Contains' contiguous mask rows (TestIPNetContains)" {
+  let cases: List[(Str, Str, Bool)] = [
+    ("172.16.0.0/12", "172.16.1.1", true),
+    ("172.16.0.0/13", "172.24.0.1", false),
+    ("192.168.0.0/22", "192.168.0.3", true),
+    ("2001:db8:1::/47", "2001:db8:1:2::1", true),
+    ("2001:db8:2::/47", "2001:db8:1:2::1", false),
+  ]
+  for (net, ip, want) in cases {
+    expect(na_prefix(net).contains(na_addr(ip))) == want
+  }
+}
+
+// go: TestIPNetString
+test "Prefix.display prints net.IPNet.String's CIDR rows (TestIPNetString)" {
+  expect(na_prefix("192.168.1.0/26").display()) == "192.168.1.0/26"
+  expect(na_prefix("2001:db8::/55").display()) == "2001:db8::/55"
+}
+
+// go: TestIPAddrFamily
+test "is_4 and is_6 answer net.IP's family (TestIPAddrFamily)" {
+  let v4 = ["255.255.255.255", "224.0.0.1", "224.0.0.2", "0.0.0.0", "224.0.0.1", "127.0.0.1", "240.0.0.1"]
+  let v6 = ["::", "::1", "ff01::1", "ff02::1", "ff02::2", "ff05::a:b:c:d", "fe80::1:2:3:4", "2001:db8::123:12:1"]
+  for s in v4 {
+    expect((na_addr(s).is_4(), na_addr(s).is_6())) == (true, false)
+  }
+  for s in v6 {
+    expect((na_addr(s).is_4(), na_addr(s).is_6())) == (false, true)
+  }
+}

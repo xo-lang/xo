@@ -1,5 +1,14 @@
 # std/udp changes
 
+## 2026-12-08: test: package net's UDP tests ported or cited (task #1789)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1789, after #1785's split (scripts/stdaudit/testsplit.txt); gotestparity -module udp: 0 of 24 named
+- Go reference: net (go1.26.11)
+- Change: 24 of 24 named: 8 cited onto the existing datagram, truncation, close and bad-address rows, the other 16 cited in std/udp_test.xo's header with what std/udp lacks (multicast and interface lists, network strings, deadlines and buffer setters, ResolveUDPAddr, remote name, ReadMsg/WriteMsg control messages)
+- Measured: gotestparity -module udp: 24 named, 0 missing, 0 cases
+
 ## 2026-12-05: test: the udp differential as a Go reference property; the fuzz harness retired (task #1505)
 
 - Kind: test (decision 0764 stage F)

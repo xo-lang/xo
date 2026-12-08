@@ -4,8 +4,28 @@
 // After Go's net/udpsock_test.go: round trips through a dialed and a
 // listening socket, the sender's address, truncation at max,
 // empty datagrams, Net.only, and a waiting read failing on close.
+//
+// package net's UDP tests under std/udp (task #1789; #1785's split,
+// scripts/stdaudit/testsplit.txt). Rows below cite the Go tests they
+// answer. Cited, with what std/udp lacks:
+// TestInterfaceMulticastAddrs, TestListenMulticastUDP,
+// TestIPv4MulticastListener and TestIPv6MulticastListener (no interface
+// list and no multicast group join; listen and dial take an address);
+// TestUDP4ListenZero (no network string; the family comes from the
+// address); TestUDPConnSpecificMethods, TestReadFromTimeout,
+// TestWriteToTimeout, TestReadFromTimeoutFluctuation and TestUDPReadTimeout
+// (no deadline, read or write buffer setters on UdpConn; the prelude's
+// Conn has set_deadline for TCP, a UDP handle does not);
+// TestResolveUDPAddr (no ResolveUDPAddr: listen and dial take "ip:port"
+// with a numeric address, and std/dns resolves host names);
+// TestUDPConnLocalAndRemoteNames (local_addr only, no remote_addr);
+// TestUDPIPVersionReadMsg, TestIPv6WriteMsgUDPAddrPortTargetAddrIPVersion,
+// TestIPv4WriteMsgUDPAddrPortTargetAddrIPVersion and
+// TestReadWriteMsgUDPAddrPortEmptyCmsg (no ReadMsg or WriteMsg: no
+// out-of-band data or control messages).
 use std/task
 
+// go: TestPacketConn, TestConnAndPacketConn
 test "a dialed socket and a listener exchange datagrams" uses (net, clock) {
   let srv = listen(os.net, "127.0.0.1:0").or_fault("listen")
   let c = dial(os.net, srv.local_addr()).or_fault("dial")
@@ -19,6 +39,7 @@ test "a dialed socket and a listener exchange datagrams" uses (net, clock) {
   srv.close()
 }
 
+// go: TestWriteToUDP
 test "two listeners exchange datagrams with write_to and read_from" uses (net, clock) {
   let a = listen(os.net, "127.0.0.1:0").or_fault("listen a")
   let b = listen(os.net, "127.0.0.1:0").or_fault("listen b")
@@ -34,6 +55,7 @@ test "two listeners exchange datagrams with write_to and read_from" uses (net, c
   b.close()
 }
 
+// go: TestUDPConnLocalName
 test "port 0 gives a real port" uses (net, clock) {
   let s = listen(os.net, "127.0.0.1:0").or_fault("listen")
   let addr = s.local_addr()
@@ -42,6 +64,7 @@ test "port 0 gives a real port" uses (net, clock) {
   s.close()
 }
 
+// go: TestUDPReadSizeError
 test "a datagram longer than max is cut to max and the rest discarded" uses (net, clock) {
   let srv = listen(os.net, "127.0.0.1:0").or_fault("listen")
   let c = dial(os.net, srv.local_addr()).or_fault("dial")
@@ -93,6 +116,7 @@ test "Net.only refuses an address outside it" uses (net, clock) {
   s.close()
 }
 
+// go: TestListenPacketError
 test "a bad address is an error" uses (net, clock) {
   expect(listen(os.net, "no-port").is_err()) == true
   expect(dial(os.net, "127.0.0.1:notaport").is_err()) == true
@@ -101,6 +125,7 @@ test "a bad address is an error" uses (net, clock) {
   s.close()
 }
 
+// go: TestPacketConnClose, TestCloseUnblocksReadUDP
 test "a read waiting on a socket fails once it closes, and close is idempotent" uses (net, clock) {
   let s = listen(os.net, "127.0.0.1:0").or_fault("listen")
   let failed = scope sc {
