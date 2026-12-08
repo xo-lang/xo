@@ -1,5 +1,27 @@
 # std/http changes
 
+## 2026-12-08: test: x/net/http2 server_test.go, push 3 of the share (task #1797)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its golang.org/x/net/http2 package
+- Go reference: golang.org/x/net/http2's server_test.go (v0.62.0)
+- Change: 24 rows in internal/stdtest/testdata/corpus/http2server, written as raw frames with hand-encoded HPACK: the malformed header-block rejections (names and values, pseudo-headers, :authority userinfo), the stream and connection errors for a self-dependent priority, a HEADERS while a block continues or after it ends, a frame past the read limit, and invalid HPACK blocks
+- Measured: the corpus passes 46 of 46 with --real
+- Test: internal/stdtest/testdata/corpus/http2server, both backends
+- Affected: no std code
+
+## 2026-12-08: test: x/net/http2 server_test.go, push 4 of the share (task #1797)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its golang.org/x/net/http2 package
+- Go reference: golang.org/x/net/http2's server_test.go (v0.62.0)
+- Change: 9 response rows in internal/stdtest/testdata/corpus/http2server: the 1 MiB body, Transfer-Encoding stripped, a signed or overflowing Content-Length ignored, no Content-Length on a HEAD of an empty body, invalid field names and values dropped, and the streamed response's trailers (flushed, unflushed, undeclared, and declared but missing)
+- Measured: the corpus passes 55 of 55 with --real
+- Test: internal/stdtest/testdata/corpus/http2server, both backends
+- Affected: no std code
+
 ## 2026-12-08: test: x/net/http2 server_test.go, push 2 of the share (task #1797)
 
 - Kind: test

@@ -1,0 +1,154 @@
+// std/http's Go-test parity for golang.org/x/net/http2's server_test.go,
+// push 4 (task #1797): the response side, over an h2c server and client:
+// large bodies, content-length rules, an invalid field, and trailers from
+// a streamed response.
+
+use std/http
+
+fn rs_base() -> http.Router {
+  var rt = http.router()
+  rt.handle("GET /large", fn(_r) { http.text(200, "x".repeat(1048576)) })
+  rt.handle("GET /te", fn(_r) { http.Response{status: 200, headers: {"Transfer-Encoding": "chunked"}, body: b"hi"} })
+  rt.handle("GET /cl3", fn(_r) { http.Response{status: 200, headers: {"Content-Length": "3"}, body: b""} })
+  rt.handle("GET /clplus", fn(_r) { http.Response{status: 200, headers: {"Content-Length": "+3"}, body: b""} })
+  rt.handle("GET /clminus", fn(_r) { http.Response{status: 200, headers: {"Content-Length": "-3"}, body: b""} })
+  rt.handle("GET /clbig", fn(_r) { http.Response{status: 200, headers: {"Content-Length": "9223372036854775807"}, body: b""} })
+  rt.handle("GET /clover", fn(_r) { http.Response{status: 200, headers: {"Content-Length": "9223372036854775808"}, body: b""} })
+  rt.handle("HEAD /head", fn(_r) { http.empty(200) })
+  rt.handle("GET /bad", fn(_r) { http.Response{status: 200, headers: {"OK1": "x", "Bad:Colon": "x", "Bad1\x00": "x", "Bad2": "x\x00y"}, body: b"hi"} })
+  rt.handle("GET /tr", fn(_r) {
+    http.stream(200, fn(w) {
+      w.write(b"Hello").or_fault("write")
+      w.flush().or_fault("flush")
+      w.set_trailer("Server-Trailer-A", "valuea")
+      w.set_trailer("Server-Trailer-C", "valuec")
+      w.set_trailer("Transfer-Encoding", "forbidden")
+    }).with_trailer_names(["Server-Trailer-A", "Server-Trailer-B", "Server-Trailer-C"])
+  })
+  rt.handle("GET /trnoflush", fn(_r) {
+    http.stream(200, fn(w) {
+      w.write(b"Hello").or_fault("write")
+      w.set_trailer("Server-Trailer-A", "valuea")
+    }).with_trailer_names(["Server-Trailer-A", "Server-Trailer-B"])
+  })
+  rt.handle("GET /trundeclared", fn(_r) {
+    http.stream(200, fn(w) {
+      w.write(b"ab").or_fault("write")
+      w.set_trailer("Trailer-Header", "hi1")
+    })
+  })
+  rt.handle("GET /trmissing", fn(_r) {
+    http.stream(200, fn(w) { w.write(b"ab").or_fault("write") }).with_trailer_names(["Foo"])
+  })
+  rt
+}
+
+fn rs_send(s: Scope, rt: http.Router, method: Str, path: Str, net: Net) -> http.Response uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+  let c = http.client(net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let r = c.send(http.new_request(method, "http://${srv.addr()}${path}")).or_fault("send")
+  l.close()
+  r
+}
+
+fn rs_trailers(s: Scope, rt: http.Router, path: Str, net: Net) -> (Bytes, Map[Str, Str]) uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+  let c = http.client(net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let st = c.open(http.new_request("GET", "http://${srv.addr()}${path}")).or_fault("open")
+  let body = st.read_all().or_fault("read")
+  let tr = st.trailers()
+  st.close()
+  l.close()
+  (body, tr)
+}
+
+// go: TestServer_Response_LargeWrite
+test "a 1 MiB response body arrives whole, as Go's TestServer_Response_LargeWrite" uses (net, clock) {
+  scope s {
+    let r = rs_send(s, rs_base(), "GET", "/large", os.net)
+    expect(r.body.len()) == 1048576
+    expect(r.body[0..1]) == b"x"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_TransferEncoding_chunked
+test "a Transfer-Encoding response header is stripped, as Go's TestServer_Response_TransferEncoding_chunked" uses (net, clock) {
+  scope s {
+    let r = rs_send(s, rs_base(), "GET", "/te", os.net)
+    expect((r.headers.get("Transfer-Encoding") ?? "-", r.headers.get("Content-Length") ?? "-", r.body.len())) == ("-", "2", 2)
+    s.cancel()
+  }
+}
+
+// go: TestServerIgnoresContentLengthSignWhenWritingChunks
+test "a signed or overflowing Content-Length is ignored, a plain one is kept, as Go's TestServerIgnoresContentLengthSignWhenWritingChunks" uses (net, clock) {
+  scope s {
+    let rt = rs_base()
+    let r3 = rs_send(s, rt, "GET", "/cl3", os.net)
+    let rp = rs_send(s, rt, "GET", "/clplus", os.net)
+    let rm = rs_send(s, rt, "GET", "/clminus", os.net)
+    let rb = rs_send(s, rt, "GET", "/clbig", os.net)
+    let ro = rs_send(s, rt, "GET", "/clover", os.net)
+    expect((r3.headers.get("Content-Length") ?? "-", rp.headers.get("Content-Length") ?? "-", rm.headers.get("Content-Length") ?? "-", rb.headers.get("Content-Length") ?? "-", ro.headers.get("Content-Length") ?? "-")) == ("3", "0", "0", "9223372036854775807", "0")
+    s.cancel()
+  }
+}
+
+// go: TestServerNoAutoContentLengthOnHead
+test "a HEAD response from an empty handler has no Content-Length, as Go's TestServerNoAutoContentLengthOnHead" uses (net, clock) {
+  scope s {
+    let r = rs_send(s, rs_base(), "HEAD", "/head", os.net)
+    expect((r.status, r.headers.get("Content-Length") ?? "-", r.body.len())) == (200, "-", 0)
+    s.cancel()
+  }
+}
+
+// go: TestServerDoesntWriteInvalidHeaders
+test "invalid response field names and values are not sent, as Go's TestServerDoesntWriteInvalidHeaders" uses (net, clock) {
+  scope s {
+    let r = rs_send(s, rs_base(), "GET", "/bad", os.net)
+    expect((r.status, r.headers.get("Ok1") ?? "-", r.headers.get("Bad:Colon") ?? "-", r.headers.get("Bad1\x00") ?? "-", r.headers.get("Bad2") ?? "-")) == (200, "x", "-", "-", "-")
+    s.cancel()
+  }
+}
+
+// go: TestServerWritesTrailers_WithFlush
+test "a flushed streamed response sends its trailers, as Go's TestServerWritesTrailers_WithFlush" uses (net, clock) {
+  scope s {
+    let (body, tr) = rs_trailers(s, rs_base(), "/tr", os.net)
+    expect((body.to_str() ?? "?", tr.get("Server-Trailer-A") ?? "-", tr.get("Server-Trailer-B") ?? "-", tr.get("Server-Trailer-C") ?? "-", tr.get("Transfer-Encoding") ?? "-")) == ("Hello", "valuea", "-", "valuec", "-")
+    s.cancel()
+  }
+}
+
+// go: TestServerWritesTrailers_WithoutFlush
+test "an unflushed streamed response sends its trailers, as Go's TestServerWritesTrailers_WithoutFlush" uses (net, clock) {
+  scope s {
+    let (body, tr) = rs_trailers(s, rs_base(), "/trnoflush", os.net)
+    expect((body.to_str() ?? "?", tr.get("Server-Trailer-A") ?? "-", tr.get("Server-Trailer-B") ?? "-")) == ("Hello", "valuea", "-")
+    s.cancel()
+  }
+}
+
+// go: TestServerWritesUndeclaredTrailers
+test "an undeclared trailer is sent, as Go's TestServerWritesUndeclaredTrailers" uses (net, clock) {
+  scope s {
+    let (body, tr) = rs_trailers(s, rs_base(), "/trundeclared", os.net)
+    expect((body.to_str() ?? "?", tr.get("Trailer-Header") ?? "-")) == ("ab", "hi1")
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_Stream_With_Missing_Trailer
+test "a declared trailer never set is absent, as Go's TestServer_Response_Stream_With_Missing_Trailer" uses (net, clock) {
+  scope s {
+    let (body, tr) = rs_trailers(s, rs_base(), "/trmissing", os.net)
+    expect((body.to_str() ?? "?", tr.get("Foo") ?? "-")) == ("ab", "-")
+    s.cancel()
+  }
+}

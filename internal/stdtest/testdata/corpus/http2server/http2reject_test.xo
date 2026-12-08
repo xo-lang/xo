@@ -1,0 +1,347 @@
+// std/http's Go-test parity for golang.org/x/net/http2's server_test.go,
+// push 3 (task #1797): the server's rejections of malformed header blocks
+// and frame sequences, written as raw frames with hand-encoded HPACK. Go's
+// serverTester encodes these with its package HPACK encoder; here each
+// literal is HPACK's "literal header field without indexing, new name"
+// (0x00, name length and bytes, value length and bytes), and the valid
+// requests use the static table's :method GET (0x82), :scheme http (0x86)
+// and :path / (0x84).
+//
+// Rows whose Go counterpart checks a frame or state std does not expose
+// stay for a later push; the tests cited in the other files of this corpus
+// stay cited there.
+
+use std/http
+
+fn r_hex(s: Str) -> Bytes { Bytes.from_hex(s) ?? b"" }
+
+/// HPACK literal without indexing, new name.
+fn r_lit(name: Bytes, value: Bytes) -> Bytes {
+  var b = BytesBuilder.with_capacity(3 + name.len() + value.len())
+  b.write_byte(UInt8(0))
+  b.write_byte(UInt8(name.len()))
+  b.write(name)
+  b.write_byte(UInt8(value.len()))
+  b.write(value)
+  b.freeze()
+}
+
+/// A minimal valid request block: :method GET, :scheme http, :path /.
+fn r_get_block() -> Bytes { r_hex("828684") }
+
+/// (stream, error code) of the first RST_STREAM frame.
+fn r_rst(c: Conn) -> (Int, Int) ! NetErr {
+  var i = 0
+  while i < 10 {
+    let (t, _f, st, p) = r_read_frame(c)?
+    if t == 3 {
+      var pb = p.into_builder()
+      return Ok((st, pb.get_be(0, 4)))
+    }
+    i += 1
+  }
+  Err(NetErr.Io("no RST_STREAM"))
+}
+
+/// One raw connection whose server rejects the request: the RST_STREAM.
+fn r_rejected(s: Scope, block: Bytes, net: Net) -> (Int, Int) uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+  let (c, _settings) = r_open(s, srv, net)
+  c.write(r_frame(1, 5, 1, block)).or_fault("headers")
+  let got = r_rst(c).or_fault("rst")
+  c.close()
+  l.close()
+  got
+}
+
+// go: TestServer_Request_Reject_CapitalHeader
+test "an uppercase header name is rejected, as Go's TestServer_Request_Reject_CapitalHeader" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"UPPER", b"v"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldNameColon
+test "a colon inside a header name is rejected, as Go's TestServer_Request_Reject_HeaderFieldNameColon" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"has:colon", b"v"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldNameNULL
+test "a NULL byte in a header name is rejected, as Go's TestServer_Request_Reject_HeaderFieldNameNULL" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(r_hex("68617300"), b"v"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldNameEmpty
+test "an empty header name is rejected, as Go's TestServer_Request_Reject_HeaderFieldNameEmpty" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"", b"v"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldValueNewline
+test "a newline in a header value is rejected, as Go's TestServer_Request_Reject_HeaderFieldValueNewline" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"foo", r_hex("6861730a6e65776c696e65")), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldValueCR
+test "a CR in a header value is rejected, as Go's TestServer_Request_Reject_HeaderFieldValueCR" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"foo", r_hex("6861730d6361727269616765")), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_HeaderFieldValueDEL
+test "a DEL byte in a header value is rejected, as Go's TestServer_Request_Reject_HeaderFieldValueDEL" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b"foo", r_hex("6861737f64656c")), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_Missing_method
+test "an empty :method is rejected, as Go's TestServer_Request_Reject_Pseudo_Missing_method" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_lit(b":method", b""), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_ExactlyOne
+test "a duplicate :method is rejected, as Go's TestServer_Request_Reject_Pseudo_ExactlyOne" uses (net, clock) {
+  scope s {
+    var b = BytesBuilder.new()
+    b.write(r_hex("82"))
+    b.write(r_lit(b":method", b"GET"))
+    b.write(r_hex("8684"))
+    expect(r_rejected(s, b.freeze(), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_AfterRegular
+test "a pseudo-header after a regular header is rejected, as Go's TestServer_Request_Reject_Pseudo_AfterRegular" uses (net, clock) {
+  scope s {
+    var b = BytesBuilder.new()
+    b.write(r_lit(b"foo", b"bar"))
+    b.write(r_get_block())
+    expect(r_rejected(s, b.freeze(), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_Missing_path
+test "a request without :path is rejected, as Go's TestServer_Request_Reject_Pseudo_Missing_path" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_hex("8286"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_Missing_scheme
+test "a request without :scheme is rejected, as Go's TestServer_Request_Reject_Pseudo_Missing_scheme" uses (net, clock) {
+  scope s {
+    expect(r_rejected(s, r_hex("8284"), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_scheme_invalid
+test "a bogus :scheme is rejected, as Go's TestServer_Request_Reject_Pseudo_scheme_invalid" uses (net, clock) {
+  scope s {
+    var b = BytesBuilder.new()
+    b.write(r_hex("82"))
+    b.write(r_lit(b":scheme", b"bogus"))
+    b.write(r_hex("84"))
+    expect(r_rejected(s, b.freeze(), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Pseudo_Unknown
+test "an unknown pseudo-header is rejected, as Go's TestServer_Request_Reject_Pseudo_Unknown" uses (net, clock) {
+  scope s {
+    var b = BytesBuilder.new()
+    b.write(r_get_block())
+    b.write(r_lit(b":unknown_thing", b""))
+    expect(r_rejected(s, b.freeze(), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Reject_Authority_Userinfo
+test "userinfo in :authority is rejected, as Go's TestServer_Request_Reject_Authority_Userinfo" uses (net, clock) {
+  scope s {
+    var b = BytesBuilder.new()
+    b.write(r_get_block())
+    b.write(r_lit(b":authority", b"user@example.com"))
+    expect(r_rejected(s, b.freeze(), os.net)) == (1, 1)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_HeadersSelfDependence
+test "a HEADERS frame with a PRIORITY self-dependence is a stream error, as Go's TestServer_Rejects_HeadersSelfDependence" uses (net, clock) {
+  scope s {
+    var p = BytesBuilder.with_capacity(5)
+    p.write_be(1, 4)
+    p.write_byte(UInt8(16))
+    var b = BytesBuilder.new()
+    b.write(p.freeze())
+    b.write(r_get_block())
+    let block = b.freeze()
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 37, 1, block)).or_fault("headers")
+    expect(r_rst(c).or_fault("rst")) == (1, 1)
+    c.close()
+    l.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_PrioritySelfDependence
+test "a PRIORITY frame with a self-dependence is a stream error, as Go's TestServer_Rejects_PrioritySelfDependence" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    var p = BytesBuilder.with_capacity(5)
+    p.write_be(1, 4)
+    p.write_byte(UInt8(16))
+    c.write(r_frame(2, 0, 1, p.freeze())).or_fault("priority")
+    expect(r_rst(c).or_fault("rst")) == (1, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_HeadersNoEnd_Then_Headers
+test "a HEADERS while a header block continues is a connection error, as Go's TestServer_Rejects_HeadersNoEnd_Then_Headers" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 1, 1, r_get_block())).or_fault("h1")
+    c.write(r_frame(1, 5, 3, r_get_block())).or_fault("h3")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_HeadersNoEnd_Then_Ping
+test "a PING while a header block continues is a connection error, as Go's TestServer_Rejects_HeadersNoEnd_Then_Ping" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 1, 1, r_get_block())).or_fault("h1")
+    c.write(r_frame(6, 0, 0, b"12345678")).or_fault("ping")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_HeadersNoEnd_Then_ContinuationWrongStream
+test "a CONTINUATION on another stream is a connection error, as Go's TestServer_Rejects_HeadersNoEnd_Then_ContinuationWrongStream" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 1, 1, r_get_block())).or_fault("h1")
+    c.write(r_frame(9, 4, 3, r_lit(b"foo", b"bar"))).or_fault("cont")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_HeadersEnd_Then_Continuation
+test "a CONTINUATION after an ended header block is a connection error, as Go's TestServer_Rejects_HeadersEnd_Then_Continuation" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 5, 1, r_get_block())).or_fault("h1")
+    c.write(r_frame(9, 4, 1, r_lit(b"foo", b"bar"))).or_fault("cont")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (1, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_RejectsLargeFrames
+test "a frame larger than the read limit is a connection error, as Go's TestServer_RejectsLargeFrames" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let cfg = http.H2Config{max_read_frame_size: 16384}
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(cfg)
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 5, 1, r_get_block())).or_fault("h1")
+    let big = Bytes.zeroed(16385)
+    c.write(r_frame(0, 0, 1, big)).or_fault("data")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (1, 6)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestCompressionErrorOnWrite
+test "an invalid HPACK block is a compression error on write, as Go's TestCompressionErrorOnWrite" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 5, 1, r_hex("ff"))).or_fault("h1")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (1, 9)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestCompressionErrorOnClose
+test "an invalid HPACK block is a compression error on close, as Go's TestCompressionErrorOnClose" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let (c, _settings) = r_open(s, srv, os.net)
+    let full = r_lit(b"foo", b"bar")
+    let cut = full[0..full.len() - 1]
+    c.write(r_frame(1, 5, 1, cut)).or_fault("h1")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (1, 9)
+    c.close()
+    s.cancel()
+  }
+}
