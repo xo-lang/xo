@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: test: net/http's parsing share ported or cited (task #1787)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, the tests of header_test, cookie_test, request_test, response_test, readrequest_test, requestwrite_test, responsewrite_test, range_test, sniff_test and status
+- Go reference: net/http tests (go1.26.11)
+- Change: the 18 share tests gotestparity still skipped: 4 ported rows in internal/stdtest/testdata/corpus/httpparsegotests (the 39-row content sniffing table, BasicAuth's 10 cases, multipart form's two error cases and its file name rule) and 14 cited in that file's header with what std/http lacks
+- Measured: gotestparity -module http: named 189 (was 171), none of the share's tests missing; ports pass on arm64 and llvm
+- Test: internal/stdtest/testdata/corpus/httpparsegotests, both backends
+- Affected: no std code
+
 ## 2026-12-08: test: the httputil and httptest share of net/http's Go tests ported or cited (task #1783)
 
 - Kind: test
