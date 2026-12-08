@@ -4257,6 +4257,61 @@ test "an unread request body is consumed when small and closes the connection wh
   }
 }
 
+// net/http's TestHandlerBodyClose (go1.26.11, handlerBodyCloseTests): a
+// stream handler that never reads the body. What a client sees of each
+// row's wantNextReq: a 20 KB body, with a Content-Length or chunked, is
+// read past, so the next request on the connection is answered; a 1 MB
+// body or a request with Connection: close ends the connection after the
+// first response. Each row is (body size, chunked, Connection: close,
+// responses the client reads)
+test "an unread body is read past to the next request only when small and kept alive, as Go's TestHandlerBodyClose" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle_stream("/", fn(_req, _body) { http.text(200, "ok") })
+  let hs = http.server(l, r)
+  let rows: List[(Int, Bool, Bool, Int)] = [
+    (20 * 1024, false, false, 2),
+    (20 * 1024, true, false, 2),
+    (20 * 1024, false, true, 1),
+    (20 * 1024, true, true, 1),
+    (1024 * 1024, false, false, 1),
+    (1024 * 1024, true, false, 1),
+    (1024 * 1024, true, true, 1),
+    (1024 * 1024, false, true, 1),
+  ]
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got: List[(Int, Bool, Bool, Int)] = []
+    for (size, chunked, close, _want) in rows {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      let body = "x".repeat(size)
+      let conn_field = if close { "Connection: close\r\n" } else { "" }
+      let head = if chunked {
+        "POST / HTTP/1.1\r\nHost: test\r\n${conn_field}Transfer-Encoding: chunked\r\n\r\n"
+      } else {
+        "POST / HTTP/1.1\r\nHost: test\r\n${conn_field}Content-Length: ${size}\r\n\r\n"
+      }
+      let payload = if chunked { "${size.to_str_base(16)}\r\n${body}\r\n0\r\n\r\n" } else { body }
+      let next = if close { "" } else { "GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n" }
+      s.group().spawn(fn() {
+        c.write(head.bytes()).ignore_err("the server may hang up")
+        c.write(payload.bytes()).ignore_err("the server may hang up")
+        if !next.is_empty() { c.write(next.bytes()).ignore_err("the server may hang up") }
+      })
+      var text = ""
+      while {
+        match c.read(65536) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      got.push((size, chunked, close, text.split("HTTP/1.1 200").len() - 1))
+    }
+    expect(got) == rows
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
