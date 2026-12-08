@@ -1,5 +1,22 @@
 # std/websocket changes
 
+## 2026-12-08: test: the 23 cite-only tests are named in the test header (task #1780)
+
+- Kind: test
+- Commit: this commit
+- Why: gotestparity counts a test named anywhere in std's _test.xo
+  files; the 23 reasons lived in std/changes/websocket.md and
+  notes/ds-1/1731-missing-split.md, which it does not read.
+- What: std/websocket_test.xo now carries a "Cite only, with reasons"
+  block, one line per gorilla test naming the missing API (Dialer
+  options, WriteBufferPool, the deprecated accessors, CloseError and
+  panic behavior, and the subprotocol selection rule). The API surface
+  was confirmed with xo symbols --dir=std (quoted in
+  notes/ds-1/1780-split.md).
+- Result: gotestparity -module websocket reports 38 of 38 named, 0
+  missing (was 15 of 38). The module's tests still pass (28 passed, 7
+  skipped without --real).
+
 ## 2026-12-08: test: the dial, prepared-message and address tests carry gorilla's names (task #1731)
 
 - Kind: test

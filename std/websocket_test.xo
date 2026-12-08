@@ -1545,3 +1545,53 @@ test "a message writer is closed by close and by the next writer, as gorilla's T
     c.close().ignore_err("close")
   }
 }
+
+// The 23 gorilla/websocket parity tests with no row, one reason each
+// (task #1780). std/websocket's dial and upgrade take their options
+// explicitly (dial(net, url, headers, protocols, max_message, roots,
+// compress); upgrade(...)); there is no Dialer or Upgrader struct and no
+// HTTP surface of gorilla's kind (xo symbols --dir=std in the split
+// note).
+//   // go: TestProxyDial  gorilla's Dialer.Proxy; std's dial takes no
+//   proxy, the Net it is given does
+//   // go: TestProxyAuthorizationDial  proxy authorization through the
+//   Dialer; none
+//   // go: TestSocksProxyDial  a SOCKS proxy in the Dialer; none
+//   // go: TestDialCookieJar  Dialer.Jar; std's dial takes explicit
+//   headers, with no cookie jar
+//   // go: TestDialTLS  Dialer.TLSClientConfig; std's dial takes roots
+//   and no TLS config
+//   // go: TestHandshakeTimeout  Dialer.HandshakeTimeout; std's dial
+//   takes no handshake timeout
+//   // go: TestHandshakeTimeoutInContext  the handshake timeout from a
+//   context; std takes no context
+//   // go: TestDialExtraTokensInRespHeaders  Dialer dials with extra
+//   response tokens; std's dial takes none
+//   // go: TestDialCompression  per-dial compression toggles; std's
+//   dial takes one compress flag
+//   // go: TestTracingDialWithContext  a httptrace context on the dial;
+//   std takes no context
+//   // go: TestEmptyTracingDialWithContext  the same with an empty trace;
+//   none
+//   // go: TestNetDialConnect  net.Dialer connect hooks and their
+//   address family; std dials internally
+//   // go: TestWriteBufferPool  gorilla's WriteBufferPool; std buffers
+//   per connection
+//   // go: TestWriteBufferPoolSync  a pool's Get and Put; none
+//   // go: TestWriteBufferPoolError  a pool Get error; none
+//   // go: TestDeprecatedUnderlyingConn  gorilla's deprecated
+//   UnderlyingConn accessor; std's WsConn exposes no underlying
+//   connection
+//   // go: TestNetConn  gorilla's NetConn accessor; none
+//   // go: TestBufioReadBytes  gorilla's BufioReadBytes count; none
+//   // go: TestCloseError  gorilla's CloseError fields (Code, Text);
+//   std returns WsErr values
+//   // go: TestUnexpectedCloseErrors  gorilla's unexpected close errors;
+//   std returns WsErr values
+//   // go: TestConcurrentWritePanic  gorilla panics on a concurrent
+//   write; std returns a WsErr and never panics
+//   // go: TestFailedConnectionReadPanic  gorilla panics on a read past a
+//   failed connection; std returns a WsErr
+//   // go: TestSubprotocols  gorilla picks the first of the server's
+//   protocols the client offers; std's upgrade picks the first the client
+//   offers (its documented rule; RFC 6455 allows both)
