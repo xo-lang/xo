@@ -608,6 +608,41 @@ func answer(kind string, in string) string {
 		// TEXT: makeFloat(TEXT).Uint64(), as "N ACC"
 		u, acc := fmake(in).Uint64()
 		return fmt.Sprintf("%d %s", u, acc)
+	case "fabs":
+		// TEXT: makeFloat(TEXT).Abs's value, as Text('p', -1)
+		return new(big.Float).Abs(fmake(in)).Text('p', -1)
+	case "fneg":
+		// TEXT: makeFloat(TEXT).Neg's value, as Text('p', -1)
+		return new(big.Float).Neg(fmake(in)).Text('p', -1)
+	case "fcmp":
+		// "X Y": makeFloat(X).Cmp(makeFloat(Y))
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			return "bad"
+		}
+		return strconv.Itoa(fmake(f[0]).Cmp(fmake(f[1])))
+	case "fop2":
+		// "MODE PREC OP X Y": Go's z := SetPrec(prec).SetMode(mode); z OP x y,
+		// as Text('p', -1) and the accuracy
+		f := strings.Fields(in)
+		if len(f) != 5 {
+			return "bad"
+		}
+		x, y := fmake(f[3]), fmake(f[4])
+		z := new(big.Float).SetPrec(uint(num(f[1]))).SetMode(fmode(f[0]))
+		switch f[2] {
+		case "add":
+			z.Add(x, y)
+		case "sub":
+			z.Sub(x, y)
+		case "mul":
+			z.Mul(x, y)
+		case "quo":
+			z.Quo(x, y)
+		default:
+			return "bad"
+		}
+		return z.Text('p', -1) + " " + z.Acc().String()
 	case "icmpabs":
 		// A B: a.CmpAbs(b)
 		f := strings.Fields(in)

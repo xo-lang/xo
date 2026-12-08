@@ -908,6 +908,20 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloat64Text", "f64text", "4950912855330343670 103 17", "9.9999999999999992e+22"),
 	// go: TestFloat64Text
 	("TestFloat64Text", "f64text", "9218868437227405312 103 -1", "+Inf"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "0", "0"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "1", "0x.8p+1"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "1.23e-2", "0x.c985f06f694467381d7dbf487fcb923a29c779a6b50b0f27bb2fec56d5cfaacd9e83e425aee631f8a0902de00d1b71758e219652bd3c36113404ea4a8c154c985f06f694467381d7dbf487fcb923a29c779a6b50b0f27bb2fec56d5cfaacd9e83e425aee631f8a0902de00d1b71758e219652bd3c36113404ea4a8c155p-6"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "1234", "0x.9a4p+11"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "1e-1000", "0x.868a9188a89e1467101313e03760e3782d4056960bf81c323a57a930195c1f0d8f3fdd46daa0351a44ecc32f6f39a971c16947f052e30d35051132a14120e59292c9da3869b3528b9492eca435c5c4dfe193f36c78d9933c7eaeb6cfac9fd6aa8e77892cb54bea43f6c83a9c5157175679586cd6d8a4d0201690575489p-3321"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "1e1000", "0x.f38db1f9dd3dac0578d2969539bcb6d2afa1f2acab8cb1e8fa3b3cd914ed66a8851acbc448757bf5fc5734ddd523abd880d04123d669c8bc4aa122bed10eba3063f1b98afd85ca555442b7ee139aea859a815a1906e7a1a527e61769f494cef826d9e83950b0ed655008a3663b138f675c43b83f9ddca75f91a63c302p+3322"),
+	// go: TestFloatAbs
+	("TestFloatAbs", "fabs", "Inf", "+Inf"),
 	// go: TestFloatAdd
 	("TestFloatAdd", "fop", "add 0 0 1 ToZero", "1 0 ToZero Exact"),
 	// go: TestFloatAdd
@@ -1164,6 +1178,158 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatAdd", "fop", "sub 0x.e02p+1 0x.8p-9 513 AwayFromZero", "513 0x.ep+1 AwayFromZero Exact"),
 	// go: TestFloatAdd
 	("TestFloatAdd", "fop", "sub 0x.e02p+1 0x.e02p+1 16 AwayFromZero", "16 0 AwayFromZero Exact"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "AwayFromZero 3 add -8 -1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "AwayFromZero 3 mul -9 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "AwayFromZero 3 quo -9 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "AwayFromZero 3 sub -8 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToNegativeInf 3 add -8 -1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToNegativeInf 3 mul -9 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToNegativeInf 3 quo -9 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToNegativeInf 3 sub -8 1", "-0x.ap+4 Below"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToZero 3 add -8 -1", "-0x.8p+4 Above"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToZero 3 mul -9 1", "-0x.8p+4 Above"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToZero 3 quo -9 1", "-0x.8p+4 Above"),
+	// go: TestFloatArithmeticRounding
+	("TestFloatArithmeticRounding", "fop2", "ToZero 3 sub -8 1", "-0x.8p+4 Above"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 -0", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 -1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 0", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-0 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 -0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 -1", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-1 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 -0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 -1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 -2.71828", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-2.71828 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf -0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf -1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf -2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf -Inf", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf 0", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf 1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "-Inf Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 -0", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 -1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 0", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 1", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "0 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 -0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 -1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 1", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 2.71828", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "1 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 -0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 -1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 2.71828", "0"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "2.71828 Inf", "-1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf -0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf -1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf -2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf -Inf", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf 0", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf 1", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf 2.71828", "1"),
+	// go: TestFloatCmpSpecialValues
+	("TestFloatCmpSpecialValues", "fcmp", "Inf Inf", "0"),
 	// go: TestFloatFloat64
 	("TestFloatFloat64", "ftof", "0", "0 Exact"),
 	// go: TestFloatFloat64
@@ -2088,6 +2254,20 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatMul", "fop", "mul 0x.e02p+1 0x.8p-9 1000 ToZero", "1000 0x.e02p-9 ToZero Exact"),
 	// go: TestFloatMul
 	("TestFloatMul", "fop", "mul 0x.e02p+1 0x.e02p+1 23 ToZero", "23 0x.c43804p+2 ToZero Exact"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "0", "-0"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "1", "-0x.8p+1"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "1.23e-2", "-0x.c985f06f694467381d7dbf487fcb923a29c779a6b50b0f27bb2fec56d5cfaacd9e83e425aee631f8a0902de00d1b71758e219652bd3c36113404ea4a8c154c985f06f694467381d7dbf487fcb923a29c779a6b50b0f27bb2fec56d5cfaacd9e83e425aee631f8a0902de00d1b71758e219652bd3c36113404ea4a8c155p-6"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "1234", "-0x.9a4p+11"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "1e-1000", "-0x.868a9188a89e1467101313e03760e3782d4056960bf81c323a57a930195c1f0d8f3fdd46daa0351a44ecc32f6f39a971c16947f052e30d35051132a14120e59292c9da3869b3528b9492eca435c5c4dfe193f36c78d9933c7eaeb6cfac9fd6aa8e77892cb54bea43f6c83a9c5157175679586cd6d8a4d0201690575489p-3321"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "1e1000", "-0x.f38db1f9dd3dac0578d2969539bcb6d2afa1f2acab8cb1e8fa3b3cd914ed66a8851acbc448757bf5fc5734ddd523abd880d04123d669c8bc4aa122bed10eba3063f1b98afd85ca555442b7ee139aea859a815a1906e7a1a527e61769f494cef826d9e83950b0ed655008a3663b138f675c43b83f9ddca75f91a63c302p+3322"),
+	// go: TestFloatNeg
+	("TestFloatNeg", "fneg", "Inf", "-Inf"),
 	// go: TestFloatPredicates
 	("TestFloatPredicates", "fsign", "+Inf", "1 0 1"),
 	// go: TestFloatPredicates
@@ -25116,6 +25296,27 @@ fn bg_run(kind: Str, input: Str) -> Str {
 				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
 			}
 		}
+	} else if kind == "fabs" {
+		big.parse_float(input, 0, 1000).or_fault("the case's float").abs().text(112, -1)
+	} else if kind == "fneg" {
+		big.parse_float(input, 0, 1000).or_fault("the case's float").neg().text(112, -1)
+	} else if kind == "fcmp" {
+		let f = input.split_n(" ", 2)
+		let x = big.parse_float(f[0], 0, 1000).or_fault("x")
+		let y = big.parse_float(f[1], 0, 1000).or_fault("y")
+		"${x.cmp(y)}"
+	} else if kind == "fop2" {
+		let f = input.split_n(" ", 5)
+		let prec = Int.parse(f[1]) ?? 0
+		let x = big.parse_float(f[3], 0, 1000).or_fault("x").with_mode(bg_mode(f[0]))
+		let y = big.parse_float(f[4], 0, 1000).or_fault("y")
+		let z = match f[2] {
+			"add" => x.add(y, prec)
+			"sub" => x.sub(y, prec)
+			"mul" => x.mul(y, prec)
+			_ => x.quo(y, prec)
+		}
+		z.text(112, -1) + " " + z.acc().display()
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

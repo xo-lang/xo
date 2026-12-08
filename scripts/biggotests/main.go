@@ -171,6 +171,7 @@ func main() {
 	add(intMethodTables(dir))
 	add(expAndFill(dir))
 	add(floatUint64(dir))
+	add(floatUnaryAndArith(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -434,6 +435,29 @@ func floatUint64(dir string) testKind {
 	var out testKind
 	for _, r := range inlineTable(dir, "float_test.go", "TestFloatUint64") {
 		out = append(out, struct{ test, kind, in string }{"TestFloatUint64", "fuint64", str(r, "x")})
+	}
+	return out
+}
+
+// floatUnaryAndArith ports float_test.go's TestFloatAbs, TestFloatNeg,
+// TestFloatCmpSpecialValues and TestFloatArithmeticRounding.
+func floatUnaryAndArith(dir string) testKind {
+	var out testKind
+	for _, s := range inlineStrings(dir, "float_test.go", "TestFloatAbs") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatAbs", "fabs", s})
+	}
+	for _, s := range inlineStrings(dir, "float_test.go", "TestFloatNeg") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatNeg", "fneg", s})
+	}
+	for _, x := range []string{"-Inf", "-2.71828", "-1", "-0", "0", "1", "2.71828", "Inf"} {
+		for _, y := range []string{"-Inf", "-2.71828", "-1", "-0", "0", "1", "2.71828", "Inf"} {
+			out = append(out, struct{ test, kind, in string }{"TestFloatCmpSpecialValues", "fcmp", x + " " + y})
+		}
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatArithmeticRounding") {
+		op := map[rune]string{'+': "add", '-': "sub", '*': "mul", '/': "quo"}[runeValue(r, "op")]
+		out = append(out, struct{ test, kind, in string }{"TestFloatArithmeticRounding", "fop2",
+			fmt.Sprintf("%s %d %s %d %d", modeValue(r, "mode"), num(r, "prec"), op, num(r, "x"), num(r, "y"))})
 	}
 	return out
 }
@@ -1488,6 +1512,27 @@ fn bg_run(kind: Str, input: Str) -> Str {
 				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
 			}
 		}
+	} else if kind == "fabs" {
+		big.parse_float(input, 0, 1000).or_fault("the case's float").abs().text(112, -1)
+	} else if kind == "fneg" {
+		big.parse_float(input, 0, 1000).or_fault("the case's float").neg().text(112, -1)
+	} else if kind == "fcmp" {
+		let f = input.split_n(" ", 2)
+		let x = big.parse_float(f[0], 0, 1000).or_fault("x")
+		let y = big.parse_float(f[1], 0, 1000).or_fault("y")
+		"${x.cmp(y)}"
+	} else if kind == "fop2" {
+		let f = input.split_n(" ", 5)
+		let prec = Int.parse(f[1]) ?? 0
+		let x = big.parse_float(f[3], 0, 1000).or_fault("x").with_mode(bg_mode(f[0]))
+		let y = big.parse_float(f[4], 0, 1000).or_fault("y")
+		let z = match f[2] {
+			"add" => x.add(y, prec)
+			"sub" => x.sub(y, prec)
+			"mul" => x.mul(y, prec)
+			_ => x.quo(y, prec)
+		}
+		z.text(112, -1) + " " + z.acc().display()
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")
