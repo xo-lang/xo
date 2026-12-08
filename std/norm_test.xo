@@ -492,3 +492,109 @@ test "a long run of combining marks normalizes in linear time (scaling guard: ma
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// x/text's decompositionNFDTest and decompositionNFKDTest
+// (TestDecomposition, composition_test.go).
+test "decomposition matches x/text's TestDecomposition" {
+  let nfd: List[(Str, Str)] = [
+    ("\u{c0}", "\u{41}\u{300}"),
+    ("\u{ac00}", "\u{1100}\u{1161}"),
+    ("\u{1c4}", "\u{1c4}"),
+    ("\u{320e}", "\u{320e}"),
+    ("음ẻ과", "\u{110b}\u{1173}\u{11b7}e\u{309}\u{1100}\u{116a}"),
+  ]
+  for (in_, want) in nfd {
+    expect(normalize(in_, Form.Nfd)) == want
+  }
+  let nfkd: List[(Str, Str)] = [
+    ("\u{c0}", "\u{41}\u{300}"),
+    ("\u{ac00}", "\u{1100}\u{1161}"),
+    ("\u{1c4}", "\u{44}\u{5a}\u{30c}"),
+    ("\u{320e}", "(\u{1100}\u{1161})"),
+  ]
+  for (in_, want) in nfkd {
+    expect(normalize(in_, Form.Nfkd)) == want
+  }
+}
+
+// x/text's isNormalTests, isNormalNFDTests, isNormalNFCTests and
+// isNormalNFKXTests as TestIsNormalString runs them, per form. The "\xff"
+// input is not representable in Xo's Str and is left out.
+test "is_normalized matches x/text's TestIsNormalString" {
+  let common: List[(Str, Bool)] = [
+    ("", true),
+    ("a", true),
+    ("abc", true),
+    ("\u{43e}b", true),
+    ("\u{300}\u{316}", false),
+    ("ab\u{300}\u{316}", false),
+    ("ab\u{300}\u{316}cd", false),
+    ("\u{300}\u{316}cd", false),
+  ]
+  let nfd_extra: List[(Str, Bool)] = [
+    ("\u{c0}", false),
+    ("abc\u{c0}", false),
+    ("\u{300}", true),
+    ("ab\u{300}", true),
+    ("ab\u{300}cd", true),
+    ("\u{300}cd", true),
+    ("\u{316}\u{300}", true),
+    ("ab\u{316}\u{300}", true),
+    ("ab\u{316}\u{300}cd", true),
+    ("\u{316}\u{300}cd", true),
+    ("\u{43e}\u{308}b", true),
+    ("같은", false),
+  ]
+  let nfc_extra: List[(Str, Bool)] = [
+    ("\u{c0}", true),
+    ("abc\u{c0}", true),
+    ("a\u{300}", false),
+    ("a\u{300}cd", false),
+    ("a\u{316}\u{300}", false),
+    ("a\u{316}\u{300}cd", false),
+    ("ab\u{300}", true),
+    ("ab\u{300}cd", true),
+    ("ab\u{316}\u{300}", true),
+    ("ab\u{316}\u{300}cd", true),
+    ("\u{c0}\u{35d}", true),
+    ("\u{300}", true),
+    ("\u{316}\u{300}cd", true),
+    ("같은", true),
+  ]
+  let nfkx: List[(Str, Bool)] = [("\u{bc}", false)]
+  for f in [Form.Nfd, Form.Nfc, Form.Nfkd, Form.Nfkc] {
+    for (s, want) in common {
+      expect((f, s, is_normalized(s, f))) == (f, s, want)
+    }
+  }
+  for (s, want) in nfd_extra {
+    expect((Form.Nfd, s, is_normalized(s, Form.Nfd))) == (Form.Nfd, s, want)
+    expect((Form.Nfkd, s, is_normalized(s, Form.Nfkd))) == (Form.Nfkd, s, want)
+  }
+  for (s, want) in nfc_extra {
+    expect((Form.Nfc, s, is_normalized(s, Form.Nfc))) == (Form.Nfc, s, want)
+    expect((Form.Nfkc, s, is_normalized(s, Form.Nfkc))) == (Form.Nfkc, s, want)
+  }
+  for (s, want) in nfkx {
+    expect((Form.Nfkd, s, is_normalized(s, Form.Nfkd))) == (Form.Nfkd, s, want)
+    expect((Form.Nfkc, s, is_normalized(s, Form.Nfkc))) == (Form.Nfkc, s, want)
+  }
+}
+
+// The 8 x/text unicode/norm parity tests with no row, one reason each
+// (task #1773). std/norm's exported API is Form, normalize, is_normalized
+// and unicode_version (xo symbols --dir=std in the split note): there is
+// no iterator, boundary, Form properties or streaming transform API.
+//   // go: TestAppendString  appends a normalization to a byte slice
+//   (norm.AppendString); normalize returns a new Str, and Xo strings
+//   concatenate with +
+//   // go: TestIterNext  the Iter type's Next and boundary positions; no
+//   iterator API
+//   // go: TestIterSegmentation  Iter.Segment/First/Last; no iterator API
+//   // go: TestNextBoundary  NextBoundary's byte offsets; no boundary API
+//   // go: TestSpan  Span's first and last segment indexes; no segment API
+//   // go: TestProperties  Form's BoundaryBefore/BoundaryAfter/Info
+//   properties; std exposes normalize and is_normalized only
+//   // go: TestTransform  a transform.Transformer over a reader; no
+//   streaming or reader API
+//   // go: TestTransformNorm  the same through transform.String; none

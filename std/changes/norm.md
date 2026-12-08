@@ -1,5 +1,19 @@
 # std/norm changes
 
+## 2026-12-08: test: decomposition and is_normalized rows, 8 tests cited (task #1773)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1773 (gotestparity: 5 of 15 named, 10 missing)
+- Go reference: golang.org/x/text v0.43.0 unicode/norm composition_test.go TestDecomposition (decompositionNFDTest, decompositionNFKDTest) and normalize_test.go TestIsNormalString (isNormalTests, isNormalNFDTests, isNormalNFCTests, isNormalNFKXTests)
+- Test: two tests in std/norm_test.xo; the // go: block with eight reasons (AppendString, IterNext, IterSegmentation, NextBoundary, Span, Properties, Transform, TransformNorm); gotestparity reports 15 of 15 named
+- Shipped in: not yet released
+
+The cited eight need APIs std/norm does not have: AppendString, the Iter
+iterator, boundary offsets, Span, Form properties, and
+transform.Transformer; std exposes Form, normalize, is_normalized and
+unicode_version.
+
 ## 2026-12-04: test: a Go reference property for the four forms (task #1417)
 
 - Kind: test
