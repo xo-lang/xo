@@ -80,6 +80,51 @@ type kase struct {
 	test, kind, in, want string
 }
 
+// portedTables are the Go tables the builders below read. Every Test*
+// function whose body refers to one of them is cited in the corpus header
+// (task #1680): the same rows answer its checks.
+var portedTables = []string{
+	"stringTests", "setStringTests", "setStringTests2", "floatStringTests",
+	"ratBinTests", "sumZZ", "prodZZ", "bitsList", "precList",
+	"encodingTests", "floatVals", "ratNums", "ratDenoms",
+}
+
+// tableUsers returns, for each table variable, the Test* functions of the
+// math/big test package whose body refers to it.
+func tableUsers(dir string, vars []string) map[string][]string {
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	check(err)
+	users := map[string][]string{}
+	for _, f := range files {
+		af, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
+		if err != nil {
+			continue
+		}
+		for _, d := range af.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || !strings.HasPrefix(fd.Name.Name, "Test") || fd.Body == nil {
+				continue
+			}
+			for _, v := range vars {
+				hit := false
+				ast.Inspect(fd.Body, func(x ast.Node) bool {
+					if id, ok := x.(*ast.Ident); ok && id.Name == v {
+						hit = true
+					}
+					return !hit
+				})
+				if hit {
+					users[v] = append(users[v], fd.Name.Name)
+				}
+			}
+		}
+	}
+	for v := range users {
+		sort.Strings(users[v])
+	}
+	return users
+}
+
 func main() {
 	write := flag.Bool("write", false, "write the corpus file (else print it)")
 	flag.Parse()
@@ -117,6 +162,8 @@ func main() {
 	add(floatText(dir))
 	add(ratBin(dir))
 	add(intOps(dir))
+	add(intTables(dir))
+	add(ratCmp(dir))
 	add(floatOps(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
@@ -131,7 +178,7 @@ func main() {
 		}
 		return ks[i].in < ks[j].in
 	})
-	text := corpus(ks)
+	text := corpus(ks, tableUsers(dir, portedTables))
 	if *write {
 		p := filepath.Join(root, "internal", "stdtest", "testdata", "corpus", "biggotests", "biggotests_test.xo")
 		check(os.MkdirAll(filepath.Dir(p), 0o755))
@@ -271,6 +318,57 @@ func intOps(dir string) testKind {
 		add("TestProdZZ", "mul", y, x)
 	}
 	return out
+}
+
+// intTables ports int_test.go's literal tables the Int methods answer
+// (task #1680): lshTests and rshTests (Lsh, Rsh), notTests (Not),
+// bitLenTests (BitLen), tzbTests (TrailingZeroBits), and int64Tests (Int64,
+// "none" past its range).
+func intTables(dir string) testKind {
+	var out testKind
+	add := func(test, op, a string, k int64) {
+		out = append(out, struct{ test, kind, in string }{test, "op",
+			fmt.Sprintf("%s %s 0 %d", op, decHex(a), k)})
+	}
+	for _, r := range table(dir, "int_test.go", "lshTests") {
+		add("TestLsh", "lsh", str(r, "in"), num(r, "shift"))
+	}
+	for _, r := range table(dir, "int_test.go", "rshTests") {
+		add("TestRsh", "rsh", str(r, "in"), num(r, "shift"))
+	}
+	for _, r := range table(dir, "int_test.go", "notTests") {
+		add("TestNot", "not", str(r, "in"), 0)
+	}
+	for _, r := range table(dir, "int_test.go", "bitLenTests") {
+		add("TestBitLen", "bitlen", str(r, "in"), 0)
+	}
+	for _, r := range table(dir, "int_test.go", "tzbTests") {
+		add("TestTrailingZeroBits", "tz", str(r, "in"), 0)
+	}
+	for _, s := range literalStrings(dir, "int_test.go", "int64Tests") {
+		add("TestInt64", "toint", s, 0)
+	}
+	return out
+}
+
+// ratCmp is rat_test.go's ratCmpTests through Rat.Cmp.
+func ratCmp(dir string) testKind {
+	var out testKind
+	for _, r := range table(dir, "rat_test.go", "ratCmpTests") {
+		out = append(out, struct{ test, kind, in string }{"TestRatCmp", "rop",
+			"cmp " + str(r, "rat1") + " " + str(r, "rat2")})
+	}
+	return out
+}
+
+// decHex is a Go numeric literal string (base 0) as the reference reads
+// op operands: base 16 digits.
+func decHex(s string) string {
+	z, ok := new(big.Int).SetString(s, 0)
+	if !ok {
+		panic("decHex: " + s)
+	}
+	return z.Text(16)
 }
 
 // intJSON is intmarsh_test.go's encodingTests through TestIntJSONEncoding:
@@ -506,6 +604,9 @@ func table(dir, file, name string) []row {
 			return true
 		}
 		order := fieldNames(cl.Type)
+		if order == nil {
+			order = structTypes(f)[typeName(cl.Type)]
+		}
 		for _, e := range cl.Elts {
 			out = append(out, decodeRow(fset, e, order, env))
 		}
@@ -570,6 +671,43 @@ func fieldNames(t ast.Expr) []string {
 		}
 		for _, n := range f.Names {
 			out = append(out, n.Name)
+		}
+	}
+	return out
+}
+
+// typeName is the identifier of a table's element type (T, *T or []T).
+func typeName(t ast.Expr) string {
+	for {
+		switch x := t.(type) {
+		case *ast.ArrayType:
+			t = x.Elt
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.Ident:
+			return x.Name
+		default:
+			return ""
+		}
+	}
+}
+
+// structTypes maps the file's named struct types to their field names.
+func structTypes(f *ast.File) map[string][]string {
+	out := map[string][]string{}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, ok := sp.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if names := fieldNames(ts.Type); names != nil {
+				out[ts.Name.Name] = names
+			}
 		}
 	}
 	return out
@@ -898,7 +1036,7 @@ func ask(ref, kind string, in []byte) []byte {
 }
 
 // corpus renders the generated Xo test file.
-func corpus(ks []kase) string {
+func corpus(ks []kase, users map[string][]string) string {
 	var b strings.Builder
 	b.WriteString("// Generated by scripts/biggotests from go's math/big table tests (BSD): the\n")
 	b.WriteString("// literal tables of intconv_test.go, ratconv_test.go, floatconv_test.go,\n")
@@ -927,6 +1065,14 @@ func corpus(ks []kase) string {
 	b.WriteString("//     pointer no std/big value has\n")
 	b.WriteString("//   primetest, arith_test, nat_test: randomized, or nat internals\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/biggotests -write\n")
+	b.WriteString("// The tables the rows come from are read by these Go tests too, so the\n")
+	b.WriteString("// same rows answer their checks (task #1680):\n")
+	for _, t := range portedTables {
+		if len(users[t]) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "//   %s: %s\n", t, strings.Join(users[t], ", "))
+	}
 	b.WriteString("\nuse std/big\nuse std/json\n\n")
 	b.WriteString("struct MI { i: big.BigInt } derive Json\n")
 	b.WriteString("struct MF { f: big.BigFloat } derive Json\n")
@@ -994,6 +1140,19 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			"mul" => a.mul(b).text(16)
 			"quo" => a.quo(b).text(16)
 			"rem" => a.rem(b).text(16)
+			"lsh" => a.lsh(Int.parse(f[3]) ?? 0).text(16)
+			"rsh" => a.rsh(Int.parse(f[3]) ?? 0).text(16)
+			"not" => a.not().text(16)
+			"bit" => "${a.bit(Int.parse(f[3]) ?? 0)}"
+			"bitlen" => "${a.bit_len()}"
+			"tz" => "${a.trailing_zeros()}"
+			"abs" => a.abs().text(16)
+			"neg" => a.neg().text(16)
+			"sign" => "${a.sign()}"
+			"toint" => match a.to_int() {
+				Some(v) => "${v}"
+				None => "none"
+			}
 			_ => fault("unknown op ${f[0]}")
 		}
 	} else if kind == "fop" {

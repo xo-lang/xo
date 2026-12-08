@@ -25,6 +25,21 @@
 //     pointer no std/big value has
 //   primetest, arith_test, nat_test: randomized, or nat internals
 // Do not edit: regenerate with go run ./scripts/biggotests -write
+// The tables the rows come from are read by these Go tests too, so the
+// same rows answer their checks (task #1680):
+//   stringTests: TestAppendText, TestGetString, TestIntText, TestSetString
+//   setStringTests: TestIsInt, TestRatAbs, TestRatInv, TestRatNeg, TestRatScan, TestRatSetString, TestRatSign
+//   setStringTests2: TestRatSetString
+//   floatStringTests: TestFloatString
+//   ratBinTests: TestRatBin
+//   sumZZ: TestAbsZ, TestSetZ, TestSignZ, TestSumZZ
+//   prodZZ: TestProdZZ
+//   bitsList: TestFloatAdd, TestFloatMul
+//   precList: TestFloatAdd, TestFloatInc, TestFloatMul, TestIssue6866
+//   encodingTests: TestIntAppendText, TestIntGobEncoding, TestIntJSONEncoding, TestIntXMLEncoding, TestRatGobEncoding
+//   floatVals: TestFloatAppendText, TestFloatGobEncoding, TestFloatJSONEncoding
+//   ratNums: TestRatAppendText, TestRatJSONEncoding, TestRatXMLEncoding
+//   ratDenoms: TestRatAppendText, TestRatJSONEncoding, TestRatXMLEncoding
 
 use std/big
 use std/json
@@ -35,6 +50,30 @@ struct MR { r: big.BigRat } derive Json
 
 /// (the Go test, the kind, the input, go's answer)
 const BG: List[(Str, Str, Str, Str)] = [
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen -1 0 0", "1"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen -4000000000000000000000 0 0", "87"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 0 0 0", "0"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 1 0 0", "1"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 2 0 0", "2"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 4 0 0", "3"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 8000 0 0", "16"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 80000000 0 0", "32"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 800000000000 0 0", "48"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 8000000000000000 0 0", "64"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen 80000000000000000000 0 0", "80"),
+	// go: TestBitLen
+	("TestBitLen", "op", "bitlen abc 0 0", "12"),
 	// go: TestFloat64Text
 	("TestFloat64Text", "f64text", "-4503599627370496 103 -1", "-Inf"),
 	// go: TestFloat64Text
@@ -1799,6 +1838,34 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatText", "fsettext", "64 default 120 5 0", "0x0.00000p+00"),
 	// go: TestFloatText
 	("TestFloatText", "fsettext", "64 default 120 5 1024.0", "0x1.00000p+10"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -1 0 0", "-1"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -100000000 0 0", "-4294967296"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -1e6f232caa177353782d87e3601 0 0", "none"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -7fffffffffffffff 0 0", "-9223372036854775807"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -8000000000000000 0 0", "-9223372036854775808"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -8000000000000001 0 0", "none"),
+	// go: TestInt64
+	("TestInt64", "op", "toint -ffffffff 0 0", "-4294967295"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 0 0 0", "0"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 1 0 0", "1"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 100000000 0 0", "4294967296"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 1e6f232caa177353782d87e3601 0 0", "none"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 7fffffffffffffff 0 0", "9223372036854775807"),
+	// go: TestInt64
+	("TestInt64", "op", "toint 8000000000000000 0 0", "none"),
+	// go: TestInt64
+	("TestInt64", "op", "toint ffffffff 0 0", "4294967295"),
 	// go: TestIntJSONEncoding
 	("TestIntJSONEncoding", "idecode", "{\"i\":-0}", "ok 0"),
 	// go: TestIntJSONEncoding
@@ -1929,6 +1996,56 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestIntText", "iparse", "8 23", "13 19"),
 	// go: TestIntText
 	("TestIntText", "iparse", "8 7", "7 7"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh -57 0 1", "-ae"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 0 0 0", "0"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 0 0 1", "0"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 0 0 2", "0"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 1 0 0", "1"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 1 0 1", "2"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 1 0 128", "100000000000000000000000000000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 1 0 2", "4"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 1 0 64", "10000000000000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 100000000 0 0", "100000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 100000000 0 1", "200000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 100000000 0 2", "400000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 10000000000000000 0 0", "10000000000000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 10000000000000000 0 64", "100000000000000000000000000000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 2 0 0", "2"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 2 0 1", "4"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 2 0 2", "8"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 4000000000000000 0 2", "10000000000000000"),
+	// go: TestLsh
+	("TestLsh", "op", "lsh 8000000000000000 0 1", "10000000000000000"),
+	// go: TestNot
+	("TestNot", "op", "not -13ff6 0 0", "13ff5"),
+	// go: TestNot
+	("TestNot", "op", "not 0 0 0", "-1"),
+	// go: TestNot
+	("TestNot", "op", "not 0 0 0", "-1"),
+	// go: TestNot
+	("TestNot", "op", "not 1 0 0", "-2"),
+	// go: TestNot
+	("TestNot", "op", "not 7 0 0", "-8"),
+	// go: TestNot
+	("TestNot", "op", "not b9bd7d543685789d57cb918e833af352559021483cdb05cc21fd 0 0", "-b9bd7d543685789d57cb918e833af352559021483cdb05cc21fe"),
 	// go: TestProdZZ
 	("TestProdZZ", "op", "mul 30 30 0", "900"),
 	// go: TestProdZZ
@@ -2225,6 +2342,24 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestRatBin", "rop", "sub 84058377121001851123459/1749296273614329067191168098769082663020 -3367/70976135186689855734", "4707/49292519774798173060"),
 	// go: TestRatBin
 	("TestRatBin", "rop", "sub 84058377121001851123459/1749296273614329067191168098769082663020 4707/49292519774798173060", "-3367/70976135186689855734"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp -1 -2/2", "0"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp -37414950961700930/7204075375675961 37414950961700930/7204075375675961", "-1"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp -5/1434770811533343057144 -5/1434770811533343057145", "-1"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 0 0/1", "0"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 0/1 1/1", "-1"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 1 0", "1"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 1/1 1", "0"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 37414950961700930/7204075375675961 74829901923401860/14408150751351922", "0"),
+	// go: TestRatCmp
+	("TestRatCmp", "rop", "cmp 49832350382626108453/8964749413 49832350382626108454/8964749413", "-1"),
 	// go: TestRatJSONEncoding
 	("TestRatJSONEncoding", "rdecode", "{\"r\":\"\"}", "err math/big: cannot unmarshal \"\" into a *big.Rat"),
 	// go: TestRatJSONEncoding
@@ -2314,127 +2449,113 @@ const BG: List[(Str, Str, Str, Str)] = [
 	// go: TestRatJSONEncoding
 	("TestRatJSONEncoding", "rjson", "141592653589793238462643383279502884197169399375105820974944592307816406286/718281828459045235360287471352662497757247093699959574966967627724076630353", "{\"r\":\"47197551196597746154214461093167628065723133125035273658314864102605468762/239427276153015078453429157117554165919082364566653191655655875908025543451\"}"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-.1", "-1/10"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-0", "0"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-0.1", "-1/10"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-010.0", "-10"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-010/1", "-8"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-0o10/1", "-8"),
 	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
-	// go: TestRatSetString
-	("TestRatSetString", "rparse", "", "bad"),
+	("TestRatSetString", "rparse", "-1", "-1"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "-1/-1", "bad"),
 	// go: TestRatSetString
+	("TestRatSetString", "rparse", "-1/5", "-1/5"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", ".25", "1/4"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0", "0"),
+	// go: TestRatSetString
 	("TestRatSetString", "rparse", "0/-1", "bad"),
 	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0010", "10"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0B1.1P3", "12"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0B1000/0x8", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0B1101_1110_1010_1101/0XD_E_A_D", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0B_10_00/0x8", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0O10p-3", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0O_10p-3", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0X1.8p0_4", "24"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0X1.8p4", "24"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0b1.1E2", "150"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0b1.1_0E2", "150"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0b1000/3", "8/3"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0b_1000/3", "8/3"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0e9999999999", "0"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0o10e-2", "2/25"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0o1_0e-2", "2/25"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x1.1E2", "2289/2048"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x1.8", "3/2"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x1.8_0", "3/2"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x10.0", "16"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x10/0x20", "1/2"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x10/1", "16"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x1_0.0", "16"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0x_10.0", "16"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "0xdead/0B1101_1110_1010_1101", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "1", "1"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "1.", "1"),
+	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1.e", "bad"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "1.e1", "10"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1/0", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1/1__0", "bad"),
 	// go: TestRatSetString
+	("TestRatSetString", "rparse", "106/141787961317645621392", "53/70893980658822810696"),
+	// go: TestRatSetString
 	("TestRatSetString", "rparse", "10_/1", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "13e-9223372036854775808", "bad"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "1_000.0", "1000"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1e", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1e+14e-5", "bad"),
 	// go: TestRatSetString
+	("TestRatSetString", "rparse", "1e0", "1"),
+	// go: TestRatSetString
 	("TestRatSetString", "rparse", "1e4.5", "bad"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "2/4", "1/2"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "204211327800791583.81095", "4084226556015831676219/20000"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "2169378.417e-3", "2169378417/1000000"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "4/", "bad"),
 	// go: TestRatSetString
@@ -2446,6 +2567,20 @@ const BG: List[(Str, Str, Str, Str)] = [
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "4/3x", "bad"),
 	// go: TestRatSetString
+	("TestRatSetString", "rparse", "53/70893980658822810696", "53/70893980658822810696"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "553019.8935e+8", "55301989350000"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "78189e+4", "781890000"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "8129567.7690E14", "812956776900000000000"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "884243222337379604041632732738665534", "884243222337379604041632732738665534"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "98765432109876543210987654321e-10", "98765432109876543210987654321/10000000000"),
+	// go: TestRatSetString
+	("TestRatSetString", "rparse", "9877861857500000E-7", "3951144743/4"),
+	// go: TestRatSetString
 	("TestRatSetString", "rparse", "_10/1", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "a.b", "bad"),
@@ -2453,6 +2588,54 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestRatSetString", "rparse", "a/b", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "r", "bad"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -1 0 0", "-1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -1 0 1", "-1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -1 0 10", "-1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -64 0 100", "-1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -64 0 2", "-19"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh -64 0 3", "-d"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 0 0 0", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 0 0 0", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 0 0 1", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 0 0 2", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 1 0 0", "1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 1 0 1", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 1 0 2", "0"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 100000000 0 0", "100000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 100000000 0 1", "80000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 100000000 0 2", "40000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 10000000000000000 0 0", "10000000000000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 10000000000000000 0 1", "8000000000000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 10000000000000000 0 2", "4000000000000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 10000000000000000 0 64", "1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 100000000000000000000000000000000 0 128", "1"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 100000000000000000000000000000000 0 64", "10000000000000000"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 2 0 0", "2"),
+	// go: TestRsh
+	("TestRsh", "op", "rsh 2 0 1", "1"),
 	// go: TestSetString
 	("TestSetString", "iparse", "0 ", "bad invalid number \"\" in base 0"),
 	// go: TestSetString
@@ -2617,6 +2800,20 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestSumZZ", "op", "sub 30 30 0", "0"),
 	// go: TestSumZZ
 	("TestSumZZ", "op", "sub 30 30 0", "0"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz -1 0 0", "0"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz -8 0 0", "3"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz -8000000000000000000 0 0", "75"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz 0 0 0", "0"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz 1 0 0", "0"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz 4 0 0", "2"),
+	// go: TestTrailingZeroBits
+	("TestTrailingZeroBits", "op", "tz 4000000000000000000 0 0", "74"),
 ]
 
 /// The answer std/big gives to one case, rendered as the reference does.
@@ -2676,6 +2873,19 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			"mul" => a.mul(b).text(16)
 			"quo" => a.quo(b).text(16)
 			"rem" => a.rem(b).text(16)
+			"lsh" => a.lsh(Int.parse(f[3]) ?? 0).text(16)
+			"rsh" => a.rsh(Int.parse(f[3]) ?? 0).text(16)
+			"not" => a.not().text(16)
+			"bit" => "${a.bit(Int.parse(f[3]) ?? 0)}"
+			"bitlen" => "${a.bit_len()}"
+			"tz" => "${a.trailing_zeros()}"
+			"abs" => a.abs().text(16)
+			"neg" => a.neg().text(16)
+			"sign" => "${a.sign()}"
+			"toint" => match a.to_int() {
+				Some(v) => "${v}"
+				None => "none"
+			}
 			_ => fault("unknown op ${f[0]}")
 		}
 	} else if kind == "fop" {
