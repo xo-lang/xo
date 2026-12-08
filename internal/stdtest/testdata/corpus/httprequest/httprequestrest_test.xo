@@ -1,0 +1,81 @@
+// std/http's Go-test parity for net/http's request, response, header,
+// transfer and proxy tests, and x/net/http2's API tests (task #1812): the
+// tests the corpus does not port, each cited with what std/http lacks.
+// Ported rows are in httprequest_test.xo; the transport share is in
+// http1transport and http2transport.
+//
+// Request parsing, forms and construction:
+// go: TestParseFormInitializeOnError, TestParseMultipartFormPopulatesPostForm, TestMultipartRequest, TestMultipartRequestAuto, TestMissingFileMultipartRequest, TestFormValueCallsParseMultipartForm, TestFormFileCallsParseMultipartForm, TestFormFileOrder, TestReadRequestErrors, TestNewRequestHost, TestRequestInvalidMethod, TestRequestWriteBufferedWriter, TestStarRequest, TestMaxBytesReaderStickyError, TestWithContextNilURL, TestRequestCloneTransferEncoding, TestRequestClonePathValue, TestNewRequestGetBody, TestErrNotSupported, TestPathValueNoMatch, TestSetPathValue
+// Go caches ParseMultipartForm/ParseForm on the Request and exposes
+// FormValue/FormFile, MaxBytesReader and MaxMemory's file split; std's
+// form()/multipart_form() parse on each call into url.Values and
+// multipart.Form (values and files), with no caching, FormValue/FormFile
+// or MaxBytesReader (grep: max_bytes 0). ReadRequest and Request.Write are
+// std/native/http's codec. NewRequest has no Host field set from the URL
+// (host() is the sent Host header) and no error return for a bad method or
+// URL (it faults), and there is no context (WithContextNilURL), Clone,
+// PathValue or GetBody (grep: clone, path_value, get_body 0).
+//
+// Headers:
+// go: TestHeaderWrite, TestHasToken, TestNilHeaderClone, TestHeaderWriteSubsetAllocs, TestCloneOrMakeHeader
+// Go's Header type with Write/WriteSubset/HasToken/Clone and their
+// allocation counts; std's headers are Map[Str,Str] written by
+// dump_request/dump_response, with no Header type, clone or token check
+// (grep: clone 0).
+//
+// Responses:
+// go: TestWriteResponse, TestReadResponseCloseInMiddle, TestLocationResponse, TestResponseContentLengthShortBody, TestResponseWritesOnlySingleConnectionClose
+// No Response.Write, ReadResponse or Response.Location(): the wire is
+// std/native/http's codec and a response body shorter than its
+// Content-Length is that codec's read error; redirect resolution is
+// http.redirect's.
+//
+// Request writing:
+// go: TestRequestWrite, TestRequestWriteTransport, TestRequestWriteClosesBody, TestRequestWriteError
+// Request.Write/WriteProxy and the body close on a write error: std's
+// dump_request_out returns Bytes and std/native writes the wire.
+//
+// x/net/http2 API and configuration tests:
+// go: TestAPITransportMaxHeaderListSize, TestAPITransportMaxDecoderHeaderTableSize, TestAPITransportMaxReadFrameSize, TestAPITransportIdleConnTimeout, TestAPITransportPingTimeout, TestAPITransportWriteByteTimeout, TestAPITransportCountError, TestAPIClientConnPing, TestAPITransportClientConnReserveNewRequest, TestAPIClientConnShutdownSuccess, TestAPIClientConnShutdownFailure, TestAPITransportConnectionClose, TestAPITransportCloseIdleConnections, TestAPIServerMaxDecoderHeaderTableSize, TestAPIServerMaxReadFrameSize, TestAPIServerIdleTimeout, TestAPIServerPingTimeout, TestAPIServerWriteByteTimeout, TestAPIServerCountError, TestConfigServerSettings, TestConfigTransportSettings, TestConfigPingTimeoutServer, TestConfigPingTimeoutTransport, TestSettingString, TestConfigureServerIdleTimeout_Go18, TestConfigureServerRegistersALPN, TestTestTransport, TestConfigureTransportEnablesHTTP2
+// Go's ConfigureTransport/ConfigureServer and the Transport/Server API
+// fields, asserted through the package's internal test hooks (a fake
+// ClientConn or Server reading the initial SETTINGS). std exposes the
+// knobs in H2Config (max_read_frame_size, max_decoder_header_table_size,
+// send_ping_timeout, ping_timeout, write_byte_timeout,
+// max_concurrent_streams) and negotiation through with_protocols, but has
+// no hook to read SETTINGS, no CountError, Ping, Shutdown,
+// ReserveNewRequest or CloseIdleConnections call, no IdleConnTimeout
+// option and no Setting type (grep: count_error, close_idle, reserve 0).
+//
+// Server internals and codecs:
+// go: TestServerTLSHandshakeTimeout, TestEmptyServeMux, TestRegisterErr, TestCheckValidHTTP2Request, TestCanonicalHeaderCacheGrowth, TestBodyReadBadTrailer, TestFinalChunkedBodyReadEOF, TestTransferWriterWriteBodyReaderTypes, TestTransportPersistConnReadLoopEOF, TestTransportShouldRetryRequest, TestTransportBodyAltRewind, TestCacheKeys, TestProxyAuthKeys, TestStreamState, TestFramerMaxHeaderStringLen, TestPeerMaxHeaderTableSize, TestSetDebugReadLoggerf, TestSetDebugWriteLoggerf, TestErrCodeString
+// Go's ServeMux registration and HTTP/2 request validation, header cache
+// keys, the transfer codec (chunked trailer EOF), persistConn read loop
+// and retry decision, framer state and debug loggers, and x/net error
+// codes: std/native/http's codec and frame layer, with no mux
+// registration error, cache-key or logger API (grep: read_request,
+// count_error, alt_proto 0).
+//
+// Proxy hijack and sniffing:
+// go: TestReverseProxyUpgradeNoCloseWrite, TestReverseProxyHijackCopyError, TestSniffWriteSize
+// httputil's Hijack/upgrade bridge and the content sniffer's write size:
+// std's reverse proxy forwards a handle_stream body and has no Hijack
+// (grep: hijack 0 in std/http.xo), and the sniffer is std/native's.
+//
+// Transport internals:
+// go: TestGzipReader_DoubleReadCrash, TestGzipReader_ReadAfterClose, TestTransportNewTLSConfig, TestAuthorityAddr, TestTransportUsesGetBodyWhenPresent
+// x/net/http2's gzipReader wrapper around a response body (double read
+// after close), the tls.Config template, authority formatting and GetBody's
+// resend callback: a std Response's body is Bytes already read, TLS is
+// configured on Client, and there is no authority helper or GetBody
+// (grep: get_body 0).
+//
+// Other net/http API and protocol selection:
+// go: TestCrossOriginProtectionSetDenyHandler, TestFileServerDirWithRootFile, TestRoutingAddPattern, TestStreamError, TestOmitHTTP2, TestOmitHTTP2Vet, TestProtocols
+// Go's CrossOriginProtection (CSRF), the FileServer root-file redirect,
+// the Go 1.22 mux pattern registration error, and x/net's StreamError:
+// std has no CSRF API, file_server's root behavior is decision 0607's,
+// Router patterns have no registration error, StreamError is
+// std/native's frame layer, and std selects protocols with a
+// Set[Protocol] (with_protocols), with no Protocols struct and no
+// HTTP/1-only build mode to vet.

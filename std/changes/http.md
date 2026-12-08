@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-08: test: net/http request, response, header, transfer and proxy tests, and x/net/http2's API tests (task #1812)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http's remaining missing list (114 after #1809)
+- Go reference: net/http's request, response, header, transfer, proxy, server and http2 API tests; x/net/http2's API tests (go1.26.11, v0.62.0)
+- Change: new corpus internal/stdtest/testdata/corpus/httprequest, two files: 5 rows (Request cookies, SetBasicAuth/GetBasicAuth, the status line with no stutter, a followed redirect) and 97 tests cited in httprequestrest_test.xo with the absent API reason (ParseForm/FormValue caching and MaxBytesReader, Header type and clone, ReadResponse/WriteResponse, Request.Write, x/net/http2's ConfigureTransport/ConfigureServer API hooks, ServeMux and frame-layer internals, proxy Hijack, GetBody). The other 12 (the part 42 transport_test.go set) are xo-lang-2's
+- Measured: gotestparity -module http: 1001 named (898 before this share); the 12 remaining are 9209e11280's; the corpus passes 5 of 5 with --real on arm64 and llvm
+- Test: internal/stdtest/testdata/corpus/httprequest, both backends
+
 ## 2026-12-08: test: net/http transport_test.go share (task #1809)
 
 - Kind: test

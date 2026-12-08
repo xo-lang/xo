@@ -1,0 +1,53 @@
+// std/http's Go-test parity for net/http's request and response tests
+// (task #1812): the rows below run against std/http's public API; the
+// rest of those files' tests are cited in httprequestrest_test.xo with
+// what std/http lacks.
+
+use std/http
+
+// go: TestRequestCookie
+test "a request's cookies round trip, as Go's TestRequestCookie" {
+  let req = http.new_request("GET", "http://example.com/").with_cookie(http.Cookie{name: "foo", value: "bar"})
+  let c = req.cookie("foo").or_fault("cookie")
+  expect(c.name) == "foo"
+  expect(c.value) == "bar"
+  expect(req.cookie("none").is_none()) == true
+}
+
+// go: TestSetBasicAuth
+test "with_basic_auth sets the Authorization header, as Go's TestSetBasicAuth" {
+  let req = http.new_request("GET", "http://example.com/").with_basic_auth("Aladdin", "open sesame")
+  expect(req.header_values("Authorization")) == ["Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+}
+
+// go: TestGetBasicAuth
+test "basic_auth reads the credentials back, as Go's TestGetBasicAuth" {
+  let req = http.new_request("GET", "http://example.com/").with_basic_auth("Aladdin", "open sesame")
+  expect(req.basic_auth()) == Some(("Aladdin", "open sesame"))
+  expect(http.new_request("GET", "http://example.com/").basic_auth().is_none()) == true
+}
+
+// go: TestResponseStatusStutter
+test "dump_response's status line does not repeat the code, as Go's TestResponseStatusStutter" {
+  let d = http.dump_response(http.Response{status: 123, headers: {}, body: b""}, body: false)
+  let line = (d.to_str() ?? "").split("\r\n")[0]
+  expect(line.contains("123 123")) == false
+}
+
+// go: TestRequestRedirect
+test "a redirect is followed to its target, as Go's TestRequestRedirect" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) { http.redirect(req, "/foo/", 303) })
+  rt.handle("GET /foo/", fn(_req) { http.text(200, "foo") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { http.server(l, rt).serve().ignore_err("serve") })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.get("http://${addr}/").or_fault("get")
+    l.close()
+    s.cancel()
+    expect(r.status) == 200
+    expect(r.body) == b"foo"
+  }
+}
