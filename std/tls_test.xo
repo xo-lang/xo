@@ -992,18 +992,18 @@ test "the server exports the same keying material as the client (TestHandshakeSe
   let crt = cert(cp, kp).or_fault("pair")
   let rts = roots(cp).or_fault("roots")
   var got: List[Str] = []
-  for v in [VERSION_TLS12] {
+  for v in [VERSION_TLS13, VERSION_TLS12] {
     let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], min_version: v, max_version: v}).or_fault("listen")
     let srv = Mutex[Str].new("")
     var cli = ""
     scope s {
-      s.spawn_background(fn() uses net, sync {
+      // spawn, not spawn_background: the scope waits for the server's
+      // handshake and export; a background task is canceled when the
+      // client's side ends, and at TLS 1.3 that cancel came before the
+      // server read the client's Finished (task #1728)
+      s.spawn(fn() uses net, sync {
         match l.accept() {
           Ok(c) => {
-            // TLS 1.2 only: at 1.3 the server's handshake() can return
-            // "tls: handshake failed" before it reads the client's
-            // Finished, so the exported key is not deterministic yet
-            // (noted in std/changes/tls.md)
             c.handshake().ignore_err("the client reports it")
             match c.export_keying_material("test", None, 42) {
               Ok(km) => srv.with(fn(var held: Str) -> () { held = km.to_hex() })
@@ -1034,7 +1034,7 @@ test "the server exports the same keying material as the client (TestHandshakeSe
     l.close()
   }
   // both sides export 42 bytes and the same bytes, Go's guarantee
-  expect(got) == ["same"]
+  expect(got) == ["same", "same"]
 }
 
 // Go's crypto/tls tests with no case here, and why (the // go: citations

@@ -1126,6 +1126,24 @@ only, reported by `xo vet` as XO0902), and private roots with
 `tls.pin_sha1(pin)` and `tls.pin_sha256(pin)` make such a function from a hex pin (colons and spaces ignored) compared with the leaf's
 digest in constant time.
 
+## 2026-12-08: test: the server's keying material export is asserted at TLS 1.3 too (task #1728)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1728 (the TLS 1.3 server failure #1710 noted below)
+- Test: std/tls_test.xo "the server exports the same keying material as
+  the client (TestHandshakeServerExportKeyingMaterial)" now checks TLS 1.3
+  and 1.2; 30 of 30 runs pass on darwin/arm64
+
+The TLS 1.3 failure #1710 noted was the test's, not the server's. The
+test ran the server in `spawn_background`, which is canceled when the
+scope's body (the client) ends, and at TLS 1.3 the client finishes before
+the server has read its Finished, so the server's read ended canceled and
+handshake() returned `tls: handshake failed`. In 500 TLS 1.3 handshakes a
+shape only the last connection failed, every time, and a client that
+reads the server's reply never did. The server now runs in `spawn`, which
+the scope waits for.
+
 ## 2026-12-08: test: the Go handshake tables are ported and the rest cited (task #1710)
 
 - Kind: test
