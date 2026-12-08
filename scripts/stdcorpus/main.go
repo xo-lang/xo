@@ -383,6 +383,15 @@ func header(what string) string {
 }
 
 // xq is s as an Xo string literal.
+// xqlist is a list of Xo string literals.
+func xqlist(xs []string) string {
+	parts := make([]string, len(xs))
+	for i, x := range xs {
+		parts[i] = xq(x)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
 func xq(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')

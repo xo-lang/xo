@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -287,6 +288,52 @@ type goVerifyTest struct {
 
 // goVerifyTests reads verify_test.go: its string constants and the
 // verifyTests rows that name their roots.
+// goFileStrings is a Go file's const and var string values: a literal, or a
+// concatenation of literals.
+func goFileStrings(path string) map[string]string {
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "stdcorpus:", err)
+		os.Exit(1)
+	}
+	out := map[string]string{}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || (g.Tok != token.CONST && g.Tok != token.VAR) {
+			continue
+		}
+		for _, sp := range g.Specs {
+			v, ok := sp.(*ast.ValueSpec)
+			if !ok || len(v.Names) != 1 || len(v.Values) != 1 {
+				continue
+			}
+			if s, ok := stringExpr(v.Values[0]); ok {
+				out[v.Names[0].Name] = s
+			}
+		}
+	}
+	return out
+}
+
+func stringExpr(e ast.Expr) (string, bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if x.Kind == token.STRING {
+			s, err := strconv.Unquote(x.Value)
+			return s, err == nil
+		}
+	case *ast.BinaryExpr:
+		if x.Op == token.ADD {
+			a, oka := stringExpr(x.X)
+			b, okb := stringExpr(x.Y)
+			return a + b, oka && okb
+		}
+	case *ast.ParenExpr:
+		return stringExpr(x.X)
+	}
+	return "", false
+}
+
 func goVerifyTests() ([]goVerifyTest, map[string]string) {
 	path := filepath.Join(runtime.GOROOT(), "src", "crypto", "x509", "verify_test.go")
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
@@ -473,6 +520,47 @@ func x509Corpus() string {
 			add(der, fmt.Sprintf("verify_test.go %s#%d", n, i))
 		}
 	}
+	// x509_test.go's certificate constants, with the tests that parse them,
+	// so the corpus cites those tests (task #1729)
+	xconsts := goFileStrings(filepath.Join(src, "x509", "x509_test.go"))
+	xcites := map[string][]string{}
+	for _, c := range []struct {
+		name  string
+		tests []string
+	}{
+		{"pemCertificate", []string{"TestParseCertificateRawEquals"}},
+		{"ed25519Certificate", []string{"TestEd25519SelfSigned"}},
+		{"dsaCertPem", []string{
+			"TestParseCertificateWithDsaPublicKey",
+			"TestParseCertificateWithDSASignatureAlgorithm",
+			"TestVerifyCertificateWithDSASignature",
+		}},
+		{"largeOIDPEM", []string{"TestLargeOID"}},
+		{"certISOOID", []string{"TestISOOIDInCertificate"}},
+		{"certMultipleRDN", []string{"TestMultipleRDN"}},
+		{"certBytes", []string{"TestCertificateParse"}},
+	} {
+		v, ok := xconsts[c.name]
+		if !ok {
+			continue
+		}
+		ders := x509Ders([]byte(v))
+		if len(ders) == 0 {
+			if b, err := base64.StdEncoding.DecodeString(v); err == nil {
+				if cs, err := x509.ParseCertificates(b); err == nil {
+					for _, c := range cs {
+						ders = append(ders, c.Raw)
+					}
+				} else if len(b) > 0 && b[0] == 0x30 {
+					ders = append(ders, b)
+				}
+			}
+		}
+		for _, der := range ders {
+			add(der, "x509_test.go "+c.name)
+			xcites[string(der)] = append(xcites[string(der)], c.tests...)
+		}
+	}
 	// mutated copies: truncations and single bit flips of a few
 	// certificates (an RSA, an ECDSA and an Ed25519 one when present)
 	r := rand.New(rand.NewSource(509))
@@ -491,7 +579,38 @@ func x509Corpus() string {
 	}
 	o.WriteString("\n/// (DER, Go's summary or error, where it comes from)\nconst PARSE_ROWS: List[(Bytes, Str, Str)] = [\n")
 	for _, x := range rows {
+		for _, t := range xcites[string(x.der)] {
+			fmt.Fprintf(&o, "  // go: %s\n", t)
+		}
 		fmt.Fprintf(&o, "  (%s, %s, %s),\n", xbytes(x.der), xq(x.want), xq(x.why))
+	}
+	o.WriteString("]\n")
+
+	// a Name's text (pkix.Name.String), for TestPKIXNameString's cases that
+	// have no ExtraNames (std's Name has the common attributes only)
+	o.WriteString("\n/// (CN, O, OU, L, ST, street, postal code, serial number, C, Go's text)\n")
+	o.WriteString("const NAME_ROWS: List[(Str, List[Str], List[Str], List[Str], List[Str], List[Str], List[Str], Str, List[Str], Str)] = [\n")
+	for _, n := range []pkix.Name{
+		{
+			CommonName:         "Steve Kille",
+			Organization:       []string{"Isode Limited"},
+			OrganizationalUnit: []string{"RFCs"},
+			Locality:           []string{"Richmond"},
+			Province:           []string{"Surrey"},
+			StreetAddress:      []string{"The Square"},
+			PostalCode:         []string{"TW9 1DT"},
+			SerialNumber:       "RFC 2253",
+			Country:            []string{"GB"},
+		},
+		{
+			Organization: []string{"#Google, Inc. \n-> 'Alphabet\" "},
+			Country:      []string{"US"},
+		},
+	} {
+		fmt.Fprintf(&o, "  // go: TestPKIXNameString\n  (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s),\n",
+			xq(n.CommonName), xqlist(n.Organization), xqlist(n.OrganizationalUnit),
+			xqlist(n.Locality), xqlist(n.Province), xqlist(n.StreetAddress),
+			xqlist(n.PostalCode), xq(n.SerialNumber), xqlist(n.Country), xq(n.String()))
 	}
 	o.WriteString("]\n")
 
@@ -890,6 +1009,31 @@ test "parse_pem reads every CERTIFICATE block and stops at the first bad one" {
     Err(e) => expect(e.display().starts_with("x509: ")) == true
   }
   expect((x509.parse_pem(b"no blocks").ok() ?? [x509.parse(PARSE_ROWS[0].0).ok() ?? fault("parse")]).len()) == 0
+}
+
+fn name_row(cn: Str, o: List[Str], ou: List[Str], l: List[Str], st: List[Str], street: List[Str], postal: List[Str], serial: Str, c: List[Str]) -> x509.Name {
+  x509.Name{
+    common_name: cn,
+    organization: o,
+    organizational_unit: ou,
+    locality: l,
+    province: st,
+    street_address: street,
+    postal_code: postal,
+    serial_number: serial,
+    country: c,
+  }
+}
+
+test "a Name's text is Go's pkix.Name.String (task #1729)" {
+  var bad: List[Str] = []
+  for (cn, o, ou, l, st, street, postal, serial, c, want) in NAME_ROWS {
+    let got = name_row(cn, o, ou, l, st, street, postal, serial, c).display()
+    if got != want {
+      bad.push("${want}:\n  got  ${got}\n  want ${want}")
+    }
+  }
+  expect(shown(bad)) == []
 }
 `)
 	return o.String()
