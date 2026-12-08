@@ -580,6 +580,81 @@ test "a fake server: a Stmt prepares once per connection, runs, and closes; quer
   }
 }
 
+/// A column defined in table tbl (columnsWithAlias's "table.name").
+fn fk_col_in(tbl: Str, name: Str, kind: Int, charset: Int, flags: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  for s in ["def", "app", tbl, tbl, name, name] {
+    b.write(w.lenenc_str(s.bytes()))
+  }
+  b.write(b"\x0c")
+  b.write_le(charset, 2)
+  b.write_le(20, 4)
+  b.write_byte(UInt8(kind))
+  b.write_le(flags, 2)
+  b.write(b"\x00\x00\x00")
+  b.freeze()
+}
+
+/// The behaviors go-sql-driver's tests check: an aliased column's name, a
+/// comment-only query, a result past its buffer, an error after two result
+/// sets, and a multi statement exec's last count.
+fn fk_behav_server() -> fn(Bytes) -> List[Bytes] uses sync {
+  fn(cmd) {
+    let kind = Int(cmd[0])
+    let q = cmd[1..cmd.len()].to_str_lossy()
+    if kind != w.COM_QUERY {
+      return [fk_ok(0, 0, 2)]
+    }
+    if q == "ALIAS" {
+      // columnsWithAlias: the column's name is its table's and its own
+      return [w.lenenc_int(1), fk_col_in("A", "one", w.TYPE_LONGLONG, 63, 0), w.lenenc_str(b"1"), b"\xfe\x00\x00\x02\x00\x00\x00"]
+    }
+    if q == "BIG" {
+      // past go-sql-driver's 4 KiB buffer
+      return [w.lenenc_int(1), fk_col_in("t", "big", w.TYPE_VAR_STRING, 45, 0), w.lenenc_str(b"abc".repeat(4096)), b"\xfe\x00\x00\x02\x00\x00\x00"]
+    }
+    if q == "ERRMULTI" {
+      // two result sets, then the error: the query's error (issue #1361)
+      return [w.lenenc_int(1), fk_col_in("t", "a", w.TYPE_LONGLONG, 63, 0), w.lenenc_str(b"1"), b"\xfe\x00\x00\x0a\x00\x00\x00", w.lenenc_int(1), fk_col_in("t", "b", w.TYPE_LONGLONG, 63, 0), w.lenenc_str(b"3"), b"\xfe\x00\x00\x0a\x00\x00\x00", fk_err(1644, "10000", "some error")]
+    }
+    if q == "MULTIUPD" {
+      // three UPDATE statements' counts, the last one's returned
+      return [fk_ok(3, 0, 10), fk_ok(1, 0, 2)]
+    }
+    // a comment-only query and anything else: an OK with no rows
+    [fk_ok(0, 0, 2)]
+  }
+}
+
+// go: TestColumnsWithAlias
+// go: TestEmptyQuery
+// go: TestRawBytesResultExceedsBuffer
+// go: TestErrorInMultiResult
+// go: TestMultiQuery
+test "a fake server: an aliased column's name, a comment-only query, a value past the buffer, an error after two result sets and multi statements' last count" {
+  let l = os.net.listen("db.test:3306")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fk_behav_server()).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false&multiStatements=true&columnsWithAlias=true", max_open: 1)?
+    // columnsWithAlias: the column's name is its table's and its own
+    let alias = db.query("ALIAS")?
+    expect(alias[0].columns()) == ["A.one"]
+    expect(alias[0].int("A.one")) == Ok(1)
+    // a comment-only query: no result sets, no rows (TestEmptyQuery)
+    expect(db.query("--")?.is_empty()) == true
+    // a value past go-sql-driver's 4 KiB buffer
+    // columnsWithAlias qualifies every column with its table
+    let big = db.query("BIG")?
+    expect(big[0].columns()) == ["t.big"]
+    expect(big[0].str("t.big").or_fault("big").len()) == 12288
+    // the error after two result sets is the query's (TestErrorInMultiResult)
+    expect(db.query("ERRMULTI").err()) == Some(sql.SqlErr.Server(code: "10000", msg: "Error 1644 (10000): some error"))
+    // multi statements: the last statement's count (TestMultiQuery)
+    expect(db.exec("MULTIUPD")?.rows_affected) == 1
+    s.cancel()
+  }
+}
+
 test "DSNs: timeout, readTimeout and writeTimeout in Go's duration syntax" {
   let c = config("u@tcp(db)/x?timeout=1m30s&readTimeout=500ms&writeTimeout=2s") ?? e => fault("${e}")
   expect((c.dial_timeout.millis(), c.read_timeout.millis(), c.write_timeout.millis())) == (90000, 500, 2000)
@@ -1532,4 +1607,16 @@ test "an invalid DSN is refused without echoing a parameter value" {
     }
     expect(!msg.contains("secretpart")) == true
   }
+}
+
+// go: TestCharset
+// go: TestFailingCharset
+test "a DSN's charset is the first name it knows, and none known is refused (task #1719)" {
+  // go-sql-driver's TestCharset picks the first known charset of the
+  // list and TestFailingCharset's DSN fails to connect; scripts/mysql-diff.sh
+  // compares the charset the server reports for the same DSNs
+  expect(config("/db?charset=none,utf8mb4").or_fault("fallback").collation) == 45
+  expect(config("/db?charset=ascii,utf8mb4").or_fault("first").collation) == 11
+  expect(config("/db?charset=utf8mb4,ascii").or_fault("first").collation) == 45
+  expect(config("/db?charset=none").err()) == Some(sql.SqlErr.Param(msg: "charset: unknown \"none\""))
 }
