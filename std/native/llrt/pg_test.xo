@@ -7,6 +7,7 @@
 // against pgx itself).
 use std/json
 use std/sql
+use std/time
 use std/testing
 use native/llrt/pgwire
 use std/task
@@ -2124,3 +2125,45 @@ test "a fake server: a timestamptz parameter echoed back decodes to the time sen
     s.cancel()
   }
 }
+
+// go: TestNumericCodec
+test "a fake server: a numeric parameter echoed back decodes to the text sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1700)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.numeric(sql.parse_numeric("1.25").ok() ?? fault("numeric"))
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestDateCodec
+test "a fake server: a date parameter echoed back decodes to the text sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1082)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.date(time.Date{year: 2026, month: 3, day: 9})
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// Not planned: multi-dimensional arrays and custom delimiters are the gap
+// filed for xo-lang-2 (TestArrayCodecScanMultipleDimensions,
+// TestArrayCodecScanMultipleDimensionsEmpty,
+// TestArrayCodecScanWrongMultipleDimensions,
+// TestArrayCodecEncodeMultipleDimensions,
+// TestArrayCodecEncodeMultipleDimensionsRagged,
+// TestArrayCodecDecodeTextBoxArrayUsesBoxDelimiter,
+// TestArrayCodecEncodeTextBoxArrayUsesBoxDelimiter,
+// TestArrayCodecBoxArrayRoundTrip, TestBoxCodec): std/sql reads and writes
+// one dimensional arrays; a multi-dimensional or box literal stays Text
+// until that gap is filled.
