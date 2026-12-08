@@ -368,16 +368,17 @@ fn bgt_float(s: Str) -> big.BigFloat {
 
 fn bgt_fops(op: Str, x: Str, y: Str) -> Str {
   match task.isolate(fn() -> Str ! Never {
-    let xx = big.parse_float(x) ?? e => fault(e.display())
-    let yy = big.parse_float(y) ?? e => fault(e.display())
+    // SetFloat64's 53 bits, not the 64 the default would give
+    let xx = big.parse_float(x, prec: 53) ?? e => fault(e.display())
+    let yy = big.parse_float(y, prec: 53) ?? e => fault(e.display())
     let zz = match op {
       "+" => xx.add(yy)
       "-" => xx.sub(yy)
       "*" => xx.mul(yy)
       _ => xx.quo(yy)
     }
-    let (f, _) = zz.to_float()
-    "${f.to_bits()}"
+    let (f, acc) = zz.to_float()
+    "${f.to_bits()}|${bgt_acc(acc)}"
   }) {
     Ok(s) => s
     Err(_) => "fault"
@@ -422,8 +423,8 @@ fn bgt_answer(kind: Str, arg: Str) -> Str {
       }
     }
     "fsqrt" => match task.isolate(fn() -> Str ! Never {
-      let (f, _) = big.from_float(Float.from_bits(Int.parse(arg) ?? fault("bits"))).sqrt(53).to_float()
-      "${f.to_bits()}"
+      let (f, acc) = big.from_float(Float.from_bits(Int.parse(arg) ?? fault("bits"))).sqrt(53).to_float()
+      "${f.to_bits()}|${bgt_acc(acc)}"
     }) {
       Ok(s) => s
       Err(_) => "fault"

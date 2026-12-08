@@ -399,623 +399,623 @@ const CASES: List[(Str, Str, Str, Str)] = [
 	// go: TestFloatSetRat
 	("TestFloatSetRat", "fsetrat", "3.14159265", "64|3.14159265"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "0", "0"),
+	("TestFloatSqrt64", "fsqrt", "0", "0|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4607182418800017408", "4607182418800017408"),
+	("TestFloatSqrt64", "fsqrt", "4607182418800017408", "4607182418800017408|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4611686018427387904", "4609047870845172685"),
+	("TestFloatSqrt64", "fsqrt", "4611686018427387904", "4609047870845172685|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4613937818241073152", "4610479282544200874"),
+	("TestFloatSqrt64", "fsqrt", "4613937818241073152", "4610479282544200874|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4616189618054758400", "4611686018427387904"),
+	("TestFloatSqrt64", "fsqrt", "4616189618054758400", "4611686018427387904|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4602678819172646912", "4604544271217802189"),
+	("TestFloatSqrt64", "fsqrt", "4602678819172646912", "4604544271217802189|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4612248968380809216", "4609434218613702656"),
+	("TestFloatSqrt64", "fsqrt", "4612248968380809216", "4609434218613702656|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4756540486875873280", "4681608360884174848"),
+	("TestFloatSqrt64", "fsqrt", "4756540486875873280", "4681608360884174848|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4457293557087583675", "4532020583610935537"),
+	("TestFloatSqrt64", "fsqrt", "4457293557087583675", "4532020583610935537|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "4614256656552045848", "4610661241675116394"),
+	("TestFloatSqrt64", "fsqrt", "4614256656552045848", "4610661241675116394|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "9218868437227405311", "6913025428013711359"),
+	("TestFloatSqrt64", "fsqrt", "9218868437227405311", "6913025428013711359|Exact"),
 	// go: TestFloatSqrt64
-	("TestFloatSqrt64", "fsqrt", "1", "2188749418902061056"),
+	("TestFloatSqrt64", "fsqrt", "1", "2188749418902061056|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|-3", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|-3|-3", "4607182418800017408|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|-2", "4609434218613702656"),
+	("TestFloatQuoSmoke", "fops", "/|-3|-2", "4609434218613702656|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|-1", "4613937818241073152"),
+	("TestFloatQuoSmoke", "fops", "/|-3|-1", "4613937818241073152|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|1", "-4609434218613702656"),
+	("TestFloatQuoSmoke", "fops", "/|-3|1", "-4609434218613702656|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|2", "-4613937818241073152"),
+	("TestFloatQuoSmoke", "fops", "/|-3|2", "-4613937818241073152|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-3|3", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|-3|3", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|-3", "4604180019048437077"),
+	("TestFloatQuoSmoke", "fops", "/|-2|-3", "4604180019048437077|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|-2", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|-2|-2", "4607182418800017408|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|-1", "4611686018427387904"),
+	("TestFloatQuoSmoke", "fops", "/|-2|-1", "4611686018427387904|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|1", "-4611686018427387904"),
+	("TestFloatQuoSmoke", "fops", "/|-2|1", "-4611686018427387904|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|2", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|-2|2", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-2|3", "-4619192017806338731"),
+	("TestFloatQuoSmoke", "fops", "/|-2|3", "-4619192017806338731|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|-3", "4599676419421066581"),
+	("TestFloatQuoSmoke", "fops", "/|-1|-3", "4599676419421066581|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|-2", "4602678819172646912"),
+	("TestFloatQuoSmoke", "fops", "/|-1|-2", "4602678819172646912|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|-1", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|-1|-1", "4607182418800017408|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|1", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|-1|1", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|2", "-4620693217682128896"),
+	("TestFloatQuoSmoke", "fops", "/|-1|2", "-4620693217682128896|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|-1|3", "-4623695617433709227"),
+	("TestFloatQuoSmoke", "fops", "/|-1|3", "-4623695617433709227|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|-3", "-9223372036854775808"),
+	("TestFloatQuoSmoke", "fops", "/|0|-3", "-9223372036854775808|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|-2", "-9223372036854775808"),
+	("TestFloatQuoSmoke", "fops", "/|0|-2", "-9223372036854775808|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|-1", "-9223372036854775808"),
+	("TestFloatQuoSmoke", "fops", "/|0|-1", "-9223372036854775808|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|1", "0"),
+	("TestFloatQuoSmoke", "fops", "/|0|1", "0|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|2", "0"),
+	("TestFloatQuoSmoke", "fops", "/|0|2", "0|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|0|3", "0"),
+	("TestFloatQuoSmoke", "fops", "/|0|3", "0|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|-3", "-4623695617433709227"),
+	("TestFloatQuoSmoke", "fops", "/|1|-3", "-4623695617433709227|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|-2", "-4620693217682128896"),
+	("TestFloatQuoSmoke", "fops", "/|1|-2", "-4620693217682128896|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|-1", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|1|-1", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|1", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|1|1", "4607182418800017408|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|2", "4602678819172646912"),
+	("TestFloatQuoSmoke", "fops", "/|1|2", "4602678819172646912|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|1|3", "4599676419421066581"),
+	("TestFloatQuoSmoke", "fops", "/|1|3", "4599676419421066581|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|-3", "-4619192017806338731"),
+	("TestFloatQuoSmoke", "fops", "/|2|-3", "-4619192017806338731|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|-2", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|2|-2", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|-1", "-4611686018427387904"),
+	("TestFloatQuoSmoke", "fops", "/|2|-1", "-4611686018427387904|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|1", "4611686018427387904"),
+	("TestFloatQuoSmoke", "fops", "/|2|1", "4611686018427387904|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|2", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|2|2", "4607182418800017408|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|2|3", "4604180019048437077"),
+	("TestFloatQuoSmoke", "fops", "/|2|3", "4604180019048437077|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|-3", "-4616189618054758400"),
+	("TestFloatQuoSmoke", "fops", "/|3|-3", "-4616189618054758400|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|-2", "-4613937818241073152"),
+	("TestFloatQuoSmoke", "fops", "/|3|-2", "-4613937818241073152|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|-1", "-4609434218613702656"),
+	("TestFloatQuoSmoke", "fops", "/|3|-1", "-4609434218613702656|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|1", "4613937818241073152"),
+	("TestFloatQuoSmoke", "fops", "/|3|1", "4613937818241073152|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|2", "4609434218613702656"),
+	("TestFloatQuoSmoke", "fops", "/|3|2", "4609434218613702656|Exact"),
 	// go: TestFloatQuoSmoke
-	("TestFloatQuoSmoke", "fops", "/|3|3", "4607182418800017408"),
+	("TestFloatQuoSmoke", "fops", "/|3|3", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|-0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "+|-Inf|+Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-2.71828", "-4605564996029843568"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-2.71828", "-4605564996029843568|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-1", "-4607816795843528816"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-1", "-4607816795843528816|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-0", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|-0", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|0", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|0", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|1", "-4612954772514410720"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|1", "-4612954772514410720|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-2.71828|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-2.71828", "-4607816795843528816"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-2.71828", "-4607816795843528816|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-1", "-4611686018427387904"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-1", "-4611686018427387904|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-0", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|-0", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|0", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|0", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|2.71828", "4610417264340365088"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|2.71828", "4610417264340365088|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-1|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-1|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|-0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|-0|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|-0|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|-2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|-2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|-1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|-1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|0|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|0|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|-2.71828", "-4612954772514410720"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|-2.71828", "-4612954772514410720|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|-1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|-1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|-0", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|-0", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|0", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|0", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|1", "4611686018427387904"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|1", "4611686018427387904|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|2.71828", "4615555241011246992"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|2.71828", "4615555241011246992|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|1|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|1|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-1", "4610417264340365088"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-1", "4610417264340365088|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-0", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|-0", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|0", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|0", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|1", "4615555241011246992"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|1", "4615555241011246992|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|2.71828", "4617807040824932240"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|2.71828", "4617807040824932240|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|2.71828|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|-0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "+|+Inf|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|-0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-Inf|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-1", "-4612954772514410720"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-1", "-4612954772514410720|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-0", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|-0", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|0", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|0", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|1", "-4607816795843528816"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|1", "-4607816795843528816|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|2.71828", "-4605564996029843568"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|2.71828", "-4605564996029843568|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-2.71828|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-2.71828", "4610417264340365088"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-2.71828", "4610417264340365088|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-0", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|-0", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|0", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|0", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|1", "-4611686018427387904"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|1", "-4611686018427387904|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|2.71828", "-4607816795843528816"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|2.71828", "-4607816795843528816|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-1|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-1|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|-0|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|-0|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|-2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|-2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|-1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|-1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|0|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|0|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|-2.71828", "4615555241011246992"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|-2.71828", "4615555241011246992|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|-1", "4611686018427387904"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|-1", "4611686018427387904|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|-0", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|-0", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|0", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|0", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|2.71828", "-4612954772514410720"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|2.71828", "-4612954772514410720|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|1|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|1|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-2.71828", "4617807040824932240"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-2.71828", "4617807040824932240|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-1", "4615555241011246992"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-1", "4615555241011246992|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-0", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|-0", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|0", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|0", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|1", "4610417264340365088"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|1", "4610417264340365088|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|2.71828|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|-0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "-|+Inf|+Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|-0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-Inf|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-2.71828", "4620005344808786313"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-2.71828", "4620005344808786313|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-1", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-1", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|1", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|1", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|2.71828", "-4603366692045989495"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|2.71828", "-4603366692045989495|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-2.71828|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-1|+Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-1|+Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|-0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|1", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|1", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|-0|2.71828", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|-0|2.71828", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|-0|+Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|0|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|-2.71828", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|-2.71828", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|-1", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|-1", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|-0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|-0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|0|2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|0|2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|0|+Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|-2.71828", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|-2.71828", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|-1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|-1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|-0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|-0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|2.71828", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|2.71828", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|1|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|1|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-2.71828", "-4603366692045989495"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-2.71828", "-4603366692045989495|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-1", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-1", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-0", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|-0", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|0", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|0", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|1", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|1", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|2.71828", "4620005344808786313"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|2.71828", "4620005344808786313|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|2.71828|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-Inf", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-Inf", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|-0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|+Inf", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "*|+Inf|+Inf", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|-0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|-Inf|+Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-2.71828", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-2.71828", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-1", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-1", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|-0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|1", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|1", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|2.71828", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|2.71828", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|+Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-2.71828|+Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-2.71828", "4600298751232370208"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-2.71828", "4600298751232370208|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|-0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|2.71828", "-4623073285622405600"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|2.71828", "-4623073285622405600|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-1|+Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-1|+Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|-0|-0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|-0|0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|1", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|1", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|2.71828", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|2.71828", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|-0|+Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|-0|+Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|-Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|-Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|-2.71828", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|-2.71828", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|-1", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|-1", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|0|-0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|0|0", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|1", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|1", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|2.71828", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|2.71828", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|0|+Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|0|+Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|-Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|-Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|-2.71828", "-4623073285622405600"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|-2.71828", "-4623073285622405600|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|-1", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|-1", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|-0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|-0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|1", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|1", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|2.71828", "4600298751232370208"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|2.71828", "4600298751232370208|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|1|+Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|1|+Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-Inf", "-9223372036854775808"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-Inf", "-9223372036854775808|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-2.71828", "-4616189618054758400"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-2.71828", "-4616189618054758400|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-1", "-4610068595657214064"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-1", "-4610068595657214064|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|-0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|1", "4613303441197561744"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|1", "4613303441197561744|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|2.71828", "4607182418800017408"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|2.71828", "4607182418800017408|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|+Inf", "0"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|2.71828|+Inf", "0|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-Inf", "fault"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-2.71828", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-2.71828", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-1", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-1", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-0", "-4503599627370496"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|-0", "-4503599627370496|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|0", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|0", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|1", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|1", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
-	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|2.71828", "9218868437227405312"),
+	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|2.71828", "9218868437227405312|Exact"),
 	// go: TestFloatArithmeticSpecialValues
 	("TestFloatArithmeticSpecialValues", "fops", "/|+Inf|+Inf", "fault"),
 	// go: TestFloatArithmeticOverflow
@@ -1457,16 +1457,17 @@ fn bgt_float(s: Str) -> big.BigFloat {
 
 fn bgt_fops(op: Str, x: Str, y: Str) -> Str {
   match task.isolate(fn() -> Str ! Never {
-    let xx = big.parse_float(x) ?? e => fault(e.display())
-    let yy = big.parse_float(y) ?? e => fault(e.display())
+    // SetFloat64's 53 bits, not the 64 the default would give
+    let xx = big.parse_float(x, prec: 53) ?? e => fault(e.display())
+    let yy = big.parse_float(y, prec: 53) ?? e => fault(e.display())
     let zz = match op {
       "+" => xx.add(yy)
       "-" => xx.sub(yy)
       "*" => xx.mul(yy)
       _ => xx.quo(yy)
     }
-    let (f, _) = zz.to_float()
-    "${f.to_bits()}"
+    let (f, acc) = zz.to_float()
+    "${f.to_bits()}|${bgt_acc(acc)}"
   }) {
     Ok(s) => s
     Err(_) => "fault"
@@ -1511,8 +1512,8 @@ fn bgt_answer(kind: Str, arg: Str) -> Str {
       }
     }
     "fsqrt" => match task.isolate(fn() -> Str ! Never {
-      let (f, _) = big.from_float(Float.from_bits(Int.parse(arg) ?? fault("bits"))).sqrt(53).to_float()
-      "${f.to_bits()}"
+      let (f, acc) = big.from_float(Float.from_bits(Int.parse(arg) ?? fault("bits"))).sqrt(53).to_float()
+      "${f.to_bits()}|${bgt_acc(acc)}"
     }) {
       Ok(s) => s
       Err(_) => "fault"

@@ -158,8 +158,8 @@ func want(kind, in string) (string, bool) {
 		}
 		z := new(big.Float).SetPrec(53)
 		z.Sqrt(big.NewFloat(math.Float64frombits(bits)))
-		f, _ := z.Float64()
-		return strconv.FormatInt(int64(math.Float64bits(f)), 10), true
+		f, acc := z.Float64()
+		return strconv.FormatInt(int64(math.Float64bits(f)), 10) + "|" + acc.String(), true
 	case "floatprec":
 		var r big.Rat
 		if in != "zero" {
@@ -334,6 +334,6 @@ func fops(op, xs, ys string) (out string) {
 	default:
 		return "bad"
 	}
-	got, _ := zz.Float64()
-	return strconv.FormatInt(int64(math.Float64bits(got)), 10)
+	got, acc := zz.Float64()
+	return strconv.FormatInt(int64(math.Float64bits(got)), 10) + "|" + acc.String()
 }
