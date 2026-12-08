@@ -2933,6 +2933,23 @@ fn sign_prefix(neg: Bool, sp: Spec) -> Str {
   ""
 }
 
+/// n's magnitude in base (2, 8 or 16), Int.min's included: -n
+/// overflows for it (fuzz seed 240, task #1558; Go formats the
+/// int64 minimum in every verb).
+fn mag_base(n: Int, base: Int) -> Str {
+  if n >= 0 {
+    return n.to_str_base(base)
+  }
+  if n == Int.min {
+    return match base {
+      2 => "1" + "0".repeat(63)
+      8 => "1000000000000000000000"
+      _ => "8000000000000000"
+    }
+  }
+  (-n).to_str_base(base)
+}
+
 fn fmt_int(n: Int, verb: Rune, sp: Spec, ty: Str) -> Str? {
   let neg = n < 0
   let mag = if neg { if n == Int.min { "9223372036854775808" } else { "${-n}" } } else { "${n}" }
@@ -2941,29 +2958,29 @@ fn fmt_int(n: Int, verb: Rune, sp: Spec, ty: Str) -> Str? {
   match verb {
     'd' | 'v' => digits = mag
     'b' => {
-      digits = (if neg { -n } else { n }).to_str_base(2)
+      digits = mag_base(n, 2)
       if sp.sharp {
         prefix = "0b"
       }
     }
     'o' => {
-      digits = (if neg { -n } else { n }).to_str_base(8)
+      digits = mag_base(n, 8)
       if sp.sharp {
         prefix = "0"
       }
     }
     'O' => {
-      digits = (if neg { -n } else { n }).to_str_base(8)
+      digits = mag_base(n, 8)
       prefix = "0o"
     }
     'x' => {
-      digits = (if neg { -n } else { n }).to_str_base(16)
+      digits = mag_base(n, 16)
       if sp.sharp {
         prefix = "0x"
       }
     }
     'X' => {
-      digits = (if neg { -n } else { n }).to_str_base(16).to_upper()
+      digits = mag_base(n, 16).to_upper()
       if sp.sharp {
         prefix = "0X"
       }

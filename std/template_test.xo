@@ -69,6 +69,13 @@ test "actions, pipelines and the control structures give Go's output" {
   }
 }
 
+// fuzz seed 240 (task #1558): printf of the int64 minimum in %x, %b,
+// %o, %O and %X negated it and faulted with an integer overflow; Go's
+// text/template output (go1.26.11)
+test "printf formats the int64 minimum in every integer verb, as Go's" {
+  expect(text("{{printf \"%x %X %b %o %O %#x %d\" -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808}}")) == "-8000000000000000 -8000000000000000 -1000000000000000000000000000000000000000000000000000000000000000 -1000000000000000000000 -0o1000000000000000000000 -0x8000000000000000 -9223372036854775808"
+}
+
 test "a function's error and the parse errors are Go's text" {
   expect(text("{{fail .name}}")) == "err template: t:1:2: executing \"t\" at <fail .name>: error calling fail: no ann"
   expect(text("{{nope}}")) == "err template: t:1: function \"nope\" not defined"

@@ -1,5 +1,16 @@
 # std/template changes
 
+## 2026-12-08: fix: printf of the int64 minimum in %x, %X, %b, %o and %O (native)
+
+- Kind: fix
+- Commit: this push
+- Found by: stdproven fuzz (task #1558), std/template_test.xo seed 240 case 3828
+- Go reference: fmt's fmtInteger (go1.26.11), which formats the magnitude of the int64 minimum as an unsigned word
+- Change: `{{printf "%x" -9223372036854775808}}` and the %X, %b, %o and %O verbs negated the value and faulted with an integer overflow; they now print Go's digits (-8000000000000000 for %x)
+- Measured: not applicable
+- Test: std/template_test.xo "printf formats the int64 minimum in every integer verb, as Go's"
+- Affected: Xo 0.59.1 and earlier, native backends
+
 ## 2026-11-19: fix: `call` of a piped non-function names the value as Go does (native)
 
 - Kind: fix
