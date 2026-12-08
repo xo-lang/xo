@@ -269,8 +269,12 @@ fn (var s: Session) stopped(r0: List[Int]) -> Str uses proc {
   let at = if s.frames.is_empty() { "0x${hex(pc)}" } else { s.frame_text(s.frames[0]) }
   if r[2] == EXC_BREAKPOINT {
     if let Some(id) = s.bpts.at(pc) {
+      if let Some(spot) = s.bpts.spot_of(id) {
+        s.sel = stop_frame(s.frames, spot)
+      }
+      let shown = if s.frames.is_empty() { at } else { s.frame_text(s.frames[s.sel]) }
       s.stopj = "\"stop\":\"breakpoint\",\"id\":${id},\"thread\":${s.thread}${s.top_json()}"
-      return "stopped at breakpoint ${id}: ${at}"
+      return "stopped at breakpoint ${id}: ${shown}"
     }
     if s.fault_traps().contains(pc) {
       return s.fault_stop(regs)
@@ -308,7 +312,7 @@ fn end_stop(r: List[Int], wait_ms: Int, attached: Bool) -> (Str, Str)? {
 }
 
 fn (s: Session) top_json() -> Str {
-  if s.frames.is_empty() { "" } else { ",\"frame\":${s.frame_json(0, s.frames[0])}" }
+  if s.frames.is_empty() { "" } else { ",\"frame\":${s.frame_json(s.sel, s.frames[s.sel])}" }
 }
 
 /// The last run or continue's JSON fields.

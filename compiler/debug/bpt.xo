@@ -200,6 +200,38 @@ pub fn (var b: Bpts) delete(id: Int) -> List[Int] ! Str {
   Err("no breakpoint ${id}")
 }
 
+/// The frame a stop at line breakpoint spot shows: the innermost of fs at
+/// the breakpoint's file and line, else the top (0). A line that is only
+/// an inlined call stops at the call's entry (task #1649), where the top
+/// frames are the inlined callee's (task #1682: `b main.xo:9` stopped in
+/// obj.rs_with_cap, inlined for "${n} ${k}", and `p n` read that
+/// function's own parameter n, optimized out, not main's n = 41); the
+/// caller's frame at the call is the line the user asked for, as gdb shows
+/// a stop at an inline call site.
+pub fn stop_frame(fs: List[VFrame], spot: Spot) -> Int {
+  match spot {
+    Spot.Line(file, line) => {
+      for (i, f) in fs.indexed() {
+        if f.line == line && (file_matches(f.path, file) || file_matches(f.file, file)) {
+          return i
+        }
+      }
+      0
+    }
+    Spot.Func(_) => 0
+  }
+}
+
+/// The spot of breakpoint id, or None.
+pub fn (b: Bpts) spot_of(id: Int) -> Spot? {
+  for p in b.list {
+    if p.id == id {
+      return Some(p.spot)
+    }
+  }
+  None
+}
+
 /// The breakpoint whose address is pc (the first added), or None.
 pub fn (b: Bpts) at(pc: Int) -> Int? {
   for p in b.list {

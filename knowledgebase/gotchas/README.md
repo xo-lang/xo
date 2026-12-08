@@ -1792,3 +1792,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [schedule-job-path-no-go-bin.md](schedule-job-path-no-go-bin.md): an xw schedule job's PATH has no ~/go/bin; publish.sh failed at gitleaks after a 9,855 s scan in three mirrorsync runs, now looks it up first (#1663)
 - [macho-diff-needs-nontemp-symbol.md](macho-diff-needs-nontemp-symbol.md): clang's Mach-O writer relocates a cross-section `.long A - B` only from a non-temporary symbol earlier in A's section; fault position texts moved out of __cstring (decision 0796, #1662)
 - [isolate-fault-skips-dominating-block.md](isolate-fault-skips-dominating-block.md): a fault task.isolate catches leaves a dominating block half run; arm64 reused an unwritten quotient (task #1683)
+- [debug-stop-in-inlined-callee-frame.md](debug-stop-in-inlined-callee-frame.md): a line breakpoint at an inlined call entry stopped in the callee frame; `p n` read the callee parameter (task #1682)

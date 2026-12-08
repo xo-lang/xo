@@ -293,3 +293,41 @@ test "a line that is an inlined call stops at the call's entry (task #1649)" {
   // other lines as before
   expect(resolve(info, l, Spot.Line(file: "main.xo", line: 2))) == Ok([0x100])
 }
+
+test "a stop at an inlined call's entry shows the line's frame (task #1682)" {
+  // main: line 8 at 0x100; line 9 builds "${n} ${k}" with obj.rs_with_cap
+  // inlined (its own line 1575 at 0x110, its parameter named n), then
+  // line 9's own row at 0x120; main's n is 41 from 0x100 on
+  var l = Lines{}
+  l.files = ["/w/app/main.xo", "/w/std/native/llrt/obj.xo"]
+  l.unit_files = {0: [0, 1]}
+  l.rows = [
+    Row{addr: 0x100, file: 0, line: 8, stmt: true, end: false},
+    Row{addr: 0x110, file: 1, line: 1575, stmt: true, end: false},
+    Row{addr: 0x120, file: 0, line: 9, stmt: true, end: false},
+    Row{addr: 0x130, file: -1, line: 0, stmt: false, end: true},
+  ]
+  let callee_n = Var{name: "n", ty: -1, param: true, line: 1570, locs: []}
+  let main_n = Var{name: "n", ty: -1, param: false, line: 7, locs: []}
+  let rs = Inlined{name: "obj.rs_with_cap", ranges: [(0x110, 0x120)], depth: 1, call_line: 9, call_file: 0, unit_line: 0, vars: [callee_n]}
+  var info = Info{}
+  info.funcs = [Func{name: "main", lo: 0x100, hi: 0x130, vars: [main_n], inlined: [rs]}]
+  let spot = Spot.Line(file: "main.xo", line: 9)
+  // the breakpoint is the inlined call's entry (task #1649)
+  expect(resolve(info, l, spot)) == Ok([0x110])
+  let fs = vframes(info, l, Tables{syms: [(0x100, "main")]}, [UFrame{pc: 0x110, regs: {}, how: "test"}])
+  expect(fs.len()) == 2
+  expect(fs[0].name) == "obj.rs_with_cap"
+  // the stop shows main at line 9, whose n is main's, not the callee's
+  let i = stop_frame(fs, spot)
+  expect(i) == 1
+  expect(fs[i].name) == "main"
+  expect(fs[i].line) == 9
+  expect(fs[i].vars.len()) == 1
+  expect(fs[i].vars[0].param) == false
+  // a stop at a line of the top frame, and a function breakpoint: the top
+  expect(stop_frame(fs, Spot.Line(file: "obj.xo", line: 1575))) == 0
+  expect(stop_frame(fs, Spot.Func(name: "obj.rs_with_cap"))) == 0
+  // no frame at the line: the top
+  expect(stop_frame(fs, Spot.Line(file: "main.xo", line: 30))) == 0
+}
