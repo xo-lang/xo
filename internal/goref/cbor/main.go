@@ -558,6 +558,80 @@ func kit(kind string, in []byte) (string, bool) {
 			return "", false
 		}
 		return "ok " + hex.EncodeToString(b), true
+	case "large":
+		// "kind n": a large value's encoding head (the first 9 bytes, the
+		// most a 64-bit head takes), the boundary fxamacker's large-value
+		// tests exercise without storing megabytes of encoded bytes
+		f := strings.Fields(string(in))
+		if len(f) != 2 {
+			return "err", true
+		}
+		n, err := strconv.Atoi(f[1])
+		if err != nil || n < 0 {
+			return "err", true
+		}
+		var v any
+		switch f[0] {
+		case "largebytes":
+			b := make([]byte, n)
+			for i := range b {
+				b[i] = 100
+			}
+			v = b
+		case "largetext":
+			v = strings.Repeat("d", n)
+		case "largearray":
+			a := make([]string, n)
+			for i := range a {
+				a[i] = "水"
+			}
+			v = a
+		case "largemap", "largemapcanon":
+			m := make(map[int]int, n)
+			for i := 0; i < n; i++ {
+				m[i] = i
+			}
+			v = m
+		default:
+			return "err", true
+		}
+		var (
+			b   []byte
+			mer error
+		)
+		if f[0] == "largemapcanon" {
+			em, err := cbor.CoreDetEncOptions().EncMode()
+			if err != nil {
+				return "err", true
+			}
+			b, mer = em.Marshal(v)
+		} else {
+			b, mer = cbor.Marshal(v)
+		}
+		if mer != nil {
+			return "err", true
+		}
+		if len(b) == 0 {
+			return "err", true
+		}
+		// the head only: its width follows the additional information, and
+		// a map's pairs come after it, so the answer does not depend on Go's
+		// map iteration order
+		h := 1
+		switch b[0] & 0x1f {
+		case 24:
+			h = 2
+		case 25:
+			h = 3
+		case 26:
+			h = 5
+		case 27:
+			h = 9
+		}
+		if len(b) < h {
+			return "err", true
+		}
+		return "ok " + hex.EncodeToString(b[:h]), true
 	case "time":
 		// Unmarshal into time.Time as Go's tests decode tags 0 and 1, and
 		// answer the time's Unix nanoseconds; "skip" when Go refuses (the
@@ -638,7 +712,8 @@ func main() {
 		in, err := hex.DecodeString(h)
 		a, ok := "", err == nil && (f[1] == "check" || f[1] == "diag" || f[1] == "wf" ||
 			f[1] == "canon" || f[1] == "prefix" || f[1] == "time" || f[1] == "big" ||
-			f[1] == "depth" || f[1] == "nobig" || f[1] == "bigenc" || f[1] == "timeenc")
+			f[1] == "depth" || f[1] == "nobig" || f[1] == "bigenc" || f[1] == "timeenc" ||
+			f[1] == "large")
 		if ok {
 			if f[1] == "check" {
 				a, ok = answer(o, in)

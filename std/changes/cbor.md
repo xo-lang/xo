@@ -395,3 +395,20 @@ which is the bytewise order of their encodings (RFC 8949 4.2.1). Keys already in
 come, and up to 16 keys are sorted by insertion. Other maps (byte string, negative, float or nested keys, or
 more than 16 unsorted keys) keep the sort by encoded key. No package-level cache: the order is decided per
 call, as fxamacker caches per type.
+
+## 2026-12-08: test: the large-value encodes' heads (task #1679, batch 4)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1679 (Go unit-test parity: after batch 3 gotestparity had 274 of 333 std/cbor tests named, 59 missing, 263 cases)
+- Test: internal/stdtest/testdata/corpus/cborgotests, regenerated: 3,194 cases passing on arm64 and LLVM; gotestparity now reports 279 of 333 tests named (54 missing, 198 cases)
+
+A `large` kind builds the value Go's large-value tests walk and answers the
+first bytes of its encoding, its head only: the five tests exist to check the
+head at every length boundary (0, 1, 2, 22, 23, 24, 254, 255, 256, 65534,
+65535, 65536, 131072). The head's width follows the additional information
+(1, 2, 3, 5 or 9 bytes), so a map's answer does not depend on Go's iteration
+order. Go's 10,000,000 length is left out: the answer is the head, and a
+ten-million item Value is not worth building to read nine bytes. Covered:
+TestMarshalLargeByteString, TestMarshalLargeTextString, TestMarshalLargeArray,
+TestMarshalLargeMap, TestMarshalLargeMapCanonical. No std/cbor change needed.

@@ -159,6 +159,26 @@ func textRows() []row {
 			}
 		}
 	}
+	// the large-value encodes: the head (first 9 bytes) at the length
+	// boundaries Go's tests walk. Go's list also has 10000000, left out:
+	// the corpus stores the head, and a ten-million item Value is not worth
+	// building in Xo to read nine bytes
+	strLens := []int{0, 1, 2, 22, 23, 24, 254, 255, 256, 65534, 65535, 65536}
+	colLens := []int{0, 1, 2, 22, 23, 24, 254, 255, 256, 65534, 65535, 65536, 131072}
+	for _, t := range []struct {
+		test, kind string
+		lens       []int
+	}{
+		{"TestMarshalLargeByteString", "largebytes", strLens},
+		{"TestMarshalLargeTextString", "largetext", strLens},
+		{"TestMarshalLargeArray", "largearray", colLens},
+		{"TestMarshalLargeMap", "largemap", colLens},
+		{"TestMarshalLargeMapCanonical", "largemapcanon", colLens},
+	} {
+		for _, n := range t.lens {
+			rows = append(rows, row{tests: []string{t.test}, hex: t.kind + " " + strconv.Itoa(n), kind: "large", text: true})
+		}
+	}
 	return rows
 }
 
@@ -909,6 +929,63 @@ fn cgt_timeenc(d: Bytes) -> Str {
 	cgt_enc(cbor.from_time_as(Time.from_unix_nanos(nanos), fmt, tag: tag), false, 0)
 }
 
+fn cgt_large(f: List[Str]) -> Str {
+	// the large-value encodes: build the value and answer the first 9
+	// bytes of its encoding, the most a 64-bit head takes
+	let kind = f[0]
+	let n = Int.parse(f[1]) ?? -1
+	if n < 0 {
+		return "err"
+	}
+	var v = cbor.Value.Null
+	match kind {
+		"largebytes" => {
+			var b = BytesBuilder.new()
+			for _ in 0..n {
+				b.write(b"\x64")
+			}
+			v = cbor.Value.ByteString(b: b.freeze())
+		}
+		"largetext" => {
+			var s = ""
+			for _ in 0..n {
+				s = s + "d"
+			}
+			v = cbor.Value.TextString(s: s)
+		}
+		"largearray" => {
+			var xs: List[cbor.Value] = []
+			for _ in 0..n {
+				xs.push(cbor.Value.TextString(s: "水"))
+			}
+			v = cbor.Value.Array(items: xs)
+		}
+		_ => {
+			var ps: List[(cbor.Value, cbor.Value)] = []
+			for j in 0..n {
+				ps.push((cbor.from_int(j), cbor.from_int(j)))
+			}
+			v = cbor.Value.Map(pairs: ps)
+		}
+	}
+	match cbor.encode(v, deterministic: kind == "largemapcanon") {
+		Err(_) => "err"
+		Ok(b) => {
+			if b.is_empty() {
+				return "err"
+			}
+			let h = match Int(b[0]) & 0x1f {
+				24 => 2
+				25 => 3
+				26 => 5
+				27 => 9
+				_ => 1
+			}
+			"ok " + b[0..h.min(b.len())].to_hex()
+		}
+	}
+}
+
 fn cgt_depth(d: Bytes) -> Str {	for k in [4, 10, 32] {
 		match cbor.decode(d, max_depth: k) {
 			Err(e) => match e {
@@ -959,6 +1036,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 			}
 		}
 		"timeenc" => cgt_timeenc(d)
+		"large" => cgt_large((d.to_str() ?? "").split(" "))
 		_ => match cbor.decode_prefix(d, max_depth: 32) {
 			Err(_) => "err"
 			Ok((v, n)) => cgt_enc(v, true, n)
@@ -969,7 +1047,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 fn cgt_check(cases: List[(Str, Str, Str, Str)]) -> List[Str] {
 	var bad: List[Str] = []
 	for (name, h, kind, want) in cases {
-		let d = if kind == "bigenc" || kind == "timeenc" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
+		let d = if kind == "bigenc" || kind == "timeenc" || kind == "large" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
 		let got = cgt_answer(kind, d)
 		if got != want {
 			bad.push("go: ${name}: ${kind} ${h}: got ${got} want ${want}")

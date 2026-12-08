@@ -14636,6 +14636,132 @@ const CASES: List[(Str, Str, Str, Str)] = [
 	("TestEncodeTime", "4 -24638160000000000 0", "timeenc", "ok 74313936392d30332d32315432303a30343a30305a"),
 	// go: TestEncodeTimeWithTag
 	("TestEncodeTimeWithTag", "4 -24638160000000000 1", "timeenc", "ok c074313936392d30332d32315432303a30343a30305a"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 0", "large", "ok 40"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 1", "large", "ok 41"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 2", "large", "ok 42"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 22", "large", "ok 56"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 23", "large", "ok 57"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 24", "large", "ok 5818"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 254", "large", "ok 58fe"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 255", "large", "ok 58ff"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 256", "large", "ok 590100"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 65534", "large", "ok 59fffe"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 65535", "large", "ok 59ffff"),
+	// go: TestMarshalLargeByteString
+	("TestMarshalLargeByteString", "largebytes 65536", "large", "ok 5a00010000"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 0", "large", "ok 60"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 1", "large", "ok 61"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 2", "large", "ok 62"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 22", "large", "ok 76"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 23", "large", "ok 77"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 24", "large", "ok 7818"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 254", "large", "ok 78fe"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 255", "large", "ok 78ff"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 256", "large", "ok 790100"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 65534", "large", "ok 79fffe"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 65535", "large", "ok 79ffff"),
+	// go: TestMarshalLargeTextString
+	("TestMarshalLargeTextString", "largetext 65536", "large", "ok 7a00010000"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 0", "large", "ok 80"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 1", "large", "ok 81"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 2", "large", "ok 82"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 22", "large", "ok 96"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 23", "large", "ok 97"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 24", "large", "ok 9818"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 254", "large", "ok 98fe"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 255", "large", "ok 98ff"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 256", "large", "ok 990100"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 65534", "large", "ok 99fffe"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 65535", "large", "ok 99ffff"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 65536", "large", "ok 9a00010000"),
+	// go: TestMarshalLargeArray
+	("TestMarshalLargeArray", "largearray 131072", "large", "ok 9a00020000"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 0", "large", "ok a0"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 1", "large", "ok a1"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 2", "large", "ok a2"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 22", "large", "ok b6"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 23", "large", "ok b7"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 24", "large", "ok b818"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 254", "large", "ok b8fe"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 255", "large", "ok b8ff"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 256", "large", "ok b90100"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 65534", "large", "ok b9fffe"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 65535", "large", "ok b9ffff"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 65536", "large", "ok ba00010000"),
+	// go: TestMarshalLargeMap
+	("TestMarshalLargeMap", "largemap 131072", "large", "ok ba00020000"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 0", "large", "ok a0"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 1", "large", "ok a1"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 2", "large", "ok a2"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 22", "large", "ok b6"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 23", "large", "ok b7"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 24", "large", "ok b818"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 254", "large", "ok b8fe"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 255", "large", "ok b8ff"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 256", "large", "ok b90100"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 65534", "large", "ok b9fffe"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 65535", "large", "ok b9ffff"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 65536", "large", "ok ba00010000"),
+	// go: TestMarshalLargeMapCanonical
+	("TestMarshalLargeMapCanonical", "largemapcanon 131072", "large", "ok ba00020000"),
 ]
 
 fn cgt_enc(v: cbor.Value, prefixed: Bool, used: Int) -> Str {
@@ -14661,6 +14787,63 @@ fn cgt_timeenc(d: Bytes) -> Str {
 		_ => cbor.TimeFormat.Rfc3339Nano
 	}
 	cgt_enc(cbor.from_time_as(Time.from_unix_nanos(nanos), fmt, tag: tag), false, 0)
+}
+
+fn cgt_large(f: List[Str]) -> Str {
+	// the large-value encodes: build the value and answer the first 9
+	// bytes of its encoding, the most a 64-bit head takes
+	let kind = f[0]
+	let n = Int.parse(f[1]) ?? -1
+	if n < 0 {
+		return "err"
+	}
+	var v = cbor.Value.Null
+	match kind {
+		"largebytes" => {
+			var b = BytesBuilder.new()
+			for _ in 0..n {
+				b.write(b"\x64")
+			}
+			v = cbor.Value.ByteString(b: b.freeze())
+		}
+		"largetext" => {
+			var s = ""
+			for _ in 0..n {
+				s = s + "d"
+			}
+			v = cbor.Value.TextString(s: s)
+		}
+		"largearray" => {
+			var xs: List[cbor.Value] = []
+			for _ in 0..n {
+				xs.push(cbor.Value.TextString(s: "水"))
+			}
+			v = cbor.Value.Array(items: xs)
+		}
+		_ => {
+			var ps: List[(cbor.Value, cbor.Value)] = []
+			for j in 0..n {
+				ps.push((cbor.from_int(j), cbor.from_int(j)))
+			}
+			v = cbor.Value.Map(pairs: ps)
+		}
+	}
+	match cbor.encode(v, deterministic: kind == "largemapcanon") {
+		Err(_) => "err"
+		Ok(b) => {
+			if b.is_empty() {
+				return "err"
+			}
+			let h = match Int(b[0]) & 0x1f {
+				24 => 2
+				25 => 3
+				26 => 5
+				27 => 9
+				_ => 1
+			}
+			"ok " + b[0..h.min(b.len())].to_hex()
+		}
+	}
 }
 
 fn cgt_depth(d: Bytes) -> Str {	for k in [4, 10, 32] {
@@ -14713,6 +14896,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 			}
 		}
 		"timeenc" => cgt_timeenc(d)
+		"large" => cgt_large((d.to_str() ?? "").split(" "))
 		_ => match cbor.decode_prefix(d, max_depth: 32) {
 			Err(_) => "err"
 			Ok((v, n)) => cgt_enc(v, true, n)
@@ -14723,7 +14907,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 fn cgt_check(cases: List[(Str, Str, Str, Str)]) -> List[Str] {
 	var bad: List[Str] = []
 	for (name, h, kind, want) in cases {
-		let d = if kind == "bigenc" || kind == "timeenc" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
+		let d = if kind == "bigenc" || kind == "timeenc" || kind == "large" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
 		let got = cgt_answer(kind, d)
 		if got != want {
 			bad.push("go: ${name}: ${kind} ${h}: got ${got} want ${want}")
