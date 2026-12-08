@@ -198,6 +198,28 @@ func main() {
 				fmt.Printf("row %s\n", printVal(v))
 			}
 			rows.Close()
+		case "BEGINHOLD":
+			// a transaction on the held connection left open: the
+			// release destroys the connection (pgxpool's Conn.Release)
+			if held == nil {
+				fmt.Println("error no conn")
+				continue
+			}
+			tx, err := held.Begin(ctx)
+			if err != nil {
+				fmt.Println("error")
+				continue
+			}
+			if rest != "" {
+				tag, err := tx.Exec(ctx, rest)
+				if err != nil {
+					fmt.Println("error")
+					continue
+				}
+				fmt.Printf("affected %d\n", tag.RowsAffected())
+			}
+			_ = tx
+			fmt.Println("began")
 		case "TX", "HELDTX":
 			// a transaction on the pool's or the held connection's conn,
 			// then the statement and the commit

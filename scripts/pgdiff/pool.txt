@@ -69,3 +69,51 @@ ACQUIRE
 RELEASE
 STAT
 CLOSE
+
+// The release scenarios pgxpool destroys a connection for, and std/sql
+// did not before task #1806 (pgxpool's Conn.Release destroys a
+// connection that is busy, in a transaction, or past its lifetime):
+// they are compared here now.
+//
+// go: TestConnReleaseClosesBusyConn
+OPEN max=2
+EXEC CREATE TABLE pool_t (i int)
+EXEC INSERT INTO pool_t VALUES (1)
+EXEC INSERT INTO pool_t VALUES (2)
+ACQUIRE
+HELDROWS SELECT i FROM pool_t ORDER BY i
+STAT
+RELEASE
+WAIT 100
+STAT
+PING
+STAT
+DROP
+CLOSE
+//
+// go: TestConnReleaseClosesConnInTransaction
+OPEN max=1
+EXEC CREATE TABLE pool_t (i int)
+ACQUIRE
+BEGINHOLD INSERT INTO pool_t VALUES (3)
+STAT
+RELEASE
+WAIT 100
+STAT
+PING
+STAT
+DROP
+CLOSE
+//
+// go: TestPoolAcquireDestroysExpiredIdleConn
+OPEN max=1 idle=1 lifetime=200
+ACQUIRE
+WAIT 300
+RELEASE
+WAIT 100
+STAT
+ACQUIRE
+STAT
+RELEASE
+WAIT 100
+CLOSE

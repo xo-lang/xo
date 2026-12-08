@@ -156,6 +156,28 @@ fn main(os: Os) ! {
         }
         None => os.stdio.println("error")
       }
+      "BEGINHOLD" => match held {
+        Some(c) => match c.begin() {
+          Ok(t) => {
+            var ok = true
+            if !rest.is_empty() {
+              match t.exec(rest) {
+                Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+                Err(_) => {
+                  os.stdio.println("error")
+                  ok = false
+                }
+              }
+            }
+            if ok {
+              let _tx = t
+              os.stdio.println("began")
+            }
+          }
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
       "HELDTX" => match held {
         Some(c) => match c.begin() {
           Ok(t) => {
