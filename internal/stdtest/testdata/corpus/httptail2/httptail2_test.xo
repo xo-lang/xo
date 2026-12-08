@@ -44,15 +44,16 @@
 // (the protocol behavior itself is covered by native/llrt's h2 tests and
 // the http goldens).
 //
-// net/http/responsecontroller_test.go: no http.ResponseController. A
-// Response is a value, so there is no writer to flush, hijack or set
-// deadlines on, and no full-duplex switch: TestResponseControllerFlush,
+// net/http/responsecontroller_test.go: no http.ResponseController. Flush is
+// a streamed Response and full duplex is Response.with_full_duplex
+// (decision 0433), but there is no writer to hijack or to set read and
+// write deadlines on, so TestResponseControllerFlush,
 // TestResponseControllerHijack, TestResponseControllerSetPastWriteDeadline,
 // TestResponseControllerSetFutureWriteDeadline,
 // TestResponseControllerSetPastReadDeadline,
 // TestResponseControllerSetFutureReadDeadline,
 // TestWrappedResponseController and TestResponseControllerEnableFullDuplex
-// are cited.
+// are cited (the last's behavior is carried by the full-duplex rows).
 //
 // net/http/filetransport_test.go: no http.FileTransport or RoundTripper;
 // file_server over an Fs replaces it, so TestFileTransport and
