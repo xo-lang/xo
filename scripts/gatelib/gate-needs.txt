@@ -29,6 +29,7 @@ stdobj	light	^std/native/[^/]+\.xo$	-	an XO0510 in std/native/http.xo passed the
 wasmlist	full	^(compiler/wasm/|std/native/netwasi|internal/selfhost/wasm_[^/]*_test\.go$)	-	b3dbdaedb made TestWasmComponentTargets' case stale and no gate ran it (full tier 41, 2026-11-03)
 vetcost	light	^bench/perf/[^/]+/main\.xo$	-	a new bench/perf program reached unvetted std code and TestVetCostStd refused it (2026-11-04)
 targetbr	light	^std/(native|llrt)/.*\.xo$	-	fd298974f fixed Windows File.read_at, a std/native/llrt/fsops.xo branch no Windows lane ran; 6cac2d436 guarded a native-only rt.str_at the wasm build reached (#362)
+pubtree	light	^(internal/repotest/[^/]+|scripts/[^/]+)$	-	TestTargetBranchesExercised read scripts/lead/riscv64-tier.sh, which the public mirror leaves out, and failed only in public CI (task #1813, 2026-12-08)
 stdcov	full	^std/[^/]+\.xo$	^\s*pub\s+(fn|struct|enum|const|trait|type)\b	a new pub std declaration with no corpus or golden call turned TestStdAPICovered red on main (c654f458f, 2026-11-16)
 harness	full	^(internal/(xotool|clangcache|testtmp|lifeline)/|scripts/gate\.sh$)	-	a clang cache key change broke 10 internal/llvm debug-info tests for 9 hours (9dc9f8bc6, 2026-10-26)
 xounit	light	^compiler/[^/]+/[^/]*(cache|entry|stdrec|store)[^/]*\.xo$	-	a front-cache entry head gained fields and compiler/ssa's own test still wrote the old one (872f43a3, 2026-10-21)

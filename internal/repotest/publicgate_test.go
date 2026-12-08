@@ -75,7 +75,7 @@ func TestPublicGateNoRemovedPath(t *testing.T) {
 				}
 				check = m[1]
 			}
-			for _, p := range publishRemoved {
+			for _, p := range publishRemoved(t) {
 				if strings.Contains(check, p) {
 					t.Errorf("%s:%d names %s, which the public mirror leaves out (publish.sh): %s", rel, n+1, p, strings.TrimSpace(l))
 				}

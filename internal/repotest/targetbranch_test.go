@@ -1753,7 +1753,7 @@ func TestTargetLanesPublished(t *testing.T) {
 		if !strings.Contains(l.set, "/") {
 			continue
 		}
-		for _, p := range publishRemoved {
+		for _, p := range publishRemoved(t) {
 			if l.set == p || strings.HasPrefix(l.set, p) {
 				t.Errorf("lane %s reads %s, which the public mirror leaves out (%s): move the list to a published file", l.t, l.set, p)
 			}

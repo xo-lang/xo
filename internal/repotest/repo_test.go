@@ -470,14 +470,27 @@ func needLeadScripts(t *testing.T) {
 	}
 }
 
-// publishRemoved: the paths the public mirror leaves out (the owner's
-// publish tool, xo-publish-tools/publish.sh prepare(): filter-repo's
-// --path list with --invert-paths). Keep it in step with that list.
-var publishRemoved = []string{
-	"output/",
-	"scripts/lead/",
-	"bench/perf/llvm/go/llperfgo", // untracked since task #1539; history still holds it
-	"internal/stdtest/grpcref/grpcref",
-	"stability/harness/harness",
-	"stdproven",
+// publishRemoved: the paths the public mirror leaves out, from
+// scripts/publish-removed.txt (the owner's publish tool,
+// xo-publish-tools/publish.sh prepare(): filter-repo's --path list with
+// --invert-paths; gate.sh's pubtree step removes the same list, #1815).
+func publishRemoved(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "scripts", "publish-removed.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("scripts/publish-removed.txt lists no path")
+	}
+	return out
 }

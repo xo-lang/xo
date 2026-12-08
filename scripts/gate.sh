@@ -100,6 +100,10 @@
 #            and no native-only rt.* call is built for wasm unguarded.
 #            About 15 s; when named and for std/native changes
 #            (gate-needs.txt)
+#   pubtree  internal/repotest and the target branch sweep in a clone
+#            without the paths the public mirror leaves out
+#            (scripts/publish-removed.txt, task #1815); for repotest and
+#            top-level scripts/ changes (gate-needs.txt)
 #   stdcov  internal/repotest's TestStdAPICovered with the resolved sweep
 #            (`xo dev edges` over every program, XO_STDCOV_JOBS at once,
 #            default 2; 3636 s in tier 69 on the Mac beside other steps
@@ -1485,7 +1489,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2290,6 +2294,30 @@ prove_targetbr() {
   failed=0
   XO_TARGETBR_SWEEP=1 XO_STDCOV_JOBS=${XO_STDCOV_JOBS:-8} full targetbr ./internal/repotest -run '^(TestTargetBranchesExercised|TestWasmNativeOnlyGuarded)$'
   [ "$failed" = 0 ] && ran="$ran targetbr"
+  [ "$f0" = 1 ] && failed=1
+}
+# pubtree (task #1815): internal/repotest in a clone of HEAD with the
+# paths the public mirror leaves out (scripts/publish-removed.txt) removed,
+# with this gate's xo copied in and the repo step's skips, plus the target
+# branch sweep; a test reading scripts/lead/ or another removed path fails
+# here instead of first in public CI (task #1813). Committed changes only.
+prove_pubtree() {
+  local f0=$failed top=$PWD d paths
+  failed=0
+  d=$(mktemp -d "${TMPDIR:-/tmp}/gate-pubtree.XXXXXX")
+  paths=$(sed 's/#.*//' scripts/publish-removed.txt | awk 'NF { print $1 }')
+  if git clone -q --no-local . "$d/xo" 2>"$logs/pubtree-clone.txt" &&
+    (cd "$d/xo" && git rm -rq --ignore-unmatch -- $paths && git -c user.name=gate -c user.email=gate@localhost commit -q --allow-empty -m pubtree) >>"$logs/pubtree-clone.txt" 2>&1 &&
+    mkdir -p "$d/xo/bin" && cp "$XO_CLI" "$d/xo/bin/xo"; then
+    cd "$d/xo"
+    XO_CLI=$d/xo/bin/xo XO_TARGETBR_SWEEP=1 XO_STDCOV_JOBS=${XO_STDCOV_JOBS:-8} full pubtree ./internal/repotest ${rskip:+-skip "$rskip"}
+    cd "$top"
+  else
+    failed=1
+    echo "pubtree: FAIL (the clone without the removed paths: $logs/pubtree-clone.txt)"
+  fi
+  rm -rf "$d"
+  [ "$failed" = 0 ] && ran="$ran pubtree"
   [ "$f0" = 1 ] && failed=1
 }
 prove_stdcov() {

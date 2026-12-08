@@ -141,6 +141,13 @@ lane's `-max`) says why in its report.
   answer): use it for a sweep instead of one call per name. Last
   verified: 2026-10-26.
   Last verified: 2026-10-21.
+- Public-tree guard (task #1815, gate step `pubtree`, gate-needs.txt for
+  internal/repotest and top-level scripts/ changes): internal/repotest and
+  the target branch sweep in a clone of HEAD without the paths the public
+  mirror leaves out (scripts/publish-removed.txt, kept in step with the
+  owner's publish.sh), with the gate's xo copied in; a test that reads
+  scripts/lead/ fails in the private gate instead of first in public CI
+  (#1813). Last verified: 2026-12-08.
 - Platform-port class guard (task #362, gate step `targetbr`, gate-needs.txt
   for std/native and std/llrt changes; about 15 s). internal/repotest
   `TestTargetBranchesExercised`: each branch of a reached std/native

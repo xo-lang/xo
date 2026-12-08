@@ -1,0 +1,13 @@
+# The paths the public mirror leaves out (the owner's publish tool,
+# xo-publish-tools/publish.sh prepare(): filter-repo's --path list with
+# --invert-paths), one a line. Keep it in step with that list: gate.sh's
+# pubtree step (task #1815) runs internal/repotest in a clone without
+# them, so a test that reads one fails in a private gate, not first in
+# public CI (task #1813: TestTargetBranchesExercised read
+# scripts/lead/riscv64-tier.sh and failed only on xo-lang/xo).
+output/
+scripts/lead/
+bench/perf/llvm/go/llperfgo
+internal/stdtest/grpcref/grpcref
+stability/harness/harness
+stdproven
