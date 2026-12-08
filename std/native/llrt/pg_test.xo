@@ -2167,3 +2167,48 @@ test "a fake server: a date parameter echoed back decodes to the text sent" {
 // TestArrayCodecBoxArrayRoundTrip, TestBoxCodec): std/sql reads and writes
 // one dimensional arrays; a multi-dimensional or box literal stays Text
 // until that gap is filled.
+
+// go: TestJSONBTranscode
+test "a fake server: a jsonb parameter echoed back decodes to the json sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 3802)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.SqlValue.JsonText(s: "{\"k\": 1}")
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestTimeCodec
+test "a fake server: a time parameter echoed back decodes to the text sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1083)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.time_of_day(time.ClockTime{hour: 7, minute: 5, second: 3, nanos: 120000000})
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestIntervalCodec
+test "a fake server: an interval parameter echoed back decodes to the text sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1186)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.interval(sql.Interval{months: 14, days: -3, micros: 5000001})
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
