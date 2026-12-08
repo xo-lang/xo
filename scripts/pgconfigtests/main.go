@@ -132,46 +132,43 @@ var dsns = []string{
 	"postgres://h1:1,h2:2/db?port=9&user=jack&sslmode=disable",
 }
 
-// okdsns are the TestParseConfig* connection strings pgconn accepts; only
-// the parse (no error) is compared: their fields default the user from
-// the OS user, or an empty host to the platform's socket directory, which
-// std/sql does not read.
+// okdsns must parse; only the outcome is compared (the upstream tests
+// assert no error): TestParseConfigKVTrailingWhitespace,
+// TestParseConfigKVTrailingBackslash and
+// TestParseConfigKVWithTrailingEmptyEqualDoesNotPanic. Each row takes a
+// user=jack: std/sql reads no environment, and pgconn defaults the OS
+// user there.
 var okdsns = []string{
-	// TestParseConfigKVTrailingWhitespace; pgconn defaults the user from
-	// the OS, which std/sql does not read, so each string carries one.
+	// a user is added to each keyword/value row: std/sql reads no
+	// environment and requires one (pgconn defaults it from the OS user)
 	"user=jack dbname=foo ",
 	"user=jack dbname=foo  ",
 	"user=jack dbname=foo\t",
 	"user=jack dbname='foo'  ",
 	"user=jack port=5432 dbname=foo  ",
-	// TestParseConfigKVTrailingBackslash: libpq drops it and accepts
 	`user=jack host=x\`,
 	`user=jack x=x\`,
+	"user=jack host= database=",
 }
 
-// rejdsns are the TestParseConfig* connection strings pgconn refuses;
-// only the refusal is compared, not its text (std/sql wraps the parser's
-// text).
+// rejdsns must be refused; only the outcome is compared (the upstream
+// tests assert an error): TestParseConfigHostPortCountMismatch,
+// TestParseConfigURLErrors, TestParseConfigKVLeadingEqual,
+// TestParseConfigKVQuotedTrailingBackslashDoesNotPanic and
+// TestParseConfigKVRejectsNulByte.
 var rejdsns = []string{
-	// TestParseConfigHostPortCountMismatch: one port applies to every
-	// host; any other port count must match the hosts' exactly.
 	"host=h1,h2,h3 port=1,2",
 	"host=h1 port=1,2",
 	"postgres://h1,h2,h3/mydb?port=1,2",
-	// TestParseConfigURLErrors: the URI parser's failures
 	"postgres://[::1",
 	"postgres://host?sslmode=%zz",
 	"postgres://host?zzz",
 	"postgres://host?key=key=value",
-	// TestParseConfigKVLeadingEqual
 	"= user=jack",
-	// TestParseConfigKVQuotedTrailingBackslashDoesNotPanic: an unterminated
-	// quoted value, not a panic
 	`='\`,
 	`0='\`,
 	`host='a\`,
 	`host='a\\b\`,
-	// TestParseConfigKVRejectsNulByte: a NUL would delimit startup fields
 	"host=h user=lowpriv application_name=x\x00user\x00admin",
 	"host=h application_name='x\x00user\x00admin'",
 	"host=h dbname=d\x00options\x00-c search_path=evil",

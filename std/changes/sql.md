@@ -183,6 +183,16 @@
 
 # std/sql changes
 
+## 2026-12-08: test: pgconn's connection-string refusals and parse-only rows (task #1719)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1719 (gotestparity -module sql: 539 of 913 named on this branch)
+- Go reference: github.com/jackc/pgx/v5 v5.11.0 pgconn's config_test.go
+- Test: scripts/pgconfigtests now also emits PG_CONFIG_ERR (the refusals of TestParseConfigHostPortCountMismatch, TestParseConfigURLErrors, TestParseConfigKVLeadingEqual, TestParseConfigKVQuotedTrailingBackslashDoesNotPanic and TestParseConfigKVRejectsNulByte; only the refusal is compared, not the text) and PG_CONFIG_OK (TestParseConfigKVTrailingWhitespace, TestParseConfigKVTrailingBackslash and TestParseConfigKVWithTrailingEmptyEqualDoesNotPanic; each keyword/value row takes user=jack because std/sql reads no environment)
+- Skipped: the all-empty keyword row and the fields of the accepted-only rows (the user comes from the OS user, an empty host from the socket directory), and the upstream rows whose user is defaulted
+- Shipped in: not yet released
+
 ## 2026-12-08: test: pgtype's codec round trips through pg-diff (task #1719)
 
 - Kind: test

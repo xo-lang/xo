@@ -1694,6 +1694,7 @@ const PG_CONFIG_OK: List[Str] = [
 	"user=jack port=5432 dbname=foo  ",
 	"user=jack host=x\\",
 	"user=jack x=x\\",
+	"user=jack host= database=",
 ]
 
 // go: TestParseConfigKVTrailingWhitespace
