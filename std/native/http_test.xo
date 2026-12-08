@@ -5292,3 +5292,87 @@ test "a client sends its jar's cookies on every method, as Go's TestClientSendsC
     expect(c.get(us).or_fault("get").header("X-Cookie") ?? "-") == want
   }
 }
+
+// net/http's TestServeWithSlashRedirectKeepsQueryString (go1.26.11, task
+// #1652 part 32), its GET rows: a path whose subtree pattern ends in a
+// slash redirects to it with the query kept, and the client follows it.
+// The CONNECT and dot-segment rows are the client's (std sends neither).
+test "a subtree redirect keeps the query, as Go's TestServeWithSlashRedirectKeepsQueryString" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/testOne", fn(req: http.Request) { http.text(200, req.raw_query()) })
+  r.handle("/testTwo/", fn(req: http.Request) { http.text(200, req.raw_query()) })
+  r.handle("/testThree", fn(req: http.Request) { http.text(200, req.raw_query()) })
+  r.handle("/testThree/", fn(req: http.Request) { http.text(200, "${req.raw_query()}:bar") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for (path, want) in [("/testOne?this=that", "this=that"), ("/testTwo?foo=bar", "foo=bar"), ("/testTwo?a=1&b=2&a=3", "a=1&b=2&a=3"), ("/testTwo?", ""), ("/testThree?foo", "foo"), ("/testThree/?foo", "foo:bar")] {
+      let resp = c.get("http://${h.addr()}${path}").or_fault("get ${path}")
+      expect((path, resp.status, resp.body.to_str_lossy())) == (path, 200, want)
+    }
+  }
+}
+
+// net/http's TestMuxNoSlashRedirectWithTrailingSlash (go1.26.11): "/" does
+// not match "/{x}/" and is not redirected to it.
+test "a wildcard subtree does not catch the root, as Go's TestMuxNoSlashRedirectWithTrailingSlash" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/{x}/", fn(req: http.Request) { http.text(200, "ok") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).with_redirects(0).get("http://${h.addr()}/").or_fault("get")
+    expect(resp.status) == 404
+  }
+}
+
+// net/http's TestRedirectEscapedPath (go1.26.11): a relative redirect
+// joins the request's escaped path, keeping its %2F.
+test "a relative redirect keeps the escaped path, as Go's TestRedirectEscapedPath" {
+  let req = http.new_request("GET", "http://example.com/foo%2Fbar/")
+  expect(http.redirect(req, "qux%2Fbaz", 301).header("Location")) == Some("/foo%2Fbar/qux%2Fbaz")
+}
+
+// net/http's TestZeroLengthPostAndResponse (go1.26.11): five empty POSTs
+// on one client each get an empty 200 with Content-Length 0.
+test "empty POSTs get empty responses, as Go's TestZeroLengthPostAndResponse" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    if !req.body.is_empty() {
+      return http.text(500, "got ${req.body.len()} bytes")
+    }
+    http.empty(200).with_header("Content-Length", "0")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for _ in 0..5 {
+      let resp = c.send(http.new_request("POST", "http://${h.addr()}/", body: b"")).or_fault("post")
+      expect((resp.status, resp.body.len(), resp.header("Content-Length"))) == (200, 0, Some("0"))
+    }
+  }
+}
+
+// net/http's TestHTTP11KeepAlive204Response (go1.26.11): an HTTP/1.1 204
+// keeps the connection open for the next request.
+test "an HTTP/1.1 204 keeps the connection, as Go's TestHTTP11KeepAlive204Response" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.empty(204) })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let conn = os.net.dial(h.addr()).or_fault("dial")
+    for i in 0..2 {
+      conn.write("GET / HTTP/1.1\r\nHost: foo\r\n\r\n".bytes()).or_fault("write ${i}")
+      let got = (conn.read(4096).or_fault("read ${i}") ?? b"").to_str_lossy()
+      expect((i, got.starts_with("HTTP/1.1 204"), got.contains("Connection: close"))) == (i, true, false)
+    }
+    conn.close()
+  }
+}
