@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [perf-rows-across-hosts.md](perf-rows-across-hosts.md): Observed 2026-12-08: a perf row read against one from another host or arch (arm64 host 1 vs the amd64 host) looked like a regression no commit made; rows now record arch: and say replaces: (task #1748).
 - [loopback-test-server-close-first.md](loopback-test-server-close-first.md): Observed 2026-12-06: a loopback test server that left its end open made the client close first, and after about 16,000 connections its ports sat in TIME_WAIT on darwin; later lookups failed "server misbehaving" (tasks #1582, #1588)
 - [enum-largest-variant-sizes-all.md](enum-largest-variant-sizes-all.md): Observed 2026-12-05: FnLit's inline payload made every Expr 360 bytes; a const table's pairs held 189 MB (task #1509)
 - [ir-text-rewrite-hits-string-constant.md](ir-text-rewrite-hits-string-constant.md): Observed 2026-12-05: target attributes went into a string constant holding `attributes #1 = { uwtable }`; clang rejected its length (task #1525)

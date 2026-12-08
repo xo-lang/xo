@@ -1750,6 +1750,7 @@ func perf(args []string) error {
 		result = "fail"
 	}
 	fmt.Fprintf(&b, "kind: perf\nmodule: %s\nresult: %s\ncommit: %s\nsource: %s\ndate: %s\nhost: %s\n", module, result, commit, src, time.Now().UTC().Format("2006-01-02"), host)
+	b.WriteString(perfMachine(filepath.Join("std", "evidence", module, "perf.md"), module, host, runtime.GOOS+"/"+runtime.GOARCH))
 	fmt.Fprintf(&b, "command: go run ./scripts/stdproven perf -rounds %d -host %q %s\n", *rounds, host, module)
 	fmt.Fprintf(&b, "measure: %d cases of %d twin directories, worst Xo / Go %.3f over the cases above 5 ms (Proven at or under 1.05), %s\n\n", len(rows), len(dirs), worst, time.Since(start).Round(time.Second))
 	fmt.Fprintf(&b, "Performance against Go (decisions 0461, 0616): scripts/twincheck -time %d over %s, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).\n\n", *rounds, strings.Join(dirs, ", "))
@@ -1760,6 +1761,48 @@ func perf(args []string) error {
 	}
 	fmt.Print(tb.String())
 	return os.WriteFile(outp, []byte(b.String()), 0o644)
+}
+
+// perfMachine is a perf file's machine lines (task #1748): `arch:`, the
+// platform the run measured on (its host label alone did not say), and
+// `replaces:` when the run replaces a row from another host or arch. Xo /
+// Go ratios move with the machine: timego's 0.942 on linux/arm64 host 1
+// (2026-11-15) and 1.112 on the linux/amd64 host (2026-12-08) read as a
+// regression (#1747) that no commit made, so a row is compared only with
+// one of the same host; the warning says so when the file changes host.
+func perfMachine(path, module, host, arch string) string {
+	s := "arch: " + arch + "\n"
+	prevHost, prevArch, ok := perfFileMachine(path)
+	if !ok || (prevHost == host && (prevArch == "" || prevArch == arch)) {
+		return s
+	}
+	was := prevHost
+	if prevArch != "" {
+		was += " (" + prevArch + ")"
+	}
+	fmt.Fprintf(os.Stderr, "stdproven perf: %s's previous row ran on %s, this one on %s (%s): compare their ratios only on one host\n", module, was, host, arch)
+	return s + "replaces: a row from " + was + ", another machine: not comparable with this one (task #1748)\n"
+}
+
+// perfFileMachine reads an evidence file's host: and arch: header lines;
+// ok is false when there is no file or no host: line.
+func perfFileMachine(path string) (host, arch string, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l == "" {
+			break
+		}
+		if v, found := strings.CutPrefix(l, "host: "); found {
+			host, ok = v, true
+		}
+		if v, found := strings.CutPrefix(l, "arch: "); found {
+			arch = v
+		}
+	}
+	return host, arch, ok
 }
 
 // perfDiag reports whether a twincheck time name is a diagnostic case:
@@ -1905,6 +1948,7 @@ func serverPerf(args []string) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "kind: perf\nmodule: %s\nresult: %s\ncommit: %s\nsource: %s\ndate: %s\nhost: %s\n", module, result, commit, src, time.Now().UTC().Format("2006-01-02"), host)
+	b.WriteString(perfMachine(filepath.Join("std", "evidence", module, "perf.md"), module, host, runtime.GOOS+"/"+runtime.GOARCH))
 	fmt.Fprintf(&b, "command: go run ./scripts/stdproven serverperf -reps %d -host %q %s\n", *reps, host, module)
 	fmt.Fprintf(&b, "measure: %d workload and backend figures, worst Xo / Go cost %.3f (the worse of throughput and CPU or wall per figure; Proven at or under 1.05), %s\n\n", len(order), worst, time.Since(start).Round(time.Second))
 	fmt.Fprintf(&b, "Server performance against Go (decision 0616, Servers): %s against Go twins on the native backends. A figure is the worst of its judged cost ratios (Go's rps over Xo's; Xo's CPU per request or wall over Go's); p99 is shown, not judged.\n\n", script)
