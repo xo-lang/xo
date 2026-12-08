@@ -1,5 +1,15 @@
 # std/big changes
 
+## 2026-12-08: test: the remaining math/big tests cited or run (task #1746)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1746 (gotestparity: 93 of 173 named, 80 missing, 371 cases)
+- Go reference: go1.26.11 math/big's internal test files (package big): int_test.go's lshTests and rshTests, TestJacobiPanic, TestSetBytes; float_test.go's SetMantExp, MantExp aliasing, Rat, SetRat, Sqrt64 (a sample), QuoSmoke, ArithmeticSpecialValues, ArithmeticOverflow and ZeroValue; rat_test.go's SetFloat64NonFinite and ratconv_test.go's FloatPrec, Float64SpecialCases and RatSetStringZero, through internal/goref/bigrest
+- Test: internal/stdtest/testdata/corpus/bigrestgotests, 691 cases passing on arm64 and LLVM; gotestparity now reports 173 of 173 tests named. The 38 cited tests are the nat assembler kernels, the internal nat/bitset/decimal converters, fmt scanning, Gob and allocation tests, with the missing function named in the corpus header
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: test: division signs, bitwise, gcd and ProbablyPrime tables (task #1680)
 
 - Kind: test
