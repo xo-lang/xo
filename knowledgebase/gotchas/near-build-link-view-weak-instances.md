@@ -51,6 +51,10 @@ instance or helper of std touches. A user hits it only with `XO_STD` or
 variant was built from. A cold cache, `XO_SEPCOMP=off` and
 `XO_STD_NEAR=off` were never affected.
 
+Releases: v0.58.0, v0.59.0 and v0.59.1 are in the window, but since users
+hit it only with `XO_STD` or `--std` naming another std tree, the 0.60.0
+CHANGELOG entry is the whole notice (lead, 2026-12-08); no patch release.
+
 ## How to spot it
 
 `nm -m BIN | grep NAME` lists a generic instance or `xo_h` helper in both
