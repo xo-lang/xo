@@ -1,5 +1,12 @@
 # std/htmltok changes
 
+## 2026-12-08: test: remaining tests ported or cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: TestTokenizer is cited on the existing tokenTests rows and TestUnicodeAttributeCase is a new row; the Node and nil-context tests are cited: std/htmltok is the tokenizer only.
+- Result: gotestparity -module htmltok reports all named; the module tests pass (xo symbols in notes/ds-1/1781-mail-html-split.md).
+
 ## 2026-12-04: test: a Go-reference property for x/net/html's Tokenizer (task #1392)
 
 - Kind: test

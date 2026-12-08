@@ -1,5 +1,12 @@
 # std/mail changes
 
+## 2026-12-08: test: remaining tests ported or cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: TestDateParsing, TestAddressParsing, TestAddressParsingError and TestAddressString are cited on the existing rows with the same tables; TestAddressParser is cited: std/mail parses a whole address or list and has no streaming AddressParser.
+- Result: gotestparity -module mail reports all named; the module tests pass (xo symbols in notes/ds-1/1781-mail-html-split.md).
+
 ## 2026-12-04: test: the address round trips, empty address and date CFWS tables from Go's message_test.go
 
 - Kind: test

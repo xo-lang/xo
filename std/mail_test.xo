@@ -4323,6 +4323,7 @@ fn shape(m: Message) -> Str {
   w.freeze()
 }
 
+// go: TestDateParsing
 test "parse_date: Go's results on its test inputs and random dates" {
   for (s, want) in DATE_CASES {
     let got = match parse_date(s) {
@@ -4689,6 +4690,8 @@ const FMT_BAD: List[Str] = [
   r#"<""@0>"#,
 ]
 
+// go: TestAddressParsing
+// go: TestAddressParsingError
 test "as Go's net/mail TestAddressParsingAndFormatting: every good form round trips, every bad form errors" {
   for s in FMT_GOOD {
     match parse_address(s) {
@@ -4717,6 +4720,7 @@ const FMT_PAIRS: List[(Str, Str)] = [
   ("naé, mée", "test.mail@gmail.com"),
 ]
 
+// go: TestAddressString
 test "as Go's net/mail TestAddressFormattingAndParsing: a name and address survive display and parse" {
   for (name, address) in FMT_PAIRS {
     match parse_address(Address{name: name, address: address}.display()) {
@@ -4801,3 +4805,10 @@ test "a long address list parses in linear time (scaling guard: address_list)" u
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 1 remaining net/mail test with no row, one reason (task #1781):
+// xo symbols --dir=std (std/mail): parse_address, parse_address_list,
+// Address.display, parse_date, parse_date_civil. There is no streaming
+// AddressParser.
+//   // go: TestAddressParser  the streaming mail.AddressParser (Next);
+//   std parses a whole address or list at a time

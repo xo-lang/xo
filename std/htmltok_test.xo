@@ -159,6 +159,7 @@ test "the first of each attribute key wins, case folded, below and past 16 keys"
 
 const ISSUE58246: Str = "<!--[if gte mso 12]>\n  <xml>\n      <o:OfficeDocumentSettings>\n      <o:AllowPNG/>\n      <o:PixelsPerInch>96</o:PixelsPerInch>\n      </o:OfficeDocumentSettings>\n    </xml>\n<![endif]-->"
 
+// go: TestTokenizer
 test "x/net/html's token_test.go tokenTests rows" {
   var rows: List[(Str, Str, Str)] = [
   ("empty", "", ""),
@@ -426,3 +427,27 @@ test "many tags tokenize in linear time (scaling guard: tags)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// go: TestUnicodeAttributeCase
+test "Unicode attribute keys keep their case, as Go's TestUnicodeAttributeCase" {
+  var z = tokenizer("<div ä=\"1\" Ä=\"1\">")
+  expect(z.next()) == TokenType.StartTag
+  let tok = z.token()
+  expect(tok.attrs.len()) == 2
+  expect(tok.attrs[0].key) == "ä"
+  expect(tok.attrs[1].key) == "Ä"
+}
+
+// The 5 x/net/html tests with no row in std/htmltok, one reason each
+// (task #1781): xo symbols --dir=std (std/htmltok) is the tokenizer
+// (next, token, text, tag_name, tag_attr) and unescape_string; it has no
+// Node tree and no fragment parsing.
+//   // go: TestNode_ChildNodes  x/net/html's Node.ChildNodes; std/htmltok
+//   has no Node tree (std/htmlparse's Tree is index based)
+//   // go: TestNode_Descendants  Node.Descendants; none
+//   // go: TestNode_Ancestors  Node.Ancestors; none
+//   // go: TestNodeConsistency  x/net/html's Node parent/sibling
+//   invariants after mutation; std's index-based Tree has other ones
+//   // go: TestParseFragmentWithNilContext  ParseFragment with a nil
+//   context; std/htmlparse's parse_fragment takes explicit namespace and
+//   tag strings and bib/htmltok has no fragment parser

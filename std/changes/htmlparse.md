@@ -1,5 +1,12 @@
 # std/htmlparse changes
 
+## 2026-12-08: test: remaining tests ported or cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: the 7 tests are cited: the Node tests build *Node pointer trees by hand, parse_fragment takes explicit strings (no nil context), and the tokenizer rows live in std/htmltok.
+- Result: gotestparity -module htmlparse reports all named; the module tests pass (xo symbols in notes/ds-1/1781-mail-html-split.md).
+
 ## 2026-12-04: test: a Go reference property for parsing and rendering
 
 - Kind: test

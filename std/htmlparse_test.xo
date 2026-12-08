@@ -325,3 +325,22 @@ test "many sibling elements parse in linear time (scaling guard: siblings)" uses
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 7 x/net/html tests with no row in std/htmlparse, one reason each
+// (task #1781). xo symbols --dir=std (std/htmlparse): Tree with
+// ancestors, child_nodes, descendants, append_child, remove_child,
+// new_node over Int node ids, plus parse and parse_fragment. The tests
+// below are written for x/net/html's *Node and its Tokenizer.
+//   // go: TestNode_ChildNodes  the test builds *Node trees by hand and
+//   checks Node.ChildNodes; std builds its Tree by index, with
+//   child_nodes over ids instead
+//   // go: TestNode_Descendants  Node.Descendants; none
+//   // go: TestNode_Ancestors  Node.Ancestors; none
+//   // go: TestNodeConsistency  x/net/html's Node parent/sibling pointer
+//   invariants after mutation; std's index-based Tree has other ones
+//   // go: TestParseFragmentWithNilContext  ParseFragment's nil context;
+//   std's parse_fragment takes explicit namespace and tag strings
+//   // go: TestTokenizer  the tokenizer's rows live in std/htmltok (its
+//   // go: TestTokenizer covers them)
+//   // go: TestUnicodeAttributeCase  a tokenizer row, ported in
+//   std/htmltok_test.xo
