@@ -169,6 +169,7 @@ func main() {
 	add(floatRound(dir))
 	add(floatConversions(dir))
 	add(intMethodTables(dir))
+	add(expAndFill(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -382,6 +383,46 @@ func varStrings(dir, file, name string) []string {
 	})
 	if len(out) == 0 {
 		fmt.Fprintf(os.Stderr, "biggotests: %s: %s not found\n", file, name)
+	}
+	return out
+}
+
+// expAndFill ports int_test.go's expTests (minus the one row whose result
+// is nil) and TestFillBytes' value list at the exact and 100-byte sizes.
+func expAndFill(dir string) testKind {
+	var out testKind
+	dec := func(s string) string {
+		z, ok := new(big.Int).SetString(s, 0)
+		if !ok {
+			panic("expAndFill: " + s)
+		}
+		return z.Text(10)
+	}
+	for _, r := range table(dir, "int_test.go", "expTests") {
+		if str(r, "out") == "" {
+			continue
+		}
+		m := "-"
+		if s := str(r, "m"); s != "" {
+			m = dec(s)
+		}
+		out = append(out, struct{ test, kind, in string }{"TestExp", "iexp",
+			dec(str(r, "x")) + " " + dec(str(r, "y")) + " " + m})
+	}
+	for _, s := range []string{
+		"0", "1000", "0xffffffff", "-0xffffffff", "0xffffffffffffffff",
+		"0x10000000000000000",
+		"0xabababababababababababababababababababababababababa",
+		"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+	} {
+		z, ok := new(big.Int).SetString(s, 0)
+		if !ok {
+			panic("expAndFill: " + s)
+		}
+		for _, n := range []int{(z.BitLen() + 7) / 8, 100} {
+			out = append(out, struct{ test, kind, in string }{"TestFillBytes", "ifill",
+				fmt.Sprintf("%s %d", z.Text(10), n)})
+		}
 	}
 	return out
 }
@@ -1224,6 +1265,10 @@ func ask(ref, kind string, in []byte) []byte {
 		return nil
 	}
 	f := strings.Fields(sc.Text())
+	if len(f) == 1 {
+		// the answer is the empty string (an empty FillBytes buffer)
+		return []byte{}
+	}
 	if len(f) < 2 {
 		return nil
 	}
@@ -1262,6 +1307,8 @@ func corpus(ks []kase, users map[string][]string) string {
 	b.WriteString("//     std/big's surface\n")
 	b.WriteString("//   the AppendText and nil tests: the text the JSON rows compare, or a nil\n")
 	b.WriteString("//     pointer no std/big value has\n")
+	b.WriteString("//   TestExp's one row whose result is nil: std's exp has no nil result to compare\n")
+	b.WriteString("//   TestFillBytes' too-small buffer: Go panics, std's fill_bytes has no panic\n")
 	b.WriteString("//   primetest, arith_test, nat_test: randomized, or nat internals\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/biggotests -write\n")
 	b.WriteString("// The tables the rows come from are read by these Go tests too, so the\n")
@@ -1443,6 +1490,16 @@ fn bg_run(kind: Str, input: Str) -> Str {
 		}
 	} else if kind == "isqrt" {
 		big.parse(input).or_fault("the case's int").sqrt().text()
+	} else if kind == "iexp" {
+		let f = input.split_n(" ", 3)
+		let x = big.parse(f[0]).or_fault("the case's int")
+		let y = big.parse(f[1]).or_fault("the case's int")
+		let m = if f[2] == "-" || f[2] == "0" { None } else { Some(big.parse(f[2]).or_fault("the case's int")) }
+		x.exp(y, m: m).text()
+	} else if kind == "ifill" {
+		let f = input.split_n(" ", 2)
+		let x = big.parse(f[0]).or_fault("the case's int")
+		x.fill_bytes(Int.parse(f[1]) ?? 0).to_hex()
 	} else if kind == "ijson" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		json.encode_str(MI{i: x})

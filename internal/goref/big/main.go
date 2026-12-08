@@ -45,6 +45,8 @@
 //   - ijacobi: `X Y`: big.Jacobi(x, y).
 //   - imodinv: `ELEMENT MODULUS`: (inverse * element) mod modulus, or none.
 //   - isqrt: `N`: the square root of the non-negative integer.
+//   - iexp: `X Y M`: x**y mod m ("-" for none), nil when there is none.
+//   - ifill: `N SIZE`: N's bytes in a SIZE-byte buffer (FillBytes).
 //   - ijson: `TEXT` (decimal): encoding/json's marshal of a *big.Int
 //     parsed from TEXT, as it writes the field of an `{"i":...}` object.
 //   - fjson: `PREC TEXT`: the float parsed at PREC bits, as its JSON
@@ -653,6 +655,46 @@ func answer(kind string, in string) string {
 			bad("isqrt %q", in)
 		}
 		return new(big.Int).Sqrt(x).Text(10)
+	case "iexp":
+		// X Y M: x**y mod m, with "-" for no modulus; nil for no result
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			bad("iexp %q", in)
+		}
+		x, ok1 := new(big.Int).SetString(f[0], 10)
+		y, ok2 := new(big.Int).SetString(f[1], 10)
+		if !ok1 || !ok2 {
+			bad("iexp value %q", in)
+		}
+		var m *big.Int
+		if f[2] != "-" {
+			var ok bool
+			m, ok = new(big.Int).SetString(f[2], 10)
+			if !ok {
+				bad("iexp modulus %q", in)
+			}
+			if m.Sign() == 0 {
+				m = nil
+			}
+		}
+		z := new(big.Int).Exp(x, y, m)
+		if z == nil {
+			return "nil"
+		}
+		return z.Text(10)
+	case "ifill":
+		// N SIZE: N's bytes in a SIZE-byte buffer (FillBytes, absolute value)
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			bad("ifill %q", in)
+		}
+		x, ok := new(big.Int).SetString(f[0], 10)
+		if !ok {
+			bad("ifill value %q", in)
+		}
+		buf := make([]byte, num(f[1]))
+		x.FillBytes(buf)
+		return fmt.Sprintf("%x", buf)
 	case "jacobi":
 		f := strings.Fields(in)
 		if len(f) != 2 {
