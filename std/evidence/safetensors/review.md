@@ -1,9 +1,9 @@
 kind: review
 module: safetensors
 result: pass
-commit: b78ea15d61
-source: 1eef64009dcf1cee4f7b183a8e984f902b7f5cc0af80bc94f0c79d8645f7dfa0
-date: 2026-11-23
+commit: 62daa739b
+source: 2b37d241b842bfa1cde95ebdafe2d13b931a3c3b9f3cf83dd4cb03b68d977bff
+date: 2026-12-08
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 and linux/amd64 (fuzz)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: the reference reader (huggingface safetensors lib.rs, its Metadata::validate and Dtype) and Trail of Bits' 2023 audit (TOB-SFTN-1) read 2026-11-23; 1 input a peer controls (a model file: an 8 byte length, a JSON header), bounded by MAX_HEADER (100,000,000 bytes, the reference's) and the file's length; 3 defects found and fixed (F1: shapes and offsets past Int faulted; F2: headers the reference refuses were loaded, TOB-SFTN-1's class; F3: dtypes and a null __metadata__ the reference loads were refused); 0 fault sites reachable from a file; 0 insecure defaults
@@ -111,3 +111,28 @@ which hands the header to serde_json::from_str (accepts leading
 whitespace). Not a differential; no change.
 
 Second reader: lead (Xo lead), 2026-11-23.
+
+Refresh 2026-12-08 at 62daa739b (task #1558, xo-lang-2): own code
+changed since b78ea15d61 in two commits.
+
+- 430a097e1d, std/region's unaligned readers (u16_le, u32_le, u64_le,
+  i32_le, f32_le, f64_le) read in place. Each fast path runs only when
+  `0 <= i <= r.size - n` and the n bytes lie in one piece
+  (`at & MASK <= CHUNK - n`); anything else takes the `_slow` path,
+  which keeps the old `r.check(i, n)` fault. r.size bounds base + i + n
+  inside the mapped data, and the loads index a Bytes, which is
+  bounds-checked, so a wrong piece length would fault, not read outside
+  memory. SHIFT and MASK equal the old division and remainder for the
+  non-negative offsets region has (base and i are both >= 0 on the fast
+  path). No change to what a header can make region read.
+- e9d51a8a2d, floats reads F8_E4M3 and F8_E5M2 through std/quant: one
+  output value per tensor byte, after the same `t.size < 4 GiB` check
+  and the same f.data.bytes(t.offset, t.size) bounds the other dtypes
+  use (t.offset and t.size were checked against the data at open, as
+  reviewed). The decoders map each of the 256 byte values (total, no
+  fault). Note, not a finding: an F8 tensor's Float32 list is four times
+  its bytes (F16 and BF16 are twice), so a caller sizing memory by the
+  file reads the dtype first; spec/std.md's floats line names the
+  dtypes.
+
+No new finding. Result: pass.

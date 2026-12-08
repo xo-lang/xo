@@ -1,9 +1,9 @@
 kind: review
 module: uuid
 result: pass
-commit: be43f0da1
-source: a81cad64e42b0887a89852f176c35bc562c48a8ef74b86cfad81f1a50b030df2
-date: 2026-12-01
+commit: 62daa739b
+source: a985c08ada91b15c05dd62210b42f213ff4e461fe2db6b670b13bd59928acb96
+date: 2026-12-08
 host: darwin/arm64 (reading and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret is compared); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for github.com/google/uuid (none in the database; 182 stdlib entries read, 2026-11-14); 2 inputs a peer controls (text to parse, bytes to from_bytes), each refused by its length before any other work; 1 defect found and fixed (F1: parse faulted on a 45 byte text with multi-byte text in its first 9 bytes, 9c3375e32, to ship in 0.51.2); 4 fault sites, none reachable from input; 0 insecure defaults (v4 and v7 draw from the operating system's generator)
@@ -132,3 +132,13 @@ b9d5b90ad2 (unix_time of a version 6 UUID with a first byte 0x80 or
   they leak no host address (section 6).
 
 No new finding. Result: pass.
+
+Refresh 2026-12-08 at 62daa739b (task #1558, xo-lang-2): since be43f0da1
+std/uuid.xo is unchanged; the own-code lines that moved are in
+std/internal.xo and std/native/internal.xo: the xo debug FreeBSD
+dispatch (dbgfreebsd launch, attach, threads, read, write, regs, step,
+resume, wait, kill, close), the heap counters 35 to 37 (taken units,
+resident total, sweep now) and their doc lines. None is reached from
+uuid's parse, from_bytes, text, time or hash paths (uuid_byte and the
+hex table at native/internal.xo 736 to 760 are unchanged), and none
+reads input a peer controls. No new finding. Result: pass.
