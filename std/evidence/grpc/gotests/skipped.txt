@@ -2,7 +2,9 @@
 # One line each: TEST<TAB>grpc-go file<TAB>what std/grpc lacks. The ported
 # tests are in std/grpc_test.xo, each naming its grpc-go test. Tests of
 # grpc-go internals (gotestparity's "tests an internal") are not listed.
-# This file is not a tables.txt: gotestparity does not count these as named.
+# This file is the reasons' source; the same tests are cited with these
+# reasons in std/grpc_test.xo's parity header (task #1782), which
+# gotestparity counts.
 TestBalancer_StateListenerBeforeConnect	balancer_wrapper_test.go	no balancer API with subconn state listeners (grpc-go balancer.Balancer, SubConn.RegisterHealthListener); std/grpc's balancers are the built-in PickFirst and RoundRobin
 TestClientConnAuthority_CredsAndDialOptionMismatch	clientconn_authority_test.go	no client TLS credentials with a server-name override (grpc-go credentials.NewClientTLSFromFile); std/grpc takes TLS from http.Client, so the creds/authority conflict cannot be built
 TestParsedTarget_WithCustomDialer	clientconn_parsed_target_test.go	no custom dialer option (grpc-go WithContextDialer); std/grpc dials through http.Client

@@ -1,5 +1,13 @@
 # std/grpc changes
 
+## 2026-12-08: test: the 38 skipped grpc-go tests cited with their reasons (task #1782)
+
+- Kind: test (task #1782, decision 0802)
+- Commit: this push
+- Cited: the 38 grpc-go v1.79.2 tests std/grpc still cannot answer, each with its reason in std/grpc_test.xo's parity header: decision 0802 items 4 to 6 not on main yet (connecting and backoff, server stop, the strict HTTP/2 client, 18 tests), item 2's by-design skips (3), the five Wrapped tests (Xo has no error wrapping), and the 12 not proposed (grpc-go's plugin and option machinery)
+- Go reference: grpc-go v1.79.2's test files; the same rows are in std/evidence/grpc/gotests/skipped.txt
+- Test: grpc's parity is 83 of 83 named (45 ported, 38 cited); no skipped.txt rows were ported, so the file keeps them with the same reasons
+
 ## 2026-12-08: feature: the client's AuthInfo (task #1721)
 
 - Kind: feature (task #1721, decision 0802 item 7)
