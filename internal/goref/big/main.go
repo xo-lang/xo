@@ -36,6 +36,11 @@
 //   - fisint: `TEXT`: IsInt, "t" or "f".
 //   - fround: `PREC X MODE`: SetMode(MODE).SetInt64(X).SetPrec(PREC), as
 //     "INT64 PREC ACC".
+//   - ftoi: `TEXT`: makeFloat(TEXT).Int64(), as "INT64 ACC".
+//   - fseti: `X PREC MODE`: SetPrec(PREC).SetMode(MODE).SetInt64(X).Int64().
+//   - ftobig: `TEXT`: makeFloat(TEXT).Int(nil), as "INT|nil ACC".
+//   - fsetbig: `DECIMAL`: SetInt(the integer), as "PREC TEXT(g, 100)".
+//   - ftof: `TEXT`: makeFloat(TEXT).Float64(), as "BITS ACC".
 //   - ijson: `TEXT` (decimal): encoding/json's marshal of a *big.Int
 //     parsed from TEXT, as it writes the field of an `{"i":...}` object.
 //   - fjson: `PREC TEXT`: the float parsed at PREC bits, as its JSON
@@ -557,6 +562,42 @@ func answer(kind string, in string) string {
 		x := new(big.Float).SetMode(fmode(f[2])).SetInt64(v).SetPrec(uint(num(f[0])))
 		r, _ := x.Int64()
 		return fmt.Sprintf("%d %d %s", r, x.Prec(), x.Acc())
+	case "ftoi":
+		// TEXT: makeFloat(TEXT).Int64(), as "INT64 ACC"
+		x, acc := fmake(in).Int64()
+		return fmt.Sprintf("%d %s", x, acc)
+	case "fseti":
+		// X PREC MODE: SetPrec(PREC).SetMode(MODE).SetInt64(X).Int64()
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			bad("fseti %q", in)
+		}
+		v, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			bad("fseti value %q", f[0])
+		}
+		z := new(big.Float).SetPrec(uint(num(f[1]))).SetMode(fmode(f[2])).SetInt64(v)
+		r, _ := z.Int64()
+		return strconv.FormatInt(r, 10)
+	case "ftobig":
+		// TEXT: makeFloat(TEXT).Int(nil), as "INT|nil ACC"
+		x, acc := fmake(in).Int(nil)
+		if x == nil {
+			return "nil " + acc.String()
+		}
+		return x.Text(10) + " " + acc.String()
+	case "fsetbig":
+		// DECIMAL: SetInt(the integer), as "PREC TEXT(g, 100)"
+		x, ok := new(big.Int).SetString(in, 10)
+		if !ok {
+			bad("fsetbig value %q", in)
+		}
+		z := new(big.Float).SetInt(x)
+		return fmt.Sprintf("%d %s", z.Prec(), z.Text('g', 100))
+	case "ftof":
+		// TEXT: makeFloat(TEXT).Float64(), as "BITS ACC"
+		x, acc := fmake(in).Float64()
+		return fmt.Sprintf("%d %s", math.Float64bits(x), acc)
 	case "jacobi":
 		f := strings.Fields(in)
 		if len(f) != 2 {

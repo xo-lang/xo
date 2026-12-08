@@ -167,6 +167,7 @@ func main() {
 	add(floatOps(dir))
 	add(floatPredicates(dir))
 	add(floatRound(dir))
+	add(floatConversions(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -275,6 +276,39 @@ func floatRound(dir string) testKind {
 			out = append(out, struct{ test, kind, in string }{"TestFloatRound", "fround",
 				fmt.Sprintf("%d %d %s", prec, x, m.name)})
 		}
+	}
+	return out
+}
+
+// floatConversions is float_test.go's TestFloatInt64, TestFloatSetInt64,
+// TestFloatInt, TestFloatSetInt and TestFloatFloat64 through
+// internal/goref/big's ftoi, fseti, ftobig, fsetbig and ftof.
+func floatConversions(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatInt64") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatInt64", "ftoi", str(r, "x")})
+	}
+	// TestFloatSetInt64's two loops: the value list at full precision, then
+	// x = 0x7654321076543210 at each precision 1 to 63, ToZero.
+	for _, v := range []int64{0, 1, 2, 10, 100, 1<<32 - 1, 1 << 32, 1<<63 - 1} {
+		for _, s := range []int64{1, -1} {
+			out = append(out, struct{ test, kind, in string }{"TestFloatSetInt64", "fseti",
+				fmt.Sprintf("%d 64 ToNearestEven", s*v)})
+		}
+	}
+	const x int64 = 0x7654321076543210
+	for prec := 1; prec <= 63; prec++ {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetInt64", "fseti",
+			fmt.Sprintf("%d %d ToZero", x, prec)})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatInt") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatInt", "ftobig", str(r, "x")})
+	}
+	for _, s := range inlineStrings(dir, "float_test.go", "TestFloatSetInt") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetInt", "fsetbig", s})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatFloat64") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatFloat64", "ftof", str(r, "x")})
 	}
 	return out
 }
@@ -713,12 +747,16 @@ func inlineTable(dir, file, test string) []row {
 	check(err)
 	env := consts(f)
 	var out []row
+	done := false
 	ast.Inspect(f, func(x ast.Node) bool {
 		fd, ok := x.(*ast.FuncDecl)
 		if !ok || fd.Name.Name != test {
 			return true
 		}
 		ast.Inspect(fd, func(y ast.Node) bool {
+			if done {
+				return false
+			}
 			cl, ok := y.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -730,6 +768,7 @@ func inlineTable(dir, file, test string) []row {
 			for _, e := range cl.Elts {
 				out = append(out, decodeRow(fset, e, order, env))
 			}
+			done = true
 			return false
 		})
 		return false
@@ -1281,6 +1320,31 @@ fn bg_run(kind: Str, input: Str) -> Str {
 		let x = big.parse_float(f[1], 0, 53, bg_mode(f[2])).or_fault("the case's float").with_prec(prec)
 		let (v, _) = x.to_int()
 		"${v} ${x.prec()} ${x.acc()}"
+	} else if kind == "ftoi" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let (v, acc) = x.to_int()
+		"${v} ${acc}"
+	} else if kind == "fseti" {
+		let f = input.split_n(" ", 3)
+		let prec = Int.parse(f[1]) ?? 0
+		let x = big.parse_float(f[0], 0, prec, bg_mode(f[2])).or_fault("the case's float")
+		let (v, _) = x.to_int()
+		"${v}"
+	} else if kind == "ftobig" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let (b, acc) = x.to_big()
+		match b {
+			Some(v) => "${v.text()} ${acc}"
+			None => "nil ${acc}"
+		}
+	} else if kind == "fsetbig" {
+		let x = big.parse(input, 10).or_fault("the case's int")
+		let z = x.to_big_float()
+		"${z.prec()} ${z.text(103, 100)}"
+	} else if kind == "ftof" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let (f, acc) = x.to_float()
+		"${f.to_bits()} ${acc}"
 	} else if kind == "ijson" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		json.encode_str(MI{i: x})
