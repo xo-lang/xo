@@ -355,7 +355,7 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
         continue
       }
       let (k, raw) = kv.cut("=") ?? (kv, "")
-      let v = unescape(raw) ?? return Err(param_err("invalid DSN: ${k}: invalid escape in ${raw.quote()}"))
+      let v = unescape(raw) ?? return Err(param_err("invalid DSN: ${k}: invalid escape in its value (did you forget to escape it?)"))
       match k {
         "tls" => {
           match v {

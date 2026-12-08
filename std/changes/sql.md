@@ -17,6 +17,15 @@
 - Shipped in: not yet released
 
 
+## 2026-12-08: security: a refused MySQL DSN no longer prints a parameter value (task #1719)
+
+- Kind: security (task #1719)
+- Found by: go-sql-driver v1.10.1's TestDSNParserInvalid (its invalid-DSN corpus), checked after the Postgres redaction fix
+- Fixed: mysql config's unescape failure named the key and echoed the raw value, so a parameter whose value holds a secret (a custom attribute, a TLS value) would print in the error. The error now names the key only and says to escape the value, as go-sql-driver's "invalid DSN: did you forget to escape a param value?" never echoes it
+- Test: std/native/llrt/mysql_test.xo's invalid-DSN test asserts the bad escape's error holds neither secret
+- Shipped in: not yet released
+
+
 ## 2026-12-08: test: the mysql-diff server behaviors go-sql-driver's tests check (task #1719)
 
 - Kind: test (task #1719)

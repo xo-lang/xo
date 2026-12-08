@@ -1517,3 +1517,19 @@ test "a DSN's collation is go-sql-driver's and unsafe ones refuse interpolation 
     Err(e) => expect(e.display()) == "invalid DSN: interpolateParams can not be used with unsafe collations"
   }
 }
+// go: TestDSNParserInvalid
+test "an invalid DSN is refused without echoing a parameter value" {
+  // go-sql-driver's invalid corpus refuses a bad escape; the error names
+  // the key, never the value, so a value that holds a secret stays out of
+  // the log
+  for dsn in [
+    "user:secret@/db?connectionAttributes=secretpart%",
+    "user:secret@/db?tls=secretpart%zz",
+  ] {
+    let msg = match config(dsn) {
+      Ok(_) => fault("${dsn}: parsed")
+      Err(e) => e.display()
+    }
+    expect(!msg.contains("secretpart")) == true
+  }
+}
