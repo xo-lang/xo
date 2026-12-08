@@ -935,8 +935,172 @@ test "want_tag: ignored, optional and required rules" {
 // Do not edit: regenerate with go run ./scripts/cborgotests -write
 /// CBOR items of fxamacker/cbor's own test tables, as hex.
 const CG_TABLE: List[Str] = [
-	// go: TestInvalidCBORUnmarshal
-	"",
+	// go: TestBinaryUnmarshalerError
+	"44499602d2",
+	// go: TestBinaryUnmarshalerError
+	"47612c622c632c64",
+	// go: TestDecodeFieldNameMatching
+	"a1614101",
+	// go: TestDecodeFieldNameMatching
+	"a2614101616102",
+	// go: TestDecodeFieldNameMatching
+	"a2614201614202",
+	// go: TestDecodeFieldNameMatching
+	"a2616101614102",
+	// go: TestDecodeFieldNameMatching
+	"a2616101616102",
+	// go: TestDecodeInvalidTagTime
+	"81c01a514b67b0",
+	// go: TestDecodeInvalidTagTime
+	"81c174323031332d30332d32315432303a30343a30305a",
+	// go: TestDecodeInvalidTagTime
+	"c04f013030303030303030e03031ed3030",
+	// go: TestDecodeInvalidTagTime
+	"c07f62e6b061b4ff",
+	// go: TestDecodeInvalidTagTime
+	"c07f657374726561646d696e67ff",
+	// go: TestDecodeInvalidTagTime
+	"c13bffffffffffffffff",
+	// go: TestDecodeInvalidTagTime
+	"d801f6",
+	// go: TestDecodeTimeError
+	"4f013030303030303030e03031ed3030",
+	// go: TestDecodeTimeError
+	"54323031332d30332d32315432303a30343a30305a",
+	// go: TestDecodeTimeError
+	"dadeadbeefc001",
+	// go: TestDiagnoseByteString
+	"4101",
+	// go: TestDiagnoseByteString
+	"420102",
+	// go: TestDiagnoseByteString
+	"4412345678",
+	// go: TestDiagnoseByteString
+	"4563666f6ff6",
+	// go: TestDiagnoseByteString
+	"4b48656c6c6f20776f726c64",
+	// go: TestDiagnoseByteString
+	"4b68656c6c6f20776f726c64",
+	// go: TestDiagnoseByteString
+	"5f4040ff",
+	// go: TestDiagnoseByteString
+	"5f40ff",
+	// go: TestDiagnoseCBORSequences
+	"0102",
+	// go: TestDiagnoseCBORSequences
+	"63666f6ff6",
+	// go: TestDiagnoseCBORSequences
+	"f93e00644945544644010203",
+	// go: TestDiagnoseFirst
+	"f93e",
+	// go: TestDiagnoseFirst
+	"f93e0064494554464401020304",
+	// go: TestDiagnoseFirst
+	"f93e00ff494554464401020304",
+	// go: TestDiagnoseInvalidTextString
+	"6d68656c6c6fffeee4bda0e5a5bd",
+	// go: TestDiagnoseInvalidTextString
+	"783448656c6c6feeff27e29da4efb88fe2808df09f94a5270de4bda0e5a5bdefbc8c22f09fa791e2808df09fa49de2808df09fa79122",
+	// go: TestDiagnoseInvalidTextString
+	"7f6040ff",
+	// go: TestDiagnoseNotwellformedData
+	"5f4060ff",
+	// go: TestDiagnoseTag
+	"c201",
+	// go: TestDiagnoseTag
+	"c240",
+	// go: TestDiagnoseTag
+	"c301",
+	// go: TestDiagnoseTag
+	"c340",
+	// go: TestDiagnoseTextString
+	"4d68656c6c6f2c20e4bda0e5a5bd",
+	// go: TestDiagnoseTextString
+	"4d68656c6c6fffeee4bda0e5a5bd",
+	// go: TestDiagnoseTextString
+	"583448656c6c6f2c2027e29da4efb88fe2808df09f94a5270ae4bda0e5a5bdefbc8c22f09fa791e2808df09fa49de2808df09fa79122",
+	// go: TestDiagnoseTextString
+	"583448656c6c6feeff27e29da4efb88fe2808df09f94a5270de4bda0e5a5bdefbc8c22f09fa791e2808df09fa49de2808df09fa79122",
+	// go: TestDiagnoseTextString
+	"6109",
+	// go: TestDiagnoseTextString
+	"610d",
+	// go: TestDiagnoseTextString
+	"611b",
+	// go: TestDiagnoseTextString
+	"6d68656c6c6f2c20e4bda0e5a5bd",
+	// go: TestDiagnoseTextString
+	"783448656c6c6f2c2027e29da4efb88fe2808df09f94a5270ae4bda0e5a5bdefbc8c22f09fa791e2808df09fa49de2808df09fa79122",
+	// go: TestDiagnoseTextString
+	"7f6060ff",
+	// go: TestDiagnoseTextString
+	"7f60ff",
+	// go: TestDiagnosticNotationExamples
+	"f90000",
+	// go: TestDiagnosticNotationExamples
+	"f90001",
+	// go: TestDiagnosticNotationExamples
+	"f90400",
+	// go: TestDiagnosticNotationExamples
+	"f93c00",
+	// go: TestDiagnosticNotationExamples
+	"f93e00",
+	// go: TestDiagnosticNotationExamples
+	"f97bff",
+	// go: TestDiagnosticNotationExamples
+	"f98000",
+	// go: TestDiagnosticNotationExamples
+	"f9c400",
+	// go: TestDiagnosticNotationExamples
+	"fa7f800000",
+	// go: TestDiagnosticNotationExamples
+	"fa7fc00000",
+	// go: TestDiagnosticNotationExamples
+	"faff800000",
+	// go: TestDiagnosticNotationExamples
+	"fb7ff0000000000000",
+	// go: TestDiagnosticNotationExamples
+	"fb7ff8000000000000",
+	// go: TestDiagnosticNotationExamples
+	"fbfff0000000000000",
+	// go: TestExceedMaxArrayElements
+	"910101010101010101010101010101010101",
+	// go: TestExceedMaxArrayElements
+	"9f0101010101010101010101010101010101ff",
+	// go: TestExceedMaxMapPairs
+	"b101010101010101010101010101010101010101010101010101010101010101010101",
+	// go: TestExceedMaxMapPairs
+	"bf01010101010101010101010101010101010101010101010101010101010101010101ff",
+	// go: TestExtraErrorCondUnknownField
+	"a26141616161416141",
+	// go: TestExtraErrorCondUnknownField
+	"a26141616161426162",
+	// go: TestExtraErrorCondUnknownField
+	"a3614161616142616261436163",
+	// go: TestExtraErrorCondUnknownField
+	"a461416161614261626143616361446164",
+	// go: TestIndefiniteLengthArrayToArray
+	"9f0102030405060708090aff",
+	// go: TestIntDecConvertNone
+	"1b8000000000000000",
+	// go: TestIntDecConvertNone
+	"3b8000000000000000",
+	// go: TestInvalidBuiltinTagTest
+	"c01a514b67b0",
+	// go: TestInvalidBuiltinTagTest
+	"c174323031332d30332d32315432303a30343a30305a",
+	// go: TestInvalidBuiltinTagTest
+	"c269010000000000000000",
+	// go: TestInvalidBuiltinTagTest
+	"c300",
+	// go: TestInvalidBuiltinTagTest
+	"d9d9f7c01a514b67b0",
+	// go: TestInvalidBuiltinTagTest
+	"d9d9f7c174323031332d30332d32315432303a30343a30305a",
+	// go: TestInvalidBuiltinTagTest
+	"d9d9f7c269010000000000000000",
+	// go: TestInvalidBuiltinTagTest
+	"d9d9f7c300",
 	// go: TestInvalidCBORUnmarshal
 	"0001",
 	// go: TestInvalidCBORUnmarshal
@@ -1129,6 +1293,140 @@ const CG_TABLE: List[Str] = [
 	"fe",
 	// go: TestInvalidCBORUnmarshal
 	"ff",
+	// go: TestInvalidUTF8String
+	"61fe",
+	// go: TestInvalidUTF8String
+	"7f62e6b061b4ff",
+	// go: TestInvalidUTF8String
+	"7f62e6b061b4ff7f657374726561646d696e67ff",
+	// go: TestMapKeyByteString
+	"a143abcdef187b",
+	// go: TestMapKeyByteString
+	"a1d86443abcdef187b",
+	// go: TestMapKeyByteString
+	"a1d865d86443abcdef187b",
+	// go: TestMapKeyNaN
+	"b0303030303030303030303030303030303038303030faffff30303030303030303030303030",
+	// go: TestMapKeyUnhashable
+	"a13bbd3030303030303030",
+	// go: TestMapKeyUnhashable
+	"a1813030",
+	// go: TestMapKeyUnhashable
+	"a1c24901000000000000000030",
+	// go: TestMapKeyUnhashable
+	"a1c34901000000000000000030",
+	// go: TestMapKeyUnhashable
+	"bf30a1a030ff",
+	// go: TestMapKeyUnhashable
+	"bf8030ff",
+	// go: TestMapKeyUnhashable
+	"bfb0303030303030303030303030303030303030303030303030303030303030303030ff",
+	// go: TestMapKeyUnhashable
+	"bfd1a388f730303030303030303030303030ff",
+	// go: TestOutOfMem1
+	"9b0000303030303030",
+	// go: TestOutOfMem2
+	"9b000081313132323333",
+	// go: TestStreamExtraErrorCondUnknownField
+	"a461416161614461646142616261436163a3614161616142616261436163",
+	// go: TestStructKeyAsIntError
+	"bf0783e662f03030ff",
+	// go: TestUnmarshalArrayToStruct
+	"9f010203ff",
+	// go: TestUnmarshalArrayToStructCannotSetEmbeddedPointerError
+	"820204",
+	// go: TestUnmarshalArrayToStructNoToArrayOptionError
+	"8301020383010203",
+	// go: TestUnmarshalArrayToStructWrongFieldTypeError
+	"830161fe03",
+	// go: TestUnmarshalDupMapKeyToEmptyInterface
+	"a6616161416162614261636143616161466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStruct
+	"a36131616901614961616141",
+	// go: TestUnmarshalDupMapKeyToStruct
+	"a6616161416162614261636143614161466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStruct
+	"a7616161416162614261636143d903e70100d903e701016164614461656145",
+	// go: TestUnmarshalDupMapKeyToStructIntParseError
+	"a43bffffffffffffffff0203043bffffffffffffffff030506",
+	// go: TestUnmarshalDupMapKeyToStructKeyAsInt
+	"a40102030401030506",
+	// go: TestUnmarshalDupMapKeyToStructStringParseError
+	"a661fe6141616261426163614361fe61466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStructTagTypeError
+	"a6c24901000000000000000061416162614261636143c24901000000000000000061466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStructWrongType
+	"a861616141fa47c35000026162614261636143fa47c3500003616161466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStructWrongTypeParseError
+	"a68161fe614161626142616361438161fe61466164614461656145",
+	// go: TestUnmarshalDupMapKeyToStructWrongTypeUnhashableError
+	"a6810061416162614261636143810061466164614461656145",
+	// go: TestUnmarshalIntoSliceError
+	"83616161fe6162",
+	// go: TestUnmarshalInvalidTagBignum
+	"81c330",
+	// go: TestUnmarshalInvalidTagBignum
+	"c27f657374726561646d696e67ff",
+	// go: TestUnmarshalInvalidTagBignum
+	"c37f657374726561646d696e67ff",
+	// go: TestUnmarshalNegIntToBigInt
+	"3b7fffffffffffffff",
+	// go: TestUnmarshalNestedTagNum55799ToBinaryUnmarshaler
+	"d864d9d9f74800000000499602d2",
+	// go: TestUnmarshalNestedTagNum55799ToEmptyInterface
+	"d864d9d9f701",
+	// go: TestUnmarshalNestedTagNum55799ToRegisteredGoType
+	"d87dd9d9f701",
+	// go: TestUnmarshalNestedTagNum55799ToTime
+	"c0d9d9f774323031332d30332d32315432303a30343a30305a",
+	// go: TestUnmarshalNestedTagNum55799ToUnmarshaler
+	"d864d9d9f7a1636e756d01",
+	// go: TestUnmarshalNonArrayDataToStructToArray
+	"a3614101614202614303",
+	// go: TestUnmarshalPrefilledArray
+	"820a0b",
+	// go: TestUnmarshalStruct
+	"a868496e744669656c64187b6a466c6f61744669656c64fa47c3500069426f6f6c4669656c64f56b537472696e674669656c6464746573746f42797465537472696e674669656c64430103056a41727261794669656c64826568656c6c6f65776f726c64684d61704669656c64a2676d6f726e696e67f56961667465726e6f6f6ef4714e65737465645374727563744669656c64a261581903e861591a000f4240",
+	// go: TestUnmarshalStruct
+	"a868696e746669656c64187b6a666c6f61746669656c64fa47c3500069626f6f6c6669656c64f56b537472696e674669656c6464746573746f42797465537472696e674669656c64430103056a41727261794669656c64826568656c6c6f65776f726c64684d61704669656c64a2676d6f726e696e67f56961667465726e6f6f6ef4714e65737465645374727563744669656c64a261581903e861591a000f4240",
+	// go: TestUnmarshalStructError2
+	"a3616261fe010261616141",
+	// go: TestUnmarshalStructError2
+	"a361fe6142010261616141",
+	// go: TestUnmarshalStructError2
+	"a3fa47c35000026161614161fe6142",
+	// go: TestUnmarshalStructKeyAsIntError
+	"a13bffffffffffffffff01",
+	// go: TestUnmarshalStructKeyAsIntNumError
+	"a1616101",
+	// go: TestUnmarshalStructTag1
+	"a3616161416162614261636143",
+	// go: TestUnmarshalStructTag3
+	"a36161614161626142617a6143",
+	// go: TestUnmarshalTag2
+	"c2430f4240",
+	// go: TestUnmarshalTag2
+	"c248ffffffffffffffff",
+	// go: TestUnmarshalTag2
+	"c24900ffffffffffffffff",
+	// go: TestUnmarshalTag2
+	"c24b0000010000000000000000",
+	// go: TestUnmarshalTag3
+	"c3487fffffffffffffff",
+	// go: TestUnmarshalTag3
+	"c349007fffffffffffffff",
+	// go: TestUnmarshalTag3
+	"c34b0000010000000000000000",
+	// go: TestUnmarshalTagNum55799AsElement
+	"d9d9f783d9d9f701d9d9f702d9d9f703",
+	// go: TestUnmarshalTagNum55799AsElement
+	"d9d9f7a2d9d9f701d9d9f702d9d9f703d9d9f704",
+	// go: TestUnmarshalTagNum55799ToBinaryUnmarshaler
+	"d9d9f74800000000499602d2",
+	// go: TestUnmarshalTagNum55799ToRegisteredGoType
+	"d9d9f7d87d01",
+	// go: TestUnmarshalTagNum55799ToUnmarshaler
+	"d9d9f7d864a1636e756d01",
 	// go: TestUnmarshalToEmptyInterface
 	"00",
 	// go: TestUnmarshalToEmptyInterface
@@ -1259,6 +1557,20 @@ const CG_TABLE: List[Str] = [
 	"f820",
 	// go: TestUnmarshalToEmptyInterface
 	"f8ff",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d65737361676502187b",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d6573736167650220",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d6573736167650243010203",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d6573736167650263313233",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d6573736167650283010203",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d65737361676502a1011901c8",
+	// go: TestUnmarshalToInterface
+	"a2016c736f6d65206d65737361676502a3010102020303",
 	// go: TestValid1
 	"18ff",
 	// go: TestValid1
@@ -1303,5 +1615,17 @@ const CG_TABLE: List[Str] = [
 	"fb7e37e43c8800759c",
 	// go: TestValid1
 	"fbc010666666666666",
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c074323031332d30332d32315432303a30343a30305a",
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c11a514b67b0",
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c249010000000000000000",
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c349010000000000000000",
+	// go: TestValidExtraneousData
+	"440102030400",
+	// go: TestValidUTF8String
+	"6973747265616d696e67",
 ]
 // END GENERATED scripts/cborgotests

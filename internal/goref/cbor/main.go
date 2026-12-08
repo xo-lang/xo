@@ -14,6 +14,13 @@
 //   - CANON: the hex of cbor.encode(v, deterministic: true), "E" when it
 //     failed, "-" when DEC is 0 or DUP is 1.
 //
+// The parity kinds (scripts/cborgotests, task #1679) take the item's bytes
+// as HEX and answer kit's forms: diag (cbor.Diagnose, "ok <notation>" or
+// "err:<class>"), wf (cbor.Wellformed, "ok t"/"ok f"), canon (Unmarshal
+// into any, then the canonical encoding, "ok <hex>"/"err:<class>") and
+// prefix (UnmarshalFirst, "ok <hex> <bytes used>"/"err:<class>"); class is
+// one of std/cbor's CborErr names: syntax, invalid, limit, truncated.
+//
 // fxamacker's answers are not all exact (the diagnostic is not compared
 // when an item has an indefinite length, the deterministic encoding not
 // when a tag, undefined or NaN changes meaning in its interface decode,
@@ -31,6 +38,7 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/fxamacker/cbor/v2"
@@ -264,6 +272,186 @@ func check(r ref, wf, dec bool, diag, dup, canon string) string {
 	return "ok"
 }
 
+// canonBytes is fxamacker's deterministic (RFC 8949 4.2.1, bytewise) encoding
+// of v, the form std/cbor's encode(v, deterministic: true) writes.
+func canonBytes(v any) ([]byte, error) {
+	em, err := cbor.CoreDetEncOptions().EncMode()
+	if err != nil {
+		return nil, err
+	}
+	return em.Marshal(v)
+}
+
+// dupKeyMode refuses a map with a repeated key, so an item whose two keys
+// decode to one Go key value (which the interface decode would collapse) is
+// recognized as outside the comparison.
+var dupKeyMode = func() cbor.DecMode {
+	opts := cbor.DecOptions{DupMapKey: cbor.DupMapKeyEnforcedAPF}
+	m, err := opts.DecMode()
+	if err != nil {
+		panic(err)
+	}
+	return m
+}()
+
+// hasTagOrUndef reports whether a well formed item holds a tag (major type 6)
+// or undefined (0xf7): the interface decode turns a tag into a Go value
+// (time.Time, big.Int) or drops it, and undefined into nil, so the item's
+// canonical encoding is not std/cbor's of the same bytes.
+func hasTagOrUndef(data []byte) bool {
+	i := 0
+	found := false
+	var item func()
+	item = func() {
+		if found || i >= len(data) {
+			return
+		}
+		ib := data[i]
+		major, ai := ib>>5, ib&31
+		if major == 6 || (major == 7 && ai == 23) {
+			found = true
+			return
+		}
+		i++
+		var arg uint64
+		switch {
+		case ai < 24:
+			arg = uint64(ai)
+		case ai == 24:
+			if i < len(data) {
+				arg = uint64(data[i])
+			}
+			i++
+		case ai == 25:
+			i += 2
+		case ai == 26:
+			i += 4
+		case ai == 27:
+			i += 8
+		case ai == 31:
+			switch major {
+			case 2, 3:
+				for i < len(data) && data[i] != 0xff {
+					item()
+				}
+			case 4:
+				for i < len(data) && data[i] != 0xff {
+					item()
+				}
+			case 5:
+				for i < len(data) && data[i] != 0xff {
+					item()
+					item()
+				}
+			}
+			if i < len(data) {
+				i++
+			}
+			return
+		}
+		switch major {
+		case 2, 3:
+			i += int(arg)
+		case 4:
+			for k := uint64(0); k < arg; k++ {
+				item()
+			}
+		case 5:
+			for k := uint64(0); k < 2*arg; k++ {
+				item()
+			}
+		}
+	}
+	item()
+	return found
+}
+
+// lossless reports whether fxamacker's interface decode of in keeps the item
+// as std/cbor's Value does: well formed, definite, no tag or undefined, no
+// repeated key (dupKeyMode), and two decodings of canon agree. Only then is
+// canon a canonicalization of the same item.
+func lossless(in, canon []byte) bool {
+	if cbor.Wellformed(in) != nil || hasIndef(in) || hasTagOrUndef(in) {
+		return false
+	}
+	var a, b any
+	if dupKeyMode.Unmarshal(in, &a) != nil {
+		return false
+	}
+	if cbor.Unmarshal(canon, &b) != nil {
+		return false
+	}
+	x, err := cbor.Diagnose(in)
+	if err != nil {
+		return false
+	}
+	y, err := cbor.Diagnose(canon)
+	if err != nil {
+		return false
+	}
+	return x == y
+}
+
+// kit answers the parity kinds (task #1679): the input is the item's bytes.
+//
+//   - diag: cbor.Diagnose, "ok " and the diagnostic notation, or "err" when
+//     it refuses the item (the class names of SyntaxError, SemanticError and
+//     the limits do not map one-to-one onto std/cbor's, so an error is
+//     compared as an error);
+//   - wf: cbor.Wellformed, "ok t" or "ok f";
+//   - canon: Unmarshal into any, then the RFC 8949 4.2.1 encoding, "ok <hex>";
+//   - prefix: UnmarshalFirst, its encoding and the bytes it took,
+//     "ok <hex> <n>".
+//
+// canon and prefix answer "skip" for an item the Go interface decode cannot
+// hold as the bytes are (a tag, undefined, an indefinite length, a repeated
+// or unhashable map key, malformed data): the corpus leaves such an item to
+// diag and wf.
+func kit(kind string, in []byte) (string, bool) {
+	switch kind {
+	case "diag":
+		s, err := cbor.Diagnose(in)
+		if err != nil {
+			return "err", true
+		}
+		return "ok " + s, true
+	case "wf":
+		if cbor.Wellformed(in) != nil {
+			return "ok f", true
+		}
+		return "ok t", true
+	case "canon", "prefix":
+		var (
+			v    any
+			used = len(in)
+			err  error
+		)
+		if kind == "canon" {
+			err = cbor.Unmarshal(in, &v)
+		} else {
+			var rest []byte
+			rest, err = cbor.UnmarshalFirst(in, &v)
+			used -= len(rest)
+		}
+		if err != nil {
+			return "skip", true
+		}
+		b, err := canonBytes(v)
+		if err != nil {
+			return "skip", true
+		}
+		if !lossless(in[:used], b) {
+			return "skip", true
+		}
+		a := "ok " + hex.EncodeToString(b)
+		if kind == "prefix" {
+			a += " " + strconv.Itoa(used)
+		}
+		return a, true
+	}
+	return "", false
+}
+
 func answer(o *oracle, in []byte) (string, bool) {
 	nl := bytes.IndexByte(in, '\n')
 	if nl < 0 {
@@ -305,9 +493,14 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		a, ok := "", err == nil && f[1] == "check"
+		a, ok := "", err == nil && (f[1] == "check" || f[1] == "diag" || f[1] == "wf" ||
+			f[1] == "canon" || f[1] == "prefix")
 		if ok {
-			a, ok = answer(o, in)
+			if f[1] == "check" {
+				a, ok = answer(o, in)
+			} else {
+				a, ok = kit(f[1], in)
+			}
 		}
 		if !ok {
 			fmt.Fprintf(os.Stderr, "cbor: bad line %q\n", sc.Text())
