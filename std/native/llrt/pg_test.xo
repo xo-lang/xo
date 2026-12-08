@@ -2228,3 +2228,112 @@ test "a fake server: a uuid parameter echoed back decodes to the text sent" {
     s.cancel()
   }
 }
+
+// Not planned: std/sql asks for text result columns and decodes bytea from
+// its "\x..." text; pgx asks for binary for bytea (pgtype's PreferredFormat).
+// The value is the same, the wire format is not (TestByteaCodec). A binary
+// result column is outside the driver's contract, so the echo round trip
+// for bytea stays text-only.
+
+/// fk_serve for bytea: the first Bind parameter is answered as its text
+/// form ("\x" and hex), which the driver decodes to the bytes sent.
+fn fk_echo_bytea_server(echo: Mutex[List[Bytes]], oid: Int) -> fn(Str, Bytes) -> Bytes uses sync {
+  fn(kind, body) {
+    match kind {
+      "P" => fk_m("1", b"")
+      "B" => {
+        let (_, at) = fk_cstr_at(body, 0)
+        let (_, at2) = fk_cstr_at(body, at)
+        let nf = fk_get32(b"\x00\x00" + body[at2..at2 + 2], 0)
+        var at3 = at2 + 2 + 2 * nf
+        let np = fk_get32(b"\x00\x00" + body[at3..at3 + 2], 0)
+        at3 += 2
+        var v = b""
+        if np > 0 {
+          let n = fk_get32(body, at3)
+          at3 += 4
+          if n != 4294967295 {
+            v = body[at3..at3 + n]
+          }
+        }
+        echo.with(fn(var xs) { xs.push(v) })
+        fk_m("2", b"")
+      }
+      "D" => if body[0..1] == b"S" {
+        fk_m("t", fk_be16(1) + fk_be32(oid)) + fk_row_desc([("a", oid)])
+      } else {
+        fk_row_desc([("a", oid)])
+      }
+      "E" => {
+        let v = echo.with_read(fn(xs) { if xs.is_empty() { b"" } else { xs[xs.len() - 1] } })
+        fk_data_row([Some("\\x" + v.to_hex())]) + fk_complete("SELECT 1")
+      }
+      "C" => fk_m("3", b"")
+      "S" => fk_ready()
+      "Q" => fk_complete("SELECT 1") + fk_ready()
+      _ => b""
+    }
+  }
+}
+
+// go: TestByteaCodec
+test "a fake server: a bytea parameter echoed back as its text decodes to the bytes sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_bytea_server(echo, 17)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.bytes(b"\x00\xff\x10")
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestNumericCodecInfinity
+test "a fake server: NaN and the infinities of numeric stay their text" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1700)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    for text in ["NaN", "Infinity", "-Infinity"] {
+      let sent = sql.numeric(sql.parse_numeric(text).ok() ?? fault("numeric ${text}"))
+      expect(st.query_one([sent])?.value("a")?) == sent
+    }
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestDateCodecDecodeText
+test "a fake server: an infinite date stays its text" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1082)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.date_bound(sql.Bound.Infinity)
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestTimestamptzCodecDecodeText
+test "a fake server: an infinite timestamptz stays its text" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 1184)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.time_bound(sql.Bound.NegInfinity)
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
