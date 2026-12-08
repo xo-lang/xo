@@ -4485,6 +4485,51 @@ test "a flushed response is chunked without the handler's Content-Length, as Go'
   }
 }
 
+// net/http's TestStreamingGet (go1.26.11 client_test.go): a response the
+// handler flushes word by word reaches Client.open's stream as each word
+// is written, before the handler has finished, and the stream ends after
+// the last
+test "a flushed response reaches Client.open's stream word by word, as Go's TestStreamingGet" uses net {
+  let say: Chan[Str] = Chan.new(0)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      w.flush()?
+      while let Some(word) = say.recv() {
+        w.write(word.bytes())?
+        w.flush()?
+      }
+    })
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let st = http.client(os.net).open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open")
+    var bad: List[Str] = []
+    for word in ["i", "am", "also", "known", "as", "comet"] {
+      say.send(word)
+      var got = b""
+      while got.len() < word.len() {
+        match st.read(word.len() - got.len()) {
+          Ok(Some(b)) => got = got + b
+          Ok(None) => break
+          Err(e) => {
+            bad.push("${word}: ${e}")
+            break
+          }
+        }
+      }
+      if got.to_str_lossy() != word {
+        bad.push("want ${word}, got ${got.to_str_lossy()}")
+      }
+    }
+    say.close()
+    expect(st.read(1).or_fault("end")) == None
+    expect(bad) == []
+  }
+}
+
 // net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
 // method the client follows a redirect with: 301, 302 and 303 turn a
 // POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307
