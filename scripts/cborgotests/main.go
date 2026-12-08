@@ -6,17 +6,21 @@
 //     marshalTests (their encoded data), which the property draws from; and
 //   - internal/stdtest/testdata/corpus/cborgotests: those items plus every
 //     []byte field of diagnose_test.go's, valid_test.go's and decode_test.go's
-//     Test* functions, each answered by internal/goref/cbor (task #1679) for
-//     four kinds: diag (cbor.Diagnose), wf (cbor.Wellformed), canon
-//     (Unmarshal into any, then the RFC 8949 4.2.1 encoding) and prefix
-//     (UnmarshalFirst, its encoding and the bytes it took). std/cbor's
-//     answer is compared as an exact string, error class included.
+//     Test* functions, and simplevalue_test.go's loop-built 256 heads, each
+//     answered by internal/goref/cbor (task #1679) for four kinds: diag
+//     (cbor.Diagnose), wf (cbor.Wellformed), canon (Unmarshal into any, then
+//     the RFC 8949 4.2.1 encoding) and prefix (UnmarshalFirst, its encoding
+//     and the bytes it took). std/cbor's answer is compared as an exact
+//     string; an error is compared as "err" (fxamacker's invalid and limit
+//     errors do not map one to one onto std's Invalid and Limit names).
 //
 //	go run ./scripts/cborgotests          # print the CG_TABLE block
 //	go run ./scripts/cborgotests -write   # write both outputs
 //
-// Each row carries the Go test that holds it: the // go: citation
-// scripts/gotestparity counts.
+// Each row carries every Go test whose table or fixtures hold the item: the
+// // go: citations scripts/gotestparity counts. A test that reuses another
+// test's item is cited on that item's rows, so its name is named without a
+// duplicate row.
 //
 // The classes are std/cbor's CborErr names: syntax (SyntaxError), invalid
 // (SemanticError, ExtraneousDataError), limit (MaxNestedLevelError,
@@ -33,7 +37,9 @@
 //	invalidUnmarshalTests                  the same (a Go type); its data is not the subject
 //	TestDepth, TestDepthError              depth built by loops under DecOptions, not a table
 //	TestDiagnoseOptions, TestInvalidDiagnoseOptions  option structs, not items
-//	simplevalue_test.go, bytestring_test.go  values built in loops and Go types (ByteString, structs)
+//	simplevalue_test.go                     ported (its loops' 256 heads); TestMarshalSimpleValue's
+//	                                        own Marshal rows are not (std encode(Simple) is compared instead)
+//	bytestring_test.go                      Go types (ByteString, structs), not items
 //	tag_test.go, stream_test.go            the Go tag registry and io interfaces
 //	encode_test.go besides marshalTests    Go structs marshalled; the output bytes are the item, not the input
 //	bench_test.go, example_test.go, json_test.go  benchmarks, examples, the JSON options
@@ -85,15 +91,18 @@ var skipTest = map[string]string{
 	"TestInvalidDiagnoseOptions": "the rows are DiagnoseOptions, not items",
 }
 
-// item is one CBOR item and the Go test that holds it.
+// item is one CBOR item and the Go tests whose tables hold it.
 type item struct {
-	test string
-	data []byte
+	tests []string
+	data  []byte
 }
 
 // row is one corpus case: item, kind and fxamacker's answer.
 type row struct {
-	test, hex, kind, want string
+	tests []string
+	hex   string
+	kind  string
+	want  string
 }
 
 func main() {
@@ -104,17 +113,23 @@ func main() {
 	dir, err := moduleDir(root)
 	check(err)
 	var items []item
-	seen := map[string]bool{}
+	index := map[string]int{}
 	add := func(test string, b []byte) bool {
 		if test == "" || len(b) == 0 {
 			return false
 		}
 		h := hex.EncodeToString(b)
-		if seen[h] {
-			return false
+		if i, ok := index[h]; ok {
+			for _, t := range items[i].tests {
+				if t == test {
+					return false
+				}
+			}
+			items[i].tests = append(items[i].tests, test)
+			return true
 		}
-		seen[h] = true
-		items = append(items, item{test: test, data: b})
+		index[h] = len(items)
+		items = append(items, item{tests: []string{test}, data: b})
 		return true
 	}
 	for _, t := range tables {
@@ -124,20 +139,42 @@ func main() {
 				n++
 			}
 		}
-		fmt.Fprintf(os.Stderr, "cborgotests: %s %s: %d new items\n", t.file, t.name, n)
+		fmt.Fprintf(os.Stderr, "cborgotests: %s %s: %d citations\n", t.file, t.name, n)
 	}
 	for _, f := range funcFiles {
 		n := 0
 		for _, it := range funcItems(dir, f) {
-			if add(it.test, it.data) {
+			for _, test := range it.tests {
+				if add(test, it.data) {
+					n++
+				}
+			}
+		}
+		fmt.Fprintf(os.Stderr, "cborgotests: %s: %d citations\n", f, n)
+	}
+	// simplevalue_test.go's tests build their items in loops over the whole
+	// range, so no table row holds them: 0..23 is one byte (false, true, null
+	// and undefined at 20..23), 24..31 is two bytes with the reserved
+	// additional information, and 32..255 two bytes.
+	n := 0
+	for i := 0; i <= 255; i++ {
+		var b []byte
+		switch {
+		case i <= 23:
+			b = []byte{0xe0 | byte(i)}
+		default:
+			b = []byte{0xf8, byte(i)}
+		}
+		for _, test := range []string{"TestUnmarshalSimpleValue", "TestMarshalSimpleValue"} {
+			if add(test, b) {
 				n++
 			}
 		}
-		fmt.Fprintf(os.Stderr, "cborgotests: %s: %d new items\n", f, n)
 	}
+	fmt.Fprintf(os.Stderr, "cborgotests: simplevalue_test.go: %d citations\n", n)
 	sort.Slice(items, func(i, j int) bool {
-		if items[i].test != items[j].test {
-			return items[i].test < items[j].test
+		if items[i].tests[0] != items[j].tests[0] {
+			return items[i].tests[0] < items[j].tests[0]
 		}
 		return hex.EncodeToString(items[i].data) < hex.EncodeToString(items[j].data)
 	})
@@ -248,7 +285,7 @@ func funcItems(dir, file string) []item {
 			h := hex.EncodeToString(b)
 			if !seen[h] {
 				seen[h] = true
-				out = append(out, item{test: fd.Name.Name, data: b})
+				out = append(out, item{tests: []string{fd.Name.Name}, data: b})
 			}
 			return true
 		})
@@ -339,7 +376,7 @@ func askAll(root string, items []item) ([]row, int, int, error) {
 				continue
 			}
 			reqs = append(reqs, strconv.Itoa(len(reqs))+" "+k+" "+h)
-			rows = append(rows, row{test: it.test, hex: h, kind: k})
+			rows = append(rows, row{tests: it.tests, hex: h, kind: k})
 		}
 	}
 	answers, err := ask(ref, reqs)
@@ -518,8 +555,8 @@ func render(items []item) string {
 	b.WriteString("// (MIT): decode_test.go's unmarshalTests and invalidCBORUnmarshalTests, and\n")
 	b.WriteString("// encode_test.go's marshalTests (their encoded data). std/cbor_test.xo's\n")
 	b.WriteString("// property draws from CG_TABLE, so each item is checked against fxamacker\n")
-	b.WriteString("// through internal/goref/cbor (kind check). Each item carries the Go test\n")
-	b.WriteString("// that holds it: the // go: citation scripts/gotestparity counts.\n")
+	b.WriteString("// through internal/goref/cbor (kind check). Each item carries every Go test\n")
+	b.WriteString("// whose tables hold it: the // go: citations scripts/gotestparity counts.\n")
 	b.WriteString("// Skipped, with reasons:\n")
 	b.WriteString("//   decode_test.go's reflect.Type tables: the target Go type, not a CBOR item\n")
 	b.WriteString("//   stream_test.go, bench_test.go: io interfaces and benchmarks\n")
@@ -528,7 +565,10 @@ func render(items []item) string {
 	b.WriteString("/// CBOR items of fxamacker/cbor's own test tables, as hex.\n")
 	b.WriteString("const CG_TABLE: List[Str] = [\n")
 	for _, it := range items {
-		fmt.Fprintf(&b, "\t// go: %s\n\t%s,\n", it.test, xoStr(hex.EncodeToString(it.data)))
+		for _, test := range it.tests {
+			fmt.Fprintf(&b, "\t// go: %s\n", test)
+		}
+		fmt.Fprintf(&b, "\t%s,\n", xoStr(hex.EncodeToString(it.data)))
 	}
 	b.WriteString("]\n")
 	return b.String()
@@ -539,9 +579,9 @@ func corpus(rows []row, depthSkipped, skipped int) string {
 	var b strings.Builder
 	b.WriteString("// Generated by scripts/cborgotests from fxamacker/cbor v2.9.0's own\n")
 	b.WriteString("// tests (MIT; Go's tests are Copyright 2017 The Go Authors, BSD-style\n")
-	b.WriteString("// license; task #1679). Each case is a CBOR item of a Go test's table,\n")
-	b.WriteString("// a kind, and fxamacker's answer through internal/goref/cbor, which\n")
-	b.WriteString("// std/cbor must give exactly:\n")
+	b.WriteString("// license; task #1679). Each case is a CBOR item of a Go test's table or\n")
+	b.WriteString("// fixture, a kind, and fxamacker's answer through internal/goref/cbor,\n")
+	b.WriteString("// which std/cbor must give exactly:\n")
 	b.WriteString("//\n")
 	b.WriteString("//   diag   cbor.Diagnose: \"ok <notation>\", or \"err\" when it refuses\n")
 	b.WriteString("//   wf     cbor.Wellformed: \"ok t\" or \"ok f\"\n")
@@ -562,8 +602,9 @@ func corpus(rows []row, depthSkipped, skipped int) string {
 	b.WriteString("// fuzz corpus (corpus/cbor) checks their decode and encode.\n")
 	b.WriteString("//\n")
 	b.WriteString("// Skipped, with reasons:\n")
-	b.WriteString("//   simplevalue_test.go, bytestring_test.go: values built in loops and Go\n")
-	b.WriteString("//     types (ByteString, structs), not table items\n")
+	b.WriteString("//   simplevalue_test.go: ported through its loops' 256 heads; its\n")
+	b.WriteString("//     Marshal rows are not (std encode(Simple) is compared instead)\n")
+	b.WriteString("//   bytestring_test.go: Go types (ByteString, structs), not items\n")
 	b.WriteString("//   tag_test.go, stream_test.go: the Go tag registry and io interfaces\n")
 	b.WriteString("//   the depth tests: the depths are built by loops under DecOptions\n")
 	b.WriteString("//   the Diagnose option tests: option structs, not items\n")
@@ -576,7 +617,10 @@ func corpus(rows []row, depthSkipped, skipped int) string {
 	b.WriteString("/// (the Go test, the item as hex, the kind, fxamacker's answer)\n")
 	b.WriteString("const CASES: List[(Str, Str, Str, Str)] = [\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "\t// go: %s\n\t(%s, %s, %s, %s),\n", r.test, xoStr(r.test), xoStr(r.hex), xoStr(r.kind), xoStr(r.want))
+		for _, test := range r.tests {
+			fmt.Fprintf(&b, "\t// go: %s\n", test)
+		}
+		fmt.Fprintf(&b, "\t(%s, %s, %s, %s),\n", xoStr(strings.Join(r.tests, ", ")), xoStr(r.hex), xoStr(r.kind), xoStr(r.want))
 	}
 	b.WriteString("]\n\n")
 	b.WriteString(machinery)

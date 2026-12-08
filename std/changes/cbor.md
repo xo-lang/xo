@@ -1,5 +1,24 @@
 # std/cbor changes
 
+## 2026-12-07: test: the corpus cites every Go test that shares an item, and simple values (task #1679, batch 2)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1679 (Go unit-test parity: after batch 1 gotestparity had 180 of 265 std/cbor tests unnamed, 728 cases)
+- Go reference: fxamacker/cbor/v2 v2.9.0's simplevalue_test.go (its 256 loop-built heads) and, through shared items, the tests of diagnose_test.go, valid_test.go and decode_test.go whose fixtures reuse an item, through internal/goref/cbor's diag, wf, canon and prefix kinds
+- Test: internal/stdtest/testdata/corpus/cborgotests, regenerated: 1912 cases and 127 Go test names cited, passing on arm64, LLVM and the Go backend (TestStdCorpora); gotestparity now reports 127 of 278 tests named (151 missing, 664 cases)
+- Shipped in: not yet released
+- Timing: none
+
+An item now carries every Go test that holds it, not just the first one
+seen, and a row prints one // go: citation per test. This names 105 more
+tests (34 of them only through a fixture an earlier test also holds) at no
+extra cases. simplevalue_test.go's tests build their items in loops (0..23,
+the reserved 24..31 and 32..255), so the generator adds those 256 heads
+itself, cited to TestUnmarshalSimpleValue and TestMarshalSimpleValue; the
+corpus checks their notation, well-formedness and canonical encoding.
+CG_TABLE grows from 346 to 592 items.
+
 ## 2026-12-07: test: fxamacker's test tables as an exact-answer corpus (task #1679)
 
 - Kind: test
