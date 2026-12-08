@@ -927,3 +927,15 @@ test "pgxpool's prepared statement: a Db statement prepares again on another poo
   os.fs.remove_all(dir).or_fault("remove")
 }
 
+// go: TestStatementQueryRow
+test "database/sql's prepared statement query_one: one row for each argument, three times" {
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")
+  db.exec("CREATE TABLE people (name TEXT, age INTEGER)").or_fault("create")
+  db.exec("INSERT INTO people VALUES ('Alice', 1), ('Bob', 2), ('Chris', 3)").or_fault("insert")
+  let st = db.prepare("SELECT age FROM people WHERE name = ?").or_fault("prepare")
+  for (name, want) in [("Alice", 1), ("Bob", 2), ("Chris", 3)] {
+    expect(st.query_one([sql.str(name)]).or_fault("query_one").int("age").or_fault("age")) == want
+  }
+  st.close()
+  db.close().or_fault("close")
+}
