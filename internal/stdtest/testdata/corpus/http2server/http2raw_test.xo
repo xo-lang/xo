@@ -1,0 +1,242 @@
+// std/http's Go-test parity for golang.org/x/net/http2's server_test.go,
+// push 2 (task #1797): the server's answers to hand-written HTTP/2 frames
+// on a raw connection, where Go's serverTester uses its framer. The rows
+// below write frames as bytes and read the server's frames back.
+//
+// Cited, no encoder state: TestServer_MaxEncoderHeaderTableSize checks the
+// server's HPACK encoder's MaxDynamicTableSize through an internal test
+// hook (TestHPACKEncoder); std/native/http.xo exposes no encoder.
+
+use std/http
+
+/// A frame: 3-byte length, type, flags, 4-byte stream id, payload.
+fn r_frame(typ: Int, flags: Int, stream: Int, payload: Bytes) -> Bytes {
+  var b = BytesBuilder.with_capacity(9 + payload.len())
+  b.write_be(payload.len(), 3)
+  b.write_byte(UInt8(typ))
+  b.write_byte(UInt8(flags))
+  b.write_be(stream, 4)
+  b.write(payload)
+  b.freeze()
+}
+
+fn r_read_exact(c: Conn, n: Int) -> Bytes ! NetErr {
+  var b = BytesBuilder.with_capacity(n)
+  var got = 0
+  while got < n {
+    match c.read(n - got)? {
+      Some(x) => { b.write(x); got += x.len() }
+      None => return Err(NetErr.Io("eof"))
+    }
+  }
+  Ok(b.freeze())
+}
+
+/// (type, flags, stream id, payload) of the next frame.
+fn r_read_frame(c: Conn) -> (Int, Int, Int, Bytes) ! NetErr {
+  let h = r_read_exact(c, 9)?
+  var hb = h.into_builder()
+  let len = hb.get_be(0, 3)
+  let typ = Int(hb.at(3))
+  let flags = Int(hb.at(4))
+  let stream = hb.get_be(5, 4)
+  let p = r_read_exact(c, len)?
+  Ok((typ, flags, stream, p))
+}
+
+/// The client preface and an empty SETTINGS frame.
+fn r_preface(c: Conn) -> () ! NetErr {
+  c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?
+  c.write(r_frame(4, 0, 0, b""))?
+  ()
+}
+
+/// A raw connection to a fresh h2c server; the server's first SETTINGS.
+fn r_open(s: Scope, srv: http.Server, net: Net) -> (Conn, Bytes) uses net {
+  let c = net.dial(srv.addr()).or_fault("dial")
+  r_preface(c).or_fault("preface")
+  var settings = b""
+  var i = 0
+  while i < 5 {
+    let (t, _f, _st, p) = r_read_frame(c).or_fault("frame")
+    if t == 4 { settings = p; i = 5 } else { i += 1 }
+  }
+  (c, settings)
+}
+
+/// (last stream id, error code, debug) of the first GOAWAY, skipping others.
+fn r_goaway(c: Conn) -> (Int, Int, Bytes) ! NetErr {
+  var i = 0
+  while i < 10 {
+    let (t, _f, _st, p) = r_read_frame(c)?
+    if t == 7 {
+      var pb = p.into_builder()
+      return Ok((pb.get_be(0, 4), pb.get_be(4, 4), p[8..]))
+    }
+    i += 1
+  }
+  Err(NetErr.Io("no GOAWAY"))
+}
+
+fn r_server(s: Scope, l: Listener) -> http.Server {
+  let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+  srv
+}
+
+// go: TestRejectFrameOnIdle_Data
+test "a DATA frame on an idle stream is a connection error, as Go's TestRejectFrameOnIdle_Data" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(0, 0, 123, b"x")).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (123, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestRejectFrameOnIdle_RSTStream
+test "an RST_STREAM on an idle stream is a connection error, as Go's TestRejectFrameOnIdle_RSTStream" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    var p = BytesBuilder.with_capacity(4)
+    p.write_be(8, 4)
+    c.write(r_frame(3, 0, 123, p.freeze())).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (123, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestRejectFrameOnIdle_WindowUpdate
+test "a WINDOW_UPDATE on an idle stream is a connection error, as Go's TestRejectFrameOnIdle_WindowUpdate" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    var p = BytesBuilder.with_capacity(4)
+    p.write_be(456, 4)
+    c.write(r_frame(8, 0, 123, p.freeze())).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (123, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_Continuation0
+test "a CONTINUATION on stream 0 is a connection error, as Go's TestServer_Rejects_Continuation0" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(9, 4, 0, b"")).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_Priority0
+test "a PRIORITY frame on stream 0 is a connection error, as Go's TestServer_Rejects_Priority0" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    var p = BytesBuilder.with_capacity(5)
+    p.write_be(1, 4)
+    p.write_byte(UInt8(16))
+    c.write(r_frame(2, 0, 0, p.freeze())).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_Headers0
+test "a HEADERS frame on stream 0 is a connection error, as Go's TestServer_Rejects_Headers0" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(1, 5, 0, b"")).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (0, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Rejects_PushPromise
+test "a PUSH_PROMISE from a client is a connection error, as Go's TestServer_Rejects_PushPromise" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    var p = BytesBuilder.with_capacity(4)
+    p.write_be(3, 4)
+    c.write(r_frame(5, 4, 1, p.freeze())).or_fault("write")
+    let (last, code, _dbg) = r_goaway(c).or_fault("goaway")
+    expect((last, code)) == (1, 1)
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_Ping
+test "the server answers a PING with an ACK and ignores an ACK-flagged PING, as Go's TestServer_Ping" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = r_server(s, l)
+    let (c, _settings) = r_open(s, srv, os.net)
+    c.write(r_frame(6, 1, 0, Bytes.from_hex("0102040810204080") ?? b"")).or_fault("ack ping")
+    c.write(r_frame(6, 0, 0, Bytes.from_hex("0102030405060708") ?? b"")).or_fault("ping")
+    var i = 0
+    var data = b""
+    var flags = 0
+    while i < 10 {
+      let (t, f, _st, p) = r_read_frame(c).or_fault("frame")
+      if t == 6 { data = p; flags = f; i = 10 } else { i += 1 }
+    }
+    expect((flags, data.to_hex())) == (1, "0102030405060708")
+    c.close()
+    s.cancel()
+  }
+}
+
+// go: TestServer_MaxDecoderHeaderTableSize
+test "the server advertises its decoder header table size, as Go's TestServer_MaxDecoderHeaderTableSize" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    let srv = http.server(l, http.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{max_decoder_header_table_size: 8192})
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    r_preface(c).or_fault("preface")
+    var found = -1
+    var i = 0
+    while i < 5 {
+      let (t, _f, _st, p) = r_read_frame(c).or_fault("frame")
+      if t == 4 {
+        var j = 0
+        while j + 6 <= p.len() {
+          var pb = p.into_builder()
+          let id = pb.get_be(j, 2)
+          let v = pb.get_be(j + 2, 4)
+          if id == 1 { found = v; j = p.len() } else { j += 6 }
+        }
+        i = 5
+      } else { i += 1 }
+    }
+    expect(found) == 8192
+    c.close()
+    s.cancel()
+  }
+}

@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: test: x/net/http2 server_test.go, push 2 of the share (task #1797)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its golang.org/x/net/http2 package
+- Go reference: golang.org/x/net/http2's server_test.go (v0.62.0)
+- Change: 9 more rows in internal/stdtest/testdata/corpus/http2server, written on a raw connection: DATA, RST_STREAM and WINDOW_UPDATE on an idle stream, CONTINUATION, PRIORITY and HEADERS on stream 0, a client PUSH_PROMISE, the PING reply, and the decoder header table size in the server's SETTINGS
+- Measured: the corpus passes 22 of 22 with --real; TestServer_MaxEncoderHeaderTableSize is cited (the Go test reads the encoder's internal table size)
+- Test: internal/stdtest/testdata/corpus/http2server, both backends
+- Affected: no std code
+
 ## 2026-12-08: test: x/net/http2 server_test.go, push 1 of the share (task #1797)
 
 - Kind: test
