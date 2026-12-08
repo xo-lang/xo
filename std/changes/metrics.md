@@ -1,5 +1,23 @@
 # std/metrics changes
 
+## 2026-12-08: test: the 65 cite-only tests are named in the corpus header (task #1779)
+
+- Kind: test
+- Commit: this commit
+- Why: gotestparity counts a test named anywhere in std's or the Go
+  reference corpora's _test.xo files; the 65 remaining reasons were
+  grouped without naming the tests, so it could not count them.
+- What: scripts/metricsgotests now writes a "Cite only, with reasons"
+  block into the generated header of
+  internal/stdtest/testdata/corpus/metricsgotests/metricsgotests_test.xo,
+  one line per test naming the Go API, mode or type std/metrics does not
+  have (expvar, the Go runtime and process collectors, the Timer
+  helpers, promhttp's HTTP surface, Go's Describe/MustRegister phases,
+  native histogram and created-timestamp bookkeeping, vec hash
+  collisions and race-detector stress).
+- Result: gotestparity -module metrics reports 108 of 108 named, 0
+  missing (was 43 of 108). The corpus still passes (19 tests).
+
 ## 2026-12-08: test: the parity corpus accounts for every remaining unnamed test (task #1647)
 
 - Kind: test

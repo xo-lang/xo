@@ -30,6 +30,74 @@
 //     MetricVecWithCollisions: Delete's Bool and label matching, not an
 //     exposition; std/metrics_test.xo covers remove and delete_partial_match
 //   examples and benchmarks
+//
+// Cite only, with reasons: each named test exercises a Go API, mode or type
+// std/metrics does not have.
+//   TestFloat: expvar's variable JSON; std/metrics is a Prometheus registry with no expvar API (stdaudit files expvar's tests here)
+//   TestMapInit: expvar.Map; no expvar API
+//   TestMapDelete: expvar.Map.Delete; no expvar API
+//   TestMapCounter: expvar.Map counters; no expvar API
+//   TestMapNil: expvar.Map's nil handling; no expvar API
+//   TestFunc: expvar.Func; no expvar API
+//   TestDescribeByCollect: client_golang's DescribeByCollect reflection; std's Registry.collector takes samples directly
+//   TestCollectorFunc: CollectorFunc and DescribeByCollect; std's collector function returns samples (TestCollectorFuncWithRegistry's row)
+//   TestCounterVecCreatedTimestampWithDeletes: created timestamps across a vec child's delete and reuse; std's remove drops the series
+//   TestGaugeConcurrency: a race-detector stress of Gauge; the corpus compares values, not interleavings
+//   TestGaugeVecConcurrency: a race-detector stress of GaugeVec; the corpus compares values, not interleavings
+//   TestGaugeSetCurrentTime: Gauge.SetToCurrentTime; std's Gauge has set, with the clock left to the caller
+//   TestGoCollectorMemStats: the Go runtime collector's MemStats; std/metrics has no Go runtime collector
+//   TestGoCollector_ExposedMetrics: the Go runtime collector's metric names; no Go runtime collector
+//   TestBatchHistogram: client_golang's batch histogram helper; std observes samples directly
+//   TestGoCollectorConcurrency: the Go runtime collector under concurrency; no Go runtime collector
+//   TestGoCollectorGoroutines: the Go collector's goroutine metric; no Go runtime collector
+//   TestGoCollectorGC: the Go collector's GC metrics; no Go runtime collector
+//   TestHistogramNonMonotonicBuckets: client_golang rejects a bucket list out of order as a Desc error; std's histogram takes its bounds as given (a fault is uncatchable), and std/metrics_test.xo checks the exposure
+//   TestHistogramConcurrency: a race-detector stress of Histogram; the corpus compares values, not interleavings
+//   TestHistogramVecConcurrency: a race-detector stress of HistogramVec; the corpus compares values, not interleavings
+//   TestHistogramAtomicObserve: Observe with atomic native histogram updates; std builds its NativeHistogram at collection time
+//   TestNativeHistogram: client_golang's live native histogram, its schema limits and errors; std builds a NativeHistogram value at collection (native_histogram), covered by std/metrics_test.xo
+//   TestNativeHistogramConcurrency: a live native histogram under concurrency; std builds one at collection
+//   TestHistogramCreatedTimestamp: client_golang's x_time created timestamp on a histogram; std sets Sample.created on observe, covered by std/metrics_test.xo
+//   TestHistogramVecCreatedTimestamp: created timestamps on HistogramVec children; std sets Sample.created per series
+//   TestHistogramVecCreatedTimestampWithDeletes: created timestamps across vec deletes; std's remove drops the series
+//   TestNewConstHistogramWithCreatedTimestamp: NewConstHistogram's created time; std has no const constructor, its collector samples carry created
+//   TestNativeHistogramExemplar: exemplars on native histograms; std's Exemplar attaches to counters and histograms only
+//   TestWithExemplarsMetric: prometheus.NewMetricWithExemplars; std attaches exemplars with add_with_exemplar and observe_with_exemplar
+//   TestWithExemplarsNativeHistogramMetric: exemplars on a native histogram metric; std has no native histogram exemplar
+//   TestProcessCollector: the Unix process collector; std/metrics has no process collector
+//   TestDescribeAndCollectAlignment: client_golang's Describe and Collect alignment; std collects samples directly, with no Describe phase
+//   TestWindowsProcessCollector: the Windows process collector; std/metrics has no process collector
+//   TestWindowsDescribeAndCollectAlignment: the Windows collector's Describe and Collect; none
+//   TestRegisterUnregisterCollector: MustRegister and Unregister; std's registry takes its families at construction and has no unregister
+//   TestHistogramVecRegisterGatherConcurrency: register and gather concurrency stress; the corpus compares values, not interleavings
+//   TestWriteToTextfile: client_golang's textfile writer; std's Registry.text returns the text to write
+//   TestCheckMetricConsistency: an unexported expfmt consistency check; std's text writer builds its strings directly
+//   TestGatherDoesNotLeakGoroutines: a goroutine leak check; not an answer std can produce
+//   TestSummaryWithDefaultObjectives: client_golang's DEFAULT_OBJECTIVES (0.5, 0.9, 0.99); std's summary takes its objectives explicitly and defaults to none
+//   TestSummaryConcurrency: a race-detector stress of Summary; the corpus compares values, not interleavings
+//   TestSummaryVecConcurrency: a race-detector stress of SummaryVec; the corpus compares values, not interleavings
+//   TestSummaryDecay: time-based decay on a live clock; std's summary ages by timestamp (max_age, age_buckets), covered by std/metrics_test.xo
+//   TestSummaryVecCreatedTimestampWithDeletes: created timestamps across summary vec deletes; std's remove drops the series
+//   TestNewConstSummaryWithCreatedTimestamp: NewConstSummary's created time; std's collector samples carry created, with no const constructor
+//   TestTimerObserve: prometheus.NewTimer and Timer.ObserveDuration; std/metrics has no Timer helper, a caller times and observes
+//   TestTimerObserveWithExemplar: Timer.ObserveDuration with an exemplar; no Timer helper (observe_with_exemplar observes directly)
+//   TestTimerEmpty: an empty Timer; no Timer helper
+//   TestTimerConditionalTiming: Timer's conditional timing; no Timer helper
+//   TestTimerByOutcome: timing by outcome label; no Timer helper
+//   TestNewConstMetricWithCreatedTimestamp: NewConstMetric's created time; std's collector samples carry created, with no const constructor
+//   TestDeleteWithCollisions: Delete with hashed label collisions; std's remove matches label strings
+//   TestMetricVec: MetricVec.GetMetricWithLabelValues and its errors; std's child() and must_curry_with
+//   TestMetricVecWithCollisions: hash collisions inside MetricVec; std matches label values, not hashes
+//   TestCounterVecEndToEndWithCollision: a counter vec end to end with collisions; none
+//   TestCurryVecWithCollisions: currying collisions; std's curry_with matches label values
+//   TestWrapCollector: WrapRegistererWith and its duplicate-label error; std's Registry.wrap prefixes and adds const labels with no error path
+//   TestResponseWriterDelegatorUnwrap: promhttp's response writer delegator; std/metrics has no HTTP surface
+//   TestHandlerErrorHandling: promhttp's handler error handling; no HTTP surface
+//   TestInstrumentMetricHandler: promhttp's instrumentation; no HTTP surface
+//   TestHandlerMaxRequestsInFlight: promhttp's max requests in flight; no HTTP surface
+//   TestHandlerTimeout: promhttp's handler timeout; no HTTP surface
+//   TestInstrumentMetricHandlerWithCompression: promhttp with compression; no HTTP surface
+//   TestInstrumentTimeToFirstWrite: promhttp's time to first write; no HTTP surface
 // Do not edit: regenerate with go run ./scripts/metricsgotests -write
 
 use std/metrics
