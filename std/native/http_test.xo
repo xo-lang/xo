@@ -4592,6 +4592,37 @@ test "a stream read after close fails, as Go's TestResponseBodyReadAfterClose" u
   }
 }
 
+// net/http's TestH12_HandlerWritesTooLittle (go1.26.11
+// clientserver_test.go): a handler that declares Content-Length 3 and
+// writes 2 bytes; the client's stream gives the 2 and then fails with an
+// unexpected EOF, never a clean end
+test "a body one byte short of its Content-Length reads as its bytes then an unexpected EOF, as Go's TestH12_HandlerWritesTooLittle" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr { w.write(b"12")? }).with_header("Content-Length", "3")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let st = http.client(os.net).open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open")
+    var got = b""
+    var end = "clean end"
+    while true {
+      match st.read() {
+        Ok(Some(b)) => got = got + b
+        Ok(None) => break
+        Err(e) => {
+          end = "${e}"
+          break
+        }
+      }
+    }
+    expect(got) == b"12"
+    expect(end.contains("unexpected EOF")) == true
+  }
+}
+
 // net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
 // method the client follows a redirect with: 301, 302 and 303 turn a
 // POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307
