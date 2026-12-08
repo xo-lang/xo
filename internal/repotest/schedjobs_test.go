@@ -16,11 +16,12 @@ import (
 // freebsdsched.sh's run, goldens, state and trap (task #1116, the Mac only), and
 // winarmsched.sh's run, goldens, state and traps (task #1118), and
 // mirrorsync.sh's prepare, push, dispatch, collect and lock (task #1565), and
-// sqldiff.sh's weekly gate, state, container cleanup and trap (the Mac only).
+// sqldiff.sh's weekly gate, state, container cleanup and trap (the Mac only), and
+// ghissues.sh's new item trap, seen list and gh failure (task #1755).
 func TestSchedJobScripts(t *testing.T) {
 	needLeadScripts(t)
 	root := filepath.Join("..", "..")
-	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh", "windebugsched_test.sh", "mirrorsync_test.sh", "sqldiff_test.sh"} {
+	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh", "windebugsched_test.sh", "mirrorsync_test.sh", "sqldiff_test.sh", "ghissues_test.sh"} {
 		t.Run(s, func(t *testing.T) {
 			out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", s)).CombinedOutput()
 			if err != nil {
