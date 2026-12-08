@@ -4549,6 +4549,35 @@ test "the client follows 301 to 308 with the method Go's TestClientRedirectTypes
   }
 }
 
+// net/http's TestClientCopyHeadersOnRedirect (go1.26.11 client_test.go):
+// following a redirect to the same host (another port), the client sends
+// the request's own headers again (User-Agent, a custom header, Cookie,
+// Authorization) and a Referer naming the redirecting URL
+test "the client copies the request's headers to a same-host redirect and adds Referer, as Go's TestClientCopyHeadersOnRedirect" uses net {
+  let l1 = os.net.listen("127.0.0.1:0").or_fault("listen 1")
+  var r1 = http.router()
+  r1.handle("/", fn(req: http.Request) {
+    var got: List[Str] = []
+    for k in ["User-Agent", "X-Foo", "Referer", "Cookie", "Authorization"] {
+      got.push("${k}=${req.header(k) ?? "-"}")
+    }
+    http.text(200, got.join("|"))
+  })
+  let h1 = http.server(l1, r1)
+  let l2 = os.net.listen("127.0.0.1:0").or_fault("listen 2")
+  var r2 = http.router()
+  r2.handle("/", fn(req: http.Request) { http.redirect(req, "http://${h1.addr()}/", 302) })
+  let h2 = http.server(l2, r2)
+  scope s {
+    s.spawn_background(fn() { h1.serve().ignore_err("the test ends the server") })
+    s.spawn_background(fn() { h2.serve().ignore_err("the test ends the server") })
+    let req = http.new_request("GET", "http://${h2.addr()}/").with_header("User-Agent", "some-agent/1.2").with_header("X-Foo", "foo-val").with_header("Cookie", "foo=bar").with_header("Authorization", "secretpassword")
+    let res = http.client(os.net).send(req).or_fault("send")
+    expect(res.status) == 200
+    expect(res.text()) == Some("User-Agent=some-agent/1.2|X-Foo=foo-val|Referer=http://${h2.addr()}/|Cookie=foo=bar|Authorization=secretpassword")
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
