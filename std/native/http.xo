@@ -5065,6 +5065,8 @@ struct StreamState {
   /// the decoded bytes read returns next
   pending: Bytes
   done: Bool
+  /// close was called: a read after it fails (Go's errReadOnClosedResBody)
+  closed: Bool = false
   idle_ns: Int
   /// a FakeNet duplex exchange's channels (open_mem), read in place of a connection
   mem: List[MemOut] = []
@@ -5457,6 +5459,11 @@ const GZ_SLICE = 4096
 fn (s: ClientStream) read(max: Int = 32768) -> Bytes? ! http.ClientErr uses net.dial {
   let lim = if max > 0 { max } else { 32768 }
   let r = s.st.with(fn(var x: StreamState) -> Result[Bytes?, http.ClientErr] {
+    // Go's body.Read after Close: errReadOnClosedResBody, never the
+    // rest of the body or a clean end (TestResponseBodyReadAfterClose)
+    if x.closed {
+      return Err(http.ClientErr.Protocol(msg: "http: read on closed response body"))
+    }
     while true {
       if x.pending.len() > 0 {
         let n = if x.pending.len() < lim { x.pending.len() } else { lim }
@@ -5599,6 +5606,7 @@ fn (s: ClientStream) close() {
     x.gz_in = b""
     x.gz = None
     x.done = true
+    x.closed = true
   })
   trace_deliver(s.tracer)
 }

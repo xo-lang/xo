@@ -4572,6 +4572,26 @@ test "a flushed response reaches Client.open's stream word by word, as Go's Test
   }
 }
 
+// net/http's TestResponseBodyReadAfterClose (go1.26.11
+// clientserver_test.go): a stream's body read after close is an error,
+// never the body's bytes or a clean end
+test "a stream read after close fails, as Go's TestResponseBodyReadAfterClose" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) { http.text(200, "Some body") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let st = http.client(os.net).open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open")
+    st.close()
+    let got = match st.read_all() {
+      Ok(b) => "data ${b.len()}: ${b.to_str_lossy()}"
+      Err(e) => "error: ${e}"
+    }
+    expect(got) == "error: ${http.ClientErr.Protocol(msg: "http: read on closed response body")}"
+  }
+}
+
 // net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
 // method the client follows a redirect with: 301, 302 and 303 turn a
 // POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307

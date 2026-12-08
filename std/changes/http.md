@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: fix: a ClientStream read after close fails (native)
+
+- Kind: fix
+- Commit: this push
+- Found by: porting net/http's TestResponseBodyReadAfterClose (task #1652)
+- Go reference: net/http transport.go errReadOnClosedResBody (go1.26.11)
+- Change: ClientStream.read and read_all after close returned an empty body as a clean end; they now fail with ClientErr.Protocol "http: read on closed response body", as Go's Response.Body.Read does
+- Measured: not applicable
+- Test: std/native/http_test.xo "a stream read after close fails, as Go's TestResponseBodyReadAfterClose"
+- Affected: Xo 0.59.1 and earlier, native backends
+
 ## 2026-12-07: fix: a request with Connection: close no longer leaves its connection in the client's pool
 
 - Kind: fix
