@@ -5492,3 +5492,33 @@ test "an idle kept alive connection is closed after the idle timeout, as Go's Te
     conn.close()
   }
 }
+
+// net/http's TestMaxBytesHandler (go1.26.11, task #1652 part 35): a body
+// within the cap reaches the handler whole; one over it is refused with
+// MaxBytesReader's text. Go's handler reads up to the cap and gets the
+// error; std's max_body answers 413 before the handler (spec/std.md).
+test "a body within max_body is echoed and one over it is 413, as Go's TestMaxBytesHandler" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  for max in [100, 1000, 1000000] {
+    var sub = http.router()
+    sub.wrap(http.max_body(max))
+    sub.handle("POST /echo", fn(req: http.Request) { http.text(200, "${req.body.len()}") })
+    r.mount("/m${max}", sub)
+  }
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for max in [100, 1000, 1000000] {
+      for size in [100, 1000, 1000000] {
+        let resp = c.send(http.new_request("POST", "http://${h.addr()}/m${max}/echo", body: "a".repeat(size).bytes())).or_fault("post ${max} ${size}")
+        if size <= max {
+          expect((max, size, resp.status, resp.body.to_str_lossy())) == (max, size, 200, "${size}")
+        } else {
+          expect((max, size, resp.status, resp.body.to_str_lossy().contains("http: request body too large"))) == (max, size, 413, true)
+        }
+      }
+    }
+  }
+}
