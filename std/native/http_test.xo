@@ -6588,3 +6588,92 @@ test "redirects alter the request's cookies as the jar changes, as Go's TestClie
     expect((resp.status, resp.body.to_str_lossy())) == (200, "done")
   }
 }
+
+/// An HPACK integer with an n-bit prefix whose high bits are hi.
+fn hpack_int(v: Int, n: Int, hi: Int) -> Bytes {
+  let max = (1 << n) - 1
+  if v < max {
+    return Bytes.from_list([UInt8(hi | v)])
+  }
+  var out: List[UInt8] = [UInt8(hi | max)]
+  var r = v - max
+  while r >= 128 {
+    out.push(UInt8((r & 127) | 128))
+    r = r >> 7
+  }
+  out.push(UInt8(r))
+  Bytes.from_list(out)
+}
+
+/// An HPACK literal field (no Huffman); indexed adds it to the table.
+fn hpack_field(name: Str, value: Str, indexed: Bool) -> Bytes {
+  (if indexed { b"\x40" } else { b"\x00" }) + hpack_int(name.len(), 7, 0) + name.bytes() + hpack_int(value.len(), 7, 0) + value.bytes()
+}
+
+/// An h2c server answering the client's first request with the HEADERS
+/// block (END_HEADERS, and END_STREAM when end), then the frames in more;
+/// the client c's GET of it: "ok STATUS BODY" or "error: ...".
+fn h2_answer(n: Net, c: http.Client, block: Bytes, end: Bool, more: Bytes) -> Str uses net {
+  let l = n.listen("127.0.0.1:0").or_fault("listen")
+  var out = ""
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      sc.write(h2_frame_of(4, 0, 0, b"")).or_fault("settings")
+      let _got = h2_read_until(sc, b"", fn(fs) { h2_count(fs, 1) >= 1 })
+      sc.write(h2_frame_of(1, if end { 5 } else { 4 }, 1, block) + more).or_fault("answer")
+      sc.read(65536).ignore_err("the client closes the connection")
+    })
+    out = match c.get("http://${l.addr()}/") {
+      Ok(r) => "ok ${r.status} ${r.body.len()}"
+      Err(e) => "error: ${e.display()}"
+    }
+  }
+  out.replace(l.addr(), "ADDR")
+}
+
+// x/net/http2's TestTransportChecksResponseHeaderListSize (v0.63.0, task
+// #1800): 5042 fields of a 1 KiB name and value, one literal indexed and
+// the rest one byte each, in a 7 KB block, are a header list of
+// 10487360 bytes (name, value and 32 each) past the 10 MiB default: the
+// response fails with Go's errResponseHeaderListSize. Before the fix
+// only each string's length was capped and the list was accepted.
+test "an HTTP/2 response header list past 10 MiB fails, as x/net/http2's TestTransportChecksResponseHeaderListSize" uses net {
+  let big = "a".repeat(1024)
+  var block = b"\x88" + hpack_field(big, big, true)
+  var i = 1
+  while i < 5042 {
+    block = block + b"\xbe"
+    i += 1
+  }
+  let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  expect(h2_answer(os.net, c, block, true, b"")) == "error: protocol error: Get \"http://ADDR/\": stream error: stream ID 1; PROTOCOL_ERROR; http2: response header list larger than advertised limit"
+}
+
+// Go's Transport.MaxResponseHeaderBytes on HTTP/2 (x/net/http2
+// Transport.maxHeaderListSize, v0.63.0; task #1800): the cap plus 320
+// (adjustHTTP1MaxHeaderSize) bounds the response's header list, counted
+// as name, value and 32 for each field. Before the fix
+// with_max_response_header_bytes bounded only an HTTP/1 head.
+test "with_max_response_header_bytes bounds an HTTP/2 response header list, as Go's MaxResponseHeaderBytes" uses net {
+  let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_max_response_header_bytes(1000)
+  // :status 200 (7 + 3 + 32 = 42) and x-big: 5 + 1241 + 32 = 1278, 1320 in all: fits 1000 + 320
+  expect(h2_answer(os.net, c, b"\x88" + hpack_field("x-big", "b".repeat(1241), false), true, b"")) == "ok 200 0"
+  // one byte more: 1321
+  expect(h2_answer(os.net, c, b"\x88" + hpack_field("x-big", "b".repeat(1242), false), true, b"")) == "error: protocol error: Get \"http://ADDR/\": stream error: stream ID 1; PROTOCOL_ERROR; http2: response header list larger than advertised limit"
+}
+
+// x/net/http2's Framer (v0.63.0; TestTransportMaxFrameReadSize sets the
+// size the client advertises; task #1800): a frame longer than the
+// client's SETTINGS_MAX_FRAME_SIZE (16384 by default) is a connection
+// error, ErrFrameTooLarge, and the body read fails. Before the fix the
+// client read a 20000 byte DATA frame whole.
+test "an HTTP/2 DATA frame past the client's max frame size fails the body, as x/net/http2's Framer" uses net {
+  let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  expect(h2_answer(os.net, c, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(16384).bytes()))) == "ok 200 16384"
+  expect(h2_answer(os.net, c, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(20000).bytes()))) == "error: protocol error: http2: frame too large"
+  // H2Config.max_read_frame_size raises it (Go's MaxReadFrameSize)
+  let c2 = c.with_h2_config(http.H2Config{max_read_frame_size: 20000})
+  expect(h2_answer(os.net, c2, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(20000).bytes()))) == "ok 200 20000"
+  expect(h2_answer(os.net, c2, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(20001).bytes()))) == "error: protocol error: http2: frame too large"
+}

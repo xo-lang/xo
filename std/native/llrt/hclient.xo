@@ -946,7 +946,10 @@ const P_SMU = 280
 /// takes a stream only then, as grpc-go's transport is ready only after
 /// the server's preface (before it the cap is x/net's assumed 100)
 const P_SEEN = 288
-const P_SIZE = 296 // own: an HTTP/2 connection record's size, not the pool record's
+/// The response header list's cap the client sent in its SETTINGS (task
+/// #1800).
+const P_CFG_HL = 296
+const P_SIZE = 304 // own: an HTTP/2 connection record's size, not the pool record's
 
 /// An exchange on a connection (r's h2, an obj.xo object): the
 /// connection, whether it came from the pool (a failure before an answer
@@ -1074,6 +1077,9 @@ pub fn conn_new(cn: Int, c: Int, roots: Int, kp: Int, kn: Int, cfg: List[Int] = 
   let cw = cfg_at(cfg, 1, 1073741824)
   let mf = cfg_at(cfg, 2, 16384).clamp(16384, 16777215)
   let dt = cfg_at(cfg, 3, 0)
+  // the tenth entry: the response header list cap (http1.client_do)
+  let hl = cfg_at(cfg, 9, 10485760)
+  st(pc, P_CFG_HL, hl)
   st(pc, P_CFG_SW, cfg_at(cfg, 0, 0))
   st(pc, P_CFG_CW, cfg_at(cfg, 1, 0))
   st(pc, P_CFG_DT, dt)
@@ -1089,7 +1095,7 @@ pub fn conn_new(cn: Int, c: Int, roots: Int, kp: Int, kn: Int, cfg: List[Int] = 
   at += h2w.setting(o + at, 2, 0)
   at += h2w.setting(o + at, 4, sw)
   at += h2w.setting(o + at, 5, mf)
-  at += h2w.setting(o + at, 6, 10485760)
+  at += h2w.setting(o + at, 6, hl)
   // net/http's WINDOW_UPDATE: the whole window on top of the default
   at += h2w.winup(o + at, 0, cw)
   st(pc, P_OUT, o)
@@ -1138,6 +1144,13 @@ pub fn h2_cwin(r: rthttp.CResp, def: Int) -> Int {
 pub fn h2_ping_idle(r: rthttp.CResp) -> Int { ld(ld(ld(rec(r), R_H2), X_PC), P_CFG_PI) }
 
 pub fn h2_ping_wait(r: rthttp.CResp) -> Int { ld(ld(ld(rec(r), R_H2), X_PC), P_CFG_PT) }
+
+/// The response header list cap of the exchange r's connection (def when
+/// unset).
+pub fn h2_list_max(r: rthttp.CResp, def: Int) -> Int {
+  let v = ld(ld(ld(rec(r), R_H2), X_PC), P_CFG_HL)
+  if v > 0 { v } else { def }
+}
 
 pub fn h2_dtable(r: rthttp.CResp, def: Int) -> Int {
   let v = ld(ld(ld(rec(r), R_H2), X_PC), P_CFG_DT)

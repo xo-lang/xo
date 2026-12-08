@@ -3517,3 +3517,14 @@ The native server took host() from the target's URL host, empty for an ordinary 
 - Shipped in: not yet released (main only, from 4f1c83115 to this commit; no release holds it)
 
 A client with the default roots has no roots record on wasm, and the four Client methods returned it unchanged. A `with_verify_conn` pin or hook set on such a client was therefore never enforced, which fails open (the connection kept the default full verification, so it was not weaker than the default, but the extra check the caller asked for did not run), and a server name or Verify.None was ignored. They now start from the system's roots with no certificates, which is what a native default client reports.
+
+## 2026-12-08: security: an HTTP/2 client bounds the response header list
+
+- Kind: security
+- Commit: this commit
+- Found by: ds-1's x/net/http2 transport_test.go port (task #1798): TestTransportChecksResponseHeaderListSize's 10 MiB list was accepted (task #1800)
+- Go reference: x/net/http2 v0.63.0 Transport.maxHeaderListSize, Framer.readMetaFrame (MetaHeadersFrame.Truncated), handleResponse's errResponseHeaderListSize
+- Test: native/http "an HTTP/2 response header list past 10 MiB fails" and "with_max_response_header_bytes bounds an HTTP/2 response header list"; native/llrt/hpack "maxlist bounds the decoded header list and keeps the table in step"
+- Shipped in: every release with the HTTP/2 client; the first was not traced
+
+The HTTP/2 client capped each decoded name and value but not the header list, and `with_max_response_header_bytes` bounded only an HTTP/1 head. A server could send a 7 KB block of one-byte indexes into a large dynamic table entry that decoded to far more than the 10 MiB the client advertised (each index into a 4 KiB entry adds 4 KiB), and the client buffered it all. The HPACK decoder now counts the list as RFC 9113 does (name, value and 32 a field) and, past the cap, keeps decoding for the table but keeps no more fields; the response then fails with Go's stream error, `stream error: stream ID N; PROTOCOL_ERROR; http2: response header list larger than advertised limit`. The cap is `with_max_response_header_bytes` plus 320 (Go's adjustHTTP1MaxHeaderSize), or Go's 10 MiB when unset, and the client's SETTINGS_MAX_HEADER_LIST_SIZE now says it. A trailer past the cap keeps the fields within it, as Go's processTrailers. A DATA frame past the client's max frame size was already a connection error ("http2: frame too large"); its test is a guard.

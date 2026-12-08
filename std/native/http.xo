@@ -224,7 +224,8 @@ struct Client {
   max_idle: Int = 0
   /// with_max_response_header_bytes: an HTTP/1 response head's cap in
   /// bytes (Go's Transport.MaxResponseHeaderBytes); 0 the default, 1 MiB
-  /// plus 4096 (decision #764)
+  /// plus 4096 (decision #764). On HTTP/2 it plus 320 caps the header
+  /// list (http1.client_do; 10 MiB when 0, task #1800)
   max_resp_head: Int = 0
   /// with_proxy and with_proxy_for (decision 0617 B): the chooser
   /// http1.client_do asks for each hop's URL, empty for none

@@ -2689,6 +2689,9 @@ fn h2_state(table: Int = 4096, cwin: Int = 1073741824) -> H2State {
 /// The largest response header block (and string) the client decodes:
 /// the 10 MiB of its SETTINGS_MAX_HEADER_LIST_SIZE.
 const H2_MAX_RESP: Int = 10485760
+/// An HTTP/2 response header list's default cap (x/net/http2's 10 << 20,
+/// the SETTINGS_MAX_HEADER_LIST_SIZE the client sends).
+const H2_MAX_LIST: Int = 10485760
 
 /// checkConnHeaders: why HTTP/2 refuses the request's header (names
 /// canonical, each once), "" when it does not.
@@ -2890,6 +2893,8 @@ fn inflow_add(avail: Int, unsent: Int, n: Int) -> (Int, Int, Int) {
 /// keeps it between reads (decision 0404 stage B2).
 pub struct H2X {
   st: H2State
+  /// The response header list's cap (hclient.h2_list_max).
+  list_max: Int = H2_MAX_LIST
   /// The response's trailer fields, [name, value, ...] (decision 0433).
   pub trailers: List[Str] = []
   method: Str
@@ -3190,7 +3195,9 @@ fn (var x: H2X) frame(r: rthttp.CResp, f: Str) -> (Bool, Str) {
 /// when it is malformed (why says how).
 fn (var x: H2X) block_done(r: rthttp.CResp) -> (Bool, Str) {
   x.dec = false
-  let f = x.st.dec.decode_part(x.hb, true, H2_MAX_RESP)
+  // the list past list_max is decoded for the table but not kept
+  // (x/net/http2's readMetaFrame with Framer.MaxHeaderListSize)
+  let f = x.st.dec.decode_part(x.hb, true, H2_MAX_RESP, x.list_max)
   let end = (x.hb_flags & H2F_END_STREAM) != 0
   if f.ok != 1 || f.used != x.hb.len() {
     x.broken = true
@@ -3198,6 +3205,12 @@ fn (var x: H2X) block_done(r: rthttp.CResp) -> (Bool, Str) {
   }
   if x.hb_sid != x.id {
     return (true, "") // another stream's (an old one's trailers): only the table counts
+  }
+  if f.over && !x.headers {
+    // handleResponse's MetaHeadersFrame.Truncated: a stream error (a
+    // truncated trailer keeps the fields within the cap, as Go's
+    // processTrailers)
+    return (false, "stream error: stream ID ${x.id}; PROTOCOL_ERROR; http2: response header list larger than advertised limit")
   }
   if x.headers {
     // trailers (decision 0433): the fields a trailer may carry, kept
@@ -3414,6 +3427,7 @@ pub fn h2_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names0: Li
   }
   let (cv, has_c) = h2_field(names, values, "Connection")
   var x = H2X{st: st, method: method, body: hclient.h2_body(r), off: 0, close: has_c && cv == "close", out: "", res: CC_OK, why: "", broken: false, goaway: false, goaway_last: 0, goaway_code: 0, goaway_debug: "", ping_idle: hclient.h2_ping_idle(r), ping_wait: hclient.h2_ping_wait(r), id: 0, swin: 0, sin_avail: 0, sin_unsent: 0, headers: false, ended: false, seen: false, refused: false, hb: "", hb_on: false, hb_flags: 0, hb_sid: 0, dec: false, status: 0}
+  x.list_max = hclient.h2_list_max(r, H2_MAX_LIST)
   x.st.enc.set_sizes(x.st.sizes)
   x.st.sizes = ""
   x.src = src
@@ -5836,11 +5850,30 @@ pub fn copy_on_redirect(ihost: Str, dhost: Str) -> Bool {
   d.len() > i.len() + 1 && d.ends_with("." + i)
 }
 
+/// cfg (an H2Config list, hclient.cl_start) with the response header list
+/// cap as its tenth entry when max_head is set (task #1800).
+fn h2cfg_with_list(cfg: List[Int], max_head: Int) -> List[Int] {
+  if max_head <= 0 {
+    return cfg
+  }
+  var out = cfg
+  while out.len() < 9 {
+    out.push(0)
+  }
+  out.push(max_head + 320)
+  out
+}
+
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
 pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0) -> CResult {
   // the response head cap: Client.with_max_response_header_bytes, MAX_HEAD
   // when 0 (Go's Transport.MaxResponseHeaderBytes; decision #764)
   let head_cap = if max_head > 0 { max_head } else { MAX_HEAD }
+  // an HTTP/2 response's header list cap, the H2Config list's tenth
+  // entry: Go's Transport.maxHeaderListSize takes MaxResponseHeaderBytes
+  // plus 320 (adjustHTTP1MaxHeaderSize: 10 fields of 32 each), 10 MiB
+  // when unset (hclient.cl_start's default; task #1800)
+  let h2cfg = h2cfg_with_list(h2cfg, max_head)
   if !valid_method(m) {
     return cfail(1, "net/http: invalid method " + go_quote(m))
   }

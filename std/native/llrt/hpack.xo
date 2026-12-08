@@ -331,13 +331,22 @@ pub struct Fields {
   pub lens: List[Int]
   /// No representation of the block was decoded yet.
   pub first: Bool
+  /// The fields passed maxlist: those from the one that crossed it on
+  /// are decoded (the table kept in step) but not in data and lens, as
+  /// x/net/http2's readMetaFrame turns the decoder's emit off
+  /// (MetaHeadersFrame.Truncated).
+  pub over: Bool = false
 }
 
 /// Decodes the whole field representations of blk, the next part of a
 /// header block (hpack.Decoder.Write, xo_h2.c's hp_decode_part): first
 /// is set while no representation of the block was decoded (a table
-/// size update must come first), maxstr bounds a string.
-pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
+/// size update must come first), maxstr bounds a string. maxlist, when
+/// above 0, bounds this call's header list (each field's name, value and
+/// 32, RFC 9113 section 6.5.2): past it the fields are decoded but not
+/// kept (Fields.over), so a block of one-byte indexes into a large table
+/// entry cannot grow data past the limit.
+pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int, maxlist: Int = 0) -> Fields {
   let b = blk.bytes()
   let n = b.len()
   let st = hpack_tables.STATIC_TEXT
@@ -345,6 +354,8 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
   var data = ""
   var lens: List[Int] = []
   var used = 0
+  var listsz = 0
+  var over = false
   var i = 0
   while i < n {
     let start = i
@@ -353,31 +364,39 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
       // an indexed field
       let (g, idx, j) = get_int(b, n, i, 7)
       if g < 0 {
-        return Fields{ok: 1, used: start, data: data, lens: lens, first: first}
+        return Fields{ok: 1, used: start, data: data, lens: lens, first: first, over: over}
       }
       if g == 0 || idx <= 0 {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
       if idx <= 61 {
         let (off, kn, vn) = static_at(idx)
         // maxstr bounds the name and the value of a field taken from the
         // table too: net/http2/hpack's callEmit checks both (task #1494)
         if maxstr > 0 && (kn > maxstr || vn > maxstr) {
-          return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+          return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
         }
-        data = rt.rs_append_bytes(data, st, off, off + kn + vn, 0)
-        lens.push(kn | (vn << 32))
+        listsz += kn + vn + 32
+        over = over || (maxlist > 0 && listsz > maxlist)
+        if !over {
+          data = rt.rs_append_bytes(data, st, off, off + kn + vn, 0)
+          lens.push(kn | (vn << 32))
+        }
       } else if idx - 62 < d.t.count() {
         let e = d.t.nv.len() - 1 - (idx - 62)
         let nv = d.t.nv[e]
         let nl = d.t.nl[e]
         if maxstr > 0 && (nl > maxstr || nv.len() - nl > maxstr) {
-          return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+          return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
         }
-        data = rt.rs_append(data, nv)
-        lens.push(nl | ((nv.len() - nl) << 32))
+        listsz += nv.len() + 32
+        over = over || (maxlist > 0 && listsz > maxlist)
+        if !over {
+          data = rt.rs_append(data, nv)
+          lens.push(nl | ((nv.len() - nl) << 32))
+        }
       } else {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
       first = false
       used = j
@@ -387,14 +406,14 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
     if (c & 0xe0) == 0x20 {
       // a dynamic table size update: at the start of a block only
       if !first && d.t.size > 0 {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
       let (g, v, j) = get_int(b, n, i, 5)
       if g < 0 {
-        return Fields{ok: 1, used: start, data: data, lens: lens, first: first}
+        return Fields{ok: 1, used: start, data: data, lens: lens, first: first, over: over}
       }
       if g == 0 || v < 0 || v > d.limit {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
       d.t.set_max(v)
       first = false
@@ -406,38 +425,41 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
     let indexing = (c & 0xc0) == 0x40
     let (g, idx, j0) = get_int(b, n, i, if indexing { 6 } else { 4 })
     if g < 0 {
-      return Fields{ok: 1, used: start, data: data, lens: lens, first: first}
+      return Fields{ok: 1, used: start, data: data, lens: lens, first: first, over: over}
     }
     if g == 0 || idx < 0 {
-      return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
     }
     // both strings whole before either is decoded (GO-2023-1571, Go's
     // fix): a field cut across fragments is decoded once, when its last
     // byte arrives, not again for every CONTINUATION
     let (gn, jv) = if idx == 0 { str_end(b, n, j0, maxstr) } else { (1, j0) }
     if gn < 0 {
-      return Fields{ok: 1, used: start, data: data, lens: lens, first: first}
+      return Fields{ok: 1, used: start, data: data, lens: lens, first: first, over: over}
     }
     if gn == 0 {
-      return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
     }
     let (gv, _) = str_end(b, n, jv, maxstr)
     if gv < 0 {
-      return Fields{ok: 1, used: start, data: data, lens: lens, first: first}
+      return Fields{ok: 1, used: start, data: data, lens: lens, first: first, over: over}
     }
     if gv == 0 {
-      return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
     }
-    let mark = data.len()
+    // once over, the literal is decoded into a scratch string: only the
+    // table keeps it
+    var buf = if over { "" } else { data }
+    let mark = buf.len()
     var j = j0
     if idx == 0 {
-      let (g2, d2, j2) = get_str(b, n, j, data, maxstr)
-      data = d2
+      let (g2, d2, j2) = get_str(b, n, j, buf, maxstr)
+      buf = d2
       if g2 < 0 {
-        return Fields{ok: 1, used: start, data: raw.str_slice(data, 0, mark), lens: lens, first: first}
+        return Fields{ok: 1, used: start, data: if over { data } else { raw.str_slice(buf, 0, mark) }, lens: lens, first: first, over: over}
       }
       if g2 == 0 {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
       j = j2
     } else if idx <= 61 {
@@ -445,37 +467,46 @@ pub fn (var d: Dec) decode_part(blk: Str, first0: Bool, maxstr: Int) -> Fields {
       // the literal's name comes from the table: maxstr bounds it too
       // (net/http2/hpack's callEmit; task #1494)
       if maxstr > 0 && kn > maxstr {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
-      data = rt.rs_append_bytes(data, st, off, off + kn, 0)
+      buf = rt.rs_append_bytes(buf, st, off, off + kn, 0)
     } else if idx - 62 < d.t.count() {
       let e = d.t.nv.len() - 1 - (idx - 62)
       if maxstr > 0 && d.t.nl[e] > maxstr {
-        return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+        return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
       }
-      data = rt.rs_append_bytes(data, d.t.nv[e].bytes(), 0, d.t.nl[e], 0)
+      buf = rt.rs_append_bytes(buf, d.t.nv[e].bytes(), 0, d.t.nl[e], 0)
     } else {
-      return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
     }
-    let nlen = data.len() - mark
-    let (g3, d3, j3) = get_str(b, n, j, data, maxstr)
-    data = d3
+    let nlen = buf.len() - mark
+    let (g3, d3, j3) = get_str(b, n, j, buf, maxstr)
+    buf = d3
     if g3 < 0 {
-      return Fields{ok: 1, used: start, data: raw.str_slice(data, 0, mark), lens: lens, first: first}
+      return Fields{ok: 1, used: start, data: if over { data } else { raw.str_slice(buf, 0, mark) }, lens: lens, first: first, over: over}
     }
     if g3 == 0 {
-      return Fields{ok: 0, used: used, data: data, lens: lens, first: first}
+      return Fields{ok: 0, used: used, data: data, lens: lens, first: first, over: over}
     }
-    let vlen = data.len() - mark - nlen
-    lens.push(nlen | (vlen << 32))
+    let vlen = buf.len() - mark - nlen
+    listsz += nlen + vlen + 32
+    let was = over
+    over = over || (maxlist > 0 && listsz > maxlist)
+    if !over {
+      lens.push(nlen | (vlen << 32))
+    }
+    if !was {
+      // the crossing field's bytes stay at data's end with no lens entry
+      data = buf
+    }
     if indexing {
-      d.t.add(raw.str_slice(data, mark, mark + nlen + vlen), nlen)
+      d.t.add(raw.str_slice(buf, mark, mark + nlen + vlen), nlen)
     }
     first = false
     used = j3
     i = j3
   }
-  Fields{ok: 1, used: used, data: data, lens: lens, first: first}
+  Fields{ok: 1, used: used, data: data, lens: lens, first: first, over: over}
 }
 
 // ---------------------------------------------------------------------------

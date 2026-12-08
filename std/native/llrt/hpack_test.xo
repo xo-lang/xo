@@ -643,3 +643,29 @@ test "the HPACK rows catch a wrong answer: every corrupted want differs (task #1
   }
 }
 // END scripts/httpgotests hpack rows
+
+// task #1800: maxlist bounds the header list (name, value and 32 a
+// field). A block of one-byte indexes into a 2 KiB table entry stops
+// growing data at the cap (the fields after it are decoded for the
+// table, not kept), and the table stays in step: the next block decodes
+// the same entry.
+test "maxlist bounds the decoded header list and keeps the table in step" {
+  let big = "a".repeat(1024)
+  // a literal with incremental indexing of a new name (1024 bytes each,
+  // 7-bit length 127 then 897 as 0x81 0x07), then 99 indexes of it (62)
+  var bb = b"\x40\x7f\x81\x07" + big.bytes() + b"\x7f\x81\x07" + big.bytes()
+  for _ in 0..99 {
+    bb = bb + b"\xbe"
+  }
+  let b = raw.str_at(raw.bytes_addr(bb), bb.len())
+  var d = decoder(4096)
+  let f = d.decode_part(b, true, 1 << 20, 3 * 2080)
+  expect((f.ok, f.used, f.over, f.lens.len())) == (1, b.bytes().len(), true, 3)
+  // the crossing field's bytes may stay at the end: at most one field past
+  expect(f.data.len() <= 4 * 2048) == true
+  let g = d.decode_part(raw.str_at(raw.bytes_addr(b"\xbe"), 1), true, 1 << 20, 3 * 2080)
+  expect((g.ok, g.over, g.lens.len(), g.data.len())) == (1, false, 1, 2048)
+  // no cap: all 100
+  var d2 = decoder(4096)
+  expect(d2.decode_part(b, true, 1 << 20).lens.len()) == 100
+}

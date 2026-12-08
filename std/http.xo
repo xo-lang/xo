@@ -835,7 +835,12 @@ fn (c: Client) with_max_idle_per_host(n: Int) -> Client
 /// Transport.MaxResponseHeaderBytes): the request fails with `net/http:
 /// server response headers exceeded N bytes; aborted`. 0 or less is the
 /// default, 1052672 (1 MiB plus 4096, the server's own cap), a deliberate
-/// difference from Go's 10 MiB (decision #764).
+/// difference from Go's 10 MiB (decision #764). On HTTP/2, n plus 320 caps
+/// the response's header list (each field's name, value and 32, as Go's
+/// Transport.maxHeaderListSize), sent as SETTINGS_MAX_HEADER_LIST_SIZE; a
+/// response past it fails with `stream error: stream ID N;
+/// PROTOCOL_ERROR; http2: response header list larger than advertised
+/// limit`. Unset, the HTTP/2 cap is Go's 10 MiB.
 fn (c: Client) with_max_response_header_bytes(n: Int) -> Client
 /// The client dialing addr for every request (Go's Transport.DialContext to one address): `host:port`, or
 /// `unix:PATH` for a Unix domain socket; the URL still gives the Host header, :authority and the TLS name. No proxy
