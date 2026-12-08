@@ -5,8 +5,45 @@
 // harness is scripts/mysql-diff.sh (scripts/mysqldiff), the fake server is
 // std/native/llrt/mysql_test.xo's, and neither is needed below.
 //
+// The two rows below run: the DSN's readTimeout against a listening socket
+// that never speaks, and a NULL DATETIME scanned through std/sql (the mysql
+// result decoding that answers it is ds-2's fake-server file).
+
+use std/sql
+use std/sqlite
+
+// go: TestConnectorTimeoutsDuringOpen
+test "the DSN's readTimeout bounds the open, as go-sql-driver's TestConnectorTimeoutsDuringOpen" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      os.clock.sleep(2s)
+      c.close()
+    })
+    let start = os.clock.now()
+    let r = sql.open(os.net, "mysql", "u:p@tcp(${addr})/db?readTimeout=50ms", max_open: 1)
+    let elapsed = os.clock.now() - start
+    l.close()
+    s.cancel()
+    expect(r.is_ok()) == false
+    expect(elapsed < 5s) == true
+  }
+}
+
+// go: TestScanNullTime
+test "a NULL DATETIME scans as none, as database/sql's NullTime (TestScanNullTime)" uses (net, fs) {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), ":memory:", max_open: 1).or_fault("open")
+  db.exec("CREATE TABLE t(d DATETIME)", []).or_fault("create")
+  db.exec("INSERT INTO t(d) VALUES (NULL)", []).or_fault("insert")
+  let rows = db.query("SELECT d FROM t", []).or_fault("query")
+  expect(rows[0].time_opt("d")?) == None
+}
+
+//
 // go-sql-driver hooks and configuration objects:
-// go: TestBeforeConnect, TestCloneConfig, TestErrorsSetLogger, TestDialUnknownError, TestDSNServerPubKeyQueryEscape, TestConnectorTimeoutsDuringOpen
+// go: TestBeforeConnect, TestCloneConfig, TestErrorsSetLogger, TestDialUnknownError, TestDSNServerPubKeyQueryEscape
 // BeforeConnect is not planned: settings come from the DSN and open's
 // arguments, dialing through its Net (decision 0278;
 // scripts/stdaudit/map.txt). Config.Clone is not planned: the DSN is a
@@ -14,12 +51,10 @@
 // dial hooks (RegisterDial, DialContextFunc) are not planned: open dials
 // through the Net it is given, and a test world FakeNet stands in, so an
 // unknown dial error arrives as a SqlErr. server_pub_key is a Bytes open
-// argument, not a DSN string with a query escaping to test. open has no
-// timeout argument: a caller bounds it with task.with_timeout
-// (spec/std.md:486), where Go's connector reads Config.Timeout.
+// argument, not a DSN string with a query escaping to test.
 //
 // database/sql conversions:
-// go: TestCheckNamedValue, TestValuerWithValueReceiverGivenNilValue, TestScanNullTime
+// go: TestCheckNamedValue, TestValuerWithValueReceiverGivenNilValue
 // NamedValue checking and the driver.Valuer interface do not exist: std/sql's
 // named() takes Map[Str, SqlValue] already converted and a Valuer is
 // std/prelude.SqlRow (scripts/stdaudit/map.txt:266): there is no interface
@@ -33,6 +68,10 @@
 // between rows; std/sql decodes each row into SqlValue values, with no
 // slice to share. AtomicError is the driver's connection-level atomic last
 // error; std returns each failure as its call's SqlErr. ExecMultipleResults
-// reads go-sql-driver's Result.AllRowsAffected and AllLastInsertIds for a
-// two-statement exec; std/sql's ExecResult holds one rows_affected and one
-// last_insert_id (no per-statement lists).
+// reads go-sql-driver's Result.AllRowsAffected and AllLastInsertIds, a list
+// per statement. std handles multi-statement execs (multiStatements=true;
+// query_all returns every result set, spec/std.md and mysql.xo's read
+// loop, and scripts/mysqldiff/multi.txt runs INSERT;INSERT and two SELECTs
+// against go-sql-driver), but ExecResult holds the last statement's
+// counts (mysql.xo's exec_result: "The last statement's counts"), with no
+// per-statement list to assert.
