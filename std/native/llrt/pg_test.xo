@@ -18,11 +18,13 @@ use std/uuid
 // NULL, bytea empty and raw, int2/4/8 limits, float4 and float8's NaN and
 // both infinities, jsonb with unicode, timestamp and timestamptz with
 // fractional seconds and offsets, timestamp infinities, text and bool
-// arrays with NULL), compared with pgx's own output by scripts/pg-diff.sh
-// on postgres:17 and 14 and over verify-full TLS (std/evidence/sql/interop).
+// arrays with NULL, inet and cidr both families and arrays, macaddr and
+// macaddr8), compared with pgx's own output by scripts/pg-diff.sh on
+// postgres:17 and 14 and over verify-full TLS (std/evidence/sql/interop).
 // go: TestBoolCodec TestByteaCodec TestInt2Codec TestInt4Codec
 //   TestInt8Codec TestFloat4Codec TestFloat8Codec TestJSONCodec
-//   TestTimestampCodec TestTimestamptzCodec TestArrayCodec
+//   TestTimestampCodec TestTimestamptzCodec TestArrayCodec TestInetCodec
+//   TestMacaddrCodec
 
 test "connection strings: what is refused" {
   expect(config("host=x sslmode=disable").err()) == Some(sql.SqlErr.Param(msg: "user is required: no environment is read"))
