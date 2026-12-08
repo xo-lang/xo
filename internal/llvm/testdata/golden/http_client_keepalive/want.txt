@@ -18,6 +18,6 @@ after no content: 200 "ok" conns=4
 server drops idle: 200 "drop" conns=4
 after drop: 200 "ok" conns=5
 request close: 200 conns=5
-after request close: 200 conns=5
-post: 200 "ok" conns=5
+after request close: 200 conns=6
+post: 200 "ok" conns=6
 --- stderr
