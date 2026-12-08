@@ -1072,3 +1072,85 @@ test "many tasks query the pool at once, as pgxpool's concurrent load" uses (fs,
 // release (lifetime_closed=1, open=0), where pgxpool's counters keep one
 // open and in use; the same scenario's divergence is measured by
 // scripts/pgpool-diff.sh and recorded as by design in #1806.
+
+// go: TestPoolSendBatch
+test "a batch of two selects answers both, as pgxpool's TestPoolSendBatch" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolbatch.db", max_open: 2, max_idle: 2, max_lifetime: 0s).or_fault("open")
+  let rs = db.batch([sql.BatchQuery{query: "SELECT 1"}, sql.BatchQuery{query: "SELECT 2"}]).or_fault("batch")
+  expect(rs.len()) == 2
+  expect(rs[0].rows()[0].values()) == [sql.SqlValue.Integer(n: 1)]
+  expect(rs[1].rows()[0].values()) == [sql.SqlValue.Integer(n: 2)]
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+}
+
+// go: TestConnCopyFrom
+test "copy_from on a held connection writes its rows, as pgxpool's TestConnCopyFrom" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:conncopy.db", max_open: 2, max_idle: 2, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE t (a INTEGER, b TEXT)").or_fault("create")
+  let c = db.conn().or_fault("conn")
+  let rows = [[sql.int(0), sql.str("abc")], [sql.SqlValue.Null, sql.SqlValue.Null]]
+  let idx = Mutex[Int].new(0)
+  let n = c.copy_from("t", ["a", "b"], fn() -> List[sql.SqlValue]? ! sql.SqlErr {
+    let i = idx.with(fn(var v) { let i = v; v += 1; i })
+    if i < rows.len() { Some(rows[i]) } else { None }
+  }).or_fault("copy")
+  c.close()
+  expect(n) == 2
+  expect(vals(db.query("SELECT a, b FROM t ORDER BY a").or_fault("query"))) == [[sql.SqlValue.Null, sql.SqlValue.Null], [sql.SqlValue.Integer(n: 0), sql.SqlValue.Text(s: "abc")]]
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+}
+
+// go: TestPoolCopyFrom
+test "copy_from on the pool writes its rows, as pgxpool's TestPoolCopyFrom" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolcopy.db", max_open: 2, max_idle: 2, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE t (a INTEGER, b TEXT)").or_fault("create")
+  let rows = [[sql.int(1), sql.str("pool")], [sql.SqlValue.Null, sql.SqlValue.Null]]
+  let idx = Mutex[Int].new(0)
+  let n = db.copy_from("t", ["a", "b"], fn() -> List[sql.SqlValue]? ! sql.SqlErr {
+    let i = idx.with(fn(var v) { let i = v; v += 1; i })
+    if i < rows.len() { Some(rows[i]) } else { None }
+  }).or_fault("copy")
+  expect(n) == 2
+  expect(vals(db.query("SELECT a, b FROM t ORDER BY a").or_fault("query"))) == [[sql.SqlValue.Null, sql.SqlValue.Null], [sql.SqlValue.Integer(n: 1), sql.SqlValue.Text(s: "pool")]]
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+}
+
+// go: TestTxCopyFrom
+test "copy_from in a transaction writes its rows, as pgxpool's TestTxCopyFrom" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:txcopy.db", max_open: 2, max_idle: 2, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE t (a INTEGER, b TEXT)").or_fault("create")
+  let tx = db.begin().or_fault("begin")
+  let rows = [[sql.int(2), sql.str("tx")], [sql.SqlValue.Null, sql.SqlValue.Null]]
+  let idx = Mutex[Int].new(0)
+  let n = tx.copy_from("t", ["a", "b"], fn() -> List[sql.SqlValue]? ! sql.SqlErr {
+    let i = idx.with(fn(var v) { let i = v; v += 1; i })
+    if i < rows.len() { Some(rows[i]) } else { None }
+  }).or_fault("copy")
+  tx.commit().or_fault("commit")
+  expect(n) == 2
+  expect(vals(db.query("SELECT a, b FROM t ORDER BY a").or_fault("query"))) == [[sql.SqlValue.Null, sql.SqlValue.Null], [sql.SqlValue.Integer(n: 2), sql.SqlValue.Text(s: "tx")]]
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+}
+
+// go: TestPoolAcquireUnlimitedLifetimeDoesNotExpire, TestPoolAcquireWithMaxConnsEqualsMaxInt32
+// Both run in scripts/pgpool-diff.sh's pool.txt (a lifetime of 0 never
+// expires a connection; max_conns at max int32 is accepted and one
+// acquire/release leaves the pool consistent), the script's steps 47 to
+// 60, which gopool and xopool print identically.
+//
+// go: TestPoolSendBatchBeginTx, TestPoolSendBatchTxIsNilWithoutBeginTx, TestConnSendBatchBeginTx, TestPoolSendBatchBeginTxCloseAgainAfterCommit, TestPoolSendBatchBeginTxAcquireError, TestPoolSendBatchBeginTxRollbackAfterQueryError, TestPoolSendBatchBeginTxReleasesConnWhenBeginFails, TestPoolSendBatchBatchCloseTwice, TestPoolAcquireChecksIdleConns
+// No BatchResults handle: std/sql's batch returns its result sets, so
+// there is no BeginTx that turns the rest of a batch into a transaction,
+// no Close on it, no tx-is-nil state, no AcquireError (grep: no
+// BatchResults in std/sql.xo or spec/std.md). AcquireChecksIdleConns
+// terminates idle backends with pg_terminate_backend and expects acquire
+// to replace them; std/sql's pool has no background check and no
+// termination API (grep: no terminate in std/sql.xo).
