@@ -3499,8 +3499,10 @@ logged in a test reaches the real standard error.
 
 **Resource budgets** (decision 0173). `task.with_budget` bounds the work
 of a call, typically a dependency's, against compute and memory denial of
-service: `cpu` is running time (time its tasks spend outside blocking
-waits, measured on the real monotonic clock, also under a `FakeClock`),
+service: `cpu` is the CPU time its tasks use
+(user and system, on each thread's CPU clock, outside blocking waits,
+also under a `FakeClock`; on wasm running time on the monotonic clock;
+Windows' thread times move in 15.6 ms ticks; decision 0805),
 `alloc` is bytes allocated, and `steps` counts loop iterations and calls,
 a deterministic unit. The budget covers every task started inside the
 call, wherever it is started, and nested budgets all apply. Code polls

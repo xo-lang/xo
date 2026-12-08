@@ -5,8 +5,9 @@
 // charges. The generated code of a program that calls with_budget polls
 // (tick) at the start of every loop iteration and at the entry of every
 // function of the program's own modules. Every QUANTUM polls a context
-// charges its steps, its running time (monotonic time outside waits:
-// pause and resume bracket them), and the bytes its thread's heap
+// charges its steps, its CPU time (its thread's CPU clock outside waits,
+// ADR 0805: pause and resume bracket the waits, pool.yield_budgeted
+// carries the mark across a yield), and the bytes its thread's heap
 // allocated to its budget and the budgets enclosing it; a passed ceiling
 // cancels the budget's scope, and the poll unwinds the context like a
 // cancellation point. A task started under a budget works under it (the
@@ -143,7 +144,7 @@ pub fn mark(c: Int) {
   let h = obj.heap()
   // the allocated bytes are counted from now on (alloc.xo COUNT)
   heapos.counting_on(h)
-  st(c, ctx.C_BUD_RUN, sysio.mono_ns())
+  st(c, ctx.C_BUD_RUN, sysio.thread_cpu_ns())
   st(c, ctx.C_BUD_HEAP, h)
   st(c, ctx.C_BUD_AMARK, ld(h, H_ABYTES))
 }
@@ -154,7 +155,7 @@ pub fn mark(c: Int) {
 /// (a wait, the end of a budget).
 pub fn charge(c: Int, check: Bool) {
   let steps = ld(c, ctx.C_BUD_Q) - ld(c, ctx.C_BUD_LEFT)
-  let now = sysio.mono_ns()
+  let now = sysio.thread_cpu_ns()
   let run = now - ld(c, ctx.C_BUD_RUN)
   let h = obj.heap()
   let alloc = if h == ld(c, ctx.C_BUD_HEAP) { ld(h, H_ABYTES) - ld(c, ctx.C_BUD_AMARK) } else { 0 }

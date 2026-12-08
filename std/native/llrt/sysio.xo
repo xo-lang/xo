@@ -369,6 +369,30 @@ pub fn mono_ns() -> Int {
   clock_read(false, rt.tlocal_addr().wrapping_add(TLS_CLOCK_AT))
 }
 
+/// The calling thread's CPU time in nanoseconds, user and system, for
+/// task budgets' cpu (ADR 0805): Linux and FreeBSD
+/// clock_gettime(CLOCK_THREAD_CPUTIME_ID), macOS clock_gettime_nsec_np of
+/// the same clock, Windows GetThreadTimes (100 ns units that move on the
+/// 15.6 ms tick). Not linked on wasm, whose budgets the wasm runtime
+/// charges on the monotonic clock (WASI has no thread CPU clock). Only
+/// differences of two reads on one thread mean anything.
+pub fn thread_cpu_ns() -> Int {
+  if target.os == TargetOs.Darwin {
+    return sys_darwin.clock_gettime_nsec_np(darwin.CLOCK_THREAD_CPUTIME_ID)
+  }
+  if target.os == TargetOs.Windows {
+    // words 4 to 6 of the thread local table: the scheduler's scratch and
+    // the monotonic clock's, neither in use across this call
+    return windows.thread_cpu_ns(rt.tlocal_addr().wrapping_add(TLS_CLOCK_AT - 8))
+  }
+  // linux.clock_gettime maps the id to FreeBSD's (14) there
+  let r = linux.clock_ns(3, rt.tlocal_addr().wrapping_add(TLS_CLOCK_AT))
+  if r < 0 {
+    return mono_ns()
+  }
+  r
+}
+
 /// A coarse monotonic clock in nanoseconds, for limits of seconds (the
 /// shield's 5 s, ctx.shield_begin): on Linux CLOCK_MONOTONIC_COARSE through
 /// the vDSO, the kernel's last tick time (a few milliseconds behind) read

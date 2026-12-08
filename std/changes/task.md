@@ -1,5 +1,19 @@
 # std/task changes
 
+## 2026-12-08: behavior: a budget's cpu is thread CPU time (ADR 0805)
+
+- Kind: behavior
+- Commit: this commit
+- Found by: task #1764 (TestFrontCacheAcrossPrograms: std CPU-budget guards
+  passed their ceilings on a loaded host)
+- Change: `cpu` charges each thread's CPU clock (Linux and FreeBSD
+  CLOCK_THREAD_CPUTIME_ID, macOS clock_gettime_nsec_np, Windows
+  GetThreadTimes) instead of the monotonic clock; a preemption or yield
+  carries the stretch's mark to the resuming thread, so other tasks' slices
+  are not charged; wasm keeps the monotonic clock
+- Test: golden task_budget_thread_cpu (XO_THREADS=1, sixteen spinning
+  siblings: "exceeded cpu" before, "within the budget" after)
+
 ## 2026-12-08: test: Go's context and sync test shapes run through std/task (task #1736)
 
 - Kind: test

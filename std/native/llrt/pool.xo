@@ -1874,7 +1874,7 @@ pub fn preempt() {
     let _d = rt.slot_add[Int](rt.static_word(W_PREEMPT), 0, -1, RELEASE)
   }
   stat(ST_PREEMPT)
-  sched.fiber_yield(f)
+  yield_budgeted(f)
 }
 
 // ---------------------------------------------------------------------------
@@ -2058,7 +2058,7 @@ pub fn async_park() {
   }
   stat(ST_PREEMPT)
   rt.mem_store(w, W_ASYNC, 1, 8)
-  sched.fiber_yield(f)
+  yield_budgeted(f)
 }
 
 /// Whether fiber f, running on worker w, holds what an asynchronous
@@ -2253,7 +2253,7 @@ pub fn async_signal(uc: Int) {
   }
   stat(ST_PREEMPT)
   rt.mem_store(w, W_ASYNC, 1, 8)
-  sched.fiber_yield(f)
+  yield_budgeted(f)
 }
 
 // ---------------------------------------------------------------------------
@@ -3022,6 +3022,25 @@ pub fn det_point() {
   }
 }
 
+/// sched.fiber_yield(f) for the running context's budget (ADR 0805): a
+/// stretch's mark (C_BUD_RUN) is the thread's CPU clock, and a yield may
+/// resume the fiber on another thread after other fibers ran on this
+/// one, so the mark becomes the CPU time the stretch used before the
+/// yield and, after it, a mark on the resuming thread's clock with that
+/// time already used: the same flip on each side. A paused stretch (a
+/// wait, an inline task) has nothing to carry.
+fn yield_budgeted(f: Int) {
+  let c = rt.tlocal_get(0)
+  let bud = c != 0 && rt.mem_load(c, layout.C_BUD, 8) != 0 && rt.mem_load(c, layout.C_BUD_PAUSED, 4) == 0
+  if bud {
+    rt.mem_store(c, layout.C_BUD_RUN, sysio.thread_cpu_ns() - rt.mem_load(c, layout.C_BUD_RUN, 8), 8)
+  }
+  sched.fiber_yield(f)
+  if bud {
+    rt.mem_store(c, layout.C_BUD_RUN, sysio.thread_cpu_ns() - rt.mem_load(c, layout.C_BUD_RUN, 8), 8)
+  }
+}
+
 pub fn yield_now() {
   let w = rt.tlocal_get(TLS_W)
   let f = rt.tlocal_get(TLS_FIB)
@@ -3029,7 +3048,7 @@ pub fn yield_now() {
     return
   }
   rt.mem_store(w, W_ASYNC, 2, 8)
-  sched.fiber_yield(f)
+  yield_budgeted(f)
 }
 
 /// Takes the pool's lock (record p's word 0), marking it held by this

@@ -1,0 +1,48 @@
+// ADR 0805: a task budget's cpu is the CPU time its tasks use, per
+// thread, not the wall time they hold a thread. On one thread
+// (env.txt XO_THREADS=1) a budgeted call does a small fixed job while
+// sixteen sibling tasks spin until it ends: preemption runs them in
+// turn, so the call's wall time is many times its CPU time. Charged on
+// the monotonic clock (before ADR 0805) the siblings' slices passed the
+// 250 ms ceiling ("exceeded cpu"); charged on the thread's CPU clock,
+// with the mark carried across each yield (pool.xo yield_budgeted), the
+// call stays within it. On wasm budgets keep the monotonic clock
+// (want_wasm.txt: exceeded cpu).
+use std/task
+
+fn work(n: Int) -> Int {
+  var s = 0
+  for i in 0..n {
+    s = (s + i * i) % 1000003
+  }
+  s
+}
+
+fn main(os: Os) {
+  let done = Atomic[Bool].new(false)
+  let started = Chan[()].new(16)
+  scope s {
+    for _ in 0..16 {
+      s.spawn_background(fn() {
+        started.send(())
+        var k = 0
+        while !done.get() {
+          k = (k + 1) % 7
+        }
+      })
+    }
+    // every sibling runnable before the budget starts
+    for _ in 0..16 {
+      let _ = started.recv()
+    }
+    let r = task.with_budget(os.clock, task.budget(cpu: 250ms), fn() -> Int ! Str {
+      work(40000000)
+    })
+    done.set(true)
+    match r {
+      Ok(_) => os.stdio.println("within the budget")
+      Err(task.Budgeted.Exceeded(resource)) => os.stdio.println("exceeded ${resource}")
+      Err(task.Budgeted.Failed(e)) => os.stdio.println("failed ${e}")
+    }
+  }
+}

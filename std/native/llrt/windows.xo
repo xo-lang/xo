@@ -429,6 +429,17 @@ pub fn clock_ns(a: Int) -> Int {
   rt.mem_load(a, 0, 8).wrapping_sub(116444736000000000).wrapping_mul(100)
 }
 
+/// The calling thread's CPU time in nanoseconds (GetThreadTimes' kernel
+/// and user times, ADR 0805), through the 24 bytes of scratch at a.
+pub fn thread_cpu_ns(a: Int) -> Int {
+  // GetCurrentThread's pseudo handle; creation and exit times share the
+  // word at a (unread), the kernel and user times at a + 8 and a + 16
+  if Int(sys_windows.GetThreadTimes(-2, a, a, a + 8, a + 16)) == 0 {
+    return mono_ns(a)
+  }
+  (rt.mem_load(a, 8, 8) + rt.mem_load(a, 16, 8)).wrapping_mul(100)
+}
+
 /// QueryPerformanceCounter in nanoseconds (as xo_win.c's clock_gettime
 /// of CLOCK_MONOTONIC did), the counter through the 8 bytes of scratch at
 /// a (16 bytes). The frequency is read once and kept in word 2 of

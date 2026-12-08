@@ -37,6 +37,9 @@ pub const CLOCK_MONOTONIC: Int = 6
 /// (CLOCK_MONOTONIC goes through gettimeofday and costs several times as
 /// much); it stops while the Mac sleeps, as Go's nanotime does.
 pub const CLOCK_UPTIME_RAW: Int = 8
+/// CLOCK_THREAD_CPUTIME_ID: the calling thread's CPU time, user and
+/// system (ADR 0805).
+pub const CLOCK_THREAD_CPUTIME_ID: Int = 16
 
 /// The calling thread's errno.
 pub fn errno() -> Int { rt.mem_load(sys_darwin.__error(), 0, 4) }

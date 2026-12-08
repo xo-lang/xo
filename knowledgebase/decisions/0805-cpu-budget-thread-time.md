@@ -1,7 +1,9 @@
 # 0805: task.budget(cpu:) charges the thread's CPU time, not wall running time
 
-Status: Proposed (xo-lang-1, 2026-12-08; task #1765, for the owner;
-found by #1764)
+Status: Accepted (owner, 2026-12-08, xw decision #799; xo-lang-1, task
+#1765; found by #1764). Built: sysio.thread_cpu_ns, budget.mark and
+charge, pool.yield_budgeted (the mark carried across a preemption or
+yield); test golden task_budget_thread_cpu.
 
 ## Context
 
