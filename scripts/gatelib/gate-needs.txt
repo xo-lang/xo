@@ -23,6 +23,7 @@ goldenasm	light	^compiler/arm64/.*\.xo$	-	an arm64 isel change moved the fib/sie
 tsanmaps	light	^compiler/ssa/(borrow|rc)[^/]*\.xo$	-	a borrow or RC rule change failed TestTSanSharedMaps and the conc goldens on main (0e24e66cb, 2026-10-30)
 codegen	light	^compiler/ssa/(borrow|rc)[^/]*\.xo$	-	turning an RC rule off broke test/codegen/bproj on main (8342fcd35, 2026-11-12)
 codegen	light	^std/native/llrt/(nistec|x25519|mlkem|sha3|aes|p256|ed25519)[^/]*\.xo$	-	a crypto change broke test/codegen/intrinsics' patterns (388c775d, 2026-10-21)
+codegen	light	^compiler/(arm64|llvm|ssa)/.*\.xo$	-	d9454e98a9 (0796 part 2, 4 compiler/arm64 files) pushed without codegen and broke test/codegen/strs's 5 arm64 patterns on main (fixed by 874a37f4b6, task #1684); CLAUDE.md asks codegen for compiler/ssa, arm64 and llvm
 testheavy	light	^scripts/lead/(heavyd/heavy\.sh|legacy-heavy\.sh|heavy\.sh|quiet\.sh|hangcheck\.sh)$	-	a sed edit disabled heavy.sh's measure drain (06dfe5c42, 2026-10-26)
 stdobj	light	^std/native/[^/]+\.xo$	-	an XO0510 in std/native/http.xo passed the goldens and broke the std store build (4b6058367, 2026-10-29)
 wasmlist	full	^(compiler/wasm/|std/native/netwasi|internal/selfhost/wasm_[^/]*_test\.go$)	-	b3dbdaedb made TestWasmComponentTargets' case stale and no gate ran it (full tier 41, 2026-11-03)
