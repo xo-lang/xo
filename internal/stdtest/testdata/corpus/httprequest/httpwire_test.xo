@@ -1,0 +1,72 @@
+// std/http's Go-test parity for net/http's request and response write
+// tables (task #1812): Go's TestRequestWrite and TestRequestWriteTransport
+// through http.dump_request_out, TestWriteResponse through
+// http.dump_response. dump_request_out is the client's serializer
+// (spec/std.md: it adds User-Agent, Content-Length and Accept-Encoding:
+// gzip), so a row whose Go bytes are Request.Write's gains that line; rows
+// needing chunked coding, WriteProxy, an HTTP/1.0 proto, Request.Close or a
+// body-close error stay in httprequestrest_test.xo.
+
+use std/http
+
+// go: TestRequestWrite
+test "Go's request row 0 bytes, as Go's TestRequestWrite" {
+  let r = http.new_request("GET", "http://www.techcrunch.com/", {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Charset": "ISO-8859-1,utf-8;q=0.7,*;q=0.7",
+    "Accept-Encoding": "gzip,deflate",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Keep-Alive": "300",
+    "Proxy-Connection": "keep-alive",
+    "User-Agent": "Fake"})
+  let got = http.dump_request_out(r).or_fault("dump")
+  let want = "GET / HTTP/1.1\r\nHost: www.techcrunch.com\r\nUser-Agent: Fake\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Charset: ISO-8859-1,utf-8;q=0.7,*;q=0.7\r\nAccept-Encoding: gzip,deflate\r\nAccept-Language: en-us,en;q=0.5\r\nKeep-Alive: 300\r\nProxy-Connection: keep-alive\r\n\r\n"
+  expect(got) == want.bytes()
+}
+
+// go: TestRequestWrite
+test "a Content-Length header in the request does not override the body's length, as Go's TestRequestWrite row 4" {
+  let r = http.new_request("POST", "http://example.com/", {"Content-Length": "10"}, b"abcdef")
+  let got = http.dump_request_out(r).or_fault("dump")
+  let want = "POST / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Go-http-client/1.1\r\nContent-Length: 6\r\nAccept-Encoding: gzip\r\n\r\nabcdef"
+  expect(got) == want.bytes()
+}
+
+// go: TestRequestWriteTransport
+test "a GET with no body has no Content-Length or Transfer-Encoding, as Go's TestRequestWriteTransport" {
+  let got = (http.dump_request_out(http.new_request("GET", "http://example.com/")).or_fault("dump")).to_str() ?? ""
+  expect(got.contains("Content-Length:")) == false
+  expect(got.contains("Transfer-Encoding:")) == false
+}
+
+// go: TestRequestWriteTransport
+test "a GET with an empty body has no Content-Length or Transfer-Encoding, as Go's TestRequestWriteTransport" {
+  let got = (http.dump_request_out(http.new_request("GET", "http://example.com/", {}, b"")).or_fault("dump")).to_str() ?? ""
+  expect(got.contains("Content-Length:")) == false
+  expect(got.contains("Transfer-Encoding:")) == false
+}
+
+// go: TestRequestWriteTransport
+test "a GET with a known body carries its Content-Length and bytes, as Go's TestRequestWriteTransport" {
+  let d = http.dump_request_out(http.new_request("GET", "http://example.com/", {}, b"foobody")).or_fault("dump")
+  let got = d.to_str() ?? ""
+  expect(got.contains("Content-Length: 7")) == true
+  expect(got.ends_with("foobody")) == true
+}
+
+// go: TestWriteResponse
+test "a 204 writes a status line and no fields, as Go's TestWriteResponse" {
+  expect(http.dump_response(http.empty(204))) == "HTTP/1.1 204 No Content\r\n\r\n".bytes()
+}
+
+// go: TestWriteResponse
+test "an empty 200 writes Content-Length: 0, as Go's TestWriteResponse" {
+  expect(http.dump_response(http.Response{status: 200, headers: {}, body: b""})) == "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".bytes()
+}
+
+// go: TestWriteResponse
+test "a 206 writes Content-Length first and the fields sorted, as Go's TestWriteResponse" {
+  let r = http.Response{status: 206, headers: {"Accept-Ranges": "bytes", "Content-Range": "bytes 0-5/1862", "Content-Type": "text/plain; charset=utf-8"}, body: b"foobar"}
+  let want = "HTTP/1.1 206 Partial Content\r\nContent-Length: 6\r\nAccept-Ranges: bytes\r\nContent-Range: bytes 0-5/1862\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nfoobar"
+  expect(http.dump_response(r)) == want.bytes()
+}

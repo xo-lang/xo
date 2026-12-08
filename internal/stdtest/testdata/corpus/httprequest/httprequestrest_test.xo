@@ -12,9 +12,11 @@
 // multipart.Form (values and files), with no caching, FormValue/FormFile
 // or MaxBytesReader (grep: max_bytes 0). ReadRequest and Request.Write are
 // std/native/http's codec. NewRequest has no Host field set from the URL
-// (host() is the sent Host header) and no error return for a bad method or
-// URL (it faults), and there is no context (WithContextNilURL), Clone,
-// PathValue or GetBody (grep: clone, path_value, get_body 0).
+// (host() is the sent Host header), and new_request validates neither its
+// method nor its URL: 'bad method' is kept and '://nope' gives an empty
+// url and host (probed), where Go's NewRequest returns an error; there is
+// no context (WithContextNilURL), Clone, PathValue or GetBody (grep:
+// clone, path_value, get_body 0).
 //
 // Headers:
 // go: TestHeaderWrite, TestHasToken, TestNilHeaderClone, TestHeaderWriteSubsetAllocs, TestCloneOrMakeHeader
@@ -30,10 +32,16 @@
 // Content-Length is that codec's read error; redirect resolution is
 // http.redirect's.
 //
-// Request writing:
+// Request writing rows dump_request_out cannot answer:
 // go: TestRequestWrite, TestRequestWriteTransport, TestRequestWriteClosesBody, TestRequestWriteError
-// Request.Write/WriteProxy and the body close on a write error: std's
-// dump_request_out returns Bytes and std/native writes the wire.
+// The rows whose bytes std's serializer does answer are in
+// httpwire_test.xo (row 0, row 4 and the four known-length transport
+// rows). The rest need a Transfer-Encoding: chunked body of unknown
+// length, WriteProxy's absolute request line, an HTTP/1.0 Proto,
+// Request.Close, or an io.ReadCloser whose Close or Write returns an
+// error: a std Request has no TransferEncoding, Proto or Close field, its
+// body is Bytes (no close, always a known length), and dump_request_out
+// has no proxied form.
 //
 // x/net/http2 API and configuration tests:
 // go: TestAPITransportMaxHeaderListSize, TestAPITransportMaxDecoderHeaderTableSize, TestAPITransportMaxReadFrameSize, TestAPITransportIdleConnTimeout, TestAPITransportPingTimeout, TestAPITransportWriteByteTimeout, TestAPITransportCountError, TestAPIClientConnPing, TestAPITransportClientConnReserveNewRequest, TestAPIClientConnShutdownSuccess, TestAPIClientConnShutdownFailure, TestAPITransportConnectionClose, TestAPITransportCloseIdleConnections, TestAPIServerMaxDecoderHeaderTableSize, TestAPIServerMaxReadFrameSize, TestAPIServerIdleTimeout, TestAPIServerPingTimeout, TestAPIServerWriteByteTimeout, TestAPIServerCountError, TestConfigServerSettings, TestConfigTransportSettings, TestConfigPingTimeoutServer, TestConfigPingTimeoutTransport, TestSettingString, TestConfigureServerIdleTimeout_Go18, TestConfigureServerRegistersALPN, TestTestTransport, TestConfigureTransportEnablesHTTP2
