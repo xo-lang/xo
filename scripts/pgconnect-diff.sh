@@ -1,0 +1,61 @@
+#!/bin/bash
+# pg-connect.sh: the connect differential of std/sql's driver (task
+# #1719): one connection string through pgx (scripts/pgdiff/goconnect, the
+# reference) and through std/sql's driver (scripts/pgdiff/xoconnect), each
+# printing "fail" for a refused connection (the texts differ, so only the
+# outcome is compared), else "ok" and the values of SHOW application_name
+# and SHOW search_path, which prove the startup parameters crossed the
+# wire:
+#
+#   plain      the server's own DSN, sslmode=disable
+#   params     application_name and search_path in the DSN
+#   badpass    a wrong password
+#   nodb       a database the server does not have
+#   nouser     a role the server does not have
+#   timeout    connect_timeout to an address that does not answer
+#
+#   scripts/pgconnect-diff.sh XO WORK [IMAGE]
+#
+# The container this script starts is removed by its ID when it ends; it
+# stops nothing else. Needs Docker and Go (the reference fetches pgx
+# v5.11.0 into the module cache once).
+set -euo pipefail
+XO=${1:?xo}
+WORK=${2:?work dir}
+IMAGE=${3:-postgres:17-alpine}
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$WORK"
+(cd "$HERE/pgdiff/goconnect" && go build -mod=mod -o "$WORK/goconnect" .)
+"$XO" build -o "$WORK/xoconnect" "$HERE/pgdiff/xoconnect"
+status=0
+cid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -p 127.0.0.1::5432 "$IMAGE")
+trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+port=$(docker port "$cid" 5432 | head -1 | sed 's/.*://')
+base="postgres://app:pencil@127.0.0.1:$port/app"
+for _ in $(seq 1 60); do
+	"$WORK/goconnect" "$base?sslmode=disable" >/dev/null 2>&1 && break
+	sleep 0.5
+done
+: >"$WORK/connect.want"
+: >"$WORK/connect.got"
+run() {
+	name=$1
+	dsn=$2
+	echo "$name $("$WORK/goconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/connect.want"
+	echo "$name $("$WORK/xoconnect" "$dsn" | tr '\n' ' ')" >>"$WORK/connect.got"
+}
+run plain "$base?sslmode=disable"
+run params "$base?sslmode=disable&application_name=myapp&search_path=myschema"
+run badpass "postgres://app:wrong@127.0.0.1:$port/app?sslmode=disable"
+run nodb "postgres://app:pencil@127.0.0.1:$port/nosuchdb?sslmode=disable"
+run nouser "postgres://nosuchrole:pencil@127.0.0.1:$port/app?sslmode=disable"
+run timeout "postgres://app:pencil@10.255.255.1:5432/app?sslmode=disable&connect_timeout=1"
+if diff -u "$WORK/connect.want" "$WORK/connect.got" >"$WORK/connect.diff"; then
+	echo "pgconnect-diff $IMAGE: ok ($(wc -l <"$WORK/connect.want" | tr -d ' ') cases)"
+else
+	echo "pgconnect-diff $IMAGE: DIFFERS ($WORK/connect.diff)"
+	status=1
+fi
+docker rm -f "$cid" >/dev/null 2>&1 || true
+trap - EXIT
+exit $status

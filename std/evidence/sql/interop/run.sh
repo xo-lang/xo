@@ -21,22 +21,26 @@ mkdir -p "$work/pg" "$work/my"
 bash scripts/pg-diff.sh "$XO_CLI" "$work/pg" > "$work/pg.out" 2>&1
 prc=$?
 grep -E '^pg-diff' "$work/pg.out"
+bash scripts/pgconnect-diff.sh "$XO_CLI" "$work/pg" > "$work/conn.out" 2>&1
+crc=$?
+grep -E '^pgconnect-diff' "$work/conn.out"
 bash scripts/mysql-diff.sh "$XO_CLI" "$work/my" > "$work/my.out" 2>&1
 mrc=$?
 grep -E '^mysql-diff' "$work/my.out"
 bash scripts/pgpool-diff.sh "$XO_CLI" "$work/pg" > "$work/pool.out" 2>&1
 lrc=$?
 grep -E '^pgpool-diff' "$work/pool.out"
-if [ $prc -ne 0 ] || [ $mrc -ne 0 ] || [ $lrc -ne 0 ]; then
-  echo "interop: pg-diff rc $prc, mysql-diff rc $mrc, pgpool-diff rc $lrc"
-  tail -20 "$work/pg.out" "$work/my.out" "$work/pool.out"
+if [ $prc -ne 0 ] || [ $crc -ne 0 ] || [ $mrc -ne 0 ] || [ $lrc -ne 0 ]; then
+  echo "interop: pg-diff rc $prc, pgconnect-diff rc $crc, mysql-diff rc $mrc, pgpool-diff rc $lrc"
+  tail -20 "$work/pg.out" "$work/conn.out" "$work/my.out" "$work/pool.out"
   exit 1
 fi
 npg=$(grep -cE '^pg-diff .*: ok' "$work/pg.out")
+nc=$(grep -cE '^pgconnect-diff .*: ok' "$work/conn.out")
 nmy=$(grep -cE '^mysql-diff .*: ok' "$work/my.out")
 npool=$(grep -cE '^pgpool-diff .*: ok' "$work/pool.out")
-[ "$npg" -ge 3 ] && [ "$nmy" -ge 2 ] && [ "$npool" -ge 1 ] || { echo "interop: $npg pg-diff, $nmy mysql-diff and $npool pgpool-diff passes, want 3, 2 and 1"; exit 1; }
+[ "$npg" -ge 3 ] && [ "$nc" -ge 1 ] && [ "$nmy" -ge 2 ] && [ "$npool" -ge 1 ] || { echo "interop: $npg pg-diff, $nc pgconnect-diff, $nmy mysql-diff and $npool pgpool-diff passes, want 3, 1, 2 and 1"; exit 1; }
 pgx=$(grep -hoE 'github.com/jackc/pgx/v5 v[0-9][^ ]*' scripts/pgdiff/gopgx/go.mod | awk '{print $2}')
 gsd=$(grep -hoE 'github.com/go-sql-driver/mysql v[0-9][^ ]*' scripts/mysqldiff/gomysql/go.mod | awk '{print $2}')
 [ -n "$pgx" ] && [ -n "$gsd" ] || { echo "interop: no pgx or go-sql-driver version"; exit 1; }
-echo "measure: real PostgreSQL (17, 14, 17 with TLS) and MySQL (8.4, 8.0) servers in Docker, std/sql's driver against pgx ${pgx} and go-sql-driver ${gsd} on the same statements: ${npg} pg-diff, ${nmy} mysql-diff and ${npool} pgpool-diff passes, every output line equal"
+echo "measure: real PostgreSQL (17, 14, 17 with TLS) and MySQL (8.4, 8.0) servers in Docker, std/sql's driver against pgx ${pgx} and go-sql-driver ${gsd} on the same statements and connections: ${npg} pg-diff, ${nc} pgconnect-diff, ${nmy} mysql-diff and ${npool} pgpool-diff passes, every output line equal"

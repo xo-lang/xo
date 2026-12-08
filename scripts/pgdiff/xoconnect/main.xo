@@ -1,0 +1,38 @@
+// The Xo side of the Postgres connect differential (task #1719): the
+// outcome of one connection string through std/sql's driver, and the
+// startup parameters the server sees, printed as the reference prints
+// them.
+use std/sql
+
+/// A SHOW result's value, or "show error".
+fn show(db: sql.Db, q: Str, col: Str) -> Str uses net.dial {
+  match db.query_one(q) {
+    Ok(row) => match row.str(col) {
+      Ok(s) => s
+      Err(_) => "show error"
+    }
+    Err(_) => "show error"
+  }
+}
+
+fn main(os: Os) ! {
+  let argv = os.env.args()
+  // PG_ROOTS: a PEM file of the roots to trust (pgx's sslrootcert)
+  let roots = match os.env.get("PG_ROOTS") {
+    Some(path) => os.fs.read(path)?
+    None => b""
+  }
+  let opened = sql.open(os.net, "postgres", argv[0], max_open: 1, roots: roots)
+  if opened.is_err() {
+    // the error's text is not compared: the drivers word it differently
+    os.stdio.println("fail")
+    return
+  }
+  let db = opened?
+  defer { db.close().ignore_err("the connection ends") }
+  os.stdio.println("ok")
+  let app = show(db, "SHOW application_name", "application_name")
+  let path = show(db, "SHOW search_path", "search_path")
+  os.stdio.println("app=${app}")
+  os.stdio.println("path=${path}")
+}
