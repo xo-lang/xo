@@ -3915,6 +3915,107 @@ test "a client skips an unknown 1xx before the response, as Go's TestTransportIg
   }
 }
 
+// net/http's TestTransportFlushesBodyChunks (go1.26.11): a streamed request
+// body (http.pipe, Go's io.Pipe) goes out chunked, one chunk for each write
+// and the last chunk at its close, with the head's lines Go sends. A raw
+// server takes the request to its last chunk and answers 204
+test "a streamed request body goes out one chunk per write, as Go's TestTransportFlushesBodyChunks" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let wire: Chan[Str] = Chan.new(1)
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      var text = ""
+      while !text.contains("\r\n0\r\n\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      wire.send(text)
+      c.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").ignore_err("the client may close first")
+      c.close()
+    })
+    let (w, body) = http.pipe()
+    s.group().spawn(fn() {
+      for i in 0..3 {
+        w.write("num${i}\n".bytes()).ignore_err("the request ends the pipe on failure")
+      }
+      w.close()
+    })
+    let req = http.new_request("POST", "http://${l.addr()}", {"User-Agent": "x"}).with_body_reader(body)
+    let status = match http.client(os.net).send(req) {
+      Ok(r) => r.status
+      Err(_) => 0
+    }
+    let text = wire.recv() ?? ""
+    let i = text.find("\r\n\r\n") ?? 0
+    let head = text[..i].split("\r\n")
+    let go_head = ["POST / HTTP/1.1", "Host: ${l.addr()}", "User-Agent: x", "Transfer-Encoding: chunked", "Accept-Encoding: gzip"]
+    expect((status, head.sort(), text[i + 4..])) == (204, go_head.sort(), "5\r\nnum0\n\r\n5\r\nnum1\n\r\n5\r\nnum2\n\r\n0\r\n\r\n")
+  }
+}
+
+// net/http's TestTransportServerClosingUnexpectedly (go1.26.11, HTTP/1):
+// two GETs share a connection, the server then hangs up on it while it is
+// idle, and the third GET succeeds on a new one. A raw server answers each
+// request with its connection's number and closes the first connection
+// after its second answer
+test "a client recovers when the server closes its idle connection, as Go's TestTransportServerClosingUnexpectedly" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let closed: Chan[Int] = Chan.new(1)
+  scope s {
+    s.spawn_background(fn() {
+      var n = 0
+      while {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        n += 1
+        let id = n
+        s.spawn_background(fn() {
+          var pending = ""
+          var served = 0
+          while {
+            match c.read(4096) {
+              Ok(Some(b)) => pending = pending + b.to_str_lossy()
+              _ => break
+            }
+            while pending.contains("\r\n\r\n") {
+              let i = pending.find("\r\n\r\n") ?? 0
+              pending = pending[i + 4..]
+              let body = "conn ${id}"
+              c.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\n\r\n${body}".bytes()).ignore_err("the client may close first")
+              served += 1
+            }
+            if id == 1 && served == 2 {
+              break
+            }
+          }
+          c.close()
+          if id == 1 {
+            closed.send(1)
+          }
+        })
+      }
+    })
+    let client = http.client(os.net)
+    let fetch = fn() -> Str {
+      match client.get("http://${l.addr()}/") {
+        Ok(r) => r.body.to_str_lossy()
+        Err(e) => "${e}"
+      }
+    }
+    let b1 = fetch()
+    let b2 = fetch()
+    // the hang-up has happened before the third request
+    let _c = closed.recv()
+    let b3 = fetch()
+    expect([b1, b2, b3]) == ["conn 1", "conn 1", "conn 2"]
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
