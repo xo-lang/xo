@@ -1,5 +1,17 @@
 # std/protowkt changes
 
+## 2026-12-08: test: the 9 conversion tests cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: the 9 missing tests (timestamppb, durationpb, structpb) convert
+  between Go values (time.Time, time.Duration, maps, slices, scalars)
+  and the well-known types; std/protowkt has the message types and
+  encode/decode over protobuf bytes, but no such conversions (xo symbols
+  --dir=std, quoted in notes/ds-1/1781-protowkt-split.md).
+- Result: gotestparity -module protowkt reports 14 of 14 named (was 5
+  of 14); the module's tests pass.
+
 ## 2026-12-05: the well known types in Go reference properties (task #1539)
 
 - Kind: test

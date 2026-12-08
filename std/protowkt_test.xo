@@ -648,3 +648,27 @@ test "a long ListValue decodes in linear time (scaling guard: decode_list)" uses
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 9 google.golang.org/protobuf well-known-type parity tests with no
+// row, one reason each (task #1781). xo symbols --dir=std (std/protowkt):
+// the message types and encode_TIMESTAMP/decode_TIMESTAMP pairs over
+// protobuf bytes; there is no Go or Xo value conversion (no New/AsTime,
+// AsDuration, NewStruct/AsInterface).
+//   // go: TestToTimestamp  timestamppb.New(time.Time) and its range
+//   check; std has encode_timestamp over the message bytes, with no
+//   time.Time conversion
+//   // go: TestFromTimestamp  timestamppb.AsTime; std has
+//   decode_timestamp, with no time.Time conversion
+//   // go: TestToDuration  durationpb.New(time.Duration) and its
+//   validity check; std has encode_duration, with no Duration conversion
+//   // go: TestFromDuration  durationpb.AsDuration; std has
+//   decode_duration, with no Duration conversion
+//   // go: TestToStruct  structpb.NewStruct over a Go map; std has the
+//   Struct message, with no conversion from an Xo Map
+//   // go: TestFromStruct  structpb.AsMap; no conversion to an Xo Map
+//   // go: TestToListValue  structpb.NewList over a Go slice; no
+//   conversion from an Xo List
+//   // go: TestFromListValue  structpb.AsSlice; no conversion to an Xo
+//   List
+//   // go: TestToValue  structpb.NewValue over a Go scalar or nil; no
+//   conversion from an Xo value
