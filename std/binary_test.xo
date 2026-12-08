@@ -471,3 +471,61 @@ test "n uvarints read back in linear time (scaling guard: uvarints)" {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// encoding/binary's binary_test.go (go1.26.11, task #1766): Go's src and
+// res vectors read and written as a list of int32 under big endian.
+test "a list of int32 reads and writes big endian, as Go's TestReadSlice and TestWriteSlice" {
+  let src = b"\x01\x02\x03\x04\x05\x06\x07\x08"
+  expect(get_ints_be(src, 0, 2, 4)) == Ok([0x01020304, 0x05060708])
+  expect(ints_be([0x01020304, 0x05060708], 4)) == src
+  // little endian is the same words byte reversed
+  expect(get_uints_le(src, 0, 2, 4)) == Ok([0x04030201, 0x08070605])
+  expect(ints_le([0x04030201, 0x08070605], 4)) == src
+}
+
+// TestReadBool and TestReadBoolSlice: 0 is false, any other byte true.
+test "a bool is false only for 0, as Go's TestReadBool and TestReadBoolSlice" {
+  expect([get_bool(b"\x00", 0), get_bool(b"\x01", 0), get_bool(b"\x02", 0)]) == [false, true, true]
+  expect(get_bools(b"\x00\x01\x02\xff", 0, 4)) == Ok([false, true, true, true])
+  expect(bools([false, true, true, true])) == b"\x00\x01\x01\x01"
+  expect(bool_byte(true) + bool_byte(false)) == b"\x01\x00"
+}
+
+// TestReadTruncated's slice half: four int32 from a cut of
+// "0123456789abcdef" are EOF at 0 bytes, unexpected EOF short of 16, and
+// read at 16.
+test "a short list read is EOF or unexpected EOF, as Go's TestReadTruncated" {
+  let data = "0123456789abcdef".bytes()
+  for i in 0..data.len() + 1 {
+    let got = get_ints_le(data[..i], 0, 4, 4)
+    let want = if i == 0 { "EOF" } else if i < 16 { "unexpected EOF" } else { "ok" }
+    let have = match got {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+    expect((i, have)) == (i, want)
+  }
+}
+
+// TestBigEndianRead and TestLittleEndianRead's float fields: Go's
+// Float32frombits(0x1f202122) and Float64frombits(0x232425262728292a)
+// at their bytes, field by field (the struct itself is not ported).
+test "floats read and write as Go's struct vector's float fields" {
+  let f32 = Float32.from_bits(UInt32(0x1f202122))
+  let f64 = Float.from_bits(0x232425262728292a)
+  expect(f32_be(f32)) == b"\x1f\x20\x21\x22"
+  expect(f32_le(f32)) == b"\x22\x21\x20\x1f"
+  expect(f64_be(f64)) == b"\x23\x24\x25\x26\x27\x28\x29\x2a"
+  expect(f64_le(f64)) == b"\x2a\x29\x28\x27\x26\x25\x24\x23"
+  expect(get_f32_be(b"\x1f\x20\x21\x22", 0).to_bits()) == f32.to_bits()
+  expect(get_f64_le(b"\x2a\x29\x28\x27\x26\x25\x24\x23", 0).to_bits()) == f64.to_bits()
+  expect(get_f64s_be(f64s_be([1.5, -2.25]), 0, 2)) == Ok([1.5, -2.25])
+  expect(get_f64s_le(f64s_le([1.5]), 0, 1)) == Ok([1.5])
+}
+
+// signed words: int16 -2 big endian is fffe; an 8 byte word is an Int.
+test "signed list reads sign extend below 8 bytes" {
+  expect(get_ints_be(ints_be([-2, 3], 2), 0, 2, 2)) == Ok([-2, 3])
+  expect(get_uints_be(ints_be([-2], 2), 0, 1, 2)) == Ok([0xfffe])
+  expect(get_ints_le(ints_le([-5], 8), 0, 1, 8)) == Ok([-5])
+}

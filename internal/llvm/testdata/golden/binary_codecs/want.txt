@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+f32 1f202122 2221201f
+f32 back true true
+f64 3ff8000000000000 000000000000f83f
+f64 back -2.25 -2.25
+bools 0100 01 true
+get_bools [false, true, true]
+ints_be true ints_le feff
+get_uints_be [16909060, 84281096] get_uints_le [578437695752307201]
+get_ints_be [-2] get_ints_le [-2]
+f64s [1.5, 3.0] [0.5]
+short: EOF, unexpected EOF
+--- stderr

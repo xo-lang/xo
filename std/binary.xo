@@ -115,6 +115,169 @@ pub fn get_varint(b: Bytes, at: Int) -> (Int, Int)? {
   Some((x, n))
 }
 
+// Floats, bools and lists (task #1766): Go's binary.Read and Write of
+// float32, float64, bool and slices of them and of fixed-size integers,
+// as functions on Bytes. A struct is written field by field with these
+// (Go's reflection over structs, Size and complex numbers are not
+// ported: spec/std.md section 22).
+
+/// x's binary32 bits, big endian (4 bytes); also f32_le, and f64_be and
+/// f64_le for a Float's binary64 bits (8 bytes).
+pub fn f32_be(x: Float32) -> Bytes { be(Int(x.to_bits()), 4) }
+
+pub fn f32_le(x: Float32) -> Bytes { le(Int(x.to_bits()), 4) }
+
+pub fn f64_be(x: Float) -> Bytes { be(x.to_bits(), 8) }
+
+pub fn f64_le(x: Float) -> Bytes { le(x.to_bits(), 8) }
+
+/// The Float32 at byte at, big endian; faults as get_u32_be does. Also
+/// get_f32_le, get_f64_be and get_f64_le.
+pub fn get_f32_be(b: Bytes, at: Int) -> Float32 { Float32.from_bits(UInt32(get_u32_be(b, at))) }
+
+pub fn get_f32_le(b: Bytes, at: Int) -> Float32 { Float32.from_bits(UInt32(get_u32_le(b, at))) }
+
+pub fn get_f64_be(b: Bytes, at: Int) -> Float { Float.from_bits(get_u64_be(b, at)) }
+
+pub fn get_f64_le(b: Bytes, at: Int) -> Float { Float.from_bits(get_u64_le(b, at)) }
+
+/// One byte, 1 for true and 0 for false (Go's Write of a bool).
+pub fn bool_byte(x: Bool) -> Bytes { if x { b"\x01" } else { b"\x00" } }
+
+/// The byte at at as a Bool: 0 is false, any other value true (Go's Read
+/// of a bool); faults past the end.
+pub fn get_bool(b: Bytes, at: Int) -> Bool {
+  check_at(b, at, 1)
+  b[at] != 0
+}
+
+/// A list read that ran out of bytes (Go's binary.Read): Eof when no byte
+/// was left at the start, UnexpectedEof when some but too few were.
+pub enum BinaryErr {
+  Eof
+  UnexpectedEof
+}
+
+pub fn (e: BinaryErr) display() -> Str {
+  match e {
+    Eof => "EOF"
+    UnexpectedEof => "unexpected EOF"
+  }
+}
+
+/// xs as size byte words (2, 4 or 8), each its low bits, big endian; also
+/// ints_le. Go's Write of a []int16, []uint32, []int64 and the like.
+pub fn ints_be(xs: List[Int], size: Int) -> Bytes {
+  check_size(size)
+  var b = BytesBuilder.with_capacity(xs.len() * size)
+  for x in xs {
+    b.write_be(x, size)
+  }
+  b.freeze()
+}
+
+pub fn ints_le(xs: List[Int], size: Int) -> Bytes {
+  check_size(size)
+  var b = BytesBuilder.with_capacity(xs.len() * size)
+  for x in xs {
+    b.write_le(x, size)
+  }
+  b.freeze()
+}
+
+/// n unsigned size byte words from byte at, big endian; also
+/// get_uints_le, and get_ints_be and get_ints_le sign extended (an 8 byte
+/// word is an Int either way). Go's Read into a slice: an Err when the
+/// bytes run out (see BinaryErr), and at may be the end.
+pub fn get_uints_be(b: Bytes, at: Int, n: Int, size: Int) -> List[Int] ! BinaryErr {
+  words(b, at, n, size, true, false)
+}
+
+pub fn get_uints_le(b: Bytes, at: Int, n: Int, size: Int) -> List[Int] ! BinaryErr {
+  words(b, at, n, size, false, false)
+}
+
+pub fn get_ints_be(b: Bytes, at: Int, n: Int, size: Int) -> List[Int] ! BinaryErr {
+  words(b, at, n, size, true, true)
+}
+
+pub fn get_ints_le(b: Bytes, at: Int, n: Int, size: Int) -> List[Int] ! BinaryErr {
+  words(b, at, n, size, false, true)
+}
+
+/// xs as binary64 words, big endian; also f64s_le.
+pub fn f64s_be(xs: List[Float]) -> Bytes { ints_be(xs.map(fn(x) { x.to_bits() }), 8) }
+
+pub fn f64s_le(xs: List[Float]) -> Bytes { ints_le(xs.map(fn(x) { x.to_bits() }), 8) }
+
+/// n Floats from byte at, big endian; also get_f64s_le. Errs as
+/// get_uints_be.
+pub fn get_f64s_be(b: Bytes, at: Int, n: Int) -> List[Float] ! BinaryErr {
+  Ok(words(b, at, n, 8, true, false)?.map(fn(w) { Float.from_bits(w) }))
+}
+
+pub fn get_f64s_le(b: Bytes, at: Int, n: Int) -> List[Float] ! BinaryErr {
+  Ok(words(b, at, n, 8, false, false)?.map(fn(w) { Float.from_bits(w) }))
+}
+
+/// xs one byte each (bool_byte).
+pub fn bools(xs: List[Bool]) -> Bytes {
+  var b = BytesBuilder.with_capacity(xs.len())
+  for x in xs {
+    b.write_byte(if x { UInt8(1) } else { UInt8(0) })
+  }
+  b.freeze()
+}
+
+/// n Bools from byte at (get_bool's rule); errs as get_uints_be.
+pub fn get_bools(b: Bytes, at: Int, n: Int) -> List[Bool] ! BinaryErr {
+  short(b, at, n)?
+  var out: List[Bool] = []
+  for i in 0..n {
+    out.push(b[at + i] != 0)
+  }
+  Ok(out)
+}
+
+fn words(b: Bytes, at: Int, n: Int, size: Int, big: Bool, sign: Bool) -> List[Int] ! BinaryErr {
+  check_size(size)
+  short(b, at, n * size)?
+  var out: List[Int] = []
+  for i in 0..n {
+    let p = at + i * size
+    var w = 0
+    if size == 2 {
+      w = if big { get_u16_be(b, p) } else { get_u16_le(b, p) }
+    } else if size == 4 {
+      w = if big { get_u32_be(b, p) } else { get_u32_le(b, p) }
+    } else {
+      w = if big { get_u64_be(b, p) } else { get_u64_le(b, p) }
+    }
+    out.push(if sign && size < 8 { signed(w, size * 8) } else { w })
+  }
+  Ok(out)
+}
+
+/// Eof when no byte is left at at, UnexpectedEof when fewer than need
+/// are (a negative at or n is a fault, as a get_ past the start).
+fn short(b: Bytes, at: Int, need: Int) -> () ! BinaryErr {
+  if at < 0 || need < 0 || at > b.len() {
+    fault("binary: ${need} bytes at ${at} out of range for Bytes of length ${b.len()}")
+  }
+  if need > 0 && at == b.len() {
+    return Err(BinaryErr.Eof)
+  }
+  if at + need > b.len() {
+    return Err(BinaryErr.UnexpectedEof)
+  }
+}
+
+fn check_size(size: Int) {
+  if size != 2 && size != 4 && size != 8 {
+    fault("binary: a word is 2, 4 or 8 bytes, not ${size}")
+  }
+}
+
 fn check_at(b: Bytes, at: Int, size: Int) {
   if at < 0 || at + size > b.len() {
     fault("binary: ${size} bytes at ${at} out of range for Bytes of length ${b.len()}")

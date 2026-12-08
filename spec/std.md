@@ -6831,6 +6831,19 @@ pub fn uvarint(n: Int) -> Bytes                // n as an unsigned 64 bit word (
 pub fn varint(n: Int) -> Bytes                 // zig-zag (binary.AppendVarint)
 pub fn get_uvarint(b: Bytes, at: Int) -> (Int, Int)?   // value and length; None when cut short or past 64 bits
 pub fn get_varint(b: Bytes, at: Int) -> (Int, Int)?
+
+pub fn f32_be(x: Float32) -> Bytes             // binary32 bits, 4 bytes; also f32_le, and f64_be, f64_le (8 bytes)
+pub fn get_f32_be(b: Bytes, at: Int) -> Float32 // also get_f32_le, get_f64_be, get_f64_le (-> Float)
+pub fn bool_byte(x: Bool) -> Bytes             // 1 or 0 (Go's Write of a bool)
+pub fn get_bool(b: Bytes, at: Int) -> Bool     // 0 is false, any other byte true
+
+pub enum BinaryErr { Eof, UnexpectedEof }      // display: `EOF`, `unexpected EOF`
+pub fn ints_be(xs: List[Int], size: Int) -> Bytes   // size 2, 4 or 8 byte words; also ints_le
+pub fn get_uints_be(b: Bytes, at: Int, n: Int, size: Int) -> List[Int] ! BinaryErr  // also get_uints_le, get_ints_be, get_ints_le (sign extended)
+pub fn f64s_be(xs: List[Float]) -> Bytes       // also f64s_le
+pub fn get_f64s_be(b: Bytes, at: Int, n: Int) -> List[Float] ! BinaryErr  // also get_f64s_le
+pub fn bools(xs: List[Bool]) -> Bytes
+pub fn get_bools(b: Bytes, at: Int, n: Int) -> List[Bool] ! BinaryErr
 ```
 
 - An Int is a 64 bit word here: a write keeps its low bits, and
@@ -6841,6 +6854,14 @@ pub fn get_varint(b: Bytes, at: Int) -> (Int, Int)?
   `get_varint` return None instead, as Go's `n <= 0` (also for a
   negative `at`).
 - Build messages with a `BytesBuilder`: `bb.write(binary.u32_be(len))`.
+- The list reads are Go's `binary.Read` into a slice (task #1766): `Eof`
+  when no byte is left at `at`, `UnexpectedEof` when some but too few
+  are; a size other than 2, 4 or 8, or a negative `at` or `n`, faults.
+- Not ported, by design (task #1766, lead 2026-12-08): Go's
+  `binary.Read`, `Write` and `Size` of structs and arrays through
+  reflection (a struct is written field by field with these functions; a
+  `derive Binary` is a parked proposal, #1770), complex numbers (Xo has
+  no complex type), and Go's size cache and allocation counts.
 ## 23. std/mime
 
 Status: implemented on every backend (decision 0282, 2026-10-20): Go's

@@ -1,0 +1,30 @@
+// std/binary's float, bool and list codecs (task #1766), on every
+// backend: Go's binary.Read and Write of float32, float64, bool and
+// slices of fixed-size words, and the EOF and unexpected EOF of a short
+// list read.
+use std/binary
+
+fn show(r: Result[List[Int], binary.BinaryErr]) -> Str {
+  match r {
+    Ok(xs) => "${xs}"
+    Err(e) => e.display()
+  }
+}
+
+fn main(os: Os) {
+  let f32 = Float32.from_bits(UInt32(0x1f202122))
+  os.stdio.println("f32 ${binary.f32_be(f32).to_hex()} ${binary.f32_le(f32).to_hex()}")
+  os.stdio.println("f32 back ${binary.get_f32_be(binary.f32_be(f32), 0).to_bits() == f32.to_bits()} ${binary.get_f32_le(binary.f32_le(f32), 0).to_bits() == f32.to_bits()}")
+  os.stdio.println("f64 ${binary.f64_be(1.5).to_hex()} ${binary.f64_le(1.5).to_hex()}")
+  os.stdio.println("f64 back ${binary.get_f64_be(binary.f64_be(-2.25), 0)} ${binary.get_f64_le(binary.f64_le(-2.25), 0)}")
+  os.stdio.println("bools ${binary.bools([true, false]).to_hex()} ${binary.bool_byte(true).to_hex()} ${binary.get_bool(b"\x02", 0)}")
+  os.stdio.println("get_bools ${binary.get_bools(b"\x00\x01\xff", 0, 3).or_fault("get_bools")}")
+  let src = b"\x01\x02\x03\x04\x05\x06\x07\x08"
+  os.stdio.println("ints_be ${binary.ints_be([0x01020304, 0x05060708], 4) == src} ints_le ${binary.ints_le([-2], 2).to_hex()}")
+  os.stdio.println("get_uints_be ${show(binary.get_uints_be(src, 0, 2, 4))} get_uints_le ${show(binary.get_uints_le(src, 0, 1, 8))}")
+  os.stdio.println("get_ints_be ${show(binary.get_ints_be(b"\xff\xfe", 0, 1, 2))} get_ints_le ${show(binary.get_ints_le(b"\xfe\xff", 0, 1, 2))}")
+  let fb = binary.get_f64s_be(binary.f64s_be([1.5, 3.0]), 0, 2).or_fault("f64s_be")
+  let fl = binary.get_f64s_le(binary.f64s_le([0.5]), 0, 1).or_fault("f64s_le")
+  os.stdio.println("f64s ${fb} ${fl}")
+  os.stdio.println("short: ${show(binary.get_ints_le(src, 8, 1, 4))}, ${show(binary.get_ints_le(src, 6, 1, 4))}")
+}

@@ -1,5 +1,21 @@
 # std/binary changes
 
+## 2026-12-08: feature: floats, bools and lists under a byte order (task #1766)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #1766 (ds-1's #1759: 20 of encoding/binary's 27 tests cite-only for want of these)
+- Go reference: encoding/binary binary_test.go (go1.26.11) TestReadSlice, TestWriteSlice, TestReadBool, TestReadBoolSlice, TestReadTruncated's slice half, and the float fields of TestBigEndianRead and TestLittleEndianRead
+- Test: std/binary_test.xo, five tests; std/binary 16 of 16
+- Timing: none
+- Shipped in: not yet released
+
+f32_be/le and f64_be/le with their get_ forms; bool_byte and get_bool (0
+false, other bytes true); ints_be/le and get_uints/get_ints_be/le of 2, 4
+or 8 byte words; f64s and bools lists. A list read past the end is
+BinaryErr.Eof or UnexpectedEof, as Go's Read. Struct codecs, Size and
+complex numbers are recorded as not ported (spec/std.md section 22).
+
 ## 2026-12-04: test: Go's encoding/binary varint vectors as named tests
 
 - Kind: test
