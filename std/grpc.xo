@@ -1959,16 +1959,46 @@ fn target_host_port(base: Str) -> (Str, Str) {
   }
 }
 
-/// grpc-go's ClientConn.Target: the target as given to `client`.
-pub fn (c: Client) target() -> Str {
-  if c.target.is_empty() { c.base } else { c.target }
-}
+/// grpc-go's ClientConn.Target: the target as given to `client` (an empty one included).
+pub fn (c: Client) target() -> Str { c.target }
 
-/// grpc-go's ClientConn.CanonicalTarget: a target name without a scheme gets grpc-go's default, `dns:///`; a URL or a
-/// target with a scheme is as given.
+/// grpc-go's ClientConn.CanonicalTarget (resolver.Target.String): a target of a scheme grpc-go registers (`dns`,
+/// `passthrough`, `unix`, `unix-abstract`) as `scheme://authority/endpoint`, its query and fragment dropped
+/// (`dns:host:1` is `dns:///host:1`); any other target, an unregistered scheme's included (`a:b`), under grpc-go's
+/// default `dns:///`. An http or https URL, which only std/grpc takes, is as given.
 pub fn (c: Client) canonical_target() -> Str {
   let t = c.target()
-  if has_scheme(t) { t } else { "dns:///${t}" }
+  if t.starts_with("http://") || t.starts_with("https://") {
+    return t
+  }
+  for s in ["dns", "passthrough", "unix", "unix-abstract"] {
+    if t.starts_with("${s}:") {
+      // url.Parse: the fragment, then the query, are not the endpoint
+      var rest = t[s.len() + 1..]
+      if let Some(i) = rest.find("#") {
+        rest = rest[0..i]
+      }
+      if let Some(i) = rest.find("?") {
+        rest = rest[0..i]
+      }
+      var host = ""
+      if rest.starts_with("//") {
+        let r = rest[2..]
+        match r.find("/") {
+          Some(i) => {
+            host = r[0..i]
+            rest = r[i..]
+          }
+          None => {
+            host = r
+            rest = ""
+          }
+        }
+      }
+      return "${s}://${host}/${rest.trim_prefix("/")}"
+    }
+  }
+  "dns:///${t}"
 }
 
 /// The socket path of a `unix:` target (grpc-go's unix resolver): `unix:///abs/path` or `unix:path`; None for
@@ -2520,13 +2550,22 @@ fn (c: Client) unary_attempt_traced(t: Tracer, method: Str, req: Bytes, metadata
     t.in_trailer(trl)
     return (Err(fin), committed, pushback)
   }
-  match pull(RecvState{buf: data, at: 0, done: true, gzip: enc == "gzip"}, c.max_recv, fn() -> Bytes? ! Status { Ok(None) }) {
+  let none = fn() -> Bytes? ! Status { Ok(None) }
+  match pull(RecvState{buf: data, at: 0, done: true, gzip: enc == "gzip"}, c.max_recv, none) {
     Ok((Some(msg), ns)) => {
-      t.in_payload(msg.len(), ns.last_wire)
-      t.in_trailer(trl)
-      (Ok(msg), committed, None)
+      // grpc-go reads on to the end of the stream: a second message is a cardinality violation, and a read error
+      // (the receive limit) is the call's (stream.go recvMsg; TestUnaryClient_ServerStreamingMismatch, task #1715)
+      match pull(ns, c.max_recv, none) {
+        Ok((Some(_), _)) => (Err(status_new(Code.Internal, "cardinality violation: expected <EOF> for non server-streaming RPCs, but received another message")), committed, None)
+        Err(e) => (Err(e), committed, None)
+        Ok((None, _)) => {
+          t.in_payload(msg.len(), ns.last_wire)
+          t.in_trailer(trl)
+          (Ok(msg), committed, None)
+        }
+      }
     }
-    Ok((None, _)) => (Err(status_new(Code.Internal, "grpc: no response message")), committed, None)
+    Ok((None, _)) => (Err(status_new(Code.Internal, "cardinality violation: received no response message from non-server-streaming RPC")), committed, None)
     Err(e) => (Err(e), committed, None)
   }
 }

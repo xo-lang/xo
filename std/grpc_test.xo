@@ -913,7 +913,8 @@ test "unix: targets call a server on a Unix socket, as grpc-go's" uses (net, clo
       expect(client(hc, t).unary("/u.U/Echo", b"x")) == Ok(b"localhost x")
     }
     expect(unix_path("unix://host/p")) == None
-    expect(client(hc, "unix:${path}").canonical_target()) == "unix:${path}"
+    // grpc-go: unix:/abs/path is unix:///abs/path (TestParsedTarget_Success_WithoutCustomDialer, task #1715)
+    expect(client(hc, "unix:${path}").canonical_target()) == "unix://${path}"
   }
 }
 
@@ -2273,5 +2274,145 @@ test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #151
     g.expect("call", json.encode(cs), parts.join(";").bytes().to_hex())
     l.close()
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// grpc-go v1.79.2 Go test parity (task #1715): each test names the grpc-go
+// test it ports; the tests std/grpc cannot answer are listed, with the std
+// function each lacks, in std/evidence/grpc/gotests/skipped.txt.
+
+// go: TestParsedTarget_Success_WithoutCustomDialer, TestClientConnCanonicalTarget
+// (clientconn_parsed_target_test.go, clientconn_test.go): NewClient's
+// CanonicalTarget, the values grpc-go v1.79.2 itself prints for each target
+test "a target's canonical form is grpc-go's (TestParsedTarget_Success_WithoutCustomDialer, TestClientConnCanonicalTarget)" uses net {
+  let hc = http.client(os.net)
+  let rows = [
+    ("://a/b", "dns:///://a/b"),
+    ("a//b", "dns:///a//b"),
+    ("a:///", "dns:///a:///"),
+    ("a:b", "dns:///a:b"),
+    ("dns://a.server.com/google.com", "dns://a.server.com/google.com"),
+    ("unix-abstract:/ a///://::!@#$%25^&*()b", "unix-abstract:/// a///://::!@"),
+    ("unix-abstract:passthrough:abc", "unix-abstract:///passthrough:abc"),
+    ("passthrough:///unix:///a/b/c", "passthrough:///unix:///a/b/c"),
+    ("dns:/a/b/c", "dns:///a/b/c"),
+    ("unregistered:/a/b/c", "dns:///unregistered:/a/b/c"),
+    ("no.scheme", "dns:///no.scheme"),
+    ("nonexist:///non.existent", "dns:///nonexist:///non.existent"),
+    ("dns:hostname:port", "dns:///hostname:port"),
+    ("localhost:50051", "dns:///localhost:50051"),
+    ("unix:rel.sock", "unix:///rel.sock"),
+    ("dns:///x:1?q=1", "dns:///x:1"),
+    ("", "dns:///"),
+    ("unix://authority", "unix://authority/"),
+  ]
+  for (t, want) in rows {
+    let c = client(hc, t)
+    expect(c.target()) == t
+    expect(c.canonical_target()) == want
+  }
+}
+
+// go: TestParsedTarget_Failure_WithoutCustomDialer,
+// TestParsedTarget_Failure_WithoutCustomDialer_WithNewClient: these targets
+// fail (grpc-go at Dial, or at the first stream for NewClient; std/grpc has
+// no Dial, so at the first call)
+test "an empty target and a unix target with an authority fail, as grpc-go (TestParsedTarget_Failure_WithoutCustomDialer)" uses net {
+  let hc = http.client(os.net, timeout: 5s)
+  for t in ["", "unix://a/b/c", "unix://authority", "unix-abstract://authority/a/b/c", "unix-abstract://authority"] {
+    expect(client(hc, t).unary("/my.service.v1.MyService/UnaryCall", b"").is_err()) == true
+  }
+}
+
+// go: TestParseDefaultMethodConfig, TestParseMethodConfigDuplicatedName
+// (service_config_test.go)
+test "a method config's empty name is the default, a method without a service and a repeated name are errors, as grpc-go (TestParseDefaultMethodConfig)" {
+  for js in ["[{}]", "[{\"service\": null}]", "[{\"service\": \"\"}]"] {
+    let cfg = service_config_json("{\"methodConfig\": [{\"name\": ${js}, \"waitForReady\": true}]}").or_fault(js)
+    expect(cfg.methods.len()) == 1
+    expect(cfg.methods[0].names) == [MethodName{}]
+  }
+  for js in ["[{\"method\": \"Bar\"}]", "[{\"service\": \"\", \"method\": \"Bar\"}]", "[{\"service\": \"foo\"}, {\"service\": \"foo\"}]"] {
+    expect(service_config_json("{\"methodConfig\": [{\"name\": ${js}, \"waitForReady\": true}]}").is_err()) == true
+  }
+}
+
+// go: TestUnmarshalJSON_UnknownInput, TestUnmarshalJSON_InvalidIntegerCode
+// (codes/codes_test.go): grpc-go decodes retryableStatusCodes with
+// codes.Code's UnmarshalJSON, the path std/grpc's codes take from JSON
+test "a status code from JSON refuses an unknown name and an integer past 16, as grpc-go's codes (TestUnmarshalJSON_UnknownInput)" {
+  let policy = fn(codes: Str) -> Str {
+    "{\"methodConfig\": [{\"name\": [{\"service\": \"s\"}], \"retryPolicy\": {\"maxAttempts\": 2, \"initialBackoff\": \"1s\", \"maxBackoff\": \"1s\", \"backoffMultiplier\": 1, \"retryableStatusCodes\": [${codes}]}}]}"
+  }
+  for c in ["\"\"", "\"xxx\"", "\"Code(17)\"", "17"] {
+    expect(service_config_json(policy(c)).is_err()) == true
+  }
+  let e = service_config_json(policy("200")).err() ?? ""
+  expect(e.contains("invalid code: 200")) == true
+  expect(service_config_json(policy("\"UNAVAILABLE\", 4")).is_ok()) == true
+}
+
+// go: TestError (status/status_test.go): a status's text and its parts
+test "a status displays as grpc-go's error text (TestError)" {
+  let s = status_new(Code.Internal, "test description")
+  expect(s.display()) == "rpc error: code = Internal desc = test description"
+  expect(s.code) == Code.Internal
+  expect(s.message) == "test description"
+}
+
+// go: TestStream_Header_TrailersOnly, TestUnaryClient_ServerStreamingMismatch
+// (stream_test.go), over loopback
+test "a trailers-only stream has an empty header and its status, and a unary call of a streaming method gets the stream's error, as grpc-go (TestStream_Header_TrailersOnly)" uses (net, clock) {
+  var srv = server(os.clock)
+  srv.stream("/grpc.testing.TestService/FullDuplexCall", fn(_call, _recv, _send) -> () ! Status { Err(status_new(Code.NotFound, "a test error")) })
+  srv.stream("/grpc.testing.TestService/Then", fn(_call, _recv, send) -> () ! Status {
+    send.send(b"")?
+    Err(status_new(Code.Internal, "server error after message"))
+  })
+  srv.stream("/grpc.testing.TestService/Big", fn(_call, _recv, send) -> () ! Status {
+    send.send(b"x")?
+    send.send(b"0123456789")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() {
+      hs.serve().ignore_err("the test ends the server")
+    })
+    let c = client(http.client(os.net, timeout: 10s), "http://${hs.addr()}")
+    let got = c.call("/grpc.testing.TestService/FullDuplexCall", {}, None, fn(cc) -> (Map[Str, Str], Code?) ! Status {
+      let h = cc.header()?
+      let code = match cc.recv() {
+        Err(e) => Some(e.code)
+        Ok(_) => None
+      }
+      Ok((h, code))
+    })
+    expect(got) == Ok(({}, Some(Code.NotFound)))
+    let e1 = c.unary("/grpc.testing.TestService/Then", b"").err() ?? status_new(Code.Ok, "")
+    expect(e1.code) == Code.Internal
+    expect(e1.message.contains("server error after message")) == true
+    let e2 = c.with_max_recv(5).unary("/grpc.testing.TestService/Big", b"").err() ?? status_new(Code.Ok, "")
+    expect(e2.code) == Code.ResourceExhausted
+    expect(e2.message.contains("received message larger than max")) == true
+    l.close()
+  }
+}
+
+// go: TestMethodConfigDefaultService (clientconn_test.go): a method config
+// named only by an empty service is every method's default
+test "a method config with an empty service name is the default of every method, as grpc-go's GetMethodConfig (TestMethodConfigDefaultService)" uses (net, clock, rand) {
+  let cfg = service_config_json("{\"methodConfig\": [{\"name\": [{\"service\": \"\"}], \"waitForReady\": true}]}").or_fault("parse")
+  let c = client(http.client(os.net), "passthrough:///non.existent").with_service_config(cfg, os.clock, os.rand)
+  expect(c.method_config("/foo/Bar")) == Some(cfg.methods[0])
+}
+
+// go: TestCheckSecurityLevelNoGetCommonAuthInfoMethod
+// (credentials/credentials_test.go): an AuthInfo with no common auth info
+// (std/grpc: its zero level, InvalidSecurityLevel) passes any level check
+test "an AuthInfo without a security level passes every level check, as grpc-go's CheckSecurityLevel (TestCheckSecurityLevelNoGetCommonAuthInfoMethod)" {
+  let ai = AuthInfo{auth_type: "custom", level: SecurityLevel.InvalidSecurityLevel}
+  expect(check_security_level(Some(ai), SecurityLevel.PrivacyAndIntegrity)) == Ok(())
 }
 

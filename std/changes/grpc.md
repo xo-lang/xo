@@ -1,5 +1,15 @@
 # std/grpc changes
 
+## 2026-12-08: fix: a unary call reads to the end of the response, and the canonical target is grpc-go's (task #1715)
+
+- Kind: fix (task #1715)
+- Commit: this push
+- Found by: porting grpc-go v1.79.2's tests (TestUnaryClient_ServerStreamingMismatch, TestParsedTarget_Success_WithoutCustomDialer, TestClientConnCanonicalTarget)
+- Fixed: a unary call answered with two messages took the first and dropped the rest; as grpc-go it now fails with Internal "cardinality violation: expected <EOF> for non server-streaming RPCs, but received another message", or with the receive limit's ResourceExhausted when the second message is too large; a response with no message is grpc-go's "cardinality violation: received no response message from non-server-streaming RPC" (was "grpc: no response message"). Client.canonical_target gives a target of an unregistered scheme grpc-go's `dns:///` (`a:b` is `dns:///a:b`, was `a:b`) and a registered one as `scheme://authority/endpoint` without its query or fragment (`dns:host:1` is `dns:///host:1`, `unix:/abs` is `unix:///abs`); Client.target of an empty target is "" (was the base URL `http://`).
+- Go reference: grpc-go v1.79.2 stream.go recvMsg; resolver.Target.String; the canonical targets are the ones grpc-go v1.79.2's NewClient prints
+- Test: std/grpc_test.xo's grpc-go parity section (13 grpc-go tests ported; the 66 std/grpc cannot answer, each with what it lacks, in std/evidence/grpc/gotests/skipped.txt)
+- Shipped in: not yet released
+
 ## 2026-12-05: test: the raw HTTP/2 property draws the wire harness's cases; TestGrpcFuzz retired (task #1519)
 
 - Kind: test
