@@ -99,6 +99,34 @@ const CASES: List[(Str, Str, Str, Str)] = [
 	("TestPrefixString", "pstring", "zero|8", "invalid Prefix"),
 	// go: TestPrefixString
 	("TestPrefixString", "pstring", "t:1.2.3.4|88", "invalid Prefix"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "1.2.3.4:1234", "ok 1.2.3.4:1234"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "1.1.1.1:123456", "err"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "1.1.1.1:-123", "err"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "[::1]:1234", "ok [::1]:1234"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "[1.2.3.4]:1234", "err"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", "fe80::1:1234", "err"),
+	// go: TestParseAddrPort
+	("TestParseAddrPort", "addrport", ":0", "err"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "1.2.3.4:80", "ok 1.2.3.4:80"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "[::]:80", "ok [::]:80"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "[1::CAFE]:80", "ok [1::cafe]:80"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "[1::CAFE%en0]:80", "ok [1::cafe%en0]:80"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "[::FFFF:192.168.140.255]:80", "ok [::ffff:192.168.140.255]:80"),
+	// go: TestAddrPortMarshalTextString
+	("TestAddrPortMarshalTextString", "addrport", "[::FFFF:192.168.140.255%en0]:80", "ok [::ffff:192.168.140.255%en0]:80"),
+	// go: TestAddrFrom16
+	("TestAddrFrom16", "from16", "00000000000000000000000000000001", "::1"),
 	// go: TestPrefixMasking
 	("TestPrefixMasking", "aprefix", "zero\n255", "ok invalid Prefix"),
 	// go: TestPrefixMasking
@@ -175,6 +203,15 @@ fn ngt_answer(kind: Str, arg: Str) -> Str {
 		}
 		"pvalid" => if ngt_prefix(lines[0]).is_valid() { "1" } else { "0" }
 		"pstring" => ngt_prefix(lines[0]).display()
+		"addrport" => match netip.parse_addr_port(lines[0]) {
+			Ok(ap) => "ok " + ap.display()
+			Err(_) => "err"
+		}
+		"from16" => {
+			let b = Bytes.from_hex(lines[0]) ?? fault("hex")
+			let a = netip.addr_from_bytes(b) ?? fault("from16")
+			a.display()
+		}
 		_ => {
 			// aprefix: Addr.Prefix(bits)
 			let a = ngt_addr(lines[0])

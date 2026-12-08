@@ -68,6 +68,22 @@ func main() {
 	addTable(&rows, dir, "netip_pkg_test.go", "TestPrefixContains", "pcontains", 2, add)
 	addTable(&rows, dir, "netip_pkg_test.go", "TestPrefixValid", "pvalid", 1, add)
 	addTable(&rows, dir, "netip_test.go", "TestPrefixString", "pstring", 1, add)
+	// TestParseAddrPort: in string, want AddrPort (valid) or wantErr
+	for _, r := range namedRows(dir, "netip_pkg_test.go", "TestParseAddrPort") {
+		if text, ok := strOf(r["in"]); ok {
+			add("TestParseAddrPort", "addrport", text)
+		}
+	}
+	// TestAddrPortMarshalTextString: mustIPPort("...") -> String
+	for _, text := range callArgs(dir, "netip_test.go", "TestAddrPortMarshalTextString") {
+		add("TestAddrPortMarshalTextString", "addrport", text)
+	}
+	// TestAddrFrom16: [16]byte -> String
+	for _, r := range namedRows(dir, "netip_test.go", "TestAddrFrom16") {
+		if h, ok := bytes16Hex(r["in"]); ok {
+			add("TestAddrFrom16", "from16", h)
+		}
+	}
 	// TestPrefixMasking's subtests: ip, bits
 	mask := []struct {
 		cite, addr string
@@ -296,6 +312,93 @@ func intOf(e ast.Expr) (int, bool) {
 	return n, true
 }
 
+// testBody finds a Test* function's body.
+func testBody(dir, file, test string) *ast.BlockStmt {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(dir, file), nil, 0)
+	check(err)
+	for _, d := range f.Decls {
+		if x, ok := d.(*ast.FuncDecl); ok && x.Name.Name == test {
+			return x.Body
+		}
+	}
+	check(fmt.Errorf("%s: %s not found", file, test))
+	return nil
+}
+
+// namedRows reads a table's rows as maps of field name to expression.
+func namedRows(dir, file, test string) []map[string]ast.Expr {
+	var out []map[string]ast.Expr
+	ast.Inspect(testBody(dir, file, test), func(x ast.Node) bool {
+		cl, ok := x.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		m := map[string]ast.Expr{}
+		for _, el := range cl.Elts {
+			kv, ok := el.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			id, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			m[id.Name] = kv.Value
+		}
+		if len(m) > 0 {
+			out = append(out, m)
+		}
+		return true
+	})
+	return out
+}
+
+// callArgs reads every mustIPPort("<text>") call in a test's body.
+func callArgs(dir, file, test string) []string {
+	var out []string
+	ast.Inspect(testBody(dir, file, test), func(x ast.Node) bool {
+		call, ok := x.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		fn, ok := call.Fun.(*ast.Ident)
+		if !ok || (fn.Name != "mustIPPort" && fn.Name != "MustParseAddrPort") {
+			return true
+		}
+		if s, ok := strOf(call.Args[0]); ok {
+			out = append(out, s)
+		}
+		return true
+	})
+	return out
+}
+
+// bytes16Hex reads a [16]byte composite literal: {15: 1} and {10: 0xff}.
+func bytes16Hex(e ast.Expr) (string, bool) {
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return "", false
+	}
+	var b [16]byte
+	for _, el := range cl.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return "", false
+		}
+		k, ok := intOf(kv.Key)
+		if !ok || k < 0 || k > 15 {
+			return "", false
+		}
+		v, ok := intOf(kv.Value)
+		if !ok || v < 0 || v > 255 {
+			return "", false
+		}
+		b[k] = byte(v)
+	}
+	return hex.EncodeToString(b[:]), true
+}
+
 // corpus renders the generated Xo test file.
 func corpus(rows []row) string {
 	var b strings.Builder
@@ -367,6 +470,15 @@ fn ngt_answer(kind: Str, arg: Str) -> Str {
 		}
 		"pvalid" => if ngt_prefix(lines[0]).is_valid() { "1" } else { "0" }
 		"pstring" => ngt_prefix(lines[0]).display()
+		"addrport" => match netip.parse_addr_port(lines[0]) {
+			Ok(ap) => "ok " + ap.display()
+			Err(_) => "err"
+		}
+		"from16" => {
+			let b = Bytes.from_hex(lines[0]) ?? fault("hex")
+			let a = netip.addr_from_bytes(b) ?? fault("from16")
+			a.display()
+		}
 		_ => {
 			// aprefix: Addr.Prefix(bits)
 			let a = ngt_addr(lines[0])
