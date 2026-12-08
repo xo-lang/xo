@@ -4129,6 +4129,96 @@ test "a HEAD response carries the body's length and type but no body, as Go's Te
   }
 }
 
+// net/http's TestRequestLimit (go1.26.11, HTTP/1): a request whose head is
+// past the default limit (1 MB) plus 4096 bytes is answered 431 and never
+// reaches the handler; the client reads that answer though it is still
+// writing
+test "a request head past the default limit gets 431 before the handler, as Go's TestRequestLimit" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let reached: Chan[Int] = Chan.new(4)
+  var r = http.router()
+  r.handle("/", fn(_req) {
+    let _ = reached.try_send(1)
+    http.text(200, "unexpected")
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let per = "header12345: val12345\r\n".len()
+    var headers: Map[Str, Str] = {}
+    var i = 0
+    while i < (1048576 + 4096) / per + 1 {
+      headers["header${i.to_str_width(5, zero: true)}"] = "val${i.to_str_width(5, zero: true)}"
+      i += 1
+    }
+    let got = match http.client(os.net).send(http.new_request("GET", "http://${hs.addr()}/", headers, b"")) {
+      Ok(resp) => resp.status
+      Err(_) => 0
+    }
+    expect((got, reached.try_recv().is_some())) == (431, false)
+  }
+}
+
+// net/http's TestServerExpect (go1.26.11, HTTP/1): the first status line
+// the server writes for each Expect field, Content-Length (or chunking)
+// and whether the handler reads the body (the readbody query): 100
+// Continue for a 100-continue in any case, the handler's own status
+// without one or with no body, 417 for an expectation the server does not
+// know. Each row is Go's serverExpectTests entry
+test "the server answers Expect as Go's TestServerExpect" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  // a stream handler reads the body only when it asks (Go's r.Body), so
+  // the 100 Continue goes out only then
+  r.handle_stream("/", fn(req, body) {
+    if req.query("readbody") == Some("true") {
+      body.read_all().or_fault("read the body")
+      http.text(200, "Hi")
+    } else {
+      http.Response{status: 401, headers: {}, body: b""}
+    }
+  })
+  let hs = http.server(l, r)
+  // (content length, expectation, read body, chunked, wanted first status line)
+  let rows: List[(Int, Str, Bool, Bool, Str)] = [
+    (100, "100-continue", true, false, "100 Continue"),
+    (100, "100-cOntInUE", true, false, "100 Continue"),
+    (100, "", true, false, "200 OK"),
+    (100, "100-continue", false, false, "401 Unauthorized"),
+    (100, "", false, false, "401 Unauthorized"),
+    (0, "a-pony", false, false, "417 Expectation Failed"),
+    (0, "100-continue", true, false, "200 OK"),
+    (0, "100-continue", false, false, "401 Unauthorized"),
+    (0, "100-continue", true, true, "100 Continue"),
+  ]
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got: List[Str] = []
+    var want: List[Str] = []
+    for (n, ex, read, chunked, line) in rows {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      let len_field = if chunked { "Transfer-Encoding: chunked" } else { "Content-Length: ${n}" }
+      c.write("POST /?readbody=${read} HTTP/1.1\r\nConnection: close\r\n${len_field}\r\nExpect: ${ex}\r\nHost: foo\r\n\r\n".bytes()).or_fault("write head")
+      // Go's client sends the body at once only without a 100-continue
+      if n != 0 && ex.to_lower() != "100-continue" {
+        c.write("A".repeat(n).bytes()).ignore_err("the server may hang up first")
+      }
+      var text = ""
+      while !text.contains("\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      let first = text.split("\r\n").get(0) ?? ""
+      got.push("${n} ${ex} ${read} ${chunked}: ${first.contains(line)} ${first}")
+      want.push("${n} ${ex} ${read} ${chunked}: true ${first}")
+    }
+    expect(got) == want
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
