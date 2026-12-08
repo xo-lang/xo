@@ -1,4 +1,5 @@
 use std/base64
+use std/cookiejar
 use std/crypto
 use std/http
 use std/netip
@@ -5259,5 +5260,35 @@ test "a form POST is urlencoded with its Content-Type and length, as Go's TestPo
     let resp = http.client(os.net).send(req).or_fault("send")
     expect(enc.len()) == "foo=bar&foo=bar2&bar=baz".len()
     expect(resp.body.to_str_lossy()) == "POST / application/x-www-form-urlencoded ${enc.len()} ${enc} | foo=[\"bar\", \"bar2\"] bar=baz"
+  }
+}
+
+// net/http's TestClientSendsCookieFromJar (go1.26.11, task #1652 part
+// 30): cookies set in the client's jar for a URL go with every request
+// to it: GET, HEAD, POST, a form POST, and a request sent as built.
+test "a client sends its jar's cookies on every method, as Go's TestClientSendsCookieFromJar" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "ok").with_header("X-Cookie", req.header("Cookie") ?? "-") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let us = "http://${h.addr()}/"
+    let jar = cookiejar.new()
+    let expected = [http.Cookie{name: "ChocolateChip", value: "tasty"}, http.Cookie{name: "First", value: "Hit"}, http.Cookie{name: "Second", value: "Hit"}]
+    jar.set_cookies(http.parse_url(us).or_fault("url"), expected, os.clock.now())
+    let c = http.client(os.net).with_jar(jar, os.clock)
+    let want = "ChocolateChip=tasty; First=Hit; Second=Hit"
+    let reqs = [
+      http.new_request("GET", us),
+      http.new_request("HEAD", us),
+      http.new_request("POST", us, body: b"body").with_header("Content-Type", "text/plain"),
+      http.new_request("POST", us, body: b"").with_header("Content-Type", "application/x-www-form-urlencoded"),
+    ]
+    for req in reqs {
+      let resp = c.send(req).or_fault("send")
+      expect((req.method, resp.header("X-Cookie") ?? "-")) == (req.method, want)
+    }
+    expect(c.get(us).or_fault("get").header("X-Cookie") ?? "-") == want
   }
 }
