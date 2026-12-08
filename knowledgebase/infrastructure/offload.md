@@ -1547,6 +1547,13 @@ lane's running leases end (the Mac's free MB now plus their p90 peaks,
 less the admission policy's reserve), not against the live 55% bar; with
 no peak recorded it waits for the bar as before.
 
+The peak is pooled across commits (2026-12-08 follow-up): a ctier step's
+lease names its SHA (`ctier-5e82943648-llvm-0`), so its own stem has no
+runs; under 3 runs of its own, heavyd takes the p90 of every stem that is
+the same once commit hashes are removed (`lease ctier-llvm`), the llvm
+step apart from devllvm. Before it, the release ctier's llvm-0 waited for
+55% with OFF_PRIORITY=1 set. Test: `TestUrgentLeasePeakAcrossShas`.
+
 A routine ctier is not urgent (agents' gates still go first, #1454). Run
 a release candidate's tier with `OFF_PRIORITY=1`, or name its leases
 `release-...`. Test: heavyd `TestUrgentLeaseKeepsLane` (three of its cases
