@@ -17,6 +17,23 @@
 
 gotestparity -module tls reads 23 of 114 Go tests named (was 21).
 
+
+## 2026-12-08: fix: a canceled server handshake says Canceled (task #1728)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1728: a TLS 1.3 server handshake whose task was canceled
+  (a spawn_background canceled at its scope's end) returned `tls:
+  handshake failed` with no reason (the read's CC_CANCELED was dropped),
+  which #1710 read as a server bug
+- Test: std/tls_test.xo "a server handshake whose task is canceled ends
+  NetErr.Canceled, not 'tls: handshake failed' (task #1728)" fails before
+  ("other: tls: handshake failed") and passes after
+- Shipped in: not yet released
+
+TlsServerConn's handshake and read return `NetErr.Canceled` when their
+task is canceled, as TlsConn's reads and the server's write already did.
+
 ## 2026-12-08: test: the connection contract tests of crypto/tls's tls_test.go (task #1710)
 
 - Kind: test

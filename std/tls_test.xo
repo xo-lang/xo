@@ -1118,3 +1118,35 @@ test "the server exports the same keying material as the client (TestHandshakeSe
 // go: TestQUICECHKeyError std has no QUIC transport
 // go: TestQUICStartContextPropagation std has no QUIC transport
 // go: TestClientKeyUpdate std/tls has no KeyUpdate API (its exporter and record layer are internal)
+
+test "a server handshake whose task is canceled ends NetErr.Canceled, not 'tls: handshake failed' (task #1728)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  // a client that connects and sends nothing: the server waits in its
+  // handshake until the scope ends and cancels it
+  let quiet = os.net.dial(l.addr()).or_fault("dial")
+  let got = Mutex[Str].new("")
+  let started = Chan[Int].new(cap: 1)
+  scope s {
+    s.spawn_background(fn() uses net, sync {
+      match l.accept() {
+        Ok(c) => {
+          started.send(1)
+          let r = match c.handshake() {
+            Ok(_) => "ok"
+            Err(NetErr.Canceled) => "canceled"
+            Err(e) => "other: ${e}"
+          }
+          got.with(fn(var held: Str) -> () { held = r })
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    started.recv()
+  }
+  quiet.close()
+  l.close()
+  expect(got.with(fn(h: Str) -> Str { h })) == "canceled"
+}

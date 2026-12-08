@@ -681,6 +681,16 @@ pub fn set_deadline(t: Int, when: Int) {
 }
 
 /// Whether the last read or handshake wait of t passed its deadline.
+/// Whether block t's last read or write ended because its task was
+/// canceled (task #1728: a server handshake canceled with its scope
+/// said "tls: handshake failed", with no reason).
+pub fn canceled(t: Int) -> Bool {
+  match load(t) {
+    Some(c) => c.status == CC_CANCELED
+    None => false
+  }
+}
+
 pub fn timed_out(t: Int) -> Bool {
   match load(t) {
     Some(c) => c.status == CC_TIMEOUT

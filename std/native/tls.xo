@@ -1073,6 +1073,11 @@ fn srv_err(t: Int, what: Str) -> NetErr {
   if tlssrv.timed_out(t) {
     return NetErr.Timeout
   }
+  // as cc_err and the server's write: a task canceled mid-handshake or
+  // mid-read (its scope ended) is Canceled, not the generic failure
+  if tlssrv.canceled(t) {
+    return NetErr.Canceled
+  }
   let e = tlssrv.err_text(t)
   NetErr.Io(msg: if e.is_empty() { what } else { e })
 }
