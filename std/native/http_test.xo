@@ -5149,3 +5149,51 @@ test "a 204 response has an empty body, as Go's TestClientPopulatesNilResponseBo
     expect((resp.status, resp.body.len())) == (204, 0)
   }
 }
+
+// net/http's TestClientRedirectEatsBody_h1 (go1.26.11, task #1652 part 28):
+// a redirect whose response has a body is followed, the body read and
+// dropped, and the next request gets the final response.
+test "a redirect with a body is followed to the final response, as Go's TestClientRedirectEatsBody_h1" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    if req.path == "/" {
+      return http.redirect(req, "/foo", 302) with {body: b"this body is eaten"}
+    }
+    http.text(200, "foo")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("GET", "http://${h.addr()}/")).or_fault("send")
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "foo")
+  }
+}
+
+// net/http's TestClientTimeoutDoesNotExpire (go1.26.11): a client timeout
+// far past the response does not fire; the request and its body succeed.
+test "a long client timeout does not end a quick request, as Go's TestClientTimeoutDoesNotExpire" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "body") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("GET", "http://${h.addr()}/").with_timeout(3600s)).or_fault("send")
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "body")
+  }
+}
+
+// net/http's TestClientRedirectResponseWithoutRequest (go1.26.11): a 3xx
+// with no Location header is not followed; the client returns it.
+test "a 3xx without a Location is returned, not followed, as Go's TestClientRedirectResponseWithoutRequest" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(302, "no location") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("GET", "http://${h.addr()}/")).or_fault("send")
+    expect((resp.status, resp.header("Location") == None)) == (302, true)
+  }
+}
