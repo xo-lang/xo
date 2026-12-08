@@ -3754,3 +3754,48 @@ test "a long query parses in linear time (scaling guard: parse_query)" uses cloc
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+test "Query's values, as Go's TestQueryValues" {
+  let v = parse_query("foo=bar&bar=1&bar=2&baz") ?? e => fault(e.display())
+  expect(v.get("foo")) == Some("bar")
+  // case sensitive
+  expect(v.get("Foo")) == None
+  expect(v.get("bar")) == Some("1")
+  expect(v.all("bar")) == ["1", "2"]
+  expect(v.get("baz")) == Some("")
+  expect(v.has("foo")) == true
+  expect(v.has("Foo")) == false
+  expect(v.keys().len()) == 3
+}
+
+test "the first parse error is returned, as Go's TestParseFailure" {
+  match parse_query("%gh&%ij") {
+    Ok(_) => fault("parsed")
+    Err(e) => expect(e.display().contains("%gh")) == true
+  }
+}
+
+test "a URL with no user has an empty user, as Go's TestNilUser" {
+  let u = parse("http://foo.com/") ?? e => fault(e.display())
+  expect(u.user) == None
+  expect(u.display().contains("@")) == false
+}
+
+test "an invalid userinfo password is a parse error, as Go's TestInvalidUserPassword" {
+  match parse("http://user^:passwo^rd@foo.com/") {
+    Ok(_) => fault("parsed")
+    Err(e) => expect(e.display().contains("net/url: invalid userinfo")) == true
+  }
+}
+
+// The 3 net/url parity tests with no row, one reason each (task #1781).
+// xo symbols --dir=std (std/url): parse, parse_request_uri, parse_query,
+// join_path, Values (add, set, remove, get, all, has, keys, encode),
+// query/path escape and unescape, UrlErr (display) and Userinfo.
+//   // go: TestParseQueryLimits  the urlmaxqueryparams limit (and its
+//   GODEBUG override); std's parse_query takes no limit and has no
+//   GODEBUG switch
+//   // go: TestURLErrorImplementsNetError  net.Error (Timeout and
+//   Temporary) on url.Error; std's UrlErr has display only
+//   // go: TestParseStrictIpv6  the lenient GODEBUG urlstrictcolons=0
+//   mode; std's parse has only the strict host rule

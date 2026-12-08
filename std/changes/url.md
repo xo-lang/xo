@@ -10,6 +10,18 @@
 
 # std/url changes
 
+## 2026-12-08: test: four rows, three cites (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Ported: TestQueryValues, TestParseFailure, TestNilUser and
+  TestInvalidUserPassword.
+- Cited: TestParseQueryLimits (parse_query has no limit and no GODEBUG
+  switch), TestURLErrorImplementsNetError (UrlErr has display only) and
+  TestParseStrictIpv6 (GODEBUG's lenient mode; std parses strictly).
+- Result: gotestparity -module url reports 21 of 21 named (was 14 of
+  21); the module's tests pass.
+
 ## 2026-12-06: test: Go's net/url exported-API tables as a corpus
 
 - Kind: test
