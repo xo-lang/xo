@@ -747,12 +747,23 @@ fn (c: SqliteConn) begin() -> () ! sql.SqlErr uses fs {
 fn (c: SqliteConn) commit() -> () ! sql.SqlErr uses fs {
   let r = c.run("COMMIT", [])
   c.run("PRAGMA query_only = OFF", [])?
+  // a failed COMMIT leaves the transaction open when a deferred constraint
+  // is checked at COMMIT, so the connection cannot go back to the pool as
+  // database/sql discards one whose Commit failed (GitHub #1)
+  match r {
+    Ok(_) => {}
+    Err(_) => c.broken.set(true)
+  }
   r?
 }
 
 fn (c: SqliteConn) rollback() -> () ! sql.SqlErr uses fs {
   let r = c.run("ROLLBACK", [])
   c.run("PRAGMA query_only = OFF", [])?
+  match r {
+    Ok(_) => {}
+    Err(_) => c.broken.set(true)
+  }
   r?
 }
 

@@ -1,5 +1,23 @@
 # std/sqlite changes
 
+## 2026-12-08: fix: a failed COMMIT drops the connection (GitHub #1)
+
+- Kind: fix (GitHub #1, an outside user's report)
+- Commit: this push
+- Found by: GitHub xo-lang/xo#1
+- Test: std/sqlite_test.xo "a failed COMMIT leaves no transaction on the pooled connection (GitHub #1)": fails before the fix with "next begin: cannot start a transaction within a transaction"; the module's 19 tests pass with --real after
+- Timing: none
+- Shipped in: not yet released
+
+SQLite checks a DEFERRABLE INITIALLY DEFERRED foreign key at COMMIT; when
+that check fails the transaction stays open. The driver returned the
+connection to the pool anyway, and the Tx was already marked done, so a
+following rollback was a no-op: with max_idle: 1 the next begin reused the
+connection inside the old transaction. The driver now marks the connection
+broken on a failed COMMIT (and a failed ROLLBACK), so the pool closes it,
+which is what database/sql does with a connection whose Commit returned an
+error.
+
 ## 2026-12-05: test: statements in a Go reference property (task #1539)
 
 - Kind: test

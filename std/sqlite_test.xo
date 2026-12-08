@@ -813,3 +813,24 @@ test "values scan as mattn's storage classes (task #1645)" uses (fs, net) {
   expect(lines.join("\n") + "\n") == SQ_TYPES
 }
 // END GENERATED scripts/sqlitetypestests
+
+test "a failed COMMIT leaves no transaction on the pooled connection (GitHub #1)" uses (fs, env, net) {
+  // xo-lang/xo#1: a deferred foreign key's check runs at COMMIT; when it
+  // fails SQLite keeps the transaction open, so the connection must not
+  // go back to the pool as database/sql discards one whose Commit failed.
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:gh1.db?_fk=on", max_open: 1, max_idle: 1).or_fault("open")
+  db.exec("CREATE TABLE parent (id INTEGER PRIMARY KEY)").or_fault("parent")
+  db.exec("CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)").or_fault("child")
+  let tx = db.begin().or_fault("begin")
+  tx.exec("INSERT INTO child (parent_id) VALUES (1)").or_fault("insert")
+  match tx.commit() {
+    Err(sql.SqlErr.Constraint(_, code, _)) => expect(code) == "23503"
+    other => fault("commit: ${other.debug()}")
+  }
+  tx.rollback().or_fault("rollback after a failed commit")
+  let next = db.begin().or_fault("begin after a failed commit")
+  next.rollback().or_fault("rollback next")
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).or_fault("remove")
+}
