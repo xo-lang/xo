@@ -1,4 +1,5 @@
 use std/base64
+use std/compress
 use std/cookiejar
 use std/crypto
 use std/http
@@ -5604,5 +5605,76 @@ test "with no read timeout a late request body is read, as Go's TestServerNoRead
     }
     expect(got.freeze().to_str_lossy().ends_with("got Hello, Gophers!")) == true
     conn.close()
+  }
+}
+
+/// Answers each connection l accepts with resp's bytes once its request
+/// head has arrived, then closes it (Go's hijacking handlers that write a
+/// raw reply).
+fn raw_server(l: Listener, resp: Bytes) uses net.listen {
+  loop: while true {
+    let c = match l.accept() {
+      Ok(c) => c
+      Err(_) => break loop
+    }
+    var head = ""
+    while !head.contains("\r\n\r\n") {
+      match c.read(4096) {
+        Ok(Some(b)) => head = head + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c.write(resp).ignore_err("the client may have gone")
+    c.close()
+  }
+}
+
+// net/http's TestTransportHeadResponses (go1.26.11, task #1652 part 39):
+// a HEAD reply keeps its Content-Length and has no body, twice on one
+// client.
+test "a HEAD reply keeps Content-Length 123 and no body, as Go's TestTransportHeadResponses" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("HEAD /", fn(_req: http.Request) { http.empty(200).with_header("Content-Length", "123") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for i in 0..2 {
+      let resp = c.send(http.new_request("HEAD", "http://${h.addr()}/")).or_fault("head ${i}")
+      expect((i, resp.status, resp.header("Content-Length"), resp.body.len())) == (i, 200, Some("123"), 0)
+    }
+  }
+}
+
+// net/http's TestNoBodyOnChunked304Response (go1.26.11): a 304 that claims
+// a chunked body has none.
+test "a chunked 304 has no body, as Go's TestNoBodyOnChunked304Response" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { raw_server(l, "HTTP/1.1 304 NOT MODIFIED\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".bytes()) })
+    let resp = http.client(os.net).get("http://${l.addr()}/").or_fault("get")
+    expect((resp.status, resp.body.len())) == (304, 0)
+    l.close()
+  }
+}
+
+// net/http's TestTransportContentEncodingCaseInsensitive (go1.26.11): a
+// gzip body is decoded whether its Content-Encoding is gzip or GZIP.
+test "a gzip or GZIP body is decoded, as Go's TestTransportContentEncodingCaseInsensitive" uses net {
+  let gz = compress.gzip(b"Hello Gopher")
+  for ce in ["gzip", "GZIP"] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let head = "HTTP/1.1 200 OK\r\nContent-Encoding: ${ce}\r\nContent-Length: ${gz.len()}\r\nConnection: close\r\n\r\n".bytes()
+    var all = BytesBuilder.new()
+    all.write(head)
+    all.write(gz)
+    let reply = all.freeze()
+    scope s {
+      s.spawn_background(fn() { raw_server(l, reply) })
+      let resp = http.client(os.net).get("http://${l.addr()}/").or_fault("get ${ce}")
+      expect((ce, resp.body.to_str_lossy())) == (ce, "Hello Gopher")
+      l.close()
+    }
   }
 }
