@@ -3823,6 +3823,98 @@ test "a request's Connection: close is sent and closes the connection, as Go's T
   expect(got) == [(false, 1, 0), (true, 2, 2)]
 }
 
+// net/http's TestTransportReading100Continue (go1.26.11): five POSTs over
+// one connection, each answered by an unasked 100 Continue and then its
+// 200; every response is the 200 that echoes its request's id, none off by
+// one. A raw server reads each request (head and Content-Length body) and
+// answers it so
+test "a client reads past an unasked 100 Continue to each response, as Go's TestTransportReading100Continue" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let conns: Chan[Int] = Chan.new(16)
+  scope s {
+    s.spawn_background(fn() {
+      var n = 0
+      while {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        n += 1
+        conns.send(n)
+        s.spawn_background(fn() {
+          var pending = ""
+          var k = 0
+          while {
+            match c.read(4096) {
+              Ok(Some(b)) => pending = pending + b.to_str_lossy()
+              _ => break
+            }
+            while pending.contains("\r\n\r\n") {
+              let i = pending.find("\r\n\r\n") ?? 0
+              let head = pending[..i]
+              var clen = 0
+              var id = ""
+              for line in head.split("\r\n") {
+                let low = line.to_lower()
+                if low.starts_with("content-length:") {
+                  clen = Int.parse(line[15..].trim()) ?? 0
+                } else if low.starts_with("request-id:") {
+                  id = line[11..].trim()
+                }
+              }
+              if pending.len() < i + 4 + clen {
+                break
+              }
+              pending = pending[i + 4 + clen..]
+              k += 1
+              let body = "Response number ${k}"
+              c.write("HTTP/1.1 100 Continue\r\nDate: Thu, 28 Feb 2013 17:55:41 GMT\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html\r\nEcho-Request-Id: ${id}\r\nContent-Length: ${body.len()}\r\n\r\n${body}".bytes()).ignore_err("the client may close first")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let client = http.client(os.net)
+    var got: List[Str] = []
+    for i in 1..6 {
+      let req = http.new_request("POST", "http://${l.addr()}/", {"Request-Id": "REQ-ID-${i}"}, "request body ${i}".bytes())
+      got.push(match client.send(req) {
+        Ok(r) => "${r.status} ${r.header("Echo-Request-Id") ?? ""} ${r.body.to_str_lossy()}"
+        Err(e) => "${e}"
+      })
+    }
+    var accepted = 0
+    while {
+      match conns.try_recv() {
+        Some(n) => accepted = n
+        None => break
+      }
+    }
+    expect((accepted, got)) == (1, ["200 REQ-ID-1 Response number 1", "200 REQ-ID-2 Response number 2", "200 REQ-ID-3 Response number 3", "200 REQ-ID-4 Response number 4", "200 REQ-ID-5 Response number 5"])
+  }
+}
+
+// net/http's TestTransportIgnore1xxResponses (go1.26.11, HTTP/1, without
+// its Got1xxResponse trace): an unknown 1xx before the response is
+// skipped, and the response's own fields and body are the result
+test "a client skips an unknown 1xx before the response, as Go's TestTransportIgnore1xxResponses" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.read(4096).ignore_err("the request bytes are not inspected")
+      c.write(b"HTTP/1.1 123 OneTwoThree\r\nFoo: bar\r\n\r\nHTTP/1.1 200 OK\r\nBar: baz\r\nContent-Length: 5\r\n\r\nHello").ignore_err("the client may close first")
+      c.close()
+    })
+    let got = match http.client(os.net).get("http://${l.addr()}/") {
+      Ok(r) => "${r.status} foo=${r.header("Foo") ?? ""} bar=${r.header("Bar") ?? ""} ${r.body.to_str_lossy()}"
+      Err(e) => "${e}"
+    }
+    expect(got) == "200 foo= bar=baz Hello"
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
