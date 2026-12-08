@@ -1,5 +1,14 @@
 # std/cli changes
 
+## 2026-12-08: test: TestFlagSetParse named on the testParse rows, 10 tests cited (task #1775)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1775 (gotestparity: 5 of 16 named, 11 missing)
+- Go reference: Go 1.26.11 flag's TestFlagSetParse (its testParse rows) plus the Go API state tests (ChangingArgs, DefineAfterSet, IntFlagOverflow, SetOutput, Usage, UsageOutput, the UserDefined and Func tests)
+- Test: std/cli_test.xo's "as Go's flag testParse" test now carries // go: TestFlagSetParse; the // go: block with ten reasons; gotestparity reports 17 of 17 named
+- Shipped in: not yet released
+
 ## 2026-12-05: perf: parse is linear in repeated values and in declared flags (task #874)
 
 - Kind: perf
