@@ -43,3 +43,29 @@ QUERY int SELECT i FROM pool_t ORDER BY i
 DROP
 CLOSE
 CLOSE
+
+// pgxpool's acquire semantics (task #1801): a lifetime of 0 never expires
+// a connection, and max_conns at max int32 is accepted. The release
+// scenarios (a busy connection, one in a transaction, one past its
+// lifetime) stay out: std/sql's pool gives the connection back where
+// pgxpool destroys it, measured by this script (the diffs are in
+// std/changes/sql.md and task #1801's report). Those three tests are cited (ds-2 task #1806)
+// in std/sqlite_test.xo with that evidence.
+//
+// go: TestPoolAcquireUnlimitedLifetimeDoesNotExpire
+OPEN max=1 idle=1 lifetime=0
+ACQUIRE
+RELEASE
+WAIT 300
+ACQUIRE
+STAT
+RELEASE
+STAT
+CLOSE
+//
+// go: TestPoolAcquireWithMaxConnsEqualsMaxInt32
+OPEN max=2147483647
+ACQUIRE
+RELEASE
+STAT
+CLOSE

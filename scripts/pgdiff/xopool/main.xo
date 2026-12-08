@@ -37,6 +37,7 @@ fn main(os: Os) ! {
   let traces: Mutex[List[Str]] = Mutex.new([])
   var db: sql.Db? = None
   var held: sql.Conn? = None
+  var held_rows: sql.Rows? = None
   for line in os.stdio.lines()? {
     let l = line.trim()
     if l.is_empty() || l.starts_with("//") {
@@ -50,15 +51,24 @@ fn main(os: Os) ! {
     match kind {
       "OPEN" => {
         var max = 10
-        if rest.starts_with("max=") {
-          max = Int.parse(rest[4..]) ?? 10
+        var max_idle = -1
+        var lifetime = 0s
+        for kv in rest.split(" ") {
+          if kv.starts_with("max=") {
+            max = Int.parse(kv[4..]) ?? max
+          } else if kv.starts_with("idle=") {
+            max_idle = Int.parse(kv[5..]) ?? max_idle
+          } else if kv.starts_with("lifetime=") {
+            lifetime = Duration.from_millis(Int.parse(kv[9..]) ?? 0)
+          }
         }
+        if max_idle < 0 { max_idle = max }
         let on_trace = Some(fn(r: sql.TraceRecord) {
           if let Some(x) = trace_line(r) {
             traces.with(fn(var xs) { xs.push(x) })
           }
         })
-        match sql.open(os.net, "postgres", dsn, max_open: max, max_idle: max, max_lifetime: 0s, roots: roots, on_trace: on_trace) {
+        match sql.open(os.net, "postgres", dsn, max_open: max, max_idle: max_idle, max_lifetime: lifetime, roots: roots, on_trace: on_trace) {
           Ok(x) => {
             db = Some(x)
             os.stdio.println("open ok")
@@ -200,8 +210,28 @@ fn main(os: Os) ! {
           Some(c) => c.close()
           None => {}
         }
+        match held_rows {
+          Some(_) => {}
+          None => {}
+        }
         held = None
+        held_rows = None
         os.stdio.println("released")
+      }
+      "HELDROWS" => match held {
+        Some(c) => match c.rows(rest) {
+          Ok(rows) => {
+            held_rows = Some(rows)
+            os.stdio.println("rows open")
+          }
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error no conn")
+      }
+      "WAIT" => {
+        let ms = Int.parse(rest) ?? 0
+        os.clock.sleep(Duration.from_millis(ms))
+        os.stdio.println("waited")
       }
       "PING" => match db {
         Some(d) => match d.ping() {

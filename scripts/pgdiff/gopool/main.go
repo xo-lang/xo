@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -68,6 +69,7 @@ func main() {
 	}
 	var pool *pgxpool.Pool
 	var held *pgxpool.Conn
+	var heldRows pgx.Rows
 	var traces []string
 
 	printVal := func(v any) string {
@@ -97,11 +99,27 @@ func main() {
 					var n int32
 					fmt.Sscan(v, &n)
 					cfg.MaxConns = n
+				} else if v, ok := strings.CutPrefix(kv, "lifetime="); ok {
+					var ms int64
+					fmt.Sscan(v, &ms)
+					cfg.MaxConnLifetime = time.Duration(ms) * time.Millisecond
+				} else if v, ok := strings.CutPrefix(kv, "idle="); ok {
+					var ms int64
+					fmt.Sscan(v, &ms)
+					cfg.MaxConnIdleTime = time.Duration(ms) * time.Millisecond
+				} else if v, ok := strings.CutPrefix(kv, "maxidle="); ok {
+					var n int32
+					fmt.Sscan(v, &n)
+					cfg.MaxConns = n
 				}
 			}
 			cfg.MinConns = 0
-			cfg.MaxConnIdleTime = 0
-			cfg.MaxConnLifetime = 0
+			if cfg.MaxConnIdleTime == 0 {
+				cfg.MaxConnIdleTime = 0
+			}
+			if cfg.MaxConnLifetime == 0 {
+				cfg.MaxConnLifetime = 0
+			}
 			cfg.ConnConfig.Tracer = tracer{lines: &traces}
 			p, err := pgxpool.NewWithConfig(ctx, cfg)
 			if err == nil {
@@ -230,6 +248,26 @@ func main() {
 			}
 			held = c
 			fmt.Println("acquired")
+		case "HELDROWS":
+			// "HELDROWS SELECT ...": a cursor left open, so the held
+			// connection is busy when it is released
+			if held == nil {
+				fmt.Println("error no conn")
+				continue
+			}
+			rows, err := held.Query(ctx, rest)
+			if err != nil {
+				fmt.Println("error")
+				continue
+			}
+			heldRows = rows
+			_ = heldRows
+			fmt.Println("rows open")
+		case "WAIT":
+			var ms int64
+			fmt.Sscan(rest, &ms)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+			fmt.Println("waited")
 		case "RELEASE":
 			if held == nil {
 				fmt.Println("released")
@@ -237,6 +275,7 @@ func main() {
 			}
 			held.Release()
 			held = nil
+			heldRows = nil
 			fmt.Println("released")
 		case "PING":
 			if err := pool.Ping(ctx); err != nil {

@@ -7,6 +7,7 @@ use std/testing
 // file and refusing a path that leaves it, a read only Fs, and many tasks
 // writing one WAL database at once.
 use std/sql
+use std/task
 
 fn err_text[T](r: Result[T, sql.SqlErr]) -> Str {
   match r {
@@ -998,3 +999,76 @@ test "database/sql's prepared statement query_one: one row for each argument, th
   st.close()
   db.close().or_fault("close")
 }
+
+// go: TestConnPoolQueryConcurrentLoad
+test "many tasks query the pool at once, as pgxpool's concurrent load" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:pooltabs.db", max_open: 4, max_idle: 4, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE t (n INTEGER)").or_fault("create")
+  db.exec("INSERT INTO t VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10)").or_fault("insert")
+  let bad = scope sc {
+    var hs: List[Task[Int, Str]] = []
+    for k in 0..32 {
+      hs.push(sc.spawn(fn() -> Int ! Str {
+        let rows = db.query("SELECT n FROM t ORDER BY n").map_err(fn(e) { "task ${k}: ${e.display()}" })?
+        if rows.len() != 10 { return Err("task ${k}: row count") }
+        var sum = 0
+        for r in rows {
+          sum += r.int("n").map_err(fn(e) { "task ${k}: ${e.display()}" })?
+        }
+        if sum != 55 { return Err("task ${k}: sum") }
+        let one = db.query_one("SELECT 'hello' AS g").map_err(fn(e) { "task ${k}: ${e.display()}" })?
+        if one.str("g").map_err(fn(e) { "task ${k}: ${e.display()}" })? != "hello" { return Err("task ${k}: one") }
+        Ok(sum)
+      }))
+    }
+    var errors = 0
+    for x in hs {
+      match x.await {
+        Ok(_) => {}
+        Err(_) => errors += 1
+      }
+    }
+    errors
+  }
+  let s = db.stats()
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+  expect(bad) == 0
+  expect(s.open <= 4) == true
+}
+
+// go: TestConnReleaseDestroysClosedConn
+// the test closes the connection's physical conn (pgx.Conn.Close) and then
+// releases the pool's Conn; std/sql's Conn has one close, which is the
+// release itself, so a closed-then-released connection cannot be built.
+//
+// go: TestConnReleaseWhenBeginFail
+// the begin fails because pgx.TxOptions.IsoLevel is an arbitrary string
+// ("foo"); std/sql's begin takes the Isolation enum, whose every value is
+// valid, so an invalid isolation cannot be asked for.
+//
+// go: TestConnDestroyedWhenBeginFailsFatally
+// the begin query itself is replaced (TxOptions.BeginQuery =
+// "select pg_terminate_backend(pg_backend_pid())"); std/sql's begin sends
+// BEGIN and has no begin-query option (grep: no begin_query in std/sql.xo).
+//
+// go: TestPoolAcquireDestroysExpiredIdleConn
+// the idle connection is destroyed because MaxConnIdleTime passed; std/sql's
+// pool has no idle-time option (open_driver takes max_idle as a count,
+// max_open and max_lifetime; grep: no idle time in std/sql.xo), only the
+// connection's max_lifetime.
+//
+// go: TestConnReleaseClosesBusyConn, TestConnReleaseClosesConnInTransaction
+// measured by scripts/pgpool-diff.sh (task #1801; the diff is
+// ~/xo-lead/notes/ds-1/1801-pool-release-diff.txt): std/sql's Conn.close
+// with an unread cursor open, or inside an open transaction, returns the
+// connection to the pool idle (stat idle=1), where pgxpool destroys it
+// (idle=0, in_use=1). A likely state leak to the next acquirer, filed as
+// ds-2's task #1806; not ported while that is fixed.
+//
+// go: TestConnReleaseChecksMaxConnLifetime
+// by design: std/sql destroys a connection past max_lifetime at its
+// release (lifetime_closed=1, open=0), where pgxpool's counters keep one
+// open and in use; the same scenario's divergence is measured by
+// scripts/pgpool-diff.sh and recorded as by design in #1806.
