@@ -73,8 +73,10 @@ the prefer-mode host doubling collapsed to one entry; the rejected cases
 compared, since std/sql wraps the parser's error text.
 
 The connection-string block also takes pgconn's libpq URI corpus
-(parseURLSettingsCorpus) success cases with an explicit user, sslmode made
-disable (pgconn lists a host twice for prefer). One found a bug: a URI
+(parseURLSettingsCorpus and parseURLSettingsMultiHostCorpus) success cases
+with an explicit user, sslmode made disable (pgconn lists a host twice for
+prefer); the cases with an empty host are left out (pgconn names the
+socket directory there, std/sql localhost). One found a bug: a URI
 with an empty path ("postgresql://u@host/") had std/sql's Config.database
 fall back to the user, where pgconn leaves it empty. Config.database is
 now empty when the string names none, and the startup packet omits the

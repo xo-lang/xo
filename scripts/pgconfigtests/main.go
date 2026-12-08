@@ -110,6 +110,16 @@ var dsns = []string{
 	"user=jack host =localhost",
 	"user=jack host= localhost",
 	"user=jack   host\t=\tlocalhost  ",
+	// pgconn's parseURLSettingsMultiHostCorpus (libpq's multiple-host
+	// extension), with a user and sslmode=disable; the cases with an empty
+	// host are left out (pgconn names the socket directory there, std/sql
+	// localhost).
+	"postgres://h1,h2/db?user=jack&sslmode=disable",
+	"postgres://h1,h2:5433/db?user=jack&sslmode=disable",
+	"postgres://h1:5433,h2/db?user=jack&sslmode=disable",
+	"postgres://h1:1,h2:2,h3:3/db?user=jack&sslmode=disable",
+	"postgres://[::1]:5432,[::2]/db?user=jack&sslmode=disable",
+	"postgres://h1:1,h2:2/db?port=9&user=jack&sslmode=disable",
 }
 
 func main() {

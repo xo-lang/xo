@@ -1621,6 +1621,12 @@ const PG_CONFIG: List[PgCfg] = [
 	PgCfg{dsn: "user=jack host =localhost", user: "jack", password: "", db: "", hosts: ["localhost"], ports: [5432], params: []},
 	PgCfg{dsn: "user=jack host= localhost", user: "jack", password: "", db: "", hosts: ["localhost"], ports: [5432], params: []},
 	PgCfg{dsn: "user=jack   host\u{9}=\u{9}localhost  ", user: "jack", password: "", db: "", hosts: ["localhost"], ports: [5432], params: []},
+	PgCfg{dsn: "postgres://h1,h2/db?user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2"], ports: [5432, 5432], params: []},
+	PgCfg{dsn: "postgres://h1,h2:5433/db?user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2"], ports: [5432, 5433], params: []},
+	PgCfg{dsn: "postgres://h1:5433,h2/db?user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2"], ports: [5433, 5432], params: []},
+	PgCfg{dsn: "postgres://h1:1,h2:2,h3:3/db?user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2", "h3"], ports: [1, 2, 3], params: []},
+	PgCfg{dsn: "postgres://[::1]:5432,[::2]/db?user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["::1", "::2"], ports: [5432, 5432], params: []},
+	PgCfg{dsn: "postgres://h1:1,h2:2/db?port=9&user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2"], ports: [9, 9], params: []},
 ]
 
 fn pgcfg_params(c: Config) -> List[Str] {
