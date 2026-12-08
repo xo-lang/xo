@@ -2,9 +2,9 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: be43f0da1
-source: e1a06ed2090d2fd0cfc234c44e12241058bd31358594acbce312f4359289459f
-date: 2026-12-01
+commit: 8d8b058ef
+source: 4ee81177c9aa4529f286ce7e469f50e79cc6599d190dee01b278a2b72a4a5219
+date: 2026-12-08
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
 measure: 15 Go advisories checked: 3 affected the native backends (GO-2025-4008, GO-2026-4340, GO-2026-4337), fixed with Go's behaviour and a test that fails without the fix; 3 more defects found by the review and fixed (a Lucky13 timing leak in TLS 1.2 CBC records, the first record's size limit, no Certificate message limit in the TLS 1.2 client); dudect at 10^6 measurements on host 1, every same-outcome pair under 4.5 (arm64 max |t| 2.8 over two runs, LLVM 3.7), the early exit control 30892 to 85739; 3 fault sites, none reachable from input; 1000000 fuzz cases per backend with no fault (fuzz.md)
@@ -214,3 +214,24 @@ supports: b99), 061e50a32d (ECH below TLS 1.3 refused with Go's text),
 
 No new finding (a suspected missing leaf on resumed chains was checked
 and is not there: parse prepends it). Result: pass.
+
+## Refresh 2026-12-08 at 8d8b058ef (task #1558, xo-lang-2)
+
+Read the TLS changes since be43f0da1 (the other own-code changes are x509's,
+crypto's and the runtime's, reviewed in their own files):
+
+- 44ffb67b26 and e502bd7011: the ClientHello is Go's makeClientHello
+  extension by extension; `sni_of` is Go's hostnameInSNI (brackets and an
+  IPv6 zone stripped before the IP test, trailing dots trimmed). Builds
+  only from the local config: no peer input.
+- f6093a9dea: a warning alert while waiting for ServerHello and a
+  user_canceled alert go through `ignored`, which counts toward
+  MAX_USELESS as Go's retryReadRecord does; a fatal one still fails. A
+  peer cannot loop the client with alerts.
+- ad49ce46d3 (#1519): the server echoes a legacy session id of any length
+  its one byte length allows (at most 255 bytes), as Go does; the read is
+  bounds-checked against the message.
+- f0a96ba958: a PEM header that took the END line returns end of input,
+  as Go's pem.Decode returns nil; no rescan.
+
+No new finding. Result: pass.
