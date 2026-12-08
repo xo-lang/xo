@@ -1,3 +1,14 @@
+## 2026-12-08: test: pgconn's codecs and connection-string tables, and mysql's multiple results and cancel (task #1719)
+
+- Kind: test (task #1719)
+- Found by: pgx v5.11.0's pgtype codec tests and pgconn's parse_url_test.go and parse_keyword_value_test.go; go-sql-driver v1.10.1's TestMultiResultSet, TestMultiResultSetNoSelect, TestQueryMultipleResults and TestContextCancelQuery
+- Go reference: the pg-diff harness (scripts/pgdiff/cases.txt) gains bool, bytea, int2/4/8, float4/8, jsonb and timestamp rows, timestamp infinities, and text and bool arrays with NULL; pg-diff passes on postgres:17, postgres:14 and over verify-full TLS. scripts/pgconfigtests asks internal/goref/pg through pgconn.ParseConfig: 51 rows, every string from pgconn's own corpora, with an explicit user and sslmode made disable; the cases with an empty host are left out (pgconn names the socket directory, std/sql localhost), and the reject rows are not compared (std/sql wraps the parser's text). A fixed: a connection string with no database now gives an empty Config.database and the startup packet omits the database, as pgconn does; before, std named the empty database
+- Test: std/native/llrt/pg_test.xo's "a text-format result decodes as pgtype's codec" rows cite TestBoolCodec through TestArrayCodec; its "a connection string ..." block runs the 51 parseURLSettingsCorpus, multi-host and keyword-value rows; native/llrt/mysql_test.xo's query_all and KILL QUERY tests cite TestMultiResultSet, TestMultiResultSetNoSelect, TestQueryMultipleResults and TestContextCancelQuery
+- Skips: the pgconn tests that need its mock server or internals (auth, SCRAM, copy, exec batches, deadlines, badConn retry, pool Stats, context deadlines); the keyword reject rows; the URI cases with empty hosts, repeated ssl and NUL bytes; Null* types for TestScanNullTime; the driver hooks (BeforeConnect, CheckNamedValue, CloneConfig, logger)
+- gotestparity: std/sql goes from 139 of 899 named to 158 of 899
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: mattn's nil, empty and NUL storage classes (task #1668)
 
 - Kind: test (task #1668)

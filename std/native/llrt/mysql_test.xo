@@ -547,6 +547,9 @@ fn fk_stmt_server(log: Mutex[List[Str]]) -> fn(Bytes) -> List[Bytes] uses sync {
   }
 }
 
+// go: TestMultiResultSet
+// go: TestMultiResultSetNoSelect
+// go: TestQueryMultipleResults
 test "a fake server: a Stmt prepares once per connection, runs, and closes; query_all reads every result set" {
   let l = os.net.listen("db.test:3306")?
   let log: Mutex[List[Str]] = Mutex.new([])
@@ -620,6 +623,7 @@ fn fk_kill_serve(l: Listener, seen: Chan[Str]) -> () ! NetErr {
   Ok(())
 }
 
+// go: TestContextCancelQuery
 test "a cancelled query: KILL QUERY with the connection's id on a second connection" {
   let l = os.net.listen("db.test:3306")?
   let seen = Chan[Str].new(8)
