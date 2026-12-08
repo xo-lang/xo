@@ -1,5 +1,14 @@
 # std/embed changes
 
+## 2026-12-08: fix: DirFs.glob cleans the pattern and keeps "." as the root (task #1762)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1762 (the #1735 path corpus work): an embedded tree's glob("js/../js/lib/*.js") now answers ["js/lib/x.js"], as the real Fs's glob and Go's filepath.Glob
+- Go reference: Go's filepath.Glob: the pattern is Clean-ed before matching
+- Test: std/embed_test.xo's "js/../js/lib/*.js" row (fails before the fix); the embed module test passes on arm64 and llvm
+- Shipped in: not yet released
+
 ## 2026-12-05: Dir and its Fs in Go reference properties (task #1539)
 
 - Kind: test
