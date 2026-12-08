@@ -590,3 +590,30 @@ test "Float16 and BFloat16 arithmetic, literals, negation, compound assignment, 
   bacc *= -2.0
   expect(bacc) == BFloat16(-6.0)
 }
+
+// The 8 github.com/x448/float16 parity tests with no row, one reason
+// each (task #1781). xo symbols --dir=std (std/float16): half_bits,
+// bf16_bits, half_value, bf16_value, half_values, bf16_values,
+// half_list, bf16_list. A half is its UInt16 bits; there is no Half
+// type with methods, and the goref/float16 oracle already answers the
+// conversion rules for the existing corpus.
+//   // go: TestPrecisionFromfloat32  Fromfloat32's precision over
+//   sampled float32 values; the same rounding is the existing half
+//   corpus's rows against x448
+//   // go: TestSomeFromFloat32  Fromfloat32 over sampled values; same
+//   // go: TestAllFromFloat32  Fromfloat32 over every float32 (2^32
+//   values); an exhaustive loop, the conversion is the half corpus
+//   // go: TestAllToFloat32  ToFloat32 over every 16-bit pattern
+//   (65536); the widen_half corpus covers widening against x448
+//   // go: TestFrombits  Half.Frombits, which keeps the bits as given;
+//   std represents a half as its UInt16, so there is no Half object
+//   // go: TestInf  Inf(sign) makes 0x7C00 or 0xFC00; std's half_bits
+//   of an Infinity Float gives those bits (a row below)
+//   // go: TestSignbit  Half.Signbit; std exposes the bits, no method
+//   // go: TestIsInf  Half.IsInf; std exposes the bits, no method
+
+// go: TestInf
+test "half_bits of an infinity is 0x7C00 or 0xFC00, as Go's TestInf" {
+  expect(half_bits(Float.inf)) == UInt16(0x7C00)
+  expect(half_bits(-Float.inf)) == UInt16(0xFC00)
+}

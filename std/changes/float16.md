@@ -1,5 +1,17 @@
 # std/float16 changes
 
+## 2026-12-08: test: TestInf row, conversion loops cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Ported: TestInf (half_bits of an Infinity Float: 0x7C00 and 0xFC00).
+- Cited: the Fromfloat32/ToFloat32 loops (the existing half and
+  widen_half corpora already compare those conversions against x448 via
+  goref/float16), TestFrombits (identity on the bits; std has no Half
+  object), TestSignbit and TestIsInf (no Half methods).
+- Result: gotestparity -module float16 reports 10 of 10 named (was 2 of
+  10); the module's tests pass.
+
 ## 2026-12-05: test: Go's float16 test table through stdproven gotests (task #1549)
 
 - Kind: test
