@@ -1,0 +1,112 @@
+# 0799: The rest of log/slog's surface in std/log
+
+Status: Proposed (xo-lang-2, 2026-12-07; task #1696)
+
+## Context
+
+ds-2's slog parity (task #1693, 6c7c697ac5) ported every Go test that
+std/log's surface can answer and left 42 skipped, each naming what it
+needs (std/log_test.xo, "The rest"). Some of those name something Xo
+already does another way, some name Go internals, and some name real
+features Go programs use: a handler option that rewrites or drops
+attributes, the call site in a record, a handler that drops everything,
+a level's text form and parsing, a level that changes while the program
+runs, and a value's own logged form. This ADR proposes which of them
+std/log gains and with what API, keeping std/log's shape (decisions
+0018, 0413, 0558, 0617 C, 0678): `uses log` calls, a `Handler`
+interface, `Sink`s, `Map[Str, Debug]` fields, and value types.
+
+## Decision (proposed)
+
+### Gains
+
+1. **Level text and parse** (TestLevelString, TestLevelParse,
+   TestLevelParseError, TestLevelMarshalText, TestLevelAppendText,
+   TestLevelMarshalJSON, TestLevelFlag):
+   `fn (l: Level) text() -> Str` ("DEBUG", "INFO", "WARN", "ERROR",
+   the handlers' spelling) and `fn (static: Level) parse(s: Str) ->
+   Level ! LevelErr`, case blind as Go's. Level stays a four-value enum:
+   Go's offsets ("INFO+2", "WARN-1") parse to an error naming the
+   offset (`LevelErr{msg}`), and their test rows stay skipped with that
+   reason. Level's Display is its text, so a flag or JSON field writes
+   it.
+2. **LevelVar** (TestLevelVar and its four text and flag tests): a
+   shared level a running program changes (an admin endpoint, a
+   signal): `struct LevelVar {}` made by `fn level_var(l: Level =
+   Level.Info) -> LevelVar`, with `set(l)`, `level() -> Level`, `text()`
+   and `parse_set(s) -> () ! LevelErr`. It is a handle (copies share
+   one atomic cell, as a Chan does). text_handler and json_handler gain
+   `level_var: LevelVar? = None`, which overrides `level` when given.
+3. **discard** (TestDiscardHandler): `fn discard() -> Handler[{}]`,
+   whose `enabled` is false for every level, so calls under it evaluate
+   no arguments (decision 0558).
+4. **replace** (TestReplaceAttrGroups and slog's ReplaceAttr): text_handler
+   and json_handler gain `replace: fn(List[Str], Str, Value) -> (Str,
+   Value)? = None`, called with the enclosing group names, the key and
+   the value of each attribute, the built-in time, level, msg and source
+   ones too (with no groups) as Go's; None drops the attribute. An
+   effect-free function only: a handler's effects are its sink's (0617 C).
+5. **Source** (TestRecordSource, TestJSONAndTextHandlersWithUnavailableSource):
+   `struct Source {function: Str, file: Str, line: Int}` and `Record.source:
+   Source? = None`. The compiler passes the call site to a log call the way
+   it passes the calling module (decision 0173, `logstate.take_from`): a
+   constant, set only on the enabled path. Handlers write it only with
+   `add_source: Bool = false` (text `source=file:line`, JSON
+   `"source":{"function","file","line"}` as Go's). The file is the path
+   relative to its module root, so builds on two machines log the same text.
+6. **Value text and equality** (TestValueString, TestValueEqual,
+   TestKindString): `fn (v: Value) text() -> Str` (what the text handler
+   writes) and `Eq` on Value (group members compared in order, as Go's
+   Equal); `fn (v: Value) kind() -> Str` for Go's Kind names.
+7. **LogValuer** (TestLogValue): `interface LogValuer { fn log_value(self)
+   -> Value }`. A field whose static type implements it is captured as
+   its `log_value()`, resolved once at the call (Go resolves up to 100
+   levels; a LogValuer returning a Value cannot recurse here). For a
+   secret's redaction and a costly field's lazy form.
+8. **Record.add** (TestSetAttrs): `fn (r: Record) with_fields(fields:
+   Map[Str, Debug]) -> Record` for a handler that adds fields before it
+   passes a record on. Odd key counts and "!BADKEY" cannot arise from a
+   Map, so those rows stay skipped with that reason.
+
+### Answered as they are (their tests ported as the Xo equivalent)
+
+- **Record.clone** (TestAliasingAndClone): Record is a value; a test that
+  changes a copy and checks the original is the port.
+- **MultiHandler.copy** (TestNewMultiHandlerCopy): multi takes a List
+  value; the same.
+- **Default and SetDefault** (TestSetDefault): configure_handler is
+  SetDefault and configure restores the default; the test is ported on
+  them. No `default()` getter: a Handler value's effects are fixed where
+  it is installed (0617 C), so handing the installed one back out would
+  need an effect variable at every reader.
+
+### Not ported (each keeps its skip)
+
+- Allocation counts (TestAttrNoAlloc and three more): Go's allocation
+  budget; std/log's costs are guarded by its perf evidence instead.
+- The log package's Logger and its bridge (SetLogLoggerLevel,
+  NewLogLogger, Logger.Output, SetFlags, SetPrefix: 10 tests): std/log
+  is slog's shape only (decision 0018).
+- appendRFC3339Millis (TestWriteTimeRFC3339): a Go internal.
+- The "!ERROR:" spelling of NaN and Inf in JSON (TestJSONAppendAttrValueSpecial):
+  std/json writes no NaN; std/log writes such a Float as the string "NaN"
+  in JSON, said in std.md.
+
+## Consequences
+
+- About 30 of the 42 skips become tests; the rest keep a skip naming
+  this ADR.
+- Source capture is a compiler change (a constant per log call site,
+  only on the enabled path), so that item gates on selfbuild and
+  seedbuild; the others are std/log only.
+- spec/std.md 6 and std/changes/log.md gain the new surface.
+
+## Alternatives
+
+- **Level as an Int with named constants** (Go's shape, offsets
+  allowed): rejected for now; the enum keeps exhaustive matches, and no
+  Xo program has asked for in-between levels.
+- **A setter on configure instead of LevelVar** (`log.set_level`): one
+  global level only, where Go programs keep a level per handler.
+- **Always write the source**: costs a field on every line; Go makes it
+  an option, and so does this.
