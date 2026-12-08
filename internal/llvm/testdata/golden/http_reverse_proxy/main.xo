@@ -2,7 +2,10 @@
 // Rewrite, SetURL and SetXForwarded): a handle_stream route forwards to
 // an upstream under a base path; the queries merge; hop-by-hop fields
 // (and those its Connection field names) are dropped both ways;
-// X-Forwarded-For and -Host are set; a rewrite hook runs last; request
+// X-Forwarded-For and -Host are set, the client's own X-Forwarded-For
+// dropped (Go's Rewrite mode); behind a trusted proxy the documented
+// with_rewrite hook appends the peer to the chain it received (Go's
+// TestXForwardedFor, task #1784); a rewrite hook runs last; request
 // and response bodies stream through; a redirect comes back as it was;
 // an upstream nobody serves is 502 (logged); a request with both
 // Content-Length and Transfer-Encoding is read as chunked.
@@ -17,6 +20,7 @@ fn routes() -> http.Router {
       .with_header("X-Hop", "1")
       .with_header("X-Up", "yes")
   })
+  r.handle("GET /base/chain/hello", fn(req) { http.text(200, "X-Forwarded-For=${req.header("X-Forwarded-For") ?? "-"}") })
   r.handle("POST /base/api/echo", fn(req) { http.text(200, "echo ${req.body.len()} bytes") })
   r.handle("GET /base/api/moved", fn(_req) { http.empty(302).with_header("Location", "/elsewhere") })
   r.handle("GET /base/api/events", fn(_req) {
@@ -35,8 +39,17 @@ fn front(os: Os, up: Str, dead: Str) -> http.Router {
   let c = http.client(os.net)
   let p = http.reverse_proxy(c, http.parse_url("http://${up}/base?a=1").or_fault("url"))
     .with_rewrite(fn(inb: http.Request, out: http.Request) -> http.Request { out.with_header("X-Rewritten", inb.path) })
+  // spec/std.md's trusted-proxy hook: keep the chain it received
+  let chain = http.reverse_proxy(c, http.parse_url("http://${up}/base").or_fault("url"))
+    .with_rewrite(fn(inb: http.Request, out: http.Request) -> http.Request {
+      match inb.header("X-Forwarded-For") {
+        Some(prior) => out.with_header("X-Forwarded-For", "${prior}, ${inb.remote_ip}")
+        None => out
+      }
+    })
   let gone = http.reverse_proxy(c, http.parse_url("http://${dead}/").or_fault("url"))
   r.handle_stream("/api/{rest...}", fn(req, body) { p.serve(req, body) })
+  r.handle_stream("/chain/{rest...}", fn(req, body) { chain.serve(req, body) })
   r.handle_stream("/dead/{rest...}", fn(req, body) { gone.serve(req, body) })
   r
 }
@@ -72,6 +85,10 @@ fn main(os: Os) {
             os.stdio.println("hello header: X-Up=${resp.header("X-Up") ?? "-"} X-Hop=${resp.header("X-Hop") ?? "-"} Connection=${resp.header("Connection") ?? "-"}")
           }
           Err(e) => os.stdio.println("hello: ${e}")
+        }
+        match c.send(http.new_request("GET", base + "/chain/hello").with_header("X-Forwarded-For", "10.0.0.9")) {
+          Ok(resp) => os.stdio.println("chain: ${resp.status} ${resp.text() ?? "?"}")
+          Err(e) => os.stdio.println("chain: ${e}")
         }
         match c.send(http.new_request("POST", base + "/api/echo", {}, "x".repeat(100000).bytes())) {
           Ok(resp) => os.stdio.println("echo: ${resp.status} ${resp.text() ?? "?"}")
