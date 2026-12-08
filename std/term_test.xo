@@ -344,3 +344,22 @@ test "many typed lines stay linear (scaling guard: type_line)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 7 x/term parity tests with no row, one reason each (task #1781).
+// xo symbols --dir=std: std/term is the Terminal wrapper (read_line,
+// read_password, set_size) and the color painter; std/pty has make_raw
+// and RawState. x/term's file-descriptor functions are a different API.
+//   // go: TestIsTerminalTempFile  IsTerminal(*os.File) for an arbitrary
+//   file; std exposes is_tty on the three standard streams only
+//   // go: TestIsTerminalTerm  the same predicate on a pty; none
+//   // go: TestReadLineProcessesDataWithEOF  x/term's internal readLine
+//   over a data buffer and EOF; std's read_line reads stdio, with no
+//   data-buffer form
+//   // go: TestTerminalSetSize  SetSize on a terminal file descriptor;
+//   std's set_size is on its Terminal over stdio
+//   // go: TestReadPasswordLineEnd  x/term's readPasswordLine line-end
+//   handling; std's read_password is raw-mode over stdio
+//   // go: TestReadPasswordDisabledAutoCompleteCallback  ReadPassword's
+//   per-key callback; std's read_password takes no callback
+//   // go: TestMakeRawState  term.MakeRaw's *State round trip;
+//   std/pty.make_raw returns its own RawState

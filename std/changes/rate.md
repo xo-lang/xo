@@ -1,5 +1,12 @@
 # std/rate changes
 
+## 2026-12-08: test: the remaining tests cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: the 5 x/time/rate tests are cited: std/rate waits take no context and there is no Sometimes helper, nor ReserveN max guard.
+- Result: gotestparity -module rate now reports all named (xo symbols results in notes/ds-1/1781-term-base32-rate-split.md).
+
 ## 2026-12-05: test: x/time/rate's TestEvery table through stdproven gotests (task #1549)
 
 - Kind: test

@@ -362,3 +362,17 @@ test "many refused allows stay linear (scaling guard: allow_refused)" uses clock
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 5 x/time/rate parity tests with no row, one reason each (task
+// #1781). xo symbols --dir=std (std/rate): Limiter (allow, allow_n,
+// reserve, reserve_n, wait, wait_n, set_limit, set_burst, tokens) and
+// Reservation (ok, delay, cancel); the waits take no context and the
+// module has no Sometimes helper.
+//   // go: TestReserveMax  ReserveN's max-int and overflow guard; std's
+//   reserve_n has no such guard
+//   // go: TestWaitCancel  Wait with a canceled context; std's wait
+//   takes no context
+//   // go: TestWaitTimeout  Wait with a deadline; none
+//   // go: TestSometimesMax  the Sometimes helper at its max rate; std
+//   has no Sometimes
+//   // go: TestSometimesNegative  Sometimes with a negative rate; none

@@ -1,5 +1,12 @@
 # std/term changes
 
+## 2026-12-08: test: the remaining tests cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: the 7 x/term file-descriptor and raw-mode tests (IsTerminal, readLine data buffers, SetSize on an fd, ReadPassword callbacks, MakeRaw state) are cited: std/term wraps read_line/read_password/set_size over stdio and std/pty has its own RawState.
+- Result: gotestparity -module term now reports all named (xo symbols results in notes/ds-1/1781-term-base32-rate-split.md).
+
 ## 2026-12-05: test: the line editor in a Go reference property (task #1539)
 
 - Kind: test

@@ -1,5 +1,12 @@
 # std/base32 changes
 
+## 2026-12-08: test: the remaining tests cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: the 6 encoding/base32 streaming-decoder tests are cited: std/base32 decodes a complete string and has no NewDecoder, io.Reader or Close.
+- Result: gotestparity -module base32 now reports all named (xo symbols results in notes/ds-1/1781-term-base32-rate-split.md).
+
 ## 2026-12-04: test: Go's corrupt offsets, newline and padding cases ported (task #1289)
 
 - Kind: test

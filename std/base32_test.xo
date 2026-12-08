@@ -2191,3 +2191,15 @@ test "a run of one letter decodes in linear time (scaling guard: one_letter)" {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 6 encoding/base32 streaming-decoder tests with no row, one reason
+// each (task #1781). xo symbols --dir=std (std/base32): encode, decode,
+// custom(alphabet, padding) and Encoding.encode/decode, all over a
+// complete string; there is no NewDecoder, io.Reader or Close, so the
+// tests' buffering, short-read and Close paths have no std function.
+//   // go: TestDecoderError  NewDecoder's error text
+//   // go: TestDecodeWithPadding  the streaming decoder's padding
+//   // go: TestBufferedDecodingSameError  buffered vs unbuffered errors
+//   // go: TestWithoutPaddingClose  NoPadding Close with leftovers
+//   // go: TestDecodeReadAll  io.ReadAll over NewDecoder
+//   // go: TestDecodeSmallBuffer  a small-buffer io.Reader
