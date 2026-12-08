@@ -672,6 +672,32 @@ func answer(kind string, in string) string {
 		}
 		f, _ := i.Float64()
 		return strconv.FormatInt(int64(math.Float64bits(f)), 10)
+	case "rsetfrac":
+		// "A B": SetFrac64(A, B).RatString()
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			return "bad"
+		}
+		a, err1 := strconv.ParseInt(f[0], 10, 64)
+		b, err2 := strconv.ParseInt(f[1], 10, 64)
+		if err1 != nil || err2 != nil || b == 0 {
+			return "bad"
+		}
+		return new(big.Rat).SetFrac64(a, b).RatString()
+	case "rsetint":
+		// TEXT: SetInt64(TEXT).RatString()
+		n, err := strconv.ParseInt(in, 10, 64)
+		if err != nil {
+			return "bad"
+		}
+		return new(big.Rat).SetInt64(n).RatString()
+	case "rsetbig":
+		// TEXT: SetInt(SetString(TEXT, 10)).RatString()
+		i, ok := new(big.Int).SetString(in, 10)
+		if !ok {
+			return "bad"
+		}
+		return new(big.Rat).SetInt(i).RatString()
 	case "icmpabs":
 		// A B: a.CmpAbs(b)
 		f := strings.Fields(in)

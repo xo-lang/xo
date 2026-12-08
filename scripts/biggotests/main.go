@@ -173,6 +173,7 @@ func main() {
 	add(floatUint64(dir))
 	add(floatUnaryAndArith(dir))
 	add(floatSqrtAndInf(dir))
+	add(ratSet(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -488,6 +489,27 @@ func floatSqrtAndInf(dir string) testKind {
 	}
 	for _, r := range inlineTable(dir, "int_test.go", "TestFloat64") {
 		out = append(out, struct{ test, kind, in string }{"TestFloat64", "if64", str(r, "istr")})
+	}
+	return out
+}
+
+// ratSet ports rat_test.go's TestRatSetFrac64Rat, TestRatSetInt64 and
+// TestRatSetUint64: the Rat those setters build, as RatString. The
+// SetFrac64 table's pairs are written out: its min-int64 row overflows the
+// table reader's int64.
+func ratSet(dir string) testKind {
+	var out testKind
+	for _, p := range [][2]string{
+		{"0", "1"}, {"0", "-1"}, {"1", "1"}, {"-1", "1"}, {"1", "-1"},
+		{"-1", "-1"}, {"-9223372036854775808", "-9223372036854775808"},
+	} {
+		out = append(out, struct{ test, kind, in string }{"TestRatSetFrac64Rat", "rsetfrac", p[0] + " " + p[1]})
+	}
+	for _, n := range []string{"0", "1", "-1", "12345", "-98765", "9223372036854775807", "-9223372036854775808"} {
+		out = append(out, struct{ test, kind, in string }{"TestRatSetInt64", "rsetint", n})
+	}
+	for _, n := range []string{"0", "1", "12345", "18446744073709551615"} {
+		out = append(out, struct{ test, kind, in string }{"TestRatSetUint64", "rsetbig", n})
 	}
 	return out
 }
@@ -1576,6 +1598,16 @@ fn bg_run(kind: Str, input: Str) -> Str {
 	} else if kind == "if64" {
 		let x = big.parse(input, 0).or_fault("the case's int")
 		"${x.to_float().to_bits()}"
+	} else if kind == "rsetfrac" {
+		let f = input.split_n(" ", 2)
+		let a = big.parse(f[0], 10).or_fault("a")
+		let b = big.parse(f[1], 10).or_fault("b")
+		big.rat(a, b).rat_text()
+	} else if kind == "rsetint" {
+		big.rat(big.parse(input, 10).or_fault("n"), big.from_int(1)).rat_text()
+	} else if kind == "rsetbig" {
+		let x = big.parse(input, 10).or_fault("the case's int")
+		big.rat(x, big.from_int(1)).rat_text()
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

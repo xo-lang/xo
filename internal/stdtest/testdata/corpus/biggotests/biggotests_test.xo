@@ -4950,6 +4950,34 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestRatJSONEncoding", "rjson", "141592653589793238462643383279502884197169399375105820974944592307816406286/7182818284590452353602874713526624977572", "{\"r\":\"70796326794896619231321691639751442098584699687552910487472296153908203143/3591409142295226176801437356763312488786\"}"),
 	// go: TestRatJSONEncoding
 	("TestRatJSONEncoding", "rjson", "141592653589793238462643383279502884197169399375105820974944592307816406286/718281828459045235360287471352662497757247093699959574966967627724076630353", "{\"r\":\"47197551196597746154214461093167628065723133125035273658314864102605468762/239427276153015078453429157117554165919082364566653191655655875908025543451\"}"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "-1 -1", "1"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "-1 1", "-1"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "-9223372036854775808 -9223372036854775808", "1"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "0 -1", "0"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "0 1", "0"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "1 -1", "-1"),
+	// go: TestRatSetFrac64Rat
+	("TestRatSetFrac64Rat", "rsetfrac", "1 1", "1"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "-1", "-1"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "-9223372036854775808", "-9223372036854775808"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "-98765", "-98765"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "0", "0"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "1", "1"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "12345", "12345"),
+	// go: TestRatSetInt64
+	("TestRatSetInt64", "rsetint", "9223372036854775807", "9223372036854775807"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "-.1", "-1/10"),
 	// go: TestRatSetString
@@ -5090,6 +5118,14 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestRatSetString", "rparse", "a/b", "bad"),
 	// go: TestRatSetString
 	("TestRatSetString", "rparse", "r", "bad"),
+	// go: TestRatSetUint64
+	("TestRatSetUint64", "rsetbig", "0", "0"),
+	// go: TestRatSetUint64
+	("TestRatSetUint64", "rsetbig", "1", "1"),
+	// go: TestRatSetUint64
+	("TestRatSetUint64", "rsetbig", "12345", "12345"),
+	// go: TestRatSetUint64
+	("TestRatSetUint64", "rsetbig", "18446744073709551615", "18446744073709551615"),
 	// go: TestRsh
 	("TestRsh", "op", "rsh -1 0 0", "-1"),
 	// go: TestRsh
@@ -25700,6 +25736,16 @@ fn bg_run(kind: Str, input: Str) -> Str {
 	} else if kind == "if64" {
 		let x = big.parse(input, 0).or_fault("the case's int")
 		"${x.to_float().to_bits()}"
+	} else if kind == "rsetfrac" {
+		let f = input.split_n(" ", 2)
+		let a = big.parse(f[0], 10).or_fault("a")
+		let b = big.parse(f[1], 10).or_fault("b")
+		big.rat(a, b).rat_text()
+	} else if kind == "rsetint" {
+		big.rat(big.parse(input, 10).or_fault("n"), big.from_int(1)).rat_text()
+	} else if kind == "rsetbig" {
+		let x = big.parse(input, 10).or_fault("the case's int")
+		big.rat(x, big.from_int(1)).rat_text()
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")
