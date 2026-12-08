@@ -1,11 +1,21 @@
 # Xo
 
-Xo is a small, statically typed, garbage collected language for backends and
-web services, designed so AI agents can write, check, cross compile, and debug
-programs with fast, structured feedback. It keeps what makes Go productive
-(few keywords, one obvious way, fast builds, static binaries, a strong
-standard library, a compatibility promise) and moves the bugs tests usually
-miss into the compiler.
+Xo is a small, statically typed language for backends, web services, and AI,
+designed so AI agents can write, check, cross compile, and debug programs with
+fast, structured feedback. It keeps what makes Go productive (few keywords,
+one obvious way, fast builds, static binaries, a strong standard library, a
+compatibility promise) and moves the bugs tests usually miss into the
+compiler. The native runtime frees memory by reference counting, with no
+garbage collector.
+
+For AI, the standard library reads model files in place (GGUF with
+`std/gguf`, safetensors with `std/safetensors`, mapped so a model opens at
+the cost of its header), has FP8 types and packed sub-byte quantization
+(`std/quant`), and explicit SIMD vectors and kernels (`std/simd`: NEON on
+arm64, SSE on x86-64). [xo-lang/llm](https://github.com/xo-lang/llm) is an
+end-to-end LLM stack written in Xo with zero Python: inference on Metal and
+Vulkan, an OpenAI and Anthropic compatible server, LoRA training, and a
+coding agent.
 
 Status: experimental, 0.x; expect breaking changes until 1.0. The
 [latest release](https://github.com/xo-lang/xo/releases/latest) has the
