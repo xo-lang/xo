@@ -19,6 +19,8 @@ is set again.
 
 ## Fix
 
+Since decision 0806, write through `x.f.put_le`, `put_be` or `put` (a `var`
+Bytes method holds the buffer alone inside it). With a builder:
 Hand the buffer over first, as the `into_builder` doc says:
 `let p = im.pix`, `im.pix = b""`, `var b = p.into_builder()`, the writes,
 then `im.pix = b.freeze()`. Check with a time-budget test on a loop of

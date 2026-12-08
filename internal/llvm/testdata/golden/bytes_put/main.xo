@@ -1,0 +1,44 @@
+// Bytes.put_le, put_be and put on a var Bytes (decision 0806): copy on
+// write. A buffer held alone is written in place; a shared one (another
+// variable, a view's parent, a literal) is copied first, and every other
+// holder keeps its bytes.
+struct Img {
+  pix: Bytes
+  w: Int
+}
+
+fn (var im: Img) poke(i: Int, v: Int) {
+  im.pix.put_le(i, v, 1)
+}
+
+fn main(os: Os) {
+  var b = Bytes.zeroed(8)
+  b.put_le(0, 0x0102, 2)
+  b.put_be(2, 0x0304, 2)
+  b.put_be(4, 0x05060708, 4)
+  os.stdio.println("${b.to_hex()}")
+  b.put_le(0, 0x1122334455667788, 8)
+  os.stdio.println("${b.to_hex()}")
+  b.put(2, b"\xaa\xbb")
+  os.stdio.println("${b.to_hex()}")
+  b.put(8, b"")
+  // shared: a second variable keeps the old bytes
+  let keep = b
+  b.put_le(0, 0xff, 1)
+  os.stdio.println("${keep.to_hex()} ${b.to_hex()}")
+  // a view writes into its own copy; the parent is unchanged
+  let parent = b"abcdefgh"
+  var view = parent[2..6]
+  view.put(0, b"XY")
+  os.stdio.println("${parent.to_str_lossy()} ${view.to_str_lossy()}")
+  // a literal is never written
+  var lit = b"literal!"
+  lit.put_le(0, 0x4c, 1)
+  os.stdio.println("${lit.to_str_lossy()} ${b"literal!".to_str_lossy()}")
+  // a struct field through a var method, the struct copied first
+  var im = Img{pix: Bytes.zeroed(4), w: 2}
+  let before = im
+  im.poke(1, 7)
+  im.poke(3, 9)
+  os.stdio.println("${before.pix.to_hex()} ${im.pix.to_hex()} ${im.w}")
+}

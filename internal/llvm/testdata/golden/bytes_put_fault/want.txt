@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+00000000
+--- stderr
+fault: Bytes.put_le and put_be: 4 bytes at 1 outside the 4 bytes, or a width not 1, 2, 4 or 8 at main.xo:5

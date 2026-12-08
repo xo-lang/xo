@@ -549,3 +549,32 @@ test "signed list reads sign extend below 8 bytes" {
 //   // go: TestUnexportedRead  no reflection or struct reading
 //   // go: TestReadErrorMsg  no Read, so no invalid-type errors
 //   // go: TestReadInvalidDestination  no Read, so no destination errors
+
+struct PutBox {
+  buf: Bytes
+}
+
+fn (var p: PutBox) put_at(i: Int) {
+  p.buf.put_le(i, i, 1)
+}
+
+// decision 0806 guard: Bytes.put_le on a var Bytes held alone writes in
+// place, a local or a struct field through a var method, so a million
+// puts over 1 MiB stay linear (a copy per put would move 1 TB).
+test "Bytes.put_le on a buffer held alone is linear, a local and a field (decision 0806 guard)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let n = 1 << 20
+    var b = Bytes.zeroed(n)
+    for i in 0..n {
+      b.put_le(i, i, 1)
+    }
+    var p = PutBox{buf: Bytes.zeroed(n)}
+    for i in 0..n {
+      p.put_at(i)
+    }
+    Int(b[n - 1]) + Int(p.buf[n - 2])
+  })
+  expect(r) == Ok(255 + 254)
+  expect(os.clock.now() - start < 2s) == true
+}

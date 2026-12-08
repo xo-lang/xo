@@ -874,6 +874,38 @@ fn bytesbuilder_put(var b: BytesBuilder, k: Int, data: Bytes, at: rt.Loc) {
   b = rt.cast[Str, BytesBuilder](t)
 }
 
+/// Bytes.put_le, put_be and put (decision 0806): copy on write over
+/// Bytes.into_builder. b's object is written in place when b holds it
+/// alone (count 1, not a view, not a mapped file's: what
+/// bytes_into_builder keeps); any other is copied once first, so a loop
+/// of writes to a `var` Bytes that nothing else holds copies at most once
+/// and any other holder keeps its bytes.
+fn bytes_put_le(var b: Bytes, k: Int, v: Int, n: Int, at: rt.Loc) {
+  var w = bytes_into_builder(b)
+  bytes_put_word(w, k, v, n, 0, at)
+  b = rt.cast[BytesBuilder, Bytes](w)
+}
+
+fn bytes_put_be(var b: Bytes, k: Int, v: Int, n: Int, at: rt.Loc) {
+  var w = bytes_into_builder(b)
+  bytes_put_word(w, k, v, n, 1, at)
+  b = rt.cast[BytesBuilder, Bytes](w)
+}
+
+fn bytes_put(var b: Bytes, k: Int, data: Bytes, at: rt.Loc) {
+  var w = bytes_into_builder(b)
+  bytesbuilder_put(w, k, data, at)
+  b = rt.cast[BytesBuilder, Bytes](w)
+}
+
+fn bytes_put_word(var w: BytesBuilder, k: Int, v: Int, n: Int, be: Int, at: rt.Loc) {
+  let s = rt.cast[BytesBuilder, Str](w)
+  if (n != 1 && n != 2 && n != 4 && n != 8) || k < 0 || k > s.len() - n {
+    rt.fault_at("Bytes.put_le and put_be: ${n} bytes at ${k} outside the ${s.len()} bytes, or a width not 1, 2, 4 or 8", at)
+  }
+  w = rt.cast[Str, BytesBuilder](raw.put(s, k, v, n, be))
+}
+
 fn builder_at_fail(i: Int, n: Int, at: rt.Loc) {
   rt.fault_at("index ${i} out of range for BytesBuilder of length ${n}", at)
 }

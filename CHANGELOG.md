@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (prelude, decision 0806, task #1805): `put_le`, `put_be` and `put` on a `var Bytes` write in place when the value holds its buffer alone and copy it first otherwise (other holders keep their bytes), so writing pixels or fields of a large buffer is linear without a builder; `Image.set` uses `put_be`.
 - Perf (std/image, task #1742): `Image.set` writes the pixel buffer in place when the image holds it alone (copy on write through `Bytes.into_builder`), so a pixel by pixel fill is linear: 640 x 480 in 3.5 ms, was about 6 s.
 - Fix (std/http, task #1799): an HTTP/2 client fails the response body's read on an invalid trailer (a pseudo-header, an empty or upper case name, or a value with a newline) with x/net/http2's stream error, instead of dropping the field and reading Ok
 - Fix (std/protoparse, task #1558): an editions enum that is open (features.enum_type unset or OPEN) must have zero as its first value, as protocompile's linker; such a file now fails to parse instead of reading

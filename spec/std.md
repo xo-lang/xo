@@ -323,6 +323,9 @@ fn (b: Bytes) equal_fold(other: Bytes) -> Bool  // bytes.EqualFold, Unicode simp
 fn (b: Bytes) repeat(n: Int) -> Bytes        // bytes.Repeat; empty for 0, a fault below 0
 fn (b: Bytes) clone() -> Bytes               // an explicit copy in a buffer of its own
 fn (b: Bytes) into_builder() -> BytesBuilder // decision 0722: a builder starting with b's bytes, b's buffer when nothing else holds it (2.7)
+fn (var b: Bytes) put_le(at: Int, v: Int, n: Int) // decision 0806: v's n (1, 2, 4, 8) low bytes at at, lowest first; in place when b holds its buffer alone, else b gets a copy first (other holders keep their bytes)
+fn (var b: Bytes) put_be(at: Int, v: Int, n: Int) // put_le, highest first
+fn (var b: Bytes) put(at: Int, data: Bytes)       // data's bytes at at, copy on write as put_le; never grows b
 fn (b: Bytes) indexed() -> List[(Int, UInt8)]  // each byte with its offset, as List.indexed
 fn (static: Bytes) zeroed(n: Int) -> Bytes   // n zero bytes (make([]byte, n)); a fault for n < 0
 fn (static: Bytes) from_list(l: List[UInt8]) -> Bytes // l's elements, copied once (decision 0667)
@@ -8222,7 +8225,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-678 declarations.
+681 declarations.
 
 ### Range
 
@@ -8536,6 +8539,9 @@ fn (b: Bytes) to_hex() -> Str
 fn (b: Bytes) hex_dump() -> Str
 fn (b: Bytes) clone() -> Bytes
 fn (b: Bytes) into_builder() -> BytesBuilder
+fn (var b: Bytes) put_le(at: Int, v: Int, n: Int)
+fn (var b: Bytes) put_be(at: Int, v: Int, n: Int)
+fn (var b: Bytes) put(at: Int, data: Bytes)
 fn (b: Bytes) to_base64() -> Str
 fn (static: Bytes) from_hex(s: Str) -> Bytes?
 fn (static: Bytes) from_base64(s: Str) -> Bytes?

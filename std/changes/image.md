@@ -1,5 +1,14 @@
 # std/image changes
 
+## 2026-12-08: perf: Image.set writes through Bytes.put_be (task #1805)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: Image.set computes the write (color_store; the 16 bit models' four samples are one 8 byte word) and calls im.pix.put_be, in place when the image holds its pixels alone; same output as before
+- Go reference: image (go1.26.11) RGBA.Set and the other models' Set
+- Test: std/image_test.xo "Image.set fills 640 x 480 pixels in linear time (task #1742 guard)" and the Go reference property (models, draws)
+- Shipped in: not yet released
+
 ## 2026-12-08: perf: Image.set writes the pixel buffer in place (task #1742)
 
 - Kind: perf

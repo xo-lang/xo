@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-08: feature: Bytes.put_le, put_be and put on a var Bytes, copy on write (task #1805)
+
+- Kind: feature (decision 0806, owner xw #802)
+- Commit: this push
+- Found by: task #1742 (Image.set's into_builder on a field still held copied every call)
+- Added: `put_le(at, v, n)`, `put_be(at, v, n)` and `put(at, data)` on a `var Bytes`: in place when the value holds its buffer alone, else one copy first (other holders keep their bytes); a fault for a width not 1, 2, 4 or 8 or a range outside len()
+- Go reference: binary.LittleEndian.PutUint32 and BigEndian.PutUint32, copy(b[at:], data)
+- Test: goldens bytes_put (a local, a shared second variable, a view, a literal, a struct field through a var method) and bytes_put_fault; std/binary_test.xo "Bytes.put_le on a buffer held alone is linear, a local and a field (decision 0806 guard)"
+- Shipped in: not yet released
+
 ## 2026-12-08: fix: Fs.glob cleans joined paths and matches a dangling symbolic link (task #1762)
 
 - Kind: fix

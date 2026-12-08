@@ -1,0 +1,6 @@
+fn main(os: Os) {
+  var b = Bytes.zeroed(4)
+  b.put_le(2, 0, 2)
+  os.stdio.println("${b.to_hex()}")
+  b.put_be(1, 0, 4)
+}

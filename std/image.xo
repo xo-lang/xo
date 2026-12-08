@@ -471,14 +471,12 @@ pub fn (var im: Image) set(x: Int, y: Int, c: Color) {
   if x1 < 0 || y1 < 0 || x1 >= im.width || y1 >= im.height || im.model == Model.YCbCr {
     return
   }
-  // copy on write (decision 0722): the pixel buffer is handed over first
-  // (store_color reads im, which would hold it too), then written in place
-  // when this image held it alone, else copied once
-  let p = im.pix
-  im.pix = b""
-  var b = p.into_builder()
-  store_color(b, im, x, y, c)
-  im.pix = b.freeze()
+  // Bytes.put_be (decision 0806): in place when this image holds its
+  // pixels alone, else one copy
+  let (at, v, n) = color_store(im, x, y, c)
+  if n > 0 {
+    im.pix.put_be(at, v, n)
+  }
 }
 
 /// An image being drawn pixel by pixel (task #1743, owner 2026-12-08, xw
@@ -1088,10 +1086,21 @@ fn sq_diff(x: Int, y: Int) -> Int {
 /// the image (bulk writers, like the draw step of decision 0578, build their
 /// own buffers).
 fn store_color(var b: BytesBuilder, im: Image, ax: Int, ay: Int, c: Color) -> () {
+  let (at, v, n) = color_store(im, ax, ay, c)
+  if n > 0 {
+    b.put_be(at, v, n)
+  }
+}
+
+/// Where and what store_color writes for c at (ax, ay): the n bytes of v,
+/// highest first, at `at` of pix; n 0 for a point outside the image, a
+/// Paletted image with no palette, or YCbCr. The 16 bit models' four
+/// samples are one 8 byte word.
+fn color_store(im: Image, ax: Int, ay: Int, c: Color) -> (Int, Int, Int) {
   let x = ax - im.min_x
   let y = ay - im.min_y
   if x < 0 || y < 0 || x >= im.width || y >= im.height {
-    return
+    return (0, 0, 0)
   }
   let stride = im.stride
   var at = 0
@@ -1109,7 +1118,7 @@ fn store_color(var b: BytesBuilder, im: Image, ax: Int, ay: Int, c: Color) -> ()
     }
     Model.Paletted => {
       if im.palette.len() == 0 {
-        return
+        return (0, 0, 0)
       }
       at = y * (if stride > 0 { stride } else { im.width }) + x
       v = palette_index(im.palette, c)
@@ -1132,11 +1141,8 @@ fn store_color(var b: BytesBuilder, im: Image, ax: Int, ay: Int, c: Color) -> ()
     }
     Model.RGBA64 => {
       at = y * (if stride > 0 { stride } else { im.width * 8 }) + x * 8
-      b.put_be(at, c.r, 2)
-      b.put_be(at + 2, c.g, 2)
-      b.put_be(at + 4, c.b, 2)
-      b.put_be(at + 6, c.a, 2)
-      return
+      v = c.r.wrapping_shl(48) | (c.g << 32) | (c.b << 16) | c.a
+      n = 8
     }
     Model.NRGBA64 => {
       at = y * (if stride > 0 { stride } else { im.width * 8 }) + x * 8
@@ -1152,17 +1158,14 @@ fn store_color(var b: BytesBuilder, im: Image, ax: Int, ay: Int, c: Color) -> ()
         g = (c.g * 65535) / c.a
         bl = (c.b * 65535) / c.a
       }
-      b.put_be(at, r, 2)
-      b.put_be(at + 2, g, 2)
-      b.put_be(at + 4, bl, 2)
-      b.put_be(at + 6, c.a, 2)
-      return
+      v = r.wrapping_shl(48) | (g << 32) | (bl << 16) | c.a
+      n = 8
     }
     Model.YCbCr => {
-      return
+      return (0, 0, 0)
     }
   }
-  b.put_be(at, v, n)
+  (at, v, n)
 }
 
 /// Bytes per pixel of a model that keeps its samples in pix (0 for YCbCr).
