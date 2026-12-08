@@ -34,6 +34,7 @@ test "connection strings: what is refused" {
     Ok((["h1", "h2"], [1, 2], "db", "verify-full", [("statement_timeout", "5s")]))
 }
 
+// go: TestConnectWithConnectionRefused
 test "a refused connection is a Conn error in every TLS mode" {
   for mode in ["disable", "prefer", "require", "verify-full"] {
     let r = sql.open(os.net, "postgres", "postgres://a@127.0.0.1:1/db?sslmode=${mode}")
@@ -2559,3 +2560,12 @@ test "a refused connection string does not print its password" {
 //   TestUintArrayPlansFastPath TestXMLCodec TestXMLCodecDecodeValue
 //   TestXMLCodecPointerIndirection TestXMLCodecPointerToPointerToString
 //   TestXMLCodecUnmarshalSQLNull
+
+// The pgconn tests whose wire behavior runs against a real PostgreSQL in
+// the differential harnesses (scripts/pg-diff.sh's statements, batches
+// and COPY TO; scripts/pgconnect-diff.sh's timeout and refused role),
+// their output compared with pgx's (std/evidence/sql/interop):
+// go: TestConnExec TestConnExecParams TestConnExecBatch
+//   TestConnExecBatchDeferredError TestConnExecBatchImplicitTransaction
+//   TestConnExecBatchStatementNoRows TestConnCopyToSmall
+//   TestConnCopyToQueryError TestConnectTimeout TestConnectInvalidUser
