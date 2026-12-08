@@ -1,0 +1,163 @@
+// std/http's Go-test parity for golang.org/x/net/http2's transport_test.go,
+// part 3 (task #1798): the client's basic answers over h2c, against
+// std/http's own server.
+
+use std/http
+
+/// An h2c server from router; the listener is closed by the caller's scope.
+fn cb_serve(net: Net, clock: Clock, l: Listener, rt: http.Router) -> () uses net, clock {
+  let srv = http.server(l, rt)
+  srv.with_protocols(#{http.Protocol.UnencryptedHttp2}).serve().ignore_err("serve")
+}
+
+// go: TestTransportH2c
+test "an h2c client gets the handler's body, as Go's TestTransportH2c" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /foobar", fn(_req) { http.text(200, "Hello, /foobar, http: true") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let req = http.new_request("GET", "http://${addr}/foobar").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })
+    let r = c.send(req).or_fault("send")
+    let got_conns = events.with_read(fn(l) { l.filter(fn(e) { e.name() == "GotConn" }).len() })
+    let fresh = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.GotConn(r, _, _, _) => if !r { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(r.status) == 200
+    expect(r.body) == "Hello, /foobar, http: true".bytes()
+    expect(got_conns) == 1
+    expect(fresh) == 1
+  }
+}
+
+// go: TestTransportPath
+test "the request's path and query reach the handler, as Go's TestTransportPath" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("POST /testpath", fn(req) { http.text(200, "${req.path} ${req.query("q") ?? "-"}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let r = c.send(http.new_request("POST", "http://${addr}/testpath?q=1")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == "/testpath 1".bytes()
+  }
+}
+
+// go: TestTransportBody
+test "request bodies of every frame size reach the handler, as Go's TestTransportBody" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("POST /body", fn(req) { http.text(200, "${req.body.len()}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 30s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    for n in [11, 16383, 16384, 16385, 1048576] {
+      let body = Bytes.zeroed(n)
+      let r = c.send(http.new_request("POST", "http://${addr}/body", {}, body)).or_fault("send")
+      expect(r.body) == "${n}".bytes()
+    }
+    l.close()
+    s.cancel()
+  }
+}
+
+// go: TestTransportReusesConns
+test "a second request reuses the connection, as Go's TestTransportReusesConns" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /reuse", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let req = http.new_request("GET", "http://${addr}/reuse").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })
+    let _r1 = c.send(req).or_fault("first")
+    let req2 = http.new_request("GET", "http://${addr}/reuse").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })
+    let _r2 = c.send(req2).or_fault("second")
+    let reused = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.GotConn(r, _, _, _) => if r { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(reused) == 1
+  }
+}
+
+// go: TestTransportGetGotConnHooks_HTTP2Transport
+test "the GotConn trace hook fires once for the transport, as Go's TestTransportGetGotConnHooks_HTTP2Transport" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /hooks", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let req = http.new_request("GET", "http://${addr}/hooks").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })
+    let _r = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).send(req).or_fault("send")
+    let got = events.with_read(fn(l) { l.filter(fn(e) { e.name() == "GotConn" }).len() })
+    l.close()
+    s.cancel()
+    expect(got) == 1
+  }
+}
+
+// go: TestTransportGetGotConnHooks_Client
+test "the GotConn trace hook fires once for the client, as Go's TestTransportGetGotConnHooks_Client" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /hooks", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let req = http.new_request("GET", "http://${addr}/hooks").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })
+    let _r = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).send(req).or_fault("send")
+    let got = events.with_read(fn(l) { l.filter(fn(e) { e.name() == "GotConn" }).len() })
+    l.close()
+    s.cancel()
+    expect(got) == 1
+  }
+}
+
+// go: TestTransport
+test "GET and an empty method get the handler's body, as Go's TestTransport" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(_req) { http.text(200, "sup") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { cb_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    for m in ["GET", ""] {
+      let r = c.send(http.new_request(m, "http://${addr}/")).or_fault("send")
+      expect(r.status) == 200
+      expect(r.body) == "sup".bytes()
+    }
+    l.close()
+    s.cancel()
+  }
+}

@@ -1,0 +1,188 @@
+// std/http's Go-test parity for golang.org/x/net/http2's transport_test.go,
+// part 1 (task #1798): the response frame patterns. Go's tests drive an
+// internal testClientConn with a frame script; here a raw-frame server on a
+// loopback socket scripts the same frames and std/http's h2 client answers.
+// Each case's Go test name is the // go: citation gotestparity counts.
+//
+// The 12 c0 rows: no Expect, headers sent whole or split, with or without
+// DATA, and trailers absent, whole or split. The c1 and c2 rows need a
+// 100-continue over HTTP/2, which std/http's with_expect_continue does not
+// send (its doc: no effect over HTTP/2) and Go's Got1xx hook, which std has
+// no callback for; they are cited in http2rest_test.xo.
+
+use std/http
+
+fn pt_hex(s: Str) -> Bytes { Bytes.from_hex(s) ?? b"" }
+
+/// HPACK literal without indexing, new name.
+fn pt_lit(name: Bytes, value: Bytes) -> Bytes {
+  var b = BytesBuilder.with_capacity(3 + name.len() + value.len())
+  b.write_byte(UInt8(0)); b.write_byte(UInt8(name.len())); b.write(name)
+  b.write_byte(UInt8(value.len())); b.write(value)
+  b.freeze()
+}
+
+fn pt_u24(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(3)
+  b.write_byte(UInt8((n >> 16) & 0xFF)); b.write_byte(UInt8((n >> 8) & 0xFF)); b.write_byte(UInt8(n & 0xFF))
+  b.freeze()
+}
+
+fn pt_u32(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(4)
+  b.write_byte(UInt8((n >> 24) & 0xFF)); b.write_byte(UInt8((n >> 16) & 0xFF))
+  b.write_byte(UInt8((n >> 8) & 0xFF)); b.write_byte(UInt8(n & 0xFF))
+  b.freeze()
+}
+
+/// A frame: 3-byte length, type, flags, 4-byte stream, payload.
+fn pt_frame(typ: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
+  var b = BytesBuilder.with_capacity(9 + payload.len())
+  b.write(pt_u24(payload.len()))
+  b.write_byte(UInt8(typ)); b.write_byte(UInt8(flags)); b.write(pt_u32(sid & 0x7fffffff)); b.write(payload)
+  b.freeze()
+}
+
+fn pt_be(b: Bytes, i: Int, n: Int) -> Int {
+  var v = 0
+  for k in 0..n { v = (v << 8) | Int(b[i + k]) }
+  v
+}
+
+struct PtConn { c: ServerConn, buf: Bytes }
+
+fn pt_exact(var p: PtConn, n: Int) -> Bytes ! NetErr uses net.listen {
+  while p.buf.len() < n {
+    let more = p.c.read(65536)?
+    if more == None { fault("eof") }
+    p.buf = p.buf + (more ?? b"")
+  }
+  let out = p.buf[0..n]
+  p.buf = p.buf[n..]
+  out
+}
+
+/// Serve one h2 connection: SETTINGS, read the request to its END_STREAM,
+/// then the scripted response.
+fn pt_serve(var p: PtConn, res_split: Bool, with_data: Bool, tr_mode: Int) -> () ! NetErr uses net.listen {
+  let _preface = pt_exact(p, 24)?
+  var sent = false
+  var sid = 1
+  var looping = true
+  while looping {
+    let head = pt_exact(p, 9)?
+    let len = pt_be(head, 0, 3)
+    let typ = Int(head[3])
+    let flags = Int(head[4])
+    let stream = pt_be(head, 5, 4) & 0x7fffffff
+    let _payload = pt_exact(p, len)?
+    if typ == 4 {
+      if !sent { p.c.write(pt_frame(4, 0, 0, b""))?; sent = true }
+      p.c.write(pt_frame(4, 1, 0, b""))?
+    } else if typ == 1 {
+      sid = stream
+      if (flags & 1) != 0 { looping = false }
+    } else if typ == 0 {
+      if (flags & 1) != 0 { looping = false }
+    }
+  }
+  let end_all = !with_data && tr_mode == 0
+  let res = pt_hex("88") + pt_lit(b"x-foo", b"blah") + pt_lit(b"x-bar", b"more") + pt_lit(b"trailer", b"some-trailer")
+  let hflags = if end_all { 5 } else { 4 }
+  if res_split {
+    let hf0 = if end_all { 1 } else { 0 }
+    p.c.write(pt_frame(1, hf0, sid, res[0..1]))?
+    p.c.write(pt_frame(9, 4, sid, res[1..]))?
+  } else {
+    p.c.write(pt_frame(1, hflags, sid, res))?
+  }
+  if with_data {
+    let dflags = if tr_mode == 0 { 1 } else { 0 }
+    p.c.write(pt_frame(0, dflags, sid, b"some response body"))?
+  }
+  if tr_mode != 0 {
+    let tr = pt_lit(b"some-trailer", b"some-value")
+    if tr_mode == 2 {
+      p.c.write(pt_frame(1, 1, sid, tr[0..1]))?
+      p.c.write(pt_frame(9, 4, sid, tr[1..]))?
+    } else {
+      p.c.write(pt_frame(1, 5, sid, tr))?
+    }
+  }
+  p.c.close()
+}
+
+/// One pattern: raw server + std client, asserting what Go's test asserts.
+fn pt_pattern(net: Net, res_split: Bool, with_data: Bool, tr_mode: Int) -> Str uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var pc = PtConn{c: sc, buf: b""}
+      pt_serve(pc, res_split, with_data, tr_mode).ignore_err("serve")
+    })
+    var hc = http.client(net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    hc = hc.with_dial_addr(addr)
+    let req = http.new_request("POST", "http://dummy.tld/", {}, b"some request body")
+    let st = hc.open(req).or_fault("open")
+    let hdrs = st.head()
+    let body = st.read_all().or_fault("body")
+    let tr = st.trailers()
+    st.close()
+    l.close()
+    let want = if with_data { b"some response body" } else { b"" }
+    let got = tr.get("Some-Trailer") ?? "-"
+    let want_tr = if tr_mode == 0 { "-" } else { "some-value" }
+    if hdrs.status != 200 { "status ${hdrs.status}" } else if hdrs.headers.get("X-Foo") != Some("blah") { "x-foo ${hdrs.headers.get("X-Foo") ?? "-"}" } else if hdrs.headers.get("X-Bar") != Some("more") { "x-bar" } else if body != want { "body ${body.len()}" } else if got != want_tr { "trailer ${got}" } else { "ok" }
+  }
+}
+
+// go: TestTransportResPattern_c0h1d0t0
+test "no Expect, whole headers, no DATA, no trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, false, 0)) == "ok"
+}
+// go: TestTransportResPattern_c0h1d0t1
+test "no Expect, whole headers, no DATA, whole trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, false, 1)) == "ok"
+}
+// go: TestTransportResPattern_c0h1d0t2
+test "no Expect, whole headers, no DATA, split trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, false, 2)) == "ok"
+}
+// go: TestTransportResPattern_c0h1d1t0
+test "no Expect, whole headers, DATA, no trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, true, 0)) == "ok"
+}
+// go: TestTransportResPattern_c0h1d1t1
+test "no Expect, whole headers, DATA, whole trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, true, 1)) == "ok"
+}
+// go: TestTransportResPattern_c0h1d1t2
+test "no Expect, whole headers, DATA, split trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, false, true, 2)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d0t0
+test "no Expect, split headers, no DATA, no trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, false, 0)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d0t1
+test "no Expect, split headers, no DATA, whole trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, false, 1)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d0t2
+test "no Expect, split headers, no DATA, split trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, false, 2)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d1t0
+test "no Expect, split headers, DATA, no trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, true, 0)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d1t1
+test "no Expect, split headers, DATA, whole trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, true, 1)) == "ok"
+}
+// go: TestTransportResPattern_c0h2d1t2
+test "no Expect, split headers, DATA, split trailers" uses (net, clock) {
+  expect(pt_pattern(os.net, true, true, 2)) == "ok"
+}

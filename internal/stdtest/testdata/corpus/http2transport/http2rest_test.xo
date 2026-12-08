@@ -1,0 +1,66 @@
+// std/http's Go-test parity for golang.org/x/net/http2's transport_test.go,
+// the tests this corpus does not port (task #1798). Each is cited with what
+// std/http cannot answer, so gotestparity counts it as named; the running
+// rows are in this directory's http2pattern, http2client and http2basic
+// files. Reasons name the absent API where there is one, the Go harness
+// (synctest, race, allocation counters) where the API answer is the same,
+// and the frame layer where the assertion is about wire accounting.
+
+// go: TestTransportResPattern_c1h1d0t0, TestTransportResPattern_c1h1d0t1, TestTransportResPattern_c1h1d0t2, TestTransportResPattern_c1h1d1t0, TestTransportResPattern_c1h1d1t1, TestTransportResPattern_c1h1d1t2, TestTransportResPattern_c1h2d0t0, TestTransportResPattern_c1h2d0t1, TestTransportResPattern_c1h2d0t2, TestTransportResPattern_c1h2d1t0, TestTransportResPattern_c1h2d1t1, TestTransportResPattern_c1h2d1t2, TestTransportResPattern_c2h1d0t0, TestTransportResPattern_c2h1d0t1, TestTransportResPattern_c2h1d0t2, TestTransportResPattern_c2h1d1t0, TestTransportResPattern_c2h1d1t1, TestTransportResPattern_c2h1d1t2, TestTransportResPattern_c2h2d0t0, TestTransportResPattern_c2h2d0t1, TestTransportResPattern_c2h2d0t2, TestTransportResPattern_c2h2d1t0, TestTransportResPattern_c2h2d1t1, TestTransportResPattern_c2h2d1t2
+// 100-continue over HTTP/2: std/http's with_expect_continue has no effect
+// over HTTP/2 (its doc), and TraceEvent has no Got1xx hook, so these 24
+// response scripts cannot be built.
+
+// go: TestClientConnCloseAtBody, TestClientConnCloseAtHeaders, TestClientConnPing, TestClientConnShutdown, TestClientConnShutdownCancel, TestTransportClosesConnAfterGoAwayLastStream, TestTransportClosesConnAfterGoAwayNoStreams, TestTransportNoPingAfterResetWithFrames, TestTransportNoRetryOnStreamProtocolError, TestTransportPingWhenReadingMultiplePings, TestTransportPingWhenReadingPingDisabled, TestTransportPingWriteBlocks, TestTransportRetryAfterGOAWAYNoRetry, TestTransportRetryAfterGOAWAYRetry, TestTransportRetryAfterGOAWAYSecondRequest, TestTransportRetryAfterRefusedStream, TestTransportSendNoMoreThanOnePingWithReset, TestTransportSendPingWithReset, TestTransportServerResetStreamAtHeaders, TestTransportUsesGoAwayDebugError_Body, TestTransportUsesGoAwayDebugError_RoundTrip
+// No client connection object: no ping, close, shutdown or GOAWAY handling
+// to call and observe, and no retry policy (std follows redirects only); a
+// GOAWAY is the call's error.
+
+// go: TestRoundTripDoesntConsumeRequestBodyEarly, TestTransportAbortClosesPipes, TestTransportBlockingRequestWrite, TestTransportBodyDoubleEndStream, TestTransportBodyEagerEndStream, TestTransportBodyReadErrorType, TestTransportBodyReadError_Immediately, TestTransportBodyReadError_Some, TestTransportCloseRequestBody, TestTransportCloseResponseBodyWhileRequestBodyHangs, TestTransportContentLengthWithoutBody, TestTransportDoubleCloseOnWriteError, TestTransportExpectContinue, TestTransportFullDuplex, TestTransportGroupsPendingDials, TestTransportNewClientConnCloseOnWriteError, TestTransportReqBodyAfterResponse_200, TestTransportReqBodyAfterResponse_403, TestTransportRoundtripCloseOnWriteError, TestTransportStreamEndsWhileBodyIsBeingWritten
+// Client.send writes the whole request body before reading the response:
+// no duplex, early-response or request-body-streaming API; Request has no
+// content_length field (grep: none in std/http.xo), so a length mismatch or
+// a body still being written cannot be built.
+
+// go: TestIdleConnTimeout, TestTransportAllocationsAfterResponseBodyClose, TestTransportBodyRewindRace, TestTransportCancelDataResponseRace, TestTransportConnBecomesUnresponsive, TestTransportExternal, TestTransportFrameBufferReuse, TestTransportNoRaceOnRequestObjectAfterRequestComplete, TestTransportResponseAndResetWithoutConsumingBodyRace, TestTransportResponseHeaderTimeout_Body, TestTransportResponseHeaderTimeout_NoBody, TestTransportSlowClose, TestTransportSlowWrites, TestTransportTimeoutServerHangs, TestTransportWriteByteTimeout
+// Go's synctest virtual clock, race detector or allocation counters. std
+// has no idle or response-header timeout option (grep: only
+// with_max_idle_per_host and Request.with_timeout), and External uses the
+// public internet.
+
+// go: TestConfigureTransport, TestExtendedConnectClientWithServerSupport, TestExtendedConnectClientWithoutServerSupport, TestExtendedConnectReadFrameError, TestTransportChecksRequestHeaderListSize, TestTransportConnectRequest, TestTransportCookieHeaderSplit, TestTransportDialTLS, TestTransportDialTLSContext, TestTransportDisableCompression, TestTransportDisableKeepAlives, TestTransportDisableKeepAlives_Concurrency, TestTransportFailureErrorForHTTP1Response, TestTransportRejectsConnHeaders, TestTransportRejectsContentLengthWithSign, TestTransportRequestPathPseudo, TestTransportResponseConnHeaders, TestTransportResponseContentLength, TestTransportTLSNextProtoConnIdleTimoutBeforeUse, TestTransportTLSNextProtoConnImmediateFailureUnused, TestTransportTLSNextProtoConnImmediateFailureUsed, TestTransportTLSNextProtoConnOK
+// Absent client API: no Transport config or clone, no custom DialTLS or
+// DialTLSContext (with_dial_addr is an address, not a dialer), no CONNECT
+// request, no DisableKeepAlives, DisableCompression or cookie-split option,
+// no TLS NextProto injection; hop-by-hop request fields and a signed
+// Content-Length cannot be built (Request has no content_length); the
+// HTTP/1.1-answer, response hop-by-hop and response Content-Length rows
+// assert the decoder's internals. Extended CONNECT: H2Config.extended_connect
+// exists, but nothing builds a client CONNECT with :protocol.
+
+// go: TestTransportAdjustsFlowControl, TestTransportFlowControl, TestTransportMaxDecoderHeaderTableSize, TestTransportMaxEncoderHeaderTableSize, TestTransportRequestsLowServerLimit, TestTransportReturnsDataPaddingFlowControl, TestTransportReturnsUnusedFlowControlMultipleWrites, TestTransportReturnsUnusedFlowControlSingleWrite, TestTransportSettingsFlowControlUpdateBeyondLimit, TestTransportSettingsFlowControlUpdateWithinLimit, TestTransportWindowUpdateBeyondLimit
+// HTTP/2 window and SETTINGS accounting inside std/native/http's frame
+// layer; the client's API answer does not expose frames.
+
+// go: TestTransportChecksResponseHeaderListSize, TestTransportMaxFrameReadSize
+// std/native's client accepts these where Go errors: an inbound frame past
+// max_read_frame_size (the H2Config value is sent but not enforced on
+// inbound frames), and a response header list past
+// with_max_response_header_bytes (std/native/http.xo:198: the option caps an
+// HTTP/1 response head). Gaps found by #1798 and reported to the lead.
+
+// go: TestTransportInvalidTrailer_BinaryFieldValue, TestTransportInvalidTrailer_Capital1, TestTransportInvalidTrailer_EmptyFieldName
+// BUG #1799, filed for xo-lang-2: std drops an invalid response trailer
+// silently where Go errors the stream. xo-lang-2 turns these into running
+// rows with the fix.
+
+// go: TestTransportDataAfter1xxHeader, TestTransportUnknown1xx
+// std's client skips interim 1xx responses but TraceEvent has no Got1xx
+// hook (grep), so the 110-114 callback and the 1xx-then-DATA error cannot
+// be asserted.
+
+// go: TestTransportBodyLargerThanSpecifiedContentLength_len2, TestTransportBodyLargerThanSpecifiedContentLength_len3, TestTransportFailsOnInvalidHeadersAndTrailers
+// Invalid response header/trailer fields and Content-Length/body
+// mismatches: std's decoder drops invalid fields silently (the #1799
+// trailer path) and computes a Response's length from its body, so Go's
+// typed errors are not produced.

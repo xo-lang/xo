@@ -1,0 +1,271 @@
+// std/http's Go-test parity for golang.org/x/net/http2's transport_test.go,
+// part 2 (task #1798): what the h2 client does with malformed or unusual
+// response frames, against the raw-frame server. Go's tests script an
+// internal testClientConn; here a loopback socket writes the same frames.
+// TestTransportInvalidTrailer_Pseudo1, _Capital1, _EmptyFieldName and
+// _BinaryFieldValue are cited in http2rest_test.xo: std drops an invalid
+// trailer silently where Go errors the stream.
+
+use std/http
+
+/// Read the client's preface and its request to END_STREAM; the stream id.
+fn cs_request(var p: PtConn) -> Int ! NetErr uses net.listen {
+  let _preface = pt_exact(p, 24)?
+  var sent = false
+  var sid = 1
+  var looping = true
+  while looping {
+    let head = pt_exact(p, 9)?
+    let len = pt_be(head, 0, 3)
+    let typ = Int(head[3])
+    let flags = Int(head[4])
+    let stream = pt_be(head, 5, 4) & 0x7fffffff
+    let _payload = pt_exact(p, len)?
+    if typ == 4 {
+      if !sent { p.c.write(pt_frame(4, 0, 0, b""))?; sent = true }
+      p.c.write(pt_frame(4, 1, 0, b""))?
+    } else if typ == 1 {
+      sid = stream
+      if (flags & 1) != 0 { looping = false }
+    } else if typ == 0 {
+      if (flags & 1) != 0 { looping = false }
+    }
+  }
+  sid
+}
+
+fn cs_client(net: Net, addr: Str) -> http.Client uses net {
+  http.client(net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_dial_addr(addr)
+}
+
+/// The undeclared trailer's value through the client, or an error.
+fn cs_undeclared_trailer(net: Net) -> (Str, Str) uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(1, 4, sid, pt_hex("88"))).or_fault("h")
+      p.c.write(pt_frame(1, 5, sid, pt_lit(b"some-trailer", b"I'm an undeclared Trailer!"))).or_fault("t")
+      p.c.close()
+    })
+    let st = cs_client(net, addr).open(http.new_request("GET", "http://dummy.tld/")).or_fault("open")
+    let body = st.read_all().or_fault("body")
+    let tr = st.trailers()
+    st.close()
+    l.close()
+    let stv = if body.len() == 0 { "empty" } else { "body" }
+    (stv, tr.get("Some-Trailer") ?? "-")
+  }
+}
+
+/// An invalid trailer name or value ends the client's read with an error.
+fn cs_bad_trailer(net: Net, name: Bytes, value: Bytes, split: Bool) -> Str uses net, clock {
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(1, 4, sid, pt_hex("88"))).or_fault("h")
+      let tr = pt_lit(name, value)
+      if split {
+        p.c.write(pt_frame(1, 0, sid, tr[0..1])).or_fault("t0")
+        p.c.write(pt_frame(9, 5, sid, tr[1..])).or_fault("t1")
+      } else {
+        p.c.write(pt_frame(1, 5, sid, tr)).or_fault("t")
+      }
+      p.c.close()
+    })
+    let st = cs_client(net, addr).open(http.new_request("GET", "http://dummy.tld/")).or_fault("open")
+    let body = st.read_all()
+    let tr = st.trailers()
+    st.close()
+    l.close()
+    if body.is_err() { "err" } else if tr.len() > 1 { "accepted" } else { "dropped" }
+  }
+}
+
+fn cs_send(net: Net, addr: Str) -> http.Client uses net { cs_client(net, addr) }
+
+// go: TestTransportReceiveUndeclaredTrailer
+test "an undeclared trailer reaches the client, as Go's TestTransportReceiveUndeclaredTrailer" uses (net, clock) {
+  let (stv, tr) = cs_undeclared_trailer(os.net)
+  expect(stv) == "empty"
+  expect(tr) == "I'm an undeclared Trailer!"
+}
+
+
+// go: TestTransportInvalidTrailer_Pseudo2
+test "a pseudo-header trailer split across frames is an error, as Go's TestTransportInvalidTrailer_Pseudo2" uses (net, clock) {
+  expect(cs_bad_trailer(os.net, b":colon", b"foo", true)) == "err"
+}
+
+
+// go: TestTransportInvalidTrailer_Capital2
+test "a capital trailer name split across frames is an error, as Go's TestTransportInvalidTrailer_Capital2" uses (net, clock) {
+  expect(cs_bad_trailer(os.net, b"Capital", b"bad", true)) == "err"
+}
+
+
+
+// go: TestTransportReturnsErrorOnBadResponseHeaders
+test "an invalid response header name errors the request, as Go's TestTransportReturnsErrorOnBadResponseHeaders" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      let hdr = pt_hex("88") + pt_lit(b"  content-type", b"bogus")
+      p.c.write(pt_frame(1, 4, sid, hdr)).or_fault("h")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("GET", "http://dummy.tld/"))
+    l.close()
+    expect(r.is_ok()) == false
+  }
+}
+
+// go: TestTransportHandlesInvalidStatuslessResponse
+test "a response without :status errors the request, as Go's TestTransportHandlesInvalidStatuslessResponse" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(1, 4, sid, pt_lit(b"content-type", b"text/html"))).or_fault("h")
+      p.c.write(pt_frame(0, 1, sid, b"payload")).or_fault("d")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("GET", "http://dummy.tld/"))
+    l.close()
+    expect(r.is_ok()) == false
+  }
+}
+
+// go: TestTransportResponseDataBeforeHeaders
+test "DATA before HEADERS errors the stream, as Go's TestTransportResponseDataBeforeHeaders" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(0, 1, sid, b"payload")).or_fault("d")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("GET", "http://dummy.tld/"))
+    l.close()
+    expect(r.is_ok()) == false
+  }
+}
+
+
+// go: TestTransportDoNotHangOnZeroMaxFrameSize
+test "a peer's MAX_FRAME_SIZE of zero errors the request, as Go's TestTransportDoNotHangOnZeroMaxFrameSize" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let _sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(4, 0, 0, pt_hex("000500000000"))).or_fault("s")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("GET", "http://dummy.tld/"))
+    l.close()
+    expect(r.is_ok()) == false
+  }
+}
+
+// go: TestTransportNoBodyMeansNoDATA
+test "a request with no body ends on its HEADERS frame, as Go's TestTransportNoBodyMeansNoDATA" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let _preface = pt_exact(p, 24).or_fault("preface")
+      var sent = false
+      var sid = 1
+      var compliant = false
+      var looping = true
+      while looping {
+        let head = pt_exact(p, 9).or_fault("head")
+        let len = pt_be(head, 0, 3)
+        let typ = Int(head[3])
+        let flags = Int(head[4])
+        let stream = pt_be(head, 5, 4) & 0x7fffffff
+        let _payload = pt_exact(p, len).or_fault("payload")
+        if typ == 4 {
+          if !sent { p.c.write(pt_frame(4, 0, 0, b"")).or_fault("s"); sent = true }
+          p.c.write(pt_frame(4, 1, 0, b"")).or_fault("a")
+        } else if typ == 1 {
+          sid = stream
+          if (flags & 1) != 0 { compliant = true; looping = false }
+        } else if typ == 0 {
+          looping = false
+        }
+      }
+      if compliant { p.c.write(pt_frame(1, 5, sid, pt_hex("88"))).or_fault("h") }
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("GET", "http://dummy.tld/"))
+    l.close()
+    expect(r.is_ok()) == true
+  }
+}
+
+
+// go: TestTransportReadHeadResponse
+test "a HEAD response keeps content-length and no body, as Go's TestTransportReadHeadResponse" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(1, 4, sid, pt_hex("88") + pt_lit(b"content-length", b"123"))).or_fault("h")
+      p.c.write(pt_frame(0, 1, sid, b"")).or_fault("d")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("HEAD", "http://dummy.tld/")).or_fault("send")
+    l.close()
+    expect(r.status) == 200
+    expect(r.headers.get("Content-Length") ?? "-") == "123"
+    expect(r.body.len()) == 0
+  }
+}
+
+// go: TestTransportReadHeadResponseWithBody
+test "a HEAD response with a body still reads no body, as Go's TestTransportReadHeadResponseWithBody" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  let payload = b"redirecting to /elsewhere"
+  scope s {
+    s.spawn_background(fn() {
+      let sc = l.accept().or_fault("accept")
+      var p = PtConn{c: sc, buf: b""}
+      let sid = cs_request(p).or_fault("request")
+      p.c.write(pt_frame(1, 4, sid, pt_hex("88") + pt_lit(b"content-length", payload.len().display().bytes()))).or_fault("h")
+      p.c.write(pt_frame(0, 1, sid, payload)).or_fault("d")
+      p.c.close()
+    })
+    let r = cs_client(os.net, addr).send(http.new_request("HEAD", "http://dummy.tld/")).or_fault("send")
+    l.close()
+    expect(r.status) == 200
+    expect(r.headers.get("Content-Length") ?? "-") == "${payload.len()}"
+    expect(r.body.len()) == 0
+  }
+}
