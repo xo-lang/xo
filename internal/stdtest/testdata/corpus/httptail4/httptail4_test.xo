@@ -11,8 +11,12 @@
 // connection; the test's WriteTimeout half has no std counterpart),
 // TestHTTP10KeepAlive304Response and TestHandlersCanSetConnectionClose10
 // (raw HTTP/1.0 connections: 304 keeps the connection, a Response's
-// `Connection: close` closes it) and TestHTTP2UpgradeClosesConnection
-// (a PRI preface without h2c is a 400 and the connection closes).
+// `Connection: close` closes it), TestHTTP2UpgradeClosesConnection
+// (a PRI preface without h2c is a 400 and the connection closes),
+// TestServerShutdown (cancelling serve's scope finishes the in-flight
+// response and refuses new requests, spec/std.md's scope cancel) and
+// TestTLSHandshakeTimeout (an HTTPS connection that handshakes nothing
+// closes at the smaller of the read and header timeouts).
 //
 // Cited, with the reason:
 //   TestAutomaticHTTP2_ListenAndServe,
@@ -25,14 +29,21 @@
 //   config's NextProtos and its GetCertificate/GetConfigForClient hooks;
 //   std's server takes with_tls certs and with_protocols, with no
 //   per-connection TLS config callback.
-//   TestServerShutdown, TestServerShutdownStateNew,
-//   TestServerShutdownThenServe, TestServerCloseDeadlock,
-//   TestServerCloseListenerOnce, TestServerGracefulClose,
-//   TestServerSetKeepAlivesEnabledClosesConns, TestServerKeepAlivesEnabled,
-//   TestServerKeepAlivesEnabledResultClose, TestConcurrentServerServe,
-//   TestServerListenNotComparableListener: no Server.Close, Shutdown or
-//   SetKeepAlivesEnabled (decision 0802 item 5's shape); a server ends
-//   with the scope that serves it and serve takes its listener once.
+//   TestServerShutdownStateNew, TestServerShutdownThenServe,
+//   TestServerCloseDeadlock, TestServerCloseListenerOnce,
+//   TestServerGracefulClose, TestServerSetKeepAlivesEnabledClosesConns,
+//   TestServerKeepAlivesEnabled, TestServerKeepAlivesEnabledResultClose,
+//   TestConcurrentServerServe, TestServerListenNotComparableListener:
+//   serve stops when its scope is cancelled (spec/std.md, ported below),
+//   so there is no Server.Close, SetKeepAlivesEnabled or OnShutdown hook;
+//   a scope cancelled before serve makes serve return Ok, where Go's
+//   Shutdown makes Serve return ErrServerClosed, and there is no
+//   ConnState to count a Close's listener closes.
+//   TestMuxRedirectLeadingSlashes, TestMuxRedirectRelative,
+//   TestServeMuxHandlerRedirectPost, TestServeMuxHandlerRedirects,
+//   TestServeMuxHandlerTrailingSlash: ported below (307 to the cleaned
+//   path, `/` for an empty path, POST resends its body, a wildcard
+//   subtree adds its slash).
 //   TestCloseNotifier, TestCloseNotifierChanLeak,
 //   TestCloseNotifierPipelined, TestDoubleHijack, TestWriteAfterHijack,
 //   TestHijackAfterCloseNotifier, TestHijackBeforeRequestBodyRead,
@@ -55,11 +66,12 @@
 //   TestOnlyWriteTimeout, TestNoWriteDeadline,
 //   TestWriteDeadlineEnforcedPerStream, TestWriteDeadlineExtendedOnNewRequest,
 //   TestServerCancelsReadHeaderTimeoutWhenIdle,
-//   TestServerCancelsReadTimeoutWhenIdle, TestTLSHandshakeTimeout,
+//   TestServerCancelsReadTimeoutWhenIdle,
 //   TestServerUnencryptedHTTP2HeaderTimeout, TestServerAllowsBlockingRemoteAddr:
 //   std has with_read_timeout, with_read_header_timeout and
-//   with_idle_timeout; there is no write timeout, per-stream h2 deadline
-//   or TLS handshake timeout, and a handler is not told a deadline error.
+//   with_idle_timeout (a TLS handshake takes the smaller of the read and
+//   header timeouts, ported below); there is no write timeout or
+//   per-stream h2 deadline, and a handler is not told a deadline error.
 //   TestHandlerSetTransferEncodingChunked, TestHandlerSetTransferEncodingGzip,
 //   TestHandlerSetsBodyNil, TestIdentityResponse,
 //   TestServerBufferedChunking, TestResponseWriterWriteString,
@@ -71,19 +83,22 @@
 //   TestServerRequestBodyCloseAfterPartialRead,
 //   TestServerReadAfterHandlerAbort100Continue,
 //   TestServerReadAfterHandlerDone100Continue,
-//   TestServerReadAfterWriteHeader100Continue,
-//   TestServerKeepAliveAfterWriteError: they drive the ResponseWriter's
+//   TestServerReadAfterWriteHeader100Continue: they drive the ResponseWriter's
 //   header map and its chunking/sendfile buffering, or a raw connection's
 //   teardown; a Response is a value (Content-Type and Date are its
 //   headers), so there is no writer to set a transfer encoding on.
-//   TestMuxRedirectLeadingSlashes, TestMuxRedirectRelative,
+//   TestServerMaxBytesHeaderRace tests Go's MaxBytesHandler middleware;
+//   std caps with with_max_body before the handler and has no per-handler
+//   max-bytes reader. TestServerKeepAliveAfterWriteError writes to a
+//   connection whose peer is gone, a write error a Response value does
+//   not expose.
 //   TestRedirectBadPath, TestServeMuxHandleFuncWithNilHandler,
-//   TestServeMuxHandlerRedirectPost, TestServeMuxHandlerRedirects,
-//   TestServeMuxHandlerTrailingSlash, TestShouldRedirectConcurrency,
-//   TestStripPrefixNotModifyRequest: std's Router matches a cleaned path
-//   with or without its trailing slash and does not ServeMux-redirect
-//   (probe: a /dir/ route answers /dir with 200; //clean serves 200);
-//   HandleFunc's nil handler and StripPrefix have no counterpart.
+//   TestShouldRedirectConcurrency, TestStripPrefixNotModifyRequest:
+//   TestRedirectBadPath hands httputil.Redirect a hand-built Request
+//   whose URL path has no leading slash (an Xo Url's path starts with
+//   /); HandleFunc's nil handler cannot be built; the concurrency row is
+//   a race-detector run with no request; std has no StripPrefix
+//   middleware (file_server's strip is the closest).
 //   TestServerHandlersCanHandleH2PRI:
 //   h2c is prior knowledge (Client/Server.with_protocols), not the
 //   HTTP/1.1 Upgrade or a PRI * handler entry.
@@ -104,6 +119,10 @@
 //   reads its response; there is no half-close handle (Conn.close_write
 //   belongs to raw os.net connections, not Client).
 use std/http
+use std/x509
+use std/base64
+use std/crypto
+
 
 /// A Response with an empty Date header sends none, as serve_test.go's
 /// TestServerNoDate (Go's w.Header()["Date"] = nil).
@@ -236,6 +255,181 @@ test "a PRI preface without h2c gets 400 and a close" uses (net, clock) {
     c.close()
     expect(r.to_str_lossy().starts_with("HTTP/1.1 400 Bad Request")) == true
     expect(end.is_none()) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// Cancelling the scope that serves finishes an in-flight response and
+/// refuses new requests, as serve_test.go's TestServerShutdown (spec's
+/// "serve runs until its scope is cancelled, then stops accepting, waits
+/// for in flight requests").
+// go: TestServerShutdown
+test "cancelling serve's scope finishes in-flight requests and refuses new ones" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /slow", fn(req) {
+    os.clock.sleep(300ms)
+    http.text(200, "slow")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let base = "http://${srv.addr()}"
+  let c = http.client(os.net, timeout: 10s)
+  let got = Mutex[Str].new("")
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("the test cancels it") })
+    scope work {
+      work.spawn_background(fn() {
+        let r = c.get("${base}/slow").or_fault("in flight")
+        got.with(fn(var v) { v = r.body.to_str_lossy() })
+      })
+      os.clock.sleep(100ms)
+      s.cancel()
+      os.clock.sleep(700ms)
+    }
+    expect(got.with_read(fn(v) { v })) == "slow"
+  }
+  expect(c.get("${base}/slow").is_err()) == true
+}
+
+/// An HTTPS connection that never handshakes closes at the smaller of the
+/// read and header timeouts, as serve_test.go's TestTLSHandshakeTimeout.
+// go: TestTLSHandshakeTimeout
+test "a silent TLS handshake closes at the read timeout" uses (net, clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "example.com"}, not_before: now - 1h, not_after: now + 24h, dns_names: ["example.com"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  var rt = http.router()
+  rt.handle("GET /", fn(req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_tls([cert]).with_read_timeout(200ms).with_read_header_timeout(300ms)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let t0 = os.clock.now()
+    let raw = os.net.dial(srv.addr()).or_fault("dial")
+    let got = raw.read(1)
+    raw.close()
+    let closed = match got {
+      Ok(b) => b.is_none()
+      Err(_) => true
+    }
+    expect(closed) == true
+    expect(os.clock.now() - t0 >= 150ms) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// Requests whose paths clean to "/foo.txt" get a 307 there, as
+/// serve_test.go's TestMuxRedirectLeadingSlashes.
+// go: TestMuxRedirectLeadingSlashes
+test "leading slashes and dot segments redirect 307 to the cleaned path" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /foo.txt", fn(req) { http.text(200, "foo") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    for path in ["//foo.txt", "///foo.txt", "/../../foo.txt"] {
+      let c = os.net.dial(srv.addr()).or_fault("dial")
+      c.write("GET ${path} HTTP/1.1\r\nHost: test\r\n\r\n".bytes()).or_fault("write")
+      let r = c.read(400).or_fault("read") ?? b""
+      c.close()
+      let text = r.to_str_lossy()
+      expect(text.starts_with("HTTP/1.1 307 Temporary Redirect")) == true
+      expect(text.contains("Location: /foo.txt\r\n")) == true
+    }
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A request with an empty path gets a 307 to "/", as serve_test.go's
+/// TestMuxRedirectRelative.
+// go: TestMuxRedirectRelative
+test "an empty path redirects 307 to the root" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) { http.text(200, "root") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let c = os.net.dial(srv.addr()).or_fault("dial")
+    c.write(b"GET http://example.com HTTP/1.1\r\nHost: test\r\n\r\n").or_fault("write")
+    let r = c.read(400).or_fault("read") ?? b""
+    c.close()
+    let text = r.to_str_lossy()
+    expect(text.starts_with("HTTP/1.1 307 Temporary Redirect")) == true
+    expect(text.contains("Location: /\r\n")) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A POST follows the 307 to the slash and resends its body, as
+/// serve_test.go's TestServeMuxHandlerRedirectPost.
+// go: TestServeMuxHandlerRedirectPost
+test "a POST follows the slash redirect and resends its body" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("POST /test/", fn(req) { http.text(200, req.body.to_str_lossy()) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/test", {}, b"hello world")).or_fault("post")
+    expect((r.status, r.body.to_str_lossy())) == (200, "hello world")
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A wildcard subtree route makes /foo redirect 307 to /foo/, as
+/// serve_test.go's TestServeMuxHandlerTrailingSlash.
+// go: TestServeMuxHandlerTrailingSlash
+test "a wildcard subtree adds its slash with a 307" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /{x}/", fn(req) { http.text(200, req.path) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s).with_redirects(0)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let r = c.get("${base}/foo").or_fault("foo")
+    expect(r.status) == 307
+    expect(r.headers.get("Location")) == Some("/foo/")
+    let ok = c.get("${base}/foo/").or_fault("foo slash")
+    expect((ok.status, ok.body.to_str_lossy())) == (200, "/foo/")
+    l.close()
+    s.cancel()
+  }
+}
+
+/// ServeMux's redirect rows: GET /dir is 307 to /dir/, /dir// cleans to
+/// /dir/, and /dir/ matches, as serve_test.go's
+/// TestServeMuxHandlerRedirects.
+// go: TestServeMuxHandlerRedirects
+test "mux redirect rows answer 307 to the slash and 200 there" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /dir/", fn(req) { http.text(200, "dir") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s).with_redirects(0)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let cases = [("GET", "/dir", 307, "/dir/"), ("GET", "/dir//", 307, "/dir/"), ("GET", "/dir/", 200, "")]
+    for (method, path, code, loc) in cases {
+      let r = if method == "GET" { c.get(base + path).or_fault(path) } else { c.send(http.new_request(method, base + path)).or_fault(path) }
+      expect((method, path, r.status)) == (method, path, code)
+      if code == 307 {
+        expect(r.headers.get("Location")) == Some(loc)
+      }
+    }
     l.close()
     s.cancel()
   }
