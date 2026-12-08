@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+pages 8 remaining 0 in 4 steps
+backup rows 100
+image bytes 32768 (4096 a page)
+image rows 50, file rows 100
+--- stderr

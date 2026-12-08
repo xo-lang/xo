@@ -1154,3 +1154,148 @@ test "copy_from in a transaction writes its rows, as pgxpool's TestTxCopyFrom" u
 // terminates idle backends with pg_terminate_backend and expects acquire
 // to replace them; std/sql's pool has no background check and no
 // termination API (grep: no terminate in std/sql.xo).
+
+// Task #1750: a DriverConn's waits are cancellation points that return
+// Canceled (std/sql's Driver contract). A statement napping out its busy
+// timeout behind another connection's write lock, in a task its scope
+// cancels, ends with Canceled at once, not "database is locked" when
+// the 10 s timeout runs out.
+test "a canceled task's busy wait ends with Canceled" uses (fs, env, net, clock) {
+  let dir = tmp_dir(os.env, os.fs)
+  let a = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:c.db?_txlock=exclusive&_busy_timeout=10000", max_open: 1).or_fault("open a")
+  a.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").or_fault("create")
+  let b = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:c.db?_busy_timeout=10000", max_open: 1).or_fault("open b")
+  b.exec("SELECT 1").or_fault("warm b")
+  let tx = a.begin().or_fault("begin")
+  tx.exec("INSERT INTO t (id) VALUES (1)").or_fault("insert in tx")
+  let got = scope sc {
+    let h = sc.spawn(fn() -> Str ! Str {
+      Ok(err_text(b.exec("INSERT INTO t (id) VALUES (2)")))
+    })
+    os.clock.sleep(100ms)
+    sc.cancel()
+    h.await.or_fault("task")
+  }
+  tx.commit().or_fault("commit")
+  expect(got) == "Canceled"
+  b.close().or_fault("close b")
+  a.close().or_fault("close a")
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
+// Task #1750: a statement running (not waiting) in a task its scope
+// cancels stops with Canceled, as mattn/go-sqlite3's sqlite3_interrupt on
+// a done context does; before, a recursive CTE of 10^9 rows ran on.
+test "a canceled task's running query stops with Canceled" uses (fs, env, net, clock) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:i.db", max_open: 1).or_fault("open")
+  let start = os.clock.now()
+  let got = scope sc {
+    let h = sc.spawn(fn() -> Str ! Str {
+      Ok(err_text(db.query_one("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000) SELECT count(*) FROM c")))
+    })
+    os.clock.sleep(100ms)
+    sc.cancel()
+    h.await.or_fault("task")
+  }
+  expect(got) == "Canceled"
+  expect(os.clock.now() - start < 5s) == true
+  // the connection still works
+  expect(db.query_one("SELECT 1").or_fault("after").values()) == [sql.SqlValue.Integer(n: 1)]
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
+fn ids(db: sql.Db) -> List[List[sql.SqlValue]] uses (fs, net) {
+  vals(db.query("SELECT id FROM t ORDER BY id").or_fault("select"))
+}
+
+// Task #1750: mattn/go-sqlite3's TestBackupStepByStep and
+// TestBackupAllRemainingPages: a backup one page a step reports its
+// pages, and -1 copies the rest; the copy holds the source's rows.
+test "a backup copies a database one page a step, or all at once" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let f = os.fs.sub(dir)
+  let src = sql.open_driver(os.net, driver(f), "file:src.db").or_fault("open src")
+  src.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, pad TEXT)").or_fault("create")
+  for i in 0..200 {
+    src.exec("INSERT INTO t (id, pad) VALUES ($1, $2)", [sql.int(i), sql.str("x".repeat(100))]).or_fault("insert")
+  }
+  let b = backup(f, "file:dest.db", "file:src.db").or_fault("backup")
+  var steps = 0
+  while !b.step(1).or_fault("step") {
+    steps += 1
+    expect(b.remaining() < b.page_count()) == true
+  }
+  expect(b.remaining()) == 0
+  expect(steps + 1) == b.page_count()
+  b.finish().or_fault("finish")
+  let dest = sql.open_driver(os.net, driver(f), "file:dest.db").or_fault("open dest")
+  expect(ids(dest).len()) == 200
+  dest.close().or_fault("close dest")
+  let all = backup(f, "file:dest2.db", "file:src.db").or_fault("backup 2")
+  expect(all.step(-1).or_fault("step all")) == true
+  all.finish().or_fault("finish 2")
+  let d2 = sql.open_driver(os.net, driver(f), "file:dest2.db").or_fault("open dest2")
+  expect(ids(d2)) == ids(src)
+  d2.close().or_fault("close dest2")
+  src.close().or_fault("close src")
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
+// mattn's TestBackupError: a backup of a database that is not there
+// fails (backup_init's "unknown database").
+test "a backup of an unknown database is an error" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let f = os.fs.sub(dir)
+  match backup(f, "file:d.db", "file:s.db", name: "nosuch") {
+    Ok(_) => fault("a backup of an unknown database began")
+    Err(e) => expect(e.debug().contains("unknown database")) == true
+  }
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
+// mattn's TestSerializeDeserialize: a database's image loads into an
+// in-memory database that every connection of its driver sees, and a
+// change there leaves the file alone.
+test "an image serializes and loads into a shared in-memory database" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let f = os.fs.sub(dir)
+  let src = sql.open_driver(os.net, driver(f), "file:s.db").or_fault("open")
+  src.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").or_fault("create")
+  src.exec("INSERT INTO t (id) VALUES (1), (2), (3)").or_fault("insert")
+  let img = serialize(f, "file:s.db").or_fault("serialize")
+  expect(img.len() > 0) == true
+  let mem = sql.open_driver(os.net, from_image(f, img).or_fault("from_image"), ":memory:", max_open: 2).or_fault("open image")
+  expect(ids(mem)) == ids(src)
+  mem.exec("INSERT INTO t (id) VALUES (4)").or_fault("insert mem")
+  // a second connection of the pool sees the same database
+  let got = scope sc {
+    let h1 = sc.spawn(fn() -> Int ! sql.SqlErr { Ok(mem.query("SELECT id FROM t").map(fn(r) { r.len() })?) })
+    let h2 = sc.spawn(fn() -> Int ! sql.SqlErr { Ok(mem.query("SELECT id FROM t").map(fn(r) { r.len() })?) })
+    (h1.await.or_fault("h1"), h2.await.or_fault("h2"))
+  }
+  expect(got) == (4, 4)
+  expect(ids(src).len()) == 3
+  mem.close().or_fault("close mem")
+  src.close().or_fault("close src")
+  os.fs.remove_all(dir).or_fault("remove")
+}
+
+// A Backup after finish leaves its freed handle alone: step is an error,
+// the counts are 0, a second finish does nothing.
+test "a finished backup's methods do not reach its freed handle" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let f = os.fs.sub(dir)
+  let src = sql.open_driver(os.net, driver(f), "file:s.db").or_fault("open")
+  src.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").or_fault("create")
+  let b = backup(f, "file:d.db", "file:s.db").or_fault("backup")
+  expect(b.step(-1).or_fault("step")) == true
+  b.finish().or_fault("finish")
+  expect(b.page_count()) == 0
+  expect(b.remaining()) == 0
+  expect(b.step(1).is_err()) == true
+  b.finish().or_fault("second finish")
+  src.close().or_fault("close")
+  os.fs.remove_all(dir).or_fault("remove")
+}

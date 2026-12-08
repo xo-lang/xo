@@ -7,10 +7,26 @@
    by the handle is enough: kept in the handle's client data */
 static const char *xo_sq_key = "xo_sq_prepared_len";
 
+/* the runtime's task.is_canceled() (std/native/llrt/cabi.xo, exported as
+   xo_x_is_canceled by compiler/ssa/exports.xo): the current context's,
+   so it answers for the task whose fiber runs the statement */
+extern long long xo_x_is_canceled(void);
+
+/* task #1750: a statement running in a task that is canceled stops with
+   SQLITE_INTERRUPT (mattn/go-sqlite3 calls sqlite3_interrupt when the
+   query's context is done); asked every 1000 virtual machine steps */
+static int xo_sq_progress(void *arg) {
+	(void)arg;
+	return xo_x_is_canceled() != 0;
+}
+
 sqlite3 *xo_sq_open(const char *path, int flags, const char *vfs) {
 	sqlite3 *db = 0;
 	sqlite3_open_v2(path, &db, flags | SQLITE_OPEN_EXRESCODE, vfs && *vfs ? vfs : 0);
-	if (db) sqlite3_extended_result_codes(db, 1);
+	if (db) {
+		sqlite3_extended_result_codes(db, 1);
+		sqlite3_progress_handler(db, 1000, xo_sq_progress, 0);
+	}
 	return db;
 }
 
@@ -162,4 +178,31 @@ void xo_sq_gate_leave(long long g, long long t, long long now) {
 		}
 	}
 	sqlite3_mutex_leave(xo_sq_mu());
+}
+
+/* task #1750: serialize and deserialize */
+static const char *xo_sq_image_key = "xo_sq_image";
+
+xo_sq_buf xo_sq_serialize(sqlite3 *db, const char *schema) {
+	xo_sq_buf b;
+	sqlite3_int64 n = 0;
+	unsigned char *p = sqlite3_serialize(db, schema, &n, 0);
+	/* the destructor frees the previous image when this one replaces it */
+	sqlite3_set_clientdata(db, xo_sq_image_key, p, sqlite3_free);
+	b.p = p;
+	b.n = p ? (long long)n : 0;
+	return b;
+}
+
+int xo_sq_deserialize(sqlite3 *db, const char *schema, const void *data, long long n) {
+	unsigned char *p = sqlite3_malloc64(n > 0 ? (sqlite3_uint64)n : 1);
+	if (!p) return SQLITE_NOMEM;
+	if (n > 0) memcpy(p, data, (size_t)n);
+	return sqlite3_deserialize(db, schema, p, n, n, SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE);
+}
+
+/* from_image's memdb names: unique in the process */
+long long xo_sq_next_id(void) {
+	static long long n;
+	return __atomic_add_fetch(&n, 1, __ATOMIC_RELAXED);
 }

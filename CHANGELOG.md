@@ -10,6 +10,9 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fix (toolchain, task #1810): a std file edited while a build ran (a rebase or checkout under it) no longer leaves front end cache entries lowered against the old std under the new std's key, which made later builds fail XO1510 ("call of log.error with 2 arguments for 3 parameters"); such a build keys std's bodies by what it checked.
+- Feature (std/sqlite, decision 0804, task #1750): `sqlite.backup` (SQLite's online backup: `step`, `remaining`, `page_count`, `finish`), `sqlite.serialize` and `sqlite.from_image` (a driver over an in-memory database loaded from an image), as mattn/go-sqlite3 has.
+- std/sqlite: a statement waiting out its busy timeout in a task that is canceled now ends with `SqlErr.Canceled` instead of `database is locked` (task #1750).
+- std/sqlite: a statement running in a task that is canceled stops and returns `SqlErr.Canceled` (SQLite's interrupt, as mattn/go-sqlite3 does on a done context; task #1750).
 - Feature (prelude, decision 0806, task #1805): `put_le`, `put_be` and `put` on a `var Bytes` write in place when the value holds its buffer alone and copy it first otherwise (other holders keep their bytes), so writing pixels or fields of a large buffer is linear without a builder; `Image.set` uses `put_be`.
 - Perf (std/image, task #1742): `Image.set` writes the pixel buffer in place when the image holds it alone (copy on write through `Bytes.into_builder`), so a pixel by pixel fill is linear: 640 x 480 in 3.5 ms, was about 6 s.
 - Fix (std/http, task #1799): an HTTP/2 client fails the response body's read on an invalid trailer (a pseudo-header, an empty or upper case name, or a value with a newline) with x/net/http2's stream error, instead of dropping the field and reading Ok

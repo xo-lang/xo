@@ -15,6 +15,7 @@
 // used by one thread at a time (SQLITE_OPEN_NOMUTEX).
 use std/sql
 use std/url
+use std/task
 use native/llrt/tzrules
 use native/rt
 use native/llrt/poll
@@ -23,6 +24,9 @@ use c "sqlite/xo_sqlite.h" link "sqlite/xo_sqlite.c" link "sqlite/sqlite3.c" as 
 const OK = Int32(0)
 const ROW = Int32(100)
 const DONE = Int32(101)
+/// step's result when its task was canceled while it napped out the busy
+/// timeout (no SQLite result code is negative; task #1750).
+const CANCELED = Int32(-1)
 
 const T_INTEGER = Int32(1)
 const T_FLOAT = Int32(2)
@@ -48,6 +52,10 @@ const CONSTRAINT_UNIQUE = 2067
 /// only (SQLite keeps its journal beside the file).
 struct SqliteDriver {
   fs: Fs
+  /// from_image's shared in-memory database ("" for a file driver): its
+  /// memdb name, and the connection that keeps it alive
+  mem: Str = ""
+  holder: c3.Sqlite3? = None
 }
 
 pub fn driver(fs: Fs) -> sql.Driver[fs] {
@@ -302,8 +310,14 @@ struct SqliteConn {
 }
 
 fn (d: SqliteDriver) connect(net: Net, dsn: Str) -> sql.DriverConn[fs] ! sql.SqlErr uses fs {
+  Ok(open_conn(d.fs, dsn, d.mem)?)
+}
+
+/// A connection to dsn through fs, or to the shared in-memory database
+/// mem (from_image) when mem is not empty, with dsn's driver keys.
+fn open_conn(fs: Fs, dsn: Str, mem: Str) -> SqliteConn ! sql.SqlErr uses fs {
   let cfg = config(dsn)?
-  let (name, flags) = cfg.open_args(d.fs)?
+  let (name, flags) = if mem.is_empty() { cfg.open_args(fs)? } else { ("file:/${mem}?vfs=memdb", OPEN_READWRITE | OPEN_CREATE | OPEN_URI | OPEN_NOMUTEX) }
   let db = c3.xo_sq_open(name, Int32(flags), "").or_err(sql.SqlErr.Conn(msg: "sqlite: out of memory opening ${name.quote()}"))?
   if c3.sqlite3_errcode(db) != OK {
     let e = conn_err(db)
@@ -353,7 +367,7 @@ fn (c: SqliteConn) step(st: c3.Sqlite3Stmt) -> Int32 uses fs {
   var nap = 1
   while is_busy(rc) && poll.now() < deadline {
     if poll.sleep_until(poll.now() + nap * 1000000) == poll.CANCELED {
-      return rc
+      return CANCELED
     }
     if nap < 16 {
       nap *= 2
@@ -417,7 +431,7 @@ fn (c: SqliteConn) gated_step(st: c3.Sqlite3Stmt) -> Int32 uses fs {
       nap *= 2
     }
     if poll.sleep_until(poll.now() + nap * 1000000) == poll.CANCELED {
-      return c3.sqlite3_step(st)
+      return CANCELED
     }
   }
   Int32(5)
@@ -560,6 +574,18 @@ fn (c: SqliteConn) fail() -> sql.SqlErr {
   err_of(c.db)
 }
 
+/// A step's error for rc: Canceled when its task was canceled in a busy
+/// wait (std/sql's Driver contract: waits are cancellation points that
+/// return Canceled), else fail's.
+fn (c: SqliteConn) step_err(rc: Int32) -> sql.SqlErr {
+  // SQLITE_INTERRUPT (9): xo_sqlite.c's progress handler stopped a
+  // running statement because its task was canceled (task #1750)
+  if rc == CANCELED || (Int(rc) & 0xff == 9 && task.is_canceled()) {
+    return sql.SqlErr.Canceled
+  }
+  c.fail()
+}
+
 /// The statement at the start of q[at..]; None when only space or
 /// comments are left. at moves past it. A prepare reads the schema and
 /// can get SQLITE_BUSY (a new connection while another holds a write
@@ -574,7 +600,7 @@ fn (c: SqliteConn) prepare_at(q: Str, var at: Int) -> c3.Sqlite3Stmt? ! sql.SqlE
     var nap = 1
     while st.is_none() && is_busy(c3.sqlite3_errcode(c.db)) && poll.now() < deadline {
       if poll.sleep_until(poll.now() + nap * 1000000) == poll.CANCELED {
-        break
+        return Err(sql.SqlErr.Canceled)
       }
       if nap < 16 {
         nap *= 2
@@ -710,7 +736,7 @@ fn (c: SqliteConn) step_all(st: c3.Sqlite3Stmt, args: List[sql.SqlValue], var co
       return
     }
     if rc != ROW {
-      return Err(c.fail())
+      return Err(c.step_err(rc))
     }
     var row = List[sql.SqlValue].with_capacity(Int(n))
     for i in 0..Int(n) {
@@ -794,8 +820,9 @@ fn (c: SqliteConn) copy_from(table: Str, columns: List[Str], rows: fn() -> List[
 fn (c: SqliteConn) copy_rows(st: c3.Sqlite3Stmt, rows: fn() -> List[sql.SqlValue]? ! sql.SqlErr uses sync, var n: Int) -> () ! sql.SqlErr uses fs {
   while let Some(row) = rows()? {
     c.bind(st, row)?
-    if c.step(st) != DONE {
-      return Err(c.fail())
+    let rc = c.step(st)
+    if rc != DONE {
+      return Err(c.step_err(rc))
     }
     c3.sqlite3_reset(st)
     n += 1
@@ -864,6 +891,128 @@ fn (c: SqliteConn) batch(qs: List[sql.BatchQuery], in_tx: Bool) -> List[sql.Driv
     c.commit()?
   }
   out
+}
+
+/// An online backup (sqlite3_backup_*, task #1750): copies a database of
+/// src into dest page by page while src stays usable, through two
+/// connections of its own; finish closes them.
+pub struct Backup {
+  b: c3.Sqlite3Backup
+  dest: SqliteConn
+  src: SqliteConn
+  /// set by finish: the handle is freed, so the other methods leave it
+  finished: Atomic[Bool]
+}
+
+/// A backup of database name ("main") of the database at src_dsn into the
+/// one at dest_dsn (replaced), both opened through fs as the driver opens
+/// them (mattn/go-sqlite3's SQLiteConn.Backup).
+pub fn backup(fs: Fs, dest_dsn: Str, src_dsn: Str, name: Str = "main") -> Backup ! sql.SqlErr uses fs {
+  let dest = open_conn(fs, dest_dsn, "")?
+  let src = match open_conn(fs, src_dsn, "") {
+    Ok(c) => c
+    Err(e) => {
+      dest.close()
+      return Err(e)
+    }
+  }
+  match c3.sqlite3_backup_init(dest.db, "main", src.db, name) {
+    Some(b) => Ok(Backup{b: b, dest: dest, src: src, finished: Atomic.new(false)})
+    None => {
+      let e = err_of(dest.db)
+      src.close()
+      dest.close()
+      Err(e)
+    }
+  }
+}
+
+/// Copies up to pages pages (-1: all that are left); true when the
+/// backup is done. A busy or locked source copies nothing this step and
+/// is no error, as in mattn's Step.
+pub fn (b: Backup) step(pages: Int) -> Bool ! sql.SqlErr uses fs {
+  if b.finished.get() {
+    return Err(sql.SqlErr.Driver(msg: "sqlite: backup step after finish"))
+  }
+  let rc = Int(c3.sqlite3_backup_step(b.b, Int32(pages)))
+  if rc == Int(DONE) {
+    return Ok(true)
+  }
+  if rc != 0 && rc & 255 != 5 && rc & 255 != 6 {
+    return Err(sql.SqlErr.Server(code: code_name(rc), msg: "sqlite: backup step: ${code_name(rc)}"))
+  }
+  Ok(false)
+}
+
+/// The pages left to copy, as of the last step.
+pub fn (b: Backup) remaining() -> Int uses fs { if b.finished.get() { 0 } else { Int(c3.sqlite3_backup_remaining(b.b)) } }
+
+/// The source's pages, as of the last step.
+pub fn (b: Backup) page_count() -> Int uses fs { if b.finished.get() { 0 } else { Int(c3.sqlite3_backup_pagecount(b.b)) } }
+
+/// Ends the backup and closes its connections; an error the backup met.
+pub fn (b: Backup) finish() -> () ! sql.SqlErr uses fs {
+  // a second finish does nothing (the handle and connections are gone)
+  if b.finished.swap(true) {
+    return Ok(())
+  }
+  let rc = Int(c3.sqlite3_backup_finish(b.b))
+  let e = if rc != 0 { Some(err_of(b.dest.db)) } else { None }
+  b.src.close()
+  b.dest.close()
+  match e {
+    Some(x) => Err(x)
+    None => Ok(())
+  }
+}
+
+/// The image of database name ("main") of the database at dsn
+/// (sqlite3_serialize): the bytes of its file, a consistent snapshot.
+pub fn serialize(fs: Fs, dsn: Str, name: Str = "main") -> Bytes ! sql.SqlErr uses fs {
+  let c = open_conn(fs, dsn, "")?
+  // an empty database (no pages) serializes to no bytes
+  let img = c3.xo_sq_serialize(c.db, name)
+  c.close()
+  Ok(img)
+}
+
+/// A driver whose every connection sees one in-memory database loaded
+/// from image (sqlite3_deserialize into a shared memdb database); the DSN
+/// it is opened with gives only driver keys (its path is not read).
+pub fn from_image(fs: Fs, image: Bytes) -> sql.Driver[fs] ! sql.SqlErr uses fs {
+  let mem = "xo-image-${c3.xo_sq_next_id()}"
+  // sqlite3_deserialize gives its connection a private database, so the
+  // image loads into one and a backup copies it into the shared memdb
+  // database the holder keeps alive
+  let c = open_conn(fs, ":memory:", mem)?
+  let tmp = match open_conn(fs, ":memory:", "") {
+    Ok(t) => t
+    Err(e) => {
+      c.close()
+      return Err(e)
+    }
+  }
+  var e: sql.SqlErr? = None
+  if c3.xo_sq_deserialize(tmp.db, "main", image) != OK {
+    e = Some(err_of(tmp.db))
+  } else {
+    match c3.sqlite3_backup_init(c.db, "main", tmp.db, "main") {
+      Some(b) => {
+        let rc = c3.sqlite3_backup_step(b, Int32(-1))
+        c3.sqlite3_backup_finish(b)
+        if rc != DONE {
+          e = Some(err_of(c.db))
+        }
+      }
+      None => e = Some(err_of(c.db))
+    }
+  }
+  tmp.close()
+  if let Some(x) = e {
+    c.close()
+    return Err(x)
+  }
+  Ok(SqliteDriver{fs: fs, mem: mem, holder: Some(c.db)})
 }
 
 /// The SQLite library's version, e.g. "3.54.1".

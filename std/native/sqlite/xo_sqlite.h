@@ -12,6 +12,7 @@
 
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
+typedef struct sqlite3_backup sqlite3_backup;
 
 /* a blob or text column as a pointer and a length, returned by value:
    needs the binder's proposed "bytesn" result (ADR item) */
@@ -85,5 +86,24 @@ long long xo_sq_gate_join(long long g, long long now, long long deadline);
 int xo_sq_gate_may(long long g, long long t, long long now);
 /* t leaves the queue; now starts the next grace period when t was its head */
 void xo_sq_gate_leave(long long g, long long t, long long now);
+
+/* the online backup API (task #1750), sqlite3.h's own forms */
+sqlite3_backup *sqlite3_backup_init(sqlite3 *dest, const char *dest_name, sqlite3 *src, const char *src_name);
+int sqlite3_backup_step(sqlite3_backup *b, int pages);
+int sqlite3_backup_remaining(sqlite3_backup *b);
+int sqlite3_backup_pagecount(sqlite3_backup *b);
+int sqlite3_backup_finish(sqlite3_backup *b);
+
+/* sqlite3_serialize of schema: the image stays owned by db (its client
+   data, freed by the next call or at close) so the binder can copy it;
+   empty when there is nothing to serialize */
+xo_sq_buf xo_sq_serialize(sqlite3 *db, const char *schema);
+
+/* a number unique in the process, for from_image's memdb names */
+long long xo_sq_next_id(void);
+
+/* sqlite3_deserialize of a copy of data[0..n] into schema, resizeable and
+   freed by SQLite */
+int xo_sq_deserialize(sqlite3 *db, const char *schema, const void *data, long long n);
 
 #endif

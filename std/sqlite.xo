@@ -41,12 +41,13 @@
 //   extended result code's name (`SQLITE_BUSY`) and SQLite's message.
 // - Transactions are SQLite's (serializable); a read only one runs with
 //   `PRAGMA query_only`. copy_from runs a prepared INSERT per row.
-// - Departures from mattn: there is no online backup API (SQLiteBackup's
-//   Step, Remaining, PageCount); `VACUUM INTO 'path'` through Db.exec takes
-//   a one shot snapshot of a live database instead, not an incremental
-//   copy. Serialize is that snapshot's file read back, and there is no
-//   Deserialize into memory: write the image to a file through the Fs and
-//   open it (lead, 2026-11-16).
+// - Backup and images (task #1750): `backup` is SQLite's online backup
+//   (mattn's SQLiteBackup: step, remaining, page_count, finish) over two
+//   connections of its own; `serialize` gives a database's image and
+//   `from_image` a driver over one in-memory database loaded from an
+//   image (mattn's Serialize and Deserialize). A canceled task's
+//   statement stops with Canceled (mattn's sqlite3_interrupt on a done
+//   context).
 use std/sql
 
 
@@ -69,3 +70,36 @@ fn config(dsn: Str) -> Config ! sql.SqlErr
 
 /// The SQLite library's version, e.g. "3.54.1".
 fn version() -> Str uses fs
+
+/// An online backup: copies a database of a source into a destination
+/// page by page while the source stays usable; finish closes its two
+/// connections.
+struct Backup {}
+
+/// A backup of database name ("main") of the database at src_dsn into the
+/// one at dest_dsn (replaced), both opened through fs as the driver opens
+/// them.
+fn backup(fs: Fs, dest_dsn: Str, src_dsn: Str, name: Str = "main") -> Backup ! sql.SqlErr uses fs
+
+/// Copies up to pages pages (-1: all that are left); true when the backup
+/// is done. A busy or locked source copies nothing this step and is no
+/// error.
+fn (b: Backup) step(pages: Int) -> Bool ! sql.SqlErr uses fs
+
+/// The pages left to copy, as of the last step (0 after finish).
+fn (b: Backup) remaining() -> Int uses fs
+
+/// The source's pages, as of the last step (0 after finish).
+fn (b: Backup) page_count() -> Int uses fs
+
+/// Ends the backup and closes its connections; an error the backup met.
+/// A second finish does nothing; step after finish is Driver.
+fn (b: Backup) finish() -> () ! sql.SqlErr uses fs
+
+/// The image of database name ("main") of the database at dsn: the bytes
+/// of its file, a consistent snapshot.
+fn serialize(fs: Fs, dsn: Str, name: Str = "main") -> Bytes ! sql.SqlErr uses fs
+
+/// A driver whose every connection sees one in-memory database loaded
+/// from image; the DSN it is opened with gives only driver keys.
+fn from_image(fs: Fs, image: Bytes) -> sql.Driver[fs] ! sql.SqlErr uses fs

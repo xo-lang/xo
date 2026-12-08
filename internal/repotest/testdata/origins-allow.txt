@@ -184,3 +184,5 @@ std/native/sql.xo	/// count, sum, avg, min or max of x over the selected rows (S
 std/native/sql.xo	// to that row, as SQLite's
 std/native/sql.xo	/// An aggregate over rows, as SQLite's: count the non-NULL values; sum an
 std/native/sql.xo	/// SQLiteTimestampFormats that Go's time.Parse reads (task #115's sqlite
+std/native/sqlite.xo	/// timeout (no SQLite result code is negative; task #1750).
+std/sqlite.xo	// - Backup and images (task #1750): `backup` is SQLite's online backup

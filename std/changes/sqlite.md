@@ -1,5 +1,35 @@
 # std/sqlite changes
 
+## 2026-12-08: feature: online backup, serialize and from_image (decision 0804, task #1750)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1750 (ds-1's #1745 gap list)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 (SQLiteBackup, Serialize, Deserialize)
+- Test: std/sqlite_test.xo (mattn's TestBackupStepByStep and TestBackupAllRemainingPages, TestBackupError, TestSerializeDeserialize); golden internal/llvm/testdata/golden/sqlite_backup
+- Timing: none
+- Shipped in: not yet released
+
+## 2026-12-08: fix: a canceled task's busy wait ends with Canceled (task #1750)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1750 (checking whether cancellation reaches SQLite)
+- Go reference: none (std/sql's Driver contract: a DriverConn's waits are cancellation points that return Canceled)
+- Test: std/sqlite_test.xo "a canceled task's busy wait ends with Canceled" (before: Server(code: "SQLITE_BUSY", msg: "database is locked"))
+- Timing: none
+- Shipped in: not yet released
+
+## 2026-12-08: feature: a canceled task's running statement stops (sqlite3_interrupt, task #1750)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1750 (ds-1's #1745 gap list: sqlite3_interrupt)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 (sqlite3_interrupt when a query's context is done)
+- Test: std/sqlite_test.xo "a canceled task's running query stops with Canceled" (before: a recursive CTE of 10^9 rows ran past the test's 1 minute limit); a progress handler asks the task's cancellation every 1000 VM steps
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: test: go-sqlite3's unit tests run through std/sqlite (task #1745)
 
 - Kind: test

@@ -11576,6 +11576,14 @@ struct Config { path: Str, uri: Bool, keys: List[Str], busy_ms: Int, pragmas: Li
 fn driver(fs: Fs) -> sql.Driver[fs]                     // performs fs (decision 0534)
 fn config(dsn: Str) -> Config ! sql.SqlErr               // the DSN's parts, as connect reads them
 fn version() -> Str uses net.dial                       // "3.54.1"
+struct Backup {}                                         // decision 0804
+fn backup(fs: Fs, dest_dsn: Str, src_dsn: Str, name: Str = "main") -> Backup ! sql.SqlErr uses fs
+fn (b: Backup) step(pages: Int) -> Bool ! sql.SqlErr uses fs   // true when done; -1 copies the rest
+fn (b: Backup) remaining() -> Int uses fs
+fn (b: Backup) page_count() -> Int uses fs
+fn (b: Backup) finish() -> () ! sql.SqlErr uses fs       // closes its two connections
+fn serialize(fs: Fs, dsn: Str, name: Str = "main") -> Bytes ! sql.SqlErr uses fs
+fn from_image(fs: Fs, image: Bytes) -> sql.Driver[fs] ! sql.SqlErr uses fs
 ```
 
 ```
@@ -11605,6 +11613,15 @@ let db = sql.open_driver(os.net, sqlite.driver(os.fs), "file:app.db?_busy_timeou
   `PRAGMA query_only` until it ends. `copy_from` runs one prepared INSERT per row.
 - Effects: each call is a database call, `uses net.dial` as std/sql's Db names every driver's work; the files
   are reached through the Fs given to `driver` (decision 0534 records this for the owner).
+- Cancellation: a statement of a canceled task stops with `Canceled`, both while it waits out the busy timeout
+  and while it runs (a progress handler asks the task every 1000 virtual machine steps; mattn's
+  `sqlite3_interrupt` on a done context).
+- Backup and images (decision 0804, mattn's `SQLiteBackup`, `Serialize` and `Deserialize`): `backup` opens
+  its own two connections through the Fs and copies database `name` of the source into the destination with
+  SQLite's online backup; `step` with a busy or locked source copies nothing and is no error. `serialize`
+  gives a database's file image (empty for a database with no pages). `from_image` gives a driver whose
+  connections all share one in-memory database loaded from an image (SQLite's memdb VFS); the DSN it is
+  opened with gives driver keys only, and the database lives as long as the driver.
 
 ## 67. std/timego
 

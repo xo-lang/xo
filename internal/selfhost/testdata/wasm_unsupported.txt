@@ -98,6 +98,7 @@ http_tls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no
 native_sqlite # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
 native_sqlite_file # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
 native_sqlite_math # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
+sqlite_backup # wasip1 wasip2 # c: std/sqlite is use c: no C calls on wasm
 tls_mtls # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_h2c # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_h2c_sniff # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets

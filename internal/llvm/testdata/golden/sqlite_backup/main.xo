@@ -1,0 +1,39 @@
+// std/sqlite's backup, serialize and from_image (decision 0804): a file
+// database copied page by page into another, its image loaded into an
+// in-memory database. The files go in a new directory of their own
+// (TestGoldenFilesNotShared).
+use std/sql
+use std/sqlite
+
+fn count(db: sql.Db) -> Int ! uses (fs, net) {
+  db.query_one("SELECT count(*) AS n FROM t", [])?.int("n")?
+}
+
+fn main(os: Os) ! {
+  let dir = create_temp_dir(os.fs.cwd(), ".", "xo-sqlite-backup-")?
+  let f = os.fs.sub(dir)
+  let src = sql.open_driver(os.net, sqlite.driver(f), "file:src.db", max_open: 1)?
+  src.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, pad TEXT)", [])?
+  for i in 0..100 {
+    src.exec("INSERT INTO t (id, pad) VALUES ($1, $2)", [sql.int(i), sql.str("x".repeat(200))])?
+  }
+  let b = sqlite.backup(f, "file:dest.db", "file:src.db")?
+  var steps = 1
+  while !b.step(2)? {
+    steps += 1
+  }
+  let pages = b.page_count()
+  os.stdio.println("pages ${pages} remaining ${b.remaining()} in ${steps} steps")
+  b.finish()?
+  let dest = sql.open_driver(os.net, sqlite.driver(f), "file:dest.db", max_open: 1)?
+  os.stdio.println("backup rows ${count(dest)?}")
+  dest.close()?
+  let img = sqlite.serialize(f, "file:src.db")?
+  os.stdio.println("image bytes ${img.len()} (${img.len() / pages} a page)")
+  let mem = sql.open_driver(os.net, sqlite.from_image(f, img)?, ":memory:", max_open: 1)?
+  mem.exec("DELETE FROM t WHERE id >= 50", [])?
+  os.stdio.println("image rows ${count(mem)?}, file rows ${count(src)?}")
+  mem.close()?
+  src.close()?
+  os.fs.remove_all(dir)?
+}
