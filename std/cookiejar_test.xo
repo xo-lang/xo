@@ -1,6 +1,9 @@
 // Go's net/http/cookiejar tests (go1.26.11 jar_test.go and punycode_test.go):
 // the jarTest tables, run on a jar with the public suffix list, and the
-// helpers' vectors, with Go's expected results.
+// helpers' vectors, with Go's expected results. Cited, with what
+// std/cookiejar lacks (task #1791): TestJarKey (jar_key is the last two
+// labels with no public suffix list; the tests' public-suffix rows have no
+// counterpart).
 
 use std/http
 use std/task

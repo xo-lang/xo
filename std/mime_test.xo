@@ -1459,6 +1459,7 @@ test "qp_decode gives Go's quotedprintable.Reader output and errors" {
   }
 }
 
+// go: TestWriterBinary
 test "qp_encode gives Go's quotedprintable.Writer output, text and Binary" {
   for (input, want, want_b) in QP_WRITE {
     expect(qp_encode(input)) == want

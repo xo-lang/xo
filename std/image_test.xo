@@ -1,3 +1,8 @@
+// Cited, with what std/image lacks (task #1791): TestRectangle (Rect has
+// fields and Eq only, no Dx, Dy, In, Intersect, Union, Add, Sub, Size or
+// Empty), TestNewXxxBadRectangle (no NewRGBA or NewGray constructors that
+// take a rectangle; an Image comes from a model and size) and TestRGBA64Image
+// (no RGBA64Image interface; Image.at returns a Color).
 use std/testing
 use std/task
 

@@ -1,6 +1,15 @@
 // Go's net/netip (go1.26.1) ParseAddr (with BitLen, As16, Zone, String, the Is
 // predicates, Unmap().Is4, AsSlice) and ParsePrefix (String, Masked, Contains
 // of fixed probes) on netip_test.go style and random inputs (decision 0287).
+//
+// net/netip's marshal tests (task #1791). Rows below cite the tests they
+// answer. Cited, with what std/netip lacks: TestIPNextPrev (no Next or Prev;
+// the Next/Prev rows at the edges are ParseAddr's neighbors, not a cursor);
+// TestAddrPortMarshalUnmarshalBinary (no binary marshal: the address bytes
+// and port are fields, a value is rebuilt with addr_port, there is no
+// MarshalBinary text); TestPrefixMarshalUnmarshalBinary (neither Prefix nor
+// the module has a binary marshal, and no prefix_from(addr: Addr, len: Int)
+// to rebuild one).
 use std/task
 const ADDRS: List[(Str, Result[(Int, Str, Str, Str, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Str), Str])] = [
   ("1.2.3.4", Ok((32, "00000000000000000000ffff01020304", "", "1.2.3.4", false, false, false, false, false, false, true, "01020304"))),
@@ -3690,6 +3699,7 @@ test "the well known addresses display as Go's (TestAddrWellKnown)" {
   expect(["0.0.0.0", "ff02::1", "ff02::2", "::1", "::"].map(fn(s) { nt_addr(s).display() })) == ["0.0.0.0", "ff02::1", "ff02::2", "::1", "::"]
 }
 
+// go: TestPrefixMarshalUnmarshal, TestPrefixMarshalTextString
 test "Prefix answers Go's TestPrefix rows" {
   var bad: List[Str] = []
   for (s, masked, bits, contains, not_contains) in GO_PREFIX {
@@ -3763,6 +3773,7 @@ test "ParsePrefix errors carry Go's text (TestParsePrefixError)" {
   expect(bad) == []
 }
 
+// go: TestAddrMarshalUnmarshalBinary
 test "addr_from_bytes is Go's AddrFromSlice table (TestAddrFromSlice)" {
   expect(addr_from_bytes(b"\x0a\x00\x00\x01").map(fn(a) { a.display() })) == Some("10.0.0.1")
   expect(addr_from_bytes(b"\xfe\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01").map(fn(a) { a.display() })) == Some("fe80::1")
@@ -3868,6 +3879,7 @@ test "Prefix overlaps answers Go's TestPrefixOverlaps rows" {
   expect(bad) == []
 }
 
+// go: TestAddrPortMarshalUnmarshal
 test "AddrPort displays as Go's TestAddrPortString rows" {
   let rows: List[(AddrPort, Str)] = [
     (nt_ap("127.0.0.1:80"), "127.0.0.1:80"),
@@ -3918,6 +3930,7 @@ test "Next and Prev at the edges follow go1.26.11's net/netip" {
   expect(bad) == []
 }
 
+// go: TestAddrMarshalUnmarshal
 test "every address's display parses back to itself (Go's MarshalText round trip)" {
   var bad: List[Str] = []
   for (s, want) in GO_PARSE_ADDRS {

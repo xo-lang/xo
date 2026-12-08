@@ -4,6 +4,10 @@
 // padded and lowercase secrets of issue #10, the invalid lengths) and
 // totp/totp_test.go (RFC 6238 appendix B, the skew window, a Google Key's
 // lowercase secret, a Steam Key). A case is written for the API std/otp
+// has. Cited, with what std/otp lacks (task #1791): TestKeyAllThere,
+// TestKeyIssuerOnlyInPath, TestKeyNoIssuer and TestKeyWithNewLine, which
+// parse otpauth:// with NewKeyFromURL; std/otp's uri builds a URI and
+// nothing parses one, so a Key is not a value to read fields from.
 // has: pquerna's ValidateCustom(code, counter, secret) is verify at
 // counter * period, and Generate's secret sizes are generate_secret and
 // uri. The random corpus runs the same properties; these are pquerna's own

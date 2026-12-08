@@ -1,6 +1,9 @@
 // std/tabwriter's property test (decision 0764 stage F, task #816; it
 // replaces internal/stdtest/tabwriterfuzz_test.go, whose seed 1 cases stay
 // in the frozen corpus internal/stdtest/testdata/corpus/tabwriterfuzz).
+// Cited, with what std/tabwriter lacks (task #1791): TestPanicDuringFlush
+// and TestPanicDuringWrite; a failing or panicking writer is an IoErr or a
+// fault in Xo, never a panic carried out of flush or write.
 // Each case is a writer (min width, tab width, padding, pad byte space,
 // tab, '.' or '-', and any sum of the six flags) and a text of cells:
 // words with UTF-8 and invalid bytes, UTF-8 cut inside a rune, tabs and

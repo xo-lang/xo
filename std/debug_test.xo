@@ -1,4 +1,7 @@
 // std/debug's memory counts under concurrent allocation.
+// Cited, with what std/debug lacks (task #1791): TestReadGCStats and
+// TestStack (no GCStats value and no goroutine stack dump; std/debug is
+// the allocator's counters).
 
 use std/http
 use std/task

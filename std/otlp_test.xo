@@ -2,6 +2,9 @@
 // go.opentelemetry.io/proto/otlp v1.11.1 (internal/goref/otlp, tasks
 // #1448 and #1473): generated resources and std/trace spans, the
 // ExportTraceServiceRequest bytes compared; and generated std/metrics
+// Cited, with what std/otlp lacks (task #1791):
+// TestStopWhileExportingConcurrentSafe (no stop or shutdown: a send is a
+// call, and there is no exporter lifecycle to end while it runs).
 // registries, the ExportMetricsServiceRequest bytes compared. The build
 // rules the reference copies are std/otlp's own, as
 // scripts/stdcorpus/otlporacle documented them before the port (task

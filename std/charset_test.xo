@@ -1,7 +1,9 @@
 // Ported from Go's unicode/utf16 utf16_test.go (go1.26.11; Copyright 2010
 // The Go Authors, BSD-style license): TestRuneLen, TestAppendRune,
 // TestEncodeRune, TestDecodeRune, TestIsSurrogate, and Encode and Decode
-// on the same tables.
+// on the same tables. Cited, with what std/charset lacks (task #1791):
+// TestValidRune (no valid_rune; decode rejects an invalid UTF-8 byte) and
+// TestAllocationsDecode (an allocation count).
 
 use std/testing
 use std/task

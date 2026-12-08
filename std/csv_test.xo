@@ -3,6 +3,8 @@
 // corpus internal/stdtest/testdata/corpus/csvfuzz). Each case is a text
 // built from the fields a hostile upload carries (quoted and bare, a
 // quote inside a bare field, a quote run on after a closing quote, line
+// go: TestRead, TestWrite (the property rows below run Go's Reader and
+// Writer tables through parse and format).
 // breaks inside quotes, \r alone, \r\n, a separator inside quotes, empty
 // fields and lines, leading space, comment lines, a multi-byte
 // separator, a long run of escaped quotes, a hostile digit run), one in

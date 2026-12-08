@@ -1,0 +1,58 @@
+// The parity tail's citations (task #1791): Go tests that std's modules
+// answer only through existing rows, or cannot answer at all, with the
+// reason each. scripts/gotestparity counts every name below.
+//
+// std/x509 (crypto/x509). TestGoVerify's verifyTests table is already
+// carried by the generated x509 corpus (scripts/stdcorpus reads
+// verify_test.go's verifyTests); the row below is the same gate through
+// Certificate.verify. Cited, with what std/x509 lacks:
+//   TestSystemVerify: Go's Windows system API verify, skipped off Windows.
+//   TestCertPoolEqual: no CertPool value (VerifyOptions.roots is a List).
+//   TestOID, TestInvalidOID, TestOIDEqualASN1OID and TestOIDFromASN1OID:
+//     no OID type (an extension's OID is a Str).
+//   TestParseASN1String: Go's ASN.1 string tags are decoded inside parse,
+//     not by a callable parser.
+//   TestRDNSequenceString: no RDNSequence (a parsed Name is a value).
+//   TestUnknownAuthorityError, TestSystemRootsError and
+//     TestSystemRootsErrorUnwrap: Go error values; std/x509's error is
+//     CertErr with Go's text.
+//   TestInsecureAlgorithmErrorString: no InsecureAlgorithmError value; an
+//     insecure algorithm is a CertErr text.
+//   TestVerifyNilPubKey: a Certificate's public_key is a typed value, not
+//     a nil interface to build.
+//   TestVerifyEmptyCertificate: a Certificate is parsed, so an unparsed
+//     zero value has no counterpart.
+//   TestCertificateEqualOnNil, TestCreateCertificateBrokenSigner and
+//     TestCertificateOIDPoliciesGODEBUG: no Certificate.Equal, no
+//     crypto.Signer interface (a Template takes a concrete key), and no
+//     GODEBUG switches.
+//   TestCertificateRequestOverrides: Go sets request fields from a
+//     template in place; std's create_request takes the template.
+//
+// std/regexp. TestCompileOnePass is answered by "Go's regexp on anchored
+// patterns, the one-pass matcher's cases" in std/regexp_test.xo. Cited,
+// with what std/regexp lacks:
+//   TestMatchFunction: no package-level Match; compile(pattern).match(b) is
+//     the same, and the property rows above cover it.
+//   TestParseAndCompile: no syntax.Parse (compile is the one entry, so a
+//     separately parsed tree has no counterpart).
+//
+// std/crypto. Cited, with what std/crypto lacks:
+//   TestShakeSum (golang.org/x/crypto/sha3): no Sum; read(n) returns the
+//     same bytes, but Sum's append-to-dest and dest reuse have no
+//     counterpart.
+//   TestHKDFMultiRead (golang.org/x/crypto/hkdf): no incremental reader;
+//     hkdf_expand returns all n bytes at once.
+use std/crypto
+use std/x509
+
+/// A self-signed certificate verifies against itself (crypto/x509's
+/// TestGoVerify's basic path through Certificate.verify).
+// go: TestGoVerify
+test "a self-signed certificate verifies against itself" uses (clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "tail.test"}, not_before: now - 1h, not_after: now + 24h, is_ca: true, dns_names: ["tail.test"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  expect(crt.verify(x509.VerifyOptions{roots: [crt], dns_name: "tail.test", at: now}).is_ok()) == true
+}

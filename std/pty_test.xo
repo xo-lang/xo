@@ -2,6 +2,7 @@
 // github.com/creack/pty v1.1.24's (MIT, Copyright (c) 2011 Keith Rarick):
 // run_test.go, start_test.go, doc_test.go (TestOpenByName,
 // TestReadWriteText, TestReadWriteControls), io_test.go (TestReadDeadline,
+// go: TestGetsize, TestGetsizeFull, TestSetsize
 // TestReadClose) and its winsize cases; the attach, raw and error cases are Xo's own. They
 // start real processes (/bin/sh, /bin/sleep, /bin/stty). A test reads
 // the terminal to its end before wait: macOS drops what the child wrote

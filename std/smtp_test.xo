@@ -5,7 +5,12 @@
 // FROM with BODY=8BITMIME and SMTPUTF8 when offered, RCPT TO for each
 // address, DATA dot stuffed with CRLF endings, QUIT; the HELO fallback;
 // AUTH PLAIN; a refusing reply as SmtpErr; CR or LF in a line; plain text
-// only to a loopback host; and many sends at once.
+// only to a loopback host; and many sends at once. Cited, with what
+// std/smtp lacks (task #1791): TestNewClientWithTLS (no NewClient
+// constructor; send takes addr and a Security, and a Client value is not
+// built by a caller). TestHello is answered by "the hello name is the one
+// given" and TestSendMailWithAuth by the AUTH PLAIN rows below.
+// go: TestHello, TestSendMailWithAuth
 use std/base64
 use std/testing
 use std/task

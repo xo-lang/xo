@@ -2,6 +2,7 @@
 // replaces internal/stdtest/crc64fuzz_test.go, whose seed 1 cases stay in
 // the frozen corpus internal/stdtest/testdata/corpus/crc64fuzz). Each case
 // is random bytes (0 to 600 of them, a fifth 0 to 16, a tenth 600 to
+// go: TestMarshalTableMismatch (no table marshal; a Poly is a constant).
 // 9,000, past std/native's slicing-by-8 words; runs of one byte, text and
 // 0x00 0xff pairs), a split point and a chunk size, each checked with the
 // three polynomials. Go's hash/crc64 (reference internal/goref/crc64,

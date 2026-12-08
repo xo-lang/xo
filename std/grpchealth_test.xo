@@ -1,4 +1,8 @@
 // Behavior from grpc-go v1.79.2 health/server_internal_test.go and server_test.go.
+// Cited, with what std/grpchealth lacks (task #1791):
+// TestClientHealthCheckBackoff (the health client's retry and backoff; a
+// check is one unary call with a timeout).
+// go: TestListResourceExhausted
 use std/grpc
 use std/http
 use std/protowire

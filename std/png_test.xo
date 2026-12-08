@@ -1,6 +1,8 @@
 // std/png's property test (decision 0764 stage F, task #816): it replaces
 // internal/stdtest/pngfuzz_test.go, its generator ported, and asks
-// internal/goref/png for Go's image/png answers.
+// internal/goref/png for Go's image/png answers. Cited, with what
+// std/png lacks (task #1791): TestReaderError (decode takes Bytes; there
+// is no streaming reader to fail partway).
 use std/binary
 use std/compress
 use std/crc32
