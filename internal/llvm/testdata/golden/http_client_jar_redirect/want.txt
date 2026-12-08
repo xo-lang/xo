@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+cycle 0: Cookie1=OldValue1a,OldValue1b Cookie2=OldValue2 Cookie3=OldValue3a,OldValue3b Cookie4=OldValue4 Cycle=0
+cycle 1: Cookie1=OldValue1a,OldValue1b Cookie3=OldValue3a,OldValue3b Cookie4=OldValue4 Cycle=1
+cycle 2: Cookie1=OldValue1a,OldValue1b Cookie3=NewValue3 Cookie4=NewValue4 Cycle=2
+cycle 3: Cookie1=OldValue1a,OldValue1b Cookie3=NewValue3 Cookie4=NewValue4 Cookie5=NewValue5 Cycle=3
+200 done
+--- stderr

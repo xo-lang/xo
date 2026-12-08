@@ -111,6 +111,15 @@
 - Test: std/native/http_test.xo "a streamed body's write past its Content-Length fails and the client reads the declared bytes, as Go's TestHandlerWritesTooMuch"
 - Affected: Xo 0.59.1 and earlier, native backends
 
+## 2026-12-08: fix: a redirect drops the request's own cookies it sets, with a jar (native)
+
+- Kind: fix
+- Commit: this push
+- Found by: porting net/http's TestClientAltersCookiesOnRedirect (task #1652)
+- Go reference: net/http client.go makeHeadersCopier (go1.26.11, golang.org/issue/17494)
+- Change: with Client.with_jar, a cookie of the request's own Cookie field was sent on every redirect hop even after a redirect deleted it or set a new value, which the jar then added beside the old one; now, as Go's, a redirect that sets a cookie of that name drops it from the copied field (the rest sorted, one field) and the jar's value is the one sent
+- Measured: not applicable
+- Test: internal/llvm/testdata/golden/http_client_jar_redirect (every backend)
 ## 2026-12-08: fix: a ClientStream read after close fails (native)
 
 - Kind: fix

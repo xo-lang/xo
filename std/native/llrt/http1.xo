@@ -5879,6 +5879,33 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     }
     fi += 1
   }
+  // Go's makeHeadersCopier (golang.org/issue/17494): with a jar and a
+  // Cookie field, the request's own cookies, names and values in turn
+  var ick: List[Str] = []
+  var icv: List[Str] = []
+  var track_ic = false
+  if !jar_get.is_empty() {
+    var first = ""
+    var fc = 0
+    while fc < ik.len() {
+      if canonical_key(ik[fc]) == "Cookie" {
+        if !track_ic {
+          first = iv[fc]
+          track_ic = true
+        }
+        let ps = cookie_pairs(iv[fc])
+        var q = 0
+        while q + 1 < ps.len() {
+          ick.push(ps[q])
+          icv.push(ps[q + 1])
+          q += 2
+        }
+      }
+      fc += 1
+    }
+    // Header.Get("Cookie") != "": the first field decides
+    track_ic = track_ic && !first.is_empty()
+  }
   var method = m
   var raw = url
   var body = body0
@@ -5973,7 +6000,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
           k += 1
         }
         if at >= 0 {
-          hv[at] = hv[at] + "; " + jc
+          hv[at] = if hv[at].is_empty() { jc } else { hv[at] + "; " + jc }
         } else {
           hk.push("Cookie")
           hv.push(jc)
@@ -6264,9 +6291,125 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
     if !include_body {
       body = b""
     }
+    // Go's makeHeadersCopier: a cookie of the request's own Cookie field
+    // is dropped once a redirect sets a cookie of its name, whatever its
+    // domain or path (golang.org/issue/17494), and the rest are sent
+    // sorted, as one field; the jar's cookies follow it (task #1652)
+    if track_ic {
+      var changed = false
+      var hi = 0
+      while hi + 1 < headers.len() {
+        if ascii_lower(headers[hi]) == "set-cookie" {
+          let nm = set_cookie_name(headers[hi + 1])
+          if !nm.is_empty() {
+            var kn: List[Str] = []
+            var kv: List[Str] = []
+            var c = 0
+            while c < ick.len() {
+              if ick[c] == nm {
+                changed = true
+              } else {
+                kn.push(ick[c])
+                kv.push(icv[c])
+              }
+              c += 1
+            }
+            ick = kn
+            icv = kv
+          }
+        }
+        hi += 2
+      }
+      if changed {
+        var ss: List[Str] = []
+        var c = 0
+        while c < ick.len() {
+          ss.push(ick[c] + "=" + icv[c])
+          c += 1
+        }
+        ss = ss.sort()
+        var nk: List[Str] = []
+        var nv: List[Str] = []
+        var c2 = 0
+        while c2 < ik.len() {
+          if canonical_key(ik[c2]) != "Cookie" {
+            nk.push(ik[c2])
+            nv.push(iv[c2])
+          }
+          c2 += 1
+        }
+        nk.push("Cookie")
+        nv.push(ss.join("; "))
+        ik = nk
+        iv = nv
+      }
+    }
     redirects += 1
   }
   cfail(4, "")
+}
+
+/// Go's readCookies for one Cookie field: its valid name=value pairs,
+/// names and values in turn, a quoted value without its quotes.
+fn cookie_pairs(line: Str) -> List[Str] {
+  var out: List[Str] = []
+  for part0 in line.split(";") {
+    let part = trim_ws(part0)
+    if part.is_empty() {
+      continue
+    }
+    let eq = scan.find(part, "=", 0)
+    let name = trim_ws(if eq < 0 { part } else { rawb.str_slice(part, 0, eq) })
+    let val = if eq < 0 { "" } else { rawb.str_slice(part, eq + 1, part.len()) }
+    if !valid_field_name(name) {
+      continue
+    }
+    match cookie_value(val) {
+      Some(v) => {
+        out.push(name)
+        out.push(v)
+      }
+      None => {}
+    }
+  }
+  out
+}
+
+/// The name of a Set-Cookie field's cookie as Go's readSetCookies reads
+/// it, "" when it reads none (no "=", a name that is not a token, a value
+/// with a byte a cookie cannot hold).
+fn set_cookie_name(line: Str) -> Str {
+  let t = trim_ws(line)
+  let semi = scan.find(t, ";", 0)
+  let first = trim_ws(if semi < 0 { t } else { rawb.str_slice(t, 0, semi) })
+  let eq = scan.find(first, "=", 0)
+  if eq < 0 {
+    return ""
+  }
+  let name = trim_ws(rawb.str_slice(first, 0, eq))
+  if !valid_field_name(name) {
+    return ""
+  }
+  match cookie_value(rawb.str_slice(first, eq + 1, first.len())) {
+    Some(_) => name
+    None => ""
+  }
+}
+
+/// Go's parseCookieValue with double quotes allowed: the value without
+/// its quotes, None for a byte outside validCookieValueByte.
+fn cookie_value(raw: Str) -> Str? {
+  var v = raw
+  let b0 = raw.bytes()
+  if b0.len() > 1 && b0[0] == 34 && b0[b0.len() - 1] == 34 {
+    v = rawb.str_slice(raw, 1, raw.len() - 1)
+  }
+  for c in v.bytes() {
+    if c < 32 || c >= 127 || c == 34 || c == 59 || c == 92 {
+      return None
+    }
+  }
+  Some(v)
 }
 
 /// Go's stripPassword (client.go): the URL with its userinfo's password
