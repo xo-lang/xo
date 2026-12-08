@@ -1,9 +1,9 @@
 kind: review
 module: json
 result: pass
-commit: be43f0da1
-source: 0eebadbf7e521ddadc373a6cecf4cb8f68a2c89145161ce24e6250474bc8f1c6
-date: 2026-12-01
+commit: 45404385d
+source: 702d410806e574e7bea32e24e0a44231f9e23d993d7f9f0808c7014fab329254
+date: 2026-12-08
 host: darwin/arm64 (probes), linux/arm64 host 2 (fuzz, race, stress, perf)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; probes in this file's tests
 measure: 0 Go vulnerability entries for encoding/json (8 sibling decoder classes checked, none shared); 3 limits tested at and past them, 5 inputs with no limit (4 linear, indent's output input x depth as Go); 1 superlinear cost found and fixed (the error path, 7cfd51187); constant time not applicable; 1 fault site found (F1, fixed); 4 defaults differ from Go's v1 and are recorded (HTML escaping R1 owner decided, case-sensitive names and missing fields as v2/by design, typed fields by Xo's grammars)
@@ -216,3 +216,16 @@ unsigned field is refused, as Go's ParseUint).
   Go's ParseUint does (it decoded as 0), with a test.
 
 No new finding. Result stays pass.
+
+## Refresh 2026-12-08 at 45404385d (task #1558, xo-lang-2)
+
+Read the json changes since be43f0da1 (dca13925c8: Go's Unmarshal texts):
+`DecodeErr` gains a `go` text; `go_text` trims " into Float" and " into
+Float32" only after an ends_with check and reads the EOF tail only after a
+starts_with check, so no slice runs past its string; `path_has_field` is
+one pass over the path; `value_bad_*` reuse `bad_at`, whose recursion
+follows the parsed tape and so stays within the parser's depth limit
+(section 2 of this file). Error text only: no new allocation in
+proportion to input beyond the existing path text.
+
+No new finding. Result: pass.
