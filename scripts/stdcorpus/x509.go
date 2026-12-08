@@ -290,6 +290,39 @@ type goVerifyTest struct {
 // verifyTests rows that name their roots.
 // goFileStrings is a Go file's const and var string values: a literal, or a
 // concatenation of literals.
+// goStringArray is a Go file's []string value: a composite literal of string
+// literals (or a name it is assigned from).
+func goStringArray(path, name string) []string {
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "stdcorpus:", err)
+		os.Exit(1)
+	}
+	var out []string
+	ast.Inspect(f, func(x ast.Node) bool {
+		vs, ok := x.(*ast.ValueSpec)
+		if !ok {
+			return out == nil
+		}
+		for i, n := range vs.Names {
+			if n.Name != name || i >= len(vs.Values) {
+				continue
+			}
+			cl, ok := vs.Values[i].(*ast.CompositeLit)
+			if !ok {
+				continue
+			}
+			for _, e := range cl.Elts {
+				if s, ok := stringExpr(e); ok {
+					out = append(out, s)
+				}
+			}
+		}
+		return out == nil
+	})
+	return out
+}
+
 func goFileStrings(path string) map[string]string {
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
@@ -539,6 +572,10 @@ func x509Corpus() string {
 		{"certISOOID", []string{"TestISOOIDInCertificate"}},
 		{"certMultipleRDN", []string{"TestMultipleRDN"}},
 		{"certBytes", []string{"TestCertificateParse"}},
+		{"ecdsaSHA1CertPem", []string{"TestECDSA"}},
+		{"ecdsaSHA256p256CertPem", []string{"TestECDSA"}},
+		{"ecdsaSHA256p384CertPem", []string{"TestECDSA"}},
+		{"ecdsaSHA384p521CertPem", []string{"TestECDSA"}},
 	} {
 		v, ok := xconsts[c.name]
 		if !ok {
@@ -583,6 +620,32 @@ func x509Corpus() string {
 			fmt.Fprintf(&o, "  // go: %s\n", t)
 		}
 		fmt.Fprintf(&o, "  (%s, %s, %s),\n", xbytes(x.der), xq(x.want), xq(x.why))
+	}
+	o.WriteString("]\n")
+
+	// PKCS #10 requests from x509_test.go's csrBase64Array
+	// (TestParseCertificateRequest)
+	o.WriteString("\n/// (a certificate request's DER, Go's fields)\nconst REQUEST_ROWS: List[(Bytes, Str)] = [\n")
+	for _, b64 := range goStringArray(filepath.Join(src, "x509", "x509_test.go"), "csrBase64Array") {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "stdcorpus: x509: csr base64:", err)
+			os.Exit(1)
+		}
+		r, err := x509.ParseCertificateRequest(b)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "stdcorpus: x509: request:", err)
+			os.Exit(1)
+		}
+		var ips []string
+		for _, ip := range r.IPAddresses {
+			ips = append(ips, ip.String())
+		}
+		want := fmt.Sprintf("v=%d sig=%s subj=%s dns=%s ip=%s email=%s",
+			r.Version, r.SignatureAlgorithm, r.Subject.String(),
+			strings.Join(r.DNSNames, ","), strings.Join(ips, ","),
+			strings.Join(r.EmailAddresses, ","))
+		fmt.Fprintf(&o, "  // go: TestParseCertificateRequest\n  (%s, %s),\n", xbytes(b), xq(want))
 	}
 	o.WriteString("]\n")
 
@@ -1031,6 +1094,24 @@ test "a Name's text is Go's pkix.Name.String (task #1729)" {
     let got = name_row(cn, o, ou, l, st, street, postal, serial, c).display()
     if got != want {
       bad.push("${want}:\n  got  ${got}\n  want ${want}")
+    }
+  }
+  expect(shown(bad)) == []
+}
+
+fn req_summary(r: x509.CertificateRequest) -> Str {
+  "v=${r.version} sig=${r.signature_algorithm} subj=${r.subject.display()} dns=${r.dns_names.join(",")} ip=${r.ip_addresses.map(fn(a) { a.display() }).join(",")} email=${r.email_addresses.join(",")}"
+}
+
+test "parse_request reads Go's certificate requests (task #1729)" {
+  var bad: List[Str] = []
+  for (der, want) in REQUEST_ROWS {
+    let got = match x509.parse_request(der) {
+      Ok(r) => req_summary(r)
+      Err(e) => "err ${e.display()}"
+    }
+    if got != want {
+      bad.push("request: ${der.to_hex()}\n  got  ${got}\n  want ${want}")
     }
   }
   expect(shown(bad)) == []
