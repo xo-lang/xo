@@ -9,6 +9,13 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http, task #1652): a streamed body's write past its declared Content-Length fails with Go's ErrContentLength text and sends nothing; the extra bytes used to start the kept-alive connection's next response.
+- Fix (std/http, task #1652): a `ClientStream` read after close fails with "http: read on closed response body", as Go's; it returned an empty body as a clean end.
+- Fix (std/template): `printf` of the Int minimum in `%x`, `%X`, `%b`, `%o` and `%O` prints Go's digits instead of faulting.
+- Fix (std/bufio, task #1777): `read_from` stops after 100 empty reads with `ErrNoProgress`, as Go's, instead of spinning.
+- Fix (std/websocket, task #1731): starting the next message writer closes the previous one, as gorilla/websocket does.
+- Fix (std/tls, task #1710): a client sends no SNI name for a bracketed IPv6 literal or one with a `%zone`, as Go's hostnameInSNI.
+- Fix (`compiler/autodiff`): the Metal 4 matmul2d lowering uses the right descriptor and tensor types.
 - Feature (std/binary, task #1766): float, bool and list codecs under a byte order (`f64_be`, `get_bool`, `ints_be`, `get_ints_le`, `get_f64s_be`, `get_bools` and their forms), with `BinaryErr.Eof` and `UnexpectedEof` for a short list read, as Go's `binary.Read` and `Write` of those types.
 - Test (std/sql; task #1719): mysql-diff now compares the server behaviors go-sql-driver's tests check, each the same on both sides: the connection charset a DSN's `charset=` picks (`ascii`, `none,utf8mb4`, `ascii,utf8mb4`, `utf8mb4,ascii`) and a charset none has (`charset=none`, the connect fails), `columnsWithAlias=true`'s names, and a comment-only query (scripts/mysqldiff/gomysql and the Xo side gained `charset`, `alias` and `empty` probes); cases.txt gains a result past go-sql-driver's buffer and a stored procedure whose `CALL` returns two result sets then SIGNALs, the same error on both sides. mysql-diff on mysql:8.4 and 8.0: 496 statements in 13 passes, 10 tls outcomes, 7 behavior outcomes, every line equal
 - Fix (std/brotli, task #1756): a `Decompressor` returns a short or flushed stream's output from `write`; it waited for a whole 32 KiB piece and kept a finished meta-block's bytes until the stream ended, so a peer's `flush` reached the reader only at `finish`.
