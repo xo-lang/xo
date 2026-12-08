@@ -1831,7 +1831,18 @@ run_step_body() {
         *) XO_ARM64_GOLDENS=$asel full arm64sel ./internal/arm64 -run "^($arm64_sel_tests)\$" ${sk:+-skip "$sk"} ;;
       esac
     else
-      full arm64 ./internal/arm64 ${sk:+-skip "$sk"}
+      # XO_GATE_ARM64_PART (task #1811, a release tier's arm64 in two
+      # leases): "own" runs only the tests of XO_GATE_ARM64_OWN (an
+      # alternation; TestModuleCheckAuto, 47 of the step's 54 minutes in
+      # the 0.60.0 release run), "rest" the package without them
+      own=${XO_GATE_ARM64_OWN:-TestModuleCheckAuto}
+      case ${XO_GATE_ARM64_PART:-} in
+        own) full arm64 ./internal/arm64 -run "^($own)\$" ${sk:+-skip "$sk"} ;;
+        rest)
+          if [ -n "$sk" ]; then full arm64 ./internal/arm64 -skip "^($own|${sk#^(}"
+          else full arm64 ./internal/arm64 -skip "^($own)\$"; fi ;;
+        *) full arm64 ./internal/arm64 ${sk:+-skip "$sk"} ;;
+      esac
     fi ;;
   llvm) llvm_step ;;
   irmanifest)

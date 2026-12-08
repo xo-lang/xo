@@ -455,7 +455,13 @@ yourself.
   fail fast; runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
   `failures.txt` with the bad and the last good commit (the lead names
   the bisect owner), and `touch ~/xo-lead/notes/ctier/stop` ends it
-  after the current run. A step on host 4 or 3 whose lease heavyd holds
+  after the current run. A release candidate's run sets `CTIER_RELEASE=1`
+  (task #1811): its steps and shards in lanes that run at once, with
+  OFF_PRIORITY: LLVM ones on hosts 3 and 4 (one lane each), the others
+  in 2 lanes on host 2, the longest first (the 0.60.0 run took 213
+  minutes one leg after another); `CTIER_NOTES=DIR` keeps a dry
+  run's records apart. Last verified: 2026-12-08.
+  A step on host 4 or 3 whose lease heavyd holds
   `CTIER_MOVE_MIN` (30; 0 off) minutes for the Mac's memory (the queue's
   "a memory lease waits for" line) is cancelled and run again on host 2's
   lane pass2 (task #1196, 2026-12-03; `CTIER_MOVE_STEPS`: arm64, cmd,
