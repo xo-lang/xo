@@ -7627,6 +7627,13 @@ fn (a: Addr) next() -> Addr?                  // also prev(); None past the fami
 fn (a: Addr) with_zone(zone: Str) -> Addr     // IPv6 only, as Go
 pub fn prefix_from(addr: Addr, bits: Int) -> Prefix?    // PrefixFrom: not masked; None out of range
 fn (p: Prefix) bits() -> Int                  // -1 when invalid; also is_valid(), is_single_ip(), overlaps(o)
+fn (a: Addr) bit_len() -> Int                 // BitLen: 32, 128, or 0 for the zero Addr
+fn (a: Addr) as4() -> Bytes?                  // As4: None where Go panics (zero Addr, IPv6)
+fn (a: Addr) as16() -> Bytes                  // As16: 16 bytes, zone dropped
+fn (a: Addr) text() -> Str                    // MarshalText: display, "" for the zero Addr; also AddrPort, Prefix
+fn (a: Addr) binary() -> Bytes                // MarshalBinary: 0, 4, or 16 + zone bytes; also AddrPort, Prefix
+pub fn addr_from_text(s: Str) -> Addr ! ParseErr          // UnmarshalText: "" is the zero Addr
+pub fn addr_from_binary(b: Bytes) -> Addr ! ParseErr      // UnmarshalBinary; also addr_port_from_*, prefix_from_*
 pub struct HardwareAddr { pub bytes: Bytes } derive Ord   // Go's net.HardwareAddr
 pub fn parse_mac(s: Str) -> HardwareAddr ! ParseErr       // Go's net.ParseMAC: 6, 8 or 20 bytes
 fn (a: HardwareAddr) display() -> Str         // 00:00:5e:00:53:01 (Go's HardwareAddr.String)
@@ -7642,6 +7649,15 @@ fn (a: HardwareAddr) display() -> Str         // 00:00:5e:00:53:01 (Go's Hardwar
   allocation. A program that read `a.ip` reads `a.bytes()` (4 bytes for
   IPv4, 16 for IPv6, Go's `AsSlice`; `ip` was always 16) and builds an
   address from bytes with `netip.addr_from_bytes(b)`.
+- Encodings (task #1740) are Go's: `text` and `*_from_text` are
+  MarshalText and UnmarshalText (the empty text is the zero value),
+  `binary` and `*_from_binary` are MarshalBinary and UnmarshalBinary
+  (an AddrPort adds its port as 2 little-endian bytes; a Prefix adds its
+  length as a byte, 255 for an invalid one, and drops the zone; a
+  Prefix decoded with a length past its family's is invalid, `len` -1,
+  not an error). A wrong length is `ParseErr` "unexpected slice size".
+  Go's AppendText and AppendBinary are not ported: write `text()` or
+  `binary()` to a builder.
 - `parse_mac` takes Go's forms: pairs separated by ':' or '-', groups
   of four separated by '.', or pairs with no separator (go1.26), for an EUI-48, EUI-64 or 20 byte InfiniBand
   address; anything else is `ParseErr` "address S: invalid MAC address".

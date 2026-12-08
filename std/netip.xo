@@ -559,6 +559,135 @@ pub fn (p: Prefix) overlaps(o: Prefix) -> Bool {
 /// Go's Prefix.IsSingleIP: the length is the family's.
 pub fn (p: Prefix) is_single_ip() -> Bool { p.is_valid() && p.len == p.addr.bits }
 
+/// Go's BitLen: 32 for IPv4, 128 for IPv6, 0 for the zero Addr.
+pub fn (a: Addr) bit_len() -> Int { a.bits }
+
+/// Go's As16: the 16 byte form (an IPv4 address as ::ffff:a.b.c.d), the
+/// zone dropped; 16 zero bytes for the zero Addr.
+pub fn (a: Addr) as16() -> Bytes {
+  if a.bits == 0 {
+    return Bytes.zeroed(16)
+  }
+  words_bytes(hi_of(a), lo_of(a))
+}
+
+/// Go's As4: the 4 byte form of an IPv4 or IPv4-in-IPv6 address; None
+/// where Go panics (the zero Addr, another IPv6 address).
+pub fn (a: Addr) as4() -> Bytes? {
+  if a.bits == 32 || a.is_4in6() {
+    return Some(from4(v4_of(a)).bytes())
+  }
+  None
+}
+
+/// Go's MarshalText: display, but "" for the zero Addr.
+pub fn (a: Addr) text() -> Str { if a.bits == 0 { "" } else { a.display() } }
+
+/// Go's UnmarshalText: "" is the zero Addr, anything else parse_addr.
+pub fn addr_from_text(s: Str) -> Addr ! ParseErr {
+  if s.is_empty() {
+    return Ok(Addr{bits: 0, hi: 0, lo: 0, zone: ""})
+  }
+  parse_addr(s)
+}
+
+/// Go's MarshalBinary: nothing for the zero Addr, 4 bytes for IPv4, 16
+/// and then the zone's bytes for IPv6.
+pub fn (a: Addr) binary() -> Bytes {
+  if a.bits != 128 || a.zone.is_empty() {
+    return a.bytes()
+  }
+  a.bytes() + a.zone.bytes()
+}
+
+/// Go's UnmarshalBinary: 0 bytes the zero Addr, 4 IPv4, 16 IPv6, more
+/// than 16 IPv6 with the rest as its zone; other lengths are an error.
+pub fn addr_from_binary(b: Bytes) -> Addr ! ParseErr {
+  let n = b.len()
+  if n == 0 {
+    return Ok(Addr{bits: 0, hi: 0, lo: 0, zone: ""})
+  }
+  if n == 4 || n == 16 {
+    return Ok(addr_from_bytes(b) ?? fault("4 or 16 bytes"))
+  }
+  if n > 16 {
+    let a = addr_from_bytes(b[0..16]) ?? fault("16 bytes")
+    return Ok(a.with_zone((b[16..n].to_str() ?? b[16..n].to_str_lossy())))
+  }
+  Err(ParseErr{msg: "unexpected slice size"})
+}
+
+/// Go's AddrPort.MarshalText: display, but "" for a zero address.
+pub fn (p: AddrPort) text() -> Str { if p.addr.bits == 0 { "" } else { p.display() } }
+
+/// Go's AddrPort.UnmarshalText: "" is the zero AddrPort, anything else
+/// parse_addr_port.
+pub fn addr_port_from_text(s: Str) -> AddrPort ! ParseErr {
+  if s.is_empty() {
+    return Ok(AddrPort{addr: Addr{bits: 0, hi: 0, lo: 0, zone: ""}, port: 0})
+  }
+  parse_addr_port(s)
+}
+
+/// Go's AddrPort.MarshalBinary: the address's binary, then the port as 2
+/// little-endian bytes.
+pub fn (p: AddrPort) binary() -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(p.addr.binary())
+  b.write_byte(UInt8(p.port & 255))
+  b.write_byte(UInt8((p.port >> 8) & 255))
+  b.freeze()
+}
+
+/// Go's AddrPort.UnmarshalBinary.
+pub fn addr_port_from_binary(b: Bytes) -> AddrPort ! ParseErr {
+  let n = b.len()
+  if n < 2 {
+    return Err(ParseErr{msg: "unexpected slice size"})
+  }
+  let a = addr_from_binary(b[0..n - 2])?
+  Ok(addr_port(a, Int(b[n - 2]) | (Int(b[n - 1]) << 8)))
+}
+
+/// Go's Prefix.MarshalText: display, but "" for the zero Prefix (an
+/// invalid one is "invalid Prefix").
+pub fn (p: Prefix) text() -> Str { if p.addr.bits == 0 && p.len == 0 { "" } else { p.display() } }
+
+/// Go's Prefix.UnmarshalText: "" is the zero Prefix, anything else
+/// parse_prefix.
+pub fn prefix_from_text(s: Str) -> Prefix ! ParseErr {
+  if s.is_empty() {
+    return Ok(Prefix{addr: Addr{bits: 0, hi: 0, lo: 0, zone: ""}, len: 0})
+  }
+  parse_prefix(s)
+}
+
+/// Go's Prefix.MarshalBinary: the address's binary without its zone, then
+/// the length as a byte (255 for an invalid prefix, Go's Bits of -1).
+pub fn (p: Prefix) binary() -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(p.addr.with_zone("").binary())
+  b.write_byte(UInt8(p.bits() & 255))
+  b.freeze()
+}
+
+/// Go's Prefix.UnmarshalBinary: the address and its length, as Go's
+/// PrefixFrom (the zone dropped; a length past the family's gives an
+/// invalid prefix, its len -1, not an error).
+pub fn prefix_from_binary(b: Bytes) -> Prefix ! ParseErr {
+  let n = b.len()
+  if n < 1 {
+    return Err(ParseErr{msg: "unexpected slice size"})
+  }
+  let a = addr_from_binary(b[0..n - 1])?
+  let bits = Int(b[n - 1])
+  if a.bits == 0 {
+    // Go's PrefixFrom of the zero Addr is the zero Prefix
+    return Ok(Prefix{addr: a, len: 0})
+  }
+  Ok(prefix_from(a, bits) ?? Prefix{addr: a.with_zone(""), len: -1})
+}
+
 /// at is the input's rest from where parsing stopped, as bytes.
 fn addr_err(input: Str, msg: Str, at: Bytes) -> ParseErr { ParseErr{what: "ParseAddr", input: input, msg: msg, at: at} }
 

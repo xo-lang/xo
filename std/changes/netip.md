@@ -20,6 +20,22 @@ As4 or bit API in std/netip, and the allocation tests.
 
 # std/netip changes
 
+## 2026-12-08: feature: Go's text and binary encodings, As4, As16 and BitLen (task #1740)
+
+- Kind: feature
+- Commit: this commit
+- Found by: ds-1's Go test parity split (#1735): eight net/netip tests were a missing API
+- Go reference: net/netip netip.go (go1.26.11) MarshalText, UnmarshalText, MarshalBinary, UnmarshalBinary of Addr, AddrPort and Prefix; As4, As16, BitLen
+- Test: std/netip_test.xo, ported from TestAddrMarshalUnmarshalBinary, TestAddrPortMarshalUnmarshalBinary, TestPrefixMarshalTextString, TestPrefixMarshalUnmarshalBinary, TestAddrMarshalUnmarshal, TestPrefixMarshalUnmarshal, TestAddrPortMarshalUnmarshal, TestPrefixUnmarshalTextNonZero and TestAs4
+- Timing: none
+- Shipped in: not yet released
+
+`Addr`, `AddrPort` and `Prefix` gain `text()` and `binary()`, and the
+module `addr_from_text`, `addr_from_binary`, `addr_port_from_text`,
+`addr_port_from_binary`, `prefix_from_text` and `prefix_from_binary`,
+byte for byte Go's forms. `Addr` gains `as4()` (None where Go panics),
+`as16()` and `bit_len()`.
+
 ## 2026-12-04: test: AddrPort's Compare in the Go reference property (task #1413)
 
 - Kind: test

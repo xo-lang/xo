@@ -1,0 +1,27 @@
+// std/netip's text and binary encodings, as Go's MarshalText and
+// MarshalBinary, and As4, As16 and BitLen (task #1740), on every backend.
+use std/netip
+
+fn main(os: Os) ! {
+  for s in ["1.2.3.4", "fe80::1%eth0", "::ffff:192.0.2.128", ""] {
+    let a = netip.addr_from_text(s)?
+    let b = a.binary()
+    let back = netip.addr_from_binary(b)?
+    let four = match a.as4() {
+      Some(x) => x.to_hex()
+      None => "none"
+    }
+    os.stdio.println("'${a.text()}' bits ${a.bit_len()} binary ${b.to_hex()} back '${back.text()}' as4 ${four} as16 ${a.as16().to_hex()}")
+  }
+  let p = netip.addr_port_from_text("[2001:db8::1]:443")?
+  let pb = p.binary()
+  os.stdio.println("addrport '${p.text()}' ${pb.to_hex()} back '${netip.addr_port_from_binary(pb)?.text()}' empty '${netip.addr_port_from_text("")?.text()}'")
+  let x = netip.prefix_from_text("10.1.0.0/16")?
+  let xb = x.binary()
+  os.stdio.println("prefix '${x.text()}' ${xb.to_hex()} back '${netip.prefix_from_binary(xb)?.text()}' empty '${netip.prefix_from_text("")?.text()}'")
+  let bad = match netip.prefix_from_binary(b"\x01\x02\x03") {
+    Ok(_) => "ok"
+    Err(e) => e.display()
+  }
+  os.stdio.println("short prefix: ${bad}")
+}

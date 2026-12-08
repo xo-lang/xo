@@ -3988,3 +3988,90 @@ test "many addresses parse in linear time (scaling guard: addrs)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// go: net/netip TestAddrMarshalUnmarshalBinary (task #1740)
+test "an Addr's binary form round trips at Go's sizes" {
+  for (s, size) in [("", 0), ("1.2.3.4", 4), ("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b", 16), ("::ffff:c000:0280", 16), ("::ffff:c000:0280%eth0", 20)] {
+    let a = if s.is_empty() { nt_zero() } else { nt_addr(s) }
+    let b = a.binary()
+    expect((s, b.len())) == (s, size)
+    expect((s, addr_from_binary(b).or_fault("unmarshal"))) == (s, a)
+  }
+  // cannot unmarshal from an unexpected length
+  for n in [3, 5] {
+    expect(addr_from_binary(Bytes.from_list(List.filled(n, UInt8(1)))).is_err()) == true
+  }
+}
+
+// go: net/netip TestAddrPortMarshalUnmarshalBinary (task #1740)
+test "an AddrPort's binary form round trips at Go's sizes" {
+  for (s, size) in [("1.2.3.4:51820", 6), ("[fd7a:115c:a1e0:ab12:4843:cd96:626b:430b]:80", 18), ("[::ffff:c000:0280]:65535", 18), ("[::ffff:c000:0280%eth0]:1", 22)] {
+    let p = nt_ap(s)
+    let b = p.binary()
+    expect((s, b.len())) == (s, size)
+    expect((s, addr_port_from_binary(b).or_fault("unmarshal"))) == (s, p)
+  }
+  expect(nt_ap("1.2.3.4:51820").binary().to_hex()) == "010203046cca"
+  for n in [3, 7] {
+    expect(addr_port_from_binary(Bytes.from_list(List.filled(n, UInt8(1)))).is_err()) == true
+  }
+}
+
+// go: net/netip TestPrefixMarshalTextString (task #1740)
+test "a Prefix's text is Go's MarshalText" {
+  let zoned = prefix_from(nt_addr("::ffff:c000:0280").with_zone("eth0"), 37) ?? fault("prefix")
+  for (p, want) in [(nt_pfx("1.2.3.4/24"), "1.2.3.4/24"), (nt_pfx("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b/118"), "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b/118"), (nt_pfx("::ffff:c000:0280/96"), "::ffff:192.0.2.128/96"), (nt_pfx("::ffff:192.168.140.255/8"), "::ffff:192.168.140.255/8"), (zoned, "::ffff:192.0.2.128/37")] {
+    expect(p.display()) == want
+    expect(p.text()) == want
+  }
+}
+
+// go: net/netip TestPrefixMarshalUnmarshalBinary (task #1740)
+test "a Prefix's binary form round trips at Go's sizes, an invalid one too" {
+  let zoned = prefix_from(nt_addr("::ffff:c000:0280").with_zone("eth0"), 37) ?? fault("prefix")
+  let rows = [(nt_pfx("1.2.3.4/24"), 5), (nt_pfx("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b/118"), 17), (nt_pfx("::ffff:c000:0280/96"), 17), (zoned, 17)]
+  for (p, size) in rows {
+    let b = p.binary()
+    expect((p.display(), b.len())) == (p.display(), size)
+    expect((p.display(), prefix_from_binary(b).or_fault("unmarshal"))) == (p.display(), p)
+  }
+  // Go's PrefixFrom(addr, 33) and (addr, 129): invalid, Bits -1 written as 255
+  for (p, size) in [(Prefix{addr: nt_addr("1.2.3.4"), len: 33}, 5), (Prefix{addr: nt_addr("fd7a:115c:a1e0:ab12:4843:cd96:626b:430b"), len: 129}, 17)] {
+    let b = p.binary()
+    expect(b.len()) == size
+    expect(Int(b[size - 1])) == 255
+    let back = prefix_from_binary(b).or_fault("unmarshal")
+    expect((back.is_valid(), back.bits(), back.addr)) == (false, -1, p.addr)
+  }
+  for n in [3, 6] {
+    expect(prefix_from_binary(Bytes.from_list(List.filled(n, UInt8(1)))).is_err()) == true
+  }
+}
+
+// go: net/netip TestAddrMarshalUnmarshal, TestPrefixMarshalUnmarshal, TestAddrPortMarshalUnmarshal, TestPrefixUnmarshalTextNonZero (task #1740)
+test "text forms: the empty text is the zero value, and each round trips" {
+  let z = addr_from_text("").or_fault("empty")
+  expect(z) == nt_zero()
+  expect(z.text()) == ""
+  for s in ["", "1.2.3.4/32", "0.0.0.0/0", "::/0", "::1/128", "2001:db8::/32"] {
+    expect(prefix_from_text(s).or_fault(s).text()) == s
+  }
+  let ap = addr_port_from_text("").or_fault("empty")
+  expect(ap.text()) == ""
+  expect(ap.addr) == nt_zero()
+  expect(prefix_from_text("xxx").is_err()) == true
+}
+
+// go: net/netip TestAs4, and As16 and BitLen as Go gives them (task #1740)
+test "as4, as16 and bit_len" {
+  expect(nt_addr("1.2.3.4").as4()) == Some(b"\x01\x02\x03\x04")
+  let mapped = addr_from_bytes(nt_addr("1.2.3.4").as16()) ?? fault("16")
+  expect(mapped.as4()) == Some(b"\x01\x02\x03\x04")
+  expect(nt_addr("0.0.0.0").as4()) == Some(b"\x00\x00\x00\x00")
+  expect(nt_zero().as4()) == None
+  expect(nt_addr("::1").as4()) == None
+  expect(nt_addr("1.2.3.4").as16().to_hex()) == "00000000000000000000ffff01020304"
+  expect(nt_addr("fe80::1%eth0").as16().to_hex()) == "fe800000000000000000000000000001"
+  expect(nt_zero().as16()) == Bytes.zeroed(16)
+  expect((nt_zero().bit_len(), nt_addr("1.2.3.4").bit_len(), nt_addr("::1").bit_len())) == (0, 32, 128)
+}
