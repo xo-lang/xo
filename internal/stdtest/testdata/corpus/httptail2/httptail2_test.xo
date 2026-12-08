@@ -1,48 +1,81 @@
 // std/http Go parity, share 2 (task #1792; xo-lang-2's #1652 keeps the
-// net/http files it has touched). The tests below run; the rest are cited
-// with the reason std/http cannot answer them.
+// net/http files it has touched). The rows below run against std/http's
+// file_server, serve_content, client and server; the rest are cited with
+// the reason std/http cannot answer them.
 //
-// net/http/fs_test.go (FileServer, ServeFile, ServeContent through an
-// http.ResponseWriter and httptest.Server): std/http has file_server(fs,
-// strip) and serve_content(req, name, modtime, content, headers), which
-// return a Response; their behavior is carried by the generated http
-// corpus (file_server over a tree, serve_content's ranges and types) and
-// the http_file_server_* goldens. The tests' ServeFile and ResponseWriter
-// entry points and the redirects they assert on the wire have no
-// counterpart, so TestServeFile, TestServeFileDirPanicEmptyPath,
-// TestFileServerCleans, TestFileServerEscapesNames, TestFileServerSortsNames,
-// TestFileServerImplicitLeadingSlash, TestDirJoin, TestEmptyDirOpenCWD,
-// TestServeFileContentType, TestServeFileMimeType, TestServeFileFromCWD,
-// TestServeDirWithoutTrailingSlash, TestServeFileWithContentEncoding,
-// TestServeFileNotModified, TestServeIndexHtml, TestServeIndexHtmlFS,
-// TestFileServerZeroByte, TestFileServerNullByte, TestFileServerNamesEscape,
-// TestServeContent, TestServerFileStatError, TestFileServerErrorMessages,
-// TestFileServerNotDirError, TestFileServerCleanPath,
-// TestFileServerMethods, TestFileServerFS, TestServeFileFS,
-// TestServeFileZippingResponseWriter, TestFileServerDirWithRootFile and
-// TestServeContentHeadersWithError are cited (the row below keeps the
-// serve_content type choice running).
+// net/http/fs_test.go: file_server(fs, strip) and serve_content(req, name,
+// modtime, content, headers) answer FileServer, ServeFile and ServeContent
+// for the tree the first test builds: the rows below run content type,
+// clean paths, escaped and sorted names, the implicit leading slash, the
+// index file, a directory redirect, a missing file, a null byte, a method
+// and a zero byte. Cited, with the reason:
+//   TestServeFile: no ServeFile entry point; serve_content takes the
+//   content a caller read (tests pass a file name to ServeFile).
+//   TestServeFileDirPanicEmptyPath: Go panics on an empty path; std
+//   returns a Response.
+//   TestDirJoin, TestEmptyDirOpenCWD, TestServeFileFromCWD: they exercise
+//   http.Dir's join and opening "." (an fs.FS path rule), not a response.
+//   TestServeFileWithContentEncoding: no Content-Encoding negotiation in
+//   serve_content (compression is a response wrapper).
+//   TestServeFileNotModified: no Last-Modified unless headers carry it and
+//   no modtime comparison in file_server (serve_content compares modtime
+//   when a caller passes it; file_server passes the fs mtime the rows do
+//   not fix).
+//   TestServeFileZippingResponseWriter: a ResponseWriter that rewrites
+//   bytes; a Response value is written as it is.
+//   TestServerFileStatError, TestFileServerErrorMessages,
+//   TestFileServerNotDirError, TestServeContentHeadersWithError,
+//   TestServeFileRejectsInvalidSuffixLengths, TestServeFile_DotDot,
+//   TestScanETag, Test304Responses, TestChunkedResponseHeaders,
+//   TestResponseBodyReadAfterClose, TestFSRedirect, TestDirectoryIfNotModified,
+//   TestServeContentWithEmptyContentIgnoreRanges, TestLinuxSendfile,
+//   TestLinuxSendfileChild, TestNoSetReuseFrames, TestSetReuseFrames and
+//   TestSetReuseFramesMoreThanOnce: raw-connection, /proc and os.File
+//   sendfile, ETag and conditional-request detail that has no std/http
+//   entry point (some test the Go net/http client or Linux).
 //
-// net/http/clientserver_test.go: the H1/H2 client and server matrix through
-// httptest, ResponseWriter (flush, hijack), Request.Trailer mutation and
-// Transport knobs (CloseIdleConnections, CONNECT, OPTIONS *, auto-gzip).
-// std/http's handlers return Response values and its client is a
-// configured http.Client, so TestNewClientServerTest, TestH12_HeadContentLengthNoBody,
-// TestH12_HeadContentLengthSmallBody, TestH12_HeadContentLengthLargeBody,
-// TestH12_FlushBeforeBody, TestH12_FlushMidBody, TestH12_Head_ExplicitLen,
-// TestH12_Head_ImplicitLen, TestH12_RequestContentLength_Known_NonZero,
-// TestH12_RequestContentLength_Known_Zero,
-// TestH12_RequestContentLength_Unknown,
-// TestCancelRequestMidBody, TestTrailersClientToServer,
-// TestTrailersServerToClient, TestTrailersServerToClientFlush,
-// TestConcurrentReadWriteReqBody, TestConnectRequest, TestStarRequestMethod,
-// TestTransportDiscardsUnneededConns, TestTransportGCRequest,
-// TestH12_AutoGzipWithDumpResponse, TestCloseIdleConnections,
-// TestNoSniffExpectRequestBody, TestBadResponseAfterReadingBody,
-// TestWriteHeader0, TestWriteHeaderNoCodeCheck,
-// TestWriteHeaderNoCodeCheck_h1hijack and TestEarlyHintsRequest are cited
-// (the protocol behavior itself is covered by native/llrt's h2 tests and
-// the http goldens).
+// net/http/clientserver_test.go: an in-process server and client answer
+// HEAD's Content-Length, the request's Content-Length and a response's
+// trailer (rows below). Cited, with the reason:
+//   TestNewClientServerTest, TestH12_200NoBody, TestH12_SmallBody,
+//   TestH2_204NoBody, TestH2_304NoBody, TestH2_404NoBody,
+//   TestH12_ServerEmptyContentLength, TestH12_HandlerWritesTooLittle,
+//   TestHandlerWritesTooMuch, TestH12_ExplicitContentLength,
+//   TestH12_WebSocketUpgrade, TestH12_AutoGzip, TestH12_AutoGzip_Disabled,
+//   TestH12_AutoGzipWithDumpResponse, TestIdentityTransferEncoding,
+//   TestH12_FlushBeforeBody, TestH12_FlushMidBody: their handlers write to
+//   a ResponseWriter in pieces on a raw or httptest connection (write
+//   length checks, gzip sniffing, WebSocket hijack). A Response is a
+//   value, and a streamed body's flush points coalesce on the client's
+//   read, so the wire assertions do not map.
+//   TestH12_Head_ExplicitLen, TestH12_Head_ImplicitLen: an explicit
+//   Content-Length set on a ResponseWriter (a Response takes its header map
+//   as given; the row below is the implicit length).
+//   TestH12_RequestContentLength_Unknown: a Bytes body always has a known
+//   length; a streamed body (with_body_reader) has none, and the tests'
+//   chunked and unknown-length wire checks have no response-value form.
+//   TestCancelRequestMidBody: no request cancellation; a call ends with
+//   its scope (Request.gone is the h2 signal).
+//   TestTrailersClientToServer, TestTrailersServerToClientFlush,
+//   TestConcurrentReadWriteReqBody: a request trailer needs
+//   Request.with_trailers and the row below sends a response trailer; a
+//   flush of a response trailer is a wire point; a concurrent read and
+//   write of one request body needs the test's raw connection.
+//   TestConnectRequest, TestStarRequestMethod: no CONNECT tunnel or
+//   OPTIONS * entry point (the server's router takes paths).
+//   TestTransportDiscardsUnneededConns, TestTransportGCRequest,
+//   TestCloseIdleConnections, TestNoSniffExpectRequestBody,
+//   TestBadResponseAfterReadingBody, TestTransportRejectsInvalidHeaders,
+//   TestTransportUserAgent, TestEarlyHintsRequest,
+//   TestInterruptWithPanic, TestInterruptWithPanic_h2,
+//   TestInterruptWithPanic_h1: they drive http.Transport internals, a
+//   finalizer, a 1xx interim response or a panic in a handler; std's
+//   client is a value and a handler's fault is a Response.
+//   TestWriteHeader0, TestWriteHeaderNoCodeCheck,
+//   TestWriteHeaderNoCodeCheck_h1hijack: they call ResponseWriter's
+//   WriteHeader, which std does not have (a Response carries its status).
+//   TestBidiStreamReverseProxy, TestIssue58237: a reverse proxy's raw
+//   connection and a Go client bug.
 //
 // net/http/responsecontroller_test.go: no http.ResponseController. Flush is
 // a streamed Response and full duplex is Response.with_full_duplex
@@ -99,14 +132,104 @@
 // TestFrameWriteRequestData and TestFrameWriteRequest_StreamID are cited.
 use std/http
 
+fn htl_get[fx: Effects](h: fn(http.Request) -> http.Response uses fx, target: Str) -> http.Response uses fx {
+  h(http.new_request("GET", "http://example.com${target}"))
+}
+
+/// fs_test.go's file_server rows: the type from the name, clean paths, the
+/// escaped and sorted listing, the implicit leading slash, the index file,
+/// a directory redirect, a missing file, a null byte and a zero byte.
+// go: TestFileServerCleans, TestFileServerCleanPath, TestFileServerEscapesNames, TestFileServerSortsNames, TestFileServerImplicitLeadingSlash, TestServeFileContentType, TestServeFileMimeType, TestServeDirWithoutTrailingSlash, TestServeIndexHtml, TestServeIndexHtmlFS, TestFileServerZeroByte, TestFileServerNullByte, TestFileServerNamesEscape, TestFileServerMethods, TestFileServerFS, TestServeFileFS
+test "file_server answers fs_test's rows over a tree" {
+  os.fs.create_dir_all("htl2site/pub/sub")?
+  os.fs.write("htl2site/a.txt", b"hello\n")?
+  os.fs.write("htl2site/page.html", b"<p>x</p>")?
+  os.fs.write("htl2site/big.bin", Bytes.zeroed(8))?
+  os.fs.write("htl2site/empty.txt", b"")?
+  os.fs.write("htl2site/pub/b c.txt", b"")?
+  os.fs.write("htl2site/pub/<i>.txt", b"")?
+  os.fs.write("htl2site/pub/q?x.txt", b"")?
+  os.fs.write("htl2site/pub/x.txt", b"")?
+  os.fs.write("htl2site/pub/sub/deep.json", b"{\"k\":1}")?
+  os.fs.write("htl2site/idx/index.html", b"<p>idx</p>")?
+  let site = os.fs.sub("htl2site")
+  let h = http.file_server(site)
+  let page = htl_get(h, "/page.html")
+  expect((page.status, page.headers.get("Content-Type") ?? "")) == (200, "text/html; charset=utf-8")
+  let txt = htl_get(h, "/a.txt")
+  expect((txt.status, txt.headers.get("Content-Type") ?? "")) == (200, "text/plain; charset=utf-8")
+  let bin = htl_get(h, "/big.bin")
+  expect((bin.status, bin.headers.get("Content-Type") ?? "")) == (200, "application/octet-stream")
+  expect(htl_get(h, "//a.txt").body.to_str_lossy()) == "hello\n"
+  expect(htl_get(h, "/./a.txt").body.to_str_lossy()) == "hello\n"
+  let listing = "<!doctype html>\n<meta name=\"viewport\" content=\"width=device-width\">\n<pre>\n<a href=\"%3Ci%3E.txt\">&lt;i&gt;.txt</a>\n<a href=\"b%20c.txt\">b c.txt</a>\n<a href=\"q%3Fx.txt\">q?x.txt</a>\n<a href=\"sub/\">sub/</a>\n<a href=\"x.txt\">x.txt</a>\n</pre>\n"
+  expect(htl_get(h, "/pub/").body.to_str_lossy()) == listing
+  let strip = http.file_server(site, strip: "/htl")
+  expect(htl_get(strip, "/htl/a.txt").body.to_str_lossy()) == "hello\n"
+  expect(htl_get(strip, "/htl/").status) == 200
+  expect(htl_get(h, "/idx/").body.to_str_lossy()) == "<p>idx</p>"
+  let red = htl_get(h, "/idx")
+  expect((red.status, red.headers.get("Location") ?? "")) == (301, "idx/")
+  let missing = htl_get(h, "/missing")
+  expect((missing.status, missing.body.to_str_lossy())) == (404, "404 page not found\n")
+  expect(htl_get(h, "/file%00").status) == 404
+  expect(htl_get(h, "/empty.txt").body.len()) == 0
+  for m in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"] {
+    let r = h(http.new_request(m, "http://example.com/a.txt"))
+    expect((r.status, r.headers.get("Content-Length") ?? "")) == (200, "6")
+    expect(r.body.to_str_lossy()) == if m == "HEAD" { "" } else { "hello\n" }
+  }
+}
+
 /// serve_content takes the type from the name, as fs_test.go's
 /// TestServeFileContentType rows do.
-// go: TestServeFileContentType
+// go: TestServeFileContentType, TestServeContent
 test "serve_content takes the type from the name" {
   let req = http.new_request("GET", "http://x.test/page.html")
   let r = http.serve_content(req, "page.html", None, b"<p>hi</p>")
   match r.headers.get("Content-Type") {
     Some(ct) => expect(ct) == "text/html; charset=utf-8"
     None => fault("no Content-Type")
+  }
+}
+
+/// A HEAD carries the Content-Length a Response produces and no body, as
+/// clientserver_test.go's HEAD rows do.
+// go: TestH12_HeadContentLengthNoBody, TestH12_HeadContentLengthSmallBody, TestH12_HeadContentLengthLargeBody, TestH12_RequestContentLength_Known_NonZero, TestH12_RequestContentLength_Known_Zero, TestTrailersServerToClient
+test "a HEAD carries the Content-Length, a POST its length, and a trailer arrives" uses (net) {
+  var rt = http.router()
+  rt.handle("GET /small", fn(req) { http.text(200, "hello") })
+  rt.handle("GET /large", fn(req) { http.text(200, "x".repeat(10000)) })
+  rt.handle("POST /len", fn(req) { http.text(200, "${req.body.len()}") })
+  rt.handle_stream("GET /tr", fn(req, body) {
+    http.stream(200, fn(w) {
+      w.write(b"body")?
+      w.set_trailer("X-Tr", "yes")
+    }).with_trailer_names(["X-Tr"])
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let head = c.send(http.new_request("HEAD", "${base}/small")).or_fault("head")
+    expect((head.status, head.headers.get("Content-Length") ?? "")) == (200, "5")
+    expect(head.body.len()) == 0
+    let large = c.send(http.new_request("HEAD", "${base}/large")).or_fault("large")
+    expect((large.status, large.headers.get("Content-Length") ?? "")) == (200, "10000")
+    expect(large.body.len()) == 0
+    let post = c.send(http.new_request("POST", "${base}/len", {}, b"abc")).or_fault("post")
+    expect(post.body.to_str_lossy()) == "3"
+    let zero = c.send(http.new_request("POST", "${base}/len", {}, b"")).or_fault("zero")
+    expect(zero.body.to_str_lossy()) == "0"
+    let st = c.open(http.new_request("GET", "${base}/tr")).or_fault("open")
+    let body = st.read_all().or_fault("read")
+    let trs = st.trailers()
+    st.close()
+    expect(body.to_str_lossy()) == "body"
+    expect(trs.get("X-Tr") ?? "") == "yes"
+    l.close()
+    s.cancel()
   }
 }
