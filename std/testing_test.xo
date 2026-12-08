@@ -2234,7 +2234,7 @@ fn nf_answer(kind: Str, w: List[Str], raw: Bytes) -> Str {
       }
       Err(e) => "error ${e}\n"
     }
-    "addrport" => match netip.parse_addr_port(w[0]) {
+    "apstring" => match netip.parse_addr_port(w[0]) {
       Ok(ap) => {
         var s = "${ap} addr ${ap.addr} port ${ap.port}\n"
         if let Ok(b) = netip.parse_addr_port(w[1]) {
@@ -2272,7 +2272,7 @@ test "std/netip parses and answers as Go's net/netip and net" for g: Gen {
     kind = "prefix"
     w = [nf_change(g, nf_addr(g) + "/" + nf_bits(g)), nf_addr(g), nf_addr(g) + "/${g.int_in(0, 128)}"]
   } else if k < 8 {
-    kind = "addrport"
+    kind = "apstring"
     // often two that parse, so AddrPort's Compare is checked too
     w = [nf_change(g, nf_addrport(g)), nf_addrport(g)]
   } else if k < 10 {
