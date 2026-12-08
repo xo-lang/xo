@@ -1,9 +1,9 @@
 kind: review
 module: png
 result: pass
-commit: 3de7b0983
-source: 0744a21204463b0851754a31e727c2599f2f52afac2bd862a3de058ffaf55b81
-date: 2026-12-01
+commit: 62daa739b
+source: 0a78833853fc04bd8ab8c1009b5ef68f832531a9e07fd52cac25ad7e7bf66fde
+date: 2026-12-08
 host: darwin/arm64 (reading, probes and Go 1.26.11 twins)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for image/png (182 stdlib entries read, 2026-11-14; the 13 golang.org/x/image entries are tiff, webp, vp8l, bmp and sfnt, read as siblings); 2 inputs a peer controls (a file to decode or decode_config, an image to encode when a program encodes a peer's pixels), each bounded: max_pixels (100,000,000 by default; Go has none) before any allocation, the IDAT stream inflated to at most the size the header implies plus one byte, chunk lengths checked before every read, PLTE and tRNS at most 256 entries; 0 defects open (F1, decode with a max_pixels at or above about 2^60 faulted on integer overflow for an 8 byte pixel header where Go answers `dimension overflow`, fixed in 6988de4ee); 2 bounds and differences documented (G1: a valid image costs two to four times its pixels, 1.6 GB for a 10000x10000 16 bit RGBA image (Go 0.8 GB), 2.4 GB interlaced (Go 1.6 GB) and 3.2 GB for 100000000x1 at the default limit, where the row buffer is twice the image; G2: an over-long stream's error text differs from Go's, and decode refuses as dimension overflow the headers whose rows sum past 2^62, which Go's Decode passes and then panics on (makeslice) when an IDAT follows); fault sites: encode's and the Image helpers' caller contracts; 0 insecure defaults
@@ -312,3 +312,29 @@ and e01734139e (damaged IDAT chunks give Go's first error, b117).
   channel over its alpha wraps as Go's, no fault).
 
 Result: pass. F-p1 is fixed in 3de7b0983 (std/png_test.xo "a stream of empty deflate blocks past the image is walked in linear time", failing before the fix, passing after with --real), the commit this review is headed at.
+
+Refresh 2026-12-08 at 62daa739b (task #1558, xo-lang-2): ten commits
+since 3de7b0983 in std/png.xo and std/image.xo (the move to
+std/image's Image, decisions 0578 and 0775; PngSuite conformance, task
+#1339; the header checksum order, #1530; eval b110 parity). Read for
+input a peer controls (the PNG bytes to decode and decode_config):
+
+- walk keeps the chunk order checks: IHDR first, PLTE only after IHDR,
+  a paletted tRNS only after PLTE ("chunk out of order"), so
+  parse_trns's palette writes always index the 256 entries parse_plte
+  made; a tRNS longer than 256 is refused before it is read, and every
+  chunk body is length checked (have) before it is read.
+- The size limits stay before any allocation: decode's max_pixels
+  (default 100,000,000; w and h each under 2^31 from IHDR, so w * h
+  cannot overflow) and the row size times height overflow check.
+- A zlib header cut to under 2 bytes is Truncated (#1339);
+  partial_inflate reads only past a valid zlib header and through a
+  decompressor capped at the image's byte size, so a stream that fails
+  late cannot inflate past it.
+- palette_of copies npal entries (at most 256) of the 256 entry palette.
+- encode takes a caller's Image, not peer bytes: CMYK and YCbCr are
+  refused, w and h are checked under 2^32, and a pix whose length is not
+  w * h * bytes per pixel faults (a program error, documented) before
+  any row is read; a non-tight image is cropped first.
+
+No new finding. Result: pass.
