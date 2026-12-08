@@ -105,6 +105,36 @@ func want(kind string, in []byte) (string, bool) {
 			return "none\n", true
 		}
 		b.WriteString(describe(a) + "\n")
+	case "pcontains":
+		p, perr := prefixSpec(arg(w, 0))
+		a, aerr := addrSpec(arg(w, 1))
+		if perr != "" || aerr != "" {
+			return "err " + perr + aerr + "\n", true
+		}
+		fmt.Fprintf(&b, "%s\n", b01(p.Contains(a)))
+	case "pvalid":
+		p, err := prefixSpec(arg(w, 0))
+		if err != "" {
+			return "err " + err + "\n", true
+		}
+		fmt.Fprintf(&b, "%s\n", b01(p.IsValid()))
+	case "pstring":
+		p, err := prefixSpec(arg(w, 0))
+		if err != "" {
+			return "err " + err + "\n", true
+		}
+		fmt.Fprintf(&b, "%s\n", p.String())
+	case "aprefix":
+		a, err := addrSpec(arg(w, 0))
+		if err != "" {
+			return "err " + err + "\n", true
+		}
+		bits, _ := strconv.Atoi(arg(w, 1))
+		if p, err := a.Prefix(bits); err != nil {
+			fmt.Fprintf(&b, "err\n")
+		} else {
+			fmt.Fprintf(&b, "ok %s\n", p)
+		}
 	case "cmp":
 		x, e1 := netip.ParseAddr(arg(w, 0))
 		y, e2 := netip.ParseAddr(arg(w, 1))
@@ -116,6 +146,61 @@ func want(kind string, in []byte) (string, bool) {
 		return "", false
 	}
 	return b.String(), true
+}
+
+// prefixSpec builds a Prefix: "pzero" is the zero Prefix; otherwise
+// "<addr spec>|<bits>" is PrefixFrom of the addr, where an addr spec is
+// t:text, z:addr:zone or zero.
+func prefixSpec(s string) (netip.Prefix, string) {
+	if s == "pzero" {
+		return netip.Prefix{}, ""
+	}
+	if i := strings.LastIndexByte(s, '|'); i >= 0 {
+		bits, e := strconv.Atoi(s[i+1:])
+		if e != nil {
+			return netip.Prefix{}, "bad bits"
+		}
+		a, err := addrSpec(s[:i])
+		if err != "" {
+			return netip.Prefix{}, err
+		}
+		return netip.PrefixFrom(a, bits), ""
+	}
+	if strings.HasPrefix(s, "t:") {
+		p, err := netip.ParsePrefix(s[2:])
+		if err != nil {
+			return netip.Prefix{}, err.Error()
+		}
+		return p, ""
+	}
+	return netip.Prefix{}, "bad spec"
+}
+
+
+// addrSpec builds an Addr: t: ParseAddr, z: WithZone, zero.
+func addrSpec(s string) (netip.Addr, string) {
+	switch {
+	case s == "zero":
+		return netip.Addr{}, ""
+	case strings.HasPrefix(s, "t:"):
+		a, err := netip.ParseAddr(s[2:])
+		if err != nil {
+			return netip.Addr{}, err.Error()
+		}
+		return a, ""
+	case strings.HasPrefix(s, "z:"):
+		rest := s[2:]
+		i := strings.LastIndexByte(rest, ':')
+		if i < 0 {
+			return netip.Addr{}, "bad spec"
+		}
+		a, err := netip.ParseAddr(rest[:i])
+		if err != nil {
+			return netip.Addr{}, err.Error()
+		}
+		return a.WithZone(rest[i+1:]), ""
+	}
+	return netip.Addr{}, "bad spec"
 }
 
 func main() {
