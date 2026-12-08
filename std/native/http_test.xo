@@ -4485,6 +4485,70 @@ test "a flushed response is chunked without the handler's Content-Length, as Go'
   }
 }
 
+// net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
+// method the client follows a redirect with: 301, 302 and 303 turn a
+// POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307
+// and 308 keep the method
+test "the client follows 301 to 308 with the method Go's TestClientRedirectTypes gives" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/r", fn(req: http.Request) {
+    let st = Int.parse(req.query("s") ?? "302") ?? 302
+    http.Response{status: st, headers: {"Location": "/final"}, body: b""}
+  })
+  r.handle("/final", fn(req: http.Request) { http.Response{status: 200, headers: {"X-Method": req.method}, body: b""} })
+  let h = http.server(l, r)
+  let rows: List[(Str, Int, Str)] = [
+    ("POST", 301, "GET"),
+    ("POST", 302, "GET"),
+    ("POST", 303, "GET"),
+    ("POST", 307, "POST"),
+    ("POST", 308, "POST"),
+    ("HEAD", 301, "HEAD"),
+    ("HEAD", 302, "HEAD"),
+    ("HEAD", 303, "HEAD"),
+    ("HEAD", 307, "HEAD"),
+    ("HEAD", 308, "HEAD"),
+    ("GET", 301, "GET"),
+    ("GET", 302, "GET"),
+    ("GET", 303, "GET"),
+    ("GET", 307, "GET"),
+    ("GET", 308, "GET"),
+    ("DELETE", 301, "GET"),
+    ("DELETE", 302, "GET"),
+    ("DELETE", 303, "GET"),
+    ("DELETE", 307, "DELETE"),
+    ("DELETE", 308, "DELETE"),
+    ("PUT", 301, "GET"),
+    ("PUT", 302, "GET"),
+    ("PUT", 303, "GET"),
+    ("PUT", 307, "PUT"),
+    ("PUT", 308, "PUT"),
+    ("MADEUPMETHOD", 301, "GET"),
+    ("MADEUPMETHOD", 302, "GET"),
+    ("MADEUPMETHOD", 303, "GET"),
+    ("MADEUPMETHOD", 307, "MADEUPMETHOD"),
+    ("MADEUPMETHOD", 308, "MADEUPMETHOD"),
+  ]
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    var bad: List[Str] = []
+    for (m, st, want) in rows {
+      match c.send(http.new_request(m, "http://${h.addr()}/r?s=${st}")) {
+        Ok(res) => {
+          let got = res.header("X-Method") ?? "status ${res.status}"
+          if got != want {
+            bad.push("${m} ${st}: ${got}, want ${want}")
+          }
+        }
+        Err(e) => bad.push("${m} ${st}: ${e}")
+      }
+    }
+    expect(bad) == []
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
