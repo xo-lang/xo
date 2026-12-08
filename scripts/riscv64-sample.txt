@@ -1,0 +1,36 @@
+# The goldens the scheduled linux/riscv64 lane builds with the LLVM backend
+# and runs under qemu (scripts/lead/riscv64-tier.sh reads this file; the
+# lead tier runs it). internal/repotest's target branch sweep (targetbr,
+# TestTargetBranchesExercised) reads it as that lane's programs, so it lives
+# outside scripts/lead/, which the public mirror leaves out (task #1813:
+# public gate.yml's targetbr failed on the missing tier script).
+arg_slots
+atomic_ops
+byref_held
+chain_pads
+cli_parse
+conc_mutex_move
+conc_scope_bg_outlive
+const_reads
+crypto_prims
+div_ranges
+env_dirs
+f32_bits
+f32_nan_list
+fault_defer_chain
+fault_exit
+fault_pad_group
+fault_tasks
+fault_unwind
+float32
+fs_atomic
+fs_native
+fs_ops_edges
+json_to_value
+list_objects
+num_wrapping
+pack_lists
+stdin_long_line
+stdin_read
+term_stdio
+u64_to_float32

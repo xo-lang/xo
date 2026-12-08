@@ -469,3 +469,15 @@ func needLeadScripts(t *testing.T) {
 		t.Skip("scripts/lead/ is not in this tree (the public mirror leaves it out)")
 	}
 }
+
+// publishRemoved: the paths the public mirror leaves out (the owner's
+// publish tool, xo-publish-tools/publish.sh prepare(): filter-repo's
+// --path list with --invert-paths). Keep it in step with that list.
+var publishRemoved = []string{
+	"output/",
+	"scripts/lead/",
+	"bench/perf/llvm/go/llperfgo", // untracked since task #1539; history still holds it
+	"internal/stdtest/grpcref/grpcref",
+	"stability/harness/harness",
+	"stdproven",
+}

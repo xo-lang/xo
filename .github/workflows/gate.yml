@@ -64,14 +64,26 @@ jobs:
       - name: gate
         env:
           STEPS: ${{ needs.needs.outputs.steps }}
+          # each step's logs (NAME.txt, NAME.json, NAME.err) where the
+          # artifact below finds them (task #1813)
+          XO_GATE_LOGS: ${{ runner.temp }}/gate-steps
         run: |
           set -o pipefail
           # repo (internal/repotest) always; the needed steps after it
           # (gate.sh exits 1 when a step failed, after GATE-DONE)
           bash scripts/gate.sh "$GITHUB_WORKSPACE" repo $STEPS 2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - name: failing tests' output
+        if: failure()
+        run: |
+          # each failing test's own lines, not only its --- FAIL header
+          # (task #1813: run 48169838193 showed only the headers)
+          python3 scripts/gate-failed-tests.py "$RUNNER_TEMP/gate-steps" | tee -a "$RUNNER_TEMP/gate.log"
       - if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: gate-logs
-          path: ${{ runner.temp }}/gate.log
+          path: |
+            ${{ runner.temp }}/gate.log
+            ${{ runner.temp }}/gate-steps/*.txt
+            ${{ runner.temp }}/gate-steps/*.err
           retention-days: 7

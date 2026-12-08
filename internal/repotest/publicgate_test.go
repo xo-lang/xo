@@ -1,6 +1,7 @@
 package repotest
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,17 +9,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// publishRemoved: the paths the public mirror leaves out (the owner's
-// publish tool, xo-publish-tools/publish.sh prepare(): filter-repo's
-// --path list with --invert-paths). Keep it in step with that list.
-var publishRemoved = []string{
-	"output/",
-	"scripts/lead/",
-	"bench/perf/llvm/go/llperfgo", // untracked since task #1539; history still holds it
-	"internal/stdtest/grpcref/grpcref",
-	"stability/harness/harness",
-}
 
 // publicCIFiles: the files public CI reads: the workflows, the local
 // actions they use, and the scripts those run (bash scripts/X, . scripts/X).
@@ -144,6 +134,45 @@ func TestPublicGateNeedsRuns(t *testing.T) {
 	for _, s := range []string{"selfbuild", "checkall", "stdfast"} {
 		if !strings.Contains(" "+pub+" ", " "+s+" ") {
 			t.Errorf("published tree gives %q, want %s in it", pub, s)
+		}
+	}
+}
+
+// TestGateFailedTestsScript (task #1813): scripts/gate-failed-tests.py,
+// which public gate.yml runs after a failed gate, prints each failing test's
+// own lines from a step's go test -json log: the deepest failing subtest,
+// not its parent; nothing for a passing test; a package that failed with no
+// failing test gets its .err tail.
+func TestGateFailedTestsScript(t *testing.T) {
+	dir := t.TempDir()
+	ev := func(action, test, out string) string {
+		b, _ := json.Marshal(map[string]string{"Action": action, "Package": "p", "Test": test, "Output": out})
+		return string(b) + "\n"
+	}
+	step := ev("output", "TestOK", "    ok_test.go:1: PASSING-LINE\n") + ev("pass", "TestOK", "") +
+		ev("output", "TestBad/sub", "=== RUN   TestBad/sub\n") +
+		ev("output", "TestBad/sub", "    bad_test.go:9: the reason PLANTED\n") +
+		ev("output", "TestBad/sub", "--- FAIL: TestBad/sub (0.00s)\n") + ev("fail", "TestBad/sub", "") +
+		ev("output", "TestBad", "--- FAIL: TestBad (0.00s)\n") + ev("fail", "TestBad", "") + ev("fail", "", "")
+	if err := os.WriteFile(filepath.Join(dir, "targetbr.json"), []byte(step), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := `{"Action":"output","Package":"p","Output":"FAIL p [build failed]\n"}` + "\n" + `{"Action":"fail","Package":"p"}` + "\n"
+	os.WriteFile(filepath.Join(dir, "cmd.json"), []byte(build), 0o644)
+	os.WriteFile(filepath.Join(dir, "cmd.err"), []byte("x.go:1:1: undefined: y\n"), 0o644)
+	out, err := exec.Command("python3", "-I", filepath.Join(root, "scripts/gate-failed-tests.py"), dir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := string(out)
+	for _, want := range []string{"== targetbr: TestBad/sub\n", "the reason PLANTED", "== cmd: the package failed with no failing test\n", "undefined: y"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"TestOK", "PASSING-LINE", "== targetbr: TestBad\n", "=== RUN"} {
+		if strings.Contains(got, not) {
+			t.Errorf("output has %q:\n%s", not, got)
 		}
 	}
 }

@@ -77,7 +77,7 @@ var lanes = []lane{
 	{tgt{"Darwin", "Arm64"}, "all", "agents/maindarwin.sh"},
 	{tgt{"Linux", "Amd64"}, "all", "agents/tier.sh: amd64-run.sh HEAD all"},
 	{tgt{"Windows", "Amd64"}, "scripts/docker-amd64-sample.txt", "agents/tier.sh: amd64-run.sh HEAD sample on offload-win.env"},
-	{tgt{"Linux", "Riscv64"}, "scripts/lead/riscv64-tier.sh", "agents/tier.sh: riscv64-tier.sh"},
+	{tgt{"Linux", "Riscv64"}, "scripts/riscv64-sample.txt", "agents/tier.sh: scripts/lead/riscv64-tier.sh"},
 	{tgt{"FreeBSD", "Arm64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh arm64 on the Mac (task #1116)"},
 	{tgt{"FreeBSD", "Amd64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh amd64 on the amd64 host (task #1116)"},
 	{tgt{"Windows", "Arm64"}, "scripts/winarm-sample.txt", "agents/winarmsched.sh: the goldens on the windows/arm64 VM (task #1118)"},
@@ -779,16 +779,6 @@ func laneDirs(t *testing.T, l lane) []string {
 			}
 		}
 		return keep(names)
-	case "scripts/lead/riscv64-tier.sh":
-		data, err := os.ReadFile(filepath.Join(root, l.set))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := regexp.MustCompile(`\ngoldens="([^"]*)"`).FindSubmatch(data)
-		if m == nil {
-			t.Fatalf("%s: no goldens=\"...\" list", l.set)
-		}
-		return keep(strings.Fields(string(m[1])))
 	}
 	data, err := os.ReadFile(filepath.Join(root, l.set))
 	if err != nil {
@@ -1750,5 +1740,26 @@ func TestTargetDeadArm(t *testing.T) {
 	}
 	if got := dead["linux/arm64"]; len(got) != 0 {
 		t.Errorf("dead on linux/arm64: %v, want none (the runtime root links native_only)", got)
+	}
+}
+
+// TestTargetLanesPublished (task #1813): the target branch sweep (gate.sh
+// targetbr, which public gate.yml runs) reads each lane's program list;
+// one under a path the mirror leaves out fails there only. The riscv64
+// lane read scripts/lead/riscv64-tier.sh and public run 48169838193 failed
+// TestWasmNativeOnlyGuarded and TestTargetBranchesExercised in 0.00s.
+func TestTargetLanesPublished(t *testing.T) {
+	for _, l := range lanes {
+		if !strings.Contains(l.set, "/") {
+			continue
+		}
+		for _, p := range publishRemoved {
+			if l.set == p || strings.HasPrefix(l.set, p) {
+				t.Errorf("lane %s reads %s, which the public mirror leaves out (%s): move the list to a published file", l.t, l.set, p)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(root, l.set)); err != nil {
+			t.Errorf("lane %s: %v", l.t, err)
+		}
 	}
 }
