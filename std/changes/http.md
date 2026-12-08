@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: test: x/net/http2 server_test.go, the rest cited (task #1797)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its golang.org/x/net/http2 package
+- Go reference: golang.org/x/net/http2's server_test.go (v0.62.0)
+- Change: the share's last 43 tests cited in internal/stdtest/testdata/corpus/http2server/http2rest_test.xo, grouped by what std/http cannot answer: std/native/http's window accounting, a handler parked in a read or write, Go's synctest clock and race harness, and the protocol features and checks a std/http value cannot express
+- Measured: gotestparity -module http: 644 named (was 504 before the share), no server_test.go test missing; the corpus passes 55 of 55 with --real
+- Test: internal/stdtest/testdata/corpus/http2server, both backends
+- Affected: no std code
+
 ## 2026-12-08: test: x/net/http2 server_test.go, push 3 of the share (task #1797)
 
 - Kind: test

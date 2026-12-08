@@ -1,0 +1,44 @@
+// std/http's Go-test parity for golang.org/x/net/http2's server_test.go,
+// the tests this corpus does not port (task #1797). Each is cited here with
+// what std/http cannot answer, so gotestparity counts it as named; the
+// ported rows are in this directory's other files.
+//
+// HTTP/2 window accounting (std/native/http's frame layer, not an API
+// answer a std/http test can state):
+// go: TestServer_Handler_Sends_WindowUpdate, TestServer_Handler_Sends_WindowUpdate_Padding, TestServer_Send_GoAway_After_Bogus_WindowUpdate, TestServer_Send_RstStream_After_Bogus_WindowUpdate, TestServer_Response_LargeWrite_FlowControlled, TestServer_Response_Empty_Data_Not_FlowControlled, TestUnreadFlowControlReturned_Server, TestServerReturnsStreamAndConnFlowControlOnBodyClose, TestServerResetStreamUnreadBody, TestServerWindowUpdateOnBodyClose, TestServerInitialFlowControlWindow, TestServerSettingsFlowControlUpdateBeyondLimit, TestServerSettingsFlowControlUpdateWithinLimit
+// Each asserts WINDOW_UPDATE or SETTINGS_INITIAL_WINDOW_SIZE framing and a
+// stream's window returning on body close, inside std/native/http; a
+// std/http handler returns a Response value and cannot observe them.
+//
+// A handler parked in a read or write, and what unblocks it:
+// go: TestServer_RSTStream_Unblocks_Read, TestServer_RSTStream_Unblocks_Header_Write, TestServer_DeadConn_Unblocks_Read, TestServer_Response_RST_Unblocks_LargeWrite, TestServer_HandlerWriteErrorOnDisconnect, TestServer_Response_Header_Flush_MidWrite, TestServerRequestCancelOnError, TestServer_CloseNotify_After_RSTStream, TestServer_CloseNotify_After_ConnClose, TestServer_CloseNotify_After_StreamError
+// Each parks a handler and asserts the reset, close or CloseNotify that
+// ends it. std/http's handler returns a Response synchronously, and
+// Request.gone is the CloseNotify equivalent (decision 0718), so a test
+// has no hook to park a handler and observe the unblock.
+//
+// Go server knobs whose assertions need Go's virtual clock or race harness:
+// go: TestServerIdleTimeout_AfterRequest, TestServerGracefulShutdown, TestProtocolErrorAfterGoAway, TestServerSetReadWriteDeadlineRace, TestServerWriteByteTimeout, TestServerPingSent, TestServerPingResponded
+// PingSent, PingResponded and WriteByteTimeout drive Go's synctest clock
+// over ReadIdleTimeout and WriteByteTimeout; H2Config.send_ping_timeout,
+// ping_timeout and write_byte_timeout exist, but on the real clock the rows
+// would sleep through the timeout. The deadline race needs a race harness
+// and ResponseController deadlines, and graceful shutdown a stop call a
+// server does not have (a server ends with its scope; decision 0802 item
+// 5); ProtocolErrorAfterGoAway needs a peer that sends GOAWAY, which needs
+// that same stop.
+//
+// Protocol features and checks a std/http value cannot express:
+// go: TestServer_Request_Connect, TestServer_Request_Connect_InvalidPath, TestServer_Request_Connect_InvalidScheme, TestServer_Rejects_PriorityUpdate0, TestServerRejectsContentLengthWithSignNewRequests, TestServer_Rejects_Too_Many_Streams, TestServer_Response_ManyHeaders_With_Continuation, TestServerDoS_MaxHeaderListSize, TestServer_Rejects_ConnHeaders, TestServer_Rejects_TooSmall, TestServer_Headers_HalfCloseRemote, TestServerContinuationFlood, TestServerContinuationAfterInvalidHeader
+// extended CONNECT: H2Config.extended_connect and Request.protocol exist
+// (decision 0687), but nothing builds a client CONNECT with :protocol, so
+// the invalid path and scheme answers cannot be asked for. PRIORITY_UPDATE
+// has no counterpart (std has no priority scheduler). A request
+// Content-Length of "+3", "-3" or an overflow is not validated in std/http
+// (Request has no content_length). TooManyStreams needs one parked handler
+// per stream. ManyHeaders and the two CONTINUATION rows assert the frame
+// split or the flood accounting of std/native/http's layer. MaxHeaderListSize
+// is max_header_list_server's frame layer. ConnHeaders cannot be built: the
+// client sends no connection-specific field. TooSmall is a handler-set
+// Content-Length shorter than the body, which std computes instead.
+// HalfCloseRemote is a client half-close std's client never does.
