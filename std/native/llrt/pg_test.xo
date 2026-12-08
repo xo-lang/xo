@@ -1919,3 +1919,62 @@ test "a fake server: a connect sends user, database, application_name and search
     s.cancel()
   }
 }
+
+/// fk_stmt_server for one text[] parameter: each Bind parameter's bytes
+/// go to got as text (a NULL as "NULL"), and the statement answers one
+/// text row.
+fn fk_array_server(got: Mutex[List[Str]]) -> fn(Str, Bytes) -> Bytes uses sync {
+  fn(kind, body) {
+    match kind {
+      "P" => fk_m("1", b"")
+      "B" => {
+        let (_, at) = fk_cstr_at(body, 0)
+        let (_, at2) = fk_cstr_at(body, at)
+        let nf = fk_get32(b"\x00\x00" + body[at2..at2 + 2], 0)
+        var at3 = at2 + 2 + 2 * nf
+        let np = fk_get32(b"\x00\x00" + body[at3..at3 + 2], 0)
+        at3 += 2
+        var i = 0
+        while i < np {
+          let n = fk_get32(body, at3)
+          at3 += 4
+          if n == 4294967295 {
+            got.with(fn(var xs) { xs.push("NULL") })
+          } else {
+            let v = body[at3..at3 + n]
+            got.with(fn(var xs) { xs.push(v.to_str() ?? v.to_hex()) })
+            at3 += n
+          }
+          i += 1
+        }
+        fk_m("2", b"")
+      }
+      "D" => if body[0..1] == b"S" {
+        // the statement's one text parameter, then its one text column
+        fk_m("t", fk_be16(1) + fk_be32(25)) + fk_row_desc([("a", 25)])
+      } else {
+        fk_row_desc([("a", 25)])
+      }
+      "E" => fk_data_row([Some("a")]) + fk_complete("SELECT 1")
+      "C" => fk_m("3", b"")
+      "S" => fk_ready()
+      "Q" => fk_complete("SELECT 1") + fk_ready()
+      _ => b""
+    }
+  }
+}
+
+// go: TestArrayCodecEncodeTextArrayQuotesInternalWhitespace
+test "a fake server: a text[] parameter's Bind is pgtype's text array, its values quoted only where they have whitespace" {
+  let l = os.net.listen("db.test:5432")?
+  let got: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_array_server(got)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    expect(st.query_one([sql.array([sql.str("has space"), sql.str("two words"), sql.str("nospaces")])])?.str("a")) == Ok("a")
+    st.close()
+    expect(got.with_read(fn(xs) { xs })) == ["{\"has space\",\"two words\",nospaces}"]
+    s.cancel()
+  }
+}
