@@ -5574,3 +5574,35 @@ test "a flushed response outlives the read header timeout, as Go's TestServerRea
     expect((resp.status, resp.body.to_str_lossy())) == (200, "ok")
   }
 }
+
+// go: TestErrorContentLength (go1.26.11, task #1652 part 38): by design.
+// Go's Error deletes a Content-Length the handler set; std has no Error,
+// and a handler's own Content-Length over a shorter body is a short body,
+// which the client reads as an unexpected EOF, as Go's server sends it
+// (TestH12_HandlerWritesTooLittle above).
+
+// net/http's TestServerNoReadTimeout (go1.26.11): with no read timeout a
+// request body that arrives late is read whole.
+test "with no read timeout a late request body is read, as Go's TestServerNoReadTimeout" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "got ${req.body.to_str_lossy()}") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let conn = os.net.dial(h.addr()).or_fault("dial")
+    conn.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 15\r\nConnection: close\r\n\r\n".bytes()).or_fault("head")
+    os.clock.sleep(100ms)
+    conn.write("Hello, Gophers!".bytes()).or_fault("body")
+    conn.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+    var got = BytesBuilder.new()
+    loop: while true {
+      match conn.read(4096) {
+        Ok(Some(b)) => got.write(b)
+        _ => break loop
+      }
+    }
+    expect(got.freeze().to_str_lossy().ends_with("got Hello, Gophers!")) == true
+    conn.close()
+  }
+}
