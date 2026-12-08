@@ -84,7 +84,7 @@ func want(kind string, in []byte) (string, bool) {
 		if q, err := netip.ParsePrefix(arg(w, 2)); err == nil {
 			fmt.Fprintf(&b, "overlaps %s %s\n", q, b01(p.Overlaps(q)))
 		}
-	case "addrport":
+	case "apstring":
 		ap, err := netip.ParseAddrPort(arg(w, 0))
 		if err != nil {
 			return "error " + err.Error() + "\n", true
@@ -124,6 +124,20 @@ func want(kind string, in []byte) (string, bool) {
 			return "err " + err + "\n", true
 		}
 		fmt.Fprintf(&b, "%s\n", p.String())
+	case "addrport":
+		ap, err := netip.ParseAddrPort(arg(w, 0))
+		if err != nil {
+			return "err\n", true
+		}
+		fmt.Fprintf(&b, "ok %s\n", ap)
+	case "from16":
+		bb, err := hex.DecodeString(arg(w, 0))
+		if err != nil || len(bb) != 16 {
+			return "err bad input\n", true
+		}
+		var a16 [16]byte
+		copy(a16[:], bb)
+		fmt.Fprintf(&b, "%s\n", netip.AddrFrom16(a16).String())
 	case "aprefix":
 		a, err := addrSpec(arg(w, 0))
 		if err != "" {
