@@ -596,7 +596,7 @@ fn hex_digit(c: UInt8) -> Int {
 
 /// uriDecode: percent escapes decoded, surrounding spaces trimmed, inner
 /// spaces an error; secret names the key whose value must not be shown.
-fn uri_decode(raw: Str, secret: Str) -> Str ! Str {
+pub fn uri_decode(raw: Str, secret: Str) -> Str ! Str {
   let fail = fn(secret_text: Str, public_text: Str) -> Str { if secret.is_empty() { public_text } else { secret_text } }
   let b = raw.bytes()
   var out = BytesBuilder.with_capacity(b.len())

@@ -1754,3 +1754,32 @@ test "a nested array parameter is a multi-dimensional literal" {
   expect(array_elem(t)) == "{{\"x y\",\"q\\\"\"}}"
   expect(decode_text(1009, array_elem(t))) == t
 }
+// go: TestParseConfigErrorsRedactQueryCredentials
+test "a refused connection string does not print its password" {
+  // pgconn redacts a password given as a URI query parameter; the refused
+  // strings here are pgconn's own redaction corpus.
+  let dsns = [
+    "postgres://host/db?password=supersecret&zzz",
+    "postgres://host/db?sslpassword=supersecret&zzz",
+    "postgres://host/db?password=supersecret&sslmode=invalid",
+    "postgres://host/db?pass%77ord=supersecret&sslmode=invalid",
+    "postgres://host/db?%70assword=supersecret&zzz",
+    "postgres://host/db?sslpass%77ord=supersecret&zzz",
+    "postgres://host/db?password=super secretpart",
+    "postgres://[foo?bar]/db?password=supersecret&sslmode=invalid",
+    "postgres://host:5432/db?application_name=me@example.com&password=supersecret&sslmode=invalid",
+    "postgres://host/db?options=-cfoo@bar&password=supersecret&sslmode=invalid",
+    "postgres://user:supersecret@host:5432/db?tag=x@y&password=secretpart&sslmode=invalid",
+    "postgres://a@user:supersecret:secretpart@host/db",
+  ]
+  for dsn in dsns {
+    let msg = match config(dsn) {
+      Ok(_) => fault("${dsn}: parsed")
+      Err(e) => e.display()
+    }
+    if msg.contains("supersecret") || msg.contains("secretpart") {
+      fault("${dsn}: ${msg}")
+    }
+  }
+}
+

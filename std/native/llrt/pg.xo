@@ -90,8 +90,48 @@ fn config_key(k: Str) -> Bool {
 
 fn param_err(msg: Str) -> sql.SqlErr { sql.SqlErr.Param(msg: msg) }
 
+/// The DSN's passwords removed from an error's text, as pgconn's
+/// ParseConfigError redacts them (a password in userinfo, and the value of
+/// a password or sslpassword query parameter, each in the spelling the
+/// user wrote, percent-decoded keys included).
+fn redact(dsn: Str, msg: Str) -> Str {
+  var out = msg
+  let rest = match dsn.find("://") {
+    Some(i) => dsn[i + 3..]
+    None => return out
+  }
+  let end = match rest.find("/") {
+    Some(i) => i
+    None => rest.len()
+  }
+  let auth = rest[0..end]
+  if let Some(at) = auth.rfind("@") {
+    let ui = auth[0..at]
+    if let Some(c) = ui.find(":") {
+      let pw = ui[c + 1..]
+      if !pw.is_empty() {
+        out = out.replace(pw, "xxxxx")
+      }
+    }
+  }
+  if let Some(q) = rest.find("?") {
+    for pair in rest[q + 1..].split("&") {
+      if let Some(eq) = pair.find("=") {
+        let key = pgwire.uri_decode(pair[0..eq], "").ok() ?? pair[0..eq]
+        if key == "password" || key == "sslpassword" {
+          let val = pair[eq + 1..]
+          if !val.is_empty() {
+            out = out.replace(val, "xxxxx")
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
 pub fn config(dsn: Str) -> Config ! sql.SqlErr {
-  let s = pgwire.parse_dsn(dsn).map_err(fn(e) { param_err("cannot parse the connection string: ${e}") })?
+  let s = pgwire.parse_dsn(dsn).map_err(fn(e) { param_err("cannot parse the connection string: ${redact(dsn, e)}") })?
   for k in s.keys() {
     if file_key(k) {
       return Err(param_err("${k}: pass certificates with open's roots argument and secrets in the connection string; no file is read"))
@@ -107,9 +147,9 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
     if p.is_empty() {
       ports.push(5432)
     } else {
-      let n = Int.parse(p).or_err(param_err("invalid port: ${p.quote()}"))?
+      let n = Int.parse(p).or_err(param_err("invalid port: ${redact(dsn, p).quote()}"))?
       if n < 1 || n > 65535 {
-        return Err(param_err("invalid port: ${p.quote()}"))
+        return Err(param_err("invalid port: ${redact(dsn, p).quote()}"))
       }
       ports.push(n)
     }
