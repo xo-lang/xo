@@ -1,5 +1,15 @@
 # std/textproto changes
 
+## 2026-12-08: test: Go's net/textproto tests run through std/textproto (task #1754)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1754 (gotestparity: 1 of 23 named, 22 missing, 1 case)
+- Go reference: Go 1.26.11's net/textproto tests (canonicalHeaderKeyTests, the reader, writer, MIME header and multiple-values tests) through internal/goref/textproto
+- Test: internal/stdtest/testdata/corpus/textprotorestgotests, 559 cases passing on arm64 and LLVM; gotestparity now reports 23 of 23 tests named. 20 tests run as rows; TestReadDotLines and TestReadDotBytes run their first block (their second call returns lines together with ErrUnexpectedEOF, which a std TextErr result cannot carry); TestReaderUpcomingHeaderKeys, TestReadMIMEHeaderAllocations and TestReadMIMEHeaderShortLimitLongLine are cited in the corpus header (an unexported function, allocation counts, an internal read limit)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-05: the full reader API in the Go reference property (task #1505)
 
 - Kind: test

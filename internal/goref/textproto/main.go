@@ -92,6 +92,21 @@ func answer(kind, in string) (string, bool) {
 			return hex.EncodeToString([]byte("err")), true
 		}
 		return hex.EncodeToString([]byte("ok " + hex.EncodeToString([]byte(v)))), true
+	case "resperr":
+		f := strings.SplitN(in, "\n", 2)
+		if len(f) != 2 {
+			return "", false
+		}
+		n, err := strconv.Atoi(f[0])
+		if err != nil {
+			return "", false
+		}
+		r := textproto.NewReader(bufio.NewReader(strings.NewReader(f[1])))
+		_, _, rerr := r.ReadResponse(n)
+		if rerr != nil {
+			return hex.EncodeToString([]byte(rerr.Error())), true
+		}
+		return hex.EncodeToString([]byte("ok")), true
 	case "code", "resp":
 		f := strings.SplitN(in, "\n", 2)
 		if len(f) != 2 {
