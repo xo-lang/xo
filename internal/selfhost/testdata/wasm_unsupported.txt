@@ -22,6 +22,7 @@
 cmd_inherit # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.exec)
 conn_close_write # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 copy_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
+grpc_connect # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_creds # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_status_md # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_stopper # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets

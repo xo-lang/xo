@@ -6745,3 +6745,120 @@ test "an invalid response trailer fails the body's read, as x/net/http2's TestTr
   expect(h2_trailer_case(os.net, ["", "bad"], false)) == "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name \"\""
   expect(h2_trailer_case(os.net, ["x", "has\nnewline"], false)) == "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid header field value for \"x\""
 }
+
+// ADR 0802 item 4: Client.h2_connect makes an HTTP/2 connection ready
+// with no request (grpc-go's Dial WithBlock, TestDialWaitsForServerSettings):
+// it returns once the server's SETTINGS came, and the next request takes
+// that connection (one accept, its first stream is 1).
+test "h2_connect returns once the server's SETTINGS came, and the next request shares the connection (ADR 0802)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      accepts.add(1)
+      // a second connection, if the client made one, is counted; this accept starts only now, so the
+      // first connection cannot go to it
+      s.spawn_background(fn() {
+        if l.accept().is_ok() {
+          accepts.add(1)
+        }
+      })
+      var got = b""
+      // the client's preface and SETTINGS come first, no HEADERS
+      while got.len() < 24 + 9 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+      }
+      expect(h2_headers_count(got)) == 0
+      c.write(b"\x00\x00\x00\x04\x00\x00\x00\x00\x00").or_fault("settings")
+      while h2_headers_count(got) < 1 {
+        match c.read(65536).or_fault("read") {
+          Some(p) => { got = got + p }
+          None => { return }
+        }
+      }
+      c.write(h2_frame_of(1, 4, 1, b"\x88") + h2_frame_of(0, 1, 1, b"ok")).or_fault("answer")
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${l.addr()}"
+    let cr = match c.h2_connect(base) {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+    expect(cr) == "ok"
+    let r = match c.send(http.new_request("GET", base + "/a")) {
+      Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+      Err(e) => e.display()
+    }
+    expect(r) == "200 ok"
+    expect(accepts.get()) == 1
+  }
+}
+
+// grpc-go TestDialWaitsForServerSettingsAndFails: a server that never
+// sends SETTINGS fails h2_connect with Timeout within the client's timeout.
+test "h2_connect fails with Timeout when the server sends no SETTINGS (ADR 0802)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.read(65536).ignore_err("the preface")
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(os.net, timeout: 300ms).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let r = c.h2_connect("http://${l.addr()}")
+    expect(r is Err(http.ClientErr.Timeout)) == true
+  }
+}
+
+// The race behind a gate failure on 2026-12-08 (conns_per_host 1, 2 dials):
+// a request's shared_take found no connection, the first request's dial
+// then registered its connection and dropped its dial record, and the
+// request, seeing no dial in flight, dialed a second one. Many concurrent
+// first requests over fresh clients widen that window; each client must
+// dial once.
+test "concurrent first requests share one dial with conns_per_host 1 (shared_or_dial race)" uses (net, clock) {
+  var r = http.router()
+  r.handle("/slow", fn(_req: http.Request) uses clock {
+    os.clock.sleep(20ms)
+    http.text(200, "ok")
+  })
+  var dials_per_server: List[Int] = []
+  // a server of its own each round: the shared HTTP/2 connections are the
+  // process's, keyed by host, so a second round to one server reuses
+  for _ in 0..20 {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let url = "http://${hs.addr()}/slow"
+      let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_h2_config(http.H2Config{conns_per_host: 1})
+      let dials = Mutex[Int].new(0)
+      let on = fn(e: http.TraceEvent) uses sync {
+        if let http.TraceEvent.GotConn(reused: false, ..) = e {
+          dials.with(fn(var d) { d += 1 })
+        }
+      }
+      var oks = 0
+      scope cs {
+        let ts = (0..32).to_list().map(fn(_i) {
+          cs.spawn(fn() -> Bool {
+            c.send(http.new_request("GET", url).with_trace(on)).is_ok()
+          })
+        })
+        for t in ts {
+          if t.await {
+            oks += 1
+          }
+        }
+      }
+      expect(oks) == 32
+      dials_per_server.push(dials.with_read(fn(d) { d }))
+    }
+  }
+  expect(dials_per_server.filter(fn(d) { d != 1 })) == []
+}

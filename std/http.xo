@@ -753,6 +753,14 @@ fn (c: Client) with_protocols(p: Set[Protocol]) -> Client
 fn (c: Client) with_h2_config(cfg: H2Config) -> Client
 /// The client's HTTP/2 settings: the defaults when none were set.
 fn (c: Client) h2_config() -> H2Config
+/// An HTTP/2 connection to url's host made ready with no request (ADR
+/// 0802 item 4, grpc-go's Dial with WithBlock): one the client shares
+/// with the host's requests is taken, or dialed, and the call returns once
+/// the server's SETTINGS came. It fails when the server does not take
+/// HTTP/2, and with Timeout when no SETTINGS come within timeout (the
+/// client's when None; the connection is then not used). Later requests
+/// to the host share the connection.
+fn (c: Client) h2_connect(url: Str, timeout: Duration? = None) -> () ! ClientErr uses net.dial
 /// The client's HTTP/2 connections pinged while idle too, as Go's http2
 /// Transport pings a connection with no stream after ReadIdleTimeout:
 /// a task in tasks takes each idle connection whose read silence reached

@@ -1,0 +1,54 @@
+// gRPC Client.connect (decision 0802 item 4): with_connect_params sets the
+// backoff and the least attempt time, connect returns once the server sent
+// its SETTINGS and the next call shares that connection; against a listener
+// that takes the connection and never answers, connect fails with
+// DeadlineExceeded; reset_connect_backoff lets the next attempt start at once.
+use std/grpc
+use std/http
+
+fn main(os: Os) {
+  var srv = grpc.server(os.clock)
+  srv.unary("/t.S/Echo", fn(_call, req) -> Bytes ! grpc.Status { Ok(req) })
+  match (os.net.listen("127.0.0.1:0"), os.net.listen("127.0.0.1:0")) {
+    (Ok(l), Ok(mute)) => {
+      let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+      scope s {
+        s.spawn_background(fn() {
+          hs.serve().ignore_err("the program ends the server")
+        })
+        s.spawn_background(fn() {
+          // takes each connection and never sends SETTINGS
+          while true {
+            let c = match mute.accept() {
+              Ok(c) => c
+              Err(_) => { return }
+            }
+            s.spawn_background(fn() {
+              c.read(65536).ignore_err("the preface")
+              c.read(65536).ignore_err("the client closes")
+            })
+          }
+        })
+        let params = grpc.ConnectParams{backoff: grpc.Backoff{base_delay: 50ms, multiplier: 1.6, jitter: 0.0, max_delay: 200ms}, min_connect_timeout: 100ms}
+        let hc = http.client(os.net, timeout: 10s)
+        let c = grpc.client(hc, "http://${hs.addr()}").with_connect_params(params)
+        match c.connect(os.clock, 5s) {
+          Ok(_) => os.stdio.println("connect: ok")
+          Err(e) => os.stdio.println("connect: ${e}")
+        }
+        match c.unary("/t.S/Echo", b"hi") {
+          Ok(b) => os.stdio.println("echo: ${b.to_str_lossy()}")
+          Err(e) => os.stdio.println("echo: ${e}")
+        }
+        let m = grpc.client(hc, "http://${mute.addr()}").with_connect_params(params)
+        match m.connect(os.clock, 400ms) {
+          Ok(_) => os.stdio.println("mute: ok")
+          Err(e) => os.stdio.println("mute: ${e.code == grpc.Code.DeadlineExceeded} ${e.message}")
+        }
+        m.reset_connect_backoff()
+        os.stdio.println("reset")
+      }
+    }
+    _ => os.stdio.println("listen failed")
+  }
+}

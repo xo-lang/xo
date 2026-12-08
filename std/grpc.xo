@@ -1070,6 +1070,26 @@ pub struct Client {
   pub call_authority: Str = ""
   /// the connections that check a call authority, one client per authority, shared by the copies of the client
   checked: Mutex[Map[Str, http.Client]] = Mutex.new({})
+  /// with_connect_params (ADR 0802 item 4), and connect's failed attempts since the last success or
+  /// reset_connect_backoff, shared by the copies of the client
+  pub connect_params: ConnectParams = ConnectParams{}
+  conn_fails: Atomic[Int] = Atomic[Int].new(0)
+}
+
+/// grpc-go's backoff.Config: the wait after n failed connect attempts is base_delay x multiplier^n, at most
+/// max_delay, spread by plus or minus jitter of itself (backoff.DefaultConfig: 1 s, 1.6, 0.2, 120 s).
+pub struct Backoff {
+  pub base_delay: Duration = 1s
+  pub multiplier: Float = 1.6
+  pub jitter: Float = 0.2
+  pub max_delay: Duration = 120s
+}
+
+/// grpc-go's ConnectParams (WithConnectParams): the backoff between connect attempts, and the least time one
+/// attempt gets (MinConnectTimeout, 20 s).
+pub struct ConnectParams {
+  pub backoff: Backoff = Backoff{}
+  pub min_connect_timeout: Duration = 20s
 }
 
 /// The client sending md with every call (grpc-go's WithDefaultCallOptions with metadata): a call's own metadata
@@ -1884,6 +1904,92 @@ pub fn (c: Client) with_service_config(cfg: ServiceConfig, clock: Clock, rand: R
 /// The client without retries (grpc-go's WithDisableRetry); timeouts and limits of its service config still apply.
 pub fn (c: Client) with_disable_retry() -> Client {
   c with {retry_off: true}
+}
+
+/// The client's connect backoff and least attempt time (grpc-go's WithConnectParams; ADR 0802 item 4).
+pub fn (c: Client) with_connect_params(p: ConnectParams) -> Client {
+  c with {connect_params: p}
+}
+
+/// The wait after n failed connect attempts (grpc-go's backoff.Exponential): base_delay for none, else
+/// base_delay x multiplier^n up to max_delay, its jitter drawn from the client's rand when it has one
+/// (with_service_config's).
+fn (c: Client) connect_delay(n: Int) -> Duration {
+  let b = c.connect_params.backoff
+  if n == 0 {
+    return b.base_delay
+  }
+  let max = Float(b.max_delay.nanos())
+  var cur = Float(b.base_delay.nanos())
+  var k = n
+  while cur < max && k > 0 {
+    cur = cur * b.multiplier
+    k -= 1
+  }
+  if cur > max {
+    cur = max
+  }
+  if !c.draw.is_empty() && b.jitter > 0.0 {
+    let r = Float(c.draw[0](1000000)) / 1000000.0
+    cur = cur * (1.0 + b.jitter * (r * 2.0 - 1.0))
+  }
+  Duration.from_nanos(if cur < 0.0 { 0 } else { Int(cur) })
+}
+
+/// Connects before the first call (grpc-go's Dial with WithBlock and a timeout; ADR 0802 item 4): an HTTP/2
+/// connection to the client's target, ready once the server's SETTINGS came, which the calls then share. An
+/// attempt gets the larger of min_connect_timeout and its backoff; a failed one waits out the backoff (from its
+/// start) and tries again. It fails with DeadlineExceeded "context deadline exceeded" once timeout passes, and
+/// with Canceled when its task is canceled.
+pub fn (c: Client) connect(clock: Clock, timeout: Duration) -> () ! Status uses (net.dial, clock) {
+  let start = clock.now()
+  let expired = status_new(Code.DeadlineExceeded, "context deadline exceeded")
+  if timeout <= 0s {
+    return Err(expired)
+  }
+  while true {
+    if task.is_canceled() {
+      return Err(status_new(Code.Canceled, "context canceled"))
+    }
+    let left = timeout - (clock.now() - start)
+    if left <= 0s {
+      return Err(expired)
+    }
+    let n = c.conn_fails.get()
+    let back = c.connect_delay(n)
+    var at = if back > c.connect_params.min_connect_timeout { back } else { c.connect_params.min_connect_timeout }
+    if at > left {
+      at = left
+    }
+    let t0 = clock.now()
+    match c.http.h2_connect(c.base, Some(at)) {
+      Ok(_) => {
+        c.conn_fails.set(0)
+        return Ok(())
+      }
+      Err(http.ClientErr.Canceled) => return Err(status_new(Code.Canceled, "context canceled"))
+      Err(_) => {
+        // this failure counted; its backoff is the one for the failures before it
+        let back2 = c.connect_delay(c.conn_fails.add(1) - 1)
+        // the rest of the backoff, from the attempt's start
+        let wait = back2 - (clock.now() - t0)
+        let left2 = timeout - (clock.now() - start)
+        if left2 <= 0s || wait >= left2 {
+          return Err(expired)
+        }
+        if wait > 0s {
+          clock.sleep(wait)
+        }
+      }
+    }
+  }
+  Err(expired)
+}
+
+/// Lets the next connect attempt start at once (grpc-go's ResetConnectBackoff): the failed attempts are
+/// forgotten.
+pub fn (c: Client) reset_connect_backoff() {
+  c.conn_fails.set(0)
 }
 
 /// The most attempts a retry policy may ask (grpc-go's WithMaxCallAttempts; 5 by default, below 2 is 5).

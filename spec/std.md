@@ -2570,6 +2570,7 @@ interface CookieStore[fx: Effects] {                          // cookiejar.Jar i
 fn (c: Client) with_protocols(p: Set[Protocol]) -> Client  // Go's Transport.Protocols (4.6, decision 0434)
 fn (c: Client) with_h2_config(cfg: H2Config) -> Client     // Go's Transport.HTTP2 (4.6)
 fn (c: Client) h2_config() -> H2Config   // its HTTP/2 settings, the defaults when none were set
+fn (c: Client) h2_connect(url: Str, timeout: Duration? = None) -> () ! ClientErr uses net.dial   // an HTTP/2 connection to url's host ready (the server's SETTINGS came), no request; later requests share it (ADR 0802 item 4)
 fn (c: Client) with_idle_pings(tasks: task.Group, clock: Clock) -> Client uses clock  // idle HTTP/2 connections pinged too (Go's ReadIdleTimeout)
 fn (r: Request) with_timeout(d: Duration) -> Request       // decision 0404
 fn (r: Request) with_idle_timeout(d: Duration) -> Request  // decision 0404
@@ -11747,6 +11748,12 @@ struct RetryThrottling { max_tokens: Float, token_ratio: Float }
 fn service_config_json(text: Str) -> ServiceConfig ! Str          // grpc-go's JSON and its validation
 fn (c: Client) with_service_config(cfg: ServiceConfig, clock: Clock, rand: Rand) -> Client   // WithDefaultServiceConfig
 fn (c: Client) with_disable_retry() -> Client
+// connecting before the first call (decision 0802 item 4)
+struct Backoff { base_delay: Duration = 1s, multiplier: Float = 1.6, jitter: Float = 0.2, max_delay: Duration = 120s }   // backoff.DefaultConfig
+struct ConnectParams { backoff: Backoff = Backoff{}, min_connect_timeout: Duration = 20s }
+fn (c: Client) with_connect_params(p: ConnectParams) -> Client   // WithConnectParams
+fn (c: Client) connect(clock: Clock, timeout: Duration) -> () ! Status uses (net.dial, clock)   // Dial with WithBlock: the connection ready once the server's SETTINGS came; each attempt gets max(min_connect_timeout, its backoff), a failed one waits out the backoff; DeadlineExceeded when timeout passes
+fn (c: Client) reset_connect_backoff()                         // ResetConnectBackoff: the next attempt starts at once
 enum Balancer { PickFirst, RoundRobin }                         // grpc-go's pick_first and round_robin (decision 0707)
 fn (c: Client) with_balancer(b: Balancer) -> Client            // PickFirst by default; a service config's balancer wins
 fn (c: Client) with_addrs(addrs: List[Str]) -> Client          // manual resolver: "host:port" or "unix:PATH" each

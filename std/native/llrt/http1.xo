@@ -3410,13 +3410,13 @@ fn h2_trace_head(r: rthttp.CResp, var x: H2X, tr: List[fn(Int, Str) uses sync]) 
 
 /// An HTTP/2 exchange on r: whole (h2_exchange), or for a stream up to
 /// the response's head, kept open (Some) unless it failed or ended there.
-fn h2_run(r: rthttp.CResp, stream: Bool, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, src: List[fn(Int) -> BodyPart uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], tr: List[fn(Int, Str) uses sync] = []) -> H2X? {
+fn h2_run(r: rthttp.CResp, stream: Bool, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, src: List[fn(Int) -> BodyPart uses sync] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], tr: List[fn(Int, Str) uses sync] = [], connect: Bool = false) -> H2X? {
   if hclient.h2_shared(r) {
     // a stream of a shared connection (ADR 0803): no source (client_do's
     // share); a streamed one returns after the head, and h2_pump,
     // h2_cancel and h2_done go on with it (sh_pump, sh_cancel, sh_end)
     if !stream {
-      h2_shared_exchange(r, method, target, host, names, values, bn, tr, src)
+      h2_shared_exchange(r, method, target, host, names, values, bn, tr, src, connect: connect)
       return None
     }
     let (id, _pk) = sh_begin(r, method, target, host, names, values, bn, tr, true, src)
@@ -3456,6 +3456,9 @@ fn h2_run(r: rthttp.CResp, stream: Bool, method: Str, target: Str, host: Str, na
 pub const H2_TO_END: Int = 0
 pub const H2_TO_HEAD: Int = 1
 pub const H2_TO_DATA: Int = 2
+/// a connect's pseudo stream (ADR 0802 item 4): until the peer's first
+/// SETTINGS was read
+pub const H2_TO_SEEN: Int = 3
 
 /// h2_exchange's start: the connection's state taken from the pool and
 /// the request's header frames sent.
@@ -3879,6 +3882,8 @@ struct H2Sh {
   rd_at: Int = 0
   ping_sent: Bool = false
   ping_dl: Int = 0
+  /// the peer's first SETTINGS was read (a connect's H2_TO_SEEN)
+  peer_set: Bool = false
 }
 
 const SH_DONE = 0
@@ -4053,6 +4058,7 @@ fn sh_frame(var sh: H2Sh, me: Int, f: Str, pc: Int) {
   }
   let delta = sh.st.peer_win - pw
   if ty == H2T_SETTINGS && (flags & H2F_ACK) == 0 && ok {
+    sh.peer_set = true
     var j = 0
     while j < sh.xs.len() {
       if j != i && delta != 0 {
@@ -4122,15 +4128,15 @@ fn sh_of(r: rthttp.CResp) -> Mutex[H2Sh]? {
 
 /// A whole buffered exchange as a stream of r's shared connection:
 /// sh_begin, h2_sh_loop until it ends, sh_end.
-fn h2_shared_exchange(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, tr: List[fn(Int, Str) uses sync], src: List[fn(Int) -> BodyPart uses sync] = []) {
+fn h2_shared_exchange(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, tr: List[fn(Int, Str) uses sync], src: List[fn(Int) -> BodyPart uses sync] = [], connect: Bool = false) {
   // a park taken before the lock: with an owner there, sh_begin parks the
   // stream in its own hold and the loop starts with the wait
   let park = if src.is_empty() { hclient.park_mine() } else { 0 }
-  let (id, parked) = sh_begin(r, method, target, host, names, values, bn, tr, false, src, park: park)
-  if id <= 0 {
+  let (id, parked) = sh_begin(r, method, target, host, names, values, bn, tr, false, src, park: park, connect: connect)
+  if id == 0 || id < -1 || id == -1 && !connect {
     return
   }
-  match h2_sh_loop(r, sh_m(r), id, hclient.h2_pc(r), H2_TO_END, src, take: true, parked: if parked { park } else { 0 }) {
+  match h2_sh_loop(r, sh_m(r), id, hclient.h2_pc(r), if connect { H2_TO_SEEN } else { H2_TO_END }, src, take: true, parked: if parked { park } else { 0 }) {
     Some(x) => sh_finish(r, x, tr)
     None => sh_end(r, id, tr)
   }
@@ -4139,12 +4145,18 @@ fn h2_shared_exchange(r: rthttp.CResp, method: Str, target: Str, host: Str, name
 /// The H2Sh of r's shared connection (published, or r's own new one).
 fn sh_m(r: rthttp.CResp) -> Mutex[H2Sh] { sh_of(r).or_fault("http2: a shared stream without its connection's state") }
 
+/// A connect's pseudo stream (ADR 0802 item 4): id -1, no request, live
+/// until the peer's SETTINGS or the connection's failure.
+fn h2x_connect(blank: H2State) -> H2X {
+  H2X{st: blank, method: "", body: "", off: 0, close: false, out: "", res: CC_OK, why: "", broken: false, goaway: false, goaway_last: 0, goaway_code: 0, goaway_debug: "", id: -1, swin: 0, sin_avail: 0, sin_unsent: 0, headers: false, ended: false, seen: false, refused: false, hb: "", hb_on: false, hb_flags: 0, hb_sid: 0, dec: false, status: 0}
+}
+
 /// Starts r's stream on its shared connection: its HEADERS queued (in
 /// stream id order, under the lock) and the owner's read kicked, a new
 /// connection published. Its stream id, or 0 when it ended at once (r
 /// finished, or set for a retry: hclient.h2_end_shared). streamed: a
 /// response read on by h2_pump (its stream window credited as it is read).
-fn sh_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, tr: List[fn(Int, Str) uses sync], streamed: Bool, src: List[fn(Int) -> BodyPart uses sync] = [], park: Int = 0) -> (Int, Bool) {
+fn sh_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[Str], values: List[Str], bn: Int, tr: List[fn(Int, Str) uses sync], streamed: Bool, src: List[fn(Int) -> BodyPart uses sync] = [], park: Int = 0, connect: Bool = false) -> (Int, Bool) {
   let fresh = hclient.h2_share_new(r)
   let m0 = if fresh { Some(Mutex.new(H2Sh{st: h2_state(hclient.h2_dtable(r, hpack.TABLE), hclient.h2_cwin(r, 1073741824)), blank: h2_state(0, 0), xs: [], owner: 0, kicked: false, out: "", hb_sid: 0, dead: false})) } else { sh_of(r) }
   if m0.is_none() {
@@ -4162,7 +4174,14 @@ fn sh_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[St
   }
   let (id, why, parked) = sh_with(pc, m, fn(var sh: H2Sh) -> (Int, Str, Bool) {
     if sh.dead {
-      return (-1, "", false)
+      return (-2, "", false)
+    }
+    if connect {
+      // a connect (ADR 0802 item 4): a pseudo stream, id -1, that sends
+      // nothing and waits for the peer's SETTINGS (h2_sh_loop H2_TO_SEEN)
+      let pre = park != 0 && sh.owner != 0 && !sh.peer_set
+      sh.xs.push(H2Strm{x: h2x_connect(sh.blank), rec: rec, park: if pre { park } else { 0 }, stop: H2_TO_SEEN})
+      return (-1, "", pre)
     }
     let s0 = sh.st
     sh.st = sh.blank
@@ -4196,7 +4215,7 @@ fn sh_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[St
     hclient.h2_end_shared(r, CC_ERR, why, false)
     return (0, false)
   }
-  if id < 0 {
+  if id == -2 {
     // the connection died since this request took it: a new one
     hclient.h2_end_shared(r, CC_ERR, "", hclient.h2_pooled(r))
     return (0, false)
@@ -4204,8 +4223,10 @@ fn sh_begin(r: rthttp.CResp, method: Str, target: Str, host: Str, names: List[St
   if fresh {
     hclient.h2_share_publish(r, rt.any_of(m))
   }
-  hclient.trace(tr, hclient.TR_WROTE_HEADERS, "")
-  hclient.trace(tr, hclient.TR_WROTE_REQUEST, "")
+  if !connect {
+    hclient.trace(tr, hclient.TR_WROTE_HEADERS, "")
+    hclient.trace(tr, hclient.TR_WROTE_REQUEST, "")
+  }
   (id, parked)
 }
 
@@ -4222,7 +4243,8 @@ fn sh_end(r: rthttp.CResp, id: Int, tr: List[fn(Int, Str) uses sync]) {
 fn sh_take(var sh: H2Sh, i: Int, r: rthttp.CResp) -> H2X {
   let e = sh.xs[i].x
   sh.xs.remove_at(i)
-  if e.res == CC_OK && (e.pending() || !e.ended) {
+  // a connect's pseudo stream (id -1) has nothing to reset
+  if e.id > 0 && e.res == CC_OK && (e.pending() || !e.ended) {
     // h2_cancel's RST_STREAM CANCEL
     sh.out = push_be32(push_frame(sh.out, 4, H2T_RST, 0, e.id), 8)
     if sh.owner != 0 && !sh.kicked {
@@ -4380,7 +4402,7 @@ fn h2_sh_loop(r: rthttp.CResp, m: Mutex[H2Sh], id: Int, pc: Int, stop: Int, src:
       let x = sh.xs[i].x
       // the stream ended, or has what stop asked for (a streamed
       // response's head, or body bytes for its reader)
-      let enough = stop == H2_TO_HEAD && x.headers && !x.dec || stop == H2_TO_DATA && hclient.h2_body_n(r) > 0
+      let enough = stop == H2_TO_HEAD && x.headers && !x.dec || stop == H2_TO_DATA && hclient.h2_body_n(r) > 0 || stop == H2_TO_SEEN && sh.peer_set
       if !sh_live(x) || enough {
         sh.xs[i].park = 0
         if sh.owner == 0 && !sh.out.is_empty() {
@@ -4485,7 +4507,13 @@ fn h2_sh_loop(r: rthttp.CResp, m: Mutex[H2Sh], id: Int, pc: Int, stop: Int, src:
           return
         }
         x.res = res
-        sh.out = push_be32(push_frame(sh.out, 4, H2T_RST, 0, x.id), 8)
+        if x.id > 0 {
+          sh.out = push_be32(push_frame(sh.out, 4, H2T_RST, 0, x.id), 8)
+        } else if x.id == -1 {
+          // a connect that saw no SETTINGS in time: the connection is not
+          // used (grpc-go closes a transport whose preface did not come)
+          hclient.shared_mark(pc, true, false, false)
+        }
         sh.xs[i].x = x
         if sh.owner != 0 {
           // the owner's read ends so it sends the reset (h2_kick does not
@@ -4496,7 +4524,7 @@ fn h2_sh_loop(r: rthttp.CResp, m: Mutex[H2Sh], id: Int, pc: Int, stop: Int, src:
       })
       continue
     }
-    if !o.is_empty() {
+    if !o.is_empty() || hclient.h2_out_pending(r) {
       let _w = hclient.h2_write(r, o)
     }
     var armed = false
@@ -4558,7 +4586,13 @@ fn h2_sh_loop(r: rthttp.CResp, m: Mutex[H2Sh], id: Int, pc: Int, stop: Int, src:
           // this stream's deadline or task: it alone ends (reset)
           if sh_live(x) {
             x.res = c
-            sh.out = push_be32(push_frame(sh.out, 4, H2T_RST, 0, x.id), 8)
+            if x.id > 0 {
+              sh.out = push_be32(push_frame(sh.out, 4, H2T_RST, 0, x.id), 8)
+            } else if x.id == -1 {
+              // a connect that saw no SETTINGS in time: the connection is not
+              // used (grpc-go closes a transport whose preface did not come)
+              hclient.shared_mark(pc, true, false, false)
+            }
             sh.xs[i].x = x
           }
           return
@@ -5916,7 +5950,7 @@ fn h2cfg_with_list(cfg: List[Int], max_head: Int) -> List[Int] {
 }
 
 /// defaultCheckRedirect, the headers a redirect drops, refererForURL).
-pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0) -> CResult {
+pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: Bytes, timeout: Int, roots: rthttp.Roots, lists: Str, max_redirects: Int = 10, stream: Bool = false, src0: List[fn(Int) -> BodyPart uses sync] = [], duplex: List[fn(fn() -> () uses sync) uses sync] = [], h2c: Bool = false, alpn: List[Str] = [], tnames: Str = "", tfn: List[fn() -> List[Str]] = [], h2cfg: List[Int] = [], expect: Int = 0, proxy: List[fn(Str) -> Str] = [], jar_get: List[fn(Str) -> Str] = [], jar_put: List[fn(Str, List[Str])] = [], max_idle: Int = 0, tr: List[fn(Int, Str) uses sync] = [], dial_addr: Str = "", max_head: Int = 0, connect_only: Bool = false) -> CResult {
   // the response head cap: Client.with_max_response_header_bytes, MAX_HEAD
   // when 0 (Go's Transport.MaxResponseHeaderBytes; decision #764)
   let head_cap = if max_head > 0 { max_head } else { MAX_HEAD }
@@ -6202,6 +6236,20 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       // stream over HTTP/2 (decision 0404 stage B2): the exchange kept open
       // after the head
       var h2x: H2X? = None
+      if connect_only {
+        // ADR 0802 item 4: an HTTP/2 connection to u's host, ready once the
+        // server's SETTINGS came (grpc-go's Dial WithBlock); no request
+        if !hclient.h2(r) || !hclient.h2_shared(r) {
+          hclient.cl_close(r)
+          return cfail(4, op + " " + go_quote(strip_password(raw)) + ": http2: the server did not take an HTTP/2 connection")
+        }
+        let _c = h2_run(r, false, "", "", "", [], [], 0, connect: true)
+        let cerr = hclient.err(r)
+        if cerr != 0 {
+          return cfail(cerr, hclient.msg(r)) with {tls: hclient.tls_fail(r)}
+        }
+        return CResult{err: 0, msg: "", status: 0, headers: [], body: b""}
+      }
       if hclient.h2(r) {
         h2x = h2_run(r, stream, method, target_of, sent_host, hk, hv, body.len(), src, tnames, tfn, tr)
         if hclient.retry(r) && !src.is_empty() {

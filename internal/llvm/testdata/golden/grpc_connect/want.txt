@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+connect: ok
+echo: hi
+mute: true context deadline exceeded
+reset
+--- stderr

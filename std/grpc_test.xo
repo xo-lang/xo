@@ -2288,24 +2288,19 @@ test "std/grpc's client reads a raw HTTP/2 response as grpc-go's does (task #151
 // test it ports; the tests std/grpc cannot answer are listed, with the std
 // function each lacks, in std/evidence/grpc/gotests/skipped.txt.
 //
-// The 38 tests std/grpc still cannot answer, one reason each (task #1782);
+// The 25 tests std/grpc still cannot answer, one reason each (task #1782);
 // the same rows are in std/evidence/grpc/gotests/skipped.txt.
 //
-// Decision 0802 items 4 to 6 are not on main yet (they wait for the
-// 0.60.0 seed's std/http closure). Item 4, connecting and backoff:
-// no connect-time preface handling, connection backoff,
-// with_connect_params, reset_connect_backoff or dial with a timeout or
-// context; connections are http.Client's, made per call.
-// go: TestNewClientWithMultipleBackendsNotSendingServerPreface, TestCloseConnectionWhenServerPrefaceNotReceived, TestBackoffWhenNoServerPrefaceReceived, TestWithConnectParams, TestConnectParamsWithMinConnectTimeout, TestResetConnectBackoff, TestDialWithTimeout, TestDialWaitsForServerSettings, TestDialWaitsForServerSettingsAndFails, TestDialContextCancel, TestDialContextFailFast
+// Decision 0802 item 4 (Client.connect, with_connect_params,
+// reset_connect_backoff): connect waits for one target's SETTINGS, with no
+// connection state per balancer address, and retries every failed
+// attempt until its timeout (no FailOnNonTempDialError).
+// go: TestNewClientWithMultipleBackendsNotSendingServerPreface, TestDialContextFailFast
 //
-// Item 5, server stop: no stop or graceful stop (std/http.Server ends
-// with its scope), and no stream workers.
-// go: TestStopBeforeServe, TestGracefulStop, TestServer_GracefulStopWaits, TestServer_WaitForHandlers, TestStreamWorkers_RPCsAndStop, TestStreamWorkers_GracefulStopAndStop
-//
-// Item 6, the strict HTTP/2 client: at MAX_CONCURRENT_STREAMS of 1
-// std/http's client dials a second connection, so a second handler can
-// start while the first runs.
-// go: TestServer_MaxHandlers
+// Item 5 (http.Stopper): Stop is the cancel of the serving scope, which
+// always waits for the handlers it cancels, and there are no stream
+// workers (NumStreamWorkers).
+// go: TestServer_WaitForHandlers, TestStreamWorkers_RPCsAndStop, TestStreamWorkers_GracefulStopAndStop
 //
 // Item 2's remaining tests are by design: a handler's own details
 // trailer, and Go's two protobuf APIs (Xo has one derive Proto).
@@ -2856,5 +2851,120 @@ test "a Stopper stops the server gracefully (TestStopBeforeServe, TestGracefulSt
     release.send(())
     expect(got.recv()) == Some(Ok(b""))
     let _ = done.recv()
+  }
+}
+
+// ADR 0802 item 4, grpc-go's TestDialWithTimeout and TestDialWaitsForServerSettings: connect returns once the
+// server's SETTINGS came, and the calls after it share that connection (one accept).
+test "connect makes the connection ready before the first call, which shares it (ADR 0802 item 4)" uses (net, clock) {
+  var srv = server(os.clock)
+  srv.unary("/s.S/Echo", fn(_call, req) -> Bytes ! Status { Ok(req) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() {
+      hs.serve().ignore_err("the test ends the server")
+    })
+    let c = client(http.client(os.net, timeout: 10s), "http://${hs.addr()}")
+    expect(c.connect(os.clock, 5s)) == Ok(())
+    expect(c.unary("/s.S/Echo", b"hi")) == Ok(b"hi")
+  }
+}
+
+// grpc-go's TestDialWaitsForServerSettingsAndFails, TestCloseConnectionWhenServerPrefaceNotReceived and
+// TestBackoffWhenNoServerPrefaceReceived: a server that takes the connection and never sends SETTINGS fails each
+// attempt after min_connect_timeout; the client backs off and tries again on a new connection, and connect fails
+// with DeadlineExceeded once its timeout passed.
+test "connect to a server that sends no SETTINGS backs off, dials again, and fails DeadlineExceeded (ADR 0802 item 4)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => { return }
+        }
+        accepts.add(1)
+        s.spawn_background(fn() {
+          while true {
+            match c.read(65536) {
+              Ok(Some(_)) => {}
+              _ => { return }
+            }
+          }
+        })
+      }
+    })
+    let p = ConnectParams{backoff: Backoff{base_delay: 50ms, multiplier: 1.0, jitter: 0.0, max_delay: 50ms}, min_connect_timeout: 150ms}
+    let c = client(http.client(os.net, timeout: 10s), "http://${l.addr()}").with_connect_params(p)
+    let t0 = os.clock.now()
+    expect(c.connect(os.clock, 1s)) == Err(status_new(Code.DeadlineExceeded, "context deadline exceeded"))
+    let took = os.clock.now() - t0
+    expect(took >= 900ms && took < 5s) == true
+    // every attempt took a new connection (the one without SETTINGS is not used again)
+    expect(accepts.get() >= 3) == true
+  }
+}
+
+// grpc-go's TestResetConnectBackoff: after failed attempts the next one waits out a long backoff; after
+// reset_connect_backoff it starts at once and gets min_connect_timeout.
+test "reset_connect_backoff lets the next connect start at once (ADR 0802 item 4)" uses (net, clock) {
+  var srv = server(os.clock)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = "${l.addr()}"
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  // a closed port first: attempts fail at once and back off 10 s
+  let p = ConnectParams{backoff: Backoff{base_delay: 10s, multiplier: 1.0, jitter: 0.0, max_delay: 10s}, min_connect_timeout: 1s}
+  let bad = client(http.client(os.net, timeout: 10s), "http://127.0.0.1:9").with_connect_params(p)
+  expect(bad.connect(os.clock, 200ms).map_err(fn(e: Status) { e.code })) == Err(Code.DeadlineExceeded)
+  // the same shared backoff state on a client of the live server: without the reset its first attempt would
+  // get 10 s, still within 2 s; the reset forgets the failures
+  let good = bad with {base: "http://${addr}"}
+  good.reset_connect_backoff()
+  scope s {
+    s.spawn_background(fn() {
+      hs.serve().ignore_err("the test ends the server")
+    })
+    expect(good.connect(os.clock, 2s)) == Ok(())
+  }
+}
+
+// grpc-go's TestWithConnectParams and TestConnectParamsWithMinConnectTimeout: the defaults are grpc-go's
+// backoff.DefaultConfig and a 20 s MinConnectTimeout, and with_connect_params keeps what it is given.
+test "with_connect_params keeps the backoff and least attempt time, grpc-go's defaults otherwise (ADR 0802 item 4)" uses net {
+  let c = client(http.client(os.net, timeout: 10s), "http://127.0.0.1:9")
+  expect(c.connect_params) == ConnectParams{backoff: Backoff{base_delay: 1s, multiplier: 1.6, jitter: 0.2, max_delay: 120s}, min_connect_timeout: 20s}
+  let p = ConnectParams{backoff: Backoff{base_delay: 2s, multiplier: 2.0, jitter: 0.0, max_delay: 30s}, min_connect_timeout: 1m}
+  expect(c.with_connect_params(p).connect_params) == p
+}
+
+// grpc-go's TestDialContextCancel: a connect whose task is canceled while it waits for SETTINGS ends at once (a
+// canceled task unwinds, core 7.5), not after its 30 s timeout.
+test "a connect canceled while it waits ends at once (ADR 0802 item 4)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => { return }
+        }
+        s.spawn_background(fn() {
+          c.read(65536).ignore_err("the preface; no SETTINGS ever")
+          c.read(65536).ignore_err("the client closes the connection")
+        })
+      }
+    })
+    let c = client(http.client(os.net, timeout: 10s), "http://${l.addr()}")
+    let t0 = os.clock.now()
+    scope inner {
+      inner.spawn(fn() {
+        c.connect(os.clock, 30s).ignore_err("canceled: the task unwinds")
+      })
+      os.clock.sleep(200ms)
+      inner.cancel()
+    }
+    expect(os.clock.now() - t0 < 5s) == true
   }
 }

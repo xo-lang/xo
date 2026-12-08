@@ -1,6 +1,6 @@
 # 0802: std/grpc API additions for grpc-go test parity
 
-Status: Accepted (owner, 2026-12-08, xw decision #786; all 8 items). Items 1 to 3 and 8 implemented (task #1720); items 4 to 7 after the 0.60.0 seed (task #1721)
+Status: Accepted (owner, 2026-12-08, xw decision #786; all 8 items). Items 1 to 3 and 8 implemented (task #1720); items 4, 5 and 7 implemented after the 0.60.0 seed (task #1721; item 4's connect takes a Clock, `connect(clock, timeout)`, as every std call that waits); item 6 replaced by ADR 0803 (task #1724)
 
 ## Context
 

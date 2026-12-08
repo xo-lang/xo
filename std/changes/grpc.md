@@ -1,5 +1,13 @@
 # std/grpc changes
 
+## 2026-12-08: feature: connect before the first call, with backoff (task #1721)
+
+- Kind: feature (decision 0802 item 4)
+- Commit: this push
+- Added: `Client.connect(clock, timeout)`, `with_connect_params`, `ConnectParams`, `Backoff` and `reset_connect_backoff`, over std/http's `Client.h2_connect`
+- Go reference: grpc-go v1.79.2 dialoptions.go WithConnectParams, WithBlock; backoff.Config; ClientConn.ResetConnectBackoff
+- Test: TestDialWithTimeout, TestDialWaitsForServerSettings, TestDialWaitsForServerSettingsAndFails, TestCloseConnectionWhenServerPrefaceNotReceived, TestBackoffWhenNoServerPrefaceReceived, TestResetConnectBackoff, TestWithConnectParams, TestConnectParamsWithMinConnectTimeout and TestDialContextCancel ported (std/grpc_test.xo); TestServer_MaxHandlers, ported with task #1724, left skipped.txt
+
 ## 2026-12-08: test: the 38 skipped grpc-go tests cited with their reasons (task #1782)
 
 - Kind: test (task #1782, decision 0802)

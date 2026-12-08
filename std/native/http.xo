@@ -5953,6 +5953,24 @@ fn no_host_error(raw: Str) -> Str {
   if e.is_empty() { "absolute URL required: ${raw}" } else { e }
 }
 
+fn (c: Client) h2_connect(url: Str, timeout: Duration? = None) -> () ! http.ClientErr uses net.dial {
+  if task.is_canceled() {
+    return Err(http.ClientErr.Canceled)
+  }
+  if testworld.fake(4) || wasiworld.component() {
+    return Err(http.ClientErr.Connect(msg: "http2: h2_connect needs the real network"))
+  }
+  let r = http1.client_do("GET", url, [], [], b"", (timeout ?? c.timeout).nanos(), c.roots, c.lists, 0, false, [], h2c: client_h2c(c), alpn: client_alpn(c), h2cfg: client_h2cfg(c), proxy: c.proxy, max_idle: c.max_idle, dial_addr: c.dial_addr, connect_only: true)
+  match r.err {
+    0 => Ok(())
+    1 => Err(http.ClientErr.InvalidUrl(msg: r.msg))
+    2 => Err(http.ClientErr.Connect(msg: r.msg))
+    3 => Err(http.ClientErr.Timeout)
+    5 => Err(http.ClientErr.Canceled)
+    _ => Err(client_protocol_err(r))
+  }
+}
+
 fn (c: Client) send(req0: Request) -> http.Response ! http.ClientErr uses net.dial {
   if task.is_canceled() {
     return Err(http.ClientErr.Canceled)

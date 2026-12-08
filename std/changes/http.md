@@ -11,6 +11,24 @@
 - Test: internal/stdtest/testdata/corpus/http1transport, both backends
 - Note: xo-lang-2's #1798 entry below measured 803; rerun gotestparity after 9209e11280 lands to confirm the four part 42 rows
 
+## 2026-12-08: fix: concurrent first HTTP/2 requests no longer dial a second connection (task #1721)
+
+- Kind: fix (ADR 0803's shared connections, task #1724)
+- Commit: this push
+- Found by: the #1721 item 4 gate on host 2 (2026-12-08): "conns_per_host spreads concurrent HTTP/2 requests" saw 2 connections with conns_per_host 1 under load
+- Change: a request that found no shared connection takes the client pool's lock and, before dialing, checks again for a connection with a free stream slot: one whose dial finished between the two steps is taken instead of dialing a second one (hclient.shared_or_dial, shared_free)
+- Go reference: x/net/http2 clientConnPool.getClientConn (one dial per key, under the pool's lock)
+- Test: std/native/http_test.xo "concurrent first requests share one dial with conns_per_host 1 (shared_or_dial race)": 32 concurrent first requests to each of 20 servers; under the check and 6 parallel copies it failed 10 of 24 runs at the base and passed 24 of 24 with the fix (Mac, jobs l1-1721-4-race3 and race4)
+- Affected: Xo 0.60.0 and earlier, native backends
+
+## 2026-12-08: feature: Client.h2_connect readies an HTTP/2 connection with no request (task #1721)
+
+- Kind: feature (decision 0802 item 4)
+- Commit: this push
+- Added: `Client.h2_connect(url, timeout)`: the shared HTTP/2 connection to url's host taken or dialed, returned once the server's SETTINGS came (a pseudo stream that sends nothing waits for them); no SETTINGS in time fails with Timeout and the connection is not used again
+- Go reference: grpc-go v1.79.2 Dial with WithBlock (the transport ready after the server preface)
+- Test: std/native/http_test.xo "h2_connect returns once the server's SETTINGS came" and "h2_connect fails with Timeout when the server sends no SETTINGS"
+
 ## 2026-12-08: test: x/net/http2 transport_test.go, first batch (task #1798)
 
 - Kind: test

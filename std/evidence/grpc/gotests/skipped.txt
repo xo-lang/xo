@@ -8,25 +8,15 @@
 TestBalancer_StateListenerBeforeConnect	balancer_wrapper_test.go	no balancer API with subconn state listeners (grpc-go balancer.Balancer, SubConn.RegisterHealthListener); std/grpc's balancers are the built-in PickFirst and RoundRobin
 TestClientConnAuthority_CredsAndDialOptionMismatch	clientconn_authority_test.go	no client TLS credentials with a server-name override (grpc-go credentials.NewClientTLSFromFile); std/grpc takes TLS from http.Client, so the creds/authority conflict cannot be built
 TestParsedTarget_WithCustomDialer	clientconn_parsed_target_test.go	no custom dialer option (grpc-go WithContextDialer); std/grpc dials through http.Client
-TestNewClientWithMultipleBackendsNotSendingServerPreface	clientconn_test.go	no connect-time preface handling or connection state API (grpc-go ClientConn.GetState, WaitForStateChange); connections are http.Client's, made per call
-TestCloseConnectionWhenServerPrefaceNotReceived	clientconn_test.go	no connect timeout for a missing server preface (grpc-go minConnectTimeout); connections are http.Client's
-TestBackoffWhenNoServerPrefaceReceived	clientconn_test.go	no connection backoff (grpc-go WithConnectParams, backoff.Config)
-TestWithConnectParams	clientconn_test.go	no with_connect_params (grpc-go WithConnectParams)
-TestConnectParamsWithMinConnectTimeout	clientconn_test.go	no with_connect_params (grpc-go WithConnectParams MinConnectTimeout)
-TestResetConnectBackoff	clientconn_test.go	no reset_connect_backoff (grpc-go ClientConn.ResetConnectBackoff); no connection backoff
+TestNewClientWithMultipleBackendsNotSendingServerPreface	clientconn_test.go	Client.connect waits for one target's SETTINGS; no per-backend connection state across a balancer's addresses (grpc-go ClientConn.GetState, WaitForStateChange)
 TestGetCodecForProtoIsNotNil	codec_test.go	no codec registry (grpc-go encoding.GetCodecV2); std/grpc moves message bytes, the caller encodes
 TestAddGlobalDialOptions	default_dial_option_server_option_test.go	no global dial options (grpc-go internal.AddGlobalDialOptions)
 TestGlobalPerTargetDialOption	default_dial_option_server_option_test.go	no global per-target dial options
 TestAddGlobalServerOptions	default_dial_option_server_option_test.go	no global server options
 TestJoinDialOption	default_dial_option_server_option_test.go	no option values (grpc-go JoinDialOptions); std/grpc configures with with_* methods
 TestJoinServerOption	default_dial_option_server_option_test.go	no option values (grpc-go JoinServerOptions)
-TestDialWithTimeout	dial_test.go	no dial (grpc-go Dial, WithTimeout, WithBlock); connections are made per call
-TestDialWaitsForServerSettings	dial_test.go	no blocking dial (grpc-go WithBlock)
-TestDialWaitsForServerSettingsAndFails	dial_test.go	no blocking dial (grpc-go WithBlock)
-TestDialContextCancel	dial_test.go	no dial with a context (grpc-go DialContext)
-TestDialContextFailFast	dial_test.go	no blocking dial (grpc-go DialContext, FailOnNonTempDialError)
+TestDialContextFailFast	dial_test.go	Client.connect retries every failed attempt until its timeout; no FailOnNonTempDialError
 TestDial_ResolverBuilder_Error	dial_test.go	no resolver builders (grpc-go resolver.Builder); std/grpc's with_resolver takes a function
-TestServer_MaxHandlers	server_ext_test.go	BEHAVIOR GAP (task #1715): with http.H2Config{max_concurrent_streams: 1} on the server, a second unary call's handler started while the first was still running (grpc-go queues it); not yet known whether std/http's client opens a second connection or the server does not hold the stream; std/native/llrt h2 work, after the 0.60.0 seed
 TestStreamWorkers_RPCsAndStop	server_ext_test.go	no server stop (grpc-go Server.Stop) nor stream workers (NumStreamWorkers); std/http.Server ends with its scope
 TestStreamWorkers_GracefulStopAndStop	server_ext_test.go	no graceful stop (grpc-go Server.GracefulStop)
 TestServer_WaitForHandlers	server_ext_test.go	Xo's Stop (cancel of the serving scope) always waits for the handler tasks it cancels (structured concurrency), so there is no Stop that returns before them to contrast with WaitForHandlers(true)

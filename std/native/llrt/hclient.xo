@@ -1828,6 +1828,20 @@ fn shared_full(pl: Int, roots: Int, kp: Int, kn: Int) -> Bool {
   false
 }
 
+/// Whether a usable shared connection for roots and key has a stream slot
+/// a request could take now (PL_MU held; shared_take's test): one that a
+/// dial registered after this request's take looked.
+fn shared_free(pl: Int, roots: Int, kp: Int, kn: Int, strict: Bool) -> Bool {
+  var pc = ld(shead(pl), SH_FIRST)
+  while pc != 0 {
+    if shared_ok(pc) && ld4(pc, P_H1) == 0 && conn_for(pc, roots, kp, kn) && ld(pc, P_ACTIVE) < ld(pc, P_MAXS) && (!strict || ld(pc, P_SEEN) != 0) {
+      return true
+    }
+    pc = ld(pc, P_SNEXT)
+  }
+  false
+}
+
 /// The usable shared connections for roots and key and the dials in
 /// flight for it (PL_MU held): what H2Config.conns_per_host bounds.
 fn shared_count(pl: Int, roots: Int, kp: Int, kn: Int) -> Int {
@@ -1908,6 +1922,13 @@ fn shared_or_dial(roots: Int, kp: Int, kn: Int, dl: Int, strict: Bool = false, s
       continue
     }
     let d = if grow { 0 } else { dial_find(pl, roots, kp, kn) }
+    if d == 0 && !grow && shared_free(pl, roots, kp, kn, strict) {
+      // a dial finished between shared_take and the lock: its connection
+      // has room, so take it instead of dialing a second one (the
+      // conns_per_host 1 test saw 2 dials under load, gate 2026-12-08)
+      pool.unlock(pl + PL_MU)
+      continue
+    }
     if d == 0 {
       let nd = obj.alloc_obj(DL_SIZE)
       rt.mem_set(nd, 0, DL_SIZE)
@@ -2318,6 +2339,11 @@ pub fn h2_body(r: rthttp.CResp) -> Str {
 
 /// Sends what the connection queued (a new one's preface and SETTINGS),
 /// then b: CC_*.
+/// Whether r's connection still holds its preface and SETTINGS unsent
+/// (h2_write sends them first): a connect's pseudo stream writes them
+/// with nothing of its own (ADR 0802 item 4).
+pub fn h2_out_pending(r: rthttp.CResp) -> Bool { ld(ld(ld(rec(r), R_H2), X_PC), P_OUT_N) != 0 }
+
 pub fn h2_write(r: rthttp.CResp, b: Str) -> Int {
   let pc = ld(ld(rec(r), R_H2), X_PC)
   let c = pc + P_C
