@@ -4347,6 +4347,82 @@ test "an unread body far over the limit is not read after the handler, as Go's T
   }
 }
 
+// net/http's TestServerContentTypeSniff (go1.26.11, HTTP/1, sniffTests):
+// a handler's body with no Content-Type gets the sniffed type, and comes
+// back whole; an empty body gets no Content-Type at all (Go 1.10 on)
+test "the server sniffs each body's Content-Type, as Go's TestServerContentTypeSniff" uses net {
+  let rows: List[(Str, Bytes, Str)] = [
+    ("Empty", b"", ""),
+    ("Binary", b"\x01\x02\x03", "application/octet-stream"),
+    ("HTML document #1", b"<HtMl><bOdY>blah blah blah</body></html>", "text/html; charset=utf-8"),
+    ("HTML document #2", b"<HTML></HTML>", "text/html; charset=utf-8"),
+    ("HTML document #3 (leading whitespace)", b"   <!DOCTYPE HTML>...", "text/html; charset=utf-8"),
+    ("HTML document #4 (leading CRLF)", b"\r\n<html>...", "text/html; charset=utf-8"),
+    ("Plain text", "This is not HTML. It has \u{2603} though.".bytes(), "text/plain; charset=utf-8"),
+    ("XML", b"\n<?xml!", "text/xml; charset=utf-8"),
+    ("Windows icon", b"\x00\x00\x01\x00", "image/x-icon"),
+    ("Windows cursor", b"\x00\x00\x02\x00", "image/x-icon"),
+    ("BMP image", b"BM...", "image/bmp"),
+    ("GIF 87a", b"GIF87a", "image/gif"),
+    ("GIF 89a", b"GIF89a...", "image/gif"),
+    ("WEBP image", b"RIFF\x00\x00\x00\x00WEBPVP", "image/webp"),
+    ("PNG image", b"\x89PNG\x0D\x0A\x1A\x0A", "image/png"),
+    ("JPEG image", b"\xFF\xD8\xFF", "image/jpeg"),
+    ("MIDI audio", b"MThd\x00\x00\x00\x06\x00\x01", "audio/midi"),
+    ("MP3 audio/MPEG audio", b"ID3\x03\x00\x00\x00\x00\x0f", "audio/mpeg"),
+    ("WAV audio #1", b"RIFFb\xb8\x00\x00WAVEfmt \x12\x00\x00\x00\x06", "audio/wave"),
+    ("Must not match OGG", b"owow\x00", "application/octet-stream"),
+    ("MP4 video", b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom<\x06t\xbfmdat", "video/mp4"),
+    ("TTF sample  I", b"\x00\x01\x00\x00\x00\x17\x01\x00\x00\x04\x01\x60\x4f", "font/ttf"),
+    ("OTTO sample  I", b"\x4f\x54\x54\x4f\x00\x0e\x00\x80\x00\x03\x00\x60\x42\x41\x53\x45", "font/otf"),
+    ("woff2 sample", b"\x77\x4f\x46\x32\x00\x01\x00\x00\x00", "font/woff2"),
+    ("wasm sample", b"\x00\x61\x73\x6d\x01\x00", "application/wasm"),
+    ("RAR v5+", b"Rar!\x1A\x07\x01\x00", "application/x-rar-compressed"),
+    ("Incorrect RAR v5+", b"Rar \x1A\x07\x01\x00", "application/octet-stream"),
+  ]
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req) {
+    let i = Int.parse(req.query("i") ?? "0") ?? 0
+    let (_, data, _) = rows[i]
+    http.Response{status: 200, headers: {}, body: data}
+  })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let cl = http.client(os.net)
+    var got: List[(Str, Str, Bool)] = []
+    var want: List[(Str, Str, Bool)] = []
+    var i = 0
+    for (desc, data, ct) in rows {
+      match cl.send(http.new_request("GET", "http://${hs.addr()}/?i=${i}")) {
+        Ok(resp) => got.push((desc, resp.header("Content-Type") ?? "", resp.body == data))
+        Err(e) => got.push((desc, "${e}", false))
+      }
+      want.push((desc, ct, true))
+      i += 1
+    }
+    expect(got) == want
+  }
+}
+
+// net/http's TestServerIssue5953 (go1.26.11, HTTP/1): a handler that sets
+// Content-Type to "" is not sniffed: the empty field goes out as given
+test "an empty Content-Type the handler set is sent, not sniffed, as Go's TestServerIssue5953" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req) { http.Response{status: 200, headers: {"Content-Type": ""}, body: b"<html><head></head><body>hi</body></html>"} })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let got = match http.client(os.net).send(http.new_request("GET", "http://${hs.addr()}/")) {
+      Ok(resp) => resp.header("Content-Type")
+      Err(e) => Some("error ${e}")
+    }
+    expect(got) == Some("")
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
