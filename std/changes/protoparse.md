@@ -1,5 +1,20 @@
 # std/protoparse changes
 
+## 2026-12-08: fix: an editions file's reserved names and numbers do not mix, and extensions take no names (task #1558)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1558's fuzz rerun of std/protodesc's protocompile property (seed 211, shrunk: `reserved message, 105 to 107;` in an edition 2023 message)
+- Go reference: github.com/bufbuild/protocompile v0.14.1 (proto.y: a reserved statement takes ranges or names, not both; extensions take ranges only)
+- Test: std/protoparse_test.xo, the editions reserved rows (three rejected statements and one accepted), failing before
+- Timing: none
+- Shipped in: not yet released
+
+In an editions file, `parse` accepted a reserved statement mixing identifier
+names with numbers (`reserved message, 105 to 107;`) and an identifier in
+`extensions`, which protocompile rejects as syntax errors. Both are now
+errors, as they already were for strings in proto2 and proto3 files.
+
 ## 2026-12-05: fix: how each option's value was written, and a default or json_name of the wrong kind is an error (task #1544)
 
 - Kind: fix

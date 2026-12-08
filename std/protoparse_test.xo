@@ -172,6 +172,12 @@ test "editions: edition = \"2023\" parses; gen follows field_presence and repeat
   expect(parse("edition = \"2023\";\nmessage M { optional int32 a = 1; }").is_err()) == true
   expect(parse("edition = \"2023\";\nmessage M { required int32 a = 1; }").is_err()) == true
   expect(parse("edition = \"2023\";\nmessage M { reserved \"x\"; }").is_err()) == true
+  // names and numbers do not mix in one reserved statement, nor do names
+  // stand in extensions (protocompile proto.y; fuzz seed 211, task #1558)
+  expect(parse("edition = \"2023\";\nmessage M {\n  int32 a = 1;\n  reserved message, 105 to 107;\n}").is_err()) == true
+  expect(parse("edition = \"2023\";\nmessage M { reserved 5, x; }").is_err()) == true
+  expect(parse("edition = \"2023\";\nmessage M { extensions x; }").is_err()) == true
+  expect(parse("edition = \"2023\";\nmessage M { reserved x, y; reserved 5 to 9, 20 to max; }").is_ok()) == true
   expect(parse("edition = \"2022\";").is_err()) == true
 }
 
