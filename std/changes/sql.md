@@ -66,6 +66,15 @@ cites the codec tests that these cases exercise. (The first run differed
 on a bool array case of mine: A: in the harness binds ints only, so the
 case was wrong, not the driver; the case is now a literal.)
 
+The connection-string block also takes pgconn's libpq URI corpus
+(parseURLSettingsCorpus) success cases with an explicit user, sslmode made
+disable (pgconn lists a host twice for prefer). One found a bug: a URI
+with an empty path ("postgresql://u@host/") had std/sql's Config.database
+fall back to the user, where pgconn leaves it empty. Config.database is
+now empty when the string names none, and the startup packet omits the
+database parameter (a named empty one would name no database); the server
+then uses the user's name, as with pgconn.
+
 Next: pgconn's tests (error fields, batch, copy, notification and cancel
 paths) through the same harness, then go-sql-driver's remaining 37.
 

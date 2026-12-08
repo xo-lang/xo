@@ -127,7 +127,9 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
       params.push((k, v))
     }
   }
-  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? user, sslmode: sslmode, params: params}
+  // no database in the string: pgconn's Config.Database is empty, and the
+  // server names the user's database when the startup packet omits it
+  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, params: params}
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +466,12 @@ fn (p: PgConn) cancel() uses net.dial {
 fn nonce() -> Str { fxrec.rand_bytes(18).to_base64() }
 
 fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
-  var params = [("user", cfg.user), ("database", cfg.database), ("client_encoding", "UTF8"), ("TimeZone", "UTC"), ("DateStyle", "ISO")]
+  var params = [("user", cfg.user), ("client_encoding", "UTF8"), ("TimeZone", "UTC"), ("DateStyle", "ISO")]
+  // pgconn sends no database parameter when none is named; the server then
+  // uses the user's name (sending an empty one would name no database)
+  if !cfg.database.is_empty() {
+    params.push(("database", cfg.database))
+  }
   for kv in cfg.params {
     params.push(kv)
   }

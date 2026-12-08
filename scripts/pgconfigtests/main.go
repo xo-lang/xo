@@ -80,6 +80,16 @@ var dsns = []string{
 	"user=jack password=secret host=foo,bar,baz port=1,2,3 dbname=mydb sslmode=disable",
 	"postgres://jack:secret@localhost:5432/mydb?sslmode=disable&target_session_attrs=read-write",
 	"postgres://jack:secret@sni.test:5432/mydb?sslmode=require",
+	// pgconn v5.11.0's parseURLSettingsCorpus (parse_url_test.go), the
+	// libpq URI regression corpus: the success cases whose user is explicit
+	// (no OS-user default), so std/sql and pgconn read the same fields.
+	"postgresql://uri-user:secret@host:12345/db?sslmode=disable",
+	"postgresql://uri-user@host:12345/db?sslmode=disable",
+	"postgresql://uri-user@host/db?sslmode=disable",
+	"postgresql://uri-user@host:12345/?sslmode=disable",
+	"postgresql://uri-user@host/?sslmode=disable",
+	"postgresql://host/db?user=uri-user&sslmode=disable",
+	"postgresql://host/db?user=uri-user&port=12345&sslmode=disable",
 }
 
 func main() {
