@@ -1527,3 +1527,27 @@ not list (repo and xo always run), printing the --needs list; with
 into its log, which xw gates counts as extra-step minutes. The lead's
 tiers (`OFFGATE_AGENT=lead`: ctier, hourly, irman, tier-mac) run what they
 name. Last verified: 2026-12-06.
+
+## An urgent lease keeps its lane at once (task #1763, 2026-12-08)
+
+On 2026-12-08 the 0.60.0 candidate ctier's llvm-0 memory lease waited
+1h50m on host 3 (alert 476038): the Mac sat at 36 to 38% free against the
+55% a memory lease on a Mac lane waits for, stdproven evidence leases kept
+starting on the lane, and the part-hold kept it only after about 80
+minutes. Memory never reached 55%, since what held it was not the lane's.
+
+heavyd now treats a lease as urgent when it is a priority lease
+(`OFF_PRIORITY=1`, `heavyd lease -p`) or a memory or exclusive lease
+whose name starts with a prefix in `HEAVYD_URGENT_PREFIXES` (default
+`release-`). While an urgent lease waits, no other lease that is not
+urgent starts on its lane, whenever it arrived (evidence runs, plain runs
+and gates alike); running ones finish. On a Mac lane its memory need, its
+p90 peak in heavyd-peaks.json, is checked against what remains once the
+lane's running leases end (the Mac's free MB now plus their p90 peaks,
+less the admission policy's reserve), not against the live 55% bar; with
+no peak recorded it waits for the bar as before.
+
+A routine ctier is not urgent (agents' gates still go first, #1454). Run
+a release candidate's tier with `OFF_PRIORITY=1`, or name its leases
+`release-...`. Test: heavyd `TestUrgentLeaseKeepsLane` (three of its cases
+fail at the base). Last verified: 2026-12-08.
