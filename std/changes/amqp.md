@@ -1,3 +1,13 @@
+## 2026-12-06: test: go-amqp's message cases as a corpus, its other tests cited with reasons (task #1681)
+
+- Kind: test (task #1681)
+- Corpus: internal/stdtest/testdata/corpus/amqpgotests (scripts/amqpgotests) ports go-amqp v1.7.0's message_test.go cases whose exported API std/amqp shares: TestMessageNull (a null body marshals to 0x00 0x53 0x77 0x40), TestMessageHeaderMarshal (the specification's default priority 4; go-amqp's zero MessageHeader has priority 0), TestMessageWithSequence (two sequence sections) and TestMessageUnmarshaling (the SwiftMQ example decoded and encoded again). internal/goref/amqp gains kind enc, which builds the same messages with go-amqp and marshals them
+- The rest of go-amqp's 165 package tests are cited in std/amqp_test.xo's header with the reason they are not ported: they drive the conn, session, link, sender and receiver state machines over go-amqp's test-only mock network (asserting unexported fields and the mock's frame log), need a live broker (integration), or test internal/encoding, internal credit accounting, Go error unwrapping, benchmarks and examples
+- Test: the corpus passes on arm64 and LLVM; changing one expected byte fails it (--count=1)
+- gotestparity -module amqp: before 1 of 140 named with 249 cases missing; after 165 of 165 named and 0 cases missing
+- Shipped in: not yet released
+
+
 # std/amqp changes
 
 ## 2026-12-04: fix: a header's priority must be a ubyte, its delivery-count and the properties' group-sequence a uint, as go-amqp

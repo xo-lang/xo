@@ -36,12 +36,46 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		if err != nil || f[1] != "msg" {
+		if err != nil || (f[1] != "msg" && f[1] != "enc") {
 			fmt.Fprintf(os.Stderr, "amqp: bad line %q\n", sc.Text())
 			os.Exit(2)
 		}
-		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(answer(in))))
+		ans := answer(in)
+		if f[1] == "enc" {
+			ans = encode(string(in))
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(ans)))
 	}
+}
+
+// encode is the message scripts/amqpgotests names, as go-amqp marshals it:
+// the cases of message_test.go that build a Message and MarshalBinary it.
+func encode(name string) (a string) {
+	defer func() {
+		if r := recover(); r != nil {
+			a = "err"
+		}
+	}()
+	var m *amqp.Message
+	switch name {
+	case "null":
+		m = &amqp.Message{Value: amqp.Null{}}
+	case "header":
+		// the specification's default priority 4 (go-amqp's zero MessageHeader is 0): std/amqp's Header defaults to 4
+		m = &amqp.Message{Header: &amqp.MessageHeader{Priority: 4}}
+	case "sequence":
+		m = &amqp.Message{Sequence: [][]any{
+			{"hello1", "world1", 11, 12, 13},
+			{"hello2", "world2", 21, 22, 23},
+		}}
+	default:
+		return "bad"
+	}
+	b, err := m.MarshalBinary()
+	if err != nil {
+		return "err"
+	}
+	return "ok " + hex.EncodeToString(b)
 }
 
 func answer(in []byte) (a string) {

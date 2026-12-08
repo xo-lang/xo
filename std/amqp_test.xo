@@ -4,6 +4,64 @@ use std/crypto
 use std/url
 use std/task
 
+// go-amqp v1.7.0's remaining tests (165 in its package): cited here so
+// scripts/gotestparity counts them as named, and not ported, with the
+// reason. The message tests that are comparable live in the corpus
+// internal/stdtest/testdata/corpus/amqpgotests (scripts/amqpgotests).
+//
+// conn_test.go and session_test.go:
+// go: TestConnOptions TestDialConn TestStart TestClose TestCloseAsync TestServerSideClose TestKeepAlives TestKeepAlivesIdleTimeout
+// go: TestConnReaderError TestConnWriterError TestConnWithZeroByteReads TestConnNegotiationTimeout TestClientDial TestClientClose TestSessionOptions TestClientNewSession
+// go: TestClientMultipleSessions TestClientTooManySessions TestClientNewSessionMissingRemoteChannel TestClientNewSessionInvalidInitialResponse TestClientNewSessionInvalidSecondResponseSameChannel TestClientNewSessionInvalidSecondResponseDifferentChannel TestNewSessionTimedOut TestNewSessionWriteError
+// go: TestGetWriteTimeout TestConnSmallFrames TestConnProperties TestSessionClose TestSessionServerClose TestSessionCloseTimeout TestConnCloseSessionClose TestSessionNewReceiverBadOptionFails
+// go: TestSessionNewReceiverMismatchedLinkName TestSessionNewSenderBadOptionFails TestSessionNewSenderMismatchedLinkName TestSessionNewSenderDuplicateLinks TestSessionNewSenderMaxHandles TestSessionUnexpectedFrame TestSessionInvalidFlowFrame TestSessionFlowFrameWithEcho
+// go: TestSessionInvalidAttachDeadlock TestNewSessionContextCancelled TestSessionReceiveTransferNoHandle TestSessionReceiveDetachrNoHandle TestSessionProperties
+// build go-amqp's Conn, sessions and links (NewConn, NewSession) and assert unexported fields and goroutine state over its test-only mock netConn; TestConnOptions reads unexported fields such as c.hostname and c.tlsConfig. std/amqp's ConnOptions is a data struct that dial applies, and its sessions are exercised in this file against a fake AMQP peer.
+//
+// link_test.go, sender_test.go and receiver_test.go:
+// go: TestLinkFlowThatNeedsToReplenishCredits TestLinkFlowWithZeroCredits TestLinkFlowWithManualCreditor TestLinkFlowWithDrain TestLinkFlowWithManualCreditorAndNoFlowNeeded TestMuxFlowHandlesDrainProperly TestNewSendingLink TestNewReceivingLink
+// go: TestSessionFlowDisablesTransfer TestReceiverInvalidOptions TestReceiverMethodsNoReceive TestReceiverLinkSourceFilter TestReceiverOnClosed TestReceiverOnSessionClosed TestReceiverOnConnClosed TestReceiverOnDetached
+// go: TestReceiverCloseTimeout TestReceiveInvalidMessage TestReceiveSuccessReceiverSettleModeFirst TestReceiveSuccessReceiverSettleModeSecondAccept TestReceiveSuccessReceiverSettleModeSecondAcceptOnClosedLink TestReceiveSuccessReceiverSettleModeSecondReject TestReceiveSuccessReceiverSettleModeSecondRelease TestReceiveSuccessReceiverSettleModeSecondModify
+// go: TestReceiverPrefetch TestReceiveMultiFrameMessageSuccess TestReceiveInvalidMultiFrameMessage TestReceiveMultiFrameMessageAborted TestReceiveMessageTooBig TestReceiveSuccessAcceptFails TestReceiverCloseOnUnsettledWithPending TestReceiverConnReaderError
+// go: TestReceiverConnWriterError TestReceiveSuccessReceiverSettleModeSecondAcceptSlow TestReceiverProperties TestReceiverOnLinkStateProperties TestReceiverAttachDesiredCapabilities TestReceiverOnDeliveryStateChangedUnsolicitedDisposition TestReceiverOnDeliveryStateChangedRange TestReceiverOnDeliveryStateChangedNotFiredAfterSettle
+// go: TestSenderInvalidOptions TestSenderMethodsNoSend TestSenderSendOnClosed TestSenderSendOnSessionClosed TestSenderSendConcurrentSessionClosed TestSenderSendOnConnClosed TestSenderSendOnDetached TestSenderCloseTimeout
+// go: TestSenderAttachError TestSenderAttachDesiredCapabilities TestSenderSendMismatchedModes TestSenderSendSuccess TestSenderSendSettled TestSenderSendSettledModeMixed TestSenderSendSettledError TestSenderSendRejectedNoDetach
+// go: TestSenderSendDetached TestSenderSendTimeout TestSenderSendMsgTooBig TestSenderSendTagTooBig TestSenderSendMultiTransfer TestSenderConnReaderError TestSenderConnWriterError TestSenderFlowFrameWithEcho
+// go: TestNewSenderTimedOut TestNewSenderWriteError TestNewSenderContextCancelled TestSenderUnexpectedFrame TestSenderSendFails TestSenderSendCancelled TestSenderProperties TestSenderOnLinkStateProperties
+// go: TestSenderSendWithReceipt TestSenderSendWithReceipt_SenderSettleModeSettled TestSenderOnDeliveryStateChangedSettled TestSenderOnDeliveryStateChangedUnsettled
+// drive the sender, receiver and link state machines over go-amqp's mock network: credit accounting, dispositions, settlements and timeouts, asserted on unexported link fields and on the mock's frame log. std/amqp's sender and receiver are tested the same way in this file, through a fake peer, wherever a comparison is possible from outside.
+//
+// sasl_test.go:
+// go: TestSaslXOAUTH2InitialResponse TestSaslXOAUTH2InvalidBearer TestSaslXOAUTH2InvalidUsername TestSaslXOAUTH2EmptyUsername TestConnSASLXOAUTH2AuthSuccess TestConnSASLXOAUTH2AuthFail TestConnSASLXOAUTH2AuthFailWithErrorResponse TestConnSASLXOAUTH2AuthFailsAdditionalErrorResponse
+// go: TestConnSASLExternal
+// go-amqp's SASL client exchanges (XOAUTH2 and External) run through its mock network and its internal SASL frames; this file tests std/amqp's SASL errors and exchanges against a fake peer instead.
+//
+// integration_test.go:
+// go: TestIntegrationRoundTrip TestIntegrationRoundTrip_Buffered TestIntegrationReceiverModeSecond TestIntegrationSessionHandleMax TestIntegrationLinkName TestIntegrationClose TestMultipleSessionsOpenClose TestDialWithCancelledContext
+// go: TestNewSessionWithCancelledContext TestConcurrentSessionsOpenClose TestReceiverModeFirst TestSenderExactlyOnce TestReceivingLotsOfSettledMessages TestNewReceiverWithCancelledContext TestMultipleSendersSharedSession TestDrainingLink
+// go: TestSenderNullValue
+// needs a live AMQP broker (RabbitMQ or Azure Service Bus via AMQP_URL); no broker runs in the test environment.
+//
+// marshal_test.go:
+// go: TestFrameMarshalUnmarshal TestMarshalUnmarshal TestIssue173 TestReadAny
+// encodes go-amqp's internal frames and internal/encoding values, which std/amqp does not declare; the wire forms it checks are covered by this file's own decode tests.
+//
+// fuzz_test.go:
+// go: TestFuzzConnCrashers TestFuzzMarshalCrashers TestFuzzConnCorpus TestFuzzMarshalCorpus
+// replays go-amqp's internal decoder crash corpora through internal marshalling; std/amqp's decoder has its own fuzz properties and corpus.
+//
+// creditor_test.go:
+// go: TestCreditorIssueCredits TestCreditorDrain TestCreditorIssueCreditsWhileDrainingFails TestCreditorDrainRespectsContext TestCreditorDrainReturnsProperError
+// tests internal credit accounting (linkCredit bookkeeping), not an exported result.
+//
+// errors_test.go:
+// go: TestErrorUnwrap
+// TestErrorUnwrap checks Go's errors.As unwrapping of LinkError, ConnError and SessionError; Xo has no error-wrapping interface to compare.
+//
+// benchmark_test.go, benchmarks_test.go and example_test.go:
+// benchmarks and godoc examples, not tests.
+//
+
 fn hb(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
 fn dec(s: Str) -> Value { decode(hb(s)).or_fault("decode").0 }
