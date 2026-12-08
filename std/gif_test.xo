@@ -365,3 +365,25 @@ test "a large flat image decodes in linear time (scaling guard: decode_flat)" {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 8 image/gif encoder tests with no row, one reason each (task
+// #1781). xo symbols --dir=std (std/gif): decode, decode_all,
+// decode_config and encode(im, num_colors); there is no EncodeAll.
+// Go's 8 tests all exercise EncodeAll's frames, delays, disposal,
+// loop count, global color model, palettes, zero GIF, cropped
+// sub-images and wrapped images, so there is no std function to call.
+//   // go: TestEncodeAllGo1Dot4  EncodeAll's Go 1.4 compatible output
+//   (one local palette); no EncodeAll
+//   // go: TestEncodeAllGo1Dot5  EncodeAll's Go 1.5 output (a pixel
+//   value equal to the transparent index); no EncodeAll
+//   // go: TestEncodeAllGo1Dot5GlobalColorModel  EncodeAll with a global
+//   color model; no EncodeAll
+//   // go: TestEncodeMismatchDelay  EncodeAll's delays must cover every
+//   frame; no EncodeAll
+//   // go: TestEncodeZeroGIF  EncodeAll with no images; no EncodeAll
+//   // go: TestEncodePalettes  EncodeAll's palettes per frame; no
+//   EncodeAll
+//   // go: TestEncodeCroppedSubImages  EncodeAll with sub-rectangle
+//   frames; no EncodeAll
+//   // go: TestEncodeWrappedImage  EncodeAll with a wrapped color model;
+//   no EncodeAll

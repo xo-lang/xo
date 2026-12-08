@@ -1,5 +1,17 @@
 # std/gif changes
 
+## 2026-12-08: test: the 8 EncodeAll tests cited (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Why: all 8 missing tests exercise image/gif's EncodeAll (multi-frame
+  output, delays, disposal, loop count, global color model, palettes,
+  zero GIF, cropped sub-images, wrapped images); std/gif has
+  encode(im, num_colors) for one image and no EncodeAll (xo symbols
+  --dir=std, quoted in notes/ds-1/1781-gif-split.md).
+- Result: gotestparity -module gif reports 19 of 19 named (was 11 of
+  19); the module's tests pass.
+
 ## 2026-12-04: test: Go's image/gif named reader and writer cases
 
 - Kind: test
