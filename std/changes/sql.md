@@ -1,3 +1,12 @@
+## 2026-12-08: security: channel_binding=require is refused, not ignored (task #1794)
+
+- Kind: security (task #1794)
+- Found by: porting pgconn's TestParseConfigChannelBinding (the gap note in std/native/llrt/pg_test.xo said the key was accepted and ignored)
+- Fixed: `channel_binding=require` in a Postgres connection string now fails at config with a clear error instead of silently connecting without channel binding; SCRAM-SHA-256-PLUS is not implemented, and a DSN that requires it must not degrade. `disable` and `prefer` still parse (prefer is satisfied without binding), and any other value is refused as invalid, as pgconn refuses it
+- Test: std/native/llrt/pg_test.xo's channel_binding test fails at the base (require parsed) and passes with the check; disable and prefer parse, require names SCRAM-SHA-256-PLUS, an unknown value is refused
+- Shipped in: not yet released
+
+
 ## 2026-12-08: security: a malformed connection string no longer prints its password (task #1719)
 
 - Kind: security (task #1719)

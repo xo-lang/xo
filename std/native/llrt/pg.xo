@@ -208,6 +208,16 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   if !(sslmode is "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full") {
     return Err(param_err("sslmode is invalid: ${sslmode.quote()}"))
   }
+  // channel binding: disable and prefer are satisfied without it, but
+  // require must fail closed: SCRAM-SHA-256-PLUS is not implemented, and
+  // silently connecting without it would break the promise the DSN makes
+  let cb = s.get("channel_binding") ?? "prefer"
+  if cb == "require" {
+    return Err(param_err("channel_binding=require: SCRAM-SHA-256-PLUS channel binding is not implemented; use disable or prefer"))
+  }
+  if !(cb is "disable" | "prefer") {
+    return Err(param_err("channel_binding is invalid: ${cb.quote()}"))
+  }
   var params: List[(Str, Str)] = []
   for (k, v) in s.entries() {
     if !config_key(k) {
