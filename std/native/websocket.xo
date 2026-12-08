@@ -94,15 +94,23 @@ struct WsConn {
   deflate: Bool = false
   /// set_write_compression and set_compression_level
   comp: Mutex[CompState] = Mutex[CompState].new(CompState{on: true, level: compress.Level.BestSpeed})
+  /// the open message writer (gorilla closes the previous writer when the
+  /// next one is made)
+  mw: Mutex[MsgState] = Mutex[MsgState].new(MsgState{id: 0, op: 0, buf: b"", closed: true})
 }
 
-/// A message being written in pieces (gorilla's messageWriter).
+/// A message being written in pieces (gorilla's messageWriter). The state
+/// lives in the connection, so the next writer closes this one (gorilla's
+/// NextWriter flushes and closes the previous writer).
 struct MsgWriter {
   c: WsConn
-  st: Mutex[MsgState]
+  /// the message's number; a writer whose number the connection has moved
+  /// past is closed
+  id: Int
 }
 
 struct MsgState {
+  id: Int
   /// the opcode of the next frame: the message's, then continuation
   op: Int
   buf: Bytes
@@ -743,7 +751,20 @@ fn (c: WsConn) remote_addr() -> Str { c.remote }
 fn (c: WsConn) writer(kind: websocket.Kind) -> MsgWriter {
   let op = if kind is websocket.Kind.Text { OP_TEXT } else { OP_BINARY }
   let (z, level) = c.compressing()
-  MsgWriter{c: c, st: Mutex[MsgState].new(MsgState{op: op, buf: b"", closed: false, z: z, level: level})}
+  let id = c.mw.with(fn(var s: MsgState) -> Int {
+    // gorilla's NextWriter flushes and closes the previous message writer;
+    // a failed flush sticks in wr.err, which the next frame reports
+    if !s.closed {
+      if s.z {
+        c.write_deflated(s.op, deflate_message(s.buf, s.level)).ignore_err("flush")
+      } else {
+        c.write_frame_fin(s.op, s.buf, true).ignore_err("flush")
+      }
+    }
+    s = MsgState{id: s.id + 1, op: op, buf: b"", closed: false, z: z, level: level}
+    s.id
+  })
+  MsgWriter{c: c, id: id}
 }
 
 fn (c: WsConn) write_prepared(p: Prepared) -> () ! websocket.WsErr { c.write(p.m) }
@@ -782,8 +803,8 @@ fn is_upgrade(req: http.Request) -> Bool {
 }
 
 fn (w: MsgWriter) write(data: Bytes) -> () ! websocket.WsErr {
-  let outcome = w.st.with(fn(var s: MsgState) -> Result[(), websocket.WsErr] {
-    if s.closed {
+  let outcome = w.c.mw.with(fn(var s: MsgState) -> Result[(), websocket.WsErr] {
+    if s.closed || s.id != w.id {
       return Err(protocol_err("write closed"))
     }
     if s.z {
@@ -808,8 +829,8 @@ fn (w: MsgWriter) write(data: Bytes) -> () ! websocket.WsErr {
 }
 
 fn (w: MsgWriter) close() -> () ! websocket.WsErr {
-  let outcome = w.st.with(fn(var s: MsgState) -> Result[(), websocket.WsErr] {
-    if s.closed {
+  let outcome = w.c.mw.with(fn(var s: MsgState) -> Result[(), websocket.WsErr] {
+    if s.closed || s.id != w.id {
       return Err(protocol_err("write closed"))
     }
     s.closed = true

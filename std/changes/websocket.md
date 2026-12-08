@@ -1,5 +1,19 @@
 # std/websocket changes
 
+## 2026-12-08: fix: the next message writer closes the previous one, as gorilla (task #1731)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #1731 (gorilla's TestWriteAfterMessageWriterClose run against std)
+- Go reference: gorilla/websocket v1.5.3's NextWriter: "The previous message writer is flushed and
+  closed"
+- Test: std/websocket_test.xo "a message writer is closed by close and by the next writer"; the
+  messages TestEOFWithinFrame, TestEOFBeforeFinalFrame, TestReadLimit, TestCloseFrameBeforeFinalMessageFrame
+  and TestWriteAfterMessageWriterClose now run through the peer helpers (35 tests, arm64 and llvm)
+- Behavior: MsgWriter's state moved into the connection (MsgState.id), so writer() flushes and closes
+  the open writer and a later write to it is "write closed"; gotestparity now reports 12 of 36 tests
+  named (24 missing, 34 cases)
+
 ## 2026-12-08: test: the dial refusals, subprotocol-free handshake and origin checks as gorilla's (task #1731)
 
 - Kind: test

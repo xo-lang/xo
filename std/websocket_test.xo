@@ -1419,3 +1419,126 @@ test "one large message reads in linear time (scaling guard: one_message)" uses 
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// go: TestEOFWithinFrame
+test "a frame cut at any byte is an error, as gorilla's TestEOFWithinFrame" uses (net.dial, net.listen, sync) {
+  let full = wz_frame(true, 0, 2, "x".repeat(64).bytes(), 0)
+  for n in [0, 1, 2, 3, 10, 63, full.len() - 1] {
+    let l = testing.peer_listen(os.net).or_fault("peer")
+    scope s {
+      s.spawn(fn() {
+        testing.peer_serve(1, l, fn(c, i) { wz_peer_script(c, full[..n]) }).or_fault("serve")
+      })
+      let got = match dial(os.net, "ws://${l.addr()}/") {
+        Err(_) => "err"
+        Ok(c) => {
+          let r = match c.read() {
+            Ok(_) => "ok"
+            Err(_) => "err"
+          }
+          c.close().ignore_err("close")
+          r
+        }
+      }
+      expect(got) == "err"
+    }
+    l.close()
+  }
+}
+
+// go: TestEOFBeforeFinalFrame
+test "a stream that ends before the final frame is an error, as gorilla's TestEOFBeforeFinalFrame" uses (net.dial, net.listen, sync) {
+  let frames = wz_frame(false, 0, 2, "x".repeat(512).bytes(), 0)
+  let l = testing.peer_listen(os.net).or_fault("peer")
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(1, l, fn(c, i) { wz_peer_script(c, frames) }).or_fault("serve")
+    })
+    let got = match dial(os.net, "ws://${l.addr()}/") {
+      Err(_) => "err"
+      Ok(c) => {
+        let r = match c.read() {
+          Ok(_) => "ok"
+          Err(_) => "err"
+        }
+        c.close().ignore_err("close")
+        r
+      }
+    }
+    expect(got) == "err"
+  }
+  l.close()
+}
+
+// go: TestReadLimit
+test "a message past max_message is TooBig, as gorilla's TestReadLimit" uses (net.dial, net.listen, sync) {
+  let frames = wz_frame(true, 0, 2, "x".repeat(513).bytes(), 0)
+  let l = testing.peer_listen(os.net).or_fault("peer")
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(1, l, fn(c, i) { wz_peer_script(c, frames) }).or_fault("serve")
+    })
+    let got = match dial(os.net, "ws://${l.addr()}/", max_message: 512) {
+      Err(_) => "err"
+      Ok(c) => {
+        let r = match c.read() {
+          Ok(_) => "ok"
+          Err(WsErr.TooBig(limit: n)) => "toobig ${n}"
+          Err(e) => "other " + e.display()
+        }
+        c.close().ignore_err("close")
+        r
+      }
+    }
+    expect(got) == "toobig 512"
+  }
+  l.close()
+}
+
+// go: TestCloseFrameBeforeFinalMessageFrame
+test "a close before the final frame is the close error, as gorilla's TestCloseFrameBeforeFinalMessageFrame" uses (net.dial, net.listen, sync) {
+  let frames = wz_frame(false, 0, 2, "x".repeat(768).bytes(), 0) + wz_frame(true, 0, 8, b"\x03\xe8hello", 0)
+  let l = testing.peer_listen(os.net).or_fault("peer")
+  scope s {
+    s.spawn(fn() {
+      testing.peer_serve(1, l, fn(c, i) { wz_peer_script(c, frames) }).or_fault("serve")
+    })
+    let got = match dial(os.net, "ws://${l.addr()}/") {
+      Err(_) => "err"
+      Ok(c) => {
+        let r = match c.read() {
+          Ok(_) => "ok"
+          Err(WsErr.Closed(code: n, reason: s)) => "closed ${n} ${s}"
+          Err(e) => "other " + e.display()
+        }
+        c.close().ignore_err("close")
+        r
+      }
+    }
+    expect(got) == "closed 1000 hello"
+  }
+  l.close()
+}
+
+// go: TestWriteAfterMessageWriterClose
+test "a message writer is closed by close and by the next writer, as gorilla's TestWriteAfterMessageWriterClose" {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    let c = dial(os.net, "ws://${addr}/ws").or_fault("dial")
+    var w1 = c.writer(Kind.Binary)
+    w1.write(b"hello").or_fault("write")
+    w1.close().or_fault("close")
+    expect(w1.write(b"world") is Err(_)) == true
+    var w2 = c.writer(Kind.Binary)
+    w2.write(b"hello").or_fault("write")
+    let w3 = c.writer(Kind.Binary)
+    expect(w2.write(b"world") is Err(_)) == true
+    w3.close().or_fault("close")
+    c.close().ignore_err("close")
+  }
+}
