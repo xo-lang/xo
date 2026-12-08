@@ -29,6 +29,13 @@
 //   - fop: `OP A B PREC MODE`: the floats A and B (Text('p', -1) forms)
 //     parsed at PREC bits with MODE, through Add, Sub, Mul or Quo; the
 //     result as "PREC TEXT MODE ACC" (Text('p', -1)), "-" where Go refuses.
+//   - fprec: `TEXT PREC`: makeFloat(TEXT).SetPrec(PREC), as "PREC ACC".
+//   - fminprec: `TEXT`: makeFloat(TEXT).SetPrec(100).MinPrec().
+//   - fsign: `TEXT`: Sign, Signbit and IsInf, as "SIGN SIGNBIT INF".
+//   - fmant: `TEXT`: MantExp, as "MANT EXP" (MANT as Text('p', -1)).
+//   - fisint: `TEXT`: IsInt, "t" or "f".
+//   - fround: `PREC X MODE`: SetMode(MODE).SetInt64(X).SetPrec(PREC), as
+//     "INT64 PREC ACC".
 //   - ijson: `TEXT` (decimal): encoding/json's marshal of a *big.Int
 //     parsed from TEXT, as it writes the field of an `{"i":...}` object.
 //   - fjson: `PREC TEXT`: the float parsed at PREC bits, as its JSON
@@ -254,6 +261,15 @@ func fparse(s string, prec uint) (f *big.Float, ok bool) {
 // frender is a Float canonically: precision, Text('p', -1), mode, accuracy.
 func frender(f *big.Float) string {
 	return fmt.Sprintf("%d %s %s %s", f.Prec(), f.Text('p', -1), f.Mode(), f.Acc())
+}
+
+// fmake is the tests' makeFloat: ParseFloat(TEXT, 0, 1000, ToNearestEven).
+func fmake(s string) *big.Float {
+	f, _, err := big.ParseFloat(s, 0, 1000, big.ToNearestEven)
+	if err != nil {
+		bad("float %q", s)
+	}
+	return f
 }
 
 // fop is the float operation on A and B at PREC bits with MODE.
@@ -494,6 +510,53 @@ func answer(kind string, in string) string {
 			bad("fop %q", in)
 		}
 		return fop(f[0], f[1], f[2], uint(num(f[3])), fmode(f[4]))
+	case "fprec":
+		// TEXT PREC: makeFloat(TEXT).SetPrec(PREC), as "PREC ACC"
+		f := strings.Fields(in)
+		if len(f) != 2 {
+			bad("fprec %q", in)
+		}
+		x := fmake(f[0]).SetPrec(uint(num(f[1])))
+		return fmt.Sprintf("%d %s", x.Prec(), x.Acc())
+	case "fminprec":
+		// TEXT: makeFloat(TEXT).SetPrec(100).MinPrec()
+		return strconv.Itoa(int(fmake(in).SetPrec(100).MinPrec()))
+	case "fsign":
+		// TEXT: Sign, Signbit and IsInf, as "SIGN SIGNBIT INF"
+		x := fmake(in)
+		sb, inf := 0, 0
+		if x.Signbit() {
+			sb = 1
+		}
+		if x.IsInf() {
+			inf = 1
+		}
+		return fmt.Sprintf("%d %d %d", x.Sign(), sb, inf)
+	case "fmant":
+		// TEXT: MantExp, as "MANT EXP" (MANT as Text('p', -1))
+		m := new(big.Float)
+		e := fmake(in).MantExp(m)
+		return m.Text('p', -1) + " " + strconv.Itoa(e)
+	case "fisint":
+		// TEXT: IsInt, as "t" or "f"
+		if fmake(in).IsInt() {
+			return "t"
+		}
+		return "f"
+	case "fround":
+		// PREC X MODE: new(Float).SetMode(MODE).SetInt64(X).SetPrec(PREC),
+		// as "INT64 PREC ACC"
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			bad("fround %q", in)
+		}
+		v, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil {
+			bad("fround value %q", f[1])
+		}
+		x := new(big.Float).SetMode(fmode(f[2])).SetInt64(v).SetPrec(uint(num(f[0])))
+		r, _ := x.Int64()
+		return fmt.Sprintf("%d %d %s", r, x.Prec(), x.Acc())
 	case "jacobi":
 		f := strings.Fields(in)
 		if len(f) != 2 {

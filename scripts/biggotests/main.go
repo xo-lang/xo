@@ -165,6 +165,8 @@ func main() {
 	add(intTables(dir))
 	add(ratCmp(dir))
 	add(floatOps(dir))
+	add(floatPredicates(dir))
+	add(floatRound(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -192,7 +194,92 @@ func main() {
 // testKind is one table's cases.
 type testKind []struct{ test, kind, in string }
 
-// ---- tables ---------------------------------------------------------------
+// floatPredicates is float_test.go's TestFloatSetPrec, TestFloatMinPrec,
+// TestFloatSign, TestFloatMantExp, TestFloatPredicates and TestFloatIsInt
+// through internal/goref/big's fprec, fminprec, fsign, fmant and fisint.
+func floatPredicates(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatSetPrec") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetPrec", "fprec",
+			fmt.Sprintf("%s %d", str(r, "x"), num(r, "prec"))})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatMinPrec") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatMinPrec", "fminprec", str(r, "x")})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatSign") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSign", "fsign", str(r, "x")})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatMantExp") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatMantExp", "fmant", str(r, "x")})
+	}
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatPredicates") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatPredicates", "fsign", str(r, "x")})
+	}
+	for _, s := range inlineStrings(dir, "float_test.go", "TestFloatIsInt") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatIsInt", "fisint",
+			strings.TrimSuffix(s, " int")})
+	}
+	return out
+}
+
+// inlineStrings reads a []string literal inside the named test function.
+func inlineStrings(dir, file, test string) []string {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, file), nil, 0)
+	check(err)
+	var out []string
+	ast.Inspect(f, func(x ast.Node) bool {
+		fd, ok := x.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != test {
+			return true
+		}
+		ast.Inspect(fd, func(y ast.Node) bool {
+			cl, ok := y.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if _, ok := cl.Type.(*ast.ArrayType); !ok {
+				return true
+			}
+			for _, e := range cl.Elts {
+				if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if s, err := strconv.Unquote(lit.Value); err == nil {
+						out = append(out, s)
+					}
+				}
+			}
+			return false
+		})
+		return false
+	})
+	if len(out) == 0 {
+		fmt.Fprintf(os.Stderr, "biggotests: %s's %s: no strings\n", file, test)
+	}
+	return out
+}
+
+// floatRound is float_test.go's TestFloatRound: each table row's binary
+// value at its precision under the six modes the test calls (the four
+// table columns plus the two infinite modes it derives from them).
+func floatRound(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatRound") {
+		prec := num(r, "prec")
+		x, err := strconv.ParseInt(str(r, "x"), 2, 64)
+		if err != nil {
+			continue
+		}
+		for _, m := range []struct{ name, col string }{
+			{"ToZero", "zero"}, {"ToNearestEven", "neven"}, {"ToNearestAway", "naway"},
+			{"AwayFromZero", "away"}, {"ToNegativeInf", "zero"}, {"ToPositiveInf", "away"},
+		} {
+			out = append(out, struct{ test, kind, in string }{"TestFloatRound", "fround",
+				fmt.Sprintf("%d %d %s", prec, x, m.name)})
+		}
+	}
+	return out
+}
+
+// ---- end of tables --------------------------------------------------------
 
 // intConvStrings is intconv_test.go's stringTests through SetString (iparse:
 // base, input) and TestIntText's check that Text(base) is the table's out.
@@ -1169,6 +1256,31 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			_ => fault("unknown op ${f[0]}")
 		}
 		"${z.prec()} ${z.text(112, -1)} ${z.mode()} ${z.acc()}"
+	} else if kind == "fprec" {
+		let f = input.split_n(" ", 2)
+		let x = big.parse_float(f[0], 0, 1000).or_fault("the case's float").with_prec(Int.parse(f[1]) ?? 0)
+		"${x.prec()} ${x.acc()}"
+	} else if kind == "fminprec" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float").with_prec(100)
+		"${x.min_prec()}"
+	} else if kind == "fsign" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let sb = if x.signbit() { 1 } else { 0 }
+		let inf = if x.is_inf() { 1 } else { 0 }
+		"${x.sign()} ${sb} ${inf}"
+	} else if kind == "fmant" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let (m, e) = x.mant_exp()
+		"${m.text(112, -1)} ${e}"
+	} else if kind == "fisint" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		if x.is_int() { "t" } else { "f" }
+	} else if kind == "fround" {
+		let f = input.split_n(" ", 3)
+		let prec = Int.parse(f[0]) ?? 0
+		let x = big.parse_float(f[1], 0, 53, bg_mode(f[2])).or_fault("the case's float").with_prec(prec)
+		let (v, _) = x.to_int()
+		"${v} ${x.prec()} ${x.acc()}"
 	} else if kind == "ijson" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		json.encode_str(MI{i: x})

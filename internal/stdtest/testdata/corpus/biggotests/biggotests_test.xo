@@ -544,6 +544,34 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatAdd", "fop", "sub 0x.e02p+1 0x.8p-9 513 AwayFromZero", "513 0x.ep+1 AwayFromZero Exact"),
 	// go: TestFloatAdd
 	("TestFloatAdd", "fop", "sub 0x.e02p+1 0x.e02p+1 16 AwayFromZero", "16 0 AwayFromZero Exact"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "+Inf", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "-0", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "-1", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "-Inf", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "0", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "0.000000001e+8", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "0.000000001e+9", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "0.5", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "1", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "1.23", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "1.2345e200", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "1.23e1", "f"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "1.23e2", "t"),
+	// go: TestFloatIsInt
+	("TestFloatIsInt", "fisint", "Inf", "f"),
 	// go: TestFloatJSONEncoding
 	("TestFloatJSONEncoding", "fdecode", "{\"f\":\"\"}", "err math/big: cannot unmarshal \"\" into a *big.Float (EOF)"),
 	// go: TestFloatJSONEncoding
@@ -1090,6 +1118,46 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatJSONEncoding", "fjson", "64 Inf", "{\"f\":\"+Inf\"}"),
 	// go: TestFloatJSONEncoding
 	("TestFloatJSONEncoding", "fjson", "64 inf", "{\"f\":\"+Inf\"}"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "+0", "0 0"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "+Inf", "+Inf 0"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "-0", "-0 0"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "-0.125", "-0x.8p+0 -2"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "-Inf", "-Inf 0"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "0", "0 0"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "1.024e3", "0x.8p+0 11"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "1.5", "0x.cp+0 1"),
+	// go: TestFloatMantExp
+	("TestFloatMantExp", "fmant", "Inf", "+Inf 0"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "+Inf", "0"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "-0", "0"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "-Inf", "0"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "0", "0"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "0.1", "100"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "0x8001", "16"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "0x8001p+1000", "16"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "0x8001p-1000", "16"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "1", "1"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "2", "1"),
+	// go: TestFloatMinPrec
+	("TestFloatMinPrec", "fminprec", "3", "2"),
 	// go: TestFloatMul
 	("TestFloatMul", "fop", "mul 0 0 5 AwayFromZero", "5 0 AwayFromZero Exact"),
 	// go: TestFloatMul
@@ -1218,6 +1286,18 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatMul", "fop", "mul 0x.e02p+1 0x.8p-9 1000 ToZero", "1000 0x.e02p-9 ToZero Exact"),
 	// go: TestFloatMul
 	("TestFloatMul", "fop", "mul 0x.e02p+1 0x.e02p+1 23 ToZero", "23 0x.c43804p+2 ToZero Exact"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "+Inf", "1 0 1"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "-0", "0 1 0"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "-1", "-1 1 0"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "-Inf", "-1 1 1"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "0", "0 0 0"),
+	// go: TestFloatPredicates
+	("TestFloatPredicates", "fsign", "1", "1 0 0"),
 	// go: TestFloatQuo
 	("TestFloatQuo", "fop", "quo 0 0x.8000000000000000000000201p+101 23 ToZero", "23 0 ToZero Exact"),
 	// go: TestFloatQuo
@@ -1330,6 +1410,774 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatQuo", "fop", "quo 0x.e02p+1 0x.8p-9 10000 ToNearestEven", "10000 0x.e02p+11 ToNearestEven Exact"),
 	// go: TestFloatQuo
 	("TestFloatQuo", "fop", "quo 0x.e02p+1 0x.e02p+1 24 ToNearestEven", "24 0x.8p+1 ToNearestEven Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 ToNearestAway", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 ToNearestEven", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 10 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 ToNearestAway", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 ToNearestEven", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 105 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 ToNearestAway", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 ToNearestEven", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 11 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 ToNearestAway", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 ToNearestEven", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 113 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 ToNearestAway", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 ToNearestEven", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 12 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 ToNearestAway", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 ToNearestEven", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 121 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 ToNearestAway", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 ToNearestEven", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 13 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 ToNearestAway", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 ToNearestEven", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 14 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 ToNearestAway", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 ToNearestEven", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 15 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 ToNearestAway", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 ToNearestEven", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 65 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 ToNearestAway", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 ToNearestEven", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 73 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 AwayFromZero", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 ToNearestAway", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 ToNearestEven", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 ToNegativeInf", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 ToPositiveInf", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 8 ToZero", "8 1 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 ToNearestAway", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 ToNearestEven", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 81 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 ToNearestAway", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 ToNearestEven", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 89 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 AwayFromZero", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 ToNearestAway", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 ToNearestEven", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 ToNegativeInf", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 ToPositiveInf", "16 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 9 ToZero", "8 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 AwayFromZero", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 ToNearestAway", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 ToNearestEven", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 ToNegativeInf", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 ToPositiveInf", "128 1 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "1 97 ToZero", "64 1 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 AwayFromZero", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 ToNearestAway", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 ToNearestEven", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 ToNegativeInf", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 ToPositiveInf", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 10 ToZero", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 AwayFromZero", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 ToNearestAway", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 ToNearestEven", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 ToNegativeInf", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 ToPositiveInf", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 105 ToZero", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 AwayFromZero", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 ToNearestAway", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 ToNearestEven", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 ToNegativeInf", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 ToPositiveInf", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 11 ToZero", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 AwayFromZero", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 ToNearestAway", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 ToNearestEven", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 ToNegativeInf", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 ToPositiveInf", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 113 ToZero", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 AwayFromZero", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 ToNearestAway", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 ToNearestEven", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 ToNegativeInf", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 ToPositiveInf", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 12 ToZero", "12 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 AwayFromZero", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 ToNearestAway", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 ToNearestEven", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 ToNegativeInf", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 ToPositiveInf", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 121 ToZero", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 AwayFromZero", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 ToNearestAway", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 ToNearestEven", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 ToNegativeInf", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 ToPositiveInf", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 13 ToZero", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 AwayFromZero", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 ToNearestAway", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 ToNearestEven", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 ToNegativeInf", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 ToPositiveInf", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 14 ToZero", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 AwayFromZero", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 ToNearestAway", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 ToNearestEven", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 ToNegativeInf", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 ToPositiveInf", "16 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 15 ToZero", "12 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 AwayFromZero", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 ToNearestAway", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 ToNearestEven", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 ToNegativeInf", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 ToPositiveInf", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 65 ToZero", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 AwayFromZero", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 ToNearestAway", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 ToNearestEven", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 ToNegativeInf", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 ToPositiveInf", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 73 ToZero", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 AwayFromZero", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 ToNearestAway", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 ToNearestEven", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 ToNegativeInf", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 ToPositiveInf", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 8 ToZero", "8 2 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 AwayFromZero", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 ToNearestAway", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 ToNearestEven", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 ToNegativeInf", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 ToPositiveInf", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 81 ToZero", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 AwayFromZero", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 ToNearestAway", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 ToNearestEven", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 ToNegativeInf", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 ToPositiveInf", "96 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 89 ToZero", "64 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 AwayFromZero", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 ToNearestAway", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 ToNearestEven", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 ToNegativeInf", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 ToPositiveInf", "12 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 9 ToZero", "8 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 AwayFromZero", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 ToNearestAway", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 ToNearestEven", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 ToNegativeInf", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 ToPositiveInf", "128 2 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "2 97 ToZero", "96 2 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 AwayFromZero", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 ToNearestAway", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 ToNearestEven", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 ToNegativeInf", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 ToPositiveInf", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 10 ToZero", "10 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 AwayFromZero", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 ToNearestAway", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 ToNearestEven", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 ToNegativeInf", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 ToPositiveInf", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 105 ToZero", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 AwayFromZero", "12 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 ToNearestAway", "12 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 ToNearestEven", "12 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 ToNegativeInf", "10 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 ToPositiveInf", "12 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 11 ToZero", "10 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 AwayFromZero", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 ToNearestAway", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 ToNearestEven", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 ToNegativeInf", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 ToPositiveInf", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 113 ToZero", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 AwayFromZero", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 ToNearestAway", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 ToNearestEven", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 ToNegativeInf", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 ToPositiveInf", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 12 ToZero", "12 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 AwayFromZero", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 ToNearestAway", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 ToNearestEven", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 ToNegativeInf", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 ToPositiveInf", "128 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 121 ToZero", "112 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 AwayFromZero", "14 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 ToNearestAway", "14 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 ToNearestEven", "12 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 ToNegativeInf", "12 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 ToPositiveInf", "14 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 13 ToZero", "12 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 AwayFromZero", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 ToNearestAway", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 ToNearestEven", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 ToNegativeInf", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 ToPositiveInf", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 14 ToZero", "14 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 AwayFromZero", "16 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 ToNearestAway", "16 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 ToNearestEven", "16 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 ToNegativeInf", "14 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 ToPositiveInf", "16 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 15 ToZero", "14 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 AwayFromZero", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 ToNearestAway", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 ToNearestEven", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 ToNegativeInf", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 ToPositiveInf", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 65 ToZero", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 AwayFromZero", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 ToNearestAway", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 ToNearestEven", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 ToNegativeInf", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 ToPositiveInf", "80 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 73 ToZero", "64 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 AwayFromZero", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 ToNearestAway", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 ToNearestEven", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 ToNegativeInf", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 ToPositiveInf", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 8 ToZero", "8 3 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 AwayFromZero", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 ToNearestAway", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 ToNearestEven", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 ToNegativeInf", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 ToPositiveInf", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 81 ToZero", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 AwayFromZero", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 ToNearestAway", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 ToNearestEven", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 ToNegativeInf", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 ToPositiveInf", "96 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 89 ToZero", "80 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 AwayFromZero", "10 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 ToNearestAway", "10 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 ToNearestEven", "8 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 ToNegativeInf", "8 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 ToPositiveInf", "10 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 9 ToZero", "8 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 AwayFromZero", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 ToNearestAway", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 ToNearestEven", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 ToNegativeInf", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 ToPositiveInf", "112 3 Above"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "3 97 ToZero", "96 3 Below"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 AwayFromZero", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 ToNearestAway", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 ToNearestEven", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 ToNegativeInf", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 ToPositiveInf", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 10 ToZero", "10 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 AwayFromZero", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 ToNearestAway", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 ToNearestEven", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 ToNegativeInf", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 ToPositiveInf", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 11 ToZero", "11 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 AwayFromZero", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 ToNearestAway", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 ToNearestEven", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 ToNegativeInf", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 ToPositiveInf", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 12 ToZero", "12 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 AwayFromZero", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 ToNearestAway", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 ToNearestEven", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 ToNegativeInf", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 ToPositiveInf", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 13 ToZero", "13 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 AwayFromZero", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 ToNearestAway", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 ToNearestEven", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 ToNegativeInf", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 ToPositiveInf", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 14 ToZero", "14 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 AwayFromZero", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 ToNearestAway", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 ToNearestEven", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 ToNegativeInf", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 ToPositiveInf", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 15 ToZero", "15 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 AwayFromZero", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 ToNearestAway", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 ToNearestEven", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 ToNegativeInf", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 ToPositiveInf", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 8 ToZero", "8 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 AwayFromZero", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 ToNearestAway", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 ToNearestEven", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 ToNegativeInf", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 ToPositiveInf", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "4 9 ToZero", "9 4 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 AwayFromZero", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 ToNearestAway", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 ToNearestEven", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 ToNegativeInf", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 ToPositiveInf", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 10 ToZero", "10 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 AwayFromZero", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 ToNearestAway", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 ToNearestEven", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 ToNegativeInf", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 ToPositiveInf", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 11 ToZero", "11 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 AwayFromZero", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 ToNearestAway", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 ToNearestEven", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 ToNegativeInf", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 ToPositiveInf", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 12 ToZero", "12 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 AwayFromZero", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 ToNearestAway", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 ToNearestEven", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 ToNegativeInf", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 ToPositiveInf", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 13 ToZero", "13 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 AwayFromZero", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 ToNearestAway", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 ToNearestEven", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 ToNegativeInf", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 ToPositiveInf", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 14 ToZero", "14 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 AwayFromZero", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 ToNearestAway", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 ToNearestEven", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 ToNegativeInf", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 ToPositiveInf", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 15 ToZero", "15 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 AwayFromZero", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 ToNearestAway", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 ToNearestEven", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 ToNegativeInf", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 ToPositiveInf", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 8 ToZero", "8 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 AwayFromZero", "9 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 ToNearestAway", "9 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 ToNearestEven", "9 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 ToNegativeInf", "9 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 ToPositiveInf", "9 5 Exact"),
+	// go: TestFloatRound
+	("TestFloatRound", "fround", "5 9 ToZero", "9 5 Exact"),
 	// go: TestFloatSetFloat64String
 	("TestFloatSetFloat64String", "ffloat", "53 ", "bad"),
 	// go: TestFloatSetFloat64String
@@ -1564,6 +2412,46 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatSetFloat64String", "ffloat", "53 inf", "9218868437227405312"),
 	// go: TestFloatSetFloat64String
 	("TestFloatSetFloat64String", "ffloat", "53 infinity", "bad"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "+Inf 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "+Inf 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-0 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-0 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-1.5 1", "1 Below"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-123 0", "0 Above"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-123 1000000", "1000000 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-Inf 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "-Inf 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "0 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "0 0", "0 Exact"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "1.5 1", "1 Above"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "123 0", "0 Below"),
+	// go: TestFloatSetPrec
+	("TestFloatSetPrec", "fprec", "123 1000000", "1000000 Exact"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "+0", "0 0 0"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "+1", "1 0 0"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "+Inf", "1 0 1"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "-0", "0 1 0"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "-1", "-1 1 0"),
+	// go: TestFloatSign
+	("TestFloatSign", "fsign", "-Inf", "-1 1 1"),
 	// go: TestFloatString
 	("TestFloatString", "rfloat", "-1 .25", "0"),
 	// go: TestFloatString
@@ -2902,6 +3790,31 @@ fn bg_run(kind: Str, input: Str) -> Str {
 			_ => fault("unknown op ${f[0]}")
 		}
 		"${z.prec()} ${z.text(112, -1)} ${z.mode()} ${z.acc()}"
+	} else if kind == "fprec" {
+		let f = input.split_n(" ", 2)
+		let x = big.parse_float(f[0], 0, 1000).or_fault("the case's float").with_prec(Int.parse(f[1]) ?? 0)
+		"${x.prec()} ${x.acc()}"
+	} else if kind == "fminprec" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float").with_prec(100)
+		"${x.min_prec()}"
+	} else if kind == "fsign" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let sb = if x.signbit() { 1 } else { 0 }
+		let inf = if x.is_inf() { 1 } else { 0 }
+		"${x.sign()} ${sb} ${inf}"
+	} else if kind == "fmant" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		let (m, e) = x.mant_exp()
+		"${m.text(112, -1)} ${e}"
+	} else if kind == "fisint" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		if x.is_int() { "t" } else { "f" }
+	} else if kind == "fround" {
+		let f = input.split_n(" ", 3)
+		let prec = Int.parse(f[0]) ?? 0
+		let x = big.parse_float(f[1], 0, 53, bg_mode(f[2])).or_fault("the case's float").with_prec(prec)
+		let (v, _) = x.to_int()
+		"${v} ${x.prec()} ${x.acc()}"
 	} else if kind == "ijson" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		json.encode_str(MI{i: x})
