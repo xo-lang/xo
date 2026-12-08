@@ -1,0 +1,42 @@
+fn here(tag: Str) -> Str uses caller {
+  let at = CallSite.caller()
+  "${tag} ${at.file}:${at.line} ${at.function}"
+}
+
+// a wrapper passes its own caller's site on
+fn wrap(tag: Str) -> Str uses caller {
+  here(tag)
+}
+
+fn id[T](v: T) -> T uses caller {
+  let at = CallSite.caller()
+  println_site(at)
+  v
+}
+
+fn println_site(at: CallSite) {
+  let _ = at
+}
+
+struct Box {
+  n: Int
+}
+
+fn (b: Box) where_am_i() -> Str uses caller {
+  let at = CallSite.caller()
+  "box ${b.n} ${at.file}:${at.line} ${at.function}"
+}
+
+fn inner() -> Str {
+  here("inner")
+}
+
+fn main(os: Os) uses stdio {
+  os.stdio.println(here("direct"))
+  os.stdio.println(wrap("wrapped"))
+  os.stdio.println(inner())
+  let f = fn() -> Str { here("closure") }
+  os.stdio.println(f())
+  os.stdio.println(Box{n: 7}.where_am_i())
+  os.stdio.println("${id(41) + 1}")
+}

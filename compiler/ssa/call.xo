@@ -1326,6 +1326,9 @@ fn (var b: Builder) call_as_via(x: Expr, ci: check.CallInfo, impl: Int, real: In
   b.pend_log_from = ""
   let (span, _, args) = call_parts(x)
   let fo = ci.fn_obj
+  if b.is_caller_read(fo) {
+    return b.caller_read(x)
+  }
   var targs: List[Int] = []
   for p in b.type_params(fo) {
     let t = ci.subst.get(p) ?? -1
@@ -1469,6 +1472,9 @@ fn (var b: Builder) call_as_via(x: Expr, ci: check.CallInfo, impl: Int, real: In
     for v in b.loc_args(span, impl_params, fparams.len()) {
       vargs.push(v)
     }
+  }
+  if b.c.objs[impl].flags.track_caller() {
+    vargs.push(b.site_arg(span))
   }
   var name = b.m.funcs[callee].name
   if real >= 0 {
@@ -3319,4 +3325,91 @@ fn (b: Builder) const_list_len(e: Expr) -> Int {
     }
     _ => -1
   }
+}
+
+// ---------------------------------------------------------------------------
+// Caller location (core 6.6, decision 0800)
+
+/// The site argument of a call at sp of a `uses caller` function: the
+/// function being built's own site when it is marked too (a wrapper passes
+/// its caller's on), else this call's constant.
+fn (var b: Builder) site_arg(sp: Span) -> Int {
+  let own = b.own_site()
+  if own >= 0 {
+    return own
+  }
+  b.const_str(b.site_text(sp))
+}
+
+/// The hidden site parameter of the function being built, -1 when it is
+/// not marked `uses caller` (a closure never is: its fo is -1).
+fn (var b: Builder) own_site() -> Int {
+  if b.s.fo < 0 || !b.c.objs[b.s.fo].flags.track_caller() {
+    return -1
+  }
+  let ps = b.s.f.blocks[0].params
+  if ps.is_empty() {
+    return -1
+  }
+  ps[ps.len() - 1]
+}
+
+/// A call site's constant: file, line and function, each ended by a
+/// newline (std/native/prelude.xo llrt_callsite reads it).
+fn (var b: Builder) site_text(sp: Span) -> Str {
+  "${b.site_file(b.s.file)}\n${sp.start.line}\n${b.site_func()}\n"
+}
+
+/// A file as a call site names it: relative to its module's root, with
+/// a std file as std/NAME.xo and a dependency's under its module path,
+/// so the text is the same on every machine.
+fn (var b: Builder) site_file(f: Int) -> Str {
+  if f < 0 {
+    return ""
+  }
+  let sf = b.c.files[f]
+  let parts = sf.path.split("/")
+  let base = parts[parts.len() - 1]
+  if sf.module >= 0 {
+    let m = b.c.mods[sf.module]
+    if m.std_tree || m.is_std {
+      return match sf.path.rfind("/std/") {
+        Some(i) => sf.path[i + 1..]
+        None => if sf.path.starts_with("std/") { sf.path } else { "std/${base}" }
+      }
+    }
+    if !m.root {
+      return "${m.path}/${base}"
+    }
+  }
+  b.file_name(f)
+}
+
+/// The declared function a call is written in: a closure's is the named
+/// function it is in.
+fn (var b: Builder) site_func() -> Str {
+  let o = if b.s.fo >= 0 { b.s.fo } else { b.s.frame_fo }
+  if o < 0 {
+    return ""
+  }
+  b.c.display_name(o)
+}
+
+/// Whether fo is the prelude's CallSite.caller.
+fn (var b: Builder) is_caller_read(fo: Int) -> Bool {
+  fo >= 0 && b.c.objs[fo].module == b.c.prelude && b.c.objs[fo].name == "caller".bytes() && b.c.display_name(fo) == "CallSite.caller"
+}
+
+/// CallSite.caller(): the native prelude's llrt_callsite of the function's
+/// own site (the checker allows it only in a marked function, XO1406).
+fn (var b: Builder) caller_read(x: Expr) -> Int {
+  let nt = b.nat_of(x)
+  let own = b.own_site()
+  let impl = b.prelude_impl("llrt_callsite")
+  if own < 0 || impl < 0 {
+    b.unsupported("CallSite.caller() outside a uses caller function")
+    return b.undef(nt)
+  }
+  let f = b.declare(impl, [])
+  b.call(b.m.funcs[f].name, nt, "", [own])
 }

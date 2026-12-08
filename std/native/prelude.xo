@@ -8326,6 +8326,24 @@ fn llrt_prop_report_gen(g: Int, input: Str) { report.prop_report_gen(g, input) }
 
 fn llrt_log_from(s: Str) { logstate.set_from(s) }
 
+/// The call site a `uses caller` function received (core 6.6, decision
+/// 0800): s is the compiler's constant, the file, the line and the
+/// function, each ended by a newline. The parts are views of it.
+fn llrt_callsite(s: Str) -> CallSite {
+  let a = s.find("\n") ?? return CallSite{function: "", file: s, line: 0}
+  let rest = s[a + 1..]
+  let c = rest.find("\n") ?? return CallSite{function: "", file: s[0..a], line: 0}
+  var line = 0
+  for ch in rest[0..c].bytes() {
+    line = line * 10 + Int(ch - '0')
+  }
+  CallSite{function: rest[c + 1..].trim_suffix("\n"), file: s[0..a], line: line}
+}
+
+/// CallSite.caller(): the compiler reads the marked function's site
+/// instead of calling this (compiler/ssa call.xo caller_read).
+fn callsite_caller() -> CallSite { CallSite{function: "", file: "", line: 0} }
+
 /// Whether a record of level (1 debug to 4 error) is written (decision 0558).
 fn llrt_log_enabled(level: Int) -> Bool { level >= logstate.level() }
 

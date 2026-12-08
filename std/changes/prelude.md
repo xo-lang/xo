@@ -1,5 +1,13 @@
 # prelude changes
 
+## 2026-12-07: feature: CallSite and CallSite.caller() (caller location; task #1699, decision 0800)
+
+- Kind: feature (task #1699)
+- Commit: this push
+- Added: `struct CallSite {function: Str, file: Str, line: Int}` and `fn (static: CallSite) caller() -> CallSite`, read in a function marked `uses caller`: the site of its caller, resolved at compile time (a marked wrapper passes its own caller's site on); XO1406 outside a marked function, XO1407 for a marked function used as a value
+- Test: golden internal/llvm/testdata/golden/caller_location on arm64, LLVM, wasm and linux/amd64; cmd/xo TestCallerLocationCheck (XO1406, XO1407, XO0401)
+- Shipped in: not yet released
+
 ## 2026-12-06: fix: Duration.abs saturates at the largest for the smallest (task #1640)
 
 - Kind: fix

@@ -1100,6 +1100,12 @@ fn (var c: Checker) resolve_sig(fo: Int, env0: TypeEnv, iface: Bool) {
           c.objs[fo].realtime_span = [e.span]
           continue
         }
+        if e.sub == None && e.name.name == b"caller" && !iface {
+          // the function receives its call site (core 6.6, decision
+          // 0800): not an effect either
+          c.objs[fo].flags.set_track_caller(true)
+          continue
+        }
         use_list.push(e)
       }
     }

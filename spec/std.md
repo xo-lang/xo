@@ -899,6 +899,17 @@ fn report(m: Mutex[Stats]) -> Str {
 
 ---
 
+### 2.8 CallSite (decision 0800)
+
+`struct CallSite { function: Str, file: Str, line: Int }`: the call site a
+function marked `uses caller` receives (core 6.6). `CallSite.caller()`,
+written in such a function, gives it; anywhere else it is `XO1406`.
+`function` is the declared function the call is written in, `file` the
+path relative to the module's root (`/`-separated), `line` the call's
+line.
+
+---
+
 ## 3. Capabilities
 
 Predeclared interfaces. `main(os: Os)` receives the real ones; tests receive
@@ -8126,7 +8137,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-677 declarations.
+678 declarations.
 
 ### Range
 
@@ -8157,6 +8168,12 @@ fn debug(self) -> Str
 ```
 fn (o: Ordering) reverse() -> Ordering
 fn (o: Ordering) then(next: Ordering) -> Ordering
+```
+
+### CallSite
+
+```
+fn (static: CallSite) caller() -> CallSite
 ```
 
 ### Int

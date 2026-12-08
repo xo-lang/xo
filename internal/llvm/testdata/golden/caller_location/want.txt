@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+direct main.xo:35 main
+wrapped main.xo:36 main
+inner main.xo:31 inner
+closure main.xo:38 main
+box 7 main.xo:40 main
+42
+--- stderr

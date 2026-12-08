@@ -203,6 +203,19 @@ struct Target {
   arch: TargetArch
 }
 
+/// Where a function marked `uses caller` was called (core 6.6, decision
+/// 0800): the declared function the call is written in, the file's path
+/// relative to its module's root, and the call's line.
+struct CallSite {
+  function: Str
+  file: Str
+  line: Int
+}
+
+/// The call site of the `uses caller` function this is written in
+/// (XO1406 anywhere else).
+fn (static: CallSite) caller() -> CallSite
+
 // ---------------------------------------------------------------------------
 // Numbers (std.md 2.1)
 

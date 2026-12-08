@@ -14,6 +14,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 - 2.1: `Float16` and `BFloat16` gain exact single-rounding arithmetic (`+`, `-`, `*`, `/`, `%`, compound assignment, unary `-`) and typed float literals (decision 0795, amending 0755).
 - 4.6: ADR 0770 GPU kernel signature checking extends to GLSL (`.comp`) and compiled SPIR-V (`.spv`) compute shaders, alongside Metal `.metal`.
+- 6.6, 10.6: caller location at compile time: `uses caller` marks a function that receives its call site, `CallSite.caller()` reads it, and marked wrappers pass the outer site on (`XO1406`, `XO1407`; decision 0800).
 - 4.6, 10.6: `@shape` static and symbolic shape checking for `std/ndarray` (`XO1530` to `XO1532`, decision 0794).
 
 ## Changes in 0.59
@@ -3371,6 +3372,49 @@ native runtime:
 
 The Go backend checks the rules and the loop bounds; it has no sections.
 
+### 6.6 Caller location
+
+```
+fn note(msg: Str) -> Str uses caller {
+  let at = CallSite.caller()
+  "${at.file}:${at.line} in ${at.function}: ${msg}"
+}
+
+fn load() -> Str {
+  note("missing key")   // "main.xo:7 in load: missing key"
+}
+```
+
+`uses caller` on a function or method declaration marks it as
+**tracking its caller** (decision 0800). Like `realtime` it is written in
+the uses clause but is not an effect: callers do not declare it.
+
+- Every call of a marked function passes it the call site, fixed at
+  compile time: the prelude struct `CallSite { function: Str, file: Str,
+  line: Int }`. `function` is the declared function the call is written
+  in (`load`, `Server.handle`; a call inside a closure names the function
+  the closure is written in), `file` is the source file's path relative
+  to its module's root (`/`-separated, so two machines build the same
+  text; a std file is `std/NAME.xo`), and `line` is the line the call
+  starts on.
+- `CallSite.caller()` gives the call site of the marked function it is
+  written in. It is `XO1406` anywhere else: in an unmarked function, at
+  the top level, or in a closure (a closure has no call site of its
+  own).
+- A marked function that calls another marked function passes its own
+  call site on, so a wrapper reports where it was called rather than the
+  line inside it (Go's `runtime.Caller(skip)` with the wrapper's frames
+  skipped; Rust's `#[track_caller]`). A wrapper that should report its own
+  line is left unmarked.
+- A marked function is only called directly: naming it as a value (a
+  function value or a method value) is `XO1407`, and a marked method does
+  not satisfy an interface's method (the type does not implement the
+  interface).
+- Nothing is walked at run time and no debug information is read: a call
+  costs one constant argument, the same on every backend (arm64, amd64,
+  LLVM and wasm), in stripped builds too, and inlining does not change
+  the answer.
+
 ---
 
 ## 7. Concurrency [P1 basic, P2 deterministic]
@@ -4455,6 +4499,8 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1403` | error | checker | call in a real-time function of a function that is not real-time, a function value, or an interface method |
 | `XO1404` | error | checker | recursion among real-time functions |
 | `XO1405` | error | checker | blocking operation (channel, Mutex, scope, select, task) or capability effect in a real-time function |
+| `XO1406` | error | checker | `CallSite.caller()` outside a function marked `uses caller` (in an unmarked function, at the top level, or in a closure; core 6.6, decision 0800) |
+| `XO1407` | error | checker | a function marked `uses caller` named as a value (a function or method value): it is only called directly (core 6.6, decision 0800) |
 | `XO1501` | error | build | `--stamp NAME=VALUE` names no `const NAME: Str = "..."` (a plain string literal) of the main module (decision 0165) |
 | `XO1502` | error | build | the go command the Go backend runs (`$XO_GO`, else `go` on PATH) is older than Go 1.24, the oldest Go that builds generated programs and the runtime (decision 0176) Retired with the Go backend (decision 0746 stage 4): no build reports it. |
 | `XO1503` | error | build | the Go backend finds no go command: `$XO_GO` is not an executable file, or there is no `go` on PATH; the native backends need none (decision 0176) Retired with the Go backend (decision 0746 stage 4): no build reports it. |

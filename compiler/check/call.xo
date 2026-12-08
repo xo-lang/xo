@@ -300,6 +300,9 @@ fn (var c: Checker) func_value(fo: Int, targs: List[Int], has_targs: Bool, sp: S
   if !c.objs[fo].flags.sig_done() {
     return c.bad_ty
   }
+  if c.objs[fo].flags.track_caller() {
+    c.track_caller_value(fo, sp)
+  }
   c.check_ceiling(fo, sp)
   let sm = c.fresh_subst(fo, {}, targs, has_targs, sp)
   var ft = c.subst(c.sig_of(fo), sm)
@@ -731,6 +734,9 @@ fn (var c: Checker) field_of(bt: Int, span: Span, x: Expr, sel: Ident, place: Bo
       if c.objs[m].flags.recv_var() {
         c.error("XO0407", span, "method `${text(name)}` mutates its receiver and cannot be used as a value")
         return c.bad_ty
+      }
+      if c.objs[m].flags.track_caller() {
+        c.track_caller_value(m, span)
       }
       let fs = c.fresh_subst(m, sm, [], false, span)
       // the substitution of a method value (check.go rec.subst, read
@@ -1480,6 +1486,9 @@ fn (var c: Checker) record_spawn(recv: Expr, call: Expr, task_t: Int) {
 /// parameters; recv is the receiver expression, zero or one element).
 fn (var c: Checker) call_func(fo: Int, pre: Subst, targs: List[Int], has_targs: Bool, call: Expr, hint: Int, recv: List[Expr]) -> Int {
   let t = c.call_func0(fo, pre, targs, has_targs, call, hint, recv)
+  if c.objs[fo].module == c.prelude && c.objs[fo].name == "caller".bytes() && c.display_name(fo) == "CallSite.caller" {
+    c.check_caller_read(parser.expr_span(call))
+  }
   // after the arguments have their types: a `@kernel_call` function's
   // call against its kernel's signature (decision 0770)
   c.kernel_call_check(fo, call)
@@ -2078,4 +2087,24 @@ fn (var c: Checker) portable_check(m: Int, sel: Ident) {
 /// under another effect (Checker.installs).
 fn is_install(path: Str, name: Str) -> Bool {
   (path == "std/log" && name == "configure_handler") || (path == "std/http" && name == "with_jar")
+}
+
+/// XO1407 (core 6.6, decision 0800): a function marked `uses caller` is
+/// only called directly; as a value its calls would have no call site.
+fn (var c: Checker) track_caller_value(fo: Int, sp: Span) {
+  let d = c.error("XO1407", sp, "`${c.display_name(fo)}` is marked `uses caller` and cannot be used as a value; call it directly")
+  c.note(d, "a call through a function value or an interface has no call site to pass (core 6.6)")
+}
+
+/// XO1406 (core 6.6, decision 0800): `CallSite.caller()` only in the body
+/// of a function marked `uses caller`, not in a closure inside it.
+fn (var c: Checker) check_caller_read(sp: Span) {
+  if c.ctx >= 0 {
+    let fo = c.ctxs[c.ctx].fn_obj
+    if fo >= 0 && c.objs[fo].flags.track_caller() {
+      return
+    }
+  }
+  let d = c.error("XO1406", sp, "`CallSite.caller()` outside a function marked `uses caller`")
+  c.note(d, "add `caller` to the declaring function's uses clause; a closure has no call site of its own (core 6.6)")
 }

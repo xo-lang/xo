@@ -529,6 +529,11 @@ fn (var c: Checker) structural(t: Int, iface: Int, sp: Span) -> Bool {
     if m < 0 || c.objs[m].flags.is_static() {
       return false
     }
+    // a `uses caller` method is only called directly (core 6.6, decision
+    // 0800): a call through the interface would have no call site
+    if c.objs[m].flags.track_caller() {
+      return false
+    }
     // a `var` method implements only a `var self` interface method (Go's
     // pointer receivers, decision 0613): through a plain `self` one its
     // update would be lost (var_self_conflict reports it, XO0439)
