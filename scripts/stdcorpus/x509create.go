@@ -177,7 +177,7 @@ func ctTemplate(r ctRow) *x509.Certificate {
 		t.Policies = append(t.Policies, oid)
 	}
 	t.SignatureAlgorithm = r.sigAlg
-	if r.mpl >= 0 {
+	if r.mpl != -1 {
 		t.MaxPathLen = r.mpl
 		t.MaxPathLenZero = r.mpl == 0
 	}
@@ -228,6 +228,15 @@ func ctPrefixes(cs []string) string {
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
+// ctMustURL parses a URL at corpus-generation time.
+func ctMustURL(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}
+
 func ctIPs(ips []string) string {
 	var q []string
 	for _, ip := range ips {
@@ -250,7 +259,7 @@ func ctXo(r ctRow) string {
 		}
 	}
 	mpl := "None"
-	if r.mpl >= 0 {
+	if r.mpl != -1 {
 		mpl = fmt.Sprintf("Some(%d)", r.mpl)
 	}
 	// piece 3's fields, only when set (the earlier rows read as before)
@@ -485,6 +494,7 @@ func ctErrRows() []ctRow {
 		with(func(r *ctRow) { r.name = "ECDSA key, RSA algorithm"; r.key, r.sigAlg = "ec", x509.SHA256WithRSA }),
 		with(func(r *ctRow) { r.name = "Ed25519 key, PSS"; r.key, r.sigAlg = "ed", x509.SHA256WithRSAPSS }),
 		with(func(r *ctRow) { r.name = "RSA key, MD5"; r.key, r.sigAlg = "rsa", x509.MD5WithRSA }),
+		with(func(r *ctRow) { r.name = "max path length -2"; r.key, r.isCA, r.bcv, r.mpl = "ed", true, true, -2 }),
 		with(func(r *ctRow) {
 			r.name = "permitted DNS not IA5"
 			r.key, r.isCA = "ed", true
@@ -589,6 +599,12 @@ func x509CreateCorpus() string {
 	// name constraints)
 	o.WriteString("\n/// (name, key, template, Go's error)\nfn template_errors() -> List[(Str, x509.Template, Str, Str)] {\n  [\n")
 	for _, r := range ctErrRows() {
+		if t := map[string]string{
+			"RSA key, MD5":         "TestCreateCertificateLegacy",
+			"max path length -2":   "TestCreateCertificateNegativeMaxPathLength",
+		}[r.name]; t != "" {
+			fmt.Fprintf(&o, "    // go: %s\n", t)
+		}
 		_, err := x509.CreateCertificate(ctRand(), ctTemplate(r), ctTemplate(r), keys[r.key].Public(), keys[r.key])
 		if err == nil {
 			panic("no error: " + r.name)
@@ -615,6 +631,37 @@ func x509CreateCorpus() string {
 		fmt.Fprintf(&o, "    (%s, %s, x509.RequestTemplate{subject: %s, dns_names: %s, ip_addresses: %s, email_addresses: %s, uris: %s, extra_extensions: %s}, %s),\n",
 			xq(r.name), xq(r.key), ctName(r.subj), ctStrs(r.dns), ctIPs(r.ips), ctStrs(r.emails), ctStrs(r.uris), ctExts(r.extra), xbytes(der))
 	}
+	// TestCreateCertificateRequest's template with each key std's
+	// create_request signs with (its RSA-PSS, P-384 and P-521 cases have no
+	// RequestTemplate field for the algorithm or no such key)
+	for _, tc := range []struct {
+		name string
+		key  string
+		algo x509.SignatureAlgorithm
+	}{
+		{"TestCreateCertificateRequest RSA", "rsa", x509.SHA256WithRSA},
+		{"TestCreateCertificateRequest ECDSA-256", "ec", x509.ECDSAWithSHA256},
+		{"TestCreateCertificateRequest Ed25519", "ed", x509.PureEd25519},
+	} {
+		q := &x509.CertificateRequest{
+			Subject:            pkix.Name{CommonName: "test.example.com", Organization: []string{"Σ Acme Co"}},
+			SignatureAlgorithm: tc.algo,
+			DNSNames:           []string{"test.example.com"},
+			EmailAddresses:     []string{"gopher@golang.org"},
+			IPAddresses:        []net.IP{net.IPv4(127, 0, 0, 1).To4(), net.ParseIP("2001:4860:0:2001::68")},
+		}
+		der := ctMust(x509.CreateCertificateRequest(ctRand(), q, keys[tc.key]))
+		fmt.Fprintf(&o, "    // go: TestCreateCertificateRequest\n    (%s, %s, x509.RequestTemplate{subject: x509.Name{common_name: \"test.example.com\", organization: [\"Σ Acme Co\"]}, dns_names: [\"test.example.com\"], ip_addresses: [netip.parse_addr(\"127.0.0.1\").ok() ?? fault(\"ip\"), netip.parse_addr(\"2001:4860:0:2001::68\").ok() ?? fault(\"ip\")], email_addresses: [\"gopher@golang.org\"]}, %s),\n",
+			xq(tc.name), xq(tc.key), xbytes(der))
+	}
+	q := &x509.CertificateRequest{
+		DNSNames:       []string{"example.com", "example.org"},
+		EmailAddresses: []string{"a@example.com", "b@example.com"},
+		IPAddresses:    []net.IP{net.IPv4(192, 0, 2, 0), net.IPv6loopback},
+		URIs:           []*url.URL{ctMustURL("https://example.com/_"), ctMustURL("https://example.org/_")},
+	}
+	fmt.Fprintf(&o, "    // go: TestCertificateRequestRoundtripFields\n    (%s, %s, x509.RequestTemplate{subject: x509.Name{}, dns_names: [\"example.com\", \"example.org\"], email_addresses: [\"a@example.com\", \"b@example.com\"], ip_addresses: [netip.parse_addr(\"192.0.2.0\").ok() ?? fault(\"ip\"), netip.parse_addr(\"::1\").ok() ?? fault(\"ip\")], uris: [\"https://example.com/_\", \"https://example.org/_\"]}, %s),\n",
+		xq("TestCertificateRequestRoundtripFields"), xq("rsa"), xbytes(ctMust(x509.CreateCertificateRequest(ctRand(), q, keys["rsa"]))))
 	o.WriteString("  ]\n}\n")
 
 	// parse rows: x509_test.go's requests, these requests and mutated
