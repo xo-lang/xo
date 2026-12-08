@@ -1,5 +1,20 @@
 # std/websocket changes
 
+## 2026-12-08: test: the dial, prepared-message and address tests carry gorilla's names (task #1731)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1731 (15 of 38 tests named, 23 missing)
+- Go reference: gorilla/websocket v1.5.3's TestDial, TestPreparedMessage and TestAddrs over std/net
+  loopback
+- Test: std/websocket_test.xo (35 tests, arm64 and llvm); gotestparity now reports 15 of 38 tests
+  named (23 missing, 33 cases)
+- Skipped, with reasons (the split is in ~/xo-lead/notes/ds-1/1731-missing-split.md): the Dialer's
+  proxy, cookie jar, TLS, context, timeout and custom-dial options; TestSubprotocols (gorilla selects
+  by the server's order, std by the client's, its documented rule); the write buffer pool and
+  deprecated connection accessors; CloseError's fields and the panic tests (std returns WsErr, never
+  panics)
+
 ## 2026-12-08: fix: the next message writer closes the previous one, as gorilla (task #1731)
 
 - Kind: fix

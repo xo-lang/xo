@@ -22,6 +22,7 @@ fn echo(c: WsConn) {
 // dials (websocket.dial writes its handshake itself), as Go's http.Server
 // serves every connection its listener accepts; it served routed requests
 // only, so the handshake waited in the listener's backlog forever.
+// go: TestDial
 test "a websocket client on FakeNet reaches http.server's upgrade route" {
   var r = http.router()
   r.handle("GET /echo", fn(req) { upgrade(req, echo) })
@@ -188,6 +189,8 @@ test "writer sends a message as frames of 4096 bytes, as gorilla's NextWriter" {
   }
 }
 
+// go: TestPreparedMessage
+// go: TestAddrs
 test "a writer's message reads whole; prepared messages and addresses" {
   var r = http.router()
   let addrs = Chan[Str].new(2)
