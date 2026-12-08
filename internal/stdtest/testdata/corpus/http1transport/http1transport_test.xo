@@ -4,7 +4,11 @@
 // cited with the reason in http1rest_test.xo.
 
 use std/archive
+use std/base64
+use std/crypto
 use std/http
+use std/netip
+use std/x509
 
 fn ht_serve(net: Net, clock: Clock, l: Listener, rt: http.Router) -> () uses net, clock {
   let srv = http.server(l, rt)
@@ -304,5 +308,43 @@ test "concurrent requests all complete, as Go's TestTransportConcurrency" uses (
     l.close()
     s.cancel()
     expect(n) == 8
+  }
+}
+
+// go: TestTransportEventTraceTLSVerify
+test "a rejected TLS handshake traces start and done once, as Go's TestTransportEventTraceTLSVerify" uses (net, clock) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "localhost"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  var q = http.router()
+  q.handle("GET /tls", fn(_req) { http.text(200, "unexpected") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { http.server(l, q).with_tls([cert]).serve().ignore_err("serve") })
+    let events = Mutex[List[http.TraceEvent]].new([])
+    var c = http.client(os.net, timeout: 10s).with_roots(crt.pem()).or_fault("roots").with_server_name("dns-is-faked.golang")
+    let r = c.send(http.new_request("GET", "https://${addr}/tls").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) }))
+    let names = ht_names(events)
+    let failed = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.TlsHandshakeDone(_, _, err, _) => if err != None { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(r.is_ok()) == false
+    expect(ht_count(events, "TLSHandshakeStart")) == 1
+    expect(ht_count(events, "TLSHandshakeDone")) == 1
+    expect(failed) == 1
+    expect(names.contains("GotConn")) == false
   }
 }

@@ -1,0 +1,74 @@
+// std/http's Go-test parity for net/http's transport_test.go, the tests
+// the corpus does not port (task #1809). Each is cited with the reason
+// std/http cannot answer it; the ported ones are in
+// http1transport_test.xo. Tests covered by xo-lang-2's part 42 are not
+// repeated here.
+//
+// Cancellation:
+// go: TestCancelRequestWhenSharingConnection, TestClientTimeoutKillsConn_AfterHeaders, TestClientTimeoutKillsConn_BeforeHeaders, TestIssue4191_InfiniteGetTimeout, TestIssue4191_InfiniteGetToPutTimeout, TestTransportCancelRequest, TestTransportCancelRequestBeforeDo, TestTransportCancelRequestBeforeResponseHeaders, TestTransportCancelRequestInDial, TestTransportCancelRequestInDo, TestTransportCancelRequestWithBody, TestTransportCancelRequestWithBodyInDo, TestTransportCheckContextDoneEarly, TestTransportReqCancelerCleanupOnRequestBodyWriteError, TestTransportResponseCancelRace
+// std/http has no cancellation handle: Request.with_timeout bounds the
+// whole call (ClientErr.Timeout or Canceled), while these cancel before
+// the dial, mid-dial, mid-head or mid-body and assert the transport's
+// persistConn accounting after the cancel.
+//
+// The connection pool's internals:
+// go: TestConnClosedBeforeRequestIsWritten, TestTransportDecrementConnWhenIdleConnRemoved, TestTransportIdleCacheKeys, TestTransportIdleConnCrash, TestTransportIdleConnRacesRequest, TestTransportIdleConnTimeout, TestTransportMaxConnsPerHost, TestTransportMaxConnsPerHostDialCancellation, TestTransportMaxConnsPerHostIncludeDialInProgress, TestTransportMaxIdleConns, TestTransportNoReuseAfterEarlyResponse, TestTransportPersistConnContextLeakMaxConnsPerHost, TestTransportPersistConnLeak, TestTransportPersistConnLeakNeverIdle, TestTransportPersistConnLeakShortBody, TestTransportRemovesConnsAfterBroken, TestTransportRemovesConnsAfterIdle, TestTransportSocketLateBinding, TestTransportCloseIdleConnsThenReturn, TestTransportTraceGotConnH2IdleConns
+// Go's idle lists and timers, MaxIdleConns, MaxConnsPerHost (dial in
+// progress too), leak checks and CloseIdleConnections. std has no
+// max-conns, close-idle or idle-timeout option (grep: max_conns, clone,
+// alt_proto 0 in std/http.xo and std/native/http.xo); its connections keep
+// the fixed 90 s idle time (with_idle_pings' doc) and the pool's state is
+// unobservable.
+//
+// Retry and alternate protocols:
+// go: TestRetryRequestsOnError, TestReuseRequest, TestTransportRequestReplayable, TestTransportPrefersResponseOverWriteError, TestTransportAltProto, TestNoCrashReturningTransportAltConn, TestDontCacheBrokenHTTP2Conn
+// std/http has no retry policy and no alternate-protocol registry (grep:
+// retry 0, alt_proto 0); send returns the exchange's error once.
+//
+// Proxy CONNECT hooks:
+// go: TestOnProxyConnectResponse, TestProxyAuthHeader, TestProxyWithInfiniteHeader, TestRoundTripReturnsProxyError, TestTransportDialPreservesNetOpProxyError, TestTransportProxy, TestTransportProxyConnectHeader, TestTransportProxyDialDoesNotMutateProxyConnectHeader, TestTransportProxyGetConnectHeader, TestTransportCONNECTBidi, TestTransportCONNECTRejected
+// Client.with_proxy is Go's ProxyURL: absolute form and a CONNECT tunnel
+// with Basic Proxy-Authorization. The ProxyConnectHeader/GetProxyConnectHeader
+// hooks, the proxy auth callback and the typed proxy or dial error have no
+// std API (grep: proxy_connect 0).
+//
+// ForceAttemptHTTP2 configuration and Clone:
+// go: TestTransportAutomaticHTTP2, TestTransportAutomaticHTTP2_DefaultTransport, TestTransportAutomaticHTTP2_Dial, TestTransportAutomaticHTTP2_DialContext, TestTransportAutomaticHTTP2_DialTLS, TestTransportAutomaticHTTP2_DialerAndTLSConfigSupportsHTTP2AndTLSConfig, TestTransportAutomaticHTTP2_ExpectContinueTimeout, TestTransportAutomaticHTTP2_TLSConfig, TestTransportAutomaticHTTP2_TLSNextProto, TestTransportClone
+// Go's ForceAttemptHTTP2 with a custom Dial, DialTLS, TLSConfig or
+// TLSNextProto, and Transport.Clone. std configures protocols, roots and
+// one dial address (with_dial_addr); it has no custom dialer hook, TLS
+// config value, TLSNextProto map or clone (grep: force_http2, clone,
+// handshake_timeout 0).
+//
+// Interim responses:
+// go: TestTransportLimits1xxResponses, TestTransportDoesNotLimitDelivered1xxResponses
+// The only 1xx callback is TraceEvent.Got100Continue; other interim
+// responses are skipped and not counted (the TraceEvent set), so Go's
+// limit and delivery count cannot be asserted.
+//
+// Bodies and trailers:
+// go: TestTransportClosesBodyOnError, TestTransportClosesBodyOnInvalidRequests, TestTransportClosesRequestBody, TestTransportResponseBodyWritableOnProtocolSwitch, TestTransportReturnsPeekError, TestValidateClientRequestTrailers
+// A std Response carries its body as Bytes already read: there is no
+// response body to close on an error or to write to on a protocol switch.
+// with_trailers drops the names Go forbids in a trailer (doc) instead of
+// returning Go's error, and a peek error is std/native/http's parser's.
+//
+// Timeouts, DNS, IDNA and request sanitization:
+// go: TestTransportResponseHeaderTimeout, TestTransportTLSHandshakeTimeout, TestTransportEventTraceRealDNS, TestTransportIDNA, TestInvalidHeaderResponse, TestTransportEventTrace_NoHooks, TestRequestSanitization
+// No ResponseHeaderTimeout or TLS handshake timeout option (grep: 0);
+// with_timeout is the whole call. RealDNS uses the real resolver and no
+// fake resolver is injectable; IDNA needs a resolver hook and punycoding,
+// and std has no IDNA (grep: idna 0). InvalidHeaderResponse and
+// RequestSanitization assert Go's head parser and its request rewriting
+// before the wire, which std/native/http's parser owns. NoHooks checks
+// Transport' hooks are nil by default; std's hooks are per request
+// (with_trace), so the check has no counterpart.
+//
+// Race and stress harnesses, and a custom dialer:
+// go: TestErrorWriteLoopRace, TestHandlerAbortRacesBodyRead, TestStressSurpriseServerCloses, TestTransportDialContext
+// The first three are go test -race loops over a server that aborts or
+// surprises at a chosen write, asserting Go's persistConn write loop and
+// body reader stay sound; std has no equivalent hook to abort at a chosen
+// point. DialContext is a custom dialer that sees the request's context
+// value; std's with_dial_addr fixes one address and has no dialer
+// callback or context.
