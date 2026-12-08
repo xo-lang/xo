@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Feature (std/log; task #1696, decision 0799): Level.text and Level.parse, log.discard, Value.text, Value.kind and Value.equal, Record.with_fields (log/slog's Level.String, UnmarshalText, DiscardHandler, Value.String, Kind.String, Value.Equal, Record.AddAttrs)
+- Fix (`--race` with `--cover=func` or `--cover=block`; task #1700): a function that tasks on several threads ran at once made ThreadSanitizer report a data race on the coverage table and the program exit 66; the hit byte is now a monotonic atomic store (still one plain byte store on arm64 and x86-64).
 - Test (std/log; task #1693): pass 2 ports what std/log can answer and names the missing function on every skip; gotestparity -module log 56 of 56 (0 cases missing)
 - Test (std/log; task #1686): Go's log and log/slog tests named, 56 of 56 (0 cases missing), with the loggotests corpus gaining duration and time rows (UTC, so the generated rows are host-zone independent)
 - Test (std/archive; task #1685): the last 10 Go archive tests cited as skips with reasons; gotestparity -module archive names 49 of 49 (0 cases missing)

@@ -103,6 +103,62 @@ func TestCoverFunc(t *testing.T) {
 	}
 }
 
+// coverRaceProg: tasks on several threads call the same function, whose
+// entry sets its hit byte each time (task #1700).
+const coverRaceProg = `fn work(n: Int) -> Int { n * 2 + 1 }
+
+fn main(os: Os) uses stdio {
+  scope s {
+    for k in 0..8 {
+      s.spawn(fn() {
+        var x = 0
+        for i in 0..200000 {
+          x = x + work(i + k)
+        }
+        x
+      })
+    }
+  }
+  os.stdio.println("done")
+}
+`
+
+// TestCoverFuncRace: a --race --cover=func build whose tasks run one
+// function at once runs clean (task #1700: the hit byte was a plain store,
+// so ThreadSanitizer reported a data race on .xo.cover and the run exited
+// 66; every stdproven --race stress run failed). The store is a monotonic
+// atomic byte store, still one strb on arm64.
+func TestCoverFuncRace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a race program")
+	}
+	if _, err := exec.LookPath("clang"); err != nil && os.Getenv("XO_CLANG") == "" {
+		t.Skip("no clang")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("--race is not on windows")
+	}
+	dir := writeFiles(t, map[string]string{"xo.mod": "module c\n", "main.xo": coverRaceProg})
+	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
+	setenv(t, "XO_COVER", "")
+	setenv(t, "XO_COVERPROFILE", "")
+	for _, mode := range []string{"func", "block"} {
+		t.Run(mode, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "prog")
+			var out bytes.Buffer
+			if code := run(t, []string{"build", "--race", "--cover=" + mode, "--backend=llvm", "-o", bin, dir}, &out, &out); code != 0 {
+				t.Fatalf("xo build --race --cover=%s: exit %d\n%s", mode, code, out.String())
+			}
+			cmd := exec.Command(bin)
+			cmd.Env = append(os.Environ(), "XO_COVERPROFILE="+filepath.Join(t.TempDir(), "c.out"))
+			got, err := cmd.CombinedOutput()
+			if err != nil || strings.Contains(string(got), "ThreadSanitizer") || !strings.Contains(string(got), "done") {
+				t.Fatalf("run: %v\n%s", err, firstLines(string(got), 30))
+			}
+		})
+	}
+}
+
 // checkCoverProfile: the profile's form and the functions it names.
 func checkCoverProfile(t *testing.T, be, end, p string) {
 	t.Helper()

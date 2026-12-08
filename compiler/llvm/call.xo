@@ -1724,13 +1724,16 @@ fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
     }
     "rt.cover_hit" => {
       // function coverage (decision 0790, ssa cover.xo): byte i of the
-      // hit table set to 1
+      // hit table set to 1, as a monotonic atomic store (task #1700: tasks
+      // on several threads run one function at once, and a plain store
+      // was a data race to ThreadSanitizer under --race; monotonic is one
+      // plain strb or movb, no fence)
       let cg = g.cover_globals()
       if !cg.is_empty() {
         g.helpers.push(cg)
       }
       let p = g.def("getelementptr [${g.m.cover.len()} x i8], ptr @.xo.cover, i64 0, i64 ${g.op(g.f.arg(x.args, 0))}")
-      g.emit("store i8 1, ptr ${p}, align 1")
+      g.emit("store atomic i8 1, ptr ${p} monotonic, align 1")
     }
     "rt.static_word" => {
       // word k of 256 words of process globals (decision 0207, work item
