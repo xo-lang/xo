@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: test: x/net/http2 server_test.go, push 1 of the share (task #1797)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its golang.org/x/net/http2 package
+- Go reference: golang.org/x/net/http2's server_test.go (v0.62.0)
+- Change: 13 rows ported over an h2c server and client in internal/stdtest/testdata/corpus/http2server (requests and their bodies, empty responses, header and sniffing rules, client trailers read by a handler); the tests this push cannot answer are cited in that file's header with what std lacks, checked against std/http.xo, std/native/http.xo and spec/std.md; raw-frame rows come in later pushes
+- Measured: gotestparity -module http: 573 named (was 504), none of the ported or cited names missing; the corpus passes 13 of 13 with --real
+- Test: internal/stdtest/testdata/corpus/http2server, both backends
+- Affected: no std code
+
 ## 2026-12-08: test: net/http's parsing share ported or cited (task #1787)
 
 - Kind: test

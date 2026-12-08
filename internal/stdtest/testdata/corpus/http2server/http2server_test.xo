@@ -1,0 +1,303 @@
+// std/http's Go-test parity for golang.org/x/net/http2's server_test.go
+// (v0.62.0; task #1797, share 5 moved from #1652): the server's request and
+// response behavior over an HTTP/2 connection with prior knowledge (h2c).
+// Each row carries the Go test it ports; the tests this share cannot answer
+// are cited below with what std lacks, checked against std/http.xo and
+// std/native/http.xo and spec/std.md. Rows whose Go body writes HTTP/2
+// frames by hand (st.fr and the package's HPACK encoder) are for this
+// share's later pushes; they are not cited here.
+//
+// Cited, no server 1xx: TestServerSendsEarlyHints, TestServerSendsProcessing
+// (a handler returns one Response; std has no interim 103 or 102 reply), and
+// TestServer_Response_Automatic100Continue, TestExpect100ContinueAfterHandlerWrites
+// (the automatic 100 is the client's with_expect_continue's; no server-side
+// API sends or exposes an interim reply).
+// Cited, no config or connection surface: TestConfigureServer (validates
+// Go's http.Server/ServeConnOpts TLS defaults), TestServerHandleCustomConn
+// (ServeConn on a net.Pipe; std's server serves a listener),
+// TestServerMaxHandlerGoroutines (no handler goroutine limit in H2Config),
+// TestServer_StateTransitions (test hooks into the server's connection state
+// machine), TestServer_GracefulShutdown (no server stop; a server ends with
+// its scope, decision 0802 item 5), TestServerWriteDoesNotRetainBufferAfterReturn
+// and TestServerWriteDoesNotRetainBufferAfterServerClose (a Go slice aliasing
+// check; Xo Bytes are immutable values), TestRequestBodyReadCloseRace (a
+// -race test of Body.Close against Read; a Response's body is Bytes and
+// there is no Body.Close), TestNoErrorLoggedOnPostAfterGOAWAY (a log line),
+// and TestServerSendDataAfterRequestBodyClose (a handler closing the request
+// body; std reads the body as Bytes before the handler).
+// Cited, no HPACK or raw frame API: TestServer_Request_Reject_CapitalHeader,
+// TestServer_Request_Reject_HeaderFieldNameColon,
+// TestServer_Request_Reject_HeaderFieldNameNULL,
+// TestServer_Request_Reject_HeaderFieldNameEmpty,
+// TestServer_Request_Reject_HeaderFieldValueNewline,
+// TestServer_Request_Reject_HeaderFieldValueCR,
+// TestServer_Request_Reject_HeaderFieldValueDEL,
+// TestServer_Request_Reject_Pseudo_Missing_method,
+// TestServer_Request_Reject_Pseudo_ExactlyOne,
+// TestServer_Request_Reject_Pseudo_AfterRegular,
+// TestServer_Request_Reject_Pseudo_Missing_path,
+// TestServer_Request_Reject_Pseudo_Missing_scheme,
+// TestServer_Request_Reject_Pseudo_scheme_invalid,
+// TestServer_Request_Reject_Pseudo_Unknown,
+// TestServer_Request_Reject_Authority_Userinfo (each writes a malformed
+// header block with the package's HPACK encoder; std exposes no HPACK
+// encoder), TestServer_HeaderTableSizeDuringWrite (asserts when the HPACK
+// encoder applies SETTINGS_HEADER_TABLE_SIZE; no encoder state is visible),
+// TestCompressionErrorOnWrite and TestCompressionErrorOnClose (a corrupt
+// HPACK block; no encoder to corrupt), and TestServer_Request_WithContinuation,
+// TestServer_Request_CookieConcat (several values of one header name and
+// CONTINUATION frames; Request.headers is Map[Str, Str], one value per name).
+// Cited, no priority scheduler: TestServerRFC7540PrioritySmallPayload,
+// TestServerRFC9218Priority, TestServerRFC9218PriorityAware,
+// TestServerRFC9218PriorityIgnoredWhenProxied,
+// TestServerRFC9218PrioritySmallPayload,
+// TestServerSettingNoRFC7540Priorities,
+// TestServerSettingNoRFC7540PrioritiesInvalid and
+// TestServer_Rejects_PriorityUpdateUnparsable (H2Config has no
+// NewWriteScheduler or priority setting; priority frames are accepted with
+// no scheduling effect).
+// Cited, no TLS policy knobs: TestServer_Rejects_TLS10,
+// TestServer_Rejects_TLS11, TestServer_Rejects_TLSBadCipher and
+// TestServer_Advertises_Common_Cipher (http.Server.with_tls takes certs;
+// there is no minimum version or cipher suite setting).
+// Cited, request fields std does not have: TestServer_Request_Get_Host and
+// TestServer_Request_Get_Authority (a Host distinct from :authority cannot
+// be sent: Request has no host field, the client derives :authority from
+// the URL, and a Host header is dropped), TestServer_Request_Post_Body_ContentLength_TooLarge
+// and TestServer_Request_Post_Body_ContentLength_TooSmall (the client sets
+// Content-Length from the body; a lying header needs raw frames),
+// TestServer_Response_Data_IgnoreHeaderAfterWrite_After and
+// TestServer_Response_Data_IgnoreHeaderAfterWrite_Overwrite (header changes
+// after the first write; a Response is built before it is sent), and
+// TestServerContentLengthCanBeDisabled (std computes Content-Length from the
+// body; a Map[Str, Str] cannot hold Go's nil value).
+// Cited, other: TestServerUpgradeRequestPrefaceFailure (std's h2c is prior
+// knowledge only; spec: no Upgrade: h2c), TestServerHandlerConnectionClose
+// (a handler has no GOAWAY; Connection is hop-by-hop and stripped),
+// TestServer_MaxQueuedControlFrames (no MaxQueuedControlFrames setting), and
+// TestServer_NoCrash_HandlerClose_Then_ClientClose (a handler has no
+// response Close).
+//
+// Ported rows: TestServer_Request_Get, TestServer_Request_Get_PathSlashes,
+// TestServer_Request_Post_NoContentLength_EndStream,
+// TestServer_Request_Post_Body_ImmediateEOF,
+// TestServer_Request_Post_Body_OneData, TestServer_Request_Post_Body_TwoData,
+// TestServer_Request_Post_Body_ContentLength_Correct,
+// TestServer_Response_NoData, TestServer_Response_NoData_Header_FooBar,
+// TestServerNoDuplicateContentType, TestServer_Response_Data_SniffLenType,
+// TestServer_Response_Data_Sniff_DoesntOverride, TestServerReadsTrailers.
+
+use std/http
+
+/// A handler-owned probe: the server's request fields that std has.
+fn hs_shape(req: http.Request) -> http.Response {
+  http.text(200, "m=${req.method} p=${req.path} h=${req.header("foo-bar") ?? "-"} b=${req.body.len()} [${req.body.to_str() ?? "?"}] cl=${req.header("Content-Length") ?? "-"}")
+}
+
+/// One h2c server on l; s owns its scope.
+fn hs_serve(s: Scope, l: Listener, rt: http.Router) -> http.Server {
+  let srv = http.server(l, rt).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+  srv
+}
+
+fn hs_client(net: Net) -> http.Client {
+  http.client(net, timeout: 5s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+}
+
+fn hs_text(r: http.Response) -> Str { r.body.to_str() ?? "?" }
+
+// go: TestServer_Request_Get
+test "a GET over HTTP/2 gives method, path, header and an empty body, as Go's TestServer_Request_Get" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/", {"foo-bar": "some-value"})).or_fault("send")
+    // std's Request.remote_ip has no port and no Proto or ContentLength
+    // field, so the Go test's RemoteAddr and Proto assertions are not rows.
+    expect(hs_text(r)) == "m=GET p=/ h=some-value b=0 [] cl=-"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Get_PathSlashes
+test "an escaped %2f in :path decodes into the request path, as Go's TestServer_Request_Get_PathSlashes" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/%2f/")).or_fault("send")
+    expect(hs_text(r)) == "m=GET p=/// h=- b=0 [] cl=-"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Post_NoContentLength_EndStream
+test "a POST whose HEADERS end the stream has an empty body, as Go's TestServer_Request_Post_NoContentLength_EndStream" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/")).or_fault("send")
+    expect(hs_text(r)) == "m=POST p=/ h=- b=0 [] cl=0"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Post_Body_ImmediateEOF
+test "a streamed POST body closed at once is empty, as Go's TestServer_Request_Post_Body_ImmediateEOF" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let (w, br) = http.pipe()
+    s.spawn_background(fn() { w.close() })
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/").with_body_reader(br)).or_fault("send")
+    expect(hs_text(r)) == "m=POST p=/ h=- b=0 [] cl=-"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Post_Body_OneData
+test "a POST body in one DATA frame arrives whole, as Go's TestServer_Request_Post_Body_OneData" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let (w, br) = http.pipe()
+    s.spawn_background(fn() { w.write(b"Some content").ignore_err("write"); w.close() })
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/").with_body_reader(br)).or_fault("send")
+    expect(hs_text(r)) == "m=POST p=/ h=- b=12 [Some content] cl=-"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Post_Body_TwoData
+test "a POST body in two DATA frames arrives joined, as Go's TestServer_Request_Post_Body_TwoData" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let (w, br) = http.pipe()
+    s.spawn_background(fn() { w.write(b"Some ").ignore_err("w1"); w.write(b"content").ignore_err("w2"); w.close() })
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/").with_body_reader(br)).or_fault("send")
+    expect(hs_text(r)) == "m=POST p=/ h=- b=12 [Some content] cl=-"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Request_Post_Body_ContentLength_Correct
+test "a POST body with a Content-Length carries it, as Go's TestServer_Request_Post_Body_ContentLength_Correct" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", hs_shape)
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("POST", "http://${srv.addr()}/", {}, b"Some content")).or_fault("send")
+    expect(hs_text(r)) == "m=POST p=/ h=- b=12 [Some content] cl=12"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_NoData
+test "a handler with no body answers 200 and no data, as Go's TestServer_Response_NoData" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", fn(_req) { http.empty(200) })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/")).or_fault("send")
+    expect((r.status, r.body.len(), r.headers.get("Content-Length") ?? "-")) == (200, 0, "0")
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_NoData_Header_FooBar
+test "a handler with no body sends its own header, as Go's TestServer_Response_NoData_Header_FooBar" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", fn(_req) { http.Response{status: 200, headers: {"Foo-Bar": "some-value"}, body: b""} })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/")).or_fault("send")
+    expect((r.status, r.headers.get("Foo-Bar") ?? "-", r.body.len())) == (200, "some-value", 0)
+    s.cancel()
+  }
+}
+
+// go: TestServerNoDuplicateContentType
+test "an empty content-type header is not replaced, as Go's TestServerNoDuplicateContentType" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", fn(_req) { http.Response{status: 200, headers: {"Content-Type": ""}, body: b"<html><head></head><body>hi</body></html>"} })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/")).or_fault("send")
+    expect((r.headers.get("Content-Type") ?? "-", r.headers.get("Content-Length") ?? "-", r.body.len())) == ("", "41", 41)
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_Data_SniffLenType
+test "a body with no content type is sniffed, as Go's TestServer_Response_Data_SniffLenType" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", fn(_req) { http.Response{status: 200, headers: {}, body: b"<html>this is HTML."} })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/")).or_fault("send")
+    expect(r.headers.get("Content-Type") ?? "-") == "text/html; charset=utf-8"
+    s.cancel()
+  }
+}
+
+// go: TestServer_Response_Data_Sniff_DoesntOverride
+test "a set content type is not sniffed over, as Go's TestServer_Response_Data_Sniff_DoesntOverride" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/", fn(_req) { http.Response{status: 200, headers: {"Content-Type": "text/plain"}, body: b"<html>this is HTML."} })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let r = c.send(http.new_request("GET", "http://${srv.addr()}/")).or_fault("send")
+    expect(r.headers.get("Content-Type") ?? "-") == "text/plain"
+    s.cancel()
+  }
+}
+
+// go: TestServerReadsTrailers
+test "a handler reads the client's declared trailers, as Go's TestServerReadsTrailers" uses (net, clock) {
+  var rt = http.router()
+  rt.handle_stream("POST /t", fn(_req, body) {
+    let b = body.read_all().or_fault("body")
+    let tr = body.trailers()
+    http.text(200, "b=[${b.to_str() ?? "?"}] t=[${tr.get("Foo") ?? "-"}] o=[${tr.get("Other") ?? "-"}]")
+  })
+  scope s {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let srv = hs_serve(s, l, rt)
+    let c = hs_client(os.net)
+    let req = http.new_request("POST", "http://${srv.addr()}/t", {}, b"some test body").with_trailers(["Foo"], fn() { {"Foo": "hi1"} })
+    let r = c.send(req).or_fault("send")
+    expect(hs_text(r)) == "b=[some test body] t=[hi1] o=[-]"
+    s.cancel()
+  }
+}
