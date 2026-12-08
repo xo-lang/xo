@@ -10,6 +10,8 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Security (std/x509, task #1739): `parse_pkcs12` and `pkcs12_to_pem` weigh each PBES2 PBKDF2 iteration by its PRF's cost against the per-file derivation budget, so a crafted file with an HMAC-SHA-384 or SHA-512 PRF can no longer spend about 9 times what the budget allows.
+- Feature (std/crypto, std/x509, task #1733): `crypto.Signer` (`crypto.signer`, `crypto.signer_of`) and `x509.create_certificate_with`, which signs a certificate with any Signer, such as a key in a KMS or an HSM (Go's crypto.Signer with CreateCertificate).
+- Feature (std/x509; task #1733): `RequestTemplate.signature_algorithm` picks a certificate request's signature algorithm (RSA-PSS, or any ECDSA hash on any curve) as Go's CertificateRequest.SignatureAlgorithm, and `x509.RdnSequence` with `rdn_sequence_display` prints a distinguished name as Go's pkix.RDNSequence.String, an RDN of several attributes included.
 - Fix (std/http, task #1652): a streamed body's write past its declared Content-Length fails with Go's ErrContentLength text and sends nothing; the extra bytes used to start the kept-alive connection's next response.
 - Fix (std/http, task #1652): a `ClientStream` read after close fails with "http: read on closed response body", as Go's; it returned an empty body as a clean end.
 - Fix (std/template): `printf` of the Int minimum in `%x`, `%X`, `%b`, `%o` and `%O` prints Go's digits instead of faulting.

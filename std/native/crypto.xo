@@ -2541,6 +2541,33 @@ fn verify_pkcs1v15_digest(k: PublicKey, h: crypto.Hash?, dg: Bytes, sig: Bytes) 
   }
 }
 
+/// crypto.Signer (task #1733, owner decision #791).
+struct Signer {
+  pk: PublicKey
+  f: fn(Rand, crypto.Hash?, Bytes, Bool) -> Bytes ! Str uses rand
+}
+
+fn signer(public_key: PublicKey, sign: fn(Rand, crypto.Hash?, Bytes, Bool) -> Bytes ! Str uses rand) -> Signer {
+  Signer{pk: public_key, f: sign}
+}
+
+fn (s: Signer) public_key() -> PublicKey { s.pk }
+
+fn (s: Signer) sign(r: Rand[rand], h: crypto.Hash?, data: Bytes, pss: Bool) -> Bytes ! Str uses rand { (s.f)(r, h, data, pss) }
+
+/// crypto.signer_of: k signs the digest it is given.
+fn signer_of(k: PrivateKey) -> Signer {
+  Signer{pk: k.public_key(), f: fn(r: Rand, h: crypto.Hash?, data: Bytes, pss: Bool) -> Bytes ! Str uses rand {
+    let res = match (k.kind, h) {
+      (Ed25519, _) => sign(r, k, crypto.Hash.Sha512, data)
+      (_, None) => return Err("crypto: a Signer of a ${k.alg().debug()} key needs a hash")
+      (Rsa, Some(hh)) => if pss { sign_pss_digest(r, k, hh, data, -1) } else { sign_pkcs1v15_digest(k, Some(hh), data) }
+      (_, Some(_)) => ecdsa_sign_digest(r, k, data)
+    }
+    res.map_err(fn(e) { e.display() })
+  }}
+}
+
 fn ecdsa_sign_digest(r: Rand, k: PrivateKey, digest: Bytes) -> Bytes ! crypto.KeyErr uses rand {
   if !is_ecdsa(k.kind) {
     return Err(key_err("crypto: ecdsa_sign_digest needs an ECDSA key"))

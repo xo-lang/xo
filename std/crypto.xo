@@ -532,6 +532,22 @@ fn ecdsa_sign_digest(r: Rand, k: PrivateKey, digest: Bytes) -> Bytes ! KeyErr us
 /// Go's ecdsa.VerifyASN1: whether sig (ASN.1 DER) signs digest under k;
 /// false for a key that is not ECDSA.
 fn ecdsa_verify_digest(k: PublicKey, digest: Bytes, sig: Bytes) -> Bool
+/// A signing key behind a function (Go's crypto.Signer; task #1733,
+/// owner decision #791): a key in a KMS or an HSM, or a PrivateKey
+/// through signer_of. sign gets r, the hash and the digest of the data
+/// under it (hash None and the data itself for Ed25519), and pss for RSA
+/// PSS with a salt as long as the hash; it returns the signature as
+/// crypto.sign or sign_pss would (ASN.1 DER for ECDSA), or a message.
+struct Signer {}
+/// A Signer of public_key whose signatures sign makes.
+fn signer(public_key: PublicKey, sign: fn(Rand, Hash?, Bytes, Bool) -> Bytes ! Str uses rand) -> Signer
+/// The Signer of a private key: RSA PKCS #1 v1.5 or PSS, ECDSA or Ed25519
+/// over what Signer.sign is given.
+fn signer_of(k: PrivateKey) -> Signer
+/// The signer's public key.
+fn (s: Signer) public_key() -> PublicKey
+/// A signature by the signer (see Signer).
+fn (s: Signer) sign(r: Rand[rand], h: Hash?, data: Bytes, pss: Bool) -> Bytes ! Str uses rand
 /// A new key from r (Go's GenerateKey): an ECDSA or Ed25519 key, or an RSA
 /// key of `bits` (1024 to 8192, exponent 65537; other algorithms ignore
 /// it). The same r gives the same key on every backend.

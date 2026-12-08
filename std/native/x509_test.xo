@@ -811,3 +811,117 @@ test "a large PEM bundle parses in linear time (scaling guard: pem)" uses clock 
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// Go's TestCreateCertificateRequest (go1.26.11 crypto/x509): a request
+// for each key and signature algorithm parses, checks its own signature
+// and keeps the template's subject and names; RSA-PSS and a P-384 or
+// P-521 key signed with ECDSA-SHA256 need RequestTemplate's
+// signature_algorithm (task #1733)
+test "a request is made, parsed and checked for each key and signature algorithm (TestCreateCertificateRequest)" uses rand {
+  let rsa = crypto.generate_key(os.rand, crypto.KeyAlg.Rsa).or_fault("rsa")
+  let cases = [
+    ("RSA", rsa, "SHA256-RSA"),
+    ("RSA-PSS-SHA256", rsa, "SHA256-RSAPSS"),
+    ("ECDSA-256", crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("p256"), "ECDSA-SHA256"),
+    ("ECDSA-384", crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP384).or_fault("p384"), "ECDSA-SHA256"),
+    ("ECDSA-521", crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP521).or_fault("p521"), "ECDSA-SHA256"),
+    ("Ed25519", crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("ed25519"), "Ed25519"),
+  ]
+  let ips = [netip.parse_addr("127.0.0.1").or_fault("ip4"), netip.parse_addr("2001:4860:0:2001::68").or_fault("ip6")]
+  var got: List[Str] = []
+  for (name, key, alg) in cases {
+    let t = x509.RequestTemplate{subject: x509.Name{common_name: "test.example.com", organization: ["Σ Acme Co"]}, signature_algorithm: alg, dns_names: ["test.example.com"], email_addresses: ["gopher@golang.org"], ip_addresses: ips}
+    let q = match x509.create_request(os.rand, t, key) {
+      Ok(q) => q
+      Err(e) => {
+        got.push("${name}: create: ${e.msg}")
+        continue
+      }
+    }
+    let out = match x509.parse_request(q.raw) {
+      Ok(o) => o
+      Err(e) => {
+        got.push("${name}: parse: ${e.msg}")
+        continue
+      }
+    }
+    match out.check_signature() {
+      Ok(_) => {}
+      Err(e) => {
+        got.push("${name}: check: ${e.msg}")
+        continue
+      }
+    }
+    let same = out.subject.common_name == "test.example.com" && out.subject.organization == ["Σ Acme Co"] && out.dns_names == ["test.example.com"] && out.email_addresses == ["gopher@golang.org"] && out.ip_addresses.len() == 2 && out.signature_algorithm == alg
+    got.push("${name}: ${if same { "ok" } else { "differs: ${out.signature_algorithm}" }}")
+  }
+  expect(got) == ["RSA: ok", "RSA-PSS-SHA256: ok", "ECDSA-256: ok", "ECDSA-384: ok", "ECDSA-521: ok", "Ed25519: ok"]
+  // an algorithm that is not the key's, as Go's
+  let bad = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "x"}, signature_algorithm: "SHA256-RSA"}, crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("k"))
+  let msg = match bad {
+    Ok(_) => "ok"
+    Err(e) => e.msg
+  }
+  expect(msg) == "x509: requested SignatureAlgorithm does not match private key type"
+}
+
+// Go's TestRDNSequenceString (go1.26.11 crypto/x509): an RDN of two
+// attributes, which Name cannot hold, prints joined by + (task #1733)
+test "an RDN sequence prints as Go's RDNSequence.String (TestRDNSequenceString)" {
+  let seq: x509.RdnSequence = [[("2.5.4.6", "US")], [("2.5.4.10", "Widget Inc.")], [("2.5.4.11", "Sales"), ("2.5.4.3", "J. Smith")]]
+  expect(x509.rdn_sequence_display(seq)) == "OU=Sales+CN=J. Smith,O=Widget Inc.,C=US"
+  // an unknown OID prints dotted with its string value, as Go 1.27's
+  // (Go 1.26 wrote the DER as #hex; task #871 b105), escaped as Go's
+  expect(x509.rdn_sequence_display([[("1.2.3.4", "a,b")], [("2.5.4.3", " x")]])) == "CN=\\ x,1.2.3.4=a\\,b"
+  expect(x509.rdn_sequence_display([])) == ""
+}
+
+fn signer_tmpl(now: Time) -> x509.Template {
+  x509.Template{subject: x509.Name{common_name: "signer"}, not_before: now - 3600s, not_after: now + 3600s, is_ca: true, key_usage: [x509.KeyUsage.CertSign]}
+}
+
+// Go's TestCreateCertificateBrokenSigner (task #1733, owner decision #791):
+// a crypto.Signer whose signature does not verify gives "x509: signature
+// over certificate returned by signer is invalid".
+test "a Signer that returns a bad signature is refused" uses (rand, clock) {
+  let k = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let broken = crypto.signer(k.public_key(), fn(r: Rand, h: crypto.Hash?, d: Bytes, pss: Bool) -> Bytes ! Str uses rand { Ok(b"\x30\x06\x02\x01\x01\x02\x01\x01") })
+  match x509.create_certificate_with(os.rand, signer_tmpl(os.clock.now()), k.public_key(), None, broken) {
+    Ok(_) => fault("a broken signer's certificate was made")
+    Err(e) => expect(e.display()) == "x509: signature over certificate returned by signer is invalid"
+  }
+  // a signer's own error is the CertErr's text
+  let failing = crypto.signer(k.public_key(), fn(r: Rand, h: crypto.Hash?, d: Bytes, pss: Bool) -> Bytes ! Str uses rand { Err("kms: access denied") })
+  match x509.create_certificate_with(os.rand, signer_tmpl(os.clock.now()), k.public_key(), None, failing) {
+    Ok(_) => fault("a failing signer's certificate was made")
+    Err(e) => expect(e.display()) == "kms: access denied"
+  }
+}
+
+// A Signer that wraps signer_of, as a KMS client would, makes the
+// certificate create_certificate makes for each key kind and PSS; the
+// digest it is given is the TBS certificate's under the chosen hash.
+test "a Signer wrapping a key signs certificates for every key kind" uses (rand, clock) {
+  for alg in [crypto.KeyAlg.Rsa, crypto.KeyAlg.EcdsaP256, crypto.KeyAlg.EcdsaP384, crypto.KeyAlg.Ed25519] {
+    let k = crypto.generate_key(os.rand, alg, bits: 2048).or_fault("key")
+    let inner = crypto.signer_of(k)
+    // P-256 and RSA (SHA-256) are given a 32 byte digest, Ed25519 the
+    // TBS certificate itself
+    let want = if alg == crypto.KeyAlg.EcdsaP384 { 48 } else { 32 }
+    let wrapped = crypto.signer(inner.public_key(), fn(r: Rand, h: crypto.Hash?, d: Bytes, pss: Bool) -> Bytes ! Str uses rand {
+      if alg != crypto.KeyAlg.Ed25519 && d.len() != want {
+        return Err("digest of ${d.len()} bytes")
+      }
+      if alg == crypto.KeyAlg.Ed25519 && h.is_some() {
+        return Err("Ed25519 given a hash")
+      }
+      inner.sign(r, h, d, pss)
+    })
+    var t = signer_tmpl(os.clock.now())
+    if alg == crypto.KeyAlg.Rsa {
+      t.signature_algorithm = "SHA256-RSAPSS"
+    }
+    let c = x509.create_certificate_with(os.rand, t, k.public_key(), None, wrapped).or_fault("cert ${alg.debug()}")
+    expect(c.check_signature_from(c).is_ok()) == true
+  }
+}

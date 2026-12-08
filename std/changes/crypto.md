@@ -1,5 +1,16 @@
 # std/crypto changes
 
+## 2026-12-08: feature: crypto.Signer, a signing key behind a function (task #1733, owner decision #791)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1729 (x509's TestCreateCertificateBrokenSigner needs a signer abstraction)
+- Go reference: crypto.Signer (go1.26.11)
+- Change: `crypto.signer(public_key, sign)`, `crypto.signer_of(key)`, `Signer.public_key()` and `Signer.sign(r, hash, digest, pss)`: sign gets the digest under the hash (Ed25519: no hash, the data), as Go's Signer.Sign does.
+- Test: std/native/x509_test.xo (signer_of wrapped for RSA PSS, P-256, P-384 and Ed25519); golden x509_signer
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-06: test: the remaining Go test tables as corpora (task #1630)
 
 - Kind: test

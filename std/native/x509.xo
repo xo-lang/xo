@@ -179,13 +179,17 @@ fn name_display(n: x509.Name) -> Str {
   if !n.serial_number.is_empty() {
     rdns.push([("2.5.4.5", n.serial_number)])
   }
+  rdn_sequence_display(rdns)
+}
+
+fn rdn_sequence_display(seq: x509.RdnSequence) -> Str {
   var b = StrBuilder.new()
-  var i = rdns.len() - 1
+  var i = seq.len() - 1
   while i >= 0 {
-    if i < rdns.len() - 1 {
+    if i < seq.len() - 1 {
       b.write(",")
     }
-    for (j, (oid, v)) in rdns[i].indexed() {
+    for (j, (oid, v)) in seq[i].indexed() {
       if j > 0 {
         b.write("+")
       }
@@ -763,7 +767,7 @@ fn ia5_check(s: Str) -> () ! x509.CertErr {
 /// The algorithm Go signs with for key: (its AlgorithmIdentifier, hash).
 fn id(o: Str) -> Bytes { asn1.enc_oid(o) ?? b"" }
 
-fn signing(key: crypto.PrivateKey) -> (Bytes, crypto.Hash) ! x509.CertErr {
+fn signing(key: crypto.PublicKey) -> (Bytes, crypto.Hash) ! x509.CertErr {
   match key.alg() {
     Rsa => Ok((asn1.enc_seq([id("1.2.840.113549.1.1.11"), asn1.enc_null()]), crypto.Hash.Sha256))
     EcdsaP256 => Ok((asn1.enc_seq([id("1.2.840.10045.4.3.2")]), crypto.Hash.Sha256))
@@ -787,6 +791,42 @@ fn spki_key(spki: Bytes) -> Bytes {
 }
 
 fn create_certificate(r: Rand, t: x509.Template, public_key: crypto.PublicKey, parent: x509.Certificate?, key: crypto.PrivateKey) -> x509.Certificate ! x509.CertErr uses rand {
+  let p = cert_tbs(r, t, public_key, parent, key.public_key())?
+  let signed = if p.is_pss { crypto.sign_pss(r, key, p.hash, p.tbs) } else { crypto.sign(r, key, p.hash, p.tbs) }
+  match signed {
+    Ok(sig) => cert_finish(p, sig, parent, key.public_key())
+    Err(e) => Err(err(e.display()))
+  }
+}
+
+/// A TBS certificate cert_tbs built: its DER, the signature algorithm's
+/// AlgorithmIdentifier, hash and whether it is RSA PSS.
+struct CertTbs {
+  tbs: Bytes
+  alg_id: Bytes
+  hash: crypto.Hash
+  is_pss: Bool
+}
+
+/// x509.create_certificate_with (task #1733, owner decision #791): the
+/// certificate signed by signer (Go's CreateCertificate with a
+/// crypto.Signer): its public key picks the algorithm, it signs the
+/// digest of the TBS certificate, and the signature is checked as Go's
+/// signTBS does.
+fn create_certificate_with(r: Rand[rand], t: x509.Template, public_key: crypto.PublicKey, parent: x509.Certificate?, signer: crypto.Signer) -> x509.Certificate ! x509.CertErr uses rand {
+  let key_pub = signer.public_key()
+  let p = cert_tbs(r, t, public_key, parent, key_pub)?
+  // Ed25519 signs the message itself, every other key the hash's digest
+  let ed = key_pub.alg() == crypto.KeyAlg.Ed25519
+  match signer.sign(r, if ed { None } else { Some(p.hash) }, if ed { p.tbs } else { crypto.digest(p.hash, p.tbs) }, p.is_pss) {
+    Ok(sig) => cert_finish(p, sig, parent, key_pub)
+    Err(e) => Err(err(e))
+  }
+}
+
+/// create_certificate's checks and TBS certificate for a signer whose
+/// public key is key_pub (Go's CreateCertificate up to signTBS).
+fn cert_tbs(r: Rand, t: x509.Template, public_key: crypto.PublicKey, parent: x509.Certificate?, key_pub: crypto.PublicKey) -> CertTbs ! x509.CertErr uses rand {
   let serial = if t.serial.is_empty() {
     let b = crypto.random_bytes(r, 20)
     var s = BytesBuilder.with_capacity(20)
@@ -807,7 +847,7 @@ fn create_certificate(r: Rand, t: x509.Template, public_key: crypto.PublicKey, p
     }
     None => ()
   }
-  let (alg_id, hash, is_pss) = signing_named(key, t.signature_algorithm)?
+  let (alg_id, hash, is_pss) = signing_named(key_pub, t.signature_algorithm)?
   let spki = crypto.marshal_public_key(public_key)
   let key_bytes = spki_key(spki)
   let subject = name_der(t.subject)
@@ -822,7 +862,7 @@ fn create_certificate(r: Rand, t: x509.Template, public_key: crypto.PublicKey, p
         aki = p.subject_key_id
       }
       match p.public_key {
-        Some(k) => if k != key.public_key() { return Err(err("x509: provided PrivateKey doesn't match parent's PublicKey")) }
+        Some(k) => if k != key_pub { return Err(err("x509: provided PrivateKey doesn't match parent's PublicKey")) }
         None => ()
       }
     }
@@ -933,18 +973,21 @@ fn create_certificate(r: Rand, t: x509.Template, public_key: crypto.PublicKey, p
   if !exts.is_empty() {
     tbs_parts.push(asn1.enc_explicit(3, asn1.enc_seq(exts)))
   }
-  let tbs = asn1.enc_seq(tbs_parts)
-  let signed = if is_pss { crypto.sign_pss(r, key, hash, tbs) } else { crypto.sign(r, key, hash, tbs) }
-  let sig = match signed {
-    Ok(s) => s
-    Err(e) => return Err(err(e.display()))
-  }
-  let der = asn1.enc_seq([tbs, alg_id, asn1.enc_bits(sig)])
+  Ok(CertTbs{tbs: asn1.enc_seq(tbs_parts), alg_id: alg_id, hash: hash, is_pss: is_pss})
+}
+
+/// The certificate of p signed with sig, checked as Go's signTBS checks
+/// the signature it made (against the parent's key, else key_pub).
+fn cert_finish(p: CertTbs, sig: Bytes, parent: x509.Certificate?, key_pub: crypto.PublicKey) -> x509.Certificate ! x509.CertErr {
+  let tbs = p.tbs
+  let hash = p.hash
+  let is_pss = p.is_pss
+  let der = asn1.enc_seq([tbs, p.alg_id, asn1.enc_bits(sig)])
   let c = parse(der)?
   // Go's signTBS checks the signature it made
   let signer = match parent {
     Some(p) => p.public_key
-    None => Some(key.public_key())
+    None => Some(key_pub)
   }
   match signer {
     Some(k) => if !(if is_pss { crypto.verify_pss(k, hash, tbs, sig) } else { crypto.verify(k, hash, tbs, sig) }) { return Err(err("x509: signature over certificate returned by signer is invalid")) }
@@ -1059,7 +1102,7 @@ fn parse_revocation_list(der: Bytes) -> x509.RevocationList ! x509.CertErr {
 /// The signature algorithm named (Go's SignatureAlgorithm.String()) for
 /// key, "" for the key's default: its AlgorithmIdentifier, hash and
 /// whether it is RSA PSS, or Go's signingParamsForKey error.
-fn signing_named(key: crypto.PrivateKey, name: Str) -> (Bytes, crypto.Hash, Bool) ! x509.CertErr {
+fn signing_named(key: crypto.PublicKey, name: Str) -> (Bytes, crypto.Hash, Bool) ! x509.CertErr {
   if name.is_empty() {
     let (a, h) = signing(key)?
     return Ok((a, h, false))
@@ -1117,7 +1160,7 @@ fn create_revocation_list(r: Rand, t: x509.RevocationListTemplate, issuer: x509.
   if t.next_update.unix_nanos() < t.this_update.unix_nanos() {
     return Err(err("x509: template.ThisUpdate is after template.NextUpdate"))
   }
-  let (alg_id, hash, is_pss) = signing_named(key, t.signature_algorithm)?
+  let (alg_id, hash, is_pss) = signing_named(key.public_key(), t.signature_algorithm)?
   var entries: List[Bytes] = []
   for e in t.revoked {
     var exts: List[Bytes] = []
@@ -1253,7 +1296,7 @@ fn sans(dns: List[Str], emails: List[Str], ips: List[netip.Addr], uris: List[Str
 }
 
 fn create_request(r: Rand, t: x509.RequestTemplate, key: crypto.PrivateKey) -> x509.CertificateRequest ! x509.CertErr uses rand {
-  let (alg_id, hash) = signing(key)?
+  let (alg_id, hash, is_pss) = signing_named(key.public_key(), t.signature_algorithm)?
   var exts: List[Bytes] = []
   let has_san = !t.dns_names.is_empty() || !t.email_addresses.is_empty() || !t.ip_addresses.is_empty() || !t.uris.is_empty()
   if has_san && !t.extra_extensions.any(fn(e) { e.oid == "2.5.29.17" }) {
@@ -1265,11 +1308,13 @@ fn create_request(r: Rand, t: x509.RequestTemplate, key: crypto.PrivateKey) -> x
   // the attributes: the extension request when there are extensions
   let attrs = if exts.is_empty() { b"" } else { asn1.enc_seq([asn1.enc_oid("1.2.840.113549.1.9.14") ?? b"", asn1.enc_set_of([asn1.enc_seq(exts)])]) }
   let tbs = asn1.enc_seq([asn1.enc_int(0), name_der(t.subject), crypto.marshal_public_key(key.public_key()), asn1.enc(0xa0, attrs)])
-  let sig = match crypto.sign(r, key, hash, tbs) {
+  let signed = if is_pss { crypto.sign_pss(r, key, hash, tbs) } else { crypto.sign(r, key, hash, tbs) }
+  let sig = match signed {
     Ok(s) => s
     Err(e) => return Err(err(e.display()))
   }
-  if !crypto.verify(key.public_key(), hash, tbs, sig) {
+  let ok = if is_pss { crypto.verify_pss(key.public_key(), hash, tbs, sig) } else { crypto.verify(key.public_key(), hash, tbs, sig) }
+  if !ok {
     return Err(err("x509: signature over certificate returned by signer is invalid"))
   }
   parse_request(asn1.enc_seq([tbs, alg_id, asn1.enc_bits(sig)]))

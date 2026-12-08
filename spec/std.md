@@ -5307,6 +5307,11 @@ pub fn sign_pss(r: Rand, k: PrivateKey, h: Hash, msg: Bytes) -> Bytes ! KeyErr u
 pub fn sign_raw_ecdsa(r: Rand, k: PrivateKey, h: Hash, msg: Bytes) -> Bytes ! KeyErr uses rand
 pub fn ecdsa_sign_digest(r: Rand, k: PrivateKey, digest: Bytes) -> Bytes ! KeyErr uses rand  // Go's SignASN1 over a caller's digest
 pub fn ecdsa_verify_digest(k: PublicKey, digest: Bytes, sig: Bytes) -> Bool                   // Go's VerifyASN1
+pub struct Signer {}                                     // Go's crypto.Signer (task #1733): a key in a KMS or HSM
+pub fn signer(public_key: PublicKey, sign: fn(Rand, Hash?, Bytes, Bool) -> Bytes ! Str uses rand) -> Signer
+pub fn signer_of(k: PrivateKey) -> Signer                // k signs the digest it is given
+pub fn (s: Signer) public_key() -> PublicKey
+pub fn (s: Signer) sign(r: Rand[rand], h: Hash?, data: Bytes, pss: Bool) -> Bytes ! Str uses rand  // the digest under h (Ed25519: h None, the data), DER for ECDSA
 pub fn sign_pss_digest(r: Rand, k: PrivateKey, h: Hash, digest: Bytes, salt_len: Int = -1) -> Bytes ! KeyErr uses rand  // Go's SignPSS
 pub fn verify_pss_digest(k: PublicKey, h: Hash, digest: Bytes, sig: Bytes, salt_len: Int = 0) -> Bool                  // Go's VerifyPSS
 pub fn sign_pkcs1v15_digest(k: PrivateKey, h: Hash?, digest: Bytes) -> Bytes ! KeyErr   // Go's SignPKCS1v15; None: unpadded
@@ -9853,6 +9858,9 @@ struct Name {
 }
 fn (n: Name) display() -> Str               // Go's Name.String(): "CN=a.example,O=A,C=US"
 fn (n: Name) attributes() -> List[(Str, Str)]  // every (OID, value), in order
+type Rdn = List[(Str, Str)]          // Go's pkix.RelativeDistinguishedNameSET
+type RdnSequence = List[Rdn]         // Go's pkix.RDNSequence
+fn rdn_sequence_display(seq: RdnSequence) -> Str  // Go's RDNSequence.String
 struct Extension { oid: Str, critical: Bool, value: Bytes }
 enum KeyUsage { DigitalSignature, ContentCommitment, KeyEncipherment, DataEncipherment,
   KeyAgreement, CertSign, CrlSign, EncipherOnly, DecipherOnly }
@@ -9952,6 +9960,8 @@ struct Template {
 }
 fn create_certificate(r: Rand, t: Template, public_key: crypto.PublicKey,
   parent: Certificate?, key: crypto.PrivateKey) -> Certificate ! CertErr uses rand
+fn create_certificate_with(r: Rand[rand], t: Template, public_key: crypto.PublicKey,
+  parent: Certificate?, signer: crypto.Signer) -> Certificate ! CertErr uses rand  // Go's CreateCertificate with any crypto.Signer
 fn self_signed(r: Rand, hosts: List[Str], now: Time, days: Int = 30) -> (Bytes, Bytes) ! CertErr uses rand
 
 struct CertificateRequest {
@@ -9963,7 +9973,8 @@ struct CertificateRequest {
 struct CsrAttribute { oid: Str, values: List[Bytes] }   // each value's DER
 struct RequestTemplate {
   subject: Name, dns_names: List[Str] = [], ip_addresses: List[netip.Addr] = [],
-  email_addresses: List[Str] = [], uris: List[Str] = [], extra_extensions: List[Extension] = []
+  email_addresses: List[Str] = [], uris: List[Str] = [], extra_extensions: List[Extension] = [],
+  signature_algorithm: Str = ""   // Go's name, as Template's; empty: the key's default
 }
 fn create_request(r: Rand, t: RequestTemplate, key: crypto.PrivateKey) -> CertificateRequest ! CertErr uses rand
 fn parse_request(der: Bytes) -> CertificateRequest ! CertErr

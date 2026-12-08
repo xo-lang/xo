@@ -27,6 +27,18 @@ fn (n: Name) display() -> Str
 /// Every attribute in the order the name has them: (OID, value).
 fn (n: Name) attributes() -> List[(Str, Str)]
 
+/// A relative distinguished name: its attributes as (OID, value) pairs
+/// (Go's pkix.RelativeDistinguishedNameSET).
+type Rdn = List[(Str, Str)]
+/// A distinguished name as its RDNs in order, keeping what Name drops,
+/// such as an RDN of several attributes (Go's pkix.RDNSequence).
+type RdnSequence = List[Rdn]
+/// Go's RDNSequence.String: RFC 2253 text, the RDNs last first and an
+/// RDN's attributes joined by `+` (`OU=Sales+CN=J. Smith,O=Widget Inc.`).
+/// A known OID prints as its short name (C, O, OU, CN, ...), any other as
+/// its dotted OID; values are escaped as Go's (task #1733).
+fn rdn_sequence_display(seq: RdnSequence) -> Str
+
 /// A certificate extension: its OID (dotted), whether it is critical, and
 /// its value (the DER inside the OCTET STRING).
 struct Extension {
@@ -416,6 +428,13 @@ struct Template {
 /// a key that is not parent's, a signature algorithm that is not the
 /// key's, or a P-224 key (Go cannot sign with one).
 fn create_certificate(r: Rand, t: Template, public_key: crypto.PublicKey, parent: Certificate?, key: crypto.PrivateKey) -> Certificate ! CertErr uses rand
+/// create_certificate with a crypto.Signer in place of the private key
+/// (Go's CreateCertificate takes any crypto.Signer: a key in a KMS or an
+/// HSM): the signer's public key picks the algorithm, and a signature
+/// that does not verify is the CertErr "x509: signature over certificate
+/// returned by signer is invalid". create_certificate(…, key) is
+/// create_certificate_with(…, crypto.signer_of(key)).
+fn create_certificate_with(r: Rand[rand], t: Template, public_key: crypto.PublicKey, parent: Certificate?, signer: crypto.Signer) -> Certificate ! CertErr uses rand
 
 /// A certificate for development and tests, never for production: a new
 /// ECDSA P-256 key and a self-signed certificate for hosts (DNS names or
@@ -467,10 +486,15 @@ struct RequestTemplate {
   /// Requested as given, after the SAN made from the names; one with the
   /// SAN's OID replaces it.
   extra_extensions: List[Extension] = []
+  /// Go's name for the signature algorithm, as Template's (such as
+  /// "SHA256-RSAPSS" or "ECDSA-SHA256" for a P-384 key); empty: the key's
+  /// default (task #1733).
+  signature_algorithm: Str = ""
 }
 
 /// Go's CreateCertificateRequest: t's request for key's public key, signed
-/// with key (the algorithm as create_certificate's).
+/// with key: t's signature_algorithm, else create_certificate's default
+/// for the key. Err with Go's text for an algorithm that is not the key's.
 fn create_request(r: Rand, t: RequestTemplate, key: crypto.PrivateKey) -> CertificateRequest ! CertErr uses rand
 /// Go's ParseCertificateRequest of a DER request. Malformed DER is
 /// `CertErr("x509: malformed certificate request")` where Go reports

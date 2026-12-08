@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+subject kms signed, self check true
+x509: signature over certificate returned by signer is invalid
+--- stderr

@@ -1,0 +1,26 @@
+// std/x509's create_certificate_with and std/crypto's Signer (task #1733):
+// a certificate signed through a Signer that wraps a key, as a KMS client
+// would, and one whose signer returns a bad signature.
+use std/crypto
+use std/x509
+
+fn main(os: Os) ! {
+  let r = os.rand
+  let k = crypto.generate_key(r, crypto.KeyAlg.EcdsaP256)?
+  let inner = crypto.signer_of(k)
+  let calls = crypto.signer(inner.public_key(), fn(rr: Rand, h: crypto.Hash?, d: Bytes, pss: Bool) -> Bytes ! Str uses rand {
+    if d.len() != 32 {
+      return Err("want a SHA-256 digest, got ${d.len()} bytes")
+    }
+    inner.sign(rr, h, d, pss)
+  })
+  let now = Time.from_unix(1767225600)
+  let t = x509.Template{subject: x509.Name{common_name: "kms signed"}, not_before: now, not_after: now + 86400s, is_ca: true, key_usage: [x509.KeyUsage.CertSign]}
+  let c = x509.create_certificate_with(r, t, k.public_key(), None, calls)?
+  os.stdio.println("subject ${c.subject.common_name}, self check ${c.check_signature_from(c).is_ok()}")
+  let bad = crypto.signer(k.public_key(), fn(rr: Rand, h: crypto.Hash?, d: Bytes, pss: Bool) -> Bytes ! Str uses rand { Ok(b"\x30\x06\x02\x01\x01\x02\x01\x01") })
+  match x509.create_certificate_with(r, t, k.public_key(), None, bad) {
+    Ok(_) => os.stdio.println("bad signer accepted")
+    Err(e) => os.stdio.println(e.display())
+  }
+}
