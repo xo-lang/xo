@@ -1,5 +1,20 @@
 # std/cbor changes
 
+## 2026-12-08: test: the 51 cite-only tests are named in the corpus header (task #1778)
+
+- Kind: test
+- Commit: this commit
+- Why: gotestparity counts a test named anywhere in std's or the Go
+  reference corpora's _test.xo files; the 51 reasons lived only in
+  notes/ds-1/1679-missing-split.md, which it does not read.
+- What: scripts/cborgotests now writes a "Cite only, with reasons"
+  block into the generated header of
+  internal/stdtest/testdata/corpus/cborgotests/cborgotests_test.xo,
+  one line per test naming the Go API, mode or type std/cbor does not
+  have. Regenerated with go run ./scripts/cborgotests -write.
+- Result: gotestparity -module cbor reports 333 of 333 named, 0 missing
+  (was 282 of 333). The corpus still passes (3201 cases).
+
 ## 2026-12-07: test: the parity corpus reads every test file's tables, fixtures and encode-side values (task #1679, batch 3)
 
 - Kind: test

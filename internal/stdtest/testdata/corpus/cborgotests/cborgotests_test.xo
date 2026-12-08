@@ -49,6 +49,60 @@
 //   the Diagnose option tests: option structs, not items
 //   bench_test.go, example_test.go, json_test.go: benchmarks, examples and
 //     the JSON options
+//
+// Cite only, with reasons: each named test exercises a Go API, mode or type
+// std/cbor does not have.
+//   TestDecModeInvalidTimeTag: Go's TimeTag decode mode; std's DecOptions has no TimeTag field
+//   TestDecModeInvalidMapKeyByteString: Go's MapKeyByteString mode; no such DecOptions field
+//   TestDecModeInvalidExtraError: a DecOptions error value; std's options carry no error fields
+//   TestUnmarshalRegisteredTagToInterface: decoding a registered tag into interface{}; std has no tag registry
+//   TestDecModeInvalidDefaultByteStringType: DefaultByteStringType; no such DecOptions field
+//   TestDecModeInvalidByteStringToStringMode: ByteStringToString; no such DecOptions field
+//   TestUnmarshalByteStringToString: the ByteStringToString mode's behavior; no such field
+//   TestDecModeInvalidFieldNameByteStringMode: FieldNameByteString; no such DecOptions field
+//   TestUnmarshalFieldNameByteString: the FieldNameByteString mode's behavior; no such field
+//   TestDecModeInvalidTimeTagToAnyMode: TimeTagToAny; no such DecOptions field
+//   TestDecModeInvalidByteStringToTimeMode: ByteStringToTime; no such DecOptions field
+//   TestDecModeInvalidBinaryUnmarshaler: a BinaryUnmarshaler mode; std decodes values, not Go types
+//   TestDecModeInvalidBignumTag: an invalid BignumTag mode value; std's option refuses no such value
+//   TestDecModeInvalidTextUnmarshaler: a TextUnmarshaler mode; std decodes values, not Go types
+//   TestTextUnmarshalerModeError: a TextUnmarshaler's error; no Go interfaces
+//   TestBinaryMarshalerError: a BinaryMarshaler's error; no Go interfaces
+//   TestEncModeInvalidTimeTag: an invalid EncOptions TimeTag; std's encode options are fixed
+//   TestEncModeStringType: StringType; std's encoder has no string-type option
+//   TestMarshalStringType: the StringType option's behavior; none
+//   TestMarshalFieldNameType: FieldNameType; none
+//   TestMarshalByteArrayMode: ByteArray and ByteSliceMode; none
+//   TestEncModeInvalidBinaryMarshalerMode: an invalid BinaryMarshaler mode; no Go interfaces
+//   TestEncModeInvalidTextMarshalerMode: an invalid TextMarshaler mode; no Go interfaces
+//   TestBinaryMarshalerMode: Go's BinaryMarshaler; std encodes a Value tree, not Go types
+//   TestTextMarshalerMode: Go's TextMarshaler; none
+//   TestTextMarshalerModeError: a TextMarshaler's error; none
+//   TestJSONMarshalerTranscoderNil: JSONMarshalerTranscoder with a nil transcoder; std has no JSON transcoder
+//   TestJSONMarshalerTranscoder: the JSON transcoder option; none
+//   TestDiagnoseOptions: DecOptions passed to Diagnose; std's diagnose takes no options
+//   TestInvalidDiagnoseOptions: an invalid DecOptions for Diagnose; none
+//   TestEncoderError: marshalling a chan, a func and a complex; Go types std cannot express
+//   TestAddTagError: AddTag and its errors; std has no tag registry
+//   TestAddDuplicateTagContentTypeError: a duplicate tag content type; no registry
+//   TestAddDuplicateTagNumError: a duplicate tag number; no registry
+//   TestAddDuplicateTagNumsError: duplicate tag numbers; no registry
+//   TestAddRemoveTag: AddTag and RemoveTag; no registry
+//   TestAddTagTypeAliasError: AddTag over a Go type alias; no Go types
+//   TestDecModeWithTagsError: DecMode.WithTags; no registry
+//   TestEncModeWithTagsError: EncMode.WithTags; no registry
+//   TestTagMarshalError: marshalling a registered tag type; no registration
+//   TestMarshalUninitializedTag: a zero-value Tag; std's Value tree has no Tag type
+//   TestMarshalUninitializedRawTag: a zero-value RawTag; std has no RawTag type
+//   TestMarshalRawTagContainingMalformedCBORData: no RawTag in std; Raw.value() checks the content, so the invalid-builtin row would pass where Go fails
+//   TestDecoderNoData: a Decoder over an io.Reader with no data; std's decode takes Bytes
+//   TestDecoderSkipNoData: Decoder.Skip with no data; std has no Decoder
+//   TestUnmarshalNil: Go's Unmarshal into existing values, where null and undefined are a no-op; std's decode returns a value with no target to leave unchanged
+//   TestStructToArrayError: the rows assert Go error texts with Go type names (cbor.nestedCWT), and the toarray marker is a Go struct marker std spells differently
+//   TestInvalidTypeMarshal: marshalling a chan, a func and a complex; Go types std cannot express
+//   TestMarshalStructCanonical: Go's SortCanonical is RFC 7049 length-first order; std's marshal sorts bytewise (RFC 8949 4.2.1) and has no length-first marshal
+//   TestMarshalStructKeyAsIntNumError: a bad keyasint tag is a derive tag parse error, which std checks at compile time; no running row can hold it
+//   TestEncodeBuiltinTag: its rows set EncOptions std lacks (ByteSliceLaterFormatBase16, StringToByteString)
 // Do not edit: regenerate with go run ./scripts/cborgotests -write
 
 use std/cbor
