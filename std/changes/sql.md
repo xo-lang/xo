@@ -1,3 +1,13 @@
+## 2026-12-08: test: go-sql-driver/mysql v1.10.1's remaining tests cited (task #1814, the share ds-2's mysql-cites does not touch)
+
+- Kind: test (task #1814)
+- Found by: gotestparity -module sql's mysql missing list: 31 tests after ds-2's 26 citations; this batch the 11 the mysql fake-server share does not cover
+- Go reference: go-sql-driver/mysql v1.10.1 (go1.26.11)
+- Citations (scripts/stdaudit/map.txt and spec/std.md verified): no BeforeConnect, Config.Clone, SetLogger or dial hooks (TestBeforeConnect, TestCloneConfig, TestErrorsSetLogger, TestDialUnknownError; map.txt 4096, 4100, 4133, 4108-4111); server_pub_key is a Bytes argument, not a DSN string to escape (TestDSNServerPubKeyQueryEscape; 4116); open has no timeout argument, the caller uses task.with_timeout (TestConnectorTimeoutsDuringOpen; spec/std.md:486); no NamedValue check or driver.Valuer interface, named() takes SqlValue and a Valuer is SqlRow (TestCheckNamedValue, TestValuerWithValueReceiverGivenNilValue; map.txt 266); a nullable DATETIME reads as Option[At] (TestScanNullTime; 917, 4127); no shared driver.Value slice or connection atomic last error (TestColumnsReusesSlice, TestAtomicError)
+- Test: internal/stdtest/testdata/corpus/mysqlrest (citations only; no server needed)
+- Parity after this batch: 284 of 902 named across the sql module; the 20 mysql tests still missing are ds-2's mysql-cites
+- Shipped in: not yet released
+
 ## 2026-12-08: test: pgxpool's nested transactions ported, the absent-API tests cited (task #1801)
 
 - Kind: test (task #1801)

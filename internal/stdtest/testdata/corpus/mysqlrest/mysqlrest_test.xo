@@ -1,0 +1,38 @@
+// std/sql's Go-test parity for go-sql-driver/mysql v1.10.1, the tests
+// neither the mysql driver's fake-server rows nor ds-2's mysql-cites share
+// ports away (task #1814). Each is cited with what std/sql does instead;
+// the // go: citations are what gotestparity counts. The live comparison
+// harness is scripts/mysql-diff.sh (scripts/mysqldiff), the fake server is
+// std/native/llrt/mysql_test.xo's, and neither is needed below.
+//
+// go-sql-driver hooks and configuration objects:
+// go: TestBeforeConnect, TestCloneConfig, TestErrorsSetLogger, TestDialUnknownError, TestDSNServerPubKeyQueryEscape, TestConnectorTimeoutsDuringOpen
+// BeforeConnect is not planned: settings come from the DSN and open's
+// arguments, dialing through its Net (decision 0278;
+// scripts/stdaudit/map.txt). Config.Clone is not planned: the DSN is a
+// Str. SetLogger is not planned: every failure is the call's SqlErr. The
+// dial hooks (RegisterDial, DialContextFunc) are not planned: open dials
+// through the Net it is given, and a test world FakeNet stands in, so an
+// unknown dial error arrives as a SqlErr. server_pub_key is a Bytes open
+// argument, not a DSN string with a query escaping to test. open has no
+// timeout argument: a caller bounds it with task.with_timeout
+// (spec/std.md:486), where Go's connector reads Config.Timeout.
+//
+// database/sql conversions:
+// go: TestCheckNamedValue, TestValuerWithValueReceiverGivenNilValue, TestScanNullTime
+// NamedValue checking and the driver.Valuer interface do not exist: std/sql's
+// named() takes Map[Str, SqlValue] already converted and a Valuer is
+// std/prelude.SqlRow (scripts/stdaudit/map.txt:266): there is no interface
+// call to make with a nil receiver. A nullable DATETIME reads as
+// Option[At] through Row.time_opt (map.txt:917, 4127), not a NullTime scan
+// target.
+//
+// Driver internals and multi-statement results:
+// go: TestColumnsReusesSlice, TestAtomicError, TestExecMultipleResults
+// ColumnsReusesSlice proves go-sql-driver reuses one driver.Value slice
+// between rows; std/sql decodes each row into SqlValue values, with no
+// slice to share. AtomicError is the driver's connection-level atomic last
+// error; std returns each failure as its call's SqlErr. ExecMultipleResults
+// reads go-sql-driver's Result.AllRowsAffected and AllLastInsertIds for a
+// two-statement exec; std/sql's ExecResult holds one rows_affected and one
+// last_insert_id (no per-statement lists).
