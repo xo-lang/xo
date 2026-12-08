@@ -3578,6 +3578,29 @@ fn (s: Semaphore) with[R, E, fx: Effects](f: fn() -> R ! E uses fx) -> R ! E use
 When `f` cannot fail, `E` is `Never` and the `Failed` variant can be left out of
 a `match` (core 2.3).
 
+**From Go's sync and context** (task #1741). Go's concurrency API maps
+onto Xo's structured concurrency as below. Every row is by design, not a
+gap: a Go test of the left column has no Xo port of its own, and cites
+this table.
+
+| Go | Xo | Why |
+|---|---|---|
+| `sync.Mutex` | `Mutex[T].with` (core 5.4) | the lock owns the data it guards; no unlock to forget |
+| `sync.RWMutex` | `Mutex[T].with_read` | shared reads on the same `Mutex`, writers preferred |
+| `sync.Cond` | `Chan` (`send`, `recv`, `close`) | a wait for a state change is a message |
+| `sync.Map` | `Mutex[Map[K, V]]` | one map type; the lock is explicit |
+| `sync.Pool` | none | reference counting frees a value when its last use ends, so there is no collector pressure for a pool to relieve |
+| `sync.Once`, `OnceValue` | `task.once()`, `Once.get` | |
+| `sync.WaitGroup`, `errgroup.Group` | `scope s { ... }`, `Group`, `Task.await` | a scope joins every task it started before it returns |
+| `sync/atomic` | `Atomic[T]` (core 5.4) | |
+| `semaphore.Weighted` | `task.semaphore(n).with` | |
+| `context.WithCancel`, `CancelFunc` | `s.cancel()` on a scope (core 7.1); `task.is_canceled()` | cancellation follows the scope tree, not a value passed down |
+| `context.WithTimeout`, `WithDeadline`, `ctx.Deadline()` | `task.with_timeout`, `task.deadline` | |
+| `context.AfterFunc` | `defer` in the scope, or a task that waits on `task.stopping()` | cleanup runs when the scope ends, shielded (core 3.5) |
+| `context.Cause`, `WithCancelCause` | the error the cancelling call returns (`Timed.TimedOut`, `Budgeted.Exceeded(resource)`) | the reason is a typed value, not a side channel |
+| `ctx.Done()` on shutdown | `task.stopping()`, `task.stop_requested()` | |
+| `context.WithValue`, `ctx.Value` | explicit parameters and capabilities | no hidden, untyped values; what a function needs is in its signature |
+
 ---
 
 ## 8. std/testing
