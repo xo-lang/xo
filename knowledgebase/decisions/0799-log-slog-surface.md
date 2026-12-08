@@ -1,6 +1,6 @@
 # 0799: The rest of log/slog's surface in std/log
 
-Status: Proposed (xo-lang-2, 2026-12-07; task #1696)
+Status: Accepted (owner, 2026-12-07, xw decision #780; proposed by xo-lang-2, 2026-12-07; task #1696)
 
 ## Context
 
@@ -16,7 +16,13 @@ std/log gains and with what API, keeping std/log's shape (decisions
 0018, 0413, 0558, 0617 C, 0678): `uses log` calls, a `Handler`
 interface, `Sink`s, `Map[Str, Debug]` fields, and value types.
 
-## Decision (proposed)
+## Decision
+
+The owner's answers (xw decision #780): Level stays a four-value enum,
+so Level.parse of an offset such as INFO+2 is an error; the call site
+comes from a general caller-location intrinsic in the compiler (Go's
+runtime.Caller), usable beyond std/log and built by xo-lang-1, and
+Record.source lands once it exists.
 
 ### Gains
 
@@ -48,9 +54,9 @@ interface, `Sink`s, `Map[Str, Debug]` fields, and value types.
    effect-free function only: a handler's effects are its sink's (0617 C).
 5. **Source** (TestRecordSource, TestJSONAndTextHandlersWithUnavailableSource):
    `struct Source {function: Str, file: Str, line: Int}` and `Record.source:
-   Source? = None`. The compiler passes the call site to a log call the way
-   it passes the calling module (decision 0173, `logstate.take_from`): a
-   constant, set only on the enabled path. Handlers write it only with
+   Source? = None`. The call site comes from the compiler's general
+   caller-location intrinsic (owner, xw #780; xo-lang-1 builds it), read
+   only on the enabled path. Handlers write it only with
    `add_source: Bool = false` (text `source=file:line`, JSON
    `"source":{"function","file","line"}` as Go's). The file is the path
    relative to its module root, so builds on two machines log the same text.
@@ -96,9 +102,8 @@ interface, `Sink`s, `Map[Str, Debug]` fields, and value types.
 
 - About 30 of the 42 skips become tests; the rest keep a skip naming
   this ADR.
-- Source capture is a compiler change (a constant per log call site,
-  only on the enabled path), so that item gates on selfbuild and
-  seedbuild; the others are std/log only.
+- Source capture waits for the caller-location intrinsic (a compiler
+  change, xo-lang-1); the other items are std/log only and land first.
 - spec/std.md 6 and std/changes/log.md gain the new surface.
 
 ## Alternatives
