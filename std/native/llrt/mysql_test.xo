@@ -719,23 +719,6 @@ fn fk_kill_serve(l: Listener, seen: Chan[Str]) -> () ! NetErr {
 }
 
 // go: TestContextCancelQuery
-test "a cancelled query: KILL QUERY with the connection's id on a second connection" {
-  let l = os.net.listen("db.test:3306")?
-  let seen = Chan[Str].new(8)
-  scope s {
-    s.spawn_background(fn() { fk_kill_serve(l, seen).ignore_err("the server stops when the test ends") })
-    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")?
-    scope q {
-      q.spawn(fn() { db.exec("SELECT SLEEP(60)") })
-      expect(seen.recv()) == Some("SELECT SLEEP(60)")
-      q.cancel()
-    }
-    expect(seen.recv()) == Some("KILL QUERY 7")
-    s.cancel()
-  }
-}
-
-// go: TestContextCancelQuery
 // go: TestContextCancelExec
 test "a cancelled query: KILL QUERY with the connection's id on a second connection" {
   let l = os.net.listen("db.test:3306")?
@@ -1748,4 +1731,93 @@ test "a DSN's charset is the first name it knows, and none known is refused (tas
   expect(config("/db?charset=ascii,utf8mb4").or_fault("first").collation) == 11
   expect(config("/db?charset=utf8mb4,ascii").or_fault("first").collation) == 45
   expect(config("/db?charset=none").err()) == Some(sql.SqlErr.Param(msg: "charset: unknown \"none\""))
+}
+
+// go: TestRowsClose
+test "a fake server: rows closed before its end; next after close is none and the connection is not broken" {
+  let l = os.net.listen("db.test:3306")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fk_rows_server(false)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false", max_open: 1)?
+    let rows = db.rows("SELECT id, name, at FROM t")?
+    expect(rows.next()?.is_some()) == true
+    rows.close()
+    // a closed cursor reads no row, and closing is not an error
+    expect(rows.next()?.is_none()) == true
+    // the connection is back in step for the next call
+    expect(db.ping().is_ok()) == true
+    s.cancel()
+  }
+}
+
+// go: TestPingContext
+test "a fake server: a cancelled ping is Canceled, its connection is dropped and the next ping connects again" {
+  let l = os.net.listen("db.test:3306")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_ping_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false", max_open: 1)?
+    // std/sql's open pings once
+    expect(seen.recv()) == Some("ping 1")
+    scope q {
+      q.spawn(fn() { db.ping() })
+      // the second ping on a connection is the one the server leaves hanging
+      expect(seen.recv()) == Some("ping 2")
+      q.cancel()
+    }
+    // the cancelled connection is dropped, so the next ping connects again
+    expect(db.ping().is_ok()) == true
+    expect(db.stats().new_conns) == 2
+    s.cancel()
+  }
+}
+
+/// One connection of fk_ping_serve: its second ping gets no answer; its
+/// first, and every other command, does.
+fn fk_ping_conn(c: ServerConn, seen: Chan[Str]) -> () ! NetErr {
+  c.write(w.frame(0, fk_handshake(fk_caps(true), "caching_sha2_password")).0)?
+  let (resp, _, rest) = fk_read(c, b"")? ?? (b"", 0, b"")
+  var buf = rest
+  let _ = fk_sha2_fast(resp, c, 2)?
+  var pings = 0
+  while let Some((cmd, _, rest2)) = fk_read(c, buf)? {
+    buf = rest2
+    if cmd.is_empty() || Int(cmd[0]) == w.COM_QUIT {
+      break
+    }
+    if Int(cmd[0]) == w.COM_PING {
+      pings += 1
+      seen.send("ping ${pings}")
+      if pings == 2 {
+        continue
+      }
+    }
+    c.write(w.frame(1, fk_ok(0, 0, 2)).0)?
+  }
+  c.close()
+  Ok(())
+}
+
+fn fk_ping_serve(l: Listener, seen: Chan[Str]) -> () ! NetErr {
+  scope s {
+    while let Ok(c) = l.accept() {
+      s.spawn_background(fn() { fk_ping_conn(c, seen).ignore_err("a connection ends with the test") })
+    }
+  }
+  Ok(())
+}
+
+// go: TestContextBeginIsolationLevel
+// go: TestContextBeginReadOnly
+test "a fake server: begin's isolation level and read only are SET TRANSACTION before COMMIT" {
+  let l = os.net.listen("db.test:3306")?
+  let log: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fk_log_server(log)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false", max_open: 1)?
+    let tx = db.begin(isolation: sql.Isolation.Serializable, read_only: true)?
+    tx.commit()?
+    expect(log.with_read(fn(xs) { xs })) == ["START TRANSACTION", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY", "COMMIT"]
+    s.cancel()
+  }
 }
