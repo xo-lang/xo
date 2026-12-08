@@ -358,6 +358,11 @@ struct BodyWriter {
   /// a FakeNet duplex exchange (open_mem): the chunks go to the client's
   /// stream as they are written
   wm: MemOut? = None
+  /// the response's declared Content-Length, -1 for none, and the body
+  /// bytes written so far (wn): a write past it fails with Go's
+  /// ErrContentLength and sends nothing (TestHandlerWritesTooMuch)
+  cl: Int = -1
+  wn: Atomic[Int]? = None
 }
 
 /// The response of an in-process exchange whose request body is a source
@@ -3474,6 +3479,17 @@ fn (w: BodyWriter) write(data: Bytes) -> () ! IoErr {
   if let Some(c) = w.coder {
     out = (c.write)(data)
   }
+  // Go's response.write: past the declared Content-Length, ErrContentLength
+  // and none of the bytes (on a kept-alive connection they would have
+  // come before the next response's head; task #1652)
+  if w.cl >= 0 {
+    if let Some(c) = w.wn {
+      if c.get() + out.len() > w.cl {
+        return Err(IoErr.Io(msg: "http: wrote more than the declared Content-Length"))
+      }
+      let _ = c.add(out.len())
+    }
+  }
   if !w.put(out) {
     return Err(IoErr.Io(msg: "write: connection closed"))
   }
@@ -4330,7 +4346,12 @@ fn respond(hc: rthttp.HConn, req: Request, r: Router) -> (Bool, Response?) {
     let fs = hserve.stream_get(id, true)
     if !fs.is_empty() {
       if let Some(f) = rt.any_get[fn(BodyWriter) -> () ! IoErr](fs[0]) {
-        f(BodyWriter{s: Some(s)}).ignore_err("a stream that fails ends its body there, as net/http")
+        // the declared Content-Length (an invalid one is not a limit)
+        let cl = match resp.headers.get("Content-Length") {
+          Some(v) => Int.parse(v) ?? -1
+          None => -1
+        }
+        f(BodyWriter{s: Some(s), cl: if cl >= 0 { cl } else { -1 }, wn: Some(Atomic[Int].new(0))}).ignore_err("a stream that fails ends its body there, as net/http")
       }
     }
     let keep = hserve.sink_end(s)

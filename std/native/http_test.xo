@@ -4623,6 +4623,41 @@ test "a body one byte short of its Content-Length reads as its bytes then an une
   }
 }
 
+// net/http's TestHandlerWritesTooMuch (go1.26.11 clientserver_test.go):
+// a streamed response that set Content-Length 3 and wrote 3 bytes fails
+// a fourth byte's write (or its flush), and the client reads only the 3;
+// the next response on the kept-alive connection is whole
+test "a streamed body's write past its Content-Length fails and the client reads the declared bytes, as Go's TestHandlerWritesTooMuch" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let late: Chan[Str] = Chan.new(1)
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      w.flush()?
+      w.write(b"123")?
+      w.flush()?
+      let res = match w.write(b"x") {
+        Ok(_) => w.flush()
+        Err(e) => Err(e)
+      }
+      late.send(if res.is_err() { "error" } else { "no error" })
+    }).with_header("Content-Length", "3")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let res = c.get("http://${h.addr()}/").or_fault("get")
+    expect(res.body) == b"123"
+    expect(late.recv()) == Some("error")
+    // the extra byte never reached the wire: the kept-alive connection's
+    // next response starts clean (it read "x" as its status line before)
+    let res2 = c.get("http://${h.addr()}/").or_fault("second get")
+    expect(res2.body) == b"123"
+    expect(late.recv()) == Some("error")
+  }
+}
+
 // net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
 // method the client follows a redirect with: 301, 302 and 303 turn a
 // POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307

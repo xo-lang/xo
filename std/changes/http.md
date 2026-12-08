@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: fix: a streamed body's write past its Content-Length fails and sends nothing (native)
+
+- Kind: fix
+- Commit: this push
+- Found by: porting net/http's TestHandlerWritesTooMuch (task #1652)
+- Go reference: net/http server.go response.write and ErrContentLength (go1.26.11)
+- Change: a handler of http.stream that set Content-Length and wrote more had its extra bytes sent after the body; the client stopped at the declared length, and on a kept-alive connection the next response began with them. The write past the declared length now fails with "http: wrote more than the declared Content-Length" and sends none of its bytes, as Go's
+- Measured: not applicable
+- Test: std/native/http_test.xo "a streamed body's write past its Content-Length fails and the client reads the declared bytes, as Go's TestHandlerWritesTooMuch"
+- Affected: Xo 0.59.1 and earlier, native backends
+
 ## 2026-12-08: fix: a ClientStream read after close fails (native)
 
 - Kind: fix
