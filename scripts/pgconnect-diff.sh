@@ -13,6 +13,8 @@
 #   nodb       a database the server does not have
 #   nouser     a role the server does not have
 #   timeout    connect_timeout to an address that does not answer
+#   md5        the md5 password exchange, on a second server started with
+#              POSTGRES_HOST_AUTH_METHOD=md5 and --auth-host=md5
 #
 #   scripts/pgconnect-diff.sh XO WORK [IMAGE]
 #
@@ -28,8 +30,9 @@ mkdir -p "$WORK"
 (cd "$HERE/pgdiff/goconnect" && go build -mod=mod -o "$WORK/goconnect" .)
 "$XO" build -o "$WORK/xoconnect" "$HERE/pgdiff/xoconnect"
 status=0
+mid=""
 cid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -p 127.0.0.1::5432 "$IMAGE")
-trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -f "$cid" $mid >/dev/null 2>&1 || true' EXIT
 port=$(docker port "$cid" 5432 | head -1 | sed 's/.*://')
 base="postgres://app:pencil@127.0.0.1:$port/app"
 for _ in $(seq 1 60); do
@@ -50,6 +53,18 @@ run badpass "postgres://app:wrong@127.0.0.1:$port/app?sslmode=disable"
 run nodb "postgres://app:pencil@127.0.0.1:$port/nosuchdb?sslmode=disable"
 run nouser "postgres://nosuchrole:pencil@127.0.0.1:$port/app?sslmode=disable"
 run timeout "postgres://app:pencil@10.255.255.1:5432/app?sslmode=disable&connect_timeout=1"
+# a second server whose host authentication is md5 (the image's default is
+# scram-sha-256), so the md5 password exchange runs on a real server too
+mid=$(docker run -d --rm -e POSTGRES_PASSWORD=pencil -e POSTGRES_USER=app -e POSTGRES_DB=app -e POSTGRES_HOST_AUTH_METHOD=md5 -e POSTGRES_INITDB_ARGS=--auth-host=md5 -p 127.0.0.1::5432 "$IMAGE")
+mport=$(docker port "$mid" 5432 | head -1 | sed 's/.*://')
+mbase="postgres://app:pencil@127.0.0.1:$mport/app"
+for _ in $(seq 1 60); do
+	"$WORK/goconnect" "$mbase?sslmode=disable" >/dev/null 2>&1 && break
+	sleep 0.5
+done
+run md5 "$mbase?sslmode=disable"
+docker rm -f "$mid" >/dev/null 2>&1 || true
+mid=""
 if diff -u "$WORK/connect.want" "$WORK/connect.got" >"$WORK/connect.diff"; then
 	echo "pgconnect-diff $IMAGE: ok ($(wc -l <"$WORK/connect.want" | tr -d ' ') cases)"
 else
