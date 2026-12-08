@@ -959,3 +959,15 @@ test "a file of many messages decodes in linear time (scaling guard: decode)" us
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 5 google.golang.org/protobuf/reflect/protodesc tests with no row,
+// one reason each (task #1781). xo symbols --dir=std (std/protodesc):
+// encode(FileDesc) -> Bytes and decode(Bytes) -> FileDesc over one
+// descriptor's wire bytes. There is no NewFile or NewFiles builder over
+// descriptor messages, so there is no import resolution or cycle check.
+//   // go: TestErrorReporting  NewFile's error text for a bad descriptor
+//   // go: TestNewFileProto3OptionalExt  NewFile with proto3 optional
+//   third-party extensions
+//   // go: TestNewFiles  NewFiles over files that import each other
+//   // go: TestNewFilesImportCycle  NewFiles's import-cycle error
+//   // go: TestNewFilesMissingImports  NewFiles's missing-import error

@@ -340,3 +340,20 @@ test "many delays stay linear (scaling guard: delays)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 5 cenkalti/backoff/v5 parity tests with no row, one reason each
+// (task #1781). xo symbols --dir=std (std/backoff): Backoff.delay, retry
+// and retry_notify (op returns T with its error, retryable decides),
+// always, ticker, Ticker.next and Ticker.stop. The retries take a clock
+// and no context, and there is no Permanent wrapper or default Backoff.
+//   // go: TestRetryWithData  Retry returns (data, error) through its
+//   generic T; std's retry returns T directly (the same data, with no
+//   closure)
+//   // go: TestRetryContext  Retry's context cancellation; std's retry
+//   takes a clock, not a context
+//   // go: TestCustomStop  a custom stop error; std stops when retryable
+//   returns false
+//   // go: TestPermanent  backoff.Permanent's wrapped error; std's
+//   retryable function marks an error permanent
+//   // go: TestTickerDefaultTimer  NewTicker(nil) and its default
+//   Backoff; std's ticker requires a Backoff
