@@ -1939,7 +1939,9 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   its 5 minute load over 48 (HEAVY_LOAD5_HOLD), and the admission policy's load rule counts each
   running pass3/pass4 lease at its machine's cores (hosts 3 and 4 run in
   the Mac's Docker VM; task #661, 2026-11-21).
-  A new bulk run is refused (exit 75, the reason in NAME-cmd.log) while
+  A new bulk run waits in the queue (task #1692; its status line
+  `swap N GB, level L, F% free`), or with HEAVY_SWAP_NOWAIT=1 is refused
+  at once (exit 75, the reason in NAME-cmd.log), while
   the Mac's swap in use is over 12 GB (HEAVY_SWAP_REFUSE_GB, 0 off; task
   #1677, bottleneck review 2026-12-07: a gate-class stress and AI jobs
   drove load 62 and 17.5 GB of swap) and the memory is under pressure,
