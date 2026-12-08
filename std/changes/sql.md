@@ -45,6 +45,32 @@
 
 # std/sql changes
 
+## 2026-12-08: test: database/sql's own 80 tests cited (task #1719)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1719 (part 3 of the std/sql Go test parity)
+- Go reference: Go 1.26.11 database/sql, as scripts/gotestparity -module sql ranks it
+- Test: two new running tests, "Db.ping and a closed database" and "a Conn runs a query, a transaction and a ping of its own" (std/native/sql_test.xo); the module's tests pass
+- Timing: none
+- Shipped in: not yet released
+
+The 80 database/sql tests gotestparity listed as missing are now cited:
+13 against the tests already run here (named arguments, ErrTxDone, a
+prepared statement after close, query_one, Row accessors, query order,
+exec errors, a transaction's snapshot) and the two new tests above; the
+other 67 each name the piece database/sql has that std/sql does not: the
+Null* types and Scan destinations (a null is SqlValue.Null, readers return
+Option), the driver registry (open_driver takes a Driver), database/sql's
+internal machinery, context deadlines (task cancellation and driver
+deadlines instead), driver.ErrBadConn retry (a driver marks a connection
+broken), pool Stats and Conn.Raw, the dependency-ordered close, the per-Tx
+statement cache, Rows.NextResultSet and Row.Err.
+
+Next ranked batches: pgtype v5.11.0's text codec tables beyond the date,
+time and array rows already ported (bool, int, float, bytea, interval,
+timetz), then go-sql-driver's remaining 37 tests.
+
 ## 2026-12-06: test: pgconn connection strings, mattn's storage classes, and database/sql's conversion skip list (task #1645)
 
 - Kind: test (task #1645)

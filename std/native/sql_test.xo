@@ -4,6 +4,63 @@ use std/sql
 use std/big
 use std/json
 use std/time
+// database/sql's own tests (go1.26.11), as scripts/gotestparity -module
+// sql ranks them. Ported ones run here: TestPing in "Db.ping and a closed
+// database", TestConnQuery and TestConnTx in "a Conn runs a query, a
+// transaction and a ping of its own"; the rest against the tests these
+// name:
+// go: TestQueryNamedArg (the named tests), TestTxCannotCommitAfterRollback
+//   ("committed or rolled back twice is TxDone"), TestStatementClose and
+//   TestStatementErrorAfterClose ("a prepared statement..." ), TestQueryRow
+//   ("get, update and delete by id..."), TestRowsColumns and
+//   TestRowsColumnTypes ("Row accessors..."), TestQuery ("rows keep
+//   insertion order..."), TestExec ("a failing statement changes
+//   nothing..."), TestTxQuery ("a transaction's snapshot...").
+// Not ported, each naming what database/sql has and std/sql does not:
+// go: TestNullStringParam TestNullInt64Param TestNullInt32Param
+//   TestNullInt16Param TestNullByteParam TestNullFloat64Param
+//   TestNullBoolParam TestNullTimeParam TestGenericNullStringParam
+//   TestNullByteSlice TestQueryRowNilScanDest
+//   the Null* types and Scan destinations: a null is SqlValue.Null and the
+//   readers return Option.
+// go: TestDrivers TestOpenDB TestOpenConnector TestBadDriver
+//   TestUnsupportedOptions
+//   database/sql's driver registry: open_driver takes a Driver value.
+// go: TestDriverPanic TestDriverArgsWrapsErrors TestGrabConnAllocs
+//   TestConnRequestSet TestNamedValueChecker TestNamedValueCheckerSkip
+//   TestRawBytesReuse TestTypedString TestRowsScanProperlyWrapsErrors
+//   TestStmtCloseDeps TestNilErrorAfterClose TestParentStmtOutlivesTxStmt
+//   TestStatementQueryRowConcurrent TestTxStmtDeadlock
+//   TestQueryRowClosingStmt
+//   database/sql's internal machinery (driverArgs, RawBytes, the
+//   dependency closers, NamedValueChecker); std/sql has no such layer.
+// go: TestQueryContext TestQueryContextWait TestQueryExecContextOnly
+//   TestContextCancelBetweenNextAndErr TestContextCancelDuringRawBytesScan
+//   TestContextCancelDuringScan
+//   context deadlines: cancellation is Xo task cancellation, and the driver
+//   waits are its own deadlines.
+// go: TestErrBadConnReconnect TestManyErrBadConn TestTxErrBadConn
+//   TestTxEndBadConn TestPendingConnsAfterErr
+//   driver.ErrBadConn retry: a driver marks a connection broken instead.
+// go: TestMaxOpenConns TestMaxOpenConnsOnBusy TestSingleOpenConn
+//   TestConnMaxLifetime TestConnExpiresFreshOutOfPool TestStats
+//   TestStatsMaxIdleClosedZero TestStatsMaxIdleClosedTen TestConnIsValid
+//   TestConnRaw
+//   the pool's Stats, Conn.Raw and validity: max_open, max_idle and
+//   max_lifetime are exercised by the WAL tests in std/sqlite_test.xo.
+// go: TestCloseConnBeforeStmts TestCloseStmtBeforeRows TestRowsCloseOrder
+//   TestRowsImplicitClose TestRowsCloseError TestStmtCloseOrder
+//   database/sql's dependency-ordered close: std/sql closes a Rows with
+//   close, and statements belong to their connection.
+// go: TestTxPrepare TestTxStmt TestTxStmtPreparedOnce
+//   TestTxStmtClosedRePrepares TestTxStmtFromTxStmtRePrepares
+//   TestTxQueryInvalid TestTxRollbackCommitErr
+//   database/sql's per-Tx statement cache: Tx.prepare prepares on the
+//   transaction's connection each call.
+// go: TestMultiResultSetQuery
+//   Rows.NextResultSet: std/sql's drivers return one result set.
+// go: TestRowErr
+//   Row.Err: query_one returns the row or the error.
 
 fn ids(rows: List[sql.Row]) -> List[Int] {
   var out: List[Int] = []
@@ -601,4 +658,26 @@ test "a prepared statement runs many times, and a closed one is Closed (Go's stm
   expect(done(st.query([sql.int(1)]).map(fn(_: List[sql.Row]) -> () { () }))) == "closed"
   expect(done(st.exec([sql.int(1)]).map(fn(_: sql.ExecResult) -> () { () }))) == "closed"
   st.close()
+}
+
+test "Db.ping and a closed database" {
+  let db = sql.memory("")?
+  db.ping()?
+  db.close()?
+  match db.ping() {
+    Err(_) => {}
+    Ok(_) => fault("ping on a closed database")
+  }
+}
+
+test "a Conn runs a query, a transaction and a ping of its own" {
+  let db = sql.memory("CREATE TABLE t (n INT)")?
+  let c = db.conn()?
+  c.exec("INSERT INTO t (n) VALUES ($1)", [sql.int(1)])?
+  c.exec("INSERT INTO t (n) VALUES ($1)", [sql.int(2)])?
+  c.ping()?
+  let tx = c.begin()?
+  tx.exec("INSERT INTO t (n) VALUES ($1)", [sql.int(3)])?
+  tx.commit()?
+  expect(c.query_one("SELECT count(*) AS n FROM t")?.int("n")?) == 3
 }
