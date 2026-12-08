@@ -12208,7 +12208,11 @@ fn (im: Image) at(x: Int, y: Int) -> Color  // Go's At(x, y).RGBA(); outside the
 fn (im: Image) nrgba_at(x: Int, y: Int) -> Int  // Go's NRGBAModel.Convert(At(x, y)) as 0xRRGGBBAA: NRGBA pixels and palette entries exactly
 fn web_safe() -> List[Int]                        // palette.WebSafe as 0xRRGGBBAA
 fn plan9() -> List[Int]                           // palette.Plan9 as 0xRRGGBBAA
-fn (var im: Image) set(x: Int, y: Int, c: Color)  // Go's Set: the model's conversion of c; outside the image is ignored; linear in the image (Bytes is immutable)
+fn (var im: Image) set(x: Int, y: Int, c: Color)  // Go's Set: the model's conversion of c; outside the image is ignored; linear in the image (Bytes is immutable): draw many pixels on a Canvas
+fn (im: Image) canvas() -> Canvas              // task #1743: a copy of the pixels to draw on in place
+fn ([var] cv: Canvas) set(x: Int, y: Int, c: Color)  // Image.set, in place: constant time
+fn (cv: Canvas) at(x: Int, y: Int) -> Color    // Image.at of what is set so far
+fn (cv: Canvas) freeze() -> Image              // moves cv; no copy
 fn (im: Image) sub_image(r: Rect) -> Image  // Go's SubImage: clipped, shares the samples, keeps coordinates (min_x, min_y) and strides
 fn (im: Image) crop(r: Rect) -> Image       // sub_image with the rows packed tightly (stride 0)
 fn (im: Image) to_rgba() -> Image                // every pixel through color.RGBAModel: premultiplied 8 bit, tight rows

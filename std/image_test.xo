@@ -1017,3 +1017,50 @@ test "a large draw stays linear (scaling guard: draw_over)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// task #1743 (owner 2026-12-08, xw #788 option A): a Canvas stores and
+// reads what Image.set and at do, on each model that keeps pix, offset
+// and strided views included, and a point outside is ignored
+test "a Canvas sets and reads pixels as Image.set and at do" {
+  let pal = [0x000000ff, 0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffffff80]
+  var bad: List[Str] = []
+  for model in [Model.Gray, Model.Gray16, Model.Paletted, Model.RGBA, Model.NRGBA, Model.RGBA64, Model.NRGBA64, Model.CMYK] {
+    let base0 = blank(7, 5, model) with {palette: if model == Model.Paletted { pal } else { [] }}
+    let base = base0.sub_image(Rect{x0: 1, y0: 1, x1: 6, y1: 4})
+    var m = base
+    var cv = base.canvas()
+    for y in -1..6 {
+      for x in -1..8 {
+        let c = from_rgba64((x * 9001) & 65535, (y * 7919) & 65535, ((x + y) * 3331) & 65535, 65535 - ((x * y * 97) & 32767))
+        m.set(x, y, c)
+        cv.set(x, y, c)
+        if cv.at(x, y) != m.at(x, y) {
+          bad.push("${model} at ${x},${y}")
+        }
+      }
+    }
+    let got = cv.freeze()
+    if got.crop(Rect{x0: 0, y0: 0, x1: 9, y1: 9}).pix != m.crop(Rect{x0: 0, y0: 0, x1: 9, y1: 9}).pix {
+      bad.push("${model} pix")
+    }
+  }
+  expect(bad) == []
+}
+
+// The guard on the case #1734 found (TestWriteRGBA's 640 x 480 fill took
+// 24 s through Image.set): every pixel through a Canvas under a 2 s CPU
+// budget and 2 s of wall time, so a copy per set fails here.
+test "a Canvas fills 640 x 480 pixels in linear time (task #1743 guard)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var cv = blank(640, 480, Model.RGBA).canvas()
+    for y in 0..480 {
+      for x in 0..640 {
+        cv.set(x, y, from_rgba(x & 255, y & 255, (x + y) & 255, 255))
+      }
+    }
+    cv.freeze().pix.len()
+  })
+  expect(r) == Ok(640 * 480 * 4)
+  expect(os.clock.now() - start < 2s) == true
+}

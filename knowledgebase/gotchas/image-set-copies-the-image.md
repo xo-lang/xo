@@ -21,12 +21,7 @@ A ported Go test or program that draws with Set in a loop hits it.
 
 ## Fix
 
-- Build the pixels in a `BytesBuilder` (or a `List[UInt8]`) and make the
-  image once: `image.Image{width: w, height: h, model: image.Model.RGBA,
-  pix: b.freeze()}` (rows tight, from (0, 0); std/png_test.xo
-  `wr_pixels` and `wr_image`). Check the layout against `Image.set` on a
-  small image, as that test does.
+- Draw on an `image.Canvas` (task #1743, owner 2026-12-08): `var cv =
+  im.canvas()`, then `cv.set(x, y, c)` and `cv.at(x, y)` in place, and
+  `cv.freeze()` for the image (std/png_test.xo `wr_fill`).
 - Keep `Image.set` for a few writes.
-- A fast per-pixel API (image.Canvas, copy-on-write Bytes, or List pix)
-  is owner question xw #788; the Canvas prototype filled the same images
-  in 8 ms (~/xo-lead/notes/xo-lang-2/1734-png-writergba.md).

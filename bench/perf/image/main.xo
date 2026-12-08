@@ -1,5 +1,5 @@
 // image: std/image draw of 1024 by 768 images (decision 0578 step 2), 5 passes (or the second argument's count), against
-// Go's image/draw (twin.go.txt). Usage: `<program> over|copy|src|gray|none`: copy draws an RGBA image into an RGBA one (Src); over composites an
+// Go's image/draw (twin.go.txt). Usage: `<program> over|copy|src|gray|none|set`: set writes every pixel with Image.canvas and Canvas.set (Go's RGBA.Set); copy draws an RGBA image into an RGBA one (Src); over composites an
 // RGBA image over an RGBA image, src copies an NRGBA image into an RGBA one (Src), gray
 // draws a Gray image into an RGBA one; none: the setup alone. Prints `<workload> <checksum>`;
 // the twin prints the same.
@@ -50,7 +50,22 @@ fn main(os: Os) {
   if w == "gray" {
     src = image.Image{width: W, height: H, model: image.Model.Gray, pix: noise(4, W * H, false)}
   }
-  if w != "none" {
+  if w == "set" {
+    // every pixel through an image.Canvas (task #1743), as Go's RGBA.Set
+    for k in 0..passes {
+      var cv = dst.canvas()
+      for y in 0..H {
+        for x in 0..W {
+          cv.set(x, y, image.from_rgba((x + k) & 255, y & 255, (x + y) & 255, 255))
+        }
+      }
+      if cv.at(W - 1, H - 1).a != 65535 {
+        os.stdio.println("set: pixel not opaque")
+      }
+      dst = cv.freeze()
+    }
+  }
+  if w != "none" && w != "set" {
     let op = if w == "over" { image.Op.Over } else { image.Op.Src }
     for _ in 0..passes {
       dst.draw(image.Rect{x0: 0, y0: 0, x1: W, y1: H}, src, 0, 0, op)

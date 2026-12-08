@@ -1,5 +1,20 @@
 # std/image changes
 
+## 2026-12-08: feature: image.Canvas draws pixel by pixel in place (task #1743)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1734 (TestWriteRGBA's 640 x 480 fill took 24 s through Image.set); owner 2026-12-08, xw #788 option A
+- Go reference: image (go1.26.11) RGBA.Set and At, and the other models' Set
+- Test: std/image_test.xo "a Canvas sets and reads pixels as Image.set and at do" (eight models, a sub image, points outside) and the time-budget guard "a Canvas fills 640 x 480 pixels in linear time (task #1743 guard)"; std/png_test.xo TestWriteRGBA now draws through a Canvas
+- Timing: bench/perf/image `set` (every pixel of 1024 x 768 against Go's RGBA.Set), measured in std/evidence/image/perf.md
+- Shipped in: not yet released
+
+`Image.canvas()` gives a `Canvas` holding a copy of the pixels; its `set`
+and `at` are `Image.set` and `Image.at` in place, in constant time, and
+`freeze()` gives the image back without a copy. A loop setting every pixel
+is now linear in the image, as in Go.
+
 ## 2026-12-08: perf: Image.set copies the whole image per call (known, task #1734)
 
 - Kind: perf

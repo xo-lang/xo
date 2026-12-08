@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"os"
 	"strconv"
@@ -64,7 +65,16 @@ func main() {
 		copy(s.Pix, noise(4, W*H, false))
 		src = s
 	}
-	if w != "none" {
+	if w == "set" {
+		for k := 0; k < passes; k++ {
+			for y := 0; y < H; y++ {
+				for x := 0; x < W; x++ {
+					dst.Set(x, y, color.RGBA{uint8((x + k) & 255), uint8(y & 255), uint8((x + y) & 255), 255})
+				}
+			}
+		}
+	}
+	if w != "none" && w != "set" {
 		op := draw.Src
 		if w == "over" {
 			op = draw.Over

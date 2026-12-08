@@ -477,6 +477,56 @@ pub fn (var im: Image) set(x: Int, y: Int, c: Color) {
   im.pix = b.freeze()
 }
 
+/// An image being drawn pixel by pixel (task #1743, owner 2026-12-08, xw
+/// #788 option A): `Image.set` copies the whole image on every call (Bytes
+/// is immutable), a Canvas writes in place, so a loop setting every pixel
+/// costs time linear in the image, as Go's Set does. `Image.canvas` makes
+/// one with one copy of the pixels; `freeze` gives the image back without
+/// a copy.
+pub struct Canvas {
+  shape: Image
+  buf: BytesBuilder
+}
+
+/// A canvas holding a copy of the image's pixels (a YCbCr image's canvas
+/// ignores set, as Image.set does).
+pub fn (im: Image) canvas() -> Canvas {
+  var b = BytesBuilder.with_capacity(im.pix.len())
+  b.write(im.pix)
+  Canvas{shape: im with {pix: b""}, buf: b}
+}
+
+/// Image.set on the canvas, in place: c converted by the model as Go's
+/// color model does; a point outside the image is ignored.
+pub fn (var cv: Canvas) set(x: Int, y: Int, c: Color) {
+  let x1 = x - cv.shape.min_x
+  let y1 = y - cv.shape.min_y
+  if x1 < 0 || y1 < 0 || x1 >= cv.shape.width || y1 >= cv.shape.height || cv.shape.model == Model.YCbCr {
+    return
+  }
+  store_color(cv.buf, cv.shape, x, y, c)
+}
+
+/// Image.at on the canvas: the pixel's color as set so far.
+pub fn (cv: Canvas) at(x: Int, y: Int) -> Color {
+  let x1 = x - cv.shape.min_x
+  let y1 = y - cv.shape.min_y
+  let bpp = model_bpp(cv.shape.model)
+  if x1 < 0 || y1 < 0 || x1 >= cv.shape.width || y1 >= cv.shape.height || bpp == 0 {
+    return cv.shape.at(x, y)
+  }
+  let stride = if cv.shape.stride > 0 { cv.shape.stride } else { cv.shape.width * bpp }
+  let off = y1 * stride + x1 * bpp
+  var px = BytesBuilder.with_capacity(bpp)
+  for i in 0..bpp {
+    px.write_byte(cv.buf.at(off + i))
+  }
+  Image{width: 1, height: 1, model: cv.shape.model, pix: px.freeze(), palette: cv.shape.palette}.at(0, 0)
+}
+
+/// The image the canvas holds (moves the canvas; no copy).
+pub fn (cv: Canvas) freeze() -> Image { cv.shape with {pix: cv.buf.freeze()} }
+
 /// Go's Image.SubImage for the models that keep their samples in `pix` (not
 /// YCbCr): the part of the image inside r (clipped to the image) sharing the
 /// pixels of the parent, with its coordinates kept (min_x, min_y are r's

@@ -749,71 +749,53 @@ test "as Go's image/png TestSubImage: a sub image encodes as its own pixels" {
 test "as Go's image/png TestWriteRGBA: transparent, opaque, mixed and translucent RGBA round trip as NRGBA" {
   let width = 640
   let height = 480
-  // the pixels are written into builders: Image.set copies the whole
-  // image per call, which made this fill 24 s (task #1734, xw #788;
-  // gotchas/image-set-copies-the-image.md). wr_pixels checks the layout
-  // against Image.set on a small image first.
-  expect(wr_pixels(8, 4, false) == wr_by_set(8, 4, false)) == true
-  expect(wr_pixels(8, 4, true) == wr_by_set(8, 4, true)) == true
+  // Go's Set calls on an image.Canvas (task #1743): Image.set copies the
+  // whole image per call, which made this fill 24 s (task #1734,
+  // gotchas/image-set-copies-the-image.md)
   let transparent = image.blank(width, height, image.Model.RGBA)
-  let opaque = wr_image(width, height, wr_pixels(width, height, false), false)
-  let mixed = wr_image(width, height, wr_pixels(width, height, false), true)
-  let translucent = wr_image(width, height, wr_pixels(width, height, true), false)
+  let opaque = wr_fill(width, height, false, false)
+  let mixed = wr_fill(width, height, false, true)
+  let translucent = wr_fill(width, height, true, false)
+  // a Canvas stores what Image.set stores
+  expect(wr_fill(8, 4, false, true).pix == wr_by_set(8, 4, false, true)) == true
+  expect(wr_fill(8, 4, true, false).pix == wr_by_set(8, 4, true, false)) == true
   for (name, m0) in [("transparent", transparent), ("opaque", opaque), ("mixed", mixed), ("translucent", translucent)] {
     let m1 = decode(encode(m0) ?? _ => fault("${name} encodes")) ?? _ => fault("${name} decodes")
     expect("${name} ${pc_diff(m0.to_nrgba(), m1)}") == "${name} "
   }
 }
 
-/// TestWriteRGBA's RGBA samples: Go's color.RGBA{x%256, y%256, (y+x)%256,
+/// TestWriteRGBA's color at (x, y): color.RGBA{x%256, y%256, (y+x)%256,
 /// 255} (opaque), or {x%128, y%128, (y+x)%128, 128} (translucent,
-/// premultiplied), row by row.
-fn wr_pixels(width: Int, height: Int, translucent: Bool) -> Bytes {
-  var b = BytesBuilder.with_capacity(width * height * 4)
+/// premultiplied).
+fn wr_color(x: Int, y: Int, translucent: Bool) -> image.Color {
+  if translucent { image.from_rgba64((x & 255) % 128 * 257, (y & 255) % 128 * 257, ((y + x) & 255) % 128 * 257, 128 * 257) } else { image.from_rgba(x & 255, y & 255, (y + x) & 255, 255) }
+}
+
+/// Go's test images through an image.Canvas: every pixel set, or (mixed)
+/// the even rows only, as Go's test does.
+fn wr_fill(width: Int, height: Int, translucent: Bool, mixed: Bool) -> image.Image {
+  var cv = image.blank(width, height, image.Model.RGBA).canvas()
   for y in 0..height {
+    if mixed && y % 2 == 1 {
+      continue
+    }
     for x in 0..width {
-      if translucent {
-        b.write_byte(UInt8(x % 128))
-        b.write_byte(UInt8(y % 128))
-        b.write_byte(UInt8((y + x) % 128))
-        b.write_byte(128)
-      } else {
-        b.write_byte(UInt8(x & 255))
-        b.write_byte(UInt8(y & 255))
-        b.write_byte(UInt8((y + x) & 255))
-        b.write_byte(255)
-      }
+      cv.set(x, y, wr_color(x, y, translucent))
     }
   }
-  b.freeze()
+  cv.freeze()
 }
 
-/// An RGBA image of the samples; mixed keeps the even rows and leaves the
-/// odd ones transparent (zero), as Go's test sets only even rows.
-fn wr_image(width: Int, height: Int, pix: Bytes, mixed: Bool) -> image.Image {
-  if !mixed {
-    return image.Image{width: width, height: height, model: image.Model.RGBA, pix: pix}
-  }
-  var b = BytesBuilder.with_capacity(pix.len())
-  let row = width * 4
-  for y in 0..height {
-    if y % 2 == 0 {
-      b.write(pix[y * row..(y + 1) * row])
-    } else {
-      b.write(Bytes.zeroed(row))
-    }
-  }
-  image.Image{width: width, height: height, model: image.Model.RGBA, pix: b.freeze()}
-}
-
-/// The samples Go's test makes, through Image.set (as the test did before
-/// task #1734), for a small image.
-fn wr_by_set(width: Int, height: Int, translucent: Bool) -> Bytes {
+/// The same samples through Image.set, for a small image.
+fn wr_by_set(width: Int, height: Int, translucent: Bool, mixed: Bool) -> Bytes {
   var m = image.blank(width, height, image.Model.RGBA)
   for y in 0..height {
+    if mixed && y % 2 == 1 {
+      continue
+    }
     for x in 0..width {
-      let c = if translucent { image.from_rgba64((x & 255) % 128 * 257, (y & 255) % 128 * 257, ((y + x) & 255) % 128 * 257, 128 * 257) } else { image.from_rgba(x & 255, y & 255, (y + x) & 255, 255) }
-      m.set(x, y, c)
+      m.set(x, y, wr_color(x, y, translucent))
     }
   }
   m.pix
