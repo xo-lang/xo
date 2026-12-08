@@ -632,6 +632,72 @@ func kit(kind string, in []byte) (string, bool) {
 			return "err", true
 		}
 		return "ok " + hex.EncodeToString(b[:h]), true
+	case "decode":
+		// whether Unmarshal into any accepts the item (the Go test's point:
+		// a map with an invalid UTF-8 or reserved simple value is refused)
+		var v any
+		if err := cbor.Unmarshal(in, &v); err != nil {
+			return "err", true
+		}
+		return "ok", true
+	case "derive":
+		// the derived-struct marshal cases: Go's value, written with the
+		// RFC 8949 4.2.1 deterministic order std's marshal uses
+		type inner struct{ X, Y, z int64 }
+		type outer struct {
+			IntField          int
+			FloatField        float32
+			BoolField         bool
+			StringField       string
+			ByteStringField   []byte
+			ArrayField        []string
+			MapField          map[string]bool
+			NestedStructField *inner
+			unexportedField   int64
+		}
+		type one struct {
+			F int `cbor:",omitempty"`
+		}
+		type twentyfour struct {
+			A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W int
+			X                                                                    int `cbor:",omitempty"`
+		}
+		var v any
+		switch string(in) {
+		case "outer":
+			v = outer{
+				IntField:        123,
+				FloatField:      100000.0,
+				BoolField:       true,
+				StringField:     "test",
+				ByteStringField: []byte{1, 3, 5},
+				ArrayField:      []string{"hello", "world"},
+				MapField:        map[string]bool{"afternoon": false, "morning": true},
+				NestedStructField: &inner{
+					X: 1000, Y: 1000000, z: 10000000,
+				},
+				unexportedField: 6,
+			}
+		case "omitempty0":
+			v = one{}
+		case "omitempty1":
+			v = one{F: 1}
+		case "vl23":
+			v = twentyfour{}
+		case "vl24":
+			v = twentyfour{X: 1}
+		default:
+			return "err", true
+		}
+		em, err := cbor.CoreDetEncOptions().EncMode()
+		if err != nil {
+			return "err", true
+		}
+		b, err := em.Marshal(v)
+		if err != nil {
+			return "err", true
+		}
+		return "ok " + hex.EncodeToString(b), true
 	case "time":
 		// Unmarshal into time.Time as Go's tests decode tags 0 and 1, and
 		// answer the time's Unix nanoseconds; "skip" when Go refuses (the
@@ -713,7 +779,7 @@ func main() {
 		a, ok := "", err == nil && (f[1] == "check" || f[1] == "diag" || f[1] == "wf" ||
 			f[1] == "canon" || f[1] == "prefix" || f[1] == "time" || f[1] == "big" ||
 			f[1] == "depth" || f[1] == "nobig" || f[1] == "bigenc" || f[1] == "timeenc" ||
-			f[1] == "large")
+			f[1] == "large" || f[1] == "decode" || f[1] == "derive")
 		if ok {
 			if f[1] == "check" {
 				a, ok = answer(o, in)

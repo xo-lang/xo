@@ -179,6 +179,21 @@ func textRows() []row {
 			rows = append(rows, row{tests: []string{t.test}, hex: t.kind + " " + strconv.Itoa(n), kind: "large", text: true})
 		}
 	}
+	// the derived-struct marshal cases (TestMarshalStruct and
+	// TestMarshalStructVariableLength); the Xo structs are in the corpus
+	for _, d := range []struct{ test, kase string }{
+		{"TestMarshalStruct", "outer"},
+		{"TestMarshalStructVariableLength", "omitempty0"},
+		{"TestMarshalStructVariableLength", "omitempty1"},
+		{"TestMarshalStructVariableLength", "vl23"},
+		{"TestMarshalStructVariableLength", "vl24"},
+	} {
+		rows = append(rows, row{tests: []string{d.test}, hex: d.kase, kind: "derive", text: true})
+	}
+	// TestUnmarshalIntoMapError: both maps hold a value Go refuses
+	for _, h := range []string{"a36161614161fe614361626142", "a361616141616361fe61626142"} {
+		rows = append(rows, row{tests: []string{"TestUnmarshalIntoMapError"}, hex: h, kind: "decode"})
+	}
 	return rows
 }
 
@@ -986,7 +1001,94 @@ fn cgt_large(f: List[Str]) -> Str {
 	}
 }
 
-fn cgt_depth(d: Bytes) -> Str {	for k in [4, 10, 32] {
+/// The Go structs of fxamacker's TestMarshalStruct and
+/// TestMarshalStructVariableLength, field for field, with Go's key names in
+/// cbor strings (Xo field names are snake_case). Go's unexported z and
+/// unexportedField are not encoded, so they are absent.
+struct TgtInner {
+	x cbor "X": Int = 0
+	y cbor "Y": Int = 0
+} derive Cbor
+
+struct TgtOuter {
+	int_field cbor "IntField": Int = 0
+	float_field cbor "FloatField": Float = 0.0
+	bool_field cbor "BoolField": Bool = false
+	string_field cbor "StringField": Str = ""
+	byte_string_field cbor "ByteStringField": Bytes = b""
+	array_field cbor "ArrayField": List[Str] = []
+	map_field cbor "MapField": Map[Str, Bool] = {}
+	nested_struct_field cbor "NestedStructField": TgtInner = TgtInner{}
+} derive Cbor
+
+struct TgtOne {
+	f cbor "F,omitempty": Int = 0
+} derive Cbor
+
+struct TgtTwentyFour {
+	a cbor "A": Int = 0
+	b cbor "B": Int = 0
+	c cbor "C": Int = 0
+	d cbor "D": Int = 0
+	e cbor "E": Int = 0
+	f cbor "F": Int = 0
+	g cbor "G": Int = 0
+	h cbor "H": Int = 0
+	i cbor "I": Int = 0
+	j cbor "J": Int = 0
+	k cbor "K": Int = 0
+	l cbor "L": Int = 0
+	m cbor "M": Int = 0
+	n cbor "N": Int = 0
+	o cbor "O": Int = 0
+	p cbor "P": Int = 0
+	q cbor "Q": Int = 0
+	r cbor "R": Int = 0
+	s cbor "S": Int = 0
+	t cbor "T": Int = 0
+	u cbor "U": Int = 0
+	v cbor "V": Int = 0
+	w cbor "W": Int = 0
+	x cbor "X,omitempty": Int = 0
+} derive Cbor
+
+fn cgt_derive(kase: Str) -> Str {
+	match kase {
+		"outer" => match cbor.marshal(TgtOuter{
+			int_field: 123,
+			float_field: 100000.0,
+			bool_field: true,
+			string_field: "test",
+			byte_string_field: b"\x01\x03\x05",
+			array_field: ["hello", "world"],
+			map_field: {"afternoon": false, "morning": true},
+			nested_struct_field: TgtInner{x: 1000, y: 1000000},
+		}) {
+			Err(_) => "err"
+			Ok(b) => "ok " + b.to_hex()
+		}
+		"omitempty0" => match cbor.marshal(TgtOne{}) {
+			Err(_) => "err"
+			Ok(b) => "ok " + b.to_hex()
+		}
+		"omitempty1" => match cbor.marshal(TgtOne{f: 1}) {
+			Err(_) => "err"
+			Ok(b) => "ok " + b.to_hex()
+		}
+		"vl23" => match cbor.marshal(TgtTwentyFour{}) {
+			Err(_) => "err"
+			Ok(b) => "ok " + b.to_hex()
+		}
+		"vl24" => match cbor.marshal(TgtTwentyFour{x: 1}) {
+			Err(_) => "err"
+			Ok(b) => "ok " + b.to_hex()
+		}
+		_ => "err"
+	}
+}
+
+fn cgt_depth(d: Bytes) -> Str {
+	for k in [4, 10, 32] {
 		match cbor.decode(d, max_depth: k) {
 			Err(e) => match e {
 				cbor.CborErr.Limit(_) => return "limit ${k}"
@@ -1037,6 +1139,11 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 		}
 		"timeenc" => cgt_timeenc(d)
 		"large" => cgt_large((d.to_str() ?? "").split(" "))
+		"decode" => match cbor.decode(d, max_depth: 32) {
+			Ok(_) => "ok"
+			Err(_) => "err"
+		}
+		"derive" => cgt_derive(d.to_str() ?? "")
 		_ => match cbor.decode_prefix(d, max_depth: 32) {
 			Err(_) => "err"
 			Ok((v, n)) => cgt_enc(v, true, n)
@@ -1047,7 +1154,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 fn cgt_check(cases: List[(Str, Str, Str, Str)]) -> List[Str] {
 	var bad: List[Str] = []
 	for (name, h, kind, want) in cases {
-		let d = if kind == "bigenc" || kind == "timeenc" || kind == "large" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
+		let d = if kind == "bigenc" || kind == "timeenc" || kind == "large" || kind == "derive" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
 		let got = cgt_answer(kind, d)
 		if got != want {
 			bad.push("go: ${name}: ${kind} ${h}: got ${got} want ${want}")

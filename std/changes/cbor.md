@@ -412,3 +412,26 @@ order. Go's 10,000,000 length is left out: the answer is the head, and a
 ten-million item Value is not worth building to read nine bytes. Covered:
 TestMarshalLargeByteString, TestMarshalLargeTextString, TestMarshalLargeArray,
 TestMarshalLargeMap, TestMarshalLargeMapCanonical. No std/cbor change needed.
+
+## 2026-12-08: test: the derived-struct marshal rows and a decode kind (task #1679, batch 5)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1679 (Go unit-test parity: after batch 4 gotestparity had 279 of 333 std/cbor tests named, 54 missing, 198 cases)
+- Test: internal/stdtest/testdata/corpus/cborgotests, regenerated: 3,201 cases passing on arm64 and LLVM; gotestparity now reports 282 of 333 tests named (51 missing, 189 cases)
+
+Two kinds join the corpus. `derive` marshals hand-written Xo structs
+mirroring fxamacker's TestMarshalStruct and TestMarshalStructVariableLength
+(Go's field names in cbor strings, since Xo fields are snake_case) and
+compares the bytes with Go's under the same RFC 8949 4.2.1 order; the
+omitempty and 23-of-24 and 24-of-24 rows cover the map-length boundary.
+`decode` answers whether std's decode accepts an item, for
+TestUnmarshalIntoMapError's two maps with a value it must refuse.
+
+The rest of the split's port list moved to cite-only after reading each
+test: SortCanonical is RFC 7049 length-first order (std's marshal is
+bytewise only), a bad keyasint tag is a compile-time derive error,
+TestStructToArrayError asserts Go type names in its error texts, std has no
+RawTag, and the last two rows are Go-only EncOptions modes and Go types
+(chan, func, complex). The note with all 51 is
+~/xo-lead/notes/ds-1/1679-missing-split.md.
