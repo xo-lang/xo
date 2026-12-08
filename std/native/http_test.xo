@@ -4219,6 +4219,44 @@ test "the server answers Expect as Go's TestServerExpect" uses net {
   }
 }
 
+// net/http's TestServerUnreadRequestBodyLittle and
+// TestServerUnreadRequestBodyLarge (go1.26.11): a stream handler that
+// never reads the request body. A 100 KB body is consumed after the
+// handler, so the response has no Connection: close and the next request
+// on the connection is answered; a 1 MB body (over Go's 256 KB
+// maxPostHandlerReadBytes) is skipped, so the response says Connection:
+// close
+test "an unread request body is consumed when small and closes the connection when large, as Go's TestServerUnreadRequestBody*" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle_stream("/", fn(_req, _body) { http.text(200, "ok") })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got: List[(Int, Bool, Int)] = []
+    for size in [100 * 1024, 1024 * 1024] {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      let body = "x".repeat(size)
+      let g = s.group()
+      g.spawn(fn() {
+        c.write("POST / HTTP/1.1\r\nHost: test\r\nContent-Length: ${size}\r\n\r\n".bytes()).ignore_err("the server may hang up")
+        c.write(body.bytes()).ignore_err("the server may hang up")
+        c.write(b"GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n").ignore_err("the server may hang up")
+      })
+      var text = ""
+      while {
+        match c.read(65536) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      got.push((size, text.to_lower().contains("\r\nconnection: close\r\n") && text.split("HTTP/1.1 200").len() == 2, text.split("HTTP/1.1 200").len() - 1))
+    }
+    expect(got) == [(100 * 1024, false, 2), (1024 * 1024, true, 1)]
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
