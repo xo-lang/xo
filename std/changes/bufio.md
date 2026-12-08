@@ -1,5 +1,17 @@
 # std/bufio changes
 
+## 2026-12-08: feature: Go's Writer and the rest of its Reader (task #1738)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1730 (Go unit-test parity: 35 of 72 bufio tests were cite-only)
+- Go reference: bufio.Writer (Write, WriteByte, WriteRune, WriteString, Flush, ReadFrom, Available, Buffered, Size, Reset) and bufio.Reader's ReadByte, UnreadByte, ReadRune, UnreadRune, Discard, WriteTo, Size and Reset (go1.26.11, bufio.go; Copyright 2009 The Go Authors, BSD-style license)
+- Test: std/bufio_test.xo, Go's TestReadRune, TestUnreadRune, TestUnreadByte, TestUnreadByteMultiple, TestUnreadRuneError, TestUnreadRuneAtEOF, the six TestNoUnread*After* tests, TestReadWriteRune, TestReaderDiscard, TestReaderSize, TestWriterSize, TestNew*SizeIdempotent, TestReaderReset, TestWriterReset, TestWriter, TestWriteErrors, TestWriteString, TestReaderWriteTo and TestWriterReadFrom ported
+- Timing: none
+- Shipped in: not yet released
+
+`bufio.writer(s, size)` is Go's buffered Writer over any Stream; a failed stream write is kept and returned by every later write and flush until `reset`. The Reader gains `read_byte`, `unread_byte`, `read_rune`, `unread_rune`, `discard`, `write_to`, `size` and `reset`, with Go's rules for when an unread is allowed. `BufErr` gains `InvalidUnreadByte`, `InvalidUnreadRune` and `NegativeCount`. Go's ReadWriter, ReadSlice/ErrBufferFull and the tests of reads or writes that return partial results with an error are recorded as out of scope in spec/std.md 55.
+
 ## 2026-12-08: test: Go test parity for the Reader's read-line and partial-read edges (task #1730)
 
 - Kind: test

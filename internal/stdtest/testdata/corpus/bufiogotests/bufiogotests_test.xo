@@ -4,12 +4,14 @@
 // internal/goref/bufio (kind ops) against std/bufio (task #1647 part 2).
 // Each case carries its Go test name: the // go: citation
 // scripts/gotestparity counts.
-// Skipped, with reasons: the Writer, Scanner, ReadWriter, ReadRune and
-// Unread tests (std/bufio has no writer, scanner, rune or unread API);
+// Skipped, with reasons: the Writer, ReadRune, Unread, Discard, Size,
+// Reset and WriteTo tests (ported as Xo tests in std/bufio_test.xo, task
+// #1738); the Scanner tests (corpus/bufioscan); ReadWriter (out of scope);
 // TestBufferFull (ReadSlice's ErrBufferFull and partial line; std's
 // read_until gathers across chunks instead, a documented difference);
 // TestPeek and TestPeekThenUnreadRune (std's peek fills past the buffer);
-// the error-timing, reset, allocation, WriteTo, ClearError and Size tests;
+// the error-timing, allocation and ClearError tests (a Stream read is bytes
+// or an error, never both);
 // examples and benchmarks.
 // Do not edit: regenerate with go run ./scripts/bufiogotests -write
 

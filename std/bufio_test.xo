@@ -549,3 +549,387 @@ test "as Go's bufio Scanner: lines, words, runes, bytes and a custom split" uses
   expect(bf_scan("12345678\n", Split.Lines, 9, 4)) == ["3132333435363738"]
   expect(bf_scan("1234567\n", Split.Lines, 8, 4)) == ["31323334353637"]
 }
+
+// ---------------------------------------------------------------------------
+// Go's bufio tests (go1.26.11 bufio_test.go) for the rune, unread, discard,
+// size, reset, write_to and Writer API (task #1738). Go's test names are
+// the // go: citations scripts/gotestparity counts.
+
+/// Go's StringReader: each read returns the next segment (an empty one
+/// reads as no bytes), then the end; a segment longer than the read gives
+/// the rest on the next read, as a stream does.
+struct BgSegs {
+  segs: List[Bytes]
+  k: Int = 0
+  off: Int = 0
+}
+
+struct BgSeg {
+  st: Mutex[BgSegs]
+}
+
+fn bg_seg(segs: List[Str]) -> BgSeg { bg_segb(segs.map(fn(x) { x.bytes() })) }
+
+fn bg_segb(segs: List[Bytes]) -> BgSeg { BgSeg{st: Mutex[BgSegs].new(BgSegs{segs: segs})} }
+
+fn (f: BgSeg) read(max: Int) -> Bytes? ! NetErr uses net {
+  f.st.with(fn(var s: BgSegs) -> Bytes? ! NetErr {
+    if s.k >= s.segs.len() {
+      return Ok(None)
+    }
+    let b = s.segs[s.k][s.off..]
+    if b.len() > max {
+      s.off += max
+      return Ok(Some(b[0..max]))
+    }
+    s.k += 1
+    s.off = 0
+    Ok(Some(b))
+  })
+}
+
+fn (f: BgSeg) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+
+fn (f: BgSeg) close() {}
+
+/// A stream that keeps what is written to it; with fail set, each write
+/// fails with Go's io.ErrClosedPipe text and keeps nothing.
+struct BgSinkSt {
+  out: Bytes = b""
+  writes: Int = 0
+  fail: Bool = false
+}
+
+struct BgSink {
+  st: Mutex[BgSinkSt]
+}
+
+fn bg_sink(fail: Bool = false) -> BgSink { BgSink{st: Mutex[BgSinkSt].new(BgSinkSt{fail: fail})} }
+
+fn (f: BgSink) read(max: Int) -> Bytes? ! NetErr uses net { Ok(None) }
+
+fn (f: BgSink) write(data: Bytes) -> () ! NetErr uses net {
+  let failed = f.st.with(fn(var s: BgSinkSt) -> Bool {
+    s.writes += 1
+    if !s.fail {
+      s.out = s.out + data
+    }
+    s.fail
+  })
+  if failed {
+    return Err(NetErr.Io("io: read/write on closed pipe"))
+  }
+  Ok(())
+}
+
+fn (f: BgSink) close() {}
+
+fn (f: BgSink) got() -> Bytes { f.st.with(fn(var s: BgSinkSt) -> Bytes { s.out }) }
+
+fn (f: BgSink) count() -> Int { f.st.with(fn(var s: BgSinkSt) -> Int { s.writes }) }
+
+/// Every rune read_rune returns, joined (Go's readRuneSegments).
+fn bg_runes(segs: List[Str]) -> Str uses net { bg_runesb(segs.map(fn(x) { x.bytes() })) }
+
+fn bg_runesb(segs: List[Bytes]) -> Str uses net {
+  var r = reader(bg_segb(segs))
+  var out = BytesBuilder.new()
+  while true {
+    match r.read_rune() {
+      Ok(Some((c, _))) => out.write_rune(c)
+      Ok(None) => return out.freeze().to_str() ?? "bad utf8"
+      Err(e) => return "err " + e.display()
+    }
+  }
+  out.freeze().to_str() ?? "bad utf8"
+}
+
+// go: TestReadRune
+test "read_rune reads the runes of every segment list, a rune split across reads included (Go's TestReadRune)" uses net {
+  for segs in [[], [""], ["日", "本語"], ["\u{65e5}", "\u{672c}", "\u{8a9e}"], ["Hello", ", ", "World", "!"], ["Hello", ", ", "", "World", "!"]] {
+    expect(bg_runes(segs)) == segs.join("")
+  }
+  // "\xe6" "\x97\xa5\xe6" "\x9c\xac\xe8\xaa\x9e": 日本語 cut inside its runes
+  expect(bg_runesb([b"\xe6", b"\x97\xa5\xe6", b"\x9c\xac\xe8\xaa\x9e"])) == "日本語"
+}
+
+// go: TestUnreadRune
+test "a rune put back with unread_rune reads again (Go's TestUnreadRune)" uses net {
+  var r = reader(bg_seg(["Hello, world:", "日本語"]))
+  var got = BytesBuilder.new()
+  while true {
+    let r1 = match r.read_rune() {
+      Ok(Some((c, _))) => c
+      Ok(None) => break
+      Err(e) => fault("read_rune: ${e.display()}")
+    }
+    got.write_rune(r1)
+    r.unread_rune() ?? e => fault("unread_rune: ${e.display()}")
+    let r2 = match r.read_rune() {
+      Ok(Some((c, _))) => c
+      _ => fault("read after unread")
+    }
+    expect(r2) == r1
+  }
+  expect(got.freeze().to_str()) == Some("Hello, world:日本語")
+}
+
+// go: TestUnreadByte
+test "a byte put back with unread_byte reads again (Go's TestUnreadByte)" uses net {
+  var r = reader(bg_seg(["Hello, ", "world"]))
+  var got = BytesBuilder.new()
+  while true {
+    let b1 = match r.read_byte() {
+      Ok(Some(c)) => c
+      Ok(None) => break
+      Err(e) => fault("read_byte: ${e.display()}")
+    }
+    got.write_byte(b1)
+    r.unread_byte() ?? e => fault("unread_byte: ${e.display()}")
+    expect(r.read_byte().ok()) == Some(Some(b1))
+  }
+  expect(got.freeze()) == b"Hello, world"
+}
+
+// go: TestUnreadByteMultiple
+test "unread_byte steps back one byte only, and not before the first (Go's TestUnreadByteMultiple)" uses net {
+  let data = b"Hello, world"
+  for n in 0..data.len() + 1 {
+    var r = reader(bg_seg(["Hello, ", "world"]))
+    for i in 0..n {
+      expect((n, r.read_byte().ok())) == (n, Some(Some(data[i])))
+    }
+    if n > 0 {
+      expect((n, r.unread_byte().is_ok())) == (n, true)
+    }
+    let second = match r.unread_byte() {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+    expect((n, second)) == (n, "bufio: invalid use of UnreadByte")
+  }
+}
+
+// go: TestUnreadRuneError
+test "unread_rune fails unless the last call was read_rune (Go's TestUnreadRuneError)" uses net {
+  var r = reader(bg_seg(["日本語日本語日本語"]))
+  let bad = fn(var r: Reader) -> Bool { r.unread_rune().is_err() }
+  expect(bad(r)) == true
+  expect(r.read_rune().is_ok()) == true
+  expect(r.unread_rune().is_ok()) == true
+  expect(bad(r)) == true
+  // after read
+  expect(r.read_rune().is_ok()) == true
+  expect(r.read(3).ok()) == Some(Some("本".bytes()))
+  expect(bad(r)) == true
+  // after read_byte
+  expect(r.read_rune().is_ok()) == true
+  for _ in 0..3 {
+    expect(r.read_byte().is_ok()) == true
+  }
+  expect(bad(r)) == true
+  // after unread_byte
+  expect(r.read_rune().is_ok()) == true
+  expect(r.read_byte().is_ok()) == true
+  expect(r.unread_byte().is_ok()) == true
+  expect(bad(r)) == true
+  // after read_until (Go's ReadSlice(0) to the end)
+  expect(r.read_rune().is_ok()) == true
+  expect(r.read_until(0).is_ok()) == true
+  expect(bad(r)) == true
+  expect(r.unread_rune().err().map(fn(e) { e.display() })) == Some("bufio: invalid use of UnreadRune")
+}
+
+// go: TestUnreadRuneAtEOF
+test "read_rune after an unread_rune at the end is the end (Go's TestUnreadRuneAtEOF)" uses net {
+  var r = reader(bg_seg(["x"]))
+  r.read_rune().ignore_err("only the state after it is checked")
+  r.read_rune().ignore_err("only the state after it is checked")
+  r.unread_rune().ignore_err("only the state after it is checked")
+  expect(r.read_rune().ok()) == Some(None)
+}
+
+// go: TestNoUnreadRuneAfterPeek
+// go: TestNoUnreadByteAfterPeek
+// go: TestNoUnreadRuneAfterDiscard
+// go: TestNoUnreadByteAfterDiscard
+// go: TestNoUnreadRuneAfterWriteTo
+// go: TestNoUnreadByteAfterWriteTo
+test "peek, discard and write_to are not reads: no unread after them (Go's TestNoUnread*After*)" uses net {
+  for op in ["peek", "discard", "write_to"] {
+    for unread in ["rune", "byte"] {
+      var r = reader(bg_seg(["example"]))
+      r.read_rune().ignore_err("only the state after it is checked")
+      if op == "peek" {
+        r.peek(1).ignore_err("only the state after it is checked")
+      } else if op == "discard" {
+        r.discard(1).ignore_err("only the state after it is checked")
+      } else {
+        r.write_to(bg_sink()).ignore_err("only the state after it is checked")
+      }
+      let failed = if unread == "rune" { r.unread_rune().is_err() } else { r.unread_byte().is_err() }
+      expect((op, unread, failed)) == (op, unread, true)
+    }
+  }
+}
+
+// go: TestReadWriteRune
+test "1000 runes written with write_rune read back with read_rune (Go's TestReadWriteRune)" uses net {
+  let sink = bg_sink()
+  var w = writer(sink)
+  for i in 0..1000 {
+    let c = Rune.try(i) ?? fault("rune ${i}")
+    var b = BytesBuilder.new()
+    b.write_rune(c)
+    expect((i, w.write_rune(c).ok())) == (i, Some(b.len()))
+  }
+  w.flush() ?? e => fault("flush: ${e.display()}")
+  var r = reader(bg_seg([sink.got().to_str() ?? fault("utf8")]), size: 16)
+  for i in 0..1000 {
+    let c = Rune.try(i) ?? fault("rune ${i}")
+    var b = BytesBuilder.new()
+    b.write_rune(c)
+    expect((i, r.read_rune().ok())) == (i, Some(Some((c, b.len()))))
+  }
+}
+
+// go: TestReaderDiscard
+test "discard skips bytes, fewer at the end, none for 0, an error for a negative count (Go's TestReaderDiscard)" uses net {
+  let az = "abcdefghijklmnopqrstuvwxyz"
+  // (name, peek first, n, want, buffered after)
+  for (name, peek, n, want, buffered) in [("normal case", 16, 6, 6, 10), ("discard causing read", 0, 6, 6, 10), ("discard all without peek", 0, 26, 26, 0), ("discard more than end", 0, 27, 26, 0), ("discard zero", 0, 0, 0, 0)] {
+    var r = reader(bg_seg([az]), size: 16)
+    if peek > 0 {
+      expect((name, r.peek(peek).ok().map(fn(b) { b.len() }))) == (name, Some(peek))
+    }
+    expect((name, r.discard(n).ok(), r.buffered())) == (name, Some(want), buffered)
+  }
+  var r = reader(bg_seg([az]), size: 16)
+  expect(r.discard(-1).err().map(fn(e) { e.display() })) == Some("bufio: negative count")
+  expect(r.buffered()) == 0
+  // Go's "fill error" cases need a read that returns bytes and an error
+  // together, which a Stream cannot (a read is bytes or an error)
+}
+
+// go: TestReaderSize
+// go: TestWriterSize
+// go: TestNewReaderSizeIdempotent
+// go: TestNewWriterSizeIdempotent
+test "size is the buffer's size: at least 16 for a reader, 4096 for a writer's 0 (Go's TestReaderSize, TestWriterSize)" uses net {
+  expect(reader(bg_seg([])).size()) == 4096
+  expect(reader(bg_seg([]), size: 1234).size()) == 1234
+  expect(reader(bg_seg([]), size: 3).size()) == 16
+  expect(writer(bg_sink()).size()) == 4096
+  expect(writer(bg_sink(), size: 1234).size()) == 1234
+  expect(writer(bg_sink(), size: 0).size()) == 4096
+}
+
+// go: TestReaderReset
+test "reset drops the buffer and reads the new stream (Go's TestReaderReset)" uses net {
+  var r = reader(bg_seg(["foo foo"]))
+  expect(r.read(3).ok()) == Some(Some(b"foo"))
+  r.reset(bg_seg(["bar bar"]))
+  expect(r.read_until(0).ok()) == Some(Some(b"bar bar"))
+  expect(r.size()) == 4096
+}
+
+// go: TestWriterReset
+test "reset drops what is buffered and writes to the new stream (Go's TestWriterReset)" uses net {
+  let a = bg_sink()
+  let b = bg_sink()
+  var w = writer(a)
+  w.write_str("foo") ?? e => fault(e.display())
+  w.reset(b)
+  w.write_str("bar") ?? e => fault(e.display())
+  w.flush() ?? e => fault(e.display())
+  expect(a.got()) == b""
+  expect(b.got()) == b"bar"
+}
+
+// go: TestWriter
+test "a write of any size through a buffer of any size arrives whole after flush (Go's TestWriter)" uses net {
+  var data = BytesBuilder.new()
+  for i in 0..8192 {
+    data.write_byte(UInt8(32 + i % (126 - 32)))
+  }
+  let all = data.freeze()
+  let sizes = [0, 16, 23, 32, 46, 64, 93, 128, 1024, 4096]
+  for nwrite in sizes {
+    for bs in sizes {
+      let sink = bg_sink()
+      var w = writer(sink, size: bs)
+      w.write(all[0..nwrite]) ?? e => fault(e.display())
+      w.flush() ?? e => fault(e.display())
+      expect((nwrite, bs, sink.got() == all[0..nwrite])) == (nwrite, bs, true)
+    }
+  }
+}
+
+// go: TestWriteErrors
+test "a failed stream write is sticky: flush returns it every time (Go's TestWriteErrors)" uses net {
+  let sink = bg_sink(fail: true)
+  var w = writer(sink)
+  expect(w.write(b"hello world").is_ok()) == true
+  for _ in 0..2 {
+    expect(w.flush().err().map(fn(e) { e.display() })) == Some("io: read/write on closed pipe")
+  }
+  expect(w.buffered()) == 11
+  // Go's short-write cases need a write that takes part of its bytes,
+  // which a Stream cannot (a write is whole or an error)
+}
+
+// go: TestWriteString
+test "write_str and write_byte gather in the buffer and arrive in order (Go's TestWriteString)" uses net {
+  let sink = bg_sink()
+  var w = writer(sink, size: 8)
+  w.write_str("0") ?? e => fault(e.display())
+  w.write_str("123456") ?? e => fault(e.display())
+  w.write_str("7890") ?? e => fault(e.display())
+  w.write_str("abcdefghijklmnopqrstuvwxy") ?? e => fault(e.display())
+  w.write_byte('z') ?? e => fault(e.display())
+  w.flush() ?? e => fault(e.display())
+  expect(sink.got()) == b"01234567890abcdefghijklmnopqrstuvwxyz"
+}
+
+// go: TestReaderWriteTo
+test "write_to writes the buffered bytes and the rest of the stream (Go's TestReaderWriteTo)" uses net {
+  var data = BytesBuilder.new()
+  for i in 0..8192 {
+    data.write_byte(UInt8(i % 251))
+  }
+  let input = data.freeze()
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: input, sizes: [100, 4096, 7]})})
+  expect(r.read(10).ok().map(fn(b) { b.map(fn(x) { x.len() }) })) == Some(Some(10))
+  let sink = bg_sink()
+  expect(r.write_to(sink).ok()) == Some(8182)
+  expect(sink.got() == input[10..]) == true
+}
+
+// go: TestWriterReadFrom
+test "read_from copies a stream through the buffer (Go's TestWriterReadFrom)" uses net {
+  var data = BytesBuilder.new()
+  for i in 0..8192 {
+    data.write_byte(UInt8(i % 251))
+  }
+  let input = data.freeze()
+  for bs in [16, 100, 4096] {
+    let sink = bg_sink()
+    var w = writer(sink, size: bs)
+    expect((bs, w.read_from(BfFake{st: Mutex[BfChunks].new(BfChunks{data: input, sizes: [37, 500]})}).ok())) == (bs, Some(8192))
+    w.flush() ?? e => fault(e.display())
+    expect((bs, sink.got() == input)) == (bs, true)
+  }
+}
+
+// go: bufio.go WriteRune flushes when fewer than utf8.UTFMax bytes are free
+test "write_rune flushes first rather than split a rune across writes" {
+  let sink = bg_sink()
+  var w = writer(sink, size: 8)
+  w.write_str("héllo ").or_fault("write")
+  expect(w.buffered()) == 7
+  expect(w.write_rune('世').or_fault("rune")) == 3
+  expect(sink.got()) == "héllo ".bytes()
+  expect(w.buffered()) == 3
+  w.flush().or_fault("flush")
+  expect(sink.got()) == "héllo 世".bytes()
+}

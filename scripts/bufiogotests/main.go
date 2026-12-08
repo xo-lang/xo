@@ -28,8 +28,9 @@
 //
 // Skipped, with reasons (the generated header repeats them):
 //
-//	the Writer, Scanner, ReadWriter, ReadRune and Unread* tests  std/bufio
-//	                     has no writer, scanner, rune or unread API
+//	the Writer, Scanner, ReadWriter, ReadRune and Unread* tests  ported
+//	                     as Xo tests in std/bufio_test.xo (task #1738) and
+//	                     std/bufio scanner corpus; ReadWriter is out of scope
 //	TestBufferFull       its subject is ReadSlice's ErrBufferFull and the
 //	                     partial line; std's read_until gathers across
 //	                     chunks instead (a documented difference)
@@ -212,12 +213,14 @@ func corpus(ks []kase) string {
 	b.WriteString("// internal/goref/bufio (kind ops) against std/bufio (task #1647 part 2).\n")
 	b.WriteString("// Each case carries its Go test name: the // go: citation\n")
 	b.WriteString("// scripts/gotestparity counts.\n")
-	b.WriteString("// Skipped, with reasons: the Writer, Scanner, ReadWriter, ReadRune and\n")
-	b.WriteString("// Unread tests (std/bufio has no writer, scanner, rune or unread API);\n")
+	b.WriteString("// Skipped, with reasons: the Writer, ReadRune, Unread, Discard, Size,\n")
+	b.WriteString("// Reset and WriteTo tests (ported as Xo tests in std/bufio_test.xo, task\n")
+	b.WriteString("// #1738); the Scanner tests (corpus/bufioscan); ReadWriter (out of scope);\n")
 	b.WriteString("// TestBufferFull (ReadSlice's ErrBufferFull and partial line; std's\n")
 	b.WriteString("// read_until gathers across chunks instead, a documented difference);\n")
 	b.WriteString("// TestPeek and TestPeekThenUnreadRune (std's peek fills past the buffer);\n")
-	b.WriteString("// the error-timing, reset, allocation, WriteTo, ClearError and Size tests;\n")
+	b.WriteString("// the error-timing, allocation and ClearError tests (a Stream read is bytes\n")
+	b.WriteString("// or an error, never both);\n")
 	b.WriteString("// examples and benchmarks.\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/bufiogotests -write\n")
 	b.WriteString("\nuse std/bufio\n\n")

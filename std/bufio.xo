@@ -21,6 +21,12 @@ pub open enum BufErr {
   Net(err: NetErr)
   TooLong
   UnexpectedEof
+  /// unread_byte not right after a read (Go's ErrInvalidUnreadByte)
+  InvalidUnreadByte
+  /// unread_rune not right after read_rune (Go's ErrInvalidUnreadRune)
+  InvalidUnreadRune
+  /// a negative count (Go's ErrNegativeCount)
+  NegativeCount
 }
 
 pub fn (e: BufErr) display() -> Str {
@@ -28,6 +34,9 @@ pub fn (e: BufErr) display() -> Str {
     Net(err) => err.display()
     TooLong => "bufio: record too long"
     UnexpectedEof => "bufio: unexpected EOF"
+    InvalidUnreadByte => "bufio: invalid use of UnreadByte"
+    InvalidUnreadRune => "bufio: invalid use of UnreadRune"
+    NegativeCount => "bufio: negative count"
   }
 }
 
@@ -40,6 +49,12 @@ pub struct Reader {
   pos: Int
   size: Int
   eof: Bool
+  /// whether the last call was a read, so unread_byte may step back
+  /// (Go's lastByte >= 0)
+  unread_ok: Bool = false
+  /// the size of the rune read_rune just read, -1 after any other call
+  /// (Go's lastRuneSize)
+  last_rune: Int = -1
 }
 
 /// A reader over s that reads `size` bytes at a time (Go's NewReaderSize;
@@ -63,6 +78,8 @@ pub fn (var r: Reader) read(max: Int) -> Bytes? ! NetErr uses net {
   let n = if max < avail { max } else { avail }
   let out = r.cur[r.pos..r.pos + n]
   r.pos += n
+  r.unread_ok = true
+  r.last_rune = -1
   Ok(Some(out))
 }
 
@@ -73,6 +90,14 @@ pub fn (var r: Reader) read(max: Int) -> Bytes? ! NetErr uses net {
 /// without bound; the chunks of the record already gathered are dropped
 /// and the current chunk stays buffered, so a caller closes the connection.
 pub fn (var r: Reader) read_until(delim: UInt8, limit: Int = 1048576) -> Bytes? ! BufErr uses net {
+  r.last_rune = -1
+  r.unread_ok = false
+  let got = r.read_until_in(delim, limit)?
+  r.unread_ok = got.is_some() && r.pos > 0
+  Ok(got)
+}
+
+fn (var r: Reader) read_until_in(delim: UInt8, limit: Int) -> Bytes? ! BufErr uses net {
   let sub = one(delim)
   var acc = BytesBuilder.new()
   var have = 0
@@ -138,9 +163,17 @@ pub fn (var r: Reader) read_line(limit: Int = 1048576) -> Str? ! BufErr uses net
 /// Exactly n bytes (Go's io.ReadFull); `UnexpectedEof` when the stream ends
 /// first (what was read is lost); n 0 is empty.
 pub fn (var r: Reader) read_exact(n: Int) -> Bytes ! BufErr uses net {
+  r.last_rune = -1
+  r.unread_ok = false
   if n <= 0 {
     return Ok(b"")
   }
+  let got = r.read_exact_in(n)?
+  r.unread_ok = r.pos > 0
+  Ok(got)
+}
+
+fn (var r: Reader) read_exact_in(n: Int) -> Bytes ! BufErr uses net {
   let avail = r.cur.len() - r.pos
   if avail >= n {
     let out = r.cur[r.pos..r.pos + n]
@@ -169,6 +202,8 @@ pub fn (var r: Reader) read_exact(n: Int) -> Bytes ! BufErr uses net {
 /// The next n bytes without consuming them (Go's Peek), fewer only when the
 /// stream ends first. Reads from the stream to fill.
 pub fn (var r: Reader) peek(n: Int) -> Bytes ! BufErr uses net {
+  r.unread_ok = false
+  r.last_rune = -1
   if n <= 0 {
     return Ok(b"")
   }
@@ -183,6 +218,135 @@ pub fn (var r: Reader) peek(n: Int) -> Bytes ! BufErr uses net {
 
 /// The bytes buffered and not yet read (Go's Buffered).
 pub fn (r: Reader) buffered() -> Int { r.cur.len() - r.pos }
+
+/// The size of a read from the stream (Go's Size).
+pub fn (r: Reader) size() -> Int { r.size }
+
+/// The next byte; None at the end of the stream (Go's ReadByte).
+pub fn (var r: Reader) read_byte() -> UInt8? ! NetErr uses net {
+  r.last_rune = -1
+  r.unread_ok = false
+  if r.pos >= r.cur.len() {
+    if !r.next_chunk()? {
+      return Ok(None)
+    }
+  }
+  let c = r.cur[r.pos]
+  r.pos += 1
+  r.unread_ok = true
+  Ok(Some(c))
+}
+
+/// Steps back over the last byte read, so the next read returns it again
+/// (Go's UnreadByte); `InvalidUnreadByte` unless the last call was a read
+/// (peek, discard, write_to and the unreads are not).
+pub fn (var r: Reader) unread_byte() -> () ! BufErr {
+  if !r.unread_ok || r.pos == 0 {
+    return Err(BufErr.InvalidUnreadByte)
+  }
+  r.pos -= 1
+  r.unread_ok = false
+  r.last_rune = -1
+  Ok(())
+}
+
+/// The next UTF-8 rune and its size in bytes; an invalid encoding is
+/// (U+FFFD, 1); None at the end of the stream (Go's ReadRune).
+pub fn (var r: Reader) read_rune() -> (Rune, Int)? ! NetErr uses net {
+  r.last_rune = -1
+  r.unread_ok = false
+  if r.cur.len() - r.pos < 4 && (r.pos >= r.cur.len() || !utf8_full(r.cur[r.pos..])) {
+    r.fill_to(4)?
+  }
+  if r.pos >= r.cur.len() {
+    if !r.next_chunk()? {
+      return Ok(None)
+    }
+  }
+  let (c, n) = r.cur[r.pos..].decode_rune(0)
+  r.pos += n
+  r.last_rune = n
+  r.unread_ok = true
+  Ok(Some((c, n)))
+}
+
+/// Steps back over the rune read_rune just read (Go's UnreadRune);
+/// `InvalidUnreadRune` when the last call was not read_rune.
+pub fn (var r: Reader) unread_rune() -> () ! BufErr {
+  if r.last_rune < 0 || r.pos < r.last_rune {
+    return Err(BufErr.InvalidUnreadRune)
+  }
+  r.pos -= r.last_rune
+  r.last_rune = -1
+  r.unread_ok = false
+  Ok(())
+}
+
+/// Skips the next n bytes; the number skipped, fewer only when the stream
+/// ends first (Go's Discard, whose io.EOF is the short count here);
+/// `NegativeCount` for n below 0.
+pub fn (var r: Reader) discard(n: Int) -> Int ! BufErr uses net {
+  if n < 0 {
+    return Err(BufErr.NegativeCount)
+  }
+  r.unread_ok = false
+  r.last_rune = -1
+  var remain = n
+  while remain > 0 {
+    if r.pos >= r.cur.len() {
+      let more = match r.next_chunk() {
+        Ok(m) => m
+        Err(e) => return Err(BufErr.Net(e))
+      }
+      if !more {
+        return Ok(n - remain)
+      }
+    }
+    let avail = r.cur.len() - r.pos
+    let skip = if avail < remain { avail } else { remain }
+    r.pos += skip
+    remain -= skip
+  }
+  Ok(n)
+}
+
+/// Writes what is buffered and then the rest of the stream to dst; the
+/// bytes written (Go's WriteTo).
+pub fn (var r: Reader) write_to(dst: Stream) -> Int ! CopyErr[NetErr, NetErr] uses net {
+  r.unread_ok = false
+  r.last_rune = -1
+  var total = 0
+  while true {
+    if r.pos >= r.cur.len() {
+      let more = match r.next_chunk() {
+        Ok(m) => m
+        Err(e) => return Err(CopyErr.Read(e))
+      }
+      if !more {
+        return Ok(total)
+      }
+    }
+    let piece = r.cur[r.pos..]
+    match dst.write(piece) {
+      Ok(_) => {}
+      Err(e) => return Err(CopyErr.Write(e))
+    }
+    total += piece.len()
+    r.pos = r.cur.len()
+  }
+  Ok(total)
+}
+
+/// Drops what is buffered and reads s from now on, keeping the size (Go's
+/// Reset).
+pub fn (var r: Reader) reset(s: Stream) {
+  r.s = s
+  r.cur = b""
+  r.pos = 0
+  r.eof = false
+  r.unread_ok = false
+  r.last_rune = -1
+}
 
 /// The next chunk of the stream as cur (the unread part of the old one
 /// dropped: callers use this only once cur is used up); false at the end.
@@ -525,4 +689,150 @@ fn drop_cr(b: Bytes) -> Bytes {
     return b[0..b.len() - 1]
   }
   b
+}
+
+/// A buffered writer over a stream, after Go's bufio.Writer: small writes
+/// gather in a buffer of `size` bytes and reach the stream in one write
+/// when it fills or on flush (move only). Once a write to the stream
+/// fails, every later write and flush returns that error (Go keeps it
+/// too); reset clears it. Call flush before the stream is closed.
+pub struct Writer {
+  s: Stream
+  buf: BytesBuilder
+  size: Int
+  err: NetErr? = None
+}
+
+/// A writer over s with a buffer of size bytes (Go's NewWriterSize; 4096
+/// is Go's default; a size under 1 is 4096).
+pub fn writer(s: Stream, size: Int = 4096) -> Writer {
+  let n = if size <= 0 { 4096 } else { size }
+  Writer{s: s, buf: BytesBuilder.with_capacity(n), size: n}
+}
+
+/// The buffer's size (Go's Size).
+pub fn (w: Writer) size() -> Int { w.size }
+
+/// The bytes written to the buffer and not yet to the stream (Go's
+/// Buffered).
+pub fn (w: Writer) buffered() -> Int { w.buf.len() }
+
+/// The room left in the buffer (Go's Available).
+pub fn (w: Writer) available() -> Int { w.size - w.buf.len() }
+
+/// Writes the buffer to the stream (Go's Flush).
+pub fn (var w: Writer) flush() -> () ! NetErr uses net {
+  match w.err {
+    Some(e) => return Err(e)
+    None => {}
+  }
+  if w.buf.len() == 0 {
+    return Ok(())
+  }
+  var out = BytesBuilder.with_capacity(w.size)
+  let pending = w.buf.freeze()
+  match w.s.write(pending) {
+    Ok(_) => {}
+    Err(e) => {
+      // the bytes stay buffered, as Go keeps what the stream did not take
+      out.write(pending)
+      w.buf = out
+      w.err = Some(e)
+      return Err(e)
+    }
+  }
+  w.buf = out
+  Ok(())
+}
+
+/// Writes data (Go's Write): into the buffer, flushing it as it fills; a
+/// piece at least as large as the buffer goes to the stream directly when
+/// the buffer is empty, as Go's.
+pub fn (var w: Writer) write(data: Bytes) -> () ! NetErr uses net {
+  var rest = data
+  while rest.len() > w.available() {
+    match w.err {
+      Some(e) => return Err(e)
+      None => {}
+    }
+    if w.buf.len() == 0 {
+      // a large write with nothing buffered: no copy
+      match w.s.write(rest) {
+        Ok(_) => return Ok(())
+        Err(e) => {
+          w.err = Some(e)
+          return Err(e)
+        }
+      }
+    }
+    let n = w.available()
+    w.buf.write(rest[0..n])
+    rest = rest[n..]
+    w.flush()?
+  }
+  match w.err {
+    Some(e) => return Err(e)
+    None => {}
+  }
+  w.buf.write(rest)
+  Ok(())
+}
+
+/// Writes one byte (Go's WriteByte).
+pub fn (var w: Writer) write_byte(c: UInt8) -> () ! NetErr uses net {
+  match w.err {
+    Some(e) => return Err(e)
+    None => {}
+  }
+  if w.available() <= 0 {
+    w.flush()?
+  }
+  w.buf.write_byte(c)
+  Ok(())
+}
+
+/// Writes r's UTF-8 encoding (Go's WriteRune); the bytes written. A rune
+/// that is not a valid scalar value is written as U+FFFD, as Go's.
+pub fn (var w: Writer) write_rune(r: Rune) -> Int ! NetErr uses net {
+  var b = BytesBuilder.with_capacity(4)
+  b.write_rune(r)
+  let enc = b.freeze()
+  // as Go: flush first when fewer than utf8.UTFMax bytes are free, so a
+  // rune is never split across two writes to the stream
+  if w.available() < 4 && w.buffered() > 0 {
+    w.flush()?
+  }
+  w.write(enc)?
+  Ok(enc.len())
+}
+
+/// Writes s's bytes (Go's WriteString).
+pub fn (var w: Writer) write_str(s: Str) -> () ! NetErr uses net { w.write(s.bytes()) }
+
+/// Copies src to the writer until src ends, through the buffer (Go's
+/// ReadFrom); the bytes copied. The buffer is not flushed at the end.
+pub fn (var w: Writer) read_from(src: Stream) -> Int ! CopyErr[NetErr, NetErr] uses net {
+  var total = 0
+  while true {
+    let want = if w.available() > 0 { w.available() } else { w.size }
+    let piece = match src.read(want) {
+      Ok(Some(b)) => b
+      Ok(None) => return Ok(total)
+      Err(e) => return Err(CopyErr.Read(e))
+    }
+    match w.write(piece) {
+      Ok(_) => {}
+      Err(e) => return Err(CopyErr.Write(e))
+    }
+    total += piece.len()
+  }
+  Ok(total)
+}
+
+/// Drops what is buffered and any error, and writes to s from now on,
+/// keeping the size (Go's Reset).
+pub fn (var w: Writer) reset(s: Stream) {
+  w.s = s
+  w.buf = BytesBuilder.with_capacity(w.size)
+  w.err = None
 }

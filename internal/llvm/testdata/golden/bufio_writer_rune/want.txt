@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+size 8 available 8
+rune bytes 3 buffered 3 sent 'héllo '
+sent 'héllo 世 wide world'
+read_from 8: 'héllo 世 wide world, copied'
+after reset 'kept'
+reader size 16
+byte 97 again 97
+runes ["é/2", "世/3", "!/1"] again !
+unread_byte after unread_rune: bufio: invalid use of UnreadByte
+second unread_rune ok
+discard 4
+write_to 5: '-tail'
+after reset 'fresh'
+--- stderr

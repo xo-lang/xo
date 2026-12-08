@@ -1,0 +1,104 @@
+// std/bufio's Writer and the Reader's byte, rune, unread, discard, size,
+// reset and write_to methods (task #1738), over an in-memory stream, on
+// every backend.
+use std/bufio
+
+struct Pipe {
+  data: Bytes = b""
+  pos: Int = 0
+}
+
+/// A stream that keeps what is written and gives it back in reads of at
+/// most 3 bytes, so runes and records cross reads.
+struct Mem {
+  st: Mutex[Pipe]
+}
+
+fn mem(text: Str) -> Mem { Mem{st: Mutex[Pipe].new(Pipe{data: text.bytes()})} }
+
+fn (m: Mem) read(max: Int) -> Bytes? ! NetErr uses net {
+  m.st.with(fn(var p: Pipe) -> Bytes? ! NetErr {
+    if p.pos >= p.data.len() {
+      return Ok(None)
+    }
+    let n = max.min(3).min(p.data.len() - p.pos)
+    let out = p.data[p.pos..p.pos + n]
+    p.pos += n
+    Ok(Some(out))
+  })
+}
+
+fn (m: Mem) write(data: Bytes) -> () ! NetErr uses net {
+  m.st.with(fn(var p: Pipe) -> () ! NetErr {
+    p.data = p.data + data
+    Ok(())
+  })
+}
+
+fn (m: Mem) close() {}
+
+fn (m: Mem) text() -> Str { m.st.with(fn(var p: Pipe) -> Str { p.data.to_str() ?? "?" }) }
+
+fn main(os: Os) ! {
+  // the Writer: small writes gather, flush sends them
+  let sink = mem("")
+  var w = bufio.writer(sink, size: 8)
+  os.stdio.println("size ${w.size()} available ${w.available()}")
+  w.write_str("héllo")?
+  w.write_byte(' ')?
+  let n = w.write_rune('世')?
+  os.stdio.println("rune bytes ${n} buffered ${w.buffered()} sent '${sink.text()}'")
+  w.write(b" wide world")?
+  w.flush()?
+  os.stdio.println("sent '${sink.text()}'")
+  let copied = w.read_from(mem(", copied"))?
+  w.flush()?
+  os.stdio.println("read_from ${copied}: '${sink.text()}'")
+  let other = mem("")
+  w.write_str("dropped")?
+  w.reset(other)
+  w.write_str("kept")?
+  w.flush()?
+  os.stdio.println("after reset '${other.text()}'")
+
+  // the Reader: bytes, runes and their unreads across 3 byte reads
+  var r = bufio.reader(mem("aé世!xyz-tail"), size: 16)
+  os.stdio.println("reader size ${r.size()}")
+  let b = r.read_byte()? ?? 0
+  r.unread_byte() ?? e => os.stdio.println("unread_byte: ${e.display()}")
+  let b2 = r.read_byte()? ?? 0
+  os.stdio.println("byte ${b} again ${b2}")
+  var runes: List[Str] = []
+  for _ in 0..3 {
+    match r.read_rune()? {
+      Some((c, size)) => runes.push("${c}/${size}")
+      None => runes.push("end")
+    }
+  }
+  r.unread_rune() ?? e => os.stdio.println("unread_rune: ${e.display()}")
+  let again = match r.read_rune()? {
+    Some((c, _)) => "${c}"
+    None => "end"
+  }
+  os.stdio.println("runes ${runes} again ${again}")
+  let bad = match r.unread_rune() {
+    Ok(_) => "ok"
+    Err(_) => "refused"
+  }
+  r.unread_byte() ?? e => os.stdio.println("unread_byte after unread_rune: ${e.display()}")
+  os.stdio.println("second unread_rune ${bad}")
+  os.stdio.println("discard ${r.discard(4) ?? _ => -1}")
+  let out = mem("")
+  let wrote = match r.write_to(out) {
+    Ok(k) => k
+    Err(_) => -1
+  }
+  os.stdio.println("write_to ${wrote}: '${out.text()}'")
+  r.reset(mem("fresh"))
+  let fresh = match r.read_until('h') {
+    Ok(Some(b)) => b.to_str() ?? "?"
+    Ok(None) => "end"
+    Err(_) => "error"
+  }
+  os.stdio.println("after reset '${fresh}'")
+}
