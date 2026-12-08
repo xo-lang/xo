@@ -1,5 +1,15 @@
 # std/brotli changes
 
+## 2026-12-08: test: the rest of brotli's tests are cited, its decode half runs (task #1753)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1753 (gotestparity: 2 of 32 named, 30 missing, 33 cases)
+- Go reference: andybalholm/brotli v1.2.2's tests; the streams of TestEncodeDecode (quality 5) through internal/goref/brotli's enc kind, decoded by std/brotli
+- Test: internal/stdtest/testdata/corpus/brotlirestgotests, 4 cases (the inputs of TestEncodeDecode: nil, "A", and the html sample repeated 10 and 1000 times) passing on arm64 and LLVM; gotestparity now reports 32 of 32 tests named. The other 29 tests need an encoder, which std/brotli does not have: NewWriter/WriterOptions (the TestEncode* and TestEncoder* tests), a writer to reset (TestErrorReset) or the v2 writer options (TestWriterV2). The corpus header names every one
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-05: flushed Compressor streams and stepped Decompressor reads in the Go reference property (task #1539)
 
 - Kind: test
