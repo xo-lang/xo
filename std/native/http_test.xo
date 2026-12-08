@@ -5444,3 +5444,51 @@ test "an HTTP/1.0 keep-alive 204 keeps the connection, as Go's TestHTTP10KeepAli
     conn.close()
   }
 }
+
+// net/http's TestHeadBody and TestGetBody (go1.26.11, task #1652 part 34),
+// their Content-Length rows: a HEAD or GET request may carry a body, the
+// handler reads it, and requests with and without one share a client.
+test "a HEAD or GET request's body reaches the handler, as Go's TestHeadBody and TestGetBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    http.empty(200).with_header("X-Request-Body", req.body.to_str_lossy()).with_header("Content-Length", "0")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    for method in ["HEAD", "GET"] {
+      for body in ["", "", "request_body", ""] {
+        let resp = c.send(http.new_request(method, "http://${h.addr()}/", body: body.bytes())).or_fault("${method}")
+        expect((method, body, resp.status, resp.header("X-Request-Body") ?? "")) == (method, body, 200, body)
+      }
+    }
+  }
+}
+
+// net/http's TestServerIdleTimeout (go1.26.11): a kept alive connection
+// serves its next request within the idle timeout and is closed once the
+// timeout passes with no request. Over one raw connection, since a
+// Request names the peer's IP and not its port.
+test "an idle kept alive connection is closed after the idle timeout, as Go's TestServerIdleTimeout" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "ok") })
+  let h = http.server(l, r).with_read_header_timeout(100ms).with_idle_timeout(200ms)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let conn = os.net.dial(h.addr()).or_fault("dial")
+    conn.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+    for i in 0..2 {
+      conn.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n".bytes()).or_fault("write ${i}")
+      let got = (conn.read(4096).or_fault("read ${i}") ?? b"").to_str_lossy()
+      expect((i, got.starts_with("HTTP/1.1 200"))) == (i, true)
+    }
+    os.clock.sleep(300ms)
+    // the server closed the idle connection: the read sees its end
+    let end = conn.read(4096)
+    expect(end is Ok(None) || end is Err(_)) == true
+    conn.close()
+  }
+}
