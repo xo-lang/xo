@@ -362,6 +362,7 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
 // BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes
 /// go: TestHandshakeServerALPN
 /// go: TestHandshakeServerALPNNoMatch
+/// go: TestHandshakeClientALPNMatch
 /// (the server's protocols, the client's protocols, Go's answer: "ok <negotiated>" or "err <text>")
 const TLS_ALPN: List[(List[Str], List[Str], Str)] = [
 	([], [], "ok "),
