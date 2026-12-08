@@ -5522,3 +5522,33 @@ test "a body within max_body is echoed and one over it is 413, as Go's TestMaxBy
     }
   }
 }
+
+// net/http's TestTimeoutHandler and TestTimeoutHandlerEmptyResponse
+// (go1.26.11, task #1652 part 36): a handler that answers in time passes
+// through; one past the limit gives 503 with Go's Timeout page as
+// text/html; a handler that writes nothing is an empty 200.
+test "timeout_handler passes a quick answer and times out a slow one, as Go's TestTimeoutHandler" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let clock = os.clock
+  var r = http.router()
+  r.wrap(http.timeout_handler(clock, 300ms))
+  r.handle("GET /hi", fn(_req: http.Request) -> http.Response { http.text(200, "hi") })
+  r.handle("GET /empty", fn(_req: http.Request) -> http.Response { http.empty(200) })
+  r.handle("GET /slow", fn(_req: http.Request) -> http.Response uses clock {
+    clock.sleep(30s)
+    http.text(200, "late")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net)
+    let hi = c.get("http://${h.addr()}/hi").or_fault("hi")
+    expect((hi.status, hi.body.to_str_lossy())) == (200, "hi")
+    let empty = c.get("http://${h.addr()}/empty").or_fault("empty")
+    expect((empty.status, empty.body.len())) == (200, 0)
+    let slow = c.get("http://${h.addr()}/slow").or_fault("slow")
+    expect(slow.status) == 503
+    expect(slow.body.to_str_lossy().contains("<title>Timeout</title>")) == true
+    expect(slow.header("Content-Type")) == Some("text/html; charset=utf-8")
+  }
+}
