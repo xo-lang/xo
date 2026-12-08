@@ -1,0 +1,111 @@
+// std/http Go parity, share 2 (task #1792; xo-lang-2's #1652 keeps the
+// net/http files it has touched). The tests below run; the rest are cited
+// with the reason std/http cannot answer them.
+//
+// net/http/fs_test.go (FileServer, ServeFile, ServeContent through an
+// http.ResponseWriter and httptest.Server): std/http has file_server(fs,
+// strip) and serve_content(req, name, modtime, content, headers), which
+// return a Response; their behavior is carried by the generated http
+// corpus (file_server over a tree, serve_content's ranges and types) and
+// the http_file_server_* goldens. The tests' ServeFile and ResponseWriter
+// entry points and the redirects they assert on the wire have no
+// counterpart, so TestServeFile, TestServeFileDirPanicEmptyPath,
+// TestFileServerCleans, TestFileServerEscapesNames, TestFileServerSortsNames,
+// TestFileServerImplicitLeadingSlash, TestDirJoin, TestEmptyDirOpenCWD,
+// TestServeFileContentType, TestServeFileMimeType, TestServeFileFromCWD,
+// TestServeDirWithoutTrailingSlash, TestServeFileWithContentEncoding,
+// TestServeFileNotModified, TestServeIndexHtml, TestServeIndexHtmlFS,
+// TestFileServerZeroByte, TestFileServerNullByte, TestFileServerNamesEscape,
+// TestServeContent, TestServerFileStatError, TestFileServerErrorMessages,
+// TestFileServerNotDirError, TestFileServerCleanPath,
+// TestFileServerMethods, TestFileServerFS, TestServeFileFS,
+// TestServeFileZippingResponseWriter, TestFileServerDirWithRootFile and
+// TestServeContentHeadersWithError are cited (the row below keeps the
+// serve_content type choice running).
+//
+// net/http/clientserver_test.go: the H1/H2 client and server matrix through
+// httptest, ResponseWriter (flush, hijack), Request.Trailer mutation and
+// Transport knobs (CloseIdleConnections, CONNECT, OPTIONS *, auto-gzip).
+// std/http's handlers return Response values and its client is a
+// configured http.Client, so TestNewClientServerTest, TestH12_HeadContentLengthNoBody,
+// TestH12_HeadContentLengthSmallBody, TestH12_HeadContentLengthLargeBody,
+// TestH12_FlushBeforeBody, TestH12_FlushMidBody, TestH12_Head_ExplicitLen,
+// TestH12_Head_ImplicitLen, TestH12_RequestContentLength_Known_NonZero,
+// TestH12_RequestContentLength_Known_Zero,
+// TestH12_RequestContentLength_Unknown,
+// TestCancelRequestMidBody, TestTrailersClientToServer,
+// TestTrailersServerToClient, TestTrailersServerToClientFlush,
+// TestConcurrentReadWriteReqBody, TestConnectRequest, TestStarRequestMethod,
+// TestTransportDiscardsUnneededConns, TestTransportGCRequest,
+// TestH12_AutoGzipWithDumpResponse, TestCloseIdleConnections,
+// TestNoSniffExpectRequestBody, TestBadResponseAfterReadingBody,
+// TestWriteHeader0, TestWriteHeaderNoCodeCheck,
+// TestWriteHeaderNoCodeCheck_h1hijack and TestEarlyHintsRequest are cited
+// (the protocol behavior itself is covered by native/llrt's h2 tests and
+// the http goldens).
+//
+// net/http/responsecontroller_test.go: no http.ResponseController. A
+// Response is a value, so there is no writer to flush, hijack or set
+// deadlines on, and no full-duplex switch: TestResponseControllerFlush,
+// TestResponseControllerHijack, TestResponseControllerSetPastWriteDeadline,
+// TestResponseControllerSetFutureWriteDeadline,
+// TestResponseControllerSetPastReadDeadline,
+// TestResponseControllerSetFutureReadDeadline,
+// TestWrappedResponseController and TestResponseControllerEnableFullDuplex
+// are cited.
+//
+// net/http/filetransport_test.go: no http.FileTransport or RoundTripper;
+// file_server over an Fs replaces it, so TestFileTransport and
+// TestFileTransportFS are cited.
+//
+// golang.org/x/net/http2/frame_test.go: the frame codec (data, headers,
+// settings, ping, goaway, push promise, meta headers, frame parser) lives
+// inside std/native/llrt's h2 and has no public type. TestFrameSizes,
+// TestFrameTypeString, TestWriteRST, TestWriteData, TestWriteDataPadded,
+// TestWriteHeaders, TestWriteInvalidStreamDep, TestWriteContinuation,
+// TestWritePriority, TestWritePriorityUpdate, TestWriteSettings,
+// TestWriteSettingsAck, TestWriteWindowUpdate, TestWritePing,
+// TestWritePingAck, TestReadFrameHeader, TestReadWriteFrameHeader,
+// TestWriteTooLargeFrame, TestWriteGoAway, TestWritePushPromise,
+// TestReadFrameOrder, TestMetaFrameHeader, TestTypeFrameParser,
+// TestReadFrameHeaderAndBody, TestReadFrameHeaderFrameTooLarge,
+// TestReadFrameHeaderBadFrameOrder, TestReadFrameForHeaderUnexpectedEOF and
+// TestTypeFrameParserHolePanic are cited.
+//
+// golang.org/x/net/http2/server_push_test.go: std/http's server sends no
+// PUSH_PROMISE. TestServer_Push_Success, TestServer_Push_SuccessNoRace,
+// TestServer_Push_RejectRecursivePush, TestServer_Push_RejectIfDisabled,
+// TestServer_Push_RejectWhenNoConcurrentStreams,
+// TestServer_Push_RejectWrongScheme, TestServer_Push_RejectMissingHost,
+// TestServer_Push_RejectRelativePath, TestServer_Push_RejectForbiddenMethod,
+// TestServer_Push_RejectForbiddenHeader, TestServer_Push_StateTransitions,
+// TestServer_Push_RejectAfterGoAway and TestServer_Push_Underflow are cited.
+//
+// golang.org/x/net/http2/pipe_test.go: the transport's flow-control pipe is
+// internal (std/native/llrt's h2 uses its own), so TestPipeClose,
+// TestPipeDoneChan, TestPipeDoneChan_ErrFirst, TestPipeDoneChan_Break,
+// TestPipeDoneChan_Break_ErrFirst, TestPipeCloseWithError and
+// TestPipeBreakWithError are cited.
+//
+// golang.org/x/net/http2/databuffer_test.go: the data buffer's allocator is
+// internal; TestDataBufferAllocation, TestDataBufferAllocationWithExpected
+// and TestDataBufferWriteAfterPartialRead are cited.
+//
+// golang.org/x/net/http2/writesched*_test.go: the write scheduler and its
+// priority trees (RFC 7540, RFC 9218) are internal, so
+// TestPriorityPopFrom533Tree, TestPriorityPopFromLinearTree,
+// TestFrameWriteRequestNonData, TestFrameWriteRequestWithData,
+// TestFrameWriteRequestData and TestFrameWriteRequest_StreamID are cited.
+use std/http
+
+/// serve_content takes the type from the name, as fs_test.go's
+/// TestServeFileContentType rows do.
+// go: TestServeFileContentType
+test "serve_content takes the type from the name" {
+  let req = http.new_request("GET", "http://x.test/page.html")
+  let r = http.serve_content(req, "page.html", None, b"<p>hi</p>")
+  match r.headers.get("Content-Type") {
+    Some(ct) => expect(ct) == "text/html; charset=utf-8"
+    None => fault("no Content-Type")
+  }
+}
