@@ -562,8 +562,8 @@ func collect(dir, ref string) []row {
 		}
 		// unix and civil, from the UTC and Local clock tables
 		for _, table := range []struct{ fn, name string }{
-			{"TestUnixUTC", "utctests"}, {"TestUnixUTC", "nanoutctests"},
-			{"TestUnix", "localtests"}, {"TestUnix", "nanolocaltests"},
+			{"TestUnixUTC", "utctests"}, {"TestUnixNanoUTC", "nanoutctests"},
+			{"TestUnix", "localtests"}, {"TestUnixNano", "nanolocaltests"},
 		} {
 			for _, c := range e.clockRows(table.fn, table.name) {
 				add(c)

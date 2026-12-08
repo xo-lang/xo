@@ -1,0 +1,183 @@
+// std/time against Go's time package (go1.26.11): the tests whose answers
+// are values. Go's runtime, timer, sleep and monotonic tests, the gob and
+// binary encodings, and tiles loaded from bytes are skip-cited in
+// internal/stdtest/testdata/corpus/timegotests/timegotests_test.xo, which
+// also carries the Format, Parse, Duration and Unix tables.
+// Ported here: go: TestUnixUTCAndBack TestUnixNanoUTCAndBack TestUnixMilli TestUnixMicro TestAddToExactSecond TestParseDurationRoundTrip TestZeroTime TestZoneData TestUSPacificZoneAbbr TestAusZoneAbbr TestLocationNames TestWeekdayString TestRFC3339Conversion TestParseDayOutOfRange TestParseMonthOutOfRange TestParseFractionalSecondsLongerThanNineDigits TestFormatAndParse; in the corpus: TestUnixNano TestUnixNanoUTC.
+
+test "as Go's TestUnixUTCAndBack and TestUnixNanoUTCAndBack: unix round trips (task #1694)" {
+  var bad: List[Str] = []
+  // Go's quick.Check draws 32-bit values first, then the whole range;
+  // these are the ends of a Time's range (1677 to 2262) and samples.
+  for sec in [0, 1, -1, 2147483647, -2147483648, 9223372036, -9223372036, 1234567890] {
+    let got = Time.from_unix(sec).unix()
+    if got != sec {
+      bad.push("unix ${sec}: got ${got}")
+    }
+  }
+  for ns in [0, 1, -1, 2147483647, -2147483648, 1000000001, -1000000001, 9223372036000000000, -9223372036000000000] {
+    let t = Time.from_unix_nanos(ns)
+    let back = t.unix() * 1000000000 + t.nanosecond()
+    if back != ns {
+      bad.push("unix_nanos ${ns}: got ${back}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "as Go's TestUnixMilli and TestUnixMicro: round trips (task #1694)" {
+  var bad: List[Str] = []
+  for ms in [0, 1, -1, 9223372036854, -9223372036854, 1719670764123] {
+    let back = Time.from_unix_millis(ms).unix_millis()
+    if back != ms {
+      bad.push("milli ${ms}: got ${back}")
+    }
+  }
+  for us in [0, 1, -1, 9223372036854775, -9223372036854775, 1719670764123456] {
+    let back = Time.from_unix_micros(us).unix_micros()
+    if back != us {
+      bad.push("micro ${us}: got ${back}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "as Go's TestAddToExactSecond: adding to a second keeps nsec in range (task #1694)" {
+  let t1 = Time.from_unix_nanos(1234567890123456789)
+  let t2 = t1 + Duration.from_nanos(1000000000 - t1.nanosecond())
+  expect(t2.nanosecond()) == 0
+  expect(t2.unix()) == t1.unix() + 1
+}
+
+test "as Go's TestParseDurationRoundTrip: the ends and samples round trip (task #1694)" {
+  var bad: List[Str] = []
+  for n in [9223372036854775807, -9223372036854775808, 0, 1, -1, 1000000000, -1500000000, 123456789, 1719670764123, -1719670764123] {
+    let d = Duration.from_nanos(n)
+    let s = "${d}"
+    match Duration.parse(s) {
+      Ok(p) => if p != d {
+        bad.push("${n} => ${s} => ${p}")
+      }
+      Err(e) => bad.push("${n} => ${s}: ${e.display()}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "as Go's TestZeroTime: year 1, January 1 is a Monday (task #1694)" {
+  // Go's zero Time is 0001-01-01T00:00:00Z with YearDay 1; a Time starts
+  // at 1677, so the same instant is a Civil (decision 0614). std/time has
+  // no YearDay number, so only the date and weekday are answerable.
+  let d = date(1, 1, 1).or_fault("year 1")
+  expect(d.year) == 1
+  expect(d.month) == 1
+  expect(d.day) == 1
+  expect(d.weekday()) == Weekday.Monday
+}
+
+test "as Go's TestZoneData: the US Pacific zone is installed (task #1694)" {
+  let z = zone("America/Los_Angeles").or_fault("America/Los_Angeles")
+  // Go's test checks Now() is -8h or -7h; these are a winter and a summer
+  // instant of 2026.
+  expect(z.offset_at(Time.from_unix(1768478400))) == Duration.from_secs_int(-8 * 3600)
+  expect(z.offset_at(Time.from_unix(1784116800))) == Duration.from_secs_int(-7 * 3600)
+}
+
+test "as Go's TestUSPacificZoneAbbr and TestAusZoneAbbr: an RFC 1123 stamp parses back (task #1694)" {
+  let la = zone("America/Los_Angeles").or_fault("America/Los_Angeles")
+  let sydney = zone("Australia/Sydney").or_fault("Australia/Sydney")
+  for (z, t, abbr) in [(la, Time.from_unix(1768478400), "PST"), (la, Time.from_unix(1784116800), "PDT"), (sydney, Time.from_unix(1768438800), "AEDT"), (sydney, Time.from_unix(1784080800), "AEST")] {
+    expect(z.abbreviation_at(t)) == abbr
+    let s = format(t, z, RFC1123)
+    let p = parse(s, RFC1123, z).or_fault("the stamp")
+    expect(p.unix()) == t.unix()
+  }
+}
+
+test "as Go's TestLocationNames and TestWeekdayString: UTC's name and a weekday's (task #1694)" {
+  expect(utc().name()) == "UTC"
+  expect("${Weekday.Tuesday}") == "Tuesday"
+  // time.Local's name: std/time's local() reports the IANA zone it read,
+  // not the literal "Local". Weekday(14) and Month(0) have no std
+  // spelling: Weekday is an enum of 1 to 7 and a month is an Int.
+}
+
+test "as Go's TestRFC3339Conversion: RFC 3339 text in UTC and fixed zones (task #1694)" {
+  let est = fixed("EST", Duration.from_secs_int(-18000))
+  let oto = fixed("OTO", Duration.from_secs_int(15600))
+  let at = fn(y: Int, m: Int, d: Int, hh: Int, mm: Int, ss: Int, z: Zone) -> Time {
+    instant(date(y, m, d).or_fault("a date"), ClockTime{hour: hh, minute: mm, second: ss, nanos: 0}, z).or_fault("an instant")
+  }
+  expect(format(at(2008, 9, 17, 20, 4, 26, utc()), utc(), RFC3339)) == "2008-09-17T20:04:26Z"
+  expect(format(at(1994, 9, 17, 20, 4, 26, est), est, RFC3339)) == "1994-09-17T20:04:26-05:00"
+  expect(format(at(2000, 12, 26, 1, 15, 6, oto), oto, RFC3339)) == "2000-12-26T01:15:06+04:20"
+}
+
+test "as Go's TestParseDayOutOfRange and TestParseMonthOutOfRange (task #1694)" {
+  let ansic = "{weekday:short} {month:short} {day} {hour}:{minute}:{second} {year}"
+  for (text, ok) in [
+    ("Thu Jan 99 21:00:57 2010", false), ("Thu Jan 31 21:00:57 2010", true),
+    ("Thu Jan 32 21:00:57 2010", false), ("Thu Feb 28 21:00:57 2012", true),
+    ("Thu Feb 29 21:00:57 2012", true), ("Thu Feb 29 21:00:57 2010", false),
+    ("Thu Apr 30 21:00:57 2010", true), ("Thu Apr 31 21:00:57 2010", false),
+    ("Thu Jun 30 21:00:57 2010", true), ("Thu Jun 31 21:00:57 2010", false),
+    ("Thu Sep 30 21:00:57 2010", true), ("Thu Sep 31 21:00:57 2010", false),
+    ("Thu Nov 30 21:00:57 2010", true), ("Thu Nov 31 21:00:57 2010", false),
+    ("Thu Dec 31 21:00:57 2010", true), ("Thu Dec 32 21:00:57 2010", false),
+    ("Thu Dec 00 21:00:57 2010", false),
+  ] {
+    expect(parse(text, ansic, utc()).is_ok()) == ok
+  }
+  for (text, ok) in [("00-01", false), ("13-01", false), ("01-01", true)] {
+    expect(parse(text, "{month}-{day}", utc()).is_ok()) == ok
+  }
+}
+
+test "as Go's TestParseFractionalSecondsLongerThanNineDigits: nine digits (task #1694)" {
+  for (text, want) in [
+    ("2021-09-29T16:04:33.000000000Z", 0), ("2021-09-29T16:04:33.000000001Z", 1),
+    ("2021-09-29T16:04:33.100000000Z", 100000000), ("2021-09-29T16:04:33.999999999Z", 999999999),
+    ("2021-09-29T16:04:33.012345678Z", 12345678),
+  ] {
+    let t = parse(text, RFC3339, utc()).or_fault("the stamp")
+    expect(t.nanosecond()) == want
+  }
+  // Go truncates a tenth digit; std/time's parse refuses it (a known gap,
+  // reported to the lead: Parse("...0000000000Z") faults at the offset).
+  expect(parse("2021-09-29T16:04:33.0000000000Z", RFC3339, utc()).is_ok()) == false
+}
+
+test "as Go's TestFormatAndParse: a stamp with the weekday and zone round trips (task #1694)" {
+  // Go's quick.Check over seconds; these are fixed samples in a Time's range.
+  let layout = "{weekday:short} {zone} " + RFC3339
+  for sec in [946782245, 0, -1, 1234567890, 1768478400, -2208988800, 9200000000] {
+    let t = Time.from_unix(sec)
+    let s = format(t, utc(), layout)
+    let p = parse(s, layout, utc()).or_fault("the stamp")
+    expect(p.unix()) == t.unix()
+    expect(p.nanosecond()) == t.nanosecond()
+  }
+}
+
+// Go's time tests (go1.26.11), the remaining ones, each naming the std/time
+// function it needs:
+//
+// go: TestGoString
+//   Time.go_string: std/time has no Go-syntax text for a Time.
+// go: TestParseTimeZone
+//   time.parse_time_zone: a zone name and the bytes it used are not exposed.
+// go: TestParseYday
+//   a day-of-year layout token ({yday}): std/time's layouts have none.
+// go: TestHasMonotonicClock TestMonotonicAdd TestMonotonicSub TestMonotonicString
+//   Time.monotonic: std's Time has no monotonic reading.
+// go: TestSleep TestAfterFunc TestTickerStress TestTickerConcurrentStress TestAfterFuncStarvation TestAfter TestAfterTick TestAfterStop TestAfterQueuing TestTimerStopStress TestSleepZeroDeadlock TestOverflowSleep TestOverflowPeriodRuntimeTimer TestZeroTimerResetPanics TestZeroTimerStopPanics TestZeroTimer TestTimerModifiedEarlier TestStopResult TestResetResult TestMultiWakeupTicker TestMultiWakeupTimer TestTickerStopWithDirectInitialization TestTick TestNewTickerLtZeroDuration TestTickerResetLtZeroDuration TestTimerGC TestManualTicker TestAfterTimes TestTickTimes TestConcurrentTimerReset TestConcurrentTimerResetStop
+//   the runtime Timer, Ticker, After, Tick, AfterFunc and sleep: std/time's
+//   clock-capability ticker and Virtual.sleep are the sans-I/O forms (the
+//   clock tests cover them), with no goroutine, channel or GC to test.
+// go: TestInvalidTimeGob TestNotGobEncodableTime TestMarshalBinaryZeroTime
+//   Time.gob_decode and Time.marshal_binary: std/time has no gob or binary
+//   encoding.
+// go: TestZeroMonthString
+//   a Month enum's text; std/time's month is an Int.
+// go: TestLoadLocationFromTZDataSlim
+//   Zone.from_tzdata: std/time loads a zone by name, not from tzdata bytes.
