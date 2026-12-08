@@ -162,6 +162,15 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
           commit(z, done)
           break
         }
+        // Go's decoder pushes the ring's output when it wants more input
+        // (BrotliDecoderDecompressStream); without this a flushed stream's
+        // bytes stayed in the ring until it wrapped or the stream ended
+        // (TestEncoderFlush, task #1756)
+        if z.d.has_ring && z.d.pos < z.d.rb_size {
+          if let Err(e) = write_ring_buffer(z.d) {
+            return fail(z, e)
+          }
+        }
         commit(z, done)
         rebase(z.d)
       }
@@ -437,9 +446,11 @@ fn need_bytes(var d: Dec, need: Int) -> () ! BrotliErr {
     if d.has_ring && d.remaining < 0 {
       return Err(brotli_err("BLOCK_LENGTH_1"))
     }
-    if d.more && d.chunk_end + READ_CHUNK > d.data.len() {
-      // a Decompressor waits for Go's whole next piece (or the end), so
-      // the pieces, and what they decide, are decode's
+    if d.more && need > d.data.len() {
+      // a Decompressor waits only for bytes it does not have: Go's Reader
+      // decodes the short piece its source gives (a flushed stream under
+      // 32 KiB decodes before the end, TestEncoderFlush, task #1756); with
+      // all the input at once the pieces are decode's
       return Err(BrotliErr{msg: SUSPEND})
     }
     if d.chunk_end >= d.data.len() {

@@ -2756,3 +2756,83 @@ test "a Decompressor fed a step at a time gives andybalholm/brotli's Reader byte
 // counts real CPU time, also under the test's FakeClock), and in 2 s of
 // wall time (std code is not polled, so a single slow call into it ends
 // past the budget and still returns Ok), so a quadratic path fails here.
+
+// andybalholm/brotli v1.2.2's encoder tests (task #1756), against std's
+// encoder: Go's NewWriterOptions is `compressor`, Write `write`, Flush
+// `flush`, Close `finish`, Encode `encode`. Go's random inputs are gen's
+// noise (kind 1) here.
+
+fn unbrotli(b: Bytes) -> Bytes { decode(b).or_fault("decode") }
+
+// TestEncoderNoWrite: a writer closed with nothing written gives a stream
+// that decodes to nothing. Go's Write after Close is an error; finish
+// moves the Compressor, so a write after it does not compile.
+test "a compressor finished with no write is a valid empty stream (TestEncoderNoWrite)" {
+  var c = compressor(quality: 5)
+  expect(unbrotli(c.finish())) == b""
+}
+
+// TestEncoderEmptyWrite: an empty write writes nothing and the stream
+// still ends.
+test "an empty write gives no bytes and the stream still ends (TestEncoderEmptyWrite)" {
+  var c = compressor(quality: 5)
+  let w = c.write(b"")
+  expect(w.len()) == 0
+  expect(unbrotli(w + c.finish())) == b""
+}
+
+// TestEncoderStreams: with a 16 bit window, writing four windows of noise
+// gives compressed output before the stream ends.
+test "a compressor streams output before finish (TestEncoderStreams)" {
+  let input = gen(1, 1756, 4 * 65536)
+  var c = compressor(quality: 11, window: 16)
+  let early = c.write(input)
+  expect(early.len() > 0) == true
+  expect(unbrotli(early + c.finish())) == input
+}
+
+// TestEncoderLargeInput: 1,000,000 bytes of noise round trip at every
+// quality.
+test "a large input round trips at every quality (TestEncoderLargeInput)" {
+  let input = gen(1, 7, 1000000)
+  for q in 0..12 {
+    var c = compressor(quality: q)
+    let out = c.write(input) + c.finish()
+    expect((q, unbrotli(out) == input)) == (q, true)
+  }
+}
+
+// TestEncoderFlush: after flush, the bytes written so far decode to
+// everything written, before the stream ends.
+test "flush makes everything written so far decodable (TestEncoderFlush)" {
+  let input = gen(1, 99, 1000)
+  var c = compressor(quality: 5)
+  let flushed = c.write(input) + c.flush()
+  expect(flushed.len() > 0) == true
+  var d = decompressor()
+  expect(d.write(flushed).or_fault("decompress")) == input
+  c.finish()
+}
+
+// TestEncodeDecode's encode half: quality 5 output is under half the
+// input plus 20 bytes, and decodes back.
+test "encode stays under Go's size bound and round trips (TestEncodeDecode)" {
+  let page = "<html><body><H1>Hello world</H1></body></html>"
+  for (data, repeats) in [("", 0), ("A", 1), (page, 10), (page, 1000)] {
+    let input = data.repeat(repeats).bytes()
+    let enc = encode(input, quality: 5)
+    expect((repeats, enc.len() < input.len() / 2 + 20)) == (repeats, true)
+    expect(unbrotli(enc)) == input
+  }
+}
+
+
+// A Decompressor returns a short stream's output from write: it waited
+// for a whole 32 KiB piece and kept a finished meta-block's bytes in the
+// ring until the end (task #1756).
+test "a decompressor returns a short complete stream from write" {
+  let input = gen(0, 5, 3000)
+  var d = decompressor()
+  expect(d.write(encode(input, quality: 5)).or_fault("write")) == input
+  expect(d.finish().or_fault("finish")) == b""
+}

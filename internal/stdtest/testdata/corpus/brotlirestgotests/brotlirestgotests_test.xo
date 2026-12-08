@@ -2,19 +2,20 @@
 // v1.2.2's tests (BSD-3-Clause; task #1753). Each case is the stream Go's
 // Encode made (quality 5) and the input it must decode to, through
 // internal/goref/brotli's enc kind, against std/brotli's decode.
-// Cited, with the missing piece named: std/brotli decodes only, it has no
-// encoder (NewWriter/WriterOptions): TestEncodeBargain1,
-// TestEncodeBargain1Skip, TestEncodeBargain2, TestEncodeBargain2Skip,
-// TestEncodeBargain3, TestEncodeBargain3Skip, TestEncodeM0,
-// TestEncodeM0Fast, TestEncodeM0Lazy, TestEncodeM4, TestEncodeM4Chain1,
-// TestEncodeM4Chain256, TestEncodePathfinder, TestEncodePathfinderChain1,
+// Ported in std/brotli_test.xo against std's encoder (task #1756):
+// TestEncoderNoWrite, TestEncoderEmptyWrite, TestEncoderStreams,
+// TestEncoderLargeInput, TestEncoderFlush and TestEncodeDecode's encode
+// half and size bound. Cited, with the missing piece named: std's encoder
+// is the reference encoder's port (encode.go), not the matchfinder package
+// these drive: TestEncodeBargain1, TestEncodeBargain1Skip,
+// TestEncodeBargain2, TestEncodeBargain2Skip, TestEncodeBargain3,
+// TestEncodeBargain3Skip, TestEncodeM0, TestEncodeM0Fast, TestEncodeM0Lazy,
+// TestEncodeM4, TestEncodeM4Chain1, TestEncodeM4Chain256,
+// TestEncodePathfinder, TestEncodePathfinderChain1,
 // TestEncodePathfinderChain256, TestEncodeTrio, TestEncodeZDFast,
 // TestEncodeZDFastFast, TestEncodeZFast, TestEncodeZFastFast, TestEncodeZM,
-// TestEncodeZMFast, TestEncoderEmptyWrite, TestEncoderFlush,
-// TestEncoderLargeInput, TestEncoderNoWrite, TestEncoderStreams,
-// TestErrorReset (no writer to reset), TestWriterV2 (the v2 writer
-// options). TestEncodeDecode's decode half runs here; its encode half and
-// size bound need the encoder.
+// TestEncodeZMFast, TestWriterV2 (NewWriterV2); TestErrorReset (a
+// Compressor has no Reset: finish moves it, a new one starts over).
 // Do not edit: regenerate with go run ./scripts/brotlirestgotests -write
 
 use std/brotli

@@ -1,5 +1,26 @@
 # std/brotli changes
 
+## 2026-12-08: fix: a Decompressor returns a short stream's output from write (task #1756)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1756, porting andybalholm/brotli's TestEncoderFlush: after `flush`, Go's Reader returns the 1000 bytes written; std's Decompressor returned nothing until `finish`
+- Go reference: andybalholm/brotli v1.2.2 (decode.go, BrotliDecoderDecompressStream pushes the ring buffer's output when it needs more input; its Reader decodes the short piece its source gives)
+- Behavior: a Decompressor waited for a whole 32 KiB piece past the current one, and kept a finished meta-block's bytes in the ring buffer until it wrapped or the stream ended. It now waits only for bytes it does not have and writes out the ring after each finished meta-block, so a stream under 32 KiB, or a flushed one, decodes from `write`. With all the input in one write, output and errors are decode's as before
+- Test: "a decompressor returns a short complete stream from write" and the TestEncoderFlush port fail before the fix and pass
+- Timing: none
+- Shipped in: not yet released
+
+## 2026-12-08: test: andybalholm/brotli's encoder tests against std's encoder (task #1756)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1756 (ds-1's #1753 cited 29 tests as needing an encoder std did not have; std/brotli has had `encode` and `compressor` since decision 0666)
+- Go reference: andybalholm/brotli v1.2.2's brotli_test.go
+- Test: std/brotli_test.xo ports TestEncoderNoWrite, TestEncoderEmptyWrite, TestEncoderStreams, TestEncoderLargeInput (every quality), TestEncoderFlush and TestEncodeDecode's encode half and size bound; the corpus header (scripts/brotlirestgotests) now cites the rest with the true reason: the matchfinder package and NewWriterV2 std does not port, and Reset
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: test: the rest of brotli's tests are cited, its decode half runs (task #1753)
 
 - Kind: test
