@@ -6,8 +6,11 @@
 # each spoken to by std/sql's driver and by the Go driver beside it, the
 # outputs compared line by line: scripts/pg-diff.sh (pgx's pgconn,
 # postgres:17-alpine and 14-alpine, then TLS with verify-full and the
-# sslmode outcomes) and scripts/mysql-diff.sh (go-sql-driver, mysql:8.4
-# and 8.0 over verified TLS in five passes, RSA full authentication).
+# sslmode outcomes), scripts/mysql-diff.sh (go-sql-driver, mysql:8.4
+# and 8.0 over verified TLS in five passes, RSA full authentication) and
+# scripts/pgpool-diff.sh (pgxpool's pool: a held connection, the counts
+# Pool.Stat and PoolStats share, the Acquire and Release traces and a
+# close twice).
 set -u
 set -o pipefail
 exec </dev/null
@@ -36,4 +39,4 @@ npool=$(grep -cE '^pgpool-diff .*: ok' "$work/pool.out")
 pgx=$(grep -hoE 'github.com/jackc/pgx/v5 v[0-9][^ ]*' scripts/pgdiff/gopgx/go.mod | awk '{print $2}')
 gsd=$(grep -hoE 'github.com/go-sql-driver/mysql v[0-9][^ ]*' scripts/mysqldiff/gomysql/go.mod | awk '{print $2}')
 [ -n "$pgx" ] && [ -n "$gsd" ] || { echo "interop: no pgx or go-sql-driver version"; exit 1; }
-echo "measure: real PostgreSQL (17, 14, 17 with TLS) and MySQL (8.4, 8.0) servers in Docker, std/sql's driver against pgx ${pgx} and go-sql-driver ${gsd} on the same statements: ${npg} pg-diff and ${nmy} mysql-diff passes, every output line equal"
+echo "measure: real PostgreSQL (17, 14, 17 with TLS) and MySQL (8.4, 8.0) servers in Docker, std/sql's driver against pgx ${pgx} and go-sql-driver ${gsd} on the same statements: ${npg} pg-diff, ${nmy} mysql-diff and ${npool} pgpool-diff passes, every output line equal"
