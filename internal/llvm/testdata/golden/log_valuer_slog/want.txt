@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+{"msg":"message","a":1,"name":{"first":"Ren","last":"Hoek"},"b":2}
+message a=1 name.first=Ren name.last=Hoek b=2
+--- stderr
+{"time":"<time>","level":"INFO","msg":"message","name":{"first":"Ren","last":"Hoek"}}
+<time> INFO message name.first=Ren name.last=Hoek

@@ -93,6 +93,15 @@ Record.source lands once it exists.
    would put an untracked heap object in a Str slot. Only values of a
    LogValuer type pay, at their conversion. A LogValuer type with its
    own Display text keeps the explicit `log.valuer(v)`.
+   slog's LogValuer tests (task #1703, go1.26.11): ExampleLogValuer_secret
+   and ExampleLogValuer_group are the golden log_valuer_auto, and
+   TestJSONAndTextHandlers' "LogValuer" and "resolve" cases the golden
+   log_valuer_slog (Go's JSON lines byte for byte; the text lines in
+   std/log's layout). TestLogValue's cycle and panic cases have no Xo
+   counterpart: a `Value` is never itself a LogValuer, so resolution is one
+   step and cannot loop, and a fault in `log_value()` is a fault, not an
+   error value; its "groups are not resolved recursively" case cannot be
+   written, a `Value.Group` holding only `Value`s.
 8. **Record.add** (TestSetAttrs): `fn (r: Record) with_fields(fields:
    Map[Str, Debug]) -> Record` for a handler that adds fields before it
    passes a record on. Odd key counts and "!BADKEY" cannot arise from a

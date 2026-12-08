@@ -1,0 +1,40 @@
+// log/slog's handler cases "LogValuer" and "resolve" (go1.26.11
+// handler_test.go, TestJSONAndTextHandlers) with the automatic LogValuer
+// (ADR 0799 item 7, task #1703): a field of a type with log_value() is
+// written as the group it returns, between the fields around it, with a
+// replace function (time and level removed, Go's removeKeys) and without
+// one (on standard error, with the time), in JSON and text.
+use std/log
+
+// Go's logValueName
+struct Name {
+  first: Str
+  last: Str
+}
+
+fn (n: Name) log_value() -> log.Value { log.Value.Group({"first": log.Value.Str(n.first), "last": log.Value.Str(n.last)}) }
+
+fn main(os: Os) {
+  let out = log.func_sink(fn(l: Str) { os.stdio.println(l) })
+  // the lines with a time go to standard error, which the arm64 and LLVM
+  // golden tests compare with times masked (the amd64 runner reads stdout)
+  let timed = log.func_sink(fn(l: Str) { os.stdio.eprintln(l) })
+  let remove = fn(gs: List[Str], k: Str, v: log.Value) -> (Str, log.Value)? {
+    if gs.is_empty() && (k == "time" || k == "level") { None } else { Some((k, v)) }
+  }
+  let n = Name{first: "Ren", last: "Hoek"}
+  // "LogValuer": removeKeys(TimeKey, LevelKey)
+  log.configure_handler(log.json_handler(out, replace: Some(remove)))
+  log.info("message", {"a": 1, "name": n, "b": 2})
+  log.configure_handler(log.text_handler(out, replace: Some(remove)))
+  log.info("message", {"a": 1, "name": n, "b": 2})
+  // "resolve": no replace function
+  log.configure_handler(log.json_handler(timed))
+  log.info("message", {"name": n})
+  log.configure_handler(log.text_handler(timed))
+  log.info("message", {"name": n})
+  // a built-in handler again, as log_handlers and log_group end: the
+  // func_sink handler would still hold its closures at exit, and the
+  // wasm golden's leak check counts them (3 live)
+  log.configure(os.stdio)
+}
