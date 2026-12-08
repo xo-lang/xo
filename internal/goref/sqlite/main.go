@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -204,10 +205,27 @@ func main() {
 			h = f[2]
 		}
 		in, err := hex.DecodeString(h)
-		ok := err == nil && (f[1] == "dsn" || f[1] == "case" || f[1] == "time" || f[1] == "types")
+		ok := err == nil && (f[1] == "dsn" || f[1] == "case" || f[1] == "time" || f[1] == "types" ||
+			f[1] == "open" || f[1] == "readonly" || f[1] == "version" || f[1] == "missingargs" ||
+			f[1] == "stopmissing" || f[1] == "comment" || f[1] == "constraint")
 		var a string
 		if ok && f[1] == "dsn" {
 			a = answer(string(in))
+		} else if ok && f[1] == "open" {
+			a = answerOpen(string(in))
+		} else if ok && f[1] == "readonly" {
+			a = answerReadonly()
+		} else if ok && f[1] == "version" {
+			v, _, _ := sqlite3.Version()
+			a = v
+		} else if ok && f[1] == "missingargs" {
+			a = answerMissingArgs()
+		} else if ok && f[1] == "stopmissing" {
+			a = answerStopMissing()
+		} else if ok && f[1] == "comment" {
+			a = answerComment()
+		} else if ok && f[1] == "constraint" {
+			a = answerConstraint(string(in))
 		} else if ok && f[1] == "time" {
 			a, ok = answerTime(in)
 		} else if ok && f[1] == "types" {
@@ -229,6 +247,195 @@ func main() {
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}
+}
+
+// classify maps a mattn open error to the class the parity corpus uses
+// (std/sql's variants: Param, Conn, Server).
+func classify(err error) string {
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "_txlock"):
+		return "param"
+	case strings.Contains(s, "no such vfs"), strings.Contains(s, "unable to open"), strings.Contains(s, "no such file"):
+		return "conn"
+	}
+	return "server"
+}
+
+// answerOpen is kind open: open and ping a DSN, "ok" or "err <class>".
+func answerOpen(dsn string) string {
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return "err " + classify(err)
+	}
+	defer db.Close()
+	if err := db.Ping(); err != nil {
+		return "err " + classify(err)
+	}
+	return "ok"
+}
+
+// answerReadonly is kind readonly: a table written by one connection, then
+// an insert and a select through a mode=ro connection.
+func answerReadonly() string {
+	dir, err := os.MkdirTemp("", "sqlitegotests-")
+	if err != nil {
+		return "err temp"
+	}
+	defer os.RemoveAll(dir)
+	name := filepath.Join(dir, "ro.db")
+	db, err := sql.Open("sqlite3", "file:"+name)
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE t (x INT)"); err != nil {
+		return "err create " + err.Error()
+	}
+	if _, err := db.Exec("INSERT INTO t VALUES (1)"); err != nil {
+		return "err insert " + err.Error()
+	}
+	ro, err := sql.Open("sqlite3", "file:"+name+"?mode=ro")
+	if err != nil {
+		return "err ro open"
+	}
+	defer ro.Close()
+	ins := "ok"
+	if _, err := ro.Exec("INSERT INTO t VALUES (2)"); err != nil {
+		if e, ok := err.(sqlite3.Error); ok && e.Code == sqlite3.ErrReadonly {
+			ins = "err readonly"
+		} else {
+			ins = "err other"
+		}
+	}
+	var n int
+	if err := ro.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
+		return ins + " err select"
+	}
+	return fmt.Sprintf("%s %d", ins, n)
+}
+
+// answerMissingArgs is kind missingargs: exec and query with fewer
+// arguments than the placeholders (mattn's TestNotEnoughArgsErrorMessage).
+func answerMissingArgs() string {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	call := func(err error) string {
+		if err != nil {
+			return "err"
+		}
+		return "ok"
+	}
+	var out []string
+	_, e1 := db.Exec("SELECT ?; SELECT ?", "hello")
+	_, e2 := db.Exec("SELECT ?")
+	_, e3 := db.Query("SELECT ?; SELECT ?", "hello")
+	out = append(out, call(e1), call(e2), call(e3))
+	return strings.Join(out, " ")
+}
+
+// answerStopMissing is kind stopmissing: a multi statement exec stops at
+// the statement whose argument is missing (mattn's
+// TestExecWithoutArgsStopsAtMissingArgs).
+func answerStopMissing() string {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE t (x INTEGER)"); err != nil {
+		return "err create"
+	}
+	if _, err := db.Exec("INSERT INTO t VALUES (7); INSERT INTO t VALUES (?); INSERT INTO t VALUES (9)"); err == nil {
+		return "err no error"
+	}
+	var s string
+	if err := db.QueryRow("SELECT group_concat(coalesce(x, 'NULL')) FROM t").Scan(&s); err != nil {
+		return "err select"
+	}
+	return s
+}
+
+// answerComment is kind comment: each query that holds only comments
+// returns no rows and no error (mattn's TestQueryCommentOnly).
+func answerComment() string {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	var out []string
+	for _, q := range []string{"", "   ", "-- comment", "---- comment\n", "/* block */"} {
+		var x int
+		qr := "noRows"
+		if err := db.QueryRow(q).Scan(&x); err != sql.ErrNoRows {
+			qr = "unexpected"
+		}
+		n := -1
+		if rows, err := db.Query(q); err == nil {
+			n = 0
+			if rows.Next() {
+				n = 1
+			}
+			rows.Close()
+		}
+		ex := "ok"
+		if _, err := db.Exec(q); err != nil {
+			ex = "unexpected"
+		}
+		out = append(out, fmt.Sprintf("%s %d %s", qr, n, ex))
+	}
+	return strings.Join(out, " | ")
+}
+
+// answerConstraint is kind constraint: the SQLSTATE std/sqlite reports for
+// mattn's extended constraint code (unique, fk or notnull).
+func answerConstraint(kind string) string {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "err open"
+	}
+	defer db.Close()
+	setup := []string{
+		"PRAGMA foreign_keys=ON",
+		"CREATE TABLE p (id INTEGER PRIMARY KEY)",
+		"CREATE TABLE c (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL REFERENCES p(id), u TEXT UNIQUE, n TEXT NOT NULL)",
+		"INSERT INTO p VALUES (1)",
+		"INSERT INTO c VALUES (1, 1, 'a', 'x')",
+	}
+	for _, s := range setup {
+		if _, err := db.Exec(s); err != nil {
+			return "err setup " + err.Error()
+		}
+	}
+	var q string
+	switch kind {
+	case "unique":
+		q = "INSERT INTO c VALUES (2, 1, 'a', 'x')"
+	case "fk":
+		q = "INSERT INTO c VALUES (2, 9, 'b', 'x')"
+	case "notnull":
+		q = "INSERT INTO c VALUES (2, 1, 'c', NULL)"
+	default:
+		return "bad kind"
+	}
+	_, err = db.Exec(q)
+	e, ok := err.(sqlite3.Error)
+	if !ok {
+		return "unexpected"
+	}
+	switch e.ExtendedCode {
+	case sqlite3.ErrConstraintUnique:
+		return "23505"
+	case sqlite3.ErrConstraintForeignKey:
+		return "23503"
+	case sqlite3.ErrConstraintNotNull:
+		return "23502"
+	}
+	return "unexpected"
 }
 
 func answer(dsn string) string {
