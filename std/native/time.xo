@@ -1777,6 +1777,29 @@ fn read_digits(b: Bytes, pos: Int, hi: Int) -> (Int, Int) {
   (v, i - pos)
 }
 
+/// The fraction after the "." at pos: its nanoseconds from the first nine
+/// digits, and the digits it used, later ones included: Go's time.Parse
+/// keeps the first nine and ignores the rest (its
+/// TestParseFractionalSecondsLongerThanNineDigits).
+fn read_fraction(b: Bytes, pos: Int) -> (Int, Int) {
+  let (v, cnt) = read_digits(b, pos, 9)
+  var i = pos + cnt
+  while i < b.len() {
+    let c = Int(b[i])
+    if c < 48 || c > 57 {
+      break
+    }
+    i += 1
+  }
+  var f = v
+  var k = cnt
+  while k < 9 {
+    f = f * 10
+    k += 1
+  }
+  (f, i - pos)
+}
+
 /// The index of the width w name of packed (the names side by side) that
 /// b has at pos, or -1.
 fn read_fixed(b: Bytes, pos: Int, packed: Bytes, w: Int) -> Int {
@@ -2014,18 +2037,27 @@ fn parse_secs(items: List[Item], s: Str, layout: Str, z: Zone, wide: Bool) -> (I
             flo = k
             fhi = k
           }
-          let (v, cnt) = read_digits(b, pos, fhi)
-          if cnt < flo {
-            return perr_t(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+          if k > 0 {
+            let (v, cnt) = read_digits(b, pos, fhi)
+            if cnt < flo {
+              return perr_t(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+            }
+            pos += cnt
+            var f = v
+            var c = cnt
+            while c < 9 {
+              f = f * 10
+              c += 1
+            }
+            nanos = f
+          } else {
+            let (f, cnt) = read_fraction(b, pos)
+            if cnt < flo {
+              return perr_t(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+            }
+            pos += cnt
+            nanos = f
           }
-          pos += cnt
-          var f = v
-          var c = cnt
-          while c < 9 {
-            f = f * 10
-            c += 1
-          }
-          nanos = f
         }
       }
       11 => {
@@ -2565,18 +2597,27 @@ fn parse_stream(s: Str, layout: Str, z: Zone) -> Time ! time.ParseErr {
             flo = k
             fhi = k
           }
-          let (v, cnt) = read_digits(b, pos, fhi)
-          if cnt < flo {
-            return perr(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+          if k > 0 {
+            let (v, cnt) = read_digits(b, pos, fhi)
+            if cnt < flo {
+              return perr(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+            }
+            pos += cnt
+            var f = v
+            var c = cnt
+            while c < 9 {
+              f = f * 10
+              c += 1
+            }
+            nanos = f
+          } else {
+            let (f, cnt) = read_fraction(b, pos)
+            if cnt < flo {
+              return perr(s, layout, fstart, "expected ${digit_text(flo, fhi)} fraction")
+            }
+            pos += cnt
+            nanos = f
           }
-          pos += cnt
-          var f = v
-          var c = cnt
-          while c < 9 {
-            f = f * 10
-            c += 1
-          }
-          nanos = f
         }
       }
       11 => {

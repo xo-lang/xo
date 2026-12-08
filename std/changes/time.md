@@ -1,9 +1,17 @@
+## 2026-12-06: fix: parse keeps the first nine fractional digits, as Go does (task #1701)
+
+- Kind: bug fix
+- Before: Parse("2021-09-29T16:04:33.0000000000Z") (and any fraction past nine digits) failed at the offset with `expected an offset: Z or +hh:mm`, where Go's time.Parse keeps the first nine digits and ignores the rest (its TestParseFractionalSecondsLongerThanNineDigits, Issue 48685)
+- Now: both layout parsers (the civil walker and the stream walker) read the fraction with read_fraction: up to nine digits for the nanoseconds and any further digits consumed and dropped; the fixed {frac:N} forms are unchanged (exactly N digits)
+- TestParseFractionalSecondsLongerThanNineDigits, flipped from asserting the refusal to Go's table (9, 10, 11, 12 and 15-digit rows) passes; std/time 12, native/time 18 and timego 15 tests pass, and the timegotests corpus (382 cases) passes
+- Shipped in: not yet released
+
 ## 2026-12-06: test: Go's time tests named, 19 ported and 43 skip-cited by missing function (task #1694)
 
 - Kind: test (task #1694)
 - Ported in std/time_test.xo, each answering as go1.26.11 does: TestUnixUTCAndBack and TestUnixNanoUTCAndBack (the ends of a Time's range and samples), TestUnixMilli, TestUnixMicro, TestAddToExactSecond, TestParseDurationRoundTrip (the int64 ends), TestZeroTime (year 1 January 1 is a Monday, a Civil), TestZoneData (America/Los_Angeles at a winter and a summer instant), TestUSPacificZoneAbbr and TestAusZoneAbbr (an RFC 1123 stamp parses back), TestLocationNames (UTC's name), TestWeekdayString, TestRFC3339Conversion, TestParseDayOutOfRange and TestParseMonthOutOfRange (the tables), TestParseFractionalSecondsLongerThanNineDigits, TestFormatAndParse (samples)
 - Ported in the corpus (scripts/timegotests now cites them): TestUnixNano and TestUnixNanoUTC, whose nanoutctests and nanolocaltests the corpus already ran under TestUnix's name; 382 cases
-- Gap found and reported: std/time's parse refuses a tenth fractional digit (Parse("2021-09-29T16:04:33.0000000000Z") faults) where Go truncates; the ninth-digit rows pass and the test asserts the refusal
+- Gap found (fixed in #1701): std/time's parse refused a tenth fractional digit where Go truncates
 - Skipped: 43, each naming what it needs: Time.go_string, time.parse_time_zone, a {yday} layout token, Time.monotonic, the runtime Timer/Ticker/After/Tick/AfterFunc/sleep (std/time's clock-capability ticker and Virtual.sleep are the sans-I/O forms), gob and binary encoding, a Month enum, Zone.from_tzdata
 - Test: gotestparity -module time: 121 of 121 named, 0 tests and 0 cases missing; std/time's tests pass (12 passed)
 - Shipped in: not yet released

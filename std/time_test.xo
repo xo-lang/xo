@@ -133,18 +133,25 @@ test "as Go's TestParseDayOutOfRange and TestParseMonthOutOfRange (task #1694)" 
   }
 }
 
-test "as Go's TestParseFractionalSecondsLongerThanNineDigits: nine digits (task #1694)" {
+test "as Go's TestParseFractionalSecondsLongerThanNineDigits: digits past nine truncate (task #1694, fixed in #1701)" {
   for (text, want) in [
     ("2021-09-29T16:04:33.000000000Z", 0), ("2021-09-29T16:04:33.000000001Z", 1),
     ("2021-09-29T16:04:33.100000000Z", 100000000), ("2021-09-29T16:04:33.999999999Z", 999999999),
     ("2021-09-29T16:04:33.012345678Z", 12345678),
+    // ten digits: the tenth is ignored
+    ("2021-09-29T16:04:33.0000000000Z", 0), ("2021-09-29T16:04:33.0000000001Z", 0),
+    ("2021-09-29T16:04:33.1000000000Z", 100000000), ("2021-09-29T16:04:33.1000000009Z", 100000000),
+    ("2021-09-29T16:04:33.9999999999Z", 999999999), ("2021-09-29T16:04:33.0123456789Z", 12345678),
+    // eleven digits
+    ("2021-09-29T16:04:33.10000000000Z", 100000000), ("2021-09-29T16:04:33.00123456789Z", 1234567),
+    // twelve digits
+    ("2021-09-29T16:04:33.000123456789Z", 123456),
+    // fifteen digits
+    ("2021-09-29T16:04:33.9999999999999999Z", 999999999),
   ] {
     let t = parse(text, RFC3339, utc()).or_fault("the stamp")
     expect(t.nanosecond()) == want
   }
-  // Go truncates a tenth digit; std/time's parse refuses it (a known gap,
-  // reported to the lead: Parse("...0000000000Z") faults at the offset).
-  expect(parse("2021-09-29T16:04:33.0000000000Z", RFC3339, utc()).is_ok()) == false
 }
 
 test "as Go's TestFormatAndParse: a stamp with the weekday and zone round trips (task #1694)" {
