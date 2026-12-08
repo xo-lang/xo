@@ -267,6 +267,20 @@ func answer(kind string, in []byte) (string, bool) {
 		return raw(in), true
 	case "numacc":
 		return numAcc(in), true
+	case "mbytes":
+		// json.Marshal of a []byte: its base64 text
+		b, err := json.Marshal(in)
+		if err != nil {
+			return "err " + err.Error(), true
+		}
+		return "ok " + hex.EncodeToString(b), true
+	case "dbytes":
+		// json.Unmarshal of a base64 text into []byte
+		var b []byte
+		if err := json.Unmarshal(in, &b); err != nil {
+			return "err " + err.Error(), true
+		}
+		return "ok " + hex.EncodeToString(b), true
 	}
 	return "", false
 }

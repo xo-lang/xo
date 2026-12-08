@@ -1,5 +1,26 @@
 # std/json changes
 
+## 2026-12-07: test: the jsonv2-era tests' inline texts, and one []byte marshal (task #1709)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1709 (the gotestparity count for std/json: 81 of 142 Go tests named)
+- Go reference: the local GOROOT's src/encoding/json (go1.26.11) v2_diff_test.go and v2_decode_test.go, read for their inline JSON text and answered by the default (non-jsonv2) build, plus TestLargeByteSlice's 2000 bytes and TestEscapeHTML's script tag, through internal/goref/json's new kinds mbytes (json.Marshal of a []byte) and dbytes (json.Unmarshal into []byte)
+- Test: internal/stdtest/testdata/corpus/jsongotests, regenerated: 433 cases on arm64 and LLVM, and its negative control; the 20 tests left uncited are listed with the function std lacks in the corpus header
+- Shipped in: not yet released
+
+The corpus now reads the GOEXPERIMENT=jsonv2 test files too: their inline
+JSON texts are decode rows answered by the default build, so TestArrays,
+TestDuplicateNames, TestEmptyString, TestEscapeHTML, TestInvalidUTF8,
+TestLargeByteSlice, TestMarshalRawMessageValue, TestMergeNull,
+TestMergeComposite, TestUnmarshalInterface, TestUnmarshalJSONLiteralError,
+TestUnmarshalNulls and the other v2-era names are cited. gotestparity's
+count for std/json moves from 81 of 142 named (61 missing, 239 cases) to
+151 of 190 named (39 missing, 97 cases); 22 tests gained citations, and
+the remaining 20 skip for a named gap (no named byte or string types,
+pointers, embedding, Marshaler interfaces, reflect, ,string on a
+json.Number, unexported fields).
+
 ## 2026-12-06: test: encoding/json's own table tests as a corpus (task #1624)
 
 - Kind: test

@@ -74,6 +74,11 @@ CLAUDE.local.md
 # task #1519); nothing of the kind is ever tracked (TestNoTrackedBinaries
 # refuses a tracked executable)
 /internal/goref/*/*ref
+# `go build ./...` in a reference module writes its package-name binary
+# beside main.go (task #1709 committed internal/goref/json/json); build to
+# a temp path or let these two rules cover the modules that have one
+/internal/goref/cbor/cbor
+/internal/goref/json/json
 # XO_PROF raw CPU profiles (f3c618947a committed one at the root)
 *.xoraw
 

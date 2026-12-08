@@ -35,6 +35,8 @@
 //	encoder     the values of the text written by Encoder (HTML escaping)
 //	encindent   the same with SetIndent(">", ".")
 //	htmlescape  json.HTMLEscape of the text
+//	mbytes      json.Marshal of a []byte: the base64 text
+//	dbytes      json.Unmarshal of that text: the bytes read back, as hex
 //
 // Xo's counterparts: parse_value/decode into Value (decode, valid), compact,
 // indent, TokenReader (tokens, tokerr), Decoder (stream), json_writer's
@@ -72,7 +74,7 @@
 //	TestMarshalRawMessageValue, TestMarshalPanic, TestMarshalUncommonFieldNames,
 //	TestMarshalerError, TestIssue63379, TestSynctestMarshal, TestUnmarshalMarshal,
 //	TestSamePointerNoCycle, TestSliceNoCycle, TestUnsupportedValues,
-//	TestLargeByteSlice, TestUnmarshalInterface, TestUnmarshalPtrPtr,
+//	TestUnmarshalInterface, TestUnmarshalPtrPtr,
 //	TestErrorMessageFromMisusedString, TestUnmarshalNulls, TestStringKind,
 //	TestByteKind, TestSliceOfCustomByte, TestUnmarshalTypeError,
 //	TestUnmarshalUnexported, TestUnmarshalJSONLiteralError,
@@ -86,7 +88,23 @@
 //	TestNullRawMessage's struct, examples, benchmarks  Go types' fields,
 //	interfaces, reflect kinds, panics and fuzz targets; std's side is a Value
 //	v2_*_test.go                       the GOEXPERIMENT=jsonv2 builds of the
-//	                                   same tests (the !jsonv2 files are read)
+//	                                   same tests; their inline texts are read
+//	                                   and answered by the default build (v1),
+//	                                   and the ones whose subject std lacks are
+//	                                   skipped for the missing function below
+//
+// The v2-era tests skip for these missing functions: case-insensitive field
+// matching and the case:ignore tag (TestCaseSensitivity); a fixed-length
+// [N]byte (TestByteArrays); Go nil slices and maps (TestNilSlicesAndMaps);
+// sorted map keys in a Value tree (TestMapDeterminism); Go reflect struct
+// tags (TestTagParsing, TestStructTagObjectKey); a fixed-length [0]any
+// target (TestSkipArrayObjects); time.Duration's int64 nanoseconds
+// (TestTimeDurations); the omitzero option (TestOmitZero, TestOmitZeroMap,
+// TestOmitEmptyZero); named byte types (TestByteKind, TestSliceOfCustomByte);
+// pointers and identity (TestPointerReceiver, TestSamePointerNoCycle,
+// TestSliceNoCycle); func and chan values (TestUnsupportedValues); embedded
+// fields (TestAnonymousFields, TestEmbeddedBug, TestTaggedFieldDominates,
+// TestDuplicatedFieldDisappears, TestIssue10281, TestIssue63379).
 //
 // A skipped test's in, data and json strings are still decode rows: whatever
 // the Go test's typed subject is, the text decodes into an any, and that is
@@ -118,6 +136,8 @@ var files = []string{
 	"stream_test.go",
 	"encode_test.go",
 	"number_test.go",
+	"v2_diff_test.go",
+	"v2_decode_test.go",
 }
 
 // row is one corpus case: the family, the Go test that holds it, the
@@ -289,6 +309,28 @@ func collect(dir, ref string) []row {
 						add(numberRow(ref, fn, s))
 					}
 				}
+			case "TestEscapeHTML":
+				// the test marshals a Str: json_writer's str escaping is
+				// Go's json.Marshal of a string (task #1709)
+				if s, ok := funcString(f, fn, "in"); ok {
+					add(writeStrRow(ref, fn, s))
+				}
+			case "TestLargeByteSlice":
+				// the test's 2000 bytes, marshalled as base64 and read back
+				b := make([]byte, 2000)
+				for i := range b {
+					b[i] = byte(i)
+				}
+				add(mbytesRow(ref, fn, b))
+				add(dbytesRow(ref, fn, b))
+			}
+			if missingTests[fn] {
+				// the v2-era tests hold their JSON text inline, not in a
+				// keyed table: a const named in/data/json or a []byte("...")
+				// call is a decode row like any other (task #1709)
+				for _, s := range inlineStrings(fd) {
+					add(decodeRow(ref, fn, s))
+				}
 			}
 			if fn != "TestValid" && fn != "TestCompactAndIndent" && fn != "TestCompactSeparators" &&
 				fn != "TestIndentErrors" && fn != "TestDecodeInStream" && fn != "TestTokenTruncation" &&
@@ -298,6 +340,117 @@ func collect(dir, ref string) []row {
 		}
 	}
 	return rs
+}
+
+// missingTests are the tests gotestparity counts as unnamed at 81 of 142
+// (task #1709): the jsonv2-era tests, whose JSON text is inline rather than
+// in a keyed table many of them answer as a decode row.
+var missingTests = map[string]bool{
+	"TestCaseSensitivity": true, "TestEscapeHTML": true,
+	"TestInvalidUTF8": true, "TestDuplicateNames": true, "TestArrays": true,
+	"TestByteArrays": true, "TestNilSlicesAndMaps": true,
+	"TestMapDeterminism": true, "TestMergeNull": true,
+	"TestMergeComposite": true, "TestEmptyStructs": true,
+	"TestTagParsing": true, "TestStructTagObjectKey": true,
+	"TestSkipArrayObjects": true, "TestOmitEmptyOption": true,
+	"TestTimeDurations": true, "TestPointerReceiver": true,
+	"TestOmitZero": true, "TestOmitZeroMap": true,
+	"TestOmitEmptyZero": true, "TestLargeByteSlice": true,
+	"TestByteKind": true, "TestSliceOfCustomByte": true,
+	"TestSamePointerNoCycle": true, "TestSliceNoCycle": true,
+	"TestUnsupportedValues": true, "TestAnonymousFields": true,
+	"TestEmbeddedBug": true, "TestTaggedFieldDominates": true,
+	"TestDuplicatedFieldDisappears": true, "TestIssue10281": true,
+	"TestIssue63379": true,
+	// the exported-API tests gotestparity counts as missing: those whose
+	// inline JSON text is answerable get a decode row here
+	"TestUnmarshalNulls": true, "TestEmptyString": true,
+	"TestUnmarshalJSONLiteralError": true, "TestUnmarshalMarshal": true,
+	"TestUnmarshalInterface": true, "TestUnmarshalPtrPtr": true,
+	"TestRefUnmarshal": true, "TestStringKind": true,
+	"TestUnmarshalUnexported": true, "TestInvalidStringOption": true,
+	"TestUnmarshalPanic": true, "TestUnmarshalRecursivePointer": true,
+	"TestUnmarshalMapWithTextUnmarshalerStringKey": true,
+	"TestUnmarshalRescanLiteralMangledUnquote":     true,
+	"TestMarshalEmbeds":                            true, "TestRoundtripStringTag": true,
+	"TestEncodeRenamedByteSlice": true, "TestMarshalTextFloatMap": true,
+	"TestRefValMarshal": true, "TestMarshalerEscaping": true,
+	"TestNilMarshal": true, "TestEncodePointerString": true,
+	"TestEncodeBytekind": true, "TestTextMarshalerMapKeysAreSorted": true,
+	"TestNilMarshalerTextMapKey": true, "TestMarshalRawMessageValue": true,
+	"TestMarshalPanic": true, "TestMarshalUncommonFieldNames": true,
+	"TestMarshalerError": true, "TestSynctestMarshal": true,
+	"TestUnmarshalTypeErrorMessage": true, "TestStringOption": true,
+}
+
+// inlineStrings reads the JSON text a test holds inline: a const or var
+// string named in, data or json, and a []byte("...") literal.
+func inlineStrings(fd *ast.FuncDecl) []string {
+	var out []string
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.GenDecl:
+			for _, sp := range x.Specs {
+				vs, ok := sp.(*ast.ValueSpec)
+				if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+					continue
+				}
+				switch vs.Names[0].Name {
+				case "in", "data", "json":
+					if lit, ok := vs.Values[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if s, err := strconv.Unquote(lit.Value); err == nil && s != "" {
+							out = append(out, s)
+						}
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			if len(x.Lhs) != 1 || len(x.Rhs) != 1 {
+				return true
+			}
+			id, ok := x.Lhs[0].(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch id.Name {
+			case "in", "data", "json", "jsonData":
+				if lit, ok := x.Rhs[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if s, err := strconv.Unquote(lit.Value); err == nil && s != "" {
+						out = append(out, s)
+					}
+				}
+			}
+		case *ast.CallExpr:
+			at, ok := x.Fun.(*ast.ArrayType)
+			if !ok || len(x.Args) != 1 {
+				return true
+			}
+			if id, ok := at.Elt.(*ast.Ident); !ok || id.Name != "byte" {
+				return true
+			}
+			if lit, ok := x.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// mbytesRow is json.Marshal of a []byte: the base64 text (task #1709).
+func mbytesRow(ref, name string, b []byte) row {
+	ans := ask(ref, "mbytes", b)
+	return row{"mbytes", name, string(b), unhex(strings.TrimPrefix(ans, "ok "))}
+}
+
+// dbytesRow is json.Unmarshal of the text mbytesRow's Marshal wrote: the
+// bytes read back as hex.
+func dbytesRow(ref, name string, b []byte) row {
+	text := unhex(strings.TrimPrefix(ask(ref, "mbytes", b), "ok "))
+	back := strings.TrimPrefix(ask(ref, "dbytes", []byte(text)), "ok ")
+	return row{"dbytes", name, text, back}
 }
 
 func decodeRow(ref, name, in string) row {
@@ -752,7 +905,7 @@ func corpus(rs []row) string {
 	b.WriteString("// // go: citation scripts/gotestparity counts.\n")
 	b.WriteString("// Families: decode, valid, compact, indent, indent0, tokens, stream, tokerr,\n")
 	b.WriteString("// number, numacc, wstr_html, wvalue_html, wvalue_nohtml, raw, encoder,\n")
-	b.WriteString("// encindent, htmlescape.\n")
+	b.WriteString("// encindent, htmlescape, mbytes, dbytes.\n")
 	b.WriteString("// Skipped, with reasons: TestCompactBig and TestIndentBig (the input is the\n")
 	b.WriteString("// tests' initBig random structure, not a table); TestDecoderBuffered and\n")
 	b.WriteString("// TestBlocking (Go's Decoder reads an io.Reader, std's takes the bytes at\n")
@@ -764,7 +917,37 @@ func corpus(rs []row) string {
 	b.WriteString("// TestMarshalFloat (a generative float property; corpus json has Go's float\n")
 	b.WriteString("// texts); the typed struct, interface, reflect-kind, panic, fuzz and example\n")
 	b.WriteString("// tests, whose subject on std's side is a Value, not a Go type; and the\n")
-	b.WriteString("// v2_*_test.go files (the GOEXPERIMENT=jsonv2 builds of the same tests).\n")
+	b.WriteString("// v2-era tests, answered where their inline text is the subject or skipped\n")
+	b.WriteString("// for the function std lacks: TestCaseSensitivity (derive Json matches a\n")
+	b.WriteString("// field name exactly; Go's case-insensitive fallback and case:ignore tag\n")
+	b.WriteString("// are not modeled), TestByteArrays ([N]byte), TestNilSlicesAndMaps (Xo\n")
+	b.WriteString("// List and Map have no nil), TestMapDeterminism (Value.Map keeps its pairs\n")
+	b.WriteString("// in order, Go sorts map keys), TestTagParsing and TestStructTagObjectKey\n")
+	b.WriteString("// (Go reflect tags; derive reads its own json attribute), TestSkipArrayObjects\n")
+	b.WriteString("// ([0]any skips the items), TestTimeDurations (std's Duration is a duration\n")
+	b.WriteString("// string, Go's is int64 nanoseconds), TestOmitZero, TestOmitZeroMap and\n")
+	b.WriteString("// TestOmitEmptyZero (no omitzero option), TestByteKind and\n")
+	b.WriteString("// TestSliceOfCustomByte (named byte types), TestPointerReceiver,\n")
+	b.WriteString("// TestSamePointerNoCycle and TestSliceNoCycle (Go pointers and identity),\n")
+	b.WriteString("// TestUnsupportedValues (func and chan values), and TestAnonymousFields,\n")
+	b.WriteString("// TestEmbeddedBug, TestTaggedFieldDominates, TestDuplicatedFieldDisappears,\n")
+	b.WriteString("// TestIssue10281 and TestIssue63379 (Go embedded-field promotion; derive\n")
+	b.WriteString("// Json has no embedded fields). The exported-API tests left uncited skip for\n")
+	b.WriteString("// the same reasons: TestEncodeBytekind, TestEncodeRenamedByteSlice and\n")
+	b.WriteString("// TestStringKind (named byte and string types), TestEncodePointerString and\n")
+	b.WriteString("// TestNilMarshal (pointers), TestInvalidStringOption (Go reports a bad\n")
+	b.WriteString("// ,string at Marshal, derive rejects it at compile time), TestMarshalEmbeds\n")
+	b.WriteString("// (embedded fields), TestMarshalPanic, TestMarshalerError,\n")
+	b.WriteString("// TestMarshalerEscaping, TestNilMarshalerTextMapKey and\n")
+	b.WriteString("// TestTextMarshalerMapKeysAreSorted (the Marshaler interfaces),\n")
+	b.WriteString("// TestMarshalUncommonFieldNames (Go field names that are not identifiers),\n")
+	b.WriteString("// TestMarshalTextFloatMap (TextMarshaler map keys), TestRefValMarshal\n")
+	b.WriteString("// (reflect.Value), TestRoundtripStringTag (`,string` on a json.Number;\n")
+	b.WriteString("// std's is scalar-only, decision 0555), TestSynctestMarshal (Go's\n")
+	b.WriteString("// synctest), TestUnmarshalMarshal (a typed pointer round trip),\n")
+	b.WriteString("// TestUnmarshalTypeErrorMessage (Go's concrete type errors; std's Type is\n")
+	b.WriteString("// derive-only, decision 0527) and TestUnmarshalUnexported (unexported\n")
+	b.WriteString("// fields).\n")
 	b.WriteString("// A skipped test's in, data and json strings are still decode rows: whatever\n")
 	b.WriteString("// the Go test's typed subject is, the text decodes into an any.\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/jsongotests -write\n")
@@ -1058,6 +1241,11 @@ fn jg_got(kind: Str, h: Str, text: Str) -> Str {
 		"encoder" => jg_encode_stream(text, false)
 		"encindent" => jg_encode_stream(text, true)
 		"htmlescape" => json.html_escape(text)
+		"mbytes" => json.encode_str(Bytes.from_hex(h).or_fault("the case's hex"))
+		"dbytes" => match json.decode_str[Bytes](text) {
+			Ok(b) => b.to_hex()
+			Err(e) => "err:" + e.go_text()
+		}
 		_ => "unknown kind"
 	}
 }
