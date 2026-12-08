@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-12-08: test: the httputil and httptest share of net/http's Go tests ported or cited (task #1783)
+
+- Kind: test
+- Commit: this push
+- Found by: gotestparity -module http, its net/http/httputil and net/http/httptest packages
+- Go reference: net/http/httputil and net/http/httptest tests (go1.26.11)
+- Change: the two packages' 52 tests: 6 ported rows in internal/stdtest/testdata/corpus/httputilgotests (the dump functions and the reverse proxy's forwarded request) and 45 cited in that file's header with what std/http lacks; the 52nd, the inbound X-Forwarded-For append test, is xo-lang-2's under task #1784 (Rewrite mode, with_rewrite copies the inbound chain)
+- Measured: gotestparity -module http: named 171 (was 119); no missing test in either package (gotestparity skipped all 52 as testing internals before)
+- Test: internal/stdtest/testdata/corpus/httputilgotests, both backends
+- Affected: no std code
+
 ## 2026-12-08: fix: a streamed body's write past its Content-Length fails and sends nothing (native)
 
 - Kind: fix

@@ -1,0 +1,169 @@
+// std/http's Go-test parity for net/http/httputil and net/http/httptest
+// (task #1783). xo-lang-2's #1652 keeps net/http itself; these are the
+// other two packages gotestparity counts under module http.
+//
+// Ported here (each row names its Go test): the dump functions
+// (TestDumpRequest, TestDumpRequestOut, TestDumpResponse) and the
+// reverse proxy's forwarded request (TestReverseProxy,
+// TestReverseProxy_Post, TestReverseProxyQuery,
+// TestReverseProxyStripHeadersPresentInConnection,
+// TestUserAgentHeader).
+//
+// Cited, with what std/http lacks:
+//
+// httptest: TestBodyNotAllowed, TestParseContentLength, TestRecorder and
+// TestRecorderPanicsOnNonXXXStatusCode (a ResponseRecorder: a handler
+// returns its Response, so a test reads the value); TestNewRequest and
+// TestNewRequestWithContext (httptest.NewRequest fills example.com,
+// RemoteAddr 192.0.2.1:1234, RequestURI and a TLS state; std/http.new_request
+// builds from a URL and body, and Xo has no context to carry);
+// TestTLSServerWithHTTP2 (httptest.NewUnstartedServer's EnableHTTP2;
+// scripts/stdaudit maps the fake TLS server to std/testing.FakeNet,
+// which takes its protocols from the http.Server it serves).
+//
+// httputil reverse proxy, Go hooks and knobs std does not have:
+// TestReverseProxyErrorHandler (no ErrorHandler: a failure is 502, a
+// timeout 504); TestReverseProxyModifyResponse and
+// TestModifyResponseClosesBody (no ModifyResponse hook);
+// TestReverseProxyFlushInterval, TestReverseProxyFlushIntervalHeaders,
+// TestReverseProxyResponseControllerFlushInterval and
+// TestSelectFlushInterval (no FlushInterval or ResponseController; a
+// body streams as it arrives); TestReverseProxyGetPutBuffer and
+// TestReverseProxy_CopyBuffer (no BufferPool); Test1xxResponses and
+// Test1xxHeadersNotModifiedAfterRoundTrip (no 1xx interim response
+// forwarding; no httptrace.Got1xxResponse); TestReverseProxyCONNECT (no
+// CONNECT tunneling); TestReverseProxyCancellation,
+// TestReverseProxyWebSocketCancellation and TestReverseProxyWebSocketHalfTCP
+// (no request context to cancel; a call ends with its scope);
+// TestReverseProxyInvalidUpstream100ContinueDoNotHang (no
+// ExpectContinueTimeout or 100-continue inactivity timer);
+//
+// httputil's Director and Rewrite machinery: TestClonesRequestHeaders,
+// TestServeHTTPDeepCopy, TestReverseProxy_AllocatedHeader,
+// TestReverseProxy_PanicBodyError, TestReverseProxy_PanicClosesIncomingBody
+// (Go's ReverseProxy clones and mutates a *Request the test inspects
+// after ServeHTTP; std's with_rewrite takes and returns value Requests);
+// TestReverseProxyQueryParameterSmugglingDirectorDoesNotParseForm,
+// TestReverseProxyQueryParameterSmugglingDirectorParsesForm,
+// TestReverseProxyQueryParameterSmugglingRewrite and
+// TestReverseProxyQueryParameterSmugglingRewritePreservesRawQuery
+// (Go's Director/ParseForm/Rewrite order; std parses the query itself,
+// url.query and raw_query, so the smuggling cases cannot be built);
+// TestReverseProxyRewriteReplacesOut and
+// TestReverseProxyRewriteStripsForwarded (Go's Rewrite lifecycle over
+// ProxyRequest.Out; std's with_rewrite returns the outgoing Request and
+// the proxy then sets X-Forwarded-For, -Host and -Proto); TestSetURL
+// (Go's Rewrite calls SetURL to pick a target per request; std's
+// reverse_proxy takes its target when it is made) and
+// TestDumpRequestOutIssue38352 (a deadlock loop over a canceled request
+// context; std has no context).
+//
+// headers and path internals: the inbound X-Forwarded-For append case is
+// xo-lang-2's under task #1784 (Rewrite mode: with_rewrite copies the
+// inbound chain when it wants to), so it is not cited here;
+// TestXForwardedFor_Omit (a nil-valued header
+// slice; a std Request header is a Str or absent); TestNilBody and
+// TestReverseProxy_NilBody (a std Request body is Bytes, never nil);
+// TestUnannouncedTrailer (a std Response is a value, its trailers not
+// carried); TestReverseProxyStripEmptyConnection (Go's Connection
+// header edge cases; std drops every hop-by-hop field, and the empty
+// Connection row is that same removal); TestJoinURLPath and
+// TestSingleJoinSlash (Go's internal joinURLPath and singleJoiningSlash
+// tables, including RawPath pairs; a proxied request exposes only the
+// decoded path and raw query to its backend); TestReverseProxyWebSocket
+// (upgrades are forwarded, internal/llvm/testdata/golden/http_reverse_proxy_ws,
+// but the test drives a raw net.Conn the client hijacks).
+
+use std/http
+
+fn hg_str(b: Bytes) -> Str { b.to_str() ?? "<not UTF-8>" }
+
+// go: TestDumpRequest
+test "dump_request writes the request line, Host and sorted fields as Go's DumpRequest" {
+  let close = http.new_request("GET", "http://example.com/", {"Connection": "close"})
+  expect(hg_str(http.dump_request(close, body: false))) ==
+    "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+  let q = http.new_request("GET", "http://example.com?q=1")
+  expect(hg_str(http.dump_request(q, body: false))) ==
+    "GET /?q=1 HTTP/1.1\r\nHost: example.com\r\n\r\n"
+}
+
+// go: TestDumpRequestOut
+test "dump_request_out adds User-Agent, Content-Length and Accept-Encoding as Go's DumpRequestOut" {
+  let get = http.dump_request_out(http.new_request("GET", "https://example.com/x")).or_fault("get")
+  expect(hg_str(get)) ==
+    "GET /x HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Go-http-client/1.1\r\nAccept-Encoding: gzip\r\n\r\n"
+  let post = http.dump_request_out(http.new_request("POST", "http://example.com/foo", {}, b"abcdef")).or_fault("post")
+  expect(hg_str(post)) ==
+    "POST /foo HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Go-http-client/1.1\r\nContent-Length: 6\r\nAccept-Encoding: gzip\r\n\r\nabcdef"
+  let nobody = http.dump_request_out(http.new_request("POST", "http://example.com/foo", {}, b"abcdef"), body: false).or_fault("nobody")
+  expect(hg_str(nobody)) ==
+    "POST /foo HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Go-http-client/1.1\r\nContent-Length: 6\r\nAccept-Encoding: gzip\r\n\r\n"
+  let empty = http.dump_request_out(http.new_request("POST", "http://example.com/foo", {}, b"")).or_fault("empty")
+  expect(hg_str(empty)) ==
+    "POST /foo HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Go-http-client/1.1\r\nContent-Length: 0\r\nAccept-Encoding: gzip\r\n\r\n"
+  let body = "a".repeat(8193)
+  let big = http.dump_request_out(http.new_request("POST", "http://post.tld/", {}, body.bytes())).or_fault("big")
+  expect(hg_str(big)) ==
+    "POST / HTTP/1.1\r\nHost: post.tld\r\nUser-Agent: Go-http-client/1.1\r\nContent-Length: 8193\r\nAccept-Encoding: gzip\r\n\r\n" + body
+}
+
+// go: TestDumpResponse
+test "dump_response writes the status line, Content-Length and body as Go's DumpResponse" {
+  let r = http.Response{status: 200, headers: {}, body: b"foo"}
+  expect(hg_str(http.dump_response(r))) ==
+    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nfoo"
+  expect(hg_str(http.dump_response(r, body: false))) ==
+    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n"
+}
+
+// go: TestReverseProxy, TestReverseProxy_Post, TestReverseProxyQuery, TestReverseProxyStripHeadersPresentInConnection
+test "reverse_proxy joins the target path, merges queries, forwards a POST body and drops hop-by-hop fields (TestReverseProxy, TestReverseProxy_Post, TestReverseProxyQuery, TestReverseProxyStripHeadersPresentInConnection)" uses (net) {
+  var up = http.router()
+  up.handle("POST /base/api/echo", fn(req) {
+    http.text(200, "path=${req.path} query=${req.raw_query()} body=${hg_str(req.body)} drop=${req.header("X-Drop") ?? "-"} keep=${req.header("Keep-Alive") ?? "-"}")
+  })
+  let lu = os.net.listen("127.0.0.1:0").or_fault("listen up")
+  let lf = os.net.listen("127.0.0.1:0").or_fault("listen front")
+  let ups = http.server(lu, up)
+  var front = http.router()
+  let p = http.reverse_proxy(http.client(os.net), http.parse_url("http://${lu.addr()}/base?a=1").or_fault("url"))
+  front.handle_stream("/{rest...}", fn(req, body) { p.serve(req, body) })
+  let frs = http.server(lf, front)
+  let c = http.client(os.net)
+  scope s {
+    s.spawn_background(fn() { ups.serve().ignore_err("upstream") })
+    s.spawn_background(fn() { frs.serve().ignore_err("front") })
+    let req = http.new_request("POST", "http://${lf.addr()}/api/echo?b=2", {"Connection": "X-Drop", "X-Drop": "1", "Keep-Alive": "timeout=5"}, b"hello")
+    let resp = c.send(req).or_fault("send")
+    expect(hg_str(resp.body)) == "path=/base/api/echo query=a=1&b=2 body=hello drop=- keep=-"
+    lu.close()
+    lf.close()
+    s.cancel()
+  }
+}
+
+// go: TestUserAgentHeader
+test "reverse_proxy's forwarded request carries Go-http-client/1.1 when the client sends no User-Agent (TestUserAgentHeader)" uses (net) {
+  var up = http.router()
+  up.handle_stream("/{rest...}", fn(req, _body) {
+    http.text(200, req.header("User-Agent") ?? "-")
+  })
+  let lu = os.net.listen("127.0.0.1:0").or_fault("listen up")
+  let lf = os.net.listen("127.0.0.1:0").or_fault("listen front")
+  let ups = http.server(lu, up)
+  var front = http.router()
+  let p = http.reverse_proxy(http.client(os.net), http.parse_url("http://${lu.addr()}/").or_fault("url"))
+  front.handle_stream("/{rest...}", fn(req, body) { p.serve(req, body) })
+  let frs = http.server(lf, front)
+  let c = http.client(os.net)
+  scope s {
+    s.spawn_background(fn() { ups.serve().ignore_err("upstream") })
+    s.spawn_background(fn() { frs.serve().ignore_err("front") })
+    let resp = c.send(http.new_request("GET", "http://${lf.addr()}/ua")).or_fault("send")
+    expect(hg_str(resp.body)) == "Go-http-client/1.1"
+    lu.close()
+    lf.close()
+    s.cancel()
+  }
+}
