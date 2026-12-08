@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/protoparse, task #1558): an editions enum that is open (features.enum_type unset or OPEN) must have zero as its first value, as protocompile's linker; such a file now fails to parse instead of reading
 - Feature (std/log, task #1696): `add_source` on `text_handler` and `json_handler` writes each log call's function, file and line as log/slog's AddSource does (`Record.source`); the log functions are now `uses caller` (core 6.6), so they cannot be passed as function values.
 - Feature (std/http, std/grpc; decision 0802 item 5, task #1721): `http.stopper()` and `Server.with_stopper` stop one server gracefully from another task (no new connections, GOAWAY, requests in flight finish), as grpc-go's GracefulStop; `serve` after the stop returns `http: Server closed`.
 - Fix (std/http, task #1652): with a jar, a redirected request no longer sends its own cookie of a name a response set or deleted again (Go's client, issue 17494); it was sent with its old value beside the jar's.

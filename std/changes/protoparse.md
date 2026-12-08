@@ -415,3 +415,14 @@ into Xo source with `derive Proto` structs. Not yet: imports resolved across fil
 a lower case field of that type. `default` and extension ranges are dropped like other options. A proto3 file still
 rejects `required` and `group`. Known gap: `derive Proto` writes proto2 repeated numeric fields packed (the reader
 accepts both), where protoc's proto2 output is unpacked.
+
+## 2026-12-08: fix: an editions open enum's first value must be zero
+
+- Kind: fix
+- Commit: this commit
+- Found by: protodesc fuzz evidence against bufbuild/protocompile (task #1558, seed 212): an edition 2023 enum whose first value was `01` parsed in std and failed in protocompile
+- Go reference: bufbuild/protocompile v0.14.1 linker/validate.go validateEnum (IsClosed, "first value of open enum")
+- Test: protoparse "an editions open enum's first value is zero, as protocompile's linker"
+- Shipped in: every release with editions support in std/protoparse; the first was not traced
+
+In an editions file an enum is open unless `features.enum_type = CLOSED` is set on it, on a message around it, or on the file (anywhere in the file), and protocompile's linker requires an open enum's first value to be zero. std checked only proto3 files and read such an enum. `parse` now fails with protocompile's message, `first value of open enum PKG.E must have numeric value zero`, at the first value's number.

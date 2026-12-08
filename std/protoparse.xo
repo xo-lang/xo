@@ -362,6 +362,8 @@ pub struct Enum {
   /// `reserved` numbers, (start, end) with end included; `max` is 2147483647.
   pub reserved: List[(Int, Int)] = []
   pub reserved_names: List[Str] = []
+  /// The token of the first value's number (check_open_enums' error).
+  first_at: Int = 0
 }
 
 pub struct Message {
@@ -430,6 +432,43 @@ pub struct File {
 
 /// protocompile's link check for an extension whose tag is outside the
 /// extended type's ranges (resolve.go), for an extended type in this file.
+/// protocompile's linker (validateEnum, v0.14.1): in an editions file an
+/// open enum (features.enum_type, from the enum, its messages or the
+/// file; OPEN by default in edition 2023) has zero as its first value.
+/// proto3's own check is the parser's (p_enum); proto2 enums are closed.
+fn check_open_enums(var p: P, f: File) ! ParseErr {
+  if f.edition.is_empty() {
+    return
+  }
+  let kind = g_feature(f.options, "enum_type") ?? "OPEN"
+  let pre = if f.package.is_empty() { "" } else { f.package + "." }
+  for e in f.enums {
+    check_open_enum(p, e, pre, kind)?
+  }
+  for m in f.messages {
+    check_open_enums_in(p, m, pre, kind)?
+  }
+}
+
+fn check_open_enums_in(var p: P, m: Message, pre: Str, kind0: Str) ! ParseErr {
+  let kind = g_feature(m.options, "enum_type") ?? kind0
+  let scope = pre + m.name + "."
+  for e in m.enums {
+    check_open_enum(p, e, scope, kind)?
+  }
+  for n in m.nested {
+    check_open_enums_in(p, n, scope, kind)?
+  }
+}
+
+fn check_open_enum(var p: P, e: Enum, pre: Str, kind0: Str) ! ParseErr {
+  let kind = g_feature(e.options, "enum_type") ?? kind0
+  if kind != "CLOSED" && e.values.len() > 0 && e.values[0].num != 0 {
+    p.at = e.first_at
+    return Err(p_err(p, "first value of open enum ${pre}${e.name} must have numeric value zero"))
+  }
+}
+
 fn check_extend_ranges(var p: P, f: File) ! ParseErr {
   for x in f.extends {
     let name = if f.package.is_empty() || !x.extendee.starts_with(f.package + ".") { x.extendee } else { x.extendee[f.package.len() + 1..] }
@@ -534,6 +573,7 @@ pub fn parse(src: Str) -> File ! ParseErr {
     }
   }
   check_extend_ranges(p, f)?
+  check_open_enums(p, f)?
   Ok(f)
 }
 
@@ -1366,6 +1406,9 @@ fn p_enum(var p: P) -> Enum ! ParseErr {
     }
   }
   let end = p.at
+  if val_at.len() > 0 {
+    e.first_at = val_at[0]
+  }
   // protocompile's validateEnum: a proto3 enum's first value is zero,
   // then aliases, then reserved ranges
   let scope = "enum ${name}"

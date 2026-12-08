@@ -598,3 +598,19 @@ test "a file of many messages parses in linear time (scaling guard: parse)" uses
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// protocompile's linker (v0.14.1 validateEnum, task #1558: protodesc fuzz
+// seed 212 on 2026-12-08): an edition 2023 enum is open unless
+// features.enum_type is CLOSED on it, a message around it or the file,
+// and an open enum's first value is zero. Before the fix std read the
+// enum whose first value was 01.
+test "an editions open enum's first value is zero, as protocompile's linker" {
+  expect(parse_err("edition = \"2023\";\nenum E {\n  option allow_alias = true;\n  E0 = 01 ;\n  E1B = 1;\n}")) == "4:8: first value of open enum E must have numeric value zero"
+  expect(parse_err("edition = \"2023\";\npackage p;\nmessage M {\n  enum E {\n    A = 2;\n  }\n}")) == "5:9: first value of open enum p.M.E must have numeric value zero"
+  // closed on the enum, the message or the file (after the enum, too)
+  expect(parse("edition = \"2023\";\nenum E {\n  option features.enum_type = CLOSED;\n  A = 1;\n}") is Ok(_)) == true
+  expect(parse("edition = \"2023\";\nmessage M {\n  option features.enum_type = CLOSED;\n  enum E {\n    A = 1;\n  }\n}") is Ok(_)) == true
+  expect(parse("edition = \"2023\";\nenum E {\n  A = 1;\n}\noption features.enum_type = CLOSED;") is Ok(_)) == true
+  // proto2 enums are closed
+  expect(parse("syntax = \"proto2\";\nenum E {\n  A = 1;\n}") is Ok(_)) == true
+}
