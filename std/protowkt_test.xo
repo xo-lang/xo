@@ -636,11 +636,14 @@ test "Value.to_json is structpb's AsInterface (task #1539)" for g: testing.Gen {
 // counts real CPU time, also under the test's FakeClock), and in 2 s of
 // wall time (std code is not polled, so a single slow call into it ends
 // past the budget and still returns Ok), so a quadratic path fails here.
+// 50000 values (task #1558, 2026-12-08: 200000 ran out of the 2 s CPU
+// budget under xo test --race with the LLVM backend on linux/arm64 host 3;
+// a quadratic path at 50000 is still some 2.5e9 steps).
 test "a long ListValue decodes in linear time (scaling guard: decode_list)" uses clock {
   let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
     var vs: List[Value] = []
-    for i in 0..200000 {
+    for i in 0..50000 {
       vs.push(Value.Number(v: Float(i)))
     }
     decode_list_value(encode_list_value(ListValue{values: vs})).or_fault("decode").values.len()
