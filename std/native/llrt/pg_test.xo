@@ -46,6 +46,7 @@ test "an attenuated Net: an address outside its list is Conn with the spec's tex
   expect(r.err()) == Some(sql.SqlErr.Conn(msg: "dial db.test:5432: denied by Net.only"))
 }
 
+// go: TestArrayCodecDecodeTextArrayWithTextOfNULL
 test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1007, "{1,NULL,3}")) == sql.SqlValue.Array(items: [sql.SqlValue.Integer(n: 1), sql.SqlValue.Null, sql.SqlValue.Integer(n: 3)])
   expect(decode_text(1009, "{\"a b\",\"c\\\"d\",x}")) == sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a b"), sql.SqlValue.Text(s: "c\"d"), sql.SqlValue.Text(s: "x")])
@@ -59,6 +60,8 @@ test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1007, "[1:2]={1,2}")) == sql.SqlValue.Text(s: "[1:2]={1,2}")
   expect(decode_text(1007, "{1,2")) == sql.SqlValue.Text(s: "{1,2")
   expect(decode_text(1007, "{}")) == a([])
+  // a quoted NULL element is the text "NULL" (TestArrayCodecDecodeTextArrayWithTextOfNULL)
+  expect(decode_text(1009, "{NULL,\"NULL\"}")) == sql.SqlValue.Array(items: [sql.SqlValue.Null, sql.SqlValue.Text(s: "NULL")])
   expect(decode_text(17, "\\x00ff")) == sql.SqlValue.Blob(b: b"\x00\xff")
   expect(decode_text(3802, "{\"k\": 1}")) == sql.SqlValue.JsonText(s: "{\"k\": 1}")
   expect(decode_text(701, "Infinity")) == sql.SqlValue.Real(f: Float.parse("inf") ?? 0.0)
@@ -2401,3 +2404,158 @@ test "a refused connection string does not print its password" {
 //   - no min/max_protocol_version fields: TestParseConfigProtocolVersion
 //   - channel_binding: disable and prefer are accepted, require is refused
 //     (SCRAM-SHA-256-PLUS is not implemented): TestParseConfigChannelBinding
+
+// Not planned, with the missing piece named: pgtype is a Go value layer
+// std/sql does not have (its values are SqlValue, its rows SqlRow).
+// - pgtype's Go values implement json.Marshaler and json.Unmarshaler;
+//   std/sql's SqlValue has no JSON interface (jsonb values are their
+//   JsonText):
+//   TestBoolMarshalJSON TestBoolUnmarshalJSON TestDateMarshalJSON
+//   TestDateUnmarshalJSON TestFloat4MarshalJSON TestFloat4UnmarshalJSON
+//   TestFloat8MarshalJSON TestFloat8UnmarshalJSON TestInt2MarshalJSON
+//   TestInt2UnmarshalJSON TestInt4MarshalJSON TestInt4UnmarshalJSON
+//   TestInt8MarshalJSON TestInt8UnmarshalJSON TestNumericMarshalJSON
+//   TestNumericMarshalJSONInfinity TestNumericUnmarshalJSON
+//   TestPoint_MarshalJSON TestPoint_UnmarshalJSON TestTextMarshalJSON
+//   TestTextUnmarshalJSON TestTimestampMarshalJSON
+//   TestTimestampUnmarshalJSON TestTimestampUnmarshalJSONErrors
+//   TestTimestamptzMarshalJSON TestTimestamptzUnmarshalJSON
+//   TestUUID_MarshalJSON TestUUID_UnmarshalJSON
+// - the JSON codecs scan into Go values through json.Marshaler; std/sql
+//   passes a jsonb value through as JsonText:
+//   TestJSONBCodecCustomMarshal
+//   TestJSONBCodecEncodeJSONMarshalerThatCanBeWrapped
+//   TestJSONBCodecUnmarshalSQLNull
+//   TestJSONCodecClearExistingValueBeforeUnmarshal
+//   TestJSONCodecCustomMarshal
+//   TestJSONCodecEncodeJSONMarshalerThatCanBeWrapped
+//   TestJSONCodecPointerToPointerToInt
+//   TestJSONCodecPointerToPointerToString
+//   TestJSONCodecPointerToPointerToStruct
+//   TestJSONCodecSQLScannerReceivesByteSlice TestJSONCodecScanNull
+//   TestJSONCodecScanNullToPointerToSQLScanner
+//   TestJSONCodecScanToNonPointerValues TestJSONCodecUnmarshalSQLNull
+// - std/sql declares no DATE (1082) codec: a date reads as its text (the
+//   documented fallback), so date encode, scan and binary rows have no
+//   counterpart:
+//   TestDateCodecDecodeTextInvalid TestDateCodecEncodeText
+//   TestDateCodecScanBinaryRange TestDateCodecTextEncode
+//   TestDateScanInfinityRoundTrip TestDateScanRoundTrip
+//   TestDateScanTextFormat
+// - std/sql decodes the text format only (bytea parameters alone go
+//   binary):
+//   TestArrayCodecDecodeTextArrayPrefersBinaryFormat
+//   TestLtreeCodecBinaryScanNull TestLtreeCodecBinaryScanValue
+//   TestMapEncodeBinaryFormatDatabaseValuerThatReturnsString
+//   TestMapScanBinaryFormatInterfacePtr TestMultirangeBinaryDecodeEmpty
+//   TestMultirangeBinaryDecodeTruncatedReturnsError
+//   TestNoRawBinaryReadsInDecoders TestNumericBinaryDecodeLargeNDigits
+//   TestNumericBinaryDecodeTrailingBytes
+//   TestNumericBinaryDecodeUnnormalizedZero
+//   TestNumericBinaryEncodeExponentOutOfRange
+//   TestNumericBinaryEncodeLargeDigitCount TestParseUntypedBinaryRange
+//   TestRecordBinaryDecodeFieldCountUnderstated
+//   TestRecordBinaryDecodeMalformedFieldCountReturnsError
+//   TestRecordBinaryDecodeValid TestScanPlanBinaryInt32ScanScanner
+//   TestTSVectorCodecBinary TestTimestampCodecScanBinaryRange
+//   TestTimestampTranscodeBigTimeBinary
+//   TestTimestamptzCodecScanBinaryRange
+//   TestTimestamptzTextAndBinaryScanAgree
+//   TestTimestamptzTranscodeBigTimeBinary
+// - std/sql's arrays are SqlValue.Array built by the text decoder; there
+//   are no []T or named-slice conversions:
+//   TestArrayCodecAnyArray TestArrayCodecAnySliceArgument
+//   TestArrayCodecArray TestArrayCodecDecodeValue
+//   TestArrayCodecNamedSliceType TestArrayCodecPointerToNil
+//   TestArrayCodecSliceArgConversion
+//   TestArrayCodecTypedNilElementWithValuer
+// - std/sql decodes a composite by position (Row.fields, Row.elements);
+//   the codecs' Go struct transcode, Scanner and Valuer fields, and its
+//   scanner API errors have no counterpart:
+//   TestCompositeCodecDecodeValue TestCompositeCodecTranscode
+//   TestCompositeCodecTranscodeStruct
+//   TestCompositeCodecTranscodeStructWithNilPointer
+//   TestCompositeCodecTranscodeStructWithSliceOfNilPointer
+//   TestCompositeCodecTranscodeStructWrapper
+//   TestCompositeCodecTranscodeStructWrapperForTable
+//   TestCompositeCodecTranscodeWithStringerInt
+//   TestCompositeCodecTypedNilFieldWithValuer
+//   TestCompositeScanUndersizedCompositeFieldsReturnsError
+//   TestCompositeTextScannerEmptyQuotedField
+//   TestCompositeTextScannerUnterminatedQuotedField
+// - driver.Bytes, preallocated and undecoded byte slices, and the scan
+//   plan's caching are Go driver plumbing; std/sql returns a SqlValue:
+//   TestCachedPlanScanConfusion TestDriverBytes TestDriverBytesQueryRow
+//   TestPreallocBytes TestUndecodedBytes
+
+
+// Not planned, with the missing piece named: no std/sql counterpart, so a
+// value stays its text: these are pgtype's Go value layer (Scanner,
+// Valuer, pointers, time.Location, Stringer), its scan plans and binary
+// encodings, and the codecs for types std/sql does not declare (date,
+// interval, numeric, uuid, ranges and multiranges, geometric and network
+// transcodes, enum, hstore, ltree, record, xml, tsvector, qchar, TID,
+// OID8), where std/sql keeps the text and offers an accessor only for the
+// ones it reads:
+//   TestByteaCodecDecodeDatabaseSQLValue TestCidrTranscode
+//   TestCircleTranscode TestDerivedTypes TestEnumCodec
+//   TestEnumCodecValues TestExtendedArrayRoundTrip
+//   TestGeometricScanMalformedReturnsError TestGeometricScanValid
+//   TestHstoreCodec
+//   TestHstoreScanGarbageDoesNotPreallocateFromSeparatorCount
+//   TestHstoreScanMorePairsThanEstimateClamp TestInetTranscode
+//   TestIntervalScanFractionPastMicrosecond
+//   TestIntervalScanMalformedFractionReturnsError
+//   TestIntervalScanMalformedTimeReturnsError TestIntervalTextEncode
+//   TestIsLeapYear TestIsLeapYearMatchesTime TestLineTranscode
+//   TestLsegTranscode TestLtreeCodec
+//   TestMapEncodeByteSliceIntoUnregisteredTypeTextFormat
+//   TestMapEncodeDatabaseValuerThatReturnsByteSliceIntoUnregisteredTypeTextFormat
+//   TestMapEncodeDatabaseValuerThatReturnsStringIntoUnregisteredTypeTextFormat
+//   TestMapEncodeNamedTypeOfByteSliceIntoTextTextFormat
+//   TestMapEncodePlanCacheUUIDTypeConfusion
+//   TestMapEncodeRawJSONIntoUnknownOID
+//   TestMapEncodeStringIntoUnregisteredTypeTextFormat
+//   TestMapEncodeTextFormatDatabaseValuerThatIsFmtStringer
+//   TestMapEncodeTextFormatDatabaseValuerThatIsRenamedSimpleType
+//   TestMapScanNilIsNoOp TestMapScanNullToWrongType
+//   TestMapScanPointerToNilStructDoesNotCrash
+//   TestMapScanPointerToRenamedType TestMapScanPtrToPtrToSlice
+//   TestMapScanPtrToPtrToSliceOfStruct TestMapScanTextFormatInterfacePtr
+//   TestMapScanTextFormatNonByteaIntoByteSlice TestMapScanTextToBool
+//   TestMapScanTextToBoolError TestMapScanUnknownOIDIntoSQLScanner
+//   TestMapScanUnknownOIDTextFormat TestMapScanUnknownOIDToPtrToAny
+//   TestMapScanUnknownOIDToStringsAndBytes
+//   TestMapScanUnregisteredOIDIntoRenamedStringSQLScanner
+//   TestMultirangeCodecDecodeValue TestMultirangeCodecTextBounds
+//   TestMultirangeCodecTranscode TestNumericCodecFuzz
+//   TestNumericCodecsEncodeText TestOID8 TestOID8Array
+//   TestParseInvalidInputs TestParseTextDateTimeYearWidth
+//   TestParseUntypedTextMultirangeBounds TestParseUntypedTextRange
+//   TestPathTranscode TestPointCodec TestPointerDoublePointerStructScan
+//   TestPointerDoublePointerStructScannerScan
+//   TestPointerPointerScanNilDestination TestPointerPointerStructScan
+//   TestPolygonTranscode TestQcharCodecPlanScanString TestQcharTranscode
+//   TestRangeCodecDecodeValue TestRangeCodecScanRangeTwiceWithUnbounded
+//   TestRangeCodecTextBounds TestRangeCodecTextFiniteBounds
+//   TestRangeCodecTranscode
+//   TestRangeCodecTranscodeCompatibleRangeElementTypes TestRecordCodec
+//   TestRecordCodecDecodeValue
+//   TestRecordScanUndersizedCompositeFieldsReturnsError
+//   TestScanPlanInterface TestScanToSliceOfRenamedUint8 TestTIDCodec
+//   TestTSVectorCodecText TestTextCodecACLItem
+//   TestTextCodecACLItemRoleWithSpecialCharacters TestTextCodecBPChar
+//   TestTextCodecName TestTimeTextEncode TestTimeTextScanner
+//   TestTimestampCodecDecodeText TestTimestampCodecEncodeText
+//   TestTimestampCodecWithScanLocationLocal
+//   TestTimestampCodecWithScanLocationUTC TestTimestampTextRoundTrip
+//   TestTimestamptzCodecDecodeTextLocation TestTimestamptzCodecEncodeText
+//   TestTimestamptzCodecPOSIXTimezones
+//   TestTimestamptzCodecWithLocationLocal
+//   TestTimestamptzCodecWithLocationUTC TestTimestamptzDecodeTextInvalid
+//   TestTimestamptzTextRoundTrip TestTryPointerPointerScanPlanNil
+//   TestUUID_String TestUint32Codec TestUint64Codec
+//   TestUint64CodecSQLScanner TestUintArrayNullAndEmpty
+//   TestUintArrayPlansFastPath TestXMLCodec TestXMLCodecDecodeValue
+//   TestXMLCodecPointerIndirection TestXMLCodecPointerToPointerToString
+//   TestXMLCodecUnmarshalSQLNull
