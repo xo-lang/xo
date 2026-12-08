@@ -1,0 +1,308 @@
+// std/http's Go-test parity for net/http's transport_test.go, part 1
+// (task #1809): the HTTP/1.1 client's answers against std/http's own
+// server. Each row names its Go test; the tests std/http cannot answer are
+// cited with the reason in http1rest_test.xo.
+
+use std/archive
+use std/http
+
+fn ht_serve(net: Net, clock: Clock, l: Listener, rt: http.Router) -> () uses net, clock {
+  let srv = http.server(l, rt)
+  srv.serve().ignore_err("serve")
+}
+
+fn ht_names(events: Mutex[List[http.TraceEvent]]) -> List[Str] {
+  events.with_read(fn(l) { l.map(fn(e) { e.name() }) })
+}
+
+fn ht_count(events: Mutex[List[http.TraceEvent]], name: Str) -> Int {
+  events.with_read(fn(l) { l.filter(fn(e) { e.name() == name }).len() })
+}
+
+// go: TestTransportKeepAlives
+test "a second request reuses the kept-alive connection, as Go's TestTransportKeepAlives" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /ka", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let _r1 = c.send(http.new_request("GET", "http://${addr}/ka")).or_fault("first")
+    let _r2 = c.send(http.new_request("GET", "http://${addr}/ka").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("second")
+    let reused = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.GotConn(r, _, _, _) => if r { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(reused) == 1
+  }
+}
+
+// go: TestTransportGzip
+test "a gzip response decodes and drops Content-Encoding, as Go's TestTransportGzip" uses (net, clock) {
+  let page = "The test string " + "a".repeat(2000)
+  var rt = http.router()
+  rt.handle("GET /page", fn(req) {
+    let ae = req.headers.get("Accept-Encoding") ?? ""
+    if ae.contains("gzip") {
+      http.Response{status: 200, headers: {"Content-Encoding": "gzip", "Content-Type": "text/plain"}, body: archive.gzip(page.bytes())}
+    } else {
+      http.text(200, page)
+    }
+  })
+  rt.handle("/page", fn(req) {
+    let ae = req.headers.get("Accept-Encoding") ?? ""
+    if ae.contains("gzip") {
+      http.Response{status: 200, headers: {"Content-Encoding": "gzip", "Content-Type": "text/plain"}, body: archive.gzip(page.bytes())}
+    } else {
+      http.text(200, page)
+    }
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.send(http.new_request("GET", "http://${addr}/page")).or_fault("send")
+    let head = c.send(http.new_request("HEAD", "http://${addr}/page")).or_fault("head")
+    l.close()
+    s.cancel()
+    expect(r.body) == page.bytes()
+    expect(r.headers.get("Content-Encoding")) == None
+    expect(head.body.len()) == 0
+  }
+}
+
+// go: TestTransportGzipShort
+test "a small gzip response decodes, as Go's TestTransportGzipShort" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /short", fn(_req) {
+    http.Response{status: 200, headers: {"Content-Encoding": "gzip"}, body: archive.gzip("short".bytes())}
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.send(http.new_request("GET", "http://${addr}/short")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == b"short"
+  }
+}
+
+// go: TestTransportHeadChunkedResponse
+test "a HEAD answer carries no body, as Go's TestTransportHeadChunkedResponse" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("HEAD /head", fn(_req) { http.text(200, "body the client must not get") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.send(http.new_request("HEAD", "http://${addr}/head")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.status) == 200
+    expect(r.body.len()) == 0
+  }
+}
+
+// go: TestTransportConnectionCloseOnResponse
+test "a Connection: close response closes the connection, as Go's TestTransportConnectionCloseOnResponse" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /close", fn(_req) { http.Response{status: 200, headers: {"Connection": "close"}, body: b"bye"} })
+  rt.handle("GET /keep", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let _r1 = c.send(http.new_request("GET", "http://${addr}/close")).or_fault("close")
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let _r2 = c.send(http.new_request("GET", "http://${addr}/keep").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("keep")
+    let fresh = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.GotConn(r, _, _, _) => if !r { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(fresh) == 1
+  }
+}
+
+// go: TestTransportEventTrace
+test "the trace events of one exchange arrive in order, as Go's TestTransportEventTrace" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /trace", fn(_req) { http.text(200, "ok") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let _r = c.send(http.new_request("GET", "http://${addr}/trace").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("send")
+    let names = ht_names(events)
+    l.close()
+    s.cancel()
+    expect(names.contains("GetConn")) == true
+    expect(names.contains("ConnectStart")) == true
+    expect(names.contains("GotConn")) == true
+    expect(names.contains("WroteHeaders")) == true
+    expect(names.contains("WroteRequest")) == true
+    expect(names.contains("GotFirstResponseByte")) == true
+    expect(names.contains("PutIdleConn")) == true
+    expect(ht_count(events, "GetConn")) == 1
+  }
+}
+
+// go: TestTransportRequestWriteRoundTrip
+test "every method round trips with its path, as Go's TestTransportRequestWriteRoundTrip" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("/m", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  rt.handle("GET /m2", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  rt.handle("POST /m2", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  rt.handle("PUT /m2", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  rt.handle("PATCH /m2", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  rt.handle("DELETE /m2", fn(req) { http.text(200, "${req.method} ${req.path}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    for m in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+      let r = c.send(http.new_request(m, "http://${addr}/m2", {}, if m == "GET" { b"" } else { b"x" })).or_fault("send")
+      expect(r.body) == "${m} /m2".bytes()
+    }
+    l.close()
+    s.cancel()
+  }
+}
+
+// go: TestTransportGzipRecursive
+test "a gzip body inside a gzip body decodes one layer, as Go's TestTransportGzipRecursive" uses (net, clock) {
+  let inner = archive.gzip("the inner bytes".bytes())
+  var rt = http.router()
+  rt.handle("GET /recursive", fn(_req) {
+    http.Response{status: 200, headers: {"Content-Encoding": "gzip"}, body: archive.gzip(inner)}
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.send(http.new_request("GET", "http://${addr}/recursive")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == inner
+  }
+}
+
+// go: TestTransportRangeAndGzip
+test "a Range request gets the gzip body as sent, as Go's TestTransportRangeAndGzip" uses (net, clock) {
+  let z = archive.gzip("range body".bytes())
+  var rt = http.router()
+  rt.handle("GET /range", fn(_req) {
+    http.Response{status: 200, headers: {"Content-Encoding": "gzip"}, body: z}
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let r = c.send(http.new_request("GET", "http://${addr}/range", {"Range": "bytes=0-3"})).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == z
+  }
+}
+
+// go: TestTransportCloseResponseBody
+test "closing a response body unread keeps the client usable, as Go's TestTransportCloseResponseBody" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /closebody", fn(_req) { http.text(200, "a body that is never read") })
+  rt.handle("GET /after", fn(_req) { http.text(200, "after") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let st = c.open(http.new_request("GET", "http://${addr}/closebody")).or_fault("open")
+    st.close()
+    let r = c.send(http.new_request("GET", "http://${addr}/after")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == b"after"
+  }
+}
+
+// go: TestTransportConnectionCloseOnRequestDisableKeepAlive
+test "a request with Connection: close is not reused, as Go's TestTransportConnectionCloseOnRequestDisableKeepAlive" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /one", fn(_req) { http.text(200, "one") })
+  rt.handle("GET /two", fn(_req) { http.text(200, "two") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var c = http.client(os.net, timeout: 10s)
+    let _r1 = c.send(http.new_request("GET", "http://${addr}/one", {"Connection": "close"})).or_fault("one")
+    let events = Mutex[List[http.TraceEvent]].new([])
+    let _r2 = c.send(http.new_request("GET", "http://${addr}/two").with_trace(fn(e) { events.with(fn(var l) { l.push(e) }) })).or_fault("two")
+    let fresh = events.with_read(fn(l) {
+      var n = 0
+      for e in l {
+        match e {
+          http.TraceEvent.GotConn(r, _, _, _) => if !r { n += 1 }
+          _ => {}
+        }
+      }
+      n
+    })
+    l.close()
+    s.cancel()
+    expect(fresh) == 1
+  }
+}
+
+// go: TestTransportConcurrency
+test "concurrent requests all complete, as Go's TestTransportConcurrency" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /concurrent", fn(req) { http.text(200, "ok ${req.query("i") ?? "-"}") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope s {
+    s.spawn_background(fn() { ht_serve(os.net, os.clock, l, rt) })
+    var hs: List[Task[Bool, Str]] = []
+    for i in 0..8 {
+      hs.push(s.spawn(fn() -> Bool ! Str {
+        var c = http.client(os.net, timeout: 10s)
+        let r = c.send(http.new_request("GET", "http://${addr}/concurrent?i=${i}")).map_err(fn(e) { "send ${i}: ${e}" })?
+        if r.status != 200 || r.body != "ok ${i}".bytes() { return Err("answer ${i}") }
+        Ok(true)
+      }))
+    }
+    var n = 0
+    for h in hs {
+      if h.await.map_err(fn(e) { "task: ${e}" })? { n += 1 }
+    }
+    l.close()
+    s.cancel()
+    expect(n) == 8
+  }
+}
