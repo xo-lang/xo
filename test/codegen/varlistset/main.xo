@@ -7,12 +7,14 @@
 // rule 3: its cleanup would release the caller's borrowed root).
 
 fn swap(var d: List[Int], i: Int, j: Int) {
+  // arm64: "\n_?xo_f_swap:\n"
   let t = d[i]
   d[i] = d[j]
   d[j] = t
 }
 
 fn put_from(var d: List[Str], i: Int, j: Int) {
+  // arm64: "\n_?xo_f_put__from:\n"
   let t = d[j] + "!"
   d[i] = t
 }

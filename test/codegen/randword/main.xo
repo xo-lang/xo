@@ -18,3 +18,8 @@ fn main(os: Os) uses stdio, rand {
   let s = draw(os.rand, 1000)
   os.stdio.println("${s != 7}")
 }
+
+// The twins of main's negatives (task #1698): the symbols they name, where
+// std still calls them, so a rename fails here rather than passing main.
+// func rand.next_int
+// arm64: "\n_?xo_f_rand_2enext__int:\n" "bl _?xo_f_rand_2enext__int__span\n"

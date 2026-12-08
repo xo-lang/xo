@@ -157,9 +157,9 @@ fn main(os: Os) {
 // AES-GCM's bulk eight blocks a round on amd64 (cpu.aes_gcm8, ssa
 // x86aesgcm8.xo, Go's gcmAesEnc): a round key through the eight blocks,
 // then one block's GHASH (its bytes swapped, three carry-less products),
-// not the portable body's aes_ctr and ghash calls.
+// (its portable body, with cpu.aes_ctr and cpu.ghash calls, is gone).
 // func aesgcm.Gcm.gcm_bulk
-// amd64: "(\taesenc %xmm11, %xmm[0-7]\n){7}\taesenc %xmm11, %xmm7\n\tmovdqu -?[0-9]*\(%r[0-9a-z]+\), %xmm12\n\tpshufb %xmm15, %xmm12" "pclmulqdq \$16, %xmm12, %xmm11" "pclmulqdq \$1, %xmm12, %xmm11" "pclmulqdq \$0, %xmm13, %xmm11" -"_xo_f_cpu_2eghash" -"_xo_f_cpu_2eaes__ctr"
+// amd64: "(\taesenc %xmm11, %xmm[0-7]\n){7}\taesenc %xmm11, %xmm7\n\tmovdqu -?[0-9]*\(%r[0-9a-z]+\), %xmm12\n\tpshufb %xmm15, %xmm12" "pclmulqdq \$16, %xmm12, %xmm11" "pclmulqdq \$1, %xmm12, %xmm11" "pclmulqdq \$0, %xmm13, %xmm11"
 
 // SHA-256's compression with the CPU's instructions (decision 0231's
 // SHA-256 section): the state packed into v16 and v17, four rounds a
@@ -217,3 +217,8 @@ fn main(os: Os) {
 // func internal.list_swap_both
 // arm64: -"b\.hs"
 // amd64: -"\tjae "
+
+// The twin of xor_stream's negative (task #1698): arm64's small4 still
+// calls the one block kernel.
+// func chacha.small4
+// arm64: "bl _?xo_f_cpu_2echacha__block__xor\n"

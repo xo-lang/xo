@@ -59,8 +59,8 @@ fn same_dir(a: Dir, b: Dir) -> Bool {
 // Between the parse and the return: the text's release on Some and the
 // Err arm's drop, not a third (2026-10-26, bench/perf/text dur_parse).
 fn ok_nanos(t: Str) -> Int {
-  // arm64: "bl _?xo_f_text_2eparse__duration" -"(?s)parse__duration.*bl _?xo_h.*bl _?xo_h.*bl _?xo_h.*\tret"
-  // amd64: "callq _xo_f_text_2eparse__duration" -"(?s)parse__duration.*callq _xo_h.*callq _xo_h.*callq _xo_h.*\tretq"
+  // arm64: "bl _?xo_f_text_2eparse__duration" -"(?s)parse__duration.*bl (_?xo_h|\.?Lxo_).*bl (_?xo_h|\.?Lxo_).*bl (_?xo_h|\.?Lxo_).*\tret"
+  // amd64: "callq _xo_f_text_2eparse__duration" -"(?s)parse__duration.*callq (_?xo_h|\.?Lxo_).*callq (_?xo_h|\.?Lxo_).*callq (_?xo_h|\.?Lxo_).*\tretq"
   match Duration.parse(t) {
     Ok(d) => d.nanos()
     Err(_) => -1
@@ -68,6 +68,8 @@ fn ok_nanos(t: Str) -> Int {
 }
 
 fn main(os: Os) {
+  // arm64: "bl (_?xo_h|\.?Lxo_)"
+  // amd64: "callq (_?xo_h|\.?Lxo_)"
   let n = os.env.args().len()
   let c = if n > 5 { Color.Blue(n: n) } else { Color.Red }
   let d = if n > 3 { Dir.Left } else { Dir.Up }

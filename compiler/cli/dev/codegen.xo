@@ -182,19 +182,37 @@ pub fn functions(backend: Str, code: Str) -> Map[Str, Str] {
   out
 }
 
-/// The runtime symbol (xo_x_ and the name's letters, digits and
-/// underscores) a pattern names, or "".
+/// The symbol a pattern names (task #1698): from its first "xo_", the
+/// name's letters, digits and underscores, then at most one group of
+/// alternatives ("xo_(x_fault_raise|fpos)"), or "". A runtime symbol
+/// (xo_x_), a user function (xo_f_) or a helper family (xo_h, the name
+/// cut where a class like [A-Za-z0-9]+ starts) alike.
 pub fn rt_symbol(re: Str) -> Str {
-  match re.find("xo_x_") {
-    Some(i) => {
-      let b = re.bytes()
-      var j = i + 5
-      while j < b.len() && ((b[j] >= 'a' && b[j] <= 'z') || (b[j] >= 'A' && b[j] <= 'Z') || (b[j] >= '0' && b[j] <= '9') || b[j] == '_') {
-        j += 1
-      }
-      re[i..j]
+  let i = re.find("xo_") ?? return ""
+  let b = re.bytes()
+  let word = fn(c: UInt8) -> Bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+  var j = i + 3
+  while j < b.len() && word(b[j]) {
+    j += 1
+  }
+  if j < b.len() && b[j] == '(' {
+    var k = j + 1
+    while k < b.len() && (word(b[k]) || b[k] == '|') {
+      k += 1
     }
-    None => ""
+    if k < b.len() && b[k] == ')' {
+      j = k + 1
+    }
+  }
+  re[i..j]
+}
+
+/// The names a symbol from rt_symbol stands for: "xo_x_obj_str_(cmp|eq)"
+/// is xo_x_obj_str_cmp and xo_x_obj_str_eq, a twin of either will do.
+pub fn sym_alts(sym: Str) -> List[Str] {
+  match sym.find("(") {
+    Some(i) => sym[i + 1..sym.len() - 1].split("|").map(fn(a) { sym[0..i] + a })
+    None => [sym]
   }
 }
 
@@ -231,7 +249,7 @@ pub fn verify(ps: List[Pattern], fns: Map[Str, Str], all: List[Pattern]) -> List
       // a positive pattern of the file on any backend: a renamed symbol
       // is renamed for all of them (arm64 compares Str by a thunk where
       // amd64 still calls xo_x_obj_str_eq)
-      if !sym.is_empty() && !all.any(fn(q) { !q.negate && q.file == p.file && q.re.contains(sym) }) {
+      if sym.len() > 3 && !all.any(fn(q) { !q.negate && q.file == p.file && sym_alts(sym).any(fn(a) { q.re.contains(a) }) }) {
         problems.push("${p.file}:${p.line}: ${p.func}: -${p.re.quote()} names ${sym}, which no positive pattern in this file names: a renamed symbol would pass it")
       }
     }

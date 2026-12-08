@@ -8,10 +8,11 @@
 use std/path
 
 fn base_len(p: Str) -> Int {
-  // arm64: -"bl _?xo_h"
+  // arm64: -"bl (_?xo_h|\.?Lxo_)"
   path.base(p).len()
 }
 
 fn main(os: Os) {
+  // arm64: "bl (_?xo_h|\.?Lxo_)"
   os.stdio.println("${base_len("a/b/c.txt")} ${base_len("abc")}")
 }

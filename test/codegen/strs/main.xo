@@ -55,8 +55,8 @@ const CP: Bytes = b"  "
 // the space form is the one that recognizes it (the tab form spelled a
 // separator no line holds, 2026-10-26).
 fn cut_len(n: Int) -> Int {
-  // arm64: -"bl _?xo_h"
-  // amd64: -"callq _xo_h"
+  // arm64: -"bl (_?xo_h|\.?Lxo_)"
+  // amd64: -"callq (_?xo_h|\.?Lxo_)"
   var t = 0
   for _ in 0..n {
     t += (CS.cut_prefix(CP) ?? b"").len()
@@ -376,6 +376,8 @@ fn twin_index(xs: List[Int], i: Int) -> Int {
 }
 
 fn main(os: Os) {
+  // arm64: "bl (_?xo_h|\.?Lxo_)"
+  // amd64: "callq (_?xo_h|\.?Lxo_)"
   let hs = ["Bearer abc", "x", "Bearer", "nobody"]
   os.stdio.println("${count_desc(["b", "a", "", "", "ab", "abc", "abd", "ab", "b", "ba", "B"])} ${count_desc(hs)}")
   os.stdio.println("${token_len(hs)} ${count_nobody(hs)} ${count_long(hs)} ${cut_len(hs.len())}")

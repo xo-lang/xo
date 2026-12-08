@@ -21,6 +21,7 @@ struct Bits {
 }
 
 fn peek(var d: Bits, n: Int) -> Int {
+  // arm64: "\n_?xo_f_peek:\n"
   if d.acc_n < n {
     fill(d)
   }
@@ -38,6 +39,7 @@ fn fill(var d: Bits) {
 }
 
 fn drop_n(var d: Bits, n: Int) {
+  // arm64: "\n_?xo_f_drop__n:\n"
   d.acc = d.acc >> n
   d.acc_n -= n
 }

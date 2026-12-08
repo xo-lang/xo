@@ -61,5 +61,22 @@ test "a negative pattern naming a runtime symbol needs a positive twin (lead 202
   let plain = patterns("m.xo", "fn a(x: Int) -> Int {\n  // arm64: -\"mul\"\n  x\n}\n")
   expect(verify(plain, fns, plain).is_empty())
   expect(rt_symbol("-\"(callq xo_x_ctx_unwinding|je 1f)\"") == "xo_x_ctx_unwinding")
-  expect(rt_symbol("bl _?xo_(x_fault_raise|fpos)_index") == "")
+  // task #1698: every xo_ symbol, a helper family and one group too
+  expect(rt_symbol("bl _?xo_(x_fault_raise|fpos)_index") == "xo_(x_fault_raise|fpos)")
+  expect(rt_symbol("bl _?xo_f_rand_2enext__int\\n") == "xo_f_rand_2enext__int")
+  expect(rt_symbol("callq _xo_h[A-Za-z0-9]+_x[0-9]+") == "xo_h")
+  expect(rt_symbol("bl _?xo_h") == "xo_h")
+  expect(rt_symbol("mul x0") == "")
+  expect(sym_alts("xo_x_obj_str_(cmp|eq)") == ["xo_x_obj_str_cmp", "xo_x_obj_str_eq"])
+  expect(sym_alts("xo_h") == ["xo_h"])
+  // a grouped negative passes with a twin of one alternative
+  let gn = patterns("g.xo", "fn a(x: Int) -> Int {\n  // arm64: -\"xo_x_obj_str_(cmp|eq)\"\n  x\n}\n")
+  let gt = patterns("g.xo", "fn b() {\n  // arm64: \"bl _?xo_x_obj_str_eq\"\n}\n")
+  expect(verify(gn, fns, gn).len() == 1)
+  expect(verify(gn, fns, gn + gt).is_empty())
+  // a user function's negative needs its twin as a runtime symbol's does
+  let uf = patterns("u.xo", "fn a(x: Int) -> Int {\n  // arm64: -\"bl _?xo_f_slow\"\n  x\n}\n")
+  expect(verify(uf, fns, uf).len() == 1)
+  let uft = patterns("u.xo", "fn b() {\n  // arm64: \"bl _?xo_f_slow\"\n}\n")
+  expect(verify(uf, fns, uf + uft).is_empty())
 }

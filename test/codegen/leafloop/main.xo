@@ -6,6 +6,7 @@
 
 // Over compositing of one pixel, as draw_px's RGBA path.
 fn over_px(dp: Bytes, di: Int, sp: Bytes, si: Int, k: Int) -> Int {
+  // arm64: "\n_?xo_f_over__px:\n"
   let sa = Int(sp[si + 3]) * 257
   let sr = Int(sp[si]) * 257
   let sg = Int(sp[si + 1]) * 257

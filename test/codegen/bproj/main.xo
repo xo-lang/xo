@@ -25,7 +25,7 @@ fn get_name(g: G) -> Str {
 }
 
 fn step(var g: G) -> Int {
-  // arm64: -"bl _xo_h[A-Za-z0-9]+_x[0-9]+\s+bl _xo_h[A-Za-z0-9]+_x[0-9]+\s+bl _xo_h[A-Za-z0-9]+_x[0-9]+\s+"
+  // arm64: "bl (_?xo_h[A-Za-z0-9]+_x[0-9]+|\.?Lxo_[A-Za-z0-9_]+)" -"bl (_?xo_h[A-Za-z0-9]+_x[0-9]+|\.?Lxo_[A-Za-z0-9_]+)\s+bl (_?xo_h[A-Za-z0-9]+_x[0-9]+|\.?Lxo_[A-Za-z0-9_]+)\s+bl (_?xo_h[A-Za-z0-9]+_x[0-9]+|\.?Lxo_[A-Za-z0-9_]+)\s+"
   g.n += 1
   let s = get_name(g)
   g.n += s.len()
