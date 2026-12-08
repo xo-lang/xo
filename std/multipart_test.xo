@@ -1743,3 +1743,38 @@ test "a body of many parts parses in linear time (scaling guard: many_parts)" us
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The 15 parity rows of mime/multipart's remaining tests (task #1769).
+// Three already run as form rows in testdata/multipart/go_bodies.txt,
+// read by the test above:
+//   // go: TestReadForm  go_bodies.txt row TestReadForm: values texta,
+//   textb and files filea, fileb
+//   // go: TestReadFormWithNamelessFile  go_bodies.txt row
+//   TestReadFormWithNamelessFile: the empty filename gives a value
+//   // go: TestReadFormWithTextContentType  go_bodies.txt row
+//   TestReadFormWithTextContentType: text/plain part is a value
+// The rest need what std/multipart does not have (xo symbols --dir=std
+// in the split note):
+//   // go: TestReadFormMaxMemoryOverflow  no max_memory parameter; the
+//   same body parses in the row above
+//   // go: TestReadFormWitFileNameMaxMemoryOverflow  same, no max_memory
+//   // go: TestReadForm_NonFileMaxMemory  no max_memory accounting at
+//   all, so non-file parts cannot count toward it
+//   // go: TestReadForm_NoReadAfterEOF  no Reader and no EOF state;
+//   parse_form takes the whole body as Bytes
+//   // go: TestReadForm_ManyFiles_Combined  no temp-file spill; every
+//   part's bytes stay in the Form
+//   // go: TestReadForm_ManyFiles_Distinct  no GODEBUG multipartfiles or
+//   on-disk temp files
+//   // go: TestReadFormLimits  parse_form has max_parts only (1000); no
+//   per-value, per-file or extra-key limits
+//   // go: TestReadForm_MetadataTooLarge  the header caps are constants
+//   (MAX_HEADER_SIZE, MAX_HEADERS), not Reader options
+//   // go: TestReadFormEndlessHeaderLine  parse_form takes a finite
+//   Bytes body; there is no endless reader
+//   // go: TestBoundaryLine  isBoundaryDelimiterLine is unexported; the
+//   parse rows cover delimiter lines
+//   // go: TestRawPart  no quoted-printable decoding, so Part.data is
+//   always the raw bytes (no NextRawPart distinction)
+//   // go: TestWriterBoundaryGoroutines  writer(boundary) takes the
+//   boundary; random_boundary(r) is the generator

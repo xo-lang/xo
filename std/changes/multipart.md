@@ -1,5 +1,19 @@
 # std/multipart changes
 
+## 2026-12-08: test: the last 15 mime/multipart tests cited (task #1769)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1769 (gotestparity: 14 of 29 named, 15 missing)
+- Go reference: mime/multipart formdata_test.go (ReadForm and its limits), multipart_test.go (TestBoundaryLine, TestRawPart, TestWriterBoundaryGoroutines)
+- Test: three already run as the go_bodies.txt form rows (TestReadForm, TestReadFormWithNamelessFile, TestReadFormWithTextContentType); the // go: block at the end of std/multipart_test.xo cites the other 12 with reasons; gotestparity reports 29 of 29 named
+- Shipped in: not yet released
+
+The cites name what std/multipart lacks: a max_memory parameter and
+accounting, a Reader with EOF state, temp-file spill and GODEBUG distinct
+files, per-value/file/header limits as options, and quoted-printable
+decoding (Part.data is always raw).
+
 ## 2026-12-04: test: Go's multipart test bodies, part for part
 
 - Kind: test
