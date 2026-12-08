@@ -1942,7 +1942,12 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   A new bulk run is refused (exit 75, the reason in NAME-cmd.log) while
   the Mac's swap in use is over 12 GB (HEAVY_SWAP_REFUSE_GB, 0 off; task
   #1677, bottleneck review 2026-12-07: a gate-class stress and AI jobs
-  drove load 62 and 17.5 GB of swap); pushq's runs (HEAVY_PRIORITY=1 or
+  drove load 62 and 17.5 GB of swap) and the memory is under pressure,
+  as macload's overload alert reads it: a critical level, or a level that
+  is not normal with free memory under HEAVY_SWAP_HOLD_FREE (35%; task
+  #1691: 15.9 GB of swap held from earlier peaks at a normal level, 28%
+  free and load 8 refused every bulk run). The line names the swap, the
+  level and the free memory. Pushq's runs (HEAVY_PRIORITY=1 or
   a pushq- name), the lead's (lead-) and AI jobs (xo-ai-, ai-) are not
   refused, and a running job is never stopped for it.
   An agent's gate-class job is stopped at 10 minutes
