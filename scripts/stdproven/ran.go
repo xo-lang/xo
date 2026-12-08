@@ -21,8 +21,11 @@ import (
 
 // coverKinds: the evidence kinds whose runs record ran:. Timing kinds
 // (perf, serverperf, timing) are left out: a hit byte per call must not
-// move a timing.
-var coverKinds = map[string]bool{"race": true, "stress": true, "fuzz": true, "scaling": true, "interop": true, "invariants": true}
+// move a timing. race is left out until task #1700 lands: the hit byte
+// is a plain store, so a --race build reports every function two tasks
+// enter as a data race on .xo.cover (exit 66; safetensors' stress run,
+// 2026-12-07). Put it back with #1700's relaxed atomic store.
+var coverKinds = map[string]bool{"stress": true, "fuzz": true, "scaling": true, "interop": true, "invariants": true}
 
 // coverSetup points every xo this process starts at a private profile
 // directory, unless the caller set XO_COVER itself. It answers the

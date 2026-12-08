@@ -64,3 +64,17 @@ func TestRanRecord(t *testing.T) {
 		t.Errorf("recordRan with no profile changed the evidence:\n%s", b)
 	}
 }
+
+// TestCoverKindsNoRace: a --race run records no coverage until task
+// #1700 makes the hit byte an atomic store; with it the race kind failed
+// every module on .xo.cover data races (2026-12-07).
+func TestCoverKindsNoRace(t *testing.T) {
+	if coverKinds["race"] {
+		t.Fatal("coverKinds has race: --race builds with --cover=func race on .xo.cover until task #1700")
+	}
+	for _, k := range []string{"stress", "fuzz", "scaling", "interop", "invariants"} {
+		if !coverKinds[k] {
+			t.Errorf("coverKinds lost %s", k)
+		}
+	}
+}
