@@ -1664,13 +1664,16 @@ fn scaling_call(net: Net, clock: Clock[clock], name: Str, n: Int) -> Duration us
 // Task #874 (decision 0769 scaling): a request stream's pieces were queued
 // in a List taken with remove_at(0) (std/native/http.xo poll_source), so a
 // client whose sends outran the HTTP/2 pump paid n^2: 200,000 one byte
-// messages took 2 s, 117 times 20,000's. 100,000 now take at most 15 times
-// 10,000 (a 10 ms floor).
+// messages took 2 s, 117 times 20,000's. 100,000 now take at most 30 times
+// 10,000 (a 10 ms floor): linear is about 10 times, quadratic about 100.
+// The bound was 15 until 2026-12-08: under stdfast's --check=free,guard on
+// loaded linux/arm64 hosts it failed 8 gates from 2026-11-24 to 2026-12-08
+// (tasks #874, #1333, #1366, #1750) with no change to std/grpc.
 test "a client stream of many small messages stays linear (scaling guard: client_stream)" uses (net, clock) {
   let small = scaling_best(os.net, os.clock, "client_stream", 10000)
   let big = scaling_best(os.net, os.clock, "client_stream", 100000)
   let floor = if small < 10ms { 10ms } else { small }
-  expect(big < floor * 15) == true
+  expect(big < floor * 30) == true
 }
 
 // Task #874: pull joined the unread rest with each body piece, copying a
