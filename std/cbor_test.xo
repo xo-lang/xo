@@ -935,12 +935,66 @@ test "want_tag: ignored, optional and required rules" {
 // Do not edit: regenerate with go run ./scripts/cborgotests -write
 /// CBOR items of fxamacker/cbor's own test tables, as hex.
 const CG_TABLE: List[Str] = [
+	// go: TestAnonymousFields10
+	"a2615801615903",
+	// go: TestAnonymousFields11
+	"a2615901615803",
+	// go: TestAnonymousFields2
+	"a1615806",
+	// go: TestAnonymousFields3
+	// go: TestAnonymousFields4
+	"05",
+	// go: TestAnonymousFields4
+	// go: TestAnonymousFields6
+	"a1654d79496e7405",
+	// go: TestAnonymousFields7
+	// go: TestAnonymousFields8
+	"a2615802615904",
+	// go: TestAnonymousFields9
+	"a2664d79496e743101664d79496e743203",
+	// go: TestAnonymousInterfaceField
+	"a261580166526561646572a1615802",
+	// go: TestBinaryMarshalerUnmarshaler
+	// go: TestDecodeNoTagData
+	"45612c622c63",
+	// go: TestBinaryMarshalerUnmarshaler
+	// go: TestDecodeNoTagData
+	"4800000000499602d2",
 	// go: TestBinaryUnmarshalerError
 	// go: TestUnmarshalerError
 	"44499602d2",
 	// go: TestBinaryUnmarshalerError
 	// go: TestUnmarshalerError
 	"47612c622c632c64",
+	// go: TestBinaryUnmarshalerMode
+	// go: TestTextUnmarshalerMode
+	"4568656c6c6f",
+	// go: TestByteString
+	"814401020304",
+	// go: TestByteString
+	"a14401020304f5",
+	// go: TestByteString
+	"a1616140",
+	// go: TestByteString
+	"a161614401020304",
+	// go: TestByteString
+	"a16161f6",
+	// go: TestCyclicDataStructure
+	"a2617601616ea2617602616ea1617603",
+	// go: TestDecModeByteStringToTime
+	"4b696e76616c696454657874",
+	// go: TestDecModeByteStringToTime
+	"54323031338030332d32315432303a30343a30305a",
+	// go: TestDecModeByteStringToTime
+	"56323031332d30332d32315432303a30343a30302e355a",
+	// go: TestDecModeTimeTagToAny
+	"c07731303030302d30332d32315432303a30343a30302e355a",
+	// go: TestDecModeTimeTagToAny
+	"c11b0000003afff44181",
+	// go: TestDecTimeTagOption
+	"c8c91a514b67b0",
+	// go: TestDecTimeTagOption
+	"c8c974323031332d30332d32315432303a30343a30305a",
 	// go: TestDecodeFieldNameMatching
 	"a1614101",
 	// go: TestDecodeFieldNameMatching
@@ -967,12 +1021,103 @@ const CG_TABLE: List[Str] = [
 	"c13bffffffffffffffff",
 	// go: TestDecodeInvalidTagTime
 	"d801f6",
+	// go: TestDecodeRegisterTagForUnmarshaler
+	"d864a1636e756d01",
+	// go: TestDecodeRegisteredTagToEmptyIfaceError
+	"d865d8663bffffffffffffffff",
+	// go: TestDecodeTagData
+	// go: TestDecodeWrongTag
+	"d87d01",
+	// go: TestDecodeTagData
+	// go: TestDecodeWrongTag
+	"d87ea3616161416162614261636143",
+	// go: TestDecodeTagToEmptyIface
+	"d865d86600",
+	// go: TestDecodeTagToEmptyIface
+	"d865d866d86700",
+	// go: TestDecodeTagToEmptyIface
+	"d865d86700",
+	// go: TestDecodeTagToEmptyIface
+	"d865f5",
+	// go: TestDecodeTime
+	// go: TestDecTimeTagOption
+	// go: TestEncodeTime
+	"1a514b67b0",
+	// go: TestDecodeTime
+	// go: TestEncodeTime
+	"3a0177f2cf",
+	// go: TestDecodeTime
+	// go: TestEncodeTime
+	"74313936392d30332d32315432303a30343a30305a",
+	// go: TestDecodeTime
+	// go: TestDecTimeTagOption
+	// go: TestEncodeTime
+	"74323031332d30332d32315432303a30343a30305a",
+	// go: TestDecodeTime
+	// go: TestEncodeTime
+	"76323031332d30332d32315432303a30343a30302e355a",
+	// go: TestDecodeTime
+	"7819313937302d30312d30315432313a34363a34302d30363a3030",
+	// go: TestDecodeTime
+	"dadeadbeeff6",
+	// go: TestDecodeTime
+	"dadeadbeeff7",
+	// go: TestDecodeTime
+	// go: TestEncodeTime
+	"fb41d452d9ec200000",
 	// go: TestDecodeTimeError
 	"4f013030303030303030e03031ed3030",
 	// go: TestDecodeTimeError
+	// go: TestDecModeByteStringToTime
 	"54323031332d30332d32315432303a30343a30305a",
 	// go: TestDecodeTimeError
 	"dadeadbeefc001",
+	// go: TestDecodeTimeWithTag
+	// go: TestEncodeTimeWithTag
+	"c074313936392d30332d32315432303a30343a30305a",
+	// go: TestDecodeTimeWithTag
+	// go: TestDecModeTimeTagToAny
+	// go: TestEncodeTimeWithTag
+	"c076323031332d30332d32315432303a30343a30302e355a",
+	// go: TestDecodeWrongTag
+	"d87d45612c622c63",
+	// go: TestDecodeWrongTag
+	"d87d4800000000499602d2",
+	// go: TestDecoderBuffered
+	"c249010000000000000000616263",
+	// go: TestDecoderBuffered
+	"c249010000000000000000c349010000000000000000",
+	// go: TestDecoderInvalidData
+	"013e",
+	// go: TestDepth
+	// go: TestDepthError
+	"82018181818181818181818181818181818181818181818181818181818181818101",
+	// go: TestDepth
+	"9f018181818181818181818181818181818181818181818181818181818181818101ff",
+	// go: TestDepth
+	"a1018181818181818181818181818181818181818181818181818181818181818101",
+	// go: TestDepth
+	"bf018181818181818181818181818181818181818181818181818181818181818101ff",
+	// go: TestDepth
+	"d864a26161016162820203",
+	// go: TestDepth
+	"d864a26161016162d865820203",
+	// go: TestDepth
+	"d864a26161016162d865d866820203",
+	// go: TestDepth
+	"d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d86474323031332d30332d32315432303a30343a30305a",
+	// go: TestDepth
+	"d864d865d86674323031332d30332d32315432303a30343a30305a",
+	// go: TestDepthError
+	"8201818181818181818181818181818181818181818181818181818181818181818101",
+	// go: TestDepthError
+	"9f01818181818181818181818181818181818181818181818181818181818181818101ff",
+	// go: TestDepthError
+	"a101818181818181818181818181818181818181818181818181818181818181818101",
+	// go: TestDepthError
+	"bf01818181818181818181818181818181818181818181818181818181818181818101ff",
+	// go: TestDepthError
+	"d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d864d86474323031332d30332d32315432303a30343a30305a",
 	// go: TestDiagnoseByteString
 	"4101",
 	// go: TestDiagnoseByteString
@@ -996,6 +1141,8 @@ const CG_TABLE: List[Str] = [
 	"63666f6ff6",
 	// go: TestDiagnoseCBORSequences
 	"f93e00644945544644010203",
+	// go: TestDiagnoseEmptyData
+	"",
 	// go: TestDiagnoseFirst
 	"f93e",
 	// go: TestDiagnoseFirst
@@ -1014,10 +1161,12 @@ const CG_TABLE: List[Str] = [
 	// go: TestDiagnoseTag
 	"c201",
 	// go: TestDiagnoseTag
+	// go: TestBignumTagMode
 	"c240",
 	// go: TestDiagnoseTag
 	"c301",
 	// go: TestDiagnoseTag
+	// go: TestBignumTagMode
 	"c340",
 	// go: TestDiagnoseTextString
 	"4d68656c6c6f2c20e4bda0e5a5bd",
@@ -1042,35 +1191,142 @@ const CG_TABLE: List[Str] = [
 	// go: TestDiagnoseTextString
 	"7f60ff",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestShortestFloat16
 	"f90000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f90001",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f90400",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f93c00",
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseFloatingPointNumber
 	// go: TestDiagnoseFirst
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f93e00",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f97bff",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
 	"f98000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
 	"f9c400",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestInfConvert
 	"fa7f800000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
 	"fa7fc00000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestInfConvert
 	"faff800000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestInfConvert
 	"fb7ff0000000000000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
 	"fb7ff8000000000000",
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestInfConvert
 	"fbfff0000000000000",
+	// go: TestEncodeInterface
+	"a1615802",
+	// go: TestEncodeSharedTag
+	// go: TestDecodeSharedTag
+	"02",
+	// go: TestEncodeSharedTag
+	// go: TestDecodeSharedTag
+	"d87b01",
+	// go: TestEncodeSharedTag
+	// go: TestDecodeSharedTag
+	"d8ea03",
+	// go: TestEncodeTag
+	"d864a80af51864f520f5617af5626161f5811864f58120f5f4f5",
+	// go: TestEncodeTag
+	"d864a80af520f5f4f51864f5617af58120f5626161f5811864f5",
+	// go: TestEncodeTime
+	"fb41d452d9ec000000",
+	// go: TestEncodeTime
+	"fbc1777f2d00000000",
+	// go: TestEncodeTimeWithTag
+	"c1fb41d452d9ec000000",
+	// go: TestEncodeTimeWithTag
+	"c1fbc1777f2d00000000",
 	// go: TestExceedMaxArrayElements
 	"910101010101010101010101010101010101",
 	// go: TestExceedMaxArrayElements
@@ -1129,6 +1385,9 @@ const CG_TABLE: List[Str] = [
 	// go: TestValidExtraneousData
 	"00830102",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
 	"18",
 	// go: TestInvalidCBORUnmarshal
 	"19",
@@ -1143,6 +1402,7 @@ const CG_TABLE: List[Str] = [
 	// go: TestInvalidCBORUnmarshal
 	"1b01020304050607",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestMarshalerReturnsMalformedCBORData
 	"1f",
 	// go: TestInvalidCBORUnmarshal
 	"38",
@@ -1279,8 +1539,10 @@ const CG_TABLE: List[Str] = [
 	// go: TestInvalidCBORUnmarshal
 	"bf01020102",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestDecoderBuffered
 	"c0",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestUnmarshalRawTagOnBadData
 	"d8",
 	// go: TestInvalidCBORUnmarshal
 	"d864dc1a514b67b0",
@@ -1293,8 +1555,10 @@ const CG_TABLE: List[Str] = [
 	// go: TestInvalidCBORUnmarshal
 	"df",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestUnmarshalSimpleValueOnBadData
 	"f8",
 	// go: TestInvalidCBORUnmarshal
+	// go: TestUnmarshalSimpleValueOnBadData
 	"f800",
 	// go: TestInvalidCBORUnmarshal
 	"f801",
@@ -1352,14 +1616,280 @@ const CG_TABLE: List[Str] = [
 	// go: TestMapKeyUnhashable
 	// go: TestUnmarshalUndefinedElement
 	"bfd1a388f730303030303030303030303030ff",
+	// go: TestMapSort
+	"a80af51864f520f5617a637a7a7a626161f5811864f58120f5f4f5",
+	// go: TestMapSort
+	"a80af520f5f4f51864f5617a637a7a7a8120f5626161f5811864f5",
+	// go: TestMapWithSimpleValueKey
+	"a20000e000",
+	// go: TestMarshalByteSliceMode
+	"bb",
+	// go: TestMarshalNullPointerToStruct
+	"a16154f6",
+	// go: TestMarshalSenML
+	"87a721781b75726e3a6465763a6f773a3130653230373361303130383030363a22fb41d303a15b00106223614120050067766f6c7461676501615602fb405e066666666666a3006763757272656e74062402fb3ff3333333333333a3006763757272656e74062302fb3ff4cccccccccccda3006763757272656e74062202fb3ff6666666666666a3006763757272656e74062102f93e00a3006763757272656e74062002fb3ff999999999999aa3006763757272656e74060002fb3ffb333333333333",
+	// go: TestMarshalStructLongFieldName
+	"a361616141781a6162636465666768696a6b6c6d6e6f707172737475767778797a614278426162636465666768696a6b6c6d6e6f707172737475767778797a6162636465666768696a6b6c6d6e6f707172737475767778797a6162636465666768696a6b6c6d6e6143",
+	// go: TestMarshalStructTag4
+	"a26161614161626142",
+	// go: TestMarshalTagWithEmptyContent
+	// go: TestMarshalRawTagWithEmptyContent
+	"d864f6",
+	// go: TestMarshalUnmarshalStructKeyAsInt
+	"a301012203613202",
+	// go: TestMarshalUnmarshalStructToArray
+	"8500a000f6f6",
+	// go: TestMarshalUnmarshalStructToArray
+	"851818a1614d01020304",
+	// go: TestMarshalUnmarshalStructToArray
+	"851818a1614d0102f6f6",
+	// go: TestMarshalerReturnsMalformedCBORData
+	"0101",
+	// go: TestMarshalerReturnsMalformedCBORData
+	"a6",
+	// go: TestMarshalerReturnsMalformedCBORData
+	"c001",
+	// go: TestMarshalerUnmarshaler
+	"83616161626163",
+	// go: TestMarshalerUnmarshaler
+	"a1636e756d01",
+	// go: TestNaNConvert
+	"f97c01",
+	// go: TestNaNConvert
+	"f97d00",
+	// go: TestNaNConvert
+	"f97e01",
+	// go: TestNaNConvert
+	"f97f00",
+	// go: TestNaNConvert
+	"f9fc01",
+	// go: TestNaNConvert
+	"f9fd00",
+	// go: TestNaNConvert
+	"f9fe01",
+	// go: TestNaNConvert
+	"f9ff00",
+	// go: TestNaNConvert
+	"fa7f800001",
+	// go: TestNaNConvert
+	"fa7f802000",
+	// go: TestNaNConvert
+	"fa7fc00001",
+	// go: TestNaNConvert
+	"fa7fc02000",
+	// go: TestNaNConvert
+	"faff800001",
+	// go: TestNaNConvert
+	"faff802000",
+	// go: TestNaNConvert
+	"faffc00001",
+	// go: TestNaNConvert
+	"faffc02000",
+	// go: TestNaNConvert
+	"fb7ff0000000000001",
+	// go: TestNaNConvert
+	"fb7ff0000020000000",
+	// go: TestNaNConvert
+	"fb7ff4000000000000",
+	// go: TestNaNConvert
+	"fb7ff8000000000001",
+	// go: TestNaNConvert
+	"fb7ff8000020000000",
+	// go: TestNaNConvert
+	"fb7ffc000000000000",
+	// go: TestNaNConvert
+	"fbfff0000000000001",
+	// go: TestNaNConvert
+	"fbfff0000020000000",
+	// go: TestNaNConvert
+	"fbfff4000000000000",
+	// go: TestNaNConvert
+	"fbfff8000000000001",
+	// go: TestNaNConvert
+	"fbfff8000020000000",
+	// go: TestNaNConvert
+	"fbfffc000000000000",
+	// go: TestNestedTagStruct
+	"d83dd18443a10104a1044c53796d6d65747269633235365850a70175636f61703a2f2f61732e6578616d706c652e636f6d02656572696b77037818636f61703a2f2f6c696768742e6578616d706c652e636f6d041a5612aeb0051a5610d9f0061a5610d9f007420b7148093101ef6d789200",
+	// go: TestOmitAndRenameStructField
+	"a2614900696f6d6974656d70747900",
+	// go: TestOmitAndRenameStructField
+	"a361490162496f02696f6d6974656d70747903",
+	// go: TestOmitEmptyForAnonymousStruct
+	// go: TestOmitEmptyForStruct1
+	// go: TestOmitEmptyForNestedStruct
+	// go: TestOmitZeroForAnonymousStruct
+	// go: TestOmitZeroForStruct1
+	// go: TestOmitZeroForNestedStruct
+	"a163737472a0",
+	// go: TestOmitEmptyForBigInt
+	"a1626269c240",
+	// go: TestOmitEmptyForBuiltinType
+	// go: TestOmitZeroForBuiltinType
+	"a96162f4627569006169006166fb000000000000000061736063736c63f6616df66170f664696e7466f6",
+	// go: TestOmitEmptyForStruct2
+	"a1647374726fa165696e74666ff6",
+	// go: TestOmitEmptyForStructWithPtrToAnonymousField
+	// go: TestOmitEmptyForStructWithAnonymousField
+	// go: TestOmitZeroForStructWithPtrToAnonymousField
+	// go: TestOmitZeroForStructWithAnonymousField
+	"a1647374726fa1617801",
+	// go: TestOmitEmptyForStructWithPtrToAnonymousField
+	// go: TestOmitEmptyForStructWithAnonymousField
+	// go: TestOmitZeroForStructWithPtrToAnonymousField
+	// go: TestOmitZeroForStructWithAnonymousField
+	"a1647374726fa1617902",
+	// go: TestOmitEmptyForStructWithPtrToAnonymousField
+	// go: TestOmitEmptyForStructWithAnonymousField
+	// go: TestOmitZeroForStructWithPtrToAnonymousField
+	// go: TestOmitZeroForStructWithAnonymousField
+	"a1647374726fa2617801617902",
+	// go: TestOmitEmptyForTime
+	"a16174f6",
+	// go: TestOmitEmptyForToArrayStruct1
+	// go: TestOmitZeroForToArrayStruct1
+	"a16373747280",
+	// go: TestOmitEmptyForToArrayStruct2
+	// go: TestOmitZeroForToArrayStruct2
+	"a1647374726f89f40000fb000000000000000060f6f6f6f6",
+	// go: TestOmitEmptyMode
+	"aa6162f4627569006169006166fb000000000000000061736063736c63f6616df66170f664696e7466f663737472a0",
+	// go: TestOmitEmptyMode
+	"ab6162f4627569006169006166fb000000000000000061736063736c63f6616df66170f664696e7466f663737472a0647374726fa0",
+	// go: TestOmitZeroForStructWithPtrToAnonymousField
+	"a1647374726fa0",
 	// go: TestOutOfMem1
 	"9b0000303030303030",
 	// go: TestOutOfMem2
 	"9b000081313132323333",
+	// go: TestRawMessage
+	"a361610161628202036163f6",
+	// go: TestShortestFloat16
+	"f94580",
+	// go: TestShortestFloat16
+	// go: TestShortestFloatNone
+	"fa45ad9c00",
+	// go: TestShortestFloat16
+	// go: TestShortestFloatNone
+	"fa49742408",
+	// go: TestShortestFloatNone
+	"fa00000000",
+	// go: TestShortestFloatNone
+	"fa33800000",
+	// go: TestShortestFloatNone
+	"fa38800000",
+	// go: TestShortestFloatNone
+	"fa3eaaa000",
+	// go: TestShortestFloatNone
+	"fa3f800000",
+	// go: TestShortestFloatNone
+	"fa3fc00000",
+	// go: TestShortestFloatNone
+	"fa40b00000",
+	// go: TestShortestFloatNone
+	"fa477fe000",
+	// go: TestShortestFloatNone
+	"fac0800000",
+	// go: TestShortestFloatNone
+	"fb0000000000000000",
+	// go: TestShortestFloatNone
+	"fb3e70000000000000",
+	// go: TestShortestFloatNone
+	"fb3f10000000000000",
+	// go: TestShortestFloatNone
+	"fb3fd5540000000000",
+	// go: TestShortestFloatNone
+	"fb3ff0000000000000",
+	// go: TestShortestFloatNone
+	"fb3ff8000000000000",
+	// go: TestShortestFloatNone
+	"fb4016000000000000",
+	// go: TestShortestFloatNone
+	"fb40b5b38000000000",
+	// go: TestShortestFloatNone
+	"fb40effc0000000000",
+	// go: TestShortestFloatNone
+	"fb40f86a0000000000",
+	// go: TestShortestFloatNone
+	"fb412e848100000000",
+	// go: TestShortestFloatNone
+	"fb47efffffe0000000",
+	// go: TestShortestFloatNone
+	"fbc010000000000000",
 	// go: TestStreamExtraErrorCondUnknownField
 	"a461416161614461646142616261436163a3614161616142616261436163",
 	// go: TestStructKeyAsIntError
 	"bf0783e662f03030ff",
+	// go: TestStructSort
+	"a50af41864f420f4617af4626161f4",
+	// go: TestStructSort
+	"a50af420f41864f4617af4626161f4",
+	// go: TestStructSort
+	"a5626161f4617af420f41864f40af4",
+	// go: TestStructWithSimpleValueFields
+	"a163535632e0",
+	// go: TestStructWithSimpleValueFields
+	"a263535631e163535632f8ff",
+	// go: TestTagBinaryMarshalerUnmarshaler
+	// go: TestDecodeTagData
+	"d87b4800000000499602d2",
+	// go: TestTagBinaryMarshalerUnmarshaler
+	// go: TestDecodeTagData
+	"d87c45612c622c63",
+	// go: TestTagFixedLengthStruct
+	"d864a1617360",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	// go: TestDecodeTagToEmptyIface
+	"d864f5",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86500",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86600",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8671903e8",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8681a000f4240",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8691b000000e8d4a51000",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86a20",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86b20",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86c3903e7",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86d3903e7",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86e3903e7",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d86ffa47c35000",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d870fb3ff199999999999a",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8716161",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8724401020304",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8738401020304",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d8748401020304",
+	// go: TestTagNewTypeWithBuiltinUnderlyingType
+	"d875a201020304",
+	// go: TestTagStruct
+	"d864a0",
+	// go: TestTagToArrayStruct
+	"d28443a10126a104524173796d6d657472696345434453413235365850a70175636f61703a2f2f61732e6578616d706c652e636f6d02656572696b77037818636f61703a2f2f6c696768742e6578616d706c652e636f6d041a5612aeb0051a5610d9f0061a5610d9f007420b7158405427c1ff28d23fbad1f29c4c7c6a555e601d6fa29f9179bc3d7438bacaca5acd08c8d4d4f96131680c429a01f85951ecee743a52b9b63632c57209120e1c9e30",
+	// go: TestTagUnmarshalError
+	"d87b61fe",
+	// go: TestTaggedAnonymousField
+	"a2615801625431a1615802",
+	// go: TestTaggedField
+	"a16153625432",
+	// go: TestTextUnmarshalerMode
+	"6568656c6c6f",
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
+	"8401020304",
 	// go: TestUnmarshalArrayToStruct
 	// go: TestIndefiniteLengthArrayToArray
 	"9f010203ff",
@@ -1367,9 +1897,37 @@ const CG_TABLE: List[Str] = [
 	"820204",
 	// go: TestUnmarshalArrayToStructNoToArrayOptionError
 	// go: TestUnmarshalArrayToStructWrongSizeError
+	"010203",
+	// go: TestUnmarshalArrayToStructNoToArrayOptionError
+	// go: TestUnmarshalArrayToStructWrongSizeError
 	"8301020383010203",
 	// go: TestUnmarshalArrayToStructWrongFieldTypeError
 	"830161fe03",
+	// go: TestUnmarshalByteStringOnBadData
+	"44010203",
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
+	"c074323031332d30332d32315432303a30343a30305a00",
+	// go: TestUnmarshalByteStringTextConversion
+	"41ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d541ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d5d9d9f741ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d641ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d6d9d9f741ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d741ff",
+	// go: TestUnmarshalByteStringTextConversion
+	"d7d9d9f741ff",
+	// go: TestUnmarshalByteStringTextConversionError
+	"4100",
+	// go: TestUnmarshalByteStringTextConversionError
+	"d54100",
+	// go: TestUnmarshalDefaultByteStringType
+	"43414243",
 	// go: TestUnmarshalDupMapKeyToEmptyInterface
 	// go: TestStreamDupMapKeyToEmptyInterface
 	// go: TestUnmarshalDupMapKeyToEmptyMap
@@ -1405,6 +1963,69 @@ const CG_TABLE: List[Str] = [
 	"a68161fe614161626142616361438161fe61466164614461656145",
 	// go: TestUnmarshalDupMapKeyToStructWrongTypeUnhashableError
 	"a6810061416162614261636143810061466164614461656145",
+	// go: TestUnmarshalFirstInvalidItem
+	"83ff20030102",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"f903ff",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"f933ff",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
+	"f93555",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"f93bff",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"f93c01",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"f9bd00",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"fa33000000",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"fa33333866",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"fa37002000",
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	"fb4024333333333333",
 	// go: TestUnmarshalIntoSliceError
 	"83616161fe6162",
 	// go: TestUnmarshalInvalidTagBignum
@@ -1430,7 +2051,15 @@ const CG_TABLE: List[Str] = [
 	// go: TestUnmarshalNonArrayDataToStructToArray
 	"a3614101614202614303",
 	// go: TestUnmarshalPrefilledArray
+	"0102030405",
+	// go: TestUnmarshalPrefilledArray
+	"0a0b030405",
+	// go: TestUnmarshalPrefilledArray
 	"820a0b",
+	// go: TestUnmarshalRawTagOnBadData
+	"c074323031332d30332d32315432303a30343a3030",
+	// go: TestUnmarshalRawTagOnBadData
+	"da",
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"e1",
@@ -2006,9 +2635,6 @@ const CG_TABLE: List[Str] = [
 	"f8c7",
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
-	"f8c8",
-	// go: TestUnmarshalSimpleValue
-	// go: TestMarshalSimpleValue
 	"f8c9",
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
@@ -2169,6 +2795,12 @@ const CG_TABLE: List[Str] = [
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f8fe",
+	// go: TestUnmarshalSimpleValueOnBadData
+	"f4f5",
+	// go: TestUnmarshalSimpleValues
+	// go: TestUnmarshalSimpleValue
+	// go: TestMarshalSimpleValue
+	"f8c8",
 	// go: TestUnmarshalStruct
 	// go: TestUnmarshalStructError1
 	"a868496e744669656c64187b6a466c6f61744669656c64fa47c3500069426f6f6c4669656c64f56b537472696e674669656c6464746573746f42797465537472696e674669656c64430103056a41727261794669656c64826568656c6c6f65776f726c64684d61704669656c64a2676d6f726e696e67f56961667465726e6f6f6ef4714e65737465645374727563744669656c64a261581903e861591a000f4240",
@@ -2188,8 +2820,14 @@ const CG_TABLE: List[Str] = [
 	// go: TestUnmarshalStructTag1
 	// go: TestUnmarshalStructTag2
 	// go: TestUnmarshalStructTag4
+	// go: TestDecodeNoTagData
+	// go: TestMarshalStructTag1
+	// go: TestMarshalStructTag2
 	"a3616161416162614261636143",
 	// go: TestUnmarshalStructTag3
+	// go: TestDecoderStructTag
+	// go: TestEncoderStructTag
+	// go: TestMarshalStructTag3
 	"a36161614161626142617a6143",
 	// go: TestUnmarshalTag2
 	"c2430f4240",
@@ -2205,6 +2843,273 @@ const CG_TABLE: List[Str] = [
 	"c349007fffffffffffffff",
 	// go: TestUnmarshalTag3
 	"c34b0000010000000000000000",
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalFloatWithTagNum55799
+	"d9d9f7",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f700",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f701",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f70a",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f717",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71818",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71819",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71864",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71903e8",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71a000f4240",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71b000000e8d4a51000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f71bffffffffffffffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f720",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f729",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f73863",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f73903e7",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f73bffffffffffffffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f740",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f74401020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f75f42010243030405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f75fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f760",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f76161",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f762225c",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f762c3bc",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f763e6b0b4",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f76449455446",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f764f0908591",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f77f657374726561646d696e67ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f77fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f780",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7826161a161626163",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7826161bf61626163ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f783010203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f78301820203820405",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f783018202039f0405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f783019f0203ff820405",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f798190102030405060708090a0b0c0d0e0f101112131415161718181819",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f79f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f79f01820203820405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f79f018202039f0405ffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f79fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7a0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7a201020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7a26161016162820203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7a56161614161626142616361436164614461656145",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7bf61610161629f0203ffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7bf6346756ef563416d7421ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7bfff",
+	// go: TestUnmarshalTagNum55799
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c074323031332d30332d32315432303a30343a30305a",
+	// go: TestUnmarshalTagNum55799
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c11a514b67b0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7c13a0177f2cf",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7c1fb41d452d9ec200000",
+	// go: TestUnmarshalTagNum55799
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c249010000000000000000",
+	// go: TestUnmarshalTagNum55799
+	// go: TestValidBuiltinTagTest
+	"d9d9f7c349010000000000000000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d74401020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d818456449455446",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d82076687474703a2f2f7777772e6578616d706c652e636f6d",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d83dd183010203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f700",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f701",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f70a",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f717",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71818",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71819",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71864",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71903e8",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71a000f4240",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71b000000e8d4a51000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f71bffffffffffffffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f720",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f729",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f73863",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f73903e7",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f73bffffffffffffffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f740",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f74401020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f75f42010243030405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f75fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f760",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f76161",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f762225c",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f762c3bc",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f763e6b0b4",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f76449455446",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f764f0908591",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f77f657374726561646d696e67ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f77fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f780",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7826161a161626163",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7826161bf61626163ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f783010203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f78301820203820405",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f783018202039f0405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f783019f0203ff820405",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f798190102030405060708090a0b0c0d0e0f101112131415161718181819",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f79f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f79f01820203820405ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f79f018202039f0405ffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f79fff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7a0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7a201020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7a26161016162820203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7a56161614161626142616361436164614461656145",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7bf61610161629f0203ffff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7bf6346756ef563416d7421ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7bfff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c074323031332d30332d32315432303a30343a30305a",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c11a514b67b0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c13a0177f2cf",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c1fb41d452d9ec200000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c249010000000000000000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7c349010000000000000000",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7d74401020304",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7d818456449455446",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7d82076687474703a2f2f7777772e6578616d706c652e636f6d",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7d83dd183010203",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f4",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f5",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f6",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f7",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f820",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7d9d9f7f8ff",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f0",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f4",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f5",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f6",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f7",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f820",
+	// go: TestUnmarshalTagNum55799
+	"d9d9f7f8ff",
 	// go: TestUnmarshalTagNum55799AsElement
 	"d9d9f783d9d9f701d9d9f702d9d9f703",
 	// go: TestUnmarshalTagNum55799AsElement
@@ -2212,308 +3117,1546 @@ const CG_TABLE: List[Str] = [
 	// go: TestUnmarshalTagNum55799ToBinaryUnmarshaler
 	"d9d9f74800000000499602d2",
 	// go: TestUnmarshalTagNum55799ToRegisteredGoType
+	// go: TestUnmarshalWithUnrecognizedTagToAnyModeForSharedTag
 	"d9d9f7d87d01",
 	// go: TestUnmarshalTagNum55799ToUnmarshaler
 	"d9d9f7d864a1636e756d01",
+	// go: TestUnmarshalTaggedDataToInterface
+	"a164466f6f7381c4a1614901",
+	// go: TestUnmarshalToDefaultMapType
+	"82a2616101616202a2616303616404",
+	// go: TestUnmarshalToDefaultMapType
+	"a2616101616202",
+	// go: TestUnmarshalToDefaultMapType
+	"a268496e744669656c6401684d61704669656c64a2616101616202",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestInvalidUnmarshal
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"00",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestDecodeNoTagData
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestNilRawMessageUnmarshalCBORError
 	"01",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"0a",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"17",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalIntoPtrPrimitives
 	"1818",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"1819",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"1864",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"1903e8",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestIntDecConvertNone
 	// go: TestIntDecConvertSigned
 	// go: TestIntDecConvertSignedOrBigInt
 	// go: TestIntDecConvertSignedOrError
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"1a000f4240",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"1b000000e8d4a51000",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalPosIntToBigInt
 	"1bffffffffffffffff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"20",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"29",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"3863",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestIntDecConvertNone
 	// go: TestIntDecConvertSigned
 	// go: TestIntDecConvertSignedOrBigInt
 	// go: TestIntDecConvertSignedOrError
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"3903e7",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
 	// go: TestNegIntOverflow
 	// go: TestDecodeTimeError
+	// go: TestDecodeBignumToEmptyInterface
 	"3bffffffffffffffff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestByteString
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestNilContainers
 	"40",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestByteString
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"4401020304",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestIndefiniteByteString
+	// go: TestMarshalerReturnsDisallowedCBORData
 	"5f42010243030405ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnoseByteString
 	// go: TestDecIndefiniteLengthOption
 	"5fff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
 	"60",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"6161",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"62225c",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"62c3bc",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"63e6b0b4",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"6449455446",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"64f0908591",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestUnmarshalIntoPtrPrimitives
 	// go: TestValidUTF8String
 	// go: TestDecodeTimeError
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestIndefiniteTextString
 	"7f657374726561646d696e67ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnoseTextString
 	// go: TestDecIndefiniteLengthOption
 	"7fff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestUnmarshalPrefilledArray
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestNilContainers
 	"80",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"826161a161626163",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"826161bf61626163ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalIntoPtrArrayPtrElem
 	// go: TestUnmarshalIntoArray
 	// go: TestUnmarshalArrayToStruct
 	// go: TestUnmarshalArrayToStructWrongFieldTypeError
 	// go: TestUnmarshalToNotNilInterface
+	// go: TestDecoderRecoverableReadError
+	// go: TestDecoderSkipRecoverableReadError
 	"83010203",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"8301820203820405",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"83018202039f0405ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
 	"83019f0203ff820405",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"98190102030405060708090a0b0c0d0e0f101112131415161718181819",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	"9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
 	"9f01820203820405ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestIndefiniteArray
 	"9f018202039f0405ffff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestIndefiniteLengthArrayToArray
 	// go: TestDecIndefiniteLengthOption
 	"9fff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestUnmarshalPrefilledMap
 	// go: TestUnmarshalEmptyMapWithDupMapKeyOpt
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestByteString
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestUnmarshalRawTagOnBadData
+	// go: TestMarshalNullPointerToEmbeddedStruct
+	// go: TestAnonymousFields1
+	// go: TestAnonymousFields3
+	// go: TestAnonymousFields5
+	// go: TestOmitEmptyForStructWithPtrToAnonymousField
+	// go: TestOmitEmptyForStructWithAnonymousField
+	// go: TestOmitZeroForStruct2
+	// go: TestOmitZeroForStructWithPtrToAnonymousField
+	// go: TestOmitZeroForStructWithAnonymousField
+	// go: TestOmitZeroForTime
+	// go: TestOmitZeroForBigInt
+	// go: TestDuplicatedFields
+	// go: TestMarshalUnmarshalStructKeyAsInt
+	// go: TestNilContainers
+	// go: TestSortModeFastShuffleEmptyStruct
 	"a0",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestUnmarshalIntoPtrMapPtrElem
+	// go: TestUnmarshalToDefaultMapType
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"a201020304",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestUnmarshalPrefilledStruct
 	"a26161016162820203",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalIntoPtrStructPtrElem
 	// go: TestUnmarshalPrefilledMap
 	"a56161614161626142616361436164614461656145",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestIndefiniteMap
 	"bf61610161629f0203ffff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
 	"bf6346756ef563416d7421ff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
+	// go: TestDepth
 	// go: TestUnmarshalEmptyMapWithDupMapKeyOpt
 	// go: TestDecIndefiniteLengthOption
 	"bfff",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestValidBuiltinTagTest
+	// go: TestDecodeTimeWithTag
 	// go: TestDecodeTimeStreaming
+	// go: TestDecTimeTagOption
 	// go: TestDecTagsMdOption
+	// go: TestUnmarshalWithUnrecognizedTagToAnyModeForSupportedTags
+	// go: TestDecModeTimeTagToAny
+	// go: TestUnmarshalSimpleValueOnBadData
+	// go: TestUnmarshalByteStringOnBadData
+	// go: TestEncodeTimeWithTag
+	// go: TestMarshalerReturnsDisallowedCBORData
 	"c074323031332d30332d32315432303a30343a30305a",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestValidBuiltinTagTest
+	// go: TestDecodeTimeWithTag
 	// go: TestDecodeTimeStreaming
+	// go: TestDecTimeTagOption
+	// go: TestUnmarshalWithUnrecognizedTagToAnyModeForSupportedTags
+	// go: TestDecModeTimeTagToAny
+	// go: TestEncodeTimeWithTag
 	"c11a514b67b0",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
+	// go: TestDecodeTimeWithTag
+	// go: TestEncodeTimeWithTag
 	"c13a0177f2cf",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseFloatingPointNumber
+	// go: TestDecodeTimeWithTag
+	// go: TestDecModeTimeTagToAny
+	// go: TestEncodeTimeWithTag
 	"c1fb41d452d9ec200000",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseTag
 	// go: TestValidBuiltinTagTest
 	// go: TestUnmarshalTag2
+	// go: TestDecodeBignumToEmptyInterface
+	// go: TestUnmarshalWithUnrecognizedTagToAnyModeForSupportedTags
+	// go: TestNilRawTagUnmarshalCBORError
+	// go: TestDecoderBuffered
 	"c249010000000000000000",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseTag
 	// go: TestValidBuiltinTagTest
 	// go: TestUnmarshalTag3
+	// go: TestDecodeBignumToEmptyInterface
+	// go: TestUnmarshalWithUnrecognizedTagToAnyModeForSupportedTags
 	"c349010000000000000000",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"d74401020304",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"d818456449455446",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	"d82076687474703a2f2f7777772e6578616d706c652e636f6d",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"d83dd183010203",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f0",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
 	// go: TestDecodeTimeError
+	// go: TestUnmarshalSimpleValues
+	// go: TestUnmarshalRawTagOnBadData
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f4",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestUnmarshalSimpleValues
+	// go: TestJSONUnmarshalerTranscoder
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f5",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestDepth
+	// go: TestUnmarshalSimpleValues
+	// go: TestNullRawMessage
+	// go: TestEmptyRawMessage
+	// go: TestEncodeTime
+	// go: TestEncodeTimeWithTag
+	// go: TestNilContainers
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f6",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalSimpleValues
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f7",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"f820",
 	// go: TestUnmarshalToEmptyInterface
+	// go: TestDecoder
+	// go: TestDecoderReadError
+	// go: TestDecoderSkip
+	// go: TestDecoderSkipInvalidDataError
+	// go: TestDecoderSkipReadError
+	// go: TestDecoderSkipUnexpectedEOFError
+	// go: TestDecoderUnexpectedEOFError
+	// go: TestDecoderUnmarshalTypeError
+	// go: TestUnmarshalFirstNoTrailing
+	// go: TestUnmarshalTagNum55799
+	// go: TestUnmarshalToCompatibleTypes
+	// go: TestUnmarshalToIncompatibleTypes
+	// go: TestUnmarshalToRawMessage
+	// go: TestUnmarshalfirstTrailing
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
@@ -2532,71 +4675,213 @@ const CG_TABLE: List[Str] = [
 	"a2016c736f6d65206d65737361676502a1011901c8",
 	// go: TestUnmarshalToInterface
 	"a2016c736f6d65206d65737361676502a3010102020303",
+	// go: TestUnmarshalWithUnrecognizedTagToAnyMode
+	"d8ff00",
+	// go: TestUnmarshalfirstTrailing
+	"4a6b0f4718c73f391091ea1c",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"18ff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"190100",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"19ffff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"1a00010000",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"1affffffff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"37",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"3818",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"38ff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"390100",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"39ffff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"3a00010000",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"3affffffff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	"83f6f6f6",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestUnmarshalSimpleValue
 	// go: TestMarshalSimpleValue
 	"e0",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestDecodeTime
+	// go: TestInfConvert
 	"f97c00",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestDecodeTime
+	// go: TestNaNConvert
 	"f97e00",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestDecodeTime
+	// go: TestInfConvert
 	"f9fc00",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseFloatingPointNumber
+	// go: TestDepth
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestDecodeTime
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
+	// go: TestShortestFloat16
+	// go: TestShortestFloatNone
 	"fa47c35000",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
 	// go: TestUnmarshalNonArrayDataToStructToArray
+	// go: TestShortestFloat16
+	// go: TestShortestFloatNone
 	"fa7f7fffff",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestTypeAlias
+	// go: TestNewTypeWithBuiltinUnderlyingType
 	"fb3ff199999999999a",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
+	// go: TestShortestFloat16
+	// go: TestShortestFloatNone
 	"fb7e37e43c8800759c",
 	// go: TestValid1
+	// go: TestEncoder
+	// go: TestMarshal
+	// go: TestValid2
+	// go: TestValidOnStreamingData
 	// go: TestDiagnosticNotationExamples
 	// go: TestDiagnoseFloatingPointNumber
+	// go: TestUnmarshalFloatToCompatibleTypes
+	// go: TestUnmarshalFloatToEmptyInterface
+	// go: TestUnmarshalFloatToIncompatibleTypes
+	// go: TestUnmarshalFloatToRawMessage
+	// go: TestUnmarshalFloatWithTagNum55799
 	"fbc010666666666666",
-	// go: TestValidBuiltinTagTest
-	"d9d9f7c074323031332d30332d32315432303a30343a30305a",
-	// go: TestValidBuiltinTagTest
-	"d9d9f7c11a514b67b0",
-	// go: TestValidBuiltinTagTest
-	"d9d9f7c249010000000000000000",
-	// go: TestValidBuiltinTagTest
-	"d9d9f7c349010000000000000000",
 	// go: TestValidExtraneousData
 	"440102030400",
 	// go: TestValidUTF8String

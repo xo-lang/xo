@@ -40,6 +40,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
 )
@@ -401,7 +402,15 @@ func lossless(in, canon []byte) bool {
 //   - wf: cbor.Wellformed, "ok t" or "ok f";
 //   - canon: Unmarshal into any, then the RFC 8949 4.2.1 encoding, "ok <hex>";
 //   - prefix: UnmarshalFirst, its encoding and the bytes it took,
-//     "ok <hex> <n>".
+//     "ok <hex> <n>";
+//   - time: Unmarshal into time.Time (tags 0 and 1), "ok <unix nanos>";
+//   - big: Unmarshal into any, the integer when it is a big.Int,
+//     "ok <decimal>";
+//   - depth: Unmarshal at MaxNestedLevels 4, 10 and 32, "limit <k>" for the
+//     first that refuses the item, else "ok";
+//   - nobig: Unmarshal with BignumTagForbidden, "ok" or "err";
+//   - bigenc: Marshal of the big.Int a decimal text names, "ok <hex>";
+//   - timeenc: Marshal of a time from "<mode> <nanos> <tag>", "ok <hex>".
 //
 // canon and prefix answer "skip" for an item the Go interface decode cannot
 // hold as the bytes are (a tag, undefined, an indefinite length, a repeated
@@ -448,6 +457,140 @@ func kit(kind string, in []byte) (string, bool) {
 			a += " " + strconv.Itoa(used)
 		}
 		return a, true
+	case "depth":
+		// Unmarshal at fxamacker's smallest bounds: the first that refuses
+		// the item, or "ok" when all read it (TestDepthError's rows).
+		for _, k := range []uint{4, 10, 32} {
+			dm, err := cbor.DecOptions{MaxNestedLevels: int(k)}.DecMode()
+			if err != nil {
+				return "", false
+			}
+			var v any
+			if err := dm.Unmarshal(in, &v); err != nil {
+				if _, ok := err.(*cbor.MaxNestedLevelError); ok {
+					return "limit " + strconv.Itoa(int(k)), true
+				}
+				return "err", true
+			}
+		}
+		return "ok", true
+	case "nobig":
+		// Unmarshal with BignumTagForbidden (TestBignumTagMode): "ok" when the
+		// item is accepted, "err" otherwise.
+		dm, err := cbor.DecOptions{BignumTag: cbor.BignumTagForbidden}.DecMode()
+		if err != nil {
+			return "", false
+		}
+		var v any
+		if err := dm.Unmarshal(in, &v); err != nil {
+			return "err", true
+		}
+		return "ok", true
+	case "bigenc":
+		// in is the decimal text of an integer; answer EncOptions{}'s
+		// Marshal of the big.Int (TestMarshalPosBigInt, TestMarshalNegBigInt).
+		n, ok := new(big.Int).SetString(string(in), 10)
+		if !ok {
+			return "", false
+		}
+		b, err := cbor.Marshal(n)
+		if err != nil {
+			return "", false
+		}
+		return "ok " + hex.EncodeToString(b), true
+	case "timeenc":
+		// in is "<mode> <unix nanos> <tag>": mode 0 to 4 are EncOptions'
+		// TimeUnix, TimeUnixMicro, TimeUnixDynamic, TimeRFC3339 and
+		// TimeRFC3339Nano; mode 9 is Go's zero Time (encoded as null).
+		// tag 1 sets TimeTag: EncTagRequired (TestEncodeTimeWithTag).
+		f := strings.Fields(string(in))
+		if len(f) != 3 {
+			return "", false
+		}
+		mode, err := strconv.Atoi(f[0])
+		if err != nil {
+			return "", false
+		}
+		nanos, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil {
+			return "", false
+		}
+		opts := cbor.EncOptions{}
+		if mode == 9 {
+			opts.Time = cbor.TimeUnix
+			t := time.Time{}
+			if f[2] == "1" {
+				opts.TimeTag = cbor.EncTagRequired
+			}
+			em, err := opts.EncMode()
+			if err != nil {
+				return "", false
+			}
+			b, err := em.Marshal(t)
+			if err != nil {
+				return "", false
+			}
+			return "ok " + hex.EncodeToString(b), true
+		}
+		switch mode {
+		case 0:
+			opts.Time = cbor.TimeUnix
+		case 1:
+			opts.Time = cbor.TimeUnixMicro
+		case 2:
+			opts.Time = cbor.TimeUnixDynamic
+		case 3:
+			opts.Time = cbor.TimeRFC3339
+		case 4:
+			opts.Time = cbor.TimeRFC3339Nano
+		default:
+			return "", false
+		}
+		if f[2] == "1" {
+			opts.TimeTag = cbor.EncTagRequired
+		}
+		em, err := opts.EncMode()
+		if err != nil {
+			return "", false
+		}
+		b, err := em.Marshal(time.Unix(0, nanos).UTC())
+		if err != nil {
+			return "", false
+		}
+		return "ok " + hex.EncodeToString(b), true
+	case "time":
+		// Unmarshal into time.Time as Go's tests decode tags 0 and 1, and
+		// answer the time's Unix nanoseconds; "skip" when Go refuses (the
+		// error classes are not std/cbor's).
+		var t time.Time
+		if err := cbor.Unmarshal(in, &t); err != nil {
+			return "skip", true
+		}
+		if t.IsZero() {
+			// Go's zero time is an unmodified target (null inside a tag);
+			// std's to_time reads null as the epoch, a different item
+			return "skip", true
+		}
+		if sec := t.Unix(); sec > 9223372035 || sec < -9223372035 {
+			// UnixNano wraps outside 1677..2262; not a time std's Int
+			// nanoseconds can hold either
+			return "skip", true
+		}
+		return "ok " + strconv.FormatInt(t.UnixNano(), 10), true
+	case "big":
+		// Unmarshal into any as Go's bignum tests decode, and answer the
+		// integer when it is a big.Int; "skip" for anything else.
+		var v any
+		if err := cbor.Unmarshal(in, &v); err != nil {
+			return "skip", true
+		}
+		switch x := v.(type) {
+		case big.Int:
+			return "ok " + x.String(), true
+		case *big.Int:
+			return "ok " + x.String(), true
+		}
+		return "skip", true
 	}
 	return "", false
 }
@@ -494,7 +637,8 @@ func main() {
 		}
 		in, err := hex.DecodeString(h)
 		a, ok := "", err == nil && (f[1] == "check" || f[1] == "diag" || f[1] == "wf" ||
-			f[1] == "canon" || f[1] == "prefix")
+			f[1] == "canon" || f[1] == "prefix" || f[1] == "time" || f[1] == "big" ||
+			f[1] == "depth" || f[1] == "nobig" || f[1] == "bigenc" || f[1] == "timeenc")
 		if ok {
 			if f[1] == "check" {
 				a, ok = answer(o, in)

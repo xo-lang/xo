@@ -4,18 +4,25 @@
 //   - std/cbor_test.xo's CG_TABLE block: the CBOR items of decode_test.go's
 //     unmarshalTests and invalidCBORUnmarshalTests, and encode_test.go's
 //     marshalTests (their encoded data), which the property draws from; and
-//   - internal/stdtest/testdata/corpus/cborgotests: those items plus every
-//     []byte field of diagnose_test.go's, valid_test.go's and decode_test.go's
-//     Test* functions, and simplevalue_test.go's loop-built 256 heads, each
-//     answered by internal/goref/cbor (task #1679) for four kinds: diag
-//     (cbor.Diagnose), wf (cbor.Wellformed), canon (Unmarshal into any, then
-//     the RFC 8949 4.2.1 encoding) and prefix (UnmarshalFirst, its encoding
-//     and the bytes it took). std/cbor's answer is compared as an exact
-//     string; an error is compared as "err" (fxamacker's invalid and limit
-//     errors do not map one to one onto std's Invalid and Limit names).
 //
-//	go run ./scripts/cborgotests          # print the CG_TABLE block
-//	go run ./scripts/cborgotests -write   # write both outputs
+//   - internal/stdtest/testdata/corpus/cborgotests: those items plus every
+//     []byte field of the test files' Test* functions and module-level tables
+//     (diagnose, valid, decode, simplevalue, bytestring, tag, stream, encode),
+//     simplevalue_test.go's loop-built 256 heads, TestDiagnoseEmptyData's
+//     empty input, the self-described-tag items TestUnmarshalTagNum55799
+//     builds, and the encode-side values of the big.Int and Time tests. Each
+//     is answered by internal/goref/cbor (task #1679) for ten kinds: diag
+//     (cbor.Diagnose), wf (cbor.Wellformed), canon (Unmarshal into any, then
+//     the RFC 8949 4.2.1 encoding), prefix (UnmarshalFirst, its encoding and
+//     the bytes it took), time (to_time), big (to_big), depth (Unmarshal at
+//     MaxNestedLevels 4, 10 and 32), nobig (BignumTagForbidden), bigenc
+//     (Marshal of a big.Int) and timeenc (Marshal of a time). std/cbor's
+//     answer is compared as an exact string; an error is compared as "err"
+//     (fxamacker's invalid and limit errors do not map one to one onto
+//     std's Invalid and Limit names).
+//
+//     go run ./scripts/cborgotests          # print the CG_TABLE block
+//     go run ./scripts/cborgotests -write   # write both outputs
 //
 // Each row carries every Go test whose table or fixtures hold the item: the
 // // go: citations scripts/gotestparity counts. A test that reuses another
@@ -35,13 +42,11 @@
 //
 //	decode_test.go's reflect.Type tables   the target Go type, not a CBOR item
 //	invalidUnmarshalTests                  the same (a Go type); its data is not the subject
-//	TestDepth, TestDepthError              depth built by loops under DecOptions, not a table
 //	TestDiagnoseOptions, TestInvalidDiagnoseOptions  option structs, not items
-//	simplevalue_test.go                     ported (its loops' 256 heads); TestMarshalSimpleValue's
-//	                                        own Marshal rows are not (std encode(Simple) is compared instead)
-//	bytestring_test.go                      Go types (ByteString, structs), not items
-//	tag_test.go, stream_test.go            the Go tag registry and io interfaces
-//	encode_test.go besides marshalTests    Go structs marshalled; the output bytes are the item, not the input
+//	TestUnmarshalDeepNesting               65,534 levels, past decode's 128 default
+//	the derive/struct marshal tests, the large-value encodes  the input is a Go value, not a table item
+//	the Go tag registry, the Go decoder modes, the Go marshaler interfaces, io interfaces  no std/cbor function
+//	timeenc mode 1 (TimeUnixMicro)         Go writes a 64-bit double; std writes the shortest float
 //	bench_test.go, example_test.go, json_test.go  benchmarks, examples, the JSON options
 package main
 
@@ -76,17 +81,20 @@ var tables = []table{
 
 // funcFiles are the Go test files whose Test* functions' []byte fields also
 // hold CBOR items (task #1679).
-var funcFiles = []string{"diagnose_test.go", "valid_test.go", "decode_test.go"}
+var funcFiles = []string{"diagnose_test.go", "valid_test.go", "decode_test.go",
+	"simplevalue_test.go", "bytestring_test.go", "tag_test.go", "stream_test.go", "encode_test.go"}
 
 // byteFields are the field (or local variable) names whose []byte value is a
 // CBOR item.
-var byteFields = map[string]bool{"cbor": true, "data": true, "raw": true, "b": true}
+var byteFields = map[string]bool{
+	"cbor": true, "data": true, "raw": true, "b": true, "in": true,
+	"cborRFC3339Time": true, "cborUnixTime": true,
+	"wantCborData": true, "wantCBORData": true, "wantData": true, "input": true,
+}
 
 // skipTest names the Test* functions whose byte fields are not a CBOR item to
 // port, with the reason the header gives.
 var skipTest = map[string]string{
-	"TestDepth":                  "the depths are built by loops under DecOptions",
-	"TestDepthError":             "the depths are built by loops under DecOptions",
 	"TestDiagnoseOptions":        "the rows are DiagnoseOptions, not items",
 	"TestInvalidDiagnoseOptions": "the rows are DiagnoseOptions, not items",
 }
@@ -103,6 +111,55 @@ type row struct {
 	hex   string
 	kind  string
 	want  string
+	text  bool // hex holds the input text (bigenc, timeenc)
+}
+
+// textRows are the encode-side cases whose input is a value, not an item:
+// the big integers of TestMarshalPosBigInt and TestMarshalNegBigInt, and the
+// times of TestEncodeTime and TestEncodeTimeWithTag.
+func textRows() []row {
+	var rows []row
+	for _, t := range []struct {
+		test string
+		vals []string
+	}{
+		{"TestMarshalPosBigInt", []string{"0", "1000", "1000000", "1000000000000", "18446744073709551615", "18446744073709551616"}},
+		{"TestMarshalNegBigInt", []string{"-1", "-1000", "-1000000", "-1000000000000", "-9223372036854775808", "-9223372036854775809", "-18446744073709551616", "-18446744073709551617"}},
+	} {
+		for _, v := range t.vals {
+			rows = append(rows, row{tests: []string{t.test}, hex: v, kind: "bigenc", text: true})
+		}
+	}
+	// mode 9 is Go's zero Time; 0 to 4 are the EncOptions time modes
+	times := []struct {
+		name  string
+		mode  string
+		nanos string
+	}{
+		{"zero time", "9", "0"},
+		{"2013-03-21T20:04:00Z", "", "1363896240000000000"},
+		{"2013-03-21T20:04:00.5Z", "", "1363896240500000000"},
+		{"1969-03-21T20:04:00Z", "", "-24638160000000000"},
+	}
+	// mode 1 (TimeUnixMicro) is left out: Go always writes a 64-bit double,
+	// std's encode writes the shortest float that holds the value (a
+	// documented difference, like encode's other shortest-form rules)
+	modes := []string{"0", "2", "3", "4"}
+	for _, tm := range times {
+		for _, mode := range modes {
+			m := mode
+			if tm.mode != "" {
+				m = tm.mode
+			}
+			rows = append(rows,
+				row{tests: []string{"TestEncodeTime"}, hex: m + " " + tm.nanos + " 0", kind: "timeenc", text: true})
+			if tm.mode == "" {
+				rows = append(rows,
+					row{tests: []string{"TestEncodeTimeWithTag"}, hex: m + " " + tm.nanos + " 1", kind: "timeenc", text: true})
+			}
+		}
+	}
+	return rows
 }
 
 func main() {
@@ -133,16 +190,44 @@ func main() {
 		return true
 	}
 	for _, t := range tables {
+		bs := column(dir, t)
 		n := 0
-		for _, b := range column(dir, t) {
+		for _, b := range bs {
 			if add(t.test, b) {
 				n++
 			}
 		}
+		// a test that ranges over the table (rather than holding a literal)
+		// is its reader too
+		for _, u := range tableUsers(dir, t.name) {
+			for _, b := range bs {
+				add(u, b)
+			}
+		}
 		fmt.Fprintf(os.Stderr, "cborgotests: %s %s: %d citations\n", t.file, t.name, n)
+	}
+	// TestUnmarshalTagNum55799 builds its items by prefixing the
+	// self-described tag to unmarshalTests' items (twice, once nested), so
+	// neither file's table holds them.
+	for _, b := range column(dir, tables[0]) {
+		one := append([]byte{0xd9, 0xd9, 0xf7}, b...)
+		two := append([]byte{0xd9, 0xd9, 0xf7, 0xd9, 0xd9, 0xf7}, b...)
+		add("TestUnmarshalTagNum55799", one)
+		add("TestUnmarshalTagNum55799", two)
 	}
 	for _, f := range funcFiles {
 		n := 0
+		for _, vt := range varTables(dir, f) {
+			users := tableUsers(dir, vt.name)
+			for _, u := range users {
+				for _, b := range vt.data {
+					add(u, b)
+				}
+			}
+			if len(users) > 0 {
+				fmt.Fprintf(os.Stderr, "cborgotests: %s %s: %d readers\n", f, vt.name, len(users))
+			}
+		}
 		for _, it := range funcItems(dir, f) {
 			for _, test := range it.tests {
 				if add(test, it.data) {
@@ -172,6 +257,11 @@ func main() {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "cborgotests: simplevalue_test.go: %d citations\n", n)
+	// TestDiagnoseEmptyData's item is the empty input: diagnose refuses it
+	if _, ok := index[""]; !ok {
+		index[""] = len(items)
+		items = append(items, item{tests: []string{"TestDiagnoseEmptyData"}})
+	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].tests[0] != items[j].tests[0] {
 			return items[i].tests[0] < items[j].tests[0]
@@ -243,9 +333,99 @@ func column(dir string, t table) [][]byte {
 	return out
 }
 
+// tableUsers are the Test* functions of the package whose body refers to the
+// named table variable.
+func tableUsers(dir, name string) []string {
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || !strings.HasPrefix(fd.Name.Name, "Test") {
+				continue
+			}
+			hit := false
+			ast.Inspect(fd.Body, func(x ast.Node) bool {
+				if id, ok := x.(*ast.Ident); ok && id.Name == name {
+					hit = true
+				}
+				return !hit
+			})
+			if hit {
+				out = append(out, fd.Name.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// varTable is a module-level `var X = []struct{...}{...}` table and the
+// CBOR items its rows hold.
+type varTable struct {
+	name string
+	data [][]byte
+}
+
+// varTables reads every module-level table in a test file whose rows have a
+// byte field named in byteFields.
+func varTables(dir, file string) []varTable {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, file), nil, 0)
+	check(err)
+	var out []varTable
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs, ok := sp.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+				continue
+			}
+			cl, ok := vs.Values[0].(*ast.CompositeLit)
+			if !ok {
+				continue
+			}
+			vt := varTable{name: vs.Names[0].Name}
+			for _, e := range cl.Elts {
+				row, ok := e.(*ast.CompositeLit)
+				if !ok {
+					continue
+				}
+				for _, el := range row.Elts {
+					kv, ok := el.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					id, ok := kv.Key.(*ast.Ident)
+					if !ok || !byteFields[id.Name] {
+						continue
+					}
+					if b, ok := bytesOf(kv.Value); ok && len(b) > 0 {
+						vt.data = append(vt.data, b)
+					}
+				}
+			}
+			if len(vt.data) > 0 {
+				out = append(out, vt)
+			}
+		}
+	}
+	return out
+}
+
 // funcItems reads every CBOR item in a test file's Test* functions: a
 // composite literal field (or an assignment) named in byteFields whose value
-// bytesOf can evaluate. A function in skipTest is passed over.
+// bytesOf can evaluate, or a local variable holding one. A function in
+// skipTest is passed over.
 func funcItems(dir, file string) []item {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filepath.Join(dir, file), nil, 0)
@@ -259,6 +439,24 @@ func funcItems(dir, file string) []item {
 		if skipTest[fd.Name.Name] != "" {
 			continue
 		}
+		// a local []byte first: rows name it rather than repeat the literal
+		env := map[string][]byte{}
+		var locals []item
+		ast.Inspect(fd.Body, func(x ast.Node) bool {
+			as, ok := x.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+				return true
+			}
+			id, ok := as.Lhs[0].(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if b, ok := bytesOf(as.Rhs[0]); ok && len(b) > 0 {
+				env[id.Name] = b
+				locals = append(locals, item{tests: []string{fd.Name.Name}, data: b})
+			}
+			return true
+		})
 		seen := map[string]bool{}
 		ast.Inspect(fd.Body, func(x ast.Node) bool {
 			var key ast.Expr
@@ -279,6 +477,11 @@ func funcItems(dir, file string) []item {
 				return true
 			}
 			b, ok := bytesOf(val)
+			if !ok {
+				if v, isIdent := val.(*ast.Ident); isIdent {
+					b, ok = env[v.Name]
+				}
+			}
 			if !ok || len(b) == 0 {
 				return true
 			}
@@ -289,6 +492,14 @@ func funcItems(dir, file string) []item {
 			}
 			return true
 		})
+		// a hex-decoded local the rows never name is the test's item too
+		for _, it := range locals {
+			h := hex.EncodeToString(it.data)
+			if !seen[h] {
+				seen[h] = true
+				out = append(out, it)
+			}
+		}
 	}
 	return out
 }
@@ -348,8 +559,8 @@ func bytesOf(e ast.Expr) ([]byte, bool) {
 	return nil, false
 }
 
-// kinds are the four answers the corpus asks for.
-var kinds = []string{"diag", "wf", "canon", "prefix"}
+// kinds are the answers the corpus asks for.
+var kinds = []string{"diag", "wf", "canon", "prefix", "time", "big", "depth", "nobig"}
 
 // maxDepth is fxamacker's default nesting limit, which the corpus passes to
 // std/cbor so the two read the same items.
@@ -375,9 +586,19 @@ func askAll(root string, items []item) ([]row, int, int, error) {
 				depthSkipped++
 				continue
 			}
+			if k == "depth" && !hasTest(it, "TestDepthError") && !hasTest(it, "TestDepth") {
+				continue
+			}
+			if k == "nobig" && !hasTest(it, "TestBignumTagMode") {
+				continue
+			}
 			reqs = append(reqs, strconv.Itoa(len(reqs))+" "+k+" "+h)
 			rows = append(rows, row{tests: it.tests, hex: h, kind: k})
 		}
+	}
+	for _, tr := range textRows() {
+		reqs = append(reqs, strconv.Itoa(len(reqs))+" "+tr.kind+" "+hex.EncodeToString([]byte(tr.hex)))
+		rows = append(rows, tr)
 	}
 	answers, err := ask(ref, reqs)
 	if err != nil {
@@ -394,6 +615,16 @@ func askAll(root string, items []item) ([]row, int, int, error) {
 		kept = append(kept, rows[i])
 	}
 	return kept, depthSkipped, skipped, nil
+}
+
+// hasTest reports whether the item is held by the named Go test.
+func hasTest(it item, name string) bool {
+	for _, t := range it.tests {
+		if t == name {
+			return true
+		}
+	}
+	return false
 }
 
 // depthOf is the nesting depth of a well formed item: its arrays, maps and
@@ -432,18 +663,26 @@ func depthOf(data []byte) int {
 				}
 				i++
 			case 4:
+				d := 0
 				for i < len(data) && data[i] != 0xff {
-					item()
+					if v := item(); v > d {
+						d = v
+					}
 				}
 				i++
-				return 1
+				return 1 + d
 			case 5:
+				d := 0
 				for i < len(data) && data[i] != 0xff {
-					item()
-					item()
+					if v := item(); v > d {
+						d = v
+					}
+					if v := item(); v > d {
+						d = v
+					}
 				}
 				i++
-				return 1
+				return 1 + d
 			}
 			if i < len(data) {
 				i++
@@ -588,6 +827,16 @@ func corpus(rows []row, depthSkipped, skipped int) string {
 	b.WriteString("//   canon  Unmarshal into any, then the RFC 8949 4.2.1 encoding:\n")
 	b.WriteString("//          \"ok <hex>\" (std: encode deterministic)\n")
 	b.WriteString("//   prefix UnmarshalFirst: \"ok <hex> <bytes used>\"\n")
+	b.WriteString("//   time   Unmarshal into time.Time: \"ok <unix nanos>\" (std: to_time)\n")
+	b.WriteString("//   big    Unmarshal into any when it yields a big.Int: \"ok <decimal>\"\n")
+	b.WriteString("//          (std: to_big)\n")
+	b.WriteString("//   depth  Unmarshal at MaxNestedLevels 4, 10 and 32: \"limit <k>\" for\n")
+	b.WriteString("//          the first that refuses it, else \"ok\" (TestDepthError)\n")
+	b.WriteString("//   nobig  Unmarshal with BignumTagForbidden: \"ok\" or \"err\"\n")
+	b.WriteString("//   bigenc Marshal of a big.Int from decimal text (TestMarshalPosBigInt,\n")
+	b.WriteString("//          TestMarshalNegBigInt): \"ok <hex>\" (std: from_big)\n")
+	b.WriteString("//   timeenc Marshal of a time from \"<mode> <nanos> <tag>\": \"ok <hex>\"\n")
+	b.WriteString("//          (TestEncodeTime, TestEncodeTimeWithTag; std: from_time_as)\n")
 	b.WriteString("//\n")
 	b.WriteString("// A refusal is compared as an error, not by class: fxamacker's\n")
 	b.WriteString("// SyntaxError, SemanticError and limits do not map one-to-one onto\n")
@@ -602,18 +851,24 @@ func corpus(rows []row, depthSkipped, skipped int) string {
 	b.WriteString("// fuzz corpus (corpus/cbor) checks their decode and encode.\n")
 	b.WriteString("//\n")
 	b.WriteString("// Skipped, with reasons:\n")
-	b.WriteString("//   simplevalue_test.go: ported through its loops' 256 heads; its\n")
-	b.WriteString("//     Marshal rows are not (std encode(Simple) is compared instead)\n")
-	b.WriteString("//   bytestring_test.go: Go types (ByteString, structs), not items\n")
-	b.WriteString("//   tag_test.go, stream_test.go: the Go tag registry and io interfaces\n")
-	b.WriteString("//   the depth tests: the depths are built by loops under DecOptions\n")
+	b.WriteString("//   the Go tag registry (AddTag, registered tags, shared tags, RawTag): no\n")
+	b.WriteString("//     registry in std/cbor, the Value tree keeps a tag\n")
+	b.WriteString("//   the Go decoder modes std does not have (DefaultByteStringType,\n")
+	b.WriteString("//     ByteStringToString, FieldNameByteString, tag to any, the text and\n")
+	b.WriteString("//     binary unmarshaler modes, and their invalid-value twins)\n")
+	b.WriteString("//   the Go marshaler interfaces and nil Go targets\n")
+	b.WriteString("//   io interfaces (a Decoder over an io.Reader, its buffering and read errors)\n")
+	b.WriteString("//   the derive/struct marshal tests and the large-value encodes: the input is\n")
+	b.WriteString("//     a Go value built in code, not a table item\n")
+	b.WriteString("//   TestUnmarshalDeepNesting: an item 65,534 levels deep, past decode's 128\n")
+	b.WriteString("//     default and more than the corpus reads in one call\n")
+	b.WriteString("//   timeenc mode 1 (TimeUnixMicro): Go always writes a 64-bit double, std's\n")
+	b.WriteString("//     encode writes the shortest float that holds the value\n")
 	b.WriteString("//   the Diagnose option tests: option structs, not items\n")
-	b.WriteString("//   encode_test.go besides marshalTests: Go values marshalled, so the output\n")
-	b.WriteString("//     bytes are the item, not the input\n")
 	b.WriteString("//   bench_test.go, example_test.go, json_test.go: benchmarks, examples and\n")
 	b.WriteString("//     the JSON options\n")
 	b.WriteString("// Do not edit: regenerate with go run ./scripts/cborgotests -write\n")
-	b.WriteString("\nuse std/cbor\n\n")
+	b.WriteString("\nuse std/cbor\nuse std/big\n\n")
 	b.WriteString("/// (the Go test, the item as hex, the kind, fxamacker's answer)\n")
 	b.WriteString("const CASES: List[(Str, Str, Str, Str)] = [\n")
 	for _, r := range rows {
@@ -636,6 +891,36 @@ const machinery = `fn cgt_enc(v: cbor.Value, prefixed: Bool, used: Int) -> Str {
 	}
 }
 
+fn cgt_timeenc(d: Bytes) -> Str {
+	let f = (d.to_str() ?? "").split(" ")
+	let mode = Int.parse(f[0]) ?? -1
+	let nanos = Int.parse(f[1]) ?? 0
+	let tag = f[2] == "1"
+	if mode == 9 {
+		return if tag { cgt_enc(cbor.Value.Tag(num: 0, v: cbor.Value.Null), false, 0) } else { "ok f6" }
+	}
+	let fmt = match mode {
+		0 => cbor.TimeFormat.Unix
+		1 => cbor.TimeFormat.UnixMicro
+		2 => cbor.TimeFormat.UnixDynamic
+		3 => cbor.TimeFormat.Rfc3339
+		_ => cbor.TimeFormat.Rfc3339Nano
+	}
+	cgt_enc(cbor.from_time_as(Time.from_unix_nanos(nanos), fmt, tag: tag), false, 0)
+}
+
+fn cgt_depth(d: Bytes) -> Str {	for k in [4, 10, 32] {
+		match cbor.decode(d, max_depth: k) {
+			Err(e) => match e {
+				cbor.CborErr.Limit(_) => return "limit ${k}"
+				_ => return "err"
+			}
+			Ok(_) => {}
+		}
+	}
+	"ok"
+}
+
 fn cgt_answer(kind: Str, d: Bytes) -> Str {
 	match kind {
 		"diag" => match cbor.diagnose(d) {
@@ -647,6 +932,33 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 			Err(_) => "err"
 			Ok(v) => cgt_enc(v, false, 0)
 		}
+		"time" => match cbor.decode(d, max_depth: 32) {
+			Err(_) => "err"
+			Ok(v) => match v.to_time(rule: cbor.TagRule.Ignored) {
+				Err(_) => "err"
+				Ok(t) => "ok ${t.unix_nanos()}"
+			}
+		}
+		"depth" => cgt_depth(d)
+		"nobig" => match cbor.decode_with(d, cbor.DecodeOptions{max_depth: 32, reject_bignum: true}) {
+			Err(_) => "err"
+			Ok(_) => "ok"
+		}
+		"big" => match cbor.decode(d, max_depth: 32) {
+			Err(_) => "err"
+			Ok(v) => match v.to_big() {
+				None => "err"
+				Some(n) => "ok ${n.display()}"
+			}
+		}
+		"bigenc" => match big.parse(d.to_str() ?? "") {
+			Err(_) => "err"
+			Ok(n) => match cbor.from_big(n) {
+				Err(_) => "err"
+				Ok(v) => cgt_enc(v, false, 0)
+			}
+		}
+		"timeenc" => cgt_timeenc(d)
 		_ => match cbor.decode_prefix(d, max_depth: 32) {
 			Err(_) => "err"
 			Ok((v, n)) => cgt_enc(v, true, n)
@@ -657,7 +969,7 @@ fn cgt_answer(kind: Str, d: Bytes) -> Str {
 fn cgt_check(cases: List[(Str, Str, Str, Str)]) -> List[Str] {
 	var bad: List[Str] = []
 	for (name, h, kind, want) in cases {
-		let d = Bytes.from_hex(h) ?? b""
+		let d = if kind == "bigenc" || kind == "timeenc" { h.bytes() } else { Bytes.from_hex(h) ?? b"" }
 		let got = cgt_answer(kind, d)
 		if got != want {
 			bad.push("go: ${name}: ${kind} ${h}: got ${got} want ${want}")

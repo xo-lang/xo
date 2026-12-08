@@ -1,5 +1,36 @@
 # std/cbor changes
 
+## 2026-12-07: test: the parity corpus reads every test file's tables, fixtures and encode-side values (task #1679, batch 3)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1679 (Go unit-test parity: after batch 2 gotestparity had 151 of 278 std/cbor tests unnamed, 664 cases)
+- Go reference: fxamacker/cbor/v2 v2.9.0's diagnose_test.go, valid_test.go, decode_test.go, simplevalue_test.go, bytestring_test.go, tag_test.go, stream_test.go and encode_test.go, through internal/goref/cbor's ten kinds
+- Test: internal/stdtest/testdata/corpus/cborgotests, regenerated: 3,131 cases and 271 Go test names cited, passing on arm64 and LLVM (and the Go backend through TestStdCorpora); gotestparity now reports 271 of 333 tests named (62 missing, 319 cases)
+- Shipped in: not yet released
+- Timing: none
+
+The generator now reads every []byte field of the eight test files, including
+module-level tables (unmarshalFloatTests and the other named var tables) and
+hex-decoded locals the rows name indirectly, and credits an item to every Go
+test that holds it. Six answer kinds join diag, wf, canon and prefix: time
+(to_time of the test's tag 0/1 items), big (to_big of its bignum items),
+depth (decode at max_depth 4, 10 and 32, TestDepthError), nobig
+(decode_with reject_bignum, TestBignumTagMode), bigenc (from_big of the
+decimal values in TestMarshalPosBigInt and TestMarshalNegBigInt) and timeenc
+(from_time_as of the four times in TestEncodeTime and TestEncodeTimeWithTag).
+The corpus also builds TestUnmarshalTagNum55799's self-described-tag items
+and TestDiagnoseEmptyData's empty input, which no table holds. No std/cbor
+behaviour changed. The tests left unnamed fall in families with no std/cbor
+function: the Go tag registry, Go decoder modes, Go marshaler interfaces, io
+interfaces, and the derive/struct and large-value encodes whose input is a
+Go value (the split is in ~/xo-lead/notes/ds-1/1679-missing-split.md). A
+Go interface decode cannot hold a tag, undefined, an indefinite length or a
+repeated map key as std's Value does, so canon and prefix cases over those
+items are left out and counted in the header; Go's TimeUnixMicro always
+writes a 64-bit double where std's encode writes the shortest float, so
+those rows are left out too.
+
 ## 2026-12-07: test: the corpus cites every Go test that shares an item, and simple values (task #1679, batch 2)
 
 - Kind: test
