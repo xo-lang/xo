@@ -124,6 +124,10 @@ var http1ClientCorpus = []string{
 	"HTTP/1.1 302 Found\r\nLocation: //ADDR/r/2?q=1#frag\r\nContent-Length: 0\r\n\r\n",
 	"HTTP/1.1 302 Found\r\nLocation: \r\nContent-Length: 0\r\n\r\n",
 	"HTTP/1.1 302 Found\r\nLocation: http://ADDR/r/a%20b\r\nContent-Length: 0\r\n\r\n",
+	// over the client's response head cap (1052672 bytes, Go's
+	// MaxHeaderBytes default plus its 4096 slack; decision #764,
+	// c9d24fee6f), where net/http's Transport allows 10 MiB: a
+	// Protocol error, not a 200 (task #1705)
 	"HTTP/1.1 200 OK\r\nX-Big: " + strings.Repeat("b", 1<<20+5000) + "\r\n\r\n",
 	"HTTP/1.1 200 OK\r\n" + strings.Repeat("X-Many: v\r\n", 200) + "Content-Length: 0\r\n\r\n",
 }
