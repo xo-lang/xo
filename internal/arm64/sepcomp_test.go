@@ -809,8 +809,12 @@ func TestSepcompStdModuleEdits(t *testing.T) {
 // TestSepcompStdBuildEdit (task #299): a build after an edit of a std
 // module links std's stored build variant from before the edit and builds
 // the edited module and its std importers from source (std_near_env,
-// XO_SEPCOMP_SOURCE), and runs the new bodies: a plain function and an
-// interface method behind its thunk. The build variant is all weak, as
+// XO_SEPCOMP_SOURCE), and runs the new bodies: a plain function, an
+// interface method behind its thunk, a generic instance and a struct
+// whose layout changed, passed through an instance (task #1726: code
+// generation read the link view, which had dropped the source set, so
+// the program's instances were weak and std's stored ones from before
+// the edit ran, with the old layout). The build variant is all weak, as
 // the test variant, or the link fails with a duplicate symbol; the
 // program's helpers are strong, or the variant's old thunk runs
 // (gotchas/std-module-weak-store-copy-wins.md). XO_STD_NEAR=off builds
@@ -845,7 +849,7 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteString("\ninterface SepProbe {\n  fn v(self) -> Int\n}\n\nstruct SepImpl {\n  k: Int\n}\n\nfn (s: SepImpl) v() -> Int {\n  if s.k <= 0 { 51 } else { SepImpl{k: s.k - 1}.v() }\n}\n\nfn sepcomp_make(k: Int) -> SepProbe { SepImpl{k: k} }\n\npub fn sepcomp_use() -> Int { sepcomp_make(3).v() }\n\npub fn sepcomp_plain(n: Int) -> Int { n + 41 }\n")
+	_, err = f.WriteString("\ninterface SepProbe {\n  fn v(self) -> Int\n}\n\nstruct SepImpl {\n  k: Int\n}\n\nfn (s: SepImpl) v() -> Int {\n  if s.k <= 0 { 51 } else { SepImpl{k: s.k - 1}.v() }\n}\n\nfn sepcomp_make(k: Int) -> SepProbe { SepImpl{k: k} }\n\npub fn sepcomp_use() -> Int { sepcomp_make(3).v() }\n\npub fn sepcomp_plain(n: Int) -> Int { n + 41 }\n\npub struct SepRec {\n  pub a: Str\n}\n\nfn sep_gen[T](x: T, n: Int) -> Int {\n  if n <= 0 { 6061 } else { sep_gen(x, n - 1) }\n}\n\nfn sep_keep[T](x: T, n: Int) -> T {\n  if n <= 0 { x } else { sep_keep(x, n - 1) }\n}\n\npub fn sepcomp_gen(n: Int) -> Int { sep_gen(true, n) }\n\npub fn sepcomp_rec(s: Str) -> Str { sep_keep(SepRec{a: s}, 3).a }\n")
 	f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -854,7 +858,7 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	if err := os.MkdirAll(prog, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src := "use std/base64\n\nfn main(os: Os) {\n  os.stdio.println(\"${base64.sepcomp_plain(1)} ${base64.sepcomp_use()} ${base64.encode(b\"hi\")}\")\n}\n"
+	src := "use std/base64\n\nfn main(os: Os) {\n  os.stdio.println(\"${base64.sepcomp_plain(1)} ${base64.sepcomp_use()} ${base64.sepcomp_gen(2)} ${base64.sepcomp_rec(\"record-${os.env.args().len()}-abcdefghijklmnop\")} ${base64.encode(b\"hi\")}\")\n}\n"
 	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -898,12 +902,17 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 		}
 	}
 	log, out := build()
-	if !strings.Contains(log, "reused") || out != "42 51 aGk=" {
-		t.Fatalf("unchanged std: want the variant reused and \"42 51 aGk=\", got %q\n%s", out, log)
+	if !strings.Contains(log, "reused") || out != "42 51 6061 record-0-abcdefghijklmnop aGk=" {
+		t.Fatalf("unchanged std: want the variant reused and \"42 51 6061 record-0-abcdefghijklmnop aGk=\", got %q\n%s", out, log)
 	}
 	for _, e := range []struct{ from, to, want string }{
-		{"n + 41", "n + 42", "43 51 aGk="},
-		{"{ 51 }", "{ 52 }", "43 52 aGk="},
+		{"n + 41", "n + 42", "43 51 6061 record-0-abcdefghijklmnop aGk="},
+		{"{ 51 }", "{ 52 }", "43 52 6061 record-0-abcdefghijklmnop aGk="},
+		// a generic instance's body (task #1726: the program's
+		// instances were weak and std's stored ones won)
+		{"{ 6061 }", "{ 6062 }", "43 52 6062 record-0-abcdefghijklmnop aGk="},
+		// a layout: fields before the Str, through an instance
+		{"pub struct SepRec {\n  pub a: Str", "pub struct SepRec {\n  pub z: Int = 7\n  pub q: List[Int] = []\n  pub a: Str", "43 52 6062 record-0-abcdefghijklmnop aGk="},
 	} {
 		edit(e.from, e.to)
 		log, out = build()

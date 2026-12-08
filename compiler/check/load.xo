@@ -2601,6 +2601,14 @@ pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
   v.sep_fns = c.sep_fns
   v.sep_depth = c.sep_depth
   v.sep_inline = c.sep_inline
+  // a build after a std edit (task #299, XO_SEPCOMP_SOURCE): the std
+  // modules built from source, which code generation reads (compiler/xo
+  // gen_module): dropped, the program made its generic instances and
+  // helpers weak and the link kept std's stored copies from before the
+  // edit, old bodies and old layouts (task #1726)
+  v.sep_source = c.sep_source
+  v.sep_code = c.sep_code
+  v.sep_code_on = c.sep_code_on
   if keep_parse {
     v.parse_cache = c.parse_cache
   }
