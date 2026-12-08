@@ -66,6 +66,12 @@ cites the codec tests that these cases exercise. (The first run differed
 on a bool array case of mine: A: in the harness binds ints only, so the
 case was wrong, not the driver; the case is now a literal.)
 
+The block also takes pgconn's keyword-value parser edge cases
+(backslashes, quotes, whitespace around '='), with an explicit user and
+the prefer-mode host doubling collapsed to one entry; the rejected cases
+(an unterminated quoted string, a space inside a keyword) are not
+compared, since std/sql wraps the parser's error text.
+
 The connection-string block also takes pgconn's libpq URI corpus
 (parseURLSettingsCorpus) success cases with an explicit user, sslmode made
 disable (pgconn lists a host twice for prefer). One found a bug: a URI

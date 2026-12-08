@@ -90,6 +90,26 @@ var dsns = []string{
 	"postgresql://uri-user@host/?sslmode=disable",
 	"postgresql://host/db?user=uri-user&sslmode=disable",
 	"postgresql://host/db?user=uri-user&port=12345&sslmode=disable",
+	// pgconn v5.11.0's parse_keyword_value_test.go edge cases, with an
+	// explicit user so std/sql reads no environment: backslashes, quotes
+	// and whitespace around '='. The rejected rows (an unterminated quoted
+	// string, a space inside a keyword) are not here: std/sql wraps the
+	// parser's text, so their messages are not compared. Neither is a value
+	// that becomes empty (host=\): pgconn expands an empty host to the
+	// socket directory, std/sql to localhost.
+	`user=jack host='a\\b'`,
+	`user=jack host=a\\b`,
+	`user=jack host='a\'b'`,
+	`user=jack host=a\'b`,
+	`user=jack host='a\nb'`,
+	`user=jack host=a\nb`,
+	`user=jack host=a\ b`,
+	`user=jack host=a\`,
+	`user=jack host=a\\b\`,
+	"user=jack host = localhost",
+	"user=jack host =localhost",
+	"user=jack host= localhost",
+	"user=jack   host\t=\tlocalhost  ",
 }
 
 func main() {
@@ -145,6 +165,26 @@ func ask(ref string) []cfg {
 		var c cfg
 		if err := json.Unmarshal(b, &c); err != nil {
 			check(fmt.Errorf("row %d: %v", len(cfgs), err))
+		}
+		// pgconn lists a host twice for sslmode prefer (its TLS and
+		// plaintext fallbacks); std/sql lists it once, so a doubled list
+		// collapses to the first of each pair.
+		if n := len(c.Hosts); n >= 2 && n%2 == 0 && len(c.Ports) == n {
+			doubled := true
+			for i := 1; i < n; i += 2 {
+				if c.Hosts[i] != c.Hosts[i-1] || c.Ports[i] != c.Ports[i-1] {
+					doubled = false
+				}
+			}
+			if doubled {
+				var hs []string
+				var ps []int
+				for i := 0; i < n; i += 2 {
+					hs = append(hs, c.Hosts[i])
+					ps = append(ps, c.Ports[i])
+				}
+				c.Hosts, c.Ports = hs, ps
+			}
 		}
 		c.DSN = dsns[len(cfgs)]
 		cfgs = append(cfgs, c)
