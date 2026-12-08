@@ -1,3 +1,22 @@
+## 2026-12-08: fix: the client sends Go's SNI for IPv6 zone names and trailing dots (task #1710)
+
+- Kind: fix
+- Commit: this push
+- Found by: TestHostnameInSNI (task #1710): Go's hostnameInSNI drops the
+  brackets and the %zone of an IPv6 literal before net.ParseIP, so
+  ServerName "::1%lo0" and "[::1%lo0]" send no SNI; std/tls sent
+  "::1%lo0". sni_of now follows Go's hostnameInSNI (brackets, the last
+  %zone, an IP test, and every trailing dot), and the TLS 1.2 and 1.3
+  ClientHello builders use sni_of instead of is_ip plus trim_dot
+- Test: std/tls_test.xo "the client's SNI is Go's hostnameInSNI
+  (TestHostnameInSNI)" runs Go's 10 cases, and
+  "export_keying_material answers Go's
+  (TestHandshakeClientExportKeyingMaterial)" checks 42 bytes at TLS 1.2
+  and 1.3 and that a reserved label errors at 1.2 only, as Go
+- Shipped in: not yet released
+
+gotestparity -module tls reads 23 of 114 Go tests named (was 21).
+
 ## 2026-12-08: test: the connection contract tests of crypto/tls's tls_test.go (task #1710)
 
 - Kind: test

@@ -730,8 +730,9 @@ fn hello(c: Client) -> Bytes {
   // supportedSignatureAlgorithms(minVersion), without PKCS #1 v1.5 when
   // TLS 1.2 is not offered; signature_algorithms_cert the whole list
   var exts: List[Bytes] = []
-  if cf.host != "" && !is_ip(cf.host) {
-    exts.push(ext(EXT_SERVER_NAME, vec16(asn1.cat([u8(0), vec16(trim_dot(cf.host).bytes())]))))
+  let sni = sni_of(cf.host)
+  if sni != "" {
+    exts.push(ext(EXT_SERVER_NAME, vec16(asn1.cat([u8(0), vec16(sni.bytes())]))))
   }
   exts.push(ext(EXT_POINT_FORMATS, vec8(u8(0))))
   if cf.tickets {
@@ -902,8 +903,9 @@ fn ech_hellos(var c: Client, use_key: Bool, inner: Bool) -> Bytes {
     return message(HS_CLIENT_HELLO, cat2(outer_head, vec16(asn1.cat([sni_outer, ext(tlsech.EXT_ECH, c.ech_ext), asn1.cat(block)]))))
   }
   var lead: List[Bytes] = []
-  if cf.host != "" && !is_ip(cf.host) {
-    lead.push(ext(EXT_SERVER_NAME, vec16(asn1.cat([u8(0), vec16(trim_dot(cf.host).bytes())]))))
+  let sni = sni_of(cf.host)
+  if sni != "" {
+    lead.push(ext(EXT_SERVER_NAME, vec16(asn1.cat([u8(0), vec16(sni.bytes())]))))
   }
   lead.push(ext(tlsech.EXT_ECH, tlsech.inner_ext()))
   var all: List[Bytes] = []
@@ -2208,7 +2210,28 @@ fn has(xs: List[Int], x: Int) -> Bool {
 
 /// Go's hostnameInSNI: the name a client sends and reports
 /// (ConnectionState.ServerName), "" for an IP address.
-pub fn sni_of(host: Str) -> Str { if host == "" || is_ip(host) { "" } else { trim_dot(host) } }
+/// Go's hostnameInSNI: no name for an empty host or an IP literal (the
+/// brackets of an IPv6 one and its %zone dropped first), else the name
+/// without its trailing dots.
+pub fn sni_of(host: Str) -> Str {
+  var h = host
+  if h.len() > 0 && h.starts_with("[") && h.ends_with("]") {
+    h = h[1..h.len() - 1]
+  }
+  if let Some(i) = h.rfind("%") {
+    if i > 0 {
+      h = h[0..i]
+    }
+  }
+  if h == "" || is_ip(h) {
+    return ""
+  }
+  var name = host
+  while name.len() > 0 && name.ends_with(".") {
+    name = name[0..name.len() - 1]
+  }
+  name
+}
 
 fn is_ip(h: Str) -> Bool {
   match tlsname.parse_ip(h) {

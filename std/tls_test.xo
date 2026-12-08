@@ -793,3 +793,83 @@ test "a handshake that stalls times out, as Go's DialWithDialer (TestDialTimeout
   l.close()
   expect(got) == "timeout"
 }
+
+test "the client's SNI is Go's hostnameInSNI (TestHostnameInSNI)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  // Go's hostnameInSNITests: the SNI sent for each ServerName
+  let cases = [("", ""), ("localhost", "localhost"), ("foo, bar, baz and qux", "foo, bar, baz and qux"), ("golang.org", "golang.org"), ("golang.org.", "golang.org"), ("1.2.3.4", ""), ("::1", ""), ("::1%lo0", ""), ("[::1]", ""), ("[::1%lo0]", "")]
+  var bad: List[Str] = []
+  for (name, want) in cases {
+    let seen = Mutex[Str].new("")
+    let gcf = fn(chi: ClientHelloInfo) -> TlsCert? ! Str {
+      seen.with(fn(var s: Str) -> () { s = chi.server_name })
+      Some(crt)
+    }
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], get_certificate: Some(gcf)}).or_fault("listen")
+    scope s {
+      s.spawn_background(fn() uses net, sync {
+        match l.accept() {
+          Ok(c) => {
+            c.handshake().ignore_err("the client reports it")
+            c.close()
+          }
+          Err(_) => {}
+        }
+      })
+      match dial(os.net, l.addr(), server_name: name, roots: Some(rts), verify: Verify.ChainOnly) {
+        Ok(c) => {
+          c.handshake().ignore_err("the server reports it")
+          c.close()
+        }
+        Err(_) => {}
+      }
+    }
+    l.close()
+    let got = seen.with(fn(s: Str) -> Str { s })
+    if got != want {
+      bad.push("server name ${name}: got ${got}, go ${want}")
+    }
+  }
+  expect(bad.join("\n")) == ""
+}
+
+test "export_keying_material answers Go's (TestHandshakeClientExportKeyingMaterial)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  var got: List[Str] = []
+  for v in [VERSION_TLS12, VERSION_TLS13] {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt], min_version: v, max_version: v}).or_fault("listen")
+    scope s {
+      s.spawn_background(fn() uses net, sync {
+        match l.accept() {
+          Ok(c) => {
+            c.handshake().ignore_err("the client reports it")
+            c.close()
+          }
+          Err(_) => {}
+        }
+      })
+      match dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts), min_version: v, max_version: v) {
+        Ok(c) => {
+          c.handshake().or_fault("client handshake")
+          got.push(match c.export_keying_material("test", None, 42) {
+            Ok(km) => "${km.len()}"
+            Err(e) => "err ${e}"
+          })
+          got.push(match c.export_keying_material("master secret", None, 42) {
+            Ok(_) => "ok"
+            Err(_) => "err"
+          })
+          c.close()
+        }
+        Err(e) => got.push("dial ${e}")
+      }
+    }
+    l.close()
+  }
+  // the TLS 1.2 PRF labels are reserved there; TLS 1.3 exports any label
+  expect(got) == ["42", "err", "42", "ok"]
+}
