@@ -1,5 +1,16 @@
 # std/template changes
 
+## 2026-12-08: test: Go's html/template test tables as an exact-answer corpus (task #1711)
+
+- Kind: test
+- Commit: this push
+- Found by: task #1711 (Go unit-test parity: gotestparity reported 11 of 56 std/template tests named)
+- Go reference: go1.26.11's html/template tests (exec_test.go's execTests and delimPairs, multi_test.go's TestEmptyTemplate, clone_test.go, escape_test.go) through internal/goref/tmplparity, Go's own html/template and text/template
+- Change: scripts/templategotests writes internal/stdtest/testdata/corpus/templategotests, 63 cases: the execTests rows whose data is JSON (no data, or a number, string or small composite), the delimiter pairs, the empty-template rows, and the error rows of TestMessageForExecuteEmpty, TestUnterminatedStringError and TestErrorOnUndefined. Every Go test is either cited by a case or named in the header with the reason it has no case (the Clone/Templates/Lookup API, the ParseFS/ParseFiles/ParseGlob API, Go funcMaps and io.Writer cases, the unexported CSS decoder). Each case compares std/template's output, or its error text, exactly. No std/template behaviour changed
+- Measured: gotestparity -module template: 11 of 56 tests named and 45 missing before, 56 of 56 named and 0 cases missing after
+- Test: the corpus passes on arm64 and LLVM (63 cases); the negative control appends a byte to every answer and fails all 63
+- Affected: not applicable (test only)
+
 ## 2026-12-08: fix: printf of the int64 minimum in %x, %X, %b, %o and %O (native)
 
 - Kind: fix
