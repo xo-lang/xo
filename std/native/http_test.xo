@@ -4016,6 +4016,119 @@ test "a client recovers when the server closes its idle connection, as Go's Test
   }
 }
 
+// net/http's testTCPConnectionCloses family (go1.26.11): TestServeHTTP10Close
+// (an HTTP/1.0 request without keep-alive), TestClientCanClose (Connection:
+// close from the client), TestHandlersCanSetConnectionClose11 and 10 (the
+// handler's Connection: close): the server answers and closes the
+// connection, so a read to the end returns. Each row is the raw request
+// and the handler's Connection field ("" for none)
+test "the server closes the connection when the request or handler asks, as Go's testTCPConnectionCloses" uses net {
+  let rows: List[(Str, Str)] = [
+    ("GET / HTTP/1.0\r\n\r\n", ""),
+    ("GET / HTTP/1.1\r\nHost: foo\r\nConnection: close\r\n\r\n", ""),
+    ("GET / HTTP/1.1\r\nHost: foo\r\n\r\n", "close"),
+    ("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", "close"),
+  ]
+  var got: List[Int] = []
+  for (raw, conn_field) in rows {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    var r = http.router()
+    r.handle("/", fn(_req) {
+      let resp = http.text(200, "hi")
+      if conn_field.is_empty() { resp } else { resp.with_header("Connection", conn_field) }
+    })
+    let hs = http.server(l, r)
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write(raw.bytes()).or_fault("write")
+      var text = ""
+      while {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      got.push(text.split(" ").get(1).and_then(fn(x) { Int.parse(x) }) ?? 0)
+    }
+  }
+  expect(got) == [200, 200, 200, 200]
+}
+
+// net/http's TestContentLengthZero (go1.26.11, HTTP/1): a handler that
+// writes no body answers an HTTP/1.0 and an HTTP/1.1 keep-alive request
+// with Content-Length: 0 and no Transfer-Encoding
+test "an empty response carries Content-Length: 0 and no chunking, as Go's TestContentLengthZero" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req) { http.Response{status: 200, headers: {}, body: b""} })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got: List[(Str, Bool, Bool)] = []
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+      let c = os.net.dial(hs.addr()).or_fault("dial")
+      c.write("GET / ${version}\r\nConnection: keep-alive\r\nHost: foo\r\n\r\n".bytes()).or_fault("write")
+      var text = ""
+      while !text.contains("\r\n\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => text = text + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.close()
+      let head = text.to_lower()
+      got.push((version, head.contains("\r\ncontent-length: 0\r\n"), head.contains("transfer-encoding")))
+    }
+    expect(got) == [("HTTP/1.0", true, false), ("HTTP/1.1", true, false)]
+  }
+}
+
+// net/http's TestCaseSensitiveMethod (go1.26.11, HTTP/1): the client sends
+// a lower case method as given and the handler sees it so
+test "a lower case method reaches the handler as sent, as Go's TestCaseSensitiveMethod" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req) { http.text(200, req.method) })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let got = match http.client(os.net).send(http.new_request("get", "http://${hs.addr()}/")) {
+      Ok(resp) => "${resp.status} ${resp.body.to_str_lossy()}"
+      Err(e) => "${e}"
+    }
+    expect(got) == "200 get"
+  }
+}
+
+// net/http's TestHeadResponses (go1.26.11, HTTP/1): a HEAD answered by a
+// handler that writes "<html>789a" gets that body's Content-Length (10)
+// and sniffed Content-Type, no chunking, and no body
+test "a HEAD response carries the body's length and type but no body, as Go's TestHeadResponses" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req) { http.Response{status: 200, headers: {}, body: b"<html>789a"} })
+  let hs = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = os.net.dial(hs.addr()).or_fault("dial")
+    c.write(b"HEAD / HTTP/1.1\r\nHost: foo\r\nConnection: close\r\n\r\n").or_fault("write")
+    var text = ""
+    while {
+      match c.read(4096) {
+        Ok(Some(b)) => text = text + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c.close()
+    let i = text.find("\r\n\r\n") ?? text.len()
+    let head = text[..i].to_lower()
+    let rest = if i + 4 <= text.len() { text[i + 4..] } else { "" }
+    expect((head.contains("\r\ncontent-length: 10"), head.contains("\r\ncontent-type: text/html; charset=utf-8"), head.contains("transfer-encoding"), rest)) == (true, true, false, "")
+  }
+}
+
 // net/http's TestTransportReuseConnEmptyResponseBody (go1.26.11, HTTP/1,
 // the -short count): ten GETs of an empty body go over one connection. The
 // server answers each request with a Content-Length 0 reply and counts the
