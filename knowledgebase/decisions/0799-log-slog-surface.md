@@ -69,6 +69,16 @@ Record.source lands once it exists.
    its `log_value()`, resolved once at the call (Go resolves up to 100
    levels; a LogValuer returning a Value cannot recurse here). For a
    secret's redaction and a costly field's lazy form.
+   As built (task #1696, lead 2026-12-07): the call is explicit,
+   `{"user": log.valuer(u)}` with `fn valuer[T: LogValuer](v: T) ->
+   Valued`. The automatic form cannot be done in std alone: a field
+   reaches std/log as a Debug value, and at run time only its kind code
+   (rt.dyn_kind) and text are known, not whether its static type
+   implements LogValuer. It needs a compiler dyn kind for LogValuer types
+   (as DYN_TIME and DYN_DUR, compiler/ssa/iface.xo), xo-lang-1's area;
+   it can come later without breaking log.valuer. A std test file's own
+   type is not reached through the bound on the native backends
+   (XO1201), so the golden log_valuer tests it.
 8. **Record.add** (TestSetAttrs): `fn (r: Record) with_fields(fields:
    Map[Str, Debug]) -> Record` for a handler that adds fields before it
    passes a record on. Odd key counts and "!BADKEY" cannot arise from a

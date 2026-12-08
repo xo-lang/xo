@@ -1,0 +1,28 @@
+// log.valuer (decision 0799, log/slog's LogValuer): a type's own
+// log_value is what the handlers write: a secret redacted, a struct as a
+// group of chosen fields, in text and JSON; its Debug text is the value's.
+use std/log
+
+struct Token {
+  secret: Str
+}
+
+fn (t: Token) log_value() -> log.Value { log.Value.Str("REDACTED_TOKEN") }
+
+struct User {
+  id: Int
+  name: Str
+  password: Str
+}
+
+fn (u: User) log_value() -> log.Value { log.Value.Group({"id": log.Value.Int(u.id), "name": log.Value.Str(u.name)}) }
+
+fn main(os: Os) {
+  let tok = log.valuer(Token{secret: "s3"})
+  let user = log.valuer(User{id: 7, name: "ann", password: "pw"})
+  os.stdio.println("debug: ${tok:?} ${user:?}")
+  log.configure(os.stdio)
+  log.info("login", {"tok": tok, "user": user})
+  log.configure(os.stdio, format: log.Format.Json)
+  log.info("login", {"tok": tok, "user": user})
+}

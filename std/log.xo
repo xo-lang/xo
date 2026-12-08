@@ -43,9 +43,34 @@ fn stdout_sink(out: Stdio) -> Sink[stdio]
 fn file_sink(f: File) -> Sink[fs.write]
 fn conn_sink(c: Conn) -> Sink[net.dial]
 fn func_sink[fx: Effects](f: fn(Str) uses fx) -> Sink[fx]
-/// configure's text and JSON lines, at level and above, to out.
-fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info) -> Handler[fx]
-fn json_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info) -> Handler[fx]
+/// configure's text and JSON lines, at level and above, to out; with
+/// level_var, at its level as it is when each record is written (log/slog's
+/// HandlerOptions.Level given a *LevelVar; decision 0799).
+///
+/// replace (log/slog's HandlerOptions.ReplaceAttr; decision 0799) is
+/// called with the enclosing group names, the key and the value of each
+/// attribute the handler writes: the built-in time, level and msg first
+/// (no groups; level and msg as Str values), then the record's fields in
+/// order, a group's members with the group's name appended (a group
+/// itself is not passed). It returns the key and value to write, or None
+/// to drop the attribute. A built-in given a new key is written as a
+/// field. It is effect free: a handler's effects are its sink's.
+fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]
+fn json_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]
+/// A level a running program changes (log/slog's LevelVar; decision 0799):
+/// an admin endpoint or a signal sets it, and every handler made with it
+/// reads it per record. Copies share one atomic cell, as a Chan's do.
+struct LevelVar {}
+/// A LevelVar holding l.
+fn level_var(l: Level = Level.Info) -> LevelVar
+/// The level it holds now.
+fn (v: LevelVar) level() -> Level
+/// Sets the level every handler made with it reads from now on.
+fn (v: LevelVar) set(l: Level)
+/// Its level's text (LevelVar.String's level part, MarshalText).
+fn (v: LevelVar) text() -> Str
+/// Sets the level parsed from s (UnmarshalText), unchanged on an error.
+fn (v: LevelVar) parse_set(s: Str) -> () ! LevelErr
 /// Each record to every handler of hs that is enabled for it.
 fn multi[fx: Effects](hs: List[Handler[fx]]) -> Handler[fx]
 /// h's records from min to max only (per level sinks).
@@ -160,5 +185,21 @@ fn (v: Value) equal(other: Value) -> Bool
 /// meant for people.
 struct Group {}
 fn group(fields: Map[Str, Debug]) -> Group
+
+/// A type's own logged form (log/slog's LogValuer; decision 0799): a
+/// secret's redaction, a struct's chosen fields as a group.
+interface LogValuer {
+  fn log_value(self) -> Value
+}
+/// A field value logged as v's log_value() (log/slog's LogValuer,
+/// resolved at the call): `log.info("login", {"user": log.valuer(u)})`.
+/// The call is explicit because a field's Debug value does not carry
+/// whether its type implements LogValuer (decision 0799's note); like
+/// every argument, it is evaluated only when the level is enabled
+/// (decision 0558).
+struct Valued {}
+fn valuer[T: LogValuer](v: T) -> Valued
+fn (x: Valued) debug() -> Str
+fn (x: Valued) display() -> Str
 fn (g: Group) debug() -> Str
 fn (g: Group) display() -> Str

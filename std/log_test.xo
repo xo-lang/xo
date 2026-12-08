@@ -361,10 +361,142 @@ test "Record.with_fields adds fields and leaves the original as it was, as Go's 
   expect((r2.values.get("c") ?? Value.Int(0)).equal(Value.Bool(true))) == true
 }
 
+// go: TestLevelVar TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarString TestLevelVarFlag
+// log/slog's TestLevelVar and its text tests (go1.26.11): a LevelVar
+// starts at INFO, set changes it, its text is its level's name and
+// parse_set reads one (an offset is an error that leaves it as it was,
+// decision 0799); a handler made with it follows each change from the
+// next record on, and a copy shares the cell
+test "a LevelVar changes the level of the handlers made with it, as Go's TestLevelVar (decision 0799)" uses stdio {
+  let lv = level_var()
+  var got: List[Str] = [lv.text()]
+  lv.set(Level.Warn)
+  got.push(lv.text())
+  got.push(if lv.parse_set("debug").is_ok() { lv.text() } else { "error" })
+  got.push(if lv.parse_set("INFO+1").is_err() { lv.text() } else { "parsed" })
+  let copy = lv
+  copy.set(Level.Error)
+  got.push(lv.level().text())
+  expect(got) == ["INFO", "WARN", "DEBUG", "DEBUG", "ERROR"]
+  let c: Chan[Str] = Chan.new(8)
+  configure_handler(text_handler(func_sink(fn(l: Str) { c.send(l) }), level_var: Some(lv)))
+  info("hidden at ERROR")
+  lv.set(Level.Info)
+  info("shown at INFO")
+  lv.set(Level.Warn)
+  info("hidden at WARN")
+  c.close()
+  var lines: List[Str] = []
+  while let Some(l) = c.recv() {
+    lines.push(l.cut(" ").map(fn(p: (Str, Str)) -> Str { p.1 }) ?? l)
+  }
+  expect(lines) == ["INFO shown at INFO"]
+}
+
+// go: TestReplaceAttrGroups
+// log/slog's TestReplaceAttrGroups (go1.26.11): replace is called for the
+// built-in time, level and msg with no groups, and for each field leaf
+// with its enclosing groups (a logger's with_group, a field's group). Go
+// calls it for a logger's With fields when With is called, so its order
+// differs; the calls are the same, compared sorted here.
+test "replace sees each attribute with its groups, as Go's TestReplaceAttrGroups (decision 0799)" uses stdio {
+  // replace is effect free: it writes each call's groups into the key, and
+  // the line written says what it was called with
+  let rep = fn(gs: List[Str], k: Str, v: Value) -> (Str, Value)? {
+    let t = if k == "time" { Value.Str("<now>") } else { v }
+    Some(("${gs.join(",")}|${k}", t))
+  }
+  let c: Chan[Str] = Chan.new(4)
+  configure_handler(text_handler(func_sink(fn(l: Str) { c.send(l) }), replace: Some(rep)))
+  with({"a": 1}).with_group("g1").with({"b": 2}).with_group("g2").with({"c": 3, "g3": group({"d": 4}), "e": 5}).info("m", {"f": 6, "g4": group({"h": 7}), "i": 8})
+  c.close()
+  var got: List[Str] = []
+  while let Some(l) = c.recv() {
+    for part in l.split(" ") {
+      // a group's leaf is written under its dotted path; keep the last
+      // segment, which is the key replace returned
+      let leaf = part.split(".").last() ?? part
+      if leaf.contains("|") {
+        got.push(leaf)
+      }
+    }
+  }
+  expect(got.sort()) == ["|a=1", "|level=INFO", "|msg=m", "|time=<now>", "g1,g2,g3|d=4", "g1,g2,g4|h=7", "g1,g2|c=3", "g1,g2|e=5", "g1,g2|f=6", "g1,g2|i=8", "g1|b=2"].sort()
+}
+
+// log/slog's ReplaceAttr uses (go1.26.11 handler_test.go's removeKeys and
+// the package example): dropping the time, renaming a built-in, and
+// redacting a field, in JSON and text
+test "replace drops, renames and redacts attributes in JSON and text (decision 0799)" uses stdio {
+  let rep = fn(gs: List[Str], k: Str, v: Value) -> (Str, Value)? {
+    match k {
+      "time" => None
+      "msg" => Some(("message", v))
+      "password" => Some((k, Value.Str("REDACTED")))
+      _ => Some((k, v))
+    }
+  }
+  let c: Chan[Str] = Chan.new(8)
+  configure_handler(json_handler(func_sink(fn(l: Str) { c.send(l) }), replace: Some(rep)))
+  info("login", {"user": "ann", "password": "hunter2"})
+  configure_handler(text_handler(func_sink(fn(l: Str) { c.send(l) }), replace: Some(rep)))
+  info("login", {"user": "ann", "password": "hunter2"})
+  c.close()
+  var lines: List[Str] = []
+  while let Some(l) = c.recv() {
+    lines.push(l)
+  }
+  expect(lines) == ["{\"level\":\"INFO\",\"user\":\"ann\",\"password\":\"REDACTED\",\"message\":\"login\"}", "INFO user=ann password=REDACTED message=login"]
+}
+
+// go: TestNewMultiHandlerCopy
+// log/slog's TestNewMultiHandlerCopy (go1.26.11): changing the list given
+// to multi afterwards does not change the handlers it sends to (a List is
+// a value in Xo, so multi holds its own)
+test "multi keeps the handlers it was given when the list changes after, as Go's TestNewMultiHandlerCopy (decision 0799)" uses stdio {
+  let c: Chan[Str] = Chan.new(4)
+  var hs: List[Handler] = [text_handler(func_sink(fn(l: Str) { c.send(l) }))]
+  let m = multi(hs)
+  hs[0] = discard()
+  configure_handler(m)
+  info("test message")
+  c.close()
+  var lines: List[Str] = []
+  while let Some(l) = c.recv() {
+    lines.push(l.cut(" ").map(fn(p: (Str, Str)) -> Str { p.1 }) ?? l)
+  }
+  expect(lines) == ["INFO test message"]
+}
+
+// go: TestLogValue
+//   log.valuer (decision 0799) is tested by the golden
+//   internal/llvm/testdata/golden/log_valuer: a type a std test file
+//   declares is not reached through log.valuer's bound on the native
+//   backends (XO1201), while a program's own type is.
+
+// go: TestSetDefault
+// log/slog's TestSetDefault (go1.26.11): setting the default to itself
+// does not deadlock. configure_handler is SetDefault (decision 0799);
+// installing the handler already installed, between two records, keeps
+// logging. A deadlock fails the test through its timeout, as Go's
+// context timeout does.
+test "installing the installed handler again does not deadlock, as Go's TestSetDefault (decision 0799)" uses stdio {
+  let c: Chan[Str] = Chan.new(4)
+  let h = text_handler(func_sink(fn(l: Str) { c.send(l) }))
+  configure_handler(h)
+  info("A")
+  configure_handler(h)
+  info("B")
+  c.close()
+  var msgs: List[Str] = []
+  while let Some(l) = c.recv() {
+    msgs.push(l.split(" ").last() ?? l)
+  }
+  expect(msgs) == ["A", "B"]
+}
+
 // The rest, each naming the std/log function or option it needs:
 //
-// go: TestReplaceAttrGroups
-//   HandlerOptions.ReplaceAttr: std/log's handlers have no replace option.
 // go: TestJSONAndTextHandlersWithUnavailableSource
 //   HandlerOptions.AddSource and ReplaceAttr.
 // go: TestJSONAppendAttrValueSpecial
@@ -379,18 +511,11 @@ test "Record.with_fields adds fields and leaves the original as it was, as Go's 
 //   Go's encoding interfaces (TextMarshaler, flag.TextVar): Level.text
 //   and Level.parse are their Xo form (decision 0799), and their offset
 //   rows have no Xo level.
-// go: TestLevelVar TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarFlag TestLevelVarString
-//   LevelVar: the level is a configure argument, not a mutable value.
-// go: TestValueAny TestValueTime TestLogValue
+// go: TestValueAny TestValueTime
 //   Value.any and Go's time encoding (Xo's Value is an enum of its
-//   kinds); LogValuer comes in a later part of decision 0799.
+//   kinds).
 // go: TestRecordSource
 //   HandlerOptions.AddSource / Record.source: std/log records no source.
-// go: TestNewMultiHandlerCopy
-//   MultiHandler.copy: std/log's multi takes a List value.
-// go: TestSetDefault
-//   Default and SetDefault: std/log's configure_handler is the one
-//   installed handler (there is no default logger to set).
 // go: TestLogLoggerLevelForDefaultHandler TestLogLoggerLevelForHandlerWriter TestLogTextHandler TestNewLogLogger
 //   SetLogLoggerLevel, NewLogLogger, Logger.log and Logger.log_attrs:
 //   std/log has no bridge to the log package's Logger.

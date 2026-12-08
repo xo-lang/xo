@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+debug: REDACTED_TOKEN id=7 name=ann
+--- stderr
+<time> INFO login tok=REDACTED_TOKEN user.id=7 user.name=ann
+{"time":"<time>","level":"INFO","msg":"login","tok":"REDACTED_TOKEN","user":{"id":7,"name":"ann"}}

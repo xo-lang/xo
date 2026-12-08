@@ -1,3 +1,27 @@
+## 2026-12-07: feature: log.valuer and LogValuer (log/slog's LogValuer; task #1696, decision 0799)
+
+- Kind: feature (task #1696)
+- Added: `interface LogValuer { fn log_value(self) -> Value }` and `log.valuer(v)`, a field value written as v.log_value() by every handler (a secret redacted, a struct as a group of chosen fields); explicit at the call, where slog resolves it from the type (decision 0799's note)
+- Test: golden internal/llvm/testdata/golden/log_valuer (text, JSON and Debug text) on arm64 and LLVM; it caught the text format writing the encoding of a Str-valued valuer, fixed before landing; std/log's tests pass (20)
+- Shipped in: not yet released
+
+
+## 2026-12-07: feature: the handlers' replace option (log/slog's ReplaceAttr; task #1696, decision 0799)
+
+- Kind: feature (task #1696)
+- Added: text_handler's and json_handler's replace option: an effect free function given the enclosing group names, the key and the value of each attribute (the built-in time, level and msg first, with no groups, then each field leaf), returning the key and value to write or None to drop it; a built-in given a new key is written as a field (after the record's own, where Go keeps its place)
+- Test: slog's TestReplaceAttrGroups ported (the calls compared sorted: Go calls it for a logger's With fields at With time), and a drop, rename and redact case in JSON and text; std/log's tests pass (19)
+- Shipped in: not yet released
+
+
+## 2026-12-07: feature: LevelVar and the handlers' level_var option (task #1696, decision 0799)
+
+- Kind: feature (task #1696)
+- Added: log.level_var and LevelVar (log/slog's LevelVar: level, set, text, parse_set; copies share one atomic cell), and text_handler's and json_handler's level_var option, read per record; setting it moves the call sites' guard to the installed handler's new lowest level, so a record it now takes is not dropped before the handler is asked
+- Test: slog's TestLevelVar, TestLevelVarMarshalText, TestLevelVarAppendText, TestLevelVarString and TestLevelVarFlag ported as one test (a handler made with it follows each change from the next record); std/log's tests pass (17)
+- Shipped in: not yet released
+
+
 ## 2026-12-07: feature: Level text and parse, discard, Value text, kind and equality, Record.with_fields (task #1696, decision 0799)
 
 - Kind: feature (task #1696)

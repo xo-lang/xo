@@ -121,6 +121,17 @@ pub fn set_handler(a: Int, min: Int) -> Int {
   old
 }
 
+/// Sets the call sites' guard to min (1 to 5) while a handler is
+/// installed: a LevelVar a handler reads changed (decision 0799), so the
+/// lowest level it takes moved after set_handler computed it.
+pub fn set_guard(min: Int) {
+  hlock()
+  if has_handler() {
+    rt.slot_store[Int](rt.static_word(WORDS), LEVEL, min, RELEASE)
+  }
+  hunlock()
+}
+
 /// Removes the handler; its list's address, whose count the caller gives
 /// back (0 for none).
 pub fn clear_handler() -> Int {

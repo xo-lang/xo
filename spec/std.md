@@ -3368,6 +3368,8 @@ fields under a name: text writes dotted keys, JSON a nested object.
 ```
 struct Group {}
 pub fn group(fields: Map[Str, Debug]) -> Group                 // a field value
+pub interface LogValuer { fn log_value(self) -> Value }
+pub fn valuer[T: LogValuer](v: T) -> Valued                    // a field value: v.log_value(), resolved at the call (decision 0799)
 fn (l: Logger) with_group(name: Str) -> Logger                 // later fields go under name
 ```
 
@@ -3416,7 +3418,8 @@ pub fn stderr_sink(out: Stdio) -> Sink[stdio]        // also stdout_sink
 pub fn file_sink(f: File) -> Sink[fs.write]
 pub fn conn_sink(c: Conn) -> Sink[net.dial]
 pub fn func_sink[fx: Effects](f: fn(Str) uses fx) -> Sink[fx]
-pub fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info) -> Handler[fx]   // also json_handler
+pub fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info, level_var: LevelVar? = None, replace: (fn(List[Str], Str, Value) -> (Str, Value)?)? = None) -> Handler[fx]   // also json_handler; level_var read per record; replace is slog's ReplaceAttr: (groups, key, value) to (key, value), None drops (decision 0799)
+pub fn level_var(l: Level = Level.Info) -> LevelVar   // log/slog's LevelVar: level(), set(l), text(), parse_set(s); copies share one cell
 pub fn multi[fx: Effects](hs: List[Handler[fx]]) -> Handler[fx]
 pub fn level_range[fx: Effects](h: Handler[fx], min: Level, max: Level) -> Handler[fx]
 pub fn dropped() -> Int uses log
