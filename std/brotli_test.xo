@@ -2578,15 +2578,21 @@ test "as google/brotli: changed streams (cuts, bit flips, window bits, trailing 
   expect(cli.entries().sort()) == CLI_VERDICTS
 }
 
-test "as google/brotli: encodes at quality 0 to 11 and window 10 to 24 are Go's bytes, which the CLI decodes, within 2% of the CLI's size" {
+/// The enc rows at qualities lo to hi: Go's bytes (length and sha), and
+/// those over 2% larger than the CLI's.
+fn enc_check(lo: Int, hi: Int) -> (Int, List[(Str, Int, Int)]) {
   var over: List[(Str, Int, Int)] = []
   var original = ("", b"")
-  let rows = gg_rows("enc")
-  for f in rows {
+  var n = 0
+  for f in gg_rows("enc") {
+    let q = Int.parse(f[2]) ?? -1
+    if q < lo || q > hi {
+      continue
+    }
+    n += 1
     if original.0 != f[1] {
       original = (f[1], gg_original(f[1]))
     }
-    let q = Int.parse(f[2]) ?? -1
     let w = Int.parse(f[3]) ?? -1
     let got = encode(original.1, q, w)
     expect((f[1], q, w, got.len(), gg_sha(got))) == (f[1], q, w, Int.parse(f[5]) ?? -1, f[6])
@@ -2595,8 +2601,41 @@ test "as google/brotli: encodes at quality 0 to 11 and window 10 to 24 are Go's 
       over.push((f[1], q, w))
     }
   }
-  expect(rows.len()) == ENC_ROWS
-  expect(over) == ENC_OVER
+  (n, over)
+}
+
+fn enc_over(lo: Int, hi: Int) -> List[(Str, Int, Int)] { ENC_OVER.filter(fn(x) { x.1 >= lo && x.1 <= hi }) }
+
+// The encode rows split by quality (task #1804): as one test the 2428
+// encodes took 84 to 131 s of real time on a loaded linux/arm64 host
+// running every std module (xo test's limit is 1 minute a test); 10 and 11
+// are most of the time.
+test "as google/brotli: the enc rows are every quality 0 to 11 and window 10 to 24" {
+  var qs: Map[Int, Int] = {}
+  for f in gg_rows("enc") {
+    let q = Int.parse(f[2]) ?? -1
+    qs[q] = (qs.get(q) ?? 0) + 1
+  }
+  expect(gg_rows("enc").len()) == ENC_ROWS
+  expect(qs.keys().sort()) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+test "as google/brotli: encodes at quality 0 to 9 are Go's bytes, which the CLI decodes, within 2% of the CLI's size" {
+  let (n, over) = enc_check(0, 9)
+  expect(n > 0) == true
+  expect(over) == enc_over(0, 9)
+}
+
+test "as google/brotli: encodes at quality 10 are Go's bytes, which the CLI decodes, within 2% of the CLI's size" {
+  let (n, over) = enc_check(10, 10)
+  expect(n > 0) == true
+  expect(over) == enc_over(10, 10)
+}
+
+test "as google/brotli: encodes at quality 11 are Go's bytes, which the CLI decodes, within 2% of the CLI's size" {
+  let (n, over) = enc_check(11, 11)
+  expect(n > 0) == true
+  expect(over) == enc_over(11, 11)
 }
 
 // verdicts of the mut rows: Go's answer, then the CLI's
