@@ -5197,3 +5197,67 @@ test "a 3xx without a Location is returned, not followed, as Go's TestClientRedi
     expect((resp.status, resp.header("Location") == None)) == (302, true)
   }
 }
+
+/// The request a loopback server saw: method, path, Content-Type,
+/// Content-Length and body (Go's recordingTransport, over loopback).
+fn record_request(req: http.Request) -> http.Response {
+  let ct = req.header("Content-Type") ?? "-"
+  let cl = req.header("Content-Length") ?? "-"
+  http.text(200, "${req.method} ${req.path} ${ct} ${cl} ${req.body.to_str_lossy()}")
+}
+
+// net/http's TestGetRequestFormat (go1.26.11, task #1652 part 29): a GET
+// is a GET of the URL given, with no body.
+test "a client GET sends the method and URL with no body, as Go's TestGetRequestFormat" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", record_request)
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).get("http://${h.addr()}/").or_fault("get")
+    expect(resp.body.to_str_lossy()) == "GET / - - "
+  }
+}
+
+// net/http's TestPostRequestFormat (go1.26.11): a POST of a JSON body
+// carries its Content-Type and a Content-Length of the body's size.
+test "a client POST sends its Content-Type and Content-Length, as Go's TestPostRequestFormat" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", record_request)
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let body = "{\"key\":\"value\"}"
+    let req = http.new_request("POST", "http://${h.addr()}/", body: body.bytes()).with_header("Content-Type", "application/json")
+    let resp = http.client(os.net).send(req).or_fault("send")
+    expect(resp.body.to_str_lossy()) == "POST / application/json ${body.len()} ${body}"
+  }
+}
+
+// net/http's TestPostFormRequestFormat (go1.26.11): a form POST is
+// urlencoded in the order the values were set, with that Content-Type
+// and length, and the server's form() reads it back.
+test "a form POST is urlencoded with its Content-Type and length, as Go's TestPostFormRequestFormat" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    let f = req.form().or_fault("form")
+    let rec = record_request(req).body.to_str_lossy()
+    http.text(200, "${rec} | foo=${f.all("foo")} bar=${f.get("bar") ?? "-"}")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    var form = url.values()
+    form.set("foo", "bar")
+    form.add("foo", "bar2")
+    form.set("bar", "baz")
+    let enc = form.encode()
+    let req = http.new_request("POST", "http://${h.addr()}/", body: enc.bytes()).with_header("Content-Type", "application/x-www-form-urlencoded")
+    let resp = http.client(os.net).send(req).or_fault("send")
+    expect(enc.len()) == "foo=bar&foo=bar2&bar=baz".len()
+    expect(resp.body.to_str_lossy()) == "POST / application/x-www-form-urlencoded ${enc.len()} ${enc} | foo=[\"bar\", \"bar2\"] bar=baz"
+  }
+}
