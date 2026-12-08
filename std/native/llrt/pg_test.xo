@@ -2374,3 +2374,28 @@ test "a refused connection string does not print its password" {
 // and parameter stay Text (pgx's pgtype.Bits round trips
 // TestBitsCodecBit and TestBitsCodecVarbit); a Bits type would be the
 // work, not a driver change.
+
+// Not planned, with the missing piece named: std/sql reads no environment
+// and no file, and declares no pool of connection-string options.
+//   - no ConnStringAllowedKeys option (the parser accepts a fixed key set):
+//     TestParseConfigConnStringAllowedKeys,
+//     TestParseConfigAllowedKeysMultiHostImplicitPort,
+//     TestParseConfigAllowedKeysSSLAlias
+//   - no OS-user lookup (the user is required in the string):
+//     TestParseConfigDoesNotLookUpOSUserWhenUserAndPassfileExplicit,
+//     TestParseConfigDoesNotLookUpOSUserWhenUserAndPasswordExplicit,
+//     TestParseConfigStillLooksUpOSUserWhenNeeded,
+//     TestParseConfigOSUserLookupFailureStillErrorsWhenActuallyNeeded
+//   - no home-directory TLS defaults:
+//     TestParseConfigHomeDirTLSDefaultsSurviveExplicitUserAndPassword,
+//     TestParseConfigHomeDirTLSDefaultsDropOldGatedBehavior,
+//     TestParseConfigHomeDirLookupFailureDoesNotCrash
+//   - no PG* environment, pgpass or service file:
+//     TestParseConfigEnvLibpq, TestParseConfigReadsPgPassfile,
+//     TestParseConfigReadsPgServiceFile,
+//     TestParseConfigReadsDefaultServiceFileFromAppDataOnWindows,
+//     TestParseConfigPrefersAppDataServiceFileOnWindows,
+//     TestParseConfigFallsBackToHomeDirServiceFileOnWindows
+//   - no min/max_protocol_version fields: TestParseConfigProtocolVersion
+//   - channel_binding is accepted as a key and ignored, so no binding
+//     modes: TestParseConfigChannelBinding
