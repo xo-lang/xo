@@ -1,0 +1,55 @@
+# Which std module owns each Go test of a package several modules port
+# (task #1785). Without a row a package's tests count under every module
+# that maps it (gotestparity's owner rule), so package net's ~180 tests
+# counted three times, under std/netip, std/udp and std/dns. Each line:
+# GO_PACKAGE TEST_GLOB std/MODULE; a test goes to the first line whose
+# glob (path.Match) matches its name, so specific lines come first and a
+# package's last line is its catch-all. std/prelude owns the Net
+# capability (dial, listen, TCP, Unix sockets, deadlines); gotestparity
+# leaves std/prelude out unless -prelude.
+
+# UDP and packet sockets
+net *UDP* std/udp
+net *Multicast* std/udp
+net TestPacketConn* std/udp
+net TestConnAndPacketConn std/udp
+net TestReadFromTimeout* std/udp
+net TestWriteToTimeout std/udp
+net TestListenPacketError std/udp
+
+# name resolution
+net *Lookup* std/dns
+net *Resolver* std/dns
+net TestResolve*Addr std/dns
+net *DNS* std/dns
+net TestAddrList* std/dns
+net TestAddrLookupOrder std/dns
+net TestRFC6724* std/dns
+net *Hosts* std/dns
+net *Conf* std/dns
+net TestErrorForOriginalNameWhenSearching std/dns
+net TestNilResolverLookup std/dns
+net TestConcurrentPreferGoResolversDial std/dns
+net TestDialGoogle std/dns
+
+# addresses
+net TestCIDRMask std/netip
+net TestIPMask* std/netip
+net TestIPNet* std/netip
+net TestNetworkNumberAndMask std/netip
+net TestIPAddrFamily std/netip
+net TestIPAddrScope std/netip
+net TestParse* std/netip
+net TestSplitHostPort* std/netip
+net TestJoinHostPort* std/netip
+net TestIPString* std/netip
+net TestIPEqual std/netip
+net TestIPMarshal* std/netip
+net TestIPv4 std/netip
+net TestIPv6 std/netip
+net TestIPObject* std/netip
+net TestMarshalEmptyIP std/netip
+net TestDialNetipInvalidRaddr std/netip
+
+# everything else: the Net capability
+net * std/prelude

@@ -524,3 +524,16 @@ it. Ranked by how many of the five hit the gap:
 | 10 | Public RSA and ECDSA verify, big integers | 1 of 5 | crypto/rsa, crypto/ecdsa, math/big |
 | 11 | UUID | 1 of 5 | google/uuid |
 | 12 | Int to text in other bases, Float math, embed, XML, client IP parsing | 1 of 5 each | strconv, math, embed, encoding/xml, net/netip |
+
+## Go test parity: split packages (task #1785, 2026-12-08)
+
+`go run ./scripts/gotestparity` counts a Go package's tests under every
+std module that maps it, unless `scripts/stdaudit/testsplit.txt` splits
+the package: lines `PKG GLOB std/MODULE`, first match wins, a catch-all
+`*` last. Package net is split: UDP and packet sockets to std/udp, name
+resolution to std/dns, address and mask tests to std/netip, the rest
+(dial, listen, TCP, Unix, deadlines) to std/prelude's Net capability,
+which shows only with `-prelude`. Before the split net's ~180 tests
+counted under std/netip, std/udp and std/dns at once (175 missing each);
+after, 9, 24 and 32, plus 110 under std/prelude.
+Test: `go test ./scripts/gotestparity`. Last verified: 2026-12-08.

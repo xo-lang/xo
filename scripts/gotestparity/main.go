@@ -16,6 +16,10 @@
 // module and version of the packages outside Go's standard library. A
 // package of the standard library is found in GOROOT at the path whose last
 // element is the row's key, and its version is the toolchain's.
+// A package several modules port (package net: std/udp, std/dns, std/netip
+// and the prelude's Net capability) splits its tests by
+// scripts/stdaudit/testsplit.txt, `PKG GLOB std/MODULE`, first match
+// wins, so each test counts under one module (task #1785).
 //
 // A Test* function counts as a parity row only when it tests exported API:
 // one of the words of its name (TestDecodeFile: Decode, File) names an
@@ -39,6 +43,7 @@ import (
 	"go/token"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -82,6 +87,8 @@ func main() {
 	must(err)
 
 	covered := coveredNames(*root)
+	split, err := testSplit(filepath.Join(*root, "scripts", "stdaudit", "testsplit.txt"))
+	must(err)
 
 	rows := map[string]*row{}
 	for _, p := range pkgs {
@@ -108,6 +115,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gotestparity: %s: %v\n", p.path, err)
 		}
 		for _, t := range tests {
+			// a package several modules port: each test counts once,
+			// under the module testsplit.txt names (task #1785)
+			if own := split.owner(p.path, t.name); own != "" && own != p.mod {
+				continue
+			}
 			t.exported = isExportedTest(t.name, exp)
 			if !t.exported && !covered[t.name] {
 				if *verbose {
@@ -151,6 +163,49 @@ func main() {
 		fmt.Printf("%-20s %6d %6d %8d %8d  %s (%s)\n", r.mod, r.tests, r.covered, r.missTests, r.missCases,
 			strings.Join(r.pkgs, " "), strings.Join(vs, ", "))
 	}
+}
+
+// splitRule is one testsplit.txt line: a Go package's tests whose name
+// matches glob belong to mod.
+type splitRule struct{ glob, mod string }
+
+// splits maps a Go import path to its ordered rules.
+type splits map[string][]splitRule
+
+// testSplit reads scripts/stdaudit/testsplit.txt (`PKG GLOB std/MODULE`).
+func testSplit(file string) (splits, error) {
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	s := splits{}
+	for i, line := range strings.Split(string(text), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) != 3 || !strings.HasPrefix(f[2], "std/") {
+			return nil, fmt.Errorf("%s:%d: want PKG GLOB std/MODULE: %q", file, i+1, line)
+		}
+		if _, err := path.Match(f[1], ""); err != nil {
+			return nil, fmt.Errorf("%s:%d: %v", file, i+1, err)
+		}
+		s[f[0]] = append(s[f[0]], splitRule{f[1], f[2]})
+	}
+	return s, nil
+}
+
+// owner is the module that owns pkg's test name: the first matching
+// rule's, or "" when pkg has no rules or none match (the test counts
+// under every module that maps pkg).
+func (s splits) owner(pkg, name string) string {
+	for _, r := range s[pkg] {
+		if ok, _ := path.Match(r.glob, name); ok {
+			return r.mod
+		}
+	}
+	return ""
 }
 
 // out runs a command and returns its trimmed stdout.
