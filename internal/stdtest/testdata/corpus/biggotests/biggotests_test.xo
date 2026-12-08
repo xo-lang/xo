@@ -3698,6 +3698,36 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatText", "fsettext", "64 default 120 5 0", "0x0.00000p+00"),
 	// go: TestFloatText
 	("TestFloatText", "fsettext", "64 default 120 5 1024.0", "0x1.00000p+10"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "+Inf", "18446744073709551615 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "-0", "0 Exact"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "-1", "0 Above"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "-1e-1000", "0 Above"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "-Inf", "0 Above"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "0", "0 Exact"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "1", "1 Exact"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "1.000000000000000000001", "1 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "12345.0", "12345 Exact"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "12345.000000000000000000001", "12345 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "18446744073709551615", "18446744073709551615 Exact"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "18446744073709551615.000000000000000000001", "18446744073709551615 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "18446744073709551616", "18446744073709551615 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "1e-1000", "0 Below"),
+	// go: TestFloatUint64
+	("TestFloatUint64", "fuint64", "1e10000", "18446744073709551615 Below"),
 	// go: TestInt64
 	("TestInt64", "op", "toint -1 0 0", "-1"),
 	// go: TestInt64
@@ -25074,6 +25104,18 @@ fn bg_run(kind: Str, input: Str) -> Str {
 		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
 		let (f, acc) = x.to_float()
 		"${f.to_bits()} ${acc}"
+	} else if kind == "fuint64" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		if x.is_inf() {
+			if x.signbit() { "0 Above" } else { "18446744073709551615 Below" }
+		} else {
+			let max = big.parse("18446744073709551615", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Above"
+				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

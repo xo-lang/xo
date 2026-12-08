@@ -170,6 +170,7 @@ func main() {
 	add(floatConversions(dir))
 	add(intMethodTables(dir))
 	add(expAndFill(dir))
+	add(floatUint64(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -423,6 +424,16 @@ func expAndFill(dir string) testKind {
 			out = append(out, struct{ test, kind, in string }{"TestFillBytes", "ifill",
 				fmt.Sprintf("%s %d", z.Text(10), n)})
 		}
+	}
+	return out
+}
+
+// floatUint64 ports float_test.go's TestFloatUint64: each text, and Go's
+// Uint64 value and accuracy.
+func floatUint64(dir string) testKind {
+	var out testKind
+	for _, r := range inlineTable(dir, "float_test.go", "TestFloatUint64") {
+		out = append(out, struct{ test, kind, in string }{"TestFloatUint64", "fuint64", str(r, "x")})
 	}
 	return out
 }
@@ -1465,6 +1476,18 @@ fn bg_run(kind: Str, input: Str) -> Str {
 		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
 		let (f, acc) = x.to_float()
 		"${f.to_bits()} ${acc}"
+	} else if kind == "fuint64" {
+		let x = big.parse_float(input, 0, 1000).or_fault("the case's float")
+		if x.is_inf() {
+			if x.signbit() { "0 Above" } else { "18446744073709551615 Below" }
+		} else {
+			let max = big.parse("18446744073709551615", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Above"
+				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

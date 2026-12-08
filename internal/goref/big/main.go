@@ -604,6 +604,10 @@ func answer(kind string, in string) string {
 		// TEXT: makeFloat(TEXT).Float64(), as "BITS ACC"
 		x, acc := fmake(in).Float64()
 		return fmt.Sprintf("%d %s", math.Float64bits(x), acc)
+	case "fuint64":
+		// TEXT: makeFloat(TEXT).Uint64(), as "N ACC"
+		u, acc := fmake(in).Uint64()
+		return fmt.Sprintf("%d %s", u, acc)
 	case "icmpabs":
 		// A B: a.CmpAbs(b)
 		f := strings.Fields(in)
