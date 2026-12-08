@@ -1797,3 +1797,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [codegen-negative-names-dead-symbol.md](codegen-negative-names-dead-symbol.md): a codegen negative naming a symbol never emitted passes forever; 12 helper negatives were dead under `xo asm --fn`; every xo_ negative now needs a positive twin (task #1698)
 - [agent-refs-runtime-file-keys.md](agent-refs-runtime-file-keys.md): `xo refs` at a std/native position said "not a file of the checked program" (task #1708).
 - [http-change-needs-network-goldens.md](http-change-needs-network-goldens.md): a std/http connection change gated on stdfast alone left http_client_keepalive's want.txt stale (#1712); run TestGoldenRun -run 'http_' on arm64 too
+- [evidence-refused-lease-reads-old-result.md](evidence-refused-lease-reads-old-result.md): a stdproven run refused by the 2-lease cap (rc 5) left the committed evidence, which a batch summary printed as a pass; check the commit line (task #1558).
