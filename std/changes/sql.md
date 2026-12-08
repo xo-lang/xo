@@ -1,3 +1,13 @@
+## 2026-12-08: security: a malformed connection string no longer prints its password (task #1719)
+
+- Kind: security (task #1719)
+- Found by: pgx v5.11.0's TestParseConfigErrorsRedactQueryCredentials, ported into std/native/llrt/pg_test.xo
+- Fixed: a refused URI whose '@' splits the userinfo (`postgres://a@user:secret@host/db`) left the secret in the port text, and config's "invalid port" error printed it; a password or sslpassword query parameter's value could reach the message the same way. config's parse and port errors now redact them as pgconn's ParseConfigError does: the userinfo password, and a password or sslpassword query value, each in the spelling the user wrote, with percent-decoded keys recognized (`pgwire.uri_decode` is public for that). The keyword/value form is redacted too (`password=...`, quoted or not), though its parser's own errors name only keys today
+- Test: the 12 strings of pgconn's redaction corpus plus two keyword/value cases assert the displayed error holds neither `supersecret` nor `secretpart`
+- Note: a malformed URI and a failed connect's error in a log, not a query result; the 0.60.0 seed is not held for it (lead decision)
+- Shipped in: not yet released
+
+
 ## 2026-12-08: test: the mysql-diff server behaviors go-sql-driver's tests check (task #1719)
 
 - Kind: test (task #1719)

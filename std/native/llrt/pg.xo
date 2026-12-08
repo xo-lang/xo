@@ -127,6 +127,53 @@ fn redact(dsn: Str, msg: Str) -> Str {
       }
     }
   }
+  redact_kv(dsn, out)
+}
+
+/// The keyword/value form's passwords removed from an error's text: the
+/// value of a password or sslpassword pair, quoted or not, as written.
+fn redact_kv(conn: Str, msg: Str) -> Str {
+  var out = msg
+  let b = conn.bytes()
+  var i = 0
+  let n = b.len()
+  while i < n {
+    while i < n && b[i] == 32 { i += 1 }
+    let ks = i
+    while i < n && b[i] != 61 && b[i] != 32 { i += 1 }
+    let key = b[ks..i].to_str() ?? ""
+    while i < n && b[i] == 32 { i += 1 }
+    if i < n && b[i] == 61 {
+      i += 1
+      while i < n && b[i] == 32 { i += 1 }
+      let vs = i
+      if i < n && b[i] == 39 {
+        i += 1
+        while i < n {
+          if b[i] == 92 && i + 1 < n {
+            i += 2
+          } else if b[i] == 39 {
+            i += 1
+            break
+          } else {
+            i += 1
+          }
+        }
+      } else {
+        while i < n && b[i] != 32 { i += 1 }
+      }
+      let val = b[vs..i].to_str() ?? ""
+      if (key == "password" || key == "sslpassword") && !val.is_empty() {
+        out = out.replace(val, "xxxxx")
+        if val.len() >= 2 && val.starts_with("'") && val.ends_with("'") {
+          let inner = val[1..val.len() - 1]
+          if !inner.is_empty() {
+            out = out.replace(inner, "xxxxx")
+          }
+        }
+      }
+    }
+  }
   out
 }
 

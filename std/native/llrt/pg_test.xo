@@ -1771,6 +1771,9 @@ test "a refused connection string does not print its password" {
     "postgres://host/db?options=-cfoo@bar&password=supersecret&sslmode=invalid",
     "postgres://user:supersecret@host:5432/db?tag=x@y&password=secretpart&sslmode=invalid",
     "postgres://a@user:supersecret:secretpart@host/db",
+    // the keyword/value form: an unterminated quoted value
+    "user=jack password=supersecret host='x",
+    "user=jack password='supersecret host=x",
   ]
   for dsn in dsns {
     let msg = match config(dsn) {
