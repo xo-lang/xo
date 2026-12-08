@@ -5678,3 +5678,41 @@ test "a gzip or GZIP body is decoded, as Go's TestTransportContentEncodingCaseIn
     }
   }
 }
+
+// net/http's TestTransportEmptyMethod (go1.26.11, task #1652 part 40): an
+// empty method is sent as GET.
+test "an empty method is sent as GET, as Go's TestTransportEmptyMethod" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", record_request)
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let resp = http.client(os.net).send(http.new_request("", "http://${h.addr()}/")).or_fault("send")
+    expect(resp.body.to_str_lossy().starts_with("GET / ")) == true
+  }
+}
+
+// net/http's TestTransportNoHost (go1.26.11): a URL with no host fails
+// before any dial. The text differs: Go parses "http:///" and its
+// Transport says "http: no Host in request URL"; std's new_request
+// refuses the URL first ("invalid URL: absolute URL required"), and
+// dump_request_out gives Go's text.
+test "a URL with no host fails before a dial, as Go's TestTransportNoHost" uses net {
+  match http.client(os.net).send(http.new_request("GET", "http:///")) {
+    Ok(_) => fault("a request with no host was sent")
+    Err(e) => expect("${e}".contains("absolute URL required")) == true
+  }
+}
+
+// net/http's TestTransportIgnores408 (go1.26.11): a 408 the server sends
+// after a complete response does not spoil that response.
+test "a stray 408 after a response is ignored, as Go's TestTransportIgnores408" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { raw_server(l, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 408 bye\r\n".bytes()) })
+    let resp = http.client(os.net).get("http://${l.addr()}/").or_fault("get")
+    expect((resp.status, resp.body.to_str_lossy())) == (200, "ok")
+    l.close()
+  }
+}
