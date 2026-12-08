@@ -45,6 +45,7 @@ test "a websocket client on FakeNet reaches http.server's upgrade route" {
 // compared host names only, so a page on another port of the same host
 // (cookies are not scoped by port) opened the socket; gorilla v1.5.3
 // compares the Origin's host and port to r.Host and answers 403.
+// go: TestCheckSameOrigin
 test "an Origin on another port of the same host is refused, as gorilla's checkSameOrigin" {
   var r = http.router()
   r.handle("GET /ws", fn(req) { upgrade(req, echo) })
@@ -257,14 +258,75 @@ test "on_close runs in place of the automatic close reply, as gorilla's SetClose
   }
 }
 
+// go: TestIsWebSocketUpgrade
 test "is_upgrade checks Connection and Upgrade, as gorilla's IsWebSocketUpgrade" {
   expect(is_upgrade(http.new_request("GET", "/", {"Connection": "keep-alive, Upgrade", "Upgrade": "WebSocket"}))) == true
   expect(is_upgrade(http.new_request("GET", "/", {"Connection": "keep-alive", "Upgrade": "websocket"}))) == false
   expect(is_upgrade(http.new_request("GET", "/", {"Connection": "upgrade"}))) == false
 }
 
+// go: TestDialBadScheme
+test "dial refuses a URL that is not ws or wss, as gorilla's TestDialBadScheme" {
+  match dial(os.net, "http://127.0.0.1:9/") {
+    Ok(c) => {
+      c.close().ignore_err("closing")
+      fault("dial of an http URL succeeded")
+    }
+    Err(e) => expect(e.display()) == "websocket: malformed ws or wss URL"
+  }
+  match dial(os.net, "127.0.0.1:9") {
+    Ok(c) => {
+      c.close().ignore_err("closing")
+      fault("dial of a bare host succeeded")
+    }
+    Err(e) => expect(e.display()) == "websocket: malformed ws or wss URL"
+  }
+}
+
+// go: TestDialBadOrigin
+test "dial gets 403 for an Origin the server refuses, as gorilla's TestDialBadOrigin" {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    match dial(os.net, "ws://${addr}/ws", headers: {"Origin": "bad"}) {
+      Ok(c) => {
+        c.close().ignore_err("closing")
+        fault("dial with a bad Origin succeeded")
+      }
+      Err(WsErr.Handshake(status: _, msg: _)) => expect(true) == true
+      Err(e) => fault("dial with a bad Origin: ${e.display()}")
+    }
+  }
+}
+
+// go: TestDialBadHeader
+test "dial refuses the headers gorilla reserves, as gorilla's TestDialBadHeader" {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    for name in ["Upgrade", "Connection", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Protocol"] {
+      match dial(os.net, "ws://${addr}/ws", headers: {"Origin": "bad", name: "bad"}) {
+        Ok(c) => {
+          c.close().ignore_err("closing")
+          fault("dial with the reserved header ${name} succeeded")
+        }
+        Err(_) => {}
+      }
+    }
+  }
+}
+
 // gorilla's TestJoinMessages: the messages read through join in chunks
 // of 1 to 7 bytes, with and without a term, are the messages joined.
+// go: TestJoinMessages
 test "join reads messages as one stream, as gorilla's JoinMessages" {
   let msgs = ["a", "bc", "def", "ghij", "klmno", "0", "12", "345", "6789"]
   var r = http.router()

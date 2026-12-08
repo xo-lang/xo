@@ -1,5 +1,19 @@
 # std/websocket changes
 
+## 2026-12-08: test: the dial refusals, subprotocol-free handshake and origin checks as gorilla's (task #1731)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1731 (Go unit-test parity: 1 of 33 tests named, 32 missing)
+- Go reference: gorilla/websocket v1.5.3's TestDialBadScheme, TestDialBadOrigin, TestDialBadHeader,
+  TestIsWebSocketUpgrade, TestCheckSameOrigin and TestJoinMessages
+- Test: std/websocket_test.xo (30 tests, --std-module=websocket --real), passing on arm64 and LLVM;
+  gotestparity now reports 7 of 34 tests named (27 missing, 37 cases)
+- Skipped, with reasons: gorilla's unexported helpers (hostPortNoPort, equalASCIIFold,
+  tokenListContainsValue, isValidChallengeKey, parseExtensions, the mask and bufio internals) and its
+  Go-only API (JSON helpers, CloseError types, panics, the Dialer's proxy/TLS/context options,
+  Subprotocols' header parser), none of which std/websocket exports
+
 ## 2026-12-06: test: the hostile-server property draws the wire harness's cases; TestWsFuzz retired (task #1603)
 
 - Kind: test
