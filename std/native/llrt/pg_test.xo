@@ -11,6 +11,7 @@ use std/time
 use std/testing
 use native/llrt/pgwire
 use std/task
+use std/uuid
 // pgtype v5.11.0's codec tests are live round trips through a server
 // (pgxtest.RunValueRoundTrip), not tables: their value classes now run
 // against a real PostgreSQL in scripts/pgdiff/cases.txt (bool both ways and
@@ -2207,6 +2208,21 @@ test "a fake server: an interval parameter echoed back decodes to the text sent"
     let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
     let st = db.prepare("SELECT $1")?
     let sent = sql.interval(sql.Interval{months: 14, days: -3, micros: 5000001})
+    expect(st.query_one([sent])?.value("a")?) == sent
+    st.close()
+    s.cancel()
+  }
+}
+
+// go: TestUUIDCodec
+test "a fake server: a uuid parameter echoed back decodes to the text sent" {
+  let l = os.net.listen("db.test:5432")?
+  let echo: Mutex[List[Bytes]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_echo_server(echo, 2950)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable")?
+    let st = db.prepare("SELECT $1")?
+    let sent = sql.uuid(uuid.parse("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11").ok() ?? fault("uuid"))
     expect(st.query_one([sent])?.value("a")?) == sent
     st.close()
     s.cancel()
