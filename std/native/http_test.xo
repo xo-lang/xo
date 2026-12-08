@@ -4658,6 +4658,72 @@ test "a streamed body's write past its Content-Length fails and the client reads
   }
 }
 
+// net/http's TestH12_ServerEmptyContentLength (go1.26.11
+// clientserver_test.go): a Content-Type set to "" is sent empty and the
+// body is not sniffed; the head's lines but Date are Go's, read on the
+// wire (Connection: close)
+test "an empty Content-Type is sent empty, not sniffed, as Go's TestH12_ServerEmptyContentLength" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) { http.text(200, "<html><body>hi</body></html>").with_header("Content-Type", "") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = os.net.dial(h.addr()).or_fault("dial")
+    c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".bytes()).or_fault("write")
+    var text = ""
+    while !wire_complete(text) {
+      match c.read(4096) {
+        Ok(Some(b)) => text = text + b.to_str_lossy()
+        _ => break
+      }
+    }
+    c.close()
+    var lines: List[Str] = []
+    for line in text.split("\r\n") {
+      if !line.starts_with("Date:") {
+        lines.push(line)
+      }
+    }
+    expect(lines) == ["HTTP/1.1 200 OK", "Content-Type: ", "Content-Length: 28", "Connection: close", "", "<html><body>hi</body></html>"]
+  }
+}
+
+// net/http's TestServerUndeclaredTrailers (go1.26.11
+// clientserver_test.go): trailers set after the head went out, none
+// declared in a Trailer header, reach the client as trailers and never
+// as headers
+test "undeclared trailers set after a flush arrive as trailers, not headers, as Go's TestServerUndeclaredTrailers" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      w.set_trailer("Foo", "Baz")
+      w.flush()?
+      w.set_trailer("Foo", "Baz2")
+      w.set_trailer("Bar", "Quux")
+    }).with_header("Foo", "Bar")
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let st = http.client(os.net).open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open")
+    let _ = st.read_all().or_fault("body")
+    var hs: List[Str] = []
+    for (k, v) in st.head().headers {
+      if k != "Date" && k != "Content-Type" {
+        hs.push("${k}=${v}")
+      }
+    }
+    var ts: List[Str] = []
+    for (k, v) in st.trailers() {
+      ts.push("${k}=${v}")
+    }
+    expect(hs.sort()) == ["Foo=Bar"]
+    expect(ts) == ["Bar=Quux", "Foo=Baz, Baz2"]
+  }
+}
+
 // net/http's TestClientRedirectTypes (go1.26.11 client_test.go): the
 // method the client follows a redirect with: 301, 302 and 303 turn a
 // POST, PUT, DELETE or unknown method into GET (HEAD stays HEAD); 307
