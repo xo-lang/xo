@@ -196,41 +196,109 @@ test "many records write in linear time (scaling guard: text)" uses (clock, log,
   expect(os.clock.now() - start < 2s) == true
 }
 
+test "as log/slog's TestDefaultHandle: message, preformatted attrs and groups" {
+  let ab: Map[Str, Debug] = {"a": 1, "b": "two"}
+  expect(text_lines(fn() { info("message") })) == ["<time> INFO message"]
+  expect(text_lines(fn() { info("message", ab) })) == ["<time> INFO message a=1 b=two"]
+  expect(text_lines(fn() { with({"pre": 0}).info("message", ab) })) == ["<time> INFO message pre=0 a=1 b=two"]
+  expect(text_lines(fn() {
+    info("message", {"a": 1, "g": group({"b": 2, "h": group({"c": 3}), "d": 4}), "e": 5})
+  })) == ["<time> INFO message a=1 g.b=2 g.h.c=3 g.d=4 e=5"]
+  expect(text_lines(fn() { with({"pre": 0}).with_group("s").info("message", ab) })) == ["<time> INFO message pre=0 s.a=1 s.b=two"]
+  expect(text_lines(fn() {
+    with({"p1": 1}).with_group("s1").with({"p2": 2}).with_group("s2").info("message", ab)
+  })) == ["<time> INFO message p1=1 s1.p2=2 s1.s2.a=1 s1.s2.b=two"]
+}
+
+test "as log/slog's TestSecondWith: a second with does not corrupt the first" {
+  let logger = with({"app": "playground", "role": "tester", "data_version": 2})
+  let app = logger.with({"type": "log"})
+  let _ = logger.with({"type": "metric"})
+  expect(text_lines(fn() { app.info("foo") })) == ["<time> INFO foo app=playground role=tester data_version=2 type=log"]
+}
+
+test "as log/slog's TestHandlerEnabled and TestMultiHandler: handler levels and multi's any-enabled rule" {
+  let drop = fn(l: Str) {}
+  configure_handler(text_handler(func_sink(drop), level: Level.Warn))
+  expect(enabled(Level.Debug)) == false
+  expect(enabled(Level.Info)) == false
+  expect(enabled(Level.Warn)) == true
+  expect(enabled(Level.Error)) == true
+  configure_handler(multi([json_handler(func_sink(drop), level: Level.Warn), text_handler(func_sink(drop), level: Level.Debug)]))
+  expect(enabled(Level.Debug)) == true
+  expect(enabled(Level.Info)) == true
+  configure_handler(multi([json_handler(func_sink(drop), level: Level.Warn), text_handler(func_sink(drop), level: Level.Error)]))
+  expect(enabled(Level.Info)) == false
+  expect(enabled(Level.Error)) == true
+}
+
+test "as log/slog's TestLoggerError: an err field beside the others" {
+  expect(text_lines(fn() { error("msg", {"err": "EOF", "a": 1}) })) == ["<time> ERROR msg err=EOF a=1"]
+}
+
+test "as log/slog's TestTextHandler: a quoted key holding = and a quote" {
+  expect(text_lines(fn() { info("m", {"x = y": "qu\"o"}) })) == ["<time> INFO m \"x = y\"=\"qu\\\"o\""]
+}
+
 // Go's log and log/slog tests (go1.26.11), as scripts/gotestparity counts
-// them. Ported, each run by the tests above or by the loggotests corpus
+// them. Ported, each run by a test above or by the loggotests corpus
 // (internal/stdtest/testdata/corpus/loggotests, scripts/loggotests; its
 // rows compare slog's JSONHandler lines byte for byte):
 // go: TestJSONAndTextHandlers
 // go: TestEmptyGroup
 // go: TestHandlerEnabled
+// go: TestMultiHandler
 // go: TestJSONHandler
 // go: TestTextHandler
 // go: TestTextHandlerPreformatted
-// go: TestMultiHandler
+// go: TestDefaultHandle
+// go: TestSecondWith
+// go: TestAttrs
+// go: TestRecordAttrs
+// go: TestAnyValue
+// go: TestLoggerNoOps
+// go: TestLoggerError
 //
-// The rest, with the reason std/log has no surface for them:
+// The rest, each naming the std/log function or option it needs:
 //
-// go: TestReplaceAttrGroups TestJSONAndTextHandlersWithUnavailableSource TestDiscardHandler TestJSONAppendAttrValueSpecial
-//   std/log has no ReplaceAttr, source option, discarding handler or NaN
-//   spelling (its Value is an enum).
-// go: TestAttrNoAlloc TestValueNoAlloc TestAnyLevelAlloc TestTextHandlerAlloc
-//   Go allocation counts.
-// go: TestDefaultHandle TestSetDefault TestSecondWith TestNewMultiHandlerCopy TestNonNewLogger TestSetAttrs TestLogLoggerLevelForDefaultHandler TestLogLoggerLevelForHandlerWriter TestNewLogLogger TestLoggerNoOps TestLoggerError
-//   the package-global logger, defaults and copies; std/log's Logger is its
-//   own (the tests above cover it).
-// go: TestLevelString TestLevelVar TestLevelMarshalJSON TestLevelMarshalText TestLevelAppendText TestLevelParse TestLevelParseError TestLevelFlag TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarFlag TestLevelVarString
-//   std/log's Level is an enum with four values, no text form, parser or
-//   flag.
+// go: TestReplaceAttrGroups
+//   HandlerOptions.ReplaceAttr: std/log's handlers have no replace option.
+// go: TestJSONAndTextHandlersWithUnavailableSource
+//   HandlerOptions.AddSource and ReplaceAttr.
+// go: TestDiscardHandler
+//   DiscardHandler: std/log's func_sink still counts as enabled.
+// go: TestJSONAppendAttrValueSpecial
+//   the "!ERROR:..." spelling for NaN and Inf; std/log's Value has no NaN
+//   spelling and its json_handler leaves errors to the JSON writer.
 // go: TestWriteTimeRFC3339
-//   the handler's time member: std/log's test world writes its own clock
-//   (masked to T in the corpus).
-// go: TestAttrs TestRecordAttrs TestRecordSource TestAliasingAndClone
-//   slog.Record's storage; std/log's Record is its own.
-// go: TestKindString TestValueEqual TestValueString TestAnyValue TestValueAny TestLogValue TestValueTime
-//   slog.Value's storage and conversions, not a handler's lines; std/log's
-//   Value enum's text is pinned in the fuzz corpus.
-// go: TestLogTextHandler
-//   slog's bridge to the log package's Logger; std/log has none.
+//   appendRFC3339Millis: the handlers read the test world's clock and
+//   take no per-record time.
+// go: TestAttrNoAlloc TestValueNoAlloc TestAnyLevelAlloc TestTextHandlerAlloc
+//   testing.AllocsPerRun counts; the allocation budget is Go's.
+// go: TestLevelString TestLevelMarshalJSON TestLevelMarshalText TestLevelAppendText TestLevelParse TestLevelParseError TestLevelFlag
+//   Level.text and Level.parse: std/log's Level is a four-value enum with
+//   no text, JSON or flag form.
+// go: TestLevelVar TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarFlag TestLevelVarString
+//   LevelVar: the level is a configure argument, not a mutable value.
+// go: TestKindString TestValueEqual TestValueString TestValueAny TestLogValue TestValueTime
+//   Value.eq, Value.text, Value.any, Value.time and LogValuer: std/log's
+//   Value is an enum whose text the handlers write.
+// go: TestRecordSource
+//   HandlerOptions.AddSource / Record.source: std/log records no source.
+// go: TestAliasingAndClone
+//   Record.clone: std/log's Record holds its fields in a Map value, so
+//   there is no aliased storage to clone.
+// go: TestNewMultiHandlerCopy
+//   MultiHandler.copy: std/log's multi takes a List value.
+// go: TestSetAttrs
+//   Record.add: std/log's record fields are a Map, so odd keys and
+//   "!BADKEY" cannot arise.
+// go: TestSetDefault
+//   Default and SetDefault: std/log's configure_handler is the one
+//   installed handler (there is no default logger to set).
+// go: TestLogLoggerLevelForDefaultHandler TestLogLoggerLevelForHandlerWriter TestLogTextHandler TestNewLogLogger
+//   SetLogLoggerLevel, NewLogLogger, Logger.log and Logger.log_attrs:
+//   std/log has no bridge to the log package's Logger.
 // go: TestDefault TestOutput TestNonNewLogger TestOutputRace TestFlagAndPrefixSetting TestEmptyPrintCreatesLine
-//   the log package's Logger (flags, prefix, Output); std/log is the slog
-//   shape, not that one.
+//   log.Logger with SetFlags, SetPrefix and Output: std/log is the slog
+//   shape, not the log package's Logger.

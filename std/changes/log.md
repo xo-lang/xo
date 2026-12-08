@@ -1,3 +1,12 @@
+## 2026-12-06: test: log parity pass 2, 14 ported and 42 skip-cited by missing function (task #1693)
+
+- Kind: test (task #1693)
+- Ported: the handler cases std/log can answer, each as a test over its handlers: TestDefaultHandle's message/preformatted/group chains, TestSecondWith, TestHandlerEnabled's level matrix, TestMultiHandler's any-enabled rule, TestLoggerError's err field, TestTextHandler's quoted key with "=" and a quote, and, already carried, TestJSONAndTextHandlers, TestEmptyGroup, TestJSONHandler's no-ReplaceAttr line, TestTextHandlerPreformatted, TestAttrs and TestRecordAttrs (through the preformatted and value-kind rows), TestAnyValue's scalar mappings, and TestLoggerNoOps (the empty with and with_group rows)
+- Skipped: the other 42, each cite naming what it needs: ReplaceAttr, AddSource/Record.source, DiscardHandler, the !ERROR spelling, allocation counts, Level.text/Level.parse (std's Level is a four-value enum) and LevelVar, Value.eq/Value.text/Value.any/Value.time/LogValuer, Record.clone and Record.add, MultiHandler.copy, Default/SetDefault, SetLogLoggerLevel/NewLogLogger/Logger.log/Logger.log_attrs, appendRFC3339Millis, and the log package's Logger (flags, prefix, Output)
+- Test: gotestparity -module log: 56 of 56 named, 0 tests and 0 cases missing; std/log's tests pass (10 passed, 1 skipped without --real)
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: Go's log and log/slog tests named, and duration/time rows (task #1686)
 
 - Kind: test (task #1686)
