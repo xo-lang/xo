@@ -5813,6 +5813,19 @@ replacement rules hold the private values:
   every object with all 130 patterns, 9,855 s). It finds gitleaks on
   PATH or in `$HOME/go/bin`, and stops before the rewrite when there is
   none. Test: `publish_inc_test.sh`. Last verified: 2026-12-07.
+  Purity is incremental too (task #1807, owner 2026-12-08: a prepare took
+  about 23 minutes, 586 s of it purity over the 231 commits since the
+  last public push and every tag). A passing prepare records in
+  `../xo-publish/.git/xo-publish/verified` the public main and tags it
+  checked, a key over the rules, purity.py, fileinfo.py and the removed
+  paths, and the time of the last full check. The next prepare checks
+  purity only for the commits after that main and the tags not recorded,
+  and only when that main is an ancestor of the new one and the key is
+  the same; otherwise the old scope. `publish.sh prepare --full` (or
+  `XO_PUBLISH_FULL_CHECK=1`) checks every object and commit, and so does
+  a prepare whose last full check is over `XO_PUBLISH_FULL_DAYS` (7) days
+  old. Test: `publish_verified_test.sh` (a secret or an impure commit in
+  the new range still fails). Last verified: 2026-12-08.
   Standing (owner, 2026-11-10): an agent runs it every day or two, and
   when a site change needs a file on public main, and tells the lead
   "prepare passed: public main X"; the owner then pushes.
