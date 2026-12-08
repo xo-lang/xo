@@ -3420,6 +3420,11 @@ pub fn text_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info) -> Ha
 pub fn multi[fx: Effects](hs: List[Handler[fx]]) -> Handler[fx]
 pub fn level_range[fx: Effects](h: Handler[fx], min: Level, max: Level) -> Handler[fx]
 pub fn dropped() -> Int uses log
+pub fn discard() -> Handler                          // enabled for no level (log/slog's DiscardHandler; decision 0799)
+fn (l: Level) text() -> Str                          // DEBUG, INFO, WARN, ERROR; also its Display (decision 0799)
+fn (static: Level) parse(s: Str) -> Level ! LevelErr // a name in any case; an offset (INFO+2) is an error (owner, xw #780)
+fn (r: Record) with_fields(fields: Map[Str, Debug]) -> Record   // log/slog's Record.AddAttrs
+fn (v: Value) text() -> Str                          // also kind() (slog's Kind names) and equal(other) (decision 0799)
 enum Value { Str(s: Str), Int(n: Int), UInt(n: UInt64), Float(f: Float), Bool(b: Bool), Time(t: Time), Dur(d: Duration), Any(text: Str), Group(fields: Map[Str, Value]) }
 ```
 

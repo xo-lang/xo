@@ -50,6 +50,10 @@ fn json_handler[fx: Effects](out: Sink[fx], level: Level = Level.Info) -> Handle
 fn multi[fx: Effects](hs: List[Handler[fx]]) -> Handler[fx]
 /// h's records from min to max only (per level sinks).
 fn level_range[fx: Effects](h: Handler[fx], min: Level, max: Level) -> Handler[fx]
+/// A handler that writes nothing and is enabled for no level (log/slog's
+/// DiscardHandler; decision 0799), so log calls under it evaluate no
+/// arguments (decision 0558).
+fn discard() -> Handler
 /// How many lines the built-in handlers' sinks failed to write.
 fn dropped() -> Int uses log
 
@@ -77,6 +81,21 @@ enum Level {
   Warn
   Error
 }
+/// The level's text as the handlers write it: DEBUG, INFO, WARN, ERROR
+/// (log/slog's Level.String; decision 0799). Its Display is the same.
+fn (l: Level) text() -> Str
+fn (l: Level) display() -> Str
+/// The level named s, case blind (log/slog's Level.UnmarshalText;
+/// decision 0799): debug, info, warn or error. Level is a four-value
+/// enum (owner, xw #780), so an offset such as INFO+2 is an error, as is
+/// any other text.
+fn (static: Level) parse(s: Str) -> Level ! LevelErr
+/// Why Level.parse refused its text (log/slog's
+/// `slog: level string "X": unknown name`).
+struct LevelErr {
+  msg: Str
+}
+fn (e: LevelErr) display() -> Str
 
 enum Format {
   Text
@@ -98,6 +117,11 @@ struct Record {
   /// C): what a handler encodes (JSON numbers, OpenTelemetry attributes).
   values: Map[Str, Value] = {}
 }
+/// The record with fields added after its own (log/slog's Record.AddAttrs;
+/// decision 0799), a field of the same name replaced: for a handler that
+/// adds fields before it passes a record on. A Record is a value, so the
+/// original keeps its fields (Record.Clone's purpose).
+fn (r: Record) with_fields(fields: Map[Str, Debug]) -> Record
 
 /// A field's value as its static type made it at the call (decision 0617
 /// C, log/slog's Value): numbers, booleans, times and durations as
@@ -117,6 +141,15 @@ enum Value {
   /// the order they were given.
   Group(fields: Map[Str, Value])
 }
+/// The value's text as the text handler writes it (log/slog's
+/// Value.String; decision 0799): a group's members dotted.
+fn (v: Value) text() -> Str
+/// The value's kind as log/slog's Kind.String names it: Any, Bool,
+/// Duration, Float64, Int64, String, Time, Uint64, Group.
+fn (v: Value) kind() -> Str
+/// Whether two values are equal (log/slog's Value.Equal): the same kind
+/// and value, a group's members compared in order.
+fn (v: Value) equal(other: Value) -> Bool
 
 /// A field value that groups fields under the field's key (log/slog's
 /// Group, decision 0678): `log.info("served", {"req": log.group({"method":

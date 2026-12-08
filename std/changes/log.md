@@ -1,3 +1,11 @@
+## 2026-12-07: feature: Level text and parse, discard, Value text, kind and equality, Record.with_fields (task #1696, decision 0799)
+
+- Kind: feature (task #1696)
+- Added: Level.text and Level.parse (log/slog's Level.String and UnmarshalText; Level stays a four-value enum, so an offset such as INFO+2 is an error, owner xw #780), LevelErr, log.discard (DiscardHandler: enabled for no level, so arguments are not evaluated), Value.text, Value.kind and Value.equal (slog's Value.String, Kind.String and Value.Equal), Record.with_fields (Record.AddAttrs)
+- Test: slog's TestLevelString, TestLevelParse, TestLevelParseError, TestKindString, TestValueEqual, TestValueString, TestDiscardHandler, TestSetAttrs and TestAliasingAndClone ported (their offset and pointer rows have no Xo form); std/log's tests pass (16)
+- Shipped in: not yet released
+
+
 ## 2026-12-06: test: log parity pass 2, 14 ported and 42 skip-cited by missing function (task #1693)
 
 - Kind: test (task #1693)

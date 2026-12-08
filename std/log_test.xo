@@ -259,14 +259,114 @@ test "as log/slog's TestTextHandler: a quoted key holding = and a quote" {
 // go: TestLoggerNoOps
 // go: TestLoggerError
 //
+// go: TestLevelString
+// log/slog's TestLevelString (go1.26.11): each level's text; the offset
+// rows (ERROR+2, INFO+1, DEBUG-2...) have no Xo level (decision 0799,
+// owner xw #780: Level is a four-value enum). Display is the same text.
+test "a level's text is slog's name, as Go's TestLevelString (decision 0799)" {
+  let got = [Level.Debug, Level.Info, Level.Warn, Level.Error].map(fn(l: Level) -> Str { "${l.text()} ${l}" })
+  expect(got) == ["DEBUG DEBUG", "INFO INFO", "WARN WARN", "ERROR ERROR"]
+}
+
+// go: TestLevelParse TestLevelParseError
+// log/slog's TestLevelParse and TestLevelParseError (go1.26.11): a level
+// name in any case parses; an unknown name says so; an offset (INFO+87,
+// Error-18, INFO+, ERROR+23x) is an error here, as Level has no offsets
+// (decision 0799), where Go parses the well formed ones
+test "a level parses from its name in any case and refuses offsets, as Go's TestLevelParse (decision 0799)" {
+  let show = fn(s: Str) -> Str {
+    match Level.parse(s) {
+      Ok(l) => l.text()
+      Err(e) => if e.msg.contains("unknown name") { "unknown name" } else if e.msg.contains("no offsets") { "no offsets" } else { e.msg }
+    }
+  }
+  let ins = ["DEBUG", "INFO", "WARN", "ERROR", "debug", "iNfo", "", "dbg", "INFO+87", "Error-18", "Error-8", "INFO+", "INFO-", "ERROR+23x"]
+  expect(ins.map(show)) == ["DEBUG", "INFO", "WARN", "ERROR", "DEBUG", "INFO", "unknown name", "unknown name", "no offsets", "no offsets", "no offsets", "no offsets", "no offsets", "no offsets"]
+  expect(Level.parse("warn").is_ok()) == true
+}
+
+// go: TestKindString TestValueEqual TestValueString
+// log/slog's TestKindString, TestValueEqual and TestValueString
+// (go1.26.11): a value's kind name, its text, and equality: every value
+// of Go's list equals itself and no other (the two AnyValue pointers and
+// the zero Value have no Xo form; groups compare members in order)
+test "values have slog's kinds, text and equality, as Go's TestValueEqual (decision 0799)" {
+  let t0 = Time.from_unix_nanos(0)
+  let vals: List[Value] = [
+    Value.Int(1),
+    Value.Int(2),
+    Value.Float(3.5),
+    Value.Float(3.7),
+    Value.Bool(true),
+    Value.Bool(false),
+    Value.Time(t0),
+    Value.Time(Time.from_unix_nanos(978404645000000000)),
+    Value.Group({"b": Value.Bool(true), "i": Value.Int(3)}),
+    Value.Group({"b": Value.Bool(true), "i": Value.Int(4)}),
+    Value.Group({"b": Value.Bool(true), "j": Value.Int(4)}),
+    Value.Dur(3s),
+    Value.Dur(2s),
+    Value.Str("foo"),
+    Value.Str("fuu"),
+    Value.Any("x"),
+    Value.UInt(7),
+  ]
+  var bad: List[Str] = []
+  var i = 0
+  for v1 in vals {
+    var j = 0
+    for v2 in vals {
+      if v1.equal(v2) != (i == j) {
+        bad.push("${i} ${j}")
+      }
+      j += 1
+    }
+    i += 1
+  }
+  expect(bad) == []
+  expect(Value.Group({}).kind()) == "Group"
+  expect(vals.map(fn(v: Value) -> Str { v.kind() })) == ["Int64", "Int64", "Float64", "Float64", "Bool", "Bool", "Time", "Time", "Group", "Group", "Group", "Duration", "Duration", "String", "String", "Any", "Uint64"]
+  expect([Value.Int(1).text(), Value.Bool(true).text(), Value.Str("foo").text(), Value.Group({"b": Value.Bool(true), "i": Value.Int(3)}).text()]) == ["1", "true", "foo", "b=true i=3"]
+}
+
+// go: TestDiscardHandler
+// log/slog's TestDiscardHandler (go1.26.11): every call under discard
+// writes nothing, and (decision 0558) evaluates no argument
+test "discard writes nothing and evaluates no argument, as Go's TestDiscardHandler (decision 0799)" uses stdio {
+  let c: Chan[Int] = Chan.new(16)
+  let arg = fn() -> Int {
+    let _ = c.try_send(1)
+    1
+  }
+  configure_handler(discard())
+  info("msg", {"a": arg(), "b": 2})
+  debug("bg", {"a": arg()})
+  warn("w", {"dur": 3s})
+  error("bad", {"a": arg()})
+  with({"x": 1}).info("info", {"a": group({"i": arg()})})
+  expect((enabled(Level.Error), c.try_recv().is_some())) == (false, false)
+}
+
+// go: TestSetAttrs TestAliasingAndClone
+// log/slog's Record.AddAttrs and Record.Clone (go1.26.11): with_fields
+// adds after the record's own fields, a field of the same name replaced;
+// the original Record keeps its fields (a Record is a value, so there is
+// no aliased storage for Clone to copy). Odd key counts and !BADKEY
+// cannot arise from a Map.
+test "Record.with_fields adds fields and leaves the original as it was, as Go's TestAliasingAndClone (decision 0799)" {
+  let r0 = Record{level: Level.Info, msg: "m", fields: {"a": "1"}, module: "", values: {"a": Value.Int(1)}}
+  let r1 = r0.with_fields({"b": 2, "a": "x"})
+  let r2 = r1.with_fields({"c": true})
+  expect((r0.fields, r1.fields, r2.fields)) == ({"a": "1"}, {"a": "x", "b": "2"}, {"a": "x", "b": "2", "c": "true"})
+  expect((r2.values.get("c") ?? Value.Int(0)).equal(Value.Bool(true))) == true
+}
+
 // The rest, each naming the std/log function or option it needs:
 //
 // go: TestReplaceAttrGroups
 //   HandlerOptions.ReplaceAttr: std/log's handlers have no replace option.
 // go: TestJSONAndTextHandlersWithUnavailableSource
 //   HandlerOptions.AddSource and ReplaceAttr.
-// go: TestDiscardHandler
-//   DiscardHandler: std/log's func_sink still counts as enabled.
 // go: TestJSONAppendAttrValueSpecial
 //   the "!ERROR:..." spelling for NaN and Inf; std/log's Value has no NaN
 //   spelling and its json_handler leaves errors to the JSON writer.
@@ -275,24 +375,19 @@ test "as log/slog's TestTextHandler: a quoted key holding = and a quote" {
 //   take no per-record time.
 // go: TestAttrNoAlloc TestValueNoAlloc TestAnyLevelAlloc TestTextHandlerAlloc
 //   testing.AllocsPerRun counts; the allocation budget is Go's.
-// go: TestLevelString TestLevelMarshalJSON TestLevelMarshalText TestLevelAppendText TestLevelParse TestLevelParseError TestLevelFlag
-//   Level.text and Level.parse: std/log's Level is a four-value enum with
-//   no text, JSON or flag form.
+// go: TestLevelMarshalJSON TestLevelMarshalText TestLevelAppendText TestLevelFlag
+//   Go's encoding interfaces (TextMarshaler, flag.TextVar): Level.text
+//   and Level.parse are their Xo form (decision 0799), and their offset
+//   rows have no Xo level.
 // go: TestLevelVar TestLevelVarMarshalText TestLevelVarAppendText TestLevelVarFlag TestLevelVarString
 //   LevelVar: the level is a configure argument, not a mutable value.
-// go: TestKindString TestValueEqual TestValueString TestValueAny TestLogValue TestValueTime
-//   Value.eq, Value.text, Value.any, Value.time and LogValuer: std/log's
-//   Value is an enum whose text the handlers write.
+// go: TestValueAny TestValueTime TestLogValue
+//   Value.any and Go's time encoding (Xo's Value is an enum of its
+//   kinds); LogValuer comes in a later part of decision 0799.
 // go: TestRecordSource
 //   HandlerOptions.AddSource / Record.source: std/log records no source.
-// go: TestAliasingAndClone
-//   Record.clone: std/log's Record holds its fields in a Map value, so
-//   there is no aliased storage to clone.
 // go: TestNewMultiHandlerCopy
 //   MultiHandler.copy: std/log's multi takes a List value.
-// go: TestSetAttrs
-//   Record.add: std/log's record fields are a Map, so odd keys and
-//   "!BADKEY" cannot arise.
 // go: TestSetDefault
 //   Default and SetDefault: std/log's configure_handler is the one
 //   installed handler (there is no default logger to set).

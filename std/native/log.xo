@@ -841,6 +841,92 @@ fn level_range[fx: Effects](h: log.Handler[fx], min: log.Level, max: log.Level) 
 
 fn dropped() -> Int { logstate.dropped() }
 
+// decision 0799 (task #1696): log/slog's Level text and parsing,
+// DiscardHandler, Value's text, kind and equality, Record.AddAttrs
+
+fn level_text(l: log.Level) -> Str { level_name(rank(l)) }
+
+fn level_display(l: log.Level) -> Str { level_name(rank(l)) }
+
+fn level_parse(s: Str) -> log.Level ! log.LevelErr {
+  match s.to_lower() {
+    "debug" => Ok(log.Level.Debug)
+    "info" => Ok(log.Level.Info)
+    "warn" => Ok(log.Level.Warn)
+    "error" => Ok(log.Level.Error)
+    _ => Err(log.LevelErr{msg: if s.contains("+") || s.contains("-") { "slog: level string \"${s}\": std/log levels are DEBUG, INFO, WARN and ERROR, with no offsets (decision 0799)" } else { "slog: level string \"${s}\": unknown name" }})
+  }
+}
+
+fn levelerr_display(e: log.LevelErr) -> Str { e.msg }
+
+struct DiscardHandler {}
+
+fn (h: DiscardHandler) enabled(_level: log.Level) -> Bool { false }
+
+fn (h: DiscardHandler) handle(_r: log.Record) {}
+
+fn discard() -> log.Handler { DiscardHandler{} }
+
+fn record_with_fields(r: log.Record, fields: Map[Str, Debug]) -> log.Record {
+  let (fs, vs) = expand(fields)
+  var f2 = r.fields
+  var v2 = r.values
+  for (k, v) in fs {
+    f2[k] = v
+  }
+  for (k, v) in vs {
+    v2[k] = v
+  }
+  r with {fields: f2, values: v2}
+}
+
+fn value_text_of(v: log.Value) -> Str { value_text(v) }
+
+fn value_kind(v: log.Value) -> Str {
+  match v {
+    log.Value.Str(_) => "String"
+    log.Value.Int(_) => "Int64"
+    log.Value.UInt(_) => "Uint64"
+    log.Value.Float(_) => "Float64"
+    log.Value.Bool(_) => "Bool"
+    log.Value.Time(_) => "Time"
+    log.Value.Dur(_) => "Duration"
+    log.Value.Any(_) => "Any"
+    log.Value.Group(_) => "Group"
+  }
+}
+
+fn value_equal(a: log.Value, b: log.Value) -> Bool {
+  match (a, b) {
+    (log.Value.Str(x), log.Value.Str(y)) => x == y
+    (log.Value.Int(x), log.Value.Int(y)) => x == y
+    (log.Value.UInt(x), log.Value.UInt(y)) => x == y
+    (log.Value.Float(x), log.Value.Float(y)) => x == y
+    (log.Value.Bool(x), log.Value.Bool(y)) => x == y
+    (log.Value.Time(x), log.Value.Time(y)) => x == y
+    (log.Value.Dur(x), log.Value.Dur(y)) => x == y
+    (log.Value.Any(x), log.Value.Any(y)) => x == y
+    (log.Value.Group(x), log.Value.Group(y)) => {
+      if x.len() != y.len() {
+        return false
+      }
+      var xs: List[(Str, log.Value)] = []
+      for (k, v) in x { xs.push((k, v)) }
+      var i = 0
+      for (k, v) in y {
+        let (k0, v0) = xs[i]
+        if k0 != k || !value_equal(v0, v) {
+          return false
+        }
+        i += 1
+      }
+      true
+    }
+    _ => false
+  }
+}
+
 /// A record's line as configure writes it (format): text, or a JSON
 /// object (time, level, msg then the fields, as log/slog writes them) whose
 /// Int, UInt, Float and Bool values are
