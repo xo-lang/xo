@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (toolchain; task #1708): `xo refs FILE:LINE:COL` on a std/native or std/native/llrt file answers (it said "not a file of the checked program" from the checkout's root, and `xo def`/`xo type` did for an llrt file from any other directory).
 - Fix (std/time; task #1701): parse keeps the first nine digits of a fractional second and ignores the rest, as Go's time.Parse does (its TestParseFractionalSecondsLongerThanNineDigits); Parse("2021-09-29T16:04:33.0000000000Z") failed at the offset before, in both the civil and the stream layout parsers
 - Feature (std/log; task #1702, decision 0799): a field whose type implements `log.LogValuer` is written as its `log_value()` without `log.valuer(v)` (a type with its own Display text still needs it); its Debug text elsewhere is unchanged.
 - Feature (std/log; task #1696, decision 0799): `log.valuer(v)` and the LogValuer interface (log/slog's LogValuer): a field logged as its type's own log_value(), such as a redacted secret

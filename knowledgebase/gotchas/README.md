@@ -1795,3 +1795,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [debug-stop-in-inlined-callee-frame.md](debug-stop-in-inlined-callee-frame.md): a line breakpoint at an inlined call entry stopped in the callee frame; `p n` read the callee parameter (task #1682)
 - [short-skipped-tests-on-a-rotating-shard.md](short-skipped-tests-on-a-rotating-shard.md): tests skipped under -short ran only in ctier's rotating llvm shard 0 (every ~2.5 days) and Windows TestDebug only in the paused 8-hour tier; two release blockers reached the verify (task #1697)
 - [codegen-negative-names-dead-symbol.md](codegen-negative-names-dead-symbol.md): a codegen negative naming a symbol never emitted passes forever; 12 helper negatives were dead under `xo asm --fn`; every xo_ negative now needs a positive twin (task #1698)
+- [agent-refs-runtime-file-keys.md](agent-refs-runtime-file-keys.md): `xo refs` at a std/native position said "not a file of the checked program" (task #1708).

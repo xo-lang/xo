@@ -1474,6 +1474,49 @@ func TestAgentRuntimeRefs(t *testing.T) {
 	}
 }
 
+// TestAgentRefsNativePosition: refs of a position in a std/native file,
+// asked from the checkout's root, lists the uses in the runtime (task
+// #1708: the root's check never loads std/native, so `xo refs
+// std/native/log.xo:L:C` failed with "not a file of the checked program"
+// while def and type of the same position answered).
+func TestAgentRefsNativePosition(t *testing.T) {
+	t.Parallel()
+	std := xoStd()
+	root := filepath.Dir(std)
+	at := func(file, prefix, name string) string {
+		t.Helper()
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range strings.Split(string(src), "\n") {
+			if strings.HasPrefix(l, prefix) {
+				return fmt.Sprintf("%s:%d:%d", file, i+1, strings.Index(l, name)+1)
+			}
+		}
+		t.Fatalf("%s: no line starting %q", file, prefix)
+		return ""
+	}
+	for _, c := range []struct {
+		pos  string
+		want map[string]int // file base name: least references there
+	}{
+		{at(filepath.Join(std, "native", "log.xo"), "fn value_text(", "value_text"), map[string]int{"log.xo": 3}},
+		{at(filepath.Join(std, "native", "llrt", "pool.xo"), "pub fn park_wait(", "park_wait"), map[string]int{"pool.xo": 2, "tasks.xo": 1}},
+	} {
+		v := agentJSON(t, 0, "refs", "--dir="+root, c.pos)
+		got := map[string]int{}
+		for _, r := range v["references"].([]any) {
+			got[filepath.Base(r.(map[string]any)["file"].(string))]++
+		}
+		for f, n := range c.want {
+			if got[f] < n {
+				t.Errorf("refs %s: %d in %s, want at least %d (all: %v)", c.pos, got[f], f, n, got)
+			}
+		}
+	}
+}
+
 // TestAgentRefsOtherStd: refs in a std tree other than the one xo runs
 // with (a worktree's std, while xo is another checkout's bin/xo whose
 // std is bin/../std) lists the qualified calls too: the check reads the

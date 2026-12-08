@@ -198,6 +198,13 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
     pos_word = if cmd == "refs" && fp.starts_with("${root}/") { word_at(os, fp, line, col) } else { "" }
     if pos_word.is_empty() {
       dir = dir_of(fp)
+    } else if fp.contains("/std/native/") {
+      // a runtime file (std/native, std/native/llrt) is checked only with
+      // its own directory, never with a program at the root: refs of a
+      // position there search that directory, filtered by the word, as
+      // def and type do (task #1708; was "not a file of the checked
+      // program")
+      dir = dir_of(fp)
     }
   }
   // the std the check reads: the tree the directory is in when it is a
@@ -205,6 +212,14 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
   let std = agent_std(os, abs_of(cwd, dir))
   // the std and runtime modules a name refers to load with the program
   var preload = if a.target.is_empty() || position_of(a.target).is_some() { [] } else if cmd == "refs" { semantic.preloads_wide(os, std, a.target) } else { semantic.preloads_for(os, std, a.target) }
+  // a position in a runtime file (std/native/llrt/NAME.xo) loads its
+  // module, as a name there does (task #1708)
+  if let Some((file, _, _)) = position_of(a.target) {
+    let fp = abs_of(cwd, file)
+    if fp.starts_with("${std.trim_suffix("/")}/native/llrt/") && fp.ends_with(".xo") {
+      preload.push("native/llrt/${last_seg(fp).trim_suffix(".xo")}")
+    }
+  }
   // a dependency's module named by its local name (task #1516:
   // `xo doc azblob.Client` in a program that requires azblob but does not
   // import it): the xo.mod's require with that name
@@ -1039,7 +1054,18 @@ fn (var s: Session) at_position(os: Os, target: Str) -> Found ! Str {
     None => return Err("not FILE:LINE:COL: ${target}")
   }
   let p = abs_of(s.wd, file)
-  let f = s.file_at(p)
+  var f = s.file_at(p)
+  if f < 0 {
+    // a std file the check loaded as a module is keyed by its std path
+    // (std/log.xo), a runtime one (native/..., not is_std) by that path
+    // under the working directory (check_view_excluding): from any
+    // directory but the checkout's root, a position there missed (task
+    // #1708: llrt/pool.xo:L:C from cmd/xo was "not a file")
+    let k = std_key(s.std_dir, p)
+    if !k.is_empty() {
+      f = s.keys.get("std/" + k) ?? s.keys.get(abs_of(s.wd, "std/" + k)) ?? -1
+    }
+  }
   if f < 0 {
     return Err("${file}: not a file of the checked program")
   }
