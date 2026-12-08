@@ -5376,3 +5376,71 @@ test "an HTTP/1.1 204 keeps the connection, as Go's TestHTTP11KeepAlive204Respon
     conn.close()
   }
 }
+
+/// Writes raw to a fresh connection to addr and reads what comes back
+/// until the server closes or 2s pass without bytes.
+fn raw_exchange(n: Net, clock: Clock, addr: Str, raw: Str) -> Str uses (net.dial, clock) {
+  let conn = n.dial(addr).or_fault("dial")
+  conn.write(raw.bytes()).or_fault("write")
+  var got = BytesBuilder.new()
+  loop: while true {
+    conn.set_read_deadline(clock, Some(clock.now() + 2s))
+    match conn.read(65536) {
+      Ok(Some(b)) => got.write(b)
+      _ => break loop
+    }
+  }
+  conn.close()
+  got.freeze().to_str_lossy()
+}
+
+// net/http's TestTolerateCRLFBeforeRequestLine (go1.26.11, task #1652
+// part 33): stray CRLFs between pipelined requests are skipped, so both
+// requests are answered.
+test "stray CRLFs before a request line are skipped, as Go's TestTolerateCRLFBeforeRequestLine" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.text(200, "${req.method}") })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let got = raw_exchange(os.net, os.clock, h.addr(), "POST / HTTP/1.1\r\nHost: golang.org\r\nContent-Length: 3\r\n\r\nABC\r\n\r\nGET / HTTP/1.1\r\nHost: golang.org\r\nConnection: close\r\n\r\n")
+    expect(got.split("HTTP/1.1 200").len() - 1) == 2
+  }
+}
+
+// net/http's TestHTTP10ConnectionHeader (go1.26.11): an HTTP/1.0 reply has
+// no Connection field unless the request asked to keep the connection.
+test "an HTTP/1.0 reply names keep-alive only when asked, as Go's TestHTTP10ConnectionHeader" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.empty(200) })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let plain = raw_exchange(os.net, os.clock, h.addr(), "GET / HTTP/1.0\r\n\r\n")
+    expect((plain.starts_with("HTTP/1."), plain.to_lower().contains("\r\nconnection:"))) == (true, false)
+    let kept = raw_exchange(os.net, os.clock, h.addr(), "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+    expect(kept.to_lower().contains("\r\nconnection: keep-alive\r\n")) == true
+  }
+}
+
+// net/http's TestHTTP10KeepAlive204Response (go1.26.11): an HTTP/1.0 request
+// asking for keep-alive keeps the connection after a 204.
+test "an HTTP/1.0 keep-alive 204 keeps the connection, as Go's TestHTTP10KeepAlive204Response" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) { http.empty(204) })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let conn = os.net.dial(h.addr()).or_fault("dial")
+    for i in 0..2 {
+      conn.write("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n".bytes()).or_fault("write ${i}")
+      conn.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+      let got = (conn.read(4096).or_fault("read ${i}") ?? b"").to_str_lossy()
+      expect((i, got.contains(" 204 "))) == (i, true)
+    }
+    conn.close()
+  }
+}
