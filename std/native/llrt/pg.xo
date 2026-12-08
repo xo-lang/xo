@@ -709,7 +709,7 @@ fn text_param(v: sql.SqlValue) -> Str? {
     Integer(n) => Some("${n}")
     Text(s) => Some(s)
     Real(f) => Some(float_text(f))
-    Flag(b) => Some(if b { "true" } else { "false" })
+    Flag(b) => Some(if b { "t" } else { "f" })
     At(t) => Some(t.format_rfc3339())
     Blob(b) => Some("\\x" + b.to_hex())
     JsonText(s) => Some(s)
