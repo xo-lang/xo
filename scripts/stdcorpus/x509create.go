@@ -561,6 +561,14 @@ func ctGoInputs() (csrs, crls [][]byte) {
 	return csrs, crls
 }
 
+func ctCert(der []byte) *x509.Certificate {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
 func ctMust(b []byte, err error) []byte {
 	if err != nil {
 		panic(err)
@@ -616,6 +624,97 @@ func x509CreateCorpus() string {
 	// verification errors of each of Go's types, on chains made here
 	ctVerifyKinds(&o, keys["ed"])
 	ctPools(&o, keys)
+
+	// the verify-edge tests: roots and leaves built here with the corpus's
+	// deterministic rand and the P-256 key, then Go's Verify and
+	// VerifyHostname (TestVerifyEKURootAsLeaf,
+	// TestCertificateChainSignedByECDSA, TestVerifyBareWildcard)
+	type vedge struct {
+		name  string
+		der   []byte
+		roots [][]byte
+		kus   []x509.ExtKeyUsage
+		host  string
+		want  string
+	}
+	var edges []vedge
+	mk := func(t *x509.Certificate, parent *x509.Certificate, key crypto.Signer, pkey crypto.Signer) []byte {
+		return ctMust(x509.CreateCertificate(ctRand(), t, parent, pkey.Public(), key))
+	}
+	nb, na := time.Unix(1700000000, 0), time.Unix(1800000000, 0)
+	for _, tc := range []struct {
+		rootEKUs   []x509.ExtKeyUsage
+		verifyEKUs []x509.ExtKeyUsage
+	}{
+		{nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}},
+		{[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, nil},
+		{[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}},
+		{[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []x509.ExtKeyUsage{x509.ExtKeyUsageAny}},
+		{[]x509.ExtKeyUsage{x509.ExtKeyUsageAny}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}},
+		{[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}},
+	} {
+		t := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "root"},
+			NotBefore: nb, NotAfter: na, DNSNames: []string{"localhost"}, ExtKeyUsage: tc.rootEKUs}
+		der := mk(t, t, keys["ec"], keys["ec"])
+		c := ctCert((der))
+		pool := x509.NewCertPool()
+		pool.AddCert(c)
+		want := "chains 1"
+		if _, err := c.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: time.Unix(1705000000, 0), KeyUsages: tc.verifyEKUs}); err != nil {
+			want = "err " + err.Error()
+		}
+		edges = append(edges, vedge{name: "TestVerifyEKURootAsLeaf", der: der, roots: [][]byte{der}, kus: tc.verifyEKUs, want: want})
+	}
+	{
+		rootT := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "X"},
+			NotBefore: nb, NotAfter: na, IsCA: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, BasicConstraintsValid: true}
+		rootDER := mk(rootT, rootT, keys["ec"], keys["ec"])
+		root := ctCert((rootDER))
+		leafT := &x509.Certificate{SerialNumber: big.NewInt(42), Subject: pkix.Name{CommonName: "leaf"},
+			NotBefore: nb, NotAfter: na, KeyUsage: x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost"}}
+		leafDER := mk(leafT, root, keys["ec"], keys["ec"])
+		leaf := ctCert((leafDER))
+		pool := x509.NewCertPool()
+		pool.AddCert(root)
+		want := "chains 1"
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: time.Unix(1705000000, 0)}); err != nil {
+			want = "err " + err.Error()
+		}
+		edges = append(edges, vedge{name: "TestCertificateChainSignedByECDSA", der: leafDER, roots: [][]byte{rootDER}, want: want})
+	}
+	{
+		t := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"},
+			NotBefore: nb, NotAfter: na, DNSNames: []string{"*"}}
+		der := mk(t, t, keys["ec"], keys["ec"])
+		c := ctCert((der))
+		want := "host ok"
+		if err := c.VerifyHostname("label"); err != nil {
+			want = "err " + err.Error()
+		}
+		edges = append(edges, vedge{name: "TestVerifyBareWildcard", der: der, host: "label", want: want})
+	}
+	o.WriteString("\n/// (the Go test, the certificate, its roots, the key usages, a host name, Go's answer)\n")
+	o.WriteString("fn verify_edges() -> List[(Str, Bytes, List[Bytes], List[x509.ExtKeyUsage], Str, Str)] {\n  [\n")
+	for _, e := range edges {
+		var roots []string
+		for _, r := range e.roots {
+			roots = append(roots, xbytes(r))
+		}
+		var kus []string
+		for _, k := range e.kus {
+			n := "Other"
+			for name, v := range ctEKU {
+				if v == k {
+					n = name
+				}
+			}
+			kus = append(kus, "x509.ExtKeyUsage."+n)
+		}
+		fmt.Fprintf(&o, "    // go: %s\n    (%s, %s, [%s], [%s], %s, %s),\n",
+			e.name, xq(e.name), xbytes(e.der), strings.Join(roots, ", "), strings.Join(kus, ", "), xq(e.host), xq(e.want))
+	}
+	o.WriteString("  ]\n}\n")
 
 	// requests: Go's, for the parse rows and the byte equality of Xo's
 	o.WriteString("\n/// (name, key, request template, Go's request)\nfn requests() -> List[(Str, Str, x509.RequestTemplate, Bytes)] {\n  [\n")
@@ -1719,6 +1818,33 @@ test "add_cert_with_constraint is Go's AddCertWithConstraint in verify: the chai
   }
   expect(shown(bad)) == []
 }
+test "verify reads Go's edge chains and bare wildcards (task #1729)" {
+  var bad: List[Str] = []
+  for (name, der, root_ders, kus, host, want) in verify_edges() {
+    let c = x509.parse(der) ?? e => fault(e.display())
+    var got = ""
+    if host != "" {
+      got = match c.verify_hostname(host) {
+        Ok(_) => "host ok"
+        Err(e) => "err " + e.display()
+      }
+    } else {
+      var roots: List[x509.Certificate] = []
+      for r in root_ders {
+        roots.push(x509.parse(r) ?? e => fault(e.display()))
+      }
+      got = match c.verify(x509.VerifyOptions{roots: roots, at: Time.from_unix(1705000000), key_usages: kus}) {
+        Ok(cs) => "chains ${cs.len()}"
+        Err(e) => "err " + e.display()
+      }
+    }
+    if got != want {
+      bad.push("${name}:\n  got  ${got}\n  want ${want}")
+    }
+  }
+  expect(shown(bad)) == []
+}
+
 `)
 }
 
