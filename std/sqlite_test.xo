@@ -86,6 +86,8 @@ test "version is SQLite's x.y.z" {
   expect(v.starts_with("3.")) == true
 }
 
+// go: TestExtendedErrorCodes_Unique
+// go: TestExtendedErrorCodes_NotNull
 test "the storage classes, placeholders and the errors in memory" {
   let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")
   db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, score REAL, data BLOB, ok INTEGER CHECK (ok IN (0, 1)))").or_fault("create")
@@ -147,6 +149,7 @@ test "the amalgamation has FTS5, the percentile aggregates and the math function
   db.close().or_fault("close")
 }
 
+// go: TestExtendedErrorCodes_ForeignKey
 test "foreign keys with _fk, and a rolled back transaction leaves nothing" {
   let db = sql.open_driver(os.net, driver(os.fs), ":memory:?_fk=1", max_open: 1).or_fault("open")
   db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY)").or_fault("p")
