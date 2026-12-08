@@ -1,0 +1,219 @@
+// std/http Go parity, share 3 (task #1795; moved from xo-lang-2's #1652):
+// net/http client_test.go (18), transport_dial_test.go (11) and
+// clientconn_test.go (6). The rows below run std/http's client against an
+// in-process server (redirects, timeout, TLS verification and the TLS
+// connection state); the rest are cited with the reason.
+//
+// net/http/client_test.go: TestClientRedirects (a chain within
+// with_redirects and the stop past it), TestClientTimeout (a deadline
+// error), TestClientWithCorrectTLSServerName,
+// TestClientWithIncorrectTLSServerName, TestTransportUsesTLSConfigServerName
+// (with_roots, with_server_name, with_dial_addr) and
+// TestResponseSetsTLSConnectionState (ClientStream.tls_state) are the rows
+// below. Cited, with the reason:
+//   TestClientDoCanceledVsTimeout, TestClientPropagatesTimeoutToContext,
+//   TestClientTimeoutCancel, TestClientRedirectsContext: they cancel
+//   through a context; std has a request timeout (Request.with_timeout,
+//   Client timeout) and no cancellation handle.
+//   TestClientAltersCookiesOnRedirect, TestRedirectCookiesJar: the rows
+//   below run them through Client.with_jar and std/cookiejar.
+//   TestHostMismatchCookies: its second row relies on Go's TestJar storing
+//   under the request's Host field; std/cookiejar keys by the URL's host,
+//   and Request.with_host changes only the header, so the mismatch cannot
+//   be built (the domain rule itself is std/cookiejar's own tests).
+//   TestClientErrorWithRequestURI: Request has no RequestURI field (a
+//   value is sent by the client, never as an origin-form URI).
+//   TestClientWrites: it counts net.Conn Write calls through a custom
+//     dialer (Transport.Dial); the client has with_dial_addr, not a
+//     connection hook.
+//   TestClientInsecureTransport: its failing row is covered by the wrong
+//     name row below; the Go test also checks the error text names x509.
+//   TestClientCloseIdleConnections: the client has no
+//     CloseIdleConnections; idle connections end with the pool
+//     (with_max_idle_per_host keeps at most n).
+//   TestClientConnReserveAll, TestClientConnReserveAndConsume,
+//   TestClientConnReserveParallel, TestClientConnReserveRelease,
+//   TestClientConnRoundTripBlocks, TestTransportNewClientConnRoundTrip:
+//   no ClientConn object (grpc's shape); a call is Client.send/open and
+//   connections are the client pool's, with no Reserve or RoundTrip.
+//   TestTransportBodyReadError: a request body is Bytes or a BodyReader
+//     that a handler reads; a body whose Read errors mid-send has no
+//     counterpart (a Bytes body is complete).
+//
+// net/http/transport_dial_test.go: the transport pool's internals. std's
+// client pool is configured with with_max_idle_per_host,
+// with_idle_pings and with_h2_config; it exposes no dial, conn or pool
+// state, so these tests have no entry point:
+//   TestTransportPoolCancelRequestReusesConn,
+//   TestTransportPoolCancelRequestWithDisableKeepAlives: cancellation (no
+//     context handle).
+//   TestTransportPoolClosesConnsPastMaxIdleConnsPerHost,
+//   TestTransportPoolConnCannotReuseConnectionInUse,
+//   TestTransportPoolConnConnectionBecomesAvailableDuringDial,
+//   TestTransportPoolConnReusePriorConnection,
+//   TestTransportPoolConnectionBroken, TestTransportPoolDisableKeepAlives,
+//   TestTransportPoolMaxIdleConnsPerHostHTTP2,
+//   TestTransportPoolConnHTTP2Startup,
+//   TestTransportPoolConnHTTP2StrictMaxConcurrentRequests: they inspect
+//     the pool after a dial (in-use and available conns, the strict h2
+//     setting); std/http.H2Config carries the strict setting but the pool
+//     state it would prove is internal.
+use std/http
+use std/x509
+use std/crypto
+use std/base64
+use std/cookiejar
+
+/// A redirect chain within with_redirects is followed and one past the
+/// limit stops, as client_test.go's TestClientRedirects.
+// go: TestClientRedirects
+test "a redirect chain is followed within the limit and stops past it" uses (net) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) {
+    let n = Int.parse(req.query("n") ?? "0") ?? 0
+    if n < 15 {
+      http.redirect(req, "/?n=${n + 1}", 307)
+    } else {
+      http.text(200, "n=${n}")
+    }
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 10s)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let ok = c.with_redirects(20).get(base).or_fault("chain")
+    expect((ok.status, ok.body.to_str_lossy())) == (200, "n=15")
+    expect(c.get("${base}/").is_err()) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A server slower than the client's timeout fails the call, as
+/// client_test.go's TestClientTimeout (a deadline error, not a response).
+// go: TestClientTimeout
+test "a call past the client's timeout fails" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /slow", fn(req) {
+    os.clock.sleep(300ms)
+    http.text(200, "late")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let c = http.client(os.net, timeout: 50ms)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    expect(c.get("http://${srv.addr()}/slow").is_err()) == true
+    l.close()
+    s.cancel()
+  }
+}
+
+/// The right server name verifies, the wrong one fails, with_server_name
+/// overrides the URL's host, and a TLS stream carries the peer
+/// certificate, as client_test.go's TestClientWithCorrectTLSServerName,
+/// TestClientWithIncorrectTLSServerName,
+/// TestTransportUsesTLSConfigServerName and
+/// TestResponseSetsTLSConnectionState.
+// go: TestClientWithCorrectTLSServerName, TestClientWithIncorrectTLSServerName, TestTransportUsesTLSConfigServerName, TestResponseSetsTLSConnectionState
+test "TLS verifies the server name and the stream carries the TLS state" uses (net, clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "example.com"}, not_before: now - 1h, not_after: now + 24h, dns_names: ["example.com"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  let pem = crt.pem()
+  var rt = http.router()
+  rt.handle("GET /x", fn(req) { http.text(200, "hi") })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt).with_tls([cert])
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let plain = http.client(os.net, timeout: 10s).with_roots(pem).or_fault("roots")
+    let c = plain.with_dial_addr(srv.addr())
+    expect(c.get("https://example.com/x").or_fault("get").body.to_str_lossy()) == "hi"
+    expect(c.get("https://wrong.example/x").is_err()) == true
+    expect(plain.get("https://example.com/x").is_err()) == true
+    let named = c.with_server_name("example.com")
+    expect(named.get("https://127.0.0.1/x").or_fault("named").body.to_str_lossy()) == "hi"
+    let st = c.open(http.new_request("GET", "https://example.com/x")).or_fault("open")
+    let ts = st.tls_state().or_fault("tls state")
+    let _body = st.read_all().or_fault("read")
+    st.close()
+    expect(ts.peer_certificates.len()) >= 1
+    l.close()
+    s.cancel()
+  }
+}
+
+fn htl3_echo_cookies(req: http.Request) -> http.Response {
+  let cs = req.cookies().map(fn(c) { "${c.name}=${c.value}" }).join(",")
+  http.text(200, cs)
+}
+
+/// A redirect's Set-Cookie reaches the jar and the redirected request
+/// carries the jar's cookies, as client_test.go's TestRedirectCookiesJar
+/// (and TestClientSendsCookieFromJar, whose client is a recording
+/// transport).
+// go: TestRedirectCookiesJar, TestClientSendsCookieFromJar
+test "a jar sends its cookies, a redirect's Set-Cookie included" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) {
+    http.redirect(req, "/b", 302).with_cookie(http.Cookie{name: "A", value: "1", path: "/"})
+  })
+  rt.handle("GET /b", htl3_echo_cookies)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let jar = cookiejar.new()
+  let c = http.client(os.net, timeout: 10s).with_jar(jar, os.clock)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}"
+    let r = c.get(base).or_fault("get")
+    expect(r.body.to_str_lossy()) == "A=1"
+    let u = http.parse_url(base).or_fault("url")
+    expect(jar.cookies(u, os.clock.now()).map(fn(x) { "${x.name}=${x.value}" }).join(",")) == "A=1"
+    l.close()
+    s.cancel()
+  }
+}
+
+/// A redirect's Set-Cookie adds, replaces and deletes the jar's cookies
+/// between hops, as client_test.go's TestClientAltersCookiesOnRedirect.
+// go: TestClientAltersCookiesOnRedirect
+test "redirects alter the jar's cookies between hops" uses (net, clock) {
+  var rt = http.router()
+  rt.handle("GET /", fn(req) {
+    let cyc = req.cookie("Cycle")
+    let v = match cyc {
+      Some(c) => c.value
+      None => "0"
+    }
+    if v == "0" {
+      http.redirect(req, "/", 302).with_cookie(http.Cookie{name: "Cycle", value: "1", path: "/"}).with_cookie(http.Cookie{name: "Keep", value: "", max_age: -1, path: "/"})
+    } else if v == "1" {
+      http.redirect(req, "/", 302).with_cookie(http.Cookie{name: "Cycle", value: "2", path: "/"})
+    } else {
+      htl3_echo_cookies(req)
+    }
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, rt)
+  let jar = cookiejar.new()
+  let c = http.client(os.net, timeout: 10s).with_jar(jar, os.clock)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    let base = "http://${srv.addr()}/"
+    let u = http.parse_url(base).or_fault("url")
+    jar.set_cookies(u, [http.Cookie{name: "Cycle", value: "0", path: "/"}, http.Cookie{name: "Keep", value: "old", path: "/"}], os.clock.now())
+    let r = c.get(base).or_fault("get")
+    let got = r.body.to_str_lossy()
+    expect(got.contains("Cycle=2")) == true
+    expect(got.contains("Keep=")) == false
+    l.close()
+    s.cancel()
+  }
+}
