@@ -1,5 +1,15 @@
 # std/image changes
 
+## 2026-12-08: perf: Image.set writes the pixel buffer in place (task #1742)
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #1734 (a 640 x 480 fill through Image.set took about 6 s, a copy of the whole buffer per call); owner 2026-12-08, xw #788 option B
+- Change: Image.set hands its pixel buffer to a builder (Bytes.into_builder, decision 0722) and back, so an image that holds its buffer alone is written in place and any other is copied once; a 640 x 480 RGBA fill takes 3.5 ms on the Mac (was about 6 s)
+- Go reference: image (go1.26.11) RGBA.Set and the other models' Set
+- Test: std/image_test.xo "Image.set fills 640 x 480 pixels in linear time (task #1742 guard)" (fails at the base: the cpu budget of 2 s is exceeded)
+- Shipped in: not yet released
+
 ## 2026-12-08: feature: image.Canvas draws pixel by pixel in place (task #1743)
 
 - Kind: feature

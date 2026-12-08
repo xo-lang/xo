@@ -1069,3 +1069,21 @@ test "a Canvas fills 640 x 480 pixels in linear time (task #1743 guard)" uses cl
   expect(r) == Ok(640 * 480 * 4)
   expect(os.clock.now() - start < 2s) == true
 }
+
+// task #1742 guard (ADR 0806): Image.set writes the uniquely held pixel
+// buffer in place, so a whole fill is linear (before, each call copied the
+// buffer: a 640 x 480 fill took about 6 s, Go's 2 ms).
+test "Image.set fills 640 x 480 pixels in linear time (task #1742 guard)" uses clock {
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var im = blank(640, 480, Model.RGBA)
+    for y in 0..480 {
+      for x in 0..640 {
+        im.set(x, y, from_rgba(x & 255, y & 255, (x + y) & 255, 255))
+      }
+    }
+    im.pix.len()
+  })
+  expect(r) == Ok(640 * 480 * 4)
+  expect(os.clock.now() - start < 2s) == true
+}

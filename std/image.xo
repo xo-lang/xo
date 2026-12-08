@@ -471,8 +471,12 @@ pub fn (var im: Image) set(x: Int, y: Int, c: Color) {
   if x1 < 0 || y1 < 0 || x1 >= im.width || y1 >= im.height || im.model == Model.YCbCr {
     return
   }
-  var b = BytesBuilder.with_capacity(im.pix.len())
-  b.write(im.pix)
+  // copy on write (decision 0722): the pixel buffer is handed over first
+  // (store_color reads im, which would hold it too), then written in place
+  // when this image held it alone, else copied once
+  let p = im.pix
+  im.pix = b""
+  var b = p.into_builder()
   store_color(b, im, x, y, c)
   im.pix = b.freeze()
 }
