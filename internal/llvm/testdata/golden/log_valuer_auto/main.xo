@@ -1,0 +1,31 @@
+// The automatic LogValuer (ADR 0799 item 7, task #1702): a field whose
+// static type implements log.LogValuer is written as its log_value()
+// without log.valuer, in text and JSON; elsewhere its Debug text stays
+// the type's own.
+use std/log
+
+struct Token {
+  secret: Str
+}
+
+fn (t: Token) log_value() -> log.Value { log.Value.Str("REDACTED_TOKEN") }
+
+struct User {
+  id: Int
+  name: Str
+  password: Str
+}
+
+fn (u: User) log_value() -> log.Value { log.Value.Group({"id": log.Value.Int(u.id), "name": log.Value.Str(u.name)}) }
+
+fn show(v: Debug) -> Str { "${v:?}" }
+
+fn main(os: Os) {
+  let tok = Token{secret: "s3"}
+  let user = User{id: 7, name: "ann", password: "pw"}
+  os.stdio.println("debug: ${show(tok)} ${show(user)}")
+  log.configure(os.stdio)
+  log.info("login", {"tok": tok, "user": user, "n": 3})
+  log.configure(os.stdio, format: log.Format.Json)
+  log.info("login", {"tok": tok, "user": user, "n": 3})
+}

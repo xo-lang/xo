@@ -137,6 +137,11 @@ fn (x: Valued) display() -> Str { VALUE_MARK + group_enc({"": x.v}) }
 
 fn (x: Valued) debug() -> Str { value_text(x.v) }
 
+/// A LogValuer's log_value() as Valued's display encodes it, without the
+/// mark: what a Debug value of a LogValuer type keeps (the compiler's
+/// DYN_VALUER, kind 9; ADR 0799 item 7, task #1702).
+fn valuer_enc[T: log.LogValuer](x: T) -> Str { group_enc({"": x.log_value()}) }
+
 fn lenp(s: Str) -> Str { "${s.len()}:${s}" }
 
 fn group_enc(fs: Map[Str, log.Value]) -> Str {
@@ -301,9 +306,10 @@ fn expand(fields: Map[Str, Debug]) -> (Map[Str, Str], Map[Str, log.Value]) {
         }
       }
       _ => {
-        // a log.valuer's text is its value's, not its encoding
+        // a log.valuer's text is its value's, not its encoding, and so
+        // is an automatic LogValuer's (kind 9, task #1702)
         let t = rt.dyn_text(v)
-        fs.put(k, if t.starts_with(VALUE_MARK) { value_text(val) } else { t })
+        fs.put(k, if t.starts_with(VALUE_MARK) || rt.dyn_kind(v) == 9 { value_text(val) } else { t })
         vs.put(k, val)
       }
     }
@@ -437,6 +443,15 @@ fn value_of(v: Debug) -> log.Value {
   match rt.dyn_kind(v) {
     4 => return log.Value.Time(t: Time.from_unix_nanos(rt.dyn_bits(v)))
     5 => return log.Value.Dur(d: Duration.from_nanos(rt.dyn_bits(v)))
+    9 => {
+      // a LogValuer's log_value(), resolved where it became Debug (the
+      // compiler's DYN_VALUER, task #1702)
+      if let Some(m) = group_dec(rt.dyn_text(v)) {
+        if let Some(x) = m.get("") {
+          return x
+        }
+      }
+    }
     _ => {}
   }
   let t = rt.dyn_text(v)

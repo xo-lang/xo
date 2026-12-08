@@ -1,3 +1,11 @@
+## 2026-12-07: feature: the automatic LogValuer (log/slog's LogValuer without log.valuer; task #1702, decision 0799)
+
+- Kind: feature (task #1702)
+- Added: a field whose type implements LogValuer (and has no Display text) is written as its log_value() by every handler without `log.valuer(v)`: `log.info("login", {"tok": tok})` redacts a Token as Go's slog does. The value is resolved where it becomes a Debug value (the compiler's dyn kind 9); its Debug text elsewhere stays the type's own.
+- Test: golden internal/llvm/testdata/golden/log_valuer_auto (text, JSON, and the Debug text outside a log call) on arm64, LLVM and wasm; at the base the fields print as the structs, password included.
+- Shipped in: not yet released
+
+
 ## 2026-12-07: feature: log.valuer and LogValuer (log/slog's LogValuer; task #1696, decision 0799)
 
 - Kind: feature (task #1696)

@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+debug: Token{secret: "s3"} User{id: 7, name: "ann", password: "pw"}
+--- stderr
+<time> INFO login tok=REDACTED_TOKEN user.id=7 user.name=ann n=3
+{"time":"<time>","level":"INFO","msg":"login","tok":"REDACTED_TOKEN","user":{"id":7,"name":"ann"},"n":3}

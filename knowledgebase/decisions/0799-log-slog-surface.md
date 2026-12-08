@@ -79,6 +79,20 @@ Record.source lands once it exists.
    it can come later without breaking log.valuer. A std test file's own
    type is not reached through the bound on the native backends
    (XO1201), so the golden log_valuer tests it.
+   Automatic form (owner 2026-12-07, xw #784; task #1702): a value whose
+   static type has std/log's `log_value(self) -> Value` and no Display
+   text becomes a Debug value of kind 9 (compiler/ssa iface.xo
+   DYN_VALUER): its text slot holds `log_value()` encoded as `Valued`
+   encodes it and its dbg slot its own Debug text, so other Debug
+   readers still see the type's text and std/log needs no new intrinsic
+   (std/log is in xo's closure, so a seed must read it). `log_value()` is
+   called when the value is converted to Debug, not when a record is
+   formatted: the lead asked for the lazy form (a pointer to the method
+   in the dbg slot, called by std/log), but the method needs its
+   receiver and a Debug value keeps only text, so carrying the value
+   would put an untracked heap object in a Str slot. Only values of a
+   LogValuer type pay, at their conversion. A LogValuer type with its
+   own Display text keeps the explicit `log.valuer(v)`.
 8. **Record.add** (TestSetAttrs): `fn (r: Record) with_fields(fields:
    Map[Str, Debug]) -> Record` for a handler that adds fields before it
    passes a record on. Odd key counts and "!BADKEY" cannot arise from a

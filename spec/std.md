@@ -3380,7 +3380,7 @@ fields under a name: text writes dotted keys, JSON a nested object.
 struct Group {}
 pub fn group(fields: Map[Str, Debug]) -> Group                 // a field value
 pub interface LogValuer { fn log_value(self) -> Value }
-pub fn valuer[T: LogValuer](v: T) -> Valued                    // a field value: v.log_value(), resolved at the call (decision 0799)
+pub fn valuer[T: LogValuer](v: T) -> Valued                    // a field value: v.log_value(), resolved at the call (decision 0799); a LogValuer without Display text needs no valuer: passed as a field it is written as its log_value(), called where it becomes Debug
 fn (l: Logger) with_group(name: Str) -> Logger                 // later fields go under name
 ```
 

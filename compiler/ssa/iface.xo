@@ -1053,8 +1053,46 @@ fn (var b: Builder) to_dyn(v: Int, ct0: Int, iface: Str) -> Int {
     dbg = b.append_debug(dbg, v, ct)
   }
   let rv = b.cbool(raw)
-  let (kind, bits) = b.dyn_kind_bits(v, vt, ct)
+  var (kind, bits) = b.dyn_kind_bits(v, vt, ct)
+  if iface == "Debug" && kind == DYN_ANY && !b.is_iface(vt) && b.text_method(ct, "display") < 0 {
+    // a std/log LogValuer (ADR 0799 item 7, task #1702): the text slot
+    // holds its log_value() encoded (rt.dyn_text reads it, no new
+    // intrinsic for the seed to lower) and dbg its Debug text (empty for
+    // a type without Display text), which Debug readers take first
+    let lv = b.log_valuer_text(v, ct)
+    if lv >= 0 {
+      dbg = acc
+      acc = lv
+      kind = DYN_VALUER
+    }
+  }
   b.add(Op.Struct, b.dyn_type(), Aux.None, [acc, rv, dbg, b.cint(kind), bits])
+}
+
+/// For v of checker type ct with std/log's `log_value(self) -> log.Value`,
+/// the native log module's valuer_enc of it (log.Valued's encoding), else
+/// -1. Called at the conversion to Debug: the dyn keeps only text, so the
+/// value cannot be resolved later (ADR 0799 item 7).
+fn (var b: Builder) log_valuer_text(v: Int, ct: Int) -> Int {
+  let (m, _) = b.c.find_method(ct, "log_value")
+  if m < 0 || !b.c.objs[m].params.is_empty() || b.c.objs[m].flags.is_static() {
+    return -1
+  }
+  let ro = b.named_obj(b.c.resolve(b.c.objs[m].result))
+  if ro < 0 || b.obj_name(ro) != "Value" || b.obj_mod(ro) < 0 || b.c.mods[b.obj_mod(ro)].path != "std/log" {
+    return -1
+  }
+  let nm = b.native_mod("std/log")
+  let impl = if nm >= 0 { b.member(nm, "valuer_enc") } else { -1 }
+  if impl < 0 {
+    return -1
+  }
+  let f = b.declare(impl, [ct])
+  let ps = b.m.funcs[f].blocks[0].params
+  if ps.len() != 1 || b.func_value_type(f, ps[0]) != b.vty(v) {
+    return -1
+  }
+  b.call(b.m.funcs[f].name, b.str_t(), "", [v])
 }
 
 /// The kinds of an interface value's static type (xo.dyn's kind field,
@@ -1071,6 +1109,9 @@ const DYN_DUR = 5
 const DYN_STR = 6
 const DYN_FLOAT32 = 7
 const DYN_UINT = 8
+/// a std/log LogValuer: the text is its log_value() encoded, dbg its
+/// Debug text (task #1702)
+const DYN_VALUER = 9
 
 /// xo.dyn's kind and bits for v (of SSA type vt, checker type ct).
 fn (var b: Builder) dyn_kind_bits(v: Int, vt: Int, ct: Int) -> (Int, Int) {
