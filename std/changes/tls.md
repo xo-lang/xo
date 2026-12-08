@@ -6,19 +6,21 @@
   conn tests std/tls can drive over a loopback socket between its own
   client and server
 - Go reference: Go 1.26.11 crypto/tls's TestConnCloseWrite,
-  TestConnCloseBreakingWrite, TestConnReadNonzeroAndEOF and
-  TestCloseClientConnectionOnIdleServer; their assertions are rewritten
+  TestConnCloseBreakingWrite, TestConnReadNonzeroAndEOF,
+  TestCloseClientConnectionOnIdleServer and TestDialTimeout; their assertions are rewritten
   over std/tls's TlsConn: close_write sends close_notify and the peer's
   read answers None twice, a write after close_write fails, a read
-  answers the bytes then None again, and a handshake to a server that
-  closed fails without a timeout
+  answers the bytes then None again, a handshake to a server that closed fails
+  without a timeout, and a handshake a silent server never answers
+  times out
 - Test: std/tls_test.xo "close_write ends the stream, as Go's CloseWrite",
   "a write after close_write fails, as Go's", "read answers the bytes,
-  then None again, as Go's" and "a handshake to a server that closed
-  fails, as Go's"; the module's 14 tests pass with --real
+  then None again, as Go's", "a handshake to a server that closed
+  fails, as Go's" and "a handshake that stalls times out, as Go's
+  DialWithDialer"; the module's 15 tests pass with --real
 - Shipped in: not yet released
 
-gotestparity -module tls reads 19 of 113 Go tests named (was 16).
+gotestparity -module tls reads 21 of 113 Go tests named (was 16).
 
 ## 2026-12-06: test: live ALPN, SNI selection and certificate verification cases against Go's answers (task #1636)
 

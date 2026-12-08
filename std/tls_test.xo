@@ -765,3 +765,31 @@ test "a handshake to a server that closed fails, as Go's (TestCloseClientConnect
   l.close()
   expect(got) == "err"
 }
+
+test "a handshake that stalls times out, as Go's DialWithDialer (TestDialTimeout)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  var got = ""
+  scope s {
+    s.spawn_background(fn() uses (net, clock, sync) {
+      match l.accept() {
+        Ok(c) => {
+          // accept and stay silent past the client's timeout
+          os.clock.sleep(1s)
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    got = match dial(os.net, l.addr(), server_name: "localhost", timeout: Some(100ms)) {
+      Ok(c) => {
+        c.close()
+        "ok"
+      }
+      Err(e) => if e.display().contains("timeout") { "timeout" } else { "err ${e}" }
+    }
+  }
+  l.close()
+  expect(got) == "timeout"
+}
