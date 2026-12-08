@@ -3213,6 +3213,11 @@ fn (var x: H2X) block_done(r: rthttp.CResp) -> (Bool, Str) {
     return (false, "stream error: stream ID ${x.id}; PROTOCOL_ERROR; http2: response header list larger than advertised limit")
   }
   if x.headers {
+    // a malformed trailer fails the stream, as x/net/http2's Framer
+    // (readMetaFrame, then checkPseudos) fails the trailer HEADERS
+    if let Some(why) = h2_trailer_invalid(f.data, f.lens) {
+      return (false, "stream error: stream ID ${x.id}; PROTOCOL_ERROR; " + why)
+    }
     // trailers (decision 0433): the fields a trailer may carry, kept
     // for ClientStream.trailers
     var off = 0
@@ -3304,6 +3309,52 @@ fn (var x: H2X) block_done(r: rthttp.CResp) -> (Bool, Str) {
     x.ended = true
   }
   (true, "")
+}
+
+/// Why a decoded trailer block (data and lens as HPACK's decode_part
+/// gives them) is malformed, in x/net/http2's words, or None: the first
+/// field with a value httpguts.ValidHeaderFieldValue refuses
+/// (HeaderFieldValueError) or a regular name that is empty, not a token
+/// or not lower case (HeaderFieldNameError), then any pseudo-header,
+/// which a trailer never carries (checkPseudos' PseudoHeaderError).
+fn h2_trailer_invalid(data: Str, lens: List[Int]) -> Str? {
+  var off = 0
+  var pseudo = ""
+  for l in lens {
+    let nn = l & 0xFFFFFFFF
+    let vn = l >> 32
+    if off + nn + vn > data.len() {
+      break
+    }
+    let name = scan.text_at(rawb.data(data) + off, nn)
+    let value = scan.text_at(rawb.data(data) + off + nn, vn)
+    off += nn + vn
+    if !valid_field_value(value) {
+      return Some("invalid header field value for " + go_quote(name))
+    }
+    if name.starts_with(":") {
+      if pseudo.is_empty() {
+        pseudo = name
+      }
+    } else if !valid_field_name(name) || has_upper(name) {
+      return Some("invalid header field name " + go_quote(name))
+    }
+  }
+  if !pseudo.is_empty() {
+    return Some("invalid pseudo-header " + go_quote(pseudo))
+  }
+  None
+}
+
+/// Whether s holds an ASCII upper case letter (an HTTP/2 field name
+/// may not, RFC 9113 section 8.2.1).
+fn has_upper(s: Str) -> Bool {
+  for b in s.bytes() {
+    if Int(b) >= 65 && Int(b) <= 90 {
+      return true
+    }
+  }
+  false
 }
 
 /// Makes the HTTP/2 request hclient.cl_start set up on r (http2

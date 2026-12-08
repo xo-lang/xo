@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Perf (std/image, task #1742): `Image.set` writes the pixel buffer in place when the image holds it alone (copy on write through `Bytes.into_builder`), so a pixel by pixel fill is linear: 640 x 480 in 3.5 ms, was about 6 s.
+- Fix (std/http, task #1799): an HTTP/2 client fails the response body's read on an invalid trailer (a pseudo-header, an empty or upper case name, or a value with a newline) with x/net/http2's stream error, instead of dropping the field and reading Ok
 - Fix (std/protoparse, task #1558): an editions enum that is open (features.enum_type unset or OPEN) must have zero as its first value, as protocompile's linker; such a file now fails to parse instead of reading
 - Security (std/http, task #1800): an HTTP/2 client bounds the response header list (name, value and 32 a field) by `with_max_response_header_bytes` plus 320, or Go's 10 MiB, and advertises it; a larger list fails the request with x/net/http2's stream error instead of being decoded whole (a block of one-byte HPACK indexes could expand without limit)
 - Feature (std/log, task #1696): `add_source` on `text_handler` and `json_handler` writes each log call's function, file and line as log/slog's AddSource does (`Record.source`); the log functions are now `uses caller` (core 6.6), so they cannot be passed as function values.

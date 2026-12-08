@@ -6677,3 +6677,71 @@ test "an HTTP/2 DATA frame past the client's max frame size fails the body, as x
   expect(h2_answer(os.net, c2, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(20000).bytes()))) == "ok 200 20000"
   expect(h2_answer(os.net, c2, b"\x88", false, h2_frame_of(0, 1, 1, "x".repeat(20001).bytes()))) == "error: protocol error: http2: frame too large"
 }
+
+/// An HPACK literal field without indexing (names and values under 127
+/// bytes).
+fn h2_lit(name: Str, value: Str) -> Bytes {
+  Bytes.from_list([UInt8(0), UInt8(name.len())]) + name.bytes() + Bytes.from_list([UInt8(value.len())]) + value.bytes()
+}
+
+/// x/net/http2's testInvalidTrailer (v0.63.0): an h2c server answers 200
+/// declaring a trailer, then sends the trailer fields (name, value, ...)
+/// in one HEADERS frame or, split, in a HEADERS frame and a CONTINUATION.
+/// The server sends the trailer once the client's open returned. The
+/// client's read of the body: "ok BODY" or "error: ...".
+fn h2_trailer_case(n: Net, fields: List[Str], split: Bool) -> Str uses net {
+  let l = n.listen("127.0.0.1:0").or_fault("listen")
+  let opened = Chan[()].new(1)
+  var out = ""
+  scope s {
+    s.spawn_background(fn() {
+      let c = l.accept().or_fault("accept")
+      c.write(h2_frame_of(4, 0, 0, b"")).or_fault("settings")
+      let _got = h2_read_until(c, b"", fn(fs) { h2_count(fs, 1) >= 1 })
+      c.write(h2_frame_of(1, 4, 1, b"\x88" + h2_lit("trailer", "declared"))).or_fault("headers")
+      // the trailer after the client has the response, as Go's test
+      // checks the status before it reads the body
+      let _ = opened.recv()
+      var block = b""
+      var i = 0
+      while i + 1 < fields.len() {
+        block = block + h2_lit(fields[i], fields[i + 1])
+        i += 2
+      }
+      if split {
+        let half = block.len() / 2
+        c.write(h2_frame_of(1, 1, 1, block[..half]) + h2_frame_of(9, 4, 1, block[half..])).or_fault("trailers")
+      } else {
+        c.write(h2_frame_of(1, 5, 1, block)).or_fault("trailers")
+      }
+      c.read(65536).ignore_err("the client closes the connection")
+    })
+    let c = http.client(n, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let st = c.open(http.new_request("GET", "http://${l.addr()}/")).or_fault("open")
+    opened.send(())
+    out = match st.read_all() {
+      Ok(b) => "ok ${b.to_str_lossy()}"
+      Err(e) => "error: ${e.display()}"
+    }
+    expect(st.head().status) == 200
+    st.close()
+  }
+  out
+}
+
+// x/net/http2's TestTransportInvalidTrailer_Pseudo1/2, _Capital1/2,
+// _EmptyFieldName and _BinaryFieldValue (v0.63.0, task #1799): a trailer
+// with a pseudo-header, an uppercase or empty name, or a value with a
+// newline fails the response body's read with Go's stream error, in one
+// HEADERS frame or split with a CONTINUATION; before the fix the
+// single-frame case dropped the field and read_all was Ok.
+test "an invalid response trailer fails the body's read, as x/net/http2's TestTransportInvalidTrailer tests" uses net {
+  let pseudo = "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid pseudo-header \":colon\""
+  let capital = "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name \"Capital\""
+  expect(h2_trailer_case(os.net, [":colon", "foo", "foo", "bar"], false)) == pseudo
+  expect(h2_trailer_case(os.net, [":colon", "foo", "foo", "bar"], true)) == pseudo
+  expect(h2_trailer_case(os.net, ["foo", "bar", "Capital", "bad"], false)) == capital
+  expect(h2_trailer_case(os.net, ["foo", "bar", "Capital", "bad"], true)) == capital
+  expect(h2_trailer_case(os.net, ["", "bad"], false)) == "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name \"\""
+  expect(h2_trailer_case(os.net, ["x", "has\nnewline"], false)) == "error: protocol error: stream error: stream ID 1; PROTOCOL_ERROR; invalid header field value for \"x\""
+}

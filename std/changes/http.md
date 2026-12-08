@@ -3528,3 +3528,14 @@ A client with the default roots has no roots record on wasm, and the four Client
 - Shipped in: every release with the HTTP/2 client; the first was not traced
 
 The HTTP/2 client capped each decoded name and value but not the header list, and `with_max_response_header_bytes` bounded only an HTTP/1 head. A server could send a 7 KB block of one-byte indexes into a large dynamic table entry that decoded to far more than the 10 MiB the client advertised (each index into a 4 KiB entry adds 4 KiB), and the client buffered it all. The HPACK decoder now counts the list as RFC 9113 does (name, value and 32 a field) and, past the cap, keeps decoding for the table but keeps no more fields; the response then fails with Go's stream error, `stream error: stream ID N; PROTOCOL_ERROR; http2: response header list larger than advertised limit`. The cap is `with_max_response_header_bytes` plus 320 (Go's adjustHTTP1MaxHeaderSize), or Go's 10 MiB when unset, and the client's SETTINGS_MAX_HEADER_LIST_SIZE now says it. A trailer past the cap keeps the fields within it, as Go's processTrailers. A DATA frame past the client's max frame size was already a connection error ("http2: frame too large"); its test is a guard.
+
+## 2026-12-08: fix: an HTTP/2 client fails the stream on an invalid response trailer
+
+- Kind: fix
+- Commit: this commit
+- Found by: ds-1's x/net/http2 transport_test.go port (task #1798): TestTransportInvalidTrailer_* in one HEADERS frame read the body as Ok (task #1799)
+- Go reference: x/net/http2 v0.63.0 Framer.readMetaFrame and checkPseudos (HeaderFieldNameError, HeaderFieldValueError, PseudoHeaderError)
+- Test: native/http "an invalid response trailer fails the body's read" (the six TestTransportInvalidTrailer cases, one frame and split)
+- Shipped in: earlier releases with HTTP/2 response trailers (decision 0433); the first release that holds them was not traced
+
+A response trailer with a pseudo-header (`:colon`), an empty or upper case name, or a value with a control byte (a newline) sent in a single HEADERS frame was dropped without a word: `ClientStream.trailers()` left it out and the body read ended Ok. The read now fails with Go's stream error, `stream error: stream ID N; PROTOCOL_ERROR; invalid pseudo-header ":colon"` (or `invalid header field name "Capital"`, `invalid header field value for "x"`), as x/net/http2's Transport fails the stream. The same block split across a CONTINUATION frame now gives the same error.
