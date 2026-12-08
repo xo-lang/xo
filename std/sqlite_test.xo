@@ -927,6 +927,65 @@ test "pgxpool's prepared statement: a Db statement prepares again on another poo
   os.fs.remove_all(dir).or_fault("remove")
 }
 
+// go: TestTxBeginFuncNestedTransactionCommit
+test "pgxpool's nested transaction commits both levels, as BeginFunc's commit" {
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1, max_idle: 1, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE pgxpooltx (id INTEGER UNIQUE)").or_fault("create")
+  let tx = db.begin().or_fault("begin")
+  tx.exec("INSERT INTO pgxpooltx(id) VALUES (1)").or_fault("outer insert")
+  let inner = tx.begin().or_fault("nested begin")
+  inner.exec("INSERT INTO pgxpooltx(id) VALUES (2)").or_fault("inner insert")
+  inner.commit().or_fault("inner commit")
+  tx.commit().or_fault("outer commit")
+  expect(db.query("SELECT id FROM pgxpooltx ORDER BY id").or_fault("query").map(fn(r) { r.int("id").or_fault("id") })) == [1, 2]
+  db.close().or_fault("close")
+}
+// go: TestTxBeginFuncNestedTransactionRollback
+test "pgxpool's nested transaction rollback keeps the outer rows, as BeginFunc's rollback" {
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1, max_idle: 1, max_lifetime: 0s).or_fault("open")
+  db.exec("CREATE TABLE pgxpooltx (id INTEGER UNIQUE)").or_fault("create")
+  let tx = db.begin().or_fault("begin")
+  tx.exec("INSERT INTO pgxpooltx(id) VALUES (1)").or_fault("outer insert")
+  let inner = tx.begin().or_fault("nested begin")
+  inner.exec("INSERT INTO pgxpooltx(id) VALUES (2)").or_fault("inner insert")
+  inner.rollback().or_fault("inner rollback")
+  tx.commit().or_fault("outer commit")
+  expect(db.query("SELECT id FROM pgxpooltx ORDER BY id").or_fault("query").map(fn(r) { r.int("id").or_fault("id") })) == [1]
+  db.close().or_fault("close")
+}
+
+// pgxpool's tests whose API std/sql does not have (task #1801). Each is
+// cited with the absent API, verified by grep in std/sql.xo, and the pool
+// tests std/sql can answer run above and in the pgpool-diff harness.
+//
+// go: TestConfigCopyCanBeUsedToConnect, TestConfigCopyReturnsEqualConfig, TestConnectConfig, TestConnectConfigRequiresConnConfigFromParseConfig, TestParseConfigExtractsPoolArguments, TestConnect, TestConnectEagerlyReachesMinPoolSize, TestConstructorIgnoresContext
+// no Config or ParseConfig type and no Connect or constructor of its own:
+// open_driver takes a DSN, the pool's limits are its arguments, and open
+// pings (grep: no Config in std/sql.xo; spec/std.md's pool section has no
+// config value).
+//
+// go: TestPoolAfterConnect, TestPoolAfterRelease, TestPoolBeforeAcquire, TestPoolBeforeClose, TestPoolBeforeConnect, TestPoolAcquireChecksIdleConnsWithShouldPing, TestPoolInitialConnectionError
+// no pool hooks: there is no before_connect, after_connect, before_acquire,
+// after_release or before_close callback, and no ShouldPing predicate (grep:
+// none in std/sql.xo or spec/std.md).
+//
+// go: TestPoolAcquireAndConnHijack, TestPoolAcquireFunc, TestPoolAcquireFuncReturnsFnError, TestPoolReset
+// no Conn.Hijack, no acquire-with-callback helper and no Pool.Reset (grep:
+// no hijack, acquire_func or reset in std/sql.xo).
+//
+// go: TestPoolBackgroundChecksMaxConnIdleTime, TestPoolBackgroundChecksMaxConnLifetime, TestPoolBackgroundChecksMinConns, TestPoolBackgroundConnectionsContext
+// no background maintenance and no min_conns: std/sql's pool checks a
+// connection's lifetime on acquire and release and keeps no filler
+// connections (grep: no min_conns or background checker in std/sql.xo).
+//
+// go: TestPoolAcquireCanceledDuringPingKeepsConn, TestPoolAcquireCanceledDuringStalledPing, TestPoolAcquirePingTimeout
+// an acquire is not cancelable (Db.conn has no cancellation token) and
+// there is no ping timeout option (grep: no ping_timeout in std/sql.xo).
+//
+// go: TestPoolQueryRowScanPanicReleasesConnection
+// no recoverable panic: an Xo fault ends the task, so the Go test's
+// recovered panic that must release its connection cannot be written.
+
 // go: TestStatementQueryRow
 test "database/sql's prepared statement query_one: one row for each argument, three times" {
   let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")

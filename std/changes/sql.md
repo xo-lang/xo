@@ -1,3 +1,13 @@
+## 2026-12-08: test: pgxpool's nested transactions ported, the absent-API tests cited (task #1801)
+
+- Kind: test (task #1801)
+- Found by: pgxpool v5.12.0's pool tests the pool shares with std/sql: TestTxBeginFuncNestedTransactionCommit and TestTxBeginFuncNestedTransactionRollback
+- Go reference: pgx.BeginFunc's nested begin is Tx.Begin's savepoint; pgxpool's commit and rollback outcomes
+- Test: std/sqlite_test.xo runs both over the sqlite driver in memory (commit keeps both rows, a nested rollback keeps only the outer row); arm64 pass
+- Cited with the absent API, verified by grep in std/sql.xo and spec/std.md: no Config/ParseConfig (TestConfigCopy*, TestConnect*, TestParseConfigExtractsPoolArguments, TestConstructorIgnoresContext), no pool hooks (TestPoolBefore*/TestPoolAfter*/TestPoolAcquireChecksIdleConnsWithShouldPing/TestPoolInitialConnectionError), no hijack/acquire-func/reset (TestPoolAcquireAndConnHijack/TestPoolAcquireFunc*/TestPoolReset), no background maintenance or min_conns (TestPoolBackgroundChecks*), no cancelable acquire or ping timeout (TestPoolAcquireCanceledDuring*/TestPoolAcquirePingTimeout), and no recoverable panic (TestPoolQueryRowScanPanicReleasesConnection)
+- Shipped in: not yet released
+
+
 ## 2026-12-08: security: channel_binding=require is refused, not ignored (task #1794)
 
 - Kind: security (task #1794)
