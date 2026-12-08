@@ -20,7 +20,7 @@ import (
 func TestSchedJobScripts(t *testing.T) {
 	needLeadScripts(t)
 	root := filepath.Join("..", "..")
-	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh", "mirrorsync_test.sh", "sqldiff_test.sh"} {
+	for _, s := range []string{"golden_freecheck_test.sh", "mainsmall_test.sh", "macload_test.sh", "maindarwin_test.sh", "freebsdsched_test.sh", "winarmsched_test.sh", "windebugsched_test.sh", "mirrorsync_test.sh", "sqldiff_test.sh"} {
 		t.Run(s, func(t *testing.T) {
 			out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", s)).CombinedOutput()
 			if err != nil {

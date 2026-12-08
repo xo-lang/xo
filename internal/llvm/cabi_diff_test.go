@@ -184,10 +184,12 @@ func cabiCorpus() string {
 // both native backends and requires the Go backend's lines: the pieces of
 // the C runtime that call Xo through C ABI exports (decision 0207), the
 // fault texts byte for byte among them.
+//
+// Not skipped under -short (task #1697): it takes about 8 s, and skipped
+// there it ran only in the continuous tier's rotating llvm shard 0, so
+// 554aeb954d's arm64 miscompile (#1683) reached the 0.59.1 release verify
+// with no main check failing.
 func TestCABIDiff(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds three programs")
-	}
 	dir := t.TempDir()
 	in := cabiCorpus()
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(cabiDiffProg()), 0o644); err != nil {
