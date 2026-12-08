@@ -837,3 +837,56 @@ test "a failed COMMIT leaves no transaction on the pooled connection (GitHub #1)
   db.close().or_fault("close")
   os.fs.remove_all(dir).or_fault("remove")
 }
+
+/// Empties a trace list, returning what it held.
+fn take_seen(log: Mutex[List[Str]]) -> List[Str] {
+  log.with(fn(var xs) {
+    let all = xs
+    xs = []
+    all
+  })
+}
+
+// go: TestPoolAcquireAndConnRelease TestPoolAcquireAllIdle
+// go: TestConnExec TestConnQuery TestConnQueryRow
+// go: TestPoolExec TestPoolQuery TestPoolQueryRow TestPoolQueryRowErrNoRows
+// go: TestIdempotentPoolClose TestTraceAcquire TestTraceRelease
+test "pgxpool's pool: acquire, a held connection's exec and query, every count, Acquire and Release traces, no row and close twice" {
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 2, max_idle: 2, max_lifetime: 0s, on_trace: Some(fn(r: sql.TraceRecord) {
+    match r.op {
+      sql.TraceOp.Acquire => seen.with(fn(var xs) { xs.push("acquire") })
+      sql.TraceOp.Release => seen.with(fn(var xs) { xs.push("release") })
+      _ => {}
+    }
+  })).or_fault("open")
+  // std/sql's open pings once, so a wrong host or password fails at open
+  // (pgxpool.New is lazy; scripts/pgpool-diff.sh pings the reference too)
+  let s0 = db.stats()
+  expect(s0.max_open) == 2
+  expect((s0.open, s0.in_use, s0.idle)) == (1, 0, 1)
+  expect((s0.acquire_count, s0.new_conns)) == (1, 1)
+  expect(take_seen(seen)) == ["acquire", "release"]
+  db.exec("CREATE TABLE t (i INTEGER)").or_fault("create")
+  db.exec("INSERT INTO t VALUES (1)").or_fault("insert")
+  expect((db.stats().acquire_count, db.stats().new_conns)) == (3, 1)
+  let c1 = db.conn().or_fault("conn")
+  let c2 = db.conn().or_fault("conn 2")
+  let s2 = db.stats()
+  expect((s2.open, s2.in_use, s2.idle)) == (2, 2, 0)
+  expect((s2.acquire_count, s2.new_conns)) == (5, 2)
+  c2.close()
+  expect(c1.exec("INSERT INTO t VALUES (2)").or_fault("held exec").rows_affected) == 1
+  let held = c1.query("SELECT i FROM t ORDER BY i").or_fault("held query")
+  expect(held.map(fn(r) { r.values() })) == [[sql.SqlValue.Integer(n: 1)], [sql.SqlValue.Integer(n: 2)]]
+  expect((db.stats().in_use, db.stats().idle)) == (1, 1)
+  c1.close()
+  expect((db.stats().in_use, db.stats().idle)) == (0, 2)
+  match db.query_one("SELECT i FROM t WHERE i = 99") {
+    Err(sql.SqlErr.NoRows) => {}
+    other => fault("query_one: ${other.debug()}")
+  }
+  expect(db.query("SELECT i FROM t ORDER BY i").or_fault("query").len()) == 2
+  db.close().or_fault("close")
+  db.close().or_fault("close again")
+}

@@ -21,14 +21,18 @@ grep -E '^pg-diff' "$work/pg.out"
 bash scripts/mysql-diff.sh "$XO_CLI" "$work/my" > "$work/my.out" 2>&1
 mrc=$?
 grep -E '^mysql-diff' "$work/my.out"
-if [ $prc -ne 0 ] || [ $mrc -ne 0 ]; then
-  echo "interop: pg-diff rc $prc, mysql-diff rc $mrc"
-  tail -20 "$work/pg.out" "$work/my.out"
+bash scripts/pgpool-diff.sh "$XO_CLI" "$work/pg" > "$work/pool.out" 2>&1
+lrc=$?
+grep -E '^pgpool-diff' "$work/pool.out"
+if [ $prc -ne 0 ] || [ $mrc -ne 0 ] || [ $lrc -ne 0 ]; then
+  echo "interop: pg-diff rc $prc, mysql-diff rc $mrc, pgpool-diff rc $lrc"
+  tail -20 "$work/pg.out" "$work/my.out" "$work/pool.out"
   exit 1
 fi
 npg=$(grep -cE '^pg-diff .*: ok' "$work/pg.out")
 nmy=$(grep -cE '^mysql-diff .*: ok' "$work/my.out")
-[ "$npg" -ge 3 ] && [ "$nmy" -ge 2 ] || { echo "interop: $npg pg-diff and $nmy mysql-diff passes, want 3 and 2"; exit 1; }
+npool=$(grep -cE '^pgpool-diff .*: ok' "$work/pool.out")
+[ "$npg" -ge 3 ] && [ "$nmy" -ge 2 ] && [ "$npool" -ge 1 ] || { echo "interop: $npg pg-diff, $nmy mysql-diff and $npool pgpool-diff passes, want 3, 2 and 1"; exit 1; }
 pgx=$(grep -hoE 'github.com/jackc/pgx/v5 v[0-9][^ ]*' scripts/pgdiff/gopgx/go.mod | awk '{print $2}')
 gsd=$(grep -hoE 'github.com/go-sql-driver/mysql v[0-9][^ ]*' scripts/mysqldiff/gomysql/go.mod | awk '{print $2}')
 [ -n "$pgx" ] && [ -n "$gsd" ] || { echo "interop: no pgx or go-sql-driver version"; exit 1; }

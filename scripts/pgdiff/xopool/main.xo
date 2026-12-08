@@ -1,0 +1,172 @@
+// The Xo side of the pool differential test (scripts/pgpool-diff.sh):
+// the steps of scripts/pgdiff/pool.txt through std/sql's pool, printed as
+// the pgxpool reference (scripts/pgdiff/gopool) prints them.
+use std/sql
+
+/// A value as the reference prints it: only the kinds pool.txt's steps
+/// read (an integer, a text, or NULL).
+fn val(v: sql.SqlValue) -> Str {
+  match v {
+    sql.SqlValue.Null => "NULL"
+    sql.SqlValue.Integer(n) => "${n}"
+    sql.SqlValue.Text(s) => s
+    sql.SqlValue.Real(f) => "${f}"
+    sql.SqlValue.Flag(b) => "${b}"
+    sql.SqlValue.At(t) => t.display()
+    sql.SqlValue.Blob(b) => b.to_hex()
+    sql.SqlValue.JsonText(s) => s
+    sql.SqlValue.Array(items) => items.map(val).join(",")
+  }
+}
+
+fn trace_line(r: sql.TraceRecord) -> Str? {
+  match r.op {
+    sql.TraceOp.Acquire => Some("trace acquire")
+    sql.TraceOp.Release => Some("trace release")
+    _ => None
+  }
+}
+
+fn main(os: Os) ! {
+  let argv = os.env.args()
+  let dsn = argv.first().or_err("usage: xopool DSN < pool.txt")?
+  let roots = match os.env.get("PG_ROOTS") {
+    Some(path) => os.fs.read(path)?
+    None => b""
+  }
+  let traces: Mutex[List[Str]] = Mutex.new([])
+  var db: sql.Db? = None
+  var held: sql.Conn? = None
+  for line in os.stdio.lines()? {
+    let l = line.trim()
+    if l.is_empty() || l.starts_with("//") {
+      continue
+    }
+    os.stdio.println("== ${l}")
+    let (kind, rest) = match l.find(" ") {
+      Some(i) => (l[0..i], l[i + 1..])
+      None => (l, "")
+    }
+    match kind {
+      "OPEN" => {
+        var max = 10
+        if rest.starts_with("max=") {
+          max = Int.parse(rest[4..]) ?? 10
+        }
+        let on_trace = Some(fn(r: sql.TraceRecord) {
+          if let Some(x) = trace_line(r) {
+            traces.with(fn(var xs) { xs.push(x) })
+          }
+        })
+        match sql.open(os.net, "postgres", dsn, max_open: max, max_idle: max, max_lifetime: 0s, roots: roots, on_trace: on_trace) {
+          Ok(x) => {
+            db = Some(x)
+            os.stdio.println("open ok")
+          }
+          Err(_) => os.stdio.println("open error")
+        }
+      }
+      "STAT" => match db {
+        Some(d) => {
+          let s = d.stats()
+          os.stdio.println("stat max=${s.max_open} open=${s.open} in_use=${s.in_use} idle=${s.idle} connecting=${s.connecting} acquire=${s.acquire_count} empty=${s.wait_count} canceled=${s.canceled_acquire_count} new=${s.new_conns} idle_closed=${s.max_idle_closed} lifetime_closed=${s.max_lifetime_closed}")
+        }
+        None => os.stdio.println("error")
+      }
+      "EXEC" => match db {
+        Some(d) => match d.exec(rest) {
+          Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "HELDEXEC" => match held {
+        Some(c) => match c.exec(rest) {
+          Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "QUERY" => {
+        let stmt = match rest.find(" ") {
+          Some(i) => rest[i + 1..]
+          None => rest
+        }
+        match db {
+          Some(d) => match d.query(stmt) {
+            Ok(rs) => {
+              for r in rs {
+                os.stdio.println("row ${val(r.values()[0])}")
+              }
+            }
+            Err(_) => os.stdio.println("error")
+          }
+          None => os.stdio.println("error")
+        }
+      }
+      "QUERYONE" => {
+        let stmt = match rest.find(" ") {
+          Some(i) => rest[i + 1..]
+          None => rest
+        }
+        match db {
+          Some(d) => match d.query_one(stmt) {
+            Ok(r) => os.stdio.println("one ${val(r.values()[0])}")
+            Err(sql.SqlErr.NoRows) => os.stdio.println("norows")
+            Err(_) => os.stdio.println("error")
+          }
+          None => os.stdio.println("error")
+        }
+      }
+      "ACQUIRE" => match db {
+        Some(d) => match d.conn() {
+          Ok(c) => {
+            held = Some(c)
+            os.stdio.println("acquired")
+          }
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "RELEASE" => {
+        match held {
+          Some(c) => c.close()
+          None => {}
+        }
+        held = None
+        os.stdio.println("released")
+      }
+      "PING" => match db {
+        Some(d) => match d.ping() {
+          Ok(_) => os.stdio.println("ping ok")
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "TRACES" => {
+        traces.with(fn(var xs) {
+          for x in xs {
+            os.stdio.println(x)
+          }
+          xs = []
+        })
+      }
+      "DROP" => match db {
+        Some(d) => match d.exec("DROP TABLE pool_t") {
+          Ok(_) => os.stdio.println("dropped")
+          Err(_) => os.stdio.println("error")
+        }
+        None => os.stdio.println("error")
+      }
+      "CLOSE" => match db {
+        Some(d) => {
+          d.close().ignore_err("the pool closes")
+          db = None
+          os.stdio.println("closed")
+        }
+        None => os.stdio.println("closed")
+      }
+      _ => os.stdio.println("error unknown step")
+    }
+  }
+}

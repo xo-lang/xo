@@ -1,0 +1,35 @@
+// pgxpool's pool against std/sql's (scripts/pgpool-diff.sh): each line a
+// step run by both sides, its output compared line by line. Only counts
+// pgxpool's Stat and std/sql's PoolStats share are printed (no times), so
+// the output is the same on every run. Lifetimes are 0 (no limit) and the
+// idle limit equals max, so neither closes an idle connection. pgxpool's
+// empty acquire is printed as EmptyAcquireCount minus NewConnsCount: it
+// counts an acquire that constructed a connection too, and std/sql's
+// wait_count counts only acquires that waited for a permit.
+OPEN max=2
+STAT
+EXEC CREATE TABLE pool_t (i int)
+EXEC INSERT INTO pool_t VALUES (1)
+EXEC INSERT INTO pool_t VALUES (2)
+QUERY int SELECT i FROM pool_t ORDER BY i
+QUERYONE int SELECT i FROM pool_t ORDER BY i LIMIT 1
+QUERYONE int SELECT i FROM pool_t WHERE i = 99
+STAT
+ACQUIRE
+HELDEXEC INSERT INTO pool_t VALUES (3)
+STAT
+RELEASE
+STAT
+PING
+QUERY int SELECT i FROM pool_t ORDER BY i
+// the Acquire and Release traces so far: two per connection taken (the
+// open's ping included), as pgxpool's AcquireTracer and ReleaseTracer
+// report them and std/sql's on_trace does
+TRACES
+ACQUIRE
+TRACES
+RELEASE
+TRACES
+DROP
+CLOSE
+CLOSE
