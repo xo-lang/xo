@@ -1860,3 +1860,62 @@ test "channel_binding=require is refused: SCRAM-SHA-256-PLUS is not implemented"
   expect(config("user=jack channel_binding=maybe").is_err()) == true
 }
 
+/// The startup packet's parameters as key=value strings (the 4-byte
+/// protocol version is skipped).
+fn fk_startup_params(body: Bytes) -> List[Str] {
+  let text = if body.len() > 4 { body[4..body.len()].to_str() ?? "" } else { "" }
+  let parts = text.split("\u{0}")
+  var out: List[Str] = []
+  var i = 0
+  while i + 1 < parts.len() {
+    if parts[i].is_empty() {
+      break
+    }
+    out.push("${parts[i]}=${parts[i + 1]}")
+    i += 2
+  }
+  out
+}
+
+/// fk_serve, but the startup packet's parameters go to got first.
+fn fk_serve_startup(l: Listener, hello: Bytes, got: Mutex[List[Str]], answer: fn(Str, Bytes) -> Bytes uses sync) -> () ! NetErr {
+  while let Ok(c) = l.accept() {
+    var buf = b""
+    let (_, body, rest) = fk_read_msg(c, buf, true)?
+    buf = rest
+    let ps = fk_startup_params(body)
+    got.with(fn(var xs) { xs.push(ps.join(" ")) })
+    c.write(hello)?
+    while {
+      let (kind, body2, rest2) = fk_read_msg(c, buf, false)?
+      buf = rest2
+      if kind.is_empty() || kind == "X" {
+        break
+      }
+      let out = answer(kind, body2)
+      if out.is_empty() {
+        continue
+      }
+      c.write(out)?
+    }
+    c.close()
+  }
+  Ok(())
+}
+
+// go: TestConnect TestConnectWithOptions
+test "a fake server: a connect sends user, database, application_name and search_path in its startup packet (pgconn's TCP connect cases)" {
+  let l = os.net.listen("db.test:5432")?
+  let got: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve_startup(l, fk_hello_trust(), got, fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable&application_name=myapp&search_path=myschema")?
+    let ps = got.with_read(fn(xs) { xs.join(" ") })
+    expect(ps.contains("user=app")) == true
+    expect(ps.contains("database=app")) == true
+    expect(ps.contains("application_name=myapp")) == true
+    expect(ps.contains("search_path=myschema")) == true
+    expect(db.query("SELECT 1").is_ok()) == true
+    s.cancel()
+  }
+}
