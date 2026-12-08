@@ -108,11 +108,19 @@ fn first_diff(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
   total
 }
 
+// The runtime calls the negative patterns above rule out, named here so a
+// renamed symbol fails them loudly (xo dev codegen's guard, lead 2026-12-07).
+fn twin_concat(a: Str, b: Str) -> Str {
+  // arm64: "bl _?xo_x_obj_rs_concat"
+  a + b
+}
+
 fn main(os: Os) {
   let n = os.env.args().len() + 27
   var bb = BytesBuilder.new()
   for i in 0..n {
     bb.write_byte(UInt8.wrapping_from(i / 3))
   }
+  os.stdio.println(twin_concat("${n}", "!"))
   os.stdio.println("${collatz(n)} ${latch_call(n)} ${byte_runs(bb, n)} ${probes(bb, [1, 2, 3, 4, 5, 6, 7, 8], n - 1, 31, n, 20, 9)} ${first_diff(b"abcdef", [b"abcxyz", b"abcdef", b"zz"], n)}")
 }

@@ -321,8 +321,8 @@ fn end_trim(b: Bytes, c: UInt8) -> Int {
 // netip.Addr's sort, its derived order comparing zones, 1.35x Go's on the
 // amd64 host).
 fn count_desc(hs: List[Str]) -> Int {
-  // arm64: -"_?xo_x_obj_str_cmp" "memcmp"
-  // amd64: -"_xo_x_obj_str_cmp" "memcmp"
+  // arm64: -"_?xo_x_obj_str_(cmp|eq)" "memcmp"
+  // amd64: -"_xo_x_obj_str_(cmp|eq)" "memcmp"
   var n = 0
   var i = 1
   while i < hs.len() {
@@ -356,6 +356,25 @@ fn count_desc3(ks: List[Key3]) -> Int {
   n
 }
 
+// The runtime calls the negative patterns above rule out, named here so a
+// renamed symbol fails them loudly (xo dev codegen's guard, lead 2026-12-07).
+// Str == on amd64 still calls the runtime (arm64 has a thunk)
+fn twin_eq(x: Str, y: Str) -> Bool {
+  // amd64: "callq _?xo_x_obj_str_eq"
+  x == y
+}
+
+fn twin_concat(a: Str, b: Str) -> Str {
+  // arm64: "bl _?xo_x_obj_rs_concat"
+  // amd64: "callq _?xo_x_obj_rs_concat"
+  a + b
+}
+
+fn twin_index(xs: List[Int], i: Int) -> Int {
+  // amd64: "callq _?xo_x_fault_raise_index"
+  xs[i]
+}
+
 fn main(os: Os) {
   let hs = ["Bearer abc", "x", "Bearer", "nobody"]
   os.stdio.println("${count_desc(["b", "a", "", "", "ab", "abc", "abd", "ab", "b", "ba", "B"])} ${count_desc(hs)}")
@@ -365,5 +384,6 @@ fn main(os: Os) {
   let b = "abcde".bytes()
   os.stdio.println("${half_byte(b)} ${half_shift(b)} ${half_unguarded(b)} ${half_none(b, 2)} ${half_elem(hs)}")
   os.stdio.println("${half_other(b, b)} ${half_else(b)} ${half_after(b)} ${count_ab(hs)} ${uuid_byte(uuid.nil(), b.len())}")
+  os.stdio.println("${twin_eq(hs[0], hs[1])} ${twin_concat(hs[0], hs[1])} ${twin_index([1, 2, 3], hs.len() - 2)}")
   os.stdio.println("${trim_len(hs, "B")} ${trim_len(hs, "Bx")} ${first_twice(b)} ${two_loops(b, b[0])} ${end_trim(b, b[4])} ${rare_calls(b, b[0])}")
 }

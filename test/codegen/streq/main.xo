@@ -16,7 +16,16 @@ fn find(keys: List[Str], k: Str) -> Int {
   -1
 }
 
+// The runtime calls the negative patterns above rule out, named here so a
+// renamed symbol fails them loudly (xo dev codegen's guard, lead 2026-12-07).
+// Str == on amd64 still calls the runtime (arm64 has a thunk)
+fn twin_eq(x: Str, y: Str) -> Bool {
+  // amd64: "callq _?xo_x_obj_str_eq"
+  x == y
+}
+
 fn main(os: Os) {
   let keys = ["alpha", "beta", "gamma", "a key past sixteen bytes"]
+  os.stdio.println("${twin_eq(keys[0], keys[1])}")
   os.stdio.println("${find(keys, "gamma")} ${find(keys, "a key past sixteen bytes")} ${find(keys, "delta")}")
 }

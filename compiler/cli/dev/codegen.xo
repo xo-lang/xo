@@ -182,8 +182,25 @@ pub fn functions(backend: Str, code: Str) -> Map[Str, Str] {
   out
 }
 
+/// The runtime symbol (xo_x_ and the name's letters, digits and
+/// underscores) a pattern names, or "".
+pub fn rt_symbol(re: Str) -> Str {
+  match re.find("xo_x_") {
+    Some(i) => {
+      let b = re.bytes()
+      var j = i + 5
+      while j < b.len() && ((b[j] >= 'a' && b[j] <= 'z') || (b[j] >= 'A' && b[j] <= 'Z') || (b[j] >= '0' && b[j] <= '9') || b[j] == '_') {
+        j += 1
+      }
+      re[i..j]
+    }
+    None => ""
+  }
+}
+
 /// verify checks the patterns of one backend against its functions.
-pub fn verify(ps: List[Pattern], fns: Map[Str, Str]) -> List[Str] {
+/// all: the patterns of every backend, where a twin may be.
+pub fn verify(ps: List[Pattern], fns: Map[Str, Str], all: List[Pattern]) -> List[Str] {
   var problems: List[Str] = []
   for p in ps {
     let code = match fns.get(p.func) {
@@ -203,6 +220,20 @@ pub fn verify(ps: List[Pattern], fns: Map[Str, Str]) -> List[Str] {
         }
       }
       Err(e) => problems.push("${p.file}:${p.line}: bad pattern ${p.re.quote()}: ${e}")
+    }
+    // lead 2026-12-07: a "no such call" pattern naming a runtime symbol
+    // passes whatever the code does once the symbol is renamed (strs's
+    // three, after d9454e98a9 renamed the fault stubs' callee); some
+    // positive pattern of its file for the same backend must name the
+    // symbol too (any backend), so a rename fails loudly
+    if p.negate {
+      let sym = rt_symbol(p.re)
+      // a positive pattern of the file on any backend: a renamed symbol
+      // is renamed for all of them (arm64 compares Str by a thunk where
+      // amd64 still calls xo_x_obj_str_eq)
+      if !sym.is_empty() && !all.any(fn(q) { !q.negate && q.file == p.file && q.re.contains(sym) }) {
+        problems.push("${p.file}:${p.line}: ${p.func}: -${p.re.quote()} names ${sym}, which no positive pattern in this file names: a renamed symbol would pass it")
+      }
     }
   }
   problems
@@ -262,6 +293,8 @@ fn codegen_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.rea
 
 fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str]) uses (env, fs.read, proc) {
   var ps: List[Pattern] = []
+  // every backend's, for verify's twin check
+  var all: List[Pattern] = []
   var passes = ""
   for e in os.fs.read_dir(d).ok() ?? [] {
     if !e.is_dir && e.name.ends_with(".xo") {
@@ -272,6 +305,7 @@ fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str
         }
       }
       for p in patterns("${d}/${e.name}", src) {
+        all.push(p)
         // an architecture's pattern only where the host is it
         if p.backend == backend && (p.arch.is_empty() || !p.target.is_empty() || h.host.ends_with("/${p.arch}")) {
           ps.push(p)
@@ -339,7 +373,7 @@ fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str
     var fns = functions(backend, code)
     // `// func *`: the whole program
     fns["*"] = code
-    fails = fails + verify(tps, fns)
+    fails = fails + verify(tps, fns, all)
   }
   (ps.len(), fails)
 }

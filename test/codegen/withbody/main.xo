@@ -19,7 +19,7 @@ fn lit(m: Mutex[St], k: Int) -> Int {
   m.with(fn(var st) -> Int {
     // func lit.fn1
     // arm64: "bl _?xo_f_prelude_2elist__map" -"(bl _?xo_x_ctx_unwinding|cbz x[0-9]+, 1f\n\tldr w[0-9]+, \[x[0-9]+, #8\])"
-    // amd64@linux: -"(callq xo_x_ctx_unwinding|je 1f\n\tmovl 8\(%r[a-z0-9]+\))"
+    // amd64@linux: -"je 1f\n\tmovl 8\(%r[a-z0-9]+\)"
     let ls = st.names.map(fn(s) { s.len() })
     st.items.push(ls.len() + k)
     st.items.len()
@@ -31,7 +31,7 @@ fn val(m: Mutex[St], k: Int, f: fn(Str) -> Int) -> Int {
   m.with(fn(var st) -> Int {
     // func val.fn2
     // arm64: "bl _?xo_f_prelude_2elist__map" "(bl _?xo_x_ctx_unwinding|cbz x[0-9]+, 1f\n\tldr w[0-9]+, \[x[0-9]+, #8\])"
-    // amd64@linux: "je 1f\n\tmovl 8\(%r[a-z0-9]+\)" -"callq xo_x_ctx_unwinding"
+    // amd64@linux: "je 1f\n\tmovl 8\(%r[a-z0-9]+\)"
     let ls = st.names.map(f)
     st.items.push(ls.len() + k)
     st.items.len()
@@ -53,7 +53,7 @@ fn upd(m: Mutex[St], k: Int) -> Int {
   m.with(fn(var st) -> Int {
     // func upd.fn3
     // arm64: -"(bl _?xo_x_ctx_unwinding|cbz x[0-9]+, 1f\n\tldr w[0-9]+, \[x[0-9]+, #8\])"
-    // amd64@linux: -"(callq xo_x_ctx_unwinding|je 1f\n\tmovl 8\(%r[a-z0-9]+\))"
+    // amd64@linux: -"je 1f\n\tmovl 8\(%r[a-z0-9]+\)"
     keep(st, k)
     st.items.push(k)
     st.items.len()

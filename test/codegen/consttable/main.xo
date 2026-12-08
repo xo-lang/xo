@@ -34,7 +34,18 @@ fn aliased(lim: Int) -> Int {
   s
 }
 
+// A list constant of Str is still built by its slot on the first read:
+// the call the patterns above rule out, named here so a renamed slot
+// fails them loudly (xo dev codegen's guard, lead 2026-12-07).
+const NAMES: List[Str] = ["zero", "one", "two", "three"]
+
+fn named(i: Int) -> Str {
+  // arm64: "bl _?xo_x_const_once"
+  // amd64: "callq _?xo_x_const_once"
+  NAMES[i % 4]
+}
+
 fn main(os: Os) uses (stdio, env) {
   let i = os.env.args().len() + 2
-  os.stdio.println("${pick(i)} ${aliased(i * 100)}")
+  os.stdio.println("${pick(i)} ${aliased(i * 100)} ${named(i)}")
 }

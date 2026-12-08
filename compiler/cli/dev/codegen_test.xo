@@ -41,3 +41,25 @@ test "functions" {
   expect(!(f2.get("b") ?? "").contains("attributes #1 ="))
   expect((f2.get("a") ?? "").contains("attributes #1 = { uwtable }"))
 }
+
+test "a negative pattern naming a runtime symbol needs a positive twin (lead 2026-12-07)" {
+  // strs's half_* after d9454e98a9 renamed the fault stubs' callee: the
+  // "no such call" patterns passed whatever the code did
+  let neg = "fn a(b: Bytes) -> Int {\n  // arm64: -\"_?xo_x_fault_raise_bytes_index\"\n  0\n}\n"
+  let ps = patterns("m.xo", neg)
+  let fns: Map[Str, Str] = {"a": "\tret\n"}
+  let lone = verify(ps, fns, ps)
+  expect(lone.len() == 1 && lone[0].contains("names xo_x_fault_raise_bytes_index"))
+  // a positive pattern in the file naming it, on any backend, is the twin
+  let twin = neg + "fn c(b: Bytes) -> Int {\n  // amd64: \"callq _xo_x_fault_raise_bytes_index\"\n  0\n}\n"
+  let all = patterns("m.xo", twin)
+  expect(verify(ps, fns, all).is_empty())
+  // one in another file is not
+  let other = patterns("n.xo", "fn c() {\n  // arm64: \"bl _?xo_x_fault_raise_bytes_index\"\n}\n")
+  expect(verify(ps, fns, ps + other).len() == 1)
+  // a negative naming no runtime symbol needs none
+  let plain = patterns("m.xo", "fn a(x: Int) -> Int {\n  // arm64: -\"mul\"\n  x\n}\n")
+  expect(verify(plain, fns, plain).is_empty())
+  expect(rt_symbol("-\"(callq xo_x_ctx_unwinding|je 1f)\"") == "xo_x_ctx_unwinding")
+  expect(rt_symbol("bl _?xo_(x_fault_raise|fpos)_index") == "")
+}
