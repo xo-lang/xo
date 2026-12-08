@@ -1638,6 +1638,66 @@ const PG_CONFIG: List[PgCfg] = [
 	PgCfg{dsn: "postgres://h1:1,h2:2/db?port=9&user=jack&sslmode=disable", user: "jack", password: "", db: "db", hosts: ["h1", "h2"], ports: [9, 9], params: []},
 ]
 
+/// Connection strings pgconn refuses, by cited test; only the refusal is
+/// compared, not its text (std/sql wraps the parser's text).
+const PG_CONFIG_ERR: List[Str] = [
+	"host=h1,h2,h3 port=1,2",
+	"host=h1 port=1,2",
+	"postgres://h1,h2,h3/mydb?port=1,2",
+	"postgres://[::1",
+	"postgres://host?sslmode=%zz",
+	"postgres://host?zzz",
+	"postgres://host?key=key=value",
+	"= user=jack",
+	"='\\",
+	"0='\\",
+	"host='a\\",
+	"host='a\\\\b\\",
+	"host=h user=lowpriv application_name=x\u{0}user\u{0}admin",
+	"host=h application_name='x\u{0}user\u{0}admin'",
+	"host=h dbname=d\u{0}options\u{0}-c search_path=evil",
+	"host=h db\u{0}name=d",
+]
+
+// go: TestParseConfigHostPortCountMismatch
+// go: TestParseConfigURLErrors
+// go: TestParseConfigKVLeadingEqual
+// go: TestParseConfigKVQuotedTrailingBackslashDoesNotPanic
+// go: TestParseConfigKVRejectsNulByte
+test "connection strings pgconn refuses are refused (task #1719)" {
+  for dsn in PG_CONFIG_ERR {
+    match config(dsn) {
+      Err(_) => {}
+      Ok(_) => fault("pgconn refuses, std/sql accepts: ${dsn}")
+    }
+  }
+}
+
+/// Connection strings pgconn accepts, by cited test; only the parse, not
+/// the fields, is compared (the user defaults from the OS user, or an
+/// empty host to the socket directory, which std/sql does not read).
+const PG_CONFIG_OK: List[Str] = [
+	"user=jack dbname=foo ",
+	"user=jack dbname=foo  ",
+	"user=jack dbname=foo\u{9}",
+	"user=jack dbname='foo'  ",
+	"user=jack port=5432 dbname=foo  ",
+	"user=jack host=x\\",
+	"user=jack x=x\\",
+]
+
+// go: TestParseConfigKVTrailingWhitespace
+// go: TestParseConfigKVTrailingBackslash
+// go: TestParseConfigKVWithTrailingEmptyEqualDoesNotPanic
+test "connection strings pgconn accepts are accepted (task #1719)" {
+  for dsn in PG_CONFIG_OK {
+    match config(dsn) {
+      Ok(_) => {}
+      Err(e) => fault("pgconn accepts, std/sql refuses: ${dsn}: ${e.display()}")
+    }
+  }
+}
+
 fn pgcfg_params(c: Config) -> List[Str] {
   c.params.map(fn(p) { "${p.0}=${p.1}" }).sort()
 }

@@ -11,6 +11,16 @@
 //
 //	rows whose user is defaulted   pgconn reads the OS user; std/sql reads
 //	                               no environment (decision 0278)
+//	the all-empty keyword row      pgconn accepts "host= user= password=
+//	                               port= database=" only as written (its
+//	                               empty port is refused once a user=jack
+//	                               is added, and without one std/sql has
+//	                               no user)
+//	error texts                    the refused rows compare the refusal
+//	                               only: std/sql wraps the parser's text
+//	fields of the accepted-only    those rows compare the parse only: the
+//	rows                           user comes from the OS user, or an
+//	                               empty host from the socket directory
 //	an empty host entry in a list  pgconn expands it to the platform's
 //	                               socket directory (/private/tmp on darwin)
 //	an empty host with a port      the same default: pgconn uses the
@@ -122,6 +132,52 @@ var dsns = []string{
 	"postgres://h1:1,h2:2/db?port=9&user=jack&sslmode=disable",
 }
 
+// okdsns are the TestParseConfig* connection strings pgconn accepts; only
+// the parse (no error) is compared: their fields default the user from
+// the OS user, or an empty host to the platform's socket directory, which
+// std/sql does not read.
+var okdsns = []string{
+	// TestParseConfigKVTrailingWhitespace; pgconn defaults the user from
+	// the OS, which std/sql does not read, so each string carries one.
+	"user=jack dbname=foo ",
+	"user=jack dbname=foo  ",
+	"user=jack dbname=foo\t",
+	"user=jack dbname='foo'  ",
+	"user=jack port=5432 dbname=foo  ",
+	// TestParseConfigKVTrailingBackslash: libpq drops it and accepts
+	`user=jack host=x\`,
+	`user=jack x=x\`,
+}
+
+// rejdsns are the TestParseConfig* connection strings pgconn refuses;
+// only the refusal is compared, not its text (std/sql wraps the parser's
+// text).
+var rejdsns = []string{
+	// TestParseConfigHostPortCountMismatch: one port applies to every
+	// host; any other port count must match the hosts' exactly.
+	"host=h1,h2,h3 port=1,2",
+	"host=h1 port=1,2",
+	"postgres://h1,h2,h3/mydb?port=1,2",
+	// TestParseConfigURLErrors: the URI parser's failures
+	"postgres://[::1",
+	"postgres://host?sslmode=%zz",
+	"postgres://host?zzz",
+	"postgres://host?key=key=value",
+	// TestParseConfigKVLeadingEqual
+	"= user=jack",
+	// TestParseConfigKVQuotedTrailingBackslashDoesNotPanic: an unterminated
+	// quoted value, not a panic
+	`='\`,
+	`0='\`,
+	`host='a\`,
+	`host='a\\b\`,
+	// TestParseConfigKVRejectsNulByte: a NUL would delimit startup fields
+	"host=h user=lowpriv application_name=x\x00user\x00admin",
+	"host=h application_name='x\x00user\x00admin'",
+	"host=h dbname=d\x00options\x00-c search_path=evil",
+	"host=h db\x00name=d",
+}
+
 func main() {
 	write := flag.Bool("write", false, "write the block into pg_test.xo")
 	flag.Parse()
@@ -145,11 +201,26 @@ func main() {
 	os.Stdout.WriteString(out)
 }
 
-// ask runs the reference over every string in one process.
+// ask runs the reference over every string in one process: the compared
+// rows, then the accepted-only rows, then the refused rows.
 func ask(ref string) []cfg {
-	var in bytes.Buffer
+	type row struct {
+		dsn    string
+		reject bool
+	}
+	var rows []row
 	for _, d := range dsns {
-		fmt.Fprintf(&in, "0 config %s\n", hex.EncodeToString([]byte(d)))
+		rows = append(rows, row{d, false})
+	}
+	for _, d := range okdsns {
+		rows = append(rows, row{d, false})
+	}
+	for _, d := range rejdsns {
+		rows = append(rows, row{d, true})
+	}
+	var in bytes.Buffer
+	for _, r := range rows {
+		fmt.Fprintf(&in, "0 config %s\n", hex.EncodeToString([]byte(r.dsn)))
 	}
 	cmd := exec.Command(ref)
 	cmd.Stdin = &in
@@ -162,6 +233,7 @@ func ask(ref string) []cfg {
 	var cfgs []cfg
 	sc := bufio.NewScanner(&out)
 	sc.Buffer(nil, 64<<20)
+	i := 0
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) < 2 {
@@ -169,38 +241,49 @@ func ask(ref string) []cfg {
 		}
 		b, err := hex.DecodeString(f[1])
 		check(err)
-		if strings.HasPrefix(string(b), "ERR:") {
-			check(fmt.Errorf("row %d: %s", len(cfgs), string(b)))
+		if i >= len(rows) {
+			check(fmt.Errorf("the reference answered more rows than %d", len(rows)))
 		}
-		var c cfg
-		if err := json.Unmarshal(b, &c); err != nil {
-			check(fmt.Errorf("row %d: %v", len(cfgs), err))
+		r := rows[i]
+		isErr := strings.HasPrefix(string(b), "ERR:")
+		if r.reject != isErr {
+			check(fmt.Errorf("row %d (%s): refused %v, want %v: %s", i, r.dsn, isErr, r.reject, string(b)))
 		}
-		// pgconn lists a host twice for sslmode prefer (its TLS and
-		// plaintext fallbacks); std/sql lists it once, so a doubled list
-		// collapses to the first of each pair.
-		if n := len(c.Hosts); n >= 2 && n%2 == 0 && len(c.Ports) == n {
-			doubled := true
-			for i := 1; i < n; i += 2 {
-				if c.Hosts[i] != c.Hosts[i-1] || c.Ports[i] != c.Ports[i-1] {
-					doubled = false
+		if !r.reject && i < len(dsns) {
+			var c cfg
+			if err := json.Unmarshal(b, &c); err != nil {
+				check(fmt.Errorf("row %d: %v", i, err))
+			}
+			// pgconn lists a host twice for sslmode prefer (its TLS and
+			// plaintext fallbacks); std/sql lists it once, so a doubled list
+			// collapses to the first of each pair.
+			if n := len(c.Hosts); n >= 2 && n%2 == 0 && len(c.Ports) == n {
+				doubled := true
+				for i := 1; i < n; i += 2 {
+					if c.Hosts[i] != c.Hosts[i-1] || c.Ports[i] != c.Ports[i-1] {
+						doubled = false
+					}
+				}
+				if doubled {
+					var hs []string
+					var ps []int
+					for i := 0; i < n; i += 2 {
+						hs = append(hs, c.Hosts[i])
+						ps = append(ps, c.Ports[i])
+					}
+					c.Hosts, c.Ports = hs, ps
 				}
 			}
-			if doubled {
-				var hs []string
-				var ps []int
-				for i := 0; i < n; i += 2 {
-					hs = append(hs, c.Hosts[i])
-					ps = append(ps, c.Ports[i])
-				}
-				c.Hosts, c.Ports = hs, ps
-			}
+			c.DSN = r.dsn
+			cfgs = append(cfgs, c)
 		}
-		c.DSN = dsns[len(cfgs)]
-		cfgs = append(cfgs, c)
+		i++
+	}
+	if i != len(rows) {
+		check(fmt.Errorf("the reference answered %d of %d rows", i, len(rows)))
 	}
 	if len(cfgs) != len(dsns) {
-		check(fmt.Errorf("the reference answered %d of %d rows", len(cfgs), len(dsns)))
+		check(fmt.Errorf("the reference answered %d of %d compared rows", len(cfgs), len(dsns)))
 	}
 	return cfgs
 }
@@ -255,6 +338,52 @@ func render(cfgs []cfg) string {
 			strings.Join(hosts, ", "), strings.Join(ports, ", "), strings.Join(params, ", "))
 	}
 	b.WriteString("]\n\n")
+	b.WriteString(`/// Connection strings pgconn refuses, by cited test; only the refusal is
+/// compared, not its text (std/sql wraps the parser's text).
+const PG_CONFIG_ERR: List[Str] = [
+`)
+	for _, d := range rejdsns {
+		fmt.Fprintf(&b, "\t%s,\n", xoStr(d))
+	}
+	b.WriteString(`]
+
+// go: TestParseConfigHostPortCountMismatch
+// go: TestParseConfigURLErrors
+// go: TestParseConfigKVLeadingEqual
+// go: TestParseConfigKVQuotedTrailingBackslashDoesNotPanic
+// go: TestParseConfigKVRejectsNulByte
+test "connection strings pgconn refuses are refused (task #1719)" {
+  for dsn in PG_CONFIG_ERR {
+    match config(dsn) {
+      Err(_) => {}
+      Ok(_) => fault("pgconn refuses, std/sql accepts: ${dsn}")
+    }
+  }
+}
+
+/// Connection strings pgconn accepts, by cited test; only the parse, not
+/// the fields, is compared (the user defaults from the OS user, or an
+/// empty host to the socket directory, which std/sql does not read).
+const PG_CONFIG_OK: List[Str] = [
+`)
+	for _, d := range okdsns {
+		fmt.Fprintf(&b, "\t%s,\n", xoStr(d))
+	}
+	b.WriteString(`]
+
+// go: TestParseConfigKVTrailingWhitespace
+// go: TestParseConfigKVTrailingBackslash
+// go: TestParseConfigKVWithTrailingEmptyEqualDoesNotPanic
+test "connection strings pgconn accepts are accepted (task #1719)" {
+  for dsn in PG_CONFIG_OK {
+    match config(dsn) {
+      Ok(_) => {}
+      Err(e) => fault("pgconn accepts, std/sql refuses: ${dsn}: ${e.display()}")
+    }
+  }
+}
+
+`)
 	b.WriteString(interp)
 	return b.String()
 }
