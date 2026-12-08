@@ -24,9 +24,9 @@ gotestparity -module tls reads 23 of 114 Go tests named (was 21).
 - Added by: task #1710 (std/tls Go test parity: 16 of 113 named), the
   conn tests std/tls can drive over a loopback socket between its own
   client and server
-- Go reference: Go 1.26.11 crypto/tls's TestConnCloseWrite,
-  TestConnCloseBreakingWrite, TestConnReadNonzeroAndEOF,
-  TestCloseClientConnectionOnIdleServer and TestDialTimeout; their assertions are rewritten
+- Go reference: Go 1.26.11 crypto/tls's conn contract tests (close_write,
+  the write that must fail after it, the read after EOF, the server that
+  closed, and the silent server); their assertions are rewritten
   over std/tls's TlsConn: close_write sends close_notify and the peer's
   read answers None twice, a write after close_write fails, a read
   answers the bytes then None again, a handshake to a server that closed fails
