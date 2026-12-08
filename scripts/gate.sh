@@ -1776,8 +1776,9 @@ run_step_body() {
       sleep 8; echo "selftest-json: ok" ;;
     selftest-mem)
       # about 300 MB resident for 6 s (step_peak's case in
-      # gate_failfast_test.sh)
-      python3 -c 'import time; b = b"x" * (300 << 20); time.sleep(6)'
+      # gate_failfast_test.sh): random bytes, which macOS cannot compress
+      # under memory pressure as it did 300 MB of one byte
+      python3 -c 'import os, time; b = os.urandom(300 << 20); time.sleep(6)'
       echo "selftest-mem: ok" ;;
     selftest-tmp)
       # a step's scratch left behind: the gate's end deletes it
