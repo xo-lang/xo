@@ -1551,9 +1551,10 @@ fn tunnel_parts(addr: Str) -> (Str, Str, Str) {
 /// Sends `CONNECT target` on the new plain connection c and reads the
 /// proxy's response head (net/http's Transport.dialConn): a 200 opens the
 /// tunnel; any other status is the error of its reason text, as Go's
-/// (`Proxy Authentication Required`). The proxy sends nothing past the
-/// head before the client's first bytes, so bytes past it are an error
-/// rather than the start of the TLS handshake.
+/// (`Proxy Authentication Required`, or "unknown status code" for a
+/// status line with no reason phrase), whatever follows its head. A 200
+/// proxy sends nothing past the head before the client's first bytes, so
+/// bytes past it are an error rather than the start of the TLS handshake.
 fn tunnel_open(c: Int, target: Str, auth: Str) -> (Int, Str) {
   var req = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
   if !auth.is_empty() {
@@ -1570,9 +1571,7 @@ fn tunnel_open(c: Int, target: Str, auth: Str) -> (Int, Str) {
     let head = raw.str_at(ld(c, C_BUF), n)
     let end = scan.find(head, "\r\n\r\n", 0)
     if end >= 0 {
-      if end + 4 != n {
-        return (CC_ERR, "proxyconnect tcp: bytes after the proxy's response to CONNECT")
-      }
+      let extra = end + 4 != n
       st(c, C_N, 0)
       st(c, C_OFF, 0)
       let line_end = scan.find(head, "\r\n", 0)
@@ -1584,6 +1583,9 @@ fn tunnel_open(c: Int, target: Str, auth: Str) -> (Int, Str) {
       }
       let status = line[sp + 1..]
       if status.starts_with("200") && (status.len() == 3 || status[3..].starts_with(" ")) {
+        if extra {
+          return (CC_ERR, "proxyconnect tcp: bytes after the proxy's response to CONNECT")
+        }
         return (CC_OK, "")
       }
       let sp2 = scan.find(status, " ", 0)

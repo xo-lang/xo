@@ -6862,3 +6862,646 @@ test "concurrent first requests share one dial with conns_per_host 1 (shared_or_
   }
   expect(dials_per_server.filter(fn(d) { d != 1 })) == []
 }
+
+/// A keep-alive HTTP/1.1 server on l whose every reply's body is the
+/// number of the connection it came on (1, 2, ...), as net/http's
+/// hostPortHandler answers with r.RemoteAddr; a request whose head holds
+/// "close=true" is answered with Connection: close and its connection
+/// closed after.
+fn conn_id_server(l: Listener, accepts: Atomic[Int]) uses net.listen {
+  scope s {
+    while true {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(_) => break
+      }
+      let id = accepts.add(1)
+      s.spawn_background(fn() {
+        var buf = ""
+        loop: while true {
+          match c.read(4096) {
+            Ok(Some(b)) => buf = buf + b.to_str_lossy()
+            _ => break loop
+          }
+          while let Some((head, rest)) = buf.cut("\r\n\r\n") {
+            buf = rest
+            let body = "${id}"
+            let close = head.contains("close=true")
+            let extra = if close { "Connection: close\r\n" } else { "" }
+            c.write("HTTP/1.1 200 OK\r\n${extra}Content-Length: ${body.len()}\r\n\r\n${body}".bytes()).ignore_err("the client may have gone")
+            if close {
+              break loop
+            }
+          }
+        }
+        c.close()
+      })
+    }
+  }
+}
+
+// net/http's TestTransportConnectionCloseOnResponse (go1.26.11, task
+// #1652 part 41): a reply with Connection: close is not reused, so the
+// next request opens a new connection; without it the two requests share
+// one.
+test "a reply's Connection: close ends its connection, as Go's TestTransportConnectionCloseOnResponse" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() { conn_id_server(l, accepts) })
+    for close in [false, true] {
+      let c = http.client(os.net, timeout: 5s)
+      let b1 = c.get("http://${l.addr()}/?close=${close}").or_fault("get 1").text() ?? ""
+      let b2 = c.get("http://${l.addr()}/?close=${close}").or_fault("get 2").text() ?? ""
+      expect((close, b1 != b2)) == (close, close)
+    }
+  }
+}
+
+// net/http's TestChunkedNoContent (go1.26.11, task #1652 part 41): a 204
+// reply has no body, so four requests in a row on one client succeed,
+// the stream closed or left to the client.
+test "four 204 replies in a row succeed, as Go's TestChunkedNoContent" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) { http.empty(204) })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 5s)
+    var got: List[Int] = []
+    for i in 0..4 {
+      let st = c.open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open ${i}")
+      got.push(st.head().status)
+      st.close()
+    }
+    for i in 0..4 {
+      got.push(c.get("http://${h.addr()}/").or_fault("get ${i}").status)
+    }
+    expect(got) == [204, 204, 204, 204, 204, 204, 204, 204]
+  }
+}
+
+// net/http's TestMissingStatusNoPanic (go1.26.11, task #1652 part 41): a
+// proxy answering CONNECT with "HTTP/1.1 400" and no reason phrase makes
+// the request fail with Go's "unknown status code", not a fault. Before
+// the fix std checked the body bytes after the head first and failed
+// with "bytes after the proxy's response to CONNECT".
+test "a CONNECT reply without a reason phrase is an error, as Go's TestMissingStatusNoPanic" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let raw = "HTTP/1.1 400\r\nDate: Wed, 30 Aug 2017 19:09:27 GMT\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 10\r\nLast-Modified: Wed, 30 Aug 2017 19:02:02 GMT\r\nVary: Accept-Encoding\r\n\r\nAloha Olaa"
+  scope s {
+    s.spawn_background(fn() { raw_server(l, raw.bytes()) })
+    let proxy = http.parse_url("http://${l.addr()}").or_fault("proxy url")
+    let got = match http.client(os.net, timeout: 5s).with_proxy(proxy).get("https://golang.org/") {
+      Ok(r) => "status ${r.status}"
+      Err(e) => "error: ${e}"
+    }
+    expect(got) == "error: Get \"https://golang.org/\": unknown status code"
+  }
+}
+
+// net/http's TestTransportCloseResponseBody (go1.26.11, task #1652 part
+// 41): a handler streams without end; the client reads three pieces and
+// closes the stream, and the handler's next writes fail.
+test "closing a stream ends the server's endless body, as Go's TestTransportCloseResponseBody" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let write_err: Chan[Bool] = Chan.new(1)
+  var r = http.router()
+  r.handle("/", fn(_req: http.Request) {
+    http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr {
+      while true {
+        let r = match w.write(b"young\n") {
+          Ok(_) => w.flush()
+          Err(e) => Err(e)
+        }
+        if let Err(e) = r {
+          write_err.send(true)
+          return Err(e)
+        }
+      }
+    })
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let st = http.client(os.net, timeout: 5s).open(http.new_request("GET", "http://${h.addr()}/")).or_fault("open")
+    var got = ""
+    while got.len() < 18 {
+      match st.read(18 - got.len()).or_fault("read") {
+        Some(b) => got = got + b.to_str_lossy()
+        None => break
+      }
+    }
+    expect(got) == "young\nyoung\nyoung\n"
+    st.close()
+    expect(write_err.recv()) == Some(true)
+  }
+}
+
+// net/http's TestTransportKeepAlives (go1.26.11, task #1652 part 42): two
+// requests share a connection, unless the client keeps no idle ones
+// (with_max_idle_per_host(-1), Go's DisableKeepAlives).
+test "two requests share a connection unless none are kept, as Go's TestTransportKeepAlives" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() { conn_id_server(l, accepts) })
+    for disable in [false, true] {
+      let base = http.client(os.net, timeout: 5s)
+      let c = if disable { base.with_max_idle_per_host(-1) } else { base }
+      let b1 = c.get("http://${l.addr()}/").or_fault("get 1").text() ?? ""
+      let b2 = c.get("http://${l.addr()}/").or_fault("get 2").text() ?? ""
+      expect((disable, b1 != b2)) == (disable, disable)
+    }
+  }
+}
+
+// net/http's TestTransportGzip (go1.26.11, task #1652 part 42): the
+// client asks for gzip (not on HEAD) and hands back the decoded body
+// without its Content-Encoding, chunked or with a length; a large body
+// read in part and closed reads no more.
+test "the client decodes a gzip body and drops Content-Encoding, as Go's TestTransportGzip" uses net {
+  let want = "The test string aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    let ae = req.headers.get("Accept-Encoding") ?? ""
+    seen.with(fn(var xs) { xs.push("${req.method} ${ae}") })
+    if req.method == "HEAD" {
+      return http.empty(200)
+    }
+    var data = want.bytes()
+    if req.query("body") == Some("large") {
+      data = data + Bytes.zeroed(1048576)
+    }
+    let gz = compress.gzip(data)
+    if req.query("chunked") == Some("1") {
+      http.stream(200, fn(w: http.BodyWriter) -> () ! IoErr { w.write(gz)? }).with_header("Content-Encoding", "gzip")
+    } else {
+      http.Response{status: 200, headers: {"Content-Encoding": "gzip"}, body: gz}
+    }
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 5s)
+    for chunked in ["1", "0"] {
+      let st = c.open(http.new_request("GET", "http://${h.addr()}/?body=large&chunked=${chunked}")).or_fault("open large")
+      var got = ""
+      while got.len() < want.len() {
+        match st.read(want.len() - got.len()).or_fault("read") {
+          Some(b) => got = got + b.to_str_lossy()
+          None => break
+        }
+      }
+      expect(got) == want
+      st.close()
+      expect(st.read(8).is_err()) == true
+      let res = c.get("http://${h.addr()}/?chunked=${chunked}").or_fault("get")
+      expect((chunked, res.text(), res.header("Content-Encoding"))) == (chunked, Some(want), None)
+    }
+    expect(c.send(http.new_request("HEAD", "http://${h.addr()}/")).or_fault("head").status) == 200
+    let all = seen.with(fn(var xs) { xs })
+    expect(all.filter(fn(x: Str) { x.starts_with("GET ") }).all(fn(x: Str) { x == "GET gzip" })) == true
+    expect(all.filter(fn(x: Str) { x.starts_with("HEAD") })) == ["HEAD "]
+  }
+}
+
+// net/http's TestTransportGzipShort (go1.26.11, task #1652 part 42): a
+// gzip body cut after its two magic bytes fails with unexpected EOF
+// (Go's io.ErrUnexpectedEOF) rather than giving an empty body.
+test "a gzip body cut short is an error, as Go's TestTransportGzipShort" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { raw_server(l, b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n\x1f\x8b") })
+    let got = match http.client(os.net, timeout: 5s).get("http://${l.addr()}/") {
+      Ok(r) => "body ${r.body.len()}"
+      Err(e) => "error: ${e}"
+    }
+    expect(got) == "error: protocol error: unexpected EOF"
+  }
+}
+
+// net/http's TestTransportHeadChunkedResponse (go1.26.11, task #1652 part
+// 42): a HEAD reply saying Transfer-Encoding: chunked has no body, so the
+// connection is reused for the next HEAD.
+test "a HEAD reply with Transfer-Encoding: chunked keeps its connection, as Go's TestTransportHeadChunkedResponse" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let id = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          loop: while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break loop
+            }
+            while let Some((_head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              c.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Conn: ${id}\r\n\r\n".bytes()).ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 5s)
+    let r1 = c.send(http.new_request("HEAD", "http://${l.addr()}/")).or_fault("head 1")
+    let r2 = c.send(http.new_request("HEAD", "http://${l.addr()}/")).or_fault("head 2")
+    expect((r1.status, r1.header("X-Conn"), r2.header("X-Conn"))) == (200, Some("1"), Some("1"))
+  }
+}
+
+// net/http's TestTransportRemovesDeadIdleConnections (go1.26.11, task
+// #1652 part 43): the server closes a kept-alive connection after its
+// reply; the client's next POST goes out on a new connection rather than
+// failing on the dead one.
+test "a request after the server closed the idle connection succeeds on a new one, as Go's TestTransportRemovesDeadIdleConnections" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let id = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          while !buf.contains("\r\n\r\n") {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break
+            }
+          }
+          c.write("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n${id}".bytes()).ignore_err("the client may have gone")
+          c.close()
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 5s)
+    let r1 = c.send(http.new_request("POST", "http://${l.addr()}/")).or_fault("first")
+    os.clock.sleep(100ms)
+    let r2 = c.send(http.new_request("POST", "http://${l.addr()}/")).or_fault("second")
+    expect((r1.status, r1.text(), r2.status, r2.text())) == (200, Some("1"), 200, Some("2"))
+  }
+}
+
+// net/http's TestTransportMaxPerHostIdleConns (go1.26.11, task #1652
+// part 43): with two idle connections a host allowed, three concurrent
+// requests leave two idle; three more concurrent requests reuse those two
+// and dial one, four connections in all. The server answers a wave only
+// once all three of its requests have arrived, so the three are in flight
+// together.
+test "at most two idle connections per host are kept, as Go's TestTransportMaxPerHostIdleConns" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  let arrived = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let _ = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          loop: while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break loop
+            }
+            while let Some((_head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              let n = arrived.add(1)
+              let wave_end = (n + 2) / 3 * 3
+              while arrived.get() < wave_end {
+                os.clock.sleep(1ms)
+              }
+              c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 5s).with_max_idle_per_host(2)
+    let url = "http://${l.addr()}/"
+    for wave in 0..2 {
+      scope w {
+        for i in 0..3 {
+          w.spawn(fn() { expect(c.get(url).or_fault("wave ${wave} get ${i}").text()) == Some("ok") })
+        }
+      }
+      os.clock.sleep(50ms)
+      expect((wave, accepts.get())) == (wave, if wave == 0 { 3 } else { 4 })
+    }
+  }
+}
+
+// net/http's TestTransportConnectionCloseOnRequest (go1.26.11, task #1652
+// part 44): a request sent with Connection: close (Go's Request.Close)
+// tells the server so, and the client does not reuse that connection
+// even though this server leaves it open; without it two requests share
+// one.
+test "a request's Connection: close is sent and its connection not reused, as Go's TestTransportConnectionCloseOnRequest" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let id = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          loop: while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break loop
+            }
+            while let Some((head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              let saw = head.to_lower().contains("\r\nconnection: close")
+              c.write("HTTP/1.1 200 OK\r\nX-Saw-Close: ${saw}\r\nContent-Length: ${"${id}".len()}\r\n\r\n${id}".bytes()).ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    for close in [false, true] {
+      let c = http.client(os.net, timeout: 5s)
+      let req = if close { http.new_request("GET", "http://${l.addr()}/").with_header("Connection", "close") } else { http.new_request("GET", "http://${l.addr()}/") }
+      let r1 = c.send(req).or_fault("get 1")
+      let r2 = c.send(req).or_fault("get 2")
+      expect((close, r1.header("X-Saw-Close"), r1.text() != r2.text())) == (close, Some("${close}"), close)
+    }
+  }
+}
+
+// net/http's TestTransportFlushesRequestHeader (go1.26.11, task #1652
+// part 44): a request whose body is still being written has its head
+// flushed first, so the server sees the request before the body ends.
+test "a streamed request's head reaches the server before its body ends, as Go's TestTransportFlushesRequestHeader" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let got_head: Chan[Bool] = Chan.new(1)
+  let body_done = Atomic[Bool].new(false)
+  scope s {
+    s.spawn_background(fn() {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(_) => return
+      }
+      var buf = ""
+      while !buf.contains("\r\n\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => buf = buf + b.to_str_lossy()
+          _ => break
+        }
+      }
+      got_head.send(!body_done.get())
+      while !buf.contains("0\r\n\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => buf = buf + b.to_str_lossy()
+          _ => break
+        }
+      }
+      c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").ignore_err("the client may have gone")
+      c.close()
+    })
+    let (w, body) = http.pipe()
+    s.spawn(fn() {
+      // the head must arrive with no body written; give up after 5 s so a
+      // client that holds the head back fails rather than hangs
+      var waited = 0
+      while got_head.len() == 0 && waited < 5000 {
+        os.clock.sleep(5ms)
+        waited = waited + 5
+      }
+      body_done.set(true)
+      w.close()
+    })
+    let resp = http.client(os.net, timeout: 10s).send(http.new_request("POST", "http://${l.addr()}/").with_body_reader(body)).or_fault("post")
+    expect((resp.status, got_head.recv())) == (200, Some(true))
+  }
+}
+
+/// net/http's transport100ContinueTest (go1.26.11): a PUT of "request
+/// body" with Expect: 100-continue and the given wait, served by a script
+/// of steps on the accepted connection: "B" reads the 12 body bytes (with
+/// a 2 s limit, recording "body" or "no body"), any other step is
+/// response lines joined by "|" and written with a blank line after. It
+/// returns the status or error, what the server saw, and the bytes left
+/// unread once the request is done.
+fn expect100(n: Net, clock: Clock, wait: Duration, steps: List[Str]) -> (Str, List[Str], Str) uses (net, clock) {
+  let l = n.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  let left: Mutex[Str] = Mutex.new("")
+  var out = ""
+  scope s {
+    s.spawn_background(fn() {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(_) => return
+      }
+      var buf = ""
+      while !buf.contains("\r\n\r\n") {
+        match c.read(4096) {
+          Ok(Some(b)) => buf = buf + b.to_str_lossy()
+          _ => break
+        }
+      }
+      buf = match buf.cut("\r\n\r\n") {
+        Some((_, rest)) => rest
+        None => ""
+      }
+      for step in steps {
+        if step == "B" {
+          c.set_read_deadline(clock, Some(clock.now() + 2s))
+          while buf.len() < 12 {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break
+            }
+          }
+          c.set_read_deadline(clock, None)
+          if buf.starts_with("request body") {
+            seen.with(fn(var xs) { xs.push("body") })
+            buf = buf[12..]
+          } else {
+            seen.with(fn(var xs) { xs.push("no body") })
+          }
+        } else {
+          c.write((step.replace("|", "\r\n") + "\r\n\r\n").bytes()).ignore_err("the client may have gone")
+        }
+      }
+      left.with(fn(var x) { x = buf })
+    })
+    let req = http.new_request("PUT", "http://${l.addr()}/", {}, b"request body").with_expect_continue(wait)
+    out = match http.client(n, timeout: 5s).send(req) {
+      Ok(r) => "${r.status}"
+      Err(e) => "error: ${e}"
+    }
+    l.close()
+  }
+  (out, seen.with(fn(var xs) { xs }), left.with(fn(var x) { x }))
+}
+
+// net/http's TestTransportExpect100ContinueSent,
+// TestTransportExpect100Continue200ResponseWithConnClose and
+// TestTransportExpect100Continue500ResponseTimeout (go1.26.11, task #1652
+// part 45): a 100 Continue releases the body; a final response with
+// Connection: close first is the result and no body is sent; when the
+// wait runs out the body goes anyway and the final response follows.
+test "Expect: 100-continue sends the body after 100 Continue or after the wait, as Go's TestTransportExpect100Continue tests" uses (net, clock) {
+  expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 100 Continue", "B", "HTTP/1.1 200|Content-Length: 0"])) == ("200", ["body"], "")
+  expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 200|Connection: close|Content-Length: 0"])) == ("200", [], "")
+  expect(expect100(os.net, os.clock, 5ms, ["B", "HTTP/1.1 200|Content-Length: 0"])) == ("200", ["body"], "")
+}
+
+// net/http's TestTransportExpect100Continue200ResponseNoConnClose and
+// TestTransportExpect100Continue500ResponseNoConnClose (go1.26.11, task
+// #1652 part 45), by design: a final response that comes before 100
+// Continue is the result and std never sends the body (std.md
+// with_expect_continue), where Go's Transport sends it to keep the
+// connection. Std then does not reuse that connection: the next request
+// on the client goes out on a new one, so the server never reads it as
+// the unsent body.
+test "a final response before 100 Continue keeps the body unsent and the connection unused, by design against Go's NoConnClose tests" uses (net, clock) {
+  expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 200|Content-Length: 0", "B"])) == ("200", ["no body"], "")
+  expect(expect100(os.net, os.clock, 1h, ["HTTP/1.1 500|Content-Length: 0", "B"])) == ("500", ["no body"], "")
+
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let accepts = Atomic[Int].new(0)
+  let heads: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        let c = match l.accept() {
+          Ok(c) => c
+          Err(_) => break
+        }
+        let id = accepts.add(1)
+        s.spawn_background(fn() {
+          var buf = ""
+          loop: while true {
+            match c.read(4096) {
+              Ok(Some(b)) => buf = buf + b.to_str_lossy()
+              _ => break loop
+            }
+            while let Some((head, rest)) = buf.cut("\r\n\r\n") {
+              buf = rest
+              heads.with(fn(var xs) { xs.push("${id}: ${head.cut("\r\n").map(fn(p: (Str, Str)) { p.0 }) ?? head}") })
+              c.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").ignore_err("the client may have gone")
+            }
+          }
+          c.close()
+        })
+      }
+    })
+    let c = http.client(os.net, timeout: 5s)
+    let r1 = c.send(http.new_request("PUT", "http://${l.addr()}/a", {}, b"request body").with_expect_continue(1h)).or_fault("put")
+    let r2 = c.get("http://${l.addr()}/b").or_fault("get")
+    os.clock.sleep(50ms)
+    expect((r1.status, r2.status, accepts.get(), heads.with(fn(var xs) { xs }))) == (200, 200, 2, ["1: PUT /a HTTP/1.1", "2: GET /b HTTP/1.1"])
+  }
+}
+
+// net/http's TestTransportReuseConnection_Gzip_Chunked and
+// TestTransportReuseConnection_Gzip_ContentLength (go1.26.11, task #1652
+// part 46): reading a gzip body to its end leaves the connection for the
+// next request, chunked or with a length.
+test "a gzip body read to its end keeps the connection, as Go's TestTransportReuseConnection_Gzip tests" uses net {
+  let gz = compress.gzip(b"hello, gzip")
+  for chunked in [true, false] {
+    let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+    let accepts = Atomic[Int].new(0)
+    let reply = if chunked {
+      b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n" + "${gz.len().to_str_base(16)}\r\n".bytes() + gz + b"\r\n0\r\n\r\n"
+    } else {
+      "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${gz.len()}\r\n\r\n".bytes() + gz
+    }
+    scope s {
+      s.spawn_background(fn() {
+        while true {
+          let c = match l.accept() {
+            Ok(c) => c
+            Err(_) => break
+          }
+          let _ = accepts.add(1)
+          s.spawn_background(fn() {
+            var buf = ""
+            loop: while true {
+              match c.read(4096) {
+                Ok(Some(b)) => buf = buf + b.to_str_lossy()
+                _ => break loop
+              }
+              while let Some((_head, rest)) = buf.cut("\r\n\r\n") {
+                buf = rest
+                c.write(reply).ignore_err("the client may have gone")
+              }
+            }
+            c.close()
+          })
+        }
+      })
+      let c = http.client(os.net, timeout: 5s)
+      let b1 = c.get("http://${l.addr()}/").or_fault("get 1").text()
+      let b2 = c.get("http://${l.addr()}/").or_fault("get 2").text()
+      expect((chunked, b1, b2, accepts.get())) == (chunked, Some("hello, gzip"), Some("hello, gzip"), 1)
+      l.close()
+    }
+  }
+}
+
+// net/http's TestTransportRangeAndGzip (go1.26.11, task #1652 part 46): a
+// request with a Range header goes without Accept-Encoding: gzip, since
+// a range of the gzip stream is not a range of the body.
+test "a Range request does not ask for gzip, as Go's TestTransportRangeAndGzip" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  var r = http.router()
+  r.handle("/", fn(req: http.Request) {
+    seen.with(fn(var xs) { xs.push("range=${req.headers.get("Range") ?? ""} ae=${req.headers.get("Accept-Encoding") ?? ""}") })
+    http.empty(200)
+  })
+  let h = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { h.serve().ignore_err("the test ends the server") })
+    let res = http.client(os.net, timeout: 5s).send(http.new_request("GET", "http://${h.addr()}/", {"Range": "bytes=7-11"})).or_fault("get")
+    expect((res.status, seen.with(fn(var xs) { xs }))) == (200, ["range=bytes=7-11 ae="])
+  }
+}
+
+// net/http's TestTransportIssue10457 (go1.26.11, task #1652 part 47): a
+// reply that says keep-alive (Content-Length: 0, no Connection: close)
+// and then hangs up gives the response and its header; the next request
+// does not reuse the dead connection (raw_server answers each one anew).
+test "a keep-alive reply whose server hangs up still answers, as Go's TestTransportIssue10457" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { raw_server(l, b"HTTP/1.1 200 OK\r\nFoo: Bar\r\nContent-Length: 0\r\n\r\n") })
+    let c = http.client(os.net, timeout: 10s)
+    let get = fn() -> Str { match c.get("http://${l.addr()}/") {
+      Ok(r) => "${r.status} ${r.header("Foo") ?? "none"} ${r.body.len()}"
+      Err(e) => "error: ${e.display()}"
+    } }
+    expect(get()) == "200 Bar 0"
+    expect(get()) == "200 Bar 0"
+    l.close()
+  }
+}

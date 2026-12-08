@@ -106,6 +106,16 @@
 - Test: internal/stdtest/testdata/corpus/http2server, both backends
 - Affected: no std code
 
+## 2026-12-08: fix: a proxy's non-200 CONNECT reply with a body is its status error, as Go's (task #1652 part 41)
+
+- Kind: fix
+- Commit: this push
+- Found by: porting net/http's TestMissingStatusNoPanic (go1.26.11 transport_test.go)
+- Go reference: net/http Transport.dialConn: a CONNECT reply other than 200 fails with its reason text, or "unknown status code" when the status line has none, whatever follows the head
+- Change: std/native/llrt/hclient.xo tunnel_open refused any bytes after the reply's head before it read the status, so a 400 with a body failed with "bytes after the proxy's response to CONNECT"; it now reads the status first and refuses trailing bytes only after a 200 (before the TLS handshake)
+- Test: std/native/http_test.xo "a CONNECT reply without a reason phrase is an error" (fails before with the trailing-bytes error), with TestTransportConnectionCloseOnResponse, TestChunkedNoContent and TestTransportCloseResponseBody ported; native/http 145 of 145
+- Affected: clients using with_proxy for https URLs
+
 ## 2026-12-08: test: net/http's parsing share ported or cited (task #1787)
 
 - Kind: test
