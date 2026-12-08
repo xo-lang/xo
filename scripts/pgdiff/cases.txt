@@ -130,3 +130,5 @@ SELECT $1::timestamp AS ts, $2::timestamptz AS tz ;; D:2026-10-20T01:02:03.12345
 SELECT 'infinity'::timestamp AS a, '-infinity'::timestamp AS b
 SELECT ARRAY[NULL, 'x', '']::text[] AS a
 SELECT ARRAY[true, false, NULL]::bool[] AS a
+SELECT $1::text[] AS a ;; S:has space,two words,nospaces
+SELECT $1::int8[] AS u, $2::text[] AS b ;; A:0,N,4294967295 | S:N,foo
