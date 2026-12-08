@@ -174,6 +174,7 @@ func main() {
 	add(floatUnaryAndArith(dir))
 	add(floatSqrtAndInf(dir))
 	add(ratSet(dir))
+	add(floatSet(dir))
 	add(intJSON(dir))
 	add(floatJSON(dir))
 	add(ratJSON(dir))
@@ -510,6 +511,39 @@ func ratSet(dir string) testKind {
 	}
 	for _, n := range []string{"0", "1", "12345", "18446744073709551615"} {
 		out = append(out, struct{ test, kind, in string }{"TestRatSetUint64", "rsetbig", n})
+	}
+	return out
+}
+
+// floatSet ports float_test.go's TestFloatSetUint64, TestFloatSetInt64 and
+// TestFloatSetFloat64: each setter's value and accuracy, and the two
+// rounding loops at every precision with ToZero.
+func floatSet(dir string) testKind {
+	var out testKind
+	for _, v := range []string{"0", "1", "2", "10", "100", "4294967295", "4294967296", "18446744073709551615"} {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetUint64", "fuset",
+			v + " 64 ToNearestEven"})
+	}
+	xu := fmt.Sprintf("%d", uint64(0x8765432187654321))
+	for p := 1; p <= 64; p++ {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetUint64", "fuset",
+			fmt.Sprintf("%s %d ToZero", xu, p)})
+	}
+	for _, v := range []string{"0", "1", "-1", "2", "-2", "10", "-10", "100", "-100", "4294967295", "-4294967295", "4294967296", "-4294967296", "9223372036854775807", "-9223372036854775808"} {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetInt64", "fiset",
+			v + " 64 ToNearestEven"})
+	}
+	xi := fmt.Sprintf("%d", int64(0x7654321076543210))
+	for p := 1; p <= 63; p++ {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetInt64", "fiset",
+			fmt.Sprintf("%s %d ToZero", xi, p)})
+	}
+	// SetFloat64's exact values; its expression and constant entries
+	// (1.0/3, math.MaxFloat32, math.MaxFloat64, math.SmallestNonzero*)
+	// are skipped, and so is its ToZero rounding loop, which rounds at a
+	// precision from_float does not take.
+	for _, v := range []string{"0", "1", "-1", "2", "-2", "12345", "-12345", "1e10", "-1e10", "1e100", "-1e100", "3.14159265e10", "-3.14159265e10", "2.718281828e-123", "-2.718281828e-123"} {
+		out = append(out, struct{ test, kind, in string }{"TestFloatSetFloat64", "fsetf64", v})
 	}
 	return out
 }
@@ -1608,6 +1642,37 @@ fn bg_run(kind: Str, input: Str) -> Str {
 	} else if kind == "rsetbig" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		big.rat(x, big.from_int(1)).rat_text()
+	} else if kind == "fuset" {
+		let f = input.split_n(" ", 3)
+		let x = big.parse_float(f[0], 0, Int.parse(f[1]) ?? 0, bg_mode(f[2])).or_fault("v")
+		if x.is_inf() {
+			if x.signbit() { "0 Above" } else { "18446744073709551615 Below" }
+		} else {
+			let max = big.parse("18446744073709551615", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Above"
+				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
+	} else if kind == "fiset" {
+		let f = input.split_n(" ", 3)
+		let x = big.parse_float(f[0], 0, Int.parse(f[1]) ?? 0, bg_mode(f[2])).or_fault("v")
+		if x.is_inf() {
+			if x.signbit() { "-9223372036854775808 Above" } else { "9223372036854775807 Below" }
+		} else {
+			let min = big.parse("-9223372036854775808", 10).or_fault("min")
+			let max = big.parse("9223372036854775807", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Exact"
+				Some(n) => if n.cmp(min) < 0 { "-9223372036854775808 Above" } else if n.cmp(max) > 0 { "9223372036854775807 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
+	} else if kind == "fsetf64" {
+		let x = big.from_float(Float.parse(input) ?? 0.0)
+		let (fl, acc) = x.to_float()
+		"${fl.to_bits()} ${acc.display()}"
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")

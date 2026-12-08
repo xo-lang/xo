@@ -698,6 +698,45 @@ func answer(kind string, in string) string {
 			return "bad"
 		}
 		return new(big.Rat).SetInt(i).RatString()
+	case "fuset":
+		// "VALUE PREC MODE": SetPrec(prec).SetMode(mode).SetUint64(VALUE),
+		// then Uint64: the value and accuracy
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			return "bad"
+		}
+		v, err := strconv.ParseUint(f[0], 10, 64)
+		if err != nil {
+			return "bad"
+		}
+		z := new(big.Float).SetPrec(uint(num(f[1]))).SetMode(fmode(f[2]))
+		z.SetUint64(v)
+		u, acc := z.Uint64()
+		return strconv.FormatUint(u, 10) + " " + acc.String()
+	case "fiset":
+		// "VALUE PREC MODE": SetPrec(prec).SetMode(mode).SetInt64(VALUE),
+		// then Int64: the value and accuracy
+		f := strings.Fields(in)
+		if len(f) != 3 {
+			return "bad"
+		}
+		v, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			return "bad"
+		}
+		z := new(big.Float).SetPrec(uint(num(f[1]))).SetMode(fmode(f[2]))
+		z.SetInt64(v)
+		i, acc := z.Int64()
+		return strconv.FormatInt(i, 10) + " " + acc.String()
+	case "fsetf64":
+		// TEXT: SetFloat64(parsed TEXT), then Float64: bits and accuracy
+		x, err := strconv.ParseFloat(in, 64)
+		if err != nil {
+			return "bad"
+		}
+		z := new(big.Float).SetFloat64(x)
+		got, acc := z.Float64()
+		return strconv.FormatInt(int64(math.Float64bits(got)), 10) + " " + acc.String()
 	case "icmpabs":
 		// A B: a.CmpAbs(b)
 		f := strings.Fields(in)

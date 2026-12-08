@@ -3204,6 +3204,36 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatRound", "fround", "5 9 ToPositiveInf", "9 5 Exact"),
 	// go: TestFloatRound
 	("TestFloatRound", "fround", "5 9 ToZero", "9 5 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-1", "-4616189618054758400 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-12345", "-4555359687003865088 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-1e10", "-4466831549978902528 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-1e100", "-3120350583805656195 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-2", "-4611686018427387904 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-2.718281828e-123", "-6450069183425104076 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "-3.14159265e10", "-4459335333715116032 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "0", "0 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "1", "4607182418800017408 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "12345", "4668012349850910720 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "1e10", "4756540486875873280 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "1e100", "6103021453049119613 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "2", "4611686018427387904 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "2.718281828e-123", "2773302853429671732 Exact"),
+	// go: TestFloatSetFloat64
+	("TestFloatSetFloat64", "fsetf64", "3.14159265e10", "4764036703139659776 Exact"),
 	// go: TestFloatSetFloat64String
 	("TestFloatSetFloat64String", "ffloat", "53 ", "bad"),
 	// go: TestFloatSetFloat64String
@@ -3459,6 +3489,162 @@ const BG: List[(Str, Str, Str, Str)] = [
 	// go: TestFloatSetInt
 	("TestFloatSetInt", "fsetbig", "123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890", "296 123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"),
 	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-1 64 ToNearestEven", "-1 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-10 64 ToNearestEven", "-10 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-100 64 ToNearestEven", "-100 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-2 64 ToNearestEven", "-2 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-4294967295 64 ToNearestEven", "-4294967295 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-4294967296 64 ToNearestEven", "-4294967296 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "-9223372036854775808 64 ToNearestEven", "-9223372036854775808 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "0 64 ToNearestEven", "0 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "1 64 ToNearestEven", "1 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "10 64 ToNearestEven", "10 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "100 64 ToNearestEven", "100 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "2 64 ToNearestEven", "2 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "4294967295 64 ToNearestEven", "4294967295 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "4294967296 64 ToNearestEven", "4294967296 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 1 ToZero", "4611686018427387904 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 10 ToZero", "8520810494984978432 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 11 ToZero", "8525314094612348928 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 12 ToZero", "8525314094612348928 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 13 ToZero", "8526439994519191552 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 14 ToZero", "8526439994519191552 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 15 ToZero", "8526439994519191552 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 16 ToZero", "8526439994519191552 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 17 ToZero", "8526439994519191552 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 18 ToZero", "8526475178891280384 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 19 ToZero", "8526492771077324800 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 2 ToZero", "6917529027641081856 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 20 ToZero", "8526492771077324800 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 21 ToZero", "8526492771077324800 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 22 ToZero", "8526494970100580352 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 23 ToZero", "8526494970100580352 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 24 ToZero", "8526494970100580352 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 25 ToZero", "8526494970100580352 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 26 ToZero", "8526494970100580352 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 27 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 28 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 29 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 3 ToZero", "8070450532247928832 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 30 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 31 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 32 ToZero", "8526495038820057088 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 33 ToZero", "8526495039893798912 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 34 ToZero", "8526495040430669824 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 35 ToZero", "8526495040699105280 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 36 ToZero", "8526495040699105280 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 37 ToZero", "8526495040766214144 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 38 ToZero", "8526495040799768576 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 39 ToZero", "8526495040799768576 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 4 ToZero", "8070450532247928832 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 40 ToZero", "8526495040799768576 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 41 ToZero", "8526495040803962880 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 42 ToZero", "8526495040803962880 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 43 ToZero", "8526495040805011456 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 44 ToZero", "8526495040805011456 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 45 ToZero", "8526495040805273600 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 46 ToZero", "8526495040805273600 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 47 ToZero", "8526495040805273600 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 48 ToZero", "8526495040805273600 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 49 ToZero", "8526495040805273600 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 5 ToZero", "8358680908399640576 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 50 ToZero", "8526495040805281792 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 51 ToZero", "8526495040805285888 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 52 ToZero", "8526495040805285888 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 53 ToZero", "8526495040805285888 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 54 ToZero", "8526495040805286400 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 55 ToZero", "8526495040805286400 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 56 ToZero", "8526495040805286400 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 57 ToZero", "8526495040805286400 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 58 ToZero", "8526495040805286400 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 59 ToZero", "8526495040805286416 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 6 ToZero", "8502796096475496448 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 60 ToZero", "8526495040805286416 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 61 ToZero", "8526495040805286416 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 62 ToZero", "8526495040805286416 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 63 ToZero", "8526495040805286416 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 7 ToZero", "8502796096475496448 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 8 ToZero", "8502796096475496448 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "8526495040805286416 9 ToZero", "8520810494984978432 Exact"),
+	// go: TestFloatSetInt64
+	("TestFloatSetInt64", "fiset", "9223372036854775807 64 ToNearestEven", "9223372036854775807 Exact"),
+	// go: TestFloatSetInt64
 	("TestFloatSetInt64", "fseti", "-1 64 ToNearestEven", "-1"),
 	// go: TestFloatSetInt64
 	("TestFloatSetInt64", "fseti", "-10 64 ToNearestEven", "-10"),
@@ -3644,6 +3830,150 @@ const BG: List[(Str, Str, Str, Str)] = [
 	("TestFloatSetPrec", "fprec", "123 0", "0 Below"),
 	// go: TestFloatSetPrec
 	("TestFloatSetPrec", "fprec", "123 1000000", "1000000 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "0 64 ToNearestEven", "0 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "1 64 ToNearestEven", "1 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "10 64 ToNearestEven", "10 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "100 64 ToNearestEven", "100 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "18446744073709551615 64 ToNearestEven", "18446744073709551615 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "2 64 ToNearestEven", "2 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "4294967295 64 ToNearestEven", "4294967295 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "4294967296 64 ToNearestEven", "4294967296 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 1 ToZero", "9223372036854775808 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 10 ToZero", "9745789593629753344 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 11 ToZero", "9754796792884494336 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 12 ToZero", "9754796792884494336 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 13 ToZero", "9754796792884494336 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 14 ToZero", "9755922692791336960 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 15 ToZero", "9755922692791336960 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 16 ToZero", "9756204167768047616 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 17 ToZero", "9756204167768047616 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 18 ToZero", "9756274536512225280 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 19 ToZero", "9756274536512225280 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 2 ToZero", "9223372036854775808 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 20 ToZero", "9756274536512225280 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 21 ToZero", "9756274536512225280 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 22 ToZero", "9756274536512225280 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 23 ToZero", "9756276735535480832 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 24 ToZero", "9756277835047108608 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 25 ToZero", "9756277835047108608 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 26 ToZero", "9756277835047108608 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 27 ToZero", "9756277972486062080 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 28 ToZero", "9756277972486062080 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 29 ToZero", "9756277972486062080 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 3 ToZero", "9223372036854775808 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 30 ToZero", "9756277972486062080 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 31 ToZero", "9756277972486062080 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 32 ToZero", "9756277976781029376 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 33 ToZero", "9756277978928513024 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 34 ToZero", "9756277978928513024 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 35 ToZero", "9756277978928513024 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 36 ToZero", "9756277978928513024 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 37 ToZero", "9756277978928513024 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 38 ToZero", "9756277978995621888 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 39 ToZero", "9756277979029176320 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 4 ToZero", "9223372036854775808 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 40 ToZero", "9756277979045953536 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 41 ToZero", "9756277979045953536 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 42 ToZero", "9756277979050147840 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 43 ToZero", "9756277979052244992 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 44 ToZero", "9756277979052244992 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 45 ToZero", "9756277979052244992 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 46 ToZero", "9756277979052507136 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 47 ToZero", "9756277979052507136 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 48 ToZero", "9756277979052572672 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 49 ToZero", "9756277979052572672 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 5 ToZero", "9223372036854775808 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 50 ToZero", "9756277979052589056 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 51 ToZero", "9756277979052589056 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 52 ToZero", "9756277979052589056 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 53 ToZero", "9756277979052589056 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 54 ToZero", "9756277979052589056 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 55 ToZero", "9756277979052589568 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 56 ToZero", "9756277979052589824 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 57 ToZero", "9756277979052589824 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 58 ToZero", "9756277979052589824 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 59 ToZero", "9756277979052589856 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 6 ToZero", "9511602413006487552 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 60 ToZero", "9756277979052589856 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 61 ToZero", "9756277979052589856 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 62 ToZero", "9756277979052589856 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 63 ToZero", "9756277979052589856 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 64 ToZero", "9756277979052589857 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 7 ToZero", "9655717601082343424 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 8 ToZero", "9727775195120271360 Exact"),
+	// go: TestFloatSetUint64
+	("TestFloatSetUint64", "fuset", "9756277979052589857 9 ToZero", "9727775195120271360 Exact"),
 	// go: TestFloatSign
 	("TestFloatSign", "fsign", "+0", "0 0 0"),
 	// go: TestFloatSign
@@ -25746,6 +26076,37 @@ fn bg_run(kind: Str, input: Str) -> Str {
 	} else if kind == "rsetbig" {
 		let x = big.parse(input, 10).or_fault("the case's int")
 		big.rat(x, big.from_int(1)).rat_text()
+	} else if kind == "fuset" {
+		let f = input.split_n(" ", 3)
+		let x = big.parse_float(f[0], 0, Int.parse(f[1]) ?? 0, bg_mode(f[2])).or_fault("v")
+		if x.is_inf() {
+			if x.signbit() { "0 Above" } else { "18446744073709551615 Below" }
+		} else {
+			let max = big.parse("18446744073709551615", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Above"
+				Some(n) => if n.sign() < 0 { "0 Above" } else if n.cmp(max) > 0 { "18446744073709551615 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
+	} else if kind == "fiset" {
+		let f = input.split_n(" ", 3)
+		let x = big.parse_float(f[0], 0, Int.parse(f[1]) ?? 0, bg_mode(f[2])).or_fault("v")
+		if x.is_inf() {
+			if x.signbit() { "-9223372036854775808 Above" } else { "9223372036854775807 Below" }
+		} else {
+			let min = big.parse("-9223372036854775808", 10).or_fault("min")
+			let max = big.parse("9223372036854775807", 10).or_fault("max")
+			let (v, acc) = x.to_big()
+			match v {
+				None => "0 Exact"
+				Some(n) => if n.cmp(min) < 0 { "-9223372036854775808 Above" } else if n.cmp(max) > 0 { "9223372036854775807 Below" } else { n.text() + " " + acc.display() }
+			}
+		}
+	} else if kind == "fsetf64" {
+		let x = big.from_float(Float.parse(input) ?? 0.0)
+		let (fl, acc) = x.to_float()
+		"${fl.to_bits()} ${acc.display()}"
 	} else if kind == "icmpabs" {
 		let f = input.split_n(" ", 2)
 		let a = big.parse(f[0]).or_fault("the case's int")
