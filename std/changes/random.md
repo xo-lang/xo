@@ -1,5 +1,18 @@
 # std/random changes
 
+## 2026-12-08: test: ShuffleSmall row, PCG and ChaCha8 cites (task #1781)
+
+- Kind: test
+- Commit: this commit
+- Ported: TestShuffleSmall (an empty and a one-element shuffle swap
+  nothing, and draw no words).
+- Cited: TestPCG (std ships ChaCha8 only), TestChaCha8MarshalRead (no
+  state marshal) and TestChaCha8Read (Seeded.bytes maps words the
+  runtime Rand way, not ChaCha8.Read's little-endian stream; a probe
+  gave a53c7cd6... against Go's a516463d...).
+- Result: gotestparity -module random reports 5 of 5 named (was 1 of
+  5); the module's tests pass.
+
 ## 2026-12-05: Zipf in the Go reference property (task #1539)
 
 - Kind: test

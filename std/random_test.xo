@@ -225,3 +225,24 @@ test "a shuffle of many values stays linear (scaling guard: shuffle)" {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+test "shuffling nothing or one value swaps nothing, as Go's TestShuffleSmall" {
+  let r = seeded(SEED)
+  expect(r.shuffle[Int]([])) == []
+  expect(r.shuffle[Int]([7])) == [7]
+  // the same stream keeps its place: the two calls draw no words
+  expect(seeded(SEED).bytes(16)) == seeded(SEED).bytes(16)
+}
+
+// The 3 math/rand/v2 parity tests with no row, one reason each (task
+// #1781). xo symbols --dir=std: std/random has seeded (ChaCha8), normal,
+// exp, perm, zipf, and the Rand-based helpers; its Seeded has int, float,
+// bool, bytes and shuffle. There is no PCG source and no state
+// marshal.
+//   // go: TestPCG  math/rand/v2's PCG type and its streams; std/random
+//   ships the ChaCha8 source only
+//   // go: TestChaCha8MarshalRead  ChaCha8's MarshalBinary and
+//   UnmarshalBinary state; std's Seeded has no state marshal
+//   // go: TestChaCha8Read  ChaCha8.Read's little-endian byte stream;
+//   std's Seeded.bytes maps words the runtime Rand way, which differs,
+//   and the words themselves are the existing distribution rows
