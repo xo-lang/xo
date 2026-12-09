@@ -2,6 +2,7 @@
 // typed views, deterministic close(), and error handling.
 
 use std/binary
+use std/task
 use std/testing
 
 test "mmap: open, open_range, slice, view, scalar readers, and close" {
@@ -91,4 +92,36 @@ test "a mapped slice reads the file's bytes, as Go's syscall.Mmap view holds the
     Err(e) => "err ${e}"
   }
   g.expect("slice", input, answer.bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #1841): the shape
+// std/evidence/mmap/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget
+// (task.with_budget counts real CPU time, also under the test's
+// FakeClock), so a quadratic path fails here.
+test "many slice views stay linear (scaling guard: slices)" uses (fs, env) {
+  let path = "/tmp/xo_mmap_guard.bin"
+  var b = BytesBuilder.with_capacity(400000)
+  var i = 0
+  while i < 400000 {
+    b.write_byte(UInt8(i % 251))
+    i += 1
+  }
+  os.fs.write(path, b.freeze()).or_fault("write the guard file")
+  defer { os.fs.remove(path).ignore_err("cleanup the guard file") }
+  let m = mmap.open(os.fs, path).or_fault("open")
+  defer m.close()
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = 0
+    var off = 0
+    while off < m.len() {
+      let v = m.slice(off, (m.len() - off).min(4096)).map_err(fn(e) { e })?
+      s += v.len()
+      off += 4096
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

@@ -1,0 +1,48 @@
+// std/ndarray's scaling evidence (decision 0769, task #1841): elementwise
+// add of two n-element float32 arrays, the same add in place, and a sum
+// over n elements; `stdproven scaling ndarray` runs each case again at
+// 10n.
+//
+//   main list | main NAME N
+use std/ndarray
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("add n=300000")
+    os.stdio.println("add_ip n=1000000")
+    os.stdio.println("sum n=1000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the input is built before the clock starts
+  let input = build(n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(n: Int) -> List[Float32] {
+  var xs: List[Float32] = []
+  for i in 0..n {
+    xs.push(Float32(Float(i % 251) * 0.25))
+  }
+  xs
+}
+
+fn run(name: Str, n: Int, xs: List[Float32]) -> Int {
+  let a = ndarray.from_list(xs, [n]).or_fault(name)
+  if name == "add" {
+    let b = ndarray.from_list(xs, [n]).or_fault(name)
+    return Int(ndarray.add(a, b).sum()) & 0xffff
+  }
+  if name == "add_ip" {
+    var c = ndarray.from_list(xs, [n]).or_fault(name)
+    let b = ndarray.from_list(xs, [n]).or_fault(name)
+    c.add_ip(b)
+    return Int(c.sum()) & 0xffff
+  }
+  Int(a.sum()) & 0xffff
+}

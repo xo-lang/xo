@@ -5,6 +5,7 @@
 use std/binary
 use std/mmap
 use std/region
+use std/task
 use std/testing
 
 fn f32s(xs: List[Float]) -> List[Float32] {
@@ -259,4 +260,23 @@ test "ndarray's elementwise ops answer as gonum's blas32 and the IEEE product" f
   }
   let input = Bytes.join([Bytes.from_list([UInt8(op)]), binary.u32_le(n), ndr_bytes(a), ndr_bytes(b)], b"")
   g.expect("elem", input, r.as_bytes().to_hex().bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #1841): the shape
+// std/evidence/ndarray/scaling times, at a size its linear path finishes
+// in well under a tenth of a second, under a 2 s CPU budget
+// (task.with_budget counts real CPU time, also under the test's
+// FakeClock), so a quadratic path fails here.
+test "a float32 sum stays linear (scaling guard: sum)" {
+  var xs: List[Float32] = []
+  for i in 0..300000 {
+    xs.push(Float32(Float(i % 251) * 0.25))
+  }
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    let a = ndarray.from_list(xs, [xs.len()]).map_err(fn(e) { e })?
+    Int(a.sum()) & 0xffff
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }

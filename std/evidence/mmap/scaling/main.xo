@@ -1,0 +1,70 @@
+// std/mmap's scaling evidence (decision 0769, task #1841): a file of n
+// bytes mapped once, then read through bytes views, slice views and
+// one byte per 4 KiB page; `stdproven scaling mmap` runs each case again
+// at 10n.
+//
+//   main list | main NAME N
+use std/mmap
+
+const PATH = "mmap-scaling.tmp"
+
+fn main(os: Os) uses (fs, clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("pages n=4000000")
+    os.stdio.println("views n=4000000")
+    os.stdio.println("slices n=4000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the file is written before the clock starts
+  build(os, n)
+  let start = os.clock.now()
+  let s = run(os, name, n)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}
+
+fn build(os: Os, n: Int) uses (fs, stdio) {
+  var b = BytesBuilder.with_capacity(n)
+  var i = 0
+  while i < n {
+    b.write_byte(UInt8(i % 251))
+    i += 1
+  }
+  os.fs.write(PATH, b.freeze()).or_fault("write the scaling file")
+}
+
+fn run(os: Os, name: Str, n: Int) -> Int uses (fs, stdio) {
+  let m = mmap.open(os.fs, PATH).or_fault(name)
+  defer m.close()
+  if name == "views" {
+    var s = 0
+    var off = 0
+    while off < n {
+      let b = m.bytes(off, (n - off).min(4096)).or_fault(name)
+      s += Int(b[0])
+      off += 4096
+    }
+    return s & 0xffff
+  }
+  if name == "slices" {
+    var s = 0
+    var off = 0
+    while off < n {
+      let v = m.slice(off, (n - off).min(4096)).or_fault(name)
+      s += v.len()
+      off += 4096
+    }
+    return s & 0xffff
+  }
+  var s = 0
+  var off = 0
+  while off < n {
+    let b = m.bytes(off, 1).or_fault(name)
+    s += Int(b[0])
+    off += 4096
+  }
+  s & 0xffff
+}
