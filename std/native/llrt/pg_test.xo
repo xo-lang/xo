@@ -491,6 +491,46 @@ test "a fake server: a named statement is parsed once, bound per run, and closed
   }
 }
 
+/// pgx's StructArgs' row: a derive SqlRow struct whose fields become the
+/// named arguments (@name, @n, @note).
+struct NaRow {
+  name: Str
+  n: Int
+  note: Str?
+} derive SqlRow
+
+// go: TestStructArgs
+// go: TestStrictStructArgs
+test "a fake server: a struct's fields become named arguments and $n placeholders, as pgx's StructArgs" {
+  let l = os.net.listen("db.test:5432")?
+  let log: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_stmt_server(log)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    let row = NaRow{name: "a", n: 7, note: None}
+    let (q, xs) = sql.named("SELECT @n AS n, @name AS name", sql.named_args(row))?
+    expect(q) == "SELECT $1 AS n, $2 AS name"
+    expect(xs) == [sql.int(7), sql.str("a")]
+    expect(db.query(q, xs).or_fault("query")[0].str("name")) == Ok("a")
+    // a name the query repeats is one placeholder
+    expect(sql.named("SELECT @n, @n", sql.named_args(row))?) == ("SELECT $1, $1", [sql.int(7)])
+    // an argument the query does not use: left out, or Param with strict
+    expect(sql.named("SELECT @n", sql.named_args(row))?) == ("SELECT $1", [sql.int(7)])
+    match sql.named("SELECT @n", sql.named_args(row), strict: true) {
+      Err(sql.SqlErr.Param(msg)) => expect(msg.contains("is not used by the query")) == true
+      other => fault("strict unused: ${other.debug()}")
+    }
+    // a name with no argument: NULL, or Param with strict
+    expect(sql.named("SELECT @n, @missing", sql.named_args(row))?) == ("SELECT $1, $2", [sql.int(7), sql.null()])
+    match sql.named("SELECT @n, @missing", sql.named_args(row), strict: true) {
+      Err(sql.SqlErr.Param(msg)) => expect(msg.contains("missing")) == true
+      other => fault("strict missing: ${other.debug()}")
+    }
+    expect(log.with_read(fn(xs) { xs })) == ["query -- ping", "parse  SELECT $1 AS n, $2 AS name", "bind ''  2 params"]
+    s.cancel()
+  }
+}
+
 /// One connection of fk_cancel_serve: a CancelRequest's pid and secret
 /// go to seen as "cancel PID SECRET"; a query's text goes to seen, and a
 /// pg_sleep gets no answer (the server is busy until the client goes).
