@@ -454,8 +454,13 @@ yourself.
   - a closure change (compiler/, std/native, llrt, closure std
     modules): `selfbuild` and `seedbuild`, plus the one or two proving
     tests you name;
-  - no arm64, llvm, cmd, codegen, wasm or cross suites per push (the
-    fast repo checks stay). `GATE_FULL_SET=1` restores the old sets.
+  - a std/native/llrt or std/native/rt*.xo change: `wasm` (the
+    targeted TestSelfhostWasm, CLAUDE.md's per-push rule; task #1882,
+    2026-12-09: llrt changes ran none, and 79 wasm goldens failed on main
+    and shipped in v0.60.1); compiler/arm64, llvm and ssa: `codegen`
+    (#1684);
+  - no arm64, llvm, cmd or cross suites per push (the fast repo checks
+    stay). `GATE_FULL_SET=1` restores the old sets.
   The full suites run on main back to back instead:
   `scripts/lead/ctier.sh` (run_in_background) gates the newest
   origin/main on one arm64 host (host 4, else host 3) with every

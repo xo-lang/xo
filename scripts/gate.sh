@@ -2118,7 +2118,10 @@ prove_wasm() {
   # (task #286) left a fiber switch reachable on wasm in h2_pump, and
   # every wasip2 http golden stopped building with no golden touched
   # (task #492)
-  if echo "$ch" | grep -q -E '^std/native/(http[a-z0-9_]*|llrt/http[a-z0-9_]*)\.xo$'; then
+  # and the HTTP client and the fiber pool: 1ef3e2529e and 26ccf18abe
+  # (llrt hclient.xo, pool.xo) made rt.stack_switch reachable on wasm and
+  # 79 goldens (http, grpc, tls, otlp) stopped building (#1881, #1882)
+  if echo "$ch" | grep -q -E '^std/native/(http[a-z0-9_]*|llrt/(http|hclient|pool)[a-z0-9_]*)\.xo$'; then
     g="${g:+$g,}http_h2c,http_duplex,http_pipe,http_idle_pings"
   fi
   f0=$failed; failed=0
