@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-08: fix: send refuses an invalid method as a protocol error, and an empty method sends GET (task #1844)
+
+- Kind: fix
+- Commit: this push
+- Owner decision: #814 (xw #804 option B): new_request stays infallible; every send path refuses an invalid method token or an unusable URL with a clear ClientErr before dialing
+- Tool: std/native/llrt/http1.xo (the invalid method's CResult code, 1 to 4, so it maps to Protocol), std/native/http.xo (an empty method becomes GET in send and open)
+- Go reference: net/http's Transport refuses a method that is not a token with `net/http: invalid method "..."` and sends `GET` for an empty one (TestRequestInvalidMethod); a URL that does not parse or has no host fails in the client too (TestTransportClosesBodyOnInvalidRequests)
+- Test: `send refuses an invalid method token before dialing` and `an empty method sends GET` fail at the base (InvalidUrl) and pass; the URL rows (`://nope`, `faux://x/`, `http://`) port Go's cases as send-time rows
+
 ## 2026-12-08: fix: an HTTP/2 client request refused by the server's TLS alert reports the alert again (task #1822)
 
 - Kind: fix

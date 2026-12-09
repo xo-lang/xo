@@ -2553,6 +2553,11 @@ scope s {
 pub fn client(net: Net, timeout: Duration = 30s) -> Client
 fn (c: Client) get(url: Str) -> Response ! ClientErr uses net.dial
 fn (c: Client) send(req: Request) -> Response ! ClientErr uses net.dial
+    // new_request keeps any method and URL (it is infallible); send and
+    // open refuse an invalid method token (a protocol error, Go's
+    // `net/http: invalid method "..."`) and a URL with no scheme or host
+    // (`invalid URL: ...`) before dialing. An empty method sends GET, as
+    // Go's Transport (decision 0814).
 fn (c: Client) post_json[T: Json](url: Str, v: T) -> Response ! ClientErr uses net.dial
 fn (c: Client) with_roots(pem: Bytes) -> Client ! TlsErr   // 4.6
 fn (c: Client) with_redirects(max: Int) -> Client          // decision 0404

@@ -168,3 +168,49 @@ test "a hostile server's bytes reach the client as net/http reads them (task #16
   }
   g.expect("client", bytes, got)
 }
+
+// The client's send-time checks (decision 0814, task #1844): new_request
+// keeps an invalid method or unusable URL as given, and send refuses them
+// before dialing, as Go's Transport does (TestRequestInvalidMethod,
+// TestTransportClosesBodyOnInvalidRequests). The empty method is Go's GET.
+fn hc_send_error(c: Client, req: Request) -> Str uses net.dial {
+  match c.send(req) {
+    Ok(_) => "ok"
+    Err(e) => match e {
+      ClientErr.InvalidUrl(m) => "invalid URL: ${m}"
+      ClientErr.Protocol(m) => "protocol error: ${m}"
+      ClientErr.Connect(m) => "connect: ${m}"
+      ClientErr.Timeout => "timeout"
+      ClientErr.Canceled => "canceled"
+      ClientErr.Tls(e) => "tls: ${e}"
+    }
+  }
+}
+
+// go: TestRequestInvalidMethod
+test "send refuses an invalid method token before dialing, as Go's TestRequestInvalidMethod" uses (net, clock) {
+  let c = client(os.net)
+  expect(hc_send_error(c, new_request("bad method", "http://127.0.0.1:1/"))) == "protocol error: net/http: invalid method \"bad method\""
+}
+
+// go: TestRequestInvalidMethod
+test "an empty method sends GET, as Go's TestRequestInvalidMethod" uses (net, clock) {
+  var rt = router()
+  rt.handle("GET /m", fn(req) { text(200, req.method) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.spawn_background(fn() { server(l, rt).serve().ignore_err("serve") })
+    let r = client(os.net, timeout: 5s).send(new_request("", "http://${l.addr()}/m")).or_fault("send")
+    l.close()
+    s.cancel()
+    expect(r.body) == "GET".bytes()
+  }
+}
+
+// go: TestTransportClosesBodyOnInvalidRequests
+test "send refuses an unusable URL before dialing, as Go's TestTransportClosesBodyOnInvalidRequests" uses (net, clock) {
+  let c = client(os.net)
+  expect(hc_send_error(c, new_request("GET", "://nope"))) == "invalid URL: parse \"://nope\": missing protocol scheme"
+  expect(hc_send_error(c, new_request("POST", "faux://x/"))) == "protocol error: Post \"faux://x/\": unsupported protocol scheme \"faux\""
+  expect(hc_send_error(c, new_request("POST", "http://"))) == "invalid URL: absolute URL required: http:///"
+}

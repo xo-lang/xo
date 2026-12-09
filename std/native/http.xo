@@ -5276,10 +5276,13 @@ fn poll_source(f: fn(Int) -> http1.BodyPart uses sync, spawn: fn(fn() -> () uses
   }
 }
 
-fn (c: Client) open(req: Request) -> http.ClientStream ! http.ClientErr uses net.dial {
+fn (c: Client) open(req0: Request) -> http.ClientStream ! http.ClientErr uses net.dial {
   if task.is_canceled() {
     return Err(http.ClientErr.Canceled)
   }
+  // An empty method sends GET, as Go's Transport does; new_request keeps
+  // what it was given (decision 0814).
+  let req = if req0.method.is_empty() { req0 with {method: "GET"} } else { req0 }
   let raw = request_url_string(req)
   if req.url.scheme.is_empty() || req.url.host.is_empty() {
     return Err(http.ClientErr.InvalidUrl(msg: no_host_error(raw)))
@@ -5975,7 +5978,12 @@ fn (c: Client) send(req0: Request) -> http.Response ! http.ClientErr uses net.di
   if task.is_canceled() {
     return Err(http.ClientErr.Canceled)
   }
-  let req = url_basic_auth(req0)
+  var req = url_basic_auth(req0)
+  // An empty method sends GET, as Go's Transport does; new_request keeps
+  // what it was given (decision 0814).
+  if req.method.is_empty() {
+    req = req with {method: "GET"}
+  }
   let raw = request_url_string(req)
   if req.url.scheme.is_empty() || req.url.host.is_empty() {
     return Err(http.ClientErr.InvalidUrl(msg: no_host_error(raw)))

@@ -5966,7 +5966,7 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
   // when unset (hclient.cl_start's default; task #1800)
   let h2cfg = h2cfg_with_list(h2cfg, max_head)
   if !valid_method(m) {
-    return cfail(1, "net/http: invalid method " + go_quote(m))
+    return cfail(4, "net/http: invalid method " + go_quote(m))
   }
   // the initial request's header: the names as the caller stored them (Go
   // writes the Header map's keys as they are; only Set and Add canonicalize,
