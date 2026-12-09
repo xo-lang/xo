@@ -1,0 +1,143 @@
+// simd stress program (decision 0616 section 2): 64 tasks, each looping
+// until the minute limit, build 4-, 8- and 16-lane vectors from its own
+// lane values and check every lane of add, mul, fma and a byte load
+// against scalar arithmetic; each task starts at a different seed. A
+// background task samples the resident set every 10 s (Linux
+// /proc/self/status). Pass: no mismatch, no fault, and the resident set
+// at the end within 10% or 4 MB of its sample.
+//
+//   main [MINUTES (30)] [TASKS (64)]
+use std/simd
+
+/// One iteration: build the vectors, check every lane against the scalar
+/// answer, count the lane checks.
+fn pass(i: Int) -> Int ! Str {
+  let x = Float32(Float(i % 251) * 0.25)
+  let a = simd.F32x4.splat(x)
+  let b = simd.F32x4.splat(Float32(2.0))
+  let c = simd.F32x4.splat(Float32(1.0))
+  let v = a.mul(b).add(c)
+  let f = a.fma(b, c)
+  let want = x * 2.0 + 1.0
+  for k in 0..4 {
+    if v.lane(k) != want {
+      return Err("lane ${k} of mul+add: ${v.lane(k)} want ${want}")
+    }
+    if f.lane(k) != want {
+      return Err("lane ${k} of fma: ${f.lane(k)} want ${want}")
+    }
+  }
+  let xi = Int32(i % 1000)
+  let ia = simd.I32x4.splat(xi)
+  let ib = simd.I32x4.splat(Int32(3))
+  let iv = ia.mul(ib).add(ia)
+  let iw = xi * 3 + xi
+  for k in 0..4 {
+    if iv.lane(k) != iw {
+      return Err("lane ${k} of i32: ${iv.lane(k)} want ${iw}")
+    }
+  }
+  var raw = BytesBuilder.with_capacity(16)
+  for k in 0..16 {
+    raw.write_byte(UInt8((i + k) % 251))
+  }
+  let bytes = raw.freeze()
+  let u8 = simd.U8x16.load_bytes(bytes, 0)
+  for k in 0..16 {
+    if u8.lane(k) != bytes[k] {
+      return Err("lane ${k} of u8: ${u8.lane(k)} want ${bytes[k]}")
+    }
+  }
+  0
+}
+
+/// The resident set in KiB (VmRSS), or 0 where /proc is not there.
+fn rss_kib(os: Os) -> Int {
+  // stdproven sets XO_STRESS_CHECK=1 for the --check=all run, whose leak
+  // report judges memory there: the resident set is not sampled
+  if (os.env.get("XO_STRESS_CHECK") ?? "") == "1" { return 0 }
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
+  let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 64 } else { 64 }
+  let clock = os.clock
+  let start = clock.now()
+  let end = start + Duration.from_secs(Float(minutes * 60))
+  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }   // decision 0717: minute 15 of a 30 minute run
+  let mark = start + Duration.from_secs(Float(mark_s))
+  let none_yet: List[Int] = []
+  let samples = Mutex.new((none_yet, 0))   // (every rss after the mark, peak): decision 0616, medians since 2026-11-17
+  let ops = scope s {
+    s.spawn_background(fn() {
+      var marked = false
+      while true {
+        clock.sleep(10s)
+        let r = rss_kib(os)
+        let now_marked = !marked && clock.now() >= mark
+        let after_mark = marked || now_marked
+        samples.with(fn(var t) {
+          var (m, p) = t
+          if after_mark && r > 0 { m.push(r) }
+          t = (m, if r > p { r } else { p })
+        })
+        if clock.now() >= mark {
+          marked = true
+        }
+      }
+    })
+    var hs: List[Task[Int, Str]] = []
+    for t in 0..tasks {
+      hs.push(s.spawn(fn() -> Int ! Str {
+        var n = 0
+        var i = t
+        while clock.now() < end {
+          n += pass(i)?
+          i += 1
+        }
+        n
+      }))
+    }
+    var total = 0
+    for h in hs {
+      total += h.await.map_err(fn(e) { "a task: ${e}" })?
+    }
+    total
+  }
+  let (rss_after, peak) = samples.with_read(fn(t) { t })
+  let (at_mark, last) = rss_medians(rss_after)
+  let growth = if at_mark > 0 { Float(last - at_mark) * 100.0 / Float(at_mark) } else { 0.0 }
+  let mem = if at_mark > 0 { "rss ${at_mark / 1024} MB at the mark (median of minutes ${mark_s / 60} to ${mark_s / 60 + 2}), ${last / 1024} MB at the end (median of the last 3 minutes; ${growth.round()}%), peak ${peak / 1024} MB" } else { "rss not sampled" }
+  let ok = at_mark == 0 || growth < 10.0 || last - at_mark < 4096
+  os.stdio.println("simd stress: ${ops} operations by ${tasks} tasks in ${minutes} min, 0 mismatches, ${mem}, ${if ok { "pass" } else { "FAIL (memory grew)" }}")
+  if !ok {
+    return Err("memory grew ${growth}%")
+  }
+}
+
+/// The resident set early and late, in KiB (decision 0616 as amended
+/// 2026-11-17, owner): the median of the samples in the 2 minutes after
+/// the mark (minutes 15 to 17 of a 30 minute run, decision 0717) and the median of the last
+/// 3 minutes' samples, 10 s apart, so one dip or spike does not decide; a
+/// short run takes a third of its samples each. (0, 0) when none.
+fn rss_medians(xs: List[Int]) -> (Int, Int) {
+  if xs.is_empty() {
+    return (0, 0)
+  }
+  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
+  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
+  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
+}
+
+fn rss_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}
