@@ -4,10 +4,13 @@
 // sixteen sibling tasks spin until it ends: preemption runs them in
 // turn, so the call's wall time is many times its CPU time. Charged on
 // the monotonic clock (before ADR 0805) the siblings' slices passed the
-// 250 ms ceiling ("exceeded cpu"); charged on the thread's CPU clock,
+// 1 s ceiling ("exceeded cpu"); charged on the thread's CPU clock,
 // with the mark carried across each yield (pool.xo yield_budgeted), the
 // call stays within it. On wasm budgets keep the monotonic clock
-// (want_wasm.txt: exceeded cpu).
+// (want_wasm.txt: exceeded cpu). The ceiling was 250 ms until task #1822:
+// the job's 120 ms of CPU on the Mac passed it on GitHub's loaded 4-core
+// arm64 runner; at 1 s the CPU time keeps an 8x margin and the wall time
+// (about 17 times the CPU's) still passes it.
 use std/task
 
 fn work(n: Int) -> Int {
@@ -35,7 +38,7 @@ fn main(os: Os) {
     for _ in 0..16 {
       let _ = started.recv()
     }
-    let r = task.with_budget(os.clock, task.budget(cpu: 250ms), fn() -> Int ! Str {
+    let r = task.with_budget(os.clock, task.budget(cpu: 1s), fn() -> Int ! Str {
       work(40000000)
     })
     done.set(true)

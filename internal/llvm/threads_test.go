@@ -379,8 +379,9 @@ var tsanNoLines = map[string]bool{"deadlock_real": true}
 var srcLocRE = regexp.MustCompile(` at [A-Za-z0-9_./-]+\.xo:[0-9]+`)
 
 var tsanTimingSkips = map[string]string{
-	"busy_timers": "the 200 ms wake bound is for the uninstrumented scheduler (natively 0 to 36 ms late at 2 threads); TestGolden and the native goldens check it",
-	"fair_pairs":  "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
+	"task_budget_thread_cpu": "its ceiling is for the job's uninstrumented CPU time on one thread (env.txt XO_THREADS=1, which this test's thread counts replace); under TSan at the default threads the job alone passed 1 s on the Mac (task #1822); TestGolden and the native goldens check it",
+	"busy_timers":            "the 200 ms wake bound is for the uninstrumented scheduler (natively 0 to 36 ms late at 2 threads); TestGolden and the native goldens check it",
+	"fair_pairs":             "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
 }
 
 // tsanSignalSkip says why golden name cannot pass TestGoldenTasks on

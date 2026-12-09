@@ -393,6 +393,25 @@ fn fill_wasm(c: Int) -> Int {
   if k == -2 { CC_TIMEOUT } else { CC_ERR }
 }
 
+/// v, an HTTP/2 client's choice that reads the clock against its own
+/// deadlines after a read ended (task #1822): kept as op in a recording,
+/// and the recorded one in a replay. A replay's read answers at once and
+/// its deadlines are on its own clock, so the comparison itself would take
+/// another branch (a kick instead of a keepalive PING: "the program calls
+/// hc.fill(), the trace recorded hc.send(17)").
+pub fn fx_choice(op: Str, v: Int) -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next(op, "", ""))
+  }
+  if fxrec.keeping() {
+    fxrec.add(op, "", "${v}", "")
+  }
+  v
+}
+
+/// fx_choice of a Bool.
+pub fn fx_flag(op: Str, v: Bool) -> Bool { fx_choice(op, if v { 1 } else { 0 }) != 0 }
+
 /// Writes the n bytes at p on connection c: CC_OK or the failure.
 pub fn send(c: Int, p: Int, n: Int) -> Int {
   // the write's outcome is recorded (`hc.send`); a replay writes nothing

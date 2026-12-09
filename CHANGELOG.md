@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fix (std/sql, task #1816): `quote_ident` drops U+0000 before quoting, as pgx's `Identifier.Sanitize`; `copy_from` quotes its table and columns through it, so an identifier with a NUL byte no longer reaches Postgres with a byte a server would reject (a std/sql and std/native/sql.xo bug fix)
+- Fix (std/http, task #1822): `xo replay` of an HTTP/2 client no longer diverges after a read the keepalive's time ended ("the program calls hc.fill() / the trace recorded hc.send(17)"): the client's choice between a keepalive PING, another stream's kick and the deadline is recorded (`hc.h2due`). Traces recorded before this change do not replay such a read.
 - Fix (toolchain, task #1810): a std file edited while a build ran (a rebase or checkout under it) no longer leaves front end cache entries lowered against the old std under the new std's key, which made later builds fail XO1510 ("call of log.error with 2 arguments for 3 parameters"); such a build keys std's bodies by what it checked.
 - Feature (std/sqlite, decision 0804, task #1750): `sqlite.backup` (SQLite's online backup: `step`, `remaining`, `page_count`, `finish`), `sqlite.serialize` and `sqlite.from_image` (a driver over an in-memory database loaded from an image), as mattn/go-sqlite3 has.
 - std/sqlite: a statement waiting out its busy timeout in a task that is canceled now ends with `SqlErr.Canceled` instead of `database is locked` (task #1750).

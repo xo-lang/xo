@@ -3,10 +3,14 @@ use std/http
 // Empty CONTINUATION frames that do not end a header block cost the
 // HTTP/2 server nothing more than reading them, whatever is already
 // waiting (Lang 2's review of the GO-2023-1571 fix; Go's hpack
-// Decoder.Write returns at once on an empty write): 50000 of them after
+// Decoder.Write returns at once on an empty write): 150000 of them after
 // 800 KB of a field's value, then the rest of the block, answered within
-// a second (2.2 s before the fix on an M-series Mac), and the request
-// still answered. An empty HEADERS frame still opens its block.
+// 3 s, and the request still answered. Before the fix each empty frame
+// cost a pass over what waited: 50000 of them took 2.2 s on an M-series
+// Mac, so 150000 take about 6.6 s there and longer on a slower machine.
+// (Until task #1822 it was 50000 within 1 s, which GitHub's loaded 4-core
+// arm64 runner missed with the fix in.) An empty HEADERS frame still
+// opens its block.
 
 fn frame(ty: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
   let n = payload.len()
@@ -55,7 +59,7 @@ fn int7(v: Int) -> Bytes {
 
 fn main(os: Os) ! {
   let pre = 800000
-  let empties = 50000
+  let empties = 150000
   let total = 900000
   var r = http.router()
   r.handle("GET /x", fn(_req) { http.text(200, "ok") })
@@ -136,7 +140,7 @@ fn main(os: Os) ! {
       os.clock.sleep(1ms)
     }
     os.stdio.println("result: ${done}")
-    os.stdio.println("within a second: ${os.clock.since(t0) < 1s}")
+    os.stdio.println("within 3 s: ${os.clock.since(t0) < 3s}")
     c.close()
     // an empty HEADERS (RFC 9113 allows an empty fragment) still opens
     // its block: the CONTINUATION after it, carrying every field and

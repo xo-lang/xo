@@ -9,6 +9,16 @@
 - Change: a shared HTTP/2 connection that failed on a TLS alert ends its streams with the alert (hclient.h2_end_shared reads it as the unshared h2_end does); since 4d00e128ed they ended "http2: client connection lost". Fix by xo-lang-1 (hunk of its #1822 diff), applied and tested by xo-lang-2
 - Test: golden tls_mtls (RequireAndVerify: no cert, other CA, no clientAuth) fails at 4d00e128ed and on main before this push, passes after
 
+## 2026-12-08: fix: an HTTP/2 client's clock choices are part of a recording (task #1822)
+
+- Kind: fix
+- Commit: this push
+- Found by: the public full run 48169871027 (GitHub 4-core arm64) and the Mac: cmd/xo TestRecordReplayNativeGoldens grpc_calls, http_h2_config, http_idle_pings (30 of 30 replays diverged)
+- Go reference: none (Go has no record and replay)
+- Change: after a read of the connection ends by time, the client's choice (the keepalive PING due, another stream's kick, the stream's deadline; and a reset read as the deadline) is recorded (`hc.h2due`, `hc.h2rst`, hclient.xo fx_choice) instead of compared again with a replay's clock
+- Measured: not a speed change
+- Test: cmd/xo TestRecordReplayNativeGoldens (grpc_calls, http_h2_config, http_idle_pings); gotcha h2-client-clock-choice-unrecorded.md
+
 ## 2026-12-08: test: net/http request, response, header, transfer and proxy tests, and x/net/http2's API tests (task #1812)
 
 - Kind: test
