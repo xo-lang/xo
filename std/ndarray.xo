@@ -1116,6 +1116,18 @@ pub fn (var a: NdArray[Float32]) axpy_ip(alpha: Float32, x: NdArray[Float32]) {
 pub fn (a: NdArray[Float32]) sum() -> Float {
   let n = a.numel()
   var acc = 0.0
+  if a.is_contiguous() {
+    // One contiguity check for the whole sum: flat_at repeats it, and
+    // numel, per element (task #1841's perf profile).
+    let buf = a.buf
+    let off = a.off
+    var i = 0
+    while i < n {
+      acc += Float(buf.at(off + i))
+      i += 1
+    }
+    return acc
+  }
   for i in 0..n {
     acc += Float(a.flat_at(i))
   }
