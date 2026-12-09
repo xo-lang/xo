@@ -1,5 +1,11 @@
 # std/quant changes
 
+## 2026-12-08: test: a Go-reference property (task #1833)
+
+- Kind: test
+- Commit: this push
+- every finite FP8 E4M3FN and E5M2 byte pattern against ml_dtypes 0.5.4 (internal/goref/quant); 20,000 cases over seeds 1 to 4 on arm64 and llvm.
+
 ## Added
 
 ### First-class FP8 types and packed sub-byte affine quantization

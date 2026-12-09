@@ -1,5 +1,11 @@
 # std/region changes
 
+## 2026-12-08: test: a Go-reference property (task #1833)
+
+- Kind: test
+- Commit: this push
+- a random file, offset and length against Go encoding/binary (internal/goref/region); 20,000 cases over seeds 1 to 4 on arm64 and llvm.
+
 ## 2026-11-23: feature: a read-only range of a file of any size
 
 - Kind: feature

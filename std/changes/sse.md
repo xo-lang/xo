@@ -1,5 +1,11 @@
 # std/sse changes
 
+## 2026-12-08: test: a Go-reference property (task #1833)
+
+- Kind: test
+- Commit: this push
+- random event streams against github.com/tmaxmax/go-sse v0.12.0 (internal/goref/sse); 20,000 cases over seeds 1 to 4 on arm64 and llvm.
+
 ## 2026-12-04: test: eventsource-parser's cases and the WHATWG steps beyond the wpt files
 
 - Kind: test

@@ -1,5 +1,11 @@
 # std/ndarray changes
 
+## 2026-12-08: test: a Go-reference property (task #1833)
+
+- Kind: test
+- Commit: this push
+- random finite float32 add, sub and mul against gonum v0.17.0 blas32.Axpy and the IEEE product (internal/goref/ndarray); 20,000 cases over seeds 1 to 4 on arm64 and llvm.
+
 ## 2026-12-07: feature: zero-copy NdArray.from_mmap and static from_region constructors
 
 - Kind: feature
