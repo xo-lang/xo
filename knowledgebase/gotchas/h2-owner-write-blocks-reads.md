@@ -42,3 +42,14 @@ written on the connection and no new stream takes it.
   write and read ordering bugs that loopback TCP hides.
 - A wake meant for a read must not end a write: a partial write leaves
   the stream undecodable.
+
+## The TLS path (task #1858, 2026-12-09)
+
+The fix above covered plain connections only. Over TLS, `tlsio.send_all_real`
+had the same two faults (no read while it waited, a wake ending the
+write), and a third: `tlsio.negotiated_of`, which every stream of a shared
+connection calls (`hclient.tls_neg`, Response.TLS), loaded the handle's
+boxed Conn without a reference while the owner's `save` released it
+(SIGSEGV in `obj.h_free_n`). The handle keeps the handshake's Negotiated
+in its third word now. Check both transports when fixing one: the
+release check failed 1 run in 4 on TLS after the Unix fix landed.

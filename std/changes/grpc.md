@@ -1,5 +1,14 @@
 # std/grpc changes
 
+## 2026-12-09: fix: concurrent HTTP/2 requests over one shared TLS connection no longer crash the client or lose a call (task #1858)
+
+- Kind: fix
+- Commit: this push
+- Found by: releaseeval 32-grpc-proto on v0.60.1 (3eb2172857, with #1854's fix), 1 of 4 runs: "grpc tls xo client -> xo server: missing: concurrent.64"
+- Go reference: x/net/http2's Transport reads in its own goroutine while it writes; crypto/tls's ConnectionState is fixed once the handshake ends
+- Change: three defects of a shared TLS connection (ADR 0803). A stream reading the connection's TLS state (Response.TLS, hclient.tls_neg) loaded the record its owner was replacing and used it after it was freed (SIGSEGV); the handshake's state is now kept once in the handle and read from there. A TLS write that waited for room did not read, so the server's keepalive PING went unanswered and it closed the connection ("unexpected EOF"); the write now reads into the TLS engine between waits, as #1854 made the plain write do. A kick (another stream's wake) ended a TLS write partway and failed every later write; a write now keeps its own deadlines only
+- Test: grpc_test.xo `64 concurrent unary calls over TLS share a connection to an Xo server, round after round (task #1858)` fails 5 of 8 runs at the base (unexpected EOF, one crash) and passes 8 of 8
+
 ## 2026-12-09: fix: concurrent HTTP/2 requests on one shared connection no longer stall or corrupt the connection when its socket buffers fill (task #1854)
 
 - Kind: fix

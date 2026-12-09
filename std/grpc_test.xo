@@ -3004,3 +3004,54 @@ test "64 concurrent unary calls of up to 63,000 bytes share a connection to an X
     }
   }
 }
+
+// task #1858 (0.60.1 release blocker, after #1854): releaseeval 32-grpc-proto's concurrent.64 over TLS, an Xo
+// client to an Xo server, went missing in 1 of 4 runs: the TLS write neither read while it waited for room nor
+// held out against another stream's kick (it ended partway and failed every later write). Rounds of 64 calls at
+// once with payloads big enough to fill the sockets' buffers, each on a new connection
+test "64 concurrent unary calls over TLS share a connection to an Xo server, round after round (task #1858)" uses (net, clock, rand) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "localhost"}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"]}
+  let crt = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+  let kpem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+  let cert = http.tls_cert(crt.pem(), kpem).or_fault("pair")
+  var srv = server(os.clock)
+  srv.unary("/c.C/Echo", fn(_call, req) -> Bytes ! Status { Ok(req) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = keepalive_server(http.server(l, srv.router()).with_tls([cert]), ServerKeepalive{time: 1s, timeout: 1s})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    var got = []
+    for round in 0..4 {
+      let hc = http.client(os.net, timeout: 8s).with_roots(crt.pem()).or_fault("roots")
+      let c = client(hc, "https://localhost:${hs.addr().split(":").last() ?? ""}").with_keepalive(ClientKeepalive{time: 10s, timeout: 2s})
+      let okc = Atomic[Int].new(0)
+      let errs = Mutex[List[Str]].new([])
+      scope sc {
+        for i in 0..64 {
+          sc.spawn(fn() {
+            // staggered, so new streams kick the owner while its writes wait for room
+            os.clock.sleep(1ms * (i % 8))
+            match c.unary("/c.C/Echo", "c".repeat(i * 20000).bytes()) {
+              Ok(b) => {
+                if b.len() == i * 20000 {
+                  let _n = okc.add(1)
+                }
+              }
+              Err(e) => errs.with(fn(var l) {
+                if l.len() < 2 {
+                  l.push("${i}: ${e}")
+                }
+              })
+            }
+          })
+        }
+      }
+      if okc.get() != 64 {
+        got.push("round ${round}: ${okc.get()} of 64, ${errs.with_read(fn(l) { l })}")
+      }
+    }
+    expect(got) == []
+  }
+}

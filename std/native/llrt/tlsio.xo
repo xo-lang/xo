@@ -618,10 +618,15 @@ pub fn client_with(pd: Int, host: Str, roots: Int, dl: Int, protos: List[Str], v
       }
     }
     c.when = dl
-    // word 0 the boxed Conn, word 1 the wake word (wake, task #464)
-    let h = rt.heap_large(16)
+    // word 0 the boxed Conn, word 1 the wake word (wake, task #464),
+    // word 2 the handshake's Negotiated, kept once here: a shared HTTP/2
+    // connection's streams read it (hclient.tls_neg) while its owner
+    // loads and saves the Conn, and a load racing a save used a freed
+    // box (SIGSEGV in negotiated_of, task #1858)
+    let h = rt.heap_large(24)
     rt.mem_store(h, 0, 0, 8)
     rt.slot_store(h, 1, 0, RELAXED)
+    rt.mem_store(h, 16, keep(rt.any_of(neg_of(c))), 8)
     c.wk = h + 8
     save(h, c)
     return Start{status: CC_OK, conn: h, kind: 4, msg: ""}
@@ -730,12 +735,51 @@ fn send_all_real(var c: Conn, b: Bytes) -> Bool {
       c.status = CC_ERR
       return false
     }
-    let r = poll.pd_wait(c.pd, true, nz_min(wait_when(c), netconn.user_deadline(c.cn, true)))
+    // what the peer sent is read into the engine between waits for room
+    // (x/net's Transport reads in its own goroutine while it writes): a
+    // peer that stops reading while it writes, as Xo's server does, or
+    // that PINGs the connection and waits for the answer, is read
+    // (task #1858; hclient.send_plain's drain, #1854). A recording keeps
+    // its reads where the reader takes them: no drain there.
+    if !fxrec.keeping() && drain_in(c, fd) {
+      continue
+    }
+    // a wake (wake: another stream's kick) is for the reader's wait, not
+    // a write's: a write that ended there sent part of a record and every
+    // later write failed (c.wfail); the write keeps its own deadlines
+    let dl = nz_min(c.when, netconn.user_deadline(c.cn, true))
+    let slice = hconn.deadline(DRAIN_SLICE)
+    let r = poll.pd_wait(c.pd, true, if dl != 0 && dl < slice { dl } else { slice })
+    if r == poll.TIMEOUT && (dl == 0 || dl > slice) {
+      continue
+    }
     if r != poll.READY {
       c.status = wait_res(r)
       return false
     }
   }
+  true
+}
+
+/// The slice (ns) a write waits for room before it reads what the peer
+/// sent (send_all_real).
+const DRAIN_SLICE: Int = 2000000
+
+/// One read without waiting of what the peer sent, given to c's engine:
+/// whether bytes came (the input's end and a failure are left for the
+/// reader's own read to find).
+fn drain_in(var c: Conn, fd: Int) -> Bool {
+  if c.eof {
+    return false
+  }
+  let buf = raw.bytes_buf(16352)
+  let r = sock.read(fd, raw.bytes_addr(buf), 16352)
+  if r <= 0 {
+    return false
+  }
+  let got = raw.bytes_len(buf, r)
+  note_first(c, got)
+  take_in(c, got)
   true
 }
 
@@ -1001,25 +1045,30 @@ pub fn peer_ders(h: Int) -> List[Bytes] {
 /// first), and whether it resumed a session (decision 0644 T3); a zero
 /// value before the handshake.
 pub fn negotiated_of(h: Int) -> tlsneg.Negotiated {
-  match load(h) {
-    Some(c) => {
-      var ders: List[Bytes] = []
-      if v12(c) {
-        let x = c.cl12[0]
-        for p in x.peer {
-          ders.push(p.raw)
-        }
-        tlsneg.Negotiated{version: "TLS 1.2", cipher: tlsneg.suite_name(x.suite), server_name: tls13.sni_of(x.conf.host), resumed: x.resumed, peer: ders, verified: chain_ders(x.verified), curve: tlsneg.group_name(x.group), alpn: x.alpn, vers: 0x0303, suite: x.suite, group: x.group, master: tls12.ekm_parts(x).0, cr: tls12.ekm_parts(x).1, sr: tls12.ekm_parts(x).2, ems: tls12.ekm_parts(x).3, unique: x.unique, ocsp: x.staple, scts: x.scts}
-      } else {
-        let x = c.cl
-        for p in x.peer {
-          ders.push(p.raw)
-        }
-        tlsneg.Negotiated{version: "TLS 1.3", cipher: tlsneg.suite_name(x.suite), server_name: tls13.sni_of(x.conf.host), resumed: x.resumed, peer: ders, verified: chain_ders(x.verified), curve: tlsneg.group_name(x.share_group), alpn: x.alpn, hrr: x.hrr, vers: 0x0304, suite: x.suite, group: x.share_group, exp: x.exp, ocsp: x.ocsp, scts: x.scts, ech_accepted: x.ech_accepted}
-      }
+  let n = rt.mem_load(h, 16, 8)
+  if n != 0 {
+    if let Some(g) = rt.any_get[tlsneg.Negotiated](rt.obj_at[rt.Any](n)) {
+      return g
     }
-    None => tlsneg.Negotiated{version: "", cipher: "", server_name: "", resumed: false}
   }
+  tlsneg.Negotiated{version: "", cipher: "", server_name: "", resumed: false}
+}
+
+/// What c's handshake negotiated.
+fn neg_of(c: Conn) -> tlsneg.Negotiated {
+  var ders: List[Bytes] = []
+  if v12(c) {
+    let x = c.cl12[0]
+    for p in x.peer {
+      ders.push(p.raw)
+    }
+    return tlsneg.Negotiated{version: "TLS 1.2", cipher: tlsneg.suite_name(x.suite), server_name: tls13.sni_of(x.conf.host), resumed: x.resumed, peer: ders, verified: chain_ders(x.verified), curve: tlsneg.group_name(x.group), alpn: x.alpn, vers: 0x0303, suite: x.suite, group: x.group, master: tls12.ekm_parts(x).0, cr: tls12.ekm_parts(x).1, sr: tls12.ekm_parts(x).2, ems: tls12.ekm_parts(x).3, unique: x.unique, ocsp: x.staple, scts: x.scts}
+  }
+  let x = c.cl
+  for p in x.peer {
+    ders.push(p.raw)
+  }
+  tlsneg.Negotiated{version: "TLS 1.3", cipher: tlsneg.suite_name(x.suite), server_name: tls13.sni_of(x.conf.host), resumed: x.resumed, peer: ders, verified: chain_ders(x.verified), curve: tlsneg.group_name(x.share_group), alpn: x.alpn, hrr: x.hrr, vers: 0x0304, suite: x.suite, group: x.share_group, exp: x.exp, ocsp: x.ocsp, scts: x.scts, ech_accepted: x.ech_accepted}
 }
 
 /// Each chain's certificates as DER.
@@ -1164,6 +1213,10 @@ pub fn free(h: Int) {
   let s = rt.mem_load(h, 0, 8)
   if s != 0 {
     tasks.h_release(s)
+  }
+  let g = rt.mem_load(h, 16, 8)
+  if g != 0 {
+    tasks.h_release(g)
   }
   heapblk.release(h)
 }
