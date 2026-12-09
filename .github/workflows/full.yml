@@ -113,6 +113,14 @@ jobs:
           { echo "| unit | wall | result | FAIL lines | peak child RSS | OOM lines |"; echo "|---|---|---|---|---|---|"; echo "$row"; } >> "$GITHUB_STEP_SUMMARY"
           grep -E '^\s*--- FAIL' "$RUNNER_TEMP/gate.log" | head -50 >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
+      - name: failing tests' output
+        if: failure()
+        run: |
+          # each failing test's own lines in the job log, not only its
+          # --- FAIL header (task #1822: run 48169871027's 5 failed jobs
+          # showed headers only; the whole output is in the artifact's
+          # gate-logs/STEP.txt)
+          python3 scripts/gate-failed-tests.py "$RUNNER_TEMP/gate-logs" | tee -a "$RUNNER_TEMP/gate.log"
       - if: always()
         uses: actions/upload-artifact@v5
         with:
