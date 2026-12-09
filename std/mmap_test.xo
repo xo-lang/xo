@@ -1,6 +1,9 @@
 // Unit tests for std/mmap: effect-tracked zero-copy file mapping, slices,
 // typed views, deterministic close(), and error handling.
 
+use std/binary
+use std/testing
+
 test "mmap: open, open_range, slice, view, scalar readers, and close" {
   let fs = os.fs
   let path = "/tmp/xo_mmap_test.bin"
@@ -64,4 +67,28 @@ test "mmap: open, open_range, slice, view, scalar readers, and close" {
   expect(m.bytes(0, 1).is_err()) == true
   m.close()
   expect(m.is_closed()) == true
+}
+
+// The Go-reference property (task #1841): a mapped slice reads the file's
+// bytes, the same range Go's syscall.Mmap view holds; an out-of-range slice
+// is std's bounds error. Input: an 8-byte little-endian offset, an 8-byte
+// little-endian length, then the file's bytes. Kind "slice" in
+// internal/goref/mmap.
+test "a mapped slice reads the file's bytes, as Go's syscall.Mmap view holds them" for g: testing.Gen {
+  var hdr = g.bytes(16)
+  while hdr.len() < 16 { hdr = hdr + b"\x00" }
+  let body = g.bytes(256)
+  let input = hdr + body
+  let off = binary.get_u64_le(hdr, 0)
+  let len = binary.get_u64_le(hdr, 8)
+  let path = "/tmp/xo_mmap_prop.bin"
+  os.fs.write(path, body).or_fault("write")
+  defer { os.fs.remove(path).ignore_err("cleanup") }
+  var m = open(os.fs, path).or_fault("open")
+  defer m.close()
+  let answer = match m.bytes(off, len) {
+    Ok(b) => "ok ${b.to_hex()}"
+    Err(e) => "err ${e}"
+  }
+  g.expect("slice", input, answer.bytes().to_hex())
 }
