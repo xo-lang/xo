@@ -67,6 +67,36 @@ tier's new checkout path does not change a binary.
    Std module test binaries are not keyed: no step of the continuous tier
    runs them (stdcov and stdwasm run only in the 8-hourly tier, which never
    skips), so a key would save nothing until one does.
+
+   Input keys (task #1836, 2026-12-08): the same subtests also get a key
+   made before the build (internal/xotool goldeninput.go): the xo
+   binary's SHA-256 and XO_CLI's flags; every file `xo build
+   --backend=B --list-inputs DIR` names, by path and content; every file
+   of the golden's directory; the host, the backend and the build
+   options; the C side (the C compiler and clang, each by path and
+   `--version`; CC, CFLAGS, LDFLAGS, SDKROOT, MACOSX_DEPLOYMENT_TARGET);
+   every XO_* variable but the record, cache and path ones and gate.sh's
+   XO_GATE_* knobs; and the run settings. A match with the last passing
+   run's input key skips the build as well as the run ("cached pass:
+   inputs identical to run R at SHA, which passed it"); a miss builds,
+   and the binary key still applies. pass.json entries carry the input
+   key and the run and commit that passed; a skip by binary adopts the
+   new input key, a failure drops both. XO_GOLDEN_NOCACHE=1 turns input
+   skips off. A golden whose sources `use c` a header outside its
+   directory is never input skipped (system headers are not hashed).
+   Any compiler change misses every key (the xo binary is in it); the
+   traces of step 3 are what narrow a compiler change. Proofs on host 3:
+   on this change's tree (2026-12-09, task #1836), 1,037 goldens on each
+   backend: a no-change rerun cached 2,066 of 2,074 and skipped 7 more as
+   binary identical (arm64 54 s and llvm 55 s against 210 s and 2,139 s
+   recorded); a std/toml content edit built only its 4 users on each
+   backend (llvm's 4 rebuilt to an identical binary and skipped as such),
+   2,058 cached; a want.txt edit failed on both backends and passed
+   once restored; a deliberate miscompile (float add emitted as sub in
+   both backends, a new xo) cached none of the 23 float goldens and
+   failed 23 on arm64 and 16 on llvm. The
+   4 goldens that are never input keyed include a C header from outside
+   their directory. Log: t1836 proof4 (lease l1-1836-proof4).
 3. Execution traces: `XO_TEST_TRACE` records the defhashes (and the machine
    code hash of each function) a test executed; selection reruns a test only
    when its recorded set holds a changed hash. The compiler gets the same

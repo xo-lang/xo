@@ -142,6 +142,16 @@ func buildRunProg(t *testing.T, dir string, opts xotool.Options, leak, pass bool
 		// TestTZDiff, ...) comes through here
 		t.Skip(why)
 	}
+	// decision 0657/0737, task #1836: skip the build too when its inputs
+	// are those of the run that passed
+	var input string
+	if pass {
+		var skip string
+		skip, input = xotool.OpenGoldenPass().CheckInputs(t, dir, opts.Backend, fmt.Sprintf("leak=%v", leak), fmt.Sprintf("opts=%s|%v|%s|%s|%q|%q", opts.Mode, opts.NoGC, opts.Targets, opts.TZData, opts.Flags, opts.Env))
+		if skip != "" {
+			t.Skip(skip)
+		}
+	}
 	res, err := xotool.Build([]string{dir}, opts)
 	if err != nil {
 		t.Fatalf("build (%s): %v", opts.Backend, err)
@@ -156,7 +166,7 @@ func buildRunProg(t *testing.T, dir string, opts xotool.Options, leak, pass bool
 		}
 		t.Fatalf("build (%s) failed:\n%s", opts.Backend, res.Output)
 	}
-	if pass && xotool.OpenGoldenPass().Check(t, res.Binaries[xotool.Host()], dir, fmt.Sprintf("leak=%v", leak)) {
+	if pass && xotool.OpenGoldenPass().Check(t, input, res.Binaries[xotool.Host()], dir, fmt.Sprintf("leak=%v", leak)) {
 		t.Skip("golden pass: the binary is identical to the one that passed last time (XO_GOLDEN_PASS_SKIP=1)")
 	}
 	cmd := testtmp.Guard(exec.Command(res.Binaries[xotool.Host()], progArgs(dir)...))

@@ -313,6 +313,9 @@ export XO_CLI=$wt/bin/xo XO_BACKEND_CACHE=off XO_INLINE_STRICT=1
 if [ -n "${XO_GATE_GOLDEN_PASS_DIR:-}" ]; then
   export XO_GOLDEN_PASS_DIR=$XO_GATE_GOLDEN_PASS_DIR
   [ "${XO_GATE_GOLDEN_PASS_SKIP:-}" = 1 ] && export XO_GOLDEN_PASS_SKIP=1
+  # a cached pass names the run and commit that passed it (task #1836)
+  export XO_GOLDEN_PASS_RUN=${XO_GATE_GOLDEN_PASS_RUN:-gate-$(hostname -s)-$(date -u +%Y%m%dT%H%M%SZ)}
+  XO_GOLDEN_PASS_SHA=$(git -C "$wt" rev-parse --short=12 HEAD) && export XO_GOLDEN_PASS_SHA
 fi
 failed=0
 # slowest JSON: the tests of a go test -json log by time, slowest first

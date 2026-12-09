@@ -48,6 +48,11 @@ fn main(os: Os) ! {
   let prog = if p.contains("/") || p.contains("\\") { p } else { "${os.env.get("PWD") ?? "."}/${p}" }
   let cwd = os.fs.cwd()
   let top = create_temp_dir(cwd, ".", "prof-")?
+  // the golden runs in its source dir: leave nothing behind (task #1836:
+  // a prof-* dir left per run changed its input key)
+  defer {
+    cwd.remove_all(top).ignore_err("the test's directory")
+  }
   var n = 0
   var cpu = 0
   // the fastest hosts finish fib(38) in about 150 ms: up to four runs,

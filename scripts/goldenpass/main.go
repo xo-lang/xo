@@ -21,5 +21,5 @@ func main() {
 		fmt.Fprintf(os.Stderr, "goldenpass: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("golden pass: %d passed, %d skipped (identical to the last passing run, %d s of runs saved), %d failed\n", s.Passed, s.Skipped, s.SavedMS/1000, s.Failed)
+	fmt.Printf("golden pass: %d passed, %d skipped (binary identical to the last passing run), %d cached (inputs identical: no build, no run), %d s of runs saved, %d failed\n", s.Passed, s.Skipped, s.Cached, s.SavedMS/1000, s.Failed)
 }

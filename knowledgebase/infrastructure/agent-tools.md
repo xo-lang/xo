@@ -512,6 +512,13 @@ yourself.
   merges the step's records (`go run ./scripts/goldenpass DIR`, the step's
   `NAME.pass.txt`: passed, skipped, run seconds saved, failed). The skip
   saves the run, never the build. Last verified: 2026-11-22.
+  Input keys (task #1836): a subtest whose build inputs (xo's binary,
+  `xo build --list-inputs`, the golden's files, the C compiler and its
+  version, XO_* settings) match its last passing run is skipped before
+  the build, logged as `cached pass: inputs identical to run R at SHA`;
+  the merge line counts cached passes. `XO_GOLDEN_NOCACHE=1` builds and
+  runs every golden (a bisect wanting real runs). Last verified:
+  2026-12-08.
   Golden trace (decision 0737 step 3, task #678): offload-gate.sh passes
   `XO_GATE_GOLDEN_TRACE=/work/golden-trace` (`OFFGATE_GOLDEN_TRACE=` turns
   it off), so a compiler change's llvm step selects the goldens whose

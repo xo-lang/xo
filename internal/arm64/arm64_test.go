@@ -379,6 +379,12 @@ func TestGoldenRun(t *testing.T) {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			skipUnselectedArm64(t, dir)
 			t.Parallel()
+			// decision 0657/0737, task #1836: skip the build too when its
+			// inputs are those of the run that passed
+			skip, input := xotool.OpenGoldenPass().CheckInputs(t, dir, xotool.BackendArm64, "free="+os.Getenv("XO_GOLDEN_FREE_CHECK"))
+			if skip != "" {
+				t.Skip(skip)
+			}
 			res, err := sharedBuild(dir, xotool.Options{Backend: xotool.BackendArm64})
 			if err != nil {
 				t.Fatalf("build: %v", err)
@@ -389,7 +395,7 @@ func TestGoldenRun(t *testing.T) {
 			bin := res.Binaries[xotool.Host()]
 			// decision 0737 step 2: skip a binary identical to the one
 			// that passed last time
-			if xotool.OpenGoldenPass().Check(t, bin, dir, "free="+os.Getenv("XO_GOLDEN_FREE_CHECK")) {
+			if xotool.OpenGoldenPass().Check(t, input, bin, dir, "free="+os.Getenv("XO_GOLDEN_FREE_CHECK")) {
 				t.Skip("golden pass: the binary is identical to the one that passed last time (XO_GOLDEN_PASS_SKIP=1)")
 			}
 			got := runBinary(t, dir, bin)

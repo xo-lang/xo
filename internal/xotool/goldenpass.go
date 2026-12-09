@@ -88,14 +88,22 @@ func GoldenKey(test, bin, dir string, extra ...string) (string, error) {
 type PassEntry struct {
 	Key   string `json:"key"`
 	RunMS int64  `json:"run_ms"`
+	// the input key (goldeninput.go) and the run and commit that passed
+	// it; an entry without Input is never input skipped
+	Input string `json:"input,omitempty"`
+	Run   string `json:"run,omitempty"`
+	SHA   string `json:"sha,omitempty"`
 }
 
 // PassRecord is one line of a run file.
 type PassRecord struct {
 	Test   string `json:"test"`
 	Key    string `json:"key"`
-	Result string `json:"result"` // pass, fail or skip
+	Result string `json:"result"` // pass, fail, skip (the run) or cached (the build and the run)
 	RunMS  int64  `json:"run_ms"`
+	Input  string `json:"input,omitempty"`
+	Run    string `json:"run,omitempty"`
+	SHA    string `json:"sha,omitempty"`
 }
 
 // GoldenPass is one test binary's view of XO_GOLDEN_PASS_DIR.
@@ -198,9 +206,10 @@ func (p *GoldenPass) close() {
 
 // Check is called by a golden subtest after its build and before its run.
 // It reports true when the run is to be skipped (the subtest then calls
-// t.Skip); otherwise the subtest's result is recorded with its key when it
-// ends. A nil GoldenPass, or a key that cannot be made, runs the golden.
-func (p *GoldenPass) Check(t testing.TB, bin, dir string, extra ...string) bool {
+// t.Skip); otherwise the subtest's result is recorded with its key and
+// input (CheckInputs' key, or "") when it ends. A nil GoldenPass, or a key
+// that cannot be made, runs the golden.
+func (p *GoldenPass) Check(t testing.TB, input, bin, dir string, extra ...string) bool {
 	if p == nil {
 		return false
 	}
@@ -210,7 +219,7 @@ func (p *GoldenPass) Check(t testing.TB, bin, dir string, extra ...string) bool 
 		return false
 	}
 	if e, ok := p.prev[t.Name()]; ok && p.skip && e.Key == key {
-		p.record(PassRecord{Test: t.Name(), Key: key, Result: "skip", RunMS: e.RunMS})
+		p.record(PassRecord{Test: t.Name(), Key: key, Input: input, Result: "skip", RunMS: e.RunMS, Run: e.Run, SHA: e.SHA})
 		return true
 	}
 	start := time.Now()
@@ -221,15 +230,15 @@ func (p *GoldenPass) Check(t testing.TB, bin, dir string, extra ...string) bool 
 		} else if t.Skipped() {
 			return
 		}
-		p.record(PassRecord{Test: t.Name(), Key: key, Result: res, RunMS: time.Since(start).Milliseconds()})
+		p.record(PassRecord{Test: t.Name(), Key: key, Input: input, Result: res, RunMS: time.Since(start).Milliseconds(), Run: goldenPassRun(), SHA: goldenPassSHA()})
 	})
 	return false
 }
 
 // PassSummary counts one merge.
 type PassSummary struct {
-	Passed, Skipped, Failed int
-	SavedMS                 int64
+	Passed, Skipped, Cached, Failed int
+	SavedMS                         int64
 }
 
 // MergeGoldenPass folds dir's run files into its pass.json and removes
@@ -284,10 +293,19 @@ func MergeGoldenPass(dir string) (PassSummary, error) {
 			case "pass":
 				s.Passed++
 				if !failed[rec.Test] {
-					prev[rec.Test] = PassEntry{Key: rec.Key, RunMS: rec.RunMS}
+					prev[rec.Test] = PassEntry{Key: rec.Key, RunMS: rec.RunMS, Input: rec.Input, Run: rec.Run, SHA: rec.SHA}
 				}
 			case "skip":
+				// the binary is the one that passed: its new inputs give the
+				// same binary, so they are cached from now on
 				s.Skipped++
+				s.SavedMS += rec.RunMS
+				if e, ok := prev[rec.Test]; ok && !failed[rec.Test] && rec.Input != "" {
+					e.Input = rec.Input
+					prev[rec.Test] = e
+				}
+			case "cached":
+				s.Cached++
 				s.SavedMS += rec.RunMS
 			default:
 				s.Failed++
