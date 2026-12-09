@@ -1,0 +1,67 @@
+// file_op_hog (task #1876): with two workers, two tasks that loop on
+// regular-file reads (each a few syscalls in runtime code, none of which
+// parks) and a third task spawned after them. SIGURG is declined while a
+// worker runs runtime code (async_pc_ok), so a hog yields only when the
+// signal happens to land in its own few instructions: std/mmap's stress
+// program faulted XO-F005 when a deferred close waited 1m48s for its
+// worker on host 2 (2026-12-09). A file operation now serves the declined
+// preemption (prelude fs_check, pool.preempt), and the third task's
+// deferred work runs within the bound. The hogs stop at 3 s or once the
+// defer ran. The bound is 300 ms: on the Mac the fix waits 13 to 14 ms,
+// the base 584 to 3,004 ms (10 runs each). FILE_OP_HOG_LOG=1 prints the
+// wait. On wasm (one thread) the third task runs before the hogs loop,
+// so they stop at once and it prints true too.
+
+fn busy(n: Int) -> Int {
+  var x = 0
+  var i = 0
+  while i < n {
+    x = x.wrapping_mul(31).wrapping_add(i)
+    i += 1
+  }
+  x
+}
+
+fn main(os: Os) {
+  let clock = os.clock
+  let path = os.fs.create_temp(".", "hog-") ?? _ => return
+  var blob = BytesBuilder.with_capacity(4096)
+  for i in 0..4096 {
+    blob.write_byte(UInt8(i % 251))
+  }
+  os.fs.write(path, blob.freeze()) ?? _ => return
+  let t0 = clock.now()
+  let t_end = t0 + 3s
+  let done_ms = Atomic[Int].new(-1)
+  scope s {
+    for _ in 0..2 {
+    s.spawn(fn() {
+      var n = 0
+      while clock.now() < t_end && done_ms.get() < 0 {
+        let b = os.fs.read(path) ?? _ => b""
+        n += b.len()
+      }
+      if n == 1 {
+        os.stdio.println("")
+      }
+    })
+    }
+    s.spawn(fn() {
+      var sink = 0
+      defer {
+        done_ms.set((clock.now() - t0).millis())
+      }
+      // a few ms of its own code, then its deferred work
+      sink = sink.wrapping_add(busy(4000000))
+      if sink == 1 {
+        os.stdio.println("")
+      }
+    })
+  }
+  os.fs.remove(path) ?? _ => ()
+  let w = done_ms.get()
+  if (os.env.get("FILE_OP_HOG_LOG") ?? "") != "" {
+    os.stdio.eprintln("deferred work done at ${w} ms")
+  }
+  os.stdio.println("deferred work done within 300ms: ${w >= 0 && w <= 300}")
+}

@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+deferred work done within 300ms: true
+--- stderr

@@ -48,8 +48,29 @@ fault:
   preemption (an `XO_PASSES=+call_polls` prototype): host 1 `xo bench
   --ab` on top of the fix cost sort 1.037 (1.026 to 1.049), words 1.039,
   trees 1.031, over ADR 0318's 2% bar.
-- C, explicit polls in the runtime's file and mmap loops: not needed.
-  With the find_work fix alone (30d2e406a7) the 64-task std/mmap stress
-  ran clean on host 2 (2 runs of 3 minutes at load 58 to 65, no XO-F005).
-  A task can still run unbroken in runtime code; that is a fairness
-  question, not a fault.
+- C, explicit polls in the runtime's file and mmap loops: first judged not
+  needed, wrongly. The find_work fix alone (30d2e406a7) ran the 64-task
+  std/mmap stress clean for 2 runs of 3 minutes on host 2, but stdproven's
+  10-minute run at that commit faulted XO-F005 ("a shielded defer ran for
+  1m48.7s", ds-2, 2026-12-09, task #1876). See the next section.
+
+## Third trap: a hog in runtime code never reaches find_work (2026-12-09)
+
+Symptom: XO-F005 again, with the find_work fix in, on a longer run.
+
+Cause: the find_work fix only changes what a worker takes next; a worker
+whose task never returns to find_work serves nothing. The stress task's
+loop is stat, open, mmap, close, a 1 MiB compare and munmap: direct
+syscalls and runtime code, none of which parks on a regular file. SIGURG
+is declined whenever the pc is in runtime code (async_pc_ok), so the
+monitor's request is served only when the signal lands in the loop's few
+instructions of its own code: rarely on a loaded host, never for minutes
+at a time. Short runs passed by chance.
+
+Fix (task #1876): prelude fs_check calls pool.preempt(), so every file
+operation serves a request SIGURG had to decline (one thread-local load
+when none is out). The test is golden file_op_hog: two workers, two tasks
+reading a file in a loop, a third task's deferred work within 300 ms (the
+base waits 584 to 3,004 ms). A 3-minute clean run proves nothing about a
+10-minute one: judge a starvation fix by a test that fails at the base,
+not by the stress program passing.

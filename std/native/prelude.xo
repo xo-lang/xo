@@ -4060,6 +4060,16 @@ fn fs_rel(f: Fs, op: Str, given: Str) -> Str {
 }
 
 fn fs_check(f: Fs, p: Str, write: Bool) -> Str ! FsErr {
+  // a preemption the monitor asked for and SIGURG could not take (the
+  // task was in runtime code, async_pc_ok): served here, before the file
+  // operation's syscalls (task #1876, decision 0318). A task that loops on
+  // regular-file I/O never parks and spends most of its time in runtime
+  // code, so the signal almost never lands in its own code; a fiber pinned
+  // to its worker (preempted mid-defer) then waits for minutes (XO-F005).
+  // wasm has no fibers to yield (a compile-time guard: the build drops it).
+  if target.arch != TargetArch.Wasm32 {
+    pool.preempt()
+  }
   if rt.fs_canceled() {
     return Err(FsErr.Canceled)
   }

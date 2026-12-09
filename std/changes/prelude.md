@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-09: fix: a file operation serves a pending preemption (task #1876)
+
+- Kind: fix
+- Commit: this push
+- Found by: stdproven's std/mmap stress at 30d2e406a7 on host 2 (ds-2): XO-F005, a shielded defer ran for 1m48.7s
+- Go reference: none (Go's async preemption also defers in runtime code; its syscalls hand the P off)
+- Test: golden file_op_hog (fails at the base: 584 to 3,004 ms against a 300 ms bound; the fix 13 to 14 ms)
+- Timing: host 1 xo bench --ab, fix over base: 1,000,000 os.fs.read of 4 KiB 1.001 (0.976 to 1.008), 2,500,000 stats 1.004 (0.995 to 1.011), httpkeep 0.990, kernels sort 1.001, map 1.006, trees 0.997, sieve 1.000, words 1.001 (all within noise)
+- Shipped in: not yet released
+
 ## 2026-12-09: perf: Float32.from_bits widens with the CPU's convert, and View.at inlines into every loop (task #1865)
 
 - Kind: perf
