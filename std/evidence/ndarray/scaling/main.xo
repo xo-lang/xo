@@ -11,7 +11,7 @@ fn main(os: Os) uses (clock, env, stdio) {
   if args.len() == 1 && args[0] == "list" {
     os.stdio.println("add n=3000000")
     os.stdio.println("add_ip n=1250000")
-    os.stdio.println("sum n=3000000 guard")
+    os.stdio.println("sum n=3500000 guard")
     return
   }
   let name = args[0]
@@ -32,17 +32,28 @@ fn build(n: Int) -> List[Float32] {
   xs
 }
 
+/// The passes each case makes: ds-1's contiguous add and sum fast path
+/// (2026-12-09) brought one pass at n under stdproven's 10 ms floor, so
+/// each case repeats it rather than growing n into GC pressure.
+const PASSES = 4
+
 fn run(name: Str, n: Int, xs: List[Float32]) -> Int {
-  let a = ndarray.from_list(xs, [n]).or_fault(name)
-  if name == "add" {
-    let b = ndarray.from_list(xs, [n]).or_fault(name)
-    return Int(ndarray.add(a, b).sum()) & 0xffff
+  var acc = 0
+  var p = 0
+  while p < PASSES {
+    let a = ndarray.from_list(xs, [n]).or_fault(name)
+    if name == "add" {
+      let b = ndarray.from_list(xs, [n]).or_fault(name)
+      acc += Int(ndarray.add(a, b).sum()) & 0xffff
+    } else if name == "add_ip" {
+      var c = ndarray.from_list(xs, [n]).or_fault(name)
+      let b = ndarray.from_list(xs, [n]).or_fault(name)
+      c.add_ip(b)
+      acc += Int(c.sum()) & 0xffff
+    } else {
+      acc += Int(a.sum()) & 0xffff
+    }
+    p += 1
   }
-  if name == "add_ip" {
-    var c = ndarray.from_list(xs, [n]).or_fault(name)
-    let b = ndarray.from_list(xs, [n]).or_fault(name)
-    c.add_ip(b)
-    return Int(c.sum()) & 0xffff
-  }
-  Int(a.sum()) & 0xffff
+  acc & 0xffff
 }
