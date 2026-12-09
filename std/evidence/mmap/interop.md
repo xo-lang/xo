@@ -1,8 +1,8 @@
 kind: interop
 module: mmap
 result: pass
-commit: fce4befd6
-source: 311074c7b4cd7d4a2b2d3a52b00f91581df473be7c09077355b96cd95b0af5ff
+commit: 44e33845f
+source: 9c49bd214781a2f7b12165b56a6e0a998abd5f1564b73c90e04579f725047ac2
 date: 2026-12-09
 host: darwin/arm64
 command: go run ./scripts/stdproven interop -host "darwin/arm64" mmap
