@@ -1,3 +1,9 @@
+## 2026-12-08: fix: the Postgres driver honors connect_timeout (task #1719)
+
+- Found while porting pgconn's TestConnectTimeout: `connect_timeout` was in the driver's key list, so it was kept out of the startup parameters, and then never applied; the dial had no timeout. std.md 10.9 already documented it (seconds, 0 for none).
+- Fixed: `pg.config` parses it as pgconn's parseConnectTimeoutSetting does (a non-negative whole number of seconds, 0 for none, other text or negative `Param`), and `connect_link` dials through `net.dial_timeout` with it.
+- Test: the generated TestParseConfig table now compares `Config.connect_timeout` (its two connect_timeout=5 rows), and a hand test cites TestConnectTimeout for 5, 0, "x" and -1. The dial half cannot be staged: std's Net has no injectable dialer.
+
 ## 2026-12-08: feature: max_idle_time, an idle connection is closed instead of reused (task #1825)
 
 - Kind: feature (std/sql, std/native/sql.xo)

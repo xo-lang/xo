@@ -590,6 +590,8 @@ func answerConfig(b []byte) string {
 		"hosts":    hosts,
 		"ports":    ports,
 		"params":   params,
+		// the dial timeout connect_timeout gives, in whole seconds
+		"timeout": int(cfg.ConnectTimeout / time.Second),
 	})
 	if err != nil {
 		return "ERR:marshal"

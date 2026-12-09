@@ -71,6 +71,9 @@ struct Config {
   password: Str
   database: Str
   sslmode: Str
+  /// The dial timeout connect_timeout gives (0: none), as pgconn's
+  /// Config.ConnectTimeout.
+  connect_timeout: Duration = 0s
   /// Startup parameters: application_name, search_path, options, and any
   /// other key pgconn passes as a runtime parameter.
   params: List[(Str, Str)]
@@ -218,6 +221,16 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   if !(cb is "disable" | "prefer") {
     return Err(param_err("channel_binding is invalid: ${cb.quote()}"))
   }
+  // connect_timeout: a non negative number of seconds, 0 for none
+  // (pgconn's parseConnectTimeoutSetting); pgconn bounds the dial with it
+  var timeout = Duration.from_nanos(0)
+  if let Some(v) = s.get("connect_timeout") {
+    let secs = Int.parse(v).or_err(param_err("invalid connect_timeout: ${redact(dsn, v).quote()}"))?
+    if secs < 0 {
+      return Err(param_err("invalid connect_timeout: ${redact(dsn, v).quote()}"))
+    }
+    timeout = Duration.from_secs(Float(secs))
+  }
   var params: List[(Str, Str)] = []
   for (k, v) in s.entries() {
     if !config_key(k) {
@@ -226,7 +239,7 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   }
   // no database in the string: pgconn's Config.Database is empty, and the
   // server names the user's database when the startup packet omits it
-  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, params: params}
+  Config{hosts: hosts, ports: ports, user: user, password: s.get("password") ?? "", database: s.get("database") ?? "", sslmode: sslmode, connect_timeout: timeout, params: params}
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +348,7 @@ fn connect_one(net: Net, cfg: Config, roots: Bytes, host: Str, port: Int) -> PgC
 /// Dials addr, upgrades to TLS as mode says (SSLRequest, then std/tls's
 /// client: decision 0281), and runs the startup handshake.
 fn connect_link(net: Net, cfg: Config, roots: Bytes, host: Str, addr: Str, mode: Str) -> PgConn ! sql.SqlErr uses net.dial {
-  let c = net.dial(addr).map_err(fn(e) {
+  let c = (if cfg.connect_timeout.nanos() > 0 { net.dial_timeout(addr, cfg.connect_timeout) } else { net.dial(addr) }).map_err(fn(e) {
     match e {
       // the text std.md 10.9 gives for an attenuated Net
       Denied(_) => conn_err("dial ${addr}: denied by Net.only")
