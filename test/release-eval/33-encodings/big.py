@@ -4,7 +4,12 @@ input: PASS, FAIL or KNOWN (a filed bug's slowness, counted), the CPU times
 of Xo and Go at n and 4n, and the exit codes. The Xo must exit 0 (a fault or a hang is a FAIL), give Go's result
 lines (as compare.py compares them), and grow no worse than about linearly:
 FAIL when Xo's 4n run takes over 1 s of CPU and more than 8 times its n run
-(quadratic is 16) and more than 3 times Go's growth."""
+(quadratic is 16) and more than 3 times Go's growth. A case that would fail
+on that growth alone is timed twice more on both sides, interleaved, and
+judged on the median of 3 (#1859: on a loaded host the xml flat elements
+4n run read 1.98 s of CPU against a 0.44 s median in seven clean rounds,
+while its n run and Go's pair looked normal, and one such stall failed
+the case)."""
 import os
 import resource
 import subprocess
@@ -105,13 +110,22 @@ def run(prog, path, tags):
 
 sys.argv = ["compare.py", w + "/big"]
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare.py")).read().split("for key in sorted(set(go) | set(xo)")[0]
+
+
+def median(xs):
+    s = sorted(xs)
+    return s[len(s) // 2]
+
+
 fails = 0
 for name, kind, tags, build, n in CASES:
     res = {}
+    paths = {}
     for k, size in (("n", n), ("4n", 4 * n)):
         path = "%s/big/%s.txt" % (w, k)
         with open(path, "w") as f:
             f.write(hexline(kind, build(size)))
+        paths[k] = path
         res[k] = (run(xo, path, tags), run(go, path, tags))
     (xrc, xout, xs), (grc, gout, gs) = res["n"]
     (xrc4, xout4, xs4), (grc4, gout4, gs4) = res["4n"]
@@ -134,6 +148,24 @@ for name, kind, tags, build, n in CASES:
     growth = xs4 / max(xs, 0.001)
     ggrowth = gs4 / max(gs, 0.001)
     slow = xs4 > 1.0 and growth > 8 and growth > 3 * ggrowth
+    confirmed = ""
+    if slow and same and xrc == 0 and xrc4 == 0:
+        # #1859: one 4n sample on a loaded host read 4.5x its clean median
+        # while the n sample and Go's pair looked normal; time both sides
+        # twice more, interleaved, and judge the median of 3, so one stall
+        # is not a failure and a real quadratic (16x) still fails.
+        xt = {"n": [xs], "4n": [xs4]}
+        gt = {"n": [gs], "4n": [gs4]}
+        for _ in range(2):
+            for k in ("n", "4n"):
+                xt[k].append(run(xo, paths[k], tags)[2])
+                gt[k].append(run(go, paths[k], tags)[2])
+        xs, xs4 = median(xt["n"]), median(xt["4n"])
+        gs, gs4 = median(gt["n"]), median(gt["4n"])
+        growth = xs4 / max(xs, 0.001)
+        ggrowth = gs4 / max(gs, 0.001)
+        slow = xs4 > 1.0 and growth > 8 and growth > 3 * ggrowth
+        confirmed = ", median of 3"
     ok = xrc == 0 and xrc4 == 0 and same and not slow
     verdict = "PASS" if ok else "FAIL"
     if not ok and same and name in KNOWN_SLOW and (slow or "HANG" in (xrc, xrc4)):
@@ -141,7 +173,8 @@ for name, kind, tags, build, n in CASES:
         name += " [known: %s]" % KNOWN_SLOW[name]
     elif not ok:
         fails += 1
-    print("%s  %s (n=%d): Xo %.2fs/%.2fs, Go %.2fs/%.2fs, rc %s/%s%s%s" % (
+    print("%s  %s (n=%d): Xo %.2fs/%.2fs, Go %.2fs/%.2fs, rc %s/%s%s%s%s" % (
         verdict, name, n, xs, xs4, gs, gs4, xrc, xrc4,
+        confirmed,
         "" if same else ", differs: " + detail, ", superlinear" if slow else ""))
 sys.exit(fails)

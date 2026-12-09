@@ -108,6 +108,17 @@ perl, python3, openssl, curl. Last verified: 2026-11-24 (host 2).
   A fourth host 2 run (gate at 83bdbadc8f) passed under 200, so the
   growth varies by run. Task #903 tells a leak from RSS accounting
   (XO_HEAPSTATS=maps).
+- Stage 33's big.py judges a case that flags superlinear on the median of
+  three timed pairs, re-measured interleaved with Go, not on one sample
+  (#1859): on loaded host 2 the v0.60.1 tag read Xo 0.12 s at n and 1.98 s
+  at 4n for "xml flat elements (n=50000)" while Go's pair, 0.37 s and
+  1.24 s, was normal. Seven clean rounds on host 2, one exclusive job,
+  gave Xo medians 0.114 s and 0.443 s (growth 3.9 for 4x input, 2.5x
+  faster than Go at 4n), with 4n samples spread 0.397 to 0.650 s (about
+  60%) where Go stayed within 5%: the one-shot ratio is load sensitive,
+  not a std/xml cost. The 1.98 s sample was 4.5x the clean median. A
+  standing excess still fails: an injected 2.5 s of CPU on every 4n
+  sample is caught by the medians.
 - No keys or certificates are committed: the stages generate theirs at
   run time (the owner's throwaway keys were in stages 10 and 18 and
   bugs/, which are not copied).
