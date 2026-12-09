@@ -85,12 +85,20 @@ test "power-of-two bases print words, word edges and signs as the divisor path d
 }
 
 test "a power-of-two base prints in linear time (task #874)" uses clock {
-  // 64,000,000 hex digits: each word was divided out as for base 10
-  // (16,000,000 took 880 ms on the Mac, this size over 3 s)
-  let start = os.clock.now()
-  let x = parse("f".repeat(64000000), 16).or_fault("hex")
-  expect(x.text(16).len()) == 64000000
-  expect(os.clock.now() - start < 2s) == true
+  // each word was divided out as for base 10 (16,000,000 hex digits took
+  // 880 ms on the Mac, 64,000,000 over 3 s): quadratic, so 4x the digits
+  // took 16x the time. The bound is a multiple of a quarter size in the
+  // same run, not a fixed time, so a slower build scales both (--race: a
+  // fixed 2 s failed on host 2, 2026-12-09, task #1558)
+  let timed = fn(n: Int) -> Duration {
+    let x = parse("f".repeat(n), 16).or_fault("hex")
+    let t0 = os.clock.now()
+    expect(x.text(16).len()) == n
+    os.clock.now() - t0
+  }
+  let small = timed(4000000)
+  let took = timed(16000000)
+  expect(took < small * 8 + 50ms) == true
 }
 
 test "parse_float reports exponent overflow before trailing text, as Go (b47 of the owner's v0.51.1 evaluation)" {
