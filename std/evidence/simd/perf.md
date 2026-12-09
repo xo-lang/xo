@@ -45,3 +45,8 @@ Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over b
 | bench/perf/simdscan/count_rare | 5.1 | 5.3 | 1.051 |
 | bench/perf/simdscan/quote | 358.0 | 10.1 | 0.028 |
 | bench/perf/simdscan/rune_count | 144.6 | 5.2 | 0.037 |
+
+blocked: the remaining simd add/sub/scale gap is codegen, tracked as xw
+#1871 item 2 (the vector loop reloads its two broadcast weight vectors
+twice per 4 outputs and redoes invariant address checks); no std change
+is waiting here.

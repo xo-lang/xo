@@ -18,3 +18,7 @@ Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over b
 | bench/perf/quant/decode_e4m3 | 14.5 | 45.6 | 3.148 |
 | bench/perf/quant/decode_e5m2 | 16.1 | 27.2 | 1.691 |
 | bench/perf/quant/roundtrip | 67.2 | 70.9 | 1.055 |
+
+blocked: the remaining gap is codegen, tracked as xw #1872 (the Float32
+f64 round trip in e4m3_value's inlined decode, and the BytesBuilder
+write_byte loop in the none row); no std change is waiting here.
