@@ -251,6 +251,21 @@ fn usage_line() -> Str {
 /// (native/llrt/cpu), so the directory itself names none, and
 /// --std-module=native/llrt failed ("std module native/llrt not found",
 /// 2026-12-04).
+// std_path_why is the usage line for `xo test` given a path p (absolute,
+// no trailing /) inside std's root (absolute, ending in /), or "" for a
+// path outside std. std itself is p + "/" == root: its rel is empty, not
+// p[root.len()..], which faulted as slice 42..41 (task #1846)
+fn std_path_why(root: Str, p: Str, a: Str) -> Str {
+  if !(p + "/").starts_with(root) {
+    return ""
+  }
+  let rel = if p.len() >= root.len() { p[root.len()..].trim_suffix(".xo").trim_suffix("_test") } else { "" }
+  if rel.is_empty() {
+    return "${a} is the standard library: test one std module with `xo test --std-module=NAME`"
+  }
+  "${a} is in std: test a std module with `xo test --std-module=${std_module_hint(rel)}`"
+}
+
 fn std_module_hint(rel: Str) -> Str {
   if rel.is_empty() || rel == "native" {
     "native/NAME"
@@ -694,9 +709,9 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
     let root = abs_of(o.wd, o.std).trim_suffix("/") + "/"
     for a in rest {
       let p = abs_of(o.wd, if cmdhelp.is_pattern(a) { cmdhelp.pattern_dir(a) } else { a }).trim_suffix("/")
-      if (p + "/").starts_with(root) {
-        let rel = p[root.len()..].trim_suffix(".xo").trim_suffix("_test")
-        usage(os, o.cmd, "${a} is in std: test a std module with `xo test --std-module=${std_module_hint(rel)}`")
+      let why = std_path_why(root, p, a)
+      if !why.is_empty() {
+        usage(os, o.cmd, why)
       }
     }
   }

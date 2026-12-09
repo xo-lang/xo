@@ -65,4 +65,10 @@ func TestXoTestStdModuleNames(t *testing.T) {
 	if code, out, errs := xt(filepath.Join(xoStd(), "native", "json.xo")); code != 2 || !strings.Contains(errs, "--std-module=native/json") {
 		t.Errorf("xo test on std's native/json.xo: want exit 2 naming --std-module=native/json, exit %d:\n%s%s", code, out, errs)
 	}
+	// task #1846: std itself (no trailing /) faulted with slice 42..41
+	for _, d := range []string{xoStd(), xoStd() + "/"} {
+		if code, out, errs := xt(d); code != 2 || !strings.Contains(errs, "is the standard library: test one std module with `xo test --std-module=NAME`") || strings.Contains(errs, "out of range") {
+			t.Errorf("xo test %s: want exit 2 naming --std-module=NAME, exit %d:\n%s%s", d, code, out, errs)
+		}
+	}
 }

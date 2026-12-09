@@ -168,3 +168,15 @@ test "the race build is named to the test processes only under --race" {
   expect(prof_words(TestOpts{race: true}).contains("XO_RACE=1")) == true
   expect(prof_words(TestOpts{}).contains("XO_RACE=1")) == false
 }
+
+// Task #1846 (ds-2, 2026-12-08): `xo test std` faulted with slice 42..41
+// out of range, since the std directory itself is root without its
+// trailing /, shorter than the prefix the module name was cut after.
+test "xo test of the std directory itself names --std-module, not a fault" {
+  let root = "/x/std/"
+  expect(std_path_why(root, "/x/std", "std")) == "std is the standard library: test one std module with `xo test --std-module=NAME`"
+  expect(std_path_why(root, "/x/std/strings_test.xo", "std/strings_test.xo")) == "std/strings_test.xo is in std: test a std module with `xo test --std-module=strings`"
+  expect(std_path_why(root, "/x/std/native", "std/native")) == "std/native is in std: test a std module with `xo test --std-module=native/NAME`"
+  expect(std_path_why(root, "/x/stdx", "stdx")) == ""
+  expect(std_path_why(root, "/y/app", "app")) == ""
+}
