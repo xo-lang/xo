@@ -6,3 +6,15 @@
 - `Mmap` handle with `open(fs, path)`, `open_range(fs, path, offset, len)` (`uses fs.read`), `close()`, `is_closed()`, `is_mapped()`, `path()`, `offset()`, `len()`, `is_empty()`, `slice()`, `bytes()`, `all_bytes()`, `view[T: Packed]()`, `u8()`, `u32_le()`, `u64_le()`, `f32_le()`.
 - `NdArray.from_mmap[T: Packed]` / `ndarray.from_mmap` interop and `@shape` tracking in `compiler/check/shapecheck.xo`.
 - Test: `std/mmap_test.xo`, `std/ndarray_test.xo`, `internal/stdtest/testdata/corpus/mmap/mmap_test.xo`.
+
+## Fixed
+
+### 2026-12-09: the bounds message no longer overflows Int (#1851)
+- `Mmap.check_range`'s out-of-range error computed `offset + len` in its
+  message, so a range at Int's ends (Int.min/Int.min, Int.max/1, read as
+  Int from a u64) faulted with "integer overflow" instead of returning the
+  bounds `Err`. The message says "past Int's range" when the sum would
+  overflow.
+- Regression rows in `std/mmap_test.xo`; found by std/mmap's 2,000-case
+  interop property. The interop's scaling program also compiled only with
+  `var m` now (XO0501).

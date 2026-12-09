@@ -37,7 +37,7 @@ fn build(os: Os, n: Int) uses (fs, stdio) {
 }
 
 fn run(os: Os, name: Str, n: Int) -> Int uses (fs, stdio) {
-  let m = mmap.open(os.fs, PATH).or_fault(name)
+  var m = mmap.open(os.fs, PATH).or_fault(name)
   defer m.close()
   if name == "views" {
     var s = 0

@@ -58,6 +58,9 @@ test "mmap: open, open_range, slice, view, scalar readers, and close" {
   // Bounds errors return Err rather than faulting
   expect(m.slice(24, 16).is_err()) == true
   expect(m.bytes(-1, 4).is_err()) == true
+  // Int's ends: the range's message does not overflow (task #1841)
+  expect(m.bytes(Int.min, Int.min).is_err()) == true
+  expect(m.bytes(Int.max, 1).is_err()) == true
   expect(m.view[Float32](20, 4).is_err()) == true
   expect(open_range(fs, path, 0, 64).is_err()) == true
 

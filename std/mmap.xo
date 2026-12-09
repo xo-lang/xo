@@ -97,7 +97,11 @@ fn (m: Mmap) check_range(offset: Int, len: Int) -> () ! Str {
     return Err("mmap: handle for `${m.file_path}` is closed")
   }
   if offset < 0 || len < 0 || offset > m.size || len > m.size - offset {
-    return Err("mmap: range [${offset}, ${offset + len}) out of bounds for size ${m.size}")
+    // offset + len can overflow Int (a u64 value read as Int), so the
+    // message says so rather than faulting (task #1841)
+    let over = (len > 0 && offset > Int.max - len) || (len < 0 && offset < Int.min - len)
+    let end = if over { "past Int's range" } else { "${offset + len}" }
+    return Err("mmap: range [${offset}, ${end}) out of bounds for size ${m.size}")
   }
   Ok(())
 }
