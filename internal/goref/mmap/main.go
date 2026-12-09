@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"syscall"
@@ -27,7 +28,13 @@ func sliceAnswer(in []byte) string {
 	body := in[16:]
 	size := int64(len(body))
 	if off < 0 || length < 0 || off > size || length > size-off {
-		return fmt.Sprintf("err mmap: range [%d, %d) out of bounds for size %d", off, off+length, size)
+		// std/mmap refuses to overflow the message's end (task #1851),
+		// where Go's %d wraps; the divergence is std's text here too
+		end := fmt.Sprintf("%d", off+length)
+		if (length > 0 && off > math.MaxInt64-length) || (length < 0 && off < math.MinInt64-length) {
+			end = "past Int's range"
+		}
+		return fmt.Sprintf("err mmap: range [%d, %s) out of bounds for size %d", off, end, size)
 	}
 	if size == 0 {
 		return "ok "
