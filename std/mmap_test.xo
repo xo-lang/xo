@@ -109,7 +109,7 @@ test "many slice views stay linear (scaling guard: slices)" uses (fs, env) {
   }
   os.fs.write(path, b.freeze()).or_fault("write the guard file")
   defer { os.fs.remove(path).ignore_err("cleanup the guard file") }
-  let m = open(os.fs, path).or_fault("open")
+  var m = open(os.fs, path).or_fault("open")
   defer m.close()
   let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
