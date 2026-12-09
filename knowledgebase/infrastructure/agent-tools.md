@@ -1482,6 +1482,12 @@ Implementation section. Last verified: 2026-11-24.
   instead of NEW's: use `AB_DRIVER=origin/main` to rerun an old pair,
   whose own xo bench is older than the round-order fix (4bd89c76b, task
   #373; 2026-11-18).
+  `AB_ENV='KSCALE=4 XO_X=1'` sets variables for both sides on the host
+  (task #1873, 2026-12-09: the run forwards no other environment): the
+  bench driver, both xos and the program's builds and runs see them, the
+  two xos' own builds do not; the header line names them. Words split on
+  spaces; a name the run sets itself (PATH, HOME, GO*, XO_SEED*, XO_STD,
+  the cache and lead variables) is refused (exit 2).
   Its end reaches the agent from xw as `offload ab-host-NAME: pass` (or
   `FAIL rc N`): ab-host.sh records offload.start and offload.end itself,
   in heavyd's lease too, where offload.sh records none (#420,
