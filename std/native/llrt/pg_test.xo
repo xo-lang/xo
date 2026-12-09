@@ -553,6 +553,29 @@ test "a cancelled query: a CancelRequest with the connection's key on a second c
   }
 }
 
+// go: TestConnExecContextCanceled
+test "a call that times out: Canceled and one CancelRequest, as pgconn's Context cancellation" {
+  let l = os.net.listen("db.test:5432")?
+  let seen = Chan[Str].new(8)
+  scope s {
+    s.spawn_background(fn() { fk_cancel_serve(l, seen).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"))?
+    // the pool's ping of a new connection comes first
+    expect(seen.recv()) == Some("-- ping")
+    let r = task.with_timeout(os.clock, 50ms, fn() { db.exec("SELECT pg_sleep(60)") })
+    match r {
+      Err(task.Timed.TimedOut) => {}
+      other => fault("the timeout: ${other.debug()}")
+    }
+    expect(seen.recv()) == Some("SELECT pg_sleep(60)")
+    expect(seen.recv()) == Some("cancel 77 1234")
+    // the cancelled connection is destroyed; the pool gives out a new one
+    let c = db.conn().or_fault("conn")
+    c.close()
+    s.cancel()
+  }
+}
+
 // ---- LISTEN/NOTIFY and notices (decision 0648 item 14): pgx v5.12.0's
 // conn_test.go TestListenNotify and TestListenNotifySelfNotification,
 // pgconn_test.go TestConnOnNotice and TestConnWaitForNotificationTimeout,
@@ -2511,13 +2534,15 @@ test "a refused connection string does not print its password" {
 // Not planned, with the missing piece named: std/sql has no Context; a
 // call is cancelled by its task (task.with_timeout or the task's own
 // cancellation) and a cancelled wait sends one CancelRequest on a second
-// connection (the CancelRequest test above). A task cancelled before its
-// call does not start it, so there is no precanceled call either; there
-// is no async close (close stops the pool at once), and the connection
-// string has no client-certificate keys, so the CancelRequest's TLS cert
-// mode has no option:
-//   TestConnExecContextCanceled, TestConnExecContextPrecanceled,
-//   TestConnExecParamsCanceled,
+// connection (the CancelRequest and timeout tests above, which cite
+// TestConnExecContextCanceled). A task cancelled before its call does not
+// start it, so there is no precanceled call either; a parameterized or
+// prepared wait runs the extended protocol, which the fake cancel server
+// does not stage, and COPY and wait_notification are separate fake
+// servers with their own tests; there is no async close (close stops the
+// pool at once), and the connection string has no client-certificate
+// keys, so the CancelRequest's TLS cert mode has no option:
+//   TestConnExecContextPrecanceled, TestConnExecParamsCanceled,
 //   TestConnExecParamsContextCanceledAfterResponseBuffered,
 //   TestConnExecParamsPrecanceled, TestConnExecPreparedCanceled,
 //   TestConnExecPreparedPrecanceled, TestConnPrepareContextPrecanceled,
@@ -2772,4 +2797,90 @@ test "connect_timeout is a whole number of seconds, 0 for none, and other text i
   expect(config("user=app connect_timeout=0").or_fault("0").connect_timeout) == 0s
   expect(config("user=app connect_timeout=x").is_err()) == true
   expect(config("user=app connect_timeout=-1").is_err()) == true
+}
+
+// go: TestPoolSendBatch
+test "pgxpool TestPoolSendBatch on a fake server: the pool's batch answers a set per query, on one connection" {
+  let log: Mutex[List[Str]] = Mutex.new([])
+  let serve = fk_pipe_db(os.net.listen("db.test:5432")?, log)
+  scope s {
+    s.spawn_background(fn() { serve().ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    let _ = fk_take_log(log)
+    let sets = db.batch([
+      sql.BatchQuery{query: "SELECT n FROM t"},
+      sql.BatchQuery{query: "SELECT n FROM t"},
+    ])?
+    expect(sets.len()) == 2
+    expect(sets[0].rows()[0].int("n")) == Ok(7)
+    expect(sets[1].rows()[0].int("n")) == Ok(7)
+    expect(db.stats().new_conns) == 1
+    s.cancel()
+  }
+}
+
+/// A server that takes a COPY FROM STDIN: each CopyData's count goes to
+/// seen, and CopyDone answers "COPY 2".
+fn fk_copy_ok(seen: Atomic[Int]) -> fn(Str, Bytes) -> Bytes uses sync {
+  fn(kind: Str, body: Bytes) -> Bytes {
+    if kind != "Q" || (body.to_str() ?? "").trim().starts_with("COPY") {
+      if kind == "Q" {
+        return fk_m("G", b"\x00" + fk_be16(0))
+      }
+      if kind == "d" {
+        seen.add(1)
+        return b""
+      }
+      if kind == "c" {
+        return fk_complete("COPY 2") + fk_ready()
+      }
+      if kind == "f" {
+        return fk_ready()
+      }
+      return b""
+    }
+    fk_complete("") + fk_ready()
+  }
+}
+
+/// copy_from's rows of two columns as the callback gives them.
+fn fk_two_rows(idx: Mutex[Int]) -> List[sql.SqlValue]? ! sql.SqlErr {
+  let i = idx.with(fn(var v) { let i = v; v += 1; i })
+  if i == 0 { Some([sql.int(1), sql.str("a")]) } else if i == 1 { Some([sql.int(2), sql.str("b")]) } else { None }
+}
+
+// go: TestPoolCopyFrom
+test "pgxpool TestPoolCopyFrom on a fake server: rows go as CopyData, the count is the server's" {
+  let l = os.net.listen("db.test:5432")?
+  let seen = Atomic.new(0)
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_copy_ok(seen)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    let idx = Mutex[Int].new(0)
+    let n = db.copy_from("t", ["a", "b"], fn() { fk_two_rows(idx) }).or_fault("copy")
+    expect(n) == 2
+    // the driver may put several rows in one CopyData packet
+    expect(seen.get() >= 1) == true
+    expect(db.stats().new_conns) == 1
+    s.cancel()
+  }
+}
+
+// go: TestTxCopyFrom
+test "pgxpool TestTxCopyFrom on a fake server: copy_from in a transaction writes its rows and commits" {
+  let l = os.net.listen("db.test:5432")?
+  let seen = Atomic.new(0)
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_copy_ok(seen)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    let tx = db.begin().or_fault("begin")
+    let idx = Mutex[Int].new(0)
+    let n = tx.copy_from("t", ["a", "b"], fn() { fk_two_rows(idx) }).or_fault("copy")
+    tx.commit().or_fault("commit")
+    expect(n) == 2
+    // the driver may put several rows in one CopyData packet
+    expect(seen.get() >= 1) == true
+    expect(db.stats().new_conns) == 1
+    s.cancel()
+  }
 }
