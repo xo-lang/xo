@@ -1,9 +1,9 @@
 kind: gotests
 module: binary
 result: pass
-commit: 6a6423ff6
-source: 02147b7cb939d66e0697a2161aa78b96c96d22ade23a0fb28e81e1aa120ded1a
-date: 2026-11-19
+commit: 30d2e406a
+source: 99f81dd8c36831039e201982575cb0559c17302debb88aa1eda740ad9408a2b3
+date: 2026-12-09
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" binary
 measure: 21 cases from 2 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 1 element skipped (inputs not literals)
@@ -13,5 +13,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - encoding/binary varint_test.go tests (varint): 18 cases, 0 skipped
 - encoding/binary varint_test.go TestBufferTooBigWithOverflow.tests (uvarint): 3 cases, 1 skipped
 
-- arm64: 21 cases, 0 mismatches, 7ms
+- arm64: 21 cases, 0 mismatches, 5ms
 - llvm: 21 cases, 0 mismatches, 5ms
