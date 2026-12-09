@@ -1,0 +1,14 @@
+// std/sql's Go-test parity for pgx's Identifier.Sanitize (task #1816):
+// scripts/stdaudit/map.txt maps pgx.Identifier = pgx.Identifier.Sanitize =
+// std/sql.quote_ident. The NUL row failed before this task's fix, which
+// kept the byte Postgres rejects.
+
+use std/sql
+
+// go: TestIdentifierSanitize
+test "quote_ident quotes like pgx's Identifier.Sanitize" {
+  expect(sql.quote_ident("foo")) == "\"foo\""
+  expect(sql.quote_ident("select")) == "\"select\""
+  expect(sql.quote_ident("you should \" not do this")) == "\"you should \"\" not do this\""
+  expect(sql.quote_ident("you should \u{0}not do this")) == "\"you should not do this\""
+}

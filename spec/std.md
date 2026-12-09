@@ -4193,7 +4193,7 @@ STDIN in the text format:
 ```
 fn (d: Db) copy_from(table: Str, columns: List[Str], rows: fn() -> List[SqlValue]? ! SqlErr uses sync) -> Int ! SqlErr uses net.dial
 fn (t: Tx) copy_from(...) -> Int ! SqlErr uses net.dial
-fn quote_ident(name: Str) -> Str                   // "name", a double quote doubled
+fn quote_ident(name: Str) -> Str                   // "name", a double quote doubled, U+0000 dropped (pgx's Identifier.Sanitize)
 ```
 
 `rows` is called until it returns `None`; each row is a list of values in

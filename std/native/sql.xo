@@ -1305,7 +1305,7 @@ fn (t: Tx) rows(q: Str, args: List[sql.SqlValue] = []) -> Rows ! sql.SqlErr uses
   new_rows(res.cols, res.types, RowsState{buf: res.rows, pos: 0})
 }
 
-fn quote_ident(name: Str) -> Str { "\"" + name.replace("\"", "\"\"") + "\"" }
+fn quote_ident(name: Str) -> Str { "\"" + name.replace("\u{0}", "").replace("\"", "\"\"") + "\"" }
 
 /// The INSERT of one COPY row on the in memory database.
 fn copy_insert_sql(table: Str, columns: List[Str]) -> Str {
