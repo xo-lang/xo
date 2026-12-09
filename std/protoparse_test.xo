@@ -178,6 +178,12 @@ test "editions: edition = \"2023\" parses; gen follows field_presence and repeat
   expect(parse("edition = \"2023\";\nmessage M { reserved 5, x; }").is_err()) == true
   expect(parse("edition = \"2023\";\nmessage M { extensions x; }").is_err()) == true
   expect(parse("edition = \"2023\";\nmessage M { reserved x, y; reserved 5 to 9, 20 to max; }").is_ok()) == true
+  // `max` is a name like any other where a range cannot be (fuzz seed 239,
+  // task #1558: protocompile takes `reserved max;`)
+  let mx = must("edition = \"2023\";\nmessage M {\n  int32 a = 1;\n  reserved max;\n}\nenum E {\n  E0 = 0;\n  reserved max, to;\n}\n")
+  expect(mx.messages[0].reserved_names) == ["max"]
+  expect(mx.enums[0].reserved_names) == ["max", "to"]
+  expect(parse("edition = \"2023\";\nmessage M { reserved 5, max; }").is_err()) == true
   expect(parse("edition = \"2022\";").is_err()) == true
 }
 

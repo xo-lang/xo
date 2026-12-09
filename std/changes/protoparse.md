@@ -1,5 +1,18 @@
 # std/protoparse changes
 
+## 2026-12-09: fix: `max` is a reserved name in an editions file (task #1558)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1558, the protodesc fuzz evidence (seed 239, case 3977): `reserved max;` in an edition 2023 message was a syntax error in std and a reserved name in protocompile
+- Go reference: bufbuild/protocompile v0.14.1 (internal/goref/protoparse): `reserved max;` and an enum's `reserved max, to;` are names, `reserved 5, max;` is an error
+- Test: std/protoparse_test.xo's editions test, the `reserved max` lines, fail before the fix and pass
+- Timing: none
+- Shipped in: not yet released
+
+In an editions file `reserved` takes `max` (and `to`) as identifier names:
+`max` is a keyword only after `to`, where a range ends.
+
 ## 2026-12-08: fix: an editions file's reserved names and numbers do not mix, and extensions take no names (task #1558)
 
 - Kind: fix

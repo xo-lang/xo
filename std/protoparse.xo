@@ -1108,7 +1108,9 @@ fn p_ranges_opts(var p: P, max: Int, signed: Bool = false, names: Bool = false) 
     // in an editions file the names are identifiers, and they do not mix
     // with numbers either (protocompile proto.y: msgReserved takes ranges or
     // names), nor stand in extensions
-    let is_ident = p.editions && p.at < p.ts.len() && p.ts[p.at].kind == Kind.Ident && !p_is(p, "max")
+    // (`max` too: it is a keyword only after `to`, and a range never
+    // starts with it; task #1558, protodesc fuzz seed 239: `reserved max;`)
+    let is_ident = p.editions && p.at < p.ts.len() && p.ts[p.at].kind == Kind.Ident
     if p.editions && is_ident && (!names || !rs.is_empty()) { return Err(p_unexpected(p, "int literal")) }
     if p.editions && !is_ident && !is_str && !ns.is_empty() { return Err(p_unexpected(p, "identifier")) }
     if is_str {

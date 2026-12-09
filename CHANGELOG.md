@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/protoparse, task #1558): in an editions file `reserved max;` names a reserved field or value called `max`, as protocompile reads it (it was a syntax error).
 - Behavior (std/sql, task #1806): a raw `BEGIN` through `Db.exec` does not hold a transaction: the connection is closed at release and the server rolls the transaction back, so the next statement runs in autocommit; use `Db.begin` or a `Conn` (spec 10.12 says so). The interop harnesses (`scripts/pgdiff/xo`, `scripts/mysqldiff/xo`) hold one `Conn` for their statement streams, as their references hold one link, so the BEGIN and ROLLBACK cases stay in one session
 - Feature (`xo vet`, task #1848): warning XO0929 marks `Db.exec`, `Db.query` or `Db.query_row` of std/sql given SQL whose first statement is `BEGIN`, `START TRANSACTION` or `SET autocommit = 0`: since task #1806 the pool closes a connection given back inside a transaction, so the transaction is lost when the call returns. Use `Db.begin` (a `Tx`) or `Db.conn` (a `Conn`); `Tx` and `Conn` calls are not reported.
 - Fix (std/protodesc, task #1558): `FileDesc` knows `option_dependency` (field 15, edition 2024's `import option` files); `encode` writes it after `edition` and before unknown fields, as protobuf-go's deterministic Marshal does (it was kept as an unknown field in wire order).
