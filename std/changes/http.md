@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-09: fix: concurrent HTTP/2 requests on one shared connection no longer stall or corrupt the connection when its socket buffers fill (task #1854)
+
+- Kind: fix
+- Commit: this push
+- Found by: releaseeval 32-grpc-proto on v0.60.1 (6bd6084dd0): "grpc unix xo client -> xo server: concurrent.64: go=ok=64 | xo-xo=ok=1"; grpc-go's client and server each passed against Xo's
+- Go reference: x/net/http2's Transport reads in its own goroutine while it writes, so a peer that stops reading while it writes its responses still gets read
+- Change: a shared connection's owner (ADR 0803) whose write would block now reads what the server sent into the connection's buffer between short waits for room (hclient.send_plain's drain); Xo's server writes and reads in one task, so over a Unix socket (a few KiB of buffer) both sides blocked writing. A kick for the owner's read (a new stream) no longer ends a write partway: it left part of a frame on the wire and the server ended the connection with GOAWAY FRAME_SIZE_ERROR. A write that fails marks the connection: nothing more is written on it and no new stream takes it
+- Test: grpc_test.xo `64 concurrent unary calls of up to 63,000 bytes share a connection to an Xo server (task #1854)` (Unix socket and TCP, the eval's keepalives) times out at the base (1 of 64 in the eval) and passes; 10 of 10 repeated Unix runs of 64 calls passed in about 0.5 s each
+
 ## 2026-12-08: fix: send refuses an invalid method as a protocol error, and an empty method sends GET (task #1844)
 
 - Kind: fix

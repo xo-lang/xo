@@ -413,20 +413,22 @@ pub fn fx_choice(op: Str, v: Int) -> Int {
 pub fn fx_flag(op: Str, v: Bool) -> Bool { fx_choice(op, if v { 1 } else { 0 }) != 0 }
 
 /// Writes the n bytes at p on connection c: CC_OK or the failure.
-pub fn send(c: Int, p: Int, n: Int) -> Int {
+pub fn send(c: Int, p: Int, n: Int, drain: Bool = false) -> Int {
   // the write's outcome is recorded (`hc.send`); a replay writes nothing
   let plain = ld(c, C_TLS) == 0
   if plain && fxrec.replaying() {
     return fxrec.r_int(fxrec.next("hc.send", "[${n}]", ""))
   }
-  let res = send_real(c, p, n)
+  // a recording keeps its reads in the order the owner takes them, so it
+  // does not drain inside a write
+  let res = send_real(c, p, n, drain && !fxrec.keeping())
   if plain && fxrec.keeping() {
     fxrec.add("hc.send", "[${n}]", "${res}", "")
   }
   res
 }
 
-fn send_real(c: Int, p: Int, n: Int) -> Int {
+fn send_real(c: Int, p: Int, n: Int, drain: Bool) -> Int {
   if target.arch == TargetArch.Wasm32 && ld(c, C_TLS) == 0 {
     let w = netwasi.hc_send(ld(c, C_PD), p, n, when_ld(c))
     return if w == 0 { CC_OK } else if w == -2 { CC_TIMEOUT } else { CC_ERR }
@@ -442,13 +444,24 @@ fn send_real(c: Int, p: Int, n: Int) -> Int {
     return CC_ERR
   }
   let fd = rt.mem_load(c, C_FD, 4)
-  let res = send_plain(c, fd, p, n)
+  let res = send_plain(c, fd, p, n, drain)
   poll.pd_end(pd)
   res
 }
 
-/// send's writes on a plain connection's fd, the descriptor held.
-fn send_plain(c: Int, fd: Int, p: Int, n: Int) -> Int {
+/// The slice (ns) a draining write waits for room before it reads what
+/// the peer sent (send_plain).
+const DRAIN_SLICE: Int = 2000000
+
+/// send's writes on a plain connection's fd, the descriptor held. With
+/// drain (a shared HTTP/2 connection's owner, ADR 0803), a write that
+/// would block reads what the peer has sent into c's buffer between waits
+/// for room, as x/net's Transport reads in its own goroutine while it
+/// writes: a peer that writes and reads in one task (Xo's server) blocks
+/// writing its responses and stops reading, so a client that only waits
+/// for room never gets it once the socket's buffers fill (64 concurrent
+/// calls over a Unix socket, whose buffers are a few KiB; task #1854).
+fn send_plain(c: Int, fd: Int, p: Int, n: Int, drain: Bool) -> Int {
   var off = 0
   while off < n {
     let w = sock.send(fd, p + off, n - off, NOSIGNAL)
@@ -462,12 +475,67 @@ fn send_plain(c: Int, fd: Int, p: Int, n: Int) -> Int {
     if !would_block(w) {
       return CC_ERR
     }
+    if drain {
+      let got = drain_plain(c, fd)
+      if got > 0 {
+        continue
+      }
+      // a kick (h2_wake_rec, h2_kick: the word put at 1) is for the
+      // owner's read, not this write: a write that ended there left part
+      // of a frame on the wire, and the next frame made the peer read a
+      // length from the middle of one (GOAWAY FRAME_SIZE_ERROR, task #1854)
+      var when = when_ld(c)
+      if when == 1 {
+        when = 0
+      }
+      let slice = hconn.deadline(DRAIN_SLICE)
+      let r = poll.pd_wait(ld(c, C_PD), true, if when != 0 && when < slice { when } else { slice })
+      if r == poll.TIMEOUT && (when == 0 || when > slice) {
+        // the slice ended, not the write's deadline: read, then wait again
+        continue
+      }
+      if r != poll.READY {
+        return wait_res(r)
+      }
+      continue
+    }
     let r = poll.pd_wait(ld(c, C_PD), true, when_ld(c))
     if r != poll.READY {
       return wait_res(r)
     }
   }
   CC_OK
+}
+
+/// One read without waiting of what c's peer has sent, appended to c's
+/// buffer (grown as fill grows it): the count, 0 when nothing waits, the
+/// input ended or the read failed (the owner's next fill reports those).
+fn drain_plain(c: Int, fd: Int) -> Int {
+  if ld4(c, C_EOF) != 0 {
+    return 0
+  }
+  var n = ld(c, C_N)
+  var cap = ld(c, C_CAP)
+  if cap - n < 4096 {
+    let off = ld(c, C_OFF)
+    if off > 0 {
+      rt.mem_move(ld(c, C_BUF), ld(c, C_BUF) + off, n - off)
+      n = n - off
+      st(c, C_N, n)
+      st(c, C_OFF, 0)
+    }
+    if cap - n < 4096 {
+      cap = if cap == 0 { 8192 } else { cap * 2 }
+      st(c, C_BUF, raw.c_resize(ld(c, C_BUF), cap))
+      st(c, C_CAP, cap)
+    }
+  }
+  let r = sock.read(fd, ld(c, C_BUF) + n, cap - n)
+  if r > 0 {
+    st(c, C_N, n + r)
+    return r
+  }
+  0
 }
 
 // ---------------------------------------------------------------------------
@@ -924,6 +992,9 @@ const P_HP = 104
 const P_BROKEN = 112
 const P_GOAWAY = 116
 const P_SPENT = 120
+/// 1 once a write failed (h2_write): it may have sent part of a frame,
+/// so nothing more is written (task #1854)
+const P_WFAIL = 124
 const P_IDLE = 128 // own: an HTTP/2 connection's idle time, not the pool record's
 const P_OUT = 136
 const P_OUT_N = 144
@@ -2373,16 +2444,31 @@ pub fn h2_out_pending(r: rthttp.CResp) -> Bool { ld(ld(ld(rec(r), R_H2), X_PC), 
 
 pub fn h2_write(r: rthttp.CResp, b: Str) -> Int {
   let pc = ld(ld(rec(r), R_H2), X_PC)
+  if ld4(pc, P_WFAIL) != 0 {
+    return CC_ERR
+  }
   let c = pc + P_C
   let on = ld(pc, P_OUT_N)
+  var res = CC_OK
   if on == 0 {
-    return send(c, raw.data(b), b.len())
+    res = send(c, raw.data(b), b.len(), drain: true)
+  } else {
+    let o = raw.c_resize(ld(pc, P_OUT), on + b.len())
+    rt.mem_copy(o + on, raw.data(b), b.len())
+    st(pc, P_OUT, o)
+    st(pc, P_OUT_N, 0)
+    res = send(c, o, on + b.len(), drain: true)
   }
-  let o = raw.c_resize(ld(pc, P_OUT), on + b.len())
-  rt.mem_copy(o + on, raw.data(b), b.len())
-  st(pc, P_OUT, o)
-  st(pc, P_OUT_N, 0)
-  send(c, o, on + b.len())
+  if res != CC_OK {
+    // a write that failed may have sent part of a frame: nothing more is
+    // written on the connection (a later frame would be read from the
+    // middle of this one), and no new stream takes it (task #1854)
+    rt.mem_store(pc, P_WFAIL, 1, 4)
+    if ld(ld(rec(r), R_H2), X_SHARED) != 0 {
+      shared_mark(pc, true, false, false)
+    }
+  }
+  res
 }
 
 /// The server's next frame (its 9 byte header and payload), or "" with

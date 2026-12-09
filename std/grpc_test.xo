@@ -2971,3 +2971,36 @@ test "a connect canceled while it waits ends at once (ADR 0802 item 4)" uses (ne
     expect(os.clock.now() - t0 < 5s) == true
   }
 }
+
+// task #1854 (0.60.1 release blocker): releaseeval 32-grpc-proto's concurrent.64 over a Unix socket, an Xo client
+// to an Xo server: 64 unary calls at once on the shared connection (ADR 0803), payloads of 0 to 63,000 bytes, with
+// the eval's keepalives; 1 of 64 passed where grpc-go's client and server pass all 64
+test "64 concurrent unary calls of up to 63,000 bytes share a connection to an Xo server (task #1854)" uses (net, clock) {
+  for netw in ["unix", "tcp"] {
+    let path = "/tmp/xo-grpc-c64-${os.clock.now().unix_nanos()}.sock"
+    var srv = server(os.clock)
+    srv.unary("/c.C/Echo", fn(_call, req) -> Bytes ! Status { Ok(req) })
+    let l = os.net.listen(if netw == "unix" { "unix:${path}" } else { "127.0.0.1:0" }).or_fault("listen")
+    let hs = keepalive_server(http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2}), ServerKeepalive{time: 1s, timeout: 1s})
+    scope s {
+      s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+      let base = if netw == "unix" { "unix://${path}" } else { "http://${hs.addr()}" }
+      let c = client(http.client(os.net, timeout: 60s), base).with_keepalive(ClientKeepalive{time: 10s, timeout: 2s})
+      let okc = Atomic[Int].new(0)
+      let errs = Mutex[List[Str]].new([])
+      scope sc {
+        for i in 0..64 {
+          sc.spawn(fn() {
+            match c.unary("/c.C/Echo", "c".repeat(i * 1000).bytes()) {
+              Ok(b) => if b.len() == i * 1000 {
+                okc.add(1)
+              }
+              Err(e) => errs.with(fn(var l) { l.push("${i}: ${e}") })
+            }
+          })
+        }
+      }
+      expect((netw, okc.get(), errs.with_read(fn(l) { l }))) == (netw, 64, [])
+    }
+  }
+}
