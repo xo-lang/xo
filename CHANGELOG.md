@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+## v0.60.1 (2026-12-09)
+
 - Fix (std/http, std/grpc, task #1858): concurrent HTTP/2 requests over one shared TLS connection could crash the client (a stream read the connection's TLS state while its owner replaced it) or lose a call with "unexpected EOF" (a TLS write that waited for room did not read, so the server's keepalive PING went unanswered). The TLS state is kept once after the handshake, and a TLS write reads while it waits and ends only on its own deadline.
 - Fix (std/http, std/grpc, task #1854): concurrent HTTP/2 requests sharing one connection (ADR 0803) stalled until their deadline when the socket's buffers filled (64 gRPC calls over a Unix socket to an Xo server: 1 of 64 ended), and a new stream could end the owner's write partway, so the server closed the connection with GOAWAY FRAME_SIZE_ERROR. The owner now reads while a write waits for room, and a write ends only on its deadline or an error, after which the connection takes no more streams.
 - Fix (std/protoparse, task #1558): in an editions file `reserved max;` names a reserved field or value called `max`, as protocompile reads it (it was a syntax error).
