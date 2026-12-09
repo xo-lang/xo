@@ -1053,6 +1053,28 @@ func chkautoLong(dir string) bool {
 	return bytes.Contains(b, []byte("sqlite"))
 }
 
+// chkautoShard: shard K of N of TestModuleCheckAuto's programs for
+// XO_CHKAUTO_SHARD=K/N (every Nth from the Kth; task #1845: public CI's
+// 4-core arm64 runner ran the test past go test's 2 h timeout in one
+// job), or every program for "".
+func chkautoShard(dirs []string, spec string) ([]string, error) {
+	if spec == "" {
+		return dirs, nil
+	}
+	var k, n int
+	var rest string
+	if c, _ := fmt.Sscanf(spec, "%d/%d%s", &k, &n, &rest); c != 2 || n < 1 || k < 1 || k > n {
+		return nil, fmt.Errorf("XO_CHKAUTO_SHARD=%q: want K/N with 1 <= K <= N", spec)
+	}
+	var out []string
+	for i, d := range dirs {
+		if i%n == k-1 {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // TestModuleCheckAuto: XO_CHK_CACHE=auto skips a module's check only when
 // every body of it has a front end cache entry, so no pass misses a body
 // built from source (gotchas/module-check-cache-skips-whole-program-
@@ -1105,6 +1127,12 @@ func TestModuleCheckAuto(t *testing.T) {
 	}
 	for n := range fixed {
 		t.Errorf("the fixed case %s is not a golden with a main.xo", n)
+	}
+	if dirs, err = chkautoShard(dirs, os.Getenv("XO_CHKAUTO_SHARD")); err != nil {
+		t.Fatal(err)
+	}
+	if s := os.Getenv("XO_CHKAUTO_SHARD"); s != "" {
+		t.Logf("XO_CHKAUTO_SHARD=%s: %d programs", s, len(dirs))
 	}
 	// the longest chains start first (task #1492): native_sqlite_file
 	// (compiles sqlite's C source: a 22 s cache-off build, then three
@@ -4765,6 +4793,41 @@ func TestChkautoSampled(t *testing.T) {
 	} {
 		if got := chkautoSampled(c.i, c.name, fixed, c.tier, c.slow); got != c.want {
 			t.Errorf("chkautoSampled(%d, %s, tier %q, slow %q) = %v, want %v", c.i, c.name, c.tier, c.slow, got, c.want)
+		}
+	}
+}
+
+// TestChkautoShard (task #1845): XO_CHKAUTO_SHARD's shards of
+// TestModuleCheckAuto's programs cover each program once, and a malformed
+// value is an error.
+func TestChkautoShard(t *testing.T) {
+	var dirs []string
+	for i := 0; i < 11; i++ {
+		dirs = append(dirs, fmt.Sprint("p", i))
+	}
+	if got, err := chkautoShard(dirs, ""); err != nil || len(got) != 11 {
+		t.Errorf("no shard: %v %v", got, err)
+	}
+	for _, n := range []int{1, 2, 3} {
+		seen := map[string]int{}
+		for k := 1; k <= n; k++ {
+			got, err := chkautoShard(dirs, fmt.Sprintf("%d/%d", k, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range got {
+				seen[d]++
+			}
+		}
+		for _, d := range dirs {
+			if seen[d] != 1 {
+				t.Errorf("N=%d: %s in %d shards", n, d, seen[d])
+			}
+		}
+	}
+	for _, bad := range []string{"0/2", "3/2", "1", "a/b", "1/0", "1/2x"} {
+		if _, err := chkautoShard(dirs, bad); err == nil {
+			t.Errorf("XO_CHKAUTO_SHARD=%s: no error", bad)
 		}
 	}
 }

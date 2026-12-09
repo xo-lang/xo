@@ -92,6 +92,21 @@ func TestGateDevllvmSelect(t *testing.T) {
 	}
 }
 
+// TestGateArm64Rest: scripts/gate.sh's arm64_rest_shard splits
+// internal/arm64's tests other than TestModuleCheckAuto into shards for
+// XO_GATE_ARM64_PART=rest-K/N (task #1845, public CI's 4-core runners).
+// scripts/lead/gate_arm64_rest_test.sh holds the cases.
+func TestGateArm64Rest(t *testing.T) {
+	needLeadScripts(t)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "gate_arm64_rest_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gate_arm64_rest_test.sh: %v\n%s", err, out)
+	}
+}
+
 // TestGoldselNames: scripts/goldsel/names.py names each coverage guard of
 // the golden trace's instrumented xo by its text symbol, on Mach-O and ELF
 // (decision 0737 step 3, task #678). scripts/lead/goldsel_names_test.sh

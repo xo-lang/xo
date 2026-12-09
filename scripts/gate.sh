@@ -418,6 +418,24 @@ pkg_budget() {
   *) echo 120m ;;                # as before (gen 1,395 s, stdtest 1,140 s on host 4)
   esac
 }
+# arm64_rest_shard K/N OWN: shard K of N of internal/arm64's top-level
+# tests that OWN (an alternation) does not name, as an alternation: every
+# Nth in `go test -list` order from the Kth (task #1845). rc 1 with why
+# for a malformed K/N or a list that fails. ARM64_REST_LIST (a file of
+# test names) stands in for the list in scripts/lead/gate_arm64_rest_test.sh.
+arm64_rest_shard() {
+  local k=${1%/*} n=${1#*/} list
+  case "$1" in */*) ;; *) echo "XO_GATE_ARM64_PART=rest-$1: want rest-K/N"; return 1 ;; esac
+  case "$k/$n" in
+    [1-9]*/[1-9]*) case "$k$n" in *[!0-9]*) echo "XO_GATE_ARM64_PART=rest-$1: want rest-K/N"; return 1 ;; esac ;;
+    *) echo "XO_GATE_ARM64_PART=rest-$1: want rest-K/N"; return 1 ;;
+  esac
+  [ "$k" -le "$n" ] || { echo "XO_GATE_ARM64_PART=rest-$1: K is past N"; return 1; }
+  if [ -n "${ARM64_REST_LIST:-}" ]; then list=$(cat "$ARM64_REST_LIST")
+  elif ! list=$(go test -list '^Test' ./internal/arm64 2>&1); then echo "go test -list: $(echo "$list" | tail -3)"; return 1; fi
+  echo "$list" | grep -E '^Test[A-Za-z0-9_]*$' | grep -vxE "($2)" | awk -v k="$k" -v n="$n" '(NR - k) % n == 0' | paste -sd '|' -
+}
+
 full() { # NAME PKG [go test args]: one package's full tests
   n=$1; p=$2; shift 2
   # -json keeps every test's time ($logs/NAME.json, the 40 slowest in
@@ -1838,13 +1856,24 @@ run_step_body() {
       # XO_GATE_ARM64_PART (task #1811, a release tier's arm64 in two
       # leases): "own" runs only the tests of XO_GATE_ARM64_OWN (an
       # alternation; TestModuleCheckAuto, 47 of the step's 54 minutes in
-      # the 0.60.0 release run), "rest" the package without them
+      # the 0.60.0 release run), "rest" the package without them, and
+      # "rest-K/N" (task #1845, public CI's 4-core runners: one arm64 job
+      # passed go test's 2 h timeout) every Nth of the rest's top-level
+      # tests from the Kth, in `go test -list` order. TestModuleCheckAuto's
+      # own programs split with XO_CHKAUTO_SHARD=K/N in the environment.
       own=${XO_GATE_ARM64_OWN:-TestModuleCheckAuto}
       case ${XO_GATE_ARM64_PART:-} in
         own) full arm64 ./internal/arm64 -run "^($own)\$" ${sk:+-skip "$sk"} ;;
         rest)
           if [ -n "$sk" ]; then full arm64 ./internal/arm64 -skip "^($own|${sk#^(}"
           else full arm64 ./internal/arm64 -skip "^($own)\$"; fi ;;
+        rest-*)
+          if ! names=$(arm64_rest_shard "${XO_GATE_ARM64_PART#rest-}" "$own"); then
+            echo "arm64: $names"; failed=1
+          else
+            echo "arm64 rest shard ${XO_GATE_ARM64_PART#rest-}: $(echo "$names" | tr '|' '\n' | grep -c .) tests"
+            full arm64 ./internal/arm64 -run "^($names)\$" ${sk:+-skip "$sk"}
+          fi ;;
         *) full arm64 ./internal/arm64 ${sk:+-skip "$sk"} ;;
       esac
     fi ;;
