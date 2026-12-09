@@ -5532,8 +5532,11 @@ f2381d8388): `XO_SEED_PATCH_FROM=SHA scripts/seed-cut.sh X.Y.Z NOTES
 WORKDIR` (Z above 0, NOTES starting `Xo vX.Y.Z`, SHA on origin/main at
 X.Y). Step 1 runs `scripts/seed-patch-bump.sh X.Y.Z` in a worktree of
 SHA: the three version files, CHANGELOG.md's `## vX.Y.Z (DATE)` heading
-put over the Unreleased entries, and scripts/win-imports-seed.txt, one
-`Version X.Y.Z` commit (the spec drafts stay). Step 4 tags that commit
+put over the Unreleased entries, scripts/win-imports-seed.txt, and the
+public CI's seed default (the `seed:` input of xo-setup's action.yml and
+full.yml) set to vX.Y.Z, which repotest TestPublicCISeedIsLatestRelease
+asks of the tag's tree (task #1855; 0.60.1's first version commit kept
+v0.60.0), one `Version X.Y.Z` commit (the spec drafts stay). Step 4 tags that commit
 and pushes only the tag: the commit stays off main, as 0.59.1's does. No
 push lock. Not with XO_SEED_TAG. Rehearse with `XO_SEED_DRY_RUN=1`. Docker must be up for step 6; seed-cut.sh
 waits up to a minute for it and, before step 1, refuses a WORKDIR with a

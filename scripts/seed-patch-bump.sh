@@ -5,7 +5,13 @@
 # hand, an unpublished version commit): VERSION in compiler/cli/core/cli.xo,
 # compiler/cli/servers/servers.xo and std/VERSION, CHANGELOG.md's
 # "## Unreleased" entries under a new "## vVERSION (DATE)" heading, and
-# scripts/win-imports-seed.txt regenerated (scripts/win-imports-seed.sh).
+# scripts/win-imports-seed.txt regenerated (scripts/win-imports-seed.sh),
+# and the public CI's seed default (the `seed:` input of
+# .github/actions/xo-setup/action.yml and .github/workflows/full.yml) set
+# to vVERSION: the CHANGELOG heading makes VERSION the newest public
+# release, and repotest TestPublicCISeedIsLatestRelease (task #1803)
+# fails at the tag until both name it (task #1855: 0.60.1's version
+# commit, on the v0.60.1 tag only, kept v0.60.0).
 # The spec drafts stay: a patch release keeps its minor's draft. Then one
 # commit, "Version VERSION (seed VERSION, decision 0216; tag vVERSION)".
 # seed-cut.sh runs it with XO_SEED_PATCH_FROM=SHA on a worktree of SHA.
@@ -29,6 +35,23 @@ date=${XO_PATCH_DATE:-$(date +%Y-%m-%d)}
 echo "$date" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || die "XO_PATCH_DATE $date: want YYYY-MM-DD"
 grep -q "^## v$version " CHANGELOG.md && die "CHANGELOG.md already has a v$version heading"
 [ "$(grep -c '^## Unreleased$' CHANGELOG.md)" = 1 ] || die "CHANGELOG.md needs exactly one \"## Unreleased\" heading"
+# pin FILE: FILE with the `default:` line within two lines under its
+# `seed:` input (the one TestPublicCISeedIsLatestRelease reads) set to
+# vVERSION, whatever release it named; status 1 unless exactly one
+pin() {
+  awk -v v="v$version" '
+    /^[ ]+seed:[ ]*$/ { n = 3 }
+    n > 0 && /^[ ]+default:[ ]*v[0-9]+\.[0-9]+\.[0-9]+[ ]*$/ { sub(/v[0-9]+\.[0-9]+\.[0-9]+/, v); c++; n = 0 }
+    n > 0 { n-- }
+    { print }
+    END { if (c != 1) exit 1 }
+  ' "$1"
+}
+ci_pins=".github/actions/xo-setup/action.yml .github/workflows/full.yml"
+for f in $ci_pins; do
+  [ -f "$f" ] || die "no $f (the public CI's seed default)"
+  pin "$f" >/dev/null || die "$f: want one \`default: vX.Y.Z\` under its \`seed:\` input"
+done
 
 sed -i.bak "s/^pub const VERSION = \"$cur\"$/pub const VERSION = \"$version\"/" compiler/cli/core/cli.xo
 sed -i.bak "s/^pub const XO_VERSION = \"$cur\"$/pub const XO_VERSION = \"$version\"/" compiler/cli/servers/servers.xo
@@ -44,6 +67,9 @@ awk -v h="## v$version ($date)" '
 grep -qx "## v$version ($date)" CHANGELOG.md || die "CHANGELOG.md: no blank line after \"## Unreleased\" to put the heading under"
 sh scripts/win-imports-seed.sh "$version" || die "scripts/win-imports-seed.sh $version failed"
 grep -qx "release v$version" scripts/win-imports-seed.txt || die "scripts/win-imports-seed.txt does not say release v$version"
-[ "$(git diff --name-only | sort | tr '\n' ' ')" = "CHANGELOG.md compiler/cli/core/cli.xo compiler/cli/servers/servers.xo scripts/win-imports-seed.txt std/VERSION " ] ||
-  die "the bump changed $(git diff --name-only | tr '\n' ' ')(want CHANGELOG.md, cli.xo, servers.xo, win-imports-seed.txt and std/VERSION)"
+for f in $ci_pins; do
+  pin "$f" > "$f.new" && mv "$f.new" "$f" || die "$f: the seed default was not set"
+done
+[ "$(git diff --name-only | LC_ALL=C sort | tr '\n' ' ')" = ".github/actions/xo-setup/action.yml .github/workflows/full.yml CHANGELOG.md compiler/cli/core/cli.xo compiler/cli/servers/servers.xo scripts/win-imports-seed.txt std/VERSION " ] ||
+  die "the bump changed $(git diff --name-only | tr '\n' ' ')(want the two CI seed pins, CHANGELOG.md, cli.xo, servers.xo, win-imports-seed.txt and std/VERSION)"
 git commit -qam "Version $version (seed $version, decision 0216; tag v$version)"
