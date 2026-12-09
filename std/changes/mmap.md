@@ -30,3 +30,14 @@
   mapping after one fstat). Larger files and the read fallback are
   unchanged; a missing file is still `FsErr.NotFound`.
 - Test: `std/mmap_test.xo` ("open maps the whole file in one call").
+
+### 2026-12-09: the read fallback and `open_range` stat once (#1841)
+- After #1869, `open`'s read fallback still stat'ed the path and then
+  `open_range` stat'ed it again; both now share `open_at_size` with the size
+  their one stat read. A file system that does not map, and every
+  `open_range` caller, touch the path once; the map path is unchanged. The
+  bounds check and its error are the same.
+- Found by: task #1841's perf profile of std/mmap's open and close churn
+  (28% of it in statx, three stats a cycle).
+- Test: `std/mmap_test.xo` (the open and range cases, including the bounds
+  errors).
