@@ -1,0 +1,59 @@
+// std/quant's scaling evidence (decision 0769, task #1841): encoding
+// float32 values to FP8 E4M3 bits, decoding E4M3 and E5M2 bytes back to
+// float32, and an E4M3 round trip, each over n values; `stdproven
+// scaling quant` runs each case again at 10n.
+//
+//   main list | main NAME N
+use std/quant
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("encode_e4m3 n=1000000")
+    os.stdio.println("decode_e4m3 n=1000000")
+    os.stdio.println("decode_e5m2 n=1000000")
+    os.stdio.println("roundtrip_e4m3 n=300000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the input is built before the clock starts
+  let input = build(n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}
+
+/// n bytes; run reads each as the float or the FP8 byte it needs.
+fn build(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  var i = 0
+  while i < n {
+    b.write_byte(UInt8((i * 37 + 11) % 256))
+    i += 1
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  var acc = 0
+  var i = 0
+  while i < n {
+    let x = Float(input[i]) / 64.0
+    if name == "encode_e4m3" {
+      acc += Int(quant.e4m3_bits(x))
+    } else if name == "decode_e4m3" {
+      acc += Int(Float(quant.e4m3_value(input[i])) * 2.0)
+    } else if name == "decode_e5m2" {
+      acc += Int(Float(quant.e5m2_value(input[i])) * 2.0)
+    } else {
+      // roundtrip_e4m3: value -> bits -> value -> bits
+      let b1 = quant.e4m3_bits(x)
+      let b2 = quant.e4m3_bits(Float(quant.e4m3_value(b1)))
+      acc += Int(b1) + Int(b2)
+    }
+    i += 1
+  }
+  acc & 0xffff
+}
