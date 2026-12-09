@@ -1,3 +1,9 @@
+## 2026-12-08: feature: a destroyed not-idle connection's Release trace says why and which statement left it (task #1847)
+
+- Added: when the pool gives a connection back and destroys it because it is not idle (a transaction begun on the Conn still open, or a cursor's rows unread), the `Release` record now carries the last statement that finished on it in `query` and `sql.SqlErr.Driver("not idle")` in `err` (owner decision xw #815 C, part 1). A plain release is unchanged (`query` "", `err` None). The pool tracks the last successful statement of a taken connection (`Taken.last`, set by `Tx.query`, `Tx.exec` and `Tx.rows`, which every `Conn` call goes through); a connection that broke on a failed statement has no last statement and keeps the plain record.
+- Test: fake-server rows for Postgres (`fk_tx_server`) and MySQL (`fk_tx_answer`, reporting `SERVER_STATUS_IN_TRANS`), and a sqlite file row: a Conn opened, `begin`, an `INSERT`, then `close`; the last record is a Release with the INSERT in `query` and `not idle` in `err`, and `stats().open` is 0.
+- Held: std/native/sql.xo changes wait for the 0.60.0 seed.
+
 
 ## 2026-12-08: test: NUL bytes and channel_binding outcomes as running rows (task #1719)
 

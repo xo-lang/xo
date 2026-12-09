@@ -1326,3 +1326,29 @@ test "an idle connection past max_idle_time is closed and replaced, as Go's SetM
   fast.close().or_fault("close fast")
   os.fs.remove_all(dir).ignore_err("remove")
 }
+
+test "a Conn released inside a transaction is destroyed, and its Release record says not idle and which statement left it (#1847)" uses (fs, env, net) {
+  let dir = tmp_dir(os.env, os.fs)
+  let seen: Mutex[List[sql.TraceRecord]] = Mutex.new([])
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolnotidle.db", max_open: 1, max_idle: 1, max_lifetime: 0s, on_trace: Some(fn(r) {
+    seen.with(fn(var xs) { xs.push(r) })
+  })).or_fault("open")
+  let c = db.conn().or_fault("conn")
+  let tx = c.begin().or_fault("begin")
+  tx.exec("CREATE TABLE t (i INTEGER)").or_fault("create in tx")
+  // the transaction is open when the Conn goes back: the pool destroys
+  // the connection instead of handing it to another task
+  c.close()
+  expect(db.stats().open) == 0
+  let rs = seen.with_read(fn(xs) { xs })
+  expect(!rs.is_empty()) == true
+  let last = rs[rs.len() - 1]
+  expect(last.op == sql.TraceOp.Release) == true
+  expect(last.query) == "CREATE TABLE t (i INTEGER)"
+  match last.err {
+    Some(sql.SqlErr.Driver(msg)) => expect(msg) == "not idle"
+    other => fault("release err: ${other.debug()}")
+  }
+  db.close().or_fault("close")
+  os.fs.remove_all(dir).ignore_err("remove")
+}

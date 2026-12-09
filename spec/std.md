@@ -4951,6 +4951,8 @@ A transaction begun on it keeps the connection when it ends; a statement
 prepared on it is closed with it. `close` gives the connection back: one
 still in a transaction begun on the Conn, or with a cursor's rows unread,
 is destroyed rather than pooled, as pgxpool's `Release` destroys it, and
+its `Release` trace record carries the statement that left it (`query`)
+and the error `not idle` (decision xw #815 C), and
 an idle one runs `UNLISTEN *` first when the Conn listened; a second `close` does nothing, and any other
 call after it is `Closed` (Go's `ErrConnDone`; as a closed `Stmt`'s, not
 a new variant that would break an exhaustive match). On the in memory driver a `Conn` runs on the
@@ -5063,7 +5065,11 @@ are `Exec` records, as pgx traces them. A batch or pipeline gives a
 each has the call's start and length), then one `Batch` with the sum of
 the counts and the first failed batch's error. Like `on_notice` the
 handler is pure and keeps records through a Mutex or a Chan; it runs on
-the task of the operation. A backend registered from Go (the Go backend's
+the task of the operation. A `Release` record's `query` is "" and its
+`err` None, except when the pool destroys the connection for not being
+idle (a transaction open or a cursor's rows unread): then `query` is the
+last statement that finished on it and `err` is `not idle` (decision xw
+#815 C). A backend registered from Go (the Go backend's
 `sql.open` drivers) counts and traces nothing.
 
 ---

@@ -119,6 +119,14 @@ fn (p: Pool) trace(s: Started, op: sql.TraceOp, err: sql.SqlErr?) {
   }
 }
 
+/// `trace` with the record's statement: the one that left a connection
+/// not idle when the pool destroys it (#1847).
+fn (p: Pool) trace_q(s: Started, op: sql.TraceOp, q: Str, err: sql.SqlErr?) {
+  if let Some(h) = p.on_trace {
+    emit(h, s, op, q, [], 0, err)
+  }
+}
+
 /// The pool's clock for connection ages: the monotonic clock, except in
 /// a WASI module (sysio.layer() 0), whose runtime keeps the monotonic
 /// clock to itself (compiler/wasm rt3.xo $mono): there the wall clock
@@ -146,6 +154,17 @@ struct Taken[fx: Effects] {
   c: sql.DriverConn[fx]
   born: Int
   stmts: Mutex[List[Cached[fx]]]
+  /// The last statement that finished without an error on this
+  /// connection, "" after a failure: what left it not idle when the pool
+  /// releases it in a transaction or with a cursor's rows unread (#1847).
+  last: Mutex[Str]
+}
+
+/// The last statement that finished without an error on t: what left it
+/// not idle when the pool destroys it in a transaction or with rows
+/// unread (#1847).
+fn note_last[fx: Effects](t: Taken[fx], q: Str) {
+  t.last.with(fn(var v) { v = q })
 }
 
 /// A Stmt as prepared on one connection (decision 0648 item 6).
@@ -208,7 +227,7 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
           p.n.with(fn(var c) { c.open += -1 })
           continue
         }
-        let t = Taken{c: x.c, born: x.born, stmts: x.stmts}
+        let t = Taken{c: x.c, born: x.born, stmts: x.stmts, last: Mutex.new("")}
         sweep(t.stmts)
         p.acquired(s, None)
         return t
@@ -226,7 +245,7 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
       p.n.with(fn(var c) { c.open += 1 })
       p.trace(cs, sql.TraceOp.Connect, None)
       p.acquired(s, None)
-      Taken{c: noticed(p, traced(p, c)), born: now, stmts: Mutex.new([])}
+      Taken{c: noticed(p, traced(p, c)), born: now, stmts: Mutex.new([]), last: Mutex.new("")}
     }
     Err(e) => {
       p.trace(cs, sql.TraceOp.Connect, Some(e))
@@ -289,6 +308,11 @@ fn give[fx: Effects](p: Pool[fx], t: Taken[fx]) uses (net.dial, fx) {
     xs.push(Idle{c: t.c, born: t.born, since: pool_now(), stmts: t.stmts})
     true
   })
+  // a connection the driver calls not idle (a transaction open or a
+  // cursor's rows unread) is destroyed, not reused: the Release record
+  // says why, with the statement that left it (#1847)
+  let last = t.last.with_read(fn(v) { v })
+  let not_idle = !kept && t.c.is_broken() && last != ""
   if !kept {
     t.c.close()
     p.n.with(fn(var c) { c.open += -1 })
@@ -302,7 +326,11 @@ fn give[fx: Effects](p: Pool[fx], t: Taken[fx]) uses (net.dial, fx) {
   // the permit first: on_trace may wait (a Mutex), and a cancelled task
   // unwinds at a wait
   give_permit(p.permits)
-  p.trace(s, sql.TraceOp.Release, None)
+  if not_idle {
+    p.trace_q(s, sql.TraceOp.Release, last, Some(sql.SqlErr.Driver(msg: "not idle")))
+  } else {
+    p.trace(s, sql.TraceOp.Release, None)
+  }
 }
 
 fn (p: Pool) query(q: Str, args: List[sql.SqlValue]) -> List[Row] ! sql.SqlErr uses net.dial {
@@ -1055,7 +1083,9 @@ fn (t: Tx) query(q: Str, args: List[sql.SqlValue] = []) -> List[Row] ! sql.SqlEr
       if let Some(e) = ended(t, ts) {
         return Err(e)
       }
-      drain_rows(tc.c.query(q, args)?)
+      let r = drain_rows(tc.c.query(q, args)?)
+      note_last(tc, q)
+      r
     })?
     return to_rows(rows.columns, rows.column_types, rows.rows)
   }
@@ -1088,7 +1118,9 @@ fn (t: Tx) exec(q: Str, args: List[sql.SqlValue] = []) -> sql.ExecResult ! sql.S
       if let Some(e) = ended(t, ts) {
         return Err(e)
       }
-      tc.c.exec(q, args)
+      let r = tc.c.exec(q, args)?
+      note_last(tc, q)
+      r
     })
   }
   t.st.with(fn(var ts) -> sql.ExecResult ! sql.SqlErr {
@@ -1303,7 +1335,9 @@ fn (t: Tx) rows(q: Str, args: List[sql.SqlValue] = []) -> Rows ! sql.SqlErr uses
       if let Some(e) = ended(t, ts) {
         return Err(e)
       }
-      tc.c.query(q, args)
+      let x = tc.c.query(q, args)?
+      note_last(tc, q)
+      x
     })?
     return new_rows(x.columns, x.column_types, RowsState{buf: x.rows, pos: 0, cursor: x.cursor})
   }

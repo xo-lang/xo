@@ -1872,3 +1872,71 @@ test "a fake server: begin's isolation level and read only are SET TRANSACTION b
     s.cancel()
   }
 }
+
+/// A server that reports MySQL's IN_TRANS status: START TRANSACTION and
+/// the statements inside it answer with status 3 (IN_TRANS and
+/// AUTOCOMMIT), COMMIT and ROLLBACK with 2.
+fn fk_tx_answer(cmd: Bytes) -> List[Bytes] {
+  let q = if cmd.is_empty() || Int(cmd[0]) != w.COM_QUERY { "" } else { cmd[1..cmd.len()].to_str_lossy() }
+  if q.starts_with("START TRANSACTION") {
+    return [fk_ok(0, 0, 3)]
+  }
+  if q == "COMMIT" || q == "ROLLBACK" {
+    return [fk_ok(0, 0, 2)]
+  }
+  [fk_ok(0, 0, 3)]
+}
+
+test "a mysql Conn released inside a transaction is destroyed, and its Release record says not idle and which statement left it (#1847)" {
+  let l = os.net.listen("db.test:3306")?
+  let seen: Mutex[List[sql.TraceRecord]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fk_tx_answer).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false", max_open: 1, on_trace: Some(fn(r) {
+      seen.with(fn(var xs) { xs.push(r) })
+    }))?
+    let c = db.conn().or_fault("conn")
+    let tx = c.begin().or_fault("begin")
+    tx.exec("INSERT INTO t VALUES (1)").or_fault("insert")
+    c.close()
+    expect(db.stats().open) == 0
+    let rs = seen.with_read(fn(xs) { xs })
+    expect(!rs.is_empty()) == true
+    let last = rs[rs.len() - 1]
+    expect(last.op == sql.TraceOp.Release) == true
+    expect(last.query) == "INSERT INTO t VALUES (1)"
+    match last.err {
+      Some(sql.SqlErr.Driver(msg)) => expect(msg) == "not idle"
+      other => fault("release err: ${other.debug()}")
+    }
+    s.cancel()
+  }
+}
+
+test "a mysql Conn released inside a transaction emits a Release record with the statement that left it (#1847)" {
+  let l = os.net.listen("db.test:3306")?
+  let seen: Mutex[List[sql.TraceRecord]] = Mutex.new([])
+  scope s {
+    // an OK with the in-transaction status flag (1) says the server is in
+    // a transaction until it ends
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_sha2_fast, fn(cmd) { [fk_ok(0, 0, 3)] }).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false", max_open: 1, max_idle: 1, max_lifetime: 0s, on_trace: Some(fn(r) {
+      seen.with(fn(var xs) { xs.push(r) })
+    })).or_fault("open")
+    let c = db.conn().or_fault("conn")
+    let tx = c.begin().or_fault("begin")
+    tx.exec("INSERT INTO t VALUES (1)").or_fault("insert")
+    // the transaction is open when the Conn goes back: not idle
+    c.close()
+    let rs = seen.with_read(fn(xs) { xs })
+    expect(!rs.is_empty()) == true
+    let last = rs[rs.len() - 1]
+    expect(last.op == sql.TraceOp.Release) == true
+    expect(last.query) == "INSERT INTO t VALUES (1)"
+    match last.err {
+      Some(sql.SqlErr.Driver(msg)) => expect(msg) == "not idle"
+      other => fault("release err: ${other.debug()}")
+    }
+    s.cancel()
+  }
+}

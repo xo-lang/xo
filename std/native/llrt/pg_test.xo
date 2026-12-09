@@ -2943,3 +2943,55 @@ test "pgxpool TestConnCopyFrom on a fake server: a held connection's copy_from w
     s.cancel()
   }
 }
+
+test "a pg Conn released inside a transaction is destroyed, and its Release record says not idle and which statement left it (#1847)" {
+  let l = os.net.listen("db.test:5432")?
+  let seen: Mutex[List[sql.TraceRecord]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_tx_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable", max_open: 1, on_trace: Some(fn(r) {
+      seen.with(fn(var xs) { xs.push(r) })
+    }))?
+    let c = db.conn().or_fault("conn")
+    let tx = c.begin().or_fault("begin")
+    tx.exec("INSERT INTO t VALUES (1)").or_fault("insert")
+    c.close()
+    expect(db.stats().open) == 0
+    let rs = seen.with_read(fn(xs) { xs })
+    expect(!rs.is_empty()) == true
+    let last = rs[rs.len() - 1]
+    expect(last.op == sql.TraceOp.Release) == true
+    expect(last.query) == "INSERT INTO t VALUES (1)"
+    match last.err {
+      Some(sql.SqlErr.Driver(msg)) => expect(msg) == "not idle"
+      other => fault("release err: ${other.debug()}")
+    }
+    s.cancel()
+  }
+}
+
+test "a pg Conn closed with an unread cursor emits a Release record with the SELECT that left it (#1847)" {
+  let l = os.net.listen("db.test:5432")?
+  let seen: Mutex[List[sql.TraceRecord]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_query_server).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", "postgres://app@db.test:5432/app?sslmode=disable", max_open: 1, on_trace: Some(fn(r) {
+      seen.with(fn(var xs) { xs.push(r) })
+    }))?
+    let c = db.conn().or_fault("conn")
+    let rows = c.rows("SELECT id FROM t").or_fault("rows")
+    expect(rows.next().or_fault("next").is_some()) == true
+    // the cursor's rows are unread when the Conn goes back
+    c.close()
+    let rs = seen.with_read(fn(xs) { xs })
+    expect(!rs.is_empty()) == true
+    let last = rs[rs.len() - 1]
+    expect(last.op == sql.TraceOp.Release) == true
+    expect(last.query) == "SELECT id FROM t"
+    match last.err {
+      Some(sql.SqlErr.Driver(msg)) => expect(msg) == "not idle"
+      other => fault("release err: ${other.debug()}")
+    }
+    s.cancel()
+  }
+}
