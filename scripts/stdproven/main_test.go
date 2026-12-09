@@ -380,7 +380,7 @@ func TestFuzzShardsMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := f.evidence(st, "x", "abc", "src1", "h2", 8, "h2", at)
-	for _, want := range []string{"result: partial\n", "seeds: 2 to 3\n", "ran: TestXFuzz=10000\n", "elapsed: 1200\n", "shards: 1\n", "- TestXFuzz seed 3: 5000 cases"} {
+	for _, want := range []string{"result: partial\n", "seeds: 2 to 3\n", "cases: TestXFuzz=10000\n", "elapsed: 1200\n", "shards: 1\n", "- TestXFuzz seed 3: 5000 cases"} {
 		if !strings.Contains(one, want) {
 			t.Errorf("shard 1 evidence lacks %q:\n%s", want, one)
 		}
@@ -388,6 +388,18 @@ func TestFuzzShardsMerge(t *testing.T) {
 	st = fuzzResume(one, "src1")
 	if st.first != 2 || st.seed != 4 || st.ran["TestXFuzz"] != 10000 || st.prior != 20*time.Minute || st.shards != 1 || len(st.log) != 2 {
 		t.Fatalf("resume: %+v", st)
+	}
+	// task #1843: the counts are cases:, since recordRan writes decision
+	// 0790's ran: (the functions the runs executed) over a ran: line; a
+	// file from before keeps its ran: counts, and a function list is no count
+	if st := fuzzResume(strings.Replace(one, "cases: ", "ran: ", 1), "src1"); st.ran["TestXFuzz"] != 10000 {
+		t.Errorf("resume from a ran: of counts: %v", st.ran)
+	}
+	if st := fuzzResume(strings.Replace(one, "cases: TestXFuzz=10000\n", "cases: TestXFuzz=10000\nran: std/x.xo: f\n", 1), "src1"); st.ran["TestXFuzz"] != 10000 {
+		t.Errorf("resume with cases: and a ran: of functions: %v", st.ran)
+	}
+	if st := fuzzResume(strings.Replace(one, "cases: TestXFuzz=10000\n", "ran: std/x.xo: f\n", 1), "src1"); len(st.ran) != 0 {
+		t.Errorf("a ran: of functions read as counts: %v", st.ran)
 	}
 	if err := f.loop(&st); err != nil {
 		t.Fatal(err)

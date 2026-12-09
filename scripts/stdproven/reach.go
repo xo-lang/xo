@@ -185,8 +185,9 @@ func countFiles(dir, suffix string) (int, error) {
 func setReach(text, value string) (string, error) { return setHeader(text, "reach", value) }
 
 // headerOrder: the lines a recorded header goes after, in order: reach:
-// after host:, ran: after reach: (or host: when there is none).
-var headerOrder = []string{"host", "reach", "ran"}
+// after host:, ran: after reach: (or host: when there is none), ran-scope:
+// after ran: (decision 0807).
+var headerOrder = []string{"host", "reach", "ran", "ran-scope"}
 
 // setHeader puts `KEY: VALUE` into an evidence file's header after host:
 // and the recorded lines before KEY in headerOrder, replacing an earlier

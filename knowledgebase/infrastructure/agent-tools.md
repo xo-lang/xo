@@ -873,8 +873,11 @@ yourself.
   `XO_COVERPROFILE` (the environment form of `--cover=func`, task #1627)
   and record the runtime functions the runs executed; stdcov -release
   (reach) then stales such a row only when one of them changed. Until
-  #1627 lands xo writes no profile and rows keep `reach:`. Last verified:
-  2026-12-06.
+  #1627 lands xo writes no profile and rows keep `reach:`. Since decision
+  0807 (task #1843) the record holds the module's own executed functions
+  too, with `ran-scope: rt, own`, and such a row goes stale on own code
+  only when a changed function is one its runs executed; a row without
+  the scope keeps 0789's rule 1. Last verified: 2026-12-08.
 - `go run ./scripts/stdproven landed [-n] [FILE...]` (task #1620):
   rewrites evidence `commit:` lines that name a branch commit to the main
   commit equal to it on the module's closure and evidence programs; run
@@ -1337,7 +1340,8 @@ shards, each a lease in the host's lane (OFF_MAX_MIN 75); a shard starts
 no seed round that its longest round so far would carry past its minutes
 (#320, 2026-11-18: a jsonrpc shard began one near its end and ran 1h25m,
 past the lease's -max); a shard writes
-`result: partial` with `ran:`, `elapsed:` and `shards:` lines, which the
+`result: partial` with `cases:` (`ran:` before task #1843), `elapsed:`
+and `shards:` lines, which the
 loop commits in WT for the next shard to resume (same source hash: the
 counts, time, seeds and log carry on), until `result: pass` at 1,000,000
 cases per backend or 8 hours over every shard. stdcov counts only

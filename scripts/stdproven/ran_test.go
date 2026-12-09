@@ -65,6 +65,34 @@ func TestRanRecord(t *testing.T) {
 	}
 }
 
+// TestRanRecordOwn (decision 0807, task #1843): recordRan keeps the
+// module's own functions with the runtime's, drops other modules', and
+// marks the header ran-scope: rt, own.
+func TestRanRecordOwn(t *testing.T) {
+	root := t.TempDir()
+	put := func(rel, text string) {
+		p := filepath.Join(root, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("std/m.xo", "pub fn parse(s: Str) -> Int {\n  s.len()\n}\n")
+	put("std/other.xo", "pub fn x() -> Int {\n  1\n}\n")
+	put("std/native/llrt/alloc.xo", "// owner: rt\n\nfn new() -> Int {\n  1\n}\n")
+	ev := "kind: race\nmodule: m\nresult: pass\nhost: linux/arm64 host 2\ncommand: x\n\nbody\n"
+	put("std/evidence/m/race.md", ev)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "cover-1.out"), []byte("mode: func\nstd/m.xo m.parse\nstd/other.xo other.x\nstd/native/llrt/alloc.xo alloc.new\n"), 0o644)
+	if err := recordRan(root, dir, "m", "race"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "std", "evidence", "m", "race.md"))
+	if want := "host: linux/arm64 host 2\nran: std/m.xo: parse; std/native/llrt/alloc.xo: new\nran-scope: rt, own\ncommand: x\n"; !strings.Contains(string(b), want) {
+		t.Errorf("recordRan:\n%s\nwant it to hold:\n%s", b, want)
+	}
+}
+
 // TestCoverKindsRace: race records coverage again since task #1700 made
 // the hit byte an atomic store (50705fba46 had dropped it for the
 // .xo.cover data races), and every evidence kind still does.

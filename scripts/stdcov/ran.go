@@ -15,7 +15,12 @@ import (
 )
 
 var (
-	fnStart  = regexp.MustCompile(`^\s*(?:pub\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z0-9_]+)`)
+	// a method's receiver (`fn (r: T) name`) is skipped (task #1843: a
+	// changed method counted for the function above it)
+	fnStart  = regexp.MustCompile(`^\s*(?:pub\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+(?:\([^)]*\)\s*)?([A-Za-z0-9_]+)`)
+	// a top-level declaration that is not a function: a line in it has no
+	// function of its own (a test block's, decision 0807, is opaque)
+	declStart = regexp.MustCompile(`^(?:pub\s+)?(test|struct|enum|interface|type|impl|const|let|var)\b`)
 	constDef = regexp.MustCompile(`^\s*(?:pub\s+)?const\s+([A-Za-z0-9_]+)`)
 	topDecl  = regexp.MustCompile(`^(?:pub\s+)?(?:struct|enum|let|var|import|use|type)\b`)
 	hunkHdr  = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
@@ -43,13 +48,22 @@ func parseRanHdr(v string) map[string]map[string]bool {
 // enclosing: the function a line index of src lies in ("" before the
 // first function).
 func enclosing(src []string, ln int) string {
-	name := ""
+	name, _ := enclosingDecl(src, ln)
+	return name
+}
+
+// enclosingDecl: the function a line index of src lies in, or the kind of
+// the other top-level declaration it lies in ("test", "struct", ...; name
+// ""); both "" before the first declaration.
+func enclosingDecl(src []string, ln int) (name, decl string) {
 	for i := 0; i <= ln && i < len(src); i++ {
 		if m := fnStart.FindStringSubmatch(src[i]); m != nil {
-			name = m[1]
+			name, decl = m[1], "fn"
+		} else if m := declStart.FindStringSubmatch(src[i]); m != nil {
+			name, decl = "", m[1]
 		}
 	}
-	return name
+	return name, decl
 }
 
 // usersOf: the functions of src whose bodies name word.
@@ -73,9 +87,11 @@ func usersOf(src []string, word string) []string {
 // new or the old text), a changed top-level const for the functions that
 // use it (in path, and as BASE.NAME in others, the other rt files), a
 // comment or blank line for none, and any other top-level change for the
-// whole file (whole[file] true). A file missing at commit is whole.
-func changedFns(commit, path string, others []string) (fns map[string]map[string]bool, whole map[string]bool) {
-	fns, whole = map[string]map[string]bool{}, map[string]bool{}
+// whole file (whole[file] true). A file missing at commit is whole. A
+// line in a test block (no function of its own in a coverage profile,
+// decision 0807) sets opaque[file].
+func changedFns(commit, path string, others []string) (fns map[string]map[string]bool, whole, opaque map[string]bool) {
+	fns, whole, opaque = map[string]map[string]bool{}, map[string]bool{}, map[string]bool{}
 	add := func(p, f string) {
 		if fns[p] == nil {
 			fns[p] = map[string]bool{}
@@ -119,8 +135,13 @@ func changedFns(commit, path string, others []string) (fns map[string]map[string
 			}
 			return
 		}
-		if e := enclosing(src, ln); e != "" && !topDecl.MatchString(src[ln]) {
+		e, decl := enclosingDecl(src, ln)
+		if decl == "fn" && e != "" && !topDecl.MatchString(src[ln]) {
 			add(path, e)
+			return
+		}
+		if decl == "test" {
+			opaque[path] = true
 			return
 		}
 		whole[path] = true
@@ -158,7 +179,57 @@ func ranChanged(commit string, ran map[string]map[string]bool, rt []string) []st
 	}
 	var got []string
 	for _, f := range strings.Fields(string(out)) {
-		fns, whole := changedFns(commit, f, rt)
+		fns, whole, opaque := changedFns(commit, f, rt)
+		if (whole[f] || opaque[f]) && len(ran[f]) > 0 {
+			got = append(got, f+" (whole file)")
+			continue
+		}
+		for p, set := range fns {
+			for fn := range set {
+				if ran[p][fn] {
+					got = append(got, p+" "+fn)
+				}
+			}
+		}
+	}
+	sort.Strings(got)
+	return got
+}
+
+// ownScoped: whether hdr's ran: header records the module's own
+// functions too (ran-scope: names own, decision 0807) and has at least
+// one PATH: fn group. A fuzz row's older ran: of case counts
+// (TEST=N, task #1843) is no record.
+func ownScoped(hdr map[string]string) bool {
+	return strings.Contains(hdr["ran-scope"], "own") && ranRecorded(hdr)
+}
+
+// ranRecorded: whether hdr has a ran: header of PATH: fn groups.
+func ranRecorded(hdr map[string]string) bool {
+	v, ok := hdr["ran"]
+	return ok && len(parseRanHdr(v)) > 0
+}
+
+// ownRanChanged (decision 0807): the module's own code that changed since
+// commit and that the runs recorded in ran executed, as "FILE fn"; a
+// file changed in a way no function holds (a struct, a type, a use)
+// counts as "FILE (whole file)" when the runs executed any of its
+// functions, and a changed test block as "FILE (test block)". A
+// function the runs never executed (new, or not reached) is not stale.
+func ownRanChanged(commit string, ran map[string]map[string]bool, own []string) []string {
+	if len(own) == 0 {
+		return nil
+	}
+	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, own...)...)
+	if err != nil {
+		return []string{"(git diff failed)"}
+	}
+	var got []string
+	for _, f := range strings.Fields(string(out)) {
+		fns, whole, opaque := changedFns(commit, f, own)
+		if opaque[f] {
+			got = append(got, f+" (test block)")
+		}
 		if whole[f] && len(ran[f]) > 0 {
 			got = append(got, f+" (whole file)")
 			continue
@@ -181,8 +252,8 @@ func ranStale(commit string, ran map[string]map[string]bool, rt []string) bool {
 		return true
 	}
 	for _, f := range strings.Fields(string(out)) {
-		fns, whole := changedFns(commit, f, rt)
-		if whole[f] && len(ran[f]) > 0 {
+		fns, whole, opaque := changedFns(commit, f, rt)
+		if (whole[f] || opaque[f]) && len(ran[f]) > 0 {
 			return true
 		}
 		for p, set := range fns {

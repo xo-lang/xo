@@ -170,6 +170,11 @@ var staleKey = "reach"
 // recorded (ran:) or the changed runtime files it was built with (reach:).
 func staleWhy(hdr map[string]string, own []string) string {
 	commit := hdr["commit"]
+	if commit != "" && ownScoped(hdr) {
+		if fns := ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own)); len(fns) > 0 {
+			return fmt.Sprintf("own code its runs executed changed since %s (%s; rerun)", commit, firstOf(fns))
+		}
+	}
 	n := 0
 	if len(own) > 0 {
 		n = codeLines(commit, own)
@@ -177,14 +182,9 @@ func staleWhy(hdr map[string]string, own []string) string {
 	if n > 0 || commit == "" {
 		return fmt.Sprintf("own code changed since %s (%d lines; rerun)", commit, n)
 	}
-	if ran, ok := hdr["ran"]; ok {
-		if fns := ranChanged(commit, parseRanHdr(ran), rtPaths()); len(fns) > 0 {
-			more := ""
-			if len(fns) > 3 {
-				more = fmt.Sprintf(" and %d more", len(fns)-3)
-				fns = fns[:3]
-			}
-			return fmt.Sprintf("runtime code its runs executed changed since %s (%s%s; rerun)", commit, strings.Join(fns, ", "), more)
+	if ranRecorded(hdr) {
+		if fns := ranChanged(commit, parseRanHdr(hdr["ran"]), rtPaths()); len(fns) > 0 {
+			return fmt.Sprintf("runtime code its runs executed changed since %s (%s; rerun)", commit, firstOf(fns))
 		}
 	}
 	if reach, ok := hdr["reach"]; ok {
@@ -206,9 +206,17 @@ func staleWhy(hdr map[string]string, own []string) string {
 func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
 	commit := hdr["commit"]
 	reach, hasReach := hdr["reach"]
-	_, hasRan := hdr["ran"]
+	hasRan := ranRecorded(hdr)
 	if staleKey == "rt" || commit == "" || (staleKey == "reach" && !hasReach && !hasRan) {
 		return ownChanged(m, commit, own, mods)
+	}
+	if staleKey == "reach" && ownScoped(hdr) {
+		// decision 0807: own code stales the row only where its runs
+		// executed a changed function
+		if len(ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own))) > 0 {
+			return true
+		}
+		return ranStale(commit, parseRanHdr(hdr["ran"]), rtPaths())
 	}
 	switch apiDiff(m, commit) {
 	case 0:
@@ -228,8 +236,8 @@ func kindStale(m, k string, hdr map[string]string, own []string, mods map[string
 	if staleKey == "reach" {
 		// decision 0790: the runtime functions the runs executed, when
 		// recorded; else the files the program links (0789)
-		if ran, ok := hdr["ran"]; ok {
-			return ranStale(commit, parseRanHdr(ran), rtPaths())
+		if hasRan {
+			return ranStale(commit, parseRanHdr(hdr["ran"]), rtPaths())
 		}
 		return changedSince(commit, strings.Fields(strings.ReplaceAll(reach, ",", " ")))
 	}
@@ -383,4 +391,24 @@ func releaseOwnCheck(mods []string, minor string) int {
 		fmt.Printf("release check (%s): %d of %d std modules short of Proven (decision 0760): get their evidence, or the owner ships them as experimental, named in the release notes\n", bar, n, len(mods))
 	}
 	return n
+}
+
+// firstOf: the first three of names, then how many more.
+func firstOf(names []string) string {
+	if len(names) <= 3 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), len(names)-3)
+}
+
+// ownCode: own without the runtime's files (`// owner: rt`), which the
+// runtime rule (ranStale) covers.
+func ownCode(own []string) []string {
+	var out []string
+	for _, f := range own {
+		if headerOwner(filepath.Join(repo, f)) != "rt" {
+			out = append(out, f)
+		}
+	}
+	return out
 }

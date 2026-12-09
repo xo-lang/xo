@@ -123,6 +123,16 @@ func recordRan(root, dir, module, kind string) error {
 	for _, p := range rt {
 		keep[p] = true
 	}
+	// decision 0807 (task #1843): the module's own code too (its source
+	// closure), so stdcov stales the row on an own-code change
+	// only when a changed function is one its runs executed
+	own, err := ownFiles(root, module)
+	if err != nil {
+		return err
+	}
+	for _, p := range own {
+		keep[p] = true
+	}
 	ran, err := parseRan(profiles, keep)
 	if err != nil {
 		return err
@@ -136,5 +146,31 @@ func recordRan(root, dir, module, kind string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %v", p, err)
 	}
+	if text, err = setHeader(text, "ran-scope", "rt, own"); err != nil {
+		return fmt.Errorf("%s: %v", p, err)
+	}
 	return os.WriteFile(p, []byte(text), 0o644)
+}
+
+// ownFiles: the repository paths of module's own code for ran: (decision
+// 0807): its source closure (sourceHash's files: no test file, as
+// stdcov's own code has none).
+func ownFiles(root, module string) ([]string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chdir(root); err != nil {
+		return nil, err
+	}
+	defer os.Chdir(cwd)
+	_, files, err := sourceHash(module)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range files {
+		out = append(out, filepath.ToSlash(f))
+	}
+	return out, nil
 }

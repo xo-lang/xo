@@ -658,7 +658,12 @@ func fuzzResume(prev, src string) fuzzState {
 	if n, err := strconv.Atoi(a); err == nil {
 		st.first = n
 	}
-	for _, kv := range strings.Split(h["ran"], ",") {
+	cases := h["cases"]
+	if cases == "" && !strings.Contains(h["ran"], ": ") {
+		// before task #1843 the counts were the ran: header
+		cases = h["ran"]
+	}
+	for _, kv := range strings.Split(cases, ",") {
 		if t, n, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
 			if c, err := strconv.Atoi(n); err == nil {
 				st.ran[t] = c
@@ -848,7 +853,9 @@ func (f fuzzRun) evidence(st fuzzState, module, commit, src, host string, hours 
 	fmt.Fprintf(&b, "measure: %s, %d backends (%s), %s%s, 0 mismatches\n", strings.Join(meas, "; "), nb, f.backends, st.prior.Round(time.Second), shards)
 	fmt.Fprintf(&b, "seeds: %d to %d\n", st.first, st.seed-1)
 	if !st.pass || st.shards > 0 {
-		fmt.Fprintf(&b, "ran: %s\nelapsed: %d\nshards: %d\n", strings.Join(ran, ","), int(st.prior.Seconds()), st.shards+1)
+		// cases:, not ran: (task #1843): ran: is decision 0790's record of
+		// the functions the runs executed, which recordRan writes over it
+		fmt.Fprintf(&b, "cases: %s\nelapsed: %d\nshards: %d\n", strings.Join(ran, ","), int(st.prior.Seconds()), st.shards+1)
 	}
 	fmt.Fprintf(&b, "\nLong fuzz evidence (decision 0616): every harness that names std/%s, against Go's package, with fresh seeds of %d cases each.\n\n", module, f.batch)
 	b.WriteString(strings.Join(st.log, "\n") + "\n")
