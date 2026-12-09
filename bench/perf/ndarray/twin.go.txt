@@ -1,0 +1,43 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const n = 1048576
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	xs := make([]float32, n)
+	ys := make([]float32, n)
+	for i := 0; i < n; i++ {
+		xs[i] = float32(float64(i%251)*0.25 - 31.0)
+		ys[i] = float32(float64(i%97)*0.125 - 6.0)
+	}
+	switch w {
+	case "add":
+		var acc float32
+		for i := 0; i < n; i++ {
+			acc += xs[i] + ys[i]
+		}
+		fmt.Println(w, int(float64(acc)*8.0))
+	case "mul":
+		var acc float32
+		for i := 0; i < n; i++ {
+			acc += xs[i] * ys[i]
+		}
+		fmt.Println(w, int(float64(acc)*8.0))
+	case "sum":
+		var acc float64
+		for i := 0; i < n; i++ {
+			acc += float64(xs[i])
+		}
+		fmt.Println(w, int(acc*8.0))
+	default:
+		fmt.Println(w, 0)
+	}
+}

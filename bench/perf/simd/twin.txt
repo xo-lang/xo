@@ -1,0 +1,9 @@
+# twincheck: simd: five workloads (none is the setup alone); checksums
+# convert the float32 sum to an integer. The twin is plain Go loops, the
+# same IEEE single-precision operations the kernels perform (add, sub,
+# mul, scale by 2.5), with no dependencies.
+- - none
+- - add
+- - sub
+- - mul
+- - scale

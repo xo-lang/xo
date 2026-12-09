@@ -1,0 +1,7 @@
+# twincheck: mmap: four workloads (none is the setup alone); checksums sum
+# byte values and successful mappings. The twin is Go's syscall.Mmap and
+# Munmap, with no dependencies.
+- - none
+- - pages
+- - views
+- - churn

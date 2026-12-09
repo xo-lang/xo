@@ -1,0 +1,7 @@
+# twincheck: ndarray: four workloads (none is the setup alone); checksums
+# convert the float sum to an integer. The twin is plain Go loops in the
+# same order the array ops visit elements, with no dependencies.
+- - none
+- - add
+- - mul
+- - sum

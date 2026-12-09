@@ -1,0 +1,9 @@
+# twincheck: quant: five workloads (none is the setup alone); checksums
+# sum bit patterns and integers so every value, NaN included, counts the
+# same. The twin is the same OCP FP8 bit algorithm in Go, with no
+# dependencies.
+- - none
+- - encode
+- - decode_e4m3
+- - decode_e5m2
+- - roundtrip

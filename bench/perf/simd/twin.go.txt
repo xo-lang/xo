@@ -1,0 +1,59 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const n = 1048576
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	xs := make([]float32, n)
+	ys := make([]float32, n)
+	for i := 0; i < n; i++ {
+		xs[i] = float32(float64(i%251)*0.25 - 31.0)
+		ys[i] = float32(float64(i%97)*0.125 - 6.0)
+	}
+	var acc float32
+	kernel := func(dst []float32) {}
+	switch w {
+	case "add":
+		kernel = func(dst []float32) {
+			for i := 0; i < n; i++ {
+				dst[i] = xs[i] + ys[i]
+			}
+		}
+	case "sub":
+		kernel = func(dst []float32) {
+			for i := 0; i < n; i++ {
+				dst[i] = xs[i] - ys[i]
+			}
+		}
+	case "mul":
+		kernel = func(dst []float32) {
+			for i := 0; i < n; i++ {
+				dst[i] = xs[i] * ys[i]
+			}
+		}
+	case "scale":
+		kernel = func(dst []float32) {
+			for i := 0; i < n; i++ {
+				dst[i] = 2.5 * xs[i]
+			}
+		}
+	}
+	if w != "none" {
+		r := make([]float32, n)
+		for k := 0; k < 8; k++ {
+			kernel(r)
+			for i := 0; i < n; i++ {
+				acc += r[i]
+			}
+		}
+	}
+	fmt.Println(w, int(float64(acc)*8.0))
+}

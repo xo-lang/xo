@@ -1,0 +1,68 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"syscall"
+)
+
+const size = 16777216
+const path = "mmap-bench.tmp"
+
+func mapFile() ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.Close(fd)
+	return syscall.Mmap(fd, 0, size, syscall.PROT_READ, syscall.MAP_SHARED)
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte((i*7 + 3) % 256)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		panic(err)
+	}
+	defer os.Remove(path)
+	if w == "churn" {
+		s := 0
+		for k := 0; k < 200; k++ {
+			m, err := mapFile()
+			if err == nil && len(m) > 0 {
+				s++
+				syscall.Munmap(m)
+			}
+		}
+		fmt.Println(w, s)
+		return
+	}
+	m, err := mapFile()
+	if err != nil {
+		panic(err)
+	}
+	defer syscall.Munmap(m)
+	s := 0
+	switch w {
+	case "pages":
+		for k := 0; k < 8; k++ {
+			for off := 0; off < size; off += 4096 {
+				s += int(m[off])
+			}
+		}
+	case "views":
+		for k := 0; k < 8; k++ {
+			for off := 0; off < size; off += 4096 {
+				v := m[off : off+4096]
+				s += int(v[0])
+			}
+		}
+	}
+	fmt.Println(w, s&0xffffffff)
+}

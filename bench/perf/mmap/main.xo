@@ -1,0 +1,55 @@
+// mmap: std/mmap against Go's syscall.Mmap (twin.go.txt): `pages` sums one
+// byte per 4 KiB page of a 16 MiB file 8 times, `views` takes 4 KiB Bytes
+// views through the whole file 8 times and sums their first bytes, `churn`
+// maps and unmaps the file 200 times; `none` is the setup alone. Usage:
+// `<program> none|pages|views|churn`. Prints `<workload> <checksum>`; the
+// twin prints the same.
+use std/mmap
+
+const SIZE = 16777216
+const PATH = "mmap-bench.tmp"
+
+fn main(os: Os) uses (fs, stdio, env) {
+  let w = os.env.args().get(0) ?? "none"
+  var b = BytesBuilder.with_capacity(SIZE)
+  var i = 0
+  while i < SIZE {
+    b.write_byte(UInt8((i * 7 + 3) % 256))
+    i += 1
+  }
+  os.fs.write(PATH, b.freeze()).or_fault("write the bench file")
+  defer { os.fs.remove(PATH).ignore_err("cleanup the bench file") }
+  if w == "churn" {
+    var s = 0
+    for _ in 0..200 {
+      var m = mmap.open(os.fs, PATH).or_fault("open")
+      s += if m.is_mapped() { 1 } else { 0 }
+      m.close()
+    }
+    os.stdio.println("${w} ${s}")
+    return
+  }
+  var m = mmap.open(os.fs, PATH).or_fault("open")
+  defer m.close()
+  var s = 0
+  if w == "pages" {
+    for _ in 0..8 {
+      var off = 0
+      while off < SIZE {
+        let one = m.bytes(off, 1).or_fault("bytes")
+        s += Int(one[0])
+        off += 4096
+      }
+    }
+  } else if w == "views" {
+    for _ in 0..8 {
+      var off = 0
+      while off < SIZE {
+        let v = m.bytes(off, 4096).or_fault("bytes")
+        s += Int(v[0])
+        off += 4096
+      }
+    }
+  }
+  os.stdio.println("${w} ${s & 0xffffffff}")
+}

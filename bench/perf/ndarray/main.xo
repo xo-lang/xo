@@ -1,0 +1,36 @@
+// ndarray: std/ndarray's float32 array ops against plain Go loops
+// (twin.go.txt): `add` and `mul` apply the elementwise op to two
+// 1M-element arrays and sum every element, `sum` reduces one array; `none`
+// is the setup alone. Usage: `<program> none|add|mul|sum`. Prints
+// `<workload> <checksum>`; the twin prints the same.
+use std/ndarray
+
+const N = 1048576
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "none"
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..N {
+    xs.push(Float32(Float(i % 251) * 0.25 - 31.0))
+    ys.push(Float32(Float(i % 97) * 0.125 - 6.0))
+  }
+  let a = ndarray.from_list(xs, [N]).or_fault("from_list")
+  let b = ndarray.from_list(ys, [N]).or_fault("from_list")
+  var acc = Float32(0.0)
+  if w == "add" {
+    let r = ndarray.add(a, b)
+    for i in 0..N {
+      acc += r.at1(i)
+    }
+  } else if w == "mul" {
+    let r = ndarray.mul(a, b)
+    for i in 0..N {
+      acc += r.at1(i)
+    }
+  } else if w == "sum" {
+    os.stdio.println("${w} ${Int(a.sum() * 8.0)}")
+    return
+  }
+  os.stdio.println("${w} ${Int(Float(acc) * 8.0)}")
+}

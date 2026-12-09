@@ -1,0 +1,51 @@
+// simd: std/simd's float32 bulk kernels against plain Go loops
+// (twin.go.txt): `add`, `sub`, `mul` and `scale` each apply one kernel to
+// two 1M-element vectors 8 times and sum the results; `none` is the setup
+// alone. Usage: `<program> none|add|sub|mul|scale`. Prints
+// `<workload> <checksum>`; the twin prints the same.
+use std/simd
+
+const N = 1048576
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "none"
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..N {
+    xs.push(Float32(Float(i % 251) * 0.25 - 31.0))
+    ys.push(Float32(Float(i % 97) * 0.125 - 6.0))
+  }
+  let va = packed_bytes(xs).view[Float32]()
+  let vb = packed_bytes(ys).view[Float32]()
+  var acc = Float32(0.0)
+  if w == "add" {
+    for _ in 0..8 {
+      let r = simd.add_f32(va, vb)
+      for i in 0..N {
+        acc += r.at(i)
+      }
+    }
+  } else if w == "sub" {
+    for _ in 0..8 {
+      let r = simd.sub_f32(va, vb)
+      for i in 0..N {
+        acc += r.at(i)
+      }
+    }
+  } else if w == "mul" {
+    for _ in 0..8 {
+      let r = simd.mul_f32(va, vb)
+      for i in 0..N {
+        acc += r.at(i)
+      }
+    }
+  } else if w == "scale" {
+    for _ in 0..8 {
+      let r = simd.scale_f32(Float32(2.5), va)
+      for i in 0..N {
+        acc += r.at(i)
+      }
+    }
+  }
+  os.stdio.println("${w} ${Int(Float(acc) * 8.0)}")
+}
