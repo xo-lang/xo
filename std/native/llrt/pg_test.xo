@@ -2569,3 +2569,30 @@ test "a refused connection string does not print its password" {
 //   TestConnExecBatchDeferredError TestConnExecBatchImplicitTransaction
 //   TestConnExecBatchStatementNoRows TestConnCopyToSmall
 //   TestConnCopyToQueryError TestConnectTimeout TestConnectInvalidUser
+
+// go: TestConnExecParamsTooManyParams
+// go: TestConnExecPreparedTooManyParams
+test "more than 65535 parameters are refused before sending, as pgconn, and the connection stays usable" {
+  let l = os.net.listen("db.test:5432")?
+  let log: Mutex[List[Str]] = Mutex.new([])
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_stmt_server(log)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    var ph: List[Str] = []
+    var args: List[sql.SqlValue] = []
+    for i in 0..65536 {
+      ph.push("($${i + 1}::int)")
+      args.push(sql.int(i))
+    }
+    let q = "values " + ph.join(", ")
+    let want = Some(sql.SqlErr.Driver(msg: "extended protocol limited to 65535 parameters"))
+    expect(db.exec(q, args).err()) == want
+    expect(db.query(q, args).err()) == want
+    let st = db.prepare(q)?
+    expect(st.exec(args).err()) == want
+    expect(st.query(args).err()) == want
+    // nothing was sent for the refused calls: the connection is usable
+    expect(db.query_one("SELECT 1")?.int("a")?) == 1
+    s.cancel()
+  }
+}

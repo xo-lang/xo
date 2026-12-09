@@ -25,6 +25,14 @@
 - Shipped in: not yet released
 - Shipped in: not yet released
 
+## 2026-12-08: fix: pgconn's 65535-parameter limit enforced before a Bind is sent (task #1824)
+
+- Kind: fix (task #1824)
+- Found by: pgconn v5.12.0's TestConnExecParamsTooManyParams and TestConnExecPreparedTooManyParams, while scoping pgconn's remaining tests; pgwire.bind writes the Bind's parameter count with be16 (pgwire.xo:27, 105-124), so more than 65535 parameters were sent as a truncated count and the server answered a protocol error ("bind message supplies 0 parameters, but prepared statement requires 65536")
+- Fixed: a client-side refusal with pgconn's text, `Driver("extended protocol limited to 65535 parameters")`, in every parameter path (query, exec, a statement's query and exec, and a pipeline before its first window is sent); the check runs before the placeholder-count comparison, as pgconn's, so a prepared call with too many arguments reports the limit; nothing is sent and the connection stays usable; pgwire.bind documents the 16-bit limit
+- Test: std/native/llrt/pg_test.xo's 65536-placeholder fake-server test (db.exec, db.query, a prepared exec and query), fails at the base (db.exec returned Ok) and passes
+- Shipped in: not yet released
+
 ## 2026-12-08: test: go-sql-driver/mysql v1.10.1's remaining tests cited (task #1814, the share ds-2's mysql-cites does not touch)
 
 - Kind: test (task #1814)

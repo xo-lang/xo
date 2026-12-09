@@ -717,6 +717,15 @@ fn text_param(v: sql.SqlValue) -> Str? {
   }
 }
 
+/// The extended protocol's Bind message carries a 16-bit parameter
+/// count: pgconn refuses more before sending, so a call with more than
+/// 65535 arguments is a Driver error, not a truncated message.
+fn check_param_count(n: Int) -> () ! sql.SqlErr {
+  if n > 65535 {
+    return Err(sql.SqlErr.Driver(msg: "extended protocol limited to 65535 parameters"))
+  }
+}
+
 fn param_of(v: sql.SqlValue) -> pgwire.Param {
   match v {
     // bytea is sent in binary format: its bytes as they are
@@ -1138,6 +1147,7 @@ fn (p: PgConn) run(q: Str, args: List[sql.SqlValue]) -> Results ! sql.SqlErr use
     // the simple query protocol: a ; separated script runs as one
     p.send(pgwire.query(q))?
   } else {
+    check_param_count(args.len())?
     let params = args.map(param_of)
     p.send(pgwire.parse("", q, []) + pgwire.bind("", "", params, [0]) + pgwire.describe("P", "") + pgwire.execute("", 0) + pgwire.sync())?
   }
@@ -1318,6 +1328,7 @@ fn (p: PgConn) query(q: Str, args: List[sql.SqlValue]) -> sql.DriverRows ! sql.S
     // the simple query protocol, as run does (and as a server that only speaks it expects)
     p.send(pgwire.query(q))?
   } else {
+    check_param_count(args.len())?
     p.send(pgwire.parse("", q, []) + pgwire.bind("", "", args.map(param_of), [0]) + pgwire.describe("P", "") + pgwire.execute("", 0) + pgwire.sync())?
   }
   p.cursor_result()
@@ -1606,6 +1617,11 @@ fn (p: PgConn) pipeline(batches: List[List[sql.BatchQuery]], in_tx: Bool) -> Lis
   if p.broken.get() {
     return Err(conn_err("the connection is broken"))
   }
+  for b in batches {
+    for x in b {
+      check_param_count(x.args.len())?
+    }
+  }
   var failed: List[sql.SqlErr?] = List.with_capacity(batches.len())
   for _ in batches {
     failed.push(None)
@@ -1800,6 +1816,9 @@ fn (s: PgStmt) check(args: List[sql.SqlValue]) -> () ! sql.SqlErr {
   if s.p.broken.get() {
     return Err(conn_err("the connection is broken"))
   }
+  // pgconn's refusal comes before its argument count check, so a call
+  // with more than 65535 arguments reports the protocol limit
+  check_param_count(args.len())?
   if args.len() != s.params {
     return Err(param_err("the statement has ${s.params} placeholders and ${args.len()} arguments"))
   }

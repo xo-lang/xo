@@ -102,6 +102,9 @@ pub struct Param {
   pub data: Bytes?
 }
 
+/// params must hold at most 65535 values: its count is a 16-bit field,
+/// and pg.xo refuses more before it gets here (pgconn's "extended
+/// protocol limited to 65535 parameters").
 pub fn bind(portal: Str, stmt: Str, params: List[Param], result_formats: List[Int]) -> Bytes {
   var b = BytesBuilder.new()
   b.write(cstr(portal))

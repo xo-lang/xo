@@ -4615,7 +4615,11 @@ SCRAM-SHA-256-PLUS only) is `Conn("unsupported authentication method
 statement without arguments runs with the simple query protocol, so
 `exec` takes a `;` separated script (a schema); with arguments it is
 one statement on the extended protocol (Parse, Bind, Execute, Sync, an
-unnamed statement each time; `prepare` makes a named one, 10.3).
+unnamed statement each time; `prepare` makes a named one, 10.3). The
+Bind message's parameter count is 16 bits, so a call with more than
+65535 arguments fails with `Driver("extended protocol limited to 65535
+parameters")` before anything is sent, as pgconn's, and the connection
+stays usable.
 Results are read whole into `List[Row]`. `query` of a script gives its
 first result set and `query_all` every one (before decision 0648 stage
 D, `query` gave the last).
