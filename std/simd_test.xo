@@ -3,6 +3,7 @@
 // max_abs, Q8 symmetric quantization, Q4 group dequantization, and BPE/UTF-8
 // byte scanning), including edge lengths (0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 73).
 
+use std/binary
 use std/testing
 
 test "Vec4, Vec8, Vec16 generic load, lane, with_lane, store, and round-trip" {
@@ -229,4 +230,49 @@ test "quantize_q8_sym ties-to-even parity between SIMD 16-lane path and scalar t
   for i in 0..want.len() {
     expect(Int(q.at(i))) == want[i]
   }
+}
+
+// The Go-reference property (task #1833): random finite float32 vectors
+// through the bulk add_f32, sub_f32 and mul_f32 against
+// internal/goref/simd, which computes add and sub with gonum's
+// blas32.Axpy and mul as the IEEE product per element (BLAS has no
+// Hadamard product), the same reference std/ndarray's elementwise property
+// uses for the kernels these functions implement.
+fn sr_finite(g: testing.Gen) -> Float32 {
+  while true {
+    let b = (UInt32(g.int_in(0, 65535)) << 16) | UInt32(g.int_in(0, 65535))
+    if ((b >> 23) & 255) != 255 {
+      return Float32.from_bits(b)
+    }
+  }
+  Float32(0)
+}
+
+fn sr_bytes(xs: List[Float32]) -> Bytes {
+  var b = BytesBuilder.with_capacity(xs.len() * 4)
+  for x in xs {
+    b.write(binary.u32_le(Int(x.to_bits())))
+  }
+  b.freeze()
+}
+
+test "the bulk add, sub and mul kernels answer as gonum's blas32 and the IEEE product" for g: testing.Gen {
+  testing.reference("simd")
+  let n = g.int_in(1, 64)
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for _i in 0..n {
+    xs.push(sr_finite(g))
+    ys.push(sr_finite(g))
+  }
+  let va = packed_bytes(xs).view[Float32]()
+  let vb = packed_bytes(ys).view[Float32]()
+  let op = g.int_in(0, 2)
+  let r = match op {
+    0 => add_f32(va, vb)
+    1 => sub_f32(va, vb)
+    _ => mul_f32(va, vb)
+  }
+  let input = Bytes.join([Bytes.from_list([UInt8(op)]), binary.u32_le(n), sr_bytes(xs), sr_bytes(ys)], b"")
+  g.expect("elem", input, r.as_bytes().to_hex().bytes().to_hex())
 }

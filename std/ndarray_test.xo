@@ -2,6 +2,7 @@
 // zero-copy views/slices/transposes/permutes, Float16/BFloat16/Bytes/Region
 // interop, QTensor descriptors, and matmul/broadcast/rmsnorm ops.
 
+use std/binary
 use std/mmap
 use std/region
 use std/testing
@@ -214,4 +215,48 @@ test "ndarray: zero-copy NdArray.from_mmap with Float32 and BFloat16" {
   copy.set2(0, 0, Float32(99.0))
   expect(copy.at2(0, 0)) == Float32(99.0)
   expect(t.at2(0, 0)) == Float32(1.0)
+}
+
+// The Go-reference property (task #1833): random finite float32 arrays
+// through std/ndarray's elementwise add, sub and mul against
+// internal/goref/ndarray, which computes add and sub with gonum's
+// blas32.Axpy (the established library's float32 axpy) and mul as the
+// IEEE product per element (BLAS has no Hadamard product).
+fn ndr_finite(g: testing.Gen) -> Float32 {
+  while true {
+    let b = (UInt32(g.int_in(0, 65535)) << 16) | UInt32(g.int_in(0, 65535))
+    if ((b >> 23) & 255) != 255 {
+      return Float32.from_bits(b)
+    }
+  }
+  Float32(0)
+}
+
+fn ndr_bytes(xs: List[Float32]) -> Bytes {
+  var b = BytesBuilder.with_capacity(xs.len() * 4)
+  for x in xs {
+    b.write(binary.u32_le(Int(x.to_bits())))
+  }
+  b.freeze()
+}
+
+test "ndarray's elementwise ops answer as gonum's blas32 and the IEEE product" for g: testing.Gen {
+  testing.reference("ndarray")
+  let n = g.int_in(1, 32)
+  var a: List[Float32] = []
+  var b: List[Float32] = []
+  for _i in 0..n {
+    a.push(ndr_finite(g))
+    b.push(ndr_finite(g))
+  }
+  let op = g.int_in(0, 2)
+  let na = NdArray.from_list(a, [n]).or_fault("a")
+  let nb = NdArray.from_list(b, [n]).or_fault("b")
+  let r = match op {
+    0 => add(na, nb)
+    1 => sub(na, nb)
+    _ => mul(na, nb)
+  }
+  let input = Bytes.join([Bytes.from_list([UInt8(op)]), binary.u32_le(n), ndr_bytes(a), ndr_bytes(b)], b"")
+  g.expect("elem", input, r.as_bytes().to_hex().bytes().to_hex())
 }

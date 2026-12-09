@@ -2,6 +2,7 @@
 // sub-byte affine quantization (Q4, Q5, Q8).
 
 use std/ndarray
+use std/testing
 
 fn abs_f(x: Float) -> Float { if x < 0.0 { -x } else { x } }
 
@@ -147,4 +148,25 @@ test "quant: pack/unpack Q4, Q5, Q8 and affine quantize/dequantize round-trip" {
     if err > max_e4 { max_e4 = err }
   }
   expect(max_e4 < 0.12) == true
+}
+
+// The Go-reference property (task #1833): std/quant's float8 decode against
+// ml_dtypes 0.5.4, the float8 dtype library JAX and TensorFlow use
+// (internal/goref/quant's table is generated from it). Finite byte patterns
+// only: a NaN's payload bits are the library's choice.
+fn qr_e4_finite(b: UInt8) -> Bool { (Int(b) & 0x7F) != 0x7F }
+fn qr_e5_finite(b: UInt8) -> Bool { ((Int(b) & 0x7F) >> 2) != 0x1F }
+
+test "quant's float8 decode matches ml_dtypes" for g: testing.Gen {
+  testing.reference("quant")
+  let b = UInt8(g.int_in(0, 255))
+  if g.int_in(0, 1) == 0 {
+    if qr_e4_finite(b) {
+      g.expect("e4", Bytes.from_list([b]), "${Int(e4m3_value(b).to_bits())}".bytes().to_hex())
+    }
+  } else {
+    if qr_e5_finite(b) {
+      g.expect("e5", Bytes.from_list([b]), "${Int(e5m2_value(b).to_bits())}".bytes().to_hex())
+    }
+  }
 }
