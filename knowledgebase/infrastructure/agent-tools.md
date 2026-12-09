@@ -2395,9 +2395,11 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   #1676, pq_cite_check, tested by scripts/lead/pushq_cite_test.sh): describe
   that commit in words; a word naming no commit here passes;
   `PUSHQ_ALLOW_CITE=1` is the lead's. Last verified: 2026-12-07. A new
-  commit whose author or committer is not `PUSHQ_IDENTITY` (the public
-  identity, `NAME <ADDRESS>`, set by the owner or lead in an untracked env
-  file; unset, the guard says so and checks nothing) is refused (exit 4;
+  commit whose author or committer is not the public identity (`NAME
+  <ADDRESS>`: `PUSHQ_IDENTITY`, else the first line of
+  `~/xo-lead/pushq-identity.txt`, the lead's file outside the repository,
+  since pushq-env.sh scrubs agents' env; neither, the guard says so and
+  checks nothing) is refused (exit 4;
   task #1857, pq_id_check, tested by scripts/lead/pushq_identity_test.sh;
   publish.sh refuses any other identity): `git commit --amend
   --reset-author --no-edit`; never set an agent's own name as author.
