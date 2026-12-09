@@ -41,3 +41,17 @@ Avoid: an inference variable of a declaration is the declaration's, not
 a call's; instantiate or copy it per use. To make a speculation-dependent
 build failure deterministic, build with `XO_FE_SPEC=1` and with
 `XO_FE_SPEC_WAIT=1`, and try `xo check` with the declarations reordered.
+
+Again (task #1840, 2026-12-08, Observed): #1614's per-call copies broke
+two shapes in released 0.60.0 (azure data/azappconfig, azidentity tests).
+(1) The copy was bound at the call to its caller's own elided result
+variable (`new_client(...) -> Client ! Str` returning
+`Ok(client_with(...))`), which nothing decides: it read as pure against
+the callee's `fx`. Settling now binds such a still-open variable to the
+callee's effects. (2) The copy took the call's own effect argument, the
+`fx` the substitution put in `gv_opts[fx]() -> Options[fx]`, so the
+expected type `Options[sync]` reached the copy and not the call. Only
+open variables of the callee's declared result, before substitution, are
+copied now. Both reductions are in compiler/check/check_test.xo; each
+needs the caller declared before the callee (the callee's body checked
+later).

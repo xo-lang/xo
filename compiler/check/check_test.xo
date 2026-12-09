@@ -1113,3 +1113,76 @@ test "cache_base: XO_CACHE_HOME's absolute directory before XDG_CACHE_HOME, else
   expect(cache_base("caches", "/home/u/.cache")) == "/home/u/.cache"
   expect(cache_base("", "")) == ""
 }
+
+test "a call checked before its callee's body takes the callee's effects into its caller's elided result argument (task #1840)" {
+  // azure data/azappconfig (v0.60.0, bisected to #1614's 8f48c00308):
+  // new_client returned Ok(client_with(...)) as its `Client` (an
+  // implicit effect argument from its field); the call's copy of
+  // client_with's open result variable was bound to new_client's own
+  // elided one, never decided, and read as pure (bogus XO0701)
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("t1840a")?
+  os.fs.write("t1840a/main.xo", """
+    pub interface Pol[fx: Effects] {
+      fn go(self) -> Int uses fx
+    }
+
+    pub struct Gen[fx: Effects] {
+      p: Pol[fx]
+    }
+
+    pub struct Client {
+      gen: Gen
+    }
+
+    pub fn new_client[fx: Effects](p: Pol[fx]) -> Client ! Str {
+      Ok(client_with(p))
+    }
+
+    fn client_with[fx: Effects](p: Pol[fx]) -> Client {
+      Client{gen: Gen{p: p}}
+    }
+    """.bytes())?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["t1840a"]) {
+    fault("check: ${e}")
+  }
+  expect(c.diags.filter(fn(d) { d.code == "XO0701" }).map(fn(d) { d.message })) == []
+}
+
+test "a generic call's own effect argument is inferred from the expected type when its callee's body is checked later (task #1840)" {
+  // azure azidentity devicecode_run_test.xo: gv_opts[fx]() -> Options[fx]
+  // as an Options[sync] field; #1614 copied the call's own `fx` variable
+  // (put there by the call's substitution, not the callee's) and the
+  // copy, not the call, took the expected type's effects (bogus XO0701,
+  // "expected type `Options[()]` is pure")
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("t1840b")?
+  os.fs.write("t1840b/main.xo", """
+    pub struct Opts[fx: Effects] {
+      pub cb: Option[fn() -> Int uses fx] = None
+      pub n: Int = 0
+    }
+
+    pub struct Dc[fx: Effects] {
+      pub opts: Opts[fx] = Opts{}
+    }
+
+    pub fn dc_opts(n: Int) -> Dc[clock] {
+      Dc{opts: gv_opts(n)}
+    }
+
+    fn gv_opts[fx: Effects](n: Int) -> Opts[fx] {
+      Opts{n: n}
+    }
+    """.bytes())?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["t1840b"]) {
+    fault("check: ${e}")
+  }
+  expect(c.diags.filter(fn(d) { d.code == "XO0701" }).map(fn(d) { d.message })) == []
+}

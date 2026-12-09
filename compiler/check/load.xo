@@ -564,6 +564,9 @@ pub struct Checker {
   /// its own copy of an open effect variable of the callee's result
   /// (copy_open_evars, task #1614), joined once the body binds it.
   evar_copies: List[EvarCopy] = []
+  /// The open effect variables of the callee's declared result that
+  /// copy_open_evars copies (task #1840).
+  copy_own: Set[Int] = #{}
   /// Bound effect sets unify met that must be equal (an effect argument
   /// of a type, a function type inside one): assignable turns them into
   /// obligations both ways at its span (core 6.2).

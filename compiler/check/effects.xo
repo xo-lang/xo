@@ -398,7 +398,59 @@ fn (var c: Checker) copy_open_evars(fo: Int, t: Int, sm: Subst, sp: Span) -> Int
   if t < 0 || c.objs[fo].declared >= 0 || c.objs[fo].body_eff >= 0 || c.objs[fo].fn_decl.is_empty() || c.objs[fo].fn_decl[0].body == None {
     return t
   }
+  // only the callee's own open variables, those of its declared result
+  // before the call's substitution: an effect argument the substitution
+  // put there is the call's (its `fx` inferred from the expected type,
+  // azidentity's `gv_opts[fx]() -> Options[fx]` passed as an
+  // `Options[sync]` field), and a copy cut it off from that inference
+  // (task #1840)
+  c.copy_own = #{}
+  c.collect_open_evars(c.objs[fo].result, 0)
+  if c.copy_own.is_empty() {
+    return t
+  }
   c.copy_evars_in(t, sm, sp, t, 0)
+}
+
+/// Adds the open effect variables of type t to c.copy_own.
+fn (var c: Checker) collect_open_evars(t: Int, depth: Int) {
+  if t < 0 || depth > 50 {
+    return
+  }
+  let x = c.tys[t]
+  match x.kind {
+    Var => if x.ref >= 0 { c.collect_open_evars(x.ref, depth + 1) }
+    Named | Tuple => {
+      for a in x.args {
+        c.collect_open_evars(a, depth + 1)
+      }
+    }
+    Func => {
+      for a in x.args {
+        c.collect_open_evars(a, depth + 1)
+      }
+      c.collect_open_evars(x.result, depth + 1)
+      c.collect_open_evars(x.err, depth + 1)
+      c.collect_open_eset(x.eff)
+    }
+    EffArg => c.collect_open_eset(x.eff)
+    Param | Bad => {}
+  }
+}
+
+fn (var c: Checker) collect_open_eset(s: Int) {
+  if s < 0 {
+    return
+  }
+  for it in c.esets[s] {
+    if it.evar >= 0 {
+      if c.evars[it.evar] < 0 {
+        c.copy_own.add(it.evar)
+      } else {
+        c.collect_open_eset(c.evars[it.evar])
+      }
+    }
+  }
 }
 
 fn (var c: Checker) copy_evars_in(t: Int, sm: Subst, sp: Span, whole: Int, depth: Int) -> Int {
@@ -452,7 +504,7 @@ fn (var c: Checker) copy_evars_eset(s: Int, sm: Subst, sp: Span, whole: Int) -> 
   var out: List[EffItem] = []
   var changed = false
   for it in c.esets[s] {
-    if it.evar >= 0 && c.evars[it.evar] < 0 {
+    if it.evar >= 0 && c.evars[it.evar] < 0 && c.copy_own.contains(it.evar) {
       let v = c.evars.len()
       c.evars.push(-1)
       c.evar_copies.push(EvarCopy{copy: v, orig: it.evar, sm: sm, file: c.path, span: sp, ty: whole})
@@ -491,6 +543,16 @@ fn (var c: Checker) settle_evar_copies() {
         c.bind_eff(ov, mine)
       }
       continue
+    }
+    // the call bound its copy to a variable still open, as the elided
+    // effect argument of its caller's own result (azappconfig's
+    // `new_client(...) -> Client ! Str` returning `Ok(client_with(...))`,
+    // task #1840): the callee's effects decide it, as when the copy
+    // was the callee's own variable before task #1614; any effect the
+    // copy carries besides is then checked exactly below
+    let mo = c.open_evar(mine)
+    if mo >= 0 {
+      c.bind_eff(mo, callee)
     }
     c.obligations.push(EffOb{kind: ObKind.Same, sub: mine, sup: callee, file: e.file, span: e.span, ty: e.ty})
     c.obligations.push(EffOb{kind: ObKind.Same, sub: callee, sup: mine, file: e.file, span: e.span, ty: e.ty, rev: true})
