@@ -162,6 +162,45 @@ func ownChanged(m, commit string, own []string, mods map[string]bool) bool {
 // a row without a reach: header keeps "rt". reach is the default.
 var staleKey = "reach"
 
+// staleWhy: why kindStale found evidence with header hdr stale, for the
+// report (task #1558, 2026-12-08: 11 rows said "own code changed since C
+// (0 lines; rerun)" when the runtime functions their runs executed had
+// changed and none of the module's own code had): its own code's changed
+// lines when there are any, else the changed runtime functions the run
+// recorded (ran:) or the changed runtime files it was built with (reach:).
+func staleWhy(hdr map[string]string, own []string) string {
+	commit := hdr["commit"]
+	n := 0
+	if len(own) > 0 {
+		n = codeLines(commit, own)
+	}
+	if n > 0 || commit == "" {
+		return fmt.Sprintf("own code changed since %s (%d lines; rerun)", commit, n)
+	}
+	if ran, ok := hdr["ran"]; ok {
+		if fns := ranChanged(commit, parseRanHdr(ran), rtPaths()); len(fns) > 0 {
+			more := ""
+			if len(fns) > 3 {
+				more = fmt.Sprintf(" and %d more", len(fns)-3)
+				fns = fns[:3]
+			}
+			return fmt.Sprintf("runtime code its runs executed changed since %s (%s%s; rerun)", commit, strings.Join(fns, ", "), more)
+		}
+	}
+	if reach, ok := hdr["reach"]; ok {
+		var files []string
+		for _, f := range strings.Fields(strings.ReplaceAll(reach, ",", " ")) {
+			if changedSince(commit, []string{f}) {
+				files = append(files, f)
+			}
+		}
+		if len(files) > 0 {
+			return fmt.Sprintf("runtime files it was built with changed since %s (%s; rerun)", commit, strings.Join(files, ", "))
+		}
+	}
+	return fmt.Sprintf("own code changed since %s (xo api-diff: changed; rerun)", commit)
+}
+
 // kindStale: whether evidence of kind k with header hdr is stale for
 // module m under staleKey (own: m's own closure files).
 func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
@@ -295,7 +334,7 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				// code change
 				why = append(why, fmt.Sprintf("%s: ERROR commit %s is not in this clone: fetch it or run go run ./scripts/stdproven landed", rel, hdr["commit"]))
 			case hdr["source"] != cur && kindStale(m, k, hdr, own, set):
-				why = append(why, fmt.Sprintf("%s: own code changed since %s (%d lines; rerun)", rel, hdr["commit"], codeLines(hdr["commit"], own)))
+				why = append(why, rel+": "+staleWhy(hdr, own))
 			case minor != "" && inTag(hdr["commit"], minor):
 				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))
 			}

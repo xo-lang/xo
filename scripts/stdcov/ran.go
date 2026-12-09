@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -147,6 +148,33 @@ func changedFns(commit, path string, others []string) (fns map[string]map[string
 
 // ranStale: whether a runtime function in ran changed since commit. rt:
 // every runtime file (for constants used across files).
+// ranChanged: the "FILE fn" of each function ran lists that changed
+// between commit and HEAD (ranStale's test, every match), sorted; a file
+// changed whole names "FILE (whole file)".
+func ranChanged(commit string, ran map[string]map[string]bool, rt []string) []string {
+	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, rt...)...)
+	if err != nil {
+		return nil
+	}
+	var got []string
+	for _, f := range strings.Fields(string(out)) {
+		fns, whole := changedFns(commit, f, rt)
+		if whole[f] && len(ran[f]) > 0 {
+			got = append(got, f+" (whole file)")
+			continue
+		}
+		for p, set := range fns {
+			for fn := range set {
+				if ran[p][fn] {
+					got = append(got, p+" "+fn)
+				}
+			}
+		}
+	}
+	sort.Strings(got)
+	return got
+}
+
 func ranStale(commit string, ran map[string]map[string]bool, rt []string) bool {
 	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, rt...)...)
 	if err != nil {

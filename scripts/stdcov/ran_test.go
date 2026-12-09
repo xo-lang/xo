@@ -84,6 +84,15 @@ func TestRanStale(t *testing.T) {
 		t.Errorf("ran: f only: stale through lookup_frame, which the runs did not execute")
 	}
 
+	// the report names the changed runtime function, not "own code
+	// changed (0 lines)" (task #1558: 11 rows said that on 2026-12-08)
+	if w := staleWhy(map[string]string{"commit": c0, "ran": "std/native/llrt/a.xo: f, lookup_frame"}, nil); w != "runtime code its runs executed changed since "+c0+" (std/native/llrt/a.xo lookup_frame; rerun)" {
+		t.Errorf("staleWhy, ran: %q", w)
+	}
+	if w := staleWhy(map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo std/native/llrt/b.xo"}, nil); w != "runtime files it was built with changed since "+c0+" (std/native/llrt/a.xo; rerun)" {
+		t.Errorf("staleWhy, reach: %q", w)
+	}
+
 	// the header round trip
 	got := parseRanHdr("std/native/llrt/a.xo: f, g; std/native/llrt/b.xo: h")
 	var flat []string
