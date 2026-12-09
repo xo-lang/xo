@@ -143,6 +143,7 @@ var harnesses = map[string][]harness{
 	"float16":      {{"std/float16_test.xo", ""}},
 	"gif":          {{"std/gif_test.xo", ""}},
 	"binary":       {{"std/binary_test.xo", ""}},
+	"mmap":         {{"std/mmap_test.xo", ""}},
 	"ndarray":      {{"std/ndarray_test.xo", ""}},
 	"quant":        {{"std/quant_test.xo", ""}},
 	"simd":         {{"std/simd_test.xo", ""}},

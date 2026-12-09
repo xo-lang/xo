@@ -79,6 +79,7 @@ test "mmap: open, open_range, slice, view, scalar readers, and close" {
 // little-endian length, then the file's bytes. Kind "slice" in
 // internal/goref/mmap.
 test "a mapped slice reads the file's bytes, as Go's syscall.Mmap view holds them" for g: testing.Gen {
+  testing.reference("mmap")
   var hdr = g.bytes(16)
   while hdr.len() < 16 { hdr = hdr + b"\x00" }
   let body = g.bytes(256)
