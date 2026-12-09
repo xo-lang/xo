@@ -1,0 +1,85 @@
+// std/sql's Go-test parity for github.com/jackc/pgx/v5's pgconn package,
+// the exported-API tests ds-2's ds-2-pgconfig branch does not name (task
+// #1829): each with the API std has or lacks. ds-2 owns the tests its
+// branch names, and tests of pgconn internals are not cited (gotestparity
+// leaves them out). Ported pgconn rows are in std/native/llrt/pg_test.xo;
+// this file cites the remainder.
+
+// conn-level pipeline:
+// go: TestFatalErrorReceivedInPipelineMode, TestPipelineCloseDetectsUnsyncedRequests, TestPipelineCloseDoesNotPanicOnMultipleFatalErrors, TestPipelineCloseReadsUnreadResults, TestPipelineEmptyQuery, TestPipelineFlushForRequestSeries
+// go: TestPipelineFlushForSingleRequests, TestPipelineFlushWithError, TestPipelineGetResultsHandlesPartiallyReadResults, TestPipelineGetResultsNilResultsOnError, TestPipelinePrepare, TestPipelinePrepareAndDeallocate
+// go: TestPipelinePrepareError, TestPipelinePrepareQuery, TestPipelineQuery, TestPipelineQueryErrorBetweenSyncs, TestPipelineQueryStatementBindError, TestPipelineQueryStatementCursorFetch
+// pgconn's Pipeline methods (StartPipeline, SendQuery, GetResults, Flush,
+// Close) and its unsynced-request bookkeeping. std/sql's Db.pipeline takes
+// every batch at once and returns each one's results (std/sql.xo:443-447);
+// there is no partial pipeline handle, per-query send, or Flush/Close the
+// tests can drive. The pipeline answers themselves run live in
+// scripts/pg-diff.sh's BATCH lines.
+
+// COPY FROM and COPY TO:
+// go: TestConnCopyFromBinary, TestConnCopyFromConnectionTerminated, TestConnCopyFromGzipReader, TestConnCopyFromNoticeResponseReceivedMidStream, TestConnCopyFromQueryNoTableError, TestConnCopyFromQuerySyntaxError
+// go: TestConnCopyToLarge
+// pgconn's CopyFrom source errors, binary format, mid-stream
+// NoticeResponse, terminated connection, and CopyTo's streaming callback.
+// std/sql's copy_from(table, columns, rows) pulls rows from a callback and
+// returns rows_affected (std/sql.xo:398, 461), and copy_to is the driver's
+// internal (std/native/llrt/pg.xo:1561); a failure or notice inside the
+// COPY stream is not reachable through the public call.
+
+// connect hooks and TLS modes:
+// go: TestConnectAuthenticationOk, TestConnectConfigMaxProtocolMessageBodyLen, TestConnectConfigRequiresConfigFromParseConfig, TestConnectCustomDialer, TestConnectCustomLookup, TestConnectCustomLookupWithPort
+// go: TestConnectFailsWithResolveFailureAndFailedConnectionAttempts, TestConnectOAuth, TestConnectOAuthError, TestConnectOAuthServerErrors, TestConnectProtocolVersion32, TestConnectRejectsNulByteInRuntimeParam
+// go: TestConnectRequireAuthCompletion, TestConnectSSLCertMode, TestConnectSSLCertModeCallback, TestConnectSSLCertModeFallbackState, TestConnectSSLCertModeInvalid, TestConnectSSLCertModeRequireAllowsDialFallback
+// go: TestConnectSSLCertModeRequireWithoutTLS, TestConnectSSLCertModeSessionResumption, TestConnectTLS, TestConnectTLSPasswordProtectedClientCertWithGetSSLPasswordConfigOption, TestConnectTLSPasswordProtectedClientCertWithSSLPassword, TestConnectTimeoutStuckOnTLSHandshake
+// go: TestConnectWithAfterConnect, TestConnectWithAfterNetConnect, TestConnectWithDirectSSLNegotiation, TestConnectWithFallback, TestConnectWithRuntimeParams, TestConnectWithValidateConnect
+// go: TestConnectWithValidateConnectTargetSessionAttrsReadWrite
+// pgconn's Config hooks and connection paths: AfterConnect,
+// AfterNetConnect, ValidateConnect, a custom dialer or lookup, OAuth,
+// SSLCertMode's file/callback/fallback modes, direct SSL negotiation,
+// connect fallbacks and the TLS-handshake timeout case. std's open takes a
+// DSN and a fixed key set (std/native/llrt/pg.xo:88) and has no hook,
+// callback, oauth or sslcertmode surface (grep: no oauth, sslcertmode,
+// after_connect, validate_connect or dialer in std/native/llrt).
+
+// ParseConfig and ParseURLSettings settings:
+// go: TestParseConfigExplicitEmptyUserDefaultsToOSUser, TestParseConfigMultiHostURLShadowsPGPORT, TestParseConfigSSLCertMode, TestParseConfigSSLCertModeDisableSkipsFiles
+// settings std's config key set does not have (std/native/llrt/pg.xo:88:
+// host, port, user, password, database, sslmode, connect_timeout,
+// target_session_attrs, sslnegotiation, sslsni, channel_binding,
+// min_read_buffer_size): sslcertmode, require_auth, Oracle-style settings,
+// data bytes, empty-user defaults, multi-host PGPORT shadowing, NUL
+// rejection and secret redaction beyond ds-2's pgconfig rows. The parser is
+// not public; parse errors surface only through open.
+
+// SCRAM client exports:
+// go: TestConnectChannelBindingSCRAM
+// pgconn's exported SCRAM client (ScramClient, ClientFirstMessage,
+// ClientFinalMessage, MechanismValidation, password preparation and the
+// server-final checks). std's SCRAM is inside the connection's auth
+// exchange; pgwire has no public ScramClient (grep: channel_binding in
+// pg.xo is the config key and decision #1794's refusal, not a client
+// type).
+
+// Exec and ResultReader handles:
+// go: TestConnDeallocateNonExistentStatementSucceeds, TestConnDeallocateSucceedsInAbortedTransaction, TestConnExecBatchHuge, TestConnExecBatchStatementCursorFetch, TestConnExecBatchWriteError, TestConnExecDeferredError
+// go: TestConnExecEmpty, TestConnExecMultipleQueries, TestConnExecMultipleQueriesEagerFieldDescriptions, TestConnExecMultipleQueriesError, TestConnExecParamsDeferredError, TestConnExecParamsEmptySQL
+// go: TestConnExecParamsMaxNumberOfParams, TestConnExecParamsTooManyParams, TestConnExecPreparedEmptySQL, TestConnExecPreparedMaxNumberOfParams, TestConnExecPreparedTooManyParams, TestConnExecStatement
+// go: TestConnExecStatementCursorFetch, TestConnExecStatementNetworkUsage, TestConnPrepareSyntaxError, TestExecOnClosedConnErrConnClosed, TestResultReaderReadNil, TestResultReaderValuesHaveSameCapacityAsLength
+// pgconn's Conn.Exec/ExecParams/ExecPrepared return a CommandTag and a
+// ResultReader; std/sql's exec returns ExecResult with rows_affected and
+// the driver reads results internally (std/sql.xo: ExecResult). Empty SQL,
+// deferred errors, max/too many parameters, ResultReader.Read(nil) and
+// Values' capacity have no public surface; the 65535-parameter fix landed
+// separately (f2df79c35f). The parameter limits are exercised live by
+// scripts/pg-diff.sh's statements.
+
+// other pgconn assertions (Go-only internals or live-server needs):
+// go: TestConnLargeResponseWhileWritingDoesNotDeadlock, TestConnPing, TestConnStress, TestConnWaitForNotification, TestConnectChannelBinding, TestConnectChannelBindingRequired
+// go: TestFatalErrorReceivedAfterCommandComplete, TestHijackAndConstruct, TestNormalizeTimeoutError_PreservesErrorChain
+// Ping is public as Db.ping (std/sql.xo:448), notifications arrive on
+// on_notification, and channel_binding=require is refused (pg.xo:214-219,
+// decision #1794); the rest assert pgconn internals a std/sql caller cannot
+// reach (fatal receive errors after CommandComplete or in pipelining, error
+// chain preservation, conn hijacking, notification waits, the stress and
+// large-response deadlock tests) or need a live server and timing.
+

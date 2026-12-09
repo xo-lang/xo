@@ -1,3 +1,21 @@
+## 2026-12-08: test: the pgconn exported-API tests ds-2's branch does not name are cited (task #1829)
+
+- Kind: test
+- Commit: this commit
+- Why: the lead split pgconn's remaining tests; ds-2's ds-2-pgconfig branch owns
+  the 77 its std/native/llrt/pg_test.xo names, and this task names the rest.
+  94 exported-API tests are cited in
+  internal/stdtest/testdata/corpus/pgconnrest/pgconnrest_test.xo, grouped by
+  the API that differs: pgconn's conn-level Pipeline (std/sql's Db.pipeline
+  takes the whole pipeline), CopyFrom/CopyTo stream internals, the connect
+  hooks and TLS modes (AfterConnect/ValidateConnect/OAuth/SSLCertMode),
+  ParseURLSettings settings outside std's key set, the exported SCRAM client,
+  and Exec/ResultReader handles. pgconn's internal tests are left out, as
+  gotestparity skips them.
+- Result: std/sql 882 of 914 named, 32 missing (ds-2's share and the
+  pre-existing non-pgconn misses).
+- Tool: none, citations only
+
 ## 2026-12-08: bug: a Conn closed with a busy cursor or an open transaction is destroyed, not returned (task #1806)
 
 - Kind: bug (task #1806)
