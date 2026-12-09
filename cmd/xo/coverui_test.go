@@ -54,7 +54,10 @@ func TestCoverUI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			page := string(b)
+			// the title names the profile by its path, which is this
+			// checkout's (task #1890: the golden held host 2's /work path
+			// and failed on every other machine, the public CI's included)
+			page := strings.ReplaceAll(string(b), src, "TESTDATA")
 			// self-contained: nothing loaded from elsewhere
 			for _, bad := range []string{"<link", "src=", "http://", "https://", "@import"} {
 				if strings.Contains(page, bad) {
