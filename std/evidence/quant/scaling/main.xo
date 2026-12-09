@@ -9,10 +9,10 @@ use std/quant
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("encode_e4m3 n=1000000")
-    os.stdio.println("decode_e4m3 n=1000000")
-    os.stdio.println("decode_e5m2 n=1000000")
-    os.stdio.println("roundtrip_e4m3 n=300000 guard")
+    os.stdio.println("encode_e4m3 n=4000000")
+    os.stdio.println("decode_e4m3 n=4000000")
+    os.stdio.println("decode_e5m2 n=4000000")
+    os.stdio.println("roundtrip_e4m3 n=1500000 guard")
     return
   }
   let name = args[0]
@@ -44,9 +44,13 @@ fn run(name: Str, n: Int, input: Bytes) -> Int {
     if name == "encode_e4m3" {
       acc += Int(quant.e4m3_bits(x))
     } else if name == "decode_e4m3" {
-      acc += Int(Float(quant.e4m3_value(input[i])) * 2.0)
+      let v = Float(quant.e4m3_value(input[i])) * 2.0
+      // NaN and Inf are part of E4M3 and E5M2; an Int conversion of
+      // either faults, so only finite values count toward the sum
+      if v.abs() < 1.0e30 { acc += Int(v) }
     } else if name == "decode_e5m2" {
-      acc += Int(Float(quant.e5m2_value(input[i])) * 2.0)
+      let v = Float(quant.e5m2_value(input[i])) * 2.0
+      if v.abs() < 1.0e30 { acc += Int(v) }
     } else {
       // roundtrip_e4m3: value -> bits -> value -> bits
       let b1 = quant.e4m3_bits(x)
