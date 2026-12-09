@@ -159,7 +159,8 @@ fn main(os: Os) ! {
         var n = 0
         var i = t
         while clock.now() < end {
-          n += pass(i)?
+          pass(i)?
+          n += 1
           i += 1
         }
         n

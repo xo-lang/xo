@@ -9,9 +9,9 @@ use std/ndarray
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("add n=300000")
+    os.stdio.println("add n=2000000")
     os.stdio.println("add_ip n=1000000")
-    os.stdio.println("sum n=1000000 guard")
+    os.stdio.println("sum n=3000000 guard")
     return
   }
   let name = args[0]
