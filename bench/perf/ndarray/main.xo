@@ -2,7 +2,10 @@
 // (twin.go.txt): `add` and `mul` apply the elementwise op to two
 // 1M-element arrays and sum every element, `sum` reduces one array; `none`
 // is the setup alone. Usage: `<program> none|add|mul|sum`. Prints
-// `<workload> <checksum>`; the twin prints the same.
+// `<workload> <checksum>`; the twin prints the same. add and mul sum the
+// result through the flat view, as the twin sums its slice directly, so
+// the row measures the op, not at1's rank and stride checks (lead,
+// 2026-12-09: the profile showed 88% of the row in that accessor).
 use std/ndarray
 
 const N = 1048576
@@ -20,13 +23,15 @@ fn main(os: Os) uses stdio, env {
   var acc = Float32(0.0)
   if w == "add" {
     let r = ndarray.add(a, b)
+    let flat = r.as_view()
     for i in 0..N {
-      acc += r.at1(i)
+      acc += flat.at(i)
     }
   } else if w == "mul" {
     let r = ndarray.mul(a, b)
+    let flat = r.as_view()
     for i in 0..N {
-      acc += r.at1(i)
+      acc += flat.at(i)
     }
   } else if w == "sum" {
     os.stdio.println("${w} ${Int(a.sum() * 8.0)}")
