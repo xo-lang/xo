@@ -1584,6 +1584,21 @@ started before the run was queued.
   `XO_GATE_GOLDEN_PASS_SKIP` for it, so neither a cached pass (identical
   inputs, #1836) nor an identical binary is skipped; keys are still
   recorded. Gates and the 12-hour tier keep skipping.
+- Runs with no lane too (task #1889, 2026-12-09: the 0.60.2 release
+  ctier's arm64 and cmd whole-lane leases waited 1h47m and more on host
+  2 behind ds-1's `OFF_NO_LANE=1` fuzz soak, 8-hour shards heavyd cannot
+  see or move): while the window is open, a new `OFF_NO_LANE=1` run on a
+  machine with a release lane waits before it starts (`heavyd nolane ENV
+  MAX_MIN` says why; offload.sh passes `OFF_MAX_MIN`) unless its
+  `OFF_MAX_MIN` is `HEAVYD_RELEASE_MAX_MIN` (30) or less. A soak chain
+  therefore pauses at its next shard; a shard already running keeps
+  going. Test: `TestNoLaneWaitsInRelease`.
+- A release lease (urgent, or named `ctier-`) that has waited
+  `HEAVYD_RELEASE_NOLANE_MIN` (20) on a lane whose machine has live
+  no-lane runs is posted once as xw event `release.nolane` (subject the
+  lease; lane, runs, waited, window), which xw raises as a
+  `release-nolane` alert to the lead naming the runs and their agents.
+  Test: `TestReleaseLeaseBesideNoLaneReported`.
 
 Analysis: notes/xo-lang-1/t1811/ctier-0601-timing.md. Last verified:
 2026-12-09.
