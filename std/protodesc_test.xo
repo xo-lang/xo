@@ -981,3 +981,24 @@ test "option_dependency (field 15) is a known field, written after edition as pr
   let f = FileDesc{name: "a.proto", option_dependency: ["b.proto", "c.proto"], edition: 1001}
   expect(decode(encode(f)).or_fault("decode") == f) == true
 }
+
+test "visibility (DescriptorProto field 11, EnumDescriptorProto field 6) is a known field, as protobuf-go's descriptor reads it (task #1558: fuzz seed 348)" {
+  // seed 348, shrunk: a message with visibility 0 after unknown fields; protobuf-go
+  // writes it with the known fields, before the unknown ones
+  let d = decode(Bytes.from_hex("0a01611201613a220a03782e7912042e702e4d200128013207666f6f5f6261723a02c3a942020801480022134200500050005800620670726f746f32708407").or_fault("hex")).or_fault("decode")
+  expect(encode(d).to_hex()) == "0a016112016122134200580050005000620670726f746f327084073a220a03782e7912042e702e4d200128013207666f6f5f6261723a02c3a9420208014800"
+  // any int32 is kept (3 is no SymbolVisibility value), message and enum, checked against protobuf-go v1.36.12
+  let cases = [
+    ("220460005803", "220458036000"),
+    ("220460005801", "220458016000"),
+    ("2a0438003003", "2a0430033800"),
+    ("2a0438003002", "2a0430023800"),
+  ]
+  for (i, w) in cases {
+    expect(encode(decode(Bytes.from_hex(i).or_fault("hex")).or_fault("decode")).to_hex()) == w
+  }
+  let f = FileDesc{name: "a.proto", message_type: [MessageDesc{name: "M", visibility: 2}], enum_type: [EnumDesc{name: "E", visibility: 1}]}
+  let back = decode(encode(f)).or_fault("decode")
+  expect(back.message_type[0].visibility) == 2
+  expect(back.enum_type[0].visibility) == 1
+}

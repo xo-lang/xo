@@ -158,6 +158,9 @@ pub struct EnumDesc {
   pub options_set: Bool = false
   pub reserved_range: List[ReservedRange] = []
   pub reserved_name: List[Str] = []
+  /// SymbolVisibility (edition 2024's `export` and `local`): 0 unset, 1 local, 2 export; any int32
+  /// read is kept, as protobuf-go does.
+  pub visibility: Int = 0
   /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
   /// field set to its zero value, written back; a field `encode` always writes that was absent, left
   /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
@@ -181,6 +184,9 @@ pub struct MessageDesc {
   pub options_set: Bool = false
   pub reserved_range: List[ReservedRange] = []
   pub reserved_name: List[Str] = []
+  /// SymbolVisibility (edition 2024's `export` and `local`): 0 unset, 1 local, 2 export; any int32
+  /// read is kept, as protobuf-go does.
+  pub visibility: Int = 0
   /// Bit n: field n's presence on the wire differs from what `encode` infers from its value (a proto2
   /// field set to its zero value, written back; a field `encode` always writes that was absent, left
   /// out), so a descriptor decoded from any wire form encodes as protobuf-go's Marshal does. 0 for a
@@ -481,6 +487,7 @@ fn enc_enum(e: EnumDesc) -> Bytes {
   for n in e.reserved_name {
     pw.wsa(o, 5, n)
   }
+  pi(o, e.presence, 6, e.visibility)
   o.write(e.unknown)
   o.freeze()
 }
@@ -513,6 +520,7 @@ fn enc_message(m: MessageDesc) -> Bytes {
   for n in m.reserved_name {
     pw.wsa(o, 10, n)
   }
+  pi(o, m.presence, 11, m.visibility)
   o.write(m.unknown)
   o.freeze()
 }
@@ -688,13 +696,15 @@ fn dec_enum(b: Bytes) -> EnumDesc ! protobuf.ProtoErr {
       d.reserved_range.push(dec_range(f.data)?)
     } else if f.num == 5 && pw.is_s(f) {
       d.reserved_name.push(pw.text(f)?)
+    } else if f.num == 6 && pw.is_v(f) {
+      d.visibility = i32(f.v)
     } else {
       seen = was
       d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
-  d.presence = zs(seen, 1, d.name)
+  d.presence = zs(seen, 1, d.name) | zi(seen, 6, d.visibility)
   Ok(d)
 }
 
@@ -726,13 +736,15 @@ fn dec_message(b: Bytes) -> MessageDesc ! protobuf.ProtoErr {
       d.reserved_range.push(dec_range(f.data)?)
     } else if f.num == 10 && pw.is_s(f) {
       d.reserved_name.push(pw.text(f)?)
+    } else if f.num == 11 && pw.is_v(f) {
+      d.visibility = i32(f.v)
     } else {
       seen = was
       d.unknown = pw.cat(d.unknown, f.raw)
     }
   }
   if bad != 0 { return Err(protobuf.ProtoErr.Utf8) }
-  d.presence = zs(seen, 1, d.name)
+  d.presence = zs(seen, 1, d.name) | zi(seen, 11, d.visibility)
   Ok(d)
 }
 

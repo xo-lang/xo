@@ -1,5 +1,19 @@
 # std/protodesc changes
 
+## 2026-12-09: fix: MessageDesc and EnumDesc know visibility (task #1558)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1558, the protodesc fuzz evidence (seed 348, case 639): a message's field 11 after unknown fields encoded in wire order, where protobuf-go writes it as a known field before the unknown ones
+- Go reference: google.golang.org/protobuf v1.36.12 descriptorpb DescriptorProto.Visibility (varint,11,opt) and EnumDescriptorProto.Visibility (varint,6,opt), SymbolVisibility
+- Test: std/protodesc_test.xo "visibility (DescriptorProto field 11, EnumDescriptorProto field 6) is a known field, as protobuf-go's descriptor reads it (task #1558: fuzz seed 348)" fails before the fix (28 passed, 1 failed) and passes
+- Timing: none
+- Shipped in: not yet released
+
+MessageDesc and EnumDesc have `visibility` (edition 2024's `export` and
+`local`; 0 unset, 1 local, 2 export). Any int32 read is kept, as protobuf-go
+keeps it; `encode` writes it after `reserved_name` and before unknown fields.
+
 ## 2026-12-08: fix: FileDesc knows option_dependency, field 15 (task #1558)
 
 - Kind: fix
