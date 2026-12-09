@@ -198,3 +198,29 @@ test "a std struct's @internal flag and hint come back from the export (decision
     None => expect("decoded") == "None"
   }
 }
+
+test "a std function's `uses caller` flag comes back from the export (task #1822)" {
+  // a build that read std from the export lowered http.error_response's
+  // log.error call without its site argument: XO1510 "call of log.error
+  // with 2 arguments for 3 parameters" (public full run 48169871027)
+  let _c = export_checker(os)?
+  os.fs.write("std/uc.xo", b"fn here() -> Str uses caller { \"\" }\n")?
+  os.fs.write("app/main.xo", b"use std/uc\n\nfn main() {\n  let _h = uc.here()\n}\n")?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["app"]) {
+    expect(e) == ""
+  }
+  match decode_std_export(encode_std_export(c.std_export())) {
+    Some(e) => {
+      var found = 0
+      for o in e.objs {
+        if o.name == b"here" {
+          found += 1
+          expect(o.flags.track_caller()) == true
+        }
+      }
+      expect(found) == 1
+    }
+    None => expect("decoded") == "None"
+  }
+}

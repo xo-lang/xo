@@ -98,7 +98,7 @@ pub struct StdFileRec {
   pub marks: List[parser.DepLine] = []
 }
 
-const EXPORT_VERSION = "xo std export v19 (a std binding module's C fields, task #1623)"
+const EXPORT_VERSION = "xo std export v20 (a function's `uses caller` flag, task #1822)"
 
 /// The std block's records as the checker holds them now.
 pub fn (c: Checker) std_export() -> StdExport {
@@ -470,6 +470,10 @@ fn (var w: ExW) obj(x: Obj, t: List[Int]) {
   w.bool(x.flags.c_owned())
   w.str(x.internal_hint)
   w.bool(x.flags.realtime())
+  // `uses caller` (decision 0800): a record without it lowered every
+  // call of a std `uses caller` function without its site argument
+  // (XO1510 log.error, task #1822)
+  w.bool(x.flags.track_caller())
   w.uv(x.realtime_span.len())
   for s in x.realtime_span {
     w.span(s)
@@ -613,6 +617,7 @@ fn (var r: ExR) obj() -> (Obj, List[Int]) {
   x.flags.set_c_owned(r.bool())
   x.internal_hint = r.str()
   x.flags.set_realtime(r.bool())
+  x.flags.set_track_caller(r.bool())
   for _ in 0..r.uv() {
     x.realtime_span.push(r.span())
   }
