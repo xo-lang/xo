@@ -1,0 +1,68 @@
+// std/sse's Go-reference property (task #1833): random event-stream blocks
+// through std/sse's parser against internal/goref/sse, which reads the
+// stream with github.com/tmaxmax/go-sse v0.12.0 (pinned in its go.mod).
+// The generator draws only the shape go-sse and std/sse agree on: every
+// event carries data, and an id is on an event that dispatches, so the
+// last-event-id and the event list compare; there are no retry fields
+// (go-sse's Event has none) and no unterminated last line.
+//
+// The property is here, not in std/sse_test.xo, because std/testing imports
+// std/http, which imports std/sse (an import cycle).
+use std/sse
+use std/testing
+
+/// The corpus's render: each event "TYPE\u{1}ID\u{1}DATA\u{2}", then the
+/// parser's last event id and retry.
+fn sp_show(body: Bytes) -> Str {
+  var p = sse.parser()
+  var o = StrBuilder.new()
+  match p.feed(body) {
+    Ok(evs) => {
+      for e in evs {
+        o.write("${e.event}\u{1}${e.id}\u{1}${e.data}\u{2}")
+      }
+    }
+    Err(e) => return "error: ${e.display()}"
+  }
+  let retry = match p.retry() {
+    Some(n) => "${n}"
+    None => "none"
+  }
+  o.write("last=${p.last_event_id()} retry=${retry}")
+  o.freeze()
+}
+
+fn sp_end(g: testing.Gen) -> Str {
+  g.pick(["\n", "\r\n", "\r"])
+}
+
+fn sp_value(g: testing.Gen) -> Str {
+  g.pick(["a", " b", "msg", "1", "042", "7x", "-1", "été", "a:b", ":"])
+}
+
+test "std/sse parses streams as go-sse" for g: testing.Gen {
+  testing.reference("sse")
+  var b = StrBuilder.new()
+  if g.chance(5) {
+    b.write("\u{feff}")
+  }
+  let n = 1 + g.int_in(0, 7)
+  for _i in 0..n {
+    if g.chance(3) {
+      b.write("event: " + g.pick(["e", "message", "update"]) + sp_end(g))
+    }
+    if g.chance(2) {
+      b.write("id: " + g.pick(["1", "abc", "", "\u{2026}"]) + sp_end(g))
+    }
+    b.write("data: " + sp_value(g) + sp_end(g))
+    if g.chance(3) {
+      b.write("data: " + sp_value(g) + sp_end(g))
+    }
+    if g.chance(6) {
+      b.write(": comment" + sp_end(g))
+    }
+    b.write("\n\n")
+  }
+  let body = b.freeze().bytes()
+  g.expect("parse", body, sp_show(body).bytes().to_hex())
+}

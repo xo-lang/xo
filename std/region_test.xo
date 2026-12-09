@@ -284,3 +284,32 @@ test "a large file reads in linear time (scaling guard: u32_scan)" uses clock {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+// The Go-reference property (task #1833): a random file, an offset and a
+// length, std/region's accessors against internal/goref/region, which reads
+// the same bytes with Go's encoding/binary (the standard library's
+// little-endian readers; no third-party library covers a mapped view).
+fn rg_bits32(x: Int) -> Int {
+  if x >= 2147483648 { x - 4294967296 } else { x }
+}
+
+fn rg_ans(r: Region, off: Int, n: Int) -> Str {
+  let u64 = r.u64_le(off)
+  "u16 ${r.u16_le(off)} u32 ${r.u32_le(off)} u64 ${u64} i32 ${r.i32_le(off)} f32 ${rg_bits32(Int(r.f32_le(off).to_bits()))} f64 ${u64} bytes ${r.bytes(off, n).to_hex()} len ${r.len()}"
+}
+
+test "a region reads the file's values as encoding/binary does" for g: testing.Gen {
+  testing.reference("region")
+  var data = g.bytes(g.int_in(8, 300))
+  if data.len() < 8 {
+    data = data + Bytes.zeroed(8 - data.len())
+  }
+  let m = data.len()
+  os.fs.write("region_prop.bin", data) ?? e => fault("${e}")
+  let r = map(os.fs, "region_prop.bin") ?? e => fault("${e}")
+  let off = g.int_in(0, m - 8)
+  let n = g.int_in(0, m - off)
+  expect(r.bytes(0, m)) == data
+  let input = Bytes.join([binary.u32_le(off), binary.u32_le(n), data], b"")
+  g.expect("vals", input, rg_ans(r, off, n).bytes().to_hex())
+}
