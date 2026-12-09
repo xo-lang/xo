@@ -4509,7 +4509,10 @@ the Go backend a driver bound with `use go` reports none.
   that nothing, not even the end of the stream, waits on its socket, as
   go-sql-driver's connCheck, so a connection the server closed after
   `wait_timeout` is dropped and another taken). A transaction
-  holds one connection from `begin` to `commit` or `rollback`.
+  holds one connection from `begin` to `commit` or `rollback`. Closing a
+  `Conn` with a cursor's rows unread or a transaction still open destroys
+  its connection rather than returning it idle, as pgxpool's
+  `Conn.Release`: the next acquire connects anew.
 - `open_driver` connects once (a `ping`) before it returns, so a wrong
   password or host fails there. `close` closes the idle connections;
   later operations are `Closed`.
