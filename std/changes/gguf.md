@@ -1,5 +1,14 @@
 # std/gguf changes
 
+## 2026-12-08: fix: a metadata array of an unknown element type is refused, also when empty (task #1832)
+
+- Kind: fix
+- Commit: this push
+- Found by: fuzzrot run 28 (host 3), the Go-reference property at seed 404
+- Go reference: gpustack/gguf-parser-go v0.28.4 ("invalid array element type") and ggml's gguf.cpp
+- Change: an array's element type outside 0 to 12 is a Format error before its count is read; an empty array of type 65545 loaded as an empty list
+- Test: gguf_test.xo "files ggml refuses are errors" (empty array of an unknown type), and the saved fuzz case std/testdata/fuzz/std_gguf_loads_a_file_as_the_format_s_rules_say_and_a_hostile_one_without_a_fault/54ed88f34abfdacb, both failing before the fix
+
 ## 2026-12-04: fix: a Q8_1 tensor is 36 bytes a block, as ggml's block_q8_1
 
 - Kind: fix

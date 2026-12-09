@@ -446,12 +446,14 @@ fn gh_answer(kind: Int, b: Bytes) -> Str {
   }
 }
 
-/// The statuses as the reference's fixed server prints them: NAME=N,
-/// sorted as text (Go sorts the rendered entries, as its answer does).
+/// The statuses as the reference prints a list: NAME_HEX=N, sorted as
+/// text (Go sorts the rendered entries, as its answer does). The name is
+/// in hex: a hostile one may hold a newline, and an answer is one line
+/// (task #1832, fuzzrot seed 203: "the answer is more than one line").
 fn gh_statuses_text(m: Map[Str, ServingStatus]) -> Str {
   var ss: List[Str] = []
   for k in m.keys() {
-    ss.push("${k}=${m.get_or_fault(k, "a listed service").number()}")
+    ss.push("${k.bytes().to_hex()}=${m.get_or_fault(k, "a listed service").number()}")
   }
   ss.sort().join(",")
 }

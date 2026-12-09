@@ -160,6 +160,12 @@ fn (var c: Cur) value(kind: Int) -> Value ! GgufErr {
       if ek == 9 {
         return Err(GgufErr.Format(msg: "an array of arrays"))
       }
+      // an element type no value has is refused before the count, as
+      // gguf-parser-go and gguf.cpp do: an empty array of type 65545
+      // read as an empty list (task #1832, fuzzrot seed 404)
+      if ek < 0 || ek > 12 {
+        return Err(GgufErr.Format(msg: "array element type ${ek}"))
+      }
       let n = c.int(8, "an array")?
       if n < 0 || n > c.r.len() - c.at {
         return Err(short("an array"))

@@ -49,8 +49,10 @@ func answer(kind string, b []byte) string {
 			return "err"
 		}
 		var ks []string
+		// a name in hex: a hostile one may hold a newline, and an answer
+		// is one line (task #1832, fuzzrot seed 203)
 		for k, v := range m.GetStatuses() {
-			ks = append(ks, fmt.Sprintf("%s=%d", k, v.GetStatus()))
+			ks = append(ks, fmt.Sprintf("%x=%d", k, v.GetStatus()))
 		}
 		sort.Strings(ks)
 		return "ok " + strings.Join(ks, ",")
