@@ -422,10 +422,18 @@ pkg_budget() {
   esac
 }
 # arm64_rest_shard K/N OWN: shard K of N of internal/arm64's top-level
-# tests that OWN (an alternation) does not name, as an alternation: every
-# Nth in `go test -list` order from the Kth (task #1845). rc 1 with why
-# for a malformed K/N or a list that fails. ARM64_REST_LIST (a file of
-# test names) stands in for the list in scripts/lead/gate_arm64_rest_test.sh.
+# tests that OWN (an alternation) does not name, as an alternation (task
+# #1845). The tests are dealt by weight, the slowest first, each to the
+# shard with the least time so far (ties: the lower shard), from
+# scripts/gatelib/arm64-test-times.txt (SECONDS NAME, from a full.yml
+# run's GATE-TIME lines: scripts/lead/arm64-times-refresh.sh RUN_ID); a
+# test it lacks weighs ARM64_REST_DEFAULT (60) seconds, and repotest
+# TestArm64TimesCovered fails until its row is added. Round robin in
+# `go test -list` order put the cache and sepcomp tests together: rest-1/3
+# took 85.8 min of full.yml run 48364104857 against 33.9 for rest-3/3.
+# rc 1 with why for a malformed K/N or a list that fails. ARM64_REST_LIST
+# (a file of test names) and ARM64_REST_TIMES (the times file) stand in
+# for the list and the table in scripts/lead/gate_arm64_rest_test.sh.
 arm64_rest_shard() {
   local k=${1%/*} n=${1#*/} list
   case "$1" in */*) ;; *) echo "XO_GATE_ARM64_PART=rest-$1: want rest-K/N"; return 1 ;; esac
@@ -436,7 +444,22 @@ arm64_rest_shard() {
   [ "$k" -le "$n" ] || { echo "XO_GATE_ARM64_PART=rest-$1: K is past N"; return 1; }
   if [ -n "${ARM64_REST_LIST:-}" ]; then list=$(cat "$ARM64_REST_LIST")
   elif ! list=$(go test -list '^Test' ./internal/arm64 2>&1); then echo "go test -list: $(echo "$list" | tail -3)"; return 1; fi
-  echo "$list" | grep -E '^Test[A-Za-z0-9_]*$' | grep -vxE "($2)" | awk -v k="$k" -v n="$n" '(NR - k) % n == 0' | paste -sd '|' -
+  echo "$list" | grep -E '^Test[A-Za-z0-9_]*$' | grep -vxE "($2)" |
+    awk -v k="$k" -v n="$n" -v tf="${ARM64_REST_TIMES:-scripts/gatelib/arm64-test-times.txt}" -v dw="${ARM64_REST_DEFAULT:-60}" '
+    BEGIN { while ((getline l < tf) > 0) { if (l ~ /^#/ || l !~ /[^ \t]/) continue; split(l, f, /[ \t]+/); w[f[2]] = f[1] + 0 } }
+    { m++; name[m] = $0; wt[m] = ($0 in w) ? w[$0] : dw + 0 }
+    END {
+      for (i = 1; i <= m; i++) idx[i] = i
+      for (i = 2; i <= m; i++) {
+        j = i
+        while (j > 1 && (wt[idx[j-1]] < wt[idx[j]] || (wt[idx[j-1]] == wt[idx[j]] && name[idx[j-1]] > name[idx[j]]))) { t = idx[j]; idx[j] = idx[j-1]; idx[j-1] = t; j-- }
+      }
+      for (b = 1; b <= n; b++) load[b] = 0
+      for (i = 1; i <= m; i++) { best = 1; for (b = 2; b <= n; b++) if (load[b] < load[best]) best = b; load[best] += wt[idx[i]]; bin[idx[i]] = best }
+      out = ""
+      for (i = 1; i <= m; i++) if (bin[i] == k) out = out (out == "" ? "" : "|") name[i]
+      print out
+    }'
 }
 
 full() { # NAME PKG [go test args]: one package's full tests
@@ -1862,7 +1885,7 @@ run_step_body() {
       # the 0.60.0 release run), "rest" the package without them, and
       # "rest-K/N" (task #1845, public CI's 4-core runners: one arm64 job
       # passed go test's 2 h timeout) every Nth of the rest's top-level
-      # tests from the Kth, in `go test -list` order. TestModuleCheckAuto's
+      # tests by weight (arm64_rest_shard). TestModuleCheckAuto's
       # own programs split with XO_CHKAUTO_SHARD=K/N in the environment.
       own=${XO_GATE_ARM64_OWN:-TestModuleCheckAuto}
       case ${XO_GATE_ARM64_PART:-} in

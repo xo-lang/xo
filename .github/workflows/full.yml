@@ -60,15 +60,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # arm64 in five jobs (task #1845: one job passed go test's 2 h
+          # arm64 in six jobs (task #1845: one job passed go test's 2 h
           # timeout on the 4-core runner, run 48204627415, with
           # TestModuleCheckAuto 1h10m in): TestModuleCheckAuto's programs
-          # in two, the package's other tests in three
+          # in two, the package's other tests in four dealt by weight
+          # (scripts/gatelib/arm64-test-times.txt; three in -list order took
+          # 85.8, 54.5 and 33.9 min, run 48364104857)
           - { name: arm64-chkauto-1, step: arm64, env: "XO_GATE_ARM64_PART=own XO_CHKAUTO_SHARD=1/2" }
           - { name: arm64-chkauto-2, step: arm64, env: "XO_GATE_ARM64_PART=own XO_CHKAUTO_SHARD=2/2" }
-          - { name: arm64-1, step: arm64, env: "XO_GATE_ARM64_PART=rest-1/3" }
-          - { name: arm64-2, step: arm64, env: "XO_GATE_ARM64_PART=rest-2/3" }
-          - { name: arm64-3, step: arm64, env: "XO_GATE_ARM64_PART=rest-3/3" }
+          - { name: arm64-1, step: arm64, env: "XO_GATE_ARM64_PART=rest-1/4" }
+          - { name: arm64-2, step: arm64, env: "XO_GATE_ARM64_PART=rest-2/4" }
+          - { name: arm64-3, step: arm64, env: "XO_GATE_ARM64_PART=rest-3/4" }
+          - { name: arm64-4, step: arm64, env: "XO_GATE_ARM64_PART=rest-4/4" }
           - { name: llvm-0, step: llvm, env: "XO_GATE_LLVM_SHARD=0/4" }
           - { name: llvm-1, step: llvm, env: "XO_GATE_LLVM_SHARD=1/4" }
           - { name: llvm-2, step: llvm, env: "XO_GATE_LLVM_SHARD=2/4" }
