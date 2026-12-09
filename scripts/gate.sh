@@ -359,6 +359,11 @@ from datetime import datetime
 n, rows, pk, span = sys.argv[1], [], None, {}
 subs = (" " + n + " ") in os.environ.get("GT_SUBS", "")
 began, ran, parents = {}, {}, set()
+# each top-level test's wall interval (task #1892): from its run, or its
+# cont when it paused for a parallel slot (time spent paused is not its
+# own), to its or a subtest's last end; START is seconds after the
+# package's first event: rows "N TEST SECONDS wall START"
+iv, cont, t0 = {}, {}, None
 def at(e):
     try:
         return datetime.fromisoformat(e["Time"].replace("Z", "+00:00")).timestamp()
@@ -370,6 +375,16 @@ for line in open(sys.argv[2], errors="replace"):
     except ValueError:
         continue
     t, a = e.get("Test"), e.get("Action")
+    if t and a in ("run", "cont", "pass", "fail"):
+        w = at(e)
+        if w is not None:
+            t0 = w if t0 is None else min(t0, w)
+            top = t.split("/")[0]
+            if a == "cont" and "/" not in t:
+                cont.setdefault(t, w)
+            else:
+                lo, hi = iv.get(top, (w, w))
+                iv[top] = (min(lo, w), max(hi, w))
     if subs and t and "/" in t:
         w = at(e)
         if a in ("run", "cont") and w is not None:
@@ -400,6 +415,10 @@ for p, v in sorted(most.items()):
 for t, v in sorted(ran.items()):
     if t not in parents and v >= 1:
         rows.append(f"{n}\t{t}\t{v:.1f}\tsub")
+for t, (lo, hi) in sorted(iv.items()):
+    lo = max(lo, cont.get(t, lo))
+    if hi - lo >= 1:
+        rows.append(f"{n}\t{t}\t{hi - lo:.1f}\twall\t{lo - t0:.1f}")
 if pk is not None:
     rows.append(f"{n}\t-\t{pk:.1f}\tpackage")
 print("\n".join(rows))
