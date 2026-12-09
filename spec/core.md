@@ -12,7 +12,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.61
 
-None yet.
+- 10.6: `xo vet` warns `XO0929` on `Db.exec`, `Db.query` or `Db.query_row` of std/sql given SQL whose first statement starts a transaction (`BEGIN`, `START TRANSACTION`, `SET autocommit = 0`), which the pool closes at release (task #1848).
 
 ## Changes in 0.60
 
@@ -4463,6 +4463,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0926` | error | checker | an `// xo:deprecated` or `// xo:removed` marker that does not read, marks no declaration, names a `use` target the file cannot reach, asks `use inline` of what is not a one expression function, or (std) gives a SINCE later than the minor after std/VERSION (decision 0775) |
 | `XO0927` | warning | vet | a `while` loop whose condition reads locals and calls nothing, with no `bound`, whose body never changes any of those locals (an assignment, a `var` method, a `var` argument) and cannot leave the loop (no break, return, `?`, or call that never returns): once the condition holds the loop never ends; `// xo:allow XO0927 REASON` keeps one (task #1189) |
 | `XO0928` | warning | vet | a function that calls itself on every path through its body before it can return (an `if` with the call in both branches, a `match` with it in every arm; not in a loop body, a closure, or the right side of `&&`, `\|\|` or `??`): no call returns and the stack overflows; `// xo:allow XO0928 REASON` keeps one (task #1189) |
+| `XO0929` | warning | vet | `Db.exec`, `Db.query` or `Db.query_row` of std/sql given a compile time string whose first statement (after spaces and `--` or `/* */` comments, any case) is `BEGIN`, `START TRANSACTION` or `SET autocommit = 0`: the pool closes a connection given back inside a transaction (task #1806), so the transaction ends with the call; use `Db.begin` or `Db.conn` (`Tx` and `Conn` are not reported; owner decision xw #815 C, task #1848) |
 | `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (core 12.2) |
 | `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it (retired in 0.56 with `use go`, decision 0746) |

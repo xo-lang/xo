@@ -1610,6 +1610,94 @@ fn time_layout_str(c: check.Checker, f: Int, file: Str, span: parser.Span, args:
   Some(d)
 }
 
+/// XO0929 (owner decision xw #815 C, task #1848): `Db.exec`, `Db.query`
+/// or `Db.query_row` of std/sql given SQL whose first statement starts a
+/// transaction (`BEGIN`, `START TRANSACTION`, `SET autocommit = 0`). Each
+/// such call takes a pooled connection and gives it back after the call,
+/// and since task #1806 the pool closes a connection given back inside a
+/// transaction, so the transaction is gone before the next statement.
+/// `Conn` and `Tx` hold one connection and are not reported.
+fn pool_tx_str(c: check.Checker, f: Int, file: Str, span: parser.Span, args: List[parser.Arg], fo: Int) -> Diag? {
+  if fo < 0 || c.objs[fo].recv_ty < 0 {
+    return None
+  }
+  let sm = c.mod_index.get("std/sql") ?? -1
+  if sm < 0 || c.objs[fo].module != sm {
+    return None
+  }
+  let name = text_of(c.objs[fo].name)
+  if !(name is "exec" | "query" | "query_row") {
+    return None
+  }
+  let rt = (c.show(c.objs[fo].recv_ty).cut("[") ?? (c.show(c.objs[fo].recv_ty), "")).0
+  if rt != "Db" && !rt.ends_with(".Db") {
+    return None
+  }
+  var q: parser.Expr? = None
+  var pos = 0
+  for a in args {
+    if let Some(n) = a.name {
+      if n.name == b"q" {
+        q = Some(a.value)
+      }
+      continue
+    }
+    if pos == 0 {
+      q = Some(a.value)
+    }
+    pos += 1
+  }
+  let arg = match q {
+    Some(x) => x
+    None => return None
+  }
+  let text = match c.const_str(f, arg, 0) {
+    Some(x) => x
+    None => return None
+  }
+  let what = sql_starts_tx(text)
+  if what.is_empty() || allowed(c, f, span.start.line, "XO0929") {
+    return None
+  }
+  var d = vdiag("XO0929", false, file, span, "`Db.${name}` runs `${what}` on a pooled connection: a transaction started through the pool is closed at release; use Db.begin or Db.conn")
+  d.notes.push(check.DNote{message: "the call gives its connection back to the pool when it returns, and the pool closes a connection given back inside a transaction (task #1806), so the next statement runs on another connection; `Db.begin` returns a `Tx` and `Db.conn` a `Conn` that hold one connection"})
+  Some(d)
+}
+
+/// sql_starts_tx is the statement that starts a transaction when text's
+/// first statement is one (`BEGIN`, `START TRANSACTION`, `SET autocommit
+/// = 0`, any case, after spaces and `--` or `/* */` comments), else "".
+fn sql_starts_tx(text: Str) -> Str {
+  var s = text.to_upper()
+  while true {
+    s = s.trim()
+    if s.starts_with("--") {
+      s = (s.cut("\n") ?? (s, "")).1
+    } else if s.starts_with("/*") {
+      s = (s[2..].cut("*/") ?? (s, "")).1
+    } else {
+      break
+    }
+  }
+  s = (s.cut(";") ?? (s, "")).0.replace("=", " = ").replace("\t", " ").replace("\n", " ").replace("\r", " ")
+  var words: List[Str] = []
+  for w in s.split(" ") {
+    if !w.is_empty() {
+      words.push(w)
+    }
+  }
+  if words.len() >= 1 && words[0] == "BEGIN" {
+    return "BEGIN"
+  }
+  if words.len() >= 2 && words[0] == "START" && words[1] == "TRANSACTION" {
+    return "START TRANSACTION"
+  }
+  if words.len() >= 4 && words[0] == "SET" && words[1] == "AUTOCOMMIT" && words[2] == "=" && words[3] == "0" {
+    return "SET autocommit = 0"
+  }
+  ""
+}
+
 /// XO0917 (decision 0493): a valued enum's catch-all built directly from a
 /// value known only at run time, `StorageClass.Unknown(s)`. When s is a
 /// value a named variant has, the result is a second spelling of that
@@ -1731,6 +1819,9 @@ fn vet_call(c: check.Checker, f: Int, file: Str, call: parser.Expr, span: parser
   }
   let fo = ci.fn_obj
   if let Some(d) = time_layout_str(c, f, file, span, args, fo) {
+    return Some(d)
+  }
+  if let Some(d) = pool_tx_str(c, f, file, span, args, fo) {
     return Some(d)
   }
   if fo < 0 || !c.mods[c.objs[fo].module].is_prelude {

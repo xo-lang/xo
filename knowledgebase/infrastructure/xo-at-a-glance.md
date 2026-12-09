@@ -163,7 +163,9 @@ lists the rest.
   warning, `xo vet`) `time.format` or `time.parse` with a compile time
   string layout: use a `const Layout` (decision 0464). `XO0927` (vet) a
   `while` loop whose condition its body never changes and cannot leave;
-  `XO0928` (vet) a function that calls itself on every path (task #1189).
+  `XO0928` (vet) a function that calls itself on every path (task #1189);
+  `XO0929` (vet) `Db.exec` or `Db.query` of SQL that starts a transaction
+  on a pooled connection: use `Db.begin` or `Db.conn` (task #1848).
 - `xo debug PROG`: xo's own debugger on a live native program, macOS
   arm64 (decision 0253 stages 2 to 4; spec 11.5; Linux, Windows and,
   since 2026-12-02, FreeBSD arm64 and amd64 at stage 6): break, run,
