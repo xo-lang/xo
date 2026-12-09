@@ -139,6 +139,11 @@ fn main(os: Os) ! {
   // TestMysqlFuzz: a hostile server closes connections at will)
   let fresh = os.env.get("MY_FRESH").is_some()
   var db = sql.open(os.net, "mysql", dsn, max_open: 1, roots: roots, loc: loc, server_pub_key: key)?
+  // The case stream is one session, as the reference's one idle
+  // database/sql connection is: a statement that leaves the connection in
+  // a transaction (a raw BEGIN) is destroyed at release, so the next one
+  // must not go to a fresh connection. MY_FRESH keeps a pool per statement.
+  var conn = if fresh { None } else { Some(db.conn()?) }
   for line in os.stdio.lines()? {
     if fresh {
       db.close().ignore_err("the next statement opens a pool of its own")
@@ -153,7 +158,7 @@ fn main(os: Os) ! {
       None => (line, [])
     }
     if line.starts_with("SELECT") || line.starts_with("SHOW") || line.starts_with("CALL") {
-      match select_lines(db, stmt, xs) {
+      match select_lines(conn, db, stmt, xs) {
         Ok(out) => {
           for l in out {
             os.stdio.println(l)
@@ -162,7 +167,11 @@ fn main(os: Os) ! {
         Err(e) => os.stdio.println(err_line(e))
       }
     } else {
-      match db.exec(stmt, xs) {
+      let r = match conn {
+        Some(c) => c.exec(stmt, xs)
+        None => db.exec(stmt, xs)
+      }
+      match r {
         Ok(x) => os.stdio.println("affected ${x.rows_affected} id ${x.last_insert_id}")
         Err(e) => os.stdio.println(err_line(e))
       }
@@ -173,8 +182,11 @@ fn main(os: Os) ! {
 /// A SELECT's column types (name, database type, a DECIMAL's precision
 /// and scale, nullability) and then each row as Go's Row Debug text; the
 /// whole result first, so an error part way prints the error alone.
-fn select_lines(db: sql.Db, stmt: Str, xs: List[sql.SqlValue]) -> List[Str] ! sql.SqlErr uses net.dial {
-  let rows = db.rows(stmt, xs)?
+fn select_lines(conn: sql.Conn?, db: sql.Db, stmt: Str, xs: List[sql.SqlValue]) -> List[Str] ! sql.SqlErr uses net.dial {
+  let rows = match conn {
+    Some(c) => c.rows(stmt, xs)?
+    None => db.rows(stmt, xs)?
+  }
   defer rows.close()
   let ts = rows.column_types().map(fn(t) {
     let ps = match (t.precision, t.scale) {

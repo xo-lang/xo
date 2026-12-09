@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Behavior (std/sql, task #1806): a raw `BEGIN` through `Db.exec` does not hold a transaction: the connection is closed at release and the server rolls the transaction back, so the next statement runs in autocommit; use `Db.begin` or a `Conn` (spec 10.12 says so). The interop harnesses (`scripts/pgdiff/xo`, `scripts/mysqldiff/xo`) hold one `Conn` for their statement streams, as their references hold one link, so the BEGIN and ROLLBACK cases stay in one session
 - Fix (std/http, task #1844): `Client.send` and `Client.open` refuse an invalid method token with Go's protocol error (`net/http: invalid method "bad method"`) instead of `invalid URL`, and an empty method sends `GET`; `new_request` stays infallible (decision 0814). The URL `://nope` and a URL without a host are refused before dialing, as before
 - Fix (std/sql, task #1719): the Postgres driver honors `connect_timeout` (a non-negative whole number of seconds, 0 for none) as pgconn's Config.ConnectTimeout dials each host with it; before, the key was parsed, kept out of the startup parameters, and never applied
 - Feature (std/sql, task #1825): `open` and `open_driver` take `max_idle_time` (Go's `DB.SetMaxIdleTime`, 0 for none): a connection idle longer than it is closed instead of reused, counted as `PoolStats.max_idle_time_closed` (Go's `MaxIdleTimeClosed`); the parameter sits after `max_lifetime`, so existing named calls are unchanged

@@ -4955,6 +4955,9 @@ an idle one runs `UNLISTEN *` first when the Conn listened; a second `close` doe
 call after it is `Closed` (Go's `ErrConnDone`; as a closed `Stmt`'s, not
 a new variant that would break an exhaustive match). On the in memory driver a `Conn` runs on the
 `Db`. A `Conn` is used by one task at a time, as pgx's.
+A raw `BEGIN` through `Db.exec` does not hold a transaction: the
+connection is closed at release and the server rolls the transaction back,
+so the next statement runs in autocommit; use `Db.begin` or a `Conn`.
 
 `listen` and `unlisten` run `LISTEN` and `UNLISTEN` with the channel quoted
 (`quote_ident`). `wait_notification` (pgx's `Conn.WaitForNotification`)

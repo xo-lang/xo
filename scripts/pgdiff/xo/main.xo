@@ -66,10 +66,17 @@ fn main(os: Os) ! {
   // TestPgFuzz: a hostile server closes connections at will)
   let fresh = os.env.get("PG_FRESH").is_some()
   var db = sql.open(os.net, "postgres", dsn, max_open: 1, roots: roots)?
+  // The case stream is one session, as the reference's one pgconn link is:
+  // a statement that leaves the connection in a transaction (a raw BEGIN)
+  // is destroyed at release, so the next one must not go to a fresh
+  // connection. PG_FRESH gives each statement a pool and a connection.
+  var conn = db.conn()?
   for line in os.stdio.lines()? {
     if fresh {
+      conn.close()
       db.close().ignore_err("the next statement opens a pool of its own")
       db = sql.open(os.net, "postgres", dsn, max_open: 1, roots: roots)?
+      conn = db.conn()?
     }
     if line.trim().is_empty() {
       continue
@@ -79,7 +86,7 @@ fn main(os: Os) ! {
       // COPY ... TO STDOUT: the data out was given (before an error too)
       // and the result, as the reference prints pgconn's CopyTo
       let data = Mutex.new("")
-      let r = db.copy_to(line[7..], fn(b) { data.with(fn(var d) { d = d + b.to_str_lossy() }) })
+      let r = conn.copy_to(line[7..], fn(b) { data.with(fn(var d) { d = d + b.to_str_lossy() }) })
       os.stdio.println("data ${data.with(fn(d) { d }).quote()}")
       match r {
         Ok(n) => os.stdio.println("copied ${n}")
@@ -88,7 +95,7 @@ fn main(os: Os) ! {
       continue
     }
     if line.starts_with("LO ") {
-      for l in large_object(db, line[3..]) {
+      for l in large_object(conn, line[3..]) {
         os.stdio.println(l)
       }
       continue
@@ -101,7 +108,7 @@ fn main(os: Os) ! {
         Some(i) => (rest[0..i], args(rest[i + 4..]))
         None => (rest, [])
       }
-      match db.prepare(q) {
+      match conn.prepare(q) {
         Ok(st) => {
           if q.starts_with("SELECT") {
             match st.rows(xs) {
@@ -143,7 +150,7 @@ fn main(os: Os) ! {
         rowlist.push(args(p))
       }
       let idx = Mutex.new(0)
-      let r = db.copy_from(table, cols, fn() {
+      let r = conn.copy_from(table, cols, fn() {
         let i = idx.with(fn(var n) { let v = n; n += 1; v })
         if i < rowlist.len() { Some(rowlist[i]) } else { None }
       })
@@ -159,7 +166,7 @@ fn main(os: Os) ! {
         Some(i) => (rest[0..i], rest[i + 1..])
         None => (rest, "")
       }
-      match typed_lines(db, kind, q) {
+      match typed_lines(conn, kind, q) {
         Ok(out) => {
           for l in out {
             os.stdio.println(l)
@@ -170,11 +177,11 @@ fn main(os: Os) ! {
       continue
     }
     if line.starts_with("STRUCTARGS ") || line.starts_with("STRICTSTRUCTARGS ") {
-      os.stdio.println(struct_args(db, line.starts_with("STRICT"), line[line.find(" ").or_fault("space") + 1..]))
+      os.stdio.println(struct_args(conn, line.starts_with("STRICT"), line[line.find(" ").or_fault("space") + 1..]))
       continue
     }
     if line.starts_with("BATCH ") {
-      match db.batch(batch_items(line[6..])) {
+      match conn.batch(batch_items(line[6..])) {
         Ok(sets) => {
           for s in sets {
             if !s.columns().is_empty() {
@@ -195,7 +202,7 @@ fn main(os: Os) ! {
       None => (line, [])
     }
     if line.starts_with("SELECT") {
-      match select_lines(db, stmt, xs) {
+      match select_lines(conn, stmt, xs) {
         Ok(out) => {
           for l in out {
             os.stdio.println(l)
@@ -204,7 +211,7 @@ fn main(os: Os) ! {
         Err(e) => os.stdio.println(err_line(e))
       }
     } else {
-      match db.exec(stmt, xs) {
+      match conn.exec(stmt, xs) {
         Ok(x) => os.stdio.println("affected ${x.rows_affected}")
         Err(e) => os.stdio.println(err_line(e))
       }
@@ -237,14 +244,14 @@ fn sa_rows() -> List[SaRow] {
 /// `N QUERY` of a STRUCTARGS line: sql.named_args of row N through
 /// sql.named (strict for STRICTSTRUCTARGS), as the reference runs pgx's
 /// StructArgs; "error rewrite" for a name the rewrite refuses.
-fn struct_args(db: sql.Db, strict: Bool, rest: Str) -> Str uses net.dial {
+fn struct_args(c: sql.Conn, strict: Bool, rest: Str) -> Str uses net.dial {
   let sp = rest.find(" ").or_fault("STRUCTARGS N QUERY")
   let k = Int.parse(rest[0..sp]).or_fault("row number")
   let (q, xs) = match sql.named(rest[sp + 1..], sql.named_args(sa_rows()[k - 1]), strict: strict) {
     Ok(r) => r
     Err(_) => return "error rewrite"
   }
-  match db.exec(q, xs) {
+  match c.exec(q, xs) {
     Ok(x) => "affected ${x.rows_affected}"
     Err(e) => err_line(e)
   }
@@ -253,8 +260,8 @@ fn struct_args(db: sql.Db, strict: Bool, rest: Str) -> Str uses net.dial {
 /// A SELECT's column types (decision 0609, as the reference prints pgx
 /// stdlib's) and then each row as Go's Row Debug text; the whole result
 /// first, so an error part way prints the error alone as pgconn's ReadAll.
-fn select_lines(db: sql.Db, stmt: Str, xs: List[sql.SqlValue]) -> List[Str] ! sql.SqlErr uses net.dial {
-  let rows = db.rows(stmt, xs)?
+fn select_lines(c: sql.Conn, stmt: Str, xs: List[sql.SqlValue]) -> List[Str] ! sql.SqlErr uses net.dial {
+  let rows = c.rows(stmt, xs)?
   defer rows.close()
   var out = [types_line(rows.column_types())]
   while let Some(r) = rows.next()? {
@@ -309,8 +316,8 @@ fn batch_items(s: Str) -> List[sql.BatchQuery] {
 /// A `TYPED KIND SELECT ...` line (decision 0679): each cell read by the
 /// typed reader for KIND, as the reference prints pgx's pgtype value:
 /// its Debug text, NULL, or "error" for a Mismatch.
-fn typed_lines(db: sql.Db, kind: Str, q: Str) -> List[Str] ! sql.SqlErr uses net.dial {
-  let rows = db.rows(q, [])?
+fn typed_lines(c: sql.Conn, kind: Str, q: Str) -> List[Str] ! sql.SqlErr uses net.dial {
+  let rows = c.rows(q, [])?
   defer rows.close()
   var out: List[Str] = []
   while let Some(r) = rows.next()? {
@@ -422,9 +429,9 @@ fn lo_err(what: Str, e: sql.SqlErr) -> Str {
 /// seek, read, tell, truncate, close and unlink in one transaction, then
 /// an unlink of the removed object in another; as the reference prints
 /// pgx's LargeObjects.
-fn large_object(db: sql.Db, data: Str) -> List[Str] uses net.dial {
+fn large_object(c: sql.Conn, data: Str) -> List[Str] uses net.dial {
   var out: List[Str] = []
-  let tx = match db.begin() {
+  let tx = match c.begin() {
     Ok(t) => t
     Err(e) => return [lo_err("begin", e)]
   }
@@ -455,7 +462,7 @@ fn large_object(db: sql.Db, data: Str) -> List[Str] uses net.dial {
   out.push(lo_say("close", tx.lo_close(lo).map(fn(_) { "ok" })))
   out.push(lo_say("unlink", tx.lo_unlink(oid).map(fn(_) { "ok" })))
   out.push(lo_say("commit", tx.commit().map(fn(_) { "ok" })))
-  let tx2 = match db.begin() {
+  let tx2 = match c.begin() {
     Ok(t) => t
     Err(e) => {
       out.push(lo_err("begin", e))
