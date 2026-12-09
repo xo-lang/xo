@@ -1,9 +1,9 @@
 kind: gotests
 module: json
 result: pass
-commit: 73e43c3ad
-source: 64dbfcc84b907a1411a9741aed97a0a4047107bbf3c6a1b2be3cc203121241c5
-date: 2026-11-19
+commit: 4e8a57166
+source: 702d410806e574e7bea32e24e0a44231f9e23d993d7f9f0808c7014fab329254
+date: 2026-12-09
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" json
 measure: 123 cases from 9 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
@@ -20,5 +20,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - encoding/json scanner_test.go TestCompactAndIndent.tests (indent): 10 cases, 0 skipped
 - encoding/json scanner_test.go TestCompactAndIndent.tests (indent): 10 cases, 0 skipped
 
-- arm64: 123 cases, 0 mismatches, 8ms
+- arm64: 123 cases, 0 mismatches, 5ms
 - llvm: 123 cases, 0 mismatches, 5ms
