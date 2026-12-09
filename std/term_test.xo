@@ -211,6 +211,8 @@ fn run(spec: Str) -> Str uses sync {
   res.join("|") + ";" + got.to_hex()
 }
 
+// go: TestReadLineProcessesDataWithEOF (its "foo\r" then EOF reads twice
+// with the second at EOF; the first two specs below are that test)
 test "the line editor reads, echoes and edits as x/term's MockTerminal rows do" {
   // x/term's answers: end of input, a typed line, a right arrow, a
   // bracketed paste with backspace, and a 15 column width
@@ -352,9 +354,6 @@ test "many typed lines stay linear (scaling guard: type_line)" uses clock {
 //   // go: TestIsTerminalTempFile  IsTerminal(*os.File) for an arbitrary
 //   file; std exposes is_tty on the three standard streams only
 //   // go: TestIsTerminalTerm  the same predicate on a pty; none
-//   // go: TestReadLineProcessesDataWithEOF  x/term's internal readLine
-//   over a data buffer and EOF; std's read_line reads stdio, with no
-//   data-buffer form
 //   // go: TestTerminalSetSize  SetSize on a terminal file descriptor;
 //   std's set_size is on its Terminal over stdio
 //   // go: TestReadPasswordLineEnd  x/term's readPasswordLine line-end

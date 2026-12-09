@@ -1,5 +1,11 @@
 # std/term changes
 
+## 2026-12-08: test: TestReadLineProcessesDataWithEOF attached to the row that is it (task #1826)
+
+- Kind: test
+- Commit: this commit
+- Why: the task #1781 cite said std's read_line has no data-buffer form; std/term's func_port (xo symbols std/term.xo:136) is that form, and the existing "line editor reads, echoes and edits" row already runs x/term's "foo\r" then EOF case. The citation is attached to the row instead of claiming an absent API.
+
 ## 2026-12-08: test: the remaining tests cited (task #1781)
 
 - Kind: test
