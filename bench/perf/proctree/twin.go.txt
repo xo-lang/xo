@@ -1,0 +1,172 @@
+package main
+
+// The Go twin of bench/perf/proctree: what a Go program writes for a
+// process tree with no package to do it (decision 0784): os/exec with
+// SysProcAttr.Setpgid, the kill walk std/proctree does (stop the group,
+// stop what left it, then SIGKILL), and /proc read by hand for the
+// listing and descendants.
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+type procInfo struct{ pid, ppid, pgid int }
+
+// list reads every /proc/PID/stat: pid, ppid and pgid after the name's ")".
+func list() []procInfo {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		panic(err)
+	}
+	var out []procInfo
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		s := string(b)
+		i := strings.LastIndexByte(s, ')')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(s[i+1:])
+		if len(f) < 3 {
+			continue
+		}
+		ppid, _ := strconv.Atoi(f[1])
+		pgid, _ := strconv.Atoi(f[2])
+		out = append(out, procInfo{pid, ppid, pgid})
+	}
+	return out
+}
+
+func descendants(pid int) []procInfo {
+	ps := list()
+	kids := map[int][]procInfo{}
+	for _, p := range ps {
+		kids[p.ppid] = append(kids[p.ppid], p)
+	}
+	var out []procInfo
+	q := []int{pid}
+	for len(q) > 0 {
+		x := q[0]
+		q = q[1:]
+		for _, k := range kids[x] {
+			out = append(out, k)
+			q = append(q, k.pid)
+		}
+	}
+	return out
+}
+
+func spawn(script string) *exec.Cmd {
+	c := exec.Command("/bin/sh", "-c", script)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// members: root and every process in its group or descended from one
+// inside, as std/proctree's walk finds them.
+func members(ps []procInfo, root int) []int {
+	inside := map[int]bool{root: true}
+	for grew := true; grew; {
+		grew = false
+		for _, p := range ps {
+			if !inside[p.pid] && (p.pgid == root || inside[p.ppid]) {
+				inside[p.pid] = true
+				grew = true
+			}
+		}
+	}
+	var out []int
+	for _, p := range ps {
+		if inside[p.pid] {
+			out = append(out, p.pid)
+		}
+	}
+	return out
+}
+
+// kill as std/proctree's Tree.kill does it on Unix (the same guarantee):
+// stop the group, then in up to 10 rounds stop every process descended
+// from a stopped one until a listing shows none new (so none forks or
+// leaves meanwhile), then SIGKILL the group and each stopped process.
+func kill(c *exec.Cmd) {
+	root := c.Process.Pid
+	syscall.Kill(-root, syscall.SIGSTOP)
+	sent := map[int]bool{}
+	var order []int
+	for round := 0; round < 10; round++ {
+		fresh := 0
+		for _, p := range members(list(), root) {
+			if !sent[p] {
+				syscall.Kill(p, syscall.SIGSTOP)
+				sent[p] = true
+				order = append(order, p)
+				fresh++
+			}
+		}
+		if fresh == 0 {
+			break
+		}
+	}
+	syscall.Kill(-root, syscall.SIGKILL)
+	for _, p := range order {
+		syscall.Kill(p, syscall.SIGKILL)
+	}
+	c.Wait()
+}
+
+func main() {
+	w := "spawnkill"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	reps := 1
+	if len(os.Args) > 2 {
+		reps, _ = strconv.Atoi(os.Args[2])
+	}
+	n := 0
+	for rep := 0; rep < reps; rep++ {
+		switch w {
+		case "spawnkill":
+			for i := 0; i < 100; i++ {
+				kill(spawn("sleep 30 & sleep 30 & wait"))
+				n++
+			}
+		case "list":
+			me := os.Getpid()
+			for i := 0; i < 300; i++ {
+				for _, p := range list() {
+					if p.pid == me {
+						n++
+					}
+				}
+			}
+		case "descendants":
+			c := spawn("sleep 30 & sleep 30 & sleep 30 & sleep 30 & wait")
+			for len(descendants(os.Getpid())) < 5 {
+			}
+			me := os.Getpid()
+			for i := 0; i < 300; i++ {
+				if len(descendants(me)) >= 5 {
+					n++
+				}
+			}
+			kill(c)
+		}
+	}
+	fmt.Printf("%s %d\n", w, n)
+}

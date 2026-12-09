@@ -1,0 +1,5 @@
+# twincheck: proctree: spawn and kill trees, list processes, find a tree's descendants; Go is os/exec with Setpgid, the same stop-then-kill walk and /proc read by hand (Go has no peer package; decision 0784).
+- - none
+- - spawnkill
+- - list
+- - descendants
