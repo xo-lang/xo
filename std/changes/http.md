@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-09: fix: a program with an HTTP client builds for wasip2 again (task #1881)
+
+- Kind: fix
+- Commit: this push
+- Found by: the lead's mainwasm run (79 wasm goldens failed to build: http, grpc, tls, otlp)
+- Go reference: none (a build defect of Xo's wasm target)
+- Change: since 4d00e128ed (HTTP/2 multiplexing, ADR 0803, in v0.60.1) a shared HTTP/2 connection's lock yielded its task while contended, a fiber switch the wasm backend has no code for, so every wasip2 build of an HTTP client failed with "the wasm backend does not support the call rt.stack_switch". The yield is behind a compile-time target test; wasm runs one task at a time and never contends the lock.
+- Test: golden h2_shared_lock_wasm (4 concurrent gRPC calls on one shared connection; its wasm build fails at the base)
+- Shipped in: not yet released (the defect shipped in v0.60.1)
+
 ## 2026-12-09: fix: concurrent HTTP/2 requests over one shared TLS connection no longer crash the client or lose a call (task #1858)
 
 - Kind: fix

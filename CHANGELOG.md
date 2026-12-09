@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (std/http, task #1881): a program with an HTTP client builds for wasip2 again; v0.60.1's shared HTTP/2 connection lock reached a fiber switch the wasm backend cannot build ("does not support the call rt.stack_switch").
 - Fix (std/http, std/grpc; tasks #1854, #1858; also in the v0.60.1 archives): a shared HTTP/2 connection could stall or drop calls under many concurrent requests. Its owner now reads while a write waits for room, so the server's keepalive PING is answered; a write is never cut off partway; and over TLS, each stream no longer reads handshake state the owner may have freed (a crash). 64 concurrent calls over Unix sockets, TCP and TLS now complete.
 - `xo cover --func=PROFILE` and `xo cover --html=PROFILE` (decision 0808, task #1875): a `--cover=block` or `--cover=func` profile as a table of functions with their percentages, or as one self-contained HTML page with a file picker, covered and missed lines and per-file and per-function percentages, as go tool cover -func and -html give them. A profile naming a file that is not there is `XO1533`.
 - Perf (arm64, task #1871): std/simd's `blend_f32` (and `add_f32`, `sub_f32`, `scale_f32`) loads its two weights once per 16 outputs instead of 8 times; the assembler encodes `fmul` by a single-precision lane.

@@ -1,0 +1,32 @@
+// Concurrent calls over one shared HTTP/2 connection (ADR 0803), built for
+// every target (task #1881): the shared connection's lock (hclient.xo
+// sh_lock) yields its task while contended, a fiber switch the wasm
+// backend has no code for, so from 1ef3e2529e to the fix every wasm build
+// of an HTTP client failed ("the wasm backend does not support the call
+// rt.stack_switch, in sched.fiber_park"). The yield is now behind a
+// compile-time target test; wasm runs one task at a time and never
+// contends the lock.
+use std/grpc
+use std/http
+
+fn main(os: Os) {
+  var srv = grpc.server(os.clock)
+  srv.unary("/a.A/Len", fn(_call, req) -> Bytes ! grpc.Status { Ok("${req.len()}".bytes()) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let total = Atomic[Int].new(0)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the program ends the server") })
+    let hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let c = grpc.client(hc, "http://${hs.addr()}")
+    scope calls {
+      for i in 0..4 {
+        calls.spawn(fn() {
+          let r = c.unary("/a.A/Len", Bytes.zeroed(i + 1)).or_fault("call")
+          total.add(Int.parse(r.to_str() ?? "") ?? 0)
+        })
+      }
+    }
+    os.stdio.println("4 calls, lengths sum ${total.get()}")
+  }
+}

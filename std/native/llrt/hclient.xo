@@ -2238,7 +2238,11 @@ pub fn sh_lock(pc: Int) {
       }
       i += 1
     }
-    pool.yield_now()
+    // wasm runs one task at a time: a held word is never contended there,
+    // and its build has no fiber switch (a compile-time guard; task #1881)
+    if target.arch != TargetArch.Wasm32 {
+      pool.yield_now()
+    }
     y += 1
   }
   pool.lock(l)
