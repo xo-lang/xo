@@ -13,7 +13,9 @@ use std/mmap
 const SIZE = 1048576
 const PATH = "mmap-stress.tmp"
 
-/// One iteration: map, check, slice, close.
+/// One iteration: map, check, slice, close; returns 1 so the caller
+/// counts the iteration (#1852: it returned 0 and the run printed
+/// "0 operations" while the tasks worked).
 fn pass(os: Os, want: Bytes) -> Int ! Str {
   var m = mmap.open(os.fs, PATH).map_err(fn(e) { "${e}" })?
   defer m.close()
@@ -29,7 +31,7 @@ fn pass(os: Os, want: Bytes) -> Int ! Str {
   if tail.len() != 256 {
     return Err("tail len ${tail.len()}")
   }
-  0
+  1
 }
 
 /// The resident set in KiB (VmRSS), or 0 where /proc is not there.
