@@ -1,0 +1,75 @@
+// Float32.from_bits at its edges (task #1865: from_bits is the CPU's
+// widening convert for a value that is not a NaN, the software path for a
+// NaN, which keeps a signaling NaN's bits, #143). For every pattern: the
+// widened double's bits equal ref, a widening written with Int arithmetic
+// alone (a NaN compared through to_bits, since Float(x) quiets it), and
+// to_bits gives the pattern back. The sweep covers every exponent's ends,
+// the subnormals, infinities and NaNs, and pseudo-random patterns.
+
+/// The bits of the double equal to the binary32 with bits n (not a NaN).
+fn ref(n: Int) -> Int {
+  let sign = (n >> 31) & 1
+  let e = (n >> 23) & 0xFF
+  let m = n & 0x7FFFFF
+  var d = 0
+  if e == 0xFF {
+    d = 0x7FF0000000000000
+  } else if e == 0 {
+    if m != 0 {
+      var p = 22
+      while ((m >> p) & 1) == 0 {
+        p -= 1
+      }
+      d = ((p - 149 + 1023) << 52) | ((m << (52 - p)) & 0xFFFFFFFFFFFFF)
+    }
+  } else {
+    d = ((e - 127 + 1023) << 52) | (m << 29)
+  }
+  if sign == 1 {
+    d = d | (1).wrapping_shl(63)
+  }
+  d
+}
+
+fn check(n: Int) -> Int {
+  let x = Float32.from_bits(UInt32(n))
+  var bad = 0
+  if Int(x.to_bits()) != n {
+    bad += 1
+  }
+  let nan = (n & 0x7FFFFFFF) > 0x7F800000
+  if nan != (x != x) {
+    bad += 1
+  }
+  if !nan && Float(x).to_bits() != ref(n) {
+    bad += 1
+  }
+  bad
+}
+
+fn main(os: Os) {
+  var bad = 0
+  var count = 0
+  for sign in [0, 0x80000000] {
+    for e in 0..256 {
+      for m in [0, 1, 2, 0x3FFFFF, 0x400000, 0x400001, 0x7FFFFE, 0x7FFFFF] {
+        bad += check(sign | (e << 23) | m)
+        count += 1
+      }
+    }
+    for m in 0..4096 {
+      bad += check(sign | m)
+      bad += check(sign | 0x7F800000 | m)
+      bad += check(sign | 0x7FC00000 | m)
+      count += 3
+    }
+  }
+  var s = 0x1E3779B97F4A7C15
+  for _ in 0..1000000 {
+    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    bad += check(s.shr_logical(32) & 0xFFFFFFFF)
+    count += 1
+  }
+  os.stdio.println("patterns: ${count}")
+  os.stdio.println("mismatches: ${bad}")
+}

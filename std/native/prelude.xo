@@ -4573,6 +4573,19 @@ struct View[T] {
   n: Int
 }
 
+/// The fault of View index i out of range for length n, apart from
+/// view_at so the message's formatting does not keep view_at from being
+/// inlined (task #1865: a call per element was 57% of std/simd's bulk
+/// add loop, 2.1 of Go's time).
+fn view_index_fault(i: Int, n: Int) {
+  view_fault("index ${i} out of range for View of length ${n}")
+}
+
+/// view_index_fault for a NumBuf.
+fn numbuf_index_fault(i: Int, n: Int) {
+  view_fault("index ${i} out of range for NumBuf of length ${n}")
+}
+
 fn view_fault(msg: Str) {
   if target.arch == TargetArch.Wasm32 {
     // fault.raise_str_at reaches the native heap (linux.mmap), which a
@@ -4600,7 +4613,7 @@ fn view_addr[T](v: View[T]) -> Int { raw.bytes_addr(v.b) }
 
 fn view_at[T](v: View[T], i: Int) -> T {
   if i < 0 || i >= v.n {
-    view_fault("index ${i} out of range for View of length ${v.n}")
+    view_index_fault(i, v.n)
   }
   rt.packed_load[T](raw.bytes_addr(v.b), i * rt.packed_size[T]())
 }
@@ -4885,14 +4898,14 @@ fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
 
 fn numbuf_at[T](b: NumBuf[T], i: Int) -> T {
   if i < 0 || i >= b.n {
-    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+    numbuf_index_fault(i, b.n)
   }
   rt.packed_load[T](raw.bytes_addr(b.b), i * rt.packed_size[T]())
 }
 
 fn numbuf_set[T](var b: NumBuf[T], i: Int, x: T) {
   if i < 0 || i >= b.n {
-    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+    numbuf_index_fault(i, b.n)
   }
   let w = rt.packed_size[T]()
   rt.mem_store(raw.bytes_addr(b.b), i * w, rt.packed_bits[T](x), w)
@@ -4902,7 +4915,7 @@ fn numbuf_set[T](var b: NumBuf[T], i: Int, x: T) {
 /// receiver, since the store goes to the buffer's own memory. Returns 0.
 fn numbuf_put[T](b: NumBuf[T], i: Int, x: T) -> Int {
   if i < 0 || i >= b.n {
-    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+    numbuf_index_fault(i, b.n)
   }
   let w = rt.packed_size[T]()
   rt.mem_store(raw.bytes_addr(b.b), i * w, rt.packed_bits[T](x), w)
@@ -9385,10 +9398,24 @@ fn float32_nan_bits(f: Float32) -> UInt32 {
   UInt32(bits | (sign << 31))
 }
 
-/// Float32frombits: the double of the bits, rebiased (a binary32
-/// subnormal is a normal double), then narrowed, which is exact.
+/// Float32frombits: the CPU's widening convert for every value but a NaN
+/// (exact, a move and one instruction; task #1865: the software path was
+/// 83% of std/quant's decode_e4m3, 3.75 of Go's time), the software
+/// widening below for a NaN, whose quiet bit the convert would set (#143):
+/// the double of the bits, rebiased (a binary32 subnormal is a normal
+/// double).
 fn float32_from_bits(b: UInt32) -> Float32 {
   let n = Int(b)
+  if (n & 0x7FFFFFFF) <= 0x7F800000 {
+    return rt.f32_widen_bits(n)
+  }
+  float32_from_bits_soft(n)
+}
+
+/// The Float32 of the binary32 bits n (a NaN in practice: float32_from_bits
+/// widens every other value with the CPU's convert), its double built with
+/// Int arithmetic so a signaling NaN keeps its bits (#143).
+fn float32_from_bits_soft(n: Int) -> Float32 {
   let sign = (n >> 31) & 1
   let e = (n >> 23) & 0xFF
   let m = n & 0x7FFFFF

@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-09: perf: Float32.from_bits widens with the CPU's convert, and View.at inlines into every loop (task #1865)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-2's std/quant and std/simd rows (#1841, fcadc59601): decode_e4m3 3.751x and simd add 2.124x of Go on linux/amd64
+- Go reference: math.Float32frombits (a bit cast)
+- Test: test/codegen/f32frombits and viewatinline (fail at the base); golden f32_from_bits_edges (1,028,672 patterns against an Int-only widening)
+- Timing: pending (ab-host on linux/amd64 against ds-2's rows)
+- Shipped in: not yet released
+
+Every value but a NaN widens with one convert instruction; a NaN keeps
+the software path, which keeps a signaling NaN's bits (#143). View.at's
+index fault moved to a function of its own, so View.at is under the
+arm64 inliner's limit and no longer a call per element in loops.
+
 ## 2026-12-08: feature: Bytes.put_le, put_be and put on a var Bytes, copy on write (task #1805)
 
 - Kind: feature (decision 0806, owner xw #802)

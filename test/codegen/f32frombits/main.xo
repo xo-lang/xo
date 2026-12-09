@@ -1,0 +1,15 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): Float32.from_bits is
+// the CPU's widening convert and a move (task #1865), with the software
+// widening only behind the NaN test, not a call of prelude's
+// float32_from_bits for every value. The bits are checked by the golden
+// f32_from_bits_edges.
+
+fn widen(b: UInt32) -> Float32 {
+  // arm64: "fmov d[0-9]+, x[0-9]+" "fcvt d[0-9]+, s[0-9]+" -"bl [^\n]*float32_from_bits\n"
+  Float32.from_bits(b)
+}
+
+fn main(os: Os) {
+  let k = if os.env.args().len() > 5 { 7 } else { 0x3FA00000 }
+  os.stdio.println("${widen(UInt32(k))}")
+}
