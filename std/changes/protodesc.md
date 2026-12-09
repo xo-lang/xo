@@ -1,5 +1,19 @@
 # std/protodesc changes
 
+## 2026-12-08: fix: FileDesc knows option_dependency, field 15 (task #1558)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1558, the protodesc fuzz evidence (seed 237, case 3084): an unknown field 155 before a field 15 encoded in wire order, where protobuf-go writes field 15 as a known field before the unknown ones
+- Go reference: google.golang.org/protobuf v1.36.10 descriptorpb FileDescriptorProto.OptionDependency (bytes,15,rep)
+- Test: std/protodesc_test.xo "option_dependency (field 15) is a known field, written after edition as protobuf-go's Marshal writes it (task #1558: fuzz seed 237)" fails before the fix (no such field) and passes
+- Timing: none
+- Shipped in: not yet released
+
+FileDesc has `option_dependency` (edition 2024's `import option` files,
+field 15): decode reads it and encode writes it after `edition`, before
+the unknown fields, as protobuf-go's deterministic Marshal does.
+
 ## 2026-12-05: fix: an option's value is of its field's kind (task #1544)
 
 - Kind: fix

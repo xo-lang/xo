@@ -971,3 +971,13 @@ test "a file of many messages decodes in linear time (scaling guard: decode)" us
 //   // go: TestNewFiles  NewFiles over files that import each other
 //   // go: TestNewFilesImportCycle  NewFiles's import-cycle error
 //   // go: TestNewFilesMissingImports  NewFiles's missing-import error
+
+test "option_dependency (field 15) is a known field, written after edition as protobuf-go's Marshal writes it (task #1558: fuzz seed 237)" {
+  // an unknown field 155 before an option_dependency: protobuf-go writes the
+  // known fields in number order, then the unknown ones
+  let d = decode(Bytes.from_hex("d90961c3a9f09f9880617a1201611a06666f6f4261724202080158007001").or_fault("hex")).or_fault("decode")
+  expect(d.option_dependency.len()) == 1
+  expect(encode(d).to_hex()) == "7a1201611a06666f6f4261724202080158007001d90961c3a9f09f988061"
+  let f = FileDesc{name: "a.proto", option_dependency: ["b.proto", "c.proto"], edition: 1001}
+  expect(decode(encode(f)).or_fault("decode") == f) == true
+}

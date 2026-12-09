@@ -236,6 +236,10 @@ pub struct FileDesc {
   pub dependency: List[Str] = []
   pub public_dependency: List[Int] = []
   pub weak_dependency: List[Int] = []
+  /// Edition 2024's `import option` files (field 15, protobuf-go's
+  /// OptionDependency; task #1558: fuzz seed 237, an unknown field 15
+  /// kept its wire place where protobuf-go writes it after edition).
+  pub option_dependency: List[Str] = []
   pub message_type: List[MessageDesc] = []
   pub enum_type: List[EnumDesc] = []
   pub service: List[ServiceDesc] = []
@@ -289,6 +293,9 @@ pub fn encode(f: FileDesc) -> Bytes {
   }
   ps(o, p, 12, f.syntax)
   pi(o, p, 14, f.edition)
+  for d in f.option_dependency {
+    pw.wsa(o, 15, d)
+  }
   o.write(f.unknown)
   o.freeze()
 }
@@ -388,6 +395,8 @@ pub fn decode(data: Bytes) -> FileDesc ! protobuf.ProtoErr {
       (d.syntax, bad) = last_text(f, bad)
     } else if f.num == 14 && pw.is_v(f) {
       d.edition = i32(f.v)
+    } else if f.num == 15 && pw.is_s(f) {
+      d.option_dependency.push(pw.text(f)?)
     } else {
       seen = was
       d.unknown = pw.cat(d.unknown, f.raw)
