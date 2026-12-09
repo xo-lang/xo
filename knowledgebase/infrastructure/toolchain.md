@@ -1443,6 +1443,17 @@ so uncalled ones count at 0, and the front end cache is off. `xo test`
 merges by block and prints `DIR: coverage: N% of statements`. Tests:
 cmd/xo coverblock_test.go.
 
+`xo cover --func=PROFILE` and `xo cover --html=PROFILE` (decision 0808,
+compiler/xo/cover.xo) show a block or func profile: a table of functions
+(`FILE:LINE: NAME PERCENT`, a total line) or one self-contained page (-o,
+default PROFILE's name with .html). A block belongs to the function whose
+lines hold its first line; a line is covered when a block that ran spans
+it and no block that did not run does. Program files are read under
+`--dir` (default `.`), std's from the std in use; a missing one is XO1533.
+`go tool cover` reads none of this on its own: -func parses .xo as Go,
+-html works only with a go.mod in the directory (ADR 0808). Tests:
+cmd/xo coverui_test.go (goldens in testdata/cover).
+
 ## Profiling
 
 Last verified: 2026-10-16

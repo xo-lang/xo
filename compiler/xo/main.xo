@@ -146,6 +146,10 @@ fn main(os0: Os) ! {
       if bb.why.is_empty() { ssa.nogc_diags(bb) } else { [] }
     }))
   }
+  if !args.is_empty() && args[0] == "cover" {
+    // a coverage profile as a table or a page (cover.xo, decision 0808)
+    os.proc.exit(cover_cmd(os, args[1..]))
+  }
   if !args.is_empty() && args[0] == "prof" {
     // a native program's raw profile as pprof and text (prof.xo,
     // decision 0245)

@@ -1,0 +1,4 @@
+main.xo:1:  classify    ran
+main.xo:11: never       not run
+main.xo:16: main        ran
+total:      (functions) 66.7%

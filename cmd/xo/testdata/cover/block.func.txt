@@ -1,0 +1,4 @@
+main.xo:1:  classify     80.0%
+main.xo:11: never        0.0%
+main.xo:16: main         100.0%
+total:      (statements) 72.7%

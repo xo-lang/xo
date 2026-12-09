@@ -17,7 +17,7 @@ var clihelpDir, _ = filepath.Abs(filepath.Join("testdata", "clihelp"))
 
 // helpCommands are the user commands of spec/core.md 10.1, as
 // compiler/cli/cmdhelp lists them.
-var helpCommands = []string{"build", "run", "test", "check", "parse", "fmt", "fix", "vet", "query", "edit", "doc", "def", "refs", "type", "symbols", "explain", "init", "get", "mod", "vendor", "publish", "api-diff", "audit", "vuln", "bind", "proto", "dump", "replay", "lsp", "mcp", "serve", "version", "debug"}
+var helpCommands = []string{"build", "run", "test", "check", "parse", "fmt", "fix", "vet", "query", "edit", "doc", "def", "refs", "type", "symbols", "explain", "init", "get", "mod", "vendor", "publish", "api-diff", "audit", "vuln", "bind", "proto", "dump", "replay", "lsp", "mcp", "serve", "version", "debug", "cover"}
 
 // usageExit is the usage error status of a command whose exit 2 means
 // something else: api-diff's 2 is a surface change, so its usage and git

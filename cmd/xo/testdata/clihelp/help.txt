@@ -29,6 +29,7 @@ commands:
   proto     generate Xo derive Proto structs from .proto files (gen)
   dump      print the task tree of a running Xo program
   replay    rerun a recorded trace or crash bundle offline
+  cover     a coverage profile as a function table or an HTML page
   prof      pprof files and summaries of a native program's profile
   trace     Perfetto JSON and a summary of a native execution trace
   bench     interleaved A/B measurement with a confidence interval (--ab)

@@ -1,0 +1,11 @@
+mode: set
+main.xo:12.3,13.8 2 0
+main.xo:17.3,17.12 1 1
+main.xo:18.3,19.5 1 1
+main.xo:19.5,19.34 1 1
+main.xo:2.3,3.5 1 1
+main.xo:20.5,20.11 1 1
+main.xo:3.5,3.17 1 0
+main.xo:5.3,6.5 1 1
+main.xo:6.5,6.18 1 1
+main.xo:8.3,8.8 1 1

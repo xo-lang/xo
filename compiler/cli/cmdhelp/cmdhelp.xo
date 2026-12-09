@@ -45,6 +45,7 @@ pub fn commands() -> List[Command] {
     Command{name: "proto", purpose: "generate Xo derive Proto structs from .proto files (gen)"},
     Command{name: "dump", purpose: "print the task tree of a running Xo program"},
     Command{name: "replay", purpose: "rerun a recorded trace or crash bundle offline"},
+    Command{name: "cover", purpose: "a coverage profile as a function table or an HTML page"},
     Command{name: "prof", purpose: "pprof files and summaries of a native program's profile"},
     Command{name: "trace", purpose: "Perfetto JSON and a summary of a native execution trace"},
     Command{name: "bench", purpose: "interleaved A/B measurement with a confidence interval (--ab)"},
@@ -121,6 +122,7 @@ pub fn usage(name: Str) -> Str {
     "proto" => proto_text()
     "dump" => dump_text()
     "replay" => replay_text()
+    "cover" => cover_text()
     "prof" => prof_text()
     "trace" => trace_text()
     "bench" => bench_text()
@@ -954,6 +956,30 @@ Runs wait while the quiet window file (XO_QUIET_FILE, default
 run's own (ProcOutput.usage); on macOS the processes run under
 /usr/bin/time -l for instructions and cycles. Exit 0 whatever the
 verdict, 1 on a failed run, 2 on usage.
+"""
+}
+
+fn cover_text() -> Str {
+  """
+usage: xo cover --func=PROFILE [--dir=DIR] [-o FILE]
+       xo cover --html=PROFILE [--dir=DIR] [-o FILE]
+
+Read a coverage profile that xo build or xo test wrote with --cover=block
+(Go's mode: set) or --cover=func (mode: func; decision 0790) and show it,
+as go tool cover -func and -html do (decision 0808).
+
+--func prints a table, one line a function (FILE:LINE: NAME PERCENT, the
+statements of its blocks that ran; for a func profile, ran or not run)
+and a total line, to stdout or -o FILE. --html writes one self-contained
+page (no script or style from outside it) to -o FILE, default PROFILE's
+name with .html for its .out: a picker over the profile's .xo files, each
+file's lines marked covered, not covered or not tracked, and each file's
+and function's percentage. A func profile marks whole functions.
+
+The profile names the program's files relative to its module root and
+std's under std/: run xo cover in the module root it was made in, or give
+that root with --dir=DIR. A file the profile names that is not there is
+XO1533.
 """
 }
 

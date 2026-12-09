@@ -1,0 +1,478 @@
+// `xo cover --func=PROFILE` and `xo cover --html=PROFILE` (decision 0808,
+// task #1875): a coverage profile (decision 0790: --cover=func, `mode:
+// func`; --cover=block, Go's `mode: set`) read as go tool cover reads one.
+// --func prints a table, a line a function with its statement percentage
+// and a total (a func profile: the functions that ran and the ones its
+// files declare that did not); --html writes one self-contained page, no
+// script or style from outside it, with a file picker over the profile's
+// .xo files, each file's lines marked covered or missed and each file's
+// and function's percentage.
+//
+// A profile names its files as the repository does: the program's
+// relative to its module root, std's under `std/`. --dir=DIR (default .)
+// is the root the program's names are read under; std's come from the
+// std this xo uses. A name not found there is XO1533, before any output.
+
+use github.com/xo-lang/xo/compiler/parser
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/cli/cmdhelp
+
+
+/// One block of a `mode: set` (or count) profile: its span, statements and count.
+struct CovBlock {
+  l0: Int
+  c0: Int
+  l1: Int
+  c1: Int
+  stmts: Int
+  count: Int
+}
+
+/// A profile read: its mode, each file's blocks (block mode) or the
+/// functions that ran (func mode), files in sorted order.
+struct CovProfile {
+  mode: Str = ""
+  files: List[Str] = []
+  blocks: Map[Str, List[CovBlock]] = {}
+  ran: Map[Str, List[Str]] = {}
+}
+
+/// A function of a source file: its name as a profile gives it and its lines.
+struct CovFunc {
+  name: Str
+  line: Int
+  end: Int
+}
+
+/// A function's (or file's) statements and the ones that ran.
+struct CovCount {
+  stmts: Int = 0
+  ran: Int = 0
+}
+
+/// Reads a profile's text. Blocks a profile gives twice (merged parts)
+/// keep the larger count, as xo test merges them.
+fn cover_parse(txt: Str) -> CovProfile ! Str {
+  var p = CovProfile{}
+  // a file's index in names, and each file's blocks or ran functions
+  var at: Map[Str, Int] = {}
+  var names: List[Str] = []
+  var bl: List[List[CovBlock]] = []
+  var rn: List[List[Str]] = []
+  var seen: Map[Str, Int] = {}
+  for (i, l0) in txt.split("\n").indexed() {
+    let l = l0.trim_suffix("\r")
+    if l.is_empty() {
+      continue
+    }
+    if i == 0 {
+      if !l.starts_with("mode: ") {
+        return Err("line 1: not a coverage profile (no `mode:` line)")
+      }
+      p.mode = l.trim_prefix("mode: ")
+      if p.mode != "func" && p.mode != "set" && p.mode != "count" && p.mode != "atomic" {
+        return Err("line 1: unknown mode ${p.mode}")
+      }
+      continue
+    }
+    if p.mode == "func" {
+      let sp = l.find(" ") ?? -1
+      if sp <= 0 {
+        return Err("line ${i + 1}: want PATH FUNCTION, got ${l}")
+      }
+      let f = l[0..sp]
+      if !at.contains(f) {
+        at[f] = names.len()
+        names.push(f)
+        bl.push([])
+        rn.push([])
+      }
+      rn[at.get(f) ?? 0].push(l[sp + 1..l.len()])
+      continue
+    }
+    // PATH:L0.C0,L1.C1 STMTS COUNT
+    let colon = l.rfind(":") ?? -1
+    let parts = if colon > 0 { l[colon + 1..l.len()].split(" ") } else { [] }
+    if colon <= 0 || parts.len() != 3 {
+      return Err("line ${i + 1}: want PATH:L0.C0,L1.C1 STMTS COUNT, got ${l}")
+    }
+    let ends = parts[0].split(",")
+    if ends.len() != 2 {
+      return Err("line ${i + 1}: want L0.C0,L1.C1, got ${parts[0]}")
+    }
+    let a = ends[0].split(".")
+    let b = ends[1].split(".")
+    let nums = if a.len() == 2 && b.len() == 2 { [Int.parse(a[0]), Int.parse(a[1]), Int.parse(b[0]), Int.parse(b[1]), Int.parse(parts[1]), Int.parse(parts[2])] } else { [] }
+    if nums.len() != 6 || nums.any(fn(n: Int?) -> Bool { n == None }) {
+      return Err("line ${i + 1}: a span, statement count or count is not a number: ${l}")
+    }
+    let f = l[0..colon]
+    let blk = CovBlock{l0: nums[0] ?? 0, c0: nums[1] ?? 0, l1: nums[2] ?? 0, c1: nums[3] ?? 0, stmts: nums[4] ?? 0, count: nums[5] ?? 0}
+    let key = "${f}:${parts[0]}"
+    if !at.contains(f) {
+      at[f] = names.len()
+      names.push(f)
+      bl.push([])
+      rn.push([])
+    }
+    let fi = at.get(f) ?? 0
+    if let Some(k) = seen.get(key) {
+      if blk.count > bl[fi][k].count {
+        bl[fi][k] = blk
+      }
+      continue
+    }
+    seen[key] = bl[fi].len()
+    bl[fi].push(blk)
+  }
+  if p.mode.is_empty() {
+    return Err("empty profile")
+  }
+  for (i, n) in names.indexed() {
+    p.blocks[n] = bl[i]
+    p.ran[n] = rn[i]
+  }
+  p.files = names.sort()
+  p
+}
+
+/// The functions a source file declares, in order, named as a profile
+/// names them: `name`, or `Type.name` for a method.
+fn cover_funcs_of(path: Str, src: Bytes) -> List[CovFunc] {
+  let r = parser.parse_file(path.bytes(), src, false)
+  var out: List[CovFunc] = []
+  for d in r.file.decls {
+    match d {
+      parser.Decl.FnDecl(x) => {
+        var name = x.name.name.to_str() ?? ""
+        if let Some(rv) = x.recv {
+          match rv.typ {
+            parser.Type.NamedType(_, path, _) => {
+              if !path.is_empty() {
+                name = "${path[path.len() - 1].name.to_str() ?? ""}.${name}"
+              }
+            }
+            _ => {}
+          }
+        }
+        out.push(CovFunc{name: name, line: x.span.start.line, end: x.span.end.line})
+      }
+      _ => {}
+    }
+  }
+  out
+}
+
+/// Whether a profile's function name (std's carry their module: entry.main)
+/// is the source function f.
+fn cover_same(prof: Str, f: Str) -> Bool { prof == f || prof.ends_with(".${f}") }
+
+/// Each function's statements and the ones that ran, by the blocks that
+/// start inside it (a block belongs to the function whose lines hold its
+/// first line).
+fn cover_func_counts(fs: List[CovFunc], bs: List[CovBlock]) -> List[CovCount] {
+  var out: List[CovCount] = []
+  for f in fs {
+    var c = CovCount{}
+    for b in bs {
+      if b.l0 >= f.line && b.l0 <= f.end {
+        c.stmts += b.stmts
+        if b.count > 0 {
+          c.ran += b.stmts
+        }
+      }
+    }
+    out.push(c)
+  }
+  out
+}
+
+fn cover_total(bs: List[CovBlock]) -> CovCount {
+  var c = CovCount{}
+  for b in bs {
+    c.stmts += b.stmts
+    if b.count > 0 {
+      c.ran += b.stmts
+    }
+  }
+  c
+}
+
+/// A percentage to one decimal, as go tool cover prints it: 75.0%.
+fn cover_pct(c: CovCount) -> Str {
+  let pm = if c.stmts == 0 { 0 } else { (c.ran * 1000 + c.stmts / 2) / c.stmts }
+  "${pm / 10}.${pm % 10}%"
+}
+
+/// The source path a profile's name is read from: std's under the std
+/// root, the program's under dir.
+fn cover_src_path(name: Str, dir: Str, std_root: Str) -> Str {
+  if name.starts_with("std/") && !std_root.is_empty() {
+    return "${std_root.trim_suffix("/")}/${name.trim_prefix("std/")}"
+  }
+  if dir == "." || dir.is_empty() { name } else { "${dir.trim_suffix("/")}/${name}" }
+}
+
+/// One file of the report: its name, source lines, functions and counts.
+struct CovFile {
+  name: Str
+  lines: List[Str]
+  funcs: List[CovFunc]
+  /// block mode: each function's counts; func mode: 1 ran, 0 not (stmts 1)
+  counts: List[CovCount]
+  total: CovCount
+  blocks: List[CovBlock]
+}
+
+/// The report's files: each profile file read, parsed and counted.
+/// Missing files are listed in the error (XO1533).
+fn cover_files(os: Os, p: CovProfile, dir: Str, std_root: Str) -> List[CovFile] ! List[Str] uses fs.read {
+  var out: List[CovFile] = []
+  var missing: List[Str] = []
+  for name in p.files {
+    let path = cover_src_path(name, dir, std_root)
+    let src = match os.fs.read(path) {
+      Ok(b) => b
+      Err(_) => {
+        missing.push(name)
+        continue
+      }
+    }
+    let funcs = cover_funcs_of(path, src)
+    let lines = (src.to_str() ?? "").split("\n")
+    if p.mode == "func" {
+      let ran = p.ran.get(name) ?? []
+      var counts: List[CovCount] = []
+      var t = CovCount{}
+      for f in funcs {
+        let r = if ran.any(fn(n: Str) -> Bool { cover_same(n, f.name) }) { 1 } else { 0 }
+        counts.push(CovCount{stmts: 1, ran: r})
+        t.stmts += 1
+        t.ran += r
+      }
+      out.push(CovFile{name: name, lines: lines, funcs: funcs, counts: counts, total: t, blocks: []})
+    } else {
+      let bs = p.blocks.get(name) ?? []
+      out.push(CovFile{name: name, lines: lines, funcs: funcs, counts: cover_func_counts(funcs, bs), total: cover_total(bs), blocks: bs})
+    }
+  }
+  if !missing.is_empty() {
+    return Err(missing)
+  }
+  out
+}
+
+/// The --func table: `FILE:LINE:\tFUNC\tPCT` a function, then `total:`,
+/// columns aligned as go tool cover -func aligns them. A func profile
+/// gives `ran` or `not run` for each function and the share that ran.
+fn cover_func_table(files: List[CovFile], mode: Str) -> Str {
+  var rows: List[(Str, Str, Str)] = []
+  var all = CovCount{}
+  for f in files {
+    for (i, fn_) in f.funcs.indexed() {
+      let c = f.counts[i]
+      let v = if mode == "func" { if c.ran > 0 { "ran" } else { "not run" } } else { cover_pct(c) }
+      rows.push(("${f.name}:${fn_.line}:", fn_.name, v))
+    }
+    all.stmts += f.total.stmts
+    all.ran += f.total.ran
+  }
+  let label = if mode == "func" { "(functions)" } else { "(statements)" }
+  rows.push(("total:", label, cover_pct(all)))
+  var w0 = 0
+  var w1 = 0
+  for (a, b, _) in rows {
+    w0 = w0.max(a.len())
+    w1 = w1.max(b.len())
+  }
+  var sb = StrBuilder.new()
+  for (a, b, c) in rows {
+    sb.write("${a}${" ".repeat(w0 - a.len() + 1)}${b}${" ".repeat(w1 - b.len() + 1)}${c}\n")
+  }
+  sb.freeze()
+}
+
+fn cover_esc(s: Str) -> Str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// Each source line's mark (block mode): 2 covered, 1 missed, 0 neither.
+/// A line in a block that ran is covered unless a block that did not run
+/// starts on it too (a missed branch on a line shows as missed).
+fn cover_line_marks(n: Int, bs: List[CovBlock]) -> List[Int] {
+  var m: List[Int] = []
+  for _ in 0..n {
+    m.push(0)
+  }
+  for b in bs {
+    if b.count == 0 {
+      continue
+    }
+    for l in b.l0..b.l1 + 1 {
+      if l >= 1 && l <= n && m[l - 1] == 0 {
+        m[l - 1] = 2
+      }
+    }
+  }
+  for b in bs {
+    if b.count != 0 {
+      continue
+    }
+    for l in b.l0..b.l1 + 1 {
+      if l >= 1 && l <= n {
+        m[l - 1] = 1
+      }
+    }
+  }
+  m
+}
+
+/// Each source line's mark (func mode): 2 in a function that ran, 1 in
+/// one that did not.
+fn cover_func_marks(n: Int, f: CovFile) -> List[Int] {
+  var m: List[Int] = []
+  for _ in 0..n {
+    m.push(0)
+  }
+  for (i, fn_) in f.funcs.indexed() {
+    for l in fn_.line..fn_.end + 1 {
+      if l >= 1 && l <= n {
+        m[l - 1] = if f.counts[i].ran > 0 { 2 } else { 1 }
+      }
+    }
+  }
+  m
+}
+
+/// The --html page: one file, its style and script inline, so it opens
+/// offline from disk or an artifact store.
+fn cover_html(files: List[CovFile], mode: Str, title: Str) -> Str {
+  var sb = StrBuilder.new()
+  var all = CovCount{}
+  for f in files {
+    all.stmts += f.total.stmts
+    all.ran += f.total.ran
+  }
+  let unit = if mode == "func" { "functions" } else { "statements" }
+  sb.write("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n<title>xo cover: ${cover_esc(title)}</title>\n<style>\n")
+  sb.write("body{background:#fff;color:#222;font:14px/1.4 system-ui,sans-serif;margin:0}\n")
+  sb.write("#top{position:sticky;top:0;background:#f4f4f4;border-bottom:1px solid #ccc;padding:6px 10px}\n")
+  sb.write("select{font:inherit}\n.legend span{margin-left:12px}\n")
+  sb.write(".cov2{color:#0a7d2c}.cov1{color:#c0182b}.cov0{color:#777}\n")
+  sb.write("pre.file{margin:0;padding:8px 10px;font:13px/1.45 ui-monospace,monospace}\n")
+  sb.write("pre.file .ln{color:#999;display:inline-block;width:5ch;text-align:right;margin-right:1ch;user-select:none}\n")
+  sb.write("table.funcs{border-collapse:collapse;margin:8px 10px}\ntable.funcs td{padding:1px 10px 1px 0}\ntable.funcs td.p{text-align:right}\n")
+  sb.write("@media (prefers-color-scheme:dark){body{background:#151515;color:#ddd}#top{background:#222;border-color:#444}.cov2{color:#4fcf6f}.cov1{color:#ff6b6b}.cov0{color:#888}}\n")
+  sb.write("</style></head><body>\n<div id=\"top\"><select id=\"files\" onchange=\"show(this.value)\">\n")
+  for (i, f) in files.indexed() {
+    sb.write("<option value=\"file${i}\">${cover_esc(f.name)} (${cover_pct(f.total)})</option>\n")
+  }
+  sb.write("</select>\n<span class=\"legend\">total ${cover_pct(all)} of ${all.stmts} ${unit}<span class=\"cov0\">not tracked</span><span class=\"cov1\">${if mode == "func" { "not run" } else { "not covered" }}</span><span class=\"cov2\">${if mode == "func" { "ran" } else { "covered" }}</span></span></div>\n")
+  for (i, f) in files.indexed() {
+    let vis = if i == 0 { "" } else { " style=\"display:none\"" }
+    sb.write("<div id=\"file${i}\" class=\"f\"${vis}>\n<table class=\"funcs\">\n")
+    for (k, fn_) in f.funcs.indexed() {
+      let c = f.counts[k]
+      let v = if mode == "func" { if c.ran > 0 { "ran" } else { "not run" } } else { cover_pct(c) }
+      let cls = if c.stmts == 0 { "cov0" } else if c.ran == c.stmts { "cov2" } else if c.ran == 0 { "cov1" } else { "" }
+      sb.write("<tr><td><a href=\"#file${i}-L${fn_.line}\">${cover_esc(fn_.name)}</a></td><td class=\"p ${cls}\">${v}</td></tr>\n")
+    }
+    sb.write("</table>\n<pre class=\"file\">")
+    let n = if !f.lines.is_empty() && f.lines[f.lines.len() - 1].is_empty() { f.lines.len() - 1 } else { f.lines.len() }
+    let marks = if mode == "func" { cover_func_marks(n, f) } else { cover_line_marks(n, f.blocks) }
+    for j in 0..n {
+      sb.write("<span id=\"file${i}-L${j + 1}\" class=\"cov${marks[j]}\"><span class=\"ln\">${j + 1}</span>${cover_esc(f.lines[j].trim_suffix("\r"))}</span>\n")
+    }
+    sb.write("</pre></div>\n")
+  }
+  sb.write("<script>\nfunction show(id){for(const d of document.querySelectorAll('div.f'))d.style.display=d.id===id?'':'none';}\n")
+  sb.write("const h=location.hash.slice(1).split('-L')[0];if(h&&document.getElementById(h)){document.getElementById('files').value=h;show(h);}\n</script>\n</body></html>\n")
+  sb.freeze()
+}
+
+/// `xo cover --func=PROFILE|--html=PROFILE [--dir=DIR] [-o FILE]` (main.xo):
+/// its exit status. --func prints to stdout (or -o FILE); --html writes
+/// -o FILE (default PROFILE's name with .html).
+fn cover_cmd(os: Os, args: List[Str]) -> Int uses (env, fs, stdio) {
+  var func_p = ""
+  var html_p = ""
+  var dir = "."
+  var out = ""
+  var i = 0
+  while i < args.len() {
+    let a = args[i]
+    if a.starts_with("--func=") {
+      func_p = a.trim_prefix("--func=")
+    } else if a.starts_with("--html=") {
+      html_p = a.trim_prefix("--html=")
+    } else if a.starts_with("--dir=") {
+      dir = a.trim_prefix("--dir=")
+    } else if a.starts_with("-o=") {
+      out = a.trim_prefix("-o=")
+    } else if a == "-o" && i + 1 < args.len() {
+      out = args[i + 1]
+      i += 1
+    } else if a == "-h" || a == "--help" {
+      os.stdio.print(cmdhelp.usage("cover"))
+      return 0
+    } else {
+      os.stdio.eprint("xo cover: unexpected argument ${a}\n${cmdhelp.usage("cover")}")
+      return 2
+    }
+    i += 1
+  }
+  if (func_p.is_empty()) == (html_p.is_empty()) {
+    os.stdio.eprint("xo cover: give one of --func=PROFILE or --html=PROFILE\n${cmdhelp.usage("cover")}")
+    return 2
+  }
+  let prof = if func_p.is_empty() { html_p } else { func_p }
+  let txt = match os.fs.read(prof) {
+    Ok(b) => b.to_str() ?? ""
+    Err(e) => {
+      os.stdio.eprintln("xo cover: ${prof}: ${e}")
+      return 1
+    }
+  }
+  let p = match cover_parse(txt) {
+    Ok(x) => x
+    Err(e) => {
+      os.stdio.eprintln("xo cover: ${prof}: ${e}")
+      return 1
+    }
+  }
+  let std_root = check.std_dir(os.env, os.fs)
+  let files = match cover_files(os, p, dir, std_root) {
+    Ok(fs) => fs
+    Err(missing) => {
+      var ds: List[check.Diag] = []
+      for m in missing {
+        ds.push(check.Diag{code: "XO1533", file: prof, line: 0, col: 0, end_line: 0, end_col: 0, message: "the coverage profile names ${m}, which is not at ${cover_src_path(m, dir, std_root)}: run xo cover in the module root the profile was made in, or give it with --dir=DIR"})
+      }
+      print_diags(os, ds)
+      return 1
+    }
+  }
+  if !func_p.is_empty() {
+    let t = cover_func_table(files, p.mode)
+    if out.is_empty() {
+      os.stdio.print(t)
+      return 0
+    }
+    return match os.fs.write(out, t.bytes()) {
+      Ok(_) => 0
+      Err(e) => {
+        os.stdio.eprintln("xo cover: ${out}: ${e}")
+        1
+      }
+    }
+  }
+  let dest = if out.is_empty() { "${prof.trim_suffix(".out")}.html" } else { out }
+  match os.fs.write(dest, cover_html(files, p.mode, prof).bytes()) {
+    Ok(_) => {
+      os.stdio.eprintln("xo cover: wrote ${dest}")
+      0
+    }
+    Err(e) => {
+      os.stdio.eprintln("xo cover: ${dest}: ${e}")
+      1
+    }
+  }
+}

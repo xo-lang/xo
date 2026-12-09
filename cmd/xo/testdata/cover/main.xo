@@ -1,0 +1,22 @@
+fn classify(n: Int) -> Str {
+  if n < 0 {
+    return "neg"
+  }
+  if n == 0 {
+    return "zero"
+  }
+  "pos"
+}
+
+fn never() -> Int {
+  let a = 1
+  a + 2
+}
+
+fn main(os: Os) uses stdio {
+  var i = 0
+  while i < 3 {
+    os.stdio.println(classify(i))
+    i += 1
+  }
+}

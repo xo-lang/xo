@@ -1,6 +1,6 @@
 # 0790: function coverage (`--cover=func`), and std evidence stale by executed reach
 
-Status: Accepted 2026-12-06 by the owner (xw ask #745: "the first mode of Go-style coverage"; proposed by xo-lang-2, task #874; amends 0789). The compiler part is task #1627 (xo-lang-1); until it lands, evidence keeps 0789's linked reach. Amended by 0807 (Accepted 2026-12-08: own code stales a row only where its runs executed).
+Status: Accepted 2026-12-06 by the owner (xw ask #745: "the first mode of Go-style coverage"; proposed by xo-lang-2, task #874; amends 0789). The compiler part is task #1627 (xo-lang-1); until it lands, evidence keeps 0789's linked reach. Amended by 0807 (Accepted 2026-12-08: own code stales a row only where its runs executed) and 0808 (Accepted 2026-12-09: `xo cover --func` and `--html` show a profile).
 
 ## Context
 

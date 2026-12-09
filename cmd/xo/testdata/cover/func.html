@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>xo cover: /work/l2-1875t/w/cmd/xo/testdata/cover/func.cov</title>
+<style>
+body{background:#fff;color:#222;font:14px/1.4 system-ui,sans-serif;margin:0}
+#top{position:sticky;top:0;background:#f4f4f4;border-bottom:1px solid #ccc;padding:6px 10px}
+select{font:inherit}
+.legend span{margin-left:12px}
+.cov2{color:#0a7d2c}.cov1{color:#c0182b}.cov0{color:#777}
+pre.file{margin:0;padding:8px 10px;font:13px/1.45 ui-monospace,monospace}
+pre.file .ln{color:#999;display:inline-block;width:5ch;text-align:right;margin-right:1ch;user-select:none}
+table.funcs{border-collapse:collapse;margin:8px 10px}
+table.funcs td{padding:1px 10px 1px 0}
+table.funcs td.p{text-align:right}
+@media (prefers-color-scheme:dark){body{background:#151515;color:#ddd}#top{background:#222;border-color:#444}.cov2{color:#4fcf6f}.cov1{color:#ff6b6b}.cov0{color:#888}}
+</style></head><body>
+<div id="top"><select id="files" onchange="show(this.value)">
+<option value="file0">main.xo (66.7%)</option>
+</select>
+<span class="legend">total 66.7% of 3 functions<span class="cov0">not tracked</span><span class="cov1">not run</span><span class="cov2">ran</span></span></div>
+<div id="file0" class="f">
+<table class="funcs">
+<tr><td><a href="#file0-L1">classify</a></td><td class="p cov2">ran</td></tr>
+<tr><td><a href="#file0-L11">never</a></td><td class="p cov1">not run</td></tr>
+<tr><td><a href="#file0-L16">main</a></td><td class="p cov2">ran</td></tr>
+</table>
+<pre class="file"><span id="file0-L1" class="cov2"><span class="ln">1</span>fn classify(n: Int) -&gt; Str {</span>
+<span id="file0-L2" class="cov2"><span class="ln">2</span>  if n &lt; 0 {</span>
+<span id="file0-L3" class="cov2"><span class="ln">3</span>    return &quot;neg&quot;</span>
+<span id="file0-L4" class="cov2"><span class="ln">4</span>  }</span>
+<span id="file0-L5" class="cov2"><span class="ln">5</span>  if n == 0 {</span>
+<span id="file0-L6" class="cov2"><span class="ln">6</span>    return &quot;zero&quot;</span>
+<span id="file0-L7" class="cov2"><span class="ln">7</span>  }</span>
+<span id="file0-L8" class="cov2"><span class="ln">8</span>  &quot;pos&quot;</span>
+<span id="file0-L9" class="cov2"><span class="ln">9</span>}</span>
+<span id="file0-L10" class="cov0"><span class="ln">10</span></span>
+<span id="file0-L11" class="cov1"><span class="ln">11</span>fn never() -&gt; Int {</span>
+<span id="file0-L12" class="cov1"><span class="ln">12</span>  let a = 1</span>
+<span id="file0-L13" class="cov1"><span class="ln">13</span>  a + 2</span>
+<span id="file0-L14" class="cov1"><span class="ln">14</span>}</span>
+<span id="file0-L15" class="cov0"><span class="ln">15</span></span>
+<span id="file0-L16" class="cov2"><span class="ln">16</span>fn main(os: Os) uses stdio {</span>
+<span id="file0-L17" class="cov2"><span class="ln">17</span>  var i = 0</span>
+<span id="file0-L18" class="cov2"><span class="ln">18</span>  while i &lt; 3 {</span>
+<span id="file0-L19" class="cov2"><span class="ln">19</span>    os.stdio.println(classify(i))</span>
+<span id="file0-L20" class="cov2"><span class="ln">20</span>    i += 1</span>
+<span id="file0-L21" class="cov2"><span class="ln">21</span>  }</span>
+<span id="file0-L22" class="cov2"><span class="ln">22</span>}</span>
+</pre></div>
+<script>
+function show(id){for(const d of document.querySelectorAll('div.f'))d.style.display=d.id===id?'':'none';}
+const h=location.hash.slice(1).split('-L')[0];if(h&&document.getElementById(h)){document.getElementById('files').value=h;show(h);}
+</script>
+</body></html>

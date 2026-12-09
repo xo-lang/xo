@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- `xo cover --func=PROFILE` and `xo cover --html=PROFILE` (decision 0808, task #1875): a `--cover=block` or `--cover=func` profile as a table of functions with their percentages, or as one self-contained HTML page with a file picker, covered and missed lines and per-file and per-function percentages, as go tool cover -func and -html give them. A profile naming a file that is not there is `XO1533`.
 - Perf (arm64, task #1871): std/simd's `blend_f32` (and `add_f32`, `sub_f32`, `scale_f32`) loads its two weights once per 16 outputs instead of 8 times; the assembler encodes `fmul` by a single-precision lane.
 - Perf (runtime, task #1865): `Float32.from_bits` widens with the CPU's convert for every value but a NaN (std/quant's E4M3 and E5M2 decoding spent most of its time in the software widening), and `View.at` inlines into every loop of a function (its bounds fault's message kept it a call per element past a function's eighth loop, as in std/simd's bulk kernels' callers); a signaling NaN still keeps its bits.
 - Perf (prelude, task #1869): `view_of` shares a packed List's elements instead of copying them on native targets (a later write to the list copies the list, never the view), and `std/mmap.open` maps a file without its two stat calls.
