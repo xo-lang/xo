@@ -93,6 +93,66 @@ fn main(os: Os) ! {
       }
       continue
     }
+    if line.starts_with("PREPARED ") {
+      // PREPARED QUERY ;; args: sql.prepare then rows/exec, printed as a
+      // plain line
+      let rest = line[9..]
+      let (q, xs) = match rest.find(" ;; ") {
+        Some(i) => (rest[0..i], args(rest[i + 4..]))
+        None => (rest, [])
+      }
+      match db.prepare(q) {
+        Ok(st) => {
+          if q.starts_with("SELECT") {
+            match st.rows(xs) {
+              Ok(rows) => {
+                defer rows.close()
+                os.stdio.println(types_line(rows.column_types()))
+                while let Some(r) = rows.next()? {
+                  os.stdio.println(row_line(r))
+                }
+              }
+              Err(e) => os.stdio.println(err_line(e))
+            }
+          } else {
+            match st.exec(xs) {
+              Ok(x) => os.stdio.println("affected ${x.rows_affected}")
+              Err(e) => os.stdio.println(err_line(e))
+            }
+          }
+          st.close()
+        }
+        Err(e) => os.stdio.println(err_line(e))
+      }
+      continue
+    }
+    if line.starts_with("COPYFROM ") {
+      // COPYFROM TABLE (COLS) ;; row ;; row: sql.copy_from of the rows,
+      // each encoded as args, the copied count
+      let parts = line[9..].split(" ;; ")
+      let head = parts[0]
+      let (table, cols) = match head.find(" (") {
+        Some(i) => {
+          let c = head[i + 2..].trim()
+          (head[0..i], c[0..c.len() - 1].split(", "))
+        }
+        None => (head, [])
+      }
+      var rowlist: List[List[sql.SqlValue]] = []
+      for p in parts[1..] {
+        rowlist.push(args(p))
+      }
+      let idx = Mutex.new(0)
+      let r = db.copy_from(table, cols, fn() {
+        let i = idx.with(fn(var n) { let v = n; n += 1; v })
+        if i < rowlist.len() { Some(rowlist[i]) } else { None }
+      })
+      match r {
+        Ok(n) => os.stdio.println("copied ${n}")
+        Err(e) => os.stdio.println(err_line(e))
+      }
+      continue
+    }
     if line.starts_with("TYPED ") {
       let rest = line[6..]
       let (kind, q) = match rest.find(" ") {

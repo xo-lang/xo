@@ -4,6 +4,13 @@
 - Bug: quote_ident kept a NUL byte in an identifier, a byte Postgres rejects; pgx's Identifier.Sanitize drops U+0000 before quoting.
 - Changed: std/native/sql.xo's quote_ident removes U+0000 before doubling quotes; copy_from quotes its table and columns through it. The corpus row in internal/stdtest/testdata/corpus/pgxgotests cites TestIdentifierSanitize and fails at the base on its NUL row.
 - Tool: std/native/sql.xo
+
+## 2026-12-08: test: pg-diff runs prepared statements and COPY FROM (task #1819)
+
+- Kind: test (task #1819)
+- Changed: scripts/pgdiff's PREPARED prefix prepares a statement and runs it with arguments (pgx's Prepare/ExecPrepared, std/sql's Stmt.rows/exec); COPYFROM encodes its rows as COPY text for pgconn's CopyFrom and hands std/sql's copy_from the same rows. cases.txt adds a no-rows SELECT, UPDATE and DELETE command tags, a savepoint block (SAVEPOINT, ROLLBACK TO, RELEASE), three prepared lines and two COPY FROM lines with NULL, NaN and escaping.
+- Verified: scripts/pg-diff.sh against postgres:17-alpine and postgres:14-alpine, 154 statements each, no diff
+- Shipped in: not yet released
 - Shipped in: not yet released
 
 ## 2026-12-08: test: go-sql-driver/mysql v1.10.1's remaining tests cited (task #1814, the share ds-2's mysql-cites does not touch)

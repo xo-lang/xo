@@ -132,3 +132,23 @@ SELECT ARRAY[NULL, 'x', '']::text[] AS a
 SELECT ARRAY[true, false, NULL]::bool[] AS a
 SELECT $1::text[] AS a ;; S:has space,two words,nospaces
 SELECT $1::int8[] AS u, $2::text[] AS b ;; A:0,N,4294967295 | S:N,foo
+SELECT id, name FROM t WHERE id = -1
+UPDATE t SET n = n + 10 WHERE name = 'a'
+DELETE FROM t WHERE name = 'zzz'
+BEGIN
+SAVEPOINT sp
+INSERT INTO t (name) VALUES ('sp1')
+ROLLBACK TO SAVEPOINT sp
+INSERT INTO t (name) VALUES ('sp2')
+RELEASE SAVEPOINT sp
+COMMIT
+SELECT name FROM t WHERE name IN ('sp1', 'sp2') ORDER BY name
+PREPARED SELECT $1::int8 + $2::int8 AS sum, $3::text AS tag ;; I:2 | I:3 | T:p
+PREPARED SELECT name, n FROM t WHERE name = $1 ;; T:a
+PREPARED UPDATE t SET f = $1 WHERE name = $2 ;; F:9.5 | T:a
+SELECT name, f FROM t WHERE name = 'a'
+DROP TABLE IF EXISTS cf; CREATE TABLE cf (id INT4, name TEXT, f FLOAT8, b BOOL)
+COPYFROM cf (id, name, f, b) ;; I:1 | T:a | F:1.5 | B:t ;; I:2 | N | F:-0.25 | B:f ;; I:3 | T:tab\there | F:NaN | B:t
+SELECT id, name, f, b FROM cf ORDER BY id
+COPYFROM cf (id, name) ;; I:4 | T:q"uote ;; I:5 | T:back\slash
+SELECT id, name FROM cf WHERE id >= 4 ORDER BY id

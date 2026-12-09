@@ -261,6 +261,69 @@ func main() {
 			}
 			continue
 		}
+		if rest, ok := strings.CutPrefix(line, "PREPARED "); ok {
+			// PREPARED QUERY ;; args: pgx's Prepare then ExecPrepared, the
+			// same rows and counts a plain line prints
+			fmt.Println("== " + line)
+			stmt, argsStr, hasArgs := strings.Cut(rest, " ;; ")
+			prepN++
+			sd, err := c.Prepare(ctx, fmt.Sprintf("prep%d", prepN), stmt, nil)
+			if err != nil {
+				printErr(err)
+				continue
+			}
+			var r *pgconn.Result
+			if hasArgs {
+				r = c.ExecPrepared(ctx, sd.Name, params(argsStr), nil, nil).Read()
+			} else {
+				r = c.ExecPrepared(ctx, sd.Name, nil, nil, nil).Read()
+			}
+			if r.Err != nil {
+				printErr(r.Err)
+				continue
+			}
+			if len(r.FieldDescriptions) == 0 && !strings.HasPrefix(stmt, "SELECT") {
+				fmt.Printf("affected %d\n", r.CommandTag.RowsAffected())
+				continue
+			}
+			printRows(r)
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "COPYFROM "); ok {
+			// COPYFROM TABLE (COLS) ;; row ;; row: pgconn's CopyFrom of the
+			// rows encoded as COPY text (T, I, F, B, N), the copied count
+			fmt.Println("== " + line)
+			parts := strings.Split(rest, " ;; ")
+			var rows strings.Builder
+			for _, row := range parts[1:] {
+				var vals []string
+				for _, a := range strings.Split(row, " | ") {
+					kind, v, _ := strings.Cut(a, ":")
+					switch kind {
+					case "N":
+						vals = append(vals, `\N`)
+					case "T":
+						vals = append(vals, strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`).Replace(v))
+					case "B":
+						if v == "t" {
+							vals = append(vals, "t")
+						} else {
+							vals = append(vals, "f")
+						}
+					default:
+						vals = append(vals, v)
+					}
+				}
+				rows.WriteString(strings.Join(vals, "\t") + "\n")
+			}
+			tag, err := c.CopyFrom(ctx, strings.NewReader(rows.String()), "COPY "+parts[0]+" FROM STDIN")
+			if err != nil {
+				printErr(err)
+				continue
+			}
+			fmt.Printf("copied %d\n", tag.RowsAffected())
+			continue
+		}
 		if rest, ok := strings.CutPrefix(line, "LO "); ok {
 			fmt.Println("== " + line)
 			largeObject(ctx, os.Args[1], rest)
@@ -432,6 +495,18 @@ func batch(ctx context.Context, c *pgconn.PgConn, s string) {
 		}
 		fmt.Printf("affected %d\n", r.CommandTag.RowsAffected())
 	}
+}
+
+var prepN int
+
+// printErr prints a statement's error as the reference does.
+func printErr(err error) {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		fmt.Printf("error %s %s\n", pe.Code, pe.Message)
+		return
+	}
+	fmt.Println("error", err)
 }
 
 func printRows(r *pgconn.Result) {
