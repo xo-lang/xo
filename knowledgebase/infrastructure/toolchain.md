@@ -5493,6 +5493,10 @@ a checkout of the repository, in two steps:
     #     WSL, Windows, windows/arm64; each checked with `xo version`,
     #     then its OFF_SEED pointed at it);
     #     on a failure rerun the line it prints (SEED_PLACE_HOSTS=...).
+    #     Each step is named before it runs (put, then the unpack job's
+    #     lease and ssh) with a heartbeat every 60 s; a host past 900 s
+    #     (SEED_PLACE_HOST_SEC) is stopped, reported FAILED (timed out,
+    #     naming the step) and the next host goes on (task #1864)
     #     Gates pick the newest ancestor seed on a host, so a host left
     #     out keeps building with the old seed and seedbuild fails
     #     (2026-11-15: 0.52.0 uploaded, the hosts still on 0.51.1)
