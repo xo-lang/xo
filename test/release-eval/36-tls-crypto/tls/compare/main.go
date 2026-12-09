@@ -810,6 +810,7 @@ func matrix(dir, xo string) int {
 	var fails []string
 	known := map[string]int{}
 	crashes := 0
+	var retried []string
 	all, _ := os.Create(filepath.Join(dir, "matrix-all.txt"))
 	defer all.Close()
 	for _, sc := range scenarios() {
@@ -829,6 +830,18 @@ func matrix(dir, xo string) int {
 			fails = append(fails, fmt.Sprintf("%s: Xo server CRASHED: %s", sc.name, crash))
 		}
 		same := strings.Join(gr, "\n") == strings.Join(xr, "\n")
+		if !same && crash == "" && timingDiff(gr, xr) {
+			// a deadline, not a verdict: run it once more (task #1863);
+			// a content difference is never retried
+			gr2, xr2, crash2 := e.run(sc)
+			fmt.Fprintf(all, "%s retry after a timeout\n  go: %s\n  xo: %s\n", sc.name, strings.Join(gr2, "\n      "), strings.Join(xr2, "\n      "))
+			if crash2 == "" && strings.Join(gr2, "\n") == strings.Join(xr2, "\n") {
+				retried = append(retried, sc.name)
+				same = true
+			} else {
+				gr, xr, crash = gr2, xr2, crash2
+			}
+		}
 		switch {
 		case same:
 			cnt[0]++
@@ -861,7 +874,25 @@ func matrix(dir, xo string) int {
 		} else {
 			nfail++
 			fmt.Printf("FAIL  matrix %s: %d of %d scenarios differ from Go's server\n", g, c[2], c[0]+c[1]+c[2])
+			// the group's diffs right under its FAIL line: gate.sh keeps
+			// the 8 lines after a FAIL, and the go/xo pair printed after
+			// every group was cut off (task #1863, v0.60.1 run 1)
+			shown := 0
+			for _, l := range fails {
+				if strings.SplitN(l, "/", 2)[0] != g {
+					continue
+				}
+				if shown == 2 {
+					fmt.Printf("  ... more in matrix-diffs.txt\n")
+					break
+				}
+				fmt.Printf("  %s\n", l)
+				shown++
+			}
 		}
+	}
+	if len(retried) > 0 {
+		fmt.Printf("RETRY  matrix: %d scenarios matched Go's server on a second run after a timeout: %.300s\n", len(retried), strings.Join(retried, " "))
 	}
 	if len(hungServers) > 0 {
 		nfail++
@@ -885,16 +916,29 @@ func matrix(dir, xo string) int {
 			fmt.Fprintln(f, l)
 		}
 		f.Close()
-		for i, l := range fails {
-			if i == 12 {
-				fmt.Printf("  ... %d more in matrix-diffs.txt\n", len(fails)-12)
-				break
+		// a crash names its scenario too; the groups' diffs are above
+		for _, l := range fails {
+			if strings.Contains(l, ": Xo server CRASHED: ") {
+				fmt.Printf("  %s\n", l)
 			}
-			fmt.Printf("  %s\n", l)
 		}
 	}
 	nfail += echXoClient(e)
 	return nfail
+}
+
+// timingDiff reports whether a difference involves a deadline (the
+// server's line not seen in 10 s, a dial or handshake timeout) rather
+// than a verdict: release-eval runs stages side by side, and one stalled
+// handshake failed v0.60.1's run 1 (task #1863; 50 reruns and 100000
+// ML-KEM-768 cases against Go matched).
+func timingDiff(g, x []string) bool {
+	for _, l := range append(append([]string{}, g...), x...) {
+		if strings.Contains(l, "NOLINE") || strings.Contains(l, "i/o timeout") || strings.Contains(l, "deadline exceeded") || strings.Contains(l, "client DIAL ") {
+			return true
+		}
+	}
+	return false
 }
 
 // knownDiff names filed bugs and documented differences by a stable
