@@ -70,6 +70,9 @@ struct Pool[fx: Effects] {
   max_idle: Int
   /// Nanoseconds; 0 for none.
   max_lifetime: Int
+  /// Nanoseconds a connection may sit idle before it is closed, as Go's
+  /// DB.SetMaxIdleTime; 0 for none.
+  max_idle_time: Int
   /// open's on_notice: each new connection is a Noticed then.
   on_notice: (fn(sql.Notice) uses sync)? = None
   /// open's on_trace (decision 0648 item 16): each new connection is a
@@ -93,6 +96,7 @@ struct Counts {
   new_conns: Int = 0
   idle_closed: Int = 0
   life_closed: Int = 0
+  idle_time_closed: Int = 0
 }
 
 /// The time a traced operation started: wall clock for the record, the
@@ -131,6 +135,8 @@ struct Idle[fx: Effects] {
   c: sql.DriverConn[fx]
   /// When it was connected (pool_now).
   born: Int
+  /// When it went idle (pool_now): max_idle_time counts from here.
+  since: Int
   stmts: Mutex[List[Cached[fx]]]
 }
 
@@ -184,6 +190,14 @@ fn (p: Pool) take() -> Taken ! sql.SqlErr uses net.dial {
           x.c.close()
           p.n.with(fn(var c) { c.open += -1 })
           p.n.with(fn(var c) { c.life_closed += 1 })
+          continue
+        }
+        if p.max_idle_time > 0 && now - x.since >= p.max_idle_time {
+          // idle longer than max_idle_time, as database/sql's putConn
+          // closes a conn that sat past SetMaxIdleTime
+          x.c.close()
+          p.n.with(fn(var c) { c.open += -1 })
+          p.n.with(fn(var c) { c.idle_time_closed += 1 })
           continue
         }
         if x.c.is_broken() {
@@ -256,7 +270,7 @@ fn (p: Pool) acquired(s: Started, err: sql.SqlErr?) {
 fn (p: Pool) stats() -> sql.PoolStats {
   let idle = p.idle.with_read(fn(xs) { xs.len() })
   let c = p.n.with_read(fn(c) { c })
-  sql.PoolStats{max_open: p.max_open, open: c.open + c.connecting, in_use: c.in_use, idle: idle, connecting: c.connecting, acquire_count: c.acquires, acquire_time: Duration.from_nanos(c.acquire_ns), wait_count: c.waits, wait_time: Duration.from_nanos(c.wait_ns), canceled_acquire_count: c.canceled, new_conns: c.new_conns, max_idle_closed: c.idle_closed, max_lifetime_closed: c.life_closed}
+  sql.PoolStats{max_open: p.max_open, open: c.open + c.connecting, in_use: c.in_use, idle: idle, connecting: c.connecting, acquire_count: c.acquires, acquire_time: Duration.from_nanos(c.acquire_ns), wait_count: c.waits, wait_time: Duration.from_nanos(c.wait_ns), canceled_acquire_count: c.canceled, new_conns: c.new_conns, max_idle_closed: c.idle_closed, max_lifetime_closed: c.life_closed, max_idle_time_closed: c.idle_time_closed}
 }
 
 /// Gives t back: kept idle while it works, has room, and is young enough,
@@ -272,7 +286,7 @@ fn give[fx: Effects](p: Pool[fx], t: Taken[fx]) uses (net.dial, fx) {
     if xs.len() >= p.max_idle {
       return false
     }
-    xs.push(Idle{c: t.c, born: t.born, stmts: t.stmts})
+    xs.push(Idle{c: t.c, born: t.born, since: pool_now(), stmts: t.stmts})
     true
   })
   if !kept {
@@ -671,7 +685,7 @@ fn (t: TracedCursor[fx]) close() uses (net.dial, fx) {
   t.end(None)
 }
 
-fn open_driver(net: Net, d: sql.Driver, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
+fn open_driver(net: Net, d: sql.Driver, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
   if task.is_canceled() {
     return Err(sql.SqlErr.Canceled)
   }
@@ -682,7 +696,7 @@ fn open_driver(net: Net, d: sql.Driver, dsn: Str, max_open: Int = 10, max_idle: 
   for _ in 0..max_open {
     permits.send(true)
   }
-  let p = Pool{net: net, drv: d, dsn: dsn, permits: permits, idle: Mutex.new([]), max_idle: max_idle.max(0), max_lifetime: max_lifetime.nanos().max(0), on_notice: on_notice, on_trace: on_trace, max_open: max_open, n: Mutex.new(Counts{})}
+  let p = Pool{net: net, drv: d, dsn: dsn, permits: permits, idle: Mutex.new([]), max_idle: max_idle.max(0), max_lifetime: max_lifetime.nanos().max(0), max_idle_time: max_idle_time.nanos().max(0), on_notice: on_notice, on_trace: on_trace, max_open: max_open, n: Mutex.new(Counts{})}
   // connect once now, so a wrong password or host fails at open
   p.ping()?
   let db = new_db({})
@@ -852,7 +866,7 @@ fn memory(schema: Str = "") -> Db ! sql.SqlErr {
   new_db(tables)
 }
 
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(sql.Notice) uses sync)? = None, on_trace: (fn(sql.TraceRecord) uses sync)? = None) -> Db ! sql.SqlErr uses net.dial {
   if task.is_canceled() {
     return Err(sql.SqlErr.Canceled)
   }
@@ -866,11 +880,11 @@ fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, 
   }
   if driver is "postgres" | "postgresql" {
     // the driver is Xo and dials through net, so Net.only applies (decision 0278)
-    return open_driver(net, pg.PgDriver{roots: roots}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, on_notice: on_notice, on_trace: on_trace)
+    return open_driver(net, pg.PgDriver{roots: roots}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace)
   }
   if driver == "mysql" {
     // the driver is Xo and dials through net, as Postgres's (decision 0648)
-    return open_driver(net, mysql.MysqlDriver{roots: roots, zone: loc, pub_key: server_pub_key}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, on_notice: on_notice, on_trace: on_trace)
+    return open_driver(net, mysql.MysqlDriver{roots: roots, zone: loc, pub_key: server_pub_key}, dsn, max_open: max_open, max_idle: max_idle, max_lifetime: max_lifetime, max_idle_time: max_idle_time, on_notice: on_notice, on_trace: on_trace)
   }
   if !rt.net_lists(net).is_empty() {
     // the driver dials by itself, so an allowlist cannot be enforced:
@@ -955,7 +969,7 @@ fn (d: Db) ping() -> () ! sql.SqlErr uses net.dial {
 fn (d: Db) stats() -> sql.PoolStats {
   match d.pool {
     Some(p) => p.stats()
-    None => sql.PoolStats{max_open: 0, open: 0, in_use: 0, idle: 0, connecting: 0, acquire_count: 0, acquire_time: 0s, wait_count: 0, wait_time: 0s, canceled_acquire_count: 0, new_conns: 0, max_idle_closed: 0, max_lifetime_closed: 0}
+    None => sql.PoolStats{max_open: 0, open: 0, in_use: 0, idle: 0, connecting: 0, acquire_count: 0, acquire_time: 0s, wait_count: 0, wait_time: 0s, canceled_acquire_count: 0, new_conns: 0, max_idle_closed: 0, max_lifetime_closed: 0, max_idle_time_closed: 0}
   }
 }
 

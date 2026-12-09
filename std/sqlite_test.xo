@@ -1053,12 +1053,6 @@ test "many tasks query the pool at once, as pgxpool's concurrent load" uses (fs,
 // "select pg_terminate_backend(pg_backend_pid())"); std/sql's begin sends
 // BEGIN and has no begin-query option (grep: no begin_query in std/sql.xo).
 //
-// go: TestPoolAcquireDestroysExpiredIdleConn
-// the idle connection is destroyed because MaxConnIdleTime passed; std/sql's
-// pool has no idle-time option (open_driver takes max_idle as a count,
-// max_open and max_lifetime; grep: no idle time in std/sql.xo), only the
-// connection's max_lifetime.
-//
 // go: TestConnReleaseClosesBusyConn, TestConnReleaseClosesConnInTransaction
 // measured by scripts/pgpool-diff.sh (task #1801; the diff is
 // ~/xo-lead/notes/ds-1/1801-pool-release-diff.txt): std/sql's Conn.close
@@ -1298,4 +1292,26 @@ test "a finished backup's methods do not reach its freed handle" uses (fs, env, 
   b.finish().or_fault("second finish")
   src.close().or_fault("close")
   os.fs.remove_all(dir).or_fault("remove")
+}
+
+// go: TestPoolAcquireDestroysExpiredIdleConn
+test "an idle connection past max_idle_time is closed and replaced, as Go's SetMaxIdleTime" uses (fs, env, net, clock) {
+  let dir = tmp_dir(os.env, os.fs)
+  let db = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolidle.db", max_open: 1, max_idle: 1, max_lifetime: 0s, max_idle_time: 1ms).or_fault("open")
+  expect(db.ping().is_ok()) == true
+  let s1 = db.stats()
+  expect((s1.idle, s1.new_conns, s1.max_idle_time_closed)) == (1, 1, 0)
+  os.clock.sleep(10ms)
+  expect(db.ping().is_ok()) == true
+  let s2 = db.stats()
+  expect((s2.idle, s2.open, s2.new_conns, s2.max_idle_time_closed)) == (1, 1, 2, 1)
+  // a connection idle less than max_idle_time is reused
+  let fast = sql.open_driver(os.net, driver(os.fs.sub(dir)), "file:poolfast.db", max_open: 1, max_idle: 1, max_lifetime: 0s, max_idle_time: 1h).or_fault("open fast")
+  expect(fast.ping().is_ok()) == true
+  expect(fast.ping().is_ok()) == true
+  expect(fast.stats().new_conns) == 1
+  expect(fast.stats().max_idle_time_closed) == 0
+  db.close().or_fault("close")
+  fast.close().or_fault("close fast")
+  os.fs.remove_all(dir).ignore_err("remove")
 }

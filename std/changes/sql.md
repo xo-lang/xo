@@ -1,3 +1,11 @@
+## 2026-12-08: feature: max_idle_time, an idle connection is closed instead of reused (task #1825)
+
+- Kind: feature (std/sql, std/native/sql.xo)
+- Found by: task #1825 (the port of Go's database/sql idle-time tests, and pgxpool's MaxConnIdleTime note in the pgxpool parity table: std/sql had no idle-time option)
+- Added: `open` and `open_driver` take `max_idle_time: Duration = 0s` after `max_lifetime`, as Go's `DB.SetMaxIdleTime`: a connection idle longer than it (measured from when it went idle, on the pool's monotonic clock) is closed at its next take instead of reused, and counted in the new `PoolStats.max_idle_time_closed` (Go's `MaxIdleTimeClosed`). 0 keeps today's behavior
+- Test: std/sqlite_test.xo "an idle connection past max_idle_time is closed and replaced, as Go's SetMaxIdleTime" (cites db.TestPoolAcquireDestroysExpiredIdleConn, replacing the note that said std/sql had no idle time; runs with --real for its clock sleep)
+- Shipped in: not yet released
+
 ## 2026-12-08: test: the pgconn exported-API tests ds-2's branch does not name are cited (task #1829)
 
 - Kind: test

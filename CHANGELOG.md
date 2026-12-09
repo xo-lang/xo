@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (std/sql, task #1825): `open` and `open_driver` take `max_idle_time` (Go's `DB.SetMaxIdleTime`, 0 for none): a connection idle longer than it is closed instead of reused, counted as `PoolStats.max_idle_time_closed` (Go's `MaxIdleTimeClosed`); the parameter sits after `max_lifetime`, so existing named calls are unchanged
 - Fix (std/sql, task #1806): a `Conn` closed with a cursor's rows unread or a transaction open is destroyed and its next `ping`, query or `Conn` gets a new connection, not rolled back and handed to another task, as pgxpool's `Conn.Release`; `DriverConn.is_broken` now carries the driver's effects (`uses fx`) and reports a connection that is not idle, so a driver written against std/sql must add `uses fx` to its `is_broken`
 - Fix (std/sql, task #1816): `quote_ident` drops U+0000 before quoting, as pgx's `Identifier.Sanitize`; `copy_from` quotes its table and columns through it, so an identifier with a NUL byte no longer reaches Postgres with a byte a server would reject (a std/sql and std/native/sql.xo bug fix)
 - Fix (std/http, task #1822): `xo replay` of an HTTP/2 client no longer diverges after a read the keepalive's time ended ("the program calls hc.fill() / the trace recorded hc.send(17)"): the client's choice between a keepalive PING, another stream's kick and the deadline is recorded (`hc.h2due`). Traces recorded before this change do not replay such a read.

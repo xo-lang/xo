@@ -308,10 +308,13 @@ struct PoolStats {
   /// Waits ended by a cancellation.
   canceled_acquire_count: Int
   new_conns: Int
-  /// Connections closed because max_idle were idle already, and because
-  /// they reached max_lifetime.
+  /// Connections closed because max_idle were idle already, because they
+  /// reached max_lifetime, and because they were idle longer than
+  /// max_idle_time (Go's MaxIdleClosed, MaxLifetimeClosed and
+  /// MaxIdleTimeClosed).
   max_idle_closed: Int
   max_lifetime_closed: Int
+  max_idle_time_closed: Int
 }
 
 /// What a TraceRecord is of (decision 0648 item 16; pgx's QueryTracer,
@@ -361,7 +364,9 @@ struct TraceRecord {
 /// sslmode verify-ca and verify-full) and "mysql" (decision 0648; `roots`
 /// for tls=true and tls=custom) natively. `max_open` bounds concurrent
 /// operations and open transactions (waiting is a cancellation point),
-/// `max_idle` and `max_lifetime` are passed to the driver. `loc` is
+/// `max_idle` and `max_lifetime` are passed to the driver, and a
+/// connection idle longer than `max_idle_time` (0 for none) is closed
+/// instead of reused, as Go's DB.SetMaxIdleTime. `loc` is
 /// MySQL's zone for DATE, DATETIME and TIMESTAMP (go-sql-driver's Loc; the
 /// DSN's `loc`, when it has one, must name it); a zone other than UTC is
 /// refused for any other driver. `server_pub_key` is MySQL's RSA key (PEM,
@@ -372,7 +377,7 @@ struct TraceRecord {
 /// `on_trace` is called with a TraceRecord as each traced operation ends
 /// (pgx's tracers; decision 0648 item 16); like on_notice it is pure and
 /// keeps records through a Mutex or a Chan.
-fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db ! SqlErr uses net.dial
+fn open(net: Net, driver: Str, dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, roots: Bytes = b"", loc: time.Zone = time.utc(), server_pub_key: Bytes = b"", on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db ! SqlErr uses net.dial
 /// An in memory database, optionally created with `schema` (`;` separated
 /// statements). Needs no capability.
 fn memory(schema: Str = "") -> Db ! SqlErr
@@ -838,4 +843,4 @@ interface DriverCursor[fx: Effects] {
 /// transactions; waiting is a cancellation point), `max_idle` kept open
 /// when unused, each closed after `max_lifetime`. Connects once before it
 /// returns, so a wrong password or host fails here. `on_notice` as open's.
-fn open_driver[fx: Effects](net: Net, d: Driver[fx], dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db[fx] ! SqlErr uses (net.dial, fx)
+fn open_driver[fx: Effects](net: Net, d: Driver[fx], dsn: Str, max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m, max_idle_time: Duration = 0s, on_notice: (fn(Notice) uses sync)? = None, on_trace: (fn(TraceRecord) uses sync)? = None) -> Db[fx] ! SqlErr uses (net.dial, fx)

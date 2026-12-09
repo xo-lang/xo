@@ -4037,6 +4037,7 @@ struct Db {}                                 // handle: copies share the databas
 
 pub fn open(net: Net, driver: Str, dsn: Str,
             max_open: Int = 10, max_idle: Int = 2, max_lifetime: Duration = 30m,
+            max_idle_time: Duration = 0s,                     // Go's DB.SetMaxIdleTime
             roots: Bytes = b"", loc: time.Zone = time.utc(),   // roots: 10.8, 10.10; loc: 10.10
             server_pub_key: Bytes = b"",                      // 10.10
             on_notice: (fn(Notice) uses sync)? = None)                  // 10.12
@@ -4053,7 +4054,9 @@ memory driver performs no I/O and needs no capability; it is what tests use.
 Pooling: `max_open` bounds the operations and open transactions in flight on a
 `Db`; a task over the limit waits (a cancellation point, it gets `Canceled`).
 `max_idle` and `max_lifetime` are passed to the driver (the in memory driver
-ignores them). `max_open` below 1 is `Param`.
+ignores them); a connection idle longer than `max_idle_time` (0 for none) is
+closed instead of reused, as Go's `DB.SetMaxIdleTime`. `max_open` below 1 is
+`Param`.
 
 Every operation on a `Db` or `Tx` declares `uses net.dial`, because the `Db`
 may be network backed. Declaring more than the in memory driver performs is
@@ -4466,7 +4469,8 @@ interface DriverCursor[fx: Effects] {            // the rest of a result on the 
 }
 
 pub fn open_driver[fx: Effects](net: Net, d: Driver[fx], dsn: Str, max_open: Int = 10, max_idle: Int = 2,
-                   max_lifetime: Duration = 30m, on_notice: (fn(Notice) uses sync)? = None) -> Db[fx] ! SqlErr uses (net.dial, fx)
+                   max_lifetime: Duration = 30m, max_idle_time: Duration = 0s,
+                   on_notice: (fn(Notice) uses sync)? = None) -> Db[fx] ! SqlErr uses (net.dial, fx)
 ```
 
 **Column types** (decision 0609, Go's `Rows.ColumnTypes`):
@@ -4502,7 +4506,8 @@ the Go backend a driver bound with `use go` reports none.
   names (a package global). std/sql gives it the pool: `max_open`
   permits (each operation and open transaction holds one; waiting is a
   cancellation point), at most `max_idle` idle connections, each closed
-  once older than `max_lifetime` (on the monotonic clock). An operation
+  once older than `max_lifetime` or idle longer than `max_idle_time` (on
+  the monotonic clock). An operation
   takes an idle connection or connects, runs, and gives it back; a
   connection whose `is_broken` is true is closed instead, and an idle
   one is asked again before it is reused (the MySQL driver then checks
@@ -5016,6 +5021,7 @@ struct PoolStats {
   acquire_count: Int, acquire_time: Duration,
   wait_count: Int, wait_time: Duration, canceled_acquire_count: Int,
   new_conns: Int, max_idle_closed: Int, max_lifetime_closed: Int,
+  max_idle_time_closed: Int,
 }
 enum TraceOp { Connect, Acquire, Release, Query, Exec, Prepare, BatchQuery, Batch, CopyFrom }
 struct TraceRecord {
