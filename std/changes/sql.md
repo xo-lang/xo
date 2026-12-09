@@ -1,3 +1,8 @@
+
+## 2026-12-08: test: NUL bytes and channel_binding outcomes as running rows (task #1719)
+
+- Ported pgconn's TestConnectRejectsNulByteInRuntimeParam (a raw NUL and a %00 in a URI query parameter are both refused before the startup packet) and the parseable half of TestParseConfigChannelBinding (default and explicit prefer, disable), with the documented divergence for require (SCRAM-SHA-256-PLUS is not implemented, so std/sql fails closed; pgconn accepts it) and the invalid value. Both were citations over no running check before.
+
 ## 2026-12-08: fix: the Postgres driver honors connect_timeout (task #1719)
 
 - Found while porting pgconn's TestConnectTimeout: `connect_timeout` was in the driver's key list, so it was kept out of the startup parameters, and then never applied; the dial had no timeout. std.md 10.9 already documented it (seconds, 0 for none).

@@ -2744,6 +2744,25 @@ test "a Conn closed inside a transaction is destroyed, not returned idle (pgxpoo
   }
 }
 
+
+// go: TestConnectRejectsNulByteInRuntimeParam
+test "a NUL byte, raw or as %00, is refused before the startup packet" {
+  expect(config("host=h user=app application_name=x\u{0}user").is_err()) == true
+  expect(config("postgres://app@h/db?application_name=x%00user").is_err()) == true
+}
+
+// go: TestParseConfigChannelBinding
+test "channel_binding: prefer (the default) and disable parse; require fails closed" {
+  expect(config("postgres://app@localhost/db").is_ok()) == true
+  expect(config("postgres://app@localhost/db?channel_binding=prefer").is_ok()) == true
+  expect(config("postgres://app@localhost/db?channel_binding=disable").is_ok()) == true
+  // SCRAM-SHA-256-PLUS is not implemented, and connecting without it would
+  // break the promise the DSN makes: require is refused (pgconn accepts it
+  // against a server that speaks it)
+  expect(config("postgres://app@localhost/db?channel_binding=require").is_err()) == true
+  expect(config("postgres://app@localhost/db?channel_binding=bogus").is_err()) == true
+}
+
 // go: TestConnectTimeout
 test "connect_timeout is a whole number of seconds, 0 for none, and other text is refused" {
   // the dial itself is bounded through net.dial_timeout; std's Net has no
