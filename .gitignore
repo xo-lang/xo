@@ -79,6 +79,11 @@ CLAUDE.local.md
 # a temp path or let these two rules cover the modules that have one
 /internal/goref/cbor/cbor
 /internal/goref/json/json
+/internal/goref/region/region
+/internal/goref/sse/sse
+/internal/goref/ndarray/ndarray
+/internal/goref/simd/simd
+/internal/goref/quant/quant
 # XO_PROF raw CPU profiles (f3c618947a committed one at the root)
 *.xoraw
 
