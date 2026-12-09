@@ -20,15 +20,23 @@ func main() {
 	}
 	switch w {
 	case "add":
+		out := make([]float32, n)
+		for i := 0; i < n; i++ {
+			out[i] = xs[i] + ys[i]
+		}
 		var acc float32
 		for i := 0; i < n; i++ {
-			acc += xs[i] + ys[i]
+			acc += out[i]
 		}
 		fmt.Println(w, int(float64(acc)*8.0))
 	case "mul":
+		out := make([]float32, n)
+		for i := 0; i < n; i++ {
+			out[i] = xs[i] * ys[i]
+		}
 		var acc float32
 		for i := 0; i < n; i++ {
-			acc += xs[i] * ys[i]
+			acc += out[i]
 		}
 		fmt.Println(w, int(float64(acc)*8.0))
 	case "sum":

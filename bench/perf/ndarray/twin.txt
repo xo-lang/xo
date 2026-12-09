@@ -1,6 +1,10 @@
 # twincheck: ndarray: four workloads (none is the setup alone); checksums
 # convert the float sum to an integer. The twin is plain Go loops in the
-# same order the array ops visit elements, with no dependencies.
+# same order the array ops visit elements, with no dependencies, and it
+# does the same work: it preallocates its arrays as main.xo's Lists are
+# preallocated, and add and mul materialize the result array and then sum
+# it, as the Xo program's NdArray add or mul then element loop does (a
+# fused single loop was 1.6x Xo's time doing less work; task #1841).
 - - none
 - - add
 - - mul

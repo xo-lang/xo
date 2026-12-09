@@ -9,8 +9,8 @@ const N = 1048576
 
 fn main(os: Os) uses stdio, env {
   let w = os.env.args().get(0) ?? "none"
-  var xs: List[Float32] = []
-  var ys: List[Float32] = []
+  var xs: List[Float32] = List.with_capacity(N)
+  var ys: List[Float32] = List.with_capacity(N)
   for i in 0..N {
     xs.push(Float32(Float(i % 251) * 0.25 - 31.0))
     ys.push(Float32(Float(i % 97) * 0.125 - 6.0))
