@@ -1,12 +1,12 @@
 kind: interop
 module: binary
 result: pass
-commit: 662b55b4d
-source: 02147b7cb939d66e0697a2161aa78b96c96d22ade23a0fb28e81e1aa120ded1a
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" binary
-measure: Go's encoding/binary go1.26.11 through internal/goref/binary: 20,000 generated cases of the property test (puts, reads, uvarints and varints, cut and overlong input), every answer matched, 2s
+commit: 30d2e406a
+source: 99f81dd8c36831039e201982575cb0559c17302debb88aa1eda740ad9408a2b3
+date: 2026-12-09
+host: darwin/arm64
+command: go run ./scripts/stdproven interop -host "darwin/arm64" binary
+measure: Go's encoding/binary go1.26.11 through internal/goref/binary: 20,000 generated cases of the property test (puts, reads, uvarints and varints, cut and overlong input), every answer matched, 3s
 
 Interop evidence (decision 0769): std/evidence/binary/interop/run.sh, the last 40 lines of its output.
 
