@@ -75,10 +75,11 @@ func e5m2Value(b uint8) float32 {
 	man := bits & 3
 	out := 0
 	if exp == 31 {
-		out = (255 << 23) | (man << 21)
+		m := 0
 		if man != 0 {
-			out |= 1 << 22
+			m = 1 << 22
 		}
+		out = (255 << 23) | m
 	} else if exp != 0 {
 		out = ((exp + 112) << 23) | (man << 21)
 	} else if man != 0 {

@@ -173,10 +173,10 @@ pub fn e5m2_value(b: UInt8) -> Float32 {
   let man = bits & 3
   var out = 0
   if exp == 31 {
-    out = (255 << 23) | (man << 21)
-    if man != 0 {
-      out = out | (1 << 22)
-    }
+    // an E5M2 NaN widens to the canonical quiet NaN whatever its
+    // payload, as ml_dtypes answers it (a payload left in the mantissa
+    // would set the signaling bit's neighbors instead)
+    out = (255 << 23) | (if man != 0 { 1 << 22 } else { 0 })
   } else if exp != 0 {
     out = ((exp + 112) << 23) | (man << 21)
   } else if man != 0 {

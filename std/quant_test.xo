@@ -71,6 +71,11 @@ test "quant: Float8E5M2 exact IEEE values, Inf/NaN, subnormals, and arithmetic" 
   expect(Float(e5m2_value(UInt8(0x7C))).is_inf()) == true
   expect(Float8E5M2.from_bits(UInt8(0x7E)).is_nan()) == true
   expect(Float(e5m2_value(UInt8(0x7E))).is_nan()) == true
+  // every NaN payload widens to the canonical quiet NaN (ml_dtypes),
+  // never a payload left in the mantissa (bytes 0x7D and 0x7F)
+  expect(e5m2_value(UInt8(0x7D)).to_bits()) == UInt32(0x7FC00000)
+  expect(e5m2_value(UInt8(0x7F)).to_bits()) == UInt32(0x7FC00000)
+  expect(e5m2_value(UInt8(0xFD)).to_bits()) == UInt32(0xFFC00000)
 
   // Subnormal: 2^-16 = 0x01; min normal = 2^-14 = 0x04
   expect(e5m2_bits(1.0 / 65536.0)) == UInt8(0x01)
