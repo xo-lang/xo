@@ -44,3 +44,10 @@ dropped the frames the client had not read yet, so the client failed
 after its first message (5 of 5 runs; never on the Mac) and fuzzrot
 reported it as a mismatch with gorilla. A test peer reads until the
 client closes before it returns.
+
+Seen again in a Go reference server (task #1832, 2026-12-08): internal/goref/grpc's
+raw server half closed after its response, then closed at once with the
+client's later frames (grpc-go's RST_STREAM) unread; on host 3 grpc-go lost
+the response and answered Unavailable where the case's answer is Unknown
+(std/grpc seed 419, fuzzrot run 28; the Mac passed). serveConn now reads to
+the client's close (5 s bound) before closing; TestServeConnDrainsBeforeClose.

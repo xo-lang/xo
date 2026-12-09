@@ -30,8 +30,8 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 	"google.golang.org/grpc"
-	_ "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/credentials/insecure"
+	_ "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/status"
 )
@@ -72,8 +72,7 @@ func callAnswer(c callCase) string {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
-		serveCall(conn, c)
+		serveConn(conn, c)
 	}()
 	cc, err := grpc.NewClient("passthrough:///"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -150,6 +149,20 @@ func caseStatus(c callCase) (int, bool) {
 	return 0, false
 }
 
+// serveConn serves c on conn, then reads the client's frames until the
+// client closes (at most 5 s) before closing conn itself: a close with the
+// client's later frames unread (its RST_STREAM after a refused content
+// type, a WINDOW_UPDATE) makes the kernel reset the connection, and Linux
+// drops the response the client had not read yet, so grpc-go answered
+// Unavailable for a call whose answer is Unknown (task #1832; std/grpc's
+// test server reads to the client's END_STREAM for the same reason).
+func serveConn(conn net.Conn, c callCase) {
+	defer conn.Close()
+	serveCall(conn, c)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	io.Copy(io.Discard, conn)
+}
+
 // serveCall writes c over conn as the raw HTTP/2 server cannedserve was: the
 // response to the first stream, whichever server-driven answer arrives
 // first; PINGs are answered.
@@ -202,8 +215,8 @@ func serveCall(conn net.Conn, c callCase) {
 			}
 			fr.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: []byte(buf.String()), EndHeaders: true, EndStream: true})
 			// the write side's FIN before the client's close (its close is
-			// passive then, its port not held in TIME_WAIT, #1588); the full
-			// close comes after, so the client's frames are read
+			// passive then, its port not held in TIME_WAIT, #1588); serveConn
+			// reads the client's frames to its close before the full close
 			if tc, ok := conn.(*net.TCPConn); ok {
 				tc.CloseWrite()
 			}
