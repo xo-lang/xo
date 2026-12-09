@@ -419,6 +419,52 @@ test "a fake server: an AuthSwitchRequest to mysql_native_password, and allowNat
   }
 }
 
+/// A switch to mysql_old_password, a request std/sql refuses (its pre
+/// 4.1 hash is broken; there is no allowOldPasswords).
+fn fk_switch_old(resp: Bytes, c: ServerConn, seq: Int) -> Int ! NetErr {
+  c.write(w.frame(seq, b"\xfemysql_old_password\x00" + b"ABCDEFGHIJKLMNOPQRST" + b"\x00").0)?
+  Ok(seq + 1)
+}
+
+// go: TestAuthSwitchOldPasswordNotAllowed
+test "a fake server: an AuthSwitchRequest to mysql_old_password is refused" {
+  let l = os.net.listen("db.test:3306")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_switch_old, fk_rows_server(false)).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")
+    expect(r.err()) == Some(sql.SqlErr.Conn(msg: "the server asks for mysql_old_password, the pre 4.1 hash, which is broken and not supported"))
+    s.cancel()
+  }
+}
+
+// go: TestAuthFastCleartextPasswordNotAllowed
+test "a fake server: mysql_clear_password as the server's plugin is refused without allowCleartextPasswords" {
+  let l = os.net.listen("db.test:3306")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "mysql_clear_password", fk_sha2_fast, fk_rows_server(false)).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")
+    expect(r.err()) == Some(sql.SqlErr.Conn(msg: "mysql_clear_password sends the password in clear: set allowCleartextPasswords=true"))
+    s.cancel()
+  }
+}
+
+/// A switch to mysql_clear_password.
+fn fk_switch_clear(resp: Bytes, c: ServerConn, seq: Int) -> Int ! NetErr {
+  c.write(w.frame(seq, b"\xfemysql_clear_password\x00").0)?
+  Ok(seq + 1)
+}
+
+// go: TestAuthSwitchCleartextPasswordNotAllowed
+test "a fake server: an AuthSwitchRequest to mysql_clear_password is refused without allowCleartextPasswords" {
+  let l = os.net.listen("db.test:3306")?
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_caps(true), "caching_sha2_password", fk_switch_clear, fk_rows_server(false)).ignore_err("the server stops when the test ends") })
+    let r = sql.open(os.net, "mysql", "app:pw@tcp(db.test:3306)/app?tls=false")
+    expect(r.err()) == Some(sql.SqlErr.Conn(msg: "mysql_clear_password sends the password in clear: set allowCleartextPasswords=true"))
+    s.cancel()
+  }
+}
+
 /// caching_sha2_password's full authentication: 0x04, then the password
 /// over a link the driver must call secure.
 fn fk_sha2_full(resp: Bytes, c: ServerConn, seq: Int) -> Int ! NetErr {
