@@ -1,12 +1,12 @@
 kind: interop
 module: netip
 result: pass
-commit: fce3884ec
-source: 996254b117c8342f1d84a583418190604a69fd9a2a4ccd4c41d2da786eadbcb1
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" netip
-measure: Go's net/netip and net go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/netip parses and answers as Go's net/netip and net), every answer matched, 3s
+commit: 40d83212f
+source: 479661fd491bd928f6d4bea4ce9b205ddeb4fd15c1fea1801936a003bc76b634
+date: 2026-12-09
+host: linux/arm64
+command: go run ./scripts/stdproven interop -host "linux/arm64" netip
+measure: Go's net/netip and net go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/netip parses and answers as Go's net/netip and net), every answer matched, 11s
 
 Interop evidence (decision 0769): std/evidence/netip/interop/run.sh, the last 40 lines of its output.
 
