@@ -37,3 +37,19 @@ and pinned_fair counts every wait from the program's start. All 8 spinners
 then ran 12,900 to 15,900 rounds with worst waits of 156 to 323 ms.
 Lesson: a starvation test must time from a shared start, or a task that
 never ran looks fine.
+
+## Rejected alternatives: loop polls back on (2026-12-09)
+
+Two further changes were measured and turned down (owner, xw ask #820 and
+decision #821: neither, ADR 0318 stands); do not retry them for this
+fault:
+
+- B, keeping the loop poll in loops that make a call under async
+  preemption (an `XO_PASSES=+call_polls` prototype): host 1 `xo bench
+  --ab` on top of the fix cost sort 1.037 (1.026 to 1.049), words 1.039,
+  trees 1.031, over ADR 0318's 2% bar.
+- C, explicit polls in the runtime's file and mmap loops: not needed.
+  With the find_work fix alone (30d2e406a7) the 64-task std/mmap stress
+  ran clean on host 2 (2 runs of 3 minutes at load 58 to 65, no XO-F005).
+  A task can still run unbroken in runtime code; that is a fairness
+  question, not a fault.
