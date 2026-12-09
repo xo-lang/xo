@@ -1,5 +1,14 @@
 # std/http changes
 
+## 2026-12-08: fix: an HTTP/2 client request refused by the server's TLS alert reports the alert again (task #1822)
+
+- Kind: fix
+- Commit: this push
+- Found by: public full.yml run 48169871027 (golden tls_mtls failed on every backend), reproduced on the Mac; bisected to 4d00e128ed (HTTP/2 client multiplexing, task #1724)
+- Go reference: net/http's Transport, which returns the TLS alert ("remote error: tls: certificate required") of a refused mTLS client
+- Change: a shared HTTP/2 connection that failed on a TLS alert ends its streams with the alert (hclient.h2_end_shared reads it as the unshared h2_end does); since 4d00e128ed they ended "http2: client connection lost". Fix by xo-lang-1 (hunk of its #1822 diff), applied and tested by xo-lang-2
+- Test: golden tls_mtls (RequireAndVerify: no cert, other CA, no clientAuth) fails at 4d00e128ed and on main before this push, passes after
+
 ## 2026-12-08: test: net/http request, response, header, transfer and proxy tests, and x/net/http2's API tests (task #1812)
 
 - Kind: test

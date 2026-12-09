@@ -2245,6 +2245,12 @@ pub fn h2_end_shared(r: rthttp.CResp, res: Int, why: Str, retry: Bool) {
   let a = rec(r)
   let x = ld(a, R_H2)
   let pc = ld(x, X_PC)
+  // the server's TLS alert, when the connection failed on one (task
+  // #1822: an mTLS refusal read by a shared connection's owner showed as
+  // "http2: client connection lost"), as h2_end gives it; read before the
+  // connection is given back
+  let tls = if pc != 0 { ld(pc + P_C, C_TLS) } else { 0 }
+  let al = if !retry && res != CC_OK && res != CC_TIMEOUT && res != CC_CANCELED && tls != 0 { tlsio.alert(tls) } else { "" }
   st(x, X_PC, 0)
   if ld(x, X_SHARED) == 1 {
     shared_done(pc, true)
@@ -2258,7 +2264,7 @@ pub fn h2_end_shared(r: rthttp.CResp, res: Int, why: Str, retry: Bool) {
     st(a, R_BODY_N, 0)
     st4(a, R_RETRY, 1)
   } else {
-    finish(a, res, why, "")
+    finish(a, res, why, al)
   }
   st(a, R_H2, 0)
   exchange_free(x)
