@@ -90,6 +90,20 @@ test "autodiff: derive bwd_rmsnorm from pure-Xo forward AST and fuse reductions"
   // Verify wave fusion: exactly two `for (uint d = lid;` loops in bwd MSL (1 fused reduction + 1 epilogue)
   expect(msl_bwd.split("for (uint d = lid;").len() - 1) == 2
   expect(glsl_bwd.split("for (uint d = lid;").len() - 1) == 2
+
+  // task #1839: a forward row of D % 4 == 0 floats goes through float4
+  // loads, partial sums and stores (one uniform branch), the same two
+  // loops as the scalar path, backward too (parity bar 5e-7 backward,
+  // xo-ai's xw message #96; 3e-7 forward); GLSL keeps one float a lane
+  expect(msl_fwd.split("if ((D & 3u) == 0u) {").len() - 1) == 1
+  expect(msl_fwd.split("for (uint d4 = lid; d4 < (D >> 2); d4 += tg_w)").len() - 1) == 2
+  expect(msl_fwd.contains("((device const float4 *)(x + base))[d4]")) == true
+  expect(msl_fwd.contains("((device float4 *)(")) == true
+  expect(msl_bwd.split("for (uint d4 = lid; d4 < (D >> 2); d4 += tg_w)").len() - 1) == 2
+  expect(msl_fwd.contains("float4 acc4_")) == true
+  expect(msl_fwd.contains("((device const float4 *)w)[d4]")) == true
+  expect(glsl_fwd.contains("float4")) == false
+  expect(glsl_fwd.contains("vec4")) == false
 }
 
 test "autodiff: derive bwd_silu elementwise graph generalizes cleanly" {

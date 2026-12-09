@@ -183,11 +183,26 @@ fn emit_scalar_expr(g: TensorGraph, i: Int, t: GpuTarget, scalar_names: Map[Int,
 }
 
 fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, Str], indent: Str, flat_1d: Bool) -> Str {
+  emit_elem_stmt4(g, i, t, scalar_vars, indent, flat_1d, false)
+}
+
+/// emit_elem_stmt; with v4 (MSL, D % 4 == 0) the value is the float4 of
+/// elements 4*d4 to 4*d4+3 (loads through a float4 pointer; a row scalar
+/// in an element op stays a float, which MSL widens).
+fn emit_elem_stmt4(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, Str], indent: Str, flat_1d: Bool, v4: Bool) -> Str {
   let op = g.nodes[i].op
   let rhs = match op {
     ParamTensor(name: pname, ..) => {
       let sh = g.nodes[i].shape
-      if flat_1d {
+      if v4 {
+        if !g.group_sym.is_empty() && sh.dims.len() == 2 {
+          "((device const float4 *)(${pname} + wbase))[d4]"
+        } else if sh.dims.len() == 1 {
+          "((device const float4 *)${pname})[d4]"
+        } else {
+          "((device const float4 *)(${pname} + base))[d4]"
+        }
+      } else if flat_1d {
         "${pname}[idx]"
       } else if !g.group_sym.is_empty() && sh.dims.len() == 2 {
         "${pname}[wbase + d]"
@@ -211,14 +226,23 @@ fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, St
       "(${one} / (${one} + exp(-${vref(g, a, t, scalar_vars)})))"
     }
     Clamp(a: a, lo: lo, hi: hi) => {
-      "clamp(${vref(g, a, t, scalar_vars)}, ${vref(g, lo, t, scalar_vars)}, ${vref(g, hi, t, scalar_vars)})"
+      if v4 {
+        "clamp(float4(${vref(g, a, t, scalar_vars)}), float4(${vref(g, lo, t, scalar_vars)}), float4(${vref(g, hi, t, scalar_vars)}))"
+      } else {
+        "clamp(${vref(g, a, t, scalar_vars)}, ${vref(g, lo, t, scalar_vars)}, ${vref(g, hi, t, scalar_vars)})"
+      }
     }
     ClampGrad(a: a, lo: lo, hi: hi, dc: dc) => {
       let av = vref(g, a, t, scalar_vars)
       let lv = vref(g, lo, t, scalar_vars)
       let hv = vref(g, hi, t, scalar_vars)
       let dv = vref(g, dc, t, scalar_vars)
-      "(((${av} >= ${lv}) && (${av} <= ${hv})) ? ${dv} : ${c_lit_or_float("0.0", t)})"
+      if v4 {
+        // select(f, t, c) is c ? t : f per lane
+        "select(float4(0.0f), select(float4(0.0f), float4(${dv}), float4(${av}) <= float4(${hv})), float4(${av}) >= float4(${lv}))"
+      } else {
+        "(((${av} >= ${lv}) && (${av} <= ${hv})) ? ${dv} : ${c_lit_or_float("0.0", t)})"
+      }
     }
     Add(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} + ${vref(g, b, t, scalar_vars)})"
     Sub(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} - ${vref(g, b, t, scalar_vars)})"
@@ -226,9 +250,16 @@ fn emit_elem_stmt(g: TensorGraph, i: Int, t: GpuTarget, scalar_vars: Map[Int, St
     Div(a: a, b: b) => "(${vref(g, a, t, scalar_vars)} / ${vref(g, b, t, scalar_vars)})"
     SelectNonZero(cond_id: cid, t: tv, f: fv) => {
       let cv = emit_scalar_expr(g, cid, t, scalar_vars)
-      "((${cv} != 0u) ? ${vref(g, tv, t, scalar_vars)} : ${vref(g, fv, t, scalar_vars)})"
+      if v4 {
+        "((${cv} != 0u) ? float4(${vref(g, tv, t, scalar_vars)}) : float4(${vref(g, fv, t, scalar_vars)}))"
+      } else {
+        "((${cv} != 0u) ? ${vref(g, tv, t, scalar_vars)} : ${vref(g, fv, t, scalar_vars)})"
+      }
     }
     TileMatmul(..) => c_lit_or_float("0.0", t)
+  }
+  if v4 {
+    return "${indent}float4 v_${i} = ${rhs};\n"
   }
   "${indent}float v_${i} = ${rhs};\n"
 }
@@ -670,8 +701,35 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     }
   }
 
+  if target.is_msl {
+    // a row of D floats, 16-byte aligned when D % 4 == 0 (base = row * D):
+    // float4 loads and stores then, one float a lane otherwise (task #1839;
+    // D is the same for every thread of the dispatch, so the barriers of
+    // wg_fn stay uniform)
+    sb.write("  if ((D & 3u) == 0u) {\n")
+    emit_row_body(sb, g, target, waves, max_w, wg_fn, wg_max_fn, outs, onames, true, "  ")
+    sb.write("  } else {\n")
+    emit_row_body(sb, g, target, waves, max_w, wg_fn, wg_max_fn, outs, onames, false, "  ")
+    sb.write("  }\n")
+  } else {
+    emit_row_body(sb, g, target, waves, max_w, wg_fn, wg_max_fn, outs, onames, false, "")
+  }
+  sb.write("}\n")
+  sb.freeze()
+}
+
+/// The body of a row kernel: wave by wave, the fused reduction loops and
+/// the row scalars, then the epilogue that writes the outputs. With v4
+/// (MSL, D % 4 == 0) each lane takes 4 consecutive floats an iteration as
+/// a float4 (load, element ops, partial sums), the 4 partials summed (or
+/// maxed) before the simdgroup reduction. ind indents every line.
+fn emit_row_body(var sb: StrBuilder, g: TensorGraph, target: GpuTarget, waves: List[Int], max_w: Int, wg_fn: Str, wg_max_fn: Str, outs: List[Int], onames: List[Str], v4: Bool, ind: Str) {
   var scalar_vars: Map[Int, Str] = {}
   var emitted_scalars: Set[Int] = #{}
+  let loop_head = if v4 { "${ind}  for (uint d4 = lid; d4 < (D >> 2); d4 += tg_w) {\n" } else {
+    let step = if target.is_msl { "tg_w" } else { "64u" }
+    "${ind}  for (uint d = lid; d < D; d += ${step}) {\n"
+  }
 
   // Emit wave-by-wave: wave `w` runs all `SumLast` and `MaxLast` nodes in
   // `wave == w + 1` in one fused loop, followed by row-scalar expressions ready at `w + 1`.
@@ -699,11 +757,14 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
         } else {
           c_lit_or_float("0.0", target)
         }
-        sb.write("  float acc_${sid} = ${init_val};\n")
+        if v4 {
+          sb.write("${ind}  float4 acc4_${sid} = float4(${init_val});\n")
+        } else {
+          sb.write("${ind}  float acc_${sid} = ${init_val};\n")
+        }
       }
       let need_in = collect_needed_before(g, red_inputs, true, emitted_scalars)
-      let step = if target.is_msl { "tg_w" } else { "64u" }
-      sb.write("  for (uint d = lid; d < D; d += ${step}) {\n")
+      sb.write(loop_head)
       for (i, _nd) in g.nodes.indexed() {
         if !need_in[i] || emitted_scalars.contains(i) {
           continue
@@ -711,24 +772,40 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
         if is_scalar_value(g, i, emitted_scalars) {
           continue
         }
-        sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    ", false))
+        sb.write(emit_elem_stmt4(g, i, target, scalar_vars, "${ind}    ", false, v4))
       }
       for (k, sid) in red_nodes.indexed() {
         let iv = vref(g, red_inputs[k], target, scalar_vars)
-        if red_is_max[k] {
-          sb.write("    acc_${sid} = max(acc_${sid}, ${iv});\n")
+        if v4 {
+          if red_is_max[k] {
+            sb.write("${ind}    acc4_${sid} = max(acc4_${sid}, float4(${iv}));\n")
+          } else {
+            sb.write("${ind}    acc4_${sid} += ${iv};\n")
+          }
+        } else if red_is_max[k] {
+          sb.write("${ind}    acc_${sid} = max(acc_${sid}, ${iv});\n")
         } else {
-          sb.write("    acc_${sid} += ${iv};\n")
+          sb.write("${ind}    acc_${sid} += ${iv};\n")
         }
       }
-      sb.write("  }\n")
+      sb.write("${ind}  }\n")
+      if v4 {
+        for (k, sid) in red_nodes.indexed() {
+          let a = "acc4_${sid}"
+          if red_is_max[k] {
+            sb.write("${ind}  float acc_${sid} = max(max(${a}.x, ${a}.y), max(${a}.z, ${a}.w));\n")
+          } else {
+            sb.write("${ind}  float acc_${sid} = (${a}.x + ${a}.y) + (${a}.z + ${a}.w);\n")
+          }
+        }
+      }
       for (k, sid) in red_nodes.indexed() {
         let sv = "s_${sid}"
         let rfn = if red_is_max[k] { wg_max_fn } else { wg_fn }
         if target.is_msl {
-          sb.write("  float ${sv} = ${rfn}(acc_${sid}, s_red, lid, lane, sidx, n_sg);\n")
+          sb.write("${ind}  float ${sv} = ${rfn}(acc_${sid}, s_red, lid, lane, sidx, n_sg);\n")
         } else {
-          sb.write("  float ${sv} = ${rfn}(acc_${sid});\n")
+          sb.write("${ind}  float ${sv} = ${rfn}(acc_${sid});\n")
         }
         scalar_vars[sid] = sv
         emitted_scalars.add(sid)
@@ -739,7 +816,7 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
       if waves[i] == w + 1 && !emitted_scalars.contains(i) && is_scalar_value(g, i, emitted_scalars) {
         let sv = "s_${i}"
         let expr = emit_scalar_expr(g, i, target, scalar_vars)
-        sb.write("  float ${sv} = ${expr};\n")
+        sb.write("${ind}  float ${sv} = ${expr};\n")
         scalar_vars[i] = sv
         emitted_scalars.add(i)
       }
@@ -748,8 +825,7 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
 
   // Final epilogue pass: compute remaining per-element expressions and write all output buffers.
   let need_out = collect_needed_before(g, outs, true, emitted_scalars)
-  let step_out = if target.is_msl { "tg_w" } else { "64u" }
-  sb.write("  for (uint d = lid; d < D; d += ${step_out}) {\n")
+  sb.write(loop_head)
   for (i, _nd) in g.nodes.indexed() {
     if !need_out[i] || emitted_scalars.contains(i) {
       continue
@@ -757,12 +833,15 @@ pub fn lower_gpu_kernel(g: TensorGraph, target: GpuTarget) -> Str {
     if is_scalar_value(g, i, emitted_scalars) {
       continue
     }
-    sb.write(emit_elem_stmt(g, i, target, scalar_vars, "    ", false))
+    sb.write(emit_elem_stmt4(g, i, target, scalar_vars, "${ind}    ", false, v4))
   }
   for (k, oid) in outs.indexed() {
     let arr = if target.is_msl { onames[k] } else { glsl_safe_buf(onames[k]) }
-    sb.write("    ${arr}[base + d] = ${vref(g, oid, target, scalar_vars)};\n")
+    if v4 {
+      sb.write("${ind}    ((device float4 *)(${arr} + base))[d4] = float4(${vref(g, oid, target, scalar_vars)});\n")
+    } else {
+      sb.write("${ind}    ${arr}[base + d] = ${vref(g, oid, target, scalar_vars)};\n")
+    }
   }
-  sb.write("  }\n}\n")
-  sb.freeze()
+  sb.write("${ind}  }\n")
 }

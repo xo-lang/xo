@@ -108,6 +108,11 @@ pub struct TensorGraph {
   pub out_name: Str = "out"
   pub outputs: List[Int] = []
   pub out_names: List[Str] = []
+  /// A backward graph from derive_vjps. Its float4 rows (task #1839) are
+  /// within 5e-7 of the hand-written kernels, the backward parity bar
+  /// (xo-ai's training tolerances are 1e-5 and 1e-4, its xw message #96);
+  /// forward rows stay within 3e-7
+  pub derived: Bool = false
 }
 
 /// Returns the list of output node IDs for `g` (single-output fallback when `outputs` is empty).
@@ -316,6 +321,7 @@ pub fn simplify_graph(g0: TensorGraph) -> TensorGraph {
     out_name: if !final_names.is_empty() { final_names[0] } else { g.out_name },
     outputs: final_outs,
     out_names: final_names,
+    derived: g.derived,
   }
 }
 
@@ -369,6 +375,7 @@ pub fn derive_vjps(
     fault("autodiff: derive_vjps requires non-empty equal-length wrt_params and out_names")
   }
   var g = TensorGraph{
+    derived: true,
     name: bwd_name,
     row_sym: fwd.row_sym,
     group_sym: fwd.group_sym,
