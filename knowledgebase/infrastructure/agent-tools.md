@@ -468,7 +468,9 @@ yourself.
   for a real release; a dry run must not starve gates): LLVM ones on hosts 3 and 4 (one lane each), the others
   in 2 lanes on host 2, the longest first (the 0.60.0 run took 213
   minutes one leg after another); `CTIER_NOTES=DIR` keeps a dry
-  run's records apart. Last verified: 2026-12-08.
+  run's records apart. A release run skips no golden, and while it runs
+  heavyd keeps its lanes between steps and holds leases over 30 minutes
+  off the pass lanes (offload.md, #1811). Last verified: 2026-12-09.
   A step on host 4 or 3 whose lease heavyd holds
   `CTIER_MOVE_MIN` (30; 0 off) minutes for the Mac's memory (the queue's
   "a memory lease waits for" line) is cancelled and run again on host 2's

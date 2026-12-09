@@ -1558,3 +1558,32 @@ A routine ctier is not urgent (agents' gates still go first, #1454). Run
 a release candidate's tier with `OFF_PRIORITY=1`, or name its leases
 `release-...`. Test: heavyd `TestUrgentLeaseKeepsLane` (three of its cases
 fail at the base). Last verified: 2026-12-08.
+
+## A release run keeps its lanes between steps and holds long leases off (task #1811, 2026-12-09)
+
+The 0.60.1 release ctier (7708bdfaa4, 2026-12-09) waited 2h05m for
+devllvm-3 on host 4 and over 2 hours for corpora-all on host 2, though
+every leg was urgent: a release lane runs its steps one after another,
+and an urgent lease keeps its lane only while it waits. In the seconds
+between one step's end and the next step's arrival, a waiting stdproven
+lease started (on host 2, 11 s before corpora-all queued) and held the
+lane. Its other legs waited 31 to 58 minutes behind long leases that had
+started before the run was queued.
+
+- After an urgent lease ends, heavyd keeps its lane for
+  `HEAVYD_URGENT_GRACE_S` (120; 0: off), until the same session's next
+  lease (or any urgent one) waits there. Test: `TestUrgentLeaseLaneHold`.
+- A `CTIER_RELEASE=1` run writes `~/xo-lead/locks/release-window` ("PID
+  SHA") from its start until its last step ends. While the file names a
+  live PID (and is under 8 hours old), a new lease on a pass lane
+  (`HEAVYD_RELEASE_LANES`, prefix `pass`) whose own limit (`-max`,
+  `OFF_MAX_MIN`) is over `HEAVYD_RELEASE_MAX_MIN` (30) waits, and says
+  why; urgent leases and agents' gates start. Tests: `TestReleaseWindow`,
+  ctier_split_test.sh.
+- A release run skips no golden (lead, 2026-12-09): ctier sets no
+  `XO_GATE_GOLDEN_PASS_SKIP` for it, so neither a cached pass (identical
+  inputs, #1836) nor an identical binary is skipped; keys are still
+  recorded. Gates and the 12-hour tier keep skipping.
+
+Analysis: notes/xo-lang-1/t1811/ctier-0601-timing.md. Last verified:
+2026-12-09.
