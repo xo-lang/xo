@@ -2258,7 +2258,7 @@ test "a fake server: a numeric parameter echoed back decodes to the text sent" {
   }
 }
 
-// go: TestDateCodec
+// go: TestDateCodec TestDateCodecEncodeText TestDateCodecTextEncode TestDateScanRoundTrip TestDateScanTextFormat
 test "a fake server: a date parameter echoed back decodes to the text sent" {
   let l = os.net.listen("db.test:5432")?
   let echo: Mutex[List[Bytes]] = Mutex.new([])
@@ -2424,7 +2424,7 @@ test "a fake server: NaN and the infinities of numeric stay their text" {
   }
 }
 
-// go: TestDateCodecDecodeText
+// go: TestDateCodecDecodeText TestDateScanInfinityRoundTrip
 test "a fake server: an infinite date stays its text" {
   let l = os.net.listen("db.test:5432")?
   let echo: Mutex[List[Bytes]] = Mutex.new([])
@@ -2587,13 +2587,14 @@ test "a refused connection string does not print its password" {
 //   TestJSONCodecSQLScannerReceivesByteSlice TestJSONCodecScanNull
 //   TestJSONCodecScanNullToPointerToSQLScanner
 //   TestJSONCodecScanToNonPointerValues TestJSONCodecUnmarshalSQLNull
-// - std/sql declares no DATE (1082) codec: a date reads as its text (the
-//   documented fallback), so date encode, scan and binary rows have no
-//   counterpart:
-//   TestDateCodecDecodeTextInvalid TestDateCodecEncodeText
-//   TestDateCodecScanBinaryRange TestDateCodecTextEncode
-//   TestDateScanInfinityRoundTrip TestDateScanRoundTrip
-//   TestDateScanTextFormat
+// - DATE (1082) text rows run (TestDateCodec and the infinity test above
+//   cite TestDateCodecEncodeText, TestDateCodecTextEncode,
+//   TestDateScanRoundTrip, TestDateScanTextFormat and
+//   TestDateScanInfinityRoundTrip); what remains has no counterpart:
+//   - a binary date row (std decodes text only) and an invalid text, which
+//     std returns to the typed reader as an error rather than the codec's
+//     decoded value: TestDateCodecDecodeTextInvalid,
+//     TestDateCodecScanBinaryRange
 // - std/sql decodes the text format only (bytea parameters alone go
 //   binary):
 //   TestArrayCodecDecodeTextArrayPrefersBinaryFormat
