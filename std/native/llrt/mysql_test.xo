@@ -336,6 +336,7 @@ fn fk_rows_server(eof: Bool) -> fn(Bytes) -> List[Bytes] uses sync {
   }
 }
 
+// go: TestAuthFastCachingSHA256PasswordCached
 test "a fake server: caching_sha2_password's fast path, rows with DEPRECATE_EOF, an exec's counts" {
   let l = os.net.listen("db.test:3306")?
   scope s {
@@ -404,6 +405,8 @@ fn fk_switch_native(resp: Bytes, c: ServerConn, seq: Int) -> Int ! NetErr {
   Ok(seq + 3)
 }
 
+// go: TestAuthSwitchNativePassword
+// go: TestAuthSwitchNativePasswordNotAllowed
 test "a fake server: an AuthSwitchRequest to mysql_native_password, and allowNativePasswords=false" {
   let l = os.net.listen("db.test:3306")?
   scope s {
@@ -500,6 +503,8 @@ fn fk_sha2_rsa(k: rsa.PrivateKey) -> fn(Bytes, ServerConn, Int) -> Int ! NetErr 
   }
 }
 
+// go: TestAuthFastCachingSHA256PasswordFullRSA
+// go: TestAuthFastCachingSHA256PasswordFullRSAWithKey
 test "a fake server: RSA full authentication with the server's key or open's" {
   let k = rsagen.generate(1024, fn(n: Int) -> Bytes uses rand { os.rand.bytes(n) }) ?? fault("rsa key")
   let l = os.net.listen("db.test:3306")?
