@@ -11,9 +11,9 @@ const PATH = "mmap-scaling.tmp"
 fn main(os: Os) uses (fs, clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("pages n=4000000")
-    os.stdio.println("views n=4000000")
-    os.stdio.println("slices n=4000000 guard")
+    os.stdio.println("pages n=500000")
+    os.stdio.println("views n=500000")
+    os.stdio.println("slices n=500000 guard")
     return
   }
   let name = args[0]
@@ -36,35 +36,46 @@ fn build(os: Os, n: Int) uses (fs, stdio) {
   os.fs.write(PATH, b.freeze()).or_fault("write the scaling file")
 }
 
+/// The passes each case makes over the map: one pass at n is far under
+/// stdproven's 10 ms floor (a few microseconds once the map's pages are
+/// faulted in, which the first pass does), so each case repeats it.
+const PASSES = 26000
+
 fn run(os: Os, name: Str, n: Int) -> Int uses (fs, stdio) {
   var m = mmap.open(os.fs, PATH).or_fault(name)
   defer m.close()
-  if name == "views" {
-    var s = 0
-    var off = 0
-    while off < n {
-      let b = m.bytes(off, (n - off).min(4096)).or_fault(name)
-      s += Int(b[0])
-      off += 4096
+  var acc = 0
+  var p = 0
+  while p < PASSES {
+    if name == "views" {
+      var s = 0
+      var off = 0
+      while off < n {
+        let b = m.bytes(off, (n - off).min(4096)).or_fault(name)
+        s += Int(b[0])
+        off += 4096
+      }
+      acc += s
+    } else if name == "slices" {
+      var s = 0
+      var off = 0
+      while off < n {
+        let v = m.slice(off, (n - off).min(4096)).or_fault(name)
+        s += v.len()
+        off += 4096
+      }
+      acc += s
+    } else {
+      var s = 0
+      var off = 0
+      while off < n {
+        let b = m.bytes(off, 1).or_fault(name)
+        s += Int(b[0])
+        off += 4096
+      }
+      acc += s
     }
-    return s & 0xffff
+    p += 1
   }
-  if name == "slices" {
-    var s = 0
-    var off = 0
-    while off < n {
-      let v = m.slice(off, (n - off).min(4096)).or_fault(name)
-      s += v.len()
-      off += 4096
-    }
-    return s & 0xffff
-  }
-  var s = 0
-  var off = 0
-  while off < n {
-    let b = m.bytes(off, 1).or_fault(name)
-    s += Int(b[0])
-    off += 4096
-  }
-  s & 0xffff
+  acc & 0xffff
 }
