@@ -2884,3 +2884,21 @@ test "pgxpool TestTxCopyFrom on a fake server: copy_from in a transaction writes
     s.cancel()
   }
 }
+
+// go: TestConnCopyFrom
+test "pgxpool TestConnCopyFrom on a fake server: a held connection's copy_from writes its rows" {
+  let l = os.net.listen("db.test:5432")?
+  let seen = Atomic.new(0)
+  scope s {
+    s.spawn_background(fn() { fk_serve(l, fk_hello_trust(), fk_copy_ok(seen)).ignore_err("the server stops when the test ends") })
+    let db = sql.open(os.net, "postgres", fk_dsn("db.test:5432"), max_open: 1)?
+    let c = db.conn().or_fault("conn")
+    let idx = Mutex[Int].new(0)
+    let n = c.copy_from("t", ["a", "b"], fn() { fk_two_rows(idx) }).or_fault("copy")
+    c.close()
+    expect(n) == 2
+    expect(seen.get() >= 1) == true
+    expect(db.stats().new_conns) == 1
+    s.cancel()
+  }
+}
