@@ -379,7 +379,7 @@ var tsanNoLines = map[string]bool{"deadlock_real": true}
 var srcLocRE = regexp.MustCompile(` at [A-Za-z0-9_./-]+\.xo:[0-9]+`)
 
 var tsanTimingSkips = map[string]string{
-	"task_budget_thread_cpu": "its ceiling is for the job's uninstrumented CPU time on one thread (env.txt XO_THREADS=1, which this test's thread counts replace); under TSan at the default threads the job alone passed 1 s on the Mac (task #1822); TestGolden and the native goldens check it",
+	"task_budget_thread_cpu": "its budget is 4 times the job's own time measured alone, for one thread (env.txt XO_THREADS=1); under TSan at the default thread count, with 16 instrumented siblings spinning, the job's CPU time passed it (task #1822, 2026-12-08: TestGoldenTasks at XO_THREADS=\"\" exceeded cpu, at 1 and 2 within), while the native build stays within at the default count and at 4, 8 and 30 threads (5 of 5 each); TestGolden checks it",
 	"busy_timers":            "the 200 ms wake bound is for the uninstrumented scheduler (natively 0 to 36 ms late at 2 threads); TestGolden and the native goldens check it",
 	"fair_pairs":             "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
 }

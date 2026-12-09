@@ -3,14 +3,16 @@ use std/http
 // Empty CONTINUATION frames that do not end a header block cost the
 // HTTP/2 server nothing more than reading them, whatever is already
 // waiting (Lang 2's review of the GO-2023-1571 fix; Go's hpack
-// Decoder.Write returns at once on an empty write): 150000 of them after
-// 800 KB of a field's value, then the rest of the block, answered within
-// 3 s, and the request still answered. Before the fix each empty frame
-// cost a pass over what waited: 50000 of them took 2.2 s on an M-series
-// Mac, so 150000 take about 6.6 s there and longer on a slower machine.
-// (Until task #1822 it was 50000 within 1 s, which GitHub's loaded 4-core
-// arm64 runner missed with the fix in.) An empty HEADERS frame still
-// opens its block.
+// Decoder.Write returns at once on an empty write). The same 50000 empty
+// frames are sent behind 16 KB of a field's value and behind 800 KB, in
+// turn three times; with the fix both take about as long, and the guard
+// is that the least of the second is under 8 times the least of the
+// first (at least 50 ms). Before the fix each empty
+// frame cost a pass over what waited: with it reverted, about 20 ms
+// behind 16 KB and 2.4 s behind 800 KB on the Mac Studio (task #1822). A ratio in one run holds on a loaded runner, where a
+// fixed time did not (50000 within 1 s until task #1822 failed on GitHub's
+// loaded 4-core arm64 runner with the fix in). Each block then ends and
+// its request is answered. An empty HEADERS frame still opens its block.
 
 fn frame(ty: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
   let n = payload.len()
@@ -57,19 +59,19 @@ fn int7(v: Int) -> Bytes {
   b.freeze()
 }
 
-fn main(os: Os) ! {
-  let pre = 800000
-  let empties = 150000
-  let total = 900000
-  var r = http.router()
-  r.handle("GET /x", fn(_req) { http.text(200, "ok") })
-  let srv = http.server(os.net.listen("127.0.0.1:0")?, r).with_protocols(#{http.Protocol.Http1, http.Protocol.UnencryptedHttp2})
+/// Opens a connection to addr, sends a HEADERS frame whose field value
+/// is pre + 100000 bytes, pre of them, then empties empty CONTINUATION
+/// frames, then the rest with END_HEADERS; the answer on stream 1
+/// (headers, rst, goaway or timeout) and the time from the first empty
+/// frame to it.
+fn flood(os: Os, addr: Str, pre: Int, empties: Int) -> (Str, Duration) ! {
+  let total = pre + 100000
+  let c = os.net.dial(addr)?
+  c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?
+  c.write(frame(4, 0, 0, b""))?
+  let got = Mutex.new(b"")
+  var out = ("", 0s)
   scope s {
-    s.spawn_background(fn() { srv.serve().or_fault("serve") })
-    let c = os.net.dial(srv.addr())?
-    c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?
-    c.write(frame(4, 0, 0, b""))?
-    let got = Mutex.new(b"")
     s.spawn_background(fn() {
       while true {
         match c.read(65536) {
@@ -134,14 +136,53 @@ fn main(os: Os) ! {
         }
         at += 9 + n
       }
-      if os.clock.since(t0) > 30s {
+      if os.clock.since(t0) > 60s {
         done = "timeout"
       }
       os.clock.sleep(1ms)
     }
-    os.stdio.println("result: ${done}")
-    os.stdio.println("within 3 s: ${os.clock.since(t0) < 3s}")
+    out = (done, os.clock.since(t0))
     c.close()
+  }
+  Ok(out)
+}
+
+fn main(os: Os) ! {
+  var r = http.router()
+  r.handle("GET /x", fn(_req) { http.text(200, "ok") })
+  let srv = http.server(os.net.listen("127.0.0.1:0")?, r).with_protocols(#{http.Protocol.Http1, http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    // three rounds, the pair in turn, the least of each (a load spike on
+    // one measurement does not decide; gotchas/fixed-time-bound-under-race.md)
+    var r1 = ""
+    var r2 = ""
+    var small = 60s
+    var big = 60s
+    for _ in 0..3 {
+      let (a, ta) = flood(os, srv.addr(), 16000, 50000)?
+      let (b, tb) = flood(os, srv.addr(), 800000, 50000)?
+      if r1.is_empty() || a != "headers" {
+        r1 = a
+      }
+      if r2.is_empty() || b != "headers" {
+        r2 = b
+      }
+      if ta < small {
+        small = ta
+      }
+      if tb < big {
+        big = tb
+      }
+    }
+    os.stdio.println("result behind 16 KB: ${r1}")
+    os.stdio.println("result behind 800 KB: ${r2}")
+    let floor = if small < 50ms { 50ms } else { small }
+    let ok = big < floor * 8
+    os.stdio.println("behind 800 KB under 8 times behind 16 KB: ${ok}")
+    if !ok {
+      os.stdio.eprintln("behind 16 KB ${small}, behind 800 KB ${big}")
+    }
     // an empty HEADERS (RFC 9113 allows an empty fragment) still opens
     // its block: the CONTINUATION after it, carrying every field and
     // END_HEADERS, makes a request that is answered

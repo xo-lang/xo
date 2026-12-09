@@ -1,6 +1,7 @@
 exit 0
 --- stdout
-result: headers
-within 3 s: true
+result behind 16 KB: headers
+result behind 800 KB: headers
+behind 800 KB under 8 times behind 16 KB: true
 empty HEADERS then CONTINUATION: headers
 --- stderr

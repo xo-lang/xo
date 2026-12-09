@@ -45,3 +45,17 @@ ends exactly, which inflates the same blocks but skips the walk under
 test: `walk < base * 3 + 20ms`, five rounds in turn, the least of each.
 Mac Studio: 10.7 against 6.8 ms, `--race` 184 against 110 ms; the
 rebuild planted back 234 against 6.6 ms, `--race` 3.7 s against 109 ms.
+
+**Again, two LLVM goldens (task #1822, 2026-12-08).** GitHub's loaded
+4-core arm64 runner (public full run 48169871027) failed
+`http_h2_empty_continuation` (50000 empty CONTINUATION frames within 1 s)
+and `task_budget_thread_cpu` (a 250 ms cpu budget). Raising the numbers
+(f131dbed71) only moved them. The goldens now measure in the run:
+the HTTP/2 one sends the same 50000 frames behind 16 KB and behind
+800 KB, in turn three times, and wants the least of the second under 8
+times the least of the first (at least 50 ms); the budget one times its
+job alone first and budgets 4 times that (at least 100 ms), against the
+about 17 times wall charging would take. Mac Studio: both pass 6 of 6
+and 5 of 5; with the CONTINUATION fix reverted 17 ms against 2.3 s
+(fails 6 of 6); with the budget charged on the monotonic clock and no
+carry across yields (pre ADR 0805) "exceeded cpu" 5 of 5.
