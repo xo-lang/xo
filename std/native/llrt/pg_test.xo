@@ -585,6 +585,15 @@ fn fk_notify_server(kind: Str, body: Bytes) -> Bytes {
   fk_complete("SELECT 0") + fk_ready()
 }
 
+// Not planned, with the missing piece named: pgconn's OnNotification
+// callback. std keeps each notification on the connection for
+// wait_notification (the test below), so one that arrives during another
+// call is kept, not handed to a callback: TestConnOnNotification.
+// pgconn's OnPgError (returning false closes the connection) has no
+// counterpart: an error is the call's SqlErr and the driver decides
+// whether the connection stays: TestConnOnPgError,
+// TestConnOnPgErrorClosesConnection.
+
 test "pgx TestListenNotifySelfNotification and TestConnOnNotice: a notification read during another call is kept, one after ReadyForQuery too, and notices reach on_notice in order" {
   let l = os.net.listen("db.test:5432")?
   let got: Mutex[List[sql.Notice]] = Mutex.new([])
@@ -2480,6 +2489,21 @@ test "a refused connection string does not print its password" {
 //   - no min/max_protocol_version fields: TestParseConfigProtocolVersion
 //   - channel_binding: disable and prefer are accepted, require is refused
 //     (SCRAM-SHA-256-PLUS is not implemented): TestParseConfigChannelBinding
+
+// Not planned, with the missing piece named: pgconn's connection-level
+// API that std/sql's DriverConn does not carry:
+//   - no command tag text (std's ExecResult has rows_affected and
+//     last_insert_id): TestCommandTag
+//   - no EscapeString (parameters are always bound, never interpolated):
+//     TestConnEscapeString
+//   - no per-connection user data: TestConnCustomData
+//   - a connection is used by one task at a time, so no locking of its
+//     own: TestConnLocking
+//   - no CheckConn: the pool asks is_broken: TestConnCheckConn
+//   - no pgconn Config struct to copy or compare (std's config is the
+//     connection string's fields): TestConfigCopyReturnsEqualConfig,
+//     TestConfigCopyOriginalConfigDidNotChange,
+//     TestConfigCopyCanBeUsedToConnect, TestConfigError
 
 // Not planned, with the missing piece named: std/sql has no Context; a
 // call is cancelled by its task (task.with_timeout or the task's own
