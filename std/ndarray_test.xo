@@ -274,7 +274,7 @@ test "a float32 sum stays linear (scaling guard: sum)" {
   }
   let start = os.clock.now()
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    let a = ndarray.from_list(xs, [xs.len()]).map_err(fn(e) { e })?
+    let a = from_list(xs, [xs.len()]).map_err(fn(e) { e })?
     Int(a.sum()) & 0xffff
   })
   expect(r.is_ok()) == true
