@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (arm64, task #1871): std/simd's `blend_f32` (and `add_f32`, `sub_f32`, `scale_f32`) loads its two weights once per 16 outputs instead of 8 times; the assembler encodes `fmul` by a single-precision lane.
 - Perf (runtime, task #1865): `Float32.from_bits` widens with the CPU's convert for every value but a NaN (std/quant's E4M3 and E5M2 decoding spent most of its time in the software widening), and `View.at` inlines into every loop of a function (its bounds fault's message kept it a call per element past a function's eighth loop, as in std/simd's bulk kernels' callers); a signaling NaN still keeps its bits.
 - Perf (prelude, task #1869): `view_of` shares a packed List's elements instead of copying them on native targets (a later write to the list copies the list, never the view), and `std/mmap.open` maps a file without its two stat calls.
 - Fix (std/quant, task #1841): `e5m2_value` left the payload of an E5M2 NaN in the binary32 mantissa, so bytes 0x7D and 0x7F decoded to 0x7FE00000 and not the canonical quiet NaN 0x7FC00000 that ml_dtypes 0.5.4 answers. Every E5M2 NaN now widens to the canonical quiet NaN; the sign bit is kept.

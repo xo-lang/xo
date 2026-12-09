@@ -420,6 +420,11 @@ const ENCODINGS: List[(Str, Int)] = [
   ("pmull v1.1q, v2.1d, v3.1d", 0x0ee3e041),
   ("pmull2 v1.1q, v2.2d, v3.2d", 0x4ee3e041),
   ("umov x1, v2.d[1]", 0x4e183c41),
+  // fmul by element, four Float32 lanes (task #1871; as -arch arm64)
+  ("fmul v30.4s, v30.4s, v29.s[0]", 0x4f9d93de),
+  ("fmul v31.4s, v31.4s, v29.s[1]", 0x4fbd93ff),
+  ("fmul v1.4s, v2.4s, v17.s[2]", 0x4f919841),
+  ("fmul v1.4s, v2.4s, v17.s[3]", 0x4fb19841),
   ("umov x1, v2.d[0]", 0x4e083c41),
   ("aese v1.16b, v2.16b", 0x4e284841),
   // cpu.sha256_block (decision 0231), as clang assembles them

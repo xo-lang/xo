@@ -3364,10 +3364,14 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
     }
     "rt.f32_blend16" => {
       let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2)), g.word(g.f.arg(x.args, 3))]
-      var t: List[Str] = []
+      // the weights once (task #1871): [w0, w1, w1, w1] from byte 12 of
+      // [w0 x4, w1 x4], each product by lane; the same multiplies and
+      // add in the same order as reloading both vectors per 4 outputs
+      // (16 weight loads per 16 outputs, now 1)
+      var t: List[Str] = ["ldr q29, [$u3, #12]"]
       for k in 0..4 {
         let o = if k == 0 { "" } else { ", #${k * 16}" }
-        t = t + ["ldr q29, [$u3]", "ldr q30, [$u1${o}]", "fmul v30.4s, v30.4s, v29.4s", "ldr q29, [$u3, #16]", "ldr q31, [$u2${o}]", "fmul v31.4s, v31.4s, v29.4s", "fadd v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
+        t = t + ["ldr q30, [$u1${o}]", "fmul v30.4s, v30.4s, v29.s[0]", "ldr q31, [$u2${o}]", "fmul v31.4s, v31.4s, v29.s[1]", "fadd v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
       }
       t.push("mov $d0, #0")
       g.set(v, [g.def1(false, t.join("\n"), us)])

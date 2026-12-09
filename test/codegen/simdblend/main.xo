@@ -1,0 +1,20 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): std/simd's
+// blend_f32 (add_f32, sub_f32 and scale_f32 call it) loads its two
+// weights once per 16 outputs on arm64, as [w0, w1, w1, w1] from byte 12
+// of the [w0 x4, w1 x4] pair, and multiplies by lane (task #1871: each of
+// the 4 blocks reloaded both weight vectors, 8 loads per 16 outputs where
+// 1 does). The same multiplies and add in the same order, nothing fused.
+use std/simd
+
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  for i in 0..40 {
+    xs.push(Float32(Float(i)))
+  }
+  let v = view_of(xs)
+  let s = simd.add_f32(v, v)
+  os.stdio.println("${s.at(39)}")
+}
+
+// func simd.blend_f32
+// arm64: "ldr q29, \[x[0-9]+, #12\]" "fmul v30\.4s, v30\.4s, v29\.s\[0\]" "fmul v31\.4s, v31\.4s, v29\.s\[1\]" -"ldr q29, \[x[0-9]+\]" -"ldr q29, \[x[0-9]+, #16\]" -"fmla"

@@ -1589,6 +1589,17 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
         }
         return base4 | (y * 0x10000) | (x * 32) | d
       }
+      // fmul by element, four Float32 lanes: vD.4s, vN.4s, vM.s[i] (task
+      // #1871: std/simd's blend multiplies each block by a weight lane)
+      if m == "fmul" && d >= 0 && x >= 0 && y >= 0 && ad == "4s" && ax == "4s" && ay is "s[0]" | "s[1]" | "s[2]" | "s[3]" {
+        let i = match ay {
+          "s[0]" => 0
+          "s[1]" => 1
+          "s[2]" => 2
+          _ => 3
+        }
+        return 0x4f809000 | ((i & 1) * 0x200000) | ((y & 15) * 0x10000) | ((y >> 4) * 0x100000) | ((i >> 1) * 0x800) | (x * 32) | d
+      }
       if m is "fmax" | "fmin" {
         return -1
       }
