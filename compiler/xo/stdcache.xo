@@ -967,10 +967,10 @@ fn std_edited_source(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmo
 /// code comes from std's object. facts are the variants' .stdf files.
 /// None (the full code set) when a record or tree is missing, a record's
 /// file maps to no module of src, or the set is src itself.
-fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]? {
+fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> Result[List[Str], Str] {
   let tree = std_tree_lines(os, ctx, ctx.std)
   if tree.is_empty() || facts.is_empty() {
-    return None
+    return Err("no std tree or no stored variant")
   }
   var now: Set[Str] = #{}
   for l in tree.split("\n") {
@@ -984,11 +984,11 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]
     let base = f.trim_suffix(".stdf")
     let got = match os.fs.read_text("${base}.tree") {
       Ok(t) => t
-      Err(_) => return None
+      Err(_) => return Err("no ${base}.tree")
     }
     let rec = match os.fs.read_text("${base}.inl") {
       Ok(t) => t
-      Err(_) => return None
+      Err(_) => return Err("no inline record ${base}.inl")
     }
     prune.mark_used_within(os.fs, os.clock, "${base}.inl", BACKEND_TOUCH)
     recs.push(rec)
@@ -1008,7 +1008,7 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]
     }
   }
   if tops.is_empty() {
-    return None
+    return Err("no std file changed since the stored variant")
   }
   var set: Set[Str] = #{}
   for m in src {
@@ -1029,15 +1029,18 @@ fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]
       if !src.contains(m) {
         // a file of no module this build checks from source: std's
         // object holds its code, which may have inlined the edit
-        return None
+        return Err("${parts[0]} (${m}, in std's object) inlined ${parts[1]}")
       }
       set.add(m)
     }
   }
-  if set.is_empty() || set.len() >= src.len() {
-    return None
+  if set.is_empty() {
+    return Err("no module to build")
   }
-  Some(set.to_list().sort())
+  if set.len() >= src.len() {
+    return Err("all ${src.len()} source module(s) inline the edit: ${set.to_list().sort().join(" ")}")
+  }
+  Ok(set.to_list().sort())
 }
 
 /// The module path of an inline record's source file (std/NAME.xo,

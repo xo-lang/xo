@@ -749,17 +749,68 @@ fn set_inl_key(var g: ssa.Func, keys: List[Str], fi: Int) {
   }
 }
 
+/// The files a constant's clone counts for (inline_file_deps): its
+/// callers' files, through callers that are clones themselves.
+fn spec_owner_files(m: ssa.Module, callers: Map[Str, Set[Int]], name: Str) -> Set[Str] {
+  var out: Set[Str] = #{}
+  var seen: Set[Str] = #{name}
+  var work = [name]
+  while !work.is_empty() {
+    let n = work.pop() ?? ""
+    for j in callers.get(n) ?? #{} {
+      let g = m.funcs[j]
+      if g.name.contains("#spec") {
+        if !seen.contains(g.name) {
+          seen.add(g.name)
+          work.push(g.name)
+        }
+      } else {
+        out.add(g.file)
+      }
+    }
+  }
+  out
+}
+
 /// The inline record std's variant keeps (decision 0780): per source
 /// file, the other files whose
 /// functions its functions can inline (the inlinable names of their name
 /// closures) or call as generic instances; one line per file, FILE then a
-/// tab and the files joined by commas, sorted.
+/// tab and the files joined by commas, sorted. A constant's clone
+/// (`callee#specN`) counts for its callers' files, not the callee's.
 pub fn inline_file_deps(m: ssa.Module, jobs: Int) -> Str {
   let st = inline_state_jobs(m, jobs)
+  // a clone for a call site's constant (`callee#specN`, decision 0368)
+  // exists for its callers: it holds their closure or literal, so its
+  // inlines are theirs. Under the callee's file (std/native/prelude.xo,
+  // in std's object, for every list_map of a closure) an edit of the
+  // closure's file took the full code set (task #1817)
+  // (a clone's clone, list_map's calling list_map_sized's, counts for
+  // the outer clone's callers)
+  var spec_callers: Map[Str, Set[Int]] = {}
+  for (j, g) in m.funcs.indexed() {
+    if g.file.is_empty() {
+      continue
+    }
+    for s in st.sums[j].names {
+      if s.contains("#spec") && s != g.name {
+        var cs = spec_callers.get(s) ?? #{}
+        cs.add(j)
+        spec_callers[s] = cs
+      }
+    }
+  }
   var deps: Map[Str, Set[Str]] = {}
   for (i, f) in m.funcs.indexed() {
     if f.file.is_empty() {
       continue
+    }
+    var owners: Set[Str] = #{}
+    if f.name.contains("#spec") {
+      owners = spec_owner_files(m, spec_callers, f.name)
+    }
+    if owners.is_empty() {
+      owners.add(f.file)
     }
     for s in name_closure(st, i) {
       if !inlinable(st, s) && !s.contains("[") {
@@ -770,12 +821,16 @@ pub fn inline_file_deps(m: ssa.Module, jobs: Int) -> Str {
         continue
       }
       let g = m.funcs[ci].file
-      if g.is_empty() || g == f.file {
+      if g.is_empty() {
         continue
       }
-      var d = deps.get(f.file) ?? #{}
-      d.add(g)
-      deps[f.file] = d
+      for o in owners {
+        if g != o {
+          var d = deps.get(o) ?? #{}
+          d.add(g)
+          deps[o] = d
+        }
+      }
     }
   }
   var files: List[Str] = []
