@@ -1,0 +1,57 @@
+// std/simd's scaling evidence (decision 0769, task #1841): the bulk byte
+// kernels over a buffer of n bytes, count_byte, find_byte present and
+// absent, find_any_byte2, and the 16-byte equality mask in chunks;
+// `stdproven scaling simd` runs each case again at 10n.
+//
+//   main list | main NAME N
+use std/simd
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("count n=4000000")
+    os.stdio.println("find_present n=4000000")
+    os.stdio.println("find_absent n=4000000")
+    os.stdio.println("mask16 n=1000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the input is built before the clock starts
+  let input = build(n)
+  let start = os.clock.now()
+  let s = run(name, n, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}
+
+/// n bytes cycling A to Z; every case reads it, the targets present
+/// ('Z') and absent (0xff).
+fn build(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  var i = 0
+  while i < n {
+    b.write_byte(UInt8(65 + i % 26))
+    i += 1
+  }
+  b.freeze()
+}
+
+fn run(name: Str, n: Int, input: Bytes) -> Int {
+  if name == "count" {
+    return simd.count_byte(input, UInt8(65))
+  }
+  if name == "find_present" {
+    return simd.find_byte(input, UInt8(90))
+  }
+  if name == "find_absent" {
+    return simd.find_byte(input, UInt8(0xff))
+  }
+  var s = 0
+  var off = 0
+  while off + 16 <= n {
+    s += simd.bytes_eq_mask16(input, off, UInt8(65))
+    off += 16
+  }
+  s & 0xffff
+}

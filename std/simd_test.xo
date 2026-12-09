@@ -4,6 +4,7 @@
 // byte scanning), including edge lengths (0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 73).
 
 use std/binary
+use std/task
 use std/testing
 
 test "Vec4, Vec8, Vec16 generic load, lane, with_lane, store, and round-trip" {
@@ -275,4 +276,31 @@ test "the bulk add, sub and mul kernels answer as gonum's blas32 and the IEEE pr
   }
   let input = Bytes.join([Bytes.from_list([UInt8(op)]), binary.u32_le(n), sr_bytes(xs), sr_bytes(ys)], b"")
   g.expect("elem", input, r.as_bytes().to_hex().bytes().to_hex())
+}
+
+// The scaling evidence's guard case (decision 0769, task #1841): the shape
+// std/evidence/simd/scaling times, at a size its linear path finishes in
+// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
+// counts real CPU time, also under the test's FakeClock), so a quadratic
+// path fails here.
+test "the 16-byte equality mask stays linear (scaling guard: mask16)" {
+  var b = BytesBuilder.with_capacity(300000)
+  var i = 0
+  while i < 300000 {
+    b.write_byte(UInt8(65 + i % 26))
+    i += 1
+  }
+  let input = b.freeze()
+  let start = os.clock.now()
+  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+    var s = 0
+    var off = 0
+    while off + 16 <= input.len() {
+      s += bytes_eq_mask16(input, off, UInt8(65))
+      off += 16
+    }
+    s
+  })
+  expect(r.is_ok()) == true
+  expect(os.clock.now() - start < 2s) == true
 }
