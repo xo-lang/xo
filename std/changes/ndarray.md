@@ -1,5 +1,19 @@
 # std/ndarray changes
 
+## 2026-12-09: perf: a contiguous sum fast path (task #1841)
+
+- Kind: perf
+- Commit: this push
+- Found by: `stdproven perf`'s profile of bench/perf/ndarray: `sum` called `flat_at`, which repeated `numel` and the contiguity check per element (42% of the case's CPU)
+- Go reference: none (the bench twin is Go loops in the same order)
+- Test: bench/perf/ndarray's twincheck, rounds 30 on linux/amd64: sum 1.569 to 1.285 Xo / Go (Xo 10.4 to 8.7 ms, Go 6.6 to 6.7 ms); add and mul 1.19; the results are bit-identical
+- Shipped in: not yet released
+
+`NdArray[Float32].sum` walks a contiguous buffer once instead of calling
+`flat_at` per element, which repeated `numel` and the contiguity check. The
+order and the Float accumulation are unchanged, so the bits are the same.
+The bench's worst case is now its setup ("none", 1.306 Xo / Go).
+
 ## 2026-12-08: test: a Go-reference property (task #1833)
 
 - Kind: test
