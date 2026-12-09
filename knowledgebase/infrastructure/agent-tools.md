@@ -1488,6 +1488,11 @@ Implementation section. Last verified: 2026-11-24.
   two xos' own builds do not; the header line names them. Words split on
   spaces; a name the run sets itself (PATH, HOME, GO*, XO_SEED*, XO_STD,
   the cache and lead variables) is refused (exit 2).
+  PROG is built from each side's own tree: when its files differ between
+  A and B, ab-host prints `ab-host: WARNING: PROG differs between A and
+  B` and the commits (task #1877, 2026-12-09: a REPS argument added in
+  the range read as a 4.6x regression); read it before B/A
+  (gotchas/ab-host-prog-from-each-side.md).
   Its end reaches the agent from xw as `offload ab-host-NAME: pass` (or
   `FAIL rc N`): ab-host.sh records offload.start and offload.end itself,
   in heavyd's lease too, where offload.sh records none (#420,
