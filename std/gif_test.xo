@@ -353,6 +353,40 @@ test "as Go's image/gif TestLoopCount and TestTransparentIndex: loop counts and 
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
+// go: TestEncodeMismatchDelay, TestEncodeZeroGIF
+test "as Go's image/gif TestEncodeZeroGIF and TestEncodeMismatchDelay: encode_all refuses an empty GIF and mismatched lengths" {
+  match encode_all(Gif{frames: [], delay: [], disposal: [], loop_count: -1, width: 0, height: 0, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: must provide at least one image"
+  }
+  let pal = [0xff0000ff, 0x00ff00ff]
+  let a = gt_img(5, 5, pal)
+  let b = gt_img(5, 5, pal)
+  match encode_all(Gif{frames: [a, b], delay: [0], disposal: [], loop_count: -1, width: 5, height: 5, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: mismatched image and delay lengths"
+  }
+  match encode_all(Gif{frames: [a, b], delay: [0, 0], disposal: [0], loop_count: -1, width: 5, height: 5, palette: [], background_index: 0}) {
+    Ok(_) => expect(false) == true
+    Err(e) => expect(e.msg) == "gif: mismatched image and disposal lengths"
+  }
+}
+
+// go: TestEncodePalettes
+test "as Go's image/gif TestEncodePalettes: each frame's palette survives encode_all and decode_all" {
+  let pals: List[List[Int]] = [
+    [0x000000ff, 0x010000ff, 0x020000ff],
+    [0x000000ff, 0x000100ff],
+    [0x000003ff, 0x000002ff, 0x000001ff, 0x000000ff],
+  ]
+  for p in pals {
+    let g = Gif{frames: [gt_img(5, 5, p)], delay: [0], disposal: [], loop_count: -1, width: 5, height: 5, palette: [], background_index: 0}
+    let d = decode_all(encode_all(g).or_fault("encode")).or_fault("decode")
+    expect(d.frames.len()) == 1
+    expect(d.frames[0].palette[0..p.len()]) == p
+  }
+}
+
 test "a large flat image decodes in linear time (scaling guard: decode_flat)" {
   // the wall time too: std code is not polled, so a single slow call
   // into it finished past the budget and still returned Ok
@@ -366,24 +400,22 @@ test "a large flat image decodes in linear time (scaling guard: decode_flat)" {
   expect(os.clock.now() - start < 2s) == true
 }
 
-// The 8 image/gif encoder tests with no row, one reason each (task
-// #1781). xo symbols --dir=std (std/gif): decode, decode_all,
-// decode_config and encode(im, num_colors); there is no EncodeAll.
-// Go's 8 tests all exercise EncodeAll's frames, delays, disposal,
-// loop count, global color model, palettes, zero GIF, cropped
-// sub-images and wrapped images, so there is no std function to call.
-//   // go: TestEncodeAllGo1Dot4  EncodeAll's Go 1.4 compatible output
-//   (one local palette); no EncodeAll
-//   // go: TestEncodeAllGo1Dot5  EncodeAll's Go 1.5 output (a pixel
-//   value equal to the transparent index); no EncodeAll
-//   // go: TestEncodeAllGo1Dot5GlobalColorModel  EncodeAll with a global
-//   color model; no EncodeAll
-//   // go: TestEncodeMismatchDelay  EncodeAll's delays must cover every
-//   frame; no EncodeAll
-//   // go: TestEncodeZeroGIF  EncodeAll with no images; no EncodeAll
-//   // go: TestEncodePalettes  EncodeAll's palettes per frame; no
-//   EncodeAll
-//   // go: TestEncodeCroppedSubImages  EncodeAll with sub-rectangle
-//   frames; no EncodeAll
-//   // go: TestEncodeWrappedImage  EncodeAll with a wrapped color model;
+// The image/gif encoder tests with no row, one reason each (task #1781;
+// reasons corrected by the #1826 audit: std/gif has encode_all, and
+// TestEncodeMismatchDelay, TestEncodeZeroGIF and TestEncodePalettes are
+// rows below).
+//   // go: TestEncodeAllGo1Dot4  compare encode_all's bytes with Go's
+//   testdata golden file for the Go 1.4 encoder; std's encoder is checked
+//   through decode_all against internal/goref/gif in the property test
+//   above, not against those golden bytes
+//   // go: TestEncodeAllGo1Dot5  the Go 1.5 golden bytes (a pixel equal
+//   to the transparent index); same
+//   // go: TestEncodeAllGo1Dot5GlobalColorModel  the Go 1.5 golden bytes
+//   with a global color model; same
+//   // go: TestEncodeCroppedSubImages  nine SubImage windows of a 100 by
+//   100 image, each encoded and compared decoded; std's encode takes
+//   min_x, min_y and stride and TestEncodeNonZeroMinPoint covers the
+//   origin shift, but the nine-window comparison is not ported
+//   // go: TestEncodeWrappedImage  needs Go's testdata/video-001.gif and
+//   averageDelta; no fixture
 //   no EncodeAll

@@ -1,5 +1,13 @@
 # std/gif changes
 
+## 2026-12-08: test: the EncodeAll cites corrected, three rows ported (task #1826)
+
+- Kind: test (audit)
+- Commit: this commit
+- Why: the task #1781 block said std/gif has no EncodeAll; std/gif.xo:59 declares encode_all (std/native/gif.xo:469 implements it) and the module's own tests call it. TestEncodeMismatchDelay, TestEncodeZeroGIF and TestEncodePalettes are ported as rows: encode_all's empty-GIF and mismatched delay/disposal errors, and each frame's palette surviving encode_all and decode_all.
+- Corrected: TestEncodeAllGo1Dot4/1Dot5/1Dot5GlobalColorModel cite their Go testdata golden bytes (the encoder is checked through decode against internal/goref/gif in the property test); TestEncodeCroppedSubImages's nine SubImage windows and TestEncodeWrappedImage's video-001.gif fixture are not ported.
+- Tool: none, test rows only
+
 ## 2026-12-08: test: the 8 EncodeAll tests cited (task #1781)
 
 - Kind: test
