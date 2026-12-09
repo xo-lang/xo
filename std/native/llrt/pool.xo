@@ -1181,8 +1181,8 @@ fn take_local(w: Int) -> Int {
 }
 
 /// The head of w's list of fibers SIGURG preempted (decision 0318: only
-/// this worker runs them), or 0. find_work takes it after the inject
-/// queue: a preempted fiber is behind everything queued, as one the loop
+/// this worker runs them), or 0. find_work takes it first every other
+/// round (task #1862), else after the inject queue: a preempted fiber is behind everything queued, as one the loop
 /// polls preempt goes to the inject queue's tail. Taken before it, CPU
 /// bound fibers past the workers kept every worker's list full, and a
 /// fiber a timer woke on the poller thread (the inject queue) waited for
@@ -1384,11 +1384,38 @@ pub fn find_work(p: Int, w: Int, spinning: Int) -> Int {
       // tasks than workers, each pair keeping its worker busy) came before
       // it, and a 20 ms timer fired 3 to 5 s late on 2 workers with 24 pairs
       let _n = np_poll(p, w, 0)
-      t = sched.rq_get(w)
+      // a fiber SIGURG preempted and the ring take turns first (task
+      // #1862): a pair handing off through direct switches comes back
+      // here once a slice and the round below is rarely reached, so the
+      // preempted fibers first every slice kept a new task in the ring
+      // from ever starting (7 of 8 spinners ran no round in 4 s), and the
+      // ring first every slice kept a preempted one waiting. Which goes
+      // first is a bit of the slice's clock reading (a counter of its own
+      // would be a new worker word), so each does about every other slice.
+      if ((now >> 6) & 1) == 0 {
+        t = take_pinned(w)
+      }
+      if t == 0 {
+        t = sched.rq_get(w)
+      }
       if t == 0 {
         t = inject_pop(p, w)
       }
+      if t == 0 {
+        t = take_pinned(w)
+      }
     }
+  }
+  if t == 0 && (tick & 1) == 0 {
+    // every other round the fibers SIGURG preempted come first (task
+    // #1862): only this worker runs them, and taken only once the ring
+    // and the inject queue were empty they waited while tasks that yield
+    // (a poll, a park) kept those full: a CPU bound task among 64 tasks
+    // reading files on 4 workers waited 14 s, and std/mmap's stress
+    // program faulted XO-F005 when one waited over a minute inside its
+    // deferred close (2026-12-09). Alternating keeps busy_timers' timer
+    // wakes (the inject queue) within a slice or two.
+    t = take_pinned(w)
   }
   if t == 0 {
     t = take_local(w)

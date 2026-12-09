@@ -1,0 +1,93 @@
+// pinned_fair (task #1862): with 4 workers, 32 pairs of tasks handing a
+// value back and forth through channels (each receive parks, each send
+// wakes the other, so the workers' queues are never empty) and 8 CPU bound
+// tasks (preempted once a slice; on the native backends SIGURG pins each
+// to its worker's own list): no CPU bound task waits a second between two
+// rounds of its loop, counted from the program's start, so a task that
+// never ran waits the whole run. find_work took a worker's pinned fibers only once
+// its ring and the inject queue were empty, which the pairs never let
+// happen: a spinner waited 7.9 s of an 8 s run on the Mac, and std/mmap's
+// stress program faulted XO-F005 when a task waited over a minute inside
+// its deferred close (2026-12-09). Serving those first once a slice then
+// left new tasks in the ring unstarted (7 of 8 spinners ran no round in
+// 4 s), which a clock started at each task's first round did not see.
+// The bound is 2 s: a starved spinner waits most of the 4 s run (3.7 to
+// 3.9 s at the base), a served one 0.16 to 0.33 s on the Mac, and the
+// goldens run in parallel on a loaded host. The output does not depend on
+// the timing; PINNED_FAIR_LOG=1 prints each starved spinner's wait. On
+// wasm (one thread, no preemption: a spinner runs until it returns) the
+// spinners run one after another, so it prints false (want_wasm.txt).
+
+fn busy(n: Int) -> Int {
+  var x = 0
+  var i = 0
+  while i < n {
+    x = x.wrapping_mul(31).wrapping_add(i)
+    i += 1
+  }
+  x
+}
+
+fn main(os: Os) {
+  let clock = os.clock
+  let t0 = clock.now()
+  let t_end = t0 + 4s
+  let spins: Mutex[List[(Duration, Int)]] = Mutex.new([])
+  scope s {
+    for _ in 0..32 {
+      let a = Chan[Int].new(0)
+      let b = Chan[Int].new(0)
+      s.spawn(fn() {
+        var k = 0
+        while clock.now() < t_end {
+          a.send(k)
+          k = (b.recv() ?? 0).wrapping_add(busy(200)) & 0xFFFF
+        }
+        a.close()
+      })
+      s.spawn(fn() {
+        while true {
+          match a.recv() {
+            Some(v) => b.send(v + 1)
+            None => break
+          }
+        }
+      })
+    }
+    for _ in 0..8 {
+      s.spawn(fn() {
+        var w = 0ms
+        var sink = 0
+        var last = t0
+        var rounds = 0
+        while true {
+          sink = sink.wrapping_add(busy(20000))
+          rounds += 1
+          let now = clock.now()
+          if now - last > w {
+            w = now - last
+          }
+          last = now
+          if now >= t_end {
+            break
+          }
+        }
+        spins.with(fn(var l) { l.push((w, rounds)) })
+        if sink == 1 {
+          os.stdio.println("")
+        }
+      })
+    }
+  }
+  let l = spins.with_read(fn(m) { m })
+  var starved = 0
+  for (w, r) in l {
+    if w >= 2s {
+      starved += 1
+      if (os.env.get("PINNED_FAIR_LOG") ?? "") != "" {
+        os.stdio.eprintln("starved: waited ${w}, ${r} rounds")
+      }
+    }
+  }
+  os.stdio.println("no CPU bound task starved: ${starved == 0}")
+}
