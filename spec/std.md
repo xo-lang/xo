@@ -386,7 +386,7 @@ A `NumBuf[T]` is its mutable form, move only as `Buf` is.
 ```xo
 fn size_of[T: Packed]() -> Int                       // 2 for Float16, 4 for Float32, 8 for Int
 fn (b: Bytes) view[T: Packed]() -> View[T]           // shares b; a fault when b.len() is not a multiple of T's size
-fn view_of[T: Packed](xs: List[T]) -> View[T]        // one copy today
+fn view_of[T: Packed](xs: List[T]) -> View[T]        // shares the list's elements where a List[T] holds them packed (native targets), else one copy; a later write to the list copies the list, never the view
 fn packed_bytes[T: Packed](xs: List[T]) -> Bytes     // the elements' little endian bytes, one copy
 fn f32_bytes(xs: List[Float32]) -> Bytes             // and f32_list, i32_bytes, i32_list
 fn (v: View[T]) len() -> Int

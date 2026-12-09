@@ -128,3 +128,38 @@ test "many slice views stay linear (scaling guard: slices)" uses (fs, env) {
   expect(r.is_ok()) == true
   expect(os.clock.now() - start < 2s) == true
 }
+
+test "mmap: open maps the whole file in one call, as open_range does (task #1869)" {
+  let fs = os.fs
+  let path = "/tmp/xo_mmap_open_1869.bin"
+  defer { fs.remove(path).ignore_err("cleanup test file") }
+  var bb = BytesBuilder.new()
+  for i in 0..70000 {
+    bb.write_byte(UInt8((i * 7) % 251))
+  }
+  let want = bb.freeze()
+  fs.write(path, want)?
+  var m = open(fs, path)?
+  defer m.close()
+  expect(m.len()) == 70000
+  expect(m.is_mapped()) == maps_files(fs)
+  expect(m.all_bytes()?) == want
+  var r = open_range(fs, path, 0, 70000)?
+  defer r.close()
+  expect(r.all_bytes()?) == m.all_bytes()?
+
+  // an empty file
+  let empty = "/tmp/xo_mmap_open_1869_empty.bin"
+  defer { fs.remove(empty).ignore_err("cleanup test file") }
+  fs.write(empty, b"")?
+  var e = open(fs, empty)?
+  defer e.close()
+  expect(e.len()) == 0
+  expect(e.is_empty()) == true
+
+  // a missing file is NotFound, as before
+  match open(fs, "/tmp/xo_mmap_open_1869_missing.bin") {
+    Ok(_) => expect("opened") == "NotFound"
+    Err(err) => expect(err is FsErr.NotFound(..)) == true
+  }
+}

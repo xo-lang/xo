@@ -814,8 +814,14 @@ pub fn (var a: NdArray[T]) copy_from(src: NdArray[T]) ! Str {
   let bs = src.broadcast_to(a.dims)?
   let n = a.numel()
   var nb = a.into_unique_buf()
-  for i in 0..n {
-    nb.set(i, bs.flat_at(i))
+  if bs.is_contiguous() {
+    for i in 0..n {
+      nb.set(i, bs.buf.at(bs.off + i))
+    }
+  } else {
+    for i in 0..n {
+      nb.set(i, bs.flat_at(i))
+    }
   }
   a.buf = nb.freeze()
   Ok(())
@@ -1056,8 +1062,14 @@ pub fn (a: NdArray[Float32]) scale(s: Float32) -> NdArray[Float32] {
     return NdArray[Float32]{buf: simd.scale_f32(s, a.buf), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
   }
   var nb: NumBuf[Float32] = NumBuf.zeroed(n)
-  for i in 0..n {
-    nb.set(i, a.flat_at(i) * s)
+  if a.is_contiguous() {
+    for i in 0..n {
+      nb.set(i, a.buf.at(a.off + i) * s)
+    }
+  } else {
+    for i in 0..n {
+      nb.set(i, a.flat_at(i) * s)
+    }
   }
   NdArray[Float32]{buf: nb.freeze(), off: 0, dims: a.dims.clone(), str: row_major_strides(a.dims)}
 }
@@ -1067,8 +1079,14 @@ pub fn (var a: NdArray[Float32]) add_ip(b: NdArray[Float32]) {
   let bb = b.broadcast_to(a.dims) ?? e => nd_fault(e)
   let n = a.numel()
   var nb = a.into_unique_buf()
-  for i in 0..n {
-    nb.set(i, nb.at(i) + bb.flat_at(i))
+  if bb.is_contiguous() {
+    for i in 0..n {
+      nb.set(i, nb.at(i) + bb.buf.at(bb.off + i))
+    }
+  } else {
+    for i in 0..n {
+      nb.set(i, nb.at(i) + bb.flat_at(i))
+    }
   }
   a.buf = nb.freeze()
 }

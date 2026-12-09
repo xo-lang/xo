@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+local: view 0 999 1000, list 77 1001
+copied view: 3 3, list -1
+var param: view 0, list -5
+borrowed: view 0, list 9
+field: view 7, list 0
+outlive: 300
+literal: 3, bytes 4000 1
+tasks: 8070, list 63
+--- stderr

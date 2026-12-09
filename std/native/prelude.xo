@@ -36,6 +36,7 @@ use native/llrt/ftoa
 use native/llrt/fsops
 use native/llrt/gomath
 use native/llrt/host
+use native/llrt/rc
 use native/llrt/ifaces
 use native/llrt/twflags
 use native/llrt/fspath
@@ -5039,9 +5040,27 @@ fn packed_bytes[T](xs: List[T]) -> Bytes {
   bb.freeze()
 }
 
+/// view_of's hold of its list: storing the list makes view_of consume
+/// it on every path (rc.xo infer_borrows), so a caller that writes to the
+/// list afterwards holds a count of its own, and its update copies
+struct ListHold[T] {
+  xs: List[T]
+}
+
 fn view_of[T](xs: List[T]) -> View[T] {
+  let n = xs.len()
+  let nb = n * rt.packed_size[T]()
+  if target.arch != TargetArch.Wasm32 && rt.packed_list[T]() && n > 0 && nb < 4294967296 {
+    // no copy (task #1869): the bytes are a view of the list's own
+    // elements, holding a count of its object
+    let p = rt.obj_addr(xs)
+    rc.inc(p)
+    let _h = ListHold[T]{xs: xs}
+    return View[T]{b: rt.str_at(p, nb | (rt.layout(2) - rt.layout(0)) << 32).bytes(), n: n}
+  }
   let b = packed_bytes[T](xs)
-  View[T]{b: b, n: xs.len()}
+  let _h = ListHold[T]{xs: xs}
+  View[T]{b: b, n: n}
 }
 
 fn packed4_check(len: Int, name: Str) {

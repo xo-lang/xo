@@ -36,3 +36,13 @@ tensor ops (`matmul`, broadcasting `add`/`sub`/`mul`, `sum_axis`/`mean_axis`/
 `max_axis`/`sum_last`, `silu`, `softmax`, `rmsnorm`). Compiler shape checking
 (`@shape` contracts, `XO1530` to `XO1532`) validates static and symbolic shapes
 while supporting dynamic dims (`DYN`, `_`, `.dyn()`).
+
+## Performance
+
+### 2026-12-09: `scale`, `add_ip` and `copy_from` test contiguity once (#1869)
+- On a contiguous array these loops read the buffer directly instead of
+  calling `flat_at` per element (its range and contiguity tests).
+  `from_list` and friends share a packed List's elements through
+  the prelude's `view_of` instead of copying them.
+- Test: `std/ndarray_test.xo` (unchanged, 8 pass); golden `view_of_lend`.
+

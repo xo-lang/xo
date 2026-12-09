@@ -18,3 +18,15 @@
 - Regression rows in `std/mmap_test.xo`; found by std/mmap's 2,000-case
   interop property. The interop's scaling program also compiled only with
   `var m` now (XO0501).
+
+## Performance
+
+### 2026-12-09: `open` maps a file with one open and fstat (#1869)
+- `open(fs, path)` stat'ed the path, then `open_range` stat'ed it again
+  before the runtime opened, fstat'ed and mapped it; on a file system that
+  maps (`maps_files`), a file of at most 1 GiB is now mapped by the
+  prelude's `read_mapped`, its length the mapping's: two stat calls fewer
+  per open (std/mmap's open and close churn was 1.16 of Go's time, Go
+  mapping after one fstat). Larger files and the read fallback are
+  unchanged; a missing file is still `FsErr.NotFound`.
+- Test: `std/mmap_test.xo` ("open maps the whole file in one call").

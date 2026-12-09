@@ -28,6 +28,26 @@ pub struct Mmap {
 
 /// Maps the entire file at `path` for read-only zero-copy access (`uses fs.read`).
 pub fn open(fs: Fs, path: Str) -> Mmap ! FsErr uses fs.read {
+  if maps_files(fs) {
+    // the whole file in one map, its size the mapping's (task #1869):
+    // read_mapped opens, fstats, maps and closes, where a stat here and
+    // open_range's own came first (std/mmap's open and close churn 1.16
+    // of Go's time, which maps after one fstat)
+    let b = read_mapped(fs, path)?
+    if b.len() <= CHUNK {
+      return Ok(Mmap{
+        chunks: [b],
+        base: 0,
+        size: b.len(),
+        file_path: path,
+        file_offset: 0,
+        mapped: true,
+        closed: false,
+      })
+    }
+    // a file past one window: open_range's 1 GiB chunks
+    return open_range(fs, path, 0, b.len())
+  }
   let info = fs.stat(path)? ?? return Err(FsErr.NotFound(path: path))
   open_range(fs, path, 0, info.size)
 }

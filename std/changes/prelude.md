@@ -15,6 +15,22 @@ the software path, which keeps a signaling NaN's bits (#143). View.at's
 index fault moved to a function of its own, so View.at is under the
 arm64 inliner's limit and no longer a call per element in loops.
 
+## 2026-12-09: perf: view_of shares a packed List's elements (task #1869)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-1's std/ndarray profile (#1841): view_of's copy was 44% of ndarray's setup at 8M elements
+- Go reference: none (Go slices share their array; an unsafe.Slice cast)
+- Test: golden view_of_lend (writes to the list after view_of: local, var parameter, borrowed, struct field, tasks; leak check clean on arm64 and llvm)
+- Timing: pending (ab-host against ds-1's ndarray rows)
+- Shipped in: not yet released
+
+On native targets view_of returns a view of the list's own elements and
+holds a count of its object; it consumes its list, so a caller that
+writes the list afterwards holds its own count and the write copies the
+list, never the view. Float32 and other types a List stores unpacked
+still copy.
+
 ## 2026-12-08: feature: Bytes.put_le, put_be and put on a var Bytes, copy on write (task #1805)
 
 - Kind: feature (decision 0806, owner xw #802)
