@@ -463,8 +463,9 @@ yourself.
   `failures.txt` with the bad and the last good commit (the lead names
   the bisect owner), and `touch ~/xo-lead/notes/ctier/stop` ends it
   after the current run. A release candidate's run sets `CTIER_RELEASE=1`
-  (task #1811): its steps and shards in lanes that run at once, with
-  OFF_PRIORITY: LLVM ones on hosts 3 and 4 (one lane each), the others
+  (task #1811): its steps and shards in lanes that run at once (ahead
+  of queued gates only with `CTIER_RELEASE_URGENT=1`, the lead's flag
+  for a real release; a dry run must not starve gates): LLVM ones on hosts 3 and 4 (one lane each), the others
   in 2 lanes on host 2, the longest first (the 0.60.0 run took 213
   minutes one leg after another); `CTIER_NOTES=DIR` keeps a dry
   run's records apart. Last verified: 2026-12-08.
