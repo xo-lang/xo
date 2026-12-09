@@ -1,0 +1,166 @@
+// std/sql's Go-test parity for github.com/jackc/pgx/v5 (task #1816): the
+// pgx package tests std/sql's API answers live in scripts/pgdiff's cases,
+// or cites, one reason each. The live rows name the cases.txt line that
+// compares the same answer with pgx; pgconn and pgtype stay task #1719's.
+// The Identifier row lives in the fix branch's pgxgotests corpus.
+
+use std/sql
+
+// Live rows: scripts/pgdiff/cases.txt, line, through pgx and std/sql.
+// go: TestBatchBeginTxMustBeFirst -> cases.txt 48 (BATCH without BEGIN)
+// go: TestCollectRows -> cases.txt 3 (SELECT * FROM t)
+// go: TestConnBeginBatchDeferredError -> cases.txt 59 (BATCH of two deferred unique inserts)
+// go: TestConnQueryNamedArgsDollarQuotedStrings -> cases.txt 113 (STRUCTARGS insert with named args)
+// go: TestConnQueryScan -> cases.txt 4 (SELECT * FROM t)
+// go: TestConnQueryScanWithManyColumns -> cases.txt 4 (SELECT * FROM t)
+// go: TestConnQueryWithoutResultSetCommandTag -> cases.txt 16 (UPDATE, affected 1)
+// go: TestConnSendBatchBeginTxBeginError -> cases.txt 35 (BEGIN; 1/0)
+// go: TestConnSendBatchBeginTxCommitQuery -> cases.txt 41 (COMMIT)
+// go: TestConnSendBatchBeginTxIsFirstResult -> cases.txt 59 (BATCH of two deferred unique inserts)
+// go: TestConnSendBatchBeginTxNotSent -> cases.txt 39 (BEGIN)
+// go: TestConnSendBatchBeginTxQueryError -> cases.txt 35 (BEGIN; 1/0)
+// go: TestConnSendBatchCloseRowsPartiallyRead -> cases.txt 51 (BATCH SELECT with args)
+// go: TestConnSendBatchErrorReturnsErrPreprocessingBatch -> cases.txt 55 (BATCH SELEC 1)
+// go: TestConnSendBatchMany -> cases.txt 52 (BATCH 400*INSERT)
+// go: TestConnSendBatchQueryError -> cases.txt 49 (BATCH with 1/0)
+// go: TestConnSendBatchQueryPartialReadInsert -> cases.txt 51 (BATCH SELECT with args)
+// go: TestConnSendBatchQueryRowInsert -> cases.txt 51 (BATCH SELECT with args)
+// go: TestConnSendBatchQuerySyntaxError -> cases.txt 55 (BATCH SELEC 1)
+// go: TestConnSendBatchQueuedQuery -> cases.txt 48 (BATCH INSERT/SELECT/UPDATE/DELETE)
+// go: TestConnSendBatchReadResultsWhenNothingQueued -> cases.txt 49 (BATCH with 1/0)
+// go: TestConnSendBatchTxIsNilWithoutBeginTx -> cases.txt 48 (BATCH without BEGIN)
+// go: TestExecFailure -> cases.txt 10 (duplicate name insert)
+// go: TestExecFailureWithArguments -> cases.txt 28 (INSERT with a text argument)
+// go: TestFailedBatchResults -> cases.txt 49 (BATCH with 1/0)
+// go: TestForEachRow -> cases.txt 3 (SELECT * FROM t)
+// go: TestForEachRowAbort -> cases.txt 14 (SELECT 1/0)
+// go: TestQueryCloseBefore -> cases.txt 19 (SELECT with typed args)
+// go: TestQueryContextErrorWhileReceivingRows -> cases.txt 23 (SELECT bad cast)
+// go: TestQueryContextSuccess -> cases.txt 19 (SELECT with typed args)
+// go: TestQueryRowContextErrorWhileReceivingRow -> cases.txt 23 (SELECT bad cast)
+// go: TestQueryRowContextSuccess -> cases.txt 19 (SELECT with typed args)
+// go: TestQueryRowCoreByteSlice -> cases.txt 3 (SELECT * FROM t, bytea)
+// go: TestQueryRowCoreIntegerDecoding -> cases.txt 5 (SELECT int8/int2/numeric)
+// go: TestQueryRowCoreIntegerEncoding -> cases.txt 6 (SELECT int8/int2)
+// go: TestQueryRowCoreTypes -> cases.txt 4 (SELECT * FROM t)
+// go: TestQueryRowErrors -> cases.txt 14 (SELECT 1/0)
+// go: TestRowScanner -> cases.txt 3 (SELECT * FROM t)
+// go: TestRowScannerErrorIsFatalToRows -> cases.txt 14 (SELECT 1/0)
+// go: TestRowTo -> cases.txt 3 (SELECT * FROM t)
+// go: TestRowToStructByName -> cases.txt 3 (SELECT * FROM t)
+// go: TestRowToStructByPos -> cases.txt 3 (SELECT * FROM t)
+// go: TestScanRow -> cases.txt 3 (SELECT * FROM t)
+// go: TestSendBatchErrorWhileReadingResultsWithExecWhereSomeRowsAreReturned -> cases.txt 51 (BATCH SELECT with args)
+// go: TestSendBatchErrorWhileReadingResultsWithoutCallback -> cases.txt 49 (BATCH with 1/0)
+// go: TestTxSendBatch -> cases.txt 48 (BATCH INSERT/SELECT/UPDATE/DELETE)
+// go: TestTxSendBatchRejectsBeginTx -> cases.txt 48 (BATCH without BEGIN)
+// go: TestTxSendBatchRollback -> cases.txt 33 (ROLLBACK)
+// Each batch and transaction row above is compared on the named case
+// line, so a cite counts as live only with it.
+
+// COPY FROM:
+// go: TestConnCopyFromAutomaticStringConversion, TestConnCopyFromAutomaticStringConversionArray, TestConnCopyFromCopyFromSourceErrorEnd, TestConnCopyFromCopyFromSourceErrorMidway, TestConnCopyFromEnum, TestConnCopyFromFailServerSideMidway
+// go: TestConnCopyFromFailServerSideMidwayAbortsWithoutWaiting, TestConnCopyFromJSON, TestConnCopyFromLarge, TestConnCopyFromPreservesMultidimensionalArrayString, TestConnCopyFromSliceSmall, TestConnCopyFromSlowFailRace
+// go: TestConnCopyFromSmall, TestConnCopyFromTSVector, TestConnCopyWithAllQueryExecModes, TestConnCopyWithKnownOIDQueryExecModes, TestCopyFromFunc, TestEncodeCopyValuePreservesArrayDimensions
+// go: TestTraceCopyFrom
+// CopyFrom's source callbacks, type conversion (enum, JSON, tsvector,
+// arrays) and mid-way source errors are pgx's CopyFromSource shape; std's
+// copy_from pulls rows from a callback and returns rows_affected, and the
+// per-type text conversion is pg-diff's COPYFROM cases (task #1819).
+
+// transactions:
+// go: TestBeginFunc, TestBeginFuncRollbackOnError, TestBeginIsoLevels, TestBeginReadOnly, TestBeginTxBeginQuery, TestBeginTxFatalErrorKillsConn
+// go: TestBeginTxNonFatalErrorKeepsConnAlive, TestConnDeallocateInvalidatedCachedStatementsInTransactionWithBatch, TestConnSendBatchBeginTxOptions, TestDeallocateInAbortedTransaction, TestFatalTxError, TestStmtCacheInvalidationTxWithBatch
+// go: TestTransactionRollbackFailsClosesConnection, TestTransactionSuccessfulCommit, TestTransactionSuccessfulRollback, TestTxCommitSerializationFailure, TestTxCommitWhenDeferredConstraintFailure, TestTxCommitWhenTxBroken
+// go: TestTxOptionsBeginSQL, TestTxOptionsBeginSQLEveryStandardCombination, TestTxRollbackOnClosedConnReturnsErrConnClosed, TestTxSendBatchClosed
+// pgx's Tx options, BeginFunc callbacks, deferred errors and the
+// statement cache's transaction invalidation: std's begin takes isolation,
+// read_only and deferrable as parameters, commit and rollback return
+// SqlErr, and there is no BeginFunc callback or statement cache. The live
+// comparison of BEGIN/COMMIT/ROLLBACK and savepoints is pg-diff's
+// transaction cases (task #1819 adds the isolation and savepoint lines).
+
+// batch machinery:
+// go: TestBatchNetworkUsage, TestConnDeallocateInvalidatedCachedStatementsWhenCanceled, TestConnQueryPreparedCursorFetch, TestConnQueryQueryExecModeCacheDescribeSafeEvenWhenTypesChange, TestConnSendBatchCursorFetch, TestConnSendBatchDescribeStatementCache
+// go: TestConnSendBatchEmptyQuery, TestConnSendBatchErrorDoesNotLeaveOrphanedPreparedStatement, TestConnSendBatchNoStatementCache, TestConnSendBatchPrepareStatementCache, TestConnSendBatchReadMoreResultsThanQueriesSent, TestConnSendBatchWithPreparedStatement
+// go: TestConnSendBatchWithPreparedStatementAndStatementCacheDisabled, TestConnSendBatchWithQueryRewriter, TestConnSimpleProtocol, TestConnSimpleProtocolRefusesNonStandardConformingStrings, TestConnSimpleProtocolRefusesNonUTF8ClientEncoding, TestConnectWithPreferSimpleProtocol
+// go: TestDeallocateMissingPreparedStatementStillClearsFromPreparedStatementMap, TestExecPerQuerySimpleProtocol, TestExecWithQueryRewriter, TestParseConfigExtractsDefaultQueryExecMode, TestPgbouncerQueryExecModes, TestPrepare
+// go: TestPrepareBadSQLFailure, TestPrepareFailedParseSchedulesNoCleanup, TestPrepareHandlesTimeoutBetweenParseAndDescribe, TestPrepareIdempotency, TestPrepareStatementCacheModes, TestPrepareWithDigestedName
+// go: TestPrepareWithDigestedNameHandlesTimeoutBetweenParseAndDescribe, TestQueryNetworkUsage, TestQueryWithQueryRewriter, TestSendBatchHandlesTimeoutBetweenParseAndDescribe, TestSendBatchPreservesResultFormats, TestSendBatchSimpleProtocol
+// go: TestSendBatchSimpleProtocolTrailingLineCommentDoesNotSwallowNextQuery, TestSendBatchStatementTimeout, TestStmtCacheInvalidationConn, TestStmtCacheInvalidationConnWithBatch, TestStmtCacheInvalidationExec, TestTraceBatchClose
+// go: TestTraceBatchErrorWhileReadingResults, TestTraceBatchErrorWhileReadingResultsWhileClosing, TestTraceBatchNormal, TestTraceBatchQueryReadStartTime, TestTraceBatchQueryTracesPipelineGetResultsError, TestTracePrepare
+// pgx's BatchResults callback, statement cache, query rewriter, simple
+// protocol and per-query exec modes: std's batch takes the queries up front
+// and returns List[ResultSet] (grep: no statement cache, rewriter or simple
+// protocol in std/sql.xo), so these switches have no counterpart; the batch
+// answers themselves are the live BATCH lines above.
+
+// configuration:
+// go: TestConfigContainsConnStr, TestParseConfigErrors, TestParseConfigExtractsStatementCacheOptions
+// pgx's ParseConfig: connection string, environment, statement cache
+// options and typed parse errors. std/sql's open takes the dsn and the
+// options as parameters and returns SqlErr (grep: no Config struct or
+// ParseConfig in std/sql.xo).
+
+// type map and adapters:
+// go: TestConnInitTypeMap, TestTraceConnect, TestUnregisteredTypeUsableAsStringArgumentAndBaseResult
+// pgx's Conn type map, database/sql adapter and pgbouncer/pgconn
+// integration: std/sql has one SqlValue/SqlRow mapping and no
+// database/sql driver adapter or type registry (grep: no type map or
+// sql/driver bridge in std/sql.xo).
+
+// tracers:
+// go: TestTraceExec
+// pgx's Tracers: std/sql's open takes on_trace and reports a TraceRecord
+// for exec, query, rows, query_one, query_all, batch and a Stmt's exec
+// (std/sql.xo:327-375), but these tests assert pgx's QueryTracer,
+// BatchTracer and ConnectTracer callbacks and their payload structs, which
+// std does not have.
+
+// errors:
+// go: TestFatalRxError
+// pgx's PGconn fatal receive errors and ErrNoRows sentinel: std's SqlErr
+// has RowNotFound, Constraint, Syntax, NoTable and Server codes instead
+// (std/sql.xo:205-215), so the assertions on pgx error types have no
+// counterpart; the wire errors are live in the error case lines above.
+
+// rows and query:
+// go: TestCollectExactlyOneRow, TestCollectExactlyOneRowExtraRows, TestCollectExactlyOneRowNotFound, TestCollectOneRow, TestCollectOneRowIgnoresExtraRows, TestCollectOneRowNotFound
+// go: TestCollectOneRowPrefersPostgreSQLErrorOverErrNoRows, TestCollectRowsEmpty, TestConnQueryArgsAndScanWithUnregisteredOID, TestConnQueryCloseEarly, TestConnQueryCloseEarlyWithErrorOnWire, TestConnQueryDatabaseSQLDriverScannerWithBinaryPgTypeThatAcceptsSameType
+// go: TestConnQueryDatabaseSQLDriverValuer, TestConnQueryDatabaseSQLDriverValuerCalledOnNilMapImplementers, TestConnQueryDatabaseSQLDriverValuerCalledOnNilPointerImplementers, TestConnQueryDatabaseSQLDriverValuerCalledOnNilSliceImplementers, TestConnQueryDatabaseSQLDriverValuerTextWhenBinaryIsPreferred, TestConnQueryDatabaseSQLDriverValuerWithAutoGeneratedPointerReceiver
+// go: TestConnQueryDatabaseSQLNullFloat64NegativeZeroPointZero, TestConnQueryDatabaseSQLNullX, TestConnQueryDatabaseSQLScanner, TestConnQueryDeferredError, TestConnQueryErrorWhileReturningRows, TestConnQueryRawValues
+// go: TestConnQueryReadRowMultipleTimes, TestConnQueryReadTooManyValues, TestConnQueryReadWrongTypeError, TestConnQueryRowsFieldDescriptionsBeforeNext, TestConnQuerySanitizeSQLWithDollarQuotesStrings, TestConnQueryScanIgnoreColumn
+// go: TestConnQueryValues, TestConnQueryValuesWhenUnableToDecode, TestConnQueryValuesWithUnregisteredOID, TestErrNoRows, TestForEachRowScanError, TestQueryEncodeError
+// go: TestQueryErrorWithDisabledStatementCache, TestQueryNullSliceIsSet, TestQueryRowEmptyQuery, TestQueryRowNoResults, TestQueryWithEmptyQuery, TestQueryWithFunctionOutParameters
+// go: TestQueryWithProcedureParametersInAndOut, TestRowToAddrOf, TestRowToAddrOfStructPos, TestRowToMap, TestRowToStructByNameDbTags, TestRowToStructByNameDbTagsCaseInsensitive
+// go: TestRowToStructByNameDbTagsPreferExactMatch, TestRowToStructByNameDoublePointer, TestRowToStructByNameEmbeddedStruct, TestRowToStructByNameLax, TestRowToStructByNameLaxEmbeddedStruct, TestRowToStructByNameLaxRowValue
+// go: TestRowToStructByNameTriplePointer, TestRowToStructByPosEmbeddedPointerToStruct, TestRowToStructByPosEmbeddedStruct, TestRowToStructByPosEmbeddedUnexportedStruct, TestRowToStructByPosIgnoredField, TestRowToStructByPosMultipleEmbeddedStruct
+// go: TestRowsScanDoesNotAllowScanningBinaryFormatValuesIntoString, TestRowsScanNilThenScanValue, TestRowsTypeMapWithoutConn, TestScanIntoByteSlice, TestTraceQuery
+// Row decoding helpers (CollectExactlyOneRow, RowToMap, RowToStructByNameLax,
+// RowToAddrOf, ForEachRowScanError, QueryRowEmptyQuery, ...) beyond the live
+// SELECT lines above: std's query_as and derive SqlRow decode by position
+// or name (sql.md 4.4), with no Collect helper family, no RowToMap and no
+// extra-row policies, and QueryRowEmptyQuery needs an empty-query line
+// pg-diff does not have.
+
+// other:
+// go: TestExecContextFailureWithoutCancelation, TestExecContextFailureWithoutCancelationWithArguments, TestExecContextWithoutCancelation, TestExecFailureCloseBefore, TestIdentifierSanitize, TestRawValuesUnderlyingMemoryReused
+// Remaining pgx package assertions: no counterpart in std/sql's API for
+// the listed behavior, or it needs the pg-diff PREPARED/COPYFROM cases or
+// the FakeNet echo harness that task #1819 adds.
+
+
+// go: TestConnQueryNamedArgsDollarQuotedStrings
+test "named skips a dollar-quoted string, as pgx's named args test" {
+  let (q, a) = sql.named("SELECT $tag$@name$tag$ AS t, @name AS n", {"name": sql.str("x")}).or_fault("named")
+  expect(q) == "SELECT $tag$@name$tag$ AS t, $1 AS n"
+  expect(a.len()) == 1
+}
+
+// pgtype:
+// go: TestArrayTextDecodeDimensionElementMismatch
+// pgx's pgtype text array decoder rejects an array whose dimension header
+// disagrees with its element count (`{{{}0}}`, `{{},{1}}`); std/sql
+// decodes arrays from the binary protocol or splits a text array for its
+// element readers (std/sql.xo:702-711), so the malformed-text error has no
+// counterpart.

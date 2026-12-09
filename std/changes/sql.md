@@ -13,6 +13,18 @@
 - Shipped in: not yet released
 - Shipped in: not yet released
 
+## 2026-12-08: test: pgx v5's tests, 48 live and the rest cited (task #1816)
+
+- Kind: test (task #1816)
+- Found: gotestparity -module sql: 216 tests of github.com/jackc/pgx/v5 were missing (pgconn stays task #1719's, pgtype #1721's)
+- Live: 48 tests name the exact scripts/pgdiff/cases.txt line that compares the same answer through pgx and std/sql (the BATCH lines, BEGIN/COMMIT/ROLLBACK, the SELECT type lines, typed args, command tags, the unique, syntax and cast error lines, the STRUCTARGS named-args lines); scripts/pg-diff.sh passes them on postgres 17 and 14
+- Cited: the other 168, with reasons in internal/stdtest/testdata/corpus/pgxgotests/pgxrest_test.xo: CopyFrom's source callbacks and type conversion (pg-diff's COPYFROM lines, task #1819), Tx options and BeginFunc, BatchResults callbacks, statement cache, query rewriter, simple protocol, ParseConfig, the type map and database/sql adapter, tracers, error types, row helper families, an empty query line none has, and pgtype's malformed-array decoder. One local row checks named args beside a dollar-quoted string.
+- Before/after: std/sql named 570 to 788, missing 343 to 126 (pgconn only); pgx/v5 216 to 0
+- Test: go run ./scripts/gotestparity -module sql
+- Note: the x/net/http2 transport citations this task first carried were dropped; std/http's share is tasks #1798, #1799 and #1800
+- Shipped in: not yet released
+- Shipped in: not yet released
+
 ## 2026-12-08: test: go-sql-driver/mysql v1.10.1's remaining tests cited (task #1814, the share ds-2's mysql-cites does not touch)
 
 - Kind: test (task #1814)
