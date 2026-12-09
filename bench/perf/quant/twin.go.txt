@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -99,10 +100,12 @@ func main() {
 	if len(os.Args) > 1 {
 		w = os.Args[1]
 	}
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte((i*37 + 11) % 256)
+	var buf bytes.Buffer
+	buf.Grow(n)
+	for i := 0; i < n; i++ {
+		buf.WriteByte(byte((i*37 + 11) % 256))
 	}
+	b := buf.Bytes()
 	switch w {
 	case "encode":
 		acc := 0

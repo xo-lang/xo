@@ -1,7 +1,9 @@
 # twincheck: quant: five workloads (none is the setup alone); checksums
 # sum bit patterns and integers so every value, NaN included, counts the
 # same. The twin is the same OCP FP8 bit algorithm in Go, with no
-# dependencies.
+# dependencies. The input is built like the Xo side builds it: a
+# bytes.Buffer with Grow(n) and one WriteByte per byte, as the Xo program
+# uses BytesBuilder.with_capacity plus write_byte.
 - - none
 - - encode
 - - decode_e4m3
