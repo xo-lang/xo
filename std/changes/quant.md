@@ -1,5 +1,10 @@
 # std/quant changes
 
+## 2026-12-09: fix: every E5M2 NaN widens to the canonical quiet NaN (task #1841)
+
+- Fixed: `e5m2_value` (and so `to_f32`/`to_f64`) left the NaN payload in the binary32 mantissa, so bytes 0x7D and 0x7F decoded to 0x7FE00000 instead of 0x7FC00000. Every E5M2 NaN now widens to the canonical quiet NaN, as ml_dtypes 0.5.4 answers it; the sign bit is kept. The quant stress program's ml_dtypes table caught it at byte 125 (2145386496 want 2143289344). The Go-reference property ignores NaN payloads (internal/goref/quant masks them), so it had not.
+- Test: `std/quant_test.xo` pins the bits of bytes 0x7D, 0x7F and 0xFD; `bench/perf/quant/twin.go.txt` keeps the same algorithm so the twin's checksum matches.
+
 ## 2026-12-08: test: a Go-reference property (task #1833)
 
 - Kind: test
