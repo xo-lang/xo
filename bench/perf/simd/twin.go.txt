@@ -3,12 +3,17 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 )
 
 const n = 1048576
 
 func main() {
 	w := "none"
+	reps := 8
+	if v, err := strconv.Atoi(os.Getenv("KSCALE")); err == nil {
+		reps = v
+	}
 	if len(os.Args) > 1 {
 		w = os.Args[1]
 	}
@@ -48,7 +53,7 @@ func main() {
 	}
 	if w != "none" {
 		r := make([]float32, n)
-		for k := 0; k < 8; k++ {
+		for k := 0; k < reps; k++ {
 			kernel(r)
 			for i := 0; i < n; i++ {
 				acc += r[i]

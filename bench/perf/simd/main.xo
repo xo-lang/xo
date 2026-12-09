@@ -1,6 +1,6 @@
 // simd: std/simd's float32 bulk kernels against plain Go loops
 // (twin.go.txt): `add`, `sub`, `mul` and `scale` each apply one kernel to
-// two 1M-element vectors 8 times and sum the results; `none` is the setup
+// two 1M-element vectors 8 times (KSCALE times when set) and sum the results; `none` is the setup
 // alone. Usage: `<program> none|add|sub|mul|scale`. Prints
 // `<workload> <checksum>`; the twin prints the same.
 use std/simd
@@ -9,6 +9,9 @@ const N = 1048576
 
 fn main(os: Os) uses stdio, env {
   let w = os.env.args().get(0) ?? "none"
+  // KSCALE (environment) repeats each kernel that many times instead of 8,
+  // for an --ab long enough to judge (task #1871)
+  let reps = Int.parse(os.env.get("KSCALE") ?? "") ?? 8
   var xs: List[Float32] = []
   var ys: List[Float32] = []
   for i in 0..N {
@@ -19,28 +22,28 @@ fn main(os: Os) uses stdio, env {
   let vb = packed_bytes(ys).view[Float32]()
   var acc = Float32(0.0)
   if w == "add" {
-    for _ in 0..8 {
+    for _ in 0..reps {
       let r = simd.add_f32(va, vb)
       for i in 0..N {
         acc += r.at(i)
       }
     }
   } else if w == "sub" {
-    for _ in 0..8 {
+    for _ in 0..reps {
       let r = simd.sub_f32(va, vb)
       for i in 0..N {
         acc += r.at(i)
       }
     }
   } else if w == "mul" {
-    for _ in 0..8 {
+    for _ in 0..reps {
       let r = simd.mul_f32(va, vb)
       for i in 0..N {
         acc += r.at(i)
       }
     }
   } else if w == "scale" {
-    for _ in 0..8 {
+    for _ in 0..reps {
       let r = simd.scale_f32(Float32(2.5), va)
       for i in 0..N {
         acc += r.at(i)
