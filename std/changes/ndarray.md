@@ -7,6 +7,7 @@
 - Found by: `stdproven perf`'s profile of bench/perf/ndarray: `sum` called `flat_at`, which repeated `numel` and the contiguity check per element (42% of the case's CPU)
 - Go reference: none (the bench twin is Go loops in the same order)
 - Test: bench/perf/ndarray's twincheck, rounds 30 on linux/amd64: sum 1.569 to 1.285 Xo / Go (Xo 10.4 to 8.7 ms, Go 6.6 to 6.7 ms); add and mul 1.19; the results are bit-identical
+- Timing: `xo bench --ab` on host 1 (linux/arm64), the base before this change against it, sum: wall 7.768 to 5.371 ms, B/A 0.691 (95% 0.66 to 0.719; 6 of 30 rounds used, an early max_rss stop), cpu B/A 0.694
 - Shipped in: not yet released
 
 `NdArray[Float32].sum` walks a contiguous buffer once instead of calling
