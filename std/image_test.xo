@@ -1087,3 +1087,23 @@ test "Image.set fills 640 x 480 pixels in linear time (task #1742 guard)" uses c
   expect(r) == Ok(640 * 480 * 4)
   expect(os.clock.now() - start < 2s) == true
 }
+
+test "to_rgba's YCbCr and Gray fast paths give at()'s pixels (task #1936)" for g: testing.Gen {
+  // every chroma ratio (ir_img picks one), odd sizes, and a corner off
+  // the origin by whole chroma blocks (chroma_index reads absolute
+  // coordinates; ir_img's planes are sized for a block aligned corner)
+  let m = g.pick([Model.YCbCr, Model.Gray])
+  let (im0, what) = ir_img(g, m, g.int_in(1, 19), g.int_in(1, 19))
+  var im = im0
+  im.min_x = 4 * g.int_in(0, 2)
+  im.min_y = 2 * g.int_in(0, 2)
+  var want = BytesBuilder.with_capacity(im.width * im.height * 4)
+  for yy in 0..im.height {
+    for xx in 0..im.width {
+      let c = im.at(im.min_x + xx, im.min_y + yy)
+      want.write_be(((c.r >> 8) << 24) | ((c.g >> 8) << 16) | ((c.b >> 8) << 8) | (c.a >> 8), 4)
+    }
+  }
+  let got = im.to_rgba()
+  expect("${what} ${got.model} ${got.pix.to_hex()}") == "${what} RGBA ${want.freeze().to_hex()}"
+}

@@ -1,5 +1,14 @@
 # std/image changes
 
+## 2026-12-10: perf: Image.to_rgba of YCbCr and Gray reads the samples (task #1936)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: to_rgba converts a YCbCr image with YCbCrToRGB a pixel (chroma row once a row) and a Gray image by copying the sample, as Go's draw.Draw fast paths, instead of a Color through at() a pixel; same pixels; bench/perf/jpeg rgba on linux/amd64 0.17 s to 0.13 s (Go 0.12)
+- Go reference: image/draw (go1.26.11) drawYCbCr and the Gray loop of drawRGBA
+- Test: std/image_test.xo "to_rgba's YCbCr and Gray fast paths give at()'s pixels (task #1936)"
+- Shipped in: not yet released
+
 ## 2026-12-08: perf: Image.set writes through Bytes.put_be (task #1805)
 
 - Kind: perf (decision 0806)

@@ -1187,6 +1187,50 @@ fn model_bpp(m: Model) -> Int {
 /// the result (to_nrgba true for NRGBA).
 fn image_convert_all(im: Image, nrgba: Bool) -> Image {
   var b = BytesBuilder.with_capacity(im.width * im.height * 4)
+  // RGBA of YCbCr and Gray straight from the samples, as Go's draw.Draw
+  // fast paths (drawYCbCr, the gray loop): YCbCr.RGBA's high byte is
+  // YCbCrToRGB's (Go's ycbcr.go), so the pixels are at()'s; no Color a
+  // pixel (bench/perf/jpeg rgba on linux/amd64 1.377 of Go, task #1936)
+  if !nrgba && (im.model == Model.YCbCr || im.model == Model.Gray) {
+    for yy in 0..im.height {
+      if im.model == Model.Gray {
+        let st = if im.stride > 0 { im.stride } else { im.width }
+        for xx in 0..im.width {
+          let v = Int(im.pix[yy * st + xx])
+          b.write_be((v << 24) | (v << 16) | (v << 8) | 255, 4)
+        }
+      } else {
+        let ys = if im.y_stride > 0 { im.y_stride } else { im.width }
+        let yrow = yy * ys
+        // the chroma row once a row (chroma_index at x = min_x), then the
+        // column by the ratio's constant divisor, as Go's drawYCbCr loops
+        let crow = chroma_index(im, im.min_x, im.min_y + yy)
+        let hs = match im.subsample {
+          Subsample.S444 | Subsample.S440 => 1
+          Subsample.S422 | Subsample.S420 => 2
+          Subsample.S411 | Subsample.S410 => 4
+        }
+        if hs == 1 {
+          for xx in 0..im.width {
+            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[crow + xx]), Int(im.cr[crow + xx]))
+          }
+        } else if hs == 2 {
+          let c0 = im.min_x / 2
+          for xx in 0..im.width {
+            let ci = crow + (im.min_x + xx) / 2 - c0
+            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[ci]), Int(im.cr[ci]))
+          }
+        } else {
+          let c0 = im.min_x / 4
+          for xx in 0..im.width {
+            let ci = crow + (im.min_x + xx) / 4 - c0
+            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[ci]), Int(im.cr[ci]))
+          }
+        }
+      }
+    }
+    return Image{width: im.width, height: im.height, model: Model.RGBA, pix: b.freeze(), stride: 0, min_x: im.min_x, min_y: im.min_y}
+  }
   for yy in 0..im.height {
     for xx in 0..im.width {
       let c = im.at(im.min_x + xx, im.min_y + yy)
@@ -1213,6 +1257,14 @@ fn image_convert_all(im: Image, nrgba: Bool) -> Image {
   }
   let m = if nrgba { Model.NRGBA } else { Model.RGBA }
   Image{width: im.width, height: im.height, model: m, pix: b.freeze(), stride: 0, min_x: im.min_x, min_y: im.min_y}
+}
+
+/// One opaque RGBA pixel of (y, cb, cr) onto b: Go's YCbCrToRGB.
+fn ycc_rgba_put(var b: BytesBuilder, y: Int, cb: Int, cr: Int) {
+  let yy1 = y * 65793
+  let cb1 = cb - 128
+  let cr1 = cr - 128
+  b.write_be((clamp16(yy1 + 91881 * cr1) << 24) | (clamp16(yy1 - 22554 * cb1 - 46802 * cr1) << 16) | (clamp16(yy1 + 116130 * cb1) << 8) | 255, 4)
 }
 
 fn imax(a: Int, b: Int) -> Int { if a > b { a } else { b } }

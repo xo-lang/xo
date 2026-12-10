@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Perf (std/crypto, task #1936): SHA-384 and SHA-512 on x86-64 with AVX2 and BMI2 compress in Go's blockAVX2 kernel (native and LLVM): bench/perf/otp sha512 on linux/amd64 from 1.568 of Go to about 0.69.
+- Perf (std/image, task #1936): Image.to_rgba of a YCbCr or Gray image converts from the samples as Go's draw.Draw does; JPEG decode plus to_rgba is 1.08 of Go on linux/amd64 (was 1.42)
 - Perf (runtime, task #1883, decision 0809): mapping a file (Fs.read_mapped, read_mapped_at, std/mmap) is one mmap of the file, as in Go, with its object header in a pooled slot instead of a fresh anonymous page beside the file; bench/perf/mmap churn of 50,000 maps runs in 0.445 of the time on linux/arm64, and its 200-map twin row goes from 1.272 to 1.179 of Go's time (the setup alone is 1.19)
 - Perf (compiler, x86-64, task #1927): a loop split is kept only when it leaves the rest of the function no worse in stack slots; List.sort of netip.Addrs runs 1.5% fewer instructions on linux/amd64 (prelude list_sort kept insertion sort's index in a slot after a split elsewhere)
 - Fix (std/http, std/grpc, task #1924): an HTTP/2 server no longer hangs a connection after a handler answers with no body (a gRPC trailers-only status) without reading the body its client is still sending; the stream's reset was never sent, so the unread body's connection window was never given back and the next request on that connection waited (since v0.25.0, under load)
