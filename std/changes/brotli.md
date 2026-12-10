@@ -1,5 +1,16 @@
 # std/brotli changes
 
+## 2026-12-10: fix: a Decompressor resumes a command where the last write stopped (task #1902)
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1902, the seed-204 fuzz corpus case: a 34-byte stream answered BLOCK_LENGTH_2 by Go and BLOCK_LENGTH_1 by std, and the steps the test feeds the two sides
+- Go reference: andybalholm/brotli v1.2.2 (decode.go's stateCommandBegin/Inner/PostDecodeLiterals and bitReaderSaveState/RestoreState, with its safe-mode retries)
+- Behavior: a write that ran out of input inside the command loop rolled back to the meta-block checkpoint and decoded it again, so the answer depended on the write sizes in a way Go's does not. The command loop now keeps its place (the literals it has read, the distance branch the command chose) and an out-of-input retry rolls the bit reader back only to the last safe point. checkpoint/restore stays for the header phase. A suspend inside the distance-tree read no longer leaves distance_code to decide the ring-versus-tree branch on the retry; post_ring records the command's decision
+- Test: "a Decompressor written at a 32 KiB boundary mid-command decodes the stream" (fails before: BLOCK_LENGTH_1) and the 16 MB stream read in 64 KiB writes; the whole std/brotli suite passes, 29 passed
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: fix: a Decompressor returns a short stream's output from write (task #1756)
 
 - Kind: fix
