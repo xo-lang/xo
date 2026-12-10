@@ -1,12 +1,14 @@
 package arm64
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1228,11 +1230,15 @@ func TestSepcompBackgroundBoth(t *testing.T) {
 	for {
 		fs, _ := filepath.Glob(filepath.Join(cache, "std", "*.stdf"))
 		busy, _ := filepath.Glob(filepath.Join(cache, "std", ".warm-*"))
-		if len(fs) == 2 && !bgLocked(t, xo, cache) && len(busy) == 0 {
+		locked := bgLocked(t, xo, cache)
+		if len(fs) == 2 && !locked && len(busy) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after 10 minutes the background build made %d of std's 2 variants", len(fs))
+			// which wait held, and what the background child was doing:
+			// "made 2 of std's 2 variants" alone hid that the lock or the
+			// warm build's marker kept the test waiting (task #1891)
+			t.Fatalf("after 10 minutes: std's variants %d of 2, background lock held %v, warm build markers %v\n%s\n%s", len(fs), locked, baseNames(busy), stdDirList(cache), bgChildDump(xo, cache))
 		}
 		time.Sleep(time.Second)
 	}
@@ -1341,6 +1347,62 @@ func stdDirList(cache string) string {
 		if fi, err := e.Info(); err == nil {
 			fmt.Fprintf(&b, "  %s %d %s\n", e.Name(), fi.Size(), fi.ModTime().Format("15:04:05.000"))
 		}
+	}
+	return b.String()
+}
+
+// baseNames is the base names of paths.
+func baseNames(paths []string) []string {
+	var ns []string
+	for _, p := range paths {
+		ns = append(ns, filepath.Base(p))
+	}
+	return ns
+}
+
+// bgChildDump describes the processes of the background std build that
+// uses cache (task #1891: one that did not end failed
+// TestSepcompBackgroundBoth with no word of what it did): on Linux each
+// process whose environment names the cache and XO_STD_BG_CHILD, its
+// command line and state, and for each xo among them its tasks' stacks
+// (`xo debug -p`, the hang tool). Elsewhere a note that there is none.
+func bgChildDump(xo, cache string) string {
+	if runtime.GOOS != "linux" {
+		return "background build processes: not listed on " + runtime.GOOS
+	}
+	ds, _ := os.ReadDir("/proc")
+	var b strings.Builder
+	n := 0
+	for _, d := range ds {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+		if err != nil {
+			continue
+		}
+		vars := strings.Split(string(env), "\x00")
+		// a read of the child's environment, not a build's setting
+		// (repotest TestBackendCacheEnvExplicit matches the name with "=")
+		if !slices.Contains(vars, strings.Join([]string{"XO_BACKEND_CACHE_DIR", cache}, "=")) || !slices.Contains(vars, "XO_STD_BG_CHILD=1") {
+			continue
+		}
+		n++
+		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		fmt.Fprintf(&b, "background build process %d: %s\n  stat: %s\n", pid, strings.ReplaceAll(strings.TrimRight(string(cmd), "\x00"), "\x00", " "), strings.TrimSpace(string(stat)))
+		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || filepath.Base(exe) != "xo" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		out, err := exec.CommandContext(ctx, xo, "debug", "-p", strconv.Itoa(pid), "--batch", "--timeout=30s", "-c", "tasks", "-c", "task 1 bt", "-c", "task 2 bt", "-c", "task 3 bt", exe).CombinedOutput()
+		cancel()
+		fmt.Fprintf(&b, "  xo debug -p %d (%v):\n%s\n", pid, err, out)
+	}
+	if n == 0 {
+		return "background build processes: none running"
 	}
 	return b.String()
 }
