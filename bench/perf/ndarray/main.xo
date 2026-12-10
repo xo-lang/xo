@@ -12,6 +12,9 @@ const N = 1048576
 
 fn main(os: Os) uses stdio, env {
   let w = os.env.args().get(0) ?? "none"
+  // KSCALE (environment) repeats each workload that many times instead of
+  // once, for an --ab long enough to judge (task #1884: one run is 2.3 ms)
+  let reps = Int.parse(os.env.get("KSCALE") ?? "") ?? 1
   var xs: List[Float32] = List.with_capacity(N)
   var ys: List[Float32] = List.with_capacity(N)
   for i in 0..N {
@@ -22,19 +25,29 @@ fn main(os: Os) uses stdio, env {
   let b = ndarray.from_list(ys, [N]).or_fault("from_list")
   var acc = Float32(0.0)
   if w == "add" {
-    let r = ndarray.add(a, b)
-    let flat = r.as_view()
-    for i in 0..N {
-      acc += flat.at(i)
+    for _ in 0..reps {
+      let r = ndarray.add(a, b)
+      let flat = r.as_view()
+      acc = Float32(0.0)
+      for i in 0..N {
+        acc += flat.at(i)
+      }
     }
   } else if w == "mul" {
-    let r = ndarray.mul(a, b)
-    let flat = r.as_view()
-    for i in 0..N {
-      acc += flat.at(i)
+    for _ in 0..reps {
+      let r = ndarray.mul(a, b)
+      let flat = r.as_view()
+      acc = Float32(0.0)
+      for i in 0..N {
+        acc += flat.at(i)
+      }
     }
   } else if w == "sum" {
-    os.stdio.println("${w} ${Int(a.sum() * 8.0)}")
+    var s = 0.0
+    for _ in 0..reps {
+      s = a.sum()
+    }
+    os.stdio.println("${w} ${Int(s * 8.0)}")
     return
   }
   os.stdio.println("${w} ${Int(Float(acc) * 8.0)}")

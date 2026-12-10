@@ -1,0 +1,24 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a View element's
+// offset and address carry no overflow check (task #1884). view_at has
+// checked 0 <= i < n, and n times the element size is the Bytes' length,
+// under 4 GiB, so i * size is a plain shift; raw.bytes_addr adds the
+// header to the object's address with a wrapping add. Before, each
+// element of a Float32 sum paid a checked multiply (smulh, cmp, b.ne)
+// and a checked add (adds, b.vs): 5 of its 18 instructions.
+
+fn sum(v: View[Float32]) -> Float32 {
+  // arm64: "ldr w[0-9]+, \[x" -"smulh" -"b\.vs"
+  var acc = Float32(0.0)
+  for i in 0..v.len() {
+    acc += v.at(i)
+  }
+  acc
+}
+
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  for i in 0..(os.env.args().len() + 8) {
+    xs.push(Float32(Float(i) * 0.5))
+  }
+  os.stdio.println("${sum(packed_bytes(xs).view[Float32]())}")
+}

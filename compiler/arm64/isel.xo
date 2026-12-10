@@ -5348,7 +5348,10 @@ fn (g: G) literal_load(base: Int, off: Int, w: Int) -> Int? {
   }
   var k = 0
   for j in 0..w {
-    k = k | (Int(bs[i + j]) << (8 * j))
+    // an 8 byte value's top byte from 0x80 up is a negative Int: the
+    // shift wraps (task #1884: a View[Int] of constant bytes faulted the
+    // compiler, 195 << 56)
+    k = k | Int(bs[i + j]).wrapping_shl(8 * j)
   }
   Some(k)
 }

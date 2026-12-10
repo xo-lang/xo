@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-09: perf: View.at and View.get index without an overflow check (task #1884)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-1's asm of a Float32 sum through ndarray at1 (bench/perf/ndarray): about 18 instructions an element against Go's 5
+- Go reference: Go's slice index, bounds checked with no overflow check on the offset
+- Change: `View.at` and `View.get` compute the byte offset `i * size` with a wrapping multiply (i is below the view's length, and length times size is the Bytes' length, under 4 GiB), and the address of a Bytes' first byte adds its header with a wrapping add: an element read loses a checked multiply (smulh) and its overflow branch
+- Test: test/codegen/viewidxcheck (a View[Float32] sum loop on arm64 has `ldr w`, no `smulh` and no `b.vs`; fails at the base). The wrapping add let arm64's fold of a load from constant bytes see the address, and its checked shift faulted the compiler on a top byte from 0x80 up (195 << 56, std/simd's module tests); the fold's shift wraps
+- Timing: none. bench/perf/ndarray's rows run for about 2 ms, too short for `xo bench --ab`, and no offload host has valgrind for a callgrind count; the bench now takes KSCALE (repeats a workload) so a later --ab can judge it
+- Shipped in: not yet released
+
 ## 2026-12-09: fix: a file operation serves a pending preemption (task #1876)
 
 - Kind: fix

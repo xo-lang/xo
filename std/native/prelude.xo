@@ -4626,7 +4626,12 @@ fn view_at[T](v: View[T], i: Int) -> T {
   if i < 0 || i >= v.n {
     view_index_fault(i, v.n)
   }
-  rt.packed_load[T](raw.bytes_addr(v.b), i * rt.packed_size[T]())
+  // i is below v.n, and v.n times the size is the Bytes' length (under
+  // 4 GiB, decision 0330): the product cannot overflow, so no check
+  // (task #1884: the checked multiply was 5 of the 18 instructions of an
+  // element of a Float32 sum; raw.bytes_addr's add wraps for the same
+  // reason, an object's address plus its header)
+  rt.packed_load[T](raw.bytes_addr(v.b), i.wrapping_mul(rt.packed_size[T]()))
 }
 
 fn view_dot(v: View[Float32], w: View[Float32]) -> Float {
@@ -4999,7 +5004,7 @@ fn view_get[T](v: View[T], i: Int) -> T? {
   if i < 0 || i >= v.n {
     return None
   }
-  Some(rt.packed_load[T](raw.bytes_addr(v.b), i * rt.packed_size[T]()))
+  Some(rt.packed_load[T](raw.bytes_addr(v.b), i.wrapping_mul(rt.packed_size[T]())))
 }
 
 fn view_slice[T](v: View[T], lo: Int, hi: Int) -> View[T] {
