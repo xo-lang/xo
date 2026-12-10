@@ -5508,6 +5508,9 @@ a checkout of the repository, in two steps:
     #     lease and ssh) with a heartbeat every 60 s; a host past 900 s
     #     (SEED_PLACE_HOST_SEC) is stopped, reported FAILED (timed out,
     #     naming the step) and the next host goes on (task #1864)
+    #     The unpack job's 900 s start with its lease, not in heavyd's
+    #     queue (it asks OFF_PRIORITY=1); a lease still queued after
+    #     3600 s (SEED_PLACE_QUEUE_SEC) is stopped (task #1932)
     #     Gates pick the newest ancestor seed on a host, so a host left
     #     out keeps building with the old seed and seedbuild fails
     #     (2026-11-15: 0.52.0 uploaded, the hosts still on 0.51.1)
