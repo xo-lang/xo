@@ -129,5 +129,5 @@ first mistake in an unexported `bad` field of `Command`; `parse` faults
 that message at its own call site, where `validate` used to run on every
 parse. `validate` remains for `help` and `completion`.
 
-Measured on the linux/amd64 host (medians of 6 rounds, wall time):
-bench/perf/cli parse 232.8 to 180.3 ms, 1.452 to 0.998 of Go's flag.
+Measured on the linux/amd64 host (the perf row, scripts/twincheck over
+bench/perf/cli): parse 232.8 to 123.7 ms, 1.452 to 0.792 of Go's flag.
