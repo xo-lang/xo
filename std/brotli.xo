@@ -397,6 +397,10 @@ struct Dec {
   // (Go's stateCommandBegin/Inner/PostDecodeLiterals)
   state: Int = 0
   insert_left: Int = 0
+  // the command's distance came from the ring buffer, decided when the
+  // command is read: a suspend inside read_distance leaves distance_code
+  // holding the raw tree symbol, so the branch must not be re-decided
+  post_ring: Bool = false
   mb_state: Int = 0
   // the bit reader at the last safe point (Go's bitReaderSaveState)
   m_bitpos: Int = 0
@@ -1426,6 +1430,7 @@ fn process_commands(var d: Dec) -> () ! BrotliErr {
         Err(e) => { return Err(suspend_load(d, e)) }
       } + (Int(CMD_LUT[cmd + 6]) | (Int(CMD_LUT[cmd + 7]) << 8))
       d.block_length[1] = d.block_length[1] - 1
+      d.post_ring = d.distance_code >= 0
       d.insert_left = insert_len
       if insert_len > 0 {
         d.remaining -= insert_len
@@ -1476,7 +1481,7 @@ fn process_commands(var d: Dec) -> () ! BrotliErr {
     }
     // CommandPostDecodeLiterals
     memo_save(d)
-    if d.distance_code >= 0 {
+    if d.post_ring {
       d.distance_context = if d.distance_code != 0 { 0 } else { 1 }
       d.dist_rb_idx -= 1
       d.distance_code = d.dist_rb[d.dist_rb_idx & 3]
