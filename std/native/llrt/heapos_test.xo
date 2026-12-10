@@ -164,7 +164,7 @@ test "an age pass gives a class's spare magazine and free list to the central li
   expect(seen)
 }
 
-test "mapped_obj tells a mapped file's object from unique heap objects whose capacity is their length" {
+test "mapped_obj tells a mapped file's object from unique heap objects whose capacity is their length" uses fs {
   // decision 0722 (task #414): into_builder takes over a unique object
   // but must copy a read_mapped one; capacity == length marks neither
   let n = 4096
@@ -186,7 +186,12 @@ test "mapped_obj tells a mapped file's object from unique heap objects whose cap
   if (l == 1 || l == 2) && !twflags.fake(1) && !sanhook.sanitized() && !sanhook.user_mode() {
     let m = sysio.fs_read_mapped("/etc/hosts")
     expect(m.len() == 1 && m[0].len() > 0)
-    expect(mapped_obj(obj_of(m[0])))
+    // the object by the file's address (a view's bytes start there, and
+    // obj_of is the object only for a view at offset 0): a header slot's
+    // (decision 0809), else the region scheme's 24 bytes below the file
+    let a = raw.bytes_addr(m[0])
+    let s = mapslot.slot_of(a)
+    expect(mapped_obj(if s != 0 { s + 40 } else { a - 24 }))
     expect(m[0].len() > 0)
   }
 }
