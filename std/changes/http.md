@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-10: fix: a streamed HTTP/2 response's body is not read without the connection's lock (task #1905)
+
+- Kind: fix
+- Commit: 490df977ad
+- Found by: `--race` runs of std/grpc's 64-call tests (ThreadSanitizer: data race in libcmem free_tc on a shared HTTP/2 connection)
+- Go reference: none (Xo's shared HTTP/2 connection)
+- Change: a streamed response's body was read from the connection's buffer without the shared connection's lock, so another task reading the connection could resize and free that buffer meanwhile (present since v0.59.0); llrt/http1.xo now reads it under the lock
+- Test: std/native/http_test.xo; race runs on linux/arm64 host 3: the base 4 of 6 with a ThreadSanitizer report, the fix 0 of 6
+- Shipped in: v0.60.2 re-cut (release branch), not yet on a main release
+
 ## 2026-12-09: fix: an HTTP/2 request whose body is streamed no longer hangs when its last piece comes as the connection's read starts to wait (task #1880)
 
 - Kind: fix
