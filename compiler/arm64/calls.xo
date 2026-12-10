@@ -56,6 +56,118 @@ fn (var g: G) rc_thunk_here() -> Bool {
   g.sb_loop_size[g.cur_sb] > RC_THUNK_LOOP
 }
 
+/// The most SSA values push_unique looks through.
+const PUSH_UNIQUE_MAX = 20000
+
+/// Whether rt.rs_push_byte or rt.rs_push_word v pushes onto a string only
+/// pushes of the same chain hold (task #1938: std/region's fill loop
+/// checked the builder's count on every byte): its operand comes, through
+/// block parameters only, from rt.rs_with_cap and those pushes' results,
+/// each a string object of count 1 (a push hands back its own object when
+/// its count is 1 and there is room, else a fresh copy), and nothing else
+/// that can reach v's block uses one of those values: no retain, no call,
+/// no copy; a push consuming it, or an edge passing it to one of those
+/// parameters, is all. A use from where v cannot be reached runs after
+/// v's last time.
+fn (g: G) push_unique(v: Int) -> Bool {
+  let f = g.f
+  if f.values.len() > PUSH_UNIQUE_MAX {
+    return false
+  }
+  let x = f.values[v]
+  if x.args.len() < 2 {
+    return false
+  }
+  // the chain: the values the operand can be
+  var chain: Map[Int, Bool] = {}
+  var work: List[Int] = [f.arg(x.args, 0)]
+  while !work.is_empty() {
+    let w = work.pop() ?? -1
+    if w < 0 || w >= f.values.len() {
+      return false
+    }
+    if chain.contains(w) {
+      continue
+    }
+    chain[w] = true
+    let y = f.values[w]
+    if y.op == ssa.Op.Param {
+      let b = ssa.block_of(y.tb)
+      if b <= 0 {
+        return false
+      }
+      let i = param_index(f, b, w)
+      if i < 0 {
+        return false
+      }
+      for e in f.blocks[b].preds {
+        let ea = f.edges[e].args
+        if i >= ea.len() {
+          return false
+        }
+        work.push(ea[i])
+      }
+    } else if y.op == ssa.Op.Call {
+      if !(f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_with_cap") {
+        return false
+      }
+    } else {
+      return false
+    }
+  }
+  // the blocks that can reach v's
+  let nb = f.blocks.len()
+  var reach: List[Bool] = List.with_capacity(nb)
+  for _ in 0..nb {
+    reach.push(false)
+  }
+  let vb = ssa.block_of(x.tb)
+  if vb < 0 {
+    return false
+  }
+  var bw: List[Int] = [vb]
+  while !bw.is_empty() {
+    let b = bw.pop() ?? 0
+    if reach[b] {
+      continue
+    }
+    reach[b] = true
+    for e in f.blocks[b].preds {
+      let fb = f.edges[e].from
+      if fb >= 0 && fb < nb && !reach[fb] {
+        bw.push(fb)
+      }
+    }
+  }
+  for b in 0..nb {
+    if !reach[b] {
+      continue
+    }
+    for w in f.blocks[b].params + f.blocks[b].instrs {
+      let y = f.values[w]
+      let push = y.op == ssa.Op.Call && (f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word")
+      for k in 0..y.args.len() {
+        if chain.contains(f.arg(y.args, k)) && !(push && k == 0) {
+          return false
+        }
+      }
+    }
+  }
+  // an edge between blocks that reach v passes a chain value only to a
+  // chain parameter
+  for ed in f.edges {
+    if ed.from < 0 || ed.from >= nb || !reach[ed.from] || ed.to < 0 || ed.to >= nb || !reach[ed.to] {
+      continue
+    }
+    for (i, a) in ed.args.indexed() {
+      if chain.contains(a) && (i >= f.blocks[ed.to].params.len() || !chain.contains(f.blocks[ed.to].params[i])) {
+        return false
+      }
+    }
+  }
+  true
+}
+
 fn (var g: G) push_fast(v: Int, word: Bool) {
   let x = g.f.values[v]
   let ws = g.words(g.f.arg(x.args, 0))
@@ -71,12 +183,19 @@ fn (var g: G) push_fast(v: Int, word: Bool) {
     let _t = g.add(Inst{kind: K_CONDBR, cond: "tbnz", bit: 0, us: [a], targets: [slow, ld]})
     g.cur = ld
   }
-  let c = g.def1(false, "ldr $d0, [$u0]", [a])
+  let uq = !g.inl_str() && g.push_unique(v)
   let before = g.m_()
   let room = g.new_block(false)
   let fast = g.new_block(false)
   let cont = g.new_block(false)
-  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #1", us: [c], cond: "ne", targets: [slow, room]})
+  if uq {
+    // only this loop's pushes hold the string (push_unique): its count is
+    // 1, so only the room is checked (task #1938)
+    let _j0 = g.add(Inst{kind: K_JUMP, targets: [room]})
+  } else {
+    let c = g.def1(false, "ldr $d0, [$u0]", [a])
+    let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, #1", us: [c], cond: "ne", targets: [slow, room]})
+  }
   g.cur = room
   let cap = g.def1(false, "ldr $d0, [$u0, #8]", [a])
   if word {

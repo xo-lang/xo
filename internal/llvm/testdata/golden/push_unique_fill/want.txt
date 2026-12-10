@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+fill 1 1: len 1 sum 3 last 3
+fill 1 100: len 100 sum 634074 last 184
+fill 4 1000: len 1000 sum 63460212 last 84
+fill 16 17: len 17 sum 11883 last 115
+fill 64 100000: len 100000 sum 637474646480 last 92
+words: len 900 sum 28017830 head A
+--- stderr

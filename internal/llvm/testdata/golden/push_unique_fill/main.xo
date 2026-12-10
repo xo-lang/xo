@@ -1,0 +1,39 @@
+// A fill loop whose builder only its own pushes hold skips write_byte's
+// count check (task #1938, arm64 push_unique): past the capacity the slow
+// path hands back a fresh object, and the loop goes on writing in place
+// into it. Each builder starts small, so the loop grows it many times; the
+// bytes and lengths must come out as written.
+
+fn fill(cap: Int, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(cap)
+  for i in 0..n {
+    b.write_byte(UInt8((i * 7 + 3) & 255))
+  }
+  b.freeze()
+}
+
+fn fill_words(n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  for i in 0..n {
+    b.write_byte(UInt8(65 + i % 26))
+    b.write_le(i, 2)
+  }
+  b.freeze()
+}
+
+fn sum(b: Bytes) -> Int {
+  var s = 0
+  for (i, x) in b.indexed() {
+    s += (i + 1) * Int(x)
+  }
+  s
+}
+
+fn main(os: Os) {
+  for (cap, n) in [(1, 1), (1, 100), (4, 1000), (16, 17), (64, 100000)] {
+    let b = fill(cap, n)
+    os.stdio.println("fill ${cap} ${n}: len ${b.len()} sum ${sum(b)} last ${b[b.len() - 1]}")
+  }
+  let w = fill_words(300)
+  os.stdio.println("words: len ${w.len()} sum ${sum(w)} head ${w[0..1].to_str() ?? "?"}")
+}

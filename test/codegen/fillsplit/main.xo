@@ -23,6 +23,10 @@ fn main(os: Os) ! {
   // (write_byte's fast path: the count check, then the capacity load)
   // arm64: -"ldr x16, \[sp, #[0-9]+\]\n\s*ldr x[0-9]+, \[x16\]\n\s*cmp x[0-9]+, #1\n\s*b\.ne \S+\n\S+:\n\s*ldr x[0-9]+, \[x16, #8\]"
   // amd64@linux: "movb %[a-z0-9]+, 16\(%[a-z0-9]+\)" -"movq [0-9]+\(%rsp\), %r11\n\s*movq \(%r11\), %r[0-9]+\n\s*cmpq \$1, %r[0-9]+\n\s*jne \S+\n\S+:\n\s*movq 8\(%r11\)"
+  // and no count check at all: only the loop's pushes hold the builder
+  // (push_unique), so write_byte checks the room alone (task #1938)
+  // arm64: -"ldr x[0-9]+, \[x[0-9]+\]\n\s*cmp x[0-9]+, #1\n\s*b\.ne \S+\n\S+:\n\s*ldr x[0-9]+, \[x[0-9]+, #8\]"
+  // amd64@linux: -"movq \(%[a-z0-9]+\), %r[0-9a-z]+\n\s*cmpq \$1, %r[0-9a-z]+\n\s*jne \S+\n\S+:\n\s*movq 8\(%"
   for i in 0..SIZE {
     let v = (i * 131 + (i >> 8) * 7) & 255
     // each Float32's top byte keeps its exponent below 255: no NaN, which
