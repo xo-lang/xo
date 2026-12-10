@@ -37,18 +37,19 @@ fn main(os: Os) uses stdio, env {
   }
   let s = stream(w)
   if w == "chunk1" || w == "chunk4k" || w == "chunkall" {
-    // the same stream through a Decompressor in writes of one byte, 4 KiB
+    // the text stream through a Decompressor in writes of one byte, 4 KiB
     // or all at once: a resumed command must cost no more than a fresh one
-    let step = if w == "chunk1" { 1 } else if w == "chunk4k" { 4096 } else { s.len() }
+    let t = stream("text")
+    let step = if w == "chunk1" { 1 } else if w == "chunk4k" { 4096 } else { t.len() }
     let reps = if w == "chunk1" { 5 } else if w == "chunk4k" { 50 } else { 200 }
     var i = 0
     while i < reps {
       var z = brotli.decompressor()
       var out = BytesBuilder.new()
       var at = 0
-      while at < s.len() {
-        let e = (at + step).min(s.len())
-        out.write(z.write(s[at..e]).or_fault(w))
+      while at < t.len() {
+        let e = (at + step).min(t.len())
+        out.write(z.write(t[at..e]).or_fault(w))
         at = e
       }
       out.write(z.finish().or_fault(w))
