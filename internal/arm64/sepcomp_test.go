@@ -927,6 +927,82 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	}
 }
 
+// TestSepcompStdNearPreludeImport (task #1922): a build after an edit
+// of a module the prelude's imports depend on (std/native/rt, which
+// std/task imports; the prelude has `use std/task`) builds the whole
+// program, not a near variant. std_source_set never puts the prelude in
+// the source set (it is declared from the record's block), so a near
+// build checked std/task from source while the record's prelude
+// referred to it, and every build failed with XO0601 "module `task` has
+// no type `Group`" at prelude.xo until the variant was gone
+// (gotchas/std-near-build-prelude-import.md).
+func TestSepcompStdNearPreludeImport(t *testing.T) {
+	skipWholeTier(t)
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds std's variants")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-sepnearprelude-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := filepath.Join(work, "std")
+	if out, err := exec.Command("cp", "-R", filepath.Join(root, "std"), std).CombinedOutput(); err != nil {
+		t.Fatalf("copy std: %v\n%s", err, out)
+	}
+	prog := filepath.Join(work, progExe)
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte("fn main(os: Os) {\n  os.stdio.println(\"prelude ok\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0")
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s: %v\n%s", c, err, out)
+		}
+	}
+	rt := filepath.Join(std, "native", "rt.xo")
+	f, err := os.OpenFile(rt, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("\n// an edit of rt (task #1922)\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(work, "p1")
+	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "--phase-times", "-o", exe, "."))
+	cmd.Dir = prog
+	cmd.Env = env
+	log, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("xo build after an rt edit: %v\n%s", err, log)
+	}
+	if strings.Contains(string(log), "module(s) from source") {
+		t.Fatalf("after an rt edit: want the whole program, not a near variant\n%s", log)
+	}
+	out, err := exec.Command(exe).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "prelude ok" {
+		t.Fatalf("run: %v: %q", err, out)
+	}
+}
+
 // TestSepcompStdNearCode (decision 0780): by default (on darwin) a
 // build after a std edit builds from source only the edited module and
 // the importers whose inline record names it; the rest of the importers'

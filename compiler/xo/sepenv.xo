@@ -160,6 +160,20 @@ fn std_near_env(os: Os, ctx: Ctx, o: Opts, host: Str, arch: Str, tmode: Bool) ->
     Some(s) => s
     None => return os
   }
+  // a module the prelude imports, from source: the prelude itself is
+  // never in the source set (std_source_set; it is declared from the
+  // variant's record), so its record would refer to that module's types
+  // before the source declares them (task #1922: an edit of
+  // std/native/rt put std/task in the set, and every build failed with
+  // XO0601 "module `task` has no type `Group`" at prelude.xo); the
+  // whole program instead, while the background job builds this std's
+  // variant
+  if let Some(m) = std_prelude_import_in(os, ctx.std, src) {
+    if o.phases {
+      os.stdio.eprintln("std variant: no near variant (the prelude imports ${m}, built from source), the whole program is built")
+    }
+    return os
+  }
   if let Some(n0) = std_variant_near(os, ctx, host, arch, false, tmode, src, o.phases) {
     if let Some(n1) = std_variant_near(os, ctx, host, arch, true, tmode, src, o.phases) {
       // decision 0780: the code built from source narrowed by the
@@ -185,6 +199,23 @@ fn std_near_env(os: Os, ctx: Ctx, o: Opts, host: Str, arch: Str, tmode: Bool) ->
     }
   }
   os
+}
+
+/// The first module of src (std_source_set's names) that std's
+/// prelude imports (its `use std/NAME` lines), as "std/NAME" or
+/// "native/NAME"; None when there is none.
+fn std_prelude_import_in(os: Os, std: Str, src: Set[Str]) -> Str? {
+  for l in (os.fs.read_text("${std.trim_suffix("/")}/prelude.xo").ok() ?? "").split("\n") {
+    if let Some(rest) = l.cut_prefix("use std/") {
+      let n = rest.trim().split(" ")[0]
+      for m in ["std/${n}", "native/${n}"] {
+        if src.contains(m) {
+          return Some(m)
+        }
+      }
+    }
+  }
+  None
 }
 
 /// The variables that change the code std's functions compile to

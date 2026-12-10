@@ -202,6 +202,7 @@
 1 TestSepcompStdBuildEdit
 1 TestSepcompStdModuleEdits
 1 TestSepcompStdNearCode
+50 TestSepcompStdNearPreludeImport
 1 TestSepcompTestVariant
 1 TestSepcompWindowsProgramThunks
 1 TestSepcompZeroValWeak

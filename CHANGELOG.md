@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (build cache, task #1922): a build after an edit of std/native/rt (or another module the prelude's `use std/task` depends on) no longer fails with XO0601 "module `task` has no type `Group`" at prelude.xo when the backend cache holds std's variant from before the edit; that build compiles the whole program.
 - Perf (std/cli, task #1898): `cli.parse` checks a command's declaration once, when `command` builds it, not on every parse (a `parse` no longer spends 27% of its time re-validating the same flags); bench/perf/cli parse on the linux/amd64 host 1.452 to 0.998 of Go's flag, 232.8 to 180.3 ms.
 - Fix (runtime, Windows, task #1915, GitHub xo-lang/xo#5): a native program puts back the console's output code page it found when it exits (it sets UTF-8 at its start, and the console is shared with the shell that ran it, which was left at 65001). Ctrl-C and Ctrl-Break end the program through its exit too; a process ended from outside (TerminateProcess, Task Manager) runs no exit code and still leaves UTF-8.
 - Fix (std/http, std/grpc, task #1905): a streamed HTTP/2 response's body is no longer read without the shared connection's lock; another task reading the connection could resize and free that buffer meanwhile (a data race present since v0.59.0, seen under `--race` in std/grpc's 64-call tests).
