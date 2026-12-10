@@ -1,12 +1,12 @@
 kind: review
 module: time
 result: pass
-commit: be43f0da1
-source: d0d13573432eb13e356ca39969a91ad1c5c9ac7f4f5b6458dd5c284b96e6019c
-date: 2026-12-01
+commit: d38470c64c
+source: 8ef1b79fe4e191a4225e49127171b656b4a79a67a7cf2c709c95d678191d7298
+date: 2026-12-09
 host: darwin/arm64 (probes and tests), linux/arm64 host 1 (perf), host 2 (fuzz, stress), host 3 (race)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
-measure: 0 Go vulnerability entries for time (all 187 stdlib entries read, 2026-11-14); 6 sibling classes checked; 8 inputs a peer controls, each bounded or linear and tested; 1 defect found and fixed (F1: Date and Civil methods faulted on fields far outside the calendar, a 500 per request on a server; f0454f0a2, and the second reader's three edge cases in cde48f697); 1 known issue on the Go backend (Civil.format of a year beyond about 2.9e11); 4 fault sites, none reachable from peer input; 0 insecure defaults
+measure: 0 Go vulnerability entries for time (all 187 stdlib entries read, 2026-11-14); 6 sibling classes checked; 8 inputs a peer controls, each bounded or linear and tested; 1 defect found and fixed (F1: Date and Civil methods faulted on fields far outside the calendar, a 500 per request on a server; f0454f0a2, and the second reader's three edge cases in cde48f697); 1 known issue on the Go backend (Civil.format of a year beyond about 2.9e11); 4 fault sites, none reachable from peer input; 0 insecure defaults; refresh 2026-12-09: 36 changed lines read (fraction truncation 58e02596b5 and its Go parity test), 0 new findings
 
 Security review of std/time (std/time.xo, std/native/time.xo,
 std/native/llrt/tz.xo, tzrules.xo, tzhost.xo, tztable.xo, and on the Go
@@ -182,5 +182,29 @@ as +0000, as Go) and 04e03337cf (doc comments only).
   caller; no real clock path changed.
 - Formatting: the offset and negative-year fixes change output only for
   those inputs and match Go; layouts are constants.
+
+No new finding. Result stays pass.
+
+## Refresh 2026-12-09
+
+Changes since be43f0da1 read against the checklist (task #1898):
+58e02596b5 (parse truncates a fractional second past nine digits, as
+Go's TestParseFractionalSecondsLongerThanNineDigits) and 08f226e99d (Go
+test parity ports and skip citations; tests only).
+
+- Input validation (section 2, the "text to parse" row): read_fraction
+  reads at most nine fraction digits with read_digits, then scans the
+  rest of the digit run once, so the work stays linear in the text and
+  adds nothing to the quadratic class of section 1. nanos is the first
+  nine digits scaled to nine places and is always below 1e9; later
+  digits are ignored, as Go ignores them. A layout that names an
+  explicit fraction width (k > 0) is unchanged: it still refuses fewer
+  digits than the width asks.
+- The added value is bounded by the layout and the text's digits; no
+  allocation from a claimed size, no new fault site, no new `!` unwrap,
+  no secret, and no default changed.
+- Test: std/time_test.xo "as Go's
+  TestParseFractionalSecondsLongerThanNineDigits: digits past nine
+  truncate" (ported in #1694, fixed in #1701).
 
 No new finding. Result stays pass.
