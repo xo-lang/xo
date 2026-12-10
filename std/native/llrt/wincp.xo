@@ -1,0 +1,48 @@
+// owner: rt
+// The console's output code page on Windows (task #1915, GitHub
+// xo-lang/xo#5): a program sets UTF-8 (65001) at its start so its UTF-8
+// text prints as written, and the console is shared with the shell that
+// started it, so the code page it found is put back when it exits.
+use native/llrt/heapblk
+use native/llrt/winexport
+use native/rt
+use native/sys_windows
+
+/// The static word (rt.xo's table): the code page found at the start plus
+/// one, 0 when nothing is to be put back.
+const WORD = 46
+
+const CP_UTF8 = 65001
+
+/// Sets UTF-8 console output, keeping the code page it replaced.
+pub fn start() {
+  // GetConsoleOutputCP is found in kernel32's exports at run time, not
+  // imported: an xo whose PE linker's import table predates it (the seed
+  // among them) could not link any windows program
+  // (gotchas/windows-std-no-new-static-imports.md; the Windows host's
+  // build of this change, 2026-12-10)
+  let b = rt.heap_large(160)
+  let f = winexport.win_proc(b, "kernel32.dll", "GetConsoleOutputCP")
+  heapblk.release(b)
+  if f == 0 {
+    return
+  }
+  let cp = rt.call_c2(f, 0, 0) & 4294967295
+  if cp == 0 || cp == CP_UTF8 {
+    // no console, or UTF-8 already: nothing to set or put back
+    return
+  }
+  if Int(sys_windows.SetConsoleOutputCP(CP_UTF8)) != 0 {
+    rt.mem_store(rt.static_word(WORD), 0, cp + 1, 8)
+  }
+}
+
+/// Puts back the code page start replaced, once (before ExitProcess).
+pub fn restore() {
+  let w = rt.static_word(WORD)
+  let k = rt.mem_load(w, 0, 8)
+  if k != 0 {
+    rt.mem_store(w, 0, 0, 8)
+    let _r = sys_windows.SetConsoleOutputCP(k - 1)
+  }
+}

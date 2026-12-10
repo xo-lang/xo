@@ -42,6 +42,7 @@ use native/llrt/stop
 use native/llrt/trace
 use native/llrt/tracerec
 use native/llrt/winargs
+use native/llrt/wincp
 use native/rt
 use native/sys_darwin
 use native/sys_windows
@@ -549,7 +550,7 @@ fn freebsd_sig(sig: Int, h: Int, flags: Int) {
 /// strings kept for the program's life (main's argv for an empty command
 /// line).
 fn win_start(argc: Int, argv: Int, envp: Int) {
-  let _cp = sys_windows.SetConsoleOutputCP(CP_UTF8)
+  wincp.start()
   let line = sys_windows.GetCommandLineW()
   var len = 0
   if line != 0 {

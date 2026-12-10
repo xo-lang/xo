@@ -24,6 +24,7 @@ use native/llrt/linux
 use native/llrt/raw
 use native/llrt/sanhook
 use native/llrt/stdio
+use native/llrt/wincp
 use native/rt
 use native/llrt/testworld
 use native/llrt/winexport
@@ -71,6 +72,7 @@ pub fn os_exit(code: Int) {
     TargetOs.Darwin => sys_darwin.exit(code)
     TargetOs.Windows => {
       sanhook.race_exit(code)
+      wincp.restore()
       sys_windows.ExitProcess(code)
     }
     TargetOs.FreeBSD => {

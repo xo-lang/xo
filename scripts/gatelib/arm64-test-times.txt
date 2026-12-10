@@ -66,6 +66,7 @@
 43 TestFrontCacheClosureReadMadeType
 43 TestPassesCacheEntriesApart
 42 TestReleaseSymbols
+40 TestConsoleCodePageRestored
 40 TestListenTwiceFails
 40 TestPassesChangedCacheReused
 40 TestStdioWriteError

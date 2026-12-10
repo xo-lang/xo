@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (runtime, Windows, task #1915, GitHub xo-lang/xo#5): a native program puts back the console's output code page it found when it exits (it sets UTF-8 at its start, and the console is shared with the shell that ran it, which was left at 65001). Ctrl-C and Ctrl-Break end the program through its exit too; a process ended from outside (TerminateProcess, Task Manager) runs no exit code and still leaves UTF-8.
 - Fix (std/http, std/grpc, task #1905): a streamed HTTP/2 response's body is no longer read without the shared connection's lock; another task reading the connection could resize and free that buffer meanwhile (a data race present since v0.59.0, seen under `--race` in std/grpc's 64-call tests).
 - Fix (parser, task #1913, GitHub xo-lang/xo#3): a `,` after a `return` match arm (`None => return 0,`, Rust's arm separator) is XO0169 with its remove-`,` fix; it was read as Go's `return zero, err` with the next arm's pattern (XO0177 and four follow-on errors). Go's `return a, b` on one line is still XO0177.
 - Fix (`xo doc`, task #1919, xo-lang/xo#9): a std module merged with its implementation (decision 0588, std/merged.txt) shows only its `pub` items, as the checker exports them; `xo doc std/png` listed 83 internal constants and helpers before its 6 pub items (963 lines, now 121). Every module's doc now says how many declarations that are not `pub` it hides; `xo doc --all` shows them.
