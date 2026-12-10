@@ -1210,22 +1210,25 @@ fn image_convert_all(im: Image, nrgba: Bool) -> Image {
           Subsample.S422 | Subsample.S420 => 2
           Subsample.S411 | Subsample.S410 => 4
         }
-        if hs == 1 {
-          for xx in 0..im.width {
-            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[crow + xx]), Int(im.cr[crow + xx]))
-          }
-        } else if hs == 2 {
-          let c0 = im.min_x / 2
-          for xx in 0..im.width {
-            let ci = crow + (im.min_x + xx) / 2 - c0
-            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[ci]), Int(im.cr[ci]))
-          }
-        } else {
-          let c0 = im.min_x / 4
-          for xx in 0..im.width {
-            let ci = crow + (im.min_x + xx) / 4 - c0
-            ycc_rgba_put(b, Int(im.y[yrow + xx]), Int(im.cb[ci]), Int(im.cr[ci]))
-          }
+        // two pixels a write (one 8 byte push, not two of 4); the column
+        // by a shift where every x is not negative (/ truncates, >> floors)
+        let c0 = im.min_x / hs
+        let sh = if hs == 4 { 2 } else { hs - 1 }
+        let pos = im.min_x >= 0
+        let w2 = im.width & -2
+        var xx = 0
+        while xx < w2 {
+          let ax = im.min_x + xx
+          let ca = crow + (if pos { ax >> sh } else { ax / hs }) - c0
+          let cb2 = crow + (if pos { (ax + 1) >> sh } else { (ax + 1) / hs }) - c0
+          let p0 = ycc_rgba_word(Int(im.y[yrow + xx]), Int(im.cb[ca]), Int(im.cr[ca]))
+          let p1 = ycc_rgba_word(Int(im.y[yrow + xx + 1]), Int(im.cb[cb2]), Int(im.cr[cb2]))
+          b.write_be(p0.wrapping_shl(32) | p1, 8)
+          xx += 2
+        }
+        if xx < im.width {
+          let ca = crow + (im.min_x + xx) / hs - c0
+          b.write_be(ycc_rgba_word(Int(im.y[yrow + xx]), Int(im.cb[ca]), Int(im.cr[ca])), 4)
         }
       }
     }
@@ -1259,19 +1262,19 @@ fn image_convert_all(im: Image, nrgba: Bool) -> Image {
   Image{width: im.width, height: im.height, model: m, pix: b.freeze(), stride: 0, min_x: im.min_x, min_y: im.min_y}
 }
 
-/// One opaque RGBA pixel of (y, cb, cr) onto b: Go's YCbCrToRGB, with its
-/// clamp (a sum inside 0..2^24 shifted down, else 0 below and 255
-/// above); y, cb and cr are bytes, so the sums stay inside 32 bits and
-/// wrap nowhere (task #1936: the checked form was 28 overflow tests and
-/// three branch ladders a pixel on linux/amd64).
-fn ycc_rgba_put(var b: BytesBuilder, y: Int, cb: Int, cr: Int) {
+/// One opaque RGBA pixel of (y, cb, cr) as a big-endian word: Go's
+/// YCbCrToRGB, with its clamp (a sum inside 0..2^24 shifted down, else 0
+/// below and 255 above); y, cb and cr are bytes, so the sums stay inside
+/// 32 bits and wrap nowhere (task #1936: the checked form was 28 overflow
+/// tests and three branch ladders a pixel on linux/amd64).
+fn ycc_rgba_word(y: Int, cb: Int, cr: Int) -> Int {
   let yy1 = y.wrapping_mul(65793)
   let cb1 = cb.wrapping_sub(128)
   let cr1 = cr.wrapping_sub(128)
   let r = ycc_clamp8(yy1.wrapping_add(cr1.wrapping_mul(91881)))
   let g = ycc_clamp8(yy1.wrapping_sub(cb1.wrapping_mul(22554)).wrapping_sub(cr1.wrapping_mul(46802)))
   let bl = ycc_clamp8(yy1.wrapping_add(cb1.wrapping_mul(116130)))
-  b.write_be((r << 24) | (g << 16) | (bl << 8) | 255, 4)
+  r.wrapping_shl(24) | (g << 16) | (bl << 8) | 255
 }
 
 /// Go's YCbCrToRGB clamp of one sum v (|v| below 2^31): v >> 16 for v in

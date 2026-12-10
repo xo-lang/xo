@@ -1,5 +1,14 @@
 # std/image changes
 
+## 2026-12-10: perf: to_rgba of YCbCr writes two pixels a push (task #1936)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: to_rgba's YCbCr loop computes each pixel inline (ycc_rgba_word), writes two pixels as one 8 byte push and finds the chroma column by a shift where the corner is not negative; same pixels; bench/perf/jpeg rgba on linux/amd64 1.059 (30 rounds) to 1.000 of Go (21 interleaved rounds)
+- Go reference: image/draw (go1.26.11) drawYCbCr
+- Test: std/image_test.xo "to_rgba's YCbCr and Gray fast paths give at()'s pixels (task #1936)"
+- Shipped in: not yet released
+
 ## 2026-12-10: perf: to_rgba's YCbCr pixel with Go's clamp and unchecked sums (task #1936)
 
 - Kind: perf (decision 0806)
