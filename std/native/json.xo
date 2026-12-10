@@ -899,6 +899,41 @@ fn number_end(b: Bytes, i: Int) -> Int {
   -1
 }
 
+/// Whether b[i..end] is one complete JSON number (the grammar number_end
+/// scans), without parse_bytes' Float range limit: Decoder.Token keeps a
+/// number's text and Go accepts any that is in range or not (task #1917).
+fn number_ok(b: Bytes, i: Int, end: Int) -> Bool {
+  // the states of number_end: 0 start, 1 after -, 2 after a leading 0,
+  // 3 in the integer, 4 after ., 5 in the fraction, 6 after e, 7 after
+  // the exponent's sign, 8 in the exponent
+  var st = 0
+  var k = i
+  while k < end {
+    let c = Int(b[k])
+    if st == 0 {
+      st = if c == 45 { 1 } else if c == 48 { 2 } else if digit(c) { 3 } else { return false }
+    } else if st == 1 {
+      st = if c == 48 { 2 } else if digit(c) { 3 } else { return false }
+    } else if st == 2 {
+      st = if c == 46 { 4 } else if c == 101 || c == 69 { 6 } else { return false }
+    } else if st == 3 {
+      st = if digit(c) { 3 } else if c == 46 { 4 } else if c == 101 || c == 69 { 6 } else { return false }
+    } else if st == 4 {
+      st = if digit(c) { 5 } else { return false }
+    } else if st == 5 {
+      st = if digit(c) { 5 } else if c == 101 || c == 69 { 6 } else { return false }
+    } else if st == 6 {
+      st = if c == 43 || c == 45 { 7 } else if digit(c) { 8 } else { return false }
+    } else if st == 7 {
+      st = if digit(c) { 8 } else { return false }
+    } else {
+      st = if digit(c) { 8 } else { return false }
+    }
+    k += 1
+  }
+  st == 2 || st == 3 || st == 5 || st == 8
+}
+
 /// Where a literal at b[i] ends: after true, false, or null; one past
 /// the first byte that differs; -1 when the input ends first.
 fn literal_end(b: Bytes, i: Int) -> Int {
@@ -1429,15 +1464,27 @@ fn (var r: TokenReader) pull() -> json.Token? ! json.DecodeErr {
       end = n
     }
     r.tok_at = -1
+    if num {
+      // Go's Decoder.Token keeps a number's text and never converts it to
+      // a Float, so 1e9999, -1e9999 and a 400-digit integer are tokens as
+      // they are; only the syntax is checked here (task #1917). An
+      // invalid one takes parse_bytes' error, as before.
+      if !number_ok(b, i, end) {
+        match parse_bytes(b[i..end]) {
+          Ok(_) => return Err(stream_err("invalid JSON: invalid number"))
+          Err(e) => return Err(eof_mapped(e))
+        }
+      }
+      r.pos = end
+      r.state = after_value(st)
+      return Some(json.Token.Number(text: jsontext.slice_str(b, i, end)))
+    }
     let v = match parse_bytes(b[i..end]) {
       Ok(v) => v
       Err(e) => return Err(eof_mapped(e))
     }
     r.pos = end
     r.state = after_value(st)
-    if num {
-      return Some(json.Token.Number(text: jsontext.slice_str(b, i, end)))
-    }
     return Some(match v {
       Bool(x) => json.Token.Bool(b: x)
       _ => json.Token.Null

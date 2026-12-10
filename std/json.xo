@@ -173,7 +173,10 @@ fn (r: TokenReader) offset() -> Int
 /// Skips the value that starts at the next token: a scalar, or an array or
 /// object through its end.
 fn (var r: TokenReader) skip() -> () ! DecodeErr
-/// The value that starts at the next token, as `parse_value` reads it.
+/// The value that starts at the next token, as `parse_value` reads it. A
+/// number outside Float's range is a token whose text is kept (as Go's
+/// Decoder.Token reads it) but it has no `Value`: value gives
+/// parse_value's error for it.
 fn (var r: TokenReader) value() -> Value ! DecodeErr
 
 /// A writer of one JSON text a token at a time (decision 0495), in

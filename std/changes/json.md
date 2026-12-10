@@ -1,5 +1,23 @@
 # std/json changes
 
+## 2026-12-10: fix: TokenReader keeps a number's text outside Float's range (task #1917)
+
+- Kind: fix
+- Commit: this commit
+- Found by: xo-lang/xo#7 (outside reporter): `json.tokens(b"1e9999")` returned `cannot unmarshal number 1e9999 into Float`; Go's Decoder.Token with UseNumber returns `json.Number("1e9999")`
+- Go reference: encoding/json's Decoder.Token with UseNumber (go1.26.11): `1e9999`, `-1e9999`, `1e309`, `[1e9999]`, `1e9999 2`, `1e9999x` and a 400-digit integer all give their number token, and the invalid forms keep Go's errors
+- Test: internal/stdtest/testdata/corpus/jsontoken's new NUMSTREAMS (Go's answers through the generator's jsonTokenResult), the token and chunked-write test over it, on arm64 and LLVM
+- Shipped in: not yet released
+
+TokenReader.pull parsed a number with parse_bytes before returning its
+text, so the Float range check rejected a number that is valid JSON and a
+valid Go token. pull now checks the number's syntax (number_ok, the
+grammar scan_value scans) and returns the text, so a value outside
+Float's range is a token as it is, as Go's Decoder.Token reads it. The
+value methods (`value`, `parse_value`) still read numbers as Int or Num
+and give parse_bytes' error for one with no Float; TokenReader.value's
+doc says so. An invalid number takes parse_bytes' error as before.
+
 ## 2026-12-07: test: the jsonv2-era tests' inline texts, and one []byte marshal (task #1709)
 
 - Kind: test

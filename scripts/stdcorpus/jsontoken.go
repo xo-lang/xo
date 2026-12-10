@@ -174,6 +174,25 @@ func jsonTokenCorpus() string {
 		fmt.Fprintf(&o, "  (%s, %d, [%s], [%s], %s, %s, %s),\n", xbytes(s), r.Intn(1<<30), strings.Join(qs, ", "), strings.Join(os, ", "), xq(mores), xq(status), xq(rw))
 	}
 	o.WriteString("]\n\n")
+	// Go's Decoder.Token keeps a number's text and never converts it to a
+	// Float, so a number outside Float's range is a token as it is
+	// (xo-lang/xo#7), where json.Value cannot hold it: a list of their own,
+	// so the streams above stay as they were
+	o.WriteString("/// (stream, chunk seed, Go's tokens, the input offset after each, More before each, how Go stopped, the tokens written back with Go's string forms) for numbers outside Float's range\nconst NUMSTREAMS: List[(Bytes, Int, List[Str], List[Int], Str, Str, Str)] = [\n")
+	rn := rand.New(rand.NewSource(20261210))
+	for _, s := range []string{`1e9999`, `-1e9999`, `1e309`, `[1e9999]`, `1e9999 2`, `1e9999x`, strings.Repeat("9", 400)} {
+		toks, offs, mores, status, rw := jsonTokenResult([]byte(s))
+		qs := make([]string, len(toks))
+		for k, v := range toks {
+			qs[k] = xq(v)
+		}
+		os := make([]string, len(offs))
+		for k, v := range offs {
+			os[k] = strconv.Itoa(v)
+		}
+		fmt.Fprintf(&o, "  (%s, %d, [%s], [%s], %s, %s, %s),\n", xbytes([]byte(s)), rn.Intn(1<<30), strings.Join(qs, ", "), strings.Join(os, ", "), xq(mores), xq(status), xq(rw))
+	}
+	o.WriteString("]\n\n")
 	// encoding/json's string forms: Marshal with and without HTML escaping
 	o.WriteString("/// (string, Go's encoding with HTML escaping, without)\nconst STRINGS: List[(Str, Str, Str)] = [\n")
 	alpha := []string{"a", "Z", " ", "\"", "\\", "\n", "\r", "\t", "\x01", "\x1f", "\x7f", "<", ">", "&", "é", "世", " ", " ", "�", "😀", "/", "'", "\u0080", " "}
@@ -318,6 +337,61 @@ test "json.tokens reads Go's Decoder.Token tokens, offsets and More, and stops w
     }
     if got != want || offs != want_offs || more != want_more || status != want_status {
       bad.push((i, "${got.len()} ${offs.map(fn(o) { "${o}" }).join(",")} ${more} ${status}: ${got.join(" ")}", "${want.len()} ${want_offs.map(fn(o) { "${o}" }).join(",")} ${want_more} ${want_status}: ${want.join(" ")}"))
+    }
+  }
+  expect(bad[0..(if bad.len() < 10 { bad.len() } else { 10 })]) == []
+}
+
+test "json.tokens keeps a number's text outside Float's range, as Go's Decoder.Token does (xo-lang/xo#7)" {
+  var bad: List[(Int, Str, Str)] = []
+  for (i, (s, cs, want, want_offs, want_more, want_status, _)) in NUMSTREAMS.indexed() {
+    var r = json.tokens(s)
+    var got: List[Str] = []
+    var offs: List[Int] = []
+    var more = ""
+    var status = ""
+    while true {
+      let m = r.more()
+      match r.next() {
+        Ok(t) => match t {
+          Some(x) => {
+            more = more + (if m { "1" } else { "0" })
+            got.push(show(x))
+            offs.push(r.offset())
+          }
+          None => break
+        }
+        Err(e) => {
+          status = "ERR ${e.msg}"
+          break
+        }
+      }
+    }
+    if got != want || offs != want_offs || more != want_more || status != want_status {
+      bad.push((i, "${got.len()} ${offs.map(fn(o) { "${o}" }).join(",")} ${more} ${status}: ${got.join(" ")}", "${want.len()} ${want_offs.map(fn(o) { "${o}" }).join(",")} ${want_more} ${want_status}: ${want.join(" ")}"))
+    }
+    var w = json.token_reader()
+    var wgot: List[Str] = []
+    var wstatus = ""
+    var at = 0
+    for n in chunks(cs, s.len()) {
+      match w.write(s[at..at + n]) {
+        Ok(ts) => wgot = wgot + ts.map(show)
+        Err(e) => {
+          wstatus = "ERR ${e.msg}"
+          break
+        }
+      }
+      at += n
+    }
+    if wstatus == "" {
+      match w.finish() {
+        Ok(ts) => wgot = wgot + ts.map(show)
+        Err(e) => wstatus = "ERR ${e.msg}"
+      }
+    }
+    if wgot != want || wstatus != want_status {
+      bad.push((i, "write: ${wstatus}: ${wgot.join(" ")}", "${want_status}: ${want.join(" ")}"))
     }
   }
   expect(bad[0..(if bad.len() < 10 { bad.len() } else { 10 })]) == []
