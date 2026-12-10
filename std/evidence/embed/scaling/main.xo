@@ -2,6 +2,10 @@
 // times one operation at n, and `stdproven scaling embed` runs it again at
 // 10n. Shapes: a Dir of n files read by path, its paths listed, a glob
 // over it, and n files in one deep directory read through fs().read_dir.
+// The Dir is built before the clock starts: it is the case's input, not
+// the operation, and a timed build would measure the Map's growth too (at
+// 10n of `paths`, 4 million entries, the build alone grew 14.7x; task
+// #1898).
 //
 //   main list | main NAME N one|bytes
 
@@ -18,17 +22,12 @@ fn main(os: Os) uses (clock, env, stdio, fs.read) {
   }
   let name = args[0]
   let n = Int.parse(args[1]) ?? 0
-  // inputs built before the clock starts
-  let input = build(name, n)
+  // the input built before the clock starts
+  let d = dir(n, name == "read_dir")
   let start = os.clock.now()
-  let s = run(name, n, input)
+  let s = run(name, d)
   let t = os.clock.now() - start
-  let size = if input.is_empty() { n } else { input.len() }
-  os.stdio.println("input=${size} work_ns=${t.nanos()} sum=${s}")
-}
-
-fn build(name: Str, n: Int) -> Bytes {
-  b""
+  os.stdio.println("input=${d.len()} work_ns=${t.nanos()} sum=${s}")
 }
 
 fn dir(n: Int, deep: Bool) -> embed.Dir {
@@ -40,20 +39,19 @@ fn dir(n: Int, deep: Bool) -> embed.Dir {
   embed.Dir{files: m}
 }
 
-fn run(name: Str, n: Int, input: Bytes) -> Int {
+fn run(name: Str, d: embed.Dir) -> Int {
   if name == "read" {
-    let d = dir(n, false)
     var s = 0
-    for i in 0..n {
+    for i in 0..d.len() {
       s += (d.read("d${i % 100}/f${i}.txt") ?? b"").len()
     }
     return s
   }
   if name == "paths" {
-    return dir(n, false).paths().len()
+    return d.paths().len()
   }
   if name == "glob" {
-    return dir(n, false).fs().glob("d1*/f*.txt").or_fault(name).len()
+    return d.fs().glob("d1*/f*.txt").or_fault(name).len()
   }
-  dir(n, true).fs().read_dir("a/b/c/d").or_fault(name).len()
+  d.fs().read_dir("a/b/c/d").or_fault(name).len()
 }
