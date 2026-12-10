@@ -18,6 +18,21 @@ value methods (`value`, `parse_value`) still read numbers as Int or Num
 and give parse_bytes' error for one with no Float; TokenReader.value's
 doc says so. An invalid number takes parse_bytes' error as before.
 
+## 2026-12-10: fix: the json.Value doc names -0 as Num, its one Int-rule exception (task #1918)
+
+- Kind: fix
+- Commit: this commit
+- Found by: xo-lang/xo#8 (outside reporter): `json.parse_value("-0")` is `Num`, where the doc's rule ("a number without a fraction or exponent that fits an Int is Int") says `Int`
+- Go reference: encoding/json writes a float64 -0 as `-0`; Int 0 has no sign, so 62d89b2fe3 kept -0 as `Num(-0.0)` to match it (2026-11-07)
+- Test: std/native/json_test.xo "parse_value keeps -0 a Num, json.Value's one exception to the Int rule"; the jsondecode and jsontoken corpora's -0 rows on arm64 and LLVM
+- Shipped in: not yet released
+
+The behavior is right and the rule was incomplete: `-0` is `Num(-0.0)`,
+so a Float keeps the sign of zero and `encode` writes `-0` as Go's
+encoding/json writes a float64 -0. The `json.Value` doc and
+spec/std.md 5.1 now say so. `0` stays `Int(0)`, and every other number
+without a fraction or exponent that fits an Int stays `Int`.
+
 ## 2026-12-07: test: the jsonv2-era tests' inline texts, and one []byte marshal (task #1709)
 
 - Kind: test

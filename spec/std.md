@@ -3216,9 +3216,12 @@ fn (n: Number) float() -> Float ! DecodeErr  // Go's Float64
   type), as `decode` of a Float gives; an underflow (`1e-999`) is `0.0`.
 - Go's decoding into `any`, with two differences: a number without a
   fraction or exponent that fits an Int is `Int` (Go gives float64, which
-  loses ids above 2^53), any other `Num`; an object keeps its keys in the
-  order of the text, each key once at its first position with its last
-  value (as `decode` reads objects; Go's map has no order).
+  loses ids above 2^53), any other `Num`, except `-0`, which is
+  `Num(-0.0)` so a Float keeps the sign of zero and `encode` writes `-0`
+  as Go's encoding/json writes a float64 -0 (xo-lang/xo#8); an object
+  keeps its keys in the order of the text, each key once at its first
+  position with its last value (as `decode` reads objects; Go's map has
+  no order).
 - Errors are `decode`'s (`at $: invalid JSON: ...`, Go's texts).
 - Arrays and objects nest at most 10,000 deep (Go's limit, also a bound on
   hostile input): the 10,001st opening bracket is `invalid character '['

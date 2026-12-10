@@ -3246,6 +3246,22 @@ test "parse_value: a number out of range under a duplicate key fails, as Go's Un
   expect(json.parse_value("{\"a\": 1e400}").is_err()) == true
 }
 
+test "parse_value keeps -0 a Num, json.Value's one exception to the Int rule (xo-lang/xo#8)" {
+  // Go's encoding/json writes a float64 -0 as -0, where Int 0 has no sign:
+  // the doc and spec/std.md 5.1 name the exception, as f306a31fde decided
+  match json.parse_value("-0").ok() ?? json.Value.Null {
+    json.Value.Num(n) => {
+      expect(n.signbit()) == true
+      expect(json.Value.Num(n).encode()) == "-0"
+    }
+    _ => expect("Num for -0") == "not a Num"
+  }
+  match json.parse_value("0").ok() ?? json.Value.Null {
+    json.Value.Int(n) => expect(n) == 0
+    _ => expect("Int for 0") == "not an Int"
+  }
+}
+
 fn show_tokens(text: Str) -> Str {
   var out = ""
   var r = json.tokens(text.bytes())

@@ -61,7 +61,9 @@ enum Patch[T] {
 /// an object keeps its keys in the order of the text (each key once, at
 /// its first position, with its last value, as `decode` reads objects),
 /// and a number without a fraction or exponent that fits an Int is `Int`,
-/// any other number `Num`.
+/// any other number `Num`. `-0` is the one exception: it is `Num(-0.0)`,
+/// so a Float keeps the sign of zero and `encode` writes it `-0`, as Go's
+/// encoding/json writes a float64 -0 (xo-lang/xo#8).
 enum Value {
   Null
   Bool(b: Bool)
