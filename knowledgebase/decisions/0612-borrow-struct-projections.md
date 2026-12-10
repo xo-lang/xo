@@ -114,3 +114,17 @@ back, and golden sret_lazy_release (a Pager of the same shape, its
 methods kept out of line by eight more call sites) faults with 0.50.1
 and passes now. armnetwork's poller tests pass with and without inlining.
 
+
+## Addendum (2026-12-10): 7 tried and refused (task #1937)
+
+std/httpproxy's Rules has 7 heap leaves; Rules.proxy_for returns one of
+its two proxy settings, so it took Rules owned and proxy_func's closure
+counted up all 7 leaves per request. PART_BORROW_MIN = 7 made it borrowed
+(bench/perf/httpproxy_rules route, host 1 --ab: wall 0.678, 0.671 to
+0.686), but a new rcpart row, stroptret7 (stroptret's shape with a 7 heap
+leaf struct: one leaf returned through an Option and appended to by the
+caller, the struct moved through the loop), went quadratic: 347 ms
+against 2.6 ms at 8, and `rcpart check` named it slow. So the threshold
+stays 8 and stroptret7 guards it. httpproxy took the other way: its
+closure asks a new Rules.route (which consumes no leaf, so it borrows
+Rules) and reads the one setting it names from its capture.

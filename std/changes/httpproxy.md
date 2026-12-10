@@ -1,4 +1,22 @@
 # std/httpproxy changes
+## 2026-12-10: perf: proxy_func counts up only the setting it returns (task #1937)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1936 (xo-lang-2's amd64 perf row: route 1.43 of Go), task #1937
+- Go reference: x/net's Config.ProxyFunc, unchanged answers (the Go reference property and the module's tests)
+- Test: std/httpproxy_test.xo (proxy_for and proxy_func answers unchanged); bench/perf/rcpart stroptret7 guards the compiler rule not taken
+- Timing: bench/perf/httpproxy_rules route, xo bench --ab on host 1 (linux/arm64) against 8d69c51ce5: wall 0.587 (0.578 to 0.602), rss the same
+
+Rules.proxy_for returns one of Rules' two proxy settings, so the
+compiler took its receiver owned (decision 0612 borrows a partly
+consumed struct only from 8 heap leaves; Rules has 7): proxy_func's
+closure counted up all 7 heap leaves of its captured Rules per request
+and proxy_for dropped them. A new Rules.route answers which way a URL
+goes (direct, the HTTP or the HTTPS setting, or the CGI refusal) without
+giving away a field, so it borrows Rules; the closure and proxy_for read
+the setting it names, a request counting up that setting alone.
+
 ## 2026-12-05: test: the corpus fuzz harness retired (task #1505)
 
 - Kind: test (decision 0764 stage F)

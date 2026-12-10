@@ -72,7 +72,25 @@ fn env_any(env: Env, a: Str, b: Str) -> Str uses env {
 /// `http.Client.with_proxy_func`. The settings are parsed once, here.
 pub fn (c: Config) proxy_func() -> fn(http.Url) -> http.Url? ! Str {
   let r = rules_of(c)
-  fn(u: http.Url) -> http.Url? ! Str { r.proxy_for(u) }
+  // the route first, then the one setting it names read from the
+  // capture: proxy_for, which returns a field of its receiver, takes it
+  // owned (decision 0612 borrows a partly consumed struct only from 8 heap
+  // leaves; Rules has 7), and the closure counted up all of Rules per
+  // request (task #1937)
+  fn(u: http.Url) -> http.Url? ! Str {
+    match r.route(u) {
+      ROUTE_HTTP => match r.http {
+        Some(p) => Ok(Some(p))
+        None => Err(unusable("HTTP_PROXY"))
+      }
+      ROUTE_HTTPS => match r.https {
+        Some(p) => Ok(Some(p))
+        None => Err(unusable("HTTPS_PROXY"))
+      }
+      ROUTE_CGI => Err(CGI_REFUSAL)
+      _ => Ok(None)
+    }
+  }
 }
 
 /// The proxy for requests of the environment's settings:
@@ -241,24 +259,46 @@ pub fn canonical_addr(u: http.Url) -> Str {
 /// not exclude u, or for an http request under CGI with HTTP_PROXY set
 /// (decision 0685).
 pub fn (r: Rules) proxy_for(u: http.Url) -> http.Url? ! Str {
-  let (proxy, set, name) = match u.scheme {
-    "https" => (r.https, r.https_set, "HTTPS_PROXY")
-    "http" => (r.http, r.http_set, "HTTP_PROXY")
-    _ => (None, false, "")
+  match r.route(u) {
+    ROUTE_HTTP => match r.http {
+      Some(p) => Ok(Some(p))
+      None => Err(unusable("HTTP_PROXY"))
+    }
+    ROUTE_HTTPS => match r.https {
+      Some(p) => Ok(Some(p))
+      None => Err(unusable("HTTPS_PROXY"))
+    }
+    ROUTE_CGI => Err(CGI_REFUSAL)
+    _ => Ok(None)
+  }
+}
+
+/// route's answers: connect directly, through the HTTP_PROXY or the
+/// HTTPS_PROXY setting, or the CGI refusal.
+const ROUTE_DIRECT = 0
+const ROUTE_HTTP = 1
+const ROUTE_HTTPS = 2
+const ROUTE_CGI = 3
+
+/// Which of proxy_for's answers u gets, reading r only (no field of it
+/// leaves): proxy_func's closure reads the setting it names from its
+/// capture, so a request counts up that setting alone (task #1937).
+fn (r: Rules) route(u: http.Url) -> Int {
+  let (which, set) = match u.scheme {
+    "https" => (ROUTE_HTTPS, r.https_set)
+    "http" => (ROUTE_HTTP, r.http_set)
+    _ => (ROUTE_DIRECT, false)
   }
   if !set {
-    return Ok(None)
+    return ROUTE_DIRECT
   }
   if u.scheme == "http" && r.cfg.cgi {
-    return Err(CGI_REFUSAL)
+    return ROUTE_CGI
   }
   if !r.use_proxy_url(u) {
-    return Ok(None)
+    return ROUTE_DIRECT
   }
-  match proxy {
-    Some(p) => Ok(Some(p))
-    None => Err(unusable(name))
-  }
+  which
 }
 
 /// use_proxy(canonical_addr(u)) without building the address and

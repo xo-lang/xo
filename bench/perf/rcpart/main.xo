@@ -191,6 +191,38 @@ fn optret_grow(a: Acc, d: Int) -> Str {
   t
 }
 
+/// Seven heap leaves (task #1937): the size a PART_BORROW_MIN of 7 would
+/// borrow while one leaf is returned.
+struct Acc7 {
+  text: Str
+  n1: Str
+  n2: Str
+  n3: Str
+  n4: Str
+  n5: Str
+  n6: Str
+  n: Int
+}
+
+fn opt7_of(a: Acc7, d: Int) -> Str? {
+  if d > 0 {
+    return opt7_of(a, d - 1)
+  }
+  if a.n < 0 {
+    return None
+  }
+  Some(a.text)
+}
+
+fn optret7_grow(a: Acc7, d: Int) -> Str {
+  if d > 0 {
+    return optret7_grow(a, d - 1)
+  }
+  var t = opt7_of(a, 1) ?? ""
+  t = t + "x"
+  t
+}
+
 fn after_grow(a: Acc, d: Int) -> Str {
   if d > 0 {
     return after_grow(a, d - 1)
@@ -409,7 +441,7 @@ fn mapleaf() -> Int {
   t.m.len()
 }
 
-const ROWS = ["strgrow", "strget", "strwrap", "stredge", "strthru", "strmid", "strlist", "stropt", "strmap", "strlistret", "strpair", "strtuple", "strslot", "stroptret", "strafter", "strnest", "listget", "mapput", "mapleaf", "setleaf"]
+const ROWS = ["strgrow", "strget", "strwrap", "stredge", "strthru", "strmid", "strlist", "stropt", "strmap", "strlistret", "strpair", "strtuple", "strslot", "stroptret", "stroptret7", "strafter", "strnest", "listget", "mapput", "mapleaf", "setleaf"]
 
 fn stropt() -> Int {
   var a = Acc{text: "", note: "n", n: 0}
@@ -481,6 +513,15 @@ fn stroptret() -> Int {
   a.text.len() + a.n
 }
 
+fn stroptret7() -> Int {
+  var a = Acc7{text: "", n1: "a", n2: "b", n3: "c", n4: "d", n5: "e", n6: "f", n: 0}
+  for _ in 0..200000 {
+    let n = a.n
+    a = Acc7{text: optret7_grow(a, 1), n1: a.n1, n2: a.n2, n3: a.n3, n4: a.n4, n5: a.n5, n6: a.n6, n: n + 1}
+  }
+  a.text.len() + a.n
+}
+
 fn strafter() -> Int {
   var a = Acc{text: "", note: "n", n: 0}
   for _ in 0..200000 {
@@ -526,6 +567,7 @@ fn run(w: Str) -> Int {
     "strtuple" => strtuple()
     "strslot" => strslot()
     "stroptret" => stroptret()
+    "stroptret7" => stroptret7()
     "strafter" => strafter()
     "strnest" => strnest()
     "listget" => listget()
