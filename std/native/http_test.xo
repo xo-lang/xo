@@ -7551,3 +7551,75 @@ test "a keep-alive reply whose server hangs up still answers, as Go's TestTransp
     l.close()
   }
 }
+
+/// A server's whole frames in h2 (from its first byte): (type, flags, stream, payload).
+fn h2_server_frames(h2: Bytes) -> List[(Int, Int, Int, Bytes)] {
+  var out: List[(Int, Int, Int, Bytes)] = []
+  var i = 0
+  while i + 9 <= h2.len() {
+    let len = (Int(h2[i]) << 16) | (Int(h2[i + 1]) << 8) | Int(h2[i + 2])
+    if i + 9 + len > h2.len() {
+      break
+    }
+    let sid = ((Int(h2[i + 5]) & 127) << 24) | (Int(h2[i + 6]) << 16) | (Int(h2[i + 7]) << 8) | Int(h2[i + 8])
+    out.push((Int(h2[i + 3]), Int(h2[i + 4]), sid, h2[i + 9..i + 9 + len]))
+    i = i + 9 + len
+  }
+  out
+}
+
+/// Reads c on (got: the server's bytes so far) until want says the frames
+/// are enough; a read error or the end of the stream faults with what came.
+fn h2_server_read_until(c: Conn, got0: Bytes, what: Str, want: fn(List[(Int, Int, Int, Bytes)]) -> Bool) -> Bytes uses net {
+  var got = got0
+  while !want(h2_server_frames(got)) {
+    match c.read(65536) {
+      Ok(Some(p)) => { got = got + p }
+      Ok(None) => fault("${what}: the server closed; frames ${h2_server_frames(got).map(fn(f) { "${f.0}/${f.2}" })}")
+      Err(e) => fault("${what}: ${e.display()}; frames ${h2_server_frames(got).map(fn(f) { "${f.0}/${f.2}" })}")
+    }
+  }
+  got
+}
+
+// task #1924: a handler that answers without reading a body its client is
+// still sending ends its stream with RST_STREAM NO_ERROR once the response
+// is out (RFC 9113 8.1), and that reset gives back the connection window
+// the unread body took. A response with no body (a gRPC trailers-only
+// status, this 401) whose handler ended before the connection's fiber
+// wrote its head lost the reset: the body's window stayed taken, and a
+// later request's DATA could not come (grpc-go's over_max then
+// resp_over_max hung on a loaded host). internal/stdtest
+// TestH2LateResetOneThread runs the same exchange with one worker thread,
+// where that order always holds.
+test "an HTTP/2 reset after a bodiless response to an unread request body is sent and gives back the body's window (task #1924)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var r = http.router()
+  r.handle_stream("/reject", fn(_req, _body) { http.Response{status: 401, headers: {}, body: b""} })
+  r.handle_stream("/read", fn(_req, body) {
+    let b = body.read_all().or_fault("read the body")
+    http.text(200, "read ${b.len()}")
+  })
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = os.net.dial(hs.addr()).or_fault("dial")
+    c.set_read_deadline(os.clock, Some(os.clock.now() + 10s))
+    let head = fn(path: Str) -> Bytes { h2_lit(":method", "POST") + h2_lit(":scheme", "http") + h2_lit(":path", path) + h2_lit(":authority", "x") }
+    // stream 1: a POST and 16 KiB of its body, not its end
+    c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2_test_frame(4, 0, 0, b"") + h2_test_frame(1, 4, 1, head("/reject")) + h2_test_frame(0, 0, 1, "b".repeat(16384).bytes())).or_fault("write stream 1")
+    var got = h2_server_read_until(c, b"", "stream 1's reset", fn(fs) { fs.any(fn(f) { f.0 == 3 && f.2 == 1 }) })
+    expect(h2_server_frames(got).filter(fn(f) { f.0 == 3 && f.2 == 1 })[0].3) == b"\x00\x00\x00\x00"
+    // the unread 16 KiB came back to the connection's window
+    got = h2_server_read_until(c, got, "the connection's window back", fn(fs) {
+      fs.filter(fn(f) { f.0 == 8 && f.2 == 0 }).map(fn(f) { ((Int(f.3[0]) & 127) << 24) | (Int(f.3[1]) << 16) | (Int(f.3[2]) << 8) | Int(f.3[3]) }).fold(0, fn(a, b) { a + b }) >= 16384
+    })
+    // stream 3: 48 KiB of body, more than the 65,535 byte connection
+    // window less stream 1's unread 16 KiB, read and answered
+    let full = "c".repeat(16384).bytes()
+    c.write(h2_test_frame(1, 4, 3, head("/read")) + h2_test_frame(0, 0, 3, full) + h2_test_frame(0, 0, 3, full) + h2_test_frame(0, 1, 3, full)).or_fault("write stream 3")
+    got = h2_server_read_until(c, got, "stream 3's answer", fn(fs) { fs.any(fn(f) { f.0 == 0 && f.2 == 3 && (f.1 & 1) != 0 }) })
+    expect(h2_server_frames(got).filter(fn(f) { f.0 == 0 && f.2 == 3 }).map(fn(f) { f.3.to_str_lossy() }).join("")) == "read 49152"
+    expect(h2_server_frames(got).filter(fn(f) { f.0 == 7 }).len()) == 0
+  }
+}

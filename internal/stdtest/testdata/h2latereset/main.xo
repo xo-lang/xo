@@ -1,0 +1,111 @@
+// task #1924: a handler that answers without reading the body its client
+// is still sending ends its stream with RST_STREAM NO_ERROR once the
+// response is out (RFC 9113 8.1), and that reset gives back the
+// connection window the unread body took. The handler queued a response
+// with no body (a gRPC trailers-only status, a 401) and ended before the
+// connection's fiber wrote it: the head went out with END_STREAM and the
+// deferred reset was never sent, so the body's window stayed taken and a
+// later request's DATA could not come (grpc-go's over_max then
+// resp_over_max hung on a loaded host). With one worker thread
+// (XO_THREADS=1, internal/stdtest TestH2LateResetOneThread) the handler's
+// respond and end always run before the connection's fiber.
+//
+// Prints "pass", or faults with "FAIL: ...".
+
+use std/http
+
+/// An HTTP/2 frame.
+fn frame(typ: Int, flags: Int, sid: Int, payload: Bytes) -> Bytes {
+  let n = payload.len()
+  Bytes.from_list([UInt8(n >> 16), UInt8((n >> 8) & 255), UInt8(n & 255), UInt8(typ), UInt8(flags), UInt8(sid >> 24), UInt8((sid >> 16) & 255), UInt8((sid >> 8) & 255), UInt8(sid & 255)]) + payload
+}
+
+/// An HPACK literal field without indexing (names and values under 127 bytes).
+fn lit(name: Str, value: Str) -> Bytes {
+  Bytes.from_list([UInt8(0), UInt8(name.len())]) + name.bytes() + Bytes.from_list([UInt8(value.len())]) + value.bytes()
+}
+
+fn head(path: Str) -> Bytes { lit(":method", "POST") + lit(":scheme", "http") + lit(":path", path) + lit(":authority", "x") }
+
+/// The server's whole frames in h2: (type, flags, stream, payload).
+fn frames(h2: Bytes) -> List[(Int, Int, Int, Bytes)] {
+  var out: List[(Int, Int, Int, Bytes)] = []
+  var i = 0
+  while i + 9 <= h2.len() {
+    let len = (Int(h2[i]) << 16) | (Int(h2[i + 1]) << 8) | Int(h2[i + 2])
+    if i + 9 + len > h2.len() {
+      break
+    }
+    let sid = ((Int(h2[i + 5]) & 127) << 24) | (Int(h2[i + 6]) << 16) | (Int(h2[i + 7]) << 8) | Int(h2[i + 8])
+    out.push((Int(h2[i + 3]), Int(h2[i + 4]), sid, h2[i + 9..i + 9 + len]))
+    i = i + 9 + len
+  }
+  out
+}
+
+fn shown(h2: Bytes) -> Str { frames(h2).map(fn(f) { "${f.0}/${f.2}" }).join(" ") }
+
+/// Reads c on (got: the server's bytes so far) until want says the frames
+/// are enough: Err with what came when the read fails or the server closes.
+fn read_until(c: Conn, got0: Bytes, what: Str, want: fn(List[(Int, Int, Int, Bytes)]) -> Bool) -> Bytes ! Str uses net {
+  var got = got0
+  while !want(frames(got)) {
+    match c.read(65536) {
+      Ok(Some(p)) => { got = got + p }
+      Ok(None) => return Err("${what}: the server closed; frames ${shown(got)}")
+      Err(e) => return Err("${what}: ${e.display()}; frames ${shown(got)}")
+    }
+  }
+  Ok(got)
+}
+
+fn be32(b: Bytes) -> Int { ((Int(b[0]) & 127) << 24) | (Int(b[1]) << 16) | (Int(b[2]) << 8) | Int(b[3]) }
+
+fn run(os: Os, addr: Str) -> Str ! Str uses (net, clock) {
+  let c = os.net.dial(addr).map_err(fn(e) { "dial: ${e.display()}" })?
+  c.set_read_deadline(os.clock, Some(os.clock.now() + 5s))
+  // stream 1: a POST and 16 KiB of its body, not its end
+  let part = "b".repeat(16384).bytes()
+  c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0, b"") + frame(1, 4, 1, head("/reject")) + frame(0, 0, 1, part)).map_err(fn(e) { "write stream 1: ${e.display()}" })?
+  // its answer, then its reset (NO_ERROR) and the connection window back
+  var got = read_until(c, b"", "stream 1's reset", fn(fs) { fs.any(fn(f) { f.0 == 3 && f.2 == 1 }) })?
+  let rst = frames(got).filter(fn(f) { f.0 == 3 && f.2 == 1 })
+  if rst[0].3 != b"\x00\x00\x00\x00" {
+    return Err("stream 1 reset with ${rst[0].3.to_hex()}, want NO_ERROR")
+  }
+  got = read_until(c, got, "the connection's window back", fn(fs) {
+    fs.filter(fn(f) { f.0 == 8 && f.2 == 0 }).map(fn(f) { be32(f.3) }).fold(0, fn(a, b) { a + b }) >= 16384
+  })?
+  // stream 3: 48 KiB of body, more than the 65,535 byte connection window
+  // less stream 1's unread 16 KiB, read and answered
+  let full = "c".repeat(16384).bytes()
+  c.write(frame(1, 4, 3, head("/read")) + frame(0, 0, 3, full) + frame(0, 0, 3, full) + frame(0, 1, 3, full)).map_err(fn(e) { "write stream 3: ${e.display()}" })?
+  got = read_until(c, got, "stream 3's answer", fn(fs) { fs.any(fn(f) { f.0 == 0 && f.2 == 3 && (f.1 & 1) != 0 }) })?
+  let body = frames(got).filter(fn(f) { f.0 == 0 && f.2 == 3 }).map(fn(f) { f.3.to_str_lossy() }).join("")
+  if body != "read 49152" {
+    return Err("stream 3 answered ${body}")
+  }
+  if frames(got).any(fn(f) { f.0 == 7 }) {
+    return Err("a GOAWAY: ${shown(got)}")
+  }
+  Ok("pass")
+}
+
+fn main(os: Os) ! {
+  let l = os.net.listen("127.0.0.1:0")?
+  var r = http.router()
+  r.handle_stream("/reject", fn(_req, _body) { http.Response{status: 401, headers: {}, body: b""} })
+  r.handle_stream("/read", fn(_req, body) {
+    let b = body.read_all().or_fault("read the body")
+    http.text(200, "read ${b.len()}")
+  })
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  let res = scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the program ends the server") })
+    run(os, hs.addr())
+  }
+  match res {
+    Ok(m) => os.stdio.println(m)
+    Err(e) => fault("FAIL: ${e}")
+  }
+}

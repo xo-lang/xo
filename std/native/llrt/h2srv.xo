@@ -950,6 +950,15 @@ fn after_end(c: Int, st: Int) {
     if !on(st, S_RST) {
       sto(st, S_RST, E_NO + 1)
       ready(c, st)
+    } else if !on(st, S_RST_SENT) {
+      // a late reset handler_done set before this end went out (a head
+      // with END_STREAM, the response had no body): it follows the end
+      // now, and close_stream gives back the window of the body left
+      // unread. It was left set and unqueued, the stream open, so the
+      // body's connection window was never given back (task #1924).
+      sto(st, S_RST_SENT, 1)
+      put_rst(c, ld(st, S_ID), ld(st, S_RST) - 1)
+      close_stream(c, st)
     }
   } else {
     close_stream(c, st)

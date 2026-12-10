@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-10: fix: an HTTP/2 server no longer hangs a connection after answering a request with no body before reading the request's body (task #1924)
+
+- Kind: fix
+- Commit: this push
+- Found by: release-eval stage 32 (grpc-go client, `unary.resp_over_max` after `over_max` timed out, 1 run in 30 on linux/arm64 host 2); a window trace of the server under 6 concurrent grpc-go clients
+- Go reference: x/net/http2's server sends RST_STREAM NO_ERROR after a response while the client is still sending (RFC 9113 8.1)
+- Change: a handler that answered with no body (a gRPC trailers-only status, a 401) without reading the body its client was still sending, and ended before the connection's fiber wrote the head, left the stream open with its NO_ERROR reset set but never sent; the unread body's connection window was never given back, so a later request on the same connection could not send its body and waited (present since v0.25.0, 8ac517e642, streamed request bodies over HTTP/2; seen under load)
+- Test: std/native/http_test.xo; internal/stdtest TestH2LateResetOneThread (testdata/h2latereset with XO_THREADS=1, where that order always holds): both fail at the base and pass
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: a streamed HTTP/2 response's body is not read without the connection's lock (task #1905)
 
 - Kind: fix
