@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-09: fix: an HTTP/2 request whose body is streamed no longer hangs when its last piece comes as the connection's read starts to wait (task #1880)
+
+- Kind: fix
+- Commit: this push
+- Found by: the public CI gate (run 48363556964, v0.60.1 on a 4-core runner): std/grpc's "a client stream of many small messages stays linear" did not finish; reproduced on linux/arm64 host 2, 1 run in 96 with 6 busy loops on the test's 4 CPUs (1 in about 9,200 without), and caught with `xo debug -p`: the client's connection owner waited to read, the server's stream handler waited for the rest of the body
+- Go reference: x/net/http2's Transport writes a request body from its own goroutine, so no read waits for it
+- Change: a streamed body's feeder wakes the connection's owner from its read (hclient.h2_wake_rec: the deadline word to 1, then a kick of the descriptor). The read (fill_plain) reads that word before it waits, and since 1536c013a1 (2026-10-30, v0.36.0) a kick woke only a read already waiting, so a kick in between was lost and the read waited with no deadline. The kick is now kept for the next wait (poll.pd_kick_kept), which returns at once and reads the word again; a connection's own deadlines (netconn.set_deadline) still keep nothing
+- Test: std/native/llrt/hclient_test.xo `a kick between the deadline's read and the wait ends the wait` times out at the base and passes
+- Shipped in: not yet released
+
 ## 2026-12-09: fix: a program with an HTTP client builds for wasip2 again (task #1881)
 
 - Kind: fix

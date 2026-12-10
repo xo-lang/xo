@@ -383,6 +383,45 @@ pub fn pd_kick(pd: Int, mode: Int) {
   unlk(addw(pd, D_MU))
 }
 
+/// pd_kick for a waiter that reads what the kick changed before it
+/// waits, not under pd's lock (hclient's deadline word, read by fill and
+/// send before their pd_wait): with no waiter yet, a readiness is kept
+/// for the next wait, which returns at once, so it looks again. With
+/// pd_kick a kick that came between that read and the wait's
+/// registration woke no one and the wait went on with the old word: an
+/// HTTP/2 owner whose request body's last piece came then (h2_wake_rec)
+/// waited for a reply the server could not send, as the server waited
+/// for the rest of the body (task #1880). The cost is one read that finds
+/// nothing, when the kick comes with no waiter.
+pub fn pd_kick_kept(pd: Int, mode: Int) {
+  lk(addw(pd, D_MU))
+  if (mode & 1) != 0 {
+    if rt.mem_load(pd, D_RWAIT, 8) == 0 && !more_waits(pd, D_RWAIT) {
+      rt.mem_store(pd, D_RREADY, 1, 4)
+    }
+    wake(pd, D_RWAIT)
+  }
+  if (mode & 2) != 0 {
+    if rt.mem_load(pd, D_WWAIT, 8) == 0 && !more_waits(pd, D_WWAIT) {
+      rt.mem_store(pd, D_WREADY, 1, 4)
+    }
+    wake(pd, D_WWAIT)
+  }
+  unlk(addw(pd, D_MU))
+}
+
+/// Whether a queued waiter (D_MORE) waits on pd's slot k. pd's lock held.
+fn more_waits(pd: Int, k: Int) -> Bool {
+  var n = rt.mem_load(pd, D_MORE, 8)
+  while n != 0 {
+    if rt.mem_load(n, WQ_SLOT, 8) == k {
+      return true
+    }
+    n = rt.mem_load(n, WQ_NEXT, 8)
+  }
+  false
+}
+
 /// Hands readiness mode (1 read, 2 write, 3 both; 4 added on Linux when
 /// the peer closed or an error came, kept in D_RHUP) to the descriptor
 /// pd's waiters, or keeps it for the next wait (xo_rt.c pd_ready).

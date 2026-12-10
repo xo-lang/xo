@@ -112,7 +112,10 @@ pub fn h2_wake_rec(rc: Int) {
   if tls != 0 {
     tlsio.wake(tls)
   }
-  poll.pd_kick(ld(c, C_PD), 1)
+  // kept for a read that read the word before this and has not waited
+  // yet (fill_plain): pd_kick woke only a waiting one, and such a read
+  // waited on with the old word (task #1880)
+  poll.pd_kick_kept(ld(c, C_PD), 1)
 }
 
 /// Whether the negative errno -e of a read or write says it would block

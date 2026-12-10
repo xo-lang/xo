@@ -17,7 +17,7 @@ fn wasm_module_skip(m0: Str) -> Str {
     // grpc, mysql, smtp, sse, ui and websocket were added after the
     // stdwasm step's last pass and failed it)
     // (tls: std/tls_test.xo handshakes over real sockets, task #871 b99)
-    "amqp" | "amqptest" | "grpc" | "native/http" | "native/llrt/mysql" | "native/llrt/netconn" | "native/llrt/pg" | "smtp" | "sse" | "tls" | "ui" | "websocket" => NO_SOCKETS
+    "amqp" | "amqptest" | "grpc" | "native/http" | "native/llrt/hclient" | "native/llrt/mysql" | "native/llrt/netconn" | "native/llrt/pg" | "smtp" | "sse" | "tls" | "ui" | "websocket" => NO_SOCKETS
     "native/sqlite" | "sqlite" => "wasm: SQLite is C (use c), which a WASI module does not link"
     // std/testing's FakeProc tests run real processes beside the fakes
     "testing" => "wasm: WASI preview 1 has no processes"

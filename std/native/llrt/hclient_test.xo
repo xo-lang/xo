@@ -1,0 +1,39 @@
+// Tests of hclient.xo's waits: `xo test --std-module=native/llrt/hclient`,
+// run by internal/stdtest.
+
+use native/llrt/poll
+use native/llrt/raw
+use native/llrt/sock
+use native/rt
+
+// Task #1880: an HTTP/2 owner's read (fill_plain) reads its connection's
+// deadline word, then waits on the descriptor. The body's feeder, another
+// task, may queue the body's last piece between the two: h2_wake_rec puts
+// the word at 1 and kicks the descriptor, and pd_kick woke only a read
+// already waiting, so this one waited on with the word it had read (none)
+// while the server waited for the rest of the body (std/grpc's client
+// stream scaling test, 1 run in about 100 with busy CPUs). The kick is
+// kept for the wait that follows.
+test "a kick between the deadline's read and the wait ends the wait" {
+  let (a, b) = sock.loopback_pair()
+  expect(a >= 0 && b >= 0) == true
+  let pd = poll.pd_open(a, false)
+  expect(pd > 0) == true
+  // an exchange record of no HTTP/2 stream: its connection at R_C
+  let rc = raw.c_resize(0, R_SIZE)
+  rt.mem_set(rc, 0, R_SIZE)
+  let c = rc + R_C
+  st(c, C_PD, pd)
+  // fill_plain's read of the word: no deadline
+  expect(when_ld(c)) == 0
+  // the feeder's wake, before the read's wait
+  h2_wake_rec(rc)
+  expect(when_ld(c)) == 1
+  // the wait fill_plain makes with the word it read (none), bounded here
+  expect(poll.pd_begin(pd)) == true
+  expect(poll.pd_wait(pd, false, poll.deadline(2000000000))) == poll.READY
+  poll.pd_end(pd)
+  poll.pd_free(pd)
+  let _x = sock.close(a)
+  let _y = sock.close(b)
+}
