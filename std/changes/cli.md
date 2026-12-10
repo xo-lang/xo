@@ -122,12 +122,15 @@ row: a flag is parsed once a run.
 - Kind: perf
 - Commit: this commit
 - Found by: task #1898, releaseeval 33-encodings' perf row: cli parse 1.45 of Go's flag on the linux/amd64 host (arm64 host 1's 0.924 is not comparable, task #1748)
-- Test: std/cli_test.xo (10 passed with --real, 0 failed); the fault messages and the parse call site are unchanged
+- Test: std/cli_test.xo (11 passed with --real, 0 failed), including a new case where a subcommand's flags take the active count past the index's threshold; the fault messages and the parse call site are unchanged
 
 `command` runs the declaration checks once, at construction, and keeps the
 first mistake in an unexported `bad` field of `Command`; `parse` faults
 that message at its own call site, where `validate` used to run on every
-parse. `validate` remains for `help` and `completion`.
+parse. `validate` remains for `help` and `completion`. The name and short
+index is a `Map` only past eight active flags; a smaller command scans its
+flags, since seven puts and a hash a lookup cost more than the scan
+(task #1898).
 
 Measured on the linux/amd64 host (the perf row, scripts/twincheck over
 bench/perf/cli): parse 232.8 to 123.7 ms, 1.452 to 0.792 of Go's flag.
