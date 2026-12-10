@@ -1,0 +1,69 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a loop's
+// Float32.from_bits(x).to_bits() takes x's own bits on from_bits' fast
+// edge (task #1872, ssa nonnan.xo): no widen to a double and back, which
+// cost std/quant's decode 3.15x Go's time. The soft edge (a NaN's bits)
+// keeps its compare and narrow; a signaling NaN's bits still come back
+// whole (the sum below counts 0x7F800001 as itself).
+
+/// The bits of each Float32 a loop builds from bits.
+pub fn round_trip_sum(xs: List[UInt32]) -> Int {
+  var acc = 0
+  for x in xs {
+    acc += Int(Float32.from_bits(x).to_bits())
+  }
+  acc
+}
+
+/// std/quant's e4m3_value shape: the bits built on several branches,
+/// then one Float32.from_bits. Inlined into decode_sum, the fold's join
+/// branches on `p == p` and its NaN side reads p, so the widen stayed on
+/// the fast edge too (bench/perf/quant kept fcvt d,s and fcvt s,d) until
+/// the fold threaded that edge past the branch.
+fn e4m3(b: UInt8) -> Float32 {
+  let bits = Int(b)
+  let sign = (bits >> 7) & 1
+  let exp = (bits >> 3) & 15
+  let man = bits & 7
+  var out = 0
+  if exp == 15 && man == 7 {
+    out = (255 << 23) | (1 << 22)
+  } else if exp != 0 {
+    out = ((exp + 120) << 23) | (man << 20)
+  } else if man != 0 {
+    var e = 121
+    var m = man
+    while (m & 8) == 0 {
+      m = m << 1
+      e -= 1
+    }
+    out = (e << 23) | ((m & 7) << 20)
+  }
+  Float32.from_bits(UInt32(out | (sign << 31)))
+}
+
+/// The bits of each e4m3 byte decoded to a Float32.
+pub fn decode_sum(bs: List[UInt8]) -> Int {
+  var acc = 0
+  for i in 0..bs.len() {
+    acc += Int(e4m3(bs[i]).to_bits())
+  }
+  acc
+}
+
+fn main(os: Os) {
+  let xs: List[UInt32] = [0, 1, 0x3F800000, 0x7F800000, 0x7F800001, 0xFFC00001, 0x80000001]
+  os.stdio.println("${round_trip_sum(xs)}")
+  var bs: List[UInt8] = []
+  for i in 0..256 {
+    bs.push(UInt8(i))
+  }
+  os.stdio.println("${decode_sum(bs)}")
+}
+
+// func round_trip_sum
+// arm64: -"fcvt d[0-9]+, s[0-9]+"
+
+// func decode_sum
+// (a non-NaN byte's Float32 goes on as its bits: no widen, no fcmp, no
+// narrow; only a NaN's slow path widens in software and narrows, fcvt s,d)
+// arm64: -"fcvt d[0-9]+, s[0-9]+"

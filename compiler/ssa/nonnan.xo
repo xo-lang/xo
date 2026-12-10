@@ -1,0 +1,481 @@
+// Float32.from_bits(n).to_bits() after inlining (task #1872): the bits a
+// guarded widen came from, without the double round trip.
+//
+// Float32.from_bits (prelude float32_from_bits) widens n with the CPU's
+// convert when `(n & 0x7FFFFFFF) <= 0x7F800000` (n is not a NaN) and
+// takes the soft path otherwise; Float32.to_bits tests `x == x` and
+// narrows. Inlined into one loop (std/quant's decode, bench/perf/quant
+// decode_e4m3) the value goes through a merge block J(p), then `p == p`,
+// then rt.f32_narrow_bits(p): two converts and a compare that Go's
+// math.Float32bits(math.Float32frombits(n)) does not have.
+//
+// The fold gives J two parameters, ok (p == p) and q (narrow(p)'s bits):
+// an edge that passes rt.f32_widen_bits(n) from the true side of that
+// guard passes true and n & 0xFFFFFFFF (a binary32 that is not a NaN
+// widens exactly and narrows back to its own bits, IEEE 754 5.4.2); every
+// other edge passes `p == p` and narrow(p), computed before its jump. Then
+// `p == p` in J's normal successor reads ok, and a narrow of p on that
+// compare's true side reads q. The widen dies when nothing else reads p.
+//
+// The other edges keep the code they had (the compare and the narrow move
+// before the jump), so the fold needs no fact about the soft path.
+
+/// Whether value v is `call NAME` with one argument (its index, else -1).
+fn call1(f: Func, v: Int, name: Str) -> Int {
+  let x = f.values[v]
+  if x.op != Op.Call || x.args.len() != 1 || !f.name_is(x, name) {
+    return -1
+  }
+  f.arg(x.args, 0)
+}
+
+/// Whether value v is `call NAME` with no arguments.
+fn is_call0(f: Func, v: Int, name: Str) -> Bool {
+  let x = f.values[v]
+  x.op == Op.Call && x.args.len() == 0 && f.name_is(x, name)
+}
+
+/// Whether c is the constant k.
+fn is_const_k(f: Func, c: Int, k: Int) -> Bool {
+  if c < 0 || f.values[c].op != Op.Const {
+    return false
+  }
+  if let I(n) = f.values[c].aux {
+    return n == k
+  }
+  false
+}
+
+/// The Int bits n of a widen that edge e passes when e's block is the
+/// true side of `(n & 0x7FFFFFFF) <= 0x7F800000`, else -1.
+fn guarded_widen_bits(f: Func, e: Int) -> Int {
+  let a = f.edges[e].args
+  if a.len() != 1 || a[0] < 0 {
+    return -1
+  }
+  let w = a[0]
+  let n = call1(f, w, "rt.f32_widen_bits")
+  let b = f.edges[e].from
+  if n < 0 || block_of(f.values[w].tb) != b || f.blocks[b].preds.len() != 1 {
+    return -1
+  }
+  let pe = f.blocks[b].preds[0]
+  let t = f.term(f.edges[pe].from)
+  if t < 0 || f.values[t].op != Op.Branch {
+    return -1
+  }
+  let ss = f.values[t].succs()
+  if ss.len() != 2 || ss[0] != pe {
+    return -1
+  }
+  let c = f.arg(f.values[t].args, 0)
+  if c < 0 || f.values[c].op != Op.Le || f.values[c].args.len() != 2 {
+    return -1
+  }
+  let lhs = f.arg(f.values[c].args, 0)
+  if !is_const_k(f, f.arg(f.values[c].args, 1), 0x7F800000) || f.values[lhs].op != Op.And || f.values[lhs].args.len() != 2 {
+    return -1
+  }
+  let x0 = f.arg(f.values[lhs].args, 0)
+  let x1 = f.arg(f.values[lhs].args, 1)
+  if same_int(f, x0, n) && is_const_k(f, x1, 0x7FFFFFFF) || same_int(f, x1, n) && is_const_k(f, x0, 0x7FFFFFFF) {
+    return n
+  }
+  -1
+}
+
+/// Whether values a and b are the same Int: one value, or conversions of
+/// one value to one type. Before cse the guard's `n & 0x7FFFFFFF` and the
+/// widen each convert the UInt32 to Int on their own (two iconvs), and
+/// the fold, which runs before cse, saw two values (task #1872).
+fn same_int(f: Func, a: Int, b: Int) -> Bool {
+  if a == b {
+    return true
+  }
+  if a < 0 || b < 0 {
+    return false
+  }
+  let x = f.values[a]
+  let y = f.values[b]
+  x.op == Op.IntConv && y.op == Op.IntConv && ty_of(x.tb) == ty_of(y.tb) && x.args.len() == 1 && y.args.len() == 1 && same_int(f, f.arg(x.args, 0), f.arg(y.args, 0))
+}
+
+/// Adds an instruction to block b before its terminator (like v, the
+/// value whose landing it shares).
+fn add_before_term(var f: Func, b: Int, like: Int, op: Op, t: Int, aux: Aux, args: List[Int]) -> Int {
+  let v = f.add(b, op, t, aux, args)
+  f.values[v].pi = f.values[like].pi
+  let n = f.blocks[b].instrs.len()
+  if n >= 2 && is_terminator(f.values[f.blocks[b].instrs[n - 2]].op) {
+    let term = f.blocks[b].instrs[n - 2]
+    f.blocks[b].instrs[n - 2] = v
+    f.blocks[b].instrs[n - 1] = term
+  }
+  v
+}
+
+/// The `p == p` compare of block s, else -1.
+fn self_eq(f: Func, s: Int, p: Int) -> Int {
+  for v in f.blocks[s].instrs {
+    let x = f.values[v]
+    if x.op == Op.Eq && x.args.len() == 2 && f.arg(x.args, 0) == p && f.arg(x.args, 1) == p {
+      return v
+    }
+  }
+  -1
+}
+
+/// The fold on f; whether it changed f.
+pub fn fold_f32_round_trips(var f: Func) -> Bool {
+  var changed = false
+  let nb = f.blocks.len()
+  for j in 0..nb {
+    // a join an earlier call folded (three parameters, its branch on ok):
+    // bench/perf/quant's is folded in its landing shape, and the merges
+    // after cse leave it branching on ok itself, ready to thread
+    if f.blocks[j].params.len() == 3 && f.blocks[j].preds.len() >= 2 && j != f.unwind_exit {
+      let ps = f.blocks[j].params
+      var t = f.term(j)
+      var bb = -1
+      // the landing shape: j tests its calls' landing first (true: the
+      // fault's exit), and the block past it branches on ok
+      if t >= 0 && f.values[t].op == Op.Branch && f.values[t].succs().len() == 2 && f.values[t].args.len() == 1 && is_call0(f, f.arg(f.values[t].args, 0), "rt.landing") {
+        bb = f.edges[f.values[t].succs()[1]].to
+        t = f.term(bb)
+      }
+      if t >= 0 && f.values[t].op == Op.Branch && f.arg(f.values[t].args, 0) == ps[1] && f.values[t].succs().len() == 2 {
+        let tt = f.edges[f.values[t].succs()[0]].to
+        var nw = -1
+        for v in f.blocks[tt].instrs {
+          if call1(f, v, "rt.f32_narrow_bits") == ps[0] {
+            nw = v
+          }
+        }
+        if thread_widen_edges(f, j, t, tt, nw, ps[2], ty_of(f.values[ps[2]].tb), bb: bb) {
+          changed = true
+        }
+      }
+      continue
+    }
+    if f.blocks[j].params.len() != 1 || f.blocks[j].preds.len() < 2 || j == f.unwind_exit {
+      continue
+    }
+    let p = f.blocks[j].params[0]
+    // the block that compares: J itself, or the normal successor of a
+    // landing check that is J's only instruction besides its branch
+    var s = j
+    var eqv = self_eq(f, j, p)
+    if eqv < 0 {
+      let t = f.term(j)
+      if t < 0 || f.values[t].op != Op.Branch || f.blocks[j].instrs.len() != 2 {
+        continue
+      }
+      let l = f.blocks[j].instrs[0]
+      if f.values[l].op != Op.Call || !f.name_is(f.values[l], "rt.landing") || f.arg(f.values[t].args, 0) != l {
+        continue
+      }
+      let ss = f.values[t].succs()
+      if ss.len() != 2 {
+        continue
+      }
+      s = f.edges[ss[1]].to
+      if f.blocks[s].preds.len() != 1 {
+        continue
+      }
+      eqv = self_eq(f, s, p)
+    }
+    if eqv < 0 {
+      continue
+    }
+    let et = f.term(s)
+    if et < 0 || f.values[et].op != Op.Branch || f.arg(f.values[et].args, 0) != eqv {
+      continue
+    }
+    let tt = f.edges[f.values[et].succs()[0]].to
+    if f.blocks[tt].preds.len() != 1 {
+      continue
+    }
+    var nw = -1
+    for v in f.blocks[tt].instrs {
+      if call1(f, v, "rt.f32_narrow_bits") == p {
+        nw = v
+        break
+      }
+    }
+    if nw < 0 {
+      continue
+    }
+    var any = false
+    for e in f.blocks[j].preds {
+      if guarded_widen_bits(f, e) >= 0 {
+        any = true
+      }
+    }
+    if !any {
+      continue
+    }
+    let bool_t = ty_of(f.values[eqv].tb)
+    let int_t = ty_of(f.values[nw].tb)
+    let okp = f.add_param(j, bool_t)
+    let qp = f.add_param(j, int_t)
+    for e in f.blocks[j].preds {
+      let b = f.edges[e].from
+      let like = f.term(b)
+      let n = guarded_widen_bits(f, e)
+      var a = f.edges[e].args
+      if n >= 0 {
+        let tv = add_before_term(f, b, like, Op.Const, bool_t, Aux.B(b: true), [])
+        let mk = add_before_term(f, b, like, Op.Const, int_t, Aux.I(n: 4294967295), [])
+        let lo = add_before_term(f, b, like, Op.And, int_t, Aux.None, [n, mk])
+        a.push(tv)
+        a.push(lo)
+      } else {
+        let pv = a[0]
+        let ev = add_before_term(f, b, like, Op.Eq, bool_t, Aux.None, [pv, pv])
+        let qv = add_before_term(f, b, like, Op.Call, int_t, Aux.S(s: "rt.f32_narrow_bits"), [pv])
+        a.push(ev)
+        a.push(qv)
+      }
+      f.edges[e].args = a
+    }
+    replace_uses(f, eqv, okp)
+    replace_uses(f, nw, qp)
+    if s == j {
+      let _t = thread_widen_edges(f, j, et, tt, nw, qp, int_t)
+    }
+    changed = true
+  }
+  changed
+}
+
+/// Whether edge e is a folded join's fast edge: it passes a guarded
+/// widen of n, ok constant true, and n's low 32 bits (the fold's three
+/// arguments; guarded_widen_bits reads the one argument before it).
+fn fast_edge(f: Func, e: Int) -> Bool {
+  let a = f.edges[e].args
+  if a.len() != 3 || a[0] < 0 || a[1] < 0 || call1(f, a[0], "rt.f32_widen_bits") < 0 {
+    return false
+  }
+  let c = f.values[a[1]]
+  if c.op != Op.Const {
+    return false
+  }
+  if let B(b) = c.aux {
+    return b
+  }
+  false
+}
+
+/// The uses of value v: instruction arguments and edge arguments.
+fn value_uses(f: Func, v: Int) -> Int {
+  var n = 0
+  for bl in 0..f.blocks.len() {
+    for x in f.blocks[bl].instrs {
+      for i in 0..f.values[x].args.len() {
+        if f.arg(f.values[x].args, i) == v {
+          n += 1
+        }
+      }
+      for se in f.values[x].succs() {
+        for a in f.edges[se].args {
+          if a == v {
+            n += 1
+          }
+        }
+      }
+    }
+  }
+  n
+}
+
+/// After the fold, an edge of join j that passes a guarded widen's bits
+/// (ok true, q the bits) goes straight to tt, the true side of j's
+/// branch on ok, which takes q as a new parameter: the widen then has no
+/// reader on that path and dies, and the fast path keeps no convert and
+/// no compare (task #1872: bench/perf/quant kept fcvt d,s and fcvt s,d,
+/// since the NaN side of j's branch read p, so the widen had to stay on
+/// every edge). Only when j holds nothing but its branch (and values no
+/// one reads), tt has j as its one predecessor and no parameters, and no
+/// block tt reaches before it comes back to j (a loop) reads j's
+/// parameters but q (the replaced narrow aside). Whether an edge moved.
+fn thread_widen_edges(var f: Func, j: Int, et: Int, tt: Int, nw: Int, qp: Int, int_t: Int, bb: Int = -1) -> Bool {
+  // bb: the block whose branch on ok is et, j itself, or (quant's landing
+  // shape) the one successor of j past its landing test, j holding only
+  // `l = rt.landing` and `br l`; a fast edge then skips that test, which
+  // only its widen, dropped here, could have set
+  let b = if bb < 0 { j } else { bb }
+  var lnd = -1
+  if b != j {
+    let ji = f.blocks[j].instrs
+    let jt = f.term(j)
+    if ji.len() != 2 || !is_call0(f, ji[0], "rt.landing") || jt != ji[1] || f.values[jt].op != Op.Branch || f.arg(f.values[jt].args, 0) != ji[0] {
+      return false
+    }
+    lnd = ji[0]
+    let bp = f.blocks[b].preds
+    if bp.len() != 1 || f.edges[bp[0]].from != j || f.blocks[b].params.len() != 0 {
+      return false
+    }
+  }
+  for v in f.blocks[b].instrs {
+    if v != et && value_uses(f, v) > 0 {
+      return false
+    }
+  }
+  let te = f.values[et].succs()[0]
+  if f.edges[te].to != tt || f.edges[te].args.len() != 0 || f.blocks[tt].params.len() != 0 || f.blocks[tt].preds.len() != 1 {
+    return false
+  }
+  // the blocks tt reaches: none may be j or read j's parameters but q
+  var reach: List[Bool] = []
+  for _ in 0..f.blocks.len() {
+    reach.push(false)
+  }
+  reach[tt] = true
+  var stack = [tt]
+  while stack.len() > 0 {
+    let b = stack.pop() ?? -1
+    // a path back to j (a loop) ends there: j defines its parameters
+    // again on that entry, so what follows it reads the new ones
+    if b == j {
+      continue
+    }
+    for x in f.blocks[b].instrs {
+      // the narrow the fold replaced, dead now, still reads p
+      if x == nw {
+        continue
+      }
+      for i in 0..f.values[x].args.len() {
+        let a = f.arg(f.values[x].args, i)
+        if a != qp && f.blocks[j].params.contains(a) {
+          return false
+        }
+      }
+      for se in f.values[x].succs() {
+        for a in f.edges[se].args {
+          if a != qp && f.blocks[j].params.contains(a) {
+            return false
+          }
+        }
+        let to = f.edges[se].to
+        if to != j && !reach[to] {
+          reach[to] = true
+          stack.push(to)
+        }
+      }
+    }
+  }
+  var fast: List[Int] = []
+  var keep: List[Int] = []
+  for e in f.blocks[j].preds {
+    if fast_edge(f, e) && (lnd < 0 || lands_only(f, f.edges[e].from, lnd, f.edges[e].args[0])) {
+      fast.push(e)
+    } else {
+      keep.push(e)
+    }
+  }
+  if fast.len() == 0 {
+    return false
+  }
+  // j's landing test is the pad its values' faults resume at (the
+  // unwinder, not this edge, takes them there): j stays while an edge
+  // still runs it, and with none left it would be pruned under them
+  if lnd >= 0 && keep.len() == 0 {
+    return false
+  }
+  // the replaced narrow reads p, which j no longer dominates tt to give
+  var rest: List[Int] = []
+  for x in f.blocks[tt].instrs {
+    if x != nw {
+      rest.push(x)
+    }
+  }
+  f.blocks[tt].instrs = rest
+  let qt = f.add_param(tt, int_t)
+  replace_uses(f, qp, qt)
+  f.edges[te].args = [qp]
+  for e in fast {
+    let w = f.edges[e].args[0]
+    let lo = f.edges[e].args[2]
+    f.edges[e].to = tt
+    f.edges[e].args = [lo]
+    f.blocks[tt].preds.push(e)
+    // the widen fed only j: left, a dead call is still an fcvt on the
+    // fast path (task #1872)
+    if value_uses(f, w) == 0 {
+      drop_instr(f, w)
+    }
+  }
+  f.blocks[j].preds = keep
+  // the p == p test fed only the folded branch
+  for x in f.blocks[b].instrs {
+    if x != et && f.values[x].op == Op.Eq && value_uses(f, x) == 0 {
+      drop_instr(f, x)
+    }
+  }
+  if keep.len() == 0 {
+    prune_blocks(f, false)
+  }
+  true
+}
+
+/// Whether, of block bl's values, only w lands at landing test l.
+fn lands_only(f: Func, bl: Int, l: Int, w: Int) -> Bool {
+  for x in f.blocks[bl].instrs {
+    if x != w && pad_of(f.values[x].pi) == l {
+      return false
+    }
+  }
+  true
+}
+
+/// Takes value v out of the block that holds it.
+fn drop_instr(var f: Func, v: Int) {
+  for bl in 0..f.blocks.len() {
+    if f.blocks[bl].instrs.contains(v) {
+      var rest: List[Int] = []
+      for x in f.blocks[bl].instrs {
+        if x != v {
+          rest.push(x)
+        }
+      }
+      f.blocks[bl].instrs = rest
+      return
+    }
+  }
+}
+
+/// Points every use of value old (instruction arguments and edge
+/// arguments) at value new.
+fn replace_uses(var f: Func, old: Int, new: Int) {
+  for bl in 0..f.blocks.len() {
+    for v in f.blocks[bl].instrs {
+      var args: List[Int] = []
+      var hit = false
+      for i in 0..f.values[v].args.len() {
+        var a = f.arg(f.values[v].args, i)
+        if a == old {
+          a = new
+          hit = true
+        }
+        args.push(a)
+      }
+      if hit {
+        f.set_args(v, args)
+      }
+      for se in f.values[v].succs() {
+        var ea = f.edges[se].args
+        var eh = false
+        for k in 0..ea.len() {
+          if ea[k] == old {
+            ea[k] = new
+            eh = true
+          }
+        }
+        if eh {
+          f.edges[se].args = ea
+        }
+      }
+    }
+  }
+}

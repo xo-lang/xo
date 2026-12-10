@@ -1,0 +1,38 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): bench/perf/quant's
+// decode loops (task #1872). main owns the Bytes it decodes, so a fault
+// releases it, and each decode's join first tests that landing; the
+// e4m3 and e5m2 values' fast edges go past the test straight to the
+// bits, with no widen (fcvt d,s), fcmp or narrow. bench/perf/quant's
+// roundtrip workload, which converts to Float on purpose, is left out.
+use std/quant
+
+const N = 4096
+
+fn bytes_input() -> Bytes {
+  var b = BytesBuilder.with_capacity(N)
+  var i = 0
+  while i < N {
+    b.write_byte(UInt8((i * 37 + 11) % 256))
+    i += 1
+  }
+  b.freeze()
+}
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "decode_e4m3"
+  let b = bytes_input()
+  var acc = 0
+  for _ in 0..8 {
+    for i in 0..N {
+      if w == "decode_e5m2" {
+        acc += Int(quant.e5m2_value(b[i]).to_bits())
+      } else if w == "decode_e4m3" {
+        acc += Int(quant.e4m3_value(b[i]).to_bits())
+      }
+    }
+  }
+  os.stdio.println("${w} ${acc & 0xffffffff}")
+}
+
+// func main
+// arm64: -"fcvt d[0-9]+, s[0-9]+"

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 )
 
 const n = 1048576
@@ -100,6 +101,12 @@ func main() {
 	if len(os.Args) > 1 {
 		w = os.Args[1]
 	}
+	reps := 8
+	if len(os.Args) > 2 {
+		if v, err := strconv.Atoi(os.Args[2]); err == nil {
+			reps = v
+		}
+	}
 	var buf bytes.Buffer
 	buf.Grow(n)
 	for i := 0; i < n; i++ {
@@ -109,7 +116,7 @@ func main() {
 	switch w {
 	case "encode":
 		acc := 0
-		for k := 0; k < 8; k++ {
+		for k := 0; k < reps; k++ {
 			for i := 0; i < n; i++ {
 				acc += int(e4m3Bits(float64(i%251)*0.25 - 31.0))
 			}
@@ -117,7 +124,7 @@ func main() {
 		fmt.Println(w, acc&0xffff)
 	case "roundtrip":
 		acc := 0
-		for k := 0; k < 8; k++ {
+		for k := 0; k < reps; k++ {
 			for i := 0; i < n; i++ {
 				x := float64(i%251)*0.25 - 31.0
 				b1 := e4m3Bits(x)
@@ -128,7 +135,7 @@ func main() {
 		fmt.Println(w, acc&0xffff)
 	case "decode_e4m3":
 		acc := uint64(0)
-		for k := 0; k < 8; k++ {
+		for k := 0; k < reps; k++ {
 			for i := 0; i < n; i++ {
 				acc += uint64(math.Float32bits(e4m3Value(b[i])))
 			}
@@ -136,7 +143,7 @@ func main() {
 		fmt.Println(w, acc&0xffffffff)
 	case "decode_e5m2":
 		acc := uint64(0)
-		for k := 0; k < 8; k++ {
+		for k := 0; k < reps; k++ {
 			for i := 0; i < n; i++ {
 				acc += uint64(math.Float32bits(e5m2Value(b[i])))
 			}

@@ -932,6 +932,11 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
     ch = true
     let _s = ssa.merge_straight(f, m, block_calls_inline(f))
   }
+  // Float32.from_bits(n).to_bits(): n's bits on the guarded widen's
+  // edge, without the double round trip (task #1872, ssa nonnan.xo)
+  if pass_on(m, "f32_bits") && ssa.fold_f32_round_trips(f) {
+    ch = true
+  }
   if pass_on(m, "cse") && ssa.cse(f, m) {
     ch = true
     // a block left only its jump joins the next
@@ -944,9 +949,20 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
     let _f = ssa.fold_branches(f)
     let _s = ssa.merge_straight(f, m, block_calls_inline(f))
   }
+  // again once cse and the merges above made the shape (bench/perf/quant:
+  // e4m3_value's merge reached its landing block only after them; a
+  // folded join has three parameters, so a second call finds it done)
+  if pass_on(m, "f32_bits") && ssa.fold_f32_round_trips(f) {
+    ch = true
+  }
   // a value only a jump passes on, made just before the jump: a loop's
   // next value after the last read of the one it replaces (task #395)
   if pass_on(m, "sink_jump_args") && ssa.sink_jump_args(f, m) {
+    ch = true
+  }
+  // and once more past the sinks: a folded join in its landing shape
+  // threads only once its lo is made on the fast edge (bench/perf/quant)
+  if pass_on(m, "f32_bits") && ssa.fold_f32_round_trips(f) {
     ch = true
   }
   // one field of a list element set where it lies (takeplace.xo)

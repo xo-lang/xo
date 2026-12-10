@@ -2,7 +2,7 @@
 // in Go (twin.go.txt): `encode` converts 1M floats to E4M3 bits 8 times,
 // `decode_e4m3` and `decode_e5m2` widen 1M bytes to float32, `roundtrip`
 // goes value -> E4M3 bits -> value -> bits; `none` is the setup alone.
-// Usage: `<program> none|encode|decode_e4m3|decode_e5m2|roundtrip`. Prints
+// Usage: `<program> none|encode|decode_e4m3|decode_e5m2|roundtrip [REPS]`. Prints
 // `<workload> <checksum>`; the twin prints the same.
 use std/quant
 
@@ -20,10 +20,13 @@ fn bytes_input() -> Bytes {
 
 fn main(os: Os) uses stdio, env {
   let w = os.env.args().get(0) ?? "none"
+  // a second argument repeats each workload that many times instead of
+  // 8, for an --ab long enough to judge (task #1872: 8 runs in 24 ms)
+  let reps = Int.parse(os.env.args().get(1) ?? "") ?? 8
   let b = bytes_input()
   if w == "encode" {
     var acc = 0
-    for _ in 0..8 {
+    for _ in 0..reps {
       for i in 0..N {
         acc += Int(quant.e4m3_bits(Float(i % 251) * 0.25 - 31.0))
       }
@@ -33,7 +36,7 @@ fn main(os: Os) uses stdio, env {
   }
   if w == "roundtrip" {
     var acc = 0
-    for _ in 0..8 {
+    for _ in 0..reps {
       for i in 0..N {
         let x = Float(i % 251) * 0.25 - 31.0
         let b1 = quant.e4m3_bits(x)
@@ -47,7 +50,7 @@ fn main(os: Os) uses stdio, env {
   // the decoded value's bits, summed: exact, and NaN bytes sum the
   // same as any other
   var acc = 0
-  for _ in 0..8 {
+  for _ in 0..reps {
     for i in 0..N {
       if w == "decode_e5m2" {
         acc += Int(quant.e5m2_value(b[i]).to_bits())

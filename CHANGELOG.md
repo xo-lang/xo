@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (native backends, task #1872): `Float32.from_bits(x).to_bits()` after inlining takes x's own bits on from_bits' fast path, without widening to a double and back (std/quant's FP8 decode), also where the decode's join first tests a fault landing (bench/perf/quant's decode loops, which own their bytes: decode_e4m3 B/A 0.924 on host 1); `XO_PASSES=-f32_bits` turns it off.
 - Fix (std/http, std/grpc, task #1880): an HTTP/2 client streaming a request body could hang for good, rarely (std/grpc's client stream test: about 1 run in 9,000, 1 in 100 with busy CPUs): the wake for the body's last piece was lost when it came just before the connection's read started to wait. Present since v0.36.0.
 - Fix (std/archive, task #1899): a PAX extended header whose record length lands inside a multi-byte UTF-8 sequence faulted untar; the records are parsed on their bytes now, so the archive is refused as Go's parser refuses it (a fuzzed archive, shrunk to a corpus case).
 

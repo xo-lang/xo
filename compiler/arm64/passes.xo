@@ -87,6 +87,7 @@ pub fn passes() -> List[Str] {
     // passing a Bool constant to a join that only branches on it goes
     // to the branch's target
     "thread_bools",
+    "f32_bits",
     "cse",
     // compiler/ssa domcmp.xo (task #291): an ordering a dominating
     // branch decided, a constant
