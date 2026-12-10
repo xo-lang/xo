@@ -1,16 +1,18 @@
 kind: perf
 module: smtp
 result: pass
-commit: 117bb3891
-source: 482405e7b0bf612407269458b71170ce8c795b831d2aa6bb4605ce2d8248366f
-date: 2026-11-15
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" smtp
-measure: 2 cases of 1 twin directories, worst Xo / Go 0.668 over the cases above 5 ms (Proven at or under 1.05), 5s
+commit: 31f6ed7cd
+source: d1c6c14d0c1dbb1742b63e39b4019fe771572dfa37a9034387be38592e000053
+date: 2026-12-10
+host: linux/amd64
+arch: linux/amd64
+replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" smtp
+measure: 2 cases of 1 twin directories, worst Xo / Go 0.990 over the cases above 5 ms (Proven at or under 1.05), 49s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/smtp; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/smtp, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/smtp/none (under 5 ms: startup) | 0.8 | 0.5 | 0.664 |
-| bench/perf/smtp/send | 184.4 | 123.1 | 0.668 |
+| bench/perf/smtp/none (under 5 ms: startup) | 2.1 | 1.2 | 0.574 |
+| bench/perf/smtp/send | 682.5 | 672.2 | 0.990 |

@@ -1,17 +1,19 @@
 kind: perf
 module: grpchealth
 result: pass
-commit: f095943e6
-source: a4525de8e1e865ac4ad852abbd3091e7f9e01ccda903114b32f1094ea36db2c6
-date: 2026-11-19
-host: linux/amd64 host
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/amd64 host" grpchealth
-measure: 3 cases of 1 twin directories, worst Xo / Go 0.930 over the cases above 5 ms (Proven at or under 1.05), 2m10s
+commit: 31f6ed7cd
+source: e99264b4f2236a4e055290af7e214b32d858b633f280e559d709eec16de3f3eb
+date: 2026-12-10
+host: linux/amd64
+arch: linux/amd64
+replaces: a row from linux/amd64 host, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" grpchealth
+measure: 3 cases of 1 twin directories, worst Xo / Go 0.981 over the cases above 5 ms (Proven at or under 1.05), 5m4s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/grpchealth; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/grpchealth, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/grpchealth/none | 6.5 | 2.7 | 0.422 |
-| bench/perf/grpchealth/check | 4341.3 | 4038.7 | 0.930 |
-| bench/perf/grpchealth/list | 593.6 | 450.0 | 0.758 |
+| bench/perf/grpchealth/none | 6.5 | 2.6 | 0.408 |
+| bench/perf/grpchealth/check | 4295.8 | 4207.4 | 0.981 |
+| bench/perf/grpchealth/list | 581.3 | 464.6 | 0.799 |

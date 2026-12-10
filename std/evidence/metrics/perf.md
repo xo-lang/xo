@@ -1,20 +1,22 @@
 kind: perf
 module: metrics
 result: pass
-commit: 553a8b9bd
-source: 92af3c3181fb1755d7300b1e811bdd63c4a504de6909251bd377c1b8cb025cbd
-date: 2026-11-19
-host: linux/amd64 host
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/amd64 host" metrics
-measure: 6 cases of 1 twin directories, worst Xo / Go 0.984 over the cases above 5 ms (Proven at or under 1.05), 10s
+commit: 31f6ed7cd
+source: 84a6359c058a08d70f033b824b6cbefba98095b7cc4cf08906484d00fb0aa686
+date: 2026-12-10
+host: linux/amd64
+arch: linux/amd64
+replaces: a row from linux/amd64 host, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" metrics
+measure: 6 cases of 1 twin directories, worst Xo / Go 0.902 over the cases above 5 ms (Proven at or under 1.05), 29s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/metrics; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/metrics, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/metrics/none (under 5 ms: startup) | 3.1 | 1.2 | 0.402 |
-| bench/perf/metrics/counter | 89.1 | 87.7 | 0.984 |
-| bench/perf/metrics/histogram | 96.7 | 88.5 | 0.916 |
-| bench/perf/metrics/counterheld | 17.0 | 13.9 | 0.818 |
-| bench/perf/metrics/histogramheld | 45.9 | 35.1 | 0.764 |
-| bench/perf/metrics/scrape | 168.7 | 95.1 | 0.564 |
+| bench/perf/metrics/none (under 5 ms: startup) | 3.2 | 1.2 | 0.393 |
+| bench/perf/metrics/counter | 92.7 | 83.4 | 0.902 |
+| bench/perf/metrics/histogram | 99.1 | 85.9 | 0.863 |
+| bench/perf/metrics/counterheld | 16.6 | 13.5 | 0.811 |
+| bench/perf/metrics/histogramheld | 45.5 | 36.1 | 0.792 |
+| bench/perf/metrics/scrape | 149.3 | 92.0 | 0.617 |
