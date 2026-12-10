@@ -68,20 +68,36 @@ new=$out.new; rm -rf "${new:?}"; mkdir -p "$new"
 for b in llvm arm64; do
   d=$w/$b; mkdir -p "$d/raw" "$d/hits" "$d/bin"; cp "$w/names.tsv" "$d/names.tsv"
   t1=$(date +%s)
+  echo "trace: $b: started ($(ls -d "$g0"/* | wc -l | tr -d ' ') goldens, $jobs at once, each build bounded at ${XO_TRACE_BUILD_SECS:-600} s)"
   ls -d "$g0"/* | TB=$b TD=$d TX=$w/xocov TN=$w/noclang xargs -P "$jobs" -n 1 bash -c '
     n=$(basename "$1"); raw=$TD/raw/$n
+    # bounded (task #1853): one build that hung held its worker for the
+    # rest of the run, and the scheduled trace ran out its 90-minute lease
+    # with nothing written (rc 124 on host 2, 2026-12-09). A build past
+    # XO_TRACE_BUILD_SECS counts as reaching every function: its golden
+    # runs on every change until the next trace, and the count below is
+    # an alert (golden-trace.sh), not a silent "run every golden".
     XO_COV_OUT=$raw XO_BIN_CACHE=off XO_BACKEND_CACHE=off XO_CLANG=$TN \
-      "$TX" build --backend="$TB" -o "$TD/bin/$n" "$1" >/dev/null 2>&1
-    echo "$n $?" >>"$TD/rc.txt"
-    python3 -I -c "
+      timeout "${XO_TRACE_BUILD_SECS:-600}" "$TX" build --backend="$TB" -o "$TD/bin/$n" "$1" >/dev/null 2>&1
+    r=$?
+    echo "$n $r" >>"$TD/rc.txt"
+    if [ $r = 124 ]; then
+      echo "$n" >>"$TD/timeouts.txt"
+      cut -f1 "$TD/names.tsv" | tr "\n" " " >"$TD/hits/$n"
+    else
+      python3 -I -c "
 import sys
 d = open(sys.argv[1], \"rb\").read()
 open(sys.argv[2], \"w\").write(\" \".join(str(i) for i, b in enumerate(d) if b))" "$raw" "$TD/hits/$n" || rm -f "$TD/hits/$n"
+    fi
     rm -f "$raw" "$TD/bin/$n"' _
   nh=$(ls "$d/hits" | wc -l | tr -d ' '); ng=$(ls -d "$g0"/* | wc -l | tr -d ' ')
   [ "$nh" = "$ng" ] || { echo "trace.sh: $b: hits for $nh of $ng goldens" >&2; exit 1; }
   python3 -I "$here/goldidx.py" "$d"
   mkdir -p "$new/$os-$b"; mv "$d/index.json" "$new/$os-$b/"
+  nt=0; [ -s "$d/timeouts.txt" ] && nt=$(grep -c . "$d/timeouts.txt")
+  echo "trace: $b: timeouts $nt"
+  [ "$nt" -gt 0 ] && echo "trace: $b: past ${XO_TRACE_BUILD_SECS:-600} s (counted as every function): $(sort "$d/timeouts.txt" | tr '\n' ' ')"
   rm -rf "${d:?}"
   echo "trace: $b: $ng goldens in $(($(date +%s) - t1)) s"
 done
