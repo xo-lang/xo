@@ -18,6 +18,9 @@ fn main(os: Os) {
   let cc = internal.crypto_op("chacha.seal", k, k[0..12], k, b"")
   let h = internal.crypto_op("hash.sha256", k, b"", b"", b"")
   let s3 = internal.crypto_op("sha3.sha3_256", k, b"", b"", b"")
+  // SHA-512 of a short and a 4 block message (compress, blocks512)
+  let h5 = internal.crypto_op("hash.sha512", k, b"", b"", b"")
+  let h6 = internal.crypto_op("hash.sha512", k + k + k + k + k + k + k + k + k + k + k + k + k + k + k + k, b"", b"", b"")
   // a run long enough for fold_copy_lo's 16 byte lane (decision 0373)
   let f = ("The Quick Brown Fox Jumps Over The Lazy Dog ${n}").to_lower()
   let u = ("the quick brown fox jumps over the lazy dog ${n}").to_upper()
@@ -30,7 +33,7 @@ fn main(os: Os) {
   let z = compress.gzip(k)
   // std/crc32's Castagnoli (crc32.castagnoli)
   let cz = crc32.checksum(k, crc32.Poly.Castagnoli)
-  os.stdio.println("${z.len() + cz} ${p.to_hex()} ${g.to_hex()} ${c.to_hex()} ${cc.to_hex()} ${h.to_hex()} ${s3.to_hex()} ${f.len() + u.len()}")
+  os.stdio.println("${z.len() + cz} ${p.to_hex()} ${g.to_hex()} ${c.to_hex()} ${cc.to_hex()} ${h.to_hex()} ${s3.to_hex()} ${h5.to_hex()} ${h6.to_hex()} ${f.len() + u.len()}")
 }
 
 // ASCII case folding on mixed case text is one 16 byte lane: the range
@@ -147,6 +150,17 @@ fn main(os: Os) {
 // arm64: "eor3 v25.16b, v10.16b, v15.16b, v20.16b" "rax1 v30.2d, v25.2d, v27.2d" "xar v25.2d, v1.2d, v30.2d, #63" "bcax v20.16b, v26.16b, v22.16b, v8.16b"
 // amd64: -"eor3" "leaq -704\(%rsp\), %rsp" "movq %rbx, 408\(%rsp\)" "rolq \$1, %rbx" "leaq 704\(%rsp\), %rsp"
 // llvm/arm64: "eor3 v25.16b" "bcax v20.16b"
+
+// SHA-512's compression with arm64's SHA512 instructions (ssa
+// sha512hw.xo) and on amd64 Go's blockAVX2 (ssa x86sha512.xo, task
+// #1936): its own frame past the red zone, the schedule in ymm4 to ymm7
+// with vpalignr, the rounds with rorxq.
+// func sha256.compress
+// arm64: "sha512h q"
+// amd64: "leaq -304\(%rsp\), %rsp" "vpalignr \$0x08, %ymm" "rorxq \$0x29, %rdx, %r13" "leaq 304\(%rsp\), %rsp"
+// func sha256.blocks512
+// arm64: "sha512h q"
+// amd64: "leaq -304\(%rsp\), %rsp" "rorxq \$0x29, %rdx, %r13" "jne 1b"
 
 // The CPU's AES rounds (hw4 and encrypt_n call hw_n).
 // func aesgcm.hw_n

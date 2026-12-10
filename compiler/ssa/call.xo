@@ -278,12 +278,12 @@ fn (var b: Builder) cpu_call(x: Expr, ci: check.CallInfo) -> Int? {
     // many blocks in one loop (ssa sha1hw.xo): arm64 and amd64; wasm runs
     // the body (a sha1_block a block)
     "sha1_blocks" => if b.goarch == "arm64" || b.goarch == "amd64" { "sha1_blocks" } else { "" }
-    // SHA-512's (ssa sha512hw.xo): arm64's SHA512 instructions; amd64 and
-    // wasm run the body
-    "sha512_block" => if b.goarch == "arm64" { "sha512_block" } else { "" }
-    // many blocks in one loop (ssa sha512hw.xo): arm64 only, as
+    // SHA-512's: arm64's SHA512 instructions (ssa sha512hw.xo), amd64's
+    // AVX2 and BMI2 (ssa x86sha512.xo, task #1936); wasm runs the body
+    "sha512_block" => if b.goarch == "arm64" || b.goarch == "amd64" { "sha512_block" } else { "" }
+    // many blocks in one loop (ssa sha512hw.xo, x86sha512.xo), as
     // sha512_block
-    "sha512_blocks" => if b.goarch == "arm64" { "sha512_blocks" } else { "" }
+    "sha512_blocks" => if b.goarch == "arm64" || b.goarch == "amd64" { "sha512_blocks" } else { "" }
     // decision 0329: NEON on arm64 (and LLVM's vectors there); SSSE3 on
     // amd64 (ssa x86chacha.xo, 2026-10-27)
     "chacha_blocks4" => if b.goarch == "arm64" || b.goarch == "amd64" { "chacha_blocks4" } else { "" }

@@ -917,8 +917,26 @@ fn (var e: XB) inst(mn: Str, ops: List[XOp]) {
     e.byte(0xc8 | (ops[1].reg & 7))
     return e.immn(ops[0], 1)
   }
-  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpmovmskb" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
+  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpmovmskb" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" | "vpsllq" | "vpsrlq" | "vpalignr" | "vpblendd" | "vperm2f128" {
     return e.avx2(mn, ops)
+  }
+  if mn == "rorxq" {
+    // VEX.LZ.F2.0F3A.W1 f0 /r ib (BMI2): an immediate, r/m, the
+    // destination (SHA-512's rounds, ssa x86sha512.xo; task #1936)
+    if n != 3 || ops[0].kind != XO_IMM || ops[2].kind != XO_REG {
+      return e.fail("rorxq takes an immediate, r/m, register")
+    }
+    e.seg(ops[1])
+    let rx = rm_rex(ops[1])
+    let r = if ops[2].reg >= 8 { 0 } else { 0x80 }
+    let x = if rx & 2 != 0 { 0 } else { 0x40 }
+    let b = if rx & 1 != 0 { 0 } else { 0x20 }
+    e.byte(0xc4)
+    e.byte(r | x | b | 0x03)
+    e.byte(0x80 | (15 << 3) | 3)
+    e.byte(0xf0)
+    e.modrm(ops[2].reg, ops[1])
+    return e.immn(ops[0], 1)
   }
   if mn is "mulxq" | "mulxl" {
     // VEX.LZ.F2.0F38.W1 f6 /r: mulx r/m, vvvv, reg
@@ -1560,6 +1578,25 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
       return e.vex(m, 1, true, false, ops[2].reg, ops[0].reg, ops[1], op)
     }
     return e.vex(m, 1, true, false, ops[2].reg, ops[1].reg, ops[0], op)
+  }
+  if mn is "vpsllq" | "vpsrlq" {
+    // VEX.256.66.0F 73 /6 (left) or /2 (right) ib: vvvv the destination
+    // (task #1936)
+    if n != 3 || ops[0].kind != XO_IMM || ops[1].kind != XO_REG || ops[2].kind != XO_REG {
+      return e.fail("${mn} takes an immediate, ymm, ymm")
+    }
+    e.vex(1, 1, true, false, if mn == "vpsllq" { 6 } else { 2 }, ops[2].reg, ops[1], 0x73)
+    return e.immn(ops[0], 1)
+  }
+  if mn is "vpalignr" | "vpblendd" | "vperm2f128" {
+    // VEX.256.66.0F3A 0f, 02 (W0) or 06 (W0) /r ib: an immediate,
+    // ymm/m256, vvvv, the destination (task #1936)
+    if n != 4 || ops[0].kind != XO_IMM || ops[2].kind != XO_REG || ops[3].kind != XO_REG {
+      return e.fail("${mn} takes an immediate, ymm/m256, ymm, ymm")
+    }
+    let op = if mn == "vpalignr" { 0x0f } else if mn == "vpblendd" { 0x02 } else { 0x06 }
+    e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], op)
+    return e.immn(ops[0], 1)
   }
   if mn is "vpslld" | "vpsrld" {
     // VEX.256.66.0F 72 /6 (left) or /2 (right) ib: vvvv the destination

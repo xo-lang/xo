@@ -1,5 +1,22 @@
 # std/crypto changes
 
+## 2026-12-10: perf: SHA-384 and SHA-512 on x86-64 with AVX2 compress in Go's blockAVX2 kernel (task #1936)
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #1558 batch 24 (bench/perf/otp sha512 on linux/amd64: 1.568 of Go)
+- Go reference: crypto/internal/fips140/sha512 blockAVX2 (sha512block_amd64.s, go1.26.11)
+- Measured: linux/amd64 host (Ryzen 9 9955HX), 5 runs each: otp sha512 0.36 s to 0.18 s native, 0.20 s LLVM, Go 0.26 to 0.27 s (from 1.568 of Go to about 0.69 native, 0.75 LLVM)
+- Test: SHA-512 and SHA-384 digests of every length 0 to 1099 and a 1 MB streamed input equal to Go's (1101 lines, native and LLVM on linux/amd64); compiler/macho's encoding of every kernel line equal to clang's; test/codegen/intrinsics patterns for sha256.compress and sha256.blocks512 on amd64
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
+On x86-64 CPUs with AVX2 and BMI2, SHA-384 and SHA-512 (and Ed25519's
+hash) compress in one compiler kernel (compiler/ssa/x86sha512.xo, Go's
+blockAVX2 translated line by line): the message schedule four words at a
+time in ymm registers, the rounds with rorx. They ran the unrolled scalar
+rounds before. Other targets are unchanged.
+
 ## 2026-12-08: feature: crypto.Signer, a signing key behind a function (task #1733, owner decision #791)
 
 - Kind: feature

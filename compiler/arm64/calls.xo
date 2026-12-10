@@ -2310,6 +2310,27 @@ fn (var g: G) inline_rt_2(v: Int) -> Bool {
       g.clobber()
       g.set(v, [])
     }
+    "rt.sha512_blocks" if g.x86 => {
+      // AVX2 and BMI2 (ssa.sha512_x86_lines, Go's blockAVX2; task #1936):
+      // $u0 the state, $u1 the data, $u2 the blocks, $u3 the round
+      // constants, all read first (IF_CLOB_MID); rbx, rbp and r12 to r15
+      // restored by the lines, the rest and ymm0 to ymm9 clobbered
+      var cl: List[Int] = []
+      for r in ssa.sha512_x86_gprs() {
+        cl.push(r)
+      }
+      for r in ssa.sha512_x86_ymms() {
+        cl.push(FP_BASE + r)
+      }
+      var us: List[Int] = []
+      let (sp5, ep5) = g.f.args_span(x.args)
+      for ak5 in sp5..ep5 {
+        us.push(g.real(g.word(g.f.argpool[ak5])))
+      }
+      let _i = g.add(Inst{kind: K_PLAIN, text: ssa.sha512_x86_lines("$u0", "$u1", "$u2", "$u3").join("\n"), us: us, fl: IF_X86 | IF_CLOB_MID, clobbers: cl})
+      g.clobber()
+      g.set(v, [])
+    }
     "rt.sha512_blocks" => {
       // arm64 only (ssa call.xo): ssa.sha512_a64_loop_lines, $u0 the
       // state, $u1 the data, $u2 the blocks, $u3 the round constants; x9
@@ -2757,6 +2778,21 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
       }
       t.push("addq $176, %rsp")
       g.x86_store(t.join("\n"), [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))])
+      g.set(v, [])
+    }
+    "rt.sha512_block" if g.x86 => {
+      // one block of ssa.sha512_x86_lines (task #1936): $u0 the state,
+      // $u1 the data, $u2 the round constants, read first; the lines'
+      // general registers and ymm0 to ymm9 clobbered
+      var cl: List[Int] = []
+      for r in ssa.sha512_x86_gprs() {
+        cl.push(r)
+      }
+      for r in ssa.sha512_x86_ymms() {
+        cl.push(FP_BASE + r)
+      }
+      let _i = g.add(Inst{kind: K_PLAIN, text: ssa.sha512_x86_lines("$u0", "$u1", "$1", "$u2").join("\n"), us: [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1))), g.real(g.word(g.f.arg(x.args, 2)))], fl: IF_X86 | IF_CLOB_MID, clobbers: cl})
+      g.clobber()
       g.set(v, [])
     }
     "rt.sha512_block" => {

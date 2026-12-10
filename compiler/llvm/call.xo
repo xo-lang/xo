@@ -1291,6 +1291,20 @@ fn (var g: Gen) inline_rt_2(v: Int) -> Bool {
       clob = clob + ",~{memory},~{cc}"
       g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))}, i64 ${g.op(g.f.arg(x.args, 2))}, ptr ${g.raw_ptr(g.f.arg(x.args, 3))})")
     }
+    "rt.sha512_blocks" if g.arch() == "amd64" => {
+      // AVX2 and BMI2 (task #1936): ssa.sha512_x86_lines as inline asm;
+      // rbx, rbp and r12 to r15 restored by the lines
+      var t: List[Str] = []
+      for l in ssa.sha512_x86_lines("@0@", "@1@", "@2@", "@3@") {
+        t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2").replace("@3@", "$3"))
+      }
+      var clob = "r,r,r,r"
+      for r in ssa.sha512_x86_ymms() {
+        clob = clob + ",~{ymm${r}}"
+      }
+      clob = clob + ",~{rax},~{rcx},~{rdx},~{rsi},~{rdi},~{r8},~{r9},~{r10},~{r11},~{memory},~{dirflag},~{fpsr},~{flags}"
+      g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))}, i64 ${g.op(g.f.arg(x.args, 2))}, ptr ${g.raw_ptr(g.f.arg(x.args, 3))})")
+    }
     "rt.sha512_blocks" => {
       // arm64 only (ssa call.xo): ssa.sha512_a64_loop_lines as inline asm,
       // x9, x10 and its V registers clobbered (.arch_extension sha3 has
@@ -1506,6 +1520,19 @@ fn (var g: Gen) inline_rt_3(v: Int) -> Bool {
       }
       clob = clob + ",~{memory},~{dirflag},~{fpsr},~{flags}"
       g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))})")
+    }
+    "rt.sha512_block" if g.arch() == "amd64" => {
+      // one block of ssa.sha512_x86_lines as inline asm (task #1936)
+      var t: List[Str] = []
+      for l in ssa.sha512_x86_lines("@0@", "@1@", "@N@", "@2@") {
+        t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2").replace("@N@", "$$1"))
+      }
+      var clob = "r,r,r"
+      for r in ssa.sha512_x86_ymms() {
+        clob = clob + ",~{ymm${r}}"
+      }
+      clob = clob + ",~{rax},~{rcx},~{rdx},~{rsi},~{rdi},~{r8},~{r9},~{r10},~{r11},~{memory},~{dirflag},~{fpsr},~{flags}"
+      g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))}, ptr ${g.raw_ptr(g.f.arg(x.args, 2))})")
     }
     "rt.sha512_block" => {
       // arm64 only (ssa cpu_call): ssa sha512hw.xo's sequence as one inline
