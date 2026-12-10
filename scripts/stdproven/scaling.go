@@ -27,7 +27,8 @@ package main
 // std/evidence/MODULE/scaling/twin (a Go module whose main runs
 // `twin NAME N one|bytes` and prints input=BYTES work_ns=T like the Xo
 // program). Its time is judged against the twin measured in the same run,
-// medians of 3 on both sides, and fails only when Xo's growth from N to
+// medians of 3 on both sides with the four runs (each side at N and 10N)
+// interleaved round by round, and fails only when Xo's growth from N to
 // 10N is over 1.5 times the twin's (lead 2026-12-09, task #1898: std/embed
 // paths/read growth is the runtime map's cache behaviour at 2 to 4
 // million entries, and Go's own map grew 23.1x where Xo's read grew
@@ -177,7 +178,7 @@ func scalingJudge(c scalingCase, at1, at10 scalingRun, bytes *scalingRun, twinAt
 		time.Duration(at1.workNs).Round(time.Microsecond), at1.peak>>20,
 		time.Duration(at10.workNs).Round(time.Microsecond), at10.peak>>20, tr, mr)
 	if hasTwin {
-		line += fmt.Sprintf(", Go twin %.1fx", twinRatio)
+		line += fmt.Sprintf(", Go twin %s/%s %.1fx", time.Duration(twinAt1.workNs).Round(time.Microsecond), time.Duration(twinAt10.workNs).Round(time.Microsecond), twinRatio)
 	}
 	if bytes != nil {
 		sr := float64(bytes.workNs) / float64(max(at1.workNs, 1))
@@ -236,26 +237,20 @@ func scalingOnce(bin string, c scalingCase, n int, mode string) (scalingRun, err
 	return best, nil
 }
 
-// scalingSamples runs bin on one case scalingRuns times and returns each
-// run's work and peak, for a case judged against its Go twin: the median
-// decides there (lead 2026-12-09, task #1898), so one scheduling spike in
-// the same run does not decide.
-func scalingSamples(bin string, c scalingCase, n int, mode string) ([]scalingRun, error) {
-	rs := make([]scalingRun, 0, scalingRuns)
-	for i := 0; i < scalingRuns; i++ {
-		cmd := exec.Command(bin, c.name, strconv.Itoa(n), mode)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return nil, fmt.Errorf("%s %s %d %s: %v\n%s", filepath.Base(bin), c.name, n, mode, err, out)
-		}
-		r, err := parseScalingRun(string(out))
-		if err != nil {
-			return nil, fmt.Errorf("%s %d %s: %v", c.name, n, mode, err)
-		}
-		r.peak = peakRSS(cmd.ProcessState)
-		rs = append(rs, r)
+// scalingSample runs bin on one case once.
+func scalingSample(bin string, c scalingCase, n int, mode string) (scalingRun, error) {
+	var r scalingRun
+	cmd := exec.Command(bin, c.name, strconv.Itoa(n), mode)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return r, fmt.Errorf("%s %s %d %s: %v\n%s", filepath.Base(bin), c.name, n, mode, err, out)
 	}
-	return rs, nil
+	r, err = parseScalingRun(string(out))
+	if err != nil {
+		return r, fmt.Errorf("%s %d %s: %v", c.name, n, mode, err)
+	}
+	r.peak = peakRSS(cmd.ProcessState)
+	return r, nil
 }
 
 // scalingMedian is the run with the median work time (its own peak).
@@ -347,21 +342,31 @@ func scalingCheck(xo, dir, tmp, testSrc string) ([]string, string, bool, error) 
 		var at1, at10 scalingRun
 		var twinAt1, twinAt10 *scalingRun
 		if c.twin {
-			xs1, err := scalingSamples(bin, c, c.n, "one")
-			if err != nil {
-				return nil, "", false, err
-			}
-			xs10, err := scalingSamples(bin, c, scalingFactor*c.n, "one")
-			if err != nil {
-				return nil, "", false, err
-			}
-			ts1, err := scalingSamples(twinBin, c, c.n, "one")
-			if err != nil {
-				return nil, "", false, err
-			}
-			ts10, err := scalingSamples(twinBin, c, scalingFactor*c.n, "one")
-			if err != nil {
-				return nil, "", false, err
+			// the four runs are interleaved round by round, so a host
+			// that slows in one phase cannot make Xo's or the twin's
+			// ratio alone
+			var xs1, xs10, ts1, ts10 []scalingRun
+			for i := 0; i < scalingRuns; i++ {
+				r, err := scalingSample(bin, c, c.n, "one")
+				if err != nil {
+					return nil, "", false, err
+				}
+				xs1 = append(xs1, r)
+				r, err = scalingSample(bin, c, scalingFactor*c.n, "one")
+				if err != nil {
+					return nil, "", false, err
+				}
+				xs10 = append(xs10, r)
+				r, err = scalingSample(twinBin, c, c.n, "one")
+				if err != nil {
+					return nil, "", false, err
+				}
+				ts1 = append(ts1, r)
+				r, err = scalingSample(twinBin, c, scalingFactor*c.n, "one")
+				if err != nil {
+					return nil, "", false, err
+				}
+				ts10 = append(ts10, r)
 			}
 			at1, at10 = scalingMedian(xs1), scalingMedian(xs10)
 			t1, t10 := scalingMedian(ts1), scalingMedian(ts10)

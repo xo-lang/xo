@@ -81,12 +81,12 @@ func TestScalingJudgeTwin(t *testing.T) {
 		twin1, twin10 := k.twin1, k.twin10
 		line, _, fails := scalingJudge(c, at1, k.at10, nil, &twin1, &twin10)
 		if k.want == "" {
-			if len(fails) != 0 || !strings.HasSuffix(line, ", pass") || !strings.Contains(line, "Go twin 23.0x") {
+			if len(fails) != 0 || !strings.HasSuffix(line, ", pass") || !strings.Contains(line, "Go twin 10ms/230ms 23.0x") {
 				t.Errorf("%s: %q %v", k.name, line, fails)
 			}
 			continue
 		}
-		if len(fails) != 1 || !strings.Contains(fails[0], k.want) || !strings.Contains(line, "Go twin 10.0x") {
+		if len(fails) != 1 || !strings.Contains(fails[0], k.want) || !strings.Contains(line, "Go twin 10ms/100ms 10.0x") {
 			t.Errorf("%s: %q %v, want one failure %q", k.name, line, fails, k.want)
 		}
 	}
