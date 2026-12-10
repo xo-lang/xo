@@ -1259,12 +1259,28 @@ fn image_convert_all(im: Image, nrgba: Bool) -> Image {
   Image{width: im.width, height: im.height, model: m, pix: b.freeze(), stride: 0, min_x: im.min_x, min_y: im.min_y}
 }
 
-/// One opaque RGBA pixel of (y, cb, cr) onto b: Go's YCbCrToRGB.
+/// One opaque RGBA pixel of (y, cb, cr) onto b: Go's YCbCrToRGB, with its
+/// clamp (a sum inside 0..2^24 shifted down, else 0 below and 255
+/// above); y, cb and cr are bytes, so the sums stay inside 32 bits and
+/// wrap nowhere (task #1936: the checked form was 28 overflow tests and
+/// three branch ladders a pixel on linux/amd64).
 fn ycc_rgba_put(var b: BytesBuilder, y: Int, cb: Int, cr: Int) {
-  let yy1 = y * 65793
-  let cb1 = cb - 128
-  let cr1 = cr - 128
-  b.write_be((clamp16(yy1 + 91881 * cr1) << 24) | (clamp16(yy1 - 22554 * cb1 - 46802 * cr1) << 16) | (clamp16(yy1 + 116130 * cb1) << 8) | 255, 4)
+  let yy1 = y.wrapping_mul(65793)
+  let cb1 = cb.wrapping_sub(128)
+  let cr1 = cr.wrapping_sub(128)
+  let r = ycc_clamp8(yy1.wrapping_add(cr1.wrapping_mul(91881)))
+  let g = ycc_clamp8(yy1.wrapping_sub(cb1.wrapping_mul(22554)).wrapping_sub(cr1.wrapping_mul(46802)))
+  let bl = ycc_clamp8(yy1.wrapping_add(cb1.wrapping_mul(116130)))
+  b.write_be((r << 24) | (g << 16) | (bl << 8) | 255, 4)
+}
+
+/// Go's YCbCrToRGB clamp of one sum v (|v| below 2^31): v >> 16 for v in
+/// 0..2^24, 0 below, 255 above.
+fn ycc_clamp8(v: Int) -> Int {
+  if (v & 0xff000000) == 0 {
+    return v >> 16
+  }
+  255 - ((v >> 31) & 255)
 }
 
 fn imax(a: Int, b: Int) -> Int { if a > b { a } else { b } }

@@ -1,5 +1,14 @@
 # std/image changes
 
+## 2026-12-10: perf: to_rgba's YCbCr pixel with Go's clamp and unchecked sums (task #1936)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: the YCbCr to RGBA pixel of to_rgba uses wrapping arithmetic (its sums stay inside 32 bits) and Go's mask clamp instead of checked arithmetic and branches; same pixels; bench/perf/jpeg rgba on linux/amd64 1.066 to 1.025 of Go (21 interleaved rounds)
+- Go reference: image/color (go1.26.11) YCbCrToRGB
+- Test: std/image_test.xo "to_rgba's YCbCr and Gray fast paths give at()'s pixels (task #1936)"
+- Shipped in: not yet released
+
 ## 2026-12-10: perf: Image.to_rgba of YCbCr and Gray reads the samples (task #1936)
 
 - Kind: perf (decision 0806)
