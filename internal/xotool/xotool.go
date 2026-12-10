@@ -634,6 +634,17 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 	}
 	chain := SeedFallback() != ""
 	var errs []string
+	// the first seed's failure (task #1921): a later seed, older than the
+	// sources, fails with its own error (XO0702 unknown effect caller in
+	// #1915, where $XO_SEED's smoke build had failed on an undefined
+	// symbol GetConsoleOutputCP), and that error closed the output, so
+	// two diagnoses chased it; the first failure ends the output instead
+	first := ""
+	note := func(why string, err error) {
+		if first == "" {
+			first = why + ": " + lastLine(err)
+		}
+	}
 	for _, s := range seeds {
 		if s.Path == "" {
 			p, err := s.Resolve(log)
@@ -656,6 +667,7 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 			if cerr != nil {
 				fmt.Fprintf(log, "xotool: compiler/xo does not check with %s (%s); trying the next seed\n", s.Why, summary(cerr))
 				errs = append(errs, s.Why+": its check of compiler/xo: "+cerr.Error())
+				note(s.Why+"'s check of compiler/xo", cerr)
 				continue
 			}
 		}
@@ -672,8 +684,9 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 			stepDone("seed-smoke", ts)
 		}
 		if serr != nil {
-			fmt.Fprintf(log, "xotool: %s cannot build a small program (%s); trying the next seed\n", s.Why, summary(serr))
+			fmt.Fprintf(log, "xotool: %s cannot build a small program (%s); falling back to the next seed, whose errors may come from its age, not this cause\n", s.Why, summary(serr))
 			errs = append(errs, s.Why+": its smoke build: "+serr.Error())
+			note(s.Why+"'s smoke build", serr)
 			continue
 		}
 		fmt.Fprintf(log, "xotool: building xo (compiler/xo of %s) with %s (%s), a few minutes, into %s\n", root, s.Why, s.Path, out)
@@ -685,6 +698,7 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 			// with pages of linker errors before the next seed works)
 			fmt.Fprintf(log, "xotool: %s failed (%s); trying the next seed\n", s.Why, summary(err))
 			errs = append(errs, s.Why+": "+err.Error())
+			note(s.Why+"'s build of compiler/xo", err)
 			if markBad(s.Path, err) {
 				fmt.Fprintf(log, "xotool: %s faulted building compiler/xo: marked bad, never a builder again\n", s.Why)
 			}
@@ -735,7 +749,23 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 	} else {
 		msg += " (set XO_SEED to an xo, or XO_CLI to skip the build)"
 	}
-	return fmt.Errorf("%s:\n  %s", msg, strings.Join(errs, "\n  "))
+	tail := ""
+	if len(errs) > 1 && first != "" {
+		tail = "\n  the first failure, likely the cause (the seeds after it may be too old for these sources): " + first
+	}
+	return fmt.Errorf("%s:\n  %s%s", msg, strings.Join(errs, "\n  "), tail)
+}
+
+// lastLine is the last line of err's text that is not empty: the error
+// itself where the first is an exit status.
+func lastLine(err error) string {
+	ls := strings.Split(strings.TrimRight(err.Error(), "\n"), "\n")
+	for i := len(ls) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(ls[i]); l != "" {
+			return l
+		}
+	}
+	return ""
 }
 
 // Seed is an xo that can compile compiler/xo, and where it came from.

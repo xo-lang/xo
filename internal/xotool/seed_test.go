@@ -921,3 +921,43 @@ func TestBadBuilder(t *testing.T) {
 		t.Errorf("budgets seen by the builders:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// TestFirstSeedFailureLast: when $XO_SEED cannot build a small program
+// and an older seed then fails on the sources, the output says it falls
+// back and ends with the first failure, not the older seed's (task
+// #1921: #1915's seed failed its smoke build on an undefined symbol
+// GetConsoleOutputCP, the newest earlier build then failed with XO0702
+// unknown effect caller, and that error, last, cost two diagnoses).
+func TestFirstSeedFailureLast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script seeds")
+	}
+	root := t.TempDir()
+	bin := t.TempDir()
+	seed := filepath.Join(bin, "seed")
+	os.WriteFile(seed, []byte("#!/bin/sh\n[ \"$1\" = check ] && exit 0\necho 'xo: prog-windows.20.obj: undefined symbol GetConsoleOutputCP' >&2\nexit 1\n"), 0o755)
+	old := filepath.Join(bin, "xo")
+	os.WriteFile(old, []byte("#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo \"compiler/xo/x.xo:$i:5: error XO0702: unknown effect caller\" >&2; done\nexit 1\n"), 0o755)
+	loc := t.TempDir()
+	t.Setenv("XO_SEED_URL", loc)
+	t.Setenv("XO_CHECKOUT_CACHE", t.TempDir())
+	t.Setenv("PATH", bin)
+	t.Setenv("XO_SEED", seed)
+	t.Setenv("XO_SEED_FALLBACK", "")
+	var log bytes.Buffer
+	err := buildLocked(root, filepath.Join(t.TempDir(), "xo"), &log)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if !strings.Contains(log.String(), "$XO_SEED cannot build a small program") || !strings.Contains(log.String(), "falling back to the next seed") {
+		t.Errorf("the log does not say $XO_SEED's smoke build failed and it falls back:\n%s", log.String())
+	}
+	if !strings.Contains(err.Error(), "XO0702") {
+		t.Errorf("the older seed's error is not in the error:\n%v", err)
+	}
+	msg := strings.TrimRight(err.Error(), "\n")
+	last := msg[strings.LastIndex(msg, "\n")+1:]
+	if !strings.Contains(last, "first failure") || !strings.Contains(last, "$XO_SEED's smoke build") || !strings.Contains(last, "GetConsoleOutputCP") {
+		t.Errorf("the error's last line is not the first failure:\n%s\n(whole error:\n%v)", last, err)
+	}
+}
