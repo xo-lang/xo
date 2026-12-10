@@ -1291,7 +1291,19 @@ holder exits 0 and says so (#1110: both rows shared one tree and the
 second's worktree add failed, alert #348882). racelong_test.sh checks
 the order, the host turn, the skip, the task, the amd64 slice, the
 per-mode trees and the lock.
-Last verified: 2026-12-01.
+`racelong.sh --release REV [--amd64]` (task #1907, 2026-12-10: std/grpc
+first ran under --race on amd64 in rotation run 8 on 2026-12-09 and
+failed 3/3 with a race there since v0.59.0) races the release set,
+RACELONG_RELEASE_UNITS (std/http, grpc, tls, dns, udp, websocket, sql,
+sqlite), at REV on host 2 or the amd64 host, every unit, in as many
+leases as the budget takes, in its own tree (`~/xo-wt/racelong-rel`,
+`-rel-amd64`), and leaves the rotation's place alone. ctier.sh runs both
+beside a release run's steps (CTIER_RELEASE=1; CTIER_RELEASE_RACE=0
+leaves them out), and a failing check fails the run. Each unit's result
+goes to xw as a `racelong.unit` event (unit, arch, result, rev, mode)
+and each rotation run posts its list (`racelong.units`), from which `xw
+racecov` names the units racelong has never run per arch.
+Last verified: 2026-12-10.
 
 A module reaches Proven with evidence files under
 `std/evidence/MODULE/` (race, stress, fuzz, review), each with a header
