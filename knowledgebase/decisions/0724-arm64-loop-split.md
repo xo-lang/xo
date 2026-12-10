@@ -107,6 +107,19 @@ edges).
 - Landing pads still read their live ins in one location, so values
   live into a pad are never renamed; the call blocks of a loop stay
   outside the split part, the loop's other blocks are split.
+- x86-64 (task #1927, 2026-12-10): a split allocates the whole function
+  again, and with five callee saved registers the rest of the function
+  can come out worse: prelude list_sort[netip.Addr] kept insertion
+  sort's index and an element word in slots in a loop it did not split
+  (its Addr compare calls memcmp), 6.1M more instructions (1.5%) for 20
+  sorts of 20,000 Addrs (callgrind, linux/amd64). On x86-64 a split is
+  kept only when the blocks away from the split loops (not the loops, not
+  the blocks on their edges, not the edge blocks) cost no more in stack
+  slot operands, weighted by loop depth, than in the first allocation
+  (loopsplit.xo x86_alloc_cost). The neighbors are left out because the
+  depth weights give a loop's rare call path its hot path's weight
+  (codegen loopsplit work_rare). arm64 is unchanged (its 10 callee saved
+  registers: list_sort's count does not move there).
 
 ## Alternatives
 

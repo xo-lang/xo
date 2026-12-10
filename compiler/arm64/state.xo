@@ -499,6 +499,9 @@ struct G {
   /// after: a copy between two slots at each edge)
   split_made: List[(Int, Int)] = []
   split_ban: Map[Int, Bool] = {}
+  /// the blocks of the loops loop_split split on x86-64 and their
+  /// neighbors (the blocks on their edges): x86_alloc_cost leaves them out
+  split_near: List[Bool] = []
   fl: List[Bool] = []
   pro: Int = -1
   /// per block: 1 a save block, 2 a restore block, 0 neither; and
@@ -737,6 +740,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.fold_skip = {}
   g.split_made = []
   g.split_ban = {}
+  g.split_near = []
   g.fl = []
   g.pro = -1
   g.fedge = []

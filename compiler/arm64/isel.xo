@@ -221,6 +221,7 @@ fn (var g: G) function(fi: Int) {
       let region0 = g.region
       let fedge0 = g.fedge
       g.split_made = []
+      g.split_near = []
       g.split_ban = {}
       var split = g.loop_split(first)
       if split {
@@ -252,12 +253,23 @@ fn (var g: G) function(fi: Int) {
           g.region = region0
           g.fedge = fedge0
           g.split_made = []
+          g.split_near = []
           g.split_ban = ban
           split = g.loop_split(first)
           if split {
             g.x86_split_blocks()
             g.x86_alloc()
           }
+        }
+      }
+      // the split allocation is kept only when the code away from the
+      // split loops costs no more than in the first (task #1927:
+      // list_sort[netip.Addr]'s split spilled in a loop it did not
+      // split, 1.5% more instructions)
+      if split {
+        let lim = a.blocks.len()
+        if x86_alloc_cost(g.blocks, g.hot + g.cold, g.loc, g.split_near, lim) > x86_alloc_cost(a.blocks, a.hot + a.cold, first.loc, g.split_near, lim) {
+          split = false
         }
       }
       if !split {

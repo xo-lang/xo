@@ -44,6 +44,47 @@ fn (g: G) split_min_live() -> Int {
   if g.os == "windows" { SPLIT_MIN_LIVE_WIN64 } else { SPLIT_MIN_LIVE_X86 }
 }
 
+/// An x86 allocation's cost for loop_split to compare (task #1927): per
+/// block of blocks (in order, below lim) that is not near a split loop,
+/// weighted by its loop depth as regalloc weighs uses (cold code 0.1),
+/// its operands in stack slots under loc (each a memory access: an
+/// operand or a reload at emit). A split frees registers in its loop but
+/// allocates the whole function again: the five callee saved registers
+/// then went elsewhere, and prelude list_sort[netip.Addr] kept insertion
+/// sort's index and an element word in slots in a loop it did not split
+/// (its compare calls memcmp), 6.1M more instructions for 20 sorts of
+/// 20,000 Addrs than unsplit. The split loops, their edge blocks and the
+/// blocks on their edges are left out: the depth weights give a loop's
+/// rare call path (codegen loopsplit work_rare) its hot path's weight.
+fn x86_alloc_cost(blocks: List[MBlock], order: List[Int], loc: List[Loc], near: List[Bool], lim: Int) -> Float {
+  var cost = 0.0
+  for b in order {
+    if b >= lim || (b < near.len() && near[b]) {
+      continue
+    }
+    let blk = blocks[b]
+    var wt = pow8(imin(blk.depth, 6))
+    if blk.cold {
+      wt = 0.1
+    }
+    var n = 0
+    for inst in blk.insts {
+      for d in inst.defs {
+        if d > 0 && d < loc.len() && loc[d].reg < 0 {
+          n += 1
+        }
+      }
+      for u in inst.us {
+        if u > 0 && u < loc.len() && loc[u].reg < 0 {
+          n += 1
+        }
+      }
+    }
+    cost = cost + wt * Float(n)
+  }
+  cost
+}
+
 /// The key of value v split in the loop of header h (G.split_made,
 /// G.split_ban).
 fn split_key(h: Int, v: Int) -> Int {
@@ -422,7 +463,24 @@ fn (var g: G) split_loop(body: List[Bool], h: Int, first: SplitFirst, var sl: Sp
   let none: Map[Int, List[Int]] = {}
   g.hot = with_edges(g.hot, before, none)
   g.cold = with_edges(g.cold, before, none)
+  for b in 0..body.len() {
+    if body[b] {
+      g.split_near = mark_block(g.split_near, b)
+    }
+  }
+  for e in edges {
+    g.split_near = mark_block(g.split_near, e.from)
+    g.split_near = mark_block(g.split_near, e.to)
+  }
   true
+}
+
+fn mark_block(var near: List[Bool], b: Int) -> List[Bool] {
+  while near.len() <= b {
+    near.push(false)
+  }
+  near[b] = true
+  near
 }
 
 /// The successors of block b but a jump's landing pad (K_JUMP's
