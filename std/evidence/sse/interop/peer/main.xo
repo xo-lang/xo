@@ -1,0 +1,97 @@
+// std/sse's side of its interop evidence (decision 0769 item 1, task
+// #1933): the WHATWG event stream over Go's net/http
+// (internal/goref/ssepeer), in both roles on loopback. The Go peer writes
+// and parses the wire format itself over net/http; this peer uses
+// sse.encode, sse.comment, sse.headers and sse.send to write and
+// sse.subscribe to read, so each side's framing meets the other's parser
+// over a real HTTP/1.1 connection.
+//
+//   peer serve ADDR EVENTS    serves EVENTS events; prints `addr ADDR`
+//   peer client URL EVENTS    reads EVENTS events, checks each; prints `ok N`
+
+use std/http
+use std/sse
+
+/// Event i: its name, data and id (Some(""): an id reset).
+fn event_of(i: Int) -> (Str, Str, Str?) {
+  let name = ["", "update", "message", "tick é"][i % 4]
+  var lines: List[Str] = ["line ${i}"]
+  if i % 5 == 0 {
+    lines.push("more ${i} é")
+  }
+  if i % 7 == 3 {
+    lines.push("")
+  }
+  let id = if i % 11 == 10 { Some("") } else { Some("id${i}") }
+  (name, lines.join("\n"), id)
+}
+
+/// The reconnection time event i sets, when it sets one.
+fn retry_of(i: Int) -> Int? {
+  if i % 11 == 5 { Some(2500) } else { None }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.len() == 3 && args[0] == "serve" {
+    serve(os.net, os.stdio, args[1], Int.parse(args[2]) ?? 0)
+    return
+  }
+  if args.len() == 3 && args[0] == "client" {
+    match client(os, args[1], Int.parse(args[2]) ?? 0) {
+      Ok(n) => os.stdio.println("ok ${n}")
+      Err(why) => {
+        os.stdio.println("FAIL ${why}")
+        os.proc.exit(1)
+      }
+    }
+    return
+  }
+  os.stdio.println("usage: peer serve ADDR EVENTS | peer client URL EVENTS")
+  os.proc.exit(2)
+}
+
+fn serve(n: Net, out: Stdio, addr: Str, events: Int) {
+  var r = http.router()
+  r.handle("GET /events", fn(req) {
+    var resp = http.stream(200, fn(w) {
+      for i in 0..events {
+        if i % 9 == 0 {
+          sse.send(w, sse.comment("keep-alive ${i}"))?
+        }
+        let (name, data, id) = event_of(i)
+        sse.send(w, sse.encode(data, event: name, id: id, retry: retry_of(i)))?
+      }
+    })
+    for (k, v) in sse.headers() {
+      resp = resp.with_header(k, v)
+    }
+    resp
+  })
+  let l = n.listen(addr).or_fault("listen")
+  out.println("addr ${l.addr()}")
+  let srv = http.server(l, r)
+  srv.serve().or_fault("serve")
+}
+
+fn client(os: Os, url: Str, events: Int) -> Int ! Str uses (net.dial, clock) {
+  let c = http.client(os.net)
+  var s = sse.subscribe(c, os.clock, url, retry_ms: 0, max_retries: 0)
+  var seen = 0
+  while seen < events {
+    match s.next() {
+      Ok(Some(e)) => {
+        let (name, data, id) = event_of(seen)
+        let ename = if name.is_empty() { "message" } else { name }
+        let eid = id ?? ""
+        if e.event != ename || e.data != data || e.id != eid {
+          return Err("event ${seen}: got (${e.event}, ${e.data.len()} bytes, id ${e.id}), want (${ename}, ${data.len()} bytes, id ${eid})")
+        }
+        seen += 1
+      }
+      Ok(None) => return Err("the stream ended after ${seen} of ${events} events")
+      Err(e) => return Err("event ${seen}: ${e.display()}")
+    }
+  }
+  Ok(seen)
+}

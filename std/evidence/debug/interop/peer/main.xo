@@ -1,0 +1,61 @@
+// std/debug's side of its interop evidence (decision 0769 item 1, task
+// #1933): the profile container std/debug serves at GET /profile (the
+// XORAW1 container, decision 0240), whose locations the program
+// symbolized itself, against Go's debug/elf and debug/dwarf reading the
+// same binary (internal/goref/debugpeer). The Go peer accepts the
+// container only when every location's outermost frame names, for its pc,
+// the function and file:line those readers give.
+//
+//   peer serve ADDR   starts std/debug's router on ADDR, prints
+//                     `addr ADDR`, and keeps two hot functions running
+//                     for the profiler to sample
+use std/debug
+use std/http
+
+/// A hot function the profile samples: its own name and lines.
+fn spin_a(x0: Int, n: Int) -> Int {
+  var x = x0
+  for i in 0..n {
+    x = (x * 31 + i) & 0x3fffffff
+  }
+  x
+}
+
+/// The second hot function, so locations of two functions are profiled.
+fn spin_b(x0: Int, n: Int) -> Int {
+  var x = x0
+  for i in 0..n {
+    x = (x * 131 + i * 7) & 0x3fffffff
+  }
+  x
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.len() == 2 && args[0] == "serve" {
+    serve(os, args[1])
+    return
+  }
+  os.stdio.println("usage: peer serve ADDR")
+  os.proc.exit(2)
+}
+
+fn serve(os: Os, addr: Str) {
+  let l = os.net.listen(addr).or_fault("listen")
+  os.stdio.println("addr ${l.addr()}")
+  let r = debug.router(os.clock, fn(req) { false })
+  let srv = http.server(l, r)
+  scope s {
+    s.spawn_background(fn() { srv.serve().ignore_err("serve") })
+    s.spawn_background(fn() {
+      var x = 1
+      while true {
+        x = spin_a(x, 100000)
+      }
+    })
+    var y = 1
+    while true {
+      y = spin_b(y, 100000)
+    }
+  }
+}
