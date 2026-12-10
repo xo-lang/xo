@@ -1399,11 +1399,16 @@ failing run does not stop the others. One lease per module (task #1923,
 480-minute cap and every job behind it waited): a `batch` or `par N` run
 of more than one group runs each group as a run of its own, each its own
 lease and host pick, N at once for `par N` (one xo build per group), so
-gates start between them; a group's lease, and a single bounded run's, is
-OFF_MAX_MIN, else SP_GROUP_MIN (60) or the group's own minutes plus 25
-when they need more (`-minutes M`, times 3 for a stress, which runs a
-backend 2 or 3 times, times the backends unless `-parallel`, plus
-`-check-minutes`); the run's rc is 1 when any group failed, and a
+gates start between them; a group's lease, and a single run's, is
+OFF_MAX_MIN, else a budget from its legs with stdproven's defaults for
+flags not given, at least SP_GROUP_MIN (60) (task #1931): a stress is
+`-minutes` (30) times 3 runs a backend times the backends (2; 1 with
+`-parallel`) plus `-check-minutes` (5) plus 25, 210 by default; a fuzz
+`-minutes` M plus 40, else `-hours` (8) times 60 plus 40; a race
+`-stress-minutes` (10) times 2 plus 40; racelong SP_MOD_MIN (140). Each
+lease is named sp-AGENT-KIND-MODULE-NAME (AGENT from XW_AS or
+OFFGATE_AGENT; OFF_NAME set is kept), so `touch
+~/xo-lead/locks/cancel/NAME` stops that one run; the run's rc is 1 when any group failed, and a
 failing group does not stop the others (stdproven_split_test.sh).
 SP_ONE_LEASE=1 keeps the old form below: a batch is one job and returns
 its files only at the end (gotchas/stdproven-batch-180-minute-cap.md). With
