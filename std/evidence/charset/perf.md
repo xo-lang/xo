@@ -1,19 +1,21 @@
 kind: perf
 module: charset
 result: pass
-commit: 502a0170c
-source: 0406c05bb9ad615c3799e31356da05ce77f23d292f7a1e605836330c588ed86c
-date: 2026-11-17
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" charset
-measure: 5 cases of 1 twin directories, worst Xo / Go 0.921 over the cases above 5 ms (Proven at or under 1.05), 4s
+commit: c8d39f952
+source: 4d2081ffec2411695149d5f663c86a74cf384004e18f6de3e1e716dc8c85257e
+date: 2026-12-10
+host: linux/amd64 host
+arch: linux/amd64
+replaces: a row from linux/arm64 host 1, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64 host" charset
+measure: 5 cases of 1 twin directories, worst Xo / Go 0.757 over the cases above 5 ms (Proven at or under 1.05), 12s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/charset; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/charset, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/charset/none | 7.5 | 5.2 | 0.691 |
-| bench/perf/charset/utf16_encode | 37.0 | 30.4 | 0.822 |
-| bench/perf/charset/utf16_decode | 32.9 | 28.2 | 0.859 |
-| bench/perf/charset/w1252_decode | 27.3 | 25.2 | 0.921 |
-| bench/perf/charset/w1252_encode | 44.9 | 29.6 | 0.659 |
+| bench/perf/charset/none | 10.1 | 7.4 | 0.724 |
+| bench/perf/charset/utf16_encode | 47.7 | 36.0 | 0.757 |
+| bench/perf/charset/utf16_decode | 45.1 | 31.5 | 0.699 |
+| bench/perf/charset/w1252_decode | 33.9 | 20.8 | 0.611 |
+| bench/perf/charset/w1252_encode | 57.2 | 30.3 | 0.532 |
