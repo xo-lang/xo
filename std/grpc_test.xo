@@ -1609,13 +1609,23 @@ test "an unknown grpc-encoding is Unimplemented, as grpc-go (b75)" uses (net, cl
 // The fastest of three runs: a guard compares sizes, and one run slowed by
 // a busy host (or a collection the test process owes an earlier test)
 // failed it with no change in the code (task #1366, host 2).
-fn scaling_best(net: Net, clock: Clock[clock], name: Str, n: Int) -> Duration uses (net, clock) {
-  var best = scaling_call(net, clock, name, n)
-  for _ in 0..2 {
-    let d = scaling_call(net, clock, name, n)
-    if d < best { best = d }
+/// Whether name at big takes under factor times its time at small (a 10 ms
+/// floor), judged on the fastest of each, sampled in turn: one run each, then up
+/// to three rounds of three more; true at the first round that shows it (task #1901).
+fn scaling_linear(net: Net, clock: Clock[clock], name: Str, small_n: Int, big_n: Int, factor: Int) -> Bool uses (net, clock) {
+  var small = scaling_call(net, clock, name, small_n)
+  var big = scaling_call(net, clock, name, big_n)
+  for _ in 0..3 {
+    for _ in 0..3 {
+      let s = scaling_call(net, clock, name, small_n)
+      if s < small { small = s }
+      let b = scaling_call(net, clock, name, big_n)
+      if b < big { big = b }
+    }
+    let floor = if small < 10ms { 10ms } else { small }
+    if big < floor * factor { return true }
   }
-  best
+  false
 }
 
 fn scaling_call(net: Net, clock: Clock[clock], name: Str, n: Int) -> Duration uses (net, clock) {
@@ -1669,11 +1679,14 @@ fn scaling_call(net: Net, clock: Clock[clock], name: Str, n: Int) -> Duration us
 // The bound was 15 until 2026-12-08: under stdfast's --check=free,guard on
 // loaded linux/arm64 hosts it failed 8 gates from 2026-11-24 to 2026-12-08
 // (tasks #874, #1333, #1366, #1750) with no change to std/grpc.
+// Task #1901: it failed 1 of 500 runs on a host held at load 22.5 (six
+// busy loops on the run's 4 CPUs): a burst slowed the big runs only. The
+// guard samples small and big in turn and judges the fastest of each, up
+// to three rounds of three: noise only adds time, so more samples bring
+// both minimums down to the work itself, and a quadratic pump (about 100
+// times) stays over 30 in every round.
 test "a client stream of many small messages stays linear (scaling guard: client_stream)" uses (net, clock) {
-  let small = scaling_best(os.net, os.clock, "client_stream", 10000)
-  let big = scaling_best(os.net, os.clock, "client_stream", 100000)
-  let floor = if small < 10ms { 10ms } else { small }
-  expect(big < floor * 30) == true
+  expect(scaling_linear(os.net, os.clock, "client_stream", 10000, 100000, 30)) == true
 }
 
 // Task #874: pull joined the unread rest with each body piece, copying a
@@ -1681,10 +1694,7 @@ test "a client stream of many small messages stays linear (scaling guard: client
 // MB's). It reads a frame whose header is in to its end and joins once:
 // 20 MB take at most 15 times 2 MB (a 10 ms floor).
 test "one large message is read in linear time (scaling guard: unary_big)" uses (net, clock) {
-  let small = scaling_best(os.net, os.clock, "unary_big", 2000000)
-  let big = scaling_best(os.net, os.clock, "unary_big", 20000000)
-  let floor = if small < 10ms { 10ms } else { small }
-  expect(big < floor * 15) == true
+  expect(scaling_linear(os.net, os.clock, "unary_big", 2000000, 20000000, 15)) == true
 }
 
 // grpc-go fails a call whose context deadline has already passed with
