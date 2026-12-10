@@ -6311,7 +6311,15 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         // an HTTP/2 response
         status = hclient.status(r)
         headers = hclient.headers(r)
-        rbody = hclient.body(r)
+        // a streamed response's body is still arriving: on a shared
+        // connection another request's task, the connection's reader,
+        // appends to it (and moves it, h2_data) under the connection's
+        // lock, and its own reader takes it under that lock
+        // (h2_body_take). It is never this call's result (the stream is
+        // returned open, or a redirect's body is dropped), so it is not
+        // read here (task #1905: a ThreadSanitizer race, and a read of a
+        // freed buffer)
+        rbody = if stream { b"" } else { hclient.body(r) }
       }
       let err = hclient.err(r)
       if err != 0 {

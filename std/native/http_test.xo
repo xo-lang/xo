@@ -6094,6 +6094,52 @@ test "streamed HTTP/2 responses share a connection with per-stream flow control 
   }
 }
 
+// task #1905: open() of a streamed HTTP/2 response read the body bytes
+// received so far without the shared connection's lock, while another
+// request's task, reading the connection, appended to them and moved them
+// (h2_data's resize frees the old buffer): a ThreadSanitizer race and a
+// read of freed memory, seen in std/grpc's 64 concurrent calls on amd64.
+// Streams opened at once by many tasks, each body many DATA frames, so a
+// stream's data arrives while its task returns from open; the race shows
+// under `xo test --race`, and every body arrives whole.
+test "streamed HTTP/2 responses opened by many tasks at once on a shared connection (task #1905)" uses (net, clock) {
+  let big = "abcdefghijklmnop".repeat(16384)
+  var r = http.router()
+  r.handle("/big", fn(_req: http.Request) { http.text(200, big) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = http.client(os.net, timeout: 20s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    let base = "http://${hs.addr()}"
+    var bad = []
+    for round in 0..4 {
+      let got = Mutex[List[Int]].new([])
+      scope sc {
+        for _ in 0..16 {
+          sc.spawn(fn() {
+            let st = c.open(http.new_request("GET", base + "/big")).or_fault("open")
+            var n = 0
+            while {
+              match st.read(100000).or_fault("read") {
+                Some(p) => { n += p.len() }
+                None => break
+              }
+            }
+            st.close()
+            got.with(fn(var g) { g.push(n) })
+          })
+        }
+      }
+      let g = got.with_read(fn(g) { g })
+      if g.len() != 16 || g.any(fn(n) { n != big.len() }) {
+        bad.push("round ${round}: ${g}")
+      }
+    }
+    expect(bad) == []
+  }
+}
+
 // ADR 0803 stage (b2): request bodies a source feeds (http.pipe, with
 // another task writing) on a shared connection. Two piped POSTs are in
 // flight at once, each written in 50 pieces of 1000 bytes by its own task,
