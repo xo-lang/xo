@@ -60,3 +60,13 @@ heapos.xo large_room's malloc already was, and 48 runs in 48 are clean.
 A loop of word stores in place of the memset did not help: LLVM turned
 it back into a memset call. Look for an intercepted libc call before
 blaming a runtime store.
+
+Observed again 2026-12-10 (racelong run 36, host 3, task #1943):
+race:std:debug's mem_peak test failed with a report of the fiber record:
+sched.fiber_yield's atomic store of its state (a task preempted by
+pool.yield_budgeted, in the task's own context) against the memset in
+pool.fiber_new on the worker thread, the record from the C library's
+malloc. The same report kept TestPreemptMigrate/llvm-race red on Linux
+arm64 (above). fiber_new now runs that malloc and memset under
+sanhook.ignore_writes, as unwind.xo does: no edge, so the
+TestRaceSyncTable cases still race.

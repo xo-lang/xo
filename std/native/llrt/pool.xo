@@ -2446,8 +2446,15 @@ fn fiber_new(fs: Int, w: Int, t: Int) -> Int {
       // how much the stacks took, and exits
       let _r = rt.call_c2(rt.fn_addr("fiber_map_failed"), rt.tlocal_get(4), 0)
     }
+    // malloc and memset are ThreadSanitizer's interceptors: in a --race
+    // build their writes are this worker's, and the task's own context
+    // (no ordering with the worker, sanhook switch_flag) storing the
+    // record's state in sched.fiber_yield was reported as a race with
+    // them (task #1943; gotchas/tsan-fiber-switch-sync.md, as unwind.xo)
+    sanhook.ignore_writes(true)
     f = rt.heap_large(F_RECORD)
     rt.mem_set(f, 0, F_RECORD)
+    sanhook.ignore_writes(false)
     rt.mem_store(f, F_MEM, m, 8)
     rt.mem_store(f, F_SIZE, size, 8)
     // counted, and its ThreadSanitizer fiber
