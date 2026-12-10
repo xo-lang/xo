@@ -175,15 +175,16 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
         rebase(z.d)
       }
       Err(e) => {
-        if e.msg != SUSPEND {
-          return fail(z, e)
-        }
-        if z.d.mb_state == 1 {
-          // The command loop kept its place: the next write reads on from
-          // the safe point it stopped at, as Go's state machine does, so
-          // there is nothing to roll back and no wait for a large chunk.
+        if e.msg == SUSPEND_KEEP {
+          // a phase that keeps its own place (the command loop, the
+          // context map fill) ran out of input: the next write reads on
+          // from the safe point it stopped at, as Go's state machine does,
+          // so there is nothing to roll back and no wait for a chunk.
           z.want = 0
           break
+        }
+        if e.msg != SUSPEND {
+          return fail(z, e)
         }
         restore(z.d, snap)
         let start_byte = snap.bitpos >> 3
@@ -242,7 +243,7 @@ fn restore(var d: Dec, snap: Dec) {
   // a rollback while the command loop is running would mean the loop wrote
   // ring bytes and lost its place: the header is the only phase that rolls
   // back, and it does not touch the ring (task #1939)
-  if d.mb_state != 0 {
+  if d.mb_state == 2 {
     fault("brotli: rollback inside the command loop")
   }
   var ring = d.ring
@@ -321,6 +322,9 @@ const READ_CHUNK: Int = 32768
 /// need_bytes' message when a Decompressor must wait for more input (it
 /// never reaches a caller)
 const SUSPEND: Str = "brotli: suspend"
+/// a phase that keeps its own place (the command loop, the context map
+/// fill) ran out of input: no checkpoint rollback, resume where it stopped
+const SUSPEND_KEEP: Str = "brotli: suspend keep"
 const RING_SLACK: Int = 42
 const MASK32: Int = 4294967295
 const MAX_ALLOWED_DISTANCE: Int = 2147483644
@@ -408,6 +412,17 @@ struct Dec {
   // holding the raw tree symbol, so the branch must not be re-decided
   post_ring: Bool = false
   mb_state: Int = 0
+  // the header's place, and the context map fill's (Go's hdr phases,
+  // stateContextMapDecode's context_index and code)
+  hdr_phase: Int = 0
+  cm_state: Int = 0
+  cm_size: Int = 0
+  cm_htrees: Int = 0
+  cm_map: List[Int] = []
+  cm_index: Int = 0
+  cm_max_rle: Int = 0
+  cm_lit: Int = 0
+  cm_dist: Int = 0
   // the bit reader at the last safe point (Go's bitReaderSaveState)
   m_bitpos: Int = 0
   m_acc: Int = 0
@@ -494,6 +509,7 @@ fn memo_load(var d: Dec) {
 fn suspend_load(var d: Dec, e: BrotliErr) -> BrotliErr {
   if e.msg == SUSPEND {
     memo_load(d)
+    return BrotliErr{msg: SUSPEND_KEEP}
   }
   e
 }
@@ -956,49 +972,87 @@ fn read_var_len_uint8(var d: Dec) -> Int ! BrotliErr {
 
 /// decodeContextMap: the number of trees and the map.
 fn read_context_map(var d: Dec, size: Int) -> (Int, List[Int]) ! BrotliErr {
-  let num_htrees = read_var_len_uint8(d)? + 1
-  var m = zeros(size)
-  if num_htrees <= 1 {
-    return (num_htrees, m)
-  }
-  // Go peeks 5 bits here, whichever it takes
-  need_bytes(d, (d.bitpos + 5 + 7) >> 3)?
-  let bits = peek_bits(d, 5)
-  var max_rle = 0
-  if bits & 1 != 0 {
-    max_rle = (bits >> 1) + 1
-    drop_bits(d, 5)?
-  } else {
-    drop_bits(d, 1)?
-  }
-  let alphabet = num_htrees + max_rle
-  read_huffman_code(d, alphabet, alphabet, CMAP_BASE)?
-  var i = 0
-  while i < size {
-    let code = read_symbol(d, CMAP_BASE)?
-    if code == 0 {
-      i += 1
-    } else if code > max_rle {
-      m[i] = code - max_rle
-      i += 1
+  if d.cm_state == 0 {
+    d.cm_size = size
+    d.cm_htrees = read_var_len_uint8(d)? + 1
+    d.cm_map = zeros(size)
+    d.cm_index = 0
+    if d.cm_htrees <= 1 {
+      return (d.cm_htrees, d.cm_map)
+    }
+    // Go peeks 5 bits here, whichever it takes
+    need_bytes(d, (d.bitpos + 5 + 7) >> 3)?
+    let bits = peek_bits(d, 5)
+    d.cm_max_rle = 0
+    if bits & 1 != 0 {
+      d.cm_max_rle = (bits >> 1) + 1
+      drop_bits(d, 5)?
     } else {
-      let reps = read_bits(d, code)? + (1 << code)
-      if i + reps > size {
+      drop_bits(d, 1)?
+    }
+    let alphabet = d.cm_htrees + d.cm_max_rle
+    read_huffman_code(d, alphabet, alphabet, CMAP_BASE)?
+    d.cm_state = 1
+  }
+  // the fill keeps its place: Go's stateContextMapDecode saves code and
+  // context_index when it runs out of input
+  while d.cm_index < d.cm_size {
+    memo_save(d)
+    let code = match read_symbol(d, CMAP_BASE) {
+      Ok(v) => v
+      Err(e) => {
+        if e.msg == SUSPEND {
+          memo_load(d)
+          return Err(BrotliErr{msg: SUSPEND})
+        }
+        return Err(e)
+      }
+    }
+    if code == 0 {
+      d.cm_index += 1
+    } else if code > d.cm_max_rle {
+      d.cm_map[d.cm_index] = code - d.cm_max_rle
+      d.cm_index += 1
+    } else {
+      memo_save(d)
+      let extra = match read_bits(d, code) {
+        Ok(v) => v
+        Err(e) => {
+          if e.msg == SUSPEND {
+            memo_load(d)
+            return Err(BrotliErr{msg: SUSPEND})
+          }
+          return Err(e)
+        }
+      }
+      let reps = extra + (1 << code)
+      if d.cm_index + reps > d.cm_size {
         return Err(brotli_err("CONTEXT_MAP_REPEAT"))
       }
-      i += reps
+      d.cm_index += reps
     }
   }
-  if read_bits(d, 1)? != 0 {
+  memo_save(d)
+  let imtf = match read_bits(d, 1) {
+    Ok(v) => v
+    Err(e) => {
+      if e.msg == SUSPEND {
+        memo_load(d)
+        return Err(BrotliErr{msg: SUSPEND})
+      }
+      return Err(e)
+    }
+  }
+  if imtf != 0 {
     // inverseMoveToFrontTransform
     var mtf = List[Int].with_capacity(256)
     for j in 0..256 {
       mtf.push(j)
     }
-    for j in 0..size {
-      let at = m[j]
+    for j in 0..d.cm_size {
+      let at = d.cm_map[j]
       let value = mtf[at]
-      m[j] = value
+      d.cm_map[j] = value
       var k = at
       while k >= 1 {
         k -= 1
@@ -1007,7 +1061,8 @@ fn read_context_map(var d: Dec, size: Int) -> (Int, List[Int]) ! BrotliErr {
       mtf[0] = value
     }
   }
-  (num_htrees, m)
+  d.cm_state = 0
+  (d.cm_htrees, d.cm_map)
 }
 
 // The ring buffer (decode.go: calculateRingBufferSize, ensureRingBuffer,
@@ -1210,19 +1265,21 @@ fn meta_block(var d: Dec) -> Bool ! BrotliErr {
       if d.is_uncompressed {
         copy_uncompressed(d)?
       } else {
-        read_meta_block_header(d)?
-        ensure_ring_buffer(d)
-        // no undo copy: the ring is only written from here on, and a
-        // command loop that runs out of input resumes where it stopped
-        // instead of rolling the meta-block back, so nothing to save
+        d.hdr_phase = 0
+        // the header from here on; it resumes at hdr_phase
         d.mb_state = 1
-        process_commands(d)?
-        d.mb_state = 0
       }
     }
-  } else {
-    // a command loop the last write left mid-way (Go resumes at
-    // stateCommandBegin/Inner/PostDecodeLiterals, not at the header)
+  }
+  if d.mb_state == 1 {
+    read_meta_block_header(d)?
+    ensure_ring_buffer(d)
+    d.mb_state = 2
+  }
+  if d.mb_state == 2 {
+    // no undo copy: the ring is only written from here on, and a command
+    // loop that runs out of input resumes where it stopped instead of
+    // rolling the meta-block back (Go resumes at stateCommandBegin)
     process_commands(d)?
     d.mb_state = 0
   }
@@ -1250,7 +1307,7 @@ fn end_stream(var d: Dec) -> () ! BrotliErr {
 
 /// The block types, the distance parameters, the context modes and maps,
 /// and the three tree groups.
-fn read_meta_block_header(var d: Dec) -> () ! BrotliErr {
+fn hdr_block_types(var d: Dec) -> Bool ! BrotliErr {
   for k in 0..3 {
     let n = read_var_len_uint8(d)? + 1
     d.num_block_types[k] = n
@@ -1260,23 +1317,86 @@ fn read_meta_block_header(var d: Dec) -> () ! BrotliErr {
       d.block_length[k] = read_block_length(d, LEN_BASE + k * LEN_SIZE)?
     }
   }
+  false
+}
+
+fn hdr_distance_params(var d: Dec) -> Bool ! BrotliErr {
   let bits = read_bits(d, 6)?
   d.distance_postfix_bits = bits & 3
   d.num_direct_distance_codes = 16 + ((bits >> 2) << d.distance_postfix_bits)
   d.distance_postfix_mask = (1 << d.distance_postfix_bits) - 1
+  false
+}
+
+fn hdr_context_modes(var d: Dec) -> Bool ! BrotliErr {
   var modes = List[Int].with_capacity(d.num_block_types[0])
   for _ in 0..d.num_block_types[0] {
     modes.push(read_bits(d, 2)?)
   }
   d.context_modes = modes
-  let (num_literal_htrees, cmap) = read_context_map(d, d.num_block_types[0] << 6)?
+  false
+}
+
+fn hdr_lit_cmap(var d: Dec) -> Bool ! BrotliErr {
+  let (n, cmap) = read_context_map(d, d.num_block_types[0] << 6)?
+  d.cm_lit = n
   d.context_map = cmap
-  let num_distance_codes = d.num_direct_distance_codes + (24 << (d.distance_postfix_bits + 1))
-  let (num_dist_htrees, dmap) = read_context_map(d, d.num_block_types[2] << 2)?
+  false
+}
+
+fn hdr_dist_cmap(var d: Dec) -> Bool ! BrotliErr {
+  let (n, dmap) = read_context_map(d, d.num_block_types[2] << 2)?
+  d.cm_dist = n
   d.dist_context_map = dmap
-  d.lit_trees = read_tree_group(d, 256, 256, num_literal_htrees)?
+  false
+}
+
+fn hdr_lit_trees(var d: Dec) -> Bool ! BrotliErr {
+  d.lit_trees = read_tree_group(d, 256, 256, d.cm_lit)?
+  false
+}
+
+fn hdr_cmd_trees(var d: Dec) -> Bool ! BrotliErr {
   d.cmd_trees = read_tree_group(d, 704, 704, d.num_block_types[1])?
-  d.dist_trees = read_tree_group(d, num_distance_codes, num_distance_codes, num_dist_htrees)?
+  false
+}
+
+fn hdr_dist_trees(var d: Dec) -> Bool ! BrotliErr {
+  let num_distance_codes = d.num_direct_distance_codes + (24 << (d.distance_postfix_bits + 1))
+  d.dist_trees = read_tree_group(d, num_distance_codes, num_distance_codes, d.cm_dist)?
+  true
+}
+
+/// The meta-block header in phases, so a write that ends inside the
+/// context map fill resumes there (Go's substates); a suspend in any
+/// other phase rolls the meta-block back to its checkpoint.
+fn read_meta_block_header(var d: Dec) -> () ! BrotliErr {
+  while true {
+    memo_save(d)
+    let r: Result[Bool, BrotliErr] = match d.hdr_phase {
+      0 => hdr_block_types(d)
+      1 => hdr_distance_params(d)
+      2 => hdr_context_modes(d)
+      3 => hdr_lit_cmap(d)
+      4 => hdr_dist_cmap(d)
+      5 => hdr_lit_trees(d)
+      6 => hdr_cmd_trees(d)
+      7 => hdr_dist_trees(d)
+      _ => Err(brotli_err("unreachable header phase"))
+    }
+    match r {
+      Ok(true) => { return Ok(()) }
+      Ok(false) => {}
+      Err(e) => {
+        if e.msg == SUSPEND {
+          memo_load(d)
+        }
+        return Err(e)
+      }
+    }
+    d.hdr_phase += 1
+  }
+  Ok(())
 }
 
 /// decodeBlockTypeAndLength for tree type k (literal, command, distance).
