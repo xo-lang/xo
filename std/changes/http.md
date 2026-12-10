@@ -18,7 +18,7 @@
 - Go reference: none (Xo's shared HTTP/2 connection)
 - Change: a streamed response's body was read from the connection's buffer without the shared connection's lock, so another task reading the connection could resize and free that buffer meanwhile (present since v0.59.0); llrt/http1.xo now reads it under the lock
 - Test: std/native/http_test.xo; race runs on linux/arm64 host 3: the base 4 of 6 with a ThreadSanitizer report, the fix 0 of 6
-- Shipped in: v0.60.2 re-cut (release branch), not yet on a main release
+- Shipped in: unreleased
 
 ## 2026-12-09: fix: an HTTP/2 request whose body is streamed no longer hangs when its last piece comes as the connection's read starts to wait (task #1880)
 

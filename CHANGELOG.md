@@ -25,8 +25,6 @@ the text of every entry is unchanged).
 - Fix (std/http, std/grpc, task #1880): an HTTP/2 client streaming a request body could hang for good, rarely (std/grpc's client stream test: about 1 run in 9,000, 1 in 100 with busy CPUs): the wake for the body's last piece was lost when it came just before the connection's read started to wait. Present since v0.36.0.
 - Fix (std/archive, task #1899): a PAX extended header whose record length lands inside a multi-byte UTF-8 sequence faulted untar; the records are parsed on their bytes now, so the archive is refused as Go's parser refuses it (a fuzzed archive, shrunk to a corpus case).
 
-## v0.60.2 (2026-12-09)
-
 - Fix (std/http, task #1881): a program with an HTTP client builds for wasip2 again; v0.60.1's shared HTTP/2 connection lock reached a fiber switch the wasm backend cannot build ("does not support the call rt.stack_switch").
 - Fix (std/http, std/grpc; tasks #1854, #1858; also in the v0.60.1 archives): a shared HTTP/2 connection could stall or drop calls under many concurrent requests. Its owner now reads while a write waits for room, so the server's keepalive PING is answered; a write is never cut off partway; and over TLS, each stream no longer reads handshake state the owner may have freed (a crash). 64 concurrent calls over Unix sockets, TCP and TLS now complete.
 - `xo cover --func=PROFILE` and `xo cover --html=PROFILE` (decision 0808, task #1875): a `--cover=block` or `--cover=func` profile as a table of functions with their percentages, or as one self-contained HTML page with a file picker, covered and missed lines and per-file and per-function percentages, as go tool cover -func and -html give them. A profile naming a file that is not there is `XO1533`.
