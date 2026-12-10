@@ -591,11 +591,14 @@ test "cookies answer as net/http/cookiejar over x/net's publicsuffix.List" for g
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
-test "cookies across many sites stay linear (scaling guard: hosts)" uses clock {
+test "cookies across many sites stay linear (scaling guard: hosts)" uses (clock, env) {
   // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
+  // into it finished past the budget and still returned Ok. XO_RACE gets a
+  // 30 s budget and no wall assertion: the race runtime's overhead puts a
+  // linear path past 2 s (task #1585)
+  let race = os.env.get("XO_RACE") != None
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
     let j = new()
     let now = Time.UNIX_EPOCH + 1000000000s
     for i in 0..100000 {
@@ -609,5 +612,7 @@ test "cookies across many sites stay linear (scaling guard: hosts)" uses clock {
     s
   })
   expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }

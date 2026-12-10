@@ -310,11 +310,13 @@ test "Reader.read_bytes keeps the bytes; read on the same file has U+FFFD" uses 
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
-test "many rows parse in linear time (scaling guard: plain)" uses clock {
+test "many rows parse in linear time (scaling guard: plain)" uses (clock, env) {
   // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
+  // into it finished past the budget and still returned Ok. XO_RACE gets a
+  // 30 s budget and no wall assertion (task #1585)
+  let race = os.env.get("XO_RACE") != None
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
     var b = BytesBuilder.with_capacity(4000100)
     var i = 0
     while b.len() < 4000000 {
@@ -324,5 +326,7 @@ test "many rows parse in linear time (scaling guard: plain)" uses clock {
     parse(b.freeze().to_str() ?? "").or_fault("parse").len()
   })
   expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }
