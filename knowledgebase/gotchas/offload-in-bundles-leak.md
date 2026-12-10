@@ -21,10 +21,15 @@ Two gaps together:
   short of its target, and its cheap (watch) and dry-skip paths never
   reached them, so bundles piled up while the target was met.
 
+- (found after the first fix, same day) the prune took only entries
+  owned by the job user (`find -user $(id -u)`, xo), but offload.sh's
+  puts land owned by root: 265 of host 2's 272 entries were root's, so
+  the first fix pruned none of them.
+
 ## Fix
 
 stdproven-offload removes its put at every end; stdproven-remote removes
 the bundle when its fetch fails; offload-prune.sh prunes idle /work/in
-entries (6 h, OFF_PRUNE_IN_MIN) on every job, and the watch reaches them.
+entries, the job user's and root's, (6 h, OFF_PRUNE_IN_MIN) on every job, and the watch reaches them.
 Tests: stdproven_offload_test.sh "a run that passed: its put is removed
-too", offload-prune_test.sh case 3e.
+too", offload-prune_test.sh cases 3e and 6c (a root-owned bundle, the prune run as another user).
