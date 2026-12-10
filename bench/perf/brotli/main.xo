@@ -4,7 +4,7 @@
 // mixed with noise at quality 1 (mixed), each decoded 200 times; and
 // encode against its Writer: the html input at quality 1 (enc1, 100
 // times), 6 (enc6, 20 times) and 11 (enc11, 2 times). Usage:
-// `<program> text|html|mixed|enc1|enc6|enc11|none` (none: the setup alone). Prints
+// `<program> text|html|mixed|chunk1|chunk4k|chunkall|enc1|enc6|enc11|none` (none: the setup alone). Prints
 // `<workload> <checksum>` (the output lengths and a byte of each output);
 // the twin prints the same.
 use std/brotli
@@ -36,6 +36,28 @@ fn main(os: Os) uses stdio, env {
     return
   }
   let s = stream(w)
+  if w == "chunk1" || w == "chunk4k" || w == "chunkall" {
+    // the same stream through a Decompressor in writes of one byte, 4 KiB
+    // or all at once: a resumed command must cost no more than a fresh one
+    let step = if w == "chunk1" { 1 } else if w == "chunk4k" { 4096 } else { s.len() }
+    var i = 0
+    while i < 200 {
+      var z = brotli.decompressor()
+      var out = BytesBuilder.new()
+      var at = 0
+      while at < s.len() {
+        let e = (at + step).min(s.len())
+        out.write(z.write(s[at..e]).or_fault(w))
+        at = e
+      }
+      out.write(z.finish().or_fault(w))
+      let b = out.freeze()
+      sum += b.len() + Int(b[i % b.len()])
+      i += 1
+    }
+    os.stdio.println("${w} ${sum}")
+    return
+  }
   if !s.is_empty() {
     for i in 0..200 {
       match brotli.decode(s) {
