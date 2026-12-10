@@ -271,12 +271,33 @@ fn (var g: G) capture_op(v: Int) {
   let x = g.f.values[v]
   let env = g.real(g.words(g.f.arg(x.args, 0))[1])
   let (off, _) = g.capture_words(g.fi, ssa.auxw_int(x.aux))
+  if g.big_by_ref(ssa.ty_of(x.tb)) && !g.cap_written(ssa.auxw_int(x.aux)) {
+    // a large capture this function never writes back (no CapTake or
+    // CapPut of its slot): read where used, passed on by address, as a
+    // read only parameter passed by reference; the environment lives
+    // while the function runs (its closure parameter). Loading it whole
+    // copied a captured 430 byte httpproxy.Rules per call (task #1937).
+    g.stable[v] = g.addr_at(env, ENV_HDR + 8 * off)
+    return
+  }
   var ws: List[Int] = []
   for (k, fp) in g.layout(ssa.ty_of(x.tb)).indexed() {
     let (base, o) = g.mem_at(env, ENV_HDR + 8 * (off + k))
     ws.push(g.def1(fp, "ldr $d0, [$u0, #${o}]", [base]))
   }
   g.set(v, ws)
+}
+
+/// Whether the function writes capture slot i of its own environment
+/// (CapTake or CapPut, decision 0613): its words may change while a
+/// value read from it lives, so they are loaded, not read in place.
+fn (g: G) cap_written(i: Int) -> Bool {
+  for y in g.f.values {
+    if (y.op == ssa.Op.CapTake || y.op == ssa.Op.CapPut) && ssa.auxw_int(y.aux) == i {
+      return true
+    }
+  }
+  false
 }
 
 /// EnvUnique (decision 0613 step 5 stage 4): whether the environment of

@@ -1,0 +1,80 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a closure passes a
+// large captured struct to a call that reads it by its address in the
+// closure's environment (task #1937). Before, the capture was loaded whole
+// and stored to a stack copy whose address went to the call: std/httpproxy's
+// proxy_func closure copied its 430 byte Rules per request (on x86-64 a rep
+// movsq of 40 words), 175 instructions where 50 do on arm64. A function that
+// writes the capture back (decision 0613's CapTake and CapPut) still loads
+// it: its slot may change while the value is read. Big is 40 words, past the
+// 256 bytes a struct needs to go by reference (ssa.WIDE_MIN).
+
+struct Big {
+  a: Int
+  b: Int
+  c: Int
+  d: Int
+  e: Int
+  f: Int
+  g: Int
+  h: Int
+  i: Int
+  j: Int
+  k: Int
+  l: Int
+  m: Int
+  n: Int
+  o: Int
+  p: Int
+  q: Int
+  r: Int
+  s: Int
+  t: Int
+  u0: Int
+  u1: Int
+  u2: Int
+  u3: Int
+  u4: Int
+  u5: Int
+  u6: Int
+  u7: Int
+  u8: Int
+  u9: Int
+  u10: Int
+  u11: Int
+  u12: Int
+  u13: Int
+  u14: Int
+  u15: Int
+  u16: Int
+  u17: Int
+  u18: Int
+  u19: Int
+}
+
+/// Kept out of line by its self recursion, so the closure calls it.
+fn (b: Big) pick(x: Int, d: Int) -> Int {
+  if d > 0 {
+    return b.pick(x + 1, d - 1)
+  }
+  if x % 3 == 0 { b.a + b.t } else if x % 3 == 1 { b.j + b.k } else { b.s + x }
+}
+
+// func make.fn1
+// the environment's address goes to the call (its first argument, the
+// environment register plus the capture's offset): no copy of the struct
+// to the stack
+// arm64: "add x0, x1, #[0-9]+" -"ldp q30, q31"
+// amd64@linux: "leaq [0-9]+\(%rsi\), %rdi"
+fn make(b: Big) -> fn(Int) -> Int {
+  fn(x) { b.pick(x, 2) }
+}
+
+fn main(os: Os) {
+  let b = Big{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, q: 17, r: 18, s: 19, t: 20, u0: 0, u1: 1, u2: 2, u3: 3, u4: 4, u5: 5, u6: 6, u7: 7, u8: 8, u9: 9, u10: 10, u11: 11, u12: 12, u13: 13, u14: 14, u15: 15, u16: 16, u17: 17, u18: 18, u19: 19}
+  let f = make(b)
+  var n = 0
+  for x in 0..100000 {
+    n += f(x)
+  }
+  os.stdio.println("${n}")
+}
