@@ -100,6 +100,14 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   scratch trees a killed job left held 36.6 GB of host 1's 89). Then each cache is held under a cap (gocache 8 GB,
   backend 4, testbin 2, testcc 4, build 1, go-build 3; testcc was
   uncapped until 2026-11-16, when it held 16 and 12 GB on hosts 3 and 4).
+  Those caps remove only files idle 60 minutes, and xo marks an entry
+  used by its mtime: on host 2 on 2026-12-10 backend held 16.3 GB (xo's
+  own 16 GB cap) and testbin 7.4 GB, every file used within the hour. So
+  when no other job runs on the host (no live process runs another
+  /tmp/off.* job body), the prune also runs xo's own `xo dev
+  prune-backend` and `prune-bins` with backend 4 and testbin 2 GB
+  (OFF_PRUNE_XO_CAPS; the newest /work/seed xo, or OFF_PRUNE_XO), logged
+  as `xoprune` lines in prune.log (task #1934). Last verified: 2026-12-10.
   On hosts 3 and 4 (containers on the Mac) ~/.cache/xo and /tmp live in
   the container's writable layer, on the same Docker VM disk as /work, so
   /work's free space counts them: `docker system df` showed 73.5 and
