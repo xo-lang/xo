@@ -335,9 +335,12 @@ pub fn crc32(t: List[Int], crc0: Int, b: Bytes) -> Int {
   var c = crc0 ^ 0xffffffff
   var i = 0
   let n = b.len()
+  // the feature bits once a call: update of 1 KiB chunks called hw()
+  // three times (bench/perf/crc32 update, task #1936)
+  let hw = cpu.hw()
   // arm64's crc32x, a word a step, where the CPU has it (Go's
   // hash/crc32 arm64 path; decision 0231 addendum, 2026-10-28)
-  if (cpu.hw() & cpu.HW_CRC32) != 0 {
+  if (hw & cpu.HW_CRC32) != 0 {
     while i + 8 <= n {
       c = cpu.crc32x(c, rt.bytes_word(b, i))
       i += 8
@@ -349,10 +352,10 @@ pub fn crc32(t: List[Int], crc0: Int, b: Bytes) -> Int {
   }
   // x86-64's PCLMULQDQ, 64 bytes a step (Go's ieeeCLMUL, for 64 bytes
   // and more, the length rounded down to 16)
-  if i == 0 && n >= 64 && target.arch == TargetArch.Amd64 && (cpu.hw() & cpu.HW_CLMUL) != 0 {
+  if i == 0 && n >= 64 && target.arch == TargetArch.Amd64 && (hw & cpu.HW_CLMUL) != 0 {
     i = n & -16
     // with VPCLMULQDQ on ymm registers, four lanes in two instructions
-    if n >= 128 && (cpu.hw() & cpu.HW_VPCLMUL) != 0 {
+    if n >= 128 && (hw & cpu.HW_VPCLMUL) != 0 {
       c = cpu.crc32_fold_ymm(c, raw.bytes_addr(b), i)
     } else {
       c = cpu.crc32_fold(c, raw.bytes_addr(b), i)

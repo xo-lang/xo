@@ -1,5 +1,14 @@
 # std/crc32 changes
 
+## 2026-12-10: perf: update reads the CPU feature bits once a call (task #1936)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: the CRC-32 kernel behind checksum and update (std/native/llrt flate.crc32) reads cpu.hw() once instead of up to three times; same results; bench/perf/crc32 update (1 KiB chunks) on linux/amd64 1.041 to 1.024 of Go (31 interleaved rounds)
+- Go reference: hash/crc32 (go1.26.11) ieeeInit's feature checks, done once
+- Test: std/crc32's tests and the Go reference property (unchanged results)
+- Shipped in: not yet released
+
 ## 2026-12-04: test: a 4 MiB input checks the fast paths against the simple loop
 
 - Kind: test
