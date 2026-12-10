@@ -1394,8 +1394,18 @@ host 3 had 2 of 3 slots free; stdproven_offload_test.sh). Last verified:
 2026-11-16. Several runs go as one job, on one xo build:
 `stdproven-offload.sh WT NAME -- batch fuzz -host "linux/arm64 host 2" url
 + race url + stress url + fuzz html`; every evidence file comes back and a
-failing run does not stop the others; a batch is one job and returns its
-files only at the end (gotchas/stdproven-batch-180-minute-cap.md). With
+failing run does not stop the others. One lease per module (task #1923,
+2026-12-10: ds-1's 5-module stress batch held one host 2 slot 5 h+ under a
+480-minute cap and every job behind it waited): a `batch` or `par N` run
+of more than one group runs each group as a run of its own, each its own
+lease and host pick, N at once for `par N` (one xo build per group), so
+gates start between them; a group's lease, and a single bounded run's, is
+OFF_MAX_MIN, else SP_GROUP_MIN (60) or the group's own minutes plus 25
+when they need more (`-minutes M` times the backends unless `-parallel`,
+plus `-check-minutes`); the run's rc is 1 when any group failed, and a
+failing group does not stop the others (stdproven_split_test.sh).
+SP_ONE_LEASE=1 keeps the old form below: a batch is one job and returns
+its files only at the end (gotchas/stdproven-batch-180-minute-cap.md). With
 OFF_MAX_MIN unset its cap is SP_MOD_MIN (default 140) minutes a module, a
 fuzz group's -minutes M counting at least M + 40, a `par N` run's modules
 N at once (task #331, 2026-11-18: a 3-module stress batch hit the fixed
