@@ -5,7 +5,12 @@
 // The Dir and the paths the read case looks up are built before the clock
 // starts: they are the case's input, not the operation, and a timed build
 // would measure the Map's growth too (at 10n of `paths`, 4 million
-// entries, the build alone grew 14.7x; task #1898).
+// entries, the build alone grew 14.7x; task #1898). read is judged against
+// its Go twin (twin/), measured in the same run: a map lookup slows as its
+// table outgrows the cache, and Go's own map grows more than Xo's at these
+// sizes, so the twin is the like-for-like bar. n is 500000 so the small
+// run clears the runner's 10 ms floor on the fastest host (200000 took
+// 5.5 ms on host 2).
 //
 //   main list | main NAME N one|bytes
 
@@ -14,7 +19,7 @@ use std/embed
 fn main(os: Os) uses (clock, env, stdio, fs.read) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("read n=200000 guard")
+    os.stdio.println("read n=500000 guard twin")
     os.stdio.println("paths n=400000")
     os.stdio.println("glob n=100000")
     os.stdio.println("read_dir n=100000")

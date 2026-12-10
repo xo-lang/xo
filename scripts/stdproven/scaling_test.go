@@ -10,11 +10,11 @@ import (
 // TestParseScalingList: the list's fields, and the errors a scaling
 // program's author sees for a bad line.
 func TestParseScalingList(t *testing.T) {
-	cs, err := parseScalingList("json_deep n=1000 guard\n\ncsv_line n=50000 stream\n")
+	cs, err := parseScalingList("json_deep n=1000 guard\n\ncsv_line n=50000 stream\n\nembed_read n=500000 twin\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 2 || cs[0] != (scalingCase{"json_deep", 1000, false, true}) || cs[1] != (scalingCase{"csv_line", 50000, true, false}) {
+	if len(cs) != 3 || cs[0] != (scalingCase{name: "json_deep", n: 1000, guard: true}) || cs[1] != (scalingCase{name: "csv_line", n: 50000, stream: true}) || cs[2] != (scalingCase{name: "embed_read", n: 500000, twin: true}) {
 		t.Fatalf("got %+v", cs)
 	}
 	for _, c := range []struct{ text, want string }{
@@ -48,7 +48,7 @@ func TestScalingJudge(t *testing.T) {
 		{"stream", at1, scalingRun{10000, 100 * ms, 10 << 20}, scalingRun{workNs: 40*ms + 1}, "1-byte writes took 4.0x"},
 	} {
 		by := k.bytes
-		line, _, fails := scalingJudge(c, k.at1, k.at10, &by)
+		line, _, fails := scalingJudge(c, k.at1, k.at10, &by, nil, nil)
 		if k.want == "" {
 			if len(fails) != 0 || !strings.HasSuffix(line, ", pass") {
 				t.Errorf("%s: %q %v", k.name, line, fails)
@@ -56,6 +56,37 @@ func TestScalingJudge(t *testing.T) {
 			continue
 		}
 		if len(fails) != 1 || !strings.HasPrefix(fails[0], k.want) || !strings.Contains(line, "FAIL") {
+			t.Errorf("%s: %q %v, want one failure %q", k.name, line, fails, k.want)
+		}
+	}
+}
+
+// TestScalingJudgeTwin (lead 2026-12-09, task #1898): a case with a Go
+// twin is judged against the twin's growth in the same run, not the fixed
+// 15x: 15x against a 23x twin passes, 30x against a 10x twin fails.
+func TestScalingJudgeTwin(t *testing.T) {
+	ms := int64(1_000_000)
+	c := scalingCase{name: "read", n: 500000, twin: true}
+	at1 := scalingRun{input: 500000, workNs: 20 * ms, peak: 100 << 20}
+	for _, k := range []struct {
+		name   string
+		at10   scalingRun
+		twin1  scalingRun
+		twin10 scalingRun
+		want   string
+	}{
+		{"pass", scalingRun{input: 5000000, workNs: 300 * ms, peak: 800 << 20}, scalingRun{workNs: 10 * ms, peak: 10 << 20}, scalingRun{workNs: 230 * ms, peak: 100 << 20}, ""},
+		{"over", scalingRun{input: 5000000, workNs: 600 * ms, peak: 800 << 20}, scalingRun{workNs: 10 * ms, peak: 10 << 20}, scalingRun{workNs: 100 * ms, peak: 100 << 20}, "over 1.5x the Go twin's 10.0x"},
+	} {
+		twin1, twin10 := k.twin1, k.twin10
+		line, _, fails := scalingJudge(c, at1, k.at10, nil, &twin1, &twin10)
+		if k.want == "" {
+			if len(fails) != 0 || !strings.HasSuffix(line, ", pass") || !strings.Contains(line, "Go twin 23.0x") {
+				t.Errorf("%s: %q %v", k.name, line, fails)
+			}
+			continue
+		}
+		if len(fails) != 1 || !strings.Contains(fails[0], k.want) || !strings.Contains(line, "Go twin 10.0x") {
 			t.Errorf("%s: %q %v, want one failure %q", k.name, line, fails, k.want)
 		}
 	}

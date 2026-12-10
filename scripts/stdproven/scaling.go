@@ -7,7 +7,7 @@ package main
 // std/evidence/MODULE/scaling/main.xo, names its cases and runs one at a
 // time:
 //
-//	main list                 one line a case: NAME n=N [stream] [guard]
+//	main list                 one line a case: NAME n=N [stream] [guard] [twin]
 //	main NAME N one|bytes     runs the case on an input of size N (one
 //	                          write, or 1-byte writes for a stream case)
 //	                          and prints input=BYTES work_ns=T, T the
@@ -22,6 +22,17 @@ package main
 //   - the peak resident set at 10N is over 15 times the one at N,
 //   - a stream case's 1-byte writes take over scalingStreamRatio times its
 //     one write.
+//
+// A case marked twin has a Go twin of the same work at
+// std/evidence/MODULE/scaling/twin (a Go module whose main runs
+// `twin NAME N one|bytes` and prints input=BYTES work_ns=T like the Xo
+// program). Its time is judged against the twin measured in the same run,
+// medians of 3 on both sides, and fails only when Xo's growth from N to
+// 10N is over 1.5 times the twin's (lead 2026-12-09, task #1898: std/embed
+// paths/read growth is the runtime map's cache behaviour at 2 to 4
+// million entries, and Go's own map grew 23.1x where Xo's read grew
+// 15.0x). The fixed 15x bar stays for every case without a twin; the peak
+// memory bar stays for both.
 //
 // 0769 also asks for a test in the module's tests that keeps the worst
 // shape as a time budget guard: a case marked guard names it, and the
@@ -38,6 +49,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -47,6 +59,7 @@ import (
 const (
 	scalingFactor      = 10
 	scalingTimeRatio   = 15.0
+	scalingTwinRatio   = 1.5
 	scalingMemRatio    = 15.0
 	scalingStreamRatio = 4.0
 	scalingMinWork     = 10 * time.Millisecond
@@ -59,6 +72,7 @@ type scalingCase struct {
 	n      int
 	stream bool
 	guard  bool
+	twin   bool
 }
 
 // scalingRun is one run of a case: the input's size, the work's time and
@@ -90,8 +104,10 @@ func parseScalingList(text string) ([]scalingCase, error) {
 				c.stream = true
 			case "guard":
 				c.guard = true
+			case "twin":
+				c.twin = true
 			default:
-				return nil, fmt.Errorf("case %s: unknown field %q (want n=N [stream] [guard])", c.name, w)
+				return nil, fmt.Errorf("case %s: unknown field %q (want n=N [stream] [guard] [twin])", c.name, w)
 			}
 		}
 		if c.n == 0 {
@@ -133,14 +149,24 @@ func parseScalingRun(text string) (scalingRun, error) {
 
 // scalingJudge applies the kind's bars to a case's runs at N and 10N (and
 // a stream case's 1-byte run at N); it returns the evidence line, the time
-// ratio and the failures.
-func scalingJudge(c scalingCase, at1, at10 scalingRun, bytes *scalingRun) (string, float64, []string) {
+// ratio and the failures. twinAt1 and twinAt10 are the Go twin's runs at N
+// and 10N for a case marked twin, else nil: the twin's own growth is the
+// time bar then, so a growth that the platform's map or allocator also
+// shows is not read as the module's cost.
+func scalingJudge(c scalingCase, at1, at10 scalingRun, bytes *scalingRun, twinAt1, twinAt10 *scalingRun) (string, float64, []string) {
 	var fails []string
 	if at1.workNs < int64(scalingMinWork) {
 		fails = append(fails, fmt.Sprintf("the n run took %s, under %s (raise n)", time.Duration(at1.workNs).Round(time.Microsecond), scalingMinWork))
 	}
 	tr := float64(at10.workNs) / float64(max(at1.workNs, 1))
-	if tr > scalingTimeRatio {
+	hasTwin := twinAt1 != nil && twinAt10 != nil
+	twinRatio := 0.0
+	if hasTwin {
+		twinRatio = float64(twinAt10.workNs) / float64(max(twinAt1.workNs, 1))
+		if tr > scalingTwinRatio*twinRatio {
+			fails = append(fails, fmt.Sprintf("time grew %.1fx from n to 10n (over %.1fx the Go twin's %.1fx)", tr, scalingTwinRatio, twinRatio))
+		}
+	} else if tr > scalingTimeRatio {
 		fails = append(fails, fmt.Sprintf("time grew %.1fx from n to 10n (over %.0fx)", tr, scalingTimeRatio))
 	}
 	mr := float64(at10.peak) / float64(max(at1.peak, 1))
@@ -150,6 +176,9 @@ func scalingJudge(c scalingCase, at1, at10 scalingRun, bytes *scalingRun) (strin
 	line := fmt.Sprintf("- %s: n=%d %s %d MB, 10n %s %d MB: time %.1fx, peak memory %.1fx", c.name, c.n,
 		time.Duration(at1.workNs).Round(time.Microsecond), at1.peak>>20,
 		time.Duration(at10.workNs).Round(time.Microsecond), at10.peak>>20, tr, mr)
+	if hasTwin {
+		line += fmt.Sprintf(", Go twin %.1fx", twinRatio)
+	}
 	if bytes != nil {
 		sr := float64(bytes.workNs) / float64(max(at1.workNs, 1))
 		if sr > scalingStreamRatio {
@@ -207,6 +236,35 @@ func scalingOnce(bin string, c scalingCase, n int, mode string) (scalingRun, err
 	return best, nil
 }
 
+// scalingSamples runs bin on one case scalingRuns times and returns each
+// run's work and peak, for a case judged against its Go twin: the median
+// decides there (lead 2026-12-09, task #1898), so one scheduling spike in
+// the same run does not decide.
+func scalingSamples(bin string, c scalingCase, n int, mode string) ([]scalingRun, error) {
+	rs := make([]scalingRun, 0, scalingRuns)
+	for i := 0; i < scalingRuns; i++ {
+		cmd := exec.Command(bin, c.name, strconv.Itoa(n), mode)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("%s %s %d %s: %v\n%s", filepath.Base(bin), c.name, n, mode, err, out)
+		}
+		r, err := parseScalingRun(string(out))
+		if err != nil {
+			return nil, fmt.Errorf("%s %d %s: %v", c.name, n, mode, err)
+		}
+		r.peak = peakRSS(cmd.ProcessState)
+		rs = append(rs, r)
+	}
+	return rs, nil
+}
+
+// scalingMedian is the run with the median work time (its own peak).
+func scalingMedian(rs []scalingRun) scalingRun {
+	s := append([]scalingRun(nil), rs...)
+	sort.Slice(s, func(i, j int) bool { return s[i].workNs < s[j].workNs })
+	return s[len(s)/2]
+}
+
 // scalingGuards checks the guard cases against the module's tests: each
 // needs a test named "... scaling guard: NAME ...". testSrc is the text of
 // the module's test files.
@@ -261,17 +319,63 @@ func scalingCheck(xo, dir, tmp, testSrc string) ([]string, string, bool, error) 
 	if err != nil {
 		return nil, "", false, fmt.Errorf("%s list: %v", dir, err)
 	}
+	// a case marked twin is judged against the Go twin in the same run:
+	// script/stdproven builds <dir>/twin once, then runs it like the Xo
+	// program
+	twinBin := ""
+	for _, c := range cs {
+		if c.twin {
+			twinBin = filepath.Join(tmp, "twin")
+			break
+		}
+	}
+	if twinBin != "" {
+		twinDir := filepath.Join(dir, "twin")
+		if _, err := os.Stat(filepath.Join(twinDir, "go.mod")); err != nil {
+			return nil, "", false, fmt.Errorf("%s: a case is marked twin, so %s needs a Go module (go.mod and main.go)", dir, twinDir)
+		}
+		cmd := exec.Command("go", "build", "-o", twinBin, ".")
+		cmd.Dir = twinDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, "", false, fmt.Errorf("go build %s: %v\n%s", twinDir, err, out)
+		}
+	}
 	var lines []string
 	ok := true
 	worst, worstR := "", -1.0
 	for _, c := range cs {
-		at1, err := scalingOnce(bin, c, c.n, "one")
-		if err != nil {
-			return nil, "", false, err
-		}
-		at10, err := scalingOnce(bin, c, scalingFactor*c.n, "one")
-		if err != nil {
-			return nil, "", false, err
+		var at1, at10 scalingRun
+		var twinAt1, twinAt10 *scalingRun
+		if c.twin {
+			xs1, err := scalingSamples(bin, c, c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
+			xs10, err := scalingSamples(bin, c, scalingFactor*c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
+			ts1, err := scalingSamples(twinBin, c, c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
+			ts10, err := scalingSamples(twinBin, c, scalingFactor*c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
+			at1, at10 = scalingMedian(xs1), scalingMedian(xs10)
+			t1, t10 := scalingMedian(ts1), scalingMedian(ts10)
+			twinAt1, twinAt10 = &t1, &t10
+		} else {
+			var err error
+			at1, err = scalingOnce(bin, c, c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
+			at10, err = scalingOnce(bin, c, scalingFactor*c.n, "one")
+			if err != nil {
+				return nil, "", false, err
+			}
 		}
 		var by *scalingRun
 		if c.stream {
@@ -281,7 +385,7 @@ func scalingCheck(xo, dir, tmp, testSrc string) ([]string, string, bool, error) 
 			}
 			by = &r
 		}
-		line, tr, fails := scalingJudge(c, at1, at10, by)
+		line, tr, fails := scalingJudge(c, at1, at10, by, twinAt1, twinAt10)
 		fmt.Println(line)
 		lines = append(lines, line)
 		if len(fails) > 0 {
@@ -335,8 +439,8 @@ func scaling(args []string) error {
 	if host == "" {
 		host = runtime.GOOS + "/" + runtime.GOARCH
 	}
-	measure := fmt.Sprintf("%d cases at n and 10n on %s, best of %d, worst %s; bars: the n run at least %s, time and peak memory at 10n at most %.0fx and %.0fx the n run's, 1-byte writes under %.0fx the one write, a guard test for each guard case, %s",
-		len(lines), nativeBackend(runtime.GOARCH), scalingRuns, worst, scalingMinWork, scalingTimeRatio, scalingMemRatio, scalingStreamRatio, time.Since(start).Round(time.Second))
+	measure := fmt.Sprintf("%d cases at n and 10n on %s, best of %d, worst %s; bars: the n run at least %s, peak memory at 10n at most %.0fx the n run's, time at 10n over %.0fx the n run's for a case without a twin, a case with a Go twin over %.1fx the twin's growth (medians of %d on both sides), 1-byte writes under %.0fx the one write, a guard test for each guard case, %s",
+		len(lines), nativeBackend(runtime.GOARCH), scalingRuns, worst, scalingMinWork, scalingMemRatio, scalingTimeRatio, scalingTwinRatio, scalingRuns, scalingStreamRatio, time.Since(start).Round(time.Second))
 	body := fmt.Sprintf("Scaling evidence (decision 0769): the program %s, each case's work timed at n and 10n.\n\n%s\n", dir, strings.Join(lines, "\n"))
 	if err := writeEvidence(head, "scaling", resultOf(ok), host, fmt.Sprintf("go run ./scripts/stdproven scaling -host %q %s", host, module), measure, body); err != nil {
 		return err
