@@ -513,6 +513,28 @@ fn gg_show(v: Value) -> Str {
   }
 }
 
+/// Whether the reference's bytes.TrimSpace would change a string it reads:
+/// gguf-parser-go trims every string (a key, a tensor name, a string
+/// value), while ggml and this module keep the bytes, so a file holding
+/// one is not compared with the reference (its stress answer is the
+/// module's recorded one).
+fn gg_trimmed(v: Value) -> Bool {
+  match v {
+    Value.Str(s) => s.trim() != s
+    Value.List(items) => {
+      for it in items {
+        if gg_trimmed(it) {
+          return true
+        }
+      }
+      false
+    }
+    Value.Int(_) => false
+    Value.Num(_) => false
+    Value.Bool(_) => false
+  }
+}
+
 /// The version and alignment, every tensor in the file's order (name,
 /// type, shape, offset, size, bytes), then the metadata by key; get finds
 /// each tensor and count is its shape's product.
@@ -851,6 +873,19 @@ test "std/gguf loads a file as the format's rules say, and a hostile one without
         // no dimensions, or a kind kind_info does not size: the
         // reference refuses those files
         if t.shape.is_empty() || kind_info(t.kind).is_none() {
+          skip = true
+        }
+        // the reference trims every string it reads; ggml and this module
+        // keep the bytes (gg_trimmed)
+        if t.name.trim() != t.name {
+          skip = true
+        }
+      }
+      for k in x.metadata.keys() {
+        if k.trim() != k {
+          skip = true
+        }
+        if gg_trimmed(x.metadata.get(k) ?? fault("metadata ${k}")) {
           skip = true
         }
       }
