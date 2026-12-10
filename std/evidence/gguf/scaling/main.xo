@@ -12,8 +12,8 @@ use std/binary
 fn main(os: Os) uses (clock, env, fs, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("many_kv n=4000000 guard")
-    os.stdio.println("many_tensors n=4000000")
+    os.stdio.println("many_kv n=6000000 guard")
+    os.stdio.println("many_tensors n=6000000")
     return
   }
   let name = args[0]
