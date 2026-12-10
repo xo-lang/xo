@@ -11,7 +11,6 @@ use std/archive
 use native/llrt/flate
 use native/llrt/raw
 use native/llrt/scan
-use native/rt
 
 // ---------------------------------------------------------------------------
 // Bytes
@@ -779,13 +778,17 @@ fn parse_pax(text: Bytes) -> Map[Str, Str]? {
   // GNU sparse format 0.0's repeated offset and numbytes records, joined
   // into a 0.1 map (parsePAX)
   var sparse: List[Str] = []
-  var s = rt.cast[Bytes, Str](text)
+  // the records are parsed on their bytes: a length counts bytes and may
+  // land inside a UTF-8 sequence, which a Str slice would fault on
+  // (parsePAX in Go works on the string's bytes and returns ErrHeader only
+  // for a malformed record)
+  var s = text
   while s.len() > 0 {
-    let sp = match s.find(" ") {
+    let sp = match s.find(" ".bytes()) {
       Some(i) => i
       None => return None
     }
-    let n = match Int.parse(s[0..sp]) {
+    let n = match Int.parse(scan.text_of(sub(s, 0, sp))) {
       Some(v) => v
       None => return None
     }
@@ -796,17 +799,17 @@ fn parse_pax(text: Bytes) -> Map[Str, Str]? {
     if rest_n <= 0 {
       return None
     }
-    let rest = s[sp + 1..]
-    let rec = rest[0..rest_n - 1]
-    if rest.bytes()[rest_n - 1] != 10 {
+    let rest = sub(s, sp + 1, s.len())
+    let rec = sub(rest, 0, rest_n - 1)
+    if rest[rest_n - 1] != 10 {
       return None
     }
-    let eq = match rec.find("=") {
+    let eq = match rec.find("=".bytes()) {
       Some(i) => i
       None => return None
     }
-    let k = rec[0..eq]
-    let v = rec[eq + 1..]
+    let k = scan.text_of(sub(rec, 0, eq))
+    let v = scan.text_of(sub(rec, eq + 1, rec.len()))
     // validPAXRecord: a NUL is refused in the value of path, linkpath,
     // uname, and gname, and in any other record's key
     if k == "" {
@@ -834,7 +837,7 @@ fn parse_pax(text: Bytes) -> Map[Str, Str]? {
         m.put("\u{0}" + scan.text(k), v)
       }
     }
-    s = rest[rest_n..]
+    s = sub(s, sp + 1 + rest_n, s.len())
   }
   if sparse.len() > 0 {
     m.put("GNU.sparse.map", sparse.join(","))

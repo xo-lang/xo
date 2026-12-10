@@ -1,3 +1,15 @@
+## 2026-12-09: fix: a PAX record whose length splits a UTF-8 sequence is an error, not a fault
+
+- Kind: fix
+- Commit: this push
+- Found by: stdproven fuzz archive (task #1899, seed 360, case 468; shrunk corpus 804b8d5ba19ce46b)
+- Go reference: archive/tar reader.go parsePAX (the records are parsed on the string's bytes, and ErrHeader comes only from a malformed record)
+- Change: parse_pax reads the records on Bytes and slices by their byte lengths, so a length that lands inside a multi-byte UTF-8 sequence no longer reaches a Str slice and faults; keys and values keep std/archive's rule for outside bytes (scan.text_of, an invalid sequence as U+FFFD), and the error cases are Go's: a bad length prefix, a record without '=', or a record whose last byte is not a newline
+- Measured: not applicable
+- Test: std/testdata/fuzz/std_archive_untar_and_unzip_read_archives_as_go_s_archive_tar_and_archive_zip/804b8d5ba19ce46b (faults before, passes after)
+- Affected: every release with PAX reading
+- Shipped in: not yet released
+
 ## 2026-12-06: test: the last Go archive tests cited; 49 of 49 named (task #1685)
 
 - Kind: test (task #1685), third batch
