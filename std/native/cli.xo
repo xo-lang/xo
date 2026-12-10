@@ -118,16 +118,43 @@ fn reads_as_cluster(name: Str, fs: List[Flag], shorts: Map[Str, Int]) -> Bool {
     if c == "h" {
       return true
     }
-    match shorts.get(c) {
-      None => return false
-      Some(fi) => {
-        if fs[fi].kind != BOOL {
-          return true
-        }
-      }
+    let fi = idx_short(fs, shorts, c)
+    if fi < 0 {
+      return false
+    }
+    if fs[fi].kind != BOOL {
+      return true
     }
   }
   true
+}
+
+/// The index of a flag name in fs: by name's map when the command is
+/// large enough to have one, else a scan (a seven flag command built a
+/// seven entry map and hashed every lookup instead, task #1898).
+fn idx_name(fs: List[Flag], by_name: Map[Str, Int], name: Str) -> Int {
+  if by_name.is_empty() {
+    for i in 0..fs.len() {
+      if fs[i].name == name {
+        return i
+      }
+    }
+    return -1
+  }
+  by_name.get(name) ?? -1
+}
+
+/// idx_name for a short name.
+fn idx_short(fs: List[Flag], by_short: Map[Str, Int], sh: Str) -> Int {
+  if by_short.is_empty() {
+    for i in 0..fs.len() {
+      if fs[i].short == sh {
+        return i
+      }
+    }
+    return -1
+  }
+  by_short.get(sh) ?? -1
 }
 
 fn new_flag(name: Str, help: Str, short: Str, env: Str, kind: Int) -> Flag {
@@ -595,14 +622,21 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
   var active = root.flags
   var vals: List[Val] = []
   // name and short -> index in active (task #874: a scan of active for
-  // each argument was quadratic in the flags; Go's flag keeps a map)
+  // each argument was quadratic in the flags; Go's flag keeps a map). A
+  // small command scans instead: the maps cost more than seven compares
+  // (task #1898), and an empty map is idx_name's and idx_short's signal
+  // to scan.
   var by_name: Map[Str, Int] = {}
   var by_short: Map[Str, Int] = {}
   for k in 0..root.flags.len() {
     vals.push(empty_val())
-    by_name.put(root.flags[k].name, k)
-    if root.flags[k].short != "" && !by_short.contains(root.flags[k].short) {
-      by_short.put(root.flags[k].short, k)
+  }
+  if root.flags.len() > 8 {
+    for k in 0..root.flags.len() {
+      by_name.put(root.flags[k].name, k)
+      if root.flags[k].short != "" && !by_short.contains(root.flags[k].short) {
+        by_short.put(root.flags[k].short, k)
+      }
     }
   }
   var dash_on = root.dash
@@ -619,7 +653,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
         Some(k) => raw.str_slice(body, 0, k)
         None => body
       }
-      if name == "help" || version && name == "version" || by_name.contains(name) {
+      if name == "help" || version && name == "version" || idx_name(active, by_name, name) >= 0 {
         a = "-" + a
       } else if name.len() > 1 && !reads_as_cluster(name, active, by_short) {
         var cands = active.map(fn(f) { f.name })
@@ -658,37 +692,34 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
       if version && name == "version" {
         return Err(cli.CliErr.Version(text: root.name + " " + root.version))
       }
-      match by_name.get(name) {
-        None => {
-          var cands = active.map(fn(f) { f.name })
-          cands.push("help")
-          if version {
-            cands.push("version")
-          }
-          var msg = "unknown flag --" + name
-          let s = suggest(name, cands)
-          if s != "" {
-            msg = msg + " (did you mean --" + s + "?)"
-          }
-          return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
+      let fi = idx_name(active, by_name, name)
+      if fi < 0 {
+        var cands = active.map(fn(f) { f.name })
+        cands.push("help")
+        if version {
+          cands.push("version")
         }
-        Some(fi) => {
-          if active[fi].kind == BOOL && !has {
-            val = "true"
-          } else if !has {
-            if i + 1 >= args.len() {
-              return Err(cli.CliErr.Usage(msg: "flag --${active[fi].name} needs a value", usage: usage_text(path)))
-            }
-            i += 1
-            val = args[i]
-          }
-          var x = vals[fi]
-          vals[fi].l = []
-          match set_val(active[fi], x, val, "") {
-            Ok(_) => vals[fi] = x
-            Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
-          }
+        var msg = "unknown flag --" + name
+        let s = suggest(name, cands)
+        if s != "" {
+          msg = msg + " (did you mean --" + s + "?)"
         }
+        return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
+      }
+      if active[fi].kind == BOOL && !has {
+        val = "true"
+      } else if !has {
+        if i + 1 >= args.len() {
+          return Err(cli.CliErr.Usage(msg: "flag --${active[fi].name} needs a value", usage: usage_text(path)))
+        }
+        i += 1
+        val = args[i]
+      }
+      var x = vals[fi]
+      vals[fi].l = []
+      match set_val(active[fi], x, val, "") {
+        Ok(_) => vals[fi] = x
+        Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
       }
     } else if a.starts_with("-") && a.len() > 1 {
       let cl = raw.str_slice(a, 1, a.len())
@@ -698,35 +729,34 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
         if c == "h" {
           return Err(cli.CliErr.Help(text: help_text(path)))
         }
-        match by_short.get(c) {
-          None => return Err(cli.CliErr.Usage(msg: "unknown flag -" + c, usage: usage_text(path)))
-          Some(fi) => {
-            let f = active[fi]
-            var x = vals[fi]
-            vals[fi].l = []
-            if f.kind == BOOL {
-              match set_val(f, x, "true", "") {
-                Ok(_) => vals[fi] = x
-                Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
-              }
-              j += 1
-              continue
-            }
-            var val = raw.str_slice(cl, j + 1, cl.len()).trim_prefix("=")
-            if j + 1 >= cl.len() {
-              if i + 1 >= args.len() {
-                return Err(cli.CliErr.Usage(msg: "flag --${f.name} needs a value", usage: usage_text(path)))
-              }
-              i += 1
-              val = args[i]
-            }
-            match set_val(f, x, val, "") {
-              Ok(_) => vals[fi] = x
-              Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
-            }
-            j = cl.len()
-          }
+        let fi = idx_short(active, by_short, c)
+        if fi < 0 {
+          return Err(cli.CliErr.Usage(msg: "unknown flag -" + c, usage: usage_text(path)))
         }
+        let f = active[fi]
+        var x = vals[fi]
+        vals[fi].l = []
+        if f.kind == BOOL {
+          match set_val(f, x, "true", "") {
+            Ok(_) => vals[fi] = x
+            Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
+          }
+          j += 1
+          continue
+        }
+        var val = raw.str_slice(cl, j + 1, cl.len()).trim_prefix("=")
+        if j + 1 >= cl.len() {
+          if i + 1 >= args.len() {
+            return Err(cli.CliErr.Usage(msg: "flag --${f.name} needs a value", usage: usage_text(path)))
+          }
+          i += 1
+          val = args[i]
+        }
+        match set_val(f, x, val, "") {
+          Ok(_) => vals[fi] = x
+          Err(msg) => return Err(cli.CliErr.Usage(msg: msg, usage: usage_text(path)))
+        }
+        j = cl.len()
       }
     } else if !path[path.len() - 1].cmds.is_empty() {
       let cur = path[path.len() - 1]
@@ -735,13 +765,29 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
           path.push(next)
           dash_on = dash_on || next.dash
           stop_on = stop_on || next.stop
+          let had_map = !by_name.is_empty()
           for f in next.flags {
-            by_name.put(f.name, active.len())
-            if f.short != "" && !by_short.contains(f.short) {
-              by_short.put(f.short, active.len())
-            }
             active.push(f)
             vals.push(empty_val())
+          }
+          // a command past 8 flags keeps a map; one that crossed the
+          // count now builds it from every flag (task #1898)
+          if active.len() > 8 {
+            if !had_map {
+              for k in 0..active.len() {
+                by_name.put(active[k].name, k)
+                if active[k].short != "" && !by_short.contains(active[k].short) {
+                  by_short.put(active[k].short, k)
+                }
+              }
+            } else {
+              for k in active.len() - next.flags.len()..active.len() {
+                by_name.put(active[k].name, k)
+                if active[k].short != "" && !by_short.contains(active[k].short) {
+                  by_short.put(active[k].short, k)
+                }
+              }
+            }
           }
         }
         None => {
@@ -872,12 +918,12 @@ fn find_flag(c: Command, name: Str) -> Flag? {
 fn (p: Parsed) flag(name: Str, kinds: Int, at: rt.Loc) -> (Flag, Val) {
   var f: Flag? = None
   var v = empty_val()
-  match p.by_name.get(name) {
-    Some(i) => {
-      f = Some(p.active[i])
-      v = p.vals[i]
-    }
-    None => f = find_flag(p.root, name)
+  let i = idx_name(p.active, p.by_name, name)
+  if i >= 0 {
+    f = Some(p.active[i])
+    v = p.vals[i]
+  } else {
+    f = find_flag(p.root, name)
   }
   match f {
     None => rt.fault_at("cli: flag --${name} is not declared", at)
@@ -895,18 +941,16 @@ fn (p: Parsed) flag(name: Str, kinds: Int, at: rt.Loc) -> (Flag, Val) {
 /// applies): the readers take the value and default by field, where a
 /// copy of the Flag and Val in p.flag's tuple was a tenth of a parse.
 fn (p: Parsed) slot(name: Str, kinds: Int, at: rt.Loc) -> Int {
-  match p.by_name.get(name) {
-    Some(i) => {
-      let k = p.active[i].kind
-      if (kinds.shr_logical(k) & 1) == 0 {
-        rt.fault_at("cli: --${name} is declared by ${kind_name(k)}_flag, so read it with ${readers(k)}", at)
-      }
-      i
+  let i = idx_name(p.active, p.by_name, name)
+  if i >= 0 {
+    let k = p.active[i].kind
+    if (kinds.shr_logical(k) & 1) == 0 {
+      rt.fault_at("cli: --${name} is declared by ${kind_name(k)}_flag, so read it with ${readers(k)}", at)
     }
-    None => {
-      let _ = p.flag(name, kinds, at)
-      -1
-    }
+    i
+  } else {
+    let _ = p.flag(name, kinds, at)
+    -1
   }
 }
 
