@@ -1,0 +1,27 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a combined load at
+// an index masked to non-negative (std/region's `at & MASK`) checks only
+// its last byte against the length: the first byte cannot be negative,
+// so it is below the length whenever the last is (task #1888).
+
+pub fn rd(b: Bytes, i: Int) -> Int {
+  let o = i & 1023
+  Int(b[o]) | Int(b[o + 1]) << 8 | Int(b[o + 2]) << 16 | Int(b[o + 3]) << 24
+}
+
+fn main(os: Os) uses stdio, env {
+  var bb = BytesBuilder.with_capacity(2048)
+  for i in 0..2048 {
+    bb.write_byte(UInt8((i * 7 + os.env.args().len()) % 256))
+  }
+  let b = bb.freeze()
+  var acc = 0
+  for i in 0..4096 {
+    acc += rd(b, i * 5)
+  }
+  os.stdio.println("${acc}")
+}
+
+// func rd
+// (one compare, the last byte's, then the load: no second compare
+// block after the first branch)
+// arm64: -"b.hs [A-Za-z0-9_]+\n[A-Za-z0-9_]+:\n\tcmp x"

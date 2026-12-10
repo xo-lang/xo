@@ -315,10 +315,15 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
     let hi = g.ld_add(lo, c.n - 1)
     let before = g.m_()
     let cold = g.new_block(true)
-    let mid = g.new_block(false)
     let ld = g.new_block(false)
-    let _b1 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [lo, alen], cond: "hs", targets: [cold, mid]})
-    g.cur = mid
+    // a first index that is not negative is below the length when the
+    // last is (unsigned, the last cannot wrap past it): std/region's
+    // `at & MASK` (task #1888)
+    if !(c.c0 >= 0 && jneg < 0 && (c.j < 0 || g.ld_nonneg(c.j))) {
+      let mid = g.new_block(false)
+      let _b1 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [lo, alen], cond: "hs", targets: [cold, mid]})
+      g.cur = mid
+    }
     let _b2 = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [hi, alen], cond: "hs", targets: [cold, ld]})
     // each byte's own check (and its index add's), in the program's
     // order: the fault it raises is the one the byte loads raised
@@ -382,6 +387,22 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
     return
   }
   g.set(v, [g.def1(false, "${ins}, [$u0]", [g.ld_add(t, c.c0)])])
+}
+
+/// Whether Int value v is never negative: Proof.nonneg's facts, or an And
+/// with a constant from 0 up (a mask; task #1888).
+fn (g: G) ld_nonneg(v0: Int) -> Bool {
+  let v = g.through_params(v0)
+  let x = g.f.values[v]
+  if x.op == ssa.Op.And && x.args.len() == 2 {
+    for j in 0..2 {
+      let (k, ok) = g.const_int(g.f.arg(x.args, j))
+      if ok && k >= 0 {
+        return true
+      }
+    }
+  }
+  g.proof.nonneg(g.f, v, [], 8)
 }
 
 /// r + c as a new register (c from 1 to 4095, or -4095 to -1 a sub).

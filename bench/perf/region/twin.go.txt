@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -33,6 +34,12 @@ func main() {
 	w := "none"
 	if len(os.Args) > 1 {
 		w = os.Args[1]
+	}
+	reps := 1
+	if len(os.Args) > 2 {
+		if v, err := strconv.Atoi(os.Args[2]); err == nil {
+			reps = v
+		}
 	}
 	b := make([]byte, size)
 	for i := range b {
@@ -63,8 +70,10 @@ func main() {
 		}
 	case "scalar":
 		m := mapFile(path)
-		for i := 0; i+8 <= len(m); i += 8 {
-			sum += int(le.Uint32(m[i:]))%1000 + int(le.Uint16(m[i+1:]))%1000 + int(le.Uint64(m[i:])&1023)
+		for k := 0; k < reps; k++ {
+			for i := 0; i+8 <= len(m); i += 8 {
+				sum += int(le.Uint32(m[i:]))%1000 + int(le.Uint16(m[i+1:]))%1000 + int(le.Uint64(m[i:])&1023)
+			}
 		}
 	case "view":
 		m := mapFile(path)
