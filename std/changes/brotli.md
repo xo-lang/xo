@@ -1,5 +1,15 @@
 # std/brotli changes
 
+## 2026-12-10: perf: the decompressor no longer copies the ring for an undo it cannot need (task #1939)
+
+- Kind: perf (decision 0806)
+- Commit: fdbb14bac4 (this entry added after it, lead 2026-12-10: a user visible perf change under decision 0276)
+- Change: save_undo copied up to the whole ring at every meta-block so a SUSPEND could roll it back; a command loop now resumes where it stopped and a rollback only happens while the header is read, which does not write the ring, so the copy is gone (XO_PROF=cpu on chunkall had 12.3% of samples in save_undo); restore() faults if mb_state != 0; same output
+- Measured: ab-host on the linux host with each side's own toolchain, wall_ms 333.9 to 286.9, 0.859 (0.849 to 0.942), n=4 (145b5c8e17)
+- Go reference: andybalholm/brotli v1.2.2 reader
+- Test: std/brotli_test.xo (google/brotli's streams and the changed-stream cases)
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: a Decompressor resumes a command where the last write stopped (task #1902)
 
 - Kind: fix

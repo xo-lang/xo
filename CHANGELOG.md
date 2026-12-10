@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (std/brotli, task #1939): decompressing no longer copies the window ring at every meta-block; 0.859 of the wall time before on the linux host (fdbb14bac4)
 - Perf (std/crypto, task #1936): SHA-384 and SHA-512 on x86-64 with AVX2 and BMI2 compress in Go's blockAVX2 kernel (native and LLVM): bench/perf/otp sha512 on linux/amd64 from 1.568 of Go to about 0.69.
 - Perf (std/image, task #1936): Image.to_rgba of a YCbCr or Gray image converts from the samples as Go's draw.Draw does; JPEG decode plus to_rgba is 1.08 of Go on linux/amd64 (was 1.42)
 - Perf (std/crc32, task #1936): update and checksum read the CPU feature bits once a call; 1 KiB updates are 1.024 of Go on linux/amd64 (was 1.041)
