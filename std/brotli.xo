@@ -180,6 +180,14 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
           // context map fill) ran out of input: the next write reads on
           // from the safe point it stopped at, as Go's state machine does,
           // so there is nothing to roll back and no wait for a chunk.
+          // Go pushes the ring out when it wants more input, and that
+          // flush is what raises BLOCK_LENGTH_1 once a command has run
+          // past its meta-block.
+          if z.d.has_ring && z.d.pos < z.d.rb_size {
+            if let Err(fe) = write_ring_buffer(z.d) {
+              return fail(z, fe)
+            }
+          }
           z.want = 0
           break
         }
