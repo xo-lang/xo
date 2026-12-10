@@ -1,0 +1,15 @@
+// GitHub xo-lang/xo#4 (task #1914): a second listen on an address a
+// listener holds is an error, on Windows too.
+fn main(os: Os) uses (net, stdio, proc) {
+  let first = os.net.listen("127.0.0.1:0").or_fault("listen")
+  match os.net.listen(first.addr()) {
+    Ok(second) => {
+      os.stdio.eprintln("second listen returned Ok")
+      second.close()
+      first.close()
+      os.proc.exit(1)
+    }
+    Err(e) => os.stdio.println("second listen returned Err: ${e}")
+  }
+  first.close()
+}

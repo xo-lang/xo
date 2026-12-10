@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-10: fix: on Windows, Net.listen on an address another listener holds fails (task #1914)
+
+- Kind: fix
+- Commit: this push
+- Found by: GitHub xo-lang/xo#4 (an outside report, windows/amd64): two `os.net.listen` calls on one active address both succeeded
+- Go reference: net/sockopt_windows.go setDefaultListenerSockopts (no SO_REUSEADDR on Windows)
+- Change: the native listen set SO_REUSEADDR on every system; on Windows that option lets a second socket bind a port another socket listens on (and which one gets a connection is not defined). Windows already lets a restarted server bind a port in TIME_WAIT, so, as Go, the native runtime sets nothing there; Linux, macOS and FreeBSD keep SO_REUSEADDR
+- Test: internal/arm64 TestListenTwiceFails (testdata/listentwice; fails at the base on windows/amd64, passes there with the fix); std/native prelude_test.xo "go net: dial and listen errors" already asserted it and now runs on Windows hosts too
+- Timing: none (a correctness fix)
+- Shipped in: not yet released
+
 ## 2026-12-09: perf: View.at and View.get index without an overflow check (task #1884)
 
 - Kind: perf

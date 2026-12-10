@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 )
 
@@ -109,13 +108,9 @@ func stdPeakCheck(t *testing.T, cmd *exec.Cmd) {
 	if cmd.ProcessState == nil {
 		return
 	}
-	ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
+	peak, ok := maxRSSBytes(cmd.ProcessState)
 	if !ok {
 		return
-	}
-	peak := int64(ru.Maxrss)
-	if runtime.GOOS != "darwin" {
-		peak <<= 10 // Linux reports kilobytes, darwin bytes
 	}
 	if peak > stdBuildPeak/2 {
 		t.Errorf("a std build's compile peaked at %d MB, over half of stdBuildPeak (%d MB): stdBuildSlots would start more std builds than the memory holds (task #1532); raise stdBuildPeak", peak>>20, (stdBuildPeak/2)>>20)

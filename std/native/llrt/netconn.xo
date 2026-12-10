@@ -750,7 +750,14 @@ fn listen_real(lists: Str, addr: Str) -> Int {
       e = 0 - s
       continue
     }
-    let _r = sock.set_int(s, sol_socket(), so_reuseaddr(), 1)
+    // SO_REUSEADDR lets a restarted server bind a port in TIME_WAIT on
+    // Unix; Windows already does, and there it lets a second socket bind
+    // a port another listens on, so Go sets nothing on Windows
+    // (net/sockopt_windows.go setDefaultListenerSockopts; task #1914,
+    // GitHub xo-lang/xo#4: net.listen succeeded twice on one address)
+    if os() != 3 {
+      let _r = sock.set_int(s, sol_socket(), so_reuseaddr(), 1)
+    }
     if f == sock.af_inet6() && host.is_empty() {
       // IPPROTO_IPV6 41: a dual stack wildcard
       let _v = sock.set_int(s, 41, ipv6_v6only(), 0)

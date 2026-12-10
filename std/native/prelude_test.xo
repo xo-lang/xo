@@ -5030,7 +5030,8 @@ test "go net: dial and listen errors" uses (net, clock) {
     expect(os.net.dial(bad) is Err(_)) == true
     expect(os.net.listen(bad) is Err(_)) == true
   }
-  // a second listener on a bound port fails
+  // a second listener on a bound port fails (on Windows too: task #1914,
+  // GitHub xo-lang/xo#4, SO_REUSEADDR let it bind)
   let l2 = os.net.listen("127.0.0.1:0").or_fault("listen")
   expect(os.net.listen(l2.addr()) is Err(_)) == true
   l2.close()
