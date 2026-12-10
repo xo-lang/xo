@@ -496,7 +496,8 @@ yourself.
   those leases (#716, owner 2026-11-22): shard = the run's number (the
   rows of runs.tsv before it) mod `CTIER_LLVM_SHARDS` + 1, so 12 runs a
   day run every golden at least twice; the 12-hour tier runs them all.
-  `CTIER_LLVM_SAMPLE=0` runs every shard each run. The devllvm step is
+  `CTIER_LLVM_SAMPLE=0` runs every shard each run, and a release run
+  (`CTIER_RELEASE=1`) always does (task #1895). The devllvm step is
   `CTIER_DEVLLVM_SHARDS` leases (3, every run; 0: one lease) of
   `CTIER_DEVLLVM_SHARD_MIN` (95) minutes, shard K being line K of
   `internal/devgoldens/testdata/devllvm-shards.txt` (gate.sh
