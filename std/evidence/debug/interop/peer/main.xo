@@ -43,7 +43,7 @@ fn main(os: Os) ! {
 fn serve(os: Os, addr: Str) {
   let l = os.net.listen(addr).or_fault("listen")
   os.stdio.println("addr ${l.addr()}")
-  let r = debug.router(os.clock, fn(req) { false })
+  let r = debug.router(os.clock, fn(req) { true })
   let srv = http.server(l, r)
   scope s {
     s.spawn_background(fn() { srv.serve().ignore_err("serve") })

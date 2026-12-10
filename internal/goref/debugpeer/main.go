@@ -211,7 +211,11 @@ func check(url, binary string, pid, secs int) error {
 		return err
 	}
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("profile: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body))[:min(len(body), 200)])
+		msg := strings.TrimSpace(string(body))
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return fmt.Errorf("profile: status %d: %s", resp.StatusCode, msg)
 	}
 	t, err := parseProfile(body)
 	if err != nil {

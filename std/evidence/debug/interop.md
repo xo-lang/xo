@@ -1,11 +1,23 @@
 kind: interop
 module: debug
-result: n/a
-commit: 919091d5f
-source: a89174d4d11113c74e71f783533fdbe8e5f113b919693e10bf9e4ed7f8043af2
-date: 2026-12-06
-host: darwin/arm64
-command: go run ./scripts/stdproven interop -na "std/debug serves Xo's own profile container (application/x-xo-profile), not pprof: the toolchain's xo prof converts it to pprof files, so there is no pprof output of the module for Go's profile parser to read, and it speaks no other protocol (lead, 2026-12-05)." debug
-measure: std/debug serves Xo's own profile container (application/x-xo-profile), not pprof: the toolchain's xo prof converts it to pprof files, so there is no pprof output of the module for Go's profile parser to read, and it speaks no other protocol (lead, 2026-12-05).
+result: fail
+commit: 1c03abeaa
+source: 6be06635d49d13c3002c5b6d91fa01685dc41bd5ba35ac5b710597ab098ca4d4
+date: 2026-12-10
+host: linux/arm64 host 4
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 4" debug
+measure: run.sh printed no measure line, 2s
 
-Interop evidence (decision 0769): not applicable. std/debug serves Xo's own profile container (application/x-xo-profile), not pprof: the toolchain's xo prof converts it to pprof files, so there is no pprof output of the module for Go's profile parser to read, and it speaks no other protocol (lead, 2026-12-05).
+Interop evidence (decision 0769): std/evidence/debug/interop/run.sh, the last 40 lines of its output.
+
+```
+linux/arm64: /tmp/debug-interop.okUQSI/xo
+Go's debug/elf and debug/dwarf against std/debug's profile at 127.0.0.1:35141: panic: runtime error: slice bounds out of range [:10] with length 9
+
+goroutine 1 [running]:
+main.check({0xffffee2e9d2a, 0x16}, {0xffffee2e9d41, 0x1c}, 0xc488f, 0x2)
+	/work/spds1-1933-debug/internal/goref/debugpeer/main.go:214 +0x11ac
+main.main()
+	/work/spds1-1933-debug/internal/goref/debugpeer/main.go:196 +0x1e4
+addr 127.0.0.1:35141
+```
