@@ -2918,3 +2918,58 @@ test "a Decompressor written at a 32 KiB boundary mid-command decodes the stream
     expect(n) == 524288
   }
 }
+
+// Every two-write split of a stream, and one byte per write, must decode
+// what one write does: a resume that is a few bits short shows up as a
+// different output or error here (task #1902).
+test "a Decompressor split at any byte decodes the stream the same" {
+  let inputs = [gen(0, 1, 4096), gen(1, 2, 4096), gen(2, 3, 4096)]
+  for input in inputs {
+    let s = encode(input, 1)
+    for k in 1..s.len() {
+      var z = decompressor()
+      var out = BytesBuilder.new()
+      out.write(z.write(s[0..k]).or_fault("first write"))
+      out.write(z.write(s[k..s.len()]).or_fault("second write"))
+      out.write(z.finish().or_fault("finish"))
+      let b = out.freeze()
+      if b != input {
+        fault("split at ${k} of ${s.len()}: ${b.len()} bytes, want ${input.len()}")
+      }
+    }
+    var z = decompressor()
+    var out = BytesBuilder.new()
+    var i = 0
+    while i < s.len() {
+      out.write(z.write(s[i..i + 1]).or_fault("byte ${i}"))
+      i += 1
+    }
+    out.write(z.finish().or_fault("finish"))
+    let b = out.freeze()
+    if b != input {
+      fault("one byte per write: ${b.len()} bytes, want ${input.len()}")
+    }
+  }
+  // quality 11 grows dictionary references, whose distance read is the
+  // longest one a write can interrupt
+  let words = gen(0, 7, 16384)
+  let sb = encode(words, 11)
+  var bad: List[Int] = []
+  for k in 1..sb.len() {
+    var z = decompressor()
+    var out = BytesBuilder.new()
+    out.write(z.write(sb[0..k]).or_fault("first write"))
+    out.write(z.write(sb[k..sb.len()]).or_fault("second write"))
+    out.write(z.finish().or_fault("finish"))
+    let b = out.freeze()
+    if b != words {
+      bad.push(k)
+      if bad.len() >= 12 {
+        fault("q11 splits ${bad.debug()} of ${sb.len()}")
+      }
+    }
+  }
+  if !bad.is_empty() {
+    fault("q11 splits ${bad.debug()} of ${sb.len()}")
+  }
+}

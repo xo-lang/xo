@@ -408,6 +408,11 @@ struct Dec {
   m_acc_n: Int = 0
   m_next: Int = 0
   m_chunk_end: Int = 0
+  post_saved: Bool = false
+  cmd_dcode: Int = 0
+  cmd_dctx: Int = 0
+  cmd_rb_idx: Int = 0
+  cmd_bl2: Int = 0
 }
 
 fn zeros(n: Int) -> List[Int] { List[Int].filled(n, 0) }
@@ -1493,10 +1498,25 @@ fn process_commands(var d: Dec) -> () ! BrotliErr {
         }
         memo_save(d)
       }
+      // read_distance changes these before it can suspend; a resume re-reads
+      // it from the memento, so put the command's values back first
+      if d.post_saved {
+        d.distance_code = d.cmd_dcode
+        d.distance_context = d.cmd_dctx
+        d.dist_rb_idx = d.cmd_rb_idx
+        d.block_length[2] = d.cmd_bl2
+      } else {
+        d.cmd_dcode = d.distance_code
+        d.cmd_dctx = d.distance_context
+        d.cmd_rb_idx = d.dist_rb_idx
+        d.cmd_bl2 = d.block_length[2]
+        d.post_saved = true
+      }
       match read_distance(d) {
         Ok(_) => {}
         Err(e) => { return Err(suspend_load(d, e)) }
       }
+      d.post_saved = false
     }
     if d.max_distance != d.max_backward_distance {
       d.max_distance = if d.pos < d.max_backward_distance { d.pos } else { d.max_backward_distance }
