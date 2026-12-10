@@ -1021,3 +1021,71 @@ func TestEveryFuzzEvidenceHasHarness(t *testing.T) {
 		}
 	}
 }
+
+// TestSharedHarnessRunsOnlyItsModule (task #1893): a module whose fuzz
+// harness is std/testing_test.xo runs only its own tests there (xo test
+// --run), so a url or time fuzz no longer runs std/tls's properties,
+// whose seeds opened about 10,000 loopback connections each and used up
+// darwin's ephemeral ports. Each such module's --run text picks at least
+// one test, and none that uses the network but std/tls's own and
+// testing's.
+func TestSharedHarnessRunsOnlyItsModule(t *testing.T) {
+	b, err := os.ReadFile(sharedHarness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type test struct {
+		name string
+		net  bool
+	}
+	var tests []test
+	for _, ln := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(ln, `test "`) {
+			continue
+		}
+		name := ln[len(`test "`):]
+		name = name[:strings.Index(name, `"`)]
+		rest := ln[len(`test "`)+len(name)+1:]
+		tests = append(tests, test{name, strings.Contains(name, "std/tls") || strings.Contains(rest, "net")})
+	}
+	if len(tests) < 20 {
+		t.Fatalf("read %d tests from %s", len(tests), sharedHarness)
+	}
+	n := 0
+	for m, hs := range harnesses {
+		for _, h := range hs {
+			if h.test != sharedHarness {
+				continue
+			}
+			n++
+			fuzzModule = m
+			r := runText(h)
+			if m == "testing" {
+				if r != "" {
+					t.Errorf("testing: --run %q, want the whole file", r)
+				}
+				continue
+			}
+			var picked []string
+			for _, x := range tests {
+				if !strings.Contains(x.name, r) {
+					continue
+				}
+				picked = append(picked, x.name)
+				if x.net && m != "tls" {
+					t.Errorf("%s: --run %q picks %q, which opens connections", m, r, x.name)
+				}
+			}
+			if len(picked) == 0 {
+				t.Errorf("%s: --run %q picks no test of %s", m, r, sharedHarness)
+			}
+		}
+	}
+	fuzzModule = ""
+	if n < 10 {
+		t.Fatalf("only %d modules use %s", n, sharedHarness)
+	}
+	if got := runText(harness{sharedHarness, ""}); got != "" {
+		t.Errorf("no module under fuzz: --run %q", got)
+	}
+}

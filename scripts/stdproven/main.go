@@ -68,6 +68,39 @@ type harness struct {
 	test, env string
 }
 
+// sharedHarness is the test file many modules' fuzz evidence shares.
+const sharedHarness = "std/testing_test.xo"
+
+// sharedRun is the --run text that picks module m's own tests out of
+// sharedHarness (task #1893, ds-1 2026-12-09: a url or time fuzz ran the
+// file's 64 tests, std/tls's hostile-hello properties among them, whose
+// 5000-case seeds opened about 10,000 loopback connections each and on
+// darwin used up the ephemeral ports, 16,000 in TIME_WAIT after about 80
+// minutes). A module's properties there are named "std/M ..."; derive
+// Xml's, xmlcodec's, "derive Xml"; testing's own are the whole file.
+func sharedRun(m string) string {
+	switch m {
+	case "testing":
+		return ""
+	case "xmlcodec":
+		return "derive Xml"
+	}
+	return "std/" + m
+}
+
+// fuzzModule is the module this process's fuzz run is for (one a run):
+// xoTestSeed runs sharedHarness with --run=sharedRun(fuzzModule).
+var fuzzModule string
+
+// runText is xo test's --run text for harness h: sharedRun of the
+// module under fuzz for the shared harness, else none.
+func runText(h harness) string {
+	if h.test == sharedHarness && h.env == "" && fuzzModule != "" {
+		return sharedRun(fuzzModule)
+	}
+	return ""
+}
+
 // module is the std module a ported harness's std/MODULE_test.xo tests,
 // "" for a Go harness.
 func (h harness) module() string {
@@ -523,6 +556,7 @@ func fuzz(args []string) error {
 		*backends = moduleBackends(".", module, runtime.GOARCH)
 	}
 	hs := harnesses[module]
+	fuzzModule = module
 	if len(hs) == 0 {
 		return fmt.Errorf("no fuzz harness names %s (scripts/stdproven harnesses)", module)
 	}
@@ -754,7 +788,11 @@ func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	}
 	var out []byte
 	for _, b := range strings.Split(backends, ",") {
-		cmd := exec.Command(xo, "test", "--std-module="+stdModuleArg(".", h.module()), "--backend="+b, "--fuzz", "--ref", "--real", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
+		args := []string{"test", "--std-module=" + stdModuleArg(".", h.module()), "--backend=" + b, "--fuzz", "--ref", "--real", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed)}
+		if r := runText(h); r != "" {
+			args = append(args, "--run="+r)
+		}
+		cmd := exec.Command(xo, args...)
 		o, err := cmd.CombinedOutput()
 		out = append(out, fmt.Sprintf("== %s on %s, seed %d\n", h.test, b, seed)...)
 		out = append(out, o...)
