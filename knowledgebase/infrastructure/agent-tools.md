@@ -1424,14 +1424,18 @@ section 3, amended 2026-11-14); the prelude's own hash is that runtime (std/prel
 [std-security-checklist.md](std-security-checklist.md). Last verified:
 2026-11-14.
 
-Decision 0769's kinds (task #873, 2026-11-24): `go run ./scripts/stdproven
+Decision 0769's kinds (task #873, 2026-11-24; the twin bar 2026-12-09,
+task #1898): `go run ./scripts/stdproven
 scaling MODULE` times each case of std/evidence/MODULE/scaling/main.xo at
-n and 10n (fail: the n run under 10 ms, time or peak memory over 15x, no
-`scaling guard: NAME` test for a guard case); `stdproven interop MODULE`
+n and 10n (fail: the n run under 10 ms, peak memory over 15x, time over
+15x for a case without a twin, time over 1.5x the growth of the case's Go
+twin at std/evidence/MODULE/scaling/twin measured in the same run with
+medians of 3 on both sides, no `scaling guard: NAME` test for a guard
+case); `stdproven interop MODULE`
 and `stdproven invariants MODULE` run std/evidence/MODULE/KIND/run.sh
 (exit 0 and a `measure: ...` line); `stdproven interop -na REASON MODULE`
 for a module that ports nothing. The protocols are in decision 0769's
-Implementation section. Last verified: 2026-11-24.
+Implementation section. Last verified: 2026-12-09.
 
 ## Measuring
 
