@@ -1401,8 +1401,9 @@ of more than one group runs each group as a run of its own, each its own
 lease and host pick, N at once for `par N` (one xo build per group), so
 gates start between them; a group's lease, and a single bounded run's, is
 OFF_MAX_MIN, else SP_GROUP_MIN (60) or the group's own minutes plus 25
-when they need more (`-minutes M` times the backends unless `-parallel`,
-plus `-check-minutes`); the run's rc is 1 when any group failed, and a
+when they need more (`-minutes M`, times 3 for a stress, which runs a
+backend 2 or 3 times, times the backends unless `-parallel`, plus
+`-check-minutes`); the run's rc is 1 when any group failed, and a
 failing group does not stop the others (stdproven_split_test.sh).
 SP_ONE_LEASE=1 keeps the old form below: a batch is one job and returns
 its files only at the end (gotchas/stdproven-batch-180-minute-cap.md). With
