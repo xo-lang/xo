@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [ab-across-worktrees-one-toolchain.md](ab-across-worktrees-one-toolchain.md): Observed 2026-12-10: `xo bench --ab` over two worktrees with one `bin/xo` gave bit-identical instruction counts, since that toolchain's `std/` builds both sides; build each side with its own toolchain or use ab-host.sh (task #1939).
 - [fault-message-blocks-inlining.md](fault-message-blocks-inlining.md): an interpolated fault message pushed prelude view_at past the inliner limit; a call per element in std/simd loops (task #1865).
 - [perf-rows-across-hosts.md](perf-rows-across-hosts.md): Observed 2026-12-08: a perf row read against one from another host or arch (arm64 host 1 vs the amd64 host) looked like a regression no commit made; rows now record arch: and say replaces: (task #1748).
 - [loopback-test-server-close-first.md](loopback-test-server-close-first.md): Observed 2026-12-06: a loopback test server that left its end open made the client close first, and after about 16,000 connections its ports sat in TIME_WAIT on darwin; later lookups failed "server misbehaving" (tasks #1582, #1588)
