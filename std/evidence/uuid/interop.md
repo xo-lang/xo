@@ -1,12 +1,12 @@
 kind: interop
 module: uuid
 result: pass
-commit: fce3884ec
-source: 6988fbe0a9330cf2be5d71b25ade0f6d7bed902cedbf29fa6dda5ca358b89366
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" uuid
-measure: github.com/google/uuid v1.6.0 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/uuid parses, writes, versions, variants and hashes as google/uuid v1.6.0 (task #1389)), every answer matched, 2s
+commit: 5490e2dd4
+source: 70653b9b5ddb2e468e09d79a16378f89951c6e30cd1731dde359eb95c61a0999
+date: 2026-12-10
+host: linux/arm64
+command: go run ./scripts/stdproven interop -host "linux/arm64" uuid
+measure: github.com/google/uuid v1.6.0 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/uuid parses, writes, versions, variants and hashes as google/uuid v1.6.0 (task #1389)), every answer matched, 6s
 
 Interop evidence (decision 0769): std/evidence/uuid/interop/run.sh, the last 40 lines of its output.
 
