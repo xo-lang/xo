@@ -1,12 +1,12 @@
 kind: review
 module: csv
 result: pass
-commit: be43f0da1
-source: 0d21951aad72463ccd1ca57f473f066f703965afdb07f93cec594f84428f3806
-date: 2026-12-01
+commit: d38470c64c
+source: a310800b0a103f3af3b3eb16dd9402bc54a9e6c6afd7a6e2e6c059f7345db379
+date: 2026-12-09
 host: darwin/arm64 (reading and probes)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
-measure: 0 Go vulnerability entries for encoding/csv (182 stdlib entries read, 2026-11-14); 3 inputs a peer controls (text to parse or parse_maps, a file to a Reader, records to format when a program writes a peer's fields), none with a size limit (as Go), each linear in its input on the probes (a 1.2 MB quoted field of escaped quotes 6 ms; a 128 MB line through a Reader 27 ms); 0 defects open (F1, a Reader returned a file's bytes that are not UTF-8 as Str and csv.format faulted on such a field, and F2, a Reader rescanned a long line after every 64 KiB, quadratic, both fixed in 742fd0387); 0 fault sites reachable from input; 1 difference from Go documented (G1: a Reader turns bytes that are not UTF-8 into U+FFFD where Go keeps them; its lazy_quotes path that read them as an empty field fixed in 9feb50523); check_delims' fault a caller contract; 0 insecure defaults
+measure: 0 Go vulnerability entries for encoding/csv (182 stdlib entries read, 2026-11-14); 3 inputs a peer controls (text to parse or parse_maps, a file to a Reader, records to format when a program writes a peer's fields), none with a size limit (as Go), each linear in its input on the probes (a 1.2 MB quoted field of escaped quotes 6 ms; a 128 MB line through a Reader 27 ms); 0 defects open (F1, a Reader returned a file's bytes that are not UTF-8 as Str and csv.format faulted on such a field, and F2, a Reader rescanned a long line after every 64 KiB, quadratic, both fixed in 742fd0387); 0 fault sites reachable from input; 1 difference from Go documented (G1: a Reader turns bytes that are not UTF-8 into U+FFFD where Go keeps them; its lazy_quotes path that read them as an empty field fixed in 9feb50523); check_delims' fault a caller contract; 0 insecure defaults; refresh 2026-12-09: 54 changed lines read (parse_bytes/read_bytes and Opts.raw, b2a4a2479e), 0 new findings
 
 Security review of std/csv (std/csv.xo, the declarations, and
 std/native/csv.xo, the native bodies; std/rt/csv.go runs Go's
@@ -249,5 +249,37 @@ the Go-backend paragraph above no longer applies.
   csvfuzz_test.go) round trips records through write and parse; csv's
   race, stress, fuzz and perf evidence is rerun at the release commit
   under task #1072.
+
+No new finding. Result stays pass.
+
+## Refresh 2026-12-09
+
+Changes since be43f0da1 read against the checklist (task #1898):
+b2a4a2479e (parse_bytes and Reader.read_bytes return fields as the
+input's bytes, Opts.raw skips the U+FFFD pass; task #1280, decision
+0259's Bytes API), c9ad6f9dcc (Go's own test tables ported) and
+c2a12f278e (test parity tail; tests only).
+
+- Input (section 2): parse_bytes takes Bytes, which a server reading a
+  request body puts a peer in charge of; it runs the same scanner as
+  parse, reads the data once, and is linear in it, with no size limit,
+  as Go. Here the bytes a peer sends are wider than text: a byte that
+  is not UTF-8 now reaches the caller, by design (decision 0259), and
+  the caller gets Bytes, not Str. The internal List[Str] carrier in
+  read_record is cast back to Bytes before the caller sees it, so no
+  Str invariant is exposed; the callers that want text still go through
+  parse and read, whose fields keep the U+FFFD pass (o.raw false) and
+  F1's fix.
+- Bounds (section 4): the field cuts are unchanged: at the separator
+  rune's whole encoding, an ASCII quote or a line end. valid_delim
+  refuses U+FFFD as a separator, so a byte that is not UTF-8 can never
+  match a multi-byte separator, and slicing Bytes at any index is
+  sound. No new fault site, no new `!` unwrap, no arithmetic added on
+  input.
+- The raw flag only skips the per-line utf8_valid scan; it does not
+  change quotes, fields, or the error positions.
+- Tests: std/csv_test.xo ports Go's BinaryBlobField through parse_bytes
+  and reads a Reader mixing read and read_bytes on one file (3 passed
+  with --real); c9ad6f9dcc's ports.
 
 No new finding. Result stays pass.
