@@ -7,3 +7,6 @@
 # wasm lane gaps
 std/native/llrt/proclist.xo list wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
 
+
+# windows lane gaps
+std/native/llrt/stdio.xo errno_text windows/amd64,windows/arm64 # a failed write to standard output (read-only stdout); no golden can make one, internal/arm64 TestStdioWriteError runs it on the Windows host (#1916)

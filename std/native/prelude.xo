@@ -6852,7 +6852,10 @@ fn stdio_write(_s: Stdio, data: Bytes) -> () ! IoErr {
   if rt.fs_canceled() {
     return Err(IoErr.Canceled)
   }
-  stdiort.out(raw.bytes_addr(data), data.len(), false)
+  let e = stdiort.out_write(raw.bytes_addr(data), data.len())
+  if e != 0 {
+    return Err(IoErr.Io(msg: "write /dev/stdout: ${stdiort.errno_text(e)}"))
+  }
 }
 
 fn stdin_err(st: Int, msg: Str) -> IoErr {

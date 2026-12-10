@@ -109,6 +109,12 @@ fn unlock(w: Int, m: Int) {
 /// a short write or EINTR; it gives up at the first other error (as the
 /// C runtime's write_all did: output that cannot be written is lost).
 pub fn write_all(fd: Int, p: Int, n: Int) {
+  let _e = write_all_err(fd, p, n)
+}
+
+/// write_all's loop: 0, or the errno that stopped it (EIO, 5, for a
+/// write of no bytes).
+fn write_all_err(fd: Int, p: Int, n: Int) -> Int {
   var off = 0
   while off < n {
     let w = write(fd, add(p, off), n.wrapping_sub(off))
@@ -116,10 +122,51 @@ pub fn write_all(fd: Int, p: Int, n: Int) {
       if w == 0 - linux.EINTR {
         continue
       }
-      return
+      return if w == 0 { 5 } else { 0 - w }
     }
     off = add(off, w)
   }
+  0
+}
+
+/// Stdio.write of the n bytes at p: what print buffered goes out first,
+/// then the bytes, at once (std/rt's realStdio wrote to os.Stdout, whose
+/// error it returned): 0, or the errno of the first write that failed
+/// (task #1916, GitHub xo-lang/xo#6: a read-only stdout was Ok).
+pub fn out_write(p: Int, n: Int) -> Int {
+  let w = rt.static_word(WORDS)
+  let m = mode(w)
+  if m & FAKE != 0 {
+    testworld.write_raw(false, p, n)
+    return 0
+  }
+  lock(w, m)
+  var e = 0
+  let len = rt.mem_load(w, LEN, 8)
+  if len > 0 {
+    e = write_all_err(1, rt.mem_load(w, BUF, 8), len)
+    rt.slot_store[Int](w, LEN_W, 0, 0)
+  }
+  if e == 0 && n > 0 {
+    e = write_all_err(1, p, n)
+  }
+  unlock(w, m)
+  e
+}
+
+/// The system's text for errno e, its first letter in lower case as Go's
+/// errno texts read.
+pub fn errno_text(e: Int) -> Str {
+  let s = match target.os {
+    TargetOs.Darwin => darwin.strerror(e)
+    TargetOs.Windows => windows.strerror(e)
+    _ => linux.strerror(e)
+  }
+  let b = s.bytes()
+  if b.len() > 0 && b[0] >= 65 && b[0] <= 90 {
+    return raw.byte_str(Int(b[0]) + 32) + raw.str_slice(s, 1, s.len())
+  }
+  s
 }
 
 /// write(2) of the n bytes at p: the bytes written, or a negative errno

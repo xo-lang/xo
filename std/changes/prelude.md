@@ -11,6 +11,17 @@
 - Timing: none (a correctness fix)
 - Shipped in: not yet released
 
+## 2026-12-10: fix: Stdio.write returns the write's error (task #1916)
+
+- Kind: fix
+- Commit: this push
+- Found by: GitHub xo-lang/xo#6 (an outside report, windows/amd64): with a read-only stdout handle, `Stdio.write` returned Ok
+- Go reference: std/rt caps.go's realStdio.write, os.Stdout.Write's error
+- Change: the native `Stdio.write` only added to print's buffer and never saw a write fail, on every native target. It now writes out what print buffered, then its bytes, at once, and returns `IoErr.Io("write /dev/stdout: ...")` (the system's text, first letter in lower case) for the first write that fails. print and println still buffer and ignore errors; a program calling `write` many times makes one system call each, as Go's os.Stdout.Write does
+- Test: internal/arm64 TestStdioWriteError (testdata/stdiowrite: a writable pipe gets the buffered text and the line in order, Ok; a read-only stdout is Err and exit 1; fails at the base)
+- Timing: none (a correctness fix; each write is now one system call)
+- Shipped in: not yet released
+
 ## 2026-12-09: perf: View.at and View.get index without an overflow check (task #1884)
 
 - Kind: perf

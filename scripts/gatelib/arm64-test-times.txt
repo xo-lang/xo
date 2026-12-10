@@ -68,6 +68,7 @@
 42 TestReleaseSymbols
 40 TestListenTwiceFails
 40 TestPassesChangedCacheReused
+40 TestStdioWriteError
 40 TestWindowsPDBObjCheck
 32 TestBackendCacheCalleeSummary
 32 TestHeapGuard

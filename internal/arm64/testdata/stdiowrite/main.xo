@@ -1,0 +1,10 @@
+fn main(os: Os) uses (stdio, proc) {
+  os.stdio.print("buffered ")
+  match os.stdio.write(b"hello\n") {
+    Ok(_) => os.stdio.eprintln("Stdio.write returned Ok")
+    Err(e) => {
+      os.stdio.eprintln("Stdio.write returned Err: ${e}")
+      os.proc.exit(1)
+    }
+  }
+}
