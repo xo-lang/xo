@@ -30,6 +30,8 @@ struct DocModule {
   constants: List[Item] = []
   types: List[Item] = []
   functions: List[Item] = []
+  /// the declarations not shown: not pub, without --all
+  hidden: Int = 0
 }
 
 fn run_doc(os: Os, ctx: Ctx, args: List[Str]) -> Int {
@@ -252,9 +254,17 @@ fn build_doc(c: check.Checker, m: Int, all: Bool) -> DocModule {
   var out = DocModule{module: c.mods[m].path}
   var types: Map[Str, Int] = {}
   var methods: List[Item] = []
-  // a std declaration file writes no `pub`: all of it is the module's API
-  let std_decls = c.mods[m].is_std && c.mods[m].path.starts_with("std/")
-  for d in surface(c, m, all || std_decls) {
+  // a std declaration file writes no `pub`: all of it is the module's
+  // API, except in a module merged with its implementation (decision
+  // 0588, std/merged.txt), whose API is its `pub` items as the checker's
+  // exports_all has it (task #1919, xo-lang/xo#9: `xo doc std/png`
+  // listed 83 declarations that are not pub beside its 6 pub items)
+  let std_decls = c.mods[m].is_std && c.mods[m].path.starts_with("std/") && !c.mods[m].merged
+  let shown = surface(c, m, all || std_decls)
+  if !all && !std_decls {
+    out.hidden = surface(c, m, true).len() - shown.len()
+  }
+  for d in shown {
     let it = Item{def: d, examples: examples(d.doc)}
     if d.kind == "const" {
       out.constants.push(it)
@@ -341,7 +351,11 @@ fn markdown(d: DocModule) -> Str {
   let n = d.constants.len() + d.types.len() + d.functions.len()
   if n == 0 {
     b.write("\nNo exported declarations.\n")
-  } else {
+  }
+  if d.hidden > 0 {
+    b.write("\n${d.hidden} declarations that are not pub are not shown (`xo doc --all` shows them).\n")
+  }
+  if n > 0 {
     b.write("\n## Index\n\n")
     index(b, d.constants, "const")
     index(b, d.types, "type")

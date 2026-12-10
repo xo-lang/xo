@@ -169,3 +169,12 @@ Item 7's rest, built as the design note above planned (landed in 643adbd9):
   module preload took `Chan.new` for the runtime module chan.xo. A
   capitalized first segment names a type now, never a module, and module
   files are matched by listing their directory, exact case.
+
+## Amendment (2026-12-10, task #1919)
+
+Item 4 holds for a std module that is a declaration file. A module
+merged with its implementation (decision 0588, std/merged.txt) writes
+`pub`, and the checker exports only those items (check exports_all), so
+`xo doc` shows only them too: `xo doc std/png` had listed 83 internal
+helpers before its 6 pub items (xo-lang/xo#9). Every module's doc says
+how many declarations that are not `pub` it hides; `--all` shows them.
