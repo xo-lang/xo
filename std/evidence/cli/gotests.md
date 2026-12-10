@@ -1,11 +1,11 @@
 kind: gotests
 module: cli
 result: pass
-commit: c8d39f952
-source: 4ba751e4a9898878f24bae34f1b1780bcaf3300f77cc8ad8eab6e3e3cef4112c
+commit: d982b9b15
+source: b661890cf975769c618b42afafe8010b707260ab73a8a0dd931db0ff7d8aef37
 date: 2026-12-10
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 2" cli
+host: linux/arm64 host 3
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 3" cli
 measure: 5 cases from 1 table of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/cli/gotests/go) and the module (std/evidence/cli/gotests/main.xo), every result equal, error text included.
