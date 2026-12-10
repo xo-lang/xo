@@ -1305,6 +1305,16 @@ and each rotation run posts its list (`racelong.units`), from which `xw
 racecov` names the units racelong has never run per arch.
 Last verified: 2026-12-10.
 
+A scheduled (not release) ctier run checks before each step (task
+#1911) and queues no more when its chain's cancel file
+`~/xo-lead/locks/cancel/ctier-SHORT` exists (a step's own lease is
+`ctier-SHORT-STEP`: cancel both to end the step now and the chain),
+when runs.tsv has a passed run at a commit containing this one, or when
+the commit is over CTIER_STALE_H (12; 0 off) hours old and origin/main
+has moved. It logs `ctier: stopped before step U: WHY`, posts an xw
+`ctier.stop` event (subject SHORT, step, why) and ends rc 75: no
+verdict, no bisect. Last verified: 2026-12-10.
+
 A module reaches Proven with evidence files under
 `std/evidence/MODULE/` (race, stress, fuzz, review), each with a header
 naming its commit and the module's source hash.
