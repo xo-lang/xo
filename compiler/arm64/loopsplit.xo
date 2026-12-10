@@ -267,8 +267,23 @@ fn (var g: G) split_candidate(var tried: List[Int]) -> List[Bool] {
 fn (var g: G) split_loop(body: List[Bool], h: Int, first: SplitFirst, var sl: SplitLive) -> Bool {
   let order = g.hot + g.cold
   var edges: List[FEdge] = []
+  // the pads of the rt.landing branches in the loop (a jump's second
+  // target, outside the loop): exits that no fault takes (decision 0085)
+  var pad_exits: List[(Int, Int)] = []
   for b in order {
-    for t in g.real_succs(b) {
+    var ts = g.real_succs(b)
+    if body[b] {
+      let k = g.term_at(b)
+      if k >= 0 && g.blocks[b].insts[k].kind == K_JUMP {
+        for t in g.blocks[b].insts[k].targets[1..] {
+          if !body[t] && !ts.contains(t) {
+            ts.push(t)
+            pad_exits.push((b, t))
+          }
+        }
+      }
+    }
+    for t in ts {
       if body[b] != body[t] {
         var dup = false
         for e in edges {
@@ -286,7 +301,7 @@ fn (var g: G) split_loop(body: List[Bool], h: Int, first: SplitFirst, var sl: Sp
   // overflow faults and was never split)
   var hot_edges = 0
   for e in edges {
-    if e.kind == 1 || !g.blocks[e.to].faults {
+    if (e.kind == 1 || !g.blocks[e.to].faults) && !pad_exits.contains((e.from, e.to)) {
       hot_edges += 1
     }
   }
@@ -375,11 +390,12 @@ fn (var g: G) split_loop(body: List[Bool], h: Int, first: SplitFirst, var sl: Sp
       if inst.pad >= 0 {
         pads.push(g.pad_of(inst.pad))
       }
-      if inst.kind == K_JUMP {
-        for t in inst.targets[1..] {
-          pads.push(t)
-        }
-      }
+      // (a jump's second target, the pad of an rt.landing branch, is an
+      // exit edge above, its block copying the inside names out: no
+      // fault enters a pad through it (decision 0085), and the
+      // instruction that does fault, a call, has its pad here; task
+      // #1938: kept one name, std/region's fill loop reloaded its
+      // builder from a slot for the pad of checks inlined away)
     }
     for pb in pads {
       let pk = if pb >= 0 && pb < idx.len() { idx[pb] } else { -1 }
