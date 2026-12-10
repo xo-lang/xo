@@ -1,12 +1,12 @@
 kind: review
 module: gguf
 result: pass
-commit: a75a949b3a
-source: e7e1dc2d05b91be8abcb63bc2c228651729e02e9ff43536f93c948189b376887
-date: 2026-11-23
+commit: c39bf2e3b5
+source: 093807e1187b6f004c80ff2a8164305a3710f106c4293d90591c68d3011ef4b1
+date: 2026-12-10
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 and linux/amd64 (fuzz)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
-measure: 8 llama.cpp/ggml advisories read (CVE-2026-27940, CVE-2025-53630, CVE-2024-25664 to 25668, CVE-2024-21825, CVE-2024-23496, CVE-2024-32878; 2026-11-23); 1 input a peer controls (a model file: header, metadata, tensor table), every count and length bounded by the bytes left before anything is allocated or read; 3 defects found and fixed (F0: hostile lengths, alignments, shapes and offsets faulted with an integer overflow; F1: a table of unknown types sized in n^2 steps; F2: 10 kinds of file ggml refuses were loaded (the tenth, a metadata array of arrays, from the second read), a parser differential); 0 fault sites reachable from a file; 0 insecure defaults
+measure: 8 llama.cpp/ggml advisories read (CVE-2026-27940, CVE-2025-53630, CVE-2024-25664 to 25668, CVE-2024-21825, CVE-2024-23496, CVE-2024-32878; 2026-11-23); 1 input a peer controls (a model file: header, metadata, tensor table), every count and length bounded by the bytes left before anything is allocated or read; 3 defects found and fixed (F0: hostile lengths, alignments, shapes and offsets faulted with an integer overflow; F1: a table of unknown types sized in n^2 steps; F2: 10 kinds of file ggml refuses were loaded (the tenth, a metadata array of arrays, from the second read), a parser differential); 0 fault sites reachable from a file; 0 insecure defaults; refresh 2026-12-10: 18 changed lines read (Q8_1 36 bytes a block, File.data_start, an empty array of an unknown element type refused), 0 new findings
 
 Security review of std/gguf (std/gguf.xo) against
 knowledgebase/infrastructure/std-security-checklist.md (decision 0616),
@@ -129,6 +129,33 @@ are errors" (array of arrays: loaded before, refused now; 14 cases).
 - Alignment 32 when the file has none, as ggml.
 - No option weakens a check; there is no size limit beyond the file's
   own length (a program bounds the file it opens).
+
+## Refresh 2026-12-10
+
+Changes since a75a949b3a read against the checklist (task #1930, batch 4):
+c2d21b9076 (Q8_1 is 36 bytes a block, as ggml's block_q8_1, and the
+fuzz reference moved to gguf-parser-go v0.28.4), 9220a72e8c
+(File.data_start(), the tensor table's end rounded up to the alignment)
+and e6ed011ced (an array whose element type is not a value type is
+refused before its count, as gguf.cpp; fuzzrot seed 404).
+
+- Bounds (section 4): data_start is the round up load already made for
+  the data's start (`(at + alignment - 1) / alignment * alignment`,
+  refused when past the file's length), stored and returned unchanged; a
+  caller reads at data_start plus a tensor's offset, both inside the
+  file, and the getter adds no fault site. kind_info's Q8_1 entry is a
+  constant; a tensor of n blocks is sized n * 36 instead of n * 40, and
+  the size arithmetic is the checked multiply and divide already
+  reviewed.
+- Input (section 2): the element type check refuses a value that is not
+  one of the 13 value types before the count is read, so a hostile empty
+  array allocates nothing; ggml and gguf-parser-go refuse the same
+  files. Tests: gguf's refusal table (empty array of type 65545) and
+  seed 404.
+- No new `!` unwrap, no new allocation sized by input, no insecure
+  default.
+
+No new finding. Result stays pass.
 
 ## Sign-off
 
