@@ -2042,8 +2042,9 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   on pass2 and its --status why ends "no overflow: timing lane arm64
   refuses -max N ..."; offload-gate.sh runs a gate heavyd placed there
   (OFFGATE_IN_LEASE), and host 1's disk caps are unchanged. A moved run finds its caller's files: offload.sh --put
-  records each file in a puts ledger (~/xo-lead/locks/puts/PGID, the
-  caller's process group, kept a day), and a run heavyd started on
+  records each file in a puts ledger (~/xo-lead/locks/puts/PGID-START, the
+  caller's process group and its leader's start time, so a reused group
+  id starts a new ledger, task #1900; kept a day), and a run heavyd started on
   another host than OFFLOAD_ENV first puts every recorded file of that
   caller to the new host (the last put to each host path), each git bundle after a
   top-up bundle of the prerequisite commits that host lacks (fetched

@@ -1,6 +1,6 @@
 # Sequential gates from one shell shared a puts ledger
 
-Status: Observed (2026-12-05, task #1531; 2026-12-06, task #1622)
+Status: Observed (2026-12-05, task #1531; 2026-12-06, task #1622; 2026-12-09, task #1900)
 
 Symptom: a gate rerouted to another host failed rc 4 before any step ran,
 with "offload.sh: moved run: ... which the caller put to ... is gone"
@@ -26,3 +26,12 @@ sp-fuzzrot-ui.bundle, which that run had removed at its end. Fix:
 stdproven-offload.sh calls it before removing its bundle. Any caller that
 removes a put file once its run ended should do the same. Test:
 scripts/lead/offload_overflow_test.sh "forgotten put" cases.
+
+Observed again 2026-12-09 (task #1900, xo-lang-1's l1-1872-dump2): a
+put and its run in one Bash call, which heavyd moved, replayed
+golden-trace.sh's goldtrace.bundle from an earlier, unrelated caller and
+stopped rc 4. The two callers had the same process group id: the system
+had reused it, and the earlier ledger file (kept a day) was still there.
+Fix: the ledger key is the group id plus its leader's start time
+(`puts_pg`, `PGID-START`), so a reused id gets a new ledger. Test:
+scripts/lead/offload_overflow_test.sh "reused group id" cases.
