@@ -628,7 +628,7 @@ fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! c
   // to scan.
   var by_name: Map[Str, Int] = {}
   var by_short: Map[Str, Int] = {}
-  for k in 0..root.flags.len() {
+  for _ in 0..root.flags.len() {
     vals.push(empty_val())
   }
   if root.flags.len() > 8 {
