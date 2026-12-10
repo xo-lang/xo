@@ -168,7 +168,10 @@ fn (var p: Parser) parse_simple_stmt() -> Stmt {
       var value: Expr? = None
       if !(p.tok.kind is Newline | RBrace | RParen | RBrack | Eof | Comma) {
         let v = p.parse_expr()
-        if p.at(Kind.Comma) && !p.bad {
+        // a `,` that ends its line is Rust's arm separator, `None =>
+        // return 0,` (match arms report it, XO0169), not Go's `return
+        // a, b`, whose values share the line (GitHub xo-lang/xo#3)
+        if p.at(Kind.Comma) && !p.bad && !(p.peek(1).kind is Newline | RBrace | Eof) && p.peek(1).span.start.line == p.tok.span.start.line {
           value = Some(p.foreign_return_list(v))
         } else {
           value = Some(v)

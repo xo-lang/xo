@@ -178,6 +178,18 @@ test "signature mode allows bodiless functions" {
   expect(parse_file(b"t.xo", b"fn len() -> Int\n", true).diags.is_empty()) == true
 }
 
+// GitHub xo-lang/xo#3: Rust's `,` after a `return` arm read the next
+// arm's pattern as Go's `return zero, err`, then four follow-on errors.
+// A `,` that ends its line is the arm separator; Go's habit keeps its
+// values on one line.
+test "a comma after a return arm is the arm separator, not Go's return list" {
+  let r = parse("fn f(x: Int?) -> Int {\n  match x {\n    None => return 0,\n    Some(n) => n\n  }\n}\n")
+  expect(r.hard) == false
+  expect(r.diags.map(fn(d) { d.code })) == ["XO0169"]
+  let go = parse("fn g() -> (Int, Int) {\n  return 1, 2\n}\n")
+  expect(go.diags.map(fn(d) { d.code })) == ["XO0177"]
+}
+
 test "habits of other languages are soft errors with the Xo form recovered" {
   // Go's `x := 1` with a later assignment becomes a `var`.
   let r = parse("fn f() {\n  x := 1\n  x = 2\n}\n")

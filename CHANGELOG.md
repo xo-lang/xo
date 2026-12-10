@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (parser, task #1913, GitHub xo-lang/xo#3): a `,` after a `return` match arm (`None => return 0,`, Rust's arm separator) is XO0169 with its remove-`,` fix; it was read as Go's `return zero, err` with the next arm's pattern (XO0177 and four follow-on errors). Go's `return a, b` on one line is still XO0177.
 - Perf (native backends, task #1872): `Float32.from_bits(x).to_bits()` after inlining takes x's own bits on from_bits' fast path, without widening to a double and back (std/quant's FP8 decode), also where the decode's join first tests a fault landing (bench/perf/quant's decode loops, which own their bytes: decode_e4m3 B/A 0.924 on host 1); `XO_PASSES=-f32_bits` turns it off.
 - Perf (native backends, task #1888): a combined byte load at an index that cannot be negative (std/region's readers, `b[o] | b[o + 1] << 8 | ...` with `o = i & mask`) checks only its last byte against the length, one compare and branch fewer per read: bench/perf/region scalar B/A 0.936 on host 1.
 - Fix (std/http, std/grpc, task #1880): an HTTP/2 client streaming a request body could hang for good, rarely (std/grpc's client stream test: about 1 run in 9,000, 1 in 100 with busy CPUs): the wake for the body's last piece was lost when it came just before the connection's read started to wait. Present since v0.36.0.
