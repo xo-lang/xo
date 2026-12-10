@@ -112,8 +112,8 @@ class TestPrompts(unittest.TestCase):
                 if kind in c.ARMS:
                     self.assertIn("At most 7 runs", text)
                 if kind.startswith("xo"):
-                    self.assertIn("# Xo Language Specification (Core)", text)
-                    self.assertIn("# Xo Standard Library and Prelude", text)
+                    self.assertIn("# Xo language specification (core)", text)
+                    self.assertIn("# Xo standard library and prelude", text)
 
     def test_parse_files(self):
         reply = ("intro\n" + block("a.go", "package a\n") + "between\n"

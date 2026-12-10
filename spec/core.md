@@ -1,4 +1,4 @@
-# Xo Language Specification (Core)
+# Xo language specification (core)
 
 Status: draft 0.61 (2026-12-08; 0.60 tagged as toolchain v0.60.0, decision 0089)
 Edition: preview (the only edition before 1.0, decision 0155)

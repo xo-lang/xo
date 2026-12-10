@@ -1,4 +1,4 @@
-# Xo Conventions
+# Xo conventions
 
 Status: approved (2026-11-05)
 

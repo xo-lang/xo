@@ -1,4 +1,4 @@
-# Xo Standard Library and Prelude
+# Xo standard library and prelude
 
 Status: draft 0.61 (2026-12-08; the same draft number as `spec/core.md`, decision 0089)
 Companion to `spec/core.md`.
