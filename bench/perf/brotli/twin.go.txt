@@ -42,7 +42,8 @@ func main() {
 	if w == "chunk1" || w == "chunk4k" || w == "chunkall" {
 		s := streams["text"]
 		step := map[string]int{"chunk1": 1, "chunk4k": 4096, "chunkall": len(s)}[w]
-		for i := 0; i < 200; i++ {
+		reps := map[string]int{"chunk1": 5, "chunk4k": 50, "chunkall": 200}[w]
+		for i := 0; i < reps; i++ {
 			out, err := io.ReadAll(brotli.NewReader(&stepped{b: s, n: step}))
 			if err != nil {
 				fmt.Println(err)

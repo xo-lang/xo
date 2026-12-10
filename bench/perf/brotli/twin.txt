@@ -1,9 +1,12 @@
-# twincheck: brotli: decode workloads text, html, mixed (Go: andybalholm/brotli v1.2.2's Reader through io.ReadAll) and encode workloads enc1, enc6, enc11 (its Writer at those levels); none is the setup alone.
+# twincheck: brotli: decode workloads text, html, mixed (Go: andybalholm/brotli v1.2.2's Reader through io.ReadAll), the text stream through a Decompressor in 1-byte, 4 KiB or all-at-once writes (chunk1, chunk4k, chunkall; 5, 50 and 200 decodes), and encode workloads enc1, enc6, enc11 (its Writer at those levels); none is the setup alone.
 require github.com/andybalholm/brotli v1.2.2
 - - none
 - - text
 - - html
 - - mixed
+- - chunk1
+- - chunk4k
+- - chunkall
 - - enc1
 - - enc6
 - - enc11

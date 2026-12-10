@@ -40,8 +40,9 @@ fn main(os: Os) uses stdio, env {
     // the same stream through a Decompressor in writes of one byte, 4 KiB
     // or all at once: a resumed command must cost no more than a fresh one
     let step = if w == "chunk1" { 1 } else if w == "chunk4k" { 4096 } else { s.len() }
+    let reps = if w == "chunk1" { 5 } else if w == "chunk4k" { 50 } else { 200 }
     var i = 0
-    while i < 200 {
+    while i < reps {
       var z = brotli.decompressor()
       var out = BytesBuilder.new()
       var at = 0
