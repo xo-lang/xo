@@ -475,7 +475,7 @@ pub fn conn(h: Int, pd: Int) -> Int {
   if cs.is_empty() {
     return 0
   }
-  let now = sysio.real_ns() / 1000000000
+  let now = fxrec.tls_now()
   let keys = tlsticket.rotate(st.keys, now, fxrec.rand_bytes(32))
   if keys.len() != st.keys.len() || keys[0].created != st.keys[0].created {
     st.keys = keys
@@ -530,7 +530,7 @@ pub fn conn_cfg(certs: List[Cert], alpn: List[Str], client_auth: Int, roots: Lis
 /// (tls13srv.AUTH_*) and its roots, Go's versions, suites and curves,
 /// the verify hooks and GetCertificate; ticket keys of its own.
 pub fn conf_of(certs: List[Cert], alpn: List[Str], client_auth: Int, roots: List[x509.Cert], min_v: Int, max_v: Int, suites: List[Int], curves: List[Int], vpeer: (fn(List[Bytes], List[List[Bytes]]) -> Str uses sync)?, vconn: (fn(tlsneg.Negotiated) -> Str uses sync)?, get_cert: (fn(tlsneg.HelloInfo) -> tlsneg.Chain uses sync)?, key_log: (fn(Str, Bytes, Bytes) -> Str uses sync)?, tickets: List[tlsticket.Key], own_tickets: Bool, ech_keys: List[tlsech.Key] = [], ech_hook: (fn(tlsneg.HelloInfo) -> (List[tlsech.Key], Str))? = None) -> tls13srv.Conf {
-  let now = sysio.real_ns() / 1000000000
+  let now = fxrec.tls_now()
   var cf = if certs.is_empty() { tls13srv.conf([], b"") } else { tls13srv.conf(certs[0].certs, certs[0].key) }
   if !certs.is_empty() {
     // decision 0644 T10

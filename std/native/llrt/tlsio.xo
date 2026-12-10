@@ -18,7 +18,6 @@ use native/llrt/poll
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/sock
-use native/llrt/sysio
 use native/llrt/tasks
 use native/llrt/tls12
 use native/llrt/tls13
@@ -424,7 +423,7 @@ pub fn fake_verify(roots: Int, ders: List[Bytes], host: Str) -> Str {
       }
     }
     let name = fake_name(data, host)
-    let why = tls13.chain_text(certs[0], certs[1..certs.len()], rootc, if data.verify == VERIFY_CHAIN { "" } else { name }, sysio.real_ns() / 1000000000)
+    let why = tls13.chain_text(certs[0], certs[1..certs.len()], rootc, if data.verify == VERIFY_CHAIN { "" } else { name }, fxrec.tls_now())
     if !why.is_empty() {
       return why
     }
@@ -550,7 +549,7 @@ pub fn client_conf(host: Str, roots: Int, protos: List[Str], verify: Int, ccerts
   if name.len() >= 2 && name.starts_with("[") && name.ends_with("]") {
     name = raw.str_slice(name, 1, name.len() - 1)
   }
-  var cf = tls13.conf(name, certs, sysio.real_ns() / 1000000000)
+  var cf = tls13.conf(name, certs, fxrec.tls_now())
   cf.apple_svc = apple
   // Go's texts show the time in time.Local, found only when a
   // verification fails (tls13.zone_of: a readlink and the zone's lookup

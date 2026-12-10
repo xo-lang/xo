@@ -924,6 +924,22 @@ pub fn clock_now() -> Int {
   t
 }
 
+/// The wall clock in Unix seconds that TLS reads (a client's ticket age
+/// and certificate time, a server's ticket keys and ages), never the
+/// virtual clock: recorded and replayed as `tls.now` (task #1908: an
+/// unrecorded read put a ticket age a second apart in a replay under
+/// load, and the replayed handshake diverged from the recorded bytes).
+pub fn tls_now() -> Int {
+  if replaying() {
+    return r_int(next("tls.now", "", ""))
+  }
+  let t = sysio.real_ns() / 1000000000
+  if keeping() {
+    add("tls.now", "", "${t}", "")
+  }
+  t
+}
+
 /// The monotonic clock for the runtime's own decisions that the program
 /// sees the outcome of (the HTTP client's pool: whether an idle
 /// connection is still fresh, whether its ping is due, how long to

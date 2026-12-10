@@ -1,3 +1,17 @@
+## 2026-12-10: fix: a recorded TLS resumption replays its clock (task #1908)
+
+- Kind: fix
+- Commit: this push
+- Found by: TestRecordReplayNativeGoldens/tls_resume diverged in about 1
+  run in 2 with the goldens in parallel: the client's ticket age and the
+  server's ticket keys read the wall clock unrecorded, so a replay in
+  another second sent a ClientHello the recorded server bytes did not
+  answer. Both now read it through a recorded `tls.now` effect
+  (fxrec.tls_now)
+- Test: cmd/xo TestRecordReplayTlsResumeClock (a 2 s sleep between the
+  connections; diverges at the base, identical with the fix)
+- Shipped in: not yet released
+
 ## 2026-12-08: fix: the client sends Go's SNI for IPv6 zone names and trailing dots (task #1710)
 
 - Kind: fix
