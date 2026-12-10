@@ -99,15 +99,18 @@ pub fn (r: Region) view[T: Packed](offset: Int, count: Int) -> View[T] {
 /// The byte at i. A fault outside r.
 pub fn (r: Region) u8(i: Int) -> UInt8 {
   r.check(i, 1)
-  let at = r.base + i
+  // the accessors' size - w and base + i cannot overflow (a size is not
+  // negative, i is checked below it, and base + size is an offset in the
+  // file), so they wrap: no overflow branch per read (task #1888)
+  let at = r.base.wrapping_add(i)
   r.chunks[at >> SHIFT][at & MASK]
 }
 
 /// The little endian unsigned 16 bit value at byte i (unaligned). A
 /// fault outside r. u32_le, u64_le, i32_le, f32_le and f64_le likewise.
 pub fn (r: Region) u16_le(i: Int) -> Int {
-  if i >= 0 && i <= r.size - 2 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(2) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 2 {
       let b = r.chunks[at >> SHIFT]
@@ -124,8 +127,8 @@ fn (r: Region) u16_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) u32_le(i: Int) -> Int {
-  if i >= 0 && i <= r.size - 4 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(4) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 4 {
       let b = r.chunks[at >> SHIFT]
@@ -143,8 +146,8 @@ fn (r: Region) u32_le_slow(i: Int) -> Int {
 
 /// The 64 bits at byte i as an Int (a value from 2^63 up is negative).
 pub fn (r: Region) u64_le(i: Int) -> Int {
-  if i >= 0 && i <= r.size - 8 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(8) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 8 {
       let b = r.chunks[at >> SHIFT]
@@ -161,8 +164,8 @@ fn (r: Region) u64_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) i32_le(i: Int) -> Int {
-  if i >= 0 && i <= r.size - 4 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(4) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 4 {
       let b = r.chunks[at >> SHIFT]
@@ -179,8 +182,8 @@ fn (r: Region) i32_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) f32_le(i: Int) -> Float32 {
-  if i >= 0 && i <= r.size - 4 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(4) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 4 {
       let b = r.chunks[at >> SHIFT]
@@ -197,8 +200,8 @@ fn (r: Region) f32_le_slow(i: Int) -> Float32 {
 }
 
 pub fn (r: Region) f64_le(i: Int) -> Float {
-  if i >= 0 && i <= r.size - 8 {
-    let at = r.base + i
+  if i >= 0 && i <= r.size.wrapping_sub(8) {
+    let at = r.base.wrapping_add(i)
     let o = at & MASK
     if o <= CHUNK - 8 {
       let b = r.chunks[at >> SHIFT]

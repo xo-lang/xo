@@ -1,0 +1,32 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a Region's fixed
+// width reads carry no overflow branch (task #1888). Their bounds test
+// `i <= r.size - 4` and the address `r.base + i` cannot overflow (a size
+// is not negative, i is below it, base + size is a file offset), so both
+// wrap; before, each read of a scalar decode loop paid two checked
+// operations (a subs or adds and a b.vs to the fault).
+use std/region
+
+pub fn sum32(r: region.Region, n: Int) -> Int {
+  // the fast path's address, base + i, is a plain add into the piece's
+  // mask, and the bound size - 4 a plain sub (a read across pieces still
+  // checks, in u32_le_slow)
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+\n\tand x[0-9]+, x[0-9]+, #1073741823\n" "\tsub x[0-9]+, x[0-9]+, #4\n" "ldr w"
+  // the loop's own sum and offset wrap, so a b.vs left is region's
+  var s = 0
+  for i in 0..n {
+    s = s.wrapping_add(r.u32_le(i.wrapping_mul(4)))
+  }
+  s
+}
+
+fn main(os: Os) uses (fs, stdio) {
+  var b = BytesBuilder.with_capacity(64)
+  for i in 0..64 {
+    b.write_byte(UInt8(i))
+  }
+  let path = "regionread.tmp"
+  os.fs.write(path, b.freeze()).or_fault("write")
+  let r = region.map(os.fs, path).or_fault("map")
+  os.stdio.println("${sum32(r, 16)}")
+  os.fs.remove(path).or_fault("remove")
+}

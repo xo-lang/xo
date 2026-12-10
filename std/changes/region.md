@@ -1,5 +1,16 @@
 # std/region changes
 
+## 2026-12-10: perf: the readers' bounds test and address carry no overflow branch (task #1888)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1888 (ds-2, bench/perf/region scalar 1.10 times Go on the Mac at deafb1c279)
+- Go reference: encoding/binary's LittleEndian getters, which have no overflow checks
+- Change: `u8` and `u16_le` to `f64_le` compute `r.size - w` and `r.base + i` with wrapping arithmetic: a size is not negative, `i` is checked below it, and base plus size is an offset in the file, so neither can overflow, and each read no longer pays a checked subtract, a checked add and their `b.vs` branches
+- Measured: no measurable change. Host 1 `xo bench --ab` of bench/perf/region scalar (base against this change, 6 rounds): wall_ms 71.37 to 70.64, B/A 0.99 (95% interval 0.952 to 1.041). The loop's remaining cost is elsewhere: it reloads its bound and sum from stack slots each element
+- Test: test/codegen/regionread (a loop of `u32_le` reads: the address is a plain `add` into the piece mask and the bound a plain `sub`; a read across pieces still checks)
+- Shipped in: not yet released
+
 ## 2026-12-08: test: a Go-reference property (task #1833)
 
 - Kind: test
