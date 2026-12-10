@@ -2560,10 +2560,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     marks it started, once; offload-gate.sh then marks gate on every run
     in the worktree, and pushq.sh marks the push for PUSHQ_TASK or the
     bound task. `pushq.sh WT --gated --done ID` (or `--docs --done ID`)
-    marks the push and then done; on a bug task it needs the diagnosis
-    tool, `--tool NAME` or `PUSHQ_TOOL=NAME` ("none, WHY" when none
-    helped), passed to `xw task done` as "tool: NAME", and refuses the
-    push (exit 2) without it (#405; tested by pushq_done_tool_test.sh).
+    marks the push and then done; on a bug task, or a perf task (its
+    `symptom (perf)` line in `xw task show`, else a title word as xw's
+    symptom_of reads it; the tasks xw's no-tool-line alert covers, #1940),
+    it needs the diagnosis tool, `--tool NAME` or `PUSHQ_TOOL=NAME`
+    ("none, WHY" when none helped), passed to `xw task done` as "tool:
+    NAME", and refuses the push (exit 2) without it (#405; tested by
+    pushq_done_tool_test.sh). Last verified: 2026-12-10.
     A bug fix proven by a test that already existed and failed before
     the fix (no test file in its commit) adds `--test NAME`
     (`PUSHQ_TEST`), or `xw task done ID "tool: X; test: NAME"`: the note
