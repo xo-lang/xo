@@ -1003,7 +1003,7 @@ fn read_context_map(var d: Dec, size: Int) -> (Int, List[Int]) ! BrotliErr {
       Err(e) => {
         if e.msg == SUSPEND {
           memo_load(d)
-          return Err(BrotliErr{msg: SUSPEND})
+          return Err(BrotliErr{msg: SUSPEND_KEEP})
         }
         return Err(e)
       }
@@ -1014,13 +1014,14 @@ fn read_context_map(var d: Dec, size: Int) -> (Int, List[Int]) ! BrotliErr {
       d.cm_map[d.cm_index] = code - d.cm_max_rle
       d.cm_index += 1
     } else {
-      memo_save(d)
+      // no memo here: the loop's is before the symbol, so a retry reads
+      // the symbol and its extra bits again, not extra bits alone
       let extra = match read_bits(d, code) {
         Ok(v) => v
         Err(e) => {
           if e.msg == SUSPEND {
             memo_load(d)
-            return Err(BrotliErr{msg: SUSPEND})
+            return Err(BrotliErr{msg: SUSPEND_KEEP})
           }
           return Err(e)
         }
@@ -1038,7 +1039,7 @@ fn read_context_map(var d: Dec, size: Int) -> (Int, List[Int]) ! BrotliErr {
     Err(e) => {
       if e.msg == SUSPEND {
         memo_load(d)
-        return Err(BrotliErr{msg: SUSPEND})
+        return Err(BrotliErr{msg: SUSPEND_KEEP})
       }
       return Err(e)
     }
