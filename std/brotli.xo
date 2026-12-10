@@ -239,6 +239,12 @@ fn checkpoint(var d: Dec) -> Dec {
 /// Back to snap after a SUSPEND: the ring bytes the meta-block wrote put
 /// back, its output dropped, and the bits read again from snap's bitpos.
 fn restore(var d: Dec, snap: Dec) {
+  // a rollback while the command loop is running would mean the loop wrote
+  // ring bytes and lost its place: the header is the only phase that rolls
+  // back, and it does not touch the ring (task #1939)
+  if d.mb_state != 0 {
+    fault("brotli: rollback inside the command loop")
+  }
   var ring = d.ring
   d.ring = []
   let huff = d.huff
@@ -1206,8 +1212,9 @@ fn meta_block(var d: Dec) -> Bool ! BrotliErr {
       } else {
         read_meta_block_header(d)?
         ensure_ring_buffer(d)
-        save_undo(d)
-        // the commands resume here after a write that ran out of input
+        // no undo copy: the ring is only written from here on, and a
+        // command loop that runs out of input resumes where it stopped
+        // instead of rolling the meta-block back, so nothing to save
         d.mb_state = 1
         process_commands(d)?
         d.mb_state = 0
