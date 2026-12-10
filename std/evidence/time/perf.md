@@ -1,24 +1,23 @@
 kind: perf
 module: time
 result: pass
-commit: cde48f697
-source: b179c89e3ae58e0d68d5883cdb26c3b8a7f2a8b8c5ac3ea5e505915154dfd398
-date: 2026-11-14
-host: linux/arm64
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64" time
-measure: 10 cases of 2 twin directories, worst Xo / Go 0.952 over the cases above 5 ms (Proven at or under 1.05), 5s
+commit: 4bbdcf201
+source: 8ef1b79fe4e191a4225e49127171b656b4a79a67a7cf2c709c95d678191d7298
+date: 2026-12-09
+host: linux/amd64
+arch: linux/amd64
+replaces: a row from linux/arm64, another machine: not comparable with this one (task #1748)
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" time
+measure: 7 cases of 1 twin directories, worst Xo / Go 0.843 over the cases above 5 ms (Proven at or under 1.05), 13s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/time, bench/perf/timego; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/time, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/time/none (under 5 ms: startup) | 0.6 | 0.5 | 0.716 |
-| bench/perf/time/format | 35.8 | 32.3 | 0.903 |
-| bench/perf/time/parse | 18.3 | 10.0 | 0.547 |
-| bench/perf/time/civil | 22.0 | 8.3 | 0.377 |
-| bench/perf/time/duration | 14.9 | 11.0 | 0.737 |
-| bench/perf/time/format_layout | 35.3 | 24.6 | 0.697 |
-| bench/perf/time/parse_layout | 18.1 | 9.2 | 0.508 |
-| bench/perf/timego/none (under 5 ms: startup) | 0.5 | 0.5 | 0.914 |
-| bench/perf/timego/format | 33.0 | 31.4 | 0.952 |
-| bench/perf/timego/parse | 8.9 | 8.1 | 0.907 |
+| bench/perf/time/none (under 5 ms: startup) | 1.6 | 1.3 | 0.839 |
+| bench/perf/time/format | 39.0 | 32.9 | 0.843 |
+| bench/perf/time/parse | 22.5 | 10.9 | 0.494 |
+| bench/perf/time/civil | 28.4 | 11.5 | 0.399 |
+| bench/perf/time/duration | 17.4 | 14.4 | 0.822 |
+| bench/perf/time/format_layout | 38.6 | 28.0 | 0.724 |
+| bench/perf/time/parse_layout | 22.5 | 9.8 | 0.438 |

@@ -1,12 +1,12 @@
 kind: interop
 module: time
 result: pass
-commit: fce3884ec
-source: 8d4e5b742e506c7622ca1f3b41b3b10d12dfa3920b1873345eff2b46ff9b3018
-date: 2026-12-06
+commit: 4bbdcf201
+source: 8ef1b79fe4e191a4225e49127171b656b4a79a67a7cf2c709c95d678191d7298
+date: 2026-12-09
 host: linux/arm64 host 2
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" time
-measure: Go's time go1.26.11 through internal/goref: 20,000 generated cases of each of 3 reference properties (std/time formats, parses, adds and rounds as Go's time package (task #1431); std/time prints and parses durations as Go's time package (task #1431); std/time truncates and rounds as Go's time package (task #1431)), every answer matched, 5s
+measure: Go's time go1.26.11 through internal/goref: 20,000 generated cases of each of 3 reference properties (std/time formats, parses, adds and rounds as Go's time package (task #1431); std/time prints and parses durations as Go's time package (task #1431); std/time truncates and rounds as Go's time package (task #1431)), every answer matched, 10s
 
 Interop evidence (decision 0769): std/evidence/time/interop/run.sh, the last 40 lines of its output.
 
