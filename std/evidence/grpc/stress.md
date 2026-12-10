@@ -10,6 +10,8 @@ measure: 64 tasks for 30 min on each of arm64,llvm, 0 mismatches, 0 faults, memo
 
 Stress evidence (decision 0616): the program std/evidence/grpc/stress, every result checked against Go's answer, the resident set sampled every 10 s.
 
+Open at da64223f5f (task #1930, lead 2026-12-10): not rerun to a pass, because the load stall is a real bug, xw #1935, and a quiet-host pass would hide it. Reruns fail on a DeadlineExceeded under load (a sum call, task 7 round 13533; a bidi call, task 15 round 156), with no retry, refusal or GOAWAY error since #1924 fixed the retry error.
+
 - arm64: grpc stress: 9888026 rounds by 64 tasks in 30 min, every answer right, rss 293 MB at the mark (median of minutes 5 to 7), 298 MB at the end (median of the last 3 minutes; 2.0%), peak 308 MB, pass, 30m0s
 - llvm: grpc stress: 9395262 rounds by 64 tasks in 30 min, every answer right, rss 307 MB at the mark (median of minutes 5 to 7), 309 MB at the end (median of the last 3 minutes; 0.0%), peak 321 MB, pass, 30m0s
 - arm64 --check=all: grpc stress: 199773 rounds by 64 tasks in 5 min, every answer right, rss not sampled, pass; xo leakcheck: 0 live of 370416412 allocations, 5m0s
