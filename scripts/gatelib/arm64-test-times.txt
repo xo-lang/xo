@@ -80,6 +80,7 @@
 24 TestSharedPack
 22 TestFrontCacheAbsentHelper
 20 TestBackendCacheObjectsAcrossDirs
+20 TestF32ThreadKeepsRcOps
 20 TestFrontCacheMovedBodies
 19 TestTracebackInlined
 18 TestTraceback

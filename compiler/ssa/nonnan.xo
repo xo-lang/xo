@@ -317,8 +317,12 @@ fn thread_widen_edges(var f: Func, j: Int, et: Int, tt: Int, nw: Int, qp: Int, i
       return false
     }
   }
+  // b holds only its branch and dead p == p tests: a fast edge skips b,
+  // so anything else in it (a reference count's release has no uses) would
+  // be skipped on that path (task #1925: binary_codecs' edge reached tt
+  // holding a count the other predecessor did not)
   for v in f.blocks[b].instrs {
-    if v != et && value_uses(f, v) > 0 {
+    if v != et && (value_uses(f, v) > 0 || f.values[v].op != Op.Eq) {
       return false
     }
   }
