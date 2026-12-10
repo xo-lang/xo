@@ -1,7 +1,11 @@
 // std/grpchealth's scaling evidence (decision 0769, task #874): each case
 // times one operation at n, and `stdproven scaling grpchealth` runs it again at
 // 10n. Shapes: n set_serving_status and check calls over n/10
-// services, and n checks of one service.
+// services, and n checks of one service. many_services is timed against
+// its Go twin (twin/), a mutex-guarded map and the same loop, in the
+// same run: at n=400000 its small run took 19 to 51 ms on loaded hosts,
+// too short for the fixed 15x bar (task #1930), so n is 2,500,000 (about
+// 120 ms when quiet) and the twin's growth bar judges it.
 //
 //   main list | main NAME N one|bytes
 
@@ -10,7 +14,7 @@ use std/grpchealth
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("many_services n=400000 guard")
+    os.stdio.println("many_services n=2500000 guard twin")
     os.stdio.println("one_service n=2000000")
     return
   }
