@@ -178,6 +178,13 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
         if e.msg != SUSPEND {
           return fail(z, e)
         }
+        if z.d.mb_state == 1 {
+          // The command loop kept its place: the next write reads on from
+          // the safe point it stopped at, as Go's state machine does, so
+          // there is nothing to roll back and no wait for a large chunk.
+          z.want = 0
+          break
+        }
         restore(z.d, snap)
         let start_byte = snap.bitpos >> 3
         let span = z.d.data.len() - start_byte
@@ -385,6 +392,18 @@ struct Dec {
   distance_code: Int = 0
   distance_context: Int = 0
   copy_length: Int = 0
+  // a Decompressor's place in the command loop, so a write that runs out
+  // of input resumes where it stopped instead of retrying the meta-block
+  // (Go's stateCommandBegin/Inner/PostDecodeLiterals)
+  state: Int = 0
+  insert_left: Int = 0
+  mb_state: Int = 0
+  // the bit reader at the last safe point (Go's bitReaderSaveState)
+  m_bitpos: Int = 0
+  m_acc: Int = 0
+  m_acc_n: Int = 0
+  m_next: Int = 0
+  m_chunk_end: Int = 0
 }
 
 fn zeros(n: Int) -> List[Int] { List[Int].filled(n, 0) }
@@ -434,6 +453,34 @@ fn reload_bits(var d: Dec) {
   d.acc = 0
   d.acc_n = 0
   d.next = d.bitpos >> 3
+}
+
+/// The bit reader at a safe point (Go's bitReaderSaveState): a read that
+/// runs out of input goes back here, so the command or symbol reads again
+/// from its first bit once more input arrives.
+fn memo_save(var d: Dec) {
+  d.m_bitpos = d.bitpos
+  d.m_acc = d.acc
+  d.m_acc_n = d.acc_n
+  d.m_next = d.next
+  d.m_chunk_end = d.chunk_end
+}
+
+fn memo_load(var d: Dec) {
+  d.bitpos = d.m_bitpos
+  d.acc = d.m_acc
+  d.acc_n = d.m_acc_n
+  d.next = d.m_next
+  d.chunk_end = d.m_chunk_end
+}
+
+/// e after the bit reader went back to the safe point when e asks for
+/// more input.
+fn suspend_load(var d: Dec, e: BrotliErr) -> BrotliErr {
+  if e.msg == SUSPEND {
+    memo_load(d)
+  }
+  e
 }
 
 /// Makes the first need_bytes bytes of the input available. Past the
@@ -1125,8 +1172,8 @@ fn decode_stream(var d: Dec) -> () ! BrotliErr {
 
 /// One meta-block; true for the last.
 fn meta_block(var d: Dec) -> Bool ! BrotliErr {
-  d.undo_at = -1
-  while true {
+  if d.mb_state == 0 {
+    d.undo_at = -1
     // decoderStateMetablockBegin
     d.num_block_types = [1, 1, 1]
     d.block_length = [16777216, 16777216, 16777216]
@@ -1151,21 +1198,28 @@ fn meta_block(var d: Dec) -> Bool ! BrotliErr {
         read_meta_block_header(d)?
         ensure_ring_buffer(d)
         save_undo(d)
+        // the commands resume here after a write that ran out of input
+        d.mb_state = 1
         process_commands(d)?
+        d.mb_state = 0
       }
     }
-    // stateMetablockDone
-    if d.remaining < 0 {
-      return Err(brotli_err("BLOCK_LENGTH_2"))
-    }
-    if d.is_last {
-      if !jump_to_byte_boundary(d)? {
-        return Err(brotli_err("PADDING_2"))
-      }
-    }
-    return d.is_last
+  } else {
+    // a command loop the last write left mid-way (Go resumes at
+    // stateCommandBegin/Inner/PostDecodeLiterals, not at the header)
+    process_commands(d)?
+    d.mb_state = 0
   }
-  false
+  // stateMetablockDone
+  if d.remaining < 0 {
+    return Err(brotli_err("BLOCK_LENGTH_2"))
+  }
+  if d.is_last {
+    if !jump_to_byte_boundary(d)? {
+      return Err(brotli_err("PADDING_2"))
+    }
+  }
+  d.is_last
 }
 
 /// After the last meta-block: the ring buffer's rest, and no input after.
@@ -1345,57 +1399,99 @@ fn transform_word(var d: Dec, word_off0: Int, len0: Int, t: Int) -> Int {
 /// ends.
 fn process_commands(var d: Dec) -> () ! BrotliErr {
   while true {
-    if d.block_length[1] == 0 {
-      block_switch(d, 1)?
-      continue
+    if d.state == 0 {
+      // CommandBegin
+      memo_save(d)
+      if d.block_length[1] == 0 {
+        match block_switch(d, 1) {
+          Ok(_) => {}
+          Err(e) => { return Err(suspend_load(d, e)) }
+        }
+        // the switch's bits are spent: a later read must not re-read them
+        memo_save(d)
+      }
+      let cmd = match read_symbol(d, d.cmd_trees[d.block_type_rb[3]]) {
+        Ok(v) => v
+        Err(e) => { return Err(suspend_load(d, e)) }
+      } * 8
+      d.distance_code = Int(CMD_LUT[cmd + 2]) - 1
+      d.distance_context = Int(CMD_LUT[cmd + 3])
+      var insert_len = Int(CMD_LUT[cmd + 4]) | (Int(CMD_LUT[cmd + 5]) << 8)
+      insert_len += match read_bits(d, Int(CMD_LUT[cmd])) {
+        Ok(v) => v
+        Err(e) => { return Err(suspend_load(d, e)) }
+      }
+      d.copy_length = match read_bits(d, Int(CMD_LUT[cmd + 1])) {
+        Ok(v) => v
+        Err(e) => { return Err(suspend_load(d, e)) }
+      } + (Int(CMD_LUT[cmd + 6]) | (Int(CMD_LUT[cmd + 7]) << 8))
+      d.block_length[1] = d.block_length[1] - 1
+      d.insert_left = insert_len
+      if insert_len > 0 {
+        d.remaining -= insert_len
+        d.state = 1
+      } else {
+        d.state = 2
+      }
     }
-    let cmd = read_symbol(d, d.cmd_trees[d.block_type_rb[3]])? * 8
-    d.distance_code = Int(CMD_LUT[cmd + 2]) - 1
-    d.distance_context = Int(CMD_LUT[cmd + 3])
-    var insert_len = Int(CMD_LUT[cmd + 4]) | (Int(CMD_LUT[cmd + 5]) << 8)
-    insert_len += read_bits(d, Int(CMD_LUT[cmd]))?
-    d.copy_length = read_bits(d, Int(CMD_LUT[cmd + 1]))? + (Int(CMD_LUT[cmd + 6]) | (Int(CMD_LUT[cmd + 7]) << 8))
-    d.block_length[1] = d.block_length[1] - 1
-    if insert_len > 0 {
-      d.remaining -= insert_len
-      var i = insert_len
+    if d.state == 1 {
+      // CommandInner: the literals, from where the last write stopped
       var cmap = d.block_type_rb[1] << 6
       var lut = (d.context_modes[d.block_type_rb[1]] & 3) << 9
-      while i > 0 {
+      while d.insert_left > 0 {
+        memo_save(d)
         if d.block_length[0] == 0 {
-          block_switch(d, 0)?
+          match block_switch(d, 0) {
+            Ok(_) => {}
+            Err(e) => { return Err(suspend_load(d, e)) }
+          }
           cmap = d.block_type_rb[1] << 6
           lut = (d.context_modes[d.block_type_rb[1]] & 3) << 9
+          memo_save(d)
         }
         let p1 = Int(d.ring[(d.pos - 1) & d.rb_mask])
         let p2 = Int(d.ring[(d.pos - 2) & d.rb_mask])
         let ctx = Int(CONTEXT_LOOKUP[lut + p1]) | Int(CONTEXT_LOOKUP[lut + 256 + p2])
-        let lit = read_symbol(d, d.lit_trees[d.context_map[cmap + ctx]])?
+        let lit = match read_symbol(d, d.lit_trees[d.context_map[cmap + ctx]]) {
+          Ok(v) => v
+          Err(e) => { return Err(suspend_load(d, e)) }
+        }
         d.ring[d.pos] = UInt8(lit)
         d.block_length[0] = d.block_length[0] - 1
         d.pos += 1
-        i -= 1
+        d.insert_left -= 1
         if d.pos == d.rb_size {
           ring_full(d)?
-          if i == 0 && d.remaining == 0 {
+          if d.insert_left == 0 && d.remaining == 0 {
+            d.state = 0
             return
           }
         }
       }
+      d.state = 2
       if d.remaining <= 0 {
+        d.state = 0
         return
       }
     }
     // CommandPostDecodeLiterals
+    memo_save(d)
     if d.distance_code >= 0 {
       d.distance_context = if d.distance_code != 0 { 0 } else { 1 }
       d.dist_rb_idx -= 1
       d.distance_code = d.dist_rb[d.dist_rb_idx & 3]
     } else {
       if d.block_length[2] == 0 {
-        block_switch(d, 2)?
+        match block_switch(d, 2) {
+          Ok(_) => {}
+          Err(e) => { return Err(suspend_load(d, e)) }
+        }
+        memo_save(d)
       }
-      read_distance(d)?
+      match read_distance(d) {
+        Ok(_) => {}
+        Err(e) => { return Err(suspend_load(d, e)) }
+      }
     }
     if d.max_distance != d.max_backward_distance {
       d.max_distance = if d.pos < d.max_backward_distance { d.pos } else { d.max_backward_distance }
@@ -1419,6 +1515,7 @@ fn process_commands(var d: Dec) -> () ! BrotliErr {
       let len = transform_word(d, DICT_OFFSETS[n] + word_idx * n, n, transform_idx)
       d.pos += len
       d.remaining -= len
+      d.state = 0
       if d.pos >= d.rb_size {
         ring_full(d)?
         if d.remaining == 0 {
@@ -1456,6 +1553,7 @@ fn process_commands(var d: Dec) -> () ! BrotliErr {
         }
       }
     }
+    d.state = 0
     if d.remaining <= 0 {
       return
     }
