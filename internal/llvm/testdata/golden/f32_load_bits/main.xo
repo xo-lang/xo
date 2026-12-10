@@ -1,0 +1,44 @@
+// Float32.to_bits of a packed load (task #1941): the loaded word through
+// an integer NaN test, without the widen's compare and narrow. Every class
+// of binary32 comes back as decision 0767 says: its own bits, except a
+// signaling NaN, which comes back quiet (quiet bit set, sign and payload
+// kept). Read through `for x in view`, an index, and a NumBuf.
+
+fn words() -> List[Int] {
+  [
+    0x00000000, 0x80000000, 0x00000001, 0x807FFFFF, 0x00800000, 0x3F800000,
+    0xBF800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x7F800000, 0xFF800000, 0x7FC00000,
+    0xFFC00000, 0x7F800001, 0xFF800001, 0x7FBFFFFF, 0x7FC00001, 0x7FFFFFFF,
+    0xFFFFFFFF, 0x7FA5A5A5,
+  ]
+}
+
+fn hex(n: Int) -> Str {
+  let d = "0123456789abcdef"
+  var s = ""
+  for k in 0..8 {
+    let q = (n >> (28 - 4 * k)) & 15
+    s = "${s}${d[q..q + 1]}"
+  }
+  s
+}
+
+fn main(os: Os) {
+  var b = BytesBuilder.new()
+  for w in words() {
+    b.write_le(w, 4)
+  }
+  let raw = b.freeze()
+  let v = raw.view[Float32]()
+  var i = 0
+  for x in v {
+    let ix = Int(v[i].to_bits())
+    os.stdio.println("${hex(words()[i])} -> ${hex(Int(x.to_bits()))} ${hex(ix)}")
+    i += 1
+  }
+  var sum = 0
+  for x in v {
+    sum += Int(x.to_bits()) % 1000
+  }
+  os.stdio.println("sum ${sum}")
+}

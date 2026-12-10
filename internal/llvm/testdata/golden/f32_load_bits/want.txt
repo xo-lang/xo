@@ -1,0 +1,24 @@
+exit 0
+--- stdout
+00000000 -> 00000000 00000000
+80000000 -> 80000000 80000000
+00000001 -> 00000001 00000001
+807fffff -> 807fffff 807fffff
+00800000 -> 00800000 00800000
+3f800000 -> 3f800000 3f800000
+bf800000 -> bf800000 bf800000
+7f7fffff -> 7f7fffff 7f7fffff
+ff7fffff -> ff7fffff ff7fffff
+7f800000 -> 7f800000 7f800000
+ff800000 -> ff800000 ff800000
+7fc00000 -> 7fc00000 7fc00000
+ffc00000 -> ffc00000 ffc00000
+7f800001 -> 7fc00001 7fc00001
+ff800001 -> ffc00001 ffc00001
+7fbfffff -> 7fffffff 7fffffff
+7fc00001 -> 7fc00001 7fc00001
+7fffffff -> 7fffffff 7fffffff
+ffffffff -> ffffffff ffffffff
+7fa5a5a5 -> 7fe5a5a5 7fe5a5a5
+sum 9235
+--- stderr

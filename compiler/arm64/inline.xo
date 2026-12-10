@@ -932,6 +932,12 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
     ch = true
     let _s = ssa.merge_straight(f, m, block_calls_inline(f))
   }
+  // Float32.to_bits of a packed load: an integer NaN test and the
+  // loaded word, without the widen's compare and narrow (task #1941, ssa
+  // nonnan.xo fold_f32_load_bits)
+  if pass_on(m, "f32_bits") && ssa.fold_f32_load_bits(f) {
+    ch = true
+  }
   // Float32.from_bits(n).to_bits(): n's bits on the guarded widen's
   // edge, without the double round trip (task #1872, ssa nonnan.xo)
   if pass_on(m, "f32_bits") && ssa.fold_f32_round_trips(f) {

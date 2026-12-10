@@ -483,3 +483,126 @@ fn replace_uses(var f: Func, old: Int, new: Int) {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Float32.to_bits of a packed load (task #1941)
+//
+// A Float32 read from packed memory (a View or List element, decision
+// 0767) is rt.f32_widen_bits(n) of its stored word n, and Float32.to_bits
+// inlined tests `w == w` and narrows w on the true side: a widen, a float
+// compare and a narrow per element where Go's math.Float32bits reads the
+// word (std/region's view, 1.077 of Go on amd64). Of a widen, `w == w` is
+// `(n & 0x7FFFFFFF) <= 0x7F800000` (w is a NaN exactly when n is one) and
+// the narrow on its true side is n & 0xFFFFFFFF (a binary32 that is not a
+// NaN widens exactly and narrows back to its own bits, IEEE 754 5.4.2).
+// The false side keeps its code (a signaling NaN comes back quiet, as
+// decision 0767 says), and the widen is left to it.
+
+/// Adds an instruction to block b just before value at (like at's landing).
+fn add_before(var f: Func, b: Int, at: Int, op: Op, t: Int, aux: Aux, args: List[Int]) -> Int {
+  let v = f.add(b, op, t, aux, args)
+  f.values[v].pi = f.values[at].pi
+  var out: List[Int] = []
+  for x in f.blocks[b].instrs {
+    if x == v {
+      continue
+    }
+    if x == at {
+      out.push(v)
+    }
+    out.push(x)
+  }
+  f.blocks[b].instrs = out
+  v
+}
+
+/// The fold on f (see above); whether it changed f.
+pub fn fold_f32_load_bits(var f: Func) -> Bool {
+  var ch = false
+  for bl in 0..f.blocks.len() {
+    let ins = f.blocks[bl].instrs
+    for v in ins {
+      let x = f.values[v]
+      if x.op != Op.Eq || x.args.len() != 2 {
+        continue
+      }
+      let w = f.arg(x.args, 0)
+      if w < 0 || f.arg(x.args, 1) != w {
+        continue
+      }
+      let n = call1(f, w, "rt.f32_widen_bits")
+      if n < 0 {
+        continue
+      }
+      let int_t = ty_of(f.values[n].tb)
+      if int_t < 0 {
+        continue
+      }
+      // the compare, on n
+      let m7 = add_before(f, bl, v, Op.Const, int_t, Aux.I(n: 2147483647), [])
+      let lo = add_before(f, bl, v, Op.And, int_t, Aux.None, [n, m7])
+      let inf = add_before(f, bl, v, Op.Const, int_t, Aux.I(n: 2139095040), [])
+      let le = add_before(f, bl, v, Op.Le, ty_of(x.tb), Aux.None, [lo, inf])
+      replace_uses(f, v, le)
+      drop_instr(f, v)
+      ch = true
+      // the narrows of w on the true side of a branch on the compare
+      for bb in 0..f.blocks.len() {
+        let bi = f.blocks[bb].instrs
+        if bi.is_empty() {
+          continue
+        }
+        let term = f.values[bi[bi.len() - 1]]
+        if term.op != Op.Branch || term.args.len() != 1 || f.arg(term.args, 0) != le || succ_n(term) != 2 {
+          continue
+        }
+        let t = f.edges[succ(term, 0)].to
+        if t < 0 || f.blocks[t].preds.len() != 1 {
+          continue
+        }
+        for r in f.blocks[t].instrs {
+          if call1(f, r, "rt.f32_narrow_bits") != w {
+            continue
+          }
+          let m32 = add_before(f, t, r, Op.Const, int_t, Aux.I(n: 4294967295), [])
+          let bits = add_before(f, t, r, Op.And, int_t, Aux.None, [n, m32])
+          replace_uses(f, r, bits)
+          drop_instr(f, r)
+        }
+        // the widen goes to the false side when only that side reads it
+        // (the NaN path's soft narrow): the true side no longer converts
+        let fs = f.edges[succ(term, 1)].to
+        if fs >= 0 && fs != bl && f.blocks[fs].preds.len() == 1 && uses_only_in(f, w, fs) {
+          drop_instr(f, w)
+          var moved: List[Int] = [w]
+          for y in f.blocks[fs].instrs {
+            moved.push(y)
+          }
+          f.blocks[fs].instrs = moved
+          f.values[w].tb = pack_tb(ty_of(f.values[w].tb), fs)
+        }
+      }
+    }
+  }
+  ch
+}
+
+/// Whether every use of v (instruction and edge arguments) is in block b.
+fn uses_only_in(f: Func, v: Int, b: Int) -> Bool {
+  for bl in 0..f.blocks.len() {
+    for y in f.blocks[bl].instrs {
+      let x = f.values[y]
+      for i in 0..x.args.len() {
+        if f.arg(x.args, i) == v && bl != b {
+          return false
+        }
+      }
+      for se in x.succs() {
+        if f.edges[se].args.contains(v) {
+          return false
+        }
+      }
+    }
+  }
+  true
+}

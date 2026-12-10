@@ -1,0 +1,23 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): Float32.to_bits of
+// a View[Float32] element reads the loaded word (task #1941). The element
+// was widened to a double, compared with itself and narrowed back for
+// to_bits (cvtss2sd, ucomisd, cvtsd2ss on x86-64; fcvt, fcmp, fcvt on
+// arm64), std/region's view case at 1.077 times Go on the amd64 host. Now
+// an integer NaN test, and the widen only on the NaN side (a signaling
+// NaN still comes back quiet, decision 0767).
+
+fn main(os: Os) {
+  var b = BytesBuilder.new()
+  for w in [0x3F800000, 0x7F800001, 0xFF7FFFFF, 0x00000001] {
+    b.write_le(w, 4)
+  }
+  let v = b.freeze().view[Float32]()
+  // func main
+  // amd64@linux: "andq \$2147483647, %r[0-9a-z]+" -"ucomis[sd]" -"cvtsd2ss"
+  // arm64: -"fcmp " -"fcvt s[0-9]+, d[0-9]+"
+  var s = 0
+  for x in v {
+    s += Int(x.to_bits()) % 1000
+  }
+  os.stdio.println("${s}")
+}
