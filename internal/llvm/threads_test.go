@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -383,6 +384,37 @@ var tsanTimingSkips = map[string]string{
 	"busy_timers":            "the 200 ms wake bound is for the uninstrumented scheduler (natively 0 to 36 ms late at 2 threads); TestGolden and the native goldens check it",
 	"pinned_fair":            "the 1 s wait bound is for the uninstrumented scheduler (task #1862); TestGolden and the native goldens check it",
 	"fair_pairs":             "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
+	"file_op_hog":            "the 300 ms bound needs the two workers env.txt asks for (task #1876): at XO_THREADS=1 tasks run inline and a spawn runs its child first, so the first hog runs to its 3 s end before the third task starts (llvm, plain and --race: 3,002 to 3,021 ms, 15 of 15 each; public CI run 48426275189, task #1894); TestGolden and the native goldens check it at 2",
+}
+
+// TestTsanThreadPinnedGoldensSkipped: TestGoldenTasks runs every task
+// golden at XO_THREADS=1, 2 and the default, over its env.txt, so a golden
+// that asks for two or more workers to keep a bound fails there at one
+// thread every run (file_op_hog on public CI, task #1894): it must be in
+// tsanTimingSkips, with TestGolden checking it at its own count.
+func TestTsanThreadPinnedGoldensSkipped(t *testing.T) {
+	envs, err := filepath.Glob(filepath.Join("testdata", "golden", "*", "env.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range envs {
+		b, err := os.ReadFile(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			v, ok := strings.CutPrefix(strings.TrimSpace(l), "XO_THREADS=")
+			if !ok {
+				continue
+			}
+			if n, err := strconv.Atoi(v); err == nil && n >= 2 {
+				name := filepath.Base(filepath.Dir(e))
+				if _, skip := tsanTimingSkips[name]; !skip {
+					t.Errorf("golden %s asks for XO_THREADS=%d, which TestGoldenTasks overrides with 1: add it to tsanTimingSkips with why", name, n)
+				}
+			}
+		}
+	}
 }
 
 // tsanSignalSkip says why golden name cannot pass TestGoldenTasks on
