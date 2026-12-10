@@ -13,6 +13,7 @@
 // (and in a wasm module, whose runtime has its own). Decision 0198
 // deleted the selectable C path (`XO_LLRT_C=sysio`); the C functions stay
 // for those cases.
+use native/llrt/mapslot
 use native/llrt/maptab
 use native/llrt/darwin
 use native/llrt/freebsd
@@ -109,29 +110,19 @@ fn map_range(fd: Int, off: Int, size: Int) -> Int {
   if sanhook.sanitized() || sanhook.user_mode() || sanhook.gorace() {
     return 0
   }
-  let n = MAP_LEAD + (size + MAP_LEAD - 1) / MAP_LEAD * MAP_LEAD
-  let at = match target.os {
-    // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON(YMOUS)
-    TargetOs.Linux => linux.mmap(0, n, 3, 34, -1, 0)
-    TargetOs.Darwin => sys_darwin.mmap(0, n, 3, 4098, -1, 0)
-    _ => -1
+  let so = map_slotted(fd, off, size)
+  if so != 0 {
+    return so
   }
+  let n = MAP_LEAD + (size + MAP_LEAD - 1) / MAP_LEAD * MAP_LEAD
+  let at = mmap_anon(0, n)
   // 0, or -1 (darwin) and -errno (linux) for a failure
   if at <= 0 && at > -4096 {
     return 0
   }
   let want = at + MAP_LEAD
-  var f = 0
-  match target.os {
-    TargetOs.Linux => {
-      // PROT_READ, MAP_PRIVATE | MAP_FIXED
-      f = linux.mmap(want, size, 1, 18, fd, off)
-    }
-    TargetOs.Darwin => {
-      f = sys_darwin.mmap(want, size, 1, 18, fd, off)
-    }
-    _ => {}
-  }
+  // MAP_PRIVATE | MAP_FIXED
+  let f = mmap_file(want, size, 18, fd, off)
   if f != want {
     unmap(at, n)
     return 0
@@ -147,6 +138,78 @@ fn map_range(fd: Int, off: Int, size: Int) -> Int {
   rt.mem_store(b - 24, 0, n, 8)
   maptab.record(at, n, maptab.FILE)
   o
+}
+
+/// map_range as one mmap of the file and a header slot (decision 0809,
+/// task #1883; mapslot.xo): the object, or 0 when the file does not map
+/// or no slot is within a view's reach of it (map_range then maps as
+/// before). The capacity word is the view's offset plus size, as in the
+/// region scheme (8 plus size), so view_off finds the offset either way.
+fn map_slotted(fd: Int, off: Int, size: Int) -> Int {
+  // MAP_PRIVATE, at a hint (not fixed) just above the slot pool
+  let a = mmap_file(mapslot.hint(), size, 2, fd, off)
+  if a <= 0 && a > -4096 {
+    return 0
+  }
+  var s = mapslot.take(a)
+  if s == 0 {
+    // the page 2 MiB further below the file than it needs: Linux 6
+    // pads a file mapping of 2 MiB or more by 2 MiB to align it for huge
+    // pages and honors a hint only where the padded length fits, so the
+    // hole the file leaves above the page when it is released must hold
+    // the file plus 2 MiB for the next map's hint (task #1883: with the
+    // page just below the file, every map of a 16 MiB file on host 2 took
+    // a new page 18 MiB lower, and the pool's walk grew with them)
+    let q = mmap_anon(a - mapslot.PAGE - mapslot.THP_PAD, mapslot.PAGE)
+    if !(q <= 0 && q > -4096) {
+      s = mapslot.add(q, a)
+      if s < 0 {
+        unmap(q, mapslot.PAGE)
+        s = 0
+      }
+    }
+  }
+  if s == 0 {
+    unmap(a, size)
+    return 0
+  }
+  let o = s + 40
+  rt.mem_store(o, 0, 1, 8)
+  rt.mem_store(o, 8, a - (o + 16) + size, 8)
+  rt.mem_store(s, 32, MAPPED_PREFIX, 8)
+  rt.mem_store(s, 24, MAPPED_MAGIC, 8)
+  rt.mem_store(s, 16, a, 8)
+  rt.mem_store(s, 8, size, 8)
+  maptab.record(a, size, maptab.FILE)
+  o
+}
+
+/// An anonymous read write private mapping of n bytes at the hint h (0
+/// for none): its address, or 0, -1 (darwin) or -errno (linux).
+fn mmap_anon(h: Int, n: Int) -> Int {
+  match target.os {
+    // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON(YMOUS)
+    TargetOs.Linux => linux.mmap(h, n, 3, 34, -1, 0)
+    TargetOs.Darwin => sys_darwin.mmap(h, n, 3, 4098, -1, 0)
+    _ => -1
+  }
+}
+
+/// The size bytes at offset off of the file fd mapped read only with
+/// flags (MAP_PRIVATE, and MAP_FIXED for map_range's region) at h: as
+/// mmap_anon.
+fn mmap_file(h: Int, size: Int, flags: Int, fd: Int, off: Int) -> Int {
+  match target.os {
+    TargetOs.Linux => linux.mmap(h, size, 1, flags, fd, off)
+    TargetOs.Darwin => sys_darwin.mmap(h, size, 1, flags, fd, off)
+    _ => -1
+  }
+}
+
+/// The view's offset of map_range's object o of size bytes: from its
+/// header to the file's first byte.
+fn view_off(o: Int, size: Int) -> Int {
+  rt.mem_load(o, 8, 8) - size
 }
 
 fn unmap(at: Int, n: Int) {
@@ -176,7 +239,7 @@ pub fn fs_read_mapped(op: Str) -> List[Bytes] {
       if o != 0 {
         obj.count_outside()
         set_err(0, "", "")
-        return [rt.str_at(o, size | 34359738368).bytes()]
+        return [rt.str_at(o, size | view_off(o, size) << 32).bytes()]
       }
     }
   }
@@ -211,7 +274,7 @@ pub fn fs_read_mapped_at(op: Str, offset: Int, n: Int) -> List[Bytes] {
       let _c = close(l, fd)
       if o != 0 {
         obj.count_outside()
-        return [rt.str_at(o, n | (8 + lead) << 32).bytes()]
+        return [rt.str_at(o, n | (view_off(o, lead + n) + lead) << 32).bytes()]
       }
     }
   }

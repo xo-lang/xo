@@ -29,6 +29,7 @@ use native/llrt/fault
 use native/llrt/freebsd
 use native/llrt/heapblk
 use native/llrt/linux
+use native/llrt/mapslot
 use native/llrt/maptab
 use native/llrt/membudget
 use native/llrt/obj
@@ -497,7 +498,14 @@ pub fn mapped_obj(o: Int) -> Bool {
 pub fn release(b: Int) {
   let m = b.wrapping_sub(8)
   if rt.mem_load(b, 0, 8) == MAPPED_PREFIX && rt.mem_load(m, 0, 8) == MAPPED_MAGIC {
+    // a header slot's (decision 0809, mapslot.xo) goes back to its pool;
+    // the region scheme's word there is in its zero lead-in page, read
+    // before the unmap takes it
+    let slot = rt.mem_load(m - 24, 0, 8) == mapslot.TAG
     unmap_os(rt.mem_load(m - 8, 0, 8), rt.mem_load(m - 16, 0, 8))
+    if slot {
+      mapslot.give(m - 24)
+    }
     return
   }
   if sanhook.gorace() {

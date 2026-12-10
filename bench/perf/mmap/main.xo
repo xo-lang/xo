@@ -20,8 +20,11 @@ fn main(os: Os) uses (fs, stdio, env) {
   os.fs.write(PATH, b.freeze()).or_fault("write the bench file")
   defer { os.fs.remove(PATH).ignore_err("cleanup the bench file") }
   if w == "churn" {
+    // an optional count (task #1883: 200 maps run in about 13 ms on
+    // host 1, too short for an --ab wall verdict)
+    let reps = Int.parse(os.env.args().get(1) ?? "200") ?? 200
     var s = 0
-    for _ in 0..200 {
+    for _ in 0..reps {
       var m = mmap.open(os.fs, PATH).or_fault("open")
       s += if m.is_mapped() { 1 } else { 0 }
       m.close()

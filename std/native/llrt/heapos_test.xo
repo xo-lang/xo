@@ -3,6 +3,7 @@
 
 use native/llrt/alloc
 use native/llrt/linux
+use native/llrt/mapslot
 use native/llrt/obj
 use native/llrt/raw
 use native/llrt/sanhook
@@ -455,5 +456,39 @@ test "a large mapping on linux starts on a 2 MiB boundary" {
     rt.mem_store(m, size - 8, k, 8)
     expect(rt.mem_load(m, size - 8, 8) == k)
     unmap_os(m, size)
+  }
+}
+
+/// One mapped read of path: whether it took a header slot (decision
+/// 0809) and whether its bytes are fs_read's. The value is released at
+/// this function's end.
+fn mapped_once(path: Str) -> (Bool, Bool) {
+  let before = mapslot.in_use()
+  let m = sysio.fs_read_mapped(path)
+  let took = mapslot.in_use() == before + 1 && mapslot.slot_of(raw.bytes_addr(m[0])) != 0
+  // the slot by the file's address (a view's bytes start there; obj_of
+  // is the object only for a view at offset 0): its object is 40 bytes in
+  let s = mapslot.slot_of(raw.bytes_addr(m[0]))
+  let same = m.len() == 1 && m[0] == sysio.fs_read(path)[0] && (s == 0 || mapped_obj(s + 40))
+  (took, same)
+}
+
+test "a mapped file's object lives in a header slot and gives it back on release (decision 0809, task #1883)" uses fs {
+  let l = sysio.layer()
+  if (l == 1 || l == 2) && !twflags.fake(1) && !sanhook.sanitized() && !sanhook.user_mode() && sysio.can_map() {
+    let base = mapslot.in_use()
+    var took = 0
+    for _ in 0..50 {
+      let (t, same) = mapped_once("/etc/hosts")
+      expect(same)
+      if t {
+        took += 1
+      }
+      // released: the slot is back
+      expect(mapslot.in_use() == base)
+    }
+    // the first map may find the pool's page out of reach (macOS places
+    // it above the file); every later one hints the file above it
+    expect(took >= 49)
   }
 }

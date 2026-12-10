@@ -1,0 +1,217 @@
+// owner: rt
+// Mapped files' header slots (decision 0809, task #1883): a mapped
+// file's object header and release words live in a 64 byte slot from a
+// pool, so mapping a file is one mmap of the file (Go's one system call)
+// and no fresh anonymous page beside it (whose first write, a fault that
+// zero-fills a page, cost about 2 us a map on host 1). The pool is pages
+// of PAGE bytes mapped once and never given back; each page's first slot
+// is its header: the next page, the free list, the next never used slot.
+// A view is (object, len | off << 32), so a slot serves a file mapped at
+// a only when the file starts above the slot and within 4 GiB of it:
+// take looks for a page below a, else maps one with a hint just below a.
+//
+// A slot s in use (heapos.xo release and mapped_obj read the words below
+// the object o = s + 40 as they read map_range's region scheme):
+//   s+0  TAG (the free list's link while free)
+//   s+8  the bytes to unmap (the file's size)
+//   s+16 the file's address
+//   s+24 MAPPED_MAGIC
+//   s+32 MAPPED_PREFIX
+//   s+40 the object's count, s+48 its capacity (the view's offset plus
+//        the size), its bytes from s+56 (never read: the view's offset
+//        reaches the file)
+//   s+56 the slot's page (read by give)
+use native/llrt/maptab
+use native/rt
+
+/// A slot's first word while in use: what release tells a slot by (map
+/// range's region scheme has a zero page word there).
+pub const TAG: Int = -6372397078646121829
+
+/// The bytes of a pool page and of a slot.
+pub const PAGE = 65536
+pub const SLOT = 64
+
+/// The room left between a new page and the file above it (sysio
+/// map_slotted's hint): Linux's huge page alignment pad for a file
+/// mapping.
+pub const THP_PAD = 2097152
+
+/// The page header's words: the next page, the free list, the next
+/// never used slot's offset.
+const NEXT = 0
+const FREE = 8
+const BUMP = 16
+
+/// Static words 146-147 (std/native/rt.xo's table): the pool's lock and
+/// its first page.
+fn w_lock() -> Int { rt.static_word(146) }
+fn w_first() -> Int { rt.static_word(147) }
+
+/// The 4 GiB the view's offset reaches, less 64 KiB for a read_mapped_at
+/// lead-in past the file's start.
+const REACH = 4294901760
+
+/// Whether a slot at s can describe a file mapped at a.
+pub fn fits(s: Int, a: Int) -> Bool {
+  let d = a - (s + 56)
+  d > 0 && d < REACH
+}
+
+fn lock() {
+  while !rt.slot_cas(w_lock(), 0, 0, 1, 1) {
+  }
+}
+
+fn unlock() {
+  rt.slot_store(w_lock(), 0, 0, 2)
+}
+
+/// A slot of page p, or 0 when it is full.
+fn pop(p: Int) -> Int {
+  let f = rt.mem_load(p, FREE, 8)
+  if f != 0 {
+    rt.mem_store(p, FREE, rt.mem_load(f, 0, 8), 8)
+    return f
+  }
+  let b = rt.mem_load(p, BUMP, 8)
+  if b + SLOT > PAGE {
+    return 0
+  }
+  rt.mem_store(p, BUMP, b + SLOT, 8)
+  p + b
+}
+
+/// A slot for a file mapped at a (fits) from a page in reach, marked
+/// in use with its page recorded, or 0 when no page has one (sysio
+/// map_slotted then maps a page and calls add).
+pub fn take(a: Int) -> Int {
+  lock()
+  var p = rt.mem_load(w_first(), 0, 8)
+  while p != 0 {
+    if fits(p + SLOT, a) && fits(p + PAGE - SLOT, a) {
+      let s = pop(p)
+      if s != 0 {
+        mark(s, p)
+        unlock()
+        return s
+      }
+    }
+    p = rt.mem_load(p, NEXT, 8)
+  }
+  unlock()
+  0
+}
+
+/// Adds the page q (PAGE bytes, mapped read write with a hint just below
+/// a) to the pool: a slot of it for a when it is in a's reach, else 0
+/// with the page kept for the maps after it, or -1 when it is out of
+/// reach and the pool is full (the caller unmaps it). A page out of reach
+/// is kept because the maps after it hint the file just above the first
+/// page (hint): macOS places a mapping at the first gap from the low end,
+/// so the page under a file is taken and this page lands above it; Linux,
+/// from the high end, honors a hint below the file.
+pub fn add(q: Int, a: Int) -> Int {
+  let ok = fits(q + SLOT, a) && fits(q + PAGE - SLOT, a)
+  lock()
+  // a full pool takes no page, in reach or not: a placement this does
+  // not foresee falls back to map_range's region scheme rather than
+  // growing the pool and its walk
+  if pages() >= MAX_PAGES {
+    unlock()
+    return -1
+  }
+  maptab.record(q, PAGE, maptab.RT)
+  rt.mem_store(q, NEXT, rt.mem_load(w_first(), 0, 8), 8)
+  rt.mem_store(q, FREE, 0, 8)
+  rt.mem_store(q, BUMP, SLOT, 8)
+  rt.slot_store(w_first(), 0, q, 2)
+  if !ok {
+    unlock()
+    return 0
+  }
+  let s = pop(q)
+  mark(s, q)
+  unlock()
+  s
+}
+
+/// The pages the pool holds at most: a page is mapped only when no page
+/// in reach has a free slot.
+const MAX_PAGES = 64
+
+/// The pool's pages (a test's count).
+pub fn pages() -> Int {
+  var n = 0
+  var p = rt.mem_load(w_first(), 0, 8)
+  while p != 0 {
+    n += 1
+    p = rt.mem_load(p, NEXT, 8)
+  }
+  n
+}
+
+/// The address to map a file at as a hint (not fixed): just above the
+/// pool's first page, 0 before there is one.
+pub fn hint() -> Int {
+  let p = rt.slot_load(w_first(), 0, 1)
+  if p == 0 { 0 } else { p + PAGE }
+}
+
+fn mark(s: Int, p: Int) {
+  rt.mem_store(s, 0, TAG, 8)
+  rt.mem_store(s, 56, p, 8)
+}
+
+fn push(p: Int, s: Int) {
+  rt.mem_store(s, 0, rt.mem_load(p, FREE, 8), 8)
+  rt.mem_store(p, FREE, s, 8)
+}
+
+/// Gives the slot s (take's, its file unmapped) back to its page.
+pub fn give(s: Int) {
+  let p = rt.mem_load(s, 56, 8)
+  lock()
+  push(p, s)
+  unlock()
+}
+
+/// The slot in use whose file starts at a, or 0 (a test's lookup: a
+/// whole file's view starts at its file's address).
+pub fn slot_of(a: Int) -> Int {
+  lock()
+  var p = rt.mem_load(w_first(), 0, 8)
+  while p != 0 {
+    var s = p + SLOT
+    let end = p + rt.mem_load(p, BUMP, 8)
+    while s < end {
+      if rt.mem_load(s, 0, 8) == TAG && rt.mem_load(s, 16, 8) == a {
+        unlock()
+        return s
+      }
+      s += SLOT
+    }
+    p = rt.mem_load(p, NEXT, 8)
+  }
+  unlock()
+  0
+}
+
+/// The pages and the slots in use (a test's count: every slot taken is
+/// given back once its file is released).
+pub fn in_use() -> Int {
+  lock()
+  var n = 0
+  var p = rt.mem_load(w_first(), 0, 8)
+  while p != 0 {
+    n += rt.mem_load(p, BUMP, 8) / SLOT - 1
+    var f = rt.mem_load(p, FREE, 8)
+    while f != 0 {
+      n -= 1
+      f = rt.mem_load(f, 0, 8)
+    }
+    p = rt.mem_load(p, NEXT, 8)
+  }
+  unlock()
+  n
+}

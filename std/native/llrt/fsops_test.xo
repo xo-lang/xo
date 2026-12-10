@@ -1,0 +1,81 @@
+use native/llrt/mapslot
+use native/llrt/raw
+use native/llrt/sanhook
+use native/llrt/sysio
+use native/llrt/twflags
+use native/rt
+
+/// n bytes, each its offset mod 251.
+fn sized(n: Int) -> Bytes {
+  var bb = BytesBuilder.with_capacity(n)
+  for i in 0..n {
+    bb.write_byte(UInt8(i % 251))
+  }
+  bb.freeze()
+}
+
+/// The room between the pool page of a mapped read's slot and the file
+/// (decision 0809's layout: the file's address at slot+16, the page at
+/// slot+56), or -1 when the read took no slot (the region scheme).
+fn page_room(b: Bytes) -> Int {
+  let s = mapslot.slot_of(raw.bytes_addr(b))
+  if s == 0 {
+    return -1
+  }
+  rt.mem_load(s, 16, 8) - (rt.mem_load(s, 56, 8) + mapslot.PAGE)
+}
+
+/// One mapped read of path, released at this function's end: whether it
+/// read the file's bytes (its last one checked).
+fn map_once(path: Str, n: Int) -> Bool {
+  let m = sysio.fs_read_mapped(path)
+  m.len() == 1 && m[0].len() == n && Int(m[0][n - 1]) == (n - 1) % 251
+}
+
+test "mapping and releasing a 16 MiB file many times keeps the header slot pool to a page or two (decision 0809, task #1883)" uses fs {
+  // Linux 6 pads a file mapping of 2 MiB or more by 2 MiB for huge page
+  // alignment: with each new pool page just below its file, the hint above
+  // the page never fit again and every map of a 16 MiB file took a new
+  // page (host 2: 5,000 maps 1.89 s and 36 MB against 0.05 s and 17 MB)
+  let l = sysio.layer()
+  if (l == 1 || l == 2) && !twflags.fake(1) && !sanhook.sanitized() && !sanhook.user_mode() && sysio.can_map() {
+    let path = "xo-mapslot-test-16m.tmp"
+    let n = 16777216
+    // the file's bytes stay live through the maps, as in bench/perf/mmap:
+    // their 16 MiB block sits above the first file, so each released
+    // file leaves a hole bounded by it
+    let data = sized(n)
+    expect(sysio.fs_write(path, data, path) == 0)
+    let before = mapslot.pages()
+    // four maps held open at once: each file after the first finds the
+    // space above the pool's pages taken, so maps make new pages, and on
+    // Linux each new page must leave the file plus the huge page pad
+    // above it (the old placement, just below the file, left 0 bytes)
+    if target.os == TargetOs.Linux {
+      var held: List[Bytes] = []
+      var made = 0
+      for _ in 0..4 {
+        let n0 = mapslot.pages()
+        let m = sysio.fs_read_mapped(path)
+        expect(m.len() == 1)
+        if mapslot.pages() == n0 + 1 {
+          made += 1
+          expect(page_room(m[0]) >= mapslot.THP_PAD)
+        }
+        held.push(m[0])
+      }
+      expect(made >= 1 && held.len() == 4)
+    }
+    // the churn: one map at a time, each released before the next
+    let start = mapslot.pages()
+    var ok = true
+    for _ in 0..300 {
+      ok = ok && map_once(path, n)
+    }
+    let after = mapslot.pages()
+    let _r = remove(path, path)
+    expect(ok && data.len() == n)
+    expect(mapslot.in_use() == 0)
+    expect(after - start <= 2 && after >= before)
+  }
+}

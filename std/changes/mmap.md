@@ -7,6 +7,23 @@
 - `NdArray.from_mmap[T: Packed]` / `ndarray.from_mmap` interop and `@shape` tracking in `compiler/check/shapecheck.xo`.
 - Test: `std/mmap_test.xo`, `std/ndarray_test.xo`, `internal/stdtest/testdata/corpus/mmap/mmap_test.xo`.
 
+## Performance
+
+### 2026-12-10: a map is one mmap of the file (#1883, decision 0809)
+- `open` and `open_range` (through `read_mapped` and `read_mapped_at`)
+  mapped 64 KiB of anonymous memory plus the file's size, mapped the file
+  over it with MAP_FIXED and wrote the object header in the page below
+  (a page fault): about 4 to 5.6 us a map on host 1 against Go's 1 us. The
+  runtime now maps the file alone and keeps the header in a slot from a
+  pool of pages mapped once (std/native/llrt/mapslot.xo).
+- `--ab` on host 1 (linux/arm64), bench/perf/mmap `churn 50000`: wall
+  B/A 0.445 (0.378 to 0.494), 232.6 ms to 103.5 ms; the twin's churn row
+  (200 maps) 1.272 to 1.179 of Go's time, the setup row 1.19.
+- Tests: `std/native/llrt/heapos_test.xo` (a slot taken and given back),
+  `std/native/llrt/fsops_test.xo` (Linux: the pool's first page leaves the
+  huge page pad below a 16 MiB file; 300 maps grow the pool by at most
+  two pages).
+
 ## Fixed
 
 ### 2026-12-09: the bounds message no longer overflows Int (#1851)
