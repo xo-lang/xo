@@ -11,9 +11,9 @@ use std/grpcreflect
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("files n=4000000 guard")
-    os.stdio.println("services n=4000000")
-    os.stdio.println("encode n=4000000")
+    os.stdio.println("files n=6000000 guard")
+    os.stdio.println("services n=6000000")
+    os.stdio.println("encode n=6000000")
     return
   }
   let name = args[0]
