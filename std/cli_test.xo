@@ -464,6 +464,35 @@ test "200,000 declared flags, each given, parse in linear time (task #874)" uses
   }
 }
 
+// A command whose flags are a handful is searched by scan instead of a
+// map, and the map is built when a subcommand's flags take the active
+// count past eight (task #1898): the root's and the subcommand's flags
+// both read after the crossing.
+test "a subcommand that takes the active flags past eight keeps every flag readable" {
+  let sub = command("sub", "a sub", flags: [
+    str_flag("s1", ""),
+    str_flag("s2", ""),
+    str_flag("s3", ""),
+    str_flag("s4", ""),
+    str_flag("s5", ""),
+  ])
+  let cmd = command("app", "a tool", flags: [
+    bool_flag("a", ""),
+    bool_flag("b", ""),
+    bool_flag("c", ""),
+    bool_flag("d", ""),
+    bool_flag("e", ""),
+  ], commands: [sub])
+  let p = parse(cmd, ["--a", "--e", "sub", "--s1", "one", "--s5", "five"], os.env) ?? e => fault("parse failed: ${e.display()}")
+  expect(p.command()) == "sub"
+  expect(p.bool("a")) == true
+  expect(p.bool("e")) == true
+  expect(p.bool("b")) == false
+  expect(p.str("s1")) == "one"
+  expect(p.str("s5")) == "five"
+  expect(parse(cmd, ["sub", "--s9"], os.env) is Err(CliErr.Usage(_, _))) == true
+}
+
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/cli/scaling times, at a size its linear path finishes in
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
