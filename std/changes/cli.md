@@ -116,3 +116,18 @@ is `Float.parse`'s syntax (Go's strconv.ParseFloat: `1.5`, `2e-3`,
 `1_000.5`, `inf`, `NaN`), a bad value is the usage error `expected a
 number`, and the help shows `<float>` and a nonzero default. No timing
 row: a flag is parsed once a run.
+
+## 2026-12-09: perf: parse checks the declaration once, not every parse
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #1898, releaseeval 33-encodings' perf row: cli parse 1.45 of Go's flag on the linux/amd64 host (arm64 host 1's 0.924 is not comparable, task #1748)
+- Test: std/cli_test.xo (10 passed with --real, 0 failed); the fault messages and the parse call site are unchanged
+
+`command` runs the declaration checks once, at construction, and keeps the
+first mistake in an unexported `bad` field of `Command`; `parse` faults
+that message at its own call site, where `validate` used to run on every
+parse. `validate` remains for `help` and `completion`.
+
+Measured on the linux/amd64 host (medians of 6 rounds, wall time):
+bench/perf/cli parse 232.8 to 180.3 ms, 1.452 to 0.998 of Go's flag.

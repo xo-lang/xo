@@ -52,6 +52,9 @@ struct Command {
   dash: Bool
   /// The first positional argument ends the flags (decision 0556).
   stop: Bool
+  /// The first mistake check found when command built it, else "":
+  /// parse faults at its own call site, as validate did per parse.
+  bad: Str = ""
 }
 
 struct Val {
@@ -100,7 +103,10 @@ fn clierr_exit_code(e: cli.CliErr) -> Int {
 }
 
 fn command(name: Str, help: Str, flags: List[Flag] = [], args: List[Arg] = [], commands: List[Command] = [], version: Str = "", single_dash_long: Bool = false, stop_at_positional: Bool = false) -> Command {
-  Command{name: name, help: help, version: version, flags: flags, args: args, cmds: commands, dash: single_dash_long, stop: stop_at_positional}
+  let c = Command{name: name, help: help, version: version, flags: flags, args: args, cmds: commands, dash: single_dash_long, stop: stop_at_positional, bad: ""}
+  // once, here, not in every parse (a parse's validate was 27% of cli.parse):
+  // the same checks and the same message, faulted at the parse call site
+  c with {bad: check(c, [], c.version != "", false) ?? ""}
 }
 
 /// Whether `-` followed by name parses as a cluster of the short flags in
@@ -204,8 +210,15 @@ fn cmd_name_ok(s: Str) -> Bool {
 }
 
 fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc) {
+  match check(c, outer, version, dash) {
+    Some(msg) => rt.fault_at(msg, at)
+    None => ()
+  }
+}
+
+fn check(c: Command, outer: List[Flag], version: Bool, dash: Bool) -> Str? {
   if !cmd_name_ok(c.name) {
-    rt.fault_at("cli: command name ${c.name.quote()} must be letters, digits, ., _, and - (not first)", at)
+    return Some("cli: command name ${c.name.quote()} must be letters, digits, ., _, and - (not first)")
   }
   // the first holder of each name and short among outer then c.flags, by
   // position (task #874: the pairwise check was quadratic in the flags)
@@ -222,27 +235,27 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
   for fi in 0..c.flags.len() {
     let f = c.flags[fi]
     if !flag_name_ok(f.name) {
-      rt.fault_at("cli: flag name ${f.name.quote()} must be lowercase letters, digits, and - (command ${c.name})", at)
+      return Some("cli: flag name ${f.name.quote()} must be lowercase letters, digits, and - (command ${c.name})")
     }
     if f.name == "help" || version && f.name == "version" {
-      rt.fault_at("cli: flag --${f.name} is reserved (command ${c.name})", at)
+      return Some("cli: flag --${f.name} is reserved (command ${c.name})")
     }
     if f.short != "" && !short_name_ok(f.short) {
-      rt.fault_at("cli: short name ${f.short.quote()} of --${f.name} must be one letter or digit", at)
+      return Some("cli: short name ${f.short.quote()} of --${f.name} must be one letter or digit")
     }
     if f.short == "h" {
-      rt.fault_at("cli: short name -h of --${f.name} is reserved for --help", at)
+      return Some("cli: short name -h of --${f.name} is reserved for --help")
     }
     // the flags before f, the outer commands' then this one's: the first
     // that shares the name or the short, the name first at one position
     let kn = names.get(f.name) ?? -1
     let ks = if f.short != "" { shorts.get(f.short) ?? -1 } else { -1 }
     if kn >= 0 && (ks < 0 || kn <= ks) {
-      rt.fault_at("cli: flag --${f.name} is declared twice (command ${c.name})", at)
+      return Some("cli: flag --${f.name} is declared twice (command ${c.name})")
     }
     if ks >= 0 {
       let other = if ks < outer.len() { outer[ks].name } else { c.flags[ks - outer.len()].name }
-      rt.fault_at("cli: short name -${f.short} is used by --${other} and --${f.name}", at)
+      return Some("cli: short name -${f.short} is used by --${other} and --${f.name}")
     }
     names.put(f.name, outer.len() + fi)
     if f.short != "" {
@@ -250,10 +263,10 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
     }
     if f.kind == CHOICE {
       if f.choices.is_empty() {
-        rt.fault_at("cli: choice flag --${f.name} has no choices", at)
+        return Some("cli: choice flag --${f.name} has no choices")
       }
       if f.def_str != "" && !f.choices.contains(f.def_str) {
-        rt.fault_at("cli: default ${f.def_str.quote()} of --${f.name} is not one of its choices", at)
+        return Some("cli: default ${f.def_str.quote()} of --${f.name} is not one of its choices")
       }
     }
   }
@@ -276,29 +289,29 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
     for f in seen {
       let own = f.name.len() == 1 && f.short == f.name
       if !own && reads_as_cluster(f.name, seen, seen_shorts) {
-        rt.fault_at("cli: flag --${f.name} also reads as short flags -${f.name} under single_dash_long (command ${c.name})", at)
+        return Some("cli: flag --${f.name} also reads as short flags -${f.name} under single_dash_long (command ${c.name})")
       }
     }
   }
   if !c.args.is_empty() && !c.cmds.is_empty() {
-    rt.fault_at("cli: command ${c.name} has both positional arguments and subcommands", at)
+    return Some("cli: command ${c.name} has both positional arguments and subcommands")
   }
   var optional = false
   for i in 0..c.args.len() {
     let a = c.args[i]
     if a.name == "" {
-      rt.fault_at("cli: an argument of command ${c.name} has no name", at)
+      return Some("cli: an argument of command ${c.name} has no name")
     }
     for j in 0..i {
       if c.args[j].name == a.name {
-        rt.fault_at("cli: argument <${a.name}> is declared twice (command ${c.name})", at)
+        return Some("cli: argument <${a.name}> is declared twice (command ${c.name})")
       }
     }
     if a.rest && i != c.args.len() - 1 {
-      rt.fault_at("cli: rest argument <${a.name}> must be the last argument (command ${c.name})", at)
+      return Some("cli: rest argument <${a.name}> must be the last argument (command ${c.name})")
     }
     if !a.rest && !a.optional && optional {
-      rt.fault_at("cli: required argument <${a.name}> follows an optional one (command ${c.name})", at)
+      return Some("cli: required argument <${a.name}> follows an optional one (command ${c.name})")
     }
     if a.optional || a.rest {
       optional = true
@@ -308,11 +321,15 @@ fn validate(c: Command, outer: List[Flag], version: Bool, dash: Bool, at: rt.Loc
     let s = c.cmds[i]
     for j in 0..i {
       if c.cmds[j].name == s.name {
-        rt.fault_at("cli: command ${s.name} is declared twice under ${c.name}", at)
+        return Some("cli: command ${s.name} is declared twice under ${c.name}")
       }
     }
-    validate(s, seen, version, on, at)
+    match check(s, seen, version, on) {
+      Some(m) => return Some(m)
+      None => ()
+    }
   }
+  None
 }
 
 // ---------------------------------------------------------------------------
@@ -570,7 +587,9 @@ fn empty_val() -> Val { Val{set: false, b: false, s: "", i: 0, d: 0s, f: 0.0, l:
 /// The parse of args; Err(the CliErr) for help, version, or a usage error.
 fn run_parse(root: Command, args: List[Str], env: Env, at: rt.Loc) -> Parsed ! cli.CliErr uses env {
   let version = root.version != ""
-  validate(root, [], version, false, at)
+  if root.bad != "" {
+    rt.fault_at(root.bad, at)
+  }
   var path = [root]
   // the root's list until a subcommand adds its flags (no copy of each Flag)
   var active = root.flags
