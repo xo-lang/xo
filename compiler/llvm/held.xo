@@ -593,13 +593,18 @@ fn (var g: Gen) find_mem_only() {
       for ak1 in sp1..ep1 {
         let a = g.f.argpool[ak1]
         let m = cands[a]
-        if m < 0 {
-          continue
+        if m >= 0 {
+          let st = g.held.before[v]
+          if st.is_empty() || (st[m] != g.key_of(a) && !g.field_home_read(v, a, st[m])) {
+            bad[a] = true
+          }
         }
-        let st = g.held.before[v]
-        if st.is_empty() || (st[m] != g.key_of(a) && !g.field_home_read(v, a, st[m])) {
-          bad[a] = true
-        }
+        // a struct value built here (setfield, struct, tuple, field) is
+        // written at its use from its parts (store_part, look_through):
+        // a part held in a memory is read there too, so it must still be
+        // held at v (task #1853: a snapshot taken by `let snap = b` of
+        // a setfield was dropped as b's memory after b changed)
+        g.parts_read_at(v, a, cands, bad)
       }
       for e in x.succs() {
         let to = g.f.edges[e].to
@@ -620,6 +625,33 @@ fn (var g: Gen) find_mem_only() {
   for v in 0..nv {
     if cands[v] >= 0 && !bad[v] {
       g.held.mem_only[v] = cands[v]
+    }
+  }
+}
+
+/// Marks bad each candidate part of composite a (the base and field of
+/// a setfield, the parts of a struct or tuple, the base of a field read,
+/// transitively) whose memory does not hold it before instruction v,
+/// where a use of a may read it.
+fn (var g: Gen) parts_read_at(v: Int, a: Int, cands: List[Int], var bad: List[Bool]) {
+  var work: List[Int] = [a]
+  var seen = 0
+  while !work.is_empty() && seen < 64 {
+    let c = work.pop() ?? -1
+    seen += 1
+    let y = g.f.values[c]
+    if !(y.op is ssa.Op.SetField | ssa.Op.Struct | ssa.Op.Tuple | ssa.Op.Field) {
+      continue
+    }
+    for (_, p) in g.f.args_indexed(y.args) {
+      let m = cands[p]
+      if m >= 0 && !bad[p] {
+        let st = g.held.before[v]
+        if st.is_empty() || st[m] != g.key_of(p) {
+          bad[p] = true
+        }
+      }
+      work.push(p)
     }
   }
 }

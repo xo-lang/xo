@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+125000
+--- stderr
