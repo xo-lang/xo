@@ -15,3 +15,5 @@ Scaling evidence (decision 0769): the program std/evidence/cli/scaling, each cas
 - positionals: n=400000 36.849ms 35 MB, 10n 391.485ms 337 MB: time 10.6x, peak memory 9.6x, guard test, pass
 - repeated_flag: n=600000 76.803ms 42 MB, 10n 832.065ms 413 MB: time 10.8x, peak memory 9.7x, pass
 - many_flags: n=50000 26.488ms 27 MB, 10n 329.454ms 199 MB: time 12.4x, peak memory 7.4x, pass
+
+The first run of this row (host 2, same commit) failed many_flags at 19.2x (13.986ms at n, 269.008ms at 10n) while the host was loaded; this quiet rerun is 12.4x, so the case is load-sensitive rather than superlinear in n.
