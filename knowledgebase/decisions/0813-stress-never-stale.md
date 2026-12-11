@@ -1,6 +1,6 @@
-# 0813: A passing stress row never goes stale
+# 0813: A passing stress row never goes stale; race, fuzz, scaling and perf go stale on own code only
 
-Status: Accepted (owner, 2026-12-11, xw #852; written by xo-lang-2, task #1998). Supersedes 0812's depth rules (its full and short runs). Amends 0616's stress kind and 0717.
+Status: Accepted (owner, 2026-12-11, xw #852 and #853; written by xo-lang-2, tasks #1998 and #2000). Supersedes 0812's depth rules (its full and short runs). Amends 0616's stress kind and 0717.
 
 ## Context
 
@@ -36,14 +36,29 @@ reruns cost more than they find.
 4. 0812's full and short depths and its stage 2 (short runs in
    stdproven) are dropped. `stdcov -depth-replay` stays as a read-only
    report; it is cheap and records the history behind this decision.
-5. Race, fuzz, perf, interop, scaling and review evidence keep their
-   staleness rules (0616, 0769, 0789, 0790, 0807).
+5. Race (xw #853): a race row goes stale only when the module's own
+   code changed (decision 0807's own-function rule when the row records
+   one, else xo api-diff, else a code diff of its own files). Runtime
+   code alone (reach:, the runtime functions its runs executed) no
+   longer stales it.
+6. Fuzz, scaling and perf (xw #853): a row goes stale only when the
+   module's own code changed by 10 lines or more since the row's commit.
+   - The count is cumulative, with comment lines and blank lines left
+     out (stdcov's codeLines, without the `// owner: rt` files).
+   - Fewer lines keep the row, and runtime code alone never stales it.
+7. Interop, gotests, review and the other kinds keep their rules
+   (0616, 0769, 0789, 0790, 0807).
 
 ## Consequences
 
-- `stdcov -release` (release_own.go) skips the staleness checks for the
-  stress kind; the existing result check stays (TestReleaseOwn covers a
-  stress row that is old, names a missing commit, and failed).
+- **stdcov -release** (release_own.go kindStale):
+  - It skips the staleness checks for the stress kind. The result check
+    stays: TestReleaseOwn covers a stress row that is old, one that names
+    a missing commit, and one that failed.
+  - It applies the race and 10-line rules. TestKindStale and
+    TestKindStaleLineBar cover 9 and 10 lines, comment lines, and a race
+    row with only runtime changes.
+  - A row the line rule stales says "(N lines, at least 10; rerun)".
 - **Host time.** Stale stress reruns stop: about 2 host-hours a module,
   100 times since 2026-11-20 by the replay. Hosts 2 to 4 go to first
   runs, race, fuzz and gates.

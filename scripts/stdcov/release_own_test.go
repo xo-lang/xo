@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -309,28 +310,95 @@ func TestKindStale(t *testing.T) {
 		want             bool
 	}{
 		{"rt", "interop", "-", 0, true},
-		{"rt", "scaling", "std/native/llrt/cold.xo", 0, true},
+		{"rt", "scaling", "std/native/llrt/cold.xo", 0, false}, // 0813: own lines only
 		{"api", "interop", "-", 0, false},
 		{"api", "scaling", "-", 0, false},
 		{"api", "invariants", "-", 0, false},
 		{"api", "interop", "-", 1, true},
-		{"api", "scaling", "-", 2, true},
+		{"api", "scaling", "-", 2, false}, // 0813: no own lines changed
 		{"api", "interop", "-", 3, false}, // cannot tell: m's own files unchanged, rt files left out
 		{"api", "race", "-", 0, false},    // every kind since 0789's amendment
 		{"api", "fuzz", "-", 0, false},
-		{"reach", "scaling", "std/native/llrt/hot.xo", 0, true},
+		{"reach", "scaling", "std/native/llrt/hot.xo", 0, false}, // 0813
 		{"reach", "scaling", "std/native/llrt/cold.xo", 0, false},
 		{"reach", "interop", "std/native/llrt/cold.xo, std/native/llrt/hot.xo", 0, true},
-		{"reach", "interop", "", 0, false}, // reaches no rt file
-		{"reach", "interop", "-", 0, true}, // no reach: header: rt
-		{"reach", "scaling", "std/native/llrt/cold.xo", 1, true},
+		{"reach", "interop", "", 0, false},                        // reaches no rt file
+		{"reach", "interop", "-", 0, true},                        // no reach: header: rt
+		{"reach", "scaling", "std/native/llrt/cold.xo", 1, false}, // 0813
 		{"reach", "stress", "std/native/llrt/cold.xo", 0, false},
-		{"reach", "race", "std/native/llrt/hot.xo", 0, true},
-		{"reach", "fuzz", "-", 0, true}, // no reach: header: rt
+		{"reach", "race", "std/native/llrt/hot.xo", 0, false}, // 0813: runtime alone
+		{"reach", "race", "-", 1, true},                       // own code changed
+		{"reach", "fuzz", "-", 0, false},                      // 0813: own lines only
 	} {
 		staleKey, code = c.key, c.code
 		if got := kindStale("m", c.kind, hdr(c.reach), own, mods); got != c.want {
 			t.Errorf("-stale=%s %s reach %q api-diff %d: kindStale = %v, want %v", c.key, c.kind, c.reach, c.code, got, c.want)
+		}
+	}
+}
+
+// TestKindStaleLineBar (decision 0813, owner 2026-12-11, xw #853): fuzz,
+// scaling and perf rows go stale at ownLineBar own-code lines changed since
+// the row's commit, cumulative, and not below it; comment lines do not
+// count; a race row goes stale on its own code.
+func TestKindStaleLineBar(t *testing.T) {
+	saveRepo, saveAD, saveKey := repo, apiDiff, staleKey
+	defer func() { repo, apiDiff, staleKey = saveRepo, saveAD, saveKey }()
+	repo = t.TempDir()
+	staleKey = "reach"
+	apiDiff = func(m, commit string) int { return 3 }
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	body := func(n int, comments int) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "pub fn f%d() -> Int { %d }\n", i, i)
+		}
+		for i := 0; i < comments; i++ {
+			fmt.Fprintf(&b, "// note %d\n", i)
+		}
+		return b.String()
+	}
+	run("init", "-q", "-b", "main")
+	p := filepath.Join(repo, "std/m.xo")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte(body(0, 0)+"pub fn g() -> Int { 0 }\n"), 0o644)
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	hdr := map[string]string{"commit": run("rev-parse", "HEAD")}
+	own := []string{"std/m.xo"}
+	mods := map[string]bool{"m": true}
+	step := func(n, comments int) {
+		os.WriteFile(p, []byte(body(n, comments)+"pub fn g() -> Int { 0 }\n"), 0o644)
+		run("commit", "-q", "-am", "c")
+	}
+	step(5, 20) // 5 code lines, 20 comment lines
+	for _, k := range []string{"fuzz", "scaling", "perf"} {
+		if kindStale("m", k, hdr, own, mods) {
+			t.Errorf("%s at 5 own lines: stale, want kept", k)
+		}
+	}
+	if !kindStale("m", "race", hdr, own, mods) {
+		t.Error("race with own code changed: kept, want stale")
+	}
+	if kindStale("m", "stress", hdr, own, mods) {
+		t.Error("stress with own code changed: stale, want kept")
+	}
+	step(9, 20) // cumulative since the row: 9 lines
+	if kindStale("m", "fuzz", hdr, own, mods) {
+		t.Error("fuzz at 9 own lines: stale, want kept")
+	}
+	step(10, 0) // 10
+	for _, k := range []string{"fuzz", "scaling", "perf"} {
+		if !kindStale("m", k, hdr, own, mods) {
+			t.Errorf("%s at 10 own lines: kept, want stale", k)
 		}
 	}
 }

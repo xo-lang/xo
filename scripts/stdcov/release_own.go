@@ -201,9 +201,65 @@ func staleWhy(hdr map[string]string, own []string) string {
 	return fmt.Sprintf("own code changed since %s (xo api-diff: changed; rerun)", commit)
 }
 
+// lineKinds (decision 0813, owner 2026-12-11, xw #853): the kinds whose
+// rows go stale only when the module's own code changed by ownLineBar
+// lines or more since the row's commit (codeLines, cumulative).
+var lineKinds = map[string]bool{"fuzz": true, "scaling": true, "perf": true}
+
+const ownLineBar = 10
+
+// mineOf: own without the shared `// owner: rt` files.
+func mineOf(own []string) []string {
+	var mine []string
+	for _, f := range own {
+		if headerOwner(filepath.Join(repo, f)) != "rt" {
+			mine = append(mine, f)
+		}
+	}
+	return mine
+}
+
 // kindStale: whether evidence of kind k with header hdr is stale for
-// module m under staleKey (own: m's own closure files).
+// module m (own: m's own closure files). Decision 0813 (owner,
+// 2026-12-11, xw #852 and #853): a stress row never goes stale; fuzz,
+// scaling and perf rows only on ownLineBar or more own-code lines; a race
+// row only on the module's own code, never on runtime code alone; the
+// other kinds under staleKey.
 func kindStale(m, k string, hdr map[string]string, own []string, mods map[string]bool) bool {
+	commit := hdr["commit"]
+	switch {
+	case k == "stress":
+		return false
+	case lineKinds[k]:
+		return commit == "" || codeLines(commit, mineOf(own)) >= ownLineBar
+	case k == "race":
+		if commit == "" {
+			return true
+		}
+		if staleKey == "reach" && ownScoped(hdr) {
+			return len(ownRanChanged(commit, parseRanHdr(hdr["ran"]), ownCode(own))) > 0
+		}
+		return ownOnlyStale(m, commit, own)
+	}
+	return staleRule(m, hdr, own, mods)
+}
+
+// ownOnlyStale: staleKey api's rule, the module's own code only: xo
+// api-diff 1 or 2, or when it cannot tell, a code diff of own without the
+// rt files.
+func ownOnlyStale(m, commit string, own []string) bool {
+	switch apiDiff(m, commit) {
+	case 0:
+		return false
+	case 1, 2:
+		return true
+	}
+	return changedSince(commit, mineOf(own))
+}
+
+// staleRule: kindStale under staleKey for the kinds 0813 leaves alone
+// (interop, gotests, review and the rest).
+func staleRule(m string, hdr map[string]string, own []string, mods map[string]bool) bool {
 	commit := hdr["commit"]
 	reach, hasReach := hdr["reach"]
 	hasRan := ranRecorded(hdr)
@@ -223,13 +279,7 @@ func kindStale(m, k string, hdr map[string]string, own []string, mods map[string
 	case 1, 2:
 		return true
 	default:
-		var mine []string
-		for _, f := range own {
-			if headerOwner(filepath.Join(repo, f)) != "rt" {
-				mine = append(mine, f)
-			}
-		}
-		if changedSince(commit, mine) {
+		if changedSince(commit, mineOf(own)) {
 			return true
 		}
 	}
@@ -346,7 +396,11 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				// code change
 				why = append(why, fmt.Sprintf("%s: ERROR commit %s is not in this clone: fetch it or run go run ./scripts/stdproven landed", rel, hdr["commit"]))
 			case hdr["source"] != cur && kindStale(m, k, hdr, own, set):
-				why = append(why, rel+": "+staleWhy(hdr, own))
+				w := staleWhy(hdr, own)
+				if lineKinds[k] && hdr["commit"] != "" {
+					w = fmt.Sprintf("own code changed since %s (%d lines, at least %d; rerun)", hdr["commit"], codeLines(hdr["commit"], mineOf(own)), ownLineBar)
+				}
+				why = append(why, rel+": "+w)
 			case minor != "" && inTag(hdr["commit"], minor):
 				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))
 			}
