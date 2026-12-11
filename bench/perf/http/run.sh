@@ -120,7 +120,14 @@ runone() { # config rep -> raw line
 	res=$("$out/loadgen" -url "$scheme://127.0.0.1:$port" $newconn -c "$conc" -d "$dur" -warmup "$warm" -preload "$preload" -pid "$pid") || {
 		kill "$pid" 2>/dev/null || true
 		wait "$pid" 2>/dev/null || true
-		echo "loadgen failed for $1" >&2
+		echo "loadgen failed for $1 (port $port, pid $pid)" >&2
+		# the server's own stderr says why it is not there: a bind
+		# failure, a crash before listen (task #1989: a host-side run
+		# said only that the server did not come up)
+		if [ -s "$log" ]; then
+			echo "--- $log ---" >&2
+			cat "$log" >&2
+		fi
 		exit 1
 	}
 	kill "$pid" 2>/dev/null || true
