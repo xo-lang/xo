@@ -53,6 +53,17 @@ preload=${PRELOAD:-64}
 port=${PORT:-18080}
 configs=${CONFIGS:-go xo xo-arenas}
 xo=${XO:-$root/.tools/bin/xo}
+# The target the arm64 and llvm servers are built for is the OS this
+# script runs on, not the compiler binary's own: its default target is its
+# host, and the offload hosts run a compiler built on the Mac, so the
+# server was a darwin binary there and the host said "Exec format error"
+# (task #1989).
+host_os=$(uname -s | tr '[:upper:]' '[:lower:]')
+host_arch=$(uname -m)
+case $host_arch in
+aarch64 | arm64) host_arch=arm64 ;;
+x86_64) host_arch=amd64 ;;
+esac
 
 (cd "$here/loadgen" && go build -o "$out/loadgen" .)
 scheme=${SCHEME:-http}
@@ -79,9 +90,9 @@ for c in $configs; do
 	xo-arenas) "$xo" build --arenas -o "$out/srv-xo-arenas" "$here/xo" >/dev/null ;;
 	xo-base) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build -o "$out/srv-xo-base" "$here/xo" >/dev/null ;;
 	xo-base-arenas) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --arenas -o "$out/srv-xo-base-arenas" "$here/xo" >/dev/null ;;
-	xo-arm64) "$xo" build --backend=arm64 -o "$out/srv-xo-arm64" "$here/xo" >/dev/null ;;
-	xo-llvm) "$xo" build --backend=llvm -o "$out/srv-xo-llvm" "$here/xo" >/dev/null ;;
-	xo-base-llvm) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --backend=llvm -o "$out/srv-xo-base-llvm" "$here/xo" >/dev/null ;;
+	xo-arm64) "$xo" build --backend=arm64 --targets="$host_os/arm64" -o "$out/srv-xo-arm64" "$here/xo" >/dev/null ;;
+	xo-llvm) "$xo" build --backend=llvm --targets="$host_os/$host_arch" -o "$out/srv-xo-llvm" "$here/xo" >/dev/null ;;
+	xo-base-llvm) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --backend=llvm --targets="$host_os/$host_arch" -o "$out/srv-xo-base-llvm" "$here/xo" >/dev/null ;;
 	rust) # bench/perf/rust/http: axum on tokio with serde_json (Cargo.lock pins every crate)
 		(cd "$here/../rust/http" && CARGO_TARGET_DIR="$out/rust-target" "${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}" build --release --locked -q) && cp "$out/rust-target/release/crudperf" "$out/srv-rust" ;;
 	node) # bench/perf/node: node:http, one process (the store is in memory); npm ci and tsc first, or
@@ -95,7 +106,7 @@ for c in $configs; do
 		printf '#!/bin/sh\nexec %s/../python/.venv/bin/python %s/../python/http/server_asyncio.py\n' "$here" "$here" > "$out/srv-python-asyncio" && chmod +x "$out/srv-python-asyncio" ;;
 	python-starlette) # Starlette on uvicorn (httptools, uvloop), one worker
 		printf '#!/bin/sh\nexec %s/../python/.venv/bin/python %s/../python/http/server_starlette.py\n' "$here" "$here" > "$out/srv-python-starlette" && chmod +x "$out/srv-python-starlette" ;;
-	xo-base-arm64) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --backend=arm64 -o "$out/srv-xo-base-arm64" "$here/xo" >/dev/null ;;
+	xo-base-arm64) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --backend=arm64 --targets="$host_os/arm64" -o "$out/srv-xo-base-arm64" "$here/xo" >/dev/null ;;
 	*) echo "unknown config $c" >&2; exit 2 ;;
 	esac
 done

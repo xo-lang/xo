@@ -32,3 +32,22 @@ func TestHTTPBenchServerLog(t *testing.T) {
 		t.Fatalf("httpbench_test.sh: %v\n%s", err, out)
 	}
 }
+
+// TestHTTPBenchTargets: bench/perf/http/run.sh builds the arm64 and llvm
+// servers for the OS and arch it runs on, not the compiler binary's own
+// target. On an offload host, which runs a compiler built on the Mac, the
+// server was a darwin binary and the host said "Exec format error"
+// (task #1989). scripts/httpbench_targets_test.sh holds the case.
+func TestHTTPBenchTargets(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	r, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("bash", filepath.Join(r, "scripts", "httpbench_targets_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("httpbench_targets_test.sh: %v\n%s", err, out)
+	}
+}
