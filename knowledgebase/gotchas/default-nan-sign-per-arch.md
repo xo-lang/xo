@@ -14,9 +14,13 @@ prints the same negative NaN as Xo's amd64 backend).
 arm64's is positive (0x7FF8... in double, 0x7FC00000 in single), and
 x86_64 SSE's "real indefinite" is negative (0xFFF8..., 0xFFC00000).
 Propagated NaNs keep their operand's payload on both. With two NaN
-operands, which payload survives is not fixed either: native and LLVM
-keep the first, and Go's compiler may swap a commutative operation's
-operands.
+operands, which payload survives is not fixed either: the hardware keeps
+the first, but a compiler may swap a commutative operation's operands.
+Go's may; LLVM does (observed 2026-12-11, task #1959: std/metrics'
+`Float.from_bits(old) + d` in a CAS loop became `fadd d1, d0, d1` with d
+first, so a sum that was already NaN took the added NaN's payload, and
+the protobuf exposition, which writes the sum's bits, differed from
+client_golang's on LLVM only).
 
 **Fix.** A test that checks Float bits compares a NaN made from
 non-NaN operands, and a result of two NaN operands, by `is_nan()`
@@ -26,3 +30,8 @@ quiet bit rather than its sign, it prints the bits with the sign
 cleared, `to_bits() & 9223372036854775807`, which leaves want.txt the
 same on arm64 (golden slp_f64, 2026-10-25, whose NaNs are all made from
 non-NaN operands).
+
+Code that must give one NaN's bits on every backend (a Go port whose
+output writes a NaN's bits) chooses the NaN itself before the add:
+std/metrics' `float_sum` returns the first NaN operand, quieted, and adds
+only two non-NaN values (task #1959).

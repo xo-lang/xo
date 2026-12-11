@@ -512,3 +512,18 @@ caller's strings never become shared and pay atomic counts on each use.
 
 Each new instrument scanned every registered family for its name; a
 registry now keeps the names in a map beside the families.
+
+## 2026-12-11: fix: a NaN sum keeps client_golang's NaN on LLVM (task #1959)
+
+- Kind: fix
+- Commit: this push
+- Found by: the Go-reference property (task #1366), fuzz seed 202 case 225 on linux/arm64 LLVM (ds-3, task #1949)
+- Go reference: client_golang's atomicAddFloat (old + v)
+- Test: the property's saved case std/testdata/fuzz/a_generated_registry_through_std_metrics_open_metrics_and_protobuf_is_client_golang_s_openmetrics_and_protobuf_exposition_task_1366_/8bec2e25eb7aa709 (`xo test --std-module=metrics --ref --real` replays it) fails before the fix on linux/arm64 LLVM and passes; std/metrics_test.xo "a summary's sum keeps its NaN over an observed one ... (task #1959)" pins the chosen NaN on every backend
+- Shipped in: not yet released
+
+A sum that was already NaN (from -Inf + +Inf) and then added a NaN with
+another payload kept the added NaN's payload on LLVM, which gave the
+add its operands the other way round; the protobuf exposition writes
+the sum's bits. The add now picks the NaN as Go's does (the sum's, then
+the added one's, quieted) on every backend.

@@ -840,6 +840,35 @@ test "a summary's quantiles over NaN observations are client_golang's: perks' bu
   expect(t.contains("s{quantile=\"0.9\"} NaN\n")) == true
 }
 
+test "a summary's sum keeps its NaN over an observed one, as client_golang's old + v does on arm64 and amd64 (task #1959)" {
+  // -Inf + +Inf makes the CPU's default NaN; observing Float.nan
+  // (payload 1) then keeps the sum's, whatever operand order a backend
+  // gives the add (LLVM swapped it: fuzz seed 202 of the property below).
+  // The values are parsed so that no backend knows them while compiling
+  var vs: List[Float] = []
+  for b in ["-4503599627370496", "9218868437227405312", "9221120237041090561"] {
+    vs.push(Float.from_bits(Int.parse(b) ?? 0))
+  }
+  let r = registry()
+  let s = r.summary("s", "h")
+  for v in vs {
+    s.observe(v)
+  }
+  let pb = r.protobuf().to_hex()
+  // sample_sum (field 2, fixed64): the default NaN's bytes, either sign
+  expect(pb.contains("11000000000000f87f") || pb.contains("11000000000000f8ff")) == true
+  expect(pb.contains("11010000000000f87f")) == false
+  let a = Atomic[Int].new(0)
+  for v in vs {
+    add_float(a, v)
+  }
+  expect(a.get() & 0x7FFFFFFFFFFFFFFF) == 0x7FF8000000000000
+  // a NaN added to a number keeps that NaN's payload, quiet
+  let n = Atomic[Int].new(1.5.to_bits())
+  add_float(n, Float.from_bits(Int.parse("9218868437227405315") ?? 0))
+  expect(n.get()) == 0x7FF8000000000003
+}
+
 test "go_sort_floats is Go's sort.Sort with a < b: NaNs stay where pdqsort leaves them" {
   var xs = [Float.nan, 9.0, Float.inf, -500.0, Float.nan, 1.0]
   go_sort_floats(xs)

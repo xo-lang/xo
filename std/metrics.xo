@@ -2894,10 +2894,24 @@ fn load(a: Atomic[Int]) -> Float {
 fn add_float(a: Atomic[Int], d: Float) {
   while true {
     let old = a.get()
-    if a.compare_and_swap(old, (Float.from_bits(old) + d).to_bits()) {
+    if a.compare_and_swap(old, float_sum(Float.from_bits(old), d).to_bits()) {
       return
     }
   }
+}
+
+/// x + d with client_golang's NaN: its old + v on arm64 and amd64 keeps
+/// the first NaN operand's payload (x's, then d's), quieted. The NaN is
+/// chosen here because a backend may give the add its operands either
+/// way round (LLVM's fadd is commutative; task #1959).
+fn float_sum(x: Float, d: Float) -> Float {
+  if x.is_nan() {
+    return Float.from_bits(x.to_bits() | 0x0008000000000000)
+  }
+  if d.is_nan() {
+    return Float.from_bits(d.to_bits() | 0x0008000000000000)
+  }
+  x + d
 }
 
 /// One observation into the first bucket that holds v (client_golang's
