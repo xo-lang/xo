@@ -1,0 +1,28 @@
+// std/grapheme (decision 0811): clusters, counts and boundaries of text a
+// TUI cuts (an accent, a flag, an emoji ZWJ sequence, Hangul jamo, CR LF),
+// the same on every backend.
+use std/grapheme
+
+fn main(os: Os) {
+  os.stdio.println("unicode ${grapheme.unicode_version()}")
+  for s in ["e\u{301}x", "\u{1F1E9}\u{1F1EA}\u{1F1EB}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}!", "\u{1100}\u{1161}\u{11A8}a", "ab\r\nc", ""] {
+    let cs = grapheme.clusters(s)
+    var lens: List[Int] = []
+    for c in cs {
+      lens.push(c.len())
+    }
+    var ends: List[Int] = []
+    var at = 0
+    while at < s.len() {
+      at = grapheme.next_break(s, at)
+      ends.push(at)
+    }
+    var inner = 0
+    for i in 0..=s.len() {
+      if grapheme.is_break(s, i) {
+        inner += 1
+      }
+    }
+    os.stdio.println("bytes ${s.len()} count ${grapheme.count(s)} lens ${lens} ends ${ends} boundaries ${inner}")
+  }
+}

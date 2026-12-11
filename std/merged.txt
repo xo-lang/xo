@@ -71,3 +71,4 @@ std/grpcreflect
 std/ndarray
 std/mmap
 std/quant
+std/grapheme

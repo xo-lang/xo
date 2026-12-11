@@ -1,0 +1,76 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/rivo/uniseg"
+)
+
+func text(ascii bool) string {
+	var b strings.Builder
+	r := 1
+	for i := 0; i < 400000; i++ {
+		r = (r*1103515245 + 12345) % 2147483648
+		k := (r >> 16) % 40
+		switch {
+		case ascii || k < 32:
+			b.WriteRune(rune(32 + (r>>8)%95))
+		case k < 33:
+			b.WriteRune(rune(97 + (r>>8)%26))
+			b.WriteRune(rune(0x300 + (r>>4)%0x30))
+		case k < 34:
+			b.WriteRune(rune(0xAC00 + (r>>8)%11172))
+		case k < 35:
+			b.WriteRune(rune(0x1100 + (r>>8)%19))
+			b.WriteRune(rune(0x1161 + (r>>8)%21))
+			b.WriteRune(rune(0x11A8 + (r>>8)%27))
+		case k < 36:
+			b.WriteRune(rune(0x1F1E6 + (r>>8)%26))
+			b.WriteRune(rune(0x1F1E6 + (r>>4)%26))
+		case k < 37:
+			b.WriteRune(0x1F44D)
+			b.WriteRune(rune(0x1F3FB + (r>>8)%5))
+		case k < 38:
+			b.WriteString("\U0001F468‍\U0001F469‍\U0001F467")
+		default:
+			b.WriteRune(rune(0x4E00 + (r>>8)%20000))
+		}
+	}
+	return b.String()
+}
+
+// clusters is uniseg's FirstGraphemeClusterInString loop, as std/grapheme's
+// clusters: every cluster a substring of s.
+func clusters(s string) []string {
+	var out []string
+	state := -1
+	for len(s) > 0 {
+		var c string
+		c, s, _, state = uniseg.FirstGraphemeClusterInString(s, state)
+		out = append(out, c)
+	}
+	return out
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	s := text(w == "ascii")
+	n := 0
+	switch w {
+	case "clusters":
+		for i := 0; i < 5; i++ {
+			n = len(clusters(s))
+		}
+	case "none":
+	default:
+		for i := 0; i < 20; i++ {
+			n = uniseg.GraphemeClusterCount(s)
+		}
+	}
+	fmt.Printf("%s %d\n", w, n)
+}

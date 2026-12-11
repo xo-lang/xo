@@ -1,0 +1,6 @@
+# twincheck: grapheme: four workloads (none is the setup alone); Go is github.com/rivo/uniseg.
+require github.com/rivo/uniseg v0.4.7
+- - none
+- - ascii
+- - count
+- - clusters

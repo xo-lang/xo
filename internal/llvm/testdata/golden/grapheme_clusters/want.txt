@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+unicode 15.0.0
+bytes 4 count 2 lens [3, 1] ends [3, 4] boundaries 3
+bytes 12 count 2 lens [8, 4] ends [8, 12] boundaries 3
+bytes 19 count 2 lens [18, 1] ends [18, 19] boundaries 3
+bytes 10 count 2 lens [9, 1] ends [9, 10] boundaries 3
+bytes 5 count 4 lens [1, 1, 2, 1] ends [1, 2, 4, 5] boundaries 5
+bytes 0 count 0 lens [] ends [] boundaries 1
+--- stderr

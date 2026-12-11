@@ -1,0 +1,61 @@
+// grapheme: std/grapheme against github.com/rivo/uniseg (twin.go.txt): a
+// text of 400000 pieces (4 in 5 printable ASCII, the rest a letter and a
+// combining mark, a Hangul syllable, a run of Hangul jamo, a flag, an emoji
+// with a skin tone, a ZWJ family, and a CJK ideograph), its clusters
+// counted 20 times (`count`) or listed 5 times (`clusters`); `ascii` counts
+// pure ASCII 20 times; `none` is the setup alone. Usage: `<program>
+// none|ascii|count|clusters`. Prints `<workload> <checksum>` (the last
+// count); the twin prints the same.
+use std/grapheme
+
+fn text(ascii: Bool) -> Str {
+  var b = BytesBuilder.with_capacity(1600000)
+  var r = 1
+  for _ in 0..400000 {
+    r = (r * 1103515245 + 12345) % 2147483648
+    let k = (r >> 16) % 40
+    if ascii || k < 32 {
+      b.write_rune(Rune(32 + (r >> 8) % 95))
+    } else if k < 33 {
+      b.write_rune(Rune(97 + (r >> 8) % 26))
+      b.write_rune(Rune(0x300 + (r >> 4) % 0x30))
+    } else if k < 34 {
+      b.write_rune(Rune(0xAC00 + (r >> 8) % 11172))
+    } else if k < 35 {
+      b.write_rune(Rune(0x1100 + (r >> 8) % 19))
+      b.write_rune(Rune(0x1161 + (r >> 8) % 21))
+      b.write_rune(Rune(0x11A8 + (r >> 8) % 27))
+    } else if k < 36 {
+      b.write_rune(Rune(0x1F1E6 + (r >> 8) % 26))
+      b.write_rune(Rune(0x1F1E6 + (r >> 4) % 26))
+    } else if k < 37 {
+      b.write_rune(Rune(0x1F44D))
+      b.write_rune(Rune(0x1F3FB + (r >> 8) % 5))
+    } else if k < 38 {
+      b.write_rune(Rune(0x1F468))
+      b.write_rune(Rune(0x200D))
+      b.write_rune(Rune(0x1F469))
+      b.write_rune(Rune(0x200D))
+      b.write_rune(Rune(0x1F467))
+    } else {
+      b.write_rune(Rune(0x4E00 + (r >> 8) % 20000))
+    }
+  }
+  b.freeze().to_str() ?? ""
+}
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "none"
+  let s = text(w == "ascii")
+  var n = 0
+  if w == "clusters" {
+    for _ in 0..5 {
+      n = grapheme.clusters(s).len()
+    }
+  } else if w != "none" {
+    for _ in 0..20 {
+      n = grapheme.count(s)
+    }
+  }
+  os.stdio.println("${w} ${n}")
+}
