@@ -28,8 +28,55 @@ import (
 	"time"
 )
 
-// longChunk is how many short-skipped tests one long unit runs.
+// longChunk is how many short-skipped tests one long unit runs at most.
 const longChunk = 6
+
+// Long units by duration (task #1983, lead 2026-12-11: six chunks of
+// internal/llvm, internal/devgoldens and internal/stdtest timed out at 25
+// minutes on a busy host, with no test stuck, because a chunk of six held
+// six slow tests). longTimesFile lists each short-skipped test's measured
+// seconds ("PKG TEST SECONDS", tab separated; scripts/stdproven
+// longtimes LOG... rebuilds it from racelong logs, whose long units run
+// go test -v). A chunk takes tests in name order until the next would pass
+// longBudget, at most longChunk of them; a test with no row counts as
+// longBudget / longChunk, so with no rows every chunk is six tests, as
+// before.
+const longTimesFile = "scripts/stdproven/testdata/longtimes.tsv"
+
+// longBudget is a chunk's measured time at most, a third of the
+// rotation's 25-minute timeout so a host under load still fits it.
+const longBudget = 8 * time.Minute
+
+// longTimes reads longTimesFile under root: package, then test, then
+// its seconds. A missing file is no rows.
+func longTimes(root string) (map[string]map[string]float64, error) {
+	out := map[string]map[string]float64{}
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(longTimesFile)))
+	if os.IsNotExist(err) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != 3 {
+			return nil, fmt.Errorf("%s:%d: want PKG, TEST and SECONDS, tab separated", longTimesFile, i+1)
+		}
+		s, err := strconv.ParseFloat(f[2], 64)
+		if err != nil || s < 0 {
+			return nil, fmt.Errorf("%s:%d: seconds %q", longTimesFile, i+1, f[2])
+		}
+		if out[f[0]] == nil {
+			out[f[0]] = map[string]float64{}
+		}
+		out[f[0]][f[1]] = s
+	}
+	return out, nil
+}
 
 // longRoots are the trees whose Go test packages the long units cover.
 var longRoots = []string{"cmd", "internal", "mod", "scripts"}
@@ -101,15 +148,29 @@ func shortTests(root string) (map[string][]string, error) {
 	return out, nil
 }
 
-// longChunks splits a package's tests into chunks of longChunk.
-func longChunks(names []string) [][]string {
+// longChunks splits a package's tests, in name order, into chunks of at
+// most longChunk tests whose measured seconds (secs; a test without one
+// counts longBudget / longChunk) stay within longBudget; a test over the
+// budget alone is a chunk of its own.
+func longChunks(names []string, secs map[string]float64) [][]string {
+	unknown := longBudget.Seconds() / longChunk
 	var cs [][]string
-	for i := 0; i < len(names); i += longChunk {
-		j := i + longChunk
-		if j > len(names) {
-			j = len(names)
+	var cur []string
+	sum := 0.0
+	for _, n := range names {
+		s, ok := secs[n]
+		if !ok {
+			s = unknown
 		}
-		cs = append(cs, names[i:j])
+		if len(cur) > 0 && (len(cur) == longChunk || sum+s > longBudget.Seconds()+1e-9) {
+			cs = append(cs, cur)
+			cur, sum = nil, 0
+		}
+		cur = append(cur, n)
+		sum += s
+	}
+	if len(cur) > 0 {
+		cs = append(cs, cur)
 	}
 	return cs
 }
@@ -177,8 +238,12 @@ func racelongUnits(root string) ([]string, error) {
 		pkgs = append(pkgs, p)
 	}
 	sort.Strings(pkgs)
+	lt, err := longTimes(root)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range pkgs {
-		for k := range longChunks(st[p]) {
+		for k := range longChunks(st[p], lt[p]) {
 			us = append(us, fmt.Sprintf("long:%s:%d", p, k))
 		}
 	}
@@ -223,11 +288,24 @@ func unitCommands(root, unit, backend, timeout string) ([][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cs := longChunks(st[pkg])
+	lt, err := longTimes(root)
+	if err != nil {
+		return nil, err
+	}
+	cs := longChunks(st[pkg], lt[pkg])
 	if k < 0 || k >= len(cs) {
 		return nil, fmt.Errorf("unit %s: %s has %d chunk(s) of short-skipped tests at this commit", unit, pkg, len(cs))
 	}
-	return [][]string{{"go", "test", "-count=1", "-timeout=" + timeout, "-run", "^(" + strings.Join(cs[k], "|") + ")$", "./" + pkg}}, nil
+	var secs float64
+	for _, n := range cs[k] {
+		if s, ok := lt[pkg][n]; ok {
+			secs += s
+		} else {
+			secs += (longBudget / longChunk).Seconds()
+		}
+	}
+	// -v: the log carries each test's time for longTimesFile (#1983)
+	return [][]string{{"go", "test", "-count=1", "-v", "-timeout=" + chunkTimeout(timeout, secs), "-run", "^(" + strings.Join(cs[k], "|") + ")$", "./" + pkg}}, nil
 }
 
 // units runs the named units one after another, each command's output
@@ -281,4 +359,125 @@ func units(args []string) error {
 		return fmt.Errorf("%d unit(s) failed: %s", len(failed), strings.Join(failed, " "))
 	}
 	return nil
+}
+
+var (
+	longUnitRe = regexp.MustCompile(`^racelong: long:([^:]+):\d+: test .* -run \^\(([^)]*)\)\$ `)
+	testTimeRe = regexp.MustCompile(`^--- (?:PASS|FAIL|SKIP): (Test\S*) \(([0-9.]+)s\)$`)
+	// go test's package line: the run's wall time
+	pkgTimeRe = regexp.MustCompile(`^(?:ok|FAIL)\s+\S+\s+([0-9.]+)s$`)
+)
+
+// parseLongTimes reads racelong logs' long units (go test -v): each
+// top-level test's seconds under its package, the most of every log, into
+// the map (task #1983). A test cut off by a timeout prints no line; it keeps
+// what an earlier log had. A unit that ran one test also counts go test's
+// wall time for it: a test whose work is in parallel subtests (the golden
+// suites) reports about 0 s for itself.
+func parseLongTimes(log string, into map[string]map[string]float64) {
+	pkg, only := "", ""
+	put := func(name, secs string) {
+		s, err := strconv.ParseFloat(secs, 64)
+		if err != nil {
+			return
+		}
+		if into[pkg] == nil {
+			into[pkg] = map[string]float64{}
+		}
+		if s > into[pkg][name] {
+			into[pkg][name] = s
+		}
+	}
+	for _, line := range strings.Split(log, "\n") {
+		if m := longUnitRe.FindStringSubmatch(line); m != nil {
+			pkg, only = m[1], ""
+			if !strings.Contains(m[2], "|") {
+				only = m[2]
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "racelong: ") {
+			pkg, only = "", ""
+			continue
+		}
+		if pkg == "" {
+			continue
+		}
+		if m := testTimeRe.FindStringSubmatch(line); m != nil {
+			put(m[1], m[2])
+		} else if m := pkgTimeRe.FindStringSubmatch(line); m != nil && only != "" {
+			put(only, m[1])
+		}
+	}
+}
+
+// longtimesCmd: stdproven longtimes LOG...: writes longTimesFile from the
+// rows already there and the logs' long units, the most of each test.
+func longtimesCmd(args []string) error {
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	lt, err := longTimes(root)
+	if err != nil {
+		return err
+	}
+	for _, f := range args {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		parseLongTimes(string(b), lt)
+	}
+	var b strings.Builder
+	b.WriteString("# scripts/stdproven longtimes (task #1983): PKG, TEST and the most seconds a racelong log measured, tab separated\n")
+	var pkgs []string
+	for p := range lt {
+		pkgs = append(pkgs, p)
+	}
+	sort.Strings(pkgs)
+	n := 0
+	for _, p := range pkgs {
+		var ts []string
+		for t := range lt[p] {
+			ts = append(ts, t)
+		}
+		sort.Strings(ts)
+		for _, t := range ts {
+			fmt.Fprintf(&b, "%s\t%s\t%.1f\n", p, t, lt[p][t])
+			n++
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(longTimesFile)), []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("longtimes: %d tests in %d packages\n", n, len(pkgs))
+	return nil
+}
+
+// chunkTimeout is a long chunk's go test timeout: the rotation's, or for a
+// chunk whose measured time passes longBudget (one test alone over it, as
+// devgoldens' TestBuildEachHeapFlat at 18 minutes) three times that time,
+// at most longOver past the rotation's so the lease (OFF_MAX_MIN is the
+// budget, the timeout and longOver) still holds it (task #1983). A timeout
+// that does not parse is kept as given.
+// longOver is how far past the rotation's timeout a long chunk's may go:
+// 50 minutes, so the slowest measured test, llvm's TestSepcompLLVM at 57
+// minutes alone on a loaded host 3 (811 s on host 4), gets 75 minutes
+// at the default 25m timeout. racelong.sh's lease adds the same 50.
+const longOver = 50 * time.Minute
+
+func chunkTimeout(timeout string, secs float64) string {
+	d, err := time.ParseDuration(timeout)
+	if err != nil {
+		return timeout
+	}
+	want := time.Duration(3 * secs * float64(time.Second)).Round(time.Minute)
+	if secs*float64(time.Second) <= float64(longBudget) || want <= d {
+		return timeout
+	}
+	if want > d+longOver {
+		want = d + longOver
+	}
+	return fmt.Sprintf("%dm", int(want/time.Minute))
 }

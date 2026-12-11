@@ -310,6 +310,8 @@ func main() {
 		}
 	case "units":
 		err = units(os.Args[2:])
+	case "longtimes":
+		err = longtimesCmd(os.Args[2:])
 	case "timing":
 		err = timing(os.Args[2:])
 	case "race":

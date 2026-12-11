@@ -1287,8 +1287,11 @@ xw schedule jobs `racelong` and `racelong-amd64`):
 of `go run ./scripts/stdproven racelong-units` (211 at 81820b30aa:
 `race:std:MODULE`, xo test --race of a std module's tests and corpus;
 `race:compiler:DIR`, xo test --race of compiler/DIR; `long:PKG:K`, go test
-without -short of the K-th chunk of six of PKG's tests that skip under
--short) in one plain lease on hosts 2 and 3 in turn, through
+-v without -short of the K-th chunk of PKG's tests that skip under -short:
+at most six, and at most 8 minutes by the measured times in
+scripts/stdproven/testdata/longtimes.tsv, which `go run ./scripts/stdproven
+longtimes LOG...` rebuilds from racelong logs, keeping each test's most;
+an unmeasured test counts 80 seconds; task #1983) in one plain lease on hosts 2 and 3 in turn, through
 stdproven-offload.sh and `stdproven units` (no unit starts after
 RACELONG_MIN, 40 minutes; each command has RACELONG_TIMEOUT, 25 minutes).
 `racelong.sh --amd64` is the daily slice on the linux/amd64 host: 4
