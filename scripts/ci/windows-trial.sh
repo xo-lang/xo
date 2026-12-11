@@ -60,10 +60,17 @@ check() {
 	row "$name" "$rc" "$(($(date +%s) - t0))" "$log"
 }
 
+# A NAME with tests on both sides (http, sqlite, tls: std/NAME and
+# native/NAME) runs both, each by its own name: the bare NAME is
+# ambiguous to xo test (run 48899852407 exited 2 on all three).
 for m in $mods; do
-	arg=$m
-	[ -f "std/${m}_test.xo" ] || [ ! -f "std/native/${m}_test.xo" ] || arg=native/$m
-	check "std $m --real" "$out/std-$m.txt" "$xo" test --std-module="$arg" --real
+	n=0
+	for arg in "std/$m" "native/$m"; do
+		[ -f "std/${arg#std/}_test.xo" ] || continue
+		n=$((n + 1))
+		check "std $arg --real" "$out/std-${arg//\//-}.txt" "$xo" test --std-module="$arg" --real
+	done
+	[ "$n" -gt 0 ] || check "std $m --real" "$out/std-$m.txt" "$xo" test --std-module="$m" --real
 done
 
 # golden NAME DIR: build DIR, then run it as the golden tests do

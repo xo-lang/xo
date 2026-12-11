@@ -85,6 +85,12 @@ jobs:
       run:
         shell: bash
     steps:
+      # the runner's git checks text out with CRLF (core.autocrlf true),
+      # and the golden runs compare LF output with want.txt byte for byte
+      # (run 48899852407: inline_noreturn_landing and env_case failed on
+      # \r alone)
+      - name: check out text as committed (LF)
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.sha || github.ref }}
