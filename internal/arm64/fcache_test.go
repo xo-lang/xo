@@ -835,7 +835,27 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 					t.Fatalf("%s: %v", filepath.Base(d), err)
 				}
 				if !bytes.Equal(on, off) {
-					t.Errorf("order %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off", k, filepath.Base(d))
+					// which kind of difference (task #1992, public CI
+					// 2026-12-11, not seen on the offload hosts): a second
+					// cache-off build that differs from the first is
+					// nondeterministic code generation; one that matches
+					// while a second cached build still differs is a stale
+					// or wrong cache entry
+					again := func(env string) string {
+						b, err := buildWith(xo, pass, i, d, env)
+						switch {
+						case err != nil:
+							return "failed: " + err.Error()
+						case bytes.Equal(b, on):
+							return "same as the cached build"
+						case bytes.Equal(b, off):
+							return "same as the cache-off build"
+						}
+						return "differs from both: " + warmDiff(b, off)
+					}
+					off2 := again("XO_BACKEND_CACHE=off")
+					on2 := again("XO_BACKEND_CACHE=on")
+					t.Errorf("order %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off), off2, on2)
 				}
 			}
 		})
