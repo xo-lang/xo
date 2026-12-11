@@ -2462,7 +2462,11 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   without a `Fixes xo-lang/xo#N` line gets a warning: a fix of a GitHub
   issue ends its message with that line (xw decision #837,
   pq_issue_check, tested by scripts/lead/pushq_issue_test.sh). Last
-  verified: 2026-12-10. A new
+  verified: 2026-12-10. The hourly xw schedule job ghissues
+  (scripts/lead/ghissues.sh, task #1953) alerts the lead every hour for
+  an open GitHub issue no xw task's title names (`xo-lang/xo#N`), and for
+  one labeled fixed-on-main whose tasks are done 13 h or more but still
+  open: name the issue in the task title. A new
   commit whose author or committer is not the public identity (`NAME
   <ADDRESS>`: `PUSHQ_IDENTITY`, else the first line of
   `~/xo-lead/pushq-identity.txt`, the lead's file outside the repository,

@@ -17,7 +17,8 @@ import (
 // winarmsched.sh's run, goldens, state and traps (task #1118), and
 // mirrorsync.sh's prepare, push, dispatch, collect and lock (task #1565), and
 // sqldiff.sh's weekly gate, state, container cleanup and trap (the Mac only), and
-// ghissues.sh's new item trap, seen list and gh failure (task #1755).
+// ghissues.sh's new item trap, seen list and gh failure (task #1755) and
+// its untracked and fixed-on-main-but-open issue traps (task #1953).
 func TestSchedJobScripts(t *testing.T) {
 	needLeadScripts(t)
 	root := filepath.Join("..", "..")
