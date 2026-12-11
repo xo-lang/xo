@@ -1,3 +1,12 @@
+## 2026-12-11: fix: a field named level, msg or time is a second JSON key, as log/slog writes it (task #1962)
+
+- Kind: fix (task #1962; found by ds-3's log stress wants, task #1949)
+- Before: a JSON record (configure's JSON format and json_handler) wrote a field named `level`, `msg` or `time` in the built-in's place, so `log.info("m", {"level": "X"})` gave `{"time":...,"level":"X","msg":"m"}` and the record's own level was lost; the text line already wrote `level=X` as an ordinary key
+- After: the built-ins first, then every field in the order given, a field of one of those names a second key, as Go 1.26's slog.JSONHandler writes `{"time":T,"level":"INFO","msg":"m","level":"X"}`; std's module attribution still replaces a field named `module`
+- Test: std/log_test.xo "a field named level, msg or time is a second key in JSON, as in text and log/slog's handlers (task #1962)" (fails at the base); golden internal/llvm/testdata/golden/log_json_keys; std/testing_test.xo's slog property model
+- Shipped in: not yet released
+
+
 ## 2026-12-08: feature: Record.source and add_source (log/slog's AddSource; task #1696, decision 0799)
 
 - Kind: feature (task #1696)

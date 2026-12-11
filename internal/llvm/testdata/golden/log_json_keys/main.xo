@@ -1,7 +1,7 @@
 // std/log's JSON records through log.configure (format_json, task #88,
-// #1672): log/slog's order, a field named time, level or msg replacing the
-// record's own, a group nested, <, > and & as slog writes them, and every
-// kind of value. Each record replaces its time, so the output is fixed.
+// #1672): log/slog's order, a field named time, level or msg a second key
+// after the record's own (task #1962), a group nested, <, > and & as slog
+// writes them, and every kind of value. The record's own time is masked.
 use std/log
 
 fn main(os: Os) uses stdio, log {

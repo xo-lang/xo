@@ -172,6 +172,19 @@ test "text_handler and json_handler write both fields whose dotted keys are equa
   })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a.b\":\"x\",\"a\":{\"b\":\"y\"}}"]
 }
 
+test "a field named level, msg or time is a second key in JSON, as in text and log/slog's handlers (task #1962)" {
+  // Go 1.26: slog.Info("m", "level", "X", "msg", "Y", "time", "Z") gives
+  // {"time":T,"level":"INFO","msg":"m","level":"X","msg":"Y","time":"Z"}
+  // and time=T level=INFO msg=m level=X msg=Y time=Z; JSON replaced the
+  // built-in, so the record's own level and msg were lost
+  expect(json_lines(fn() {
+    info("m", {"level": "X", "msg": "Y", "time": "Z", "a": 1})
+  })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"level\":\"X\",\"msg\":\"Y\",\"time\":\"Z\",\"a\":1}"]
+  expect(text_lines(fn() {
+    info("m", {"level": "X", "a": 1})
+  })) == ["<time> INFO m level=X a=1"]
+}
+
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/log/scaling times, at a size its linear path finishes in
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget

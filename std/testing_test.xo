@@ -636,27 +636,14 @@ fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
   }
   var text = "${names[level]} ${msg}"
   // log/slog's JSONHandler order (task #1651): time, level, msg, then the
-  // fields in the order given, each a field's own value where it names one
-  // of the three
-  var tv = "\"T\""
-  var lv = lg_json_str(names[level])
-  var mv = lg_json_str(msg)
-  var rest: List[LgF] = []
+  // fields in the order given, one named time, level or msg a second key
+  // (task #1962)
   for f in order {
     text = text + " ${lg_q(f.key)}=${lg_value(f, false)}"
-    if f.key == "time" {
-      tv = lg_value(f, true)
-    } else if f.key == "level" {
-      lv = lg_value(f, true)
-    } else if f.key == "msg" {
-      mv = lg_value(f, true)
-    } else {
-      rest.push(f)
-    }
   }
   var sb = StrBuilder.new()
-  sb.write("{\"time\":" + tv + ",\"level\":" + lv + ",\"msg\":" + mv)
-  for f in rest {
+  sb.write("{\"time\":\"T\",\"level\":" + lg_json_str(names[level]) + ",\"msg\":" + lg_json_str(msg))
+  for f in order {
     sb.write("," + lg_json_str(f.key) + ":" + lg_value(f, true))
   }
   sb.write("}")

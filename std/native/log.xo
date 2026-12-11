@@ -354,6 +354,20 @@ fn json_value(v: log.Value) -> Str {
   }
 }
 
+/// A record's JSON object: es in order, a key that repeats written again,
+/// as log/slog's JSONHandler writes a field named time, level or msg
+/// beside the built-in (task #1962).
+fn json_seq(es: List[(Str, Str)]) -> Str {
+  var line = "{"
+  for (i, (k, j)) in es.indexed() {
+    if i > 0 {
+      line = line + ","
+    }
+    line = rtjson.json_enc(line, k) + ":" + j
+  }
+  line + "}"
+}
+
 /// A JSON object of es in insertion order (a later entry replaces an
 /// earlier one of the same key), as log/slog's JSONHandler writes its
 /// attributes (task #1651).
@@ -578,43 +592,29 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str, site: CallSi
 }
 
 /// format's JSON record, appended into one Str: time,
-/// level and msg first (a field of one of those names replaces it in
-/// its place), then the fields in the order given, module last for the
+/// level and msg first, then the fields in the order given (one named
+/// time, level or msg too, task #1962), module last for the
 /// attribution, as log/slog's JSONHandler writes its attributes (task
 /// #1651), with no list of entries or per-value Strs (std/log json
 /// against log/slog, task #88).
 fn format_json(level: Int, msg: Str, vs: Map[Str, log.Value], from: Str) -> Str {
-  var keys: List[Str] = List.with_capacity(vs.len() + 4)
-  keys.push("time")
-  keys.push("level")
-  keys.push("msg")
-  for (k, _) in vs {
-    if k != "level" && k != "msg" && k != "time" && !(k == "module" && from != "") {
-      keys.push(k)
-    }
-  }
-  if from != "" {
-    keys.push("module")
-  }
   // one allocation for a usual record (the time, level and keys take
   // about 60 bytes)
-  var line = rt.rs_with_cap(128 + msg.len()) + "{"
-  for (n, k) in keys.indexed() {
-    if n > 0 {
-      line = line + ","
+  var line = rt.rs_with_cap(128 + msg.len()) + "{\"time\":"
+  line = rtjson.json_enc(line, logstate.now(true)) + ",\"level\":"
+  line = rtjson.json_enc(line, level_name(level)) + ",\"msg\":"
+  line = rtjson.json_enc(line, msg)
+  // every field after them, one named time, level or msg a second key
+  // as log/slog's JSONHandler writes it (task #1962)
+  for (k, v) in vs {
+    if k == "module" && from != "" {
+      continue
     }
-    line = rtjson.json_enc(line, k) + ":"
-    if from != "" && k == "module" {
-      line = rtjson.json_enc(line, from)
-    } else if let Some(v) = vs.get(k) {
-      line = json_value_to(line, v)
-    } else if k == "time" {
-      line = rtjson.json_enc(line, logstate.now(true))
-    } else if k == "level" {
-      line = rtjson.json_enc(line, level_name(level))
-    } else {
-      line = rtjson.json_enc(line, msg)
-    }
+    line = rtjson.json_enc(line + ",", k) + ":"
+    line = json_value_to(line, v)
+  }
+  if from != "" {
+    line = rtjson.json_enc(line + ",\"module\":", from)
   }
   line + "}"
 }
@@ -649,44 +649,22 @@ fn format_json_fields(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) 
   var ord: List[Int] = List.with_capacity(names.len() + 3)
   // the fields as given, before the built-ins are added
   let nfields = names.len()
-  // time, level and msg first (a field of one of those names replaces it
-  // in its place), then the fields in the order given, module last, as
-  // log/slog's JSONHandler writes them (task #1651)
-  var at_level = -1
-  var at_msg = -1
-  var at_time = -1
-  for (i, k) in names.indexed() {
-    if k == "level" {
-      at_level = i
-    } else if k == "msg" {
-      at_msg = i
-    } else if k == "time" {
-      at_time = i
-    }
-  }
-  if at_time >= 0 {
-    ord.push(at_time)
-  } else {
-    names.push("time")
-    tag.push(-3)
-    ord.push(names.len() - 1)
-  }
-  if at_level >= 0 {
-    ord.push(at_level)
-  } else {
-    names.push("level")
-    tag.push(-1)
-    ord.push(names.len() - 1)
-  }
-  if at_msg >= 0 {
-    ord.push(at_msg)
-  } else {
-    names.push("msg")
-    tag.push(-2)
-    ord.push(names.len() - 1)
-  }
+  // time, level and msg first, then the fields in the order given, a
+  // field named time, level or msg a second key as log/slog's
+  // JSONHandler writes it (task #1962; it replaced the built-in, which
+  // lost the record's own level), std's module attribution last
+  // (task #1651)
+  names.push("time")
+  tag.push(-3)
+  ord.push(names.len() - 1)
+  names.push("level")
+  tag.push(-1)
+  ord.push(names.len() - 1)
+  names.push("msg")
+  tag.push(-2)
+  ord.push(names.len() - 1)
   for i in 0..nfields {
-    if i == at_level || i == at_msg || i == at_time || names[i] == "module" {
+    if names[i] == "module" {
       continue
     }
     ord.push(i)
@@ -1121,27 +1099,24 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
   let level = rank(r.level)
   let ns = r.time.unix_nanos()
   if json {
-    // time, level and msg first (a field of one of those names replaces
-    // it in its place), then the fields in the order given, groups
-    // nested, module last: log/slog's JSONHandler's order (task #1651)
-    var lvl: Str? = None
-    var ms: Str? = None
-    var tm: Str? = None
+    // time, level and msg first, then the fields in the order given
+    // (one named time, level or msg a second key, as log/slog's
+    // JSONHandler writes it, task #1962), groups nested, module last:
+    // log/slog's JSONHandler's order (task #1651)
     var es: List[(Str, Str)] = []
     for (k, v) in r.values {
-      match k {
-        "level" => lvl = Some(json_value(v))
-        "msg" => ms = Some(json_value(v))
-        "time" => tm = Some(json_value(v))
-        _ => es.push((k, json_value(v)))
+      // std's module attribution replaces a field named module (below)
+      if k == "module" && r.module != "" {
+        continue
       }
+      es.push((k, json_value(v)))
     }
     var all: List[(Str, Str)] = []
     if !b.drop_time {
-      all.push(("time", tm ?? b.time.map(json_value) ?? json_time(r.time)))
+      all.push(("time", b.time.map(json_value) ?? json_time(r.time)))
     }
     if !b.drop_level {
-      all.push(("level", lvl ?? b.level.map(json_value) ?? rtjson.json_enc("", level_name(level))))
+      all.push(("level", b.level.map(json_value) ?? rtjson.json_enc("", level_name(level))))
     }
     if let Some(src) = r.source {
       if !b.drop_source {
@@ -1149,7 +1124,7 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
       }
     }
     if !b.drop_msg {
-      all.push(("msg", ms ?? b.msg.map(json_value) ?? rtjson.json_enc("", r.msg)))
+      all.push(("msg", b.msg.map(json_value) ?? rtjson.json_enc("", r.msg)))
     }
     for e in es {
       all.push(e)
@@ -1157,7 +1132,7 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
     if r.module != "" {
       all.push(("module", rtjson.json_enc("", r.module)))
     }
-    return json_obj(all)
+    return json_seq(all)
   }
   let secs = ns - (ns % 1000000000 + 1000000000) % 1000000000
   var tag = ""
