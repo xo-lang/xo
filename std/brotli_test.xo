@@ -2767,24 +2767,12 @@ test "a Decompressor fed a step at a time gives andybalholm/brotli's Reader byte
     s = b.freeze()
   }
   let step = g.pick([1, 2, 5, 33, 997])
-  // the reference's Reader is fed the same steps: andybalholm's error text
-  // depends on how the input arrives (byte at a time says BLOCK_LENGTH_1
-  // where all at once says BLOCK_LENGTH_2 on the same stream, #1902), so a
-  // case carries its step in the kind
-  g.expect("dec${step}", s, decode_stepwise(s, step).bytes().to_hex())
-  // one all at once case per seed keeps the whole-input path covered
-  g.expect("dec0", s, decode_stepwise(s, 0).bytes().to_hex())
-}
-
-/// The Decompressor's answer for s written step bytes at a time (0: the
-/// whole stream at once): "ok HEX" or "err TEXT", as the reference says it.
-fn decode_stepwise(s: Bytes, step: Int) -> Str {
   var z = decompressor()
   var out = BytesBuilder.new()
   var at = 0
   var err = ""
   while err == "" && at < s.len() {
-    let e = if step == 0 || at + step >= s.len() { s.len() } else { at + step }
+    let e = if at + step < s.len() { at + step } else { s.len() }
     match z.write(s[at..e]) {
       Ok(b) => out.write(b)
       Err(x) => err = x.msg
@@ -2797,8 +2785,8 @@ fn decode_stepwise(s: Bytes, step: Int) -> Str {
       Err(x) => err = x.msg
     }
   }
-  let h = out.freeze().to_hex()
-  if err == "" { "ok ${h}" } else { "err ${err}" }
+  let a = if err == "" { "ok ${out.freeze().to_hex()}" } else { "err ${err}" }
+  g.expect("dec", s, a.bytes().to_hex())
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
@@ -2972,4 +2960,35 @@ test "a Decompressor split at any byte decodes the stream the same" {
   if !bad.is_empty() {
     fault("q11 splits ${bad.debug()} of ${sb.len()}")
   }
+}
+
+// The seed-204 stream Go's Reader answers BLOCK_LENGTH_2 for when it holds
+// the whole stream and BLOCK_LENGTH_1 for when its source returns bytes one
+// at a time. The Decompressor keeps decode's answer whatever the chunking
+// (owner decision 2026-12-10, decision 0841): before the fix it said
+// BLOCK_LENGTH_1 at the 33rd byte.
+test "a Decompressor fed one byte at a time gives decode's BLOCK_LENGTH_2 (task #1902)" {
+  let s = unhex("1b160000444f96ea272b6826059b094a362156858c448138b334e4286128c3fae213")
+  let want = match decode(s) {
+    Ok(_) => "ok"
+    Err(e) => e.msg
+  }
+  expect(want) == "brotli: BLOCK_LENGTH_2"
+  var z = decompressor()
+  var err = ""
+  var at = 0
+  while err == "" && at < s.len() {
+    match z.write(s[at..at + 1]) {
+      Ok(_) => {}
+      Err(e) => err = e.msg
+    }
+    at += 1
+  }
+  if err == "" {
+    match z.finish() {
+      Ok(_) => {}
+      Err(e) => err = e.msg
+    }
+  }
+  expect(err) == want
 }

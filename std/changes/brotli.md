@@ -1,5 +1,15 @@
 # std/brotli changes
 
+## 2026-12-10: fix: the Decompressor's error on a damaged stream is decode's at any chunking (task #1902)
+
+- Kind: fix
+- Commit: this push
+- Found by: the seed-204 stream written one byte at a time: the Decompressor said BLOCK_LENGTH_1 from the 33rd byte while decode and Go's Reader holding the whole stream say BLOCK_LENGTH_2
+- Go reference: andybalholm/brotli v1.2.2, whose Reader answers differently by read size (its safe path asks for input before a symbol, and the ring flush then fails the remaining<0 check); the difference is deliberate (owner decision 2026-12-10, decision 0841; knowledgebase/gotchas/std-brotli-damaged-stream-error.md)
+- Behavior: need_bytes raised BLOCK_LENGTH_1 as soon as a command had run past its meta-block and a byte was missing. It now raises it only with more false, so a Decompressor holds the question until finish and then answers as decode does for the same bytes. Outputs and every other error are unchanged. internal/goref/brotli decodes the reference one-shot again, and the stepped property compares against that
+- Test: "a Decompressor fed one byte at a time gives decode's BLOCK_LENGTH_2 (task #1902)" and the damaged-stream and split properties; 31 passed
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: a Decompressor that runs out of input keeps its place in the command loop, so the write sizes do not change its answer (task #1902)
 
 - Kind: fix

@@ -529,7 +529,14 @@ fn suspend_load(var d: Dec, e: BrotliErr) -> BrotliErr {
 /// is unexpected EOF.
 fn need_bytes(var d: Dec, need: Int) -> () ! BrotliErr {
   while need > d.chunk_end {
-    if d.has_ring && d.remaining < 0 {
+    // Go's Reader raises BLOCK_LENGTH_1 when it wants more input after a
+    // command ran past its meta-block, so its answer depends on the sizes
+    // its source returns. The Decompressor keeps the documented contract
+    // instead: the error decode gives for the whole input whatever the
+    // chunking (owner decision 2026-12-10, decision 0841). While more
+    // input may come it waits; at finish, with more false, the answer is
+    // decode's for the same bytes.
+    if d.has_ring && d.remaining < 0 && !d.more {
       return Err(brotli_err("BLOCK_LENGTH_1"))
     }
     if d.more && need > d.data.len() {

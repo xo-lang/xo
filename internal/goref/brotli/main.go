@@ -2,10 +2,8 @@
 // task #1361): each `ID KIND HEX` line in, andybalholm/brotli v1.2.2's
 // answer out as `ID ANSWER`, the answer the hex of its text. KIND is
 //
-//   - decN: io.ReadAll(brotli.NewReader(input)) with the reader handing out
-//     at most N bytes per Read (dec0 and dec: all at once), "ok " and the
-//     hex of the bytes, or "err " and the error's text. The step matters:
-//     andybalholm's error text depends on how the input arrives (#1902);
+//   - dec: io.ReadAll(brotli.NewReader(input)), "ok " and the hex of the
+//     bytes, or "err " and the error's text;
 //   - enc: the input is a quality byte, a window byte and the data;
 //     a Writer with those WriterOptions (LGWin 0 is the default) and one
 //     Close, the hex of the stream;
@@ -22,33 +20,19 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/andybalholm/brotli"
 )
 
 func answer(kind string, in []byte) (string, bool) {
-	if kind == "dec" || strings.HasPrefix(kind, "dec") {
-		step := 0
-		if len(kind) > 3 {
-			v, err := strconv.Atoi(kind[3:])
-			if err != nil || v < 0 {
-				return "", false
-			}
-			step = v
-		}
-		var src io.Reader = bytes.NewReader(in)
-		if step > 0 {
-			src = &stepReader{b: in, step: step}
-		}
-		b, err := io.ReadAll(brotli.NewReader(src))
+	switch kind {
+	case "dec":
+		b, err := io.ReadAll(brotli.NewReader(bytes.NewReader(in)))
 		if err != nil {
 			return "err " + err.Error(), true
 		}
 		return "ok " + hex.EncodeToString(b), true
-	}
-	switch kind {
 	case "enc":
 		if len(in) < 2 {
 			return "", false
@@ -110,27 +94,4 @@ func main() {
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(a)))
 	}
-}
-
-type stepReader struct {
-	b    []byte
-	pos  int
-	step int
-}
-
-// Read hands out at most step bytes, as a streaming peer does (#1902).
-func (r *stepReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.b) {
-		return 0, io.EOF
-	}
-	n := len(p)
-	if n > r.step {
-		n = r.step
-	}
-	if n > len(r.b)-r.pos {
-		n = len(r.b) - r.pos
-	}
-	copy(p, r.b[r.pos:r.pos+n])
-	r.pos += n
-	return n, nil
 }
