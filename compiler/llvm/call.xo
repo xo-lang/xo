@@ -2904,7 +2904,7 @@ fn xo_export(name: Str) -> Str {
     // exports
     return "xo_x_${name.trim_prefix("rt.")}"
   }
-  if name is "rt.rs_append" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_append_bytes" | "rt.rs_with_cap" | "rt.rs_room" {
+  if name is "rt.rs_append" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_append_bytes" | "rt.rs_with_cap" | "rt.rs_room" | "rt.rs_reserve" | "rt.rs_push_byte_fit" {
     // obj.xo's string builders, as on arm64
     return "xo_x_obj_${name.trim_prefix("rt.")}"
   }

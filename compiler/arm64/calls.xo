@@ -108,7 +108,7 @@ fn (g: G) push_unique(v: Int) -> Bool {
         work.push(ea[i])
       }
     } else if y.op == ssa.Op.Call {
-      if !(f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_with_cap") {
+      if !(f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_with_cap" | "rt.rs_reserve" | "rt.rs_push_byte_fit") {
         return false
       }
     } else {
@@ -145,7 +145,7 @@ fn (g: G) push_unique(v: Int) -> Bool {
     }
     for w in f.blocks[b].params + f.blocks[b].instrs {
       let y = f.values[w]
-      let push = y.op == ssa.Op.Call && (f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word")
+      let push = y.op == ssa.Op.Call && (f.name_of(y) is "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_byte_fit")
       for k in 0..y.args.len() {
         if chain.contains(f.arg(y.args, k)) && !(push && k == 0) {
           return false
@@ -229,6 +229,25 @@ fn (var g: G) push_fast(v: Int, word: Bool) {
   g.cur = cont
   g.inherit(before)
   g.clobber()
+  g.set(v, [rp, rn])
+}
+
+/// rt.rs_push_byte_fit v (ssa pushreserve.xo, task #1952): a push onto a
+/// string rt.rs_reserve gave a count of 1 and room for every trip of its
+/// loop, so push_fast's fast block alone: the byte at a + 16 + an and the
+/// length an + 1, with no test of the count or the room.
+fn (var g: G) push_fit(v: Int) {
+  let x = g.f.values[v]
+  let ws = g.words(g.f.arg(x.args, 0))
+  let a = g.real(ws[0])
+  let an = g.real(ws[1])
+  let b = g.word(g.f.arg(x.args, 1))
+  let rp = g.new_vreg(false)
+  let rn = g.new_vreg(false)
+  let at = g.def1(false, "add $d0, $u0, $u1", [a, an])
+  g.store("strb $wu0, [$u1, #16]", [b, at])
+  let n1 = g.def1(false, "add $d0, $u0, #1", [an])
+  g.pmove([rp, rn], regs([a, n1]))
   g.set(v, [rp, rn])
 }
 
@@ -2036,6 +2055,7 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     // once) finds the string shared or immortal, and the check is four
     // instructions more before the same call (text/int_fmt 1.006x)
     "rt.rs_push_byte" if g.push_loops() => g.push_fast(v, false)
+    "rt.rs_push_byte_fit" => g.push_fit(v)
     "rt.rs_push_word" if g.f.values[v].args.len() == 3 && g.push_loops() => g.push_fast(v, true)
     "rt.u64_divc" => g.u64_divc(v)
     // decision 0758 stage 3 (vecloop.xo)
@@ -5193,7 +5213,7 @@ fn (var g: G) rt_call(v: Int) {
     }
   }
   var name = "xo_${name0.trim_prefix("rt.")}"
-  if name0 is "rt.rs_append" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_append_bytes" | "rt.rs_with_cap" | "rt.rs_room" {
+  if name0 is "rt.rs_append" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_append_bytes" | "rt.rs_with_cap" | "rt.rs_room" | "rt.rs_reserve" | "rt.rs_push_byte_fit" {
     // obj.xo's string builders through their exports, with no C level
     name = "xo_x_obj_${name0.trim_prefix("rt.")}"
   }

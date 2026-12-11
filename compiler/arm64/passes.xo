@@ -88,6 +88,9 @@ pub fn passes() -> List[Str] {
     // to the branch's target
     "thread_bools",
     "f32_bits",
+    // compiler/ssa pushreserve.xo (task #1952): a counted loop pushing a
+    // byte a trip takes its room before the loop; its push tests nothing
+    "push_reserve",
     "cse",
     // compiler/ssa domcmp.xo (task #291): an ordering a dominating
     // branch decided, a constant

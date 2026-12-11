@@ -1,0 +1,37 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a counted loop
+// pushing a byte a trip takes its room once, before the loop
+// (rt.rs_reserve, compiler/ssa pushreserve.xo, task #1952), and its push
+// stores the byte with no test of the builder's room or count: before,
+// each byte paid a load of the capacity, a compare and a branch
+// (bench/perf/region's setup, 77.5 ms against Go's 73.3).
+
+pub fn fill(n: Int) -> Bytes {
+  // amd64: "callq _?xo_x_obj_rs_reserve" -"callq _?xo_x_obj_rs_push_byte" -"\tcmpq [^\n]*\n\tjae "
+  // arm64: "bl _?xo_x_obj_rs_reserve" -"bl _?xo_x_obj_rs_push_byte"
+  var b = BytesBuilder.with_capacity(16)
+  for i in 0..n {
+    b.write_byte(UInt8(i & 127))
+  }
+  b.freeze()
+}
+
+/// A loop that may stop early (a break) keeps the checked push: its bound
+/// says nothing about how many bytes it writes.
+pub fn until_zero(xs: Bytes, n: Int) -> Bytes {
+  // amd64: "xo_x_obj_rs_push_byte" -"xo_x_obj_rs_reserve"
+  // arm64: "xo_x_obj_rs_push_byte" -"xo_x_obj_rs_reserve"
+  var b = BytesBuilder.with_capacity(16)
+  for i in 0..n {
+    if xs[i] == 0 {
+      break
+    }
+    b.write_byte(xs[i])
+  }
+  b.freeze()
+}
+
+fn main(os: Os) uses (stdio) {
+  let f = fill(300)
+  let u = until_zero(f, 300)
+  os.stdio.println("${f.len()} ${f[299]} ${u.len()}")
+}

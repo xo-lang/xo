@@ -4206,6 +4206,19 @@ fn rt_text(var g: Gen) -> Str {
       i32.wrap_i64
       call $sapp_byte)
 
+    ;; rt.rs_reserve and rt.rs_push_byte_fit (task #1952, the native back
+    ;; ends' counted push loops): here the string as it is and the checked
+    ;; push, whose own test makes the room
+    (func $rs_reserve (param $a i32) (param $an i32) (param $start i64) (param $bound i64) (result i32 i32)
+      local.get $a
+      local.get $an)
+
+    (func $rs_push_byte_fit (param $a i32) (param $an i32) (param $x i64) (result i32 i32)
+      local.get $a
+      local.get $an
+      local.get $x
+      call $rs_push_byte)
+
     ;; BytesBuilder.put_le and put_be (decision 0399): the n (1, 2, 4 or 8)
     ;; low bytes of v over the bytes at..at+n of the builder, in place once
     ;; it is unique ($sapp of no bytes makes it so); a width or range

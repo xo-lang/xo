@@ -616,6 +616,25 @@ fn obj_rs_append(a: Int, an: Int, b: Int, bn: Int, lenp: Int) -> Int {
   obj.rs_append(a, an, view_data(b, bn), bn & 4294967295)
 }
 
+/// a with room for the trips of `for i in start..bound` and a count of 1,
+/// its length unchanged: the room a counted loop takes before its pushes
+/// (rt.rs_reserve, the compiler's ssa pushreserve.xo, task #1952), so a
+/// length past 4 GiB fails here (and a count that wraps).
+fn obj_rs_reserve(a: Int, an: Int, start: Int, bound: Int, lenp: Int) -> Int {
+  let len = an & 4294967295
+  let n = if bound > start { bound.wrapping_sub(start) } else { 0 }
+  if n < 0 || len.wrapping_add(n) > 4294967295 || len.wrapping_add(n) < 0 {
+    len_over()
+  }
+  rt.mem_store(lenp, 0, len, 8)
+  obj.rs_reserve(a, an, n)
+}
+
+/// rt.rs_push_byte_fit, a push rt.rs_reserve made room for: the native
+/// back ends store it inline with no test; a back end that calls it gets
+/// obj_rs_push_byte.
+fn obj_rs_push_byte_fit(a: Int, an: Int, x: Int, lenp: Int) -> Int { obj_rs_push_byte(a, an, x, lenp) }
+
 fn obj_rs_push_byte(a: Int, an: Int, x: Int, lenp: Int) -> Int {
   let n = (an & 4294967295).wrapping_add(1)
   if n > 4294967295 {

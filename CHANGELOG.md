@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fix (std/http, task #1935): an HTTP/2 client connection shared by many streams no longer stalls every stream for the client's timeout when one stream starts reading its response body just after another queued frames to send (the body read's deadline erased the connection owner's wake-up).
+- Perf (native backends, task #1952): a counted loop that pushes one byte a trip onto a BytesBuilder (`for i in a..b { w.write_byte(x) }`, with no break or return out of it) makes room for every trip before the loop, and each push stores the byte with no capacity test (a load, a compare and a branch less a byte). A loop that faults part way has taken its whole room first; one of more than 4 GiB of trips fails on the length before its first trip.
 - Perf (std/region, task #1950): reads in a Region's first mapped piece (all of a file under 1 GiB) skip the piece lookup: bench/perf/region scalar is 0.916 of its time before on linux/amd64.
 - New (std/proctree, decision 0810, task #1946, GitHub #12): `proctree.stats(p, pid)` and `list_stats(p)` give a process's start time, user and system CPU time and resident bytes on Linux, macOS, FreeBSD and Windows (Windows' list from one NtQuerySystemInformation snapshot).
 - Fix (std/http, Windows, task #1945, GitHub #11): an HTTP/2 connection that ends gracefully (a stop request, a Stopper, max_age) lingers up to a second, dropping input, before it closes, so a client still sending no longer gets a reset that discarded the last response's trailers.

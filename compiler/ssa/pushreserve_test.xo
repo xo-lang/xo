@@ -1,0 +1,91 @@
+// reserve_pushes (pushreserve.xo, task #1952): a counted loop pushing a
+// byte a trip takes its room before the loop; other loops keep the push.
+
+/// for i in 0..n { b.write_byte(i * 3) } with the multiply's landing check
+/// leaving the loop (bench/perf/region's fill), or with a second exit
+/// (a break) when brk, or a conversion's check whose way out builds a
+/// message and faults when conv; the function and the push.
+fn fill_loop(brk: Bool, conv: Bool) -> (Func, Int) {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let st = m.intern(SType{kind: Kind.Str, name: "Str"})
+  let fi = m.new_func("f", [it], [st])
+  var f = m.funcs[fi]
+  let n = f.blocks[0].params[0]
+  let c = f.add(0, Op.Call, st, Aux.S(s: "rt.rs_with_cap"), [n])
+  let z = f.add(0, Op.Const, it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, it)
+  let s = f.add_param(h, st)
+  let _j0 = f.jump(0, h, [z, c])
+  let lt = f.add(h, Op.Lt, bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let three = f.add(body, Op.Const, it, Aux.I(n: 3), [])
+  let x = f.add(body, Op.Mul, it, Aux.None, [i, three])
+  let l = f.add(body, Op.Call, bt, Aux.S(s: "rt.landing"), [])
+  let fault = f.new_block()
+  let b2 = f.new_block()
+  let _b2 = f.branch(body, l, fault, b2)
+  let _r0 = f.add(fault, Op.Return, -1, Aux.None, [c])
+  var pb = b2
+  if conv {
+    let b3 = f.new_block()
+    let msg = f.new_block()
+    let die = f.new_block()
+    let k = f.add(b2, Op.Const, it, Aux.I(n: 255), [])
+    let bad = f.add(b2, Op.Lt, bt, Aux.None, [k, x])
+    let _b3 = f.branch(b2, bad, msg, b3)
+    let _m = f.add(msg, Op.Call, st, Aux.S(s: "num.append_int"), [c, x])
+    let _jm = f.jump(msg, die, [])
+    let _d = f.add(die, Op.Fault, -1, Aux.None, [])
+    pb = b3
+  }
+  if brk {
+    let b3 = f.new_block()
+    let big = f.add(b2, Op.Lt, bt, Aux.None, [n, x])
+    let _b3 = f.branch(b2, big, ex, b3)
+    pb = b3
+  }
+  let p = f.add(pb, Op.Call, st, Aux.S(s: "rt.rs_push_byte"), [s, x])
+  let one = f.add(pb, Op.Const, it, Aux.I(n: 1), [])
+  let i1 = f.add(pb, Op.Add, it, Aux.None, [i, one])
+  let _j1 = f.jump(pb, h, [i1, p])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
+  m.funcs[fi] = f
+  (f, p)
+}
+
+test "a counted fill loop reserves before the loop and pushes unchecked" {
+  var (f, p) = fill_loop(false, false)
+  expect(reserve_push_whys(f)) == [""]
+  expect(f.name_of(f.values[p])) == "rt.rs_push_byte_fit"
+  var reserves = 0
+  for v in f.blocks[0].instrs {
+    if f.values[v].op == Op.Call && f.name_is(f.values[v], "rt.rs_reserve") {
+      reserves += 1
+    }
+  }
+  expect(reserves) == 1
+  // start and bound, for the runtime to count the trips
+  for v in f.blocks[0].instrs {
+    if f.values[v].op == Op.Call && f.name_is(f.values[v], "rt.rs_reserve") {
+      expect(f.values[v].args.len()) == 3
+    }
+  }
+  expect(is_terminator(f.values[f.blocks[0].instrs[f.blocks[0].instrs.len() - 1]].op)) == true
+}
+
+test "a loop with a break keeps the checked push" {
+  var (f, p) = fill_loop(true, false)
+  expect(reserve_push_whys(f)[0].is_empty()) == false
+  expect(f.name_of(f.values[p])) == "rt.rs_push_byte"
+}
+
+test "a loop whose other exit builds a fault's message and faults reserves too" {
+  var (f, p) = fill_loop(false, true)
+  expect(reserve_push_whys(f)) == [""]
+  expect(f.name_of(f.values[p])) == "rt.rs_push_byte_fit"
+}

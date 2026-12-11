@@ -21,7 +21,7 @@ const FRESH_DEPTH = 4
 /// lengths, std/native/llrt/obj.xo reserve copies a view) and the string
 /// operations lowered to them (arm64 calls.xo).
 pub fn fresh_builder(n: Str) -> Bool {
-  n is "rt.rs_append" | "rt.rs_append_bytes" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_with_cap" | "str.concat" | "str.concat_obj" | "str.put" | "str.put2" | "str.put3" | "str.concat_int" | "str.concat_float" | "str.of_int" | "str.of_float"
+  n is "rt.rs_append" | "rt.rs_append_bytes" | "rt.rs_push_byte" | "rt.rs_push_byte_fit" | "rt.rs_reserve" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_with_cap" | "str.concat" | "str.concat_obj" | "str.put" | "str.put2" | "str.put3" | "str.concat_int" | "str.concat_float" | "str.of_int" | "str.of_float"
 }
 
 /// Whether each function of m returns only fresh Strs (within

@@ -1,0 +1,285 @@
+// A builder filled a byte a trip by a counted loop takes its room once
+// (task #1952): before the loop, rt.rs_reserve gives the string the room
+// for every trip and a count of 1, and the loop's push becomes
+// rt.rs_push_byte_fit, which stores the byte and counts it with no test
+// of the count or the room. bench/perf/region's setup (64 MB by
+// BytesBuilder.write_byte, `for i in 0..SIZE`) paid a load, a compare and a
+// branch a byte for the room: 77.5 ms against Go's 73.3 (a slice it
+// indexes), the whole of its none, map and view rows' gap.
+//
+// The loop qualifies when it can make at most bound - start trips and
+// push at most once a trip, so the room is never short:
+// - one way in (an edge from a block that leaves only by it) and one
+//   back edge;
+// - the header tests `i < bound`, i a header parameter stepping by 1 on
+//   the back edge, bound made before the loop, and its false edge is the
+//   loop's only way out but for faults (a landing check, a conversion's
+//   or an index's check: every way on from the exit ends in a fault), so
+//   no break or return leaves it;
+// - a header parameter s is passed back as rt.rs_push_byte(s, x), whose
+//   block every trip runs (it dominates the back edge's block), and s and
+//   that push have no other use in the loop. s may leave by the exit.
+// A loop that makes fewer trips than that (none at all, or a fault) only
+// leaves room unused; one that faults early has taken its whole room
+// first, and one of more than 4 GiB of trips faults (the length's) before
+// its first trip, not at its 4 GiB push.
+
+/// The pass over f; whether it changed f.
+pub fn reserve_pushes(var f: Func) -> Bool {
+  if f.blocks.is_empty() {
+    return false
+  }
+  let idom = dominators(f)
+  let n = f.blocks.len()
+  var changed = false
+  for h in 0..n {
+    if idom[h] < 0 {
+      continue
+    }
+    var back: List[Int] = []
+    for e in f.blocks[h].preds {
+      let t = f.edges[e].from
+      if t >= 0 && idom[t] >= 0 && dominates(idom, h, t) {
+        back.push(e)
+      }
+    }
+    if back.len() != 1 {
+      continue
+    }
+    if reserve_loop(f, idom, h, back[0]).is_empty() {
+      changed = true
+    }
+  }
+  changed
+}
+
+/// The body of the loop of header h and back edge latch: the blocks that
+/// reach the latch's source without passing h.
+fn push_loop_body(f: Func, idom: List[Int], h: Int, latch: Int) -> List[Bool] {
+  let n = f.blocks.len()
+  var body: List[Bool] = List.with_capacity(n)
+  for _ in 0..n {
+    body.push(false)
+  }
+  body[h] = true
+  var work: List[Int] = []
+  let t = f.edges[latch].from
+  if !body[t] {
+    body[t] = true
+    work.push(t)
+  }
+  while !work.is_empty() {
+    let b = work.pop() ?? -1
+    for e in f.blocks[b].preds {
+      let p = f.edges[e].from
+      if p >= 0 && idom[p] >= 0 && !body[p] {
+        body[p] = true
+        work.push(p)
+      }
+    }
+  }
+  body
+}
+
+/// The rewrite of the loop of header h and back edge latch, when it
+/// qualifies (see the top of the file).
+fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int) -> Str {
+  let hb = f.blocks[h]
+  var entry = -1
+  for e in hb.preds {
+    if e != latch {
+      if entry >= 0 {
+        return "two ways in"
+      }
+      entry = e
+    }
+  }
+  if entry < 0 {
+    return "no way in"
+  }
+  let pre = f.edges[entry].from
+  if pre < 0 || succs_of(f, pre).len() != 1 {
+    return "its way in is a branch"
+  }
+  let t = f.term(h)
+  if t < 0 || f.values[t].op != Op.Branch || succ_n(f.values[t]) != 2 || f.values[t].args.len() != 1 {
+    return "its header does not branch"
+  }
+  let body = push_loop_body(f, idom, h, latch)
+  let tv = f.values[t]
+  let out_e = succ(tv, 1)
+  if !body[f.edges[succ(tv, 0)].to] || body[f.edges[out_e].to] {
+    return "its test's true edge leaves or false edge stays"
+  }
+  // the false edge is the only way out but a landing check's (a fault
+  // ends the trips: room left unused, never short)
+  for (b, inb) in body.indexed() {
+    if !inb {
+      continue
+    }
+    for e in succs_of(f, b) {
+      if e != out_e && !body[f.edges[e].to] && !lands_out(f, b) && !faults_at(f, f.edges[e].to) {
+        return "an exit not its test's or a fault's"
+      }
+    }
+  }
+  let cv = f.values[f.arg(tv.args, 0)]
+  if cv.op != Op.Lt || cv.args.len() != 2 || block_of(cv.tb) != h {
+    return "its test is not i < bound"
+  }
+  let iv = f.arg(cv.args, 0)
+  let pi = hb.params.index_of(iv) ?? -1
+  let bound = f.arg(cv.args, 1)
+  let bb = block_of(f.values[bound].tb)
+  if pi < 0 || (bb >= 0 && body[bb]) {
+    return "i is not a header parameter, or the bound is made in the loop"
+  }
+  let sx = f.values[f.edges[latch].args[pi]]
+  if sx.op != Op.Add || sx.args.len() != 2 || f.arg(sx.args, 0) != iv || (const_word(f, f.arg(sx.args, 1)) ?? 0) != 1 {
+    return "i does not step by 1"
+  }
+  let lb = f.edges[latch].from
+  for (k, s) in hb.params.indexed() {
+    let pv = f.edges[latch].args[k]
+    let px = f.values[pv]
+    if px.op != Op.Call || !f.name_is(px, "rt.rs_push_byte") || px.args.len() != 2 || f.arg(px.args, 0) != s {
+      continue
+    }
+    let pb = block_of(px.tb)
+    if pb < 0 || !body[pb] || !dominates(idom, pb, lb) {
+      continue
+    }
+    if !only_use_in(f, body, s, pv) || !only_use_in(f, body, pv, -1) {
+      continue
+    }
+    // the room before the loop: bound - start trips, which rs_reserve
+    // works out (none when bound <= start; past 4 GiB the length fault)
+    let start = f.edges[entry].args[pi]
+    let st = ty_of(f.values[s].tb)
+    let r = add_at_end(f, pre, pv, Op.Call, st, Aux.S(s: "rt.rs_reserve"), [f.edges[entry].args[k], start, bound])
+    f.edges[entry].args[k] = r
+    f.set_aux(pv, Aux.S(s: "rt.rs_push_byte_fit"))
+    return ""
+  }
+  "no push"
+}
+
+/// Whether value v's uses inside body are only by value by (as any
+/// argument) or by the back edge's or the exit's arguments (edge
+/// arguments are not values): no other instruction of the loop reads v.
+fn only_use_in(f: Func, body: List[Bool], v: Int, by: Int) -> Bool {
+  for (b, inb) in body.indexed() {
+    if !inb {
+      continue
+    }
+    for w in f.blocks[b].instrs {
+      let y = f.values[w]
+      if w == by || y.op == Op.Jump {
+        continue
+      }
+      for k in 0..y.args.len() {
+        if f.arg(y.args, k) == v {
+          return false
+        }
+      }
+    }
+  }
+  true
+}
+
+/// Whether block b ends in a landing check (a branch on rt.landing: a
+/// fault's way out).
+fn lands_out(f: Func, b: Int) -> Bool {
+  let t = f.term(b)
+  if t < 0 || f.values[t].op != Op.Branch || f.values[t].args.len() != 1 {
+    return false
+  }
+  let c = f.values[f.arg(f.values[t].args, 0)]
+  c.op == Op.Call && f.name_is(c, "rt.landing")
+}
+
+/// Whether every way on from block b0 ends in a fault (a conversion's
+/// or an index's check failing, its message built on the way), looking at
+/// up to FAULT_LOOK blocks.
+fn faults_at(f: Func, b0: Int) -> Bool {
+  var seen: List[Int] = []
+  var work = [b0]
+  while !work.is_empty() {
+    let b = work.pop() ?? -1
+    if seen.contains(b) {
+      continue
+    }
+    seen.push(b)
+    if seen.len() > FAULT_LOOK {
+      return false
+    }
+    let t = f.term(b)
+    if t < 0 {
+      return false
+    }
+    let x = f.values[t]
+    if x.op == Op.Fault || x.op == Op.Unreachable {
+      continue
+    }
+    if x.op != Op.Jump && x.op != Op.Branch {
+      return false
+    }
+    for e in x.succs() {
+      work.push(f.edges[e].to)
+    }
+  }
+  true
+}
+
+/// How many blocks faults_at follows (a fault's message is a few calls
+/// inlined: bench/perf/region's UInt8 check took 9).
+const FAULT_LOOK = 64
+
+/// The edges block b leaves by (its terminator's).
+fn succs_of(f: Func, b: Int) -> List[Int] {
+  let t = f.term(b)
+  if t < 0 {
+    return []
+  }
+  f.values[t].succs()
+}
+
+/// A new value at the end of block b, before its terminator; its pad and
+/// inline site those of like.
+fn add_at_end(var f: Func, b: Int, like: Int, op: Op, t: Int, aux: Aux, args: List[Int]) -> Int {
+  let v = f.add(b, op, t, aux, args)
+  f.values[v].pi = with_pad(f.values[like].pi, -1)
+  let n = f.blocks[b].instrs.len()
+  if n >= 2 && is_terminator(f.values[f.blocks[b].instrs[n - 2]].op) {
+    let term = f.blocks[b].instrs[n - 2]
+    f.blocks[b].instrs[n - 2] = v
+    f.blocks[b].instrs[n - 1] = term
+  }
+  v
+}
+
+/// Why each loop of f is not rewritten ("" for one that is), for the
+/// tests; f is changed as reserve_pushes would.
+pub fn reserve_push_whys(var f: Func) -> List[Str] {
+  var out: List[Str] = []
+  if f.blocks.is_empty() {
+    return out
+  }
+  let idom = dominators(f)
+  for h in 0..f.blocks.len() {
+    if idom[h] < 0 {
+      continue
+    }
+    var back: List[Int] = []
+    for e in f.blocks[h].preds {
+      let t = f.edges[e].from
+      if t >= 0 && idom[t] >= 0 && dominates(idom, h, t) {
+        back.push(e)
+      }
+    }
+    if back.len() == 1 {
+      out.push(reserve_loop(f, idom, h, back[0]))
+    }
+  }
+  out
+}

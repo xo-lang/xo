@@ -1313,6 +1313,11 @@ pub fn rs_append_bytes_inline(a: Int, an: Int, b: Int, bn: Int, lo: Int, hi: Int
   s
 }
 
+/// a with room for k more bytes past its an (k at or below 0: none) and a
+/// count of 1 (a copy when shared, a view or short of room): the room of
+/// a counted loop's pushes (rt.rs_reserve, task #1952).
+pub fn rs_reserve(a: Int, an: Int, k: Int) -> Int { reserve(a, an, if k > 0 { k } else { 0 }) }
+
 /// a + the byte x (xo_rs_push_byte).
 pub fn rs_push_byte(a: Int, an: Int, x: Int) -> Int {
   let s = reserve(a, an, 1)
