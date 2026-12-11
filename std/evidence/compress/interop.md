@@ -1,12 +1,12 @@
 kind: interop
 module: compress
 result: pass
-commit: 662b55b4d
-source: 1344062f50b32b2eee230c356bcee0b7c9494c0ea3fe4b89f58bd691f63d89ba
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" compress
-measure: Go's compress/gzip, compress/flate and compress/zlib go1.26.11 through internal/goref/compress: 5,000 generated cases of the property test (gzip, DEFLATE and zlib streams read (written and mutated) and written at each level), every answer matched, 4s
+commit: 02975987d
+source: 27ff7c58afdefec5fd7c26661c49891a27aa93fb30ed822fdeb33dc6b0e17b91
+date: 2026-12-11
+host: linux/arm64 host 3
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" compress
+measure: Go's compress/gzip, compress/flate and compress/zlib go1.26.11 through internal/goref/compress: 5,000 generated cases of the property test (gzip, DEFLATE and zlib streams read (written and mutated) and written at each level), every answer matched, 8s
 
 Interop evidence (decision 0769): std/evidence/compress/interop/run.sh, the last 40 lines of its output.
 
