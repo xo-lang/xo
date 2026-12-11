@@ -1,6 +1,6 @@
 # 0812: Stress reruns scale with the change
 
-Status: Proposed (xo-lang-2, task #1991, 2026-12-11; owner's decision pending). Would amend 0616's stress kind and 0717.
+Status: Accepted (owner, 2026-12-11, xw #851; drafted by xo-lang-2, task #1991). Amends 0616's stress kind and 0717.
 
 ## Context
 
@@ -152,3 +152,25 @@ through:
   would get only a short run. Rule 3 looks at the changed code instead.
 - **A size threshold alone, no effect rule:** a 5-line change to a lock
   order is small and dangerous. Rule 3 catches it.
+
+## Stages
+
+- **Stage 1 (2026-12-11, task #1995):** the classifier, rules 1 to 5, in
+  scripts/stdcov/depth0812.go (tests: depth0812_test.go).
+  `stdcov -depth-replay 2026-11-20` replays it over every stress rerun
+  in git's history since Proven: each rerun is a row after a passing row
+  of the same module.
+  - Result: 100 reruns (the lead's 86 counted from row dates; the
+    replay counts every distinct commit), 72 full and 28 short, about 52
+    host-hours saved at 2 h a full kind.
+  - 51 of the 72 are full only through rule 4. One commit, ef0cb20d53
+    (0717's new mark), changed every stress program's memory code. With
+    rule 4 aside: 53 full, 47 short, about 87 host-hours.
+  - grpc's 2026-12-11 rerun (after #1935's HTTP/2 multiplexing) is full
+    with rule 4 and without it.
+  - png's 2026-12-11 rerun names a commit that is no longer in history (a
+    rebased branch's) and counts as full.
+  - The per-rerun list is in the lead's notes
+    (notes/xo-lang-2/task-1995-replay.txt).
+- **Stage 2:** stdproven's short runs (`-depth`) and stdcov -release's
+  depth per stale row, after the lead reads stage 1.
