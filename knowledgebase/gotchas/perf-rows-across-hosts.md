@@ -29,3 +29,14 @@ nothing compared it.
   judge a change, rerun the old row's host (`OFFLOAD_ENV=offload.env` for
   host 1, `SP_ARCH_PIN=1`) or measure both commits on one host.
 - Before a bisect for a perf drop, read both rows' `host:` lines.
+
+## Observed again 2026-12-10 (task #1950, xo-lang-1)
+
+`go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64" region`
+run directly in a worktree on the Mac measured on the Mac: `-host` is only
+the row's label, so the file said `host: linux/amd64` over darwin/arm64
+times (region scalar 1.188 against 1.053 on the amd64 host; every time
+about half). Only the warning line ("this one on linux/amd64
+(darwin/arm64)") gave it away. Run perf through
+`~/xo-lead/agents/stdproven-offload.sh WT NAME -- perf -host LABEL MODULE`,
+which runs on the amd64 host, and check the row's `arch:` before committing.

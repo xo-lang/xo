@@ -1,8 +1,8 @@
 kind: perf
 module: region
 result: fail
-commit: 41220e53c
-source: a5c91a3f34b57a63a08dcee37df8c5f36d7a83ade8c1ea1270d717cf2bc89bfc
+commit: 96931dab3
+source: 996b3073caa15476768239b7e94ea6ed249355fa69fb07a1251748574a37d9e1
 date: 2026-12-11
 host: linux/amd64
 arch: linux/amd64
@@ -13,7 +13,7 @@ Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over b
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/region/none | 90.9 | 94.1 | 1.028 |
-| bench/perf/region/map | 92.4 | 95.3 | 1.035 |
-| bench/perf/region/scalar | 116.2 | 121.9 | 1.053 |
-| bench/perf/region/view | 100.2 | 103.8 | 1.032 |
+| bench/perf/region/none | 93.1 | 96.3 | 1.032 |
+| bench/perf/region/map | 94.4 | 97.4 | 1.035 |
+| bench/perf/region/scalar | 116.6 | 112.6 | 0.968 |
+| bench/perf/region/view | 101.2 | 106.6 | 1.053 |
