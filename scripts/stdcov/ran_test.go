@@ -62,6 +62,8 @@ func TestRanStale(t *testing.T) {
 		{"a const the executed function uses", strings.Replace(a0, "const K = 1", "const K = 2", 1), "std/native/llrt/a.xo: g", true},
 		{"a const used as a.K in another rt file", strings.Replace(a0, "const K = 1", "const K = 2", 1), "std/native/llrt/b.xo: h", true},
 		{"a const no executed function uses", strings.Replace(a0, "const K = 1", "const K = 2", 1), "std/native/llrt/a.xo: f; std/native/llrt/b.xo: other", false},
+		{"a new use line (task #1957)", strings.Replace(a0, "// owner: rt\n", "// owner: rt\n\nuse native/llrt/mapslot\n", 1), "std/native/llrt/a.xo: f, g, lookup_frame", false},
+		{"a new use line beside a changed executed body", strings.Replace(strings.Replace(a0, "// owner: rt\n", "// owner: rt\n\nuse native/llrt/mapslot as ms\n", 1), "  2\n", "  ms.give(2)\n", 1), "std/native/llrt/a.xo: lookup_frame", true},
 		{"a comment", strings.Replace(a0, "fn f() -> Int {\n", "fn f() -> Int {\n  // why\n", 1), "std/native/llrt/a.xo: f, g, lookup_frame", false},
 		{"a top-level declaration: the whole file", a0 + "\nstruct S {\n  x: Int\n}\n", "std/native/llrt/a.xo: f", true},
 		{"a whole-file change, no executed function there", a0 + "\nstruct S {\n  x: Int\n}\n", "std/native/llrt/b.xo: other", false},

@@ -17,13 +17,13 @@ import (
 var (
 	// a method's receiver (`fn (r: T) name`) is skipped (task #1843: a
 	// changed method counted for the function above it)
-	fnStart  = regexp.MustCompile(`^\s*(?:pub\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+(?:\([^)]*\)\s*)?([A-Za-z0-9_]+)`)
+	fnStart = regexp.MustCompile(`^\s*(?:pub\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+(?:\([^)]*\)\s*)?([A-Za-z0-9_]+)`)
 	// a top-level declaration that is not a function: a line in it has no
 	// function of its own (a test block's, decision 0807, is opaque)
 	declStart = regexp.MustCompile(`^(?:pub\s+)?(test|struct|enum|interface|type|impl|const|let|var)\b`)
-	constDef = regexp.MustCompile(`^\s*(?:pub\s+)?const\s+([A-Za-z0-9_]+)`)
-	topDecl  = regexp.MustCompile(`^(?:pub\s+)?(?:struct|enum|let|var|import|use|type)\b`)
-	hunkHdr  = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+	constDef  = regexp.MustCompile(`^\s*(?:pub\s+)?const\s+([A-Za-z0-9_]+)`)
+	topDecl   = regexp.MustCompile(`^(?:pub\s+)?(?:struct|enum|let|var|import|use|type)\b`)
+	hunkHdr   = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 )
 
 // parseRanHdr: a ran: header value as functions by path.
@@ -82,11 +82,14 @@ func usersOf(src []string, word string) []string {
 	return out
 }
 
+// importLine: a `use PATH [as NAME]` line.
+var importLine = regexp.MustCompile(`^use\s+\S+(\s+as\s+\w+)?\s*(//.*)?$`)
+
 // changedFns: the functions of path whose code changed between commit and
 // HEAD, by file: a changed line counts for its enclosing function (in the
 // new or the old text), a changed top-level const for the functions that
 // use it (in path, and as BASE.NAME in others, the other rt files), a
-// comment or blank line for none, and any other top-level change for the
+// comment, blank or `use` line for none, and any other top-level change for the
 // whole file (whole[file] true). A file missing at commit is whole. A
 // line in a test block (no function of its own in a coverage profile,
 // decision 0807) sets opaque[file].
@@ -117,6 +120,13 @@ func changedFns(commit, path string, others []string) (fns map[string]map[string
 		}
 		t := strings.TrimSpace(src[ln])
 		if t == "" || strings.HasPrefix(t, "//") {
+			return
+		}
+		// an import runs no code (no module init; a top-level const has
+		// no effect, XO0415): what calls it is in a function, counted
+		// there (task #1957: entry.xo's and heapos.xo's new use lines
+		// staled every row that ran a function of theirs)
+		if importLine.MatchString(t) {
 			return
 		}
 		if m := constDef.FindStringSubmatch(src[ln]); m != nil {
