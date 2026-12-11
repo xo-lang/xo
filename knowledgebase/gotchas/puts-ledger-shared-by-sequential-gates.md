@@ -35,3 +35,5 @@ had reused it, and the earlier ledger file (kept a day) was still there.
 Fix: the ledger key is the group id plus its leader's start time
 (`puts_pg`, `PGID-START`), so a reused id gets a new ledger. Test:
 scripts/lead/offload_overflow_test.sh "reused group id" cases.
+
+2026-12-11 (task #2010): amd64-run.sh still removed its bundle right after the put, so a run heavyd moved stopped "which the caller put to ... is gone" (xo-lang-1; workaround OFF_PIN=1). It now keeps the bundle until the run ends, then calls `offload.sh --forget` and removes it (amd64_run_test.sh). A new caller of `offload.sh --put` follows the same pattern.
