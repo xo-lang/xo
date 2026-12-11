@@ -1,9 +1,9 @@
 kind: review
 module: jpeg
 result: pass
-commit: be43f0da1
-source: bd4bf20338c33af9f5b44ab4506d000e6a30de93e57dd9b05e7f01305551f661
-date: 2026-12-01
+commit: 6f4d056abf
+source: d3c8bcd2894d3b96ed09199c0397ec511f6a4ec3aee289edfe2931a8138b9775
+date: 2026-12-11
 host: darwin/arm64 (probes and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for image/jpeg (182 stdlib entries read, 2026-11-14; the 13 golang.org/x/image entries are tiff, webp, vp8l, bmp and sfnt, read as siblings); 2 inputs a peer controls (a file to decode or decode_config, an image to encode when a program encodes a peer's pixels), each bounded: max_pixels (100,000,000 by default; Go has none) before any allocation, segment lengths checked before every read; 1 defect found and fixed (F1: a frame header asking for a large image cost the whole image before its scans were read, 1.1 s and 1.5 GB for a 20 KB file where Go takes 3 ms, 35a44e04f) and 1 bound documented (G1: a valid image costs its pixels, as in Go, up to max_pixels); 4 fault sites, all in encode on an Image whose sizes disagree, a caller contract; 0 insecure defaults
@@ -150,3 +150,21 @@ so a variant std adds later cannot leave an error unhandled. Sections
 1 to 5 above stand as written; the limits (max_pixels, the sampling
 factor sum, read_full before every byte_at) are unchanged at be43f0da1.
 Read by Xo Lang 2 (task #1072).
+
+## Refresh 2026-12-11 at 6f4d056abf (task #1947)
+
+Read the jpeg and image changes since be43f0da1: 659ea72ca1, e28a158a11 and
+6f4d056abf (to_rgba of a YCbCr image reads samples as Go's draw fast paths,
+clamps YCbCrToRGB as Go does and writes two pixels a push with the chroma
+column by a shift; each carries the Go checksum and a property that
+to_rgba's pixels are at()'s), ea64eae3b1 and 51938d0a61 (Image.set writes
+the buffer in place only when the image holds it alone; Bytes.put_be copies
+first otherwise, so no view of a shared buffer is written), and
+87be84e15a, 77aaba4d8b, fcbeba20d9, 7753788354, d596255b0f (blank at 0,
+palette_index's wrapping square, Canvas, scale's copy path, the 0.58
+bridges removed). None adds decoding or encoding code, a limit or an error
+text to std/jpeg: the limits (max_pixels, the sampling factor sum,
+read_full before every byte_at) and the error text are unchanged, and each
+image change has its own golden or checksum test.
+
+No new finding. Result: pass.
