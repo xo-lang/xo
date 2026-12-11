@@ -79,3 +79,26 @@ func TestTestRealPropertyCases(t *testing.T) {
 		}
 	}
 }
+
+// TestTestRealListenFirst checks a `xo test --real` test whose first
+// network call is a listen (GitHub xo-lang/xo#13, task #1987): on Windows
+// a test binary skips signals(), whose poller starts Winsock, so
+// getaddrinfo failed with WSANOTINITIALISED ("listen tcp 127.0.0.1:0:
+// server misbehaving") until resolve started Winsock itself (c3682ee8cf).
+func TestTestRealListenFirst(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a test binary")
+	}
+	setenv(t, "XO_NO_SERVE", "1")
+	dir := filepath.Join(t.TempDir(), "listenfirst")
+	modtest.WriteFiles(t, dir, map[string]string{
+		"lib.xo": "pub fn one() -> Int { 1 }\n",
+		"lib_test.xo": "test \"real listen\" uses net {\n  let listener = os.net.listen(\"127.0.0.1:0\")?\n" +
+			"  defer { listener.close() }\n  expect(listener.addr().starts_with(\"127.0.0.1:\")) == true\n}\n",
+	})
+	r := xo(t, "test", "--real", "--fail-empty", "--count=1", "--json", dir)
+	if r.code != 0 || !strings.Contains(r.out, `"pass"`) {
+		t.Errorf("xo test --real of a first listen: exit %d\n%s\n%s", r.code, r.out, r.err)
+	}
+}
