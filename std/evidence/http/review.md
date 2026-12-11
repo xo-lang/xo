@@ -2,9 +2,9 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: 3c45170bf
-source: 52a6b8614136f3395223f71407f5db365eef083729ac1c47f07f56a0deb0e95e
-date: 2026-12-01
+commit: 391c8c3f40
+source: 8e5b17a20c82fc2e0220e5f56560c93bbfd67b5a6197b94b73da059e85e5c17a
+date: 2026-12-11
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (net/http, net/http/internal, net/http/internal/http2, net/http/httputil, net/http/cgi, net/http/fcgi, net/http/cookiejar, net/url, net/textproto, mime/multipart; with golang.org/x/net/http2, http/httpguts, http/httpproxy, idna where they share an entry)
 measure: 56 Go advisories checked: 3 not applicable, 36 not shared, 17 affected Xo (13 shared, 4 unclear and then fixed) and fixed with a test that fails without the fix; 3 more defects outside Go's list found by the first reader (HTTP/1 head parse and textproto read_header quadratic, HTTP/2 buffered bodies unbounded per connection) and 10 by the second (section 6), all fixed; 1 intended difference from Go 1.26.11 kept (section 5)
@@ -249,3 +249,35 @@ under its own module's review (tls, x509, crypto, url, mime, netip).
 
 Result: pass. No new finding; the 2026-11-13 review's fixes keep their
 tests.
+
+## Refresh 2026-12-11 at 391c8c3f40 (task #1947)
+
+Read the 42 commits touching the http part since 3c45170bf, the
+security-relevant ones first, against
+knowledgebase/infrastructure/std-security-checklist.md:
+- f33afc9c9f (HPACK response header list cap): listsz adds name+value+32
+  a field, over is sticky, and past it a literal decodes into a scratch
+  string so only the table keeps it while data and lens stop growing;
+  field strings stay under maxstr and the table under its own limit, and
+  a field cut across CONTINUATIONs still returns the old data.
+- ea6277a9ef (invalid response trailer): h2_trailer_invalid bounds every
+  field by data.len(), checks the value, then a regular name (empty,
+  non-token, upper case) and reports a pseudo-header after the loop;
+  block_done fails the stream with Go's text.
+- 4e547c4473 (redirect cookies): mirrors makeHeadersCopier, bounded loops,
+  no new parsing; a Set-Cookie of a name the Cookie field holds drops it.
+- 9e7a0b3590 (write past Content-Length): BodyWriter carries the declared
+  length and sends nothing past it, so the next response cannot start
+  with the extra bytes.
+- 455a2c0864 (read after close): an explicit error, not an empty body.
+- eab3e3f1d6 (Connection: close): a request that asks to close is not
+  pooled, so the next request cannot reuse the connection.
+- 832a01ba1b (late RST_STREAM after a bodyless response returns the
+  connection window), 490df977ad (a streamed body is never read without
+  the connection's lock; it is taken under the lock by the reader), and
+  80f918f540 (Windows graceful-close lingering) all move toward more
+  validation or stricter locking.
+The other 33 commits are docs, tests, goldens and performance work whose
+diffs add no parser, limit or error text to the list above.
+
+No new finding. Result: pass.
