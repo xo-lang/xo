@@ -1,9 +1,9 @@
 kind: review
 module: json
 result: pass
-commit: 45404385d
-source: 702d410806e574e7bea32e24e0a44231f9e23d993d7f9f0808c7014fab329254
-date: 2026-12-08
+commit: 68398af0c9
+source: 19c7880f43f778cab33f24802772695b9c459a8658573cc77c3b165f9d7946c0
+date: 2026-12-11
 host: darwin/arm64 (probes), linux/arm64 host 2 (fuzz, race, stress, perf)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; probes in this file's tests
 measure: 0 Go vulnerability entries for encoding/json (8 sibling decoder classes checked, none shared); 3 limits tested at and past them, 5 inputs with no limit (4 linear, indent's output input x depth as Go); 1 superlinear cost found and fixed (the error path, 7cfd51187); constant time not applicable; 1 fault site found (F1, fixed); 4 defaults differ from Go's v1 and are recorded (HTML escaping R1 owner decided, case-sensitive names and missing fields as v2/by design, typed fields by Xo's grammars)
@@ -227,5 +227,19 @@ one pass over the path; `value_bad_*` reuse `bad_at`, whose recursion
 follows the parsed tape and so stays within the parser's depth limit
 (section 2 of this file). Error text only: no new allocation in
 proportion to input beyond the existing path text.
+
+No new finding. Result: pass.
+
+## Refresh 2026-12-11 at 68398af0c9 (task #1947)
+
+Read the json changes since 45404385d: 0671e75d8f (TokenReader keeps a
+number's text outside Float's range, task #1917) and 68398af0c9 (the
+json.Value doc names -0, a comment only). number_ok scans the number's
+bytes once, k < end throughout, and allocates nothing; an invalid number
+still takes parse_bytes' error on the same bounded slice, so the error
+path is unchanged, and Token.Number's text goes through
+jsontext.slice_str, a Str of its own rather than a view of the input (the
+shape GO-2026-7038 warns about in encoding/json's errors). The doc change
+adds no code.
 
 No new finding. Result: pass.
