@@ -552,6 +552,9 @@ not restart; the Mac's known_hosts entry changes with the host key):
   `/etc/profile.d/xo.sh` puts `/opt/llvm/bin` and Go on PATH and sets
   `XO_CC=xo-cc` (`/usr/local/bin/xo-cc`, clang with `-mcpu=native`);
 - nodejs, make, gcc, python3, time, flock;
+- valgrind 3.24.0 (host 1; installed 2026-12-10 with the owner's OK,
+  as root through host-setup/rootrun.sh; arm64-host-setup.sh's apt line
+  has it, so a rebuilt host keeps it). Last verified: 2026-12-10;
 - the user `xo` (tests run as non-root: as root, the permission goldens
   such as fs_ops_edges print other output);
 - the seeds: each private seed in `/work/seed/xo-SEED-linux-arm64`
