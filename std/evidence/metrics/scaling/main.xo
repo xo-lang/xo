@@ -3,6 +3,13 @@
 // 10n. Shapes: the text exposition of n/40 counters, of one counter
 // with n/40 label values, and n increments of one labeled child.
 //
+// `counters` is marked twin (task #1949): at n=4000000 it inserts 100,000
+// counters and at 10n 1,000,000, and the growth of a map insert as its
+// table outgrows the cache is the platform's, not metrics's (task #1898,
+// which added the bar for std/embed's read case). twin/ does the same
+// inserts in Go's map, so counters fails only when Xo grows over 1.5x the
+// twin's growth. The other two cases keep the fixed 15x bar.
+//
 //   main list | main NAME N one|bytes
 
 use std/metrics
@@ -10,7 +17,7 @@ use std/metrics
 fn main(os: Os) uses (clock, env, stdio) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("counters n=4000000 guard")
+    os.stdio.println("counters n=4000000 guard twin")
     os.stdio.println("label_values n=4000000")
     os.stdio.println("incs n=2000000")
     return
