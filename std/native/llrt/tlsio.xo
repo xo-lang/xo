@@ -787,22 +787,24 @@ fn send_all_real(var c: Conn, b: Bytes, h: Int = 0) -> Bool {
     // a write's: a write that ended there sent part of a record and every
     // later write failed (c.wfail); the write keeps its own deadlines
     let dl = nz_min(c.when, netconn.user_deadline(c.cn, true))
-    let slice = hconn.deadline(DRAIN_SLICE)
-    let r = poll.pd_wait(c.pd, true, if dl != 0 && dl < slice { dl } else { slice })
-    if r == poll.TIMEOUT && (dl == 0 || dl > slice) {
+    if fxrec.keeping() {
+      let r = poll.pd_wait(c.pd, true, dl)
+      if r != poll.READY {
+        c.status = wait_res(r)
+        return false
+      }
       continue
     }
-    if r != poll.READY {
-      c.status = wait_res(r)
+    // room, or input to drain (task #2005: a wait in 2 ms slices woke
+    // about 500 times a second while a peer that never reads held it)
+    let r = poll.pd_wait_wr(c.pd, dl)
+    if r < 0 {
+      c.status = wait_res(0 - r)
       return false
     }
   }
   true
 }
-
-/// The slice (ns) a write waits for room before it reads what the peer
-/// sent (send_all_real).
-const DRAIN_SLICE: Int = 2000000
 
 /// drain_in into handle h's Conn under its lock (h not 0), else into c.
 fn drain_h(h: Int, var c: Conn, fd: Int) -> Bool {

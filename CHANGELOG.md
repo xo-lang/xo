@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/tls, std/http, task #2005): a client write held by a peer that does not read, with no deadline, woke every 2 ms to read what the peer sent (about 900 task wakes in 2 s); it now sleeps until there is room or input.
 - Fixed (std/tls, task #2007): a read on one task while another task's write on the same client connection was blocked on a peer that stopped reading could lose the response: each saved its whole copy of the connection's state over the other's. Affected releases: v0.60.1 and v0.60.2, where a blocked write also began reading what the peer sent (tasks #1854, #1858); the unlocked state dates from the client's start. Each connection's state now changes under a lock, never held while waiting, and one task sends at a time.
 - Fixed (xo refs, task #2006): a `Type.member` two modules declare (std/native/llrt's `tls12.Client.rin` and `tls13.Client.rin`) was refused with the choices `["Client.rin","Client.rin"]`, which named neither; each choice now carries its module (`tls12.Client.rin`), and each is answered.
 - Fix (testing, native, task #1997): FakeClock timers due at the same instant fire in the order they were set, and each woken task runs until it waits again before the next fires (spec/std.md 8.2); with more than one worker thread their tasks could run at once and out of order.

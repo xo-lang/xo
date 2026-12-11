@@ -1234,6 +1234,130 @@ pub fn pd_wait_ctx(pd: Int, write: Bool, c: Int, deadline: Int) -> Int {
   res
 }
 
+/// Waits until pd is writable or has input: 0 writable, 1 readable, or
+/// 0 - TIMEOUT, 0 - CANCELED, 0 - CLOSED. For a write that reads what
+/// the peer sends while it waits for room (tlsio.send_all_real,
+/// hclient.send_plain; tasks #1854, #1858): it waited for room in 2 ms
+/// slices and read between them, about 500 wakes a second while a peer
+/// that never reads held it (task #2005). The task's park sits in the
+/// write slot and, when no other task waits to read, in the read slot
+/// too: a waiting reader takes the input itself, and this waits for room
+/// alone. A readiness handed to the side not returned is kept for its
+/// next wait.
+pub fn pd_wait_wr(pd: Int, deadline: Int) -> Int {
+  let c = ctx.cur()
+  let park = addw(c, ctx.C_PARK)
+  rt.mem_store(c, ctx.C_LOCKS, 0, 8)
+  let win = windows()
+  var t = 0
+  var res = 0 - TIMEOUT
+  while true {
+    if budget.canceled(c) {
+      res = 0 - CANCELED
+      break
+    }
+    pool.park_reset(park)
+    var found = -1
+    var regw = false
+    var regr = false
+    lk(addw(pd, D_MU))
+    if rt.mem_load(pd, D_CLOSED, 4) != 0 {
+      found = 2
+    } else if rt.mem_load(pd, D_WREADY, 4) != 0 {
+      rt.mem_store(pd, D_WREADY, 0, 4)
+      found = 0
+    } else if rt.mem_load(pd, D_WWAIT, 8) != 0 || more_waits(pd, D_WWAIT) {
+      // another task waits to write (not this connection's way): wait
+      // for room as pd_wait does, below
+      found = 3
+    } else {
+      rt.mem_store(pd, D_WWAIT, park, 8)
+      regw = true
+      if rt.mem_load(pd, D_RWAIT, 8) == 0 && !more_waits(pd, D_RWAIT) {
+        if rt.mem_load(pd, D_RREADY, 4) != 0 {
+          rt.mem_store(pd, D_RREADY, 0, 4)
+          found = 1
+        } else {
+          rt.mem_store(pd, D_RWAIT, park, 8)
+          regr = true
+        }
+      }
+      if win && afd() != 0 {
+        pd_arm(pd)
+      }
+    }
+    unlk(addw(pd, D_MU))
+    if found == 3 {
+      if t != 0 {
+        timer_disarm(t)
+      }
+      let r = pd_wait_ctx(pd, true, c, deadline)
+      return if r == READY { 0 } else { 0 - r }
+    }
+    if found < 0 {
+      if win && afd() == 0 {
+        poke()
+      }
+      if deadline != 0 && t == 0 {
+        t = pd_timer(pd, true)
+        timer_arm(t, deadline, park)
+      }
+      if !(t != 0 && fired(t)) {
+        pool.net_wait(1)
+        wait(c)
+        pool.net_wait(-1)
+      }
+    }
+    // the park out of both slots: a side whose slot a waker emptied was
+    // handed readiness; the first is the answer, a second is kept
+    lk(addw(pd, D_MU))
+    let closed = rt.mem_load(pd, D_CLOSED, 4) != 0
+    if regw {
+      if rt.mem_load(pd, D_WWAIT, 8) == park {
+        vacate(pd, D_WWAIT)
+      } else if !closed {
+        if found < 0 {
+          found = 0
+        } else {
+          rt.mem_store(pd, D_WREADY, 1, 4)
+        }
+      }
+    }
+    if regr {
+      if rt.mem_load(pd, D_RWAIT, 8) == park {
+        vacate(pd, D_RWAIT)
+      } else if !closed {
+        if found < 0 {
+          found = 1
+        } else {
+          rt.mem_store(pd, D_RREADY, 1, 4)
+        }
+      }
+    }
+    unlk(addw(pd, D_MU))
+    if closed {
+      res = 0 - CLOSED
+      break
+    }
+    if found == 2 {
+      res = 0 - CLOSED
+      break
+    }
+    if found >= 0 {
+      res = found
+      break
+    }
+    if t != 0 && fired(t) {
+      res = 0 - TIMEOUT
+      break
+    }
+  }
+  if t != 0 {
+    timer_disarm(t)
+  }
+  res
+}
+
 /// Waits until descriptor pa or pb is writable (two connects in flight,
 /// netconn.dial_race): 0 pa, 1 pb, or 0 - TIMEOUT, 0 - CANCELED,
 /// 0 - CLOSED. The task's one park sits in both write slots; readiness

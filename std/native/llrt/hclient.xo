@@ -452,10 +452,6 @@ fn send_real(c: Int, p: Int, n: Int, drain: Bool) -> Int {
   res
 }
 
-/// The slice (ns) a draining write waits for room before it reads what
-/// the peer sent (send_plain).
-const DRAIN_SLICE: Int = 2000000
-
 /// send's writes on a plain connection's fd, the descriptor held. With
 /// drain (a shared HTTP/2 connection's owner, ADR 0803), a write that
 /// would block reads what the peer has sent into c's buffer between waits
@@ -491,14 +487,11 @@ fn send_plain(c: Int, fd: Int, p: Int, n: Int, drain: Bool) -> Int {
       if when == 1 {
         when = 0
       }
-      let slice = hconn.deadline(DRAIN_SLICE)
-      let r = poll.pd_wait(ld(c, C_PD), true, if when != 0 && when < slice { when } else { slice })
-      if r == poll.TIMEOUT && (when == 0 || when > slice) {
-        // the slice ended, not the write's deadline: read, then wait again
-        continue
-      }
-      if r != poll.READY {
-        return wait_res(r)
+      // room, or input to drain (task #2005: a wait in 2 ms slices woke
+      // about 500 times a second while a peer that never reads held it)
+      let r = poll.pd_wait_wr(ld(c, C_PD), when)
+      if r < 0 {
+        return wait_res(0 - r)
       }
       continue
     }

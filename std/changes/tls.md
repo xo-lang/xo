@@ -1,3 +1,17 @@
+## 2026-12-11: perf: a held write sleeps until room or input (task #2005)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-3's review of std/tls (2026-12-11, from #1854/#1858): a
+  write that a peer held, with no deadline, waited for room in 2 ms
+  slices and read what the peer sent between them, about 500 wakes a
+  second. It now waits for room or input in one wait
+  (poll.pd_wait_wr); the HTTP/2 client's plain writes (hclient
+  send_plain) wait the same way
+- Test: cmd/xo TestTLSBlockedWriteSleeps (XO_RTSTATS fiber_park over a
+  2 s held write: 929 before, 34 after, darwin/arm64; fails above 300)
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: a read and a blocked write on one connection do not lose data (task #2007)
 
 - Kind: fix
