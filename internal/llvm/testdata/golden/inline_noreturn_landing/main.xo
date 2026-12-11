@@ -1,0 +1,93 @@
+// GitHub xo-lang/xo#10 (task #1944): the reporter's program. ints.conv_fault
+// inlined into Bus.claim never returns, so its call's landing check was
+// reached only by a fault; prune_func dropped it and the copied message
+// calls landed nowhere while the transaction was held: the inlined module
+// did not verify (XO_INLINE_STRICT=1, which goldens set).
+use std/backoff
+use std/grpc
+use std/sql
+use std/sqlite
+
+struct Empty {}
+
+struct Bus {
+  db: sql.Db[fs]
+  now: fn() -> Time uses clock
+  rand: Rand[rand]
+  stopping: Atomic[Bool]
+}
+struct LeaseRequest {
+  queue: Str
+  worker: Str
+  lease_ms: Int32
+}
+struct JobLease {
+  id: Int
+  payload: Bytes
+  lease_token: Str
+  attempt: Int32
+  expires_at: Int
+}
+
+fn main(os: Os) ! {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), ":memory:")?
+  let bus = Bus{db: db, now: fn() uses clock { os.clock.now() }, rand: os.rand, stopping: Atomic.new(false)}
+  let req = LeaseRequest{queue: "q", worker: "w", lease_ms: 1000}
+  bus.claim(req)?
+  bus.finish(1, "token", None).map_err(fn(e) { e.message })?
+}
+fn (bus: Bus) claim(req: LeaseRequest) -> JobLease? ! sql.SqlErr uses (fs, net.dial, clock, rand) {
+  let token = bus.rand.bytes(24).to_hex()
+  let tx = bus.db.begin()?
+  defer { tx.rollback().ignore_err("transaction already finished") }
+  if bus.stopping.get() { return Ok(None) }
+  let now = bus.now().unix_millis()
+  let expires = now + Int(req.lease_ms)
+  let rows = tx.query("SELECT ?1 AS id, ?2 AS payload, ?3 AS attempt", [sql.int(expires), sql.bytes(token.bytes()), sql.int(Int(req.lease_ms))])?
+  tx.commit()?
+  if rows.len() == 0 { return Ok(None) }
+  let row = rows[0]
+  Ok(Some(JobLease{id: row.int("id")?, payload: row.bytes("payload")?, lease_token: token, attempt: Int32(row.int("attempt")?), expires_at: expires}))
+}
+
+const RETRY = backoff.Backoff{initial: 250ms, multiplier: 2.0, randomization: 0.15}
+
+fn invalid(message: Str) -> grpc.Status {
+  grpc.Status{code: grpc.Code.InvalidArgument, message: message}
+}
+
+fn db_error(e: sql.SqlErr) -> grpc.Status {
+  grpc.Status{code: grpc.Code.Internal, message: e.display()}
+}
+
+fn valid_name(value: Str) -> Bool {
+  value != "" && value == value.trim()
+}
+
+fn (bus: Bus) finish(id: Int, token: Str, reason: Str?) -> Empty ! grpc.Status uses (fs, net.dial, clock, rand) {
+  if id <= 0 || !valid_name(token) { return Err(invalid("id and lease_token required")) }
+  let tx = bus.db.begin().map_err(db_error)?
+  defer { tx.rollback().ignore_err("transaction already finished") }
+  let now = bus.now().unix_millis()
+  let rows = tx.query(
+    "SELECT 1 AS attempt, 3 AS max_attempts WHERE ?>0 AND ?<>'' AND ?>0",
+    [sql.int(id), sql.str(token), sql.int(now)],
+  ).map_err(db_error)?
+  if rows.len() == 0 {
+    return Err(grpc.Status{code: grpc.Code.FailedPrecondition, message: "lease is no longer active"})
+  }
+  var state = "done"
+  var due = now
+  if let Some(_) = reason {
+    let attempt = rows[0].int("attempt").map_err(db_error)?
+    if attempt >= rows[0].int("max_attempts").map_err(db_error)? {
+      state = "dead"
+    } else {
+      state = "waiting"
+      due += RETRY.delay(attempt - 1, bus.rand).millis()
+    }
+  }
+  tx.exec("SELECT ?, ?, ?, ?", [sql.str(state), sql.int(due), sql.str(reason ?? ""), sql.int(id)]).map_err(db_error)?
+  tx.commit().map_err(db_error)?
+  Ok(Empty{})
+}

@@ -1146,6 +1146,21 @@ fn prune_blocks(var f: Func, clear_pads: Bool) {
         }
       }
     }
+    // a fault of a value lands on its check: the check's block is
+    // reached by that fault even when no edge enters it (the rest of a
+    // block after an inlined callee that never returns: ints.conv_fault's
+    // copy, whose message calls then landed nowhere while the caller held
+    // a transaction; GitHub xo-lang/xo#10, task #1944)
+    for v in f.blocks[bl].instrs {
+      let p = pad_of(f.values[v].pi)
+      if p >= 0 {
+        let pb = block_of(f.values[p].tb)
+        if pb >= 0 && pb < n && !reach[pb] && f.blocks[pb].instrs.contains(p) {
+          reach[pb] = true
+          stack.push(pb)
+        }
+      }
+    }
   }
   for i in 0..n {
     if !reach[i] {

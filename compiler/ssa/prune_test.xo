@@ -28,11 +28,16 @@ fn prune_noreturn_func() -> (Module, Func, Int, Int) {
   (m, f, c, u)
 }
 
-test "prune_func: values landing on a check in a removed block land on none (task #1134)" {
+test "prune_func: a check only a fault reaches stays, and its values land on it (tasks #1134, #1944)" {
+  // the call's fault still takes the check (and its cleanup): its block
+  // is reached by the fault. Clearing the landings (#1134) left an
+  // inlined never returning callee's calls landing nowhere while the
+  // caller held a value, which verify rejected (GitHub xo-lang/xo#10)
   var (m, f, c, u) = prune_noreturn_func()
+  let l = pad_of(f.values[c].pi)
   prune_func(f)
-  expect(f.blocks.len()) == 2
-  expect(pad_of(f.values[c].pi)) == -1
-  expect(pad_of(f.values[u].pi)) == -1
+  expect(f.blocks.len()) == 5
+  expect(pad_of(f.values[c].pi)) == l
+  expect(pad_of(f.values[u].pi)) == l
   expect(m.verify_func(f)) == []
 }

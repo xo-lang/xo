@@ -4570,7 +4570,7 @@ fn inline_verified(os: Os, errs: List[Str]) -> Bool {
   if errs.is_empty() {
     return true
   }
-  let msg = "the inlined arm64 module does not verify (${errs.len()} errors; the first: ${errs[0]})"
+  let msg = "the inlined native module does not verify (${errs.len()} errors; the first: ${errs[0]})"
   if (os.env.get("XO_INLINE_STRICT") ?? "") == "1" {
     fail(os, "${msg}; failing the build (XO_INLINE_STRICT=1)")
   }
