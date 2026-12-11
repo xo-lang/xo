@@ -152,6 +152,12 @@ fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int) -> Str {
     if !only_use_in(f, body, s, pv) || !only_use_in(f, body, pv, -1) {
       continue
     }
+    // nor on an edge: a block of the loop handing s or the push on (an
+    // inner join's argument) is a use the instructions do not show; only
+    // the back edge carries the push
+    if !edges_carry_only(f, body, s, -1, -1) || !edges_carry_only(f, body, pv, latch, k) {
+      continue
+    }
     // the room before the loop: bound - start trips, which rs_reserve
     // works out (none when bound <= start; past 4 GiB the length fault)
     let start = f.edges[entry].args[pi]
@@ -164,9 +170,8 @@ fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int) -> Str {
   "no push"
 }
 
-/// Whether value v's uses inside body are only by value by (as any
-/// argument) or by the back edge's or the exit's arguments (edge
-/// arguments are not values): no other instruction of the loop reads v.
+/// Whether no instruction of body but by reads value v (edge arguments
+/// are edges_carry_only's).
 fn only_use_in(f: Func, body: List[Bool], v: Int, by: Int) -> Bool {
   for (b, inb) in body.indexed() {
     if !inb {
@@ -179,6 +184,24 @@ fn only_use_in(f: Func, body: List[Bool], v: Int, by: Int) -> Bool {
       }
       for k in 0..y.args.len() {
         if f.arg(y.args, k) == v {
+          return false
+        }
+      }
+    }
+  }
+  true
+}
+
+/// Whether no edge out of a block of body carries v as an argument but
+/// edge e at position k (e -1 for none).
+fn edges_carry_only(f: Func, body: List[Bool], v: Int, e: Int, k: Int) -> Bool {
+  for (b, inb) in body.indexed() {
+    if !inb {
+      continue
+    }
+    for x in succs_of(f, b) {
+      for (j, a) in f.edges[x].args.indexed() {
+        if a == v && !(x == e && j == k) {
           return false
         }
       }

@@ -89,3 +89,39 @@ test "a loop whose other exit builds a fault's message and faults reserves too" 
   expect(reserve_push_whys(f)) == [""]
   expect(f.name_of(f.values[p])) == "rt.rs_push_byte_fit"
 }
+
+/// for i in 0..n { push(s, i) } where the body also hands s to a block of
+/// its own (an inner join): s has a second use the instructions do not
+/// show, so the push keeps its checks.
+test "a builder passed on an edge inside the loop keeps the checked push" {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let st = m.intern(SType{kind: Kind.Str, name: "Str"})
+  let fi = m.new_func("f", [it], [st])
+  var f = m.funcs[fi]
+  let n = f.blocks[0].params[0]
+  let c = f.add(0, Op.Call, st, Aux.S(s: "rt.rs_with_cap"), [n])
+  let z = f.add(0, Op.Const, it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, it)
+  let s = f.add_param(h, st)
+  let _j0 = f.jump(0, h, [z, c])
+  let lt = f.add(h, Op.Lt, bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let inner = f.new_block()
+  let q = f.add_param(inner, st)
+  let _j1 = f.jump(body, inner, [s])
+  let p = f.add(inner, Op.Call, st, Aux.S(s: "rt.rs_push_byte"), [s, i])
+  let _k = f.add(inner, Op.Call, it, Aux.S(s: "Str.len"), [q])
+  let one = f.add(inner, Op.Const, it, Aux.I(n: 1), [])
+  let i1 = f.add(inner, Op.Add, it, Aux.None, [i, one])
+  let _j2 = f.jump(inner, h, [i1, p])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
+  let whys = reserve_push_whys(f)
+  m.funcs[fi] = f
+  expect(whys[0].is_empty()) == false
+  expect(f.name_of(f.values[p])) == "rt.rs_push_byte"
+}
