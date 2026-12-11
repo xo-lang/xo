@@ -76,8 +76,16 @@ of these is true:
    module with an `interop.md`, a change to any function its interop
    program calls counts here too (the module's `ran:` functions from
    that row).
-4. **Stress program changed.** The module's stress program
-   (`std/evidence/MODULE/stress/`) changed since the full row.
+4. **Stress program changed.** The module's own stress logic (its
+   cases, load shape, checks or wants, in `std/evidence/MODULE/stress/`)
+   changed since the full row.
+   - Clarification (lead ruling, 2026-12-11, xw #339): a mechanical
+     edit applied to every program's shared memory-bar or harness code
+     does not count. ef0cb20d53, 0717's new mark, is one.
+   - The classifier treats a commit that changed 20 or more modules'
+     stress programs as such a shared edit.
+   - The memory verdict under a changed bar then comes from the module's
+     next full run, which rule 5 bounds at 6 refreshes.
 5. **Too many shorts.** The full row is older than 6 short rows: a full
    run every 6 refreshes catches slow drift that no single change shows.
 
@@ -160,14 +168,15 @@ through:
   `stdcov -depth-replay 2026-11-20` replays it over every stress rerun
   in git's history since Proven: each rerun is a row after a passing row
   of the same module.
-  - Result: 100 reruns (the lead's 86 counted from row dates; the
-    replay counts every distinct commit), 72 full and 28 short, about 52
-    host-hours saved at 2 h a full kind.
-  - 51 of the 72 are full only through rule 4. One commit, ef0cb20d53
-    (0717's new mark), changed every stress program's memory code. With
-    rule 4 aside: 53 full, 47 short, about 87 host-hours.
+  - First replay: 100 reruns, 72 full and 28 short. The lead's 86
+    counted row dates; the replay counts every distinct commit.
+  - 51 of the 72 were full only through rule 4: one commit, ef0cb20d53
+    (0717's new mark), changed every stress program's memory code.
+  - After rule 4's clarification (shared edits do not count): 56 full
+    and 44 short, about 81 host-hours saved at 2 h a full kind. With
+    rule 4 off entirely: 53 full, 47 short.
   - grpc's 2026-12-11 rerun (after #1935's HTTP/2 multiplexing) is full
-    with rule 4 and without it.
+    through rule 3 (its connection code: net and clock effects, Chan).
   - png's 2026-12-11 rerun names a commit that is no longer in history (a
     rebased branch's) and counts as full.
   - The per-rerun list is in the lead's notes

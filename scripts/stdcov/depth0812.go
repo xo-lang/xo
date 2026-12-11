@@ -12,7 +12,11 @@ package main
 //  3. a changed line in a function that uses a net, fs, sync, proc or
 //     clock effect, or spawns or uses Chan, Mutex, RwLock, Atomic, Once,
 //     WaitGroup or Cond, or a function the module's interop row ran: full
-//  4. the module's stress program changed: full
+//  4. the module's own stress logic changed (its cases, load shape,
+//     checks, wants): full. A commit that changed depthShared or more
+//     modules' stress programs at once is a shared harness edit (as
+//     71cfcece3f, decision 0717's mark in every program) and does not
+//     count (lead ruling, 2026-12-11, xw #339)
 //  5. more than depthShorts short rows since the full row: full
 //
 // else short. -depth-replay SINCE runs it over every stress rerun in
@@ -33,6 +37,12 @@ import (
 
 // depthLines: rule 2's threshold, lines added plus deleted.
 const depthLines = 40
+
+// depthShared: rule 4's count of modules whose stress programs one
+// commit changes at or above which it is a shared harness edit: the
+// three such commits touched 90 or 91 programs, a batch of new programs
+// at most 14.
+const depthShared = 20
 
 // depthShorts: rule 5's count of short rows a full row covers.
 const depthShorts = 6
@@ -104,7 +114,9 @@ func stressDepthRules(m, from, to string, shorts int, mods map[string]bool, inte
 	for _, f := range strings.Fields(string(out)) {
 		if strings.HasPrefix(f, stress) && strings.HasSuffix(f, ".xo") {
 			if rule4 && codeDiffers(from, to, f) {
-				return depthVerdict{true, "stress program changed: " + f}
+				if c := ownStressCommit(from, to, stress); c != "" {
+					return depthVerdict{true, "stress program changed: " + f + " (" + c + ")"}
+				}
 			}
 			continue
 		}
@@ -133,6 +145,33 @@ func stressDepthRules(m, from, to string, shorts int, mods map[string]bool, inte
 		return depthVerdict{false, fmt.Sprintf("own code: %d lines (%s)", lines, strings.Join(files, ", "))}
 	}
 	return depthVerdict{false, "no own code change (runtime, dependencies or tests)"}
+}
+
+// ownStressCommit: a commit from from to to that changed dir (a
+// module's stress program) and fewer than depthShared modules' stress
+// programs, "" when every one was a shared harness edit.
+func ownStressCommit(from, to, dir string) string {
+	out, err := gitAt("log", "--format=%H", from+".."+to, "--", dir)
+	if err != nil {
+		return "git log failed"
+	}
+	for _, h := range strings.Fields(string(out)) {
+		names, err := gitAt("show", "--name-only", "--format=", h)
+		if err != nil {
+			return abbrev(h)
+		}
+		mods := map[string]bool{}
+		for _, f := range strings.Fields(string(names)) {
+			parts := strings.Split(f, "/")
+			if len(parts) > 3 && parts[0] == "std" && parts[1] == "evidence" && parts[3] == "stress" {
+				mods[parts[2]] = true
+			}
+		}
+		if len(mods) < depthShared {
+			return abbrev(h)
+		}
+	}
+	return ""
 }
 
 // codeDiffers: whether f's code (comments and blank lines stripped)

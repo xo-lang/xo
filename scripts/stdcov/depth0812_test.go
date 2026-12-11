@@ -113,9 +113,26 @@ func TestStressDepth(t *testing.T) {
 			"std/evidence/foo/stress/main.xo": "fn main() {}\n",
 		})
 	}
+	// rule 4: one commit changing depthShared modules' stress programs is
+	// a shared harness edit and does not count; a later own edit does
+	// a fresh base: the loop's own edits to foo's program are behind it
+	base = commit(nil)
+	shared := map[string]string{}
+	for i := 0; i < depthShared; i++ {
+		shared[fmt.Sprintf("std/evidence/m%d/stress/main.xo", i)] = "fn main() { let x = 2 }\n"
+	}
+	shared["std/evidence/foo/stress/main.xo"] = "fn main() { let x = 2 }\n"
+	to0 := commit(shared)
+	if v := stressDepth("foo", base, to0, 0, mods, nil); v.full {
+		t.Errorf("a shared harness edit: got %s, want short", v)
+	}
+	to1 := commit(map[string]string{"std/evidence/foo/stress/main.xo": "fn main() { let x = 3 }\n"})
+	if v := stressDepth("foo", base, to1, 0, mods, nil); !v.full || !strings.Contains(v.why, "stress program changed") {
+		t.Errorf("an own edit after a shared one: got %s, want full", v)
+	}
 	// an interop-reached function is protocol code (rule 3)
 	to := commit(map[string]string{"std/foo.xo": plain("a", 6) + "\nfn serve(c: Conn) uses net.dial {\n  c.close()\n}\n"})
-	if v := stressDepth("foo", base, to, 0, mods, map[string]bool{"a": true}); !v.full || !strings.Contains(v.why, "a: interop") {
+	if v := stressDepth("foo", to1, to, 0, mods, map[string]bool{"a": true}); !v.full || !strings.Contains(v.why, "a: interop") {
 		t.Errorf("interop: got %s, want full for a: interop", v)
 	}
 	// a commit gone from history (a rebased branch's) is full
