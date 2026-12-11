@@ -1383,10 +1383,12 @@ test "with_health_watch sends calls only to addresses whose health is SERVING, a
         Err(e) => "${e.code} ${e.message}"
       }
     }
-    // the calls of n turns, after waiting (bounded) for a turn whose calls all satisfy ok
+    // the calls of n turns, after waiting (bounded) for a turn whose calls all satisfy ok:
+    // 10 s, as the waits below use, because under --check two turns of the health watch
+    // can take longer than the old 2 s (task #1982: the gate read one two, want two)
     let settle = fn(c: Client, n: Int, ok: fn(List[Str]) -> Bool) -> List[Str] {
       var got: List[Str] = []
-      for _try in 0..400 {
+      for _try in 0..2000 {
         got = []
         for _i in 0..n {
           got.push(who(c))
@@ -1413,9 +1415,13 @@ test "with_health_watch sends calls only to addresses whose health is SERVING, a
       os.clock.sleep(5ms)
     }
     expect(seen.with(fn(var l: List[Str]) -> List[Str] { l.sort() })) == ["svc", "svc"]
-    // two reads SERVING: back in turn
+    // two reads SERVING: back in turn; wait for a whole turn with the round_robin
+    // distribution (2 of each), not the first turn that holds a two: a turn that
+    // straddles the health flip can hold one two (the gate's 1, want 2; task #1982)
     c2.send(1)
-    let b = settle(rr, 6, fn(l) -> Bool { l.contains("two") })
+    let b = settle(rr, 6, fn(l) -> Bool {
+      l.filter(fn(x) -> Bool { x == "one" }).len() == 2 && l.filter(fn(x) -> Bool { x == "two" }).len() == 2 && l.filter(fn(x) -> Bool { x == "three" }).len() == 2
+    })
     expect(b.filter(fn(x) -> Bool { x == "two" }).len()) == 2
     // every address unhealthy: Unavailable
     let c4 = Chan[Int].new(4)
