@@ -12,7 +12,7 @@ fn main(os: Os) uses (clock, env, log, stdio, sync) {
   if args.len() == 1 && args[0] == "list" {
     os.stdio.println("text n=4000000 guard")
     os.stdio.println("json n=4000000")
-    os.stdio.println("many_fields n=4000000")
+    os.stdio.println("many_fields n=4000000 twin")
     return
   }
   let name = args[0]
