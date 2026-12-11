@@ -63,4 +63,11 @@ lane on the Mac while the Mac has under 55% free
 (Admission.MemLeaseWhy, HEAVY_MAC_MEM_LEASE_MIN_FREE overrides; test
 TestAdmissionMemLeaseWaitsForMacHeadroom). 1357 of 1522 heavy.sh job
 starts from 2026-11-29 to 2026-12-02 saw 55% or more (a lease seldom waits;
-its wait times are unmeasured).
+its wait times are unmeasured). Since task #1954 (2026-12-10) a memory lease
+whose family (its name less commit hashes) has 3 or more recorded peaks
+starts under 55% when the largest of its last 10 peaks fits the Mac's free
+memory less the policy's reserve and the expected peaks of memory leases
+started on the Mac's lanes in the last 15 minutes (memFits,
+heavyd-peaks.json "family" keys; tests memfit_test.go): ctier's steps peak
+8 to 14 GB, and the 55% bar (53 GB free) had moved them to host 2's whole
+lane. A lease with no peak history still waits for 55%.
