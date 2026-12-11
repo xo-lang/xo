@@ -110,6 +110,11 @@ func TestScalingGuards(t *testing.T) {
 // TestScalingPlantedQuadraticFails (task #873, from #351): the kind
 // catches a planted quadratic loop and passes the same program's linear
 // cases at 0769's bars, on the native backend with the checkout's xo.
+// A loaded host (the racelong rotation, task #1977) can slow one run of a
+// linear case past 15x (19.5x on host 2 at 5b98482696: its n run took
+// 28 ms where the stream case's same work took 57 ms), so the check runs
+// up to 3 times: the quadratic case fails every time (it measured 94.9x
+// there) and the linear cases pass in one of them.
 func TestScalingPlantedQuadraticFails(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a program")
@@ -122,22 +127,32 @@ func TestScalingPlantedQuadraticFails(t *testing.T) {
 	if _, err := os.Stat(xo); err != nil {
 		t.Skip("no bin/xo (go run ./scripts/xobuild)")
 	}
-	lines, worst, ok, err := scalingCheck(xo, filepath.Join("scripts", "stdproven", "testdata", "scalingplant"), t.TempDir(), `test "x (scaling guard: linear)" {}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok || len(lines) != 3 || worst != "quadratic" {
-		t.Fatalf("ok %v, worst %s, lines:\n%s", ok, worst, strings.Join(lines, "\n"))
-	}
-	for _, l := range lines {
-		if strings.HasPrefix(l, "- quadratic:") {
-			if !strings.Contains(l, "FAIL (time grew") {
-				t.Errorf("the planted quadratic loop passed: %s", l)
-			}
-		} else if !strings.HasSuffix(l, ", pass") {
-			t.Errorf("a linear case failed: %s", l)
+	var last []string
+	for try := 1; try <= 3; try++ {
+		lines, worst, ok, err := scalingCheck(xo, filepath.Join("scripts", "stdproven", "testdata", "scalingplant"), t.TempDir(), `test "x (scaling guard: linear)" {}`)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if ok || len(lines) != 3 || worst != "quadratic" {
+			t.Fatalf("try %d: ok %v, worst %s, lines:\n%s", try, ok, worst, strings.Join(lines, "\n"))
+		}
+		linearPass := true
+		for _, l := range lines {
+			if strings.HasPrefix(l, "- quadratic:") {
+				if !strings.Contains(l, "FAIL (time grew") {
+					t.Fatalf("try %d: the planted quadratic loop passed: %s", try, l)
+				}
+			} else if !strings.HasSuffix(l, ", pass") {
+				linearPass = false
+			}
+		}
+		if linearPass {
+			return
+		}
+		t.Logf("try %d: a linear case failed (a loaded host?):\n%s", try, strings.Join(lines, "\n"))
+		last = lines
 	}
+	t.Errorf("a linear case failed in 3 tries:\n%s", strings.Join(last, "\n"))
 }
 
 // TestModuleTestSrcNative: a native module's tests (std/native/MODULE_test.xo)
