@@ -1,5 +1,15 @@
 # std/brotli changes
 
+## 2026-12-10: fix: a Decompressor that runs out of input keeps its place in the command loop, so the write sizes do not change its answer (task #1902)
+
+- Kind: fix
+- Commit: these commits
+- Found by: the seed-204 fuzz corpus case, a 34-byte damaged stream that Go's Reader answers BLOCK_LENGTH_2 for and std answered BLOCK_LENGTH_1 when written in pieces
+- Go reference: andybalholm/brotli v1.2.2 (decode.go's stateCommandBegin/Inner/PostDecodeLiterals, bitReaderSaveState and the safe-mode retries; decodeContextMap's saved code and skip_preamble)
+- Behavior: a write that ran out of input inside the command loop rolled back to the meta-block checkpoint and decoded it again, so the answer depended on how the caller chunked the stream. The command loop, the meta-block header and the context map fill now keep their place, an out-of-input retry rolls the bit reader back only to its last safe point, and a phase that stops mid-stream asks the pump to push the ring's output out the way Go does when it wants more input. The Decompressor's error on a damaged stream stays decode's for the whole input, whatever the chunking (owner decision 2026-12-10, decision 0841); Go's Reader itself answers differently by read size
+- Test: std/brotli_test.xo's damaged-stream and split properties; 30 passed
+- Shipped in: not yet released
+
 ## 2026-12-10: perf: the decompressor no longer copies the ring for an undo it cannot need (task #1939)
 
 - Kind: perf (decision 0806)
