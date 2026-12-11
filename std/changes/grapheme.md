@@ -1,5 +1,16 @@
 # std/grapheme changes
 
+## 2026-12-11: test: a property against github.com/rivo/uniseg v0.4.7, scaling guards and evidence programs (task #1988)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1988 (batch 10: std/grapheme enters Proven)
+- Go reference: github.com/rivo/uniseg v0.4.7 through internal/goref/grapheme
+- Test: std/grapheme_test.xo's property "as github.com/rivo/uniseg" (cluster ends, count and width, 20,000 cases match), two "scaling guard" tests on testing.growth; std/evidence/grapheme/scaling and interop programs
+- Shipped in: not yet released
+
+std/grapheme's fuzz, interop and scaling evidence can run: `stdproven fuzz grapheme` uses the property, and the scaling cases grow about tenfold from n to 10n.
+
 ## 2026-12-11: feature: cluster_width, terminal columns as uniseg's StringWidth (decision 0811 stage 2, task #1969)
 
 - Kind: feature

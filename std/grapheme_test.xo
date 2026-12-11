@@ -89,6 +89,73 @@ test "the tables are Unicode 15.0.0" {
   expect(unicode_version()) == "15.0.0"
 }
 
+// The property against github.com/rivo/uniseg v0.4.7 (internal/goref/grapheme,
+// task #1988): cluster ends, the count, and the terminal width with
+// ambiguous runes narrow and wide, on generated text of every cluster kind
+// and bytes that are not UTF-8 (taken as Bytes.to_str_lossy takes them).
+
+const GR_PIECES: List[Str] = ["a", "e\u{301}", "\u{301}", "\u{200D}", "\u{1F468}", "\u{1F469}", "\u{1F467}", "\u{1F1EF}", "\u{1F1F5}", "\u{1F1FA}", "\u{1100}", "\u{1161}", "\u{11A8}", "\u{AC00}", "\r", "\n", "\u{4E2D}", "\u{FF21}", "\u{FE0F}", "\u{FE0E}", "\u{231B}", "\u{00A1}", "\u{0E33}", "\u{0915}\u{094D}", "\u{1F3FB}", "\u{E0061}", "x", " "]
+
+fn gr_text(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 3) {
+    0 => g.bytes(g.int_in(0, 24))
+    1 => g.pick(testing.hostile_utf8())
+    _ => {
+      var s = ""
+      for _ in 0..g.int_in(0, 12) {
+        s = s + g.pick(GR_PIECES)
+      }
+      s.bytes()
+    }
+  }
+}
+
+test "as github.com/rivo/uniseg: cluster ends, count and width (task #1988)" for g: testing.Gen {
+  testing.reference("grapheme")
+  let b = gr_text(g)
+  let s = b.to_str() ?? b.to_str_lossy()
+  let cs = clusters(s)
+  var ends: List[Str] = []
+  var at = 0
+  var w1 = 0
+  var w2 = 0
+  for c in cs {
+    at += c.len()
+    ends.push("${at}")
+    w1 += cluster_width(c)
+    w2 += cluster_width(c, ambiguous_wide: true)
+  }
+  let e = if ends.is_empty() { "-" } else { ends.join(",") }
+  let got = "ok ${e} ${count(s)} ${w1} ${w2}"
+  g.expect("graph", b, got.bytes().to_hex())
+}
+
+// The scaling evidence's guard cases (decision 0769, task #1988): the
+// shapes std/evidence/grapheme/scaling times, and testing.growth times each
+// against an eighth of its size (task #1976), so a quadratic path fails.
+test "one base with a run of combining marks counts in linear time (scaling guard: marks)" uses clock {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
+    let k = count("a" + "\u{0301}".repeat(n))
+    if k != 1 {
+      return Err("${n} marks after a base are ${k} clusters")
+    }
+    Ok(k)
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
+test "a run of regional indicators counts in linear time (scaling guard: flags)" uses clock {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
+    let k = count("\u{1F1FA}\u{1F1F8}".repeat(n / 2))
+    if k != n / 2 {
+      return Err("${n} regional indicators are ${k} clusters")
+    }
+    Ok(k)
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
+
 // BEGIN GENERATED
 // From github.com/rivo/uniseg v0.4.7's grapheme_test.go (testCases) and
 // graphemebreak_test.go (Unicode 15.0.0's GraphemeBreakTest.txt), by

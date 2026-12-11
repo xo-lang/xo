@@ -1,0 +1,66 @@
+// std/width's scaling evidence (decision 0769, task #1988): each case times
+// one operation on an input of n runes, and `stdproven scaling width` runs
+// it again at 10n. Shapes: lookup of every kind in turn, fold of fullwidth
+// Latin and halfwidth katakana, narrow of ambiguous and wide runes with
+// variants, widen of ASCII, and fold of text with nothing to change.
+//
+//   main list | main NAME N one|bytes
+
+use std/width
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("lookup n=4000000")
+    os.stdio.println("fold n=2000000 guard")
+    os.stdio.println("narrow n=2000000")
+    os.stdio.println("widen n=4000000 guard")
+    os.stdio.println("fold_plain n=25000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the input is built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}
+
+// n runes of the case's shape
+fn build(name: Str, n: Int) -> Str {
+  let k = n / 4 + 1
+  let s = if name == "lookup" {
+    // one rune of each class: Neutral, Ambiguous, Wide, Narrow
+    "\u{00C0}\u{00A1}\u{4E2D}a".repeat(k)
+  } else if name == "fold" {
+    // fullwidth A, halfwidth katakana ka, fullwidth digit one, ASCII
+    "\u{FF21}\u{FF76}\u{FF11}b".repeat(k)
+  } else if name == "narrow" {
+    // fullwidth A, ideographic space, wide won sign, CJK
+    "\u{FF21}\u{3000}\u{FFE6}\u{4E2D}".repeat(k)
+  } else if name == "widen" {
+    "abc1".repeat(k)
+  } else {
+    "plain".repeat(n / 5 + 1)
+  }
+  s
+}
+
+fn run(name: Str, input: Str) -> Int {
+  if name == "lookup" {
+    var s = 0
+    for r in input.runes() {
+      s += width.kind_index(Int(r))
+    }
+    return s
+  }
+  if name == "fold" || name == "fold_plain" {
+    return width.fold(input).len()
+  }
+  if name == "narrow" {
+    return width.narrow(input).len()
+  }
+  width.widen(input).len()
+}

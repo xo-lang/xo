@@ -1,5 +1,16 @@
 # std/width changes
 
+## 2026-12-11: test: a property against golang.org/x/text v0.43.0's width, scaling guards and evidence programs (task #1988)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #1988 (batch 10: std/width enters Proven)
+- Go reference: golang.org/x/text v0.43.0's width through internal/goref/width
+- Test: std/width_test.xo's property "as golang.org/x/text" (each rune's Kind and Fold, Narrow and Widen, 20,000 cases match), two "scaling guard" tests on testing.growth; std/evidence/width/scaling and interop programs
+- Shipped in: not yet released
+
+std/width's fuzz, interop and scaling evidence can run: `stdproven fuzz width` uses the property, and the scaling cases grow about tenfold from n to 10n.
+
 ## 2026-12-11: perf: widen writes ASCII's variants from a side table (task #1975)
 
 - Kind: perf

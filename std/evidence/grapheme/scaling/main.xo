@@ -1,0 +1,62 @@
+// std/grapheme's scaling evidence (decision 0769, task #1988): each case
+// times one operation on an input of n units, and `stdproven scaling
+// grapheme` runs it again at 10n. Shapes: ASCII text (the fast path),
+// mixed text of every cluster kind (combining marks, emoji ZWJ sequences,
+// flags, Hangul jamo), one base rune with n combining marks (a single
+// cluster as long as the input), a run of n regional indicators (pairs
+// decided by parity), and the terminal width of the mixed text's clusters.
+//
+//   main list | main NAME N one|bytes
+
+use std/grapheme
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("ascii n=8000000")
+    os.stdio.println("mixed n=100000")
+    os.stdio.println("marks n=2000000 guard")
+    os.stdio.println("flags n=2000000 guard")
+    os.stdio.println("width n=50000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // the input is built before the clock starts
+  let input = build(name, n)
+  let start = os.clock.now()
+  let s = run(name, input)
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}
+
+// n units of each shape: ASCII bytes, mixed pieces, combining marks after
+// one base, regional indicators
+fn build(name: Str, n: Int) -> Str {
+  if name == "ascii" {
+    return "The quick brown fox jumps over the lazy dog. ".repeat(n / 45 + 1)[0..n]
+  }
+  if name == "marks" {
+    return "a" + "\u{0301}".repeat(n)
+  }
+  if name == "flags" {
+    return "\u{1F1FA}\u{1F1F8}".repeat(n / 2)
+  }
+  // mixed and width: e and a combining accent, a family emoji, a flag, a
+  // Hangul syllable of jamo, CR LF, a CJK ideograph, a fullwidth letter
+  "e\u{0301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{1F1EF}\u{1F1F5}\u{1100}\u{1161}\u{11A8}\r\n\u{4E2D}\u{FF21}x".repeat(n)
+}
+
+fn run(name: Str, input: Str) -> Int {
+  if name == "width" {
+    var w = 0
+    for c in grapheme.clusters(input) {
+      w += grapheme.cluster_width(c)
+    }
+    return w
+  }
+  if name == "mixed" {
+    return grapheme.clusters(input).len()
+  }
+  grapheme.count(input)
+}

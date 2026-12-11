@@ -161,6 +161,8 @@ var harnesses = map[string][]harness{
 	"fnv":          {{"std/fnv_test.xo", ""}},
 	"uuid":         {{"std/testing_test.xo", ""}},
 	"norm":         {{"std/norm_test.xo", ""}},
+	"grapheme":     {{"std/grapheme_test.xo", ""}},
+	"width":        {{"std/width_test.xo", ""}},
 	"idna":         {{"std/idna_test.xo", ""}},
 	"jpeg":         {{"std/jpeg_test.xo", ""}},
 	"base32":       {{"std/base32_test.xo", ""}},

@@ -73,6 +73,57 @@ test "a rune's variants, as x/text's Properties" {
   expect(fold("plain")) == "plain"
 }
 
+// The property against golang.org/x/text v0.43.0's width package
+// (internal/goref/width, task #1988): each rune's Kind and the text's Fold,
+// Narrow and Widen, on generated text of every class and bytes that are
+// not UTF-8 (taken as Bytes.to_str_lossy takes them).
+
+const WD_RUNES: List[Str] = ["a", "1", " ", "~", "\u{00A1}", "\u{00C0}", "\u{2190}", "\u{3000}", "\u{4E2D}", "\u{AC00}", "\u{FF21}", "\u{FF41}", "\u{FF11}", "\u{FF76}", "\u{FF9E}", "\u{FFE6}", "\u{FFE8}", "\u{20A9}", "\u{FFFD}", "\u{0301}", "\u{1F600}", "\u{30AB}", "\u{3099}", "\u{FFA0}", "\u{2985}"]
+
+fn wd_text(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 3) {
+    0 => g.bytes(g.int_in(0, 24))
+    1 => g.pick(testing.hostile_utf8())
+    _ => {
+      var s = ""
+      for _ in 0..g.int_in(0, 12) {
+        s = s + g.pick(WD_RUNES)
+      }
+      s.bytes()
+    }
+  }
+}
+
+test "as golang.org/x/text/width: kinds, fold, narrow and widen (task #1988)" for g: testing.Gen {
+  testing.reference("width")
+  let b = wd_text(g)
+  let s = b.to_str() ?? b.to_str_lossy()
+  var kinds = ""
+  for r in s.runes() {
+    kinds = kinds + "${kind_index(Int(r))}"
+  }
+  let got = "ok ${kinds} ${fold(s).bytes().to_hex()} ${narrow(s).bytes().to_hex()} ${widen(s).bytes().to_hex()}"
+  g.expect("width", b, got.bytes().to_hex())
+}
+
+// The scaling evidence's guard cases (decision 0769, task #1988): the
+// shapes std/evidence/width/scaling times, and testing.growth times each
+// against an eighth of its size (task #1976), so a quadratic path fails.
+test "fold of fullwidth and halfwidth text runs in linear time (scaling guard: fold)" uses clock {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
+    Ok(fold("\u{FF21}\u{FF76}\u{FF11}b".repeat(n / 4)).len())
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
+test "widen of ASCII runs in linear time (scaling guard: widen)" uses clock {
+  let g = testing.growth(800000, fn(n: Int) -> Int ! Str {
+    Ok(widen("abc1".repeat(n / 4)).len())
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
+
 // BEGIN GENERATED
 // From golang.org/x/text v0.43.0's width/transform_test.go (TestFold,
 // TestWiden, TestNarrow) by scripts/genwidth: the cases whose source is
