@@ -1,5 +1,25 @@
 # std/http changes
 
+## 2026-12-10: fix: on Windows an HTTP/2 response stopped by a stop request keeps its trailers when the client is still sending (task #1945, GitHub xo-lang/xo#11)
+
+- Kind: fix
+- Commit: this push
+- Found by: GitHub xo-lang/xo#11 (outside reporter): node's http2 client lost the trailers of a streamed response on Ctrl+C in 9 of 10 runs on windows/amd64
+- Go reference: x/net/http2's server lingers after its GOAWAY until the client closes or goAwayTimeout (1 s) passes
+- Change: after a graceful end (a stop request, a Stopper, max_age) an HTTP/2 connection on Windows reads and drops input until the client closes or a second passes, as after a connection error. Before, it closed at once; a client still sending (node sends frames after the GOAWAY) left unread input, Windows reset the socket, and the reset discarded the GOAWAY and the trailers the client had not read
+- Test: std/native/http_test.xo "an HTTP/2 stream's trailers after a stop reach a client that is still sending": on windows/amd64 the base fails 10 of 10 (connection aborted after DATA), the fix passes 20 of 20
+- Shipped in: not yet released
+
+## 2026-12-10: fix: on Windows a listen or dial that is the process's first network call resolves its address (task #1945)
+
+- Kind: fix
+- Commit: this push
+- Found by: running std/http's tests on windows/amd64 for task #1945: every `os.net.listen("127.0.0.1:0")` under `xo test --real` failed with "server misbehaving"
+- Go reference: Go's net package starts Winsock at init
+- Change: Windows' getaddrinfo ran before WSAStartup when no socket or poller had started Winsock yet, and its WSANOTINITIALISED read as "server misbehaving"; the resolver now starts Winsock first
+- Test: std/native/http_test.xo "a listen that is the process's first network call resolves its address": fails at the base on windows/amd64 and passes
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: an HTTP/2 server no longer hangs a connection after answering a request with no body before reading the request's body (task #1924)
 
 - Kind: fix

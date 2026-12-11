@@ -417,6 +417,13 @@ fn resolve_libc(hp: Int, hn: Int, pp: Int, pn: Int, family: Int, passive: Bool, 
   rt.mem_store(ia, 8, 1, 4)
   let resp = ia + 48
   let host = if hn == 0 { 0 } else { ha }
+  if sock.windows() {
+    // getaddrinfo needs Winsock started; a listen or dial is often the
+    // process's first network call, before any socket or the poller's
+    // AFD handle started it (task #1945: `xo test --real` on Windows
+    // failed every listen with WSANOTINITIALISED, "server misbehaving")
+    sock.wsa_init()
+  }
   let g = if sock.windows() { Int(sys_windows.getaddrinfo(host, pa, ia, resp)) } else { Int(sys_darwin.getaddrinfo(host, pa, ia, resp)) }
   if g != 0 {
     // errno first: nothing may run between the call and __error()

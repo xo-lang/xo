@@ -974,11 +974,17 @@ fn after_end(c: Int, st: Int) {
 /// overtake the GOAWAY: linger as after a connection error, dropping
 /// input, until the client closes or a second passes.
 pub fn conn_open(why: Str, cfg: Int = 0) -> Int {
-  let linger = match target.os {
+  conn_new(why, linger_os(), cfg)
+}
+
+/// Whether a connection that ends lingers first: Windows, which resets a
+/// socket closed with unread input (conn_open, and a graceful end in
+/// next).
+fn linger_os() -> Bool {
+  match target.os {
     TargetOs.Windows => true
     TargetOs.Darwin | TargetOs.Linux | TargetOs.Wasi | TargetOs.FreeBSD => false
   }
-  conn_new(why, linger, cfg)
 }
 
 /// A new connection record (hserve.hc_h2, after the handshake chose h2):
@@ -1572,7 +1578,8 @@ pub fn (var h: H2Conn) next() -> H2Req? {
     h.schedule()
     let pending = ld(c, C_RFIRST) != 0
     // a graceful end: every stream done and sent
-    var finished = on(c, C_DEAD) || on(c, C_REJECT) || (on(c, C_GOAWAY) && !on(c, C_FAILED) && ld(c, C_NOPEN) == 0 && ld(c, C_DQOFF) == ld(c, C_DQN) && !pending)
+    let graceful = on(c, C_GOAWAY) && !on(c, C_FAILED) && ld(c, C_NOPEN) == 0 && ld(c, C_DQOFF) == ld(c, C_DQN) && !pending
+    var finished = on(c, C_DEAD) || on(c, C_REJECT) || graceful
     // swap the output out, to write it without the lock
     for k in 0..3 {
       let w = ld(c, C_WB + 8 * k)
@@ -1590,6 +1597,22 @@ pub fn (var h: H2Conn) next() -> H2Req? {
       if !ok {
         finished = true
       }
+    }
+    if finished && graceful && !on(c, C_DEAD) && !on(c, C_REJECT) && linger_os() {
+      // a graceful end (a stop, max_age) on Windows lingers as after a
+      // connection error: Windows resets a socket closed with unread
+      // input, and the reset discards what the client has not read yet,
+      // the GOAWAY and the last stream's trailers among it (task #1945,
+      // GitHub xo-lang/xo#11: node's http2 client lost the trailers in 9
+      // of 10 Ctrl+C stops). Go lingers the same way on every OS
+      // (goAwayTimeout): input is dropped until the client closes or a
+      // second passes.
+      sto(c, C_FAILED, 1)
+      sto(c, C_DEADLINE, now() + 1000000000)
+      // an age limit still ahead would make keepalive keep the loop
+      // past the linger's deadline
+      sto(c, C_AGE, 0)
+      continue
     }
     if finished {
       break

@@ -82,7 +82,7 @@ pub const EAI_SERVICE: Int = -8
 pub const EAI_SYSTEM: Int = -11
 
 /// The EAI code (glibc's, above) for a Winsock error of Windows'
-/// getaddrinfo (cabi_net.xo resolve_libc; UNTESTED on windows).
+/// getaddrinfo (netconn.xo resolve_libc).
 pub fn wsa_eai(g: Int) -> Int {
   match g {
     11001 => EAI_NONAME  // WSAHOST_NOT_FOUND

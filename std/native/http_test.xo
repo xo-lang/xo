@@ -7623,3 +7623,54 @@ test "an HTTP/2 reset after a bodiless response to an unread request body is sen
     expect(h2_server_frames(got).filter(fn(f) { f.0 == 7 }).len()) == 0
   }
 }
+
+// task #1945 (GitHub xo-lang/xo#11): a stop (Ctrl+C, or a Stopper) ends an
+// HTTP/2 connection gracefully: GOAWAY, the in-flight stream's trailers,
+// then the close. A client still sending then (node's http2 sends frames
+// after the GOAWAY) left input unread at the close, and Windows resets a
+// socket closed with unread input: the reset overtook the trailers, which
+// the client never read (9 of 10 runs in the report). The server lingers
+// after a graceful end as Go's does (goAwayTimeout): it reads and drops
+// input until the client closes or a second passes. Here the client writes
+// a PING every millisecond for 300 ms without reading, then reads.
+test "an HTTP/2 stream's trailers after a stop reach a client that is still sending (task #1945)" uses (net, clock) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let go_on = Chan[()].new(cap: 1)
+  var r = http.router()
+  r.handle("GET /", fn(_req) {
+    http.stream(200, fn(w) -> () ! IoErr {
+      w.write(b"x")?
+      w.flush()?
+      go_on.recv()
+      w.set_trailer("x-repro", "done")
+    })
+  })
+  let st = http.stopper()
+  let hs = http.server(l, r).with_protocols(#{http.Protocol.UnencryptedHttp2}).with_stopper(st)
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the stop ends the server") })
+    let c = os.net.dial(hs.addr()).or_fault("dial")
+    c.set_read_deadline(os.clock, Some(os.clock.now() + 10s))
+    let head = h2_lit(":method", "GET") + h2_lit(":scheme", "http") + h2_lit(":path", "/") + h2_lit(":authority", "x")
+    c.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2_test_frame(4, 0, 0, b"") + h2_test_frame(1, 5, 1, head)).or_fault("write the request")
+    var got = h2_server_read_until(c, b"", "DATA x", fn(fs) { fs.any(fn(f) { f.0 == 0 && f.2 == 1 }) })
+    st.stop()
+    go_on.send(())
+    for _ in 0..300 {
+      c.write(h2_test_frame(6, 0, 0, b"\x00\x00\x00\x00\x00\x00\x00\x00")).ignore_err("a write after the server closed")
+      os.clock.sleep(1ms)
+    }
+    got = h2_server_read_until(c, got, "the trailers", fn(fs) { fs.any(fn(f) { f.0 == 1 && f.2 == 1 && (f.1 & 1) != 0 }) })
+    expect(h2_server_frames(got).filter(fn(f) { f.0 == 0 && f.2 == 1 }).map(fn(f) { f.3.to_str_lossy() }).join("")) == "x"
+  }
+}
+
+// task #1945: on Windows getaddrinfo needs Winsock started, and a listen
+// that is the process's first network call (as under `xo test --real`,
+// where no poller or socket ran before it) failed with WSANOTINITIALISED,
+// reported as "server misbehaving". Run alone (--run) it is the first call.
+test "a listen that is the process's first network call resolves its address (task #1945)" uses net {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  expect(l.addr().starts_with("127.0.0.1:")) == true
+  l.close()
+}
