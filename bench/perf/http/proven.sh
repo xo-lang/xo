@@ -28,6 +28,15 @@ mkdir -p "$OUT"
 # crud: run.sh's Markdown table, | Config | Req/s | p50 | p99 | ... | CPU us/req |
 XO=$XO REPS=$REPS CONFIGS="go xo-arm64 xo-llvm" PERF_OUT="$OUT/crud" sh "$here/run.sh" >"$OUT/crud.txt" 2>"$OUT/crud.err" || {
 	tail -20 "$OUT/crud.err" >&2
+	# the server would not start: what ran, and what was built (task #1989)
+	printf 'diag: xo=%s ' "$XO" >&2
+	od -An -c -N4 "$XO" >&2 2>&1 || true
+	for b in "$OUT"/crud/srv-xo-*; do
+		[ -e "$b" ] || continue
+		printf 'diag: %s ' "$b" >&2
+		od -An -c -N4 "$b" >&2 2>&1 || true
+	done
+	echo "diag: kept $OUT" >&2
 	exit 1
 }
 awk -F'|' '
