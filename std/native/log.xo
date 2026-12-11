@@ -32,10 +32,22 @@ struct Logger {
   /// with_group's levels, outermost first: each group's name and the
   /// fields `with` gave under it (decision 0678).
   groups: List[(Str, Map[Str, Debug])] = []
+  /// The top level's `with` fields in the order given, a name given twice
+  /// kept twice (log.Record.attrs, task #1980)
+  attrs: List[(Str, Debug)] = []
 }
 
 fn with(fields: Map[Str, Debug]) -> log.Logger {
-  rt.cast[Logger, log.Logger](Logger{fields: fields, from: logstate.take_from()})
+  rt.cast[Logger, log.Logger](Logger{fields: fields, from: logstate.take_from(), attrs: pairs(fields)})
+}
+
+/// fields as a list, in their order.
+fn pairs(fields: Map[Str, Debug]) -> List[(Str, Debug)] {
+  var out: List[(Str, Debug)] = []
+  for (k, v) in fields {
+    out.push((k, v))
+  }
+  out
 }
 
 /// a's fields then b's, b's value kept for a name in both.
@@ -52,7 +64,7 @@ fn merged(a: Map[Str, Debug], b: Map[Str, Debug]) -> Map[Str, Debug] {
 
 fn (l: Logger) with(fields: Map[Str, Debug]) -> log.Logger {
   if l.groups.is_empty() {
-    return rt.cast[Logger, log.Logger](l with {fields: merged(l.fields, fields)})
+    return rt.cast[Logger, log.Logger](l with {fields: merged(l.fields, fields), attrs: l.attrs + pairs(fields)})
   }
   var gs = l.groups
   let n = gs.len() - 1
@@ -91,13 +103,24 @@ fn logger_fields(l: Logger, fields: Map[Str, Debug]) -> Map[Str, Debug] {
   acc
 }
 
-fn (l: Logger) debug(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(1, msg, logger_fields(l, fields), l.from, CallSite.caller()) }
+/// l's fields with a record's as log/slog writes them (task #1980): the
+/// top level's `with` fields in order, then the call's (under the groups,
+/// one field for the outermost group), a name in both twice.
+fn logger_attrs(l: Logger, fields: Map[Str, Debug]) -> List[(Str, Debug)] {
+  if l.groups.is_empty() {
+    return l.attrs + pairs(fields)
+  }
+  let none: Map[Str, Debug] = {}
+  l.attrs + pairs(logger_fields(l with {fields: none}, fields))
+}
 
-fn (l: Logger) info(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(2, msg, logger_fields(l, fields), l.from, CallSite.caller()) }
+fn (l: Logger) debug(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(1, msg, logger_fields(l, fields), l.from, CallSite.caller(), logger_attrs(l, fields)) }
 
-fn (l: Logger) warn(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(3, msg, logger_fields(l, fields), l.from, CallSite.caller()) }
+fn (l: Logger) info(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(2, msg, logger_fields(l, fields), l.from, CallSite.caller(), logger_attrs(l, fields)) }
 
-fn (l: Logger) error(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(4, msg, logger_fields(l, fields), l.from, CallSite.caller()) }
+fn (l: Logger) warn(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(3, msg, logger_fields(l, fields), l.from, CallSite.caller(), logger_attrs(l, fields)) }
+
+fn (l: Logger) error(msg: Str, fields: Map[Str, Debug] = {}) uses caller { record(4, msg, logger_fields(l, fields), l.from, CallSite.caller(), logger_attrs(l, fields)) }
 
 // Groups (decision 0678). A Debug value reaches std/log as its text
 // (the native backends' xo.dyn keeps no value), so a Group's Display text
@@ -526,7 +549,27 @@ fn level_name(level: Int) -> Str {
   }
 }
 
-fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str, site: CallSite? = None) {
+/// The attrs' values by Go's group rules, as expand_values gives the
+/// merged map's, a name given twice kept twice (task #1980).
+fn attrs_values(attrs: List[(Str, Debug)]) -> List[(Str, log.Value)] {
+  var out: List[(Str, log.Value)] = []
+  for (k, v) in attrs {
+    let val = value_of(v)
+    match val {
+      log.Value.Group(_) => {
+        var one: Map[Str, log.Value] = {}
+        one.put(k, val)
+        for (k2, v2) in norm(one) {
+          out.push((k2, v2))
+        }
+      }
+      _ => out.push((k, val))
+    }
+  }
+  out
+}
+
+fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str, site: CallSite? = None, attrs: List[(Str, Debug)] = []) {
   let cur = if logstate.has_handler() { loghand.current() } else { None }
   if let Some(h) = cur {
     let lv = level_of(level)
@@ -543,7 +586,7 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str, site: CallSi
         testworld.log(level, msg, from, keys, vals, "")
       }
       let src = site.map(fn(c: CallSite) -> log.Source { log.Source{function: c.function, file: c.file, line: c.line} })
-      h.handle(log.Record{level: lv, msg: msg, fields: fs, module: from, time: Time.from_unix_nanos(fxrec.clock_now()), values: vs, source: src})
+      h.handle(log.Record{level: lv, msg: msg, fields: fs, module: from, time: Time.from_unix_nanos(fxrec.clock_now()), values: vs, source: src, attrs: attrs_values(attrs)})
     }
     return
   }
@@ -1070,7 +1113,22 @@ fn apply_replace(f: fn(List[Str], Str, log.Value) -> (Str, log.Value)?, r: log.R
   for (k, v) in extra {
     vs[k] = v
   }
-  (r with {values: vs, fields: {}}, b)
+  // a logger's ordered fields (task #1980) through f the same way
+  var at: List[(Str, log.Value)] = []
+  if !r.attrs.is_empty() {
+    for (k, v) in r.attrs {
+      match v {
+        log.Value.Group(sub) => at.push((k, log.Value.Group(replace_map(f, if k.is_empty() { [] } else { [k] }, sub))))
+        _ => if let Some((k2, v2)) = f([], k, v) {
+          at.push((k2, v2))
+        }
+      }
+    }
+    for (k, v) in extra {
+      at.push((k, v))
+    }
+  }
+  (r with {values: vs, fields: {}, attrs: at}, b)
 }
 
 fn replace_map(f: fn(List[Str], Str, log.Value) -> (Str, log.Value)?, groups: List[Str], m: Map[Str, log.Value]) -> Map[Str, log.Value] {
@@ -1095,6 +1153,20 @@ fn source_value(s: log.Source) -> log.Value { log.Value.Group({"function": log.V
 
 fn render(json: Bool, r: log.Record) -> Str { render_b(json, r, Builtins{}) }
 
+/// The fields a handler writes, in order: r.attrs when it has any (a
+/// logger's, a name in both `with` and the call twice, task #1980), else
+/// r.values.
+fn entries(r: log.Record) -> List[(Str, log.Value)] {
+  if !r.attrs.is_empty() {
+    return r.attrs
+  }
+  var out: List[(Str, log.Value)] = []
+  for (k, v) in r.values {
+    out.push((k, v))
+  }
+  out
+}
+
 fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
   let level = rank(r.level)
   let ns = r.time.unix_nanos()
@@ -1104,7 +1176,7 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
     // JSONHandler writes it, task #1962), groups nested, module last:
     // log/slog's JSONHandler's order (task #1651)
     var es: List[(Str, Str)] = []
-    for (k, v) in r.values {
+    for (k, v) in entries(r) {
       // std's module attribution replaces a field named module (below)
       if k == "module" && r.module != "" {
         continue
@@ -1194,7 +1266,7 @@ fn render_b(json: Bool, r: log.Record, b: Builtins) -> Str {
 fn text_fields(r: log.Record) -> List[(Str, Str, log.Value?)] {
   var out: List[(Str, Str, log.Value?)] = []
   var seen: Set[Str] = #{}
-  for (k, v) in r.values {
+  for (k, v) in entries(r) {
     match v {
       log.Value.Group(m) => {
         for (k2, v2) in flat_list(k, m) {

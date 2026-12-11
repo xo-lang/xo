@@ -590,3 +590,29 @@ test "replace can drop the source attribute" uses (clock, stdio, sync) {
   expect(got.contains("source")) == false
   expect(got.ends_with(" INFO j")) == true
 }
+
+test "a field in both a logger's with and the call is written twice, with's first, as log/slog's handlers write it (task #1980, logfuzz rows 154 and 186)" {
+  let l = with({"a": 1, "b": "x"})
+  expect(json_lines(fn() { l.info("m", {"a": 2, "c": true}) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a\":1,\"b\":\"x\",\"a\":2,\"c\":true}"]
+  expect(text_lines(fn() { l.info("m", {"a": 2, "c": true}) })) == ["<time> INFO m a=1 b=x a=2 c=true"]
+  // a second with keeps a name given twice twice too
+  let l2 = l.with({"b": "y"})
+  expect(json_lines(fn() { l2.info("m") })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a\":1,\"b\":\"x\",\"b\":\"y\"}"]
+  // under a group the call's field is the group's, not a duplicate
+  let g = l.with_group("g")
+  expect(json_lines(fn() { g.info("m", {"a": 2}) })) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a\":1,\"b\":\"x\",\"g\":{\"a\":2}}"]
+}
+
+test "replace sees each of a logger's fields, a name in with and the call twice (task #1980)" {
+  let c: Chan[Str] = Chan.new(8)
+  let ren = fn(_g: List[Str], k: Str, v: Value) -> (Str, Value)? { if k == "a" { Some(("z", v)) } else { Some((k, v)) } }
+  configure_handler(json_handler(func_sink(fn(l: Str) { c.send(l) }), level: Level.Debug, replace: ren))
+  with({"a": 1}).info("m", {"a": 2, "b": "x"})
+  info("plain", {"a": 3})
+  c.close()
+  var out: List[Str] = []
+  while let Some(l) = c.recv() {
+    out.push(time_t(l))
+  }
+  expect(out) == ["{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"z\":1,\"z\":2,\"b\":\"x\"}", "{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"plain\",\"z\":3}"]
+}

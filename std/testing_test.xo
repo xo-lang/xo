@@ -618,10 +618,11 @@ fn lg_value(f: LgF, json: Bool) -> Str {
   if f.b { "true" } else { "false" }
 }
 
-fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
-  let names = ["DEBUG", "INFO", "WARN", "ERROR"]
+/// fs as a Map keeps them: in order, a key given again in its first place
+/// with its last value.
+fn lg_merged(fs: List[LgF]) -> List[LgF] {
   var order: List[LgF] = []
-  for f in with + fs {
+  for f in fs {
     var at = -1
     for (i, o) in order.indexed() {
       if o.key == f.key {
@@ -634,6 +635,15 @@ fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
       order.push(f)
     }
   }
+  order
+}
+
+fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
+  let names = ["DEBUG", "INFO", "WARN", "ERROR"]
+  // with's fields, then the call's, each a Map (a key given again keeps
+  // its place, the last value), a key in both written twice, with's
+  // first, as log/slog's handlers write it (task #1980)
+  let order = lg_merged(with) + lg_merged(fs)
   var text = "${names[level]} ${msg}"
   // log/slog's JSONHandler order (task #1651): time, level, msg, then the
   // fields in the order given, one named time, level or msg a second key

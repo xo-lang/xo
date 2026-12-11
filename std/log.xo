@@ -145,6 +145,13 @@ struct Record {
   /// 0799, ADR 0800's caller location), None for a record a handler or
   /// test made. A handler writes it only with add_source.
   source: Source? = None
+  /// The fields in the order log/slog's handlers write them (owner,
+  /// 2026-12-11, xw #849, task #1980): a logger's `with` fields first,
+  /// then the call's, a name in both kept twice. The JSON and text
+  /// handlers write these when there are any; fields and values stay the
+  /// merged maps (the call's value for a name in both). Empty for a record
+  /// of the package functions or one a test made.
+  attrs: List[(Str, Value)] = []
 }
 
 /// Where a record was written (log/slog's Source): the function, the file

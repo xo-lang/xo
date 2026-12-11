@@ -1,3 +1,12 @@
+## 2026-12-11: fix: a key in both a logger's with and the call is written twice, as log/slog writes it (task #1980)
+
+- Kind: fix (task #1980; found in #1962's logfuzz rewrite; owner answer to ask #844, xw #849)
+- Before: `log.with({"a": 1}).info("m", {"a": 2})` wrote one `a`, the call's (`a=2`, `"a":2`), the two maps merged; Go 1.26's slog handlers write both, `a=1 a=2` and `"a":1,"a":2`
+- After: the JSON and text handlers write the logger's `with` fields, then the call's, a key in both twice; the new `Record.attrs: List[(Str, Value)]` holds them in that order for any handler (and `replace` sees each); `Record.fields` and `Record.values` stay merged maps
+- Test: std/log_test.xo "a field in both a logger's with and the call is written twice, with's first, as log/slog's handlers write it (task #1980, logfuzz rows 154 and 186)" and "replace sees each of a logger's fields, a name in with and the call twice (task #1980)" (both fail at the base); the logfuzz corpus's 22 such cases rewritten from go1.26.11's slog; std/testing_test.xo's std/log fuzz model
+- Shipped in: not yet released
+
+
 ## 2026-12-11: fix: a field named level, msg or time is a second JSON key, as log/slog writes it (task #1962)
 
 - Kind: fix (task #1962; found by ds-3's log stress wants, task #1949)

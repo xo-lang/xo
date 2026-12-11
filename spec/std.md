@@ -3419,6 +3419,15 @@ under their dotted keys. A `Group`'s Debug text is its dotted form
 (`method=GET status=200`); its Display text is an encoding the log
 functions read back on the native backends, not meant for people.
 
+A key in both a logger's `with` fields and the call's is written twice,
+`with`'s first, as log/slog's handlers write it:
+`log.with({"a": 1}).info("m", {"a": 2})` gives `... INFO m a=1 a=2` and
+`{..., "a":1,"a":2}` (owner, 2026-12-11, task #1980). A handler finds
+these in `Record.attrs: List[(Str, Value)]`, in that order;
+`Record.fields` and `Record.values` stay maps, holding the call's value
+for such a key. `attrs` is empty for a record of the package functions
+(`log.info`), whose fields are one map.
+
 Every record includes the time. A record written by the code of a
 dependency (a required module version, not the main module or a
 workspace module) names it, `<module path>@<version>` (decision 0173):
