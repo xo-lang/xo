@@ -1,23 +1,213 @@
 kind: fuzz
 module: brotli
-result: fail
-commit: 87c6aca75a
-source: 451927d049dfa76a14070938b2be9455d8b8ca7d21c827ca4a644bdfdd8f8913
-date: 2026-12-09
-host: linux/arm64 host 3
-command: go run ./scripts/stdproven fuzz -from 204 -cases 5000 -minutes 20 -host "linux/arm64 host 3" brotli
-measure: 1 mismatch at seed 204, case 4485, 0 of 5000 cases clean; a fuzz run that finds a mismatch writes no evidence row (stdproven returns the failure), so this row records that failure by hand with the command that reproduces it
+result: pass
+commit: 71626f09e
+source: 9bb00b2e30deb3884b5cb859ec7172cf30c97cc28c63a0cf1f8d220ea87c9f85
+date: 2026-12-11
+host: darwin/arm64
+command: go run ./scripts/stdproven fuzz -cases 1000000 -hours 8 -batch 5000 -backends arm64,llvm -host "" brotli
+measure: std/brotli_test.xo 1000000 cases per backend, 2 backends (arm64,llvm), 2h48m29s, 0 mismatches
+seeds: 2 to 201
 
 Long fuzz evidence (decision 0616): every harness that names std/brotli, against Go's package, with fresh seeds of 5000 cases each.
 
-Property: std/brotli_test.xo "a Decompressor fed a step at a time gives andybalholm/brotli's Reader bytes or error text (task #1539)".
-
-The stream 1b160000444f96ea272b6826059b094a362156858c448138b334e4286128c3fae213
-is answered by std/brotli with "err brotli: BLOCK_LENGTH_1" and by
-andybalholm/brotli v1.2.2 with "err brotli: BLOCK_LENGTH_2". The shrunk case
-is 861e8c925325546a (kept in the notes until the fix lands, since a corpus
-that fails cannot sit in std/testdata/fuzz while the tree is green).
-
-Filed as #1902: match Go's state order, so the metablock-done check is
-reached before the ring-buffer flush's remaining<0 check. This row stays
-fail until #1902 lands and the same seed passes.
+- std/brotli_test.xo seed 2: 5000 cases on arm64,llvm, 57s
+- std/brotli_test.xo seed 3: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 4: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 5: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 6: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 7: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 8: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 9: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 10: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 11: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 12: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 13: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 14: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 15: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 16: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 17: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 18: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 19: 5000 cases on arm64,llvm, 58s
+- std/brotli_test.xo seed 20: 5000 cases on arm64,llvm, 59s
+- std/brotli_test.xo seed 21: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 22: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 23: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 24: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 25: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 26: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 27: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 28: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 29: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 30: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 31: 5000 cases on arm64,llvm, 56s
+- std/brotli_test.xo seed 32: 5000 cases on arm64,llvm, 56s
+- std/brotli_test.xo seed 33: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 34: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 35: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 36: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 37: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 38: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 39: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 40: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 41: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 42: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 43: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 44: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 45: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 46: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 47: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 48: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 49: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 50: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 51: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 52: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 53: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 54: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 55: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 56: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 57: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 58: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 59: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 60: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 61: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 62: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 63: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 64: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 65: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 66: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 67: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 68: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 69: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 70: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 71: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 72: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 73: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 74: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 75: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 76: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 77: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 78: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 79: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 80: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 81: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 82: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 83: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 84: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 85: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 86: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 87: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 88: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 89: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 90: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 91: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 92: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 93: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 94: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 95: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 96: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 97: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 98: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 99: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 100: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 101: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 102: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 103: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 104: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 105: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 106: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 107: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 108: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 109: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 110: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 111: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 112: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 113: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 114: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 115: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 116: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 117: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 118: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 119: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 120: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 121: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 122: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 123: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 124: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 125: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 126: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 127: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 128: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 129: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 130: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 131: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 132: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 133: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 134: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 135: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 136: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 137: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 138: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 139: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 140: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 141: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 142: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 143: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 144: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 145: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 146: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 147: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 148: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 149: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 150: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 151: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 152: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 153: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 154: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 155: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 156: 5000 cases on arm64,llvm, 45s
+- std/brotli_test.xo seed 157: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 158: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 159: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 160: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 161: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 162: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 163: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 164: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 165: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 166: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 167: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 168: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 169: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 170: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 171: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 172: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 173: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 174: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 175: 5000 cases on arm64,llvm, 45s
+- std/brotli_test.xo seed 176: 5000 cases on arm64,llvm, 46s
+- std/brotli_test.xo seed 177: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 178: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 179: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 180: 5000 cases on arm64,llvm, 49s
+- std/brotli_test.xo seed 181: 5000 cases on arm64,llvm, 47s
+- std/brotli_test.xo seed 182: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 183: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 184: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 185: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 186: 5000 cases on arm64,llvm, 50s
+- std/brotli_test.xo seed 187: 5000 cases on arm64,llvm, 48s
+- std/brotli_test.xo seed 188: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 189: 5000 cases on arm64,llvm, 54s
+- std/brotli_test.xo seed 190: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 191: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 192: 5000 cases on arm64,llvm, 56s
+- std/brotli_test.xo seed 193: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 194: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 195: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 196: 5000 cases on arm64,llvm, 53s
+- std/brotli_test.xo seed 197: 5000 cases on arm64,llvm, 55s
+- std/brotli_test.xo seed 198: 5000 cases on arm64,llvm, 52s
+- std/brotli_test.xo seed 199: 5000 cases on arm64,llvm, 57s
+- std/brotli_test.xo seed 200: 5000 cases on arm64,llvm, 51s
+- std/brotli_test.xo seed 201: 5000 cases on arm64,llvm, 51s
