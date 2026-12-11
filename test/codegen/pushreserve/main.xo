@@ -7,6 +7,8 @@
 
 pub fn fill(n: Int) -> Bytes {
   // amd64: "callq _?xo_x_obj_rs_reserve" -"callq _?xo_x_obj_rs_push_byte" -"\tcmpq [^\n]*\n\tjae "
+  // the byte's store addresses 16(a, length) itself, no leaq first
+  // amd64: "\tmovb %r[a-z0-9]+b, 16\(%r[a-z0-9]+,%r[a-z0-9]+\)"
   // arm64: "bl _?xo_x_obj_rs_reserve" -"bl _?xo_x_obj_rs_push_byte"
   var b = BytesBuilder.with_capacity(16)
   for i in 0..n {

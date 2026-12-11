@@ -244,8 +244,13 @@ fn (var g: G) push_fit(v: Int) {
   let b = g.word(g.f.arg(x.args, 1))
   let rp = g.new_vreg(false)
   let rn = g.new_vreg(false)
-  let at = g.def1(false, "add $d0, $u0, $u1", [a, an])
-  g.store("strb $wu0, [$u1, #16]", [b, at])
+  if g.x86 {
+    // one movb to 16(a, an) (xmem's x86 only `[base, index, #disp]`)
+    g.store("strb $wu0, [$u1, $u2, #16]", [b, a, an])
+  } else {
+    let at = g.def1(false, "add $d0, $u0, $u1", [a, an])
+    g.store("strb $wu0, [$u1, #16]", [b, at])
+  }
   let n1 = g.def1(false, "add $d0, $u0, #1", [an])
   g.pmove([rp, rn], regs([a, n1]))
   g.set(v, [rp, rn])
