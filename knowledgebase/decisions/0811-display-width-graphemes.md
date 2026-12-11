@@ -1,6 +1,6 @@
-# 0811: terminal display width and grapheme-safe slicing (proposal)
+# 0811: terminal display width and grapheme-safe slicing
 
-Status: Proposed (xo-lang-2, task #1966, 2026-12-11; owner decides)
+Status: Accepted (owner, 2026-12-11, xw #842; lead decision #843): option 1, built in three stages (std/grapheme, then the std/term functions with std/width's lookup, then std/width's transforms); proposed by xo-lang-2, task #1966
 
 ## Context
 
