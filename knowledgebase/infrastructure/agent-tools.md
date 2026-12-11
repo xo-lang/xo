@@ -2186,6 +2186,16 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   and `offload-gate.sh --wait`'s result name it too ("failed step log(s): PATH"), or name the host path
   (`HOST:/work/offgate-keep/...`) when the copy back failed (task #327, 2026-11-18: Lang 2 looked for a
   TestRaceOrphanScope log on host 2; offload_gate_test.sh). Last verified: 2026-11-18.
+  While the gate runs, the host streams each failing Go test's block from
+  the step logs as `offload-gate: FAIL-BLOCK STEP: LINE` (task #1961, ds-1's
+  #1956, 2026-12-10: an rc 124 gate kept only a beat's `last: --- FAIL:
+  TestDevGoldensArm64/native_mem (0.00s)` line, and the cause was lost):
+  the FAIL line with the log indented under it (go test without -v), or
+  from the test's `=== RUN` with its parent's setup lines (-v), at most 10
+  blocks a step and 60 lines a block (OG_FAILBLOCK_MAX, OG_FAILBLOCK_LINES).
+  The blocks stay in the gate log and in offload-gate-result (up to 120
+  lines) when the lease ends before the step's log comes back, and xw's
+  verdict excerpt keeps them (they carry FAIL). Last verified: 2026-12-10.
   Since 2026-11-10 (lead, owner's test-speed plan item 5) the host's gate.sh runs the steps at once, at most 3
   (OFFGATE_CONCURRENT=3 by default; 0 runs them one after another), and the output ends with the host's memory
   peak while the gate ran ("offload-gate: host memory peak N MB in use of T MB"). Each step is slower beside
