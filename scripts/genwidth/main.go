@@ -185,6 +185,32 @@ func main() {
 		writeBytes(&b, m.name, recs)
 		fmt.Printf("genwidth: %s %d runes in %d runs\n", m.name, total, runs)
 	}
+	// Widen's ASCII (the only table with ASCII keys): each ASCII rune's wide
+	// variant as 3 bytes of UTF-8, so widen writes it without a lookup
+	var wa []byte
+	for c := 0; c < 0x80; c++ {
+		v := width.LookupRune(rune(c)).Wide()
+		if v == 0 {
+			wa = append(wa, 0, 0, 0)
+			continue
+		}
+		if e := string(v); len(e) != 3 {
+			fmt.Fprintf(os.Stderr, "genwidth: Wide(%U) = %U is not 3 bytes\n", c, v)
+			os.Exit(1)
+		} else {
+			wa = append(wa, e[0], e[1], e[2])
+		}
+	}
+	for _, m := range maps[:2] {
+		for c := 0; c < 0x80; c++ {
+			if m.get(width.LookupRune(rune(c))) != 0 {
+				fmt.Fprintf(os.Stderr, "genwidth: %s has an ASCII key, U+%04X\n", m.name, c)
+				os.Exit(1)
+			}
+		}
+	}
+	b.WriteString("\n/// Widen's variant of each ASCII rune as its 3 bytes of UTF-8 (0 0 0: none).\n")
+	writeBytes(&b, "WIDE_ASCII", wa)
 	replace(filepath.Join(repo, "std", "width.xo"), b.String())
 
 	// x/text's transform tests whose source is valid UTF-8 (the others test
