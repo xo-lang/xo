@@ -5,7 +5,9 @@
 // 0240). Every location's outermost frame must name, for its pc, the
 // function (debug/dwarf's subprogram, else debug/elf's symbol table) and
 // file:line (the DWARF line table at pc-1, as the Xo symbolizer reads it)
-// that these readers give.
+// that these readers give. A location holding inlined frames is checked
+// by function only: the profile's outer file:line is then the inline
+// call site, not the pc's line.
 //
 //	debugpeer check URL BINARY PID [SECONDS]
 //
@@ -349,7 +351,7 @@ func check(url, binary string, pid, secs int) error {
 		want := t.names[outer.name]
 		locs++
 		frames++
-		got := nameAt(v)
+		got := demangle(nameAt(v))
 		if got == "xo_entry" {
 			// the profile's table names the entry main (prof.xo's resolve)
 			got = "main"
@@ -359,6 +361,11 @@ func check(url, binary string, pid, secs int) error {
 			if len(problems) < 5 {
 				problems = append(problems, fmt.Sprintf("loc %d pc %#x: debug/dwarf names %q, the profile %q", i, v, got, want))
 			}
+			continue
+		}
+		if len(fs) > 1 || outer.line == 0 {
+			// the profile's outer file:line is the inline call site, or
+			// unknown: only the function is checked here
 			continue
 		}
 		f, l, ok := lineAt(v)
@@ -397,4 +404,43 @@ func lineReader(d *dwarf.Data, cu *dwarf.Entry) (lr *dwarf.LineReader) {
 	}()
 	lr, _ = d.LineReader(cu)
 	return lr
+}
+
+func hexv(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	}
+	return -1
+}
+
+// demangle is prof.xo's demangle: the profile's table holds the names the
+// runtime gives, which are its symbols' mangled xo_f_ names decoded.
+func demangle(s string) string {
+	if strings.HasPrefix(s, "x.") {
+		return s[2:]
+	}
+	if strings.HasPrefix(s, "xo_x_") {
+		return s[5:]
+	}
+	if !strings.HasPrefix(s, "xo_f_") {
+		return s
+	}
+	var b strings.Builder
+	for i := 5; i < len(s); {
+		c := s[i]
+		if c == '_' && i+1 < len(s) && s[i+1] == '_' {
+			b.WriteByte('_')
+			i += 2
+		} else if c == '_' && i+2 < len(s) && hexv(s[i+1]) >= 0 && hexv(s[i+2]) >= 0 {
+			b.WriteByte(byte(16*hexv(s[i+1]) + hexv(s[i+2])))
+			i += 3
+		} else {
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
 }
