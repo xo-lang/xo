@@ -30,6 +30,10 @@ def main(logs):
                     e = json.loads(line)
                 except ValueError:
                     continue
+                # a JSON line that is no go test event (a string, a list:
+                # public gate run 48770162770's stdfast step log)
+                if not isinstance(e, dict):
+                    continue
                 test = e.get("Test")
                 if not test:
                     if e.get("Action") == "fail":

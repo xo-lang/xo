@@ -181,3 +181,13 @@ a few gates) stays under 20 jobs; macOS is 1 job at a time.
    the windows job as an artifact.
 
 Last verified: 2026-12-03.
+
+## Watching the runs (task #2004, 2026-12-11)
+
+The xw schedule job ciwatch (`scripts/lead/ciwatch.sh`, every 3 hours) reads the public runs of gate.yml, full.yml and windows.yml. For each failed run it files one xw bug task per distinct failing test, keyed `ci:WORKFLOW:JOB:TEST` and deduped against open tasks:
+
+- windows.yml and the compiler and backend packages go to xo-lang-1;
+- std and CI setup failures go to xo-lang-2, one task for many jobs failing with the same error;
+- anything else goes to the lead.
+
+It raises a sched-failed alert when full.yml has not passed in 24 hours. Each run's failed log is kept under `~/xo-lead/notes/ciwatch/`. Last verified: 2026-12-11.

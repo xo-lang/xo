@@ -160,12 +160,17 @@ func TestGateFailedTestsScript(t *testing.T) {
 	build := `{"Action":"output","Package":"p","Output":"FAIL p [build failed]\n"}` + "\n" + `{"Action":"fail","Package":"p"}` + "\n"
 	os.WriteFile(filepath.Join(dir, "cmd.json"), []byte(build), 0o644)
 	os.WriteFile(filepath.Join(dir, "cmd.err"), []byte("x.go:1:1: undefined: y\n"), 0o644)
+	// a step log whose lines are JSON but not go test events (public gate
+	// run 48770162770: stdfast-check-dns.json; the script stopped on
+	// AttributeError: 'str' object has no attribute 'get' and printed no
+	// failing test)
+	os.WriteFile(filepath.Join(dir, "stdfast-check-dns.json"), []byte("\"a string\"\n[1, 2]\n42\nnull\n"+ev("output", "TestDns", "    dns_test.go:3: DNS-REASON\n")+ev("fail", "TestDns", "")), 0o644)
 	out, err := exec.Command("python3", "-I", filepath.Join(root, "scripts/gate-failed-tests.py"), dir).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	got := string(out)
-	for _, want := range []string{"== targetbr: TestBad/sub\n", "the reason PLANTED", "== cmd: the package failed with no failing test\n", "undefined: y"} {
+	for _, want := range []string{"== targetbr: TestBad/sub\n", "the reason PLANTED", "== cmd: the package failed with no failing test\n", "undefined: y", "== stdfast-check-dns: TestDns\n", "DNS-REASON"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)
 		}
