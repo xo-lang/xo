@@ -4,7 +4,6 @@
 
 use std/binary
 use std/testing
-use std/task
 
 fn text(s: Str) -> Bytes {
   Bytes.join([binary.u64_le(s.bytes().len()), s.bytes()], "".bytes())
@@ -185,12 +184,19 @@ test "a table of 200,000 tensors of an unknown type loads in linear time" uses c
     ts.push(("t${i}", [32], 99, i * 32))
   }
   let b = file_of(0, "".bytes(), ts, 200000 * 32)
-  let t0 = os.clock.now()
   let f = load_bytes(os.fs, "unknown_many.gguf", b) ?? e => fault("${e}")
-  let took = os.clock.now() - t0
   expect(f.tensors.len()) == 200000
   expect(f.tensors[199999].size) == 32
-  expect(took < 2000ms) == true
+  // n tensors against n / 8 (task #1976: a ratio, not a budget)
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str uses (fs.read, fs.write) {
+    var ts2: List[(Str, List[Int], Int, Int)] = []
+    for i in 0..n {
+      ts2.push(("t${i}", [32], 99, i * 32))
+    }
+    let f2 = load_bytes(os.fs, "unknown_many.gguf", file_of(0, "".bytes(), ts2, n * 32)).map_err(fn(e) { "${e}" })?
+    Ok(f2.tensors.len())
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // task #788 review: what ggml's gguf.cpp refuses, load refuses, so a
@@ -902,22 +908,25 @@ test "std/gguf loads a file as the format's rules say, and a hostile one without
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/gguf/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
-test "a file of many metadata entries loads in linear time (scaling guard: many_kv)" uses (clock, fs.read, fs.write) {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (fs.read, fs.write) {
-    var parts: List[Bytes] = [b"GGUF", binary.u32_le(3), binary.u64_le(0), binary.u64_le(100000)]
-    for i in 0..100000 {
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
+test "a file of many metadata entries loads in linear time (scaling guard: many_kv)" uses (clock, fs, env) {
+  // a temp directory: with clock the test runs on the real file system,
+  // and a bare name left many_kv.gguf in the caller's directory (it
+  // reached the repository root twice, ae19ed92cb and task #1976's push)
+  let dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xogguf").or_fault("temp dir")
+  defer { os.fs.remove_all(dir).ignore_err("a temp directory") }
+  let path = "${dir}/many_kv.gguf"
+  let g = testing.growth(100000, fn(n: Int) -> Int ! Str uses (fs.read, fs.write) {
+    var parts: List[Bytes] = [b"GGUF", binary.u32_le(3), binary.u64_le(0), binary.u64_le(n)]
+    for i in 0..n {
       parts.push(text("meta.key${i}"))
       parts.push(binary.u32_le(8))
       parts.push(text("value${i % 1000}"))
     }
     let head = Bytes.join(parts, b"")
-    load_bytes(os.fs, "many_kv.gguf", head + Bytes.zeroed((32 - head.len() % 32) % 32)).or_fault("load").metadata.len()
+    load_bytes(os.fs, path, head + Bytes.zeroed((32 - head.len() % 32) % 32)).or_fault("load").metadata.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

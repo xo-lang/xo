@@ -1,7 +1,6 @@
 // std/jsonrpc module tests (the corpus is internal/stdtest/testdata/corpus/jsonrpc).
 use std/json
 use std/testing
-use std/task
 
 test "an error's code must be an integer, and a null message is no message (TestJsonrpcFuzz, task #115)" {
   // the specification: code MUST be an integer; the Go SDK's int64 field
@@ -420,13 +419,11 @@ test "std/jsonrpc decodes as go-sdk's jsonrpc package (reference internal/goref/
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/jsonrpc/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a request with many params decodes in linear time (scaling guard: params)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"m\",\"params\":[")
     for i in 0..400000 {
@@ -438,6 +435,5 @@ test "a request with many params decodes in linear time (scaling guard: params)"
       Err(e) => fault(e.message)
     }
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

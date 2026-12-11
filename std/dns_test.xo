@@ -46,7 +46,6 @@
 // "host:port" with split_host_port; the tests' network string has no
 // counterpart).
 use std/udp
-use std/task
 
 fn be16(n: Int) -> Bytes { Bytes.from_list([UInt8((n >> 8) & 255), UInt8(n & 255)]) }
 
@@ -959,10 +958,9 @@ test "20,000 truncated answers in one process keep the client's ports (task #158
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/dns/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here. The wall time too: std code is not polled, so a single
-// slow call into it finished past the budget and still returned Ok.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many TXT answers read in linear time (scaling guard: txt_answer)" uses (net, clock) {
   var part = b""
   for _ in 0..4 {
@@ -971,8 +969,7 @@ test "many TXT answers read in linear time (scaling guard: txt_answer)" uses (ne
   let records = dnf_rr(dnf_name("@"), 16, part)
   let counts = be16(1) + be16(0) + be16(0)
   let kase = DnfCase{qtype: 16, counts: counts, rcode: 0, lame: false, trunc: false, records: records}
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(300, fn(n: Int) -> Int ! Str {
     let (sock, tl) = dnf_listeners(os.net)
     let res = Resolver{server: sock.local_addr()}
     var sum = 0
@@ -984,7 +981,7 @@ test "many TXT answers read in linear time (scaling guard: txt_answer)" uses (ne
           x.close()
         }
       })
-      for _ in 0..300 {
+      for _ in 0..n {
         match res.lookup_txt(os.net, "txt.example.") {
           Ok(xs) => {
             for x in xs {
@@ -1002,6 +999,5 @@ test "many TXT answers read in linear time (scaling guard: txt_answer)" uses (ne
     }
     sum
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

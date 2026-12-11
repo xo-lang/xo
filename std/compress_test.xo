@@ -18,7 +18,6 @@
 // run there; std/testing_test.xo has the round trip properties.
 
 use std/fnv
-use std/task
 
 fn lcg(seed: Int, n: Int, words: Bool) -> Bytes {
   let vocab = ["the ", "quick ", "brown ", "fox ", "jumps ", "over ", "lazy ", "dog ", "and ", "runs ", "\n"]
@@ -628,22 +627,18 @@ test "max_size stops gunzip, inflate and unzlib with Go's style of error" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/compress/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a large stream gunzips in linear time (scaling guard: gunzip)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var b = BytesBuilder.with_capacity(8000000)
-    while b.len() < 8000000 {
+  let g = testing.growth(8000000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n)
+    while b.len() < n {
       b.write_str("alpha beta gamma delta epsilon\n")
     }
     gunzip(gzip(b.freeze())).or_fault("gunzip").len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // as Go's compress/zlib TestWriterBig: a large stream round trips through

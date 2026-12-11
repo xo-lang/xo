@@ -273,6 +273,7 @@ test "with_budget reports a ceiling a body passed between polls when it ends (ta
     }
     l.len()
   })) == Err(Budgeted.Exceeded("alloc"))
+  // wall budget: with_budget's own test
   expect(with_budget(os.clock, budget(cpu: 1ms), fn() -> Int ! Str { mix(50000000) })) == Err(Budgeted.Exceeded("cpu"))
   // within its ceilings it still returns the body's result
   expect(with_budget(os.clock, budget(alloc: 1 << 30, cpu: 60s), fn() -> Int ! Str { sum_to(1000) })) == Ok(499500)
@@ -464,20 +465,16 @@ test "a with_timeout after one that timed out works under its own deadline, not 
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/task/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "map_concurrent over many items stays linear (scaling guard: map_concurrent)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = with_budget(os.clock, budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
     var items: List[Int] = []
-    for i in 0..200000 {
+    for i in 0..n {
       items.push(i)
     }
     map_concurrent(items, 8, fn(x: Int) -> Int ! Str { x & 1 }).len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

@@ -4,7 +4,6 @@
 // two layouts of the test)
 use std/time
 use std/json
-use std/task
 
 const GO_FORMAT: List[(Int, Int, Str, Int, Str)] = [
   (2430493200, 200000000, "UTC", 3661, "Mon 2047-01-07T18:01:01.2+01:01 UTC|Monday, January 7 1 06:01 PM +0101.200"),
@@ -1728,20 +1727,17 @@ test "Duration texts and parses are Go's String and ParseDuration (Go's duration
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/time/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many instants format in linear time (scaling guard: format)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
     let z = time.utc()
     var s = 0
-    for i in 0..200000 {
+    for i in 0..n {
       s += time.format(Time.from_unix(1700000000 + i * 3601), z, "{weekday:short} {year}-{month}-{day}T{hour}:{minute}:{second}{offset}").len()
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

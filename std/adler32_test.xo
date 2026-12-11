@@ -13,7 +13,6 @@
 //     digests whose halves are at or past 65,521), Go's Write on a digest
 //     restored to the start's low 32 bits.
 use std/testing
-use std/task
 
 /// The chunk sizes Go's harness wrote in: around the eight byte steps
 /// and the 5,552 byte block.
@@ -164,14 +163,11 @@ test "as Go's hash/adler32 TestGolden: every golden row, one-shot and from parti
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/adler32/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many small updates stay linear (scaling guard: updates)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(2000000, fn(n: Int) -> Int ! Str {
     var s = 1
     let d = b"0123456789abcdef"
     for _ in 0..2000000 {
@@ -179,6 +175,5 @@ test "many small updates stay linear (scaling guard: updates)" {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

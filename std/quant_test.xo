@@ -2,7 +2,6 @@
 // sub-byte affine quantization (Q4, Q5, Q8).
 
 use std/ndarray
-use std/task
 use std/testing
 
 fn abs_f(x: Float) -> Float { if x < 0.0 { -x } else { x } }
@@ -180,12 +179,11 @@ test "quant's float8 decode matches ml_dtypes" for g: testing.Gen {
 
 // The scaling evidence's guard case (decision 0769, task #1841): the shape
 // std/evidence/quant/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "an FP8 round trip stays linear (scaling guard: roundtrip_e4m3)" {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(300000, fn(n: Int) -> Int ! Str {
     var s = 0
     for i in 0..300000 {
       let x = Float(i % 251) / 64.0
@@ -195,6 +193,5 @@ test "an FP8 round trip stays linear (scaling guard: roundtrip_e4m3)" {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

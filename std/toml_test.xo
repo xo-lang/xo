@@ -6,7 +6,6 @@
 // gives, encode's layout and options, and many tasks decoding at once.
 use std/json
 use std/testing
-use std/task
 
 struct Server {
   host: Str
@@ -594,14 +593,22 @@ test "strict: a document of 8,000 unknown keys is decoded in linear time (b82)" 
   }
   b.write("n = 3\n")
   let doc = b.freeze()
-  let t0 = os.clock.now()
   let errs = strict_errs[B82](doc)
-  let took = os.clock.now() - t0
   expect(errs.len()) == 8000
   expect("${errs[0].line}:${errs[0].column} ${errs[0].key.join(".")}") == "2:1 k0"
   expect("${errs[7999].line}:${errs[7999].column} ${errs[7999].key.join(".")}") == "8001:1 k7999"
   expect(errs[7999].context) == "7998| k7996 = 7996\n7999| k7997 = 7997\n8000| k7998 = 7998\n8001| k7999 = 7999\n    | ~~~~~ unknown field\n8002| n = 3"
-  expect(took < 2000ms) == true
+  // n unknown keys against n / 8 (task #1976: a ratio, not a budget)
+  let g = testing.growth(8000, fn(n: Int) -> Int ! Str {
+    var b2 = StrBuilder.new()
+    b2.write("title = \"t\"\n")
+    for i in 0..n {
+      b2.write("k${i} = ${i}\n")
+    }
+    b2.write("n = 3\n")
+    Ok(strict_errs[B82](b2.freeze()).len())
+  })
+  expect(g.or_fault("growth")) < 24.0
   // known keys among unknown ones, a table's keys probed together
   let mixed = "a = 1\ntitle = \"x\"\nb = 2\n[t]\nn = 1\nc = 3\n\n[u]\nd = 4\n"
   expect(strict_errs[B82](mixed).map(fn(e: StrictErr) -> Str { "${e.line} ${e.key.join(".")} ${e.msg}" })) == ["1 a unknown field", "3 b unknown field", "4 t missing table", "8 u missing table"]
@@ -757,21 +764,18 @@ test "std/toml's strict decode reports go-toml's unknown field positions (task #
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/toml/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many keys decode in linear time (scaling guard: keys)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(60000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     for i in 0..60000 {
       b.write("key${i} = ${i}\n")
     }
     to_json(b.freeze()).or_fault("to_json").len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The go-toml/v2 tests with no row, one reason each (task #1767). Every

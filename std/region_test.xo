@@ -3,7 +3,6 @@
 // bytes written.
 
 use std/binary
-use std/task
 use std/testing
 
 fn sample() -> Bytes {
@@ -268,10 +267,8 @@ test "std/region reads a file's bytes through slices of slices, as a model of th
 test "a large file reads in linear time (scaling guard: u32_scan)" uses clock {
   // 8 MiB across many pieces, every u32 read unaligned; well under the
   // budget when linear (task #874)
-  let n = 8 * 1024 * 1024
-  os.fs.write("region_scan.bin", Bytes.zeroed(n)) ?? e => fault("${e}")
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(8 * 1024 * 1024, fn(n: Int) -> Int ! Str {
+    os.fs.write("region_scan.bin", Bytes.zeroed(n)).map_err(fn(e) { "${e}" })?
     let m = map(os.fs, "region_scan.bin").map_err(fn(e) { "${e}" })?
     var s = 0
     var i = 1
@@ -281,8 +278,7 @@ test "a large file reads in linear time (scaling guard: u32_scan)" uses clock {
     }
     Ok(s)
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The Go-reference property (task #1833): a random file, an offset and a

@@ -4,7 +4,6 @@
 // take a rectangle; an Image comes from a model and size) and TestRGBA64Image
 // (no RGBA64Image interface; Image.at returns a Color).
 use std/testing
-use std/task
 
 // std/image's divide helpers against `/` at every quotient boundary of
 // their ranges (draw_px: a sample times an alpha, times 257 for 65535),
@@ -1000,27 +999,24 @@ test "blank at width or height 0 is an empty image, as Go's NewRGBA(Rectangle{})
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/image/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a large draw stays linear (scaling guard: draw_over)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var pix = BytesBuilder.with_capacity(4000000)
-    for i in 0..1000000 {
+  let g = testing.growth(1000, fn(n: Int) -> Int ! Str {
+    var pix = BytesBuilder.with_capacity(n * 4000)
+    for i in 0..n * 1000 {
       pix.write_byte(UInt8(i % 256))
       pix.write_byte(7)
       pix.write_byte(7)
       pix.write_byte(128)
     }
-    let src = Image{width: 1000, height: 1000, model: Model.RGBA, pix: pix.freeze(), stride: 4000}
-    var dst = blank(1000, 1000, Model.RGBA)
-    dst.draw(Rect{x0: 0, y0: 0, x1: 1000, y1: 1000}, src, 0, 0, Op.Over)
+    let src = Image{width: 1000, height: n, model: Model.RGBA, pix: pix.freeze(), stride: 4000}
+    var dst = blank(1000, n, Model.RGBA)
+    dst.draw(Rect{x0: 0, y0: 0, x1: 1000, y1: n}, src, 0, 0, Op.Over)
     dst.pix.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // task #1743 (owner 2026-12-08, xw #788 option A): a Canvas stores and
@@ -1056,36 +1052,40 @@ test "a Canvas sets and reads pixels as Image.set and at do" {
 // 24 s through Image.set): every pixel through a Canvas under a 2 s CPU
 // budget and 2 s of wall time, so a copy per set fails here.
 test "a Canvas fills 640 x 480 pixels in linear time (task #1743 guard)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var cv = blank(640, 480, Model.RGBA).canvas()
-    for y in 0..480 {
+  let g = testing.growth(480, fn(n: Int) -> Int ! Str {
+    var cv = blank(640, n, Model.RGBA).canvas()
+    for y in 0..n {
       for x in 0..640 {
         cv.set(x, y, from_rgba(x & 255, y & 255, (x + y) & 255, 255))
       }
     }
-    cv.freeze().pix.len()
+    let v = cv.freeze().pix.len()
+    if !(v == 640 * n * 4) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(640 * 480 * 4)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // task #1742 guard (ADR 0806): Image.set writes the uniquely held pixel
 // buffer in place, so a whole fill is linear (before, each call copied the
 // buffer: a 640 x 480 fill took about 6 s, Go's 2 ms).
 test "Image.set fills 640 x 480 pixels in linear time (task #1742 guard)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var im = blank(640, 480, Model.RGBA)
-    for y in 0..480 {
+  let g = testing.growth(480, fn(n: Int) -> Int ! Str {
+    var im = blank(640, n, Model.RGBA)
+    for y in 0..n {
       for x in 0..640 {
         im.set(x, y, from_rgba(x & 255, y & 255, (x + y) & 255, 255))
       }
     }
-    im.pix.len()
+    let v = im.pix.len()
+    if !(v == 640 * n * 4) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(640 * 480 * 4)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "to_rgba's YCbCr and Gray fast paths give at()'s pixels (task #1936)" for g: testing.Gen {

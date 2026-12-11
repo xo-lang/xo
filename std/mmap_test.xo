@@ -2,7 +2,6 @@
 // typed views, deterministic close(), and error handling.
 
 use std/binary
-use std/task
 use std/testing
 
 test "mmap: open, open_range, slice, view, scalar readers, and close" {
@@ -100,23 +99,22 @@ test "a mapped slice reads the file's bytes, as Go's syscall.Mmap view holds the
 
 // The scaling evidence's guard case (decision 0769, task #1841): the shape
 // std/evidence/mmap/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget
-// (task.with_budget counts real CPU time, also under the test's
-// FakeClock), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many slice views stay linear (scaling guard: slices)" uses (fs, env) {
   let path = "/tmp/xo_mmap_guard.bin"
-  var b = BytesBuilder.with_capacity(400000)
-  var i = 0
-  while i < 400000 {
-    b.write_byte(UInt8(i % 251))
-    i += 1
-  }
-  os.fs.write(path, b.freeze()).or_fault("write the guard file")
   defer { os.fs.remove(path).ignore_err("cleanup the guard file") }
-  var m = open(os.fs, path).or_fault("open")
-  defer m.close()
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str uses fs {
+    var b = BytesBuilder.with_capacity(n)
+    var i = 0
+    while i < n {
+      b.write_byte(UInt8(i % 251))
+      i += 1
+    }
+    os.fs.write(path, b.freeze()).map_err(fn(e) { "write the guard file: ${e}" })?
+    var m = open(os.fs, path).map_err(fn(e) { "open: ${e}" })?
+    defer m.close()
     var s = 0
     var off = 0
     while off < m.len() {
@@ -126,8 +124,7 @@ test "many slice views stay linear (scaling guard: slices)" uses (fs, env) {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "mmap: open maps the whole file in one call, as open_range does (task #1869)" {

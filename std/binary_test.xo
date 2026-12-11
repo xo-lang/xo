@@ -1,5 +1,4 @@
 use std/testing
-use std/task
 
 // Go's encoding/binary (go1.26.1) on a fixed set of values and random
 // buffers: PutUint16/32/64 both orders, AppendUvarint, AppendVarint,
@@ -446,16 +445,13 @@ test "as Go's encoding/binary TestOverflow: eleven bytes is none" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/binary/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "n uvarints read back in linear time (scaling guard: uvarints)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var b = BytesBuilder.with_capacity(8000000)
-    for i in 0..2000000 {
+  let g = testing.growth(2000000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n * 4)
+    for i in 0..n {
       b.write(uvarint(i))
     }
     let data = b.freeze()
@@ -468,8 +464,7 @@ test "n uvarints read back in linear time (scaling guard: uvarints)" {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // encoding/binary's binary_test.go (go1.26.11, task #1766): Go's src and
@@ -562,9 +557,7 @@ fn (var p: PutBox) put_at(i: Int) {
 // place, a local or a struct field through a var method, so a million
 // puts over 1 MiB stay linear (a copy per put would move 1 TB).
 test "Bytes.put_le on a buffer held alone is linear, a local and a field (decision 0806 guard)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    let n = 1 << 20
+  let g = testing.growth(1 << 20, fn(n: Int) -> Int ! Str {
     var b = Bytes.zeroed(n)
     for i in 0..n {
       b.put_le(i, i, 1)
@@ -573,8 +566,11 @@ test "Bytes.put_le on a buffer held alone is linear, a local and a field (decisi
     for i in 0..n {
       p.put_at(i)
     }
-    Int(b[n - 1]) + Int(p.buf[n - 2])
+    let v = Int(b[n - 1]) + Int(p.buf[n - 2])
+    if !(v == 255 + 254) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(255 + 254)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

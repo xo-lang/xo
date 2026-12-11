@@ -6463,10 +6463,29 @@ test "std/tls's server echoes a 33 byte legacy session id, as Go's does" uses (n
 
 test "a deep nest builds in linear time (scaling guard: nest)" uses clock {
   // depth 4,000,000: an 8 MB string (task #874)
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str { Ok(hostile_nest("[", "]", 4000000).len()) })
-  same(r.ok() == Some(8000000), "hostile_nest of depth 4,000,000 within the budget")
-  same(os.clock.now() - start < 2s, "under 2 s of wall time")
+  let g = testing.growth(4000000, fn(n: Int) -> Int ! Str {
+    let v = hostile_nest("[", "]", n).len()
+    if v != 2 * n {
+      return Err("hostile_nest of depth ${n} is ${v} bytes")
+    }
+    Ok(v)
+  })
+  same((g.ok() ?? 99.0) < 24.0, "hostile_nest grows linearly (task #1976)")
+}
+
+test "growth runs a size too short to time again and again, at the same size (task #1976)" uses clock {
+  // a no-op is never 5 ms: each size runs up to 64 times, never past n
+  let calls = Mutex.new(0)
+  let r = testing.growth(1000, fn(n: Int) -> Int ! Str {
+    calls.with(fn(var c) { c += 1 })
+    if n > 1000 {
+      return Err("sized past n: ${n}")
+    }
+    Ok(n)
+  })
+  same(r.is_ok(), "growth kept the sizes at n and n / 8")
+  let c = calls.with_read(fn(c) { c })
+  same(c > 64, "growth ran each size more than once: ${c} calls")
 }
 
 // std/tls's client against Go's crypto/tls (task #1602, decision 0764 item

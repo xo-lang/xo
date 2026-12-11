@@ -10,7 +10,6 @@
 // corpus/bufiofuzz.
 
 use std/testing
-use std/task
 
 /// What a test reads from: data in scripted chunks.
 struct BfChunks {
@@ -471,17 +470,14 @@ test "std/bufio's reads answer as Go's bufio.Reader (task #1365)" for g: testing
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/bufio/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many lines read in linear time (scaling guard: lines)" uses (clock, net) {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses net {
-    var b = BytesBuilder.with_capacity(8000100)
+  let g = testing.growth(8000000, fn(n: Int) -> Int ! Str uses net {
+    var b = BytesBuilder.with_capacity(n + 100)
     var i = 0
-    while b.len() < 8000000 {
+    while b.len() < n {
       b.write_str("line number ${i % 100000} xxxxxxxxxxxxxx\n")
       i += 1
     }
@@ -495,8 +491,7 @@ test "many lines read in linear time (scaling guard: lines)" uses (clock, net) {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 /// Go's bufio TestScanTokens commaSplit: up to a comma; at the end the rest

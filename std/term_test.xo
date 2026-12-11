@@ -7,7 +7,6 @@
 // runs in full.
 
 use std/testing
-use std/task
 
 test "every style wraps with its SGR code and resets (fatih/color's layout)" {
   let p = Painter{on: true}
@@ -315,17 +314,14 @@ test "std/term's line editor answers and writes what x/term's Terminal does (tas
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/term/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many typed lines stay linear (scaling guard: type_line)" uses clock {
   // lines of 1,000 letters: a line holds at most 4,096 bytes
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var b = BytesBuilder.with_capacity(201000)
-    for i in 0..200000 {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n + n / 1000 + 8)
+    for i in 0..n {
       b.write_byte(UInt8(97 + i % 26))
       if i % 1000 == 999 {
         b.write_str("\r")
@@ -343,8 +339,7 @@ test "many typed lines stay linear (scaling guard: type_line)" uses clock {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 7 x/term parity tests with no row, one reason each (task #1781).

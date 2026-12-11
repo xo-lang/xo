@@ -106,6 +106,7 @@ func TestStdChecks(t *testing.T) {
 		t.Errorf("%s:%d: %s %s", d.Span.File, d.Span.Line, d.Code, d.Message)
 	}
 	stdDecodedInt(t, root)
+	stdWallBudgets(t, root)
 	stdDeprecateBeforeRemove(t, root)
 	if t.Failed() {
 		return

@@ -8,7 +8,6 @@ use std/compress
 use std/debug
 use std/http
 use std/protobuf
-use std/task
 
 /// How many series the instrument holds.
 fn nseries(f: Family) -> Int { series_snapshot(f).len() }
@@ -1022,26 +1021,17 @@ test "a generated registry through std/metrics' open_metrics and protobuf is cli
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/metrics/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
-// XO_RACE (xo test --race, task #1585): the race runtime slows the same
-// registration, so the budget is 30 s and the wall time is not asserted
-// there; a quadratic path still passes it (task #1958).
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here, also under --race and --check, where
+// a fixed budget failed (tasks #1958, #1971, #1976).
 test "100,000 counters register in linear time (scaling guard: counters, task #874)" uses (clock, env) {
-  let race = os.env.get("XO_RACE") != None
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
+  let g = testing.growth(100000, fn(n: Int) -> Int ! Str {
     let r = registry()
-    for i in 0..100000 {
+    for i in 0..n {
       r.counter("c${i}_total", "help").inc()
     }
     r.text().len()
   })
-  expect(r.is_ok()) == true
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }

@@ -4,7 +4,6 @@
 use std/compress
 use std/image
 use std/testing
-use std/task
 
 fn gt_hexs(v: List[Int]) -> Str {
   var parts: List[Str] = []
@@ -350,9 +349,9 @@ test "as Go's image/gif TestLoopCount and TestTransparentIndex: loop counts and 
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/gif/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 // go: TestEncodeMismatchDelay, TestEncodeZeroGIF
 test "as Go's image/gif TestEncodeZeroGIF and TestEncodeMismatchDelay: encode_all refuses an empty GIF and mismatched lengths" {
   match encode_all(Gif{frames: [], delay: [], disposal: [], loop_count: -1, width: 0, height: 0, palette: [], background_index: 0}) {
@@ -388,16 +387,12 @@ test "as Go's image/gif TestEncodePalettes: each frame's palette survives encode
 }
 
 test "a large flat image decodes in linear time (scaling guard: decode_flat)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(4000, fn(n: Int) -> Int ! Str {
     let w = 1000
-    let m = image.Image{width: w, height: 4000, model: image.Model.Paletted, pix: Bytes.zeroed(w * 4000), stride: w, palette: [0xff, 0xffffffff]}
+    let m = image.Image{width: w, height: n, model: image.Model.Paletted, pix: Bytes.zeroed(w * n), stride: w, palette: [0xff, 0xffffffff]}
     decode(encode(m).or_fault("encode")).or_fault("decode").pix.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The image/gif encoder tests with no row, one reason each (task #1781;

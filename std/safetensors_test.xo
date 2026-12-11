@@ -3,7 +3,6 @@
 
 use std/binary
 use std/testing
-use std/task
 
 fn file_of(header: Str, data: Bytes) -> Bytes {
   Bytes.join([binary.u64_le(header.bytes().len()), header.bytes(), data], "".bytes())
@@ -642,17 +641,14 @@ test "std/safetensors loads a file as the format's rules say, and a hostile one 
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/safetensors/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a header of many tensors loads in linear time (scaling guard: many_tensors)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var h = BytesBuilder.with_capacity(8000000)
+  let g = testing.growth(100000, fn(n: Int) -> Int ! Str {
+    var h = BytesBuilder.with_capacity(n * 80)
     h.write_str("{")
-    for i in 0..100000 {
+    for i in 0..n {
       if i > 0 {
         h.write_str(",")
       }
@@ -660,14 +656,13 @@ test "a header of many tensors loads in linear time (scaling guard: many_tensors
     }
     h.write_str("}")
     let head = h.freeze()
-    os.fs.write("st_guard.safetensors", binary.u64_le(head.len()) + head + Bytes.zeroed(400000)) ?? e => fault("${e}")
+    os.fs.write("st_guard.safetensors", binary.u64_le(head.len()) + head + Bytes.zeroed(n * 4)) ?? e => fault("${e}")
     let f = load(os.fs, "st_guard.safetensors").or_fault("load")
     var s = 0
-    for i in 0..100000 {
+    for i in 0..n {
       s += f.get("t${i}").or_fault("get").count()
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

@@ -7,7 +7,6 @@
 // Its seed 1 cases stay in the frozen corpus
 // internal/stdtest/testdata/corpus/xmlfuzz.
 use std/testing
-use std/task
 
 /// Prologs: XML declarations of another version or an encoding with no
 /// charset reader, DOCTYPEs with an internal subset, one not closed.
@@ -206,45 +205,29 @@ test "std/xml tokenizes as Go's encoding/xml, strict, HTML and raw" for g: testi
 /// The time tokens takes on a text of n numeric character references,
 /// each after a non-ASCII character, in element text (attr false) or in
 /// an attribute value.
-fn refs_time(clk: Clock, n: Int, attr: Bool) -> Duration uses clock {
+fn refs_tokens(n: Int, attr: Bool) -> Int ! Str {
   var b = StrBuilder.new()
   b.write(if attr { "<a v=\"" } else { "<a>" })
   for _ in 0..n {
     b.write("\u{e9}&#65;")
   }
   b.write(if attr { "\"></a>" } else { "</a>" })
-  let doc = b.freeze()
-  let t0 = clk.now()
-  let ts = tokens(doc) ?? e => fault(e.display())
-  let took = clk.now() - t0
+  let ts = tokens(b.freeze()).map_err(fn(e) { e.display() })?
   if ts.len() != (if attr { 2 } else { 3 }) {
-    fault("refs_time: ${ts.len()} tokens")
+    return Err("refs_tokens: ${ts.len()} tokens")
   }
-  took
+  Ok(ts.len())
 }
 
 // Task #870 (the owner's v0.55.1 evaluation, b79): a numeric character
 // reference took its own bytes off the text read so far by copying all of
 // it, so a text of n references cost n^2 (40,000, 280 KB, took 9 s; Go's
-// encoding/xml 0.05 s). Linear now: decision 0769's scaling guard, the
-// time at 10 n at most 15 times the time at n (and n itself inside 2 s,
-// which the quadratic code missed by minutes).
+// encoding/xml 0.05 s). Linear now: decision 0769's scaling guard,
+// testing.growth's time at n against n / 8 (task #1976).
 test "numeric character references are read in linear time, in text and in attribute values" uses clock {
   for attr in [false, true] {
-    let small = refs_time(os.clock, 400000, attr)
-    expect(small < 2000ms) == true
-    if small < 2000ms {
-      // the best of three, so one slow run on a loaded host is not a failure
-      var big = refs_time(os.clock, 4000000, attr)
-      for _ in 0..2 {
-        let again = refs_time(os.clock, 4000000, attr)
-        if again < big {
-          big = again
-        }
-      }
-      let floor = if small < 10ms { 10ms } else { small }
-      expect(big < floor * 15) == true
-    }
+    let g = testing.growth(4000000, fn(n: Int) -> Int ! Str { refs_tokens(n, attr) })
+    expect(g.or_fault("growth")) < 24.0
   }
 }
 
@@ -550,13 +533,11 @@ test "tokens written by Writer read back the same (TestRoundTrip)" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/xml/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many elements tokenize in linear time (scaling guard: elements)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(40000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("<root>")
     for i in 0..40000 {
@@ -565,8 +546,7 @@ test "many elements tokenize in linear time (scaling guard: elements)" uses cloc
     b.write("</root>")
     tokens(b.freeze()).or_fault("tokens").len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // Go's encoding/xml token, writer and parse tests (task #1695).

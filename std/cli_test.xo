@@ -8,7 +8,6 @@
 // internal/stdtest/testdata/corpus/clifuzz, still runs.
 
 use std/testing
-use std/task
 
 const KINDS: List[Str] = ["bool", "str", "int", "dur", "float", "strs"]
 const NAMES: List[Str] = ["verbose", "out", "count", "timeout", "ratio", "tag", "x64", "name", "dry-run", "level"]
@@ -417,51 +416,43 @@ test "as Go's flag TestPrintDefaults: a non-zero default is shown, a zero one is
 // repeated strs flag (each value copied the list the Val still shared:
 // 200,000 values did not finish in a minute) and in the declared flags
 // (a scan of every flag for each argument, and validate's pairwise
-// duplicate check). Under a 2 s CPU budget (task.with_budget counts real
-// CPU time, also under the test's FakeClock) each now takes milliseconds.
-// XO_RACE (xo test --race, task #1585): the race runtime slows the same
-// parse, so the budget is 30 s and the wall time is not asserted there;
-// a quadratic path still passes it.
+// duplicate check). Each now takes milliseconds; testing.growth times it
+// against an eighth of the size, so a quadratic path fails also under
+// --race (task #1976; a fixed budget skipped there, task #1585).
 test "a strs flag given 200,000 times parses in linear time (task #874)" uses (clock, env) {
-  let race = os.env.get("XO_RACE") != None
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str uses env {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str uses env {
     var args: List[Str] = []
-    for i in 0..200000 {
+    for i in 0..n {
       args.push("--x=v${i}")
     }
     let cmd = command("app", "a tool", flags: [strs_flag("x", "a value")])
     let p = parse(cmd, args, os.env) ?? e => return Err(e.display())
-    Ok(p.strs("x").len())
+    let v = p.strs("x").len()
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(200000)
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "200,000 declared flags, each given, parse in linear time (task #874)" uses (clock, env) {
-  let race = os.env.get("XO_RACE") != None
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str uses env {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str uses env {
     var flags: List[Flag] = []
     var args: List[Str] = []
-    for i in 0..200000 {
+    for i in 0..n {
       flags.push(bool_flag("f${i}", "flag ${i}"))
       args.push("--f${i}")
     }
     let cmd = command("app", "a tool", flags: flags)
     let p = parse(cmd, args, os.env) ?? e => return Err(e.display())
-    Ok(if p.bool("f199999") { 1 } else { 0 })
+    let v = if p.bool("f${n - 1}") { 1 } else { 0 }
+    if !(v == 1) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(1)
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // A command whose flags are a handful is searched by scan instead of a
@@ -495,27 +486,19 @@ test "a subcommand that takes the active flags past eight keeps every flag reada
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/cli/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here. As above, XO_RACE gets a 30 s budget and no wall time
-// assertion (task #1585).
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many positional arguments parse in linear time (scaling guard: positionals)" uses (clock, env) {
-  let race = os.env.get("XO_RACE") != None
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
     var args: List[Str] = []
-    for i in 0..400000 {
+    for i in 0..n {
       args.push("file${i}")
     }
     let cmd = command("app", "a tool", args: [rest("files", "files")])
     parse(cmd, args, os.env).or_fault("parse").rest("files").len()
   })
-  expect(r.is_ok()) == true
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 10 flag package parity tests with no row, one reason each (task

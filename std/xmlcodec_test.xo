@@ -7,7 +7,6 @@
 // and float_text, and many tasks building at once.
 use std/testing
 use std/xml
-use std/task
 
 // Go: struct t {ID attr; A p>a; B p>b; chardata; C p>q>c; D r>d;
 // comment; In in {V attr; X x}; E e}
@@ -586,13 +585,11 @@ test "build escapes as Go's Marshal does (encoding/xml's printer)" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/xmlcodec/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many children parse in linear time (scaling guard: parse_root)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(60000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("<root>")
     for i in 0..60000 {
@@ -601,6 +598,5 @@ test "many children parse in linear time (scaling guard: parse_root)" uses clock
     b.write("</root>")
     parse_root(b.freeze()).or_fault("parse_root").children.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

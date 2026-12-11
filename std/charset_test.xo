@@ -6,7 +6,6 @@
 // TestAllocationsDecode (an allocation count).
 
 use std/testing
-use std/task
 
 /// encodeTests: code points and their UTF-16 units.
 const ENCODE_TESTS: List[(List[Int], List[Int])] = [
@@ -399,6 +398,7 @@ test "a 20 MiB Shift JIS decode stays within its time budget" uses (clock, env) 
   let took = os.clock.now() - t0
   expect(n) == 22076000
   if !race {
+    // wall budget: a speed guard at a fixed size (skipped under XO_RACE, task #1585)
     expect(took < 150ms) == true
   }
 }
@@ -508,21 +508,13 @@ test "the multibyte encodings answer as x/text (reference internal/goref/charset
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/charset/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a long Windows-1252 text decodes in linear time (scaling guard: cp1252)" uses (clock, env) {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok. XO_RACE gets a
-  // 30 s budget and no wall assertion (task #1585)
-  let race = os.env.get("XO_RACE") != None
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
-    let b = encode("Résumé café naïve ".repeat(400000), Charset.Windows1252).or_fault("encode")
+  let g = testing.growth(400000, fn(n: Int) -> Int ! Str {
+    let b = encode("Résumé café naïve ".repeat(n), Charset.Windows1252).or_fault("encode")
     decode(b, Charset.Windows1252).or_fault("decode").len()
   })
-  expect(r.is_ok()) == true
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }

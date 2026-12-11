@@ -1,5 +1,4 @@
 use std/amqp
-use std/task
 use std/testing
 fn text(m: amqp.Message) -> Str {
   match m.body {
@@ -1410,21 +1409,33 @@ test "settling a message does not copy the queue's message list" uses clock {
   for i in 0..n { msgs.push(FakeMsg{seq: i + 1, m: msg("m${i}"), locked_until: 1, lock_token: b"t", delivery_count: 1}) }
   s.queues.push(FakeQueue{name: "q", opts: QueueOptions{max_delivery_count: 1000}, msgs: msgs})
   let ann = [(amqp.Value.Symbol(v: "k"), amqp.Value.Str(v: "v"))]
-  let t0 = os.clock.now()
   for i in 0..n / 2 {
     unlock(s, 0, i + 1, false)
     apply_modified(s, 0, i + 1, ann)
   }
   for i in n / 2..n * 3 / 4 { defer_msg(s, 0, i + 1) }
   for i in n * 3 / 4..n { dead_letter(s, 0, i + 1, "r", "d") }
-  let took = os.clock.now() - t0
-  expect(s.queues[0].msgs.len()) == n * 3 / 4
+  expect(s.queues[0].msgs.len() - s.queues[0].gone) == n * 3 / 4
   expect(s.queues[0].dead.len()) == n / 4
   expect(s.queues[0].msgs[0].locked_until) == 0
   expect(s.queues[0].msgs[0].delivery_count) == 0
   expect(s.queues[0].msgs[n / 2].deferred) == true
   expect(s.queues[0].dead[0].dead_reason) == "r"
-  expect(took < 1000ms) == true
+  // the same settles at n against n / 8 (task #1976: a ratio, not a budget)
+  let g = testing.growth(n, fn(m: Int) -> Int ! Str {
+    var s2 = BrokerState{}
+    var ms: List[FakeMsg] = []
+    for i in 0..m { ms.push(FakeMsg{seq: i + 1, m: msg("m${i}"), locked_until: 1, lock_token: b"t", delivery_count: 1}) }
+    s2.queues.push(FakeQueue{name: "q", opts: QueueOptions{max_delivery_count: 1000}, msgs: ms})
+    for i in 0..m / 2 {
+      unlock(s2, 0, i + 1, false)
+      apply_modified(s2, 0, i + 1, ann)
+    }
+    for i in m / 2..m * 3 / 4 { defer_msg(s2, 0, i + 1) }
+    for i in m * 3 / 4..m { dead_letter(s2, 0, i + 1, "r", "d") }
+    Ok(s2.queues[0].msgs.len())
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // A delivery no longer scans the whole queue for expired locks (stress run, 2026-11-17): take
@@ -1432,6 +1443,43 @@ test "settling a message does not copy the queue's message list" uses clock {
 // and the stress consumers fell behind as the backlog grew. 4,000 locked takes from a queue of
 // 40,000 walked 160 M messages before (362 ms on the Mac Studio, 15 ms after); the budget is 100 ms,
 // and the locks still expire on time.
+test "k takes of a queue's front grow with k, not k squared (scaling guard: take)" {
+  // each take walked the locks the takes before it had placed: 8x the
+  // takes measured 34x the time (task #1981); the locked prefix is skipped
+  let g = testing.growth(40000, fn(k: Int) -> Int ! Str {
+    var s2 = BrokerState{}
+    var ms: List[FakeMsg] = []
+    for i in 0..k { ms.push(FakeMsg{seq: i + 1, m: msg("m${i}")}) }
+    s2.queues.push(FakeQueue{name: "q", opts: QueueOptions{lock_ms: 60000, max_delivery_count: 10}, msgs: ms})
+    for i in 0..k {
+      match take(s2, 0, 1, 5000, "", false) {
+        Some(m) => if m.seq != i + 1 { return Err("take ${i}: seq ${m.seq}") }
+        None => return Err("take ${i}: none")
+      }
+    }
+    Ok(k)
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
+test "a take after the locked prefix is unlocked, deferred or released finds the freed message (task #1981)" {
+  var s = BrokerState{}
+  var ms: List[FakeMsg] = []
+  for i in 0..10 { ms.push(FakeMsg{seq: i + 1, m: msg("m${i}")}) }
+  s.queues.push(FakeQueue{name: "q", opts: QueueOptions{lock_ms: 60000, max_delivery_count: 10}, msgs: ms})
+  for i in 0..6 { expect(take(s, 0, 1, 5000, "", false).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == i + 1 }
+  // abandon message 3: the next take gets it, not message 7
+  unlock(s, 0, 3, true)
+  expect(take(s, 0, 1, 5001, "", false).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == 3
+  expect(take(s, 0, 1, 5002, "", false).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == 7
+  // a connection's locks go when it closes
+  release_conn(s, 1, 5003)
+  expect(take(s, 0, 2, 5004, "", false).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == 1
+  // receive and delete through the prefix, then a lock that expires
+  expect(take(s, 0, 2, 5005, "", true).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == 2
+  expect(take(s, 0, 2, 70000, "", false).map(fn(m: FakeMsg) -> Int { m.seq }) ?? -1) == 1
+}
+
 test "a delivery does not scan the queue for expired locks" uses clock {
   let n = 40000
   let k = 4000
@@ -1439,14 +1487,12 @@ test "a delivery does not scan the queue for expired locks" uses clock {
   var msgs: List[FakeMsg] = []
   for i in 0..n { msgs.push(FakeMsg{seq: i + 1, m: msg("m${i}")}) }
   s.queues.push(FakeQueue{name: "q", opts: QueueOptions{lock_ms: 1000, max_delivery_count: 10}, msgs: msgs})
-  let t0 = os.clock.now()
   for i in 0..k {
     match take(s, 0, 1, 5000 + i % 500, "", false) {
       Some(m) => expect(m.seq) == i + 1
       None => fault("take ${i}: none")
     }
   }
-  let took = os.clock.now() - t0
   expect(s.queues[0].msgs[0].locked_until) == 6000
   // the first lock (taken at 5000) has expired at 6000: the next take gets message 1 again
   match take(s, 0, 2, 6000, "", false) {
@@ -1460,7 +1506,21 @@ test "a delivery does not scan the queue for expired locks" uses clock {
   expect(s.queues[0].msgs[1].locked_until) == 6001
   expect(s.queues[0].msgs[500].locked_until) == 0
   expect(s.queues[0].msgs[k - 1].locked_until) == 5000 + (k - 1) % 500 + 1000
-  expect(took < 100ms) == true
+  // k takes from a queue of m, at m against m / 8: a walk of the queue per
+  // take is k * m, so it grows with m (task #1976: a ratio, not a budget)
+  let g = testing.growth(10 * n, fn(m: Int) -> Int ! Str {
+    var s2 = BrokerState{}
+    var ms: List[FakeMsg] = []
+    for i in 0..m { ms.push(FakeMsg{seq: i + 1, m: msg("m${i}")}) }
+    s2.queues.push(FakeQueue{name: "q", opts: QueueOptions{lock_ms: 1000, max_delivery_count: 10}, msgs: ms})
+    for i in 0..k {
+      if take(s2, 0, 1, 5000 + i % 500, "", false) == None {
+        return Err("take ${i}: none")
+      }
+    }
+    Ok(m)
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // A settle finds its message by binary search (task #323, 2026-11-18): find_seq scanned the queue
@@ -1474,20 +1534,30 @@ test "a settle does not scan the queue for its message" uses clock {
   var msgs: List[FakeMsg] = []
   for i in 0..n { msgs.push(FakeMsg{seq: i + 1, m: msg("m${i}"), locked_until: 1, lock_token: b"t", delivery_count: 1}) }
   s.queues.push(FakeQueue{name: "q", opts: QueueOptions{max_delivery_count: 1000}, msgs: msgs})
-  let t0 = os.clock.now()
   for i in 0..k { unlock(s, 0, n - i, false) }
-  let took = os.clock.now() - t0
   expect(s.queues[0].msgs[n - 1].locked_until) == 0
   expect(s.queues[0].msgs[n - k].locked_until) == 0
   expect(s.queues[0].msgs[n - k - 1].locked_until) == 1
-  expect(took < 100ms) == true
-  // gaps: remove every other message among the first 10
+  // a tenth of a queue of m unlocked from the back, at m against m / 8
+  // (task #1976: a ratio, not a budget)
+  let g = testing.growth(n, fn(m: Int) -> Int ! Str {
+    var s2 = BrokerState{}
+    var ms: List[FakeMsg] = []
+    for i in 0..m { ms.push(FakeMsg{seq: i + 1, m: msg("m${i}"), locked_until: 1, lock_token: b"t", delivery_count: 1}) }
+    s2.queues.push(FakeQueue{name: "q", opts: QueueOptions{max_delivery_count: 1000}, msgs: ms})
+    for i in 0..m / 10 { unlock(s2, 0, m - i, false) }
+    Ok(m)
+  })
+  expect(g.or_fault("growth")) < 24.0
+  // gaps: dead letter every other message among the first 10; a dead
+  // lettered message stays in its place as gone (task #1981), so the
+  // others keep their index and find_seq skips the gone
   for i in 0..5 { dead_letter(s, 0, 2 * i + 2, "r", "d") }
   expect(find_seq(s.queues[0], 1)) == 0
   expect(find_seq(s.queues[0], 2)) == -1
-  expect(find_seq(s.queues[0], 3)) == 1
-  expect(find_seq(s.queues[0], 11)) == 5
-  expect(find_seq(s.queues[0], n)) == n - 6
+  expect(find_seq(s.queues[0], 3)) == 2
+  expect(find_seq(s.queues[0], 11)) == 10
+  expect(find_seq(s.queues[0], n)) == n - 1
   expect(find_seq(s.queues[0], n + 1)) == -1
   expect(find_seq(s.queues[0], 0)) == -1
 }
@@ -1894,28 +1964,28 @@ test "a deep queue settles in order in linear time (task #1573)" uses clock {
   // 32.5 times as long as 4,000); then each left its place gone, but take
   // still scanned the gone at the front (19x on host 1); now take starts at
   // the first live message
-  let b = new(os.clock)
-  b.queue("q")
-  for i in 0..200000 {
-    b.put("q", msg("m${i}"))
-  }
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (clock, sync) {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str uses (clock, sync) {
+    let b = new(os.clock)
+    b.queue("q")
+    for i in 0..n {
+      b.put("q", msg("m${i}"))
+    }
     let now = now_ms(b)
-    Ok(b.st.with(fn(var s: BrokerState) -> Int {
+    let v = b.st.with(fn(var s: BrokerState) -> Int {
       let qi = find_queue(s, "q")
-      var n = 0
+      var k = 0
       while let Some(m) = take(s, qi, 1, now, "", false) {
         complete(s, qi, m.seq)
-        n += 1
+        k += 1
       }
-      n
-    }))
+      k
+    })
+    if v != n || b.ready("q").len() != 0 || b.locked("q") != 0 {
+      return Err("settled ${v} of ${n}, ${b.ready("q").len()} ready, ${b.locked("q")} locked")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(200000)
-  expect(os.clock.now() - start < 2s) == true
-  expect(b.ready("q").len()) == 0
-  expect(b.locked("q")) == 0
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "a drained queue still answers by sequence number, peek and session after compacting (task #1573)" uses clock {
@@ -1948,8 +2018,7 @@ test "a drained queue still answers by sequence number, peek and session after c
 
 test "a deep queue drains in linear time (scaling guard: deep_queue)" uses (net, clock) {
   // 2,000 messages sent, then all received and accepted (task #874)
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (net, clock) {
+  let g = testing.growth(2000, fn(n: Int) -> Int ! Str uses (net, clock) {
     let b = new(os.clock)
     b.queue("q")
     let l = os.net.listen("127.0.0.1:0").map_err(fn(e) { "listen: ${e}" })?
@@ -1960,10 +2029,10 @@ test "a deep queue drains in linear time (scaling guard: deep_queue)" uses (net,
       let sess = c.begin().map_err(fn(_e) { "begin failed" })?
       let snd = c.new_sender(sess, "q").map_err(fn(_e) { "new_sender failed" })?
       let rcv = c.new_receiver(sess, "q", amqp.ReceiverOptions{credit: 100}).map_err(fn(_e) { "new_receiver failed" })?
-      for i in 0..2000 {
+      for i in 0..n {
         snd.send(msg("m${i}")).map_err(fn(_e) { "send failed" })?
       }
-      for _ in 0..2000 {
+      for _ in 0..n {
         let d = rcv.receive(5000).map_err(fn(_e) { "receive failed" })?
         rcv.accept(d).map_err(fn(_e) { "accept failed" })?
         got += 1
@@ -1971,8 +2040,11 @@ test "a deep queue drains in linear time (scaling guard: deep_queue)" uses (net,
       c.close().map_err(fn(_e) { "close failed" })?
       l.close()
     }
-    Ok(got)
+    let v = got
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(2000)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

@@ -3931,7 +3931,27 @@ test "a failed purge is logged" {
 }
 ```
 
-### 8.7 Hostile peers
+### 8.7 Scaling guards
+
+```
+pub fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float = 24.0) -> Float ! E uses fx
+```
+
+- `growth(n, f)` is how many times longer `f(n)` takes than `f(n / 8)`:
+  about 8 for linear work, 64 for quadratic, so a scaling guard expects
+  it under 24 (`expect(testing.growth(20000, fn(n: Int) -> Int ! Str {
+  ... }).or_fault("growth")) < 24.0`). A round runs both sizes; a round
+  at or over `limit` is run again, up to 3 rounds, keeping each size's
+  fastest time. Times are the monotonic clock's, also in a test on the
+  FakeClock. When `f(n)` ran under 20 ms the answer is 0.0 (too short to
+  tell). An error of `f` is the answer's.
+- A std test asserts no fixed wall or CPU budget (`task.budget(cpu:)`,
+  `now() - start < 2s`), which `--race`, `--check=free,guard` or a
+  loaded host break: TestStdChecks refuses one unless its line or the
+  line before carries `// wall budget: REASON` (a blocked call ends
+  promptly, a speed guard at one size; task #1976).
+
+### 8.8 Hostile peers
 
 For a property that compares a module's client with the Go reference
 client against one server (decision 0764 item 9, task #1519).

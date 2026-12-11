@@ -4,7 +4,6 @@
 // the allocator's counters).
 
 use std/http
-use std/task
 use std/testing
 
 test "mem_peak is never below a mem_mapped read before it, with tasks mapping at once" {
@@ -187,18 +186,20 @@ test "debug's profile route reads seconds as Go's net/http does" for g: testing.
 test "the scheduler route answers in linear time (scaling guard: sched)" uses clock {
   // 20,000 GET /sched through the router (task #874)
   let r = router(os.clock, fn(_r) { true })
-  let start = os.clock.now()
-  let got = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(20000, fn(n: Int) -> Int ! Str {
     var s = 0
-    for _ in 0..20000 {
+    for _ in 0..n {
       let resp = r.call(http.new_request("GET", "/sched"))
       if resp.status != 200 {
         return Err("/sched answered ${resp.status}")
       }
       s += 1
     }
-    Ok(s)
+    let v = s
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(got) == Ok(20000)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

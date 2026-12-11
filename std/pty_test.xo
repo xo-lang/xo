@@ -9,7 +9,6 @@
 // and not yet read once the child is reaped
 // (knowledgebase/gotchas/pty-darwin-master-and-ctty.md).
 
-use std/task
 use std/testing
 
 /// Everything the terminal's side wrote until the end (every holder of
@@ -188,6 +187,7 @@ test "close ends a read waiting in another task" uses (proc, clock) {
     p.read(16)
   }
   expect(got) == Ok(None)
+  // wall budget: a blocked read ends promptly, not a size
   expect(os.clock.now() - t0 < 5s)
   c.kill()
   let _w = c.wait().ignore_err("killed: its status is not the point")
@@ -207,6 +207,7 @@ test "a deadline set while a read waits ends the read" uses (proc, clock) {
     p.read(16)
   }
   expect(got) == Err(ProcErr.Timeout)
+  // wall budget: a blocked read ends promptly, not a size
   expect(os.clock.now() - t0 < 5s)
   c.kill()
   let _w = c.wait().ignore_err("killed: its status is not the point")
@@ -237,6 +238,7 @@ test "a read in a canceled task is Canceled" uses (proc, clock) {
     s.cancel()
   }
   expect(got.with(fn(var x) { x })) == "canceled"
+  // wall budget: a blocked read ends promptly, not a size
   expect(os.clock.now() - t0 < 5s)
   c.kill()
   let _w = c.wait().ignore_err("killed: its status is not the point")
@@ -255,6 +257,7 @@ test "kill_group stops the child's whole session" uses (proc, clock) {
   g.kill_group()?
   while let Some(_b) = p.read(4096)? {}
   let _w = g.wait().ignore_err("killed: its status is not the point")
+  // wall budget: a killed session ends promptly, not a size
   expect(os.clock.now() - t0 < 10s)
   p.close()
 }
@@ -277,19 +280,21 @@ test "a child that writes and exits before the first read keeps its output" uses
 
 test "a child's long output reads in linear time (scaling guard: output)" uses (proc, clock) {
   // 2 MB a child writes to its terminal, read to the end (task #874)
-  let t0 = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses proc {
-    let (p, c) = start(os.proc, os.proc.cmd("/bin/sh", ["-c", "head -c 2000000 /dev/zero"])).map_err(fn(e) { "${e}" })?
+  let g = testing.growth(2000000, fn(n: Int) -> Int ! Str uses proc {
+    let (p, c) = start(os.proc, os.proc.cmd("/bin/sh", ["-c", "head -c ${n} /dev/zero"])).map_err(fn(e) { "${e}" })?
     var s = 0
     while let Some(b) = p.read(1 << 16).map_err(fn(e) { "${e}" })? {
       s += b.len()
     }
     c.wait().map_err(fn(e) { "${e}" })?
     p.close()
-    Ok(s)
+    let v = s
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(2000000)
-  expect(os.clock.now() - t0 < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The pty fuzz harness as a property (task #1543; it was

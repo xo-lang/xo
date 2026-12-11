@@ -265,6 +265,22 @@ fn (p: FakeProc) killed() -> List[Str]
 /// or one with a space or that Go's strconv.Quote writes differently, is written as strconv.Quote does (`"my sub"`, `"a\"b"`).
 fn (p: FakeProc) runs() -> List[Str]
 
+/// A scaling guard's measure (task #1976): how many times longer f(n)
+/// takes than f(n / 8). Linear work gives about 8, quadratic about 64, so
+/// a guard expects it under 24: `expect(testing.growth(20000, fn(n: Int)
+/// -> Int ! Str { ... }).or_fault("growth")) < 24.0`. Each round runs both sizes;
+/// a round over limit is run again, up to 3 rounds, and the fastest time
+/// of each size is kept, so a slow build (--race, --check) or a loaded
+/// host slows both alike. While the runs of f(n / 8) take under 5 ms in
+/// all, each size runs twice as many times, up to 64, so the small size is
+/// long enough to time (the sizes stay n and n / 8); when the runs of f(n)
+/// still took under 20 ms the work is too short to tell and the answer is
+/// 0.0. Times are real (the monotonic clock),
+/// also in a test on the FakeClock. Guards measure this way, not against a
+/// fixed wall or cpu budget, which a race build passes 10 times over
+/// (stdchecks refuses a new one).
+fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float = 24.0) -> Float ! E uses fx
+
 /// Runs a program's main against fakes and returns its exit status: 0, 1
 /// for an error returned from main, or the code passed to exit (std.md 8.4).
 /// std.md writes `main: fn(Os) -> () ! Error` without effects; a main

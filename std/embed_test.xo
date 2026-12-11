@@ -3,7 +3,6 @@
 // real directories).
 
 use std/testing
-use std/task
 
 fn tree() -> Dir {
   var m: Map[Str, Bytes] = {}
@@ -228,29 +227,21 @@ test "Dir.fs().read_dir agrees with Go's fs.ReadDir (task #1539)" for g: testing
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/embed/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many files read by path in linear time (scaling guard: read)" uses (clock, env) {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok. XO_RACE gets a
-  // 30 s budget and no wall assertion (task #1585)
-  let race = os.env.get("XO_RACE") != None
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
     var m: Map[Str, Bytes] = {}
-    for i in 0..200000 {
+    for i in 0..n {
       m["d${i % 100}/f${i}.txt"] = b"x"
     }
     let d = Dir{files: m}
     var s = 0
-    for i in 0..200000 {
+    for i in 0..n {
       s += (d.read("d${i % 100}/f${i}.txt") ?? b"").len()
     }
     s
   })
-  expect(r.is_ok()) == true
-  if !race {
-    expect(os.clock.now() - start < 2s) == true
-  }
+  expect(g.or_fault("growth")) < 24.0
 }

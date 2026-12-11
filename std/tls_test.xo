@@ -5,7 +5,6 @@ use std/base64
 use std/crypto
 use std/embed
 use std/netip
-use std/task
 use std/x509
 
 test "the server serves the first certificate the client supports, as Go's getCertificate (b99)" uses (net, clock, rand) {
@@ -320,9 +319,7 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
   let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
   let crt = cert(cp, kp).or_fault("pair")
   let rts = roots(cp).or_fault("roots")
-  let n = 8000000
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses (net.dial, net.listen) {
+  let g = testing.growth(8000000, fn(n: Int) -> Int ! Str uses (net.dial, net.listen) {
     let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).map_err(fn(e) { "${e}" })?
     var got = ""
     scope sc {
@@ -353,10 +350,13 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
       c.close()
     }
     l.close()
-    Ok(Int.parse(got) ?? -1)
+    let v = Int.parse(got) ?? -1
+    if !(v == n) {
+      return Err("the guard's result is wrong: ${v}")
+    }
+    Ok(v)
   })
-  expect(r) == Ok(n)
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes

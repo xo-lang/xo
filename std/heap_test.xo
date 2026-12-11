@@ -1,5 +1,4 @@
 use std/testing
-use std/task
 
 // The Go reference property test (decision 0764 stage F, task #816; it
 // replaces internal/stdtest/heapfuzz_test.go, whose seed 1 cases are the
@@ -251,16 +250,13 @@ test "Fix(0) after the head grows restores the order (Go's TestFix)" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/heap/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many pushes and pops stay n log n (scaling guard: push_pop)" {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(500000, fn(n: Int) -> Int ! Str {
     var h = new[Int](fn(a: Int, b: Int) -> Bool { a < b })
-    for i in 0..500000 {
+    for i in 0..n {
       h.push((i * 7919) % 500009)
     }
     var s = 0
@@ -269,6 +265,5 @@ test "many pushes and pops stay n log n (scaling guard: push_pop)" {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

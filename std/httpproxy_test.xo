@@ -6,7 +6,6 @@
 
 use std/http
 use std/testing
-use std/task
 
 fn url(s: Str) -> http.Url { http.parse_url(s).ok() ?? fault("bad url ${s}") }
 
@@ -262,21 +261,18 @@ test "proxy_func answers as golang.org/x/net's httpproxy" for g: testing.Gen {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/httpproxy/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many lookups stay linear (scaling guard: lookups)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
     let rules = rules_of(Config{http_proxy: "http://proxy.local:3128", no_proxy: ".a.example,10.0.0.0/8,h.test:8080"})
     var s = 0
-    for i in 0..200000 {
+    for i in 0..n {
       let u = http.parse_url("http://host${i % 1000}.example.org/p").ok() ?? fault("url")
       s += if (rules.proxy_for(u).or_fault("proxy_for")).is_some() { 1 } else { 0 }
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

@@ -6,7 +6,6 @@
 // notupperTest, letterTest and notletterTest (Copyright 2009 The Go
 // Authors, BSD-3-Clause), read through the module's own tables.
 use std/crc32
-use std/task
 
 /// (canonical name, the sign, the ranges' count and CRC-32 of
 /// 4-byte big endian lo then hi, the fold ranges' CRC-32 or "")
@@ -597,13 +596,11 @@ test "std/uniclass answers as Go's regexp class tables (reference internal/goref
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/uniclass/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many lookups stay linear (scaling guard: known)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(1000000, fn(n: Int) -> Int ! Str {
     let known = ["L", "Lu", "Greek", "Han", "Nd"]
     var s = 0
     for i in 0..1000000 {
@@ -611,6 +608,5 @@ test "many lookups stay linear (scaling guard: known)" uses clock {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

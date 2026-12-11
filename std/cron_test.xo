@@ -1,6 +1,5 @@
 use std/testing
 use std/time
-use std/task
 
 fn atoi_text(s: Str) -> Str {
   match atoi(s) {
@@ -222,14 +221,11 @@ test "next reads the minute and second in a zone whose offset is not whole minut
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/cron/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many successive next times stay linear (scaling guard: next_chain)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(200000, fn(n: Int) -> Int ! Str {
     let sch = parse("*/5 * * * *").or_fault("parse")
     var t = Time.UNIX_EPOCH
     var s = 0
@@ -239,6 +235,5 @@ test "many successive next times stay linear (scaling guard: next_chain)" uses c
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

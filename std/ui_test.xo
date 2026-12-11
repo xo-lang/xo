@@ -4,7 +4,6 @@ use std/html
 use std/http
 use std/json
 use std/sql
-use std/task
 use std/testing
 use std/url
 use std/websocket
@@ -2967,15 +2966,14 @@ test "a client cannot set a server field of a Msg or a user act (b111)" {
 
 test "a long list renders in linear time (scaling guard: render_wide)" uses clock {
   // 50,000 items with an attribute and escaped text (task #874)
-  var items: List[Html] = []
-  for i in 0..50000 {
-    items.push(el("li", [attr("class", "row")], [text("item ${i} <&>")]))
-  }
-  let page = el("ul", [], items)
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str { Ok(render(page).len()) })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  let g = testing.growth(50000, fn(n: Int) -> Int ! Str {
+    var items: List[Html] = []
+    for i in 0..n {
+      items.push(el("li", [attr("class", "row")], [text("item ${i} <&>")]))
+    }
+    Ok(render(el("ul", [], items)).len())
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // A commit through a Scope costs the same on a long log as on a short one

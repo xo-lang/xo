@@ -1,6 +1,5 @@
 use std/crc32
 use std/embed
-use std/task
 
 // Go's mime/multipart (go1.26.1) on random bodies: NextPart with each part read
 // whole, and ReadForm(32 MB); bodies and data in hex (decision 0282).
@@ -1727,21 +1726,18 @@ test "as Go's mime/multipart tests: Go's test bodies part for part, read whole a
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/multipart/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a body of many parts parses in linear time (scaling guard: many_parts)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(4000, fn(n: Int) -> Int ! Str {
     var ps: List[Part] = []
-    for i in 0..4000 {
+    for i in 0..n {
       ps.push(Part{name: "f${i}", filename: None, headers: {"Content-Disposition": "form-data; name=\"f${i}\""}, data: Bytes.zeroed(1000)})
     }
     parse(write(ps, "XoBoundary0123456789"), "XoBoundary0123456789").or_fault("parse").len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 15 parity rows of mime/multipart's remaining tests (task #1769).

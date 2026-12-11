@@ -3,7 +3,6 @@
 // are internal/stdtest/testdata/corpus/htmlparse.
 
 use std/testing
-use std/task
 
 fn dump_of(text: Str) -> Str {
   let t = parse(text) ?? e => fault("parse: ${e.display()}")
@@ -307,14 +306,11 @@ test "std/htmlparse answers as golang.org/x/net/html (reference internal/goref/h
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/htmlparse/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many sibling elements parse in linear time (scaling guard: siblings)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(40000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("<!DOCTYPE html><html><body>")
     for i in 0..40000 {
@@ -322,8 +318,7 @@ test "many sibling elements parse in linear time (scaling guard: siblings)" uses
     }
     parse(b.freeze()).or_fault("parse").nodes.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 7 x/net/html tests with no row in std/htmlparse, one reason each

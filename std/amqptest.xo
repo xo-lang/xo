@@ -70,6 +70,13 @@ pub struct FakeQueue {
   /// start here, not at the front (scanning the gone at the front made
   /// each take O(gone), the drain O(n^2) again, task #1573)
   pub first_live: Int = 0
+  /// every message from first_live up to this index is gone or locked,
+  /// and no lock among them ends before upto_min: take starts here while
+  /// upto_min is ahead of now. Without it k takes of a queue's front each
+  /// walked the locks the takes before had placed, O(k^2) (task #1981).
+  /// Anything that unlocks a message or reshapes the list sets it to 0.
+  pub locked_upto: Int = 0
+  pub upto_min: Int = 0
 }
 
 /// A subscription rule's filter (Service Bus's TrueFilter, FalseFilter,
@@ -584,7 +591,9 @@ fn ensure_queue(var s: BrokerState, name: Str) -> Int {
   s.queues.len() - 1
 }
 
-fn put_queue(var s: BrokerState, i: Int, q: FakeQueue) {
+fn put_queue(var s: BrokerState, i: Int, q0: FakeQueue) {
+  var q = q0
+  q.locked_upto = 0
   var qs = s.queues
   qs[i] = q
   s.queues = qs
@@ -594,6 +603,7 @@ fn put_msg(var q: FakeQueue, i: Int, m: FakeMsg) {
   var ms = q.msgs
   ms[i] = m
   q.msgs = ms
+  q.locked_upto = 0
 }
 
 fn notify_all(s: BrokerState) {
@@ -706,6 +716,7 @@ fn expire_locks(var s: BrokerState, qi: Int, now: Int) {
     let lu = s.queues[qi].msgs[i].locked_until
     if lu > now && lu < next { next = lu }
     if lu > 0 && lu <= now {
+      s.queues[qi].locked_upto = 0
       s.queues[qi].msgs[i].locked_until = 0
       s.queues[qi].msgs[i].lock_token = b""
       if s.queues[qi].msgs[i].delivery_count >= s.queues[qi].opts.max_delivery_count {
@@ -748,13 +759,30 @@ fn take(var s: BrokerState, qi: Int, conn: Int, now: Int, sess: Str, settle: Boo
   let sessions = s.queues[qi].opts.sessions
   let lock_ms = s.queues[qi].opts.lock_ms
   var i = s.queues[qi].first_live
+  // the prefix of gone or locked messages (task #1981); a sessions queue
+  // picks by session, so it walks from first_live as before
+  var prefix = !sessions
+  var umin = Int.max
+  if prefix && s.queues[qi].locked_upto > i && s.queues[qi].upto_min > now {
+    i = s.queues[qi].locked_upto
+    umin = s.queues[qi].upto_min
+  }
   while i < s.queues[qi].msgs.len() {
     if available_in(sessions, s.queues[qi].msgs[i], now, sess) {
       // updated through the place: a copy of the queue shared its message list, and each take
       // copied all of it (std/amqptest twin, 2026-11-16)
       s.queues[qi].msgs[i].delivery_count += 1
       if settle {
+        // gone once dropped; drop_at's compaction sets the hint back to 0
+        if prefix {
+          s.queues[qi].locked_upto = i + 1
+          s.queues[qi].upto_min = umin
+        }
         return Some(drop_at(s, qi, i))
+      }
+      if prefix {
+        s.queues[qi].locked_upto = i + 1
+        s.queues[qi].upto_min = if now + lock_ms < umin { now + lock_ms } else { umin }
       }
       s.queues[qi].msgs[i].lock_token = token_bytes(s.next_lock)
       s.next_lock += 1
@@ -763,6 +791,19 @@ fn take(var s: BrokerState, qi: Int, conn: Int, now: Int, sess: Str, settle: Boo
       s.queues[qi].msgs[i].lock_conn = conn
       notify_timers(s)
       return Some(s.queues[qi].msgs[i])
+    }
+    if prefix {
+      let lu = s.queues[qi].msgs[i].locked_until
+      if s.queues[qi].msgs[i].gone {
+        s.queues[qi].locked_upto = i + 1
+        s.queues[qi].upto_min = umin
+      } else if lu > now {
+        if lu < umin { umin = lu }
+        s.queues[qi].locked_upto = i + 1
+        s.queues[qi].upto_min = umin
+      } else {
+        prefix = false
+      }
     }
     i += 1
   }
@@ -806,6 +847,7 @@ fn drop_at(var s: BrokerState, qi: Int, i: Int) -> FakeMsg {
     s.queues[qi].msgs = s.queues[qi].msgs.filter(fn(x: FakeMsg) -> Bool { !x.gone })
     s.queues[qi].gone = 0
     s.queues[qi].first_live = 0
+    s.queues[qi].locked_upto = 0
   }
   m
 }
@@ -858,7 +900,11 @@ fn dead_letter(var s: BrokerState, qi: Int, seq: Int, reason: Str, description: 
   // write then copied all of it, O(queue length) per settle (stress heap profile, 2026-11-17)
   let i = find_seq(s.queues[qi], seq)
   if i < 0 { return }
-  var m = s.queues[qi].msgs.remove_at(i)
+  // marked gone in its place, as a settle is (drop_at): a remove_at
+  // shifted the rest of the queue down, so dead lettering the back of a
+  // queue was O(n^2) (testing.growth 29.5 under --race, task #1981)
+  var m = drop_at(s, qi, i)
+  s.queues[qi].locked_upto = 0
   m.locked_until = 0
   m.lock_token = b""
   m.dead_reason = reason
@@ -877,6 +923,7 @@ fn unlock(var s: BrokerState, qi: Int, seq: Int, count_it: Bool) {
   // write then copied all of it, O(queue length) per settle (stress heap profile, 2026-11-17)
   let i = find_seq(s.queues[qi], seq)
   if i < 0 { return }
+  s.queues[qi].locked_upto = 0
   s.queues[qi].msgs[i].locked_until = 0
   s.queues[qi].msgs[i].lock_token = b""
   if !count_it && s.queues[qi].msgs[i].delivery_count > 0 { s.queues[qi].msgs[i].delivery_count -= 1 }
@@ -929,6 +976,7 @@ fn defer_msg(var s: BrokerState, qi: Int, seq: Int) {
   // write then copied all of it, O(queue length) per settle (stress heap profile, 2026-11-17)
   let i = find_seq(s.queues[qi], seq)
   if i < 0 { return }
+  s.queues[qi].locked_upto = 0
   s.queues[qi].msgs[i].locked_until = 0
   s.queues[qi].msgs[i].lock_token = b""
   s.queues[qi].msgs[i].deferred = true
@@ -945,6 +993,7 @@ fn release_conn(var s: BrokerState, conn: Int, now: Int) {
     var i = 0
     while i < s.queues[qi].msgs.len() {
       if s.queues[qi].msgs[i].lock_conn == conn && s.queues[qi].msgs[i].locked_until > 0 {
+        s.queues[qi].locked_upto = 0
         s.queues[qi].msgs[i].locked_until = 0
         s.queues[qi].msgs[i].lock_token = b""
         s.queues[qi].msgs[i].lock_conn = 0

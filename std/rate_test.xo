@@ -3,7 +3,6 @@
 // its examples, with the fake clock in place of time.Sleep.
 
 use std/testing
-use std/task
 
 /// The labels of the calls to `do` that ran their action.
 fn ran(s: Sometimes, c: testing.FakeClock, calls: List[(Str, Duration)]) -> List[Str] uses clock {
@@ -342,14 +341,11 @@ test "a drawn limit, burst and operation sequence gets x/time/rate's answers (ta
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/rate/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many refused allows stay linear (scaling guard: allow_refused)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(2000000, fn(n: Int) -> Int ! Str {
     let l = new(10.0, 5, os.clock)
     var s = 0
     for _ in 0..2000000 {
@@ -359,8 +355,7 @@ test "many refused allows stay linear (scaling guard: allow_refused)" uses clock
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 5 x/time/rate parity tests with no row, one reason each (task

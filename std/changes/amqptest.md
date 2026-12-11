@@ -1,5 +1,27 @@
 # std/amqptest changes
 
+## 2026-12-11: perf: take skips the queue's locked front (task #1981)
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #1976's growth guard on "a delivery does not scan the queue for expired locks": a tenth of a queue taken grew 34x for 8x the queue
+- Go reference: none (a broker's message bookkeeping)
+- Test: std/amqptest_test.xo "k takes of a queue's front grow with k, not k squared (scaling guard: take)", testing.growth 89.2 before, under 24 after; "a take after the locked prefix is unlocked, deferred or released finds the freed message"
+- Shipped in: not yet released
+
+Each take walked from the first live message past every message the takes
+before had locked, so k takes cost O(k^2) (a consumer with a large
+prefetch, or many receivers on one queue). The queue keeps the end of its
+gone-or-locked front and the earliest lock there; take starts past it
+while no lock there has ended. Unlocking, deferring, releasing a
+connection, expiry and any rewrite of the message list reset it.
+
+Dead lettering marked the message gone in its place too (as a settle
+does since task #1573): a `remove_at` shifted the rest of the queue down,
+so dead lettering the back of a queue was O(n^2); "settling a message
+does not copy the queue's message list" measured 29.5 under `--race` on
+host 3 (#1976's race proof).
+
 ## 2026-12-05: perf: take starts at the first live message (task #1573 follow-up)
 
 - Kind: perf

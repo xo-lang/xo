@@ -2,7 +2,6 @@
 // grammar is the protobuf language specification's proto3 subset.
 /// src parsed; one with no syntax or edition statement as proto3 (a file
 /// with none is proto2, as protoc reads it), so the cases stay short.
-use std/task
 fn must(src: Str) -> File {
   let s = if src.contains("syntax") || src.contains("edition") { src } else { "syntax = \"proto3\"; " + src }
   parse(s).or_fault("parse")
@@ -587,13 +586,11 @@ test "protocompile rejects a default of another kind and a json_name that is not
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/protoparse/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a file of many messages parses in linear time (scaling guard: parse)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(30000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("syntax = \"proto3\";\npackage t;\n")
     for i in 0..30000 {
@@ -601,8 +598,7 @@ test "a file of many messages parses in linear time (scaling guard: parse)" uses
     }
     parse(b.freeze()).or_fault("parse").messages.len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // protocompile's linker (v0.14.1 validateEnum, task #1558: protodesc fuzz

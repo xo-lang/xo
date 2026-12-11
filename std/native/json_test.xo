@@ -9,7 +9,6 @@
 // Decoder.Token leaves it out, which these rows had followed).
 use std/embed
 use std/json
-use std/task
 
 const GO_CASES: List[(Str, Str)] = [
   ("", "err EOF"),
@@ -3718,13 +3717,11 @@ test "go_text at the end of a literal, number or escape and for a number past Fl
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/json/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a long array parses in linear time (scaling guard: parse_value)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(500000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     b.write("[0")
     for i in 0..500000 {
@@ -3736,6 +3733,5 @@ test "a long array parses in linear time (scaling guard: parse_value)" uses cloc
       _ => 0
     }
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

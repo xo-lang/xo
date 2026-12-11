@@ -7,7 +7,6 @@ use std/testing
 // file and refusing a path that leaves it, a read only Fs, and many tasks
 // writing one WAL database at once.
 use std/sql
-use std/task
 
 fn err_text[T](r: Result[T, sql.SqlErr]) -> Str {
   match r {
@@ -375,25 +374,33 @@ test "scaling guard: config reads a DSN of 1,000,000 driver keys in linear time"
   // found in one pass, as mattn's Open; 9,999 keys are read)
   // a DSN is caller or configuration text (std/evidence/sqlite/scaling's
   // config case, decision 0769): its keys must not cost n^2
+  // (testing.growth times n keys against n / 8, task #1976)
+  let g = testing.growth(1000000, fn(n: Int) -> Int ! Str {
+    let v = err_text(config(dsn_of(n)))
+    if v != "Param(msg: \"sqlite: number of URL query parameters exceeded limit\")" {
+      return Err(v)
+    }
+    Ok(n)
+  })
+  expect(g.or_fault("growth")) < 24.0
+  let g2 = testing.growth(9998, fn(n: Int) -> Int ! Str {
+    let c = config(dsn_of(n)).map_err(fn(e) { "${e}" })?
+    if c.busy_ms != 0 || c.keys != ["mode=rwc"] {
+      return Err("busy_ms ${c.busy_ms} keys ${c.keys}")
+    }
+    Ok(n)
+  })
+  expect(g2.or_fault("growth")) < 24.0
+}
+
+/// A DSN of n driver keys (the config guard's).
+fn dsn_of(n: Int) -> Str {
   var b = StrBuilder.new()
   b.write("file:app.db?mode=rwc")
-  for i in 0..1000000 {
+  for i in 0..n {
     b.write(if i % 3 == 0 { "&_busy_timeout=${i}" } else if i % 3 == 1 { "&_fk=1" } else { "&_sync=normal" })
   }
-  let dsn = b.freeze()
-  let start = os.clock.now()
-  expect(err_text(config(dsn))) == "Param(msg: \"sqlite: number of URL query parameters exceeded limit\")"
-  expect(os.clock.now() - start < 3000ms) == true
-  var b2 = StrBuilder.new()
-  b2.write("file:app.db?mode=rwc")
-  for i in 0..9998 {
-    b2.write(if i % 3 == 0 { "&_busy_timeout=${i}" } else if i % 3 == 1 { "&_fk=1" } else { "&_sync=normal" })
-  }
-  let start2 = os.clock.now()
-  let c = config(b2.freeze()).or_fault("config")
-  expect(os.clock.now() - start2 < 3000ms) == true
-  expect(c.busy_ms) == 0
-  expect(c.keys) == ["mode=rwc"]
+  b.freeze()
 }
 
 // Task #1366: the DSN keys against mattn/go-sqlite3 v1.14.53
@@ -1193,6 +1200,7 @@ test "a canceled task's running query stops with Canceled" uses (fs, env, net, c
     h.await.or_fault("task")
   }
   expect(got) == "Canceled"
+  // wall budget: a canceled query ends promptly, not a size
   expect(os.clock.now() - start < 5s) == true
   // the connection still works
   expect(db.query_one("SELECT 1").or_fault("after").values()) == [sql.SqlValue.Integer(n: 1)]

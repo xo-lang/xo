@@ -1,5 +1,27 @@
 # std/testing changes
 
+## 2026-12-11: feature: testing.growth, a scaling guard's measure that holds under --race and --check (task #1976)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1976 (racelong rotation: the archive, asn1 and amqptest scaling guards failed their 2 s and 100 ms budgets under --race; tasks #1910, #1928, #1929; ds-3's #1971 the same under --check)
+- Go reference: none (Go's own scaling tests are benchmarks; this is std's guard of decision 0769)
+- Test: a planted quadratic workload measured 61.7 (8x n), a linear one under 24; every converted guard passes with --real and under --race on the Mac; cmd/xo TestWallBudgetLines
+- Shipped in: not yet released
+
+`testing.growth(n, f)` times `f(n)` against `f(n / 8)`, the fastest of up
+to 3 rounds each, on the monotonic clock. 119 std scaling guards (103 test
+files) move from a fixed `task.budget(cpu: 2s)` and a 2 s wall check, and
+from the `XO_RACE` 30 s escape (task #1585), to `growth < 24`. While
+the runs of `f(n / 8)` take under 5 ms in all, each size runs twice as
+many times, up to 64, at the same sizes: one small run of a few hundred
+microseconds timed mostly noise (base64's guard measured 32.9 on a busy
+arm64 host, and 0.0, too short to tell, on the Mac). Growing `n` instead
+broke guards sized near an input limit (url's query parameters).
+TestStdChecks refuses a new fixed budget in a std test unless it carries
+`// wall budget: REASON`; 17 budgets that are their test's point carry
+one (a blocked call ends promptly, a speed guard at one size).
+
 ## 2026-12-08: test: Go's testing, httptest, fstest, quick and synctest tests are parity rows (task #1744)
 
 - Kind: test

@@ -244,11 +244,13 @@ test "a tree of 100 children is killed in linear time (scaling guard: kill)" use
   }
   expect(up) == 101
   let start = os.clock.now()
+  // wall budget: a fixed tree of 100 processes, whose spawn and poll would swamp a ratio
   let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses proc {
     t.kill().map_err(fn(e) { "${e}" })?
     Ok(c.wait().map_err(fn(e) { "${e}" })?)
   })
   expect(r.is_ok()) == true
+  // wall budget: a fixed tree of 100 processes
   expect(os.clock.now() - start < 2s) == true
   t.close()
 }

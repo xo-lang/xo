@@ -5133,6 +5133,7 @@ test "a client timeout before the response headers is Timeout, as Go's TestClien
       Ok(resp) => fault("got a response ${resp.status}; want a timeout")
       Err(e) => expect(e) == http.ClientErr.Timeout
     }
+    // wall budget: a client timeout ends promptly, not a size
     expect(os.clock.now() - start < 2s) == true
     s.cancel()
   }

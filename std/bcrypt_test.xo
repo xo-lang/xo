@@ -4,7 +4,6 @@
 // internal/stdtest/testdata/corpus/bcrypt. Costs are the smallest that
 // keep a case's point; the vectors keep the cost 10 they were made with.
 use std/random
-use std/task
 
 test "bcrypting is easy (TestBcryptingIsEasy)" {
   let h = hash(b"mypassword", os.rand, 0) ?? e => fault(e.display())
@@ -206,20 +205,16 @@ test "as golang.org/x/crypto/bcrypt: the hash of a fixed salt, compare and cost 
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/bcrypt/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "hashes at the lowest cost stay linear (scaling guard: hashes)" uses (clock, rand) {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses rand {
+  let g = testing.growth(40, fn(n: Int) -> Int ! Str uses rand {
     var s = 0
-    for _ in 0..40 {
+    for _ in 0..n {
       s += hash(b"correct horse battery staple", os.rand, 4).or_fault("hash").len()
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

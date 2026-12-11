@@ -3,7 +3,6 @@
 // expected texts are go1.26's.
 
 use std/json
-use std/task
 
 struct T {
   r: BigRat
@@ -962,16 +961,13 @@ test "Float.SetString over Go's TestFloatSetFloat64String table" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/big/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "large numbers add in linear time (scaling guard: add)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    let x = from_bytes(Bytes.zeroed(4000000) + b"\x01")
+  let g = testing.growth(4000000, fn(n: Int) -> Int ! Str {
+    let x = from_bytes(Bytes.zeroed(n) + b"\x01")
     x.add(x).bit_len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

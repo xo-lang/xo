@@ -4,7 +4,6 @@
 // (WithMaxRetries) and stop.
 
 use std/testing
-use std/task
 
 /// The times of the ticks t gives, as offsets from start, at most n.
 fn ticks(t: Ticker, start: Time, n: Int) -> List[Duration] uses (clock, rand) {
@@ -322,14 +321,11 @@ test "backoff's NextBackOff sequence with Reset and Stop is cenkalti's (referenc
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/backoff/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many delays stay linear (scaling guard: delays)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(2000000, fn(n: Int) -> Int ! Str {
     let b = Backoff{randomization: 0.0}
     var s = 0
     for i in 0..2000000 {
@@ -337,8 +333,7 @@ test "many delays stay linear (scaling guard: delays)" uses clock {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The 5 cenkalti/backoff/v5 parity tests with no row, one reason each

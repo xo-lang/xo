@@ -428,15 +428,23 @@ test "scaling guard: parse_numeric refuses more digits than Postgres's numeric h
   let most = "9".repeat(131072) + "." + "1".repeat(16383)
   let start = os.clock.now()
   expect(sql.parse_numeric(most).is_ok()) == true
+  // wall budget: the longest value Postgres holds, read in n^2 by design (math/big's scan), stays fast
   expect(os.clock.now() - start < 2000ms) == true
   for s in ["9".repeat(147456), "-" + "9".repeat(100000) + "." + "1".repeat(47456), "1".repeat(147456) + "e-5"] {
     let t = os.clock.now()
     expect(nparts(s)) == "error: syntax error: numeric text of 147456 digits is past Postgres's 147455"
+    // wall budget: a refusal just past the limit is not read as a number
     expect(os.clock.now() - t < 100ms) == true
   }
-  let t = os.clock.now()
-  expect(sql.parse_numeric("7".repeat(10000000)).is_err()) == true
-  expect(os.clock.now() - t < 1000ms) == true
+  // past the limit the refusal is linear in the text (task #1976: a ratio, not a budget)
+  let g = testing.growth(10000000, fn(n: Int) -> Bool ! Str {
+    let v = sql.parse_numeric("7".repeat(n)).is_err()
+    if !v {
+      return Err("${n} digits were read")
+    }
+    Ok(v)
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "a Numeric's display is Postgres's text and round trips, as pgx's encodeText" {

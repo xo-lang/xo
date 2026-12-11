@@ -2,7 +2,6 @@ use std/testing
 use std/base64
 use std/crypto
 use std/url
-use std/task
 
 // go-amqp v1.7.0's remaining tests (165 in its package): cited here so
 // scripts/gotestparity counts them as named, and not ported, with the
@@ -1552,15 +1551,13 @@ test "decode_message then encode_message give what go-amqp's UnmarshalBinary and
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/amqp/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a long stream of values decodes in linear time (scaling guard: stream)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    var b = BytesBuilder.with_capacity(2000000)
-    for i in 0..300000 {
+  let g = testing.growth(300000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n * 7)
+    for i in 0..n {
       b.write(encode(Value.Int(v: Int32(i % 100000))).or_fault("encode"))
     }
     let input = b.freeze()
@@ -1573,6 +1570,5 @@ test "a long stream of values decodes in linear time (scaling guard: stream)" us
     }
     k
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

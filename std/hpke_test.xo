@@ -1,7 +1,6 @@
 use std/crypto
 use std/random
 use std/testing
-use std/task
 
 // A property test of std/hpke's recipient against Go's crypto/hpke
 // (decision 0764 stage F, task #816; it replaces
@@ -482,20 +481,17 @@ test "the hpke-pq draft's vectors open and seal as Go's crypto/hpke" {
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/hpke/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a large message seals and opens in linear time (scaling guard: one_message)" uses (clock, rand) {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str uses rand {
+  let g = testing.growth(8000000, fn(n: Int) -> Int ! Str uses rand {
     let kem = new_kem(0x0020).or_fault("kem")
     let kdf = new_kdf(0x0001).or_fault("kdf")
     let aead = new_aead(0x0001).or_fault("aead")
     let k = kem.generate_key(os.rand)
-    let ct = seal(os.rand, k.public_key(), kdf, aead, b"info", Bytes.zeroed(8000000)).or_fault("seal")
+    let ct = seal(os.rand, k.public_key(), kdf, aead, b"info", Bytes.zeroed(n)).or_fault("seal")
     open(k, kdf, aead, b"info", ct).or_fault("open").len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

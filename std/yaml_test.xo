@@ -3,7 +3,6 @@
 // recurse until the stack ran out. The texts are gopkg.in/yaml.v3 v3.0.1's
 // Marshal of the parsed Node.
 use std/testing
-use std/task
 
 test "an alias to an enclosing anchor parses and encodes as yaml.v3's" {
   let cases: List[(Str, Str)] = [
@@ -416,13 +415,11 @@ test "std/yaml encodes generated YAML as yaml.v3's Marshal (task #1395)" for g: 
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/yaml/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a long sequence of mappings parses in linear time (scaling guard: records)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(30000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     for i in 0..30000 {
       b.write("- name: n${i}\n  value: ${i}\n")
@@ -432,6 +429,5 @@ test "a long sequence of mappings parses in linear time (scaling guard: records)
       Err(e) => fault("${e}")
     }
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

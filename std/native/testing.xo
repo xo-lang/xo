@@ -20,6 +20,56 @@ use native/llrt/testworld
 use native/llrt/userfs
 use native/rt
 use native/llrt/raw
+use native/llrt/sysio
+
+/// std/testing's growth (task #1976): the monotonic clock's real time
+/// (sysio.mono_ns, as task budgets count real CPU), also in a test on the
+/// FakeClock; the fastest of up to 3 rounds of each size.
+fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float = 24.0) -> Float ! E uses fx {
+  // each size runs k times, k doubling to 64 until the k runs of f(n / 8)
+  // take 5 ms: one small run of a few hundred microseconds is mostly noise
+  // on a loaded host, and a ratio over it is too (task #1976: base64's
+  // guard measured 32.9 on a busy arm64 host and 0.0, too short to tell,
+  // on the Mac). The sizes stay n and n / 8: a guard sized near an input
+  // limit (url's query parameters) keeps under it.
+  let m = if n >= 8 { n / 8 } else { 1 }
+  var k = 1
+  var round = 0
+  var small = 0
+  var large = 0
+  while round < 3 {
+    let t0 = sysio.mono_ns()
+    for _ in 0..k {
+      f(m)?
+    }
+    let t1 = sysio.mono_ns()
+    for _ in 0..k {
+      f(n)?
+    }
+    let t2 = sysio.mono_ns()
+    let s = t1 - t0
+    let l = t2 - t1
+    if round == 0 || s < small {
+      small = s
+    }
+    if round == 0 || l < large {
+      large = l
+    }
+    if round == 0 && small < 5_000_000 && k < 64 {
+      k = k * 2
+      continue
+    }
+    if large < 20_000_000 {
+      return 0.0
+    }
+    let g = Float(large) / Float(if small > 0 { small } else { 1 })
+    if g < limit || round == 2 {
+      return g
+    }
+    round = round + 1
+  }
+  0.0
+}
 
 /// The records logged so far in this test, oldest first (std.md 8.6).
 fn logs() -> List[log.Record] {

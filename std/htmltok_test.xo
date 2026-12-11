@@ -1,7 +1,6 @@
 // Hand written cases for std/htmltok (decision 0548); the differential against Go's Tokenizer is
 // internal/stdtest/testdata/corpus/htmltok.
 use std/testing
-use std/task
 
 fn types(src: Str) -> List[TokenType] {
   var z = tokenizer(src)
@@ -118,15 +117,25 @@ test "a tag with 40,000 attributes drops its duplicates in linear time" uses clo
   }
   s += " A7=x a39999=y b=1 a0=z>"
   var z = tokenizer(s)
-  let t0 = os.clock.now()
   expect(z.next() == TokenType.StartTag) == true
   let t = z.token()
-  let took = os.clock.now() - t0
   expect(t.attrs.len()) == 40001
   expect(t.attrs[7].val) == "7"
   expect(t.attrs[39999].val) == "39999"
   expect(t.attrs[40000].key) == "b"
-  expect(took < 2000ms) == true
+  // n attributes against n / 8 (task #1976: a ratio, not a budget)
+  let g = testing.growth(40000, fn(n: Int) -> Int ! Str {
+    var b = StrBuilder.new()
+    b.write("<p")
+    for i in 0..n {
+      b.write(" a${i}=${i}")
+    }
+    b.write(">")
+    var z2 = tokenizer(b.freeze())
+    z2.next()
+    Ok(z2.token().attrs.len())
+  })
+  expect(g.or_fault("growth")) < 24.0
 }
 
 test "the first of each attribute key wins, case folded, below and past 16 keys" {
@@ -405,14 +414,11 @@ test "std/htmltok token streams answer as x/net/html's Tokenizer (reference inte
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/htmltok/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many tags tokenize in linear time (scaling guard: tags)" uses clock {
-  // the wall time too: std code is not polled, so a single slow call
-  // into it finished past the budget and still returned Ok
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(60000, fn(n: Int) -> Int ! Str {
     var b = StrBuilder.new()
     for i in 0..60000 {
       b.write("<div class=\"c${i % 10}\" id=x${i}><span>t</span></div>")
@@ -424,8 +430,7 @@ test "many tags tokenize in linear time (scaling guard: tags)" uses clock {
     }
     s
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // go: TestUnicodeAttributeCase

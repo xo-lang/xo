@@ -546,6 +546,7 @@ test "client keepalive closes a connection whose server stopped answering, as gr
       Ok(_) => fault("the call succeeded")
     }
     // time 1 s is raised to 10 s; the ack wait is 1 s
+    // wall budget: the deadline's own timing
     expect(took >= 10s && took < 30s) == true
   }
 }
@@ -901,6 +902,7 @@ test "a bidi stream's send then recv rounds do not wait for the h2 read tick" us
     })
     let took = os.clock.now() - t0
     expect(got) == Ok(300)
+    // wall budget: a latency guard at a fixed count (the h2 read tick)
     expect(took < 1500ms) == true
   }
 }
@@ -2920,6 +2922,7 @@ test "connect to a server that sends no SETTINGS backs off, dials again, and fai
     let t0 = os.clock.now()
     expect(c.connect(os.clock, 1s)) == Err(status_new(Code.DeadlineExceeded, "context deadline exceeded"))
     let took = os.clock.now() - t0
+    // wall budget: the backoff's own timing
     expect(took >= 900ms && took < 5s) == true
     // every attempt took a new connection (the one without SETTINGS is not used again)
     expect(accepts.get() >= 3) == true
@@ -2984,6 +2987,7 @@ test "a connect canceled while it waits ends at once (ADR 0802 item 4)" uses (ne
       os.clock.sleep(200ms)
       inner.cancel()
     }
+    // wall budget: a canceled connect ends promptly, not a size
     expect(os.clock.now() - t0 < 5s) == true
   }
 }

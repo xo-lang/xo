@@ -7,7 +7,6 @@
 
 use std/http
 use std/testing
-use std/task
 
 /// The body message.py serves for message m.
 fn served(m: Str, newline: Bool) -> Bytes { (if newline { m + "\n\n\n" } else { m + "\n" }).bytes() }
@@ -621,19 +620,17 @@ test "a stream that ends inside an event dispatches neither the event nor its id
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/sse/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), so a quadratic
-// path fails here. The wall time too: std code is not polled, so a single
-// slow call into it finished past the budget and still returned Ok.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "many events parse in linear time (scaling guard: events)" uses clock {
-  var b = BytesBuilder.with_capacity(4000000 + 32)
-  b.write(b"id: 1\n")
-  while b.len() < 4000000 {
-    b.write(b"data: abcdefghij\n\n")
-  }
-  let input = b.freeze()
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(4000000, fn(n: Int) -> Int ! Str {
+    var b = BytesBuilder.with_capacity(n + 32)
+    b.write(b"id: 1\n")
+    while b.len() < n {
+      b.write(b"data: abcdefghij\n\n")
+    }
+    let input = b.freeze()
     var p = parser()
     var events = 0
     var i = 0
@@ -647,8 +644,7 @@ test "many events parse in linear time (scaling guard: events)" uses clock {
     }
     events
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
 
 // The scaling evidence's second guard (decision 0769, task #874): one
@@ -657,10 +653,8 @@ test "many events parse in linear time (scaling guard: events)" uses clock {
 // took over 2 s on the old build and passed that guard; 120 MB takes
 // about 6 s, it fails); this build reads it in about 40 ms.
 test "a long event fed in chunks stays linear (scaling guard: one_event)" uses clock {
-  let n = 120000000
-  let input = ("data: " + "abcdefghij".repeat(n / 10) + "\n\n").bytes()
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let g = testing.growth(120000000, fn(n: Int) -> Int ! Str {
+    let input = ("data: " + "abcdefghij".repeat(n / 10) + "\n\n").bytes()
     var p = parser(max_line: n + 16)
     var events = 0
     var i = 0
@@ -674,6 +668,5 @@ test "a long event fed in chunks stays linear (scaling guard: one_event)" uses c
     }
     events
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }

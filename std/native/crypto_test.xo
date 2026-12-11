@@ -4,7 +4,6 @@ use std/crypto
 use std/testing
 use native/llrt/cpu
 use native/llrt/rsa
-use std/task
 
 // Go's crypto/md5, sha1, sha256 (and Sum224), sha512 (and New384), sha3,
 // and crypto/hmac (go1.26.1) on messages around each block size and keys
@@ -3643,15 +3642,12 @@ test "a hash state whose byte count is at uint64's edges is resumed and summed a
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
 // std/evidence/crypto/scaling times, at a size its linear path finishes in
-// well under a tenth of a second, under a 2 s CPU budget (task.with_budget
-// counts real CPU time, also under the test's FakeClock), and in 2 s of
-// wall time (std code is not polled, so a single slow call into it ends
-// past the budget and still returns Ok), so a quadratic path fails here.
+// well under a tenth of a second, and testing.growth times it against an
+// eighth of that size (a fixed budget failed under --race, task #1976),
+// so a quadratic path fails here.
 test "a long input hashes in linear time (scaling guard: sha256)" uses clock {
-  let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
-    sha256(Bytes.zeroed(16000000)).len()
+  let g = testing.growth(16000000, fn(n: Int) -> Int ! Str {
+    sha256(Bytes.zeroed(n)).len()
   })
-  expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  expect(g.or_fault("growth")) < 24.0
 }
