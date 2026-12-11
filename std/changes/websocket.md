@@ -1,5 +1,22 @@
 # std/websocket changes
 
+## 2026-12-11: test: the hostile-server reference applies the UTF-8 rule (task #2012)
+
+- Kind: test
+- Commit: this commit
+- Why: the client property of task #1603 failed on seed 1 case 1240
+  (ds-3, batch 10): a header bit made the first fragment of a text
+  message, cut mid-rune, a whole message. gorilla read it as text;
+  std/websocket closed with 1007, its documented rule (a text message's
+  data is UTF-8; decision 0313). The reference's decode mode already
+  applied that rule; its client mode did not.
+- What: internal/goref/websocket's client mode ends its answer at a text
+  message that is not UTF-8, as decode does. No library change. The
+  failing case is kept as a corpus file with the corrected answer, and
+  the interop run.sh names the #1603 property and fails with a plain
+  line when a property name matches no test.
+- Test: std/testdata/fuzz/std_websocket_s_client_reads_the_messages_gorilla_s_does_from_one_hostile_server_task_1603_/52caa697cfbfebb1
+
 ## 2026-12-08: test: the 23 cite-only tests are named in the test header (task #1780)
 
 - Kind: test

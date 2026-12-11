@@ -22,7 +22,8 @@
 //     read none (task #1519, then #1603; xo serves the reference after the
 //     test process exits, so the reference cannot dial the test's own
 //     peer). Its read limit is std/websocket's default max_message, 1 MiB,
-//     as the harness set it.
+//     as the harness set it. A text message that is not UTF-8 ends the
+//     answer, as in decode (task #2012).
 package main
 
 import (
@@ -161,7 +162,7 @@ func answer(kind string, in []byte) (string, bool) {
 	case "decode":
 		// the decoded messages and error as one hex string
 		return hex.EncodeToString([]byte(decodeFrames(in))), true
-		case "client":
+	case "client":
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return "err", true
@@ -219,6 +220,14 @@ func answer(kind string, in []byte) (string, bool) {
 		for {
 			mt, data, err := c.ReadMessage()
 			if err != nil {
+				break
+			}
+			// std/websocket's documented rule, as decode applies it: a text
+			// message that is not UTF-8 is an error (close 1007), where
+			// gorilla leaves the check to the application (task #2012: a
+			// header bit made the first fragment of a text message cut
+			// mid-rune a whole message; gorilla read it, Xo stopped)
+			if mt == websocket.TextMessage && !utf8.Valid(data) {
 				break
 			}
 			k := "t"
