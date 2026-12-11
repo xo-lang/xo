@@ -94,3 +94,43 @@ test "a struct literal the checker recorded no type for is XO1202 at its positio
   c.type_at.remove(key)
   expect(untyped_diags(build_program(c, ".", false))) == ["app/main.xo:6:3: XO1202"]
 }
+
+/// planted_key's lookup in the file whose path ends with suffix.
+fn planted_key_in(c: check.Checker, suffix: Str, src: Str, text: Str, line: Int, col: Int, kind: Int) -> Int {
+  let at = src.find(text) ?? -1
+  var f = -1
+  for i in 0..c.files.len() {
+    if c.files[i].path.ends_with(suffix) {
+      f = i
+    }
+  }
+  if at < 0 || f < 0 {
+    return -1
+  }
+  let sp = parser.Span{start: parser.Pos{offset: at, line: line, col: col}, end: parser.Pos{offset: at + text.len(), line: line, col: col + text.len()}}
+  c.key_in(f, sp, kind)
+}
+
+const UNTYPED_DEFAULT_LIB = "pub fn make(n: Int = -1) -> Int {\n  n\n}\n"
+
+// task #1986: a std declaration file's default argument (std/crypto's
+// `salt_len: Int = -1`) is not checked as a body, so it has no checker
+// records; lowered at the call (foreign_value), it is not XO1202. The test
+// plants that state: the default's records are dropped before the build.
+test "a default argument with no checker records is not XO1202 (task #1986)" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", UNTYPED_PRELUDE)?
+  os.fs.create_dir_all("app")?
+  os.fs.write("app/lib.xo", UNTYPED_DEFAULT_LIB.bytes())?
+  os.fs.write("app/main.xo", b"fn main() {\n  let _d = make()\n}\n")?
+  var c = check.new_checker(os.fs, "std")
+  c.native = true
+  if let Err(e) = c.check_dirs(["app"]) {
+    expect(e) == ""
+  }
+  let key = planted_key_in(c, "app/lib.xo", UNTYPED_DEFAULT_LIB, "-1", 1, 22, 15)
+  expect(key >= 0) == true
+  c.nat_at.remove(key)
+  c.type_at.remove(key)
+  expect(untyped_diags(build_program(c, ".", false))) == []
+}
