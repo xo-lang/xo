@@ -235,7 +235,7 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
   // a value the checker always types (a name, a literal, a parenthesis or
   // a selector may have no record of its own: those are not checked
   // here) with no record of the checker's (task #1973)
-  if typed_kind(e) && b.c.type_in(b.s.file, e) < 0 && b.c.nat_in(b.s.file, e) < 0 {
+  if b.foreign == 0 && typed_kind(e) && b.c.type_in(b.s.file, e) < 0 && b.c.nat_in(b.s.file, e) < 0 {
     return b.untyped(e, b.unit_t())
   }
   match e {
@@ -1969,7 +1969,12 @@ fn (var b: Builder) foreign_value(e: Expr, f: Int, t: Int, sub: Map[Int, Int], c
     StructLit(..) => b.tkind(t) == Kind.Struct
     _ => false
   }
+  // a std declaration file's default has no checker records (its file is
+  // not checked as a body): expr_at's XO1202 guard stands aside (task
+  // #1986: std/crypto's `salt_len: Int = -1` was XO1202 at main)
+  b.foreign += 1
   let v = if lit { b.struct_lit_as(e, t, ct) } else { b.value_as(e, t) }
+  b.foreign -= 1
   b.s.file = saved
   b.s.sub = saved_sub
   v

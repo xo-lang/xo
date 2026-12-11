@@ -54,3 +54,9 @@ compiler/ssa/untyped_test.xo plants the state by dropping the checker's
 records of one tuple. Next time, keep the user cache
 (`~/Library/Caches/xo`) before rebuilding: the chk/ and fe/ entries named
 by the build's keys are what tell how the body skipped its check.
+
+Exception (task #1986, 2026-12-11): a std declaration file's default
+argument (`salt_len: Int = -1` in std/crypto.xo) is not checked as a
+body and has no checker records; the guard stands aside while
+`foreign_value` lowers it (Builder.foreign). 2d99fe93f6 broke the xcrypto
+corpus on arm64 before this.

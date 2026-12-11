@@ -396,6 +396,9 @@ pub struct Builder {
   /// The front end cache key of the body run_job_fe is building fresh
   /// (its miss), for XO1202's message (task #1973); empty otherwise.
   pub fe_job_key: Str = ""
+  /// Above 0 while foreign_value lowers a declaration's default, which
+  /// has no checker records of its own (task #1986)
+  pub foreign: Int = 0
   /// The check errors of the native module bodies checked as they were
   /// built (check_lazy), reported as themselves, not as XO1201 (2026-10-20
   /// poll: an XO0605 in std/native read as "not available without a
