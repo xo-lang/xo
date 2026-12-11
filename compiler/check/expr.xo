@@ -412,6 +412,7 @@ fn (var c: Checker) coerce_ret(t: Int, w: Want, sp: Span, e: List[Expr]) -> Int 
     c.undo(m)
     if c.unify(tt, w.t) && !c.is_open_var(te) {
       let d = c.error("XO0401", sp, "expected `${c.show(w.t)} ! ${c.show(w.e)}`, found `${c.show(t)}`; a returned Result must have the declared error type")
+      c.err_src_note(d, te)
       if d >= 0 && c.err_converts(te, w.e) {
         c.note(d, "`${c.show(te)}` converts to `${c.show(w.e)}` at a `?` site")
         c.fix(d, "propagate with ?", [c.insert_edit(sp.end, "?")])
@@ -839,6 +840,24 @@ fn (var c: Checker) test_helper_note(d: Int) {
   }
 }
 
+/// Notes where a closure's inferred error type came from when the error
+/// type t, found at the call the closure was passed to, is that closure's
+/// (its variable, before it was bound): the `?` inside the closure is
+/// where the error enters (task #1965).
+fn (var c: Checker) err_src_note(d: Int, t0: Int) {
+  if d < 0 {
+    return
+  }
+  var t = t0
+  while t >= 0 && c.tys[t].kind == TyKind.Var {
+    if let Some((file, sp)) = c.err_src.get(t) {
+      c.note_at(d, file, sp, "the closure's error type `${c.show(t0)}` comes from this `?` inside it")
+      return
+    }
+    t = c.tys[t].ref
+  }
+}
+
 /// Checks that an error of type et can leave the current function (by
 /// `?` or a failed child task), reporting code otherwise.
 fn (var c: Checker) propagate(et0: Int, sp: Span, code: Str, how: Str) {
@@ -852,6 +871,7 @@ fn (var c: Checker) propagate(et0: Int, sp: Span, code: Str, how: Str) {
       let ref = c.tys[ctx.err_var].ref
       if ref < 0 {
         c.bind(ctx.err_var, et)
+        c.err_src[ctx.err_var] = (c.path, sp)
         return
       }
       let n1 = c.eff_eqs.len()
@@ -884,6 +904,9 @@ fn (var c: Checker) propagate(et0: Int, sp: Span, code: Str, how: Str) {
     return
   }
   if c.is_open_var(ctx.err) {
+    if ctx.closure {
+      c.err_src[c.resolve(ctx.err)] = (c.path, sp)
+    }
     c.unify(ctx.err, et)
     return
   }
@@ -910,6 +933,7 @@ fn (var c: Checker) propagate(et0: Int, sp: Span, code: Str, how: Str) {
   if code == "XO0801" {
     c.note(d, "a task error that is not consumed by an `await` propagates out of the scope as if by `?` (core 7.1)")
   }
+  c.err_src_note(d, et0)
   c.note(d, "an error converts when it is the same type, when the target is `Error` and it implements `Display`, or when the target enum has a `from ${c.show(et)}` variant (core 2.6)")
   if code == "XO0202" {
     c.map_err_note(d, et, ctx.err)

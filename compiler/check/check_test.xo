@@ -1186,3 +1186,57 @@ test "a generic call's own effect argument is inferred from the expected type wh
   }
   expect(c.diags.filter(fn(d) { d.code == "XO0701" }).map(fn(d) { d.message })) == []
 }
+
+test "an error type a closure got from a `?` inside it is noted there when the call it is passed to mismatches (XO0202, XO0401, task #1965)" {
+  // xo-ai, 2026-12-11: a closure passed to a generic call (Mutex.with)
+  // reported only at the outer call, not the line inside the lambda
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("cl")?
+  os.fs.write("cl/main.xo", """
+    fn with[R, E](f: fn(Int) -> R ! E) -> R ! E {
+      f(1)
+    }
+
+    fn fails(n: Int) -> Int ! Str {
+      if n > 0 {
+        return Err("x")
+      }
+      n
+    }
+
+    fn caller() -> Int ! Int {
+      let x = with(fn(v: Int) {
+        let a = v + 1
+        let b = fails(a)?
+        b
+      })?
+      x
+    }
+
+    fn tail() -> Int ! Int {
+      with(fn(v: Int) {
+        fails(v)?
+      })
+    }
+    """.bytes())?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["cl"]) {
+    fault("check: ${e}")
+  }
+  let inner = fn(code: Str) -> List[Int] {
+    var out: List[Int] = []
+    for d in c.diags.filter(fn(d) { d.code == code }) {
+      for n in d.notes {
+        if n.message.contains("comes from this `?` inside it") {
+          if let Some(sp) = n.span { out.push(sp.line) }
+        }
+      }
+    }
+    out
+  }
+  expect(inner("XO0202")) == [15]
+  expect(inner("XO0401")) == [23]
+}
+

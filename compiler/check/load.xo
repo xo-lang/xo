@@ -604,6 +604,10 @@ pub struct Checker {
   /// by key, and its operator: XO0410 then suggests `m.get(k)`.
   map_opt: Int = -1
   map_opt_form: Str = ""
+  /// The `?` (file and span) that first gave a closure's open error type
+  /// its type, by the type variable: a mismatch of that error found at
+  /// the call the closure is passed to notes it (task #1965).
+  err_src: Map[Int, (Str, Span)] = {}
   /// A compound assignment `m[k] op= v` (stmt.xo assign): the target's
   /// key, the operator, v's source, and the statement's span, for
   /// XO0410's `update` fix.
