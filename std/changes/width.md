@@ -6,7 +6,7 @@
 - Commit: this commit
 - Found by: task #1975 (bench/perf/width widen 1.109x x/text after task #1972)
 - Go reference: golang.org/x/text v0.43.0 width.Widen
-- Measured: twincheck -time 5 on darwin/arm64 (a survey, not an --ab): widen 0.829 Xo / Go (was 1.109); fold 0.674, narrow 0.853 unchanged
+- Measured: std/evidence/width/perf.md (linux/amd64, 30 rounds, at 0b6c843a5): widen 0.661 Xo / Go, fold 0.587, narrow 0.741, worst 0.852 (text). The Mac twincheck survey before the push gave widen 0.829 (was 1.109)
 - Test: std/width_test.xo (x/text's widen cases), the golden width_fold; scripts/genwidth checks that Fold and Narrow have no ASCII key
 - Shipped in: not yet released
 
