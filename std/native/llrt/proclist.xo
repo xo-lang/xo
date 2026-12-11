@@ -8,6 +8,7 @@
 
 use native/llrt/darwin
 use native/llrt/linux
+use native/llrt/winexport
 use native/llrt/raw
 use native/llrt/windows
 use native/rt
@@ -311,4 +312,394 @@ fn list_windows() -> (List[Entry], Str) {
   let _c = sys_windows.CloseHandle(snap)
   raw.alive(buf)
   (out, "")
+}
+
+// ---------------------------------------------------------------------------
+// Resource use (decision 0810): a process's start, cumulative user and
+// system CPU time and resident bytes. -1 is a measure the system does not
+// give this program (access denied, a kernel thread's resident size).
+
+/// One process's measures; -1 for each one unavailable.
+pub struct Stats {
+  pid: Int
+  /// the start, ms since the Unix epoch
+  start_ms: Int = -1
+  user_ns: Int = -1
+  sys_ns: Int = -1
+  /// resident bytes (the working set on Windows)
+  rss: Int = -1
+}
+
+/// pid's measures: (Some, "") , (None, "") when no such process exists,
+/// or (None, the error's text).
+pub fn stats(pid: Int) -> (Stats?, Str) {
+  match target.os {
+    TargetOs.Linux => (stats_linux(pid, btime_linux()), "")
+    TargetOs.Darwin => (stats_darwin(pid, timebase_darwin()), "")
+    TargetOs.FreeBSD => stats_freebsd(pid)
+    TargetOs.Windows => (stats_windows(pid), "")
+    TargetOs.Wasi => (None, "process trees are not supported on this system")
+  }
+}
+
+/// Every listed process with its measures, by pid (a process that ended
+/// between the listing and its read is left out), and ""; else [] and the
+/// error's text. Windows takes all of it from one
+/// NtQuerySystemInformation snapshot, FreeBSD from list's sysctl.
+pub fn list_stats() -> (List[(Entry, Stats)], Str) {
+  if target.os == TargetOs.Windows {
+    return list_stats_windows()
+  }
+  if target.os == TargetOs.FreeBSD {
+    return list_stats_freebsd()
+  }
+  let (es, e) = list()
+  if !e.is_empty() {
+    return ([], e)
+  }
+  var out: List[(Entry, Stats)] = []
+  let bt = if target.os == TargetOs.Linux { btime_linux() } else { 0 }
+  let tb = if target.os == TargetOs.Darwin { timebase_darwin() } else { (1, 1) }
+  for x in es {
+    let s = if target.os == TargetOs.Linux { stats_linux(x.pid, bt) } else { stats_darwin(x.pid, tb) }
+    match s {
+      Some(st) => out.push((x, st))
+      None => {}
+    }
+  }
+  (out, "")
+}
+
+/// The text of a small file (up to 64 KiB), or None.
+fn read_small(path: Str) -> Bytes? {
+  let fd = linux.open(path, linux.O_CLOEXEC, 0)
+  if fd < 0 {
+    return None
+  }
+  let cap = 65536
+  let buf = raw.bytes_buf(cap)
+  var n = 0
+  while n < cap {
+    let r = linux.read_at(fd, raw.bytes_addr(buf) + n, cap - n)
+    if r <= 0 {
+      break
+    }
+    n += r
+  }
+  let _c = linux.close(fd)
+  raw.alive(buf)
+  Some(buf[0..n])
+}
+
+/// /proc/stat's btime (the boot, s since the epoch), 0 when unread.
+fn btime_linux() -> Int {
+  let t = (read_small("/proc/stat") ?? return 0).to_str_lossy()
+  for l in t.split("\n") {
+    if l.starts_with("btime ") {
+      return Int.parse(l[6..].trim()) ?? 0
+    }
+  }
+  0
+}
+
+/// Linux: /proc/PID/stat's utime, stime and starttime (USER_HZ ticks,
+/// 100 a second on every Linux Xo targets) and /proc/PID/status's VmRSS
+/// (none for a kernel thread).
+fn stats_linux(pid: Int, btime: Int) -> Stats? {
+  let s = read_small("/proc/${pid}/stat") ?? return None
+  let f = stat_times(s) ?? return None
+  var st = Stats{pid: pid, user_ns: f.0 * 10000000, sys_ns: f.1 * 10000000}
+  if btime > 0 {
+    st = st with {start_ms: btime * 1000 + f.2 * 10}
+  }
+  match read_small("/proc/${pid}/status") {
+    Some(b) => {
+      for l in b.to_str_lossy().split("\n") {
+        if l.starts_with("VmRSS:") {
+          let v = l[6..].trim().split(" ")[0]
+          match Int.parse(v) {
+            Some(kb) => { st = st with {rss: kb * 1024} }
+            None => {}
+          }
+        }
+      }
+    }
+    None => {}
+  }
+  Some(st)
+}
+
+/// /proc/PID/stat's utime (field 14), stime (15) and starttime (22),
+/// counted from the fields after the command's last ')'.
+pub fn stat_times(s: Bytes) -> (Int, Int, Int)? {
+  var close = -1
+  for i in 0..s.len() {
+    if s[i] == 41 {
+      close = i
+    }
+  }
+  if close < 0 {
+    return None
+  }
+  let fs = s[close + 1..].to_str_lossy().trim().split(" ")
+  // fs[0] is field 3 (the state)
+  if fs.len() < 20 {
+    return None
+  }
+  let u = Int.parse(fs[11]) ?? return None
+  let y = Int.parse(fs[12]) ?? return None
+  let st = Int.parse(fs[19]) ?? return None
+  Some((u, y, st))
+}
+
+/// mach_timebase_info's numer and denom: mach time units to ns (125/3 on
+/// Apple silicon, 1/1 on Intel).
+fn timebase_darwin() -> (Int, Int) {
+  let b = raw.bytes_buf(8)
+  let a = raw.bytes_addr(b)
+  rt.mem_set(a, 0, 8)
+  let _r = sys_darwin.mach_timebase_info(a)
+  let n = rt.mem_load(a, 0, 4)
+  let d = rt.mem_load(a, 4, 4)
+  raw.alive(b)
+  if n <= 0 || d <= 0 { (1, 1) } else { (n, d) }
+}
+
+/// macOS: proc_pidinfo PROC_PIDTBSDINFO (3; struct proc_bsdinfo, 136
+/// bytes: pbi_start_tvsec at 120, pbi_start_tvusec at 128) for the start,
+/// and PROC_PIDTASKINFO (4; struct proc_taskinfo, 96 bytes:
+/// pti_resident_size at 8, pti_total_user at 16, pti_total_system at 24,
+/// mach time units) for the rest; offsets checked with clang's offsetof,
+/// 2026-12-10. Another user's process: the task info is EPERM without
+/// root, its measures -1. None when the process does not exist (ESRCH).
+fn stats_darwin(pid: Int, tb: (Int, Int)) -> Stats? {
+  let b = raw.bytes_buf(136)
+  let a = raw.bytes_addr(b)
+  var st = Stats{pid: pid}
+  let n = Int(sys_darwin.proc_pidinfo(pid, 3, 0, a, 136))
+  if n == 136 {
+    st = st with {start_ms: rt.mem_load(a, 120, 8) * 1000 + rt.mem_load(a, 128, 8) / 1000}
+  } else if darwin.errno() == 3 {
+    return None
+  }
+  let m = Int(sys_darwin.proc_pidinfo(pid, 4, 0, a, 96))
+  if m == 96 {
+    st = st with {rss: rt.mem_load(a, 8, 8), user_ns: mach_ns(rt.mem_load(a, 16, 8), tb), sys_ns: mach_ns(rt.mem_load(a, 24, 8), tb)}
+  } else if n != 136 && darwin.errno() == 3 {
+    return None
+  }
+  raw.alive(b)
+  Some(st)
+}
+
+/// t mach time units in ns (t * numer / denom without overflow for any
+/// CPU time a process can have).
+fn mach_ns(t: Int, tb: (Int, Int)) -> Int {
+  if tb.0 == tb.1 {
+    return t
+  }
+  (t / tb.1) * tb.0 + (t % tb.1) * tb.0 / tb.1
+}
+
+/// FreeBSD: struct kinfo_proc (sys/user.h, 1088 bytes on amd64 and
+/// arm64; x/sys has no FreeBSD KinfoProc): ki_rssize (pages) at 264,
+/// ki_start (struct timeval) at 336, ki_rusage at 608 (ru_utime there,
+/// ru_stime at 624); page size 4096. Counted field by field from the
+/// header, which gives ki_comm's 447 that list_freebsd reads.
+fn kinfo_stats(a: Int, off: Int) -> Stats {
+  let tv = fn(o: Int) -> Int { rt.mem_load(a, off + o, 8) * 1000000000 + rt.mem_load(a, off + o + 8, 8) * 1000 }
+  Stats{
+    pid: rt.mem_load(a, off + 72, 4),
+    start_ms: rt.mem_load(a, off + 336, 8) * 1000 + rt.mem_load(a, off + 344, 8) / 1000,
+    user_ns: tv(608),
+    sys_ns: tv(624),
+    rss: rt.mem_load(a, off + 264, 8) * 4096,
+  }
+}
+
+/// FreeBSD: one process's kinfo_proc ({CTL_KERN, KERN_PROC, KERN_PROC_PID 1, pid}).
+fn stats_freebsd(pid: Int) -> (Stats?, Str) {
+  let mb = raw.bytes_buf(16)
+  let mib = raw.bytes_addr(mb)
+  rt.mem_store(mib, 0, 1, 4)
+  rt.mem_store(mib, 4, 14, 4)
+  rt.mem_store(mib, 8, 1, 4)
+  rt.mem_store(mib, 12, pid, 4)
+  let lb = raw.bytes_buf(8)
+  let lp = raw.bytes_addr(lb)
+  let buf = raw.bytes_buf(1088)
+  rt.mem_store(lp, 0, 1088, 8)
+  let r = rt.sys6(202, mib, 4, raw.bytes_addr(buf), lp, 0, 0)
+  let got = rt.mem_load(lp, 0, 8)
+  raw.alive(mb)
+  raw.alive(lb)
+  if r == -3 || (r == 0 && got < 1088) {
+    return (None, "")
+  }
+  if r < 0 {
+    return (None, "sysctl kern.proc.pid failed: errno ${-r}")
+  }
+  let s = kinfo_stats(raw.bytes_addr(buf), 0)
+  raw.alive(buf)
+  (Some(s), "")
+}
+
+/// FreeBSD: list's sysctl with the measures of each kinfo_proc.
+fn list_stats_freebsd() -> (List[(Entry, Stats)], Str) {
+  let mb = raw.bytes_buf(16)
+  let mib = raw.bytes_addr(mb)
+  rt.mem_store(mib, 0, 1, 4)
+  rt.mem_store(mib, 4, 14, 4)
+  rt.mem_store(mib, 8, 8, 4)
+  let lb = raw.bytes_buf(8)
+  let lp = raw.bytes_addr(lb)
+  for _ in 0..8 {
+    rt.mem_store(lp, 0, 0, 8)
+    if rt.sys6(202, mib, 3, 0, lp, 0, 0) < 0 {
+      return ([], "sysctl kern.proc.proc failed")
+    }
+    let cap = rt.mem_load(lp, 0, 8) + 32 * 1088
+    let buf = raw.bytes_buf(cap)
+    rt.mem_store(lp, 0, cap, 8)
+    let r = rt.sys6(202, mib, 3, raw.bytes_addr(buf), lp, 0, 0)
+    if r == 0 {
+      let got = rt.mem_load(lp, 0, 8)
+      let a = raw.bytes_addr(buf)
+      var out: List[(Entry, Stats)] = []
+      var off = 0
+      while off + 4 <= got {
+        let sz = rt.mem_load(a, off, 4)
+        if sz < 1088 || off + sz > got {
+          break
+        }
+        out.push((Entry{pid: rt.mem_load(a, off + 72, 4), ppid: rt.mem_load(a, off + 76, 4), pgid: rt.mem_load(a, off + 80, 4), name: cstr_at(buf, off + 447, 20)}, kinfo_stats(a, off)))
+        off += sz
+      }
+      raw.alive(buf)
+      raw.alive(mb)
+      raw.alive(lb)
+      return (sort_pairs(out), "")
+    }
+    if r != -12 {
+      return ([], "sysctl kern.proc.proc failed: errno ${-r}")
+    }
+  }
+  ([], "sysctl kern.proc.proc: the process table kept growing")
+}
+
+/// A FILETIME (100 ns since 1601-01-01) as ms since the Unix epoch.
+fn filetime_ms(ft: Int) -> Int { (ft - 116444736000000000) / 10000 }
+
+/// Windows: OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION (0x1000)
+/// and PROCESS_VM_READ (0x10), else the first alone (no working set);
+/// GetProcessTimes (creation as a FILETIME, kernel and user in 100 ns) and
+/// K32GetProcessMemoryInfo (PROCESS_MEMORY_COUNTERS, 72 bytes:
+/// WorkingSetSize at 16). None for a pid no process has
+/// (ERROR_INVALID_PARAMETER 87); a protected process (access denied)
+/// has every measure -1.
+fn stats_windows(pid: Int) -> Stats? {
+  var h = sys_windows.OpenProcess(0x1010, 0, pid)
+  if h == 0 {
+    let e = Int(sys_windows.GetLastError())
+    if e == 87 {
+      return None
+    }
+    h = sys_windows.OpenProcess(0x1000, 0, pid)
+    if h == 0 {
+      return if Int(sys_windows.GetLastError()) == 87 { None } else { Some(Stats{pid: pid}) }
+    }
+  }
+  let b = raw.bytes_buf(72)
+  let a = raw.bytes_addr(b)
+  rt.mem_set(a, 0, 72)
+  var st = Stats{pid: pid}
+  if Int(sys_windows.GetProcessTimes(h, a, a + 8, a + 16, a + 24)) != 0 {
+    st = st with {start_ms: filetime_ms(rt.mem_load(a, 0, 8)), sys_ns: rt.mem_load(a, 16, 8) * 100, user_ns: rt.mem_load(a, 24, 8) * 100}
+  }
+  rt.mem_set(a, 0, 72)
+  rt.mem_store(a, 0, 72, 4)
+  if Int(sys_windows.K32GetProcessMemoryInfo(h, a, 72)) != 0 {
+    st = st with {rss: rt.mem_load(a, 16, 8)}
+  }
+  let _c = sys_windows.CloseHandle(h)
+  raw.alive(b)
+  Some(st)
+}
+
+/// Windows: NtQuerySystemInformation(SystemProcessInformation 5), every
+/// process in one snapshot with no handle each (golang.org/x/sys/windows
+/// SYSTEM_PROCESS_INFORMATION on 64-bit Windows: NextEntryOffset at 0,
+/// CreateTime 32, UserTime 40, KernelTime 48, ImageName (Length 56,
+/// Buffer 64), UniqueProcessID 80, InheritedFromUniqueProcessID 88,
+/// WorkingSetSize 144). The System Idle Process (pid 0) has no creation
+/// time: start -1.
+fn list_stats_windows() -> (List[(Entry, Stats)], Str) {
+  // found in ntdll's exports at run time, not imported: the seed's PE
+  // import table lacks it (TestPEImportsInSeed, prof.xo's win_procs)
+  let nb = raw.bytes_buf(256)
+  let nq = winexport.win_proc(raw.bytes_addr(nb), "ntdll.dll", "NtQuerySystemInformation")
+  raw.alive(nb)
+  if nq == 0 {
+    return ([], "NtQuerySystemInformation not found in ntdll.dll")
+  }
+  let lb = raw.bytes_buf(8)
+  let lp = raw.bytes_addr(lb)
+  var cap = 1048576
+  for _ in 0..8 {
+    let buf = raw.bytes_buf(cap)
+    let a = raw.bytes_addr(buf)
+    rt.mem_store(lp, 0, 0, 4)
+    let st = rt.call_c4(nq, 5, a, cap, lp) & 4294967295
+    if st == 0 {
+      var out: List[(Entry, Stats)] = []
+      var off = 0
+      while true {
+        let p = a + off
+        let pid = rt.mem_load(p, 80, 8)
+        let nlen = rt.mem_load(p, 56, 2) / 2
+        let nptr = rt.mem_load(p, 64, 8)
+        let name = if pid == 0 { "System Idle Process" } else if nptr == 0 { "" } else { wide_copy(nptr, nlen) }
+        let ct = rt.mem_load(p, 32, 8)
+        out.push((Entry{pid: pid, ppid: rt.mem_load(p, 88, 8), pgid: 0, name: name}, Stats{pid: pid, start_ms: if ct > 0 { filetime_ms(ct) } else { -1 }, user_ns: rt.mem_load(p, 40, 8) * 100, sys_ns: rt.mem_load(p, 48, 8) * 100, rss: rt.mem_load(p, 144, 8)}))
+        let next = rt.mem_load(p, 0, 4)
+        if next == 0 {
+          break
+        }
+        off += next
+      }
+      raw.alive(buf)
+      raw.alive(lb)
+      return (sort_pairs(out), "")
+    }
+    // STATUS_INFO_LENGTH_MISMATCH 0xC0000004: the table grew; the needed
+    // size is at lp
+    if st != 0xC0000004 {
+      return ([], "NtQuerySystemInformation: NTSTATUS ${st}")
+    }
+    let need = rt.mem_load(lp, 0, 4)
+    cap = if need > cap { need + 65536 } else { cap * 2 }
+  }
+  ([], "NtQuerySystemInformation: the process table kept growing")
+}
+
+/// l by pid.
+fn sort_pairs(l: List[(Entry, Stats)]) -> List[(Entry, Stats)] {
+  var out: List[(Entry, Stats)] = []
+  for x in l {
+    var i = out.len()
+    out.push(x)
+    while i > 0 && out[i - 1].0.pid > x.0.pid {
+      out[i] = out[i - 1]
+      i -= 1
+    }
+    out[i] = x
+  }
+  out
+}
+
+/// n UTF-16 units at address p as a Str (a copy: p is the snapshot's).
+fn wide_copy(p: Int, n: Int) -> Str {
+  let b = raw.bytes_buf(2 * n)
+  rt.mem_copy(raw.bytes_addr(b), p, 2 * n)
+  windows.wide_str(b, 0, n)
 }

@@ -252,3 +252,94 @@ test "a tree of 100 children is killed in linear time (scaling guard: kill)" use
   expect(os.clock.now() - start < 2s) == true
   t.close()
 }
+
+/// Spins about ms of CPU time (wall clock, one thread).
+fn spin(clock: Clock, ms: Int) -> Int uses clock {
+  let end = clock.now() + Duration.from_millis(ms)
+  var x = 1
+  while clock.now() < end {
+    for i in 0..10000 {
+      x = (x * 31 + i) % 1000003
+    }
+  }
+  x
+}
+
+/// user plus system CPU time of s, in ns (0 when either is None).
+fn cpu_ns(s: ProcStats) -> Int {
+  match (s.user_cpu, s.system_cpu) {
+    (Some(u), Some(y)) => u.nanos() + y.nanos()
+    _ => 0
+  }
+}
+
+test "stats of this program: a start before now, a resident size, CPU time that grows (decision 0810)" uses (proc, clock) {
+  let me = os.proc.pid()
+  let a = stats(os.proc, me)?
+  expect(a.pid) == me
+  let now = os.clock.now()
+  match a.started {
+    Some(t) => {
+      expect(t <= now) == true
+      expect(t > now - 1h) == true
+    }
+    None => fault("no start")
+  }
+  expect((a.resident ?? 0) > 1048576) == true
+  expect(a.user_cpu != None && a.system_cpu != None) == true
+  let _x = spin(os.clock, 300)
+  let b = stats(os.proc, me)?
+  expect(cpu_ns(b) - cpu_ns(a) > 100000000) == true
+  expect(b.started) == a.started
+}
+
+test "stats of a child, and of a pid that ended: NotFound (decision 0810)" uses (proc, clock) {
+  let cmd = if target.os == TargetOs.Windows { os.proc.cmd("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"]) } else { os.proc.cmd("/bin/sh", ["-c", "sleep 300"]) }
+  let (t, c) = spawn(cmd)?
+  let pid = c.pid()
+  let s = stats(os.proc, pid)?
+  let mine = stats(os.proc, os.proc.pid())?
+  expect(s.pid) == pid
+  expect(s.started != None) == true
+  expect((s.started ?? Time.UNIX_EPOCH) >= (mine.started ?? Time.UNIX_EPOCH)) == true
+  t.kill()?
+  c.wait().ignore_err("the tree was killed")
+  t.close()
+  match stats(os.proc, pid) {
+    Err(ProcErr.NotFound(w)) => expect(w) == "pid ${pid}"
+    Err(e) => fault("an ended pid: ${e}")
+    Ok(_) => fault("an ended pid has stats")
+  }
+}
+
+test "list_stats has every process with its stats, by pid, this program's as stats gives (decision 0810)" uses proc {
+  let me = os.proc.pid()
+  let ls = list_stats(os.proc)?
+  var found = false
+  for (i, (info, st)) in ls.indexed() {
+    expect(info.pid) == st.pid
+    if i > 0 {
+      expect(ls[i - 1].0.pid < info.pid) == true
+    }
+    if info.pid == me {
+      found = true
+      expect(st.started) == stats(os.proc, me)?.started
+      expect((st.resident ?? 0) > 1048576) == true
+      expect(info.ppid > 0 || target.os == TargetOs.Windows) == true
+    }
+  }
+  expect(found) == true
+  // most processes have a start (Windows' snapshot: all but pid 0)
+  let started = ls.filter(fn(x) { x.1.started != None }).len()
+  expect(started * 2 > ls.len()) == true
+}
+
+test "stats and list_stats: a Proc without ps is Denied; a FakeProc has none (decision 0810)" uses proc {
+  expect(stats(os.proc.only(["sh"]), 1)) == Err(ProcErr.Denied("ps"))
+  expect(list_stats(os.proc.only(["sh"]))) == Err(ProcErr.Denied("ps"))
+}
+
+test "a FakeProc's stats: NotFound, and an empty list_stats (decision 0810)" {
+  expect(stats(os.proc, 42)) == Err(ProcErr.NotFound("pid 42"))
+  expect(list_stats(os.proc)) == Ok([])
+}

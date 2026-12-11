@@ -30,6 +30,14 @@ struct ProcInfo {
   name: Str
 }
 
+struct ProcStats {
+  pid: Int
+  started: Time?
+  user_cpu: Duration?
+  system_cpu: Duration?
+  resident: Int?
+}
+
 /// The rounds of the descendant walk after the group's SIGKILL.
 const KILL_ROUNDS = 10
 
@@ -329,3 +337,102 @@ pub fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc {
   }
   Ok(out)
 }
+
+// ---------------------------------------------------------------------------
+// Resource use (decision 0810)
+
+/// proclist's measures as a ProcStats (-1: None).
+fn stats_of(pid: Int, start_ms: Int, user_ns: Int, sys_ns: Int, rss: Int) -> ProcStats {
+  ProcStats{
+    pid: pid,
+    started: if start_ms >= 0 { Some(Time.from_unix_millis(start_ms)) } else { None },
+    user_cpu: if user_ns >= 0 { Some(Duration.from_nanos(user_ns)) } else { None },
+    system_cpu: if sys_ns >= 0 { Some(Duration.from_nanos(sys_ns)) } else { None },
+    resident: if rss >= 0 { Some(rss) } else { None },
+  }
+}
+
+/// A Stats as recorded: pid, start, user, system, rss, tab separated.
+fn stats_text(s: proclist.Stats) -> Str { "${s.pid}\t${s.start_ms}\t${s.user_ns}\t${s.sys_ns}\t${s.rss}" }
+
+/// The ProcStats of a recorded text's first five fields.
+fn stats_parse(f: List[Str]) -> ProcStats {
+  let n = fn(i: Int) -> Int { Int.parse(f.get(i) ?? "") ?? -1 }
+  stats_of(n(0), n(1), n(2), n(3), n(4))
+}
+
+pub fn stats(p: Proc, pid: Int) -> ProcStats ! ProcErr uses proc {
+  if !admits_list(p) {
+    return Err(ProcErr.Denied("ps"))
+  }
+  if target.os == TargetOs.Wasi {
+    return Err(unsupported())
+  }
+  if fake() {
+    return Err(ProcErr.NotFound("pid ${pid}"))
+  }
+  // recorded as [error, stats text]: "" stats for no such process
+  var l: List[Str] = []
+  if fxrec.replaying() {
+    l = fxrec.r_texts(fxrec.next("proctree.stats", "${pid}", ""))
+  } else {
+    let (s, e) = proclist.stats(pid)
+    let txt = match s {
+      Some(x) => stats_text(x)
+      None => ""
+    }
+    l = [e, txt]
+    if fxrec.keeping() {
+      fxrec.add("proctree.stats", "${pid}", fxrec.j_texts(l), "")
+    }
+  }
+  let m = l.get(0) ?? ""
+  if !m.is_empty() {
+    return Err(ProcErr.Io(m))
+  }
+  let t = l.get(1) ?? ""
+  if t.is_empty() {
+    return Err(ProcErr.NotFound("pid ${pid}"))
+  }
+  Ok(stats_parse(t.split("\t")))
+}
+
+pub fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc {
+  if !admits_list(p) {
+    return Err(ProcErr.Denied("ps"))
+  }
+  if target.os == TargetOs.Wasi {
+    return Err(unsupported())
+  }
+  if fake() {
+    return Ok([])
+  }
+  // one text per process: the stats text, ppid, pgid, name
+  var l: List[Str] = []
+  if fxrec.replaying() {
+    l = fxrec.r_texts(fxrec.next("proctree.list_stats", "", ""))
+  } else {
+    let (es, e) = proclist.list_stats()
+    l = [e]
+    for (x, s) in es {
+      l.push("${stats_text(s)}\t${x.ppid}\t${x.pgid}\t${x.name}")
+    }
+    if fxrec.keeping() {
+      fxrec.add("proctree.list_stats", "", fxrec.j_texts(l), "")
+    }
+  }
+  let m = l.get(0) ?? ""
+  if !m.is_empty() {
+    return Err(ProcErr.Io(m))
+  }
+  var out: List[(ProcInfo, ProcStats)] = []
+  for t in l[1..] {
+    let f = t.split_n("\t", 8)
+    if f.len() == 8 {
+      let st = stats_parse(f)
+      out.push((ProcInfo{pid: st.pid, ppid: Int.parse(f[5]) ?? 0, pgid: Int.parse(f[6]) ?? 0, name: f[7]}, st))
+    }
+  }
+  Ok(out)
+}
+

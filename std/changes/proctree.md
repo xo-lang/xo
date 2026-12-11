@@ -1,5 +1,19 @@
 # std/proctree changes
 
+## 2026-12-10: feature: stats and list_stats, a process's start, CPU time and resident size (decision 0810, task #1946)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #1946 (GitHub xo-lang/xo#12; decision 0810 A + B, owner 2026-12-10)
+- Go reference: none in Go's standard library; gopsutil's process.Times, MemoryInfo and CreateTime read the same sources (/proc/PID/stat and status, proc_pidinfo, kinfo_proc, GetProcessTimes and NtQuerySystemInformation)
+- Measured: no speed claim
+- Test: std/proctree_test.xo's five "decision 0810" cases (this program's stats, a child's and an ended pid's, list_stats against stats, Denied, FakeProc): pass with `--real` on darwin/arm64, linux/amd64 and windows/amd64
+- Shipped in: not yet released
+
+`proctree.stats(p, pid)` gives a `ProcStats`: `started` (a Time), `user_cpu` and `system_cpu` (Durations) and
+`resident` (bytes), each None when the system withholds it; an ended pid is `ProcErr.NotFound`. `list_stats(p)` gives
+every process with its stats in one call, from one NtQuerySystemInformation snapshot on Windows.
+
 ## 2026-12-05: test: a stress program and an argument/environment reference property (task #1479)
 
 - Kind: test

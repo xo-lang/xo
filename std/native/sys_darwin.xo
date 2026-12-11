@@ -221,6 +221,9 @@ fn getpid() -> Int32
 /// the size bytes at the address buf (0: the size they need); the bytes
 /// written, or 0 with errno set (std/native/llrt/darwin.xo fd_count).
 fn proc_pidinfo(pid: Int, flavor: Int32, arg: Int, buf: Int, size: Int32) -> Int32
+/// mach_timebase_info(3): numer and denom (two UInt32) at info, mach
+/// time units to ns (std/native/llrt/proclist.xo stats, decision 0810).
+fn mach_timebase_info(info: Int) -> Int32
 /// getifaddrs(3): the list of struct ifaddrs into the pointer at out, 0 or
 /// -1; freeifaddrs(3) frees it (std/native/llrt/ifaces.xo).
 fn getifaddrs(out: Int) -> Int32

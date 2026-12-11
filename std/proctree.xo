@@ -57,3 +57,33 @@ fn list(p: Proc) -> List[ProcInfo] ! ProcErr uses proc
 /// The descendants of pid in one listing (pid itself not among them), by
 /// pid.
 fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
+
+/// One process's resource use as the system reports it (decision 0810).
+/// A measure the system does not give this program (access denied, a
+/// protected process, a kernel thread's resident size) is None; the
+/// others are still read.
+struct ProcStats {
+  pid: Int
+  /// When the process started (wall clock). With pid it names the
+  /// process across samples: a reused pid has another start.
+  started: Time?
+  /// Cumulative CPU time in user mode since the start.
+  user_cpu: Duration?
+  /// Cumulative CPU time in kernel mode since the start.
+  system_cpu: Duration?
+  /// Resident bytes: the working set on Windows, RSS elsewhere.
+  resident: Int?
+}
+
+/// pid's stats now: Linux /proc/PID/stat and status, macOS proc_pidinfo,
+/// FreeBSD sysctl kern.proc.pid, Windows OpenProcess with
+/// GetProcessTimes and K32GetProcessMemoryInfo. ProcErr.NotFound("pid N")
+/// when no such process exists (it ended); ProcErr.Denied("ps") for a Proc
+/// narrowed with only() that does not admit "ps", as list's.
+fn stats(p: Proc, pid: Int) -> ProcStats ! ProcErr uses proc
+/// Every process with its stats, by pid, in one call: on Windows one
+/// NtQuerySystemInformation snapshot (no handle per process, so protected
+/// and other users' processes have their measures), on FreeBSD list's
+/// sysctl, on Linux and macOS each process read in the walk (a process
+/// that ends meanwhile is left out). Denied as list's.
+fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc

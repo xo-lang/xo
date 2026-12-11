@@ -13898,6 +13898,9 @@ fn (t: Tree) pids() -> List[Int] ! ProcErr uses proc
 fn (t: Tree) close()
 fn list(p: Proc) -> List[ProcInfo] ! ProcErr uses proc
 fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
+struct ProcStats { pid: Int, started: Time?, user_cpu: Duration?, system_cpu: Duration?, resident: Int? }
+fn stats(p: Proc, pid: Int) -> ProcStats ! ProcErr uses proc
+fn list_stats(p: Proc) -> List[(ProcInfo, ProcStats)] ! ProcErr uses proc
 ```
 
 - `spawn` starts the child in a new process group on Unix (as `Cmd.new_group`), or with `session` in a new session
@@ -13919,6 +13922,15 @@ fn descendants(p: Proc, pid: Int) -> List[ProcInfo] ! ProcErr uses proc
 - A test's FakeProc records the tree's kill and signals as `Child.kill_group` does ("KILL group") and lists nothing;
   a recording keeps the listing, the walk's result and the job's answers, and a replay signals nothing. On wasm every
   call returns `ProcErr.Io` "process trees are not supported on this system".
+- `stats` (decision 0810) is one process's resource use now: its start (wall clock; with the pid it names the process
+  across samples), cumulative user and system CPU time, and resident bytes (the working set on Windows). Linux reads
+  /proc/PID/stat and status, macOS proc_pidinfo, FreeBSD sysctl kern.proc.pid, Windows OpenProcess with
+  GetProcessTimes and K32GetProcessMemoryInfo. A measure the system does not give this program (another user's
+  process on macOS, a protected process on Windows, a kernel thread's resident size) is None; a pid no process has is
+  `ProcErr.NotFound("pid N")`. `list_stats` is every process with its stats, by pid: on Windows one
+  NtQuerySystemInformation snapshot (no handle per process, so every measure is there), on FreeBSD the listing's
+  sysctl, on Linux and macOS each process read during the walk (one that ends meanwhile is left out). Both need "ps"
+  as `list` does; a FakeProc has none (`NotFound`, `[]`); a recording keeps their answers.
 
 ## 97. std/ndarray
 
