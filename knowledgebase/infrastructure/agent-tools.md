@@ -1293,8 +1293,15 @@ stdproven-offload.sh and `stdproven units` (no unit starts after
 RACELONG_MIN, 40 minutes; each command has RACELONG_TIMEOUT, 25 minutes).
 `racelong.sh --amd64` is the daily slice on the linux/amd64 host: 4
 units, 15 minutes, its own place in the list, inside that host's 45
-minute plain lease. A failing unit files a bug task for the lead with
-its failing tests or race report lines, host and commit; a unit the
+minute plain lease. A failing unit runs once more at a fresh
+origin/main on the same host (task #1984): a pass there is not filed;
+a second failure (or a rerun that did not run) files a bug task with
+its failing tests or race report lines, host and both commits to the
+area's agent (long:internal/llvm, arm64, selfhost, cmd/xo to xo-lang-1;
+race:std:* to xo-lang-2; the rest to the lead), the lead copied by xw
+msg (`RACELONG_OWNER_LEAD=1` sends all to the lead; fuzzrot.sh reruns
+a failing seed for a minute the same way and files to xo-lang-2,
+`FUZZROT_OWNER`); a unit the
 budget skipped runs first next time; a run that ran none keeps its place
 (`~/xo-lead/xw/sched/racelong.state`, `racelong-amd64.state`). Repro one
 unit: `stdproven-offload.sh WT NAME -- units UNIT`. Each mode syncs its
