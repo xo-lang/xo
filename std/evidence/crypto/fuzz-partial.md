@@ -6,11 +6,11 @@ source: 9b29c2c3c2b58f1f3eabc804f5ac8ff51272dd5f8e7b77ea60e961fae032c846
 date: 2026-12-11
 host: linux/arm64 host 3
 command: go run ./scripts/stdproven fuzz -cases 1000000 -hours 8 -batch 5000 -backends arm64,llvm -host "linux/arm64 host 3" crypto
-measure: std/native/crypto_test.xo 370000 cases per backend; std/testing_test.xo 370000 cases per backend, 2 backends (arm64,llvm), 52m41s in 1 shards, 0 mismatches
-seeds: 202 to 275
-cases: std/native/crypto_test.xo=370000,std/testing_test.xo=370000
-elapsed: 3160
-shards: 1
+measure: std/native/crypto_test.xo 785000 cases per backend; std/testing_test.xo 785000 cases per backend, 2 backends (arm64,llvm), 1h47m16s in 2 shards, 0 mismatches
+seeds: 202 to 358
+cases: std/native/crypto_test.xo=785000,std/testing_test.xo=785000
+elapsed: 6435
+shards: 2
 
 Long fuzz evidence (decision 0616): every harness that names std/crypto, against Go's package, with fresh seeds of 5000 cases each.
 
@@ -162,3 +162,169 @@ Long fuzz evidence (decision 0616): every harness that names std/crypto, against
 - std/testing_test.xo seed 274: 5000 cases on arm64,llvm, 10s
 - std/native/crypto_test.xo seed 275: 5000 cases on arm64,llvm, 34s
 - std/testing_test.xo seed 275: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 276: 5000 cases on arm64,llvm, 41s
+- std/testing_test.xo seed 276: 5000 cases on arm64,llvm, 18s
+- std/native/crypto_test.xo seed 277: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 277: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 278: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 278: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 279: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 279: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 280: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 280: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 281: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 281: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 282: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 282: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 283: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 283: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 284: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 284: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 285: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 285: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 286: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 286: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 287: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 287: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 288: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 288: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 289: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 289: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 290: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 290: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 291: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 291: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 292: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 292: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 293: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 293: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 294: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 294: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 295: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 295: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 296: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 296: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 297: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 297: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 298: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 298: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 299: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 299: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 300: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 300: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 301: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 301: 5000 cases on arm64,llvm, 11s
+- std/native/crypto_test.xo seed 302: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 302: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 303: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 303: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 304: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 304: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 305: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 305: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 306: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 306: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 307: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 307: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 308: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 308: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 309: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 309: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 310: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 310: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 311: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 311: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 312: 5000 cases on arm64,llvm, 28s
+- std/testing_test.xo seed 312: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 313: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 313: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 314: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 314: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 315: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 315: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 316: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 316: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 317: 5000 cases on arm64,llvm, 28s
+- std/testing_test.xo seed 317: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 318: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 318: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 319: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 319: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 320: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 320: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 321: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 321: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 322: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 322: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 323: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 323: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 324: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 324: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 325: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 325: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 326: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 326: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 327: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 327: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 328: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 328: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 329: 5000 cases on arm64,llvm, 32s
+- std/testing_test.xo seed 329: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 330: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 330: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 331: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 331: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 332: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 332: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 333: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 333: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 334: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 334: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 335: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 335: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 336: 5000 cases on arm64,llvm, 31s
+- std/testing_test.xo seed 336: 5000 cases on arm64,llvm, 11s
+- std/native/crypto_test.xo seed 337: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 337: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 338: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 338: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 339: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 339: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 340: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 340: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 341: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 341: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 342: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 342: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 343: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 343: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 344: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 344: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 345: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 345: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 346: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 346: 5000 cases on arm64,llvm, 8s
+- std/native/crypto_test.xo seed 347: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 347: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 348: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 348: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 349: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 349: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 350: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 350: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 351: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 351: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 352: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 352: 5000 cases on arm64,llvm, 8s
+- std/native/crypto_test.xo seed 353: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 353: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 354: 5000 cases on arm64,llvm, 30s
+- std/testing_test.xo seed 354: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 355: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 355: 5000 cases on arm64,llvm, 10s
+- std/native/crypto_test.xo seed 356: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 356: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 357: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 357: 5000 cases on arm64,llvm, 9s
+- std/native/crypto_test.xo seed 358: 5000 cases on arm64,llvm, 29s
+- std/testing_test.xo seed 358: 5000 cases on arm64,llvm, 8s
