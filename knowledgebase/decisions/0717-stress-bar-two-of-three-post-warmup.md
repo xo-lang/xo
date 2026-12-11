@@ -1,6 +1,6 @@
 # 0717: The stress memory bar marks after warm-up and passes on 2 of 3 runs
 
-Status: Accepted (owner, 2026-11-18; proposed by the lead from xo-4c's #310 findings). Amends 0616's stress kind.
+Status: Accepted (owner, 2026-11-18; proposed by the lead from xo-4c's #310 findings). Amends 0616's stress kind. Amended by 0813 (2026-12-11): a passing stress row never goes stale.
 
 ## Context
 

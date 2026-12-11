@@ -107,6 +107,29 @@ func TestReleaseOwn(t *testing.T) {
 	if got := strings.Join(short["zzafter"], "; "); !strings.Contains(got, "ERROR commit deadbeef1 is not in this clone") || strings.Contains(got, "own code changed") {
 		t.Errorf("zzafter with a missing commit: %q, want the ERROR reason only", got)
 	}
+	// decision 0813 (owner, 2026-12-11): a passing stress row never goes
+	// stale. zzcode's other kinds rerun at c2; its stress row stays at c1,
+	// before its own code changed, inside v0.1.0, and then names a commit
+	// the clone lacks: zzcode is Proven each time
+	for _, k := range []string{"race", "fuzz", "perf"} {
+		p := filepath.Join(repo, "std/evidence/zzcode/"+k+".md")
+		b, _ := os.ReadFile(p)
+		os.WriteFile(p, []byte(strings.Replace(string(b), "commit: "+c1, "commit: "+c2, 1)), 0o644)
+	}
+	if short, n := releaseOwn([]string{"zzcode"}, ""); n != 0 {
+		t.Errorf("zzcode with only its stress row old: %d short %q, want Proven", n, short)
+	}
+	p := filepath.Join(repo, "std/evidence/zzcode/stress.md")
+	b, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(b), "commit: "+c1, "commit: deadbeef2", 1)), 0o644)
+	if short, n := releaseOwn([]string{"zzcode"}, ""); n != 0 {
+		t.Errorf("zzcode's stress row with a missing commit: %d short %q, want Proven", n, short)
+	}
+	// a failed stress row still counts against the module
+	os.WriteFile(p, []byte(strings.Replace(string(b), "result: pass", "result: fail", 1)), 0o644)
+	if short, n := releaseOwn([]string{"zzcode"}, ""); n != 1 || !strings.Contains(strings.Join(short["zzcode"], "; "), "stress.md result \"fail\"") {
+		t.Errorf("zzcode with a failed stress row: %d short %q, want the failed result", n, short)
+	}
 }
 
 func TestStripComments(t *testing.T) {

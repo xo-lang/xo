@@ -1,6 +1,6 @@
 # 0812: Stress reruns scale with the change
 
-Status: Accepted (owner, 2026-12-11, xw #851; drafted by xo-lang-2, task #1991). Amends 0616's stress kind and 0717.
+Status: Superseded by 0813 (owner, 2026-12-11, xw #852: a passing stress row never goes stale; stage 1's classifier stays as stdcov -depth-replay, a report). Was Accepted (owner, 2026-12-11, xw #851; drafted by xo-lang-2, task #1991).
 
 ## Context
 

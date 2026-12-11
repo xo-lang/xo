@@ -336,6 +336,10 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				why = append(why, "no "+rel)
 			case !evCounts(k, hdr):
 				why = append(why, fmt.Sprintf("%s result %q", rel, hdr["result"]))
+			case k == "stress":
+				// decision 0813 (owner, 2026-12-11): a passing stress row
+				// never goes stale (no code change, missing commit or
+				// minor cut makes it rerun)
 			case hdr["source"] != cur && hdr["commit"] != "" && !hasCommit(hdr["commit"]):
 				// task #1620: a commit this clone lacks is an error to fix
 				// (fetch it, or `stdproven landed` maps it to main), not a
