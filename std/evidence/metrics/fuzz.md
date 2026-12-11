@@ -12,6 +12,14 @@ ran: TestMetricsFuzz=1000000
 elapsed: 10403
 shards: 6
 
+Open (task #1949, lead 2026-12-11): not rerun to a fresh pass here. My batch 6 run of this
+harness hit seed 202, case 225, on llvm only (arm64 passed the same seed and case): a
+property failure in metrics_test.xo:907, the generated registry against client_golang's
+OpenMetrics and protobuf exposition. A backend divergence is a real bug, not a stale row,
+and it belongs to xo-lang-1 as xw #1959; the row above stays as it was until that is fixed
+and the harness rerun, so this row's commit is older than the batch's other metrics rows by
+design.
+
 Long fuzz evidence (decision 0616): every harness that names std/metrics, against Go's package, with fresh seeds of 5000 cases each.
 
 - TestMetricsFuzz seed 2: 5000 cases on arm64,llvm, 1m5s
