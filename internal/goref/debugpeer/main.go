@@ -221,13 +221,17 @@ func check(url, binary string, pid, secs int) error {
 	if err != nil {
 		return err
 	}
-	base, err := bias(pid, binary)
-	if err != nil {
-		return err
-	}
 	ef, err := elf.Open(binary)
 	if err != nil {
 		return err
+	}
+	// An ET_EXEC binary's pcs are already its vaddrs; a position
+	// independent one's are its vaddrs plus the load bias.
+	var base uint64
+	if ef.Type != elf.ET_EXEC {
+		if base, err = bias(pid, binary); err != nil {
+			return err
+		}
 	}
 	defer ef.Close()
 	d, err := ef.DWARF()
@@ -346,6 +350,10 @@ func check(url, binary string, pid, secs int) error {
 		locs++
 		frames++
 		got := nameAt(v)
+		if got == "xo_entry" {
+			// the profile's table names the entry main (prof.xo's resolve)
+			got = "main"
+		}
 		if got != want {
 			bad++
 			if len(problems) < 5 {
