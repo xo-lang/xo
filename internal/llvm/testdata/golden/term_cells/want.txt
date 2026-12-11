@@ -1,0 +1,21 @@
+exit 0
+--- stdout
+width 15.0.0 EastAsianNarrow EastAsianWide EastAsianAmbiguous EastAsianFullwidth EastAsianHalfwidth EastAsianAmbiguous 2
+3 3 3 3
+4 4 4 4
+2 2 2 2
+1 1 1 1
+2 2 2 2
+2 4 2 4
+clip 0: [] 0 0
+clip 3: [he…] 3 14
+clip 7: [hello …] 7 18
+clip 8: [hello  …] 8 19
+clip 9: [hello 世…] 9 21
+clip 10: [hello 世界] 10 21
+clip 20: [hello 世界] 10 21
+[ab..] [α…]
+[世x   ] [ab] Left
+[   世x] [ab] Right
+[ 世x  ] [ab] Center
+--- stderr

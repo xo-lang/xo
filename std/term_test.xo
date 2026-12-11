@@ -362,3 +362,52 @@ test "many typed lines stay linear (scaling guard: type_line)" uses clock {
 //   per-key callback; std's read_password takes no callback
 //   // go: TestMakeRawState  term.MakeRaw's *State round trip;
 //   std/pty.make_raw returns its own RawState
+
+test "cells counts terminal columns: escapes nothing, wide runes and emoji 2, marks 0 (decision 0811)" {
+  expect(cells("abc")) == 3
+  expect(cells("")) == 0
+  expect(cells("\u{1b}[1mab\u{1b}[0m")) == 2
+  expect(cells("\u{4E16}\u{754C}")) == 4
+  expect(cells("e\u{301}")) == 1
+  expect(cells("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}")) == 2
+  expect(cells("\u{3B1}")) == 1
+  expect(cells("\u{3B1}", ambiguous_wide: true)) == 2
+}
+
+test "clip cuts between clusters, keeps every escape and takes exactly cols columns" {
+  expect(clip("hello world", 8)) == "hello w…"
+  expect(clip("abc", 3)) == "abc"
+  expect(clip("abcd", 0)) == ""
+  // a wide rune that would straddle the edge goes, a space in its place
+  expect(clip("\u{4E16}\u{754C}\u{4F60}\u{597D}", 5)) == "\u{4E16}\u{754C}…"
+  expect(clip("\u{4E16}\u{754C}\u{4F60}\u{597D}", 6)) == "\u{4E16}\u{754C} …"
+  // an emoji ZWJ sequence and an accent are never split
+  expect(clip("ab\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}cd", 4)) == "ab …"
+  expect(clip("e\u{301}e\u{301}e\u{301}", 2)) == "e\u{301}…"
+  // the style still closes after the cut
+  expect(clip("\u{1b}[31mhello world\u{1b}[0m", 6)) == "\u{1b}[31mhello…\u{1b}[0m"
+  expect(clip("\u{1b}[1mab\u{1b}[0m\u{1b}[2mcdef\u{1b}[0m", 4)) == "\u{1b}[1mab\u{1b}[0m\u{1b}[2mc…\u{1b}[0m"
+  // a tail wider than cols is left out; any tail
+  expect(clip("abcd", 2, tail: "...")) == "ab"
+  expect(clip("abcdef", 5, tail: "..")) == "abc.."
+  expect(clip("abcdef", 3, tail: "")) == "abc"
+  for s in ["\u{4E16}\u{754C}\u{4F60}\u{597D}x", "ab\u{1F1E9}\u{1F1EA}cdef", "\u{1b}[31m\u{3042}\u{3044}\u{3046}\u{1b}[0m"] {
+    for cols in 1..9 {
+      let c = clip(s, cols)
+      if cells(s) > cols {
+        expect(cells(c)) == cols
+      } else {
+        expect(c) == s
+      }
+    }
+  }
+}
+
+test "pad fills to cols columns by align, counting wide runes as 2" {
+  expect(pad("ab", 5)) == "ab   "
+  expect(pad("ab", 5, align: Align.Right)) == "   ab"
+  expect(pad("ab", 5, align: Align.Center)) == " ab  "
+  expect(pad("\u{4E16}", 4)) == "\u{4E16}  "
+  expect(pad("\u{1b}[1mab\u{1b}[0m", 3)) == "\u{1b}[1mab\u{1b}[0m "
+  expect(pad("abcdef", 3)) == "abcdef"
+}

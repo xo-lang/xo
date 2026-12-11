@@ -3,7 +3,8 @@
 // github.com/rivo/uniseg v0.4.7 (Unicode 15.0.0, MIT license): the
 // graphemeCodePoints table (GraphemeBreakProperty.txt plus emoji-data.txt's
 // Extended_Pictographic) and the test cases of grapheme_test.go and
-// graphemebreak_test.go (GraphemeBreakTest.txt), read from the module's
+// graphemebreak_test.go (GraphemeBreakTest.txt), and the emojiPresentation
+// table cluster_width reads, from the module's
 // source since uniseg does not export them. Hangul syllables (LV and LVT,
 // 798 alternating ranges) are left out of the table: std/grapheme derives
 // them by arithmetic, and gengrapheme checks that the two agree.
@@ -87,6 +88,23 @@ func main() {
 		fmt.Fprintf(&b, "\\x%02x", c)
 	}
 	b.WriteString("\"\n")
+	// the Emoji_Presentation runes (cluster_width's 2 for an emoji)
+	var ep []byte
+	for _, e := range elements(parse(filepath.Join(dir, "emojipresentation.go")), "emojiPresentation") {
+		lit := e.(*ast.CompositeLit)
+		if name := lit.Elts[2].(*ast.Ident).Name; name != "prEmojiPresentation" {
+			fail("emojiPresentation: unknown property %s", name)
+		}
+		lo, hi := intLit(lit.Elts[0]), intLit(lit.Elts[1])
+		ep = append(ep, byte(lo), byte(lo>>8), byte(lo>>16), byte(hi), byte(hi>>8), byte(hi>>16))
+	}
+	fmt.Fprintf(&b, "\n/// The Emoji_Presentation runes (uniseg's emojiPresentation), %d ascending\n", len(ep)/6)
+	b.WriteString("/// ranges of 6 bytes: the first and last rune, 3 bytes each, little endian.\n")
+	b.WriteString("const EMOJI_PRES: Bytes = b\"")
+	for _, c := range ep {
+		fmt.Fprintf(&b, "\\x%02x", c)
+	}
+	b.WriteString("\"\n")
 	replace(filepath.Join(repo, "std", "grapheme.xo"), b.String())
 
 	// the test cases
@@ -134,9 +152,26 @@ func main() {
 			count++
 		}
 	}
+	t.WriteString("  ]\n}\n\n")
+	// the width cases (uniseg's StringWidth, EastAsianAmbiguousWidth 1)
+	t.WriteString("// From uniseg v0.4.7's width_test.go (widthTestCases): a string and its\n")
+	t.WriteString("// StringWidth.\n")
+	t.WriteString("fn width_cases() -> List[(Str, Int)] {\n  [\n")
+	wcount := 0
+	for _, e := range elements(parse(filepath.Join(dir, "width_test.go")), "widthTestCases") {
+		lit := e.(*ast.CompositeLit)
+		s, err := strconv.Unquote(lit.Elts[0].(*ast.BasicLit).Value)
+		check(err)
+		var p strings.Builder
+		for _, r := range s {
+			fmt.Fprintf(&p, "\\u{%X}", r)
+		}
+		fmt.Fprintf(&t, "    (\"%s\", %d),\n", p.String(), intLit(lit.Elts[1]))
+		wcount++
+	}
 	t.WriteString("  ]\n}\n")
 	replace(filepath.Join(repo, "std", "grapheme_test.xo"), t.String())
-	fmt.Printf("gengrapheme: %d ranges (%d bytes), %d Hangul syllables derived, %d test cases\n", n, len(recs), hangul, count)
+	fmt.Printf("gengrapheme: %d ranges (%d bytes), %d Hangul syllables derived, %d break cases, %d width cases\n", n, len(recs), hangul, count, wcount)
 }
 
 func parse(path string) *ast.File {

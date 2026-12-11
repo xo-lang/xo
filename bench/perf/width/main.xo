@@ -1,0 +1,65 @@
+// width: std/width against golang.org/x/text's width package (twin.go.txt):
+// width.lookup of every rune from U+0 to U+10FFFF but the surrogates, 4
+// times (`all`), or of a text's runes 20 times (`text`: 400000 runes, 3 in
+// 5 ASCII, the rest CJK, kana, Hangul, fullwidth forms, Greek and emoji);
+// `none` is the setup alone. Usage: `<program> none|all|text`. Prints
+// `<workload> <checksum>` (the sum of the kinds' indexes, Go's Kind order);
+// the twin prints the same.
+use std/width
+
+fn idx(k: width.Kind) -> Int {
+  match k {
+    width.Kind.Neutral => 0
+    width.Kind.EastAsianAmbiguous => 1
+    width.Kind.EastAsianWide => 2
+    width.Kind.EastAsianNarrow => 3
+    width.Kind.EastAsianFullwidth => 4
+    width.Kind.EastAsianHalfwidth => 5
+  }
+}
+
+fn text() -> List[Rune] {
+  var out: List[Rune] = []
+  var r = 1
+  for _ in 0..400000 {
+    r = (r * 1103515245 + 12345) % 2147483648
+    let k = (r >> 16) % 10
+    let c = if k < 6 {
+      32 + (r >> 8) % 95
+    } else if k < 7 {
+      0x4E00 + (r >> 8) % 20000
+    } else if k < 8 {
+      0x3041 + (r >> 8) % 86
+    } else if k < 9 {
+      [0xAC00 + (r >> 8) % 11172, 0xFF01 + (r >> 8) % 94, 0x391 + (r >> 8) % 25, 0x1F600 + (r >> 8) % 80][(r >> 4) % 4]
+    } else {
+      0xC0 + (r >> 8) % 400
+    }
+    out.push(Rune(c))
+  }
+  out
+}
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "none"
+  var n = 0
+  if w == "all" {
+    for _ in 0..4 {
+      n = 0
+      for c in 0..0x110000 {
+        if c < 0xD800 || c > 0xDFFF {
+          n += idx(width.lookup(Rune(c)))
+        }
+      }
+    }
+  } else if w == "text" {
+    let rs = text()
+    for _ in 0..20 {
+      n = 0
+      for c in rs {
+        n += idx(width.lookup(c))
+      }
+    }
+  }
+  os.stdio.println("${w} ${n}")
+}

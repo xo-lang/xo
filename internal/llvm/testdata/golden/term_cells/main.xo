@@ -1,0 +1,23 @@
+// std/term cells, clip and pad, std/grapheme's cluster_width and std/width
+// (decision 0811 stage 2): terminal columns of CJK, emoji, accents and
+// styled text, cut and padded without splitting a character, the same on
+// every backend.
+use std/term
+use std/grapheme
+use std/width
+
+fn main(os: Os) {
+  os.stdio.println("width ${width.unicode_version()} ${width.lookup('a')} ${width.lookup('\u{4E16}')} ${width.lookup('\u{3B1}')} ${width.lookup('\u{FF21}')} ${width.lookup('\u{FF71}')} ${width.lookup('\u{E9}')} ${width.kind_index(0x4E16)}")
+  for s in ["abc", "\u{4E16}\u{754C}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "e\u{301}", "\u{2764}\u{FE0F}", "\u{3B1}\u{3B2}"] {
+    os.stdio.println("${grapheme.cluster_width(s)} ${grapheme.cluster_width(s, ambiguous_wide: true)} ${term.cells(s)} ${term.cells(s, ambiguous_wide: true)}")
+  }
+  let styled = "\u{1b}[31mhello \u{4E16}\u{754C}\u{1b}[0m"
+  for cols in [0, 3, 7, 8, 9, 10, 20] {
+    let c = term.clip(styled, cols)
+    os.stdio.println("clip ${cols}: [${term.strip(c)}] ${term.cells(c)} ${c.len()}")
+  }
+  os.stdio.println("[${term.clip("abcdef", 4, tail: "..")}] [${term.clip("\u{3B1}\u{3B2}\u{3B3}", 4, ambiguous_wide: true)}]")
+  for a in [term.Align.Left, term.Align.Right, term.Align.Center] {
+    os.stdio.println("[${term.pad("\u{4E16}x", 6, align: a)}] [${term.pad("ab", 1, align: a, ambiguous_wide: true)}] ${a}")
+  }
+}

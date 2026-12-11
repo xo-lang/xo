@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- New (std/term, std/grapheme, std/width; decision 0811, task #1969): `term.cells`, `term.clip` and `term.pad` measure, cut and pad text in terminal columns without splitting a character or dropping a style (wide CJK and emoji 2 columns, combining marks 0, as Go TUIs count with rivo/uniseg); `grapheme.cluster_width`; std/width's `lookup`, the East Asian Width of a rune as golang.org/x/text/width.
 - Diagnostics (task #1965): when a closure passed to a generic call (`Mutex.with`, a scope's spawn) gets its error type from a `?` inside it, and that error type does not fit where the call's result goes (XO0202 at the outer `?`, XO0401 at a returned Result), the error now carries a note at the `?` inside the closure.
 - New (std/grapheme, decision 0811, task #1967): `grapheme.clusters(s)`, `count`, `next_break` and `is_break`, the extended grapheme clusters of UAX #29 (Unicode 15.0.0, ported from github.com/rivo/uniseg), so text is cut or counted by user-perceived character without splitting an accent, a flag or an emoji sequence.
 - Fix (std/http, task #1935): an HTTP/2 client connection shared by many streams no longer stalls every stream for the client's timeout when one stream starts reading its response body just after another queued frames to send (the body read's deadline erased the connection owner's wake-up).

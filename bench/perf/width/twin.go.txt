@@ -1,0 +1,60 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"golang.org/x/text/width"
+)
+
+func text() []rune {
+	var out []rune
+	r := 1
+	for i := 0; i < 400000; i++ {
+		r = (r*1103515245 + 12345) % 2147483648
+		k := (r >> 16) % 10
+		var c int
+		switch {
+		case k < 6:
+			c = 32 + (r>>8)%95
+		case k < 7:
+			c = 0x4E00 + (r>>8)%20000
+		case k < 8:
+			c = 0x3041 + (r>>8)%86
+		case k < 9:
+			c = []int{0xAC00 + (r>>8)%11172, 0xFF01 + (r>>8)%94, 0x391 + (r>>8)%25, 0x1F600 + (r>>8)%80}[(r>>4)%4]
+		default:
+			c = 0xC0 + (r>>8)%400
+		}
+		out = append(out, rune(c))
+	}
+	return out
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	n := 0
+	switch w {
+	case "all":
+		for i := 0; i < 4; i++ {
+			n = 0
+			for c := rune(0); c < 0x110000; c++ {
+				if c < 0xD800 || c > 0xDFFF {
+					n += int(width.LookupRune(c).Kind())
+				}
+			}
+		}
+	case "text":
+		rs := text()
+		for i := 0; i < 20; i++ {
+			n = 0
+			for _, c := range rs {
+				n += int(width.LookupRune(c).Kind())
+			}
+		}
+	}
+	fmt.Printf("%s %d\n", w, n)
+}

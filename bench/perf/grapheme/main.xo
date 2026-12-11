@@ -2,9 +2,10 @@
 // text of 400000 pieces (4 in 5 printable ASCII, the rest a letter and a
 // combining mark, a Hangul syllable, a run of Hangul jamo, a flag, an emoji
 // with a skin tone, a ZWJ family, and a CJK ideograph), its clusters
-// counted 20 times (`count`) or listed 5 times (`clusters`); `ascii` counts
-// pure ASCII 20 times; `none` is the setup alone. Usage: `<program>
-// none|ascii|count|clusters`. Prints `<workload> <checksum>` (the last
+// counted 20 times (`count`), listed 5 times (`clusters`), or measured in
+// terminal columns 20 times (`width`, cluster_width against uniseg's
+// StringWidth); `ascii` counts pure ASCII 20 times; `none` is the setup alone. Usage: `<program>
+// none|ascii|count|clusters|width`. Prints `<workload> <checksum>` (the last
 // count); the twin prints the same.
 use std/grapheme
 
@@ -51,6 +52,10 @@ fn main(os: Os) uses stdio, env {
   if w == "clusters" {
     for _ in 0..5 {
       n = grapheme.clusters(s).len()
+    }
+  } else if w == "width" {
+    for _ in 0..20 {
+      n = grapheme.cluster_width(s)
     }
   } else if w != "none" {
     for _ in 0..20 {

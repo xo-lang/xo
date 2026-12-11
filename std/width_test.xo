@@ -1,0 +1,49 @@
+// std/width's tests: runes of every kind as golang.org/x/text v0.43.0's
+// width.LookupRune gives them (EastAsianWidth.txt of Unicode 15.0.0), and the
+// table's shape (x/text's TestTables checks every rune against the UCD;
+// scripts/genwidth builds the table from LookupRune itself).
+
+test "a rune of each kind, as x/text's LookupRune" {
+  expect(lookup('a')) == Kind.EastAsianNarrow
+  expect(lookup(' ')) == Kind.EastAsianNarrow
+  expect(lookup('\u{0}')) == Kind.Neutral
+  expect(lookup('\u{7F}')) == Kind.Neutral
+  expect(lookup('\u{E9}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{A1}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{3B1}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{2500}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{4E00}')) == Kind.EastAsianWide
+  expect(lookup('\u{3042}')) == Kind.EastAsianWide
+  expect(lookup('\u{AC00}')) == Kind.EastAsianWide
+  expect(lookup('\u{1F600}')) == Kind.EastAsianWide
+  expect(lookup('\u{20000}')) == Kind.EastAsianWide
+  expect(lookup('\u{2FFFE}')) == Kind.EastAsianWide
+  expect(lookup('\u{FF21}')) == Kind.EastAsianFullwidth
+  expect(lookup('\u{3000}')) == Kind.EastAsianFullwidth
+  expect(lookup('\u{FF71}')) == Kind.EastAsianHalfwidth
+  expect(lookup('\u{20A9}')) == Kind.EastAsianHalfwidth
+  expect(lookup('\u{27E6}')) == Kind.EastAsianNarrow
+  expect(lookup('\u{10FFFD}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{10FFFF}')) == Kind.Neutral
+  expect(lookup('\u{E0100}')) == Kind.EastAsianAmbiguous
+  expect(lookup('\u{E0000}')) == Kind.Neutral
+}
+
+test "Kind prints as Go's Kind.String" {
+  expect("${Kind.EastAsianWide}") == "EastAsianWide"
+  expect("${Kind.Neutral}") == "Neutral"
+}
+
+test "the two-stage table: a block for each 256 runes, kinds 0 to 5" {
+  expect(BLOCK_IDX.len()) == 0x1100
+  expect(BLOCKS.len() % 128) == 0
+  for i in 0..BLOCK_IDX.len() {
+    expect(Int(BLOCK_IDX[i]) * 128 < BLOCKS.len()) == true
+  }
+  for i in 0..BLOCKS.len() {
+    expect(Int(BLOCKS[i]) & 15 <= 5 && Int(BLOCKS[i]) >> 4 <= 5) == true
+  }
+  expect(kind_index(0x110000)) == 0
+  expect(kind_index(-1)) == 0
+  expect(unicode_version()) == "15.0.0"
+}

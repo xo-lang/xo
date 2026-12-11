@@ -1,5 +1,19 @@
 # std/term changes
 
+## 2026-12-11: feature: cells, clip and pad measure text in terminal columns (decision 0811 stage 2, task #1969)
+
+- Kind: feature
+- Commit: this commit
+- Found by: xo-ai's feedback from Hxo's TUI (2026-12-11; decision 0811, owner xw #842): Hxo carried its own per-rune width and clip helpers, which split ZWJ sequences and flags
+- Go reference: github.com/rivo/uniseg v0.4.7 StringWidth (the column count Go TUIs use; Go's x/term has none)
+- Measured: no speed claim (std/grapheme's twin covers the measuring)
+- Test: three tests in std/term_test.xo (cells, clip at every width for wide, emoji and styled text, pad), the golden term_cells
+- Shipped in: not yet released
+
+`term.cells(s)` counts the columns s takes (escapes nothing, CJK and emoji 2, marks 0); `term.clip(s, cols, tail:
+"…")` cuts to cols columns between grapheme clusters, keeping every escape so a style still closes; `term.pad(s, cols,
+align:)` fills with spaces by `Align.Left`, `Right` or `Center`. `ambiguous_wide` counts East Asian Ambiguous runes as 2.
+
 ## 2026-12-08: test: TestReadLineProcessesDataWithEOF attached to the row that is it (task #1826)
 
 - Kind: test

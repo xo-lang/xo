@@ -7,6 +7,11 @@
 //
 // std/term on the native backends (decisions 0074 and 0162). std/rt's
 // term.go is the reference: the same rules and escape sequences.
+// cells, clip and pad measure text in terminal columns (decision 0811
+// stage 2): std/grapheme's clusters and widths, as Go programs measure
+// with github.com/rivo/uniseg.
+
+use std/grapheme
 
 /// Wraps text in ANSI styles when `on`, else returns it unchanged. Make
 /// one with `painter`; `Painter{on: false}` in tests.
@@ -110,6 +115,122 @@ fn strip_esc(s: Str) -> Str {
     }
   }
   out.freeze().to_str() ?? s
+}
+
+/// How pad places text in its cells.
+pub enum Align {
+  /// Text first, then spaces.
+  Left
+  /// Spaces first, then text.
+  Right
+  /// Spaces on both sides, the odd one on the right.
+  Center
+} derive Display
+
+/// The terminal columns s takes (uniseg's StringWidth): the escapes strip
+/// removes count nothing, and each grapheme cluster counts
+/// grapheme.cluster_width's 0, 1 or 2 (a wide CJK rune or emoji 2, a
+/// combining mark 0). `ambiguous_wide` counts East Asian Ambiguous runes as
+/// 2, as terminals in CJK locales show them.
+pub fn cells(s: Str, ambiguous_wide: Bool = false) -> Int {
+  if !s.contains_rune('\u{1b}') {
+    return grapheme.cluster_width(s, ambiguous_wide: ambiguous_wide)
+  }
+  grapheme.cluster_width(strip_esc(s), ambiguous_wide: ambiguous_wide)
+}
+
+/// s cut to at most cols columns, with tail at the end when it was cut: s
+/// itself when it fits. Every escape stays (a style still closes after the
+/// cut) and only text goes; the cut falls between grapheme clusters, so no
+/// character is split, and a wide cluster that would straddle the edge is
+/// left out with a space in its place, so a cut s takes exactly cols
+/// columns. A tail wider than cols is left out; cols at or under 0 gives "".
+pub fn clip(s: Str, cols: Int, tail: Str = "…", ambiguous_wide: Bool = false) -> Str {
+  if cols <= 0 {
+    return ""
+  }
+  if cells(s, ambiguous_wide: ambiguous_wide) <= cols {
+    return s
+  }
+  var t = tail
+  var tw = cells(tail, ambiguous_wide: ambiguous_wide)
+  if tw > cols {
+    t = ""
+    tw = 0
+  }
+  let budget = cols - tw
+  let b = s.bytes()
+  let n = b.len()
+  var out = StrBuilder.new()
+  var used = 0
+  var full = false
+  var i = 0
+  while i < n {
+    // the text up to the next escape, cluster by cluster
+    var k = i
+    while k < n && b[k] != 27 {
+      k += 1
+    }
+    if !full && k > i {
+      let run = s[i..k]
+      var at = 0
+      while at < run.len() {
+        let end = grapheme.next_break(run, at)
+        let c = run[at..end]
+        let w = grapheme.cluster_width(c, ambiguous_wide: ambiguous_wide)
+        if used + w > budget {
+          full = true
+          break
+        }
+        out.write(c)
+        used += w
+        at = end
+      }
+      if full {
+        out.write(" ".repeat(budget - used))
+        out.write(t)
+      }
+    }
+    if k >= n {
+      break
+    }
+    // the escape, kept whole (strip's rule: CSI to its final byte, else two bytes)
+    var j = k + 2
+    if k + 1 < n && b[k + 1] == 91 {
+      j = k + 2
+      while j < n && !(b[j] >= 64 && b[j] <= 126) {
+        j += 1
+      }
+      j += 1
+    }
+    if j > n {
+      j = n
+    }
+    out.write(s[k..j])
+    i = j
+  }
+  if !full {
+    // cells counted more than the text holds only when stripping joined
+    // clusters across an escape; the text fit, so the tail goes last
+    out.write(" ".repeat(budget - used))
+    out.write(t)
+  }
+  out.freeze()
+}
+
+/// s with spaces added to take cols columns (cells), placed by align; s
+/// itself when it already takes cols or more.
+pub fn pad(s: Str, cols: Int, align: Align = Align.Left, ambiguous_wide: Bool = false) -> Str {
+  let w = cells(s, ambiguous_wide: ambiguous_wide)
+  if w >= cols {
+    return s
+  }
+  let gap = cols - w
+  match align {
+    Align.Left => s + " ".repeat(gap)
+    Align.Right => " ".repeat(gap) + s
+    Align.Center => " ".repeat(gap / 2) + s + " ".repeat(gap - gap / 2)
+  }
 }
 
 fn sgr(p: Painter, code: Str, s: Str) -> Str {

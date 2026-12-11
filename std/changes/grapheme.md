@@ -1,5 +1,18 @@
 # std/grapheme changes
 
+## 2026-12-11: feature: cluster_width, terminal columns as uniseg's StringWidth (decision 0811 stage 2, task #1969)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0811 (owner xw #842)
+- Go reference: github.com/rivo/uniseg v0.4.7 width.go (runeWidth, StringWidth), grapheme.go (FirstGraphemeClusterInString's width), emojipresentation.go
+- Measured: bench/perf/grapheme `width` against uniseg.StringWidth, twincheck -time 5 on darwin/arm64 (a survey): 0.895 Xo / Go
+- Test: std/grapheme_test.xo: every case of uniseg's width_test.go (333) and edges (VS15, VS16, ambiguous_wide, U+2FFFE), the golden term_cells
+- Shipped in: not yet released
+
+`grapheme.cluster_width(c, ambiguous_wide: false)` gives the terminal columns of c, cluster by cluster, as uniseg's
+StringWidth: wide CJK and emoji 2, combining marks 0, Ambiguous runes 2 when `ambiguous_wide`.
+
 ## 2026-12-11: feature: UAX #29 grapheme clusters (decision 0811 stage 1, task #1967)
 
 - Kind: feature

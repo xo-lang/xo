@@ -72,3 +72,4 @@ std/ndarray
 std/mmap
 std/quant
 std/grapheme
+std/width

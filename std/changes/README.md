@@ -109,6 +109,7 @@ entries yet.
 - [gguf.md](gguf.md): std/gguf (spec/std.md 95)
 - [proctree.md](proctree.md): std/proctree (spec/std.md 96)
 - [grapheme.md](grapheme.md): std/grapheme (spec/std.md 101)
+- [width.md](width.md): std/width (spec/std.md 102)
 - [ndarray.md](ndarray.md): std/ndarray (spec/std.md 97)
 - [simd.md](simd.md): std/simd (spec/std.md 98)
 - [mmap.md](mmap.md): std/mmap (spec/std.md 99)
