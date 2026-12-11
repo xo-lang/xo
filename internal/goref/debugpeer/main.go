@@ -235,6 +235,7 @@ func check(url, binary string, pid, secs int) error {
 		return err
 	}
 	var sub []region
+	var cus []*dwarf.Entry
 	dr := d.Reader()
 	for {
 		e, err := dr.Next()
@@ -243,6 +244,10 @@ func check(url, binary string, pid, secs int) error {
 		}
 		if e == nil {
 			break
+		}
+		if e.Tag == dwarf.TagCompileUnit {
+			cus = append(cus, e)
+			continue
 		}
 		if e.Tag != dwarf.TagSubprogram {
 			continue
@@ -261,9 +266,22 @@ func check(url, binary string, pid, secs int) error {
 	sort.Slice(sub, func(i, j int) bool { return sub[i].low < sub[j].low })
 	syms, _ := ef.Symbols()
 	sort.Slice(syms, func(i, j int) bool { return syms[i].Value < syms[j].Value })
-	lr, err := d.LineReader(nil)
-	if err != nil {
-		return err
+	// Go's debug/dwarf panics on LineReader(nil) for this binary (a nil
+	// entry in its first unit), so each unit gets its own reader, kept
+	// with the unit's ranges: a pc's line entry comes from its unit.
+	type lunit struct {
+		rngs [][2]uint64
+		lr   *dwarf.LineReader
+	}
+	var lines []lunit
+	for _, cu := range cus {
+		rngs, err := d.Ranges(cu)
+		if err != nil || len(rngs) == 0 {
+			continue
+		}
+		if lr := lineReader(d, cu); lr != nil {
+			lines = append(lines, lunit{rngs: rngs, lr: lr})
+		}
 	}
 
 	subAt := func(pc uint64) string {
@@ -298,11 +316,18 @@ func check(url, binary string, pid, secs int) error {
 		return symAt(pc)
 	}
 	lineAt := func(pc uint64) (string, uint64, bool) {
-		var e dwarf.LineEntry
-		if err := lr.SeekPC(pc-1, &e); err != nil {
-			return "", 0, false
+		for _, u := range lines {
+			for _, r := range u.rngs {
+				if r[0] <= pc && pc < r[1] {
+					var e dwarf.LineEntry
+					if err := u.lr.SeekPC(pc-1, &e); err != nil {
+						return "", 0, false
+					}
+					return filepath.Base(e.File.Name), uint64(e.Line), true
+				}
+			}
 		}
-		return filepath.Base(e.File.Name), uint64(e.Line), true
+		return "", 0, false
 	}
 
 	var locs, frames, bad int
@@ -354,9 +379,14 @@ func check(url, binary string, pid, secs int) error {
 	return nil
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
+// lineReader is d.LineReader(cu), None for a unit Go's reader cannot
+// read: a panic there is a fact about the reader, not the profile.
+func lineReader(d *dwarf.Data, cu *dwarf.Entry) (lr *dwarf.LineReader) {
+	defer func() {
+		if recover() != nil {
+			lr = nil
+		}
+	}()
+	lr, _ = d.LineReader(cu)
+	return lr
 }
