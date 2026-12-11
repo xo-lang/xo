@@ -110,6 +110,13 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   /tmp/off.* job body) with backend 4 and testbin 2 GB
   (OFF_PRUNE_XO_CAPS; the newest /work/seed xo, or OFF_PRUNE_XO), logged
   as `xoprune` lines in prune.log (task #1934). Last verified: 2026-12-10.
+  Every job's prune also removes top-level /tmp entries of the job's
+  user idle 24 hours, of any name (`tmp_old`; kept: one a live process
+  holds open, works in or names, lock files), and, when no other job is
+  live, runs `git gc --prune=now` on ~/xo-ci/priv and /work/priv under
+  the repository's lockdir, at most once a day (`priv_gc`; logged as
+  `tmpold` and `privgc` lines). Host 2's container layer, 2026-12-10:
+  /tmp 1.8 GB (1.7 GB over a day old), ~/xo-ci/priv/.git 3.6 GB.
   On hosts 3 and 4 (containers on the Mac) ~/.cache/xo and /tmp live in
   the container's writable layer, on the same Docker VM disk as /work, so
   /work's free space counts them: `docker system df` showed 73.5 and
