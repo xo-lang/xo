@@ -1,0 +1,172 @@
+// grapheme stress program (decision 0616 section 2, ADR 0811): 64 tasks,
+// each looping until the minute limit, join 48 pieces chosen from its own
+// seed (ASCII, combining marks, an emoji with a skin tone, a ZWJ family, a
+// flag pair, Hangul syllables and jamo, a CJK ideograph, CR LF, an
+// ambiguous-width letter), each one cluster that breaks before any other
+// piece, then check clusters, count, next_break's walk, is_break at
+// every boundary and inside the first multi-byte piece, and each piece's
+// cluster_width (narrow and wide ambiguous) against the table. A
+// background task samples the resident set every 10 s (Linux
+// /proc/self/status). Pass: no mismatch, no fault, and the resident set
+// at the end within 10% or 4 MB of its sample at minute 15.
+//
+//   main [MINUTES (30)] [TASKS (64)]
+use std/grapheme
+
+/// The pieces: (text, width with ambiguous narrow, width with ambiguous
+/// wide). Each is one extended grapheme cluster, and none joins the next.
+const PIECES: List[(Str, Int, Int)] = [
+  ("a", 1, 1),
+  ("Z", 1, 1),
+  ("e\u{301}", 1, 1),
+  ("x\u{308}\u{301}", 1, 1),
+  ("\u{E9}", 1, 2),
+  ("\u{3B1}", 1, 2),
+  ("\u{1F44D}\u{1F3FD}", 2, 2),
+  ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", 2, 2),
+  ("\u{1F1E9}\u{1F1EA}", 2, 2),
+  ("\u{AC00}", 2, 2),
+  ("\u{1100}\u{1161}\u{11A8}", 2, 2),
+  ("\u{5BB6}", 2, 2),
+  ("\r\n", 0, 0),
+  ("\u{FF21}", 2, 2),
+]
+
+/// One iteration from seed i: the checks done, or the first mismatch.
+fn pass(i: Int) -> Int ! Str {
+  var want: List[Str] = []
+  var w_narrow = 0
+  var w_wide = 0
+  var x = (i % 2147483648) * 7919 % 2147483648 + 1
+  for _ in 0..48 {
+    x = (x * 1103515245 + 12345) % 2147483648
+    let (p, n, w) = PIECES[x % PIECES.len()]
+    want.push(p)
+    w_narrow += n
+    w_wide += w
+  }
+  let s = want.join("")
+  let got = grapheme.clusters(s)
+  if got != want {
+    return Err("seed ${i}: clusters gave ${got.len()} pieces, want ${want.len()}")
+  }
+  if grapheme.count(s) != want.len() {
+    return Err("seed ${i}: count ${grapheme.count(s)}, want ${want.len()}")
+  }
+  var at = 0
+  var gn = 0
+  var gw = 0
+  for p in want {
+    let next = grapheme.next_break(s, at)
+    if next != at + p.len() {
+      return Err("seed ${i}: next_break(${at}) = ${next}, want ${at + p.len()}")
+    }
+    if !grapheme.is_break(s, at) {
+      return Err("seed ${i}: no break at ${at}")
+    }
+    if p.len() > 1 && grapheme.is_break(s, at + 1) {
+      return Err("seed ${i}: a break inside ${p.len()}-byte piece at ${at + 1}")
+    }
+    gn += grapheme.cluster_width(p)
+    gw += grapheme.cluster_width(p, ambiguous_wide: true)
+    at = next
+  }
+  if at != s.len() || grapheme.next_break(s, at) != s.len() {
+    return Err("seed ${i}: the walk ended at ${at} of ${s.len()}")
+  }
+  if gn != w_narrow || gw != w_wide {
+    return Err("seed ${i}: widths ${gn}/${gw}, want ${w_narrow}/${w_wide}")
+  }
+  0
+}
+
+/// The resident set in KiB (VmRSS), or 0 where /proc is not there.
+fn rss_kib(os: Os) -> Int {
+  // stdproven sets XO_STRESS_CHECK=1 for the --check=all run, whose leak
+  // report judges memory there: the resident set is not sampled
+  if (os.env.get("XO_STRESS_CHECK") ?? "") == "1" { return 0 }
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
+  let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 64 } else { 64 }
+  let clock = os.clock
+  let start = clock.now()
+  let end = start + Duration.from_secs(Float(minutes * 60))
+  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }   // decision 0717: minute 15 of a 30 minute run
+  let mark = start + Duration.from_secs(Float(mark_s))
+  let none_yet: List[Int] = []
+  let samples = Mutex.new((none_yet, 0))   // (every rss after the mark, peak)
+  let ops = scope s {
+    s.spawn_background(fn() {
+      var marked = false
+      while true {
+        clock.sleep(10s)
+        let r = rss_kib(os)
+        let now_marked = !marked && clock.now() >= mark
+        let after_mark = marked || now_marked
+        samples.with(fn(var t) {
+          var (m, p) = t
+          if after_mark && r > 0 { m.push(r) }
+          t = (m, if r > p { r } else { p })
+        })
+        if clock.now() >= mark {
+          marked = true
+        }
+      }
+    })
+    var hs: List[Task[Int, Str]] = []
+    for t in 0..tasks {
+      hs.push(s.spawn(fn() -> Int ! Str {
+        var n = 0
+        var i = t * 1000003
+        while clock.now() < end {
+          pass(i)?
+          n += 1
+          i += 1
+        }
+        n
+      }))
+    }
+    var total = 0
+    for h in hs {
+      total += h.await.map_err(fn(e) { "a task: ${e}" })?
+    }
+    total
+  }
+  let (rss_after, peak) = samples.with_read(fn(t) { t })
+  let (at_mark, last) = rss_medians(rss_after)
+  let growth = if at_mark > 0 { Float(last - at_mark) * 100.0 / Float(at_mark) } else { 0.0 }
+  let mem = if at_mark > 0 { "rss ${at_mark / 1024} MB at the mark (median of minutes ${mark_s / 60} to ${mark_s / 60 + 2}), ${last / 1024} MB at the end (median of the last 3 minutes; ${growth.round()}%), peak ${peak / 1024} MB" } else { "rss not sampled" }
+  let ok = at_mark == 0 || growth < 10.0 || last - at_mark < 4096
+  os.stdio.println("grapheme stress: ${ops} operations by ${tasks} tasks in ${minutes} min, 0 mismatches, ${mem}, ${if ok { "pass" } else { "FAIL (memory grew)" }}")
+  if !ok {
+    return Err("memory grew ${growth}%")
+  }
+}
+
+/// The resident set early and late, in KiB (decisions 0616 and 0717): the
+/// median of the samples in the 2 minutes after the mark and the median
+/// of the last 3 minutes' samples; a short run takes a third of its
+/// samples each. (0, 0) when none.
+fn rss_medians(xs: List[Int]) -> (Int, Int) {
+  if xs.is_empty() {
+    return (0, 0)
+  }
+  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
+  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
+  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
+}
+
+fn rss_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}
