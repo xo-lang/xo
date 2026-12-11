@@ -2,4 +2,4 @@ exit 70
 --- stdout
 ok 1684234849
 --- stderr
-fault: Region: 4294967296 bytes at 0 are outside a region of 8 at std/region.xo:231:5
+fault: Region: 4294967296 bytes at 0 are outside a region of 8 at std/region.xo:304:5

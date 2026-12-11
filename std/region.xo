@@ -30,6 +30,10 @@ pub struct Region {
   chunks: List[Bytes]
   base: Int
   size: Int
+  // r's bytes from base to the end of its first piece (all of r when it
+  // lies in one): the accessors' read there is one comparison and the
+  // load, not the piece's lookup (task #1950)
+  head: Bytes
 }
 
 /// The whole file at path as a Region.
@@ -45,7 +49,18 @@ pub fn map(fs: Fs, path: Str) -> Region ! FsErr uses fs.read {
     chunks.push(read_mapped_at(fs, path, at, n)?)
     at = at + n
   }
-  Ok(Region{chunks: chunks, base: 0, size: info.size})
+  Ok(Region{chunks: chunks, base: 0, size: info.size, head: head_of(chunks, 0, info.size)})
+}
+
+// The bytes from base (size of them, at most) to the end of base's piece.
+fn head_of(chunks: List[Bytes], base: Int, size: Int) -> Bytes {
+  if size == 0 {
+    return b""
+  }
+  let b = chunks[base >> SHIFT]
+  let o = base & MASK
+  let end = if b.len() - o < size { b.len() } else { o + size }
+  b[o..end]
 }
 
 /// The number of bytes.
@@ -55,7 +70,7 @@ pub fn (r: Region) len() -> Int { r.size }
 /// outside r.
 pub fn (r: Region) slice(offset: Int, n: Int) -> Region {
   r.check(offset, n)
-  Region{chunks: r.chunks, base: r.base + offset, size: n}
+  Region{chunks: r.chunks, base: r.base + offset, size: n, head: head_of(r.chunks, r.base + offset, n)}
 }
 
 /// The n bytes at offset: a view of the mapping when they lie in one
@@ -98,6 +113,10 @@ pub fn (r: Region) view[T: Packed](offset: Int, count: Int) -> View[T] {
 
 /// The byte at i. A fault outside r.
 pub fn (r: Region) u8(i: Int) -> UInt8 {
+  let h = r.head
+  if i >= 0 && i < h.len() {
+    return h[i]
+  }
   r.check(i, 1)
   // the accessors' size - w and base + i cannot overflow (a size is not
   // negative, i is checked below it, and base + size is an offset in the
@@ -109,6 +128,15 @@ pub fn (r: Region) u8(i: Int) -> UInt8 {
 /// The little endian unsigned 16 bit value at byte i (unaligned). A
 /// fault outside r. u32_le, u64_le, i32_le, f32_le and f64_le likewise.
 pub fn (r: Region) u16_le(i: Int) -> Int {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(2) {
+    return Int(h[i]) | Int(h[i + 1]) << 8
+  }
+  r.u16_le_far(i)
+}
+
+// u16_le's value past r's first piece, or its fault outside r.
+fn (r: Region) u16_le_far(i: Int) -> Int {
   if i >= 0 && i <= r.size.wrapping_sub(2) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK
@@ -127,6 +155,15 @@ fn (r: Region) u16_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) u32_le(i: Int) -> Int {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(4) {
+    return Int(h[i]) | Int(h[i + 1]) << 8 | Int(h[i + 2]) << 16 | Int(h[i + 3]) << 24
+  }
+  r.u32_le_far(i)
+}
+
+// u32_le's value past r's first piece, or its fault outside r.
+fn (r: Region) u32_le_far(i: Int) -> Int {
   if i >= 0 && i <= r.size.wrapping_sub(4) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK
@@ -146,6 +183,15 @@ fn (r: Region) u32_le_slow(i: Int) -> Int {
 
 /// The 64 bits at byte i as an Int (a value from 2^63 up is negative).
 pub fn (r: Region) u64_le(i: Int) -> Int {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(8) {
+    return Int(h[i]) | Int(h[i + 1]) << 8 | Int(h[i + 2]) << 16 | Int(h[i + 3]) << 24 | Int(h[i + 4]) << 32 | Int(h[i + 5]) << 40 | Int(h[i + 6]) << 48 | Int(h[i + 7]).wrapping_shl(56)
+  }
+  r.u64_le_far(i)
+}
+
+// u64_le's value past r's first piece, or its fault outside r.
+fn (r: Region) u64_le_far(i: Int) -> Int {
   if i >= 0 && i <= r.size.wrapping_sub(8) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK
@@ -164,6 +210,15 @@ fn (r: Region) u64_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) i32_le(i: Int) -> Int {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(4) {
+    return signed32(Int(h[i]) | Int(h[i + 1]) << 8 | Int(h[i + 2]) << 16 | Int(h[i + 3]) << 24)
+  }
+  r.i32_le_far(i)
+}
+
+// i32_le's value past r's first piece, or its fault outside r.
+fn (r: Region) i32_le_far(i: Int) -> Int {
   if i >= 0 && i <= r.size.wrapping_sub(4) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK
@@ -182,6 +237,15 @@ fn (r: Region) i32_le_slow(i: Int) -> Int {
 }
 
 pub fn (r: Region) f32_le(i: Int) -> Float32 {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(4) {
+    return Float32.from_bits(UInt32(Int(h[i]) | Int(h[i + 1]) << 8 | Int(h[i + 2]) << 16 | Int(h[i + 3]) << 24))
+  }
+  r.f32_le_far(i)
+}
+
+// f32_le's value past r's first piece, or its fault outside r.
+fn (r: Region) f32_le_far(i: Int) -> Float32 {
   if i >= 0 && i <= r.size.wrapping_sub(4) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK
@@ -200,6 +264,15 @@ fn (r: Region) f32_le_slow(i: Int) -> Float32 {
 }
 
 pub fn (r: Region) f64_le(i: Int) -> Float {
+  let h = r.head
+  if i >= 0 && i <= h.len().wrapping_sub(8) {
+    return Float.from_bits(Int(h[i]) | Int(h[i + 1]) << 8 | Int(h[i + 2]) << 16 | Int(h[i + 3]) << 24 | Int(h[i + 4]) << 32 | Int(h[i + 5]) << 40 | Int(h[i + 6]) << 48 | Int(h[i + 7]).wrapping_shl(56))
+  }
+  r.f64_le_far(i)
+}
+
+// f64_le's value past r's first piece, or its fault outside r.
+fn (r: Region) f64_le_far(i: Int) -> Float {
   if i >= 0 && i <= r.size.wrapping_sub(8) {
     let at = r.base.wrapping_add(i)
     let o = at & MASK

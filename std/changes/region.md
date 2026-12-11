@@ -1,5 +1,16 @@
 # std/region changes
 
+## 2026-12-10: perf: a read in a Region's first piece is one comparison and the load (task #1950)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1950 (std/evidence/region/perf.md at 41220e53c: bench/perf/region scalar 1.053 and 1.056 of Go on linux/amd64 in two 30-round runs, bar 1.05)
+- Go reference: encoding/binary's LittleEndian getters over a mapped []byte (the twin)
+- Change: a Region keeps its bytes from its start to the end of its first mapped piece (all of it for a file under 1 GiB); `u8` and `u16_le` to `f64_le` read there after one comparison, where each read looked up its piece (a bound, the piece's index and its own bound, two loads and the address). A read past the first piece takes the old path.
+- Measured: linux/amd64 `xo bench --ab` of bench/perf/region scalar (base a331eadd03 against this change): wall_ms 121.1 to 111.0, B/A 0.916 (95% interval 0.909 to 0.926), stopped early after 24 of 32 rounds; max_rss_kb unchanged (B/A 1.0)
+- Test: std/region's tests; bench/perf/region's checksums match its Go twin on every workload; test/codegen/regionread
+- Shipped in: not yet released
+
 ## 2026-12-10: perf: the readers' bounds test and address carry no overflow branch (task #1888)
 
 - Kind: perf
