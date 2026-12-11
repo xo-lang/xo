@@ -769,8 +769,12 @@ test "pid_from_file and pid_collector (NewPidFileFn, ProcessCollectorOpts.PidFn)
       expect(pc.start_ms.get() > 1000000000000) == true
       expect(r.text().contains("child_process_resident_memory_bytes ${num(Float(pc.rss.get()))}\n")) == true
     }
-    // elsewhere there is no /proc
-    Err(e) => expect(e.msg.starts_with("process metrics need /proc/")) == true
+    // elsewhere an error that names the platform, not a missing /proc
+    // file (GitHub xo-lang/xo#12)
+    Err(e) => {
+      expect(target.os == TargetOs.Linux) == false
+      expect(e.msg) == "process metrics of another process are supported only on Linux"
+    }
   }
 }
 

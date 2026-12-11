@@ -1908,6 +1908,9 @@ pub fn pid_from_file(fs: Fs, path: Str) -> Int ! MetricsErr uses fs.read {
   }
 }
 
+/// PidCollector.update's error on a system other than Linux.
+const PID_UNSUPPORTED: Str = "process metrics of another process are supported only on Linux"
+
 /// Another process's metrics read from /proc (client_golang's process
 /// collector with ProcessCollectorOpts.PidFn, through procfs; Linux only):
 /// `process_cpu_seconds_total`, `process_resident_memory_bytes`,
@@ -1935,9 +1938,14 @@ pub fn (r: Registry) pid_collector(namespace: Str = "") -> PidCollector {
 }
 
 /// Reads /proc/PID/stat, /proc/PID/status and /proc/stat for the next
-/// scrapes. Without /proc (an OS other than Linux) or for a pid with no
-/// process, an error, and the values stay as they were.
+/// scrapes. On a system other than Linux the error "process metrics of
+/// another process are supported only on Linux" (GitHub xo-lang/xo#12:
+/// Windows got a missing-file error for /proc/PID/stat); for a pid with
+/// no process, an error naming the file; the values stay as they were.
 pub fn (pc: PidCollector) update(fs: Fs, pid: Int) -> () ! MetricsErr uses fs.read {
+  if target.os != TargetOs.Linux {
+    return Err(MetricsErr{msg: PID_UNSUPPORTED})
+  }
   let stat = proc_text(fs, "/proc/${pid}/stat")?
   let status = proc_text(fs, "/proc/${pid}/status")?
   let boot = proc_text(fs, "/proc/stat")?

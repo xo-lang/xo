@@ -9768,7 +9768,8 @@ fn (r: Registry) middleware(clock: Clock, label: fn(http.Request) -> Str) -> fn(
 - `pid_collector(namespace = "") -> PidCollector` exports another
   process's `process_cpu_seconds_total`, resident and virtual memory and
   start time, read from /proc by `update(fs, pid) -> () ! MetricsErr`
-  (Linux only; elsewhere an error, as client_golang's procfs).
+  (Linux only; elsewhere the error "process metrics of another process
+  are supported only on Linux", as client_golang's procfs).
   `pid_from_file(fs, path) -> Int ! MetricsErr` reads a pid file
   (NewPidFileFn).
 - `protobuf(now: Time? = None) -> Bytes` is the delimited protobuf

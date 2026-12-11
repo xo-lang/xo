@@ -1,5 +1,15 @@
 # std/metrics changes
 
+## 2026-12-10: fix: PidCollector.update on a system other than Linux says the platform is unsupported (GitHub xo-lang/xo#12)
+
+- Kind: fix
+- Commit: this push
+- Found by: GitHub xo-lang/xo#12 (outside reporter, reading the collector on Windows)
+- Go reference: client_golang's process collector for another pid reads procfs, Linux only
+- Change: update returned a file error for /proc/PID/stat on Windows and macOS; it now returns "process metrics of another process are supported only on Linux" there, without touching the file system
+- Test: std/metrics_test.xo "pid_from_file and pid_collector" and the stdtest corpus collectors_test.xo expect the message: both fail at the base on the Mac and pass
+- Shipped in: not yet released
+
 ## 2026-12-08: test: the 65 cite-only tests are named in the corpus header (task #1779)
 
 - Kind: test

@@ -64,6 +64,6 @@ test "pid_collector reads /proc where there is one (ProcessCollectorOpts.PidFn)"
   let pc = r.pid_collector(namespace: "child")
   match pc.update(os.fs, os.proc.pid()) {
     Ok(_) => expect(r.text().contains("child_process_resident_memory_bytes ${pc.rss.get()}\n")) == true
-    Err(e) => expect(e.msg.starts_with("process metrics need /proc/")) == true
+    Err(e) => expect(e.msg) == "process metrics of another process are supported only on Linux"
   }
 }
