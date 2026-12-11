@@ -78,18 +78,24 @@ func TestWasmStdTests(t *testing.T) {
 			if total == 0 {
 				t.Fatalf("--std-module=%s ran no tests on arm64\n%s", c.mod, native)
 			}
-			var want string
+			// arm64's own skips (a test that uses clock, fs or net without
+			// --real, task #1896: the scaling guards of task #874 and
+			// prelude's net rows of task #1788) are wasm's too, and the
+			// listed wasm skips come on top of them
+			var want []string
 			switch {
 			case c.all:
-				want = fmt.Sprintf("skipped (%d wasm: %s)", total, c.reason)
+				want = []string{fmt.Sprintf("skipped (%d wasm: %s)", total, c.reason)}
 			case c.skip > 0:
-				want = fmt.Sprintf("ok: %d passed, 0 failed, %d skipped (%d wasm: %s", total-c.skip, c.skip, c.skip, c.reason)
+				want = []string{fmt.Sprintf("ok: %d passed, 0 failed, %d skipped (", passed-c.skip, nskip+c.skip), fmt.Sprintf("%d wasm: %s", c.skip, c.reason)}
 			default:
-				want = fmt.Sprintf("ok: %d passed, 0 failed, 0 skipped", total)
+				want = []string{fmt.Sprintf("ok: %d passed, 0 failed, %d skipped", passed, nskip)}
 			}
 			got := run("wasm", "XO_TEST_EXEC="+node+" --no-warnings "+runner)
-			if !strings.Contains(got, want) {
-				t.Errorf("xo test --backend=wasm --std-module=%s (arm64 ran %d):\n%s\nwant a line with %q", c.mod, total, got, want)
+			for _, w := range want {
+				if !strings.Contains(got, w) {
+					t.Errorf("xo test --backend=wasm --std-module=%s (arm64 passed %d, skipped %d):\n%s\nwant a line with %q", c.mod, passed, nskip, got, w)
+				}
 			}
 		})
 	}
