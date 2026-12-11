@@ -39,6 +39,17 @@ The builder no longer faults on it. `Builder.untyped` (ssa/build.xo):
 - sends a module the check cache skipped to the driver's full recheck
   (`skip_src`).
 
+Since the cause is unknown, the guard covers every kind the checker
+always types (expr_at's `typed_kind`). They are tuples, lists, maps, sets,
+struct literals, unary and binary operators, calls, index, `?`, `if` and
+`match`. A probe over compiler/xo and std's json, grpc, regexp, sql and
+yaml tests (XO_FE_CACHE=off, 2026-12-11) found expressions lowered with no
+record only among names, literals, parentheses and selectors. On a front
+end cache miss, the message names the body's cache key (closure: its
+function). Before the guard, a planted call or struct literal with no
+record built silently with the unit type, a miscompile rather than a
+fault.
+
 compiler/ssa/untyped_test.xo plants the state by dropping the checker's
 records of one tuple. Next time, keep the user cache
 (`~/Library/Caches/xo`) before rebuilding: the chk/ and fe/ entries named

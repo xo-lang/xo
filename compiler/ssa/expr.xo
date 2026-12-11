@@ -222,7 +222,22 @@ fn (var b: Builder) expr(e: Expr) -> Int {
   v
 }
 
+/// Whether the checker records a type for every e of this kind that it
+/// checked (task #1973). Measured 2026-12-11 over compiler/xo and std's
+/// json, grpc, regexp, sql and yaml tests with XO_FE_CACHE=off: the
+/// expressions lowered with no record were names, literals, parentheses
+/// and selectors only.
+fn typed_kind(e: Expr) -> Bool {
+  e is TupleExpr(..) | ListLit(..) | MapLit(..) | SetLit(..) | StructLit(..) | UnaryExpr(..) | BinaryExpr(..) | CallExpr(..) | IndexExpr(..) | TryExpr(..) | IfExpr(..) | MatchExpr(..)
+}
+
 fn (var b: Builder) expr_at(e: Expr) -> Int {
+  // a value the checker always types (a name, a literal, a parenthesis or
+  // a selector may have no record of its own: those are not checked
+  // here) with no record of the checker's (task #1973)
+  if typed_kind(e) && b.c.type_in(b.s.file, e) < 0 && b.c.nat_in(b.s.file, e) < 0 {
+    return b.untyped(e, b.unit_t())
+  }
   match e {
     ParenExpr(x: x, ..) => return b.expr(x)
     IntLit(value: value, ..) => {

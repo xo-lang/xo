@@ -393,6 +393,9 @@ pub struct Builder {
   /// which a body was built from source (check_lazy): the driver checks
   /// them in full and builds again (XO_CHK_CACHE=auto)
   pub skip_src: Map[Int, Bool] = {}
+  /// The front end cache key of the body run_job_fe is building fresh
+  /// (its miss), for XO1202's message (task #1973); empty otherwise.
+  pub fe_job_key: Str = ""
   /// The check errors of the native module bodies checked as they were
   /// built (check_lazy), reported as themselves, not as XO1201 (2026-10-20
   /// poll: an XO0605 in std/native read as "not available without a
@@ -2394,7 +2397,9 @@ fn (var b: Builder) run_job_fe(j: Job) {
       // the runtime's lazy check before the recording (a hit skips it)
       b.check_lazy(fo)
       let r = b.fe_begin(fi)
+      b.fe_job_key = key
       b.run_job0(j)
+      b.fe_job_key = ""
       // a body that does not parse (check.force_body) gets no entry: a
       // hit would skip check_lazy, which reports its syntax errors
       let eo = if b.c.lazy_bad.contains(fo) { None } else { b.fe_entry(r, fi) }
@@ -2449,7 +2454,9 @@ fn (var b: Builder) run_job_fe(j: Job) {
       // generic instance (fe skip.gen, bench/perf/http's Mutex.with calls)
       // never skipped its check (cache chk 0/1, 2026-10-23)
       let r = b.fe_begin(cf)
+      b.fe_job_key = "closure ${b.m.funcs[cf].name}"
       b.run_job0(j)
+      b.fe_job_key = ""
       match b.fe_entry(r, cf) {
         Some(e) => b.fe.clos_rec[cf] = (e, b.fe_made_closures())
         None => {
@@ -2576,7 +2583,7 @@ fn (var b: Builder) skip_body(what: Str) {
 }
 
 /// An expression the checker recorded no type for, met by the build
-/// (task #1973: a tuple literal of std/grapheme's `rules`, lowered from
+/// (expr_at's typed_kind; task #1973: a tuple literal of std/grapheme's `rules`, lowered from
 /// source on a front end cache build, faulted on its type's missing
 /// elements). The build stops with XO1202 at its position, a compiler bug
 /// to report, and the function is left unbuilt; a body of a module the
@@ -2594,7 +2601,10 @@ fn (var b: Builder) untyped(e: Expr, t: Int) -> Int {
   if !b.lazy_seen.contains(k) {
     b.lazy_seen[k] = true
     let name = if fo >= 0 { b.c.display_name(fo) } else { "a declaration" }
-    b.lazy_diags.push(check.Diag{code: "XO1202", file: file, line: sp.start.line, col: sp.start.col, end_line: sp.end.line, end_col: sp.end.col, message: "internal compiler error: the checker recorded no type for this expression in ${name}, which the native build needs (a compiler bug; please report it)"})
+    // the front end cache key of the body built fresh, to trace the next
+    // one (its chk and fe entries in the user cache)
+    let fk = if b.fe_job_key.is_empty() { "" } else { " (front end cache key ${b.fe_job_key})" }
+    b.lazy_diags.push(check.Diag{code: "XO1202", file: file, line: sp.start.line, col: sp.start.col, end_line: sp.end.line, end_col: sp.end.col, message: "internal compiler error: the checker recorded no type for this expression in ${name}${fk}, which the native build needs (a compiler bug; please report it)"})
   }
   b.skip_body("an expression with no checker type")
   b.undef(t)

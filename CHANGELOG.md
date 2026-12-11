@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (task #1973, follow-up): XO1202 covers every expression kind the checker always types (calls, struct, list, map and set literals, operators, index, `?`, `if`, `match`), not only tuples; without a record a call or struct literal built silently with the wrong type. The message names the body's front end cache key.
 - Fixed (task #1973): a native build that met an expression the checker recorded no type for (a compiler bug, seen once on a front end cache build of a program using std/grapheme) stops with the new XO1202 at the expression instead of faulting in the SSA builder.
 - New (std/width, decision 0811, task #1972): `width.fold`, `narrow` and `widen`, and `folded`, `narrowed` and `widened` for one rune, x/text's width transforms between fullwidth, halfwidth and narrow forms (`ＡＢ` and `AB`, `ｱ` and `ア`).
 - New (std/term, std/grapheme, std/width; decision 0811, task #1969): `term.cells`, `term.clip` and `term.pad` measure, cut and pad text in terminal columns without splitting a character or dropping a style (wide CJK and emoji 2 columns, combining marks 0, as Go TUIs count with rivo/uniseg); `grapheme.cluster_width`; std/width's `lookup`, the East Asian Width of a rune as golang.org/x/text/width.
