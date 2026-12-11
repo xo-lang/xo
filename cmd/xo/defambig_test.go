@@ -52,3 +52,46 @@ func TestDefBareNameSeveralStdModules(t *testing.T) {
 		t.Errorf("xo def no_such_name_834 = %d, want 1\n%s%s", code, out, errOut)
 	}
 }
+
+// TestRefsAmbiguousMemberNamesModules: a Type.member two modules declare
+// (std/native/llrt's tls12.Client.rin and tls13.Client.rin) is refused
+// with a list that names each one apart, MODULE.Type.member, and each
+// listed name is answered (task #2006: the list was
+// ["Client.rin","Client.rin"], which named neither).
+func TestRefsAmbiguousMemberNamesModules(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"xo.mod":  "module example.com/twin\n\nxo 0.55\n",
+		"a/a.xo":  "pub struct Client {\n  pub rin: Int\n}\n\npub fn get(c: Client) -> Int { c.rin }\n",
+		"b/b.xo":  "pub struct Client {\n  pub rin: Int\n}\n\npub fn get(c: Client) -> Int { c.rin + 1 }\n",
+		"main.xo": "use example.com/twin/a\nuse example.com/twin/b\n\nfn main(os: Os) {\n  os.stdio.println(\"${a.get(a.Client{rin: 1}) + b.get(b.Client{rin: 2})}\")\n}\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run1 := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		code := run(t, append(args, "--dir="+dir), &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+	code, out, errOut := run1("refs", "Client.rin")
+	if code == 0 {
+		t.Fatalf("xo refs Client.rin = 0, want a refusal naming both\nstdout:\n%s", out)
+	}
+	if !strings.Contains(errOut, `["a.Client.rin","b.Client.rin"]`) {
+		t.Errorf("xo refs Client.rin: the choices do not name each module\nstderr:\n%s", errOut)
+	}
+	for _, q := range []string{"a.Client.rin", "b.Client.rin"} {
+		code, out, errOut := run1("refs", q)
+		if code != 0 || !strings.Contains(out, "(declaration)") {
+			t.Errorf("xo refs %s = %d, want its references\nstdout:\n%s\nstderr:\n%s", q, code, out, errOut)
+		}
+	}
+}

@@ -1029,22 +1029,51 @@ fn (var s: Session) declared_in(files: List[Int], matches: fn(Str) -> Bool) -> L
       // module qualified: the last segment of the module's path, or for
       // the runtime (one module of many files, std/native/llrt) the
       // file's name, as its callers write it (`pool.park_wait`)
-      let m = c.files[f].module
-      if m >= 0 && !full.contains(".") {
-        var quals = [last_seg(c.mods[m].path)]
-        if c.mods[m].path.ends_with("native/llrt") {
-          quals = [last_seg(c.files[f].path).trim_suffix(".xo").trim_suffix("_c")]
-        }
-        for qual in quals {
-          let q = "${qual}.${full}"
-          if matches(q) {
-            out.push(Found{f: f, site: site, tg: tg, name: q})
-          }
+      let qual = s.mod_qual(f)
+      if !qual.is_empty() && !full.contains(".") {
+        let q = "${qual}.${full}"
+        if matches(q) {
+          out.push(Found{f: f, site: site, tg: tg, name: q})
         }
       }
     }
   }
   out
+}
+
+/// The module qualifier of file f's declarations as their callers write
+/// it: the last segment of the module's path, or for the runtime (one
+/// module of many files, std/native/llrt) the file's name
+/// (`pool.park_wait`); "" outside a module.
+fn (s: Session) mod_qual(f: Int) -> Str {
+  let c = s.res[0].c
+  let m = c.files[f].module
+  if m < 0 {
+    return ""
+  }
+  if c.mods[m].path.ends_with("native/llrt") {
+    return last_seg(c.files[f].path).trim_suffix(".xo").trim_suffix("_c")
+  }
+  last_seg(c.mods[m].path)
+}
+
+/// The names of founds for a choice among them: each name two of them
+/// share gets its module's qualifier (mod_qual), so the list names each
+/// one apart: `tls12.Client.rin` and `tls13.Client.rin`, where the list
+/// was ["Client.rin","Client.rin"] (task #2006).
+fn (s: Session) choice_names(founds: List[Found]) -> List[Str] {
+  var names: List[Str] = []
+  for f in founds {
+    var n = f.name
+    if founds.filter(fn(g) { g.name == f.name }).len() > 1 {
+      let qual = s.mod_qual(f.f)
+      if !qual.is_empty() && !n.starts_with(qual + ".") {
+        n = "${qual}.${n}"
+      }
+    }
+    names.push(n)
+  }
+  names
 }
 
 /// The identifier at position target (FILE:LINE:COL).
@@ -1240,8 +1269,8 @@ fn (var s: Session) agent_refs(os: Os, target: Str) -> J ! Str {
   let founds = s.targets(os, target)?
   if founds.len() > 1 {
     var names: List[J] = []
-    for f in founds {
-      names.push(jstr(f.name))
+    for n in s.choice_names(founds) {
+      names.push(jstr(n))
     }
     return Err("${target} names ${founds.len()} declarations: give Type.member or a position (${encode(jarr(names), false)})")
   }
