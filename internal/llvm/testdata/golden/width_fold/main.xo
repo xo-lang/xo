@@ -1,0 +1,22 @@
+// std/width's variants (decision 0811 stage 3): folded, narrowed and
+// widened runes and the fold, narrow and widen transforms of x/text, the
+// same on every backend.
+use std/width
+
+fn show(r: Rune?) -> Str {
+  match r {
+    Some(v) => "${Int(v)}"
+    None => "none"
+  }
+}
+
+fn main(os: Os) {
+  for r in ['A', ' ', '\u{FF21}', '\u{3000}', '\u{FF71}', '\u{30A2}', '\u{4E00}', '\u{20A9}', '\u{FFE0}'] {
+    os.stdio.println("${Int(r)} folded ${show(width.folded(r))} narrowed ${show(width.narrowed(r))} widened ${show(width.widened(r))}")
+  }
+  let s = "Hi \u{FF28}\u{FF49} \u{FF71}\u{FF72} \u{4E16}"
+  os.stdio.println("fold [${width.fold(s)}]")
+  os.stdio.println("narrow [${width.narrow(s)}]")
+  os.stdio.println("widen [${width.widen(s)}]")
+  os.stdio.println("same ${width.fold("plain") == "plain"}")
+}

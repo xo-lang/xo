@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 	"golang.org/x/text/width"
@@ -135,11 +136,143 @@ func main() {
 	b.WriteString("\n/// The distinct blocks, 128 bytes each: the Kind index of rune 2i in the\n")
 	b.WriteString("/// low 4 bits of byte i, of rune 2i+1 in the high 4.\n")
 	writeBytes(&b, "BLOCKS", blocks)
+	// the variants (Folded, Narrow, Wide), each checked against x/text's
+	// transform of the rune alone, as runs of runes that map by one offset
+	maps := []struct {
+		name, doc string
+		get       func(width.Properties) rune
+		tr        width.Transformer
+	}{
+		{"FOLD", "Properties.Folded (Fold)", width.Properties.Folded, width.Fold},
+		{"NARROW", "Properties.Narrow (Narrow)", width.Properties.Narrow, width.Narrow},
+		{"WIDE", "Properties.Wide (Widen)", width.Properties.Wide, width.Widen},
+	}
+	for _, m := range maps {
+		var recs []byte
+		runs, total := 0, 0
+		for r := 0; r <= 0x10FFFF; {
+			if r >= 0xD800 && r <= 0xDFFF {
+				r++
+				continue
+			}
+			v := int(m.get(width.LookupRune(rune(r))))
+			want := r
+			if v != 0 {
+				want = v
+			}
+			if got := m.tr.String(string(rune(r))); got != string(rune(want)) {
+				fmt.Fprintf(os.Stderr, "genwidth: %s of U+%04X: transform %+q, property %U\n", m.name, r, got, want)
+				os.Exit(1)
+			}
+			if v == 0 {
+				r++
+				continue
+			}
+			d := v - r
+			e := r
+			for e+1 <= 0x10FFFF && int(m.get(width.LookupRune(rune(e+1)))) != 0 && int(m.get(width.LookupRune(rune(e+1))))-(e+1) == d {
+				e++
+			}
+			z := d + 0x800000
+			recs = append(recs, byte(r), byte(r>>8), byte(r>>16), byte(e), byte(e>>8), byte(e>>16), byte(z), byte(z>>8), byte(z>>16))
+			runs++
+			total += e - r + 1
+			r = e + 1
+		}
+		fmt.Fprintf(&b, "\n/// The runes with a variant under x/text's %s: %d runes in %d runs\n", m.doc, total, runs)
+		b.WriteString("/// of 9 bytes, ascending: the first and last rune and the offset to the\n")
+		b.WriteString("/// variant plus 0x800000, 3 bytes each, little endian.\n")
+		writeBytes(&b, m.name, recs)
+		fmt.Printf("genwidth: %s %d runes in %d runs\n", m.name, total, runs)
+	}
 	replace(filepath.Join(repo, "std", "width.xo"), b.String())
+
+	// x/text's transform tests whose source is valid UTF-8 (the others test
+	// a streaming buffer, which a Str has not)
+	f2, err := parser.ParseFile(token.NewFileSet(), filepath.Join(xtextDir(), "width", "transform_test.go"), nil, 0)
+	check(err)
+	var tb strings.Builder
+	tb.WriteString("// From golang.org/x/text v0.43.0's width/transform_test.go (TestFold,\n")
+	tb.WriteString("// TestWiden, TestNarrow) by scripts/genwidth: the cases whose source is\n")
+	tb.WriteString("// valid UTF-8, as (transform, source, result).\n")
+	tb.WriteString("fn transform_cases() -> List[(Str, Str, Str)] {\n  [\n")
+	ncase := 0
+	for _, d := range f2.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		name := map[string]string{"TestFold": "fold", "TestWiden": "widen", "TestNarrow": "narrow"}[fd.Name.Name]
+		if name == "" {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			cl, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			var src, dst string
+			has := 0
+			for _, el := range cl.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				k, ok := kv.Key.(*ast.Ident)
+				lit, ok2 := kv.Value.(*ast.BasicLit)
+				if !ok || !ok2 || lit.Kind != token.STRING {
+					continue
+				}
+				s, err := strconv.Unquote(lit.Value)
+				check(err)
+				switch k.Name {
+				case "src":
+					src, has = s, has|1
+				case "dst":
+					dst, has = s, has|2
+				}
+			}
+			if has != 3 {
+				return true // the slice of cases: look inside
+			}
+			if utf8.ValidString(src) {
+				fmt.Fprintf(&tb, "    (%q, \"%s\", \"%s\"),\n", name, xoEsc(src), xoEsc(dst))
+				ncase++
+			}
+			return false
+		})
+	}
+	tb.WriteString("  ]\n}\n")
+	replace(filepath.Join(repo, "std", "width_test.xo"), tb.String())
+	fmt.Printf("genwidth: %d transform cases\n", ncase)
 	fmt.Printf("genwidth: %d ranges, %d blocks (%d bytes), %d noncharacters and %d other runes differ from uniseg\n", n, len(seen), len(idx)+len(blocks), nonchar, diff)
 	if diff > 0 {
 		os.Exit(1)
 	}
+}
+
+// xoEsc writes s as the inside of an Xo string literal: ASCII printable
+// as itself (with \\, " and $ escaped), the rest as \\u{X}.
+func xoEsc(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\\' || r == '"' || r == '$':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, "\\u{%X}", r)
+		}
+	}
+	return b.String()
+}
+
+func xtextDir() string {
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "golang.org/x/text").Output()
+	check(err)
+	return strings.TrimSpace(string(out))
 }
 
 func writeBytes(b *strings.Builder, name string, data []byte) {

@@ -2,7 +2,9 @@
 // width.lookup of every rune from U+0 to U+10FFFF but the surrogates, 4
 // times (`all`), or of a text's runes 20 times (`text`: 400000 runes, 3 in
 // 5 ASCII, the rest CJK, kana, Hangul, fullwidth forms, Greek and emoji);
-// `none` is the setup alone. Usage: `<program> none|all|text`. Prints
+// `fold`, `widen` and `narrow` transform the text, as one Str, 20 times
+// (the checksum is the result's length); `none` is the setup alone. Usage:
+// `<program> none|all|text|fold|widen|narrow`. Prints
 // `<workload> <checksum>` (the sum of the kinds' indexes, Go's Kind order);
 // the twin prints the same.
 use std/width
@@ -51,6 +53,16 @@ fn main(os: Os) uses stdio, env {
           n += idx(width.lookup(Rune(c)))
         }
       }
+    }
+  } else if w == "fold" || w == "widen" || w == "narrow" {
+    var b = BytesBuilder.with_capacity(1600000)
+    for c in text() {
+      b.write_rune(c)
+    }
+    let s = b.freeze().to_str() ?? ""
+    for _ in 0..20 {
+      let t = if w == "fold" { width.fold(s) } else if w == "widen" { width.widen(s) } else { width.narrow(s) }
+      n = t.len()
     }
   } else if w == "text" {
     let rs = text()

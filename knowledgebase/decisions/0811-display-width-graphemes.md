@@ -107,7 +107,8 @@ Go programs built on uniseg; terminals that render emoji or ambiguous characters
 differ, which `ambiguous_wide` covers for the common CJK case only.
 
 Stage 1 (task #1967, 2026-12-11) ships std/grapheme without `cluster_width`: the width needs std/width's East Asian
-Width table and uniseg's emoji presentation table, so it comes with stage 2.
+Width table and uniseg's emoji presentation table, so it comes with stage 2. Stage 2 (task #1969) and stage 3
+(task #1972) followed the same day.
 
 ## Alternatives
 

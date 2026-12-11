@@ -1,5 +1,8 @@
-# twincheck: width: three workloads (none is the setup alone); Go is golang.org/x/text width.
+# twincheck: width: six workloads (none is the setup alone); Go is golang.org/x/text width.
 require golang.org/x/text v0.43.0
 - - none
 - - all
 - - text
+- - fold
+- - widen
+- - narrow

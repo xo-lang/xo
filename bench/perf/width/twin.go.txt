@@ -47,6 +47,12 @@ func main() {
 				}
 			}
 		}
+	case "fold", "widen", "narrow":
+		s := string(text())
+		tr := map[string]width.Transformer{"fold": width.Fold, "widen": width.Widen, "narrow": width.Narrow}[w]
+		for i := 0; i < 20; i++ {
+			n = len(tr.String(s))
+		}
 	case "text":
 		rs := text()
 		for i := 0; i < 20; i++ {

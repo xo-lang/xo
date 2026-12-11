@@ -26,8 +26,9 @@ LICENSE and std/LICENSE.
        publicsuffix: list.go ported to Xo, its tables generated from
        x/net's by scripts/genpsl; Copyright 2012 The Go Authors,
        BSD-style license; the list's data: item 9)
-     std/width.xo (golang.org/x/text v0.43.0, package width: Kind and
-       LookupRune, its table generated through x/text's API by
+     std/width.xo (golang.org/x/text v0.43.0, package width: Kind,
+       LookupRune, the Properties' variants and the Fold, Narrow and
+       Widen transforms, its tables generated through x/text's API by
        scripts/genwidth; Copyright 2015 The Go Authors, BSD-style license)
      std/httpproxy.xo (golang.org/x/net v0.47.0, package
        http/httpproxy, ported to Xo; Copyright 2017 The Go Authors,

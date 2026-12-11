@@ -47,3 +47,65 @@ test "the two-stage table: a block for each 256 runes, kinds 0 to 5" {
   expect(kind_index(-1)) == 0
   expect(unicode_version()) == "15.0.0"
 }
+
+test "fold, widen and narrow give x/text's transform_test.go results" {
+  let cases = transform_cases()
+  expect(cases.len()) == 27
+  for (tr, src, want) in cases {
+    let got = if tr == "fold" { fold(src) } else if tr == "widen" { widen(src) } else { narrow(src) }
+    expect("${tr} ${got}") == "${tr} ${want}"
+  }
+}
+
+test "a rune's variants, as x/text's Properties" {
+  expect(folded('\u{FF21}')) == Some('A')
+  expect(folded('\u{FF71}')) == Some('\u{30A2}')
+  expect(folded('A')) == None
+  expect(narrowed('\u{FF21}')) == Some('A')
+  expect(narrowed('\u{3000}')) == Some(' ')
+  expect(narrowed('A')) == None
+  expect(widened('A')) == Some('\u{FF21}')
+  expect(widened('\u{FF71}')) == Some('\u{30A2}')
+  expect(widened('\u{4E00}')) == None
+  expect(fold("\u{FF28}\u{FF49} \u{FF71}")) == "Hi \u{30A2}"
+  expect(widen("Hi")) == "\u{FF28}\u{FF49}"
+  expect(narrow("\u{FF28}\u{FF49}")) == "Hi"
+  expect(fold("plain")) == "plain"
+}
+
+// BEGIN GENERATED
+// From golang.org/x/text v0.43.0's width/transform_test.go (TestFold,
+// TestWiden, TestNarrow) by scripts/genwidth: the cases whose source is
+// valid UTF-8, as (transform, source, result).
+fn transform_cases() -> List[(Str, Str, Str)] {
+  [
+    ("fold", "", ""),
+    ("fold", "a\u{FF01}", "a!"),
+    ("fold", "ab", "ab"),
+    ("fold", "\u{300}", "\u{300}"),
+    ("fold", "a", "a"),
+    ("fold", "a\u{FFE0}", "a\u{A2}"),
+    ("fold", "\u{4E0D}\u{5920}", "\u{4E0D}\u{5920}"),
+    ("fold", "fast", "fast"),
+    ("fold", "fast\u{8DEF}\u{5F91}fast\u{8DEF}\u{5F91}", "fast\u{8DEF}\u{5F91}fast\u{8DEF}\u{5F91}"),
+    ("widen", "", ""),
+    ("widen", "a!", "\u{FF41}\u{FF01}"),
+    ("widen", "\u{300}", "\u{300}"),
+    ("widen", "a", "\u{FF41}"),
+    ("widen", "a\u{FFE0}", "\u{FF41}\u{FFE0}"),
+    ("widen", "\u{4E0D}\u{5920}", "\u{4E0D}\u{5920}"),
+    ("widen", "ascii", "\u{FF41}\u{FF53}\u{FF43}\u{FF49}\u{FF49}"),
+    ("widen", "\u{FFE9}", "\u{2190}"),
+    ("narrow", "", ""),
+    ("narrow", "\u{FF41}\u{FF01}", "a!"),
+    ("narrow", "a\u{FF01}", "a!"),
+    ("narrow", "\u{300}", "\u{300}"),
+    ("narrow", "a", "a"),
+    ("narrow", "\u{FF41}\u{FFE0}", "a\u{A2}"),
+    ("narrow", "\u{4E0D}\u{5920}", "\u{4E0D}\u{5920}"),
+    ("narrow", "\u{2190}", "\u{FFE9}"),
+    ("narrow", "fast", "fast"),
+    ("narrow", "fast\u{8DEF}\u{5F91}fast\u{8DEF}\u{5F91}", "fast\u{8DEF}\u{5F91}fast\u{8DEF}\u{5F91}"),
+  ]
+}
+// END GENERATED

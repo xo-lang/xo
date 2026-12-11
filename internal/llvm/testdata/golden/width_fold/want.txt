@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+65 folded none narrowed none widened 65313
+32 folded none narrowed none widened 12288
+65313 folded 65 narrowed 65 widened none
+12288 folded 32 narrowed 32 widened none
+65393 folded 12450 narrowed none widened 12450
+12450 folded none narrowed 65393 widened none
+19968 folded none narrowed none widened none
+8361 folded none narrowed none widened 65510
+65504 folded 162 narrowed 162 widened none
+fold [Hi Hi アイ 世]
+narrow [Hi Hi ｱｲ 世]
+widen [Ｈｉ　Ｈｉ　アイ　世]
+same true
+--- stderr
