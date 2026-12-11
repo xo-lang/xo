@@ -1,12 +1,12 @@
 kind: interop
 module: metrics
 result: pass
-commit: 948e8b2e4
-source: 79d9bcdf8b7d9bb83803ae6a50f5ed89eccfa231d5467f7624162e002d08462d
-date: 2026-12-06
-host: linux/arm64 host 3
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" metrics
-measure: github.com/prometheus/client_golang v1.23.2 through internal/goref/metrics: 5,000 generated cases of the property test (generated registries in text, OpenMetrics and protobuf exposition), every answer matched, 6s
+commit: 391c8c3f4
+source: d89db2b9c026c6e6e94fe4e1c52cf3e3d7a8024d67c07b19994738a0b0b01dcf
+date: 2026-12-11
+host: linux/arm64 host 2
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" metrics
+measure: github.com/prometheus/client_golang v1.23.2 through internal/goref/metrics: 5,000 generated cases of the property test (generated registries in text, OpenMetrics and protobuf exposition), every answer matched, 14s
 
 Interop evidence (decision 0769): std/evidence/metrics/interop/run.sh, the last 40 lines of its output.
 
