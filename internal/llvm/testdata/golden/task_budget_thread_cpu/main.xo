@@ -12,7 +12,10 @@
 // ceiling (250 ms until task #1822, public full run 48169871027) failed
 // on GitHub's loaded 4-core arm64 runner; the measured one moves with
 // the machine and keeps 4x apart from 17x. On wasm budgets keep the
-// monotonic clock (want_wasm.txt: exceeded cpu).
+// monotonic clock, but the job has no scheduling point there, so no
+// sibling runs inside the call and it stays within its measured budget
+// too (want_wasm.txt's "exceeded cpu" held for the fixed 1 s ceiling
+// only, until d39ebcb605; task #1879).
 use std/task
 
 fn work(n: Int) -> Int {

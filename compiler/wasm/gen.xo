@@ -1927,7 +1927,10 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
     rt = rt + handle_text(g)
   }
   if !g.cfuncs.is_empty() {
-    rt = rt + "\n" + C_EXPORTS_TEXT
+    // xo_x_is_canceled: the current task's cancellation, for C that
+    // polls it (a std C object's busy handler, task
+    // #1750); a program with no tasks is never canceled
+    rt = rt + "\n" + C_EXPORTS_TEXT + (if g.conc { C_CANCELED_TASKS } else { C_CANCELED_NONE })
   }
   g.compute_homes(main)
   if g.conc {
@@ -2116,7 +2119,7 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   }
   if !g.cfuncs.is_empty() {
     // the C objects call these; no Xo code does (C_EXPORTS_TEXT)
-    for n in ["$xo_wasm_alloc", "$xo_wasm_free", "$xo_wasm_write", "$xo_x_cffi_str"] {
+    for n in ["$xo_wasm_alloc", "$xo_wasm_free", "$xo_wasm_write", "$xo_x_cffi_str", "$xo_x_is_canceled"] {
       roots.push(n)
     }
   }
@@ -2527,6 +2530,21 @@ fn (var g: Gen) reactor_text(start: List[Str]) -> Str {
 /// the n bytes at p, its length in `$cffi_n` and at lenp unless lenp is
 /// 0 (c_adapter_call passes 0). A pointer is an i32
 /// widened to the adapters' int64_t.
+/// compiler/ssa/exports.xo's xo_x_is_canceled for C (native: cabi.xo):
+/// the runtime's is_canceled (rt3.xo) widened to C's long long, or 0
+/// without tasks (task #1879: a std C golden failed to link,
+/// "undefined C function xo_x_is_canceled", since 1faf73215a).
+const C_CANCELED_TASKS = r"""
+    (func $xo_x_is_canceled (result i64)
+      call $is_canceled
+      i64.extend_i32_u)
+"""
+
+const C_CANCELED_NONE = r"""
+    (func $xo_x_is_canceled (result i64)
+      i64.const 0)
+"""
+
 const C_EXPORTS_TEXT = r"""
     (func $xo_wasm_alloc (param $n i32) (result i32)
       local.get $n

@@ -1888,6 +1888,12 @@ fn wasi_served(path: Str, name: Bytes) -> Str {
     // platform call; written through directly, as print and println are
     return "stdio_out"
   }
+  if path == "native/llrt/stdio" && name == b"out_write" {
+    // Stdio.write since task #1916 (01677d8d6c): its native body is
+    // Linux, Darwin and Windows writes, which a WASI module lost
+    // (stdio_write_order printed none of Stdio.write's bytes, task #1879)
+    return "stdio_out_write"
+  }
   if path == "native/llrt/process" && name == b"env_real_at" {
     // a test binary's variables (XO_TEST and friends, twrun.start): the
     // C runtime's envp, which a WASI module does not have; environ_get

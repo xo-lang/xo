@@ -22,7 +22,7 @@
 cmd_inherit # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.exec)
 conn_close_write # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 copy_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-grpc_connect # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
+grpc_connect # wasip1 wasip2 # network: the network (`rt.net_listen`): WASI preview1 has no sockets; a WASI 0.2 component's HTTP goes through wasi:http, which opens no HTTP/2 connection of its own for Client.connect (h2_connect: "needs the real network", task #1879)
 grpc_creds # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 grpc_status_md # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_stopper # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets

@@ -6354,6 +6354,16 @@ fn rt_text(var g: Gen) -> Str {
         call $write
       end)
 
+    ;; Stdio.write's bytes since task #1916 (stdio.out_write: print's
+    ;; buffer, then the bytes, and the errno of a failed write): $stdio_out
+    ;; writes through, so there is no buffer, and $write reports no error
+    (func $stdio_out_write (param $p i64) (param $n i64) (result i64)
+      local.get $p
+      local.get $n
+      i32.const 0
+      call $stdio_out
+      i64.const 0)
+
     (func $set_grace (param $d i64))
 
     ;; task.stop_requested(): whether Proc.request_stop ran (WASI has no
