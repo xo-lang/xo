@@ -33,6 +33,15 @@ func answer(kind string, in []byte) (string, bool) {
 			return "err " + err.Error(), true
 		}
 		return "ok " + hex.EncodeToString(b), true
+	case "decx":
+		// whether it failed, not the error's name or the bytes before it:
+		// both depend on how Go's Reader is fed, and the Decompressor
+		// returns a meta-block's bytes whole or not at all (task #2010)
+		b, err := io.ReadAll(brotli.NewReader(bytes.NewReader(in)))
+		if err != nil {
+			return "err", true
+		}
+		return "ok " + hex.EncodeToString(b), true
 	case "enc":
 		if len(in) < 2 {
 			return "", false

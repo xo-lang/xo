@@ -2779,8 +2779,39 @@ test "a Decompressor fed a step at a time gives andybalholm/brotli's Reader byte
       Err(x) => err = x.msg
     }
   }
-  let a = if err == "" { "ok ${out.freeze().to_hex()}" } else { "err ${err}" }
-  g.expect("dec", s, a.bytes().to_hex())
+  // a malformed stream's error name and the bytes before it depend on how
+  // Go's Reader is fed (the whole stream there, steps here), and a
+  // Decompressor returns a meta-block's bytes whole or not at all: compare
+  // whether it failed, not either (task #2010)
+  let a = if err == "" { "ok ${out.freeze().to_hex()}" } else { "err" }
+  g.expect("decx", s, a.bytes().to_hex())
+}
+
+// task #2010: Go's Reader gives twelve 'a's and then BLOCK_LENGTH_2 for
+// this stream all at once, and BLOCK_LENGTH_1 a step at a time. Neither
+// the name nor the bytes are fixed here (a Decompressor returns a
+// meta-block whole or not at all); that it fails is.
+test "a malformed stream decoded a step at a time fails, as Go's Reader does" {
+  var s = Bytes.from_hex("1b160000444f96ea272b6826059b094a362156858c448138b334e4286128c3fae213").or_fault("hex")
+  var z = decompressor()
+  var out = BytesBuilder.new()
+  var at = 0
+  var err = ""
+  while err == "" && at < s.len() {
+    let e = (at + 5).min(s.len())
+    match z.write(s[at..e]) {
+      Ok(b) => out.write(b)
+      Err(x) => err = x.msg
+    }
+    at = e
+  }
+  if err == "" {
+    match z.finish() {
+      Ok(b) => out.write(b)
+      Err(x) => err = x.msg
+    }
+  }
+  expect(err != "") == true
 }
 
 // The scaling evidence's guard case (decision 0769, task #874): the shape
