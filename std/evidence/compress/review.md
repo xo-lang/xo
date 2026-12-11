@@ -1,9 +1,9 @@
 kind: review
 module: compress
 result: pass
-commit: be43f0da1
-source: 1344062f50b32b2eee230c356bcee0b7c9494c0ea3fe4b89f58bd691f63d89ba
-date: 2026-12-01
+commit: 205ff70c8f
+source: 27ff7c58afdefec5fd7c26661c49891a27aa93fb30ed822fdeb33dc6b0e17b91
+date: 2026-12-11
 host: darwin/arm64 (probes, goldens and timings)
 command: none (section 3 does not apply: no secret, no timing test); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 1 Go vulnerability entry for compress/* (GO-2022-0524, not shared: loops, tested at 10^6 members); 9 limits, 7 tested at and past them, 2 with no limit as Go (linear, tested); 5 defects found and fixed (F1 quadratic streaming decode of a long block, 2706 to 56 ms at 4 MB; F2 16 bytes of memory per output byte in a write, 3.34 GB to 420 MB at 206 MB; F3 output held back across writes; F4 input after a stream's end kept; G1 errors not sticky) and 1 bound documented with its std caller fixed (G2: one write's output bounded by max_size, not the write; std/http's client 6.4 GB to 23 MB on a 1000 MB bomb; ADR 0635 for 0.52); 2 fault sites, neither reachable from input; 0 insecure defaults (max_size 1 GiB by default, where Go has none)
@@ -234,3 +234,10 @@ and 35e69c3dcb (owner headers).
   runs once per call; no per-block work was added on the decoders.
 
 No new finding. Result: pass.
+
+## Refresh at 205ff70c8f (task #1974, 2026-12-11)
+
+The reviewed files changed in one place since be43f0da1: flate.crc32
+reads cpu.hw() once a call instead of three times (task #1936). The
+feature bits are constant within a call, the loops and bounds are
+unchanged, and no input path reaches it differently; no new finding.
