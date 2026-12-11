@@ -1150,3 +1150,58 @@ test "a server handshake whose task is canceled ends NetErr.Canceled, not 'tls: 
   l.close()
   expect(got.with(fn(h: Str) -> Str { h })) == "canceled"
 }
+
+test "a read on one task and a blocked write on another do not lose the response (task #2007)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  let wrote = Mutex[Str].new("")
+  var got = ""
+  scope s {
+    // the peer: it answers, then reads nothing for 2 s, so the client's
+    // 1 MiB write fills the socket and blocks while the client reads
+    s.spawn(fn() uses (net, clock, sync) {
+      match l.accept() {
+        Ok(c) => {
+          c.handshake().ignore_err("the client reports it")
+          c.write(b"response").ignore_err("the client reports it")
+          os.clock.sleep(2s)
+          while let Ok(Some(_)) = c.read(65536) {}
+          c.close()
+        }
+        Err(_) => {}
+      }
+    })
+    let c = dial(os.net, l.addr(), server_name: "localhost", roots: Some(rts)).or_fault("dial")
+    c.handshake().or_fault("client handshake")
+    scope w {
+      w.spawn(fn() uses (net, sync) {
+        let r = match c.write(b"a".repeat(1 << 20)) {
+          Ok(_) => "ok"
+          Err(e) => "err ${e}"
+        }
+        wrote.with(fn(var held: Str) -> () { held = r })
+      })
+      var acc = b""
+      while acc.len() < 8 {
+        match c.read(8 - acc.len()) {
+          Ok(Some(b)) => acc = acc + b
+          Ok(None) => break
+          Err(e) => {
+            got = "err ${e}"
+            break
+          }
+        }
+      }
+      if got.is_empty() {
+        got = acc.to_str() ?? "not text"
+      }
+    }
+    c.close_write().ignore_err("the peer's read ends either way")
+    c.close()
+  }
+  l.close()
+  expect(got) == "response"
+  expect(wrote.with(fn(var held: Str) -> Str { held })) == "ok"
+}

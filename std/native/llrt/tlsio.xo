@@ -15,6 +15,7 @@ use native/llrt/heapblk
 use native/llrt/netconn
 use native/llrt/netwasi
 use native/llrt/poll
+use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/sock
@@ -169,6 +170,39 @@ fn save(h: Int, c: Conn) {
   if old != 0 {
     tasks.h_release(old)
   }
+}
+
+/// A handle's lock (task #2007): a read on one task and a write on
+/// another each loaded the whole Conn, changed their copy and saved it,
+/// so the later save undid the other's change (the records a blocked
+/// write's drain had decrypted were lost, and the reader's answer with
+/// them). Every load, change and save of a handle's Conn holds the lock;
+/// no wait does (send_locked, fill_locked), so one task's blocked write
+/// never holds up another's read. Go's tls.Conn has in.Lock and out.Lock.
+const H_MU = 24
+
+/// Whether a task sends the handle's output (send_locked): set and
+/// cleared under H_MU.
+const H_SENDING = 32
+
+fn hlock(h: Int) {
+  if target.arch != TargetArch.Wasm32 {
+    pool.lock_k(h + H_MU, pool.ST_LOCK_HTTP)
+  }
+}
+
+fn hunlock(h: Int) {
+  if target.arch != TargetArch.Wasm32 {
+    pool.unlock(h + H_MU)
+  }
+}
+
+/// h's Conn, loaded under its lock: for a caller that only reads it.
+fn peek(h: Int) -> Conn? {
+  hlock(h)
+  let c = load(h)
+  hunlock(h)
+  c
 }
 
 /// The record of Any a with a reference more. a is a parameter: the
@@ -485,7 +519,7 @@ fn why(c: Conn) -> tlsneg.Failure { if v12(c) { c.cl12[0].why } else { c.cl.why 
 /// Why connection h's engine failed (decision 0644 T12): its text ("" when
 /// it has not) and the typed detail.
 pub fn failure_of(h: Int) -> (Str, tlsneg.Failure) {
-  match load(h) {
+  match peek(h) {
     Some(c) => (err(c), why(c))
     None => ("", tlsneg.Failure{})
   }
@@ -622,10 +656,14 @@ pub fn client_with(pd: Int, host: Str, roots: Int, dl: Int, protos: List[Str], v
     // connection's streams read it (hclient.tls_neg) while its owner
     // loads and saves the Conn, and a load racing a save used a freed
     // box (SIGSEGV in negotiated_of, task #1858)
-    let h = rt.heap_large(24)
+    // word 3 the lock of the boxed Conn (H_MU), word 4 whether a task
+    // sends its output (H_SENDING; task #2007)
+    let h = rt.heap_large(40)
     rt.mem_store(h, 0, 0, 8)
     rt.slot_store(h, 1, 0, RELAXED)
     rt.mem_store(h, 16, keep(rt.any_of(neg_of(c))), 8)
+    rt.mem_store(h, H_MU, 0, 8)
+    rt.mem_store(h, H_SENDING, 0, 8)
     c.wk = h + 8
     save(h, c)
     return Start{status: CC_OK, conn: h, kind: 4, msg: ""}
@@ -680,7 +718,7 @@ fn flush(var c: Conn) -> Bool {
 }
 
 /// Sends b, the bytes flush took: whether they all went.
-fn send_all(var c: Conn, b: Bytes) -> Bool {
+fn send_all(var c: Conn, b: Bytes, h: Int = 0) -> Bool {
   if b.len() == 0 {
     return true
   }
@@ -696,14 +734,16 @@ fn send_all(var c: Conn, b: Bytes) -> Bool {
     }
     return st == 0
   }
-  let ok = send_all_real(c, b)
+  let ok = send_all_real(c, b, h)
   if fxrec.keeping() {
     fxrec.add("tls.out", "[${b.len()}]", if ok { "0" } else { "${if c.status == 0 { CC_ERR } else { c.status }}" }, "")
   }
   ok
 }
 
-fn send_all_real(var c: Conn, b: Bytes) -> Bool {
+/// h, when not 0, is the handle whose lock send_locked let go of: what
+/// a drain reads goes into the Conn saved there, under the lock.
+fn send_all_real(var c: Conn, b: Bytes, h: Int = 0) -> Bool {
   let n = b.len()
   if n == 0 {
     return true
@@ -740,7 +780,7 @@ fn send_all_real(var c: Conn, b: Bytes) -> Bool {
     // that PINGs the connection and waits for the answer, is read
     // (task #1858; hclient.send_plain's drain, #1854). A recording keeps
     // its reads where the reader takes them: no drain there.
-    if !fxrec.keeping() && drain_in(c, fd) {
+    if !fxrec.keeping() && drain_h(h, c, fd) {
       continue
     }
     // a wake (wake: another stream's kick) is for the reader's wait, not
@@ -763,6 +803,32 @@ fn send_all_real(var c: Conn, b: Bytes) -> Bool {
 /// The slice (ns) a write waits for room before it reads what the peer
 /// sent (send_all_real).
 const DRAIN_SLICE: Int = 2000000
+
+/// drain_in into handle h's Conn under its lock (h not 0), else into c.
+fn drain_h(h: Int, var c: Conn, fd: Int) -> Bool {
+  if h == 0 {
+    return drain_in(c, fd)
+  }
+  hlock(h)
+  var got = false
+  if let Some(x) = load(h) {
+    var hc = x
+    got = drain_in(hc, fd)
+    if got {
+      save(h, hc)
+    }
+  }
+  hunlock(h)
+  if got {
+    // a reader waiting for these bytes would not hear of them: the
+    // poller (kqueue looks again when it reports) has nothing to report
+    // once they are read, so its wait went on with the response in the
+    // engine (1 run in 6 hung on darwin, task #2007). The kick wakes
+    // it, or keeps the readiness for its next wait, and it looks again.
+    poll.pd_kick_kept(c.pd, 1)
+  }
+  got
+}
 
 /// One read without waiting of what the peer sent, given to c's engine:
 /// whether bytes came (the input's end and a failure are left for the
@@ -881,12 +947,114 @@ fn fill_real(var c: Conn) -> Bool {
   false
 }
 
+/// Sends c's output; h's lock is held and c was loaded under it, and both
+/// hold again at the return (c loaded anew). One task sends at a time
+/// (H_SENDING): another's bytes between the parts of a record broke the
+/// stream, so a task that finds another sending leaves its output in
+/// the Conn, which the sender takes before it stops. The sends and their
+/// waits run without the lock (task #2007).
+fn send_locked(h: Int, var c: Conn) -> Bool {
+  if rt.mem_load(h, H_SENDING, 8) != 0 {
+    return true
+  }
+  var ok = true
+  while ok {
+    let b = take_out(c)
+    if b.len() == 0 {
+      break
+    }
+    rt.mem_store(h, H_SENDING, 1, 8)
+    save(h, c)
+    hunlock(h)
+    var s = c
+    ok = send_all(s, b, h)
+    raw.alive(b)
+    hlock(h)
+    rt.mem_store(h, H_SENDING, 0, 8)
+    match load(h) {
+      Some(x) => c = x
+      None => return false
+    }
+    if !ok {
+      c.status = s.status
+    }
+  }
+  ok
+}
+
+/// fill for handle h's reader: h's lock is held and c was loaded under
+/// it, and both hold again at the return. The wait runs without the
+/// lock, and a wake returns true without reading: a blocked write's drain
+/// may have given the engine what came (task #2007), so the caller looks
+/// at what it has again before it reads.
+fn fill_locked(h: Int, var c: Conn) -> Bool {
+  if fxrec.replaying() || target.arch == TargetArch.Wasm32 {
+    return fill(c)
+  }
+  let fd = rt.mem_load(c.pd, 8, 4)
+  let buf = raw.bytes_buf(16352)
+  var ok = false
+  while true {
+    if poll.canceled() {
+      c.status = CC_CANCELED
+      break
+    }
+    let r = sock.read(fd, raw.bytes_addr(buf), 16352)
+    if r > 0 {
+      let got = raw.bytes_len(buf, r)
+      note_first(c, got)
+      if fxrec.keeping() {
+        fxrec.add("tls.in", "", fxrec.j_read(got, 0, ""), "")
+      }
+      take_in(c, got)
+      return true
+    }
+    if r == 0 {
+      c.eof = true
+      break
+    }
+    if r == -sock.EINTR {
+      continue
+    }
+    if !would_block(r) {
+      c.status = CC_ERR
+      break
+    }
+    let dl = nz_min(wait_when(c), netconn.user_deadline(c.cn, false))
+    let pd = c.pd
+    save(h, c)
+    hunlock(h)
+    let w = poll.pd_wait(pd, false, dl)
+    hlock(h)
+    match load(h) {
+      Some(x) => c = x
+      None => {
+        c.status = CC_ERR
+        break
+      }
+    }
+    if w != poll.READY {
+      c.status = wait_res(w)
+      break
+    }
+    return true
+  }
+  if fxrec.keeping() {
+    fxrec.add("tls.in", "", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
+  }
+  ok
+}
+
 /// Reads decrypted bytes into the n bytes at p: the count, 0 at the end
 /// of the stream (close_notify or the socket's end), or -CC_*.
 pub fn read(h: Int, p: Int, n: Int) -> Int {
+  hlock(h)
   var c = match load(h) {
     Some(x) => x
-    None => return -CC_ERR
+    None => {
+      hunlock(h)
+      return -CC_ERR
+    }
   }
   var out = 0
   while true {
@@ -910,54 +1078,64 @@ pub fn read(h: Int, p: Int, n: Int) -> Int {
       break
     }
     // a KeyUpdate's answer, an alert
-    if !flush(c) || !fill(c) {
+    if !send_locked(h, c) || !fill_locked(h, c) {
       if !c.eof {
         out = -(if c.status == 0 { CC_ERR } else { c.status })
         break
       }
     }
   }
-  let _sent = flush(c)
+  let _sent = send_locked(h, c)
   save(h, c)
+  hunlock(h)
   out
 }
 
 /// Writes the n bytes at p: CC_OK or why it failed.
 pub fn write(h: Int, p: Int, n: Int) -> Int {
+  hlock(h)
   var c = match load(h) {
     Some(x) => x
-    None => return CC_ERR
+    None => {
+      hunlock(h)
+      return CC_ERR
+    }
   }
   if !done(c) {
+    hunlock(h)
     return CC_ERR
   }
   if c.wfail != 0 {
+    hunlock(h)
     return c.wfail
   }
   put(c, raw.str_at(p, n).bytes())
-  let ok = flush(c)
+  let ok = send_locked(h, c)
   let st = if ok { CC_OK } else if c.status == 0 { CC_ERR } else { c.status }
   if !ok {
     c.wfail = st
   }
   save(h, c)
+  hunlock(h)
   st
 }
 
 /// Marks h's writing stopped for good with status st (a write past its
 /// deadline, decision 0430): Go's tls.Conn fails every later write too.
 pub fn fail_writes(h: Int, st: Int) {
+  hlock(h)
   if let Some(x) = load(h) {
     var c = x
     c.wfail = st
     save(h, c)
   }
+  hunlock(h)
 }
 
 /// The text of a fatal alert the server sent after the handshake, "" for
 /// none.
 pub fn alert(h: Int) -> Str {
-  match load(h) {
+  match peek(h) {
     Some(c) => if err(c).starts_with("remote error: ") { err(c) } else { "" }
     None => ""
   }
@@ -975,6 +1153,7 @@ fn nz_min(a: Int, b: Int) -> Int {
 /// from now on, with no limit of its own, and forgets a timeout (Go's is
 /// temporary).
 pub fn set_conn(h: Int, cn: Int) {
+  hlock(h)
   if let Some(x) = load(h) {
     var c = x
     c.cn = cn
@@ -982,6 +1161,7 @@ pub fn set_conn(h: Int, cn: Int) {
     c.status = 0
     save(h, c)
   }
+  hunlock(h)
 }
 
 /// The deadline of c's socket waits: past (1) once another thread woke
@@ -1005,17 +1185,19 @@ pub fn wake(h: Int) { rt.slot_store(h, 1, 1, RELAXED) }
 /// on the thread that uses the connection.
 pub fn set_when(h: Int, dl: Int) {
   rt.slot_store(h, 1, 0, RELAXED)
+  hlock(h)
   if let Some(x) = load(h) {
     var c = x
     c.when = dl
     c.status = 0
     save(h, c)
   }
+  hunlock(h)
 }
 
 /// The protocol ALPN chose, "" for none.
 pub fn alpn_of(h: Int) -> Str {
-  match load(h) {
+  match peek(h) {
     Some(c) => alpn(c)
     None => ""
   }
@@ -1025,7 +1207,7 @@ pub fn alpn_of(h: Int) -> Str {
 /// (Go's ConnectionState.PeerCertificates; on a resumed session, the
 /// ones the session holds); none before the handshake or without TLS.
 pub fn peer_ders(h: Int) -> List[Bytes] {
-  match load(h) {
+  match peek(h) {
     Some(c) => {
       let certs = if v12(c) { c.cl12[0].peer } else { c.cl.peer }
       var out: List[Bytes] = []
@@ -1085,7 +1267,7 @@ fn chain_ders(chains: List[List[x509.Cert]]) -> List[List[Bytes]] {
 
 /// The version the handshake chose, as Go's tls.VersionName.
 pub fn version_of(h: Int) -> Str {
-  match load(h) {
+  match peek(h) {
     Some(c) => if v12(c) { "TLS 1.2" } else { "TLS 1.3" }
     None => ""
   }
@@ -1093,6 +1275,7 @@ pub fn version_of(h: Int) -> Str {
 
 /// Sends close_notify (best effort; the caller closes the socket).
 pub fn close_notify(h: Int) {
+  hlock(h)
   if let Some(x) = load(h) {
     var c = x
     if done(c) {
@@ -1101,15 +1284,16 @@ pub fn close_notify(h: Int) {
       } else {
         tls13.close(c.cl)
       }
-      let _sent = flush(c)
+      let _sent = send_locked(h, c)
     }
     save(h, c)
   }
+  hunlock(h)
 }
 
 /// Whether ALPN chose HTTP/2.
 pub fn alpn_h2(h: Int) -> Bool {
-  match load(h) {
+  match peek(h) {
     Some(c) => alpn(c) == "h2"
     None => false
   }

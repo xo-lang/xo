@@ -1,3 +1,20 @@
+## 2026-12-11: fix: a read and a blocked write on one connection do not lose data (task #2007)
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-3's review of std/tls (task #2003, 2026-12-11): the
+  client's read and write each loaded the whole connection record,
+  changed their copy and saved it with no lock, so the later save undid
+  the other's change. Since #1854/#1858 (v0.60.1) a blocked write also
+  reads and decrypts what the peer sends, so a response that arrived
+  during the write was lost with the writer's save. Every load, change
+  and save now holds a lock per connection that no wait holds; one task
+  sends at a time and another's output waits in the record for it (Go's
+  tls.Conn has in.Lock and out.Lock)
+- Test: std/tls_test.xo "a read on one task and a blocked write on
+  another do not lose the response (task #2007)", --real
+- Shipped in: not yet released (affects v0.60.1, v0.60.2)
+
 ## 2026-12-10: fix: a recorded TLS resumption replays its clock (task #1908)
 
 - Kind: fix
