@@ -2575,6 +2575,31 @@ fn (var b: Builder) skip_body(what: Str) {
   }
 }
 
+/// An expression the checker recorded no type for, met by the build
+/// (task #1973: a tuple literal of std/grapheme's `rules`, lowered from
+/// source on a front end cache build, faulted on its type's missing
+/// elements). The build stops with XO1202 at its position, a compiler bug
+/// to report, and the function is left unbuilt; a body of a module the
+/// module check cache skipped also sends that module to the full check
+/// the driver runs again (skip_src), whose build replaces this one.
+fn (var b: Builder) untyped(e: Expr, t: Int) -> Int {
+  let fo = b.s.fo
+  let m = if fo >= 0 { b.obj_mod(fo) } else { -1 }
+  if m >= 0 && b.c.mod_skip.contains(m) {
+    b.skip_src[m] = true
+  }
+  let sp = parser.expr_span(e)
+  let file = if b.s.file >= 0 { b.c.files[b.s.file].path } else { "" }
+  let k = "${file}:${sp.start.line}:${sp.start.col}:XO1202"
+  if !b.lazy_seen.contains(k) {
+    b.lazy_seen[k] = true
+    let name = if fo >= 0 { b.c.display_name(fo) } else { "a declaration" }
+    b.lazy_diags.push(check.Diag{code: "XO1202", file: file, line: sp.start.line, col: sp.start.col, end_line: sp.end.line, end_col: sp.end.col, message: "internal compiler error: the checker recorded no type for this expression in ${name}, which the native build needs (a compiler bug; please report it)"})
+  }
+  b.skip_body("an expression with no checker type")
+  b.undef(t)
+}
+
 // ---------------------------------------------------------------------------
 // Checker queries (internal/check info.go)
 

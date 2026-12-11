@@ -287,6 +287,9 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
     Ident(id) => return b.ident(e, id)
     TupleExpr(elems: elems, ..) => {
       let t = b.nat_of(e)
+      if b.m.types[t].elems.len() != elems.len() {
+        return b.untyped(e, t)
+      }
       var vs: List[Int] = []
       for (i, el) in elems.indexed() {
         vs.push(b.value_as(el, b.m.types[t].elems[i]))

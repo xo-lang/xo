@@ -1,0 +1,46 @@
+// An expression the checker recorded no type for, reaching the SSA builder
+// (task #1973): a front end cache build of bench/perf/grapheme lowered
+// std/grapheme's `rules` from source and faulted in expr_at's TupleExpr
+// ("index 0 out of range for List of length 0", ssa/expr.xo), since the
+// tuple's type had no elements to give each value. The state did not come
+// back once the cache that made it was gone, so the test plants it: the
+// checker's records of one tuple literal are dropped before the build. The
+// build reports XO1202 at the tuple instead of faulting.
+
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/parser
+
+test "a tuple the checker recorded no type for is XO1202 at its position, not a fault (task #1973)" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", b"struct Int {}\nstruct Str {}\nstruct Bool {}\nenum Never {}\nenum Option[T] {\n  None\n  Some(v: T)\n}\nenum Result[T, E] {\n  Ok(v: T)\n  Err(e: E)\n}\n")?
+  os.fs.create_dir_all("app")?
+  let src = "fn pair(x: Int, y: Bool) -> (Int, Bool) {\n  if y {\n    if y {\n      return (x, y)\n    }\n  }\n  (x, false)\n}\n\nfn main() {\n  let (n, _) = pair(3, true)\n  let _m = n\n}\n"
+  os.fs.write("app/main.xo", src.bytes())?
+  var c = check.new_checker(os.fs, "std")
+  c.native = true
+  if let Err(e) = c.check_dirs(["app"]) {
+    expect(e) == ""
+  }
+  let at = src.find("(x, y)") ?? -1
+  expect(at > 0) == true
+  var f = -1
+  for i in 0..c.files.len() {
+    if c.files[i].path.ends_with("app/main.xo") {
+      f = i
+    }
+  }
+  expect(f >= 0) == true
+  let p0 = parser.Pos{offset: at, line: 4, col: 14}
+  let p1 = parser.Pos{offset: at + 6, line: 4, col: 20}
+  let sp = parser.Span{start: p0, end: p1}
+  let key = c.key_in(f, sp, check.expr_kind(parser.Expr.TupleExpr(span: sp, elems: [])))
+  expect(c.nat_at.contains(key) || c.type_at.contains(key)) == true
+  c.nat_at.remove(key)
+  c.type_at.remove(key)
+  let b = build_program(c, ".", false)
+  var msgs: List[Str] = []
+  for d in nogc_diags(b) {
+    msgs.push("${d.file}:${d.line}:${d.col}: ${d.code}")
+  }
+  expect(msgs) == ["app/main.xo:4:14: XO1202"]
+}

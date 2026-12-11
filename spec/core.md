@@ -4481,6 +4481,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1112` | error | checker | a `nullable` clause of `use c` names a function the header does not declare, a position past its parameters, or a parameter that is not a pointer to a flat struct (xw decision #575 on ADR 0748) |
 | `XO1110` | error | checker | an `in` clause of `use c` names a function the header does not declare, a position past its parameters, or a parameter that is not a pointer (decision 0748 part 7) |
 | `XO1201` | error | no GC check | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
+| `XO1202` | error | native build | internal compiler error: an expression the checker recorded no type for reached the native build (a compiler bug; the build stops at its position instead of faulting) |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |
 | `XO1302` | error | modules | module version cannot be fetched from git or a module proxy (XO_PROXY): repository, tag, or version missing, or its xo.mod declares another path |
 | `XO1303` | error | modules | module version is not in the module cache and the build is offline (XO_OFFLINE, --offline) |

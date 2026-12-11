@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (task #1973): a native build that met an expression the checker recorded no type for (a compiler bug, seen once on a front end cache build of a program using std/grapheme) stops with the new XO1202 at the expression instead of faulting in the SSA builder.
 - New (std/width, decision 0811, task #1972): `width.fold`, `narrow` and `widen`, and `folded`, `narrowed` and `widened` for one rune, x/text's width transforms between fullwidth, halfwidth and narrow forms (`ＡＢ` and `AB`, `ｱ` and `ア`).
 - New (std/term, std/grapheme, std/width; decision 0811, task #1969): `term.cells`, `term.clip` and `term.pad` measure, cut and pad text in terminal columns without splitting a character or dropping a style (wide CJK and emoji 2 columns, combining marks 0, as Go TUIs count with rivo/uniseg); `grapheme.cluster_width`; std/width's `lookup`, the East Asian Width of a rune as golang.org/x/text/width.
 - Diagnostics (task #1965): when a closure passed to a generic call (`Mutex.with`, a scope's spawn) gets its error type from a `?` inside it, and that error type does not fit where the call's result goes (XO0202 at the outer `?`, XO0401 at a returned Result), the error now carries a note at the `?` inside the closure.
