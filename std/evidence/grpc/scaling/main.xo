@@ -46,6 +46,7 @@ fn main(os: Os) uses (net, clock, env, stdio) {
   if args.len() == 1 && args[0] == "list" {
     os.stdio.println("unframe_many n=1000000")
     os.stdio.println("message_decode n=2000000 twin")
+    os.stdio.println("message_decode_mid n=6000000")
     os.stdio.println("message_encode n=2000000")
     os.stdio.println("bin_decode n=4000000")
     os.stdio.println("client_stream n=20000 guard")
@@ -55,7 +56,7 @@ fn main(os: Os) uses (net, clock, env, stdio) {
   let name = args[0]
   let n = Int.parse(args[1]) ?? 0
   let clock = os.clock
-  if name == "unframe_many" || name == "message_decode" || name == "message_encode" || name == "bin_decode" {
+  if name == "unframe_many" || name == "message_decode" || name == "message_decode_mid" || name == "message_encode" || name == "bin_decode" {
     // inputs built before the clock starts, but for unframe_many, whose
     // framing is part of the work
     let esc = "%41".repeat(n / 3)
@@ -67,7 +68,7 @@ fn main(os: Os) uses (net, clock, env, stdio) {
     // of a few MB
     if name == "unframe_many" {
       s = unframe_many(n)
-    } else if name == "message_decode" {
+    } else if name == "message_decode" || name == "message_decode_mid" {
       for _ in 0..20 {
         s += grpc.decode_message_bytes(esc).len()
       }
