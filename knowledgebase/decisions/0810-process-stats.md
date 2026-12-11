@@ -1,8 +1,8 @@
 # 0810: per-process CPU time, working set and start time in std/proctree
 
-Status: Proposed (xo-lang-2, 2026-12-10, task #1946, GitHub
-xo-lang/xo#12). The owner decides; the recommendation is option A plus B
-(below).
+Status: Accepted (owner, 2026-12-10, xw ask #839, decision #840: A plus
+B, `proctree.stats(p, pid)` and `list_stats(p)`). Proposed 2026-12-10 by
+xo-lang-2 (task #1946, GitHub xo-lang/xo#12).
 
 ## Context
 
