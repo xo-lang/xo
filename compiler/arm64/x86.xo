@@ -206,6 +206,17 @@ fn xmem(m: Str) -> Str {
       return "(${b},${x},${1 << k})"
     }
   }
+  // `[base, index, lsl #k, #disp]`: x86 only (calls.xo mem_load's scaled
+  // index, x86_scaled, task #1952)
+  if ps.len() == 4 && ps[2].starts_with("lsl #") {
+    let k = Int.parse(ps[2][5..ps[2].len()]) ?? -1
+    if let Some(d) = imm_of(ps[3]) {
+      if k >= 0 && k <= 3 {
+        return if d == 0 { "(${b},${x},${1 << k})" } else { "${d}(${b},${x},${1 << k})" }
+      }
+    }
+    return ""
+  }
   // `[base, index, #disp]`: x86 only (calls.xo's folded offsets, no arm64
   // form)
   if ps.len() == 3 {
@@ -1741,6 +1752,46 @@ fn (var g: G) x86_disp(off: Int) -> (Int, Int)? {
 /// summed; None when the base has no constant or c leaves 32 bits. llrt
 /// unwind reads its rule sets at `s + ST_CUR` and `s + TMP` plus a rule's
 /// offset, two registers LLVM never made (task #1574).
+/// An index i * 2^k (k 1 to 3) as x86 scales it in an address: (i, k),
+/// for a multiply by 2, 4 or 8 or a shift by 1 to 3 that wraps or whose
+/// operand's range keeps it from overflowing (a checked one's test is
+/// then dropped, as its own lowering would). bench/perf/region's view loop
+/// read `base + 16 + i * 4` with a movq, a shlq and the load, Go's one
+/// movl 16(%rax,%rdi,4) (task #1952).
+fn (var g: G) x86_scaled(v: Int) -> (Int, Int)? {
+  let y = g.f.values[v]
+  if g.kind(ssa.ty_of(y.tb)) != ssa.Kind.Int || y.args.len() != 2 {
+    return None
+  }
+  var a = -1
+  var k = 0
+  if y.op == ssa.Op.Mul {
+    for j in [1, 0] {
+      let (c, cc) = g.const_int(g.f.arg(y.args, j))
+      if cc && (c == 2 || c == 4 || c == 8) && a < 0 {
+        a = g.f.arg(y.args, 1 - j)
+        k = if c == 2 { 1 } else if c == 4 { 2 } else { 3 }
+      }
+    }
+  } else if y.op == ssa.Op.Shl {
+    let (c, cc) = g.const_int(g.f.arg(y.args, 1))
+    if cc && c >= 1 && c <= 3 {
+      a = g.f.arg(y.args, 0)
+      k = c
+    }
+  }
+  if a < 0 {
+    return None
+  }
+  if ssa.has_pos(y.lp) {
+    let (lo, hi) = g.bounds(a)
+    if hi > (MAX_INT >> k) || lo < (MIN_INT >> k) {
+      return None
+    }
+  }
+  Some((a, k))
+}
+
 fn (var g: G) x86_base_disp(base: Int, off: Int) -> (Int, Int, Int)? {
   let (p, bc) = g.x86_disp(base)?
   if bc == 0 {

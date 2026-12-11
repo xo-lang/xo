@@ -3759,6 +3759,14 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
               4 => "ldr $wd0, [$u0, #${c}]"
               _ => "ldr $d0, [$u0, #${c}]"
             }
+          } else if let Some((_, k)) = g.x86_scaled(i) {
+            // the index's scale in the address too (task #1952)
+            match w {
+              1 => "ldrb $wd0, [$u0, $u1, lsl #${k}, #${c}]"
+              2 => "ldrh $wd0, [$u0, $u1, lsl #${k}, #${c}]"
+              4 => "ldr $wd0, [$u0, $u1, lsl #${k}, #${c}]"
+              _ => "ldr $d0, [$u0, $u1, lsl #${k}, #${c}]"
+            }
           } else {
             match w {
               1 => "ldrb $wd0, [$u0, $u1, #${c}]"
@@ -3767,7 +3775,13 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
               _ => "ldr $d0, [$u0, $u1, #${c}]"
             }
           }
-          let us = if i < 0 { [g.real(g.word(pb))] } else { [g.real(g.word(pb)), g.real(g.word(i))] }
+          var ix = i
+          if i >= 0 {
+            if let Some((a, _)) = g.x86_scaled(i) {
+              ix = a
+            }
+          }
+          let us = if i < 0 { [g.real(g.word(pb))] } else { [g.real(g.word(pb)), g.real(g.word(ix))] }
           g.set(v, [g.def1(false, ins, us)])
           return true
         }

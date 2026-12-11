@@ -1,0 +1,26 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): on amd64 a load at
+// base + disp + i * 4 takes the scale into its address, as Go's does
+// (task #1952, arm64 x86.xo x86_scaled): bench/perf/region's view loop
+// read each Float32 with a movq, a shlq $2 and a movl, two instructions an
+// element more than Go's movl 16(%rax,%rdi,4).
+use std/region
+
+pub fn sum_bits(r: region.Region, n: Int) -> Int {
+  // amd64: "\tmovl [0-9]+\(%r[a-z0-9]+,%r[a-z0-9]+,4\), %r[a-z0-9]+d" -"\tshlq \$2, "
+  var s = 0
+  for v in r.view[Float32](0, n) {
+    s = s.wrapping_add(Int(v.to_bits()) % 1000)
+  }
+  s
+}
+
+fn main(os: Os) uses (fs, stdio) {
+  var b = BytesBuilder.with_capacity(64)
+  for i in 0..64 {
+    b.write_byte(UInt8(i))
+  }
+  let path = "x86scaled.tmp"
+  os.fs.write(path, b.freeze()).or_fault("write")
+  let r = region.map(os.fs, path).or_fault("map")
+  os.stdio.println("${sum_bits(r, 16)}")
+}
