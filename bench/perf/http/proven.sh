@@ -30,11 +30,11 @@ XO=$XO REPS=$REPS CONFIGS="go xo-arm64 xo-llvm" PERF_OUT="$OUT/crud" sh "$here/r
 	tail -20 "$OUT/crud.err" >&2
 	# the server would not start: what ran, and what was built (task #1989)
 	printf 'diag: xo=%s ' "$XO" >&2
-	od -An -c -N4 "$XO" >&2 2>&1 || true
+	od -An -t x1 -N20 "$XO" >&2 2>&1 || true
 	for b in "$OUT"/crud/srv-xo-*; do
 		[ -e "$b" ] || continue
 		printf 'diag: %s ' "$b" >&2
-		od -An -c -N4 "$b" >&2 2>&1 || true
+		od -An -t x1 -N20 "$b" >&2 2>&1 || true
 	done
 	echo "diag: kept $OUT" >&2
 	exit 1
