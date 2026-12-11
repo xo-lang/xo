@@ -2,11 +2,11 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: 8d8b058ef
+commit: 576da87ed
 source: 4ee81177c9aa4529f286ce7e469f50e79cc6599d190dee01b278a2b72a4a5219
-date: 2026-12-08
+date: 2026-12-11
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
-command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
+command: read the changes 8d8b058ef..576da87ed (one commit, 520bc4cd4a) against Go's crypto/tls (go1.26.11) per the refresh below, and the sections it does not touch stand from the previous refresh; read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
 measure: 15 Go advisories checked: 3 affected the native backends (GO-2025-4008, GO-2026-4340, GO-2026-4337), fixed with Go's behaviour and a test that fails without the fix; 3 more defects found by the review and fixed (a Lucky13 timing leak in TLS 1.2 CBC records, the first record's size limit, no Certificate message limit in the TLS 1.2 client); dudect at 10^6 measurements on host 1, every same-outcome pair under 4.5 (arm64 max |t| 2.8 over two runs, LLVM 3.7), the early exit control 30892 to 85739; 3 fault sites, none reachable from input; 1000000 fuzz cases per backend with no fault (fuzz.md)
 
 Security review of std/tls for decision 0616, by Xo Lang 3. Every
@@ -235,3 +235,57 @@ crypto's and the runtime's, reviewed in their own files):
   as Go's pem.Decode returns nil; no rescan.
 
 No new finding. Result: pass.
+
+## Refresh 2026-12-11 at 576da87ed (task #2003, ds-3)
+
+Read the TLS changes since 8d8b058ef, the commit the previous refresh covers:
+
+    git log --oneline 8d8b058ef..HEAD -- std/tls.xo std/native/tls.xo
+      std/native/llrt/tls12.xo std/native/llrt/tls12srv.xo std/native/llrt/tls13.xo
+      std/native/llrt/tls13srv.xo std/native/llrt/tlsrec.xo std/native/llrt/tlsticket.xo
+      std/native/llrt/tlsech.xo
+
+One commit: 520bc4cd4a, "a server handshake or read whose task is canceled
+returns NetErr.Canceled" (tasks #1854, #1858; tlsio.xo 98 lines, tlssrv.xo
+14, native/tls.xo 5). The surface section 1 (Go's CVE history), section 3
+(constant time, including the Lucky13 CBC fix and its dudect classes) and
+section 5 (defaults) are untouched by it, so those rows still describe this
+tree and were not re-run.
+
+What the commit adds, and the security questions it raises:
+
+- **A read inside the write loop.** send_all_real (tlsio.xo:707) now, when a
+  send would block, reads up to 16352 bytes from the raw fd and feeds the
+  engine (drain_in:765 -> take_in:127). This is x/net's Transport reading in
+  its own goroutine while it writes. Checked: the record limits of section 2
+  are still enforced on this path, because feed (tls13.xo:490) rejects a
+  record over MAX_CIPHER_ANY (18432) before the version is known and over
+  MAX_CIPHER (16640) after (:504), and the handshake-message limits live in
+  the same state machine whichever caller supplied the bytes. The buffering
+  is bounded: 16352 a call, and a non-positive read ends the loop. No
+  unbounded growth, so a peer cannot use the drain to grow memory.
+- **The secret compares are untouched.** ct.bytes_equal still guards the
+  Finished verify data, the PSK binder, the ECH confirmations and the CBC
+  and ticket MACs; nothing in 520bc4cd4a changes a compared length.
+- **A spin, not a leak.** With no deadline set, the loop wakes every
+  DRAIN_SLICE (2 ms, :762) and retries the send, so a blocked write iterates
+  about 500 times a second where the code before this commit slept until the
+  socket was ready. Bounded and it cannot livelock, but it is a cost, and it
+  is filed to xo-lang-1 as a perf item rather than fixed here.
+- **One Conn, two tasks: a lost update, filed as a bug.** tlsio.read (:886)
+  and tlsio.write (:926) each load, change and save the whole Conn with no
+  lock (load :161 and save :166 are a plain mem_load/mem_store), so a reader
+  task and a writer whose write is blocked change one Conn at once and the
+  later save discards the other's work. Go's crypto/tls is safe in the same
+  situation because it holds separate in.Lock and out.Lock. The drain above
+  makes the writer a mutator of the same state, so this is reachable from
+  the shipped HTTP client. Repro: the test "a read on one task and a blocked
+  write on another do not lose the response (task #2003)" in
+  std/tls_test.xo, which fails 3 runs of 3 and passes with the writer
+  started after the read. It is held on branch ds-3-2003-tls-test and lands
+  with xo-lang-1's fix, not in this evidence push.
+
+No new advisory finding, and no security defect in the reviewed surface. The
+one behavioral defect this refresh found is the lost update, filed with its
+failing test. Result: pass for the security review, with that bug tracked
+separately.
