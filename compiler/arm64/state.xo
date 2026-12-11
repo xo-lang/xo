@@ -537,6 +537,9 @@ struct G {
   /// per landing pad block, its entry for the fault stubs that saved
   /// registers (emit.xo pad_entry)
   pad_entries: Map[Int, Str] = {}
+  /// per pad edge with arguments, the block of its moves the unwinder
+  /// enters (pad_label)
+  pad_mv: Map[Int, Int] = {}
   /// a leaf's pad entries, placed after its fault stubs (emit.xo
   /// leaf_pad_entry)
   leaf_pes: List[Str] = []
@@ -764,6 +767,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.sites = []
   g.stub_sites = []
   g.pad_entries = {}
+  g.pad_mv = {}
   g.leaf_pes = []
   g.ret_ep = ""
   g.held = Held{}
@@ -917,6 +921,51 @@ fn (g: G) is_param(v: Int) -> Bool {
 
 /// The SSA block a landing pad value w enters: the first successor of
 /// the branch on it (`v.Pad.Block.Term().Succs[0].To`).
+/// The block a fault at a value whose landing is w enters: the pad's,
+/// or, when the landing branch passes the pad arguments, a cold block of
+/// the edge's moves before it (one per edge). A call or a fault stub
+/// unwinds there, not through the branch, so the pad's parameters were
+/// left unwritten on that path (-1 when an argument is made after the
+/// landing: the caller keeps the old target; 2026-12-11, task #1952: push_reserve
+/// passes the loop's string to a shared cleanup; region_cross_piece's
+/// check "reads virtual register 200 before it is written").
+fn (var g: G) pad_label(w: Int) -> Int {
+  let t = g.f.term(ssa.block_of(g.f.values[w].tb))
+  let e = ssa.succ(g.f.values[t], 0)
+  if g.f.edges[e].args.is_empty() {
+    return g.bmap[g.f.edges[e].to]
+  }
+  if let Some(b) = g.pad_mv.get(e) {
+    return b
+  }
+  let to = g.bmap[g.f.edges[e].to]
+  // -1: an argument made after the landing (in its block, past w) does not
+  // exist when the fault unwinds: such an edge keeps the pad itself, as
+  // before (2026-12-11: std/bcrypt's crypt passes a Str.len made after
+  // the landing of a rem; its moves read "v947 ... before it is defined")
+  let lb = ssa.block_of(g.f.values[w].tb)
+  let at = g.f.blocks[lb].instrs.index_of(w) ?? -1
+  for a in g.f.edges[e].args {
+    if ssa.block_of(g.f.values[a].tb) == lb && (g.f.blocks[lb].instrs.index_of(a) ?? -1) > at {
+      g.pad_mv[e] = -1
+      return -1
+    }
+  }
+  let (dsts, srcs) = g.edge_moves(e)
+  if dsts.is_empty() {
+    g.pad_mv[e] = to
+    return to
+  }
+  let save = g.cur
+  let b = g.new_block(true)
+  g.cur = b
+  g.pmove(dsts, srcs)
+  let _j = g.add(Inst{kind: K_JUMP, targets: [to]})
+  g.cur = save
+  g.pad_mv[e] = b
+  b
+}
+
 fn (g: G) pad_target(w: Int) -> Int {
   let t = g.f.term(ssa.block_of(g.f.values[w].tb))
   g.f.edges[ssa.succ(g.f.values[t], 0)].to

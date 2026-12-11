@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+first: 301 bytes, last 8
+--- stderr
+fault: index 5 out of range for List of length 3 at main.xo:8:41

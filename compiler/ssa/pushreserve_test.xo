@@ -5,11 +5,12 @@
 /// leaving the loop (bench/perf/region's fill), or with a second exit
 /// (a break) when brk, or a conversion's check whose way out builds a
 /// message and faults when conv; the function and the push.
-fn fill_loop(brk: Bool, conv: Bool) -> (Func, Int) {
+fn fill_loop(brk: Bool, conv: Bool) -> (Func, Int, Int) {
   var m = Module{}
   let it = m.intern(SType{kind: Kind.Int, name: "Int"})
   let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
   let st = m.intern(SType{kind: Kind.Str, name: "Str"})
+  let ut = m.builtin(Kind.Unit)
   let fi = m.new_func("f", [it], [st])
   var f = m.funcs[fi]
   let n = f.blocks[0].params[0]
@@ -55,12 +56,12 @@ fn fill_loop(brk: Bool, conv: Bool) -> (Func, Int) {
   let _j1 = f.jump(pb, h, [i1, p])
   let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
   m.funcs[fi] = f
-  (f, p)
+  (f, p, ut)
 }
 
 test "a counted fill loop reserves before the loop and pushes unchecked" {
-  var (f, p) = fill_loop(false, false)
-  expect(reserve_push_whys(f)) == [""]
+  var (f, p, _u) = fill_loop(false, false)
+  expect(reserve_push_whys(f, -1)) == [""]
   expect(f.name_of(f.values[p])) == "rt.rs_push_byte_fit"
   var reserves = 0
   for v in f.blocks[0].instrs {
@@ -79,14 +80,14 @@ test "a counted fill loop reserves before the loop and pushes unchecked" {
 }
 
 test "a loop with a break keeps the checked push" {
-  var (f, p) = fill_loop(true, false)
-  expect(reserve_push_whys(f)[0].is_empty()) == false
+  var (f, p, _u) = fill_loop(true, false)
+  expect(reserve_push_whys(f, -1)[0].is_empty()) == false
   expect(f.name_of(f.values[p])) == "rt.rs_push_byte"
 }
 
 test "a loop whose other exit builds a fault's message and faults reserves too" {
-  var (f, p) = fill_loop(false, true)
-  expect(reserve_push_whys(f)) == [""]
+  var (f, p, _u) = fill_loop(false, true)
+  expect(reserve_push_whys(f, -1)) == [""]
   expect(f.name_of(f.values[p])) == "rt.rs_push_byte_fit"
 }
 
@@ -120,8 +121,34 @@ test "a builder passed on an edge inside the loop keeps the checked push" {
   let i1 = f.add(inner, Op.Add, it, Aux.None, [i, one])
   let _j2 = f.jump(inner, h, [i1, p])
   let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
-  let whys = reserve_push_whys(f)
+  let whys = reserve_push_whys(f, -1)
   m.funcs[fi] = f
   expect(whys[0].is_empty()) == false
   expect(f.name_of(f.values[p])) == "rt.rs_push_byte"
+}
+
+test "with the unit type the fill loop carries only i: the push is a store at base + i, the result r at its length" {
+  var (f, p, ut) = fill_loop(false, false)
+  expect(reserve_push_whys(f, ut)) == [""]
+  // the header: i alone
+  expect(f.blocks[1].params.len()) == 1
+  var stores = 0
+  var pushes = 0
+  for (v, x) in f.values.indexed() {
+    if x.op == Op.Call && f.name_is(x, "rt.mem_store") && block_of(x.tb) >= 0 && f.blocks[block_of(x.tb)].instrs.contains(v) {
+      stores += 1
+      expect(f.arg(x.args, 1)) == f.blocks[1].params[0]
+    }
+    if x.op == Op.Call && (f.name_is(x, "rt.rs_push_byte") || f.name_is(x, "rt.rs_push_byte_fit")) && f.blocks[block_of(x.tb)].instrs.contains(v) {
+      pushes += 1
+    }
+  }
+  expect(stores) == 1
+  expect(pushes) == 0
+  expect(f.blocks[block_of(f.values[p].tb)].instrs.contains(p)) == false
+  // the exit returns rt.rs_set_len(r, ...)
+  let ex = 3
+  let ret = f.values[f.term(ex)]
+  let rv = f.values[f.arg(ret.args, 0)]
+  expect(f.name_of(rv)) == "rt.rs_set_len"
 }

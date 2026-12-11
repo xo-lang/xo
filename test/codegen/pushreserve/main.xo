@@ -7,8 +7,10 @@
 
 pub fn fill(n: Int) -> Bytes {
   // amd64: "callq _?xo_x_obj_rs_reserve" -"callq _?xo_x_obj_rs_push_byte" -"\tcmpq [^\n]*\n\tjae "
-  // the byte's store addresses 16(a, length) itself, no leaq first
-  // amd64: "\tmovb %r[a-z0-9]+b, 16\(%r[a-z0-9]+,%r[a-z0-9]+\)"
+  // the loop carries i alone: the byte goes to (base, i), the builder's
+  // length is derived from i after the loop, one step a trip
+  // amd64: "\tmovb %r[a-z0-9]+b, \(%r[a-z0-9]+,%r[a-z0-9]+\)\n\tleaq 1\(%r[a-z0-9]+\), %r[a-z0-9]+\n\tcmpq"
+  // arm64: "\tstrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n(\.?L[^\n]*:\n)?\tadd x[0-9]+, x[0-9]+, #1\n\tcmp"
   // arm64: "bl _?xo_x_obj_rs_reserve" -"bl _?xo_x_obj_rs_push_byte"
   var b = BytesBuilder.with_capacity(16)
   for i in 0..n {

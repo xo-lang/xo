@@ -1,0 +1,26 @@
+// A counted byte loop whose builder is still live when a later call
+// faults (task #1952): push_reserve derives the builder's length from the
+// loop's index and passes the string to the fault's cleanup on the edge
+// into its landing pad. The unwinder enters the pad through that edge's
+// moves, so the cleanup releases the string the loop made, and the fault
+// reports itself instead of the program crashing.
+
+fn pick(xs: List[Int], k: Int) -> Int { xs[k] }
+
+fn fill(n: Int, xs: List[Int], k: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(4)
+  for i in 0..n {
+    b.write_byte(UInt8(i & 127))
+  }
+  let extra = pick(xs, k)
+  b.write_byte(UInt8(extra & 127))
+  b.freeze()
+}
+
+fn main(os: Os) {
+  let xs = [7, 8, 9]
+  let a = fill(300, xs, 1)
+  os.stdio.println("first: ${a.len()} bytes, last ${a[a.len() - 1]}")
+  let c = fill(200, xs, 5)
+  os.stdio.println("second: ${c.len()} bytes")
+}

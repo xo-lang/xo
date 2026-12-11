@@ -1722,7 +1722,8 @@ fn (var g: G) instr(v: Int) {
   let pad = ssa.pad_of(g.f.values[v].pi)
   if pad >= 0 {
     // its calls and fault stubs unwind to the cleanup of its check
-    g.cur_pad = g.bmap[g.pad_target(pad)]
+    let pl = g.pad_label(pad)
+    g.cur_pad = if pl >= 0 { pl } else { g.bmap[g.pad_target(pad)] }
   }
   g.cur_cause = g.value_cause(v)
   g.instr1(v)
@@ -2805,7 +2806,8 @@ fn (var g: G) branch_op(v: Int) {
     // jump to the normal successor, the pad a second target only for
     // liveness and reachability
     let t1 = g.edge(ssa.succ(x, 1))
-    let t0 = g.edge(ssa.succ(x, 0))
+    let pl = g.pad_label(c)
+    let t0 = if pl >= 0 { pl } else { g.edge(ssa.succ(x, 0)) }
     let _j = g.add(Inst{kind: K_JUMP, targets: [t1, t0]})
     return
   }

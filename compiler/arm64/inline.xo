@@ -945,7 +945,7 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
   }
   // a counted loop's byte pushes: the room once before the loop (task
   // #1952, ssa pushreserve.xo)
-  if pass_on(m, "push_reserve") && ssa.reserve_pushes(f) {
+  if pass_on(m, "push_reserve") && ssa.reserve_pushes(f, ssa.unit_type(m)) {
     ch = true
   }
   if pass_on(m, "cse") && ssa.cse(f, m) {

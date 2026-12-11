@@ -25,11 +25,13 @@
 // its first trip, not at its 4 GiB push.
 
 /// The pass over f; whether it changed f.
-pub fn reserve_pushes(var f: Func) -> Bool {
+/// unit is the module's unit type (unit_type; -1: the pushes stay
+/// rt.rs_push_byte_fit, the builder carried by the loop).
+pub fn reserve_pushes(var f: Func, unit: Int) -> Bool {
   if f.blocks.is_empty() {
     return false
   }
-  let idom = dominators(f)
+  var idom = dominators(f)
   let n = f.blocks.len()
   var changed = false
   for h in 0..n {
@@ -46,8 +48,10 @@ pub fn reserve_pushes(var f: Func) -> Bool {
     if back.len() != 1 {
       continue
     }
-    if reserve_loop(f, idom, h, back[0]).is_empty() {
+    if reserve_loop(f, idom, h, back[0], unit).is_empty() {
       changed = true
+      // derive_len's blocks on the ways out
+      idom = dominators(f)
     }
   }
   changed
@@ -83,7 +87,7 @@ fn push_loop_body(f: Func, idom: List[Int], h: Int, latch: Int) -> List[Bool] {
 
 /// The rewrite of the loop of header h and back edge latch, when it
 /// qualifies (see the top of the file).
-fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int) -> Str {
+fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int, unit: Int) -> Str {
   let hb = f.blocks[h]
   var entry = -1
   for e in hb.preds {
@@ -165,6 +169,9 @@ fn reserve_loop(var f: Func, idom: List[Int], h: Int, latch: Int) -> Str {
     let r = add_at_end(f, pre, pv, Op.Call, st, Aux.S(s: "rt.rs_reserve"), [f.edges[entry].args[k], start, bound])
     f.edges[entry].args[k] = r
     f.set_aux(pv, Aux.S(s: "rt.rs_push_byte_fit"))
+    if unit >= 0 {
+      let _d = derive_len(f, idom, body, h, entry, latch, pre, k, iv, s, pv, r, start, unit)
+    }
     return ""
   }
   "no push"
@@ -190,6 +197,251 @@ fn only_use_in(f: Func, body: List[Bool], v: Int, by: Int) -> Bool {
     }
   }
   true
+}
+
+/// The builder's length from i (task #1952): once r has room for every
+/// trip, the length at a trip is len(r) + i - start, so the loop need not
+/// carry the builder at all. Its push becomes a byte store at
+/// obj_addr(r) + 16 + len(r) - start + i (one movb (base, i) on amd64, a
+/// strb on arm64), each use of s after the loop the string r with the
+/// length len(r) + i - start (rt.rs_set_len: the same object, no copy)
+/// and each use of the push's result that length + 1, and s leaves the
+/// header's parameters: only i is carried, as Go's b[i] = v loop does.
+/// The region fill was 18 instructions a byte with the builder's length
+/// stepped beside i, Go's 17. Whether f changed (false: no unit type, or
+/// a use the rewrite does not place, s or the push on an edge out of the
+/// loop, which edges_carry_only already refused).
+fn derive_len(var f: Func, idom: List[Int], body: List[Bool], h: Int, entry: Int, latch: Int, pre: Int, k: Int, iv: Int, s: Int, pv: Int, r: Int, start: Int, unit: Int) -> Bool {
+  let pb = block_of(f.values[pv].tb)
+  let it = ty_of(f.values[iv].tb)
+  let st = ty_of(f.values[s].tb)
+  let x = f.arg(f.values[pv].args, 1)
+  let nb = f.blocks.len()
+  // the plan, before any change. Each way out of the loop (an edge from
+  // one of its blocks to one outside) and whether the push has run in the
+  // trip that leaves by it: its block dominates the edge's source, or the
+  // source is not reachable from it inside the trip (else the length
+  // there is not known)
+  let after = reach_in_trip(f, body, h, pb)
+  var exits: List[Int] = []
+  var plus_e: List[Bool] = []
+  for (b, inb) in body.indexed() {
+    if !inb {
+      continue
+    }
+    for e in succs_of(f, b) {
+      if body[f.edges[e].to] {
+        continue
+      }
+      let plus = dominates(idom, pb, b)
+      if !plus && after[b] {
+        return false
+      }
+      exits.push(e)
+      plus_e.push(plus)
+    }
+  }
+  // the uses after the loop: s or the push's result read by an
+  // instruction or passed on an edge of a block outside the loop
+  var found: List[(Int, Int, Int, Int)] = []
+  for b in 0..nb {
+    if body[b] || idom[b] < 0 {
+      continue
+    }
+    for w in f.blocks[b].instrs {
+      for j in 0..f.values[w].args.len() {
+        let a = f.arg(f.values[w].args, j)
+        if a == s || a == pv {
+          found.push((b, w, j, -1))
+        }
+      }
+    }
+    for e in succs_of(f, b) {
+      for j in 0..f.edges[e].args.len() {
+        let a = f.edges[e].args[j]
+        if a == s || a == pv {
+          found.push((b, -1, j, e))
+        }
+      }
+    }
+  }
+  // which ways out reach each block after the loop: one (its index in
+  // exits), several (-2) or none (-1). A block one way reaches takes
+  // that way's string; one several reach takes a parameter, which only
+  // ways out may reach: the string is not threaded through joins and
+  // loops far from its uses, whose edges rc may not hold it on
+  // (2026-12-10: main.run's verification failed so)
+  var reach: List[Int] = []
+  for _ in 0..nb {
+    reach.push(-1)
+  }
+  for (q, e) in exits.indexed() {
+    var work = [f.edges[e].to]
+    while !work.is_empty() {
+      let b = work.pop() ?? -1
+      if body[b] || reach[b] == q || reach[b] == -2 {
+        continue
+      }
+      reach[b] = if reach[b] == -1 { q } else { -2 }
+      for e2 in succs_of(f, b) {
+        work.push(f.edges[e2].to)
+      }
+    }
+  }
+  for (b, _, _, _) in found {
+    if reach[b] == -1 {
+      return false
+    }
+  }
+  // every block read_def may visit (back from the uses) is entered only
+  // from a way out or a reached block: a block one way reaches forward
+  // may also be entered from before the loop (a shared fault cleanup,
+  // 2026-12-11: region_cross_piece's check)
+  var vis: List[Bool] = []
+  for _ in 0..nb {
+    vis.push(false)
+  }
+  var jw: List[Int] = []
+  for (b, _, _, _) in found {
+    jw.push(b)
+  }
+  while !jw.is_empty() {
+    let b = jw.pop() ?? -1
+    if vis[b] {
+      continue
+    }
+    vis[b] = true
+    for e in f.blocks[b].preds {
+      if exits.contains(e) {
+        continue
+      }
+      if reach[f.edges[e].from] == -1 {
+        return false
+      }
+      jw.push(f.edges[e].from)
+    }
+  }
+  for q in 0..f.dbinds.len() {
+    if f.dbinds[q].value == s || f.dbinds[q].value == pv {
+      f.dbinds[q].value = r
+    }
+  }
+  // before the loop: len(r) - start and the store's base
+  let l0 = add_at_end(f, pre, pv, Op.Call, it, Aux.S(s: "Str.len"), [r])
+  let d = add_at_end(f, pre, pv, Op.Sub, it, Aux.None, [l0, start])
+  let a0 = add_at_end(f, pre, pv, Op.Call, it, Aux.S(s: "rt.obj_addr"), [r])
+  let c16 = add_at_end(f, pre, pv, Op.Const, it, Aux.I(n: 16), [])
+  let a1 = add_at_end(f, pre, pv, Op.Add, it, Aux.None, [a0, c16])
+  let base = add_at_end(f, pre, pv, Op.Add, it, Aux.None, [a1, d])
+  let w1 = add_at_end(f, pre, pv, Op.Const, it, Aux.I(n: 1), [])
+  // the push: a store in its place
+  let sv = f.add(pb, Op.Call, unit, Aux.S(s: "rt.mem_store"), [base, iv, x, w1])
+  f.values[sv].pi = f.values[pv].pi
+  var ins: List[Int] = []
+  for w in f.blocks[pb].instrs {
+    if w == sv {
+      continue
+    }
+    ins.push(if w == pv { sv } else { w })
+  }
+  f.blocks[pb].instrs = ins
+  // one string a way out, in a block of its own on the exit's edge
+  // (rs_set_len consumes r once on that way, as the loop's builder was)
+  var val: List[Int] = []
+  var split: List[Int] = []
+  for (q, e) in exits.indexed() {
+    let n = f.new_block()
+    split_edge(f, e, n, [])
+    reach.push(q)
+    split.push(n)
+    val.push(len_top(f, n, pv, iv, d, r, st, it, plus_e[q]))
+  }
+  var def_of: Map[Int, Int] = {}
+  for (b, w, j, e) in found {
+    let v = read_def(f, def_of, reach, val, b, st)
+    if e >= 0 {
+      f.edges[e].args[j] = v
+    } else {
+      f.set_arg(w, j, v)
+    }
+  }
+  // s off the header
+  f.blocks[h].params = remove_at(f.blocks[h].params, k)
+  f.edges[entry].args = remove_at(f.edges[entry].args, k)
+  f.edges[latch].args = remove_at(f.edges[latch].args, k)
+  true
+}
+
+/// The loop's string at the start of block b (derive_len): the string
+/// of the one way out that reaches b, else a parameter of b whose edges
+/// pass each predecessor's (made before they are read, for a cycle).
+fn read_def(var f: Func, var def_of: Map[Int, Int], reach: List[Int], val: List[Int], b: Int, st: Int) -> Int {
+  if reach[b] >= 0 {
+    return val[reach[b]]
+  }
+  if let Some(v) = def_of.get(b) {
+    return v
+  }
+  let p = f.add_param(b, st)
+  def_of[b] = p
+  for e in f.blocks[b].preds {
+    let v = read_def(f, def_of, reach, val, f.edges[e].from, st)
+    f.edges[e].args.push(v)
+  }
+  p
+}
+
+/// The blocks of body reachable from block pb inside one trip (without
+/// passing header h).
+fn reach_in_trip(f: Func, body: List[Bool], h: Int, pb: Int) -> List[Bool] {
+  var seen: List[Bool] = []
+  for _ in 0..f.blocks.len() {
+    seen.push(false)
+  }
+  var work = [pb]
+  while !work.is_empty() {
+    let b = work.pop() ?? -1
+    if seen[b] {
+      continue
+    }
+    seen[b] = true
+    for e in succs_of(f, b) {
+      let t = f.edges[e].to
+      if body[t] && t != h && !seen[t] {
+        work.push(t)
+      }
+    }
+  }
+  seen
+}
+
+/// rt.rs_set_len(r, i + d (+ 1 when plus)) at the top of block t: the
+/// loop's string on the way out through t.
+fn len_top(var f: Func, t: Int, like: Int, iv: Int, d: Int, r: Int, st: Int, it: Int, plus: Bool) -> Int {
+  var nv: List[Int] = []
+  let n0 = f.add(t, Op.Add, it, Aux.None, [iv, d])
+  nv.push(n0)
+  var n = n0
+  if plus {
+    let one = f.add(t, Op.Const, it, Aux.I(n: 1), [])
+    nv.push(one)
+    n = f.add(t, Op.Add, it, Aux.None, [n0, one])
+    nv.push(n)
+  }
+  let v = f.add(t, Op.Call, st, Aux.S(s: "rt.rs_set_len"), [r, n])
+  nv.push(v)
+  var ins: List[Int] = []
+  for z in nv {
+    ins.push(z)
+    f.values[z].pi = with_pad(f.values[like].pi, -1)
+  }
+  for y in f.blocks[t].instrs {
+    if !nv.contains(y) {
+      ins.push(y)
+    }
+  }
+  f.blocks[t].instrs = ins
+  v
 }
 
 /// Whether no edge out of a block of body carries v as an argument but
@@ -283,12 +535,12 @@ fn add_at_end(var f: Func, b: Int, like: Int, op: Op, t: Int, aux: Aux, args: Li
 
 /// Why each loop of f is not rewritten ("" for one that is), for the
 /// tests; f is changed as reserve_pushes would.
-pub fn reserve_push_whys(var f: Func) -> List[Str] {
+pub fn reserve_push_whys(var f: Func, unit: Int) -> List[Str] {
   var out: List[Str] = []
   if f.blocks.is_empty() {
     return out
   }
-  let idom = dominators(f)
+  var idom = dominators(f)
   for h in 0..f.blocks.len() {
     if idom[h] < 0 {
       continue
@@ -301,8 +553,12 @@ pub fn reserve_push_whys(var f: Func) -> List[Str] {
       }
     }
     if back.len() == 1 {
-      out.push(reserve_loop(f, idom, h, back[0]))
+      out.push(reserve_loop(f, idom, h, back[0], unit))
+      idom = dominators(f)
     }
   }
   out
 }
+
+/// The unit type of m, -1 if m has none (reserve_pushes' unit).
+pub fn unit_type(m: Module) -> Int { m.type_at.get(kind_name(Kind.Unit)) ?? -1 }
