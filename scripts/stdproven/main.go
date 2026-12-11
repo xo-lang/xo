@@ -1419,6 +1419,12 @@ func stress(args []string) error {
 			out, err := exec.Command(bin, strconv.Itoa(*minutes), strconv.Itoa(*tasks)).CombinedOutput()
 			text := strings.TrimSpace(string(out))
 			last := summaryLine(text)
+			// a host that sleeps mid-run (task #1964): the wall clock
+			// runs on through a suspend and the monotonic one stops, so
+			// the run ends on time with part of its work missing
+			if err := suspended(time.Now().Round(0).Sub(t0.Round(0)), time.Since(t0)); err != nil {
+				return "", false, fmt.Errorf("%s stress run %d: %v (%s)", b, i, err, last)
+			}
 			memFail := memOnly(last)
 			if !memFail && (err != nil || !strings.HasSuffix(last, ", pass")) {
 				if len(text) > 20000 {
@@ -1460,13 +1466,104 @@ func stress(args []string) error {
 	if host == "" {
 		host = runtime.GOOS + "/" + runtime.GOARCH
 	}
+	stressMd := filepath.Join("std", "evidence", module, "stress.md")
+	prev, _ := os.ReadFile(stressMd)
+	low := lowWork(lines, string(prev), host)
+	for _, l := range low {
+		fmt.Println("stdproven: LOW WORK: " + l)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "kind: stress\nmodule: %s\nresult: pass\ncommit: %s\nsource: %s\ndate: %s\nhost: %s\n", module, commit, src, time.Now().UTC().Format("2006-01-02"), host)
 	fmt.Fprintf(&b, "command: go run ./scripts/stdproven stress -minutes %d -tasks %d -backends %s -check-minutes %d -host %q %s\n", *minutes, *tasks, *backends, *checkMin, host, module)
 	fmt.Fprintf(&b, "measure: %d tasks for %d min on each of %s, 0 mismatches, 0 faults, memory under 10%% growth from minutes 15 to 17 to the last 3 on 2 of 3 runs a backend (decision 0717)%s, %s\n\n", *tasks, *minutes, *backends, checkNote, time.Since(start).Round(time.Second))
 	fmt.Fprintf(&b, "Stress evidence (decision 0616): the program %s, every result checked against Go's answer, the resident set sampled every 10 s.\n\n", dir)
 	b.WriteString(strings.Join(lines, "\n") + "\n")
-	return os.WriteFile(filepath.Join("std", "evidence", module, "stress.md"), []byte(b.String()), 0o644)
+	if len(low) > 0 {
+		b.WriteString("\nLow work (task #1964: a host that slept or was starved; rerun the row elsewhere unless the cause is known):\n\n")
+		for _, l := range low {
+			b.WriteString("- " + l + "\n")
+		}
+	}
+	return os.WriteFile(stressMd, []byte(b.String()), 0o644)
+}
+
+// maxSuspend: how far a stress run's wall clock may run ahead of its
+// monotonic clock before the run counts as slept through (task #1964).
+const maxSuspend = time.Minute
+
+// suspended fails a run whose wall time exceeds its monotonic time by more
+// than maxSuspend: the host slept (task #1964, 2026-12-11: host 2, a
+// laptop, slept near 12:40am and otp's arm64 run 2 came back passing with
+// 68,504,360 keys to run 1's 105,416,825). Go's monotonic clock stops
+// while the host is suspended; the wall clock does not.
+func suspended(wall, mono time.Duration) error {
+	if gap := wall - mono; gap > maxSuspend {
+		return fmt.Errorf("the host was suspended for about %s of the run (wall %s, awake %s): rerun it on a host that stays up", gap.Round(time.Second), wall.Round(time.Second), mono.Round(time.Second))
+	}
+	return nil
+}
+
+// stressRun reads an evidence line's backend and work count: "- arm64 run
+// 2: otp stress: 68504360 keys by 64 tasks ..." is arm64, 68504360 (the
+// first number after "stress: ").
+var stressRun = regexp.MustCompile(`^- (\S+) run \d+: .*? stress: (\d+)`)
+
+// lowWork names the runs whose work count is under half of the best run
+// on the same backend, or, when prev (the module's previous stress.md)
+// is from the same host, under half of that row's least on the backend
+// (task #1964). Runs on one host vary by up to 0.556 between them in the
+// evidence of 2026-12-11 (dns arm64), so half is past the noise.
+func lowWork(lines []string, prev, host string) []string {
+	parse := func(ls []string) (map[string][]int64, []string) {
+		m := map[string][]int64{}
+		var order []string
+		for _, l := range ls {
+			for _, x := range strings.Split(l, "\n") {
+				g := stressRun.FindStringSubmatch(x)
+				if g == nil {
+					continue
+				}
+				n, err := strconv.ParseInt(g[2], 10, 64)
+				if err != nil {
+					continue
+				}
+				if _, ok := m[g[1]]; !ok {
+					order = append(order, g[1])
+				}
+				m[g[1]] = append(m[g[1]], n)
+			}
+		}
+		return m, order
+	}
+	cur, order := parse(lines)
+	var old map[string][]int64
+	for _, x := range strings.Split(prev, "\n") {
+		if strings.TrimPrefix(x, "host: ") == host && strings.HasPrefix(x, "host: ") {
+			old, _ = parse(strings.Split(prev, "\n"))
+		}
+	}
+	var out []string
+	for _, b := range order {
+		ns := cur[b]
+		var best int64
+		for _, n := range ns {
+			best = max(best, n)
+		}
+		var least int64
+		for i, n := range old[b] {
+			if i == 0 || n < least {
+				least = n
+			}
+		}
+		for i, n := range ns {
+			if 2*n < best {
+				out = append(out, fmt.Sprintf("%s run %d did %d, under half of the backend's best run (%d)", b, i+1, n, best))
+			} else if least > 0 && 2*n < least {
+				out = append(out, fmt.Sprintf("%s run %d did %d, under half of the previous row's least on %s (%d, same host)", b, i+1, n, b, least))
+			}
+		}
+	}
+	return out
 }
 
 // twoOfThree: decision 0717's memory bar. run does run i (1 to 3) and

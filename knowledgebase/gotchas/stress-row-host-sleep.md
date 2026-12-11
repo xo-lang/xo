@@ -26,5 +26,10 @@ pause. Nothing in the row says the host slept.
   with the same backend's other run and with the module's previous row
   (`git show HEAD:std/evidence/MODULE/stress.md`); a clearly short run
   means rerunning the row on another host, not keeping it.
-- Task #1964: stdproven's stress row flags a run whose work count is far
-  below the same backend's other runs or the previous row's.
+- Since task #1964 `stdproven stress` fails a run whose wall time runs
+  more than a minute ahead of its monotonic time (Go's monotonic clock
+  stops while the host is suspended), and adds a "Low work" list to the
+  row for a run under half of its backend's best run or of the same
+  host's previous row. The ratio alone would not have caught otp (65%):
+  runs on one host differ by up to 0.556 in the evidence (dns arm64), so
+  the suspend check is the one that catches a sleep.

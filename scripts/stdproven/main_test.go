@@ -1089,3 +1089,40 @@ func TestSharedHarnessRunsOnlyItsModule(t *testing.T) {
 		t.Errorf("no module under fuzz: --run %q", got)
 	}
 }
+
+// task #1964: a host that sleeps mid-run fails the run; a run with far
+// less work than its backend's best, or than the same host's previous
+// row, is named in the row.
+func TestStressSuspended(t *testing.T) {
+	if err := suspended(30*time.Minute+20*time.Second, 30*time.Minute); err != nil {
+		t.Errorf("20 s of drift failed: %v", err)
+	}
+	err := suspended(30*time.Minute, 19*time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "suspended for about 11m0s") {
+		t.Errorf("11 min asleep: %v", err)
+	}
+}
+
+func TestStressLowWork(t *testing.T) {
+	// otp on host 2, 2026-12-11: arm64 run 2 slept through
+	lines := []string{
+		"- arm64 run 1: otp stress: 105416825 keys by 64 tasks in 30 min, 0 identities broken, pass, 30m1s\n- arm64 run 2: otp stress: 48504360 keys by 64 tasks in 30 min, 0 identities broken, pass, 30m1s",
+		"- llvm run 1: otp stress: 60349964 keys by 64 tasks in 30 min, 0 identities broken, pass, 30m1s\n- llvm run 2: otp stress: 60577651 keys by 64 tasks in 30 min, 0 identities broken, pass, 30m1s",
+	}
+	got := lowWork(lines, "", "linux/arm64 host 2")
+	if len(got) != 1 || !strings.HasPrefix(got[0], "arm64 run 2 did 48504360, under half of the backend's best run (105416825)") {
+		t.Errorf("lowWork = %q", got)
+	}
+	// the dns arm64 spread in the evidence (0.556) is not flagged
+	if got := lowWork([]string{"- arm64 run 1: dns stress: 469505278 lookups by 64 tasks, pass\n- arm64 run 2: dns stress: 261086105 lookups by 64 tasks, pass"}, "", "h"); len(got) != 0 {
+		t.Errorf("dns spread flagged: %q", got)
+	}
+	// the previous row counts only from the same host
+	prev := "kind: stress\nhost: linux/arm64 host 3\n\n- llvm run 1: otp stress: 130000000 keys by 64 tasks, pass\n- llvm run 2: otp stress: 125000000 keys by 64 tasks, pass\n"
+	if got := lowWork(lines, prev, "linux/arm64 host 3"); len(got) != 3 || !strings.Contains(got[1], "llvm run 1 did 60349964, under half of the previous row's least on llvm (125000000, same host)") {
+		t.Errorf("same-host prev: %q", got)
+	}
+	if got := lowWork(lines, prev, "linux/arm64 host 2"); len(got) != 1 {
+		t.Errorf("another host's prev counted: %q", got)
+	}
+}
