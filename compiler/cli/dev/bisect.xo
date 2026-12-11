@@ -1,4 +1,4 @@
-// `xo dev bisect-pass [--backend=arm64|amd64] [--ref=go|off|want]
+// `xo dev bisect-pass [--backend=arm64|amd64|llvm] [--ref=go|off|want]
 // [--self=SRC] DIR`: miscompile triage. DIR's program is built with the
 // native backend with a prefix of the optional passes on and the rest off
 // ($XO_PASSES, compiler/arm64 passes.xo) and run (with its args.txt,
@@ -24,6 +24,14 @@
 // whose native xo is wrong: scripts/bisect-pass-self.sh through
 // amd64-run.sh REV NAME script (agent-tools.md). Exit status: 0 no
 // divergence, 1 a culprit (or not a pass), 2 a usage error.
+//
+// --backend=llvm (task #1970) bisects xo's optional passes the same way;
+// when the run diverges with all of them off it searches LLVM's own
+// passes with clang's -opt-bisect-limit (a clang wrapper under --out) and
+// names the first that diverges. Its --ref=off is xo's passes off and
+// clang at O0. --prog-backend and --prog-cache set DIR's build apart
+// from the bisected one (#1853: an LLVM-built xo failed building with
+// arm64 on the front end cache's path).
 
 use std/crypto
 use std/task
@@ -57,6 +65,73 @@ struct Bisect {
   timeout: Duration
   /// --self: the checkout whose compiler/xo each step builds ("" off).
   src: Str = ""
+  /// --prog-backend: the backend DIR is built with ("" the bisected one).
+  prog_be: Str = ""
+  /// --prog-cache: DIR's build runs with the caches on, in a directory
+  /// emptied before each attempt (#1853: the LLVM-built xo failed only on
+  /// the front end cache's path)
+  prog_cache: Bool = false
+  /// The clang the LLVM backend's wrapper runs (--backend=llvm).
+  clang: Str = "clang"
+}
+
+/// The LLVM side of an attempt (--backend=llvm, task #1970): "" clang's
+/// default optimization, "O0" none, or "lim=N" LLVM's -opt-bisect-limit=N
+/// (passes numbered past N skipped) through a clang wrapper.
+fn lv_env(lv: Str, wrapper: Str, clang: Str, log: Str) -> List[(Str, Str)] {
+  if lv.is_empty() {
+    return []
+  }
+  // one module per clang, no link time optimization: a limit counts the
+  // passes of each clang run, and -mllvm reaches every one
+  var e = [("XO_LLVM_LTO", "none")]
+  if lv == "O0" {
+    e.push(("XO_LLVM_OPT", "O0"))
+    return e
+  }
+  e.push(("XO_CLANG", wrapper))
+  e.push(("XO_BISECT_REAL", clang))
+  e.push(("XO_BISECT_LIMIT", lv.trim_prefix("lim=")))
+  e.push(("XO_BISECT_LOG", log))
+  e
+}
+
+/// The clang wrapper of --backend=llvm: clang with -mllvm
+/// -opt-bisect-limit=$XO_BISECT_LIMIT, LLVM's BISECT lines kept off its
+/// standard error (the pass numbered the limit appended to $XO_BISECT_LOG
+/// when that is set), and its --version naming the limit, so a cache
+/// keyed by the compiler's version (std's LLVM objects) holds each
+/// limit's code apart.
+fn clang_wrapper() -> Str {
+  """
+  #!/bin/sh
+  # xo dev bisect-pass --backend=llvm (task #1970)
+  for a in "$@"; do
+    if [ "$a" = --version ]; then
+      "$XO_BISECT_REAL" "$@"
+      s=$?
+      echo "xo bisect-pass opt-bisect-limit=$XO_BISECT_LIMIT"
+      exit $s
+    fi
+  done
+  e=$(mktemp) || exit 1
+  "$XO_BISECT_REAL" "$@" -mllvm -opt-bisect-limit="$XO_BISECT_LIMIT" 2>"$e"
+  s=$?
+  grep -v '^BISECT: ' "$e" >&2
+  if [ -n "$XO_BISECT_LOG" ]; then
+    grep "^BISECT: running pass ($XO_BISECT_LIMIT) " "$e" >> "$XO_BISECT_LOG"
+  fi
+  rm -f "$e"
+  exit $s
+
+  """
+}
+
+/// The next upper bound of the search for LLVM's diverging pass number:
+/// the run with limit lim was alike, so the bound doubles (None past 2^40:
+/// no limit diverges, which the run without one contradicts).
+fn grow(lim: Int) -> Option[Int] {
+  if lim >= 1 << 40 { None } else { Some(lim * 2) }
 }
 
 /// The XO_PASSES value that turns off the passes off.
@@ -70,13 +145,16 @@ fn pass_spec(off: List[Str]) -> Str {
 
 /// Builds target into bin with xo, backend and XO_PASSES=passes (from
 /// cwd when it is not ""); why it failed, or "" when it built.
-fn (b: Bisect) build(os: Os, xo: Str, backend: Str, passes: Str, target: Str, bin: Str, cwd: Str, tag: Str) -> Str uses (clock, env, fs.write, proc) {
+fn (b: Bisect) build(os: Os, xo: Str, backend: Str, passes: Str, target: Str, bin: Str, cwd: Str, tag: Str, extra: List[(Str, Str)]) -> Str uses (clock, env, fs.write, proc) {
   os.fs.remove(bin).ok()
   var c = os.proc.cmd(xo, ["build", "--backend=${backend}", "--std=${b.std}", "-o", bin, target])
     .set_env("XO_PASSES", passes)
     .set_env("XO_BACKEND_CACHE", "off")
     .set_env("XO_BIN_CACHE", "off")
     .set_env("XO_BUILD_DIR", "${b.out}/build-${tag}")
+  for (k, v) in extra {
+    c = c.set_env(k, v)
+  }
   if !cwd.is_empty() {
     c = c.dir(cwd)
   }
@@ -96,20 +174,28 @@ fn (b: Bisect) build(os: Os, xo: Str, backend: Str, passes: Str, target: Str, bi
 /// Builds the program with backend and the passes off, runs it. With
 /// --self the passes are off in the build of xo, and that xo builds the
 /// program with its defaults.
-fn (b: Bisect) attempt(os: Os, backend: Str, off: List[Str]) -> Attempt uses (clock, env, fs.read, fs.write, proc) {
+fn (b: Bisect) attempt(os: Os, backend: Str, off: List[Str], lv: Str) -> Attempt uses (clock, env, fs.read, fs.write, proc) {
   let bin = "${b.out}/prog-${backend}"
+  let lenv = lv_env(lv, "${b.out}/clang-bisect", b.clang, if lv.starts_with("lim=") { "${b.out}/bisect.log" } else { "" })
+  let pbe = if b.prog_be.is_empty() { backend } else { b.prog_be }
+  var penv: List[(Str, Str)] = []
+  if b.prog_cache {
+    let pc = "${b.out}/prog-cache"
+    os.fs.remove_all(pc).ok()
+    penv = [("XO_BACKEND_CACHE", "on"), ("XO_BACKEND_CACHE_DIR", pc)]
+  }
   if b.src.is_empty() {
-    let f = b.build(os, b.xo, backend, pass_spec(off), b.dir, bin, "", "prog")
+    let f = b.build(os, b.xo, pbe, pass_spec(off), b.dir, bin, "", "prog", lenv + penv)
     if !f.is_empty() {
       return Attempt{failed: f}
     }
   } else {
     let xo = "${b.out}/xo-${backend}"
-    let fx = b.build(os, b.xo, backend, pass_spec(off), "compiler/xo", xo, b.src, "xo")
+    let fx = b.build(os, b.xo, backend, pass_spec(off), "compiler/xo", xo, b.src, "xo", lenv)
     if !fx.is_empty() {
       return Attempt{failed: fx}
     }
-    let f = b.build(os, xo, backend, "", b.dir, bin, "", "prog")
+    let f = b.build(os, xo, pbe, "", b.dir, bin, "", "prog", penv)
     if !f.is_empty() {
       return Attempt{failed: f}
     }
@@ -154,7 +240,12 @@ fn unsaved(b: Bytes) -> Option[Attempt] {
 /// redoes none (the key holds DIR, the backend and the passes; an --out
 /// is for one tree: scripts/bisect-pass-self.sh names it by commit).
 fn (b: Bisect) tried(var memo: Map[Str, Attempt], os: Os, backend: Str, off: List[Str]) -> Attempt uses (clock, env, fs.read, fs.write, proc) {
-  let k = "${backend} ${pass_spec(off)}"
+  b.tried_lv(memo, os, backend, off, "")
+}
+
+/// tried with the LLVM side lv (lv_env).
+fn (b: Bisect) tried_lv(var memo: Map[Str, Attempt], os: Os, backend: Str, off: List[Str], lv: Str) -> Attempt uses (clock, env, fs.read, fs.write, proc) {
+  let k = if lv.is_empty() { "${backend} ${pass_spec(off)}" } else { "${backend} ${pass_spec(off)} ${lv}" }
   match memo.get(k) {
     Some(a) => return a
     None => {}
@@ -167,7 +258,7 @@ fn (b: Bisect) tried(var memo: Map[Str, Attempt], os: Os, backend: Str, off: Lis
     }
     None => {}
   }
-  let a = b.attempt(os, backend, off)
+  let a = b.attempt(os, backend, off, lv)
   os.fs.create_dir_all("${b.out}/tried").ok()
   os.fs.write(f, saved(a)).ok()
   memo[k] = a
@@ -234,7 +325,9 @@ fn (b: Bisect) needed(var memo: Map[Str, Attempt], os: Os, be: Str, ps: List[Str
 
 fn bisect_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read, fs.write, proc, rand, stdio) {
   var fl = core.new_flags("dev bisect-pass")
-  fl.str_flag("backend", "arm64", "arm64 or amd64")
+  fl.str_flag("backend", "arm64", "arm64, amd64 or llvm (then LLVM's own passes too, by -opt-bisect-limit)")
+  fl.str_flag("prog-backend", "", "the backend DIR is built with (default: --backend)")
+  fl.bool_flag("prog-cache", "DIR's build runs with the backend and front end caches on, in a directory emptied each attempt")
   fl.str_flag("ref", "", "go: the Go backend's run (the default); off: the native run with every optional pass off (the default with --self); want: DIR's want.txt")
   fl.str_flag("self", "", "a checkout: bisect the passes of its compiler/xo's build, that xo building DIR")
   fl.str_flag("out", "", "where binaries go (default under the cache)")
@@ -245,7 +338,7 @@ fn bisect_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read
   let src = fl.get_str("self")
   let ref = pick_ref(fl.get_str("ref"), src)
   if fl.args.len() != 1 || h.passes.is_empty() || ref.is_empty() {
-    os.stdio.eprintln("usage: xo dev bisect-pass [--backend=arm64|amd64] [--ref=go|off|want] [--self=SRC] DIR (--self compares with off or want)")
+    os.stdio.eprintln("usage: xo dev bisect-pass [--backend=arm64|amd64|llvm] [--ref=go|off|want] [--self=SRC] [--prog-backend=B] [--prog-cache] DIR (--self compares with off or want)")
     return 2
   }
   let dir = fl.args[0]
@@ -270,15 +363,27 @@ fn bisect_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read
     secs = if src.is_empty() { 120 } else { 1800 }
   }
   let std = if src.is_empty() { h.std } else { "${src}/std" }
-  let b = Bisect{xo: h.xo, std: std, dir: dir, out: out, timeout: 1s * secs, src: src}
   let be = fl.get_str("backend")
+  if be != "arm64" && be != "amd64" && be != "llvm" {
+    os.stdio.eprintln("bisect-pass: --backend=${be}: arm64, amd64 or llvm")
+    return 2
+  }
+  let b = Bisect{xo: h.xo, std: std, dir: dir, out: out, timeout: 1s * secs, src: src, prog_be: fl.get_str("prog-backend"), prog_cache: fl.get_bool("prog-cache"), clang: os.env.get("XO_CLANG") ?? "clang"}
+  if be == "llvm" {
+    if let Err(e) = os.fs.write("${out}/clang-bisect", clang_wrapper().bytes()) {
+      os.stdio.eprintln("bisect-pass: ${out}/clang-bisect: ${e}")
+      return 2
+    }
+    os.fs.set_mode("${out}/clang-bisect", 0o755).ok()
+  }
   let ps = h.passes
   let n = ps.len()
   let what = if src.is_empty() { "the ${be} run" } else { "the run of DIR built by an xo the ${be} backend built" }
   var memo: Map[Str, Attempt] = {}
   let none = b.tried(memo, os, be, ps)
+  // with llvm, off is every optional pass off: xo's and clang's (O0)
   let refr = match ref {
-    "off" => none
+    "off" => if be == "llvm" { b.tried_lv(memo, os, be, ps, "O0") } else { none }
     "want" => Attempt{run: want}
     _ => b.tried(memo, os, "go", [])
   }
@@ -291,6 +396,9 @@ fn bisect_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read
     say("no divergence: with every optional pass on, ${what} is the reference's (${ref})")
     os.fs.remove_all(out).ok()
     return 0
+  }
+  if !alike(none, refr) && be == "llvm" {
+    return b.llvm_passes(memo, os, refr, ref, what, src)
   }
   if !alike(none, refr) {
     if src.is_empty() {
@@ -321,5 +429,52 @@ fn bisect_cmd(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read
   say("reference (${ref}):\n${refr.text()}")
   say("with ${culprit} on:\n${bad.text()}")
   os.fs.remove_all(out).ok()
+  1
+}
+
+/// --backend=llvm when the run diverges with every optional pass of xo's
+/// off: a search over LLVM's own passes, which -opt-bisect-limit=N
+/// numbers in the order clang runs them (task #1970, for #1853's LLVM-built
+/// xo). With limit lo the run is the reference's and with hi it diverges;
+/// pass number hi is the culprit, named from clang's BISECT line.
+fn (b: Bisect) llvm_passes(var memo: Map[Str, Attempt], os: Os, refr: Attempt, ref: Str, what: Str, src: Str) -> Int uses (clock, env, fs.read, fs.write, proc, stdio) {
+  let say = fn(s: Str) { os.stdio.println("bisect-pass: ${s}") }
+  let wher = if src.is_empty() { "" } else { " in xo's build" }
+  say("with every optional pass of xo's off${wher}, ${what} still diverges: searching LLVM's passes (-opt-bisect-limit)")
+  let zero = b.tried_lv(memo, os, "llvm", [], "lim=0")
+  if !alike(zero, refr) {
+    say("diverges with LLVM's optional passes skipped too (-opt-bisect-limit=0${wher}): not an LLVM optimization (xo's LLVM lowering, clang's code generation, or the runtime)")
+    say("reference (${ref}):\n${refr.text()}")
+    say("limit 0:\n${zero.text()}")
+    return 1
+  }
+  var lo = 0
+  var hi = 1024
+  while alike(b.tried_lv(memo, os, "llvm", [], "lim=${hi}"), refr) {
+    lo = hi
+    match grow(hi) {
+      Some(n) => hi = n
+      None => {
+        say("no -opt-bisect-limit up to ${hi} diverges, though clang's default build does: a pass LLVM does not number (opt-bisect skips only optional passes)")
+        return 1
+      }
+    }
+  }
+  while hi - lo > 1 {
+    let ok = alike(b.tried_lv(memo, os, "llvm", [], "lim=${(lo + hi) / 2}"), refr)
+    (lo, hi) = narrow(lo, hi, ok)
+  }
+  // the culprit's name: one more build at its limit, which logs it
+  os.fs.remove("${b.out}/bisect.log").ok()
+  let bad = b.attempt(os, "llvm", [], "lim=${hi}")
+  let names = (os.fs.read("${b.out}/bisect.log").ok() ?? "".bytes()).to_str() ?? ""
+  say("first diverging LLVM pass${wher}: number ${hi} (-opt-bisect-limit=${lo} is the reference's, ${hi} diverges)")
+  for l in names.trim().split("\n") {
+    if !l.is_empty() {
+      say("  ${l}")
+    }
+  }
+  say("reference (${ref}):\n${refr.text()}")
+  say("with pass ${hi}:\n${bad.text()}")
   1
 }

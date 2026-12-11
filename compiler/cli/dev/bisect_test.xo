@@ -55,3 +55,35 @@ test "a saved attempt reads back as it was" {
   expect(unsaved("".bytes()).is_none()) == true
   expect(unsaved("junk".bytes()).is_none()) == true
 }
+
+test "lv_env: O0 sets clang's level, a limit runs the wrapper; both without LTO (task #1970)" {
+  expect(lv_env("", "/w", "clang", "")) == []
+  expect(lv_env("O0", "/w", "clang", "")) == [("XO_LLVM_LTO", "none"), ("XO_LLVM_OPT", "O0")]
+  expect(lv_env("lim=42", "/w", "/opt/llvm/bin/clang", "/o/bisect.log")) == [("XO_LLVM_LTO", "none"), ("XO_CLANG", "/w"), ("XO_BISECT_REAL", "/opt/llvm/bin/clang"), ("XO_BISECT_LIMIT", "42"), ("XO_BISECT_LOG", "/o/bisect.log")]
+}
+
+test "the clang wrapper adds the limit, keeps BISECT lines off stderr and names the limit in --version (task #1970)" {
+  let w = clang_wrapper()
+  expect(w.starts_with("#!/bin/sh\n")) == true
+  expect(w.contains("-mllvm -opt-bisect-limit=\"$XO_BISECT_LIMIT\"")) == true
+  expect(w.contains("grep -v '^BISECT: '")) == true
+  expect(w.contains("echo \"xo bisect-pass opt-bisect-limit=$XO_BISECT_LIMIT\"")) == true
+}
+
+test "grow and narrow find LLVM's first diverging pass number (task #1970)" {
+  for bad in [1, 2, 1023, 1024, 1025, 70000, 5000001] {
+    // limit k is alike while k < bad
+    var lo = 0
+    var hi = 1024
+    while hi < bad {
+      lo = hi
+      hi = grow(hi) ?? -1
+    }
+    while hi - lo > 1 {
+      (lo, hi) = narrow(lo, hi, (lo + hi) / 2 < bad)
+    }
+    expect(hi) == bad
+  }
+  expect(grow(1 << 40).is_none()) == true
+}
+

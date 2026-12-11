@@ -27,7 +27,7 @@ prints this table's rows for the task's kind (from the title when no
 | Slow on one linux host only, the same on the Mac | on that host: `perf record`, then `perf script -F ip \| sort \| uniq -c` mapped with `go tool objdump` (gotchas/perf-annotate-empty-on-host2.md) | a load whose block covers a store of the same iteration (gotchas/host2-store-forwarding-stall.md); alternate the A and B binaries in one lease before blaming the host |
 | Hang or deadlock | `xo debug -p PID --batch -c tasks -c 'task N bt' PROG` (attaches, lists every task and what it waits on, detaches) | `--race` on llvm for a data race; the crash report and `xo dev symbolize` for a fault |
 | A hot loop slower than its code should be (register pressure, float conversions; a codegen gap before a port finds it) | `xo dev spills [--func=TEXT] [--profile=SUMMARY.txt] FILE.s...` over `xo asm DIR > F.s` or `xo test --std-module=std/M --asm=F.s` (task #392): each innermost arm64 loop's stack stores and loads, calls and redundant conversions (fcvt round trips), ranked; `--profile` weights by the CPU profile's flat share | `scripts/spills.sh XO OUTDIR` over all of std and bench (Measuring); `XO_DUMP_FN` for the loop's MIR |
-| Wrong output, miscompile | `xo dev bisect-pass DIR`, `XO_PASSES=-name`, `XO_LOWER=-name`; only an xo built natively compiles DIR wrong: `scripts/bisect-pass-self.sh` on that host | `reduce-diff.py --crash` to shrink; `xo dev dump ssa --fn=NAME` |
+| Wrong output, miscompile | `xo dev bisect-pass DIR` (`--backend=llvm` searches LLVM's passes too), `XO_PASSES=-name`, `XO_LOWER=-name`; only an xo built natively compiles DIR wrong: `scripts/bisect-pass-self.sh` on that host | `reduce-diff.py --crash` to shrink; `xo dev dump ssa --fn=NAME` |
 | Fails on main, worked before | `scripts/bisect.sh` (Testing); on a host for a failure seen only there: `amd64-run.sh REV NAME script scripts/bisect.sh TEST GOOD BAD` | message the lead with good and bad commits |
 | Fails on one host only | "A failure seen on one host only" below: observe on that host first | |
 | Flaky or rare failure | `stdproven stress` / `race` sharded to the offload hosts (Std maturity evidence) | a failing seed or count kept as the regression test |
@@ -282,6 +282,19 @@ lane's `-max`) says why in its report.
   is an xo build, so a run takes several leases of the amd64 lane's 45
   minutes: start the same command again and it resumes from the attempts
   saved under ~/xo-work/bisect-self/COMMIT-DIRNAME).
+- The LLVM backend (task #1970, 2026-12-11): `xo dev bisect-pass
+  --backend=llvm DIR` bisects xo's optional passes as above, and when the
+  run diverges with all of them off it searches LLVM's own passes with
+  clang's `-opt-bisect-limit` (through a clang wrapper it writes under
+  --out; LTO off) and names the first diverging one from clang's BISECT
+  line. With llvm, `--ref=off` is xo's passes off and clang at O0. On the
+  Mac, the NaN probe of #1959 named `InstCombinePass on x.main` (pass
+  29539) in about 4 minutes. `--prog-backend=B` builds DIR with another
+  backend than the bisected one, and `--prog-cache` builds it with the
+  backend and front end caches on in a directory emptied each attempt
+  (#1853: an LLVM-built xo crashed only on the front end cache's path):
+  `scripts/bisect-pass-self.sh --backend=llvm --prog-backend=arm64
+  --prog-cache --ref=want DIR` bisects an LLVM-built xo.
 - `XO_PASSES=+deadw,+deadw_poison` (decision 0624, 2026-11-13): with
   +deadw a returned enum's words past its active variant are not
   written; +deadw_poison writes 0xDEADBEEFDEADBEEF there instead. Run a
