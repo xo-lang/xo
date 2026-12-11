@@ -43,6 +43,19 @@ jobs:
             echo "::error::windows.yml: sha '$SHA' is not a full 40-character lowercase SHA; pass git rev-parse's output, or leave it empty for main's head"
             exit 1
           fi
+      - name: the sha is on this repository
+        # a commit the public mirror does not have yet (task #2013: run
+        # 48870594582 was dispatched at 211bfff090 before the mirror's sync
+        # pushed it; every job's checkout failed "not our ref")
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -n "$SHA" ] && ! gh api "repos/$REPO/commits/$SHA" --silent 2>/dev/null; then
+            echo "::error::windows.yml: sha $SHA is not on $REPO yet (the private main reaches the mirror every 12 hours); dispatch after the sync, or leave sha empty for the mirror's main"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.sha || github.ref }}

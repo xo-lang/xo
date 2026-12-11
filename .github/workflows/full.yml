@@ -50,6 +50,19 @@ jobs:
             exit 1
           fi
           echo "sha: ${SHA:-the head of main}"
+      - name: the sha is on this repository
+        # a commit the public mirror does not have yet (task #2013: run
+        # 48870594582 was dispatched at 211bfff090 before the mirror's sync
+        # pushed it; every job's checkout failed "not our ref")
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -n "$SHA" ] && ! gh api "repos/$REPO/commits/$SHA" --silent 2>/dev/null; then
+            echo "::error::full.yml: sha $SHA is not on $REPO yet (the private main reaches the mirror every 12 hours); dispatch after the sync, or leave sha empty for the mirror's main"
+            exit 1
+          fi
   unit:
     needs: check
     # the public mirror only: the private repository's Actions are billed

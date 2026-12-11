@@ -12,20 +12,26 @@ import (
 // its "run: |" indented deeper than the "run:" key.
 func fullCheckScript(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "full.yml"))
+	return workflowStepScript(t, "full.yml", "- name: the sha input is empty or 40 hex characters")
+}
+
+// workflowStepScript: the run block of the step NAME line in workflow WF.
+func workflowStepScript(t *testing.T, wf, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", wf))
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
 	step := -1
 	for i, l := range lines {
-		if strings.Contains(l, "- name: the sha input is empty or 40 hex characters") {
+		if strings.Contains(l, name) {
 			step = i
 			break
 		}
 	}
 	if step < 0 {
-		t.Fatal("full.yml: no check step")
+		t.Fatalf("%s: no step %q", wf, name)
 	}
 	for i := step + 1; i < len(lines); i++ {
 		l := lines[i]
@@ -42,7 +48,7 @@ func fullCheckScript(t *testing.T) string {
 		}
 		return strings.Join(body, "\n")
 	}
-	t.Fatal("full.yml: the check step has no run block")
+	t.Fatalf("%s: the step %q has no run block", wf, name)
 	return ""
 }
 
@@ -74,6 +80,43 @@ func TestFullYmlShaCheck(t *testing.T) {
 		}
 		if !c.ok && !strings.Contains(string(out), "not a full 40-character lowercase SHA") {
 			t.Errorf("sha %q: the error does not say what to pass:\n%s", c.sha, out)
+		}
+	}
+}
+
+// TestWorkflowShaOnRepo: full.yml's and windows.yml's step "the sha is on
+// this repository" refuses a sha the repository does not have (task
+// #2013: run 48870594582 was dispatched at a private commit before the
+// mirror's sync, and every job's checkout failed "not our ref"); gh is a
+// stub that answers by its exit code.
+func TestWorkflowShaOnRepo(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	bin := t.TempDir()
+	stub := "#!/bin/sh\ncase \"$2\" in *repos/o/r/commits/aaaa*) exit 0 ;; esac\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, wf := range []string{"full.yml", "windows.yml"} {
+		script := workflowStepScript(t, wf, "- name: the sha is on this repository")
+		for _, c := range []struct {
+			sha string
+			ok  bool
+		}{
+			{"", true},
+			{"aaaa", true},
+			{"bbbb", false},
+		} {
+			cmd := exec.Command("bash", "-e", "-c", script)
+			cmd.Env = append(os.Environ(), "SHA="+c.sha, "REPO=o/r", "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != c.ok {
+				t.Errorf("%s: sha %q: passed=%v, want %v\n%s", wf, c.sha, err == nil, c.ok, out)
+			}
+			if !c.ok && !strings.Contains(string(out), "is not on o/r yet") {
+				t.Errorf("%s: sha %q: the error does not say the repository lacks it:\n%s", wf, c.sha, out)
+			}
 		}
 	}
 }

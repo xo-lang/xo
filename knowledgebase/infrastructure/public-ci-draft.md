@@ -190,4 +190,4 @@ The xw schedule job ciwatch (`scripts/lead/ciwatch.sh`, every 3 hours) reads the
 - std and CI setup failures go to xo-lang-2, one task for many jobs failing with the same error;
 - anything else goes to the lead.
 
-It raises a sched-failed alert when full.yml has not passed in 24 hours. Each run's failed log is kept under `~/xo-lead/notes/ciwatch/`. Last verified: 2026-12-11.
+A run dispatched at a commit the mirror does not have yet (checkout's "not our ref", or the check job's "is not on xo-lang/xo yet") files no task (task #2014); full.yml's and windows.yml's first job now refuses such a sha once, before any checkout (task #2013). It raises a sched-failed alert when full.yml has not passed in 24 hours. Each run's failed log is kept under `~/xo-lead/notes/ciwatch/`. Last verified: 2026-12-11.
