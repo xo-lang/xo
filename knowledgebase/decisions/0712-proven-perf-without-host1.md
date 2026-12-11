@@ -1,7 +1,8 @@
 # 0712: Proven performance evidence is not taken on host 1
 
 Status: Accepted (owner, 2026-11-17). Amends 0616 and 0708 (where perf
-evidence is timed); written by the lead.
+evidence is timed); written by the lead. Amended 2026-12-11 (lead, task
+#2011): scaling evidence is timed under the same host rule.
 
 ## Context
 
@@ -33,6 +34,15 @@ the M4's hardware counters can explain. The owner (2026-11-17): take host
 - Why Xo runs fewer instructions per cycle than Go on host 1 is a
   performance task after Proven (xctrace on the M4, Lang 2's
   ~/xo-lead/notes/lang2/xctrace-m4/), not a Proven blocker.
+- Scaling evidence (0616's scaling rows: Xo's growth with input size
+  against Go's twin in the same job) is a timing too, so it follows the
+  same host rule (lead, 2026-12-11, task #2011). ds-1's grpc
+  message_decode scaling (task #1974) failed on host 4 (Xo 17.5x against
+  Go 5.5x, peak RSS 124 MB) and passed on host 2 (8.3x against 6.4x, 74
+  MB). stdproven-offload sends a scaling run to host 2 by default, or to
+  the amd64 host when named, under a pinned plain lease (Go's twin shares
+  the job, so the ratio needs no exclusive lease; SP_SCALING_EXCLUSIVE=1
+  takes one), and refuses hosts 3 and 4.
 - Host 1 stays the host for `xo bench --ab` speed claims (decision 0340);
   this changes only where Proven perf evidence is taken.
 

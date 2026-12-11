@@ -1414,7 +1414,11 @@ to name it; each shard picks again, and a shard that has waited 5 minutes
 OFFLOAD_ENV pins the host; SP_PICK=0 keeps host 2 (lead, 2026-11-16,
 alert #4165: three pinned leases waited up to 1 h 47 min on host 4 while
 host 3 had 2 of 3 slots free; stdproven_offload_test.sh). Last verified:
-2026-11-16. Several runs go as one job, on one xo build:
+2026-11-16. A scaling run (task #2011, ADR 0712) is a timing: it goes
+to host 2 with no OFFLOAD_ENV (or the amd64 host when OFFLOAD_ENV names
+it), pinned (OFF_PIN, no heavyd move) and labelled for that host; hosts 3
+and 4 are refused (rc 2). Last verified: 2026-12-11.
+Several runs go as one job, on one xo build:
 `stdproven-offload.sh WT NAME -- batch fuzz -host "linux/arm64 host 2" url
 + race url + stress url + fuzz html`; every evidence file comes back and a
 failing run does not stop the others. One lease per module (task #1923,
