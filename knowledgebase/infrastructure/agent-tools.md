@@ -2455,7 +2455,14 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   commit (a scratch, private or unlanded commit) is refused (exit 4; task
   #1676, pq_cite_check, tested by scripts/lead/pushq_cite_test.sh): describe
   that commit in words; a word naming no commit here passes;
-  `PUSHQ_ALLOW_CITE=1` is the lead's. Last verified: 2026-12-07. A new
+  `PUSHQ_ALLOW_CITE=1` is the lead's. Last verified: 2026-12-07. A
+  closing keyword (fix, close, resolve and their -s and -d forms) before
+  a bare `#N` is refused (exit 4; on the public repository it closes
+  GitHub issue N, not xw task N), and a message naming `xo-lang/xo#N`
+  without a `Fixes xo-lang/xo#N` line gets a warning: a fix of a GitHub
+  issue ends its message with that line (xw decision #837,
+  pq_issue_check, tested by scripts/lead/pushq_issue_test.sh). Last
+  verified: 2026-12-10. A new
   commit whose author or committer is not the public identity (`NAME
   <ADDRESS>`: `PUSHQ_IDENTITY`, else the first line of
   `~/xo-lead/pushq-identity.txt`, the lead's file outside the repository,

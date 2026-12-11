@@ -79,7 +79,10 @@ differs from this file, this file is current.
    `PUSHQ_RAN` as the gate printed it (`--docs` for documentation only).
    Squash onto your own merge base (`git reset --soft "$(git merge-base
    HEAD origin/main)"`), never onto a moved origin/main. No attribution
-   lines in commits.
+   lines in commits. A fix of a GitHub issue ends its message with
+   `Fixes xo-lang/xo#N` (one line per issue; never `Fixes #N`, which on
+   the public repository closes GitHub issue N; xw decision #837, pushq
+   refuses it).
 7. Update the knowledgebase in the same change (below), then report and
    hand over (token budget, below). The tools mark the task (#246): name
    it once with `XW_TASK=ID` on the first heavy.sh or offload-gate.sh run
