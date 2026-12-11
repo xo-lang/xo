@@ -996,11 +996,15 @@ test "a generated registry through std/metrics' open_metrics and protobuf is cli
 // well under a tenth of a second, under a 2 s CPU budget (task.with_budget
 // counts real CPU time, also under the test's FakeClock), so a quadratic
 // path fails here.
-test "100,000 counters register in linear time (scaling guard: counters, task #874)" uses clock {
+// XO_RACE (xo test --race, task #1585): the race runtime slows the same
+// registration, so the budget is 30 s and the wall time is not asserted
+// there; a quadratic path still passes it (task #1958).
+test "100,000 counters register in linear time (scaling guard: counters, task #874)" uses (clock, env) {
+  let race = os.env.get("XO_RACE") != None
   // the wall time too: std code is not polled, so a single slow call
   // into it finished past the budget and still returned Ok
   let start = os.clock.now()
-  let r = task.with_budget(os.clock, task.budget(cpu: 2s), fn() -> Int ! Str {
+  let r = task.with_budget(os.clock, task.budget(cpu: if race { 30s } else { 2s }), fn() -> Int ! Str {
     let r = registry()
     for i in 0..100000 {
       r.counter("c${i}_total", "help").inc()
@@ -1008,5 +1012,7 @@ test "100,000 counters register in linear time (scaling guard: counters, task #8
     r.text().len()
   })
   expect(r.is_ok()) == true
-  expect(os.clock.now() - start < 2s) == true
+  if !race {
+    expect(os.clock.now() - start < 2s) == true
+  }
 }
