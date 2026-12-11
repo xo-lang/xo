@@ -31,7 +31,10 @@ pub const TW_KICK = 48
 /// while the case runs (report.xo prop_report_gen), else 0.
 pub const TW_PROP_END = 56
 pub const TW_PROP_GEN = 64
-const TW_SIZE = 72
+/// The virtual clock's last timer number (poll.xo timer_push): timers
+/// due at the same instant fire in the order they were set (task #1997).
+pub const TW_TSEQ = 72
+const TW_SIZE = 80
 
 /// The bit of testworld.xo REAL_CLOCK.
 const REAL_CLOCK = 8

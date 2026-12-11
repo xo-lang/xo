@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (testing, native, task #1997): FakeClock timers due at the same instant fire in the order they were set, and each woken task runs until it waits again before the next fires (spec/std.md 8.2); with more than one worker thread their tasks could run at once and out of order.
 - Fixed (std/log, task #1980): a key in both a logger's `with` fields and the call's is written twice, `with`'s first, as log/slog's handlers write it (it was written once, with the call's value); handlers find the fields in that order in the new `Record.attrs`.
 - Fixed (wasm, task #1879): `Stdio.write` wrote nothing in a WASI module since task #1916 (its new error-returning path ran the native system calls); and a C object that polls `xo_x_is_canceled` (std/sqlite's busy handler, task #1750) links on wasm again.
 - Fixed (task #1973, follow-up): XO1202 covers every expression kind the checker always types (calls, struct, list, map and set literals, operators, index, `?`, `if`, `match`), not only tuples; without a record a call or struct literal built silently with the wrong type. The message names the body's front end cache key.

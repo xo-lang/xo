@@ -1216,7 +1216,9 @@ fn between() -> Bool {
 // check, through twflags.xo kick; it was xo_testing.c's)
 
 /// Runs after a deadlock check found every context blocked: the clock
-/// moves to the earliest timer and every timer due then fires; with none
+/// moves to the earliest timer, and the timers due then fire in order up
+/// to the first that wakes a context (the next, due at the same instant,
+/// fires when every context waits again); with none
 /// the program is deadlocked. When the timers that fired woke no context
 /// (a FakeProc.signal_after signal whose stop wakes nobody), every
 /// context still waits and none would check again: the check runs again
@@ -1268,8 +1270,15 @@ fn kick_once() -> Bool {
   if at > rt.slot_load[Int](w, 1, ACQUIRE) {
     rt.slot_store[Int](w, 1, at, RELEASE)
   }
+  // one timer that wakes a context per move (spec/std.md 8.2: timers due
+  // at the same instant fire in the order they were set, each woken task
+  // running until it waits again before the next fires, as std/rt's
+  // fireNextLocked did): the rest fire at the next kick, at the same
+  // instant, once every context waits again. Firing them together let
+  // their tasks run at once on worker threads (task #1997: "c,b" for
+  // "b,c" on a 4-core runner). Callback timers before it fire here too.
   var parks = 0
-  while t != 0 && ld(t, T_WHEN) <= at {
+  while t != 0 && ld(t, T_WHEN) <= at && parks == 0 {
     poll.timer_remove(t)
     if ld(t, T_PARK) != 0 {
       parks += 1

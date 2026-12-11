@@ -68,12 +68,23 @@ fn set(i: Int, t: Int) {
 
 fn dl(t: Int) -> Int { rt.mem_load(t, T_WHEN, 8) }
 
+/// Whether timer a fires before b: the earlier deadline, and at the same
+/// deadline the lower number (T_SEQ: the order they were set on the
+/// virtual clock, or a recording's numbers; 0 elsewhere, where the heap
+/// keeps no order between them). Spec/std.md 8.2: timers due at the same
+/// instant fire in the order they were scheduled (task #1997).
+fn tless(a: Int, b: Int) -> Bool {
+  let da = dl(a)
+  let db = dl(b)
+  da < db || (da == db && rt.mem_load(a, T_SEQ, 8) < rt.mem_load(b, T_SEQ, 8))
+}
+
 fn up(i0: Int) {
   var i = i0
   let t = at(i)
   while i > 0 {
     let p = subw(i, 1).shr_logical(1)
-    if dl(at(p)) <= dl(t) {
+    if !tless(t, at(p)) {
       break
     }
     set(i, at(p))
@@ -91,10 +102,10 @@ fn down(i0: Int) {
     if c >= n {
       break
     }
-    if addw(c, 1) < n && dl(at(addw(c, 1))) < dl(at(c)) {
+    if addw(c, 1) < n && tless(at(addw(c, 1)), at(c)) {
       c = addw(c, 1)
     }
-    if dl(t) <= dl(at(c)) {
+    if !tless(at(c), t) {
       break
     }
     set(i, at(c))
@@ -118,6 +129,15 @@ pub fn timer_push(t: Int) -> Int {
     rt.mem_store(wc, 0, ncap, 8)
   }
   rt.mem_store(wn, 0, addw(n, 1), 8)
+  let vw = twflags.vclock()
+  if vw != 0 && !fxrec.recording() && !fxrec.replaying() {
+    // the virtual clock numbers its timers as they are set, so those due
+    // at the same instant fire in that order (tless; under the event
+    // loop's lock, as every push is)
+    let q = addw(rt.mem_load(vw, twflags.TW_TSEQ, 8), 1)
+    rt.mem_store(vw, twflags.TW_TSEQ, q, 8)
+    rt.mem_store(t, T_SEQ, q, 8)
+  }
   set(n, t)
   up(n)
   if fxrec.replaying() && rt.mem_load(t, T_SEQ, 8) == 0 {

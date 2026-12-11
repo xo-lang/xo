@@ -56,6 +56,13 @@ test "an advance fires the timers it covers in scheduled order, and lets the wok
   let woke = Mutex.new([])
   let b = os.tasks.spawn(fn() {
     os.clock.sleep(Duration.from_secs_int(10))
+    // about 20 ms of work before the append: advance must not let the next
+    // same-instant timer's task run while this one is still running, or c
+    // appends first on a runtime with more than one worker (task #1996)
+    var i = 0
+    while i < 2000000 {
+      i += 1
+    }
     woke.with(fn(var v) { v.push("b") })
   })
   // b schedules its timer at the start and c schedules one at 5s, both due
