@@ -37,3 +37,34 @@ test "a kick between the deadline's read and the wait ends the wait" {
   let _x = sock.close(a)
   let _y = sock.close(b)
 }
+
+// Task #1935: a stream of a shared HTTP/2 connection (ADR 0803) set the
+// connection's deadline word for its streamed body's next read
+// (set_deadline, from another task than the connection's I/O owner, not
+// under its lock). A kick (h2_wake_rec: the word at 1) that came before
+// was overwritten with the body's idle deadline (the client's timeout), so
+// the owner's read waited that long with frames queued to send, and every
+// stream of the connection stalled (std/grpc's stress: a bidi call
+// DeadlineExceeded after 60 s, 1 run in about 30 with busy CPUs). The
+// word is the owner's: the stream's own deadline goes to its record
+// (X_DL), which h2_own_deadline puts in the word when it owns the I/O.
+test "a shared connection's stream sets its own deadline, not its owner's word" {
+  let pc = raw.c_resize(0, P_SIZE)
+  rt.mem_set(pc, 0, P_SIZE)
+  let x = raw.c_resize(0, X_SIZE)
+  rt.mem_set(x, 0, X_SIZE)
+  st(x, X_PC, pc)
+  st(x, X_SHARED, 1)
+  let rc = raw.c_resize(0, R_SIZE)
+  rt.mem_set(rc, 0, R_SIZE)
+  st(rc, R_H2, x)
+  // the owner's read was kicked: the word is 1
+  when_st(pc + P_C, 1)
+  set_deadline_rec(rc, 5000000000)
+  expect(when_ld(pc + P_C)) == 1
+  expect(ld(x, X_DL)) == 5000000000
+  // a connection of one exchange: its word is the exchange's
+  st(x, X_SHARED, 0)
+  set_deadline_rec(rc, 7000000000)
+  expect(when_ld(pc + P_C)) == 7000000000
+}

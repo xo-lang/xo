@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-10: fix: a shared HTTP/2 client connection no longer stalls its streams for the client's timeout (task #1935)
+
+- Kind: fix
+- Commit: this push
+- Found by: std/evidence/grpc/stress on a loaded linux/arm64 host (bidi DeadlineExceeded after 60 s, about 1 run in 30); stall lines in the client's shared-stream loop showed the connection's I/O owner reading for 59.8 s with a kick and 463 bytes to send pending
+- Go reference: x/net/http2's ClientConn has one reader goroutine and a write lock; a stream's body read never changes the reader's deadline
+- Change: a streamed response body's next read set the shared connection's deadline word (its idle limit, the client's timeout by default) from the reading task, erasing a kick another stream had just made to have the owner send its frames; the stream's deadline now goes to its own record, put in the word when it owns the connection's I/O
+- Test: std/native/llrt/hclient_test.xo "a shared connection's stream sets its own deadline, not its owner's word": fails at the base (the word became the stream's deadline) and passes
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: on Windows an HTTP/2 response stopped by a stop request keeps its trailers when the client is still sending (task #1945, GitHub xo-lang/xo#11)
 
 - Kind: fix

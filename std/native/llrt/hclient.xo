@@ -3061,13 +3061,27 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
 /// streamed body's next read (decision 0404's idle limit): an HTTP/2
 /// exchange's pooled connection, else r's own.
 pub fn set_deadline(r: rthttp.CResp, timeout: Int) {
-  let when = if timeout > 0 { cl_deadline(timeout) } else { 0 }
-  let x = ld(rec(r), R_H2)
+  set_deadline_rec(rec(r), if timeout > 0 { cl_deadline(timeout) } else { 0 })
+}
+
+/// set_deadline of the exchange record rc, to the absolute time when.
+fn set_deadline_rec(rc: Int, when: Int) {
+  let x = ld(rc, R_H2)
   if x != 0 && ld(x, X_PC) != 0 {
+    if ld(x, X_SHARED) != 0 {
+      // a shared connection's word is its I/O owner's (ADR 0803), another
+      // task's, and may hold a kick (1, h2_wake_rec): this stream's
+      // deadline goes to its record, which h2_sh_loop waits with and
+      // h2_own_deadline puts in the word when the stream owns the I/O.
+      // Written to the word, it ended a kick, and the owner's read waited
+      // this long with frames to send (task #1935)
+      st(x, X_DL, when)
+      return
+    }
     when_st(ld(x, X_PC) + P_C, when)
     return
   }
-  when_st(rec(r) + R_C, when)
+  when_st(rc + R_C, when)
 }
 
 /// r's connection's deadline (0: none), and puts it back (set_deadline's
