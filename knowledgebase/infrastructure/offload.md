@@ -1548,6 +1548,23 @@ into its log, which xw gates counts as extra-step minutes. The lead's
 tiers (`OFFGATE_AGENT=lead`: ctier, hourly, irman, tier-mac) run what they
 name. Last verified: 2026-12-06.
 
+## A waiting gate holds evidence runs off its home lane (task #1979, 2026-12-11)
+
+An agent's gate (offload-gate.sh, a memory lease that waits for an empty
+lane) waited 1h55m and 2h12m on hosts 2 to 4 on 2026-12-11: short
+stdproven leases (`sp-*`) took each freed slot, so the lane never
+emptied. Now heavyd gives each waiting gate one home lane (of the lanes
+it takes, the one with the fewest busy slots when it first waits; kept
+after that), and while it waits no new evidence lease (a name under
+`HEAVYD_EVIDENCE_PREFIXES`, `sp-` by default) starts on that lane; the
+running ones end and the gate starts. Evidence on the gate's other lanes
+starts as before, and an evidence lease that has waited
+`HEAVYD_GATE_FIRST_MAX_MIN` (90) starts anyway, so soaks are not starved;
+0 turns the rule off. The held lease's reason names the gate. Baseline
+for the 24 h measure: `~/xo-lead/notes/xo-lang-2/l2-1979-baseline-jobs-20261211-0650.json`
+(`xw jobs --since 24h`: pass2 46%, pass3 53%, pass4 70% of lease time
+waiting). Last verified: 2026-12-11.
+
 ## An urgent lease keeps its lane at once (task #1763, 2026-12-08)
 
 On 2026-12-08 the 0.60.0 candidate ctier's llvm-0 memory lease waited
