@@ -1,0 +1,107 @@
+# windows.yml: a Windows trial on public CI (task #2002, owner
+# 2026-12-11), not a gate: started by hand or every 12 hours, never per
+# push, and its result stays out of CI health until it has run a week
+# clean. A Linux job builds xo from the seed and cross-builds xo.exe for
+# windows/amd64 from the same commit; a windows-2025 job puts that xo.exe
+# in the checkout's bin/ (beside std/) and runs scripts/ci/windows-trial.sh:
+# the network, file and process std modules under --real, and programs for
+# the Windows bugs users reported (GitHub xo-lang/xo#4, #10, #13).
+# The seed is the public release's (xo-setup: no bucket, no secret).
+# windows-11-arm comes later.
+name: windows
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "the main commit to run (empty: main's head)"
+        default: ""
+      seed:
+        description: the release tag the seed xo comes from
+        default: v0.60.1
+      modules:
+        description: "std modules to test with --real (empty: the script's list)"
+        default: ""
+  schedule:
+    - cron: "23 4,16 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.event.inputs.sha || github.ref }}
+  cancel-in-progress: false
+jobs:
+  cross:
+    # the public mirror only: the private repository's Actions are billed
+    if: github.repository == 'xo-lang/xo'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: the sha input is empty or 40 hex characters
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          if [ -n "$SHA" ] && ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::windows.yml: sha '$SHA' is not a full 40-character lowercase SHA; pass git rev-parse's output, or leave it empty for main's head"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.sha || github.ref }}
+      - uses: ./.github/actions/xo-setup
+        with:
+          seed: ${{ github.event.inputs.seed || 'v0.60.1' }}
+      - name: xo, then xo.exe for windows/amd64
+        run: |
+          set -o pipefail
+          x=$(go run ./scripts/xobuild)
+          "$x" version
+          mkdir -p "$RUNNER_TEMP/kit"
+          "$x" build --backend=amd64 --target=windows/amd64 -o "$RUNNER_TEMP/kit/xo.exe" ./compiler/xo
+          git rev-parse HEAD > "$RUNNER_TEMP/kit/commit.txt"
+          ls -l "$RUNNER_TEMP/kit"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xo-windows-amd64
+          path: ${{ runner.temp }}/kit
+          retention-days: 7
+  trial:
+    needs: cross
+    if: github.repository == 'xo-lang/xo'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.sha || github.ref }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: xo-windows-amd64
+          path: ${{ runner.temp }}/kit
+      - name: xo.exe beside the checkout's std
+        run: |
+          k=$(cygpath -u "$RUNNER_TEMP")/kit
+          want=$(cat "$k/commit.txt")
+          [ "$want" = "$(git rev-parse HEAD)" ] || { echo "::error::xo.exe was built from $want, the checkout is $(git rev-parse HEAD)"; exit 1; }
+          mkdir -p bin
+          cp "$k/xo.exe" bin/xo.exe
+          bin/xo.exe version
+          clang --version | head -1
+      - name: windows trial
+        env:
+          WINDOWS_TRIAL_MODULES: ${{ github.event.inputs.modules }}
+        run: |
+          [ -n "$WINDOWS_TRIAL_MODULES" ] || unset WINDOWS_TRIAL_MODULES
+          export WINDOWS_TRIAL_OUT="$(cygpath -u "$RUNNER_TEMP")/windows-trial"
+          rc=0
+          bash scripts/ci/windows-trial.sh "$(cygpath -w "$PWD/bin/xo.exe")" || rc=$?
+          cat "$WINDOWS_TRIAL_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: the trial's output
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-trial
+          path: ${{ runner.temp }}/windows-trial
+          retention-days: 14
