@@ -191,9 +191,34 @@ fn serve_tcp(c: ServerConn, t: Map[Str, List[Bytes]], seen: Mutex[Int]) -> () ! 
   Ok(())
 }
 
+/// A UDP socket and a TCP listener on its port: a port free for UDP may be
+/// one another process has for TCP, so a refused TCP bind takes a new UDP
+/// port, up to 100 times. (The gate kept the loss on CI run 48770162770:
+/// 'listen tcp 127.0.0.1:60478: bind: address already in use'.)
+fn listen_pair(n: Net) -> (udp.UdpConn, Listener) ! Str uses net.listen {
+  var tries = 0
+  while tries < 100 {
+    let sock = udp.listen(n, "127.0.0.1:0").or_fault("udp")
+    match n.listen(sock.local_addr()) {
+      Ok(tl) => return Ok((sock, tl))
+      Err(_) => sock.close()
+    }
+    tries += 1
+  }
+  Err("dns test: no UDP port whose TCP twin binds after 100 tries")
+}
+
+test "the server pair binds TCP on its UDP port, 200 times" uses (net, clock) {
+  for _ in 0..200 {
+    let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
+    expect(tl.addr()) == sock.local_addr()
+    sock.close()
+    tl.close()
+  }
+}
+
 test "MX records come by preference, their hosts rooted" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -210,8 +235,7 @@ test "MX records come by preference, their hosts rooted" uses (net, clock) {
 }
 
 test "a TXT record's strings are joined, one entry per record" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -226,8 +250,7 @@ test "a TXT record's strings are joined, one entry per record" uses (net, clock)
 }
 
 test "an answer too long for UDP comes truncated and is asked again over TCP" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -250,8 +273,7 @@ test "an answer too long for UDP comes truncated and is asked again over TCP" us
 }
 
 test "SRV records come by priority; service and proto name _service._proto" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -275,8 +297,7 @@ test "SRV records come by priority; service and proto name _service._proto" uses
 }
 
 test "lookup_addr asks the PTR names of an IPv4 and an IPv6 address" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -292,8 +313,7 @@ test "lookup_addr asks the PTR names of an IPv4 and an IPv6 address" uses (net, 
 }
 
 test "records whose names are not domain names are left out; none left is an error" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -312,8 +332,7 @@ test "records whose names are not domain names are left out; none left is an err
 }
 
 test "a name the server does not know is no such host" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -337,8 +356,7 @@ test "a name the server does not know is no such host" uses (net, clock) {
 }
 
 test "lookup_cname: an A answer's owner, else a CNAME's target, as Go's LookupCNAME" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -370,8 +388,7 @@ test "lookup_cname: an A answer's owner, else a CNAME's target, as Go's LookupCN
 }
 
 test "lookup_ns gives the name servers, rooted; names that are not domain names are left out" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -395,8 +412,7 @@ test "lookup_ns gives the name servers, rooted; names that are not domain names 
 
 // go: TestAddrLookupOrder, TestGoLookupIPOrderFallbackToFile, TestLookupStaticAddr
 test "Resolver.lookup_host: an IP as itself, /etc/hosts first, then A and AAAA, as Go's LookupHost" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
@@ -434,8 +450,7 @@ test "Resolver.lookup_host: an IP as itself, /etc/hosts first, then A and AAAA, 
 
 // go: TestConcurrentPreferGoResolversDial, TestLookupIPAddrConcurrentCallsForNetworks
 test "many tasks look up at once" uses (net, clock) {
-  let sock = udp.listen(os.net, "127.0.0.1:0").or_fault("udp")
-  let tl = os.net.listen(sock.local_addr()).or_fault("tcp")
+  let (sock, tl) = listen_pair(os.net).or_fault("dns test server")
   let t = table()
   let seen = Mutex.new(0)
   let r = Resolver{server: sock.local_addr()}
