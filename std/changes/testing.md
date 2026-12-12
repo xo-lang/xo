@@ -1,5 +1,22 @@
 # std/testing changes
 
+## 2026-12-11: fix: peer_listen listens on one port for a whole property row (task #2034)
+
+- Kind: fix
+- Commit: this commit
+- Found by: ds-3's std/tls and std/websocket fuzz rows (task #2003): "bind: address already in use" from peer_listen after about 730,000 cases; std/http's row hung 62 min
+- Go reference: none (std's peer helpers, decision 0764 item 9)
+- Test: 5000 peer listeners, each served one connection and closed, listen on one port (4999 of 5000 took another port before; --real on the Mac)
+- Shipped in: not yet released
+
+Each case of a network property listened on 127.0.0.1:0 and closed, so a
+5000-case row took 5000 ports while each case's closed connection waited
+in TIME_WAIT (30 s on the Mac, whose ephemeral range is 16,384 ports).
+`peer_listen` now listens on the port the case before it used (a process
+wide word, std/native/llrt/peerport.xo), which SO_REUSEADDR lets it bind
+again; a port taken since falls back to a new one. The API and its
+callers are unchanged.
+
 ## 2026-12-11: feature: testing.growth, a scaling guard's measure that holds under --race and --check (task #1976)
 
 - Kind: feature

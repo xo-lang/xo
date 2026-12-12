@@ -13,6 +13,7 @@ use std/testing
 use native/llrt/ctx
 use native/llrt/gen
 use native/llrt/glob
+use native/llrt/peerport
 use native/llrt/pool
 use native/llrt/report
 use native/llrt/tasks
@@ -1837,7 +1838,21 @@ fn memfs_files(f: Fs) -> Map[Str, Bytes] {
 // declarations and their docs are in std/testing.xo.
 
 fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
-  net.listen("127.0.0.1:0")
+  // the port the case before used, again (task #2034, peerport.xo): a
+  // port taken since (another test's listener, a connection's local
+  // port) is left for a new one
+  let p = peerport.port()
+  if p > 0 {
+    if let Ok(l) = net.listen("127.0.0.1:${p}") {
+      return Ok(l)
+    }
+  }
+  let l = net.listen("127.0.0.1:0")?
+  let a = l.addr()
+  if let Some(i) = a.rfind(":") {
+    peerport.set_port(Int.parse(a[i + 1..a.len()]) ?? 0)
+  }
+  Ok(l)
 }
 
 fn peer_serve(n: Int, l: Listener, script: fn(ServerConn, Int) -> Bytes uses (net.listen, sync)) -> () ! NetErr uses net.listen {

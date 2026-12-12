@@ -5907,6 +5907,36 @@ test "MemFs and glob keep a backslash in a name off Windows" {
   same((os.fs.glob("x\\\\y") ?? e => fault("${e}")) == ["x\\y"], "glob of an escaped backslash")
 }
 
+// task #2034: a property's cases each listen and close, and a row of
+// 5000 took 5000 ports where each case's connection left one in
+// TIME_WAIT (tls and websocket fuzz rows ran out of the Mac's ephemeral
+// ports); the cases now listen on one port
+test "5000 peer listeners, each served one connection and closed, listen on one port (task #2034)" uses (net, clock) {
+  var first = ""
+  var others = 0
+  for i in 0..5000 {
+    let l = testing.peer_listen(os.net).or_fault("listen")
+    scope s {
+      s.spawn(fn() {
+        testing.peer_serve(1, l, fn(c, k) {
+          c.write(b"x").or_fault("write")
+          b"x"
+        }).or_fault("serve")
+      })
+      let c = os.net.dial(l.addr()).or_fault("dial")
+      let _r = c.read(1).or_fault("read")
+      c.close()
+    }
+    if i == 0 {
+      first = l.addr()
+    } else if l.addr() != first {
+      others += 1
+    }
+    l.close()
+  }
+  same(others == 0, "every listener after the first took ${first}; ${others} took another port")
+}
+
 test "the peer helpers answer each connection and the script keeps what it sent" uses (net, clock) {
   let l = testing.peer_listen(os.net).or_fault("listen")
   var kept = Mutex[List[Bytes]].new([])

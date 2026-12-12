@@ -1,0 +1,25 @@
+// owner: rt
+// The port std/testing's peer_listen bound last (task #2034): a process
+// global (rt.static_word, decision 0207's design), so each property case
+// listens on the port the case before it used. A case's listener closes
+// with the case; the next binds the same port again (SO_REUSEADDR, which
+// netconn sets off Windows, where it is the default, lets a port whose
+// connections wait in TIME_WAIT be bound), so a row of 5000 cases holds
+// one port where binding 127.0.0.1:0 each case took 5000 and, with the
+// client's side, used up the Mac's 16,384 ephemeral ports in TIME_WAIT's
+// 30 s (std/tls and std/websocket fuzz rows failed with "address already
+// in use").
+use native/rt
+
+/// rt.static_word: the port (rt.xo's table of the words), 0 for none.
+const WORD = 148
+
+/// The memory orders of the slot atomics (rt.xo).
+const ACQUIRE = 1
+const RELEASE = 2
+
+/// The port peer_listen bound last, 0 before the first.
+pub fn port() -> Int { rt.slot_load[Int](rt.static_word(WORD), 0, ACQUIRE) }
+
+/// Keeps p as the port the next peer_listen tries first.
+pub fn set_port(p: Int) { rt.slot_store[Int](rt.static_word(WORD), 0, p, RELEASE) }
