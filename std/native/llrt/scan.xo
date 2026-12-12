@@ -16,6 +16,7 @@
 // stay for the C runtime's own callers.
 use native/rt
 use native/llrt/raw
+use native/llrt/cpu
 
 // Words of eight equal bytes.
 const ONES: Int = 72340172838076673
@@ -160,12 +161,14 @@ fn find_short(b: Bytes, from: Int, to: Int, c: Int) -> Int {
 pub fn count_byte(b: Bytes, from: Int, to: Int, c: Int) -> Int {
   var n = 0
   var i = from
-  // one vector count per 32 bytes at every density (rt.bytes_count_eq32
-  // sums the compare in the vector unit), so a sparse c and a dense one
-  // cost the same
-  while to - i >= 32 {
-    n += rt.bytes_count_eq32(b, i, c)
-    i = addw(i, 32)
+  // one vector count per 32 bytes at every density, so a sparse c and a
+  // dense one cost the same: the steps as one loop with c broadcast once
+  // (cpu.count_eq_run32; AVX2's 32 byte compare where the CPU has it, as
+  // Go's countbody: task #2067, simdscan count_nl 1.05 of Go on
+  // linux/amd64 with a broadcast a step)
+  if to - i >= 32 {
+    n = if (cpu.hw() & cpu.HW_AVX2) != 0 { cpu.count_eq_run32_avx2(b, i, to, c) } else { cpu.count_eq_run32(b, i, to, c) }
+    i = addw(i, (to - i) & (0 - 32))
   }
   if to - i >= 16 {
     n += rt.popcount(eq16_1(b, i, c))

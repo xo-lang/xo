@@ -1878,6 +1878,40 @@ fn (var g: G) x86_count_eq32(us: List[Int], c: Int, kc: Bool) -> Int {
   g.x86_def1(t.join("\n"), us)
 }
 
+/// rt.count_eq_run32 on x86_64 (task #2067): c broadcast once into
+/// xmm14 (ymm14 with AVX2: vinserti128 of xmm14, as the assembler has
+/// no vpbroadcast), then while 32 bytes fit from $d1 before $u2,
+/// each half's pcmpeqb mask counted with popcnt into $d0 (AVX2: one
+/// vpcmpeqb of the 32 bytes, as Go's countbody), r11 the bound and the
+/// mask; vzeroupper after the AVX2 loop.
+fn x86_count_run32_text(c: Int, kc: Bool, avx2: Bool) -> Str {
+  var t: List[Str] = []
+  if kc {
+    t.push("movl $${(c & 255) * 16843009}, %r11d")
+  } else {
+    t.push("movzbl $bu3, %r11d")
+    t.push("imull $16843009, %r11d, %r11d")
+  }
+  if avx2 {
+    t = t + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14", "vinserti128 $1, %xmm14, %ymm14, %ymm14"]
+  } else {
+    t = t + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14"]
+  }
+  t = t + ["movq $u1, $d1", "xorl $wd0, $wd0", "1:", "leaq 32($d1), %r11", "cmpq $u2, %r11", "jg 2f"]
+  if avx2 {
+    t = t + ["vmovdqu ($u0,$d1), %ymm15", "vpcmpeqb %ymm14, %ymm15, %ymm15", "vpmovmskb %ymm15, %r11d", "popcntl %r11d, %r11d", "addq %r11, $d0"]
+  } else {
+    for off in ["", "16"] {
+      t = t + ["movdqu ${off}($u0,$d1), %xmm15", "pcmpeqb %xmm14, %xmm15", "pmovmskb %xmm15, %r11d", "popcntl %r11d, %r11d", "addq %r11, $d0"]
+    }
+  }
+  t = t + ["addq $32, $d1", "jmp 1b", "2:"]
+  if avx2 {
+    t.push("vzeroupper")
+  }
+  t.join("\n")
+}
+
 /// rt.bytes_count_below32 on x86_64: each lane's pcmpgtb (lo > the byte,
 /// signed) mask, the first held in r11 and the second built after the
 /// last read of the address, joined into 32 bits and counted with popcnt.

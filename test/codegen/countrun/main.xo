@@ -1,0 +1,24 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a one byte count's
+// 32 byte steps are one loop with the byte broadcast once
+// (cpu.count_eq_run32, task #2067). Each step was a rt.bytes_count_eq32
+// that broadcast the byte again (movzbl, imull, movd, pshufd on x86-64)
+// and checked its add for overflow: bench/perf/simdscan count_nl 1.05 of
+// Go on linux/amd64, 6.85 ms against 5.65 with AVX2's 32 byte compare.
+
+// func scan.count_byte
+// amd64@linux: "vmovdqu \(%r[a-z0-9]+,%r[a-z0-9]+\), %ymm15\n\tvpcmpeqb %ymm14, %ymm15, %ymm15\n\tvpmovmskb %ymm15, %r11d\n\tpopcntl %r11d, %r11d"
+// amd64@linux: "pcmpeqb %xmm14, %xmm15\n\tpmovmskb %xmm15, %r11d\n\tpopcntl %r11d, %r11d\n\taddq %r11, %r[a-z0-9]+\n\tmovdqu 16\("
+// arm64: "ldp q30, q31, \[x16\], #32\n\tcmeq v30.16b, v30.16b, v29.16b\n\tcmeq v31.16b, v31.16b, v29.16b\n\tadd v30.16b, v30.16b, v31.16b\n\taddv b30, v30.16b"
+
+fn main(os: Os) {
+  var sb = StrBuilder.new()
+  for i in 0..4000 {
+    sb.write(if i % 9 == 0 { "\n" } else { "x" })
+  }
+  let s = sb.freeze()
+  var n = 0
+  for _ in 0..100 {
+    n += s.count("\n")
+  }
+  os.stdio.println("lines ${n}")
+}

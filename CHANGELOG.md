@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Perf (std/regexp, task #2067): a match adds each run queue entry with one store, the waiting flag in the low bit of its pc (bench/perf/regexp replace_all: 4.7% fewer instructions)
+- Perf (std, task #2067): `Str.count` and `Bytes.count` of one byte run one vector loop with the byte broadcast once, AVX2 on x86-64 where the CPU has it (bench/perf/simdscan count_nl on linux/amd64: 6.85 ms to 5.65, Go 6.50)
 - Perf (std/crypto, task #2067): RSA reads a modulus, signature or message from its bytes eight at a time (bench/perf/jwt rs256_verify: 5.4% fewer instructions).
 - Changed (x86-64 code generation, task #2067): `Float32(x)` stored to a `List[Float32]` element narrows once, as on arm64 since task #1536 (it was narrow, widen and narrow again).
 - Fixed (x86-64 code generation, task #2067; since de7384b284, 2026-12-10): a function whose loop split cost a few stack slot operands away from its loops lost every split, so a hot loop could keep its accumulator in a slot (std/simd's bench sum 2x slower on linux/amd64); a split that at least halves its loops' slot operands for more than it costs elsewhere is kept.

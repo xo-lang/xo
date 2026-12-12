@@ -1997,6 +1997,39 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       g.start(done)
       g.set(v, "add i64 %${head}.j, 0")
     }
+    "rt.count_eq_run32" | "rt.count_eq_run32_avx2" => {
+      // cpu.count_eq_run32 (task #2067): j from i while 32 bytes remain
+      // before to, each <32 x i8> compare's bits counted into n
+      let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))
+      let i0 = g.op(g.f.arg(x.args, 1))
+      let to = g.op(g.f.arg(x.args, 2))
+      let c = g.def("trunc i64 ${g.op(g.f.arg(x.args, 3))} to i8")
+      var r = g.def("insertelement <32 x i8> poison, i8 ${c}, i64 0")
+      r = g.def("shufflevector <32 x i8> ${r}, <32 x i8> poison, <32 x i32> zeroinitializer")
+      let pre = g.label
+      let head = g.new_label("crh")
+      let body = g.new_label("crb")
+      let done = g.new_label("crd")
+      g.emit("br label %${head}")
+      g.start(head)
+      g.emit("%${head}.j = phi i64 [ ${i0}, %${pre} ], [ %${body}.n, %${body} ]")
+      g.emit("%${head}.k = phi i64 [ 0, %${pre} ], [ %${body}.k, %${body} ]")
+      g.emit("%${head}.e = add i64 %${head}.j, 32")
+      g.emit("%${head}.c = icmp sle i64 %${head}.e, ${to}")
+      g.emit("br i1 %${head}.c, label %${body}, label %${done}")
+      g.start(body)
+      let p = g.def("getelementptr i8, ptr ${d}, i64 %${head}.j")
+      let w = g.def("load <32 x i8>, ptr ${p}, align 1${g.sc_md(v)}")
+      let e = g.def("icmp eq <32 x i8> ${w}, ${r}")
+      let m = g.def("bitcast <32 x i1> ${e} to i32")
+      let z = g.def("zext i32 ${m} to i64")
+      let pc = g.def("call i64 @llvm.ctpop.i64(i64 ${z})")
+      g.emit("%${body}.k = add i64 %${head}.k, ${pc}")
+      g.emit("%${body}.n = add i64 %${head}.j, 32")
+      g.emit("br label %${head}")
+      g.start(done)
+      g.set(v, "add i64 %${head}.k, 0")
+    }
     "rt.bytes_count_below32" => {
       // a <32 x i8> signed compare with lo as an i32, its bits counted
       let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))

@@ -267,6 +267,26 @@ pub fn mem_high16_bits(a: Int) -> Int {
   m
 }
 
+/// The number of the byte c (0 to 255) in the 32 byte steps of b from i
+/// while one fits before to (bytes.Count's bulk, task #2067): one loop
+/// with c broadcast once, arm64 ldp, two cmeq and addv a step, x86-64
+/// SSE2 pcmpeqb, pmovmskb and popcnt a 16 byte half, LLVM a <32 x i8>
+/// compare; elsewhere (wasm, an older xo) this body, a
+/// rt.bytes_count_eq32 a step. Unchecked: 0 <= i and to <= b.len().
+pub fn count_eq_run32(b: Bytes, i: Int, to: Int, c: Int) -> Int {
+  var n = 0
+  var j = i
+  while to - j >= 32 {
+    n += rt.bytes_count_eq32(b, j, c)
+    j += 32
+  }
+  n
+}
+
+/// count_eq_run32 with AVX2 (vpcmpeqb on 32 bytes, Go's countbody):
+/// x86-64 only; call it only when hw() has HW_AVX2.
+pub fn count_eq_run32_avx2(b: Bytes, i: Int, to: Int, c: Int) -> Int { count_eq_run32(b, i, to, c) }
+
 /// x * y + z rounded once by the CPU's fused multiply-add (vfmadd231sd on
 /// x86-64, decision 0385 stage 3). Call it only when hw() has HW_FMA: the
 /// body (a wasm module, an older xo) never runs then, since hw() is 0

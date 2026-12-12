@@ -3,6 +3,7 @@
 
 use native/llrt/raw
 use native/rt
+use native/llrt/cpu
 
 fn hex(s: Str) -> Bytes { Bytes.from_hex(s) ?? "".bytes() }
 
@@ -563,6 +564,51 @@ test "in_set matches the bitmap's bit for every byte" for lo: Int, hi: Int {
       let want = c < 128 && (if c < 64 { shr(w.0, c) & 1 } else { shr(w.1, c - 64) & 1 }) == 1
       expect(in_set(w.0, w.1, c) == want)
       c += 1
+    }
+  }
+}
+
+test "count_eq_run32 counts c in the 32 byte steps from i before to (task #2067)" {
+  // c dense, sparse and at the step edges in a 300 byte buffer; every
+  // start and bound around the steps, c a constant and a variable byte,
+  // the AVX2 form too where the CPU has it, and count_byte over all
+  var xs: List[Int] = []
+  for k in 0..300 {
+    xs.push(if k % 7 == 0 || k == 31 || k == 32 || k == 63 || k == 255 { 10 } else if k % 5 == 0 { 255 } else { 97 + k % 26 })
+  }
+  let b = bytes_of(xs)
+  var cv = 9
+  cv += 1
+  let avx2 = (cpu.hw() & cpu.HW_AVX2) != 0
+  for i in [0, 1, 7, 31, 32, 40, 100, 168, 169, 268, 300] {
+    for to in [i, i + 31, i + 32, i + 33, i + 64, i + 95, i + 200, 300] {
+      if to > 300 {
+        continue
+      }
+      for c in [10, 255, 97] {
+        var want = 0
+        var j = i
+        while to - j >= 32 {
+          for k in j..j + 32 {
+            if xs[k] == c {
+              want += 1
+            }
+          }
+          j += 32
+        }
+        expect(cpu.count_eq_run32(b, i, to, c)) == want
+        if avx2 {
+          expect(cpu.count_eq_run32_avx2(b, i, to, c)) == want
+        }
+        var all = 0
+        for k in i..to {
+          if xs[k] == c {
+            all += 1
+          }
+        }
+        expect(count_byte(b, i, to, c)) == all
+      }
+      expect(cpu.count_eq_run32(b, i, to, 10)) == cpu.count_eq_run32(b, i, to, cv)
     }
   }
 }

@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-12: perf: a one byte count is one vector loop, AVX2 on x86-64 (task #2067)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2067 (bench/perf/simdscan count_nl 1.052 of Go on linux/amd64; callgrind: scan.count_byte 76.0M instructions against Go's countbody 21.9M)
+- Go reference: internal/bytealg count_amd64.s countbody (AVX2 32 bytes a compare)
+- Change: Str.count, Bytes.count and the other one byte counts (scan.count_byte) run their 32 byte steps as one loop, cpu.count_eq_run32, with the byte broadcast once: each step was a rt.bytes_count_eq32 that broadcast it again and checked its add for overflow. On x86-64 with AVX2 one vpcmpeqb compares 32 bytes; SSE2 elsewhere; arm64 ldp, two cmeq and addv a step; wasm and an older xo run the old loop (the function's body)
+- Test: std/native/llrt/scan_test.xo "count_eq_run32 counts c in the 32 byte steps from i before to" (both x86-64 forms where the CPU has AVX2), test/codegen/countrun (fails at the base)
+- Timing: simdscan count_nl on the linux/amd64 host, means of 15 runs: 6.85 ms to 5.65 (Go 6.50); 6.45 with AVX2 masked off (XO_CPU_HW_MASK=64)
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: on Windows, Net.listen on an address another listener holds fails (task #1914)
 
 - Kind: fix

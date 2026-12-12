@@ -3454,6 +3454,28 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu2" }
       g.set(v, [g.def1(false, "${rep}\nadd $d0, $u0, $u1\nldp q30, q31, [$d0]\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\nadd v30.16b, v30.16b, v31.16b\naddv b30, v30.16b\nfmov $d0, d30\nneg $d0, $d0\nand $d0, $d0, #255", us)])
     }
+    "rt.count_eq_run32" | "rt.count_eq_run32_avx2" => {
+      // cpu.count_eq_run32 (task #2067): bytes_count_eq32's steps as one
+      // loop, c broadcast once; $d0 the count, $d1 the arm64 step's
+      // count or the x86 index (both defs early: the uses stay for the
+      // loop)
+      let ws = g.words(g.f.arg(x.args, 0))
+      var us = [g.str_base_heap(ws), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      let (c, ok) = g.const_int(g.f.arg(x.args, 3))
+      if !ok {
+        us.push(g.word(g.f.arg(x.args, 3)))
+      }
+      var rs: List[Int] = []
+      for u in us {
+        rs.push(g.real(u))
+      }
+      let d = g.new_vreg(false)
+      let d1 = g.new_vreg(false)
+      let t = if g.x86 { x86_count_run32_text(c, ok, g.f.name_of(x) == "rt.count_eq_run32_avx2") } else { a64_count_run32_text(c, ok) }
+      let ii = g.add(Inst{kind: K_PLAIN, text: t, defs: [d, d1], us: rs, fl: if g.x86 { IF_X86 } else { 0 }})
+      g.blocks[g.cur].insts[ii].fl = g.blocks[g.cur].insts[ii].fl | IF_EARLY
+      g.set(v, [d])
+    }
     "rt.bytes_count_below32" => {
       // as bytes_count_eq32 with a signed cmgt (lo > the byte) a lane
       let (lo, ok) = g.const_int(g.f.arg(x.args, 2))
@@ -5674,4 +5696,14 @@ fn (var g: G) emit_f32_x86(v: Int) {
   }
   let _i = g.add(Inst{kind: K_PLAIN, text: lines.join("\n"), defs: [d], us: us, fl: IF_X86, clobbers: cl})
   g.set(v, [d])
+}
+
+/// rt.count_eq_run32 on arm64 (task #2067): c broadcast once into v29,
+/// x16 the address and x17 the bytes left less 32 (the emitter's
+/// scratch); a step's two cmeq lanes added (-2 to 0 a byte) and addv'ed
+/// give minus its count modulo 256, moved to $d1, negated and masked to
+/// the count (0 to 32; as bytes_count_eq32) and added to $d0.
+fn a64_count_run32_text(c: Int, ok: Bool) -> Str {
+  let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu3" }
+  "${rep}\nadd x16, $u0, $u1\nsub x17, $u2, $u1\nmov $d0, #0\nsubs x17, x17, #32\nb.lt 2f\n1:\nldp q30, q31, [x16], #32\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\nadd v30.16b, v30.16b, v31.16b\naddv b30, v30.16b\nfmov $wd1, s30\nneg $d1, $d1\nand $d1, $d1, #255\nadd $d0, $d0, $d1\nsubs x17, x17, #32\nb.ge 1b\n2:"
 }
