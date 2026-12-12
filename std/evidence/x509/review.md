@@ -2,12 +2,12 @@ kind: review
 module: x509
 part: certificate and PEM parsing, chain building, name constraints, policies, host names (std/x509.xo, std/native/x509.xo, std/native/llrt/x509cert.xo, x509verify.xo, tlsname.xo's PEM and host name code, cbyte.xo), std/asn1.xo, PKCS #12 (pkcs12.xo)
 result: pass
-commit: bcb217713
-source: bed1b9120a885e6e693b4cd9574cb94946a5ceb11f34e082cf589fb5fa23f1f6
+commit: af4020e93
+source: 164711f8fb306ac4c91e3b15f5a9b67fd56d28a4f2382b0214fe522cdc3c470f
 date: 2026-12-12
 host: darwin/arm64 (section 1 probes against go1.27.4, 2026-11-13; the 2026-12-12 refresh read code only, on go1.26.11), linux/arm64 host 1 (gates)
-command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd)
-measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases
+command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd); the changes bcb217713..af4020e93 (one commit, ea994eb2c3: bigmod.from_bytes reached by RSA key parsing, per the refresh below)
+measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases; the 2026-12-12 refresh read the one change since bcb217713 (ea994eb2c3, bigmod.from_bytes) on the RSA key path, 0 new findings
 
 Security review of std/x509 for decision 0616, by Xo Lang 3. First
 reader: a read-only subagent's advisory sweep; second reader: another
@@ -264,51 +264,40 @@ finding left open. F-x3 is recorded here for the first time rather than
 re-numbered: it was fixed in 73680ed42a and only its provenance was missing.
 Result: pass.
 
-## Refresh 2026-12-12 (task #2069): the commits since a19831552
+## Refresh 2026-12-12 at af4020e93 (task #2089): bigmod.from_bytes
 
-Read: `git log a19831552..bcb217713 -- std/**x509*`, nine commits. The advisory
-sweep of section 1, the constant-time section 3, the fault section 4 and the
-defaults section 5 are not touched by any of them, so they stand as written.
-What changed, and what it means for the checklist:
+The one change since bcb217713 on this surface is std/native/llrt/bigmod.xo's
+from_bytes (ea994eb2c3, 24 insertions, 7 deletions); the x509 files themselves
+are unchanged. The x509 path reaches it through RSA keys and signatures:
+std/native/llrt/rsa.xo's limbs_of for n, p and q, qinv and dp/dq in the
+private key check and private_op, and the ciphertext reads in public_op
+(:173) and ciphertext_in (:517), which key and certificate parsing and chain
+verification call.
 
-- **F-x3, written in here for the first time (resources, section 2; fixed in
-  73680ed42a, task #1739).** The row this refresh replaces never held an F-x3,
-  yet 73680ed42a and its `std/changes/x509.md` entry both cite "review F-x3"
-  as the finding they fix: the provenance was missing, so this refresh records
-  it. `MAX_DERIVE` counted SHA-1 PKCS #12 KDF iterations (51 ns each on the Mac
-  Studio, 2026-12-08) but a PBES2 item spent one unit per PBKDF2 HMAC whatever
-  its PRF, and the per-PRF costs differ by an order of magnitude: 189 ns a
-  block for HMAC-SHA-1, 83 for SHA-256, 485 for SHA-384, 473 for SHA-512. A
-  crafted .p12 could therefore spend about 4 s of derivation inside a budget
-  sized for 8 x 1,048,576 SHA-1 iterations. prf_weight now counts 4, 2 or 10
-  units, and the test "a PBES2 item spends its PRF's cost of the derivation
-  budget, not one unit an HMAC" fails at the base (2000 against 8000 units).
-  Default files (2,048 iterations) are far inside the budget.
-- **URI SANs (section 2, name constraints; fixed in 6625ec2dd5, task #1558).**
-  A URI SAN was held as the DER text; Go keeps each as url.Parse's *url.URL, so
-  its scheme reads back lowercased and its path escaped. The security question
-  is whether anything *matches* on that text: verify builds `uri_hosts`
-  separately (native/llrt/x509cert.xo:1097) and the constraints code lowercases
-  the host, strips the port, handles IPv6 brackets, and rejects a URI with an
-  empty host as Go does (x509verify.xo:1047-1060). Matching therefore never
-  consumed the display text, and the fix aligns display without moving the
-  constraint decision. No bypass before the fix; the row is now consistent.
-- **parse_pem (section 2, hostile input; fixed in f0a96ba958, task #1072).**
-  A header line that swallowed the END trailer ("-----END CERTIFICATE-----junk: x")
-  made the reader skip past that END line and keep scanning, where Go's
-  pem.Decode returns nil because endTrailerIndex goes below zero. The fix is
-  `if trailer < q { return (n, "", -1) }`. This is the PEM-confusion class: a
-  loader could accept a bundle boundary Go rejects. Test fails before (16
-  passed, 1 failed) and passes after.
-- **Request signature algorithm (912384f154, task #1733).** Parity: a
-  mismatched algorithm is Go's error; RSA-PSS and any ECDSA hash on any curve
-  as create_certificate. No new input surface.
-- **CertPool parent lookup (2edf36a39d, task #922).** Performance only: parents
-  found by raw subject as Go's byName does, with a 5,000-roots test. The
-  scan it replaces was not a security property.
-- **65aa0c8fa4** is release-eval parity outside this module's checklist.
+What it does now: it first checks the bytes above n limbs for zero and
+returns None when any is not (the value needs more limbs, as before), then
+reads eight bytes a limb from the end with rt.bytes_word(b, end - 8) and
+swap_bytes, and assembles the front remainder in a loop over at most seven
+bytes.
 
-No new advisory finding, no security defect in the reviewed surface, and no
-finding left open. F-x3 is recorded here for the first time rather than
-re-numbered: it was fixed in 73680ed42a and only its provenance was missing.
-Result: pass.
+Security questions:
+
+- **The over-limb refusal is unchanged and still before the read.** A
+  non-zero byte above 8n returns None; the zero-padded case (a shorter
+  value in n limbs) is accepted, and the 9-byte two-limb case puts the
+  leftover byte in the high limb, as the byte a step form did.
+  std/native/llrt/bigmod_test.xo compares from_bytes against that form for
+  every length 0 to 40 and covers both boundaries.
+- **Timing follows the input's length, not its bytes.** The high-byte zero
+  check runs only when b.len() > 8n, which never happens for the fixed size
+  key components (nl.len() comes from the key parsed here), and every loop
+  is bounded by the input length. No value-dependent branch is added.
+  ds-2's crypto refresh (2b6f270a84) re-ran dudect on host 1 over 12 pairs
+  at 10^6 measurements, max |t| 2.147, pass.
+- **No fault site is added.** rt.bytes_word(b, end - 8) is called only
+  while end - start >= 8, so its bounds hold; the front loop indexes
+  start..end inside the bytes.
+- **The RSA operation is unchanged** (ct_bytes_mask, the masked
+  exponentiation, and the callers' None refusal from the 0616 review's F5).
+
+No new finding. Result: pass.
