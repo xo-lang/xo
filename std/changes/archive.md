@@ -1,3 +1,5 @@
+# std/archive changes
+
 ## 2026-12-09: fix: a PAX record whose length splits a UTF-8 sequence is an error, not a fault
 
 - Kind: fix
@@ -39,9 +41,6 @@
 - Remaining (this task's next batch): TestFileReader, TestFileWriter, TestUSTARLongName, TestWriteLongHeader, TestWriterAddFS, TestWriterAddFSNonRegularFiles, TestWriterErrors, zip's FileHeaderRoundTrip four, TestHeaderInvalidTagAndSize, TestUnderSize, TestWriterAddFS, TestWriterCopy, TestWriterDir, TestWriterOffset and TestWriterTime (18 tests, all with a std surface)
 - Test: the corpus passes on arm64 and LLVM; gotestparity -module archive: 31 of 49 named, 18 tests and 82 cases missing
 - Shipped in: not yet released
-
-
-# std/archive changes
 
 ## 2026-12-04: test: corrupt archives are errors, as Go's readers' tables
 

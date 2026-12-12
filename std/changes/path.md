@@ -1,3 +1,5 @@
+# std/path changes
+
 ## 2026-12-08: test: Go's path/filepath tests run through std/path (task #1757)
 
 - Kind: test
@@ -17,8 +19,6 @@ glob does not clean .. components in its results (Go's Glob joins and
 cleans), and glob matches no dangling symbolic link where Go's Glob
 returns the link. TestGlob's ../*/match.go row and TestGlobSymlink's
 broken link row are left out until the lead decides.
-
-# std/path changes
 
 ## 2026-12-04: test: a Go-reference property for path (task #1384)
 

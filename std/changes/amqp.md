@@ -1,3 +1,5 @@
+# std/amqp changes
+
 ## 2026-12-06: test: go-amqp's message cases as a corpus, its other tests cited with reasons (task #1681)
 
 - Kind: test (task #1681)
@@ -6,9 +8,6 @@
 - Test: the corpus passes on arm64 and LLVM; changing one expected byte fails it (--count=1)
 - gotestparity -module amqp: before 1 of 140 named with 249 cases missing; after 165 of 165 named and 0 cases missing
 - Shipped in: not yet released
-
-
-# std/amqp changes
 
 ## 2026-12-04: fix: a header's priority must be a ubyte, its delivery-count and the properties' group-sequence a uint, as go-amqp
 

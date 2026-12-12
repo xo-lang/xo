@@ -1,3 +1,5 @@
+# std/time changes
+
 ## 2026-12-06: fix: parse keeps the first nine fractional digits, as Go does (task #1701)
 
 - Kind: bug fix
@@ -31,8 +33,6 @@ copies them).
 
 Tests: xo test --std-module=testing --fuzz --ref --cases=50 on seeds 1 to
 4 passes the std/time property.
-
-# std/time changes
 
 ## 2026-12-06: fix: Duration.abs saturates, and a yearless layout is an error, not a fault (task #1640)
 

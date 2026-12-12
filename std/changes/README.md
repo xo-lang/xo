@@ -6,6 +6,9 @@ module could notice, newest first, in the entry format of decision 0276
 (heading `## YYYY-MM-DD: kind: summary`, then Kind, Commit, Found by,
 Go reference, and Test lines, then one or two sentences). The website
 publishes these files as they are.
+Each file opens with its `# std/MODULE changes` heading on line 1; a new
+entry goes right below it, above the newest one
+(`internal/repotest` TestStdChangesHeading, task #2051).
 
 Files are added as modules change; a module without a file has no
 entries yet.

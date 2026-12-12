@@ -1,3 +1,5 @@
+# std/netip changes
+
 ## 2026-12-07: test: Go's net/netip table tests run through std/netip (task #1735)
 
 - Kind: test
@@ -17,8 +19,6 @@ gotestparity -module netip: 33 of 217 named (184 missing; the rest are the
 net package's socket and DNS tests, std/net's area). Skipped with reasons in
 the generated header: no Compare, TextMarshaler/BinaryMarshaler, AppendText,
 As4 or bit API in std/netip, and the allocation tests.
-
-# std/netip changes
 
 ## 2026-12-08: feature: Go's text and binary encodings, As4, As16 and BitLen (task #1740)
 

@@ -1,3 +1,5 @@
+# std/tls changes
+
 ## 2026-12-11: perf: a held write sleeps until room or input (task #2005)
 
 - Kind: perf
@@ -168,8 +170,6 @@ gotestparity -module tls reads 21 of 113 Go tests named (was 16).
   arm64 and LLVM; gotestparity -module tls reads 10 Go tests named (was 5)
 - Timing: none
 - Shipped in: not yet released
-
-# std/tls changes
 
 ## 2026-12-05: fix: a warning alert before the ServerHello is dropped, and user_canceled after it (task #1602)
 

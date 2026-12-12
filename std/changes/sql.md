@@ -1,3 +1,5 @@
+# std/sql changes
+
 ## 2026-12-11: fix: a Postgres timestamp with a comma before its fraction reads as text, as pgtype refuses it (task #2044)
 
 - Kind: fix
@@ -255,9 +257,6 @@
 - Skips: convertAssign and the Null* types (unexported; std declares neither), driver.DefaultParameterConverter and IsValue (std has no parameter-converter API), pgtype's binary codecs and live-server round trips (std sends text parameters and reads text results; binary COPY is not implemented), and unexported driver internals
 - Next ranked batch: (1) pgtype's text date/time parse tables (ParseTextDateTime 26, RoundFraction 12, Errors 32, YearWidth 3, DateCodecDecodeText 7+10) through kind text, the decoder std already runs; (2) pgtype's text array tables (ParseUntypedTextArray 12 and custom delimiter 2, CompositeTextScanner 4, ArrayCodecEncodeText 4) over SqlValue.Array; (3) mattn's remaining storage-class tests (TestNull, TestStringContainingZero, TestNilAndEmptyBytes, TestInsertNilByteSlice) as sqlite rows; (4) database/sql's conversion tests stay skipped
 - Shipped in: not yet released
-
-
-# std/sql changes
 
 ## 2026-12-08: test: pgconn's connection-string refusals and parse-only rows (task #1719)
 

@@ -1,3 +1,5 @@
+# std/log changes
+
 ## 2026-12-11: fix: a key in both a logger's with and the call is written twice, as log/slog writes it (task #1980)
 
 - Kind: fix (task #1980; found in #1962's logfuzz rewrite; owner answer to ask #844, xw #849)
@@ -81,9 +83,6 @@
 - Corpus: scripts/loggotests gained a durations-and-times case (3s and 1ns as JSON numbers, a nanosecond time as RFC 3339 in UTC), each row still with its bytes-plus-"!" negative control; internal/goref/log writes the time attr in UTC so the generated rows do not depend on the host's zone
 - Test: gotestparity -module log: 56 of 56 named, 0 tests and 0 cases missing
 - Shipped in: not yet released
-
-
-# std/log changes
 
 ## 2026-12-07: fix: JSON strings keep <, > and & as log/slog's JSONHandler does
 

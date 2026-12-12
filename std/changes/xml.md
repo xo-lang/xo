@@ -1,3 +1,5 @@
+# std/xml changes
+
 ## 2026-12-06: test: Go's encoding/xml tests named, 10 ported and 31 skip-cited (task #1695)
 
 - Kind: test (task #1695)
@@ -6,9 +8,6 @@
 - Skipped: 31, each naming what it needs: CopyToken (a Token owns its strings), the UnmarshalXML hook and its recursion limits, xml.TokenReader/NewTokenDecoder, namespace tags and XMLName, EscapeText's io.Writer, Marshal's reflect errors and io.Writer, MarshalIndent's XMLName/innerxml/any tags, CharsetReader, interface-typed tokens, runtime tag-path validation, `any` fields, nil destinations and XMLName without a type
 - Test: gotestparity -module xml: 69 of 69 named, 0 tests and 0 cases missing; std/xml's tests pass (20 passed, 2 skipped without --real)
 - Shipped in: not yet released
-
-
-# std/xml changes
 
 ## 2026-12-04: test: Go's encoding/xml token tables ported (task #1278)
 

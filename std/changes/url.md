@@ -1,3 +1,5 @@
+# std/url changes
+
 ## 2026-12-06: test: the URL value tables (stringURLTests, TestURLRedacted, requritests) (task #1644)
 
 - Kind: test (task #1644)
@@ -6,9 +8,6 @@
 - Test: internal/stdtest/testdata/corpus/urlgotests, 10 passed on arm64 and LLVM; rewriting one redacted answer fails the corpus (with --count=1: the corpus cache does not notice testdata edits)
 - gotestparity: TestURLString, TestURLRedacted and TestRequestURI join net/url's cited tests (attributed to std/http)
 - Shipped in: not yet released
-
-
-# std/url changes
 
 ## 2026-12-08: test: four rows, three cites (task #1781)
 
