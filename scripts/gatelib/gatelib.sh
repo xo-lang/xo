@@ -140,6 +140,8 @@ gate_required_steps() {
 	# own xo tests, test files included (xounit covers them in the full set)
 	[ "$light" = 1 ] && echo "$all" | grep -qE '^compiler/(macho|wasm)/[^/]+\.xo$' && out="$out xounitoff"
 	[ -n "$(echo "$all" | gate_stdfast_mods)$(echo "$all" | gate_corpus_dirs)" ] && out="$out stdfast"
+	# an evidence program's code (task #2019): it builds, its twin vets
+	[ -n "$(echo "$all" | gate_evidence_dirs)" ] && out="$out evidence"
 	# a new std test module runs once on wasm (#579): seven added
 	# 2026-11-15 to 11-18 failed only in tier 919's stdwasm
 	[ -n "$(echo "$all" | gate_new_std_tests)" ] && out="$out stdwasmnew"
@@ -167,7 +169,7 @@ gate_required_steps() {
 # GATE_PROVE_ORDER: every proving check (gate.sh prove_NAME), in the order
 # gate.sh runs them serially and PUSHQ_RAN names them. A gate-needs.txt
 # STEP must be one of these (gatesteps_test.sh checks).
-GATE_PROVE_ORDER="codegen wasm cross selfbuild seedbuild fieldgen xounit xounitoff stdfast stdwasmnew staleref checkall clihelp goldenasm tsanmaps testheavy stdobj wasmlist vetcost stdcov harness tracebacks inputs targetbr pubtree"
+GATE_PROVE_ORDER="codegen wasm cross selfbuild seedbuild fieldgen xounit xounitoff stdfast stdwasmnew staleref checkall clihelp goldenasm tsanmaps testheavy stdobj wasmlist vetcost stdcov harness tracebacks inputs targetbr pubtree evidence"
 
 # gate_order WORD...: the words that are proving checks, each once, in
 # GATE_PROVE_ORDER
@@ -451,6 +453,16 @@ gate_stdfast_real() {
 	[ "${XO_GATE_STDFAST_REAL:-1}" = 0 ] && return 0
 	grep -qE '[0-9]+ uses [^:]*: run with --real' "$1" 2>/dev/null && echo "--real"
 	return 0
+}
+
+# gate_evidence_dirs: the evidence program directories the changed files
+# on stdin touch (std/evidence/MODULE/{stress,scaling,interop}), one a
+# line, for gate step evidence (task #2019: ds-1's grpc scaling twin, a
+# main.go, a go.mod and a marker in main.xo, got no step from --needs, so
+# offload-gate refused "no steps" and --docs refused the code). A row's
+# .md is not code and names none.
+gate_evidence_dirs() {
+	sed -nE 's#^(std/evidence/[^/]+/(stress|scaling|interop))/.*#\1#p' | sort -u
 }
 
 # gate_stdfast_mods: the std modules the changed files on stdin touch

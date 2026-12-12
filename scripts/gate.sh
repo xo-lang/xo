@@ -1552,7 +1552,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr|pubtree|evidence)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -2378,6 +2378,34 @@ prove_targetbr() {
 # with this gate's xo copied in and the repo step's skips, plus the target
 # branch sweep; a test reading scripts/lead/ or another removed path fails
 # here instead of first in public CI (task #1813). Committed changes only.
+# evidence (task #2019): each evidence program directory the change
+# touches (gatelib.sh gate_evidence_dirs) builds with the change's xo
+# (main.xo), its scripts parse (bash -n), and a Go twin under it (a
+# go.mod: a scaling or interop program's Go side) vets and builds
+prove_evidence() {
+  local f0=$failed sfb d m g bad=0
+  failed=0
+  sfb=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  for d in $({ git diff --name-only "$sfb" HEAD; git status --porcelain --untracked-files=all | cut -c4-; } | sort -u | gate_evidence_dirs); do
+    [ -d "$d" ] || { echo "evidence $d: removed"; continue; }
+    m=ok
+    if [ -f "$d/main.xo" ] && ! "$XO_CLI" build -o "$logs/evidence-bin" "$d" >>"$logs/evidence.txt" 2>&1; then
+      m="FAIL (xo build $d: $logs/evidence.txt)"
+    fi
+    for g in $(find "$d" -name '*.sh'); do
+      bash -n "$g" >>"$logs/evidence.txt" 2>&1 || m="FAIL (bash -n $g: $logs/evidence.txt)"
+    done
+    for g in $(find "$d" -name go.mod); do
+      (cd "${g%/go.mod}" && go vet ./... && go build -o /dev/null ./...) >>"$logs/evidence.txt" 2>&1 ||
+        m="FAIL (go vet/build ${g%/go.mod}: $logs/evidence.txt)"
+    done
+    echo "evidence $d: $m"
+    [ "$m" = ok ] || bad=1
+  done
+  rm -f "$logs/evidence-bin"
+  if [ "$bad" = 0 ]; then ran="$ran evidence"; else failed=1; fi
+  [ "$f0" = 1 ] && failed=1
+}
 prove_pubtree() {
   local f0=$failed top=$PWD d paths
   failed=0

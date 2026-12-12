@@ -142,6 +142,13 @@ lane's `-max`) says why in its report.
   answer): use it for a sweep instead of one call per name. Last
   verified: 2026-10-26.
   Last verified: 2026-10-21.
+- Evidence program check (task #2019, gate step `evidence`, required by
+  gatelib.sh gate_required_steps for a change under
+  std/evidence/MODULE/{stress,scaling,interop}/): each such directory's
+  main.xo builds with the change's xo, its scripts pass `bash -n`, and a
+  Go twin under it (a go.mod) passes `go vet` and `go build`. A row's .md
+  needs no step (an evidence-rows-only push still goes with no gate).
+  Last verified: 2026-12-11.
 - Public-tree guard (task #1815, gate step `pubtree`, gate-needs.txt for
   internal/repotest and top-level scripts/ changes): internal/repotest and
   the target branch sweep in a clone of HEAD without the paths the public
