@@ -12,7 +12,11 @@
 
 use github.com/xo-lang/xo/compiler/ssa
 
-const IN_PLACE_MIN = 128
+/// The smallest element (bytes) read in place: 128 until task #2067, when
+/// prelude list_sort[netip.Addr]'s merge loaded both five-word Addrs whole
+/// (two words spilled) to compare their first words (bench/perf/netip
+/// compare 23.5 ms to 21.5 on linux/amd64, Go 20.8).
+const IN_PLACE_MIN = 40
 
 /// Whether list element v (list.index) can be read in place.
 fn (var g: G) elem_in_place(v: Int) -> Bool {

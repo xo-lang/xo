@@ -14,6 +14,11 @@ const ADDRS: List[Str] = ["10.1.2.3", "192.168.77.200", "2001:db8::1:2:3", "fe80
 // the swap step's index, i - 1, stays in a register: no store to a slot
 // right after it is computed
 // amd64@linux: "leaq -1\(%r" -"leaq -1\(%r[a-z0-9]+\), %r[a-z0-9]+\n\tmovq %r[a-z0-9]+, [0-9]+\(%rsp\)"
+// the merge's compare reads the two elements in place (inplace.xo, task
+// #2067): their first words loaded and compared, the zone's words only on
+// a tie (all five words of each were loaded first, two spilled: compare
+// 1.082 of Go on linux/amd64)
+// amd64@linux: "movq \(%r[a-z0-9]+\), %r[a-z0-9]+\n\tmovq \(%r[a-z0-9]+\), %r[a-z0-9]+\n\tcmpq %r[a-z0-9]+, %r[a-z0-9]+\n\tje"
 
 fn main(os: Os) {
   var xs: List[netip.Addr] = []
