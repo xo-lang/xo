@@ -51,7 +51,7 @@ func TestRanStale(t *testing.T) {
 	reset := func() { run("reset", "-q", "--hard", c0) }
 
 	stale := func(ran string) bool {
-		return kindStale("m", "interop", map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo", "ran": ran}, nil, nil)
+		return kindStale("m", "gotests", map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo", "ran": ran}, nil, nil)
 	}
 	for _, c := range []struct {
 		name, a, ran string
@@ -79,7 +79,7 @@ func TestRanStale(t *testing.T) {
 	// changed in a function the runs did not execute
 	reset()
 	commit(strings.Replace(a0, "  2\n", "  3\n", 1))
-	if kindStale("m", "interop", map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo"}, nil, nil) != true {
+	if kindStale("m", "gotests", map[string]string{"commit": c0, "reach": "std/native/llrt/a.xo"}, nil, nil) != true {
 		t.Errorf("reach without ran: a changed linked file is not stale")
 	}
 	if stale("std/native/llrt/a.xo: f") {

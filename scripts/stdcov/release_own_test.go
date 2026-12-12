@@ -309,26 +309,30 @@ func TestKindStale(t *testing.T) {
 		code             int
 		want             bool
 	}{
-		{"rt", "interop", "-", 0, true},
+		{"rt", "gotests", "-", 0, true},
 		{"rt", "scaling", "std/native/llrt/cold.xo", 0, false}, // 0813: own lines only
-		{"api", "interop", "-", 0, false},
+		{"api", "gotests", "-", 0, false},
 		{"api", "scaling", "-", 0, false},
 		{"api", "invariants", "-", 0, false},
-		{"api", "interop", "-", 1, true},
+		{"api", "gotests", "-", 1, true},
 		{"api", "scaling", "-", 2, false}, // 0813: no own lines changed
-		{"api", "interop", "-", 3, false}, // cannot tell: m's own files unchanged, rt files left out
+		{"api", "gotests", "-", 3, false}, // cannot tell: m's own files unchanged, rt files left out
 		{"api", "race", "-", 0, false},    // every kind since 0789's amendment
 		{"api", "fuzz", "-", 0, false},
 		{"reach", "scaling", "std/native/llrt/hot.xo", 0, false}, // 0813
 		{"reach", "scaling", "std/native/llrt/cold.xo", 0, false},
-		{"reach", "interop", "std/native/llrt/cold.xo, std/native/llrt/hot.xo", 0, true},
-		{"reach", "interop", "", 0, false},                        // reaches no rt file
-		{"reach", "interop", "-", 0, true},                        // no reach: header: rt
+		{"reach", "gotests", "std/native/llrt/cold.xo, std/native/llrt/hot.xo", 0, true},
+		{"reach", "gotests", "", 0, false},                        // reaches no rt file
+		{"reach", "gotests", "-", 0, true},                        // no reach: header: rt
 		{"reach", "scaling", "std/native/llrt/cold.xo", 1, false}, // 0813
 		{"reach", "stress", "std/native/llrt/cold.xo", 0, false},
 		{"reach", "race", "std/native/llrt/hot.xo", 0, false}, // 0813: runtime alone
 		{"reach", "race", "-", 1, true},                       // own code changed
 		{"reach", "fuzz", "-", 0, false},                      // 0813: own lines only
+		// xw #858 (task #2052): interop on its own files only, never rt files
+		{"rt", "interop", "-", 0, false},
+		{"reach", "interop", "std/native/llrt/cold.xo, std/native/llrt/hot.xo", 0, false},
+		{"api", "interop", "-", 1, false}, // api-diff alone: own files unchanged
 	} {
 		staleKey, code = c.key, c.code
 		if got := kindStale("m", c.kind, hdr(c.reach), own, mods); got != c.want {
@@ -400,5 +404,86 @@ func TestKindStaleLineBar(t *testing.T) {
 		if !kindStale("m", k, hdr, own, mods) {
 			t.Errorf("%s at 10 own lines: kept, want stale", k)
 		}
+	}
+}
+
+// TestKindStaleInterop: an interop row goes stale on the module's own
+// source files only (decision 0813's addendum, owner 2026-12-12, xw #858,
+// task #2052): a change to shared runtime it reaches (an `// owner: rt`
+// llrt file, as d560f0e8d's tlsio staled 15 rows) or to another module
+// whose name starts with its own (sqlite for sql) leaves it fresh; its
+// std/M.xo, its std/native/llrt/M*.xo and an llrt file whose header names
+// it stale it; a comment alone does not.
+func TestKindStaleInterop(t *testing.T) {
+	saveRepo, saveAD, saveKey := repo, apiDiff, staleKey
+	defer func() { repo, apiDiff, staleKey = saveRepo, saveAD, saveKey }()
+	repo = t.TempDir()
+	staleKey = "reach"
+	apiDiff = func(m, commit string) int { return 3 }
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	files := map[string]string{
+		"std/sql.xo":                 "pub fn a() -> Int { 0 }\n",
+		"std/sqlite.xo":              "pub fn b() -> Int { 0 }\n",
+		"std/native/llrt/tlsio.xo":   "// owner: rt\nfn c() -> Int { 0 }\n",
+		"std/native/llrt/pg.xo":      "// owner: sql\nfn d() -> Int { 0 }\n",
+		"std/native/llrt/sqlwire.xo": "fn e() -> Int { 0 }\n",
+		"std/sql_test.xo":            "test \"t\" {}\n",
+	}
+	for f, body := range files {
+		p := filepath.Join(repo, f)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o644)
+	}
+	run("init", "-q", "-b", "main")
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	base := run("rev-parse", "HEAD")
+	own := []string{"std/sql.xo", "std/native/llrt/tlsio.xo", "std/native/llrt/pg.xo", "std/native/llrt/sqlwire.xo"}
+	mods := map[string]bool{"sql": true, "sqlite": true}
+	if got := strings.Join(interopFiles("sql", own, mods), " "); got != "std/native/llrt/pg.xo std/native/llrt/sqlwire.xo std/sql.xo" {
+		t.Errorf("interopFiles(sql) = %s", got)
+	}
+	edit := func(f, add string) {
+		p := filepath.Join(repo, f)
+		b, _ := os.ReadFile(p)
+		os.WriteFile(p, append(b, add...), 0o644)
+		run("commit", "-q", "-am", "edit "+f)
+	}
+	fresh := func(why string) {
+		t.Helper()
+		if kindStale("sql", "interop", map[string]string{"commit": base}, own, mods) {
+			t.Errorf("after %s: stale, want fresh", why)
+		}
+	}
+	stale := func(why string) {
+		t.Helper()
+		if !kindStale("sql", "interop", map[string]string{"commit": base}, own, mods) {
+			t.Errorf("after %s: fresh, want stale", why)
+		}
+	}
+	edit("std/native/llrt/tlsio.xo", "fn c2() -> Int { 1 }\n")
+	fresh("shared runtime (owner: rt) code")
+	edit("std/sqlite.xo", "pub fn b2() -> Int { 1 }\n")
+	fresh("another module's code (sqlite)")
+	edit("std/sql_test.xo", "test \"u\" {}\n")
+	fresh("its test file")
+	edit("std/sql.xo", "// a comment\n")
+	fresh("a comment in its own file")
+	for _, f := range []string{"std/sql.xo", "std/native/llrt/sqlwire.xo", "std/native/llrt/pg.xo"} {
+		run("reset", "-q", "--hard", base)
+		edit("std/native/llrt/tlsio.xo", "fn c3() -> Int { 1 }\n")
+		edit(f, "fn z() -> Int { 2 }\n")
+		stale(f + "'s code")
+	}
+	if !kindStale("sql", "interop", map[string]string{}, own, mods) {
+		t.Error("a row without a commit: fresh, want stale")
 	}
 }

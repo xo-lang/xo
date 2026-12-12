@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -232,6 +233,11 @@ func kindStale(m, k string, hdr map[string]string, own []string, mods map[string
 		return false
 	case lineKinds[k]:
 		return commit == "" || codeLines(commit, mineOf(own)) >= ownLineBar
+	case k == "interop":
+		// decision 0813's addendum (owner 2026-12-12, xw #858, task #2052):
+		// only the module's own source files, never shared runtime it
+		// reaches (tlsio, rt, heap, poll)
+		return commit == "" || codeLines(commit, interopFiles(m, own, mods)) > 0
 	case k == "race":
 		if commit == "" {
 			return true
@@ -242,6 +248,44 @@ func kindStale(m, k string, hdr map[string]string, own []string, mods map[string
 		return ownOnlyStale(m, commit, own)
 	}
 	return staleRule(m, hdr, own, mods)
+}
+
+// interopFiles: the files an interop row of module m goes stale on
+// (decision 0813's addendum, owner 2026-12-12, xw #858): those carrying
+// its name, std/M*.xo, std/native/M*.xo and std/native/llrt/M*.xo, less
+// test files and a file named for another module (std/sqlite.xo is not
+// std/sql's), and the files of own whose `// owner: M` header names it
+// (std/native/llrt/pg.xo is std/sql's driver). Shared `// owner: rt`
+// runtime is never one.
+func interopFiles(m string, own []string, mods map[string]bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(f string) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	for _, dir := range []string{"std", filepath.Join("std", "native"), filepath.Join("std", "native", "llrt")} {
+		fs, _ := filepath.Glob(filepath.Join(repo, dir, m+"*.xo"))
+		for _, abs := range fs {
+			stem := strings.TrimSuffix(filepath.Base(abs), ".xo")
+			if strings.HasSuffix(stem, "_test") {
+				continue
+			}
+			if b := strings.TrimSuffix(stem, "_native"); b != m && mods[b] {
+				continue
+			}
+			add(filepath.Join(dir, filepath.Base(abs)))
+		}
+	}
+	for _, f := range own {
+		if headerOwner(filepath.Join(repo, f)) == m {
+			add(f)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ownOnlyStale: staleKey api's rule, the module's own code only: xo

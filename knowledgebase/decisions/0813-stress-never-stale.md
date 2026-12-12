@@ -1,6 +1,6 @@
 # 0813: A passing stress row never goes stale; race, fuzz, scaling and perf go stale on own code only
 
-Status: Accepted (owner, 2026-12-11, xw #852 and #853; written by xo-lang-2, tasks #1998 and #2000). Supersedes 0812's depth rules (its full and short runs). Amends 0616's stress kind and 0717.
+Status: Accepted (owner, 2026-12-11, xw #852 and #853; written by xo-lang-2, tasks #1998 and #2000). Supersedes 0812's depth rules (its full and short runs). Amends 0616's stress kind and 0717. Interop addendum below (owner, 2026-12-12, xw #858, task #2052).
 
 ## Context
 
@@ -81,3 +81,20 @@ reruns cost more than they find.
   those 2 finds.
 - **Rerun on every minor cut only:** the owner chose no reruns. A minor
   cut does not change what the stress program exercises.
+
+## Addendum: interop rows (owner, 2026-12-12, xw #858, task #2052)
+
+An interop row goes stale only when the module's own source files change:
+the files carrying its name (std/MODULE*.xo, std/native/MODULE*.xo,
+std/native/llrt/MODULE*.xo, less test files and a file named for another
+module, as std/sqlite.xo is not std/sql's) and the closure files whose
+`// owner: MODULE` header names it (std/native/llrt/pg.xo for std/sql). A
+code line counts (codeLines: whitespace and comments do not); one is
+enough. Shared runtime the module reaches (tlsio for every network module,
+rt, heap, poll: the `// owner: rt` files) never stales it, under any
+`-stale` key: on 2026-12-12, 71626f09e (26 lines of tlsio) and 02975987d
+staled 15 interop rows (dns, brotli, grpchealth, grpcreflect, amqptest,
+cookiejar, debug, grpc...) that compare wire behavior the change did not
+touch. Other kinds keep the rules above. stdcov's kindStale and
+interopFiles hold the rule; TestKindStaleInterop shows a shared-file change
+leaving a dependent module's row fresh and its own file's change staling it.
