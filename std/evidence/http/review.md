@@ -2,9 +2,9 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: bb5af0518
-source: 928914946a874f133fdfca3e60b93f9ea4a5e4a83fc2e18fb215acfc30f65aa8
-date: 2026-12-11
+commit: 96b00d4f8
+source: 9a0c4008c612e96922115ceabb7a5773bcb1a01e4eb642ca25291ece1f40e28d
+date: 2026-12-12
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (net/http, net/http/internal, net/http/internal/http2, net/http/httputil, net/http/cgi, net/http/fcgi, net/http/cookiejar, net/url, net/textproto, mime/multipart; with golang.org/x/net/http2, http/httpguts, http/httpproxy, idna where they share an entry)
 measure: 56 Go advisories checked: 3 not applicable, 36 not shared, 17 affected Xo (13 shared, 4 unclear and then fixed) and fixed with a test that fails without the fix; 3 more defects outside Go's list found by the first reader (HTTP/1 head parse and textproto read_header quadratic, HTTP/2 buffered bodies unbounded per connection) and 10 by the second (section 6), all fixed; 1 intended difference from Go 1.26.11 kept (section 5)
@@ -284,3 +284,4 @@ No new finding. Result: pass.
 
 
 Re-read 2026-12-11 at bb5af0518: since 391c8c3f40 the module's only change is one line of std/native/http_test.xo, so the findings above stand unchanged.
+Re-read 2026-12-12 at 96b00d4f8e: since bb5af0518 the module's only change is eight lines of std/native/http.xo (5ef18f49b0): fsrv_serve answers 404 for a path holding a backslash on Windows, as Go's Dir refuses one there. Windows-only, and it adds no parser, limit or error text elsewhere; the findings above stand unchanged, no new finding. Result: pass.
