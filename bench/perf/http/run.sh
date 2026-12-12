@@ -84,6 +84,18 @@ if [ "$scheme" = https ]; then
 	export TLS_CERT TLS_KEY
 fi
 for c in $configs; do
+	# the arm64 backend's server runs only on an arm64 host; on the amd64
+	# host the build succeeds (--targets names a linux/arm64 binary) and
+	# the run says Exec format error (task #1989, ds-1 on the http perf
+	# run of 2026-12-12)
+	if [ "$host_arch" != arm64 ]; then
+		case $c in
+		xo-arm64 | xo-base-arm64)
+			echo "run.sh: skipped $c: the arm64 backend needs an arm64 host (this one is $host_arch)" >&2
+			continue
+			;;
+		esac
+	fi
 	case $c in
 	go) (cd "$here/go" && go build -o "$out/srv-go" .) ;;
 	xo) "$xo" build --no-arenas -o "$out/srv-xo" "$here/xo" >/dev/null ;;
