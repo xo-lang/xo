@@ -1,10 +1,10 @@
 kind: interop
 module: region
 result: n/a
-commit: fce3884ec
-source: a1d1953c94582945521cfaeac2844c88886686d80822c1f6795fa16970b11f22
-date: 2026-12-06
-host: darwin/arm64
+commit: 08df96229
+source: 996b3073caa15476768239b7e94ea6ed249355fa69fb07a1251748574a37d9e1
+date: 2026-12-12
+host: linux/arm64
 command: go run ./scripts/stdproven interop -na "std/region is Xo's arena allocation; it ports no Go package and speaks no protocol, so there is no real library or peer to compare with." region
 measure: std/region is Xo's arena allocation; it ports no Go package and speaks no protocol, so there is no real library or peer to compare with.
 
