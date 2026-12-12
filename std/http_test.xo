@@ -168,8 +168,15 @@ test "a hostile server's bytes reach the client as net/http reads them (task #16
       }
     })
     got = hc_outcome(client(os.net, timeout: 5s), "http://${l.addr()}/")
-    l.close()
+    // the listener stays open while the peer may still be accepting: closing
+    // it here raced the accept and made the client's outcome depend on which
+    // side won (task #2015); a client that never connected needs the close
+    // to unblock the peer
+    if !got.starts_with("ok ") {
+      l.close()
+    }
   }
+  l.close()
   // the client's own outcome is what Go's reference answers; a peer that
   // failed to accept only counts when the client said it connected
   // (task #2015)
