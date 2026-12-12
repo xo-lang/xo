@@ -1141,3 +1141,32 @@ func TestInfraError(t *testing.T) {
 		}
 	}
 }
+
+// TestKeepWhole: a failing run's output past tailBytes is kept whole in
+// outDir and the error shows its tail after the file's name; a short one
+// is shown whole and writes nothing (task #2043).
+func TestKeepWhole(t *testing.T) {
+	old := outDir
+	outDir = filepath.Join(t.TempDir(), "stdproven-out")
+	defer func() { outDir = old }()
+	short := keepWhole("std/x_test.xo-seed-1", "short")
+	if short != "short" {
+		t.Fatalf("short output = %q, want it whole", short)
+	}
+	if _, err := os.Stat(outDir); err == nil {
+		t.Fatalf("a short output wrote %s", outDir)
+	}
+	text := "goroutine 7 [chan receive]:\nthe blocked frame\n" + strings.Repeat("x", tailBytes+100)
+	got := keepWhole("std/native/http_test.xo-seed-7", text)
+	path := filepath.Join(outDir, "std_native_http_test.xo-seed-7.txt")
+	if !strings.HasPrefix(got, "(the whole output, ") || !strings.Contains(got, path) {
+		t.Fatalf("the error does not name %s: %.200q", path, got)
+	}
+	if !strings.HasSuffix(got, text[len(text)-tailBytes:]) || strings.Contains(got, "the blocked frame") {
+		t.Fatalf("the error is not the note and the last %d bytes", tailBytes)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != text {
+		t.Fatalf("%s holds %d bytes (%v), want the whole %d", path, len(b), err, len(text))
+	}
+}

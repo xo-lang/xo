@@ -868,10 +868,7 @@ func (f fuzzRun) loop(st *fuzzState) error {
 				err = fmt.Errorf("%s %s", h.test, why)
 			}
 			if err != nil {
-				tail := string(b)
-				if len(tail) > 20000 {
-					tail = tail[len(tail)-20000:]
-				}
+				tail := keepWhole(fmt.Sprintf("%s-seed-%d", h.test, st.seed), string(b))
 				if why := infraError(string(b)); why != "" {
 					// the host, not the property (task #2035: websocket seed 402
 					// on host 2 bound no port, "address already in use", and
@@ -1068,9 +1065,7 @@ func race(args []string) error {
 		out, err := cmd.CombinedOutput()
 		text := string(out)
 		if err != nil || strings.Contains(text, "DATA RACE") {
-			if len(text) > 20000 {
-				text = text[len(text)-20000:]
-			}
+			text = keepWhole("race-"+r.name, text)
 			return fmt.Errorf("%s: xo test --race: %v\n%s", r.name, err, text)
 		}
 		sum := strings.TrimSpace(text)
@@ -1115,9 +1110,7 @@ func race(args []string) error {
 				last = strings.TrimSuffix(last, ", FAIL (memory grew)") + ", memory not judged under --race"
 			}
 			if (err != nil && !memOnly) || strings.Contains(text, "DATA RACE") || !(memOnly || strings.HasSuffix(last, ", pass")) {
-				if len(text) > 20000 {
-					text = text[len(text)-20000:]
-				}
+				text = keepWhole("race-stress", text)
 				return fmt.Errorf("stress under --race: %v\n%s", err, text)
 			}
 			line := fmt.Sprintf("- stress program under --race, 64 tasks: %s, %s", last, time.Since(t0).Round(time.Second))
@@ -1449,9 +1442,7 @@ func stress(args []string) error {
 			}
 			memFail := memOnly(last)
 			if !memFail && (err != nil || !strings.HasSuffix(last, ", pass")) {
-				if len(text) > 20000 {
-					text = text[len(text)-20000:]
-				}
+				text = keepWhole(fmt.Sprintf("stress-%s-run-%d", b, i), text)
 				return "", false, fmt.Errorf("%s stress run %d: %v\n%s", b, i, err, text)
 			}
 			line := fmt.Sprintf("- %s run %d: %s, %s", b, i, last, time.Since(t0).Round(time.Second))
@@ -1654,7 +1645,7 @@ func stressCheck(dir, tmp string, minutes, tasks int) (string, string, error) {
 // #349): the module (dir is std/evidence/MODULE/stress) and the trap
 // first, its fault line, the blocks live at exit, a signal or a missing
 // pass line, so a par round's interleaved log says which module trapped
-// and how; then the run's output, its last 20000 bytes.
+// and how; then the run's output, its last 20000 bytes (keepWhole).
 func checkFailure(dir, nb string, err error, text string) error {
 	module := filepath.Base(filepath.Dir(dir))
 	if filepath.Base(dir) != "stress" {
@@ -1690,9 +1681,7 @@ func checkFailure(dir, nb string, err error, text string) error {
 	default:
 		trap = "no leak report"
 	}
-	if len(text) > 20000 {
-		text = text[len(text)-20000:]
-	}
+	text = keepWhole(fmt.Sprintf("check-%s-%s", module, nb), text)
 	return fmt.Errorf("std/%s: the %s --check=all stress run trapped: %s (decision 0638; no stress.md written)\n%s", module, nb, trap, text)
 }
 
@@ -1842,9 +1831,7 @@ func perf(args []string) error {
 	out, err := cmd.CombinedOutput()
 	text := string(out)
 	if err != nil {
-		if len(text) > 20000 {
-			text = text[len(text)-20000:]
-		}
+		text = keepWhole("twincheck-"+module, text)
 		return fmt.Errorf("twincheck: %v\n%s", err, text)
 	}
 	type row struct {
@@ -2207,4 +2194,40 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 		}
 	})
 	return set
+}
+
+// outDir holds a failing run's whole output when the error shows only its
+// tail; stdproven-remote.sh sends its files back and stdproven-offload.sh
+// writes them outside the worktree (task #2043). Ignored by git.
+var outDir = "stdproven-out"
+
+// tailBytes is how much of a failing run's output an error shows.
+const tailBytes = 20000
+
+// keepWhole is text for an error: whole when it fits in tailBytes, else
+// its last tailBytes after a line naming the file that holds all of it,
+// outDir/LABEL.txt (task #2043: ds-2's http fuzz, 2026-12-11, a hung Go
+// reference's SIGQUIT goroutine dump kept only the GC workers, and the
+// blocked frame, earlier in the output, was lost).
+func keepWhole(label, text string) string {
+	if len(text) <= tailBytes {
+		return text
+	}
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.' {
+			return r
+		}
+		return '_'
+	}, label) + ".txt"
+	path := filepath.Join(outDir, name)
+	note := fmt.Sprintf("(the whole output, %d bytes, is in %s; its last %d bytes follow)\n", len(text), path, tailBytes)
+	if err := os.MkdirAll(outDir, 0o755); err == nil {
+		err = os.WriteFile(path, []byte(text), 0o644)
+		if err != nil {
+			note = fmt.Sprintf("(the whole output, %d bytes, could not be kept: %v; its last %d bytes follow)\n", len(text), err, tailBytes)
+		}
+	} else {
+		note = fmt.Sprintf("(the whole output, %d bytes, could not be kept: %v; its last %d bytes follow)\n", len(text), err, tailBytes)
+	}
+	return note + text[len(text)-tailBytes:]
 }

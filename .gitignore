@@ -98,3 +98,5 @@ CLAUDE.local.md
 # xo-cpu.txt, removed by task #1579)
 *.pprof
 xo-cpu.txt
+# a failing stdproven run's whole output (task #2043)
+/stdproven-out/

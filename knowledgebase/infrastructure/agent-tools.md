@@ -1400,7 +1400,12 @@ the module (scripts/stdproven harnesses) with fresh seeds until 1,000,000
 cases per backend or 8 hours, and writes `fuzz.md`; a seed whose test program the host killed before it checked a case (`signal: killed; 0 passed, 0 failed`) runs once more, logged in `fuzz.md`, and a mismatch or a second kill fails the run (2026-11-15). Long runs go to host 2
 outside the lane: `~/xo-lead/agents/stdproven-offload.sh WORKTREE NAME --
 fuzz -host "linux/arm64 host 2" MODULE` (run it from a commit on main, so
-the evidence names one). A fuzz goes in shards so gates start between
+the evidence names one). A failing run's error shows the last 20000 bytes
+of its output; the whole output (a goroutine dump, say) is written to
+`~/xo-lead/stdproven-out/NAME/LABEL.txt` and the log names the path
+("the whole output of a failing run: ...", task #2043; a local
+`go run ./scripts/stdproven` keeps it in the ignored `stdproven-out/`).
+A fuzz goes in shards so gates start between
 them (lead, 2026-11-16, #98: an 8 hour run outside the lane holds host 2's
 memory gates off): `SP_SHARD_MIN=55 stdproven-offload.sh WT NAME -- fuzz
 -host "linux/arm64 host 2" MODULE` runs `stdproven fuzz -minutes 55`
