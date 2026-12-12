@@ -1253,3 +1253,69 @@ test "a read on one task and a blocked write on another do not lose the response
   expect(got) == "response"
   expect(wrote.with(fn(var held: Str) -> Str { held })) == "ok"
 }
+
+test "a read on one task while another's write blocks keeps both records whole (race guard: readwritedrain)" uses (clock, net, rand) {
+  // A reader's fill_locked and a blocked writer's drain_h both reach
+  // take_in -> tls13.feed and note_first on one Conn (task #2057). Task
+  // #2007's per-handle lock (H_MU, native/llrt/tlsio.xo:188-196) is what
+  // keeps the two from tearing a record or losing a handshake byte: the
+  // lock is taken per drive and dropped across a wait, so this runs one
+  // task reading in a loop while another serves a write that cannot finish,
+  // because the peer never reads. Both must complete without a fault and the
+  // reader must see a whole record, never a partial one.
+  let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+  let got = Mutex[Str].new("")
+  let reader_ok = Mutex[Bool].new(false)
+  var writer_ok = false
+  scope sc {
+    // the peer: handshakes, writes one record, then reads nothing at all, so
+    // the client's write below fills the socket and blocks in drain_h
+    sc.spawn_background(fn() {
+      let s = l.accept() ?? _ => return
+      s.handshake().ignore_err("the client reports it")
+      // send the record only after the client's write has had time to fill
+      // the socket and block in send_all_real's drain, so the reader below
+      // is waiting in fill_locked while that drain runs: the overlap this
+      // test exists to cover (nothing arrives earlier to wake it)
+      os.clock.sleep(300ms)
+      s.write(b"one whole record").ignore_err("peer write")
+      os.clock.sleep(600ms)
+      s.close()
+    })
+    let c = dial_config(os.net, l.addr(), ClientConfig{server_name: "127.0.0.1", roots: Some(rts)}).or_fault("dial")
+    c.handshake().or_fault("handshake")
+    // the reader: one record arrives whole while the writer is blocked below
+    sc.spawn_background(fn() {
+      let r = match c.read(4096) {
+        Ok(Some(b)) => if b == b"one whole record" { "" } else { "read ${b.len()} bytes, not the whole record" }
+        Ok(None) => "the connection ended before the record"
+        Err(e) => "read fault: ${e}"
+      }
+      got.with(fn(var held: Str) -> () { held = r })
+      reader_ok.with(fn(var held: Bool) -> () { held = r == "" })
+    })
+    // the writer: far more than a socket buffer, against a peer that never
+    // reads, so this task sits in send_all_real's drain path for its duration
+    let chunk = Bytes.zeroed(1 << 16)
+    var left = 8 << 20
+    while left > 0 {
+      let k = if left < chunk.len() { left } else { chunk.len() }
+      match c.write(chunk[0..k]) {
+        Ok(_) => {}
+        Err(_) => break
+      }
+      left -= k
+    }
+    writer_ok = true
+    os.clock.sleep(50ms)
+    c.close()
+  }
+  l.close()
+  expect(writer_ok) == true
+  let err = got.with(fn(h: Str) -> Str { h })
+  if err != "" { fault("the reader faulted while a write blocked: ${err}") }
+  expect(reader_ok.with(fn(h: Bool) -> Bool { h })) == true
+}
