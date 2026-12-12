@@ -1,0 +1,301 @@
+// std/http's https-proxy interop peer (decision 0769 item 1, task #2091, the
+// Go side of ds-2's #2087 step 4): a Go HTTPS proxy and a Go HTTPS target,
+// both behind one private CA, both from the standard library only.
+//
+//	proxypeer cert DIR              write the CA, the proxy's cert and the
+//	                                target's cert into DIR
+//	proxypeer target DIR            serve HTTPS on 127.0.0.1:0, printing
+//	                                "addr HOST:PORT" then "ca FILE"
+//	proxypeer proxy DIR [AUTH]      serve an HTTPS CONNECT proxy on
+//	                                127.0.0.1:0, printing "addr HOST:PORT";
+//	                                with AUTH, a CONNECT that does not carry
+//	                                Proxy-Authorization: Basic AUTH gets 407
+//	proxypeer fetch                  read PROXY_URL, TARGET_URL and CA_FILE,
+//	                                fetch through the proxy with a Go client
+//	                                and print one line, "status=N body=HEX"
+//
+// The proxy is httptest.NewTLSServer-like in shape: a TLS listener, CONNECT
+// tunneled with io.Copy in both directions, and the 407 case before the
+// tunnel opens. The target is a TLS server that answers any path with a fixed
+// body and echoes the request's path, so the client proves the whole chain
+// (client -> proxy CONNECT -> target) rather than just a connect.
+package main
+
+import (
+	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const body = "idna-free-https-proxy-target"
+
+// proxyConnectError is net/http's proxy CONNECT failure. Its type is private,
+// so the 407 is read off the error text: "Proxy Authentication Required" for
+// 407, or the bare status when the proxy answers with a code.
+type proxyConnectError struct{ status int }
+
+func (e *proxyConnectError) Error() string { return "proxy connect: " + http.StatusText(e.status) }
+
+func fail(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "proxypeer: "+format+"\n", a...)
+	os.Exit(1)
+}
+
+// writeCA makes a CA and signs a serving cert for host into dir, returning the
+// CA's pool so a peer in this process can verify the other side.
+func writeCA(dir string) (*x509.CertPool, error) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "http interop CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		return nil, err
+	}
+	pool.AddCert(caCert)
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	if err := os.WriteFile(filepath.Join(dir, "ca.pem"), caPEM, 0o644); err != nil {
+		return nil, err
+	}
+	// One leaf per name, so the client can pin each host it dials.
+	for _, name := range []string{"proxy", "target"} {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(int64(len(name) + 2)),
+			Subject:      pkix.Name{CommonName: name},
+			DNSNames:     []string{name},
+			IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
+		if err != nil {
+			return nil, err
+		}
+		keyDER, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			return nil, err
+		}
+		var out []byte
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})...)
+		if err := os.WriteFile(filepath.Join(dir, name+".pem"), out, 0o644); err != nil {
+			return nil, err
+		}
+	}
+	return pool, nil
+}
+
+func loadPair(dir, name string) (tls.Certificate, error) {
+	return tls.LoadX509KeyPair(filepath.Join(dir, name+".pem"), filepath.Join(dir, name+".pem"))
+}
+
+// serveTarget answers every path with the fixed body and the path echoed in a
+// header, so a client proves it reached the far end of the tunnel.
+func serveTarget(dir string) {
+	pair, err := loadPair(dir, "target")
+	if err != nil {
+		fail("target cert: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Target-Path", r.URL.Path)
+		w.Header().Set("X-Target-Auth", r.Header.Get("Authorization"))
+		io.WriteString(w, body)
+	})
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	fmt.Printf("addr %s\n", srv.Listener.Addr().String())
+	fmt.Printf("ca %s\n", filepath.Join(dir, "ca.pem"))
+	os.Stdout.Sync()
+	select {}
+}
+
+// serveProxy is an HTTPS CONNECT proxy. With auth set, a CONNECT whose
+// Proxy-Authorization does not match gets 407 and no tunnel.
+func serveProxy(dir, auth string) {
+	pair, err := loadPair(dir, "proxy")
+	if err != nil {
+		fail("proxy cert: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fail("proxy listen: %v", err)
+	}
+	tlsLn := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12})
+	fmt.Printf("addr %s\n", ln.Addr().String())
+	fmt.Printf("ca %s\n", filepath.Join(dir, "ca.pem"))
+	os.Stdout.Sync()
+	for {
+		c, err := tlsLn.Accept()
+		if err != nil {
+			return
+		}
+		go handleProxyConn(c, auth)
+	}
+}
+
+func handleProxyConn(c net.Conn, auth string) {
+	defer c.Close()
+	br := bufio.NewReader(c)
+	req, err := http.ReadRequest(br)
+	if err != nil {
+		return
+	}
+	if req.Method != http.MethodConnect {
+		io.WriteString(c, "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+		return
+	}
+	if auth != "" {
+		want := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth))
+		if req.Header.Get("Proxy-Authorization") != want {
+			io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\n"+
+				"Proxy-Authenticate: Basic realm=\"interop\"\r\nContent-Length: 0\r\n\r\n")
+			return
+		}
+	}
+	up, err := net.Dial("tcp", req.Host)
+	if err != nil {
+		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+		return
+	}
+	defer up.Close()
+	io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(up, br); done <- struct{}{} }()
+	go func() { io.Copy(c, up); done <- struct{}{} }()
+	<-done
+}
+
+// fetch drives the whole chain with a Go client: TLS to the proxy, CONNECT,
+// then TLS to the target through the tunnel, verified against the CA. It reads
+// PROXY_URL, TARGET_URL and CA_FILE (the lead's interface, xw #685) so the two
+// legs of the interop row take the same inputs, and prints exactly one line,
+// "status=<n> body=<hex>", the shape the Xo leg prints for run.sh to diff.
+func fetch() {
+	proxyURL, targetURL, caFile := os.Getenv("PROXY_URL"), os.Getenv("TARGET_URL"), os.Getenv("CA_FILE")
+	for name, v := range map[string]string{"PROXY_URL": proxyURL, "TARGET_URL": targetURL, "CA_FILE": caFile} {
+		if v == "" {
+			fail("%s is not set", name)
+		}
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		fail("ca: %v", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		fail("ca: no certificate in %s", caFile)
+	}
+	pu, err := url.Parse(proxyURL)
+	if err != nil {
+		fail("PROXY_URL: %v", err)
+	}
+	// PROXY_AUTH="user:pass" travels as the proxy URL's userinfo, from which
+	// net/http writes Proxy-Authorization: Basic (the auth case's credential).
+	if pa := os.Getenv("PROXY_AUTH"); pa != "" {
+		pu.User = url.UserPassword(strings.SplitN(pa, ":", 2)[0], strings.TrimPrefix(pa, strings.SplitN(pa, ":", 2)[0]+":"))
+	}
+	tr := &http.Transport{
+		Proxy:           http.ProxyURL(pu),
+		TLSClientConfig: &tls.Config{RootCAs: pool},
+	}
+	cl := &http.Client{Transport: tr, Timeout: 30 * time.Second}
+	resp, err := cl.Get(targetURL)
+	if err != nil {
+		// A 407 comes back as a proxy CONNECT error, not a response: the row's
+		// auth case must still print the status it proved.
+		if st, ok := proxyStatus(err); ok {
+			fmt.Printf("status=%d body=\n", st)
+			return
+		}
+		fail("fetch: %v", err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fail("read: %v", err)
+	}
+	fmt.Printf("status=%d body=%s\n", resp.StatusCode, hex.EncodeToString(b))
+}
+
+// proxyStatus reads the status a proxy refused a CONNECT with. net/http keeps
+// it in a private error type, and its text is the reason phrase ("Proxy
+// Authentication Required") or the code, so both are matched.
+func proxyStatus(err error) (int, bool) {
+	t := err.Error()
+	for code := 400; code < 600; code++ {
+		text := http.StatusText(code)
+		if text != "" && strings.Contains(t, text) {
+			return code, true
+		}
+	}
+	for code := 400; code < 600; code++ {
+		if strings.Contains(t, fmt.Sprintf("%d", code)) {
+			return code, true
+		}
+	}
+	return 0, false
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fail("usage: cert DIR | target DIR | proxy DIR [AUTH] | fetch")
+	}
+	switch os.Args[1] {
+	case "cert":
+		if _, err := writeCA(os.Args[2]); err != nil {
+			fail("cert: %v", err)
+		}
+	case "target":
+		serveTarget(os.Args[2])
+	case "proxy":
+		auth := ""
+		if len(os.Args) > 3 {
+			auth = os.Args[3]
+		}
+		serveProxy(os.Args[2], auth)
+	case "fetch":
+		fetch()
+	default:
+		fail("unknown verb %q", os.Args[1])
+	}
+}
