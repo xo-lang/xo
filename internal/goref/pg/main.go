@@ -217,6 +217,13 @@ func parseArray(s string, elem uint32) ([]string, bool) {
 				cur.WriteByte(s[i])
 				i++
 			}
+			// a quoted element ends at its quote, then a comma or the
+			// closing brace, as pgtype's arrayParseQuotedValue and std/sql
+			// read it: {"x\\y#} (a changed case, task #2036, seed 206)
+			// was read to the brace and kept as an array
+			if i >= len(s)-1 || s[i] != '"' || (i+1 < len(s)-1 && s[i+1] != ',') {
+				return nil, false
+			}
 			i++
 		} else {
 			for i < len(s)-1 && s[i] != ',' {

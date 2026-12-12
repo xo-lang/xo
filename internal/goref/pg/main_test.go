@@ -19,6 +19,11 @@ func TestValArrays(t *testing.T) {
 		{1007, "{{{1},{2}}}", "Array(items: [Array(items: [Array(items: [Integer(n: 1)]), Array(items: [Integer(n: 2)])])])"},
 		{1007, "[1:2]={1,2}", `Text(s: "[1:2]={1,2}")`},
 		{1007, "{", `Text(s: "{")`},
+		// task #2036 (seed 206): a quoted element with no closing quote,
+		// or with more after its quote, is no array to pgtype or std/sql
+		{1009, `{"x\\y#}`, `Text(s: "{\"x\\\\y#}")`},
+		{1009, `{"a"b}`, `Text(s: "{\"a\"b}")`},
+		{1009, `{"a\"b",c}`, `Array(items: [Text(s: "a\"b"), Text(s: "c")])`},
 	} {
 		if got := val(c.oid, c.in); got != c.want {
 			t.Errorf("val(%d, %q) = %s, want %s", c.oid, c.in, got, c.want)
