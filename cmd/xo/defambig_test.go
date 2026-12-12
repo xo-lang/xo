@@ -94,4 +94,14 @@ func TestRefsAmbiguousMemberNamesModules(t *testing.T) {
 			t.Errorf("xo refs %s = %d, want its references\nstdout:\n%s\nstderr:\n%s", q, code, out, errOut)
 		}
 	}
+	// a value's name (c.rin, as an agent asking for every writer of a
+	// field types it) is refused with a hint whose names each answer alone
+	// (task #2058: the hint said "Client.rin", which names both)
+	code, out, errOut = run1("refs", "c.rin")
+	if code == 0 {
+		t.Fatalf("xo refs c.rin = 0, want a refusal with a hint\nstdout:\n%s", out)
+	}
+	if !strings.Contains(errOut, "(a.Client.rin, b.Client.rin)") {
+		t.Errorf("xo refs c.rin: the hint does not name each field apart\nstderr:\n%s", errOut)
+	}
 }

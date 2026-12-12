@@ -1173,10 +1173,15 @@ fn (var s: Session) receiver_hint(target: Str) -> Str {
   if segs.len() != 2 || segs[0].is_empty() || segs[1].is_empty() {
     return ""
   }
+  // members only, each named so it answers alone: two types of one name
+  // in two modules (tls12.Client.rin, tls13.Client.rin) get their module,
+  // as the "names N declarations" choice does (task #2058: the hint said
+  // Client.rin, which names two declarations, so following it failed too)
+  let members = s.declarations(segs[1]).filter(fn(f) { f.name.contains(".") && f.name != target })
   var names: List[Str] = []
-  for f in s.declarations(segs[1]) {
-    if f.name.contains(".") && f.name != target && !names.contains(f.name) {
-      names.push(f.name)
+  for n in s.choice_names(members) {
+    if !names.contains(n) {
+      names.push(n)
     }
   }
   if names.is_empty() {
