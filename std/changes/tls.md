@@ -12,6 +12,14 @@
   2 s held write: 929 before, 34 after, darwin/arm64; fails above 300)
 - Shipped in: not yet released
 
+## 2026-12-11: fix: xo replay of a TLS client diverged after the per-connection lock (task #2007's follow-up)
+
+- Kind: fix (record and replay)
+- Commit: this push
+- Found by: public CI full.yml run 48895225480, cmd job: TestRecordReplayNativeHttpsClient, TestRecordReplayNativeH2Client and TestRecordReplayNativeGoldens/tls_client ("replay: exit 3 (recorded 0)"); reproduced on the Mac
+- Change: a recording's reader lets the connection's lock go while it waits (task #2007) and parks on it when it wakes, so the recording's scheduler picks include that park; a replay's reader kept the lock through its recorded read, never parked there, and waited for a pick that never came ("task 1 calls tls.in() ... which never comes"). The replay now lets the lock go around the recorded read the same way, then applies the read to the connection as it is under the lock again.
+- Test: the three cmd/xo tests above (failed on main 5bc100489d, pass 3 of 3); std/tls 22/22, native/tls 3/3 and std/http 5/5 with --real
+
 ## 2026-12-11: fix: a read and a blocked write on one connection do not lose data (task #2007)
 
 - Kind: fix

@@ -990,8 +990,40 @@ fn send_locked(h: Int, var c: Conn) -> Bool {
 /// may have given the engine what came (task #2007), so the caller looks
 /// at what it has again before it reads.
 fn fill_locked(h: Int, var c: Conn) -> Bool {
-  if fxrec.replaying() || target.arch == TargetArch.Wasm32 {
+  if target.arch == TargetArch.Wasm32 {
     return fill(c)
+  }
+  if fxrec.replaying() {
+    // the lock is let go while the replay waits for the recorded read,
+    // as the recording let it go around its wait: a writer that took it
+    // then takes it here too, and the recording's picks (the reader
+    // parked on the lock when it woke) are the replay's (full.yml run
+    // 48895225480: TestRecordReplayNativeHttpsClient and H2Client
+    // diverged at a tls.in after task #2007's lock)
+    save(h, c)
+    hunlock(h)
+    let r = fxrec.next("tls.in", "", "")
+    hlock(h)
+    match load(h) {
+      Some(x) => c = x
+      None => {
+        c.status = CC_ERR
+        return false
+      }
+    }
+    let st = fxrec.r_read_st(r)
+    if st == 0 {
+      let got = fxrec.r_read(r)
+      note_first(c, got)
+      take_in(c, got)
+      return true
+    }
+    if st == 1 {
+      c.eof = true
+    } else {
+      c.status = st - 100
+    }
+    return false
   }
   let fd = rt.mem_load(c.pd, 8, 4)
   let buf = raw.bytes_buf(16352)
