@@ -6,11 +6,11 @@ source: 0c9463910ab7a4c1e5246ecd8240c2915232c0b0248957bc1975a9e9bdfb4a1b
 date: 2026-12-12
 host: linux/arm64 host 4
 command: go run ./scripts/stdproven fuzz -cases 1000000 -hours 8 -batch 5000 -backends arm64,llvm -host "linux/arm64 host 4" ui
-measure: std/ui_test.xo 505000 cases per backend, 2 backends (arm64,llvm), 54m20s in 1 shards, 0 mismatches
-seeds: 202 to 302
-cases: std/ui_test.xo=505000
-elapsed: 3259
-shards: 1
+measure: std/ui_test.xo 975000 cases per backend, 2 backends (arm64,llvm), 1h48m51s in 2 shards, 0 mismatches
+seeds: 202 to 396
+cases: std/ui_test.xo=975000
+elapsed: 6530
+shards: 2
 
 Long fuzz evidence (decision 0616): every harness that names std/ui, against Go's package, with fresh seeds of 5000 cases each.
 
@@ -115,3 +115,97 @@ Long fuzz evidence (decision 0616): every harness that names std/ui, against Go'
 - std/ui_test.xo seed 300: 5000 cases on arm64,llvm, 32s
 - std/ui_test.xo seed 301: 5000 cases on arm64,llvm, 33s
 - std/ui_test.xo seed 302: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 303: 5000 cases on arm64,llvm, 42s
+- std/ui_test.xo seed 304: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 305: 5000 cases on arm64,llvm, 40s
+- std/ui_test.xo seed 306: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 307: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 308: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 309: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 310: 5000 cases on arm64,llvm, 41s
+- std/ui_test.xo seed 311: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 312: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 313: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 314: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 315: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 316: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 317: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 318: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 319: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 320: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 321: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 322: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 323: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 324: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 325: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 326: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 327: 5000 cases on arm64,llvm, 33s
+- std/ui_test.xo seed 328: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 329: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 330: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 331: 5000 cases on arm64,llvm, 33s
+- std/ui_test.xo seed 332: 5000 cases on arm64,llvm, 37s
+- std/ui_test.xo seed 333: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 334: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 335: 5000 cases on arm64,llvm, 30s
+- std/ui_test.xo seed 336: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 337: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 338: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 339: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 340: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 341: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 342: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 343: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 344: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 345: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 346: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 347: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 348: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 349: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 350: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 351: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 352: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 353: 5000 cases on arm64,llvm, 32s
+- std/ui_test.xo seed 354: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 355: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 356: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 357: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 358: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 359: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 360: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 361: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 362: 5000 cases on arm64,llvm, 30s
+- std/ui_test.xo seed 363: 5000 cases on arm64,llvm, 30s
+- std/ui_test.xo seed 364: 5000 cases on arm64,llvm, 29s
+- std/ui_test.xo seed 365: 5000 cases on arm64,llvm, 28s
+- std/ui_test.xo seed 366: 5000 cases on arm64,llvm, 29s
+- std/ui_test.xo seed 367: 5000 cases on arm64,llvm, 28s
+- std/ui_test.xo seed 368: 5000 cases on arm64,llvm, 29s
+- std/ui_test.xo seed 369: 5000 cases on arm64,llvm, 31s
+- std/ui_test.xo seed 370: 5000 cases on arm64,llvm, 34s
+- std/ui_test.xo seed 371: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 372: 5000 cases on arm64,llvm, 35s
+- std/ui_test.xo seed 373: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 374: 5000 cases on arm64,llvm, 46s
+- std/ui_test.xo seed 375: 5000 cases on arm64,llvm, 40s
+- std/ui_test.xo seed 376: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 377: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 378: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 379: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 380: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 381: 5000 cases on arm64,llvm, 39s
+- std/ui_test.xo seed 382: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 383: 5000 cases on arm64,llvm, 37s
+- std/ui_test.xo seed 384: 5000 cases on arm64,llvm, 40s
+- std/ui_test.xo seed 385: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 386: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 387: 5000 cases on arm64,llvm, 35s
+- std/ui_test.xo seed 388: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 389: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 390: 5000 cases on arm64,llvm, 37s
+- std/ui_test.xo seed 391: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 392: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 393: 5000 cases on arm64,llvm, 36s
+- std/ui_test.xo seed 394: 5000 cases on arm64,llvm, 35s
+- std/ui_test.xo seed 395: 5000 cases on arm64,llvm, 38s
+- std/ui_test.xo seed 396: 5000 cases on arm64,llvm, 37s
