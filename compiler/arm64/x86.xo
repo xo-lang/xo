@@ -1887,8 +1887,7 @@ fn (var g: G) x86_count_eq32(us: List[Int], c: Int, kc: Bool) -> Int {
 /// SSE2's two halves) ending at r11, then psadbw against xmm12 (zero)
 /// sums the lanes into $d0, once a block rather than a pmovmskb and
 /// popcnt a step (task #2076); vzeroupper after AVX2. The reduction's
-/// VEX ops name ymm: the assembler encodes them 256 bit whatever the
-/// name, and the upper lane is not read.
+/// VEX ops are 256 bit (ymm); only the low quadword is read.
 fn x86_count_run32_text(c: Int, kc: Bool, avx2: Bool) -> Str {
   var t: List[Str] = []
   if kc {

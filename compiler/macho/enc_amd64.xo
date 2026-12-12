@@ -1498,6 +1498,38 @@ fn (var e: XB) vex(m: Int, pp: Int, l: Bool, w: Bool, reg: Int, vvvv: Int, rm: X
 /// order: sources first, the destination last; 2026-10-27).
 fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
   let n = ops.len()
+  // VEX.L from the vector registers' width (task #2077): ymm the 256 bit
+  // form, xmm the 128 bit one (VEX.128, which zeroes the upper lane).
+  // Every vector register of an op is one width, but vinserti128's and
+  // vextracti128's 128 bit half; the 128 bit lane forms are ymm only.
+  // Before, every form set VEX.L, so an op named with xmm ran as ymm.
+  var wide = 0
+  var narrow = 0
+  for o in ops {
+    if o.kind == XO_REG && o.rclass == RC_XMM {
+      if o.size == 32 {
+        wide += 1
+      } else {
+        narrow += 1
+      }
+    }
+  }
+  let l = wide > 0
+  if mn == "vinserti128" {
+    if wide != 2 || narrow > 1 {
+      return e.fail("vinserti128 takes an immediate, xmm/m128, ymm, ymm")
+    }
+  } else if mn == "vextracti128" {
+    if wide != 1 || narrow > 1 {
+      return e.fail("vextracti128 takes an immediate, ymm, xmm/m128")
+    }
+  } else if mn is "vperm2i128" | "vperm2f128" | "vbroadcasti128" {
+    if narrow > 0 {
+      return e.fail("${mn} takes ymm operands")
+    }
+  } else if wide > 0 && narrow > 0 {
+    return e.fail("${mn} mixes xmm and ymm operands")
+  }
   if mn == "vzeroupper" {
     if n != 0 {
       return e.fail("vzeroupper takes no operands")
@@ -1512,7 +1544,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 2 || ops[0].kind != XO_REG || ops[1].kind != XO_REG {
       return e.fail("vpmovmskb takes ymm, r32")
     }
-    return e.vex(1, 1, true, false, ops[1].reg, 0, ops[0], 0xd7)
+    return e.vex(1, 1, l, false, ops[1].reg, 0, ops[0], 0xd7)
   }
   if mn == "vmovmskps" {
     // VEX.256.0F.WIG 50 /r: the eight lanes' sign bits of a ymm, to a
@@ -1520,7 +1552,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 2 || ops[0].kind != XO_REG || ops[1].kind != XO_REG {
       return e.fail("vmovmskps takes ymm, r32")
     }
-    return e.vex(1, 0, true, false, ops[1].reg, 0, ops[0], 0x50)
+    return e.vex(1, 0, l, false, ops[1].reg, 0, ops[0], 0x50)
   }
   if mn == "vblendvpd" {
     // VEX.256.66.0F3A.W0 4b /r /is4: the mask ymm (the immediate's high
@@ -1529,7 +1561,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 4 || ops[0].kind != XO_REG || ops[2].kind != XO_REG || ops[3].kind != XO_REG {
       return e.fail("vblendvpd takes ymm, ymm/m256, ymm, ymm")
     }
-    e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], 0x4b)
+    e.vex(3, 1, l, false, ops[3].reg, ops[2].reg, ops[1], 0x4b)
     return e.byte(ops[0].reg * 16)
   }
   if mn is "vpaddd" | "vpsubd" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vpand" | "vpxor" | "vpor" | "vpshufb" {
@@ -1575,9 +1607,9 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     // give the first source's payload, so the sources keep their sides
     let comm = !(mn is "vpsubd" | "vpsubq" | "vpsubb" | "vpsubw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpandn" | "vaddpd" | "vsubpd" | "vmulpd")
     if m == 1 && comm && ops[0].kind == XO_REG && ops[0].reg >= 8 && ops[1].reg < 8 {
-      return e.vex(m, 1, true, false, ops[2].reg, ops[0].reg, ops[1], op)
+      return e.vex(m, 1, l, false, ops[2].reg, ops[0].reg, ops[1], op)
     }
-    return e.vex(m, 1, true, false, ops[2].reg, ops[1].reg, ops[0], op)
+    return e.vex(m, 1, l, false, ops[2].reg, ops[1].reg, ops[0], op)
   }
   if mn is "vpsllq" | "vpsrlq" {
     // VEX.256.66.0F 73 /6 (left) or /2 (right) ib: vvvv the destination
@@ -1585,7 +1617,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 3 || ops[0].kind != XO_IMM || ops[1].kind != XO_REG || ops[2].kind != XO_REG {
       return e.fail("${mn} takes an immediate, ymm, ymm")
     }
-    e.vex(1, 1, true, false, if mn == "vpsllq" { 6 } else { 2 }, ops[2].reg, ops[1], 0x73)
+    e.vex(1, 1, l, false, if mn == "vpsllq" { 6 } else { 2 }, ops[2].reg, ops[1], 0x73)
     return e.immn(ops[0], 1)
   }
   if mn is "vpalignr" | "vpblendd" | "vperm2f128" {
@@ -1595,7 +1627,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
       return e.fail("${mn} takes an immediate, ymm/m256, ymm, ymm")
     }
     let op = if mn == "vpalignr" { 0x0f } else if mn == "vpblendd" { 0x02 } else { 0x06 }
-    e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], op)
+    e.vex(3, 1, l, false, ops[3].reg, ops[2].reg, ops[1], op)
     return e.immn(ops[0], 1)
   }
   if mn is "vpslld" | "vpsrld" {
@@ -1603,7 +1635,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 3 || ops[0].kind != XO_IMM || ops[1].kind != XO_REG || ops[2].kind != XO_REG {
       return e.fail("${mn} takes an immediate, ymm, ymm")
     }
-    e.vex(1, 1, true, false, if mn == "vpslld" { 6 } else { 2 }, ops[2].reg, ops[1], 0x72)
+    e.vex(1, 1, l, false, if mn == "vpslld" { 6 } else { 2 }, ops[2].reg, ops[1], 0x72)
     return e.immn(ops[0], 1)
   }
   if mn == "vpclmulqdq" {
@@ -1612,7 +1644,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 4 || ops[0].kind != XO_IMM || ops[2].kind != XO_REG || ops[3].kind != XO_REG {
       return e.fail("vpclmulqdq takes an immediate, ymm/m256, ymm, ymm")
     }
-    e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], 0x44)
+    e.vex(3, 1, l, false, ops[3].reg, ops[2].reg, ops[1], 0x44)
     return e.immn(ops[0], 1)
   }
   if mn == "vpshufd" {
@@ -1620,7 +1652,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 3 || ops[0].kind != XO_IMM || ops[2].kind != XO_REG {
       return e.fail("vpshufd takes an immediate, ymm/m256, ymm")
     }
-    e.vex(1, 1, true, false, ops[2].reg, 0, ops[1], 0x70)
+    e.vex(1, 1, l, false, ops[2].reg, 0, ops[1], 0x70)
     return e.immn(ops[0], 1)
   }
   if mn is "vperm2i128" | "vinserti128" {
@@ -1628,7 +1660,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 4 || ops[0].kind != XO_IMM || ops[2].kind != XO_REG || ops[3].kind != XO_REG {
       return e.fail("${mn} takes an immediate, r/m, ymm, ymm")
     }
-    e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], if mn == "vperm2i128" { 0x46 } else { 0x38 })
+    e.vex(3, 1, l, false, ops[3].reg, ops[2].reg, ops[1], if mn == "vperm2i128" { 0x46 } else { 0x38 })
     return e.immn(ops[0], 1)
   }
   if mn == "vextracti128" {
@@ -1636,7 +1668,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 3 || ops[0].kind != XO_IMM || ops[1].kind != XO_REG {
       return e.fail("vextracti128 takes an immediate, ymm, xmm/m128")
     }
-    e.vex(3, 1, true, false, ops[1].reg, 0, ops[2], 0x39)
+    e.vex(3, 1, l, false, ops[1].reg, 0, ops[2], 0x39)
     return e.immn(ops[0], 1)
   }
   if mn == "vbroadcasti128" {
@@ -1644,7 +1676,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     if n != 2 || ops[0].kind != XO_MEM || ops[1].kind != XO_REG {
       return e.fail("vbroadcasti128 takes m128, ymm")
     }
-    return e.vex(2, 1, true, false, ops[1].reg, 0, ops[0], 0x5a)
+    return e.vex(2, 1, l, false, ops[1].reg, 0, ops[0], 0x5a)
   }
   // vmovdqu: VEX.256.F3.0F 6f (load) or 7f (store); a move between
   // registers takes the store form when only its source needs VEX's B,
@@ -1653,9 +1685,9 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     return e.fail("vmovdqu takes two operands")
   }
   if ops[1].kind == XO_MEM || (ops[0].kind == XO_REG && ops[1].kind == XO_REG && ops[0].reg >= 8 && ops[1].reg < 8) {
-    return e.vex(1, 2, true, false, ops[0].reg, 0, ops[1], 0x7f)
+    return e.vex(1, 2, l, false, ops[0].reg, 0, ops[1], 0x7f)
   }
-  e.vex(1, 2, true, false, ops[1].reg, 0, ops[0], 0x6f)
+  e.vex(1, 2, l, false, ops[1].reg, 0, ops[0], 0x6f)
 }
 
 /// An SSE instruction xmm <- xmm/m with mandatory prefix p (0 none).
