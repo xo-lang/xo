@@ -116,15 +116,18 @@ func stdModules() []string {
 // answers how many there are.
 func releaseCheck(mods []string) int {
 	n := 0
+	scope := sharedScopeShort(mods)
 	for _, m := range mods {
 		why := releaseShort(m)
+		if r, ok := scope[m]; ok {
+			why = append(why, r)
+		}
 		if len(why) == 0 {
 			continue
 		}
 		n++
 		fmt.Printf("std/%s: %s\n", m, strings.Join(why, "; "))
 	}
-	printSharedScope(mods)
 	if n == 0 {
 		fmt.Printf("release check: all %d std modules Proven (decision 0760)\n", len(mods))
 	} else {

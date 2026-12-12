@@ -477,13 +477,16 @@ func releaseOwnCheck(mods []string, minor string) int {
 			die("-minor=%s: no such tag or commit", minor)
 		}
 	}
-	short, n := releaseOwn(mods, minor)
+	short, _ := releaseOwn(mods, minor)
+	for m, r := range sharedScopeShort(mods) {
+		short[m] = append(short[m], r)
+	}
+	n := len(short)
 	for _, m := range mods {
 		if why, ok := short[m]; ok {
 			fmt.Printf("std/%s: %s\n", m, strings.Join(why, "; "))
 		}
 	}
-	printSharedScope(mods)
 	bar := "own code"
 	if minor != "" {
 		bar += ", evidence after " + minor

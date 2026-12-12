@@ -11,18 +11,15 @@ import (
 // (scripts/stdproven's sharedHarness).
 const sharedHarness = "std/testing_test.xo"
 
-// sharedScopeIsError: whether a shared-harness fuzz row without run:
-// counts against Proven. A warning until the rows taken before task #2061
-// (stdproven 23bff5dcbe, 2026-12-12) are re-taken (lead msg #499); the
-// push that re-takes the last flips it.
-const sharedScopeIsError = false
-
-// sharedScopeWarnings: each fuzz row of mods from the shared harness
-// that does not record its --run scope (run:, task #2061), so it cannot
-// show which module's properties its cases covered (ds-3's tls row,
-// 2026-12-12).
-func sharedScopeWarnings(mods []string) []string {
-	var out []string
+// sharedScopeShort: the modules of mods whose fuzz row comes from the
+// shared harness but does not record its --run scope (run:, task #2061),
+// so it cannot show which module's properties its cases covered (ds-3's
+// tls row, 2026-12-12), each with its reason. Such a module is short of
+// Proven in both release checks: a warning while the rows taken before
+// stdproven 23bff5dcbe were re-taken, an error since the last landed
+// (lead msg #499).
+func sharedScopeShort(mods []string) map[string]string {
+	out := map[string]string{}
 	for _, m := range mods {
 		p := filepath.Join(repo, "std", "evidence", m, "fuzz.md")
 		b, err := os.ReadFile(p)
@@ -42,25 +39,8 @@ func sharedScopeWarnings(mods []string) []string {
 			}
 		}
 		if shared && !scoped {
-			out = append(out, fmt.Sprintf("std/evidence/%s/fuzz.md: a %s row without run: (task #2061): it cannot show it ran std/%s's properties; re-take it with stdproven at or after 23bff5dcbe", m, sharedHarness, m))
+			out[m] = fmt.Sprintf("fuzz.md is a %s row without run: (task #2061), so it cannot show it ran std/%s's properties: re-take it with stdproven at or after 23bff5dcbe", sharedHarness, m)
 		}
 	}
 	return out
-}
-
-// printSharedScope prints sharedScopeWarnings as warnings (or, once
-// sharedScopeIsError, errors) after a release check's modules.
-func printSharedScope(mods []string) {
-	w := sharedScopeWarnings(mods)
-	if len(w) == 0 {
-		return
-	}
-	kind := "warning"
-	if sharedScopeIsError {
-		kind = "error"
-	}
-	for _, l := range w {
-		fmt.Printf("%s: %s\n", kind, l)
-	}
-	fmt.Printf("%s: %d shared-harness fuzz rows without run: (task #2061)\n", kind, len(w))
 }
