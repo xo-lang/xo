@@ -9118,6 +9118,33 @@ fn pad_number(text: Str, width: Int, zero: Bool, plus: Bool) -> Str {
   " ".repeat(width - used) + sign + body
 }
 
+/// UInt64.to_str_width (decision 0815): the unsigned digits of u in base,
+/// padded as pad_number pads an Int's (never a sign but plus's).
+fn uint64_to_str_width(u: UInt64, width: Int, base: Int, zero: Bool, plus: Bool) -> Str {
+  if base < 2 || base > 36 {
+    let q = "?"
+    fault.raise_str_at("UInt64.to_str_width: base ${base} is not 2 to 36", raw.data(q), 0)
+  }
+  if u == 0 {
+    return pad_number("0", width, zero, plus)
+  }
+  let digits = "0123456789abcdefghijklmnopqrstuvwxyz".bytes()
+  let b = UInt64.wrapping_from(base)
+  var x = u
+  var rev: List[UInt8] = []
+  while x != 0 {
+    rev.push(digits[(x % b).to_bits()])
+    x = x / b
+  }
+  var out = BytesBuilder.with_capacity(rev.len())
+  var i = rev.len() - 1
+  while i >= 0 {
+    out.write_byte(rev[i])
+    i -= 1
+  }
+  pad_number(out.freeze().to_str() ?? "", width, zero, plus)
+}
+
 fn float_to_fixed(f: Float, prec: Int, width: Int, zero: Bool, plus: Bool) -> Str {
   pad_number(ftoa.format(f, 102, prec), width, zero, plus)
 }

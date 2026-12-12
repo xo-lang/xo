@@ -367,6 +367,11 @@ fn (static: UInt64) wrapping_from(x: Int) -> UInt64
 fn (static: UInt64) from_bits(b: Int) -> UInt64
 /// u's 64 bits as an Int (Go's int64(u)): 2^63 and up are negative.
 fn (u: UInt64) to_bits() -> Int
+/// u as text in base (2 to 36, lower case) in at least `width` characters,
+/// as Int.to_str_width pads (decision 0410), its digits those of the whole
+/// unsigned value (Go's fmt on a uint64: `%x`, `%016x`, `%+d`); format specs
+/// on a UInt64 lower to it (decision 0815). Faults on another base.
+fn (u: UInt64) to_str_width(width: Int, base: Int = 10, zero: Bool = false, plus: Bool = false) -> Str
 /// The IEEE 754 binary32 bits of f (Go's Float32bits), and the Float32 of
 /// bits b (Float32frombits); a NaN keeps its payload.
 fn (f: Float32) to_bits() -> UInt32

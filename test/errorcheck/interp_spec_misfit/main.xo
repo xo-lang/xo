@@ -8,5 +8,5 @@ fn main(os: Os) {
   os.stdio.println("${f:x}") // ERROR XO0180 "does not format a Float"
   os.stdio.println("${s:+}") // ERROR XO0180 "format numbers, not"
   os.stdio.println("${n:<08}") // ERROR XO0180 "takes no alignment"
-  os.stdio.println("${big:x}") // ERROR XO0180 "may not fit"
+  os.stdio.println("${big:.3}") // ERROR XO0180 "a precision does not format an integer"
 }

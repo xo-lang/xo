@@ -1,0 +1,15 @@
+// Format specs with a base, sign or zero padding on a UInt64 (decision
+// 0815, task #2093): the whole unsigned value, as Go's fmt prints a
+// uint64 (the expected text is Go's, %x %X %o|%d|%+d|%016x|%020d|%-22d|
+// %22d|%+022d). Before, a base on a UInt64 was XO0180.
+fn main(os: Os) {
+  let vals: List[UInt64] = [0, 42, 9223372036854775808, 9223372036854779904, 18446744073709551615]
+  for u in vals {
+    os.stdio.println("${u:x} ${u:X} ${u:o}|${u:d}|${u:+}|${u:016x}|${u:020}|${u:<22}|${u:>22}|${u:+022}")
+  }
+  let small: UInt64 = 42
+  let top: UInt64 = 18446744073709551615
+  os.stdio.println("${small:b}")
+  os.stdio.println("${top:b}")
+  os.stdio.println(top.to_str_width(-6, base: 36) + "|" + small.to_str_width(6, base: 16, zero: true))
+}

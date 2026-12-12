@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-12: feature: UInt64.to_str_width, and format specs with a base, sign or zero padding on a UInt64 (task #2093)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-ai-2's visor list (2026-12-12): `${pa:x}` on a UInt64 address with bit 63 set was XO0180
+- Go reference: fmt's integer verbs on a uint64 (fmtInteger: `%x`, `%o`, `%b`, `%d`, `+`, `0`, width)
+- Change: `fn (u: UInt64) to_str_width(width, base = 10, zero = false, plus = false)`, Int.to_str_width's padding over the whole unsigned value; a format spec with a base, `+` or `0` on a UInt64 lowers to it instead of being refused (decision 0815)
+- Test: internal/llvm/testdata/golden/uint64_format_specs (values from 0 to 2^64 - 1 in every integer spec, Go's fmt output); test/errorcheck/interp_spec_misfit keeps a UInt64 precision misfit
+- Shipped in: not yet released
+
 ## 2026-12-12: perf: a one byte count sums its matches in vector lanes, reduced once a block (task #2076)
 
 - Kind: perf

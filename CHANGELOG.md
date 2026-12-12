@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (language, task #2093): a format spec with a base, `+` or `0` on a `UInt64` (`"${pa:x}"`, `"${pte:016x}"`) formats its whole unsigned value, through the new `UInt64.to_str_width`; it was `XO0180` (decision 0815).
 - Fixed (checker, task #2092): an argument of a `var` parameter that needs an implicit conversion (a concrete value to an interface, Some wrapping into an Option) is now `XO0543`. It type-checked and then failed the build's SSA check (XO1510). Declare the variable with the parameter's type, take the parameter by value, or make it generic over the interface (core 5.2).
 - Fixed (std/idna, task #2084, GO-2026-7051): `to_ascii` under the DNS length limit checks a label's 63 code point limit before encoding it, not after, so a long invalid label is refused without its punycode (https://vuln.go.dev/GO-2026-7051, checked 2026-12-12)
 - std/testing (task #2078): `XO_TEST_GUARDS=off` makes `testing.growth` run `f(n)` once and answer 0.0, so scaling guards pass on a loaded host when a run is checking something else (a cache, a build); internal/arm64's front cache test sets it for its std module pass

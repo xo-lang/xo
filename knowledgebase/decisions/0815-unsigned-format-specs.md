@@ -1,9 +1,12 @@
 # 0815: format specs with a base, sign or zero padding on UInt64
 
-Status: Proposed (2026-12-12; xo-lang-1, task #2093, from xo-ai-2's
-visor list; decided by the lead with xo-ai-2's OK, xw decision #860).
-Extends decision 0617 A (format specs) and decision 0410 (the integer
-width methods).
+Status: Accepted (2026-12-12; lead and xo-ai-2, xw decision #860 and
+lead message #712; xo-lang-1, task #2093). Extends decision 0617 A
+(format specs) and decision 0410 (the integer width methods).
+Implemented in std/prelude.xo and std/native/prelude.xo
+(`UInt64.to_str_width`, `uint64_to_str_width`) and compiler/check/expr.xo
+(check_spec). Test: internal/llvm/testdata/golden/uint64_format_specs
+(Go's fmt output on every line; does not build at the base).
 
 ## Context
 
@@ -37,9 +40,11 @@ Go formats `uint64` with every integer verb: `%x`, `%016x`, `%o`, `%b`,
   false, plus: Bool = false) -> Str`, the same parameters and padding
   rules as `Int.to_str_width` (a negative width left justifies; `base`
   2 to 36, else a fault as Int's), its digits those of the full unsigned
-  value. A spec on `UInt64` lowers to it (a new spec kind beside
-  SPEC_INT and SPEC_INT_CONV in compiler/parser/fmtspec.xo), on every
-  backend (wasm included: the method is plain Xo in the prelude).
+  value. A spec on `UInt64` lowers to it: the checker gives a
+  `UInt64` Int's spec kind (SPEC_INT, compiler/parser/fmtspec.xo), whose
+  lowering calls `to_str_width` on the value itself, so no conversion
+  and no new kind; on every backend (wasm included: the method is plain
+  Xo in the prelude).
 - `UInt8`, `UInt16` and `UInt32` keep the `Int(x)` path (they always
   fit, and its output is the same).
 - The `XO0180` message for a base on `UInt64` goes; `XO0180` keeps its
@@ -59,7 +64,7 @@ Go formats `uint64` with every integer verb: `%x`, `%016x`, `%o`, `%b`,
   small value with `x`, `X`, `o`, `b`, `d`, `+`, `016x`, `<20` and
   `>20`, compared with Go's fmt output (internal/goref) on arm64, LLVM,
   x86-64 and wasm; the `XO0180` errorcheck case for `UInt64` becomes a
-  case that compiles.
+  precision misfit (test/errorcheck/interp_spec_misfit).
 
 ## Alternatives
 

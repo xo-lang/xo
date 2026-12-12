@@ -111,6 +111,7 @@ Int8.wrapping_from(x: Int) -> Int8       // Go's conversion T(x): the low bits k
                                          // also Int16, Int32, UInt8, UInt16, UInt32 (Int8.wrapping_from(300) is 44, UInt8.wrapping_from(-1) is 255)
 UInt64.from_bits(b: Int) -> UInt64       // the same 64 bits (Go's uint64(x)): -1 is 2^64 - 1; UInt64.wrapping_from(x) is the same
 fn (u: UInt64) to_bits() -> Int          // the same 64 bits back (Go's int64(u)): 2^63 and up are negative
+fn (u: UInt64) to_str_width(width: Int, base: Int = 10, zero: Bool = false, plus: Bool = false) -> Str  // Int.to_str_width's padding, the whole unsigned value (Go's %x, %016x, %+d on a uint64); format specs on a UInt64 use it (decision 0815)
 Int(r: Rune) -> Int                  // the code point; every integer type (core 2.1)
 Rune(n: Int) -> Rune                 // faults unless n is a Unicode scalar value
 Rune.try(n: Int) -> Rune?
@@ -8307,7 +8308,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-681 declarations.
+682 declarations.
 
 ### Range
 
@@ -8502,6 +8503,7 @@ fn (static: UInt64) try(x: Int) -> UInt64?
 fn (static: UInt64) wrapping_from(x: Int) -> UInt64
 fn (static: UInt64) from_bits(b: Int) -> UInt64
 fn (u: UInt64) to_bits() -> Int
+fn (u: UInt64) to_str_width(width: Int, base: Int = 10, zero: Bool = false, plus: Bool = false) -> Str
 ```
 
 ### Float32

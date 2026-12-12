@@ -2358,12 +2358,9 @@ fn (var c: Checker) check_spec(x: Expr, t: Int, spec: parser.FmtSpec) {
     kind = parser.SPEC_INT
   } else if c.is_int(t) {
     if parser.spec_needs_number(spec) {
-      if c.is_prelude(t, "UInt64") {
-        let d = c.error(parser.SPEC_BAD, sp, "a base, sign or zero padding formats an Int; `UInt64` may not fit one")
-        c.note(d, "convert first where the value fits, `${"$"}{Int(x):${spec.raw.to_str() ?? ""}}`, or pad its text only (core 1.6)")
-        return
-      }
-      kind = parser.SPEC_INT_CONV
+      // UInt64 has a to_str_width of its own (decision 0815: Int(x)
+      // faults from 2^63), which SPEC_INT's lowering calls on x itself
+      kind = if c.is_prelude(t, "UInt64") { parser.SPEC_INT } else { parser.SPEC_INT_CONV }
     }
   } else if c.is_prelude(t, "Float") {
     kind = parser.SPEC_FLOAT
