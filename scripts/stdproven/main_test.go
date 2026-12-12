@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1214,5 +1215,38 @@ func TestFuzzSharedScope(t *testing.T) {
 	g := fuzzRun{hs: []harness{{"TestXFuzz", "XO_XFUZZ"}}, cases: 5000, batch: 5000, backends: "arm64"}
 	if e := g.evidence(fuzzResume("", "s"), "x", "abc", "s", "h", 8, "h", at); strings.Contains(e, "run: ") {
 		t.Errorf("own harness row has a run: line:\n%s", e)
+	}
+}
+
+// TestXoTestSeedNamesItsTests pins task #2003's bug: sharedRun("testing") is ""
+// because that module's harness is the whole file, so xoTestSeed passed no -v
+// and every seed's row failed with "named no test it ran" (task #2061) even
+// though xo runs the file's 64 tests. -v must be passed when there is no --run
+// text, and no --run= empty argument may be passed either.
+func TestXoTestSeedNamesItsTests(t *testing.T) {
+	saveCLI, saveMod := xoCLI, fuzzModule
+	defer func() { xoCLI, fuzzModule = saveCLI, saveMod }()
+	fuzzModule = "testing"
+	if got := sharedRun("testing"); got != "" {
+		t.Fatalf("sharedRun(testing) = %q, want the empty text this test is about", got)
+	}
+	var got []string
+	xoCLI = func() (string, error) { return "/bin/echo", nil }
+	orig := execCommand
+	defer func() { execCommand = orig }()
+	execCommand = func(name string, args ...string) *exec.Cmd {
+		got = append([]string{name}, args...)
+		return exec.Command("/bin/echo")
+	}
+	if _, err := xoTestSeed(harness{sharedHarness, ""}, 339, 5000, "arm64"); err != nil {
+		t.Fatalf("xoTestSeed: %v", err)
+	}
+	if !slices.Contains(got, "-v") {
+		t.Errorf("xo test ran without -v, so the row cannot name its properties: %v", got)
+	}
+	for _, a := range got {
+		if a == "--run=" {
+			t.Errorf("xo test ran with an empty --run=: %v", got)
+		}
 	}
 }

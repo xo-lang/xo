@@ -807,6 +807,10 @@ func goTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// execCommand builds a seed's xo command; a test replaces it to read the
+// arguments xoTestSeed passes (task #2003).
+var execCommand = exec.Command
+
 // xoCLI is the xo a property test seed runs: $XO_CLI, else the
 // checkout's bin/xo as scripts/xobuild builds it (once a process).
 var xoCLI = sync.OnceValues(func() (string, error) {
@@ -857,8 +861,15 @@ func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 		if r := runText(h); r != "" {
 			// -v names each test it ran (task #2061)
 			args = append(args, "--run="+r, "-v")
+		} else if h.test == sharedHarness && h.env == "" {
+			// sharedRun(m) is "" for a module whose harness is the whole file
+			// (testing, main.go's sharedRun): no --run text, but -v is still
+			// what lets the row name the properties it covers, and a run
+			// without it failed at seed 339 with "named no test it ran" on
+			// every seed (task #2003).
+			args = append(args, "-v")
 		}
-		cmd := exec.Command(xo, args...)
+		cmd := execCommand(xo, args...)
 		o, err := cmd.CombinedOutput()
 		out = append(out, fmt.Sprintf("== %s on %s, seed %d\n", h.test, b, seed)...)
 		out = append(out, o...)
