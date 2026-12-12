@@ -1,3 +1,14 @@
+## 2026-12-11: fix: a ragged Postgres array literal reads as text, as pgtype refuses it (task #2040)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2017 (batch 13 fuzz of std/sql: the drawn-result property, seed 227)
+- Go reference: github.com/jackc/pgx/v5 v5.11.0 pgtype (parseUntypedTextArray, Map.Scan of an array's text)
+- Fixed: an array literal that is not rectangular ({{1},{3,4}}, {{1,2},3}) read as nested Arrays; pgtype refuses it ("array dimensions describe 2 elements but 3 were parsed"), so it is now the literal's Text, as other literals pgtype refuses are.
+- Test: std/native/llrt/pg_test.xo "values: arrays, bytea, json, floats, timestamps" (before: nested Arrays for "{{1-2},{3,4}}")
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: Postgres timestamptz text follows pgtype's grammar both ways (task #2017)
 
 - Kind: fix

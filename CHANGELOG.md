@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/sql, task #2040): a Postgres array value that is not rectangular, as `{{1},{3,4}}`, reads as its text, as pgx's pgtype refuses it; it read as nested arrays.
 - Changed (`xo test --fuzz`, task #2035): a failing case's report prints its choices after the "saved to" line (`its choices (a corpus file is "xo fuzz v1" then this line): ...`), so a run whose saved file is gone can still be replayed.
 - Fixed (runtime, linux, task #2021): a large block grown in place by mremap (a string or list grown past 1 MiB) stays in the large block cache when freed, as a later request of its size would take it; it was unmapped, so a loop that built and dropped such a value (`a.repeat(n) + b.repeat(n)` at 8 MB) mapped and faulted in all its pages every round.
 - Fixed (std/testing, task #2034): `testing.peer_listen` listens on one port for a whole property row instead of a new one per case, which ran the Mac out of ephemeral ports in long fuzz rows ("address already in use").

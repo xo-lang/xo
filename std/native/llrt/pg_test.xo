@@ -57,6 +57,13 @@ test "values: arrays, bytea, json, floats, timestamps" {
   let a = fn(xs: List[sql.SqlValue]) { sql.SqlValue.Array(items: xs) }
   expect(decode_text(1007, "{{1,2},{3,4}}")) == a([a([n(1), n(2)]), a([n(3), n(4)])])
   expect(decode_text(1007, "{{{1},{NULL}},{{3},{4}}}")) == a([a([a([n(1)]), a([sql.SqlValue.Null])]), a([a([n(3)]), a([n(4)])])])
+  // a ragged literal is no array to pgtype ("array dimensions describe 2
+  // elements but 3 were parsed"), so it stays Text (task #2040, sql fuzz
+  // seed 227)
+  expect(decode_text(1007, "{{1-2},{3,4}}")) == sql.SqlValue.Text(s: "{{1-2},{3,4}}")
+  expect(decode_text(1007, "{{1},{3,4}}")) == sql.SqlValue.Text(s: "{{1},{3,4}}")
+  expect(decode_text(1007, "{{1,2},3}")) == sql.SqlValue.Text(s: "{{1,2},3}")
+  expect(decode_text(1007, "{{{1}},{{2},{3}}}")) == sql.SqlValue.Text(s: "{{{1}},{{2},{3}}}")
   expect(decode_text(1009, "{{\"a,b\",c},{\"}\",NULL}}")) == a([a([sql.SqlValue.Text(s: "a,b"), sql.SqlValue.Text(s: "c")]), a([sql.SqlValue.Text(s: "}"), sql.SqlValue.Null])])
   expect(decode_text(1007, "[1:2]={1,2}")) == sql.SqlValue.Text(s: "[1:2]={1,2}")
   expect(decode_text(1007, "{1,2")) == sql.SqlValue.Text(s: "{1,2")
