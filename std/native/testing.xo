@@ -15,6 +15,7 @@ use native/llrt/gen
 use native/llrt/glob
 use native/llrt/peerport
 use native/llrt/pool
+use native/llrt/process
 use native/llrt/report
 use native/llrt/tasks
 use native/llrt/testworld
@@ -26,7 +27,15 @@ use native/llrt/sysio
 /// std/testing's growth (task #1976): the monotonic clock's real time
 /// (sysio.mono_ns, as task budgets count real CPU), also in a test on the
 /// FakeClock; the fastest of up to 8 rounds of each size (growth_rounds).
+/// Under XO_TEST_GUARDS=off (task #2078) f(n) runs once, for what it
+/// checks, and the answer is 0.0, which every guard passes: a run that
+/// is about something else (internal/arm64's front cache test runs every
+/// std module's tests, 8 at once) does not fail on a guard's timing.
 fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float = 24.0) -> Float ! E uses fx {
+  if process.env_real("XO_TEST_GUARDS").get(0) == Some("off") {
+    let _r = f(n)?
+    return 0.0
+  }
   // The sizes stay n and n / 8: a guard sized near an input limit (url's
   // query parameters) keeps under it.
   let m = if n >= 8 { n / 8 } else { 1 }

@@ -773,7 +773,12 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 			std := filepath.Join(filepath.Dir(filepath.Dir(bin)), "std")
 			cmd := testtmp.Guard(exec.Command(bin, "test", "--std-module="+m, "--backend=arm64", "--timeout=10m"))
 			cmd.Dir = root
-			cmd.Env = append(append(os.Environ(), "XO_STD="+std, "PWD="+root, "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache")), env...)
+			// XO_TEST_GUARDS=off (task #2078): the modules' scaling guards
+			// (testing.growth) answer 0.0, as their timing under the first
+			// pass's 8 jobs is not this test's: std:base32's measured 77.3
+			// (limit 24) on host 4 in ctier 8479eb1c73, failing the parent
+			// while its three orders passed
+			cmd.Env = append(append(os.Environ(), "XO_STD="+std, "PWD="+root, "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_TEST_GUARDS=off"), env...)
 			if log, err := cmd.CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("%v\n%s", err, log)
 			}

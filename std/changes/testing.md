@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-12: feature: XO_TEST_GUARDS=off turns scaling guards' timing off (task #2078)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2078 (internal/arm64 TestFrontCacheAcrossPrograms failed on std/base32's guard, growth 77.3 against 24, under its first pass's 8 module test runs: ctier ce92bc0bf0 on host 4)
+- Go reference: none (Go's testing has no scaling guard)
+- Change: with XO_TEST_GUARDS=off in the process's environment, testing.growth runs f(n) once and answers 0.0, which every guard passes; the front cache test's std pass sets it
+- Test: cmd/xo TestScalingGuardsOff (a guard forced over its limit fails without the variable and passes with it; fails at the base)
+- Shipped in: not yet released
+
 ## 2026-12-12: fix: growth runs up to 8 rounds on a loaded host (task #2050)
 
 - Kind: fix

@@ -3950,10 +3950,13 @@ pub fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Flo
   about 8 for linear work, 64 for quadratic, so a scaling guard expects
   it under 24 (`expect(testing.growth(20000, fn(n: Int) -> Int ! Str {
   ... }).or_fault("growth")) < 24.0`). A round runs both sizes; a round
-  at or over `limit` is run again, up to 3 rounds, keeping each size's
+  at or over `limit` is run again, up to 8 rounds, keeping each size's
   fastest time. Times are the monotonic clock's, also in a test on the
   FakeClock. When `f(n)` ran under 20 ms the answer is 0.0 (too short to
-  tell). An error of `f` is the answer's.
+  tell). An error of `f` is the answer's. With `XO_TEST_GUARDS=off` in
+  the process's environment `f(n)` runs once and the answer is 0.0: a
+  run that checks something else (a cache, a build) under load turns
+  the timing guards off and keeps what they check.
 - A std test asserts no fixed wall or CPU budget (`task.budget(cpu:)`,
   `now() - start < 2s`), which `--race`, `--check=free,guard` or a
   loaded host break: TestStdChecks refuses one unless its line or the
