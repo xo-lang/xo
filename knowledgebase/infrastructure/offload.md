@@ -1064,10 +1064,11 @@ mainsmall-remote.sh waited 1h46m). A replay with predictions gave 15
 backfills and 244 waiting minutes saved with no delay to the drained
 lease; fitting predictions under the `-max` limits instead delayed drained
 leases 1334 minutes. Its grant logs "predicted backfill in a drain". A
-heavyd-runs.json with no lease entry is seeded once at start from
-heavyd.log's rc 0 "end lease" lines of the last 7 days ("seeded N lease
-run times" in heavyd.log); the file outlives restarts, so later starts
-skip it.
+heavyd-runs.json without its "seeded lease runs" mark has its lease
+entries rebuilt once at start from heavyd.log's rc 0 "end lease" lines
+of the last 7 days ("seeded N lease run times" in heavyd.log), then the
+mark is saved, so later starts skip it (a first version keyed on no lease
+entry and never seeded: heavyd had recorded 5 lease runs by then).
 Last verified: 2026-12-12.
 A memory lease that waits for an OFF_NO_LANE run on its host never
 drains (task #843, 2026-11-24: on host 2 a gate waited 62 minutes for a
