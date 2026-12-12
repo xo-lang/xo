@@ -1,12 +1,12 @@
 kind: interop
 module: http
 result: pass
-commit: 0b772d824
-source: 928914946a874f133fdfca3e60b93f9ea4a5e4a83fc2e18fb215acfc30f65aa8
-date: 2026-12-11
-host: darwin/arm64
-command: go run ./scripts/stdproven interop -host "darwin/arm64" http
-measure: Go's net/http go1.26.11 through internal/goref/http: 20,000 generated cases of each of 4 reference properties (HTTP/1.1 requests, responses and both head field blocks), every answer matched, 6s
+commit: 96b00d4f8
+source: 9a0c4008c612e96922115ceabb7a5773bcb1a01e4eb642ca25291ece1f40e28d
+date: 2026-12-12
+host: linux/arm64 host 2
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" http
+measure: Go's net/http go1.26.11 through internal/goref/http: 20,000 generated cases of each of 4 reference properties (HTTP/1.1 requests, responses and both head field blocks), every answer matched, 15s
 
 Interop evidence (decision 0769): std/evidence/http/interop/run.sh, the last 40 lines of its output.
 
