@@ -1170,3 +1170,49 @@ func TestKeepWhole(t *testing.T) {
 		t.Fatalf("%s holds %d bytes (%v), want the whole %d", path, len(b), err, len(text))
 	}
 }
+
+// TestFuzzSharedScope (task #2061): a fuzz row from the shared harness
+// records its --run text and the properties that ran under it, across
+// shards; a seed that names no test it ran fails the run, so a row cannot
+// claim cases of properties it did not run (ds-3's tls row, 2026-12-12).
+func TestFuzzSharedScope(t *testing.T) {
+	saveMod := fuzzModule
+	defer func() { fuzzModule = saveMod }()
+	fuzzModule = "tls"
+	var clock time.Time
+	out := "--- PASS: std/tls server reads hellos as crypto/tls (task #1)\n--- PASS: std/tls client reads hostile servers (task #2)\nok: 2 passed, 0 failed, 0 skipped\n"
+	f := fuzzRun{
+		hs:    []harness{{sharedHarness, ""}},
+		cases: 15000, batch: 5000, backends: "arm64,llvm",
+		limit: 8 * time.Hour, shard: 20 * time.Minute,
+		now: func() time.Time { return clock },
+		run: func(h harness, seed, batch int, backends string) ([]byte, error) {
+			clock = clock.Add(10 * time.Minute)
+			return []byte(out), nil
+		},
+	}
+	at := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	st := fuzzResume("", "src1")
+	if err := f.loop(&st); err != nil {
+		t.Fatal(err)
+	}
+	one := f.evidence(st, "tls", "abc", "src1", "h2", 8, "h2", at)
+	want := "run: std/tls\nproperties: 2 (std/tls client reads hostile servers (task #2) | std/tls server reads hellos as crypto/tls (task #1))\n"
+	if !strings.Contains(one, want) {
+		t.Errorf("evidence lacks %q:\n%s", want, one)
+	}
+	if st := fuzzResume(one, "src1"); len(st.props) != 2 {
+		t.Errorf("resume kept %d properties, want 2: %v", len(st.props), st.props)
+	}
+	// passed, but with no -v names (an xo that ignores -v): refused
+	out = "ok: 2 passed, 0 failed, 0 skipped\n"
+	st = fuzzResume("", "src1")
+	if err := f.loop(&st); err == nil || !strings.Contains(err.Error(), "named no test") {
+		t.Errorf("a seed that ran no named test: err = %v, want refused", err)
+	}
+	// a module's own harness writes no run: line
+	g := fuzzRun{hs: []harness{{"TestXFuzz", "XO_XFUZZ"}}, cases: 5000, batch: 5000, backends: "arm64"}
+	if e := g.evidence(fuzzResume("", "s"), "x", "abc", "s", "h", 8, "h", at); strings.Contains(e, "run: ") {
+		t.Errorf("own harness row has a run: line:\n%s", e)
+	}
+}

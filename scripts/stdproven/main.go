@@ -681,12 +681,50 @@ func fuzzHeader(text string) map[string]string {
 // fuzzState is a fuzz's progress: what earlier shards did (fuzzResume) and
 // what this one adds (fuzzRun.loop).
 type fuzzState struct {
-	first, seed int            // the first seed of the whole run, the next to run
-	ran         map[string]int // cases per backend by harness test
-	prior       time.Duration  // the run's time so far, every shard
-	log         []string       // a line per seed
-	shards      int            // shards before this one
-	pass        bool           // every harness reached its cases, or the run its time
+	first, seed int             // the first seed of the whole run, the next to run
+	ran         map[string]int  // cases per backend by harness test
+	prior       time.Duration   // the run's time so far, every shard
+	log         []string        // a line per seed
+	shards      int             // shards before this one
+	pass        bool            // every harness reached its cases, or the run its time
+	props       map[string]bool // the shared harness's properties that ran (task #2061)
+}
+
+// sharedProps: the tests a seed of the shared harness ran, from xo test
+// -v's "--- PASS: NAME" lines (task #2061: ds-3's tls row could not show
+// that it ran std/tls's properties and not another module's).
+func sharedProps(out string) []string {
+	var names []string
+	for _, l := range strings.Split(out, "\n") {
+		if n, ok := strings.CutPrefix(l, "--- PASS: "); ok {
+			names = append(names, strings.TrimSpace(n))
+		}
+	}
+	return names
+}
+
+// propsLine and parseProps: the properties: header, "N (a | b)".
+func propsLine(props map[string]bool) string {
+	names := make([]string, 0, len(props))
+	for n := range props {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("%d (%s)", len(names), strings.Join(names, " | "))
+}
+
+func parseProps(v string) map[string]bool {
+	m := map[string]bool{}
+	i, j := strings.Index(v, "("), strings.LastIndex(v, ")")
+	if i < 0 || j <= i {
+		return m
+	}
+	for _, n := range strings.Split(v[i+1:j], " | ") {
+		if n = strings.TrimSpace(n); n != "" {
+			m[n] = true
+		}
+	}
+	return m
 }
 
 // fuzzResume reads an earlier fuzz.md. A `result: partial` file of the
@@ -694,7 +732,7 @@ type fuzzState struct {
 // other file only moves the first seed past its last (seeds stay fresh);
 // none starts at 2, seed 1 being each harness's committed corpus.
 func fuzzResume(prev, src string) fuzzState {
-	st := fuzzState{first: 2, ran: map[string]int{}}
+	st := fuzzState{first: 2, ran: map[string]int{}, props: map[string]bool{}}
 	h := header{}
 	body := ""
 	for i, l := range strings.Split(prev, "\n") {
@@ -738,6 +776,7 @@ func fuzzResume(prev, src string) fuzzState {
 		st.prior = time.Duration(s) * time.Second
 	}
 	st.shards, _ = strconv.Atoi(h["shards"])
+	st.props = parseProps(h["properties"])
 	for _, l := range strings.Split(body, "\n") {
 		if strings.HasPrefix(l, "- ") {
 			st.log = append(st.log, l)
@@ -816,7 +855,8 @@ func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	for _, b := range strings.Split(backends, ",") {
 		args := []string{"test", "--std-module=" + stdModuleArg(".", h.module()), "--backend=" + b, "--fuzz", "--ref", "--real", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed)}
 		if r := runText(h); r != "" {
-			args = append(args, "--run="+r)
+			// -v names each test it ran (task #2061)
+			args = append(args, "--run="+r, "-v")
 		}
 		cmd := exec.Command(xo, args...)
 		o, err := cmd.CombinedOutput()
@@ -887,6 +927,18 @@ func (f fuzzRun) loop(st *fuzzState) error {
 				}
 				return fmt.Errorf("%s seed %d (%d cases on %s) failed after %d cases: %v\n%s", h.test, st.seed, seedCases(h, f.batch), f.backends, st.ran[h.test], err, tail)
 			}
+			if h.test == sharedHarness && h.env == "" {
+				names := sharedProps(string(b))
+				if len(names) == 0 {
+					return fmt.Errorf("%s seed %d: xo test -v named no test it ran (--run=%s); the row could not say which properties it covers (task #2061)", h.test, st.seed, runText(h))
+				}
+				if st.props == nil {
+					st.props = map[string]bool{}
+				}
+				for _, n := range names {
+					st.props[n] = true
+				}
+			}
 			st.ran[h.test] += seedCases(h, f.batch)
 			line := fmt.Sprintf("- %s seed %d: %d cases on %s, %s", h.test, st.seed, seedCases(h, f.batch), f.backends, now().Sub(t0).Round(time.Second))
 			st.log = append(st.log, line)
@@ -923,6 +975,14 @@ func (f fuzzRun) evidence(st fuzzState, module, commit, src, host string, hours 
 	fmt.Fprintf(&b, "command: go run ./scripts/stdproven fuzz -cases %d -hours %g -batch %d -backends %s -host %q %s\n", f.cases, hours, f.batch, f.backends, hostLabel, module)
 	fmt.Fprintf(&b, "measure: %s, %d backends (%s), %s%s, 0 mismatches\n", strings.Join(meas, "; "), nb, f.backends, st.prior.Round(time.Second), shards)
 	fmt.Fprintf(&b, "seeds: %d to %d\n", st.first, st.seed-1)
+	for _, h := range f.hs {
+		if h.test == sharedHarness && h.env == "" {
+			// which of the shared harness's properties the row covers (task
+			// #2061): the --run text and the tests that ran under it
+			fmt.Fprintf(&b, "run: %s\nproperties: %s\n", sharedRun(module), propsLine(st.props))
+			break
+		}
+	}
 	if !st.pass || st.shards > 0 {
 		// cases:, not ran: (task #1843): ran: is decision 0790's record of
 		// the functions the runs executed, which recordRan writes over it
