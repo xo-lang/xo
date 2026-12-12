@@ -1302,7 +1302,14 @@ func TestSepcompBackgroundBoth(t *testing.T) {
 	}
 	// both variants' facts, the lock free, then the warm build of the
 	// program done (its .busy marker gone: the child is done)
-	deadline := time.Now().Add(10 * time.Minute)
+	// 10 minutes without a change in the std cache's files, at most 20
+	// in all: GitHub's 4-core arm64 runner, beside other tests, took 9
+	// minutes for the first variant and its second had just started at
+	// 10 (full.yml run 48895225480, task #1992), where a hung child
+	// changes nothing
+	start := time.Now()
+	deadline := start.Add(10 * time.Minute)
+	last := ""
 	for {
 		fs, _ := filepath.Glob(filepath.Join(cache, "std", "*.stdf"))
 		busy, _ := filepath.Glob(filepath.Join(cache, "std", ".warm-*"))
@@ -1310,11 +1317,18 @@ func TestSepcompBackgroundBoth(t *testing.T) {
 		if len(fs) == 2 && !locked && len(busy) == 0 {
 			break
 		}
+		if l := stdDirList(cache); l != last {
+			last = l
+			deadline = time.Now().Add(10 * time.Minute)
+			if hard := start.Add(20 * time.Minute); deadline.After(hard) {
+				deadline = hard
+			}
+		}
 		if time.Now().After(deadline) {
 			// which wait held, and what the background child was doing:
 			// "made 2 of std's 2 variants" alone hid that the lock or the
 			// warm build's marker kept the test waiting (task #1891)
-			t.Fatalf("after 10 minutes: std's variants %d of 2, background lock held %v, warm build markers %v\n%s\n%s", len(fs), locked, baseNames(busy), stdDirList(cache), bgChildDump(xo, cache))
+			t.Fatalf("after %v: std's variants %d of 2, background lock held %v, warm build markers %v\n%s\n%s", time.Since(start).Round(time.Second), len(fs), locked, baseNames(busy), stdDirList(cache), bgChildDump(xo, cache))
 		}
 		time.Sleep(time.Second)
 	}

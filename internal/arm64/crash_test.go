@@ -179,8 +179,6 @@ func testCrashReport(t *testing.T, be string) {
 	if sig != syscall.SIGSEGV || !regexp.MustCompile(`(?m)^crash: holding for 1 s, pid [0-9]+$`).MatchString(got) || held < 900*time.Millisecond {
 		t.Errorf("XO_CRASH_SLEEP=1: signal %v, held %v, stderr:\n%s", sig, held, got)
 	}
-	t0 = time.Now()
-	_, got, _ = run("XO_CRASH_KIND=segv")
 	// without the hold, faster than the held run: the held run is the
 	// same report plus a 1 s hold, so the bound is the held run's time
 	// less half the hold on every arch (a hold applied anyway lands near
@@ -188,9 +186,22 @@ func testCrashReport(t *testing.T, be string) {
 	// about 3 s on the linux/amd64 host, 2026-11-12; GitHub's arm64
 	// runner's report took 1.8 to 2.1 s, past the 0.9 s bound arm64 had,
 	// task #1563)
+	// the fastest of up to three runs (run 48895225480 on GitHub's
+	// 4-core arm64 runner, beside other tests: one unheld report took
+	// 2.6 s against the held run's 3.1 s): load slows one run, a hold
+	// applied anyway slows every one
 	limit := held - 500*time.Millisecond
-	if strings.Contains(got, "crash: holding") || time.Since(t0) > limit {
-		t.Errorf("no XO_CRASH_SLEEP: held %v, stderr:\n%s", time.Since(t0), got)
+	var took time.Duration
+	for try := 0; try < 3; try++ {
+		t0 = time.Now()
+		_, got, _ = run("XO_CRASH_KIND=segv")
+		took = time.Since(t0)
+		if strings.Contains(got, "crash: holding") || took <= limit {
+			break
+		}
+	}
+	if strings.Contains(got, "crash: holding") || took > limit {
+		t.Errorf("no XO_CRASH_SLEEP: held %v (the third of 3 runs, each over the bound), stderr:\n%s", took, got)
 	}
 	// XO_CRASH_FILE (decision 0520): the same report appended to the file
 	// as well, both phases; a second crash appends to it
