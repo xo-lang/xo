@@ -263,3 +263,52 @@ No new advisory finding, no security defect in the reviewed surface, and no
 finding left open. F-x3 is recorded here for the first time rather than
 re-numbered: it was fixed in 73680ed42a and only its provenance was missing.
 Result: pass.
+
+## Refresh 2026-12-12 (task #2069): the commits since a19831552
+
+Read: `git log a19831552..bcb217713 -- std/**x509*`, nine commits. The advisory
+sweep of section 1, the constant-time section 3, the fault section 4 and the
+defaults section 5 are not touched by any of them, so they stand as written.
+What changed, and what it means for the checklist:
+
+- **F-x3, written in here for the first time (resources, section 2; fixed in
+  73680ed42a, task #1739).** The row this refresh replaces never held an F-x3,
+  yet 73680ed42a and its `std/changes/x509.md` entry both cite "review F-x3"
+  as the finding they fix: the provenance was missing, so this refresh records
+  it. `MAX_DERIVE` counted SHA-1 PKCS #12 KDF iterations (51 ns each on the Mac
+  Studio, 2026-12-08) but a PBES2 item spent one unit per PBKDF2 HMAC whatever
+  its PRF, and the per-PRF costs differ by an order of magnitude: 189 ns a
+  block for HMAC-SHA-1, 83 for SHA-256, 485 for SHA-384, 473 for SHA-512. A
+  crafted .p12 could therefore spend about 4 s of derivation inside a budget
+  sized for 8 x 1,048,576 SHA-1 iterations. prf_weight now counts 4, 2 or 10
+  units, and the test "a PBES2 item spends its PRF's cost of the derivation
+  budget, not one unit an HMAC" fails at the base (2000 against 8000 units).
+  Default files (2,048 iterations) are far inside the budget.
+- **URI SANs (section 2, name constraints; fixed in 6625ec2dd5, task #1558).**
+  A URI SAN was held as the DER text; Go keeps each as url.Parse's *url.URL, so
+  its scheme reads back lowercased and its path escaped. The security question
+  is whether anything *matches* on that text: verify builds `uri_hosts`
+  separately (native/llrt/x509cert.xo:1097) and the constraints code lowercases
+  the host, strips the port, handles IPv6 brackets, and rejects a URI with an
+  empty host as Go does (x509verify.xo:1047-1060). Matching therefore never
+  consumed the display text, and the fix aligns display without moving the
+  constraint decision. No bypass before the fix; the row is now consistent.
+- **parse_pem (section 2, hostile input; fixed in f0a96ba958, task #1072).**
+  A header line that swallowed the END trailer ("-----END CERTIFICATE-----junk: x")
+  made the reader skip past that END line and keep scanning, where Go's
+  pem.Decode returns nil because endTrailerIndex goes below zero. The fix is
+  `if trailer < q { return (n, "", -1) }`. This is the PEM-confusion class: a
+  loader could accept a bundle boundary Go rejects. Test fails before (16
+  passed, 1 failed) and passes after.
+- **Request signature algorithm (912384f154, task #1733).** Parity: a
+  mismatched algorithm is Go's error; RSA-PSS and any ECDSA hash on any curve
+  as create_certificate. No new input surface.
+- **CertPool parent lookup (2edf36a39d, task #922).** Performance only: parents
+  found by raw subject as Go's byName does, with a 5,000-roots test. The
+  scan it replaces was not a security property.
+- **65aa0c8fa4** is release-eval parity outside this module's checklist.
+
+No new advisory finding, no security defect in the reviewed surface, and no
+finding left open. F-x3 is recorded here for the first time rather than
+re-numbered: it was fixed in 73680ed42a and only its provenance was missing.
+Result: pass.
