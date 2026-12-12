@@ -170,7 +170,11 @@ test "a hostile server's bytes reach the client as net/http reads them (task #16
     got = hc_outcome(client(os.net, timeout: 5s), "http://${l.addr()}/")
     l.close()
   }
-  g.expect("client", bytes, got + peer.with_read(fn(v) { v }))
+  // the client's own outcome is what Go's reference answers; a peer that
+  // failed to accept only counts when the client said it connected
+  // (task #2015)
+  let p = if got.starts_with("ok ") { peer.with_read(fn(v) { v }) } else { "" }
+  g.expect("client", bytes, got + p)
 }
 
 // The client's send-time checks (decision 0814, task #1844): new_request
