@@ -1,0 +1,45 @@
+// bigmod.xo's from_bytes (task #2067): eight bytes a limb from the end,
+// against the byte a step form it replaced.
+
+fn from_bytes_ref(b: Bytes, n: Int) -> List[Int]? {
+  var xs = zero(n)
+  for i in 0..b.len() {
+    let x = Int(b[i])
+    let k = b.len() - 1 - i
+    if k / 8 >= n {
+      if x != 0 {
+        return None
+      }
+    } else {
+      xs[k / 8] = xs[k / 8] | x.wrapping_shl(8 * (k % 8))
+    }
+  }
+  Some(xs)
+}
+
+test "from_bytes reads every length as the byte a step form does (task #2067)" {
+  var seed = 12345
+  for len in 0..41 {
+    for n in 1..6 {
+      for lead in 0..3 {
+        var bb = BytesBuilder.with_capacity(len)
+        for i in 0..len {
+          seed = (seed * 1103515245 + 12345) & 2147483647
+          // lead 1: zero bytes above n limbs; lead 2: the first byte 255
+          let over = len - 1 - i >= 8 * n
+          let v = if lead >= 1 && over { 0 } else { (seed >> 16) & 255 }
+          bb.write_byte(UInt8(if lead == 2 && i == 0 { 255 } else { v }))
+        }
+        let b = bb.freeze()
+        expect(from_bytes(b, n)) == from_bytes_ref(b, n)
+      }
+    }
+  }
+}
+
+test "from_bytes refuses a value that needs more limbs and takes one with zero bytes above them" {
+  expect(from_bytes(b"\x01\x00\x00\x00\x00\x00\x00\x00\x00", 1)) == None
+  expect(from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07", 1)) == Some([7])
+  expect(from_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08\x09", 2)) == Some([0x0203040506070809, 1])
+  expect(from_bytes(b"", 2)) == Some([0, 0])
+}

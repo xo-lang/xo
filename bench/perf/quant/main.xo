@@ -48,13 +48,20 @@ fn main(os: Os) uses stdio, env {
     return
   }
   // the decoded value's bits, summed: exact, and NaN bytes sum the
-  // same as any other
+  // same as any other. The workload is chosen once, outside the loops,
+  // as the Go twin's switch does (task #2067: the test inside the loop
+  // compared w with two strings a byte, 3.2 times Go's decode_e4m3 on
+  // linux/amd64)
   var acc = 0
-  for _ in 0..reps {
-    for i in 0..N {
-      if w == "decode_e5m2" {
+  if w == "decode_e5m2" {
+    for _ in 0..reps {
+      for i in 0..N {
         acc += Int(quant.e5m2_value(b[i]).to_bits())
-      } else if w == "decode_e4m3" {
+      }
+    }
+  } else if w == "decode_e4m3" {
+    for _ in 0..reps {
+      for i in 0..N {
         acc += Int(quant.e4m3_value(b[i]).to_bits())
       }
     }

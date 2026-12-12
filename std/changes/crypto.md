@@ -1,5 +1,21 @@
 # std/crypto changes
 
+## 2026-12-12: perf: an RSA modulus, signature or message reads its bytes eight at a time (task #2067)
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #2067 (bench/perf/jwt rs256_verify on linux/amd64: 1.072 of Go)
+- Go reference: crypto/internal/fips140/bigmod (Nat).setBytes (nat.go, go1.26.11)
+- Measured: callgrind, linux/amd64 (Docker), bench/perf/jwt rs256_verify: bigmod.from_bytes 77,278,150 to 3,021,956 instructions, the run 1,364,694,157 to 1,290,436,285
+- Test: std/native/llrt/bigmod_test.xo (every length 0 to 40 for 1 to 5 limbs, with and without zero bytes above them, equal to the byte a step form; a value too large is refused); native/crypto's rsa and ecdsa tests and std/jwt's pass
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
+The big endian bytes of a number become its 64-bit limbs a word at a
+time from the end, as Go's bigmod reads them, then the few bytes left at
+the front. They were read a byte at a time, each with its limb index and
+shift.
+
 ## 2026-12-10: perf: SHA-384 and SHA-512 on x86-64 with AVX2 compress in Go's blockAVX2 kernel (task #1936)
 
 - Kind: perf

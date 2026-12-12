@@ -7,6 +7,10 @@
 
 fn fill(n: Int) -> List[Float32] {
   // arm64: "fcvt s[0-9]+, d[0-9]+" "str s[0-9]+" -"fcvt d[0-9]+, s[0-9]+"
+  // on x86-64 too (task #2067: the x86 conversion stayed one template,
+  // cvtsd2ss, cvtss2sd, then cvtsd2ss again at the store; bench/perf/simd's
+  // setup 1.30 of Go on linux/amd64)
+  // amd64: "cvtsd2ss %xmm[0-9]+, %xmm[0-9]+" "movss %xmm[0-9]+, " -"cvtss2sd"
   var xs: List[Float32] = List.with_capacity(n)
   for i in 0..n {
     xs.push(Float32(Float(i % 1001 - 500) * 0.0137))

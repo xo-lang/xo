@@ -85,18 +85,35 @@ fn mac(t: Int, off: Int, a: Int, b: Int, cin: Int) -> Int {
 pub fn zero(n: Int) -> List[Int] { raw.zero_ints(n) }
 
 /// The big endian bytes b as n limbs; none when the value needs more.
+/// Eight bytes a limb from the end, as Go's bigmod setBytes reads them
+/// (task #2067: a byte a step with its limb and shift was 5.7% of
+/// bench/perf/jwt rs256_verify's instructions, 1.072 of Go on linux/amd64),
+/// then the bytes left at the front.
 pub fn from_bytes(b: Bytes, n: Int) -> List[Int]? {
   var xs = zero(n)
-  for i in 0..b.len() {
-    let x = Int(b[i])
-    let k = b.len() - 1 - i
-    if k / 8 >= n {
-      if x != 0 {
+  var end = b.len()
+  // the bytes above n limbs are zero, or the value needs more
+  var start = 0
+  if end > 8 * n {
+    start = end - 8 * n
+    for i in 0..start {
+      if b[i] != 0 {
         return None
       }
-    } else {
-      xs[k / 8] = xs[k / 8] | x.wrapping_shl(8 * (k % 8))
     }
+  }
+  var j = 0
+  while end - start >= 8 {
+    xs[j] = rt.bytes_word(b, end - 8).swap_bytes()
+    end -= 8
+    j += 1
+  }
+  if end > start {
+    var x = 0
+    for i in start..end {
+      x = x.wrapping_shl(8) | Int(b[i])
+    }
+    xs[j] = x
   }
   Some(xs)
 }
