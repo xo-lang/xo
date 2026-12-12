@@ -1,9 +1,9 @@
 kind: gotests
 module: idna
 result: pass
-commit: 3e2e3aa60
-source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
-date: 2026-11-19
+commit: 1fdd5ad60
+source: cac33b312dfca6dcc2407fef1f3e6b66fa0cfcf857315cdadb778d8d42a29d31
+date: 2026-12-12
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" idna
 measure: 608 cases from 32 tables of Go's tests (go1.26.11, golang.org/x/net v0.62.0), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
@@ -43,5 +43,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - golang.org/x/net/idna punycode_test.go punycodeTestCases (apunycode): 31 cases, 0 skipped
 - golang.org/x/net/idna punycode_test.go punycodeTestCases (upunycode): 31 cases, 0 skipped
 
-- arm64: 608 cases, 0 mismatches, 4ms
-- llvm: 608 cases, 0 mismatches, 6ms
+- arm64: 608 cases, 0 mismatches, 5ms
+- llvm: 608 cases, 0 mismatches, 4ms
