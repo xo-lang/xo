@@ -315,6 +315,32 @@ func main() {
 // the test maps std/http's ClientErr to (connect, timeout, protocol,
 // canceled, tls), so the two clients' outcomes compare without their
 // texts.
+// peerWait bounds renderClient's waits: a server that never closes its
+// connection must not wedge the helper (it hung for 67 minutes after seed
+// 590, task #2015).
+const peerWait = 2 * time.Second
+
+// waitPeer waits for done, but not past peerWait.
+func waitPeer(done <-chan struct{}) {
+	select {
+	case <-done:
+	case <-time.After(peerWait):
+	}
+}
+
+// afterWrite is what the server does once the response is written: let the
+// client read it and close first, since closing with unread input or output
+// resets the connection and Go's client reports that reset as a connect
+// error, which made this reference's answer depend on a race (task #2015).
+// A test replaces it with a peer that never closes.
+var afterWrite = func(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		tc.CloseWrite()
+		c.SetReadDeadline(time.Now().Add(peerWait))
+		io.Copy(io.Discard, c)
+	}
+}
+
 func renderClient(b []byte) string {
 	l, err := listenCase()
 	if err != nil {
@@ -340,15 +366,7 @@ func renderClient(b []byte) string {
 			}
 		}
 		c.Write(b)
-		// let the client read the response and close first: closing with
-		// unread input or output resets the connection, and Go's client
-		// reports that reset as a connect error, which made this reference's
-		// answer depend on a race (task #2015)
-		if tc, ok := c.(*net.TCPConn); ok {
-			tc.CloseWrite()
-			c.SetReadDeadline(time.Now().Add(2 * time.Second))
-			io.Copy(io.Discard, c)
-		}
+		afterWrite(c)
 	}()
 	tr := &http.Transport{DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
@@ -357,12 +375,12 @@ func renderClient(b []byte) string {
 	}}
 	resp, err := cl.Get("http://" + l.Addr().String() + "/")
 	if err != nil {
-		<-done
+		waitPeer(done)
 		return "err " + errClass(err)
 	}
 	body, berr := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	<-done
+	waitPeer(done)
 	if berr != nil {
 		return "err " + errClass(berr)
 	}
