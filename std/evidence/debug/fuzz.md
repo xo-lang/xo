@@ -1,17 +1,25 @@
 kind: fuzz
 module: debug
 result: pass
-commit: 9ce80e695
-source: ad886c27009edf0a2d31d4f08a33db38c273aafec67c81b46eb784d5985a7d26
-date: 2026-11-24
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven fuzz -cases 20000 -hours 1 -batch 5000 -backends arm64,llvm -host "linux/arm64 host 2" debug
-measure: std/debug_test.xo 20000 cases per backend, 2 backends (arm64,llvm), 37m46s, 0 mismatches
-seeds: 202 to 205
+commit: 7dba072b2
+source: a06925255a1a539cfcae1dfdbc85829e5d471da0bb36bb154c4b133e18a2d30b
+date: 2026-12-12
+host: linux/arm64 host 4
+command: go run ./scripts/stdproven fuzz -cases 1000000 -hours 8 -batch 5000 -backends arm64,llvm -host "linux/arm64 host 4" debug
+measure: std/debug_test.xo 45000 cases per backend, 2 backends (arm64,llvm), 2h28m45s in 3 shards, 0 mismatches
+seeds: 222 to 230
+cases: std/debug_test.xo=45000
+elapsed: 8924
+shards: 3
 
 Long fuzz evidence (decision 0616): every harness that names std/debug, against Go's package, with fresh seeds of 5000 cases each.
 
-- std/debug_test.xo seed 202: 5000 cases on arm64,llvm, 9m24s
-- std/debug_test.xo seed 203: 5000 cases on arm64,llvm, 7m13s
-- std/debug_test.xo seed 204: 5000 cases on arm64,llvm, 8m44s
-- std/debug_test.xo seed 205: 5000 cases on arm64,llvm, 12m25s
+- std/debug_test.xo seed 222: 5000 cases on arm64,llvm, 18m7s
+- std/debug_test.xo seed 223: 5000 cases on arm64,llvm, 16m39s
+- std/debug_test.xo seed 224: 5000 cases on arm64,llvm, 16m20s
+- std/debug_test.xo seed 225: 5000 cases on arm64,llvm, 16m5s
+- std/debug_test.xo seed 226: 5000 cases on arm64,llvm, 16m0s
+- std/debug_test.xo seed 227: 5000 cases on arm64,llvm, 15m33s
+- std/debug_test.xo seed 228: 5000 cases on arm64,llvm, 16m50s
+- std/debug_test.xo seed 229: 5000 cases on arm64,llvm, 16m31s
+- std/debug_test.xo seed 230: 5000 cases on arm64,llvm, 16m40s
