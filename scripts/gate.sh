@@ -364,6 +364,7 @@ began, ran, parents = {}, {}, set()
 # own), to its or a subtest's last end; START is seconds after the
 # package's first event: rows "N TEST SECONDS wall START"
 iv, cont, t0 = {}, {}, None
+act, act0 = {}, {}
 def at(e):
     try:
         return datetime.fromisoformat(e["Time"].replace("Z", "+00:00")).timestamp()
@@ -375,6 +376,18 @@ for line in open(sys.argv[2], errors="replace"):
     except ValueError:
         continue
     t, a = e.get("Test"), e.get("Action")
+    # each test's running time, less its pauses for a parallel slot: the
+    # leaves' sum is a top-level test's work, which a part's other tests
+    # do not stretch as they stretch its wall (task #1892)
+    if t and a in ("run", "cont", "pause", "pass", "fail", "skip"):
+        w = at(e)
+        if w is not None:
+            if "/" in t:
+                parents.add(t.rsplit("/", 1)[0])
+            if a in ("run", "cont"):
+                act0[t] = w
+            elif t in act0:
+                act[t] = act.get(t, 0.0) + w - act0.pop(t)
     if t and a in ("run", "cont", "pass", "fail"):
         w = at(e)
         if w is not None:
@@ -415,6 +428,13 @@ for p, v in sorted(most.items()):
 for t, v in sorted(ran.items()):
     if t not in parents and v >= 1:
         rows.append(f"{n}\t{t}\t{v:.1f}\tsub")
+work = {}
+for t, v in act.items():
+    if t not in parents:
+        work[t.split("/")[0]] = work.get(t.split("/")[0], 0.0) + v
+for t, v in sorted(work.items()):
+    if v >= 1:
+        rows.append(f"{n}\t{t}\t{v:.1f}\twork")
 for t, (lo, hi) in sorted(iv.items()):
     lo = max(lo, cont.get(t, lo))
     if hi - lo >= 1:
