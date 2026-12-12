@@ -1,5 +1,19 @@
 # std/regexp changes
 
+## 2026-12-12: perf: one store per run queue entry
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #2067 (bench/perf/regexp replace_all 1.067 of Go on linux/amd64; callgrind put 1311M of Xo's 2023M in add against Go's machine.add at 910M)
+- Go reference: regexp exec.go queue (sparse and dense, an entry's thread pointer nil when no thread waits)
+- Test: test/codegen/regexpq (regexp.add stores no zero to a second list per entry)
+- Shipped in: not yet released
+
+The run queue kept whether a thread waits at an entry in a list of its own,
+so adding an entry stored twice and checked two lists unshared. The flag is
+now the low bit of the entry's pc: replace_all 2023.4M to 1928.6M
+instructions (callgrind, linux/amd64).
+
 ## 2026-12-06: test: Go's regexp tables and RE2 files as a corpus
 
 - Kind: test

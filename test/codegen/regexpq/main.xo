@@ -1,0 +1,19 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): std/regexp's run
+// queue keeps whether a thread waits at an entry in the low bit of the
+// entry's pc (task #2067), so adding an entry is one store. A separate
+// has list cost a second store, of zero, and its own unshared check per
+// entry: bench/perf/regexp replace_all 2023.4M instructions against
+// 1928.6M (callgrind, linux/amd64), 1.067 of Go.
+use std/regexp
+
+// func regexp.add
+// amd64@linux: -"movl \$0, %r[a-z0-9]+d\n\tmovq %r[a-z0-9]+, \(%r[a-z0-9]+,%r[a-z0-9]+,8\)"
+
+fn main(os: Os) {
+  let d = regexp.must("(\\d+)-(\\d+)-(\\d+)")
+  var n = 0
+  for i in 0..200 {
+    n += d.replace_all("on ${1900 + i}-12-${10 + i % 19} and ${2000 + i}-01-02", "$3/$2/$1").len()
+  }
+  os.stdio.println("replace ${n}")
+}

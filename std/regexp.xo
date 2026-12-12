@@ -2706,11 +2706,12 @@ fn rune_before(s: Str, pos: Int) -> Int {
 /// A run queue: the instructions in order with their threads' group
 /// positions (an empty list: no thread), and a sparse index.
 /// All of it preallocated once per exec: entry j is the j-th instruction
-/// added, has[j] is 1 when a thread waits there, and its group positions
-/// are caps[j * ncap ..][..ncap] (one flat list, not a list per entry).
+/// added, pcs[j] is its pc times 2, plus 1 when a thread waits there (one
+/// list, so adding an entry is one store: task #2067), and its group
+/// positions are caps[j * ncap ..][..ncap] (one flat list, not a list per
+/// entry).
 struct Queue {
   pcs: List[Int]
-  has: List[Int]
   caps: List[Int]
   sparse: List[Int]
   len: Int
@@ -2718,7 +2719,7 @@ struct Queue {
 }
 
 fn new_queue(n: Int, ncap: Int) -> Queue {
-  Queue{pcs: zeros(n), has: zeros(n), caps: zeros(n * ncap), sparse: zeros(n), len: 0, ncap: ncap}
+  Queue{pcs: zeros(n), caps: zeros(n * ncap), sparse: zeros(n), len: 0, ncap: ncap}
 }
 
 fn (var q: Queue) clear() {
@@ -2727,7 +2728,7 @@ fn (var q: Queue) clear() {
 
 fn (var q: Queue) contains(pc: Int) -> Bool {
   let j = q.sparse[pc]
-  j < q.len && q.pcs[j] == pc
+  j < q.len && q.pcs[j] >> 1 == pc
 }
 
 fn rune_matches(g: Prog, pc: Int, r: Int) -> Bool {
@@ -2762,12 +2763,11 @@ fn add(g: Prog, var q: Queue, pc0: Int, pos: Int, var cap: List[Int], cb: Int, c
     // q.contains(pc), inline
     let sj = q.sparse[pc]
     let n = q.len
-    if sj < n && q.pcs[sj] == pc {
+    if sj < n && q.pcs[sj] >> 1 == pc {
       return
     }
     q.sparse[pc] = n
-    q.pcs[n] = pc
-    q.has[n] = 0
+    q.pcs[n] = pc << 1
     q.len = n + 1
     let op = g.op[pc]
     if op == I_FAIL {
@@ -2778,11 +2778,10 @@ fn add(g: Prog, var q: Queue, pc0: Int, pos: Int, var cap: List[Int], cb: Int, c
       let on = q.len
       let osj = q.sparse[o]
       let oop = g.op[o]
-      if o != 0 && oop >= I_RUNE && !(osj < on && q.pcs[osj] == o) {
+      if o != 0 && oop >= I_RUNE && !(osj < on && q.pcs[osj] >> 1 == o) {
         // the first branch is a rune instruction: its thread, without a call
         q.sparse[o] = on
-        q.pcs[on] = o
-        q.has[on] = 1
+        q.pcs[on] = (o << 1) | 1
         q.len = on + 1
         let nc = q.ncap
         let base = on * nc
@@ -2824,7 +2823,7 @@ fn add(g: Prog, var q: Queue, pc0: Int, pos: Int, var cap: List[Int], cb: Int, c
     }
     // a thread waits here
     let j = q.len - 1
-    q.has[j] = 1
+    q.pcs[j] = (pc << 1) | 1
     let nc = q.ncap
     let base = j * nc
     q.caps[base] = cap[cb]
@@ -3628,8 +3627,9 @@ fn exec(g: Prog, s: Str, pos0: Int, ncap: Int) -> List[Int] {
     // step
     var j = 0
     while j < runq.len {
-      if runq.has[j] == 1 {
-        let pc = runq.pcs[j]
+      let e = runq.pcs[j]
+      if e & 1 == 1 {
+        let pc = e >> 1
         let op = g.op[pc]
         var ok = false
         if r >= 0 && r < 128 && op != I_MATCH {
