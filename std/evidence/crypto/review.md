@@ -2,12 +2,12 @@ kind: review
 module: crypto
 part: RSA encryption and decryption (decision 0618): crypto.encrypt_oaep, decrypt_oaep, encrypt_pkcs1v15, decrypt_pkcs1v15; std/native/llrt/rsa.xo encrypt_oaep_fn, decrypt_oaep_fn, encrypt_pkcs1v15, decrypt_pkcs1v15, ciphertext_in, ct_bytes_mask
 result: pass
-commit: 2687f4966
-source: d081665f99b23e09d68051611e57a87a354e1e9f8b2f4d559cb72b657f434b54
-date: 2026-12-01
+commit: 02975987d
+source: 9b29c2c3c2b58f1f3eabc804f5ac8ff51272dd5f8e7b77ea60e961fae032c846
+date: 2026-12-11
 host: linux/arm64 host 1 (timing)
 command: go run ./scripts/stdproven timing -n 1000000 -backends arm64,llvm -pairs oaep_first:oaep_lhash,oaep_lhash:oaep_sep,v15_head:v15_nozero,v15_nozero:v15_short,oaep_sep:oaep_sep,v15_nozero:v15_nozero -host "linux/arm64 host 1" crypto rsa_decrypt
-measure: 4 Go vulnerability entries checked (1 shared, in std/tls, fixed); 3 limits; 2 constant time operations, dudect max |t| 3.357 over 12 pairs (A/A included) of 10^6 measurements; 0 fault sites reachable from input; 1 legacy scheme documented
+measure: 4 Go vulnerability entries checked (1 shared, in std/tls, fixed); 3 limits; 2 constant time operations, dudect max |t| 3.357 over 12 pairs (A/A included) of 10^6 measurements; 0 fault sites reachable from input; 1 legacy scheme documented; the 2026-12-11 refresh read the 7 files changed since 2687f4966 (283 insertions): the Signer API, AES-GCM/GHash and ChaCha20-Poly1305 performance paths, bigmod's per-product CPU test and json's decoder, 0 new findings, 0 new fault sites
 
 Security review of std/crypto's RSA encryption against
 knowledgebase/infrastructure/std-security-checklist.md (decision 0616),
@@ -223,3 +223,56 @@ salt rule (fd6e4c63c7) and the arm64 and x86-64 digest kernels.
 
 Result: pass. F-c1 is fixed in 2687f4966, the commit this review is
 headed at, with a test that fails before the fix and passes after.
+
+## Refresh 2026-12-11
+
+Changes since 2687f4966 read against the checklist (task #1974 batch 9; 7
+files, 283 insertions, in the files `stdproven hash crypto` covers):
+
+- The Signer interface (912384f154, task #1733, owner decision #791):
+  crypto.Signer as signer(public_key, sign), signer_of(k) and the three
+  methods. signer_of's dispatch against Go's crypto.Signer: RSA PSS with
+  the salt as long as the hash (sign_pss_digest's -1), RSA PKCS #1 v1.5
+  over the digest, ECDSA over the digest (hedged, as ecdsa_sign_digest),
+  Ed25519 over the data it is given. A None hash with an RSA or ECDSA key
+  is refused, as Go's signers refuse a zero HashFunc (the text is the
+  module's, not Go's); a Some hash with an Ed25519 key still signs the
+  data, where Go's ed25519.Signer refuses a non-zero HashFunc with
+  ErrInvalidHash. The bytes signed are the message under any hash (the
+  hash is ignored, not used to digest), so no digest substitution
+  results; it is a lenient parity divergence, not a security difference.
+  The key handling is the caller's: signer holds a public key and a
+  function; x509's create_certificate_with takes it and its tests (a bad
+  signature refused, every key kind) cover the use.
+- AES-GCM and GHash (tasks #1091 and #1076): ghash_hw takes the four
+  fields it reads instead of the Gcm (a stack copy removed), tail_word
+  builds a 1 to 7 byte tail from two overlapping loads instead of a byte
+  loop (the lengths are public and the loads stay inside the slice), and
+  the tag mask is computed first and read back (mask_at, tag_m). The
+  hashing and the tag compare are unchanged: their loops still run over
+  the public lengths with no branch or index on a secret, and the tag
+  check is the same ct.bytes_equal in the same final branch.
+- ChaCha20-Poly1305 (task #1090): small4 picks cpu.chacha_blocks2_vl
+  where HW_AVX512VL is set, one vprold a rotation of public constants,
+  tested against chacha_blocks2 on 7 states on the amd64 host (the
+  scalar path stays the comparison); small_tag lays a small input out in
+  the thread's scratch (sizes public) and hashes it in one call.
+- bigmod (task #1578): cpu.hw is tested once a product or square instead
+  of once a row; mac_row_gen is the same portable row, the ADX kernel
+  still the same; no change to the arithmetic, only where the feature
+  test sits.
+- The json and base64 files in the hash are crypto's decoding
+  dependencies (keys through JSON): their changes are decoder fixes
+  covered by std/json's evidence (tasks #1917 and #1918); no crypto path
+  changed.
+
+- Constant time (section 3): the changed code adds no branch or memory
+  index on a secret, and the private operation it calls (private_op over
+  bigmod, DIT masked) is the one bfaaaed19's dudect rows measured; the
+  signing entry points share it. No new timing run was needed for these
+  changes; the rows stand.
+
+Result: pass. The RSA encryption and decryption part is unchanged in this
+window (rsa.xo has no change since 2687f4966) and its review, sign-off
+and dudect rows stand; the new Signer surface and the performance changes
+above add no finding.

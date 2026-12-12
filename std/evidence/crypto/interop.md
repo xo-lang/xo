@@ -1,12 +1,12 @@
 kind: interop
 module: crypto
 result: pass
-commit: a977dbc47
-source: ceb0a5a86d0b402d9349c3cee38a244eb4fd5277d0935c331e677c2fbe5dc2ed
-date: 2026-12-06
-host: linux/arm64 host 2
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" crypto
-measure: Go's crypto/rsa go1.26.11 through internal/goref: 300 generated cases of each of 1 reference properties (std/crypto's RSA decryption is Go's crypto/rsa), every answer matched, 6s
+commit: 02975987d
+source: 9b29c2c3c2b58f1f3eabc804f5ac8ff51272dd5f8e7b77ea60e961fae032c846
+date: 2026-12-11
+host: linux/arm64 host 4
+command: go run ./scripts/stdproven interop -host "linux/arm64 host 4" crypto
+measure: Go's crypto/rsa go1.26.11 through internal/goref: 300 generated cases of each of 1 reference properties (std/crypto's RSA decryption is Go's crypto/rsa), every answer matched, 9s
 
 Interop evidence (decision 0769): std/evidence/crypto/interop/run.sh, the last 40 lines of its output.
 
