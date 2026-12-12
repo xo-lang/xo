@@ -1246,10 +1246,22 @@ fn save_corpus(os: Os, t: TestInfo, cs: List[Int], wants: List[Str]) -> Str {
   for w in wants {
     body = "${body}${w}\n"
   }
-  match os.fs.write("${corpus_base(t)}/${rel}", body.bytes()) {
+  let saved = match os.fs.write("${corpus_base(t)}/${rel}", body.bytes()) {
     Ok(_) => "saved to ${rel}: plain `xo test` replays it"
     Err(e) => "the input could not be saved to ${rel}: ${e}"
   }
+  "${saved}\n${choices_line(text)}"
+}
+
+/// The failing case's choices in the log, so a run whose files are gone
+/// (an offload host prunes its work directory, task #2035: ds-3's
+/// websocket seed 402 left only "(29 choices drawn)") can still be
+/// replayed: the corpus file is "xo fuzz v1", then this line's choices.
+fn choices_line(text: Str) -> Str {
+  if text.len() > 16384 {
+    return "its choices: ${text.len()} bytes, too long for the log (the saved file has them)"
+  }
+  "its choices (a corpus file is \"xo fuzz v1\" then this line): ${text}"
 }
 
 /// std/rt's CorpusDir: property test name's corpus directory relative to

@@ -33,7 +33,11 @@ func TestPropertyFuzz(t *testing.T) {
 			t.Errorf("%s: exit %d, want 1\n%s", be, code, out)
 		}
 		for _, w := range []string{"--- FAIL: fuzz big (main.xo:3:1, seed 1)\n    property failed on case ", "    g = testing.Gen\n    (1 choices drawn)\n    fault: big 50000 at main.xo:6:5\n", // a traceback follows the fault
-			"    saved to " + rel + ": plain `xo test` replays it\n", "FAIL: 0 passed, 1 failed, 0 skipped\n"} {
+			"    saved to " + rel + ": plain `xo test` replays it\n",
+			// task #2035: the choices are in the log too, for a host
+			// that prunes the saved file with its work directory
+			"    its choices (a corpus file is \"xo fuzz v1\" then this line): 50000\n",
+			"FAIL: 0 passed, 1 failed, 0 skipped\n"} {
 			if !strings.Contains(out, w) {
 				t.Errorf("%s: no %q in\n%s", be, w, out)
 			}

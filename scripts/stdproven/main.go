@@ -517,6 +517,18 @@ func readHeader(path string) (header, error) {
 // killedUnchecked reports a fuzz seed's go test output whose xo test was
 // killed by a signal with no case passed or failed (runFuzzDir's line
 // "xo test --backend=B: signal: killed; 0 passed, 0 failed").
+// infraError names the host's failure in a run's output (a port or file
+// the system had none of), or is "": such a seed proves nothing about the
+// property either way (task #2035).
+func infraError(out string) string {
+	for _, w := range []string{"address already in use", "cannot assign requested address", "too many open files", "no space left on device"} {
+		if strings.Contains(strings.ToLower(out), w) {
+			return w
+		}
+	}
+	return ""
+}
+
 func killedUnchecked(out string) bool {
 	return strings.Contains(out, ": signal: killed; 0 passed, 0 failed")
 }
@@ -859,6 +871,12 @@ func (f fuzzRun) loop(st *fuzzState) error {
 				tail := string(b)
 				if len(tail) > 20000 {
 					tail = tail[len(tail)-20000:]
+				}
+				if why := infraError(string(b)); why != "" {
+					// the host, not the property (task #2035: websocket seed 402
+					// on host 2 bound no port, "address already in use", and
+					// read as the property's failure)
+					return fmt.Errorf("%s seed %d (%d cases on %s): an infrastructure failure on the host, not the property's (%s), after %d cases: %v\n%s", h.test, st.seed, seedCases(h, f.batch), f.backends, why, st.ran[h.test], err, tail)
 				}
 				return fmt.Errorf("%s seed %d (%d cases on %s) failed after %d cases: %v\n%s", h.test, st.seed, seedCases(h, f.batch), f.backends, st.ran[h.test], err, tail)
 			}

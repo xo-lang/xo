@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed (`xo test --fuzz`, task #2035): a failing case's report prints its choices after the "saved to" line (`its choices (a corpus file is "xo fuzz v1" then this line): ...`), so a run whose saved file is gone can still be replayed.
 - Fixed (xo replay, std/tls): replaying a recording of an HTTPS or HTTP/2 client stopped with exit 3 ("task 1 calls tls.in() ... which never comes") since the per-connection lock of task #2007; the replay now lets the lock go around a recorded read as the recording did.
 - Fixed (std/dns, Windows, task #2016): `localhost` resolves when the hosts file has no localhost line, as Windows' default one has none (its lines are comments); lookup_host, lookup_cname and lookup_addr asked the DNS server for it.
 - Fixed (LLVM backend, task #1853; since v0.46.0, ed685dd2ff): a copy of a `var` struct parameter of 4096 bytes or more, taken right after a field write and kept while the parameter changed (`let snap = b` captured by tasks, then `b` updated), was written at its later use from the parameter's memory as it was then; dropping it released the parameter's current lists, a use after free that crashed xo built by LLVM (SIGBUS or SIGSEGV in `declare_exports`, or a corrupted free list). The copy now reads the parts it was built from only where they are unchanged.

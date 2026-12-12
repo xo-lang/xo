@@ -1126,3 +1126,18 @@ func TestStressLowWork(t *testing.T) {
 		t.Errorf("another host's prev counted: %q", got)
 	}
 }
+
+// TestInfraError: a seed the host failed (no port, no file descriptor, no
+// disk) says so, not that the property failed (task #2035).
+func TestInfraError(t *testing.T) {
+	for _, c := range []struct{ out, want string }{
+		{"--- FAIL: client reads the messages gorilla's does\n    listen: bind: Address already in use\n", "address already in use"},
+		{"dial tcp 127.0.0.1:0: connect: cannot assign requested address", "cannot assign requested address"},
+		{"open x: too many open files", "too many open files"},
+		{"--- FAIL: a property\n    property failed on case 3 with\n", ""},
+	} {
+		if got := infraError(c.out); got != c.want {
+			t.Errorf("infraError(%q) = %q, want %q", c.out, got, c.want)
+		}
+	}
+}
