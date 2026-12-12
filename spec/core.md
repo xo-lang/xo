@@ -2887,6 +2887,14 @@ never depend on it, but the time does:
   literals (`g[0]`, `g[1]`), keep them apart. Copy one into a temporary
   first. With aliasing ruled out, passing by reference (the Go backend)
   and copying in and out (the native backends) give one result.
+- **A `var` argument has the parameter's type** (task #2092). The callee
+  may store any value of a `var` parameter's type, which is written back
+  to the caller's place, so the implicit conversions of 2.10 (a value to
+  an interface it implements, Some wrapping) do not apply to a `var`
+  argument: `use_it(disk)` with `var disk = MemDisk{...}` and
+  `fn use_it(var d: Backend)` is `XO0543`. Declare the place with the
+  parameter's type (`var disk: Backend = ...`), take the parameter by
+  value, or take it through a bound (`fn use_it[T: Backend](var d: T)`).
 
 ### 5.3 Move only buffers
 
@@ -4422,6 +4430,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0540` | warning | checker | a `Mutex.with` closure writes its `var` value, then a path returns `Err`, which undoes the write (core 5.4) |
 | `XO0541` | warning | vet | a slice of a `raw.bytes_buf` buffer that a loop reads into again is kept past the iteration (pushed, stored outside the loop, returned) without `.clone()`: the next read changes it (decision 0330 views) |
 | `XO0542` | warning | vet | `x ?? lit <op> z`: an operator binding tighter than `??` after a literal default applies only to the default (`x ?? (lit <op> z)`); `(x ?? lit) <op> z` is likely meant (core 15 precedence) |
+| `XO0543` | error | checker | an argument of a `var` parameter needs an implicit conversion (a value to an interface, Some wrapping): the place must have the parameter's type (core 5.2) |
 | `XO0601` | error | checker | name does not resolve (core 4.3) |
 | `XO0602` | error | checker | import path does not yield a valid local name (core 4.1) |
 | `XO0603` | error | checker | name declared twice in one scope, or a predeclared name redefined (core 3.1, 1.4) |

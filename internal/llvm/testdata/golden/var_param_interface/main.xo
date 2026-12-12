@@ -1,0 +1,50 @@
+// The forms XO0543 points to (task #2092): a `var` parameter of an
+// interface type takes a place of that type, and a generic bound keeps
+// the concrete type; each write is seen by the caller.
+interface Backend {
+  fn size(self) -> Int
+}
+
+struct MemDisk {
+  n: Int
+}
+
+fn (d: MemDisk) size() -> Int {
+  d.n
+}
+
+struct BigDisk {
+  n: Int
+}
+
+fn (d: BigDisk) size() -> Int {
+  d.n * 1000
+}
+
+fn swap_in(var d: Backend) -> Int {
+  let before = d.size()
+  d = BigDisk{n: before}
+  before
+}
+
+fn grow[T: Backend](var d: T, var seen: List[Int]) {
+  seen.push(d.size())
+}
+
+fn clear(var n: Int?) {
+  n = None
+}
+
+fn main(os: Os) {
+  var b: Backend = MemDisk{n: 7}
+  let was = swap_in(b)
+  os.stdio.println("${was} ${b.size()}")
+  var disk = MemDisk{n: 3}
+  var seen: List[Int] = []
+  grow(disk, seen)
+  grow(b, seen)
+  os.stdio.println("${seen}")
+  var o: Int? = Some(4)
+  clear(o)
+  os.stdio.println("${o ?? -1}")
+}

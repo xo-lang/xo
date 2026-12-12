@@ -1735,6 +1735,8 @@ fn (var c: Checker) check_args(params: List[ParamInfo], call: Expr, fname: Str, 
       }
       if i == 0 && ref_fo >= 0 && c.objs[ref_fo].module == c.prelude && c.display_name(ref_fo) == "List.get" {
         c.check_index(e)
+      } else if params[i].is_var && !is_lit {
+        c.var_arg(e, params[i].ty, text(params[i].name))
       } else {
         c.check_ty(e, params[i].ty)
       }
@@ -1764,6 +1766,30 @@ fn (var c: Checker) check_args(params: List[ParamInfo], call: Expr, fname: Str, 
     }
   }
   c.check_var_aliases(var_args)
+}
+
+/// An argument e of a `var` parameter of type t (in out, core 3.2 and
+/// 5.2): the callee may store any value of t into it, which is written
+/// back to the caller's place, so the place must have t itself. An
+/// implicit conversion (core 2.10: a value to an interface, Some
+/// wrapping) is XO0543: it type-checked as an argument and then failed
+/// the SSA check (XO1510), the place's MemDisk passed as a Backend
+/// (task #2092). Any other mismatch is the usual XO0401.
+fn (var c: Checker) var_arg(e: Expr, t: Int, pname: Str) {
+  let g = c.infer(e, t)
+  let sp = parser.expr_span(e)
+  let src = c.resolve(g)
+  let dst = c.resolve(t)
+  if !c.is_bad(src) && !c.is_bad(dst) && !c.is_never(src) && c.tys[src].kind != TyKind.Var && c.tys[dst].kind != TyKind.Var {
+    let to_iface = c.is_interface(dst) && !c.is_interface(src)
+    let to_some = c.option_elem(dst) >= 0 && c.option_elem(src) < 0
+    if (to_iface || to_some) && c.assignable(src, dst, sp) {
+      let d = c.error("XO0543", sp, "a `var` parameter takes a place of its own type: `${c.show(src)}` is passed to `var` parameter `${pname}` of type `${c.show(dst)}`, and the callee may store any `${c.show(dst)}` into it (core 5.2)")
+      c.note(d, if to_iface { "declare the variable as `${c.show(dst)}` (`var x: ${c.show(dst)} = ...`), or take the parameter by value or as a generic `[T: ${c.show(dst)}](var x: T)`" } else { "declare the variable as `${c.show(dst)}`, or take the parameter by value" })
+      return
+    }
+  }
+  c.coerce_to(g, want(t), sp, [e])
 }
 
 /// A call of a value of function type.

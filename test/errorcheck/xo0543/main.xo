@@ -1,0 +1,41 @@
+// XO0543: a `var` parameter takes a place of its own type (core 5.2):
+// an argument that needs an implicit conversion (a value to an
+// interface, Some wrapping) is refused. It type-checked and then failed
+// the SSA check, XO1510 (task #2092). A place of the parameter's type
+// and a generic bound are accepted.
+
+interface Backend {
+  fn size(self) -> Int
+}
+
+struct MemDisk {
+  n: Int
+}
+
+fn (d: MemDisk) size() -> Int {
+  d.n
+}
+
+fn use_it(var d: Backend) -> Int {
+  d.size()
+}
+
+fn use_generic[T: Backend](var d: T) -> Int {
+  d.size()
+}
+
+fn clear(var n: Int?) {
+  n = None
+}
+
+fn main(os: Os) {
+  var disk = MemDisk{n: 7}
+  var b: Backend = MemDisk{n: 8}
+  var k = 3
+  var o: Int? = Some(4)
+  os.stdio.println("${use_it(disk)}") // ERROR XO0543 "`MemDisk` is passed to `var` parameter `d` of type `Backend`"
+  os.stdio.println("${use_it(b)} ${use_generic(disk)}")
+  clear(k) // ERROR XO0543 "`Int` is passed to `var` parameter `n`"
+  clear(o)
+  os.stdio.println("${k} ${o ?? 0}")
+}
