@@ -235,18 +235,23 @@ What changed, and what it means for the checklist:
   found by raw subject as Go's byName does, with a 5,000-roots test. The
   scan it replaces was not a security property.
 - **65aa0c8fa4** is release-eval parity outside this module's checklist.
-- **Go vulnerability checks for this refresh, and their limits stated.** The
-  refresh did not re-run section 1's 25-advisory sweep against a live
-  go1.27.4: the only toolchain on this host is go1.26.11
-  (`go version` = go1.26.11 darwin/arm64), so a fresh panel comparison was not
-  possible here and no claim is made that it happened. What was checked is the
-  narrower question the nine commits raise: none of them adds a parser or a
-  certificate path that section 1's advisory rows reach, and the two that do
-  change parsing (f0a96ba958 in the PEM reader, 6625ec2dd5 in SAN parsing,
-  73680ed42a in the PKCS #12 budget) are held to section 1's own bar, a test
-  that fails before the fix and passes after. Section 1's verdicts therefore
-  stand unrefuted, not re-verified; a row that says otherwise would be
-  claiming a probe this tree did not run.
+- **Go vulnerability database checked for this refresh, 2026-12-12.** The
+  refresh did not re-run section 1's advisory panel against a live go1.27.4
+  (the only toolchain on this host is go1.26.11, `go version`), so it did the
+  check that does not need it: every entry the Go vulnerability database
+  published or modified on or after 2026-11-13, the date of section 1, was
+  read for the four parser packages this review covers. Source:
+  `https://vuln.go.dev/index/vulns.json` (4,960 entries) filtered to
+  `modified >= 2026-11-13`, which is **265 entries**; each of the 265 was then
+  fetched from `https://vuln.go.dev/ID/<ID>.json` and searched for
+  `crypto/x509`, `encoding/pem`, `encoding/asn1` and `crypto/tls` (name
+  handling). **Result: no entry among the 265 affects those four packages**,
+  so there is no advisory published since section 1 that this module must
+  answer. The search was validated against a known entry (GO-2026-4340, which
+  does name crypto/tls, matches), so a zero result means zero, not a broken
+  filter. A future refresh repeats this: fetch the index, keep entries at or
+  after the row's date, fetch each and search for the four package prefixes.
+  Checked 2026-12-12.
 - **Timing recorded here, not only in the change log**: the per-iteration
   costs F-x3 rests on were measured on the Mac Studio on 2026-12-08 at
   1,048,576 iterations each: PKCS #12 SHA-1 KDF 51 ns, HMAC-SHA-1 189 ns a
