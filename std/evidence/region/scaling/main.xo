@@ -37,11 +37,16 @@ fn run(fs: Fs, path: Str, name: Str, n: Int) -> Int uses fs.read {
   let r = region.map(fs, path).or_fault(name)
   var s = 0
   if name == "u32_scan" {
-    // offset 1: every read is unaligned, and some straddle two pieces
-    var i = 1
-    while i + 4 <= n {
-      s = s ^ r.u32_le(i)
-      i += 4
+    // offset 1: every read is unaligned, and some straddle two pieces;
+    // three passes: one took 6.95 ms at n on linux/arm64 host 2, under the
+    // check's 10 ms (2026-12-12, task #2017), and a larger n would take
+    // 10n's 764 MB past 1.5 GB
+    for _ in 0..3 {
+      var i = 1
+      while i + 4 <= n {
+        s = s ^ r.u32_le(i)
+        i += 4
+      }
     }
     return s & 0xffff
   }

@@ -1,9 +1,9 @@
 kind: review
 module: region
 result: pass
-commit: be43f0da1
-source: a1d1953c94582945521cfaeac2844c88886686d80822c1f6795fa16970b11f22
-date: 2026-12-01
+commit: 5bc100489d
+source: 996b3073caa15476768239b7e94ea6ed249355fa69fb07a1251748574a37d9e1
+date: 2026-12-11
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 and linux/amd64 (fuzz, stress)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: no Go package (the class read: Go's syscall.Mmap and golang.org/x/exp/mmap users, mapped files changed under a reader); inputs a peer controls are offsets and lengths a format reader takes from a file (std/safetensors, std/gguf), each checked against the region before any read; 0 defects found (2 notes: an offset and length summing past Int fault with Int's overflow rather than Region's message, both faults; the u8 doc comment sat above view, moved); 1 bound documented (G1: the file must not be truncated or changed while a Region is alive, read_mapped's rule); every read outside a region is a documented fault, a caller contract; 0 insecure defaults
@@ -116,3 +116,32 @@ Read against the checklist:
 
 Sections 1 to 5 above stand as written at be43f0da1. Read by Xo Lang 2 (task
 #1072).
+
+## Refresh 2026-12-11
+
+Since be43f0da1 std/region.xo changed in two commits, both fast paths of
+the readers; read against the checklist by Xo Lang 2 (task #2017):
+
+- 4d15c866ba (task #1888): the bounds tests are `i <= r.size.wrapping_sub(n)`
+  and the address `r.base.wrapping_add(i)`. Int is signed, so for a region
+  shorter than n the bound is negative and `i >= 0` fails: the read goes to
+  the checked path and faults as before. The address cannot wrap: i is
+  below size, and base + size is an offset in the mapped file.
+- 96931dab3f (task #1950): a Region keeps `head`, its bytes from base to the
+  end of base's piece, at most size of them (head_of: `end` is the smaller
+  of the piece's end and `o + size`). The accessors read there when
+  `i <= head.len() - n`, so a read through head lies inside the region by
+  construction and never shows a byte past it; a slice computes its head
+  after `r.check`, so no head is built for a slice outside its parent.
+  head's indexing stays bounds checked by Bytes. Every other read goes to
+  the `_far` twin, the pre-#1950 code, with the same fault text.
+- Fault behaviour (section 4), constant time and defaults (sections 3 and
+  5): unchanged; no secret, no default changed.
+- Values: region_test.xo's property "a region reads the file's values as
+  encoding/binary does" reads every accessor at random offsets of slices
+  against Go's encoding/binary (the head path, files under one piece), and
+  the golden region_cross_piece still reads every accessor across the
+  piece boundary on the whole region and a slice (the `_far` path, and a
+  head that ends at the boundary).
+
+0 defects found. Sections 1 to 5 stand as written at be43f0da1.

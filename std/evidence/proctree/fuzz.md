@@ -1,9 +1,9 @@
 kind: fuzz
 module: proctree
 result: pass
-commit: 409a73f8649a581778559accebab61c9341fa1db
-source: 3d331e41d79645336bf604dfcb14f97948bc5a63aac6575949444e07b702c59d
-date: 2026-12-05
+commit: 5bc100489d2efded9aa088a2e5a7876f005b2744
+source: 0ec21178f72227ffd8f0f95e774d4b471ca2cb5f8f5f53d5c95eae569f68764e
+date: 2026-12-11
 host: darwin/arm64 (macOS 27.2.0)
 command: sh scripts/evidence-proctree.sh fuzz 2 21
 measure: std/proctree_test.xo 5000 cases per seed on arm64,llvm, seeds 2 to 21, 0 mismatches
