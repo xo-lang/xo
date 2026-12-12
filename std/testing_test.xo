@@ -6480,7 +6480,8 @@ test "a deep nest builds in linear time (scaling guard: nest)" uses clock {
     }
     Ok(v)
   })
-  same((g.ok() ?? 99.0) < 24.0, "hostile_nest grows linearly (task #1976)")
+  let ratio = g.ok() ?? 99.0
+  same(ratio < 24.0, "hostile_nest grows linearly (task #1976): the time ratio of n to n / 8 is ${ratio}, want under 24")
 }
 
 test "growth runs a size too short to time again and again, at the same size (task #1976)" uses clock {

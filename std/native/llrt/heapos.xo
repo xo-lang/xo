@@ -612,12 +612,23 @@ pub fn keeps(k: Int, bytes: Int, size: Int, mapped: Int, peak: Int, want: Bool) 
 fn wanted(t: Int, size: Int) -> Bool {
   for i in 0..WANT_N {
     let n = rt.mem_load(t, CACHE_WANT + 8 * i, 8)
-    if n > 0 && size >= n && size <= n.wrapping_shl(2) {
+    if n > 0 && size >= n && size <= fit_most(n) {
       return true
     }
   }
   false
 }
+
+/// The largest mapping a request of need bytes takes from the cache: four
+/// times need rounded up to GRAIN, since large_resize and remap_grow map a
+/// growing block with four times its room, rounded so. take used it since
+/// json10kx20 (2026-11-06); wanted did not (task #2021): the 8 MB join of
+/// "[".repeat(n) + "]".repeat(n) at n = 4,000,000 grew by mremap into
+/// 32,047,104 bytes, past four times its need's 32,000,064, so keep found
+/// it unwanted and unmapped it, and each round mapped and faulted in its
+/// pages again (8 unmaps of 240 MB in 8 rounds on linux/amd64; std/testing's
+/// nest scaling guard measured 107 to 140 under --check=free).
+fn fit_most(need: Int) -> Int { need.wrapping_shl(2).wrapping_add(GRAIN - 1) & (0 - GRAIN) }
 
 /// The large block cache's mappings and the bytes they hold (diagnostics).
 pub fn cache_count() -> Int {
@@ -691,7 +702,7 @@ fn take(need: Int) -> Int {
   // is 4,194,048), so each json10kx20 round mapped a new 4 MiB and the old
   // one stayed (on amd64 past the quarter bound, decision 0492) until the
   // cache held CACHE_N of them (16 mappings, 39 MB)
-  let most = need.wrapping_shl(2).wrapping_add(GRAIN - 1) & (0 - GRAIN)
+  let most = fit_most(need)
   while k > 0 {
     k = k.wrapping_sub(1)
     let at = (24).wrapping_add(k.wrapping_shl(3))

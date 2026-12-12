@@ -35,6 +35,23 @@ test "a block grown past 1 MiB reuses the mapping its last growth made" {
   release(held - 8)
 }
 
+test "a mapping a growth made for a recent need is wanted, as take would take it" {
+  // task #2021: remap_grow maps 4 n + 16 rounded up to GRAIN; wanted's
+  // unrounded bound (4 times the need) refused it, so keep unmapped the
+  // 8 MB join of each round of a nest and the next round faulted it in
+  let t = map_os(GRAIN)
+  let need = 8000016
+  rt.mem_store(t, CACHE_WANT, need, 8)
+  let grown = (4 * 8000000 + 16 + GRAIN - 1) & (0 - GRAIN)
+  expect(grown == 32047104)
+  expect(wanted(t, grown))
+  expect(grown <= fit_most(need))
+  // past the bound, and below the need: not wanted
+  expect(!wanted(t, fit_most(need) + GRAIN))
+  expect(!wanted(t, need - 1))
+  unmap_os(t, GRAIN)
+}
+
 test "a large block grown past its mapping moves its pages on linux, not a copy" {
   // task #1075: large_resize mapped a new block, copied, then released the
   // old one, so the old and new blocks were both counted (and resident):
