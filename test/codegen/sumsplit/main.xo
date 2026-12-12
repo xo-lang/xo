@@ -1,0 +1,35 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): bench/perf/simd's
+// main keeps its Float32 sum in a register on linux/amd64 (task #2067).
+// x86-64 loop_split kept a split only when the code away from the split
+// loops cost no more in stack slots (task #1927); after task #1938 the
+// split of main cost 2.1 more there (two depth-0 slot operands and one
+// cold), so the whole split went, and the 1M-trip sum loop stored its
+// accumulator to a slot and read it back each trip: add 31.2 ms against
+// Go's 14.2 on the amd64 host (2.2x; 15.3 before). A split that at least
+// halves its loops' slot operands for more than it costs is kept.
+use std/simd
+
+const N = 1048576
+
+fn main(os: Os) uses stdio, env {
+  let reps = Int.parse(os.env.get("KSCALE") ?? "") ?? 8
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..N {
+    xs.push(Float32(Float(i % 251) * 0.25 - 31.0))
+    ys.push(Float32(Float(i % 97) * 0.125 - 6.0))
+  }
+  let va = packed_bytes(xs).view[Float32]()
+  let vb = packed_bytes(ys).view[Float32]()
+  var acc = Float32(0.0)
+  for _ in 0..reps {
+    let r = simd.add_f32(va, vb)
+    // func main
+    // the sum's add writes a register that is not stored to a slot next
+    // amd64@linux: "addss %xmm[0-9]+, %xmm[0-9]+" -"addss %xmm[0-9]+, %xmm[0-9]+\n\tmovsd %xmm[0-9]+, [0-9]+\(%rsp\)"
+    for i in 0..N {
+      acc += r.at(i)
+    }
+  }
+  os.stdio.println("${Int(Float(acc) * 8.0)}")
+}

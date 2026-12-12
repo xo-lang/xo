@@ -222,6 +222,7 @@ fn (var g: G) function(fi: Int) {
       let fedge0 = g.fedge
       g.split_made = []
       g.split_near = []
+      g.split_in = []
       g.split_ban = {}
       var split = g.loop_split(first)
       if split {
@@ -254,6 +255,7 @@ fn (var g: G) function(fi: Int) {
           g.fedge = fedge0
           g.split_made = []
           g.split_near = []
+          g.split_in = []
           g.split_ban = ban
           split = g.loop_split(first)
           if split {
@@ -268,7 +270,15 @@ fn (var g: G) function(fi: Int) {
       // split, 1.5% more instructions)
       if split {
         let lim = a.blocks.len()
-        if x86_alloc_cost(g.blocks, g.hot + g.cold, g.loc, g.split_near, lim) > x86_alloc_cost(a.blocks, a.hot + a.cold, first.loc, g.split_near, lim) {
+        let (out1, in1, edge1) = x86_alloc_cost(g.blocks, g.hot + g.cold, g.loc, g.split_near, g.split_in, lim)
+        let (out0, in0, _) = x86_alloc_cost(a.blocks, a.hot + a.cold, first.loc, g.split_near, g.split_in, lim)
+        // task #2067: or the split at least halves the slot operands in
+        // its loops, and that gain is more than its edge blocks and the
+        // code away from the loops cost (bench/perf/simd's Float32 sum:
+        // 2104 to 64 in the loop for 2.1 more away; list_sort[netip.Addr],
+        // 32256 to 29696 for 1600 in edges and 64 away, stays unsplit)
+        let halves = in1 * 2.0 <= in0 && (out1 - out0) + edge1 < in0 - in1
+        if out1 > out0 && !halves {
           split = false
         }
       }

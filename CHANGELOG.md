@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (x86-64 code generation, task #2067; since de7384b284, 2026-12-10): a function whose loop split cost a few stack slot operands away from its loops lost every split, so a hot loop could keep its accumulator in a slot (std/simd's bench sum 2x slower on linux/amd64); a split that at least halves its loops' slot operands for more than it costs elsewhere is kept.
 - Fixed (std/mmap, `Fs.read_mapped`, task #2062): a mapped file whose header slot sat 2 GiB or more below it faulted with an integer overflow (seen under XO_HEAP_GUARD on linux/arm64).
 - Fixed (xo refs and xo def, task #2058): a miss on a value's member (`xo refs c.rin`) hints at the fields and methods of that name, each named so it answers alone (`tls12.Client.rin, tls13.Client.rin`), not `Client.rin`, which named two.
 - Fixed (std/testing, task #2050): `testing.growth` runs up to 8 rounds while a round is over its limit (3 before), keeping the fastest time of each size, so a scaling guard on a host loaded through 3 rounds no longer fails a linear function.

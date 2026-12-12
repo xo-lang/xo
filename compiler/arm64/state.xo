@@ -502,6 +502,9 @@ struct G {
   /// the blocks of the loops loop_split split on x86-64 and their
   /// neighbors (the blocks on their edges): x86_alloc_cost leaves them out
   split_near: List[Bool] = []
+  /// the blocks of those loops alone: x86_alloc_cost counts them in both
+  /// allocations (task #2067)
+  split_in: List[Bool] = []
   fl: List[Bool] = []
   pro: Int = -1
   /// per block: 1 a save block, 2 a restore block, 0 neither; and
@@ -744,6 +747,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.split_made = []
   g.split_ban = {}
   g.split_near = []
+  g.split_in = []
   g.fl = []
   g.pro = -1
   g.fedge = []

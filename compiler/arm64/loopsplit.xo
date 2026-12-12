@@ -45,25 +45,50 @@ fn (g: G) split_min_live() -> Int {
 }
 
 /// An x86 allocation's cost for loop_split to compare (task #1927): per
-/// block of blocks (in order, below lim) that is not near a split loop,
-/// weighted by its loop depth as regalloc weighs uses (cold code 0.1),
-/// its operands in stack slots under loc (each a memory access: an
-/// operand or a reload at emit). A split frees registers in its loop but
-/// allocates the whole function again: the five callee saved registers
-/// then went elsewhere, and prelude list_sort[netip.Addr] kept insertion
-/// sort's index and an element word in slots in a loop it did not split
-/// (its compare calls memcmp), 6.1M more instructions for 20 sorts of
-/// 20,000 Addrs than unsplit. The split loops, their edge blocks and the
-/// blocks on their edges are left out: the depth weights give a loop's
-/// rare call path (codegen loopsplit work_rare) its hot path's weight.
-fn x86_alloc_cost(blocks: List[MBlock], order: List[Int], loc: List[Loc], near: List[Bool], lim: Int) -> Float {
-  var cost = 0.0
+/// block of blocks in order, weighted by its loop depth as regalloc weighs
+/// uses (cold code 0.1), its operands in stack slots under loc (each a
+/// memory access: an operand or a reload at emit). A split frees
+/// registers in its loop but allocates the whole function again: the five
+/// callee saved registers then went elsewhere, and prelude
+/// list_sort[netip.Addr] kept insertion sort's index and an element word
+/// in slots in a loop it did not split (its compare calls memcmp), 6.1M
+/// more instructions for 20 sorts of 20,000 Addrs than unsplit.
+/// Returned in three parts: the code away from the split loops, the
+/// loops' own blocks (inb), and the edge blocks a split added (at lim and
+/// past it, in the split allocation only) at the depth they run at, so
+/// that what a split gains in its loops weighs against what it costs
+/// (task #2067: on the first part alone, bench/perf/simd's 1M-trip
+/// Float32 sum lost its split for 2.1 more away from the loop, and its
+/// accumulator went through a slot each trip: 2x slower on linux/amd64).
+/// The blocks on the loops' edges outside them (near, not inb) are left
+/// out: the depth weights give a loop's rare call path (codegen loopsplit
+/// work_rare) its hot path's weight.
+fn x86_alloc_cost(blocks: List[MBlock], order: List[Int], loc: List[Loc], near: List[Bool], inb: List[Bool], lim: Int) -> (Float, Float, Float) {
+  var away = 0.0
+  var inside = 0.0
+  var edge = 0.0
   for b in order {
-    if b >= lim || (b < near.len() && near[b]) {
+    let blk = blocks[b]
+    var depth = blk.depth
+    if b >= lim {
+      // an edge block: the depth of the block it jumps to, one less when
+      // that is inside a split loop (an entry edge)
+      let k = blk.insts.len() - 1
+      if k < 0 || blk.insts[k].kind != K_JUMP || blk.insts[k].targets.is_empty() {
+        continue
+      }
+      let t = blk.insts[k].targets[0]
+      if t < 0 || t >= blocks.len() {
+        continue
+      }
+      depth = blocks[t].depth
+      if t < inb.len() && inb[t] && depth > 0 {
+        depth -= 1
+      }
+    } else if b < near.len() && near[b] && !(b < inb.len() && inb[b]) {
       continue
     }
-    let blk = blocks[b]
-    var wt = pow8(imin(blk.depth, 6))
+    var wt = pow8(imin(depth, 6))
     if blk.cold {
       wt = 0.1
     }
@@ -80,9 +105,16 @@ fn x86_alloc_cost(blocks: List[MBlock], order: List[Int], loc: List[Loc], near: 
         }
       }
     }
-    cost = cost + wt * Float(n)
+    let c = wt * Float(n)
+    if b >= lim {
+      edge = edge + c
+    } else if b < inb.len() && inb[b] {
+      inside = inside + c
+    } else {
+      away = away + c
+    }
   }
-  cost
+  (away, inside, edge)
 }
 
 /// The key of value v split in the loop of header h (G.split_made,
@@ -482,6 +514,7 @@ fn (var g: G) split_loop(body: List[Bool], h: Int, first: SplitFirst, var sl: Sp
   for b in 0..body.len() {
     if body[b] {
       g.split_near = mark_block(g.split_near, b)
+      g.split_in = mark_block(g.split_in, b)
     }
   }
   for e in edges {
