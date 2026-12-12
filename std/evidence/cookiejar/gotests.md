@@ -1,9 +1,9 @@
 kind: gotests
 module: cookiejar
 result: pass
-commit: 02975987d
-source: 095a3aae77ad4034cbc72fb56c06703048585494cda2e8cec6924a433be91268
-date: 2026-12-11
+commit: 6bcf35c6d
+source: a4a6fd9c5439782ba24889ae431b2f8fcbd35c85fc05c8bd434442c77e748b13
+date: 2026-12-12
 host: linux/arm64 host 3
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64 host 3" cookiejar
 measure: 73 cases from 6 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 3 elements skipped (inputs not literals)
@@ -17,5 +17,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - net/http/cookiejar jar_test.go chromiumDeletionTests (jar): 6 cases, 2 skipped
 - net/http/cookiejar jar_test.go domainHandlingTests (jar): 11 cases, 0 skipped
 
-- arm64: 73 cases, 0 mismatches, 2ms
+- arm64: 73 cases, 0 mismatches, 1ms
 - llvm: 73 cases, 0 mismatches, 2ms
