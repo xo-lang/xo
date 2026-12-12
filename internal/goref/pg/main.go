@@ -89,19 +89,30 @@ func xoFloat(f float64) string {
 	return s
 }
 
-func iso(s string, utc bool) (time.Time, bool) {
-	t := strings.Replace(s, " ", "T", 1)
-	if utc {
-		t += "Z"
-	} else if i := strings.LastIndexAny(t, "+-"); i > 10 {
-		if len(t)-i == 3 {
-			t += ":00"
+// pgTime is a timestamp's (1114) or timestamptz's (1184) text read
+// through pgtype's public Scan, as pgconn's callers read it: its grammar,
+// offsets with seconds or past 24 hours (parseOffset), microseconds
+// rounded half to even. Xo's Time is int64 nanoseconds from 1970: a time
+// outside it, or infinity, is Text in std/sql (spec/std.md 10.9;
+// TestPgTimePastTime). Before task #2017 a hand parse (time.Parse
+// RFC 3339) printed +00:00:12 and -48 as Text.
+func pgTime(oid uint32, s string) (time.Time, bool) {
+	var x time.Time
+	m := pgtype.NewMap()
+	if oid == 1184 {
+		var v pgtype.Timestamptz
+		if err := m.Scan(pgtype.TimestamptzOID, pgtype.TextFormatCode, []byte(s), &v); err != nil || !v.Valid || v.InfinityModifier != pgtype.Finite {
+			return time.Time{}, false
 		}
+		x = v.Time
+	} else {
+		var v pgtype.Timestamp
+		if err := m.Scan(pgtype.TimestampOID, pgtype.TextFormatCode, []byte(s), &v); err != nil || !v.Valid || v.InfinityModifier != pgtype.Finite {
+			return time.Time{}, false
+		}
+		x = v.Time
 	}
-	x, err := time.Parse(time.RFC3339Nano, t)
-	// Xo's Time is int64 nanoseconds from 1970: a time outside it is
-	// Text in std/sql (spec/std.md 10.9; TestPgTimePastTime)
-	if err != nil || x.Before(time.Unix(0, math.MinInt64)) || x.After(time.Unix(0, math.MaxInt64)) {
+	if x.Before(time.Unix(0, math.MinInt64)) || x.After(time.Unix(0, math.MaxInt64)) {
 		return time.Time{}, false
 	}
 	return x, true
@@ -128,7 +139,7 @@ func val(oid uint32, s string) string {
 	case 114, 3802:
 		return "JsonText(s: " + q(s) + ")"
 	case 1184, 1114:
-		if t, ok := iso(s, oid == 1114); ok {
+		if t, ok := pgTime(oid, s); ok {
 			return "At(t: " + t.UTC().Format(time.RFC3339Nano) + ")"
 		}
 	}

@@ -1,3 +1,14 @@
+## 2026-12-11: fix: Postgres timestamptz text follows pgtype's grammar both ways (task #2017)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2017 (batch 13 fuzz of std/sql: the drawn-result property, seeds 202 and 203, once its Go reference read times through pgtype's Scan)
+- Go reference: github.com/jackc/pgx/v5 v5.11.0 pgtype (Timestamptz text scan and encode, parseOffset)
+- Fixed: a timestamptz value with a T between date and time, or a lower case z, read as a time; pgtype refuses both, so it is now Text, as for timestamp. A timestamptz parameter is sent as pgtype writes it, "2026-10-20 01:03:03.5Z" (a space, truncated to microseconds), not RFC 3339 with a T. Offsets with seconds and past 24 hours read as before (pgtype's parseOffset).
+- Test: std/native/llrt/pg_test.xo "values: arrays, bytea, json, floats, timestamps" (before: At for "2024-01-02T03:04:05Z"; the parameter "2026-10-20T01:03:03.500000999Z"); internal/goref/pg TestValArrays and TestValTimestamptzSecondsOffset (the reference read {{1,2},{3,4}}, +00:00:12 and -48 as Text)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: feature: a destroyed not-idle connection's Release trace says why and which statement left it (task #1847)
 
 - Added: when the pool gives a connection back and destroys it because it is not idle (a transaction begun on the Conn still open, or a cursor's rows unread), the `Release` record now carries the last statement that finished on it in `query` and `sql.SqlErr.Driver("not idle")` in `err` (owner decision xw #815 C, part 1). A plain release is unchanged (`query` "", `err` None). The pool tracks the last successful statement of a taken connection (`Taken.last`, set by `Tx.query`, `Tx.exec` and `Tx.rows`, which every `Conn` call goes through); a connection that broke on a failed statement has no last statement and keeps the plain record.

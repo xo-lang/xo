@@ -67,6 +67,20 @@ test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(3802, "{\"k\": 1}")) == sql.SqlValue.JsonText(s: "{\"k\": 1}")
   expect(decode_text(701, "Infinity")) == sql.SqlValue.Real(f: Float.parse("inf") ?? 0.0)
   expect(decode_text(1184, "infinity")) == sql.SqlValue.Text(s: "infinity")
+  // pgtype refuses a T and a lower case z in a timestamptz (task #2017,
+  // the drawn-result property at seed 202 against pgtype's Scan)
+  expect(decode_text(1184, "2024-01-02T03:04:05Z")) == sql.SqlValue.Text(s: "2024-01-02T03:04:05Z")
+  expect(decode_text(1184, "2024-01-02T03:04:05+00")) == sql.SqlValue.Text(s: "2024-01-02T03:04:05+00")
+  expect(decode_text(1184, "2024-01-02 03:04:05z")) == sql.SqlValue.Text(s: "2024-01-02 03:04:05z")
+  expect(decode_text(1184, "2024-01-02 03:04:05Z")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-02T03:04:05Z") ?? Time.UNIX_EPOCH)
+  // a timestamptz parameter is pgtype's text: a space, microseconds
+  // truncated (an RFC 3339 T until task #2017)
+  let at = Time.from_unix_nanos((Time.parse_rfc3339("2026-10-20T01:03:03Z") ?? Time.UNIX_EPOCH).unix() * 1_000_000_000 + 500_000_999)
+  expect(text_param(sql.SqlValue.At(t: at))) == Some("2026-10-20 01:03:03.5Z")
+  expect(array_elem(sql.SqlValue.At(t: at))) == "\"2026-10-20 01:03:03.5Z\""
+  // its offsets: seconds, and hours past 24 (parseOffset)
+  expect(decode_text(1184, "2024-01-02 03:04:05-48")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-04T03:04:05Z") ?? Time.UNIX_EPOCH)
+  expect(decode_text(1184, "2024-01-02 03:04:05+00:00:12")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-02T03:03:53Z") ?? Time.UNIX_EPOCH)
   expect(decode_text(1114, "2026-10-20 01:02:03")) == sql.SqlValue.At(t: Time.parse_rfc3339("2026-10-20T01:02:03Z") ?? Time.UNIX_EPOCH)
   expect(decode_text(1184, "2026-10-20 01:02:03+05:30")) == sql.SqlValue.At(t: Time.parse_rfc3339("2026-10-19T19:32:03Z") ?? Time.UNIX_EPOCH)
   expect(text_param(sql.SqlValue.Array(items: [sql.SqlValue.Text(s: "a\"b"), sql.SqlValue.Null, sql.SqlValue.Integer(n: 2)]))) == Some("{\"a\\\"b\",NULL,2}")

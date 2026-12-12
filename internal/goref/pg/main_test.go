@@ -25,3 +25,24 @@ func TestValArrays(t *testing.T) {
 		}
 	}
 }
+
+// TestValTimestamptzSecondsOffset: an offset with seconds or past 24
+// hours reads as the instant, as pgtype and std/sql read it; the reference printed it as
+// Text and the drawn-result property failed at seed 202 (task #2017).
+func TestValTimestamptzSecondsOffset(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"2024-01-02 03:04:05+00:00:12", "At(t: 2024-01-02T03:03:53Z)"},
+		{"2024-01-02 03:04:05-01:30:30", "At(t: 2024-01-02T04:34:35Z)"},
+		{"2024-01-02 03:04:05+05", "At(t: 2024-01-01T22:04:05Z)"},
+		{"2024-01-02 03:04:05.5+02:00", "At(t: 2024-01-02T01:04:05.5Z)"},
+		// pgtype's parseOffset bounds hours by int32 seconds, not 24 (seed 203)
+		{"2024-01-02 03:04:05-48", "At(t: 2024-01-04T03:04:05Z)"},
+		{"2024-01-02 03:04:05+00:60", `Text(s: "2024-01-02 03:04:05+00:60")`},
+		{"infinity", `Text(s: "infinity")`},
+		{"2024-01-02T03:04:05+00", `Text(s: "2024-01-02T03:04:05+00")`},
+	} {
+		if got := val(1184, c.in); got != c.want {
+			t.Errorf("val(1184, %q) = %s, want %s", c.in, got, c.want)
+		}
+	}
+}

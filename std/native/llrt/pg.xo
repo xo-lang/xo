@@ -726,6 +726,15 @@ fn array_quote(t: Str) -> Str {
   }
 }
 
+/// A timestamptz parameter's text as pgtype's codec writes it: the instant
+/// truncated to microseconds, its date and time separated by a space
+/// ("2026-10-20 01:03:03.5Z"). An RFC 3339 T, sent until task #2017, reads
+/// back as Text where pgtype's grammar applies.
+fn pg_time_text(t: Time) -> Str {
+  let r = Time.from_unix_nanos(t.unix() * 1_000_000_000 + t.nanosecond() / 1000 * 1000).format_rfc3339()
+  r[0..10] + " " + r[11..]
+}
+
 /// A parameter's text (None: NULL).
 fn text_param(v: sql.SqlValue) -> Str? {
   match v {
@@ -734,7 +743,7 @@ fn text_param(v: sql.SqlValue) -> Str? {
     Text(s) => Some(s)
     Real(f) => Some(float_text(f))
     Flag(b) => Some(if b { "t" } else { "f" })
-    At(t) => Some(t.format_rfc3339())
+    At(t) => Some(pg_time_text(t))
     Blob(b) => Some("\\x" + b.to_hex())
     JsonText(s) => Some(s)
     Array(xs) => Some("{" + xs.map(array_elem).join(",") + "}")
@@ -859,20 +868,22 @@ fn time_or_text(s: Str, utc: Bool) -> sql.SqlValue {
     Some((b, _)) => b
     None => s
   }
+  // pgtype's grammar: an upper case Z only
   var zed = false
-  if body.ends_with("Z") || body.ends_with("z") {
+  if body.ends_with("Z") {
     zed = true
     body = body[0..body.len() - 1]
   }
   // the zone form each OID's codec requires: timestamptz has an offset
-  // (or Z), timestamp has none, and its date and time are separated by a
-  // space (pgtype's grammar; it refuses the other forms)
+  // (or Z), timestamp has none, and in both the date and time are
+  // separated by a space (pgtype's grammar; it refuses the other forms:
+  // a T or a lower case z in a timestamptz read as a time until task #2017)
+  let bb = body.bytes()
+  if bb.len() > 10 && bb[10] != 32 {
+    return sql.SqlValue.Text(s: s)
+  }
   if utc {
     if split.is_some() || zed {
-      return sql.SqlValue.Text(s: s)
-    }
-    let bb = body.bytes()
-    if bb.len() > 10 && bb[10] != 32 {
       return sql.SqlValue.Text(s: s)
     }
   } else if split.is_none() && !zed {
