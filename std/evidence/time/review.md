@@ -1,7 +1,7 @@
 kind: review
 module: time
 result: pass
-commit: 76f67afbc6
+commit: c8d39f952
 source: 8ef1b79fe4e191a4225e49127171b656b4a79a67a7cf2c709c95d678191d7298
 date: 2026-12-09
 host: darwin/arm64 (probes and tests), linux/arm64 host 1 (perf), host 2 (fuzz, stress), host 3 (race)

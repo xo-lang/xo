@@ -1,7 +1,7 @@
 kind: stress
 module: cli
 result: pass
-commit: 8bca3813d
+commit: f6da0934f
 source: b661890cf975769c618b42afafe8010b707260ab73a8a0dd931db0ff7d8aef37
 date: 2026-12-10
 host: linux/arm64 host 2
