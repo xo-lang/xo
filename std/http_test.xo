@@ -151,18 +151,26 @@ test "a hostile server's bytes reach the client as net/http reads them (task #16
   let bytes = hc_response(g)
   let l = testing.peer_listen(os.net).or_fault("listen")
   var got = ""
+  let peer = Mutex[Str].new("")
   scope s {
-    s.spawn(fn() -> () uses net.listen {
-      testing.peer_serve(1, l, fn(c, _i) {
+    s.spawn(fn() -> () uses (net.listen, sync) {
+      // an accept that fails after the client side is done (the listener
+      // closes at the end of the scope) is recorded, not faulted: the
+      // compared string then says whether the client ever reached the
+      // server, and Go's reference decides whether that is correct
+      match testing.peer_serve(1, l, fn(c, _i) {
         let _req = c.read(4096).or_fault("read")
         c.write(bytes).or_fault("write")
         b""
-      }).or_fault("the case's one connection")
+      }) {
+        Ok(_) => {}
+        Err(_) => { peer.with(fn(var v) { v = " peer-failed" }) }
+      }
     })
     got = hc_outcome(client(os.net, timeout: 5s), "http://${l.addr()}/")
     l.close()
   }
-  g.expect("client", bytes, got)
+  g.expect("client", bytes, got + peer.with_read(fn(v) { v }))
 }
 
 // The client's send-time checks (decision 0814, task #1844): new_request
