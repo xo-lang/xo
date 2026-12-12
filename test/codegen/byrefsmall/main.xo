@@ -1,0 +1,36 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a struct parameter
+// with more words than the argument registers (6 on x86-64, 8 on arm64)
+// goes by reference below the wide size too (task #2073, byref.xo
+// var_by_ref): `walk` only reads its 10 word Tab and passes it on, so
+// each recursive call passes its address. By value the words past the
+// registers were copied through the stack at every call (std/regexp's
+// add and its 13 word Prog: replace_all 8.2% more instructions on
+// linux/amd64).
+
+struct Tab {
+  a: List[Int]
+  b: List[Int]
+  c: List[Int]
+  d: List[Int]
+  e: List[Int]
+  f: List[Int]
+  g: List[Int]
+  h: List[Int]
+  i: List[Int]
+  lim: Int
+}
+
+// func walk
+// amd64@linux: -"movdqu [0-9]+\(%rsp\), %xmm15\n\tmovdqu %xmm15, [0-9]*\(%rsp\)"
+// arm64: -"ldr x17, \[sp, #[0-9]+\]\n\tstr x17, \[sp, #0\]\n\tldr x17, \[sp, #[0-9]+\]\n\tstr x17, \[sp, #8\]"
+fn walk(t: Tab, k: Int, depth: Int) -> Int {
+  if depth >= t.lim || k <= 0 {
+    return k
+  }
+  walk(t, t.a[k % 4] + t.i[depth % 4], depth + 1) + walk(t, k - 1, depth + 2)
+}
+
+fn main(os: Os) {
+  let t = Tab{a: [1, 2, 3, 4], b: [5], c: [6], d: [7], e: [8], f: [9], g: [10], h: [11], i: [0, 1, 0, 2], lim: 18}
+  os.stdio.println("walk ${walk(t, 3, 0)}")
+}

@@ -24,12 +24,16 @@ fn (var g: G) by_ref_of(fi: Int) -> List[Bool] {
     // a function not decoded: its body facts' types (decision 0283 B)
     var any = false
     var flags: List[Bool] = []
-    for (i, t) in g.m.param_types(fi).indexed() {
+    for t in g.m.param_types(fi) {
       // a `var` aggregate past the argument registers by reference too
       // (Xo Lang 1, 2026-11-15): by value it is passed in and returned
       // whole at every call, and a small method on a parser's state
       // (xml.Dec.getc, 20 words) moved its words through the stack twice
-      let big = g.big_by_ref(t) || (f.export == "" && f.var_params.contains(i) && g.var_by_ref(t))
+      // and (task #2073) any aggregate past the argument registers: by
+      // value its words past them went through the stack at every call
+      // (regexp's add, a 13 word Prog it only reads, copied 8 stack
+      // words a recursive call on x86-64)
+      let big = g.big_by_ref(t) || (f.export == "" && g.var_by_ref(t))
       flags.push(big)
       any = any || big
     }
@@ -948,14 +952,16 @@ fn (var g: G) big_by_ref(t: Int) -> Bool {
   ssa.wide_kind(g.kind(t)) && ssa.wide_bytes(8 * g.nwords(t))
 }
 
-/// The size in words past which a `var` parameter's aggregate is passed
-/// by reference though it is not wide: more than the 8 argument registers.
+/// The size in words past which a parameter's aggregate is passed by
+/// reference though it is not wide: more than the argument registers, 8
+/// on arm64, 6 on x86-64 (task #2073: `var` ones only before, at 8).
 const VAR_BY_REF_WORDS = 8
+const VAR_BY_REF_WORDS_X86 = 6
 
-/// Whether a `var` parameter of type t is passed by reference below the
-/// wide size (by_ref_of).
+/// Whether a parameter of type t is passed by reference below the wide
+/// size (by_ref_of).
 fn (var g: G) var_by_ref(t: Int) -> Bool {
-  ssa.wide_kind(g.kind(t)) && g.nwords(t) > VAR_BY_REF_WORDS
+  ssa.wide_kind(g.kind(t)) && g.nwords(t) > (if g.x86 { VAR_BY_REF_WORDS_X86 } else { VAR_BY_REF_WORDS })
 }
 
 /// The memory value v is read from in place: a read only parameter

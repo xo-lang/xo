@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (arm64 and x86-64 code generation, task #2073, decision 0814): a struct or enum parameter with more words than the argument registers (6 on x86-64, 8 on arm64) goes by reference, not only from 256 bytes: a function that reads a mid-size struct and passes it on no longer copies its words through the stack at every call (bench/perf/regexp replace_all: 8.2% fewer instructions on linux/amd64, 0.713 of the time on linux/arm64)
 - Perf (std/regexp, task #2067): a match adds each run queue entry with one store, the waiting flag in the low bit of its pc (bench/perf/regexp replace_all: 4.7% fewer instructions)
 - Perf (std, task #2067): `Str.count` and `Bytes.count` of one byte run one vector loop with the byte broadcast once, AVX2 on x86-64 where the CPU has it (bench/perf/simdscan count_nl on linux/amd64: 6.85 ms to 5.65, Go 6.50)
 - Perf (std/crypto, task #2067): RSA reads a modulus, signature or message from its bytes eight at a time (bench/perf/jwt rs256_verify: 5.4% fewer instructions).
