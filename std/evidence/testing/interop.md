@@ -1,8 +1,8 @@
 kind: interop
 module: testing
 result: pass
-commit: 15b4d979c
-source: 9a59682fb5fc4accacc4d8f0b5d11e0cfdf4634df4403ef779e39a4fbf913dcf
+commit: b1a1fb574
+source: 7609a7f96f7337d0af568dd78eb4d66c7f1805d65953f47d9accdca425d1e0ac
 date: 2026-12-12
 host: linux/arm64 host 3
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" testing

@@ -1,12 +1,12 @@
 kind: interop
 module: template
 result: pass
-commit: 576da87ed
+commit: b1a1fb574
 source: 7390a82b682cc04c17539935879f18cccb7ba070d0cba3c39e3fdc2883aceee6
-date: 2026-12-11
+date: 2026-12-12
 host: linux/arm64 host 3
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 3" template
-measure: Go's text/template go1.26.11 through internal/goref: 5,000 generated cases of each of 1 reference properties (std/template parses and renders as Go's text/template), every answer matched, 4s
+measure: Go's text/template go1.26.11 through internal/goref: 5,000 generated cases of each of 1 reference properties (std/template parses and renders as Go's text/template), every answer matched, 3s
 
 Interop evidence (decision 0769): std/evidence/template/interop/run.sh, the last 40 lines of its output.
 
