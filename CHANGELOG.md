@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (std, task #2076): `Str.count` and `Bytes.count` of one byte sum their matches in vector lanes and reduce them once a block of steps, not every 32 bytes (bench/perf/simdscan count_nl: 19% fewer instructions on linux/amd64 with AVX2, 22% with SSE2; 0.954 of the time on linux/arm64)
 - Perf (arm64 and x86-64 code generation, task #2073, decision 0814): a struct or enum parameter with more words than the argument registers (6 on x86-64, 8 on arm64) goes by reference, not only from 256 bytes: a function that reads a mid-size struct and passes it on no longer copies its words through the stack at every call (bench/perf/regexp replace_all: 8.2% fewer instructions on linux/amd64, 0.713 of the time on linux/arm64)
 - Perf (std/regexp, task #2067): a match adds each run queue entry with one store, the waiting flag in the low bit of its pc (bench/perf/regexp replace_all: 4.7% fewer instructions)
 - Perf (std, task #2067): `Str.count` and `Bytes.count` of one byte run one vector loop with the byte broadcast once, AVX2 on x86-64 where the CPU has it (bench/perf/simdscan count_nl on linux/amd64: 6.85 ms to 5.65, Go 6.50)

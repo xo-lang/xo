@@ -5,10 +5,17 @@
 // and checked its add for overflow: bench/perf/simdscan count_nl 1.05 of
 // Go on linux/amd64, 6.85 ms against 5.65 with AVX2's 32 byte compare.
 
+// The steps sum the matches in vector byte lanes, reduced once a block
+// of up to 255 steps (task #2076): no pmovmskb and popcnt, or addv, a
+// step, and the loop tests its end at the bottom (callgrind count_nl
+// 66.1M to 53.5M instructions with AVX2, 85.7M to 66.7M with SSE2).
+
 // func scan.count_byte
-// amd64@linux: "vmovdqu \(%r[a-z0-9]+,%r[a-z0-9]+\), %ymm15\n\tvpcmpeqb %ymm14, %ymm15, %ymm15\n\tvpmovmskb %ymm15, %r11d\n\tpopcntl %r11d, %r11d"
-// amd64@linux: "pcmpeqb %xmm14, %xmm15\n\tpmovmskb %xmm15, %r11d\n\tpopcntl %r11d, %r11d\n\taddq %r11, %r[a-z0-9]+\n\tmovdqu 16\("
-// arm64: "ldp q30, q31, \[x16\], #32\n\tcmeq v30.16b, v30.16b, v29.16b\n\tcmeq v31.16b, v31.16b, v29.16b\n\tadd v30.16b, v30.16b, v31.16b\n\taddv b30, v30.16b"
+// amd64@linux: "vmovdqu \(%r[a-z0-9]+,%r[a-z0-9]+\), %ymm15\n\tvpcmpeqb %ymm14, %ymm15, %ymm15\n\tvpsubb %ymm15, %ymm13, %ymm13\n\taddq \$32, %r[a-z0-9]+\n\tcmpq %r11, %r[a-z0-9]+\n\tjl "
+// amd64@linux: "pcmpeqb %xmm14, %xmm15\n\tpsubb %xmm15, %xmm13\n\tmovdqu 16\("
+// amd64@linux: -"popcntl %r11d, %r11d\n\taddq %r11"
+// arm64: "ldp q30, q31, \[x16\], #32\n\tcmeq v30.16b, v30.16b, v29.16b\n\tcmeq v31.16b, v31.16b, v29.16b\n\tsub v28.16b, v28.16b, v30.16b\n\tsub v27.16b, v27.16b, v31.16b\n\tcmp x16, x[0-9]+\n\tb.lo "
+// arm64: -"addv b30, v30.16b"
 
 fn main(os: Os) {
   var sb = StrBuilder.new()

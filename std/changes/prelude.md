@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-12-12: perf: a one byte count sums its matches in vector lanes, reduced once a block (task #2076)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2067's follow up (cpu.count_eq_run32 reduced each 32 byte step: pmovmskb and popcnt on x86-64, addv on arm64)
+- Go reference: internal/bytealg count_amd64.s (per step mask and popcnt); the byte lane sum with psadbw is the usual SIMD count
+- Change: cpu.count_eq_run32's steps subtract each compare's mask from vector byte lanes and sum the lanes (psadbw on x86-64, uaddlp and uadalp on arm64) once a block of up to 255 steps, with the loop's end tested at its bottom
+- Test: std/native/llrt/scan_test.xo "count_eq_run32 sums its byte lanes across blocks of steps (task #2076)", test/codegen/countrun (fails at the base)
+- Timing: callgrind on linux/amd64, bench/perf/simdscan: count_nl 66.06M to 53.49M instructions with AVX2 (85.67M to 66.73M with SSE2), count_dense 39.08M to 35.94M (43.98M to 39.25M); simdscan count_nl 20000 passes on linux/arm64 (host 1, xo bench --ab, 6 rounds): 92.25 ms to 88.04, 0.954 (0.949 to 0.958)
+- Shipped in: not yet released
+
 ## 2026-12-12: perf: a one byte count is one vector loop, AVX2 on x86-64 (task #2067)
 
 - Kind: perf

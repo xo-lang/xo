@@ -1879,11 +1879,16 @@ fn (var g: G) x86_count_eq32(us: List[Int], c: Int, kc: Bool) -> Int {
 }
 
 /// rt.count_eq_run32 on x86_64 (task #2067): c broadcast once into
-/// xmm14 (ymm14 with AVX2: vinserti128 of xmm14, as the assembler has
-/// no vpbroadcast), then while 32 bytes fit from $d1 before $u2,
-/// each half's pcmpeqb mask counted with popcnt into $d0 (AVX2: one
-/// vpcmpeqb of the 32 bytes, as Go's countbody), r11 the bound and the
-/// mask; vzeroupper after the AVX2 loop.
+/// xmm14 (ymm14 with AVX2: vinserti128 of xmm14, as the assembler has no
+/// vpbroadcast); $d2 the end of the whole 32 byte steps from $u1, $d1 the
+/// index; each pcmpeqb mask (-1 a match) subtracted from xmm13's byte
+/// lanes (ymm13 with AVX2: one vpcmpeqb of the 32 bytes, as Go's
+/// countbody), so a lane counts its matches: blocks of 255 steps (127 for
+/// SSE2's two halves) ending at r11, then psadbw against xmm12 (zero)
+/// sums the lanes into $d0, once a block rather than a pmovmskb and
+/// popcnt a step (task #2076); vzeroupper after AVX2. The reduction's
+/// VEX ops name ymm: the assembler encodes them 256 bit whatever the
+/// name, and the upper lane is not read.
 fn x86_count_run32_text(c: Int, kc: Bool, avx2: Bool) -> Str {
   var t: List[Str] = []
   if kc {
@@ -1892,20 +1897,28 @@ fn x86_count_run32_text(c: Int, kc: Bool, avx2: Bool) -> Str {
     t.push("movzbl $bu3, %r11d")
     t.push("imull $16843009, %r11d, %r11d")
   }
+  t = t + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14"]
   if avx2 {
-    t = t + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14", "vinserti128 $1, %xmm14, %ymm14, %ymm14"]
+    t = t + ["vinserti128 $1, %xmm14, %ymm14, %ymm14", "vpxor %ymm13, %ymm13, %ymm13", "vpxor %ymm12, %ymm12, %ymm12"]
   } else {
-    t = t + ["movd %r11d, %xmm14", "pshufd $0, %xmm14, %xmm14"]
+    t = t + ["pxor %xmm13, %xmm13", "pxor %xmm12, %xmm12"]
   }
-  t = t + ["movq $u1, $d1", "xorl $wd0, $wd0", "1:", "leaq 32($d1), %r11", "cmpq $u2, %r11", "jg 2f"]
+  let span = if avx2 { 255 * 32 } else { 127 * 32 }
+  t = t + ["movq $u2, $d2", "subq $u1, $d2", "andq $-32, $d2", "addq $u1, $d2", "movq $u1, $d1", "xorl $wd0, $wd0", "cmpq $d2, $d1", "jge 5f", "3:", "leaq ${span}($d1), %r11", "cmpq $d2, %r11", "jle 1f", "movq $d2, %r11", "1:"]
   if avx2 {
-    t = t + ["vmovdqu ($u0,$d1), %ymm15", "vpcmpeqb %ymm14, %ymm15, %ymm15", "vpmovmskb %ymm15, %r11d", "popcntl %r11d, %r11d", "addq %r11, $d0"]
+    t = t + ["vmovdqu ($u0,$d1), %ymm15", "vpcmpeqb %ymm14, %ymm15, %ymm15", "vpsubb %ymm15, %ymm13, %ymm13"]
   } else {
     for off in ["", "16"] {
-      t = t + ["movdqu ${off}($u0,$d1), %xmm15", "pcmpeqb %xmm14, %xmm15", "pmovmskb %xmm15, %r11d", "popcntl %r11d, %r11d", "addq %r11, $d0"]
+      t = t + ["movdqu ${off}($u0,$d1), %xmm15", "pcmpeqb %xmm14, %xmm15", "psubb %xmm15, %xmm13"]
     }
   }
-  t = t + ["addq $32, $d1", "jmp 1b", "2:"]
+  t = t + ["addq $32, $d1", "cmpq %r11, $d1", "jl 1b"]
+  if avx2 {
+    t = t + ["vpsadbw %ymm12, %ymm13, %ymm15", "vextracti128 $1, %ymm15, %xmm13", "vpaddq %ymm13, %ymm15, %ymm15", "vpshufd $0xee, %ymm15, %ymm13", "vpaddq %ymm13, %ymm15, %ymm15", "movq %xmm15, %r11", "addq %r11, $d0", "vpxor %ymm13, %ymm13, %ymm13"]
+  } else {
+    t = t + ["psadbw %xmm12, %xmm13", "pshufd $0xee, %xmm13, %xmm15", "paddq %xmm15, %xmm13", "movq %xmm13, %r11", "addq %r11, $d0", "pxor %xmm13, %xmm13"]
+  }
+  t = t + ["cmpq $d2, $d1", "jl 3b", "5:"]
   if avx2 {
     t.push("vzeroupper")
   }

@@ -3456,9 +3456,12 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
     }
     "rt.count_eq_run32" | "rt.count_eq_run32_avx2" => {
       // cpu.count_eq_run32 (task #2067): bytes_count_eq32's steps as one
-      // loop, c broadcast once; $d0 the count, $d1 the arm64 step's
-      // count or the x86 index (both defs early: the uses stay for the
-      // loop)
+      // loop, c broadcast once, the matches summed a byte lane in a
+      // vector register and reduced once a block (task #2076); $d0 the
+      // count, $d1 the x86 index, $d2 the block's steps left and the
+      // arm64 block sum (all defs early: the uses stay for the loop); x86
+      // takes xmm12 and xmm13 (the zero and the accumulator), arm64
+      // v27 and v28
       let ws = g.words(g.f.arg(x.args, 0))
       var us = [g.str_base_heap(ws), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
       let (c, ok) = g.const_int(g.f.arg(x.args, 3))
@@ -3471,8 +3474,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       }
       let d = g.new_vreg(false)
       let d1 = g.new_vreg(false)
+      let d2 = g.new_vreg(false)
       let t = if g.x86 { x86_count_run32_text(c, ok, g.f.name_of(x) == "rt.count_eq_run32_avx2") } else { a64_count_run32_text(c, ok) }
-      let ii = g.add(Inst{kind: K_PLAIN, text: t, defs: [d, d1], us: rs, fl: if g.x86 { IF_X86 } else { 0 }})
+      let cl = if g.x86 { [FP_BASE + 12, FP_BASE + 13] } else { [FP_BASE + 27, FP_BASE + 28] }
+      let ii = g.add(Inst{kind: K_PLAIN, text: t, defs: [d, d1, d2], us: rs, fl: if g.x86 { IF_X86 } else { 0 }, clobbers: cl})
       g.blocks[g.cur].insts[ii].fl = g.blocks[g.cur].insts[ii].fl | IF_EARLY
       g.set(v, [d])
     }
@@ -5699,11 +5704,14 @@ fn (var g: G) emit_f32_x86(v: Int) {
 }
 
 /// rt.count_eq_run32 on arm64 (task #2067): c broadcast once into v29,
-/// x16 the address and x17 the bytes left less 32 (the emitter's
-/// scratch); a step's two cmeq lanes added (-2 to 0 a byte) and addv'ed
-/// give minus its count modulo 256, moved to $d1, negated and masked to
-/// the count (0 to 32; as bytes_count_eq32) and added to $d0.
+/// x16 the address and x17 the end of the whole 32 byte steps (the
+/// emitter's scratch); each step's two cmeq masks (-1 a match)
+/// subtracted from v28's and v27's byte lanes, so a lane counts its
+/// matches, at most one a step: blocks of 255 steps ending at $d2, then
+/// the lanes summed (uaddlp, uadalp, addp) into $d0, once a block rather
+/// than an addv a step (task #2076).
 fn a64_count_run32_text(c: Int, ok: Bool) -> Str {
   let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu3" }
-  "${rep}\nadd x16, $u0, $u1\nsub x17, $u2, $u1\nmov $d0, #0\nsubs x17, x17, #32\nb.lt 2f\n1:\nldp q30, q31, [x16], #32\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\nadd v30.16b, v30.16b, v31.16b\naddv b30, v30.16b\nfmov $wd1, s30\nneg $d1, $d1\nand $d1, $d1, #255\nadd $d0, $d0, $d1\nsubs x17, x17, #32\nb.ge 1b\n2:"
+  let body = ["movi v28.16b, #0", "movi v27.16b, #0", "add x16, $u0, $u1", "sub x17, $u2, $u1", "and x17, x17, #-32", "add x17, x16, x17", "mov $d0, #0", "cmp x16, x17", "b.hs 5f", "3:", "mov $d2, #8160", "add $d2, x16, $d2", "cmp $d2, x17", "csel $d2, $d2, x17, lo", "1:", "ldp q30, q31, [x16], #32", "cmeq v30.16b, v30.16b, v29.16b", "cmeq v31.16b, v31.16b, v29.16b", "sub v28.16b, v28.16b, v30.16b", "sub v27.16b, v27.16b, v31.16b", "cmp x16, $d2", "b.lo 1b", "uaddlp v30.8h, v28.16b", "uadalp v30.8h, v27.16b", "uaddlp v30.4s, v30.8h", "uaddlp v30.2d, v30.4s", "addp d30, v30.2d", "fmov $d2, d30", "add $d0, $d0, $d2", "movi v28.16b, #0", "movi v27.16b, #0", "cmp x16, x17", "b.lo 3b", "5:"]
+  ([rep] + body).join("\n")
 }

@@ -612,3 +612,33 @@ test "count_eq_run32 counts c in the 32 byte steps from i before to (task #2067)
     }
   }
 }
+
+test "count_eq_run32 sums its byte lanes across blocks of steps (task #2076)" {
+  // every byte c (a lane's count at its block's most: 254 for arm64 and
+  // SSE2's two halves a step, 255 for AVX2) and a sparse mix, over sizes
+  // that end before, at and past several blocks of steps
+  let avx2 = (cpu.hw() & cpu.HW_AVX2) != 0
+  for n in [0, 32, 4064, 4096, 8160, 8192, 16352, 20000, 40961] {
+    var dense = BytesBuilder.with_capacity(n)
+    var mixed = BytesBuilder.with_capacity(n)
+    var wantm = 0
+    for k in 0..n {
+      dense.write_byte(10)
+      let m = k % 3 == 0 || k % 1000 < 40
+      mixed.write_byte(if m { 10 } else { 97 })
+      if m && k < n - n % 32 {
+        wantm += 1
+      }
+    }
+    let bd = dense.freeze()
+    let bm = mixed.freeze()
+    let full = n - n % 32
+    expect(cpu.count_eq_run32(bd, 0, n, 10)) == full
+    expect(cpu.count_eq_run32(bm, 0, n, 10)) == wantm
+    if avx2 {
+      expect(cpu.count_eq_run32_avx2(bd, 0, n, 10)) == full
+      expect(cpu.count_eq_run32_avx2(bm, 0, n, 10)) == wantm
+    }
+    expect(count_byte(bd, 0, n, 10)) == n
+  }
+}
