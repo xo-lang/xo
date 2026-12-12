@@ -43,3 +43,30 @@ test "dead function removal reads a shell's facts as its body" {
   expect(lazy.facts.contains(1)) == true
   expect(lazy.facts.len()) == 1
 }
+
+/// A near build's code set (netconn) beside a program that builds one
+/// C ABI export (xo_x_have) and not cabi_net's: conn_new names the
+/// missing xo_x_nc_conn_free and dial calls conn_new (task #2018).
+fn near_module() -> ssa.Module {
+  var m = ssa.Module{}
+  for n in ["main", "have", "netconn.conn_new", "netconn.dial", "netconn.other", "netconn.uses_have"] {
+    let _f = m.new_func(n, [], [])
+  }
+  m.funcs[1].export = "xo_x_have"
+  var cn = m.funcs[2]
+  let _a = cn.add(0, ssa.Op.FuncAddr, -1, ssa.Aux.S(s: "@xo_x_nc_conn_free"), [])
+  m.funcs[2] = cn
+  var dl = m.funcs[3]
+  let _c = dl.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "netconn.conn_new"), [])
+  m.funcs[3] = dl
+  var uh = m.funcs[5]
+  let _h = uh.add(0, ssa.Op.FuncAddr, -1, ssa.Aux.S(s: "@xo_x_have"), [])
+  m.funcs[5] = uh
+  m
+}
+
+test "a near build keeps no code set function that names a C ABI export the program does not build" {
+  var m = near_module()
+  let _d = drop_unreached_keep(m, fn(f: ssa.Func) -> Bool { f.name.starts_with("netconn.") })
+  expect(names(m)) == ["main", "have", "netconn.other", "netconn.uses_have"]
+}

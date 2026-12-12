@@ -57,15 +57,61 @@ fn drop_unreached_roots(var m: ssa.Module, store: Bool) -> Str {
 /// yes to as roots too (the near build's code-set functions, which code
 /// in std's object may call: dropped, the call would link std's stale copy)
 pub fn drop_unreached_keep(var m: ssa.Module, keep: fn(ssa.Func) -> Bool) -> Str {
+  let cant = cannot_run(m)
   var roots: List[Str] = []
   for f in m.funcs {
-    if f.name == "main" || !f.export.is_empty() || f.entry || keep(f) {
+    if f.name == "main" || !f.export.is_empty() || f.entry || (keep(f) && !cant.contains(f.name)) {
       if !roots.contains(f.name) {
         roots.push(f.name)
       }
     }
   }
   drop_unreached_set(m, false, roots)
+}
+
+/// The functions of m that name (rt.fn_addr) a C ABI export m does not
+/// build, or call one that does: code of a feature this program leaves
+/// out (netconn.conn_new names cabi_net's xo_x_nc_conn_free, built only
+/// for a program that uses the network), which it never runs. A near
+/// build's code set keeps its modules' functions as roots
+/// (drop_unreached_keep), and one of these kept made the inlined module
+/// fail to verify (funcaddr of a symbol no C ABI export has), and its
+/// link would leave the symbol undefined: an edit of std/native/llrt/dns
+/// put netconn in the set of every program's build (task #2018).
+fn cannot_run(m: ssa.Module) -> Set[Str] {
+  var exports: Set[Str] = #{}
+  for f in m.funcs {
+    if !f.export.is_empty() {
+      exports.add(f.export)
+    }
+  }
+  // callers of each name, and the functions that name a missing export
+  var callers: Map[Str, List[Str]] = {}
+  var out: Set[Str] = #{}
+  var work: List[Str] = []
+  for (fi, f) in m.funcs.indexed() {
+    for s in m.block_names(fi) {
+      if s.starts_with("@") {
+        if !exports.contains(s[1..s.len()]) && !out.contains(f.name) {
+          out.add(f.name)
+          work.push(f.name)
+        }
+      } else {
+        var cs = callers.get(s) ?? []
+        cs.push(f.name)
+        callers[s] = cs
+      }
+    }
+  }
+  while let Some(n) = work.pop() {
+    for c in callers.get(n) ?? [] {
+      if !out.contains(c) {
+        out.add(c)
+        work.push(c)
+      }
+    }
+  }
+  out
 }
 
 /// only: when not empty, the roots are these names alone (keep_named)
