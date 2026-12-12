@@ -258,9 +258,26 @@ func seedCases(h harness, batch int) int {
 	return batch
 }
 
+// guardsOffErr (task #2078, lead msg 639): XO_TEST_GUARDS=off makes
+// testing.growth pass every scaling guard without timing it (it is for
+// a run that checks something else under load, internal/arm64's front
+// cache test); evidence run under it would record guards that did not
+// time anything, so stdproven refuses to start with the variable set, to
+// any value.
+func guardsOffErr(lookup func(string) (string, bool)) error {
+	if v, ok := lookup("XO_TEST_GUARDS"); ok {
+		return fmt.Errorf("XO_TEST_GUARDS=%s is set: evidence never runs with the scaling guards' timing off (testing.growth answers 0.0 under it); unset it", v)
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
+	}
+	if err := guardsOffErr(os.LookupEnv); err != nil {
+		fmt.Fprintln(os.Stderr, "stdproven:", err)
+		os.Exit(2)
 	}
 	var err error
 	// decision 0790: the runs of an evidence kind write --cover=func

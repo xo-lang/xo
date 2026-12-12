@@ -1250,3 +1250,19 @@ func TestXoTestSeedNamesItsTests(t *testing.T) {
 		}
 	}
 }
+
+// TestGuardsOffRefused (task #2078): stdproven refuses to run with
+// XO_TEST_GUARDS set, to any value, so no evidence passes a scaling guard
+// that testing.growth did not time; unset, it runs.
+func TestGuardsOffRefused(t *testing.T) {
+	for _, v := range []string{"off", "", "on"} {
+		env := map[string]string{"XO_TEST_GUARDS": v}
+		err := guardsOffErr(func(k string) (string, bool) { x, ok := env[k]; return x, ok })
+		if err == nil || !strings.Contains(err.Error(), "XO_TEST_GUARDS") {
+			t.Errorf("XO_TEST_GUARDS=%q: got %v, want a refusal", v, err)
+		}
+	}
+	if err := guardsOffErr(func(string) (string, bool) { return "", false }); err != nil {
+		t.Errorf("unset: %v", err)
+	}
+}
