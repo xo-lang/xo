@@ -2029,7 +2029,13 @@ that row in `xw jobs` ("cancelled by agent N: WHY"). The cancel file a queued le
 a waiting run or lease and stops a running one (a heavy.sh run too since
 task #783, 2026-11-23, rc 130 and a "CANCEL heavy.sh NAME" line in its
 log; before, it left a started heavy.sh run alone). Tested by
-scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-11-23
+scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Since task
+#2064 (2026-12-12) a started no-lane run (OFF_NO_LANE=1, offload.sh's
+"no-lane run NAME; to stop it" line) stops on the same file too, here and
+on the host, rc 143 (offload_nolane_cancel_test.sh); stdproven-offload
+refuses an unsharded fuzz over SP_NOLANE_MAX_MIN (55) minutes, which would
+run outside the lane: shard it with SP_SHARD_MIN=55 (SP_NOLANE_OK=1 is the
+lead's exception). Last verified: 2026-12-12
 
 ## Coordinating (scripts/lead/README.md)
 
