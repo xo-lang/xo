@@ -103,6 +103,7 @@ for c in $configs; do
 	xo-base) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build -o "$out/srv-xo-base" "$here/xo" >/dev/null ;;
 	xo-base-arenas) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --arenas -o "$out/srv-xo-base-arenas" "$here/xo" >/dev/null ;;
 	xo-arm64) "$xo" build --backend=arm64 --targets="$host_os/arm64" -o "$out/srv-xo-arm64" "$here/xo" >/dev/null ;;
+	xo-amd64) "$xo" build --backend=amd64 --targets="$host_os/amd64" -o "$out/srv-xo-amd64" "$here/xo" >/dev/null ;;
 	xo-llvm) "$xo" build --backend=llvm --targets="$host_os/$host_arch" -o "$out/srv-xo-llvm" "$here/xo" >/dev/null ;;
 	xo-base-llvm) XO_BUILD_DIR="$out/build-base" "${XO_BASE:?set XO_BASE to an xo binary}" build --backend=llvm --targets="$host_os/$host_arch" -o "$out/srv-xo-base-llvm" "$here/xo" >/dev/null ;;
 	rust) # bench/perf/rust/http: axum on tokio with serde_json (Cargo.lock pins every crate)

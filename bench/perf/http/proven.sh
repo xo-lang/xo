@@ -25,8 +25,24 @@ REPS=${REPS:-5}
 OUT=${OUT:-$(mktemp -d)}
 mkdir -p "$OUT"
 
+# The native Xo twin is built for the host's own arch (task #1989): an
+# amd64 host cannot run the arm64 server, so it benchmarks xo-amd64 there.
+host_arch=$(uname -m)
+case $host_arch in
+aarch64 | arm64) host_arch=arm64 ;;
+x86_64) host_arch=amd64 ;;
+esac
+configs="go xo-arm64 xo-llvm"
+if [ "$host_arch" != arm64 ]; then
+	configs="go xo-amd64 xo-llvm"
+fi
+if [ "${PROVEN_CONFIGS_ONLY:-0}" = 1 ]; then
+	echo "$configs"
+	exit 0
+fi
+
 # crud: run.sh's Markdown table, | Config | Req/s | p50 | p99 | ... | CPU us/req |
-XO=$XO REPS=$REPS CONFIGS="go xo-arm64 xo-llvm" PERF_OUT="$OUT/crud" sh "$here/run.sh" >"$OUT/crud.txt" 2>"$OUT/crud.err" || {
+XO=$XO REPS=$REPS CONFIGS="$configs" PERF_OUT="$OUT/crud" sh "$here/run.sh" >"$OUT/crud.txt" 2>"$OUT/crud.err" || {
 	tail -20 "$OUT/crud.err" >&2
 	# the server would not start: what ran, and what was built (task #1989)
 	printf 'diag: xo=%s ' "$XO" >&2
@@ -39,14 +55,14 @@ XO=$XO REPS=$REPS CONFIGS="go xo-arm64 xo-llvm" PERF_OUT="$OUT/crud" sh "$here/r
 	echo "diag: kept $OUT" >&2
 	exit 1
 }
-awk -F'|' '
+awk -v xos="${configs#go }" -F'|' '
 	function t(s) { gsub(/^ +| +$/, "", s); return s }
-	NF >= 14 && t($2) ~ /^(go|xo-arm64|xo-llvm)$/ {
+	NF >= 14 && (t($2) == "go" || index(" " xos " ", " " t($2) " ") > 0) {
 		c = t($2); rps[c] = t($3); p99[c] = t($5); cpu[c] = t($14)
 	}
 	END {
 		if (!("go" in rps)) { print "crud: no go row" > "/dev/stderr"; exit 1 }
-		n = split("xo-arm64 xo-llvm", cs, " ")
+		n = split(xos, cs, " ")
 		for (i = 1; i <= n; i++) {
 			c = cs[i]; be = substr(c, 4)
 			if (!(c in rps)) { print "crud: no " c " row" > "/dev/stderr"; exit 1 }
@@ -54,7 +70,7 @@ awk -F'|' '
 			print "row crud", be, "cpu_us", cpu["go"], cpu[c]
 			print "row crud", be, "p99_us", p99["go"], p99[c]
 		}
-	}' "$OUT/crud.txt"
+	}' "$OUT/crud.txt" 
 
 # proxy: "<proxy> <min wall s> <peak RSS bytes>", gotwin is Go's
 # (1 GiB: 100 MB crosses loopback in about 25 ms, too short to judge)
