@@ -1,8 +1,8 @@
 kind: gotests
 module: x509
 result: pass
-commit: 0b772d824
-source: 7b4597b52fbae1a6e47c9d201f8ae77404dd117ad01717844136871d27f6c6a5
+commit: 32b11244c
+source: 164711f8fb306ac4c91e3b15f5a9b67fd56d28a4f2382b0214fe522cdc3c470f
 date: 2026-12-12
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" x509
@@ -14,5 +14,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - crypto/x509 oid_test.go TestInvalidOID.cases (inv): 6 cases, 0 skipped
 - crypto/x509 oid_test.go TestOIDMarshal.cases (parse): 15 cases, 0 skipped
 
-- arm64: 37 cases, 0 mismatches, 5ms
+- arm64: 37 cases, 0 mismatches, 4ms
 - llvm: 37 cases, 0 mismatches, 4ms
