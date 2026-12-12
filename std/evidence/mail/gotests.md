@@ -1,9 +1,9 @@
 kind: gotests
 module: mail
 result: pass
-commit: 391c8c3f4
-source: 5b7650e8fbe37182e12adcde5852d27bdfa8e8b9b4552e6f71b83304e5aec9c0
-date: 2026-12-11
+commit: f36f47004
+source: da4bf7bb31ef1c80df9d1ad5cf6bce82f75966b5e6b0711e0e10645f0c9cb2f3
+date: 2026-12-12
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" mail
 measure: 131 cases from 6 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)

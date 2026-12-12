@@ -1,11 +1,11 @@
 kind: gotests
 module: asn1
 result: pass
-commit: 5490e2dd4
-source: 4489fabd3f2ddf83a4b2eab40030bb88675b03f9c1286c02398ae75c0f86b484
-date: 2026-12-10
-host: linux/arm64
-command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64" asn1
+commit: f36f47004
+source: 6a851a293e3a22ba87e8febbe304c80e08c4276c56c5694843b7b233f8590244
+date: 2026-12-12
+host: darwin/arm64
+command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" asn1
 measure: 117 cases from 10 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
 
 Go test table evidence (task #357): the inputs of these tables of Go's own tests, each run through Go (std/evidence/asn1/gotests/go) and the module (std/evidence/asn1/gotests/main.xo), every result equal, error text included.
@@ -21,5 +21,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - encoding/asn1 asn1_test.go generalizedTimeTestData (gen): 24 cases, 0 skipped
 - encoding/asn1 asn1_test.go bmpStringTests (bmp): 8 cases, 0 skipped
 
-- arm64: 117 cases, 0 mismatches, 2ms
+- arm64: 117 cases, 0 mismatches, 5ms
 - llvm: 117 cases, 0 mismatches, 5ms

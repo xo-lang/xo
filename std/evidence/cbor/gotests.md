@@ -1,9 +1,9 @@
 kind: gotests
 module: cbor
 result: pass
-commit: 76ad5ee8b
-source: 6782c429e173629955e95f6170fbf7cdcbf62147f5a8a41ae47d6049494bd434
-date: 2026-12-10
+commit: f36f47004
+source: 6e04c9bb8575e1b43f57ae6ca2ad6957bc658a423a1e6b9c4a5eb10135072255
+date: 2026-12-12
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" cbor
 measure: 289 cases from 8 tables of Go's tests (go1.26.11, github.com/fxamacker/cbor/v2 v2.9.0), 2 backends (arm64,llvm), 0 mismatches with Go, 1 element skipped (inputs not literals)
@@ -20,4 +20,4 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - github.com/fxamacker/cbor/v2 decode_test.go invalidCBORUnmarshalTests (decode): 97 cases, 1 skipped
 
 - arm64: 289 cases, 0 mismatches, 5ms
-- llvm: 289 cases, 0 mismatches, 4ms
+- llvm: 289 cases, 0 mismatches, 5ms

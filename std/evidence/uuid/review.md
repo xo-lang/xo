@@ -1,9 +1,9 @@
 kind: review
 module: uuid
 result: pass
-commit: 62daa739b
-source: a985c08ada91b15c05dd62210b42f213ff4e461fe2db6b670b13bd59928acb96
-date: 2026-12-08
+commit: f36f47004a
+source: 0f7b5eaffacc2347de38a9950fd945822078dc2a0a2b5c7a872cca907f236f31
+date: 2026-12-12
 host: darwin/arm64 (reading and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret is compared); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for github.com/google/uuid (none in the database; 182 stdlib entries read, 2026-11-14); 2 inputs a peer controls (text to parse, bytes to from_bytes), each refused by its length before any other work; 1 defect found and fixed (F1: parse faulted on a 45 byte text with multi-byte text in its first 9 bytes, 9c3375e32, to ship in 0.51.2); 4 fault sites, none reachable from input; 0 insecure defaults (v4 and v7 draw from the operating system's generator)
@@ -142,3 +142,12 @@ resident total, sweep now) and their doc lines. None is reached from
 uuid's parse, from_bytes, text, time or hash paths (uuid_byte and the
 hex table at native/internal.xo 736 to 760 are unchanged), and none
 reads input a peer controls. No new finding. Result: pass.
+
+Refresh 2026-12-12 at f36f47004a (task #2009, ds-2): since 62daa739b
+std/uuid.xo is unchanged; the own-code lines that moved are the 16 added
+lines of std/crypto.xo's Signer behind a function (#1733, owner decision
+#791): signer, signer_of, public_key and Sign. uuid reaches crypto only
+through hash() (crypto.hash_new and sum for v3 and v5), whose names and
+behaviour are unchanged, and it never takes a Signer, a signature or a
+key; none of the added lines reads input a peer controls. No new
+finding. Result: pass.
