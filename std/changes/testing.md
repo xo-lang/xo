@@ -1,5 +1,16 @@
 # std/testing changes
 
+## 2026-12-12: fix: growth runs up to 8 rounds on a loaded host (task #2050)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the lead's continuous tier at ce92bc0bf0 on host 4 (TestFrontCacheAcrossPrograms's std pass: std/base32's scaling guard measured 77.27 while a gate's 3 jobs and other leases shared the host)
+- Go reference: none (std/testing's own scaling guard measure)
+- Fixed: testing.growth ran at most 3 rounds of each size, so a host slowed through all 3 failed a linear scaling guard; it now runs up to 8 while a round is over the limit, keeping the fastest time of each size. A linear guard on a quiet host still ends after its first round.
+- Test: std/native/testing_test.xo "growth keeps a quiet round of a host loaded in bursts (task #2050)", over scripted times (before, with 3 rounds: 32.0 over the limit of 24)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: peer_listen listens on one port for a whole property row (task #2034)
 
 - Kind: fix

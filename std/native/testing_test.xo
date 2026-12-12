@@ -1,0 +1,40 @@
+// growth_rounds (std/testing's growth on the native backends) over scripted
+// times: the rounds' logic without a clock, so a loaded host cannot fail
+// the test that says a loaded host does not fail a guard (task #2050).
+
+// round r's times in nanoseconds: k runs of f(n / 8) take 6 ms, k runs of
+// f(n) 48 ms (linear, a ratio of 8), and the first `slow` rounds' f(n)
+// four times that, as a host shared with a gate's jobs slowed every round
+// of std/base32's guard (77.27 on host 4, 2026-12-12)
+fn bursty(r: Int, slow: Int) -> (Int, Int) {
+  (6_000_000, if r <= slow { 4 * 48_000_000 } else { 48_000_000 })
+}
+
+test "growth keeps a quiet round of a host loaded in bursts (task #2050)" {
+  // three slow rounds, then a quiet one: 8, from the fourth round
+  let rounds = Mutex.new(0)
+  let g = growth_rounds(24.0, fn(k: Int) -> (Int, Int) ! Str {
+    rounds.with(fn(var r) { r += 1 })
+    Ok(bursty(rounds.with_read(fn(r) { r }), 3))
+  }).ok() ?? 99.0
+  expect(g) == 8.0
+  expect(rounds.with_read(fn(r) { r })) == 4
+}
+
+test "growth ends after one round of a quiet host, and after 8 of a slow one (task #2050)" {
+  let quiet = Mutex.new(0)
+  let q = growth_rounds(24.0, fn(k: Int) -> (Int, Int) ! Str {
+    quiet.with(fn(var r) { r += 1 })
+    Ok(bursty(quiet.with_read(fn(r) { r }), 0))
+  }).ok() ?? 99.0
+  expect(q) == 8.0
+  expect(quiet.with_read(fn(r) { r })) == 1
+  // slow throughout: the fastest of 8 rounds, 32, over the limit
+  let slow = Mutex.new(0)
+  let s = growth_rounds(24.0, fn(k: Int) -> (Int, Int) ! Str {
+    slow.with(fn(var r) { r += 1 })
+    Ok(bursty(slow.with_read(fn(r) { r }), 99))
+  }).ok() ?? 99.0
+  expect(s) == 32.0
+  expect(slow.with_read(fn(r) { r })) == 8
+}

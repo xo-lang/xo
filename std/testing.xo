@@ -269,7 +269,7 @@ fn (p: FakeProc) runs() -> List[Str]
 /// takes than f(n / 8). Linear work gives about 8, quadratic about 64, so
 /// a guard expects it under 24: `expect(testing.growth(20000, fn(n: Int)
 /// -> Int ! Str { ... }).or_fault("growth")) < 24.0`. Each round runs both sizes;
-/// a round over limit is run again, up to 3 rounds, and the fastest time
+/// a round over limit is run again, up to 8 rounds, and the fastest time
 /// of each size is kept, so a slow build (--race, --check) or a loaded
 /// host slows both alike. While the runs of f(n / 8) take under 5 ms in
 /// all, each size runs twice as many times, up to 64, so the small size is

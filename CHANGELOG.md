@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/testing, task #2050): `testing.growth` runs up to 8 rounds while a round is over its limit (3 before), keeping the fastest time of each size, so a scaling guard on a host loaded through 3 rounds no longer fails a linear function.
 - Fixed (std/sql, task #2044): a Postgres timestamp with a comma before its fraction of a second, as `2024-01-02 03:04:05,123456`, reads as its text, as pgx's pgtype refuses it; it read as a time.
 - Fixed (Windows, task #2041): std/sqlite's `_loc` takes a zone name, std/http's file_server answers 404 for a path with a backslash, and a std/dns lookup waits on the netpoller while other tasks run, so a program answering its own lookups no longer times out.
 - Fixed (std/sql, task #2040): a Postgres array value that is not rectangular, as `{{1},{3,4}}`, reads as its text, as pgx's pgtype refuses it; it read as nested arrays.

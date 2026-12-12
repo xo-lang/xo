@@ -25,20 +25,12 @@ use native/llrt/sysio
 
 /// std/testing's growth (task #1976): the monotonic clock's real time
 /// (sysio.mono_ns, as task budgets count real CPU), also in a test on the
-/// FakeClock; the fastest of up to 3 rounds of each size.
+/// FakeClock; the fastest of up to 8 rounds of each size (growth_rounds).
 fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float = 24.0) -> Float ! E uses fx {
-  // each size runs k times, k doubling to 64 until the k runs of f(n / 8)
-  // take 5 ms: one small run of a few hundred microseconds is mostly noise
-  // on a loaded host, and a ratio over it is too (task #1976: base64's
-  // guard measured 32.9 on a busy arm64 host and 0.0, too short to tell,
-  // on the Mac). The sizes stay n and n / 8: a guard sized near an input
-  // limit (url's query parameters) keeps under it.
+  // The sizes stay n and n / 8: a guard sized near an input limit (url's
+  // query parameters) keeps under it.
   let m = if n >= 8 { n / 8 } else { 1 }
-  var k = 1
-  var round = 0
-  var small = 0
-  var large = 0
-  while round < 3 {
+  growth_rounds(limit, fn(k: Int) -> (Int, Int) ! E uses fx {
     let t0 = sysio.mono_ns()
     for _ in 0..k {
       f(m)?
@@ -48,8 +40,27 @@ fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float =
       f(n)?
     }
     let t2 = sysio.mono_ns()
-    let s = t1 - t0
-    let l = t2 - t1
+    Ok((t1 - t0, t2 - t1))
+  })
+}
+
+/// growth's rounds over a measure: time(k) is the nanoseconds of k runs of
+/// f(n / 8) and of k runs of f(n). Each size runs k times, k doubling to
+/// 64 until the k runs of f(n / 8) take 5 ms: one small run of a few
+/// hundred microseconds is mostly noise on a loaded host, and a ratio over
+/// it is too (task #1976: base64's guard measured 32.9 on a busy arm64
+/// host and 0.0, too short to tell, on the Mac). A round over limit is run
+/// again, up to 8 rounds (3 until task #2050: std/base32's guard measured
+/// 77.27 in all 3 on host 4 under a gate's 3 jobs and other leases,
+/// 2026-12-12), keeping the fastest time of each size; a linear f passes
+/// in the first.
+fn growth_rounds[E, fx: Effects](limit: Float, time: fn(Int) -> (Int, Int) ! E uses fx) -> Float ! E uses fx {
+  var k = 1
+  var round = 0
+  var small = 0
+  var large = 0
+  while round < 8 {
+    let (s, l) = time(k)?
     if round == 0 || s < small {
       small = s
     }
@@ -64,7 +75,7 @@ fn growth[T, E, fx: Effects](n: Int, f: fn(Int) -> T ! E uses fx, limit: Float =
       return 0.0
     }
     let g = Float(large) / Float(if small > 0 { small } else { 1 })
-    if g < limit || round == 2 {
+    if g < limit || round == 7 {
       return g
     }
     round = round + 1
