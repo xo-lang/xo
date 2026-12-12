@@ -197,15 +197,42 @@ fn serve_tcp(c: ServerConn, t: Map[Str, List[Bytes]], seen: Mutex[Int]) -> () ! 
 /// 'listen tcp 127.0.0.1:60478: bind: address already in use'.)
 fn listen_pair(n: Net) -> (udp.UdpConn, Listener) ! Str uses net.listen {
   var tries = 0
+  var last = ""
+  var seed = 0
+  var denied = false
   while tries < 100 {
-    let sock = udp.listen(n, "127.0.0.1:0").or_fault("udp")
-    match n.listen(sock.local_addr()) {
-      Ok(tl) => return Ok((sock, tl))
-      Err(_) => sock.close()
+    // an ephemeral UDP port; after a bind refused with "permission
+    // denied", a port from 20000 to 31999 (below every system's
+    // ephemeral range) picked from the last port tried: Windows excludes
+    // ranges of ports for TCP and for UDP (Hyper-V's, 1,000 ports at a
+    // time) and hands out its ephemeral ports in order through them, so
+    // ephemeral twins alone ran out after 100 tries (task #2016). A port
+    // whose twin is in use takes a new ephemeral port, as before: a low
+    // port used again soon fails the next lookup on it (TIME_WAIT)
+    let addr = if denied { "127.0.0.1:${20000 + (seed * 7919 + tries * 131) % 12000}" } else { "127.0.0.1:0" }
+    denied = false
+    match udp.listen(n, addr) {
+      Ok(sock) => {
+        let a = sock.local_addr()
+        seed = Int.parse(a[(a.rfind(":") ?? 0) + 1..]) ?? seed + 1
+        match n.listen(a) {
+          Ok(tl) => return Ok((sock, tl))
+          Err(e) => {
+            last = e.display()
+            denied = last.contains("permission denied")
+            sock.close()
+          }
+        }
+      }
+      Err(e) => {
+        last = e.display()
+        denied = last.contains("permission denied")
+        seed += 1
+      }
     }
     tries += 1
   }
-  Err("dns test: no UDP port whose TCP twin binds after 100 tries")
+  Err("dns test: no port free for both UDP and TCP after 100 tries: ${last}")
 }
 
 test "the server pair binds TCP on its UDP port, 200 times" uses (net, clock) {
@@ -848,23 +875,12 @@ fn dnf_lookup(r: Resolver, n: Net, line: Str) -> Str uses net.dial {
   }
 }
 
-/// dnf_listeners: a UDP socket and a TCP listener on its address, with a
-/// new UDP port when that port already has a TCP socket (the harness's
-/// dnfServe retried up to 20 times: an ephemeral UDP port can be one a
-/// TCP listener holds, seed 1 case 4413, task #1505).
+/// dnf_listeners: a UDP socket and a TCP listener on its address
+/// (listen_pair; the harness's dnfServe retried up to 20 times: an
+/// ephemeral UDP port can be one a TCP listener holds, seed 1 case 4413,
+/// task #1505; on Windows one in an excluded range, task #2016).
 fn dnf_listeners(n: Net) -> (udp.UdpConn, Listener) uses net.listen {
-  var last = ""
-  for _ in 0..20 {
-    let sock = udp.listen(n, "127.0.0.1:0").or_fault("udp")
-    match n.listen(sock.local_addr()) {
-      Ok(l) => return (sock, l)
-      Err(e) => {
-        last = e.display()
-        sock.close()
-      }
-    }
-  }
-  fault("no port free for both UDP and TCP: ${last}")
+  listen_pair(n).or_fault("dns test server")
 }
 
 // go: TestResolverLookupIP

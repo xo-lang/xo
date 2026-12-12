@@ -1,5 +1,15 @@
 # std/dns changes
 
+## 2026-12-11: fix: on Windows, localhost resolves when the hosts file has no localhost line; the tests' servers bind a port Windows has not excluded (task #2016)
+
+- Kind: fix (Windows), test
+- Commit: this push
+- Found by: public CI windows.yml run 48899852407 (windows-2025), std/dns --real: 5 of 15 failed; reproduced on the Windows offload host (4 and 6 of 15)
+- Go reference: Go's LookupHost on Windows asks the system resolver, which answers localhost itself
+- Change: Windows' default hosts file has its localhost lines as comments ("localhost name resolution is handled within DNS itself"), so the hosts-first lookups (lookup_host, lookup_cname, lookup_addr) sent localhost to the DNS server. The runtime now adds `127.0.0.1 localhost` and `::1 localhost`, the lines that file comments out, when no line names localhost (Windows only). The tests' UDP and TCP server pair, after a bind refused with permission denied, tries a port from 20000 to 31999: Windows excludes ranges of 1,000 ports for TCP (49725 to 50759 on the host) and for UDP (56113 to 56812), and hands out its ephemeral ports in order through them, so 100 ephemeral tries ran out.
+- Test: std/native/llrt/dns_test.xo (hosts_localhost on Windows' default hosts file); std/dns --real on the Windows host: 14 of 15 within xo test's minute, and "20,000 truncated answers" passes in 2 min 56 s (4.4 s on the Mac), so scripts/ci/windows-trial.sh gives std's --real runs --timeout=5m
+- Note: the runner's one "mx 0/0: server misbehaving" in "many tasks look up at once" did not come back on the host (2 runs); tracked in task #2016's notes
+
 ## 2026-12-08: test: package net's name resolution tests ported or cited (task #1789)
 
 - Kind: test

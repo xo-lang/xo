@@ -63,14 +63,17 @@ check() {
 # A NAME with tests on both sides (http, sqlite, tls: std/NAME and
 # native/NAME) runs both, each by its own name: the bare NAME is
 # ambiguous to xo test (run 48899852407 exited 2 on all three).
+# --timeout=5m: a test's real time on Windows' loopback is about 40
+# times the Mac's (std/dns's 20,000 server pairs: 2 min 56 s on the
+# Windows host, 4.4 s on the Mac; task #2016), past xo test's 1 minute.
 for m in $mods; do
 	n=0
 	for arg in "std/$m" "native/$m"; do
 		[ -f "std/${arg#std/}_test.xo" ] || continue
 		n=$((n + 1))
-		check "std $arg --real" "$out/std-${arg//\//-}.txt" "$xo" test --std-module="$arg" --real
+		check "std $arg --real" "$out/std-${arg//\//-}.txt" "$xo" test --std-module="$arg" --real --timeout=5m
 	done
-	[ "$n" -gt 0 ] || check "std $m --real" "$out/std-$m.txt" "$xo" test --std-module="$m" --real
+	[ "$n" -gt 0 ] || check "std $m --real" "$out/std-$m.txt" "$xo" test --std-module="$m" --real --timeout=5m
 done
 
 # golden NAME DIR: build DIR, then run it as the golden tests do

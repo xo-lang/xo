@@ -297,7 +297,28 @@ fn hosts_path() -> Str {
 /// The bytes of the hosts file from its cache, or None (no file).
 /// The hosts file's text now, none when it does not read (std/native
 /// dns.xo records it for std/dns's lookups).
-pub fn hosts_text_now() -> Bytes? { hosts_text() }
+pub fn hosts_text_now() -> Bytes? { hosts_os() }
+
+/// The hosts file's text as the system resolves it: on Windows, whose
+/// hosts file comes with its localhost lines commented out ("localhost
+/// name resolution is handled within DNS itself"), with those two lines
+/// when no line names localhost (task #2016).
+fn hosts_os() -> Bytes? { hosts_localhost(hosts_text(), os() == 3) }
+
+/// Text h with `127.0.0.1 localhost` and `::1 localhost` (the lines
+/// Windows' default hosts file comments out, in its order) after it when
+/// windows and no line of h names localhost; h itself otherwise.
+pub fn hosts_localhost(h: Bytes?, windows: Bool) -> Bytes? {
+  if !windows {
+    return h
+  }
+  let t = h ?? b""
+  if !hosts_find(t, b"localhost").is_empty() {
+    return h
+  }
+  let sep = if t.is_empty() || t.ends_with(b"\n") { b"" } else { b"\n" }
+  Some(t + sep + b"127.0.0.1 localhost\n::1 localhost\n")
+}
 
 fn hosts_text() -> Bytes? {
   let path = hosts_path()
@@ -2126,7 +2147,7 @@ pub fn lookup(host: Str, family: Int, passive: Bool, state: Int) -> Found {
   let order = order_of(state)
   var hosts = b""
   if order is Order.FilesDns | Order.DnsFiles | Order.Files {
-    hosts = hosts_text() ?? b""
+    hosts = hosts_os() ?? b""
   }
   let key = lower(host.trim_suffix(".")).bytes()
   if order is Order.FilesDns | Order.Files {
@@ -2496,11 +2517,11 @@ pub fn random32() -> Int { new_id() * 65536 + new_id() }
 
 /// The host names /etc/hosts gives the address ip, rooted, in the file's
 /// order (Go's lookupStaticAddr for LookupAddr).
-pub fn hosts_names(ip: Bytes) -> List[Str] { hosts_names_in(hosts_text(), ip) }
+pub fn hosts_names(ip: Bytes) -> List[Str] { hosts_names_in(hosts_os(), ip) }
 
 /// The addresses /etc/hosts gives name, in the file's order (std/dns
 /// Resolver.lookup_host, Go's lookupStaticHost).
-pub fn hosts_addrs(name: Str) -> List[Addr] { hosts_addrs_in(hosts_text(), name) }
+pub fn hosts_addrs(name: Str) -> List[Addr] { hosts_addrs_in(hosts_os(), name) }
 
 /// hosts_addrs in the hosts file text h0.
 pub fn hosts_addrs_in(h0: Bytes?, name: Str) -> List[Addr] {
@@ -2517,7 +2538,7 @@ pub fn hosts_addrs_in(h0: Bytes?, name: Str) -> List[Addr] {
 
 /// The canonical name /etc/hosts gives name, "" for none (std/dns
 /// lookup_cname, Go's goLookupIPFiles).
-pub fn hosts_canonical(name: Str) -> Str { hosts_canonical_in(hosts_text(), name) }
+pub fn hosts_canonical(name: Str) -> Str { hosts_canonical_in(hosts_os(), name) }
 
 /// hosts_canonical in the hosts file text h0: the first name, lowered and
 /// rooted, of the first line with an address that names name (Go's

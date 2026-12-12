@@ -1,0 +1,31 @@
+// Tests of dns.xo's hosts file readers (`xo test
+// --std-module=native/llrt/dns`).
+
+// Windows' default hosts file: its localhost lines are comments
+// ("localhost name resolution is handled within DNS itself"), which left
+// std/dns's hosts-first lookups of localhost to the DNS server on the
+// windows-2025 runner (task #2016).
+const WIN_HOSTS = "# Copyright (c) 1993-2009 Microsoft Corp.\r\n#\r\n# localhost name resolution is handled within DNS itself.\r\n#\t127.0.0.1       localhost\r\n#\t::1             localhost\r\n"
+
+test "on Windows a hosts file with no localhost line names localhost as Windows resolves it" {
+  let h = hosts_localhost(Some(WIN_HOSTS.bytes()), true)
+  expect(hosts_addrs_in(h, "LocalHost").map(fn(a) { ntop(a.ip) })) == ["127.0.0.1", "::1"]
+  expect(hosts_addrs_in(h, "localhost.").len()) == 2
+  expect(hosts_canonical_in(h, "LOCALHOST")) == "localhost."
+  expect(hosts_names_in(h, b"\x7f\x00\x00\x01")) == ["localhost."]
+  // no hosts file at all
+  expect(hosts_addrs_in(hosts_localhost(None, true), "localhost").len()) == 2
+  // the file's own lines stay first
+  let own = hosts_localhost(Some(b"10.1.2.3 db\n"), true)
+  expect(hosts_addrs_in(own, "db").map(fn(a) { ntop(a.ip) })) == ["10.1.2.3"]
+  expect(hosts_addrs_in(own, "localhost").len()) == 2
+}
+
+test "a hosts file that names localhost, or one on another system, is read as it is" {
+  let mine = b"127.0.0.2 localhost\n"
+  expect(hosts_localhost(Some(mine), true)) == Some(mine)
+  expect(hosts_addrs_in(hosts_localhost(Some(mine), true), "localhost").map(fn(a) { ntop(a.ip) })) == ["127.0.0.2"]
+  expect(hosts_localhost(Some(WIN_HOSTS.bytes()), false)) == Some(WIN_HOSTS.bytes())
+  expect(hosts_addrs_in(hosts_localhost(Some(WIN_HOSTS.bytes()), false), "localhost").is_empty()) == true
+  expect(hosts_localhost(None, false)) == None
+}
