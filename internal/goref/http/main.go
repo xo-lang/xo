@@ -37,6 +37,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 	cryptotls "crypto/tls"
 )
 
@@ -339,6 +340,15 @@ func renderClient(b []byte) string {
 			}
 		}
 		c.Write(b)
+		// let the client read the response and close first: closing with
+		// unread input or output resets the connection, and Go's client
+		// reports that reset as a connect error, which made this reference's
+		// answer depend on a race (task #2015)
+		if tc, ok := c.(*net.TCPConn); ok {
+			tc.CloseWrite()
+			c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			io.Copy(io.Discard, c)
+		}
 	}()
 	tr := &http.Transport{DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
@@ -347,6 +357,7 @@ func renderClient(b []byte) string {
 	}}
 	resp, err := cl.Get("http://" + l.Addr().String() + "/")
 	if err != nil {
+		<-done
 		return "err " + errClass(err)
 	}
 	body, berr := io.ReadAll(resp.Body)
