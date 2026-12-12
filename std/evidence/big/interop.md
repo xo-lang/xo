@@ -1,12 +1,12 @@
 kind: interop
 module: big
 result: pass
-commit: a9b9a56c6
-source: 791550a0978fd7972b3eed1753eca06b625bbb15b5b12b5aa217632dc5956694
-date: 2026-12-11
-host: linux/arm64 host 4
-command: go run ./scripts/stdproven interop -host "linux/arm64 host 4" big
-measure: Go's math/big go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/big's BigInt is Go's math/big), every answer matched, 8s
+commit: 4ab8eecd2
+source: 80e2251d42670a3eeeff43a688fbc05b1284632030376c8990d393ff9530f3ef
+date: 2026-12-12
+host: darwin/arm64
+command: go run ./scripts/stdproven interop -host "darwin/arm64" big
+measure: Go's math/big go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (std/big's BigInt is Go's math/big), every answer matched, 5s
 
 Interop evidence (decision 0769): std/evidence/big/interop/run.sh, the last 40 lines of its output.
 
