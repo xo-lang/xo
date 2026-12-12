@@ -2611,8 +2611,9 @@ test "a Date set empty sends no Date, as net/http's Header[\"Date\"] = nil" uses
 
 // Go's Transport.DialContext to one address: the request goes over a Unix socket with the URL's host in Host, and an
 // attenuated Net refuses an address it does not admit
-test "with_dial_addr dials one address for every request, a Unix socket included" uses (net, clock) {
-  let path = "/tmp/xo-dialaddr-${os.clock.now().unix_nanos()}.sock"
+test "with_dial_addr dials one address for every request, a Unix socket included" uses (net, clock, env) {
+  // the temporary directory, not /tmp: Windows has none (task #2041)
+  let path = "${temp_dir(os.env)}/xo-dialaddr-${os.clock.now().unix_nanos()}.sock"
   var r = http.router()
   r.handle("GET /who", fn(req) { http.text(200, "host ${req.url.host}") })
   let l = os.net.listen("unix:${path}").or_fault("listen")
@@ -7657,7 +7658,11 @@ test "an HTTP/2 stream's trailers after a stop reach a client that is still send
     var got = h2_server_read_until(c, b"", "DATA x", fn(fs) { fs.any(fn(f) { f.0 == 0 && f.2 == 1 }) })
     st.stop()
     go_on.send(())
-    for _ in 0..300 {
+    // 300 ms of wall time, not 300 sleeps: a 1 ms sleep on Windows can
+    // take a timer tick (about 15 ms), so 300 of them ran past the
+    // server's one second linger on windows-2025 (task #2041)
+    let end = os.clock.now() + 300ms
+    while os.clock.now() < end {
       c.write(h2_test_frame(6, 0, 0, b"\x00\x00\x00\x00\x00\x00\x00\x00")).ignore_err("a write after the server closed")
       os.clock.sleep(1ms)
     }

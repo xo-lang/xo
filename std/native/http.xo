@@ -2572,6 +2572,14 @@ fn fsrv_serve(fs: Fs, strip: Str, req: http.Request) -> http.Response uses fs.re
     return fsrv_redirect("./", q)
   }
   var p = if name == "/" { "." } else { name[1..] }
+  // a backslash is a name's byte in a URL path and a separator in a
+  // Windows path: Go's http.Dir refuses such a name there, and here it
+  // names no file, as on every other system (Go's TestServeFile_DotDot
+  // rows /..\foo and /file/a\.. were 403 and 301 on windows-2025, task
+  // #2041)
+  if target.os == TargetOs.Windows && p.contains("\\") {
+    return sc_error({}, "404 page not found", 404)
+  }
   var d = match fsrv_stat(fs, p) {
     Ok(i) => i
     Err(r) => return r

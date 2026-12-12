@@ -1,5 +1,15 @@
 # std/dns changes
 
+## 2026-12-11: fix: on Windows a lookup waits on the netpoller while other tasks run (task #2041)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2041 (windows.yml run 48926269115 on windows-2025, 4 vCPUs: "many tasks look up at once" failed with server misbehaving)
+- Go reference: net dnsclient_unix.go (the goroutine parks on the poller)
+- Test: std/dns_test.xo "many tasks look up at once" with few worker threads on Windows (before: lookups held every worker in a thread wait, so the test's own server could not answer)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: on Windows, localhost resolves when the hosts file has no localhost line; the tests' servers bind a port Windows has not excluded (task #2016)
 
 - Kind: fix (Windows), test

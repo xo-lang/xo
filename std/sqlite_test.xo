@@ -64,7 +64,12 @@ test "config refuses an unknown key, a bad value and a DSN with no database" {
   expect(err_text(config("x.db?_fk=maybe"))) == "Param(msg: \"sqlite: _fk: \\\"maybe\\\" is not a boolean\")"
   expect(err_text(config("x.db?_journal=fast"))) == "Param(msg: \"sqlite: _journal: \\\"fast\\\" is not a journal mode\")"
   expect(err_text(config("x.db?_txlock=now"))) == "Param(msg: \"sqlite: _txlock: \\\"now\\\" is not deferred, immediate or exclusive\")"
-  expect(err_text(config("x.db?_loc=Nowhere/X"))) == "Param(msg: \"sqlite: _loc: unknown time zone \\\"Nowhere/X\\\"\")"
+  // a name of a zone's form the host does not have; Windows has no zone
+  // database, so there any such name is taken (task #2041)
+  if target.os != TargetOs.Windows {
+    expect(err_text(config("x.db?_loc=Nowhere/X"))) == "Param(msg: \"sqlite: _loc: unknown time zone \\\"Nowhere/X\\\"\")"
+  }
+  expect(err_text(config("x.db?_loc=..%2Fetc"))) == "Param(msg: \"sqlite: _loc: unknown time zone \\\"../etc\\\"\")"
   expect(err_text(config("x.db?_fk=%zz"))) == "Param(msg: \"sqlite: invalid URL escape \\\"%zz\\\"\")"
   expect(err_text(config("x.db?_fk=1;_rt=1"))) == "Param(msg: \"sqlite: invalid semicolon separator in query\")"
   expect(err_text(config(""))) == "Param(msg: \"sqlite: the DSN names no database (use :memory: for one in memory)\")"

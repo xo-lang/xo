@@ -157,7 +157,11 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   }
   // each key checked in mattn's order, so the first error is its
   let loc = dsn_get(q, "_loc", "")
-  if !loc.is_empty() && loc.to_lower() != "auto" && loc != "UTC" && loc != "Local" && tzrules.host_offset(loc, 0).is_none() {
+  // Windows has no IANA zone database (Go's LoadLocation reads its own
+  // zoneinfo.zip there): a name of the database's form is taken, as _loc
+  // changes nothing (task #2041, windows-2025 refused America/New_York)
+  let known = tzrules.host_offset(loc, 0).is_some() || (target.os == TargetOs.Windows && tzrules.valid(loc))
+  if !loc.is_empty() && loc.to_lower() != "auto" && loc != "UTC" && loc != "Local" && !known {
     return Err(param_err("_loc: unknown time zone ${loc.quote()}"))
   }
   var begin = "BEGIN"

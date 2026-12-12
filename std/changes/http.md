@@ -1,5 +1,15 @@
 # std/http changes
 
+## 2026-12-11: fix: on Windows file_server answers 404 for a path with a backslash (task #2041)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2041 (windows.yml run 48926269115 on windows-2025: Go's TestServeFile_DotDot rows `/..\\foo` and `/file/a\\..` answered 403 and 301)
+- Go reference: net/http fs.go (Dir.Open refuses a name holding the OS separator)
+- Test: std/native/http_test.xo "file_server on Go's TestServeFile_DotDot rows answers as Go's FileServer" (before: 403 and 301 on Windows)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-10: fix: a shared HTTP/2 client connection no longer stalls its streams for the client's timeout (task #1935)
 
 - Kind: fix

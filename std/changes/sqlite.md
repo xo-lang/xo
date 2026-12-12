@@ -1,5 +1,15 @@
 # std/sqlite changes
 
+## 2026-12-11: fix: on Windows _loc takes a zone name (task #2041)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2041 (windows.yml run 48926269115 on windows-2025: `_loc=America/New_York` was refused)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 (time.LoadLocation, which reads Go's own zoneinfo on Windows)
+- Test: std/sqlite_test.xo "config reads keys as mattn's Open" (before: on Windows the America/New_York row failed, the host has no zone database)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: a DSN that is not a file: URI opens its path alone (task #2017)
 
 - Kind: fix

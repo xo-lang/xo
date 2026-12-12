@@ -1759,13 +1759,13 @@ fn udp_round(qs: List[Q], name: Str, server: Bytes, deadline: Int) -> List[(Int,
   // wait there costs twice the CPU of the thread's ppoll for the same wall
   // time (bench/perf/dns lone and ext, 2026-11-03), while a server task in
   // the same program answers about 6x sooner (mx)
-  if qs.len() == 1 && os() != 3 && ctx.svc() != 0 && pool.others_active(ctx.pool()) {
+  if qs.len() == 1 && ctx.svc() != 0 && pool.others_active(ctx.pool()) {
     return [udp_one(qs[0], name, server, deadline)]
   }
   udp_round_wait(qs, name, server, deadline)
 }
 
-/// udp_round in ppoll on the worker thread (several queries, Windows).
+/// udp_round in ppoll on the worker thread (several queries, or no other task to run).
 fn udp_round_wait(qs: List[Q], name: Str, server: Bytes, deadline: Int) -> List[(Int, List[Addr])] {
   var out: List[(Int, List[Addr])] = []
   var fds: List[Int] = []
@@ -1929,7 +1929,7 @@ fn tcp_round(q: Q, name: Str, server: Bytes, timeout: Int) -> (Int, List[Addr]) 
   if fd < 0 {
     return (KIND_TEMP, [])
   }
-  if os() != 3 && ctx.svc() != 0 && pool.others_active(ctx.pool()) {
+  if ctx.svc() != 0 && pool.others_active(ctx.pool()) {
     let pd = poll.pd_new(fd, true)
     if pd != 0 {
       if !poll.pd_begin(pd) {
