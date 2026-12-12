@@ -14,6 +14,7 @@
 # /usr/bin/sqlite3): the linux offload hosts 2 to 4 have no sqlite3 shell
 # (2026-12-06, task #874), so `stdproven interop -host "darwin/arm64" sqlite`
 # under HEAVY_CLASS=bulk HEAVY_DARWIN=1, not stdproven-offload.sh.
+# stdproven-offload: darwin only, the sqlite3 shell
 set -u
 set -o pipefail
 command -v sqlite3 >/dev/null || { echo "interop: no sqlite3 on PATH"; exit 1; }

@@ -11,6 +11,7 @@
 # scripts/pgpool-diff.sh (pgxpool's pool: a held connection, the counts
 # Pool.Stat and PoolStats share, the Acquire and Release traces and a
 # close twice).
+# stdproven-offload: darwin only, Docker
 set -u
 set -o pipefail
 exec </dev/null
