@@ -1,3 +1,14 @@
+## 2026-12-11: fix: a Postgres timestamp with a comma before its fraction reads as text, as pgtype refuses it (task #2044)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2017 (batch 13 fuzz of std/sql: the drawn-result property, seed 252)
+- Go reference: github.com/jackc/pgx/v5 v5.11.0 pgtype (Timestamp and Timestamptz text scan)
+- Fixed: a timestamp or timestamptz value with a comma before its fraction of a second ("2024-01-02 03:04:05,123456") read as a time, as Go's time.Parse took it (task #152); pgtype refuses it ("invalid PostgreSQL date/time value"), so it is now Text. Timestamp ranges read their bounds the same way.
+- Test: std/native/llrt/pg_test.xo "values: arrays, bytea, json, floats, timestamps" (before: At for "2024-01-02 03:04:05,123456")
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: a ragged Postgres array literal reads as text, as pgtype refuses it (task #2040)
 
 - Kind: fix

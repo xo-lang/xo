@@ -79,6 +79,11 @@ test "values: arrays, bytea, json, floats, timestamps" {
   expect(decode_text(1184, "2024-01-02T03:04:05Z")) == sql.SqlValue.Text(s: "2024-01-02T03:04:05Z")
   expect(decode_text(1184, "2024-01-02T03:04:05+00")) == sql.SqlValue.Text(s: "2024-01-02T03:04:05+00")
   expect(decode_text(1184, "2024-01-02 03:04:05z")) == sql.SqlValue.Text(s: "2024-01-02 03:04:05z")
+  // nor a comma before the fraction of a second, in either (task #2044,
+  // sql fuzz seed 252)
+  expect(decode_text(1114, "2024-01-02 03:04:05,123456")) == sql.SqlValue.Text(s: "2024-01-02 03:04:05,123456")
+  expect(decode_text(1184, "2024-01-02 03:04:05,123456+00")) == sql.SqlValue.Text(s: "2024-01-02 03:04:05,123456+00")
+  expect(decode_text(1114, "2024-01-02 03:04:05.123456")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-02T03:04:05.123456Z") ?? Time.UNIX_EPOCH)
   expect(decode_text(1184, "2024-01-02 03:04:05Z")) == sql.SqlValue.At(t: Time.parse_rfc3339("2024-01-02T03:04:05Z") ?? Time.UNIX_EPOCH)
   // a timestamptz parameter is pgtype's text: a space, microseconds
   // truncated (an RFC 3339 T until task #2017)
