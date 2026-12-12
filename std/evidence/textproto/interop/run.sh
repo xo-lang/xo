@@ -7,7 +7,7 @@
 # a protocol: there is no peer to run in two roles.
 set -u
 set -o pipefail
-out=$("$XO_CLI" test --std-module=testing --fuzz="std/textproto answers as Go's net/textproto" --cases=20000 --ref 2>&1)
+out=$("$XO_CLI" test --std-module=std/testing --fuzz="std/textproto answers as Go's net/textproto" --cases=20000 --ref 2>&1)
 rc=$?
 echo "$out" | tail -20
 if [ $rc -ne 0 ] || ! echo "$out" | grep -qE '^ok: [1-9]'; then

@@ -12,7 +12,7 @@ props=(
   "std/netip parses and answers as Go's net/netip and net"
 )
 for p in "${props[@]}"; do
-  out=$("$XO_CLI" test --std-module=testing --fuzz="$p" --cases=20000 --ref 2>&1)
+  out=$("$XO_CLI" test --std-module=std/testing --fuzz="$p" --cases=20000 --ref 2>&1)
   rc=$?
   echo "$out" | tail -8
   if [ $rc -ne 0 ] || ! echo "$out" | grep -qE '^ok: [1-9]'; then
