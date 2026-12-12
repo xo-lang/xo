@@ -256,6 +256,13 @@ pub fn config(dsn: Str) -> Config ! sql.SqlErr {
   }
   let uri = base.starts_with("file:")
   let path = if uri { base[5..base.len()] } else { base }
+  // the Go driver passes the query on only in a file: URI; any other DSN
+  // opens its path alone, so a URI key there (`:memory:?cache`, a bare
+  // key the library refuses) changes nothing (task #2017), except vfs,
+  // which the driver reads itself and opens with (TestOpenWithVFS)
+  if !uri {
+    kept = kept.filter(fn(kv) { kv.starts_with("vfs=") && kv.len() > 4 })
+  }
   if path.is_empty() && !kept.contains("mode=memory") {
     return Err(param_err("the DSN names no database (use :memory: for one in memory)"))
   }

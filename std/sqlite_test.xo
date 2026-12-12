@@ -41,6 +41,23 @@ test "config reads the path, the URI keys and the driver's keys" {
   expect((mm.path, mm.keys)) == ("", ["mode=memory"])
 }
 
+// task #2017: the sqlite fuzz drew `:memory:?cache`; Xo opened
+// `file::memory:?cache`, which SQLite refuses (no such cache mode), where
+// mattn opens `:memory:` (it drops the query of a DSN that is not a file: URI)
+test "a DSN that is not a file: URI opens its path alone, as mattn's Open" {
+  let c = config(":memory:?cache&mode=ro&cache=shared&_fk=1").or_fault("config")
+  expect((c.path, c.uri, c.keys)) == (":memory:", false, [])
+  expect(c.pragmas.contains("PRAGMA foreign_keys = ON")) == true
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:?cache", max_open: 1).or_fault("open")
+  db.exec("CREATE TABLE t (a INTEGER)").or_fault("create")
+  db.close() ?? _ => ()
+  let u = config("file::memory:?cache=shared").or_fault("uri")
+  expect(u.keys) == ["cache=shared"]
+  // vfs is the driver's own key: it counts in any DSN (TestOpenWithVFS)
+  expect(config(":memory:?vfs=hello&cache=shared").or_fault("vfs").keys) == ["vfs=hello"]
+  expect(config(":memory:?vfs").or_fault("bare vfs").keys) == []
+}
+
 test "config refuses an unknown key, a bad value and a DSN with no database" {
   expect(err_text(config("x.db?_bogus=1"))) == "Param(msg: \"sqlite: unknown key \\\"_bogus\\\"\")"
   expect(err_text(config("x.db?_busy_timeout=soon"))) == "Param(msg: \"sqlite: _busy_timeout: \\\"soon\\\" is not a number of milliseconds\")"

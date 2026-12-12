@@ -7,7 +7,8 @@
 //
 // - DSN: `:memory:`, a path, or `file:PATH?k=v&...` as mattn/go-sqlite3
 //   reads it: SQLite's own URI keys (`mode=ro|rw|rwc|memory`,
-//   `cache=shared|private`) and the driver's `_busy_timeout` (`_timeout`,
+//   `cache=shared|private`; a file: URI's only: any other DSN opens its
+//   path alone, with only `vfs`, as mattn's Open does) and the driver's `_busy_timeout` (`_timeout`,
 //   milliseconds, default 5000), `_journal_mode` (`_journal`),
 //   `_foreign_keys` (`_fk`), `_synchronous` (`_sync`), `_txlock`
 //   (deferred, immediate, exclusive), `_auto_vacuum` (`_vacuum`),

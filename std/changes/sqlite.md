@@ -1,5 +1,15 @@
 # std/sqlite changes
 
+## 2026-12-11: fix: a DSN that is not a file: URI opens its path alone (task #2017)
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #2017 (batch 13 fuzz, seed 402: `:memory:?cache`)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 (Open drops the query of a DSN without the file: prefix)
+- Test: std/sqlite_test.xo "a DSN that is not a file: URI opens its path alone, as mattn's Open" (before: SQLite refused `file::memory:?cache`, no such cache mode)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-08: feature: online backup, serialize and from_image (decision 0804, task #1750)
 
 - Kind: feature
