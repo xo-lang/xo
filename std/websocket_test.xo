@@ -942,7 +942,7 @@ test "std/websocket reads frames as gorilla's ReadMessage (task #1407)" for g: t
       }
     })
   })
-  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let l = testing.peer_listen(os.net).or_fault("listen")
   let srv = http.server(l, r)
   let addr = srv.addr()
   scope s {
@@ -963,6 +963,8 @@ test "std/websocket reads frames as gorilla's ReadMessage (task #1407)" for g: t
     let text = got.recv() ?? ""
     g.expect("decode", frames, text.bytes().to_hex())
   }
+  // the row's port, again for the next case (testing.peer_listen, task #2039)
+  l.close()
 }
 
 test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g: testing.Gen {
@@ -977,7 +979,7 @@ test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g:
       c.write(Message{kind: k, data: data}).ignore_err("write")
     })
   })
-  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let l = testing.peer_listen(os.net).or_fault("listen")
   let srv = http.server(l, r)
   let addr = srv.addr()
   scope s {
@@ -994,6 +996,8 @@ test "std/websocket writes frames as gorilla's WriteMessage (task #1407)" for g:
     c.close()
     g.expect("encode", msg, b.to_hex())
   }
+  // the row's port, again for the next case (testing.peer_listen, task #2039)
+  l.close()
 }
 
 // The peer property (decision 0764 item 9, task #1519): one hostile server

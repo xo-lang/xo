@@ -6365,7 +6365,7 @@ fn tx_serverhello(b: Bytes) -> Str {
 /// A ClientHello std/tls's client makes for cfg, captured by the server
 /// side of a loopback listener it is dialed through.
 fn tx_made_cfg(net: Net, clock: Clock, cfg: tls.ClientConfig) -> Bytes uses (net.dial, net.listen, sync, clock) {
-  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let l = testing.peer_listen(net).or_fault("listen")
   var hello = b""
   scope s {
     s.group().spawn(fn() uses (net.dial, sync) {
@@ -6647,7 +6647,7 @@ fn tc_class(r: Result[tls.TlsConn, NetErr]) -> Str {
 test "std/tls's client reads a hostile server flight as Go's crypto/tls client reads it (task #1602)" for g: testing.Gen uses (net, clock) {
   testing.reference("tls")
   let flight = tc_flight(g)
-  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let l = testing.peer_listen(os.net).or_fault("listen")
   var got = ""
   scope s {
     s.spawn(fn() -> () uses net.listen {
