@@ -1,6 +1,6 @@
 # 0816: a task pinned to an OS thread, and main on the main thread
 
-Status: Proposed (2026-12-12; xo-lang-1, task #2094, from xo-ai-2's
+Status: Proposed (2026-12-12, revised the same day for the lead's review: a pinned thread runs only its task; xo-lang-1, task #2094, from xo-ai-2's
 visor list; decided by the lead with xo-ai-2's OK, xw decision #860).
 Builds on decisions 0069 and 0077 (the native scheduler).
 
@@ -41,10 +41,14 @@ main stays on the main thread). Rust's is a plain `std::thread::spawn`.
   cancellation, scope rules and `Task[T, E]` result), but `f` runs on an
   OS thread of its own, made for it and ended when `f` returns. All of
   `f`'s code runs on that thread, across waits, as `main`'s runs on the
-  main thread: the thread is a root (decision 0077 item 3), not a worker,
-  so while `f` waits it may run other tasks' fibers on its own stack and
-  then resumes `f` there. Tasks `f` spawns are ordinary (on the workers)
-  unless spawned pinned themselves.
+  main thread. The thread runs only `f` (Go's LockOSThread rule): when
+  `f` waits (a channel, a join, a mutex, a sleep, I/O) the thread parks
+  until `f` can go on, and it never runs another task's fiber, unlike
+  main, which keeps its helping (decision 0077 item 3). So a vCPU or UI
+  loop never waits behind another task's code, which could sit in a long
+  C call on that thread, and no other task's code runs where thread
+  bound state (a vCPU, a GL context) lives. Tasks `f` spawns are
+  ordinary (on the workers) unless spawned pinned themselves.
 - The runtime starts the thread with the stack size of a task's (the
   1 GiB reservation is main's only), names it when the platform allows
   (`xo-pinned-N`), and counts it outside the one worker per CPU limit.
@@ -65,11 +69,13 @@ main stays on the main thread). Rust's is a plain `std::thread::spawn`.
   main thread queue of its own here (see Alternatives).
 - One OS thread per pinned task: a program that pins thousands pays for
   thousands of threads; the std doc says to pin few long lived tasks.
-- Runtime: a root thread that runs one task's body on its stack exists
-  already (main); the change makes more than one, started by
-  `spawn_pinned`. Tests: a golden that records `pthread_self` (or the
+- Runtime: a thread that runs one task's body on its own stack exists
+  already (main); a pinned thread is one more, started by
+  `spawn_pinned`, whose waits park the thread (a futex word of its own,
+  as an idle worker's) instead of running queued work; a wake of `f`
+  from another thread unparks it there, never queues `f` on a worker. Tests: a golden that records `pthread_self` (or the
   thread id) in a pinned task before and after waits, parks and many
-  yields under load, on darwin, linux and windows, arm64 and x86-64;
+  yields under load, and that no other task's code ran on its thread, on darwin, linux and windows, arm64 and x86-64;
   main's thread id before and after waits; the wasm golden equal.
 
 ## Alternatives
