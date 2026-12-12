@@ -148,7 +148,7 @@ func errText(err error) string {
 
 // run is SendMail against the script: the transcript and the result.
 func run(s script, from string, to []string, msg string, kind int) ([]string, string) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := listenCase()
 	if err != nil {
 		panic(err)
 	}
@@ -235,4 +235,25 @@ func main() {
 		}
 		fmt.Fprintf(w, "%s %s\n", f[0], a)
 	}
+}
+
+// lastPort is the port the case before this one listened on (task #2038):
+// each case listened on a new port, which with the client's and the
+// TIME_WAIT left by every case ran a long property row out of ports (sql
+// fuzz seed 225 failed after 115000 cases with this side answering "err
+// listen"), as Xo's peer_listen did before task #2034. A case listens on
+// the port the one before it closed (SO_REUSEADDR, which Go sets), and on
+// any free port when that fails.
+var lastPort = "0"
+
+// listenCase is one case's listener, closed by the case as before.
+func listenCase() (net.Listener, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:"+lastPort)
+	if err != nil && lastPort != "0" {
+		l, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err == nil {
+		_, lastPort, _ = net.SplitHostPort(l.Addr().String())
+	}
+	return l, err
 }
