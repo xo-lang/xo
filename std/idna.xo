@@ -1092,6 +1092,15 @@ fn process(o: Opts, s0: Str, to_ascii: Bool) -> (Str, IdnaErr?) {
     li_reset(labels)
     while !li_done(labels) {
       var label = li_label(labels)
+      // GO-2026-7051: a label that cannot fit in a DNS label is invalid
+      // before it is converted, not after (the punycode of k code points is
+      // at least k characters, so k > 63 can never fit)
+      if o.dns_len && err.is_none() && label.runes().len() > 63 {
+        err = Some(label_err(label, label_code))
+        li_set(labels, "")
+        li_next(labels)
+        continue
+      }
       if !is_ascii_str(label) {
         match encode("xn--", label) {
           Ok(a) => {

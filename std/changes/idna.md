@@ -1,5 +1,16 @@
 # std/idna changes
 
+## 2026-12-12: fix: a label longer than 63 code points is invalid before its conversion (GO-2026-7051, task #2084)
+
+- Kind: security
+- Commit: this push
+- Found by: task #2084 (a sweep of the Go vulnerability database against the review rows; the advisory was published 2026-12-08, after the std/idna row's 2026-11-14 check, https://vuln.go.dev/GO-2026-7051, fetched 2026-12-12)
+- Go reference: golang.org/x/net/idna v0.64.0 (net/http idnaASCII's length check before ToASCII)
+- Fixed: to_ascii checked a label's 63 byte limit only after punycode encoding it, so a long label was converted first; under the DNS length limit (Profile.Registration) it now checks the label's code point count before the conversion. The punycode of k code points is at least k characters, so a label past 63 can never fit, the accepted names do not change, and the error names the label as it came in rather than its punycode.
+- Test: std/idna_test.xo "a label past 63 code points is invalid before conversion (GO-2026-7051)"
+- Timing: the 64,000 distinct rune label test stays n log n (the encoder is the n log n form of RFC 3492), so the advisory's ordering is what changes, not a measured cost
+- Shipped in: not yet released
+
 ## 2026-12-04: test: a Go-reference property for x/net/idna (task #1385)
 
 - Kind: test

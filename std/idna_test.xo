@@ -36,6 +36,22 @@ test "a label of 64,000 distinct runes encodes in n log n" {
   expect(a.len()) == 188462
 }
 
+// GO-2026-7051: x/net checks a label's length before converting it, so a
+// label that cannot fit in a DNS label is an error without its punycode
+test "a label past 63 code points is invalid before conversion (GO-2026-7051)" {
+  let long = "é".repeat(64)
+  match to_ascii(long, Profile.Registration) {
+    Ok(a) => fault("a 64 code point label converted: ${a.len()} bytes")
+    Err(e) => {
+      expect(e.code) == "A4"
+      // the label as given, not its punycode
+      expect(e.msg.contains(long)) == true
+    }
+  }
+  let fits = to_ascii("é".repeat(50), Profile.Registration) ?? e => fault(e.display())
+  expect(fits.starts_with("xn--")) == true
+}
+
 test "a punycode label that decodes to ASCII only is an invalid label (GO-2026-5026)" {
   // x/net's fix (CL 767220): ToUnicode("xn--example-.com") gave
   // "example.com" with no error before it
