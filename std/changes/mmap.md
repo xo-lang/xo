@@ -26,6 +26,16 @@
 
 ## Fixed
 
+### 2026-12-12: a map whose header slot is 2 GiB or more below the file (#2062)
+- `open`, `open_range` and `fs.read_mapped` faulted "integer overflow:
+  N << 32 does not fit Int" when the view's offset from its header slot
+  (since #1883) had bit 31 set, as XO_HEAP_GUARD's placement made on
+  linux/arm64 (scheduled golden-freecheck, fs_read_mapped, at 5f2444d51a).
+  The offset is read unsigned and reaches 4 GiB; the view word now packs
+  it with a wrapping shift.
+- Test: `std/native/llrt/sysio_test.xo` (an offset of 2240106376 and the
+  reach's end; before: the same fault).
+
 ### 2026-12-09: the bounds message no longer overflows Int (#1851)
 - `Mmap.check_range`'s out-of-range error computed `offset + len` in its
   message, so a range at Int's ends (Int.min/Int.min, Int.max/1, read as

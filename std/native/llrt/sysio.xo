@@ -212,6 +212,15 @@ fn view_off(o: Int, size: Int) -> Int {
   rt.mem_load(o, 8, 8) - size
 }
 
+/// A view's second word, `n | off << 32` (inlstr.xo): the backend reads
+/// the offset as unsigned (lsr #32), so a slotted mapping reaches 4 GiB
+/// (mapslot.REACH), and the shift wraps where off has bit 31 set (task
+/// #2062: a checked shift faulted "2240106376 << 32 does not fit Int"
+/// once XO_HEAP_GUARD placed the slot 2 GiB below the file).
+pub fn view_word(n: Int, off: Int) -> Int {
+  n | off.wrapping_shl(32)
+}
+
 fn unmap(at: Int, n: Int) {
   if target.os == TargetOs.Darwin {
     let _d = sys_darwin.munmap(at, n)
@@ -239,7 +248,7 @@ pub fn fs_read_mapped(op: Str) -> List[Bytes] {
       if o != 0 {
         obj.count_outside()
         set_err(0, "", "")
-        return [rt.str_at(o, size | view_off(o, size) << 32).bytes()]
+        return [rt.str_at(o, view_word(size, view_off(o, size))).bytes()]
       }
     }
   }
@@ -274,7 +283,7 @@ pub fn fs_read_mapped_at(op: Str, offset: Int, n: Int) -> List[Bytes] {
       let _c = close(l, fd)
       if o != 0 {
         obj.count_outside()
-        return [rt.str_at(o, n | (view_off(o, lead + n) + lead) << 32).bytes()]
+        return [rt.str_at(o, view_word(n, view_off(o, lead + n) + lead)).bytes()]
       }
     }
   }

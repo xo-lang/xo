@@ -1,0 +1,13 @@
+// sysio.xo's view word (task #2062).
+
+test "a mapped view's word holds an offset of 2 GiB or more, as the backend reads it (task #2062)" {
+  // the offset the heap guard placement made: bit 31 set
+  let off = 2240106376
+  let w = view_word(48890, off)
+  // the length in the low 32 bits, the offset unsigned in the high 32
+  expect(w & 4294967295) == 48890
+  expect((w >> 32) & 4294967295) == off
+  // the reach's end, 4 GiB less 64 KiB
+  let far = view_word(1, 4294901759)
+  expect((far >> 32) & 4294967295) == 4294901759
+}
