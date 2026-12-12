@@ -323,8 +323,10 @@ func colTypes(fs []pgconn.FieldDescription) string {
 			mod := f.TypeModifier - 4
 			ps = fmt.Sprintf("%d,%d", (mod>>16)&0xffff, mod&0xffff)
 		}
-		// Xo's Str holds UTF-8: a name that is not is U+FFFD there, as in the Row line
-		out = append(out, fmt.Sprintf("%s:%s:%s:%s", strings.ToValidUTF8(f.Name, "\uFFFD"), name, length, ps))
+		// Xo's Str holds UTF-8: each byte of a name that is not is a U+FFFD
+		// there, as in the Row line ([]rune's rule; strings.ToValidUTF8 made
+		// a run of them one, sql fuzz seed 351, task #2017)
+		out = append(out, fmt.Sprintf("%s:%s:%s:%s", string([]rune(f.Name)), name, length, ps))
 	}
 	return "types " + strings.Join(out, " ")
 }

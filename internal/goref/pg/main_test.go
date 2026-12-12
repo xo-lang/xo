@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
 
 // TestValArrays: a value as std/sql reads it. A multi-dimensional array
 // is nested Arrays since task #1776; the reference printed it as Text, and
@@ -49,5 +53,15 @@ func TestValTimestamptzSecondsOffset(t *testing.T) {
 		if got := val(1184, c.in); got != c.want {
 			t.Errorf("val(1184, %q) = %s, want %s", c.in, got, c.want)
 		}
+	}
+}
+
+// TestColTypesInvalidName: a column name that is not UTF-8 has a U+FFFD for
+// each bad byte, as Xo's Str and the Row line have (sql fuzz seed 351,
+// task #2017: "\xff\xff\xff\xff" was one U+FFFD here, four in Xo).
+func TestColTypesInvalidName(t *testing.T) {
+	got := colTypes([]pgconn.FieldDescription{{Name: "a\xff\xff\xff\xffb", DataTypeOID: 23}})
+	if want := "types a\uFFFD\uFFFD\uFFFD\uFFFDb:INT4:-:-"; got != want {
+		t.Errorf("colTypes = %q, want %q", got, want)
 	}
 }
