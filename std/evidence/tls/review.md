@@ -254,9 +254,9 @@ tree and were not re-run.
 
 What the commit adds, and the security questions it raises:
 
-- **A read inside the write loop.** send_all_real (tlsio.xo:707) now, when a
+- **A read inside the write loop.** send_all_real (tlsio.xo:746) now, when a
   send would block, reads up to 16352 bytes from the raw fd and feeds the
-  engine (drain_in:765 -> take_in:127). This is x/net's Transport reading in
+  engine (drain_in:838 -> take_in:128). This is x/net's Transport reading in
   its own goroutine while it writes. Checked: the record limits of section 2
   are still enforced on this path, because feed (tls13.xo:490) rejects a
   record over MAX_CIPHER_ANY (18432) before the version is known and over
@@ -267,19 +267,26 @@ What the commit adds, and the security questions it raises:
 - **The secret compares are untouched.** ct.bytes_equal still guards the
   Finished verify data, the PSK binder, the ECH confirmations and the CBC
   and ticket MACs; nothing in 520bc4cd4a changes a compared length.
-- **A spin, not a leak.** With no deadline set, the loop wakes every
-  DRAIN_SLICE (2 ms, :762) and retries the send, so a blocked write iterates
-  about 500 times a second where the code before this commit slept until the
-  socket was ready. Bounded and it cannot livelock, but it is a cost, and it
-  is filed to xo-lang-1 as a perf item rather than fixed here.
+- **A held write sleeps until there is room or input (corrected 2026-12-12,
+  task #2086).** This bullet first described a 2 ms `DRAIN_SLICE` wake of
+  about 500 a second, which was the code at the base this refresh was first
+  written against. On origin/main that is gone: `7cecd20f96` (2026-12-11,
+  task #2005) replaced the sliced wait with `poll.pd_wait_wr(c.pd, dl)`
+  (std/native/llrt/tlsio.xo, the comment at :797 records the old rate), so a
+  blocked write sleeps until the socket has room or input arrives, with the
+  connection's own deadline as its bound. The spin is therefore not a cost of
+  this code: no perf task is owed for it, and none is filed. `7cecd20f96`
+  also added the guard `cmd/xo/tlsspin_test.go` and the
+  `drainspin` scaling test in std/tls_test.xo, so a regression is caught
+  without this row.
 - **One Conn, two tasks: locked, by task #2007 (corrected).** An earlier
-  draft of this row said tlsio.read (:886) and tlsio.write (:926) share one
+  draft of this row said tlsio.read (:1084) and tlsio.write (:1129) share one
   Conn with no lock. That was true of the tree it was first written against
   and is false now: #2007's commit 71626f09ef ("a read on one task and a
   blocked write on another no longer lose data") is on origin/main and in
   this tree. Every load, change and save of a handle's Conn holds the
   per-handle lock H_MU (hlock/hunlock, tlsio.xo:188,194); the writer's drain
-  goes through drain_h (:809) and the reader through fill_locked (:992), and
+  goes through drain_h (:810) and the reader through fill_locked (:992), and
   fill_locked drops the lock across its wait so one task's blocked write
   never holds up another's read (the comment at :175-181 states the rule and
   the design follows Go's in.Lock/out.Lock). verified by the race row,

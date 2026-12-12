@@ -361,11 +361,13 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
 
 test "a write blocked on a full peer does not spin as the write grows (scaling guard: drainspin)" uses (clock, net, rand) {
   // send_all_real reads what the peer sent while its send would block
-  // (task #1854/#1858), and when no deadline is set it wakes every
-  // DRAIN_SLICE instead of sleeping until the socket is ready. That is a
-  // fixed rate whatever the write's size, so this times the work at n and
-  // n / 8 and fails if a blocked write's cost grows with the write: the
-  // spin is bounded per byte, a per-wake rescan would not be (task #1971).
+  // (task #1854/#1858). When no deadline is set it waits in
+  // poll.pd_wait_wr until there is room or input (task #2005, af59b32a13;
+  // before that a 2 ms DRAIN_SLICE woke about 500 times a second), so a
+  // blocked write costs about one wait whatever its size. This times the
+  // work at n and n / 8 and fails if a blocked write's cost grows with the
+  // write: a per-wake rescan of the growing buffer would not be free
+  // (task #1971).
   // The peer takes the connection and reads nothing for as long as the
   // write takes, so every iteration blocks.
   let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
