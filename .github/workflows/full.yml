@@ -124,7 +124,11 @@ jobs:
           # the steps' own logs (STEP.txt, the go test output behind each
           # "STEP: FAIL" line) go to the artifact too (task #1563: run
           # 47613417632 had only the FAIL headers)
-          env XO_GATE_LOGS="$RUNNER_TEMP/gate-logs" XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
+          # XO_WARMSEQ_KEEP: a warm and cold build that differ are kept
+          # (warmseq_diff_test.go keepWarmDiff) and uploaded below (task
+          # #1992: run 48895225480's native_sql differed at e_entry, and
+          # the runner kept nothing to diff by function)
+          env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" XO_GATE_LOGS="$RUNNER_TEMP/gate-logs" XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
             /usr/bin/time -v -o "$RUNNER_TEMP/time.txt" \
             bash scripts/gate.sh "$GITHUB_WORKSPACE" "$STEP" > "$RUNNER_TEMP/gate.log" 2>&1 || rc=$?
           t1=$(date +%s)
@@ -154,6 +158,7 @@ jobs:
             ${{ runner.temp }}/time.txt
             ${{ runner.temp }}/row.md
             ${{ runner.temp }}/gate-logs/*.txt
+            ${{ runner.temp }}/warm-keep/**
           retention-days: 14
   report:
     if: always() && github.repository == 'xo-lang/xo'
