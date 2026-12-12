@@ -1,8 +1,8 @@
 kind: gotests
 module: jwt
 result: pass
-commit: 0b772d824
-source: d6d9f5e2c5ed8cc0a1ec9dafbeb70d1dddf4a45a21303b10fc4d393349449817
+commit: f36f47004
+source: c34a3a551cea573a690d5e8d23c0d401531e45e3ba562bdb04d9e21caa5eb51c
 date: 2026-12-12
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" jwt
@@ -16,5 +16,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - github.com/golang-jwt/jwt/v5 ecdsa_test.go ecdsaTestData (verify): 4 cases, 0 skipped
 - github.com/golang-jwt/jwt/v5 ed25519_test.go ed25519TestData (verify): 2 cases, 0 skipped
 
-- arm64: 18 cases, 0 mismatches, 12ms
+- arm64: 18 cases, 0 mismatches, 13ms
 - llvm: 18 cases, 0 mismatches, 11ms
