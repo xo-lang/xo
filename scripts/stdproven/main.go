@@ -265,6 +265,16 @@ func main() {
 	var err error
 	// decision 0790: the runs of an evidence kind write --cover=func
 	// profiles, recorded as its ran: header afterwards
+	if xoKinds[os.Args[1]] {
+		root, werr := os.Getwd()
+		if werr == nil {
+			werr = freshXo(root, os.Stderr)
+		}
+		if werr != nil {
+			fmt.Fprintln(os.Stderr, "stdproven:", werr)
+			os.Exit(2)
+		}
+	}
 	var coverDir string
 	if coverKinds[os.Args[1]] {
 		if coverDir, err = coverSetup(); err != nil {

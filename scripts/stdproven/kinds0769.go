@@ -163,6 +163,11 @@ func runKind(kind string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !ok {
+		if line := toolchainFailure(out); line != "" {
+			return fmt.Errorf("toolchain: xo could not compile std itself, so %s/run.sh tested nothing and no evidence was written (task #2054): %s", dir, line)
+		}
+	}
 	if measure == "" {
 		measure = "run.sh printed no measure line"
 	}
