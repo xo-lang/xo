@@ -293,3 +293,19 @@ path this refresh reviewed, the writer's drain (#1854/#1858), is bounded: it
 reads at most 16352 bytes a call, ends on any non-positive read, and reaches
 the same record limits (18432/16640 in tls13.feed :490) as the reader, so a
 hostile peer gains nothing. Result: pass.
+
+## Guard verification, 2026-12-12 (task #2003, ds-3)
+
+The `--race` guard that `7ee428c4f9`'s message describes was **run here**, not trusted:
+
+    xo test --race --real --backend=llvm --timeout=10m --count=1 --run=readwritedrain --std-module=std/tls
+
+`ok: 1 passed, 0 failed, 0 skipped` (63 s). So the serialization the Refresh 2026-12-11
+section asserts (one Conn, the reader's `fill_locked` and a blocked writer's `drain_h`
+under `H_MU`) is observed on this tree.
+
+Two invocation notes, each of which cost a false "pass" here: a std module is named
+`--std-module=std/tls` (a bare `tls` is ambiguous with `native/tls`, and a directory under
+`std/` is refused), and a test using clock, net or rand **skips itself without `--real`
+and still exits 0** ("1 skipped ... run with --real"). Read the report's first line, never
+the exit code, and never a `tail` slice of `xo test`'s usage text.
