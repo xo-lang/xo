@@ -1051,6 +1051,20 @@ defaults to none, so it no longer gives up after 10 minutes and bounces
 (rc 77, then a reroute: 40 give-ups on hosts 2 and 3 on 2026-11-15, 4.8 h
 of waiting); `-move` still takes it to another host's lane that starts it
 at once. A plain gate keeps 10.
+Predicted backfill (task #2085, 2026-12-12; `HEAVYD_DRAIN_PRED=0` turns
+it off): while a lane drains, a plain lease also starts in a free slot
+when its predicted run (the p90 of its name's last runs that ended rc 0,
+3 or more, kept as "lease NAME" in heavyd-runs.json) ends before every
+running lease's predicted end. A running lease with no prediction keeps
+the `-max` rule alone. Running leases end long before their `-max`
+(offload.sh's default is 180), so the `-max` rule let few runs fit: over
+the 7 days to 2026-12-12, drains held 3270 slot-minutes free beside a
+waiting plain lease (lead-hourly-413e4df189 on pass2: 51 of them, while
+mainsmall-remote.sh waited 1h46m). A replay with predictions gave 15
+backfills and 244 waiting minutes saved with no delay to the drained
+lease; fitting predictions under the `-max` limits instead delayed drained
+leases 1334 minutes. Its grant logs "predicted backfill in a drain".
+Last verified: 2026-12-12.
 A memory lease that waits for an OFF_NO_LANE run on its host never
 drains (task #843, 2026-11-24: on host 2 a gate waited 62 minutes for a
 no-lane stdproven-remote.sh while the drain held five plain runs beside 2
