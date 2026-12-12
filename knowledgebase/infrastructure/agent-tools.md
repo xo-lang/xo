@@ -1409,7 +1409,13 @@ A fuzz goes in shards so gates start between
 them (lead, 2026-11-16, #98: an 8 hour run outside the lane holds host 2's
 memory gates off): `SP_SHARD_MIN=55 stdproven-offload.sh WT NAME -- fuzz
 -host "linux/arm64 host 2" MODULE` runs `stdproven fuzz -minutes 55`
-shards, each a lease in the host's lane (OFF_MAX_MIN 75); a shard starts
+shards, each a lease in the host's lane (OFF_MAX_MIN 75), named BASE-sN
+(BASE the run's lease name, printed at the start); to stop the whole fuzz
+touch `~/xo-lead/locks/cancel/BASE` (or the running shard's BASE-sN): the
+loop starts no further shard and stops a running or waiting one through
+`heavyd cancel`, exit 130, within SP_CANCEL_POLL seconds (60; task #2090,
+2026-12-12: ds-1's cancel/BASE matched no shard and shards 5 to 10 ran;
+a cancel/BASE older than the run is removed); a shard starts
 no seed round that its longest round so far would carry past its minutes
 (#320, 2026-11-18: a jsonrpc shard began one near its end and ran 1h25m,
 past the lease's -max); a shard writes
