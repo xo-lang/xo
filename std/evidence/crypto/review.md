@@ -2,12 +2,12 @@ kind: review
 module: crypto
 part: RSA encryption and decryption (decision 0618): crypto.encrypt_oaep, decrypt_oaep, encrypt_pkcs1v15, decrypt_pkcs1v15; std/native/llrt/rsa.xo encrypt_oaep_fn, decrypt_oaep_fn, encrypt_pkcs1v15, decrypt_pkcs1v15, ciphertext_in, ct_bytes_mask
 result: pass
-commit: 02975987d
-source: 9b29c2c3c2b58f1f3eabc804f5ac8ff51272dd5f8e7b77ea60e961fae032c846
-date: 2026-12-11
+commit: 79925de57
+source: 6cc3a0854eb33e08a869f086a4e95257bb52e436452d4745d0de417595affa14
+date: 2026-12-12
 host: linux/arm64 host 1 (timing)
 command: go run ./scripts/stdproven timing -n 1000000 -backends arm64,llvm -pairs oaep_first:oaep_lhash,oaep_lhash:oaep_sep,v15_head:v15_nozero,v15_nozero:v15_short,oaep_sep:oaep_sep,v15_nozero:v15_nozero -host "linux/arm64 host 1" crypto rsa_decrypt
-measure: 4 Go vulnerability entries checked (1 shared, in std/tls, fixed); 3 limits; 2 constant time operations, dudect max |t| 3.357 over 12 pairs (A/A included) of 10^6 measurements; 0 fault sites reachable from input; 1 legacy scheme documented; the 2026-12-11 refresh read the 7 files changed since 2687f4966 (283 insertions): the Signer API, AES-GCM/GHash and ChaCha20-Poly1305 performance paths, bigmod's per-product CPU test and json's decoder, 0 new findings, 0 new fault sites
+measure: 4 Go vulnerability entries checked (1 shared, in std/tls, fixed); 3 limits; 2 constant time operations, dudect max |t| 2.147 over 12 pairs (A/A included) of 10^6 measurements; 0 fault sites reachable from input; 1 legacy scheme documented; the 2026-12-11 refresh read the 7 files changed since 2687f4966 (283 insertions): the Signer API, AES-GCM/GHash and ChaCha20-Poly1305 performance paths, bigmod's per-product CPU test and json's decoder, 0 new findings, 0 new fault sites; the 2026-12-12 refresh re-ran the timing (12 pairs, max |t| 2.147) and read bigmod.from_bytes's 26 lines (ea994eb2c3), 0 new findings
 
 Security review of std/crypto's RSA encryption against
 knowledgebase/infrastructure/std-security-checklist.md (decision 0616),
@@ -276,3 +276,5 @@ Result: pass. The RSA encryption and decryption part is unchanged in this
 window (rsa.xo has no change since 2687f4966) and its review, sign-off
 and dudect rows stand; the new Signer surface and the performance changes
 above add no finding.
+
+Re-read 2026-12-12 at 79925de57: the 26 lines that staled this row since 02975987d are std/native/llrt/bigmod.xo's from_bytes (ea994eb2c3, 24 insertions, 7 deletions), which the RSA private and public paths reach through rsa.xo's six callers (qinv, limbs_of, dp, dq, ciphertext_in at 173 and 517). It now reads eight bytes a limb from the end with rt.bytes_word and swap_bytes, checks the bytes above n limbs for zero before the read, then assembles the front remainder in a fixed length loop. Its timing follows the input's length, not its bytes: the high-byte check only runs when len > 8n, which never happens for the fixed size key components, and every other loop has an input length bound, so no value dependent branch was added. The word read's bounds hold (end - 8 >= 0 and end <= len), so no fault site was added, and std/native/llrt/bigmod_test.xo checks every length 0 to 40 against the byte a step form plus the over-limb and zero-lead boundaries. The RSA operation itself (ct_bytes_mask and the cramer-shoup masked exponentiation) is unchanged, and the row's dudect command re-ran on host 1 over 12 pairs at 10^6 measurements: max |t| 2.147, pass. No new finding. Result: pass.
