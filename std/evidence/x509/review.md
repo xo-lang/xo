@@ -2,10 +2,10 @@ kind: review
 module: x509
 part: certificate and PEM parsing, chain building, name constraints, policies, host names (std/x509.xo, std/native/x509.xo, std/native/llrt/x509cert.xo, x509verify.xo, tlsname.xo's PEM and host name code, cbyte.xo), std/asn1.xo, PKCS #12 (pkcs12.xo)
 result: pass
-commit: a19831552
+commit: bcb217713
 source: bed1b9120a885e6e693b4cd9574cb94946a5ceb11f34e082cf589fb5fa23f1f6
-date: 2026-12-01
-host: darwin/arm64 (probes against go1.27.4), linux/arm64 host 1 (gates)
+date: 2026-12-12
+host: darwin/arm64 (section 1 probes against go1.27.4, 2026-11-13; the 2026-12-12 refresh read code only, on go1.26.11), linux/arm64 host 1 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd)
 measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases
 
@@ -191,3 +191,70 @@ attributes (f681ac295e), pkcs12_to_pem (552eba8af7), asn1 struct fields
 Result: pass. F-x1 is fixed in 17a30d5ea7 and F-x2 in a19831552, the
 commit this review is headed at, each with a test that fails before its
 fix and passes after.
+
+## Refresh 2026-12-12 (task #2069): the commits since a19831552
+
+Read: `git log a19831552..bcb217713 -- std/**x509*`, nine commits. The advisory
+sweep of section 1, the constant-time section 3, the fault section 4 and the
+defaults section 5 are not touched by any of them, so they stand as written.
+What changed, and what it means for the checklist:
+
+- **F-x3, written in here for the first time (resources, section 2; fixed in
+  73680ed42a, task #1739).** The row this refresh replaces never held an F-x3,
+  yet 73680ed42a and its `std/changes/x509.md` entry both cite "review F-x3"
+  as the finding they fix: the provenance was missing, so this refresh records
+  it. `MAX_DERIVE` counted SHA-1 PKCS #12 KDF iterations (51 ns each on the Mac
+  Studio, 2026-12-08) but a PBES2 item spent one unit per PBKDF2 HMAC whatever
+  its PRF, and the per-PRF costs differ by an order of magnitude: 189 ns a
+  block for HMAC-SHA-1, 83 for SHA-256, 485 for SHA-384, 473 for SHA-512. A
+  crafted .p12 could therefore spend about 4 s of derivation inside a budget
+  sized for 8 x 1,048,576 SHA-1 iterations. prf_weight now counts 4, 2 or 10
+  units, and the test "a PBES2 item spends its PRF's cost of the derivation
+  budget, not one unit an HMAC" fails at the base (2000 against 8000 units).
+  Default files (2,048 iterations) are far inside the budget.
+- **URI SANs (section 2, name constraints; fixed in 6625ec2dd5, task #1558).**
+  A URI SAN was held as the DER text; Go keeps each as url.Parse's *url.URL, so
+  its scheme reads back lowercased and its path escaped. The security question
+  is whether anything *matches* on that text: verify builds `uri_hosts`
+  separately (native/llrt/x509cert.xo:1097) and the constraints code lowercases
+  the host, strips the port, handles IPv6 brackets, and rejects a URI with an
+  empty host as Go does (x509verify.xo:1047-1060). Matching therefore never
+  consumed the display text, and the fix aligns display without moving the
+  constraint decision. No bypass before the fix; the row is now consistent.
+- **parse_pem (section 2, hostile input; fixed in f0a96ba958, task #1072).**
+  A header line that swallowed the END trailer ("-----END CERTIFICATE-----junk: x")
+  made the reader skip past that END line and keep scanning, where Go's
+  pem.Decode returns nil because endTrailerIndex goes below zero. The fix is
+  `if trailer < q { return (n, "", -1) }`. This is the PEM-confusion class: a
+  loader could accept a bundle boundary Go rejects. Test fails before (16
+  passed, 1 failed) and passes after.
+- **Request signature algorithm (912384f154, task #1733).** Parity: a
+  mismatched algorithm is Go's error; RSA-PSS and any ECDSA hash on any curve
+  as create_certificate. No new input surface.
+- **CertPool parent lookup (2edf36a39d, task #922).** Performance only: parents
+  found by raw subject as Go's byName does, with a 5,000-roots test. The
+  scan it replaces was not a security property.
+- **65aa0c8fa4** is release-eval parity outside this module's checklist.
+- **Go vulnerability checks for this refresh, and their limits stated.** The
+  refresh did not re-run section 1's 25-advisory sweep against a live
+  go1.27.4: the only toolchain on this host is go1.26.11
+  (`go version` = go1.26.11 darwin/arm64), so a fresh panel comparison was not
+  possible here and no claim is made that it happened. What was checked is the
+  narrower question the nine commits raise: none of them adds a parser or a
+  certificate path that section 1's advisory rows reach, and the two that do
+  change parsing (f0a96ba958 in the PEM reader, 6625ec2dd5 in SAN parsing,
+  73680ed42a in the PKCS #12 budget) are held to section 1's own bar, a test
+  that fails before the fix and passes after. Section 1's verdicts therefore
+  stand unrefuted, not re-verified; a row that says otherwise would be
+  claiming a probe this tree did not run.
+- **Timing recorded here, not only in the change log**: the per-iteration
+  costs F-x3 rests on were measured on the Mac Studio on 2026-12-08 at
+  1,048,576 iterations each: PKCS #12 SHA-1 KDF 51 ns, HMAC-SHA-1 189 ns a
+  block, HMAC-SHA-256 83 ns, HMAC-SHA-384 485 ns, HMAC-SHA-512 473 ns. Those
+  five figures are what turn "one unit an HMAC" into an about-4 s crafted
+  input, so a reader can check the arithmetic without leaving this row.
+
+No new advisory finding, no security defect in the reviewed surface, and no
+finding left open. F-x3 is recorded here for the first time rather than
+re-numbered: it was fixed in 73680ed42a and only its provenance was missing.
+Result: pass.
