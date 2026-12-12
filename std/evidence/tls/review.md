@@ -2,11 +2,11 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: 576da87ed
+commit: bcb217713
 source: 4ee81177c9aa4529f286ce7e469f50e79cc6599d190dee01b278a2b72a4a5219
-date: 2026-12-11
+date: 2026-12-12
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
-command: read the changes 8d8b058ef..576da87ed (one commit, 520bc4cd4a) against Go's crypto/tls (go1.26.11) per the refresh below, and the sections it does not touch stand from the previous refresh; read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
+command: read the changes 576da87ed..bcb217713 (three commits: 71626f09ef task #2007, 7cecd20f96 task #2005, 670e5b1409 task #2007) against Go's crypto/tls (go1.26.11) per the refresh below, and the sections it does not touch stand from the previous refresh; read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
 measure: 15 Go advisories checked: 3 affected the native backends (GO-2025-4008, GO-2026-4340, GO-2026-4337), fixed with Go's behaviour and a test that fails without the fix; 3 more defects found by the review and fixed (a Lucky13 timing leak in TLS 1.2 CBC records, the first record's size limit, no Certificate message limit in the TLS 1.2 client); dudect at 10^6 measurements on host 1, every same-outcome pair under 4.5 (arm64 max |t| 2.8 over two runs, LLVM 3.7), the early exit control 30892 to 85739; 3 fault sites, none reachable from input; 1000000 fuzz cases per backend with no fault (fuzz.md)
 
 Security review of std/tls for decision 0616, by Xo Lang 3. Every
