@@ -2321,9 +2321,9 @@ test "a fake server: a date parameter echoed back decodes to the text sent" {
 // TestArrayCodecEncodeMultipleDimensionsRagged,
 // TestArrayCodecDecodeTextBoxArrayUsesBoxDelimiter,
 // TestArrayCodecEncodeTextBoxArrayUsesBoxDelimiter,
-// TestArrayCodecBoxArrayRoundTrip, TestBoxCodec): std/sql reads and writes
-// one dimensional arrays; a multi-dimensional or box literal stays Text
-// until that gap is filled.
+// TestArrayCodecBoxArrayRoundTrip, TestBoxCodec): multi-dimensional
+// arrays read and write as nested Arrays since task #1776; a box literal
+// (custom delimiter) and explicit bounds stay Text.
 
 // go: TestJSONBTranscode
 test "a fake server: a jsonb parameter echoed back decodes to the json sent" {

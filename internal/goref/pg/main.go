@@ -133,11 +133,52 @@ func val(oid uint32, s string) string {
 		}
 	}
 	if e := elemOf(oid); e >= 0 {
+		if a, ok := nestedArray(s, uint32(e)); ok {
+			return a
+		}
 		if items, ok := parseArray(s, uint32(e)); ok {
 			return "Array(items: [" + strings.Join(items, ", ") + "])"
 		}
 	}
 	return "Text(s: " + q(s) + ")"
+}
+
+// nestedArray is a multi-dimensional literal ({{1,2},{3,4}}) read through
+// pgtype's public Scan (its elements and dimensions, parseUntypedTextArray),
+// one Array per sub-array, as std/sql reads it since task #1776 (the
+// drawn-result property failed on it at seed 202, task #2017). A literal
+// with bounds ([1:2]={...}) or one pgtype refuses (ragged) is not one.
+func nestedArray(s string, elem uint32) (string, bool) {
+	if !strings.HasPrefix(s, "{{") {
+		return "", false
+	}
+	var a pgtype.Array[pgtype.Text]
+	if err := pgtype.NewMap().Scan(pgtype.TextArrayOID, pgtype.TextFormatCode, []byte(s), &a); err != nil || !a.Valid || len(a.Dims) < 2 {
+		return "", false
+	}
+	items := make([]string, len(a.Elements))
+	for i, e := range a.Elements {
+		if e.Valid {
+			items[i] = val(elem, e.String)
+		} else {
+			items[i] = "Null"
+		}
+	}
+	var nest func(d, off int) (string, int)
+	nest = func(d, off int) (string, int) {
+		parts := make([]string, a.Dims[d].Length)
+		for k := range parts {
+			if d == len(a.Dims)-1 {
+				parts[k] = items[off]
+				off++
+			} else {
+				parts[k], off = nest(d+1, off)
+			}
+		}
+		return "Array(items: [" + strings.Join(parts, ", ") + "])", off
+	}
+	out, _ := nest(0, 0)
+	return out, true
 }
 
 func parseArray(s string, elem uint32) ([]string, bool) {
