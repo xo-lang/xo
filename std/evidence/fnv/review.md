@@ -78,3 +78,4 @@ separately: needs changes (the stress program's forms, a test at check16's
 limit, the input count, the resumed sum assumption, the Int sums as an
 input), all made above; it confirmed every line cited and that no std or
 compiler code uses std/fnv.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-14 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

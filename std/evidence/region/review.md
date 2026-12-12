@@ -145,3 +145,4 @@ the readers; read against the checklist by Xo Lang 2 (task #2017):
   head that ends at the boundary).
 
 0 defects found. Sections 1 to 5 stand as written at be43f0da1.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-12-11 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

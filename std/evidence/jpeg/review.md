@@ -168,3 +168,4 @@ read_full before every byte_at) and the error text are unchanged, and each
 image change has its own golden or checksum test.
 
 No new finding. Result: pass.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-12-11 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

@@ -241,3 +241,4 @@ The reviewed files changed in one place since be43f0da1: flate.crc32
 reads cpu.hw() once a call instead of three times (task #1936). The
 feature bits are constant within a call, the loops and bounds are
 unchanged, and no input path reaches it differently; no new finding.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-12-11 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

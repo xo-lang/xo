@@ -136,3 +136,4 @@ changed since b78ea15d61 in two commits.
   dtypes.
 
 No new finding. Result: pass.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-12-08 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

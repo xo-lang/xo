@@ -101,3 +101,4 @@ separately: needs changes (guarded indexes and silent fallbacks not
 listed, the prefix search's count, file:line, the cause of the legacy
 prefix cost), all made above; it confirmed rune32's wrap, the three byte
 rule, escape_string's sized output and htmltok's 0x10FFFF cap.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-14 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

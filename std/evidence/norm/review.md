@@ -121,3 +121,4 @@ separately: agree. It counted STREAM_SAFE's largest leading (2) and
 trailing (3) counts, so a run of at most 20 bytes reaches at most 21,
 under 30, and suggested noting is_normalized's allocation (added above)
 and a gennorm check that pins those maxima (a follow-up).
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-14 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.

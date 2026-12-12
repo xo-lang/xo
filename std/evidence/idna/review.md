@@ -1,12 +1,12 @@
 kind: review
 module: idna
 result: pass
-commit: 091fae48f
-source: 43b4baadf7fdc861b507d754c17e8964dbf7cf90ebef483c2d75810202155e30
-date: 2026-11-14
+commit: 291e318425
+source: cac33b312dfca6dcc2407fef1f3e6b66fa0cfcf857315cdadb778d8d42a29d31
+date: 2026-12-12
 host: darwin/arm64 (probes and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
-measure: 1 Go vulnerability entry for golang.org/x/net/idna (GO-2026-5026, matched: Xo refuses the same labels as v0.60.0); 3 inputs a peer may control, each bounded: decode at x/net's 1024 rune output cap, encode n log n since G1's fix (it was quadratic in a label's distinct non-ASCII runes, as x/net's still is: 64,000 runes 1.27 s, now 6 ms, x/net 20.4 s; 6e5bce7d2); 0 defects found; 0 fault sites (no or_fault, no unwrap; every index reads valid UTF-8 or a checked offset); 0 insecure defaults
+measure: 1 Go vulnerability entry for golang.org/x/net/idna (GO-2026-5026, matched: Xo refuses the same labels as v0.60.0); 3 inputs a peer may control, each bounded: decode at x/net's 1024 rune output cap, encode n log n since G1's fix (it was quadratic in a label's distinct non-ASCII runes, as x/net's still is: 64,000 runes 1.27 s, now 6 ms, x/net 20.4 s; 6e5bce7d2); 0 defects found; 0 fault sites (no or_fault, no unwrap; every index reads valid UTF-8 or a checked offset); 0 insecure defaults; advisories checked to 2026-12-12 (https://vuln.go.dev fetched 2026-12-12): 1 new, GO-2026-7051 (2026-12-08), affected Xo in its check order and fixed here
 
 Security review of std/idna (std/idna.xo, which the Go backend also
 compiles, decision 0312; it calls std/norm, reviewed with norm) against
@@ -112,3 +112,4 @@ the long-label probe measured a refusal; the httpproxy claim; no test at
 G1's bound; a line number), all made above; G1's fix came after its
 read; it confirmed encode's quadratic shape, madd's products, and
 decode's linear cost under the cap.
+Re-read 2026-12-12 at 291e318425: the Go vulnerability database (https://vuln.go.dev, fetched 2026-12-12) has one entry published since this row's 2026-11-14 check: GO-2026-7051 (https://vuln.go.dev/GO-2026-7051, 2026-12-08), IDNA conversion that did not limit DNS labels before converting them. Xo had the same order: to_ascii punycode encoded a label and checked its 63 byte limit after. Under the DNS length limit (Profile.Registration) the label's code point count is checked before the conversion now; the punycode of k code points is at least k characters, so a label past 63 can never fit, accepted names do not change, and the error names the label as it came in rather than its punycode. Test: std/idna_test.xo "a label past 63 code points is invalid before conversion (GO-2026-7051)". The encoder was already the n log n form (the 64,000 distinct rune test), so the advisory's exploit was not a measured cost here; the ordering is what changed. 1 new advisory, 1 fixed. Result: pass.

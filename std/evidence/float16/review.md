@@ -64,3 +64,4 @@ None: no option, no configuration.
   only; zeros, subnormals, overflow, infinities and NaNs take narrow.
   The test checks the two against each other over every exponent.
 - No plain test widens or narrows a NaN; the fuzz does on every run.
+Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-24 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.
