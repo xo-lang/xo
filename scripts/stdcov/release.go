@@ -124,6 +124,7 @@ func releaseCheck(mods []string) int {
 		n++
 		fmt.Printf("std/%s: %s\n", m, strings.Join(why, "; "))
 	}
+	printSharedScope(mods)
 	if n == 0 {
 		fmt.Printf("release check: all %d std modules Proven (decision 0760)\n", len(mods))
 	} else {

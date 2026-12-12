@@ -483,6 +483,7 @@ func releaseOwnCheck(mods []string, minor string) int {
 			fmt.Printf("std/%s: %s\n", m, strings.Join(why, "; "))
 		}
 	}
+	printSharedScope(mods)
 	bar := "own code"
 	if minor != "" {
 		bar += ", evidence after " + minor
