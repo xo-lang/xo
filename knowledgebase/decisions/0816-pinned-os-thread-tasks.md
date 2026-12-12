@@ -1,0 +1,92 @@
+# 0816: a task pinned to an OS thread, and main on the main thread
+
+Status: Proposed (2026-12-12; xo-lang-1, task #2094, from xo-ai-2's
+visor list; decided by the lead with xo-ai-2's OK, xw decision #860).
+Builds on decisions 0069 and 0077 (the native scheduler).
+
+## Context
+
+Some platform APIs are bound to one OS thread:
+
+- Hypervisor.framework: `hv_vcpu_create` makes a vCPU owned by the
+  calling thread, and `hv_vcpu_run`, `hv_vcpu_get_reg` and the rest must
+  be called on that thread.
+- AppKit (and UIKit): the application, its windows and its run loop on
+  the process's main thread.
+- Others alike: OpenGL contexts current on a thread, thread-local state
+  of C libraries, Windows COM apartments, `pthread_setname_np`.
+
+visor (xo-ai-2's hypervisor) works around it with a C pthread and a
+mailbox, since a Xo task may run on any worker thread: the native
+scheduler (decision 0077) moves a fiber to another worker when it parks
+or is preempted, and a steal moves a queued one.
+
+What holds today, from the scheduler's design but not the spec: `main`
+is not a fiber (decisions 0069, 0077 item 3). Its code runs on the
+process's main thread from start to end; when it waits it runs other
+tasks' fibers on its own stack and resumes main there. No spec text
+promises it, and spawned tasks have no such property.
+
+Go's answer is `runtime.LockOSThread` (the goroutine stays on its
+thread, which runs nothing else, until unlocked; locked in an `init`,
+main stays on the main thread). Rust's is a plain `std::thread::spawn`.
+
+## Decision
+
+- **main stays on the main thread** (spec text, core 5.x): on a native
+  target the code of `main` (not the tasks it spawns) runs on the
+  process's main thread for the program's life, across every wait. A
+  test's body has no such promise. wasm has one thread.
+- **`Scope.spawn_pinned(f)`**: as `spawn` (the same type, effects,
+  cancellation, scope rules and `Task[T, E]` result), but `f` runs on an
+  OS thread of its own, made for it and ended when `f` returns. All of
+  `f`'s code runs on that thread, across waits, as `main`'s runs on the
+  main thread: the thread is a root (decision 0077 item 3), not a worker,
+  so while `f` waits it may run other tasks' fibers on its own stack and
+  then resumes `f` there. Tasks `f` spawns are ordinary (on the workers)
+  unless spawned pinned themselves.
+- The runtime starts the thread with the stack size of a task's (the
+  1 GiB reservation is main's only), names it when the platform allows
+  (`xo-pinned-N`), and counts it outside the one worker per CPU limit.
+- No way to unpin or to move a running task: a pinned task is pinned
+  from its first line to its last, so no code sees a thread change.
+- `XO_LOCKCHECK=1` keeps its meaning; nothing else changes for
+  unpinned tasks.
+- On wasm (one thread) `spawn_pinned` is `spawn`: the only thread is
+  every task's.
+
+## Consequences
+
+- visor's vCPU loop is `s.spawn_pinned(fn() { vcpu.create(); loop {
+  vcpu.run() ... } })`; its pthread mailbox can go. An AppKit program
+  runs the application in `main` and its work in spawned tasks, which
+  reach the main thread through the platform's own dispatch (a
+  `use c` call of `dispatch_async_f` on the main queue): Xo adds no
+  main thread queue of its own here (see Alternatives).
+- One OS thread per pinned task: a program that pins thousands pays for
+  thousands of threads; the std doc says to pin few long lived tasks.
+- Runtime: a root thread that runs one task's body on its stack exists
+  already (main); the change makes more than one, started by
+  `spawn_pinned`. Tests: a golden that records `pthread_self` (or the
+  thread id) in a pinned task before and after waits, parks and many
+  yields under load, on darwin, linux and windows, arm64 and x86-64;
+  main's thread id before and after waits; the wasm golden equal.
+
+## Alternatives
+
+- **Go's `lock_os_thread()` / `unlock`, callable anywhere**: lets a task
+  that already ran on a shared worker take that worker for itself
+  mid-body; the worker pool then shrinks by one until unlock, and code
+  before the lock ran on another thread, which a thread bound API cannot
+  use. A pin at spawn has neither problem. Not chosen.
+- **A main thread queue (`task.on_main(f)`)**: runs f on the main
+  thread the next time main waits. It cannot serve AppKit, whose main
+  thread sits in `NSApplication.run` (a C call that does not return to
+  Xo), and the platforms have their own (GCD's main queue, Windows'
+  `PostMessage`). Not now; it can follow if a case needs it.
+- **Pin by attribute on a function** (`uses thread`): the property is a
+  task's, not a function's; a function called from two tasks would need
+  two answers. Not chosen.
+- **Do nothing; C threads stay the workaround**: every user of a thread
+  bound API writes a mailbox in C, and its Xo side cannot use tasks or
+  channels on that thread. Rejected: the request.
