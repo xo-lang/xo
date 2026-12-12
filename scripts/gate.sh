@@ -473,6 +473,11 @@ pkg_budget() {
 # rc 1 with why for a malformed K/N or a list that fails. ARM64_REST_LIST
 # (a file of test names) and ARM64_REST_TIMES (the times file) stand in
 # for the list and the table in scripts/lead/gate_arm64_rest_test.sh.
+# ARM64_SPREAD (an alternation, default TestFrontCacheAcrossPrograms; task
+# #2070): tests that split their own programs (XO_FCACHE_SHARD=K/N, set
+# by the rest-K/N step below) run in every shard, after the dealt ones, and
+# are not dealt: that test alone spanned 46 of rest part 3's 57 test
+# minutes in full.yml run 48966459043.
 arm64_rest_shard() {
   local k=${1%/*} n=${1#*/} list
   case "$1" in */*) ;; *) echo "XO_GATE_ARM64_PART=rest-$1: want rest-K/N"; return 1 ;; esac
@@ -484,8 +489,9 @@ arm64_rest_shard() {
   if [ -n "${ARM64_REST_LIST:-}" ]; then list=$(cat "$ARM64_REST_LIST")
   elif ! list=$(go test -list '^Test' ./internal/arm64 2>&1); then echo "go test -list: $(echo "$list" | tail -3)"; return 1; fi
   echo "$list" | grep -E '^Test[A-Za-z0-9_]*$' | grep -vxE "($2)" |
-    awk -v k="$k" -v n="$n" -v tf="${ARM64_REST_TIMES:-scripts/gatelib/arm64-test-times.txt}" -v dw="${ARM64_REST_DEFAULT:-60}" '
+    awk -v k="$k" -v n="$n" -v tf="${ARM64_REST_TIMES:-scripts/gatelib/arm64-test-times.txt}" -v dw="${ARM64_REST_DEFAULT:-60}" -v sp="^(${ARM64_SPREAD-TestFrontCacheAcrossPrograms})\$" '
     BEGIN { while ((getline l < tf) > 0) { if (l ~ /^#/ || l !~ /[^ \t]/) continue; split(l, f, /[ \t]+/); w[f[2]] = f[1] + 0 } }
+    sp != "^()$" && $0 ~ sp { spread = spread "|" $0; next }
     { m++; name[m] = $0; wt[m] = ($0 in w) ? w[$0] : dw + 0 }
     END {
       for (i = 1; i <= m; i++) idx[i] = i
@@ -497,6 +503,7 @@ arm64_rest_shard() {
       for (i = 1; i <= m; i++) { best = 1; for (b = 2; b <= n; b++) if (load[b] < load[best]) best = b; load[best] += wt[idx[i]]; bin[idx[i]] = best }
       out = ""
       for (i = 1; i <= m; i++) if (bin[i] == k) out = out (out == "" ? "" : "|") name[i]
+      if (spread != "") out = (out == "") ? substr(spread, 2) : out spread
       print out
     }'
 }
@@ -1937,7 +1944,11 @@ run_step_body() {
             echo "arm64: $names"; failed=1
           else
             echo "arm64 rest shard ${XO_GATE_ARM64_PART#rest-}: $(echo "$names" | tr '|' '\n' | grep -c .) tests"
+            # the ARM64_SPREAD tests take this shard's share of their
+            # programs (task #2070)
+            export XO_FCACHE_SHARD=${XO_GATE_ARM64_PART#rest-}
             full arm64 ./internal/arm64 -run "^($names)\$" ${sk:+-skip "$sk"}
+            unset XO_FCACHE_SHARD
           fi ;;
         *) full arm64 ./internal/arm64 ${sk:+-skip "$sk"} ;;
       esac

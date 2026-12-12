@@ -78,7 +78,10 @@ jobs:
           # TestModuleCheckAuto 1h10m in): TestModuleCheckAuto's programs
           # in two, the package's other tests in four dealt by weight
           # (scripts/gatelib/arm64-test-times.txt; three in -list order took
-          # 85.8, 54.5 and 33.9 min, run 48364104857)
+          # 85.8, 54.5 and 33.9 min, run 48364104857); each of the four
+          # runs a quarter of TestFrontCacheAcrossPrograms's programs
+          # (gate.sh sets XO_FCACHE_SHARD=K/4, task #2070: whole, it spanned
+          # 46 of one part's 57 test minutes, run 48966459043)
           - { name: arm64-chkauto-1, step: arm64, env: "XO_GATE_ARM64_PART=own XO_CHKAUTO_SHARD=1/2" }
           - { name: arm64-chkauto-2, step: arm64, env: "XO_GATE_ARM64_PART=own XO_CHKAUTO_SHARD=2/2" }
           - { name: arm64-1, step: arm64, env: "XO_GATE_ARM64_PART=rest-1/4" }

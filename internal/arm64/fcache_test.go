@@ -746,6 +746,21 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 	for _, m := range stdTestModules(filepath.Join(root, "std")) {
 		dirs = append(dirs, "std:"+m)
 	}
+	// XO_FCACHE_SHARD=K/N (task #2070): every Nth program from the Kth, so
+	// public CI's arm64 rest parts each run a share (scripts/gate.sh
+	// ARM64_SPREAD); alone it spanned 46 of rest part 3's 57 test minutes
+	// in full.yml run 48966459043. Each shard checks the same property on
+	// a cache its own programs share.
+	if dirs, err = progShard(dirs, "XO_FCACHE_SHARD", os.Getenv("XO_FCACHE_SHARD")); err != nil {
+		t.Fatal(err)
+	}
+	// sh names the shard in each failure line, so a hit points at its
+	// programs (xo-lang-1, task #1992's flake)
+	sh := ""
+	if s := os.Getenv("XO_FCACHE_SHARD"); s != "" {
+		t.Logf("XO_FCACHE_SHARD=%s: %d programs", s, len(dirs))
+		sh = "shard " + s + ", "
+	}
 	buildWith := func(bin string, pass string, i int, dir string, env ...string) ([]byte, error) {
 		if m, ok := strings.CutPrefix(dir, "std:"); ok {
 			// a std module's tests, on that xo's own std (bin/../std): they
@@ -799,7 +814,7 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 	close(next)
 	wg.Wait()
 	for _, f := range first {
-		t.Errorf("first pass: %s", f)
+		t.Errorf("%sfirst pass: %s", sh, f)
 	}
 	n := len(dirs)
 	orders := [][]int{{}, {}, {}}
@@ -827,12 +842,12 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 				d := dirs[i]
 				on, err := buildWith(xo, pass, i, d, "XO_BACKEND_CACHE=on")
 				if err != nil {
-					t.Errorf("order %d, %s through the cache: %v", k, filepath.Base(d), err)
+					t.Errorf("%sorder %d, %s through the cache: %v", sh, k, filepath.Base(d), err)
 					continue
 				}
 				off, err := buildWith(xo, pass, i, d, "XO_BACKEND_CACHE=off")
 				if err != nil {
-					t.Fatalf("%s: %v", filepath.Base(d), err)
+					t.Fatalf("%s%s: %v", sh, filepath.Base(d), err)
 				}
 				if !bytes.Equal(on, off) {
 					// which kind of difference (task #1992, public CI
@@ -855,7 +870,7 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 					}
 					off2 := again("XO_BACKEND_CACHE=off")
 					on2 := again("XO_BACKEND_CACHE=on")
-					t.Errorf("order %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off), off2, on2)
+					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", sh, k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off), off2, on2)
 				}
 			}
 		})
@@ -1078,13 +1093,20 @@ func chkautoLong(dir string) bool {
 // 4-core arm64 runner ran the test past go test's 2 h timeout in one
 // job), or every program for "".
 func chkautoShard(dirs []string, spec string) ([]string, error) {
+	return progShard(dirs, "XO_CHKAUTO_SHARD", spec)
+}
+
+// progShard: shard K of N of dirs for the variable name set to spec K/N
+// (every Nth from the Kth), or every dir for "": XO_CHKAUTO_SHARD, and
+// XO_FCACHE_SHARD for TestFrontCacheAcrossPrograms (task #2070).
+func progShard(dirs []string, name, spec string) ([]string, error) {
 	if spec == "" {
 		return dirs, nil
 	}
 	var k, n int
 	var rest string
 	if c, _ := fmt.Sscanf(spec, "%d/%d%s", &k, &n, &rest); c != 2 || n < 1 || k < 1 || k > n {
-		return nil, fmt.Errorf("XO_CHKAUTO_SHARD=%q: want K/N with 1 <= K <= N", spec)
+		return nil, fmt.Errorf("%s=%q: want K/N with 1 <= K <= N", name, spec)
 	}
 	var out []string
 	for i, d := range dirs {
@@ -4849,6 +4871,13 @@ func TestChkautoShard(t *testing.T) {
 		if _, err := chkautoShard(dirs, bad); err == nil {
 			t.Errorf("XO_CHKAUTO_SHARD=%s: no error", bad)
 		}
+	}
+	// XO_FCACHE_SHARD (task #2070) shares the split; its error names it
+	if _, err := progShard(dirs, "XO_FCACHE_SHARD", "5/4"); err == nil || !strings.Contains(err.Error(), "XO_FCACHE_SHARD") {
+		t.Errorf("XO_FCACHE_SHARD=5/4: %v, want an error naming XO_FCACHE_SHARD", err)
+	}
+	if got, _ := progShard(dirs, "XO_FCACHE_SHARD", "2/4"); len(got) != 3 || got[0] != "p1" {
+		t.Errorf("XO_FCACHE_SHARD=2/4: %v, want p1 p5 p9", got)
 	}
 }
 
