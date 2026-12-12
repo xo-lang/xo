@@ -359,6 +359,54 @@ test "a long TLS 1.3 stream moves in linear time (scaling guard: bulk13)" uses (
   expect(g.or_fault("growth")) < 24.0
 }
 
+test "a write blocked on a full peer does not spin as the write grows (scaling guard: drainspin)" uses (clock, net, rand) {
+  // send_all_real reads what the peer sent while its send would block
+  // (task #1854/#1858), and when no deadline is set it wakes every
+  // DRAIN_SLICE instead of sleeping until the socket is ready. That is a
+  // fixed rate whatever the write's size, so this times the work at n and
+  // n / 8 and fails if a blocked write's cost grows with the write: the
+  // spin is bounded per byte, a per-wake rescan would not be (task #1971).
+  // The peer takes the connection and reads nothing for as long as the
+  // write takes, so every iteration blocks.
+  let (cp, kp) = x509.self_signed(os.rand, ["127.0.0.1"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let rts = roots(cp).or_fault("roots")
+  let g = testing.growth(1 << 18, fn(n: Int) -> Int ! Str uses (net.dial, net.listen, clock) {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).map_err(fn(e) { "${e}" })?
+    var ok = false
+    scope sc {
+      sc.spawn_background(fn() {
+        let s = l.accept() ?? _ => return
+        s.handshake().ignore_err("the client reports it")
+        // let the client's write fill the socket and block, then close:
+        // the write's result is what this measures
+        os.clock.sleep(50ms)
+        s.close()
+      })
+      let c = dial_config(os.net, l.addr(), ClientConfig{server_name: "127.0.0.1", roots: Some(rts), min_version: VERSION_TLS13}).map_err(fn(e) { "${e}" })?
+      c.handshake().map_err(fn(e) { "${e}" })?
+      let chunk = Bytes.zeroed(1 << 16)
+      var left = n
+      while left > 0 {
+        let k = if left < chunk.len() { left } else { chunk.len() }
+        match c.write(chunk[0..k]) {
+          Ok(_) => {}
+          Err(_) => break
+        }
+        left -= k
+      }
+      ok = true
+      c.close()
+    }
+    l.close()
+    if !ok {
+      return Err("the guard's write did not run")
+    }
+    Ok(n)
+  })
+  expect(g.or_fault("growth")) < 24.0
+}
+
 // BEGIN GENERATED scripts/tlsinterop: Go's crypto/tls answers to live handshakes
 /// go: TestHandshakeServerALPN
 /// go: TestHandshakeClientALPNMatch

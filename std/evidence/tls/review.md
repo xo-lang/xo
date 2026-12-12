@@ -272,20 +272,24 @@ What the commit adds, and the security questions it raises:
   about 500 times a second where the code before this commit slept until the
   socket was ready. Bounded and it cannot livelock, but it is a cost, and it
   is filed to xo-lang-1 as a perf item rather than fixed here.
-- **One Conn, two tasks: a lost update, filed as a bug.** tlsio.read (:886)
-  and tlsio.write (:926) each load, change and save the whole Conn with no
-  lock (load :161 and save :166 are a plain mem_load/mem_store), so a reader
-  task and a writer whose write is blocked change one Conn at once and the
-  later save discards the other's work. Go's crypto/tls is safe in the same
-  situation because it holds separate in.Lock and out.Lock. The drain above
-  makes the writer a mutator of the same state, so this is reachable from
-  the shipped HTTP client. Repro: the test "a read on one task and a blocked
-  write on another do not lose the response (task #2003)" in
-  std/tls_test.xo, which fails 3 runs of 3 and passes with the writer
-  started after the read. It is held on branch ds-3-2003-tls-test and lands
-  with xo-lang-1's fix, not in this evidence push.
+- **One Conn, two tasks: locked, by task #2007 (corrected).** An earlier
+  draft of this row said tlsio.read (:886) and tlsio.write (:926) share one
+  Conn with no lock. That was true of the tree it was first written against
+  and is false now: #2007's commit 71626f09ef ("a read on one task and a
+  blocked write on another no longer lose data") is on origin/main and in
+  this tree. Every load, change and save of a handle's Conn holds the
+  per-handle lock H_MU (hlock/hunlock, tlsio.xo:188,194); the writer's drain
+  goes through drain_h (:809) and the reader through fill_locked (:992), and
+  fill_locked drops the lock across its wait so one task's blocked write
+  never holds up another's read (the comment at :175-181 states the rule and
+  the design follows Go's in.Lock/out.Lock). verified by the race row,
+  4 runs under --race on llvm, 0 data races.
 
 No new advisory finding, and no security defect in the reviewed surface. The
-one behavioral defect this refresh found is the lost update, filed with its
-failing test. Result: pass for the security review, with that bug tracked
-separately.
+one behavioral hazard this refresh looked for (a read on one task and a blocked
+write on another sharing one Conn) is closed by task #2007's per-handle lock,
+which is in this tree and holds under --race (4 runs, 0 races). The one new
+path this refresh reviewed, the writer's drain (#1854/#1858), is bounded: it
+reads at most 16352 bytes a call, ends on any non-positive read, and reaches
+the same record limits (18432/16640 in tls13.feed :490) as the reader, so a
+hostile peer gains nothing. Result: pass.
