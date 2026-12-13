@@ -65,3 +65,6 @@ testing.expect	the checker's builtin in a test (compiler/check call.xo); every c
 # std/ui's wasm client entry reads the browser runtime's input on stdin; a
 # corpus test has no browser (examples/ui-todo/client calls it).
 ui.client_main  the wasm client's entry, run by the browser runtime
+testing.peer_retryable	peer_listen's retry policy (task #2140); std/testing_test.xo proves it, and no corpus binds a busy port
+testing.peer_backoff	peer_listen's backoff policy (task #2140); std/testing_test.xo proves it, no corpus sees an exhausted host
+testing.peer_out_of_ports	peer_listen's final fault text (task #2140); std/testing_test.xo proves it, no corpus runs out of ports
