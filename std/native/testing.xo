@@ -1858,6 +1858,27 @@ fn memfs_files(f: Fs) -> Map[Str, Bytes] {
 // The hostile peer's helpers (decision 0764 item 9, task #1519): the
 // declarations and their docs are in std/testing.xo.
 
+/// peer_retryable says whether a bind error is a host out of ports, the only
+/// kind peer_listen retries (task #2140); anything else is real at once.
+pub fn peer_retryable(said: Str) -> Bool {
+  said == "address already in use" || said == "can't assign requested address"
+}
+
+/// peer_backoff is the wait before the next try: 20 ms doubling, and never a
+/// wait that would carry the total past PEER_BUDGET_MS (task #2140).
+pub fn peer_backoff(nap: Int, waited: Int) -> Int {
+  if waited + nap > PEER_BUDGET_MS { 0 } else { nap }
+}
+
+/// PEER_BUDGET_MS bounds the whole backoff (task #2140).
+const PEER_BUDGET_MS: Int = 3000
+
+/// peer_out_of_ports is the final fault's text: `waited` ms of tries, the
+/// host's own last message (task #2140).
+pub fn peer_out_of_ports(waited: Int, said: Str) -> Str {
+  "the host ran out of ephemeral ports after ${waited} ms (${said})"
+}
+
 fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
   // the port the case before used, again (task #2034, peerport.xo): a
   // port taken since (another test's listener, a connection's local
@@ -1878,20 +1899,7 @@ fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
   var last = ""
   var nap = 20
   var waited = 0
-  // XO_TEST_PEER_FAILS=n makes the first n tries fail as an exhausted pool
-  // does, so a unit can prove the retry and the final fault (task #2140)
-  var forced = Int.parse(process.env_real("XO_TEST_PEER_FAILS").get(0) ?? "0") ?? 0
-  var tries = 0
-  while !bound && waited + nap <= 3000 {
-    if tries < forced {
-      tries = tries + 1
-      last = "address already in use"
-      poll.sleep_until(poll.now() + nap * 1000000)
-      waited = waited + nap
-      nap = nap * 2
-      continue
-    }
-    tries = tries + 1
+  while !bound && peer_backoff(nap, waited) > 0 {
     match net.listen("127.0.0.1:0") {
       Ok(ok) => {
         got = Some(ok)
@@ -1900,7 +1908,7 @@ fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
       Err(e) => {
         last = e.display()
         // retry only a pool that is out of ports; anything else is real
-        if !(last == "address already in use" || last == "can't assign requested address") {
+        if !peer_retryable(last) {
           return Err(e)
         }
         poll.sleep_until(poll.now() + nap * 1000000)
@@ -1911,7 +1919,7 @@ fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
   }
   if !bound {
     // the final fault says what happened, with the host's own message
-    return Err(NetErr.Io("the host ran out of ephemeral ports after ${waited} ms (${last})"))
+    return Err(NetErr.Io(peer_out_of_ports(waited, last)))
   }
   let l = match got {
     Some(ok) => ok

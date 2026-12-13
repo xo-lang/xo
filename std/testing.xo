@@ -295,6 +295,18 @@ fn run_main[fx: Effects](main: fn(Os) -> () ! Error uses fx, os: TestOs, args: L
 /// Mutex in the serve script.
 fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen
 
+/// peer_retryable says whether a bind error is a host out of ports, the only
+/// kind peer_listen retries (task #2140).
+fn peer_retryable(said: Str) -> Bool
+
+/// peer_backoff is the wait before peer_listen's next try: 20 ms doubling,
+/// and 0 when the wait would carry the total past its ~3 s budget (task #2140).
+fn peer_backoff(nap: Int, waited: Int) -> Int
+
+/// peer_out_of_ports is the text of peer_listen's final fault when the host
+/// stays out of ports (task #2140).
+fn peer_out_of_ports(waited: Int, said: Str) -> Str
+
 /// Serves n connections of l in turn, each through script: the script
 /// talks the connection's protocol (it reads the request and writes the
 /// answer) and returns what the test wants kept. Blocking: run it in a
