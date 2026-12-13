@@ -17,6 +17,7 @@ use native/llrt/heapblk
 use native/llrt/netwasi
 use native/llrt/nistec
 use native/llrt/poll
+use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/rsa
@@ -363,6 +364,41 @@ struct Conn {
   pend: Bytes
 }
 
+// The block's lock (#2104): the Conn stays in the block while read and
+// write work on a copy, and a fill's wait drops the lock, so one task can
+// read while another writes the same server connection (Go's tls.Conn).
+// A connection block's words: 0 the list holding the Conn, 8 done, NEG at
+// 16, HTTP400 at 24, the lock's key at 32 and the sending flag at 40, so
+// the block is 48 bytes.
+// The lock's key must be inside the block and started at 0 (a key past the
+// end locks a neighbor's word: led the matrix's 0x0000).
+const BLOCK_BYTES = 48
+const H_MU = 32
+/// Whether a task sends the handle's output (write_locked): set and
+/// cleared under H_MU (tlsio's H_SENDING).
+const H_SENDING = 40
+
+fn hlock(h: Int) {
+  if target.arch != TargetArch.Wasm32 {
+    pool.lock_k(h + H_MU, pool.ST_LOCK_HTTP)
+  }
+}
+
+fn hunlock(h: Int) {
+  if target.arch != TargetArch.Wasm32 {
+    pool.unlock(h + H_MU)
+  }
+}
+
+/// block t's Conn loaded under its lock: for a caller that only reads it,
+/// so a writer's save cannot swap the list under the copy.
+fn load_locked(t: Int) -> Conn? {
+  hlock(t)
+  let c = load(t)
+  hunlock(t)
+  c
+}
+
 // A connection's block holds its Conn in a list of one that only the
 // connection's task reads (word 0: the list object, with the block's
 // reference; 0 while taken), not an Any: an Any's value is shared
@@ -414,10 +450,12 @@ fn block_list(h: Int) -> List[Conn] {
 /// Puts c in block h, and its handshake state in word 1 (handshake's
 /// check, which then needs no take).
 fn save(h: Int, c: Conn) {
-  rt.mem_store(h, 8, c.done, 8)
+  // the Conn first and done last: a task that sees done set finds the
+  // negotiated state stored too
   var l: List[Conn] = []
   l.push(c)
   stash(h, l)
+  rt.mem_store(h, 8, c.done, 8)
 }
 
 /// Puts the list of one l in block h, releasing the connection the
@@ -503,11 +541,13 @@ pub fn conn(h: Int, pd: Int) -> Int {
 /// negotiated), and whether a client's plain HTTP gets net/http's 400
 /// (std/http's connections; std/tls's own server sends nothing).
 fn conn_block(var cf: tls13srv.Conf, pd: Int, http: Bool) -> Int {
-  let t = rt.heap_large(32)
+  let t = rt.heap_large(BLOCK_BYTES)
   rt.mem_store(t, 0, 0, 8)
   rt.mem_store(t, 8, 0, 8)
   rt.mem_store(t, NEG, 0, 8)
   rt.mem_store(t, HTTP400, if http { 1 } else { 0 }, 8)
+  rt.mem_store(t, H_MU, 0, 8)
+  rt.mem_store(t, H_SENDING, 0, 8)
   cf.handoff = true
   save(t, Conn{s: tls13srv.server(cf), s12: [], pd: pd, when: 0, status: 0, first: b"", eof: false, done: 0, pend: b""})
   t
@@ -574,7 +614,7 @@ pub fn conf_of(certs: List[Cert], alpn: List[Str], client_auth: Int, roots: List
 /// Why connection t's handshake or last record failed (Go's error text),
 /// "" when it did not.
 pub fn err_text(t: Int) -> Str {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => {
       let e = if c.s12.is_empty() { c.s.err } else { c.s12[0].err }
       // the client closed during the handshake: Go's io.EOF
@@ -586,7 +626,7 @@ pub fn err_text(t: Int) -> Str {
 
 /// The typed detail of block t's failure (decision 0644 T12).
 pub fn why_of(t: Int) -> tlsneg.Failure {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => if c.s12.is_empty() { c.s.why } else { c.s12[0].why }
     None => tlsneg.Failure{}
   }
@@ -599,12 +639,16 @@ pub fn handshake(t: Int) -> Bool {
   if d != 0 {
     return d == 1
   }
-  var c = match take_conn(t) {
+  hlock(t)
+  var c = match load(t) {
     Some(x) => x
-    None => return false
+    None => {
+      hunlock(t)
+      return false
+    }
   }
   while !done(c) && !failed(c) {
-    if !flush(c) || !fill(c, false) {
+    if !flush(c) || !fill(t, c, false) {
       break
     }
   }
@@ -636,6 +680,7 @@ pub fn handshake(t: Int) -> Bool {
     }
   }
   save(t, c)
+  hunlock(t)
   ok
 }
 
@@ -655,7 +700,7 @@ pub fn nb_read(t: Int, p: Int, n: Int) -> Int { read(t, p, n, true) }
 /// Whether the handshake is done and the engine holds nothing: no
 /// decrypted bytes waiting, no partial record read ahead (hconn.park_ready).
 pub fn idle_empty(t: Int) -> Bool {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => {
       if c.done != 1 || !c.pend.is_empty() {
         return false
@@ -673,11 +718,16 @@ pub fn idle_empty(t: Int) -> Bool {
 /// none; std.md 4.4: a server's read, head and idle timeouts reach a TLS
 /// connection's handshake and record reads through it).
 pub fn set_deadline(t: Int, when: Int) {
-  if let Some(x) = take_conn(t) {
-    var c = x
-    c.when = when
-    save(t, c)
+  hlock(t)
+  match load(t) {
+    Some(x) => {
+      var c = x
+      c.when = when
+      save(t, c)
+    }
+    None => {}
   }
+  hunlock(t)
 }
 
 /// Whether the last read or handshake wait of t passed its deadline.
@@ -685,21 +735,28 @@ pub fn set_deadline(t: Int, when: Int) {
 /// canceled (task #1728: a server handshake canceled with its scope
 /// said "tls: handshake failed", with no reason).
 pub fn canceled(t: Int) -> Bool {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => c.status == CC_CANCELED
     None => false
   }
 }
 
 pub fn timed_out(t: Int) -> Bool {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => c.status == CC_TIMEOUT
     None => false
   }
 }
 
 fn read(t: Int, p: Int, n: Int, nb: Bool) -> Int {
-  var c = match take_conn(t) {
+  hlock(t)
+  let r = read_locked(t, p, n, nb)
+  hunlock(t)
+  r
+}
+
+fn read_locked(t: Int, p: Int, n: Int, nb: Bool) -> Int {
+  var c = match load(t) {
     Some(x) => x
     None => return -1
   }
@@ -729,7 +786,7 @@ fn read(t: Int, p: Int, n: Int, nb: Bool) -> Int {
       out = -1
       break
     }
-    if !fill(c, nb) {
+    if !fill(t, c, nb) {
       if c.eof {
         break
       }
@@ -741,21 +798,20 @@ fn read(t: Int, p: Int, n: Int, nb: Bool) -> Int {
   if c.status == -2 {
     c.status = 0
   }
-  // save's body here, c's last use: c moves into the block (save's
-  // parameter is borrowed, so it copied every field of the connection
-  // and this frame then dropped them all: about 5,600 instructions a
-  // call on arm64, 2026-10-18)
-  rt.mem_store(t, 8, c.done, 8)
-  // back into the block's list (take_conn left it there, empty)
-  var l = block_list(t)
-  l.push(c)
-  rt.mem_store(t, 0, keep_list(l), 8)
+  save(t, c)
   out
 }
 
 /// Writes the n bytes at p: CC_OK or why it failed.
 pub fn write(t: Int, p: Int, n: Int) -> Int {
-  var c = match take_conn(t) {
+  hlock(t)
+  let r = write_locked(t, p, n)
+  hunlock(t)
+  r
+}
+
+fn write_locked(t: Int, p: Int, n: Int) -> Int {
+  var c = match load(t) {
     Some(x) => x
     None => return CC_ERR
   }
@@ -764,39 +820,59 @@ pub fn write(t: Int, p: Int, n: Int) -> Int {
     return CC_ERR
   }
   send_at(c, p, n)
-  let ok = flush(c)
+  // the output goes out without the lock, as tlsio's send_locked: a
+  // writer stuck on back-pressure must not block this conn's reader
+  var ok = true
+  while ok && rt.mem_load(t, H_SENDING, 8) == 0 {
+    let b = take(c)
+    if b.len() == 0 {
+      break
+    }
+    rt.mem_store(t, H_SENDING, 1, 8)
+    save(t, c)
+    hunlock(t)
+    var s = c
+    ok = send_all(s, b)
+    raw.alive(b)
+    hlock(t)
+    rt.mem_store(t, H_SENDING, 0, 8)
+    match load(t) {
+      Some(x) => c = x
+      None => return CC_ERR
+    }
+    if !ok {
+      c.status = s.status
+    }
+  }
   let st = c.status
-  // save's body here, c's last use: c moves into the block (save's
-  // parameter is borrowed, so it copied every field of the connection
-  // and this frame then dropped them all: about 5,600 instructions a
-  // call on arm64, 2026-10-18)
-  rt.mem_store(t, 8, c.done, 8)
-  // back into the block's list (take_conn left it there, empty)
-  var l = block_list(t)
-  l.push(c)
-  rt.mem_store(t, 0, keep_list(l), 8)
+  save(t, c)
   if ok { CC_OK } else if st == 0 { CC_ERR } else { st }
 }
 
 /// Ends a connection whose handshake completed with close_notify
 /// (tls.Conn.Close), waiting at most 5 s to send it.
 pub fn close_notify(t: Int) {
-  if let Some(x) = take_conn(t) {
-    var c = x
-    if c.done == 1 {
-      c.when = deadline(5000000000)
-      close(c)
-      let _sent = flush(c)
+  hlock(t)
+  match load(t) {
+    Some(x) => {
+      var c = x
+      if c.done == 1 {
+        c.when = deadline(5000000000)
+        close(c)
+        let _sent = flush(c)
+      }
+      save(t, c)
     }
-    save(t, c)
+    None => {}
   }
+  hunlock(t)
 }
 
 /// Whether the server offers no http/1.1 (Server.protocols without Http1)
 /// and ALPN did not choose h2: Go closes such a connection. It closes t's
 /// connection, which later reads find failed.
 pub fn refuse_h1(t: Int) -> Bool {
-  let c = match load(t) {
+  let c = match load_locked(t) {
     Some(x) => x
     None => return false
   }
@@ -811,7 +887,7 @@ pub fn refuse_h1(t: Int) -> Bool {
 
 /// Whether ALPN chose HTTP/2.
 pub fn alpn_h2(t: Int) -> Bool {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => alpn(c) == "h2"
     None => false
   }
@@ -821,7 +897,7 @@ pub fn alpn_h2(t: Int) -> Bool {
 /// Appendix A: TLS 1.2 without an ECDHE AEAD suite; Go's isBadCipher),
 /// net/http's GOAWAY text; "" for none (every TLS 1.3 suite).
 pub fn bad_cipher(t: Int) -> Str {
-  match load(t) {
+  match load_locked(t) {
     Some(c) => if c.s12.is_empty() { "" } else if c.s12[0].suite is 0xc02b | 0xc02f | 0xc02c | 0xc030 | 0xcca9 | 0xcca8 { "" } else { "Prohibited TLS 1.2 Cipher Suite: ${hex(c.s12[0].suite)}" }
     None => ""
   }
@@ -1087,7 +1163,7 @@ fn send_all_real(var c: Conn, b: Bytes) -> Bool {
 
 /// Reads what the client sent into the server: false when the input
 /// ended, a wait failed, or (nb) nothing is there (status -2).
-fn fill(var c: Conn, nb: Bool) -> Bool {
+fn fill(h: Int, var c: Conn, nb: Bool) -> Bool {
   if fxrec.replaying() {
     let r = fxrec.next("tls.in", "[${if nb { 1 } else { 0 }}]", "")
     let st = fxrec.r_read_st(r)
@@ -1103,14 +1179,14 @@ fn fill(var c: Conn, nb: Bool) -> Bool {
     }
     return false
   }
-  let ok = fill_real(c, nb)
+  let ok = fill_real(h, c, nb)
   if fxrec.keeping() && !ok {
     fxrec.add("tls.in", "[${if nb { 1 } else { 0 }}]", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
   }
   ok
 }
 
-fn fill_real(var c: Conn, nb: Bool) -> Bool {
+fn fill_real(h: Int, var c: Conn, nb: Bool) -> Bool {
   if target.arch == TargetArch.Wasm32 {
     return fill_wasm(c, nb)
   }
@@ -1152,7 +1228,19 @@ fn fill_real(var c: Conn, nb: Bool) -> Bool {
       c.status = -2
       break
     }
+    // the lock is dropped around the wait: another task may write this
+    // connection meanwhile (#2104)
+    save(h, c)
+    hunlock(h)
     let w = poll.pd_wait(c.pd, false, c.when)
+    hlock(h)
+    match load(h) {
+      Some(x) => c = x
+      None => {
+        c.status = CC_ERR
+        break
+      }
+    }
     if w != poll.READY {
       c.status = wait_res(w)
       break

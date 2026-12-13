@@ -1,5 +1,26 @@
 # std/tls changes
 
+## 2026-12-12: fix: a server connection reads and writes from two tasks at once (task #2104)
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-2's #2087 relay test (an https proxy's CONNECT tunnel over
+  TLS): tlssrv's read, write and handshake moved the Conn out of its block
+  with take_conn for the whole call, so a write from another task found
+  nothing and returned CC_ERR at once, and a parked read blocked every
+  write on the same connection. They now keep the Conn in the block under a
+  per-block lock and drop the lock around a fill's wait, as the client has
+  since #2007; the lock's key sits at word 32, past the block's done (8),
+  NEG (16) and 400 (24) words
+- Known: a writer that finds another task already sending returns success
+  before its bytes go out (tlsio's send_locked has the same shape); if that
+  send then fails those bytes are lost, which the connection's error covers
+- Tests: "a server that writes before it reads has its negotiated state"
+  (20 connections; the lock key once landed on the NEG word and state()
+  read 0x0000), "a server conn writes while another task is parked reading
+  it" (1000 messages), "TLS inside TLS over a relay stands in for an https
+  proxy's CONNECT" (the relay that found it), and the negotiation matrix
+
 ## 2026-12-11: perf: a held write sleeps until room or input (task #2005)
 
 - Kind: perf

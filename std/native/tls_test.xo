@@ -1,6 +1,9 @@
 // std/tls's private functions (decision 0262): the NetErr of each tlsio
 // failure, and roots' errors.
 
+use native/llrt/netconn
+use native/llrt/raw
+use native/rt
 use native/llrt/tlsio
 use std/base64
 use std/crypto
@@ -205,4 +208,448 @@ test "loopback handshakes give Go's versions, suites, ALPN, SNI, verification er
     "no tickets: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
     "no tickets: ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=leaf read=hi | ok TLS 1.3 TLS_AES_128_GCM_SHA256 alpn= sni=localhost resumed=false peer=-",
   ]
+}
+
+
+// #2087: the nested call lives in its own function because a compiler bug
+// (#2096) parks an earlier read in a function that also contains a
+// client_nested call, even though the call has not run yet; move it back
+// into the test when that is fixed.
+fn nested_echo(outer: Int, rh: Int, msg: Bytes) -> Bytes {
+  let st2 = tlsio.client_nested(outer, "inner.test", rh, 0, ["http/1.1"])
+  if st2.status != tlsio.CC_OK {
+    return b""
+  }
+  if tlsio.write(st2.conn, raw.bytes_addr(msg), msg.len()) != tlsio.CC_OK {
+    return b""
+  }
+  let buf = raw.bytes_buf(64)
+  let n = tlsio.read(st2.conn, raw.bytes_addr(buf), 64)
+  if n <= 0 {
+    b""
+  } else {
+    raw.bytes_len(buf, n)
+  }
+}
+
+/// The nested handshake's status against a listener whose certificate is
+/// wrong: the inner leg checks the name.
+fn nested_status(outer: Int, rh: Int) -> Int {
+  tlsio.client_nested(outer, "inner.test", rh, 0, ["http/1.1"]).status
+}
+
+// #2087: TLS inside TLS, the shape an https proxy's CONNECT needs (Go's
+// net/http since 1.10): the client speaks TLS to the proxy, CONNECTs
+// through it, and speaks TLS again to the target over that stream. Here
+// the "proxy" is a TLS listener that relays to the target's TLS listener,
+// and each leg's certificate is checked against its own host.
+test "TLS inside TLS over a relay stands in for an https proxy's CONNECT" uses (net, clock, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let outer = pair(issue("outer.test", Some(ca), false, ["outer.test"]))
+  let inner = pair(issue("inner.test", Some(ca), false, ["inner.test"]))
+  let wrong = pair(issue("wrong.test", Some(ca), false, ["wrong.test"]))
+  let rh = tlsio.roots_ders([ca.cert.raw])
+  let target = tls.listen(os.net, "127.0.0.1:0", scfg([inner])).or_fault("target listen")
+  let proxy = tls.listen(os.net, "127.0.0.1:0", scfg([outer])).or_fault("proxy listen")
+  let line = scope s {
+    s.spawn(fn() {
+      let c = target.accept().or_fault("target accept")
+      c.handshake().or_fault("target handshake")
+      let got = c.read(64).or_fault("target read") ?? b""
+      c.write(got).or_fault("target write")
+      c.close()
+    })
+    s.spawn(fn() {
+      let p = proxy.accept().or_fault("proxy accept")
+      p.handshake().or_fault("proxy handshake")
+      let up = os.net.dial(target.addr()).or_fault("relay dial")
+      scope r {
+        r.spawn(fn() {
+          while let Ok(Some(b)) = p.read(4096) {
+            if up.write(b).is_err() {
+              break
+            }
+          }
+          up.close()
+        })
+        while let Ok(Some(b)) = up.read(4096) {
+          if p.write(b).is_err() {
+            break
+          }
+        }
+      }
+      p.close()
+    })
+    let rawc = os.net.dial(proxy.addr()).or_fault("dial")
+    let cn = rt.obj_addr(rawc)
+    netconn.conn_upgrade(cn)
+    let st = tlsio.client(netconn.conn_pd(cn), "outer.test", rt.obj_addr(rh), 0)
+    expect(st.status) == tlsio.CC_OK
+    let got = nested_echo(st.conn, rt.obj_addr(rh), b"ping\n")
+    rawc.close()
+    got
+  }
+  expect(line) == b"ping\n"
+  target.close()
+  proxy.close()
+  // the inner certificate is checked against the target's host, not the
+  // proxy's: a server whose certificate names another host is refused
+  let bad = tls.listen(os.net, "127.0.0.1:0", scfg([wrong])).or_fault("bad listen")
+  let badproxy = tls.listen(os.net, "127.0.0.1:0", scfg([outer])).or_fault("bad proxy listen")
+  let refused = scope s {
+    s.spawn(fn() {
+      let c = bad.accept().or_fault("bad accept")
+      c.handshake().ignore_err("the client refuses it")
+      c.close()
+    })
+    s.spawn(fn() {
+      let p = badproxy.accept().or_fault("bad proxy accept")
+      p.handshake().ignore_err("relayed")
+      let up = os.net.dial(bad.addr()).or_fault("bad relay dial")
+      scope r {
+        r.spawn(fn() {
+          while let Ok(Some(b)) = p.read(4096) {
+            if up.write(b).is_err() {
+              break
+            }
+          }
+          up.close()
+        })
+        while let Ok(Some(b)) = up.read(4096) {
+          if p.write(b).is_err() {
+            break
+          }
+        }
+      }
+      p.close()
+    })
+    let rawc = os.net.dial(badproxy.addr()).or_fault("bad dial")
+    let cn = rt.obj_addr(rawc)
+    netconn.conn_upgrade(cn)
+    let st = tlsio.client(netconn.conn_pd(cn), "outer.test", rt.obj_addr(rh), 0)
+    expect(st.status) == tlsio.CC_OK
+    let status = nested_status(st.conn, rt.obj_addr(rh))
+    rawc.close()
+    status
+  }
+  expect(refused) == tlsio.CC_ERR
+  bad.close()
+  badproxy.close()
+}
+
+// #2087 debug: the same client call the nesting test makes, against one
+// TLS listener with no relay, so a hang points at the client setup.
+test "llrt TLS client at the test level echoes a line" uses (net, clock, rand, sync) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "echo.test"}, not_before: now - 1h, not_after: now + 24h, dns_names: ["echo.test"], is_ca: false, key_usage: [x509.KeyUsage.DigitalSignature], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let leaf = Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert"), key: key}
+  let rh = tlsio.roots_ders([leaf.cert.raw])
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg([pair(leaf)])).or_fault("listen")
+  let line = scope s {
+    s.spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.handshake().or_fault("handshake")
+      let got = c.read(64).or_fault("read") ?? b""
+      c.write(got).or_fault("write")
+      c.close()
+    })
+    let rawc = os.net.dial(l.addr()).or_fault("dial")
+    let cn = rt.obj_addr(rawc)
+    netconn.conn_upgrade(cn)
+    let st = tlsio.client(netconn.conn_pd(cn), "echo.test", rt.obj_addr(rh), 0)
+    expect(st.status) == tlsio.CC_OK
+    let msg = b"ping\n"
+    expect(tlsio.write(st.conn, raw.bytes_addr(msg), msg.len())) == tlsio.CC_OK
+    let buf = raw.bytes_buf(64)
+    let n = tlsio.read(st.conn, raw.bytes_addr(buf), 64)
+    rawc.close()
+    if n <= 0 { b"" } else { raw.bytes_len(buf, n) }
+  }
+  l.close()
+  expect(line) == b"ping\n"
+}
+
+// #2087 debug: the same, but the server keeps the connection open after the
+// echo (a round trip on a live TLS conn, no close): if this hangs, the wait
+// is in the client's read, not in the nesting or the relay.
+test "llrt TLS client reads an echo while the server keeps the conn open" uses (net, clock, rand, sync) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  let t = x509.Template{subject: x509.Name{common_name: "echo.test"}, not_before: now - 1h, not_after: now + 24h, dns_names: ["echo.test"], is_ca: false, key_usage: [x509.KeyUsage.DigitalSignature], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let leaf = Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert"), key: key}
+  let rh = tlsio.roots_ders([leaf.cert.raw])
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg([pair(leaf)])).or_fault("listen")
+  let line = scope s {
+    s.spawn(fn() {
+      let c = l.accept().or_fault("accept")
+      c.handshake().or_fault("handshake")
+      let got = c.read(1).or_fault("read") ?? b""
+      c.write(got).or_fault("write")
+      // stays open: the client's close ends this read
+      c.read(64).ignore_err("the client closed")
+      c.close()
+    })
+    let rawc = os.net.dial(l.addr()).or_fault("dial")
+    let cn = rt.obj_addr(rawc)
+    netconn.conn_upgrade(cn)
+    let st = tlsio.client(netconn.conn_pd(cn), "echo.test", rt.obj_addr(rh), 0)
+    expect(st.status) == tlsio.CC_OK
+    let msg = b"x"
+    expect(tlsio.write(st.conn, raw.bytes_addr(msg), msg.len())) == tlsio.CC_OK
+    let buf = raw.bytes_buf(1)
+    let n = tlsio.read(st.conn, raw.bytes_addr(buf), 1)
+    rawc.close()
+    if n <= 0 { b"" } else { raw.bytes_len(buf, n) }
+  }
+  l.close()
+  expect(line) == b"x"
+}
+
+// #2087 debug: the relay shape with no TLS at all, to see whether the
+// up->p loop ends early by itself.
+test "plain TCP relay carries a line both ways" uses (net, sync) {
+  let target = os.net.listen("127.0.0.1:0")?
+  let relay = os.net.listen("127.0.0.1:0")?
+  let line = scope s {
+    s.spawn(fn() {
+      let c = target.accept().or_fault("target accept")
+      let got = c.read(64).or_fault("target read") ?? b""
+      c.write(got).or_fault("target write")
+      c.close()
+    })
+    s.spawn(fn() {
+      let p = relay.accept().or_fault("relay accept")
+      let up = os.net.dial(target.addr()).or_fault("relay dial")
+      scope r {
+        r.spawn(fn() {
+          while let Ok(Some(b)) = p.read(4096) {
+            if up.write(b).is_err() { break }
+          }
+        })
+        while let Ok(Some(b)) = up.read(4096) {
+          if p.write(b).is_err() { break }
+        }
+      }
+      p.close()
+      up.close()
+    })
+    let c = os.net.dial(relay.addr()).or_fault("dial")
+    c.write(b"ping")?
+    let got = c.read(64).or_fault("read") ?? b""
+    c.close()
+    got
+  }
+  target.close()
+  relay.close()
+  expect(line) == b"ping"
+}
+
+
+// #2104: a handler whose first action is a write, then state() - the
+// interleaving that exposed the lock key landing on the NEG word: state
+// must still name the negotiated version and suite.
+test "a server that writes before it reads has its negotiated state" uses (net, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"]))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg(leaf)).or_fault("listen")
+  var bad: List[Str] = []
+  for _ in 0..20 {
+    scope s {
+      let srv = s.spawn(fn() -> Bool {
+        let c = l.accept().or_fault("accept")
+        if c.handshake().is_err() {
+          c.close()
+          return false
+        }
+        // write before any read, then ask the state
+        c.write(b"hi").ignore_err("gone")
+        let st = c.state()
+        c.close()
+        st.version != 0 && st.cipher_suite != 0
+      })
+      let raw = os.net.dial(l.addr()).or_fault("dial")
+      let c = tls.client_conn(raw, ccfg(roots))
+      c.handshake().ignore_err("client handshake")
+      c.read(64).ignore_err("the client reads after the state check")
+      c.close()
+      if !srv.await {
+        bad.push("no state")
+      }
+    }
+  }
+  l.close()
+  expect(bad.is_empty()) == true
+}
+
+// #2104: one task writes 1000 messages on a server connection while
+// another is parked reading it: before the lock fix the write found the
+// conn moved out and failed at once.
+test "a server conn writes while another task is parked reading it" uses (net, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"]))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg(leaf)).or_fault("listen")
+  let (wrote, got) = scope s {
+    let srv = s.spawn(fn() -> (Int, Str) {
+      let c = l.accept().or_fault("accept")
+      if c.handshake().is_err() {
+        c.close()
+        return (-1, "handshake")
+      }
+      var why = ""
+      var i = 0
+      scope w {
+        w.spawn(fn() {
+          // parked until the client sends its last byte
+          while let Ok(Some(b)) = c.read(64) {
+            if b.is_empty() {
+              break
+            }
+          }
+        })
+        while i < 1000 {
+          match c.write(b"x") {
+            Ok(_) => i += 1
+            Err(e) => {
+              why = "${e}"
+              break
+            }
+          }
+        }
+        // ends the client's read and the parked reader, so the scope joins
+        c.close()
+      }
+      (i, why)
+    })
+    let raw = os.net.dial(l.addr()).or_fault("dial")
+    let c = tls.client_conn(raw, ccfg(roots))
+    c.handshake().ignore_err("client handshake")
+    var got = 0
+    while let Ok(Some(b)) = c.read(4096) {
+      got += b.len()
+    }
+    c.close()
+    (srv.await, got)
+  }
+  l.close()
+  expect(wrote.0) == 1000
+  expect(wrote.1) == ""
+  expect(got) == 1000
+}
+
+// #2104: the state readers load the block's Conn while another task writes
+// it: under the block lock they cannot copy a list a writer is swapping.
+test "the state readers run while a writer writes the same server conn" uses (net, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let tpl = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, tpl, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"]))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg(leaf)).or_fault("listen")
+  let wrote = scope s {
+    let srv = s.spawn(fn() -> Int {
+      let c = l.accept().or_fault("accept")
+      if c.handshake().is_err() {
+        c.close()
+        return -1
+      }
+      let count = Mutex[Int].new(0)
+      scope w {
+        let wt = w.spawn(fn() {
+          while count.with_read(fn(v) { v }) < 1000 {
+            if c.write(b"x").is_err() {
+              break
+            }
+            count.with(fn(var v) { v += 1 })
+          }
+          c.close()
+        })
+        // read the state while the writer runs
+        var n = 0
+        while n < 1000 {
+          let _v = c.state().version
+          let _e = c.err()
+          n += 1
+        }
+        wt.await
+      }
+      count.with_read(fn(v) { v })
+    })
+    let raw = os.net.dial(l.addr()).or_fault("dial")
+    let c = tls.client_conn(raw, ccfg(roots))
+    c.handshake().ignore_err("client handshake")
+    while let Ok(Some(_b)) = c.read(4096) {}
+    c.close()
+    srv.await
+  }
+  l.close()
+  expect(wrote) == 1000
 }

@@ -73,6 +73,9 @@ struct Conn {
   // thread ends this connection's waits through it (wake) without loading
   // or saving the boxed Conn the reading thread holds (task #464)
   wk: Int = 0
+  // the TLS connection under this one, 0 for the socket (task #2087): an
+  // https proxy reaches the target with TLS inside the proxy's TLS
+  inner: Int = 0
 }
 
 // The client of either version.
@@ -629,10 +632,38 @@ pub fn client_with(pd: Int, host: Str, roots: Int, dl: Int, protos: List[Str], v
   if let Some(f) = cs.fail {
     return f
   }
+  client_hs(pd, cs, 0, dl)
+}
+
+/// An https proxy's target (task #2087): a TLS connection whose records go
+/// through the TLS connection at inner and back, so the proxy sees only the
+/// CONNECT's TLS.
+pub fn client_nested(inner: Int, host: Str, roots: Int, dl: Int, protos: List[Str]) -> Start {
+  let cs = client_conf(host, roots, protos, VERIFY_FULL, [], b"", 0, 0, [], [], None, None, None, false, None, None, None, None)
+  if let Some(f) = cs.fail {
+    return f
+  }
+  // the outer conn's bytes travel on inner's socket, so it carries inner's
+  // poll descriptor: a close or a cancel has to be able to wake it
+  client_hs(conn_pd(inner), cs, inner, dl)
+}
+
+/// The poll descriptor a connection's socket waits on (0 when it has none):
+/// the nested conn needs the one under it.
+pub fn conn_pd(h: Int) -> Int {
+  match peek(h) {
+    Some(c) => c.pd
+    None => 0
+  }
+}
+
+/// The handshake and the handle; inner is the TLS connection under it, 0
+/// for a socket (client_with and client_nested share this).
+fn client_hs(pd: Int, cs: ConfStart, inner: Int, dl: Int) -> Start {
   let cf = cs.cf
   let hs = hconn.deadline(HANDSHAKE_NS)
   let limit = if dl != 0 && dl < hs { dl } else { hs }
-  var c = Conn{cl: tls13.client(cf), cl12: [], pd: pd, when: limit, cn: 0, status: 0, wfail: 0, first: b"", eof: false, pending: b""}
+  var c = Conn{cl: tls13.client(cf), cl12: [], pd: pd, when: limit, cn: 0, status: 0, wfail: 0, first: b"", eof: false, pending: b"", inner: inner}
   while !done(c) && !broken(c) {
     if !flush(c) || !fill(c) {
       break
@@ -746,6 +777,17 @@ fn send_all(var c: Conn, b: Bytes, h: Int = 0) -> Bool {
 fn send_all_real(var c: Conn, b: Bytes, h: Int = 0) -> Bool {
   let n = b.len()
   if n == 0 {
+    return true
+  }
+  if c.inner != 0 {
+    // TLS inside TLS (task #2087): the records go out through the inner
+    // connection, whose wait is its own
+    let st = write(c.inner, raw.bytes_addr(b), n)
+    raw.alive(b)
+    if st != CC_OK {
+      c.status = st
+      return false
+    }
     return true
   }
   if target.arch == TargetArch.Wasm32 {
@@ -889,6 +931,24 @@ fn note_first(var c: Conn, got: Bytes) {
 }
 
 fn fill_real(var c: Conn) -> Bool {
+  if c.inner != 0 {
+    // TLS inside TLS (task #2087): the record layer's bytes are the inner
+    // connection's output, whose wait and errors are its own
+    let buf = raw.bytes_buf(16352)
+    let r = read(c.inner, raw.bytes_addr(buf), 16352)
+    if r > 0 {
+      let got = raw.bytes_len(buf, r)
+      note_first(c, got)
+      take_in(c, got)
+      return true
+    }
+    if r == 0 {
+      c.eof = true
+    } else {
+      c.status = -r
+    }
+    return false
+  }
   if target.arch == TargetArch.Wasm32 {
     // 16,352: a Bytes of n bytes takes n + 24 of a block, so this fills the 16 KiB class (16,376); 16,384 took the 32 KiB one (decision 0506)
     let buf = raw.bytes_buf(16352)
@@ -1022,6 +1082,39 @@ fn fill_locked(h: Int, var c: Conn) -> Bool {
       c.eof = true
     } else {
       c.status = st - 100
+    }
+    return false
+  }
+  if c.inner != 0 {
+    // TLS inside TLS (task #2087): the records come from the inner
+    // connection, not from a socket, so the lock is dropped around the
+    // inner read and the state reloaded after it
+    let ibuf = raw.bytes_buf(16352)
+    save(h, c)
+    hunlock(h)
+    let r = read(c.inner, raw.bytes_addr(ibuf), 16352)
+    hlock(h)
+    match load(h) {
+      Some(x) => c = x
+      None => {
+        c.status = CC_ERR
+        return false
+      }
+    }
+    if r > 0 {
+      take_in(c, raw.bytes_len(ibuf, r))
+      return true
+    }
+    if r == 0 {
+      c.eof = true
+      return false
+    }
+    c.status = if r == -CC_TIMEOUT {
+      CC_TIMEOUT
+    } else if r == -CC_CANCELED {
+      CC_CANCELED
+    } else {
+      CC_ERR
     }
     return false
   }
