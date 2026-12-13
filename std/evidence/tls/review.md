@@ -355,3 +355,49 @@ Security questions:
   ciphertext_in, the key check) is the one from the 0616 review's F5.
 
 No new finding. Result: pass.
+
+## Refresh 2026-12-12 at e9131131a (task #2109, ds-3): the server conn's per-block lock
+
+Read the one change since af4020e93 on this surface: 39ea5d52cb (tasks #2104,
+#2087), std/native/llrt/tlssrv.xo +186 and tlsio.xo +95, with 447 lines of
+tests and std/changes/tls.md's entry.
+
+What it does: tlssrv's read, write and handshake used to move the Conn out of
+its block with take_conn for the whole call, so a second task's write found
+nothing and returned CC_ERR at once, and a parked read blocked every write on
+the same connection. The Conn now stays in the block under a per-block lock and
+the lock is dropped around a fill's wait, as the client has since #2007. The
+lock's key is at word 32, past the block's done (8), NEG (16) and HTTP400 (24)
+words; a sending flag sits at 40 and the block is 48 bytes.
+
+Security questions:
+
+- **Is the lock's key inside the block?** Yes, at 32 in a 48-byte block, and
+  the comment records why it matters: a key past the end locks a neighbour's
+  word, which is how the negotiation matrix once read 0x0000 from the NEG
+  word. A test ("a server that writes before it reads has its negotiated
+  state", 20 connections) fails if the key moves onto NEG again.
+- **Are the record and handshake limits still enforced under the lock?** The
+  lock changes who holds the Conn, not what the state machine accepts: every
+  record still passes tls13.feed's 18432/16640 checks and every handshake
+  message its limit, because both run inside the same fill path. Nothing in
+  the diff touches the limit code.
+- **Does the dropped lock widen a constant-time surface?** No. The secret
+  compares (Finished, the PSK binder, ECH confirmations, the CBC and ticket
+  MACs) are untouched by this commit, and the lock is dropped only around a
+  socket wait, where no secret is compared.
+- **Known limitation, recorded by the author and confirmed here:** a writer
+  that finds another task already sending returns success before its bytes go
+  out (tlsio's send_locked has the same shape); if that send then fails, those
+  bytes are lost, which the connection's error covers. This is a write-complete
+  reporting nuance, not a confidentiality or integrity break: no secret is
+  exposed and the connection fails closed. It is not a 0616 finding.
+
+Verdict: no new advisory row, no limit change and no constant-time change. The
+reviewed surface stays at the standard it had at af4020e93, and this row's
+commit is the one the other five rows were retaken at.
+
+Not checked here: the hang ds-2 found inside a server handshake (#2112,
+tlssrv.fill_real) and the write-deadline question on my #2108 test. Both are
+live bugs outside this review's question set; they are named so this row is not
+read as clearing them.
