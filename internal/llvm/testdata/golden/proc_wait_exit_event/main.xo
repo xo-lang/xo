@@ -1,25 +1,48 @@
 // Child.wait parks on the child's exit event (decision 0744: a pidfd on
-// Linux, kqueue EVFILT_PROC on darwin and FreeBSD), a time-budget guard:
-// this program runs itself as a child that sleeps 200 ms, prints the time
-// and ends, seven times, and the median from the child's last line to the
-// end of wait stays under 10 ms. Only the reap is timed, so a slow spawn
-// (the heap guard's, task #729: spawn to reap read 92 to 105 ms of a 70 ms
-// child on linux/arm64) does not count. The wait4 backoff it replaced
-// (1 ms doubling to 50 ms) reaps such a child 0 to 50 ms late, about 25 ms
-// at the median. Windows waits on the process handle in steps still: the
-// verdict is not judged there.
+// Linux, kqueue EVFILT_PROC on darwin and FreeBSD). This program runs
+// itself as a child that sleeps 200 ms, prints the time and ends, seven
+// times, and judges three things, none of which depends on the host's load
+// (task #2118: a median-under-10-ms-of-wall-time bound failed in #2080's e3
+// run with two runs sharing 4 cores at load 27, and in ctier 12d112bfb1;
+// the bound was measuring the host, not the reap).
+//
+//  1. The child's own CPU time stays small: it sleeps, so its CPU is well
+//     under 50 ms. This catches a child that spins instead of sleeping,
+//     and it is CPU time, as 46cc24ce76 did for TestJoinFactsBudget.
+//  2. The reap is not late by the child's own standard: the gap between the
+//     child's last line and wait() returning is under 10 ms at the median.
+//     This is the property decision 0744 replaced the wait4 backoff for (0
+//     to 50 ms late, about 25 ms at the median).
+//  3. The elapsed wall time is under 30 s. A wall bound this loose ends a
+//     hung run and nothing else, which is what 46cc24ce76's five minute
+//     limit is for.
+//
+// A reap that is really late still fails (2): XO_GOLDEN_WAIT_DELAY_MS makes
+// the child sleep that much longer before it prints, so the gap it measures
+// is the delay itself. That is the test hook: the same program, no
+// rebuild, and the delay moves the reading, not the bound.
 
 fn main(os: Os) ! uses (stdio, env, proc, clock) {
   let args = os.env.args()
   if args.len() > 0 && args[0] == "child" {
     os.clock.sleep(200ms)
     os.stdio.println("${os.clock.now().unix_micros()}")
+    // the hook: after the last line, linger this long before exiting, so the
+    // gap the parent measures from that line to its wait returning IS the
+    // delay. The bound is unchanged; only the reading moves.
+    let delay = Int.parse(os.env.get("XO_GOLDEN_WAIT_DELAY_MS") ?? "0") ?? 0
+    if delay > 0 {
+      os.clock.sleep(Duration.from_millis(delay))
+    }
     return
   }
+
+  let began = os.clock.now().unix_micros()
   var late: List[Int] = []
+  var worst_cpu: Int = 0
   for _ in 0..7 {
     let c = os.proc.cmd(os.env.program(), ["child"]).spawn()?
-    let code = c.wait()?
+    let (code, usage) = c.wait_usage()?
     let end = os.clock.now().unix_micros()
     if code != 0 {
       return Err("child exit ${code}")
@@ -27,11 +50,23 @@ fn main(os: Os) ! uses (stdio, env, proc, clock) {
     let line = c.read_line()? ?? ""
     let at = Int.parse(line.trim()) ?? end
     late.push((end - at) / 1000)
+    let cpu = usage.user.micros() + usage.system.micros()
+    if cpu > worst_cpu {
+      worst_cpu = cpu
+    }
   }
   let med = late.sort()[3]
+  let wall = (os.clock.now().unix_micros() - began) / 1000
   let windows = os.env.program().ends_with(".exe")
-  if windows || med < 10 {
+  let ok_reap = windows || med < 10
+  let ok_cpu = worst_cpu < 50_000
+  let ok_wall = wall < 30_000
+  if ok_reap && ok_cpu && ok_wall {
     os.stdio.println("7 waits on a 200 ms child: reaped within 10 ms at the median")
+  } else if !ok_cpu {
+    os.stdio.println("a 200 ms sleeping child used ${worst_cpu / 1000} ms of CPU, over 50: it did not sleep")
+  } else if !ok_wall {
+    os.stdio.println("7 waits on a 200 ms child took ${wall} ms of wall, over 30000: a hung run")
   } else {
     os.stdio.println("7 waits on a 200 ms child: reaped ${med} ms late at the median, over 10 (${late})")
   }
