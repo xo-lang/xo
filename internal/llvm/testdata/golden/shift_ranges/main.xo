@@ -35,7 +35,8 @@ fn wide(ws: List[UInt32], n: Int) -> UInt32 {
   a
 }
 
-/// A shift left that can overflow: 3 << 30 does not fit Int32.
+/// A shift left past Int32's top bit: 3 << 30 discards the bit shifted
+/// out (decision 0818; it faulted before 8117deefec).
 fn over(xs: List[Int32], n: Int) -> Int32 {
   var b: Int32 = 0
   for i in 0..n {
