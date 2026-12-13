@@ -3403,9 +3403,11 @@ func TestVetCostIdioms(t *testing.T) {
 // TestAgentRefsReceiver: a method is found through every kind of
 // receiver value (a parameter, a field, a list element, a call's result, a
 // var receiver), and a name spelled with the value instead of its type
-// (`g.label`) names the Type.member to ask for (Lang 1, 2026-11-11: `xo
-// refs G.label` read as returning nothing for compiler/arm64's g.label
-// calls).
+// (`g.label`) answers every member named label, by name, after a note
+// that says so (task #2059, decision #868: an agent asking for a field's
+// writers writes the value's name); `def` still hints at the
+// Type.member names (Lang 1, 2026-11-11: `xo refs G.label` read as
+// returning nothing for compiler/arm64's g.label calls).
 func TestAgentRefsReceiver(t *testing.T) {
 	t.Parallel()
 	prog := `struct G { n: Int }
@@ -3440,11 +3442,18 @@ fn main() {
 	if ds := agentJSON(t, 0, "def", d, "G.label")["declarations"].([]any); len(ds) != 1 {
 		t.Errorf("def G.label = %v", ds)
 	}
-	for _, cmd := range []string{"refs", "def"} {
-		e := agentJSON(t, 1, cmd, d, "g.label")["error"].(string)
-		if !strings.Contains(e, "named by its type (G.label)") {
-			t.Errorf("%s g.label: %s", cmd, e)
-		}
+	v := agentJSON(t, 0, "refs", d, "g.label")
+	if note, _ := v["note"].(string); !strings.Contains(note, "answered by name") {
+		t.Errorf("refs g.label: no by-name note: %v", v["note"])
+	}
+	rs := v["results"].([]any)
+	if len(rs) != 1 || rs[0].(map[string]any)["target"] != "G.label" {
+		t.Errorf("refs g.label: %v, want every member named label (G.label)", rs)
+	} else if n := len(rs[0].(map[string]any)["references"].([]any)); n != 5 {
+		t.Errorf("refs g.label: %d references, want the declaration and 4 calls", n)
+	}
+	if e := agentJSON(t, 1, "def", d, "g.label")["error"].(string); !strings.Contains(e, "named by its type (G.label)") {
+		t.Errorf("def g.label: %s", e)
 	}
 }
 
