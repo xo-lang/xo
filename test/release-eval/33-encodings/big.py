@@ -117,18 +117,83 @@ def median(xs):
     return s[len(s) // 2]
 
 
+def slow4():
+    # XO_TEST_SLOW4=N makes the 4n Xo measurement run the child N times
+    # and sum its CPU: the guard's proof that a real superlinear cost
+    # still fails after the reruns (default 1, the normal run)
+    try:
+        return max(1, int(os.environ.get("XO_TEST_SLOW4", "1")))
+    except ValueError:
+        return 1
+
+
+def stall4():
+    # XO_TEST_STALL4=S adds S seconds to the first 4n Xo sample: the
+    # guard's proof that one loaded-host stall (the #1859 failure read
+    # 4.5x high) is not a failure when the median of 3 judges it
+    try:
+        return max(0.0, float(os.environ.get("XO_TEST_STALL4", "0")))
+    except ValueError:
+        return 0.0
+
+
 fails = 0
 for name, kind, tags, build, n in CASES:
-    res = {}
     paths = {}
     for k, size in (("n", n), ("4n", 4 * n)):
         path = "%s/big/%s.txt" % (w, k)
         with open(path, "w") as f:
             f.write(hexline(kind, build(size)))
         paths[k] = path
-        res[k] = (run(xo, path, tags), run(go, path, tags))
-    (xrc, xout, xs), (grc, gout, gs) = res["n"]
-    (xrc4, xout4, xs4), (grc4, gout4, gs4) = res["4n"]
+    xt = {"n": [], "4n": []}   # the Xo CPU samples, the first included
+    gt = {"n": [], "4n": []}
+
+    def once(first):
+        r = {}
+        for k in ("n", "4n"):
+            x = run(xo, paths[k], tags)
+            if k == "4n":
+                t = x[2]
+                for _ in range(1, slow4()):
+                    t += run(xo, paths[k], tags)[2]
+                if first:
+                    t += stall4()
+                x = (x[0], x[1], t)
+            g = run(go, paths[k], tags)
+            r[k] = (x, g)
+            xt[k].append(x[2])
+            gt[k].append(g[2])
+        return r
+
+    res = once(True)
+    (xrc, xout, _), (grc, gout, _) = res["n"]
+    (xrc4, xout4, _), (grc4, gout4, _) = res["4n"]
+
+    def judge():
+        xs, xs4 = median(xt["n"]), median(xt["4n"])
+        gs, gs4 = median(gt["n"]), median(gt["4n"])
+        growth = xs4 / max(xs, 0.001)
+        ggrowth = gs4 / max(gs, 0.001)
+        slow = xs4 > 1.0 and growth > 8 and growth > 3 * ggrowth
+        return xs, xs4, gs, gs4, growth, ggrowth, slow
+
+    xs, xs4, gs, gs4, growth, ggrowth, slow = judge()
+    samples = ""
+    if slow:
+        # #1859: one 4n sample on a loaded host read 4.5x its clean median
+        # while the n sample and Go's pair looked normal; time both sides
+        # twice more, interleaved, and judge the median of 3 (the first
+        # sample included), so one stall is not a failure and a real
+        # quadratic (16x) still fails.
+        for _ in range(2):
+            once(False)
+        xs, xs4, gs, gs4, growth, ggrowth, slow = judge()
+        samples = ", samples Xo n [%s] Xo 4n [%s] Go n [%s] Go 4n [%s], median verdict %s" % (
+            " ".join("%.2f" % t for t in xt["n"]),
+            " ".join("%.2f" % t for t in xt["4n"]),
+            " ".join("%.2f" % t for t in gt["n"]),
+            " ".join("%.2f" % t for t in gt["4n"]),
+            "slow" if slow else "not slow")
     # compare as compare.py does (normalizations, known differences)
     same = True
     detail = ""
@@ -145,27 +210,6 @@ for name, kind, tags, build, n in CASES:
             if g["classify"](key) not in ("same", "skip", None) and not g["classify"](key).startswith(("cbor-", "toml-", "xml-")):
                 same = False
                 detail = "%s: go %s xo %s" % (key[0], (g["text"](g["go"].get(key)) or "-")[:80], (g["text"](g["xo"].get(key)) or "-")[:80])
-    growth = xs4 / max(xs, 0.001)
-    ggrowth = gs4 / max(gs, 0.001)
-    slow = xs4 > 1.0 and growth > 8 and growth > 3 * ggrowth
-    confirmed = ""
-    if slow and same and xrc == 0 and xrc4 == 0:
-        # #1859: one 4n sample on a loaded host read 4.5x its clean median
-        # while the n sample and Go's pair looked normal; time both sides
-        # twice more, interleaved, and judge the median of 3, so one stall
-        # is not a failure and a real quadratic (16x) still fails.
-        xt = {"n": [xs], "4n": [xs4]}
-        gt = {"n": [gs], "4n": [gs4]}
-        for _ in range(2):
-            for k in ("n", "4n"):
-                xt[k].append(run(xo, paths[k], tags)[2])
-                gt[k].append(run(go, paths[k], tags)[2])
-        xs, xs4 = median(xt["n"]), median(xt["4n"])
-        gs, gs4 = median(gt["n"]), median(gt["4n"])
-        growth = xs4 / max(xs, 0.001)
-        ggrowth = gs4 / max(gs, 0.001)
-        slow = xs4 > 1.0 and growth > 8 and growth > 3 * ggrowth
-        confirmed = ", median of 3"
     ok = xrc == 0 and xrc4 == 0 and same and not slow
     verdict = "PASS" if ok else "FAIL"
     if not ok and same and name in KNOWN_SLOW and (slow or "HANG" in (xrc, xrc4)):
@@ -175,6 +219,6 @@ for name, kind, tags, build, n in CASES:
         fails += 1
     print("%s  %s (n=%d): Xo %.2fs/%.2fs, Go %.2fs/%.2fs, rc %s/%s%s%s%s" % (
         verdict, name, n, xs, xs4, gs, gs4, xrc, xrc4,
-        confirmed,
+        samples,
         "" if same else ", differs: " + detail, ", superlinear" if slow else ""))
 sys.exit(fails)
