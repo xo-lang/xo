@@ -1323,6 +1323,9 @@ fn rt_text(var g: Gen) -> Str {
       global.set $faulting
       i32.const 1
       global.set $prop
+      ;; whether the running task was canceled when it raised the fault
+      ;; (rt3.xo $fault_mark; a program without tasks has a stub)
+      call $fault_mark
       ;; a fault leaves every real-time section (rt_fault_leave)
       i32.const 0
       global.set $rtdepth)

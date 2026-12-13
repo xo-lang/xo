@@ -1,0 +1,55 @@
+// A scope whose task faults cancels its body; a body that then faults
+// only because of that cancellation (its accept returns canceled and its
+// or_fault raises) reports the task's fault, not "accept: canceled"
+// (core 7.1 child failure: a failure that is only the cancellation's
+// consequence does not count; task #2144). A body that faults on its own
+// first keeps its fault, even when a task then faults on the
+// cancellation the body's fault caused.
+use std/task
+
+/// The task faults at once; the body waits in accept until the task's
+/// fault cancels it.
+fn child_first(os: Os) -> Int ! () uses net, sync {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() uses sync {
+      let x: Result[Int, Str] = Err("connection refused")
+      let _v = x.or_fault("dial")
+    })
+    let c = l.accept().or_fault("accept")
+    c.close()
+  }
+  l.close()
+  Ok(1)
+}
+
+/// The body faults at once; the task waits in accept until the body's
+/// fault cancels it, and then faults on that.
+fn body_first(os: Os) -> Int ! () uses net, sync {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  scope s {
+    s.group().spawn(fn() uses net {
+      let c = l.accept().or_fault("task accept")
+      c.close()
+    })
+    let x: Result[Int, Str] = Err("bad input")
+    let _v = x.or_fault("body")
+  }
+  l.close()
+  Ok(1)
+}
+
+fn show(os: Os, name: Str, r: Result[Int, task.Isolated[()]]) uses stdio {
+  match r {
+    Ok(v) => os.stdio.println("${name}: ok ${v}")
+    Err(task.Isolated.Faulted(info)) => os.stdio.println("${name}: fault ${info.msg}")
+    Err(_) => os.stdio.println("${name}: failed")
+  }
+}
+
+fn main(os: Os) uses net, stdio, sync {
+  for _ in 0..3 {
+    show(os, "child first", task.isolate(fn() -> Int ! () { child_first(os) }))
+    show(os, "body first", task.isolate(fn() -> Int ! () { body_first(os) }))
+  }
+}

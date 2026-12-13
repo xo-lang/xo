@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+child first: fault dial: connection refused
+body first: fault body: bad input
+child first: fault dial: connection refused
+body first: fault body: bad input
+child first: fault dial: connection refused
+body first: fault body: bad input
+--- stderr

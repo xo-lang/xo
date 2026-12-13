@@ -3485,7 +3485,11 @@ let page = scope s {
   `await`, or faults, the scope cancels everything else and the error
   propagates out of the scope as if by `?`: it must convert to the enclosing
   function's error type (error `XO0801` otherwise). A task that fails only
-  because it was cancelled does not count as a failure.
+  because it was cancelled does not count as a failure. Likewise a body
+  that faults only after the scope's cancellation reached it (a blocked
+  operation returns cancelled and the body's `or_fault` raises) while a
+  task's fault is recorded: the task's fault is the one that propagates.
+  A body that faults before any task does keeps its own fault.
 - `s.cancel()` cancels all tasks of the scope (not the body).
 - **Task groups.** `s.group()` returns a `task.Group`, a handle that can be
   stored in a struct or passed to functions so code can start tasks later

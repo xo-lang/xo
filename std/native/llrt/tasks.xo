@@ -390,6 +390,22 @@ pub fn task_unwound(t: Int) {
   fail_scope(t, S_FAULT)
 }
 
+/// Replaces the fault unwinding the context c with task t's (scope_close,
+/// task #2144): the unwind goes on, now with t's message, location and
+/// detail (no second raise from the scope's landing).
+fn take_task_fault(c: Int, t: Int) {
+  fault.clear(c)
+  let d = ld(t, T_FAULT_DETAIL)
+  if d != 0 {
+    fault.detail(c, d, raw.cstr_len(d))
+  }
+  let m = ld(t, T_FAULT_MSG)
+  let l = ld(t, T_FAULT_LOC)
+  fault.set(c, m, if m == 0 { 0 } else { raw.cstr_len(m) }, l, if l == 0 { 0 } else { raw.cstr_len(l) })
+  st4(c, ctx.C_FAULTING, 1)
+  st4(c, layout.C_FAULT_AFTER_CANCEL, 0)
+}
+
 /// Raises the fault of a task of scope s in the context that closed s
 /// (xo_fault_rethrow, status 3 of xo_scope_close).
 pub fn fault_rethrow(s: Int) {
@@ -914,7 +930,15 @@ pub fn scope_close(s: Int, mode: Int) -> Int {
   let parent = ld(s, S_PARENT_NODE)
   st(c, ctx.C_NODE, parent)
   if ld4(c, ctx.C_FAULTING) != 0 {
-    // the body's own fault goes on (decision 0085)
+    // the body's own fault goes on (decision 0085), unless the body raised
+    // it after its node was canceled (C_FAULT_AFTER_CANCEL: an accept or a read
+    // that returned canceled, its or_fault) while a task's fault is
+    // recorded: then the body's fault is only the consequence of the
+    // cancellation that task's fault caused, and the task's fault is the
+    // scope's (core 7.1 child failure; task #2144)
+    if ld4(c, layout.C_FAULT_AFTER_CANCEL) == 1 && ld(s, S_FAULT) != 0 {
+      take_task_fault(c, ld(s, S_FAULT))
+    }
     return 0
   }
   if ld(s, S_FAULT) != 0 {

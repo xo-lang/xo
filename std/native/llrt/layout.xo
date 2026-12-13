@@ -29,6 +29,11 @@ pub const C_NET_STATUS = 64
 pub const C_NET_MSG = 72
 /// faulting and the fault record (fault.xo C_*).
 pub const C_FAULTING = 80
+/// fault_after_cancel (a C int, the faulting word's padding): 1 when the
+/// fault was raised while the context's node was canceled (fault.xo
+/// fire; tasks.xo scope_close then lets a task's fault replace it, task
+/// #2144).
+pub const C_FAULT_AFTER_CANCEL = 84
 pub const C_FAULT_MSG = 88
 pub const C_FAULT_LOC = 96
 pub const C_FAULT_DETAIL = 104

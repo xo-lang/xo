@@ -26,7 +26,8 @@
 //            it suspended, 120 blocked, 124 its channel entry, 128
 //            deadline (i64, ns; 0 none), 136 held mutexes, 140 its fault
 //            {msg, msgn, loc, locn, detail, detailn, locobj at 168}, 164
-//            the drop of its result list, 208 rt9.xo's socket wait
+//            the drop of its result list, 180 $fafter while it does not
+//            run (task #2144), 208 rt9.xo's socket wait
 //            (the wait table's generation + 1, 0 none), 216 that wait's
 //            deadline (i64); 224 bytes
 //   scope    0 rc, 4 free, 8 body node {canceled, parent}, 16 tasks
@@ -88,6 +89,10 @@ fn rt3_globals() -> Str {
     (global $ssn (mut i32) (i32.const 0))
     (global $sscap (mut i32) (i32.const 0))
     (global $node (mut i32) (i32.const 0))
+    ;; 1 when the fault unwinding was raised while the running context's
+    ;; node was canceled ($fault_mark; native C_FAULT_AFTER_CANCEL, task
+    ;; #2144)
+    (global $fafter (mut i32) (i32.const 0))
     (global $shield (mut i32) (i32.const 0))
     (global $events (mut i32) (i32.const 0))
     (global $act (mut i32) (i32.const 0))
@@ -229,6 +234,13 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
         end
       end
       i32.const 0)
+
+    ;; $fault_set's mark: an or_fault on a canceled read or accept is
+    ;; only the consequence of the cancellation ($scope_close, task #2144)
+    (func $fault_mark
+      global.get $node
+      call $ncanceled
+      global.set $fafter)
 
     (func $ctx_canceled (result i32)
       global.get $shield
@@ -532,6 +544,9 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       i32.load offset=172
       global.set $prop
       local.get $t
+      i32.load offset=180
+      global.set $fafter
+      local.get $t
       i32.load offset=176
       global.set $bud
       local.get $t
@@ -597,6 +612,9 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       local.get $t
       global.get $prop
       i32.store offset=172
+      local.get $t
+      global.get $fafter
+      i32.store offset=180
       local.get $t
       global.get $tdl
       i64.store offset=200
@@ -1596,6 +1614,31 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
       global.set $node
       global.get $faulting
       if
+        ;; the body's own fault goes on (decision 0085), unless the body
+        ;; raised it after its node was canceled ($fafter: an accept or a
+        ;; read that returned canceled, its or_fault) while a task's
+        ;; fault is recorded: then the task's fault is the scope's (core
+        ;; 7.1 child failure; native tasks.xo scope_close, task #2144)
+        global.get $fafter
+        if
+          local.get $s
+          i32.load offset=36
+          if
+            global.get $fdet
+            if
+              global.get $fdet
+              call $free
+              i32.const 0
+              global.set $fdet
+              i32.const 0
+              global.set $fdetn
+            end
+            local.get $s
+            call $fault_rethrow
+            i32.const 0
+            global.set $fafter
+          end
+        end
         i64.const 0
         return
       end

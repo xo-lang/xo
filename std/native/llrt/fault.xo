@@ -177,6 +177,7 @@ pub fn detail(c: Int, p: Int, n: Int) {
 /// Clears the record of the context c.
 pub fn clear(c: Int) {
   rt.mem_store(c, C_FAULTING, 0, 4)
+  rt.mem_store(c, layout.C_FAULT_AFTER_CANCEL, 0, 4)
   drop(c, C_FAULT_MSG)
   drop(c, C_LOC)
   drop(c, C_DETAIL)
@@ -210,6 +211,7 @@ pub fn take(c: Int) -> Int {
     return 0
   }
   rt.mem_store(c, C_FAULTING, 0, 4)
+  rt.mem_store(c, layout.C_FAULT_AFTER_CANCEL, 0, 4)
   rt.mem_store(c, C_UNWINDING, 0, 4)
   1
 }
@@ -404,6 +406,17 @@ pub fn trace_regs(t: Int) -> List[Int] {
 /// Raises the fault whose zero terminated message is at m, at the zero
 /// terminated location loc: never returns.
 fn fire(m: Int, loc: Int) {
+  // whether the context's node was canceled when the fault was raised:
+  // an or_fault on a canceled read or accept, only the consequence of
+  // the cancellation (tasks.xo scope_close, task #2144). Kept out of
+  // cabi.xo fault_raise_cur: a call there broke the arm64 unwind.
+  let c = rt.tlocal_get(0)
+  if c != 0 {
+    let n = rt.mem_load(c, layout.C_NODE, 8)
+    // (1: an acquire load, as pool.xo node_canceled)
+    let after = n != 0 && rt.slot_load(n, layout.N_CANCELED_W, 1) != 0
+    rt.mem_store(c, layout.C_FAULT_AFTER_CANCEL, if after { 1 } else { 0 }, 4)
+  }
   let _r = rt.call_c2(rt.mem_load(rt.static_word(RAISE), 0, 8), m, loc)
 }
 

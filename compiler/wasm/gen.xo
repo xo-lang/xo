@@ -1936,6 +1936,9 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   if g.conc {
     let t3 = rt3_text(g, main, main_res, main_args)
     rt = rt + (if g.net && g.cmd { rt9_sched(t3, tcp: g.tcp) } else if g.p3 { rt10_sched(t3) } else { t3 })
+  } else {
+    // $fault_set's call: no task is ever canceled (rt3.xo's $fault_mark)
+    rt = rt + "\n    (func $fault_mark)\n"
   }
   if g.net && g.cmd {
     rt = rt + rt9_text(g)
