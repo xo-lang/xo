@@ -1,0 +1,8 @@
+exit 70
+--- stdout
+0 0 0 0
+4294967040 4294901760 4278190080
+-128 -32768 -2147483648
+neg -128 neg -2147483648 low 2
+--- stderr
+fault: shift amount 8 out of range for UInt8 at main.xo:54:23

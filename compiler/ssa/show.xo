@@ -1267,11 +1267,18 @@ fn (var b: Builder) sized_op(code: Int, l: Int, r: Int, sp: Span) -> Int {
       }
     } else {
       res = b.add(Op.Shl, it, Aux.None, [a, c])
-      if u64 {
-        let back = b.rt("int_wrap", it, [b.cint(4), res, c])
-        b.sized_fail_if(b.add(Op.Ne, bt, Aux.None, [back, a]), code, l, r, sp)
-      } else {
-        b.sized_fail_if(b.out_of(res, t), code, l, r, sp)
+      // decision 0818: `<<` discards the bits shifted out (Go's rule), so
+      // the word keeps the type's low bits (sign extended when signed); it
+      // was sized_fail_if(out_of(res, t)) for the narrow widths and an
+      // int_wrap round trip for UInt64
+      if !u64 && bits > 0 && bits < 64 {
+        if uns {
+          res = b.add(Op.And, it, Aux.None, [res, b.cint((1 << bits) - 1)])
+        } else {
+          let sh = b.cint(64 - bits)
+          res = b.add(Op.Shl, it, Aux.None, [res, sh])
+          res = b.add(Op.Shr, it, Aux.None, [res, sh])
+        }
       }
     }
   } else {

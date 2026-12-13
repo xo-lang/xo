@@ -828,6 +828,11 @@ type: `Float(i)`, `Int(f)` (truncates toward zero, faults on NaN or out of
 range), `Int32(x)` (faults out of range), `Int32.try(x) -> Int32?`. Parsing
 text is `Int.parse(s) -> Int?`, `Float.parse(s) -> Float?`.
 
+A shift on a sized integer type (`<<` and `>>`) takes a count under the
+type's width and discards the bits shifted out, as Go does; the result has
+the operand's type, its low bits kept (sign extended for a signed type). A
+count of the width or more, or a negative count, faults (decision 0818).
+
 A `Rune` is not a number, but converts both ways with an integer type
 (decision 0079): `Int(r)` (and every sized integer type, faulting out of
 range: `UInt8('é')` faults) is its code point; `Rune(n)` from any integer

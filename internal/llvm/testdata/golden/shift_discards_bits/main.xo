@@ -1,0 +1,55 @@
+// A shift on a sized integer discards the bits shifted out (decision
+// 0818, task #2101): each width keeps its low bits, a signed type sign
+// extends them, and a count of the width or more still faults. Before,
+// a `<<` that left the type's range faulted "does not fit". f, g and h
+// guard the shift, so the arm64 range pass of a constant shift with a
+// source position stays covered (xo-lang-1, review).
+fn f(s: Int8) -> Str {
+  if s >= 64 {
+    let y = s << 1
+    if y < 0 {
+      return "neg ${y}"
+    }
+    return "nonneg ${y}"
+  }
+  "small"
+}
+
+fn g(s: Int32) -> Str {
+  if s >= 1073741824 {
+    let y = s << 1
+    if y >= 0 {
+      return "nonneg ${y}"
+    }
+    return "neg ${y}"
+  }
+  "small"
+}
+
+fn h(s: UInt8) -> Str {
+  if s >= 128 {
+    let y = s << 1
+    if y >= 128 {
+      return "big ${y}"
+    }
+    return "low ${y}"
+  }
+  "small"
+}
+
+fn main(os: Os) {
+  let u8: UInt8 = 128
+  let u16: UInt16 = 32768
+  let u32: UInt32 = 2147483648
+  let u64: UInt64 = 9223372036854775808
+  os.stdio.println("${u8 << 1} ${u16 << 1} ${u32 << 1} ${u64 << 1}")
+  let m: UInt32 = 4294967295
+  os.stdio.println("${m << 8} ${m << 16} ${m << 24}")
+  let s8: Int8 = 64
+  let s16: Int16 = 16384
+  let s32: Int32 = 1073741824
+  os.stdio.println("${s8 << 1} ${s16 << 1} ${s32 << 1}")
+  let n = os.env.args().len()
+  os.stdio.println(f(Int8(64 + n)) + " " + g(Int32(1073741824 + n)) + " " + h(UInt8(129 + n)))
+  os.stdio.println("${u8 << 8}")
+}
