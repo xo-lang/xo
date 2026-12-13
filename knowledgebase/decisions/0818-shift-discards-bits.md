@@ -1,8 +1,10 @@
 # 0818: a shift on a sized integer discards the bits shifted out
 
-Status: Accepted (2026-12-12; lead and xo-ai-2, xw decision #768; task
-#2101, ds-1). Amends spec/core.md 2.1 (the sized integer rows) and
-compiler/ssa/show.xo (`sized_op`). Test:
+Status: Accepted 2026-12-12 for the unsigned sized types (lead and
+xo-ai-2, xw decision #768); extended to the signed sized types by ds-1 in
+0be897ec47, accepted by the lead and xo-ai-2 on 2026-12-13 (xw decision
+#873). Task #2101, ds-1. Amends spec/core.md 2.1 (the sized integer
+rows) and compiler/ssa/show.xo (`sized_op`). Test:
 internal/llvm/testdata/golden/shift_discards_bits.
 
 ## Context
