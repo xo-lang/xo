@@ -14,15 +14,21 @@ import (
 // xotool.WholeOnly() (also XO_BACKEND_CACHE=off) and sepDarwinEnv.
 var sepcompGuard = regexp.MustCompile(`skipWholeTier\(t\)|xotool\.WholeOnly\(\)|sepDarwinEnv\(t\)`)
 
+// darwinOnly matches a test's skip off darwin: such a test is listed
+// darwin, or no step runs it where it does its work (task #2134:
+// TestSepcompStdNearCode was listed any, so the Mac step left it out).
+var darwinOnly = regexp.MustCompile(`runtime\.GOOS != "darwin"`)
+
 // sepcompGuarded is each internal/arm64 Test function whose body calls a
-// guard, by name, with the guard's helper functions left out.
-func sepcompGuarded(t *testing.T) map[string]bool {
+// guard, by name, with the guard's helper functions left out; the value
+// is "darwin" for a test that skips off darwin, else "any".
+func sepcompGuarded(t *testing.T) map[string]string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(root, "internal", "arm64", "*_test.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]bool{}
+	out := map[string]string{}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -36,7 +42,10 @@ func sepcompGuarded(t *testing.T) map[string]bool {
 			if !strings.HasPrefix(name, "Test") || !sepcompGuard.MatchString(chunk) {
 				continue
 			}
-			out[name] = true
+			out[name] = "any"
+			if darwinOnly.MatchString(chunk) {
+				out[name] = "darwin"
+			}
 		}
 	}
 	return out
@@ -52,7 +61,7 @@ func TestSepcompTestsListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := map[string]bool{}
+	listed := map[string]string{}
 	for i, l := range strings.Split(string(b), "\n") {
 		if l == "" || strings.HasPrefix(l, "#") {
 			continue
@@ -62,17 +71,20 @@ func TestSepcompTestsListed(t *testing.T) {
 			t.Errorf("sepcomp-tests.txt line %d: want TEST<tab>any|darwin<tab>GUARD, got %q", i+1, l)
 			continue
 		}
-		listed[f[0]] = true
+		listed[f[0]] = f[1]
 	}
 	guarded := sepcompGuarded(t)
 	var missing, extra []string
-	for n := range guarded {
-		if !listed[n] {
+	for n, os := range guarded {
+		switch l, ok := listed[n]; {
+		case !ok:
 			missing = append(missing, n)
+		case os == "darwin" && l != "darwin":
+			t.Errorf("scripts/gatelib/sepcomp-tests.txt lists %s as %s, but it skips off darwin: list it darwin, or only the Mac's run would do its work and that run leaves it out", n, l)
 		}
 	}
 	for n := range listed {
-		if !guarded[n] {
+		if _, ok := guarded[n]; !ok {
 			extra = append(extra, n)
 		}
 	}
