@@ -4919,10 +4919,16 @@ test "Float.log and exp special cases are Go's (task #1439)" {
 
 test "a needle that almost matches everywhere is found in linear time (scaling guard: find_near)" uses clock {
   // 1,000 "a"s then "b" in 8 MB of "a"s: quadratic in a naive search
-  // (task #874)
+  // (task #874). The haystacks are built once, outside the timed closure
+  // (task #2106): building 8 MB of fresh memory in every call was timed
+  // with the search, and on host 2 (linux/arm64) main's growth read 10.7
+  // to 31.1 against the bound of 24 (3 of 5 over) where the search alone
+  // reads 6.8 to 11.3, about the 8 of linear work, in the same lease
   let needle = "${"a".repeat(1000)}b"
+  let big = "a".repeat(8000000)
+  let small = "a".repeat(1000000)
   let g = testing.growth(8000000, fn(n: Int) -> Bool ! Str {
-    let hay = "a".repeat(n)
+    let hay = if n == big.len() { big } else if n == small.len() { small } else { "a".repeat(n) }
     let v = hay.find(needle) == None
     if !(v) {
       return Err("found a needle that is not there")
