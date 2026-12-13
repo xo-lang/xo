@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1462,11 +1463,22 @@ func bgChildDump(xo, cache string) string {
 	}
 	ds, _ := os.ReadDir("/proc")
 	var b strings.Builder
-	n := 0
+	// every process's parent, so the tree under each background child is
+	// listed too: its `xo dev stdobj` runs with XO_BACKEND_CACHE_DIR of its
+	// own build directory, so the environment match below missed it and
+	// everything it ran (task #2130: GitHub run 49089205463 showed only
+	// the stdcache process, asleep after 2.3 s of CPU in 11 minutes)
+	parent := map[int]int{}
+	var roots []int
 	for _, d := range ds {
 		pid, err := strconv.Atoi(d.Name())
 		if err != nil {
 			continue
+		}
+		if st, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			if f := statFields(string(st)); len(f) > 1 {
+				parent[pid], _ = strconv.Atoi(f[1])
+			}
 		}
 		env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
 		if err != nil {
@@ -1478,23 +1490,102 @@ func bgChildDump(xo, cache string) string {
 		if !slices.Contains(vars, strings.Join([]string{"XO_BACKEND_CACHE_DIR", cache}, "=")) || !slices.Contains(vars, "XO_STD_BG_CHILD=1") {
 			continue
 		}
-		n++
-		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		fmt.Fprintf(&b, "background build process %d: %s\n  stat: %s\n", pid, strings.ReplaceAll(strings.TrimRight(string(cmd), "\x00"), "\x00", " "), strings.TrimSpace(string(stat)))
-		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		if err != nil || filepath.Base(exe) != "xo" {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		out, err := exec.CommandContext(ctx, xo, "debug", "-p", strconv.Itoa(pid), "--batch", "--timeout=30s", "-c", "tasks", "-c", "task 1 bt", "-c", "task 2 bt", "-c", "task 3 bt", exe).CombinedOutput()
-		cancel()
-		fmt.Fprintf(&b, "  xo debug -p %d (%v):\n%s\n", pid, err, out)
+		roots = append(roots, pid)
 	}
-	if n == 0 {
+	if len(roots) == 0 {
 		return "background build processes: none running"
 	}
+	seen := map[int]bool{}
+	var walk func(pid, depth int)
+	walk = func(pid, depth int) {
+		if seen[pid] {
+			return
+		}
+		seen[pid] = true
+		ind := strings.Repeat("  ", depth)
+		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		f := statFields(string(stat))
+		state, cpu := "?", "?"
+		if len(f) > 13 {
+			u, _ := strconv.Atoi(f[11])
+			k, _ := strconv.Atoi(f[12])
+			state, cpu = f[0], fmt.Sprintf("%.2fs user %.2fs sys", float64(u)/100, float64(k)/100)
+		}
+		fmt.Fprintf(&b, "%sprocess %d (%s, %s): %s\n%s  threads: %s\n%s  stdio: %s\n", ind, pid, state, cpu, strings.ReplaceAll(strings.TrimRight(string(cmd), "\x00"), "\x00", " "), ind, threadWchans(pid), ind, stdioTargets(pid))
+		if depth == 0 {
+			if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil && filepath.Base(exe) == "xo" {
+				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+				out, err := exec.CommandContext(ctx, xo, "debug", "-p", strconv.Itoa(pid), "--batch", "--timeout=30s", "-c", "tasks", "-c", "task 1 bt", "-c", "task 2 bt", "-c", "task 3 bt").CombinedOutput()
+				cancel()
+				fmt.Fprintf(&b, "%s  xo debug -p %d (%v):\n%s\n", ind, pid, err, out)
+			}
+		}
+		var kids []int
+		for c, pp := range parent {
+			if pp == pid {
+				kids = append(kids, c)
+			}
+		}
+		sort.Ints(kids)
+		for _, c := range kids {
+			walk(c, depth+1)
+		}
+	}
+	sort.Ints(roots)
+	for _, r := range roots {
+		walk(r, 0)
+	}
 	return b.String()
+}
+
+// statFields: /proc/PID/stat's fields after the command name (state
+// first, then ppid, ...): the name may hold spaces and parentheses.
+func statFields(stat string) []string {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return nil
+	}
+	return strings.Fields(stat[i+1:])
+}
+
+// threadWchans: each thread's kernel wait channel (what a sleeping
+// thread waits in: do_wait, pipe_read, futex_wait_queue, ...), counted.
+func threadWchans(pid int) string {
+	ts, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	n := map[string]int{}
+	var keys []string
+	for _, t := range ts {
+		w, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/wchan", pid, t.Name()))
+		k := strings.TrimSpace(string(w))
+		if err != nil || k == "" || k == "0" {
+			k = "running"
+		}
+		if n[k] == 0 {
+			keys = append(keys, k)
+		}
+		n[k]++
+	}
+	sort.Strings(keys)
+	var out []string
+	for _, k := range keys {
+		out = append(out, fmt.Sprintf("%d in %s", n[k], k))
+	}
+	return strings.Join(out, ", ")
+}
+
+// stdioTargets: what fds 0, 1 and 2 point at (a pipe a parent reads to
+// its end keeps it waiting while any holder lives).
+func stdioTargets(pid int) string {
+	var out []string
+	for fd := 0; fd <= 2; fd++ {
+		l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, fd))
+		if err != nil {
+			l = "?"
+		}
+		out = append(out, fmt.Sprintf("%d=%s", fd, l))
+	}
+	return strings.Join(out, " ")
 }
 
 // TestSepcompConstCap: a separately compiled program's constants number
@@ -1558,4 +1649,35 @@ func firstLine(log, sub string) string {
 		}
 	}
 	return ""
+}
+
+// TestBgChildDumpTree (task #2130): the background child's dump lists the
+// processes under it, whose environment names another cache (stdobj's
+// XO_BACKEND_CACHE_DIR is its build directory's), with their wait
+// channels; it used to list the stdcache process alone.
+func TestBgChildDumpTree(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	cache := t.TempDir()
+	cmd := exec.Command("/bin/sh", "-c", "env XO_BACKEND_CACHE_DIR=/elsewhere sleep 30 & wait")
+	cmd.Env = append(os.Environ(), "XO_STD_BG_CHILD=1", "XO_BACKEND_CACHE=off", "XO_BACKEND_CACHE_DIR="+cache)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	var d string
+	for i := 0; i < 50; i++ {
+		d = bgChildDump("/nonexistent/xo", cache)
+		if strings.Contains(d, "\n  process ") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.Contains(d, fmt.Sprintf("process %d (", cmd.Process.Pid)) || !strings.Contains(d, "\n  process ") || !strings.Contains(d, ": sleep 30") {
+		t.Fatalf("the dump does not list the child's tree:\n%s", d)
+	}
+	if !strings.Contains(d, "threads: 1 in ") || !strings.Contains(d, "stdio: 0=") {
+		t.Errorf("no wait channel or stdio in the dump:\n%s", d)
+	}
 }
