@@ -1060,8 +1060,13 @@ Predicted backfill (task #2085, 2026-12-12; `HEAVYD_DRAIN_PRED=0` turns
 it off): while a lane drains, a plain lease also starts in a free slot
 when its predicted run (the p90 of its name's last runs that ended rc 0,
 3 or more, kept as "lease NAME" in heavyd-runs.json) ends before every
-running lease's predicted end. A running lease with no prediction keeps
-the `-max` rule alone. Running leases end long before their `-max`
+running lease's predicted end, among the running leases that have one
+(2026-12-13: until then one running lease with no prediction turned it
+off for the whole drain, and since 15:31 on 2026-12-12, 32 of 71 starts
+on pass2 and 20 of 37 on pass3 had none; the drained lease waits for
+every held run, so ending before any one of them delays it by nothing;
+the 7-day replay gave 20 backfills instead of 16, still with no delay).
+With no running lease predicted, the `-max` rule alone. Running leases end long before their `-max`
 (offload.sh's default is 180), so the `-max` rule let few runs fit: over
 the 7 days to 2026-12-12, drains held 3270 slot-minutes free beside a
 waiting plain lease (lead-hourly-413e4df189 on pass2: 51 of them, while
