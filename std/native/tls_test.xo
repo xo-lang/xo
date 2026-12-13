@@ -821,14 +821,24 @@ test "server writes after its write deadline has passed" uses (net, clock, rand,
           return "small write err ${e}"
         }
       }
-      // large write: the peer never reads, so this cannot all go out
+      // large writes: the peer never reads, so these cannot all go out.
+      // Written until one fails, as Go's write timeout tests do: a
+      // nonblocking send on Windows takes a whole 8 MiB buffer while the
+      // socket has any room, so the first write can succeed there and
+      // only a later one waits (task #2148: "ok" in the Windows trial)
       let big = raw.bytes_buf(8388608)
-      let r = c.write(raw.bytes_len(big, 8388608))
-      raw.alive(big)
-      match r {
-        Ok(_) => "ok"
-        Err(e) => "err ${e}"
+      var res = "ok"
+      for _ in 0..32 {
+        match c.write(raw.bytes_len(big, 8388608)) {
+          Ok(_) => {}
+          Err(e) => {
+            res = "err ${e}"
+            break
+          }
+        }
       }
+      raw.alive(big)
+      res
     })
     let cc = tls.dial_config(os.net, l.addr(), ccfg(rh, "localhost")).or_fault("dial")
     cc.handshake().or_fault("client handshake")
@@ -861,13 +871,24 @@ test "control: plain TCP server write past its deadline" uses (net, rand, sync) 
         }
       }
       c.set_write_deadline(os.clock, Some(os.clock.now() + 100ms))
+      // the peer never reads, so these cannot all go out.
+      // Written until one fails, as Go's write timeout tests do: a
+      // nonblocking send on Windows takes a whole 8 MiB buffer while the
+      // socket has any room, so the first write can succeed there and
+      // only a later one waits (task #2148: "ok" in the Windows trial)
       let big = raw.bytes_buf(8388608)
-      let r = c.write(raw.bytes_len(big, 8388608))
-      raw.alive(big)
-      match r {
-        Ok(_) => "ok"
-        Err(e) => "err ${e}"
+      var res = "ok"
+      for _ in 0..32 {
+        match c.write(raw.bytes_len(big, 8388608)) {
+          Ok(_) => {}
+          Err(e) => {
+            res = "err ${e}"
+            break
+          }
+        }
       }
+      raw.alive(big)
+      res
     })
     let cc = match os.net.dial(l.addr()) {
       Ok(c) => c
