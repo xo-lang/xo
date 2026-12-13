@@ -9,6 +9,8 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/json, task #1917, xo-lang/xo#7): `TokenReader` returns a number outside Float's range (`1e9999`, a 400-digit integer) as its number token, as Go's `Decoder.Token` with `UseNumber` does; it was a `cannot unmarshal number` error.
+- Fixed (std/brotli, task #1902): a `Decompressor` fed a damaged stream gives `decode`'s error for the same bytes at any write size; one byte at a time it said BLOCK_LENGTH_1 where `decode` says BLOCK_LENGTH_2.
 - Added (language, task #2093): a format spec with a base, `+` or `0` on a `UInt64` (`"${pa:x}"`, `"${pte:016x}"`) formats its whole unsigned value, through the new `UInt64.to_str_width`; it was `XO0180` (decision 0815).
 - Feature (`xo vet --cost`, task #2102): note XO0930 marks a `Mutex.with` closure that can return `Err` or be canceled at a wait (a channel operation, a sleep, an await, another lock) while its value holds a Bytes, List or Map: such a closure keeps the value it was given to hand back unchanged (core 5.4), so its first write to the collection copies it on every call. Move the waits and the fallible work outside `with`.
 - Fixed (native backends, task #2099): the unit pattern `()` inside a variant, an option or a tuple (`Ok(()) =>`, `Some(()) =>`) now builds on arm64, amd64 and LLVM; it type-checked and then failed with `XO1201` ("this tuple pattern").
