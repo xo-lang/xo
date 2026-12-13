@@ -1,5 +1,29 @@
 # std/http changes
 
+## 2026-12-13: feature: an https request goes through an https proxy (task #2087)
+
+- Kind: feature
+- Commit: this push
+- Found by: ds-2's #2087 (an https proxy's CONNECT tunnel over TLS); the
+  client refused an https proxy for an https request ("proxyconnect: an
+  https proxy for an https request is not supported")
+- Go reference: net/http Transport.dialConn (since Go 1.10): TLS to the
+  proxy with the transport's TLS config, named by the proxy URL's host,
+  the CONNECT over it, then the server's TLS inside the tunnel
+- Change: the tunnel's pool key carries the proxy's TLS server name, so an
+  https and an http proxy at one address pool apart; the client runs TLS
+  to the proxy (ALPN http/1.1), sends CONNECT through it and runs the
+  server's handshake with tlsio.client_nested (#2104's TLS inside TLS); a
+  nested connection frees the one it runs inside. A failed handshake with
+  the proxy is `proxyconnect tcp: ` and the TLS error, as Go's
+- Test: internal/llvm golden http_client_https_proxy (a std/tls proxy:
+  https and plain http through it, the second https request on the pooled
+  tunnel) and TestHTTPSProxyGoPeers (a Go TLS proxy and a net/http TLS
+  origin, HTTP/2 through the tunnel; before: the refusal for both
+  requests and no CONNECT at the proxy)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-12-11: fix: on Windows file_server answers 404 for a path with a backslash (task #2041)
 
 - Kind: fix

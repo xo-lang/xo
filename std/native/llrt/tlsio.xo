@@ -1527,6 +1527,12 @@ pub fn free(h: Int) {
   if h == 0 {
     return
   }
+  // a nested conn owns the one it runs inside (an https proxy's, task
+  // #2087), freed after it
+  let inner = match peek(h) {
+    Some(c) => c.inner
+    None => 0
+  }
   let s = rt.mem_load(h, 0, 8)
   if s != 0 {
     tasks.h_release(s)
@@ -1536,6 +1542,7 @@ pub fn free(h: Int) {
     tasks.h_release(g)
   }
   heapblk.release(h)
+  free(inner)
 }
 
 fn would_block(e: Int) -> Bool {

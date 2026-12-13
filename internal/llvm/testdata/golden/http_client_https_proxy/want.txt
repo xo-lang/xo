@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+https through an https proxy (TLS to the proxy, CONNECT, TLS to the server inside it):
+  proxy got (over TLS): CONNECT localhost:PORT HTTP/1.1 (Proxy-Authorization: Basic YWxpY2U6czNjcmV0)
+  200 hello
+a second https request (a new tunnel or the pooled one):
+  200 hello
+http through the https proxy, in absolute form over TLS:
+  proxy got (over TLS): GET http://127.0.0.1:PORT/hello HTTP/1.1 (Proxy-Authorization: Basic YWxpY2U6czNjcmV0)
+  200 hello
+--- stderr

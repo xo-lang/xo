@@ -1618,20 +1618,26 @@ fn h1_take(a: Int, roots: Int, kp: Int, kn: Int, dl: Int, tr: List[fn(Int, Str) 
 /// (HTTP/2's key; the kinds keep the two apart).
 /// The address of a CONNECT tunnel to target (`host:port`) through the
 /// proxy at proxy (`host:port`), with auth the Proxy-Authorization value
-/// ("" for none) (decision 0617 B): one string, so the connection pools
-/// keyed by all three (net/http's connectMethod key), and start dials
+/// ("" for none) (decision 0617 B), and proxy_tls the proxy's TLS
+/// server name for an https proxy ("" for an http one, task #2087): one
+/// string, so the connection pools keyed by all four (net/http's
+/// connectMethod key, whose proxy URL holds the scheme), and start dials
 /// the proxy.
-pub fn tunnel_addr(target: Str, proxy: Str, auth: Str) -> Str { target + "\u{1}" + proxy + "\u{1}" + auth }
+pub fn tunnel_addr(target: Str, proxy: Str, auth: Str, proxy_tls: Str = "") -> Str { target + "\u{1}" + proxy + "\u{1}" + auth + "\u{1}" + proxy_tls }
 
-/// addr's tunnel target, the address to dial and the proxy's credentials:
-/// ("", addr, "") for a direct connection.
-fn tunnel_parts(addr: Str) -> (Str, Str, Str) {
+/// addr's tunnel target, the address to dial, the proxy's credentials and
+/// its TLS server name: ("", addr, "", "") for a direct connection.
+fn tunnel_parts(addr: Str) -> (Str, Str, Str, Str) {
   let a = scan.find(addr, "\u{1}", 0)
   if a < 0 {
-    return ("", addr, "")
+    return ("", addr, "", "")
   }
   let b = scan.find(addr, "\u{1}", a + 1)
-  (addr[..a], addr[a + 1..b], addr[b + 1..])
+  let d = scan.find(addr, "\u{1}", b + 1)
+  if d < 0 {
+    return (addr[..a], addr[a + 1..b], addr[b + 1..], "")
+  }
+  (addr[..a], addr[a + 1..b], addr[b + 1..d], addr[d + 1..])
 }
 
 /// Sends `CONNECT target` on the new plain connection c and reads the
@@ -2890,7 +2896,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   // roots (a tunnel's addr names the target, the proxy and its
   // credentials, so its connections pool apart: tunnel_addr)
   let key = pool_key(https, addr, tls_host) + cfg_key(cfg)
-  let (target_addr, dial_addr, proxy_auth) = tunnel_parts(addr)
+  let (target_addr, dial_addr, proxy_auth, proxy_tls) = tunnel_parts(addr)
   // GetConn names the first hop (Go's connectMethod.addr: the proxy's)
   if !dial_tried {
     trace(tr, TR_GET_CONN, dial_addr)
@@ -2967,11 +2973,39 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   st(c, C_PD, pd)
   rt.mem_store(c, C_FD, rt.mem_load(pd, 8, 4), 4)
   when_st(c, dl)
+  // an https proxy's own TLS connection (task #2087), which the CONNECT
+  // and then the target's TLS (tlsio.client_nested) run inside
+  var ptls = 0
+  if !target_addr.is_empty() && !proxy_tls.is_empty() {
+    // Go's Transport.dialConn: TLS to the proxy with the transport's TLS
+    // config, then the CONNECT over it in HTTP/1.1
+    let pst = tlsio.client_with(pd, proxy_tls, roots, dl, ["http/1.1"], tlsio.VERIFY_FULL)
+    if pst.status != CC_OK {
+      poll.pd_close(pd)
+      tasks.h_release(cna)
+      rt.mem_set(c, 0, 72)
+      if pst.status == CC_TIMEOUT {
+        fail(r, 3, "")
+      } else if pst.status == CC_CANCELED {
+        fail(r, 5, "")
+      } else if pst.kind == 2 {
+        fail(r, 2, pst.msg)
+      } else {
+        fail_tls(r, prefix + ": proxyconnect tcp", pst.msg, pst.why)
+      }
+      return
+    }
+    ptls = pst.conn
+    st(c, C_TLS, ptls)
+  }
   if !target_addr.is_empty() {
     // through a proxy (decision 0617 B): a CONNECT tunnel to the target,
     // then TLS to it over the tunnel
     let (ts, why) = tunnel_open(c, target_addr, proxy_auth)
+    // the proxy's TLS stays under the target's (client_nested below)
+    st(c, C_TLS, 0)
     if ts != CC_OK {
+      tlsio.free(ptls)
       free_c(ld(c, C_BUF))
       poll.pd_close(pd)
       tasks.h_release(cna)
@@ -2992,7 +3026,11 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     trace(tr, TR_TLS_START, "")
     // a replay runs the handshake too, on the recording's bytes and
     // entropy (tlsio.xo: tls.in, tls.out, fxrec.rand_bytes)
-    let started = if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
+    let started = if ptls != 0 {
+      // through an https proxy: the target's records go inside the
+      // proxy's TLS connection, which the new one owns (tlsio.free)
+      tlsio.client_nested(ptls, tls_host, roots, dl, if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn })
+    } else if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
     let tver = if started.status == CC_OK { tlsio.version_of(started.conn) } else { "" }
     let talpn = if started.status == CC_OK { tlsio.alpn_of(started.conn) } else { "" }
     trace_tls(tr, started, tver, talpn)
@@ -3002,6 +3040,8 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     let twhy = started.why
     let t = started.conn
     if ts != CC_OK {
+      // a failed nested handshake leaves the proxy's connection to us
+      tlsio.free(ptls)
       poll.pd_close(pd)
       tasks.h_release(cna)
       rt.mem_set(c, 0, 72)

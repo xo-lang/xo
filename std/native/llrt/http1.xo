@@ -6194,11 +6194,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
         }
         hop_h2c = false
         if https {
-          if pu.scheme == "https" {
-            return cfail(2, op + " " + q + ": proxyconnect: an https proxy for an https request is not supported (use an http proxy, whose CONNECT tunnel carries the TLS)")
-          }
-          // a CONNECT tunnel through the proxy, TLS to the target inside
-          conn_addr = hclient.tunnel_addr(addr, paddr, pauth)
+          // a CONNECT tunnel through the proxy, TLS to the target inside;
+          // an https proxy's CONNECT runs inside TLS to the proxy, named
+          // by its host (Go's Transport since 1.10, task #2087)
+          conn_addr = hclient.tunnel_addr(addr, paddr, pauth, if pu.scheme == "https" { pname } else { "" })
         } else {
           // the request to the proxy, its target the absolute URL
           conn_https = pu.scheme == "https"

@@ -160,6 +160,7 @@ var componentGoldensNotRun = map[string]string{
 	"http_gzip_hostile":             "it listens on a socket of its own for the client to call, which a component cannot (the client's gzip slicing is native std/http)",
 	"http_client":                   "it listens on a socket of its own for the client to call, which a component cannot; TestWasmComponentClient runs the client",
 	"http_client_body_reader":       "it listens on a socket of its own for the client to call, which a component cannot; TestWasmComponentClient runs the client",
+	"http_client_https_proxy":       "it listens on sockets of its own (a TLS proxy and a TLS target) for the client to call, which a component cannot; an https proxy is native only",
 	"http_client_proxy":             "it listens on sockets of its own (the proxy and the target) for the client to call, which a component cannot",
 	"http_client_trace":             "it listens on sockets of its own for the client to call and checks the client's trace events, which a component cannot",
 	"metrics_client_trace":          "it listens on a socket of its own for the client to call and observes the client's trace events, which a component cannot",

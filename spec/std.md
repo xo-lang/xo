@@ -2854,8 +2854,10 @@ absolute URL as its target; an https one opens a `CONNECT host:port`
 tunnel and runs TLS to the server inside it, verifying the server's
 certificate as without a proxy, and HTTP/2 when the server's ALPN picks
 it. The proxy URL's user and password become `Proxy-Authorization:
-Basic`. A proxy must be http (an https proxy for an https request is a
-`Connect` error; an https proxy for plain http is used over TLS). An
+Basic`. A proxy may be http or https: an https proxy is reached over TLS,
+its certificate verified against the proxy URL's host with the client's
+roots, and for an https request the CONNECT and then the server's TLS run
+inside that TLS connection (Go's Transport since 1.10). An
 attenuated Net (`Net.only`) must admit the proxy's address as well as
 the request's target, so a proxy cannot carry a request the Net refuses:
 `Connect` with `denied by Net.only: proxy host:port`. A proxy answering
