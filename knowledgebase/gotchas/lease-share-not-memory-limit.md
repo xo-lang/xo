@@ -42,3 +42,9 @@ the smaller of MemTotal and `memory.max` (lease_share_test.sh), the
 wrapper reports each job's peak against its share and xw alerts past it
 (`overmem`, offload_overmem_test.sh), and a SIGKILLed build says "likely
 memory" instead of reading as a broken seed.
+
+A memory lease (`OFF_MEM=1`, heavyd `-mem`) runs alone on its lane, so its
+peak is checked against the lane's whole memory (`LEASE_LANE_MEM_GB`), while
+its cores and `LEASE_MEM_GB` stay one slot's. Before, #2130's 6-copy repro
+on host 3 (18710 MB, the lane's only job) was reported over an 11000 MB
+share (2026-12-13).
