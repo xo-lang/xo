@@ -37,6 +37,19 @@ fn main(os: Os) ! uses (stdio, env, proc, clock) {
     return
   }
 
+  // The host's own scheduling lateness, measured in this same run: how late a
+  // 1 ms sleep wakes. Bound (2) allows that much on top of its 10 ms, so a
+  // busy host does not fail the golden while a genuinely late reap still does
+  // (task #2118; the lead's #878: bound (2) alone was still a wall-clock
+  // median, and with 8 copies on 4 cores it failed 80 of 160 runs).
+  var overshoot = 0
+  for _i in 0..16 {
+    let t0 = os.clock.now().unix_micros()
+    os.clock.sleep(1ms)
+    let d = os.clock.now().unix_micros() - t0 - 1000
+    if d > overshoot { overshoot = d }
+  }
+
   let began = os.clock.now().unix_micros()
   var late: List[Int] = []
   var worst_cpu: Int = 0
@@ -58,7 +71,7 @@ fn main(os: Os) ! uses (stdio, env, proc, clock) {
   let med = late.sort()[3]
   let wall = (os.clock.now().unix_micros() - began) / 1000
   let windows = os.env.program().ends_with(".exe")
-  let ok_reap = windows || med < 10
+  let ok_reap = windows || med < 10 + overshoot / 1000
   let ok_cpu = worst_cpu < 50_000
   let ok_wall = wall < 30_000
   if ok_reap && ok_cpu && ok_wall {
