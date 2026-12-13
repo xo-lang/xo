@@ -33,7 +33,7 @@ on:
         description: how many runs at once (1 to 20)
         default: "10"
       unit:
-        description: "gate.sh arm64 step settings (full.yml's matrix env), used when run is empty"
+        description: "environment settings: gate.sh arm64 step's (full.yml's matrix env) when run is empty, else go test's (XO_FCACHE_FORCE=native_sql with run ^TestFrontCacheAcrossPrograms$: one test, a 280 minute limit)"
         default: "XO_GATE_ARM64_PART=rest"
       run:
         description: "a go test -run pattern in ./internal/arm64 (empty: the gate.sh unit)"
@@ -115,7 +115,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/warm-keep"
           rc=0
           if [ -n "$RUN" ]; then
-            env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" \
+            env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" $UNIT_ENV \
               go test ./internal/arm64 -run "$RUN" -count=1 -timeout 280m -v > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
           else
             env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" XO_GATE_LOGS="$RUNNER_TEMP/gate-logs" XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
