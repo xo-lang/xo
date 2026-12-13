@@ -5,20 +5,21 @@
 // server unchanged (SigV4 signs these bytes). The handler echoes what it saw.
 use std/http
 
-const PORT = 18737
-
 fn main(os: Os) ! {
   var r = http.router()
   r.handle("GET /{rest...}", fn(req) -> http.Response {
     http.text(200, "${req.escaped_path()} | ${req.path} | ${req.raw_query()}")
   })
-  let srv = http.server(os.net.listen("127.0.0.1:${PORT}")?, r)
+  // port 0: a fixed port collided when two golden runs shared a host (task #1716)
+  let l = os.net.listen("127.0.0.1:0")?
+  let addr = l.addr()
+  let srv = http.server(l, r)
   let client = http.client(os.net, timeout: 5s)
   scope s {
     s.spawn_background(fn() { srv.serve() })
     os.clock.sleep(100ms)
     for p in ["/bucket/a%20b%2Bc/%E1%88%B4/x", "/a+b", "/a%2Fb/c", "/plain/path", "/a%2fb", "/caf%C3%A9?x=a%20b&y=%2B", "/!*'()", "/a%25b", "/%7Euser", "/a b"] {
-      let resp = client.send(http.new_request("GET", "http://127.0.0.1:${PORT}${p}"))?
+      let resp = client.send(http.new_request("GET", "http://${addr}${p}"))?
       os.stdio.println("${p} => ${resp.status} ${resp.body.to_str() ?? ""}")
     }
   }

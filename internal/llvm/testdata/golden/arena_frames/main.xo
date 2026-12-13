@@ -18,7 +18,6 @@ struct Item {
   tags: List[Str]
 } derive Json
 
-const PORT = 18736
 const N = 60
 
 fn name_of(i: Int) -> Str {
@@ -60,14 +59,17 @@ fn rethrow(r: Result[Int, CheckErr]) -> Int ! CheckErr {
 fn main(os: Os) ! {
   let kept = Mutex.new([])
   let client = http.client(os.net, timeout: 5s)
-  let srv = http.server(os.net.listen("127.0.0.1:${PORT}")?, routes(kept))
+  // port 0: a fixed port collided when two golden runs shared a host (task #1716)
+  let l = os.net.listen("127.0.0.1:0")?
+  let addr = l.addr()
+  let srv = http.server(l, routes(kept))
   var bad = 0
   scope s {
     s.spawn_background(fn() { srv.serve() })
     os.clock.sleep(100ms)
     for i in 1..=N {
       let it = Item{name: name_of(i), tags: ["t${i}", "u".repeat(i % 7)]}
-      let url = "http://127.0.0.1:${PORT}/items/${i}"
+      let url = "http://${addr}/items/${i}"
       let resp = client.send(http.new_request("POST", url, body: json.encode_str(it).bytes()))?
       if resp.status != 200 {
         bad += 1
