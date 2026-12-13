@@ -1,9 +1,9 @@
 kind: interop
 module: testing
 result: pass
-commit: 413e4df18
-source: fe1a4e32948532cd8747a5e6f70864a57e1c8f15f8c81a4f6337673a06c85731
-date: 2026-12-12
+commit: 5357dd240
+source: f4b9a5ba4209cce2a1fbe88ad36d023cca67346f57150825268d82f57f6a2417
+date: 2026-12-13
 host: linux/arm64 host 4
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 4" testing
 measure: Go's net/http ServeMux go1.26.11 through internal/goref: 20,000 generated cases of each of 1 reference properties (FakeNet picks the pattern net/http's ServeMux picks, with its wildcards (task #1539)), every answer matched, 6s
