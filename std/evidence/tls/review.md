@@ -2,12 +2,12 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: af4020e93
+commit: 2375e4b0b
 source: af53ae9bf7cde6121ecb80633f2fafe6199ed09f8729e8174dbc9f538fd0d71e
-date: 2026-12-12
+date: 2026-12-13
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
-command: read the changes 576da87ed..bcb217713 (three commits: 71626f09ef task #2007, 7cecd20f96 task #2005, 670e5b1409 task #2007) against Go's crypto/tls (go1.26.11) per the refresh below, and the changes bcb217713..af4020e93 (one commit, ea994eb2c3: bigmod.from_bytes on the RSA path, per the refresh below), and the sections it does not touch stand from the previous refresh; read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
-measure: 15 Go advisories checked: 3 affected the native backends (GO-2025-4008, GO-2026-4340, GO-2026-4337), fixed with Go's behaviour and a test that fails without the fix; 3 more defects found by the review and fixed (a Lucky13 timing leak in TLS 1.2 CBC records, the first record's size limit, no Certificate message limit in the TLS 1.2 client); dudect at 10^6 measurements on host 1, every same-outcome pair under 4.5 (arm64 max |t| 2.8 over two runs, LLVM 3.7), the early exit control 30892 to 85739; 3 fault sites, none reachable from input; 1000000 fuzz cases per backend with no fault (fuzz.md); the 2026-12-12 refresh read the one change since bcb217713 (ea994eb2c3, bigmod.from_bytes) against the RSA path, 0 new findings
+command: read the changes af4020e93..2375e4b0b0 (five commits: 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
+measure: 15 Go advisories re-checked by diffstat: the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the five commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE) and send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does); no finding
 
 Security review of std/tls for decision 0616, by Xo Lang 3. Every
 advisory was compared with Go's crypto/tls (go1.26, the source under
