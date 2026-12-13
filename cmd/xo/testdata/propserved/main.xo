@@ -1,0 +1,18 @@
+use std/testing
+
+// task #2149: `xo test -v --fuzz` counts the binaries that served the
+// cases; a case that dials (its 300 ms dual stack fallback timer stays
+// queued, disarmed) ended the binary every case before the fix
+test "served clean" for g: testing.Gen {
+  let _n = g.int_in(0, 9)
+}
+
+test "served dial" for g: testing.Gen uses net {
+  let _n = g.int_in(0, 9)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let c = os.net.dial(l.addr()).or_fault("dial")
+  let s = l.accept().or_fault("accept")
+  s.close()
+  c.close()
+  l.close()
+}

@@ -1227,9 +1227,24 @@ fn run_fuzz(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, o: TestOp
   let ms = d.millis().max(1)
   var logs: List[Str] = []
   if o.verbose {
-    logs.push("fuzz: ${i} cases in ${d} (${i * 1000 / ms}/s)")
+    logs.push("fuzz: ${i} cases in ${d} (${i * 1000 / ms}/s)${served_note(srv)}")
   }
   Outcome{status: "pass", logs: logs}
+}
+
+/// The fuzz line's count of the binaries that served the cases (task
+/// #2149): more than one means a run ended its binary, mostly by leaving
+/// the test world unclean, and each case after it ran in a new process,
+/// with process wide state (peer_listen's port, warm caches) fresh. Empty
+/// when nothing was served (XO_TEST_BATCH=0, --single).
+fn served_note(srv: Server) -> Str {
+  if srv.off || srv.starts == 0 {
+    return ""
+  }
+  if srv.starts == 1 {
+    return ", 1 served binary"
+  }
+  ", ${srv.starts} served binaries: a case ended its binary (a timer, listener or cancellation outlived the test), so later cases started fresh processes"
 }
 
 /// Writes choices cs as a corpus file of test t (decision 0764): what a
@@ -1738,6 +1753,9 @@ struct Server {
   child: Child? = None
   runs: Int = 0
   off: Bool = false
+  /// the binaries started so far (task #2149): one when every run left
+  /// the test world clean, about one a run when each ended it
+  starts: Int = 0
 }
 
 /// A shrinking replay (choices replay, best so far best) of property
@@ -1764,6 +1782,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
       Ok(c) => {
         s.child = Some(c)
         s.runs = 0
+        s.starts += 1
       }
       Err(_) => {
         let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
@@ -1778,7 +1797,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
   if c.write("${t.index}/${seed}/${fields}\n".bytes()).is_err() {
     serve_end(s)
     let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
-    return (o, pc, Server{})
+    return (o, pc, Server{starts: s.starts})
   }
   // the run's lines up to XO-TEST-END; a watchdog kills the binary
   // when the run takes longer than the limit
@@ -1817,7 +1836,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
     // binary is gone
     c.wait().ignore_err("the killed server's status is not the replay's")
     let (o, pc) = parse_run(out, "", 1)
-    return (Outcome{status: "fail", msg: timeout_msg(limit), logs: o.logs}, pc, Server{})
+    return (Outcome{status: "fail", msg: timeout_msg(limit), logs: o.logs}, pc, Server{starts: s.starts})
   }
   if ended {
     s.runs += 1
@@ -1842,10 +1861,10 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
   let first = s.runs == 0
   if begun && first {
     let (o, pc) = parse_run(out, err.freeze().to_str() ?? "", code)
-    return (o, pc, Server{})
+    return (o, pc, Server{starts: s.starts})
   }
   let (o, pc) = run_test_env(os, bin, limit, t, seed, real_words(t) + alone)
-  (o, pc, Server{})
+  (o, pc, Server{starts: s.starts})
 }
 
 /// Ends the serving binary of srv, if one runs: end of input, then its

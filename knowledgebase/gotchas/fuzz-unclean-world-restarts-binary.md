@@ -23,11 +23,19 @@ std/http's hostile server row left it unclean every case: the peer closed
 first while the client kept its connection idle. 1000 cases ran in 34
 binaries (PIDs sampled every 50 ms) before the fix and in 1 after.
 
+Every dialing case was unclean too (task #2149): netconn.xo dial_race
+waits with a 300 ms dual stack fallback deadline, and when the connect
+wins pd_wait_ctx only disarms the timer, which stays in the poll heap
+until due or until the connection's timers are freed; between() counted
+any queued timer. 20 cases of listen, dial and close ran in 10 binaries.
+
 ## Fix
 
 End each case's connections inside the case. The http row's peer now
 ends as Go's reference does (close_write, read to the client's EOF,
 close), and its client keeps no idle connection
-(`with_max_idle_per_host(-1)`). Draining in testing.peer_serve for every
+(`with_max_idle_per_host(-1)`). Since task #2149 between() counts only
+live timers (poll.xo timer_live) and `xo test -v --fuzz` prints how many
+binaries served the cases: more than one names the cause. Draining in testing.peer_serve for every
 user is no fix: grpc's clients keep their connections, and its row went
 from 4 s to 330 s.

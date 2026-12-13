@@ -1,0 +1,8 @@
+// served_note (task #2149): the fuzz line's count of the binaries that
+// served the cases, and why more than one matters
+
+test "served_note: one binary, many, none served" {
+  expect(served_note(Server{starts: 1})) == ", 1 served binary"
+  expect(served_note(Server{starts: 3}).starts_with(", 3 served binaries: a case ended its binary")) == true
+  expect(served_note(Server{off: true, starts: 0})) == ""
+}

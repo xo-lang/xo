@@ -1205,10 +1205,13 @@ fn between() -> Bool {
   rt.slot_store[Int](w, 1, TW_EPOCH, RELEASE)
   let mu = poll.ev_mu()
   pool.lock(mu)
-  let timer = poll.timer_first()
+  // a live timer only: a connection's disarmed deadline (every dial
+  // leaves its 300 ms fallback one) fires to no effect, and counting it
+  // ended the serving binary after every dialing case (task #2149)
+  let timer = poll.timer_live()
   pool.unlock(mu)
   let c = ctx.cur()
-  mls == 0 && main == 0 && timer == 0 && !node_canceled(ld(c, C_NODE)) && rt.mem_load(c, C_UNWINDING, 4) == 0
+  mls == 0 && main == 0 && !timer && !node_canceled(ld(c, C_NODE)) && rt.mem_load(c, C_UNWINDING, 4) == 0
 }
 
 // ---------------------------------------------------------------------------

@@ -311,6 +311,21 @@ pub fn fire_first() -> Bool {
   true
 }
 
+/// Whether a timer in the heap would do anything when it fires (task
+/// #2149): a descriptor's deadline that its wait disarmed (no park, FN_PD)
+/// stays in the heap until due or until the descriptor's timers are freed
+/// (dial_race's 300 ms fallback after every dial), and does nothing. The
+/// event loop's lock held.
+pub fn timer_live() -> Bool {
+  for i in 0..rt.mem_load(rt.static_word(W_N), 0, 8) {
+    let t = at(i)
+    if rt.mem_load(t, T_PARK, 8) != 0 || rt.mem_load(t, T_FN, 8) != FN_PD {
+      return true
+    }
+  }
+  false
+}
+
 /// The timer that fires first, or 0 when none is armed.
 pub fn timer_first() -> Int {
   if rt.mem_load(rt.static_word(W_N), 0, 8) == 0 {
