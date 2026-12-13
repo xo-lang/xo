@@ -51,3 +51,29 @@ test "body_scope: with none blocked, the deepest; none outside the subtree" {
   expect(body_scope(ts, 0).map(fn(r) { r.at }) ?? "none") == "deep"
   expect(body_scope(ts, 4).map(fn(r) { r.at }) ?? "none") == "other"
 }
+
+test "a task in a scope whose body runs is listed as running (task #2127)" {
+  // pid 21928: main in a scope with its background stop watcher parked,
+  // main's own code running in gen_module; tasks said "in scope"
+  let m = 7
+  let ts = mark_body_running([
+    TaskRec{id: 1, depth: 0, kind: "main", state: "in scope", ctx: m},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "running", ctx: m},
+    TaskRec{id: 2, depth: 2, kind: "task", state: "blocked", op: "receive", ctx: 9},
+  ])
+  expect(ts[0].body_running) == true
+  expect(task_text(ts[0])) == "main (task 1): running (in a scope)"
+  expect(ts[1].body_running) == false
+  expect(task_text(ts[1])) == "  scope: running"
+}
+
+test "a task in a scope whose body waits stays in scope (task #2127)" {
+  let m = 7
+  let ts = mark_body_running([
+    TaskRec{id: 1, depth: 0, kind: "main", state: "in scope", ctx: m},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "waiting", ctx: m},
+    TaskRec{id: 2, depth: 2, kind: "task", state: "running", ctx: 9},
+  ])
+  expect(ts[0].body_running) == false
+  expect(task_text(ts[0])) == "main (task 1): in scope"
+}

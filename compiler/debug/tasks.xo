@@ -40,6 +40,9 @@ pub struct TaskRec {
   /// task's), 0 for a ready task; a task "in scope" waits where the
   /// deepest scope of its context does (scope_frames)
   pub ctx: Int = 0
+  /// "in scope" with that scope's body running, not parked or waiting
+  /// for its tasks: the task's own code runs (task #2127)
+  pub body_running: Bool = false
 }
 
 /// The walk's state.
@@ -129,11 +132,33 @@ pub fn (s: Session) task_walk() -> List[TaskRec] ! Str {
     rec.id = w.n
     rec.depth = 0
     rec.kind = if k == 0 { "main" } else { "runtime" }
+    // main's record, so running_frames finds the thread on its fiber; with
+    // 0 a running main "in scope" had no stack (task #2127: pid 21928, a
+    // busy build read as hung at exit)
+    if k == 0 {
+      rec.rec = MAIN_TASK
+    }
     rec.canceled = s.word_at(top + N_CANCELED) != 0
     w.tasks.push(rec)
     s.walk_kids(w, top, c, 1, if k == 0 { [MAIN_TASK] } else { [] })
   }
-  Ok(w.tasks)
+  Ok(mark_body_running(w.tasks))
+}
+
+/// ts with body_running set on each task "in scope" whose body scope is
+/// running (task #2127).
+pub fn mark_body_running(ts0: List[TaskRec]) -> List[TaskRec] {
+  var ts = ts0
+  for i in 0..ts.len() {
+    if ts[i].state == "in scope" && ts[i].kind != "scope" {
+      if let Some(b) = body_scope(ts, i) {
+        if b.state == "running" {
+          ts[i].body_running = true
+        }
+      }
+    }
+  }
+  ts
 }
 
 /// The children of node n (c: the context running n's task or its scope
@@ -461,7 +486,9 @@ pub fn task_text(t: TaskRec) -> Str {
     k => "${k} (task ${t.id})"
   }
   var what = t.state
-  if t.state == "blocked" {
+  if t.body_running {
+    what = "running (in a scope)"
+  } else if t.state == "blocked" {
     what = "blocked in ${t.op}"
   } else if t.state == "waiting" {
     what = "waiting for its tasks"
@@ -474,7 +501,7 @@ pub fn task_text(t: TaskRec) -> Str {
 
 /// A task's JSON object.
 pub fn task_json(t: TaskRec) -> Str {
-  "{\"id\":${t.id},\"depth\":${t.depth},\"kind\":${json_str(t.kind)},\"spawned\":${json_str(t.spawned)},\"state\":${json_str(t.state)},\"op\":${json_str(t.op)},\"at\":${json_str(t.at)},\"canceled\":${t.canceled}}"
+  "{\"id\":${t.id},\"depth\":${t.depth},\"kind\":${json_str(t.kind)},\"spawned\":${json_str(t.spawned)},\"state\":${json_str(t.state)},\"op\":${json_str(t.op)},\"at\":${json_str(t.at)},\"canceled\":${t.canceled},\"body_running\":${t.body_running}}"
 }
 
 /// A pending timer of the poller's heap (task #1095).

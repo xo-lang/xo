@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (compiler, task #2126): a native build whose std code set keeps most functions as roots no longer spends minutes in the arm64 reach pass; finding the functions that name a C ABI export the program does not build copied a name's whole caller list on each call, quadratic in a name most functions call.
+- Fixed (xo debug, task #2127): `tasks` lists a task whose scope body runs as `running (in a scope)` (JSON `"body_running":true`), and `task 1` on a running main gives the frames of the thread on its fiber; before, an attached busy program's main read `in scope` with no stack, like a hang.
 - Added (std prelude, task #2121): `MutBytes.copy_from_mut(src)`, `copy_from(src: Bytes)` and `fill(v)` (decision 0819): bulk copy (Go's copy count, overlap allowed for two windows) and fill on a `use c` window, at memmove/memcpy/memset speed.
 - Fixed (std/tls, task #2123): `xo replay` of a program with a TLS server diverged at a `tls.in` ("which never comes") since the server's per-connection lock (#2104): a replayed read now lets the lock go while it waits, as a real read does.
 - Changed (language, task #2101, decision 0818): a shift on a sized integer type (`UInt8` to `UInt64`, `Int8` to `Int64`) discards the bits shifted out, as Go's, instead of faulting `does not fit T`; a count of the width or more still faults `shift amount N out of range for T`.

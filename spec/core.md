@@ -4958,7 +4958,9 @@ scope's line has no number): `task N (spawned at FILE:LINE)` and its
 state: `running`, `ready`, `blocked in OP at FILE:LINE` (OP one of
 receive, send, select, Mutex.with, await, sleep, network I/O, serve,
 advance; the location the first frame of the program's own code, not
-std's), `in scope`, or `waiting for its tasks` (a scope's body),
+std's), `in scope`, `running (in a scope)` (a task in a scope whose
+body runs: its own code runs; JSON `"body_running":true`, task #2127),
+or `waiting for its tasks` (a scope's body),
 `(canceled)` after a canceled one. `task N` selects a blocked task's
 frames, read from its fiber's saved stack (or a root's wait from the
 park's frame pointers), with the frame of the program's code where it
@@ -4968,7 +4970,8 @@ task's frames are its thread's: the worker whose running fiber is the
 task's, and the thread whose stack pointer is in that fiber's stack,
 with its live registers. A task `in scope` waits where the deepest
 scope of its context waits, so `task N` reads that scope's body: its
-frames (task #1095). A ready task has no frames to read, and
+frames (task #1095), or, when that body runs, the frames of the thread
+running the task's fiber (main's too). A ready task has no frames to read, and
 neither does a task run inline on another's fiber. `poller` (task #1095)
 lists the poller's pending timers, the earliest first, each with the task
 its park wakes (or `a runtime timer (a function)`), and then each task

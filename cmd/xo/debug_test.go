@@ -729,6 +729,89 @@ func TestDebugAttach(t *testing.T) {
 	}
 }
 
+// debugSpinInScope: main runs its own code in a scope while its child
+// is parked (task #2127)
+const debugSpinInScope = `fn spin(n: Int) -> Int {
+  var x = 0
+  for i in 0..n {
+    x = (x * 31 + i) % 1000003
+  }
+  x
+}
+
+fn main(os: Os) {
+  let ch = Chan[Int].new()
+  scope s {
+    s.spawn_background(fn() {
+      let _ = ch.recv()
+    })
+    var t = 0
+    while true {
+      t += spin(1000000)
+      if t < 0 {
+        break
+      }
+    }
+    os.stdio.println("${t}")
+  }
+}
+`
+
+// TestDebugAttachRunningMain (task #2127): attached to a program whose
+// main runs in a scope (a busy xo build, pid 21928, 2026-12-13), tasks
+// listed main as "in scope" and task 1 said no stack could be read, which
+// read as a hang at exit. Main is running, and task 1 bt gives the
+// frames of the thread on its fiber.
+func TestDebugAttachRunningMain(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug attaches on macOS, Linux, FreeBSD and Windows (decision 0253 stages 4 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
+	dir := writeFiles(t, map[string]string{"main.xo": debugSpinInScope})
+	res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: debugBackend(), Out: filepath.Join(t.TempDir(), "prog")}))
+	if err != nil || res.Failed {
+		t.Fatalf("build: %v %s", err, res.Output)
+	}
+	prog := res.Binaries[xotool.Host()]
+	p := exec.Command(prog)
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- p.Wait() }()
+	defer func() {
+		p.Process.Kill()
+		<-exited
+	}()
+	var got string
+	for try := 0; ; try++ {
+		var stdout, stderr bytes.Buffer
+		code := runXo(t, []string{"debug", "-p", strconv.Itoa(p.Process.Pid), "--batch", "-c", "tasks", "-c", "task 1 bt", prog}, &stdout, &stderr)
+		got = stdout.String()
+		if strings.Contains(got+stderr.String(), "task_for_pid") || strings.Contains(got+stderr.String(), "ptrace_scope") {
+			t.Skipf("this xo cannot control the program (entitlements, Developer Mode):\n%s%s", got, stderr.String())
+		}
+		if code == 0 && strings.Contains(got, "blocked in receive") {
+			break
+		}
+		if try == 20 {
+			t.Fatalf("xo debug -p: exit %d\n%s%s", code, got, stderr.String())
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	wantAll(t, got,
+		"main (task 1): running (in a scope)\n  scope: running\n",
+		"(xo) task 1 bt\nmain (task 1): running (in a scope)\n",
+		"main at main.xo:",
+	)
+	if strings.Contains(got, "no stack of it can be read") {
+		t.Errorf("a running main's stack was not read:\n%s", got)
+	}
+}
+
 // TestDebugWindowsUnwindData: a windows/amd64 program built on any host
 // has .pdata that xo debug's unwinder reads (decision 0253 stage 6: a PE
 // has no .eh_frame): every RUNTIME_FUNCTION in order, its UNWIND_INFO's

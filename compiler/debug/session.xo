@@ -360,7 +360,7 @@ fn (var s: Session) run_cmd(c: Cmd) -> Res ! Str uses proc {
           s.task = id
           s.task_thread = on
           var js: List[Str] = []
-          var out = [task_text(TaskRec{id: t.id, depth: 0, kind: t.kind, spawned: t.spawned, state: t.state, op: t.op, at: t.at, canceled: t.canceled})]
+          var out = [task_text(TaskRec{id: t.id, depth: 0, kind: t.kind, spawned: t.spawned, state: t.state, op: t.op, at: t.at, canceled: t.canceled, body_running: t.body_running})]
           for (i, f) in fs.indexed() {
             js.push(s.frame_json(i, f))
             if bt || i == s.sel {
