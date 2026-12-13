@@ -685,3 +685,117 @@ test "the state readers run while a writer writes the same server conn" uses (ne
   l.close()
   expect(wrote) == 1000
 }
+
+// #2108: a server whose write deadline has passed must still be able to
+// write what fits in the socket buffer, and must report Timeout (not
+// silently hang or claim success) only when the peer will not read.
+// ds-2's #2104 suspicion: tlssrv's send_all_real waits with c.when (the
+// deadline set for the handshake) where the client's uses wait_when(c).
+test "server writes after its write deadline has passed" uses (net, clock, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = pair(issue("localhost", Some(ca), false, ["localhost"]))
+  let rh = tls.roots_of([ca.cert]).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg([leaf])).or_fault("listen")
+  // the client reads nothing and does not close, so the socket buffer fills
+
+  let got = scope s {
+    let srv = s.spawn(fn() -> Str {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(e) => {
+          return "accept err ${e}"
+        }
+      }
+      match c.handshake() {
+        Ok(_) => {}
+        Err(e) => {
+          return "handshake err ${e}"
+        }
+      }
+      // the handshake is done; its deadline is in the past
+      c.set_write_deadline(os.clock, Some(os.clock.now() + 100ms))
+      // small write: must succeed even though the deadline passed
+      match c.write(b"hi") {
+        Ok(_) => {}
+        Err(e) => {
+          return "small write err ${e}"
+        }
+      }
+      // large write: the peer never reads, so this cannot all go out
+      let big = raw.bytes_buf(8388608)
+      let r = c.write(raw.bytes_len(big, 8388608))
+      raw.alive(big)
+      match r {
+        Ok(_) => "ok"
+        Err(e) => "err ${e}"
+      }
+    })
+    let cc = tls.dial_config(os.net, l.addr(), ccfg(rh, "localhost")).or_fault("dial")
+    cc.handshake().or_fault("client handshake")
+    // read nothing and stay open: the server's buffer fills and its write
+    // must end on the deadline rather than hang
+    let out = srv.await
+    cc.close()
+    l.close()
+    out
+  }
+  // the small write after the deadline must succeed, and the big write to a
+  // peer that never reads must report a timeout, worded as the plain TCP
+  // control's (NetErr.Timeout), rather than hang or claim ok. The hang ds-3
+  // found (#2111) was the server's handshake waiting for a client Finished
+  // that stayed queued (#2112); the write deadline itself holds
+  expect(got) == "err i/o timeout"
+}
+
+// #2108 control: the same shape on a PLAIN TCP server, no TLS. If this also
+// hangs, the deadline is not TLS's (tlssrv is not involved), and the #2104
+// suspicion does not explain it.
+test "control: plain TCP server write past its deadline" uses (net, rand, sync) {
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let got = scope s {
+    let srv = s.spawn(fn() -> Str {
+      let c = match l.accept() {
+        Ok(c) => c
+        Err(e) => {
+          return "accept err ${e}"
+        }
+      }
+      c.set_write_deadline(os.clock, Some(os.clock.now() + 100ms))
+      let big = raw.bytes_buf(8388608)
+      let r = c.write(raw.bytes_len(big, 8388608))
+      raw.alive(big)
+      match r {
+        Ok(_) => "ok"
+        Err(e) => "err ${e}"
+      }
+    })
+    let cc = match os.net.dial(l.addr()) {
+      Ok(c) => c
+      Err(e) => {
+        return "dial err ${e}"
+      }
+    }
+    let out = srv.await
+    cc.close()
+    l.close()
+    out
+  }
+  expect(got) == "err i/o timeout"
+}
