@@ -15,3 +15,11 @@ Fix: listen on `127.0.0.1:0` and dial `l.addr()`. internal/repotest
 TestGoldensListenOnPortZero fails on a program golden under
 internal/*/testdata/golden that listens on a fixed, bindable port. Test
 goldens (testdata/testgolden) run on FakeNet and bind no real port.
+
+Observed 2026-12-13 (fixing it): moving lines in a golden's main.xo also
+moves the line numbers in a frames.txt beside it (internal/llvm
+TestErrorTracesNative): fb37be45c3 left arena_frames/frames.txt at
+36/56/86 for 35/55/88 and turned main red. A golden source edit reruns
+every test of that golden (TestGolden, TestGoldenRun, and
+TestErrorTracesNative where a frames.txt exists); `-golden-update`
+rewrites frames.txt.
