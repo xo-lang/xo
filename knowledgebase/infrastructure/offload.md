@@ -1163,6 +1163,14 @@ instead of the step formula. On by default since the xobuild watchdog
 rc 1 rows are kept but not counted (fail fast ends them early);
 `OFFGATE_HIST=0` uses the formula alone.
 
+Warm or cold (task #2139): a lease-first gate is warm when every host it
+may land on holds the tree's xo (`offload.sh --has-xo`), else the lease
+adds `OFFGATE_XOBUILD_MIN` (20). For a plain lease that list includes host
+1, since heavyd may overflow a plain lease there (#784, #823); a memory or
+pinned lease never overflows, so host 1 is not asked. Before, host 1 was
+not asked, and l2-2138's gate was sized warm, placed on a cold host 1 and
+refused its own 21-minute lease. Last verified: 2026-12-13.
+
 Stalled builds and the seed (lead, 2026-11-15; the 2026-11 review found
 18 gates at the ceiling with no xobuild line, 15 while the hosts' seeds
 changed, where every finished xobuild took 302 s or less): gate.sh stops
