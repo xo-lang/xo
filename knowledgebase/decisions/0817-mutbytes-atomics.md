@@ -1,6 +1,6 @@
 # 0817: Atomic loads and stores on MutBytes
 
-Status: Proposed (xo-lang-2, task #2103, 2026-12-12). The lead decides
+Status: Proposed (xo-lang-2, task #2103, 2026-12-12; revised the same day for the lead's xw #751: UInt64 for the u64 forms, the ops as compiler barriers). The lead decides
 with xo-ai-2's OK (xw decision #860). Amends 0771 ("Xo does not read"
 a MutBytes).
 
@@ -38,19 +38,25 @@ Xo target is), none a cancellation point:
 ```
 fn (b: MutBytes) load_acquire_u16(at: Int) -> Int
 fn (b: MutBytes) load_acquire_u32(at: Int) -> Int
-fn (b: MutBytes) load_acquire_u64(at: Int) -> Int     // as Int's 64 bits (two's complement)
+fn (b: MutBytes) load_acquire_u64(at: Int) -> UInt64
 fn (b: MutBytes) load_relaxed_u16(at: Int) -> Int
 fn (b: MutBytes) load_relaxed_u32(at: Int) -> Int
-fn (b: MutBytes) load_relaxed_u64(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_u64(at: Int) -> UInt64
 fn (b: MutBytes) store_release_u16(at: Int, v: Int)   // v's low 16 bits
 fn (b: MutBytes) store_release_u32(at: Int, v: Int)
-fn (b: MutBytes) store_release_u64(at: Int, v: Int)
+fn (b: MutBytes) store_release_u64(at: Int, v: UInt64)
 fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
-fn (b: MutBytes) store_relaxed_u64(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
 fn sync.fence()                                       // a full (sequentially consistent) barrier
 ```
 
+- **Value types.** The u16 and u32 forms take and return `Int` (the
+  value zero extended; a store takes the low bits). The u64 forms take
+  and return `UInt64` (lead, 2026-12-12, xw #751): visor keeps guest
+  physical addresses, page table entries and 64-bit ring fields as
+  `UInt64` (decision 0815), and an `Int` holding a value with bit 63 set
+  reads and prints as negative.
 - **Width in the name.** A width given as an argument would be a
   runtime choice; one method per width is one instruction with no
   branch, and the name says what the ring layout says (`le16`, `le32`,
@@ -76,7 +82,13 @@ fn sync.fence()                                       // a full (sequentially co
   `str x`; `sync.fence()` is `dmb ish`. LLVM: `load atomic iN, ptr P
   acquire, align N` (`monotonic` for relaxed), `store atomic ... release`,
   `fence seq_cst`. amd64 (TSO): plain `movzx`/`mov` for every load and
-  store, `mfence` for the fence. Each access is the bounds and alignment
+  store, `mfence` for the fence. On every target the ops are also
+  compiler barriers (lead, xw #751): no load or store moves across an
+  acquire load or a release store, and none across the fence, in Xo's
+  SSA passes (they treat the ops as ordered memory operations, as
+  decision 0200's `rt.slot_*` with an order) or in LLVM (whose atomic
+  orderings already forbid it). On amd64 that is the whole of the
+  ordering, since the instructions are plain moves. Each access is the bounds and alignment
   check (a compare and a test of the low bits, both branches to the
   fault) plus one instruction; a loop over descriptors whose bounds the
   compiler can prove hoists the check as it does for `Bytes` indexing.
@@ -96,6 +108,10 @@ fn sync.fence()                                       // a full (sequentially co
 - codegen pattern tests (`test/codegen`, `xo dev codegen
   --backend=arm64,llvm,amd64`) that each method compiles to the single
   instruction above plus its check, with no call;
+- a codegen test that a plain `Bytes` store written before a
+  `store_release_u32` stays before it in the output (arm64, llvm and
+  amd64), and a plain load written after a `load_acquire_u32` stays
+  after it;
 - a golden that runs every width and order on a window a test C binding
   hands out, the bounds fault and `XO-F011` at an odd address;
 - a two-thread ring test (a producer task storing with release, a
