@@ -30,3 +30,15 @@ a limit either: a job that starts after it can still meet a neighbor
 that grows. To diagnose another rc 137 on a
 host, read the container's `memory.events` (oom_kill grows) with a short
 offload.sh probe before blaming the job's own size.
+
+**Again on host 3 (Observed 2026-12-13, task #2133).** fuzzrot's xo build
+(seed check and fallback) ended "signal: killed" twice on host 3 while a
+plain lease beside it ran 56 concurrent xo builds: the xo-host3
+container's `memory.max` is 33285996544 (31 GiB) of the Docker VM's 56 GB,
+`memory.peak` was at the limit, `memory.events` oom_kill 191. Worse,
+`lease_env` sized every share from the VM's 56 GB MemTotal, so the
+shares added up to more than the container may use. Now `lease_env` takes
+the smaller of MemTotal and `memory.max` (lease_share_test.sh), the
+wrapper reports each job's peak against its share and xw alerts past it
+(`overmem`, offload_overmem_test.sh), and a SIGKILLed build says "likely
+memory" instead of reading as a broken seed.

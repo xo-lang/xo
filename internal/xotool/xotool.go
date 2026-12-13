@@ -1134,6 +1134,12 @@ func headCommit(root string) string {
 // 215 commits back (lead, 2026-11-06).
 func summary(err error) string {
 	ls := strings.Split(strings.TrimRight(err.Error(), "\n"), "\n")
+	// a SIGKILL nobody asked for is almost always the OOM killer (task
+	// #2133: on host 3's full container the seed check and the fallback
+	// build both ended "signal: killed", which read as a broken seed)
+	if ls[0] == "signal: killed" {
+		ls[0] = killedText
+	}
 	if len(ls) == 1 {
 		return ls[0]
 	}
@@ -1153,6 +1159,9 @@ func summary(err error) string {
 	}
 	return b.String()
 }
+
+// killedText is summary's first line for a build ended by SIGKILL.
+const killedText = "signal: killed (likely memory: the OOM killer on a full host, not a broken seed; check the host's free memory and what else ran there)"
 
 // summaryLines is how many lines after the first summary keeps.
 const summaryLines = 8

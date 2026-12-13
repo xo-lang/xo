@@ -421,6 +421,10 @@ func TestAncestorBuild(t *testing.T) {
 	if got := ancestorBuild(t.TempDir(), []string{mine}); got != "" {
 		t.Errorf("outside git: ancestorBuild = %q", got)
 	}
+	// task #2133: a SIGKILL reads as memory, not as a broken seed
+	if s := summary(errors.New("signal: killed")); !strings.HasPrefix(s, "signal: killed (likely memory") {
+		t.Errorf("summary of a SIGKILL: %q", s)
+	}
 	if s := summary(errors.New("exit status 1\nld: one\nld: two")); s != "exit status 1\n\tld: one\n\tld: two" {
 		t.Errorf("summary %q", s)
 	}

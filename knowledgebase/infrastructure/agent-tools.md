@@ -2308,8 +2308,20 @@ lead's exception). Last verified: 2026-12-12
   then starts anyway, saying so in its output; the wait comes before the
   job's OFF_MAX_MIN clock (task #920, 2026-11-24: host 2's 22 GB
   container OOM-killed the golden trace and xo-prewarm beside mainsmall).
-  golden-trace.sh asks for 6000 MB and xo-prewarm.sh for 10000 MB
-  (`PREWARM_MEM_MB`).
+  golden-trace.sh asks for 6000 MB, xo-prewarm.sh for 10000 MB
+  (`PREWARM_MEM_MB`) and fuzzrot.sh for 8000 MB (`FUZZROT_MEM_MB`, a
+  first figure until its runs' peaks are read; task #2133).
+  Every ssh host job's resident memory (its session's processes) is
+  sampled every 15 s; at the end the wrapper prints
+  `OFFLOAD-MEMPEAK PEAK SHARE` (MB; SHARE is LEASE_MEM_GB, sized from
+  the smaller of MemTotal and the container's cgroup `memory.max`), and a
+  peak past its share records an xw `offload.overmem` event naming the
+  lease (heavyd passes `HEAVY_LEASE`), which raises an `overmem` alert to
+  the lead and the lease's agent (task #2133, 2026-12-13: a plain lease
+  ran 56 xo builds, 29.7 GB of host 3's 31 GiB container, and the OOM
+  killer ended other leases' builds). xotool words a build ended by
+  SIGKILL as "signal: killed (likely memory ...)", and fuzzrot.sh turns
+  one into a SCHED-TRAP line for the lead.
   Hosts 3 and 4 are containers in the Mac's one Docker VM: a job that
   must not share that VM sets `OFF_PARENT=1` (heavyd `lease -parent`,
   #632, 2026-11-21): it waits while the other container host holds a
