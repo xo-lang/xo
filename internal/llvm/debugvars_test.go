@@ -113,6 +113,7 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 				pair = [][]string{{"--release"}, {"--release", "--debug-info"}}
 				env = nil
 			}
+			var bins [2]string
 			for i, flags := range pair {
 				res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendLLVM, Flags: flags, Env: env})
 				if err != nil {
@@ -127,7 +128,8 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 					}
 					t.Fatalf("build %v failed:\n%s", flags, res.Output)
 				}
-				r, err := runBinary(res.Binaries[xotool.Host()], dir)
+				bins[i] = res.Binaries[xotool.Host()]
+				r, err := runBinary(bins[i], dir)
 				if err != nil {
 					t.Fatalf("run %v: %v", flags, err)
 				}
@@ -141,11 +143,23 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 				// a stripped Linux build says it cannot name the frames
 				// (prof.xo, 2026-10-25); the build with symbols prints the
 				// frames, which want.txt leaves out
-				got := strings.Replace(runs[0].String(), "traceback: (no function symbols: built with -s, or stripped)\n", "", 1)
-				// a stripped build has no line table, so its deadlock report
-				// (XO-F001) names no park sites; it must be want.txt with
-				// exactly those positions gone (task #1056)
-				if got != string(want) && got != deadlockNoLines(string(want)) {
+				same := func(r runResult) bool {
+					got := strings.Replace(r.String(), "traceback: (no function symbols: built with -s, or stripped)\n", "", 1)
+					// a stripped build has no line table, so its deadlock
+					// report (XO-F001) names no park sites; it must be
+					// want.txt with exactly those positions gone (task #1056)
+					return got == string(want) || got == deadlockNoLines(string(want))
+				}
+				// a difference debug information makes is the same on every
+				// run; a timing golden's line under load is not (fair_pairs'
+				// "median wake under 300 ms late" on a loaded 4 vCPU runner,
+				// public CI run 49064990728, task #2122), so a mismatch runs
+				// the -s binary once more and fails only when it repeats
+				if !same(runs[0]) {
+					if matchesOnRerun(func() (runResult, error) { return runBinary(bins[0], dir) }, same) {
+						t.Logf("the -s run differed from want.txt once, then matched (a timing golden under load):\n%s", runs[0])
+						return
+					}
 					t.Errorf("the output differs without debug information (-s) from want.txt, which the build with it (TestGolden) prints\n--- -s\n%s\n--- want.txt\n%s", runs[0], want)
 				}
 				return
@@ -155,6 +169,15 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 			}
 		})
 	}
+}
+
+// matchesOnRerun runs a program whose first run did not match once more
+// and reports whether that run matches (task #2122): a difference that
+// debug information makes repeats, a timing golden's line under load does
+// not. A run that fails to start does not match.
+func matchesOnRerun(rerun func() (runResult, error), same func(runResult) bool) bool {
+	r, err := rerun()
+	return err == nil && same(r)
 }
 
 // deadlockLoc is a position the deadlock report reads from the line
