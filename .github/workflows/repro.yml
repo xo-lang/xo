@@ -38,6 +38,9 @@ on:
       run:
         description: "a go test -run pattern in ./internal/arm64 (empty: the gate.sh unit)"
         default: ""
+      pick:
+        description: "commits of this repository, full SHAs separated by spaces, cherry-picked onto sha in order before the run (an A/B of one fix on an old tree without a branch)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -67,6 +70,18 @@ jobs:
             echo "::error::repro.yml: sha $SHA is not on $REPO yet (the private main reaches the mirror every 12 hours); dispatch after the sync, or leave sha empty for the mirror's main"
             exit 1
           fi
+      - name: the pick input is full SHAs on this repository
+        env:
+          PICK: ${{ github.event.inputs.pick }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for c in $PICK; do
+            if ! printf '%s' "$c" | grep -Eq '^[0-9a-f]{40}$' || ! gh api "repos/$REPO/commits/$c" --silent 2>/dev/null; then
+              echo "::error::repro.yml: pick '$c' is not a full SHA of a commit on $REPO"
+              exit 1
+            fi
+          done
       - name: the run list
         id: runs
         env:
@@ -93,6 +108,15 @@ jobs:
         with:
           ref: ${{ github.event.inputs.sha || github.ref }}
           fetch-depth: 0
+      - name: the picked commits
+        if: github.event.inputs.pick != ''
+        env:
+          PICK: ${{ github.event.inputs.pick }}
+        run: |
+          for c in $PICK; do
+            git -c user.name=repro -c user.email=repro@users.noreply.github.com cherry-pick "$c" || { echo "::error::repro.yml: $c does not apply onto $(git rev-parse HEAD)"; exit 1; }
+          done
+          git log --oneline -n "$(( $(echo $PICK | wc -w) + 1 ))"
       - if: github.event.inputs.seed == ''
         uses: ./.github/actions/xo-setup
         with:
