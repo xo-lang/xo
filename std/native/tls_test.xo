@@ -517,6 +517,59 @@ test "a server that writes before it reads has its negotiated state" uses (net, 
   expect(bad.is_empty()) == true
 }
 
+// #2112: a client's handshake returns only after its Finished went out
+// (Go's Handshake flushes it): the server's explicit handshake returns
+// while the client stays idle, neither reading nor writing. Before the
+// fix the TLS 1.3 client kept its Finished queued until its first read or
+// write, and the server's handshake waited for it until its deadline.
+test "a server's handshake completes while the client stays idle after its own" uses (net, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"]))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  var got: List[Str] = []
+  for max in [0, 0x0303] {
+    let l = tls.listen(os.net, "127.0.0.1:0", scfg(leaf, max: max)).or_fault("listen")
+    let r = scope s {
+      let srv = s.spawn(fn() -> Str {
+        let c = l.accept().or_fault("accept")
+        let out = match c.handshake() {
+          Ok(_) => "ok"
+          Err(e) => "err ${e}"
+        }
+        c.close()
+        out
+      })
+      let raw = os.net.dial(l.addr()).or_fault("dial")
+      let c = tls.client_conn(raw, ccfg(roots))
+      c.handshake().or_fault("client handshake")
+      // no read or write until the server's handshake has answered
+      let out = srv.await
+      c.close()
+      out
+    }
+    l.close()
+    got.push(r)
+  }
+  expect(got) == ["ok", "ok"]
+}
+
 // #2104: one task writes 1000 messages on a server connection while
 // another is parked reading it: before the lock fix the write found the
 // conn moved out and failed at once.

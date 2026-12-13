@@ -1,5 +1,22 @@
 # std/tls changes
 
+## 2026-12-13: fix: a client's handshake sends its Finished before it returns (task #2112)
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-2 with `xo debug` in #2111: a server in handshake() stayed
+  blocked in tlssrv.fill_real while the client's handshake had already
+  returned. The TLS 1.3 client's driver (tlsio client_hs) stopped on done
+  with its final flight, the client Finished, still queued, which went out
+  only with the client's first read or write; a server whose explicit
+  handshake waited for it (Go's included) hung until its deadline while the
+  client waited for data. The handshake now flushes the final flight before
+  it returns, as Go's Handshake does
+- Tests: "a server's handshake completes while the client stays idle after
+  its own" (TLS 1.3 and 1.2), and internal/llvm TestTLSClientSendsFinished
+  (a Go server's Handshake with an idle Xo client; TLS 1.3 failed with an
+  i/o timeout before the fix, 1.2 is the control)
+
 ## 2026-12-12: fix: a server connection reads and writes from two tasks at once (task #2104)
 
 - Kind: fix

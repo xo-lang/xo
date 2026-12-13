@@ -681,6 +681,13 @@ fn client_hs(pd: Int, cs: ConfStart, inner: Int, dl: Int) -> Start {
         return failed(CC_ERR, 4, why)
       }
     }
+    // the final flight (TLS 1.3's client Finished) goes out before the
+    // handshake returns, as Go's Handshake sends it: the loop above ends
+    // on done with it still queued, and a server whose handshake waits
+    // for it hung while this client only waited to read (task #2112)
+    if !flush(c) {
+      return failed(if c.status == 0 { CC_ERR } else { c.status }, 4, "")
+    }
     c.when = dl
     // word 0 the boxed Conn, word 1 the wake word (wake, task #464),
     // word 2 the handshake's Negotiated, kept once here: a shared HTTP/2
