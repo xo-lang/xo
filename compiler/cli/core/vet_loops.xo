@@ -1,6 +1,8 @@
 // xo vet's two checks for code that never ends (task #1189): a while loop
 // whose condition nothing in its body changes (XO0927), and a function
 // that calls itself on every path (XO0928).
+// Also the note on a loop that is a `while let` written out as a match
+// whose other arm breaks (XO0931, task #2115).
 
 use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/lexer
@@ -444,4 +446,111 @@ fn self_calls(c: check.Checker, f: Int, fo: Int, e: parser.Expr) -> Bool {
     Block(b) => self_calls_block(c, f, fo, b)
     _ => false
   }
+}
+
+/// XO0931 (task #2115): in block b, a loop that is a `while let` written
+/// out: `while true`, `while { }` or `for _ in RANGE` whose body is only a
+/// match of two arms without guards, one `None`, `Err` or `_` whose body
+/// is a bare `break`, the other `Some(..)` or `Ok(..)` with the work. A
+/// note suggests `while let PATTERN = EXPR { work }` (core 3.5, decision
+/// 0137); for a range it says the range also caps the drain.
+fn while_let_loops(c: check.Checker, f: Int, file: Str, b: parser.Block) -> List[Diag] {
+  var out: List[Diag] = []
+  for s in b.stmts {
+    let (sp, body, ranged) = match s {
+      WhileStmt(sp, _, cond, pats, _, bound, body) => {
+        if !pats.is_empty() || !bound.is_empty() {
+          continue
+        }
+        let forever = match cond {
+          None => true
+          Some(Ident(id)) => id.name == b"true"
+          _ => false
+        }
+        if !forever {
+          continue
+        }
+        (sp, body, "")
+      }
+      ForStmt(sp, _, pat, iter, bound, body, _, _) => {
+        if !bound.is_empty() {
+          continue
+        }
+        let wild = match pat {
+          WildcardPat(..) => true
+          _ => false
+        }
+        let rng = match iter {
+          RangeExpr(..) => true
+          _ => false
+        }
+        if !wild || !rng {
+          continue
+        }
+        (sp, body, src_text(c, f, parser.expr_span(iter)))
+      }
+      _ => continue
+    }
+    if body.stmts.len() != 1 {
+      continue
+    }
+    let (subject, arms) = match body.stmts[0] {
+      ExprStmt(_, MatchExpr(_, subject, arms)) => (subject, arms)
+      _ => continue
+    }
+    if arms.len() != 2 || arms[0].guard != None || arms[1].guard != None {
+      continue
+    }
+    let work = if is_break_arm(arms[1]) && is_work_arm(arms[0]) {
+      arms[0]
+    } else if is_break_arm(arms[0]) && is_work_arm(arms[1]) {
+      arms[1]
+    } else {
+      continue
+    }
+    if allowed(c, f, sp.start.line, "XO0931") {
+      continue
+    }
+    let pat = src_text(c, f, parser.pattern_span(work.pattern))
+    let x = src_text(c, f, parser.expr_span(subject))
+    let fix = "while let ${pat} = ${x} { ... }"
+    var d = if ranged.is_empty() {
+      vdiag("XO0931", true, file, sp, "this loop is a `while let`: its body is only a match whose other arm breaks; write `${fix}` (core 3.5)")
+    } else {
+      vdiag("XO0931", true, file, sp, "this loop is a `while let` with a cap: its body is only a match whose other arm breaks; `${fix}` drains until the match fails (core 3.5)")
+    }
+    if !ranged.is_empty() {
+      d.notes.push(check.DNote{message: "`for _ in ${ranged}` also stops after its last item, where `${fix}` goes on until the value is gone; `bound N` on the while let faults past N instead of stopping. When the cap is intended, keep the loop with `// xo:allow XO0931 REASON`"})
+    }
+    out.push(d)
+  }
+  out
+}
+
+/// Whether arm a is `None`, `Err(..)` or `_` with a bare `break` (no
+/// label) as its whole body.
+fn is_break_arm(a: parser.MatchArm) -> Bool {
+  let p = match a.pattern {
+    WildcardPat(..) => true
+    VariantPat(_, path, ..) => !path.is_empty() && (path[path.len() - 1].name is b"None" | b"Err")
+    _ => false
+  }
+  p && is_bare_break(a.body)
+}
+
+fn is_bare_break(s: parser.Stmt?) -> Bool {
+  match s {
+    Some(BreakStmt(_, None)) => true
+    Some(ExprStmt(_, Block(b))) => b.stmts.len() == 1 && is_bare_break(Some(b.stmts[0]))
+    _ => false
+  }
+}
+
+/// Whether arm a is `Some(..)` or `Ok(..)` whose body is not a bare break.
+fn is_work_arm(a: parser.MatchArm) -> Bool {
+  let p = match a.pattern {
+    VariantPat(_, path, ..) => !path.is_empty() && (path[path.len() - 1].name is b"Some" | b"Ok")
+    _ => false
+  }
+  p && !is_bare_break(a.body)
 }

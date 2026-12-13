@@ -347,7 +347,7 @@ fn vet_module(c: check.Checker, m: Int) -> List[Diag] {
           out = out + copy_store(c, f, path, b) + elem_copy_store(c, f, path, b) + stale_captures(c, f, path, b)
           out = out + destructure_assign(c, f, path, b)
           out = out + buf_views(c, f, path, b)
-        out = out + stuck_whiles(c, f, path, b)
+        out = out + stuck_whiles(c, f, path, b) + while_let_loops(c, f, path, b)
         }
         StringLit(s) => {
           out = out + debug_interps(c, f, path, s)
