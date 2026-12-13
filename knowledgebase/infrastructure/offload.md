@@ -1066,7 +1066,14 @@ off for the whole drain, and since 15:31 on 2026-12-12, 32 of 71 starts
 on pass2 and 20 of 37 on pass3 had none; the drained lease waits for
 every held run, so ending before any one of them delays it by nothing;
 the 7-day replay gave 20 backfills instead of 16, still with no delay).
-With no running lease predicted, the `-max` rule alone. Running leases end long before their `-max`
+With no running lease predicted, the `-max` rule alone. Since
+2026-12-13 (lead msg 931) a backfill may also end by the LATEST predicted
+end of those runs, the drained lease waiting for that run too, but only
+one per drain may end after the earliest (heavyd.log: "the drain for X
+has had its one backfill past the earliest predicted end"): the 7-day
+replay gave 24 backfills and 357 waiting minutes saved with no delay to a
+drained lease, where the latest end with no such limit gave one 12 minute
+delay (ctier-deafb1c279-devllvm-1 on 2026-12-09). Running leases end long before their `-max`
 (offload.sh's default is 180), so the `-max` rule let few runs fit: over
 the 7 days to 2026-12-12, drains held 3270 slot-minutes free beside a
 waiting plain lease (lead-hourly-413e4df189 on pass2: 51 of them, while
