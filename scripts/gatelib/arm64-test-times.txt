@@ -239,4 +239,5 @@
 1 TestUseCDarwinAmd64Links
 1 TestWarmDiff
 1 TestKeepWarmCache
+1 TestXoName
 1 TestXProtectRules

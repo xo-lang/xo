@@ -180,6 +180,130 @@ func tarDir(dir, out string) error {
 	return werr
 }
 
+// firstDiffFunc is the Xo name (XO_DUMP_FN's) of the lowest addressed
+// function symbol whose size or bytes differ between two ELF binaries
+// with the same symbols, "" when none does or they are not ELF.
+func firstDiffFunc(a, b []byte) string {
+	fa, err := elf.NewFile(bytes.NewReader(a))
+	if err != nil {
+		return ""
+	}
+	fb, err := elf.NewFile(bytes.NewReader(b))
+	if err != nil {
+		return ""
+	}
+	sa, err := fa.Symbols()
+	if err != nil {
+		return ""
+	}
+	sb, err := fb.Symbols()
+	if err != nil {
+		return ""
+	}
+	byName := map[string]elf.Symbol{}
+	for _, s := range sb {
+		byName[s.Name] = s
+	}
+	text := func(f *elf.File, s elf.Symbol) []byte {
+		sec := f.Section(".text")
+		if sec == nil || s.Value < sec.Addr || s.Value+s.Size > sec.Addr+sec.Size {
+			return nil
+		}
+		d, err := sec.Data()
+		if err != nil {
+			return nil
+		}
+		return d[s.Value-sec.Addr : s.Value-sec.Addr+s.Size]
+	}
+	best, bestAddr := "", uint64(0)
+	for _, s := range sa {
+		if elf.ST_TYPE(s.Info) != elf.STT_FUNC || !strings.HasPrefix(s.Name, "xo_f_") {
+			continue
+		}
+		o, ok := byName[s.Name]
+		if !ok {
+			continue
+		}
+		if s.Size == o.Size && bytes.Equal(maskBranches(text(fa, s)), maskBranches(text(fb, o))) {
+			continue
+		}
+		if best == "" || s.Value < bestAddr {
+			best, bestAddr = s.Name, s.Value
+		}
+	}
+	return xoName(best)
+}
+
+// maskBranches clears the immediate fields of arm64 instructions that
+// hold pc-relative or absolute addresses (b, bl, adrp, add's low 12 bits
+// after adrp, ldr literal), so a function moved by an earlier one's size
+// compares equal to itself.
+func maskBranches(code []byte) []byte {
+	out := append([]byte(nil), code...)
+	for i := 0; i+4 <= len(out); i += 4 {
+		w := uint32(out[i]) | uint32(out[i+1])<<8 | uint32(out[i+2])<<16 | uint32(out[i+3])<<24
+		switch {
+		case w&0x7c000000 == 0x14000000: // b, bl
+			w &^= 0x03ffffff
+		case w&0x9f000000 == 0x90000000: // adrp
+			w &^= 0x60ffffe0
+		case w&0xff800000 == 0x91000000: // add (immediate), 64-bit
+			w &^= 0x003ffc00
+		case w&0xff000000 == 0x54000000, w&0x7e000000 == 0x34000000: // b.cond, cbz/cbnz
+			w &^= 0x00ffffe0
+		case w&0x7e000000 == 0x36000000: // tbz/tbnz
+			w &^= 0x0007ffe0
+		}
+		out[i], out[i+1], out[i+2], out[i+3] = byte(w), byte(w>>8), byte(w>>16), byte(w>>24)
+	}
+	return out
+}
+
+// xoName undoes the symbol mangling of a function (xo_f_ then the name
+// with "_XX" a byte in hex and "__" an underscore): xo_f_sql_2edate__time
+// is sql.date_time.
+func xoName(sym string) string {
+	s, ok := strings.CutPrefix(sym, "xo_f_")
+	if !ok {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '_' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '_' {
+			b.WriteByte('_')
+			i++
+			continue
+		}
+		if i+2 < len(s) {
+			var v byte
+			if _, err := fmt.Sscanf(s[i+1:i+3], "%02x", &v); err == nil {
+				b.WriteByte(v)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte('_')
+	}
+	return b.String()
+}
+
+func TestXoName(t *testing.T) {
+	for sym, want := range map[string]string{
+		"xo_f_sql_2edate__time":            "sql.date_time",
+		"xo_f_sql_2edecode__all_5bUser_5d": "sql.decode_all[User]",
+		"xo_f_num_2eappend__int":           "num.append_int",
+		"rt_x":                             "",
+	} {
+		if got := xoName(sym); got != want {
+			t.Errorf("xoName(%q) = %q, want %q", sym, got, want)
+		}
+	}
+}
+
 func TestKeepWarmCache(t *testing.T) {
 	src := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(src, "fe", "ab"), 0o755); err != nil {

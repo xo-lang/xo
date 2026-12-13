@@ -856,6 +856,7 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 	// property covers (an entry is the same whichever build recorded it)
 	for k, order := range orders {
 		k, order := k, order
+		k0 := k
 		t.Run("order"+strconv.Itoa(k), func(t *testing.T) {
 			t.Parallel()
 			pass := "order" + strconv.Itoa(k)
@@ -891,6 +892,21 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 					}
 					off2 := again("XO_BACKEND_CACHE=off")
 					on2 := again("XO_BACKEND_CACHE=on")
+					// the first function whose code differs, dumped (XO_DUMP_FN:
+					// its SSA and MIR) from a cached and a cache-off build,
+					// kept beside the binaries (task #1992: sql.date_time's
+					// landing pads chained differently, a replayed body's
+					// block order suspected)
+					if k := os.Getenv("XO_WARMSEQ_KEEP"); k != "" {
+						if fn := firstDiffFunc(on, off); fn != "" {
+							kd := filepath.Join(k, "fcache-order"+strconv.Itoa(k0)+"-"+filepath.Base(d))
+							for _, m := range []string{"on", "off"} {
+								dd := filepath.Join(kd, "dump-"+m)
+								os.MkdirAll(dd, 0o755)
+								buildWith(xo, pass, i, d, "XO_BACKEND_CACHE="+m, "XO_DUMP_FN="+fn, "XO_DUMP_DIR="+dd)
+							}
+						}
+					}
 					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", sh, k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off)+keepWarmCache(&cacheKept, "fcache-cache", filepath.Join(work, "cache")), off2, on2)
 				}
 			}
