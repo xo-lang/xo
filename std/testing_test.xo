@@ -6380,6 +6380,11 @@ fn tx_made_cfg(net: Net, clock: Clock, cfg: tls.ClientConfig) -> Bytes uses (net
       buf = buf + b
     }
     hello = buf
+    // a reset, not a FIN: whichever end closed first, neither waits in
+    // TIME_WAIT. The fuzz row runs over 1000 cases a second, and the
+    // dialers' ports in TIME_WAIT used up the Mac's 16384 ("connect:
+    // can't assign requested address", task #2144); the hello is read
+    c.set_linger(Some(0s)).ignore_err("a socket that will not linger closes all the same")
     c.close()
   }
   l.close()
@@ -6433,6 +6438,12 @@ test "std/tls's server answers a hostile ClientHello as Go's crypto/tls server a
     s.spawn_background(fn() uses (net.listen, sync) {
       while let Ok(c) = l.accept() {
         c.handshake().ignore_err("the client reads the outcome off the wire")
+        // a reset, not a FIN: the client's FIN went first (close_write),
+        // so a FIN back would hold its port in TIME_WAIT for 30 s, and at
+        // over 1000 cases a second those used up the Mac's 16384 (task
+        // #2144). The client still reads all this side wrote: a reset is
+        // reported after the data before it, on BSD and Linux alike
+        c.net_conn().set_linger(Some(0s)).ignore_err("a socket that will not linger closes all the same")
         c.close()
       }
     })
@@ -6660,6 +6671,10 @@ test "std/tls's client reads a hostile server flight as Go's crypto/tls client r
     let c = os.net.dial(l.addr()).or_fault("dial")
     let cfg = tls.ClientConfig{server_name: "example.com", verify: tls.Verify.None, verify_peer_certificate: Some(fn(_certs, _chains) -> () ! Str { Ok(()) })}
     got = tc_class(tls.client_config(c, cfg))
+    // a reset, not a FIN: the server's FIN went first (close_write), so a
+    // FIN back would hold the listener's end in TIME_WAIT (task #2144);
+    // the client has read what it reads
+    c.set_linger(Some(0s)).ignore_err("a socket that will not linger closes all the same")
     c.close()
     l.close()
   }

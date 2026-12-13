@@ -1312,7 +1312,8 @@ fn (c: Conn) set_write_deadline(clock: Clock, t: Time?) uses clock   // Go's Set
 fn (c: Conn) local_addr() -> Str                    // decision 0644 T11: Go's LocalAddr, "host:port"
 fn (c: Conn) remote_addr() -> Str                   // Go's RemoteAddr
 fn (c: Conn) close_write() -> () ! NetErr uses net.dial   // Go's TCPConn.CloseWrite: shuts the sending half
-// ServerConn has the same three (close_write uses net.listen)
+fn (c: Conn) set_linger(d: Duration?) -> () ! NetErr uses net.dial   // Go's TCPConn.SetLinger: Some(0s) resets on close
+// ServerConn has the same four (close_write and set_linger use net.listen)
 
 interface Stream {                                 // either kind of connection
   fn read(self, max: Int) -> Bytes? ! NetErr uses net
@@ -1353,6 +1354,15 @@ end is `127.0.0.1:N` and the far end the listener's address.
 `shutdown(SHUT_WR)`; wasip2's `tcp-socket.shutdown(send)`): the peer
 reads the end of the stream while this end still reads; a later `write`
 fails. On a memory connection the peer reads `None`.
+`set_linger` sets how `close` (and dropping the connection) ends it (Go's
+`TCPConn.SetLinger`, `SO_LINGER`): `None`, the default, closes at once and
+the system sends what is left in the background; `Some(0s)` discards
+unsent data and resets the connection, so the peer's reads fail rather
+than read the end of the stream and neither end waits in TIME_WAIT (no
+FIN goes before the reset); `Some(d)` waits up to d, in whole seconds
+rounded up, for unsent data on systems that do. A negative d is `None`.
+It fails with `Io` on a closed connection and on WASI (wasi:sockets has
+no linger); a memory connection has nothing to linger and returns `Ok`.
 
 ```
 struct NetInterface {
@@ -8345,7 +8355,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-703 declarations.
+705 declarations.
 
 ### Range
 
@@ -9170,6 +9180,7 @@ fn (c: Conn) set_write_deadline(clock: Clock, t: Time?) uses clock
 fn (c: Conn) local_addr() -> Str
 fn (c: Conn) remote_addr() -> Str
 fn (c: Conn) close_write() -> () ! NetErr uses net.dial
+fn (c: Conn) set_linger(d: Duration?) -> () ! NetErr uses net.dial
 ```
 
 ### ServerConn
@@ -9184,6 +9195,7 @@ fn (c: ServerConn) set_write_deadline(clock: Clock, t: Time?) uses clock
 fn (c: ServerConn) local_addr() -> Str
 fn (c: ServerConn) remote_addr() -> Str
 fn (c: ServerConn) close_write() -> () ! NetErr uses net.listen
+fn (c: ServerConn) set_linger(d: Duration?) -> () ! NetErr uses net.listen
 ```
 
 ### Stream

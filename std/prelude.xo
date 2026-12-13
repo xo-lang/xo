@@ -2095,6 +2095,14 @@ fn (c: Conn) remote_addr() -> Str
 /// Shuts the sending side (Go's TCPConn.CloseWrite): the peer reads the
 /// end of the stream while reads here go on.
 fn (c: Conn) close_write() -> () ! NetErr uses net.dial
+/// How close ends the connection (Go's TCPConn.SetLinger). None, the
+/// default: close returns at once and the system sends what is left in
+/// the background. Some(0s): close discards unsent data and resets the
+/// connection, so the peer's reads fail (not the end of the stream) and
+/// neither end waits in TIME_WAIT. Some(d): close waits up to d (whole
+/// seconds) for unsent data, on systems that do. A negative d is None.
+/// Fails with `Io` on WASI (wasi:sockets has no linger).
+fn (c: Conn) set_linger(d: Duration?) -> () ! NetErr uses net.dial
 /// A connection taken by `Listener.accept`: its reads and writes are
 /// `net.listen` (decision 0280).
 struct ServerConn {}
@@ -2121,6 +2129,8 @@ fn (c: ServerConn) remote_addr() -> Str
 /// Shuts the sending side (Go's TCPConn.CloseWrite): the peer reads the
 /// end of the stream while reads here go on.
 fn (c: ServerConn) close_write() -> () ! NetErr uses net.listen
+/// Conn.set_linger for an accepted connection.
+fn (c: ServerConn) set_linger(d: Duration?) -> () ! NetErr uses net.listen
 
 /// Either kind of connection, for code that reads and writes both
 /// (decision 0280).

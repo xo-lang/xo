@@ -58,7 +58,10 @@ const C_MEM = 32
 // (poll.now), 0 for none
 const C_RDL = 40
 const C_WDL = 48
-const C_SIZE = 56 // own: this module\'s connection record, not the context
+// 1 once set_linger(Some(0s)): close and free reset the connection with
+// no FIN first (poll.pd_close_abort)
+const C_ABORT = 56
+const C_SIZE = 64 // own: this module\'s connection record, not the context
 /// The error of a read or write on a connection std/tls took over.
 const UPGRADED_TEXT = "use of a connection upgraded to TLS"
 
@@ -138,6 +141,9 @@ fn would_block(r: Int) -> Bool {
 fn sol_socket() -> Int { pick(1, 65535, 65535) }
 
 fn so_reuseaddr() -> Int { pick(2, 4, 4) }
+
+/// SO_LINGER (FreeBSD's 128 comes from sock.fb_opt's map of Linux's 13).
+fn so_linger() -> Int { pick(13, 128, 128) }
 
 fn ipv6_v6only() -> Int { pick(26, 27, 27) }
 
@@ -644,6 +650,10 @@ pub fn conn_free(cn: Int) {
   if me != 0 {
     twrun.me_free(me)
   } else {
+    if ld(cn, C_ABORT) != 0 && ld(cn, C_PD) != 0 {
+      // shut as close does; pd_free's own close then finds it closed
+      poll.pd_close_abort(ld(cn, C_PD))
+    }
     poll.pd_free(ld(cn, C_PD))
   }
   tasks.free_handle(cn)
@@ -1931,6 +1941,26 @@ pub fn conn_close_write(cn: Int) -> Str {
   if r < 0 { "shutdown: ${err_text(0 - r)}" } else { "" }
 }
 
+/// `c.set_linger(d)` (Go's TCPConn.SetLinger, net/sockopt_posix.go
+/// setLinger): SO_LINGER on for secs >= 0, off for -1. An in memory
+/// connection of the test world has nothing to linger. Err's text, ""
+/// when it worked.
+pub fn conn_set_linger(cn: Int, secs: Int) -> Str {
+  if ld(cn, C_MEM) != 0 {
+    return ""
+  }
+  let pd = ld(cn, C_PD)
+  if pd == 0 || !poll.pd_begin(pd) {
+    return CLOSED_TEXT
+  }
+  let r = sock.set_linger(pd_fd(pd), sol_socket(), so_linger(), secs >= 0, if secs >= 0 { secs } else { 0 })
+  poll.pd_end(pd)
+  if r >= 0 {
+    st(cn, C_ABORT, if secs == 0 { 1 } else { 0 })
+  }
+  if r < 0 { "setsockopt: ${err_text(0 - r)}" } else { "" }
+}
+
 /// `c.close()`.
 pub fn conn_close(cn: Int) {
   let me = ld(cn, C_MEM)
@@ -1938,7 +1968,11 @@ pub fn conn_close(cn: Int) {
     twrun.me_close(me)
     return
   }
-  poll.pd_close(ld(cn, C_PD))
+  if ld(cn, C_ABORT) != 0 {
+    poll.pd_close_abort(ld(cn, C_PD))
+  } else {
+    poll.pd_close(ld(cn, C_PD))
+  }
 }
 
 // ---------------------------------------------------------------------------

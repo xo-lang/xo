@@ -7435,6 +7435,8 @@ fn conn_close_write(c: Conn) -> () ! NetErr uses net.dial { conn_shut(rt.obj_add
 fn server_conn_local_addr(c: ServerConn) -> Str { conn_addr_of(rt.obj_addr(c), false) }
 fn server_conn_remote_addr(c: ServerConn) -> Str { conn_addr_of(rt.obj_addr(c), true) }
 fn server_conn_close_write(c: ServerConn) -> () ! NetErr uses net.listen { conn_shut(rt.obj_addr(c)) }
+fn conn_set_linger(c: Conn, d: Duration?) -> () ! NetErr uses net.dial { conn_linger(rt.obj_addr(c), d) }
+fn server_conn_set_linger(c: ServerConn, d: Duration?) -> () ! NetErr uses net.listen { conn_linger(rt.obj_addr(c), d) }
 
 fn conn_addr_of(cn: Int, peer: Bool) -> Str {
   if target.arch == TargetArch.Wasm32 {
@@ -7460,6 +7462,25 @@ fn conn_shut(cn: Int) -> () ! NetErr {
     e = if target.arch == TargetArch.Wasm32 { netwasi.conn_close_write(rt.obj_at[Conn](cn)) } else { netconn.conn_close_write(cn) }
     if fxrec.keeping() {
       fxrec.add("conn.close_write", "", fxrec.j_str(e), "")
+    }
+  }
+  if e.is_empty() { Ok(()) } else { Err(NetErr.Io(msg: e)) }
+}
+
+/// set_linger (Go's TCPConn.SetLinger): Go's seconds, -1 for None or a
+/// negative d; recorded and replayed as close_write is.
+fn conn_linger(cn: Int, d: Duration?) -> () ! NetErr {
+  let secs = match d {
+    Some(v) => if v.nanos() < 0 { -1 } else { (v.nanos() + 999999999) / 1000000000 }
+    None => -1
+  }
+  var e = ""
+  if fxrec.replaying() {
+    e = fxrec.r_str(fxrec.next("conn.set_linger", "[${secs}]", ""))
+  } else {
+    e = if target.arch == TargetArch.Wasm32 { "set_linger: not supported on WASI (wasi:sockets has no linger)" } else { netconn.conn_set_linger(cn, secs) }
+    if fxrec.keeping() {
+      fxrec.add("conn.set_linger", "[${secs}]", fxrec.j_str(e), "")
     }
   }
   if e.is_empty() { Ok(()) } else { Err(NetErr.Io(msg: e)) }

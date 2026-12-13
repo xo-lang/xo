@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+server closed: the dialer reads the end of the stream
+server linger 0, closed: the dialer reads an error
+server linger 0, dropped: the dialer reads an error
+Some(5s), None and Some(-1s): ok
+after close: fails
+--- stderr

@@ -11,6 +11,15 @@
   is spawn
 - Test: golden spawn_pinned (the task's thread id never moves, no other
   task runs on its thread, result and error as spawn's)
+## 2026-12-13: feature: Conn.set_linger and ServerConn.set_linger (task #2144)
+
+- Kind: feature
+- Commit: this push
+- Found by: task #2144: std/testing_test.xo's tls fuzz row ran 1126 cases/s on the Mac, its dialers closed first, and their ports in TIME_WAIT used up the 16384 ephemeral ports ("connect: can't assign requested address")
+- Go reference: net.TCPConn.SetLinger (net/sockopt_posix.go setLinger; Windows' struct linger of two u_shorts, syscall sysLinger) and its TestNotTemporaryRead
+- Change: `fn (c: Conn) set_linger(d: Duration?) -> () ! NetErr` and ServerConn's: SO_LINGER on darwin, linux, FreeBSD and Windows; Some(0s) closes (or drops) with a reset and no FIN first (close shuts down only the receiving side), so no TIME_WAIT; Io on WASI
+- Test: internal/llvm/testdata/golden/conn_set_linger (Go's TestNotTemporaryRead, closed and dropped); cmd/xo TestConnSetLingerNoTimeWait (the port binds again after a linger 0 close, and not after a default one); TestRecordReplayNativeNetRest records it
+- Shipped in: not yet released
 
 ## 2026-12-13: feature: MutBytes bulk copy and fill (task #2121)
 

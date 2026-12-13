@@ -1,0 +1,47 @@
+// Conn.set_linger and ServerConn.set_linger (Go's TCPConn.SetLinger, task
+// #2144). Go's TestNotTemporaryRead (net/net_test.go): an accepted
+// connection closed (or dropped) with linger 0 resets the connection, so
+// the dialer's read fails rather than reading the end of the stream (no
+// FIN goes first); a default close ends the stream. Then None, Some(5s)
+// and Some(-1s) on a dialed connection, and set_linger after close.
+
+/// Accepts a connection and ends it as how says: a dropped one is freed
+/// when this returns, with no close.
+fn accept_and_end(l: Listener, how: Str) -> () ! NetErr uses net.listen {
+  let s = l.accept()?
+  if how != "closed" {
+    s.set_linger(Some(0s))?
+  }
+  if how != "linger 0, dropped" {
+    s.close()
+  }
+  Ok(())
+}
+
+fn main(os: Os) ! {
+  let l = os.net.listen("127.0.0.1:0")?
+  for how in ["closed", "linger 0, closed", "linger 0, dropped"] {
+    let c = os.net.dial(l.addr())?
+    accept_and_end(l, how)?
+    let got = match c.read(1) {
+      Ok(None) => "the end of the stream"
+      Ok(Some(_)) => "data"
+      Err(_) => "an error"
+    }
+    os.stdio.println("server ${how}: the dialer reads ${got}")
+    c.close()
+  }
+  let c = os.net.dial(l.addr())?
+  let s = l.accept()?
+  c.set_linger(Some(5s))?
+  c.set_linger(None)?
+  c.set_linger(Some(-1s))?
+  os.stdio.println("Some(5s), None and Some(-1s): ok")
+  c.close()
+  match c.set_linger(Some(0s)) {
+    Ok(_) => os.stdio.println("after close: ok")
+    Err(_) => os.stdio.println("after close: fails")
+  }
+  s.close()
+  l.close()
+}

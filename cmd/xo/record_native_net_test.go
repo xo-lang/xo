@@ -62,6 +62,7 @@ func TestRecordReplayNativeNetRest(t *testing.T) {
     c.write(b"ping")?
     let back = c.read(64)? ?? b""
     os.stdio.println("back ${back.to_str() ?? "?"} then end ${c.read(64)? is None}")
+    c.set_linger(None)?
     c.close()
   }
   l.close()
@@ -80,7 +81,7 @@ func TestRecordReplayNativeNetRest(t *testing.T) {
 		t.Fatalf("the recording's output:\n%s", rec)
 	}
 	data, _ := os.ReadFile(trace)
-	for _, op := range []string{"net.lookup_host", "conn.addr", "conn.close_write"} {
+	for _, op := range []string{"net.lookup_host", "conn.addr", "conn.close_write", "conn.set_linger"} {
 		if !strings.Contains(string(data), `"op":"`+op+`"`) {
 			t.Errorf("the trace has no %s effect:\n%s", op, data)
 		}

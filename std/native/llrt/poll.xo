@@ -782,16 +782,18 @@ fn fd_close(fd: Int) { let _c = sock.close(fd) }
 /// descriptor, so a close alone leaves it while a child process holds
 /// the file, and its next event would name the record after the poller
 /// freed it (2026-10-12, gotchas/linux-epoll-inherited-socket.md).
-/// Windows drops the unread input first (the C's).
-fn fd_shut(fd: Int) {
+/// Windows drops the unread input first (the C's). how is shutdown's:
+/// 2 both directions, 0 receiving only (an abortive close, linger 0: a
+/// FIN would reach the peer before close's reset, task #2144).
+fn fd_shut(fd: Int, how: Int) {
   match target.os {
     TargetOs.Darwin | TargetOs.FreeBSD => {
       // kqueue drops a descriptor's registrations when it closes
-      let _s = sock.shutdown(fd, 2)
+      let _s = sock.shutdown(fd, how)
     }
     TargetOs.Linux => {
       let _d = sock.epoll_ctl(s32(rt.mem_load(ev(), EV_POLL, 4)), 2, fd, 0)
-      let _s = sock.shutdown(fd, 2)
+      let _s = sock.shutdown(fd, how)
     }
     TargetOs.Windows | TargetOs.Wasi => {
       // Windows resets a connection shut down for receiving while input
@@ -801,7 +803,7 @@ fn fd_shut(fd: Int) {
       let b = obj.scratch()
       while Int(sys_windows.recv(fd, b, 256, 0)) > 0 {
       }
-      let _s = sock.shutdown(fd, 2)
+      let _s = sock.shutdown(fd, how)
     }
   }
 }
@@ -1082,14 +1084,21 @@ fn unqueue(pd: Int, n: Int) {
 
 /// Closes pd: its waiters return CLOSED, and the fd closes once no
 /// operation runs.
-pub fn pd_close(pd: Int) {
+pub fn pd_close(pd: Int) { pd_close_how(pd, 2) }
+
+/// pd_close for a socket set to linger 0 (Conn.set_linger(Some(0s))):
+/// shut for receiving only, so the peer gets close's reset and no FIN
+/// first (Go closes such a socket without a shutdown).
+pub fn pd_close_abort(pd: Int) { pd_close_how(pd, 0) }
+
+fn pd_close_how(pd: Int, how: Int) {
   var cont = 0
   lk(addw(pd, D_MU))
   if rt.mem_load(pd, D_CLOSED, 4) == 0 {
     rt.mem_store(pd, D_CLOSED, 1, 4)
     let fd = rt.mem_load(pd, D_FD, 4)
     if fd < 2147483648 {
-      fd_shut(fd)
+      fd_shut(fd, how)
     }
     wake(pd, D_RWAIT)
     wake(pd, D_WWAIT)

@@ -645,6 +645,21 @@ pub fn sock_err(fd: Int) -> Int {
 }
 
 /// setsockopt(2) of a C int value v: 0, or the negative errno.
+/// SO_LINGER's struct linger: l_onoff and l_linger, two ints, or two
+/// u_shorts on Windows (Go's syscall sysLinger).
+pub fn set_linger(fd: Int, level: Int, opt: Int, on: Bool, secs: Int) -> Int {
+  let a = obj.scratch()
+  let o = if on { 1 } else { 0 }
+  if windows() {
+    rt.mem_store(a, 0, o, 2)
+    rt.mem_store(a, 2, secs, 2)
+    return setsockopt(fd, level, opt, a, 4)
+  }
+  rt.mem_store(a, 0, o, 4)
+  rt.mem_store(a, 4, secs, 4)
+  setsockopt(fd, level, opt, a, 8)
+}
+
 pub fn set_int(fd: Int, level: Int, opt: Int, v: Int) -> Int {
   let a = obj.scratch()
   rt.mem_store(a, 0, v, 4)
