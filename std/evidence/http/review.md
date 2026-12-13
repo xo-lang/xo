@@ -2,12 +2,12 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: 413e4df18
+commit: 2375e4b0b
 source: ad615615872e786d789e14dc7f9c4f4d4d27bbb7785371375d15d4b0fa9fef9d
-date: 2026-12-12
+date: 2026-12-13
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
-command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (net/http, net/http/internal, net/http/internal/http2, net/http/httputil, net/http/cgi, net/http/fcgi, net/http/cookiejar, net/url, net/textproto, mime/multipart; with golang.org/x/net/http2, http/httpguts, http/httpproxy, idna where they share an entry)
-measure: 56 Go advisories checked: 3 not applicable, 36 not shared, 17 affected Xo (13 shared, 4 unclear and then fixed) and fixed with a test that fails without the fix; 3 more defects outside Go's list found by the first reader (HTTP/1 head parse and textproto read_header quadratic, HTTP/2 buffered bodies unbounded per connection) and 10 by the second (section 6), all fixed; 1 intended difference from Go 1.26.11 kept (section 5); the 2026-12-12 refresh read the 26 lines that staled it (bigmod.from_bytes, ea994eb2c3), 0 new findings; advisories checked to 2026-12-12 (https://vuln.go.dev fetched 2026-12-12): 5 new since the row (2026-12-08), 0 new findings here (7037, 7039 allocation and pinning: bounded by the parse; 7049 https proxy pooling: the client refuses an https proxy and never pools a CONNECT; 7051 idna label order, fixed in std/idna 291e318425; 7052 trailers: capped at 8192 bytes and 64 fields)
+command: read the changes 391c8c3f40..2375e4b0b0 (three commits; the behavioural one is 2375e4b0b0, task #2104: an https request through an https proxy, new TLS inside TLS) against Go go1.26.11 net/http Transport (/usr/local/go/src/net/http/transport.go); the prior sweep of 56 Go advisories stands, since the files carrying them (http1.xo, http1w.xo, the HTTP/2 server) are untouched by the diff
+measure: #2104 checked on its verification surface: the proxy is verified against the proxy URL host with the client roots (client_with(.., proxy_tls, roots, .., VERIFY_FULL)), the target inside the tunnel against the target name (client_nested(.., tls_host, roots, ..) -> client_conf with VERIFY_FULL, tlsio.xo:641), roots are the caller's in both layers, the tunnel offers only http/1.1 to the proxy while the target negotiates h2, and a failed proxy handshake reports as Go's "proxyconnect tcp"; no secret crosses the proxy in the clear; no finding
 
 Security review of std/http for decision 0616, by aws-43. First reader:
 aws-43, reading every entry against the code at f557f6e3d and naming
