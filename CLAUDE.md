@@ -67,7 +67,8 @@ differs from this file, this file is current.
    stopped at 10 minutes (task #1677). Long pass/fail runs go to an
    offload host (below); `HEAVY_CLASS=bulk` on the Mac only with
    `HEAVY_DARWIN=1` for darwin-only work, refused while the Mac's swap is
-   over 12 GB. Logs go to a file outside the
+   over 12 GB. Job logs are in `~/xo-lead/logs/YYYY-MM/`
+   (`~/xo-lead/agents/heavyd logpath NAME-cmd.log`). Logs go to a file outside the
    worktree; read `tail -20` or a `grep -E 'FAIL|panic|error'`, never a
    whole log. Use `set -o pipefail` before a pipe whose status matters.
 5. Gate: `pushq.sh WORKTREE --needs` lists the checks the push will ask

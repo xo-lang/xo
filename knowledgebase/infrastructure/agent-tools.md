@@ -1155,6 +1155,7 @@ yourself.
   with `scripts/gate.sh WT llvm corpora` so the Go backend is checked
   before the push, not on main an hour later (0579a7513's json fix
   turned TestGenGoldensNative/json_fast red that way).
+- Job logs (task #2128, 2026-12-13): a heavy.sh or heavyd job's NAME-cmd.log, pushq's pushq.log and pushq-STEP.PID.log, offload-gate's offgate-*.log.gz and the tier's lead-tierN-*-cmd.log live in `~/xo-lead/logs/YYYY-MM/` (the month the job started; pushq.log in `~/xo-lead/logs/`), no longer beside the installed scripts in `~/xo-lead/agents/` (69,613 logs there made `ls` fail). `~/xo-lead/agents/heavyd logpath NAME-cmd.log` prints a log's path: the newest month that has it, then agents/ (older logs), then a gzipped copy; `-new` is a new job's path. heavyd gzips a log not written for 7 days once an hour (never a held job's) and deletes nothing; `heavyd logprune -dry` lists what a 60-day delete would take (count, MB, how many a note names) for the owner. `internal/repotest` TestAgentsDirScriptsOnly keeps log paths out of agents/. Last verified: 2026-12-13.
 - `heavy.sh NAME CMD...` prints the last 20 lines of NAME-cmd.log (they end with `=== ... exit N`) to stdout when the job ends and exits with the job's status; `HEAVY_QUIET=1` keeps the old silence (lead, 2026-11-08: a call piped through `tail` showed nothing and a failed check read as passed). Read a result from the `exit N` line, never from a piped `$?`.
 - `tier.sh`: a linux offload step (llvm, cmd) that finds no slot in 20 minutes is retried once at the end with OFF_WAIT_MIN=45 and reported `SKIPPED after retry` only if that finds none either.
 - The 12-hour tier (tier.sh) runs the full fixed point (offload-tier.sh fp, a step tier-plan.sh places like the others, in its own lease) and the Docker LLVM smoke (scripts/docker-llvm-smoke.sh with the tier's xo, heavy job lead-tierN-llvmsmoke, at most TIER_DOCKER_SMOKE_MAX_MIN=30 minutes) since task #733 (owner, 2026-11-22); hourly.sh runs them only with HOURLY_FP=1 and HOURLY_DOCKER_SMOKE=1. tier-check.py reports both. Last verified: 2026-11-22.
@@ -1737,7 +1738,7 @@ Implementation section. Last verified: 2026-12-09.
   xo in place). A `HEAVY_CLASS=gate` run logs `queued (gate)` at once and
   a `gate waits:` line (memory, gate count, load, quiet window) whenever
   the reason changes, so a waiting gate is not a failed launch; check
-  `~/xo-lead/agents/NAME-cmd.log` before starting it again (2026-10-30).
+  its log (`~/xo-lead/agents/heavyd logpath NAME-cmd.log`) before starting it again (2026-10-30).
   Start a measurement with `HEAVY_CLASS=measure
   ~/xo-lead/agents/heavy.sh NAME CMD...` (2026-10-26): it waits its turn
   (one measurement at a time), waits out the lead's full tier or main
@@ -2673,7 +2674,7 @@ lead's exception). Last verified: 2026-12-12
     a chain that waits and then gates or pushes still runs.
   - ccguard refuses a read (tail, cat, head or grep, alone or piped to
     cut, grep, sed and the like) of a heavy.sh job's
-    ~/xo-lead/agents/NAME-cmd.log before the job ended (its last `=== `
+    a job's NAME-cmd.log (agents/ or logs/YYYY-MM/) before the job ended (its last `=== `
     line is not `exit N`): its end comes as an xw message; read its tail
     once then (#1465, 2026-12-05: 70 of 146 job-log reads in 24 h came
     before the job ended; cost:polls 2.47 a commit). Last verified:
@@ -3215,7 +3216,7 @@ kept getting wrong and says what to run instead. A blocked call shows
 names, never a rewording of the blocked one. It blocks: pkill, killall,
 or kill by name (only `kill <PID>` of a PID you captured); `git stash`
 (commit first, or `git pull --rebase --autostash`); heavy.sh piped or
-launched with `&` (output to /dev/null, read `agents/NAME-cmd.log`;
+launched with `&` (output to /dev/null, read its NAME-cmd.log, `heavyd logpath NAME-cmd.log`;
 run_in_background); heavy.sh around offload.sh, offload-gate.sh or
 pushq.sh (run them directly); `git reset --hard` over uncommitted tracked
 changes (commit, or `--soft`); an em-dash in a commit message, or
