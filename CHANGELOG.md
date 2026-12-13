@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (std prelude, task #2121): `MutBytes.copy_from_mut(src)`, `copy_from(src: Bytes)` and `fill(v)` (decision 0819): bulk copy (Go's copy count, overlap allowed for two windows) and fill on a `use c` window, at memmove/memcpy/memset speed.
 - Changed (language, task #2101, decision 0818): a shift on a sized integer type (`UInt8` to `UInt64`, `Int8` to `Int64`) discards the bits shifted out, as Go's, instead of faulting `does not fit T`; a count of the width or more still faults `shift amount N out of range for T`.
 - Fixed (std/tls, task #2116): a server `TlsConn` used from two tasks (a reader and a writer, or a writer and `state()`/`err()`) raced on its TLS state's buffers, which ThreadSanitizer saw as data races and use after free; writes now send without copying the connection outside its lock, and the state readers drop their copies under it.
 - Fixed (std/metrics, task #1959): a sum that is already NaN keeps its own NaN payload when another NaN is added, as client_golang's does, on every backend; on LLVM the protobuf exposition wrote the added NaN's bits.

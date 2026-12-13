@@ -1,0 +1,45 @@
+// MutBytes bulk copy and fill (decision 0819) on a window from a C
+// binding: fill sets every byte to the low 8 bits of its argument;
+// copy_from (a Bytes) and copy_from_mut (another window) copy the shorter
+// length from offset 0 and return the count, as Go's copy; copy_from_mut
+// is a memmove, so overlapping windows copy as if through a buffer in
+// both directions. C reads the bytes back, so the writes reached its
+// memory.
+use c "cp.h" link "cp.c"
+
+/// The bytes at..at+n of the window as C sees them.
+fn seen(at: Int, n: Int) -> Str {
+  var parts: List[Str] = []
+  for i in at..at + n {
+    parts.push("${cp.cp_byte(i)}")
+  }
+  parts.join(" ")
+}
+
+fn main(os: Os) {
+  let w = cp.cp_get()
+  w.fill(0x1ab)
+  os.stdio.println("fill 0x1ab: ${seen(0, 4)} ... ${seen(60, 4)}")
+  w.slice(8, 4).fill(-1)
+  os.stdio.println("fill -1 on 8..12: ${seen(6, 8)}")
+  os.stdio.println("copy_from short src: ${w.copy_from(b"hello")} -> ${seen(0, 6)}")
+  os.stdio.println("copy_from long src into 3 bytes: ${w.slice(10, 3).copy_from(b"0123456789")} -> ${seen(9, 5)}")
+  os.stdio.println("copy_from an empty src: ${w.copy_from(b"")}")
+  os.stdio.println("copy_from a slice of a Bytes: ${w.slice(20, 4).copy_from(b"abcdefgh"[2..6])} -> ${seen(20, 4)}")
+  for i in 0..16 {
+    w.store_relaxed_u8(32 + i, i)
+  }
+  // forward overlap: dst after src
+  let f = w.slice(34, 10).copy_from_mut(w.slice(32, 10))
+  os.stdio.println("copy_from_mut forward overlap: ${f} -> ${seen(32, 12)}")
+  for i in 0..16 {
+    w.store_relaxed_u8(32 + i, i)
+  }
+  // backward overlap: dst before src
+  let b = w.slice(32, 10).copy_from_mut(w.slice(34, 10))
+  os.stdio.println("copy_from_mut backward overlap: ${b} -> ${seen(32, 12)}")
+  // the shorter of the two
+  let s = w.slice(0, 2).copy_from_mut(w.slice(32, 8))
+  os.stdio.println("copy_from_mut into 2 bytes: ${s} -> ${seen(0, 3)}")
+  os.stdio.println("copy_from_mut from an empty window: ${w.copy_from_mut(w.slice(5, 0))}")
+}

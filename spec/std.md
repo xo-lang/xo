@@ -411,6 +411,9 @@ fn (b: MutBytes) load_relaxed_u8(at: Int) -> Int     // also _u16, _u32; _u64 ->
 fn (b: MutBytes) store_release_u8(at: Int, v: Int)   // also _u16, _u32; _u64 takes a UInt64
 fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)   // also _u16, _u32; _u64 takes a UInt64
 fn (static: MutBytes) fence()                        // a full fence
+fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int  // min of the lengths, from offset 0; overlap allowed (decision 0819)
+fn (b: MutBytes) copy_from(src: Bytes) -> Int        // min of the lengths, from offset 0
+fn (b: MutBytes) fill(v: Int)                        // every byte v's low 8 bits
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (macOS, Linux; decision 0771)
 struct ReadReq { file: File, offset: Int, dst: MutBytes }
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read   // every range in full into its window, concurrently
@@ -453,6 +456,16 @@ always aligned). `MutBytes.fence()` is a sequentially consistent fence
 plain moves on amd64 (an amd64 32 and 64 bit release store is an
 `xchg`), and LLVM's `load atomic`/`store atomic`. No `MutBytes` exists
 on wasm.
+
+The bulk methods (decision 0819) copy and fill with plain, non-atomic
+accesses: `b.copy_from_mut(src)` and `b.copy_from(src)` copy
+`min(b.len(), src.len())` bytes from the start of `src` to the start of
+`b` and return that count, as Go's `copy` (narrow either side with
+`slice` first); `copy_from_mut` is a memmove, so the two windows may
+overlap, and `copy_from` a memcpy (a `Bytes` never shares a window's
+memory). `b.fill(v)` sets every byte to `v`'s low 8 bits (memset). None
+is a cancellation point. Memory another thread or a device reads needs
+the 0817 accesses or a fence around them for its order.
 
 `read_ranges` (decision 0771) reads `dst.len()` bytes at `offset` of
 each request's file into its window: in full (a short read is
@@ -8329,7 +8342,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-699 declarations.
+702 declarations.
 
 ### Range
 
@@ -9099,6 +9112,9 @@ fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
 fn (static: MutBytes) fence()
+fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int
+fn (b: MutBytes) copy_from(src: Bytes) -> Int
+fn (b: MutBytes) fill(v: Int)
 ```
 
 ### File

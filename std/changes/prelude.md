@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-13: feature: MutBytes bulk copy and fill (task #2121)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-ai-2's visor (list item 8, xw #874; decision 0819, the lead's design)
+- Go reference: the builtin copy (the count of the shorter side) and memmove/memcpy/memset
+- Change: `MutBytes.copy_from_mut(src: MutBytes) -> Int` (overlap allowed), `MutBytes.copy_from(src: Bytes) -> Int` and `MutBytes.fill(v: Int)`; plain accesses, no cancellation point
+- Test: internal/llvm/testdata/golden/use_c_mutbytes_copy (every backend's goldens)
+- Shipped in: not yet released
+
 ## 2026-12-12: feature: MutBytes atomic loads, stores and fence (task #2103)
 
 - Kind: feature

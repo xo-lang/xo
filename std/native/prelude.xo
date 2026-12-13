@@ -5064,6 +5064,48 @@ fn mutbytes_fence() {
   rt.fence(4)
 }
 
+/// Decision 0819: dst.copy_from_mut(src) copies min(dst.len(), src.len())
+/// bytes from src's start to dst's, the two windows allowed to overlap
+/// (memmove), and returns the count, as Go's copy does.
+fn mutbytes_copy_from_mut(b: MutBytes, src: MutBytes) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("copy_from_mut")
+    return 0
+  }
+  let n = if b.n < src.n { b.n } else { src.n }
+  if n > 0 {
+    rt.mem_move(b.p, src.p, n)
+  }
+  n
+}
+
+/// Decision 0819: copies min(dst.len(), src.len()) bytes of src to the
+/// window's start (a Bytes never shares a window's memory) and returns
+/// the count.
+fn mutbytes_copy_from(b: MutBytes, src: Bytes) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("copy_from")
+    return 0
+  }
+  let m = src.len()
+  let n = if b.n < m { b.n } else { m }
+  if n > 0 {
+    rt.mem_copy(b.p, raw.bytes_addr(src), n)
+  }
+  n
+}
+
+/// Decision 0819: every byte of the window set to v's low 8 bits.
+fn mutbytes_fill(b: MutBytes, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("fill")
+    return
+  }
+  if b.n > 0 {
+    rt.mem_set(b.p, v & 255, b.n)
+  }
+}
+
 fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
   if at < 0 || n < 0 || at > b.n || n > b.n - at {
     view_fault("slice(${at}, ${n}) is outside a MutBytes of length ${b.n}")

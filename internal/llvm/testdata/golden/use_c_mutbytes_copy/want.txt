@@ -1,0 +1,13 @@
+exit 0
+--- stdout
+fill 0x1ab: 171 171 171 171 ... 171 171 171 171
+fill -1 on 8..12: 171 171 255 255 255 255 171 171
+copy_from short src: 5 -> 104 101 108 108 111 171
+copy_from long src into 3 bytes: 3 -> 255 48 49 50 171
+copy_from an empty src: 0
+copy_from a slice of a Bytes: 4 -> 99 100 101 102
+copy_from_mut forward overlap: 10 -> 0 1 0 1 2 3 4 5 6 7 8 9
+copy_from_mut backward overlap: 10 -> 2 3 4 5 6 7 8 9 10 11 10 11
+copy_from_mut into 2 bytes: 2 -> 2 3 108
+copy_from_mut from an empty window: 0
+--- stderr

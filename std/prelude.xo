@@ -1906,6 +1906,19 @@ fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
 /// A full (sequentially consistent) fence: no load or store moves across
 /// it, on any thread's view (decision 0817; Linux's virtio_mb).
 fn (static: MutBytes) fence()
+/// Copies min(b.len(), src.len()) bytes from the start of src to the
+/// start of b and returns that count, as Go's copy (decision 0819): the
+/// two windows may overlap (memmove). Narrow either with slice first.
+/// Plain accesses, not atomic: order them with the 0817 accesses or
+/// fence around the copy.
+fn (b: MutBytes) copy_from_mut(src: MutBytes) -> Int
+/// Copies min(b.len(), src.len()) bytes from the start of src to the
+/// start of b and returns that count (decision 0819; memcpy). Plain
+/// accesses, not atomic.
+fn (b: MutBytes) copy_from(src: Bytes) -> Int
+/// Sets every byte of b to v's low 8 bits (decision 0819; memset). Plain
+/// accesses, not atomic.
+fn (b: MutBytes) fill(v: Int)
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.
