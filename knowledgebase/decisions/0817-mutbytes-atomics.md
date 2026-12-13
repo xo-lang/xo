@@ -1,6 +1,6 @@
 # 0817: Atomic loads and stores on MutBytes
 
-Status: Proposed (xo-lang-2, task #2103, 2026-12-12; revised the same day for the lead's xw #751: UInt64 for the u64 forms, the ops as compiler barriers). The lead decides
+Status: Accepted (2026-12-12: the lead and xo-ai-2, xw #753 and #754, with the u8 forms added; proposed by xo-lang-2 for task #2103 and revised for the lead's xw #751: UInt64 for the u64 forms, the ops as compiler barriers). The lead decides
 with xo-ai-2's OK (xw decision #860). Amends 0771 ("Xo does not read"
 a MutBytes).
 
@@ -30,28 +30,38 @@ access to memory it does not own:
   `dmb ish` on arm64 and to `load atomic` and `fence` in LLVM; they
   address a slot of a Xo value, not a raw address.
 
-## Decision (proposed)
+## Decision
 
-Twelve methods on `MutBytes` and one function, all little endian (every
+Sixteen methods on `MutBytes` and one static function, all little endian (every
 Xo target is), none a cancellation point:
 
 ```
+fn (b: MutBytes) load_acquire_u8(at: Int) -> Int
 fn (b: MutBytes) load_acquire_u16(at: Int) -> Int
 fn (b: MutBytes) load_acquire_u32(at: Int) -> Int
 fn (b: MutBytes) load_acquire_u64(at: Int) -> UInt64
+fn (b: MutBytes) load_relaxed_u8(at: Int) -> Int
 fn (b: MutBytes) load_relaxed_u16(at: Int) -> Int
 fn (b: MutBytes) load_relaxed_u32(at: Int) -> Int
 fn (b: MutBytes) load_relaxed_u64(at: Int) -> UInt64
+fn (b: MutBytes) store_release_u8(at: Int, v: Int)    // v's low 8 bits
 fn (b: MutBytes) store_release_u16(at: Int, v: Int)   // v's low 16 bits
 fn (b: MutBytes) store_release_u32(at: Int, v: Int)
 fn (b: MutBytes) store_release_u64(at: Int, v: UInt64)
+fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
 fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
-fn sync.fence()                                       // a full (sequentially consistent) barrier
+fn (static: MutBytes) fence()                         // a full (sequentially consistent) barrier
 ```
 
-- **Value types.** The u16 and u32 forms take and return `Int` (the
+- **u8** (lead, xw #754): all four orders, for visor's one byte
+  virtio-blk status writes; `ldarb`/`stlrb` and `ldrb`/`strb` on arm64,
+  a plain byte move on amd64; a byte is always aligned, so no alignment
+  check.
+- **The fence's name.** Std has no `sync` module, so the fence is
+  `MutBytes.fence()`, beside the accesses it orders.
+- **Value types.** The u8, u16 and u32 forms take and return `Int` (the
   value zero extended; a store takes the low bits). The u64 forms take
   and return `UInt64` (lead, 2026-12-12, xw #751): visor keeps guest
   physical addresses, page table entries and 64-bit ring fields as
@@ -65,7 +75,7 @@ fn sync.fence()                                       // a full (sequentially co
   publish and consume need; relaxed ones read and write descriptor
   fields after an acquire or before a release without a barrier each
   (a plain access could be torn or reordered by the compiler; relaxed
-  is still one untorn access). `sync.fence()` is the event index
+  is still one untorn access). `MutBytes.fence()` is the event index
   barrier (Linux's `virtio_mb`). No sequentially consistent loads or
   stores and no read modify write (CAS, add) in this step: VirtIO needs
   none, and a CAS on guest memory is a later decision with its own user.
@@ -79,7 +89,7 @@ fn sync.fence()                                       // a full (sequentially co
   `at + width > b.len()` is the bounds fault `slice` already gives.
 - **Codegen.** arm64: `ldarh`, `ldar w`, `ldar x`; `stlrh`, `stlr w`,
   `stlr x`; relaxed `ldrh`, `ldr w`, `ldr x` and `strh`, `str w`,
-  `str x`; `sync.fence()` is `dmb ish`. LLVM: `load atomic iN, ptr P
+  `str x`; `MutBytes.fence()` is `dmb ish`. LLVM: `load atomic iN, ptr P
   acquire, align N` (`monotonic` for relaxed), `store atomic ... release`,
   `fence seq_cst`. amd64 (TSO): plain `movzx`/`mov` for every load and
   store, `mfence` for the fence. On every target the ops are also
@@ -92,12 +102,13 @@ fn sync.fence()                                       // a full (sequentially co
   check (a compare and a test of the low bits, both branches to the
   fault) plus one instruction; a loop over descriptors whose bounds the
   compiler can prove hoists the check as it does for `Bytes` indexing.
-- **wasm.** No `use c` binding exists on wasm, so no `MutBytes` either;
-  the methods type-check and lower to plain `i32.load16_u`,
-  `i32.load`, `i64.load` and their stores (Xo's wasm is single
-  threaded: no shared memory to order), and `sync.fence()` is nothing.
-  Recorded and replayed runs record each load's value as an effect
-  result, as they do a C call's, so a replay sees the same ring.
+- **wasm.** No `use c` binding exists on wasm, so no `MutBytes` either.
+  The methods type-check there and fault behind a compile-time target
+  check (the wasm backend has no lowering of the ordered intrinsics, and
+  none is reachable); `MutBytes.fence()` lowers as `rt.fence` does.
+- **Recorded runs.** The loads are not recorded as effect results (the
+  Proposed text said they would be): a replay that needs a ring's
+  values is a later change under its own task.
 - **What 0771 said.** "Xo does not read it" becomes "Xo reads it only
   through these loads": a MutBytes still never becomes a `Bytes`, and
   no other method reads it. The lifetime rule is 0771's: the C library
@@ -115,15 +126,14 @@ fn sync.fence()                                       // a full (sequentially co
 - a golden that runs every width and order on a window a test C binding
   hands out, the bounds fault and `XO-F011` at an odd address;
 - a two-thread ring test (a producer task storing with release, a
-  consumer loading with acquire, a million entries, stress and race
-  runs) on arm64 and linux/arm64;
-- the wasm golden on the plain lowering.
+  consumer loading with acquire, 50,000 entries through a 64 slot ring,
+  every value checked) on every backend's goldens.
 
 ## Consequences
 
 - visor's ring polling drops one FFI call per field (about 10 per
   descriptor chain) for one instruction each.
-- A new fault code (`XO-F011`) and 13 names in the std surface.
+- A new fault code (`XO-F011`) and 17 names in the std surface.
 - `MutBytes` becomes readable, which any later API (plain `get_le`,
   `put_le` on a window) can extend under its own decision.
 
