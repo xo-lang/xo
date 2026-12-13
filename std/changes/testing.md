@@ -1,5 +1,15 @@
 # std/testing changes
 
+## 2026-12-13: behavior: peer_listen's backoff and its helpers are removed (task #2151)
+
+- Kind: behavior
+- Commit: this push
+- Found by: lead review, 2026-12-13 (task #2151)
+- Go reference: none (Go's testing has no peer helpers)
+- Change: peer_retryable, peer_backoff and peer_out_of_ports, and peer_listen's backoff and retry while the host was out of ports (task #2140: 3bcd4bf670, 0f18bf6196, 1c18ef527f, 1dcf00d0aa), are removed: they landed without the lead's approval and could not help, since the ports ran out because each fuzz case restarted its test binary and lost peer_listen's port, fixed at the cause (task #2144, 047ae1de41). peer_listen falls back to 127.0.0.1:0 once, as before
+- Test: none new (the removed helpers' tests go with them; std/http's hostile server row keeps one port, task #2144)
+- Shipped in: not yet released (the helpers never shipped)
+
 ## 2026-12-12: feature: XO_TEST_GUARDS=off turns scaling guards' timing off (task #2078)
 
 - Kind: feature
@@ -348,13 +358,3 @@ end; `listen` takes host names and refuses a busy address; 64 KiB per
 direction with task waits; close ends the peer's stream and fails its
 writes; closing the listener resets its backlog; `tls.client` passes the
 bytes through. Before, a dial in a test always failed with Refused.
-
-Task #2140: `peer_listen` now backs off and retries while the host is out
-of ephemeral ports. On a shared host every closed connection's port waits
-in TIME_WAIT, and a 1M-case row failed after ~220k cases with "bind:
-address already in use"; twenty immediate retries did not help, because
-the pool was dry for the whole loop. The fallback now retries only
-"address already in use" and "can't assign requested address", backing
-off 20 ms doubling to about 3 s, and any other error faults at once. The
-port reuse from task #2034 is kept, and the final fault names the host's
-condition. Before, a single `:0` fallback faulted.

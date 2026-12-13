@@ -6665,26 +6665,3 @@ test "std/tls's client reads a hostile server flight as Go's crypto/tls client r
   }
   g.expect("cclass", flight, got.bytes().to_hex())
 }
-
-test "peer_listen retries only an out-of-ports host, backs off within its budget, and names the fault (task #2140)" {
-  // the policy peer_listen's fallback applies, unit tested without needing a
-  // host that is actually out of ports
-  same(testing.peer_retryable("address already in use"), "line 1")
-  same(testing.peer_retryable("can't assign requested address"), "line 2")
-  same(!testing.peer_retryable("connection refused"), "line 3")
-  same(!testing.peer_retryable("permission denied"), "line 4")
-
-  // 20 ms doubling stays inside the ~3 s budget, then stops
-  var nap = 20
-  var waited = 0
-  var tries = 0
-  while testing.peer_backoff(nap, waited) > 0 {
-    waited = waited + nap
-    nap = nap * 2
-    tries = tries + 1
-  }
-  same(tries > 3, "line 5: ${tries}")
-  same(waited <= 3000, "line 6: ${waited}")
-
-  same(testing.peer_out_of_ports(2540, "address already in use").contains("ran out of ephemeral ports"), "line 7")
-}
