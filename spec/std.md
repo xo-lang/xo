@@ -3695,7 +3695,8 @@ gets real capabilities for the effects it declares (with `clock`, `net`,
 or `proc` its clock is the real one). Many tests share a process, the
 fakes starting over for each, and a test the process does not survive
 runs again alone (decision 0235). `xo test --timeout=D` limits each
-test's real time on every backend (default 60s, 0 for none, core 9.2);
+test's CPU time on every backend, with 10 times D of real time for a
+test that waits (default 60s, 0 for none, core 9.2);
 natively the harness kills the process of a test past it.
 
 ```

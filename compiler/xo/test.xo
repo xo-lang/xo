@@ -21,6 +21,7 @@
 use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/hostpath
 use std/crypto
+use std/proctree
 
 /// A test of the binary (internal/build TestInfo).
 struct TestInfo {
@@ -212,9 +213,11 @@ struct TestOpts {
   /// passing cases' testing.Gen.expect answers is checked against the
   /// test's Go reference program (testref.xo)
   fuzz_ref: Bool = false
-  /// --timeout: the real time a test (a property case, a replay) may
-  /// take before the harness kills its process (std/rt's -timeout,
-  /// 60 s); 0 for no limit.
+  /// --timeout: the CPU time a test (a property case, a replay) may use
+  /// before the harness kills its process (std/rt's -timeout, 60 s), or
+  /// WALL_CAP times it of real time for a process that waits without
+  /// using CPU (task #2153; real time where its CPU time cannot be
+  /// read); 0 for no limit.
   timeout: Duration = 60s
   /// --max-mem (task #1188, decision 0349's addendum): the XO_MAX_MEM of
   /// each test process, "" for XO_MAX_MEM's own value when it is set and
@@ -683,19 +686,28 @@ fn hex4(n: Int) -> Str {
 /// (NAME=value words), in the test's module directory.
 fn run_test_env(os: Os, bin: Str, limit: Duration, t: TestInfo, s: Int, env: List[Str]) -> (Outcome, PropCase) {
   let words = ["XO_TEST=${t.index}", "XO_TEST_SEED=${s}"] + env
-  let r = run_proc(os.proc, test_cmd(os, bin, t.dir, words), limit)
+  let r = run_proc(os.proc, os.clock, test_cmd(os, bin, t.dir, words), limit)
   if !r.failed.is_empty() {
     return (Outcome{status: "fail", msg: r.failed}, PropCase{})
   }
   let (o, pc) = parse_run(r.out, r.err, r.code)
   if r.timed_out {
-    return (Outcome{status: "fail", msg: timeout_msg(limit) + dump_part(r.err), logs: o.logs}, pc)
+    return (Outcome{status: "fail", msg: timeout_msg(limit, r.timed_by) + dump_part(r.err), logs: o.logs}, pc)
   }
   (o, pc)
 }
 
-/// A timed out run's message (std/rt's runOneTest).
-fn timeout_msg(limit: Duration) -> Str { "the test did not finish within ${limit} of real time" }
+/// A timed out run's message (std/rt's runOneTest), by the watchdog's
+/// verdict (watch_verdict): the measure that ran out.
+fn timeout_msg(limit: Duration, by: Int) -> Str {
+  if by == WATCH_CPU {
+    return "the test did not finish within ${limit} of CPU time"
+  }
+  if by == WATCH_WALL_CAP {
+    return "the test did not finish within ${limit * WALL_CAP} of real time (${WALL_CAP} times the ${limit} limit), using under ${limit} of CPU time: it waited rather than worked"
+  }
+  "the test did not finish within ${limit} of real time"
+}
 
 /// The task tree a timed out test binary wrote to its standard error when
 /// the watchdog sent it SIGQUIT (task #363: where each task waits), after
@@ -712,34 +724,104 @@ fn dump_part(err: Str) -> Str {
   "\nxo dump: pid ${trim_nl(body)}"
 }
 
-/// Kills child when limit passes with no event on ev (a run that began
-/// and did not end in time; killed is set then); returns when ev closes.
-/// No polling: a run that ends costs no wait (a 20 ms poll here made each
-/// shrinking replay 20 ms slower, 2026-10-15).
-fn watchdog(ev: Chan[Int], limit: Duration, killed: Atomic[Int], child: Child, quit: (Proc, Chan[Int])?) uses (clock, proc) {
+/// How often the watchdog reads a test process's CPU time (task #2153).
+const WATCH_TICK: Duration = 200ms
+/// A run that waits without using CPU (a deadlock, a read that never
+/// returns) is killed after this many times its limit of real time.
+const WALL_CAP: Int = 10
+/// watch_verdict's answers: keep the run, or kill it because it used
+/// more than its limit of CPU time, because it went on for WALL_CAP
+/// times its limit of real time, or (its CPU time unreadable) because
+/// it went on for its limit of real time.
+const WATCH_KEEP: Int = 0
+const WATCH_CPU: Int = 1
+const WATCH_WALL_CAP: Int = 2
+const WATCH_WALL: Int = 3
+
+/// The watchdog's verdict on a run that has used cpu of CPU time
+/// (None: it cannot be read) over wall of real time (task #2153). A run
+/// is judged by the CPU it used, so a test starved by a loaded host is
+/// not killed while a slow one still is; real time ends only a run that
+/// waits, or one whose CPU time cannot be read, as before.
+fn watch_verdict(cpu: Duration?, wall: Duration, limit: Duration) -> Int {
+  match cpu {
+    Some(c) => {
+      if c > limit {
+        return WATCH_CPU
+      }
+      if wall >= limit * WALL_CAP {
+        return WATCH_WALL_CAP
+      }
+      WATCH_KEEP
+    }
+    None => if wall >= limit { WATCH_WALL } else { WATCH_KEEP }
+  }
+}
+
+/// pid's CPU time, user and system, or None where it cannot be read.
+fn cpu_of(p: Proc, pid: Int) -> Duration? uses proc {
+  match proctree.stats(p, pid) {
+    Ok(st) => {
+      match (st.user_cpu, st.system_cpu) {
+        (Some(u), Some(k)) => Some(u + k)
+        _ => None
+      }
+    }
+    Err(_) => None
+  }
+}
+
+/// Kills child when a run in it uses more than limit of CPU time, or
+/// goes on too long (watch_verdict), with killed set to the verdict; a
+/// run starts with the process and again at each event on ev, and the
+/// watchdog returns when ev closes. It reads the CPU time every
+/// WATCH_TICK, but a run that ends costs no wait: ev's close ends the
+/// select at once (a 20 ms poll for the end made each shrinking replay
+/// 20 ms slower, 2026-10-15).
+fn watchdog(ev: Chan[Int], limit: Duration, killed: Atomic[Int], child: Child, quit: (Proc, Chan[Int])?, p: Proc, ck: Clock) uses (clock, proc) {
+  let pid = child.pid()
+  // a run's CPU time counts from the reading at its start
+  var start = ck.now()
+  var base = cpu_of(p, pid)
   var open = true
   while open {
     select {
       e = ev.recv() => {
         if e.is_none() {
           open = false
+        } else {
+          start = ck.now()
+          base = cpu_of(p, pid)
         }
       }
-      after limit => {
-        killed.set(1)
-        // the task tree first (task #363): SIGQUIT makes a test binary
-        // write it to its standard error, and the reader says when its
-        // end (or the stream's) came, at most 2 s
-        if let Some((p, dumped)) = quit {
-          if p.kill(child.pid(), "QUIT").is_ok() {
-            select {
-              _d = dumped.recv() => {}
-              after 2s => {}
+      after WATCH_TICK => {
+        let now = cpu_of(p, pid)
+        if base.is_none() {
+          // no reading at the start (the process not yet listed): the
+          // run's CPU time counts from the first one
+          base = now
+        }
+        let used = match (base, now) {
+          (Some(b), Some(n)) => Some(n - b)
+          _ => None
+        }
+        let v = watch_verdict(used, ck.since(start), limit)
+        if v != WATCH_KEEP {
+          killed.set(v)
+          // the task tree first (task #363): SIGQUIT makes a test binary
+          // write it to its standard error, and the reader says when its
+          // end (or the stream's) came, at most 2 s
+          if let Some((qp, dumped)) = quit {
+            if qp.kill(pid, "QUIT").is_ok() {
+              select {
+                _d = dumped.recv() => {}
+                after 2s => {}
+              }
             }
           }
+          child.kill()
+          open = false
         }
-        child.kill()
-        open = false
       }
     }
   }
@@ -752,14 +834,17 @@ struct Ran {
   err: Str = ""
   code: Int = 0
   timed_out: Bool = false
+  /// the watchdog's verdict when it killed the process (watch_verdict)
+  timed_by: Int = 0
   failed: Str = ""
 }
 
 /// Runs c to its end, reading both streams as they come; with a limit
-/// (not 0) a watchdog kills the process when a run in it takes longer:
+/// (not 0) a watchdog kills the process when a run in it uses more CPU
+/// time, or waits too long (watch_verdict):
 /// a run starts with the process and again at each XO-TEST-BEGIN line
 /// of a batch. Only the child this call started is killed.
-fn run_proc(p: Proc, c: Cmd, limit: Duration) -> Ran uses (proc, clock) {
+fn run_proc(p: Proc, ck: Clock, c: Cmd, limit: Duration) -> Ran uses (proc, clock) {
   let child = match c.spawn() {
     Ok(ch) => ch
     Err(e) => return Ran{failed: "${e}"}
@@ -816,13 +901,13 @@ fn run_proc(p: Proc, c: Cmd, limit: Duration) -> Ran uses (proc, clock) {
       b.freeze()
     })
     if limit > 0s {
-      s.spawn(fn() { watchdog(ev, limit, killed, child, Some((p, dumped))) })
+      s.spawn(fn() { watchdog(ev, limit, killed, child, Some((p, dumped)), p, ck) })
     }
     (to.await, te.await)
   }
   // xo:allow XO0903 a child that cannot be waited for fails its test (exit 1)
   let code = child.wait().ok() ?? 1
-  Ran{out: out.to_str() ?? "", err: err.to_str() ?? "", code: code, timed_out: killed.get() != 0}
+  Ran{out: out.to_str() ?? "", err: err.to_str() ?? "", code: code, timed_out: killed.get() != 0, timed_by: killed.get()}
 }
 
 /// The outcome of a run from what its process wrote and its status
@@ -1020,7 +1105,7 @@ fn run_chunk(os: Os, bin: Str, limit: Duration, runs: List[Run], o: TestOpts) ->
       i = j
       continue
     }
-    let (segs, ended, code, timed_out, dump) = run_batch(os, bin, limit, batch, prof_words(o))
+    let (segs, ended, code, timed_by, dump) = run_batch(os, bin, limit, batch, prof_words(o))
     // the runs that ended in the process
     var n = 0
     while n < segs.len() && ended[n] {
@@ -1031,12 +1116,12 @@ fn run_chunk(os: Os, bin: Str, limit: Duration, runs: List[Run], o: TestOpts) ->
       }
       n += 1
     }
-    if n < segs.len() && timed_out {
+    if n < segs.len() && timed_by != 0 {
       // run n did not finish in time and its process was killed: it
       // fails as alone (std/rt's runOneTest), without running again
       let r = batch[n]
       let (so, spc) = parse_run(segs[n], "", 1)
-      let to = Outcome{status: "fail", msg: timeout_msg(limit) + dump, logs: so.logs}
+      let to = Outcome{status: "fail", msg: timeout_msg(limit, timed_by) + dump, logs: so.logs}
       if r.case < 0 {
         out[r.k] = to
       } else {
@@ -1086,7 +1171,7 @@ fn run_chunk(os: Os, bin: Str, limit: Duration, runs: List[Run], o: TestOpts) ->
 /// Runs batch in one process (XO_TEST_BATCH): the output lines of each
 /// run that began, whether it ended, the process's status, and whether
 /// its last run timed out, with the task tree it wrote then (task #363).
-fn run_batch(os: Os, bin: Str, limit: Duration, batch: List[Run], pw: List[Str]) -> (List[Str], List[Bool], Int, Bool, Str) {
+fn run_batch(os: Os, bin: Str, limit: Duration, batch: List[Run], pw: List[Str]) -> (List[Str], List[Bool], Int, Int, Str) {
   var parts: List[Str] = []
   var i = 0
   while i < batch.len() {
@@ -1108,9 +1193,9 @@ fn run_batch(os: Os, bin: Str, limit: Duration, batch: List[Run], pw: List[Str])
   let words = ["XO_TEST=${first.t.index}", "XO_TEST_SEED=${first.seed}", "XO_TEST_BATCH=${parts.join(",")}"] + pw
   var segs: List[Str] = []
   var ended: List[Bool] = []
-  let r = run_proc(os.proc, test_cmd(os, bin, first.t.dir, words), limit)
+  let r = run_proc(os.proc, os.clock, test_cmd(os, bin, first.t.dir, words), limit)
   if !r.failed.is_empty() {
-    return (segs, ended, 1, false, "")
+    return (segs, ended, 1, 0, "")
   }
   var lines: List[Str] = []
   var open = false
@@ -1134,7 +1219,7 @@ fn run_batch(os: Os, bin: Str, limit: Duration, batch: List[Run], pw: List[Str])
   if open {
     segs[segs.len() - 1] = lines.join("\n")
   }
-  (segs, ended, r.code, r.timed_out, if r.timed_out { dump_part(r.err) } else { "" })
+  (segs, ended, r.code, r.timed_by, if r.timed_out { dump_part(r.err) } else { "" })
 }
 
 /// Case c of property test t run alone (run_property's step): the test's
@@ -1826,7 +1911,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
       (ls, b, e)
     })
     if limit > 0s {
-      sc.spawn(fn() { watchdog(ev, limit, killed, c, None) })
+      sc.spawn(fn() { watchdog(ev, limit, killed, c, None, os.proc, os.clock) })
     }
     rd.await
   }
@@ -1836,7 +1921,7 @@ fn serve_fields(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, field
     // binary is gone
     c.wait().ignore_err("the killed server's status is not the replay's")
     let (o, pc) = parse_run(out, "", 1)
-    return (Outcome{status: "fail", msg: timeout_msg(limit), logs: o.logs}, pc, Server{starts: s.starts})
+    return (Outcome{status: "fail", msg: timeout_msg(limit, killed.get()), logs: o.logs}, pc, Server{starts: s.starts})
   }
   if ended {
     s.runs += 1

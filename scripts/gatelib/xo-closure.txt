@@ -23,6 +23,7 @@ std/mime.xo
 std/multipart.xo
 std/netip.xo
 std/prelude.xo
+std/proctree.xo
 std/protoparse.xo
 std/regexp.xo
 std/task.xo

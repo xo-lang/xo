@@ -1,0 +1,33 @@
+// The test watchdog's verdict (test.xo watch_verdict, task #2153): a run
+// is judged by the CPU time it used, so a starved test on a loaded host
+// is kept while a slow one is killed; real time ends a run that waits
+// (WALL_CAP times the limit) or one whose CPU time cannot be read.
+
+test "a run is killed by its CPU time, not its real time" {
+  // starved: 50 s of real time on a 1 m limit, 5 s of CPU: kept
+  expect(watch_verdict(Some(5s), 50s, 60s)) == WATCH_KEEP
+  // starved past the old wall limit: 3 m of real time, 20 s of CPU
+  expect(watch_verdict(Some(20s), 180s, 60s)) == WATCH_KEEP
+  // slow: more CPU than the limit
+  expect(watch_verdict(Some(61s), 61s, 60s)) == WATCH_CPU
+  expect(watch_verdict(Some(61s), 300s, 60s)) == WATCH_CPU
+  // exactly the limit is still in
+  expect(watch_verdict(Some(60s), 60s, 60s)) == WATCH_KEEP
+}
+
+test "a run that waits is ended by the wall cap" {
+  expect(watch_verdict(Some(1s), 599s, 60s)) == WATCH_KEEP
+  expect(watch_verdict(Some(1s), 600s, 60s)) == WATCH_WALL_CAP
+  expect(watch_verdict(Some(0s), 10s, 1s)) == WATCH_WALL_CAP
+}
+
+test "a run whose CPU time cannot be read keeps the real time limit" {
+  expect(watch_verdict(None, 59s, 60s)) == WATCH_KEEP
+  expect(watch_verdict(None, 60s, 60s)) == WATCH_WALL
+}
+
+test "a timed out run's message names the measure that ran out" {
+  expect(timeout_msg(60s, WATCH_CPU)) == "the test did not finish within 1m0s of CPU time"
+  expect(timeout_msg(60s, WATCH_WALL)) == "the test did not finish within 1m0s of real time"
+  expect(timeout_msg(1s, WATCH_WALL_CAP).starts_with("the test did not finish within 10s of real time (10 times the 1s limit)")) == true
+}

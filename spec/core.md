@@ -3982,11 +3982,15 @@ test "retries after 503" {
   run of a binary that links no C binding may be replayed
   from the cache with ` (cached)` on its summary line, and `--count=1`
   or XO_TEST_CACHE=off runs the tests (decision 0439).
-- Each test, and each case and shrinking step of a property test, may run
-  for `xo test --timeout=D` of real time (default 60s; 0 for no limit).
-  One that does not finish fails with `the test did not finish within D of
-  real time` and its log records, and the next test runs; on the native
-  backends the harness kills the test's process (decision 0235). Each
+- Each test, and each case and shrinking step of a property test, may use
+  `xo test --timeout=D` of CPU time (default 60s; 0 for no limit), and
+  may wait for 10 times D of real time (a test that waits without working:
+  a deadlock, a read that never returns); where the harness cannot read
+  the process's CPU time the limit is D of real time. One that does not
+  finish fails with `the test did not finish within D of CPU time` (or
+  of real time, naming the measure) and its log records, and the next
+  test runs (decision 0235's 2026-12-13 addendum, task #2153); on the
+  native backends the harness kills the test's process (decision 0235). Each
   test process runs under a memory budget (decision 0782, extending
   0349's XO_MAX_MEM): `xo test --max-mem=SIZE` (bytes, or a number with
   `K`, `M`, `G`; `0` or `off` for none), else XO_MAX_MEM as set, else

@@ -485,7 +485,7 @@ func TestNoGCTimeout(t *testing.T) {
 	pid := regexp.MustCompile(`xo dump: pid [0-9]+`)
 	goCode, goOut := xoTest(t, "-v", "--timeout=2s", dir)
 	goOut = pid.ReplaceAllString(goOut, "xo dump: pid N")
-	for _, want := range []string{"--- PASS: before\n", "--- FAIL: spins (", "    the test did not finish within 2s of real time\n", "      2026-01-01T00:00:00Z INFO about to spin\n", "--- PASS: after\n", "FAIL: 2 passed, 1 failed, 0 skipped\n"} {
+	for _, want := range []string{"--- PASS: before\n", "--- FAIL: spins (", "    the test did not finish within 2s of CPU time\n", "      2026-01-01T00:00:00Z INFO about to spin\n", "--- PASS: after\n", "FAIL: 2 passed, 1 failed, 0 skipped\n"} {
 		if goCode != 1 || !strings.Contains(goOut, want) {
 			t.Fatalf("go backend: exit %d, no %q in\n%s", goCode, want, goOut)
 		}
@@ -515,7 +515,9 @@ func TestNoGCTimeout(t *testing.T) {
 }
 
 // TestNoGCTimeoutDump runs testdata/nogc/hangtask, whose second test's
-// task waits on a receive forever, with `--timeout=2s`: on the native
+// task waits on a receive forever while another spins, with
+// `--timeout=2s` (the spinning task uses the CPU, so the CPU limit ends
+// it, task #2153): on the native
 // backends, in batches and one process per test, the failure carries the
 // task tree the test binary wrote on the watchdog's SIGQUIT (task #363),
 // with the line where the task waits.
@@ -540,7 +542,7 @@ func TestNoGCTimeoutDump(t *testing.T) {
 			if be == "llvm" && runtime.GOOS == "darwin" {
 				at = ""
 			}
-			for _, want := range []string{"--- PASS: before\n", "--- FAIL: waits (", "    the test did not finish within 2s of real time\n    xo dump: pid ", "        task 2 (spawned at hangtask_test.xo:8): blocked in receive" + at, "FAIL: 1 passed, 1 failed, 0 skipped\n"} {
+			for _, want := range []string{"--- PASS: before\n", "--- FAIL: waits (", "    the test did not finish within 2s of CPU time\n    xo dump: pid ", "        task 2 (spawned at hangtask_test.xo:8): blocked in receive" + at, "FAIL: 1 passed, 1 failed, 0 skipped\n"} {
 				if code != 1 || !strings.Contains(out, want) {
 					t.Errorf("%s (XO_TEST_BATCH=%s): exit %d, no %q in\n%s", be, batch, code, want, out)
 				}

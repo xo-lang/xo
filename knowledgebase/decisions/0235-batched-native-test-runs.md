@@ -92,6 +92,22 @@ capability, and each case of the property tests among them, in batches:
   covers all its runs, so TestNoGCTestLeaks runs every passing test of
   its packages in one batched process too and requires 0 live.
 
+- **Time limit by CPU time** (addendum 2026-12-13, task #2153, from
+  ds-1's #2131 proposal; lead 2026-12-13). Load flakes came from the
+  real time limit under oversubscription: brotli's quality 11 test and a
+  writer property case (2.6 s and about 1 s alone) were killed at 1m0s on
+  hosts 3 and 4 in a loaded gate. The watchdog now reads the test
+  process's CPU time (user plus system, std/proctree's stats: Linux
+  /proc, macOS proc_pidinfo, FreeBSD sysctl, Windows) every 200 ms and
+  kills a run that used more than D since its start (the run's reading
+  at its start, as the real time timer reset before); a run that waits
+  without using CPU is killed after 10 times D of real time, and where
+  the CPU time cannot be read the limit stays D of real time. The
+  message names the measure (`... within D of CPU time`). The harness
+  uses the existing std/proctree API, not a new prelude one; it joins
+  xo's closure. A run that ends costs no wait: the stream's end ends the
+  watchdog's select at once.
+
 ## Consequences
 
 - The harness output (the report, `-v`, `--json`, XO-TEST-FAIL,

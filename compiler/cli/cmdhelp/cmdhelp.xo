@@ -416,9 +416,9 @@ deterministic scheduler. --run selects the tests whose name contains
 text, or one of several texts separated by `|`; --cases sets the cases per property test and fuzzed function
 (default 100); --explore=N runs each test under N schedules; --real
 gives tests real capabilities for their declared effects; --timeout
-is the real time each test (each property case) may take, 60s by
-default, 0 for no limit: a test past it fails and, natively, its
-process is killed. Shrunk contract failures are written to the
+is the CPU time each test (each property case) may use, 60s by
+default, 0 for no limit, with 10 times it of real time for a test that
+waits: a test past either fails and, natively, its process is killed. Shrunk contract failures are written to the
 module's regressions_test.xo. --profile=cpu (heap, cpu,heap) samples
 each test process (not property cases) into xo-cpu-<pid>.pprof
 (xo-heap-<pid>.pprof) and .txt in the working directory; go tool pprof
