@@ -274,3 +274,27 @@ test "a new function leaves every other function in its split module (task #1570
   }
   expect(moved) == []
 }
+
+test "the core count honors a cgroup v2 CPU quota (task #2131)" {
+  // host 3's container: /sys showed 20 cores out of the Mac's 30 while
+  // cpu.max gave it 12 CPUs, and xo test and stdtest started jobs for 20
+  expect(cgroup_cpus_of("1200000 100000\n")) == 12
+  // a fraction rounds up and Go 1.25's floor of 2 holds
+  expect(cgroup_cpus_of("150000 100000")) == 2
+  expect(cgroup_cpus_of("50000 100000")) == 2
+  expect(cgroup_cpus_of("250000 100000")) == 3
+  // no limit: "max", no file (empty text), a malformed or partial line
+  expect(cgroup_cpus_of("max 100000")) == 0
+  expect(cgroup_cpus_of("")) == 0
+  expect(cgroup_cpus_of("  \n")) == 0
+  expect(cgroup_cpus_of("1200000")) == 0
+  expect(cgroup_cpus_of("abc 100000")) == 0
+  expect(cgroup_cpus_of("1200000 0")) == 0
+  expect(cgroup_cpus_of("0 100000")) == 0
+  // the quota caps the core count, never raises it, and 0 caps nothing
+  expect(quota_capped(20, 12)) == 12
+  expect(quota_capped(8, 12)) == 8
+  expect(quota_capped(20, 0)) == 20
+  expect(quota_capped(0, 12)) == 12
+  expect(quota_capped(0, 0)) == 0
+}

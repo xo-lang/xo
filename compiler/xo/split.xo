@@ -152,12 +152,40 @@ fn ncpu(os: Os) -> Int {
   1
 }
 
+/// A cgroup v2 cpu.max text ("QUOTA PERIOD", or "max PERIOD" for no
+/// limit) as the CPUs of its quota: quota over period, rounded up and at
+/// least 2, as Go 1.25 sets GOMAXPROCS from it. 0 when it names no limit
+/// ("max", an empty or malformed text, or a period of 0).
+fn cgroup_cpus_of(text: Str) -> Int {
+  let f = text.trim().fields()
+  if f.len() != 2 || f[0] == "max" {
+    return 0
+  }
+  let q = Int.parse(f[0]) ?? 0
+  let p = Int.parse(f[1]) ?? 0
+  if q <= 0 || p <= 0 {
+    return 0
+  }
+  ((q + p - 1) / p).max(2)
+}
+
+/// cores, capped by a cgroup CPU quota (0: no quota).
+fn quota_capped(cores: Int, quota: Int) -> Int {
+  if quota > 0 && (cores == 0 || quota < cores) {
+    return quota
+  }
+  cores
+}
+
 /// The physical cores (decision 0220: parallel jobs by cores, not
 /// hardware threads): on Linux the distinct (core, package) pairs of the
 /// online CPUs' sysfs topology, else sysctl hw.physicalcpu, else the
 /// distinct (core, socket) pairs of lscpu, else ncpu. emit_jobs asks on
 /// every call: on Linux it spawned sysctl (which fails there) and lscpu
-/// each time, several times a build (2026-10-30).
+/// each time, several times a build (2026-10-30). A cgroup v2 CPU quota
+/// caps it on Linux (task #2131: a container's sysfs shows the machine's
+/// 20 cores while cpu.max gave it 12, and xo test and the build started
+/// jobs for 20).
 fn ncores(os: Os) -> Int {
   // the WASI build starts no process (decision 0405): one worker
   if target.os == TargetOs.Wasi {
@@ -170,7 +198,8 @@ fn ncores(os: Os) -> Int {
     }
   }
   if target.os == TargetOs.Linux {
-    let n = sysfs_cores(os)
+    let quota = cgroup_cpus_of(os.fs.read_text("/sys/fs/cgroup/cpu.max").ok() ?? "")
+    let n = quota_capped(sysfs_cores(os), quota)
     if n > 0 {
       return n
     }
