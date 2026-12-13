@@ -698,6 +698,8 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 	// its own work and cache directories: beside the other tests
 	// (lead, 2026-10-26: run alone, it was the full tier's serial time)
 	t.Parallel()
+	// the shared cache, kept once at the first mismatch (task #1992)
+	var cacheKept sync.Once
 	if !native() {
 		t.Skip("the host is not arm64")
 	}
@@ -889,7 +891,7 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 					}
 					off2 := again("XO_BACKEND_CACHE=off")
 					on2 := again("XO_BACKEND_CACHE=on")
-					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", sh, k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off), off2, on2)
+					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", sh, k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off)+keepWarmCache(&cacheKept, "fcache-cache", filepath.Join(work, "cache")), off2, on2)
 				}
 			}
 		})

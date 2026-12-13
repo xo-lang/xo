@@ -1,13 +1,19 @@
 package arm64
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"debug/elf"
 	"debug/macho"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -118,6 +124,92 @@ func keepWarmDiff(name string, warm, cold []byte) string {
 		return ""
 	}
 	return "; both kept in " + d
+}
+
+// keepWarmCache keeps the shared cache dir as NAME.tar.gz under
+// $XO_WARMSEQ_KEEP, once per *once (task #1992: GitHub runners hit a
+// cached build that differs from the cache-off one, deterministically
+// from what the cache held, which the offload hosts never reproduced;
+// the cache lets `XO_BACKEND_CACHE_DIR` rebuilds bisect its layers).
+func keepWarmCache(once *sync.Once, name, dir string) string {
+	k := os.Getenv("XO_WARMSEQ_KEEP")
+	if k == "" {
+		return ""
+	}
+	msg := ""
+	once.Do(func() {
+		out := filepath.Join(k, name+".tar.gz")
+		if err := tarDir(dir, out); err != nil {
+			msg = "; the cache was not kept: " + err.Error()
+			return
+		}
+		msg = "; the shared cache kept in " + out
+	})
+	return msg
+}
+
+// tarDir writes dir's regular files into a gzipped tar at out, with paths
+// relative to dir; a file that goes away while it walks is skipped.
+func tarDir(dir, out string) error {
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	zw := gzip.NewWriter(f)
+	tw := tar.NewWriter(zw)
+	werr := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || !e.Type().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(b))}); err != nil {
+			return err
+		}
+		_, err = tw.Write(b)
+		return err
+	})
+	for _, c := range []io.Closer{tw, zw, f} {
+		if err := c.Close(); err != nil && werr == nil {
+			werr = err
+		}
+	}
+	return werr
+}
+
+func TestKeepWarmCache(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "fe", "ab"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "fe", "ab", "entry"), []byte("body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keep := t.TempDir()
+	t.Setenv("XO_WARMSEQ_KEEP", keep)
+	var once sync.Once
+	if m := keepWarmCache(&once, "c", src); !strings.Contains(m, "kept in") {
+		t.Fatalf("first keep: %q", m)
+	}
+	if m := keepWarmCache(&once, "c", src); m != "" {
+		t.Errorf("second keep: %q, want nothing (once)", m)
+	}
+	f, err := os.Open(filepath.Join(keep, "c.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := tar.NewReader(zr).Next()
+	if err != nil || h.Name != "fe/ab/entry" || h.Size != 4 {
+		t.Errorf("tar's first file: %+v %v", h, err)
+	}
 }
 
 func TestWarmDiff(t *testing.T) {
