@@ -907,7 +907,14 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 							}
 						}
 					}
-					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s", sh, k, filepath.Base(d), warmDiff(on, off), keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off)+keepWarmCache(&cacheKept, "fcache-cache", filepath.Join(work, "cache")), off2, on2)
+					// and a verify build on the same shared cache, last (it may rewrite
+					// entries): every layer
+					// recomputed, the one whose entry differs named (task
+					// #1992: the cached body's landing pads are ordered
+					// differently; which layer handed it over)
+					kept := keepWarmDiff("fcache-order"+strconv.Itoa(k)+"-"+filepath.Base(d), on, off) + keepWarmCache(&cacheKept, "fcache-cache", filepath.Join(work, "cache"))
+					ver := again("XO_BACKEND_CACHE=verify")
+					t.Errorf("%sorder %d, %s: the build through the shared cache differs from the build with XO_BACKEND_CACHE=off: %s%s; a second cache-off build: %s; a second cached build: %s; a verify build: %s", sh, k, filepath.Base(d), warmDiff(on, off), kept, off2, on2, ver)
 				}
 			}
 		})
