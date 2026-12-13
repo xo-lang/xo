@@ -2255,6 +2255,9 @@ lead's exception). Last verified: 2026-12-12
   origin/main on the host, streams gate.sh's lines and each failed step's log, keeps the output in
   `~/xo-lead/notes/NAME/gate-*.log` on a failure, and ends with the PUSHQ_RAN value to give pushq.sh
   --gated; its exit status is the gate's. A step that needs the Mac (darwin output) still runs there.
+  pushq --gated refuses a change whose last gate ended other than 0, except a cancelled one (rc 130)
+  after a passing gate of the same change: that pass stands, so stopping a redundant queued gate
+  needs no rerun (task #2154).
   Last verified: 2026-11-07.
   A failed step's whole log (the stream shows its last 60 lines) is copied back to
   `~/xo-lead/agents/offgate-NAME-STEP.log.gz` (NAME is the worktree and short HEAD), and the run's last lines
