@@ -3862,6 +3862,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
       }
       g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))])])
     }
+    "rt.mem_load_ord" | "rt.mem_store_ord" => g.mem_ord(v)
     "rt.mem_store" => {
       let (w, _) = g.const_int(g.f.arg(x.args, 3))
       let (off, oc) = g.const_int(g.f.arg(x.args, 1))
@@ -4993,6 +4994,40 @@ fn (var g: G) atomic_def_cl(text: Str, us: List[Int], cl: List[Int]) -> Int {
   let i = g.blocks[b].insts.len() - 1
   g.blocks[b].insts[i].clobbers = cl
   d
+}
+
+/// rt.mem_load_ord and rt.mem_store_ord (decision 0817, MutBytes): the
+/// address a + off in a register, then one access of the width: ldar,
+/// ldarb or ldarh for an acquire load, ldr, ldrb or ldrh for a relaxed
+/// one, stlr, stlrb or stlrh for a release store, str, strb or strh for
+/// a relaxed one. Each is kept where the program has it (atomic_def's
+/// IF_KEEP, a store's clobber): no load or store moves across it here,
+/// and a polling loop reads the memory each time. x86.xo writes the
+/// loads as movz or mov and a release store as mov or xchg (TSO); rv.xo
+/// puts fences around the access.
+fn (var g: G) mem_ord(v: Int) {
+  let x = g.f.values[v]
+  let load = g.f.name_is(x, "rt.mem_load_ord")
+  let (w, _) = g.const_int(g.f.arg(x.args, if load { 2 } else { 3 }))
+  let (o, _) = g.const_int(g.f.arg(x.args, x.args.len() - 1))
+  let (off, oc) = g.const_int(g.f.arg(x.args, 1))
+  let base = g.real(g.word(g.f.arg(x.args, 0)))
+  let a = if oc && off == 0 { base } else { g.def1(false, "add $d0, $u0, $u1", [base, g.real(g.word(g.f.arg(x.args, 1)))]) }
+  let sfx = match w {
+    1 => "b"
+    2 => "h"
+    _ => ""
+  }
+  if load {
+    let ins = if o == 0 { "ldr" } else { "ldar" }
+    let r = if w == 8 { "$d0" } else { "$wd0" }
+    g.atomic_result(v, g.atomic_def("${ins}${sfx} ${r}, [$u0]", [a]))
+    return
+  }
+  let ins = if o == 0 { "str" } else { "stlr" }
+  let r = if w == 8 { "$u0" } else { "$wu0" }
+  g.store("${ins}${sfx} ${r}, [$u1]", [g.word(g.f.arg(x.args, 2)), a])
+  g.set(v, [])
 }
 
 /// Sets v, an Int or a Bool (a Bool cell holds 0 or 1), to register r.

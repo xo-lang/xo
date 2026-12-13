@@ -1,0 +1,59 @@
+// MutBytes atomics (decision 0817) across two tasks: a producer fills
+// the slots of a 64 slot ring with relaxed stores and publishes each by
+// a release store of the head; the consumer reads the head with an
+// acquire load, the slot with a relaxed one, and frees it by a release
+// store of the tail, which the producer reads with an acquire load. A
+// slot read before its contents (a missing acquire or release, or the
+// compiler moving the plain access across one) shows as a wrong value.
+use c "ring.h" link "ring.c"
+
+const N = 50000
+const SLOTS = 64
+
+fn produce(w: MutBytes, clock: Clock) {
+  var spins = 0
+  for i in 0..N {
+    while i - w.load_acquire_u32(8) >= SLOTS {
+      spins += 1
+      if spins % 256 == 0 {
+        clock.sleep(1ms)
+      }
+    }
+    let v = UInt64.from_bits((i * 1000003 + 7) * 0x10000)
+    w.store_relaxed_u64(64 + 8 * (i % SLOTS), v)
+    w.store_release_u32(0, i + 1)
+  }
+}
+
+fn consume(w: MutBytes, clock: Clock) -> Int {
+  var bad = 0
+  var spins = 0
+  for i in 0..N {
+    while w.load_acquire_u32(0) <= i {
+      spins += 1
+      if spins % 256 == 0 {
+        clock.sleep(1ms)
+      }
+    }
+    let v = w.load_relaxed_u64(64 + 8 * (i % SLOTS))
+    if v.to_bits() != (i * 1000003 + 7) * 0x10000 {
+      bad += 1
+    }
+    w.store_release_u32(8, i + 1)
+  }
+  bad
+}
+
+fn main(os: Os) {
+  let res = Chan[Int].new(1)
+  let clock = os.clock
+  scope s {
+    s.spawn(fn() {
+      produce(ring.ring_get(), clock)
+    })
+    s.spawn(fn() {
+      res.send(consume(ring.ring_get(), clock))
+    })
+  }
+  os.stdio.println("bad ${res.recv() ?? -1}")
+}

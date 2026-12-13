@@ -4574,6 +4574,7 @@ Faults (8) that have a stable code print it in their message:
 | `XO-F008` | shielded code under a resource budget ran past twice a ceiling (std.md 7, decision 0173) |
 | `XO-F009` | a constant read during its own initialization, through a function its initializer calls (core 3.1, decision 0332) |
 | `XO-F010` | `Mutex.with` or `with_read` on a mutex poisoned by a fault inside an earlier `with`, until `reset` (5.4, decision 0482) |
+| `XO-F011` | a `MutBytes` atomic load or store whose address is not a multiple of its width (std.md, decision 0817) |
 
 ### 10.7 Deprecation markers
 

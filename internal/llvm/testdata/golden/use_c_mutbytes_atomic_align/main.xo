@@ -1,0 +1,13 @@
+// MutBytes atomics (decision 0817): an access whose address is not a
+// multiple of its width faults with XO-F011 rather than splitting into
+// two (a split access is not atomic). A u8 needs no alignment, and an
+// access past the window's end is the bounds fault first.
+use c "atc.h" link "atc.c"
+
+fn main(os: Os) {
+  let w = atc.atc_get(1, 16)
+  w.store_release_u8(0, 5)
+  os.stdio.println("u8 ${w.load_acquire_u8(0)}")
+  os.stdio.println("u16 at 1 ${w.load_acquire_u16(1)}")
+  os.stdio.println("u32 at 0 ${w.load_acquire_u32(0)}")
+}

@@ -2042,6 +2042,18 @@ fn (var b: Builder) raw_intrinsic(name: Str, vs: List[Int]) -> (Int, Bool) {
       return (b.undef(b.int_t()), true)
     }
   }
+  if name is "mem_load_ord" | "mem_store_ord" {
+    // decision 0817: the width and the order are constants (one
+    // instruction each), relaxed or acquire for a load, relaxed or
+    // release for a store
+    let (w, ok) = b.const_word(vs[vs.len() - 2])
+    let (o, ok2) = b.const_word(vs[vs.len() - 1])
+    let ords = if name == "mem_load_ord" { [0, 1] } else { [0, 2] }
+    if !ok || !(w is 1 | 2 | 4 | 8) || !ok2 || !ords.contains(o) {
+      b.unsupported("`rt.${name}` of a width that is not a constant 1, 2, 4, or 8, or an order that is not a constant ${ords}")
+      return (b.undef(b.int_t()), true)
+    }
+  }
   if name is "mem_load" | "mem_store" {
     let (w, ok) = b.const_word(vs[vs.len() - 1])
     if !ok || !(w is 1 | 2 | 4 | 8) {

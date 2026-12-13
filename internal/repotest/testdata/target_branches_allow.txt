@@ -6,6 +6,22 @@
 
 # wasm lane gaps
 std/native/llrt/proclist.xo list wasi/wasm32 # no processes in a WASI world: proctree is wasm_unsupported (#740)
+std/native/prelude.xo mutbytes_load_acquire_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_acquire_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_acquire_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_acquire_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_relaxed_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_relaxed_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_relaxed_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_load_relaxed_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_release_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_release_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_release_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_release_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_relaxed_u8 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_relaxed_u16 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_relaxed_u32 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
+std/native/prelude.xo mutbytes_store_relaxed_u64 wasi/wasm32 # no MutBytes exists on wasm (only a `use c` binding makes one, and C calls are wasm limits): the fault only stops a build that names it (#2103)
 
 
 # windows lane gaps

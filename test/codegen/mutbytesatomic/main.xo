@@ -1,0 +1,150 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): MutBytes atomics
+// (decision 0817) are one instruction each after the window's bounds and
+// alignment compares, with no call on the path that does not fault:
+// ldar/stlr in their widths on arm64, plain moves on amd64 (TSO),
+// `load atomic`/`store atomic` in LLVM. And the ordering holds in the
+// compiler too: a plain store written before a release store stays
+// before it, a plain load written after an acquire load stays after it.
+use c "atc.h" link "atc.c"
+
+fn acq8(w: MutBytes) -> Int {
+  // arm64: "ldarb w"
+  // amd64: "movzbl \("
+  w.load_acquire_u8(3)
+}
+
+fn acq16(w: MutBytes) -> Int {
+  // arm64: "ldarh w"
+  // amd64: "movzwl \("
+  w.load_acquire_u16(2)
+}
+
+fn acq32(w: MutBytes) -> Int {
+  // arm64: "ldar w"
+  // amd64: "movl \(%"
+  w.load_acquire_u32(4)
+}
+
+fn acq64(w: MutBytes) -> UInt64 {
+  // arm64: "ldar x"
+  // amd64: "movq \(%"
+  w.load_acquire_u64(8)
+}
+
+fn rel8(w: MutBytes, v: Int) {
+  // arm64: "stlrb w"
+  // amd64: "movb %"
+  w.store_release_u8(1, v)
+}
+
+fn rel16(w: MutBytes, v: Int) {
+  // arm64: "stlrh w"
+  // amd64: "movw %"
+  w.store_release_u16(2, v)
+}
+
+fn rel32(w: MutBytes, v: Int) {
+  // arm64: "stlr w"
+  // amd64: "xchgl"
+  w.store_release_u32(4, v)
+}
+
+fn rel64(w: MutBytes, v: UInt64) {
+  // arm64: "stlr x"
+  // amd64: "xchgq"
+  w.store_release_u64(8, v)
+}
+
+fn rlx32(w: MutBytes) -> Int {
+  // arm64: "ldr w" -"ldar"
+  // amd64: "movl \(%"
+  w.load_relaxed_u32(4)
+}
+
+fn srlx32(w: MutBytes, v: Int) {
+  // arm64: "str w" -"stlr"
+  // amd64: -"xchg"
+  w.store_relaxed_u32(4, v)
+}
+
+fn publish(w: MutBytes, v: Int) {
+  // arm64: "(?s)\tstr w[0-9]+, \[x[0-9]+\]\n.*stlrh w"
+  // amd64: "(?s)movl %[a-z0-9]+, \(%[a-z0-9]+\).*movw %"
+  w.store_relaxed_u32(16, v)
+  w.store_release_u16(2, 1)
+}
+
+// the lead's case (xw #751): a plain Bytes store written before the
+// release store that publishes it
+fn publish_buf(buf: Bytes, w: MutBytes, v: Int) -> Bytes {
+  // arm64: "(?s)\tstr w[0-9]+, \[x[0-9]+(, #[0-9]+)?\]\n.*stlrh w"
+  // amd64: "(?s)movl %[a-z0-9]+, [0-9]*\(%.*movw %"
+  var b = buf
+  b.put_le(0, v, 4)
+  w.store_release_u16(2, 1)
+  b
+}
+
+fn consume(w: MutBytes) -> Int {
+  // arm64: "(?s)ldarh w.*\tldr w[0-9]+, \[x"
+  // amd64: "(?s)movzwl \(%.*movl \(%"
+  let i = w.load_acquire_u16(2)
+  i + w.load_relaxed_u32(16)
+}
+
+fn fence_all() {
+  // arm64: "dmb ish"
+  // amd64: "mfence"
+  MutBytes.fence()
+}
+
+fn main(os: Os) {
+  rel8(atc.atc_get(0, 32), 1)
+  rel16(atc.atc_get(0, 32), 2)
+  rel32(atc.atc_get(0, 32), 3)
+  rel64(atc.atc_get(0, 32), UInt64.from_bits(4))
+  srlx32(atc.atc_get(0, 32), 5)
+  publish(atc.atc_get(0, 32), 6)
+  fence_all()
+  let pb = publish_buf(b"abcdefgh", atc.atc_get(0, 32), 9)
+  let a = "${acq8(atc.atc_get(0, 32))} ${acq16(atc.atc_get(0, 32))} ${acq32(atc.atc_get(0, 32))}"
+  os.stdio.println("${pb.len()} ${a} ${acq64(atc.atc_get(0, 32))} ${rlx32(atc.atc_get(0, 32))} ${consume(atc.atc_get(0, 32))}")
+}
+
+// LLVM's IR keeps the prelude's helpers as functions (LLVM inlines them
+// later), so its patterns read them: one atomic access in each, with
+// the order the method names. LLVM keeps every plain access on its side
+// of an acquire or release itself.
+
+// func prelude.mutbytes_load_acquire_u8
+// llvm: "load atomic i8, ptr [^\n]* acquire, align 1"
+
+// func prelude.mutbytes_load_acquire_u16
+// llvm: "load atomic i16, ptr [^\n]* acquire, align 2"
+
+// func prelude.mutbytes_load_acquire_u32
+// llvm: "load atomic i32, ptr [^\n]* acquire, align 4"
+
+// func prelude.mutbytes_load_acquire_u64
+// llvm: "load atomic i64, ptr [^\n]* acquire, align 8"
+
+// func prelude.mutbytes_load_relaxed_u32
+// llvm: "load atomic i32, ptr [^\n]* monotonic, align 4"
+
+// func prelude.mutbytes_store_release_u8
+// llvm: "store atomic i8 [^\n]* release, align 1"
+
+// func prelude.mutbytes_store_release_u16
+// llvm: "store atomic i16 [^\n]* release, align 2"
+
+// func prelude.mutbytes_store_release_u32
+// llvm: "store atomic i32 [^\n]* release, align 4"
+
+// func prelude.mutbytes_store_release_u64
+// llvm: "store atomic i64 [^\n]* release, align 8"
+
+// func prelude.mutbytes_store_relaxed_u32
+// llvm: "store atomic i32 [^\n]* monotonic, align 4"
+
+// func prelude.mutbytes_fence
+// llvm: "fence seq_cst"

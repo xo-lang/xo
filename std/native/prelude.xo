@@ -4905,6 +4905,165 @@ fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read {
   Ok(())
 }
 
+/// The address of a w byte atomic access at at of b (decision 0817):
+/// a fault outside b, XO-F011 when it is not a multiple of w. The
+/// faults are mutbytes_bad's, out of line, so this inlines to a few
+/// compares around the access.
+fn mutbytes_addr(b: MutBytes, at: Int, w: Int, what: Str) -> Int {
+  let p = b.p + at
+  if at < 0 || at > b.n - w || p & (w - 1) != 0 {
+    mutbytes_bad(b, at, w, what)
+  }
+  p
+}
+
+fn mutbytes_bad(b: MutBytes, at: Int, w: Int, what: Str) {
+  if at < 0 || at > b.n - w {
+    view_fault("${what}(${at}) is outside a MutBytes of length ${b.n}")
+  }
+  let q = ""
+  fault.raise_str_at("XO-F011: MutBytes.${what}(${at}): the address is not a multiple of ${w}, so the access would not be atomic", raw.data(q), 0)
+}
+
+/// No MutBytes exists on wasm (no `use c` binding makes one), so its
+/// atomics are never reached there; the target check keeps the
+/// intrinsics out of a wasm build.
+fn mutbytes_wasm(what: Str) {
+  view_fault("MutBytes.${what} on wasm, where no MutBytes exists")
+}
+
+fn mutbytes_load_acquire_u8(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_acquire_u8")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 1, "load_acquire_u8"), 0, 1, 1)
+}
+
+fn mutbytes_load_acquire_u16(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_acquire_u16")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 2, "load_acquire_u16"), 0, 2, 1)
+}
+
+fn mutbytes_load_acquire_u32(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_acquire_u32")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 4, "load_acquire_u32"), 0, 4, 1)
+}
+
+fn mutbytes_load_acquire_u64(b: MutBytes, at: Int) -> UInt64 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_acquire_u64")
+    return UInt64.from_bits(0)
+  }
+  UInt64.from_bits(rt.mem_load_ord(mutbytes_addr(b, at, 8, "load_acquire_u64"), 0, 8, 1))
+}
+
+fn mutbytes_load_relaxed_u8(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_u8")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 1, "load_relaxed_u8"), 0, 1, 0)
+}
+
+fn mutbytes_load_relaxed_u16(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_u16")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 2, "load_relaxed_u16"), 0, 2, 0)
+}
+
+fn mutbytes_load_relaxed_u32(b: MutBytes, at: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_u32")
+    return 0
+  }
+  rt.mem_load_ord(mutbytes_addr(b, at, 4, "load_relaxed_u32"), 0, 4, 0)
+}
+
+fn mutbytes_load_relaxed_u64(b: MutBytes, at: Int) -> UInt64 {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("load_relaxed_u64")
+    return UInt64.from_bits(0)
+  }
+  UInt64.from_bits(rt.mem_load_ord(mutbytes_addr(b, at, 8, "load_relaxed_u64"), 0, 8, 0))
+}
+
+fn mutbytes_store_release_u8(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_release_u8")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 1, "store_release_u8"), 0, v, 1, 2)
+}
+
+fn mutbytes_store_release_u16(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_release_u16")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 2, "store_release_u16"), 0, v, 2, 2)
+}
+
+fn mutbytes_store_release_u32(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_release_u32")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 4, "store_release_u32"), 0, v, 4, 2)
+}
+
+fn mutbytes_store_release_u64(b: MutBytes, at: Int, v: UInt64) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_release_u64")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 8, "store_release_u64"), 0, v.to_bits(), 8, 2)
+}
+
+fn mutbytes_store_relaxed_u8(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_u8")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 1, "store_relaxed_u8"), 0, v, 1, 0)
+}
+
+fn mutbytes_store_relaxed_u16(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_u16")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 2, "store_relaxed_u16"), 0, v, 2, 0)
+}
+
+fn mutbytes_store_relaxed_u32(b: MutBytes, at: Int, v: Int) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_u32")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 4, "store_relaxed_u32"), 0, v, 4, 0)
+}
+
+fn mutbytes_store_relaxed_u64(b: MutBytes, at: Int, v: UInt64) {
+  if target.arch == TargetArch.Wasm32 {
+    mutbytes_wasm("store_relaxed_u64")
+    return
+  }
+  rt.mem_store_ord(mutbytes_addr(b, at, 8, "store_relaxed_u64"), 0, v.to_bits(), 8, 0)
+}
+
+fn mutbytes_fence() {
+  rt.fence(4)
+}
+
 fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
   if at < 0 || n < 0 || at > b.n || n > b.n - at {
     view_fault("slice(${at}, ${n}) is outside a MutBytes of length ${b.n}")

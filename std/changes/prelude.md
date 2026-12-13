@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-12: feature: MutBytes atomic loads, stores and fence (task #2103)
+
+- Kind: feature
+- Commit: this push
+- Found by: xo-ai-2's visor (VirtIO rings shared with a device; decision 0817, approved by the lead and xo-ai-2, xw #753, #754)
+- Go reference: sync/atomic's Load and Store (Go's are sequentially consistent; these name their order, as Linux's smp_load_acquire and smp_store_release)
+- Change: `MutBytes.load_acquire_uN`, `load_relaxed_uN`, `store_release_uN`, `store_relaxed_uN` (N 8, 16, 32, 64; u64 as UInt64) and `MutBytes.fence()`: one ldar/stlr (ldr/str) on arm64, a plain move on amd64 (xchg for a 32 or 64 bit release store), LLVM `load atomic`/`store atomic`; outside the window a fault, a misaligned address XO-F011
+- Test: internal/llvm/testdata/golden/use_c_mutbytes_atomic and use_c_mutbytes_atomic_align (every backend's goldens); test/codegen/mutbytesatomic (one instruction each, a plain store kept before a release store and a plain load after an acquire load, on arm64, amd64 and LLVM)
+- Shipped in: not yet released
+
 ## 2026-12-12: feature: UInt64.to_str_width, and format specs with a base, sign or zero padding on a UInt64 (task #2093)
 
 - Kind: feature

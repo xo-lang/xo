@@ -1,0 +1,6 @@
+exit 70
+--- stdout
+u8 5
+u16 at 1 0
+--- stderr
+fault: XO-F011: MutBytes.load_acquire_u32(0): the address is not a multiple of 4, so the access would not be atomic at 

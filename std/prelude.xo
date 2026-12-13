@@ -1864,6 +1864,48 @@ fn (b: MutBytes) len() -> Int
 /// The n bytes at offset at of the window, as a window of the same
 /// memory. A fault outside b.
 fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes
+/// Decision 0817 (VirtIO rings and other memory shared with another
+/// thread or a device): one atomic little endian access of 1, 2, 4 or 8
+/// bytes at offset at of the window. An acquire load keeps every later
+/// load and store after it, a release store every earlier one before
+/// it; a relaxed access is one untorn access with no order. The address
+/// (the window's plus at) must be a multiple of the width (XO-F011), and
+/// at the window's bounds a fault as slice's. The u8 to u32 forms read
+/// zero extended and store the low bits of v.
+fn (b: MutBytes) load_acquire_u8(at: Int) -> Int
+/// Loads the 16 bit little endian value at at with acquire order: no later access moves before it (decision 0817; Linux: smp_load_acquire).
+fn (b: MutBytes) load_acquire_u16(at: Int) -> Int
+/// Loads the 32 bit little endian value at at with acquire order: no later access moves before it (decision 0817; Go: atomic.LoadUint32, Linux: smp_load_acquire).
+fn (b: MutBytes) load_acquire_u32(at: Int) -> Int
+/// Loads the 64 bit little endian value at at with acquire order: no later access moves before it (decision 0817; Go: atomic.LoadUint64, Linux: smp_load_acquire).
+fn (b: MutBytes) load_acquire_u64(at: Int) -> UInt64
+/// Loads the 8 bit little endian value at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) load_relaxed_u8(at: Int) -> Int
+/// Loads the 16 bit little endian value at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) load_relaxed_u16(at: Int) -> Int
+/// Loads the 32 bit little endian value at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) load_relaxed_u32(at: Int) -> Int
+/// Loads the 64 bit little endian value at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) load_relaxed_u64(at: Int) -> UInt64
+/// Stores v's low 8 bits at at with release order: no earlier access moves after it (decision 0817; Linux: smp_store_release).
+fn (b: MutBytes) store_release_u8(at: Int, v: Int)
+/// Stores v's low 16 bits little endian at at with release order: no earlier access moves after it (decision 0817; Linux: smp_store_release).
+fn (b: MutBytes) store_release_u16(at: Int, v: Int)
+/// Stores v's low 32 bits little endian at at with release order: no earlier access moves after it (decision 0817; Go: atomic.StoreUint32, Linux: smp_store_release).
+fn (b: MutBytes) store_release_u32(at: Int, v: Int)
+/// Stores v little endian at at with release order: no earlier access moves after it (decision 0817; Go: atomic.StoreUint64, Linux: smp_store_release).
+fn (b: MutBytes) store_release_u64(at: Int, v: UInt64)
+/// Stores v's low 8 bits at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)
+/// Stores v's low 16 bits little endian at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
+/// Stores v's low 32 bits little endian at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
+/// Stores v little endian at at in one untorn access, with no order (decision 0817; C11: memory_order_relaxed).
+fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
+/// A full (sequentially consistent) fence: no load or store moves across
+/// it, on any thread's view (decision 0817; Linux's virtio_mb).
+fn (static: MutBytes) fence()
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.

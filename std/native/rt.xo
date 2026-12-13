@@ -337,6 +337,13 @@ fn int_fits(op: Int, a: Int, b: Int) -> Bool
 fn mem_load(a: Int, off: Int, w: Int) -> Int uses realtime
 /// Stores the w low bytes of v at address a + off.
 fn mem_store(a: Int, off: Int, v: Int, w: Int)
+/// mem_load as one atomic access of order ord (0 relaxed, 1 acquire;
+/// decision 0817, MutBytes): a + off aligned to w (the caller checks),
+/// never split, and no load or store moves across an acquire.
+fn mem_load_ord(a: Int, off: Int, w: Int, ord: Int) -> Int uses realtime
+/// mem_store as one atomic access of order ord (0 relaxed, 2 release;
+/// decision 0817): no load or store moves across a release.
+fn mem_store_ord(a: Int, off: Int, v: Int, w: Int, ord: Int)
 /// Copies n bytes from src to dst (the ranges do not overlap).
 fn mem_copy(dst: Int, src: Int, n: Int)
 /// Copies n bytes from src to dst (the ranges may overlap).

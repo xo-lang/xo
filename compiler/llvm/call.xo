@@ -2339,6 +2339,35 @@ fn (var g: Gen) inline_raw(v: Int) -> Bool {
         g.store_any(it, w, g.def("trunc i64 ${y} to ${it}"), p)
       }
     }
+    "rt.mem_load_ord" | "rt.mem_store_ord" => {
+      // decision 0817 (MutBytes): one atomic access, aligned (the caller
+      // checks), monotonic or acquire, monotonic or release; LLVM keeps
+      // every other load and store on its side of an acquire or release
+      let load = name == "rt.mem_load_ord"
+      let w = match g.f.values[g.f.arg(x.args, if load { 2 } else { 3 })].aux {
+        I(n) => n
+        _ => 8
+      }
+      let o = match g.f.values[g.f.arg(x.args, x.args.len() - 1)].aux {
+        I(n) => n
+        _ => 0
+      }
+      let it = "i${8 * w}"
+      let p = g.raw_at(g.f.arg(x.args, 0), g.f.arg(x.args, 1))
+      if load {
+        let ord = if o == 0 { "monotonic" } else { "acquire" }
+        if w == 8 {
+          g.set(v, "load atomic i64, ptr ${p} ${ord}, align 8")
+        } else {
+          g.set(v, "zext ${it} ${g.def("load atomic ${it}, ptr ${p} ${ord}, align ${w}")} to i64")
+        }
+      } else {
+        let ord = if o == 0 { "monotonic" } else { "release" }
+        let y = g.op(g.f.arg(x.args, 2))
+        let t = if w == 8 { y } else { g.def("trunc i64 ${y} to ${it}") }
+        g.emit("store atomic ${it} ${t}, ptr ${p} ${ord}, align ${w}")
+      }
+    }
     "rt.mem_copy" | "rt.mem_move" => {
       let f = if name == "rt.mem_move" { "@llvm.memmove.p0.p0.i64" } else { "@llvm.memcpy.p0.p0.i64" }
       g.llvm_decl(f, "declare void ${f}(ptr, ptr, i64, i1)")

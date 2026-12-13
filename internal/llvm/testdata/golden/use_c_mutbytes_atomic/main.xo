@@ -1,0 +1,32 @@
+// MutBytes atomics (decision 0817): acquire, release and relaxed loads
+// and stores of 1, 2, 4 and 8 bytes, little endian, on a window over C
+// memory, read back through C; u8 to u32 store the low bits of an Int
+// and read zero extended; u64 is a UInt64 (bit 63 set stays positive).
+use c "atc.h" link "atc.c"
+
+fn bytes(n: Int) -> Str {
+  var s = ""
+  for i in 0..n {
+    s = s + "${atc.atc_byte(i)} "
+  }
+  s
+}
+
+fn main(os: Os) {
+  let w = atc.atc_get(0, 32)
+  w.store_release_u8(0, 0x1AB)
+  w.store_release_u16(2, 0x12345)
+  w.store_release_u32(4, 0x01020304)
+  w.store_release_u64(8, UInt64.from_bits(-2))
+  w.store_relaxed_u8(16, 7)
+  w.store_relaxed_u16(18, 0xBEEF)
+  w.store_relaxed_u32(20, 0xFFFFFFFF)
+  w.store_relaxed_u64(24, UInt64.from_bits(0x0807060504030201))
+  MutBytes.fence()
+  os.stdio.println(bytes(32))
+  os.stdio.println("acquire ${w.load_acquire_u8(0)} ${w.load_acquire_u16(2)} ${w.load_acquire_u32(4)} ${w.load_acquire_u64(8)}")
+  os.stdio.println("relaxed ${w.load_relaxed_u8(16)} ${w.load_relaxed_u16(18)} ${w.load_relaxed_u32(20)} ${w.load_relaxed_u64(24)}")
+  // a narrower window: its offsets count from its own start
+  let t = w.slice(8, 8)
+  os.stdio.println("slice ${t.load_acquire_u32(4)} ${t.load_relaxed_u8(7)}")
+}

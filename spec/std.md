@@ -406,6 +406,11 @@ fn (b: NumBuf[T]) freeze() -> View[T]                // no copy; moves b
 struct MutBytes {}                                   // move only; made by a `use c` binding alone (core 4.5)
 fn (b: MutBytes) len() -> Int                        // any size (not a Bytes: no 4 GiB bound)
 fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes  // the same memory; a fault outside b
+fn (b: MutBytes) load_acquire_u8(at: Int) -> Int     // also _u16, _u32; _u64 -> UInt64 (decision 0817)
+fn (b: MutBytes) load_relaxed_u8(at: Int) -> Int     // also _u16, _u32; _u64 -> UInt64
+fn (b: MutBytes) store_release_u8(at: Int, v: Int)   // also _u16, _u32; _u64 takes a UInt64
+fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)   // also _u16, _u32; _u64 takes a UInt64
+fn (static: MutBytes) fence()                        // a full fence
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (macOS, Linux; decision 0771)
 struct ReadReq { file: File, offset: Int, dst: MutBytes }
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read   // every range in full into its window, concurrently
@@ -430,8 +435,24 @@ A `MutBytes` (decision 0771) is a writable window over memory the
 program does not own: the address and length a C library handed out
 through a `use c` binding (a GPU buffer's contents, a shared mapping).
 No Xo code makes one from numbers, it is not a `Bytes` and cannot
-become one, and Xo does not read it: its uses are its length, a
-narrower window, and being the destination of a read.
+become one: its uses are its length, a narrower window, being the
+destination of a read, and the atomic accesses below.
+
+The atomic accesses (decision 0817; VirtIO rings and other memory
+another thread or a device reads at the same time) are each one untorn
+little endian access of 1, 2, 4 or 8 bytes at offset `at` of the
+window. An acquire load keeps every later load and store of the thread
+after it, a release store every earlier one before it, in the compiler
+as on the machine; a relaxed one orders nothing. The `u8` to `u32`
+loads read zero extended and the stores write the low bits of `v`; the
+`u64` forms take and give a `UInt64`. An access outside the window
+faults as `slice` does, and one whose address is not a multiple of its
+width faults with `XO-F011` (a split access is not atomic; a `u8` is
+always aligned). `MutBytes.fence()` is a sequentially consistent fence
+(`dmb ish`, `mfence`). They are `ldar`/`stlr` and `ldr`/`str` on arm64,
+plain moves on amd64 (an amd64 32 and 64 bit release store is an
+`xchg`), and LLVM's `load atomic`/`store atomic`. No `MutBytes` exists
+on wasm.
 
 `read_ranges` (decision 0771) reads `dst.len()` bytes at `offset` of
 each request's file into its window: in full (a short read is
@@ -8308,7 +8329,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-682 declarations.
+699 declarations.
 
 ### Range
 
@@ -9061,6 +9082,23 @@ fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
 ```
 fn (b: MutBytes) len() -> Int
 fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes
+fn (b: MutBytes) load_acquire_u8(at: Int) -> Int
+fn (b: MutBytes) load_acquire_u16(at: Int) -> Int
+fn (b: MutBytes) load_acquire_u32(at: Int) -> Int
+fn (b: MutBytes) load_acquire_u64(at: Int) -> UInt64
+fn (b: MutBytes) load_relaxed_u8(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_u16(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_u32(at: Int) -> Int
+fn (b: MutBytes) load_relaxed_u64(at: Int) -> UInt64
+fn (b: MutBytes) store_release_u8(at: Int, v: Int)
+fn (b: MutBytes) store_release_u16(at: Int, v: Int)
+fn (b: MutBytes) store_release_u32(at: Int, v: Int)
+fn (b: MutBytes) store_release_u64(at: Int, v: UInt64)
+fn (b: MutBytes) store_relaxed_u8(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_u16(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_u32(at: Int, v: Int)
+fn (b: MutBytes) store_relaxed_u64(at: Int, v: UInt64)
+fn (static: MutBytes) fence()
 ```
 
 ### File

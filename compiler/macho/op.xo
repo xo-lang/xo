@@ -285,7 +285,7 @@ pub fn encode_op(o: Op) -> Int {
     }
     "stadd" | "ldaddal" | "ldadd" | "ldaddl" | "ldadda" | "staddl" | "swp" | "swpa" | "swpl" | "swpal" => return atomic_word(o.m, o.ops)
     "cas" | "casa" | "casl" | "casal" => return cas_word(o.m, o.ops)
-    "ldxr" | "ldaxr" | "stxr" | "stlxr" | "ldar" | "stlr" => return excl_word(o.m, o.ops)
+    "ldxr" | "ldaxr" | "stxr" | "stlxr" | "ldar" | "stlr" | "ldarb" | "ldarh" | "stlrb" | "stlrh" => return excl_word(o.m, o.ops)
     "fadd" | "fsub" | "fmul" | "fdiv" | "fmax" | "fmadd" | "fneg" | "fabs" | "fsqrt" | "frintz" | "frinta" | "frintm" | "frintp" | "frintn" | "frintx" | "frinti" | "scvtf" | "ucvtf" | "fcvt" | "fcvtzs" | "fcvtzu" | "fcmp" | "fcmpe" | "fcsel" | "fccmp" | "fccmpe" | "fmov" => return fp_word(o.m, o.ops)
     "movz" | "movn" | "movk" => return movw_word(o.m, o.ops)
     "sxtw" => {
@@ -1372,13 +1372,15 @@ fn excl_word(m: Str, o: List[Operand]) -> Int {
   if t < 0 || b < 0 {
     return -1
   }
-  let size = if sf == 1 { 0xc0000000 } else { 0x80000000 }
+  // the byte and halfword forms (decision 0817's MutBytes atomics) take
+  // a w register and size 00 or 01 whatever it is
+  let size = if m is "ldarb" | "stlrb" { 0 } else if m is "ldarh" | "stlrh" { 0x40000000 } else if sf == 1 { 0xc0000000 } else { 0x80000000 }
   let base = match m {
     "ldxr" => 0x085f7c00
     "ldaxr" => 0x085ffc00
     "stxr" => 0x08007c00
     "stlxr" => 0x0800fc00
-    "ldar" => 0x08dffc00
+    "ldar" | "ldarb" | "ldarh" => 0x08dffc00
     _ => 0x089ffc00
   }
   base | size | (s * 0x10000) | (b * 32) | t

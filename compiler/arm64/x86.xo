@@ -732,7 +732,7 @@ fn (var g: G) x86_line(inst: Inst, var x: XT, m: Str, ops: List[Str], single: Bo
       true
     }
     "cset" | "csinc" | "csel" | "cneg" | "fcsel" => g.x86_select(inst, x, m, ops, single)
-    "ldr" | "ldrb" | "ldrh" | "ldrsw" | "ldrsb" | "ldrsh" | "ldar" | "str" | "strb" | "strh" | "stlr" | "stp" | "ldp" => g.x86_mem(inst, x, m, ops)
+    "ldr" | "ldrb" | "ldrh" | "ldrsw" | "ldrsb" | "ldrsh" | "ldar" | "ldarb" | "ldarh" | "str" | "strb" | "strh" | "stlr" | "stlrb" | "stlrh" | "stp" | "ldp" => g.x86_mem(inst, x, m, ops)
     "adrp" => {
       // adrp and its add or ldr: the address, or the GOT entry's word
       if n != 2 {
@@ -1431,8 +1431,9 @@ fn (var g: G) x86_mem(inst: Inst, var x: XT, m: Str, ops: List[Str]) -> Bool {
         x.lines.push("movq ${mm}, ${xop(r, 8)}")
       }
     }
-    "ldrb" => x.lines.push("movzbl ${mm}, ${xop(r, 4)}")
-    "ldrh" => x.lines.push("movzwl ${mm}, ${xop(r, 4)}")
+    // an acquire load is a plain load on x86 (TSO; decision 0817)
+    "ldrb" | "ldarb" => x.lines.push("movzbl ${mm}, ${xop(r, 4)}")
+    "ldrh" | "ldarh" => x.lines.push("movzwl ${mm}, ${xop(r, 4)}")
     // a packed list's signed elements (decision 0369, field bug b13)
     "ldrsw" => x.lines.push("movslq ${mm}, ${xop(r, 8)}")
     "ldrsb" => x.lines.push(if w { "movsbl ${mm}, ${xop(r, 4)}" } else { "movsbq ${mm}, ${xop(r, 8)}" })
@@ -1448,11 +1449,19 @@ fn (var g: G) x86_mem(inst: Inst, var x: XT, m: Str, ops: List[Str]) -> Bool {
         x.lines.push("movq ${xop(r, 8)}, ${mm}")
       }
     }
-    "strb" => x.lines.push(if r == "wzr" { "movb $0, ${mm}" } else { "movb ${xop(r, 1)}, ${mm}" })
-    "strh" => x.lines.push(if r == "wzr" { "movw $0, ${mm}" } else { "movw ${xop(r, 2)}, ${mm}" })
+    // a release store of a byte or halfword (decision 0817's MutBytes) is
+    // a plain store on x86 (TSO); the word forms below stay xchg, which
+    // the runtime's seq_cst slot stores rely on
+    "strb" | "stlrb" => x.lines.push(if r == "wzr" { "movb $0, ${mm}" } else { "movb ${xop(r, 1)}, ${mm}" })
+    "strh" | "stlrh" => x.lines.push(if r == "wzr" { "movw $0, ${mm}" } else { "movw ${xop(r, 2)}, ${mm}" })
     "stlr" => {
-      x.lines.push("movq ${xop(r, 8)}, %r11")
-      x.lines.push("xchgq %r11, ${mm}")
+      if w {
+        x.lines.push("movl ${xop(r, 4)}, %r11d")
+        x.lines.push("xchgl %r11d, ${mm}")
+      } else {
+        x.lines.push("movq ${xop(r, 8)}, %r11")
+        x.lines.push("xchgq %r11, ${mm}")
+      }
     }
     _ => return false
   }
