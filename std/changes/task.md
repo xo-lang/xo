@@ -1,5 +1,16 @@
 # std/task changes
 
+## 2026-12-13: feature: task.pin_main keeps main on the process's main thread (decision 0816)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2094 (xo-ai-2's visor: AppKit needs the main thread)
+- Change: `task.pin_main()` pins `main` to the process's main thread from
+  then on (Go's runtime.LockOSThread in an init); the scheduler's root loop
+  runs on the process's main thread
+- Test: goldens pin_main and pin_main_task (arm64, llvm; wasm runs
+  pin_main_task single threaded)
+
 ## 2026-12-08: behavior: a budget's cpu is thread CPU time (ADR 0805)
 
 - Kind: behavior

@@ -1347,7 +1347,7 @@ fn (var c: Checker) call_method(bt: Int, sspan: Span, x: Expr, sel: Ident, targs
     if name == b"debug" && args.is_empty() && targs.is_empty() {
       return c.named("Str")
     }
-    if (name == b"spawn" || name == b"spawn_background") && !c.is_prelude(r, "Scope") {
+    if (name == b"spawn" || name == b"spawn_background" || name == b"spawn_pinned") && !c.is_prelude(r, "Scope") {
       c.error("XO0803", sel.span, "`${text(name)}` is called on `${c.show(r)}`, not on a scope handle; tasks are started with `s.spawn(f)` inside `scope s { ... }` (core 7.1)")
       c.infer_args(args)
       return c.bad_ty
@@ -1415,7 +1415,7 @@ fn (var c: Checker) call_method(bt: Int, sspan: Span, x: Expr, sel: Ident, targs
   if is_named && (name == b"read" || name == b"read_text" || name == b"contains") && c.is_embed_dir(r) {
     c.embed_path_check(x, args)
   }
-  if c.is_prelude(r, "Scope") && (name == b"spawn" || name == b"spawn_background") {
+  if c.is_prelude(r, "Scope") && (name == b"spawn" || name == b"spawn_background" || name == b"spawn_pinned") {
     c.record_spawn(x, call, t)
   }
   if c.is_task_group(r) && (name == b"spawn" || name == b"spawn_background") {

@@ -1,0 +1,81 @@
+// Scope.spawn_pinned (decision 0816): a pinned task's code runs on one OS
+// thread from its first line to its last, across channel waits, sleeps
+// and a scope join, under a load of ordinary tasks; no other task's code
+// runs on that thread; its result, a nested scope and an error behave as
+// spawn's. The thread ids come from C (pthread_self, GetCurrentThreadId;
+// wasm has one thread, where spawn_pinned is spawn: every task shares
+// it, want_wasm.txt).
+use c "tid.h" link "tid.c"
+
+enum PinErr {
+  Bad(id: Int)
+} derive Display
+
+fn pinned_job(id: Int) -> Int ! PinErr {
+  if id == 2 {
+    return Err(PinErr.Bad(id: id))
+  }
+  id
+}
+
+fn main(os: Os) {
+  let ch = Chan[Int].new(4)
+  let pinned_id = Atomic[Int].new(0)
+  let moved = Atomic[Int].new(0)
+  let intruders = Atomic[Int].new(0)
+  let got = scope s {
+    let p = s.spawn_pinned(fn() {
+      let me = tid.tid_self()
+      pinned_id.set(me)
+      var sum = 0
+      for i in 0..400 {
+        sum += ch.recv() ?? 0
+        if i % 50 == 0 {
+          os.clock.sleep(1ms)
+        }
+        if tid.tid_self() != me {
+          moved.add(1)
+        }
+      }
+      // a scope joined on the pinned thread: its tasks run on workers
+      let inner = scope t {
+        let a = t.spawn(fn() { 4 })
+        let b = t.spawn(fn() { 6 })
+        a.await + b.await
+      }
+      if tid.tid_self() != me {
+        moved.add(1)
+      }
+      sum + inner
+    })
+    for k in 0..40 {
+      s.spawn(fn() {
+        for j in 0..10 {
+          if tid.tid_self() == pinned_id.get() {
+            intruders.add(1)
+          }
+          ch.send(1)
+          if j % 3 == k % 3 {
+            os.clock.sleep(1ms)
+          }
+        }
+      })
+    }
+    p.await
+  }
+  os.stdio.println("pinned got ${got}")
+  os.stdio.println("pinned moved ${moved.get()}")
+  os.stdio.println("other tasks on its thread ${intruders.get()}")
+  let r = scope s {
+    s.spawn_pinned(fn() { 21 * 2 }).await
+  }
+  os.stdio.println("result ${r}")
+  let e = scope s {
+    let h = s.spawn_pinned(fn() { pinned_job(2) })
+    match h.await {
+      Ok(v) => "ok ${v}"
+      Err(m) => "err ${m}"
+    }
+  }
+  os.stdio.println("${e}")
+}

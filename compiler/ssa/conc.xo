@@ -232,7 +232,7 @@ fn (var b: Builder) scoped_spawn_lit(vo: Int, e: Expr) -> parser.FnLit? {
     None => return None
   }
   let fo = ci.fn_obj
-  if fo < 0 || !(b.obj_name(fo) is "spawn" | "spawn_background") || ci.recv.len() != 1 {
+  if fo < 0 || !(b.obj_name(fo) is "spawn" | "spawn_background" | "spawn_pinned") || ci.recv.len() != 1 {
     return None
   }
   let r = b.c.objs[fo].recv
@@ -421,7 +421,7 @@ fn (var b: Builder) is_spawn(fo: Int) -> Bool {
   }
   let n = b.obj_name(fo)
   if b.c.mods[m].is_prelude && b.obj_name(r) == "Scope" {
-    return n is "spawn" | "spawn_background"
+    return n is "spawn" | "spawn_background" | "spawn_pinned"
   }
   if b.c.mods[m].path == "std/task" && b.obj_name(r) == "Group" {
     return n is "spawn" | "spawn_background"
@@ -624,7 +624,7 @@ fn (var b: Builder) walk_expr(e: Expr, var out: List[Walk]) {
 /// (marked shared) as itself, its two words (code and environment) the
 /// runtime call's arguments, run by the entry function of its type; the
 /// wasm backend's runtime takes it in a list of one.
-fn (var b: Builder) spawn(x: Expr, h: Int, background: Bool, ret: Bool) -> Int {
+fn (var b: Builder) spawn(x: Expr, h: Int, background: Bool, ret: Bool, pinned: Bool) -> Int {
   let (span, _, args) = call_parts(x)
   let arg = args[0].value
   let nct = b.nat_check(arg)
@@ -669,6 +669,9 @@ fn (var b: Builder) spawn(x: Expr, h: Int, background: Bool, ret: Bool) -> Int {
   }
   if b.lockish(arg) {
     flags += 4
+  }
+  if pinned {
+    flags += 8
   }
   let site = b.sites.get(b.c.expr_key_in(b.s.file, x)) ?? -1
   if site >= 0 && site < b.fe_site0 {
@@ -906,7 +909,13 @@ fn (var b: Builder) conc_call(x: Expr, ci: check.CallInfo) -> Int {
     "Scope.spawn" | "Scope.spawn_background" | "Group.spawn" | "Group.spawn_background" => {
       let h = b.expr(ci.recv[0])
       let bg = key.ends_with("background")
-      return b.spawn(x, h, bg, key != "Group.spawn_background")
+      return b.spawn(x, h, bg, key != "Group.spawn_background", false)
+    }
+    "Scope.spawn_pinned" => {
+      // an OS thread of its own (decision 0816): spawn's call with flag
+      // bit 3; wasm's one thread ignores it
+      let h = b.expr(ci.recv[0])
+      return b.spawn(x, h, false, true, !b.wasm)
     }
     "Scope.cancel" => {
       let h = b.expr(ci.recv[0])

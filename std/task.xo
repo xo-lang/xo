@@ -60,6 +60,20 @@ pub fn stop_requested() -> Bool
 /// A channel closed when a stop is requested (core 7.5).
 pub fn stopping() -> Chan[()]
 
+/// Keeps main on the process's main thread (decision 0816): returns once
+/// main runs there (moving it back if a worker had taken it), and from
+/// then main's code resumes only there, across every wait, for thread
+/// bound APIs such as AppKit's. Callable anywhere in main, more than
+/// once; a fault in a task (see Scope.spawn_pinned). Main's waits keep
+/// running other tasks on the main thread; a program that never calls it
+/// lets an idle worker resume a woken main (decision 0286). On wasm, one
+/// thread, it does nothing.
+pub fn pin_main(at: rt.Loc) {
+  if pin_now() != 0 {
+    rt.fault_at("task.pin_main is called outside main: a task's thread is pinned with Scope.spawn_pinned", at)
+  }
+}
+
 /// The nearest with_timeout deadline the current task works under, as an
 /// instant on clock, or None (decision 0430). A task keeps the deadline
 /// in force where it was spawned.
@@ -246,6 +260,11 @@ pub fn once[T, E]() -> Once[T, E] { Once{st: Mutex[Option[Result[List[T], Isolat
 /// whose collector keeps no address in an Int, so its gets take the read
 /// lock as before).
 fn once_addr[T](box: List[T]) -> Int
+
+/// Moves main to the main thread and pins it there (task_native.xo:
+/// rt.pin_main); 0, or nonzero when called outside main. Native, so a
+/// seed's checker needs no new portable intrinsic (decision 0816).
+fn pin_now() -> Int
 
 /// The value in the box at address a (once_addr) of a done Once, which
 /// the caller holds (native only: the Go backend never publishes one).

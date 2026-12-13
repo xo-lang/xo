@@ -299,7 +299,12 @@ pub const W_CSEEN = 3624
 /// The worker's runs of tasks from small spawn sites (pool.xo site_clock):
 /// every 8th is timed. Only its own thread writes it.
 pub const W_SITE_N = 3632
-pub const W_SIZE = 3640
+/// main's fiber, queued for its root alone once task.pin_main ran (pool.xo
+/// route_main, decision 0816; the item, bit 0 set), or 0: a word index.
+pub const W_MAINQ_I = 455
+/// 1 once task.pin_main pinned main's fiber to this root (a word index).
+pub const W_MAINPIN_I = 456
+pub const W_SIZE = 3656
 /// The pool record's size (pool.xo P_*: 16 words, then the 4096 worker
 /// records' addresses; ctx.xo makes it).
 /// The spawn sites' average run times (pool.xo site_note): 256 words after

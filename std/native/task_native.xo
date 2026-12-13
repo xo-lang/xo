@@ -7,3 +7,5 @@ use native/rt
 fn once_addr[T](box: List[T]) -> Int { rt.obj_addr(box) }
 
 fn once_at[T](a: Int) -> T { rt.obj_peek[List[T]](a)[0] }
+
+fn pin_now() -> Int { rt.pin_main() }

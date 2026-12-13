@@ -423,7 +423,9 @@ pub fn task_await(t: Int, lp: Int, ln: Int) -> Int {
     if tracerec.built() {
       st(c, ctx.C_AWAIT, t)
     }
-    if sched.task_claim(t) != 0 {
+    // not on a pinned task's thread, which runs only its own (decision
+    // 0816)
+    if !pool.pinned_w(rt.tlocal_get(TLS_W)) && sched.task_claim(t) != 0 {
       tsan(RT_TSAN_ACQUIRE, t)
       if tracerec.built() {
         // waiting for t while it runs here: a deadlock in it shows this
@@ -670,9 +672,32 @@ fn spawn(s: Int, fl: Int, env: Int, run: Int, drop: Int, flags: Int, site: Int, 
   // the spawner did before the spawn happens before the task, and nothing
   // the spawner does after it
   st(t, T_TSAN, sanhook.task_new(pc))
+  // a pinned task (flag bit 3, decision 0816): its thread first, waiting
+  // at a gate, so a thread that cannot start faults before t is linked
+  var pin = 0
+  if flags & 8 != 0 {
+    pin = pinned_start(t)
+    if pin == 0 {
+      budget.release(bud)
+      if ringdef.built() {
+        fxring.release(ld(t, T_RING))
+      }
+      sanhook.task_gone(ld(t, T_TSAN))
+      obj.free_obj(t)
+      env_release(env)
+      fault.raise_str_at("a thread for a pinned task could not be started", lp, ln)
+    }
+    // claimed before the link: no join, await or worker runs it
+    let _c = sched.task_claim(t)
+  }
   // linked into s, counted, and queued (pool.xo scope_add): the tasks it
   // pruned from s's list, or -1 when s has ended
-  let r = pool.scope_add_at(pl, s, t, w, own)
+  let r = if pin != 0 { pool.scope_add_pinned(pl, s, t) } else { pool.scope_add_at(pl, s, t, w, own) }
+  if pin != 0 {
+    // the gate opens: 1 runs t, 2 (s has ended) ends the thread
+    rt.slot_store[Int](pin + PIN_GATE, 0, if r == -1 { 2 } else { 1 }, RELEASE)
+    pool.futex_wake(pin + PIN_GATE)
+  }
   if r == -1 {
     budget.release(bud)
     if ringdef.built() {
@@ -697,6 +722,62 @@ fn spawn(s: Int, fl: Int, env: Int, run: Int, drop: Int, flags: Int, site: Int, 
     pool.det_point()
   }
   t
+}
+
+// A pinned task's thread (decision 0816): its start record holds the task
+// and the gate its spawn opens once the task is linked (0 closed, 1 run,
+// 2 abandon).
+const PIN_TASK = 0
+const P_DLK = layout.P_DLK
+const DLK_ROOTS = layout.DLK_ROOTS
+const SEQ_CST = 4
+const PIN_GATE = 8
+const PIN_SIZE = 16
+
+/// Starts the thread of pinned task t, which waits at its record's gate:
+/// the record, or 0 when no thread could be started.
+fn pinned_start(t: Int) -> Int {
+  let pr = rt.heap_large(PIN_SIZE)
+  rt.mem_set(pr, 0, PIN_SIZE)
+  st(pr, PIN_TASK, t)
+  // a root of the deadlock check while it lives: a counted wait on it
+  // is a root's, and a wait for it is not a deadlock while it runs
+  let pl = ctx.pool()
+  let _r = rt.slot_add[Int](ld(pl, P_DLK), DLK_ROOTS, 1, SEQ_CST)
+  if !pool.thread_start(rt.fn_addr("pinned_main"), pr) {
+    let _u = rt.slot_add[Int](ld(pl, P_DLK), DLK_ROOTS, -1, SEQ_CST)
+    heapblk.release(pr)
+    return 0
+  }
+  pr
+}
+
+/// The thread of a pinned task (cabi.xo pinned_main, from pinned_start):
+/// waits at the gate, then runs only its task, from its first line to
+/// its last; each wait of the task parks this thread (pool.xo pinned_w:
+/// no help, no ring), and the thread ends with the task.
+pub fn pinned_main(pr: Int) {
+  let t = ld(pr, PIN_TASK)
+  var g = rt.slot_load[Int](pr + PIN_GATE, 0, ACQUIRE)
+  while g == 0 {
+    pool.futex_wait(pr + PIN_GATE, 0)
+    g = rt.slot_load[Int](pr + PIN_GATE, 0, ACQUIRE)
+  }
+  let pl = ctx.pool()
+  if g == 1 {
+    let _w = poolsetup.pinned_worker(pl)
+    // its task and its queue entry's units: it never had one
+    run_claimed(t, 4)
+    // the spare context run_claimed kept: this thread runs nothing more
+    let tb = rt.tlocal_addr()
+    let sp = ld(tb, 8 * TLS_CTX_SPARE)
+    if sp != 0 {
+      st(tb, 8 * TLS_CTX_SPARE, 0)
+      heapblk.release(sp)
+    }
+  }
+  heapblk.release(pr)
+  let _r = rt.slot_add[Int](ld(pl, P_DLK), DLK_ROOTS, -1, SEQ_CST)
 }
 
 /// Opens a scope in the current context (xo_scope_open): its body's

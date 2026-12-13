@@ -1470,6 +1470,7 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
 
     ;; rt.task_deadline_left (decision 0430): the ns left until $tdl, the
     ;; least i64 for none
+
     (func $task_deadline_left (result i64)
       global.get $tdl
       i64.eqz

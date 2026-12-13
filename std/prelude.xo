@@ -1420,6 +1420,13 @@ fn (s: Scope) spawn[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] u
 /// Starts f as a background task (a daemon), cancelled when the scope's
 /// body finishes.
 fn (s: Scope) spawn_background[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
+/// Starts f as a foreground task of the scope, as `spawn`, on an OS thread
+/// of its own that runs only f, from its first line to its last: a wait
+/// parks that thread, and no other task's code runs on it (decision 0816;
+/// for thread bound APIs such as Hypervisor.framework's vCPUs). The thread
+/// ends when f returns. One thread a task: pin few, long lived tasks. On
+/// wasm, one thread, it is `spawn`.
+fn (s: Scope) spawn_pinned[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 /// Cancels every task of the scope (not the body).
 fn (s: Scope) cancel()
 /// A storable handle whose tasks belong to this scope (core 7.1).

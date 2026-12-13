@@ -53,6 +53,18 @@ const STATX_BASIC_STATS: Int = 2047
 
 /// The system call number of the target's architecture: arm64 (the
 /// asm-generic table) or x86_64.
+/// RLIMIT_STACK's soft limit, the most the main thread's stack grows to
+/// (prlimit64; FreeBSD getrlimit): the bytes, or -1 for none or unknown
+/// (entry.xo main_thread_ok, decision 0816).
+pub fn stack_limit() -> Int {
+  let b = raw.bytes_buf(16)
+  let r = if target.os == TargetOs.FreeBSD { rt.sys6(194, 3, raw.bytes_addr(b), 0, 0, 0, 0) } else { rt.sys6(nr(261, 302), 0, 3, 0, raw.bytes_addr(b), 0, 0) }
+  if r != 0 {
+    return -1
+  }
+  rt.mem_load(raw.bytes_addr(b), 0, 8)
+}
+
 fn nr(arm64: Int, amd64: Int) -> Int {
   match target.arch {
     TargetArch.Arm64 | TargetArch.Riscv64 => arm64

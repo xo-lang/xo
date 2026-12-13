@@ -3460,6 +3460,18 @@ let page = scope s {
 - `s.spawn_background(f)` starts a **background** task (a daemon such as a
   cache evictor). Background tasks are cancelled automatically when the body
   finishes.
+- `s.spawn_pinned(f)` starts a foreground task as `spawn` does (the same
+  handle, rules and failure), on an OS thread of its own: all of `f`'s code
+  runs on that thread, from its first line to its last, and the thread runs
+  no other task's code (a wait of `f` parks the thread). For thread bound
+  platform APIs (a hypervisor's vCPUs, GL contexts). On wasm it is `spawn`
+  (decision 0816).
+- Main's code may resume on any thread after a wait. `task.pin_main()`,
+  called in `main`, returns once main runs on the process's main thread,
+  and from then main's code runs only there (AppKit and other main thread
+  APIs); called in a task it faults on a native target (decision 0816).
+  A wasm program has one thread, so there it returns at once, in main or
+  in a task.
 - `t.await` waits for a task and yields `T ! E`.
 - **Exit rules.** When the body completes normally, the scope cancels its
   background tasks and waits for all tasks to finish. When the body exits

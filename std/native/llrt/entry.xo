@@ -134,7 +134,16 @@ pub fn main(argc: Int, argv: Int, envp: Int, entry: Int, n: Int) -> Int {
         rt.mem_store(rec, 0, entry, 8)
         rt.mem_store(rec, 8, ms, 8)
         rt.mem_store(rec, 16, MAIN_STACK.wrapping_add(page), 8)
-        if !pool.thread_run(rt.fn_addr("run_main_fiber"), rec, MAIN_THREAD_STACK, 1) {
+        // the root's loop on the process's main thread (decision 0816:
+        // debuggers, profilers, crash reports and thread bound APIs see
+        // main there, and task.pin_main keeps main's fiber on it), unless
+        // that thread's stack may be smaller than the loop's 8 MiB
+        // (Linux and FreeBSD: RLIMIT_STACK, as `ulimit -s` and containers
+        // set it), when a thread of its own runs it, as before
+        if main_thread_ok() {
+          crash.thread_init()
+          run_main_fiber(rec)
+        } else if !pool.thread_run(rt.fn_addr("run_main_fiber"), rec, MAIN_THREAD_STACK, 1) {
           run_main_fiber(rec)
         }
       }
@@ -178,6 +187,12 @@ const MAIN_STACK = 1073741824
 /// its address space limit (ulimit -v) over it.
 const MAIN_THREAD_STACK = 8388608
 
+/// The least RLIMIT_STACK with which the root's loop runs on the process's
+/// main thread (decision 0816): 7 MiB, under macOS's default of 8,176 KiB
+/// and Linux's of 8 MiB, which a lower `ulimit -s` or a container's limit
+/// goes below (then a thread of MAIN_THREAD_STACK runs it, as before).
+const MAIN_LOOP_MIN = 7340032
+
 /// Whether main's body runs on a fiber (decision 0286 step 1): not with
 /// several copies of main (each has its own root, entry.xo main) nor with
 /// XO_MAIN_FIBER=0, the kill switch kept for one seed cycle (the lead,
@@ -216,6 +231,32 @@ pub fn run_main(entry: Int) {
 /// and its size. The thread runs the root's loop (pool.xo root_main),
 /// which runs main and other work; a parked main can move to an idle
 /// worker.
+/// Whether the process's main thread can run the root's loop: its stack
+/// may grow to MAIN_THREAD_STACK. Windows: the executables' stack reserve
+/// is 8 MiB (compiler/xo link.xo, compiler/macho pelink.xo); macOS: the
+/// main thread's 8 MiB unless RLIMIT_STACK says less.
+fn main_thread_ok() -> Bool {
+  // early returns, not a match with a `_` arm: a WASI build never links
+  // this function, so an arm it would build is a dead target branch
+  // (internal/repotest TestTargetBranchesExercised)
+  if target.os is TargetOs.Linux | TargetOs.FreeBSD {
+    let l = linux.stack_limit()
+    return l < 0 || l >= MAIN_LOOP_MIN
+  }
+  if target.os == TargetOs.Darwin {
+    let b = rt.heap_large(16)
+    var ok = true
+    if Int(sys_darwin.getrlimit(Int32(3), b)) == 0 {
+      let cur = rt.mem_load(b, 0, 8)
+      // RLIM_INFINITY: all ones but the top bit
+      ok = cur < 0 || cur >= MAIN_LOOP_MIN
+    }
+    heapblk.release(b)
+    return ok
+  }
+  true
+}
+
 pub fn run_main_fiber(rec: Int) {
   match target.os {
     TargetOs.Windows => {

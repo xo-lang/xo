@@ -41,6 +41,7 @@ const FS_MAIN = 40
 const W_SIZE = layout.W_SIZE
 const W_LIVE = layout.W_LIVE
 const W_ROOT = layout.W_ROOT
+const W_POOL = layout.W_POOL
 const TLS_W = 2
 
 const ACQUIRE = 1
@@ -358,6 +359,24 @@ fn online_count(s: Str) -> Int {
 /// The calling root thread's worker record, made on first use
 /// (root_worker): its spawns go to its deque, and while it waits it runs
 /// work (decision 0077). Records are never freed.
+/// The worker record of a pinned task's thread (decision 0816): as
+/// root_worker's, but W_ROOT 2 and not registered with the pool, so no
+/// thread steals from it, wakes it as a worker or counts it among the
+/// workers; it runs only its task (pool.xo pinned_w). Kept after the
+/// thread ends (its statistics and sanitizer hooks point at it).
+pub fn pinned_worker(p: Int) -> Int {
+  ready(p)
+  let w = rt.heap_large(W_SIZE)
+  rt.mem_set(w, 0, W_SIZE)
+  rt.mem_store(w, W_LIVE, 1, 4)
+  rt.mem_store(w, W_ROOT, 2, 4)
+  rt.mem_store(w, W_POOL, p, 8)
+  pool.stat_hooks(w)
+  sanhook.worker_start(w)
+  rt.tlocal_set(TLS_W, w)
+  w
+}
+
 pub fn root_worker(p: Int) -> Int {
   let w0 = rt.tlocal_get(TLS_W)
   if w0 != 0 {

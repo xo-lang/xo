@@ -483,7 +483,9 @@ fn sys_link_args(goos: Str, flags: List[Str]) -> List[Str] {
   // harness's own links, cc.go compileC; TestWindowsLinkLibs keeps them equal)
   if goos == "windows" {
     let dbg = if flags.contains("-s") { ["-Wl,/debug:symtab"] } else { ["-Wl,/debug:dwarf", "-Wl,/opt:ref"] }
-    return dbg + ["-fuse-ld=lld", "-Wl,/Brepro", "-lkernel32", "-lws2_32", "-lbcrypt", "-lsynchronization", "-lntdll", "-lshell32", "-lcrypt32", "-lole32"]
+    // an 8 MiB main thread stack reserve: the scheduler's root loop runs
+    // there (decision 0816; pelink.xo's PEOpts.stack for the native backends)
+    return dbg + ["-fuse-ld=lld", "-Wl,/Brepro", "-Wl,/stack:8388608", "-lkernel32", "-lws2_32", "-lbcrypt", "-lsynchronization", "-lntdll", "-lshell32", "-lcrypt32", "-lole32"]
   }
   if goos == "linux" && flags.contains("-DXO_NOLIBC") {
     return ["-static", "-nostdlib", "-Wl,--gc-sections", "-Wl,--eh-frame-hdr"]

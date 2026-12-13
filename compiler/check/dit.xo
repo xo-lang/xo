@@ -108,7 +108,7 @@ fn (c: Checker) park_in_stmt(s: Stmt) -> (Span, Str)? {
 /// A selector naming a parking method or `.await` of a prelude type.
 fn (c: Checker) park_selector(x: Expr, sel: parser.Ident, sp: Span) -> (Span, Str)? {
   let name = text(sel.name)
-  if !(name is "await" | "send" | "recv" | "with" | "with_read" | "spawn" | "spawn_background" | "group") {
+  if !(name is "await" | "send" | "recv" | "with" | "with_read" | "spawn" | "spawn_background" | "spawn_pinned" | "group") {
     return None
   }
   let t = c.resolve(c.type_of(x))
@@ -124,7 +124,7 @@ fn (c: Checker) park_selector(x: Expr, sel: parser.Ident, sp: Span) -> (Span, St
   if (name is "with" | "with_read") && c.is_prelude(t, "Mutex") {
     return Some((sp, "`Mutex.${name}`"))
   }
-  if (name is "spawn" | "spawn_background" | "group") && c.is_prelude(t, "Scope") {
+  if (name is "spawn" | "spawn_background" | "spawn_pinned" | "group") && c.is_prelude(t, "Scope") {
     return Some((sp, "`Scope.${name}`"))
   }
   None

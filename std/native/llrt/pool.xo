@@ -112,6 +112,8 @@ const W_POOL = layout.W_POOL
 const W_BATCH = layout.W_BATCH
 const W_DEFER_AT = layout.W_DEFER_AT
 const W_ROOT = layout.W_ROOT
+const W_MAINQ_I = layout.W_MAINQ_I
+const W_MAINPIN_I = layout.W_MAINPIN_I
 const W_DEFER_AT_W = layout.W_DEFER_AT_W
 const W_DEFER_N = layout.W_DEFER_N
 const W_TRACE = layout.W_TRACE
@@ -208,7 +210,10 @@ const F_ENDED_I = 13
 /// (root_idle counts it blocked), 1 while count_main uses it: byte 112,
 /// word 14.
 const F_WAIT_I = 14
-const F_MAIN_RECORD = 128
+/// Main's own context (main's record only; task.pin_main tells main from a
+/// task run inline on main's fiber by it, decision 0816).
+const F_MAIN_CTX = 128
+const F_MAIN_RECORD = 136
 
 /// The part of a fiber's stack committed up front on Windows.
 const WIN_COMMIT = 65536
@@ -850,7 +855,7 @@ fn np_block(p: Int, w: Int, mf: Int) -> Int {
   rt.slot_add(dlk, DLK_NPBLK, 1, SEQ_CST)
   // a push (or main's end) before the count went up broke no wait: look
   let aw = any_work(p)
-  if aw == 1 || mf != 0 && rt.slot_load(mf, F_ENDED_I, SEQ_CST) != 0 {
+  if aw == 1 || mf != 0 && (rt.slot_load(mf, F_ENDED_I, SEQ_CST) != 0 || rt.slot_load(w, W_MAINQ_I, SEQ_CST) != 0) {
     np_leave(dlk)
     return 0
   }
@@ -896,7 +901,75 @@ pub fn np_pending(p: Int) -> Bool {
     return true
   }
   let mf = rt.slot_load(rt.mem_load(p, P_DLK, 8), DLK_MAINF, ACQUIRE)
-  mf != 0 && rt.slot_load(mf, F_ENDED_I, SEQ_CST) != 0
+  if mf == 0 {
+    return false
+  }
+  // main's fiber routed to its root (task.pin_main), when the root polls
+  let r = rt.mem_load(mf, F_ROOT, 8)
+  rt.slot_load(mf, F_ENDED_I, SEQ_CST) != 0 || rt.tlocal_get(TLS_W) == r && rt.slot_load(r, W_MAINQ_I, SEQ_CST) != 0
+}
+
+// ---------------------------------------------------------------------------
+// task.pin_main (decision 0816): once it runs, main's fiber resumes only on
+// its root, the process's main thread. A worker that takes main's fiber
+// (a wake's queue, a steal, a run-next slot) hands it to the root's slot
+// (W_MAINQ_I) instead of running it; the root's loop takes that slot
+// first and never sleeps with it set (root_idle, np_block, np_pending).
+
+/// Whether f is main's fiber, pinned to a root other than w.
+fn main_away(w: Int, f: Int) -> Bool {
+  if rt.mem_load(f, F_TASK, 8) != MAIN_TASK {
+    return false
+  }
+  let r = rt.mem_load(f, F_ROOT, 8)
+  r != w && rt.slot_load(r, W_MAINPIN_I, ACQUIRE) != 0
+}
+
+/// Hands main's fiber f to its root: its slot, then a wake (the poller's,
+/// and the idle root's futex).
+fn route_main(p: Int, f: Int) {
+  let r = rt.mem_load(f, F_ROOT, 8)
+  rt.slot_store(r, W_MAINQ_I, f | 1, SEQ_CST)
+  np_break(p)
+  if idle_unlist(p, r) {
+    // 4: neither wakep's spinning count nor main's end
+    rt.slot_store(r, W_WAKEW_I, 4, RELEASE)
+    futex_wake(r.wrapping_add(W_WAKEW))
+  } else {
+    // the root runs a fiber: the monitor asks it to yield once that fiber
+    // has run a slice (mon_scan counts the slot as work waiting for it)
+    preempt_arm(p)
+  }
+}
+
+/// task.pin_main: pins main's fiber to its root and returns once it runs
+/// there; 1 when the caller is not main's fiber (a task, or a program
+/// whose main never became a fiber, which runs on the main thread: 0).
+pub fn pin_main() -> Int {
+  let f = rt.tlocal_get(TLS_FIB)
+  if f == 0 {
+    // no fiber: main on its own thread (a program the pool never started
+    // a fiber for), or a pinned task's thread
+    let w = rt.tlocal_get(TLS_W)
+    if w != 0 && rt.mem_load(w, W_ROOT, 4) == 2 {
+      return 1
+    }
+    return 0
+  }
+  // a task, or a task a join of main's runs inline on main's fiber (its
+  // own context, not main's)
+  if rt.mem_load(f, F_TASK, 8) != MAIN_TASK || rt.tlocal_get(TLS_CUR) != rt.mem_load(f, F_MAIN_CTX, 8) {
+    return 1
+  }
+  let r = rt.mem_load(f, F_ROOT, 8)
+  rt.slot_store(r, W_MAINPIN_I, 1, SEQ_CST)
+  // on another worker: yield, and the requeue goes to the root
+  while rt.tlocal_get(TLS_W) != r {
+    let w = rt.tlocal_get(TLS_W)
+    rt.mem_store(w, W_ASYNC, 0, 8)
+    yield_budgeted(f)
+  }
+  0
 }
 
 /// Breaks the wait of a worker in the poller, if one waits (wakep found
@@ -1123,6 +1196,14 @@ fn rq_put(p: Int, w: Int, x: Int) {
   }
 }
 
+/// Whether worker record w is a pinned task's thread's (decision 0816:
+/// poolsetup.pinned_worker, W_ROOT 2): it runs only its task, so what it
+/// wakes or spawns goes to the inject queue, never to a ring or a next
+/// slot of its own, and it never helps.
+pub fn pinned_w(w: Int) -> Bool {
+  w != 0 && rt.mem_load(w, W_ROOT, 4) == 2
+}
+
 fn push(p: Int, t: Int, handoff: Bool) {
   if det.built() {
     // a deterministic run: no run-next slot, no wake (the root runs
@@ -1133,7 +1214,7 @@ fn push(p: Int, t: Int, handoff: Bool) {
     return
   }
   let w = rt.tlocal_get(TLS_W)
-  if w == 0 {
+  if w == 0 || pinned_w(w) {
     inject_add(p, 0, 0, t)
   } else if (t & 1) != 0 && rt.mem_load(w, W_NONEXT, 8) == 0 {
     rt.slot_store(w, W_NEXT_AT / 8, cpu.ticks(), RELAXED)
@@ -1723,6 +1804,10 @@ pub fn worker_main(w: Int) -> Int {
 pub fn run_item(p: Int, w: Int, it: Int) {
   sanhook.acquire(it & -2)
   if (it & 1) != 0 {
+    if main_away(w, it ^ 1) {
+      route_main(p, it ^ 1)
+      return
+    }
     run_fiber(p, w, it ^ 1)
     return
   }
@@ -2519,6 +2604,7 @@ pub fn main_fiber(p: Int, w: Int, entry: Int, c: Int, m: Int, total: Int) -> Int
   rt.mem_store(f, F_ENTRY, entry, 8)
   rt.mem_store(f, F_ROOT, w, 8)
   rt.mem_store(f, F_CUR, c, 8)
+  rt.mem_store(f, F_MAIN_CTX, c, 8)
   rt.mem_store(f, F_HOOKS, hooks, 8)
   if hooks != 0 {
     sanhook.fiber_new(f)
@@ -2639,6 +2725,10 @@ pub fn root_main(p: Int, w: Int, mf: Int) {
   while rt.slot_load(mf, F_ENDED_I, ACQUIRE) == 0 {
     trim_check(p, w)
     if it == 0 {
+      // main's fiber, pinned here (task.pin_main) and woken: first
+      it = rt.slot_swap(w, W_MAINQ_I, 0, SEQ_CST)
+    }
+    if it == 0 {
       it = find_work(p, w, spinning)
       if spinning != 0 {
         spinning = 0
@@ -2752,7 +2842,7 @@ fn root_idle(p: Int, w: Int, mf: Int) -> Int {
   if twflags.vclock() != 0 {
     kick()
   }
-  if any_work(p) != 0 && idle_unlist(p, w) {
+  if (any_work(p) != 0 || rt.slot_load(w, W_MAINQ_I, SEQ_CST) != 0) && idle_unlist(p, w) {
     return 0
   }
   if tracerec.built() && tracerec.on() {
@@ -3444,7 +3534,8 @@ pub fn park_wait(pl: Int, c: Int, cancelable0: Int, counted: Int, f: Int, rw: In
     }
     unlock(p)
     var it = 0
-    if rw != 0 {
+    // a pinned task's thread never helps (decision 0816): it sleeps
+    if rw != 0 && !pinned_w(rw) {
       if root_hand_off(pl, rw) {
         it = root_next(rw)
       } else {
@@ -3552,7 +3643,7 @@ fn direct_take(w: Int, f: Int) -> Int {
     return 0
   }
   let nx = rt.slot_load(w, W_NEXT_I, RELAXED)
-  if nx == 0 || (nx & 1) == 0 || rt.slot_load(w, W_PREEMPT_I, RELAXED) != 0 {
+  if nx == 0 || (nx & 1) == 0 || rt.slot_load(w, W_PREEMPT_I, RELAXED) != 0 || main_away(w, nx ^ 1) {
     return 0
   }
   if rt.mem_load(w, RQ_TAIL_AT, 8).wrapping_sub(rt.slot_load(w, 0, ACQUIRE)) >= RUNQ_HALF {
@@ -3744,6 +3835,42 @@ pub fn scope_add(pl: Int, s: Int, t: Int, w: Int) -> Int { scope_add_at(pl, s, t
 /// as before (checking the root worker's deferral there made the
 /// multi-threaded spawn take 1.7 times the cycles, 2026-10-17).
 pub fn scope_add_at(pl: Int, s: Int, t: Int, w: Int, own: Bool) -> Int {
+  let dead = scope_link(pl, s, t, w, own)
+  if dead == -1 {
+    return -1
+  }
+  if own && pinned_w(w) {
+    // spawned on a pinned task's thread (decision 0816): the inject
+    // queue and a worker woken, never its own ring, which it never runs
+    inject_add(pl, 0, 0, t)
+    wakep(pl)
+    return dead
+  }
+  // a new task goes to the spawning thread's ring (w, its record); when
+  // it is the ring's only item, the spawner's own join or next park
+  // likely runs it: no idle worker is woken unless the monitor finds it
+  // waiting 1 ms later (defer_wake). With one worker every spawn defers:
+  // the spawner's join or park runs them (as Go's GOMAXPROCS=1 and
+  // tokio's current thread runtime do), not a woken worker one by one
+  let alone = rt.mem_load(pl, P_NCPU, 8) < 2 || site_small(pl, t) || rt.slot_load(w, 0, ACQUIRE) == rt.mem_load(w, RQ_TAIL_AT, 8)
+  rq_put(pl, w, t)
+  if !(alone && defer_wake(pl, w)) {
+    wakep(pl)
+  }
+  dead
+}
+
+/// A pinned task t linked into scope s (decision 0816): scope_add_at's
+/// link and count, no queue entry (its own thread runs it, claimed before
+/// the link, so no join or worker takes it); -1 when s has ended.
+pub fn scope_add_pinned(pl: Int, s: Int, t: Int) -> Int {
+  scope_link(pl, s, t, 0, false)
+}
+
+/// scope_add_at's link: t linked into s and counted (two units for its
+/// run, two for its queue entry); the tasks it pruned from s's list, or
+/// -1 when s has ended.
+fn scope_link(pl: Int, s: Int, t: Int, w: Int, own: Bool) -> Int {
   let dlk = rt.mem_load(pl, P_DLK, 8)
   if rt.slot_load(dlk, DLK_THREADED, RELAXED) == 0 {
     // the program's first spawn: one heap record per thread from now on
@@ -3786,17 +3913,6 @@ pub fn scope_add_at(pl: Int, s: Int, t: Int, w: Int, own: Bool) -> Int {
     dead = scope_prune(s)
   }
   unlock(m)
-  // a new task goes to the spawning thread's ring (w, its record); when
-  // it is the ring's only item, the spawner's own join or next park
-  // likely runs it: no idle worker is woken unless the monitor finds it
-  // waiting 1 ms later (defer_wake). With one worker every spawn defers:
-  // the spawner's join or park runs them (as Go's GOMAXPROCS=1 and
-  // tokio's current thread runtime do), not a woken worker one by one
-  let alone = rt.mem_load(pl, P_NCPU, 8) < 2 || site_small(pl, t) || rt.slot_load(w, 0, ACQUIRE) == rt.mem_load(w, RQ_TAIL_AT, 8)
-  rq_put(pl, w, t)
-  if !(alone && defer_wake(pl, w)) {
-    wakep(pl)
-  }
   dead
 }
 
@@ -3936,7 +4052,10 @@ pub fn scope_join(pl: Int, s: Int, c: Int, f: Int, rw: Int) {
   // runs here and its entry is taken with it (units 4), where one run
   // from the list below leaves its entry for a later, cold visit
   // (pool.xo run_item: 15% of a spawn loop's samples, 2026-10-17)
-  while rt.tlocal_get(TLS_W) != 0 {
+  // a pinned task's thread runs no task but its own (decision 0816): it
+  // only waits
+  let pinned = pinned_w(rt.tlocal_get(TLS_W))
+  while !pinned && rt.tlocal_get(TLS_W) != 0 {
     // this thread's ring, read again each round: a task run here can park
     // and the joiner (a fiber: a task, or main's since decision 0286 step
     // 1) resume on another worker, whose ring only its own thread pops
@@ -3959,7 +4078,7 @@ pub fn scope_join(pl: Int, s: Int, c: Int, f: Int, rw: Int) {
       let _d = sched.task_dequeued(t, s)
     }
   }
-  var found = true
+  var found = !pinned
   while found {
     found = false
     if !rt.slot_cas(m, 0, 0, 1, ACQUIRE) {
@@ -4257,7 +4376,7 @@ fn mon_scan(p: Int) -> Int {
     // a fiber SIGURG preempted waits for its own worker (decision 0318),
     // which no other worker can help: work waits for it alone (a plain
     // read of the worker's word, a hint)
-    let waiting = waiting || (async && rt.mem_load(w, W_PIN, 8) != 0)
+    let waiting = waiting || (async && rt.mem_load(w, W_PIN, 8) != 0) || rt.slot_load(w, W_MAINQ_I, RELAXED) != 0
     if capped && ra != 0 && cpu.ticks_ns(cpu.ticks().wrapping_sub(ra)) >= SLICE_NS {
       capped = false
       rt.slot_store(p, P_CAP, ncpu, SEQ_CST)

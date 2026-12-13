@@ -1613,6 +1613,11 @@ fn (var b: Builder) intrinsic(x: Expr, ci: check.CallInfo) -> Int {
   if mpath is "native/sys_darwin" | "native/sys_windows" | "native/sys_c" {
     return b.platform_call(x, fo, mpath.trim_prefix("native/sys_"), name, es)
   }
+  if name == "pin_main" {
+    // task.pin_main (decision 0816) needs main on its fiber under the
+    // root's loop, which only a program that keeps the scheduler has
+    b.set_flag(1)
+  }
   if name == "sym_present" {
     return b.sym_present(x, es)
   }

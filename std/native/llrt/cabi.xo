@@ -848,6 +848,9 @@ fn task_deadline_left() -> Int {
   if at == 0 { Int.min } else { at - poll.now() }
 }
 
+/// rt.pin_main (task.pin_main, decision 0816): 0, or 1 outside main.
+fn pin_main() -> Int { pool.pin_main() }
+
 /// `task.is_canceled()`.
 fn is_canceled() -> Int { if tasks.is_canceled() { 1 } else { 0 } }
 
@@ -1124,6 +1127,13 @@ fn worker_main(w: Int) -> Int {
 fn mon_main(p: Int) -> Int {
   crash.thread_init()
   pool.mon_main(p)
+}
+
+/// A pinned task's thread (tasks.xo pinned_main, decision 0816).
+fn pinned_main(pr: Int) -> Int {
+  crash.thread_init()
+  tasks.pinned_main(pr)
+  0
 }
 
 /// A preemption poll's slow path (decision 0286 step 3): the emitters'

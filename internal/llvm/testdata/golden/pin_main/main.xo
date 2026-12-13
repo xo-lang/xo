@@ -1,0 +1,62 @@
+// task.pin_main (decision 0816): after it, main's code runs on the
+// process's main thread across channel waits, sleeps, joins and yields,
+// under a load of tasks that keep every worker busy (a woken main is
+// otherwise free to resume on an idle worker, decision 0286). The C file
+// records the main thread at load (wasm: one thread).
+use c "mt.h" link "mt.c"
+use std/task
+
+fn spin(n: Int) -> Int {
+  var x = 0
+  for i in 0..n {
+    x = (x * 31 + i) % 1000003
+  }
+  x
+}
+
+fn main(os: Os) {
+  // the load first, so main has waited (and may have moved) before the pin
+  let ch = Chan[Int].new(8)
+  let off = Atomic[Int].new(0)
+  let stop = Atomic[Bool].new(false)
+  scope s {
+    for k in 0..16 {
+      s.spawn(fn() {
+        var n = 0
+        while !stop.get() {
+          n += spin(2000 + k)
+          let _ = ch.try_send(1)
+        }
+        n
+      })
+    }
+    for _ in 0..50 {
+      let _ = ch.recv()
+    }
+    task.pin_main()
+    if mt.mt_on_main() == 0 {
+      off.add(1)
+    }
+    for i in 0..300 {
+      let _ = ch.recv()
+      if i % 30 == 0 {
+        os.clock.sleep(1ms)
+      }
+      if i % 50 == 0 {
+        let v = scope t {
+          let a = t.spawn(fn() { spin(5000) })
+          a.await
+        }
+        if v < 0 {
+          off.add(100)
+        }
+      }
+      if mt.mt_on_main() == 0 {
+        off.add(1)
+      }
+    }
+    task.pin_main()
+    stop.set(true)
+  }
+  os.stdio.println("main off the main thread after pin_main: ${off.get()}")
+}

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+pinned got 410
+pinned moved 0
+other tasks on its thread 0
+result 42
+err Bad(id: 2)
+--- stderr

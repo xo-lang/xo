@@ -628,6 +628,9 @@ fn clock_now() -> Int
 /// task.with_timeout deadline the current task works under (negative
 /// once it passed), or the least Int for none.
 fn task_deadline_left() -> Int
+/// task.pin_main (decision 0816): main's fiber resumes only on the main
+/// thread from now on; 0, or 1 when the caller is not main (wasm: 0).
+fn pin_main() -> Int
 /// Records the outcome of a file operation as fs_status and fs_msg
 /// report it: st 0 for success, else FsErr's tag plus one, the path, and
 /// the message.

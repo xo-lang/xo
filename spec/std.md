@@ -8344,7 +8344,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-702 declarations.
+703 declarations.
 
 ### Range
 
@@ -8930,6 +8930,7 @@ fn (a: Atomic[T]) compare_and_swap(old: T, new: T) -> Bool
 ```
 fn (s: Scope) spawn[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 fn (s: Scope) spawn_background[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
+fn (s: Scope) spawn_pinned[T, E, fx: Effects](f: fn() -> T ! E uses fx) -> Task[T, E] uses fx
 fn (s: Scope) cancel()
 fn (s: Scope) group() -> task.Group
 ```

@@ -44,7 +44,8 @@ pub struct PEOpts {
   pub entry: Str
   pub imports: Map[Str, Str]
   pub subsystem: Int = 3
-  pub stack: Int = 1048576
+  /// 8 MiB: the main thread runs the scheduler's root loop (decision 0816)
+  pub stack: Int = 8388608
   pub resources: List[PERes] = []
   /// loaded at its base, PE_BASE (no DYNAMIC_BASE, HIGH_ENTROPY_VA):
   /// a --race program (decision 0273's Windows addendum), whose image

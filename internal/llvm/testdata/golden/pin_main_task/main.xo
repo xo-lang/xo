@@ -1,0 +1,14 @@
+// task.pin_main in a task faults (decision 0816): only main is pinned
+// with it; a task's own thread comes from Scope.spawn_pinned.
+use std/task
+
+fn main(os: Os) {
+  task.pin_main()
+  os.stdio.println("main pinned")
+  scope s {
+    s.spawn(fn() {
+      task.pin_main()
+      os.stdio.println("the task went on (wasm: one thread)")
+    })
+  }
+}

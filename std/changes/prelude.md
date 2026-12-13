@@ -1,5 +1,17 @@
 # prelude changes
 
+## 2026-12-13: feature: Scope.spawn_pinned runs a task on an OS thread of its own (decision 0816)
+
+- Kind: feature
+- Commit: this commit
+- Found by: task #2094 (xo-ai-2's visor: Hypervisor.framework needs
+  hv_vcpu_create and hv_vcpu_run on one OS thread)
+- Change: `Scope.spawn_pinned(f)` runs f on a thread that runs only it, so
+  its thread id never changes across waits, sleeps and joins; on wasm it
+  is spawn
+- Test: golden spawn_pinned (the task's thread id never moves, no other
+  task runs on its thread, result and error as spawn's)
+
 ## 2026-12-13: feature: MutBytes bulk copy and fill (task #2121)
 
 - Kind: feature

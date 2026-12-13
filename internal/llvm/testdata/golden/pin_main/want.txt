@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+main off the main thread after pin_main: 0
+--- stderr

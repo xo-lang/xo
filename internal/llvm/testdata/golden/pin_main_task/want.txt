@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+main pinned
+--- stderr
+fault: task.pin_main is called outside main: a task's thread is pinned with Scope.spawn_pinned at main.xo:10

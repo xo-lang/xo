@@ -1,7 +1,11 @@
 # 0816: a task pinned to an OS thread, and main on the main thread
 
-Status: Proposed (2026-12-12, revised the same day for the lead's review: a pinned thread runs only its task; xo-lang-1, task #2094, from xo-ai-2's
-visor list; decided by the lead with xo-ai-2's OK, xw decision #860).
+Status: Accepted (the lead and xo-ai-2, 2026-12-12; xw decision #860,
+lead messages #712, #720, #724, #736). Proposed 2026-12-12 by xo-lang-1
+(task #2094, from xo-ai-2's visor list), revised for the lead's review
+(a pinned thread runs only its task) and for two facts found while
+building it (main is a fiber since 0286; the root's loop ran on a thread
+of its own, not the process's main thread).
 Builds on decisions 0069 and 0077 (the native scheduler).
 
 ## Context
@@ -33,10 +37,21 @@ main stays on the main thread). Rust's is a plain `std::thread::spawn`.
 
 ## Decision
 
-- **main stays on the main thread** (spec text, core 5.x): on a native
-  target the code of `main` (not the tasks it spawns) runs on the
-  process's main thread for the program's life, across every wait. A
-  test's body has no such promise. wasm has one thread.
+- **The scheduler's root loop runs on the process's main thread.** It
+  ran on a thread entry.xo started (pool.thread_run) only to size its
+  stack, and since 0286 main's body is on its own 1 GiB fiber, so the
+  loop needs 8 MiB at most. Where RLIMIT_STACK is under 7 MiB (Linux,
+  FreeBSD, macOS: `ulimit -s`, containers) a thread of 8 MiB runs it as
+  before; Windows executables reserve 8 MiB for the main thread (lld-link
+  `/stack`, pelink PEOpts.stack). Debuggers, profilers and crash reports
+  see main's thread as the process's.
+- **`task.pin_main()`** (opt in): returns once main runs on the process's
+  main thread (moving it back if a worker resumed it, as 0286 lets an idle
+  worker do), and from then main's fiber resumes only there, across every
+  wait. Callable anywhere in main, more than once; in a task it faults
+  (spawn_pinned is the task's form). Main keeps its helping (its waits
+  run other tasks on the main thread between its turns). A program that
+  never calls it keeps 0286's stealing. wasm: nothing to do.
 - **`Scope.spawn_pinned(f)`**: as `spawn` (the same type, effects,
   cancellation, scope rules and `Task[T, E]` result), but `f` runs on an
   OS thread of its own, made for it and ended when `f` returns. All of
@@ -69,6 +84,16 @@ main stays on the main thread). Rust's is a plain `std::thread::spawn`.
   main thread queue of its own here (see Alternatives).
 - One OS thread per pinned task: a program that pins thousands pays for
   thousands of threads; the std doc says to pin few long lived tasks.
+- Built (2026-12-12): spawn_pinned's flag bit 3 (compiler/ssa conc.xo
+  spawn), tasks.xo pinned_start/pinned_main (claimed before the link, no
+  queue entry, units 4, a deadlock root while it lives), poolsetup
+  pinned_worker (W_ROOT 2, unregistered), pool.xo pinned_w (no help in
+  park_wait, scope_join, task_await; its wakes and spawns to the inject
+  queue). pin_main: W_MAINPIN_I and W_MAINQ_I on the root's record
+  (layout W_SIZE 3656), route_main from run_item and direct_take, the
+  root's loop taking the slot first, root_idle, np_block and np_pending
+  not sleeping past it, and the monitor counting it as waiting work so a
+  root busy with another fiber yields. Goldens spawn_pinned and pin_main.
 - Runtime: a thread that runs one task's body on its own stack exists
   already (main); a pinned thread is one more, started by
   `spawn_pinned`, whose waits park the thread (a futex word of its own,
