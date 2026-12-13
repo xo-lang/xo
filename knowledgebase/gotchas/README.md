@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [llrt-unlocked-flag-read-needs-acquire.md](llrt-unlocked-flag-read-needs-acquire.md): Observed 2026-12-13: tlssrv.handshake read its done word before the lock with a plain load; TSan race against save; acquire slot_load, release slot_store
 - [ab-across-worktrees-one-toolchain.md](ab-across-worktrees-one-toolchain.md): Observed 2026-12-10: `xo bench --ab` over two worktrees with one `bin/xo` gave bit-identical instruction counts, since that toolchain's `std/` builds both sides; build each side with its own toolchain or use ab-host.sh (task #1939).
 - [fault-message-blocks-inlining.md](fault-message-blocks-inlining.md): an interpolated fault message pushed prelude view_at past the inliner limit; a call per element in std/simd loops (task #1865).
 - [stress-row-host-sleep.md](stress-row-host-sleep.md): Observed 2026-12-11: host 2 slept mid stress run and the row still passed, otp's arm64 run 2 with 65% of run 1's keys; compare work counts after an outage (task #1964 flags it)

@@ -1,0 +1,107 @@
+// A TLS server connection read by one task while another writes it
+// (task #2136): every read checks the connection's done word before its
+// lock (tlssrv.handshake's fast path) while the other task's write stores
+// it (tlssrv.save). Under ThreadSanitizer (TestGoldenTasks) the plain
+// load and store raced; the done word is now an acquire load and release
+// stores. Many small reads and writes each way make the window wide.
+use std/tls
+use std/x509
+use std/crypto
+use std/base64
+use std/netip
+
+const N = 400
+const CHUNK = "0123456789abcdef"
+
+struct Issued {
+  cert: x509.Certificate
+  key: crypto.PrivateKey
+}
+
+/// A PEM block of der on one line (PEM readers ignore line lengths).
+fn pem_block(kind: Str, der: Bytes) -> Bytes {
+  "-----BEGIN ${kind}-----\n${base64.encode(der)}\n-----END ${kind}-----\n".bytes()
+}
+
+fn issue(os: Os, name: Str, parent: Issued?, ca: Bool, eku: List[x509.ExtKeyUsage], now: Time) -> Issued uses rand {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+  let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+  let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+  let (pc, pk) = match parent {
+    Some(p) => (Some(p.cert), p.key)
+    None => (None, key)
+  }
+  Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert ${name}"), key: key}
+}
+
+fn tls_pair(i: Issued, chain: List[x509.Certificate]) -> tls.TlsCert {
+  var pem = i.cert.pem()
+  for c in chain {
+    pem = pem + c.pem()
+  }
+  tls.cert(pem, pem_block("PRIVATE KEY", crypto.marshal_private_key(i.key))).or_fault("pair")
+}
+
+/// Reads from c until want bytes came: how many.
+fn read_all(c: tls.TlsServerConn, want: Int) -> Int uses net {
+  var got = 0
+  while got < want {
+    match c.read(64) {
+      Ok(Some(b)) => got = got + b.len()
+      _ => return got
+    }
+  }
+  got
+}
+
+fn read_all_client(c: tls.TlsConn, want: Int) -> Int uses net {
+  var got = 0
+  while got < want {
+    match c.read(64) {
+      Ok(Some(b)) => got = got + b.len()
+      _ => return got
+    }
+  }
+  got
+}
+
+fn main(os: Os) uses net, stdio, rand, clock {
+  let now = os.clock.now()
+  let ca = issue(os, "Xo Test CA", None, true, [], now)
+  let server = issue(os, "server", Some(ca), false, [x509.ExtKeyUsage.ServerAuth], now)
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let tl = tls.listen(os.net, "127.0.0.1:0", tls.ServerConfig{certificates: [tls_pair(server, [])]}).or_fault("listen")
+  let total = N * CHUNK.len()
+  scope s {
+    let srv = s.spawn(fn() -> Str {
+      let c = tl.accept().or_fault("accept")
+      c.handshake().or_fault("server handshake")
+      var read = 0
+      scope w {
+        w.spawn(fn() {
+          for _ in 0..N {
+            c.write(CHUNK.bytes()).or_fault("server write")
+          }
+        })
+        read = read_all(c, total)
+      }
+      c.close()
+      "server read ${read} wrote ${total}"
+    })
+    let c = tls.dial(os.net, tl.addr(), server_name: "127.0.0.1", roots: Some(roots)).or_fault("dial")
+    var read = 0
+    scope w {
+      w.spawn(fn() {
+        for _ in 0..N {
+          c.write(CHUNK.bytes()).or_fault("client write")
+        }
+      })
+      read = read_all_client(c, total)
+    }
+    os.stdio.println("client read ${read} wrote ${total}")
+    os.stdio.println(srv.await)
+    c.close()
+  }
+  os.stdio.println("done")
+}

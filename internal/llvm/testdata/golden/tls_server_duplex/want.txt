@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+client read 6400 wrote 6400
+server read 6400 wrote 6400
+done
+--- stderr

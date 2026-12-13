@@ -52,6 +52,7 @@ tls_prefs # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has n
 tls_ekm # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 tls_verify # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 tls_server # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
+tls_server_duplex # wasip1 # network: WASI preview1 has no sockets
 url_userinfo # wasip1 # network: WASI preview1 has no sockets
 conn_deadline # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 conn_iface # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
