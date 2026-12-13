@@ -1,5 +1,17 @@
 # std/tls changes
 
+## 2026-12-13: fix: a TLS server connection's handshake state is read and written atomically (task #2136)
+
+- Kind: fix
+- Commit: this push
+- Found by: ThreadSanitizer in the llvm TestGoldenTasks/http_client_https_proxy
+  golden (XO_THREADS=2), task #2094's gate 10: the handshake's check
+  before its lock read the connection's done word while another pool
+  thread's save wrote it
+- Change: the done word is read with an acquire load and written with
+  release stores, so a task that sees the handshake finished also sees
+  the state stored before it
+
 ## 2026-12-13: fix: a recorded TLS server replays again (task #2123)
 
 - Kind: fix

@@ -45,6 +45,9 @@ const CC_ERR: Int = 4
 
 /// MSG_NOSIGNAL of Linux's send (sock.send ignores it elsewhere).
 const NOSIGNAL = 16384
+/// rt.slot_load and slot_store orders (llrt alloc.xo)
+const ACQUIRE = 1
+const RELEASE = 2
 /// a read of at most this many bytes is copied out of the read buffer
 const SMALL_READ = 4096
 
@@ -452,7 +455,7 @@ fn save(h: Int, c: Conn) {
   var l: List[Conn] = []
   l.push(c)
   stash(h, l)
-  rt.mem_store(h, 8, c.done, 8)
+  rt.slot_store(h, 1, c.done, RELEASE)
 }
 
 /// Puts the list of one l in block h, releasing the connection the
@@ -651,7 +654,10 @@ fn failure_clone(f: tlsneg.Failure) -> tlsneg.Failure {
 /// Runs the server's handshake: whether it succeeded. A client that
 /// sent plain HTTP gets net/http's answer.
 pub fn handshake(t: Int) -> Bool {
-  let d = rt.mem_load(t, 8, 8)
+  // the done word, read before the lock: an acquire load paired with
+  // save's release store, so a task that sees it set sees what the
+  // handshake stored before it (TSan, task #2094's gate 10, 2026-12-13)
+  let d = rt.slot_load(t, 1, ACQUIRE)
   if d != 0 {
     return d == 1
   }
@@ -918,7 +924,7 @@ pub fn refuse_h1(t: Int) -> Bool {
     return false
   }
   close_notify(t)
-  rt.mem_store(t, 8, 2, 8)
+  rt.slot_store(t, 1, 2, RELEASE)
   true
 }
 
