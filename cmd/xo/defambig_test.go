@@ -95,13 +95,60 @@ func TestRefsAmbiguousMemberNamesModules(t *testing.T) {
 		}
 	}
 	// a value's name (c.rin, as an agent asking for every writer of a
-	// field types it) is refused with a hint whose names each answer alone
-	// (task #2058: the hint said "Client.rin", which names both)
+	// field types it) answers every member named rin, by name: there is
+	// no c's type to ask by, so the answer says so first (task #2059;
+	// #2058 refused it with a hint that named each field apart)
 	code, out, errOut = run1("refs", "c.rin")
-	if code == 0 {
-		t.Fatalf("xo refs c.rin = 0, want a refusal with a hint\nstdout:\n%s", out)
+	if code != 0 {
+		t.Fatalf("xo refs c.rin = %d, want every member named rin\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "(a.Client.rin, b.Client.rin)") {
-		t.Errorf("xo refs c.rin: the hint does not name each field apart\nstderr:\n%s", errOut)
+	for _, want := range []string{"answered by name", "a.Client.rin", "b.Client.rin"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("xo refs c.rin: no %q in the answer\n%s", want, out)
+		}
+	}
+	// a member name no declaration has still misses, exit 1
+	if code, out, errOut := run1("refs", "c.no_such_member_2059"); code != 1 {
+		t.Errorf("xo refs c.no_such_member_2059 = %d, want 1\n%s%s", code, out, errOut)
+	}
+}
+
+// TestRefsVariableReceiverMember: `xo refs c.rin` where c is a variable
+// (not a type) answers every member named rin, with a note that the
+// answer is by name, not by c's type; a type receiver still answers by
+// the type, and a name no member has still misses with exit 1 (task
+// #2059: an agent asking for every writer of a field writes the value's
+// name).
+func TestRefsVariableReceiverMember(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module example.com/varrecv\n\nxo 0.55\n",
+		"main.xo": "struct Client {\n  rin: Int\n}\n\nfn get(c: Client) -> Int { c.rin }\n\nfn main(os: Os) {\n  os.stdio.println(\"${get(Client{rin: 1})}\")\n}\n",
+	})
+	run1 := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		code := run(t, append(args, "--dir="+dir), &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+	code, out, errOut := run1("refs", "c.rin")
+	if code != 0 {
+		t.Fatalf("xo refs c.rin = %d, want the field's references\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	for _, want := range []string{"answered by name", "Client.rin"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("xo refs c.rin: no %q in the answer\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "(declaration)"); n != 1 {
+		t.Errorf("xo refs c.rin: %d declarations marked, want 1\n%s", n, out)
+	}
+	// the type receiver is unchanged
+	code, out, errOut = run1("refs", "Client.rin")
+	if code != 0 || !strings.Contains(out, "(declaration)") || strings.Contains(out, "answered by name") {
+		t.Errorf("xo refs Client.rin = %d, want its references by type\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	// a member name no declaration has still misses
+	if code, out, errOut := run1("refs", "c.no_such_member_2059"); code != 1 {
+		t.Errorf("xo refs c.no_such_member_2059 = %d, want 1\n%s%s", code, out, errOut)
 	}
 }

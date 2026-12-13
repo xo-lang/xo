@@ -81,8 +81,12 @@ lane's `-max`) says why in its report.
   them as code does: `check.Checker.check_dirs`, `Str.find`, `j.f` for
   `use std/json as j`, `main.f`, `std/tls.client`. A method or field
   is named by its type, not by a value: `xo refs G.label` lists every
-  `g.label(...)`, `b.g.label(...)` and `mk().label(...)`; `g.label`
-  misses and names the `Type.label` candidates (2026-11-11). Std and runtime
+  `g.label(...)`, `b.g.label(...)` and `mk().label(...)`, while `g.label`
+  (a value, not a type) answers every member named `label`, each with its
+  references, and says first that the answer is by name, not by `g`'s
+  type (task #2059; before, it missed and named the `Type.label`
+  candidates, 2026-11-11). Only a two part `X.member` is answered by
+  name; `mod.var.member` still misses. Std and runtime
   modules load when named (`tls.client`, `pool.park_wait`), so
   `xo refs pool.park_wait` finds tasks.xo's call too. A runtime name is
   qualified by its file (`pool.park_wait` in std/native/llrt/pool.xo);

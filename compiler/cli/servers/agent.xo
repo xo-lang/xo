@@ -614,6 +614,11 @@ fn agent_text(os: Os, cmd: Str, v: J, docs: Bool, cwd: Str, std_dir: Str) -> Str
       }
     }
     "refs" if get(v, "results").is_some() => {
+      // an answer by member name rather than by a type says so first
+      // (task #2059: `xo refs c.rin` with a variable c)
+      if let Some(_) = get(v, "note") {
+        b.write("note: ${jstr_of(v, "note")}\n\n")
+      }
       // several names: each answer, a blank line between
       for (i, r) in items_of(v, "results").indexed() {
         if i > 0 {
@@ -621,7 +626,14 @@ fn agent_text(os: Os, cmd: Str, v: J, docs: Bool, cwd: Str, std_dir: Str) -> Str
         }
         match get(r, "error") {
           Some(_) => b.write("xo refs: ${jstr_of(r, "target")}: ${jstr_of(r, "error")}\n")
-          None => b.write(agent_text(os, "refs", r, docs, cwd, std_dir))
+          None => {
+            // an answer by name (task #2059) names each member first, its
+            // declaration line showing only `Type.member`
+            if get(v, "note").is_some() {
+              b.write("target: ${jstr_of(r, "target")}\n")
+            }
+            b.write(agent_text(os, "refs", r, docs, cwd, std_dir))
+          }
         }
       }
     }
@@ -1270,7 +1282,25 @@ fn (var s: Session) agent_def(os: Os, target: Str, with_methods: Bool) -> J ! St
 }
 
 /// `xo refs`: every reference of the target, the declaration marked.
+/// A target X.member whose X is a variable, not a type (agents write
+/// `xo refs c.rin`), is answered by member name: every member named
+/// member, with a note that the answer is not X's type (task #2059, the
+/// shape of #834's answer for a bare name several std modules declare).
 fn (var s: Session) agent_refs(os: Os, target: Str) -> J ! Str {
+  match s.agent_refs_one(os, target) {
+    Ok(v) => Ok(v)
+    Err(e) => {
+      if e.starts_with("no declaration named ") {
+        if let Some(v) = s.agent_refs_by_member(target)? {
+          return Ok(v)
+        }
+      }
+      Err(e)
+    }
+  }
+}
+
+fn (var s: Session) agent_refs_one(os: Os, target: Str) -> J ! Str {
   let founds = s.targets(os, target)?
   if founds.len() > 1 {
     var names: List[J] = []
@@ -1280,6 +1310,31 @@ fn (var s: Session) agent_refs(os: Os, target: Str) -> J ! Str {
     return Err("${target} names ${founds.len()} declarations: give Type.member or a position (${encode(jarr(names), false)})")
   }
   s.refs_of(target, founds[0])
+}
+
+/// `xo refs X.member` where X names no type (a variable, as agents write
+/// `c.rin`): every member named member, each answer as `results` (the
+/// shape of `xo refs A B`), with a note that the answer is by name, not
+/// by X's type. None when X names a type or no member has the name.
+fn (var s: Session) agent_refs_by_member(target: Str) -> J? ! Str {
+  let segs = target.split(".")
+  if segs.len() != 2 || segs[0].is_empty() || segs[1].is_empty() {
+    return Ok(None)
+  }
+  if s.declarations(segs[0]).any(fn(f) { f.tg.what == "type" }) {
+    return Ok(None)
+  }
+  let members = s.declarations(segs[1]).filter(fn(f) { f.name.contains(".") && f.name != target })
+  if members.is_empty() {
+    return Ok(None)
+  }
+  let names = s.choice_names(members)
+  var rs: List[J] = []
+  for (i, f) in members.indexed() {
+    rs.push(s.refs_of(names[i], f)?)
+  }
+  let note = "answered by name: every member named ${segs[1]}, not by `${segs[0]}`'s type (`${segs[0]}` is not a type here)"
+  Ok(Some(jobj(["results", "note"], [jarr(rs), jstr(note)])))
 }
 
 /// `xo refs NAME` for a bare name several std modules declare (task #834):
