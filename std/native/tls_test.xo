@@ -622,6 +622,89 @@ test "a server conn writes while another task is parked reading it" uses (net, r
   expect(got) == 1000
 }
 
+// #2116: the client's mirror of the test above (one task writes 1000
+// messages while another is parked reading the same client connection);
+// under --race it shows whether the client's send, which runs without
+// the handle's lock (task #2007), shares the Conn's buffers with the
+// reader's load.
+test "a client conn writes while another task is parked reading it" uses (net, rand, sync) {
+  let issue = fn(name: Str, parent: Issued?, ca: Bool, dns: List[Str]) -> Issued uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let eku = if ca { [] } else { [x509.ExtKeyUsage.ServerAuth, x509.ExtKeyUsage.ClientAuth] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, dns_names: dns, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let pc = match parent {
+      Some(p) => Some(p.cert)
+      None => None
+    }
+    let pk = match parent {
+      Some(p) => p.key
+      None => key
+    }
+    Issued{cert: x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key: key}
+  }
+  let ca = issue("CA", None, true, [])
+  let leaf = [pair(issue("leaf", Some(ca), false, ["localhost"]))]
+  let roots = tls.roots_of([ca.cert]).or_fault("roots")
+  let l = tls.listen(os.net, "127.0.0.1:0", scfg(leaf)).or_fault("listen")
+  let (got, wrote) = scope s {
+    let srv = s.spawn(fn() -> Int {
+      let c = l.accept().or_fault("accept")
+      if c.handshake().is_err() {
+        c.close()
+        return -1
+      }
+      var n = 0
+      while n < 1000 {
+        match c.read(4096) {
+          Ok(Some(b)) => {
+            if b.is_empty() {
+              break
+            }
+            n += b.len()
+          }
+          _ => break
+        }
+      }
+      c.close()
+      n
+    })
+    let raw = os.net.dial(l.addr()).or_fault("dial")
+    let c = tls.client_conn(raw, ccfg(roots))
+    c.handshake().ignore_err("client handshake")
+    var i = 0
+    var why = ""
+    scope w {
+      w.spawn(fn() {
+        // parked until the server closes
+        while let Ok(Some(b)) = c.read(64) {
+          if b.is_empty() {
+            break
+          }
+        }
+      })
+      while i < 1000 {
+        match c.write(b"x") {
+          Ok(_) => i += 1
+          Err(e) => {
+            why = "${e}"
+            break
+          }
+        }
+      }
+      let n = srv.await
+      c.close()
+      (n, (i, why))
+    }
+  }
+  l.close()
+  expect(got) == 1000
+  expect(wrote.0) == 1000
+  expect(wrote.1) == ""
+}
+
 // #2104: the state readers load the block's Conn while another task writes
 // it: under the block lock they cannot copy a list a writer is swapping.
 test "the state readers run while a writer writes the same server conn" uses (net, rand, sync) {

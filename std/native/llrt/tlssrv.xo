@@ -390,14 +390,11 @@ fn hunlock(h: Int) {
   }
 }
 
-/// block t's Conn loaded under its lock: for a caller that only reads it,
-/// so a writer's save cannot swap the list under the copy.
-fn load_locked(t: Int) -> Conn? {
-  hlock(t)
-  let c = load(t)
-  hunlock(t)
-  c
-}
+// The state readers below load block t's Conn under its lock and drop
+// the copy before they let the lock go: the copy shares the TLS state's
+// buffers, whose counts are not atomic, so a copy dropped after the
+// unlock raced a writer's load (ThreadSanitizer, task #2116). What they
+// return holds nothing of the Conn's: a Str or Bytes is cloned.
 
 // A connection's block holds its Conn in a list of one that only the
 // connection's task reads (word 0: the list object, with the block's
@@ -614,22 +611,41 @@ pub fn conf_of(certs: List[Cert], alpn: List[Str], client_auth: Int, roots: List
 /// Why connection t's handshake or last record failed (Go's error text),
 /// "" when it did not.
 pub fn err_text(t: Int) -> Str {
-  match load_locked(t) {
+  hlock(t)
+  let r = match load(t) {
     Some(c) => {
       let e = if c.s12.is_empty() { c.s.err } else { c.s12[0].err }
       // the client closed during the handshake: Go's io.EOF
-      if e.is_empty() && c.eof && c.done != 1 { "EOF" } else { e }
+      if e.is_empty() && c.eof && c.done != 1 { "EOF" } else { e.clone() }
     }
     None => ""
   }
+  hunlock(t)
+  r
 }
 
 /// The typed detail of block t's failure (decision 0644 T12).
 pub fn why_of(t: Int) -> tlsneg.Failure {
-  match load_locked(t) {
-    Some(c) => if c.s12.is_empty() { c.s.why } else { c.s12[0].why }
+  hlock(t)
+  let r = match load(t) {
+    Some(c) => failure_clone(if c.s12.is_empty() { c.s.why } else { c.s12[0].why })
     None => tlsneg.Failure{}
   }
+  hunlock(t)
+  r
+}
+
+/// f with its Str and Bytes in buffers of their own.
+fn failure_clone(f: tlsneg.Failure) -> tlsneg.Failure {
+  var certs: List[Bytes] = []
+  for d in f.certs {
+    certs.push(d.clone())
+  }
+  let header = match f.header {
+    Some(h) => Some(h.clone())
+    None => None
+  }
+  tlsneg.Failure{header: header, verify: f.verify, code: f.code, hint: f.hint.clone(), host: f.host.clone(), certs: certs, ech_rejected: f.ech_rejected, ech_retry: f.ech_retry.clone()}
 }
 
 /// Runs the server's handshake: whether it succeeded. A client that
@@ -700,18 +716,23 @@ pub fn nb_read(t: Int, p: Int, n: Int) -> Int { read(t, p, n, true) }
 /// Whether the handshake is done and the engine holds nothing: no
 /// decrypted bytes waiting, no partial record read ahead (hconn.park_ready).
 pub fn idle_empty(t: Int) -> Bool {
-  match load_locked(t) {
-    Some(c) => {
-      if c.done != 1 || !c.pend.is_empty() {
-        return false
-      }
-      if c.s12.is_empty() {
-        return c.s.app.is_empty() && c.s.rin.is_empty()
-      }
-      c.s12[0].app.is_empty() && tls12srv.pending(c.s12[0]) == 0
-    }
+  hlock(t)
+  let r = match load(t) {
+    Some(c) => conn_idle(c)
     None => false
   }
+  hunlock(t)
+  r
+}
+
+fn conn_idle(c: Conn) -> Bool {
+  if c.done != 1 || !c.pend.is_empty() {
+    return false
+  }
+  if c.s12.is_empty() {
+    return c.s.app.is_empty() && c.s.rin.is_empty()
+  }
+  c.s12[0].app.is_empty() && tls12srv.pending(c.s12[0]) == 0
 }
 
 /// The deadline of the connection's waits from now on (monotonic ns, 0
@@ -735,17 +756,23 @@ pub fn set_deadline(t: Int, when: Int) {
 /// canceled (task #1728: a server handshake canceled with its scope
 /// said "tls: handshake failed", with no reason).
 pub fn canceled(t: Int) -> Bool {
-  match load_locked(t) {
+  hlock(t)
+  let r = match load(t) {
     Some(c) => c.status == CC_CANCELED
     None => false
   }
+  hunlock(t)
+  r
 }
 
 pub fn timed_out(t: Int) -> Bool {
-  match load_locked(t) {
+  hlock(t)
+  let r = match load(t) {
     Some(c) => c.status == CC_TIMEOUT
     None => false
   }
+  hunlock(t)
+  r
 }
 
 fn read(t: Int, p: Int, n: Int, nb: Bool) -> Int {
@@ -829,10 +856,16 @@ fn write_locked(t: Int, p: Int, n: Int) -> Int {
       break
     }
     rt.mem_store(t, H_SENDING, 1, 8)
+    // only the socket and the deadline leave the lock: a copy of the Conn
+    // made or dropped without it shares the TLS state's buffers with the
+    // reader that loads it under the lock, and ThreadSanitizer saw their
+    // counts race into a use after free (task #2116)
+    let pd = c.pd
+    let when = c.when
     save(t, c)
     hunlock(t)
-    var s = c
-    ok = send_all(s, b)
+    let sst = send_out(pd, when, b)
+    ok = sst == 0
     raw.alive(b)
     hlock(t)
     rt.mem_store(t, H_SENDING, 0, 8)
@@ -841,7 +874,7 @@ fn write_locked(t: Int, p: Int, n: Int) -> Int {
       None => return CC_ERR
     }
     if !ok {
-      c.status = s.status
+      c.status = sst
     }
   }
   let st = c.status
@@ -872,12 +905,16 @@ pub fn close_notify(t: Int) {
 /// and ALPN did not choose h2: Go closes such a connection. It closes t's
 /// connection, which later reads find failed.
 pub fn refuse_h1(t: Int) -> Bool {
-  let c = match load_locked(t) {
-    Some(x) => x
-    None => return false
+  hlock(t)
+  let keep = match load(t) {
+    Some(c) => {
+      let offered = c.s.conf.alpn
+      offered.is_empty() || offered.contains("http/1.1") || alpn(c) == "h2"
+    }
+    None => true
   }
-  let offered = c.s.conf.alpn
-  if offered.is_empty() || offered.contains("http/1.1") || alpn(c) == "h2" {
+  hunlock(t)
+  if keep {
     return false
   }
   close_notify(t)
@@ -887,20 +924,26 @@ pub fn refuse_h1(t: Int) -> Bool {
 
 /// Whether ALPN chose HTTP/2.
 pub fn alpn_h2(t: Int) -> Bool {
-  match load_locked(t) {
+  hlock(t)
+  let r = match load(t) {
     Some(c) => alpn(c) == "h2"
     None => false
   }
+  hunlock(t)
+  r
 }
 
 /// Why the connection's cipher suite is one HTTP/2 prohibits (RFC 9113
 /// Appendix A: TLS 1.2 without an ECDHE AEAD suite; Go's isBadCipher),
 /// net/http's GOAWAY text; "" for none (every TLS 1.3 suite).
 pub fn bad_cipher(t: Int) -> Str {
-  match load_locked(t) {
+  hlock(t)
+  let r = match load(t) {
     Some(c) => if c.s12.is_empty() { "" } else if c.s12[0].suite is 0xc02b | 0xc02f | 0xc02c | 0xc030 | 0xcca9 | 0xcca8 { "" } else { "Prohibited TLS 1.2 Cipher Suite: ${hex(c.s12[0].suite)}" }
     None => ""
   }
+  hunlock(t)
+  r
 }
 
 /// The block's word holding the Negotiated of a finished handshake (the
@@ -1094,48 +1137,53 @@ fn flush(var c: Conn) -> Bool {
 
 /// Sends b, the bytes flush took: whether they all went.
 fn send_all(var c: Conn, b: Bytes) -> Bool {
+  let st = send_out(c.pd, c.when, b)
+  if st != 0 {
+    c.status = st
+  }
+  st == 0
+}
+
+/// Sends b on the socket of poll descriptor pd, waiting for room until
+/// when: 0 when it all went, else the status (no Conn, so a writer can
+/// send without the lock, task #2116).
+fn send_out(pd: Int, when: Int, b: Bytes) -> Int {
   if b.len() == 0 {
-    return true
+    return 0
   }
   // as tlsio.xo's: the raw bytes are recorded and replayed below the
   // engine (`tls.out`, `tls.in`)
   if fxrec.replaying() {
-    let st = fxrec.r_int(fxrec.next("tls.out", "[${b.len()}]", ""))
-    if st != 0 {
-      c.status = st
-    }
-    return st == 0
+    return fxrec.r_int(fxrec.next("tls.out", "[${b.len()}]", ""))
   }
-  let ok = send_all_real(c, b)
+  let st = send_out_real(pd, when, b)
   if fxrec.keeping() {
-    fxrec.add("tls.out", "[${b.len()}]", if ok { "0" } else { "${if c.status == 0 { CC_ERR } else { c.status }}" }, "")
+    fxrec.add("tls.out", "[${b.len()}]", "${st}", "")
   }
-  ok
+  st
 }
 
-fn send_all_real(var c: Conn, b: Bytes) -> Bool {
+fn send_out_real(pd: Int, when: Int, b: Bytes) -> Int {
   let n = b.len()
   if n == 0 {
-    return true
+    return 0
   }
   if target.arch == TargetArch.Wasm32 {
     // pd is the connection's Conn on wasm (decision 0447 R2d)
-    let w = netwasi.hc_send(c.pd, raw.bytes_addr(b), n, c.when)
+    let w = netwasi.hc_send(pd, raw.bytes_addr(b), n, when)
     raw.alive(b)
     if w == 0 {
-      return true
+      return 0
     }
-    c.status = if w == -2 { CC_TIMEOUT } else { CC_ERR }
-    return false
+    return if w == -2 { CC_TIMEOUT } else { CC_ERR }
   }
-  if !poll.pd_begin(c.pd) {
-    c.status = CC_ERR
-    return false
+  if !poll.pd_begin(pd) {
+    return CC_ERR
   }
-  let fd = rt.mem_load(c.pd, 8, 4)
+  let fd = rt.mem_load(pd, 8, 4)
   let p = raw.bytes_addr(b)
   var off = 0
-  var ok = true
+  var st = 0
   while off < n {
     let w = sock.send(fd, p + off, n - off, NOSIGNAL)
     if w >= 0 {
@@ -1146,19 +1194,17 @@ fn send_all_real(var c: Conn, b: Bytes) -> Bool {
       continue
     }
     if !would_block(w) {
-      c.status = CC_ERR
-      ok = false
+      st = CC_ERR
       break
     }
-    let r = poll.pd_wait(c.pd, true, c.when)
+    let r = poll.pd_wait(pd, true, when)
     if r != poll.READY {
-      c.status = wait_res(r)
-      ok = false
+      st = wait_res(r)
       break
     }
   }
-  poll.pd_end(c.pd)
-  ok
+  poll.pd_end(pd)
+  st
 }
 
 /// Reads what the client sent into the server: false when the input

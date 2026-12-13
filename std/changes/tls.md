@@ -1,5 +1,25 @@
 # std/tls changes
 
+## 2026-12-13: fix: a server connection used from two tasks no longer races on its TLS state (task #2116)
+
+- Kind: fix
+- Commit: this push
+- Found by: ds-3's tls --race row (#2109, run race-tls2 on linux/arm64):
+  ThreadSanitizer reported data races, use after free and a SEGV in
+  tlssrv.load under #2104's two tests. A copy of the server's Conn shares
+  the TLS state's buffers, whose counts are not atomic; #2104's lock was
+  held while the copy was made but not while it was dropped: a write made
+  and dropped a copy to send without the lock, and the state readers
+  (err, state's failure detail, alpn, idle) dropped theirs after the unlock
+- Change: a write sends with the socket and its deadline only (send_out),
+  no Conn copy outside the lock; the state readers drop their copy under
+  the lock and clone a Str, Bytes or failure detail they return
+- Tests: under `xo test --race`, "a server conn writes while another task
+  is parked reading it" and "the state readers run while a writer writes
+  the same server conn" (both failed before), and the client's mirror, "a
+  client conn writes while another task is parked reading it" (new; the
+  client passed: its send keeps its copy for the drain, task #2007)
+
 ## 2026-12-13: fix: a client's handshake sends its Finished before it returns (task #2112)
 
 - Kind: fix
