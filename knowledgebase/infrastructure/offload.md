@@ -131,7 +131,12 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   hour, with under 20% of either read back), so an age prune before the
   job found nothing old while one gate filled the disk. Other /work
   directories: see the #845 and #1227 passes below. Tests: scripts/lead/offload-prune_test.sh
-  (a tmpfs tree in a local Linux container). A full walk that leaves /work
+  (a tmpfs tree in a local Linux container). /work/in entries idle 6 h
+  (OFF_PRUNE_IN_MIN) go on every job, except a put file under 24 h old
+  (OFF_PRUNE_IN_PUT_MIN, by mtime) and the put files a live caller's puts
+  ledger names for the host (OFF_PRUNE_IN_KEEP, from `offload.sh
+  --puts-keep ENV`), which are also touched when a job starts (task #2107,
+  2026-12-12; gotchas/offload-in-bundles-leak.md). A full walk that leaves /work
   under its target and frees under 1 GB writes `~/.cache/xo/.prune-dry`;
   for the next 60 minutes (OFF_PRUNE_DRY_MIN) jobs skip the walk unless
   free space fell by 1 GB (OFF_PRUNE_DRY_MB) since, and only files it
