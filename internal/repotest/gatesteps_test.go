@@ -107,6 +107,22 @@ func TestGateArm64Rest(t *testing.T) {
 	}
 }
 
+// TestGateArm64Own: scripts/gate.sh's arm64_own runs the tests a caller
+// names in XO_GATE_ARM64_OWN with no area skip and with XO_TEST_SEPCOMP=1,
+// and scripts/gatelib/test_list.py lists each step's tests, skips with
+// their reasons (task #2132). scripts/lead/gate_arm64_own_test.sh holds
+// the cases.
+func TestGateArm64Own(t *testing.T) {
+	needLeadScripts(t)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "gate_arm64_own_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gate_arm64_own_test.sh: %v\n%s", err, out)
+	}
+}
+
 // TestGoldselNames: scripts/goldsel/names.py names each coverage guard of
 // the golden trace's instrumented xo by its text symbol, on Mach-O and ELF
 // (decision 0737 step 3, task #678). scripts/lead/goldsel_names_test.sh

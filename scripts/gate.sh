@@ -508,6 +508,32 @@ arm64_rest_shard() {
     }'
 }
 
+# test_list NAME [NAMED]: which top-level tests of $logs/NAME.json ran,
+# passed, failed and skipped (task #2132, lead 2026-12-13: a passing
+# arm64 step with XO_GATE_ARM64_OWN naming four tests showed one, and
+# nothing said where the other three went). The whole list goes to
+# $logs/NAME.tests.txt; the step's output gets the counts, each skipped
+# test with its t.Skip reason (at most 20), and each test of NAMED (an
+# alternation) that never started, so was selected out by -run or -skip.
+test_list() {
+  python3 scripts/gatelib/test_list.py "$logs/$1.json" "${2:-}" "$logs/$1.tests.txt" "$1"
+}
+# arm64_own OWN SKIP: the arm64 step's own part (XO_GATE_ARM64_PART=own),
+# the tests of the alternation OWN. Tests a caller names
+# (XO_GATE_ARM64_OWN) run as named (task #2132, 2026-12-13: four named
+# tests, one ran): no area skip SKIP (an empty diff skips every scoped
+# test), and XO_TEST_SEPCOMP=1 over the offload host's XO_TEST_SEPCOMP=0
+# (offload-gate-remote.sh), which skips the separate compile tests. The
+# release tier's default own (TestModuleCheckAuto) keeps SKIP.
+# scripts/lead/gate_arm64_own_test.sh
+arm64_own() {
+  if [ -n "${XO_GATE_ARM64_OWN:-}" ]; then
+    echo "arm64 own: $1, as named: no area skip${2:+ (it would skip $2)}, XO_TEST_SEPCOMP=1"
+    XO_TEST_SEPCOMP=1 FULL_NAMED=$1 full arm64 ./internal/arm64 -run "^($1)\$"
+  else
+    FULL_NAMED=$1 full arm64 ./internal/arm64 -run "^($1)\$" ${2:+-skip "$2"}
+  fi
+}
 full() { # NAME PKG [go test args]: one package's full tests
   n=$1; p=$2; shift 2
   # -json keeps every test's time ($logs/NAME.json, the 40 slowest in
@@ -522,6 +548,9 @@ for l in open(sys.argv[1], errors="replace"):
   cat "$logs/$n.err" >>"$logs/$n.txt"
   slowest "$logs/$n.json" >"$logs/$n.slow.txt"
   gate_times "$n" "$logs/$n.json"
+  # which tests ran and which skipped, and why (FULL_NAMED: the tests the
+  # caller named, each one that never started said; task #2132)
+  test_list "$n" "${FULL_NAMED:-}"
   # XO_GOLDEN_PASS_DIR (decision 0737 step 2, the continuous tier): the
   # goldens' keys of this run go into the directory's pass.json, a failed
   # golden's key out; with XO_GOLDEN_PASS_SKIP=1 a golden whose binary is
@@ -1935,7 +1964,7 @@ run_step_body() {
       # own programs split with XO_CHKAUTO_SHARD=K/N in the environment.
       own=${XO_GATE_ARM64_OWN:-TestModuleCheckAuto}
       case ${XO_GATE_ARM64_PART:-} in
-        own) full arm64 ./internal/arm64 -run "^($own)\$" ${sk:+-skip "$sk"} ;;
+        own) arm64_own "$own" "$sk" ;;
         rest)
           if [ -n "$sk" ]; then full arm64 ./internal/arm64 -skip "^($own|${sk#^(}"
           else full arm64 ./internal/arm64 -skip "^($own)\$"; fi ;;
