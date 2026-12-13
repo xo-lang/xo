@@ -489,7 +489,15 @@ yourself.
   `scripts/lead/ctier.sh` (run_in_background) gates the newest
   origin/main on one arm64 host (host 4, else host 3) with every
   golden, Go parity on every golden (`XO_GATE_GO_PARITY=1`) and no
-  fail fast; runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
+  fail fast. Its steps include `sepcomp` (task #2134): the internal/arm64
+  tests behind a whole-program guard (`skipWholeTier`,
+  `xotool.WholeOnly()`, `sepDarwinEnv`), listed in
+  `scripts/gatelib/sepcomp-tests.txt` (repotest TestSepcompTestsListed
+  keeps it complete), with the backend cache on; every other step and
+  gate skips them, since gate.sh sets `XO_BACKEND_CACHE=off` and the
+  hosts `XO_TEST_SEPCOMP=0`. hourly.sh runs the darwin ones on the Mac
+  (`sep=` in its result) and tier.sh's separately compiled step the
+  whole list. Runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
   `failures.txt` with the bad and the last good commit (the lead names
   the bisect owner), and `touch ~/xo-lead/notes/ctier/stop` ends it
   after the current run. A release candidate's run sets `CTIER_RELEASE=1`

@@ -13,6 +13,10 @@
 #            XO_GATE_REPO_ALL=1 runs them all)
 #   short    go test -short over the repository (runs/ excluded)
 #   arm64    the full tests of internal/arm64
+#   sepcomp  the internal/arm64 tests behind a whole-program guard
+#            (scripts/gatelib/sepcomp-tests.txt), with the backend cache
+#            on and XO_TEST_SEPCOMP=1: every other step skips them (task
+#            #2134; ctier runs it, hourly.sh and tier.sh the same list)
 #   llvm     the full tests of internal/llvm, skipped when every file
 #            the branch changes is native backend only (owner,
 #            2026-10-18; see native_only below); XO_GATE_LLVM=1 runs it.
@@ -533,6 +537,13 @@ arm64_own() {
   else
     FULL_NAMED=$1 full arm64 ./internal/arm64 -run "^($1)\$" ${2:+-skip "$2"}
   fi
+}
+# sepcomp_tests [OS]: scripts/gatelib/sepcomp-tests.txt's tests for OS
+# (default this machine's: darwin adds the darwin-only ones) as a go test
+# alternation (task #2134)
+sepcomp_tests() {
+  local os=${1:-$(uname -s | tr 'A-Z' 'a-z')}
+  awk -F'\t' -v os="$os" '!/^#/ && NF == 3 && ($2 == "any" || $2 == os) { print $1 }' scripts/gatelib/sepcomp-tests.txt | paste -sd'|' -
 }
 full() { # NAME PKG [go test args]: one package's full tests
   n=$1; p=$2; shift 2
@@ -1646,7 +1657,7 @@ for step in "$@"; do
       # matrix lists each differing scenario there), then its last lines
       [ -f "$logs/releaseeval/$f.log" ] && { echo "--- releaseeval $f (FAIL lines, 8 after each)"; grep -v 'fmahash\|bisect-match' "$logs/releaseeval/$f.log" | grep -E -A8 '^ *FAIL' | head -150 | cut -c1-400; echo "--- releaseeval $f (last 15 lines)"; tail -15 "$logs/releaseeval/$f.log" | cut -c1-400; }
     done ;;
-  short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm)
+  short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm|sepcomp)
     [ "$step" = chkcache ] && chkcache_ran=1
     [ "$step" = warmseq ] && warmseq_ran=1
     steps="$steps $step" ;;
@@ -1921,6 +1932,21 @@ run_step_body() {
     [ "$nf" -gt 0 ] && failed=1
     echo "short fails: $nf"
     tail -n +2 "$logs/short.fails" | sed 's/^/short: /' ;;
+  sepcomp)
+    # the tests every other step skips because it builds whole program
+    # (task #2134, from #2130: no gate ran them, and since the full tier
+    # paused on 2026-11-22 no schedule either): the backend cache on,
+    # XO_TEST_SEPCOMP=1, and the offload host's XO_SEPCOMP_BG=0 lifted, as
+    # a user's build has them. No area skip: the step is the list.
+    sct=$(sepcomp_tests)
+    if [ -z "$sct" ]; then
+      echo "sepcomp: scripts/gatelib/sepcomp-tests.txt lists no test"; failed=1
+    else
+      echo "sepcomp: $(echo "$sct" | tr '|' '\n' | grep -c .) tests, backend cache on"
+      scbg=${XO_SEPCOMP_BG-}; scbgset=${XO_SEPCOMP_BG+1}; unset XO_SEPCOMP_BG
+      XO_BACKEND_CACHE=on XO_TEST_SEPCOMP=1 FULL_NAMED=$sct full sepcomp ./internal/arm64 -run "^($sct)\$"
+      [ -n "$scbgset" ] && export XO_SEPCOMP_BG=$scbg
+    fi ;;
   arm64)
     sk=$(gate_skip internal/arm64)
     [ -s "$logs/internal-arm64-areas.txt" ] && echo "arm64 areas: $(cat "$logs/internal-arm64-areas.txt")"

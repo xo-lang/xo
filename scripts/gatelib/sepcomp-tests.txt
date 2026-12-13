@@ -1,0 +1,34 @@
+# sepcomp-tests.txt: the internal/arm64 tests that skip when every build is
+# whole program (task #2134): skipWholeTier (XO_TEST_SEPCOMP=0, which the
+# offload hosts set), xotool.WholeOnly() (also XO_BACKEND_CACHE=off, which
+# every gate sets) and sepDarwinEnv (darwin's debug tests). No gate runs
+# them; gate.sh's sepcomp step does, with the backend cache on: ctier on
+# linux, mainwatch on the Mac (the darwin ones), and tier.sh's
+# separately compiled step. internal/repotest TestSepcompTestsListed fails
+# when a guarded test is missing here or a listed one has no guard.
+# TEST	OS (any: every host, darwin: the Mac only)	GUARD
+TestDebugLineDarwin	darwin	sepDarwinEnv
+TestDebugLineDarwinCC	darwin	sepDarwinEnv
+TestDebugLineInlined	darwin	sepDarwinEnv
+TestDebugLoclistsBudget	darwin	sepDarwinEnv
+TestDebugTypes	darwin	sepDarwinEnv
+TestDebugVars	darwin	sepDarwinEnv
+TestDwarfReader	darwin	sepDarwinEnv
+TestFeCacheStdEditDuringBuild	any	skipWholeTier
+TestFeCacheStdEditXo	any	skipWholeTier
+TestGoldenRunIslandsSplit	any	WholeOnly
+TestSepInlineAfterDefaultBuild	any	skipWholeTier
+TestSepcompBackgroundBoth	any	skipWholeTier
+TestSepcompConstCap	any	skipWholeTier
+TestSepcompConstIds	any	skipWholeTier
+TestSepcompGoldens	any	skipWholeTier
+TestSepcompStdBuildEdit	any	skipWholeTier
+TestSepcompStdModuleEdits	any	skipWholeTier
+TestSepcompStdNearCode	any	skipWholeTier
+TestSepcompStdNearPreludeImport	any	skipWholeTier
+TestSepcompStdxKeepsFrontCache	any	skipWholeTier
+TestSepcompTestVariant	any	skipWholeTier
+TestStdFailedMarkerPerTree	any	skipWholeTier
+TestStdRecordBindRetry	any	skipWholeTier
+TestTracebackSeparate	any	WholeOnly
+TestUnwind	darwin	sepDarwinEnv
