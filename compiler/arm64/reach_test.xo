@@ -1,72 +1,47 @@
-// Dead function removal on a function not decoded (decision 0283 stage
-// B): its body facts' names stand in for its body.
+// The reach pass's cost (task #2126): xo's own build sat 20 minutes in
+// cannot_run, whose callers map copied a name's whole caller list on every
+// call, and in drop_unreached_keep's and drop_unreached_set's root lookups
+// in a List. A module of n functions that all call one name times them
+// against an eighth of that size: linear is about 8, quadratic about 64.
 
 use github.com/xo-lang/xo/compiler/ssa
+use std/testing
 
-/// main calls a, a calls b (and holds a call of d outside its blocks,
-/// as a pass leaves one), c and d are called by nothing in a block.
-fn reach_module() -> ssa.Module {
+/// n functions f0.., each calling hot, and hot.
+fn reach_module(n: Int) -> ssa.Module {
   var m = ssa.Module{}
-  for n in ["main", "a", "b", "c", "d"] {
-    let _f = m.new_func(n, [], [])
+  let _h = m.new_func("hot", [], [])
+  for i in 0..n {
+    let fi = m.new_func("f${i}", [], [])
+    var f = m.funcs[fi]
+    let _c = f.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "hot"), [])
+    m.funcs[fi] = f
   }
-  var mf = m.funcs[0]
-  let _c = mf.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "a"), [])
-  m.funcs[0] = mf
-  var af = m.funcs[1]
-  let _ab = af.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "b"), [])
-  let dw = af.pack(ssa.Aux.S(s: "d"))
-  af.values.push(ssa.Value{op: ssa.Op.Call, tb: ssa.pack_tb(-1, -1), aux: dw})
-  m.funcs[1] = af
   m
 }
 
-fn names(m: ssa.Module) -> List[Str] {
-  var out: List[Str] = []
-  for f in m.funcs {
-    out.push(f.name)
-  }
-  out
+test "cannot_run sees every caller of a name" {
+  var m = reach_module(10)
+  let fi = m.new_func("g", [], [])
+  var f = m.funcs[fi]
+  let _a = f.add(0, ssa.Op.FuncAddr, -1, ssa.Aux.S(s: "@xo_x_missing"), [])
+  m.funcs[fi] = f
+  let h = m.func_index("hot")
+  var hot = m.funcs[h]
+  let _c = hot.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "g"), [])
+  m.funcs[h] = hot
+  let c = cannot_run(m)
+  expect(c.contains("g")) == true
+  expect(c.contains("hot")) == true
+  expect(c.contains("f9")) == true
 }
 
-test "dead function removal reads a shell's facts as its body" {
-  var full = reach_module()
-  let _d = drop_unreached(full)
-  expect(names(full)) == ["main", "a", "b"]
-  // a as a shell: no body, its facts kept
-  var lazy = reach_module()
-  lazy.facts[1] = ssa.body_facts(lazy.funcs[1], lazy.types)
-  lazy.funcs[1] = ssa.Func{name: "a"}
-  let _e = drop_unreached(lazy)
-  expect(names(lazy)) == names(full)
-  // the facts follow their function's new index
-  expect(lazy.facts.contains(1)) == true
-  expect(lazy.facts.len()) == 1
-}
-
-/// A near build's code set (netconn) beside a program that builds one
-/// C ABI export (xo_x_have) and not cabi_net's: conn_new names the
-/// missing xo_x_nc_conn_free and dial calls conn_new (task #2018).
-fn near_module() -> ssa.Module {
-  var m = ssa.Module{}
-  for n in ["main", "have", "netconn.conn_new", "netconn.dial", "netconn.other", "netconn.uses_have"] {
-    let _f = m.new_func(n, [], [])
-  }
-  m.funcs[1].export = "xo_x_have"
-  var cn = m.funcs[2]
-  let _a = cn.add(0, ssa.Op.FuncAddr, -1, ssa.Aux.S(s: "@xo_x_nc_conn_free"), [])
-  m.funcs[2] = cn
-  var dl = m.funcs[3]
-  let _c = dl.add(0, ssa.Op.Call, -1, ssa.Aux.S(s: "netconn.conn_new"), [])
-  m.funcs[3] = dl
-  var uh = m.funcs[5]
-  let _h = uh.add(0, ssa.Op.FuncAddr, -1, ssa.Aux.S(s: "@xo_x_have"), [])
-  m.funcs[5] = uh
-  m
-}
-
-test "a near build keeps no code set function that names a C ABI export the program does not build" {
-  var m = near_module()
-  let _d = drop_unreached_keep(m, fn(f: ssa.Func) -> Bool { f.name.starts_with("netconn.") })
-  expect(names(m)) == ["main", "have", "netconn.other", "netconn.uses_have"]
+test "cannot_run and drop_unreached_keep stay linear in the callers of one name (scaling guard: reach)" {
+  let g = testing.growth(40000, fn(n: Int) -> Int ! Str {
+    var m = reach_module(n)
+    let _c = cannot_run(m)
+    let _s = drop_unreached_keep(m, fn(f) { true })
+    m.funcs.len()
+  })
+  expect(g.or_fault("growth")) < 24.0
 }

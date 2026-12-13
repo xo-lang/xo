@@ -59,9 +59,12 @@ fn drop_unreached_roots(var m: ssa.Module, store: Bool) -> Str {
 pub fn drop_unreached_keep(var m: ssa.Module, keep: fn(ssa.Func) -> Bool) -> Str {
   let cant = cannot_run(m)
   var roots: List[Str] = []
+  // a Set beside the list: roots.contains over every function was n^2
+  var seen: Set[Str] = #{}
   for f in m.funcs {
     if f.name == "main" || !f.export.is_empty() || f.entry || (keep(f) && !cant.contains(f.name)) {
-      if !roots.contains(f.name) {
+      if !seen.contains(f.name) {
+        seen.add(f.name)
         roots.push(f.name)
       }
     }
@@ -97,9 +100,10 @@ fn cannot_run(m: ssa.Module) -> Set[Str] {
           work.push(f.name)
         }
       } else {
-        var cs = callers.get(s) ?? []
-        cs.push(f.name)
-        callers[s] = cs
+        // in place: a get, push and put copied the list each call, so a
+        // name with n callers cost n^2 (task #2126: xo's own build sat
+        // 20 minutes here on a callee most functions call)
+        callers.update(s, [], fn(var l) { l.push(f.name) })
       }
     }
   }
@@ -118,14 +122,18 @@ fn cannot_run(m: ssa.Module) -> Set[Str] {
 fn drop_unreached_set(var m: ssa.Module, store: Bool, only: List[Str]) -> Str {
   var by_name: Map[Str, List[Int]] = {}
   for (i, f) in m.funcs.indexed() {
-    var ids = by_name.get(f.name) ?? []
-    ids.push(i)
-    by_name[f.name] = ids
+    by_name.update(f.name, [], fn(var l) { l.push(i) })
   }
   var reached: Map[Str, Bool] = {}
   var work: List[Str] = []
+  // only as a Set: a near build's roots are most functions, so only.contains
+  // over every function was n^2 (task #2126)
+  var only_set: Set[Str] = #{}
+  for n in only {
+    only_set.add(n)
+  }
   for f in m.funcs {
-    let root = if only.is_empty() { f.name == "main" || !f.export.is_empty() || f.entry || (store && !f.name.contains("[") && !f.name.contains("#")) } else { only.contains(f.name) }
+    let root = if only.is_empty() { f.name == "main" || !f.export.is_empty() || f.entry || (store && !f.name.contains("[") && !f.name.contains("#")) } else { only_set.contains(f.name) }
     if root && !reached.contains(f.name) {
       reached[f.name] = true
       work.push(f.name)
