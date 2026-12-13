@@ -439,10 +439,13 @@ yourself.
     modules have none), then the same tests under `--check=free,guard`
     on arm64 and amd64 hosts (task #350, gatelib `gate_stdfast_check`;
     `XO_GATE_STDFAST_CHECK=0` skips it; the arm64 goldens run under
-    the same check every 8 hours as xw's scheduled job
-    golden-freecheck, `scripts/lead/golden-freecheck.sh` on a plain
-    host 4 lease of at most 120 minutes, and a trapped golden is a
-    sched-failed alert naming it), and its corpora (`TestStdCorpora/*/M` and `M*`,
+    the same check every 12 hours as xw's scheduled job
+    golden-freecheck, `scripts/lead/golden-freecheck.sh` on host 2
+    (xw-schedule.conf's OFFLOAD_ENV) under a memory lease of two slots
+    that starts once 8000 MB are free (task #2146: it peaked at 7257 MB
+    against a one-slot share of 7000) for at most 120 minutes, and a
+    trapped golden is a sched-failed alert naming it; last verified
+    2026-12-13), and its corpora (`TestStdCorpora/*/M` and `M*`,
     every backend: csv's take 15 s), `xo vet --cost --std-module=M`
     (every function of M lowered, 1 to 3 s a module; a XO0913, XO0914
     or XO0915 note that cmd/xo/testdata/vetcost-std-allow.txt does not
