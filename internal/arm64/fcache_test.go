@@ -722,14 +722,28 @@ func TestFrontCacheAcrossPrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := append(goldenDirs(t), runs...)
+	// XO_FCACHE_FORCE=NAME,... (task #2080) adds those programs to the
+	// sample: the every 6th sample is by index, so one golden added before
+	// a program moves it in or out (native_sql, #1992's program, was index
+	// 630 at 2ef3a8308b and 631 a day later, outside the sample)
+	force := map[string]bool{}
+	for _, n := range strings.Split(os.Getenv("XO_FCACHE_FORCE"), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			force[n] = true
+		}
+	}
 	var dirs []string
 	for i, d := range all {
 		if _, err := os.Stat(filepath.Join(d, "main.xo")); err != nil {
 			continue
 		}
-		if os.Getenv("XO_SELFHOST_TIER") == "full" || i%6 == 0 {
+		if os.Getenv("XO_SELFHOST_TIER") == "full" || i%6 == 0 || force[filepath.Base(d)] {
+			delete(force, filepath.Base(d))
 			dirs = append(dirs, d)
 		}
+	}
+	if len(force) > 0 {
+		t.Fatalf("XO_FCACHE_FORCE names programs that are not here: %v", force)
 	}
 	// XO_TEST_WARM_XO (scripts/gate.sh warm, decision 0275): the first
 	// pass builds with that xo (the parent commit's), so the orders read
