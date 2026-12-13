@@ -1,5 +1,23 @@
 # std/tls changes
 
+## 2026-12-13: fix: a recorded TLS server replays again (task #2123)
+
+- Kind: fix
+- Commit: this push
+- Found by: public full.yml run 49064990728 (TestRecordReplayNativeTlsServer
+  http1 and http2, TestRecordReplayTlsResumeClock, and the replayed
+  goldens tls_client, tls_ekm, tls_resume, tls_server, tls_mtls,
+  tls_deadline, http_stream_body_h2, http_client_trace, http_tls_state):
+  `xo replay` diverged at a tls.in ("task 4 calls tls.in(0), but the
+  trace's next effect is task 4's tls.in(0), which never comes")
+- Cause: #2104 gave a server connection a per-block lock that a read lets
+  go around its wait; a replay's read waited for its recorded effect with
+  the lock held, so a writer whose effect the recording had first could
+  not take the lock, and the read's turn never came
+- Change: the replayed read lets the lock go around its wait, as the real
+  read does and as the client's has since 670e5b1409
+- Tests: the tests above, which failed on main, pass
+
 ## 2026-12-13: fix: a server connection used from two tasks no longer races on its TLS state (task #2116)
 
 - Kind: fix

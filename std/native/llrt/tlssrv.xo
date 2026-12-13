@@ -1211,7 +1211,23 @@ fn send_out_real(pd: Int, when: Int, b: Bytes) -> Int {
 /// ended, a wait failed, or (nb) nothing is there (status -2).
 fn fill(h: Int, var c: Conn, nb: Bool) -> Bool {
   if fxrec.replaying() {
+    // the block's lock is let go while the replay waits for the recorded
+    // read, as fill_real lets it go around its wait (#2104): a writer
+    // that took it in the recording takes it here too, and the recorded
+    // order of the two tasks' effects is the replay's. Held across the
+    // wait, a writer whose effect came first never got the lock and the
+    // reader's read never came (task #2123; tlsio's fill_locked, 470f098a00)
+    save(h, c)
+    hunlock(h)
     let r = fxrec.next("tls.in", "[${if nb { 1 } else { 0 }}]", "")
+    hlock(h)
+    match load(h) {
+      Some(x) => c = x
+      None => {
+        c.status = CC_ERR
+        return false
+      }
+    }
     let st = fxrec.r_read_st(r)
     if st == 0 {
       let got = fxrec.r_read(r)
