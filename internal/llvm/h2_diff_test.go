@@ -87,6 +87,20 @@ func TestH2Diff(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	// the rapid reset flood must be answered with the server's
+	// ENHANCE_YOUR_CALM GOAWAY, not merely agree with the other backend:
+	// the case waits for it (events), and a server that never sends it
+	// within h2EventsMax fails here (XO_H2_RAW_RESETS sends too few
+	// resets for the limiter: task #2131)
+	rapid := ""
+	for _, l := range strings.Split(outs[0], "\n") {
+		if strings.HasPrefix(l, "raw rapid reset: ") {
+			rapid = l
+		}
+	}
+	if !strings.Contains(rapid, "ENHANCE_YOUR_CALM") {
+		t.Errorf("raw rapid reset: no ENHANCE_YOUR_CALM GOAWAY: %q", rapid)
+	}
 	want := h2Intended(outs[0])
 	t.Logf("llvm backend:\n%s", outs[0])
 	for i, be := range backends[1:] {
@@ -1148,7 +1162,13 @@ func probeH2Raw(out *strings.Builder, addr string, p *testPKI) {
 			}
 		}, 0},
 		{"rapid reset", func(h *h2conn) {
-			for i := 0; i < 1300; i++ {
+			// XO_H2_RAW_RESETS sends fewer reset pairs than the
+			// server's limiter needs: no ENHANCE_YOUR_CALM comes, and
+			// the case's failure below shows the answer is required
+			// (task #2131)
+			n := 1300
+			fmt.Sscanf(os.Getenv("XO_H2_RAW_RESETS"), "%d", &n)
+			for i := 0; i < n; i++ {
 				h.headers(uint32(2*i+1), true, h2Req("GET", "/slow")...)
 				h.frame(3, 0, uint32(2*i+1), u32(8))
 			}
@@ -1157,10 +1177,15 @@ func probeH2Raw(out *strings.Builder, addr string, p *testPKI) {
 	// the cases run at once, each on a connection of its own; a case
 	// reads for 1.5 s and until its reply is complete (events), so a
 	// late frame under load still counts. needs names the streams a
-	// case waits for when they may answer in any order.
+	// case waits for when they may answer in any order, and the answer
+	// a case must get (the rapid reset flood must be answered with the
+	// server's ENHANCE_YOUR_CALM GOAWAY, which under load came after
+	// the 1.5 s window: the case then read "open" here and failed
+	// against the server's GOAWAY, task #2131).
 	needs := map[string][]string{
 		"two streams":         {"1[", "3["},
 		"hpack dynamic table": {"1[", "3["},
+		"rapid reset":         {"ENHANCE_YOUR_CALM"},
 	}
 	res := make([]string, len(cases))
 	var wg sync.WaitGroup
