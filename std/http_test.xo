@@ -161,13 +161,26 @@ test "a hostile server's bytes reach the client as net/http reads them (task #16
       match testing.peer_serve(1, l, fn(c, _i) {
         let _req = c.read(4096).or_fault("read")
         c.write(bytes).or_fault("write")
+        // end as Go's reference server does (internal/goref/http
+        // afterWrite): the sending half, then what the client sends until
+        // it closes (it keeps no idle connection, and its 5 s timeout
+        // bounds the wait). Closing at once left the test world unclean,
+        // so --fuzz restarted its served binary every case, peer_listen's
+        // port was lost and each case held a new port 30 s in TIME_WAIT:
+        // the row ran the Mac out of ephemeral ports (task #2144)
+        c.close_write().ignore_err("a connection the client reset closes all the same")
+        while let Ok(Some(_)) = c.read(65536) {
+        }
         b""
       }) {
         Ok(_) => {}
         Err(_) => { peer.with(fn(var v) { v = " peer-failed" }) }
       }
     })
-    got = hc_outcome(client(os.net, timeout: 5s), "http://${l.addr()}/")
+    // no idle connection kept, as Go's reference (DisableKeepAlives): the
+    // client closes once it has read, which ends the peer's drain above
+    // (task #2144)
+    got = hc_outcome(client(os.net, timeout: 5s).with_max_idle_per_host(-1), "http://${l.addr()}/")
     // the listener stays open while the peer may still be accepting: closing
     // it here raced the accept and made the client's outcome depend on which
     // side won (task #2015); a client that never connected needs the close
