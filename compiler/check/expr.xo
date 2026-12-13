@@ -211,6 +211,17 @@ fn (var c: Checker) coerce_to(t: Int, w: Want, sp: Span, e: List[Expr]) -> Int {
         c.fix(d, "write `#{}`", [c.insert_edit(sp.start, "#")])
       }
     }
+  } else if d >= 0 && !e.is_empty() {
+    if let MapLit(entries: entries, ..) = e[0] {
+      if entries.is_empty() && !c.is_prelude(c.resolve(w.t), "Map") {
+        // task #2100: `{}` in expression position is the empty Map (core
+        // 1.6), never a unit block; an arm a reader wrote for unit says so
+        c.note(d, "`{}` in expression position is an empty Map (core 1.6), not a unit block; write `()` for a unit expression")
+        if c.is_unit(w.t) {
+          c.fix(d, "write `()`", [c.replace_edit(sp, "()")])
+        }
+      }
+    }
   }
   c.bad_ty
 }

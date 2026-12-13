@@ -36,6 +36,8 @@ const PRELUDE = """
   struct UInt64 {}
   struct Bytes {}
   fn (b: Bytes) len() -> Int
+  struct Map[K, V] {}
+  fn (m: Map[K, V]) get(k: K) -> V?
   """
 
 /// Checks the module in dir after writing files (path, source) and the
@@ -193,6 +195,35 @@ test "a value of the wrong type is XO0401" {
     """)])?
   let ls = lines(out)
   expect(ls.any(fn(l) { l.contains("\"XO0401\"") && l.contains("expected `Str`, found `Int`") })) == true
+}
+
+test "`{}` where a value or unit is expected says it is the empty Map, and unit offers `()` (task #2100)" {
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("e")?
+  os.fs.write("e/main.xo", """
+    fn f(m: Map[Str, Int], k: Str) -> Int? {
+      match m.get(k) {
+        Some(v) => Some(v)
+        None => {}
+      }
+    }
+
+    fn g() {
+      let _u: () = {}
+    }
+    """.bytes())?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["e"]) {
+    fault("check: ${e}")
+  }
+  let ds = c.diags.filter(fn(d) { d.code == "XO0401" })
+  expect(ds.len()) == 2
+  expect(ds[0].notes.any(fn(n) { n.message.contains("`{}` in expression position is an empty Map (core 1.6), not a unit block; write `()` for a unit expression") })) == true
+  expect(ds[0].fixes.is_empty()) == true
+  expect(ds[1].notes.any(fn(n) { n.message.contains("not a unit block") })) == true
+  expect(ds[1].fixes.map(fn(f) { f.edits.map(fn(e) { e.replace }) })) == [["()"]]
 }
 
 test "a destructuring assignment checks each place, its value against their types, and a place named twice (decision 0536)" {
