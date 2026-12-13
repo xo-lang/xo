@@ -2328,8 +2328,10 @@ lead's exception). Last verified: 2026-12-12
   first figure until its runs' peaks are read; task #2133).
   Every ssh host job's resident memory (its session's processes) is
   sampled every 15 s; at the end the wrapper prints
-  `OFFLOAD-MEMPEAK PEAK SHARE` (MB; SHARE is LEASE_MEM_GB, sized from
-  the smaller of MemTotal and the container's cgroup `memory.max`), and a
+  `OFFLOAD-MEMPEAK PEAK SHARE` (MiB; SHARE is LEASE_PEAK_MB, the lease's
+  slots' part of the smaller of MemTotal and the container's cgroup
+  `memory.max`, unrounded: a plain lease on host 2 gets 7810, where the
+  whole GB LEASE_MEM_GB that sizes builds gives 7; #2146), and a
   peak past its share records an xw `offload.overmem` event naming the
   lease (heavyd passes `HEAVY_LEASE`), which raises an `overmem` alert to
   the lead and the lease's agent (task #2133, 2026-12-13: a plain lease
