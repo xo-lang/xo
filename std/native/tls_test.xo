@@ -211,33 +211,6 @@ test "loopback handshakes give Go's versions, suites, ALPN, SNI, verification er
 }
 
 
-// #2087: the nested call lives in its own function because a compiler bug
-// (#2096) parks an earlier read in a function that also contains a
-// client_nested call, even though the call has not run yet; move it back
-// into the test when that is fixed.
-fn nested_echo(outer: Int, rh: Int, msg: Bytes) -> Bytes {
-  let st2 = tlsio.client_nested(outer, "inner.test", rh, 0, ["http/1.1"])
-  if st2.status != tlsio.CC_OK {
-    return b""
-  }
-  if tlsio.write(st2.conn, raw.bytes_addr(msg), msg.len()) != tlsio.CC_OK {
-    return b""
-  }
-  let buf = raw.bytes_buf(64)
-  let n = tlsio.read(st2.conn, raw.bytes_addr(buf), 64)
-  if n <= 0 {
-    b""
-  } else {
-    raw.bytes_len(buf, n)
-  }
-}
-
-/// The nested handshake's status against a listener whose certificate is
-/// wrong: the inner leg checks the name.
-fn nested_status(outer: Int, rh: Int) -> Int {
-  tlsio.client_nested(outer, "inner.test", rh, 0, ["http/1.1"]).status
-}
-
 // #2087: TLS inside TLS, the shape an https proxy's CONNECT needs (Go's
 // net/http since 1.10): the client speaks TLS to the proxy, CONNECTs
 // through it, and speaks TLS again to the target over that stream. Here
@@ -302,7 +275,13 @@ test "TLS inside TLS over a relay stands in for an https proxy's CONNECT" uses (
     netconn.conn_upgrade(cn)
     let st = tlsio.client(netconn.conn_pd(cn), "outer.test", rt.obj_addr(rh), 0)
     expect(st.status) == tlsio.CC_OK
-    let got = nested_echo(st.conn, rt.obj_addr(rh), b"ping\n")
+    let msg = b"ping\n"
+    let st2 = tlsio.client_nested(st.conn, "inner.test", rt.obj_addr(rh), 0, ["http/1.1"])
+    expect(st2.status) == tlsio.CC_OK
+    expect(tlsio.write(st2.conn, raw.bytes_addr(msg), msg.len())) == tlsio.CC_OK
+    let buf = raw.bytes_buf(64)
+    let n = tlsio.read(st2.conn, raw.bytes_addr(buf), 64)
+    let got = if n <= 0 { b"" } else { raw.bytes_len(buf, n) }
     rawc.close()
     got
   }
@@ -345,7 +324,7 @@ test "TLS inside TLS over a relay stands in for an https proxy's CONNECT" uses (
     netconn.conn_upgrade(cn)
     let st = tlsio.client(netconn.conn_pd(cn), "outer.test", rt.obj_addr(rh), 0)
     expect(st.status) == tlsio.CC_OK
-    let status = nested_status(st.conn, rt.obj_addr(rh))
+    let status = tlsio.client_nested(st.conn, "inner.test", rt.obj_addr(rh), 0, ["http/1.1"]).status
     rawc.close()
     status
   }
