@@ -1,5 +1,7 @@
 // Front end cache entries (decision 0271): the header verify compares.
 
+use github.com/xo-lang/xo/compiler/check
+
 /// An entry's head as fe_entry writes it: version, own flags, recorder,
 /// the declaration's line and whether the entry is pinned to it (decision
 /// 0271 addendum, front cache v12), then the tail (the body and its
@@ -156,4 +158,45 @@ test "verify names the generic instances the checks call by key (entry_instances
   var cx: Map[Str, Str] = {"g[Int]": "generic k1"}
   var cy: Map[Str, Str] = {"g[Int]": "generic k2"}
   expect(numbered_checks(checks_part(["g[Int]"]), cx) == numbered_checks(checks_part(["g[Int]"]), cy)) == false
+}
+
+/// A function reading constant name through rt.const_once with number id
+/// (show.xo's slow path: entry, drop list, number).
+fn const_once_func(name: Str, id: Int) -> (Module, Int, Int) {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let fi = m.new_func("f", [], [])
+  var f = m.funcs[fi]
+  let fa = f.add(0, Op.FuncAddr, it, Aux.S(s: name), [])
+  let da = f.add(0, Op.FuncAddr, it, Aux.S(s: "drop"), [])
+  let idv = f.add(0, Op.Const, it, Aux.I(n: id), [])
+  let _r = f.add(0, Op.Call, it, Aux.S(s: "rt.const_once"), [fa, da, idv])
+  m.funcs[fi] = f
+  (m, fi, idv)
+}
+
+test "a replayed body's constant takes this build's number" {
+  var b = new_builder(check.new_checker(os.fs, ""), "")
+  let (m, fi, idv) = const_once_func("xo.const[m.A]", 9)
+  b.m = m
+  b.consts["xo.const[m.A]"] = 5
+  var f = b.m.funcs[fi]
+  expect(b.fe_const_ids(f)) == true
+  b.m.funcs[fi] = f
+  var got = -1
+  if let I(n) = f.aux(f.values[idv]) {
+    got = n
+  }
+  expect(got) == 5
+}
+
+test "a replayed body naming a constant not numbered here is refused, not kept with the recorder's number (task #2080)" {
+  var b = new_builder(check.new_checker(os.fs, ""), "")
+  let (m, fi, _idv) = const_once_func("xo.const[m.B]", 9)
+  b.m = m
+  b.consts["xo.const[m.A]"] = 9
+  var f = b.m.funcs[fi]
+  expect(b.fe_const_ids(f)) == false
+  b.m.funcs[fi] = f
+  expect(b.fe_stats.get("replay.const_unnumbered") ?? 0) == 1
 }

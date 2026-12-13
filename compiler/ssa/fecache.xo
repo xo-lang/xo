@@ -1903,7 +1903,10 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
         g.target = tg
         g.hreq = helper_reqs[h]
         fe_rename(g, renames)
-        b.fe_const_ids(g)
+        if !b.fe_const_ids(g) {
+          bad = true
+          b.fe.broken_why = "its helper ${tg} names a constant this build has not numbered"
+        }
         fe_site_ids(g, sites)
         b.m.funcs[i] = g
       }
@@ -1952,7 +1955,12 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
   g.name = b.m.funcs[fi].name
   g.target = target
   fe_rename(g, renames)
-  b.fe_const_ids(g)
+  if !b.fe_const_ids(g) {
+    b.fe.broken_why = "its body names a constant this build has not numbered"
+    b.why = "the front end cache's entry for ${b.m.funcs[fi].name} does not replay (XO_FE_CACHE=off builds without it)"
+    b.fe.broken = true
+    return true
+  }
   fe_site_ids(g, sites)
   b.m.funcs[fi] = g
   for c in checks {
@@ -1991,7 +1999,12 @@ fn fe_rename(var f: Func, renames: Map[Str, Str]) {
 
 /// Numbers the constants a committed function reads (rt.const_once of
 /// the constant's function and its number) as this build numbers them.
-fn (b: Builder) fe_const_ids(var f: Func) {
+/// Whether every constant f names is numbered here: one that is not would
+/// keep the number the recording build gave it, another constant's slot
+/// here (task #2080, #1992's audit), so the replay refuses the entry and
+/// counts it (XO_FE_STATS=1: replay.const_unnumbered).
+fn (var b: Builder) fe_const_ids(var f: Func) -> Bool {
+  var ok = true
   for i in 0..f.values.len() {
     if f.values[i].op != Op.Call || f.values[i].args.len() != 3 {
       continue
@@ -1999,13 +2012,18 @@ fn (b: Builder) fe_const_ids(var f: Func) {
     if let S(s) = f.aux(f.values[i]) {
       if s == "rt.const_once" {
         if let S(n) = f.aux(f.values[f.arg(f.values[i].args, 0)]) {
-          if let Some(id) = b.consts.get(n) {
-            f.values[f.arg(f.values[i].args, 2)].aux = f.pack(Aux.I(n: id))
+          match b.consts.get(n) {
+            Some(id) => f.values[f.arg(f.values[i].args, 2)].aux = f.pack(Aux.I(n: id))
+            None => {
+              ok = false
+              b.fe_stats["replay.const_unnumbered"] = (b.fe_stats.get("replay.const_unnumbered") ?? 0) + 1
+            }
           }
         }
       }
     }
   }
+  ok
 }
 
 /// Numbers the spawn sites of a committed function (rt.task_spawn_fn's
