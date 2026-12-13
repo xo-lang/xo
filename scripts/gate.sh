@@ -1961,6 +1961,7 @@ run_step_body() {
       wait "$bpid"
       asel=$(cat "$logs/arm64-binsel.txt" 2>/dev/null); [ -n "$asel" ] || asel=all
       echo "arm64 goldens: $(cat "$logs/bin-select-arm64.txt" 2>/dev/null)"
+      asel=${XO_GATE_ARM64_GOLDENS:-$asel}
       case $asel in
         all) full arm64sel ./internal/arm64 -run "^($arm64_sel_tests)\$" ${sk:+-skip "$sk"} ;;
         *) XO_ARM64_GOLDENS=$asel full arm64sel ./internal/arm64 -run "^($arm64_sel_tests)\$" ${sk:+-skip "$sk"} ;;
@@ -1973,7 +1974,7 @@ run_step_body() {
       presk="^($arm64_sel_tests)\$"
       [ -n "$sk" ] && presk="^($arm64_sel_tests|${sk#^(}"
       full arm64 ./internal/arm64 -skip "$presk"
-      asel=$(arm64_goldens)
+      asel=${XO_GATE_ARM64_GOLDENS:-$(arm64_goldens)}
       echo "arm64 goldens: $asel"
       case $asel in
         all) full arm64sel ./internal/arm64 -run "^($arm64_sel_tests)\$" ${sk:+-skip "$sk"} ;;
@@ -2864,6 +2865,15 @@ if [ "$ff" = 1 ]; then
   echo "$ch" | grep -qE '^std/.*\.xo$' && ff_skipped="$ff_skipped stdchecks"
 elif ! pre_ran stdchecks && [ "${XO_GATE_STDCHECKS:-1}" != 0 ] && echo "$ch" | grep -qE '^std/.*\.xo$'; then
   stdchecks_check
+fi
+# XO_GATE_ARM64_GOLDENS=a,b (task #2152): the arm64 goldens to run, as
+# internal/arm64's XO_ARM64_GOLDENS, which a gate on a host did not get
+# (only XO_GATE_* names reach it): a gate can run TestGoldenRun/pin_main
+# alone (XO_GATE_ARM64_PART=own XO_GATE_ARM64_OWN=TestGoldenRun) and the
+# arm64 step's own selection yields to it. scripts/lead/gate_arm64_own_test.sh
+if [ -n "${XO_GATE_ARM64_GOLDENS:-}" ]; then
+  export XO_ARM64_GOLDENS=$XO_GATE_ARM64_GOLDENS
+  echo "gate.sh: arm64 goldens $XO_ARM64_GOLDENS (XO_GATE_ARM64_GOLDENS)"
 fi
 plan=" $(gate_plan "$req" $named) "
 echo "gate.sh: proving checks:${plan% }${plan:+ }(required by the paths: ${req:-none}; named:${named:- none})"
