@@ -64,6 +64,7 @@
 111 TestStdTreesRebuildDerived
 97 TestRun
 96 TestFrontCacheStamps
+90 TestFrontCacheReplayRenamesCheckCallees
 86 TestFrontCacheInterfaceEdits
 80 TestLoopVecSameOutput
 77 TestStdMergedLocNoTreesRebuild

@@ -17,7 +17,9 @@ It began with 6df938e99 (decision 0614 step 1), which gave `time.civil_instant` 
 
 A closure is named `NAME.fnN` with N from the builder's count, so the same body's closure is
 `time.civil_instant.fn2` in one program and `fn4` in another. A replay renames it (fe_replay's renames, for the
-body and for the unwinding checks, `UCheck.callee`), so a hit builds the right code. Verify's comparison,
+body and for the unwinding checks, `UCheck.callee`), so a hit builds the right code. (Wrong for the checks until 2026-12-13: they were
+renamed before the closures joined the map, so they kept the recorder's names;
+fe-cache-replay-check-callee-recorder-name.md.) Verify's comparison,
 `fe_same_numbered`, numbered the closures inside the body by first use but compared the entry's checks part
 (tail_split's first part: each check's value, callee and weight) as recorded, so a body that calls its closure where
 an unwinding check is kept differed by the closure's number alone.

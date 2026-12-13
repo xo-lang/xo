@@ -1757,7 +1757,9 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
   for _ in 0..nc {
     let u = tr.uv()
     let callee = tr.str()
-    checks.push(UCheck{fi: fi, u: u, callee: renames.get(callee) ?? callee, w: tr.sv()})
+    // renamed at the commit: the closures' names join renames only
+    // when their events replay, below (task #2080)
+    checks.push(UCheck{fi: fi, u: u, callee: callee, w: tr.sv()})
   }
   let dvar = tr.sv()
   let nm = tr.uv()
@@ -1963,8 +1965,13 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
   }
   fe_site_ids(g, sites)
   b.m.funcs[fi] = g
+  // a check's callee as this build names it: a generic instance's or a
+  // closure's of this body, whose number here can differ from the
+  // recorder's (task #2080: date_time.fn16 in sql_conv's entry named no
+  // function in native_sql, so prune_unwind took the closure for one
+  // that cannot fault and dropped its landing)
   for c in checks {
-    b.checks.push(c)
+    b.checks.push(UCheck{fi: c.fi, u: c.u, callee: renames.get(c.callee) ?? c.callee, w: c.w})
   }
   b.nvar += dvar
   if (flagbits & 1) != 0 {
