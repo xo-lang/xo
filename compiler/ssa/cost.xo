@@ -52,7 +52,7 @@ pub fn cost_notes(m: Module, keep: List[Str]) -> List[CostNote] {
       continue
     }
     let inloop = loop_blocks(f)
-    for n in copy_feeds_loop(f, inloop) + elem_count_per_iter(f, inloop) + callback_walks(m, f) + reuse_in_loop(f, inloop) + large_copies(m, f, inloop, nwords, hot.contains(f.name)) + counted_field_copies(m, f, inloop, nwords, hot.contains(f.name)) + view_stores(m, f, inloop) + slices_read_in_loop(f, inloop) + small_lists_in_loop(f, inloop, hot.contains(f.name)) + element_pushes(f, inloop) + freed_addresses_at(f, rv, ar) {
+    for n in copy_feeds_loop(f, inloop) + elem_count_per_iter(f, inloop) + callback_walks(m, f) + reuse_in_loop(f, inloop) + large_copies(m, f, inloop, nwords, hot.contains(f.name)) + counted_field_copies(m, f, inloop, nwords, hot.contains(f.name)) + view_stores(m, f, inloop) + slices_read_in_loop(f, inloop) + small_lists_in_loop(f, inloop, hot.contains(f.name)) + element_pushes(f, inloop) + freed_addresses_at(f, rv, ar) + with_keeps_given(m, f) {
       var n2 = n
       n2.file = file
       out.push(n2)
@@ -820,6 +820,91 @@ fn below_fields(f: Func, x0: Int) -> Int {
 }
 
 /// The name of type t as notes show it.
+/// XO0930 (task #2102, visor 2026-12-12: a 64 MiB flash Bytes under a
+/// Mutex ran at 1,500 writes a second): a closure that keeps the value it
+/// was given to hand back unchanged (a `Mutex.with` closure that can
+/// return Err, or be canceled at a wait in it: core 5.4, decision 0482)
+/// while that value holds a Bytes, List or Map. The given value stays
+/// alive for the whole call, so the first write to such a collection in
+/// it copies the collection, on every call.
+fn with_keeps_given(m: Module, f: Func) -> List[CostNote] {
+  if !f.catches || f.results.len() != 1 || f.blocks.is_empty() || f.blocks[0].params.len() < 2 {
+    return []
+  }
+  let given = f.blocks[0].params[1]
+  let held = heap_held(m, ty_of(f.values[given].tb), [])
+  if held.is_empty() {
+    return []
+  }
+  // a return that hands the given value back (an Err, a cancel; or a
+  // path that wrote nothing) and one that hands back a changed value: a
+  // closure that only reads its value hands it back on every path and
+  // copies nothing
+  var kept = false
+  var wrote = false
+  for x in f.values {
+    if x.op != Op.Return || x.args.len() != 1 {
+      continue
+    }
+    let tv = f.values[f.arg(x.args, 0)]
+    if tv.op == Op.Tuple && tv.args.len() == 2 {
+      if f.arg(tv.args, 1) == given {
+        kept = true
+      } else {
+        wrote = true
+      }
+    }
+  }
+  if !kept || !wrote {
+    return []
+  }
+  // the closure's `var` parameter, where the note points: the latest
+  // parameter line (captured parameters of the enclosing function come
+  // before it)
+  var at = 0
+  for dv in f.dvars {
+    if dv.param && dv.line > at {
+      at = dv.line
+    }
+  }
+  // with no variable table, its first line
+  for x in f.values {
+    if at / 4096 <= 0 && line_of(x.lp) / 4096 > 0 {
+      at = line_of(x.lp)
+    }
+  }
+  if at / 4096 <= 0 {
+    return []
+  }
+  [CostNote{code: "XO0930", fn_name: f.name, file: f.file, line: at / 4096, col: at % 4096, msg: "this Mutex.with closure keeps the value it was given, to hand it back unchanged when the closure returns Err or is canceled at a wait (a channel send or receive, a sleep, an await, another lock) (core 5.4), so its first write to the ${held} in it copies the whole ${held} on every call; do the waits and the work that can fail outside `with`, and keep the closure free of Err"}]
+}
+
+/// The name of a Bytes (a Str, which a write never changes in place
+/// but which shares Bytes' representation), List or Map type that a
+/// value of t holds ("" for none), for XO0930.
+fn heap_held(m: Module, t: Int, seen: List[Int]) -> Str {
+  if t < 0 || t >= m.types.len() || seen.contains(t) {
+    return ""
+  }
+  // Bytes is a Str here (one representation, decision 0330)
+  if m.types[t].kind == Kind.Str {
+    return "Bytes"
+  }
+  let n = m.types[t].name
+  if n.starts_with("List[") || n.starts_with("Map[") || m.types[t].kind == Kind.List {
+    return n
+  }
+  var s2 = seen
+  s2.push(t)
+  for fl in m.types[t].fields {
+    let h = heap_held(m, fl.ty, s2)
+    if !h.is_empty() {
+      return h
+    }
+  }
+  ""
+}
+
 fn type_label(m: Module, t: Int) -> Str {
   m.types[t].name
 }
