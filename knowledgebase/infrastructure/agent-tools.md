@@ -2191,7 +2191,11 @@ lead's exception). Last verified: 2026-12-12
   host 2): a gate with no host
   named takes one heavyd lease on every host it may use
   (`env:offload-arm64b.env|env:offload-arm64c.env` for a plain gate;
-  host 4 and 2 for a memory gate, host 3 too with host3-memory-ok; host 1
+  hosts 4, 2 and 3 for a memory gate, host 3 left out only while
+  `~/xo-lead/host3-memory-no` exists, and its header then says so in a
+  `GATE-NOTE=` line (task #2143, 2026-12-13: the old opt-in file
+  host3-memory-ok vanished and a memory gate went to host 2's 24 GB
+  silently); host 1
   only with OFFGATE_NO_HOST1=0; reserved hosts out), and heavyd's queue
   and fit place it. The bundle, race runtime and disk check then run
   inside the lease on the granted host, so the pick, host 4 first and the
