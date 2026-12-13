@@ -98,7 +98,7 @@ func TestWorkflowShaOnRepo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, wf := range []string{"full.yml", "windows.yml"} {
+	for _, wf := range []string{"full.yml", "windows.yml", "repro.yml"} {
 		script := workflowStepScript(t, wf, "- name: the sha is on this repository")
 		for _, c := range []struct {
 			sha string
