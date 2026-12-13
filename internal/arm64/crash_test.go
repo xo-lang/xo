@@ -173,35 +173,65 @@ func testCrashReport(t *testing.T, be string) {
 	}
 	// XO_CRASH_SLEEP=1: the process names its pid and holds a second after
 	// phase 1 (for vmmap), then ends with the same signal; unset, it does not
-	t0 := time.Now()
 	_, got, sig = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
-	held := time.Since(t0)
-	if sig != syscall.SIGSEGV || !regexp.MustCompile(`(?m)^crash: holding for 1 s, pid [0-9]+$`).MatchString(got) || held < 900*time.Millisecond {
-		t.Errorf("XO_CRASH_SLEEP=1: signal %v, held %v, stderr:\n%s", sig, held, got)
+	if sig != syscall.SIGSEGV || !regexp.MustCompile(`(?m)^crash: holding for 1 s, pid [0-9]+$`).MatchString(got) {
+		t.Errorf("XO_CRASH_SLEEP=1: signal %v, stderr:\n%s", sig, got)
 	}
-	// without the hold, faster than the held run: the held run is the
-	// same report plus a 1 s hold, so the bound is the held run's time
-	// less half the hold on every arch (a hold applied anyway lands near
-	// the held time) (amd64's phase 2, with gcc's C debug information, takes
-	// about 3 s on the linux/amd64 host, 2026-11-12; GitHub's arm64
-	// runner's report took 1.8 to 2.1 s, past the 0.9 s bound arm64 had,
-	// task #1563)
-	// the fastest of up to three runs (run 48895225480 on GitHub's
-	// 4-core arm64 runner, beside other tests: one unheld report took
-	// 2.6 s against the held run's 3.1 s): load slows one run, a hold
-	// applied anyway slows every one
-	limit := held - 500*time.Millisecond
-	var took time.Duration
+	// Without the hold the run is shorter than the held one. The two are
+	// measured alternately, and the verdict is the best of each, so the
+	// host's speed and its load cancel instead of deciding the result
+	// (task #2129): runs 49089205463's arm64 copies 14 and 16 compared an
+	// unheld run taken under load (2.989 s, 3.104 s) against a held run
+	// measured earlier on an idle runner (about 3 s) and called it "holds
+	// anyway". Each pair is the same report from the same binary on the same
+	// host moments apart, so the 1 s hold is the difference that shows;
+	// a fixed slack was what failed.
+	var best, bestHeld time.Duration
 	for try := 0; try < 3; try++ {
-		t0 = time.Now()
-		_, got, _ = run("XO_CRASH_KIND=segv")
-		took = time.Since(t0)
-		if strings.Contains(got, "crash: holding") || took <= limit {
+		t0 := time.Now()
+		_, errUnheld, _ := run("XO_CRASH_KIND=segv")
+		took := time.Since(t0)
+		t1 := time.Now()
+		_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
+		tookHeld := time.Since(t1)
+		// the unheld run's own stderr: the held run's holds by design, so
+		// testing that one would always report "an unheld run held"
+		if strings.Contains(errUnheld, "crash: holding") {
+			t.Errorf("an unheld run held, stderr:\n%s", errUnheld)
 			break
 		}
+		if best == 0 || took < best {
+			best = took
+		}
+		if bestHeld == 0 || tookHeld < bestHeld {
+			bestHeld = tookHeld
+		}
 	}
-	if strings.Contains(got, "crash: holding") || took > limit {
-		t.Errorf("no XO_CRASH_SLEEP: held %v (the third of 3 runs, each over the bound), stderr:\n%s", took, got)
+	// three quarters of the 1 s hold: a hold that ran anyway lands within a
+	// quarter of the held run (they are the same run), while load that
+	// stretched both leaves the unheld one a whole hold shorter
+	//
+	// The check still has to catch a missing hold, so it is stated as its
+	// own condition over a pair rather than inline: crashHoldsTooLong is
+	// what the loop above calls, and a hold granted to the unheld run (the
+	// hook: XO_CRASH_SLEEP=1 on both sides, which is the "hold applied
+	// anyway" case the old bound was for) must make it true.
+	crashHoldsTooLong := func(unheld, held time.Duration) bool {
+		return held-unheld < 750*time.Millisecond
+	}
+	if crashHoldsTooLong(best, bestHeld) {
+		t.Errorf("no XO_CRASH_SLEEP: unheld %v against held %v, a gap of %v, want at least 750ms", best, bestHeld, bestHeld-best)
+	}
+	// the hook: a 1 s hold on both sides is what a hold applied anyway looks
+	// like, and it must be reported as holding, not pass
+	h0 := time.Now()
+	_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
+	hooked := time.Since(h0)
+	h1 := time.Now()
+	_, _, _ = run("XO_CRASH_KIND=segv", "XO_CRASH_SLEEP=1")
+	hookedHeld := time.Since(h1)
+	if !crashHoldsTooLong(hooked, hookedHeld) {
+		t.Errorf("the bound does not catch a hold applied anyway: both runs held, %v against %v, a gap of %v", hooked, hookedHeld, hookedHeld-hooked)
 	}
 	// XO_CRASH_FILE (decision 0520): the same report appended to the file
 	// as well, both phases; a second crash appends to it
