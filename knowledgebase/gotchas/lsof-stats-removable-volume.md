@@ -16,6 +16,7 @@ looks like a new app: an answer never sticks.
 **Fix.** Every lsof call passes `-b -w` (`-b` skips the kernel stats, `-w`
 drops the warnings `-b` brings). internal/repotest TestLsofSkipsMounts
 fails on a call in scripts/ or internal/xotool without `-b`; xw's
-test/install_test.sh does the same for its `lsof_argv` helper. A stable
-signature for bin/xw, so an answer survives installs, is task #2138's
-second part.
+test/install_test.sh does the same for its `lsof_argv` helper. bin/xw
+stays ad-hoc signed (owner, 2026-12-13, xw ask #872 closed: no signing),
+so an Allow or Don't Allow does not survive an install; with `-b`
+nothing asks.
