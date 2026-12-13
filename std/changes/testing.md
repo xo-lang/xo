@@ -348,3 +348,13 @@ end; `listen` takes host names and refuses a busy address; 64 KiB per
 direction with task waits; close ends the peer's stream and fails its
 writes; closing the listener resets its backlog; `tls.client` passes the
 bytes through. Before, a dial in a test always failed with Refused.
+
+Task #2140: `peer_listen` now backs off and retries while the host is out
+of ephemeral ports. On a shared host every closed connection's port waits
+in TIME_WAIT, and a 1M-case row failed after ~220k cases with "bind:
+address already in use"; twenty immediate retries did not help, because
+the pool was dry for the whole loop. The fallback now retries only
+"address already in use" and "can't assign requested address", backing
+off 20 ms doubling to about 3 s, and any other error faults at once. The
+port reuse from task #2034 is kept, and the final fault names the host's
+condition. Before, a single `:0` fallback faulted.
