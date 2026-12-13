@@ -97,7 +97,7 @@ func HangReport(xo []string, pid int) string {
 		run("xo dump", 30*time.Second, append(append([]string{}, xo...), "dump", "--timeout=10s", p)...)
 	}
 	if path, err := exec.LookPath("lsof"); err == nil {
-		run("lsof", 20*time.Second, path, "-p", p)
+		run("lsof", 20*time.Second, path, "-b", "-w", "-p", p)
 	}
 	if runtime.GOOS == "darwin" {
 		if path, err := exec.LookPath("sample"); err == nil {
