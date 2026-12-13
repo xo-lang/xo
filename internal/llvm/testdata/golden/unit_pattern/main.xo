@@ -1,0 +1,36 @@
+// The unit pattern `()` in a variant, a tuple and an option (task #2099:
+// the native backends refused it with XO1201).
+enum E {
+  Bad
+} derive Display
+
+fn trunc(n: Int) -> () ! E {
+  if n < 0 {
+    return Err(E.Bad)
+  }
+  Ok(())
+}
+
+fn unit_opt(b: Bool) -> ()? {
+  if b { Some(()) } else { None }
+}
+
+fn main(os: Os) {
+  for n in [3, -1] {
+    match trunc(n) {
+      Ok(()) => os.stdio.println("ok ${n}")
+      Err(e) => os.stdio.println("err ${e}")
+    }
+  }
+  for b in [true, false] {
+    match unit_opt(b) {
+      Some(()) => os.stdio.println("some")
+      None => os.stdio.println("none")
+    }
+  }
+  let r: Result[(Int, ()), E] = Ok((7, ()))
+  match r {
+    Ok((k, ())) => os.stdio.println("pair ${k}")
+    Err(_) => os.stdio.println("err")
+  }
+}

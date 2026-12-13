@@ -2896,6 +2896,11 @@ fn (var b: Builder) pattern(v: Int, p: Pattern, fail: Int) {
       }
     }
     TuplePat(elems: elems, ..) => {
+      if elems.is_empty() {
+        // `()`: the unit value's one pattern, which always matches
+        // (`Ok(()) =>`, task #2099)
+        return
+      }
       if b.tkind(vt) != Kind.Tuple || elems.len() != b.m.types[vt].elems.len() {
         b.unsupported("this tuple pattern")
         return
