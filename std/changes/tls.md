@@ -1,5 +1,16 @@
 # std/tls changes
 
+## 2026-12-13: evidence: the rows refreshed after the day's fixes (task #2142)
+
+- Kind: evidence
+- Commit: this push
+- Files: std/evidence/tls/perf.md, scaling.md, interop.md, race.md, review.md
+- Change: rows regenerated at f37e2ac16, after 39ea5d52cb changed the server
+  connection's locking and the client Finished, and after 2dd0753cde made the
+  done word atomic; the review text now covers 2dd0753cde. The hostile
+  ClientHello case the fuzz run saved stays in std/testdata/fuzz as the seed
+  for task #2144
+
 ## 2026-12-13: fix: a TLS server connection's handshake state is read and written atomically (task #2136)
 
 - Kind: fix

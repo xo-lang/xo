@@ -2,12 +2,12 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: 2375e4b0b
-source: af53ae9bf7cde6121ecb80633f2fafe6199ed09f8729e8174dbc9f538fd0d71e
+commit: f37e2ac16
+source: 3ac592cf9223158c4deb8e4d09802ffcb65ac294218ee5a5da4a4a956f4d751c
 date: 2026-12-13
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
-command: read the changes af4020e93..2375e4b0b0 (five commits: 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
-measure: 15 Go advisories re-checked by diffstat: the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the five commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE) and send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does); no finding
+command: read the changes af4020e93..f37e2ac16 (six commits: 39ea5d52cb, 08c4a4ab29, 528997fcb8 task #2116, 8a6d4fd946 task #2123, 2375e4b0b0 task #2104, 2dd0753cde task #2136) against Go go1.26.11 crypto/tls (/usr/local/go/src/crypto/tls); the prior review of the 15 Go advisories stands, since none of the code they cover changed
+measure: 15 Go advisories re-checked by diffstat: the files carrying the constant-time compares (tls12.xo, cbc), the record and handshake limits (feed: 18432/16640), ECH, ticket keys, RSA key size and ALPN do not appear in any of the five diffs, so their fixes and checks stand; the six commits change the server connection lock (528997fcb8 moves the copy and its drop inside hlock/hunlock, a futex lock taken with ACQUIRE and released with RELEASE), send the TLS 1.3 client Finished before handshake returns (08c4a4ab29, as Go Handshake does), and make the server connection's done word an acquire load with release stores (2dd0753cde, task #2136, the plain load ThreadSanitizer found racing tlssrv.save in the https proxy golden); none of the files the advisories cover appears in the diffs, so the prior fixes and checks stand; no finding
 
 Security review of std/tls for decision 0616, by Xo Lang 3. Every
 advisory was compared with Go's crypto/tls (go1.26, the source under
