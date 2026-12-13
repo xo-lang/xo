@@ -14,6 +14,7 @@ use native/llrt/ctx
 use native/llrt/gen
 use native/llrt/glob
 use native/llrt/peerport
+use native/llrt/poll
 use native/llrt/pool
 use native/llrt/process
 use native/llrt/report
@@ -1867,7 +1868,55 @@ fn peer_listen(net: Net) -> Listener ! NetErr uses net.listen {
       return Ok(l)
     }
   }
-  let l = net.listen("127.0.0.1:0")?
+  // A shared host can have the ephemeral range exhausted for a while: every
+  // port waits a connection in TIME_WAIT, and other agents' rows churn the
+  // same pool (task #2140: a 1M-case row failed after ~220k cases). Twenty
+  // immediate tries do not help, because the pool is dry for the whole loop,
+  // so back off between tries, bounded at ~3 s total.
+  var got: Listener? = None
+  var bound = false
+  var last = ""
+  var nap = 20
+  var waited = 0
+  // XO_TEST_PEER_FAILS=n makes the first n tries fail as an exhausted pool
+  // does, so a unit can prove the retry and the final fault (task #2140)
+  var forced = Int.parse(process.env_real("XO_TEST_PEER_FAILS").get(0) ?? "0") ?? 0
+  var tries = 0
+  while !bound && waited + nap <= 3000 {
+    if tries < forced {
+      tries = tries + 1
+      last = "address already in use"
+      poll.sleep_until(poll.now() + nap * 1000000)
+      waited = waited + nap
+      nap = nap * 2
+      continue
+    }
+    tries = tries + 1
+    match net.listen("127.0.0.1:0") {
+      Ok(ok) => {
+        got = Some(ok)
+        bound = true
+      }
+      Err(e) => {
+        last = e.display()
+        // retry only a pool that is out of ports; anything else is real
+        if !(last == "address already in use" || last == "can't assign requested address") {
+          return Err(e)
+        }
+        poll.sleep_until(poll.now() + nap * 1000000)
+        waited = waited + nap
+        nap = nap * 2
+      }
+    }
+  }
+  if !bound {
+    // the final fault says what happened, with the host's own message
+    return Err(NetErr.Io("the host ran out of ephemeral ports after ${waited} ms (${last})"))
+  }
+  let l = match got {
+    Some(ok) => ok
+    None => return Err(NetErr.Io("listen: no listener"))
+  }
   let a = l.addr()
   if let Some(i) = a.rfind(":") {
     peerport.set_port(Int.parse(a[i + 1..a.len()]) ?? 0)
