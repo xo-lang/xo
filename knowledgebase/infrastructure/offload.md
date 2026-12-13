@@ -1068,7 +1068,14 @@ waiting plain lease (lead-hourly-413e4df189 on pass2: 51 of them, while
 mainsmall-remote.sh waited 1h46m). A replay with predictions gave 15
 backfills and 244 waiting minutes saved with no delay to the drained
 lease; fitting predictions under the `-max` limits instead delayed drained
-leases 1334 minutes. Its grant logs "predicted backfill in a drain". A
+leases 1334 minutes. Its grant logs "predicted backfill in a drain".
+Each waiting lease's decision in a drain is logged when it changes
+(2026-12-13: 13 hours with no such line could not tell a rule that never
+fired from one that fired silently): "lease NAME: backfill decision on
+LANE, drain for LEASE: p90 P from KEY; held runs predicted to end HH:MM
+(every one predicted: BOOL), earliest limit HH:MM; admitted: RULE" or
+"waits: WHY" (no free slot, a starved exclusive, no prediction for it
+or for a running lease, or its p90 ending after the held runs). A
 heavyd-runs.json without its "seeded lease runs" mark has its lease
 entries rebuilt once at start from heavyd.log's rc 0 "end lease" lines
 of the last 7 days ("seeded N lease run times" in heavyd.log), then the
