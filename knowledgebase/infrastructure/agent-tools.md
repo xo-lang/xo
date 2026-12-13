@@ -594,7 +594,9 @@ yourself.
   -check, TestCLIHelp and TestStdChecks (`XO_GATE_PRECHECK=0` runs them
   after the steps). Fix the failure and gate again;
   `XO_GATE_FAILFAST=0` runs every step when you want the whole list (a
-  tier, a sweep). A change to gate.sh's step runner runs
+  tier, a sweep). Every `XO_GATE_*` exported where offload-gate.sh runs reaches
+  the host's gate.sh (its header line `from the Mac's environment:`
+  names them; OFFGATE_GATE_ENV wins on a clash; task #1860, 2026-12-13). A change to gate.sh's step runner runs
   `scripts/lead/gate_failfast_test.sh WORKTREE` through heavy.sh (about
   20 s idle, 153 s at Mac load; repotest's TestLeadShell runs it with the
   checkout since task #588, its nested gate.sh's xobuild a cache hit once
