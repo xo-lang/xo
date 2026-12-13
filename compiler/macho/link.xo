@@ -175,6 +175,9 @@ struct UEntry {
   /// the GOT slot address of the personality, 0 for none
   pers: Int = 0
   lsda: Int = 0
+  /// the object whose compact unwind entry this is (unwind.xo: of two
+  /// entries for one address, the code's own object's wins, task #2145)
+  obj: Int = -1
 }
 
 /// A relocation target: an address, or an import.

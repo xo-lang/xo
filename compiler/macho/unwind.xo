@@ -88,13 +88,92 @@ fn (var l: Linker) fde_offsets() -> Map[Int, Int] {
         l.fail("FDE pointer encoding ${enc}")
         return out
       }
-      if !out.contains(pc) {
-        out.put(pc, off)
+      match out.get(pc) {
+        None => out.put(pc, off)
+        Some(first) => {
+          // two FDEs for one address: a weak copy another object's
+          // definition replaced keeps its FDE, whose pc begin names the
+          // kept copy (a helper both define, or a std store copy a build
+          // after a std edit or an --std-module test build compiles from
+          // source, task #299). Equal rules unwind alike; otherwise the
+          // FDE of the object whose code is at pc is the one (task
+          // #2145: the store copy's restored the wrong registers)
+          if fde_rules(b, first, encs) != fde_rules(b, off, encs) {
+            let own = l.code_owner(pc)
+            let fo = l.chunk_owner(l.s_eh, first)
+            let no = l.chunk_owner(l.s_eh, off)
+            if no == own && fo != own {
+              out.put(pc, off)
+            } else if fo != own {
+              l.fail("two FDEs with different rules for the function at ${pc}${l.names_at(pc)} (__eh_frame offsets ${first} and ${off}), neither from the object of its code (task #2145)")
+              return out
+            }
+          }
+        }
       }
     }
     off += 4 + len
   }
   out
+}
+
+/// The object whose input section holds output offset off of output
+/// section out (one of its chunks), -1 for none.
+fn (l: Linker) chunk_owner(out: Int, off: Int) -> Int {
+  if out < 0 {
+    return -1
+  }
+  for (o, k) in l.osects[out].chunks {
+    let x = l.objs[o].sects[k]
+    if off >= x.off && off < x.off + x.size {
+      return o
+    }
+  }
+  -1
+}
+
+/// The object whose code is at address a (a text output section's
+/// chunk), -1 for none.
+fn (l: Linker) code_owner(a: Int) -> Int {
+  for i in 0..l.osects.len() {
+    let s = l.osects[i]
+    if l.is_text_sect(i) && a >= s.addr && a < s.addr + s.size {
+      return l.chunk_owner(i, a - s.addr)
+    }
+  }
+  -1
+}
+
+/// The CFI instructions of the FDE at off (what follows its pointers and
+/// augmentation data, trailing DW_CFA_nop padding dropped), for comparing
+/// two FDEs of one address (fde_offsets).
+fn fde_rules(b: Bytes, off: Int, encs: Map[Int, Int]) -> Bytes {
+  let len = rd32(b, off)
+  let cie = off + 4 - rd32(b, off + 4)
+  let enc = encs.get(cie) ?? 0x10
+  let ptr = if enc == 0x10 { 8 } else { 4 }
+  var p = off + 8 + 2 * ptr
+  // the CIE's augmentation string after its version byte: 'z' first
+  // means an augmentation data length (uleb) and data follow
+  if b[cie + 9] == 0x7a {
+    var n = 0
+    var shift = 0
+    while true {
+      let c = Int(b[p])
+      p += 1
+      n = n | ((c & 0x7f).wrapping_shl(shift))
+      shift += 7
+      if (c & 0x80) == 0 {
+        break
+      }
+    }
+    p += n
+  }
+  var end = off + 4 + len
+  while end > p && b[end - 1] == 0 {
+    end -= 1
+  }
+  b[p..end]
 }
 
 /// The 'R' encoding of a CIE's augmentation (the FDE pointers), from the
@@ -258,8 +337,35 @@ fn (var l: Linker) unwind_info() {
       if lsda != 0 {
         enc = enc | UNWIND_HAS_LSDA
       }
-      es.push(UEntry{func: func, len: len, enc: enc, pers: pg, lsda: lsda})
+      es.push(UEntry{func: func, len: len, enc: enc, pers: pg, lsda: lsda, obj: o})
       at += 32
+    }
+  }
+  // two entries for one address (a replaced weak copy's, relocated to
+  // the kept copy, beside the kept copy's own): both become the entry of
+  // the object whose code is there, so the lookup finds its rules,
+  // whichever it meets (task #2145); the count stays count_unwind's
+  var by_func: Map[Int, List[Int]] = {}
+  for (i, e) in es.indexed() {
+    var xs = by_func.get(e.func) ?? []
+    xs.push(i)
+    by_func[e.func] = xs
+  }
+  for (func, xs) in by_func {
+    if xs.len() < 2 {
+      continue
+    }
+    let own = l.code_owner(func)
+    var w = -1
+    for i in xs {
+      if es[i].obj == own {
+        w = i
+      }
+    }
+    if w >= 0 {
+      for i in xs {
+        es[i] = UEntry{func: func, len: es[w].len, enc: es[w].enc, pers: es[w].pers, lsda: es[w].lsda, obj: own}
+      }
     }
   }
   let sorted = es.sort_by(fn(e: UEntry) -> Int { e.func })

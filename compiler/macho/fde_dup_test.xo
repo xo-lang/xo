@@ -1,0 +1,108 @@
+// fde_offsets (unwind.xo): of two FDEs for one function address, the one
+// from the object whose code is there names its rules; two that differ
+// and come from neither fail the link (task #2145: a std store copy's
+// FDE, relocated to a from-source copy that shadows it, restored the
+// wrong registers and a fault raise crashed with SIGBUS).
+
+fn fd_put32(var b: BytesBuilder, v: Int) {
+  for k in 0..4 {
+    b.write_byte(UInt8((v >> (8 * k)) & 0xff))
+  }
+}
+
+/// A CIE ("zR", FDE pointers pc relative 4 bytes, 0x1b) at offset 0, 20
+/// bytes.
+fn fd_cie(var b: BytesBuilder) {
+  fd_put32(b, 16)
+  fd_put32(b, 0)
+  // version, "zR", code align 1, data align -4, return address x30,
+  // augmentation data length 1, the encoding, two DW_CFA_nop
+  for x in [1, 0x7a, 0x52, 0, 1, 0x7c, 30, 1, 0x1b, 0, 0, 0] {
+    b.write_byte(UInt8(x))
+  }
+}
+
+/// An FDE at offset at of the section at eh_addr for the function at pc,
+/// with rule byte r (a DW_CFA_def_cfa_offset of r): 20 bytes.
+fn fd_fde(var b: BytesBuilder, at: Int, eh_addr: Int, pc: Int, r: Int) {
+  fd_put32(b, 16)
+  // the CIE pointer: from this field back to the CIE at 0
+  fd_put32(b, at + 4)
+  fd_put32(b, pc - (eh_addr + at + 8))
+  fd_put32(b, 0x40)
+  // augmentation data length 0, DW_CFA_def_cfa_offset r, a nop
+  for x in [0, 0x0e, r, 0] {
+    b.write_byte(UInt8(x))
+  }
+}
+
+fn fd_empty(seg: Str, name: Str, size: Int, out: Int, off: Int) -> ISect {
+  var b = BytesBuilder.new()
+  for _ in 0..size {
+    b.write_byte(UInt8(0))
+  }
+  ISect{seg: seg, name: name, addr: 0, size: size, align: 2, flags: 0, data: b.freeze(), out: out, off: off}
+}
+
+/// A link of three objects: 0 (std's store: __text at 0x1000, its FDE
+/// at 20 with rule r0), 1 (the program: _ptext at 0x2000, its FDE at 40
+/// with rule r1), 2 (no code, an FDE at 60 with rule r2). The FDEs at 20
+/// and 40 name pc0, the one at 60 pc2.
+fn fd_linker(pc0: Int, r0: Int, r1: Int, pc2: Int, r2: Int) -> Linker {
+  let eh_addr = 0x3000
+  var b = BytesBuilder.new()
+  fd_cie(b)
+  fd_fde(b, 20, eh_addr, pc0, r0)
+  fd_fde(b, 40, eh_addr, pc0, r1)
+  fd_fde(b, 60, eh_addr, pc2, r2)
+  let eh = b.freeze()
+  let o0 = IObj{path: "std.store", sects: [fd_empty("__TEXT", "__text", 0x100, 0, 0), fd_empty("__TEXT", "__eh_frame", 40, 2, 0)], syms: []}
+  let o1 = IObj{path: "prog.o", sects: [fd_empty("__TEXT", "_ptext", 0x100, 1, 0), fd_empty("__TEXT", "__eh_frame", 20, 2, 40)], syms: []}
+  let o2 = IObj{path: "other.o", sects: [fd_empty("__TEXT", "__eh_frame", 20, 2, 60)], syms: []}
+  var l = Linker{opts: LinkOpts{name: "a.out"}, objs: [o0, o1, o2]}
+  l.osects = [
+    OSect{seg: "__TEXT", name: "__text", flags: 0, size: 0x100, addr: 0x1000, chunks: [(0, 0)]},
+    OSect{seg: "__TEXT", name: "_ptext", flags: 0, size: 0x100, addr: 0x2000, chunks: [(1, 0)]},
+    OSect{seg: "__TEXT", name: "__eh_frame", flags: 0, size: eh.len(), addr: eh_addr, chunks: [(0, 1), (1, 1), (2, 0)], bytes: eh},
+  ]
+  l.s_eh = 2
+  l
+}
+
+test "two FDEs of one function with different rules: the program's code takes the program's FDE (task #2145)" {
+  var l = fd_linker(0x2000, 16, 32, 0x2040, 48)
+  let m = l.fde_offsets()
+  expect(l.err) == ""
+  expect(m.get(0x2000)) == Some(40)
+  expect(m.get(0x2040)) == Some(60)
+}
+
+test "two FDEs of one function with different rules: std's code keeps std's FDE (task #2145)" {
+  var l = fd_linker(0x1000, 16, 32, 0x2040, 48)
+  let m = l.fde_offsets()
+  expect(l.err) == ""
+  expect(m.get(0x1000)) == Some(20)
+}
+
+test "two FDEs of one function with equal rules take the first, as before (task #2145)" {
+  var l = fd_linker(0x2000, 16, 16, 0x2040, 48)
+  let m = l.fde_offsets()
+  expect(l.err) == ""
+  expect(m.get(0x2000)) == Some(20)
+}
+
+test "two FDEs with different rules, neither from the object of the code, fail the link (task #2145)" {
+  // the code at 0x1000 is the store's (object 0); FDEs from objects 1
+  // and 2 name it: the link cannot tell which rules are right
+  var l = fd_linker(0x2000, 16, 32, 0x2040, 48)
+  let eh_addr = 0x3000
+  var b = BytesBuilder.new()
+  fd_cie(b)
+  fd_fde(b, 20, eh_addr, 0x2080, 8)
+  fd_fde(b, 40, eh_addr, 0x1000, 16)
+  fd_fde(b, 60, eh_addr, 0x1000, 32)
+  l.osects[2].bytes = b.freeze()
+  let _ = l.fde_offsets()
+  expect(l.err.contains("two FDEs with different rules")) == true
+  expect(l.err.contains("task #2145")) == true
+}
