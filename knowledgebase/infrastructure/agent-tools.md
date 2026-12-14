@@ -2225,7 +2225,11 @@ lead's exception). Last verified: 2026-12-12
   `GATE-NOTE=` line (task #2143, 2026-12-13: the old opt-in file
   host3-memory-ok vanished and a memory gate went to host 2's 24 GB
   silently); host 1
-  only with OFFGATE_NO_HOST1=0; reserved hosts out), and heavyd's queue
+  only with OFFGATE_NO_HOST1=0; reserved hosts out). A memory gate named
+  to host 3 by `OFFLOAD_ENV=offload-arm64c.env` alone with no `llvm` or
+  `devllvm` step leases hosts 3 and 2 (task #2169, 2026-12-14: #2094's
+  arm64 gate waited on host 3 for its llvm gate's whole lane while host 2
+  ran short jobs); `OFF_PIN=1` or `OFF_LANE` keeps it on host 3. heavyd's queue
   and fit place it. The bundle, race runtime and disk check then run
   inside the lease on the granted host, so the pick, host 4 first and the
   reroutes are not used; a host short of disk ends the gate rc 6. The

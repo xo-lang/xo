@@ -1056,6 +1056,16 @@ defaults to none, so it no longer gives up after 10 minutes and bounces
 (rc 77, then a reroute: 40 give-ups on hosts 2 and 3 on 2026-11-15, 4.8 h
 of waiting); `-move` still takes it to another host's lane that starts it
 at once. A plain gate keeps 10.
+Short backfill (task #2169, 2026-12-14; `HEAVYD_SHORT_BACKFILL_MIN`, 10,
+sets it, 0 turns it off): a plain lease with a `-max` of 10 minutes or
+less, with or without a prediction of its own, starts on a free slot
+ahead of a waiting whole-lane lease (memory or exclusive), in a drain or
+before one, when its `-max` ends by the earliest predicted end of a run
+held on the lane (heavyd.log: "short backfill on LANE ahead of a
+whole-lane waiter"). The waiter waits for that run anyway. Before it, a
+short lease beside a held run with no `-max` had no limit to fit under
+and waited for the run to end.
+
 Predicted backfill (task #2085, 2026-12-12; `HEAVYD_DRAIN_PRED=0` turns
 it off): while a lane drains, a plain lease also starts in a free slot
 when its predicted run (the p90 of its name's last runs that ended rc 0,
