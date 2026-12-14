@@ -1,0 +1,15 @@
+use std/term
+
+// decision 0822 stage 1 (task #2230): the key decoder and KeyReader
+// through std/term's public API.
+test "decode_key and KeyReader read keys, a paste and a lone Esc" {
+  expect(term.decode_key(b"\x1b[1;5A", 0)) == Some((term.Key.Up(term.Mods{ctrl: true}), 6))
+  expect(term.decode_key(b"\x1b", 0)) == None
+  os.stdio.set_input_bytes(b"x\x1b[200~hi\x1b[201~\x1b")
+  os.stdio.hold_input()
+  var r = term.key_reader(os.stdio)
+  expect(r.next(os.clock)) == Ok(Some(term.Key.Rune(r: 'x', mods: term.Mods{})))
+  expect(r.next(os.clock)) == Ok(Some(term.Key.Paste("hi")))
+  expect(r.next(os.clock)) == Ok(Some(term.Key.Escape))
+  expect(r.next(os.clock)) == Ok(None)
+}

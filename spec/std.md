@@ -6484,6 +6484,62 @@ pub fn vt100() -> EscapeCodes
   them).
 - A Port write that fails returns `Io` and keeps the editor's state
   where Go's does.
+- The editor reads keys with `decode_key` (15.2; task #2230) and keeps
+  x/term's handling of the escape sequences it does not know: such a
+  sequence ends at its first letter or `~` (`ESC O A` is an unknown key,
+  then the text `A`).
+
+### 15.2 Key events
+
+Status: implemented on every backend (decision 0822 stage 1, task
+#2230, 2026-12-14). The tables follow gdamore/tcell v2.13.10's input.go
+and charmbracelet/x/input v0.3.7; their test vectors are ported.
+
+```
+pub struct Mods { pub shift: Bool, pub alt: Bool, pub ctrl: Bool }   // each false by default
+pub enum MouseButton { None, Left, Middle, Right }
+pub enum MouseAction { Press, Release, Drag, Move, WheelUp, WheelDown, WheelLeft, WheelRight }
+pub struct MouseEvent { pub button: MouseButton, pub action: MouseAction, pub row: Int, pub col: Int, pub mods: Mods }
+pub enum Key {
+  Rune(r: Rune, mods: Mods), Enter(mods: Mods), Tab(mods: Mods), Backspace(mods: Mods), Escape,
+  Up(mods: Mods), Down(mods: Mods), Left(mods: Mods), Right(mods: Mods),
+  Home(mods: Mods), End(mods: Mods), PageUp(mods: Mods), PageDown(mods: Mods),
+  Insert(mods: Mods), Delete(mods: Mods), F(n: Int, mods: Mods),
+  Paste(text: Str), Mouse(m: MouseEvent), Focus(gained: Bool), Unknown(seq: Bytes)
+}
+pub fn decode_key(b: Bytes, at: Int) -> (Key, Int)?
+struct KeyReader {}
+pub fn key_reader(io: Stdio, esc_wait: Duration = Duration.from_millis(50)) -> KeyReader
+fn (var r: KeyReader) next(clock: Clock) -> Key? ! IoErr uses (stdio, clock)
+```
+
+- `decode_key(b, at)` is the event at `b[at..]` and where the next one
+  starts; `None` when nothing is there or only the start of one (a lone
+  Esc, a CSI without its final byte, a rune cut short, a paste without
+  its end). It is pure over `Bytes`, for any byte source.
+- Text is `Rune`; the C0 controls are ctrl keys (Ctrl-A is
+  `Rune('a', ctrl)`, NUL is Ctrl-Space, 28 to 31 are Ctrl-\ ] ^ _), CR is
+  `Enter`, Tab `Tab`, 127 `Backspace` and 8 `Backspace` with ctrl. An Esc
+  before a key adds Alt to it (`ESC a`, `ESC ESC [A`).
+- CSI and SS3: the cursor keys, Home and End with xterm's modifier
+  parameter (`ESC [1;5A` is ctrl-Up; shift 1, alt 2, ctrl 4 plus 1; the
+  Meta bit is dropped), `ESC [Z` shift-Tab, `ESC [n~` for Home, Insert,
+  Delete, End, PageUp, PageDown and F1 to F20 with a modifier, rxvt's
+  `ESC [n^` (ctrl) and `ESC [n@` (ctrl shift), SS3 and `ESC [1;mP` to
+  `S` for F1 to F4 (a bare `ESC [R` is a cursor report's shape:
+  Unknown), xterm's modifyOtherKeys `ESC [27;m;code~`.
+- `ESC [200~ ... ESC [201~` is one `Paste`; `ESC [I` and `ESC [O` are
+  `Focus`; `ESC [< b;x;y M` (or `m`, a release) is `Mouse`, with `row`
+  and `col` from 0. X10 mouse reports, kitty's `CSI ... u` forms (decision
+  0822: later), private markers and a CSI over 64 bytes are `Unknown`, as
+  is a byte that is not UTF-8. An Esc inside a CSI ends it (Unknown) and
+  starts a new sequence (ECMA-48 5.3.1).
+- `KeyReader.next` reads `io` (in raw mode) until a whole event is
+  buffered. With the start of a sequence buffered it reads with a
+  deadline `esc_wait` away (`Stdio.set_read_deadline`, cleared after);
+  when it passes, or the input ends, the bytes decode as they stand: a
+  lone Esc is `Escape`, `ESC [` alone is Alt-`[`. A paste waits for its
+  end. `None` at the end of input with nothing buffered.
 
 ---
 

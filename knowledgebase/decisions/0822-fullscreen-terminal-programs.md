@@ -165,6 +165,13 @@ pub fn (s: Style) sgr(level: ColorLevel) -> Bytes   // a color the level lacks i
    deleted.
 5. Option C, if the owner wants it.
 
+Stage 1 landed (task #2230, 2026-12-14; spec/std.md 15.2). Where it differs from the sketch above:
+`MouseAction` also has WheelLeft and WheelRight (buttons 66 and 67, so a later stage adds no variant); `next`
+takes `var r: KeyReader` (it keeps the buffer); F codes stop at F20 (xterm sends F13 and up as modified F1 to
+F12); the line editor reads through decode_key but keeps x/term's end of an unknown sequence (its first letter or
+`~`), so x/term's MockTerminal rows and the term corpus pass unchanged, and its internal KEY_ codes stay, since
+`set_autocomplete` passes keys as Ints (`KEY_UNKNOWN` is public).
+
 ## Consequences
 
 - Full-screen programs need no C and no escape tables of their own; the decoder is shared with the line editor.

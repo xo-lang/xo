@@ -1,5 +1,15 @@
 # std/term changes
 
+## 2026-12-14: feature: Key, decode_key and KeyReader decode a terminal's keys, paste, mouse and focus (decision 0822 stage 1, task #2230)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 (owner xw #893, #894): full-screen programs (visor's console, hxo) decoded keys in C shims of their own
+- Go reference: gdamore/tcell v2.13.10 input.go and charmbracelet/x/input v0.3.7 (Go has no key decoder in its standard library or x/term); their vectors are ported
+- Measured: no speed claim
+- Test: 15 tests in std/term_test.xo (text and Alt, controls, a lone Esc, UTF-8, CSI and SS3 with modifiers, ESC ESC, the ~ keys, F1 to F20, modifyOtherKeys, kitty left Unknown, paste, focus, SGR mouse, an Esc inside a CSI, the CSI cap, KeyReader with a held input and its deadline); the line editor's MockTerminal rows and internal/stdtest's term corpus pass unchanged on it
+- Shipped in: not yet released
+
 ## 2026-12-11: feature: cells, clip and pad measure text in terminal columns (decision 0811 stage 2, task #1969)
 
 - Kind: feature

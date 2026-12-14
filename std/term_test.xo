@@ -408,3 +408,236 @@ test "pad fills to cols columns by align, counting wide runes as 2" {
   expect(pad("\u{1b}[1mab\u{1b}[0m", 3)) == "\u{1b}[1mab\u{1b}[0m "
   expect(pad("abcdef", 3)) == "abcdef"
 }
+
+// decode_key's vectors (task #2230): charmbracelet/x/input v0.3.7's
+// key_test.go TestParseSequence and mouse_test.go (Copyright 2023
+// Charmbracelet, Inc., MIT License) and gdamore/tcell v2.13.10's
+// input.go tables and input_test.go (Copyright 2025 The TCell Authors,
+// Apache License 2.0), in Xo's Key shape: x/input's kitty CSI u, X10 mouse
+// and C1 cases are Unknown here (decision 0822: kitty later, X10 never).
+
+fn keys_of(b: Bytes) -> List[Key] {
+  var out: List[Key] = []
+  var at = 0
+  while true {
+    match decode_at(b, at, true, true) {
+      Some((k, next)) => {
+        out.push(k)
+        at = next
+      }
+      None => break
+    }
+  }
+  out
+}
+
+fn one(s: Str) -> Key {
+  let ks = keys_of(s.bytes())
+  if ks.len() != 1 {
+    return Key.Unknown(b"several")
+  }
+  ks[0]
+}
+
+const NONE: Mods = Mods{}
+const SHIFT: Mods = Mods{shift: true}
+const ALT: Mods = Mods{alt: true}
+const CTRL: Mods = Mods{ctrl: true}
+
+test "text, UTF-8 and Alt as an Esc prefix (x/input's runes)" {
+  expect(one("a")) == Key.Rune(r: 'a', mods: NONE)
+  expect(keys_of(b"aaa")) == [Key.Rune(r: 'a', mods: NONE), Key.Rune(r: 'a', mods: NONE), Key.Rune(r: 'a', mods: NONE)]
+  expect(one("\u{2603}")) == Key.Rune(r: '\u{2603}', mods: NONE)
+  expect(one("\u{1b}a")) == Key.Rune(r: 'a', mods: ALT)
+  expect(one("\u{1b}\u{2603}")) == Key.Rune(r: '\u{2603}', mods: ALT)
+  expect(one("A")) == Key.Rune(r: 'A', mods: NONE)
+  expect(one(" ")) == Key.Rune(r: ' ', mods: NONE)
+}
+
+test "the C0 controls are ctrl keys (x/input's standalone controls)" {
+  expect(keys_of(b"\x01")) == [Key.Rune(r: 'a', mods: CTRL)]
+  expect(keys_of(b"\x1b\x01")) == [Key.Rune(r: 'a', mods: Mods{alt: true, ctrl: true})]
+  expect(keys_of(b"\x00")) == [Key.Rune(r: ' ', mods: CTRL)]
+  expect(keys_of(b"\x1b\x00")) == [Key.Rune(r: ' ', mods: Mods{alt: true, ctrl: true})]
+  expect(keys_of(b"\x1a")) == [Key.Rune(r: 'z', mods: CTRL)]
+  expect(keys_of(b"\x1c\x1d\x1e\x1f")) == [Key.Rune(r: '\\', mods: CTRL), Key.Rune(r: ']', mods: CTRL), Key.Rune(r: '^', mods: CTRL), Key.Rune(r: '_', mods: CTRL)]
+  expect(keys_of(b"\r")) == [Key.Enter(NONE)]
+  expect(keys_of(b"\t")) == [Key.Tab(NONE)]
+  expect(keys_of(b"\x7f")) == [Key.Backspace(NONE)]
+  expect(keys_of(b"\x08")) == [Key.Backspace(CTRL)]
+  expect(keys_of(b"\x1b\x7f")) == [Key.Backspace(ALT)]
+  expect(keys_of(b"\x1b\r")) == [Key.Enter(ALT)]
+}
+
+test "a lone Esc waits for more, then is Escape" {
+  expect(decode_key(b"\x1b", 0)) == None
+  expect(keys_of(b"\x1b")) == [Key.Escape]
+  expect(decode_key(b"\x1b[", 0)) == None
+  expect(decode_key(b"\x1b[1;5", 0)) == None
+  expect(decode_key(b"\x1bO", 0)) == None
+  expect(keys_of(b"\x1b[")) == [Key.Rune(r: '[', mods: ALT)]
+  expect(keys_of(b"\x1bO")) == [Key.Rune(r: 'O', mods: ALT)]
+  expect(decode_key(b"", 0)) == None
+  expect(decode_key(b"ab", 2)) == None
+  expect(decode_key(b"ab", 1)) == Some((Key.Rune(r: 'b', mods: NONE), 2))
+}
+
+test "a rune cut short waits; a byte that is not UTF-8 is Unknown" {
+  expect(decode_key(b"\xe2\x98", 0)) == None
+  expect(keys_of(b"\xfe")) == [Key.Unknown(b"\xfe")]
+  expect(keys_of(b"\x80a")) == [Key.Unknown(b"\x80"), Key.Rune(r: 'a', mods: NONE)]
+  expect(keys_of(b"\xe2\x98")) == [Key.Unknown(b"\xe2\x98")]
+}
+
+test "CSI and SS3 cursor keys with xterm's modifier parameter" {
+  expect(one("\u{1b}[A")) == Key.Up(NONE)
+  expect(one("\u{1b}[B")) == Key.Down(NONE)
+  expect(one("\u{1b}[C")) == Key.Right(NONE)
+  expect(one("\u{1b}[D")) == Key.Left(NONE)
+  expect(one("\u{1b}[H")) == Key.Home(NONE)
+  expect(one("\u{1b}[F")) == Key.End(NONE)
+  expect(one("\u{1b}OA")) == Key.Up(NONE)
+  expect(one("\u{1b}OD")) == Key.Left(NONE)
+  expect(one("\u{1b}OH")) == Key.Home(NONE)
+  expect(one("\u{1b}OF")) == Key.End(NONE)
+  expect(one("\u{1b}OM")) == Key.Enter(NONE)
+  // x/input's fixterms cases
+  expect(one("\u{1b}[1B")) == Key.Down(NONE)
+  expect(one("\u{1b}[1;B")) == Key.Down(NONE)
+  expect(one("\u{1b}[1;4B")) == Key.Down(Mods{shift: true, alt: true})
+  expect(one("\u{1b}[1;4:1B")) == Key.Down(Mods{shift: true, alt: true})
+  expect(one("\u{1b}[1;5A")) == Key.Up(CTRL)
+  expect(one("\u{1b}[1;2C")) == Key.Right(SHIFT)
+  expect(one("\u{1b}[1;3D")) == Key.Left(ALT)
+  expect(one("\u{1b}[1;8H")) == Key.Home(Mods{shift: true, alt: true, ctrl: true})
+  expect(one("\u{1b}[Z")) == Key.Tab(SHIFT)
+}
+
+test "ESC ESC adds Alt to the key after it" {
+  expect(one("\u{1b}\u{1b}[A")) == Key.Up(ALT)
+  expect(keys_of(b"\x1b\x1b")) == [Key.Escape, Key.Escape]
+  expect(keys_of(b"\x1b\x1ba")) == [Key.Escape, Key.Rune(r: 'a', mods: ALT)]
+  expect(decode_key(b"\x1b\x1b", 0)) == None
+}
+
+test "the ESC [n~ keys and their modifiers (tcell's csiAllKeys)" {
+  expect(one("\u{1b}[1~")) == Key.Home(NONE)
+  expect(one("\u{1b}[2~")) == Key.Insert(NONE)
+  expect(one("\u{1b}[3~")) == Key.Delete(NONE)
+  expect(one("\u{1b}[4~")) == Key.End(NONE)
+  expect(one("\u{1b}[5~")) == Key.PageUp(NONE)
+  expect(one("\u{1b}[6~")) == Key.PageDown(NONE)
+  expect(one("\u{1b}[7~")) == Key.Home(NONE)
+  expect(one("\u{1b}[8~")) == Key.End(NONE)
+  expect(one("\u{1b}[8;~")) == Key.End(NONE)
+  expect(one("\u{1b}[3;5~")) == Key.Delete(CTRL)
+  expect(one("\u{1b}[5;2~")) == Key.PageUp(SHIFT)
+  // x/input's ESC [8;10~ is shift and Meta: Meta is not reported
+  expect(one("\u{1b}[8;10~")) == Key.End(SHIFT)
+  // rxvt: ^ is ctrl, @ ctrl and shift
+  expect(one("\u{1b}[5^")) == Key.PageUp(CTRL)
+  expect(one("\u{1b}[3@")) == Key.Delete(Mods{shift: true, ctrl: true})
+  expect(one("\u{1b}[9~")) == Key.Unknown(b"\x1b[9~")
+}
+
+test "F1 to F20" {
+  expect(one("\u{1b}OP")) == Key.F(n: 1, mods: NONE)
+  expect(one("\u{1b}OQ")) == Key.F(n: 2, mods: NONE)
+  expect(one("\u{1b}OR")) == Key.F(n: 3, mods: NONE)
+  expect(one("\u{1b}OS")) == Key.F(n: 4, mods: NONE)
+  expect(one("\u{1b}[P")) == Key.F(n: 1, mods: NONE)
+  expect(one("\u{1b}[1;5P")) == Key.F(n: 1, mods: CTRL)
+  expect(one("\u{1b}[1;2R")) == Key.F(n: 3, mods: SHIFT)
+  expect(one("\u{1b}[R")) == Key.Unknown(b"\x1b[R")
+  let codes = [11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34]
+  var n = 1
+  for c in codes {
+    expect(one("\u{1b}[${c}~")) == Key.F(n: n, mods: NONE)
+    expect(one("\u{1b}[${c};3~")) == Key.F(n: n, mods: ALT)
+    n += 1
+  }
+}
+
+test "xterm's modifyOtherKeys (x/input's CSI 27 cases)" {
+  expect(one("\u{1b}[27;3;20320~")) == Key.Rune(r: '\u{4f60}', mods: ALT)
+  expect(one("\u{1b}[27;3;65~")) == Key.Rune(r: 'A', mods: ALT)
+  expect(one("\u{1b}[27;3;8~")) == Key.Backspace(ALT)
+  expect(one("\u{1b}[27;3;27~")) == Key.Escape
+  expect(one("\u{1b}[27;3;127~")) == Key.Backspace(ALT)
+  expect(one("\u{1b}[27;5;13~")) == Key.Enter(CTRL)
+}
+
+test "kitty's CSI u forms stay Unknown until decision 0822 takes them" {
+  expect(one("\u{1b}[97;5u")) == Key.Unknown(b"\x1b[97;5u")
+  expect(one("\u{1b}[27;4u")) == Key.Unknown(b"\x1b[27;4u")
+  expect(one("\u{1b}[?1u")) == Key.Unknown(b"\x1b[?1u")
+}
+
+test "bracketed paste is one Paste" {
+  expect(one("\u{1b}[200~hello\nworld\u{1b}[201~")) == Key.Paste("hello\nworld")
+  expect(one("\u{1b}[200~\u{1b}[A\u{1b}[201~")) == Key.Paste("\u{1b}[A")
+  expect(keys_of(b"\x1b[200~\x1b[201~x")) == [Key.Paste(""), Key.Rune(r: 'x', mods: NONE)]
+  expect(decode_key(b"\x1b[200~half", 0)) == None
+  expect(keys_of(b"\x1b[200~half")) == [Key.Paste("half")]
+  // without paste collection (the line editor's own paste mode)
+  expect(decode_at(b"\x1b[200~x", 0, false, false)) == Some((Key.Unknown(b"\x1b[200~"), 6))
+}
+
+test "focus events" {
+  expect(one("\u{1b}[I")) == Key.Focus(true)
+  expect(one("\u{1b}[O")) == Key.Focus(false)
+}
+
+fn mouse(button: MouseButton, action: MouseAction, row: Int, col: Int, mods: Mods) -> Key {
+  Key.Mouse(MouseEvent{button: button, action: action, row: row, col: col, mods: mods})
+}
+
+test "SGR mouse reports (x/input's mouse_test.go SGR cases)" {
+  expect(one("\u{1b}[<0;33;17M")) == mouse(MouseButton.Left, MouseAction.Press, 16, 32, NONE)
+  expect(one("\u{1b}[<0;33;17m")) == mouse(MouseButton.Left, MouseAction.Release, 16, 32, NONE)
+  expect(one("\u{1b}[<1;1;1M")) == mouse(MouseButton.Middle, MouseAction.Press, 0, 0, NONE)
+  expect(one("\u{1b}[<2;1;1M")) == mouse(MouseButton.Right, MouseAction.Press, 0, 0, NONE)
+  expect(one("\u{1b}[<32;250;100M")) == mouse(MouseButton.Left, MouseAction.Drag, 99, 249, NONE)
+  expect(one("\u{1b}[<35;5;6M")) == mouse(MouseButton.None, MouseAction.Move, 5, 4, NONE)
+  expect(one("\u{1b}[<64;10;10M")) == mouse(MouseButton.None, MouseAction.WheelUp, 9, 9, NONE)
+  expect(one("\u{1b}[<65;10;10M")) == mouse(MouseButton.None, MouseAction.WheelDown, 9, 9, NONE)
+  expect(one("\u{1b}[<66;10;10M")) == mouse(MouseButton.None, MouseAction.WheelLeft, 9, 9, NONE)
+  expect(one("\u{1b}[<67;10;10M")) == mouse(MouseButton.None, MouseAction.WheelRight, 9, 9, NONE)
+  expect(one("\u{1b}[<4;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, SHIFT)
+  expect(one("\u{1b}[<8;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, ALT)
+  expect(one("\u{1b}[<16;1;1M")) == mouse(MouseButton.Left, MouseAction.Press, 0, 0, CTRL)
+  expect(one("\u{1b}[<0;1M")) == Key.Unknown(b"\x1b[<0;1M")
+  // X10 mouse (ESC [M and three bytes) is not decoded
+  expect(keys_of(b"\x1b[M`A1")[0]) == Key.Unknown(b"\x1b[M")
+}
+
+test "an Esc inside a CSI starts a new sequence (tcell's TestEscDuringCsiResetsParser)" {
+  expect(keys_of(b"\x1b[\x1b[B")) == [Key.Unknown(b"\x1b["), Key.Down(NONE)]
+  expect(keys_of(b"\x1bO\x1b[B")) == [Key.Unknown(b"\x1bO"), Key.Down(NONE)]
+  expect(keys_of(b"\x1b[12\x01")) == [Key.Unknown(b"\x1b[12"), Key.Rune(r: 'a', mods: CTRL)]
+}
+
+test "a CSI with no final byte past CSI_MAX bytes is Unknown" {
+  var b = BytesBuilder.with_capacity(100)
+  b.write(b"\x1b[")
+  for _ in 0..90 {
+    b.write(b"1")
+  }
+  let ks = keys_of(b.freeze())
+  expect(ks[0]) == Key.Unknown(("\u{1b}[" + "1".repeat(62)).bytes())
+}
+
+test "KeyReader decodes a stream and settles a lone Esc by its deadline" {
+  os.stdio.set_input_bytes(b"a\x1b[1;5A\x1b\x1b[200~p\x1b[201~\x1b")
+  os.stdio.hold_input()
+  var r = key_reader(os.stdio)
+  expect(r.next(os.clock)) == Ok(Some(Key.Rune(r: 'a', mods: NONE)))
+  expect(r.next(os.clock)) == Ok(Some(Key.Up(CTRL)))
+  // ESC ESC [200~: the second Esc starts a paste, which cannot take Alt
+  expect(r.next(os.clock)) == Ok(Some(Key.Escape))
+  expect(r.next(os.clock)) == Ok(Some(Key.Paste("p")))
+  // the last Esc times out waiting for more: a lone Escape
+  expect(r.next(os.clock)) == Ok(Some(Key.Escape))
+  // nothing buffered and no deadline: the held input ends
+  expect(r.next(os.clock)) == Ok(None)
+}

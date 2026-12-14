@@ -240,6 +240,515 @@ fn sgr(p: Painter, code: Str, s: Str) -> Str {
   "\u{1b}[${code}m${s}\u{1b}[0m"
 }
 
+// Key events (decision 0822 stage 1, task #2230): decode_key turns the
+// bytes a terminal in raw mode sends into Key values, and KeyReader reads
+// them from a Stdio. The sequence tables follow gdamore/tcell v2.13.10's
+// input.go (Copyright 2025 The TCell Authors, Apache License 2.0) and
+// charmbracelet/x/input v0.3.7's parser (Copyright 2023 Charmbracelet,
+// Inc., MIT License); term_test.xo ports their test vectors.
+
+/// The modifier keys held with a key. xterm's Meta bit and kitty's Super
+/// and Hyper are not reported.
+pub struct Mods {
+  pub shift: Bool = false
+  pub alt: Bool = false
+  pub ctrl: Bool = false
+} derive Eq, Display
+
+/// The button of a mouse event (None: a move with no button held, or a
+/// release, which SGR reports names the button of).
+pub enum MouseButton {
+  None
+  Left
+  Middle
+  Right
+} derive Eq, Display
+
+/// What a mouse event did.
+pub enum MouseAction {
+  Press
+  Release
+  /// a move with a button held
+  Drag
+  /// a move with no button held (mouse mode Motion)
+  Move
+  WheelUp
+  WheelDown
+  WheelLeft
+  WheelRight
+} derive Eq, Display
+
+/// A mouse report in the SGR encoding (ESC [< b;x;y M, or m for a
+/// release). row and col count from 0 at the top left cell.
+pub struct MouseEvent {
+  pub button: MouseButton
+  pub action: MouseAction
+  pub row: Int
+  pub col: Int
+  pub mods: Mods
+} derive Eq, Display
+
+/// One key, paste, mouse or focus event from a terminal.
+pub enum Key {
+  /// Text, and the control keys: Ctrl-A is Rune('a', ctrl), Ctrl-Space
+  /// Rune(' ', ctrl).
+  Rune(r: Rune, mods: Mods)
+  Enter(mods: Mods)
+  Tab(mods: Mods)
+  /// Delete (127), and Ctrl-H (8) as Backspace with ctrl.
+  Backspace(mods: Mods)
+  /// A lone Esc (KeyReader's esc_wait passed with nothing after it).
+  Escape
+  Up(mods: Mods)
+  Down(mods: Mods)
+  Left(mods: Mods)
+  Right(mods: Mods)
+  Home(mods: Mods)
+  End(mods: Mods)
+  PageUp(mods: Mods)
+  PageDown(mods: Mods)
+  Insert(mods: Mods)
+  Delete(mods: Mods)
+  /// F1 to F20 as their own codes; xterm sends F13 and up as modified F1
+  /// to F12.
+  F(n: Int, mods: Mods)
+  /// Everything between ESC [200~ and ESC [201~ (bracketed paste).
+  Paste(text: Str)
+  Mouse(m: MouseEvent)
+  /// ESC [I (true) and ESC [O (false), with focus events on.
+  Focus(gained: Bool)
+  /// A sequence decode_key does not know, whole (kitty's CSI u forms
+  /// among them), or a byte that is not UTF-8.
+  Unknown(seq: Bytes)
+} derive Eq, Display
+
+/// The event at b[at..] and where the next one starts; None when b holds
+/// nothing there or only the start of one (read more, or time out: see
+/// KeyReader).
+pub fn decode_key(b: Bytes, at: Int) -> (Key, Int)? { decode_at(b, at, false, true) }
+
+/// A CSI sequence longer than this with no final byte is Unknown.
+const CSI_MAX: Int = 64
+
+fn (m: Mods) with_alt() -> Mods { Mods{shift: m.shift, alt: true, ctrl: m.ctrl} }
+
+fn (m: Mods) with_ctrl() -> Mods { Mods{shift: m.shift, alt: m.alt, ctrl: true} }
+
+/// xterm's modifier parameter: 1 plus shift 1, alt 2, ctrl 4.
+fn mods_of(n: Int) -> Mods {
+  if n < 2 {
+    return Mods{}
+  }
+  let m = n - 1
+  Mods{shift: (m & 1) != 0, alt: (m & 2) != 0, ctrl: (m & 4) != 0}
+}
+
+/// k with Alt added, None for a key that carries no Mods or has Alt
+/// already.
+fn with_alt(k: Key) -> Key? {
+  match k {
+    Key.Rune(r, m) => if m.alt { None } else { Some(Key.Rune(r: r, mods: m.with_alt())) }
+    Key.Enter(m) => if m.alt { None } else { Some(Key.Enter(m.with_alt())) }
+    Key.Tab(m) => if m.alt { None } else { Some(Key.Tab(m.with_alt())) }
+    Key.Backspace(m) => if m.alt { None } else { Some(Key.Backspace(m.with_alt())) }
+    Key.Up(m) => if m.alt { None } else { Some(Key.Up(m.with_alt())) }
+    Key.Down(m) => if m.alt { None } else { Some(Key.Down(m.with_alt())) }
+    Key.Left(m) => if m.alt { None } else { Some(Key.Left(m.with_alt())) }
+    Key.Right(m) => if m.alt { None } else { Some(Key.Right(m.with_alt())) }
+    Key.Home(m) => if m.alt { None } else { Some(Key.Home(m.with_alt())) }
+    Key.End(m) => if m.alt { None } else { Some(Key.End(m.with_alt())) }
+    Key.PageUp(m) => if m.alt { None } else { Some(Key.PageUp(m.with_alt())) }
+    Key.PageDown(m) => if m.alt { None } else { Some(Key.PageDown(m.with_alt())) }
+    Key.Insert(m) => if m.alt { None } else { Some(Key.Insert(m.with_alt())) }
+    Key.Delete(m) => if m.alt { None } else { Some(Key.Delete(m.with_alt())) }
+    Key.F(n, m) => if m.alt { None } else { Some(Key.F(n: n, mods: m.with_alt())) }
+    Key.Escape => None
+    Key.Paste(_) => None
+    Key.Mouse(_) => None
+    Key.Focus(_) => None
+    Key.Unknown(_) => None
+  }
+}
+
+/// A C0 control byte (or 127) as its key, with m's mods added.
+fn c0_key(c: Int, m: Mods) -> Key {
+  if c == 13 {
+    return Key.Enter(m)
+  }
+  if c == 9 {
+    return Key.Tab(m)
+  }
+  if c == 127 {
+    return Key.Backspace(m)
+  }
+  if c == 8 {
+    return Key.Backspace(m.with_ctrl())
+  }
+  // NUL is Ctrl-Space, 1 to 26 Ctrl-A to Ctrl-Z, 28 to 31 Ctrl-\ ] ^ _
+  let ch = if c == 0 { 32 } else if c <= 26 { c + 96 } else { c + 64 }
+  Key.Rune(r: Rune(ch), mods: m.with_ctrl())
+}
+
+/// final: no more bytes come (a read timed out or the input ended), so a
+/// sequence cut short decodes as what it is so far. paste: a bracketed
+/// paste is one Key.Paste; false returns its ESC [200~ and ESC [201~ as
+/// Unknown (the line editor's own paste mode, x/term's).
+fn decode_at(b: Bytes, at: Int, final: Bool, paste: Bool) -> (Key, Int)? {
+  if at >= b.len() {
+    return None
+  }
+  let c = Int(b[at])
+  if c == 27 {
+    return decode_esc(b, at, final, paste)
+  }
+  if c < 32 || c == 127 {
+    return Some((c0_key(c, Mods{}), at + 1))
+  }
+  if c < 128 {
+    return Some((Key.Rune(r: Rune(c), mods: Mods{}), at + 1))
+  }
+  decode_utf8(b, at, Mods{}, final, at)
+}
+
+/// The UTF-8 rune at b[at..] as a Rune key with m; start is where the
+/// event began (an Alt's Esc before it), for an Unknown.
+fn decode_utf8(b: Bytes, at: Int, m: Mods, final: Bool, start: Int) -> (Key, Int)? {
+  if !full_rune(b, at) {
+    if !final {
+      return None
+    }
+    return Some((Key.Unknown(b[start..b.len()].clone()), b.len()))
+  }
+  let (r, size) = b.decode_rune(at)
+  if Int(r) == 65533 && size == 1 {
+    return Some((Key.Unknown(b[start..at + 1].clone()), at + 1))
+  }
+  Some((Key.Rune(r: r, mods: m), at + size))
+}
+
+fn decode_esc(b: Bytes, at: Int, final: Bool, paste: Bool) -> (Key, Int)? {
+  let n = b.len()
+  if at + 1 >= n {
+    if final {
+      return Some((Key.Escape, at + 1))
+    }
+    return None
+  }
+  let c = Int(b[at + 1])
+  if c == 91 {
+    return decode_csi(b, at, final, paste)
+  }
+  if c == 79 {
+    if at + 2 >= n {
+      if final {
+        return Some((Key.Rune(r: Rune(79), mods: Mods{alt: true}), at + 2))
+      }
+      return None
+    }
+    if Int(b[at + 2]) == 27 {
+      return Some((Key.Unknown(b[at..at + 2].clone()), at + 2))
+    }
+    return Some((ss3_key(b, at), at + 3))
+  }
+  if c == 27 {
+    // ESC ESC: Alt on the key after the second (xterm's metaSendsEscape
+    // sends Alt-Up as ESC ESC [A); a key that cannot take Alt leaves the
+    // first Esc a key of its own
+    match decode_esc(b, at + 1, final, paste) {
+      None => return None
+      Some((k, next)) => {
+        if let Some(ak) = with_alt(k) {
+          return Some((ak, next))
+        }
+        return Some((Key.Escape, at + 1))
+      }
+    }
+  }
+  if c < 32 || c == 127 {
+    return Some((c0_key(c, Mods{alt: true}), at + 2))
+  }
+  if c < 128 {
+    return Some((Key.Rune(r: Rune(c), mods: Mods{alt: true}), at + 2))
+  }
+  decode_utf8(b, at + 1, Mods{alt: true}, final, at)
+}
+
+/// ESC O and its final byte (b[at + 2]): the application mode cursor
+/// keys, Home, End, keypad Enter and F1 to F4.
+fn ss3_key(b: Bytes, at: Int) -> Key {
+  let m = Mods{}
+  match Int(b[at + 2]) {
+    65 => Key.Up(m)
+    66 => Key.Down(m)
+    67 => Key.Right(m)
+    68 => Key.Left(m)
+    70 => Key.End(m)
+    72 => Key.Home(m)
+    77 => Key.Enter(m)
+    80 => Key.F(n: 1, mods: m)
+    81 => Key.F(n: 2, mods: m)
+    82 => Key.F(n: 3, mods: m)
+    83 => Key.F(n: 4, mods: m)
+    _ => Key.Unknown(b[at..at + 3].clone())
+  }
+}
+
+fn decode_csi(b: Bytes, at: Int, final: Bool, paste: Bool) -> (Key, Int)? {
+  let n = b.len()
+  var i = at + 2
+  while i < n {
+    let c = Int(b[i])
+    if c >= 64 && c <= 126 {
+      break
+    }
+    // parameter (0x30 to 0x3f) and intermediate (0x20 to 0x2f) bytes;
+    // anything else ends the sequence there (an Esc starts a new one, as
+    // ECMA-48 5.3.1 says)
+    if c < 32 || c > 63 || i - at >= CSI_MAX {
+      return Some((Key.Unknown(b[at..i].clone()), i))
+    }
+    i += 1
+  }
+  if i >= n {
+    if !final {
+      return None
+    }
+    if n == at + 2 {
+      return Some((Key.Rune(r: Rune(91), mods: Mods{alt: true}), n))
+    }
+    return Some((Key.Unknown(b[at..n].clone()), n))
+  }
+  let f = Int(b[i])
+  let next = i + 1
+  let params = b[at + 2..i]
+  if f == 126 && params == b"200" {
+    if !paste {
+      return Some((Key.Unknown(b[at..next].clone()), next))
+    }
+    let rest = b[next..n]
+    match rest.find(b"\x1b[201~") {
+      Some(j) => return Some((Key.Paste(rest[0..j].to_str_lossy()), next + j + 6))
+      None => {
+        if !final {
+          return None
+        }
+        return Some((Key.Paste(rest.to_str_lossy()), n))
+      }
+    }
+  }
+  Some((csi_key(params, f, b[at..next]), next))
+}
+
+/// The numbers of a CSI's parameters (a kitty sub-parameter after ':' is
+/// dropped, a missing number is 0); None for a private marker (< = > ?)
+/// or an intermediate byte.
+fn csi_params(p: Bytes) -> List[Int]? {
+  var ps: List[Int] = []
+  var v = 0
+  var sub = false
+  for x in p {
+    let c = Int(x)
+    if c >= 48 && c <= 57 {
+      if !sub {
+        v = v * 10 + (c - 48)
+        if v > 1000000 {
+          return None
+        }
+      }
+    } else if c == 59 {
+      ps.push(v)
+      v = 0
+      sub = false
+    } else if c == 58 {
+      sub = true
+    } else {
+      return None
+    }
+  }
+  ps.push(v)
+  Some(ps)
+}
+
+/// ESC [n~ and rxvt's ESC [n^ (ctrl) and ESC [n@ (ctrl shift).
+fn tilde_key(p0: Int, m: Mods) -> Key? {
+  match p0 {
+    1 => Some(Key.Home(m))
+    7 => Some(Key.Home(m))
+    2 => Some(Key.Insert(m))
+    3 => Some(Key.Delete(m))
+    4 => Some(Key.End(m))
+    8 => Some(Key.End(m))
+    5 => Some(Key.PageUp(m))
+    6 => Some(Key.PageDown(m))
+    _ => {
+      // F1 to F20: 11 to 15, 17 to 21, 23 to 26, 28 and 29, 31 to 34
+      let f = if p0 >= 11 && p0 <= 15 { p0 - 10 } else if p0 >= 17 && p0 <= 21 { p0 - 11 } else if p0 >= 23 && p0 <= 26 { p0 - 12 } else if p0 >= 28 && p0 <= 29 { p0 - 13 } else if p0 >= 31 && p0 <= 34 { p0 - 14 } else { 0 }
+      if f == 0 { None } else { Some(Key.F(n: f, mods: m)) }
+    }
+  }
+}
+
+fn csi_key(params: Bytes, f: Int, seq: Bytes) -> Key {
+  let unknown = Key.Unknown(seq.clone())
+  if params.len() > 0 && Int(params[0]) == 60 {
+    // SGR mouse: ESC [< b;x;y M (press, move) or m (release)
+    if f != 77 && f != 109 {
+      return unknown
+    }
+    match csi_params(params[1..params.len()]) {
+      Some(ps) => {
+        if ps.len() != 3 {
+          return unknown
+        }
+        return Key.Mouse(mouse_event(ps[0], ps[1], ps[2], f == 109))
+      }
+      None => return unknown
+    }
+  }
+  let ps = match csi_params(params) {
+    Some(ps) => ps
+    None => return unknown
+  }
+  let p0 = ps[0]
+  let m = if ps.len() > 1 { mods_of(ps[1]) } else { Mods{} }
+  // the cursor keys and F1 to F4 take no first number or 1 (ESC [1;5A)
+  let cursor = p0 <= 1
+  match f {
+    73 => if params.is_empty() { Key.Focus(true) } else { unknown }
+    79 => if params.is_empty() { Key.Focus(false) } else { unknown }
+    65 => if cursor { Key.Up(m) } else { unknown }
+    66 => if cursor { Key.Down(m) } else { unknown }
+    67 => if cursor { Key.Right(m) } else { unknown }
+    68 => if cursor { Key.Left(m) } else { unknown }
+    70 => if cursor { Key.End(m) } else { unknown }
+    72 => if cursor { Key.Home(m) } else { unknown }
+    80 => if cursor { Key.F(n: 1, mods: m) } else { unknown }
+    81 => if cursor { Key.F(n: 2, mods: m) } else { unknown }
+    // a bare ESC [R is a cursor position report's shape, never F3
+    82 => if p0 == 1 && ps.len() > 1 { Key.F(n: 3, mods: m) } else { unknown }
+    83 => if cursor { Key.F(n: 4, mods: m) } else { unknown }
+    90 => if p0 == 0 && ps.len() == 1 { Key.Tab(Mods{shift: true}) } else { unknown }
+    126 => {
+      if p0 == 27 && ps.len() == 3 {
+        // xterm's modifyOtherKeys: ESC [27;mods;code~
+        let c = ps[2]
+        if c == 27 {
+          return Key.Escape
+        }
+        if c == 8 {
+          return Key.Backspace(m)
+        }
+        if c < 32 || c == 127 {
+          return c0_key(c, m)
+        }
+        return match Rune.try(c) {
+          Some(r) => Key.Rune(r: r, mods: m)
+          None => unknown
+        }
+      }
+      tilde_key(p0, m) ?? unknown
+    }
+    94 => if ps.len() == 1 { tilde_key(p0, Mods{ctrl: true}) ?? unknown } else { unknown }
+    64 => if ps.len() == 1 { tilde_key(p0, Mods{shift: true, ctrl: true}) ?? unknown } else { unknown }
+    _ => unknown
+  }
+}
+
+/// An SGR mouse report's button code, 1-based column and row.
+fn mouse_event(code: Int, x: Int, y: Int, release: Bool) -> MouseEvent {
+  let mods = Mods{shift: (code & 4) != 0, alt: (code & 8) != 0, ctrl: (code & 16) != 0}
+  let low = code & 3
+  let row = if y > 0 { y - 1 } else { 0 }
+  let col = if x > 0 { x - 1 } else { 0 }
+  if (code & 64) != 0 {
+    let action = match low {
+      0 => MouseAction.WheelUp
+      1 => MouseAction.WheelDown
+      2 => MouseAction.WheelLeft
+      _ => MouseAction.WheelRight
+    }
+    return MouseEvent{button: MouseButton.None, action: action, row: row, col: col, mods: mods}
+  }
+  let button = match low {
+    0 => MouseButton.Left
+    1 => MouseButton.Middle
+    2 => MouseButton.Right
+    _ => MouseButton.None
+  }
+  let action = if release { MouseAction.Release } else if (code & 32) != 0 { if low == 3 { MouseAction.Move } else { MouseAction.Drag } } else { MouseAction.Press }
+  MouseEvent{button: button, action: action, row: row, col: col, mods: mods}
+}
+
+/// Reads key events from a Stdio in raw mode (`Stdio.raw_input`), keeping
+/// a sequence cut across reads. A lone Esc or a sequence cut short is
+/// decoded as it stands once esc_wait passes with nothing more
+/// (`Stdio.set_read_deadline`); a bracketed paste waits for its end.
+pub struct KeyReader {
+  io: Stdio
+  esc_wait: Duration
+  buf: Bytes
+  at: Int
+}
+
+/// A KeyReader on io (decision 0822): esc_wait settles a lone Esc against
+/// the start of a sequence, 50 ms as tcell's.
+pub fn key_reader(io: Stdio, esc_wait: Duration = Duration.from_millis(50)) -> KeyReader {
+  KeyReader{io: io, esc_wait: esc_wait, buf: b"", at: 0}
+}
+
+/// The next event; None at the end of input with nothing left buffered.
+pub fn (var r: KeyReader) next(clock: Clock) -> Key? ! IoErr uses (stdio, clock) {
+  while true {
+    if let Some((k, next)) = decode_at(r.buf, r.at, false, true) {
+      r.at = next
+      return Ok(Some(k))
+    }
+    let pending = r.at < r.buf.len()
+    // a sequence cut short waits esc_wait for the rest, a paste for its end
+    let wait = pending && !r.buf[r.at..r.buf.len()].starts_with(b"\x1b[200~")
+    if wait {
+      r.io.set_read_deadline(clock, Some(clock.now() + r.esc_wait))
+    }
+    let got = r.io.read_bytes(4096)
+    if wait {
+      r.io.set_read_deadline(clock, None)
+    }
+    match got {
+      Ok(Some(data)) => {
+        if data.is_empty() {
+          return r.flush()
+        }
+        var nb = BytesBuilder.with_capacity(r.buf.len() - r.at + data.len())
+        nb.write(r.buf[r.at..r.buf.len()])
+        nb.write(data)
+        r.buf = nb.freeze()
+        r.at = 0
+      }
+      Ok(None) => return r.flush()
+      Err(IoErr.Timeout) => {
+        if !wait {
+          return Err(IoErr.Timeout)
+        }
+        return r.flush()
+      }
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(None)
+}
+
+/// No more bytes come for now: the buffered start of a sequence as it
+/// stands, None when nothing is buffered.
+fn (var r: KeyReader) flush() -> Key? ! IoErr {
+  match decode_at(r.buf, r.at, true, true) {
+    Some((k, next)) => {
+      r.at = next
+      Ok(Some(k))
+    }
+    None => Ok(None)
+  }
+}
+
 // The line editor (decision 0684): golang.org/x/term v0.48.0's Terminal,
 // ported from terminal.go (Copyright 2011 The Go Authors, BSD-style
 // license). Keys are Ints: a code point, or one of the KEY_ values in the
@@ -386,32 +895,95 @@ const KEY_NONE: Int = 65533
 /// Go's maxLineLength.
 const MAX_LINE: Int = 4096
 
-/// Go's bytesToKey: the key at the start of b and where the rest starts.
+/// Go's bytesToKey: the key at the start of b and where the rest starts,
+/// as the editor's key code. Outside a paste it decodes with decode_key
+/// (task #2230; decision 0822), so SS3 keys, ESC [1~ and ESC [4~ move as
+/// Home and End do, and an unknown sequence ends at its final byte; in a
+/// paste every byte is text, as x/term's.
 fn bytes_to_key(b: Bytes, at: Int, paste: Bool) -> (Int, Int) {
-  let n = b.len() - at
-  if n <= 0 {
+  if at >= b.len() {
     return (KEY_NONE, at)
   }
-  let c = Int(b[at])
-  if !paste {
-    let k = match c {
-      1 => KEY_HOME
-      2 => KEY_LEFT
-      5 => KEY_END
-      6 => KEY_RIGHT
-      8 => KEY_BACKSPACE
-      11 => KEY_DELETE_LINE
-      12 => KEY_CLEAR_SCREEN
-      20 => KEY_TRANSPOSE
-      23 => KEY_DELETE_WORD
-      14 => KEY_DOWN
-      16 => KEY_UP
-      _ => -1
-    }
-    if k >= 0 {
-      return (k, at + 1)
+  if paste {
+    return paste_key(b, at)
+  }
+  match decode_at(b, at, false, false) {
+    None => (KEY_NONE, at)
+    Some((k, next)) => {
+      let code = key_code(k, b[at])
+      // x/term knows ESC [A to D, H and F, ESC [3~, ESC [1;3C and D and
+      // the paste start; any other sequence ends at its first letter or ~
+      // as x/term's does (ESC O A is unknown, then the text A), which the
+      // MockTerminal rows test
+      if b[at] == 27 && !(code != KEY_UNKNOWN && (next - at == 3 && b[at + 1] == 91 || next - at == 4 && code == KEY_DELETE || next - at == 6)) {
+        return escape_scan(b, at)
+      }
+      (code, next)
     }
   }
+}
+
+/// The editor's code for k: a code point, a control byte, or a KEY_ value.
+/// first is the event's first byte.
+fn key_code(k: Key, first: UInt8) -> Int {
+  let none = Mods{}
+  match k {
+    Key.Rune(r, m) => {
+      if m == none {
+        return Int(r)
+      }
+      if m != (Mods{ctrl: true}) {
+        return KEY_UNKNOWN
+      }
+      // x/term's control keys, and the rest as their bytes
+      match Int(r) {
+        97 => KEY_HOME
+        98 => KEY_LEFT
+        101 => KEY_END
+        102 => KEY_RIGHT
+        107 => KEY_DELETE_LINE
+        108 => KEY_CLEAR_SCREEN
+        116 => KEY_TRANSPOSE
+        119 => KEY_DELETE_WORD
+        110 => KEY_DOWN
+        112 => KEY_UP
+        32 => 0
+        c => if c >= 97 && c <= 122 { c - 96 } else { c - 64 }
+      }
+    }
+    Key.Enter(m) => if m == none { KEY_ENTER } else { KEY_UNKNOWN }
+    Key.Tab(m) => if m == none { 9 } else { KEY_UNKNOWN }
+    Key.Backspace(m) => if m.alt { KEY_UNKNOWN } else { KEY_BACKSPACE }
+    Key.Up(m) => if m == none { KEY_UP } else { KEY_UNKNOWN }
+    Key.Down(m) => if m == none { KEY_DOWN } else { KEY_UNKNOWN }
+    Key.Left(m) => if m == none { KEY_LEFT } else if m == (Mods{alt: true}) { KEY_ALT_LEFT } else { KEY_UNKNOWN }
+    Key.Right(m) => if m == none { KEY_RIGHT } else if m == (Mods{alt: true}) { KEY_ALT_RIGHT } else { KEY_UNKNOWN }
+    Key.Home(m) => if m == none { KEY_HOME } else { KEY_UNKNOWN }
+    Key.End(m) => if m == none { KEY_END } else { KEY_UNKNOWN }
+    Key.Delete(m) => if m == none { KEY_DELETE } else { KEY_UNKNOWN }
+    Key.Unknown(seq) => {
+      if seq == b"\x1b[200~" {
+        return KEY_PASTE_START
+      }
+      // a byte that is not UTF-8 is dropped, as x/term's RuneError is
+      if Int(first) != 27 { KEY_NONE } else { KEY_UNKNOWN }
+    }
+    Key.Escape => KEY_UNKNOWN
+    Key.PageUp(_) => KEY_UNKNOWN
+    Key.PageDown(_) => KEY_UNKNOWN
+    Key.Insert(_) => KEY_UNKNOWN
+    Key.F(_, _) => KEY_UNKNOWN
+    Key.Paste(_) => KEY_UNKNOWN
+    Key.Mouse(_) => KEY_UNKNOWN
+    Key.Focus(_) => KEY_UNKNOWN
+  }
+}
+
+/// x/term's bytesToKey in a paste: its end, else a rune, else an escape
+/// sequence up to its first letter or ~.
+fn paste_key(b: Bytes, at: Int) -> (Int, Int) {
+  let n = b.len() - at
+  let c = Int(b[at])
   if c != KEY_ESCAPE {
     if !full_rune(b, at) {
       return (KEY_NONE, at)
@@ -419,38 +991,14 @@ fn bytes_to_key(b: Bytes, at: Int, paste: Bool) -> (Int, Int) {
     let (r, size) = b.decode_rune(at)
     return (Int(r), at + size)
   }
-  if !paste && n >= 3 && b[at + 1] == 91 {
-    let k = match Int(b[at + 2]) {
-      65 => KEY_UP
-      66 => KEY_DOWN
-      67 => KEY_RIGHT
-      68 => KEY_LEFT
-      72 => KEY_HOME
-      70 => KEY_END
-      _ => -1
-    }
-    if k >= 0 {
-      return (k, at + 3)
-    }
-  }
-  if !paste && n >= 4 && b[at + 1] == 91 && b[at + 2] == 51 && b[at + 3] == 126 {
-    return (KEY_DELETE, at + 4)
-  }
-  if !paste && n >= 6 && b[at + 1] == 91 && b[at + 2] == 49 && b[at + 3] == 59 && b[at + 4] == 51 {
-    if b[at + 5] == 67 {
-      return (KEY_ALT_RIGHT, at + 6)
-    }
-    if b[at + 5] == 68 {
-      return (KEY_ALT_LEFT, at + 6)
-    }
-  }
-  if !paste && n >= 6 && b[at..at + 6] == b"\x1b[200~" {
-    return (KEY_PASTE_START, at + 6)
-  }
-  if paste && n >= 6 && b[at..at + 6] == b"\x1b[201~" {
+  if n >= 6 && b[at..at + 6] == b"\x1b[201~" {
     return (KEY_PASTE_END, at + 6)
   }
-  // an unknown sequence ends at its first letter or ~
+  escape_scan(b, at)
+}
+
+/// x/term's end of a sequence it does not know: its first letter or ~.
+fn escape_scan(b: Bytes, at: Int) -> (Int, Int) {
   var i = at
   while i < b.len() {
     let x = b[i]
