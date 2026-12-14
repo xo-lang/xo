@@ -212,7 +212,17 @@ fn fk_read(c: ServerConn, buf: Bytes) -> (Bytes, Int, Bytes)? ! NetErr {
 fn fk_serve(l: Listener, caps: Int, plugin: Str, login: fn(Bytes, ServerConn, Int) -> Int ! NetErr uses net.listen, answer: fn(Bytes) -> List[Bytes] uses sync) -> () ! NetErr {
   while let Ok(c) = l.accept() {
     c.write(w.frame(0, fk_handshake(caps, plugin)).0)?
-    let (resp, _, rest) = fk_read(c, b"")? ?? (b"", 0, b"")
+    // a client that refuses the handshake (an unsupported plugin) closes
+    // with no response: no login then (task #2172: under qemu the server
+    // read the close before the test's cancel, and fk_auth_of's slice of
+    // the empty response faulted the server's task, which the test reports
+    // since 552cf5d8b2)
+    let got = fk_read(c, b"")?
+    if got.is_none() {
+      c.close()
+      continue
+    }
+    let (resp, _, rest) = got ?? (b"", 0, b"")
     var buf = rest
     let _ = login(resp, c, 2)?
     while true {

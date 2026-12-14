@@ -1657,7 +1657,7 @@ for step in "$@"; do
       # matrix lists each differing scenario there), then its last lines
       [ -f "$logs/releaseeval/$f.log" ] && { echo "--- releaseeval $f (FAIL lines, 8 after each)"; grep -v 'fmahash\|bisect-match' "$logs/releaseeval/$f.log" | grep -E -A8 '^ *FAIL' | head -150 | cut -c1-400; echo "--- releaseeval $f (last 15 lines)"; tail -15 "$logs/releaseeval/$f.log" | cut -c1-400; }
     done ;;
-  short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm|sepcomp)
+  short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm|sepcomp|riscv64)
     [ "$step" = chkcache ] && chkcache_ran=1
     [ "$step" = warmseq ] && warmseq_ran=1
     steps="$steps $step" ;;
@@ -1932,6 +1932,24 @@ run_step_body() {
     [ "$nf" -gt 0 ] && failed=1
     echo "short fails: $nf"
     tail -n +2 "$logs/short.fails" | sed 's/^/short: /' ;;
+  riscv64)
+    # linux/riscv64 under qemu-user (task #2172): scripts/lead/riscv64-tier.sh,
+    # std/native's test modules (LLVM) and scripts/riscv64-sample.txt's
+    # goldens built with --backend=llvm and the native --backend=riscv64
+    # (decision 0645). Since the full tier paused on 2026-11-22 no schedule
+    # ran it, and nothing had built with the native backend since
+    # 2026-12-03. It needs the host's /work/riscv64
+    # (scripts/riscv64-toolchain.sh: hosts 2 and 4, and offload-gate.sh
+    # leases only those for it); elsewhere the step fails, so a gate sent
+    # to another host is seen, not passed with nothing run.
+    if [ ! -x /work/riscv64/qemu/usr/bin/qemu-riscv64 ] || [ ! -d /work/riscv64/sysroot ]; then
+      failed=1; echo "riscv64: FAIL: no /work/riscv64 on this host (scripts/riscv64-toolchain.sh; hosts 2 and 4 have it)"
+    elif bash scripts/lead/riscv64-tier.sh "$wt" >"$logs/riscv64.txt" 2>&1; then
+      tail -1 "$logs/riscv64.txt"
+    else
+      failed=1; echo "riscv64: FAIL"
+      grep -E -A9 ': (FAIL|BUILD FAILED)' "$logs/riscv64.txt" | head -150 | cut -c1-240; tail -1 "$logs/riscv64.txt"
+    fi ;;
   sepcomp)
     # the tests every other step skips because it builds whole program
     # (task #2134, from #2130: no gate ran them, and since the full tier

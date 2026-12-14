@@ -1,5 +1,5 @@
 # The goldens the scheduled linux/riscv64 lane builds with the LLVM backend
-# and runs under qemu (scripts/lead/riscv64-tier.sh reads this file; the
+# and the native riscv64 backend (task #2172) and runs under qemu (scripts/lead/riscv64-tier.sh reads this file; the
 # lead tier runs it). internal/repotest's target branch sweep (targetbr,
 # TestTargetBranchesExercised) reads it as that lane's programs, so it lives
 # outside scripts/lead/, which the public mirror leaves out (task #1813:
@@ -29,7 +29,9 @@ fs_ops_edges
 json_to_value
 list_objects
 num_wrapping
+ord_cmp_three_way
 pack_lists
+sort_str
 stdin_long_line
 stdin_read
 term_stdio

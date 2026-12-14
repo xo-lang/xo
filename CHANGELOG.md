@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (--backend=riscv64, task #2172): strings of 4 to 7 common bytes compare in order again on linux/riscv64: a 32 bit byte reverse kept the wrong word, so `"apple" < "pear"` was false and sorts, `max`, map orders by key and three way compares of such strings came out wrong (29 of 1,065 output goldens).
 - Fixed (runtime, task #2161): on macOS a program whose output grows in one buffer (gunzip with a 256 MB `max_size`) held each buffer it outgrew resident in the large block cache, peaking at 371 MB against 260 MB in 0.60.2; since 0.61.0's cache change (task #2021) only Linux and the other targets keep a grown mapping under the wider bound.
 - Fixed (runtime, task #2144): when a task in a scope faulted, the scope canceled its body, and a body blocked in an operation that then returned canceled (an `accept`, a read) and faulted on it with `or_fault` reported only that fault ("accept: canceled"), losing the task's fault, which is the real cause. The task's fault now propagates out of the scope, as core 7.1 child failure says; a body that faults on its own first keeps its fault.
 - Fixed (std/brotli, task #2159): a `Decompressor` whose writes each return hundreds of MB (a 1.5 GiB run of zeros in 64 KiB writes) peaked at 655 MB on linux/arm64 in v0.61.0, against 388 MB in v0.60.2: each write's output now starts with the room the last one took, so it reuses the freed output's memory (371 MB). Affects v0.61.0 on linux.

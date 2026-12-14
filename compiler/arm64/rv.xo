@@ -1188,8 +1188,11 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
     }
     "rev" => {
       // a byte reverse without Zbb's rev8: adjacent bytes swapped, then
-      // half words, then words; a 32 bit rev is the 64 bit one's upper
-      // word (the operand's upper bits are zero)
+      // half words, which reverses each word in place, then the words
+      // swapped. A 32 bit rev is the low word after the first two steps,
+      // zero extended (task #2172: it took the upper word, which is zero,
+      // so str_cmp's 4 to 7 byte compare saw every pair of words equal and
+      // ordered "apple" after "pear" by length)
       if n != 2 {
         return false
       }
@@ -1211,6 +1214,7 @@ fn rv_line(var x: RT, m: Str, ops: List[Str], next: Str) -> Bool {
       x.lines.push("slli ${d}, ${d}, 16")
       x.lines.push("or ${d}, ${d}, ${RV_T5}")
       if w {
+        x.lines.push("slli ${d}, ${d}, 32")
         x.lines.push("srli ${d}, ${d}, 32")
       } else {
         x.lines.push("srli ${RV_T5}, ${d}, 32")

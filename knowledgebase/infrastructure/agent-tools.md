@@ -507,7 +507,14 @@ yourself.
   `scripts/gatelib/sepcomp-tests.txt` (repotest TestSepcompTestsListed
   keeps it complete), with the backend cache on; every other step and
   gate skips them, since gate.sh sets `XO_BACKEND_CACHE=off` and the
-  hosts `XO_TEST_SEPCOMP=0`. hourly.sh runs the darwin ones on the Mac
+  hosts `XO_TEST_SEPCOMP=0`. And `riscv64` (task #2172):
+  `scripts/lead/riscv64-tier.sh` under qemu-user, std/native's test
+  modules (LLVM) and `scripts/riscv64-sample.txt`'s goldens built with
+  `--backend=llvm` and the native `--backend=riscv64`; it needs
+  `/work/riscv64` (hosts 2 and 4: offload-gate leases only those for it)
+  and fails elsewhere
+  (the full tier, its only caller before, paused on 2026-11-22).
+  hourly.sh runs the darwin ones on the Mac
   (`sep=` in its result) and tier.sh's separately compiled step the
   whole list. The ctier is linux only, so hourly.sh also runs cmd/xo
   on the Mac (`dcmd=` in its result, task #2162): `go test -short

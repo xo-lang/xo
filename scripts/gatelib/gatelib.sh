@@ -1181,12 +1181,12 @@ gate_lanes_held() {
 
 # gate_short STEP... (#345): exit 0 when the gate names steps and none of
 # them needs the whole host or runs long (llvm, arm64, corpora-all, cmd,
-# devllvm, sepcomp, fp): selfbuild, seedbuild, a test or two, which fit one slot.
+# devllvm, sepcomp, riscv64, fp): selfbuild, seedbuild, a test or two, which fit one slot.
 gate_short() {
 	[ $# -gt 0 ] || return 1
 	local s
 	for s in "$@"; do
-		case $s in llvm | arm64 | corpora-all | cmd | devllvm | sepcomp | fp) return 1 ;; esac
+		case $s in llvm | arm64 | corpora-all | cmd | devllvm | sepcomp | riscv64 | fp) return 1 ;; esac
 	done
 	return 0
 }

@@ -240,7 +240,8 @@ test "rv_tpl and rv_branch translate compare pairs and three way compares" {
 test "rv_tpl translates byte reverses, word rotates, extended and rotated operands, and word products" {
   let rev = "li t6, 71777214294589695; srli t5, $u0, 8; and t5, t5, t6; and $d0, $u0, t6; slli $d0, $d0, 8; or $d0, $d0, t5; li t6, 281470681808895; srli t5, $d0, 16; and t5, t5, t6; and $d0, $d0, t6; slli $d0, $d0, 16; or $d0, $d0, t5"
   expect(rv_of("rev $d0, $u0")) == "${rev}; srli t5, $d0, 32; slli $d0, $d0, 32; or $d0, $d0, t5"
-  expect(rv_of("rev $wd0, $wu0")) == "${rev}; srli $d0, $d0, 32"
+  // a word's rev is the low word reversed in place, zero extended (task #2172)
+  expect(rv_of("rev $wd0, $wu0")) == "${rev}; slli $d0, $d0, 32; srli $d0, $d0, 32"
   expect(rv_of("ror $wd0, $wu0, #25")) == "srliw t6, $u0, 25; slliw t5, $u0, 7; or $d0, t5, t6; slli $d0, $d0, 32; srli $d0, $d0, 32"
   expect(rv_of("eor $d0, $u0, $u1, ror #14")) == "srli t6, $u1, 14; slli t5, $u1, 50; or t6, t6, t5; xor $d0, $u0, t6"
   expect(rv_of("add $d0, $u0, $wu1, uxtb")) == "andi t6, $u1, 255; add $d0, $u0, t6"
