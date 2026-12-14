@@ -30,6 +30,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -110,6 +111,8 @@ func attrs(as []attrSpec) []slog.Attr {
 	return out
 }
 
+var reTime = regexp.MustCompile(`"time":` + `"[^"]*"`)
+
 func jsonOut(raw []byte) string {
 	var s spec
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -133,7 +136,10 @@ func jsonOut(raw []byte) string {
 			panic(fmt.Sprintf("log: handle: %v", err))
 		}
 	}
-	return strings.TrimSuffix(buf.String(), "\n")
+	// The Xo property compares with the record's time replaced by "T"
+	// (std/log's JSON is slog's order, task #1651/#1962), and this program
+	// has no other consumer, so it answers in that form.
+	return reTime.ReplaceAllString(strings.TrimSuffix(buf.String(), "\n"), `"time":"T"`)
 }
 
 func answer(kind string, in []byte) (string, bool) {
@@ -141,6 +147,7 @@ func answer(kind string, in []byte) (string, bool) {
 		return "", false
 	}
 	return jsonOut(in), true
+	return "", false
 }
 
 func main() {

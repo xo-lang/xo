@@ -638,6 +638,44 @@ fn lg_merged(fs: List[LgF]) -> List[LgF] {
   order
 }
 
+/// The JSON spec internal/goref/log reads (task #2188): the level, with's
+/// fields and the call's, in the order std/log writes them.
+fn lg_spec(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> Str {
+  let names = ["DEBUG", "INFO", "WARN", "ERROR"]
+  let order = lg_merged(with) + lg_merged(fs)
+  var sb = StrBuilder.new()
+  sb.write("{\"level\":" + lg_json_str(names[level]) + ",\"records\":[{\"level\":" + lg_json_str(names[level]) + ",\"msg\":" + lg_json_str(msg) + ",\"attrs\":[")
+  var first = true
+  for f in order {
+    if !first {
+      sb.write(",")
+    }
+    first = false
+    sb.write("{\"key\":" + lg_json_str(f.key) + ",\"kind\":" + lg_json_str(lg_kind(f)))
+    if f.kind == 0 {
+      sb.write(",\"str\":" + lg_json_str(f.s))
+    } else if f.kind == 1 {
+      sb.write(",\"int\":${f.i}")
+    } else if f.kind == 2 {
+      sb.write(",\"float\":" + lg_json_num(f.f))
+    } else {
+      sb.write(",\"bool\":${f.b}")
+    }
+    sb.write("}")
+  }
+  sb.write("]}]}")
+  sb.freeze()
+}
+
+fn lg_kind(f: LgF) -> Str {
+  if f.kind == 0 { "string" } else if f.kind == 1 { "int" } else if f.kind == 2 { "float" } else { "bool" }
+}
+
+/// f as encode/json writes a float64.
+fn lg_json_num(f: Float) -> Str {
+  if f != f { "null" } else { lg_json_float(f) }
+}
+
 fn lg_want(level: Int, msg: Str, with: List[LgF], fs: List[LgF]) -> (Str, Str) {
   let names = ["DEBUG", "INFO", "WARN", "ERROR"]
   // with's fields, then the call's, each a Map (a key given again keeps
@@ -683,6 +721,7 @@ fn lg_text_t(line: Str) -> Str {
 // the time with 1 to 3 more on a Logger from with; keys that repeat, that
 // name level, msg or module, empty, with spaces, quotes, < or UTF-8.
 test "std/log's JSON records are Go's encoding/json of the map, its text records log/slog's quoting" for g: Gen {
+  testing.reference("log")
   let level = g.int_in(0, 3)
   let msg = lg_str(g)
   var with: List[LgF] = []
@@ -706,10 +745,16 @@ test "std/log's JSON records are Go's encoding/json of the map, its text records
       None => break
     }
   }
-  let (wj, wt) = lg_want(level, msg, with, fs)
+  // The JSON half is Go's, through internal/goref/log (task #2188): the
+  // model here rebuilt slog's output in Xo, so a wrong model could agree
+  // with a wrong std/log. The text half stays this Xo model, because
+  // std/log's text line is its own documented format (a leading time, then
+  // LEVEL msg k=v), not log/slog's, so Go has no answer to compare with.
+  let (_, wt) = lg_want(level, msg, with, fs)
   let gj = if got.len() > 0 { lg_json_t(got[0]) } else { "(none)" }
   let gt = if got.len() > 1 { lg_text_t(got[1]) } else { "(none)" }
-  same(gj == wj && gt == wt, "${gj}\n${gt}\nwant\n${wj}\n${wt}")
+  g.expect("json", lg_spec(level, msg, with, fs).bytes(), gj.bytes().to_hex())
+  same(gt == wt, "${gt}\nwant\n${wt}")
 }
 
 
