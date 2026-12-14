@@ -1466,7 +1466,13 @@ touch `~/xo-lead/locks/cancel/BASE` (or the running shard's BASE-sN): the
 loop starts no further shard and stops a running or waiting one through
 `heavyd cancel`, exit 130, within SP_CANCEL_POLL seconds (60; task #2090,
 2026-12-12: ds-1's cancel/BASE matched no shard and shards 5 to 10 ran;
-a cancel/BASE older than the run is removed); a shard starts
+a cancel/BASE older than the run is removed). Each shard's xw end
+comes from the loop, not the shard's own run (task #2175, 2026-12-14:
+five partial shards read "pass" and started duplicate chains): "stdproven
+NAME-sN: shard N of up to M, partial (S seeds, C cases so far), not the
+row's verdict" (M is `-hours`, 8, over SP_SHARD_MIN), and only the shard
+that writes the pass ("pass at full depth") or a failing one gives the
+verdict. A shard starts
 no seed round that its longest round so far would carry past its minutes
 (#320, 2026-11-18: a jsonrpc shard began one near its end and ran 1h25m,
 past the lease's -max); a shard writes
