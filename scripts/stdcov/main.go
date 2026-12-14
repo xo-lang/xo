@@ -7,8 +7,9 @@
 //
 // Run it in a checkout of the commit to describe (it needs go, git and the
 // checkout's tags). The page goes to stdout, or to FILE with -o; a summary of
-// the counts goes to stderr. -today fixes the date the evidence staleness rule
-// (decision 0616 section 3) reads, for reproducible output.
+// the counts goes to stderr. -today is accepted and ignored: evidence no
+// longer ages by date (decision 0820, task #2192, replaced 0616 section 3's
+// 90 days and a minor tag); it is stale only as stdcov -release finds it.
 //
 // The marks: features from knowledgebase/infrastructure/std-coverage.md and
 // the open gaps of scripts/stdaudit/map.txt;
@@ -736,13 +737,14 @@ type evFile struct {
 }
 
 var evidenceReview = set("crypto", "tls", "http", "x509")
+
 // A key may hold a hyphen or a space (ran-scope, race runtime): `[a-z]+`
 // stopped the header at ran-scope:, so 0807's scoping and every later
 // key (go:, command:, a measure: after them) went unread (task #2190).
 var reHdr = regexp.MustCompile(`^([a-z][a-z0-9 -]*): (.*)$`)
 
 // evidence returns the module's evidence files that count: `result: pass`, and
-// fresh by decision 0616 section 3 (fresh below).
+// fresh by decision 0820, the release check's rule (fresh below).
 func evidence(m string) map[string]evFile {
 	d := filepath.Join(repo, "std/evidence", m)
 	out := map[string]evFile{}
@@ -750,6 +752,8 @@ func evidence(m string) map[string]evFile {
 		return out
 	}
 	cur, have := "", false
+	var own []string
+	var mods map[string]bool
 	for _, k := range append([]string{"race", "stress", "fuzz", "review", "perf", "gotests"}, kinds0769...) {
 		data, err := os.ReadFile(filepath.Join(d, k+".md"))
 		if err != nil {
@@ -767,10 +771,12 @@ func evidence(m string) map[string]evFile {
 			continue
 		}
 		if !have {
-			cur = strings.SplitN(sh("go", "run", "./scripts/stdproven", "hash", m), "\n", 2)[0]
-			cur, have = strings.TrimSpace(cur), true
+			var files []string
+			cur, files = closureFiles(m)
+			mods = moduleSet()
+			own, have = ownFiles(m, files, mods), true
 		}
-		if fresh(hdr, cur) {
+		if fresh(m, k, hdr, cur, own, mods) {
 			out[k] = evFile{hdr, "std/evidence/" + m + "/" + k + ".md"}
 		}
 	}
@@ -788,55 +794,41 @@ func evCounts(kind string, hdr map[string]string) bool {
 	return kind == "perf" && hdr["result"] == "fail" && reWorst.MatchString(hdr["measure"])
 }
 
-// fresh: decision 0616 section 3. Evidence counts while its source hash
-// matches the module's now, or for 90 days and one minor release after the
-// run, whichever is later: a run with a stale hash goes stale only once it is
-// over 90 days old and a minor release (a vX.Y.0 tag dated on or before today)
-// has been tagged after its date.
-func fresh(hdr map[string]string, cur string) bool {
-	if hdr["source"] == cur {
-		return true
-	}
-	date := hdr["date"]
-	if date == "" {
-		date = "1970-01-01"
-	}
-	d, err := time.Parse("2006-01-02", date)
-	if err != nil {
-		return false
-	}
-	if int(today.Sub(d).Hours()/24) <= 90 {
-		return true
-	}
-	for _, t := range minorReleases() {
-		if t.After(d) && !t.After(today) {
-			return false
-		}
-	}
-	return true
+// fresh: evidence of kind k for module m counts on the page while its
+// source hash matches the module's now, or while decision 0820's rule
+// (kindStale, as stdcov -release) does not make it stale: the code its run
+// executed changed by 40 lines or fewer since its commit. Its age does not
+// matter (owner, 2026-12-14, task #2192: 0616 section 3's 90 days and a
+// minor tag are gone). own: m's own closure files; mods: every std module.
+func fresh(m, k string, hdr map[string]string, cur string, own []string, mods map[string]bool) bool {
+	return hdr["source"] == cur || !kindStale(m, k, hdr, own, mods)
 }
 
-var minors []time.Time
-var minorsRead bool
-
-var reMinorTag = regexp.MustCompile(`^v\d+\.\d+\.0$`)
-
-// minorReleases returns the dates of the vX.Y.0 tags.
-func minorReleases() []time.Time {
-	if minorsRead {
-		return minors
-	}
-	minorsRead = true
-	for _, l := range strings.Split(sh("git", "for-each-ref", "refs/tags", "--format=%(refname:short) %(creatordate:short)"), "\n") {
-		f := strings.Fields(l)
-		if len(f) != 2 || !reMinorTag.MatchString(f[0]) {
-			continue
+// moduleSet: every std module's name, read once per repo.
+var moduleSet = func() func() map[string]bool {
+	var set map[string]bool
+	var at string
+	return func() map[string]bool {
+		if set == nil || at != repo {
+			set, at = map[string]bool{}, repo
+			for _, m := range stdModules() {
+				set[m] = true
+			}
 		}
-		if t, err := time.Parse("2006-01-02", f[1]); err == nil {
-			minors = append(minors, t)
+		return set
+	}
+}()
+
+// ownFiles: the files of m's closure that are its own: those of no other
+// std module (ownerOf "" or m), as releaseOwn takes them.
+func ownFiles(m string, files []string, mods map[string]bool) []string {
+	var own []string
+	for _, f := range files {
+		if o := ownerOf(f, mods); o == "" || o == m {
+			own = append(own, f)
 		}
 	}
-	return minors
+	return own
 }
 
 var evCache = map[string]map[string]evFile{}
@@ -903,7 +895,7 @@ func test(m string) mark {
 		}
 	}
 	if all {
-		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decision 0616): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)),
+		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decisions 0616 and 0820): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)),
 			"std/evidence/" + m}
 	}
 	hasCorpus := corpus[m]
@@ -1231,7 +1223,7 @@ func marksJSON(sha, at string, ms []modMarks) ([]byte, error) {
 
 func main() {
 	out := flag.String("o", "", "write the page to `FILE` (default stdout)")
-	day := flag.String("today", "", "the date staleness is judged on, `YYYY-MM-DD` (default today)")
+	day := flag.String("today", "", "ignored since decision 0820 (evidence does not age by date); kept for callers, `YYYY-MM-DD`")
 	js := flag.String("json", "", "also write each module's marks to `FILE` (xw std reads these snapshots; ADR 0658 stage 3)")
 	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go, release_own.go)")
 	relMode := flag.String("mode", "own", "with -release: own (the default; owner 2026-11-23, task #793: no code of the module's own changed since its evidence, and every used module Proven) or hash (the whole closure hash equal, task #789)")

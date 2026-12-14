@@ -1,6 +1,6 @@
 # 0820: Std evidence goes stale only past 40 changed lines of executed code; no minor rerun
 
-Status: Accepted (owner, 2026-12-14, xw #884 and #885; written by xo-lang-2, tasks #2189 and #2190). Supersedes 0760's minor rule (`-minor`). Replaces the any-change trigger of 0789 and 0807 and 0813's 10-line bar for fuzz, scaling and perf. Keeps 0807's executed-function scoping, 0813's narrower kinds (stress never stale, race and the line kinds own code only, interop its own files only) and 0812's full-or-short split at the same constant.
+Status: Accepted (owner, 2026-12-14, xw #884 and #885; written by xo-lang-2, tasks #2189 and #2190); amended the same day for the page (task #2192), superseding 0616 section 3's aging. Supersedes 0760's minor rule (`-minor`). Replaces the any-change trigger of 0789 and 0807 and 0813's 10-line bar for fuzz, scaling and perf. Keeps 0807's executed-function scoping, 0813's narrower kinds (stress never stale, race and the line kinds own code only, interop its own files only) and 0812's full-or-short split at the same constant.
 
 ## Context
 
@@ -64,9 +64,8 @@ Two rules made std evidence rerun far more often than its code changed:
 - A record can now hide up to 40 changed lines of executed code. The 12
   hour main checks still run the full suites, and stress rows are judged
   by 0813.
-- The page's 90-day grace (0616 section 3, `fresh()`: stale once over 90
-  days old and a minor tagged since) is a page grade rule, not the
-  release check, and is unchanged here.
+- The page reads the same rule (amendment below): evidence never ages by
+  date.
 
 ## Alternatives
 
@@ -76,3 +75,16 @@ Two rules made std evidence rerun far more often than its code changed:
   owner asked for.
 - Count each commit's change separately: one diff from the record's
   commit is cumulative and does not count an edit undone later.
+
+## Amendment, 2026-12-14: the page uses the same rule (owner, task #2192)
+
+The website's std coverage page (`stdcov`'s `fresh()`) counted evidence
+while its `source:` hash matched, or for 90 days and one minor release
+after the run (0616 section 3), so a record went stale by age though no
+code changed, and the page and the release check disagreed. Now a record
+counts on the page while its hash matches or while `kindStale` (this
+decision's rule, as `stdcov -release`) does not make it stale; its date
+and later tags do not matter. `-today` is accepted and ignored. A
+Proven mark's text names "decisions 0616 and 0820". TestFresh: a record
+100 days old with a minor tagged after it and no code change is fresh,
+41 changed lines make it stale.

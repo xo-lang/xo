@@ -955,9 +955,10 @@ yourself.
   own files; own code counts only in the executed functions when the row
   has `ran-scope: own`. No `-minor` (0760's minor rule is gone: a cut
   reruns only stale evidence). `-mode=hash`: any `source:` hash other than
-  `go run ./scripts/stdproven hash MODULE`. No 90-day grace as on the
-  stdcov page. Last verified: 2026-12-14 (all 106 modules Proven at the
-  branch on host 2, 3 short at main, 7 s).
+  `go run ./scripts/stdproven hash MODULE`. The stdcov page counts
+  evidence by the same rule (task #2192: no 90-day or minor-tag aging;
+  `-today` is ignored). Last verified: 2026-12-14 (all 106 modules Proven
+  on host 2, 3 short before 20561af1cb, 7 s).
 - Evidence `ran:` header (decision 0790, task #874): race, stress, fuzz,
   scaling, interop and invariants runs set `XO_COVER=func` with a private
   `XO_COVERPROFILE` (the environment form of `--cover=func`, task #1627)

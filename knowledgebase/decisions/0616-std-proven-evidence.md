@@ -1,6 +1,6 @@
 # 0616: The testing evidence for a Proven std module
 
-Status: Accepted (owner, 2026-11-12); amended by 0769 (interop, scaling and invariant evidence), 0708 (evidence may come from linux/amd64) and 0717 (stress mark at minutes 15 to 17, memory bar on 2 of 3 runs). Proposed by Xo Lang 3, 2026-11-12, at the lead's request; the owner set std maturity to Proven as the std track on 2026-11-12). Amended by 0813 (2026-12-11): a passing stress row never goes stale.
+Status: Accepted (owner, 2026-11-12); section 3's aging (90 days and one minor release) superseded by 0820 (owner, 2026-12-14, task #2192: the page reads the release check's 40-executed-line rule); amended by 0769 (interop, scaling and invariant evidence), 0708 (evidence may come from linux/amd64) and 0717 (stress mark at minutes 15 to 17, memory bar on 2 of 3 runs). Proposed by Xo Lang 3, 2026-11-12, at the lead's request; the owner set std maturity to Proven as the std track on 2026-11-12). Amended by 0813 (2026-12-11): a passing stress row never goes stale.
 
 ## Context
 
@@ -187,7 +187,9 @@ hash) and the same files of every std module it imports, directly or not,
 with std/internal.xo (the declarations), but not the runtime (amended
 2026-11-14, below). Evidence counts while that
 hash matches its header's `source`, or
-for 90 days and one minor release after the run, whichever is later. The
+for 90 days and one minor release after the run, whichever is later
+(superseded by 0820: or while the code its run executed changed by 40
+lines or fewer since its commit, whatever its age). The
 page shows the evidence's commit and date. Stale evidence moves the mark
 back to Solid until a new run lands. A reviewer can run any kind again
 from its header's command.

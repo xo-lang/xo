@@ -10,7 +10,8 @@ held a passing 1,000,000-case run (cbbda252f) now held a 385,000-case
 **Cause.** `stdproven fuzz` wrote its result to fuzz.md whatever the file
 held. A run capped with `-minutes N` that ends before its case count is
 partial, and it overwrote a pass that still counted (decision 0616: a pass
-of another source stays fresh for 90 days and until the next vX.Y.0 tag).
+of another source stayed fresh for 90 days and until the next vX.Y.0 tag;
+since decision 0820, while its executed code changed by 40 lines or fewer).
 stdcov reads only fuzz.md, so the module lost its fuzz evidence.
 
 **Fix.** While fuzz.md says pass, `stdproven fuzz` writes a partial to

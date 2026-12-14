@@ -2,11 +2,11 @@ package main
 
 // The release Proven check (decision 0760, task #789): `go run
 // ./scripts/stdcov -release` lists each std module short of Proven at this
-// commit and exits 1 while any remain. Strict, unlike the page's fresh():
-// every evidence kind the module needs is committed under
-// std/evidence/MODULE/ with a passing result and a `source:` hash equal to
-// the module's hash now (`go run ./scripts/stdproven hash MODULE`); no grace
-// of 90 days or a minor release. The kinds are the page's testNeed (race,
+// commit and exits 1 while any remain: every evidence kind the module needs
+// is committed under std/evidence/MODULE/ with a passing result and not
+// stale by decision 0820 (release_own.go; the page's fresh() reads the same
+// rule since task #2192), or with -mode=hash a `source:` hash equal to the
+// module's hash now (`go run ./scripts/stdproven hash MODULE`). The kinds are the page's testNeed (race,
 // stress, fuzz, plus review and gotests where they apply) and perf, except
 // for a helper whose perf is its users' (perfHelpers) or a module whose perf
 // row is a committed bench/results file (perfRows, which has no hash).

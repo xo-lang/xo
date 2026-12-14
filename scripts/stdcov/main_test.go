@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -19,32 +21,63 @@ func day(s string) time.Time {
 	return t
 }
 
-// TestFresh: decision 0616 section 3, "for 90 days and one minor release
-// after the run, whichever is later".
+// TestFresh (task #2192, decision 0820): the page counts evidence by the
+// release check's rule, not by age: a record 100 days old with a minor
+// tagged after it and no code change since its commit is fresh; 41 changed
+// lines of its module's code make it stale; a matching source: hash keeps
+// it fresh whatever changed.
 func TestFresh(t *testing.T) {
-	minors, minorsRead = []time.Time{day("2026-08-01"), day("2026-11-10"), day("2027-03-01")}, true
-	today = day("2026-12-31")
-	for _, c := range []struct {
-		name, source, date string
-		want               bool
-	}{
-		{"hash matches, old", "h", "2025-01-01", true},
-		{"stale hash, 30 days", "x", "2026-12-01", true},
-		{"stale hash, 90 days exactly", "x", "2026-10-02", true},
-		{"stale hash, 120 days, a minor release after it", "x", "2026-09-01", false},
-		{"stale hash, 120 days, no minor release after it yet", "x", "2026-09-01", true},
-		{"stale hash, no date", "x", "", false},
-	} {
-		if c.name == "stale hash, 120 days, no minor release after it yet" {
-			minors = []time.Time{day("2026-08-01"), day("2027-03-01")} // the next one is after today
+	saveRepo, saveCl, saveCache := repo, closureFiles, evCache
+	defer func() { repo, closureFiles, evCache = saveRepo, saveCl, saveCache }()
+	repo = t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
-		hdr := map[string]string{"source": c.source}
-		if c.date != "" {
-			hdr["date"] = c.date
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(repo, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if got := fresh(hdr, "h"); got != c.want {
-			t.Errorf("%s: fresh = %v, want %v", c.name, got, c.want)
-		}
+	}
+	run("init", "-q", "-b", "main")
+	write("std/m.xo", "pub fn f() -> Int { 1 }\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	c1 := run("rev-parse", "--short=9", "HEAD")
+	old := time.Now().UTC().AddDate(0, 0, -100).Format("2006-01-02")
+	write("std/evidence/m/race.md", "kind: race\nmodule: m\nresult: pass\nsource: old\ncommit: "+c1+"\ndate: "+old+"\nmeasure: 1 case\n\ntext\n")
+	write("std/m_test.xo", "test \"t\" {}\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "evidence and a test")
+	run("tag", "v0.99.0")
+	closureFiles = func(m string) (string, []string) { return "cur-" + m, []string{"std/m.xo"} }
+	got := func() bool {
+		evCache = map[string]map[string]evFile{}
+		_, ok := evidence("m")["race"]
+		return ok
+	}
+	if !got() {
+		t.Errorf("a %s record (100 days old, v0.99.0 tagged after it), no code change: not fresh, want fresh", old)
+	}
+	var b strings.Builder
+	for i := 0; i < 41; i++ {
+		fmt.Fprintf(&b, "pub fn g%d() -> Int { %d }\n", i, i)
+	}
+	write("std/m.xo", "pub fn f() -> Int { 1 }\n"+b.String())
+	run("commit", "-q", "-am", "41 lines")
+	if got() {
+		t.Error("41 changed lines of its own code: fresh, want stale")
+	}
+	closureFiles = func(m string) (string, []string) { return "old", []string{"std/m.xo"} }
+	if !got() {
+		t.Error("source: hash equal to the module's: not fresh, want fresh")
 	}
 }
 
@@ -292,8 +325,8 @@ func TestGotestsEvidence(t *testing.T) {
 	zzg["gotests"] = gt
 	evCache = map[string]map[string]evFile{"zzg": zzg, "zzf": base(), "zzn": base(), "zze": {"gotests": gt}}
 	for _, c := range []struct{ mod, level, text string }{
-		{"zzg", "Proven", "Proven evidence (race, stress, fuzz, gotests, interop, scaling; decision 0616): fz; Go test tables: 307 cases from 10 tables"},
-		{"zzn", "Proven", "Proven evidence (race, stress, fuzz, interop, scaling; decision 0616): fz"},
+		{"zzg", "Proven", "Proven evidence (race, stress, fuzz, gotests, interop, scaling; decisions 0616 and 0820): fz; Go test tables: 307 cases from 10 tables"},
+		{"zzn", "Proven", "Proven evidence (race, stress, fuzz, interop, scaling; decisions 0616 and 0820): fz"},
 		{"zze", "Solid", "Go test tables: 307 cases from 10 tables"},
 	} {
 		if g := test(c.mod); g.level != c.level || g.text != c.text {
