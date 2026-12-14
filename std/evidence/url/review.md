@@ -1,9 +1,9 @@
 kind: review
 module: url
 result: pass
-commit: be43f0da1
-source: b70f2fca44b315f45a983a419661c9e85ecb460950ba64d61820586b2b3dfdbd
-date: 2026-12-01
+commit: 5bfb6c066
+source: 679c519be77b3baaddaca8e55fd896ac184dab5ce1f77aa6257934a5d23daeeb
+date: 2026-12-14
 host: darwin/arm64 (probes and tests), linux/arm64 host 1 (perf), host 2 (fuzz, stress), host 3 (race)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 6 Go vulnerability entries for std/url's surface (GO-2026-4341 for parse_query; GO-2025-4010, GO-2026-4601, GO-2022-0211, GO-2022-0988 and GO-2026-6218 since the URL type, decision 0642), all six net/url entries of the 182 stdlib entries read (2026-11-14), each handled and tested; 9 inputs a peer controls, each linear (texts at 4 to 16 MB, Values at 10,000 keys); 3 defects found and fixed (F1: Values quadratic in a query's parameters, e15544c85; F2: a bracketed host byte from 0x80 read as a zone, so a host Go refuses could parse, 5ed0cb811; F3: resolve_path's memory at about 12 bytes an input byte, 5ed0cb811); 0 reachable fault sites, every input index guarded; 0 insecure defaults
@@ -280,3 +280,9 @@ display pieces), ce8ac833c7 (netip errors through display), and
 
 Result stays pass (F-u1 is fixed and tested).
 Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-12-01 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.
+
+Re-read 2026-12-14 at 5bfb6c066: the module's own files are unchanged since
+be43f0da1, and the Go vulnerability database index
+(https://vuln.go.dev/index/modules.json, fetched 2026-12-14) holds no
+stdlib entry modified after 2026-12-12, so the six entries checked above
+stand as they were. Result stays pass.

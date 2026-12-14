@@ -1,12 +1,12 @@
 kind: interop
 module: url
 result: pass
-commit: fce3884ec
-source: 1a74f54a4f1d37df5cdbadda32892d03093566f4c452f9c8cdac9324d7e20650
-date: 2026-12-06
+commit: 5bfb6c066
+source: 679c519be77b3baaddaca8e55fd896ac184dab5ce1f77aa6257934a5d23daeeb
+date: 2026-12-14
 host: linux/arm64 host 2
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" url
-measure: Go's net/url go1.26.11 through internal/goref: 20,000 generated cases of each of 2 reference properties (std/url escapes, unescapes, parses queries and edits Values as Go's net/url; std/url's parse, parse_request_uri, parse_ref and join_path answer as Go's net/url), every answer matched, 10s
+measure: Go's net/url go1.26.11 through internal/goref: 20,000 generated cases of each of 2 reference properties (std/url escapes, unescapes, parses queries and edits Values as Go's net/url; std/url's parse, parse_request_uri, parse_ref and join_path answer as Go's net/url), every answer matched, 8s
 
 Interop evidence (decision 0769): std/evidence/url/interop/run.sh, the last 40 lines of its output.
 
