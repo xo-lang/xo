@@ -34,6 +34,9 @@ func canonicalName(name string) string {
 				c += 'a' - 'A'
 			}
 		}
+		if c == ' ' {
+			continue // Go drops a separator; keeping it made "_Adlam" miss every key
+		}
 		b = append(b, c)
 	}
 	return string(b)
