@@ -11,8 +11,6 @@
 //     and the error std/big documents for it (Go reports only ok, so the
 //     wording is Xo's, pinned since the corpus);
 //   - jacobi: `X Y` in hex: big.Jacobi.
-//   - itext: `BASE HEX`: Int.Text(BASE), the digits in that base ("-" where
-//     Go panics for the base).
 //   - rparse: `TEXT`: Rat.SetString's RatString ("bad" when it refuses).
 //   - rfloat: `PREC TEXT`: Rat.SetString(TEXT) then FloatString(PREC).
 //   - rop: `OP A B`: the rationals A and B (RatString forms) through Add,
@@ -214,16 +212,6 @@ func parse(s string, base int) string {
 		return fmt.Sprintf("bad invalid base %d", base)
 	}
 	return fmt.Sprintf("bad invalid number %q in base %d", s, base)
-}
-
-// intText is Int.Text(BASE), "-" where Go panics for the base.
-func intText(z *big.Int, base int) (s string) {
-	defer func() {
-		if recover() != nil {
-			s = "-"
-		}
-	}()
-	return z.Text(base)
 }
 
 // rat is Rat.SetString.
@@ -454,12 +442,6 @@ func answer(kind string, in string) string {
 	case "parse":
 		b, s, _ := strings.Cut(in, " ")
 		return parse(s, num(b))
-	case "itext":
-		f := strings.Fields(in)
-		if len(f) != 2 {
-			bad("itext %q", in)
-		}
-		return intText(h(f[1]), num(f[0]))
 	case "rparse":
 		if r := rat(in); r != nil {
 			return r.RatString()

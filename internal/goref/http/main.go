@@ -3,14 +3,13 @@
 // ReadMIMEHeader over the same bytes the Xo parser reads, plus Go's
 // chunked decoding through ReadAll of the request body.
 //
-// Lines in: "ID KIND HEX" (KIND request|response|headers|chunkbody).
+// Lines in: "ID KIND HEX" (KIND request|response|chunkbody).
 // One line out: the ID, a space, then the answer:
 //
 //	request/response: "ok m=... t=... p=... host=... clen=... chunked=...
 //	  close=... h=NAME=HEX|... body=HEX tr=NAME=HEX|..." or "bad"
 //	  (response: "ok s=... clen=... chunked=... close=... h=... body=...
 //	  tr=...").
-//	headers: "ok h=NAME=HEX|..." or "bad" (textproto.ReadMIMEHeader).
 //	chunkbody: "ok body=HEX tr=NAME=HEX|..." or "bad".
 //
 // A header's name is Go's canonical name and its value the values joined
@@ -48,8 +47,6 @@ func answer(kind string, b []byte) string {
 		return renderReq(b)
 	case "response":
 		return renderResp(b)
-	case "headers":
-		return renderHeaders(b)
 	case "chunkbody":
 		return renderChunkBody(b)
 	case "client":
@@ -250,15 +247,6 @@ func renderResp(b []byte) string {
 	return fmt.Sprintf("ok s=%d clen=%d chunked=%d close=%d h=%s body=%x tr=%s",
 		resp.StatusCode, resp.ContentLength, b2i(len(resp.TransferEncoding) > 0),
 		b2i(resp.Close), headers(resp.Header), body, trailers(resp.Trailer))
-}
-
-func renderHeaders(b []byte) string {
-	tp := textproto.NewReader(bufio.NewReader(bytes.NewReader(b)))
-	h, err := tp.ReadMIMEHeader()
-	if err != nil {
-		return "bad"
-	}
-	return "ok h=" + headers(http.Header(h))
 }
 
 func renderChunkBody(b []byte) string {
