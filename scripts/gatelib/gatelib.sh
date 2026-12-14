@@ -1328,3 +1328,18 @@ gate_patch_id() {
 gate_patch_id_full() {
 	git -C "$1" diff "$3" "$2" | git patch-id --stable | cut -d' ' -f1
 }
+
+# gate_diff_parallel BUDGET_MB: the go test -parallel for the corpora
+# step's internal/llvm Diff tests within a memory budget (lead msg #1630,
+# task #2233): measured on host 2 on 2026-12-14, the step peaks near
+# 1400 MB plus 1300 MB per test at once (-parallel 2: 3557 MB, 4: 5705 MB,
+# 8: 10827 MB; go's default, 18 there, near 15 GB). Prints the count that
+# fits, at least 1, or nothing (go's default) with no budget.
+gate_diff_parallel() {
+  local b=${1:-0} n
+  case $b in '' | *[!0-9]*) b=0 ;; esac
+  [ "$b" -gt 0 ] || return 0
+  n=$(((b - 1400) / 1300))
+  [ "$n" -ge 1 ] || n=1
+  echo "$n"
+}

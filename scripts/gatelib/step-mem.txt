@@ -4,6 +4,11 @@
 # listed counts XO_GATE_MEM_DEFAULT_MB, else the whole share, so it runs
 # alone (lead msg #1609). A job larger than the share still runs, alone.
 # stepmemsched.sh (an xw schedule job, daily) raises lines from xw gates.
+# corpora 6300: its -parallel is capped to the share since lead msg #1630
+# (5705 MB at -parallel 4 on host 2, 2026-12-14), lowered by hand; its
+# "since" (lead msg #1661) keeps step-mem-update.sh from raising it with the
+# uncapped peaks of gates before the cap. A line may end "since
+# YYYYMMDD-HHMM" (local time, as gate log names): no peak from before it.
 #
 # Sources (2026-12-14, host 2, linux/arm64): the serial measurement gate
 # l2-2233b-5e5b9f70fb (XO_GATE_JOBS=1, each step's process tree sampled
@@ -30,5 +35,5 @@ cmd 15600
 arm64 15600
 devllvm 19000
 llvm 30300
-corpora 16400
+corpora 6300 since 20261214-1740
 staleref 1400

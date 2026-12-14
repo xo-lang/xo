@@ -2073,7 +2073,12 @@ run_step_body() {
       # instead of holding a host for two hours (lead, 2026-11-07:
       # TestHTTP1ParseDiff hung at afb174dc1 and three agents chased the
       # wrong cause for 1 h 30 min before a stack named it)
-      full diffs ./internal/llvm -run 'Diff$' -timeout 20m
+      # -parallel within the lease's memory share (lead msg #1630: go's
+      # default ran 18 at once on host 2, near 15 GB); XO_GATE_DIFF_PARALLEL
+      # sets it
+      dpar=${XO_GATE_DIFF_PARALLEL:-$(gate_diff_parallel "$gmem")}
+      [ -n "$dpar" ] && echo "corpora: -parallel $dpar (memory budget ${gmem} MB)"
+      full diffs ./internal/llvm -run 'Diff$' -timeout 20m ${dpar:+-parallel "$dpar"}
     else
       echo "corpora: skipped (no std module changed)"
     fi ;;
