@@ -500,7 +500,14 @@ yourself.
   gate skips them, since gate.sh sets `XO_BACKEND_CACHE=off` and the
   hosts `XO_TEST_SEPCOMP=0`. hourly.sh runs the darwin ones on the Mac
   (`sep=` in its result) and tier.sh's separately compiled step the
-  whole list. Runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
+  whole list. The ctier is linux only, so hourly.sh also runs cmd/xo
+  on the Mac (`dcmd=` in its result, task #2162): `go test -short
+  ./cmd/xo` (about 150 s), then the memory and peak tests -short skips,
+  listed in `scripts/lead/darwin-cmd-tests.txt` (about 15 s). A failure
+  is a "FAIL steps: dcmd" line, the same main-check alert. Before it,
+  the darwin-only TestGunzipPeakMemory failure from ce92bc0bf0
+  (2026-12-11) first surfaced at the v0.61.0 install check (#2161).
+  Last verified: 2026-12-14. Runs go to `~/xo-lead/notes/ctier/runs.tsv`, a failure to
   `failures.txt` with the bad and the last good commit (the lead names
   the bisect owner), and `touch ~/xo-lead/notes/ctier/stop` ends it
   after the current run. A release candidate's run sets `CTIER_RELEASE=1`
