@@ -1,7 +1,7 @@
 kind: perf
 module: log
 result: pass
-commit: aac1b0eaa
+commit: 7774a9452
 source: 18bc980a9e6cae2ddc9039ab3529ec6902c5e9f826d316c1ef8b6d978ae6b372
 date: 2026-12-14
 host: linux/amd64 host
