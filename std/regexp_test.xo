@@ -19305,6 +19305,30 @@ test "a script with an underscore is found by any spelling, as Go 1.27 (b66, tas
   expect(got) == ["1", "1", "1", "1", "1"]
 }
 
+// The other direction, which no test covered until #2203: a class name no
+// Unicode table resolves is refused. The table above pins that every spelling
+// of a real script is accepted (Go 1.27's aliases.scripts, b66/task #871);
+// without this, a lookup that fell back to "some table" on a miss would keep
+// passing it. "Adlam_" is deliberately absent: Go 1.26.11 accepts it
+// (regexp.Compile), so Xo accepting it is agreement, not a divergence.
+test "a class name no Unicode table resolves is refused (task #2203)" {
+  var got: List[Str] = []
+  for p in ["\\p{_Aladam}", "\\p{_Aladam_}", "\\p{Zzzz}", "\\p{Nosuchclass}", "\\P{_Aladam}", "\\p{OldItalicc}"] {
+    got.push(match compile(p) {
+      Ok(_re) => "compiled"
+      Err(e) => e.msg
+    })
+  }
+  expect(got) == [
+    "invalid character class range: `\\p{_Aladam}`",
+    "invalid character class range: `\\p{_Aladam_}`",
+    "invalid character class range: `\\p{Zzzz}`",
+    "invalid character class range: `\\p{Nosuchclass}`",
+    "invalid character class range: `\\P{_Aladam}`",
+    "invalid character class range: `\\p{OldItalicc}`",
+  ]
+}
+
 const RX_FIND: List[(Str, Str, Str)] = [
   ("", "", "0-0"),
   ("^abcdefg", "abcdefg", "0-7"),

@@ -1,5 +1,32 @@
 # std/regexp changes
 
+## 2026-12-14: test: a class name no Unicode table resolves is refused (task #2203)
+
+- Kind: test
+- Commit: this commit
+- Found by: task #2203, from the #2181 oracle audit: "a class name Go rejects is resolved instead"
+- Go reference: go1.26.11's regexp.Compile, run directly for six spellings; and Go 1.27's
+
+  aliases.scripts (b66, task #871) for the accept direction the neighbouring test pins
+- Test: std/regexp "a class name no Unicode table resolves is refused (task #2203)"
+
+No behavior change: the test pins what the tree already does. `\\p{_Aladam}`,
+`\\p{_Aladam_}`, `\\p{Zzzz}`, `\\p{Nosuchclass}`, `\\P{_Aladam}` and
+`\\p{OldItalicc}` all error in Xo and in Go 1.26.11, so the divergence #2203
+reported no longer reproduces: it was closed by #871's canonical-name lookup,
+which is what made every spelling of a real script resolve.
+
+The accept direction was already pinned ("a script with an underscore is found
+by any spelling"); this is the other direction, so a lookup that fell back to
+some table on a miss would now fail instead of silently compiling. Checked to
+bite: making class_of's miss arm return table 0 fails the test with all six
+spellings "compiled".
+
+`\\p{Adlam_}` is deliberately not in the list: Go 1.26.11 accepts it, so Xo
+accepting it is agreement, not a divergence.
+
+- Shipped in: not yet released
+
 ## 2026-12-12: perf: one store per run queue entry
 
 - Kind: perf
