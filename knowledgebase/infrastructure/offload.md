@@ -1301,6 +1301,22 @@ whole-lane waits, 30.4 h in 48 h, half of it behind leases that started
 after the waiter (~/xo-lead/notes/xo-lang-2/l1454-whole-lane-waiters-20261205.md).
 HEAVYD_PASS_MAX_MIN=0 turns it off. Last verified: 2026-12-05.
 
+## ctier's hosts (task #2221, 2026-12-14)
+
+ctier.sh no longer pins its steps to host 4. A run with no `CTIER_ENV`
+leases each step on the first of its eligible hosts to start it
+(ctier_hosts, through offload-gate.sh's `OFFGATE_HOSTS`, never host 1):
+the LLVM steps (llvm, llvmsan, devllvm) on hosts 4 and 3, never host 2
+(#474); riscv64 on hosts 3, 4 and 2 (their /work/riscv64, #2182); the
+rest on hosts 4, 3 and 2. offload-gate.sh's own host rules still apply,
+and a failed step's kept logs come from the host it ran on (its
+"heavyd placed the gate on" line). `CTIER_ENV=FILE` pins every step to
+one host as before; `CTIER_SPREAD=0` turns the spread off. Measured
+before, 3 days to 2026-12-14 12:51pm: ctier's leases waited 28.6 h on
+pass4 against 21.4 h of run, and another lane had a free slot for 96% of
+that wait (~/xo-lead/notes/xo-lang-2/host4-queue-2221-2026-12-14.md;
+ctier_split_test.sh). Last verified: 2026-12-14.
+
 ## Exclusive jobs on the pass lanes (task #1446, lead 2026-12-04)
 
 On a pass lane (hosts 2 to 4, `pass*` in heavyd-lanes.conf), offload.sh
