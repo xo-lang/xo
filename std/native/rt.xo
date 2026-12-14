@@ -260,6 +260,10 @@ fn f32_axpy16(y: Int, x: Int, pa: Int) -> Int
 fn f32_blend16(out: Int, a: Int, b: Int, wp: Int) -> Int
 /// cpu.f32_mul16 as instructions: out[i] = a[i] * b[i] over 16 Float32; 0.
 fn f32_mul16(out: Int, a: Int, b: Int) -> Int
+/// cpu.f32_add16 as instructions: out[i] = a[i] + b[i] over 16 Float32; 0.
+fn f32_add16(out: Int, a: Int, b: Int) -> Int
+/// cpu.f32_sub16 as instructions: out[i] = a[i] - b[i] over 16 Float32; 0.
+fn f32_sub16(out: Int, a: Int, b: Int) -> Int
 /// cpu.f32_max_abs16 as instructions: Float32 bits of max |a[0..15]|.
 fn f32_max_abs16(a: Int) -> Int
 /// cpu.q8_quant16 as instructions: quantize 16 Float32 to 16 Int8; 0.

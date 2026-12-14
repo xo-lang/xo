@@ -1950,6 +1950,9 @@ const AMD64_ENCODINGS: List[(Str, Str)] = [
   ("palignr $4, %xmm6, %xmm7", "660f3a0ffe04"),
   ("palignr $4, %xmm14, %xmm9", "66450f3a0fce04"),
   ("palignr $12, 16(%rax), %xmm1", "660f3a0f48100c"),
+  ("subps %xmm1, %xmm0", "0f5cc1"),
+  ("subps %xmm9, %xmm2", "410f5cd1"),
+  ("subps 16(%rax), %xmm3", "0f5c5810"),
   // decision 0758 stage 6's narrow lanes (clang -c -target x86_64-linux-gnu, llvm-objdump -d)
   ("paddsb %xmm13, %xmm15", "66450fecfd"),
   ("paddsw %xmm13, %xmm15", "66450fedfd"),

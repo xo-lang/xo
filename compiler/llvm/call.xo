@@ -2081,7 +2081,7 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       let e = g.def("icmp ne <64 x i8> ${wa}, ${wb}")
       g.set(v, "bitcast <64 x i1> ${e} to i64")
     }
-    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.arch() == "amd64" => {
+    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_add16" | "rt.f32_sub16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.arch() == "amd64" => {
       g.emit_f32_x86_llvm(v, x)
     }
     "rt.f32_axpy16" => {
@@ -2145,7 +2145,13 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       }
       g.set(v, "add i64 0, 0")
     }
-    "rt.f32_mul16" => {
+    "rt.f32_mul16" | "rt.f32_add16" | "rt.f32_sub16" => {
+      // one lane operation (task #2220)
+      let op = match g.f.name_of(x) {
+        "rt.f32_add16" => "fadd"
+        "rt.f32_sub16" => "fsub"
+        _ => "fmul"
+      }
       let pout = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
       let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
       let pb = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
@@ -2155,7 +2161,7 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
         let qb = g.def("getelementptr i8, ptr ${pb}, i64 ${k * 16}")
         let va = g.def("load <4 x float>, ptr ${qa}, align 1")
         let vb = g.def("load <4 x float>, ptr ${qb}, align 1")
-        let m = g.def("fmul <4 x float> ${va}, ${vb}")
+        let m = g.def("${op} <4 x float> ${va}, ${vb}")
         g.emit("store <4 x float> ${m}, ptr ${qo}, align 1")
       }
       g.set(v, "add i64 0, 0")
@@ -3128,6 +3134,8 @@ fn (var g: Gen) emit_f32_x86_llvm(v: Int, x: ssa.Value) {
     "rt.f32_axpy16" => ssa.f32_axpy16_x86_lines("@1@", "@2@", "@3@", "@0@")
     "rt.f32_blend16" => ssa.f32_blend16_x86_lines("@1@", "@2@", "@3@", "@4@", "@0@")
     "rt.f32_mul16" => ssa.f32_mul16_x86_lines("@1@", "@2@", "@3@", "@0@")
+    "rt.f32_add16" => ssa.f32_lane16_x86_lines("addps", "@1@", "@2@", "@3@", "@0@")
+    "rt.f32_sub16" => ssa.f32_lane16_x86_lines("subps", "@1@", "@2@", "@3@", "@0@")
     "rt.f32_max_abs16" => ssa.f32_max_abs16_x86_lines("@1@", "@0@")
     "rt.q8_quant16" => ssa.q8_quant16_x86_lines("@1@", "@2@", "@3@", "@0@")
     _ => ssa.q4_dequant16_x86_lines("@1@", "@2@", "@3@", "@0@")

@@ -1,5 +1,6 @@
 // Codegen patterns (decision 0217, `xo dev codegen`): std/simd's
-// blend_f32 (add_f32, sub_f32 and scale_f32 call it) loads its two
+// blend_f32 (scale_f32 calls it; add_f32 and sub_f32 have their own
+// kernels since task #2220) loads its two
 // weights once per 16 outputs on arm64, as [w0, w1, w1, w1] from byte 12
 // of the [w0 x4, w1 x4] pair, and multiplies by lane (task #1871: each of
 // the 4 blocks reloaded both weight vectors, 8 loads per 16 outputs where
@@ -12,7 +13,7 @@ fn main(os: Os) {
     xs.push(Float32(Float(i)))
   }
   let v = view_of(xs)
-  let s = simd.add_f32(v, v)
+  let s = simd.scale_f32(Float32(2.0), v)
   os.stdio.println("${s.at(39)}")
 }
 

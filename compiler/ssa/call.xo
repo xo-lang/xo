@@ -343,7 +343,7 @@ fn (var b: Builder) cpu_call(x: Expr, ci: check.CallInfo) -> Int? {
     "fma_hw" => if b.goarch == "amd64" { "fma_hw" } else { "" }
     // four Float32 lanes and 16-byte SIMD kernels; the other targets run the body
     // (NEON on arm64, SSE on amd64: ssa x86f32.xo)
-    "f32_dot16" | "f32_axpy16" | "f32_blend16" | "f32_mul16" | "f32_max_abs16" | "q8_quant16" | "q4_dequant16" | "mem_eq16_bits" | "mem_high16_bits" => if b.goarch == "arm64" || b.goarch == "amd64" { b.obj_name(fo) } else { "" }
+    "f32_dot16" | "f32_axpy16" | "f32_blend16" | "f32_mul16" | "f32_add16" | "f32_sub16" | "f32_max_abs16" | "q8_quant16" | "q4_dequant16" | "mem_eq16_bits" | "mem_high16_bits" => if b.goarch == "arm64" || b.goarch == "amd64" { b.obj_name(fo) } else { "" }
     // a byte count's 32 byte steps as one loop (task #2067): arm64 and
     // amd64, the AVX2 form amd64 only; wasm runs the body
     "count_eq_run32" => if b.goarch == "arm64" || b.goarch == "amd64" { "count_eq_run32" } else { "" }

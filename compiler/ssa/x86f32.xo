@@ -49,11 +49,15 @@ pub fn f32_blend16_x86_lines(out: Str, a: Str, b: Str, wp: Str, d: Str) -> List[
 }
 
 /// out[i] = a[i] * b[i] for 16 Float32; d = 0.
-pub fn f32_mul16_x86_lines(out: Str, a: Str, b: Str, d: Str) -> List[Str] {
+pub fn f32_mul16_x86_lines(out: Str, a: Str, b: Str, d: Str) -> List[Str] { f32_lane16_x86_lines("mulps", out, a, b, d) }
+
+/// out[i] = a[i] op b[i] for 16 Float32, op one SSE packed single
+/// instruction (mulps, addps, subps: a - b, AT&T order); d = 0.
+pub fn f32_lane16_x86_lines(op: Str, out: Str, a: Str, b: Str, d: Str) -> List[Str] {
   var t: List[Str] = []
   for k in 0..4 {
     let o = if k == 0 { "" } else { "${k * 16}" }
-    t = t + ["movups ${o}(${a}), %xmm0", "movups ${o}(${b}), %xmm1", "mulps %xmm1, %xmm0", "movups %xmm0, ${o}(${out})"]
+    t = t + ["movups ${o}(${a}), %xmm0", "movups ${o}(${b}), %xmm1", "${op} %xmm1, %xmm0", "movups %xmm0, ${o}(${out})"]
   }
   t + ["xorq ${d}, ${d}"]
 }

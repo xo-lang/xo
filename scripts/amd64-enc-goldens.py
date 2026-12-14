@@ -101,6 +101,8 @@ def forms():
     L += ["mulxq %rax, %rbx, %rcx", "mulxq %r9, %r10, %r11", "mulxq 8(%rsi), %r8, %r9", "mulxq %rdi, %rax, %rdx"]
     # in the table before this list had them (SHA-256's schedule, cmc)
     L += ["cmc", "palignr $4, %xmm6, %xmm7", "palignr $4, %xmm14, %xmm9", "palignr $12, 16(%rax), %xmm1"]
+    # std/simd sub_f32 (task #2220)
+    L += ["subps %xmm1, %xmm0", "subps %xmm9, %xmm2", "subps 16(%rax), %xmm3"]
     # AVX2 (VEX.256) for the amd64 ChaCha20 kernel (2026-10-27): the three
     # operand forms with high registers in each place and memory sources
     for op in ["vpaddd", "vpxor", "vpor", "vpshufb"]:

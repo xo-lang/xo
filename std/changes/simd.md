@@ -1,5 +1,14 @@
 # std/simd changes
 
+## 2026-12-14: perf: add_f32 and sub_f32 run one lane operation a step (task #2220)
+
+- Kind: perf
+- Commit: this push
+- Found by: ds-2's simd perf row (std/evidence/simd/perf.md at 9274c8c29, linux/amd64 host): add and sub 1.041 of Go's time, mul 1.020; add_f32 and sub_f32 were blend_f32 with weights 1 and 1 or -1, two multiplies a lane more than mul_f32's one
+- Change: new kernels cpu.f32_add16 and f32_sub16 (fadd/fsub on arm64 NEON, addps/subps on amd64, LLVM's fadd/fsub on <4 x float>; the portable loop on riscv64 and wasm); results unchanged (a product by 1 or -1 is exact)
+- Measured: ds-2 reruns the perf row
+- Test: std/simd_test.xo "add_f32 and sub_f32 match Float32 + and - bit for bit on special values"; the Go-reference property and the edge length parity test as before
+
 ## 2026-12-08: test: a Go-reference property (task #1833)
 
 - Kind: test

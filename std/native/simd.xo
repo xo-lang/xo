@@ -547,13 +547,21 @@ fn blend_f32(w0: Float32, a: View[Float32], w1: Float32, b: View[Float32]) -> Vi
 }
 
 fn scale_f32(w: Float32, a: View[Float32]) -> View[Float32] { blend_f32(w, a, Float32(0.0), a) }
-fn add_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { blend_f32(Float32(1.0), a, Float32(1.0), b) }
-fn sub_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { blend_f32(Float32(1.0), a, Float32(-1.0), b) }
+// add_f32 and sub_f32 run one lane operation a step (cpu.f32_add16,
+// f32_sub16), where blend_f32 with weights 1 and 1 or -1 ran two
+// multiplies more, the same results (a product by 1 or -1 is exact;
+// task #2220: add and sub ran 1.041 of Go's time, mul 1.020)
+fn add_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { lane_f32(0, a, b) }
+fn sub_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { lane_f32(1, a, b) }
+fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32] { lane_f32(2, a, b) }
 
-fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32] {
+/// a[i] + b[i] (op 0), a[i] - b[i] (1) or a[i] * b[i] (2), each rounded
+/// to Float32.
+fn lane_f32(op: Int, a: View[Float32], b: View[Float32]) -> View[Float32] {
+  let what = if op == 0 { "add_f32" } else if op == 1 { "sub_f32" } else { "mul_f32" }
   let n = a.len()
   if n != b.len() {
-    simd_fault("mul_f32 of length ${n} and ${b.len()}")
+    simd_fault("${what} of length ${n} and ${b.len()}")
   }
   if n == 0 {
     return b"".view[Float32]()
@@ -564,17 +572,32 @@ fn mul_f32(a: View[Float32], b: View[Float32]) -> View[Float32] {
   let pb = raw.bytes_addr(b.as_bytes())
   var z = 0
   var i = 0
-  while i + 16 <= n {
-    z = z | cpu.f32_mul16(po + i * 4, pa + i * 4, pb + i * 4)
-    i = i + 16
+  // one loop per operation, so the step has no branch on op
+  if op == 0 {
+    while i + 16 <= n {
+      z = z | cpu.f32_add16(po + i * 4, pa + i * 4, pb + i * 4)
+      i = i + 16
+    }
+  } else if op == 1 {
+    while i + 16 <= n {
+      z = z | cpu.f32_sub16(po + i * 4, pa + i * 4, pb + i * 4)
+      i = i + 16
+    }
+  } else {
+    while i + 16 <= n {
+      z = z | cpu.f32_mul16(po + i * 4, pa + i * 4, pb + i * 4)
+      i = i + 16
+    }
   }
   while i < n {
-    let v = rt.packed_load[Float32](pa, i * 4) * rt.packed_load[Float32](pb, i * 4)
+    let x = rt.packed_load[Float32](pa, i * 4)
+    let y = rt.packed_load[Float32](pb, i * 4)
+    let v = if op == 0 { x + y } else if op == 1 { x - y } else { x * y }
     rt.mem_store(po, i * 4, rt.packed_bits[Float32](v), 4)
     i = i + 1
   }
   if z != 0 {
-    simd_fault("mul_f32")
+    simd_fault(what)
   }
   out.view[Float32]()
 }

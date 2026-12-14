@@ -3516,7 +3516,7 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       t = t + ["shrn v31.8b, v31.8h, #4", "fmov $d0, d31"]
       g.set(v, [g.def1(false, t.join("\n"), us)])
     }
-    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.x86 => {
+    "rt.f32_dot16" | "rt.f32_axpy16" | "rt.f32_blend16" | "rt.f32_mul16" | "rt.f32_add16" | "rt.f32_sub16" | "rt.f32_max_abs16" | "rt.q8_quant16" | "rt.q4_dequant16" if g.x86 => {
       g.emit_f32_x86(v)
     }
     _ => return g.inline_rt_6(v)
@@ -3566,12 +3566,19 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
       t.push("mov $d0, #0")
       g.set(v, [g.def1(false, t.join("\n"), us)])
     }
-    "rt.f32_mul16" => {
+    "rt.f32_mul16" | "rt.f32_add16" | "rt.f32_sub16" => {
+      // one lane operation (task #2220: std/simd's add_f32 and sub_f32
+      // ran f32_blend16 with weights 1 and 1 or -1, two multiplies more)
+      let op = match g.f.name_of(x) {
+        "rt.f32_add16" => "fadd"
+        "rt.f32_sub16" => "fsub"
+        _ => "fmul"
+      }
       let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
       var t: List[Str] = []
       for k in 0..4 {
         let o = if k == 0 { "" } else { ", #${k * 16}" }
-        t = t + ["ldr q30, [$u1${o}]", "ldr q31, [$u2${o}]", "fmul v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
+        t = t + ["ldr q30, [$u1${o}]", "ldr q31, [$u2${o}]", "${op} v30.4s, v30.4s, v31.4s", "str q30, [$u0${o}]"]
       }
       t.push("mov $d0, #0")
       g.set(v, [g.def1(false, t.join("\n"), us)])
@@ -5713,6 +5720,8 @@ fn (var g: G) emit_f32_x86(v: Int) {
     "rt.f32_axpy16" => ssa.f32_axpy16_x86_lines("$u0", "$u1", "$u2", "$d0")
     "rt.f32_blend16" => ssa.f32_blend16_x86_lines("$u0", "$u1", "$u2", "$u3", "$d0")
     "rt.f32_mul16" => ssa.f32_mul16_x86_lines("$u0", "$u1", "$u2", "$d0")
+    "rt.f32_add16" => ssa.f32_lane16_x86_lines("addps", "$u0", "$u1", "$u2", "$d0")
+    "rt.f32_sub16" => ssa.f32_lane16_x86_lines("subps", "$u0", "$u1", "$u2", "$d0")
     "rt.f32_max_abs16" => ssa.f32_max_abs16_x86_lines("$u0", "$wd0")
     "rt.q8_quant16" => ssa.q8_quant16_x86_lines("$u0", "$u1", "$u2", "$d0")
     _ => ssa.q4_dequant16_x86_lines("$u0", "$u1", "$u2", "$d0")
