@@ -387,6 +387,37 @@ fn ss_events(evs: List[SsEv]) -> Str {
   sb.freeze()
 }
 
+/// Xo's parser result in go-sse's own answer format, for testing.expect:
+/// each dispatched event as "TYPE\x01ID\x01DATA\x02" (TYPE message when
+/// empty, an event with no data not dispatched), then "last=ID retry=none".
+/// A formatter over what std/sse produced, not an oracle: retry is always
+/// none in go-sse, so retry is checked against the model below instead.
+/// Whether every byte is ASCII: goref/sse's text() keeps a valid string as
+/// is but replaces each INVALID UTF-8 byte with U+FFFD, one per byte, while
+/// Xo's decode replaces a whole bad sequence, so a stream with invalid UTF-8
+/// cannot be compared through that helper.
+fn ss_ascii(b: Bytes) -> Bool {
+  for c in b {
+    if c >= 0x80 {
+      return false
+    }
+  }
+  true
+}
+
+fn ss_go_fmt(evs: List[Event], last: Str) -> Str {
+  var sb = StrBuilder.new()
+  for e in evs {
+    if e.data == "" {
+      continue
+    }
+    let t = if e.event == "" { "message" } else { e.event }
+    sb.write("${t}\u{1}${e.id}\u{1}${e.data}\u{2}")
+  }
+  sb.write("last=${last} retry=none")
+  sb.freeze()
+}
+
 fn ss_got(stream: Bytes, sizes: List[Int], max: Int) -> Str {
   var p = parser(max)
   var sb = StrBuilder.new()
@@ -500,6 +531,40 @@ test "std/sse's Parser reads a stream in any chunking as the WHATWG algorithm" f
   let got = ss_got(s, sizes, max)
   let m = ss_ref(s)
   let pre = ss_events(m.evs)
+  // Ask go-sse itself (internal/goref/sse) instead of only the model: the
+  // answer is std/sse's own parsed events rendered in go-sse's format, so a
+  // disagreement is a real divergence. ss_ref stays for the retry and
+  // longest-field facts below, which go-sse's Event does not expose.
+  testing.reference("sse")
+  var p2 = parser(max)
+  let evs2 = match p2.feed(s) {
+    Ok(v2) => v2
+    Err(_) => []
+  }
+  // go-sse also DISPATCHES an event that carries only an id or a type, and its
+  // parse helper skips that event's data-less row while still not updating
+  // last (see internal/goref/sse's header, which is why the sseprop corpus
+  // draws only streams in the shape the two agree on). Where this draw leaves
+  // the shape - a stream whose last id came from an event with no data - the
+  // last values legitimately differ, so the Go comparison covers the
+  // agreeing draws and the model comparison below covers the rest.
+  // Gate on the shape, not on the model: std/sse's last id equals the last
+  // DISPATCHED event's id exactly when no later event carried an id without
+  // data, which is the case go-sse handles differently.
+  // go-sse's parse helper returns early on an event whose data is empty
+  // (internal/goref/sse: `if e.Data == "" { continue }`), so such an event
+  // never updates go-sse's last id while std/sse does count it. The
+  // comparison covers the draws where every dispatched event carries data.
+  var all_have_data = true
+  for e2 in evs2 {
+    if e2.data == "" {
+      all_have_data = false
+    }
+  }
+  let last_id = if evs2.len() > 0 { evs2[evs2.len() - 1].id } else { "" }
+  if all_have_data && ss_ascii(s) && last_id == p2.last_event_id() {
+    g.expect("parse", s, ss_go_fmt(evs2, p2.last_event_id()).bytes().to_hex())
+  }
   let at = "${s.to_hex()} in ${sizes.debug()}, max ${max}"
   if m.longest > max {
     let body = got.trim_suffix("err toolong\n")
