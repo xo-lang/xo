@@ -1,0 +1,80 @@
+// Int.trailing_zeros, leading_zeros and ones_count against bit by bit
+// references over 20,000 values (single bits, runs of ones, random
+// words, 0 and -1): riscv64 counts them in registers with SWAR masks
+// built from their 32 bit halves and a shift sum of the byte counts
+// (task #2217), which must give every count the CPU instructions of
+// the other targets give.
+
+fn ref_ctz(x: Int) -> Int {
+  if x == 0 {
+    return 64
+  }
+  var n = 0
+  var v = x
+  while (v & 1) == 0 {
+    v = v >> 1
+    n += 1
+  }
+  n
+}
+
+fn ref_clz(x: Int) -> Int {
+  var n = 0
+  var i = 63
+  while i >= 0 {
+    if ((x >> i) & 1) != 0 {
+      return n
+    }
+    n += 1
+    i -= 1
+  }
+  n
+}
+
+fn ref_pop(x: Int) -> Int {
+  var n = 0
+  for i in 0..64 {
+    n += (x >> i) & 1
+  }
+  n
+}
+
+fn check(stdio: Stdio, x: Int, bad: Int) -> Int {
+  var b = bad
+  if x.trailing_zeros() != ref_ctz(x) || x.leading_zeros() != ref_clz(x) || x.ones_count() != ref_pop(x) {
+    if b < 5 {
+      stdio.println("mismatch ${x}: ctz ${x.trailing_zeros()} ${ref_ctz(x)} clz ${x.leading_zeros()} ${ref_clz(x)} pop ${x.ones_count()} ${ref_pop(x)}")
+    }
+    b += 1
+  }
+  b
+}
+
+fn main(os: Os) {
+  // the seed from the arguments' count, so nothing folds at build time
+  var s = 88172645463325252 + os.env.args().len()
+  var bad = 0
+  var sum = 0
+  bad = check(os.stdio, 0, bad)
+  bad = check(os.stdio, -1, bad)
+  // a single bit, the ones below it, and the ones from it up (a checked
+  // `<<` would fault at bit 63, so the bit doubles with a wrapping add)
+  var bit = 1
+  for _ in 0..64 {
+    bad = check(os.stdio, bit, bad)
+    bad = check(os.stdio, bit.wrapping_sub(1), bad)
+    bad = check(os.stdio, -1 ^ bit.wrapping_sub(1), bad)
+    bit = bit.wrapping_add(bit)
+  }
+  for _ in 0..19806 {
+    s = s ^ s.wrapping_mul(8192)
+    s = s ^ ((s >> 7) & 0x1FFFFFFFFFFFFFF)
+    s = s ^ s.wrapping_mul(131072)
+    // sparse words too: and of three randoms
+    let x = if (s & 3) == 0 { s & s.wrapping_mul(2097152) & s.wrapping_mul(4398046511104) } else { s }
+    bad = check(os.stdio, x, bad)
+    sum += x.trailing_zeros() + x.leading_zeros() * 3 + x.ones_count() * 7
+  }
+  os.stdio.println("mismatches ${bad}")
+  os.stdio.println("sum ${sum}")
+}

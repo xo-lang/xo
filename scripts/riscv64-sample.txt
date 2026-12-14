@@ -36,3 +36,4 @@ stdin_long_line
 stdin_read
 term_stdio
 u64_to_float32
+bitcount_swar

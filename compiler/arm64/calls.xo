@@ -3270,24 +3270,7 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       // in registers (SWAR): ctz is the popcount of the bits below the
       // lowest set one, clz 64 less the popcount of the bits smeared down
       // from the highest
-      let name = g.f.name_of(x)
-      var pre: List[Str] = []
-      if name == "rt.ctz" {
-        pre = ["neg t5, $u0", "and $d0, $u0, t5", "addi $d0, $d0, -1"]
-      } else if name == "rt.clz" {
-        pre = ["mv $d0, $u0"]
-        for k in [1, 2, 4, 8, 16, 32] {
-          pre = pre + ["srli t5, $d0, ${k}", "or $d0, $d0, t5"]
-        }
-      } else {
-        pre = ["mv $d0, $u0"]
-      }
-      let pop = ["srli t5, $d0, 1", "li t6, 6148914691236517205", "and t5, t5, t6", "sub $d0, $d0, t5", "li t6, 3689348814741910323", "and t5, $d0, t6", "srli $d0, $d0, 2", "and $d0, $d0, t6", "add $d0, $d0, t5", "srli t5, $d0, 4", "add $d0, $d0, t5", "li t6, 1085102592571150095", "and $d0, $d0, t6", "li t6, 72340172838076673", "mul $d0, $d0, t6", "srli $d0, $d0, 56"]
-      var ls = pre + pop
-      if name == "rt.clz" {
-        ls = ls + ["li t5, 64", "sub $d0, t5, $d0"]
-      }
-      let t = ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n")
+      let t = rv_bits_lines(g.f.name_of(x)).map(fn(l) { "${RV_RAW}${l}" }).join("\n")
       let i = g.blocks[g.cur].insts.len()
       g.set(v, [g.def1(false, t, [g.word(g.f.arg(x.args, 0))])])
       // the definition is written before the use is last read
@@ -5749,4 +5732,30 @@ fn a64_count_run32_text(c: Int, ok: Bool) -> Str {
   let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu3" }
   let body = ["movi v28.16b, #0", "movi v27.16b, #0", "add x16, $u0, $u1", "sub x17, $u2, $u1", "and x17, x17, #-32", "add x17, x16, x17", "mov $d0, #0", "cmp x16, x17", "b.hs 5f", "3:", "mov $d2, #8160", "add $d2, x16, $d2", "cmp $d2, x17", "csel $d2, $d2, x17, lo", "1:", "ldp q30, q31, [x16], #32", "cmeq v30.16b, v30.16b, v29.16b", "cmeq v31.16b, v31.16b, v29.16b", "sub v28.16b, v28.16b, v30.16b", "sub v27.16b, v27.16b, v31.16b", "cmp x16, $d2", "b.lo 1b", "uaddlp v30.8h, v28.16b", "uadalp v30.8h, v27.16b", "uaddlp v30.4s, v30.8h", "uaddlp v30.2d, v30.4s", "addp d30, v30.2d", "fmov $d2, d30", "add $d0, $d0, $d2", "movi v28.16b, #0", "movi v27.16b, #0", "cmp x16, x17", "b.lo 3b", "5:"]
   ([rep] + body).join("\n")
+}
+
+/// riscv64's rt.popcount, rt.ctz or rt.clz (name) as lines with $u0 in
+/// and $d0 out, t5 and t6 scratch (decision 0645: RV64GC has no Zbb).
+fn rv_bits_lines(name: Str) -> List[Str] {
+  var pre: List[Str] = []
+  if name == "rt.ctz" {
+    pre = ["neg t5, $u0", "and $d0, $u0, t5", "addi $d0, $d0, -1"]
+  } else if name == "rt.clz" {
+    pre = ["mv $d0, $u0"]
+    for k in [1, 2, 4, 8, 16, 32] {
+      pre = pre + ["srli t5, $d0, ${k}", "or $d0, $d0, t5"]
+    }
+  } else {
+    pre = ["mv $d0, $u0"]
+  }
+  // the masks and the multiplier are loaded from the text's pool
+  // (rvemit.xo rv_expand, RV_LI_MOST): 21 instructions, where building
+  // them in place took 45 each time (task #2217: llrt unwind.step's
+  // rule loop counts one a rule)
+  let pop = ["srli t5, $d0, 1", "li t6, 6148914691236517205", "and t5, t5, t6", "sub $d0, $d0, t5", "li t6, 3689348814741910323", "and t5, $d0, t6", "srli $d0, $d0, 2", "and $d0, $d0, t6", "add $d0, $d0, t5", "srli t5, $d0, 4", "add $d0, $d0, t5", "li t6, 1085102592571150095", "and $d0, $d0, t6", "li t6, 72340172838076673", "mul $d0, $d0, t6", "srli $d0, $d0, 56"]
+  var ls = pre + pop
+  if name == "rt.clz" {
+    ls = ls + ["li t5, 64", "sub $d0, t5, $d0"]
+  }
+  ls
 }

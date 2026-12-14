@@ -705,14 +705,26 @@ pub fn rv_li_lines(rd: Str, v: Int) -> List[Str] {
   out
 }
 
+/// The most instructions a constant is built in before rv_expand loads
+/// it from the text's pool instead (an auipc and an ld): a 64 bit mask
+/// such as digits8's 0x7F007F007F007F took 6 to 8, at each use, since a
+/// template's constants are not hoisted or shared (task #2218: num.layout
+/// built constants in about 400 of its 1054 instructions; LLVM loads
+/// them from its constant pool).
+const RV_LI_MOST = 3
+
 /// Expands the pseudo instructions the riscv64 assembler leaves to its
 /// emitter (compiler/macho enc_riscv64.xo): `li` of a constant wider than
-/// 32 bits (rv_li_lines) and `lla rd, sym` (auipc with %pcrel_hi and addi
-/// with %pcrel_lo of a label at the auipc, as clang expands it); drops
-/// `.option` lines.
+/// 32 bits (rv_li_lines, or past RV_LI_MOST instructions a load from a
+/// pool of the text's constants, one 8 byte word each, in .rodata)
+/// and `lla rd, sym` (auipc with %pcrel_hi and addi with %pcrel_lo of a
+/// label at the auipc, as clang expands it); drops `.option` lines.
 pub fn rv_expand(text: Str) -> Str {
   var b = StrBuilder.new()
   var n = 0
+  // the pool: each constant's label, in first use order
+  var pool: Map[Int, Str] = {}
+  var order: List[Int] = []
   for ln in text.split("\n") {
     let t = ln.trim()
     if t.starts_with(".option ") {
@@ -725,7 +737,24 @@ pub fn rv_expand(text: Str) -> Str {
       if ops.len() == 2 {
         if let Some(v) = Int.parse(ops[1].trim()) {
           if !rv_fits32(v) {
-            for l in rv_li_lines(ops[0].trim(), v) {
+            let rd = ops[0].trim()
+            let ls = rv_li_lines(rd, v)
+            if ls.len() > RV_LI_MOST {
+              let k = match pool.get(v) {
+                Some(k) => k
+                None => {
+                  let k = ".Lxo_rvk${order.len()}"
+                  pool[v] = k
+                  order.push(v)
+                  k
+                }
+              }
+              n += 1
+              let lab = ".Lxo_rvpc${n}"
+              b.write("${lab}:\n\tauipc ${rd}, %pcrel_hi(${k})\n\tld ${rd}, %pcrel_lo(${lab})(${rd})\n")
+              continue
+            }
+            for l in ls {
               b.write("\t${l}\n")
             }
             continue
@@ -744,6 +773,12 @@ pub fn rv_expand(text: Str) -> Str {
     }
     b.write(ln)
     b.write("\n")
+  }
+  if !order.is_empty() {
+    b.write("\t.section .rodata\n\t.p2align 3\n")
+    for v in order {
+      b.write("${pool.get(v) ?? ""}:\n\t.quad ${v}\n")
+    }
   }
   b.freeze()
 }

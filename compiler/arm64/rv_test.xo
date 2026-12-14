@@ -437,3 +437,30 @@ test "rv_load_self reloads a branch operand past 12 bits without t5 or t6" {
   expect(far.contains("t5") || far.contains("t6")) == false
   expect(rv_load_self("a0", MLoc{reg: -1, base: "x29", off: 16})) == "\tld a0, 16(s0)\n"
 }
+
+// A template's constants are built where they are used, each time (not
+// hoisted out of a loop): rv_expand loads one wider than RV_LI_MOST
+// instructions from the text's pool, an auipc and an ld, so riscv64's
+// rt.ctz is 23 instructions where it was 48 (task #2217: llrt
+// unwind.step's rule loop counts one a rule, and the fault defer
+// workload ran 1.42 times LLVM's instructions)
+test "rv_bits_lines with rv_expand's pool counts trailing zeros in 23 instructions" {
+  let want = {"rt.ctz": 23, "rt.popcount": 21, "rt.clz": 35}
+  for name in ["rt.ctz", "rt.popcount", "rt.clz"] {
+    let text = rv_bits_lines(name).map(fn(l) { "\t${l}" }).join("\n")
+    var n = 0
+    for l in rv_expand(text).split("\n") {
+      let t = l.trim()
+      if t.is_empty() || t.ends_with(":") || t.starts_with(".") {
+        continue
+      }
+      n += 1
+    }
+    expect("${name} ${n}") == "${name} ${want.get(name) ?? 0}"
+  }
+}
+
+test "rv_expand loads a wide constant from one pool word, a narrow one in place" {
+  let x = rv_expand("\tli t6, 6148914691236517205\n\tli t5, 6148914691236517205\n\tli a0, 4294967296\n")
+  expect(x) == ".Lxo_rvpc1:\n\tauipc t6, %pcrel_hi(.Lxo_rvk0)\n\tld t6, %pcrel_lo(.Lxo_rvpc1)(t6)\n.Lxo_rvpc2:\n\tauipc t5, %pcrel_hi(.Lxo_rvk0)\n\tld t5, %pcrel_lo(.Lxo_rvpc2)(t5)\n\taddi a0, zero, 1\n\tslli a0, a0, 32\n\n\t.section .rodata\n\t.p2align 3\n.Lxo_rvk0:\n\t.quad 6148914691236517205\n"
+}
