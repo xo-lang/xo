@@ -456,6 +456,31 @@ func appendCodegen(t *testing.T, path, s string) {
 // module, or to the version, changes the key; a change to compiler/xo or
 // to a test file does not; a `use` the closure cannot resolve fails
 // closed (no key, and StampArgs sets none).
+// TestCodegenKeyCoversChecker (task #2168): the check caches (module
+// check entries, chk/, and std's export record, stdx/) key on cache_id,
+// the code generation key, so two xos with different checkers never share
+// an entry only because compiler/check, parser and lexer are in
+// CodegenClosure (compiler/ssa uses compiler/check). The 0.61.0 cut's
+// XO1406 on std/native/log.xo:25 came from an entry an xo with 0.60.0's
+// own checker wrote (its export record dropped `uses caller` until
+// 59acdc8c18), not from another xo's.
+func TestCodegenKeyCoversChecker(t *testing.T) {
+	root := codegenRepoRoot(t)
+	mods, err := CodegenClosure(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, m := range mods {
+		have[m] = true
+	}
+	for _, m := range []string{"check", "parser", "lexer"} {
+		if !have[m] {
+			t.Errorf("CodegenClosure lacks compiler/%s: the check caches' key (cache_id) no longer changes with the checker; key them on the checker too (task #2168)", m)
+		}
+	}
+}
+
 func TestCodegenKeyChanges(t *testing.T) {
 	root := codegenRepoRoot(t)
 	cd := CompilerDir(root)
