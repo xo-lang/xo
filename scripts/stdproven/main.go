@@ -271,11 +271,51 @@ func guardsOffErr(lookup func(string) (string, bool)) error {
 	return nil
 }
 
+// hostRunsHere refuses a run whose -host label names another system than
+// the one it runs on (task #2176, ds-3 2026-12-14 6:40am: `stdproven
+// stress -host "linux/arm64 host 2"` under plain heavy.sh ran 64 tasks on
+// the Mac, its load at 71 for 25 minutes, and its evidence would have
+// named host 2). The label's first word is OS/ARCH ("linux/arm64 host 2",
+// "darwin/arm64"); a first word that is no known OS is not checked.
+func hostRunsHere(cmd string, args []string, goos, goarch string) error {
+	label := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		switch {
+		case a == "-host" || a == "--host":
+			if i+1 < len(args) {
+				label = args[i+1]
+			}
+			i++
+		case strings.HasPrefix(a, "-host=") || strings.HasPrefix(a, "--host="):
+			label = a[strings.Index(a, "=")+1:]
+		}
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(label), " ")
+	os1, arch, _ := strings.Cut(first, "/")
+	switch os1 {
+	case "linux", "darwin", "windows", "freebsd":
+	default:
+		return nil
+	}
+	if os1 == goos && (arch == "" || arch == goarch) {
+		return nil
+	}
+	return fmt.Errorf("-host %q names %s, but this runs on %s/%s, so the run and its evidence would be this machine's: run it on that host with scripts/lead/stdproven-offload.sh WORKTREE NAME -- %s ARGS... (task #2176)", label, first, goos, goarch, cmd)
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
 	if err := guardsOffErr(os.LookupEnv); err != nil {
+		fmt.Fprintln(os.Stderr, "stdproven:", err)
+		os.Exit(2)
+	}
+	if err := hostRunsHere(os.Args[1], os.Args[2:], runtime.GOOS, runtime.GOARCH); err != nil {
 		fmt.Fprintln(os.Stderr, "stdproven:", err)
 		os.Exit(2)
 	}

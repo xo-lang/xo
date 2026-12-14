@@ -1266,3 +1266,35 @@ func TestGuardsOffRefused(t *testing.T) {
 		t.Errorf("unset: %v", err)
 	}
 }
+
+// TestHostRunsHere (task #2176, ds-3 2026-12-14 6:40am: a stress run with
+// -host "linux/arm64 host 2" under plain heavy.sh ran 64 tasks on the
+// Mac): a -host label naming another OS or arch than the one stdproven
+// runs on is refused, naming stdproven-offload.sh; the same system, no
+// label, or a label with no OS/ARCH first word runs.
+func TestHostRunsHere(t *testing.T) {
+	for _, c := range []struct {
+		args       []string
+		goos, arch string
+		refuse     bool
+	}{
+		{[]string{"-host", "linux/arm64 host 2", "-minutes", "5", "m"}, "darwin", "arm64", true},
+		{[]string{"-host=linux/arm64 host 3", "m"}, "darwin", "arm64", true},
+		{[]string{"--host", "linux/amd64", "m"}, "linux", "arm64", true},
+		{[]string{"-host", "linux/arm64 host 2", "m"}, "linux", "arm64", false},
+		{[]string{"-host", "darwin/arm64 Mac Studio", "m"}, "darwin", "arm64", false},
+		{[]string{"-host", "linux", "m"}, "linux", "arm64", false},
+		{[]string{"m"}, "darwin", "arm64", false},
+		{[]string{"-host", "the lab box", "m"}, "darwin", "arm64", false},
+		{[]string{"m", "--", "-host", "linux/arm64"}, "darwin", "arm64", false},
+	} {
+		err := hostRunsHere("stress", c.args, c.goos, c.arch)
+		if (err != nil) != c.refuse {
+			t.Errorf("%v on %s/%s: err %v, want refused %v", c.args, c.goos, c.arch, err, c.refuse)
+			continue
+		}
+		if err != nil && !strings.Contains(err.Error(), "stdproven-offload.sh WORKTREE NAME -- stress") {
+			t.Errorf("%v: the refusal does not name stdproven-offload.sh: %v", c.args, err)
+		}
+	}
+}

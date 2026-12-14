@@ -1451,7 +1451,9 @@ the module (scripts/stdproven harnesses) with fresh seeds until 1,000,000
 cases per backend or 8 hours, and writes `fuzz.md`; a seed whose test program the host killed before it checked a case (`signal: killed; 0 passed, 0 failed`) runs once more, logged in `fuzz.md`, and a mismatch or a second kill fails the run (2026-11-15). Long runs go to host 2
 outside the lane: `~/xo-lead/agents/stdproven-offload.sh WORKTREE NAME --
 fuzz -host "linux/arm64 host 2" MODULE` (run it from a commit on main, so
-the evidence names one). A failing run's error shows the last 20000 bytes
+the evidence names one). stdproven refuses a `-host` label whose OS/ARCH is not the one it
+runs on (task #2176, 2026-12-14: a `-host "linux/arm64 host 2"` stress
+run under plain heavy.sh ran on the Mac) and names stdproven-offload.sh. A failing run's error shows the last 20000 bytes
 of its output; the whole output (a goroutine dump, say) is written to
 `~/xo-lead/stdproven-out/NAME/LABEL.txt` and the log names the path
 ("the whole output of a failing run: ...", task #2043; a local
@@ -2851,6 +2853,12 @@ lead's exception). Last verified: 2026-12-12
     ~/xo-lead/runaway-ok.txt (the owner's AI programs, #1071's list) and
     everything of a job run with HEAVY_KEEP_GROUP=1; the job log names
     what was kept and what was stopped. Last verified: 2026-12-02.
+  - Orphans (task #2176, 2026-12-14: a heavy.sh run killed outright left
+    its go run and a 64-task stdproven binary running under launchd, Mac
+    load 71 for 25 minutes): when a running client's connection ends with
+    no exit and heavy.sh's PID is gone within 10 s, heavyd stops the job's
+    process group and tree (TERM, then KILL); heavyd.log says "client and
+    heavy.sh pid N gone with the job running". A live heavy.sh keeps it.
   - `xw std [MODULE] [--since 14d]`: std maturity over time (decision
     0461's axes): each axis's Proven/Solid/Early counts then and now, the
     marks that moved up or DOWN, new modules, the timeline; MODULE gives
