@@ -1,0 +1,214 @@
+// RV64C (decision 0645 stage 4, task #2219): the 16 bit form of a 32 bit
+// RV64GC instruction word, as llvm-mc with +c picks it (its CompressPat
+// table, commuted operands included), for the instructions whose bits
+// are final when they are encoded: no label, no relocation. Branches and
+// jumps to labels keep their 4 byte forms (their sizes would depend on
+// the code between them and their labels). Checked against llvm-mc over
+// every operand edge in testdata/riscv64/rvc.txt.
+
+/// v's low n bits as a signed number.
+fn rvc_sext(v: Int, n: Int) -> Int {
+  let m = v & ((1 << n) - 1)
+  if (m >> (n - 1)) != 0 { m - (1 << n) } else { m }
+}
+
+/// Whether register r is one of x8 to x15, the 3 bit fields' registers.
+fn rvc_p(r: Int) -> Bool { r >= 8 && r <= 15 }
+
+/// Whether v fits a signed 6 bit immediate.
+fn rvc_i6(v: Int) -> Bool { v >= -32 && v <= 31 }
+
+/// A CI form: funct3, bit 12 = imm[5], rd at 11:7, imm[4:0] at 6:2.
+fn rvc_ci(f3: Int, rd: Int, imm: Int, op: Int) -> Int {
+  (f3 << 13) | (((imm >> 5) & 1) << 12) | (rd << 7) | ((imm & 31) << 2) | op
+}
+
+/// The CB form of c.srli, c.srai, c.andi: funct2 at 11:10, rd' at 9:7.
+fn rvc_cb(f2: Int, rd: Int, imm: Int) -> Int {
+  (4 << 13) | (((imm >> 5) & 1) << 12) | (f2 << 10) | ((rd - 8) << 7) | ((imm & 31) << 2) | 1
+}
+
+/// The CA form: c.sub, c.xor, c.or, c.and (w 0), c.subw, c.addw (w 1).
+fn rvc_ca(w: Int, f2: Int, rd: Int, rs2: Int) -> Int {
+  (4 << 13) | (w << 12) | (3 << 10) | ((rd - 8) << 7) | (f2 << 5) | ((rs2 - 8) << 2) | 1
+}
+
+/// c.lw, c.ld, c.fld (f3 2, 3, 1) and the stores c.sw, c.sd, c.fsd (6, 7,
+/// 5): r' at 4:2, base' at 9:7, the offset scaled by the width (4 or 8).
+fn rvc_cl(f3: Int, r: Int, base: Int, off: Int, w: Int) -> Int {
+  let mid = (((off >> 3) & 7) << 10) | ((base - 8) << 7) | ((r - 8) << 2)
+  if w == 4 {
+    return (f3 << 13) | mid | (((off >> 2) & 1) << 6) | (((off >> 6) & 1) << 5)
+  }
+  (f3 << 13) | mid | (((off >> 6) & 3) << 5)
+}
+
+/// The 16 bit form of the 32 bit instruction word w, or -1 when it has
+/// none (or w is not one the emitter writes without a fixup).
+pub fn rvc_compress(w: Int) -> Int {
+  let op = w & 0x7f
+  let rd = (w >> 7) & 31
+  let f3 = (w >> 12) & 7
+  let rs1 = (w >> 15) & 31
+  let rs2 = (w >> 20) & 31
+  let f7 = (w >> 25) & 0x7f
+  let ii = rvc_sext(w >> 20, 12)
+  if op == 0x13 {
+    if f3 == 0 {
+      // addi
+      if rd == 0 {
+        return if rs1 == 0 && ii == 0 { 1 } else { -1 }
+      }
+      if rs1 == 0 {
+        return if rvc_i6(ii) { rvc_ci(2, rd, ii, 1) } else { -1 }
+      }
+      if ii == 0 {
+        // mv: c.mv rd, rs1
+        return (4 << 13) | (rd << 7) | (rs1 << 2) | 2
+      }
+      if rd == rs1 && rvc_i6(ii) {
+        // c.addi, sp included (llvm-mc picks it before c.addi16sp)
+        return rvc_ci(0, rd, ii, 1)
+      }
+      if rd == 2 && rs1 == 2 {
+        if ii % 16 == 0 && ii >= -512 && ii <= 496 {
+          return (3 << 13) | (((ii >> 9) & 1) << 12) | (2 << 7) | (((ii >> 4) & 1) << 6) | (((ii >> 6) & 1) << 5) | (((ii >> 7) & 3) << 3) | (((ii >> 5) & 1) << 2) | 1
+        }
+        return -1
+      }
+      if rs1 == 2 && rvc_p(rd) && ii > 0 && ii % 4 == 0 && ii <= 1020 {
+        // c.addi4spn: nzuimm[5:4|9:6|2|3] at 12:5
+        return (((ii >> 4) & 3) << 11) | (((ii >> 6) & 15) << 7) | (((ii >> 2) & 1) << 6) | (((ii >> 3) & 1) << 5) | ((rd - 8) << 2)
+      }
+      return -1
+    }
+    let sh = (w >> 20) & 63
+    let f6 = (w >> 26) & 63
+    if f3 == 1 && f6 == 0 {
+      return if rd != 0 && rd == rs1 && sh != 0 { rvc_ci(0, rd, sh, 2) } else { -1 }
+    }
+    if f3 == 5 && (f6 == 0 || f6 == 16) {
+      return if rvc_p(rd) && rd == rs1 && sh != 0 { rvc_cb(if f6 == 0 { 0 } else { 1 }, rd, sh) } else { -1 }
+    }
+    if f3 == 7 {
+      return if rvc_p(rd) && rd == rs1 && rvc_i6(ii) { rvc_cb(2, rd, ii) } else { -1 }
+    }
+    return -1
+  }
+  if op == 0x1b && f3 == 0 {
+    // addiw (sext.w with 0); from zero it is c.li
+    if rd != 0 && rs1 == 0 && rvc_i6(ii) {
+      return rvc_ci(2, rd, ii, 1)
+    }
+    return if rd != 0 && rd == rs1 && rvc_i6(ii) { rvc_ci(1, rd, ii, 1) } else { -1 }
+  }
+  if op == 0x37 {
+    // lui: a nonzero 6 bit signed upper immediate
+    let u = rvc_sext(w >> 12, 20)
+    return if rd != 0 && rd != 2 && u != 0 && rvc_i6(u) { rvc_ci(3, rd, u, 1) } else { -1 }
+  }
+  if op == 0x33 && f3 == 0 && f7 == 0 {
+    // add: c.mv from zero, else c.add with either operand the destination
+    if rd == 0 {
+      return -1
+    }
+    if rs1 == 0 && rs2 != 0 {
+      return (4 << 13) | (rd << 7) | (rs2 << 2) | 2
+    }
+    if rs2 == 0 && rs1 != 0 {
+      return (4 << 13) | (rd << 7) | (rs1 << 2) | 2
+    }
+    if rd == rs1 && rs2 != 0 {
+      return (4 << 13) | (1 << 12) | (rd << 7) | (rs2 << 2) | 2
+    }
+    if rd == rs2 && rs1 != 0 {
+      return (4 << 13) | (1 << 12) | (rd << 7) | (rs1 << 2) | 2
+    }
+    return -1
+  }
+  if op == 0x33 || op == 0x3b {
+    // sub, xor, or, and; subw, addw: rd' with rs2' (the commutative ones
+    // either way round)
+    let w32 = if op == 0x3b { 1 } else { 0 }
+    let f2 = if op == 0x33 && f7 == 32 && f3 == 0 {
+      0
+    } else if op == 0x33 && f7 == 0 && f3 == 4 {
+      1
+    } else if op == 0x33 && f7 == 0 && f3 == 6 {
+      2
+    } else if op == 0x33 && f7 == 0 && f3 == 7 {
+      3
+    } else if op == 0x3b && f7 == 32 && f3 == 0 {
+      0
+    } else if op == 0x3b && f7 == 0 && f3 == 0 {
+      1
+    } else {
+      -1
+    }
+    if f2 < 0 || !rvc_p(rd) {
+      return -1
+    }
+    let commutes = !(f7 == 32)
+    if rd == rs1 && rvc_p(rs2) {
+      return rvc_ca(w32, f2, rd, rs2)
+    }
+    if commutes && rd == rs2 && rvc_p(rs1) {
+      return rvc_ca(w32, f2, rd, rs1)
+    }
+    return -1
+  }
+  if op == 0x03 || op == 0x07 {
+    // lw, ld; fld
+    let wd = if op == 0x03 && f3 == 2 { 4 } else if (op == 0x03 && f3 == 3) || (op == 0x07 && f3 == 3) { 8 } else { 0 }
+    if wd == 0 || ii < 0 || ii % wd != 0 {
+      return -1
+    }
+    let cf3 = if op == 0x07 { 1 } else if wd == 4 { 2 } else { 3 }
+    if rs1 == 2 {
+      if op == 0x03 && rd == 0 {
+        return -1
+      }
+      if wd == 4 {
+        return if ii <= 252 { (cf3 << 13) | (((ii >> 5) & 1) << 12) | (rd << 7) | (((ii >> 2) & 7) << 4) | (((ii >> 6) & 3) << 2) | 2 } else { -1 }
+      }
+      return if ii <= 504 { (cf3 << 13) | (((ii >> 5) & 1) << 12) | (rd << 7) | (((ii >> 3) & 3) << 5) | (((ii >> 6) & 7) << 2) | 2 } else { -1 }
+    }
+    if rvc_p(rd) && rvc_p(rs1) && ii <= (if wd == 4 { 124 } else { 248 }) {
+      return rvc_cl(cf3, rd, rs1, ii, wd)
+    }
+    return -1
+  }
+  if op == 0x23 || op == 0x27 {
+    // sw, sd; fsd
+    let si = rvc_sext(((w >> 25) << 5) | ((w >> 7) & 31), 12)
+    let wd = if op == 0x23 && f3 == 2 { 4 } else if (op == 0x23 && f3 == 3) || (op == 0x27 && f3 == 3) { 8 } else { 0 }
+    if wd == 0 || si < 0 || si % wd != 0 {
+      return -1
+    }
+    let cf3 = if op == 0x27 { 5 } else if wd == 4 { 6 } else { 7 }
+    if rs1 == 2 {
+      if wd == 4 {
+        return if si <= 252 { (cf3 << 13) | (((si >> 2) & 15) << 9) | (((si >> 6) & 3) << 7) | (rs2 << 2) | 2 } else { -1 }
+      }
+      return if si <= 504 { (cf3 << 13) | (((si >> 3) & 7) << 10) | (((si >> 6) & 7) << 7) | (rs2 << 2) | 2 } else { -1 }
+    }
+    if rvc_p(rs2) && rvc_p(rs1) && si <= (if wd == 4 { 124 } else { 248 }) {
+      return rvc_cl(cf3, rs2, rs1, si, wd)
+    }
+    return -1
+  }
+  if op == 0x67 && f3 == 0 && ii == 0 && rs1 != 0 {
+    // jalr: c.jr (rd zero), c.jalr (rd ra)
+    if rd == 0 {
+      return (4 << 13) | (rs1 << 7) | 2
+    }
+    if rd == 1 {
+      return (4 << 13) | (1 << 12) | (rs1 << 7) | 2
+    }
+    return -1
+  }
+  if w == 0x00100073 {
+    return 0x9002
+  }
+  -1
+}

@@ -421,7 +421,7 @@ fn (var a: Asm) elf_reloc(si: Int, off: Int, typ: Int, sym: Int, addend: Int) {
 fn (var a: Asm) elf_apply_fixes() {
   for f in a.fixes {
     let s = a.syms[f.sym]
-    let pc = f.at * 4
+    let pc = a.word_pc(f.sect, f.at)
     var w = a.sects[f.sect].words[f.at]
     if f.kind == FX_DIFF32 {
       match a.rel_value(f.sym, f.sym2, 0) {
@@ -824,6 +824,28 @@ fn (var a: Asm) write_elf() -> Bytes {
         for w in s.words {
           o.u8(w)
         }
+      } else if s.code && a.rv64 {
+        for (i, w) in s.words.indexed() {
+          if s.wsz[i] < 0 {
+            // an alignment pad: c.nop to a 4 byte boundary, then nops
+            var n = (if i + 1 < s.words.len() { s.woff[i + 1] } else { s.blen }) - s.woff[i]
+            if n % 4 == 2 {
+              o.u16(RVC_NOP)
+              n -= 2
+            }
+            while n > 0 {
+              o.u32(RV_NOP)
+              n -= 4
+            }
+          } else if s.wsz[i] == 2 {
+            o.u16(w)
+          } else if s.wsz[i] == 8 {
+            o.u32(w)
+            o.u32(s.w2.get(i) ?? 0)
+          } else {
+            o.u32(w)
+          }
+        }
       } else if s.code {
         for w in s.words {
           o.u32(w)
@@ -924,13 +946,13 @@ fn (var a: Asm) write_elf() -> Bytes {
   hd.zeros(8)
   // ET_REL, EM_AARCH64 (EM_X86_64)
   hd.u16(1)
-  // EM_RISCV (243), e_flags EF_RISCV_FLOAT_ABI_DOUBLE (LP64D, no RVC)
+  // EM_RISCV (243), e_flags EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE
   hd.u16(if a.amd64 { 62 } else if a.rv64 { 243 } else { 183 })
   hd.u32(1)
   hd.u64(0)
   hd.u64(0)
   hd.u64(shoff)
-  hd.u32(if a.rv64 { 4 } else { 0 })
+  hd.u32(if a.rv64 { 5 } else { 0 })
   hd.u16(64)
   hd.u16(0)
   hd.u16(0)

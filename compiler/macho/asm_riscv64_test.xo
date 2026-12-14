@@ -66,9 +66,9 @@ test "a riscv64 object: EM_RISCV, LP64D, local branches resolved, the rest reloc
     Ok(x) => x
     Err(e) => fault(e)
   }
-  // e_machine 243, e_flags EF_RISCV_FLOAT_ABI_DOUBLE
+  // e_machine 243, e_flags EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE
   expect(Int(o[18]) + Int(o[19]) * 256) == 243
-  expect(Int(o[48])) == 4
+  expect(Int(o[48])) == 5
   var a = Asm{elf: true, rv64: true}
   a.parse(RV_HELLO.bytes())
   a.finish()
@@ -79,11 +79,18 @@ test "a riscv64 object: EM_RISCV, LP64D, local branches resolved, the rest reloc
       text = i
     }
   }
-  let w = a.sects[text].words
-  expect(w.len()) == 12
-  // beq a0, zero, +8 and j -0 (a jump to itself)
-  expect(w[6]) == 0x00050463
-  expect(w[11]) == 0x0000006f
+  // the instructions, without the alignment pads (wsz < 0)
+  var w: List[Int] = []
+  for (i, x) in a.sects[text].words.indexed() {
+    if a.sects[text].wsz[i] > 0 {
+      w.push(x)
+    }
+  }
+  // the call to puts (outside the object) is one entry, its auipc and jalr
+  expect(w.len()) == 11
+  // c.beqz a0, +4 (over a c.li) and c.j -0 (a jump to itself), as clang
+  expect(w[5]) == 0xc111
+  expect(w[10]) == 0xa001
   var typs: List[Int] = []
   for r in a.sects[text].relocs {
     typs.push(r.typ)
@@ -195,14 +202,16 @@ helper:
 	.size	helper, .-helper
 "#
 
-// decision 0645 stage 1's object oracle: clang (LLVM 23.1.3, `clang
+// decision 0645's object oracle: clang (Homebrew LLVM 23.1.7, `clang
 // --no-default-config -c --target=riscv64-linux-gnu
-// -march=rv64imafd_zicsr_zifencei -mabi=lp64d -mno-relax`) assembles each
-// source to these bytes, and so does Xo. The SHA-256 of clang's object
-// (host 2, 2026-11-15, notes rv/cmp2-remote.sh; re-record after an
-// intended change: XO_RV_OUT writes the .s and .o files beside each other)
+// -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mno-relax`, RVC since
+// stage 4, task #2219) assembles each source to these bytes, and so does
+// Xo, but RV_STATIC_HELLO and RV_TWO_FN: their calls to a function of
+// their own section are a jal (task #2219), where clang -mno-relax writes auipc and jalr and
+// leaves the jal to the linker's relaxation. Re-record after an
+// intended change: XO_RV_OUT writes the .s and .o files beside each other.
 test "riscv64 objects are clang's, byte for byte" {
-  for (src, want) in [(RV_HELLO, "ad1c5f808c719c6f2854f743fa03b5c373f04921a5e2e4702065d046714434bf"), (RV_STATIC_HELLO, "592709145b751588e799d635c77280bf6909115d7f45576c05f43d40482ae336"), (RV_DYN_HELLO, "19103fb3d8350ebe5b46ecb70663dc63b90f20fc1535f39ab82f5992c6200446"), (RV_TWO_FN, "92b8aa6f38eecdeaa2a2eb9a56e7d48721bdb42374af8fe1cb3794a5bb55976a")] {
+  for (src, want) in [(RV_HELLO, "34c78d250c7c6a5bf999ed28e3ab20ad04168effe094bffe78a08aa561d74b39"), (RV_STATIC_HELLO, "05e9b6c64d73f6cfdf44a5f446058e79e51866183f849d4270c458994f4387ba"), (RV_DYN_HELLO, "ff25cfdaafa01b58de1939d2f47d68b779f48c225cd2af535cafd9c0335d43ce"), (RV_TWO_FN, "9f002f9ffb47151ff468145c979c04b00a7ca25cada89a573a0881e5e9628e8e")] {
     let o = match assemble_elf_rv64(src.bytes()) {
       Ok(x) => x
       Err(e) => fault(e)
@@ -235,10 +244,10 @@ fn rv_link(src: Str, static: Bool) -> Bytes {
 test "riscv64 programs link: EM_RISCV executables, static and with glibc" {
   for (src, static) in [(RV_STATIC_HELLO, true), (RV_DYN_HELLO, false)] {
     let exe = rv_link(src, static)
-    // ET_EXEC, EM_RISCV, LP64D
+    // ET_EXEC, EM_RISCV, RVC and LP64D
     expect(Int(exe[16])) == 2
     expect(Int(exe[18]) + Int(exe[19]) * 256) == 243
-    expect(Int(exe[48])) == 4
+    expect(Int(exe[48])) == 5
   }
   let dynx = rv_link(RV_DYN_HELLO, false)
   expect(rv_has(dynx, "/lib/ld-linux-riscv64-lp64d.so.1")) == true
@@ -382,8 +391,8 @@ test "riscv64 links an ADD32 and SUB32 pair as the difference of their labels" {
     }
   }
   expect(at > 0) == true
-  // .Ly - .Lx (one nop) in the first word, the rest untouched
-  expect(rd32(exe, at - 16)) == 4
+  // .Ly - .Lx (one c.nop, RVC) in the first word, the rest untouched
+  expect(rd32(exe, at - 16)) == 2
   expect(rd32(exe, at - 12)) == 0
   expect(rd64(exe, at - 8)) == 0
 }
@@ -469,7 +478,8 @@ test "a riscv64 branch past 4 KiB is relaxed to the inverted branch over a jal" 
   var src = StrBuilder.new()
   src.write("\t.text\nf:\n\tbeq a0, a1, far\n")
   for _ in 0..1100 {
-    src.write("\tnop\n")
+    // 4 bytes each: add of three registers has no RVC form
+    src.write("\tadd a0, a1, a2\n")
   }
   src.write("far:\n\tret\n")
   let relaxed = rv_relax(src.freeze().bytes(), [3], 0)
@@ -481,7 +491,7 @@ test "a riscv64 branch past 4 KiB is relaxed to the inverted branch over a jal" 
   var s2 = StrBuilder.new()
   s2.write("\t.text\nf:\n\tbeq a0, a1, far\n")
   for _ in 0..1100 {
-    s2.write("\tnop\n")
+    s2.write("\tadd a0, a1, a2\n")
   }
   s2.write("far:\n\tret\n")
   match assemble_elf_rv64(s2.freeze().bytes()) {
@@ -497,7 +507,7 @@ test "a riscv64 jump past 1 MiB is relaxed to auipc and jalr" {
     var b = StrBuilder.new()
     b.write("\t.text\nf:\n\t${m} far\n")
     for _ in 0..262200 {
-      b.write("\tnop\n")
+      b.write("\tadd a0, a1, a2\n")
     }
     b.write("far:\n\tret\n")
     let src = b.freeze()
@@ -559,4 +569,70 @@ test "the riscv64 start code ends with a newline" {
     Ok(_) => {}
     Err(e) => fault("assemble: ${e}")
   }
+}
+
+// RV64C stage 4b (task #2219): beqz, bnez and j to a label are 16 bits
+// while the label is in c.beqz's 256 bytes (c.j's 2 KiB), else 4 bytes,
+// sized by assemble_elf_rv64's rounds
+fn rv_text_words(src: Str) -> List[Int] {
+  let o = match assemble_elf_rv64(src.bytes()) {
+    Ok(x) => x
+    Err(e) => fault(e)
+  }
+  // .text first, after the 64 byte header: its first halfwords
+  var hs: List[Int] = []
+  for i in 0..2 {
+    hs.push(Int(o[64 + 2 * i]) + Int(o[65 + 2 * i]) * 256)
+  }
+  hs
+}
+
+test "a riscv64 beqz or j to a label out of 16 bit range is written in 4 bytes" {
+  for (n, short) in [(60, true), (70, false)] {
+    // n 4 byte fillers: 240 bytes reach, 280 do not
+    var b = StrBuilder.new()
+    b.write("\t.text\nf:\n\tbeqz a0, far\n")
+    for _ in 0..n {
+      b.write("\tadd a0, a1, a2\n")
+    }
+    b.write("far:\n\tret\n")
+    let h = rv_text_words(b.freeze())
+    // c.beqz has op 01, funct3 110; beq's low halfword ends 0x63
+    expect("${n} ${(h[0] & 3) == 1 && (h[0] >> 13) == 6}") == "${n} ${short}"
+    expect("${n} ${(h[0] & 0x7f) == 0x63}") == "${n} ${!short}"
+  }
+  for (n, short) in [(500, true), (520, false)] {
+    var b = StrBuilder.new()
+    b.write("\t.text\nf:\n\tj far\n")
+    for _ in 0..n {
+      b.write("\tadd a0, a1, a2\n")
+    }
+    b.write("far:\n\tret\n")
+    let h = rv_text_words(b.freeze())
+    expect("${n} ${(h[0] & 3) == 1 && (h[0] >> 13) == 5}") == "${n} ${short}"
+  }
+  // a short branch to a label in another section is 4 bytes: no
+  // relocation is written for a 16 bit one
+  let h = rv_text_words("\t.text\nf:\n\tj g\n\t.section .text.g,\"ax\",@progbits\ng:\n\tret\n")
+  expect(h[0] & 0x7f) == 0x6f
+}
+
+// a call or tail to a function of its own section within 1 MiB is one
+// jal (global or not: riscv64 builds no shared objects); to a function
+// elsewhere, or past 1 MiB, auipc and jalr (task #2219)
+test "a riscv64 call is a jal in reach of its own section, else auipc and jalr" {
+  let near = rv_text_words("\t.text\n\t.globl f\nf:\n\tcall g\n\ttail g\n\t.globl g\ng:\n\tret\n")
+  // jal ra, +8 (over the tail) then jal x0, +4
+  expect(near[0] + near[1] * 65536) == 0x008000ef
+  let far = rv_text_words("\t.text\nf:\n\tcall puts\n\tret\n")
+  // auipc ra, 0 (relocated)
+  expect((far[0] + far[1] * 65536) & 0xfff) == 0x097
+  var b = StrBuilder.new()
+  b.write("\t.text\nf:\n\tcall g\n")
+  for _ in 0..262200 {
+    b.write("\tadd a0, a1, a2\n")
+  }
+  b.write("g:\n\tret\n")
+  let past = rv_text_words(b.freeze())
+  expect((past[0] + past[1] * 65536) & 0xfff) == 0x097
 }

@@ -23,6 +23,19 @@ const FX_RV_TPREL_LO_I = 48
 const FX_RV_TPREL_LO_S = 49
 /// `add rd, rs, tp, %tprel_add(sym)`: no bits, a relocation only
 const FX_RV_TPREL_ADD = 50
+/// RV64C (stage 4b): c.beqz or c.bnez, and c.j, to a label of their own
+/// section (never relocated: out of range or elsewhere they are written
+/// in 4 bytes)
+const FX_RVC_B = 51
+const FX_RVC_J = 52
+/// a call or tail to a function: jal while its target is in its own
+/// section and in jal's 1 MiB, else auipc and jalr (FX_RV_CALL), sized by
+/// rv_layout
+const FX_RV_JCALL = 53
+
+/// nop (addi zero, zero, 0) and c.nop: riscv64's alignment padding
+const RV_NOP = 0x00000013
+const RVC_NOP = 0x0001
 
 /// ELF relocation types (the RISC-V psABI).
 const R_RISCV_32 = 1

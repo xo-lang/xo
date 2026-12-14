@@ -148,6 +148,17 @@ struct Sect {
   /// log2 alignment
   align: Int = 0
   words: List[Int] = []
+  /// riscv64 (RV64C, decision 0645 stage 4): each word's size (2 or 4;
+  /// -p for an alignment pad to 2^p bytes, sized by rv_layout), its
+  /// byte offset and the section's bytes (rv_layout's), and the 4 byte
+  /// form of each 16 bit branch or jump to a label, by word
+  woff: List[Int] = []
+  wsz: List[Int] = []
+  blen: Int = 0
+  wlong: Map[Int, Int] = {}
+  /// riscv64: the second word of an 8 byte entry (a call rv_layout made
+  /// auipc and jalr), by word
+  w2: Map[Int, Int] = {}
   /// ARM64 COFF: the offset labels' symbols (coff_a64_labels)
   labels: List[Int] = []
   items: List[Item] = []
@@ -282,6 +293,10 @@ pub struct Asm {
   /// riscv64: the lines of conditional branches past 4 KiB of their
   /// label, which assemble_elf_rv64 relaxes and assembles again
   rv_far: List[Int] = []
+  /// riscv64 (RV64C, stage 4b): until rv_layout, code offsets are a
+  /// word's index times 4 (the words' sizes are not final); after it,
+  /// bytes
+  rv_laid: Bool = false
   /// riscv64: whether the first $x (named with the ISA, as LLVM's) is
   /// written
   rv_isa_mapped: Bool = false
@@ -313,7 +328,27 @@ pub struct Asm {
 /// The bytes of code in section si so far: 4 a word, or the bytes of an
 /// x86-64 section.
 fn (a: Asm) code_len(si: Int) -> Int {
-  if a.amd64 { a.sects[si].words.len() } else { a.sects[si].words.len() * 4 }
+  if a.amd64 {
+    a.sects[si].words.len()
+  } else if a.rv64 && a.rv_laid {
+    a.sects[si].blen
+  } else {
+    a.sects[si].words.len() * 4
+  }
+}
+
+/// The byte offset of code word at of section si.
+fn (a: Asm) word_pc(si: Int, at: Int) -> Int {
+  if a.rv64 { a.sects[si].woff[at] } else { at * 4 }
+}
+
+/// Appends code word w of n bytes (riscv64: 2 or 4) to the current
+/// section.
+fn (var a: Asm) push_word(w: Int, n: Int) {
+  if a.rv64 {
+    a.sects[a.cur].wsz.push(n)
+  }
+  a.sects[a.cur].words.push(w)
 }
 
 /// assemble: the Mach-O object of src, or the first error as
@@ -868,8 +903,15 @@ fn (var a: Asm) directive(l: Bytes) {
     if a.sects[a.cur].code && a.amd64 {
       a.x86_pad(p)
     } else if a.sects[a.cur].code {
-      while a.sects[a.cur].words.len() * 4 % pow2(p) != 0 {
-        a.sects[a.cur].words.push(NOP)
+      if a.rv64 {
+        // a pad rv_layout sizes once the words' sizes are final
+        if p >= 2 {
+          a.push_word(0, -p)
+        }
+        return
+      }
+      while a.code_len(a.cur) % pow2(p) != 0 {
+        a.push_word(NOP, 4)
       }
     } else {
       a.push_item(a.cur, Item.Align(p))
@@ -897,7 +939,7 @@ fn (var a: Asm) directive(l: Bytes) {
     let (x, y, k) = a.expr(rest)
     a.register_expr(x, y)
     if x < 0 && y < 0 {
-      a.sects[a.cur].words.push(k & 0xffffffff)
+      a.push_word(k & 0xffffffff, 4)
       return
     }
     if y < 0 || k != 0 {
@@ -905,7 +947,7 @@ fn (var a: Asm) directive(l: Bytes) {
       return
     }
     a.fixes.push(Fix{sect: a.cur, at: a.sects[a.cur].words.len(), kind: FX_DIFF32, sym: x, sym2: y, line: a.line})
-    a.sects[a.cur].words.push(0)
+    a.push_word(0, 4)
     return
   }
   if a.sects[a.cur].code {
@@ -1179,6 +1221,12 @@ fn (var a: Asm) finish() {
     a.coff_weak_section()
   }
   a.flush_pend()
+  if a.rv64 {
+    a.rv_layout()
+    if !a.err.is_empty() {
+      return
+    }
+  }
   if a.amd64 && a.xjpad {
     // the padding counts offsets from the section start, so the linker
     // keeps it on a 32 byte boundary (decision 0398)

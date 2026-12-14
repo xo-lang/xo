@@ -2655,8 +2655,8 @@ fn (var l: ELinker) write() -> Bytes {
   o.u64(entry)
   o.u64(64)
   o.u64(shoff)
-  // riscv64: EF_RISCV_FLOAT_ABI_DOUBLE
-  o.u32(if l.rv64 { 4 } else { 0 })
+  // riscv64: EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE
+  o.u32(if l.rv64 { 5 } else { 0 })
   o.u16(64)
   o.u16(56)
   o.u16(l.phnum)

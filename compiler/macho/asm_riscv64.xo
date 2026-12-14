@@ -13,6 +13,7 @@ pub fn assemble_elf_rv64(src0: Bytes) -> Result[Bytes, Str] {
   // a conditional branch past 4 KiB of its label becomes the inverted
   // branch over a jal, as LLVM's assembler relaxes it (RISCVAsmBackend
   // relaxInstruction); each round only grows the code, so the rounds end
+  // (16 bit branches out of range grow in rv_layout, with no round)
   for round in 0..64 {
     var a = Asm{elf: true, rv64: true}
     a.parse(src)
@@ -132,13 +133,168 @@ fn (var a: Asm) rv_instruction(l: Bytes) {
   if !e.ok {
     return a.bad(m, ops)
   }
+  if (m == "call" || m == "tail") && e.fx == FX_RV_CALL && e.words.len() == 2 {
+    // a call: jal (ra, or x0 for tail) until rv_layout finds its target
+    // out of reach or outside the section, then auipc and jalr
+    let at = a.sects[a.cur].words.len()
+    a.sects[a.cur].wlong[at] = e.words[0]
+    a.sects[a.cur].w2[at] = e.words[1]
+    a.word_fix(((if m == "call" { 1 } else { 0 }) << 7) | 0x6f, FX_RV_JCALL, e.name)
+    return
+  }
+  if e.words.len() == 1 {
+    // a branch or jump to a label: its 16 bit form, which rv_layout
+    // makes the 4 byte one when out of range (stage 4b)
+    let w = e.words[0]
+    let rs1 = (w >> 15) & 31
+    if e.fx == FX_RV_B && (w & 0x7f) == 0x63 && ((w >> 12) & 7) <= 1 && ((w >> 20) & 31) == 0 && rs1 >= 8 && rs1 <= 15 {
+      // beqz, bnez (beq or bne with zero): c.beqz, c.bnez
+      let c = ((6 + ((w >> 12) & 1)) << 13) | ((rs1 - 8) << 7) | 1
+      a.sects[a.cur].wlong[a.sects[a.cur].words.len()] = w
+      a.fix16(c, FX_RVC_B, e.name)
+      return
+    }
+    if e.fx == FX_RV_J && (w & 0xfff) == 0x06f {
+      // j (jal zero): c.j
+      a.sects[a.cur].wlong[a.sects[a.cur].words.len()] = w
+      a.fix16((5 << 13) | 1, FX_RVC_J, e.name)
+      return
+    }
+  }
   for (i, w) in e.words.indexed() {
     if i == 0 && e.fx >= 0 {
       a.word_fix(w, e.fx, e.name)
-    } else {
+    } else if e.fx >= 0 {
+      // the rest of a fixed up sequence (a call's jalr) is patched
       a.word(w)
+    } else {
+      let c = rvc_compress(w)
+      if c >= 0 {
+        a.push_word(c, 2)
+      } else {
+        a.word(w)
+      }
     }
   }
+}
+
+/// A 16 bit word with a label fixup (c.beqz, c.bnez, c.j).
+fn (var a: Asm) fix16(w: Int, kind: Int, name: Bytes) {
+  let s = a.label_sym(name)
+  a.register(s)
+  a.fixes.push(Fix{sect: a.cur, at: a.sects[a.cur].words.len(), kind: kind, sym: s, line: a.line})
+  a.push_word(w, 2)
+}
+
+/// Whether a 16 bit branch (FX_RVC_B) or jump (FX_RVC_J) reaches d bytes.
+fn rvc_reach(kind: Int, d: Int) -> Bool {
+  if d % 2 != 0 {
+    return false
+  }
+  if kind == FX_RVC_B { d >= -256 && d <= 254 } else { d >= -2048 && d <= 2046 }
+}
+
+/// The byte offset of word idx of code section si (its end past the
+/// last word), by the offsets rv_offsets set.
+fn (a: Asm) rv_at(si: Int, idx: Int) -> Int {
+  if idx >= a.sects[si].woff.len() { a.sects[si].blen } else { a.sects[si].woff[idx] }
+}
+
+/// Each code word's byte offset from the words' sizes, alignment pads
+/// sized to their boundaries.
+fn (var a: Asm) rv_offsets() {
+  for si in 0..a.sects.len() {
+    if !a.sects[si].code {
+      continue
+    }
+    var off = 0
+    var woff: List[Int] = []
+    for n in a.sects[si].wsz {
+      woff.push(off)
+      if n < 0 {
+        let al = pow2(-n)
+        off += (al - off % al) % al
+      } else {
+        off += n
+      }
+    }
+    a.sects[si].woff = woff
+    a.sects[si].blen = off
+  }
+}
+
+/// The code layout (RV64C, stage 4b): every 16 bit branch or jump to a
+/// label starts short; one out of range, or to a label outside its
+/// section, becomes its 4 byte form, until none grows (growing only
+/// lengthens distances, so this ends); then the offsets recorded while
+/// parsing (word index times 4) become bytes: symbols, their sizes, the
+/// frames and their CFI rows.
+fn (var a: Asm) rv_layout() {
+  var changed = true
+  while changed {
+    changed = false
+    a.rv_offsets()
+    for k in 0..a.fixes.len() {
+      let f = a.fixes[k]
+      if f.kind == FX_RV_JCALL {
+        // a function of this section, global or not (riscv64 builds no
+        // shared objects, so nothing preempts it), within jal's reach
+        let s = a.syms[f.sym]
+        if s.sect == f.sect && !s.weak {
+          let d = a.rv_at(s.sect, s.off / 4) - a.sects[f.sect].woff[f.at]
+          if d % 2 == 0 && d >= -1048576 && d < 1048576 {
+            continue
+          }
+        }
+        a.sects[f.sect].words[f.at] = a.sects[f.sect].wlong.get(f.at) ?? 0
+        a.sects[f.sect].wsz[f.at] = 8
+        a.fixes[k].kind = FX_RV_CALL
+        changed = true
+        continue
+      }
+      if f.kind != FX_RVC_B && f.kind != FX_RVC_J {
+        continue
+      }
+      let s = a.syms[f.sym]
+      let local = s.sect == f.sect && !s.weak && !s.global
+      if local && rvc_reach(f.kind, a.rv_at(s.sect, s.off / 4) - a.sects[f.sect].woff[f.at]) {
+        continue
+      }
+      a.sects[f.sect].words[f.at] = a.sects[f.sect].wlong.get(f.at) ?? 0
+      a.sects[f.sect].wsz[f.at] = 4
+      a.fixes[k].kind = if f.kind == FX_RVC_B { FX_RV_B } else { FX_RV_J }
+      changed = true
+    }
+  }
+  for i in 0..a.syms.len() {
+    let s = a.syms[i]
+    if s.sect >= 0 && a.sects[s.sect].code {
+      let o = a.rv_at(s.sect, s.off / 4)
+      if s.size > 0 {
+        a.syms[i].size = a.rv_at(s.sect, (s.off + s.size) / 4) - o
+      }
+      a.syms[i].off = o
+    }
+  }
+  for i in 0..a.frames.len() {
+    let si = a.frames[i].sect
+    a.frames[i].start = a.rv_at(si, a.frames[i].start / 4)
+    a.frames[i].end = a.rv_at(si, a.frames[i].end / 4)
+    for j in 0..a.frames[i].insts.len() {
+      a.frames[i].insts[j].at = a.rv_at(si, a.frames[i].insts[j].at / 4)
+    }
+  }
+  a.rv_laid = true
+}
+
+/// c.beqz and c.bnez's offset bits: [8|4:3] at 12:10, [7:6|2:1|5] at 6:2.
+fn rvc_b_imm(d: Int) -> Int {
+  (((d >> 8) & 1) << 12) | (((d >> 3) & 3) << 10) | (((d >> 6) & 3) << 5) | (((d >> 1) & 3) << 3) | (((d >> 5) & 1) << 2)
+}
+
+/// c.j's offset bits: [11|4|9:8|10|6|7|3:1|5] at 12:2.
+fn rvc_j_imm(d: Int) -> Int {
+  (((d >> 11) & 1) << 12) | (((d >> 4) & 1) << 11) | (((d >> 8) & 3) << 9) | (((d >> 10) & 1) << 8) | (((d >> 6) & 1) << 7) | (((d >> 7) & 1) << 6) | (((d >> 1) & 7) << 3) | (((d >> 5) & 1) << 2)
 }
 
 /// The DWARF register number of a riscv64 .cfi_ operand: x0 to x31 (or
@@ -189,9 +345,26 @@ fn rv_reloc_type(k: Int) -> Int {
 /// own section resolved, the rest relocated. False after an error.
 fn (var a: Asm) rv_elf_fix(f: Fix) -> Bool {
   let s = a.syms[f.sym]
-  let pc = f.at * 4
+  let pc = a.word_pc(f.sect, f.at)
   let w = a.sects[f.sect].words[f.at]
   let local = s.sect == f.sect && !s.weak && !s.global
+  if f.kind == FX_RV_JCALL {
+    // rv_layout kept it a jal only in reach of its section's target
+    a.sects[f.sect].words[f.at] = w | rv_j_imm(s.off - pc)
+    return true
+  }
+  if f.kind == FX_RVC_B || f.kind == FX_RVC_J {
+    // a 16 bit branch or jump: resolved in range, else written in 4
+    // bytes by the next round
+    let d = s.off - pc
+    if !local || !rvc_reach(f.kind, d) {
+      // rv_layout grew every one out of range
+      a.err = "line ${f.line}: a 16 bit branch out of range"
+      return false
+    }
+    a.sects[f.sect].words[f.at] = w | (if f.kind == FX_RVC_B { rvc_b_imm(d) } else { rvc_j_imm(d) })
+    return true
+  }
   if local && (f.kind == FX_RV_B || f.kind == FX_RV_J) {
     let d = s.off - pc
     if f.kind == FX_RV_B {
@@ -224,7 +397,12 @@ fn (var a: Asm) rv_elf_fix(f: Fix) -> Bool {
     // patched, no relocation, as llvm-mc does without relaxation
     let (hi, lo) = rv_split(s.off - pc)
     a.sects[f.sect].words[f.at] = w | (hi << 12)
-    a.sects[f.sect].words[f.at + 1] = a.sects[f.sect].words[f.at + 1] | rv_i_imm(lo)
+    if a.sects[f.sect].wsz[f.at] == 8 {
+      // a call rv_layout made long: its jalr is the entry's second word
+      a.sects[f.sect].w2[f.at] = (a.sects[f.sect].w2.get(f.at) ?? 0) | rv_i_imm(lo)
+    } else {
+      a.sects[f.sect].words[f.at + 1] = a.sects[f.sect].words[f.at + 1] | rv_i_imm(lo)
+    }
     return true
   }
   let typ = rv_reloc_type(f.kind)
@@ -241,7 +419,7 @@ fn (var a: Asm) rv_elf_fix(f: Fix) -> Bool {
 
 /// The ISA string LLVM 23 writes for rv64imafd_zicsr_zifencei (the implied
 /// extensions with it) in .riscv.attributes and the first $x.
-const RV_ARCH = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0"
+const RV_ARCH = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0"
 
 /// .riscv.attributes (SHT_RISCV_ATTRIBUTES), as LLVM writes it: format
 /// 'A', the "riscv" vendor subsection, one file attribute, Tag_RISCV_arch.

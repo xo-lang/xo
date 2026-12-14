@@ -146,7 +146,7 @@ fn label_op(b: Bytes) -> (Bytes, Str) {
 }
 
 fn (var a: Asm) word(w: Int) {
-  a.sects[a.cur].words.push(w)
+  a.push_word(w, 4)
 }
 
 /// A word with a label fixup.
@@ -154,7 +154,7 @@ fn (var a: Asm) word_fix(w: Int, kind: Int, name: Bytes) {
   let s = a.label_sym(name)
   a.register(s)
   a.fixes.push(Fix{sect: a.cur, at: a.sects[a.cur].words.len(), kind: kind, sym: s, line: a.line})
-  a.sects[a.cur].words.push(w)
+  a.push_word(w, 4)
 }
 
 fn (var a: Asm) bad(m: Str, ops: List[Bytes]) {
