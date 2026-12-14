@@ -1,5 +1,16 @@
 # std/float16 changes
 
+## 2026-12-14: perf: half_list and bf16_list narrow on each element's 32 bits (task #2171)
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #2171 (ds-2's v0.60.0 rerun: the perf row at 1.052 and 1.054 of Go on the amd64 host, bar 1.05)
+- Go reference: x448/float16 v0.8.4 f32bitsToF16bits; bench/perf/float16's bf16 twin
+- Test: "the list forms' binary32 paths give the Float forms' bits" (a sweep of the binary32 patterns and the edges); a one-off run of all 4,294,967,296 patterns matched half_bits and bf16_bits of each Float
+- Shipped in: not yet released
+
+half_list and bf16_list widened each Float32 to a Float and narrowed its 64 bit pattern; they now round the binary32's own bits, as Go does. The results are the same bits (widening a Float32 is exact).
+
 ## 2026-12-08: test: TestInf row, conversion loops cited (task #1781)
 
 - Kind: test

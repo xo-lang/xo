@@ -81,7 +81,7 @@ pub fn bf16_values(bs: List[UInt16]) -> List[Float32] {
 pub fn half_list(xs: List[Float32]) -> List[UInt16] {
   var out: List[UInt16] = List.with_capacity(xs.len())
   for x in xs {
-    out.push(half_bits(Float(x)))
+    out.push(UInt16(half_of32(Int(x.to_bits()))))
   }
   out
 }
@@ -90,9 +90,56 @@ pub fn half_list(xs: List[Float32]) -> List[UInt16] {
 pub fn bf16_list(xs: List[Float32]) -> List[UInt16] {
   var out: List[UInt16] = List.with_capacity(xs.len())
   for x in xs {
-    out.push(bf16_bits(Float(x)))
+    out.push(UInt16(bf16_of32(Int(x.to_bits()))))
   }
   out
+}
+
+// A binary32's bits (u) as the nearest binary16's, the same value
+// half_bits gives its Float (widening a Float32 is exact, so rounding once
+// from either is one result), computed on the 32 bits as Go's x448/float16
+// f32bitsToF16bits does: half_list widened each element and narrowed its
+// 64 bit pattern (bench/perf/float16 half_narrow 1.05 of Go on the amd64
+// host, task #2171).
+fn half_of32(u: Int) -> Int {
+  let sign = (u >> 16) & 32768
+  let exp = (u >> 23) & 255
+  let coef = u & 8388607
+  if exp == 255 {
+    // an infinity, or a NaN kept quiet with its top payload bits
+    return sign | 31744 | (if coef != 0 { 512 } else { 0 }) | (coef >> 13)
+  }
+  let he = exp - 112
+  if he >= 31 {
+    return sign | 31744
+  }
+  if he <= 0 {
+    // a binary16 subnormal, or zero past half the smallest
+    if 14 - he > 24 {
+      return sign
+    }
+    let c = coef | 8388608
+    let rb = 1 << (13 - he)
+    var hc = c >> (14 - he)
+    if c & rb != 0 && c & (3 * rb - 1) != 0 {
+      hc += 1
+    }
+    return sign | hc
+  }
+  // nearest even: the round bit set and a sticky bit or an odd result; a
+  // carry steps the exponent, up to the infinity
+  let out = sign | (he << 10) | (coef >> 13)
+  if coef & 4096 != 0 && coef & 12287 != 0 { out + 1 } else { out }
+}
+
+// A binary32's bits (u) as the nearest bfloat16's (bf16_bits of its
+// Float): its high half rounded to nearest even, a NaN kept quiet, as
+// bench/perf/float16's Go twin does (task #2171).
+fn bf16_of32(u: Int) -> Int {
+  if u & 2147483647 > 2139095040 {
+    return ((u >> 16) | 64) & 65535
+  }
+  ((u + 32767 + ((u >> 16) & 1)) >> 16) & 65535
 }
 
 // x rounded once to a 16 bit format with mbits fraction bits and the

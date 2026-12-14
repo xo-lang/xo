@@ -612,3 +612,24 @@ test "half_bits of an infinity is 0x7C00 or 0xFC00, as Go's TestInf" {
   expect(half_bits(Float.inf)) == UInt16(0x7C00)
   expect(half_bits(-Float.inf)) == UInt16(0xFC00)
 }
+
+test "the list forms' binary32 paths give the Float forms' bits (task #2171)" {
+  // half_list and bf16_list narrow each element on its 32 bits; widening
+  // a Float32 is exact, so each must give what half_bits and bf16_bits
+  // give its Float: a sweep of the binary32 patterns (every sign,
+  // exponent and fraction class) and the edges by name
+  var us: List[Int] = [0, 1, 8388607, 8388608, 939524096, 947912704, 947916800, 947920896, 1199566848, 1199570944, 1199575040, 1207959552, 2139095039, 2139095040, 2139095041, 2143289344, 2147483647]
+  var u = 0
+  while u < 4294967296 {
+    us.push(u)
+    u += 65521
+  }
+  for v in us.clone() {
+    us.push(v | 2147483648)
+  }
+  for v in us {
+    let x = Float(Float32.from_bits(UInt32(v)))
+    expect(half_of32(v) == Int(half_bits(x)))
+    expect(bf16_of32(v) == Int(bf16_bits(x)))
+  }
+}
