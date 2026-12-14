@@ -1192,7 +1192,7 @@ fn tm_parse(fs: List[TmF], s: Str) -> Int? {
     h = h12 % 12 + if pm { 12 } else { 0 }
   }
   let secs = tm_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - off
-  if secs <= -9223372035 || secs >= 9223372035 {
+  if secs < -9223372035 || secs > 9223372035 {
     return None
   }
   Some(secs * 1000000000 + nanos)

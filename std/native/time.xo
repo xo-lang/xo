@@ -1329,7 +1329,7 @@ fn civil_to_time(c: time.Civil) -> Time? {
     return None
   }
   let s = q * (ERA_DAYS * 86400) + (r * 86400 + s0 - floor_div(c.offset.nanos(), 1000000000))
-  if s <= MIN_TIME_SECS || s >= MAX_TIME_SECS {
+  if s < MIN_TIME_SECS || s > MAX_TIME_SECS {
     return None
   }
   match (s * 1000000000).checked_add(c.time.nanos) {
@@ -2171,7 +2171,7 @@ fn parse_secs(items: List[Item], s: Str, layout: Str, z: Zone, wide: Bool) -> (I
     let (early, late, _) = civil_instant(local, z, !wide)
     var found = false
     for c in [early, late] {
-      if !found && (wide || (c > MIN_TIME_SECS && c < MAX_TIME_SECS)) && abbr_at(z, c) == abbr {
+      if !found && (wide || (c >= MIN_TIME_SECS && c <= MAX_TIME_SECS)) && abbr_at(z, c) == abbr {
         secs = c
         found = true
       }
@@ -2197,7 +2197,7 @@ fn parse_secs(items: List[Item], s: Str, layout: Str, z: Zone, wide: Bool) -> (I
 
 fn parse_items(items: List[Item], s: Str, layout: Str, z: Zone) -> Time ! time.ParseErr {
   let (secs, nanos, local, _) = parse_secs(items, s, layout, z, false)?
-  if secs <= MIN_TIME_SECS || secs >= MAX_TIME_SECS {
+  if secs < MIN_TIME_SECS || secs > MAX_TIME_SECS {
     return perr(s, layout, 0, "${when_local(local)} is outside the range of Time (1678 to 2262)")
   }
   Ok(time_of(secs * 1000000000 + nanos))
@@ -2353,7 +2353,7 @@ fn parse_iso_fast(b: Bytes) -> Int {
     }
   }
   let secs = days_from_civil(year, month, day) * 86400 + hh * 3600 + mi * 60 + ss - off
-  if secs <= MIN_TIME_SECS || secs >= MAX_TIME_SECS {
+  if secs < MIN_TIME_SECS || secs > MAX_TIME_SECS {
     return MIN_TIME_SECS
   }
   secs
@@ -2734,7 +2734,7 @@ fn parse_stream(s: Str, layout: Str, z: Zone) -> Time ! time.ParseErr {
     let (early, late, _) = civil_instant(local, z)
     var found = false
     for c in [early, late] {
-      if !found && c > MIN_TIME_SECS && c < MAX_TIME_SECS && abbr_at(z, c) == abbr {
+      if !found && c >= MIN_TIME_SECS && c <= MAX_TIME_SECS && abbr_at(z, c) == abbr {
         secs = c
         found = true
       }
@@ -2755,7 +2755,7 @@ fn parse_stream(s: Str, layout: Str, z: Zone) -> Time ! time.ParseErr {
     }
     secs = early
   }
-  if secs <= MIN_TIME_SECS || secs >= MAX_TIME_SECS {
+  if secs < MIN_TIME_SECS || secs > MAX_TIME_SECS {
     return perr(s, layout, 0, "${when_text(year, month, day, hour, minute, second)} is outside the range of Time (1678 to 2262)")
   }
   Ok(time_of(secs * 1000000000 + nanos))

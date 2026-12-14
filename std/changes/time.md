@@ -1,5 +1,14 @@
 # std/time changes
 
+## 2026-12-14: fix: parse accepts the last instants of Time's range (task #2237)
+
+- Kind: bug fix
+- Before: a text at exactly an endpoint was refused: "1677-09-21T00:12:45Z" (also with an offset, a fraction, or a layout with no offset) was a ParseErr "outside the range of Time", and likewise "2262-04-11T23:47:15Z", though both are Int nanoseconds and Go's time.Parse reads them
+- Now: the range checks in the layout readers, the RFC 3339 in-place reader and Civil.to_time accept both endpoints, matching civil_instant's own bound; the zone abbreviation lookup includes them too; one second past either end still errors
+- Found by: task #2234's generated-layout property asking Go through internal/goref/time (the saved MIN_TIME_SECS corpus case)
+- Test: std/native/time_test.xo "parse accepts the range's last instants, as Go's time.Parse does" fails before the change and passes after it
+- Shipped in: not yet released
+
 ## 2026-12-06: fix: parse keeps the first nine fractional digits, as Go does (task #1701)
 
 - Kind: bug fix

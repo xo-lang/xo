@@ -5938,6 +5938,10 @@ fix. Letter patterns and `%` codes from other languages (`{yyyy}`,
 form (decision 0087).
 Names are English only; locales are out of scope. Parsing accepts exactly
 the layout (no guessing between formats); a two digit year is not offered.
+A parsed instant is refused (`ParseErr`) only when its whole seconds are
+outside -9223372035 to 9223372035 inclusive: both endpoints parse, as Go's
+`time.Parse` reads them, and one second past either is an error. Formatting
+is not range limited.
 
 ### 13.4 Decided points
 

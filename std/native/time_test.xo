@@ -1273,6 +1273,30 @@ test "the RFC 3339 seconds Layout parses as time.parse with its text, fast path 
   }
 }
 
+test "parse accepts the range's last instants, as Go's time.Parse does (task #2237)" {
+  let utc = time.utc()
+  let lo = -9223372035000000000
+  let hi = 9223372035000000000
+  // the RFC 3339 seconds shape takes the in-place reader (20 and 25 bytes)
+  expect(time.parse("1677-09-21T00:12:45Z", time.RFC3339, utc).or_fault("low endpoint").unix_nanos()) == lo
+  expect(time.parse("1677-09-21T00:12:45+00:00", time.RFC3339, utc).or_fault("low endpoint offset").unix_nanos()) == lo
+  expect(time.parse("2262-04-11T23:47:15Z", time.RFC3339, utc).or_fault("high endpoint").unix_nanos()) == hi
+  expect(time.parse("2262-04-11T23:47:15+00:00", time.RFC3339, utc).or_fault("high endpoint offset").unix_nanos()) == hi
+  // a fraction goes through the items reader
+  expect(time.parse("1677-09-21T00:12:45.000000000Z", time.RFC3339, utc).or_fault("low fraction").unix_nanos()) == lo
+  expect(time.parse("2262-04-11T23:47:15.999999999Z", time.RFC3339, utc).or_fault("high fraction").unix_nanos()) == hi + 999999999
+  // a layout with no offset reads the civil time as UTC
+  expect(time.parse("1677-09-21 00:12:45", time.DATE_TIME, utc).or_fault("low civil").unix_nanos()) == lo
+  expect(time.parse("2262-04-11 23:47:15", time.DATE_TIME, utc).or_fault("high civil").unix_nanos()) == hi
+  // one second past each end is still an error
+  expect(time.parse("1677-09-21T00:12:44Z", time.RFC3339, utc).is_err()) == true
+  expect(time.parse("1677-09-21T00:12:44.999999999Z", time.RFC3339, utc).is_err()) == true
+  expect(time.parse("2262-04-11T23:47:16Z", time.RFC3339, utc).is_err()) == true
+  // the fast path and the general reader agree at the ends
+  expect(ISO_SECONDS.parse("1677-09-21T00:12:45Z", utc)) == time.parse("1677-09-21T00:12:45Z", ISO_SECONDS_TEXT, utc)
+  expect(ISO_SECONDS.parse("2262-04-11T23:47:15Z", utc)) == time.parse("2262-04-11T23:47:15Z", ISO_SECONDS_TEXT, utc)
+}
+
 test "every format field and argument form" {
   // the output of the Str layout formatter before the byte buffer rewrite
   // (2,625 combinations of layouts, zones, times and nanoseconds agreed)
@@ -1479,7 +1503,7 @@ test "Date and Civil arithmetic agrees with the direct formulas wherever they do
       if civil_unix(c) != want && bad.len() < 10 {
         bad.push("unix ${y} ${m} ${dd}: ${civil_unix(c)}, want ${want}")
       }
-      let wt = if want <= MIN_TIME_SECS || want >= MAX_TIME_SECS { None } else { Some(time_of(want * 1000000000 + c.time.nanos)) }
+      let wt = if want < MIN_TIME_SECS || want > MAX_TIME_SECS { None } else { Some(time_of(want * 1000000000 + c.time.nanos)) }
       if civil_to_time(c) != wt && bad.len() < 10 {
         bad.push("to_time ${y} ${m} ${dd}")
       }
