@@ -8652,6 +8652,20 @@ fn stdio_set_read_deadline(_s: Stdio, clock: Clock, t: Time?) uses clock {
   }
 }
 
+/// Stdio.screen_mode (task #2231): llrt stdin.xo's, recorded and
+/// replayed as raw_input is.
+fn stdio_screen_mode(_s: Stdio, alt: Bool, cursor: Bool) -> Bool {
+  let fa = "[${if alt { 1 } else { 0 }},${if cursor { 1 } else { 0 }}]"
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("stdio.screen_mode", fa, "")) != 0
+  }
+  let r = stdinrt.screen_mode(alt, cursor)
+  if fxrec.keeping() {
+    fxrec.add("stdio.screen_mode", fa, if r { "1" } else { "0" }, "")
+  }
+  r
+}
+
 /// The prompt on standard error, then a line read with the terminal's
 /// echo off; the newline the user typed was not echoed, so one is written.
 fn stdio_read_secret(s: Stdio, prompt: Str) -> Str? ! IoErr {

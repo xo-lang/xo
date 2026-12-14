@@ -153,6 +153,7 @@ pub interface UserStdio {
   fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
   fn size(self) -> TermSize? uses stdio
   fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
+  fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
 }
 
 /// The Secrets an `Os` literal that leaves `secrets` out holds (decisions
@@ -326,6 +327,11 @@ fn (s: NoStdio) size() -> TermSize? uses stdio { None }
 fn (s: NoStdio) set_read_deadline(clock: Clock, t: Time?) uses (stdio, clock) {
   let _ = clock
   let _t = t
+}
+fn (s: NoStdio) screen_mode(alt: Bool, cursor: Bool) -> Bool uses stdio {
+  let _ = alt
+  let _c = cursor
+  false
 }
 
 /// The Clock methods of a user value converted to Clock (decision 0307).

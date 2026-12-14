@@ -1695,6 +1695,7 @@ fn (s: Stdio) read_bytes(max: Int) -> Bytes? ! IoErr     // any bytes; None at e
 fn (s: Stdio) read_all_bytes() -> Bytes ! IoErr
 fn (s: Stdio) size() -> TermSize?                        // rows and columns (task #2226)
 fn (s: Stdio) set_read_deadline(clock: Clock, t: Time?)  // reads past t: IoErr.Timeout
+fn (s: Stdio) screen_mode(alt: Bool, cursor: Bool) -> Bool  // restored on every way out
 ```
 
 The reads of standard input are cancellation points while they wait: a
@@ -1745,6 +1746,18 @@ Terminals (decision 0162), on every backend:
   what is there or times out at once. `None` removes the deadline. With
   `raw_input(true)` it reads keys with a timeout (an escape key alone
   against the start of an escape sequence).
+- `screen_mode(alt, cursor)` (decision 0822 stage 2, task #2231) puts
+  standard output's terminal on the alternate screen (`CSI ?1049h`) or
+  back on the main one (`CSI ?1049l`) and hides (`CSI ?25l`) or shows
+  (`CSI ?25h`) the cursor, writing only what changes, after what print
+  buffered. The runtime puts back the main screen and the cursor on
+  every way out (main returning, `Proc.exit`, a fault, a crash, a
+  SIGTERM), as it restores raw input; `raw_input(false)` leaves the
+  screen mode alone. On Windows it turns on the console's VT output
+  (ENABLE_VIRTUAL_TERMINAL_PROCESSING) first and restores the console's
+  mode on the way out. It returns false and writes nothing when standard
+  output is not a terminal. FakeStdio writes the sequences to its
+  output while its streams are terminals (`set_tty`, `set_size`).
 - `read_bytes(max)` returns at most `max` bytes (at most 1 MiB) of
   standard input as they arrive, any bytes, `None` at the end;
   `read_all_bytes()` the rest of the input. They share the input buffer
@@ -8558,7 +8571,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-716 declarations.
+717 declarations.
 
 ### Range
 
@@ -9515,6 +9528,7 @@ fn read_bytes(self, max: Int) -> Bytes? ! IoErr uses stdio
 fn read_all_bytes(self) -> Bytes ! IoErr uses stdio
 fn size(self) -> TermSize? uses stdio
 fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
+fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
 ```
 
 ### KeyErr

@@ -86,6 +86,7 @@ fn (s: PrefixStdio) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { s.inner.
 fn (s: PrefixStdio) read_all_bytes() -> Bytes ! IoErr uses stdio { s.inner.read_all_bytes() }
 fn (s: PrefixStdio) size() -> TermSize? uses stdio { s.inner.size() }
 fn (s: PrefixStdio) set_read_deadline(clock: Clock, t: Time?) uses (stdio, clock) { s.inner.set_read_deadline(clock, t) }
+fn (s: PrefixStdio) screen_mode(alt: Bool, cursor: Bool) -> Bool uses stdio { s.inner.screen_mode(alt, cursor) }
 
 /// A Clock running a fixed offset ahead of another.
 struct AheadClock {

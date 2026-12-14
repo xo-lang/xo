@@ -2398,6 +2398,15 @@ interface Stdio {
   /// input already there is read first. None waits with no limit (Go's
   /// os.File.SetReadDeadline on os.Stdin; Pty.set_read_deadline).
   fn set_read_deadline(self, clock: Clock, t: Time?) uses (stdio, clock)
+  /// Puts standard output's terminal on the alternate screen (alt) or
+  /// back on the main one, with the cursor shown or hidden (`CSI ?1049h`
+  /// and `CSI ?25l`, after what print buffered), and the runtime puts
+  /// back the main screen and the cursor on every way out: an exit, the
+  /// end of main, a fault or a crash, as it does raw input (decision 0822
+  /// stage 2). On Windows it turns on the console's VT output first and
+  /// restores its mode on the way out. False, writing nothing, when
+  /// standard output is not a terminal.
+  fn screen_mode(self, alt: Bool, cursor: Bool) -> Bool uses stdio
 }
 
 struct ProcOutput {

@@ -1,5 +1,14 @@
 # std/testing changes
 
+## 2026-12-14: feature: FakeStdio.screen_mode writes its sequences while the streams are terminals (task #2231)
+
+- Kind: feature
+- Commit: this commit
+- Found by: Stdio.screen_mode (decision 0822 stage 2)
+- Go reference: none
+- Measured: no speed claim
+- Test: cmd/xo/testdata/term_testworld's screen_mode case
+
 ## 2026-12-14: feature: a test's MemFs takes write_ranges, start_write_ranges and clone_file (task #2225)
 
 - Kind: feature

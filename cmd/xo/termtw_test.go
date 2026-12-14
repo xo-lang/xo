@@ -17,7 +17,7 @@ func TestStdioTermTestWorld(t *testing.T) {
 	}
 	var out, errb bytes.Buffer
 	code := run(t, []string{"test", "testdata/term_testworld"}, &out, &errb)
-	if code != 0 || !strings.Contains(out.String(), "ok: 4 passed") {
+	if code != 0 || !strings.Contains(out.String(), "ok: 5 passed") {
 		t.Errorf("want the four tests to pass, exit %d:\n%s%s", code, out.String(), errb.String())
 	}
 }

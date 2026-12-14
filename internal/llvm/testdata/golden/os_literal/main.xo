@@ -25,6 +25,7 @@ fn (p: Prefix) read_bytes(max: Int) -> Bytes? ! IoErr uses stdio { Ok(None) }
 fn (p: Prefix) read_all_bytes() -> Bytes ! IoErr uses stdio { Ok(b"") }
 fn (p: Prefix) size() -> TermSize? uses stdio { None }
 fn (p: Prefix) set_read_deadline(_clock: Clock, _t: Time?) uses (stdio, clock) {}
+fn (p: Prefix) screen_mode(_alt: Bool, _cursor: Bool) -> Bool uses stdio { false }
 
 struct Frozen {
   at: Time

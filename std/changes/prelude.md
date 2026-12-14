@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-12-14: feature: Stdio.screen_mode, the alternate screen and the cursor restored on every way out (decision 0822 stage 2, task #2231)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0822 (owner pick 6a, xw #894): a full-screen program that faults left the shell on the alternate screen with no cursor
+- Go reference: none (Go's x/term leaves it to the program; tcell's Fini restores it only on a clean exit)
+- Measured: no speed claim
+- Test: cmd/xo TestStdioScreenMode (under a pty: main returning, Proc.exit, a fault, a fault in a task and a SIGTERM each write the cursor and the main screen back; screen_mode(false, true) writes the way back once; a pipe gets false and nothing), term_testworld's screen_mode case
+- Shipped in: not yet released
+
 ## 2026-12-14: feature: write_ranges, start_write_ranges and clone_file (task #2225)
 
 - Kind: feature

@@ -39,3 +39,16 @@ test "an input not held ends at its text, deadline or not" {
   expect(os.stdio.read_bytes(4)) == Ok(None)
   expect(IoErr.Timeout.display()) == "i/o timeout"
 }
+
+test "screen_mode writes its sequences on a fake terminal, nothing off one (task #2231)" {
+  expect(os.stdio.screen_mode(true, false)) == false
+  expect(os.stdio.output()) == ""
+  os.stdio.set_tty(80)
+  expect(os.stdio.screen_mode(true, false)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1049h\u{1b}[?25l"
+  // the same mode again writes nothing
+  expect(os.stdio.screen_mode(true, false)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1049h\u{1b}[?25l"
+  expect(os.stdio.screen_mode(false, true)) == true
+  expect(os.stdio.output()) == "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1049l\u{1b}[?25h"
+}
