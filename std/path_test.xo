@@ -374,34 +374,7 @@ fn pt_path(g: testing.Gen, pattern: Bool) -> Str {
   s
 }
 
-fn pt_got(a: Str, b: Str) -> Str {
-  let (d, f) = split(a)
-  let r = match rel(a, b) {
-    Some(x) => x
-    None => "err"
-  }
-  let m = match is_match(a, b) {
-    Ok(v) => "${v}"
-    Err(_) => "err"
-  }
-  [clean(a), dir(a), base(a), ext(a), d, f, "${is_abs(a)}", join(a, b), r, "${is_local(a)}", m].join("\u{1}")
-}
 
-fn pt_want(a: Str, b: Str) -> Str {
-  let (d, f) = m_split(a)
-  [m_clean(a), m_dir(a), m_base(a), m_ext(a), d, f, "${a.starts_with("/")}", m_join(a, b), m_rel(a, b), "${m_local(a)}", m_match(a, b)].join("\u{1}")
-}
-
-test "std/path answers as Go's path and path/filepath on Unix" for g: testing.Gen {
-  let pat = g.chance(3)
-  let a = pt_path(g, pat)
-  var b = pt_path(g, false)
-  if pat && g.bool() {
-    // a name the pattern may match: the pattern's literal bytes kept
-    b = a.replace("*", "xx").replace("?", "q").replace("[a-c]", "b").replace("[^x]", "y").replace("\\", "")
-  }
-  expect("${a.quote()} ${b.quote()}: ${pt_got(a, b)}") == "${a.quote()} ${b.quote()}: ${pt_want(a, b)}"
-}
 
 // Go's own tables from path/path_test.go and path/filepath/path_test.go
 // (Go 1.26.11; Copyright 2009 The Go Authors, BSD-style license), their
@@ -901,7 +874,13 @@ test "std/path answers as Go's path (reference internal/goref/path)" for g: test
   testing.reference("path")
   let pat = g.chance(3)
   let a = pt_path(g, pat)
-  let b = pt_path(g, false)
+  var b = pt_path(g, false)
+  if pat && g.bool() {
+    // a name the pattern may match: the pattern's literal bytes kept (the
+    // input rule the deleted model property used, so match and rel keep
+    // seeing a matching pair)
+    b = a.replace("*", "xx").replace("?", "q").replace("[a-c]", "b").replace("[^x]", "y").replace("\\", "")
+  }
   let (d, f) = split(a)
   g.expect("op", ["clean", a].join("\n").bytes(), pg_hex(clean(a)))
   g.expect("op", ["base", a].join("\n").bytes(), pg_hex(base(a)))
