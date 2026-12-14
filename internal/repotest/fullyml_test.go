@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -117,6 +119,39 @@ func TestWorkflowShaOnRepo(t *testing.T) {
 			if !c.ok && !strings.Contains(string(out), "is not on o/r yet") {
 				t.Errorf("%s: sha %q: the error does not say the repository lacks it:\n%s", wf, c.sha, out)
 			}
+		}
+	}
+}
+
+// TestReproYmlGoTestInsideJob: repro.yml's go test runs (the run path's
+// -timeout and the gate.sh path's XO_GATE_TIMEOUT) end before the job's
+// timeout-minutes, so a slow unit fails with go test's goroutine dump,
+// not a cancelled job; without XO_GATE_TIMEOUT, gate.sh's 120m budget for
+// internal/arm64 ended 16 of 20 whole-rest copies of run 49176415129
+// (task #2157)
+func TestReproYmlGoTestInsideJob(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "repro.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	job := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)$`).FindAllStringSubmatch(s, -1)
+	if len(job) == 0 {
+		t.Fatal("repro.yml: no job timeout-minutes")
+	}
+	jobMin, _ := strconv.Atoi(job[len(job)-1][1])
+	for _, c := range []struct{ what, re string }{
+		{"the run path's go test -timeout", `go test \./internal/arm64 -run "\$RUN" [^\n]*-timeout (\d+)m`},
+		{"the gate.sh path's XO_GATE_TIMEOUT", `XO_GATE_TIMEOUT=(\d+)m[^\n]*\\\n\s*bash scripts/gate\.sh`},
+	} {
+		m := regexp.MustCompile(c.re).FindStringSubmatch(s)
+		if m == nil {
+			t.Errorf("repro.yml: %s is not set", c.what)
+			continue
+		}
+		n, _ := strconv.Atoi(m[1])
+		if n <= 0 || n+10 > jobMin {
+			t.Errorf("repro.yml: %s is %dm, want under the job's %d minutes less 10", c.what, n, jobMin)
 		}
 	}
 }

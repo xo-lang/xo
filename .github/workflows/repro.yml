@@ -142,7 +142,12 @@ jobs:
             env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" $UNIT_ENV \
               go test ./internal/arm64 -run "$RUN" -count=1 -timeout 280m -v > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
           else
-            env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" XO_GATE_LOGS="$RUNNER_TEMP/gate-logs" XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
+            # XO_GATE_TIMEOUT: go test's limit inside the job's, as the run
+            # path's -timeout 280m; gate.sh's own 120m for internal/arm64
+            # ended 16 of 20 whole-rest copies in run 49176415129, inside
+            # TestFrontCacheAcrossPrograms (1200 to 2500 s an order on
+            # this runner; full.yml shards it, task #2157)
+            env XO_WARMSEQ_KEEP="$RUNNER_TEMP/warm-keep" XO_GATE_TIMEOUT=280m XO_GATE_LOGS="$RUNNER_TEMP/gate-logs" XO_GATE_LLVM=all XO_GATE_ARM64_SELECT=0 XO_GATE_FAILFAST=0 XO_GATE_PUSHQ=0 $UNIT_ENV \
               bash scripts/gate.sh "$GITHUB_WORKSPACE" arm64 > "$RUNNER_TEMP/run.log" 2>&1 || rc=$?
           fi
           tail -40 "$RUNNER_TEMP/run.log"
