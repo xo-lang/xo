@@ -1799,11 +1799,21 @@ fn build_native(os0: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       if dynamic && p.skipped.is_empty() && p.err.is_empty() {
         extra = extra + rv_c_objects(os, o, c, dir, host, rvlevel)
       }
-      riscv64_report(os, o, p, extra, !dynamic)
+      // the binary: -o's path, else sdir/bin/NAME as the arm64 link's
+      // (xo test's NAME.test, which it runs; an empty path stopped every
+      // `xo test --backend=riscv64` at "-o names the file", task #2180)
+      let rbin = bin_path(sdir, out, name, "${tgoos}/riscv64", o.many_targets)
+      if out.is_empty() {
+        write_or_fail(os, "${sdir}/bin", "", b"")
+      }
+      riscv64_report(os, o, p, extra, !dynamic, rbin)
       // linked: back to the caller, so `xo dev build-each` goes on to its
       // next program (the report exited the process, and build-each
       // stopped after its first golden)
-      return Native{bin: o.out, bins: [("${tgoos}/riscv64", o.out)], pc: c.parse_cache}
+      if tests {
+        return Native{bin: rbin, tests: ts, pc: c.parse_cache}
+      }
+      return Native{bin: rbin, bins: [("${tgoos}/riscv64", rbin)], pc: c.parse_cache}
     }
     t = after_emit(os, o, phases, t, fdir, fpk, fc, p, dump_want, dump_near)
     // the functions nothing reaches emptied (arm64 hollow.xo): Mach-O
@@ -4899,7 +4909,8 @@ fn embed_build_outputs(os: Os, o: Opts, want: List[check.EmbedBuild]) -> (Map[St
 /// unless the program linked (then the build returns to its caller).
 /// extra: objects linked with the program (the zone data, `use c`'s).
 /// static: no C library (decision 0243's mode); else glibc, dynamically.
-fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput], static: Bool) {
+/// bin: the path the linked program is written to.
+fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput], static: Bool, bin: Str) {
   if !o.asm_path.is_empty() {
     match os.fs.write(o.asm_path, p.text().bytes()) {
       Ok(_) => {}
@@ -4956,15 +4967,12 @@ fn riscv64_report(os: Os, o: Opts, p: arm64.Program, extra: List[macho.LinkInput
       Ok(x) => x
       Err(e) => fail(os, "riscv64: the link: ${e}")
     }
-    if o.out.is_empty() {
-      fail(os, "riscv64: linked ${exe.len()} bytes; -o names the file (decision 0645 stage 2)")
-    }
-    let werr = write_exe(os, o.out, exe)
+    let werr = write_exe(os, bin, exe)
     if !werr.is_empty() {
       fail(os, "riscv64: ${werr}")
     }
     let mode = if static { "static" } else { "glibc" }
-    os.stdio.eprintln("xo: riscv64: linked ${o.out} (${exe.len()} bytes, ${mode}; decision 0645 stage 2)")
+    os.stdio.eprintln("xo: riscv64: linked ${bin} (${exe.len()} bytes, ${mode}; decision 0645 stage 2)")
     return
   }
   fail(os, "riscv64: code generation only so far; assembling and linking are decision 0645 stage 2's next steps")
