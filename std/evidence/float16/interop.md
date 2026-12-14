@@ -1,8 +1,8 @@
 kind: interop
 module: float16
 result: pass
-commit: fd5ca8b54
-source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
+commit: c86f939c9
+source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
 date: 2026-12-14
 host: linux/arm64 host 2
 command: go run ./scripts/stdproven interop -host "linux/arm64 host 2" float16

@@ -1,8 +1,8 @@
 kind: gotests
 module: float16
 result: pass
-commit: fd5ca8b54
-source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
+commit: c86f939c9
+source: aa4867401d4595c564f1b75283bae708d9ed236973e71df98e6d7f1517944984
 date: 2026-12-14
 host: linux/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "linux/arm64" float16
@@ -13,5 +13,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - github.com/x448/float16 float16_test.go wantF32toF16bits (f32to16): 228 cases, 0 skipped
 - github.com/x448/float16 float16_test.go wantF32toF16bits (f16to32): 228 cases, 0 skipped
 
-- arm64: 456 cases, 0 mismatches, 3ms
-- llvm: 456 cases, 0 mismatches, 3ms
+- arm64: 456 cases, 0 mismatches, 1ms
+- llvm: 456 cases, 0 mismatches, 1ms
