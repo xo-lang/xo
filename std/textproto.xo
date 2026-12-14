@@ -207,6 +207,17 @@ pub fn (h: Header) values(key: Str) -> List[Str] {
 /// The canonical keys, in the order each first came.
 pub fn (h: Header) keys() -> List[Str] { h.keys }
 
+/// Every key with its values, in the order the keys came: one pass for a
+/// caller that walks the header, where keys() then values(key) per key
+/// canonicalizes and scans the keys again (Go ranges its map).
+pub fn (h: Header) entries() -> List[(Str, List[Str])] {
+  var out: List[(Str, List[Str])] = []
+  for i in 0..h.keys.len() {
+    out.push((h.keys[i], h.vals[i]))
+  }
+  out
+}
+
 /// The number of keys.
 pub fn (h: Header) len() -> Int { h.keys.len() }
 

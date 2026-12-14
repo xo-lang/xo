@@ -43,9 +43,9 @@ fn main(os: Os) uses stdio, env {
           return
         }
       }
-      for k in h.keys() {
+      for (k, vs) in h.entries() {
         sum += k.len()
-        for v in h.values(k) {
+        for v in vs {
           sum += v.len()
         }
       }

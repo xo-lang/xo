@@ -108,6 +108,22 @@ test "ReadMIMEHeader non compliant" {
   expect(h.values("Audio Mode ")) == ["None"]
 }
 
+// entries() is the one-pass walk keys() and values() describe (task #2215):
+// the same keys in the same order, each with values() of that key.
+test "Header entries match keys and values" {
+  let h = hd("Foo: bar\r\nBaz: 1\r\nFoo: qux\r\n\r\n")?
+  expect(h.keys()) == ["Foo", "Baz"]
+  let got = h.entries()
+  expect(got.len()) == h.keys().len()
+  var i = 0
+  for (k, vs) in got {
+    expect(k) == h.keys()[i]
+    expect(vs) == h.values(k)
+    i += 1
+  }
+  expect(header().entries().is_empty()) == true
+}
+
 test "ReadMIMEHeader malformed" {
   let inputs = [
     "No colon first line\r\nFoo: foo\r\n\r\n",
