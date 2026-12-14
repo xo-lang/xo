@@ -494,3 +494,10 @@ the stage 1 encoder and the branch stay for later.
   ctier's default steps on a host with /work/riscv64: since the full tier
   paused on 2026-11-22 nothing had run it. Stage 3 and the default
   backend for linux/riscv64 stay the owner's.
+- Stage 3 (owner, 2026-12-14, ask #881 option B; task #2180): passed on
+  native riscv64 under qemu: 181 of 181 std modules, 234 of 234 corpora,
+  750 of 750 progen programs, and the fixed point (s1 == s2 == s3, sha256
+  bbbd52746819e4f8 at 6426766007). It found two bugs, fixed in 35d9b65ca6
+  (xo test ran no riscv64 binary) and 6426766007 (cmn before fcsel).
+  bench/results/riscv64-native-stage3-2026-12-14.md. The default switch
+  (stage 4) waits for the owner (xw decision #883).
