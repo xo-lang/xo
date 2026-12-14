@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Perf (std/log, task #2206): a JSON record's strings whose text has no backspace or form feed take the runtime's JSON encoder again instead of std/log's per-rune slog escaper, which task #2188 put on every string: the log json benchmark is back to 0.970 times Go's time (it was 1.115, and 0.962 before #2188). The output is unchanged, including `\u0008`/`\u000c` for those two bytes
 - Fixed (xo test, task #2198): `xo test --since` runs every test when a changed `_test.xo` file selects none, as when a change only deletes a test or edits a test file's comments; it ran no test, so a gate's stdfast step tested nothing for the module (`--json`'s `all` says `F changed and selects no test`)
 - Fixed (std/log, task #2188): a JSON record escapes a backspace and a form feed as `\u0008` and `\u000c`, as Go`s `log/slog` does, where it wrote `\b` and `\f`: slog has its own JSON escaper and differs from `encoding/json` (which letter-escapes both since Go 1.22), so `log.info("a\bc")` now writes `{"msg":"a\u0008c"}`. `std/json` keeps `encoding/json`s rule and is unchanged
 - Fixed (std/debug, task #2177): `GET /profile?seconds=N` with `N` of zero or less sleeps 30 seconds as Go's net/http/pprof does, not 1: the route clamped the parsed value to 1..300, where pprof maps every value of zero or less (and every non-number) to the 30 second default and only caps the top at 300, so `seconds=0` and `seconds=-5` change and positive values do not

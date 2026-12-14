@@ -1,5 +1,14 @@
 # std/log changes
 
+## 2026-12-14: perf: a JSON string without a backspace or a form feed takes the runtime codec again (task #2206)
+
+- Kind: perf (task #2206; found by task #2205's log perf rerun: json was 1.115 times Go's time, was 0.962)
+- Before: #2188's `json_str` ran every string through its per-rune escaper, so the JSON path was about 15% slower and the perf row failed; that escaper agrees with `rtjson.json_enc` on every byte except `\b` and `\f`
+- After: `json_str` scans for the byte `0x08` or `0x0c`; a string with neither takes `rtjson.json_enc`, and the per-rune slog escaper stays for those two bytes. The output is unchanged (checked against Go: `rtjson.json_enc` leaves `<`, `>`, `&` raw and escapes U+2028/U+2029, as slog does)
+- Test: cmd/xo TestLogJSONEscapeCost (the plain-message against backspace-message CPU ratio: 0.81 after, 1.00 before); std/testing's slog property through internal/goref/log with `--ref`; the log perf row's json 0.970 (was 1.115)
+- Shipped in: not yet released
+
+
 ## 2026-12-14: fix: a JSON string escapes a backspace and a form feed as \u0008 and \u000c, as log/slog writes them (task #2188)
 
 - Kind: fix (task #2188; found by routing std/testing's std/log fuzz property's JSON half through internal/goref/log, xw #1314/#1315)

@@ -342,11 +342,16 @@ fn expand(fields: Map[Str, Debug]) -> (Map[Str, Str], Map[Str, log.Value]) {
 
 /// The JSON text of s as log/slog's JSONHandler writes it (task #2188).
 /// slog has its own escaper (internal/json) rather than encoding/json's, and
-/// the two differ: encoding/json letter-escapes a backspace and a form feed
-/// as \b and \f (Go 1.22+), while slog writes \u0008 and \u000c. std/json
-/// keeps encoding/json's rule, so this is std/log's own and must not be
-/// shared back into it.
+/// the two differ on exactly two bytes: encoding/json letter-escapes a
+/// backspace and a form feed as \b and \f (Go 1.22+), while slog writes
+/// \u0008 and \u000c. rtjson.json_enc agrees with slog on every other byte
+/// (it leaves <, > and & raw, and escapes U+2028 and U+2029, checked with a
+/// Go run, task #2206), so a string with neither byte takes the runtime
+/// codec, which is far cheaper than the per-rune loop here.
 fn json_str(acc: Str, s: Str) -> Str {
+  if json_plain(s) {
+    return rtjson.json_enc(acc, s)
+  }
   var line = acc + "\""
   for r in s.runes() {
     let c = Int(r)
@@ -367,6 +372,21 @@ fn json_str(acc: Str, s: Str) -> Str {
     }
   }
   line + "\""
+}
+
+/// Whether s has neither a backspace nor a form feed: the two bytes where
+/// slog's escaper and rtjson.json_enc differ.
+fn json_plain(s: Str) -> Bool {
+  let b = s.bytes()
+  var i = 0
+  while i < b.len() {
+    let c = Int(b[i])
+    if c == 8 || c == 12 {
+      return false
+    }
+    i = i + 1
+  }
+  true
 }
 
 /// c as exactly four lowercase hex digits, slog's \u00XX form.
