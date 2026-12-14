@@ -1329,17 +1329,24 @@ gate_patch_id_full() {
 	git -C "$1" diff "$3" "$2" | git patch-id --stable | cut -d' ' -f1
 }
 
-# gate_diff_parallel BUDGET_MB: the go test -parallel for the corpora
-# step's internal/llvm Diff tests within a memory budget (lead msg #1630,
-# task #2233): measured on host 2 on 2026-12-14, the step peaks near
-# 1400 MB plus 1300 MB per test at once (-parallel 2: 3557 MB, 4: 5705 MB,
-# 8: 10827 MB; go's default, 18 there, near 15 GB). Prints the count that
-# fits, at least 1, or nothing (go's default) with no budget.
-gate_diff_parallel() {
-  local b=${1:-0} n
+# gate_go_parallel LINE_MB BUDGET_MB PER_MB [BASE_MB]: the go test
+# -parallel for a gate step (task #2247, lead msgs #1630 and #1666): the
+# tests that fit in the step's memory (its step-mem.txt line, no more than
+# the budget) at PER MB each beside BASE MB (default 0). Nothing (go's
+# default) without a budget or without PER; at least 1. corpora's numbers,
+# measured on host 2 on 2026-12-14: about 1400 MB plus 1300 MB a test
+# (-parallel 2: 3557 MB, 4: 5705 MB, 8: 10827 MB; go's default there, 18,
+# near 15 GB).
+gate_go_parallel() {
+  local line=${1:-0} b=${2:-0} per=${3:-} base=${4:-0} cap n
+  case $line in '' | *[!0-9]*) line=0 ;; esac
   case $b in '' | *[!0-9]*) b=0 ;; esac
+  case $base in '' | *[!0-9]*) base=0 ;; esac
+  case $per in '' | *[!0-9]* | 0) return 0 ;; esac
   [ "$b" -gt 0 ] || return 0
-  n=$(((b - 1400) / 1300))
+  cap=$line
+  [ "$cap" -gt 0 ] && [ "$cap" -le "$b" ] || cap=$b
+  n=$(((cap - base) / per))
   [ "$n" -ge 1 ] || n=1
   echo "$n"
 }

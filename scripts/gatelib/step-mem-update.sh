@@ -37,6 +37,8 @@ printf '%s\n' "$peaks" | awk -v table="$table" '
       split(line, f, /[ \t]+/)
       if (line !~ /^#/ && f[1] != "" && f[2] ~ /^[0-9]+$/) {
         at[f[1]] = n; mb[f[1]] = f[2]
+        # what follows the MB (since, test, base) stays on the line
+        rest[f[1]] = line; sub(/^[^ \t]+[ \t]+[^ \t]+/, "", rest[f[1]])
         if (f[3] == "since" && f[4] ~ /^20[0-9]{6}-[0-9]{4}$/) since[f[1]] = f[4]
       }
     }
@@ -49,7 +51,7 @@ printf '%s\n' "$peaks" | awk -v table="$table" '
       if ($3 == "" || $3 < since[$1] "00") { print $1 " kept at " mb[$1] " MB: its max (" $2 " MB, " ($3 == "" ? "no time" : $3) ") predates since " since[$1] > "/dev/stderr"; next }
     }
     if (!($1 in mb)) { n++; lines[n] = $1 " " want; at[$1] = n; mb[$1] = want; print $1 " none -> " want " MB" > "/dev/stderr"; next }
-    if (want > mb[$1]) { print $1 " " mb[$1] " -> " want " MB" > "/dev/stderr"; lines[at[$1]] = $1 " " want (($1 in since) ? " since " since[$1] : ""); mb[$1] = want }
+    if (want > mb[$1]) { print $1 " " mb[$1] " -> " want " MB" > "/dev/stderr"; lines[at[$1]] = $1 " " want rest[$1]; mb[$1] = want }
   }
   END { for (i = 1; i <= n; i++) print lines[i] }
 ' > "$tmp" 2>"$tmp.log" || { cat "$tmp.log" >&2; rm -f "$tmp.log"; exit 1; }

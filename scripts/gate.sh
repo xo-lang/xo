@@ -1870,8 +1870,10 @@ run_step() {
     step_peak "$logs/peak-$1.mb" &
     pk=$!
   fi
+  go_par "$1"
   run_step_body "$1"
   rc=$?
+  go_par_end
   printf '%s\t=\t%s\tstep\n' "$1" "$(($(date +%s) - t1))" >>"$logs/times.tsv"
   if [ -n "$pk" ]; then
     kill "$pk" 2>/dev/null
@@ -2073,12 +2075,10 @@ run_step_body() {
       # instead of holding a host for two hours (lead, 2026-11-07:
       # TestHTTP1ParseDiff hung at afb174dc1 and three agents chased the
       # wrong cause for 1 h 30 min before a stack named it)
-      # -parallel within the lease's memory share (lead msg #1630: go's
-      # default ran 18 at once on host 2, near 15 GB); XO_GATE_DIFF_PARALLEL
-      # sets it
-      dpar=${XO_GATE_DIFF_PARALLEL:-$(gate_diff_parallel "$gmem")}
-      [ -n "$dpar" ] && echo "corpora: -parallel $dpar (memory budget ${gmem} MB)"
-      full diffs ./internal/llvm -run 'Diff$' -timeout 20m ${dpar:+-parallel "$dpar"}
+      # its -parallel comes from step-mem.txt's corpora line (go_par, task
+      # #2247; lead msg #1630: go's default ran 18 at once on host 2, near
+      # 15 GB)
+      full diffs ./internal/llvm -run 'Diff$' -timeout 20m
     else
       echo "corpora: skipped (no std module changed)"
     fi ;;
@@ -2759,7 +2759,9 @@ job() {
       step_peak "$logs/peak-$k.mb" &
       pk=$!
     fi
-    "$@" >"$logs/.job-$k.out" 2>&1
+    # a named step sets its own in run_step
+    [ "$1" = run_step ] || go_par "$k" >>"$logs/.job-$k.out"
+    "$@" >>"$logs/.job-$k.out" 2>&1
     echo "$failed" >"$logs/.job-$k.failed"
     echo "$ran" >"$logs/.job-$k.ran"
     if [ -n "$pk" ]; then
@@ -2795,6 +2797,32 @@ job_mem() {
   mb=$(awk -v k="$1" '$1 == k { print $2; exit }' "${XO_GATE_MEM_TABLE:-$(dirname "$0")/gatelib/step-mem.txt}" 2>/dev/null)
   case $mb in '' | *[!0-9]*) mb=${XO_GATE_MEM_DEFAULT_MB:-$gmem} ;; esac
   echo "$mb"
+}
+# go_par KEY: exports GOFLAGS with -parallel for KEY's go tests when its
+# step-mem.txt line names a per-test MB ("KEY MB ... test PER [base
+# BASE]"): the tests that fit in its line, no more than the budget
+# (gatelib.sh gate_go_parallel; task #2247). XO_GATE_GO_PARALLEL=N sets it
+# for every step; -p=1 with it (one package's tests at a time); go_par_end
+# puts GOFLAGS back.
+go_par() {
+  local n line
+  go_par_old=${GOFLAGS-} go_par_set=""
+  n=${XO_GATE_GO_PARALLEL:-}
+  if [ -z "$n" ]; then
+    line=$(awk -v k="$1" '$1 == k { print; exit }' "${XO_GATE_MEM_TABLE:-$(dirname "$0")/gatelib/step-mem.txt}" 2>/dev/null)
+    n=$(echo "$line" | awk -v b="$gmem" '{ per = ""; base = 0; for (i = 3; i < NF; i++) { if ($i == "test") per = $(i + 1); if ($i == "base") base = $(i + 1) } print $2, b, per, base }' | { read -r l bb p ba; gate_go_parallel "$l" "$bb" "$p" "$ba"; })
+  fi
+  [ -n "$n" ] || return 0
+  # -p=1 too: -parallel limits the tests inside one package, and go test
+  # runs -p packages' binaries at once (lead msg #1668)
+  export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=$n -p=1"
+  go_par_set=1
+  echo "gate.sh: $1 runs go test -parallel $n -p 1 (step-mem.txt, budget ${gmem} MB; task #2247)"
+}
+go_par_end() {
+  [ -n "${go_par_set:-}" ] || return 0
+  if [ -n "$go_par_old" ]; then export GOFLAGS=$go_par_old; else unset GOFLAGS; fi
+  go_par_set=""
 }
 # job_fits NEED: whether one more job may start (0): fewer than
 # XO_GATE_JOBS run (else 1), and with a memory budget (gmem) the running

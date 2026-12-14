@@ -35,7 +35,7 @@ cmd 15600
 arm64 15600
 devllvm 19000
 llvm 30300
-corpora 6300 since 20261214-1740
+corpora 6600 since 20261214-1740 test 1300 base 1400
 staleref 8100
 goldenasm 200
 evidence 100
