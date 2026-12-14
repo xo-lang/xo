@@ -262,6 +262,16 @@ test "std/region reads a file's bytes through slices of slices, as a model of th
   let d = file[so + so2..so + so2 + sn2]
   let at = "len ${l} slice ${so}+${sn}, ${so2}+${sn2}, kind ${kind} at ${i} n ${n}"
   expect("${at}: ${r.len()} ${rg_got(s, kind, i, n)}") == "${at}: ${l} ${rg_want(d, kind, i, n)}"
+  // Ask Go's encoding/binary for the same reads (internal/goref/region, its
+  // vals kind), so the model is not the only oracle: two Xo implementations
+  // agreeing is not evidence of Go (the debug/want_seconds shape, #2177).
+  // vals reads 8 bytes at the offset, so this covers the offsets where the
+  // slice still has them; the model comparison above covers the rest.
+  if i + 8 <= s.len() {
+    testing.reference("region")
+    let input = Bytes.join([binary.u32_le(i), binary.u32_le(n), s.bytes(0, s.len())], b"")
+    g.expect("vals", input, rg_ans(s, i, n).bytes().to_hex())
+  }
 }
 
 test "a large file reads in linear time (scaling guard: u32_scan)" uses clock {
