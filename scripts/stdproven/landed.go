@@ -65,8 +65,21 @@ func moduleFiles(module string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ev, _ := gitOut("ls-files", "--", filepath.Join("std", "evidence", module), ":(exclude)*.md")
-	return append(files, strings.Fields(ev)...), nil
+	return append(files, evidenceFiles(module)...), nil
+}
+
+// evidenceFiles: the tracked files of std/evidence/MODULE less its .md
+// files (its programs: run.sh, main.xo, a twin's go.mod and main.go).
+// The exclude names the module's directory: with git 2.54.0 an exclude
+// that is not below the include (`:(exclude)*.md`, even
+// `:(exclude)std/nothing`) made `git ls-files -- DIR` list nothing, so
+// every evidence program was left out of the landing comparison (task
+// #2204; std/evidence/log: 0 of its 5). In a pathspec `*` also matches
+// `/`, so DIR/*.md takes the .md files of every subdirectory too.
+func evidenceFiles(module string) []string {
+	dir := filepath.ToSlash(filepath.Join("std", "evidence", module))
+	ev, _ := gitOut("ls-files", "--", dir, ":(exclude)"+dir+"/*.md")
+	return strings.Fields(ev)
 }
 
 var commitLine = regexp.MustCompile(`(?m)^commit: (\S+)$`)

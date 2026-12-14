@@ -100,3 +100,42 @@ func TestLandingCommit(t *testing.T) {
 		t.Errorf("landingCommit of a missing object: no error")
 	}
 }
+
+// TestEvidenceFiles (task #2204): std/evidence/MODULE's programs, its
+// .md files (also in a subdirectory) left out. The old pathspec,
+// `:(exclude)*.md`, listed none of them with git 2.54.0.
+func TestEvidenceFiles(t *testing.T) {
+	dir := t.TempDir()
+	old, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for rel, text := range map[string]string{
+		"std/log.xo":                            "pub fn f() -> Int { 1 }\n",
+		"std/evidence/log/race.md":              "commit: x\n",
+		"std/evidence/log/interop/run.sh":       "#!/bin/sh\n",
+		"std/evidence/log/scaling/main.xo":      "fn main() {}\n",
+		"std/evidence/log/scaling/notes.md":     "n\n",
+		"std/evidence/log/scaling/twin/main.go": "package main\n",
+		"std/evidence/logx/stress/main.xo":      "fn main() {}\n",
+	} {
+		os.MkdirAll(filepath.Dir(rel), 0o755)
+		if err := os.WriteFile(rel, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "-A")
+	git("commit", "-q", "-m", "c0")
+	got := strings.Join(evidenceFiles("log"), " ")
+	want := "std/evidence/log/interop/run.sh std/evidence/log/scaling/main.xo std/evidence/log/scaling/twin/main.go"
+	if got != want {
+		t.Errorf("evidenceFiles(log) = %q, want %q", got, want)
+	}
+}
