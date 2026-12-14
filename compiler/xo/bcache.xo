@@ -1130,6 +1130,24 @@ fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bo
     }
     fail(os, "${mode}: ${b.fe.mismatches.len()} function bodies' SSA differs from their front end cache entries, the first ${b.fe.mismatches[0]}")
   }
+  if fe.verify && b.fe.bad.is_empty() {
+    // the bodies a hit replays, against those lowered here (task #2135):
+    // a second build replaying the entries read, compared by name
+    var fr = fe
+    fr.verify = false
+    fr.entries = entries
+    fr.spec_jobs = 1
+    let rb = ssa.build_program_fe(c, root, tests, release, real, tgoos, tgoarch, wasm, nolibc, prof, trace, soft_cpu, heap_guard, fr)
+    if rb.fe.bad.is_empty() {
+      let diffs = ssa.fe_replay_diff(b, rb)
+      if !diffs.is_empty() {
+        for m in diffs[0..diffs.len().min(40)] {
+          os.stdio.eprintln("fe verify: replay: ${m}")
+        }
+        fail(os, "XO_BACKEND_CACHE=verify: ${diffs.len()} functions replayed from the front end cache differ from their bodies built here, the first ${diffs[0]}")
+      }
+    }
+  }
   // the module check cache's entries: the modules checked in full now,
   // only when a build reads them (XO_CHK_CACHE=1 or auto, or verify):
   // with the module skip off by default every build wrote entries no

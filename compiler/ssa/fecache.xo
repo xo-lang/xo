@@ -1963,6 +1963,14 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
     b.fe.broken = true
     return true
   }
+  // a check naming no function here: refused, built fresh (task #2135)
+  let stale = b.fe_unresolved_callee(checks, renames)
+  if !stale.is_empty() {
+    b.fe.broken_why = "a fault check names ${stale}, no function here"
+    b.why = "the front end cache's entry for ${b.m.funcs[fi].name} does not replay (XO_FE_CACHE=off builds without it)"
+    b.fe.broken = true
+    return true
+  }
   fe_site_ids(g, sites)
   b.m.funcs[fi] = g
   // a check's callee as this build names it: a generic instance's or a
@@ -1985,6 +1993,24 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
     b.decl_mods[k] = true
   }
   true
+}
+
+/// The first callee of a replayed entry's fault checks, as this build
+/// names it (renames), that is no function of the module; "" when each
+/// names one. fe_replay refuses such an entry (task #2135, the #1992
+/// class): prune_unwind would take the call for one that cannot fault
+/// and drop its landing. Every function is declared before bodies
+/// replay, so a real callee always resolves (task #2135 step 1: none
+/// unresolved over 266 programs, 16 with #1992's bug put back).
+fn (var b: Builder) fe_unresolved_callee(checks: List[UCheck], renames: Map[Str, Str]) -> Str {
+  for c in checks {
+    let callee = renames.get(c.callee) ?? c.callee
+    if !callee.is_empty() && b.m.func_index(callee) < 0 {
+      b.fe_stats["replay.check_unresolved"] = (b.fe_stats.get("replay.check_unresolved") ?? 0) + 1
+      return callee
+    }
+  }
+  ""
 }
 
 /// The names of generic instances a committed body calls, as this module
@@ -2615,4 +2641,60 @@ fn (var b: Builder) fe_predecode(from: Int) {
   }
   b.fe_stats["pre.decoded"] = (b.fe_stats.get("pre.decoded") ?? 0) + done.len()
   b.fe_stats["pre.left"] = (b.fe_stats.get("pre.left") ?? 0) + n - done.len()
+}
+
+/// XO_BACKEND_CACHE=verify (task #2135): the functions of a build that
+/// replayed the cache's entries (rep) against those of one that lowered
+/// every body (fresh), by name: each body's value count and its fault
+/// checks by the callee names the replay gave them (the bodies themselves
+/// verify compares entry by entry; types are numbered per build, so a
+/// body does not compare across two). Verify's entry comparison (fe_same_numbered)
+/// numbers the checks' closures alike, so a replay that kept a stale
+/// closure name (#1992: sql.date_time.fn16 from another program, naming
+/// no function or another closure here) passed it; this compares what the
+/// replay built. One line per differing function: "NAME: why".
+pub fn fe_replay_diff(fresh: Builder, rep: Builder) -> List[Str] {
+  var at: Map[Str, Int] = {}
+  for i in 0..fresh.m.funcs.len() {
+    at[fresh.m.funcs[i].name] = i
+  }
+  var fc: Map[Str, List[(Int, Str, Int)]] = {}
+  for c in fresh.checks {
+    let n = fresh.m.funcs[c.fi].name
+    var l = fc.get(n) ?? []
+    l.push((c.u, c.callee, c.w))
+    fc[n] = l
+  }
+  var rc: Map[Str, List[(Int, Str, Int)]] = {}
+  for c in rep.checks {
+    let n = rep.m.funcs[c.fi].name
+    var l = rc.get(n) ?? []
+    l.push((c.u, c.callee, c.w))
+    rc[n] = l
+  }
+  var out: List[Str] = []
+  for g in rep.m.funcs {
+    let i = at.get(g.name) ?? -1
+    if i < 0 {
+      continue
+    }
+    let f = fresh.m.funcs[i]
+    if g.values.len() != f.values.len() {
+      out.push("${g.name}: values ${g.values.len()}/${f.values.len()}")
+      continue
+    }
+    let a = rc.get(g.name) ?? []
+    let e = fc.get(g.name) ?? []
+    if a != e {
+      var why = "checks ${a.len()}/${e.len()}"
+      for k in 0..a.len().min(e.len()) {
+        if a[k] != e[k] {
+          why = "check ${k} calls ${a[k].1}, built here ${e[k].1}"
+          break
+        }
+      }
+      out.push("${g.name}: ${why}")
+    }
+  }
+  out
 }

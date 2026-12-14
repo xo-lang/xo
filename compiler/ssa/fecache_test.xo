@@ -200,3 +200,37 @@ test "a replayed body naming a constant not numbered here is refused, not kept w
   b.m.funcs[fi] = f
   expect(b.fe_stats.get("replay.const_unnumbered") ?? 0) == 1
 }
+
+test "a replayed check whose callee names no function here is found, so the entry is refused (fe_unresolved_callee, task #2135)" {
+  var b = new_builder(check.new_checker(os.fs, ""), "")
+  let (m, fi, _idv) = const_once_func("xo.const[m.A]", 1)
+  b.m = m
+  let none: Map[Str, Str] = {}
+  // the callee is f itself: resolves
+  expect(b.fe_unresolved_callee([UCheck{fi: fi, u: 0, callee: "f", w: 0}], none)) == ""
+  // no callee (an indirect call): nothing to resolve
+  expect(b.fe_unresolved_callee([UCheck{fi: fi, u: 0, callee: "", w: 0}], none)) == ""
+  // the recorder's closure name, not this build's (#1992's date_time.fn16)
+  expect(b.fe_unresolved_callee([UCheck{fi: fi, u: 0, callee: "f", w: 0}, UCheck{fi: fi, u: 1, callee: "f.fn16", w: 0}], none)) == "f.fn16"
+  expect(b.fe_stats.get("replay.check_unresolved") ?? 0) == 1
+  // renamed to this build's name: resolves
+  let ren: Map[Str, Str] = {"f.fn16": "f"}
+  expect(b.fe_unresolved_callee([UCheck{fi: fi, u: 1, callee: "f.fn16", w: 0}], ren)) == ""
+}
+
+test "verify compares a replayed body's checks with the fresh body's by name (fe_replay_diff, task #2135)" {
+  let (m, fi, _idv) = const_once_func("xo.const[m.A]", 1)
+  var fresh = new_builder(check.new_checker(os.fs, ""), "")
+  fresh.m = m
+  fresh.checks = [UCheck{fi: fi, u: 0, callee: "f.fn10", w: 0}]
+  var rep = new_builder(check.new_checker(os.fs, ""), "")
+  rep.m = m
+  rep.checks = [UCheck{fi: fi, u: 0, callee: "f.fn10", w: 0}]
+  expect(fe_replay_diff(fresh, rep)) == []
+  // #1992: the replay kept the recorder's closure name
+  rep.checks = [UCheck{fi: fi, u: 0, callee: "f.fn16", w: 0}]
+  expect(fe_replay_diff(fresh, rep)) == ["f: check 0 calls f.fn16, built here f.fn10"]
+  // a lost check (a dropped landing)
+  rep.checks = []
+  expect(fe_replay_diff(fresh, rep)) == ["f: checks 0/1"]
+}

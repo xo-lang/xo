@@ -29,3 +29,19 @@ fe_replay renames each check's callee at the commit, with the complete map. Test
 `internal/arm64 TestFrontCacheReplayRenamesCheckCallees` (sql_conv, then native_sql into one cache, against
 native_sql cache-off). How it was found: compare the entries each program stores under one key in its own cache
 (a key with two contents across programs), then build one program into a copy of another's cache.
+
+## Guard (task #2135, 2026-12-13)
+
+fe_replay also refuses an entry one of whose checks, renamed, still names no function here
+(`fe_unresolved_callee`; the warning says "a fault check names X, no function here") and the body is built
+fresh. Every function is declared before bodies replay, so a real callee always resolves: over 266 programs in
+one cache none was unresolved, and with this bug put back the guard refused exactly its 8 stale sql entries and
+native_sql printed its golden output. A stale name that happens to name another function still passes the guard.
+
+## Verify (task #2135, 2026-12-13)
+
+`XO_BACKEND_CACHE=verify` now also builds the program a second time replaying the entries it read, and compares
+each function's value count and fault checks by the callee names the replay gave them with the fresh build's
+(`fe_replay_diff`; "fe verify: replay: NAME: check K calls X, built here Y"). With this bug put back it named the 8
+stale sql functions; four programs on one cache passed clean. Bodies are not compared across the two builds (types
+are numbered per build); the entry comparison above covers them.
