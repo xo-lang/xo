@@ -1,9 +1,9 @@
 kind: review
 module: float16
 result: pass
-commit: 0fa1905643
+commit: fd5ca8b54
 source: e404dad83b3ff566c944b9e8e11289f4fb23936843e07453c7efe29a7ddebf2b
-date: 2026-11-24
+date: 2026-12-14
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 (fuzz, race, stress)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: no Go package in Go's standard library (the class read: x448/float16 and the bfloat16 converters of model file readers, NaN and rounding handling); inputs a peer controls are the bits and values a model file stores (std/safetensors, std/gguf F16 and BF16 tensors); 0 defects found; 0 bounds documented; no fault site (every result fits 16 or 32 bits, checked by fuzz and by every exponent in the plain tests); 0 insecure defaults
@@ -65,3 +65,9 @@ None: no option, no configuration.
   The test checks the two against each other over every exponent.
 - No plain test widens or narrows a NaN; the fuzz does on every run.
 Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-24 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.
+
+Re-read 2026-12-14 at fd5ca8b54: the module's own files are unchanged
+since 0fa1905643, and the Go vulnerability database index
+(https://vuln.go.dev/index/modules.json, fetched 2026-12-14) carries no
+entry at all for github.com/x448/float16, the class this row reads, so the
+check above stands. Result stays pass.

@@ -1,9 +1,9 @@
 kind: gotests
 module: fnv
 result: pass
-commit: 15fe9056e
+commit: fd5ca8b54
 source: 5f34cd0ac2005b37cf77ebf324b2f8d539b5827efe52c87aebbb39fc17218cba
-date: 2026-11-19
+date: 2026-12-14
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" fnv
 measure: 24 cases from 6 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
@@ -17,5 +17,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - hash/fnv fnv_test.go golden128 (128): 4 cases, 0 skipped
 - hash/fnv fnv_test.go golden128a (128a): 4 cases, 0 skipped
 
-- arm64: 24 cases, 0 mismatches, 5ms
-- llvm: 24 cases, 0 mismatches, 4ms
+- arm64: 24 cases, 0 mismatches, 3ms
+- llvm: 24 cases, 0 mismatches, 3ms

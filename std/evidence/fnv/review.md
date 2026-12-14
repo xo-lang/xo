@@ -1,9 +1,9 @@
 kind: review
 module: fnv
 result: pass
-commit: 53ab9cb30
+commit: fd5ca8b54
 source: 5f34cd0ac2005b37cf77ebf324b2f8d539b5827efe52c87aebbb39fc17218cba
-date: 2026-11-14
+date: 2026-12-14
 host: darwin/arm64 (reading and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: fnv is not a keyed or secret hash); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for hash/fnv (182 stdlib entries read, 2026-11-14); 3 inputs a peer may control (the bytes hashed, linear time and constant memory with no limit, as Go; a 32 or 64 bit sum passed back, any value accepted; a 128 bit sum passed back, exactly 16 bytes or a fault, tested at and past it); 0 defects found; 1 fault site (update128 and update128a with a sum that is not 16 bytes, documented); 0 insecure defaults
@@ -79,3 +79,10 @@ limit, the input count, the resumed sum assumption, the Int sums as an
 input), all made above; it confirmed every line cited and that no std or
 compiler code uses std/fnv.
 Advisories checked 2026-12-12 (https://vuln.go.dev, fetched 2026-12-12): the entries published since this row's 2026-11-14 check (six on 2026-12-08, in net/http, net/http/httputil, mime/multipart, encoding/json and golang.org/x/net idna) touch none of the Go packages this module ports; 0 new.
+
+Re-read 2026-12-14 at fd5ca8b54: the module's own files are unchanged
+since 53ab9cb30, and the Go vulnerability database index
+(https://vuln.go.dev/index/modules.json, fetched 2026-12-14) holds no
+stdlib entry modified after 2026-12-12, so the check above stands: 0
+entries for hash/fnv, and the three peer-controlled inputs are unchanged.
+Result stays pass.
