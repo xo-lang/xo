@@ -1,5 +1,14 @@
 # std/textproto changes
 
+## 2026-12-14: Header.entries() walks keys and values in one pass (task #2215)
+
+- Kind: perf
+- Commit: this push
+- Found by: task #2215 (bench/perf/textproto header was 1.040 of Go on host 1; keys() then values(key) per key canonicalizes and scans the keys again where Go ranges its map)
+- Test: std/textproto_test.xo checks entries() against keys() and values(key) in order; internal/arm64 TestTextCost/textproto walks a 12 field header 2,000,000 times at 65.4G instructions against a 68G ceiling (the old walk is 71.2G)
+- Timing: host 1 --ab B/A 0.948 wall (95% 0.945 to 0.97, 4 rounds); amd64 perf row header 0.615, worst 0.738
+- Shipped in: not yet released
+
 ## 2026-12-08: test: Go's net/textproto tests run through std/textproto (task #1754)
 
 - Kind: test
