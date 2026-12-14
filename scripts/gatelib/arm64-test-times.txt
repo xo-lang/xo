@@ -161,6 +161,7 @@
 8 TestBigBlockReuse
 8 TestBuildSweepsStaleAsm
 8 TestCronEvery5Cost
+8 TestIdnaDecodeCost
 8 TestImageGrayDrawCost
 8 TestLinuxEmitDecidedExit
 8 TestListFilledBulk

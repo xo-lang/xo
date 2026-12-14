@@ -484,7 +484,7 @@ fn decode(encoded: Str) -> Str ! IdnaErr {
   if pos0 == encoded.len() {
     return encoded[0..encoded.len() - 1]
   }
-  var output: List[Int] = []
+  var output: List[Int] = List.with_capacity(encoded.len())
   if pos0 != 0 {
     for r in encoded[0..pos0 - 1].runes() {
       output.push(Int(r))
@@ -843,11 +843,15 @@ fn validate_from_puny(o: Opts, s: Str) -> IdnaErr? {
   if !norm.is_normalized(s, norm.Form.Nfc) {
     return Some(label_err(s, "V1"))
   }
-  for rr in s.runes() {
+  let sb = s.bytes()
+  var i = 0
+  while i < sb.len() {
+    let (rr, size) = sb.decode_rune(i)
     let c = simplify(o, cat_of(lookup(Int(rr))))
     if c != VALID && c != DEVIATION {
       return Some(label_err(s, "V6"))
     }
+    i += size
   }
   None
 }

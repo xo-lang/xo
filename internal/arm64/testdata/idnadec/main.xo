@@ -1,0 +1,15 @@
+use std/idna
+
+// std/idna's decode path over the eight punycode names bench/perf/idna's
+// dec case uses; the optional argument scales the rounds for an --ab run.
+fn main(os: Os) uses stdio, env {
+  let rounds = Int.parse(os.env.args().get(0) ?? "") ?? 4000
+  let ns = ["xn--bcher-kva.example.com", "xn--r8jz45g.jp", "xn--80aafi6cg.xn--p1ai", "xn--fa-hia.de", "xn--mnchen-3ya.xn--strae-oqa.de", "xn--hxargifdar.gr", "xn--caf-dma.example.org", "xn--wgv71a119e.example.jp"]
+  var sum = 0
+  for _ in 0..rounds {
+    for n in ns {
+      sum += (idna.to_unicode(n).ok() ?? "").len()
+    }
+  }
+  os.stdio.println("${sum}")
+}

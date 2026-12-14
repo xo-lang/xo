@@ -1,5 +1,15 @@
 # std/idna changes
 
+## 2026-12-14: perf: the decode path builds no rune list per label (task #2215)
+
+- Kind: perf (decision 0806)
+- Commit: this push
+- Change: validate_from_puny walked s.runes(), a List per punycode label, and decode grew its output List from empty; it now decodes the label's bytes in place with Bytes.decode_rune and sizes the output list once. Same names and errors (an invalid byte decodes to U+FFFD in both)
+- Go reference: golang.org/x/net/idna v0.64.0 (decode's range over the basic code points and validateFromPunycode's range, with no rune list)
+- Test: internal/arm64 TestIdnaDecodeCost (to_unicode of bench/perf/idna's 8 dec names, 4,000 rounds; 302,203,008 to 283,435,718 instructions on the Mac, ceiling 295M); std/idna_test.xo unchanged and passing
+- Timing: bench/perf/idna dec on linux/amd64 (30 rounds) 0.882 of Go before to 0.794 after (Xo 14.6 to 13.4 ms), the module's worst row 0.828; the old arm64 host 1 row was 1.047
+- Shipped in: not yet released
+
 ## 2026-12-12: fix: a label longer than 63 code points is invalid before its conversion (GO-2026-7051, task #2084)
 
 - Kind: security
