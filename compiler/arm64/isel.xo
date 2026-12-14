@@ -5464,7 +5464,9 @@ fn fault_only(f: ssa.Func) -> List[Bool] {
       let x = f.values[v]
       if x.op == ssa.Op.Call {
         let name = f.name_of(x)
-        c = c || name is "rt.fault_at" | "rt.fault_raise" | "rt.fault_rethrow" | "rt.fault_continue"
+        // and llrt's raises, which never return and are never inlined
+        // (inline.xo inlinable_set; task #2238)
+        c = c || name is "rt.fault_at" | "rt.fault_raise" | "rt.fault_rethrow" | "rt.fault_continue" | "fault.fire" | "fault.fire_pos"
       }
     }
     fl.push(c && bi != 0)
@@ -5491,6 +5493,46 @@ fn fault_only(f: ssa.Func) -> List[Bool] {
       preds[t].push(bi)
     }
   }
+  // a block every path from which meets a fault: one that reaches a
+  // fault block but no exit of the function (a block with no successors)
+  // except through one. Reachability, not "every successor is one", so a
+  // loop on the fault path counts too (task #2238: an inlined raise's
+  // loc_after scans the message for its end, and that loop kept a View
+  // sum's bounds message between the loop's test and its body, a second
+  // taken branch an element); a loop that never exits and reaches no
+  // fault (a server's) is not one
+  var exits: List[Bool] = []
+  var hits: List[Bool] = []
+  var work: List[Int] = []
+  for b in 0..n {
+    let ex = !fl[b] && succ[b].is_empty()
+    exits.push(ex)
+    hits.push(fl[b])
+    if ex || fl[b] {
+      work.push(b)
+    }
+  }
+  while !work.is_empty() {
+    let t = work.pop() ?? 0
+    for p in preds[t] {
+      if fl[p] {
+        continue
+      }
+      if exits[t] && !exits[p] {
+        exits[p] = true
+        work.push(p)
+      }
+      if hits[t] && !hits[p] {
+        hits[p] = true
+        work.push(p)
+      }
+    }
+  }
+  for b in 1..n {
+    if !fl[b] && hits[b] && !exits[b] {
+      fl[b] = true
+    }
+  }
   var changed = true
   while changed {
     changed = false
@@ -5498,14 +5540,22 @@ fn fault_only(f: ssa.Func) -> List[Bool] {
       if fl[b] {
         continue
       }
-      if !succ[b].is_empty() && succ[b].all(fn(t: Int) -> Bool { fl[t] }) {
-        fl[b] = true
-        changed = true
-      } else if !preds[b].is_empty() && preds[b].all(fn(t: Int) -> Bool { fl[t] }) {
+      if !preds[b].is_empty() && preds[b].all(fn(t: Int) -> Bool { fl[t] }) {
         fl[b] = true
         changed = true
       }
     }
   }
   fl
+}
+
+/// A 4-byte rt.mem_load whose one use is rt.f32_widen_bits in its own
+/// block: the Float32 element of a View, loaded into a single-precision
+/// register (task #2238).
+fn (g: G) f32_load(v: Int) -> Bool {
+  if g.nuses[v] != 1 || g.has_val[v] {
+    return false
+  }
+  let u = g.users[v]
+  u >= 0 && g.f.values[u].op == ssa.Op.Call && g.f.name_is(g.f.values[u], "rt.f32_widen_bits") && ssa.block_of(g.f.values[u].tb) == ssa.block_of(g.f.values[v].tb)
 }

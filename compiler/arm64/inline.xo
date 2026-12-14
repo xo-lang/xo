@@ -429,6 +429,14 @@ fn inlinable_set(m: ssa.Module, sums: List[FnSum], by_name: Map[Str, Int]) -> (M
   var padded: Map[Str, Bool] = {}
   var fewl: Map[Str, Bool] = {}
   for (fi, f) in m.funcs.indexed() {
+    if f.name is "fault.fire" | "fault.fire_pos" {
+      // a call, never a copy: they never return, and a call of one
+      // marks its block as a fault's (isel.xo fault_only), so an inlined
+      // bounds check's message is laid out cold (task #2238: inlined,
+      // fire's indirect raise looked like a call that returns, and the
+      // message builder sat inside a View sum loop)
+      continue
+    }
     if let Some(c) = costs.get(f.name) {
       if c.pads {
         if !c.hard && !c.bad && (sites.get(f.name) ?? 0) == 1 && c.instrs <= INLINE_ONE_PADDED_INSTRS && !updates_in_place(sums[fi]) {

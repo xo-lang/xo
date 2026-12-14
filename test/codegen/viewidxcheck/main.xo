@@ -7,7 +7,7 @@
 // and a checked add (adds, b.vs): 5 of its 18 instructions.
 
 fn sum(v: View[Float32]) -> Float32 {
-  // arm64: "ldr w[0-9]+, \[x" -"smulh" -"b\.vs"
+  // arm64: "ldr [ws][0-9]+, \[x" -"smulh" -"b\.vs"
   var acc = Float32(0.0)
   for i in 0..v.len() {
     acc += v.at(i)

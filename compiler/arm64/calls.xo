@@ -3087,7 +3087,8 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
       // operation on the loaded element reads it, and the widen no use
       // reads is dead (task #2235: a View[Float32] sum widened each
       // element and narrowed it again for the fadd)
-      let s = g.def1(true, "fmov $wd0, $wu0", [g.word(g.f.arg(x.args, 0))])
+      let xa = g.f.arg(x.args, 0)
+      let s = if let Some(ls) = g.f32s.get(xa) { ls } else { g.def1(true, "fmov $wd0, $wu0", [g.word(xa)]) }
       g.f32s[v] = s
       let d = g.def1(true, "fcvt $d0, $wu0", [s])
       g.f32w[d] = s
@@ -3781,6 +3782,11 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
           return true
         }
       }
+      // a Float32 element widened at once: loaded straight into the
+      // single-precision register, which f32_widen_bits reads from f32s
+      // (task #2238: the load went to a general register and an fmov or
+      // movq moved it, an extra step each element of a View sum)
+      let fpd = w == 4 && g.f32_load(v)
       if g.x86 {
         if let Some((pb, i, c)) = g.x86_base_disp(g.f.arg(x.args, 0), g.f.arg(x.args, 1)) {
           // the base's constant too (x86_base_disp)
@@ -3814,7 +3820,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
             }
           }
           let us = if i < 0 { [g.real(g.word(pb))] } else { [g.real(g.word(pb)), g.real(g.word(ix))] }
-          g.set(v, [g.def1(false, ins, us)])
+          g.set(v, [g.ld1(v, fpd, ins, us)])
           return true
         }
       }
@@ -3827,7 +3833,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
             4 => "ldr $wd0, [$u0, $u1, #${c}]"
             _ => "ldr $d0, [$u0, $u1, #${c}]"
           }
-          g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(i))])])
+          g.set(v, [g.ld1(v, fpd, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(i))])])
           return true
         }
       }
@@ -3840,7 +3846,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
           4 => "ldr $wd0, [$u0, #${off}]"
           _ => "ldr $d0, [$u0, #${off}]"
         }
-        g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0)))])])
+        g.set(v, [g.ld1(v, fpd, ins, [g.real(g.word(g.f.arg(x.args, 0)))])])
         return true
       }
       if let Some((p, c)) = g.addr_fold(g.f.arg(x.args, 0), g.f.arg(x.args, 1), w) {
@@ -3851,7 +3857,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
           4 => "ldr $wd0, [$u0, #${c}]"
           _ => "ldr $d0, [$u0, #${c}]"
         }
-        g.set(v, [g.def1(false, ins, [p])])
+        g.set(v, [g.ld1(v, fpd, ins, [p])])
         return true
       }
       if !g.x86 && !g.rv && !oc {
@@ -3865,7 +3871,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
               4 => "ldr $wd0, [$u0, $u1, lsl #2]"
               _ => "ldr $d0, [$u0, $u1, lsl #3]"
             }
-            g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(a))])])
+            g.set(v, [g.ld1(v, fpd, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(a))])])
             return true
           }
         }
@@ -3876,7 +3882,7 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
         4 => "ldr $wd0, [$u0, $u1]"
         _ => "ldr $d0, [$u0, $u1]"
       }
-      g.set(v, [g.def1(false, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))])])
+      g.set(v, [g.ld1(v, fpd, ins, [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))])])
     }
     "rt.mem_load_ord" | "rt.mem_store_ord" => g.mem_ord(v)
     "rt.mem_store" => {
@@ -5793,4 +5799,14 @@ fn rv_bits_lines(name: Str) -> List[Str] {
     ls = ls + ["li t5, 64", "sub $d0, t5, $d0"]
   }
   ls
+}
+
+/// A load's register: a single-precision one when fp (f32_load), kept in
+/// f32s for the widen that reads it (task #2238).
+fn (var g: G) ld1(v: Int, fp: Bool, ins: Str, us: List[Int]) -> Int {
+  let d = g.def1(fp, ins, us)
+  if fp {
+    g.f32s[v] = d
+  }
+  d
 }

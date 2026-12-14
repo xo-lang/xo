@@ -836,6 +836,21 @@ fn (var g: G) x86_emit_condbr(var b: List[Str], inst: Inst, next: Int) {
     }
     return
   }
+  let ti = g.blocks[t].insts
+  if f == next && t != g.cur && ti.len() == 1 && ti[0].kind == K_CONDBR && g.same_frame(t) && g.x86_laid_before(t) && !x86_inv(cond).is_empty() && !cond.contains("&") && !cond.contains("|") {
+    // a loop's latch whose back edge goes to a header that only tests (a
+    // View element's bounds check): out on the inverted condition, then
+    // the header's test here, as allocated at the header (one taken
+    // branch per iteration instead of two; task #2238, as K_JUMP's)
+    for l in x86_jcc(x86_inv(cond), g.label(f)) {
+      b.push(if l.ends_with(":") { "${l}\n" } else { "\t${l}\n" })
+    }
+    let pos = g.pos
+    g.pos = g.blocks[t].start
+    g.x86_emit_condbr(b, ti[0], -1)
+    g.pos = pos
+    return
+  }
   for l in x86_jcc(cond, g.label(t)) {
     b.push(if l.ends_with(":") { "${l}\n" } else { "\t${l}\n" })
   }
@@ -1738,6 +1753,19 @@ fn (g: G) x86_check_head(b: Int) -> Bool {
   inst.kind == K_PLAIN && inst.has(IF_HAS_FAULT) && inst.defs.is_empty() && inst.recover().is_empty() &&
     inst.text.starts_with("cmp") && !inst.text.contains("\n") && !x86_inv(inst.fcond()).is_empty() &&
     !inst.fcond().contains("&") && !inst.fcond().contains("|")
+}
+
+/// Whether block t is laid out before the current block (a back edge).
+fn (g: G) x86_laid_before(t: Int) -> Bool {
+  for x in g.order {
+    if x == g.cur {
+      return false
+    }
+    if x == t {
+      return true
+    }
+  }
+  false
 }
 
 /// A jump back to t, a block laid out before the current one that starts
